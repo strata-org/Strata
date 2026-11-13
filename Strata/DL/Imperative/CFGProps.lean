@@ -11,14 +11,19 @@ import all Strata.DL.Imperative.CFG
 /-! # Walks, and the traversals of a CFG
 
 Walks along a relation (`Walk`), the edges and reachability of a successor map (`Edge`, `Reaches`),
-and the invariant that each step of a depth-first search from one root `r` keeps: the search of
-`reversePostorderGo`, as `reversePostorderFrom succs [r]` (in `Strata.DL.Imperative.CFG`) runs it.
-The dominator analysis (`computeIdoms`) numbers nodes by that search's reverse postorder.
+and what the depth-first search from one root `r`, `reversePostorderFrom succs [r]` (in
+`Strata.DL.Imperative.CFG`), computes. The dominator analysis (`computeIdoms`) numbers nodes by
+that search's reverse postorder, and its correctness rests on these facts.
 
 ## Main results
 
 * `DFSInv.init`, `DFSInv.finish`, `DFSInv.skip`, `DFSInv.expand`: the invariant of the
   depth-first search holds at its start, and each step keeps it.
+* `reversePostorderFrom_idxOf_root`: the root comes first.
+* `reversePostorderFrom_nodup`, `reversePostorderFrom_mem_iff`: no repeats; exactly the reachable
+  keys.
+* `reversePostorderFrom_parent`: every node other than the root `r` has a predecessor earlier in
+  the order.
 -/
 
 namespace Imperative
@@ -40,6 +45,15 @@ inductive Walk (R : String → String → Prop) : String → String → List Str
 /-- Some walk along `succs` goes from `a` to `b` (possibly with no steps, if `a = b`). -/
 @[expose] def Reaches (succs : Std.HashMap String (List String)) (a b : String) : Prop :=
   ∃ ls, Walk (Edge succs) a b ls
+
+/-- In the graph `succs`, a node with an outgoing edge is a key of `succs`. -/
+private theorem contains_of_edge {succs : Std.HashMap String (List String)} {u v : String}
+    (h : Edge succs u v) : succs.contains u = true := by
+  unfold Edge at h
+  rw [Std.HashMap.getD_eq_getD_getElem?] at h
+  cases hu : succs[u]? with
+  | none => simp [hu] at h
+  | some _ => rw [Std.HashMap.contains_eq_isSome_getElem?, hu]; rfl
 
 /-! ## The invariant of the search
 
@@ -286,6 +300,215 @@ theorem DFSInv.expand {l : String} {rest : List (String × Bool)} {visited : Std
       · right; simp [h2]
 
 end steps
+
+/-! ## Termination: the fuel suffices -/
+
+/-- The work left for the keys not yet visited: one step to expand each, one per successor. -/
+@[expose] def unvisitedWeight (succs : Std.HashMap String (List String))
+    (visited : Std.HashSet String) : Nat :=
+  ((succs.toList.filter fun kv => !visited.contains kv.1).map fun kv => 1 + kv.2.length).sum
+
+/-- For a list `L` of entries with distinct keys that contains `(l, ss)`, with `l` not yet visited:
+marking `l` visited lowers the sum, over the unvisited entries, of `1 + (number of successors)`
+by exactly `1 + ss.length`. -/
+private theorem weight_insert_aux {visited : Std.HashSet String} {l : String} {ss : List String}
+    (hl : visited.contains l = false) :
+    ∀ {L : List (String × List String)}, L.Pairwise (fun a b => (a.1 == b.1) = false) →
+      (l, ss) ∈ L →
+      ((L.filter fun kv => !(visited.insert l).contains kv.1).map fun kv => 1 + kv.2.length).sum
+        + (1 + ss.length) =
+      ((L.filter fun kv => !visited.contains kv.1).map fun kv => 1 + kv.2.length).sum
+  | [], _, hmem => nomatch hmem
+  | (k, ks) :: L, hp, hmem => by
+    rw [List.pairwise_cons] at hp
+    have hins : ∀ x, (visited.insert l).contains x = (l == x || visited.contains x) :=
+      fun x => Std.HashSet.contains_insert
+    by_cases hk : k = l
+    · subst hk
+      -- The head is the entry for `k`, the key being marked; no tail entry has that key, so the
+      -- two filters agree on the tail.
+      have hss : ks = ss := by
+        rcases List.mem_cons.mp hmem with h | h
+        · cases h; rfl
+        · have hkh := hp.1 _ h; simp at hkh
+      subst hss
+      have htail : ∀ kv ∈ L, (visited.insert k).contains kv.1 = visited.contains kv.1 := by
+        intro kv hkv
+        have hkv' := hp.1 kv hkv
+        rw [hins]; simp only [beq_eq_false_iff_ne, ne_eq] at hkv'; simp [hkv']
+      have h1 : (!(visited.insert k).contains k) = false := by simp [hins]
+      have h2 : (!visited.contains k) = true := by simp [hl]
+      rw [List.filter_cons, List.filter_cons, h1, h2,
+        List.filter_congr (fun kv hkv => by rw [htail kv hkv])]
+      simp only [Bool.false_eq_true, ↓reduceIte, List.map_cons, List.sum_cons]
+      omega
+    · have hmem' : (l, ss) ∈ L := by
+        rcases List.mem_cons.mp hmem with h | h
+        · cases h; exact absurd rfl hk
+        · exact h
+      have ih := weight_insert_aux hl hp.2 hmem'
+      have hkl : (visited.insert l).contains k = visited.contains k := by
+        rw [hins]; simp [Ne.symm hk]
+      rw [List.filter_cons, List.filter_cons, hkl]
+      split
+      · simp only [List.map_cons, List.sum_cons]; omega
+      · omega
+
+/-- Marking a key `l` that is not yet visited lowers `unvisitedWeight` by exactly
+`1 + (number of successors of l)`. -/
+private theorem weight_insert {succs : Std.HashMap String (List String)}
+    {visited : Std.HashSet String} {l : String} (hk : succs.contains l = true)
+    (hl : visited.contains l = false) :
+    unvisitedWeight succs (visited.insert l) + (1 + (succs.getD l []).length) =
+      unvisitedWeight succs visited := by
+  have hsome : succs[l]?.isSome = true := by
+    rw [← Std.HashMap.contains_eq_isSome_getElem?]; exact hk
+  obtain ⟨ss, hss⟩ := Option.isSome_iff_exists.mp hsome
+  have hget : succs.getD l [] = ss := by rw [Std.HashMap.getD_eq_getD_getElem?, hss]; rfl
+  rw [hget]
+  exact weight_insert_aux hl Std.HashMap.distinct_keys_toList
+    (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hss)
+
+/-- Folding `succMapSize`'s accumulator over a list of entries adds, to the start value, the sum
+of `1 + 2 * (number of successors)` over the entries. -/
+private theorem foldl_size (L : List (String × List String)) :
+    ∀ acc, L.foldl (fun a b => a + 1 + 2 * b.2.length) acc =
+      acc + (L.map fun kv => 1 + 2 * kv.2.length).sum := by
+  induction L with
+  | nil => intro acc; simp
+  | cons kv L ih => intro acc; simp only [List.foldl_cons, ih, List.map_cons, List.sum_cons]; omega
+
+/-- For a list of entries `(key, successors)`, the sum of `1 + (number of successors)` is at most
+the sum of `1 + 2 * (number of successors)`. -/
+private theorem sum_le (L : List (String × List String)) :
+    (L.map fun kv => 1 + kv.2.length).sum ≤ (L.map fun kv => 1 + 2 * kv.2.length).sum := by
+  induction L with
+  | nil => simp
+  | cons kv L ih => simp only [List.map_cons, List.sum_cons]; omega
+
+/-- With nothing visited, `unvisitedWeight` is at most `succMapSize`, the bound the search's fuel
+is built from. -/
+private theorem weight_empty_le (succs : Std.HashMap String (List String)) :
+    unvisitedWeight succs {} ≤ succMapSize succs := by
+  unfold unvisitedWeight succMapSize
+  rw [Std.HashMap.fold_eq_foldl_toList, foldl_size, Nat.zero_add]
+  rw [List.filter_eq_self.mpr (by simp [Std.HashSet.contains_empty])]
+  exact sum_le _
+
+/-! ## The whole search -/
+
+/-- If a state of the depth-first search of `reversePostorderGo` from the root `r` meets the
+invariant `DFSInv`, and the fuel is at least the stack's length plus
+`unvisitedWeight succs visited`, then the search ends with an empty stack in a state that meets
+`DFSInv` too. -/
+private theorem reversePostorderGo_inv {succs : Std.HashMap String (List String)} {r : String} :
+    ∀ (fuel : Nat) (st : List (String × Bool)) (visited : Std.HashSet String)
+      (rpo : List String), DFSInv succs r st visited rpo →
+      st.length + unvisitedWeight succs visited ≤ fuel →
+      ∃ vis, DFSInv succs r [] vis (reversePostorderGo succs fuel st visited rpo) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro st visited rpo h hle
+    have hst : st = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hst
+    exact ⟨visited, h⟩
+  | succ fuel ih =>
+    intro st visited rpo h hle
+    match st, h, hle with
+    | [], h, _ => exact ⟨visited, h⟩
+    | (l, true) :: rest, h, hle =>
+      exact ih rest visited (l :: rpo) h.finish (by simp only [List.length_cons] at hle; omega)
+    | (l, false) :: rest, h, hle =>
+      simp only [reversePostorderGo]
+      cases hl : visited.contains l with
+      | true =>
+        simp only [↓reduceIte]
+        exact ih rest visited rpo (h.skip hl) (by simp only [List.length_cons] at hle; omega)
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        have hk : succs.contains l = true := (h.stack_ok _ List.mem_cons_self).1
+        have hw := weight_insert hk hl
+        have hkids : (dfsKids succs visited l).length ≤ (succs.getD l []).length :=
+          List.length_filter_le _ _
+        refine ih _ _ _ (h.expand hl) ?_
+        simp only [List.length_append, List.length_map, List.length_cons] at hle ⊢
+        unfold dfsKids at hkids
+        omega
+
+section result
+variable {succs : Std.HashMap String (List String)} {r : String}
+
+/-- The depth-first search from a key `r` ends with an empty stack, some visited set `vis` and the
+result `reversePostorderFrom succs [r]`, which together meet the search's invariant `DFSInv`. -/
+private theorem reversePostorderFrom_inv (hr : succs.contains r = true) :
+    ∃ vis, DFSInv succs r [] vis (reversePostorderFrom succs [r]) := by
+  unfold reversePostorderFrom
+  simp only [List.filter_cons, hr, ↓reduceIte, List.filter_nil, List.map_cons, List.map_nil,
+    List.length_cons, List.length_nil]
+  refine reversePostorderGo_inv _ _ _ _ (DFSInv.init hr) ?_
+  · have hle : unvisitedWeight succs {} ≤ succMapSize succs := weight_empty_le succs
+    simp only [List.length_cons, List.length_nil]
+    omega
+
+/-- The reverse postorder from a key `r`, `reversePostorderFrom succs [r]`, lists no node twice. -/
+theorem reversePostorderFrom_nodup (hr : succs.contains r = true) :
+    (reversePostorderFrom succs [r]).Nodup := by
+  obtain ⟨_, h⟩ := reversePostorderFrom_inv hr
+  simpa [markers] using h.nodup
+
+/-- A node is in the reverse postorder from a key `r` exactly when it is a key of `succs` that
+some walk from `r` reaches. -/
+theorem reversePostorderFrom_mem_iff (hr : succs.contains r = true) (v : String) :
+    v ∈ reversePostorderFrom succs [r] ↔ succs.contains v = true ∧ Reaches succs r v := by
+  obtain ⟨vis, h⟩ := reversePostorderFrom_inv hr
+  refine ⟨h.rpo_ok v, fun ⟨hv, ls, hw⟩ => ?_⟩
+  have hvis : ∀ x, vis.contains x = true ↔ x ∈ reversePostorderFrom succs [r] := fun x => by
+    rw [h.visited_iff]; simp
+  suffices hwalk : ∀ {v ls}, Walk (Edge succs) r v ls → succs.contains v = true →
+      v ∈ reversePostorderFrom succs [r] from hwalk hw hv
+  intro v ls hw
+  induction hw with
+  | refl =>
+    intro _
+    rcases h.root with h1 | h1
+    · exact (hvis _).mp h1
+    · cases h1
+  | @step u v _ _ he ih =>
+    intro hv
+    have hu := ih (contains_of_edge he)
+    rcases h.closed u ((hvis u).mpr hu) v he hv with h1 | h1
+    · exact (hvis v).mp h1
+    · cases h1
+
+/-- In the reverse postorder from a key `r`, every node other than `r` has a predecessor that comes
+earlier in the list. -/
+theorem reversePostorderFrom_parent (hr : succs.contains r = true) {v : String}
+    (hv : v ∈ reversePostorderFrom succs [r]) (hvr : v ≠ r) :
+    ∃ p ∈ reversePostorderFrom succs [r], Edge succs p v ∧
+      (reversePostorderFrom succs [r]).idxOf p < (reversePostorderFrom succs [r]).idxOf v := by
+  obtain ⟨_, h⟩ := reversePostorderFrom_inv hr
+  obtain ⟨p, hpe, hp⟩ := h.parent v hv hvr
+  rcases hp with hp | ⟨hpm, hlt⟩
+  · cases hp
+  · exact ⟨p, hpm, hpe, hlt⟩
+
+/-- The reverse postorder from a key `r` starts with `r`. -/
+theorem reversePostorderFrom_idxOf_root (hr : succs.contains r = true) :
+    (reversePostorderFrom succs [r]).idxOf r = 0 := by
+  have hmem := (reversePostorderFrom_mem_iff hr r).mpr ⟨hr, _, .refl r⟩
+  generalize hL : reversePostorderFrom succs [r] = L at hmem ⊢
+  cases L with
+  | nil => cases hmem
+  | cons x L =>
+    by_cases hx : x = r
+    · subst hx; exact List.idxOf_cons_self
+    · obtain ⟨p, -, -, hlt⟩ := reversePostorderFrom_parent hr (v := x)
+        (by rw [hL]; exact List.mem_cons_self) hx
+      rw [hL, List.idxOf_cons_self] at hlt
+      omega
+
+end result
 
 end -- public section
 

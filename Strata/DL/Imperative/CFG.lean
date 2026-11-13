@@ -119,8 +119,8 @@ The search also orders components: if `w` and `r` are both listed, `w` reaches
 `r`, and `r` does not reach `w`, then some node that reaches `w` and that `w`
 reaches comes before `r`; so on a graph without cycles every listed node comes
 before its successors.
-`Strata.DL.Imperative.CFGProps` states the invariant of the search from a single
-root; the case of several roots and the order are not proved. -/
+`Strata.DL.Imperative.CFGProps` proves the first two facts for a single root;
+the case of several roots and the order are not proved. -/
 def reversePostorderFrom (succs : Std.HashMap String (List String))
     (roots : List String) : List String :=
   reversePostorderGo succs (roots.length + succMapSize succs + 1)
