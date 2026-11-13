@@ -41,9 +41,10 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
   Because an update starts from the node's current parent, chains only shrink.
 2. After pass `k`, the chain of `v` lies on every walk from the root to `v` with fewer than `k`
   retreating edges (edges `u → w` where `w`'s number is at most `u`'s).
-3. A shortest walk that avoids a node repeats no node, so it has fewer retreating edges than
-  there are nodes. So after as many passes as nodes, each chain is exactly the dominators of its
-  node, and later passes change nothing.
+3. Every walk contains a walk with the same ends that repeats no node and has fewer retreating
+  edges than there are nodes. So after as many passes as nodes, each chain is exactly the
+  dominators of its node; a run that stops earlier has reached a state that a further pass leaves
+  unchanged.
 
 ## Main results
 
@@ -66,6 +67,8 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
 * `IdomInv.update`: one update keeps the four invariants and only shrinks chains.
 * `PassInv.fold`: a pass keeps the invariants and bounds the chains by walks with few retreating
   edges.
+* `idomInv_init`, `passes_iter`: the initial map meets the invariants; the early stop returns a
+  state that is the last one allowed or that a further pass leaves unchanged.
 -/
 
 namespace Imperative
@@ -1036,6 +1039,178 @@ theorem PassInv.fold (hs : PassSetting succs preds root num rpo rpoNum fuel) {k 
     exact ih (done ++ [v]) _ (by rw [e]; simp) (h.step hs e hfirst)
 
 end pass
+
+/-! ## Repeated passes -/
+
+section iterate
+variable {preds : Std.HashMap String (List String)} {root : String}
+  {rpo : List String} {rpoNum : Std.HashMap String Nat} {fuel : Nat}
+
+/-- The passes, applied without the early stop. -/
+@[expose] def iterPass (preds : Std.HashMap String (List String)) (root : String)
+    (rpoNum : Std.HashMap String Nat) (fuel : Nat) (rpo : List String) :
+    Nat → Std.HashMap String String → Std.HashMap String String
+  | 0, σ => σ
+  | j + 1, σ => iterPass preds root rpoNum fuel rpo j (Dom.pass preds root rpoNum fuel rpo σ).1
+
+/-- `a + b` passes are `a` passes, then `b`. -/
+theorem iterPass_add (a b : Nat) (σ : Std.HashMap String String) :
+    iterPass preds root rpoNum fuel rpo (a + b) σ =
+      iterPass preds root rpoNum fuel rpo b (iterPass preds root rpoNum fuel rpo a σ) := by
+  induction a generalizing σ with
+  | zero => simp [iterPass]
+  | succ a ih => rw [Nat.add_right_comm, iterPass, iterPass, ih]
+
+/-- A state that a pass leaves unchanged stays unchanged. -/
+theorem iterPass_fix {σ : Std.HashMap String String}
+    (hfix : (Dom.pass preds root rpoNum fuel rpo σ).1 = σ) :
+    ∀ j, iterPass preds root rpoNum fuel rpo j σ = σ := by
+  intro j
+  induction j with
+  | zero => rfl
+  | succ j ih => rw [iterPass, hfix, ih]
+
+/-- If a fold of `passStep` ends with its change flag `false`, the flag was `false` at the start
+and the fold left the map as it was. -/
+private theorem passStep_flag (preds : Std.HashMap String (List String)) (root : String)
+    (rpoNum : Std.HashMap String Nat) (fuel : Nat) :
+    ∀ (L : List String) (st : Std.HashMap String String × Bool),
+      (L.foldl (Dom.passStep preds root rpoNum fuel) st).2 = false →
+        st.2 = false ∧ (L.foldl (Dom.passStep preds root rpoNum fuel) st).1 = st.1 := by
+  intro L
+  induction L with
+  | nil => intro st h; exact ⟨h, rfl⟩
+  | cons l L ih =>
+    intro st h
+    rw [List.foldl_cons] at h ⊢
+    obtain ⟨h1, h2⟩ := ih _ h
+    rw [h2]
+    unfold Dom.passStep at h1 ⊢
+    split
+    · exact ⟨by simpa [*] using h1, rfl⟩
+    · split
+      · exact ⟨by simpa [*] using h1, rfl⟩
+      · split
+        · exact ⟨by simpa [*] using h1, rfl⟩
+        · rename_i hne; simp only [*] at h1; cases h1
+
+/-- `Dom.passes` ends at some iterate that is the last one allowed or a fixpoint. -/
+theorem passes_iter : ∀ (j : Nat) (σ : Std.HashMap String String), ∃ m,
+    Dom.passes preds root rpoNum fuel rpo j σ = iterPass preds root rpoNum fuel rpo m σ ∧
+    (m = j ∨ (Dom.pass preds root rpoNum fuel rpo
+      (iterPass preds root rpoNum fuel rpo m σ)).1 = iterPass preds root rpoNum fuel rpo m σ) := by
+  intro j
+  induction j with
+  | zero => intro σ; exact ⟨0, rfl, .inl rfl⟩
+  | succ j ih =>
+    intro σ
+    simp only [Dom.passes]
+    cases hch : (Dom.pass preds root rpoNum fuel rpo σ).2 with
+    | true =>
+      simp only [↓reduceIte]
+      obtain ⟨m, e, hm⟩ := ih (Dom.pass preds root rpoNum fuel rpo σ).1
+      refine ⟨m + 1, by rw [e]; rfl, ?_⟩
+      rcases hm with rfl | hm
+      · exact .inl rfl
+      · right; rw [iterPass]; exact hm
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hsame := (passStep_flag preds root rpoNum fuel rpo (σ, false) hch).2
+      refine ⟨0, hsame, .inr ?_⟩
+      exact hsame
+
+end iterate
+
+/-! ## The whole fixpoint -/
+
+section final
+variable {succs preds : Std.HashMap String (List String)} {root : String}
+
+/-- A node of a walk other than its last has an outgoing edge. -/
+theorem Walk.mem_edge {R : String → String → Prop} {a b : String} {ls : List String}
+    (h : Walk R a b ls) {x : String} (hx : x ∈ ls) (hxb : x ≠ b) : ∃ y, R x y := by
+  induction h with
+  | refl => exact absurd (List.mem_singleton.mp hx) hxb
+  | @step u w ls hw hr ih =>
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact absurd rfl hxb
+    · by_cases hxu : x = u
+      · subst hxu; exact ⟨_, hr⟩
+      · exact ih hx hxu
+
+/-- The positions of `idomsFrom`'s order, as a function. -/
+@[expose] def rpoNumOf (succs : Std.HashMap String (List String)) (root : String) :
+    Std.HashMap String Nat :=
+  (reversePostorderFrom succs [root]).zipIdx.foldl (fun m (l, i) => m.insert l i) {}
+
+/-- `idomsFrom` runs its passes in a `PassSetting`: if the root is a key of `succs` and `preds`
+lists exactly the predecessors of each node, then the reverse postorder from the root, numbered by
+its positions, with fuel one more than its length, is the setting of every pass. -/
+theorem passSetting (hroot : succs.contains root = true)
+    (hpreds : ∀ p v, p ∈ preds.getD v [] ↔ Edge succs p v) :
+    PassSetting succs preds root (fun x => (rpoNumOf succs root).getD x 0)
+      (reversePostorderFrom succs [root]) (rpoNumOf succs root)
+      ((reversePostorderFrom succs [root]).length + 1) := by
+  have hnd := reversePostorderFrom_nodup hroot
+  have hidx : ∀ x ∈ reversePostorderFrom succs [root],
+      (rpoNumOf succs root).getD x 0 = (reversePostorderFrom succs [root]).idxOf x := by
+    intro x hx
+    have := rpoNum_getD _ 0 hnd {} x hx
+    rw [Nat.zero_add] at this
+    exact this
+  refine ⟨hnd, fun _ => rfl, hidx, fun x hx => ?_, hpreds, fun v ls hw hv => ?_⟩
+  · rw [hidx x hx]; have := List.idxOf_lt_length_of_mem hx; omega
+  · exact (reversePostorderFrom_mem_iff hroot v).mpr ⟨hv, ls, hw⟩
+
+/-- Every node of the order is reached by a walk without retreating edges. -/
+theorem zero_walk (hroot : succs.contains root = true) {num : String → Nat}
+    (hnum : ∀ x ∈ reversePostorderFrom succs [root],
+      num x = (reversePostorderFrom succs [root]).idxOf x) :
+    ∀ v ∈ reversePostorderFrom succs [root], ∃ ls, Walk (Edge succs) root v ls ∧
+      retreats num ls = 0 := by
+  intro v hv
+  induction h : (reversePostorderFrom succs [root]).idxOf v using Nat.strongRecOn generalizing v
+  rename_i i ih
+  by_cases hvr : v = root
+  · subst hvr; exact ⟨_, .refl _, rfl⟩
+  · obtain ⟨p, hp, he, hlt⟩ := reversePostorderFrom_parent hroot hv hvr
+    obtain ⟨ls, hw, hr⟩ := ih _ (h ▸ hlt) p hp rfl
+    obtain ⟨rest, rfl⟩ := hw.head
+    refine ⟨_, .step hw he, ?_⟩
+    rw [retreats_step, hr, hnum v hv, hnum p hp]
+    simp only [Nat.add_zero, ite_eq_right_iff, Nat.one_ne_zero, imp_false, Nat.not_le]
+    exact hlt
+
+/-- The fixpoint's first state: the map `{root ↦ root}` satisfies `IdomInv`, if the root is a key
+of `succs` and has number 0. -/
+theorem idomInv_init (hroot : succs.contains root = true) {num : String → Nat}
+    (hnum0 : num root = 0) :
+    IdomInv succs root num (reversePostorderFrom succs [root])
+      (Std.HashMap.emptyWithCapacity.insert root root) := by
+  have hc : ∀ x, (Std.HashMap.emptyWithCapacity.insert root root :
+      Std.HashMap String String).contains x = true ↔ x = root := by
+    intro x
+    rw [Std.HashMap.contains_insert, Std.HashMap.contains_emptyWithCapacity]
+    simp only [Bool.or_false, beq_iff_eq]
+    exact eq_comm
+  have hanc : ∀ y, Anc (Std.HashMap.emptyWithCapacity.insert root root) root root y → y = root :=
+    fun y h => h.root_eq
+  refine ⟨⟨by simp, hnum0, fun x hx hxr => absurd ((hc x).mp hx) hxr,
+    fun x y hx hy _ => ((hc x).mp hx).trans ((hc y).mp hy).symm⟩, fun x hx => ?_,
+    fun x hx a ha => ?_, fun x hx y hxy a ha hya => ?_⟩
+  · rw [(hc x).mp hx]
+    exact (reversePostorderFrom_mem_iff hroot root).mpr ⟨hroot, _, .refl root⟩
+  · rw [(hc x).mp hx] at ha ⊢
+    have := ha _ (.refl root)
+    rw [List.mem_singleton.mp this]; exact .refl _
+  · rw [(hc x).mp hx] at hxy ha
+    have hy := hanc y hxy
+    rw [hy] at hya ⊢
+    have ha' := hanc a hya
+    rw [ha'] at ha ⊢
+    exact ha
+
+end final
 
 end -- public section
 
