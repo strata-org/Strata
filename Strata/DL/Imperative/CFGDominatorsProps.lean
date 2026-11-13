@@ -64,6 +64,8 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
 * `ComputeIdomsCorrectFor.of_targets`: the statement depends only on the entry and on each block's
   label and branch targets (`succMapWith_map_targets`, `predMapWith_map_targets`).
 * `IdomInv.update`: one update keeps the four invariants and only shrinks chains.
+* `PassInv.fold`: a pass keeps the invariants and bounds the chains by walks with few retreating
+  edges.
 -/
 
 namespace Imperative
@@ -806,6 +808,234 @@ theorem IdomInv.update (hI : IdomInv succs root num rpo idom)
       exact hI.above x hx' y hxy' a ha (hshrink y a hy hya)
 
 end update
+
+/-! ## One pass -/
+
+section pass
+variable {succs preds : Std.HashMap String (List String)} {root : String}
+  {num : String → Nat} {rpo : List String} {rpoNum : Std.HashMap String Nat} {fuel : Nat}
+
+/-- `Bound k σ v`: if a walk from the root to `v` has fewer than `k` retreating edges, then `v` is
+mapped and the walk contains `v`'s chain (step 2 in the module docstring). -/
+@[expose] def Bound (succs : Std.HashMap String (List String)) (root : String)
+    (num : String → Nat) (k : Nat) (idom : Std.HashMap String String) (v : String) : Prop :=
+  ∀ ls, Walk (Edge succs) root v ls → retreats num ls < k →
+    idom.contains v = true ∧ ∀ y, Anc idom root v y → y ∈ ls
+
+/-- `Bound` survives chains that only shrink over a growing map. -/
+private theorem Bound.mono {k : Nat} {σ σ' : Std.HashMap String String} {v : String}
+    (h : Bound succs root num k σ v) (hdom : ∀ x, σ.contains x = true → σ'.contains x = true)
+    (hshr : ∀ x y, σ.contains x = true → Anc σ' root x y → Anc σ root x y) :
+    Bound succs root num k σ' v := fun ls hw hr => by
+  obtain ⟨hc, hch⟩ := h ls hw hr
+  exact ⟨hdom v hc, fun y hy => hch y (hshr v y hc hy)⟩
+
+/-- The setting of a pass: `rpo` is a list without repeats that contains every key a walk from
+the root reaches (any order: the order matters only for the first pass, `zero_walk`); `num`
+gives positions in it; `preds` the reversed edges; and `fuel` exceeds every position by more
+than one. -/
+structure PassSetting (succs preds : Std.HashMap String (List String)) (root : String)
+    (num : String → Nat) (rpo : List String) (rpoNum : Std.HashMap String Nat)
+    (fuel : Nat) : Prop where
+  nodup : rpo.Nodup
+  num_eq : ∀ x, rpoNum.getD x 0 = num x
+  num_idx : ∀ x ∈ rpo, num x = rpo.idxOf x
+  fuel_gt : ∀ x ∈ rpo, num x + 1 < fuel
+  preds_iff : ∀ p v, p ∈ preds.getD v [] ↔ Edge succs p v
+  reach : ∀ v ls, Walk (Edge succs) root v ls → succs.contains v = true → v ∈ rpo
+
+/-- Numbers are injective on the order. -/
+private theorem PassSetting.inj (hs : PassSetting succs preds root num rpo rpoNum fuel) :
+    ∀ x y, x ∈ rpo → y ∈ rpo → num x = num y → x = y := by
+  intro x y hx hy hxy
+  rw [hs.num_idx x hx, hs.num_idx y hy] at hxy
+  have e1 := List.getElem_idxOf (List.idxOf_lt_length_of_mem hx)
+  have e2 := List.getElem_idxOf (List.idxOf_lt_length_of_mem hy)
+  simp only [hxy] at e1
+  exact e1.symm.trans e2
+
+/-- In a list `done ++ v :: todo` with no duplicates, `x` is in `done` exactly when `x` is in
+the list and comes before `v`. -/
+private theorem idx_split {done todo : List String} {v x : String}
+    (hnd : (done ++ v :: todo).Nodup) :
+    (x ∈ done ↔ x ∈ done ++ v :: todo ∧ (done ++ v :: todo).idxOf x <
+      (done ++ v :: todo).idxOf v) := by
+  have hv : v ∉ done := fun h => by
+    have := (List.nodup_append.mp hnd).2.2 v h v List.mem_cons_self; exact this rfl
+  simp only [List.idxOf_append, hv, ↓reduceIte, List.idxOf_cons_self, Nat.zero_add]
+  constructor
+  · intro hx
+    simp only [hx, ↓reduceIte]
+    exact ⟨List.mem_append_left _ hx, List.idxOf_lt_length_of_mem hx⟩
+  · rintro ⟨-, hlt⟩
+    by_cases hx : x ∈ done
+    · exact hx
+    · simp only [hx, ↓reduceIte] at hlt; omega
+
+/-- The invariant of a pass from `σ₀`, after the prefix `done` of `rpo`. -/
+structure PassInv (succs preds : Std.HashMap String (List String)) (root : String)
+    (num : String → Nat) (rpo : List String) (k : Nat) (σ₀ : Std.HashMap String String)
+    (done : List String) (st : Std.HashMap String String × Bool) : Prop where
+  inv : IdomInv succs root num rpo st.1
+  shrink : ∀ x y, σ₀.contains x = true → Anc st.1 root x y → Anc σ₀ root x y
+  grow : ∀ x, σ₀.contains x = true → st.1.contains x = true
+  new : ∀ x, st.1.contains x = true → σ₀.contains x = true ∨ x ∈ done
+  done_bound : ∀ v ∈ done, Bound succs root num k st.1 v
+  prev_bound : ∀ v ∈ rpo, Bound succs root num (k - 1) st.1 v
+  same : st.2 = false → st.1 = σ₀
+
+/-- **One step of a pass.** Processing the next node of `rpo` keeps the pass invariant, and
+gives that node `Bound` at `k`: if a walk from the root to it has fewer than `k` retreating
+edges, it is mapped and the walk contains its whole chain. -/
+private theorem PassInv.step (hs : PassSetting succs preds root num rpo rpoNum fuel) {k : Nat}
+    {σ₀ : Std.HashMap String String} {done todo : List String} {v : String}
+    {st : Std.HashMap String String × Bool}
+    (hsplit : rpo = done ++ v :: todo)
+    (hfirst : ∀ w ∈ rpo, σ₀.contains w = false → ∀ x, σ₀.contains x = true → num x < num w)
+    (h : PassInv succs preds root num rpo k σ₀ done st) :
+    PassInv succs preds root num rpo k σ₀ (done ++ [v])
+      (Dom.passStep preds root rpoNum fuel st v) := by
+  have hv : v ∈ rpo := by rw [hsplit]; exact List.mem_append_right _ List.mem_cons_self
+  have hnd : (done ++ v :: todo).Nodup := hsplit ▸ hs.nodup
+  have hdone : ∀ x, x ∈ done ↔ x ∈ rpo ∧ num x < num v := by
+    intro x
+    rw [idx_split hnd, ← hsplit]
+    constructor
+    · rintro ⟨hx, hlt⟩; exact ⟨hx, by rw [hs.num_idx x hx, hs.num_idx v hv]; exact hlt⟩
+    · rintro ⟨hx, hlt⟩; exact ⟨hx, by rw [hs.num_idx x hx, hs.num_idx v hv] at hlt; exact hlt⟩
+  have ht := h.inv.tree
+  have hfuel : ∀ x, st.1.contains x = true → num x + 1 < fuel := fun x hx =>
+    hs.fuel_gt x (h.inv.sub x hx)
+  -- For a walk to `v` with fewer than `k` retreats, its last predecessor is processed and its
+  -- chain lies on the walk.
+  have hlast : ∀ ls, Walk (Edge succs) root v ls → retreats num ls < k → v ≠ root →
+      ∃ u ls', ls = v :: ls' ∧ Edge succs u v ∧ st.1.contains u = true ∧
+        ∀ y, Anc st.1 root u y → y ∈ ls' := by
+    intro ls hw hr hvr
+    cases hw with
+    | refl => exact absurd rfl hvr
+    | @step u _ ls' hw' he =>
+      obtain ⟨rest, rfl⟩ := hw'.head
+      have hu : u ∈ rpo := hs.reach u _ hw' (contains_of_edge he)
+      rw [retreats_step] at hr
+      by_cases hle : num v ≤ num u
+      · simp only [hle, ↓reduceIte] at hr
+        obtain ⟨hc, hch⟩ := h.prev_bound u hu _ hw' (by omega)
+        exact ⟨u, _, rfl, he, hc, hch⟩
+      · simp only [hle, ↓reduceIte, Nat.zero_add] at hr
+        obtain ⟨hc, hch⟩ := h.done_bound u ((hdone u).mpr ⟨hu, by omega⟩) _ hw' hr
+        exact ⟨u, _, rfl, he, hc, hch⟩
+  have hrootB : Bound succs root num k st.1 root := fun ls hw _ =>
+    ⟨ht.root_mem, fun y hy => by rw [hy.root_eq]; exact hw.start_mem⟩
+  -- The pieces that do not change when the state does not.
+  have keep : ∀ (hvb : Bound succs root num k st.1 v),
+      PassInv succs preds root num rpo k σ₀ (done ++ [v]) st := fun hvb =>
+    ⟨h.inv, h.shrink, h.grow, fun x hx => (h.new x hx).imp_right (List.mem_append_left _),
+      fun w hw => by
+        rcases List.mem_append.mp hw with hw | hw
+        · exact h.done_bound w hw
+        · rw [List.mem_singleton.mp hw]; exact hvb,
+      h.prev_bound, h.same⟩
+  unfold Dom.passStep
+  by_cases hvr : v = root
+  · subst hvr; simp only [beq_self_eq_true, ↓reduceIte]; exact keep hrootB
+  · have hvr' : (v == root) = false := by simpa using hvr
+    simp only [hvr', Bool.false_eq_true, ↓reduceIte]
+    have hseed : ∀ s, st.1[v]? = some s → st.1.contains s = true := fun s e => by
+      have hcv : st.1.contains v = true := by
+        rw [Std.HashMap.contains_eq_isSome_getElem?, e]; rfl
+      have : s = st.1.getD v v := by rw [Std.HashMap.getD_eq_getD_getElem?, e]; rfl
+      rw [this]; exact (ht.parent v hcv hvr).1
+    have hspec := candidate_spec ht hs.num_eq hfuel (preds.getD v []) st.1[v]? hseed
+    split
+    · -- No candidate: no walk with few retreats reaches `v`.
+      rename_i hnone
+      rw [hnone] at hspec
+      refine keep fun ls hw hr => ?_
+      obtain ⟨u, -, -, he, hc, -⟩ := hlast ls hw hr hvr
+      have := hspec.2 u ((hs.preds_iff u v).mpr he)
+      rw [hc] at this; cases this
+    · rename_i n hn
+      rw [hn] at hspec
+      obtain ⟨hnc, hanc⟩ := hspec
+      -- From a walk's last predecessor, the candidate's chain lies on the walk.
+      have hnchain : ∀ ls, Walk (Edge succs) root v ls → retreats num ls < k →
+          ∃ ls', ls = v :: ls' ∧ ∀ y, Anc st.1 root n y → y ∈ ls' := by
+        intro ls hw hr
+        obtain ⟨u, ls', e, he, hc, hch⟩ := hlast ls hw hr hvr
+        exact ⟨ls', e, fun y hy => hch y (((hanc y).mp hy).2 u ((hs.preds_iff u v).mpr he) hc)⟩
+      split
+      · -- The candidate is the current parent.
+        rename_i heq
+        have heq' : st.1[v]? = some n := by simpa using heq
+        refine keep fun ls hw hr => ?_
+        obtain ⟨ls', e, hch⟩ := hnchain ls hw hr
+        have hcv : st.1.contains v = true := by
+          rw [Std.HashMap.contains_eq_isSome_getElem?, heq']; rfl
+        refine ⟨hcv, fun y hy => ?_⟩
+        rw [e]
+        cases hy with
+        | refl => exact List.mem_cons_self
+        | up _ h' =>
+          have : st.1.getD v v = n := by rw [Std.HashMap.getD_eq_getD_getElem?, heq']; rfl
+          rw [this] at h'
+          exact List.mem_cons_of_mem _ (hch y h')
+      · -- An update.
+        have hcond : st.1.contains v = true ∨
+            ∀ p ∈ preds.getD v [], st.1.contains p = true → num p < num v := by
+          by_cases hcv : st.1.contains v = true
+          · exact .inl hcv
+          · right
+            intro p hp hpc
+            have hcv0 : σ₀.contains v = false := by
+              cases e : σ₀.contains v
+              · rfl
+              · exact absurd (h.grow v e) hcv
+            rcases h.new p hpc with h0 | hd
+            · exact hfirst v hv hcv0 p h0
+            · exact ((hdone p).mp hd).2
+        obtain ⟨hI', hshr, hvch⟩ := IdomInv.update h.inv hs.num_eq hfuel hs.inj
+          (fun p hp => (hs.preds_iff p v).mp hp) hv hvr hcond hn
+        have hgrow : ∀ x, st.1.contains x = true → (st.1.insert v n).contains x = true :=
+          fun x hx => by rw [Std.HashMap.contains_insert]; simp [hx]
+        refine ⟨hI', fun x y hx hy => h.shrink x y hx (hshr x y (h.grow x hx) hy),
+          fun x hx => hgrow x (h.grow x hx), fun x hx => ?_, fun w hw => ?_,
+          fun w hw => (h.prev_bound w hw).mono hgrow hshr, fun e => by cases e⟩
+        · rw [Std.HashMap.contains_insert] at hx
+          simp only [Bool.or_eq_true, beq_iff_eq] at hx
+          rcases hx with rfl | hx
+          · exact .inr (List.mem_append_right _ (List.mem_singleton.mpr rfl))
+          · exact (h.new x hx).imp_right (List.mem_append_left _)
+        · rcases List.mem_append.mp hw with hw | hw
+          · exact (h.done_bound w hw).mono hgrow hshr
+          · rw [List.mem_singleton.mp hw]
+            intro ls hwk hr
+            obtain ⟨ls', e, hch⟩ := hnchain ls hwk hr
+            refine ⟨by rw [Std.HashMap.contains_insert]; simp, fun y hy => ?_⟩
+            rw [e]
+            rcases (hvch y).mp hy with rfl | hy
+            · exact List.mem_cons_self
+            · exact List.mem_cons_of_mem _ (hch y hy)
+
+/-- A whole pass keeps the invariant and gives every node of `rpo` `Bound` at `k`: if a walk
+from the root to the node has fewer than `k` retreating edges, the node is mapped and the walk
+contains its whole chain. -/
+theorem PassInv.fold (hs : PassSetting succs preds root num rpo rpoNum fuel) {k : Nat}
+    {σ₀ : Std.HashMap String String}
+    (hfirst : ∀ w ∈ rpo, σ₀.contains w = false → ∀ x, σ₀.contains x = true → num x < num w) :
+    ∀ (todo done : List String) (st : Std.HashMap String String × Bool), rpo = done ++ todo →
+      PassInv succs preds root num rpo k σ₀ done st →
+      PassInv succs preds root num rpo k σ₀ rpo
+        (todo.foldl (Dom.passStep preds root rpoNum fuel) st) := by
+  intro todo
+  induction todo with
+  | nil => intro done st e h; rw [List.foldl_nil]; rw [List.append_nil] at e; rw [e]; exact e ▸ h
+  | cons v todo ih =>
+    intro done st e h
+    rw [List.foldl_cons]
+    exact ih (done ++ [v]) _ (by rw [e]; simp) (h.step hs e hfirst)
+
+end pass
 
 end -- public section
 
