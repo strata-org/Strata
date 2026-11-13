@@ -34,9 +34,10 @@ nearest common ancestor is `0`, so the update keeps `0` as the parent of `2`; ye
 Number the nodes by their position in the reverse postorder; the chain of `v` is
 `v, idom v, idom (idom v), …, root`. The proof has three steps.
 
-1. Every update keeps four invariants: the mapped nodes are reachable and include the root;
-  each parent has a smaller number than its child; each chain contains every dominator of its
-  node; and a dominator of `v` that lies on the chain of some `y` on `v`'s chain dominates `y`.
+1. Every update keeps four invariants: the map is a tree (the root maps to itself; each parent
+  has a smaller number than its child); the mapped nodes are in the reverse postorder; each chain
+  contains every dominator of its node; and a dominator of `v` that lies on the chain of some `y`
+  on `v`'s chain dominates `y`.
   Because an update starts from the node's current parent, chains only shrink.
 2. After pass `k`, the chain of `v` lies on every walk from the root to `v` with fewer than `k`
   retreating edges (edges `u → w` where `w`'s number is at most `u`'s).
@@ -62,6 +63,7 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
   immediate dominators, for one CFG and for all CFGs.
 * `ComputeIdomsCorrectFor.of_targets`: the statement depends only on the entry and on each block's
   label and branch targets (`succMapWith_map_targets`, `predMapWith_map_targets`).
+* `IdomInv.update`: one update keeps the four invariants and only shrinks chains.
 -/
 
 namespace Imperative
@@ -560,6 +562,250 @@ theorem ComputeIdomsCorrectFor.of_targets {P P' : PureExpr} {CmdT CmdT' : Type}
   unfold ComputeIdomsCorrectFor at h ⊢
   rw [← hl, ← hs, ← hi, ← he]
   exact h
+
+/-! ## Changing one parent -/
+
+section insert
+variable {idom : Std.HashMap String String} {root : String} {num : String → Nat}
+  {v n : String}
+
+/-- Looking up `x` (defaulting to `x` itself) after setting `v`'s parent to `n` gives `n` if
+`v = x`, and the old lookup otherwise. -/
+private theorem parent_insert (x : String) :
+    (idom.insert v n).getD x x = if v = x then n else idom.getD x x := by
+  rw [Std.HashMap.getD_insert]; simp
+
+/-- After setting `v`'s parent, the map holds `x` exactly when `x` is `v` or the old map
+held `x`. -/
+private theorem contains_insert_iff (x : String) :
+    (idom.insert v n).contains x = true ↔ v = x ∨ idom.contains x = true := by
+  rw [Std.HashMap.contains_insert]; simp
+
+/-- A chain that does not reach `v` does not change. -/
+private theorem Anc.insert_avoid (h : TreeOK idom root num) {x y : String}
+    (hx : idom.contains x = true) (hnv : ¬ Anc idom root x v) :
+    Anc (idom.insert v n) root x y ↔ Anc idom root x y := by
+  constructor
+  · intro hxy
+    induction hxy with
+    | refl => exact .refl _
+    | @up x y hne _ ih =>
+      have hxv : v ≠ x := fun e => hnv (e ▸ .refl _)
+      rw [parent_insert] at ih; simp only [hxv, ↓reduceIte] at ih
+      exact .up hne (ih (h.parent x hx hne).1 fun hpv => hnv (.up hne hpv))
+  · intro hxy
+    induction hxy with
+    | refl => exact .refl _
+    | @up x y hne _ ih =>
+      have hxv : v ≠ x := fun e => hnv (e ▸ .refl _)
+      refine .up hne ?_
+      rw [parent_insert]; simp only [hxv, ↓reduceIte]
+      exact ih (h.parent x hx hne).1 fun hpv => hnv (.up hne hpv)
+
+/-- The part of a chain below `v` does not change. -/
+private theorem Anc.insert_seg (h : TreeOK idom root num) {x y : String}
+    (hx : idom.contains x = true) (hxy : Anc idom root x y) (hyv : Anc idom root y v) :
+    Anc (idom.insert v n) root x y := by
+  induction hxy with
+  | refl => exact .refl _
+  | @up x y hne hrest ih =>
+    have hp := (h.parent x hx hne)
+    have hxv : v ≠ x := by
+      rintro rfl
+      have := Anc.num_le h hp.1 (hrest.trans hyv)
+      omega
+    refine .up hne ?_
+    rw [parent_insert]; simp only [hxv, ↓reduceIte]
+    exact ih hp.1 hyv
+
+/-- If the new parent is an ancestor of the old one, chains only shrink. -/
+private theorem Anc.insert_shrink (h : TreeOK idom root num) (hn : idom.contains n = true)
+    (hup : idom.contains v = true → Anc idom root (idom.getD v v) n) {x y : String}
+    (hx : idom.contains x = true) (hxy : Anc (idom.insert v n) root x y) : Anc idom root x y := by
+  induction hxy with
+  | refl => exact .refl _
+  | @up x y hne _ ih =>
+    by_cases hxv : v = x
+    · subst hxv
+      rw [parent_insert] at ih; simp only [↓reduceIte] at ih
+      exact .up hne ((hup hx).trans (ih hn))
+    · rw [parent_insert] at ih; simp only [hxv, ↓reduceIte] at ih
+      exact .up hne (ih (h.parent x hx hne).1)
+
+end insert
+
+/-! ## The invariants of the fixpoint -/
+
+/-- `a` dominates `b` in the graph `succs` rooted at `root` (`WalkDominates`): every walk from
+`root` to `b` visits `a`. If no walk reaches `b`, every node dominates it. -/
+abbrev Dominates (succs : Std.HashMap String (List String)) (root a b : String) : Prop :=
+  WalkDominates succs root a b
+
+/-- A dominator of `v` other than `v` dominates each predecessor of `v`. -/
+private theorem Dominates.pred {succs : Std.HashMap String (List String)} {root a v p : String}
+    (h : Dominates succs root a v) (hav : a ≠ v) (hp : Edge succs p v) :
+    Dominates succs root a p := by
+  intro ls hw
+  have := h _ (.step hw hp)
+  rcases List.mem_cons.mp this with e | e
+  · exact absurd e hav
+  · exact e
+
+/-- What holds of the immediate-dominator map after every update (step 1 in the module docstring):
+the map is a tree; its nodes are in `rpo`; every chain contains all dominators of its node;
+and the dominators of `x` above an ancestor `y` of `x` dominate `y`. -/
+structure IdomInv (succs : Std.HashMap String (List String)) (root : String)
+    (num : String → Nat) (rpo : List String) (idom : Std.HashMap String String) : Prop where
+  tree : TreeOK idom root num
+  sub : ∀ x, idom.contains x = true → x ∈ rpo
+  over : ∀ x, idom.contains x = true → ∀ a, Dominates succs root a x → Anc idom root x a
+  above : ∀ x, idom.contains x = true → ∀ y, Anc idom root x y → ∀ a,
+    Dominates succs root a x → Anc idom root y a → Dominates succs root a y
+
+section update
+variable {succs preds : Std.HashMap String (List String)} {root : String}
+  {num : String → Nat} {rpo : List String} {idom : Std.HashMap String String}
+  {rpoNum : Std.HashMap String Nat} {fuel : Nat} {v n : String}
+
+/-- **One update.** Updating `v` to its candidate `n` keeps the invariants; chains only shrink; and
+the new chain of `v` is `v`, then the old chain of `n` (which `candidate_spec` makes the common
+ancestors of the seed and the mapped predecessors). -/
+theorem IdomInv.update (hI : IdomInv succs root num rpo idom)
+    (hnum : ∀ x, rpoNum.getD x 0 = num x)
+    (hfuel : ∀ x, idom.contains x = true → num x + 1 < fuel)
+    (hinj : ∀ x y, x ∈ rpo → y ∈ rpo → num x = num y → x = y)
+    (hpreds : ∀ p, p ∈ preds.getD v [] → Edge succs p v)
+    (hv : v ∈ rpo) (hvr : v ≠ root)
+    (hcond : idom.contains v = true ∨
+      ∀ p ∈ preds.getD v [], idom.contains p = true → num p < num v)
+    (hc : Dom.candidate idom rpoNum fuel idom[v]? (preds.getD v []) = some n) :
+    IdomInv succs root num rpo (idom.insert v n) ∧
+    (∀ x y, idom.contains x = true → Anc (idom.insert v n) root x y → Anc idom root x y) ∧
+    (∀ y, Anc (idom.insert v n) root v y ↔ y = v ∨ Anc idom root n y) := by
+  have ht := hI.tree
+  -- The seed, when `v` is mapped, is its current parent.
+  have hseed : ∀ s, idom[v]? = some s → s = idom.getD v v := fun s e => by
+    rw [Std.HashMap.getD_eq_getD_getElem?, e]; rfl
+  have hcv_of : ∀ s, idom[v]? = some s → idom.contains v = true := fun s e => by
+    rw [Std.HashMap.contains_eq_isSome_getElem?, e]; rfl
+  have hspec := candidate_spec ht hnum hfuel (preds.getD v []) idom[v]? (fun s e => by
+    rw [hseed s e]; exact (ht.parent v (hcv_of s e) hvr).1)
+  rw [hc] at hspec
+  obtain ⟨hn, hanc⟩ := hspec
+  have hstart_of : idom.contains v = true → idom[v]? = some (idom.getD v v) := fun hcv => by
+    rw [Std.HashMap.getD_eq_getD_getElem?]
+    rw [Std.HashMap.contains_eq_isSome_getElem?] at hcv
+    cases e : idom[v]? with
+    | none => rw [e] at hcv; cases hcv
+    | some _ => rfl
+  -- Is some predecessor processed, when `v` is not?
+  have hpred_ex : idom.contains v = false →
+      ∃ p ∈ preds.getD v [], idom.contains p = true := by
+    intro hcv
+    refine Classical.byContradiction fun hno => ?_
+    have hnv : Anc idom root n v := (hanc v).mpr
+      ⟨(fun s e => by have := hcv_of s e; rw [hcv] at this; cases this),
+       (fun p hp hpc => absurd ⟨p, hp, hpc⟩ hno)⟩
+    have := hnv.mem ht hn
+    rw [hcv] at this; cases this
+  have hnn := (hanc n).mp (.refl n)
+  have hn_num : num n < num v := by
+    by_cases hcv : idom.contains v = true
+    · have := hnn.1 _ (hstart_of hcv)
+      have h1 := (Anc.num_le ht (ht.parent v hcv hvr).1 this).1
+      have h2 := (ht.parent v hcv hvr).2
+      omega
+    · have hcv' : idom.contains v = false := by simpa using hcv
+      obtain ⟨p, hp, hpc⟩ := hpred_ex hcv'
+      have h1 := (Anc.num_le ht hpc (hnn.2 p hp hpc)).1
+      have h2 := hcond.resolve_left hcv p hp hpc
+      omega
+  have hup : idom.contains v = true → Anc idom root (idom.getD v v) n := fun hcv =>
+    hnn.1 _ (hstart_of hcv)
+  have hnv : ¬ Anc idom root n v := fun h' => by
+    have := (Anc.num_le ht hn h').1; omega
+  -- The new tree.
+  have ht' : TreeOK (idom.insert v n) root num := by
+    refine ⟨?_, ht.root_num, fun x hx hxr => ?_, fun x y hx hy hxy => ?_⟩
+    · rw [Std.HashMap.getElem?_insert]
+      simp only [beq_iff_eq, hvr, ↓reduceIte, ht.root_self]
+    · rw [contains_insert_iff] at hx
+      rw [parent_insert]
+      by_cases hxv : v = x
+      · subst hxv; simp only [↓reduceIte]
+        exact ⟨(contains_insert_iff n).mpr (.inr hn), hn_num⟩
+      · simp only [hxv, ↓reduceIte]
+        have hx' := hx.resolve_left hxv
+        exact ⟨(contains_insert_iff _).mpr (.inr (ht.parent x hx' hxr).1), (ht.parent x hx' hxr).2⟩
+    · rw [contains_insert_iff] at hx hy
+      have hxr : x ∈ rpo := hx.elim (fun e => e ▸ hv) (hI.sub x)
+      have hyr : y ∈ rpo := hy.elim (fun e => e ▸ hv) (hI.sub y)
+      exact hinj x y hxr hyr hxy
+  have hshrink : ∀ x y, idom.contains x = true → Anc (idom.insert v n) root x y →
+      Anc idom root x y := fun x y hx hxy => Anc.insert_shrink ht hn hup hx hxy
+  have hvchain : ∀ y, Anc (idom.insert v n) root v y ↔ y = v ∨ Anc idom root n y := by
+    intro y
+    constructor
+    · intro hy
+      cases hy with
+      | refl => exact .inl rfl
+      | up _ h' =>
+        rw [parent_insert] at h'; simp only [↓reduceIte] at h'
+        exact .inr ((Anc.insert_avoid ht hn hnv).mp h')
+    · rintro (rfl | hy)
+      · exact .refl _
+      · refine .up hvr ?_
+        rw [parent_insert]; simp only [↓reduceIte]
+        exact (Anc.insert_avoid ht hn hnv).mpr hy
+  -- Over-approximation at `v`.
+  have hover_v : ∀ a, Dominates succs root a v → Anc (idom.insert v n) root v a := by
+    intro a ha
+    rw [hvchain]
+    by_cases hav : a = v
+    · exact .inl hav
+    · refine .inr ((hanc a).mpr ⟨fun s e => ?_, fun p hp hpc => ?_⟩)
+      · rw [hseed s e]
+        exact (hI.over v (hcv_of s e) a ha).of_ne hav
+      · exact hI.over p hpc a (ha.pred hav (hpreds p hp))
+  refine ⟨⟨ht', fun x hx => ?_, fun x hx a ha => ?_, fun x hx y hxy a ha hya => ?_⟩,
+    hshrink, hvchain⟩
+  · rw [contains_insert_iff] at hx
+    exact hx.elim (fun e => e ▸ hv) (hI.sub x)
+  · rw [contains_insert_iff] at hx
+    by_cases hxv : v = x
+    · subst hxv; exact hover_v a ha
+    · have hx' := hx.resolve_left hxv
+      have hold := hI.over x hx' a ha
+      by_cases hxv' : Anc idom root x v
+      · rcases Nat.le_total (num v) (num a) with hle | hle
+        · exact Anc.insert_seg ht hx' hold (Anc.linear ht hx' hxv' hold hle)
+        · have hva : Anc idom root v a := Anc.linear ht hx' hold hxv' hle
+          have hdv : Dominates succs root a v := hI.above x hx' v hxv' a ha hva
+          exact (Anc.insert_seg ht hx' hxv' (.refl v)).trans (hover_v a hdv)
+      · exact (Anc.insert_avoid ht hx' hxv').mpr hold
+  · rw [contains_insert_iff] at hx
+    by_cases hxv : v = x
+    · subst hxv
+      rcases (hvchain y).mp hxy with rfl | hny
+      · exact ha
+      · have hy := hny.mem ht hn
+        have hyv : ¬ Anc idom root y v := fun h' => hnv (hny.trans h')
+        have hya' := (Anc.insert_avoid ht hy hyv).mp hya
+        by_cases hcv : idom.contains v = true
+        · have hvy : Anc idom root v y := .up hvr ((hup hcv).trans hny)
+          exact hI.above v hcv y hvy a ha hya'
+        · obtain ⟨p, hp, hpc⟩ := hpred_ex (by simpa using hcv)
+          have hpy : Anc idom root p y := (hnn.2 p hp hpc).trans hny
+          have hav : a ≠ v := by
+            rintro rfl
+            exact hyv hya'
+          exact hI.above p hpc y hpy a (ha.pred hav (hpreds p hp)) hya'
+    · have hx' := hx.resolve_left hxv
+      have hxy' := hshrink x y hx' hxy
+      have hy := hxy'.mem ht hx'
+      exact hI.above x hx' y hxy' a ha (hshrink y a hy hya)
+
+end update
 
 end -- public section
 
