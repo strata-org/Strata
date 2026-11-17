@@ -58,6 +58,12 @@ inductive Expr where
   | eq (lhs rhs : Expr)
   deriving Repr, Inhabited
 
+/-- A key of an `opaque` value, with its type. -/
+structure OpaqueKey where
+  value : Expr
+  ty : Ty
+  deriving Repr, Inhabited
+
 inductive Cmd where
   | init (name : String) (ty : Ty) (value : Option Expr) (source : Strata.FileRange)
   | set (name : String) (value : Option Expr) (source : Strata.FileRange)
@@ -75,6 +81,9 @@ inductive Cmd where
   | call (lhs : List String) (proc : String) (args : List Expr) (source : Strata.FileRange)
   | virtualCall (lhs : List String) (owner method : String) (args : List Expr) (source : Strata.FileRange)
   | throw (exn : Expr) (summary : Option String) (source : Strata.FileRange)
+  /-- `lhs` gets an unspecified value of type `ty`, the same in a run for the same `tag` and key values
+  (`Cortex.IRCmd.opaque`). -/
+  | opaque (lhs : String) (ty : Ty) (tag : String) (keys : List OpaqueKey) (source : Strata.FileRange)
   deriving Repr, Inhabited
 
 inductive Transfer where
@@ -359,6 +368,9 @@ def Cmd.toCortex : Cmd → Except String IRCmd
     return .throw (← e.toCore) (match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md)
+  | .opaque x ty tag keys src => do
+    let keys ← keys.mapM fun k => return (← k.value.toCore, k.ty.toLTy)
+    return .opaque (ident x) ty.toLTy tag keys (mdOf src)
 
 def Transfer.toCortex : Transfer → Except String (DetTransferCmd Cortex.Label Core.Expression)
   | .goto l src => pure (.goto l (mdOf src))
@@ -555,6 +567,7 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
     { composites, covariantArrays := p.covariantArrays, arrayParents := p.arrayParents, constrained, procedures,
       globals, globalInit }
   program.checkHandlers
+  program.checkOpaque
   return program
 
 private partial def deserializeProgram : ByteArray → Except Std.Format Program :=

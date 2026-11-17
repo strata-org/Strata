@@ -40,10 +40,11 @@ def cmdExprs : IRCmd → List Expr
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
   | .new .. => []
+  | .opaque _ _ _ keys _ => keys.map (·.1)
 
 def cmdWrites : IRCmd → List String
   | .cmd (.init x ..) | .cmd (.set x ..) | .cast x .. | .new x .. | .readField x .. | .instanceOf x .. => [x.name]
-  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. => [x.name]
+  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. | .opaque x .. => [x.name]
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
   | _ => []
 

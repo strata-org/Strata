@@ -76,6 +76,19 @@ def callArgs (sig : Option Sig) (lhs : List Core.Expression.Ident) (args : List 
     termination_by is.length
     return merge (s.inputs.zip ins) outs
 
+/-- The Core function an `opaque` command of `tag` applies: uninterpreted, so values of equal keys are
+equal, and nothing else is known. -/
+def opaqueFunction (tag : String) : String := s!"$opaque:{tag}"
+
+/-- The uninterpreted function of each `opaque` tag in `ps`, with its key and value types. -/
+def opaqueFunctions (ps : List Procedure) : Except String (List Core.Decl) :=
+  (opaqueSigs ps).mapM fun (tag, kts, ty) => do
+    let f : Core.Function :=
+      { name := ⟨opaqueFunction tag, ()⟩
+        inputs := (← kts.mapM toMono).zipIdx.map fun (t, i) => (⟨s!"k{i}", ()⟩, t)
+        output := ← toMono ty }
+    return Core.Decl.func f .empty
+
 def toCoreCmd (sigs : Std.HashMap String Sig) : IRCmd → Except String Core.Command
   | .cmd c => .ok (.cmd c)
   | .call lhs p args md => do
@@ -89,6 +102,7 @@ def toCoreCmd (sigs : Std.HashMap String Sig) : IRCmd → Except String Core.Com
   | .newArray .. | .readElem .. | .writeElem .. | .arrayLength .. | .instanceOfComponent .. =>
     .error "Cortex array commands are not lowered to Core"
   | .throw .. => .error "Cortex `throw` must be lowered before Core"
+  | .opaque x _ tag keys md => .ok (.cmd (.set x (.det (mkCall (opaqueFunction tag) (keys.map (·.1)))) md))
 
 /-- The Core header of a procedure: its name and its parameters with monomorphic
 types. A body may assign only its outputs and its locals, so an assigned input
@@ -234,7 +248,10 @@ def programToCore : Program → Except String Core.Program
       | .procedure p => decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) p.md]
       if lastFunc == some i then
         decls := decls ++ axioms
-    let core : Core.Program := { decls }
+    let funcs ← opaqueFunctions (prog.decls.filterMap fun | .procedure p => some p | _ => none)
+    -- The functions use the program's types and are used by its procedures.
+    let (types, rest) := decls.span fun d => d.kind == .type
+    let core : Core.Program := { decls := types ++ funcs ++ rest }
     if let .error e := Core.Transform.run core
         (Core.rejectMarkerLabels "the lowering of Cortex to Core" Core.externalAssumePrefix) then
       throw (toString e.message)

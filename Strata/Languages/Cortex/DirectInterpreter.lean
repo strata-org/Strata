@@ -99,6 +99,8 @@ inductive StopReason where
   | indexOutOfRange (index : Int) (length : Nat)
   | elementTypeMismatch (elemTy : Core.Expression.Ty) (array : LMonoTy)
   | elementNotAReference (array : LMonoTy)
+  /-- A command this interpreter does not run. -/
+  | unsupported (what : String)
   /-- `r`, located at `md` (`StopReason.locate`). -/
   | at (md : MD) (r : StopReason)
   deriving Repr, Inhabited
@@ -582,6 +584,7 @@ mutual
   | _, ρ, .throw e _ => do
     let v ← evalExpr ρ.factory ρ.store e
     pure ⟨ρ.store, ρ.heap, ρ.next, .exn v⟩
+  | _, _, .opaque .. => throw (.unsupported "opaque")
   | 0, _, .call _ _ _ _ | 0, _, .virtualCall _ _ _ _ _ => throw .fuelExhausted
   | fuel + 1, ρ, .call lhs n args md => callProc prog (run prog fuel) ρ lhs n args md
   | fuel + 1, ρ, .virtualCall lhs owner meth args md => do

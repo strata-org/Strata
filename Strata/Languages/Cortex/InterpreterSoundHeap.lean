@@ -71,6 +71,7 @@ theorem ExtE.wf {prog : UnorderedProgram} {f : CortexExpression.Factory}
   | readElem => exact hwf
   | arrayLength => exact hwf
   | instanceOfComponent => exact hwf
+  | base => exact hwf
 
 /-- `runPrepared_sound` for a program that `prepare` accepted: a successful run of its entry
 `name` is a CFG run of the reference semantics over the heap, from the empty heap, that ends in a

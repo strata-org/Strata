@@ -241,6 +241,9 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
   | .virtualCall lhs owner meth args md => do
     return .virtualCall lhs owner meth (← annotateArgs F prog C tys (← calleeInputs F prog (implName owner meth)) args) md
   | .throw e md => do return .throw (← annotateIn F prog C tys e (some F.handle)) md
+  | .opaque x ty tag keys md => do
+    let keys ← keys.mapM fun (k, t) => do return (← annotateIn F prog C tys k (some (← eraseTy F prog t)), t)
+    return .opaque x ty tag keys md
 
 def checkTransfer (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
     Imperative.DetTransferCmd Label Core.Expression → Except String (Imperative.DetTransferCmd Label Core.Expression)

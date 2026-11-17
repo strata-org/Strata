@@ -719,7 +719,8 @@ The input's state is one the relation reaches: its heap `s.heap` is a heap, clos
 read, which the output's assignment requires to be a safe reference, as closedness gives it;
 a nondeterministic `set` may keep the variable's value, which the inserted assumption then
 requires to be a safe reference, as the safe store gives it; and the inserted assumption
-evaluates `Heap.allocated` on the heap. -/
+evaluates `Heap.allocated` on the heap. The relation has no step for the `opaque` command, so this
+says nothing about one. -/
 theorem lowered_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {vars vars' : List (String × String)} (hv : VarsAgree vars' vars)
     {ts : List (String × LMonoTy)} (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1)
@@ -762,6 +763,9 @@ theorem lowered_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     exact writeField_case hrun hoff hcs htc h hwf hha hs
   | new | call | virtualCall | throw => exact hk.elim
   | newArray | readElem | writeElem | arrayLength | instanceOfComponent => cases hcs
+  | «opaque» =>
+    obtain ⟨rfl, rfl⟩ := List.cons.inj hck
+    cases h
 
 end -- public section
 

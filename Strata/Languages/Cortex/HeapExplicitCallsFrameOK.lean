@@ -219,7 +219,7 @@ theorem constrainedVars_none {Γ : UnorderedProgram} {ps : List (Core.Expression
       | .cmd (.set ..), _ | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ => exact hm
       | .readField .., _ | .writeField .., _ | .new .., _ | .newArray .., _ | .readElem .., _
       | .writeElem .., _ | .arrayLength .., _ | .instanceOf .., _ | .instanceOfComponent .., _
-      | .cast .., _ | .call .., _ | .virtualCall .., _ | .throw .., _ => exact hm
+      | .cast .., _ | .call .., _ | .virtualCall .., _ | .throw .., _ | .opaque .., _ => exact hm
   have hbs : ∀ (bs : List (Label × LBlock)) (m : List (String × String)), (∀ lb ∈ bs, ∀ x t e md,
       IRCmd.cmd (.init x t e md) ∈ lb.2.cmds → x.name = y → constrainedName? Γ t = none) →
       m.lookup y = none →

@@ -16,9 +16,9 @@ public import Strata.DL.Imperative.StmtCFGCallSemantics
 
 An event-trace small-step relation over Cortex configurations. It covers the base commands,
 the object commands, calls and virtual calls, `throw`, exception tables and the `raised`
-outcome. It has no step for the array commands. A call or a virtual call of an abstract
-procedure, one without a body or with an opaque body (`Procedure.isAbstract`), is read by the
-procedure's contract (`CallProc.abstract`).
+outcome. It has no step for the array commands or the `opaque` command. A call or a virtual
+call of an abstract procedure, one without a body or with an opaque body
+(`Procedure.isAbstract`), is read by the procedure's contract (`CallProc.abstract`).
 
 Values are Core's semantic values (`Lambda.SemValue`) and expressions evaluate by
 `Core.Expression.eval` under the factory of the environment. Evaluation types an expression by
@@ -105,6 +105,7 @@ abbrev Fac := Core.Expression.Factory
   | .instanceOf _ _ _ md | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
+  | .opaque _ _ _ _ md => md
 
 /-- The check of precondition `pre` at a call at `callMd`: located at the call, with the
 precondition's property summary. -/

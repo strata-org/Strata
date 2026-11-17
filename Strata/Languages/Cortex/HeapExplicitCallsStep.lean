@@ -221,13 +221,16 @@ theorem checkVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (Str
   · exact checkOf_chk hp (fvar_off hx) c hc
   · cases hc
 
-/-- The checked form of a command of a block that stays in it is a command of a base command, a
-field read, a field write or a type test, naming no variable with the prefix `$heap`, followed
-by checks. -/
+/-- The checked form of a command of a block that stays in it, whose head the relation runs, is a
+command of a base command, a field read, a field write or a type test, naming no variable with
+the prefix `$heap`, followed by checks. The relation has no step for the `opaque` command, so this
+says nothing about one. -/
 theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
     {rv : List String} {c₀ c : IRCmd} {tail cs : List IRCmd} (hk : LocalCmd c₀)
     (hoff : CmdOff Γ c₀) (hcs : lowerCmd Γ rv c₀ = .ok cs)
-    (hck : checkedCmd (Program.unordered Γ).ctx vars c₀ = c :: tail) :
+    (hck : checkedCmd (Program.unordered Γ).ctx vars c₀ = c :: tail)
+    {s s₁ : CState} {o : COutcome} {evs : List CEvent}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ o evs) :
     CmdOff Γ c ∧ (∀ c' ∈ tail, ChkCmd Γ c') ∧
       ((∃ b, c = .cmd b) ∨ (∃ x e r md, c = .readField x e r md) ∨
         (∃ e r w md, c = .writeField e r w md) ∨ ∃ x e t md, c = .instanceOf x e t md) ∧
@@ -303,6 +306,9 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     exact ⟨⟨hoe, hoa⟩, nofun, .inr (.inr (.inl ⟨_, _, _, _, rfl⟩)), fun _ _ _ _ h => nomatch h⟩
   | new | call | virtualCall | throw => exact hk.elim
   | newArray | readElem | writeElem | arrayLength | instanceOfComponent => cases hcs
+  | «opaque» =>
+    obtain ⟨rfl, -⟩ := List.cons.inj hck
+    cases h
 
 /-- A command that ends normally keeps the state safe. -/
 theorem step_safe {Γ : UnorderedProgram} {f : Fac}
@@ -412,7 +418,7 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
       RunsNormally (Program.unordered Γ').ctx s' pre s₁' evs' ∧
       HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ SRel Γ f ann ts rv s₁ s₁' ∧
       PostOK Γ' post s₁' := by
-  obtain ⟨hcoff, htail, hform, hinit'⟩ := checked_local hp hk hoff hcs hck
+  obtain ⟨hcoff, htail, hform, hinit'⟩ := checked_local hp hk hoff hcs hck h
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   subst hf
   obtain ⟨ho, pre, post, s₁', evs', evp, hl, hr, ht, hs₁, hrp, htp⟩ :=

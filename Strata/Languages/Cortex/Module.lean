@@ -172,6 +172,7 @@ def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) 
   | .call lhs p args md => .call lhs p (args.map g) md
   | .virtualCall lhs o meth args md => .virtualCall lhs o meth (args.map g) md
   | .throw e md => .throw (g e) md
+  | .opaque x ty tag keys md => .opaque x (t ty) tag (keys.map fun (k, kt) => (g k, t kt)) md
 
 def mapCmdExprs (g : Expr → Expr) (t : LTy → LTy) : IRCmd → IRCmd := mapCmd g t t t
 
@@ -255,7 +256,7 @@ def assignedNames : IRCmd → List String
   | .cmd (.init x ..) | .cmd (.set x ..) | .cast x .. => [x.name]
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
   | .new x .. | .readField x .. | .instanceOf x .. => [x.name]
-  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. => [x.name]
+  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. | .opaque x .. => [x.name]
   | _ => []
 
 /-- The variables that the commands of `b` declare or assign. -/
@@ -349,6 +350,7 @@ def cmdExprs : IRCmd → List Expr
   | .writeElem a i v _ _ => [a, i, v]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .new _ _ _ => []
+  | .opaque _ _ _ keys _ => keys.map (·.1)
 
 /-- The operator and type names a command uses. -/
 def ofCmd (c : IRCmd) : List String :=
@@ -357,6 +359,7 @@ def ofCmd (c : IRCmd) : List String :=
     | .writeElem _ _ _ ty _ => ofTy ty
     | .cast _ t _ _ _ | .new _ t _ | .virtualCall _ t _ _ _ => [t]
     | .readField _ _ r _ | .writeField _ r _ _ => [r.owner]
+    | .opaque _ ty _ keys _ => ofTy ty ++ keys.flatMap (ofTy ·.2)
     | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)
     | .arrayLength _ _ _ | .instanceOfComponent _ _ _ _ | .call _ _ _ _ | .throw _ _ => []
 

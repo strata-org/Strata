@@ -55,12 +55,13 @@ public section
   | .arrayLength _ a _ => [a]
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
+  | .opaque _ _ _ keys _ => keys.map (·.1)
 
 /-- The variables a command updates, which must be defined before it runs. -/
 @[expose] def _root_.Cortex.IRCmd.updated : IRCmd → List Core.Expression.Ident
   | .cmd (.set x _ _) | .new x _ _ | .readField x _ _ _ | .instanceOf x _ _ _ => [x]
   | .cast x _ _ _ _ | .newArray x _ _ _ | .readElem x _ _ _ _ | .arrayLength x _ _ => [x]
-  | .instanceOfComponent x _ _ _ => [x]
+  | .instanceOfComponent x _ _ _ | .opaque x .. => [x]
   | .call lhs .. | .virtualCall lhs .. => lhs
   | _ => []
 

@@ -172,6 +172,7 @@ def renameVars (gs : List String) (p : UnorderedProgram) : UnorderedProgram :=
     | .instanceOfComponent x o a md => .instanceOfComponent (v x) (g o) (g a) md
     | .call ls q as md => .call (ls.map v) q (as.map g) md
     | .virtualCall ls o m as md => .virtualCall (ls.map v) o m (as.map g) md
+    | .opaque x ty tag keys md => .opaque (v x) ty tag (keys.map fun (k, t) => (g k, t)) md
     | c => mapCmdExprs g id c
   { p with
     globals := p.globals.map fun (x, t) => (v x, t)
