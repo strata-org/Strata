@@ -55,7 +55,10 @@ partial def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : A
     match c with
     | .virtualCall lhs owner meth args md =>
       match prog.overriders owner meth with
-      | [] => splitBlock prog origin label (pre.push (.call lhs (implName owner meth) args md)) cs tr
+      | [] =>
+        -- The direct call never reads its receiver: the unused `instanceOf` keeps the virtual call's dereference.
+        let pre := pre.push (.instanceOf (ident testVar) (args.headD (mkFvar "")) (mono (tcon owner)) md)
+        splitBlock prog origin label (pre.push (.call lhs (implName owner meth) args md)) cs tr
       | ds => do
         let join ← freshLabel origin "$dispatch_join"
         let first ← chain origin lhs owner meth args md join ds
@@ -64,11 +67,11 @@ partial def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : A
     | _ => splitBlock prog origin label (pre.push c) cs tr
 
 def lowerBody (prog : UnorderedProgram) (b : Body) : Body :=
+  if !b.hasVirtualCall then b else
   let act : M Unit := do
     for (l, blk) in b.cfg.blocks do
       splitBlock prog l l #[] blk.cmds blk.transfer
   let ((), st) := act.run {}
-  if st.fresh == 0 then { b with cfg := { b.cfg with blocks := st.blocks.toList } } else
   let entry := "$dispatchEntry"
   let init : LBlock := { cmds := [.cmd (.init (ident testVar) (mono .bool) .nondet .empty)],
                          transfer := .goto b.cfg.entry }

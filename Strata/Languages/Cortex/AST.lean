@@ -249,10 +249,11 @@ where
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
 
+@[expose] def Body.hasVirtualCall (b : Body) : Bool :=
+  b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall
+
 @[expose] def UnorderedProgram.hasVirtualCall (p : UnorderedProgram) : Bool :=
-  p.procedures.any fun pr => match pr.body with
-    | some b => b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall
-    | none => false
+  p.procedures.any (·.body.any Body.hasVirtualCall)
 
 /-- Whether `h` catches a thrown object of type `ty`. -/
 @[expose] def Handler.catches (p : UnorderedProgram) (h : Handler) (ty : Lambda.LMonoTy) : Bool :=
