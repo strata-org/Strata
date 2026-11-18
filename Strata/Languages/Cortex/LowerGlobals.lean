@@ -72,6 +72,7 @@ def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
   -- must reach the procedure like the ones its body reads.
   let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => transferExprs blk.transfer)
     ++ p.requires.map (·.cond)
+    ++ b.invariants.flatMap fun inv => inv.invariants.map (·.2)
   let ensures := p.ensures.map (·.cond)
   let reads := gs.filter fun g => exprs.any (fvarsOf · |>.contains g) ||
     ensures.any fun e =>

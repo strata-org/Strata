@@ -39,7 +39,7 @@ meta def describe : IRCmd → String
 
 /-- A body of one block running `cmds`. -/
 meta def oneBlock (cmds : List IRCmd) : Body :=
-  ⟨{ entry := "l", blocks := [("l", { cmds, transfer := .finish .empty })] }, [], false⟩
+  ⟨{ entry := "l", blocks := [("l", { cmds, transfer := .finish .empty })] }, [], false, []⟩
 
 /-- `p(a : Ref) returns (r : Ref)`: declares `x : Ref` and `n : int` without values, and
 gives `r` and `n` arbitrary values. -/

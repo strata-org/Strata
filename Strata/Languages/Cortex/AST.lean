@@ -107,12 +107,18 @@ structure Handler where
 
 abbrev ExnTable := List Handler
 
+structure LoopInvariants where
+  header : Label
+  invariants : List (String × Expr)
+  mds : List MD := []
+
 structure Body where
   cfg : DetCFG Core.Expression IRCmd
   handlers : ExnTable
   /-- An opaque body is not run by a call: a call of its procedure takes the procedure's
   contract, as for a procedure without a body, as Core's opaque bodies. -/
   isOpaque : Bool := false
+  invariants : List LoopInvariants := []
 
 /-- A precondition over a procedure's inputs: checked at each call, with the
 call's location and this precondition's property summary, and assumed by the

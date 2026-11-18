@@ -29,7 +29,8 @@ public section
 
 /-- The variables that `b` mentions outside of their own declaration. -/
 private def mentioned (b : Body) : VarSet :=
-  let s := b.cfg.blocks.foldl (init := ({} : VarSet)) fun s (_, blk) =>
+  let s := b.cfg.blocks.foldl (init := ({} : VarSet)) fun s (l, blk) =>
+    let s := s.insertMany (invariantUses b l)
     let s := blk.cmds.foldl (init := s) fun s c =>
       let s := s.insertMany (cmdUses c)
       match c with

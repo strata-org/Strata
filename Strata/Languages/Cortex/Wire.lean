@@ -90,12 +90,25 @@ structure Handler where
   source : Strata.FileRange
   deriving Repr, Inhabited
 
+structure Invariant where
+  name : String
+  cond : Expr
+  summary : Option String
+  source : Strata.FileRange
+  deriving Repr, Inhabited
+
+structure LoopInvariants where
+  header : String
+  invariants : List Invariant
+  deriving Repr, Inhabited
+
 structure Body where
   entry : String
   blocks : List Block
   handlers : List Handler
   /-- Whether the body is opaque: a call takes the procedure's contract. -/
   isOpaque : Bool := false
+  invariants : List LoopInvariants := []
   deriving Repr, Inhabited
 
 structure Param where
@@ -308,7 +321,17 @@ def Body.toCortex (proc : String) (b : Body) : Except String Cortex.Body := do
   let handlers := b.handlers.map fun h =>
     ({ covered := h.covered, catchType := h.catchType, binder := ident h.binder, target := h.target,
        md := mdOf h.source } : Cortex.Handler)
-  return { cfg := { entry := b.entry, blocks }, handlers, isOpaque := b.isOpaque }
+  let sums := fun (s : Option String) (source : Strata.FileRange) =>
+    match s with
+    | some s => (mdOf source).pushElem MetaData.propertySummary (.msg s)
+    | none => mdOf source
+  let invariants ← b.invariants.mapM fun inv => do
+    let conds ← inv.invariants.mapM fun i => do return (i.name, ← i.cond.toCore)
+    return ({ header := inv.header, invariants := conds,
+              mds := inv.invariants.map fun i => sums i.summary i.source } : Cortex.LoopInvariants)
+  for inv in invariants do
+    unless labels.contains inv.header do throw s!"'{proc}': loop invariants name unknown block '{inv.header}'"
+  return { cfg := { entry := b.entry, blocks }, handlers, isOpaque := b.isOpaque, invariants }
 
 /-- `globals` are the program's global names. Lowering matches a variable to a global by its
 name, so a parameter or local may not have one. -/

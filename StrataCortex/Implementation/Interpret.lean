@@ -216,13 +216,9 @@ def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup :
         | none => errors := errors.push (p.name, s!"{summary} does not hold, at a check with no source location")
   return { diagnostics := out.toList.eraseDups.toArray, errors := errors.toList.eraseDups.toArray }
 
-/-- Run every `entry` procedure of a Laurel program on the Cortex interpreter,
-as `interpretProgram` does. The error is the reason the program could not be
-run at all: it does not resolve, Cortex does not accept it, or it has no
-`entry` procedure. -/
-def interpretEntries (program : LaurelProgram) (fuel : Nat := 10000)
-    (options : LaurelTranslateOptions := {}) :
-    Except String InterpretOutcome := do
+def laurelToCortexForRun (program : LaurelProgram)
+    (options : LaurelTranslateOptions := {}) (reachableOnly : Bool := true) :
+    Except String Cortex.UnorderedProgram := do
   let (resolved, model, _) ← match resolveLaurel options program with
     | .ok r => pure r
     | .error ds => throw s!"Laurel resolution failed: {ds.map (·.message)}"
@@ -240,9 +236,19 @@ def interpretEntries (program : LaurelProgram) (fuel : Nat := 10000)
     (mapLaurelProgramProceduresM (mapProcedureBodiesM RestructureGotos.structureBody) resolved).run {}
   if st.diags.any (·.kind != .warning) then
     throw s!"Laurel to Cortex translation failed: {st.diags.map (·.message)}"
-  let (mod?, diags) := FromLaurel.run model resolved options.overflowChecks (uncheck := false)
+  let (mod?, diags) := FromLaurel.run model resolved options.overflowChecks (uncheck := false) (reachableOnly := reachableOnly)
   let some m := mod?
     | throw s!"Laurel to Cortex translation failed: {diags.map (·.message)}"
+  pure m
+
+/-- Run every `entry` procedure of a Laurel program on the Cortex interpreter,
+as `interpretProgram` does. The error is the reason the program could not be
+run at all: it does not resolve, Cortex does not accept it, or it has no
+`entry` procedure. -/
+def interpretEntries (program : LaurelProgram) (fuel : Nat := 10000)
+    (options : LaurelTranslateOptions := {}) :
+    Except String InterpretOutcome := do
+  let m ← laurelToCortexForRun program options
   unless m.procedures.any isEntry do
     throw "no entry point found: mark a procedure with `entry` in the Laurel source, or pass --entry <proc>"
   interpretProgram m fuel

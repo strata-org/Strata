@@ -154,7 +154,7 @@ private inductive BridgeRel (Γ : UnorderedProgram)
 /-- A Cortex run to `terminal` over `liftCFG g`, with no postconditions, has a
 corresponding CFG run whose trace its own trace wraps. -/
 private theorem bridge_fwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.ensures = [])
-    (hv : fr.vars = constrainedVars Γ [] (some ⟨liftCFG g, [], false⟩)) (hx : fr.exits = [])
+    (hv : fr.vars = constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩)) (hx : fr.exits = [])
     {c ε c'} (hrun : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c ε c') :
     ∀ {d ρ'}, c' = .terminal ρ' → BridgeRel Γ g fr h c d →
       ∃ τ, ε = τ.map .std ∧ StepCFGStarE Core.Expression (SafeEvalCmdE h) d τ
@@ -176,7 +176,7 @@ private theorem bridge_fwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
           Option.map_eq_some_iff.1 ((lookup_map_snd liftBlock t _).symm.trans hl)
         rw [blockCmds_liftBlock hx, hv] at ih
         obtain ⟨τ, rfl, hτ⟩ := ih hc (.inBlock t _ b.transfer ρ)
-        have hl' := (lookup_map_snd (eraseBlock Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false⟩)))
+        have hl' := (lookup_map_snd (eraseBlock Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩)))
           t g.blocks).trans (congrArg _ hb')
         exact ⟨[] ++ τ, rfl, .step _ _ _ _ _ (.fetch hl') hτ⟩
     | inBlock t cs tr ρ =>
@@ -217,7 +217,7 @@ private theorem bridge_fwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
 /-- A CFG run to `.terminal` over `eraseCFG Γ g` has a corresponding Cortex run over
 `liftCFG g`, with no postconditions, whose trace wraps the CFG trace. -/
 private theorem bridge_bwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.ensures = [])
-    (hv : fr.vars = constrainedVars Γ [] (some ⟨liftCFG g, [], false⟩)) (hx : fr.exits = [])
+    (hv : fr.vars = constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩)) (hx : fr.exits = [])
     {d τ d'} (hrun : StepCFGStarE Core.Expression (SafeEvalCmdE h) d τ d') :
     ∀ {c ρ'}, d' = .terminal ρ' → BridgeRel Γ g fr h c d →
       ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c (τ.map .std) (.terminal ρ') := by
@@ -272,7 +272,7 @@ from the entry of the erased CFG to `.terminal ρ'` emitting `τ` whose command 
 of the whole run. -/
 theorem cortex_traceStar_iff_cfg {prog : Program} {g : DetCFG Core.Expression (Cmd Core.Expression)}
     {st : Frame} {ρ ρ' : Imperative.Env Core.Expression} {τ : Trace Core.Expression}
-    (hb : st.body = ⟨liftCFG g, [], false⟩) (he : st.ensures = []) :
+    (hb : st.body = ⟨liftCFG g, [], false, []⟩) (he : st.ensures = []) :
     (EventLang.cortex prog).traceStar ((EventLang.cortex prog).stmtCfg st ρ) (τ.map .std)
         (.terminal ρ') ↔
       StepCFGStarE Core.Expression (SafeEvalCmdE (entryHeap ρ.factory ρ.store))
@@ -280,7 +280,7 @@ theorem cortex_traceStar_iff_cfg {prog : Program} {g : DetCFG Core.Expression (C
   have hcfg : st.body.cfg = liftCFG g := by rw [hb]
   have hentry : st.body.cfg.entry = g.entry := by rw [hcfg]; rfl
   have hv : (st.toFr prog.ctx (entryOld prog.ctx st.inputs st.outputs ρ.store)).vars =
-      constrainedVars prog.ctx [] (some ⟨liftCFG g, [], false⟩) := by
+      constrainedVars prog.ctx [] (some ⟨liftCFG g, [], false, []⟩) := by
     simp only [Frame.toFr, hb]
   simp only [EventLang.cortex, hentry]
   constructor
@@ -295,7 +295,7 @@ postconditions, is a run of `StepCFGE` with `EvalCmdE` over the erased CFG with 
 trace. -/
 theorem cortex_traceStar_cfg {prog : Program} {g : DetCFG Core.Expression (Cmd Core.Expression)}
     {st : Frame} {ρ ρ' : Imperative.Env Core.Expression} {τ : Trace Core.Expression}
-    (hb : st.body = ⟨liftCFG g, [], false⟩) (he : st.ensures = [])
+    (hb : st.body = ⟨liftCFG g, [], false, []⟩) (he : st.ensures = [])
     (h : (EventLang.cortex prog).traceStar ((EventLang.cortex prog).stmtCfg st ρ) (τ.map .std)
       (.terminal ρ')) :
     StepCFGStarE Core.Expression (EvalCmdE Core.Expression)

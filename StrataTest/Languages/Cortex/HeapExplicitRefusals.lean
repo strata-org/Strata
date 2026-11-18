@@ -93,7 +93,7 @@ meta def withHandler (x : String) : Procedure :=
   { name := "p", inputs := [], outputs := [], throws := none,
     body := some ⟨{ entry := "l", blocks := [("l", { cmds := [], transfer := .finish .empty })] },
       [{ covered := ["l"], catchType := none, binder := ⟨x, ()⟩, target := "l", md := .empty }],
-      false⟩ }
+      false, []⟩ }
 
 -- A handler whose binder has the prefix `$heap` is refused.
 /-- info: "the program uses '$heap$e', a name reserved for the heap" -/
@@ -111,7 +111,7 @@ meta def withContract (pre post : Expr) : Procedure :=
   { name := "p", inputs := [], outputs := [], throws := none,
     requires := [{ cond := pre }], ensures := [{ label := "e", cond := post }],
     body := some ⟨{ entry := "l", blocks := [("l", { cmds := [], transfer := .finish .empty })] },
-      [], false⟩ }
+      [], false, []⟩ }
 
 -- A precondition that reads `$heap` is refused.
 /-- info: "the program uses '$heap', a name reserved for the heap" -/
@@ -142,7 +142,7 @@ meta def twoInits (t : Lambda.LMonoTy) : Procedure :=
   { name := "p", inputs := [], outputs := [], throws := none,
     body := some ⟨{ entry := "a", blocks :=
       [("a", { cmds := [initX0, .cmd (.set ⟨"x", ()⟩ .nondet .empty)], transfer := .finish .empty }),
-       ("b", { cmds := [initX t], transfer := .finish .empty })] }, [], false⟩ }
+       ("b", { cmds := [initX t], transfer := .finish .empty })] }, [], false, []⟩ }
 
 /-- The program with the class `C` and the procedure `p`. -/
 meta def withClass (p : Procedure) : UnorderedProgram :=
@@ -224,7 +224,7 @@ meta def callsQ (e : Expr) : List Procedure :=
    { name := "p", inputs := [(⟨"b", ()⟩, .forAll [] .bool), (⟨"i", ()⟩, .forAll [] .int)],
      outputs := [], throws := none,
      body := some ⟨{ entry := "a", blocks :=
-       [("a", { cmds := [.call [] "q" [e] .empty], transfer := .finish .empty })] }, [], false⟩ }]
+       [("a", { cmds := [.call [] "q" [e] .empty], transfer := .finish .empty })] }, [], false, []⟩ }]
 
 -- A call with a Boolean argument for an integer input is refused.
 /-- info: "'p': a call is not well typed" -/
@@ -313,7 +313,7 @@ meta def oldBoxV : Expr := mkFvar (Core.CoreIdent.mkOld "Box.v").name
 
 /-- A body of one block running `cmds`. -/
 meta def oneBlock (cmds : List IRCmd) : Body :=
-  ⟨{ entry := "l", blocks := [("l", { cmds, transfer := .finish .empty })] }, [], false⟩
+  ⟨{ entry := "l", blocks := [("l", { cmds, transfer := .finish .empty })] }, [], false, []⟩
 
 /-- `p()`, modifying `Null` and `Box.v`, that sets `Null` to `Box.v` and ensures `Null` is
 `old Box.v`. -/

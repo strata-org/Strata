@@ -184,7 +184,9 @@ def mapBlock (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : LBlock) : LBloc
            md := b.md.mapExprs g }
 
 def mapBody (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : Body) : Body :=
-  { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) => (l, mapBlock h g blk) } }
+  { b with
+    cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) => (l, mapBlock h g blk) }
+    invariants := b.invariants.map fun inv => { inv with invariants := inv.invariants.map fun (n, e) => (n, g e) } }
 
 /-- Applies `m` to every type of the program outside its datatypes, the conditions of the
 preconditions and postconditions included, and `elem` to the element type that an array
