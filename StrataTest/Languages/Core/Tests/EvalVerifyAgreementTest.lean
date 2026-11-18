@@ -88,11 +88,12 @@ def answered (outcome : Core.VCOutcome) : Core.VCResult :=
 #guard Verdict.ofResults [answered { satisfiabilityProperty := .unknown,
                                      validityProperty := .err "" }] matches .error _
 
-/-- The verdict of `Core.verify`, with the VC generator `vcgen`, on each assertion label of
-    `program`. The verifier's own output is dropped. Each check names its generator, rather than
-    take the default of `Core.VerifyOptions.vcgen`, so that it keeps its generator if that default
-    changes: this file's test compares `EvalM` with `--vcgen wp` and with symbolic evaluation,
-    and `VCGenAgreementTest.lean` compares symbolic evaluation with `--vcgen wp`. -/
+/-- The verdict of `Core.verify`, with the VC generator `vcgen` (`.symexec mode` for `--vcgen
+    symexec` in merge mode `mode`), on each assertion label of `program`. The verifier's own output
+    is dropped. Each check names its generator, rather than take the default of
+    `Core.VerifyOptions.vcgen`, so that it keeps its generator if that default changes: this file's
+    test compares `EvalM` with `--vcgen wp` and with symbolic evaluation, and
+    `VCGenAgreementTest.lean` compares the other generators with symbolic evaluation. -/
 public def verdicts (program : Core.Program) (vcgen : Core.VCGenMode) :
     IO (Except String (Std.HashMap String Verdict)) := do
   let options := { Core.VerifyOptions.quiet with solver := "cvc5", vcgen }
@@ -108,7 +109,7 @@ public def verdicts (program : Core.Program) (vcgen : Core.VCGenMode) :
 /-! ## The interpreter's side -/
 
 /-- How a concrete run ends. -/
-inductive RunEnd where
+public inductive RunEnd where
   /-- At the end of the body. -/
   | done
   /-- At a false `assume`. -/
@@ -119,7 +120,7 @@ inductive RunEnd where
 /-- Run the body of `proc` under `EvalM` from the store `inputs`, past false assertions and
     up to the first false `assume`. Return the labels of the assertions found false, in the
     order the run reached them, and how the run ended. -/
-def runConcrete (proc : Core.Procedure) (inputs : List (String × Expression.Expr)) :
+public def runConcrete (proc : Core.Procedure) (inputs : List (String × Expression.Expr)) :
     List String × RunEnd :=
   match proc.body with
   | .structured body _ =>
@@ -136,7 +137,7 @@ def runConcrete (proc : Core.Procedure) (inputs : List (String × Expression.Exp
 /-- Random values for `params` (`RandomPrograms.value`), the same for the same `seed`:
     integers mostly between `-3` and `3`, Booleans either way; an error for a parameter of
     another type. -/
-def inputs (seed : Nat) (params : List (CoreIdent × LMonoTy)) :
+public def inputs (seed : Nat) (params : List (CoreIdent × LMonoTy)) :
     Except String (List (String × Expression.Expr)) :=
   let gen : RandomPrograms.GenM (Except String (List (String × Expression.Expr))) := do
     let mut values := #[]

@@ -6,6 +6,7 @@
 module
 
 public meta import Strata.Languages.Core
+public meta import Strata.Util.Name
 
 /-! # Random Core programs for differential tests
 
@@ -48,6 +49,10 @@ structure GenState where
   asserts : Nat := 0
   assumes : Nat := 0
   blocks : Nat := 0
+  /-- Whether each procedure declares every local name at most once. -/
+  uniqueLocals : Bool := false
+  /-- The local names the current procedure has declared. -/
+  declared : List String := []
 
 /-- Generators. -/
 abbrev GenM := StateM GenState
@@ -171,13 +176,23 @@ def freshLabel (kind : String) : GenM String := do
   | "assume" => set { st with assumes := st.assumes + 1 }; return s!"assume_{st.assumes}"
   | _ => set { st with blocks := st.blocks + 1 }; return s!"L{st.blocks}"
 
+/-- The name to declare for `x`: `x` itself, unless locals are unique and the procedure has
+    declared `x` already; then the first of `x_1`, `x_2`, … it has not declared
+    (`Strata.Name.freshNameBy`). -/
+def declare (x : String) : GenM String := do
+  let st ← get
+  let y := if st.uniqueLocals then
+    Strata.Name.freshNameBy st.declared.contains st.declared.length x else x
+  set { st with declared := y :: st.declared }
+  return y
+
 /-- A statement without nested statements, and the scope after it. -/
 def simple (s : Scope) : GenM (Statement × Scope) := do
   let fresh := localNames.filter fun x => !(s.vars.any (·.1 == x))
   let locals := s.vars.filter (·.2.2)
   weighted [
     (if fresh.isEmpty then 0 else 3, do
-      let x ← pick fresh
+      let x ← declare (← pick fresh)
       let ty ← pick [LMonoTy.int, .int, .bool]
       let e ← if (← below 4) == 0 then pure .nondet else .det <$> expr s ty 2
       return (.init ⟨x, ()⟩ (.forAll [] ty) e #[], { s with vars := (x, ty, true) :: s.vars })),
@@ -227,18 +242,23 @@ def proc (name : String) : GenM Procedure := do
   let params ← (["a", "b", "c"].take ((← below 3) + 1)).mapM fun x =>
     return (x, ← pick [LMonoTy.int, .int, .bool])
   let s : Scope := { vars := params.reverse.map fun (x, ty) => (x, ty, false) }
+  modify ({ · with declared := [] })
   return {
     header := { name := ⟨name, ()⟩, typeArgs := [], outputs := [],
                 inputs := params.map fun (x, ty) => (⟨x, ()⟩, ty) }
     spec := { preconditions := [], postconditions := [] }
     body := .structured (← stmts s 3) false }
 
-/-- The random program of seed `seed`: one to three procedures, `p0`, `p1`, …. -/
-def generate (seed : Nat) : Program :=
+/-- The random program of seed `seed`: one to three procedures, `p0`, `p1`, …. With
+    `uniqueLocals`, each procedure declares every local name at most once, as the lowering to
+    CFGs requires (`uniqueInits`). With the option off, the program does not depend on it; with
+    it on, a renamed local leaves its first name free in the scope, so later choices can
+    differ. -/
+def generate (seed : Nat) (uniqueLocals : Bool := false) : Program :=
   let gen : GenM Program := do
     let procs ← (List.range ((← below 3) + 1)).mapM fun i => proc s!"p{i}"
     return { decls := procs.map (.proc · #[]) }
-  (gen.run (.ofSeed seed)).1
+  (gen.run { GenState.ofSeed seed with uniqueLocals }).1
 
 /-! ## Shrinking
 

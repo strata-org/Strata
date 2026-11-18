@@ -6,19 +6,29 @@
 module
 
 public meta import StrataTest.Languages.Core.Tests.EvalVerifyAgreementTest
+public meta import Strata.Transform.StructuredToUnstructured
+public meta import Strata.Languages.Core.ProgramFact
 
-/-! # The two VC generators agree on random programs
+/-! # The VC generators agree on random programs
 
-Two of `Core.verify`'s VC generators are symbolic evaluation (`--vcgen symbolic`) and
-`--vcgen wp` (the phases `wpVCGenPhases` lists in `Verifier.lean`). Each verdict either one
-gives must hold, so no assertion may be proved by one and refuted by the other. This file
-checks that on the random programs of `RandomPrograms.lean`. An assertion for which a
-generator produces no obligation is one it finds unreachable, and so proves; a refutation by
-the other conflicts with it. A generator that throws, a program that does not type-check,
-and an obligation with an error are problems too.
+`Core.verify` has three VC generators: symbolic evaluation (`--vcgen symbolic`); `--vcgen
+wp` (the phases `wpVCGenPhases` lists in `Verifier.lean`); and `--vcgen symexec` (symbolic
+execution by the path explorer, `Strata/Languages/Core/PathExplorer.lean`), which merges
+paths (`symexec:merged`, its default) or not (`symexec:per-path`) and also analyzes acyclic
+CFG bodies. Each verdict any of them gives must hold, so no assertion may be proved by one
+and refuted by another. This file checks that on the random programs of
+`RandomPrograms.lean`, comparing each other generator with symbolic evaluation
+(`Generator`); `--vcgen symexec` runs both on the structured bodies and on programs with
+unique local names lowered to CFGs (`Core.stmtsToCFG`).
+
+An assertion for which a generator produces no obligation is one it finds unreachable, and
+so proves; a refutation by the other conflicts with it. A generator that throws, a program
+that does not type-check (before or after lowering), and an obligation with an error are
+problems too.
 
 A program with a problem is shrunk and printed with its seed, as in
-`EvalVerifyAgreementTest.lean`. The test checks 30 seeds, then seed 41 alone; `checkSeeds`
+`EvalVerifyAgreementTest.lean`. The tests check 30 seeds with `--vcgen wp`, then seed 41
+alone, and five seeds per `--vcgen symexec` configuration; `checkSeeds`
 runs any range. -/
 
 meta section
@@ -26,7 +36,7 @@ meta section
 namespace Core.VCGenAgreementTest
 
 open Core.RandomPrograms (generate)
-open Core.EvalVerifyAgreementTest (Verdict verdicts Problem reportProblem)
+open Core.EvalVerifyAgreementTest (Verdict verdicts Problem reportProblem runConcrete inputs)
 
 /-- Counts over the programs checked. -/
 public structure Stats where
@@ -54,71 +64,189 @@ def describe : Verdict → String
   | .unknown => "unknown"
   | .error msg => s!"error ({msg})"
 
-/-- Verify `program` with both VC generators and compare their verdicts; return the counts
-    and the first problem, if any. -/
-def check (program : Program) : IO (Stats × Option Problem) := do
+/-- A VC generator to compare with symbolic evaluation, as `Core.verify`'s options select
+    it. -/
+public structure Generator where
+  /-- The generator's name in messages, as the command line selects it. -/
+  name : String
+  /-- The generator, with its merge mode for `--vcgen symexec` (`.symexec mode`). -/
+  vcgen : Core.VCGenMode
+  /-- Whether to lower every structured body to a CFG (`Core.stmtsToCFG`) for this generator
+      only; symbolic evaluation analyzes only structured bodies. -/
+  lower : Bool := false
+
+/-- `--vcgen wp`. -/
+public def Generator.wp : Generator := { name := "--vcgen wp", vcgen := .wp }
+
+/-- `--vcgen symexec` in merge mode `mode`, named as the command line names the mode
+    (`per-path`, `merged`, `merge-above:n`), on the bodies lowered to CFGs if `lower` is set. -/
+public def Generator.symexec (mode : Core.MergeMode) (lower : Bool := false) : Generator where
+  name := s!"--vcgen symexec:{match mode with
+    | .never => "per-path" | .always => "merged" | .pathsAbove n => s!"merge-above:{n}"}\
+    {if lower then " on CFGs" else ""}"
+  vcgen := .symexec mode
+  lower := lower
+
+/-- Whether every structured body of `program` declares each local at most once, as the
+    lowering to CFGs requires: the pipeline's own check of the fact `uniqueInits`. -/
+def uniqueInits (program : Program) : Bool :=
+  (ProgramFact.uniqueInits.check?.getD fun _ => true) program
+
+/-- `program` with every nonempty structured body lowered to a CFG by the verifier's own
+    per-declaration step, `StructuredToUnstructured.structuredToUnstructuredDecl`, with its
+    shape checks; its message says why a body is refused. -/
+def lowerBodies (program : Program) : Except Strata.Message Program := do
+  let decls ← program.decls.mapM StructuredToUnstructured.structuredToUnstructuredDecl
+  return { program with decls := decls.map (·.1) }
+
+mutual
+/-- `s` with the condition of the assertion labeled `l` replaced by `false`. -/
+def falsifyStmt (l : String) : Statement → Statement
+  | .cmd (.cmd (.assert l' e md)) =>
+    .cmd (.cmd (.assert l' (if l' == l then .boolConst RandomPrograms.loc false else e) md))
+  | .block label b md => .block label (falsify l b) md
+  | .ite c t f md => .ite c (falsify l t) (falsify l f) md
+  | .loop g m i b md => .loop g m i (falsify l b) md
+  | s => s
+
+/-- `ss` with the condition of the assertion labeled `l` replaced by `false`. -/
+def falsify (l : String) : List Statement → List Statement
+  | [] => []
+  | s :: ss => falsifyStmt l s :: falsify l ss
+end
+
+/-- Whether a concrete run of a procedure of `program`, on one of `runs` random inputs per
+    procedure, reaches the assertion labeled `l`: with its condition made `false`, the run
+    finds it false. -/
+def reaches (program : Program) (l : String) (runs : Nat := 5) : Bool := Id.run do
+  for d in program.decls do
+    let .proc proc _ := d | continue
+    let .structured body opq := proc.body | continue
+    let proc := { proc with body := .structured (falsify l body) opq }
+    for j in [0:runs] do
+      let .ok ins := inputs (hash (l, proc.header.name.name, j)).toNat proc.header.inputs
+        | continue
+      if (runConcrete proc ins).1.contains l then return true
+  return false
+
+/-- Verify `program` with symbolic evaluation and with `gen`, and compare their verdicts;
+    return the counts and the first problem, if any. -/
+def check (gen : Generator) (program : Program) : IO (Stats × Option Problem) := do
   let stats : Stats := { programs := 1 }
   if let .error e := Core.typeCheck .quiet program then
     return (stats, some ⟨"does not type-check", e.message⟩)
+  -- The generator gives unique local names when asked (`uniqueLocals`), and shrinking keeps
+  -- them unique, so this checks the generator.
+  if gen.lower && !uniqueInits program then
+    return (stats, some ⟨"the generator declares a local twice", ""⟩)
+  match (if gen.lower then lowerBodies program else .ok program) with
+  | .error e => return (stats, some ⟨"does not lower to CFGs", e.message⟩)
+  | .ok second =>
+  if gen.lower then
+    if let .error e := Core.typeCheck .quiet second then
+      return (stats, some ⟨"lowered to CFGs, does not type-check", e.message⟩)
   match ← verdicts program .symbolic with
   | .error e => return (stats, some ⟨"symbolic evaluation throws", e⟩)
   | .ok sym =>
-  match ← verdicts program .wp with
-  | .error e => return (stats, some ⟨"--vcgen wp throws", e⟩)
-  | .ok wp =>
-  let labels := (sym.toList.map (·.1) ++ wp.toList.map (·.1)).eraseDups
+  match ← verdicts second gen.vcgen with
+  | .error e => return (stats, some ⟨s!"{gen.name} throws", e⟩)
+  | .ok other =>
+  let labels := (sym.toList.map (·.1) ++ other.toList.map (·.1)).eraseDups
   let mut stats : Stats := { stats with assertions := labels.length }
   for l in labels do
     -- No obligation means the generator found the assertion unreachable: proved.
-    let (s, w) := (sym[l]?.getD .proved, wp[l]?.getD .proved)
-    if sym[l]?.isNone || wp[l]?.isNone then stats := { stats with oneSided := stats.oneSided + 1 }
-    else if s == w && s != .unknown then stats := { stats with same := stats.same + 1 }
-    let site := s!"assertion {l}: symbolic {describe s}, wp {describe w}"
-    if s matches .error _ || w matches .error _ then
+    let (s, o) := (sym[l]?.getD .proved, other[l]?.getD .proved)
+    if sym[l]?.isNone || other[l]?.isNone then
+      stats := { stats with oneSided := stats.oneSided + 1 }
+      -- A generator gives no obligation only for an assertion no run reaches.
+      if reaches program l then
+        let missing := if sym[l]?.isNone then "symbolic evaluation" else gen.name
+        return (stats, some ⟨"a reached assertion has no obligation",
+          s!"assertion {l}: no obligation from {missing}"⟩)
+    else if s == o && s != .unknown then stats := { stats with same := stats.same + 1 }
+    let site := s!"assertion {l}: symbolic {describe s}, {gen.name} {describe o}"
+    if s matches .error _ || o matches .error _ then
       return (stats, some ⟨"an obligation has an error", site⟩)
-    if (s, w) matches (.proved, .refuted) | (.refuted, .proved) then
+    if (s, o) matches (.proved, .refuted) | (.refuted, .proved) then
       return (stats, some ⟨"proved by one generator, refuted by the other", site⟩)
   return (stats, none)
 
-/-- Check the programs of seeds `first`, …, `first + count - 1`. Print a line and the shrunk
-    program for each problem, then the number of programs with a problem, or, with
+/-- Check `gen` against symbolic evaluation on the programs of seeds `first`, …,
+    `first + count - 1` (with unique local names if `gen` lowers them). Print a line and the
+    shrunk program for each problem, then the number of programs with a problem, or, with
     `verbose`, all the counts. -/
-public def checkSeeds (first count : Nat) (verbose : Bool := false) : IO Stats := do
+public def checkSeeds (gen : Generator) (first count : Nat) (verbose : Bool := false) :
+    IO Stats := do
   let mut total : Stats := {}
   for seed in [first:first + count] do
-    let prog := generate seed
-    let (s, problem) ← check prog
+    let prog := generate seed (uniqueLocals := gen.lower)
+    let (s, problem) ← check gen prog
     total := total.add s
     if let some p := problem then
       total := { total with problems := total.problems + 1 }
-      reportProblem (fun q => return (← check q).2) seed prog p
+      reportProblem (fun q => return (← check gen q).2) seed prog p
   if verbose then
     IO.println s!"programs {total.programs}, assertions {total.assertions} (same verdict \
       {total.same}, an obligation from one generator only {total.oneSided})"
   let programs := if total.programs == 1 then "1 program" else s!"{total.programs} programs"
-  IO.println s!"{programs}, {total.problems} with a problem"
+  IO.println s!"{gen.name}: {programs}, {total.problems} with a problem"
   return total
 
-/-! ## The test
+/-! ## The tests
 
-Seeds 0 to 29: 30 programs, 238 assertions, of which 235 get the same verdict from both
-generators and 3 an obligation from one only. The test also fails when the check is
-vacuous: when it checks no assertion, or when fewer than half of the assertions have the same
-verdict from both. -/
+Each test also fails when the check is vacuous: when it checks no assertion, or when fewer
+than half of the assertions have the same verdict from both generators.
 
-/-- info: 30 programs, 0 with a problem -/
-#guard_msgs in
-#eval do
-  let s ← checkSeeds 0 30
+`--vcgen wp`, seeds 0 to 29: 30 programs, 251 assertions, all with the same verdict from
+both generators. -/
+
+/-- Check `gen` on seeds `0`, …, `count - 1`, and fail if the check is vacuous; with
+    `verbose`, print the counts too. -/
+public def test (gen : Generator) (count : Nat) (verbose : Bool := false) : IO Unit := do
+  let s ← checkSeeds gen 0 count verbose
   unless 0 < s.assertions && 2 * s.same ≥ s.assertions do
     throw (IO.userError s!"vacuous: {s.same} of {s.assertions} assertions with one verdict")
+
+/-- info: --vcgen wp: 30 programs, 0 with a problem -/
+#guard_msgs in
+#eval test .wp 30
 
 /-! Seed 41 is a regression check: its program once made `--vcgen wp` throw ("WP: no type
 known for variable"), a throw that `WP.lean` still has. -/
 
-/-- info: 1 program, 0 with a problem -/
+/-- info: --vcgen wp: 1 program, 0 with a problem -/
 #guard_msgs in
-#eval do let _ ← checkSeeds 41 1
+#eval do let _ ← checkSeeds .wp 41 1
+
+/-! `--vcgen symexec`, merged (its default) and per-path, on structured bodies and on
+programs with unique local names (which the lowering needs) lowered to acyclic CFGs, five
+seeds each; `StrataTestExtra/Languages/Core/VCGenAgreementSweep.lean` checks more seeds,
+under `lake test`. Symbolic execution also states a check that no path reaches, as a block of
+its own, and symbolic evaluation states none, so some assertions get an obligation from one
+generator only; the tests pin those counts, so that a change in how many assertions either
+generator drops shows.
+
+The seeds of the tests on CFGs stop below 41 on purpose: the programs of seeds 41, 116, 179,
+… lower to CFGs that `Core.typeCheck` refuses (dead code after an `exit` to an outer block
+gets a block of its own, which no path reaches and which writes a local it does not
+declare), so a wider range fails on the lowering, not on `--vcgen symexec`. -/
+
+/--
+info: programs 5, assertions 36 (same verdict 36, an obligation from one generator only 0)
+--vcgen symexec:merged: 5 programs, 0 with a problem
+programs 5, assertions 36 (same verdict 36, an obligation from one generator only 0)
+--vcgen symexec:per-path: 5 programs, 0 with a problem
+programs 5, assertions 36 (same verdict 35, an obligation from one generator only 1)
+--vcgen symexec:merged on CFGs: 5 programs, 0 with a problem
+programs 5, assertions 36 (same verdict 35, an obligation from one generator only 1)
+--vcgen symexec:per-path on CFGs: 5 programs, 0 with a problem
+-/
+#guard_msgs in
+#eval do
+  test (.symexec .always) 5 (verbose := true)
+  test (.symexec .never) 5 (verbose := true)
+  test (.symexec .always (lower := true)) 5 (verbose := true)
+  test (.symexec .never (lower := true)) 5 (verbose := true)
 
 end Core.VCGenAgreementTest
 
