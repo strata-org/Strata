@@ -8,6 +8,7 @@ module
 public meta import Strata.Languages.Core.DDMTransform.ASTtoCST
 public meta import Strata.Languages.Core.InterpreterEval
 public meta import Strata.Languages.Core.DDMTransform.Translate
+public meta import Strata.Languages.Core.InterpreterCFG
 public meta import StrataTest.Languages.Core.Tests.RandomPrograms
 import StrataDDM.Integration.Lean.HashCommands
 
@@ -117,22 +118,25 @@ public inductive RunEnd where
   /-- Before the end, for another reason: `EvalM` could not run the body. -/
   | stuck (why : String)
 
-/-- Run the body of `proc` under `EvalM` from the store `inputs`, past false assertions and
-    up to the first false `assume`. Return the labels of the assertions found false, in the
-    order the run reached them, and how the run ended. -/
+/-- Run the body of `proc`, structured or CFG, under `EvalM` from the store `inputs`, past
+    false assertions and up to the first false `assume`. Return the labels of the assertions
+    found false, in the order the run reached them, and how the run ended. -/
 public def runConcrete (proc : Core.Procedure) (inputs : List (String × Expression.Expr)) :
     List String × RunEnd :=
+  let env := Imperative.IEnv.ofStore (fun (x : CoreIdent) => inputs.lookup x.name) Core.Factory
+  let opts : EvalOpts := { fuel := 10000, assertPolicy := .collect, assumePolicy := .enforce }
+  let ending {α : Type} : Except EvalHalt α × EvalState → List String × RunEnd
+    | (result, state) =>
+      let failed := state.assertFailures.reverse.map (·.1)
+      match result with
+      | .ok _ => (failed, .done)
+      | .error (.stuck (.assumptionFalseUnderReplay _)) => (failed, .blocked)
+      | .error h => (failed, .stuck h.describe)
   match proc.body with
-  | .structured body _ =>
-    let env := Imperative.IEnv.ofStore (fun (x : CoreIdent) => inputs.lookup x.name) Core.Factory
-    let opts : EvalOpts := { fuel := 10000, assertPolicy := .collect, assumePolicy := .enforce }
-    let (result, state) := runCoreEvalWith (fun _ => none) opts 10000 (.stmts body env)
-    let failed := state.assertFailures.reverse.map (·.1)
-    match result with
-    | .ok _ => (failed, .done)
-    | .error (.stuck (.assumptionFalseUnderReplay _)) => (failed, .blocked)
-    | .error h => (failed, .stuck h.describe)
-  | _ => ([], .stuck "the body is not structured")
+  | .structured body _ => ending (runCoreEvalWith (fun _ => none) opts 10000 (.stmts body env))
+  | .cfg g _ => ending ((((runCoreInterpCFG (m := EvalM) (fun _ => none) 10000
+      (.atBlock g g.entry env)).run opts).run).run {})
+  | .abstract => ([], .stuck "the body is abstract")
 
 /-- Random values for `params` (`RandomPrograms.value`), the same for the same `seed`:
     integers mostly between `-3` and `3`, Booleans either way; an error for a parameter of
@@ -175,25 +179,24 @@ public structure Stats where
   blocked : Nat := 0
   problems : Nat := 0
 
-/-- Check `program`, of seed `seed`: verify it with the VC generator `vcgen`, then run each
-    procedure on `runs` random inputs, and return the first problem, if any, with the counts.
-    The check stops at that problem, so for a program with a problem the counts cover only what
+/-- Check `program`, of seed `seed`, against the verdicts `vss` (each named by the generator
+    that gave them): run each procedure on `runs` random inputs, and return the first problem,
+    if any, with the counts (the verdict counts from the first of `vss`). An assertion a run
+    finds false must have an obligation in each of `vss`, and none of them may prove it. The
+    check stops at that problem, so for a program with a problem the counts cover only what
     came before it. -/
-def check (vcgen : Core.VCGenMode) (seed : Nat) (program : Program) (runs : Nat) :
-    IO (Stats × Option Problem) := do
-  let stats : Stats := { programs := 1 }
-  if let .error e := Core.typeCheck .quiet program then
-    return (stats, some ⟨"does not type-check", e.message⟩)
-  match ← verdicts program vcgen with
-  | .error e => return (stats, some ⟨"verification throws", e⟩)
-  | .ok vs =>
+public def checkRuns (vss : List (String × Std.HashMap String Verdict)) (seed : Nat)
+    (program : Program) (runs : Nat) : IO (Stats × Option Problem) := do
+  let vs := (vss.head?.map (·.2)).getD {}
   let number (v : Verdict) : Nat := vs.fold (fun n _ w => if w == v then n + 1 else n) 0
+  let stats : Stats := { programs := 1 }
   let mut stats : Stats := { stats with
     assertions := vs.size, proved := number .proved, refuted := number .refuted,
     unknown := number .unknown }
-  for (l, v) in vs do
-    if let .error msg := v then
-      return (stats, some ⟨"an obligation has an error", s!"assertion {l}: {msg}"⟩)
+  for (_, vs) in vss do
+    for (l, v) in vs do
+      if let .error msg := v then
+        return (stats, some ⟨"an obligation has an error", s!"assertion {l}: {msg}"⟩)
   for d in program.decls do
     let .proc proc _ := d | continue
     for j in [0:runs] do
@@ -209,32 +212,49 @@ def check (vcgen : Core.VCGenMode) (seed : Nat) (program : Program) (runs : Nat)
       | .stuck why => return (stats, some ⟨"EvalM is stuck", s!"{site}: {why}"⟩)
       unless failed.isEmpty do stats := { stats with failing := stats.failing + 1 }
       for l in failed do
-        match vs[l]? with
-        | some .proved =>
-          return (stats, some ⟨"proved but fails", s!"assertion {l} fails on {site}"⟩)
-        | none =>
-          return (stats, some ⟨"fails without an obligation", s!"assertion {l} fails on {site}"⟩)
-        | some _ => pure ()
+        for (name, vs) in vss do
+          let named := if name.isEmpty then "" else s!", by {name}"
+          match vs[l]? with
+          | some .proved =>
+            return (stats, some ⟨"proved but fails", s!"assertion {l} fails on {site}{named}"⟩)
+          | none =>
+            return (stats, some ⟨"fails without an obligation",
+              s!"assertion {l} fails on {site}{named}"⟩)
+          | some _ => pure ()
   return (stats, none)
 
-/-- Shrink `prog`, which has `problem`, greedily: replace it by the first program one step
-    smaller on which `check` finds a problem of the same kind, at most `fuel` times. Return
-    the smallest program and its problem. -/
-def shrink (check : Program → IO (Option Problem)) (prog : Program) (problem : Problem) :
-    (fuel : Nat) → IO (Program × Problem)
+/-- Check `program`, of seed `seed`: verify it with the VC generator `vcgen`, then run each
+    procedure on `runs` random inputs (`checkRuns`), and return the first problem, if any,
+    with the counts. -/
+public def check (vcgen : Core.VCGenMode) (seed : Nat) (program : Program) (runs : Nat) :
+    IO (Stats × Option Problem) := do
+  let stats : Stats := { programs := 1 }
+  if let .error e := Core.typeCheck .quiet program then
+    return (stats, some ⟨"does not type-check", e.message⟩)
+  match ← verdicts program vcgen with
+  | .error e => return (stats, some ⟨"verification throws", e⟩)
+  | .ok vs => checkRuns [("", vs)] seed program runs
+
+/-- Shrink `prog`, which has `problem`, greedily: replace it by the first program of
+    `steps prog` on which `check` finds a problem of the same kind, at most `fuel` times.
+    Return the smallest program and its problem. -/
+def shrink (check : Program → IO (Option Problem)) (steps : Program → List Program)
+    (prog : Program) (problem : Problem) : (fuel : Nat) → IO (Program × Problem)
   | 0 => return (prog, problem)
   | fuel + 1 => do
-    for q in shrinks prog do
+    for q in steps prog do
       if let some p ← check q then
-        if p.kind == problem.kind then return ← shrink check q p fuel
+        if p.kind == problem.kind then return ← shrink check steps q p fuel
     return (prog, problem)
 
-/-- Shrink `prog`, of seed `seed`, on which `check` found `problem`, and print it with its
-    seed and the problem. Each step makes the printed program shorter, so its length bounds
-    the steps. The output is flushed, so that a long run cut short keeps what it found. -/
+/-- Shrink `prog`, of seed `seed`, on which `check` found `problem`, with the shrinking steps
+    `steps`, and print it with its seed and the problem. Each step makes the printed program
+    shorter, so its length bounds the steps. The output is flushed, so that a long run cut
+    short keeps what it found. -/
 public def reportProblem (check : Program → IO (Option Problem)) (seed : Nat) (prog : Program)
-    (problem : Problem) : IO Unit := do
-  let (small, p) ← shrink check prog problem (toString (Strata.Core.formatProgram prog)).length
+    (problem : Problem) (steps : Program → List Program := shrinks) : IO Unit := do
+  let (small, p) ← shrink check steps prog problem
+    (toString (Strata.Core.formatProgram prog)).length
   IO.println s!"seed {seed}: {p.kind}: {p.detail}"
   IO.println (Strata.Core.formatProgram small)
   (← IO.getStdout).flush

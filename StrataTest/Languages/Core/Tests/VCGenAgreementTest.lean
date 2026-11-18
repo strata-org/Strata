@@ -64,8 +64,7 @@ def describe : Verdict → String
   | .unknown => "unknown"
   | .error msg => s!"error ({msg})"
 
-/-- A VC generator to compare with symbolic evaluation, as `Core.verify`'s options select
-    it. -/
+/-- A VC generator to compare with another, as `Core.verify`'s options select it. -/
 public structure Generator where
   /-- The generator's name in messages, as the command line selects it. -/
   name : String
@@ -74,6 +73,10 @@ public structure Generator where
   /-- Whether to lower every structured body to a CFG (`Core.stmtsToCFG`) for this generator
       only; symbolic evaluation analyzes only structured bodies. -/
   lower : Bool := false
+
+/-- Symbolic evaluation (`--vcgen symbolic`), with which `check` compares the others unless
+    told otherwise. -/
+public def Generator.symbolic : Generator := { name := "symbolic evaluation", vcgen := .symbolic }
 
 /-- `--vcgen wp`. -/
 public def Generator.wp : Generator := { name := "--vcgen wp", vcgen := .wp }
@@ -129,47 +132,56 @@ def reaches (program : Program) (l : String) (runs : Nat := 5) : Bool := Id.run 
       if (runConcrete proc ins).1.contains l then return true
   return false
 
-/-- Verify `program` with symbolic evaluation and with `gen`, and compare their verdicts;
-    return the counts and the first problem, if any. -/
-def check (gen : Generator) (program : Program) : IO (Stats × Option Problem) := do
+/-- Verify `program` with `base` (by default, symbolic evaluation) and with `gen`, and
+    compare their verdicts; return the counts, and either the first problem or both verdict
+    maps (`base`'s first). `base` gets the program as it is; `gen` gets it lowered to CFGs if
+    it lowers. -/
+public def compare (gen : Generator) (program : Program) (base : Generator := .symbolic) :
+    IO (Stats × Except Problem (Std.HashMap String Verdict × Std.HashMap String Verdict)) := do
   let stats : Stats := { programs := 1 }
   if let .error e := Core.typeCheck .quiet program then
-    return (stats, some ⟨"does not type-check", e.message⟩)
+    return (stats, .error ⟨"does not type-check", e.message⟩)
   -- The generator gives unique local names when asked (`uniqueLocals`), and shrinking keeps
   -- them unique, so this checks the generator.
   if gen.lower && !uniqueInits program then
-    return (stats, some ⟨"the generator declares a local twice", ""⟩)
+    return (stats, .error ⟨"the generator declares a local twice", ""⟩)
   match (if gen.lower then lowerBodies program else .ok program) with
-  | .error e => return (stats, some ⟨"does not lower to CFGs", e.message⟩)
+  | .error e => return (stats, .error ⟨"does not lower to CFGs", e.message⟩)
   | .ok second =>
   if gen.lower then
     if let .error e := Core.typeCheck .quiet second then
-      return (stats, some ⟨"lowered to CFGs, does not type-check", e.message⟩)
-  match ← verdicts program .symbolic with
-  | .error e => return (stats, some ⟨"symbolic evaluation throws", e⟩)
-  | .ok sym =>
+      return (stats, .error ⟨"lowered to CFGs, does not type-check", e.message⟩)
+  match ← verdicts program base.vcgen with
+  | .error e => return (stats, .error ⟨s!"{base.name} throws", e⟩)
+  | .ok baseVs =>
   match ← verdicts second gen.vcgen with
-  | .error e => return (stats, some ⟨s!"{gen.name} throws", e⟩)
+  | .error e => return (stats, .error ⟨s!"{gen.name} throws", e⟩)
   | .ok other =>
-  let labels := (sym.toList.map (·.1) ++ other.toList.map (·.1)).eraseDups
+  let labels := (baseVs.toList.map (·.1) ++ other.toList.map (·.1)).eraseDups
   let mut stats : Stats := { stats with assertions := labels.length }
   for l in labels do
     -- No obligation means the generator found the assertion unreachable: proved.
-    let (s, o) := (sym[l]?.getD .proved, other[l]?.getD .proved)
-    if sym[l]?.isNone || other[l]?.isNone then
+    let (b, o) := (baseVs[l]?.getD .proved, other[l]?.getD .proved)
+    if baseVs[l]?.isNone || other[l]?.isNone then
       stats := { stats with oneSided := stats.oneSided + 1 }
       -- A generator gives no obligation only for an assertion no run reaches.
       if reaches program l then
-        let missing := if sym[l]?.isNone then "symbolic evaluation" else gen.name
-        return (stats, some ⟨"a reached assertion has no obligation",
+        let missing := if baseVs[l]?.isNone then base.name else gen.name
+        return (stats, .error ⟨"a reached assertion has no obligation",
           s!"assertion {l}: no obligation from {missing}"⟩)
-    else if s == o && s != .unknown then stats := { stats with same := stats.same + 1 }
-    let site := s!"assertion {l}: symbolic {describe s}, {gen.name} {describe o}"
-    if s matches .error _ || o matches .error _ then
-      return (stats, some ⟨"an obligation has an error", site⟩)
-    if (s, o) matches (.proved, .refuted) | (.refuted, .proved) then
-      return (stats, some ⟨"proved by one generator, refuted by the other", site⟩)
-  return (stats, none)
+    else if b == o && b != .unknown then stats := { stats with same := stats.same + 1 }
+    let site := s!"assertion {l}: {base.name} {describe b}, {gen.name} {describe o}"
+    if b matches .error _ || o matches .error _ then
+      return (stats, .error ⟨"an obligation has an error", site⟩)
+    if (b, o) matches (.proved, .refuted) | (.refuted, .proved) then
+      return (stats, .error ⟨"proved by one generator, refuted by the other", site⟩)
+  return (stats, .ok (baseVs, other))
+
+/-- `compare`, with only the counts and the first problem, if any. -/
+public def check (gen : Generator) (program : Program) (base : Generator := .symbolic) :
+    IO (Stats × Option Problem) := do
+  let (s, r) ← compare gen program base
+  return (s, match r with | .error p => some p | .ok _ => none)
 
 /-- Check `gen` against symbolic evaluation on the programs of seeds `first`, …,
     `first + count - 1` (with unique local names if `gen` lowers them). Print a line and the
