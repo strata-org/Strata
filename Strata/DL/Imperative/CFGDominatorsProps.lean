@@ -16,14 +16,15 @@ import Strata.Util.HashMapProps
 
 The goal: provided the root is a key of `succs` and `preds` lists exactly the predecessors of each
 node under `succs`, `idomsFrom`, the Cooper-Harvey-Kennedy fixpoint behind `computeDominators`,
-computes dominance exactly: for a node `b` reachable from the root, the immediate-dominator chain
-of `b` lists the nodes that every walk from the root to `b` visits. Without the condition on
-`preds`, step 1 below fails: a parent can get a larger number than its child. Two corollaries
-close the proof debt of `CFGDominators.lean`, for a CFG with unique labels, where `predMap` lists
-exactly the predecessors under `succMap`: `dominates computeDominators a b = true` (through
-`dominatorsOfIdoms`, which numbers the dominator tree depth first) holds exactly when every
-walk from the entry to `b` visits `a`; and `computePostIdoms`, the same fixpoint on the
-reversed graph from one added exit node, computes post-dominance.
+computes dominance exactly: for a key `b` of `succs` reachable from the root, the
+immediate-dominator chain of `b` lists the nodes that every walk from the root to `b` visits.
+Without the condition on `preds`, step 1 below fails: a parent can get a larger number than its
+child. Two corollaries close the proof debt of `CFGDominators.lean`, for a CFG with unique labels,
+where `predMap` lists exactly the predecessors under `succMap`:
+`dominates computeDominators a b = true` (through `dominatorsOfIdoms`, which numbers the dominator
+tree depth first) holds exactly when every walk from the entry to `b` visits `a`; and
+`computePostIdoms`, the same fixpoint on the reversed graph from one added exit node, computes
+post-dominance.
 
 The proof follows the run of the fixpoint. It cannot start from the final state alone, because
 the update leaves some wrong trees unchanged. Take root `0` and edges `0 → 1`, `1 → 2`, `1 → 1`,
@@ -69,6 +70,10 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
   edges.
 * `idomInv_init`, `passes_iter`: the initial map meets the invariants; the early stop returns a
   state that is the last one allowed or that a further pass leaves unchanged.
+* `stateAt_spec`, `stateAt_exact`: after `j` passes the chains lie on every walk with fewer than
+  `j` retreating edges; after as many passes as nodes they are exact.
+* `idomsFrom_correct`: the order lists exactly the reachable keys, the map is a tree over them,
+  and each node's chain is exactly its dominators.
 -/
 
 namespace Imperative
@@ -1211,6 +1216,149 @@ theorem idomInv_init (hroot : succs.contains root = true) {num : String → Nat}
     exact ha
 
 end final
+
+section main
+variable {succs preds : Std.HashMap String (List String)} {root : String}
+
+/-- A tree stays a tree under a numbering that agrees on the mapped nodes. -/
+private theorem TreeOK.congr {idom : Std.HashMap String String} {num num' : String → Nat}
+    (h : TreeOK idom root num) (hn : ∀ x, idom.contains x = true → num x = num' x) :
+    TreeOK idom root num' where
+  root_self := h.root_self
+  root_num := by rw [← hn root h.root_mem]; exact h.root_num
+  parent x hx hr := by
+    obtain ⟨h1, h2⟩ := h.parent x hx hr
+    exact ⟨h1, by rw [← hn _ h1, ← hn _ hx]; exact h2⟩
+  inj x y hx hy e := h.inj x y hx hy (by rw [hn x hx, hn y hy]; exact e)
+
+/-- The `j`-th state of the fixpoint, without the early stop. -/
+@[expose] def stateAt (succs preds : Std.HashMap String (List String)) (root : String)
+    (j : Nat) : Std.HashMap String String :=
+  iterPass preds root (rpoNumOf succs root) ((reversePostorderFrom succs [root]).length + 1)
+    (reversePostorderFrom succs [root]) j (Std.HashMap.emptyWithCapacity.insert root root)
+
+/-- **Every pass.** After `j` passes the invariants hold, every walk with fewer than
+`j` retreating edges contains its end's chain, and from pass 1 on every node of the order is
+mapped. -/
+theorem stateAt_spec (hroot : succs.contains root = true)
+    (hpreds : ∀ p v, p ∈ preds.getD v [] ↔ Edge succs p v) :
+    ∀ j, IdomInv succs root (fun x => (rpoNumOf succs root).getD x 0)
+        (reversePostorderFrom succs [root]) (stateAt succs preds root j) ∧
+      (∀ v ∈ reversePostorderFrom succs [root],
+        Bound succs root (fun x => (rpoNumOf succs root).getD x 0) j
+          (stateAt succs preds root j) v) ∧
+      (1 ≤ j → ∀ v ∈ reversePostorderFrom succs [root],
+        (stateAt succs preds root j).contains v = true) := by
+  have hs := passSetting hroot hpreds (preds := preds)
+  have hnum0 : (rpoNumOf succs root).getD root 0 = 0 := by
+    rw [hs.num_idx root ((reversePostorderFrom_mem_iff hroot root).mpr ⟨hroot, _, .refl _⟩),
+      reversePostorderFrom_idxOf_root hroot]
+  intro j
+  induction j with
+  | zero =>
+    exact ⟨idomInv_init hroot hnum0, fun v _ ls _ hr => absurd hr (Nat.not_lt_zero _),
+      fun h => absurd h (by omega)⟩
+  | succ j ih =>
+    obtain ⟨hI, hB, hall⟩ := ih
+    have hstep : stateAt succs preds root (j + 1) =
+        (Dom.pass preds root (rpoNumOf succs root) ((reversePostorderFrom succs [root]).length + 1)
+          (reversePostorderFrom succs [root]) (stateAt succs preds root j)).1 := by
+      unfold stateAt; rw [iterPass_add]; rfl
+    have hfirst : ∀ w ∈ reversePostorderFrom succs [root],
+        (stateAt succs preds root j).contains w = false → ∀ x,
+          (stateAt succs preds root j).contains x = true →
+          (rpoNumOf succs root).getD x 0 < (rpoNumOf succs root).getD w 0 := by
+      intro w hw hwc x hx
+      cases j with
+      | zero =>
+        have hxr : x = root := by
+          have := hx
+          simp only [stateAt, iterPass, Std.HashMap.contains_insert,
+            Std.HashMap.contains_emptyWithCapacity, Bool.or_false, beq_iff_eq] at this
+          exact this.symm
+        have hwr : w ≠ root := by
+          rintro rfl
+          simp [stateAt, iterPass, Std.HashMap.contains_insert] at hwc
+        rw [hxr, hnum0]
+        rcases Nat.eq_zero_or_pos ((rpoNumOf succs root).getD w 0) with h0 | h0
+        · exact absurd (hs.inj w root hw ((reversePostorderFrom_mem_iff hroot root).mpr
+            ⟨hroot, _, .refl _⟩) (by rw [h0, hnum0])) hwr
+        · exact h0
+      | succ j => rw [hall (by omega) w hw] at hwc; cases hwc
+    have hfold := PassInv.fold hs hfirst (k := j + 1) (reversePostorderFrom succs [root]) []
+      (stateAt succs preds root j, false) (by simp)
+      ⟨hI, fun _ _ _ h => h, fun _ h => h, fun _ h => .inl h, fun _ h => (nomatch h),
+        fun v hv => hB v hv, fun _ => rfl⟩
+    rw [hstep]
+    refine ⟨hfold.inv, fun v hv => hfold.done_bound v hv, fun _ v hv => ?_⟩
+    obtain ⟨ls, hw, hr⟩ := zero_walk hroot hs.num_idx v hv
+    exact (hfold.done_bound v hv ls hw (by omega)).1
+
+/-- **Exactness.** From pass `|rpo|` on, a node's chain is exactly its dominators. -/
+theorem stateAt_exact (hroot : succs.contains root = true)
+    (hpreds : ∀ p v, p ∈ preds.getD v [] ↔ Edge succs p v) {m : Nat}
+    (hm : (reversePostorderFrom succs [root]).length ≤ m) :
+    ∀ v ∈ reversePostorderFrom succs [root], ∀ a,
+      Anc (stateAt succs preds root m) root v a ↔ Dominates succs root a v := by
+  have hs := passSetting hroot hpreds (preds := preds)
+  obtain ⟨hI, hB, hall⟩ := stateAt_spec hroot hpreds m
+  have hpos : 1 ≤ m := by
+    have := List.length_pos_of_mem
+      ((reversePostorderFrom_mem_iff hroot root).mpr ⟨hroot, _, .refl root⟩)
+    omega
+  intro v hv a
+  refine ⟨fun hva ls hw => ?_, hI.over v (hall hpos v hv) a⟩
+  obtain ⟨ls', hw', hnd, hsub⟩ := hw.exists_nodup
+  have hin : ∀ x ∈ ls', x ∈ reversePostorderFrom succs [root] := by
+    intro x hx
+    by_cases hxv : x = v
+    · exact hxv ▸ hv
+    · obtain ⟨y, hy⟩ := hw'.mem_edge hx hxv
+      obtain ⟨ls'', hw'', -⟩ := hw'.cut hx
+      exact hs.reach x _ hw'' (contains_of_edge hy)
+  have hlen := hnd.length_le_of_subset hin
+  obtain ⟨rest, rfl⟩ := hw'.head
+  have hr := retreats_lt_length (fun x => (rpoNumOf succs root).getD x 0) (v :: rest) (by simp)
+  exact hsub a ((hB v hv _ hw' (by omega)).2 a hva)
+
+/-- **`idomsFrom` is correct.** Its order is `reversePostorderFrom succs [root]`, which lists
+exactly the reachable keys; its map is a tree over them; and each
+node's chain is exactly its dominators. -/
+theorem idomsFrom_correct (hroot : succs.contains root = true)
+    (hpreds : ∀ p v, p ∈ preds.getD v [] ↔ Edge succs p v) :
+    (idomsFrom succs preds root).1 = reversePostorderFrom succs [root] ∧
+    TreeOK (idomsFrom succs preds root).2 root
+      (fun x => (reversePostorderFrom succs [root]).idxOf x) ∧
+    (∀ x, (idomsFrom succs preds root).2.contains x = true ↔
+      x ∈ reversePostorderFrom succs [root]) ∧
+    ∀ v ∈ reversePostorderFrom succs [root], ∀ a,
+      Anc (idomsFrom succs preds root).2 root v a ↔ Dominates succs root a v := by
+  -- The result is the state after some number of passes at least `|rpo|`.
+  obtain ⟨m, e, hm⟩ := passes_iter (preds := preds) (root := root) (rpoNum := rpoNumOf succs root)
+    (fuel := (reversePostorderFrom succs [root]).length + 1)
+    (rpo := reversePostorderFrom succs [root]) ((reversePostorderFrom succs [root]).length + 1)
+    (Std.HashMap.emptyWithCapacity.insert root root)
+  have hfin : ∃ m', (reversePostorderFrom succs [root]).length ≤ m' ∧
+      (idomsFrom succs preds root).2 = stateAt succs preds root m' := by
+    rcases hm with rfl | hfix
+    · exact ⟨_, by omega, e⟩
+    · refine ⟨m + (reversePostorderFrom succs [root]).length, by omega, ?_⟩
+      refine e.trans ?_
+      unfold stateAt
+      rw [iterPass_add, iterPass_fix hfix]
+  obtain ⟨m', hm', he⟩ := hfin
+  obtain ⟨hI, -, hall⟩ := stateAt_spec hroot hpreds m'
+  have hpos : 1 ≤ m' := by
+    have := List.length_pos_of_mem
+      ((reversePostorderFrom_mem_iff hroot root).mpr ⟨hroot, _, .refl root⟩)
+    omega
+  have hs := passSetting hroot hpreds (preds := preds)
+  have htree := (he ▸ hI.tree).congr (num' := fun x => (reversePostorderFrom succs [root]).idxOf x)
+    (fun x hx => hs.num_idx x (hI.sub x (he ▸ hx)))
+  refine ⟨rfl, htree, fun x => ⟨fun hx => hI.sub x (he ▸ hx), fun hx => he ▸ hall hpos x hx⟩,
+    fun v hv a => he ▸ stateAt_exact hroot hpreds hm' v hv a⟩
+
+end main
 
 end -- public section
 
