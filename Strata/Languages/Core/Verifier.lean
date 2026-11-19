@@ -1038,7 +1038,7 @@ private def symExecMaxPaths : Nat := 10000
     metadata. The per-path results of a marked check are grouped together even without a source
     range (`vcResultGroupKey`); for an unmarked one, label and metadata name several checks, so
     each result is kept apart. -/
-private def onlyCheckField : MetaDataElem.Field Expression := .label "symExecOnlyCheck"
+private def onlyCheckField : MetaDataElem.Field Expression := MetaData.onlyCheck
 
 /-- Whether `md` carries the mark (`onlyCheckField`). -/
 private def isOnlyCheck (md : MetaData Expression) : Bool :=
