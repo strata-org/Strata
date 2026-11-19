@@ -20,7 +20,8 @@ Expressions name Core functions by their factory names (`Int.Add`,
 `Bool.And`, …); Core's type checker resolves them. Types are primitives, the
 names of composites and constrained types the program declares, and the array
 types over them. Every local, a handler's binder included, is declared by an
-`init` before it is assigned.
+`init` before it is assigned. A procedure may carry metadata entries: facts the frontend
+records for backends, which Cortex keeps but does not interpret.
 -/
 
 namespace Cortex.Wire
@@ -151,6 +152,26 @@ structure Postcondition where
   free : Bool := false
   deriving Repr, Inhabited
 
+/-- The value of a procedure's metadata entry. -/
+inductive MetaValue where
+  | str (value : String)
+  | bool (value : Bool)
+  /-- A structured fact, such as an annotation with its element values, as an expression:
+  usually operations over literals. Converting to Cortex refuses one that names a variable. -/
+  | tree (value : Expr)
+  deriving Repr, Inhabited
+
+/-- A fact that a frontend records about a procedure and that Cortex has no construct for,
+such as the procedure's name, signature or annotations in the source language, for a
+backend that needs them. A key is two identifiers joined by a dot, `java.owner`, the form
+of the dialect-prefixed keys of Core's metadata annotations (`python.source_line`). Cortex's own
+metadata labels have no dot, so an entry never names one of them. A key may repeat (one entry
+per annotation, say); a reader of a single-valued key takes the first, as `findElem` does. -/
+structure MetaEntry where
+  key : String
+  value : MetaValue
+  deriving Repr, Inhabited
+
 structure Procedure where
   name : String
   inputs : List Param
@@ -166,6 +187,9 @@ structure Procedure where
   ensures : List Postcondition := []
   /-- The globals the procedure may write; every global when absent. -/
   modifies : Option (List String) := none
+  /-- Each entry becomes an element of the procedure's metadata, after the provenance and
+  the entry flag. -/
+  metadata : List MetaEntry := []
   deriving Repr, Inhabited
 
 structure Field where
@@ -251,6 +275,31 @@ def mdOf (source : Strata.FileRange) : Cortex.MD :=
   match source.file with
   | .file "" => .empty
   | _ => MetaData.ofProvenance (Strata.Provenance.ofSourceRange source.file source.range)
+
+/-- Whether `s` is an identifier part of a metadata key: a letter or `_`, then letters, digits
+and `_`. -/
+def MetaEntry.isKeyPart (s : String) : Bool :=
+  match s.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlphanum || c == '_'
+  | [] => false
+
+/-- Pushes `entries` onto `md` in order, each as an element labeled with its key: a string as
+a message, a boolean as a switch, a tree as a Core expression. `owner` names the
+declaration, as an error shows it (`'f'`), in the error for a key that is not two identifiers
+joined by a dot, and for a tree that names a variable, which nothing would bind. -/
+def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.MD) :
+    Except String Cortex.MD :=
+  entries.foldlM (init := md) fun md e => do
+    unless (match e.key.splitOn "." with | [d, n] => isKeyPart d && isKeyPart n | _ => false) do
+      throw s!"{owner}: metadata key '{e.key}' is not of the form 'dialect.name'"
+    let value ← match e.value with
+      | .str s => pure (.msg s)
+      | .bool b => pure (.switch b)
+      | .tree x => do
+        if let v :: _ := x.vars then
+          throw s!"{owner}: metadata entry '{e.key}' names the variable '{v}'"
+        pure (.expr (← x.toCore))
+    pure (md.pushElem (.label e.key) value)
 
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
@@ -393,6 +442,7 @@ of global '{g}', which is a local of its body there"
   let body ← p.body.mapM (Body.toCortex p.name)
   let md := mdOf p.source
   let md := if p.entry then md.pushElem MetaData.interpretEntry (.switch true) else md
+  let md ← MetaEntry.pushAll s!"'{p.name}'" p.metadata md
   let withSummary := fun (md : Cortex.MD) => fun
     | some s => md.pushElem MetaData.propertySummary (.msg s)
     | none => md
