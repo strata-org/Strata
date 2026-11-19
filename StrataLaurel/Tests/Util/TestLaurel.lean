@@ -837,11 +837,16 @@ private def checkCortexCFGTypes (program : StrataDDM.Program)
   let .ok laurelProgram :=
     Laurel.TransM.run (Strata.Uri.file "<#strata>") (Laurel.parseProgram program) | return
   let (some cortex, _) := Cortex.toCortex options laurelProgram | return
-  match Cortex.toCoreProgram cortex with
-  | .error e => throw (IO.userError s!"cortex-cfg: translation to Core with CFG bodies failed: {e}")
-  | .ok core =>
-    if let .error e := Core.typeCheck .quiet core then
-      throw (IO.userError s!"cortex-cfg: Core type checking failed: {e}")
+  -- The monolithic and per-field routes are checked. The heap-API route remains abstract and is
+  -- checked separately by its own tests.
+  for route in [Cortex.HeapRoute.monolithic, .perField] do
+    match Cortex.toCoreProgram cortex (route := route) with
+    | .error e =>
+      throw (IO.userError
+        s!"cortex-cfg ({repr route}): translation to Core with CFG bodies failed: {e}")
+    | .ok core =>
+      if let .error e := Core.typeCheck .quiet core then
+        throw (IO.userError s!"cortex-cfg ({repr route}): Core type checking failed: {e}")
 
 /-- Translate a `#strata`-parsed Laurel program to Cortex and check the
 diagnostics of the translation against the inline annotations, as

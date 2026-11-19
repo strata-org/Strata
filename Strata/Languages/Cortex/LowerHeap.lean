@@ -8,6 +8,16 @@ module
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.LowerDynamic
 
+/-!
+# The boxed heap, and the lowering of bodies shared by the heap encodings
+
+`LowerHeap` lowers the Cortex heap to one global `$heap : $Heap`, whose nested map holds the
+boxed value of every field. The parts of the lowering that do not depend on the encoding, the
+walk over the commands of a body, the `allocated` assumptions and the snapshot of the next
+reference around calls, are written once here, over a `HeapOps` record that each encoding
+fills in; `LowerHeapPerField` is the other encoding.
+-/
+
 namespace Cortex.LowerHeap
 
 open Imperative Lambda
@@ -44,25 +54,15 @@ def isArrayTy : LTy → Bool
   | .forAll [] t => (arrayElem? t).isSome
   | _ => false
 
+/-- Whether `t` is a reference type: a composite or an array type. -/
+def isRef (p : UnorderedProgram) (t : LMonoTy) : Bool := isComposite p t || (arrayElem? t).isSome
+
 def arrayTypeError : String := "Cortex array types are not lowered to Core"
 
-def freshAssume (e : Expr) (md : MD) : IRCmd :=
-  .cmd (.assume "allocated" (mkCall "Int.Lt" [refOf e, heapNext heap]) md)
-
-def directWriter (pr : Procedure) : Bool :=
-  match pr.body with
-  | none => true
-  | some b => b.cfg.blocks.any fun (_, blk) => blk.cmds.any fun
-    | .new .. | .writeField .. | .newArray .. | .writeElem .. => true
-    | _ => false
-
-def callees (p : UnorderedProgram) (pr : Procedure) : List String :=
-  match pr.body with
-  | none => []
-  | some b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap (IRCmd.callees p)
-
-def heapWriters (p : UnorderedProgram) : Std.HashSet String := Id.run do
-  let mut ws : Std.HashSet String := p.procedures.foldl (fun s pr => if directWriter pr then s.insert pr.name else s) {}
+/-- The procedures that `direct` holds of, and the procedures that call one, directly or not. -/
+def closure (p : UnorderedProgram) (direct : Procedure → Bool) : Std.HashSet String := Id.run do
+  let mut ws : Std.HashSet String :=
+    p.procedures.foldl (fun s pr => if direct pr then s.insert pr.name else s) {}
   let mut changed := true
   let mut fuel := p.procedures.length + 2
   while changed && fuel > 0 do
@@ -73,40 +73,68 @@ def heapWriters (p : UnorderedProgram) : Std.HashSet String := Id.run do
         ws := ws.insert pr.name
         changed := true
   return ws
+where
+  callees (p : UnorderedProgram) (pr : Procedure) : List String :=
+    match pr.body with
+    | none => []
+    | some b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap (IRCmd.callees p)
 
-def lowerCmd (p : UnorderedProgram) (outs : Std.HashMap String (List Bool)) (writers : Std.HashSet String)
+/-- What a heap encoding provides to the shared lowering of bodies. -/
+structure HeapOps where
+  name : String
+  /-- The next reference to allocate. -/
+  next : Expr
+  /-- `x := new c`. -/
+  alloc : Core.Expression.Ident → TypeName → MD → List IRCmd
+  /-- The value of field `f` of object `o`, at the field's declared type. -/
+  readField : FieldRef → Expr → Except String Expr
+  /-- `o.f := tmp`, where `tmp` holds a value of the field's type. -/
+  writeField : FieldRef → Expr → Expr → MD → Except String (List IRCmd)
+  /-- Whether a reference is allocated in the encoding's current heap. -/
+  allocated : Expr → Expr
+  /-- The encoding's allocation state grows from the first expression to the second. -/
+  monotone : Expr → Expr → Expr
+  /-- The procedures whose call may change the next reference, around which it is snapshotted:
+  under `LowerHeap` every heap writer, since a call havocs the whole `$heap`; under
+  `LowerHeapPerField` the allocators. -/
+  effectful : Std.HashSet String
+
+/-- `ref(e) < next`: the object `e` refers to is allocated. -/
+def freshAssumeWith (ops : HeapOps) (e : Expr) (md : MD) : IRCmd :=
+  .cmd (.assume "allocated" (ops.allocated e) md)
+
+def lowerCmdWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap String (List Bool))
     (tmp : String) : IRCmd → Except String (List IRCmd)
-  | .new x c md => .ok
-    [.cmd (.set x (.det (mkCall compositeCtor [heapNext heap, tagOf c])) md),
-     .cmd (.set (ident heapVar) (.det (mkCall heapCtor [heapData heap, mkCall "Int.Add" [heapNext heap, intLit 1]])) md)]
+  | .new x c md => .ok (ops.alloc x c md)
   | .readField x o f md => do
     let t ← fieldMono p f
-    let row := mkCall "select" [heapData heap, refOf o]
-    let v := fromDynamic t (mkCall "select" [row, mkOp (fieldCtor f)])
-    return [IRCmd.cast x (mangle t) v .assume md] ++ (if isComposite p t then [freshAssume (mkFvar x.name) md] else [])
+    let v ← ops.readField f o
+    return [IRCmd.cast x (mangle t) v .assume md] ++
+      (if isRef p t then [freshAssumeWith ops (mkFvar x.name) md] else [])
   | .writeField o f v md => do
-    let t ← fieldMono p f
-    let r := refOf o
-    let row := mkCall "select" [heapData heap, r]
-    let row' := mkCall "update" [row, mkOp (fieldCtor f), toDynamic t (mkFvar tmp)]
-    let data' := mkCall "update" [heapData heap, r, row']
-    return [.cmd (.set (ident tmp) (.det v) md),
-            .cmd (.set (ident heapVar) (.det (mkCall heapCtor [data', heapNext heap])) md)]
+    return [.cmd (.set (ident tmp) (.det v) md)] ++ (← ops.writeField f o (mkFvar tmp) md)
   | c@(.call lhs q _ md) =>
     let flags := (outs.get? q).getD []
-    let post := (lhs.zip flags).filterMap fun (x, comp) => if comp then some (freshAssume (mkFvar x.name) md) else none
-    if writers.contains q then
-      .ok ([.cmd (.set (ident snapVar) (.det (heapNext heap)) md), c,
-            .cmd (.assume "heapMonotone" (mkCall "Int.Le" [mkFvar snapVar, heapNext heap]) md)] ++ post)
+    let post := (lhs.zip flags).filterMap fun (x, comp) =>
+      if comp then some (freshAssumeWith ops (mkFvar x.name) md) else none
+    if ops.effectful.contains q then
+      .ok ([.cmd (.set (ident snapVar) (.det ops.next) md), c,
+            .cmd (.assume "heapMonotone" (ops.monotone (mkFvar snapVar) ops.next) md)] ++ post)
     else .ok (c :: post)
-  | .virtualCall .. => .error "Cortex `virtualCall` must be lowered by LowerDispatch before LowerHeap"
+  | .virtualCall .. =>
+    .error s!"Cortex `virtualCall` must be lowered by LowerDispatch before {ops.name}"
   | .newArray .. | .readElem .. | .writeElem .. | .arrayLength .. | .instanceOfComponent .. =>
     .error "Cortex array commands are not lowered to Core"
   | c@(.cmd (.init _ ty _ _)) | c@(.instanceOf _ _ ty _) => if isArrayTy ty then .error arrayTypeError else .ok [c]
   | c => .ok [c]
 
-def lowerBody (p : UnorderedProgram) (outs : Std.HashMap String (List Bool)) (writers : Std.HashSet String) (inputs : List (Core.Expression.Ident × LTy))
-    (b : Body) : Except String Body := do
+/-- The type of the temporary that holds the value `c` stores, if `c` is a field write. -/
+def storedTy (p : UnorderedProgram) : IRCmd → Except String (Option LMonoTy)
+  | .writeField _ f _ _ => some <$> fieldMono p f
+  | _ => pure none
+
+def lowerBodyWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap String (List Bool))
+    (inputs : List (Core.Expression.Ident × LTy)) (b : Body) : Except String Body := do
   let mut n := 0
   let mut tmps : List (String × LMonoTy) := []
   let mut blocks : List (Label × LBlock) := []
@@ -115,15 +143,16 @@ def lowerBody (p : UnorderedProgram) (outs : Std.HashMap String (List Bool)) (wr
     for c in blk.cmds do
       let tmp := fieldValueVar n
       n := n + 1
-      if let .writeField _ f _ _ := c then
-        tmps := tmps ++ [(tmp, ← fieldMono p f)]
-      cmds := cmds ++ (← lowerCmd p outs writers tmp c)
+      if let some t ← storedTy p c then
+        tmps := tmps ++ [(tmp, t)]
+      cmds := cmds ++ (← lowerCmdWith p ops outs tmp c)
     let blk' : LBlock := { blk with cmds }
     blocks := blocks ++ [(l, blk')]
   let ins : List IRCmd := inputs.filterMap fun (x, t) => match t with
-    | .forAll [] m => if isComposite p m then some (freshAssume (mkFvar x.name) .empty) else none
+    | .forAll [] m =>
+      if isRef p m then some (freshAssumeWith ops (mkFvar x.name) .empty) else none
     | _ => none
-  let entry := "$heapEntry"
+  let entry := freshLabel "$heapEntry" b.cfg.labels
   let usesSnap := blocks.any fun (_, blk) => blk.cmds.any fun
     | .cmd (.set x _ _) => x.name == snapVar
     | _ => false
@@ -131,15 +160,95 @@ def lowerBody (p : UnorderedProgram) (outs : Std.HashMap String (List Bool)) (wr
   let init := init ++ tmps.map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
   return { b with cfg := { entry, blocks := (entry, { cmds := init ++ ins, transfer := .goto b.cfg.entry }) :: blocks } }
 
+/-- For each procedure, which of its outputs are references. -/
+def refOutputs (p : UnorderedProgram) : Std.HashMap String (List Bool) :=
+  p.procedures.foldl (fun s pr =>
+    s.insert pr.name (pr.outputs.map fun (_, t) => match t with
+      | .forAll [] mt => isRef p mt
+      | _ => false)) {}
+
+/-- Every procedure body lowered with `ops`. -/
+def lowerProcedures (p : UnorderedProgram) (ops : HeapOps) : Except String (List Procedure) :=
+  let outs := refOutputs p
+  p.procedures.mapM fun pr => do
+    let body ← match pr.body with
+      | some b => some <$> lowerBodyWith p ops outs pr.inputs b
+      | none => pure none
+    return { pr with body }
+
+/-- Refuses a program that declares an array type: arrays are not lowered to Core. -/
+def refuseArrayTypes (p : UnorderedProgram) : Except String Unit :=
+  let declared := p.globals ++ p.procedures.flatMap fun pr => pr.inputs ++ pr.outputs
+  if declared.any (isArrayTy ·.2) || p.composites.any (·.fields.any (isArrayTy ·.ty)) then
+    throw arrayTypeError
+  else pure ()
+
+/-- The prefixes of the variable names the heap encodings generate: the heap globals and the
+snapshot start with `$heap`, the temporaries of field writes with `$fieldValue`. The entry
+label is not a variable; `freshLabel` keeps it apart from the body's labels. -/
+def reservedPrefixes : List String := ["$heap", "$fieldValue"]
+
+/-- The names a program declares or assigns: its types, datatype constructors and testers,
+functions, procedures and globals, and the parameters, handler binders and assigned variables of its
+procedures. Assigned names are included even when malformed input writes a variable without first
+declaring it, because a heap-generated name must never capture that write. -/
+def programNames (p : UnorderedProgram) : List String :=
+  p.composites.map (·.name) ++ p.constrained.map (·.name) ++ p.datatypes.map (·.name) ++
+    p.datatypes.flatMap (fun d => d.constrs.flatMap fun c => [c.name.name, c.testerName]) ++
+    p.opaqueTypes.map (·.name) ++ p.functions.map (·.name.name) ++
+    p.procedures.map (·.name) ++ p.globals.map (·.1.name) ++
+    p.procedures.flatMap fun pr => (pr.inputs ++ pr.outputs).map (·.1.name) ++
+      (pr.body.map fun b => b.assignedNames ++ b.handlers.map (·.binder.name)).getD []
+
+/-- Refuses a program that uses a name with one of `reservedPrefixes`, which the lowering
+would redeclare or capture. `LowerHeapPerField` refuses such a program; `LowerHeap` does not
+check. -/
+def refuseReservedNames (p : UnorderedProgram) : Except String Unit :=
+  match (programNames p).find? fun n => reservedPrefixes.any (·.isPrefixOf n) with
+  | some n => throw s!"the program uses '{n}', a name reserved for the heap lowering"
+  | none => pure ()
+
+/-! ## The mono encoding: one boxed map -/
+
+/-- Whether `pr` writes the monolithic heap by itself. -/
+def directWriter (pr : Procedure) : Bool :=
+  match pr.body with
+  | none => true
+  | some b => b.cfg.blocks.any fun (_, blk) => blk.cmds.any fun
+    | .new .. | .writeField .. | .newArray .. | .writeElem .. => true
+    | _ => false
+
+def heapWriters (p : UnorderedProgram) : Std.HashSet String := closure p directWriter
+
+def monoOps (p : UnorderedProgram) : HeapOps where
+  name := "LowerHeap"
+  next := heapNext heap
+  alloc := fun x c md =>
+    [.cmd (.set x (.det (mkCall compositeCtor [heapNext heap, tagOf c])) md),
+     .cmd (.set (ident heapVar)
+       (.det (mkCall heapCtor [heapData heap, mkCall "Int.Add" [heapNext heap, intLit 1]])) md)]
+  readField := fun f o => do
+    let t ← fieldMono p f
+    let row := mkCall "select" [heapData heap, refOf o]
+    return fromDynamic t (mkCall "select" [row, mkOp (fieldCtor f)])
+  writeField := fun f o tmp md => do
+    let t ← fieldMono p f
+    let r := refOf o
+    let row := mkCall "select" [heapData heap, r]
+    let row' := mkCall "update" [row, mkOp (fieldCtor f), toDynamic t tmp]
+    let data' := mkCall "update" [heapData heap, r, row']
+    return [.cmd (.set (ident heapVar) (.det (mkCall heapCtor [data', heapNext heap])) md)]
+  allocated := fun e => mkCall "Int.Lt" [refOf e, heapNext heap]
+  monotone := fun before after => mkCall "Int.Le" [before, after]
+  effectful := heapWriters p
+
 def heapInit (mapTy : LMonoTy → LMonoTy → LMonoTy) : List (Cmd Core.Expression) :=
   let dataTy := mapTy .int (mapTy (tcon fieldTy) (tcon dynamicTy))
   [.init (ident "$heapData$init") (mono dataTy) .nondet .empty,
    .init (ident heapVar) (mono (tcon heapTy)) (.det (mkCall heapCtor [mkFvar "$heapData$init", intLit 0])) .empty]
 
 def run (p : UnorderedProgram) : Except String UnorderedProgram := do
-  let declared := p.globals ++ p.procedures.flatMap fun pr => pr.inputs ++ pr.outputs
-  if declared.any (isArrayTy ·.2) || p.composites.any (·.fields.any (isArrayTy ·.ty)) then
-    throw arrayTypeError
+  refuseArrayTypes p
   let fields : List FieldRef := p.composites.flatMap fun c => c.fields.map fun f => { owner := c.name, field := f.name }
   let fieldDt := mkDatatype fieldTy (fields.map fun f => { name := ⟨fieldCtor f, ()⟩, args := [] }) "$NoField"
   let mapTy := fun (k v : LMonoTy) => LMonoTy.tcons "Map" [k, v]
@@ -147,16 +256,7 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
     [(⟨"data", ()⟩, mapTy .int (mapTy (tcon fieldTy) (tcon dynamicTy))), (⟨"nextReference", ()⟩, .int)]
   let heapC : LConstr Unit := { name := ⟨heapCtor, ()⟩, args := heapArgs }
   let heapDt := mkDatatype heapTy [heapC] heapCtor
-  let outs : Std.HashMap String (List Bool) := p.procedures.foldl (fun s pr =>
-    s.insert pr.name (pr.outputs.map fun (_, t) => match t with
-      | .forAll [] mt => isComposite p mt
-      | _ => false)) {}
-  let writers := heapWriters p
-  let procs ← p.procedures.mapM fun pr => do
-    let body ← match pr.body with
-      | some b => some <$> lowerBody p outs writers pr.inputs b
-      | none => pure none
-    return { pr with body }
+  let procs ← lowerProcedures p (monoOps p)
   return { p with procedures := procs.map (·.addModifies [ident heapVar]), composites := [],
                   globals := p.globals ++ [(ident heapVar, mono (tcon heapTy))],
                   globalInit := p.globalInit ++ heapInit mapTy,
