@@ -20,8 +20,8 @@ Expressions name Core functions by their factory names (`Int.Add`,
 `Bool.And`, …); Core's type checker resolves them. Types are primitives, the
 names of composites and constrained types the program declares, and the array
 types over them. Every local, a handler's binder included, is declared by an
-`init` before it is assigned. A procedure may carry metadata entries: facts the frontend
-records for backends, which Cortex keeps but does not interpret.
+`init` before it is assigned. A procedure or a composite may carry metadata entries: facts
+the frontend records for backends, which Cortex keeps but does not interpret.
 -/
 
 namespace Cortex.Wire
@@ -158,17 +158,18 @@ structure Postcondition where
   free : Bool := false
   deriving Repr, Inhabited
 
-/-- The value of a procedure's metadata entry. -/
+/-- The value of a procedure's or a composite's metadata entry. -/
 inductive MetaValue where
   | str (value : String)
   | bool (value : Bool)
   /-- A structured fact, such as an annotation with its element values, as an expression:
-  usually operations over literals. Converting to Cortex refuses one that names a variable. -/
+  usually operations over literals. Converting to Cortex refuses one that names a variable or that
+  Core can't hold. -/
   | tree (value : Expr)
   deriving Repr, Inhabited
 
-/-- A fact that a frontend records about a procedure and that Cortex has no construct for,
-such as the procedure's name, signature or annotations in the source language, for a
+/-- A fact that a frontend records about a procedure or a composite and that Cortex has no
+construct for, such as a procedure's name, signature or annotations in the source language, for a
 backend that needs them. A key is two identifiers joined by a dot, `java.owner`, the form
 of the dialect-prefixed keys of Core's metadata annotations (`python.source_line`). Cortex's own
 metadata labels have no dot, so an entry never names one of them. A key may repeat (one entry
@@ -215,6 +216,8 @@ structure Composite where
   extending : List String
   fields : List Field
   selects : List Select := []
+  /-- Each entry becomes an element of the composite's metadata, in order. -/
+  metadata : List MetaEntry := []
   deriving Repr, Inhabited
 
 structure Constrained where
@@ -298,8 +301,9 @@ def MetaEntry.isKeyPart (s : String) : Bool :=
 
 /-- Pushes `entries` onto `md` in order, each as an element labeled with its key: a string as
 a message, a boolean as a switch, a tree as a Core expression. `owner` names the
-declaration, as an error shows it (`'f'`), in the error for a key that is not two identifiers
-joined by a dot, and for a tree that names a variable, which nothing would bind. -/
+declaration, as an error shows it (`'f'` for a procedure, `composite 'C'` for a composite), in
+the error for a key that is not two identifiers joined by a dot, for a tree that names a variable,
+which nothing would bind, and for a tree that Core can't hold (a string at or above U+30000). -/
 def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.MD) :
     Except String Cortex.MD :=
   entries.foldlM (init := md) fun md e => do
@@ -311,7 +315,9 @@ def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.M
       | .tree x => do
         if let v :: _ := x.vars then
           throw s!"{owner}: metadata entry '{e.key}' names the variable '{v}'"
-        pure (.expr (← x.toCore))
+        match x.toCore with
+        | .ok c => pure (.expr c)
+        | .error m => throw s!"{owner}: metadata entry '{e.key}': {m}"
     pure (md.pushElem (.label e.key) value)
 
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
@@ -509,10 +515,11 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "global" (p.globals.map (·.name))
   for c in p.composites do
     checkUnique s!"dispatch table entry of composite '{c.name}' for" (c.selects.map (·.called))
-  let composites := p.composites.map fun c =>
-    ({ name := c.name, extending := c.extending,
-       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
-       selects := c.selects.map fun e => (e.called, e.target) } : Cortex.CompositeDecl)
+  let composites ← p.composites.mapM fun c => do
+    pure ({ name := c.name, extending := c.extending,
+            fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
+            selects := c.selects.map fun e => (e.called, e.target),
+            md := ← MetaEntry.pushAll s!"composite '{c.name}'" c.metadata .empty } : Cortex.CompositeDecl)
   for c in composites do
     for parent in c.extending do
       unless composites.any (·.name == parent) do

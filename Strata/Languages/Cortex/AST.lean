@@ -36,6 +36,8 @@ structure CompositeDecl where
   run `target` on an object of the composite, or of a subtype without a nearer entry for the call
   (`UnorderedProgram.dispatchTargets`). -/
   selects : List (ProcName × ProcName) := []
+  /-- Facts a frontend records about the type, which Cortex keeps but does not interpret. -/
+  md : MD := .empty
 
 /-- The type `Array elem` of the arrays whose elements have type `elem`. It is built in: a
 program uses it for any element type, an array type included, without declaring it. The
