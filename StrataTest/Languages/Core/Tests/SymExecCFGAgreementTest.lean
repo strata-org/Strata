@@ -15,7 +15,9 @@ cannot be compared with it there. This file checks symbolic execution on the ran
 bodies of `RandomCFGs.lean` against two other things instead:
 
 * itself without merging: `symexec:merged` and `symexec:per-path` must not prove and refute
-  the same assertion, and neither may throw (`VCGenAgreementTest`);
+  the same assertion, neither may throw, and merged must prove nothing that per-path does not
+  prove, since merging states the same facts in larger formulas (`VCGenAgreementTest`; a
+  solver that does better on a merged formula would be reported too);
 * concrete runs: an assertion that a run of `EvalM` on random inputs finds false must have an
   obligation from each mode, and neither mode may prove it (`EvalVerifyAgreementTest`).
 
@@ -48,6 +50,7 @@ public def check (seed runs : Nat) (program : Program) : IO (Stats × Option Pro
   let perPath : Generator := .symexec .never
   let merged : Generator := .symexec .always
   let (v, r) ← VCGenAgreementTest.compare merged program (base := perPath)
+    (weaker := true)
   let stats : Stats := { programs := 1, assertions := v.assertions, same := v.same }
   match r with
   | .error p => return (stats, some p)

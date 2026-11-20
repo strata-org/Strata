@@ -24,7 +24,8 @@ unique local names lowered to CFGs (`Core.stmtsToCFG`).
 An assertion for which a generator produces no obligation is one it finds unreachable, and
 so proves; a refutation by the other conflicts with it. A generator that throws, a program
 that does not type-check (before or after lowering), and an obligation with an error are
-problems too.
+problems too; and, when a comparison asks for it (`weaker`), a proof by the generator under
+test that the base does not match.
 
 A program with a problem is shrunk and printed with its seed, as in
 `EvalVerifyAgreementTest.lean`. The tests check 30 seeds with `--vcgen wp`, then seed 41
@@ -132,11 +133,50 @@ def reaches (program : Program) (l : String) (runs : Nat := 5) : Bool := Id.run 
       if (runConcrete proc ins).1.contains l then return true
   return false
 
+/-- Whether `gen`'s verdict is a proof and `base`'s is not. -/
+def provesMore (base gen : Verdict) : Bool := gen == .proved && base != .proved
+
+#guard provesMore .unknown .proved && provesMore .refuted .proved
+#guard !provesMore .proved .proved && !provesMore .unknown .unknown && !provesMore .proved .unknown
+
+/-- The kind of problem, if any, with the verdicts `b` of `base` and `o` of `gen` on one
+    assertion, each `none` when that generator gives it no obligation and so proves it: an
+    obligation with an error, a proof against a refutation, or, with `weaker`, a proof by `gen`
+    that `base` does not match (`provesMore`). -/
+def verdictProblem (weaker : Bool) (base gen : String) (b o : Option Verdict) :
+    Option String :=
+  let (b, o) := (b.getD .proved, o.getD .proved)
+  if b matches .error _ || o matches .error _ then some "an obligation has an error"
+  else if (b, o) matches (.proved, .refuted) | (.refuted, .proved) then
+    some "proved by one generator, refuted by the other"
+  else if weaker && provesMore b o then some s!"proved by {gen}, not by {base}"
+  else none
+
+-- With `weaker`, `gen` giving no obligation where `base` says unknown is a problem; `base`
+-- giving none where `gen` says unknown is not.
+#guard verdictProblem true "per-path" "merged" (some .unknown) none ==
+  some "proved by merged, not by per-path"
+#guard verdictProblem true "per-path" "merged" none (some .unknown) == none
+#guard verdictProblem false "per-path" "merged" (some .unknown) none == none
+#guard verdictProblem false "b" "g" none (some .refuted) ==
+  some "proved by one generator, refuted by the other"
+#guard verdictProblem false "b" "g" (some (.error "x")) (some .proved) ==
+  some "an obligation has an error"
+
+/-- The solver limit, in seconds, of the second try of `base` on a program where `gen` proves
+    what `base` leaves unknown (`compare`, with `weaker`): six times the default of 10. -/
+def recheckTimeout : Nat := 60
+
 /-- Verify `program` with `base` (by default, symbolic evaluation) and with `gen`, and
     compare their verdicts; return the counts, and either the first problem or both verdict
     maps (`base`'s first). `base` gets the program as it is; `gen` gets it lowered to CFGs if
-    it lowers. -/
-public def compare (gen : Generator) (program : Program) (base : Generator := .symbolic) :
+    it lowers. With `weaker`, `gen` must also prove nothing that `base` does not prove
+    (`provesMore`), as when `gen` states the same facts in a larger form; where `base` leaves
+    such an assertion unknown, `base` tries the program once more with a longer solver limit
+    (`recheckTimeout`), so that only a solver that does better on the larger form even then
+    is reported too. -/
+public def compare (gen : Generator) (program : Program) (base : Generator := .symbolic)
+    (weaker : Bool := false) :
     IO (Stats × Except Problem (Std.HashMap String Verdict × Std.HashMap String Verdict)) := do
   let stats : Stats := { programs := 1 }
   if let .error e := Core.typeCheck .quiet program then
@@ -171,16 +211,19 @@ public def compare (gen : Generator) (program : Program) (base : Generator := .s
           s!"assertion {l}: no obligation from {missing}"⟩)
     else if b == o && b != .unknown then stats := { stats with same := stats.same + 1 }
     let site := s!"assertion {l}: {base.name} {describe b}, {gen.name} {describe o}"
-    if b matches .error _ || o matches .error _ then
-      return (stats, .error ⟨"an obligation has an error", site⟩)
-    if (b, o) matches (.proved, .refuted) | (.refuted, .proved) then
-      return (stats, .error ⟨"proved by one generator, refuted by the other", site⟩)
+    if let some kind := verdictProblem weaker base.name gen.name baseVs[l]? other[l]? then
+      -- `base` leaving unknown what `gen` proves may be a solver limit hit on a loaded
+      -- machine: report it only if `base` still does not prove it with `recheckTimeout`.
+      if b == .unknown && o == .proved then
+        if let .ok vs := ← verdicts program base.vcgen (solverTimeout := recheckTimeout) then
+          if vs[l]? == some .proved then continue
+      return (stats, .error ⟨kind, site⟩)
   return (stats, .ok (baseVs, other))
 
 /-- `compare`, with only the counts and the first problem, if any. -/
-public def check (gen : Generator) (program : Program) (base : Generator := .symbolic) :
-    IO (Stats × Option Problem) := do
-  let (s, r) ← compare gen program base
+public def check (gen : Generator) (program : Program) (base : Generator := .symbolic)
+    (weaker : Bool := false) : IO (Stats × Option Problem) := do
+  let (s, r) ← compare gen program base weaker
   return (s, match r with | .error p => some p | .ok _ => none)
 
 /-- Check `gen` against symbolic evaluation on the programs of seeds `first`, …,

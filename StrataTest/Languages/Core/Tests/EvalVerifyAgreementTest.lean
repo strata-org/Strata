@@ -94,10 +94,15 @@ def answered (outcome : Core.VCOutcome) : Core.VCResult :=
     is dropped. Each check names its generator, rather than take the default of
     `Core.VerifyOptions.vcgen`, so that it keeps its generator if that default changes: this file's
     test compares `EvalM` with `--vcgen wp` and with symbolic evaluation, and
-    `VCGenAgreementTest.lean` compares the other generators with symbolic evaluation. -/
-public def verdicts (program : Core.Program) (vcgen : Core.VCGenMode) :
+    `VCGenAgreementTest.lean` compares the other generators with symbolic evaluation.
+    `solverTimeout`, in seconds, replaces the default limit of each solver check if given. -/
+public def verdicts (program : Core.Program) (vcgen : Core.VCGenMode)
+    (solverTimeout : Option Nat := none) :
     IO (Except String (Std.HashMap String Verdict)) := do
   let options := { Core.VerifyOptions.quiet with solver := "cvc5", vcgen }
+  let options := match solverTimeout with
+    | some t => { options with solverTimeout := t }
+    | none => options
   let (_, results) ← IO.FS.withIsolatedStreams (isolateStderr := true)
     (Strata.Core.verifyProgram program options).toBaseIO
   match results with
