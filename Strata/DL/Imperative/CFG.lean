@@ -126,6 +126,13 @@ def reversePostorderFrom (succs : Std.HashMap String (List String))
   reversePostorderGo succs (roots.length + succMapSize succs + 1)
     ((roots.filter succs.contains).map (·, false)) {} []
 
+/-- The nodes that `start` reaches in the graph `succs`, `start` included: the nodes of the
+depth-first search from `start`. A successor that is not a key of `succs` is not a node, so it
+is not included; a `start` that is not a key gives `{start}`. -/
+def reachableFrom (succs : Std.HashMap String (List String)) (start : String) :
+    Std.HashSet String :=
+  (Std.HashSet.ofList (reversePostorderFrom succs [start])).insert start
+
 /-- The labels that lie on a cycle: those reachable from the roots `labels` that
 can leave and return to themselves. Computed for all labels at once, in time
 linear in the size of `succs`, with Kosaraju's algorithm: a reverse postorder

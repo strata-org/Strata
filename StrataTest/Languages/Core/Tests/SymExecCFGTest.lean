@@ -1112,6 +1112,27 @@ private def clampG := graph "E"
 -- On a path whose innermost open join is at `H`, `A`'s fork joins at `H` instead.
 #guard joinOf clampG "A" (head := some "H") == some "H"
 
+/-- Both branches reach the first common block `J` only after two steps, and `J` is not the
+    immediate post-dominator `X` (`A` also jumps to `X` directly): a reach of one step would
+    find no common block and fall back to `X`. -/
+private def deepG := graph "E"
+  [("E", ["A", "B"]), ("A", ["A1", "X"]), ("A1", ["J"]), ("B", ["B1"]), ("B1", ["J"]),
+   ("J", ["X"]), ("X", [])]
+#guard joinOf deepG "E" == some "J"
+
+/-- Both branches reach the block `J` and the target `z`, which names no block: `z` is not in
+    the reachability sets, so the first common block is `J`. A reach that kept `z` would find
+    two first common blocks, `J` and `z`, and fall back to the immediate post-dominator `X`. -/
+private def strayDeepG := graph "E"
+  [("E", ["A", "B"]), ("A", ["A1", "X"]), ("A1", ["J", "z"]), ("B", ["B1"]),
+   ("B1", ["J", "z"]), ("J", ["X"]), ("X", [])]
+#guard joinOf strayDeepG "E" == some "J"
+
+/-- The branches share only the target `z`, which names no block: there is no common block,
+    and no join. A reach that kept `z` would join at `z`. -/
+private def strayOnlyG := graph "a" [("a", ["b", "c"]), ("b", ["z"]), ("c", ["z"])]
+#guard joinOf strayOnlyG "a" == none
+
 /-- Whether a path at block `l` of `g` has left the branches of a fork that joins at block `j`
     (`cfgShape`'s `passedJoin`). -/
 private def passedAt (g : Core.DetCFG) (j l : String) : Bool :=
