@@ -81,16 +81,70 @@ private def classifyPrecondition (funcName : String) (precondIdx : Nat := 0) : O
     some Imperative.MetaData.outOfBoundsAccess
   | _ => none
 
-/-- Metadata field that marks a check inserted by the current run of the pass.
-    Its key is a variable, which no Core source can write (source annotations
-    have label keys), and `precondElim` removes it from its output, so it never
-    marks a check of the input. -/
-private def insertedCheck : Imperative.MetaDataElem.Field Expression :=
-  .var ⟨"precondElim inserted check", ()⟩
+/-- `ks` with the name of each variable-keyed field of `md`. -/
+private def addVarKeys (ks : Std.HashSet String) (md : Imperative.MetaData Expression) :
+    Std.HashSet String :=
+  md.foldl (init := ks) fun ks e => match e.fld with
+    | .var v => ks.insert v.name
+    | .label _ => ks
 
-/-- Whether metadata carries the `insertedCheck` mark. -/
-private def isInsertedCheck (md : Imperative.MetaData Expression) : Bool :=
-  (md.findElem insertedCheck).isSome
+mutual
+/-- `addVarKeys` on the metadata of `s` and of every statement nested in it. -/
+private def Statement.addVarKeys (ks : Std.HashSet String) (s : Statement) :
+    Std.HashSet String :=
+  match s with
+  | .block _ ss md => Statements.addVarKeys (addVarKeys ks md) ss
+  | .ite _ tss ess md =>
+    Statements.addVarKeys (Statements.addVarKeys (addVarKeys ks md) tss) ess
+  | .loop _ _ _ body md => Statements.addVarKeys (addVarKeys ks md) body
+  | .cmd _ | .exit _ _ | .typeDecl _ _ => addVarKeys ks (Imperative.Stmt.getMetaData s)
+  termination_by structural s
+
+/-- `Statement.addVarKeys` on each statement of `ss`. -/
+private def Statements.addVarKeys (ks : Std.HashSet String) (ss : Statements) :
+    Std.HashSet String :=
+  match ss with
+  | [] => ks
+  | s :: ss => Statements.addVarKeys (Statement.addVarKeys ks s) ss
+  termination_by structural ss
+end
+
+/-- The names of the variable-keyed metadata fields of every procedure of `p`:
+    of its `requires` and `ensures` clauses, and of every statement of its body,
+    at any depth: its commands and calls, its blocks, conditionals and loops,
+    and, in a CFG body, each block, its commands and its transfer. A check the
+    pass inserts copies the metadata of the statement it guards, and a check of
+    a well-formedness procedure that of its contract clause, so these are all
+    the fields such a check can carry besides the mark. -/
+private def bodyVarKeys (p : Program) : Std.HashSet String :=
+  let cmd (ks : Std.HashSet String) : Command → Std.HashSet String
+    | .cmd c => addVarKeys ks c.getMetaData
+    | .call _ _ _ md => addVarKeys ks md
+  let transfer (ks : Std.HashSet String) : Imperative.DetTransferCmd String Expression →
+      Std.HashSet String
+    | .condGoto _ _ _ md | .finish md => addVarKeys ks md
+  p.decls.foldl (init := {}) fun ks d => match d with
+    | .proc proc _ =>
+      let ks := (proc.spec.preconditions.values ++ proc.spec.postconditions.values).foldl
+        (fun ks c => addVarKeys ks c.md) ks
+      match proc.body with
+      | .structured ss _ => Statements.addVarKeys ks ss
+      | .cfg g _ => g.blocks.foldl (init := ks) fun ks (_, b) =>
+        transfer (b.cmds.foldl cmd (addVarKeys ks b.md)) b.transfer
+      | .abstract => ks
+    | _ => ks
+
+/-- The metadata field that marks a check inserted by a run of the pass on `p`:
+    the variable `precondElim inserted check`, with the least `_k` suffix that
+    makes it differ from the name of every variable-keyed metadata field of a
+    procedure of `p` (`bodyVarKeys`, `Strata.Name.freshNameBy`). So no check
+    of the input carries it, nor any field an inserted check copies from the
+    statement it guards: during the pass it marks exactly the checks this run
+    inserted, and removing it after the pass removes nothing else, without the
+    pass changing any check of its input. -/
+private def insertedCheckKey (p : Program) : Imperative.MetaDataElem.Field Expression :=
+  let used := bodyVarKeys p
+  .var ⟨Strata.Name.freshNameBy used.contains used.size "precondElim inserted check", ()⟩
 
 /--
 Given a Factory and an expression, collect all partial function call
@@ -100,19 +154,23 @@ Ideally, each generated assertion would use the call site expression's own
 metadata (`ob.callSiteMetadata`), but `CoreExprMetadata` is currently `Unit`,
 so expression-level metadata carries no source location. We therefore inherit
 the enclosing statement's `md` (with `propertySummary` stripped to prevent
-user-facing messages from leaking into generated checks).
+user-facing messages from leaking into generated checks). Given a `mark`, each
+assertion also carries that field, which tells the pass the checks it inserted.
 -/
 def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (e : Expression.Expr)
 (labelPrefix : String) (md : Imperative.MetaData Expression)
+(mark : Option (Imperative.MetaDataElem.Field Expression) := none)
 : List Command :=
   let wfObs := Lambda.collectWFObligations F e
   -- Strip propertySummary: the enclosing statement's user-facing message
   -- (e.g., a Python assert message) should not propagate to generated
   -- precondition checks for called functions.
   let md := md.eraseAllElems Imperative.MetaData.propertySummary
-  -- Mark each check as inserted by this run, so that it is relabeled fresh
-  -- once the pass has named its lemmas.
-  let md := md.pushElem insertedCheck (.switch true)
+  -- Mark each check, given a `mark`, as inserted by this run, so that it is
+  -- relabeled fresh once the pass has named its lemmas.
+  let md := match mark with
+    | some m => md.pushElem m (.switch true)
+    | none => md
   -- Use modulo to cycle the precondition index correctly across call sites.
   -- For nested calls like SafeSDiv(SafeSDiv(x,y),z), obligations arrive as
   -- [inner-0, inner-1, outer-0, outer-1] with the same funcName throughout.
@@ -133,53 +191,59 @@ def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (e : Expression.E
 
 /-- The assertions of `collectPrecondAssertCmds`, as statements. -/
 def collectPrecondAsserts (F : @Lambda.Factory CoreLParams) (e : Expression.Expr)
-    (labelPrefix : String) (md : Imperative.MetaData Expression) : List Statement :=
-  (collectPrecondAssertCmds F e labelPrefix md).map .cmd
+    (labelPrefix : String) (md : Imperative.MetaData Expression)
+    (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Statement :=
+  (collectPrecondAssertCmds F e labelPrefix md mark).map .cmd
 
 /--
 Collect assertions for all expressions in a command.
 -/
 def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams)
-  (cmd : Imperative.Cmd Expression) : List Command :=
+  (cmd : Imperative.Cmd Expression)
+  (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Command :=
   match cmd with
-  | .init _ _ (.det e) md => collectPrecondAssertCmds F e "init" md
+  | .init _ _ (.det e) md => collectPrecondAssertCmds F e "init" md mark
   | .init _ _ .nondet _ => []
-  | .set x (.det e) md => collectPrecondAssertCmds F e s!"set_{x.name}" md
+  | .set x (.det e) md => collectPrecondAssertCmds F e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
-  | .assert l e md => collectPrecondAssertCmds F e s!"assert_{l}" md
-  | .assume l e md => collectPrecondAssertCmds F e s!"assume_{l}" md
-  | .cover l e md => collectPrecondAssertCmds F e s!"cover_{l}" md
+  | .assert l e md => collectPrecondAssertCmds F e s!"assert_{l}" md mark
+  | .assume l e md => collectPrecondAssertCmds F e s!"assume_{l}" md mark
+  | .cover l e md => collectPrecondAssertCmds F e s!"cover_{l}" md mark
 
 /-- The assertions of `collectCmdPrecondAssertCmds`, as statements. -/
 def collectCmdPrecondAsserts (F : @Lambda.Factory CoreLParams)
-    (cmd : Imperative.Cmd Expression) : List Statement :=
-  (collectCmdPrecondAssertCmds F cmd).map .cmd
+    (cmd : Imperative.Cmd Expression)
+    (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Statement :=
+  (collectCmdPrecondAssertCmds F cmd mark).map .cmd
 
 /--
 Collect assertions for call arguments.
 -/
 def collectCallPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (pname : String)
   (args : List Expression.Expr) (md : Imperative.MetaData Expression)
+  (mark : Option (Imperative.MetaDataElem.Field Expression) := none)
   : List Command :=
-  args.flatMap fun arg => collectPrecondAssertCmds F arg s!"call_{pname}_arg" md
+  args.flatMap fun arg => collectPrecondAssertCmds F arg s!"call_{pname}_arg" md mark
 
 /-- The assertions of `collectCallPrecondAssertCmds`, as statements. -/
 def collectCallPrecondAsserts (F : @Lambda.Factory CoreLParams) (pname : String)
-    (args : List Expression.Expr) (md : Imperative.MetaData Expression) : List Statement :=
-  (collectCallPrecondAssertCmds F pname args md).map .cmd
+    (args : List Expression.Expr) (md : Imperative.MetaData Expression)
+    (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Statement :=
+  (collectCallPrecondAssertCmds F pname args md mark).map .cmd
 
 /--
 The precondition assertions a CFG body owes, put in its blocks: each command is preceded by
 the assertions for the calls in its expressions (`collectCmdPrecondAssertCmds`, and
 `collectCallPrecondAssertCmds` for a `call`'s arguments), and a block that ends in a branch
 gets the assertions for the calls in its branch condition after its last command. Returns
-whether any assertion was added, and the new body.
+whether any assertion was added, and the new body. Each assertion carries `mark`.
 
 A block that still carries a `loopInvariant` is refused: CFG loop elimination runs first and
 turns each invariant into `assert`s and `assume`s, whose preconditions are then checked here
 like those of any other command.
 -/
-private def transformCFG (procName : String) (g : DetCFG) : CoreTransformM (Bool × DetCFG) := do
+private def transformCFG (mark : Imperative.MetaDataElem.Field Expression) (procName : String)
+    (g : DetCFG) : CoreTransformM (Bool × DetCFG) := do
   if let some (l, _) := g.blocks.find? (fun (_, b) => !b.md.loopInvariantValues.isEmpty) then
     throw (Strata.Message.fromString
       s!"procedure '{procName}': block '{l}' has a `{Imperative.MetaData.loopInvariantKey}`; \
@@ -187,13 +251,13 @@ private def transformCFG (procName : String) (g : DetCFG) : CoreTransformM (Bool
   let F ← getFactory
   let (changed, g') ← runCFGCmds (g := g) fun cmd => do
     let asserts := match cmd with
-      | .cmd c => collectCmdPrecondAssertCmds F c
+      | .cmd c => collectCmdPrecondAssertCmds F c (some mark)
       | .call pname _ callArgs md =>
-        collectCallPrecondAssertCmds F pname (CallArg.getInputExprs callArgs) md
+        collectCallPrecondAssertCmds F pname (CallArg.getInputExprs callArgs) md (some mark)
     incrementStat s!"{Stats.callSiteAssertsEmitted}" asserts.length
     return if asserts.isEmpty then none else some (asserts ++ [cmd])
   let condAsserts := g'.blocks.map fun (_, b) => match b.transfer with
-    | .condGoto e _ _ md => collectPrecondAssertCmds F e "branch_cond" md
+    | .condGoto e _ _ md => collectPrecondAssertCmds F e "branch_cond" md (some mark)
     | .finish _ => []
   let numCondAsserts := (condAsserts.map List.length).sum
   incrementStat s!"{Stats.callSiteAssertsEmitted}" numCondAsserts
@@ -250,7 +314,7 @@ def mkWFLemmas (taken : Std.HashSet String) (fns : List Function) (typeArgs : Li
         let name := Strata.Name.freshName names label
         let e := Lemma.forallAbstractingCalls fns binders e
         (hyps, names.insert name,
-          .lemma { name, typeArgs, e } (md.eraseAllElems insertedCheck) :: lemmas)
+          .lemma { name, typeArgs, e } md :: lemmas)
       | _ => (hyps, names, lemmas)
   lemmas.reverse
 
@@ -335,7 +399,7 @@ def mkContractWFProc (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet Stri
       match s with
       | .assert label q md =>
         let n := Strata.Name.freshName names label
-        (Statement.assert n q (md.eraseAllElems insertedCheck) :: acc, names.insert n, n :: labels)
+        (Statement.assert n q md :: acc, names.insert n, n :: labels)
       | s => (s :: acc, names, labels)
   let body := (revStmts.dropWhile isAssume).reverse
   let wfName := Strata.Name.freshName names (Procedure.wfProcBaseName proc.header.name.name)
@@ -396,67 +460,70 @@ def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String
 /-! ## Statement transformation -/
 
 mutual
-/-- Eliminate function preconditions from blocks. -/
-def transformStmts (ss : List Statement)
+/-- Eliminate function preconditions from blocks, marking each assertion added
+  with `mark`. -/
+def transformStmts (mark : Imperative.MetaDataElem.Field Expression) (ss : List Statement)
     : CoreTransformM (Bool × List Statement) :=
   match ss with
   | [] => return (false, [])
   | s :: rest => do
-    let (changed, s') ← transformStmt s
-    let (changed', rest') ← transformStmts rest
+    let (changed, s') ← transformStmt mark s
+    let (changed', rest') ← transformStmts mark rest
     return (changed || changed', s' ++ rest')
   termination_by Imperative.Block.sizeOf ss
   decreasing_by all_goals term_by_mem
 
 /-- Eliminate function preconditions from statement, adding assertions
-  at call sites (including in existing assertions and loop invariants). -/
-def transformStmt (s : Statement)
+  at call sites (including in existing assertions and loop invariants), each
+  marked with `mark`. -/
+def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (s : Statement)
     : CoreTransformM (Bool × List Statement) := do
   let F ← getFactory
   match s with
   | .cmd (.cmd c) =>
-    let asserts := collectCmdPrecondAsserts F c
+    let asserts := collectCmdPrecondAsserts F c (some mark)
     incrementStat s!"{Stats.callSiteAssertsEmitted}" asserts.length
     return (!asserts.isEmpty, asserts ++ [.cmd (.cmd c)])
   | .cmd (.call pname tyArgs callArgs md) =>
-    let asserts := collectCallPrecondAsserts F pname (CallArg.getInputExprs callArgs) md
+    let asserts :=
+      collectCallPrecondAsserts F pname (CallArg.getInputExprs callArgs) md (some mark)
     incrementStat s!"{Stats.callSiteAssertsEmitted}" asserts.length
     return (!asserts.isEmpty, asserts ++ [.call pname tyArgs callArgs md])
   | .block lbl b md => do
     let savedF ← getFactory
-    let (changed, b') ← transformStmts b
+    let (changed, b') ← transformStmts mark b
     setFactory savedF
     return (changed, [.block lbl b' md])
   | .ite c thenb elseb md => do
     let condAsserts := match c with
-      | .det e => collectPrecondAsserts F e "ite_cond" md
+      | .det e => collectPrecondAsserts F e "ite_cond" md (some mark)
       | .nondet => []
     incrementStat s!"{Stats.callSiteAssertsEmitted}" condAsserts.length
 
     let savedF ← getFactory
-    let (changed, thenb') ← transformStmts thenb
+    let (changed, thenb') ← transformStmts mark thenb
     setFactory savedF
-    let (changed', elseb') ← transformStmts elseb
+    let (changed', elseb') ← transformStmts mark elseb
     setFactory savedF
     return (changed || changed' || !condAsserts.isEmpty,
       condAsserts ++ [.ite c thenb' elseb' md])
   | .loop guard measure invariant body md => do
     let measureAsserts := match measure with
       | none => []
-      | some m => collectPrecondAsserts F m "loop_measure" md
+      | some m => collectPrecondAsserts F m "loop_measure" md (some mark)
     let measureAssertsEnd := match measure with
       | none => []
-      | some m => collectPrecondAsserts F m "loop_measure_end" md
+      | some m => collectPrecondAsserts F m "loop_measure_end" md (some mark)
     -- Preserve the per-invariant label in the generated preconditions' prefix.
     -- For unlabeled invariants, fall back to the plain "loop_invariant" prefix.
     let invAsserts := invariant.flatMap (fun (lbl, inv) =>
       let prefix' := if lbl.isEmpty then "loop_invariant" else s!"loop_invariant_{lbl}"
-      collectPrecondAsserts F inv prefix' md)
+      collectPrecondAsserts F inv prefix' md (some mark))
     let guardAsserts := match guard with
-      | .det g => collectPrecondAsserts F g "loop_guard" md
+      | .det g => collectPrecondAsserts F g "loop_guard" md (some mark)
       | .nondet => []
     let guardAssertsEnd := match guard with
-      | .det g => collectPrecondAsserts F g "loop_guard_end" md
+      | .det g => collectPrecondAsserts F g "loop_guard_end" md (some mark)
       | .nondet => []
 
     incrementStat s!"{Stats.callSiteAssertsEmitted}"
@@ -464,7 +531,7 @@ def transformStmt (s : Statement)
        invAsserts.length + guardAsserts.length + guardAssertsEnd.length)
 
     let savedF ← getFactory
-    let (changed, body') ← transformStmts body
+    let (changed, body') ← transformStmts mark body
     setFactory savedF
     return (changed || !invAsserts.isEmpty || !guardAsserts.isEmpty || !measureAsserts.isEmpty,
       guardAsserts ++ invAsserts ++ measureAsserts ++
@@ -480,33 +547,35 @@ end
 /-! ## Fresh labels for the inserted checks -/
 
 /-- `decls` with each check that this run of the pass inserted in a procedure
-body, recognized by its `insertedCheck` mark, relabeled fresh in order against
+body, recognized by its `mark` (`insertedCheckKey`), relabeled fresh in order against
 `global` (the program's declaration names, its lemmas' among them) and the
 procedure's other labels: its contract's and every check it already had. Each
 label chosen is reserved for the next checks of the same procedure, and the mark
 is removed. So a check's label depends only on its own procedure and the
 program's declarations, not on the other procedures or their order, and the
 pass never renames a check of its input. -/
-private def freshenCheckLabels (global : Std.HashSet String) (decls : List Decl) : List Decl :=
+private def freshenCheckLabels (mark : Imperative.MetaDataElem.Field Expression)
+    (global : Std.HashSet String) (decls : List Decl) : List Decl :=
+  let isInserted (md : Imperative.MetaData Expression) := (md.findElem mark).isSome
   decls.map fun
     | .proc proc md =>
       let keep (l : String) (md : Imperative.MetaData Expression) :
           StateM (Std.HashSet String) (String × Imperative.MetaData Expression) :=
-        modifyGet fun ls => ((l, md), if isInsertedCheck md then ls else ls.insert l)
-      let (_, kept) := (Procedure.Body.mapCheckLabelsM keep proc.body).run {}
-      let invariants := match proc.body with
-        | .structured ss _ => ((Statements.collectAssertIds ss).filter
-            fun a => !isInsertedCheck a.md).map (·.label)
-        | .cfg _ _ | .abstract => []
+        modifyGet fun ls => ((l, md), if isInserted md then ls else ls.insert l)
+      let keepInvariants (inv : List String) (md : Imperative.MetaData Expression) :
+          StateM (Std.HashSet String) (Imperative.MetaData Expression) :=
+        modifyGet fun ls => (md, ls.insertMany inv)
+      let (_, kept) :=
+        (Procedure.Body.mapCheckLabelsM keep proc.body (fLoop := keepInvariants)).run {}
       let procLabels := kept.insertMany (proc.spec.preconditions.map (·.1) ++
-        proc.spec.postconditions.map (·.1) ++ invariants)
+        proc.spec.postconditions.map (·.1))
       let rename (l : String) (md : Imperative.MetaData Expression) :
           StateM (Std.HashSet String) (String × Imperative.MetaData Expression) :=
-        if isInsertedCheck md then
+        if isInserted md then
           modifyGet fun t =>
             let n := Strata.Name.freshNameBy (fun x => global.contains x || t.contains x)
               (global.size + t.size) l
-            ((n, md.eraseAllElems insertedCheck), t.insert n)
+            ((n, md.eraseAllElems mark), t.insert n)
         else pure (l, md)
       .proc { proc with body := (Procedure.Body.mapCheckLabelsM rename proc.body).run' procLabels } md
     | d => d
@@ -544,24 +613,27 @@ def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
   let savedF ← getFactory
   try
     -- The lemmas are named during the pass, apart from every name of the
-    -- program; the checks inserted in procedure bodies are renamed after it.
+    -- program; the checks inserted in procedure bodies, marked by a key that no
+    -- check of the input carries, are renamed after it.
+    let mark := insertedCheckKey p
     let taken := Std.HashSet.ofList p.takenNames
     let listed := Std.HashSet.ofList (p.decls.flatMap Decl.lemmaNames)
     let generatedWF := Std.HashSet.ofList <| p.decls.flatMap fun
       | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)
       | _ => []
-    let (changed, newDecls, wfLabels) ← transformDecls taken listed generatedWF p.decls
+    let (changed, newDecls, wfLabels) ← transformDecls mark taken listed generatedWF p.decls
     -- The checks inserted in procedure bodies avoid the names of the WF procedures'
     -- checks too, as they avoid the names of the lemmas.
     let declNames := (Std.HashSet.ofList (newDecls.flatMap fun d => d.names.map (·.name)))
       |>.insertMany wfLabels
     setFactory savedF
-    return (changed, { decls := freshenCheckLabels declNames newDecls })
+    return (changed, { decls := freshenCheckLabels mark declNames newDecls })
   catch e =>
     setFactory savedF
     throw e
 where
-  transformDecls (taken listed generatedWF : Std.HashSet String) (decls : List Decl)
+  transformDecls (mark : Imperative.MetaDataElem.Field Expression)
+      (taken listed generatedWF : Std.HashSet String) (decls : List Decl)
       : CoreTransformM (Bool × List Decl × List String) := do
     -- Each generated name is reserved as soon as it is chosen, so that the
     -- lemmas of later declarations cannot take it too.
@@ -583,10 +655,10 @@ where
           let F ← getFactory
           let (bodyChanged, proc') ← match proc.body with
             | .structured ss o =>
-              let (c, body') ← transformStmts ss
+              let (c, body') ← transformStmts mark ss
               pure (c, { proc with body := .structured body' o })
             | .cfg g o =>
-              let (c, g') ← transformCFG proc.header.name.1 g
+              let (c, g') ← transformCFG mark proc.header.name.1 g
               pure (c, { proc with body := .cfg g' o })
             | .abstract => pure (false, proc)
           setFactory F -- reset factory

@@ -32,19 +32,52 @@ public section
 
 namespace Core
 
+mutual
+/-- `Procedure.Body.mapCheckLabelsM` on a statement: `g` on each command and
+    `fLoop` on each loop's invariant labels and metadata, before its body. -/
+private def Statement.mapChecksM {M : Type → Type} [Monad M] (g : Command → M Command)
+    (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression))
+    (s : Statement) : M Statement := do
+  match s with
+  | .cmd c => return .cmd (← g c)
+  | .block l ss md => return .block l (← Statements.mapChecksM g fLoop ss) md
+  | .ite c tss ess md =>
+    return .ite c (← Statements.mapChecksM g fLoop tss) (← Statements.mapChecksM g fLoop ess) md
+  | .loop guard measure inv body md =>
+    let md ← fLoop (inv.map (·.1)) md
+    return .loop guard measure inv (← Statements.mapChecksM g fLoop body) md
+  | .exit _ _ | .typeDecl _ _ => return s
+  termination_by structural s
+
+/-- `Statement.mapChecksM` on each statement of `ss`, in order. -/
+private def Statements.mapChecksM {M : Type → Type} [Monad M] (g : Command → M Command)
+    (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression))
+    (ss : Statements) : M Statements := do
+  match ss with
+  | [] => return []
+  | s :: ss => return (← Statement.mapChecksM g fLoop s) :: (← Statements.mapChecksM g fLoop ss)
+  termination_by structural ss
+end
+
 /-- Replace the label and the metadata of each `assert`, `assume` and `cover` of
-    a procedure body by what `f` returns for them, at every depth of a
-    structured body and in every block of a CFG body, in order. -/
+    a procedure body by what `f` returns for them, and the metadata of each loop
+    by what `fLoop` returns for the loop's invariant labels and metadata (which
+    its invariants' checks inherit, `MetaData.invariantMd`), at every depth of a
+    structured body and in every block of a CFG body, in order. A loop is
+    visited before its body. A CFG block's loop invariants are unlabelled block
+    metadata, which `fLoop` does not visit. -/
 def Procedure.Body.mapCheckLabelsM {M : Type → Type} [Monad M]
     (f : String → Imperative.MetaData Expression → M (String × Imperative.MetaData Expression))
-    (body : Procedure.Body) : M Procedure.Body := do
+    (body : Procedure.Body)
+    (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression) :=
+      fun _ md => pure md) : M Procedure.Body := do
   let g : Command → M Command := fun
     | .cmd (.assert l e md) => do let (l, md) ← f l md; return .cmd (.assert l e md)
     | .cmd (.assume l e md) => do let (l, md) ← f l md; return .cmd (.assume l e md)
     | .cmd (.cover l e md) => do let (l, md) ← f l md; return .cmd (.cover l e md)
     | c => pure c
   match body with
-  | .structured ss o => return .structured (← Imperative.Block.mapExprM pure g ss) o
+  | .structured ss o => return .structured (← Statements.mapChecksM g fLoop ss) o
   | .cfg g' o =>
     return .cfg { g' with blocks := ← g'.blocks.mapM fun (l, b) =>
       return (l, { b with cmds := ← b.cmds.mapM g }) } o
@@ -52,21 +85,20 @@ def Procedure.Body.mapCheckLabelsM {M : Type → Type} [Monad M]
 
 /-- The labels of a procedure's checks: its contract's `requires` and `ensures`
     clauses, which the procedure check turns into an `assume` and an `assert`
-    under the same label; its body's `assert`, `assume` and `cover` commands
-    (`Procedure.Body.mapCheckLabelsM`); and the loop invariants of a structured
-    body. CFG blocks carry no labelled loop invariants, and a block's transfer
+    under the same label; and its body's `assert`, `assume` and `cover` commands
+    and loop invariants (`Procedure.Body.mapCheckLabelsM`). A block's transfer
     carries no label. -/
 def Decl.checkLabels : Decl → List String
   | .proc q _ =>
     let record (l : String) (md : Imperative.MetaData Expression) :
         StateM (List String) (String × Imperative.MetaData Expression) :=
       modifyGet fun ls => ((l, md), l :: ls)
-    let (_, bodyLabels) := (Procedure.Body.mapCheckLabelsM record q.body).run []
-    let invariantLabels := match q.body with
-      | .structured ss _ => (Statements.collectAssertIds ss).map (·.label)
-      | .cfg _ _ | .abstract => []
-    q.spec.preconditions.map (·.1) ++ q.spec.postconditions.map (·.1) ++
-      bodyLabels.reverse ++ invariantLabels
+    let recordLoop (inv : List String) (md : Imperative.MetaData Expression) :
+        StateM (List String) (Imperative.MetaData Expression) :=
+      modifyGet fun ls => (md, inv.reverse ++ ls)
+    let (_, bodyLabels) :=
+      (Procedure.Body.mapCheckLabelsM record q.body (fLoop := recordLoop)).run []
+    q.spec.preconditions.map (·.1) ++ q.spec.postconditions.map (·.1) ++ bodyLabels.reverse
   | _ => []
 
 /-- The type parameters of the program's datatypes. The SMT encoder declares a datatype with

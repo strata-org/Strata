@@ -9,7 +9,7 @@ import StrataDDM.Integration.Lean
 meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Languages.Core.ProgramType
-meta import Strata.Transform.PrecondElim
+meta import all Strata.Transform.PrecondElim
 meta import Strata.Transform.FilterProcedures
 meta import Strata.Transform.GenOpaqueTypeParams
 meta import StrataTest.Languages.Core.Tests.TestUtil
@@ -1381,6 +1381,308 @@ procedure P (y : int)
 -/
 #guard_msgs in
 #eval (Std.format (transformProgram taggedCheckPgm))
+
+/-! The same holds for a check that carries the field the pass marks the checks
+it inserts with (`insertedCheckKey`), which no parsed program can write but a
+program built through the API can: the pass then marks its own checks with a
+key that no check of its input carries, so it changes no check of its input,
+label or metadata. Here the field is put on every check and loop of the
+translated program. -/
+
+/-- `t` translated, with the field the pass would mark its checks with on an
+    empty program, `precondElim inserted check`, on each `assert`, `assume`,
+    `cover` and loop of its procedure bodies. -/
+private def translateMarked (t : StrataDDM.Program) : Core.Program :=
+  let key := insertedCheckKey { decls := [] }
+  let mark (md : Imperative.MetaData Expression) := md.pushElem key (.switch true)
+  let markCheck (l : String) (md : Imperative.MetaData Expression) :
+      Id (String × Imperative.MetaData Expression) := pure (l, mark md)
+  let markLoop (_ : List String) (md : Imperative.MetaData Expression) :
+      Id (Imperative.MetaData Expression) := pure (mark md)
+  { decls := (translate t).decls.map fun
+      | .proc proc md =>
+        let body := (Procedure.Body.mapCheckLabelsM markCheck proc.body (fLoop := markLoop)).run
+        .proc { proc with body } md
+      | d => d }
+
+/-- `precondElim` on `translateMarked t`. -/
+private def precondElimMarked (t : StrataDDM.Program) : Core.Program :=
+  match Core.Transform.run (translateMarked t) PrecondElim.precondElim coreFactoryState with
+  | .error e => panic! s!"PrecondElim failed: {e}"
+  | .ok (_, p) => p
+
+/-- The label and metadata of each check of a procedure body of `p`, and the
+    invariant labels and metadata of each of its loops. -/
+private def checks (p : Core.Program) :
+    List (List String × Imperative.MetaData Expression) :=
+  let onCheck (l : String) (md : Imperative.MetaData Expression) :
+      StateM (List (List String × Imperative.MetaData Expression))
+        (String × Imperative.MetaData Expression) :=
+    modifyGet fun cs => ((l, md), ([l], md) :: cs)
+  let onLoop (inv : List String) (md : Imperative.MetaData Expression) :
+      StateM (List (List String × Imperative.MetaData Expression))
+        (Imperative.MetaData Expression) :=
+    modifyGet fun cs => (md, (inv, md) :: cs)
+  (p.decls.foldl (init := []) fun cs d => match d with
+    | .proc proc _ =>
+      ((Procedure.Body.mapCheckLabelsM onCheck proc.body (fLoop := onLoop)).run cs).2
+    | _ => cs).reverse
+
+/-- Whether each check and loop of `translateMarked t` is in the output of the
+    pass, with the same label and metadata. -/
+private def keepsInputChecks (t : StrataDDM.Program) : Bool :=
+  let out := checks (precondElimMarked t)
+  (checks (translateMarked t)).all out.contains
+
+/-! A marked assert keeps its label, which the check the pass inserts for the
+call before it avoids. -/
+
+def markedAssertPgm :=
+#strata
+program Core;
+
+procedure P(a : int) {
+  var z : int := int.safeDiv(1, a);
+  assert [init_calls_Int.SafeDiv_0]: a == a;
+};
+
+#end
+
+/--
+info: program Core;
+
+procedure P (a : int)
+{
+  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  var z : int := int.safeDiv(1, a);
+  assert [init_calls_Int.SafeDiv_0]: a == a;
+};
+-/
+#guard_msgs in
+#eval (Std.format (precondElimMarked markedAssertPgm).stripMetaData)
+
+#guard keepsInputChecks markedAssertPgm
+
+/-! The invariant of a marked loop keeps its label too, which the inserted check
+avoids. -/
+
+def markedLoopPgm :=
+#strata
+program Core;
+
+procedure P(a : int) {
+  var z : int := int.safeDiv(1, a);
+  var i : int := 0;
+  while (int.lt(i, a))
+    invariant [init_calls_Int.SafeDiv_0]: int.ge(i, 0)
+  {
+    i := int.add(i, 1);
+  }
+};
+
+#end
+
+/--
+info: program Core;
+
+procedure P (a : int)
+{
+  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  var z : int := int.safeDiv(1, a);
+  var i : int := 0;
+  while (int.lt(i, a))
+  invariant [init_calls_Int.SafeDiv_0]: int.ge(i, 0)
+  {
+    i := int.add(i, 1);
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (precondElimMarked markedLoopPgm).stripMetaData)
+
+#guard keepsInputChecks markedLoopPgm
+
+/-! And a marked `assert` of a CFG block keeps its label, which the check
+inserted in the same block avoids. -/
+
+def markedCfgPgm :=
+#strata
+program Core;
+
+procedure P(a : int)
+cfg entry {
+  entry: { var z : int := int.safeDiv(1, a);
+    assert [init_calls_Int.SafeDiv_0]: a == a; return; }
+};
+
+#end
+
+/--
+info: program Core;
+
+procedure P (a : int)
+cfg entry {
+  entry: {
+    assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+    var z : int := int.safeDiv(1, a);
+    assert [init_calls_Int.SafeDiv_0]: a == a;
+    return;
+  }
+};
+-/
+#guard_msgs (whitespace := lax) in
+#eval IO.println ((Std.format (precondElimMarked markedCfgPgm).stripMetaData).pretty 96)
+
+#guard keepsInputChecks markedCfgPgm
+
+/-! An inserted check copies the metadata of the statement it guards, and the
+pass removes only its mark from it, so the check keeps every other field it
+copied: here the guarded `var` declaration carries a field named like the mark
+with the `_1` suffix, and an assert carries the base name, so the mark is
+neither of them. -/
+
+def inheritedFieldPgm :=
+#strata
+program Core;
+
+procedure P(a : int) {
+  var z : int := int.safeDiv(1, a);
+  assert [mine]: a == a;
+};
+
+#end
+
+/-- A field named like the base mark with the `_1` suffix. -/
+private def suffixedField : Imperative.MetaDataElem.Field Expression :=
+  .var ⟨"precondElim inserted check_1", ()⟩
+
+/-- `t` translated, with `suffixedField` on each top-level `var` declaration and
+    the base mark on each top-level `assert` of its structured procedure bodies. -/
+private def translateInherited (t : StrataDDM.Program) : Core.Program :=
+  let base := insertedCheckKey { decls := [] }
+  let tag : Statement → Statement
+    | .cmd (.cmd (.init x ty e md)) =>
+      .cmd (.cmd (.init x ty e (md.pushElem suffixedField (.switch true))))
+    | .cmd (.cmd (.assert l e md)) =>
+      .cmd (.cmd (.assert l e (md.pushElem base (.switch true))))
+    | s => s
+  { decls := (translate t).decls.map fun
+      | .proc proc md => match proc.body with
+        | .structured ss o => .proc { proc with body := .structured (ss.map tag) o } md
+        | _ => .proc proc md
+      | d => d }
+
+/-- `precondElim` on `translateInherited t`. -/
+private def precondElimInherited (t : StrataDDM.Program) : Core.Program :=
+  match Core.Transform.run (translateInherited t) PrecondElim.precondElim coreFactoryState with
+  | .error e => panic! s!"PrecondElim failed: {e}"
+  | .ok (_, p) => p
+
+#guard (checks (precondElimInherited inheritedFieldPgm)).any fun (ls, md) =>
+  ls == ["init_calls_Int.SafeDiv_0"] && (md.findElem suffixedField).isSome
+#guard (checks (translateInherited inheritedFieldPgm)).all
+  (checks (precondElimInherited inheritedFieldPgm)).contains
+
+/-! The same holds in a CFG body, for a check inserted before a `call` and one
+inserted after a block's commands for its `branch` condition: the call or the
+branch carries the `_1`-suffixed field, one at a time so that each is checked on
+its own, and an assert the base name. -/
+
+def inheritedFieldCfgPgm :=
+#strata
+program Core;
+
+procedure Q(x : int) {
+};
+
+procedure P(a : int)
+cfg entry {
+  entry: { call Q(int.safeDiv(1, a));
+    assert [mine]: a == a;
+    branch (int.gt(int.safeDiv(2, a), 0)) goto done else goto done; }
+  done: { return; }
+};
+
+#end
+
+/-- `t` translated, with `suffixedField` on each `call` command if `onCall` and on
+    each `branch` transfer if `onBranch`, and the base mark on each `assert`, of
+    its CFG procedure bodies. -/
+private def translateInheritedCfg (onCall onBranch : Bool) (t : StrataDDM.Program) :
+    Core.Program :=
+  let base := insertedCheckKey { decls := [] }
+  let suffixed (md : Imperative.MetaData Expression) := md.pushElem suffixedField (.switch true)
+  let tagCmd : Command → Command
+    | .call f tys args md => .call f tys args (if onCall then suffixed md else md)
+    | .cmd (.assert l e md) => .cmd (.assert l e (md.pushElem base (.switch true)))
+    | c => c
+  let tagTransfer : Imperative.DetTransferCmd String Expression →
+      Imperative.DetTransferCmd String Expression
+    | .condGoto e lt lf md => .condGoto e lt lf (if onBranch then suffixed md else md)
+    | t => t
+  { decls := (translate t).decls.map fun
+      | .proc proc md => match proc.body with
+        | .cfg g o =>
+          let blocks := g.blocks.map fun (l, b) =>
+            (l, { b with cmds := b.cmds.map tagCmd, transfer := tagTransfer b.transfer })
+          .proc { proc with body := .cfg { g with blocks } o } md
+        | _ => .proc proc md
+      | d => d }
+
+/-- Whether, on `translateInheritedCfg onCall onBranch t`, the check `precondElim`
+    inserts under `label` keeps `suffixedField`, and every input check keeps its
+    label and metadata. -/
+private def keepsInheritedCfg (onCall onBranch : Bool) (label : String)
+    (t : StrataDDM.Program) : Bool :=
+  let input := translateInheritedCfg onCall onBranch t
+  match Core.Transform.run input PrecondElim.precondElim coreFactoryState with
+  | .error _ => false
+  | .ok (_, out) =>
+    (checks out).any (fun (ls, md) => ls == [label] && (md.findElem suffixedField).isSome) &&
+      (checks input).all (checks out).contains
+
+#guard keepsInheritedCfg true false "call_Q_arg_calls_Int.SafeDiv_0" inheritedFieldCfgPgm
+#guard keepsInheritedCfg false true "branch_cond_calls_Int.SafeDiv_0" inheritedFieldCfgPgm
+
+/-! With `contractWF := .procedure`, a contract is checked by a well-formedness
+procedure whose checks copy their clause's metadata, and which the pass renames
+like any other procedure. When both clauses carry the base name, the pass picks
+another mark, so those checks keep their labels and the field. -/
+
+def inheritedFieldContractPgm :=
+#strata
+program Core;
+
+procedure P(a : int, b : int)
+spec {
+  requires [pa]: int.safeDiv(1, a) == 1;
+  ensures [eb]: int.safeDiv(2, b) == 2;
+}
+{
+  var z : int := int.safeDiv(3, a);
+};
+
+#end
+
+/-- `t` translated, with the base mark on each `requires` and `ensures` clause of
+    its procedures. -/
+private def translateMarkedContract (t : StrataDDM.Program) : Core.Program :=
+  let base := insertedCheckKey { decls := [] }
+  let mark (c : Procedure.Check) := { c with md := c.md.pushElem base (.switch true) }
+  { decls := (translate t).decls.map fun
+      | .proc proc md => .proc { proc with spec := { proc.spec with
+          preconditions := proc.spec.preconditions.map fun (l, c) => (l, mark c),
+          postconditions := proc.spec.postconditions.map fun (l, c) => (l, mark c) } } md
+      | d => d }
+
+#guard
+  let base := insertedCheckKey { decls := [] }
+  match Core.Transform.run (translateMarkedContract inheritedFieldContractPgm)
+      (PrecondElim.precondElim · .procedure) coreFactoryState with
+  | .error _ => false
+  | .ok (_, out) =>
+    ["P_pre_pa_calls_Int.SafeDiv_0", "P_post_eb_calls_Int.SafeDiv_0"].all fun l =>
+      (checks out).any fun (ls, md) => ls == [l] && (md.findElem base).isSome
 
 /-! So running the pass on its own output renames none of the checks the first
 run inserted: the first run's check keeps `init_calls_Int.SafeDiv_0`, and the
