@@ -6,6 +6,7 @@
 module
 
 meta import Strata.Languages.Core
+meta import StrataTest.Util.OutsideAlphabet
 import StrataDDM.Integration.Lean.HashCommands
 
 meta section
@@ -192,14 +193,26 @@ Result: ❌ fail
 
 The SMT-LIB `String` alphabet ends at `0x2FFFF`. The first procedure's obligation
 contains `U+E0001`, so it receives an encoding result. Verification continues to a
-separate procedure whose ASCII-string obligation reaches the solver and passes. -/
+separate procedure whose ASCII-string obligation reaches the solver and passes.
+
+A Core literal cannot spell such a string: the parser refuses it. Other front ends produce one
+with `Core.strLitExpr`, as `$Str.OutsideAlphabet` of its code points, which prints as the
+`cp"…"` literal of those code points. So these programs write `"ab"`, and `withOutsideAlphabet`
+puts that string in its place after translation. -/
+
+/-- Translate `p`, and verify it with the string `a`, U+E0001, `b` in place of `"ab"`. -/
+private def verifyOutsideAlphabet (p : Program)
+    (options : Core.VerifyOptions := .default) : IO Core.VCResults := do
+  let prog ← IO.ofExcept (strataProgramToCore p)
+  (Core.verifyProgram (Core.Tests.withOutsideAlphabet prog) options).toIO
+    (fun e => IO.userError e)
 private def unsupportedLiteralIsolated : Program :=
 #strata
 program Core;
 function f (s : string) : int;
 procedure Unsupported()
 {
-  assume [h]: f("a󠀁b") == 1;
+  assume [h]: f("ab") == 1;
   assert [unsupported]: false;
 };
 procedure Unrelated()
@@ -208,6 +221,13 @@ procedure Unrelated()
   assert [unrelated]: f("safe") == 2;
 };
 #end
+
+/--
+info: Parse errors:
+  4:18: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+-/
+#guard_msgs in
+#eval do IO.print (← Core.Tests.outsideAlphabetParseErrors unsupportedLiteralIsolated)
 
 /--
 info: [Strata.Core] Type checking succeeded.
@@ -223,7 +243,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify unsupportedLiteralIsolated
+#eval verifyOutsideAlphabet unsupportedLiteralIsolated
 
 ---------------------------------------------------------------------
 
@@ -240,8 +260,8 @@ program Core;
 function f (s : string) : int;
 procedure Unsupported()
 {
-  assume [h1]: f("a󠀁b") == 1;
-  assume [h2]: f("a󠀁b") == 1;
+  assume [h1]: f("ab") == 1;
+  assume [h2]: f("ab") == 1;
   assert [cse_unsupported]: false;
 };
 procedure Unrelated()
@@ -250,6 +270,13 @@ procedure Unrelated()
   assert [cse_unrelated]: f("safe") == 2;
 };
 #end
+
+/--
+info: Parse errors:
+  4:19: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+-/
+#guard_msgs in
+#eval do IO.print (← Core.Tests.outsideAlphabetParseErrors cseUnsupportedLiteralIsolated)
 
 /--
 info: [Strata.Core] Type checking succeeded.
@@ -265,7 +292,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify cseUnsupportedLiteralIsolated
+#eval verifyOutsideAlphabet cseUnsupportedLiteralIsolated
 
 /-! The pruning occurs before backend selection, so incremental and parallel
     discharge must observe the same per-obligation isolation. -/
@@ -280,7 +307,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify cseUnsupportedLiteralIsolated
+#eval verifyOutsideAlphabet cseUnsupportedLiteralIsolated
   (options := { Core.VerifyOptions.quiet with incremental := true })
 
 /--
@@ -294,7 +321,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify cseUnsupportedLiteralIsolated
+#eval verifyOutsideAlphabet cseUnsupportedLiteralIsolated
   (options := { Core.VerifyOptions.quiet with parallelWorkers := 2 })
 
 ---------------------------------------------------------------------

@@ -562,6 +562,16 @@ be defined in user definable dialects.
   * `Init.Str` represents string literals.  These are delimited by double quotes and use escaping
     for special characters.
 
+  * `Init.UStr` represents string literals whose value is a list of elements of a carrier: an
+    optional prefix (`cp`, `u8`, `u16` or `u32`, written before the opening quote) selects code
+    points, bytes, UTF-16 units or 32-bit units, and an unprefixed literal is an SMT-LIB string.
+    Besides characters, a literal takes the escapes `\u{h}` (a code point, surrogates included),
+    `\x{h}` (one unit of the carrier), `\\`, `\"`, `\n`, `\r`, `\t` and `\0`. Its value is a
+    `UStrLit` (`StrataDDM/Util/UStr.lean`), which can hold what a Lean `String` cannot, such as a
+    lone surrogate. The four prefixes are reserved in every dialect: `u8"a"` is
+    one prefixed literal, so a name `cp`, `u8`, `u16` or `u32` written before a string literal
+    needs a space after it, which the printer writes.
+
   * `Init.Num` represents numeric natural number literals.
 
 ## Datatypes
@@ -811,6 +821,10 @@ sections are represented in the generic AST.
    * String literal
    * `ArgF.strlit`
    * From `Str` arguments
+ *
+   * String literal over a carrier
+   * `ArgF.ustrlit`
+   * From `UStr` arguments: the carrier and its elements
  *
    * `CommaSepBy`/`Seq`
    * `ArgF.seq`

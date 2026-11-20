@@ -9,7 +9,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import StrataDDM.Elab
 meta import StrataDDM.BuiltinDialects.Init
-meta import StrataDDM.Util.String
+meta import StrataDDM.Util.UStr
 
 meta section
 open Strata
@@ -38,8 +38,9 @@ escapes (control characters, `"`, `\`, text that spells an SMT-LIB escape), code
 points beyond the Basic Multilingual Plane up to `0x2FFFF`, the last code point of
 SMT-LIB's string alphabet, equal strings, strings that are prefixes of each other,
 and pairs whose order by code point differs from their order by UTF-16 code unit.
-Lean strings cannot hold a surrogate code point (`0xD800`-`0xDFFF`), so no Core
-literal contains one; the string cases use the code points on either side of that range, and
+The arguments are Lean strings, which cannot hold a surrogate code point
+(`0xD800`-`0xDFFF`), so no case's literal contains one; the string cases use the code points on
+either side of that range, and
 `str.from_code` is probed on the integers of the range itself.
 
 `CoreEvalAgreementTest.lean` reuses this file's private `Case`, `Case.render`, `verdicts`,
@@ -54,6 +55,10 @@ private def cp (n : Nat) : String :=
   if n.isValidChar then String.singleton (Char.ofNat n)
   else panic! s!"cp: {n} is not a Unicode scalar value"
 
+/-- The Core literal of the code points of `s`. -/
+private def coreLit (s : String) : String :=
+  (StrataDDM.UStrLit.mk .smt (s.toList.toArray.map Char.toNat)).format
+
 /-- A lemma over string arguments: `$i` in `goal` stands for the `i`-th argument. -/
 private structure Case where
   name : String
@@ -65,9 +70,9 @@ private def Case.render (c : Case) (arg : Nat → String) : String :=
   (List.range c.args.length).reverse.foldl
     (fun g i => g.replace s!"${i}" (arg i)) c.goal
 
-/-- A procedure that asserts `c` on literals. -/
-private def Case.onLiterals (c : Case) : String :=
-  let goal := c.render fun i => StrataDDM.escapeStringLit (c.args.getD i "")
+/-- A procedure that asserts `c` on literals; `lit` spells an argument as a literal. -/
+private def Case.onLiterals (c : Case) (lit : String → String := coreLit) : String :=
+  let goal := c.render fun i => lit (c.args.getD i "")
   s!"procedure {c.name}_literals()\n\{\n  assert [{c.name}]: {goal};\n};\n"
 
 /-- The parameter list `a0 : string, a1 : string, …` of `c`'s procedures. -/
@@ -75,9 +80,9 @@ private def Case.params (c : Case) : String :=
   ", ".intercalate ((List.range c.args.length).map (s!"a{·} : string"))
 
 /-- A procedure that asserts `c` on parameters assumed equal to its literals. -/
-private def Case.onParameters (c : Case) : String :=
+private def Case.onParameters (c : Case) (lit : String → String := coreLit) : String :=
   let assumes := String.join <| c.args.zipIdx.map fun (a, i) =>
-    s!"  assume a{i} == {StrataDDM.escapeStringLit a};\n"
+    s!"  assume a{i} == {lit a};\n"
   s!"procedure {c.name}_parameters({c.params})\n\{\n{assumes}  assert [{c.name}]: \
     {c.render (s!"a{·}")};\n};\n"
 
@@ -103,14 +108,15 @@ private def verdictKind (outcome : String) : String :=
 /-- The verdict on each obligation of `text`, and whether a query for it reached the
     solver, by label. The run leaves out contextual rewriting
     (`pipelineWithoutContextualRewrite`), so that every lemma reaches the solver. -/
-private def verdicts (text : String) : IO (List (String × String × Bool)) := do
+private def verdicts (text : String) (solver := "cvc5") :
+    IO (List (String × String × Bool)) := do
   let reached ← IO.mkRef ([] : List String)
   let mk : Core.MkDischargeFn := fun options counter dir vars md label cache captured pctx =>
     fun as goal ctx sat val defs decls => do
       reached.modify (label :: ·)
       Core.mkDischargeFn options counter dir vars md label cache captured pctx
         as goal ctx sat val defs decls
-  let options := { Core.VerifyOptions.quiet with solver := "cvc5" }
+  let options := { Core.VerifyOptions.quiet with solver }
   let pipeline ← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)
   match ← (Strata.Core.verifyProgram (← parseText text) options (pipeline := some pipeline)
       (mkDischarge := mk)).toBaseIO with
@@ -380,25 +386,87 @@ replace_astral: evaluator ✅ pass, cvc5 ✅ pass
   ⟨"replace_empty_pattern", "str.replace($0, $1, $2) == $3", ["abc", "", "Y", "Yabc"]⟩,
   ⟨"replace_astral", "str.replace($0, $1, $2) == $3", [cp 0x1F600 ++ "a", "a", cp 0x2FFFF, cp 0x1F600 ++ cp 0x2FFFF]⟩]
 
+/-! ## Literals spelled with escapes
+
+The cases above print each argument with Core's printer. These write each literal by hand, in
+the escapes of Core's literal syntax: `\u{h}` with surrogates, `\x{h}`, the named escapes, and
+the fixed-width `\xHH`, `\uHHHH` and `\'` of Lean's string syntax. So they
+check that the value the parser gives a literal is the one the evaluator, cvc5 and z3 all give
+it. Surrogates can be written here, unlike in the Lean strings above. -/
+
+/-- Print, for each case whose arguments are literal spellings, the verdict on literals and the
+    verdicts of cvc5 and of z3 on parameters. Fails if a parameter lemma did not reach the
+    solver. -/
+private def checkSpelled (cases : List Case) : IO Unit := do
+  let onLiterals ← verdicts (String.join (cases.map (Case.onLiterals · id)))
+  let onParameters := String.join (cases.map (Case.onParameters · id))
+  let onCvc5 ← verdicts onParameters
+  let onZ3 ← verdicts onParameters "z3"
+  for c in cases do
+    match onLiterals.lookup c.name, onCvc5.lookup c.name, onZ3.lookup c.name with
+    | some (l, ls), some (p, ps), some (z, zs) =>
+      unless ps && zs do
+        throw (IO.userError s!"{c.name}: the parameter lemma did not reach the solver")
+      IO.println s!"{c.name}: {who ls} {l}, cvc5 {p}{comparison l p}, z3 {z}{comparison l z}"
+    | _, _, _ => IO.println s!"{c.name}: missing obligation"
+
+/--
+info: spelled_surrogate_len: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogate_concat: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogates_two_chars: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogates_not_astral: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogate_code: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_from_code_surrogate: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_lt_below_surrogates: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_lt_above_surrogates: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_x_is_char: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_last_code: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_named_escapes: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_nul_code: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_old_style: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+-/
+#guard_msgs in
+#eval checkSpelled [
+  ⟨"spelled_surrogate_len", "str.len($0) == 1", ["\"\\u{d800}\""]⟩,
+  ⟨"spelled_surrogate_concat", "str.concat($0, $1) == $2",
+    ["\"a\\u{d800}\"", "\"\\u{dfff}b\"", "\"a\\u{d800}\\u{dfff}b\""]⟩,
+  ⟨"spelled_surrogates_two_chars", "str.len($0) == 2", ["\"\\u{d83d}\\u{de00}\""]⟩,
+  ⟨"spelled_surrogates_not_astral", "!($0 == $1)", ["\"\\u{d83d}\\u{de00}\"", "\"\\u{1f600}\""]⟩,
+  ⟨"spelled_surrogate_code", "str.to_code($0) == 55296", ["\"\\u{d800}\""]⟩,
+  ⟨"spelled_from_code_surrogate", "str.from_code(str.to_code($0)) == $1",
+    ["\"\\u{dc00}\"", "\"\\u{dc00}\""]⟩,
+  ⟨"spelled_lt_below_surrogates", "str.lt($0, $1)", ["\"\\u{d7ff}\"", "\"\\u{d800}\""]⟩,
+  ⟨"spelled_lt_above_surrogates", "str.lt($0, $1)", ["\"\\u{dfff}\"", "\"\\u{e000}\""]⟩,
+  ⟨"spelled_x_is_char", "$0 == $1", ["\"\\x{61}\\x{2ffff}\"", "\"a\\u{2ffff}\""]⟩,
+  ⟨"spelled_last_code", "str.to_code($0) == 196607", ["\"\\x{2ffff}\""]⟩,
+  ⟨"spelled_named_escapes", "str.len($0) == 6", ["\"\\\\\\\"\\n\\r\\t\\0\""]⟩,
+  ⟨"spelled_nul_code", "str.to_code($0) == 0", ["\"\\0\""]⟩,
+  ⟨"spelled_old_style", "$0 == $1", ["\"\\x41\\u00e9\\'\"", "\"A\\u{e9}'\""]⟩]
+
 /-! ## Characters outside SMT-LIB's alphabet
 
 SMT-LIB strings hold code points `0x0`-`0x2FFFF`, and so do Core's. These cases use code
-points above `0x2FFFF`. Translation writes such a literal as `$Str.OutsideAlphabet` of its code
-points, which has no evaluator, so Core decides nothing about it; the SMT encoder refuses every
-obligation that contains it, on literals and on parameters alike, so no verdict is given either
-way. Only the kind of the encoder's error is printed, so rewording its message does
-not break this test. -/
+points above `0x2FFFF`. A Core string literal is an SMT-LIB string, and the parser refuses one
+with such a code point, so neither Core's evaluator nor the solver is asked about it: no verdict
+is given either way, on literals or on parameters assumed equal to them. -/
 
-/-- Print, for each case, the verdict on literals and the verdict on parameters, both of which
-    the encoder refuses. -/
+/-- How the parser takes `text`: `parsed`, or `refused by the parser`. -/
+private def parseOutcome (text : String) : IO String := do
+  try
+    discard <| parseText text
+    pure "parsed"
+  catch _ => pure "refused by the parser"
+
+/-- Print, for each case, how the parser takes its procedures on literals and on parameters. -/
 private def checkRefused (cases : List Case) : IO Unit :=
-  compare cases Case.onLiterals Case.onParameters fun c (l, _) (p, _) =>
-    pure s!"{c.name}: on literals {l}, on parameters {p}"
+  for c in cases do
+    IO.println s!"{c.name}: on literals {← parseOutcome c.onLiterals}, \
+      on parameters {← parseOutcome c.onParameters}"
 
 /--
-info: len_beyond_alphabet: on literals 🚨 SMT Encoding Error!, on parameters 🚨 SMT Encoding Error!
-concat_beyond_alphabet: on literals 🚨 SMT Encoding Error!, on parameters 🚨 SMT Encoding Error!
-from_code_beyond_alphabet: on literals 🚨 SMT Encoding Error!, on parameters 🚨 SMT Encoding Error!
+info: len_beyond_alphabet: on literals refused by the parser, on parameters refused by the parser
+concat_beyond_alphabet: on literals refused by the parser, on parameters refused by the parser
+from_code_beyond_alphabet: on literals refused by the parser, on parameters refused by the parser
 -/
 #guard_msgs in
 #eval checkRefused [
@@ -409,24 +477,28 @@ from_code_beyond_alphabet: on literals 🚨 SMT Encoding Error!, on parameters �
 /-! ## A lemma true in SMT-LIB, and so in Core
 
 SMT-LIB has no character above `0x2FFFF`, and neither has Core. So a lemma claiming that no
-single-character string is above `"\u{2FFFF}"` is valid, and cvc5 proves it on an
-unconstrained parameter. Its witness `0x30000` is no Core string: the encoder refuses the
-lemma on it instead of deciding it, so Core's evaluator and cvc5 cannot reach opposite
-verdicts on it. -/
+single-character string is above `"\u{2ffff}"` is valid, and cvc5 proves it on an
+unconstrained parameter. Its witness `0x30000` is no Core string: the parser refuses the
+literal instead of anything deciding the lemma on it, so Core's evaluator and cvc5 cannot reach
+opposite verdicts on it. -/
 
-/-- Print, for each case, the verdict on its witness literals and cvc5's verdict on
+/-- Print, for each case, how the parser takes its witness literals and cvc5's verdict on
     unconstrained parameters. -/
-private def checkGap (cases : List Case) : IO Unit :=
-  compare cases Case.onLiterals Case.onFreeParameters fun c (w, _) (a, as) =>
-    pure s!"{c.name}: on witness {w}, {who as} on all strings {a}"
+private def checkGap (cases : List Case) : IO Unit := do
+  let free ← verdicts (String.join (cases.map Case.onFreeParameters))
+  for c in cases do
+    let w ← parseOutcome c.onLiterals
+    match free.lookup c.name with
+    | some (a, as) => IO.println s!"{c.name}: witness {w}, {who as} on all strings {a}"
+    | none => IO.println s!"{c.name}: missing obligation"
 
 /--
-info: no_char_above_alphabet: on witness 🚨 SMT Encoding Error!, cvc5 on all strings ✅ pass
+info: no_char_above_alphabet: witness refused by the parser, cvc5 on all strings ✅ pass
 -/
 #guard_msgs in
 #eval checkGap [
   ⟨"no_char_above_alphabet",
-    s!"str.len($0) == 1 ==> str.le($0, {StrataDDM.escapeStringLit (cp 0x2FFFF)})",
+    s!"str.len($0) == 1 ==> str.le($0, {coreLit (cp 0x2FFFF)})",
     [cp 0x30000]⟩]
 
 end Core.StringEvalAgreementTest
