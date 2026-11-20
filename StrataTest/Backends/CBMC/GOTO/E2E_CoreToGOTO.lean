@@ -448,4 +448,39 @@ spec {
   fun ctx => ctx.program.instructions.toList.map (·.type)) ==
   some [CProverGOTO.InstructionType.END_FUNCTION]
 
+-------------------------------------------------------------------------------
+
+-- Test: the GOTO translation refuses a string literal outside SMT-LIB's alphabet, as the SMT
+-- encoder refuses it, rather than emitting an undefined function; a literal in the alphabet
+-- still translates.
+def E2E_OutsideAlphabet :=
+#strata
+program Core;
+procedure test() {
+  var x : string;
+  x := "a𰀀b";
+  assert (x == x);
+};
+#end
+
+def E2E_InAlphabet :=
+#strata
+program Core;
+procedure test() {
+  var x : string;
+  x := "ab";
+  assert (x == x);
+};
+#end
+
+-- The type-inferred translation `transformToGoto`, which `getGotoJson` runs.
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_OutsideAlphabet) with
+  | .error e => (toString e).contains "0x30000"
+  | .ok _ => false
+-- The literal in the alphabet is assigned as the string constant "ab".
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_InAlphabet) with
+  | .ok ctx => ctx.program.instructions.toList.any fun i =>
+      i.type == .ASSIGN && (toString (repr i.code)).contains "constant \"ab\""
+  | .error _ => false
+
 end

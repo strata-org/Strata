@@ -114,7 +114,23 @@ private def getArrayTypes (α : Expr) : TranslateM (Expr × Expr) :=
   | _ => throw m!"Error: expected Array type, got '{α}'"
 
 private def mkString : Expr :=
-  toTypeExpr String
+  .const ``Strata.SmtStr []
+
+/-- The Lean expression of an SMT string: `SmtStr.ofString! "…"` when it holds no surrogate
+    (so a Lean `String` holds it; `toString?` gives one only from an `SmtStr`, so `ofString!` is
+    exact), else `SmtStr.ofCps cps rfl`, whose proof checks the alphabet: a bad value fails to
+    type-check instead of standing for some other string. -/
+def smtStrToExpr (s : Strata.SmtStr) : Expr :=
+  match s.toString? with
+  | some str => .app (.const ``Strata.SmtStr.ofString! []) (toExpr str)
+  | none =>
+    mkApp2 (.const ``Strata.SmtStr.ofCps []) (toExpr s.cps)
+      (mkApp2 (.const ``Eq.refl [1]) (.const ``Bool []) (.const ``Bool.true []))
+
+/-- `SmtStr` values as Lean expressions, in the form `smtStrToExpr` gives. -/
+instance : ToExpr Strata.SmtStr where
+  toExpr := smtStrToExpr
+  toTypeExpr := .const ``Strata.SmtStr []
 
 private def mkIntNeg : Expr :=
   mkApp2 (.const ``Neg.neg [0]) mkInt (.const ``Int.instNegInt [])
@@ -248,24 +264,24 @@ private def mkStringAppend : Expr :=
   mkApp4 (.const ``HAppend.hAppend [0, 0, 0])
          mkString mkString mkString
          (mkApp2 (.const ``instHAppendOfAppend [0]) mkString
-                 (.const ``instAppendString []))
+                 (.const ``Strata.SmtStr.instAppend []))
 
 /--
 Length of a string as an `Int` (via `Int.ofNat`), matching the semantics used
 in `Denote.lean`.
 -/
 private def mkStringLength (s : Expr) : Expr :=
-  .app (.const ``Int.ofNat []) (.app (.const ``String.length []) s)
+  .app (.const ``Int.ofNat []) (.app (.const ``Strata.SmtStr.length []) s)
 
 /--
-Throw unless `α` is the Lean `String` type (as produced by `mkString`). Used
+Throw unless `α` is `SmtStr` (as produced by `mkString`). Used
 to guard string-theory operations so that a malformed SMT term such as
 `(.app .str_length [.prim (.int 0)] ...)` is rejected up front, matching the
 behaviour of `Denote.denoteTerm`.
 -/
 private def expectString (α : Expr) : TranslateM Unit :=
   match α with
-  | .const ``String [] => return ()
+  | .const ``Strata.SmtStr [] => return ()
   | _ => throw m!"Error: expected String type, got '{α}'"
 
 def symbolToName (s : String) : Name :=
@@ -569,7 +585,7 @@ def translateTerm (t : SMT.Term) : TranslateM (Expr × Expr) := do
     return (τ, mkApp6 (.const ``SmtArray.store [0, 0]) α β (.app (.const ``Classical.typeDecidableEq [1]) α) x i v)
   -- SMT-Lib theory of strings
   | .prim (.string s) =>
-    return (mkString, toExpr s)
+    return (mkString, smtStrToExpr s)
   | .app .str_length [s] _ =>
     let (α, s) ← translateTerm s
     expectString α

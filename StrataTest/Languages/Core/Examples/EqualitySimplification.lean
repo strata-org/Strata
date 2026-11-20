@@ -88,7 +88,7 @@ private def literalBodyExprs : Option (List Core.Expression.Expr) := do
 
 open Core.EqualitySimplification.GoalsDefinedTest in
 #guard (literalBodyExprs.map (List.map Core.eraseLocs)) ==
-  some (List.map Core.eraseLocs [.eq Core.coreLoc n (.intConst Core.coreLoc 3), .eq Core.coreLoc s (.strConst Core.coreLoc "ab"), intGoal, strGoal])
+  some (List.map Core.eraseLocs [.eq Core.coreLoc n (.intConst Core.coreLoc 3), .eq Core.coreLoc s (.strConst! Core.coreLoc "ab"), intGoal, strGoal])
 
 -- Two witness candidates equal up to source location take a single `witnessLimit`
 -- slot: `addValues` dedups with `beqIgnoringMetadata`, so a value hinted at several
@@ -1866,32 +1866,29 @@ discharge calls: 0
 #guard_msgs in
 #eval countedDischarge longRePgm
 
-/-! A code point above `0x2FFFF`, which no source literal can hold, leaves
-`str.in_re` undecided. -/
+/-! A code point above `0x2FFFF` cannot be a Core string at all (no source literal can hold
+it), so `str.in_re` never sees one. -/
 
 private def outsideAlphabet : String := String.singleton (Char.ofNat 0x30000)
+
+#guard (Strata.SmtStr.ofString? outsideAlphabet).isNone
 
 private def inRe (s : String) (r : Core.Expression.Expr) :
     Core.Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨toString (Core.CoreOp.str .InRegEx), ()⟩ none)
-    (.const Core.coreLoc (.strConst s))) r
+    (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! s)))) r
 
 private def toRe (s : String) : Core.Expression.Expr :=
   .app Core.coreLoc (.op Core.coreLoc ⟨toString (Core.CoreOp.str .ToRegEx), ()⟩ none)
-    (.const Core.coreLoc (.strConst s))
+    (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! s)))
 
 private def reAll : Core.Expression.Expr :=
   .op Core.coreLoc ⟨toString (Core.CoreOp.re .All), ()⟩ none
 
-#guard (Core.EqualitySimplification.inRegexRule
-  (inRe outsideAlphabet reAll)).isNone
-#guard (Core.EqualitySimplification.inRegexRule
-  (inRe "a" (toRe outsideAlphabet))).isNone
 #guard Core.EqualitySimplification.inRegexRule (inRe "a" (toRe "a")) ==
   some (.const Core.coreLoc (.boolConst true))
 
-/-! A loop with a negative literal bound, or a range with a bound outside the
-alphabet, is not read as a regex. -/
+/-! A loop with a negative literal bound is not read as a regex. -/
 
 private def reLoop (a : Core.Expression.Expr) (lo hi : Int) :
     Core.Expression.Expr :=
@@ -1900,18 +1897,14 @@ private def reLoop (a : Core.Expression.Expr) (lo hi : Int) :
 
 private def reRange (lo hi : String) : Core.Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨toString (Core.CoreOp.re .Range), ()⟩ none)
-    (.const Core.coreLoc (.strConst lo))) (.const Core.coreLoc (.strConst hi))
+    (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! lo)))) (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! hi)))
 
 #guard (Core.EqualitySimplification.regexOf? (reLoop (toRe "a") (-1) 2)).isNone
 #guard (Core.EqualitySimplification.regexOf? (reLoop (toRe "a") 0 (-1))).isNone
 #guard Core.EqualitySimplification.regexOf? (reLoop (toRe "a") 0 2) ==
-  some (.loop (.str ['a']) 0 2)
-#guard (Core.EqualitySimplification.regexOf?
-  (reRange "a" outsideAlphabet)).isNone
-#guard (Core.EqualitySimplification.regexOf?
-  (reRange outsideAlphabet "a")).isNone
+  some (.loop (.str [0x61]) 0 2)
 #guard Core.EqualitySimplification.regexOf? (reRange "a" "z") ==
-  some (.range 'a' 'z')
+  some (.range 0x61 0x7A)
 
 /-! ### Agreement with the solver
 

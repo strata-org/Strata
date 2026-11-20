@@ -8,6 +8,7 @@ module
 public import Strata.DL.Lambda.LTy
 public import Strata.DL.Lambda.LSortProps
 public import Strata.DL.Lambda.Identifiers
+public import Strata.DL.Util.SmtStr
 public import Lean.Meta.Basic
 public import Strata.Util.PtrCache
 import Strata.Util.DecidableEq
@@ -98,9 +99,9 @@ inductive LConst : Type where
   /-- An unbounded integer constant. -/
   | intConst (i: Int)
 
-  /-- A string constant, using Lean's `String` type for a sequence of Unicode
-  code points encoded with UTF-8. -/
-  | strConst (s: String)
+  /-- A string constant: an SMT-LIB 2.6 string (`Strata.SmtStr`), a sequence of code points
+  below `0x30000`, surrogates included. -/
+  | strConst (s: Strata.SmtStr)
 
   /-- A literal of type `real`. Literals are exact rationals because every real
   written in Strata's finite literal notation (a decimal or `frac{n, d}`) is
@@ -423,7 +424,15 @@ def LExpr.exist {T : LExprParamsT} (m : T.base.Metadata) (name : String) (ty : O
 @[expose, match_pattern]
 def LExpr.intConst (m : T.base.Metadata) (n: Int) : LExpr T := .const m <| LConst.intConst n
 @[expose, match_pattern]
-def LExpr.strConst (m : T.base.Metadata) (s: String) : LExpr T := .const m <| LConst.strConst s
+def LExpr.strConst (m : T.base.Metadata) (s: Strata.SmtStr) : LExpr T :=
+  .const m <| LConst.strConst s
+
+/-- The string constant of a Lean string known to be in SMT-LIB's alphabet (no code point at or
+    above `0x30000`), such as a literal the code writes. Not for input: use
+    `Strata.SmtStr.ofString?` and fail on `none`. -/
+@[expose]
+def LExpr.strConst! (m : T.base.Metadata) (s: String) : LExpr T :=
+  .const m <| LConst.strConst (Strata.SmtStr.ofString! s)
 @[expose, match_pattern]
 def LExpr.rationalConst (m : T.base.Metadata) (r: Rat) : LExpr T := .const m <| LConst.rationalConst r
 @[expose, match_pattern]
@@ -991,9 +1000,9 @@ def denoteBitVec {T : LExprParams} (n : Nat) (e : LExpr ⟨T, TypeType⟩) : Opt
   | _ => none
 
 /--
-If `e` is an `LExpr` string, then denote that into a Lean `String`.
+If `e` is an `LExpr` string, then denote that into a `Strata.SmtStr`.
 -/
-def denoteString {T : LExprParams} (e : LExpr T.mono) : Option String :=
+def denoteString {T : LExprParams} (e : LExpr T.mono) : Option Strata.SmtStr :=
   match e with
   | .strConst _ s => some s
   | _ => none
@@ -1148,7 +1157,7 @@ mutual
 applied to its arguments, `f(a₁, …)`, or `f` without arguments. -/
 def LConst.toStr : LConst → String
   | .intConst i => toString i
-  | .strConst s => s
+  | .strConst s => s.toString?.getD s.toLiteral
   | .rationalConst r => toString r
   | .bitvecConst _ b => toString (b.toNat)
   | .boolConst b => toString b
@@ -1324,9 +1333,14 @@ meta def elabLConstMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
     return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
   | `(lconstmono| #$s:ident) => do
     let s := toString s.getId
+    -- `0x30000` is `SmtStr.bound`, as in `smtstr!`.
+    unless s.toList.all (·.toNat < 0x30000) do
+      throwError "the string literal {repr s} has a code point at or above 0x30000, outside \
+        SMT-LIB's string alphabet"
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    let lconstVal ← mkAppM ``LConst.strConst #[mkStrLit s]
+    let lconstVal ← mkAppM ``LConst.strConst
+      #[Lean.mkApp (Lean.mkConst ``Strata.SmtStr.ofString!) (Lean.mkStrLit s)]
     return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
   | _ => throwUnsupportedSyntax
 

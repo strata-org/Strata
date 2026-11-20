@@ -18,6 +18,7 @@ import Strata.DL.Imperative
 import Strata.DL.Str
 import Strata.DL.Util.StringGenProps
 import Strata.Languages.Core.NameManglingProps
+import Strata.DL.Util.SmtStrProps
 
 /- Utilities -/
 import Strata.Util.NameProofs
@@ -166,6 +167,7 @@ import Strata.DL.SMT.DenoteTypedSMTQuery
 import Strata.DL.SMT.Lean.QueryCorrect
 import Strata.DL.SMT.SymbolProps
 import Strata.DL.SMT.VerdictReaderProps
+import Strata.DL.SMT.RegexMatchCorrect
 import Strata.DL.SMT.RegexMatchProps
 
 /- Other -/

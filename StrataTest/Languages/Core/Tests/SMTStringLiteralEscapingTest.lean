@@ -381,13 +381,13 @@ open Core.Specification.Analysis
 /-- A code point outside SMT-LIB's string alphabet. -/
 private def outside : String := String.singleton (Char.ofNat 0x10FFFF)
 
-#guard !StrLitsInAlphabet (.const Core.valueLoc (.strConst outside))
-#guard !StrLitsInAlphabet (.const Core.valueLoc (.sequenceConst .string #[.strConst "a", .strConst outside]))
-#guard !StrLitsInAlphabet
-  (.const Core.valueLoc (.mapConst .string .int (.intConst 0) #[(.strConst outside, .intConst 1)]))
-#guard !StrLitsInAlphabet (.const Core.valueLoc (.mapConst .int .string (.strConst outside) #[]))
+-- No Core string holds such a code point, so no map or sequence literal does either: a literal
+-- with one is written `$Str.OutsideAlphabet` of its code points, which fails the check.
+#guard (Strata.SmtStr.ofString? outside).isNone
+#guard !StrLitsInAlphabet (Core.strLitExpr Core.valueLoc outside)
+#guard !StrLitsInAlphabet (Core.strLitExpr Core.valueLoc ("a" ++ outside))
 #guard StrLitsInAlphabet
-  (.const Core.valueLoc (.mapConst .string .string (.strConst "d") #[(.strConst "k", .strConst "v")]))
+  (.const Core.valueLoc (.mapConst .string .string (.strConst (Strata.SmtStr.ofString! "d")) #[(.strConst (Strata.SmtStr.ofString! "k"), .strConst (Strata.SmtStr.ofString! "v"))]))
 end
 
 end Strata

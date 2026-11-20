@@ -31,7 +31,7 @@ public section
 def defaultCanonicalValue : Lambda.LMonoTy → Option Expression.Expr
   | .tcons "int" [] => some (.intConst default 0)
   | .tcons "bool" [] => some (.boolConst default false)
-  | .tcons "string" [] => some (.strConst default "")
+  | .tcons "string" [] => some (.strConst default Strata.SmtStr.empty)
   | .tcons "real" [] => some (.rationalConst default 0)
   | .bitvec n => some (.bitvecConst default n 0)
   | _ => none

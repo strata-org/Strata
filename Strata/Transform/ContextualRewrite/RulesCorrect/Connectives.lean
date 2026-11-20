@@ -114,9 +114,9 @@ theorem den_int {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMon
 
 /-- A string literal denotes its value. -/
 theorem den_str {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
-    (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {x : String}
+    (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {x : Strata.SmtStr}
     (h : LExpr.HasTypeA Δ (.const m (.strConst x) : Expression.Expr) .string) :
-    (LExpr.denote tc op fv vt bv (.const m (.strConst x)) .string h : String) = x :=
+    (LExpr.denote tc op fv vt bv (.const m (.strConst x)) .string h : Strata.SmtStr) = x :=
   denote_strConst _ _ _ _ _ _
 
 /-- A rational literal denotes its value as a real number. -/

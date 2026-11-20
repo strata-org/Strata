@@ -136,7 +136,7 @@ partial def defaultOf (prog : UnorderedProgram) (t : Core.Expression.Ty) : Excep
   match (t : LTy) with
   | .forAll [] (.tcons "int" []) => .ok (intLit 0)
   | .forAll [] (.tcons "bool" []) => .ok ff
-  | .forAll [] (.tcons "string" []) => .ok (.const Core.valueLoc (.strConst ""))
+  | .forAll [] (.tcons "string" []) => .ok (.const Core.valueLoc (.strConst Strata.SmtStr.empty))
   | .forAll [] (.tcons "real" []) => .ok (.const Core.valueLoc (.rationalConst 0))
   | .forAll [] (.bitvec n) => .ok (.const Core.valueLoc (.bitvecConst n 0))
   | .forAll [] (.tcons n []) =>

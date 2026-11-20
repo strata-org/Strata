@@ -79,8 +79,8 @@ points rather than emitting text that denotes a different string. -/
 #guard esc (String.ofList [Char.ofNat 0x30000]) == none
 #guard esc (String.ofList [Char.ofNat 0x10FFFF]) == none
 
-/-! A lone surrogate needs no rule: `Char` excludes `0xD800`-`0xDFFF`, so `Char.ofNat`
-    maps one to `'\0'` and it can never reach the escaping as a surrogate. -/
+/-! A Lean `String` cannot hold a surrogate: `Char` excludes `0xD800`-`0xDFFF`, so `Char.ofNat`
+    maps one to `'\0'`. An `SmtStr` can; see the surrogate tests below. -/
 #guard (Char.ofNat 0xD800).toNat == 0
 
 /-! Complete literals use the same lossless escaping as term strings. -/
@@ -133,8 +133,9 @@ that reaches the `.smt2` file. -/
 
 open Strata.SMTDDM (termToString)
 open Strata.SMT (Term TermPrim)
+open Strata (SmtStr)
 
-private def strTerm (s : String) : Term := .prim (.string s)
+private def strTerm (s : String) : Term := .prim (.string (SmtStr.ofString! s))
 
 #guard (termToString (strTerm "hello")).toOption == some "\"hello\""
 #guard (termToString (strTerm "héllo")).toOption == some "\"h\\u{e9}llo\""
@@ -143,8 +144,8 @@ private def strTerm (s : String) : Term := .prim (.string s)
 #guard (termToString (strTerm "a\"b")).toOption == some "\"a\\u{22}b\""
 #guard (termToString (strTerm "a\nb")).toOption == some "\"a\\u{a}b\""
 
-/-! An unrepresentable code point fails the conversion rather than emitting anything. -/
-#guard (termToString (strTerm (String.ofList [Char.ofNat 0x30000]))).toOption == none
+/-! An unrepresentable code point has no SMT string, so it never reaches the printer. -/
+#guard SmtStr.ofString? (String.ofList [Char.ofNat 0x30000]) == none
 
 /-! ### Reading a literal back
 
@@ -167,10 +168,34 @@ private def roundTripCorpus : List String :=
     | .error _ => false
     | .ok lit => (StringLit.unescapeSMTStringLit lit).toOption == some s
 
-/-! A string the emission path *refuses* is refused there, not silently round-tripped
-through a different spelling. -/
+/-! A code point above `0x2FFFF` is refused when the SMT string is built, so it never reaches
+the emission path. -/
 
-#guard (termToString (strTerm (String.ofList [Char.ofNat 0x30000]))).toOption == none
+#guard SmtStr.ofString? (String.ofList [Char.ofNat 0x30000]) == none
+
+/-! ### Surrogates
+
+An SMT-LIB string holds surrogates, which a Lean `String` cannot. The printer spells one as
+its `\u{…}` escape, the reader accepts that escape, and the round trip gives back the same
+`SmtStr`. (Inside the SMT dialect a surrogate travels as a stand-in; see `StringLit.Chars`.) -/
+
+private def smt (cps : List Nat) : SmtStr := (SmtStr.ofList? cps).getD SmtStr.empty
+private def lit (cps : List Nat) : Option String := (termToString (.prim (.string (smt cps)))).toOption
+
+#guard (SmtStr.ofList? [0xD800]).isSome
+#guard lit [0xD800] == some "\"\\u{d800}\""
+#guard lit [0xDFFF] == some "\"\\u{dfff}\""
+#guard lit [0x61, 0xD800, 0x62] == some "\"a\\u{d800}b\""
+
+private def smtCorpus : List (List Nat) :=
+  [[], [0xD800], [0xDFFF], [0xD800, 0xDC00], [0x61, 0xD800, 0x62], [0xD800, 0x61], [0x61, 0xDFFF],
+   [0], [0x2FFFF], [0x22], [0x5C], [0x5C, 0x75, 0x7B, 0x34, 0x31, 0x7D], [0xDBFF, 0x22, 0xDC00, 0x5C],
+   [0xE9, 0xD800, 0x1F600]]
+
+#guard smtCorpus.all fun cps =>
+  match lit cps with
+  | none => false
+  | some l => ((StringLit.unescapeSMTStringLit l).toOption.bind StringLit.ofCarrier?) == some (smt cps)
 
 /-! ### Solver spellings accepted by the decoder -/
 
@@ -228,14 +253,24 @@ private def decPrefix (s : String) : Option (String × String) := do
 #guard dec "\"\\u{ffffffff}\"" == none
 #guard dec "\"\\u{30000}\"" == none
 #guard dec (mkStr [0x22, 0x61, 0x30000, 0x62, 0x22]) == none
-#guard dec "\"\\u{d800}\"" == none
-#guard dec "\"\\u{dfff}\"" == none
-#guard dec "\"\\ud800\"" == none
+/-! A raw (unescaped) character at or above `0x30000` is rejected, a surrogate's stand-in
+    included, so a stand-in can only come from an escape. -/
+#guard dec (mkStr [0x22, 0x10F800, 0x22]) == none
+#guard dec (mkStr [0x22, 0x10FFFF, 0x22]) == none
 #guard dec "\"h\\u{ffffffc3}\\u{ffffffa9}\"" == none
 #guard dec "abc" == none
 #guard dec "" == none
 #guard dec "\"" == none
 #guard dec "\"ab\" trailing" == none
+
+/-! A surrogate escape reads as that code point, in both forms. -/
+
+private def decSmt (s : String) : Option SmtStr := (dec s).bind StringLit.ofCarrier?
+
+#guard decSmt "\"\\u{d800}\"" == SmtStr.ofList? [0xD800]
+#guard decSmt "\"\\u{dfff}\"" == SmtStr.ofList? [0xDFFF]
+#guard decSmt "\"\\ud800\"" == SmtStr.ofList? [0xD800]
+#guard decSmt "\"a\\udfffb\"" == SmtStr.ofList? [0x61, 0xDFFF, 0x62]
 
 /-! The prefix decoder returns the unconsumed input after a complete literal. -/
 

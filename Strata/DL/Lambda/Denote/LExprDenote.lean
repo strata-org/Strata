@@ -119,7 +119,7 @@ field. A rational literal `r` denotes `Real.ofRat r`. -/
   | .tcons "bool" []      => Bool
   | .tcons "int" []       => Int
   | .tcons "real" []      => Strata.Util.Real
-  | .tcons "string" []    => String
+  | .tcons "string" []    => Strata.SmtStr
   | .bitvec n             => BitVec n
   | .tcons "arrow" [a, b] => SortDenote tcInterp a → SortDenote tcInterp b
   | .tcons "Map" [k, v]   => SortDenote tcInterp k → SortDenote tcInterp v
@@ -141,7 +141,7 @@ public def SortDenote.inhabited (tcInterp : TyConstrInterp)
     · exact ⟨false⟩
     · exact ⟨(0 : Int)⟩
     · exact ⟨(0 : Strata.Util.Real)⟩
-    · exact ⟨""⟩
+    · exact ⟨Strata.SmtStr.empty⟩
     . rename_i n _; exact ⟨(0 : BitVec n)⟩
     · exact ⟨fun _ => (ih _ (by simp_all)).default⟩
     · exact ⟨fun _ => (ih _ (by simp_all)).default⟩
@@ -882,7 +882,7 @@ public theorem denote_strConst
     (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp)
     (vt : TyVarVal)
-    {m : T.Metadata} {s : String} {Δ : List LMonoTy}
+    {m : T.Metadata} {s : Strata.SmtStr} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h : LExpr.HasTypeA Δ (.const m (.strConst s)) .string) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal

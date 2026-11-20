@@ -203,7 +203,7 @@ partial def Expr.toCore : Expr → Cortex.Expr
   | .var n => mkFvar n
   | .int i => intLit i
   | .bool b => if b then tt else ff
-  | .str s => .const Core.valueLoc (.strConst s)
+  | .str s => Core.strLitExpr Core.valueLoc s
   | .bv w v => .const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v))
   | .op n [] => mkOp n
   | .op n args => mkCall n (args.map Expr.toCore)

@@ -270,9 +270,17 @@ private theorem LConst.keysCover?_false [hI : TyConstrInterp.AllInhabited tcInte
   · exact LConst.exists_not_key_of_inj (s := .real)
       (fun i => Strata.Util.Real.ofRat (i : Rat))
       (fun i j h => by simpa using Strata.Util.Real.ofRat_inj.mp h) us
-  · exact LConst.exists_not_key_of_inj (s := .string)
-      (fun i => String.ofList (List.replicate i 'a'))
-      (fun i j h => by simpa [String.length_ofList] using congrArg String.length h) us
+  · -- A string is a `Strata.SmtStr`: `i` copies of `a` (code point 97, in SMT-LIB's alphabet).
+    exact LConst.exists_not_key_of_inj (s := .string)
+      (fun i => Strata.SmtStr.ofCps (List.replicate i 97) (List.all_eq_true.2 fun x hx => by
+        rw [List.eq_of_mem_replicate hx]
+        show decide (97 < Strata.Str.Carrier.bound .smt) = true
+        rfl))
+      (fun i j h => by
+        have hc : ∀ l hl, (Strata.SmtStr.ofCps l hl).cps = l := fun l hl => by
+          first | exact Strata.SmtStr.cps_ofCps l hl | rfl
+        have := congrArg (fun s => s.cps.length) h
+        simpa only [hc, List.length_replicate] using this) us
   · rename_i a
     have : Inhabited (SortDenote tcInterp a) := SortDenote.inhabited tcInterp hI.inhabited a
     exact LConst.exists_not_key_of_inj (s := .seq a)

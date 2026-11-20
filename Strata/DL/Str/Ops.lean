@@ -17,7 +17,7 @@ element of the list". Each function takes SMT-LIB's value outside its usual doma
 
 Each function that builds a string from its arguments' elements keeps those
 elements: if every element of every argument satisfies a test `p`, so does every
-element of the result (`substr_all`, `replace_all`, …). Taking `p` to be a carrier's
+element of the result (`all_substr`, `all_replace`, …). Taking `p` to be a carrier's
 bound gives the string operations on `StrOf c`; taking it to be "below `0x30000`"
 says the operation keeps a code-point string in SMT-LIB's alphabet. Only
 `fromCode` and `fromInt` introduce new elements, and both are bounded.
@@ -50,8 +50,8 @@ def prefixOf (t s : List Nat) : Bool := t.isPrefixOf s
 /-- `str.suffixof t s`: whether `t` is a suffix of `s`. -/
 def suffixOf (t s : List Nat) : Bool := t.reverse.isPrefixOf s.reverse
 
-/-- The first position `j + k`, with `s'` the suffix of `s` at position `j`, at which `t`
-    occurs in `s'` at offset `k`. -/
+/-- `findFrom t s j`: `j + k` for the least `k` at which `t` occurs in `s`, and `none` when `t`
+    does not occur. -/
 def findFrom (t : List Nat) : List Nat → Nat → Option Nat
   | s, j =>
     if t.isPrefixOf s then some j
@@ -143,62 +143,62 @@ section Keep
 variable (p : Nat → Bool)
 
 /-- Concatenation keeps a pointwise property `p` of its arguments. -/
-theorem concat_all {s t : List Nat} (hs : s.all p = true) (ht : t.all p = true) :
+theorem all_concat {s t : List Nat} (hs : s.all p = true) (ht : t.all p = true) :
     (concat s t).all p = true := by
   simp only [concat, List.all_append, hs, ht, Bool.and_self]
 
 /-- A prefix keeps a pointwise property `p` of the string. -/
-theorem take_all {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.take n).all p = true := by
+theorem all_take {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.take n).all p = true := by
   simp only [List.all_eq_true] at hs ⊢
   exact fun x hx => hs x (List.mem_of_mem_take hx)
 
 /-- A suffix keeps a pointwise property `p` of the string. -/
-theorem drop_all {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.drop n).all p = true := by
+theorem all_drop {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.drop n).all p = true := by
   simp only [List.all_eq_true] at hs ⊢
   exact fun x hx => hs x (List.mem_of_mem_drop hx)
 
 /-- `substr` keeps a pointwise property `p` of the string. -/
-theorem substr_all {s : List Nat} (i n : Int) (hs : s.all p = true) :
+theorem all_substr {s : List Nat} (i n : Int) (hs : s.all p = true) :
     (substr s i n).all p = true := by
   unfold substr
   split
-  · exact take_all p _ (drop_all p _ hs)
+  · exact all_take p _ (all_drop p _ hs)
   · rfl
 
 /-- `charAt` keeps a pointwise property `p` of the string. -/
-theorem charAt_all {s : List Nat} (i : Int) (hs : s.all p = true) :
-    (charAt s i).all p = true := substr_all p i 1 hs
+theorem all_charAt {s : List Nat} (i : Int) (hs : s.all p = true) :
+    (charAt s i).all p = true := all_substr p i 1 hs
 
 /-- `replace s t u` keeps a pointwise property `p` that `s` and `u` have. -/
-theorem replace_all {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
+theorem all_replace {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
     (replace s t u).all p = true := by
   unfold replace
   split
   · simp only [List.all_append, hs, hu, Bool.and_self]
   · split
-    · simp only [List.all_append, take_all p _ hs, hu, drop_all p _ hs, Bool.and_self]
+    · simp only [List.all_append, all_take p _ hs, hu, all_drop p _ hs, Bool.and_self]
     · exact hs
 
 /-- `replaceAllGo` keeps a pointwise property `p` that the string and the replacement have. -/
-theorem replaceAllGo_all (t u : List Nat) (ht : 0 < t.length) (hu : u.all p = true) :
+theorem all_replaceAllGo (t u : List Nat) (ht : 0 < t.length) (hu : u.all p = true) :
     ∀ (s : List Nat), s.all p = true → (replaceAllGo t u ht s).all p = true
   | [] => fun _ => by rw [replaceAllGo]; rfl
   | c :: cs => fun hs => by
     rw [replaceAllGo]
     split
-    · rw [List.all_append, hu, replaceAllGo_all t u ht hu _ (drop_all p _ hs)]
+    · rw [List.all_append, hu, all_replaceAllGo t u ht hu _ (all_drop p _ hs)]
       rfl
     · simp only [List.all_cons, Bool.and_eq_true] at hs ⊢
-      exact ⟨hs.1, replaceAllGo_all t u ht hu cs hs.2⟩
+      exact ⟨hs.1, all_replaceAllGo t u ht hu cs hs.2⟩
 termination_by s => s.length
 decreasing_by all_goals (simp only [List.length_drop, List.length_cons]; omega)
 
 /-- `replaceAll s t u` keeps a pointwise property `p` that `s` and `u` have. -/
-theorem replaceAll_all {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
+theorem all_replaceAll {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
     (replaceAll s t u).all p = true := by
   unfold replaceAll
   split
-  · exact replaceAllGo_all p t u _ hu s hs
+  · exact all_replaceAllGo p t u _ hu s hs
   · exact hs
 
 end Keep
@@ -246,11 +246,13 @@ variable {c : Carrier}
 
 def len (s : StrOf c) : Int := Str.len s.val
 
-def concat (s t : StrOf c) : StrOf c := ⟨Str.concat s.val t.val, concat_all c.ok s.property t.property⟩
+def concat (s t : StrOf c) : StrOf c :=
+  ⟨Str.concat s.val t.val, all_concat c.ok s.property t.property⟩
 
-def substr (s : StrOf c) (i n : Int) : StrOf c := ⟨Str.substr s.val i n, substr_all c.ok i n s.property⟩
+def substr (s : StrOf c) (i n : Int) : StrOf c :=
+  ⟨Str.substr s.val i n, all_substr c.ok i n s.property⟩
 
-def charAt (s : StrOf c) (i : Int) : StrOf c := ⟨Str.charAt s.val i, charAt_all c.ok i s.property⟩
+def charAt (s : StrOf c) (i : Int) : StrOf c := ⟨Str.charAt s.val i, all_charAt c.ok i s.property⟩
 
 def prefixOf (t s : StrOf c) : Bool := Str.prefixOf t.val s.val
 
@@ -261,10 +263,10 @@ def contains (s t : StrOf c) : Bool := Str.contains s.val t.val
 def indexOf (s t : StrOf c) (i : Int) : Int := Str.indexOf s.val t.val i
 
 def replace (s t u : StrOf c) : StrOf c :=
-  ⟨Str.replace s.val t.val u.val, replace_all c.ok s.property u.property⟩
+  ⟨Str.replace s.val t.val u.val, all_replace c.ok s.property u.property⟩
 
 def replaceAll (s t u : StrOf c) : StrOf c :=
-  ⟨Str.replaceAll s.val t.val u.val, replaceAll_all c.ok s.property u.property⟩
+  ⟨Str.replaceAll s.val t.val u.val, all_replaceAll c.ok s.property u.property⟩
 
 def lt (s t : StrOf c) : Bool := Str.lt s.val t.val
 

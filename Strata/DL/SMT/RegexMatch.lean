@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.DL.SMT.StringLit
+public import Strata.DL.Util.SmtStr
 
 /-! # Matching SMT-LIB regular expressions
 
@@ -28,9 +28,9 @@ inductive Re where
   /-- `re.allchar`: every string of one character. -/
   | allChar
   /-- `str.to_re s`: the string `s`. -/
-  | str (s : List Char)
+  | str (s : List Nat)
   /-- `re.range` with single-character bounds. -/
-  | range (lo hi : Char)
+  | range (lo hi : Nat)
   /-- `re.++` -/
   | cat (a b : Re)
   /-- `re.union` -/
@@ -50,10 +50,10 @@ def maxSize : Nat := 10000
 
 namespace Re
 
-/-- `re.range` of two strings: the characters between them when both have one
-    character, and no string otherwise. -/
-def ofRange (lo hi : String) : Re :=
-  match lo.toList, hi.toList with
+/-- `re.range` of two strings: the code points between them when both have one
+    code point, and no string otherwise. -/
+def ofRange (lo hi : SmtStr) : Re :=
+  match lo.cps, hi.cps with
   | [l], [h] => .range l h
   | _, _ => .none
 
@@ -130,7 +130,7 @@ def nullable : Re → Bool
 /-- The derivative of `r` by `c`, the strings `s` such that `r` matches
     `c :: s`, and whether `r` is `nullable`. Computing both in one pass avoids
     recomputing `nullable` at every `cat`. -/
-def derivNullable (c : Char) : Re → Re × Bool
+def derivNullable (c : Nat) : Re → Re × Bool
   | .none => (.none, false)
   | .all => (.all, true)
   | .allChar => (.str [], false)
@@ -165,15 +165,15 @@ def derivNullable (c : Char) : Re → Re × Bool
 end Re
 
 /-- Whether `r` matches `s`, or `none` when `r` or a derivative has more than
-    `maxSize` nodes or `s` has a character outside the SMT-LIB alphabet. -/
-def matches? (r : Re) (s : String) : Option Bool :=
-  if !StringLit.isValid s || !r.sizeLe maxSize then none
+    `maxSize` nodes. -/
+def matches? (r : Re) (s : SmtStr) : Option Bool :=
+  if !r.sizeLe maxSize then none
   else
-    let step (acc : Option Re) (c : Char) : Option Re :=
+    let step (acc : Option Re) (c : Nat) : Option Re :=
       acc.bind fun r =>
         let r' := (r.derivNullable c).1
         if r'.sizeLe maxSize then some r' else none
-    (s.toList.foldl step (some r)).map Re.nullable
+    (s.cps.foldl step (some r)).map Re.nullable
 
 end Strata.SMT.Regex
 
