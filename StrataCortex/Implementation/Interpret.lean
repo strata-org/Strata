@@ -66,7 +66,10 @@ structure InterpretOutcome where
   reported once. -/
   diagnostics : Array Message := #[]
   /-- The entry procedures in which a check failed at a source location. A failed check is a verdict even when a stop
-  ends the run later: the run reached it before using anything it has no model of. -/
+  ends the run later: the run reached it before using anything it has no model of. So is a failed check that a
+  reference is not null (`JavaPrelude.nullCheckSummary`), located or not, when an interpreter error ends the run
+  later: the run reached it before unwrapping the null reference it guarded. One with no source location, such as
+  one in a library body, is reported at the entry. -/
   failed : Array String := #[]
   /-- The entry procedures that a stop ended. -/
   stops : Array String := #[]
@@ -117,7 +120,17 @@ def interpretProgram (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool 
         | .error e => (.error e, [])
     if let .error e := result then
       unless isStop e do
-        errors := errors.push (p.name, cortexStopMessage e)
+        if (failures trace).any (·.2 == JavaPrelude.nullCheckSummary) then
+          for (md, summary) in failures trace do
+            match Imperative.getFileRange md with
+            | some fr => out := out.push (Message.withRange fr s!"{summary} does not hold")
+            | none =>
+              match if summary == JavaPrelude.nullCheckSummary then Imperative.getFileRange p.md else none with
+              | some fr => out := out.push (Message.withRange fr s!"{summary} does not hold")
+              | none => errors := errors.push (p.name, s!"{summary} does not hold, at a check with no source location")
+          failed := failed.push p.name
+        else
+          errors := errors.push (p.name, cortexStopMessage e)
         if let some fr := stopLocation e then
           out := out.push (Message.withRange fr s!"the interpreter fails here: {cortexStopMessage e}")
         continue
