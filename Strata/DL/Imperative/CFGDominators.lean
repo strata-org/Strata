@@ -40,7 +40,9 @@ evidence that `computeDominators` and the textbook set-dataflow fixpoint agree i
 the differential test `CFGDominatorsTest`, which compares them on many random
 graphs (irreducible ones, with self-loops, unreachable blocks and an entry that
 is a loop header, included), and the tests of `idomsFrom` in
-`CFGIdomsFromTest.lean`.
+`CFGIdomsFromTest.lean`, which add an irreducible graph and a seeded
+differential test against dominance computed from its definition, on
+pseudo-random graphs and their reversals.
 Target: rung 4 (Lean proof): in a CFG with unique labels, for a block `b`
 reachable from the entry, `dominates computeDominators a b = true` exactly when
 every walk from the entry to `b` visits `a`; and `computePostIdoms` computes
