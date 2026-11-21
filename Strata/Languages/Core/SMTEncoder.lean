@@ -661,6 +661,7 @@ def corePredefinedOpToSMTOp (op : CoreOp) (ctx : SMT.Context) :
   | .bv ⟨_, .ToUInt⟩  => some (.app Op.ubv_to_int,  .int,            ctx)
   | .bv ⟨_, .ToInt⟩   => some (.app Op.sbv_to_int,  .int,            ctx)
   | .intToBv n        => some (.app (Op.int_to_bv n), .bitvec n,     ctx)
+  | .bvExtract _ hi lo => some (.app (Op.extract hi lo), .bitvec (hi + 1 - lo), ctx)
 
   | .str .Length   => some (.app Op.str_length,    .int,    ctx)
   | .str .Concat   => some (.app Op.str_concat,    .string, ctx)
@@ -825,7 +826,12 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
     | some func =>
       -- Built-in dispatch keys on the function a copy specializes (see above).
       let baseName := baseFn
-      match corePredefinedOpToSMTOp (CoreOp.ofString baseName) ctx with
+      let coreOp := CoreOp.ofString baseName
+      -- Only a function Core declares is a built-in operator: a user function whose name
+      -- reads as one (`Bv7.Add`, `Bv08.Add`, `Bv8.Extract_7_0`) keeps its definition.
+      let predefined :=
+        if isNameInFactory baseName then corePredefinedOpToSMTOp coreOp ctx else none
+      match predefined with
       | some (op, retty, ctx) => .ok (op, retty, ctx, pending)
       | none => do
       if (baseName == "select" || baseName == "update") && ctx.useArrayTheory then

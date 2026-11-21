@@ -673,7 +673,7 @@ private def checkBindings (globals : Std.HashSet String) (bound : BoundVars) (t 
     for t in args do checkBindings globals bound t
   | .app op args _ =>
     match op with
-    | .bv (.zero_extend _) | .bv (.int_to_bv _) |
+    | .bv (.zero_extend _) | .bv (.int_to_bv _) | .bv (.extract _ _) |
       .str (.re_index _) | .str (.re_loop _ _) =>
       -- Indexed identifiers do not refer to plain bound variables.
       pure ()

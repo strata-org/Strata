@@ -900,6 +900,10 @@ partial def proveTermCore (env : Env) (ctx : Lean.Expr) (t : Term) (tE : Lean.Ex
     | .bv (.int_to_bv n), [a], [aE] =>
       let nE := (← whnfR (← whnfR opE).appArg!).appArg!
       unaryOp env ctx `den_int_to_bv a aE rtE (fun _ => pure #[nE]) (fun _ => .prim (.bitvec n))
+    | .bv (.extract hi lo), [a], [aE] =>
+      let bvE ← whnfR (← whnfR opE).appArg!
+      unaryOp env ctx `den_extract a aE rtE (fun r => return #[bvE.appFn!.appArg!, bvE.appArg!, ← bvWidth r])
+        (fun _ => .prim (.bitvec (hi + 1 - lo)))
     | .bv .bvshl, [a, b], [aE, bE] =>
       binaryOp env ctx `den_bvshl a b aE bE rtE (fun ra rb => return #[← bvWidth ra, ← bvWidth rb]) (fun t _ => t)
     | .bv .bvlshr, [a, b], [aE, bE] =>
