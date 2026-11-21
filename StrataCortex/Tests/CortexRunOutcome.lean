@@ -11,9 +11,10 @@ meta import StrataCortex.Tests.Util.TestCortex
 # How a run on the Cortex interpreter ends, and how it exits
 
 A run of a program's entry procedures passes, fails a check, stops, or ends on an interpreter error. A stop, an
-assertion or precondition that is the literal `false` with a summary `<kind>: <detail>` or one of the interpreter's
-bounds running out, has no verdict. The worst entry decides how the run ends, an interpreter error before a failed
-check and a failed check before a stop. `Cortex.Cli.runExitCode` is the code `cortexWireInterpretBinary` exits with.
+assertion or precondition that is the literal `false` with a summary `<kind>: <detail>`, a dereference of no object, or
+one of the interpreter's bounds running out, has no verdict. The worst entry decides how the run ends, an interpreter
+error before a failed check and a failed check before a stop. `Cortex.Cli.runExitCode` is the code
+`cortexWireInterpretBinary` exits with.
 -/
 
 open Strata Cortex.Wire
@@ -23,9 +24,17 @@ namespace Cortex.RunOutcomeTest
 
 meta def fails (n : Nat) : Wire.Cmd := .assert "bad" (.eq (.int 1) (.int 2)) none (at_ n)
 meta def stops (n : Nat) : Wire.Cmd := .assert "s" (.bool false) (some "no-model: a call the frontend has no model of") (at_ n)
-/-- Reads a field of a variable that holds no reference: an interpreter error. -/
-meta def errs (n : Nat) : List Wire.Cmd :=
+/-- Reads a field of a variable that refers to no object: a stop. -/
+meta def dangles (n : Nat) : List Wire.Cmd :=
   [.init "x" (.named "Box") none (at_ n), .init "t" .int none (at_ n), .readField "t" (.var "x") "Box" "v" (at_ n)]
+/-- Reads an element of a variable that refers to no object, at an index that does not evaluate: a stop all the same. -/
+meta def danglesStuck (n : Nat) : List Wire.Cmd :=
+  [.init "a" (.array .int) none (at_ n), .init "t" .int none (at_ n),
+   .readElem "t" (.var "a") (.op "Int.Div" [.int 1, .int 0]) .int (at_ n)]
+/-- Reads an element outside an array: an interpreter error. -/
+meta def errs (n : Nat) : List Wire.Cmd :=
+  [.init "a" (.array .int) none (at_ n), .newArray "a" .int (.int 1) (at_ n),
+   .init "t" .int none (at_ n), .readElem "t" (.var "a") (.int 5) .int (at_ n)]
 
 /-- A procedure without a body whose precondition stops the run at the call. -/
 meta def noModel : Wire.Procedure :=
@@ -74,6 +83,9 @@ stops: stops, exit 4: [3: the run stops here: no-model: a call the frontend has 
 stops at a call: stops, exit 4: [11: the run stops here: no-model: noModel]
 stops at a call after its other preconditions: fails, exit 2: [27: x is positive does not hold, 27: the run stops here: no-model: guarded]
 fails, then stops: fails, exit 2: [4: assertion does not hold, 5: the run stops here: no-model: a call the frontend has no model of]
+dangles: stops, exit 4: [40: the run stops here: dangling-reference: a reference to no object]
+fails, then dangles: fails, exit 2: [41: assertion does not hold, 42: the run stops here: dangling-reference: a reference to no object]
+dangles at an index that does not evaluate: stops, exit 4: [45: the run stops here: dangling-reference: a reference to no object]
 fails in one entry, errs in another: errs, exit 3: [13: assertion does not hold, 14: the interpreter fails here: an expression did not evaluate], errors [(b, an expression did not evaluate)]
 stops in one entry, errs in another: errs, exit 3: [30: the run stops here: no-model: a call the frontend has no model of, 31: the interpreter fails here: an expression did not evaluate], errors [(b, an expression did not evaluate)]
 stops nowhere: errs, exit 3: [], errors [(e, no-model: nowhere, at a stop with no source location)]
@@ -91,6 +103,9 @@ out of call depth: stops, exit 4: [33: the run stops here: resource-limit: the c
     entry "e" 10 [.init "y" .int none (at_ 11), .call ["y"] "noModel" [] (at_ 11), fails 11]]
   run "stops at a call after its other preconditions" [guarded, entry "e" 26 [.call [] "guarded" [.int 0] (at_ 27)]]
   run "fails, then stops" [entry "e" 4 [fails 4, stops 5]]
+  run "dangles" [entry "e" 40 (dangles 40)]
+  run "fails, then dangles" [entry "e" 41 (fails 41 :: dangles 42)]
+  run "dangles at an index that does not evaluate" [entry "e" 45 (danglesStuck 45)]
   run "fails in one entry, errs in another" [entry "a" 13 [fails 13], entry "b" 14 (errs 14)]
   run "stops in one entry, errs in another" [entry "a" 30 [stops 30], entry "b" 31 (errs 31)]
   run "stops nowhere" [entry "e" 12 [.assert "s" (.bool false) (some "no-model: nowhere") noLoc]]

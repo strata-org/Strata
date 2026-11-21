@@ -5,13 +5,12 @@
 -/
 module
 meta import StrataCortex.Implementation.Pipeline
-meta import StrataCortex.Implementation.Interpret
 meta import StrataCortex.Implementation.Cli
 meta import StrataCortex.Tests.Util.TestCortex
 meta import StrataDDM.Util.Ion
 
 open Strata Cortex.Wire
-open Cortex.TestCortex (at_ blk noLoc proc)
+open Cortex.TestCortex (at_ blk interpret noLoc proc)
 
 namespace Cortex.WireTest
 
@@ -90,19 +89,10 @@ meta def entryProgram : Wire.Program :=
                     .assert "written" (.eq (.var "t") (.int 7)) none (at_ 58),
                     .assert "afterCalls" (.eq (.var "t") (.int 8)) none (at_ 59)] (.finish (at_ 60))] } }] }
 
-meta def interpret (p : Wire.Program) : IO Unit :=
-  match Cortex.interpretWire p 1000 with
-  | .error e => IO.println s!"error: {e}"
-  | .ok outcome => do
-    for m in outcome.diagnostics do
-      IO.println s!"{m.fileRange.range.start.byteIdx}: {m.message}"
-    for (name, reason) in outcome.errors do
-      IO.println s!"stopped: '{name}': {reason}"
-
 /--
 info: 45: assertion does not hold
 52: the interpreter fails here: a call to 'lib', which has no body to run
-stopped: 'callsLib': a call to 'lib', which has no body to run
+error: 'callsLib': a call to 'lib', which has no body to run
 -/
 #guard_msgs in
 #eval interpret entryProgram
@@ -163,7 +153,7 @@ meta def helperProgram : Wire.Program :=
 /--
 info: 62: no int overflow on '+' does not hold
 72: call does not throw an uncaught 'Arith' does not hold
-stopped: 'overflows': assertion does not hold, at a check with no source location
+error: 'overflows': assertion does not hold, at a check with no source location
 -/
 #guard_msgs in
 #eval interpret helperProgram
@@ -174,42 +164,42 @@ info: Core type checking succeeded.
 #guard_msgs in
 #eval typeCheck helperProgram
 
-/-- Reads a field through a variable that refers to no object, at `r`. -/
-meta def readsNoObject (r : FileRange) : List Cmd :=
-  [.init "x" (.named "Box") none r, .init "t" i32 none r, .readField "t" (.var "x") "Box" "v" r]
+/-- Reads an element outside an array, at `r`. -/
+meta def readsOutOfRange (r : FileRange) : List Cmd :=
+  [.init "a" (.array .int) none r, .newArray "a" .int (.int 1) r,
+   .init "t" .int none r, .readElem "t" (.var "a") (.int 5) .int r]
 
-/-- An interpreter error is also reported where it happened: at the command or transfer that raised it (`deref`),
+/-- An interpreter error is also reported where it happened: at the command or transfer that raised it (`outOfRange`),
 in a callee too (`viaCallee`), or, when that command has no source location, at the first located call
 on the way out (`viaForwarder`). A failed check (`unlocated`) or an uncaught exception (`throwsNowhere`) without a
 source location is never dropped, which would end the run with no diagnostic, as a pass: it ends the entry as an
 error, once however often it fails. -/
-meta def stopsProgram : Wire.Program :=
-  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := i32 }] },
-                   { name := "Exn", extending := [], fields := [] }],
-    constrained := [int32],
+meta def errorsProgram : Wire.Program :=
+  { composites := [{ name := "Exn", extending := [], fields := [] }],
+    constrained := [],
     procedures := [
-      proc "deref" (at_ 70) (readsNoObject (at_ 73)),
-      proc "derefAt" (at_ 76) (entry := false) (readsNoObject (at_ 77)),
-      proc "viaCallee" (at_ 78) [.call [] "derefAt" [] (at_ 79)],
+      proc "outOfRange" (at_ 70) (readsOutOfRange (at_ 73)),
+      proc "outOfRangeAt" (at_ 76) (entry := false) (readsOutOfRange (at_ 77)),
+      proc "viaCallee" (at_ 78) [.call [] "outOfRangeAt" [] (at_ 79)],
       proc "unlocated" (at_ 75)
         [.assert "u1" (.eq (.int 1) (.int 2)) none noLoc, .assert "u2" (.eq (.int 1) (.int 2)) none noLoc],
       proc "throwsNowhere" (at_ 88)
         [.init "e" (.named "Exn") none (at_ 89), .new "e" "Exn" (at_ 89), .throw (.var "e") none noLoc],
-      proc "fwd" noLoc (entry := false) (readsNoObject noLoc),
+      proc "fwd" noLoc (entry := false) (readsOutOfRange noLoc),
       proc "viaForwarder" (at_ 91) [.call [] "fwd" [] (at_ 92)]] }
 
 /--
 info: 73: the interpreter fails here: an expression did not evaluate
 77: the interpreter fails here: an expression did not evaluate
 92: the interpreter fails here: an expression did not evaluate
-stopped: 'deref': an expression did not evaluate
-stopped: 'viaCallee': an expression did not evaluate
-stopped: 'unlocated': assertion does not hold, at a check with no source location
-stopped: 'throwsNowhere': uncaught exception is not thrown does not hold, at a check with no source location
-stopped: 'viaForwarder': an expression did not evaluate
+error: 'outOfRange': an expression did not evaluate
+error: 'viaCallee': an expression did not evaluate
+error: 'unlocated': assertion does not hold, at a check with no source location
+error: 'throwsNowhere': uncaught exception is not thrown does not hold, at a check with no source location
+error: 'viaForwarder': an expression did not evaluate
 -/
 #guard_msgs in
-#eval interpret stopsProgram
+#eval interpret errorsProgram
 
 meta def branchesOnInt : Wire.Program :=
   { composites := [], constrained := [],
@@ -219,7 +209,7 @@ meta def branchesOnInt : Wire.Program :=
                                          blocks := [blk "b0" [] (.condGoto (.int 1) "b0" "b0" (at_ 87))] } }] }
 
 /--
-info: stopped: 'branchOnInt': type error: procedure branchOnInt: expression 1 has type int, expected bool: Impossible to unify int with bool.
+info: error: 'branchOnInt': type error: procedure branchOnInt: expression 1 has type int, expected bool: Impossible to unify int with bool.
 -/
 #guard_msgs in
 #eval interpret branchesOnInt
@@ -551,9 +541,9 @@ info: Core type checking succeeded.
 #guard_msgs in
 #eval typeCheck entryInputPrecondition
 
--- The interpreter has no value for the input of an entry procedure, so it stops there.
+-- The interpreter has no value for the input of an entry procedure, so it fails there.
 /--
-info: stopped: 'main': an assertion could not be evaluated
+info: error: 'main': an assertion could not be evaluated
 -/
 #guard_msgs in
 #eval interpret entryInputPrecondition

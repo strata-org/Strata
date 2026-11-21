@@ -86,7 +86,7 @@ procedure main() entry
   | .error e => IO.println s!"error: {e}"
   | .ok outcome =>
     printMessages outcome.diagnostics.toList
-    for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
+    for (name, reason) in outcome.errors do IO.println s!"error: '{name}': {reason}"
 
 /-- A stack value read from an array element keeps the value it had when it was pushed,
     across a later call that writes the element: Java's `int r = a[0] + bump(a)`. -/
@@ -118,7 +118,7 @@ procedure main() entry
   | .ok outcome =>
     if outcome.diagnostics.isEmpty && outcome.errors.isEmpty then IO.println "passed"
     printMessages outcome.diagnostics.toList
-    for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
+    for (name, reason) in outcome.errors do IO.println s!"error: '{name}': {reason}"
 
 /-- The same, when the element is read by a call: a procedure that reads an array it is given
     reads the heap, so the stack value of the call is not read after the write. -/
@@ -155,7 +155,7 @@ procedure main() entry
   | .ok outcome =>
     if outcome.diagnostics.isEmpty && outcome.errors.isEmpty then IO.println "passed"
     printMessages outcome.diagnostics.toList
-    for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
+    for (name, reason) in outcome.errors do IO.println s!"error: '{name}': {reason}"
 
 /-- A procedure with a `float64` parameter, a type the translation to Core does not support. -/
 private def float64Param := "
@@ -497,7 +497,7 @@ procedure main() entry
   | .ok outcome =>
     if outcome.diagnostics.isEmpty && outcome.errors.isEmpty then IO.println "passed"
     printMessages outcome.diagnostics.toList
-    for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
+    for (name, reason) in outcome.errors do IO.println s!"error: '{name}': {reason}"
 
 -- A hole as the last statement of a `try` body, a handler or a `finally` block is typed from its
 -- context, which resolution checks against no type.
@@ -573,7 +573,7 @@ private def interpretReport (src : String) : IO Unit := do
   | .ok outcome =>
     if outcome.diagnostics.isEmpty && outcome.errors.isEmpty then IO.println "passed"
     printMessages outcome.diagnostics.toList
-    for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
+    for (name, reason) in outcome.errors do IO.println s!"error: '{name}': {reason}"
 
 -- A copy re-assigned through itself, and a copy through a labelled block, hold the raised value.
 /-- info: passed -/

@@ -5,31 +5,27 @@
 -/
 module
 meta import StrataCortex.Implementation.Pipeline
-meta import StrataCortex.Implementation.Interpret
 meta import StrataDDM.Util.Ion
+meta import StrataCortex.Tests.Util.TestCortex
 
 /-!
 # Arrays in Cortex
 
 Wire programs that allocate, read and write arrays, run on the Cortex
 interpreter. Each expected output lists the offsets of the assertions that
-fail and the reason a run stopped.
+fail, then the entries that stop and the interpreter errors.
 -/
 
 open Strata Cortex.Wire
+open Cortex.TestCortex (at_ blk bv32 interpret)
 
 namespace Cortex.ArraysTest
-
-meta def at_ (n : Nat) : FileRange := { file := .file "T.java", range := { start := ⟨n⟩, stop := ⟨n + 1⟩ } }
-
-meta def blk (label : String) (cmds : List Cmd) (t : Transfer) : Block := { label, cmds, transfer := t }
 
 meta def int32 : Constrained :=
   { name := "int32", base := .int, binder := "$v",
     constraint := .op "Bool.And" [.op "Int.Le" [.int (-2147483648), .var "$v"], .op "Int.Le" [.var "$v", .int 2147483647]],
     witness := some (.int 0) }
 
-meta def bv32 : Ty := .bv 32
 meta def bv64 : Ty := .bv 64
 meta def i32 : Ty := .named "int32"
 
@@ -68,15 +64,6 @@ meta def program (procedures : List Wire.Procedure) : Wire.Program :=
     constrained := [int32, byte, bit],
     arrayParents := ["Object"],
     procedures }
-
-meta def interpret (p : Wire.Program) : IO Unit :=
-  match Cortex.interpretWire p 1000 with
-  | .error e => IO.println s!"error: {e}"
-  | .ok outcome => do
-    for m in outcome.diagnostics do
-      IO.println s!"{m.fileRange.range.start.byteIdx}: {m.message}"
-    for (name, reason) in outcome.errors do
-      IO.println s!"stopped: '{name}': {reason}"
 
 meta def isTrue (label : String) (cond : Wire.Expr) (n : Nat) : Cmd := .assert label cond none (at_ n)
 
@@ -241,10 +228,10 @@ meta def withBytes (cmds : List Cmd) : List Cmd :=
 
 /--
 info: 3: the interpreter fails here: an expression did not evaluate
-stopped: 'readAtOtherConstrained': an expression did not evaluate
-stopped: 'readAtBase': an expression did not evaluate
-stopped: 'writeAtOtherConstrained': an expression did not evaluate
-stopped: 'writeAtBase': an expression did not evaluate
+error: 'readAtOtherConstrained': an expression did not evaluate
+error: 'readAtBase': an expression did not evaluate
+error: 'writeAtOtherConstrained': an expression did not evaluate
+error: 'writeAtBase': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -254,7 +241,7 @@ stopped: 'writeAtBase': an expression did not evaluate
   entry "writeAtBase" (withBytes [.writeElem (.var "a") (.int 0) (.bv 32 1) bv32 (at_ 3)])])
 
 /--
-info: stopped: 'writeIllTyped': type error: procedure writeIllTyped: expression 1 has type int, expected bv32: Impossible to unify int with bv32.
+info: error: 'writeIllTyped': type error: procedure writeIllTyped: expression 1 has type int, expected bv32: Impossible to unify int with bv32.
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -295,11 +282,11 @@ x: bv32, n: int
   .init "x" byteTy (some (.bv 32 1)) (at_ 1),
   .init "n" i32 (some (.int 1)) (at_ 2)]])
 
-/-! A run stops at a negative length, at an index outside the array, at an array command on
-an object that is not an array, at an element type that the array's type is not an array of,
-and at an element type that has no default value. The default element of an array of references is no object, so reading a
-field of it stops the run too. Each is also reported at the command that raised it, once for
-each message and place. -/
+/-! A run ends on an interpreter error at a negative length, at an index outside the array, at
+an array command on an object that is not an array, at an element type that the array's type is
+not an array of, and at an element type that has no default value. The default element of an
+array of references is no object, so reading a field of it stops the run. Each is also reported
+at the command that raised it, once for each message and place. -/
 
 meta def withInts (cmds : List Cmd) : List Cmd :=
   [.init "a" ints none (at_ 1), .newArray "a" bv32 (.int 3) (at_ 1),
@@ -308,19 +295,19 @@ meta def withInts (cmds : List Cmd) : List Cmd :=
 
 /--
 info: 3: the interpreter fails here: an expression did not evaluate
-5: the interpreter fails here: an expression did not evaluate
-stopped: 'negativeLength': an expression did not evaluate
-stopped: 'readAtLength': an expression did not evaluate
-stopped: 'readBelowZero': an expression did not evaluate
-stopped: 'writeAtLength': an expression did not evaluate
-stopped: 'writeBelowZero': an expression did not evaluate
-stopped: 'lengthOfObject': an expression did not evaluate
-stopped: 'readOfObject': an expression did not evaluate
-stopped: 'writeOfObject': an expression did not evaluate
-stopped: 'readAsLong': an expression did not evaluate
-stopped: 'writeAsLong': an expression did not evaluate
-stopped: 'undeclaredElementType': an expression did not evaluate
-stopped: 'fieldOfDefaultElement': an expression did not evaluate
+5: the run stops here: dangling-reference: a reference to no object
+stop: 'fieldOfDefaultElement'
+error: 'negativeLength': an expression did not evaluate
+error: 'readAtLength': an expression did not evaluate
+error: 'readBelowZero': an expression did not evaluate
+error: 'writeAtLength': an expression did not evaluate
+error: 'writeBelowZero': an expression did not evaluate
+error: 'lengthOfObject': an expression did not evaluate
+error: 'readOfObject': an expression did not evaluate
+error: 'writeOfObject': an expression did not evaluate
+error: 'readAsLong': an expression did not evaluate
+error: 'writeAsLong': an expression did not evaluate
+error: 'undeclaredElementType': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -342,7 +329,7 @@ stopped: 'fieldOfDefaultElement': an expression did not evaluate
     .readField "x" (.var "o") "Box" "v" (at_ 5)])])
 
 /--
-info: stopped: 'writeIllTyped': type error: procedure writeIllTyped: expression true has type bool, expected bv32: Impossible to unify bool with bv32.
+info: error: 'writeIllTyped': type error: procedure writeIllTyped: expression true has type bool, expected bv32: Impossible to unify bool with bv32.
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -395,7 +382,7 @@ meta def compositeNamedArray : Wire.Program :=
 
 /--
 info: 12: the interpreter fails here: an expression did not evaluate
-stopped: 'compositeNamedArray': an expression did not evaluate
+error: 'compositeNamedArray': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret compositeNamedArray
@@ -456,7 +443,7 @@ info: 5: assertion does not hold
 6: assertion does not hold
 11: assertion does not hold
 12: the interpreter fails here: an expression did not evaluate
-stopped: 'parentField': an expression did not evaluate
+error: 'parentField': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret (parentsProgram [] [entry "parents" parentTests, entry "parentField" (parentTests ++ parentField)])
@@ -688,8 +675,8 @@ subtype. -/
 /--
 info: 4: the interpreter fails here: an expression did not evaluate
 2: the interpreter fails here: an expression did not evaluate
-stopped: 'throughParentVariable': an expression did not evaluate
-stopped: 'readAsChildElement': an expression did not evaluate
+error: 'throughParentVariable': an expression did not evaluate
+error: 'readAsChildElement': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret (refProgram (covariantArrays := false) [
@@ -700,7 +687,7 @@ stopped: 'readAsChildElement': an expression did not evaluate
 
 /--
 info: 2: the interpreter fails here: an expression did not evaluate
-stopped: 'readAsChildElement': an expression did not evaluate
+error: 'readAsChildElement': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret (refProgram [
@@ -863,17 +850,18 @@ info: 5: assertion does not hold
   isTrue "stored" (.eq (.var "x") (.var "a")) 4,
   isTrue "notStored" (.op "Bool.Not" [.eq (.var "x") (.var "a")]) 5])])
 
-/-! A run stops at an `instanceOfComponent` on an object that is not an array and on an array
-whose elements are not references. The default element of an array of references is no
-object, so it has to be told apart before the check. -/
+/-! A run ends on an interpreter error at an `instanceOfComponent` on an object that is not an
+array and on an array whose elements are not references. The default element of an array of
+references is no object, so it has to be told apart before the check: the run stops there. -/
 
 /--
 info: 3: the interpreter fails here: an expression did not evaluate
 4: the interpreter fails here: an expression did not evaluate
-stopped: 'arrayIsObject': an expression did not evaluate
-stopped: 'primitiveArray': an expression did not evaluate
-stopped: 'defaultElement': an expression did not evaluate
-stopped: 'defaultArray': an expression did not evaluate
+4: the run stops here: dangling-reference: a reference to no object
+stop: 'defaultElement'
+stop: 'defaultArray'
+error: 'arrayIsObject': an expression did not evaluate
+error: 'primitiveArray': an expression did not evaluate
 -/
 #guard_msgs in
 #eval interpret (refProgram [
@@ -895,8 +883,8 @@ stopped: 'defaultArray': an expression did not evaluate
 
 /--
 info: 20: assertion does not hold
-6: the interpreter fails here: an expression did not evaluate
-stopped: 'arrayDefault': an expression did not evaluate
+6: the run stops here: dangling-reference: a reference to no object
+stop: 'arrayDefault'
 -/
 #guard_msgs in
 #eval interpret (refProgram [

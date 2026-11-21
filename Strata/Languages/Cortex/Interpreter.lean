@@ -82,6 +82,8 @@ inductive StopReason where
   | invalidDatatypes (msg : String)
   /-- A stop that a frontend placed where it has no model (`stopSummary?`). -/
   | stop (summary : String)
+  /-- A command used a reference to no object, such as a field nobody has written (`stepBase`). -/
+  | danglingReference
   | at (md : MD) (r : StopReason)
   deriving Repr, Inhabited
 
@@ -118,8 +120,27 @@ variable {m : Type → Type} [Monad m] [InterpEffects CortexExpression m]
 @[expose] def chooseTyped (f : LFactory) (σ : Store) (ty : Core.Expression.Ty) : m Expr :=
   InterpEffects.choose (P := CortexExpression) f σ.get ty
 
+/-- The addresses in `e` (`LowerComposites.refAccessor` applications), in every branch of an `ite` too. -/
+@[expose] def addresses : Expr → List Expr
+  | e@(.app _ (.op _ f _) a) => (if f.name == LowerComposites.refAccessor then [e] else []) ++ addresses a
+  | .app _ f a => addresses f ++ addresses a
+  | .ite _ c t e => addresses c ++ addresses t ++ addresses e
+  | .eq _ a b => addresses a ++ addresses b
+  | _ => []
+
+/-- The step of base command `c` at `σ`, in which a stuck expression stops the run (`danglingReference`) when an address
+in `c` refers to no object. This relies on the commands `LowerHeapExec` emits, each of which succeeds only if every
+address it holds refers to an object: whichever part of such a command got stuck, it could not have succeeded. A
+reference that nothing has written, or that the oracle chose (`defaultValue`), refers to no object too. -/
 @[expose] def stepBase (fuel : Nat) (f : LFactory) (σ : Store) (c : Cmd Core.Expression) : m Store :=
-  stepBaseCmdStore (P := CortexExpression) fuel f σ c
+  tryCatch (stepBaseCmdStore (P := CortexExpression) fuel f σ c) fun e =>
+    let noObject := (c.readExprs.flatMap addresses).any fun a =>
+      match InterpLang.boundedEval (P := CortexExpression) fuel f σ.get a with
+      | some (.const _ (.intConst n)) => n < 0
+      | _ => false
+    match e with
+    | .expressionDidNotEvaluate => if noObject then throwThe StopReason .danglingReference else throw e
+    | e => throw e
 
 def datatypeDefault (prog : UnorderedProgram) (n : String) (args : List LMonoTy := []) : Option Expr :=
   if n == LowerComposites.compositeTy && args.isEmpty then (LowerHeapExec.defaultOf prog (.forAll [] (.tcons n []))).toOption else
@@ -190,7 +211,8 @@ where
     | .assert _ e md => match stopSummary? e md with
       | some s => .ext fun _ _ => throwThe StopReason (.stop s)
       | none => .base c
-    | _ => .base c
+    | _ => .ext fun fuel env => do
+      pure (.done (← stepBase fuel env.factory env.store c))
   | .call lhs n args md =>
     match prog.findProcedure? n with
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++

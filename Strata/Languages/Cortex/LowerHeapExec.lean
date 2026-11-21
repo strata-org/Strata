@@ -206,6 +206,8 @@ def initialFields (i : Info) (ty : LMonoTy) : Except String Expr :=
       | .error _ => stuckBox
     return mkCall "$FCons" [i.fieldOf r, v, acc]
 
+/-- The commands that run a heap command on the explicit heap. Each succeeds only if every address it holds (`addr`)
+refers to an object, which `Interp.stepBase` relies on. -/
 def lowerCmd (i : Info) : IRCmd → Except String (List IRCmd)
   | .new x c md => do
     return alloc i x c (← initialFields i (tcon c)) (intLit (-1)) md
