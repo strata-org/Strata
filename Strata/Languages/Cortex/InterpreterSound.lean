@@ -418,18 +418,18 @@ private theorem hostRun_bind_mono {α β : Type} {x y : HostM α} {f g : α → 
       rw [hxy a s hx]
       exact hfg a s h
 
-/-- A successful `runCFG` run is a successful `runInterpCFG` run of the same stepper: `runCFG`
+/-- A successful `runCFG.go` run is a successful `runInterpCFG.go` run of the same stepper: it
     only wraps some steps in `locatedAt`, which keeps successful steps. -/
 private theorem hostRun_runCFG (step : Imperative.StepCmdStoreM CortexExpression IRCmd HostM) :
-    ∀ (n : Nat) (c c' : Config) (o : Oracle) (st st' : HostState),
-      hostRun (runCFG step n c) o st = (.ok c', st') →
-      hostRun (Imperative.runInterpCFG step n c) o st = (.ok c', st') := by
-  intro n
+    ∀ (bound n : Nat) (c c' : Config) (o : Oracle) (st st' : HostState),
+      hostRun (runCFG.go step bound n c) o st = (.ok c', st') →
+      hostRun (Imperative.runInterpCFG.go step bound n c) o st = (.ok c', st') := by
+  intro bound n
   induction n with
   | zero =>
     intro c c' o st st' h
-    unfold runCFG at h
-    unfold Imperative.runInterpCFG
+    unfold runCFG.go at h
+    unfold Imperative.runInterpCFG.go
     cases c
     case terminal => exact h
     all_goals
@@ -437,8 +437,8 @@ private theorem hostRun_runCFG (step : Imperative.StepCmdStoreM CortexExpression
       exact hostRun_locatedAt _ _ _ _ _ _ h
   | succ n ih =>
     intro c c' o st st' h
-    unfold runCFG at h
-    unfold Imperative.runInterpCFG
+    unfold runCFG.go at h
+    unfold Imperative.runInterpCFG.go
     cases c
     case terminal => exact h
     all_goals
@@ -476,7 +476,7 @@ theorem runCFG_sound (prog : UnorderedProgram) {F : CortexExpression.Factory}
       StepCFGStarE CortexExpression (EvalCmdViewE (sem prog) (calleeTable prog)) (c.abs F)
         (revs.map (REvent.abs F)) (c'.abs F) ∧ c'.Denoting F :=
   Calls.runInterpCFG_sound_of_arm obsHost (calleeTable prog) (stepper_armSound prog hEval hprocs)
-    hEval hfac fuel hd hinv (hostRun_runCFG _ _ _ _ _ _ _ h)
+    hEval hfac fuel hd hinv (hostRun_runCFG _ _ _ _ _ _ _ _ h)
 
 /-- Choosing a list of values, one per type, emits no event, and each chosen value passes the
     value checks for its type. -/

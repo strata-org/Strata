@@ -261,21 +261,26 @@ location. -/
   | .inBlock g _ cmds tr _ => firstLocated g g.blocks.length cmds tr
   | .terminal _ => .empty
 
-@[expose] def runCFG (step : Imperative.StepCmdStoreM CortexExpression IRCmd m) :
-    Nat → Config → m Config
-  | fuel, cfgc =>
-    match cfgc with
-    | .terminal _ => pure cfgc
-    | _ =>
-      match fuel with
-      -- Out of fuel: the stop is where the run would have gone on; in a callee, which Core's call rule runs, the call.
-      | 0 => locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
-      | fuel + 1 => do
-        let next ← match cfgc with
-          | .inBlock _ _ [] (.condGoto _ _ _ md) _ =>
-            locatedAt md (Imperative.stepInterpCFG step (fuel + 1) cfgc)
-          | _ => Imperative.stepInterpCFG step (fuel + 1) cfgc
-        runCFG step fuel next
+/-- Run `cfgc` until it ends or `fuel` runs out, each step at `fuel`. -/
+@[expose] def runCFG (step : Imperative.StepCmdStoreM CortexExpression IRCmd m) (fuel : Nat)
+    (cfgc : Config) : m Config :=
+  go fuel cfgc
+where
+  /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
+  go : Nat → Config → m Config
+    | n, cfgc =>
+      match cfgc with
+      | .terminal _ => pure cfgc
+      | _ =>
+        match n with
+        -- Out of fuel: the stop is where the run would have gone on; in a callee, which Core's call rule runs, the call.
+        | 0 => locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
+        | n + 1 => do
+          let next ← match cfgc with
+            | .inBlock _ _ [] (.condGoto _ _ _ md) _ =>
+              locatedAt md (Imperative.stepInterpCFG step fuel cfgc)
+            | _ => Imperative.stepInterpCFG step fuel cfgc
+          go n next
 
 abbrev Oracle := LFactory → Core.Expression.Ty → Nat → Option Expr
 
