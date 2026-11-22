@@ -14,6 +14,7 @@ public import Strata.Languages.Cortex.LowerHeapExec
 public import Strata.Languages.Cortex.LowerHeap
 public import Strata.Languages.Cortex.LowerDynamic
 public import Strata.Languages.Cortex.LowerComposites
+public import Strata.Languages.Cortex.ConcretizeRef
 public import Strata.Languages.Cortex.LowerGlobals
 public import Strata.Languages.Cortex.FieldCasts
 public import Strata.Languages.Cortex.InoutArgs
@@ -82,7 +83,8 @@ procedures that throw without declaring it first get a `throws` type; only the i
 this. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   [entriesNotCalled, LowerDispatch.pass] ++ (if inferThrows then [inferThrowsPass] else []) ++
-  [InoutArgs.pass, entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass, LowerComposites.pass]
+  [InoutArgs.pass, entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass,
+    LowerCompositesRef.pass, ConcretizeRef.pass]
 
 /-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: an executable
 heap, then the globals. -/

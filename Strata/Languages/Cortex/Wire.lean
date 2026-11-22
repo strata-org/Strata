@@ -368,6 +368,10 @@ def Program.checkCallArities (p : Program) : Except String Unit := do
 def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "composite" (p.composites.map (·.name))
   checkUnique "constrained type" (p.constrained.map (·.name))
+  -- Classes and constrained types share one namespace of types: the composite lowering turns each
+  -- class into a constrained type of its name.
+  if let some c := p.constrained.find? fun c => p.composites.any (·.name == c.name) then
+    throw s!"the constrained type '{c.name}' has the name of a composite"
   checkUnique "procedure" (p.procedures.map (·.name))
   checkUnique "global" (p.globals.map (·.name))
   let composites := p.composites.map fun c =>
