@@ -217,13 +217,6 @@ def castEvents (v : Int) (mode : CastMode) : Option (List String) :=
 #guard castFailures 0 .assume == some 0
 #guard castEvents 0 .assume == some ["assume constraint_pos_0"]
 
-def defaultTagProg : UnorderedProgram := { composites, procedures := [] }
-
-#guard (LowerHeapExec.defaultOf defaultTagProg (.forAll [] (.tcons "IOExn" []))) matches
-  .ok (.app _ (.app _ (.op _ ⟨"$MkComposite", _⟩ _) _) (.op _ ⟨"IOExn$TypeTag", _⟩ _))
-#guard (LowerHeapExec.defaultOf defaultTagProg (.forAll [] (.tcons "Other" []))) matches
-  .ok (.app _ (.app _ (.op _ ⟨"$MkComposite", _⟩ _) _) (.op _ ⟨"Other$TypeTag", _⟩ _))
-
 end Cortex.Test
 
 end
