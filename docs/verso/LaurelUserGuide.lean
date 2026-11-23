@@ -1174,9 +1174,9 @@ $$`\frac{\Gamma(\mathit{callee}) = \text{static-procedure with inputs } Ts \text
 
 {docstring Strata.Laurel.Resolution.Synth.staticCall}
 
-$$`\frac{\Gamma \vdash \mathit{target} \Rightarrow C \quad \Gamma(\mathit{Owner}\$\mathit{callee}) = \text{instance-procedure with inputs } [\mathit{self}; Ts] \text{ and output } [T'] \text{ (single output)} \quad \Gamma \vdash \mathit{args}_i \Leftarrow Ts_i \text{ (pairwise; self dropped)}}{\Gamma \vdash \mathsf{Call}\;(\mathsf{some}\;\mathit{target})\;\mathit{callee}\;\mathit{args} \Rightarrow T'} \quad \text{([⇒] Instance-Call)}`
+$$`\frac{\Gamma \vdash \mathit{target} \Rightarrow C \quad \Gamma(\mathit{Owner}\$\mathit{callee}) = \text{instance-procedure with inputs } [\mathit{self} : S; Ts] \text{ and output } [T'] \text{ (single output)} \quad C \le S \text{ (}S\text{'s type parameters inferred as } Ts\text{'s are)} \quad \Gamma \vdash \mathit{args}_i \Leftarrow Ts_i \text{ (pairwise; self dropped)}}{\Gamma \vdash \mathsf{Call}\;(\mathsf{some}\;\mathit{target})\;\mathit{callee}\;\mathit{args} \Rightarrow T'} \quad \text{([⇒] Instance-Call)}`
 
-$$`\frac{\Gamma \vdash \mathit{target} \Rightarrow C \quad \Gamma(\mathit{Owner}\$\mathit{callee}) = \text{instance-procedure with inputs } [\mathit{self}; Ts] \text{ and outputs } [T_1; \ldots; T_n],\; n \ge 2 \quad \Gamma \vdash \mathit{args}_i \Leftarrow Ts_i \text{ (pairwise; self dropped)}}{\Gamma \vdash \mathsf{Call}\;(\mathsf{some}\;\mathit{target})\;\mathit{callee}\;\mathit{args} \Rightarrow \mathsf{MultiValuedExpr}\;[T_1; \ldots; T_n]} \quad \text{([⇒] Instance-Call-Multi)}`
+$$`\frac{\Gamma \vdash \mathit{target} \Rightarrow C \quad \Gamma(\mathit{Owner}\$\mathit{callee}) = \text{instance-procedure with inputs } [\mathit{self} : S; Ts] \text{ and outputs } [T_1; \ldots; T_n],\; n \ge 2 \quad C \le S \text{ (}S\text{'s type parameters inferred as } Ts\text{'s are)} \quad \Gamma \vdash \mathit{args}_i \Leftarrow Ts_i \text{ (pairwise; self dropped)}}{\Gamma \vdash \mathsf{Call}\;(\mathsf{some}\;\mathit{target})\;\mathit{callee}\;\mathit{args} \Rightarrow \mathsf{MultiValuedExpr}\;[T_1; \ldots; T_n]} \quad \text{([⇒] Instance-Call-Multi)}`
 
 The receiver synthesizes a composite $`C`, and $`\mathit{Owner}` is the most
 specific of $`C` and its ancestors that declares the callee. Output arity is
@@ -2280,15 +2280,20 @@ against the override itself, not at some call site.
 Four shapes are rejected rather than dispatched, each with a diagnostic:
 
 - the methods in a family disagreeing about whether they `throw`;
-- an overrider that renames its type parameters instead of reusing the base's names
-  (`SBox<T> extends Box<T>` is fine, a renamed one is not);
+- an overrider whose type parameters are not exactly its generic base's, or that extends the base
+  only at other type arguments (`SBox<T> extends Box<T>` is fine; `SBox<U> extends Box<U>` and
+  `Sub<T> extends Box<int>` are not);
 - an incompatible output signature — a different number of outputs, or a return type that is
   neither the base's nor a subtype of it. A *covariant* return type is accepted;
 - an `external` body anywhere in the family, since a dispatch branch needs a real implementation
   to call.
 
-Note that changing the non-`self` parameter types does not produce an override at all: that is an
-overload, and the two methods stay independent.
+Note that a method whose non-`self` parameter types differ from the base's other than at a type
+variable does not override it: that is an overload, and the two methods stay independent. One whose
+parameter types match the base's up to type variables overrides it, and must type-check where a
+call of the base runs it, with the base's parameter types and for its output types, at each
+instantiation of the base among the overrider's ancestors: `Sub<T> extends Box<T>` cannot override
+`Box<T>.get(d: T): int` with a `get(d: T): T`.
 
 Dispatch is on the runtime type tag, so this is not Python's MRO. A front end whose dispatch rules
 differ from single-inheritance-style tag dispatch — Python's method resolution order, or dispatch

@@ -99,8 +99,8 @@ def conjoinConditions (src : FileRange) (cs : List Condition) : StmtExprMd :=
     a method that overrides `parent`'s same-named method. Produces up to two
     checkers (pre, post); each is an ordinary opaque procedure whose verification
     is the refinement VC. Returns `[]` when there is nothing to check. -/
-def refinementCheckers (ctx : TypeLattice) (model : SemanticModel) (childTypeName : Identifier)
-    (childTypeArgs : List Identifier)
+def refinementCheckers (ctx : TypeLattice) (childViews : List HighTypeMd) (model : SemanticModel)
+    (childTypeName : Identifier) (childTypeArgs : List Identifier)
     (parentTypeName : Identifier) (parent child : Procedure) : List Procedure :=
   -- SIGNATURE GUARD: an override whose input count, or whose OUTPUT SIGNATURE (arity or a
   -- non-covariant return type), is incompatible with the parent is rejected as a clean
@@ -113,13 +113,16 @@ def refinementCheckers (ctx : TypeLattice) (model : SemanticModel) (childTypeNam
   -- here (using the SAME `outputSignatureCompatible` relation `validateDispatchFamilies` rejects
   -- on, so the skip and the reject stay in lockstep) and let the dedicated check report it.
   -- Likewise one on a composite that does not repeat a generic parent's type parameters
-  -- (`renamesBaseTypeParams`, its RENAMED-TYPE-PARAMS reject).
+  -- (`renamesBaseTypeParams`, its RENAMED-TYPE-PARAMS reject), or repeats them but extends the
+  -- parent at other type arguments (`nonVerbatimExtends?`).
   let parentTypeArgs := match model.get parentTypeName with
     | .compositeType ct => ct.typeArgs
     | _ => []
   if parent.inputs.length != child.inputs.length
      || ! outputSignatureCompatible ctx model parent child
-     || renamesBaseTypeParams parentTypeArgs childTypeArgs then []
+     || renamesBaseTypeParams parentTypeArgs childTypeArgs
+     || (nonVerbatimExtends? childViews parentTypeName parentTypeArgs).isSome
+  then []
   else
   let src := child.name.source
   -- Qualify every synthesized checker name by the PARENT type, so a method overriding
@@ -256,11 +259,14 @@ def refinementCheckers (ctx : TypeLattice) (model : SemanticModel) (childTypeNam
     invariant that makes this sound). -/
 def checkOverrideRefinement (model : SemanticModel) (program : LaurelProgram) : LaurelProgram :=
   let ctx := TypeLattice.ofTypes program.types
+  let families := virtualDispatchFamilies model program
+  let views := ancestorViewsOf ctx (families.map (·.owner))
   let checkers : List Procedure :=
-    (virtualDispatchFamilies model program).flatMap fun fam =>
+    families.flatMap fun fam =>
       -- Emit a checker set for EVERY parent, not just the nearest (see `findOverriddenParents`).
       (findOverriddenParents model fam.owner.name fam.method).flatMap fun (parentName, parentProc) =>
-        refinementCheckers ctx model fam.owner.name fam.owner.typeArgs parentName parentProc fam.method
+        refinementCheckers ctx (views.getD fam.owner.name.text []) model fam.owner.name
+          fam.owner.typeArgs parentName parentProc fam.method
   if checkers.isEmpty then program
   else { program with staticProcedures := program.staticProcedures ++ checkers }
 

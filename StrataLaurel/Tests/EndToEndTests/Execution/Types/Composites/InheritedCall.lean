@@ -372,9 +372,9 @@ composite C9 extends B9 {
 procedure go() opaque { assert 1 == 1 };
 #end
 
-/-! ## 10. An override that dynamic dispatch does not support is reported as such: `C10` does not
-    repeat `P10`'s type parameter. That rejection is the one reported, since no Liskov check is
-    built for such an override, although `m`'s `a` also mistypes `P10`'s contract. -/
+/-! ## 10. An override that does not fit what it overrides is a type error: `C10` is a `P10<int>`,
+    whose `m` takes an `int`, but `C10.m` takes a `bool`. That is reported, rather than that dynamic
+    dispatch does not support `C10`, which does not repeat `P10`'s type parameter. -/
 
 -- No interpreters: as in §9, a definition-time rejection, with no call to run.
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
@@ -395,7 +395,7 @@ composite P10<X> {
 }
 composite C10 extends P10<int> {
   procedure m(self: C10, a: bool)
-//          ^ error: dynamic dispatch does not yet support an override of a generic method whose type parameters differ from the base
+//          ^ error: override 'C10.m' is incompatible with the method it overrides on 'P10': where a call of 'P10.m' runs it, expected 'bool', got 'int'
     returns (r: bool)
     opaque
     ensures true

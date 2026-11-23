@@ -832,12 +832,9 @@ composite Base { procedure m(self: Base) returns (r: Animal) opaque ensures true
 composite Sub extends Base { procedure m(self: Sub) returns (r: Dog) opaque ensures true { r := new Dog }; }
 procedure u() opaque { assert 1 == 1 };"},
 
-  -- OUTPUT-SIGNATURE guard, BACKWARDS covariance (unsound narrowing): an override returning a
-  -- SUPERtype (`Animal`) where the base returns `Dog` would hand a `Dog`-expecting caller an
-  -- `Animal` — unsound. The output-signature guard rejects it up front with a clean userError,
-  -- rather than letting the dispatcher output-assign fail at re-resolution.
+  -- An override returning a SUPERtype of the base's return is a type error (OVERRIDE-TYPES).
   { name := "override_return_supertype_rejected", outcome := .rejectedExactly .userError,
-    why := "`Sub.m` returns `Animal`, overriding `Base.m` returning `Dog` — a return SUPERtype is an unsound narrowing; rejected cleanly by the output-signature guard, not a strata-bug"
+    why := "`Sub.m` returns `Animal`, overriding `Base.m` returning `Dog`: a call of `Base.m` would return an `Animal` for a `Dog`"
     src := r"
 composite Animal2 { var a: int }
 composite Dog2 extends Animal2 { var d: int }
@@ -845,28 +842,20 @@ composite Base2 { procedure m(self: Base2) returns (r: Dog2) opaque ensures true
 composite Sub2 extends Base2 { procedure m(self: Sub2) returns (r: Animal2) opaque ensures true { r := new Animal2 }; }
 procedure u() opaque { assert 1 == 1 };"},
 
-  -- OUTPUT-SIGNATURE guard, UNRELATED return type: `int` overridden by `bool` — neither a
-  -- subtype nor equal. The output-signature guard rejects it cleanly as a userError, rather
-  -- than letting the dispatcher output-assign fail at re-resolution.
+  -- So is one returning an unrelated type.
   { name := "override_return_unrelated_type_rejected", outcome := .rejectedExactly .userError,
-    why := "`Sub.m` returns `bool`, overriding `Base.m` returning `int` — unrelated return type rejected cleanly by the output-signature guard, not an internal strata-bug"
+    why := "`Sub.m` returns `bool`, overriding `Base.m` returning `int`"
     src := r"
 composite BaseU { procedure m(self: BaseU) returns (r: int) opaque ensures true { r := 0 }; }
 composite SubU extends BaseU { procedure m(self: SubU) returns (r: bool) opaque ensures true { r := true }; }
 procedure u() opaque { assert 1 == 1 };"},
 
-  -- OUTPUT-ARITY-MISMATCH: same non-`self` INPUT signature (so it IS a family member) but a
-  -- different NUMBER of outputs. `validateDispatchFamilies`' output-signature arm rejects on
-  -- the `baseM.outputs.length == ovM.outputs.length` clause up front; without it the
-  -- dispatcher branch call `Sub$m$impl(self as Sub)` would assign the base's 2-output list to
-  -- a 1-output impl and fold into a "call expects 2 args but 1 provided" strata-bug. Pins the
-  -- arity short-circuit — the existing multi-output cases all share arity, so only this one
-  -- exercises the `!=` branch.
+  -- An override with an output its base lacks is refused by the output-signature guard.
   { name := "override_output_arity_mismatch_rejected", outcome := .rejectedExactly .userError,
-    why := "`Base.m` returns `(a: int, b: int)`, `Sub.m` returns `(a: int)` — same input signature but fewer outputs; the output-signature guard rejects the family cleanly (not a strata-bug from the dispatcher branch call assigning a 2-output list to a 1-output impl)"
+    why := "`Base.m` returns nothing, `Sub.m` returns `r: int`"
     src := r"
-composite BaseArity { procedure m(self: BaseArity) returns (a: int, b: int) opaque ensures true { a := 0; b := 0 }; }
-composite SubArity extends BaseArity { procedure m(self: SubArity) returns (a: int) opaque ensures true { a := 0 }; }
+composite BaseArity { procedure m(self: BaseArity, x: int) opaque { assert true }; }
+composite SubArity extends BaseArity { procedure m(self: SubArity, x: int) returns (r: int) opaque { r := 0 }; }
 procedure u() opaque { assert 1 == 1 };"},
 
   -- COVARIANT return admitted by the output-signature guard, WITH A CONSTRAINING PARENT POST
@@ -900,17 +889,14 @@ composite BaseW { procedure m(self: BaseW) returns (r: AnimalW) opaque ensures r
 composite SubW extends BaseW { procedure m(self: SubW) returns (r: DogW) opaque ensures true { r := new DogW }; }
 procedure u() opaque { assert 1 == 1 };"},
 
-  -- Incompatible return type WHERE THE PARENT POST REFERENCES THE OUTPUT. Without the
-  -- `outputSignatureCompatible` skip in `CheckOverrideRefinement.refinementCheckers`, the
-  -- post-checker would re-express the parent's `ensures r >= 0` over the child's `bool`-typed
-  -- `r` and fold into an internal strata-bug BEFORE the output-signature guard can reject —
-  -- masking the clean userError. This is the shape the `ensures true` twins above do NOT
-  -- exercise; `.rejectedExactly` pins that only the clean userError surfaces (no strata-bug).
+  -- An output that fits the base's only through an implicit cast, under a parent post that reads
+  -- it, is refused cleanly.
   { name := "override_return_incompatible_post_refs_output_rejected", outcome := .rejectedExactly .userError,
-    why := "`Sub.m` returns `bool` overriding `Base.m` returning `int`, and the parent post `ensures r >= 0` references the output — the refinement-checker skip keeps this a clean userError instead of a strata-bug from re-expressing `r >= 0` over a bool `r`"
+    why := "`Sub.mk` returns `NullableRef<C>` overriding `Base.mk` returning `C`, whose post `ensures r#v >= 0` reads the output: refused by the output-signature guard, not an internal error from a refinement checker restating the post"
     src := r"
-composite BaseP { procedure m(self: BaseP) returns (r: int) opaque ensures r >= 0 { r := 0 }; }
-composite SubP extends BaseP { procedure m(self: SubP) returns (r: bool) opaque ensures true { r := true }; }
+composite C { var v: int }
+composite Base { procedure mk(self: Base) returns (r: C) opaque ensures r#v >= 0 { r := new C; r#v := 1 }; }
+composite Sub extends Base { procedure mk(self: Sub) returns (r: NullableRef<C>) opaque ensures true { r := Null() }; }
 procedure u() opaque { assert 1 == 1 };"},
 
   -- COVARIANT return where the child returns a GENERIC instantiation that extends the base's

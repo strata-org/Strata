@@ -9,10 +9,6 @@ public import StrataLaurel.Implementation.MapStmtExpr
 public import StrataLaurel.Implementation.Resolution
 public import StrataLaurel.Implementation.LaurelPass
 import StrataLaurel.Implementation.EliminateValueInReturns
--- `term_by_mem` (the structural-recursion termination tactic used by `typeMatchesModuloTVars`)
--- is a meta macro; it is only re-exported transitively via a non-`public` import, so import it
--- directly for the `decreasing_by` proof to elaborate.
-meta import Strata.Util.Tactics
 
 
 /-!
@@ -85,74 +81,6 @@ inheritance-free code. -/
 -- The family predicates below are shared with `CheckOverrideRefinement` (the Liskov pass).
 public section
 
-/-- Structural type match where a type VARIABLE on EITHER side matches ANY type (otherwise
-    `highEq`). This is the parameter relation for deciding OVERRIDE vs OVERLOAD, and it is a
-    deliberate SOUND OVER-APPROXIMATION of "same type under the inheritance substitution":
-    a genuine override's parameter type is the base's with the base type params substituted
-    (`IntBox extends Box<int>` ⇒ `Box<T>.put(x:T)` becomes `put(x:int)`; `SBox<U> extends
-    Box<U>` ⇒ `put(x:U)`), and substitution only changes positions where the base held a
-    type var — so treating type vars as wildcards NEVER rejects a genuine override, while
-    two unrelated CONCRETE types (`BB` vs `AA`, or `Pair<int,int>` vs `Pair<int,bool>`) still
-    fail to match. Wildcards only ever ADD matches, so this stays within the old name-only
-    membership (which was sound): `genuine-overrides ⊆ this ⊆ same-name`, hence it can no
-    more false-ACCEPT than name-only did, and it never drops a real override. -/
-def typeMatchesModuloTVars (a b : HighTypeMd) : Bool :=
-  match _a: a.val, _b: b.val with
-  | .TVar _, _ => true
-  | _, .TVar _ => true
-  | .Applied ba aargs, .Applied bb bargs =>
-      typeMatchesModuloTVars ba bb && aargs.length == bargs.length &&
-        (aargs.attach.zip bargs |>.all (fun (x, y) => typeMatchesModuloTVars x.1 y))
-  | .TSet ea, .TSet eb => typeMatchesModuloTVars ea eb
-  | .TMap ka va, .TMap kb vb => typeMatchesModuloTVars ka kb && typeMatchesModuloTVars va vb
-  -- `.Intersection` has no surface grammar production (it is only synthesized internally, e.g.
-  -- Resolution's multi-bound types), so no method parameter is ever intersection-typed and this
-  -- arm is unexercised by any corpus case; kept structural for parity with the other arms.
-  | .Intersection ta, .Intersection tb =>
-      ta.length == tb.length && (ta.attach.zip tb |>.all (fun (x, y) => typeMatchesModuloTVars x.1 y))
-  | _, _ => highEq a b
-  termination_by (SizeOf.sizeOf a)
-  decreasing_by
-    all_goals (cases a; cases b; try term_by_mem)
-    . cases x; term_by_mem
-    . cases x; term_by_mem
-
-/-- Whether `baseM` and `ovM` share a non-`self` INPUT signature. Both must have a RECEIVER
-    (a first input, `inputs[0]`, each declarer's own composite) to be a dispatch-family member:
-    a receiver-less instance method can never be virtually dispatched (there is no value to
-    `self is O` tag-test), so if either side has no first input this returns `false` — which
-    also avoids the silent `[].drop 1 = []` truncation that would otherwise conflate two
-    receiver-less same-named methods into a family and crash dispatcher generation. Given
-    receivers, the rest of the inputs are compared by `typeMatchesModuloTVars`.
-
-    This is only the SIGNATURE half of override detection — `isOverrideOf` adds the name
-    check — and is what distinguishes a genuine OVERRIDE from a Java OVERLOAD (a same-named
-    method with a different parameter list): a real override — concrete (`Box<int>`), type-param
-    RENAMED (`SBox<U>`), or verbatim — matches and stays in the dispatch family (where the
-    RENAMED-TYPE-PARAMS guard can still reject the shapes the dispatcher cannot lower), while
-    an overload with an unrelated concrete parameter type (`val(b:BB)` vs `val(a:AA)`) does
-    NOT match and is never conflated into a virtual family. Symmetric (`typeMatchesModuloTVars`
-    is), so callers may pass the two methods in either order. (Outputs are NOT part of this
-    membership signature — Java, like Laurel here, does not use the return type in the overload
-    signature. Output arity AND output covariance are enforced by `validateDispatchFamilies`'
-    OUTPUT-SIGNATURE guard: an override must return the same type as, or a subtype of, the
-    overridden method's output; a backwards or unrelated return is rejected there with a clean
-    userError.) -/
-def sameNonSelfSignature (baseM ovM : Procedure) : Bool :=
-  match baseM.inputs, ovM.inputs with
-  | _ :: bt, _ :: ot =>
-      let bts := bt.map (·.type)
-      let ots := ot.map (·.type)
-      bts.length == ots.length && (bts.zip ots).all (fun (a, b) => typeMatchesModuloTVars a b)
-  | _, _ => false
-
-/-- The dispatch-family membership atom: `ovM` overrides `baseM` iff same name and same
-    non-`self` input signature (`sameNonSelfSignature`). All family-membership checks use this
-    predicate (via `virtualDispatchFamilies`), keeping the dispatcher and Liskov checker in sync.
-    Symmetric in its arguments. -/
-def isOverrideOf (baseM ovM : Procedure) : Bool :=
-  ovM.name.text == baseM.name.text && sameNonSelfSignature baseM ovM
-
 def findOverrideIn (ct : CompositeType) (baseM : Procedure) : Option Procedure :=
   ct.instanceProcedures.find? (isOverrideOf baseM ·)
 
@@ -217,7 +145,9 @@ structure DispatchFamily where
     Gate-parity is structural: all three passes range over the same list rather than
     independently re-walking `program.types` and re-deriving virtuality, so they cannot
     drift into an unsound "dispatcher without checker" state. Each family's `overriders`
-    are precomputed once and reused, rather than recomputed per consumer.
+    are precomputed once and reused, rather than recomputed per consumer. Resolution's
+    OVERRIDE-TYPES (`validateOverrideTypes`) types the same overrides against the same
+    ancestors, from the type lattice and `isOverrideOf`, before there is a model.
 
     The program is assumed closed-world: every subtype and every override is present
     in `program.types`. If an overrider were invisible to this scan, the dispatcher's
@@ -279,6 +209,24 @@ def outputSignatureCompatible (ctx : TypeLattice) (model : SemanticModel) (baseM
 def renamesBaseTypeParams (baseTypeArgs overriderTypeArgs : List Identifier) : Bool :=
   !baseTypeArgs.isEmpty && overriderTypeArgs.map (·.text) != baseTypeArgs.map (·.text)
 
+/-- Each of `cts`' views of its ancestors (`TypeLattice.ancestorViews`), computed once per
+    composite. -/
+def ancestorViewsOf (ctx : TypeLattice) (cts : List CompositeType) :
+    Std.HashMap String (List HighTypeMd) :=
+  cts.foldl (init := {}) fun m ct =>
+    if m.contains ct.name.text then m else m.insert ct.name.text (ctx.ancestorViews ct)
+
+/-- The first instantiation of the generic `base` among an overrider's ancestors `views`
+    (`ancestorViewsOf`), `Box<int>` for `Sub<T> extends Box<int>`, unless one is `base` at its own
+    type parameters `baseTypeArgs`, which the dispatcher's tag test (`appliedTagType`) needs.
+    Compared as written: re-resolution does not unfold an alias in an `extends` clause. -/
+def nonVerbatimExtends? (views : List HighTypeMd) (base : Identifier)
+    (baseTypeArgs : List Identifier) : Option HighTypeMd :=
+  if baseTypeArgs.isEmpty then none else
+  let insts := views.filter fun anc => (highBaseName? anc.val).any (·.text == base.text)
+  let verbatim := allocatedType base (baseTypeArgs.map fun p => ⟨.TVar p, p.source⟩) base.source
+  if insts.any (highEq · verbatim) then none else insts.head?
+
 /-- Validate every dispatch family for shapes the dispatcher cannot lower, emitting a
     CLEAN `.userError` (which halts the pipeline before the synthetic if-chain reaches a
     later pass and hard-fails as an internal `.strataBug`). Four shapes, each a real
@@ -294,7 +242,9 @@ def renamesBaseTypeParams (baseTypeArgs overriderTypeArgs : List Identifier) : B
       names (in order) as the base declarer's. The `is`/`as` tag-test is built in the
       dispatcher's scope, which carries the base's params, so a renamed overrider names a
       param that scope cannot relate — a re-resolution `.strataBug`. The idiomatic
-      same-named form (`SBox<T> extends Box<T>`) is fine; a renamed one is unsupported.
+      same-named form (`SBox<T> extends Box<T>`) is fine; a renamed one is unsupported. So is
+      one that repeats the names but extends the base only at other type arguments
+      (`Sub<T> extends Box<int>`; `nonVerbatimExtends?`).
     * OUTPUT-SIGNATURE — an overrider that shares the base's non-`self` INPUT signature (so
       it IS a family member) but has an incompatible OUTPUT signature: a different number of
       outputs, or a return that is neither the same type as nor a subtype of the base's
@@ -302,9 +252,11 @@ def renamesBaseTypeParams (baseTypeArgs overriderTypeArgs : List Identifier) : B
       any output position — so a widening family needs no lowering of its own). The
       dispatcher's branch call `O$m$impl(self as O, rest…)` assigns the base method's output
       list, so a mismatched arity or a non-covariant return yields a re-resolution
-      `.strataBug`. (An INPUT-signature difference is not checked here: it makes the two
-      methods Java OVERLOADS, which `isOverrideOf` keeps out of the family entirely — they
-      lift as independent methods, never conflated into one dispatcher.)
+      `.strataBug`. (An INPUT-signature difference between concrete types is not checked
+      here: it makes the two methods Java OVERLOADS, which `isOverrideOf` keeps out of the
+      family entirely — they lift as independent methods, never conflated into one
+      dispatcher. A difference at a type variable keeps them in the family; the type checker
+      types it (OVERRIDE-TYPES, `validateOverrideTypes`).)
     * EXTERNAL-IN-FAMILY — an overridden method (base or override) whose body is `external`
       (body-less). The dispatcher's if-chain needs a real `$impl` on every branch and a
       fallthrough; an external endpoint has none, so the lifted `T$m` would stay a plain
@@ -315,8 +267,9 @@ def renamesBaseTypeParams (baseTypeArgs overriderTypeArgs : List Identifier) : B
     Consumes `virtualDispatchFamilies` — the single enumerator shared by the
     Liskov checker and the dispatcher generator, so the three passes range over
     exactly the same families by construction. -/
-private def validateDispatchFamilies (ctx : TypeLattice) (model : SemanticModel) (families : List DispatchFamily)
-    : List Message :=
+private def validateDispatchFamilies (ctx : TypeLattice) (model : SemanticModel)
+    (families : List DispatchFamily) : List Message :=
+  let views := ancestorViewsOf ctx (families.flatMap (·.overriders))
   families.foldl (init := []) fun acc fam =>
         let ct := fam.owner; let baseM := fam.method
         -- Only the OWNER's own declaration drives one family's checks; each overrider is
@@ -344,6 +297,19 @@ private def validateDispatchFamilies (ctx : TypeLattice) (model : SemanticModel)
             let d3 : List Message :=
               guardErr (renamesBaseTypeParams ct.typeArgs ov.typeArgs)
                   s!"dynamic dispatch does not yet support an override of a generic method whose type parameters differ from the base: '{ov.name.text}' declares type parameters [{String.intercalate ", " (ov.typeArgs.map (·.text))}] but the overridden generic '{ct.name.text}' declares [{String.intercalate ", " (ct.typeArgs.map (·.text))}]. An overriding composite must repeat the base's type parameters verbatim (e.g. `SBox<T> extends Box<T>`)."
+            -- ... and, repeating them, extend the base at them.
+            let nonVerbatim := if renamesBaseTypeParams ct.typeArgs ov.typeArgs then none
+              else nonVerbatimExtends? (views.getD ov.name.text []) ct.name ct.typeArgs
+            let d3b : List Message := match nonVerbatim with
+              | none => []
+              | some inst =>
+                let params := String.intercalate ", " (ct.typeArgs.map (·.text))
+                [diagnosticFromSource src
+                  s!"dynamic dispatch does not yet support an override in a composite that \
+                     extends its generic base at other type arguments: '{ov.name.text}' extends \
+                     '{formatHighTypeVal inst.val}', not '{ct.name.text}<{params}>'. An overriding \
+                     composite must extend the base at its type parameters verbatim (e.g. \
+                     `SBox<T> extends Box<T>`)."]
             -- OUTPUT-SIGNATURE: reject a differing output arity or a non-covariant return cleanly;
             -- a covariant return (subtype of the base's) is sound and admitted. See
             -- `outputSignatureCompatible`.
@@ -355,7 +321,7 @@ private def validateDispatchFamilies (ctx : TypeLattice) (model : SemanticModel)
             let d5 : List Message :=
               guardErr (baseM.body.isExternal || ovM.body.isExternal)
                   s!"dynamic dispatch does not support an `external` method in an overriding family: '{if baseM.body.isExternal then ct.name.text else ov.name.text}.{baseM.name.text}' is `external` and has no body to dispatch. An overridden method and its overrides must all have bodies."
-            acc3 ++ d2 ++ d3 ++ d4 ++ d5
+            acc3 ++ d2 ++ d3 ++ d3b ++ d4 ++ d5
 
 end -- public section (shared family predicates)
 
@@ -429,6 +395,19 @@ private def buildDispatcherBody (ownerType : Identifier) (ownerParams : List Ide
     let thenBlock : AstNode StmtExpr := ⟨ .Block [castDecl, branchCall] none [] none, src ⟩
     ⟨ .IfThenElse isCheck thenBlock (some acc), src ⟩
 
+/-- The type variables in `e`'s type annotations, a datatype constructor's type arguments included,
+    which re-resolution keeps; it infers any other call's anew, an implicit cast's too, since
+    resolution clears `implicit` once it has realized the casts. -/
+private def writtenTypeVars (model : SemanticModel) (e : StmtExprMd) : List String :=
+  let collect := fun (t : HighTypeMd) => (do
+    modify (· ++ tvarNames t.val); pure t : StateM (List String) HighTypeMd)
+  let visit := fun (n : StmtExprMd) => (match n.val with
+    | .Call _ callee _ _ =>
+      if model.get? callee matches some (.datatypeConstructor ..) then mapNodeHighTypesM collect n
+      else pure n
+    | _ => mapNodeHighTypesM collect n : StateM (List String) StmtExprMd)
+  ((mapStmtExprM visit e).run []).2
+
 /-- The postconditions of `D$m`'s dispatcher, tag-conditioned so each holds on the
     branch that runs. Because `m` is opaque, callers reason against these (not the body):
 
@@ -447,18 +426,23 @@ private def buildDispatcherBody (ownerType : Identifier) (ownerParams : List Ide
       caller that knows the runtime tag recovers the override's STRONGER guarantee through a
       `D`-typed reference. The cast lets `Oᵢ.post` read a field only `Oᵢ` declares, and it is
       the receiver the `Oᵢ` branch passes to `Oᵢ$m$impl`, so that branch discharges the clause.
+      Where `Oᵢ.post` writes a type variable not named like one the dispatcher binds
+      (`writtenTypeVars`), `D.post` stands in for it, which each branch with an `Oᵢ` receiver
+      discharges where its override refines `D`, as the Liskov check requires.
 
     SOUND: each clause is discharged by the matching dispatcher branch, whose `$impl`
     postcondition is exactly that type's post. (Cross-branch `is`-overlap — a deeper
     descendant `is` a shallower one — is handled by the body order and the guard; a
     Liskov-valid hierarchy keeps the clauses mutually consistent, since `Oᵢ.post ⟹ Oⱼ.post`
     whenever `Oᵢ <: Oⱼ`.) Overrider posts are renamed (self+outputs, positionally). -/
-private def dispatcherPosts (ownerParams : List Identifier) (ownerPosts : List Condition)
+private def dispatcherPosts (model : SemanticModel) (ownerParams : List Identifier)
+    (ownerPosts : List Condition)
     (method : Procedure) (overriders : List CompositeType) : List Condition :=
   let src := method.name.source
   let selfName := dispatchSelfName method
   let isOf (ct : CompositeType) : StmtExprMd :=
     ⟨ .IsType ⟨ .Var (.Local selfName), src ⟩ (appliedTagType src ownerParams ct), src ⟩
+  let inScope := (ownerParams ++ method.typeArgs).map (·.text)
   let overriderPosts : List Condition := overriders.filterMap fun ov =>
     -- Pick the genuine override (an overrider may ALSO declare a same-name overload; only
     -- the signature-matching method is the one this dispatcher branch runs).
@@ -470,9 +454,12 @@ private def dispatcherPosts (ownerParams : List Identifier) (ownerPosts : List C
       | [] => none
       | ovPosts =>
         let ovTy := appliedTagType src ownerParams ov
-        let conj := conjoinAnd src
-          (ovPosts.map (fun c => castSelfTo selfName ovTy (rename c.condition)))
-        some { condition := impliesMd src (isOf ov) conj }
+        let restated := ovPosts.map (fun c => castSelfTo selfName ovTy (rename c.condition))
+        let unstatable := restated.any fun e => (writtenTypeVars model e).any (!inScope.contains ·)
+        let conds :=
+          if unstatable then (nonFreeConditions ownerPosts).map (·.condition) else restated
+        if conds.isEmpty then none else
+        some { condition := impliesMd src (isOf ov) (conjoinAnd src conds) }
   let notAnyOverrider : StmtExprMd := conjoinAnd src (overriders.map (fun ov => notMd src (isOf ov)))
   let guardedOwnerPosts : List Condition := (nonFreeConditions ownerPosts).map fun c =>
     { c with condition := impliesMd src notAnyOverrider c.condition }
@@ -531,10 +518,10 @@ def liftInstanceProcedures (model : SemanticModel) (program : LaurelProgram) : L
               | .Transparent _ =>
                   .Transparent (buildDispatcherBody ct.name ct.typeArgs proc overriders)
               | .Opaque posts _ modif =>
-                  .Opaque (dispatcherPosts ct.typeArgs posts proc overriders)
+                  .Opaque (dispatcherPosts model ct.typeArgs posts proc overriders)
                     (some (buildDispatcherBody ct.name ct.typeArgs proc overriders)) modif
               | .Abstract posts =>
-                  .Opaque (dispatcherPosts ct.typeArgs posts proc overriders)
+                  .Opaque (dispatcherPosts model ct.typeArgs posts proc overriders)
                     (some (buildDispatcherBody ct.name ct.typeArgs proc overriders)) []
               -- Unreachable for an OVERRIDDEN method: `validateDispatchFamilies`'
               -- EXTERNAL-IN-FAMILY guard rejects a family with an external endpoint before

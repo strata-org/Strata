@@ -1739,6 +1739,7 @@ inductive MemberResolution where
     member resolves to itself. -/
 def TypeLattice.resolveInheritedMember
     (ctx : TypeLattice) (name : String) (p : String → Bool) : MemberResolution :=
+  if p name then .resolved name else
   -- `ancestors` is a `HashSet`, so this list's order is incidental: specificity
   -- comes from the subtype relation below, never from position.
   match (ctx.ancestors name).toList.filter p with
@@ -1856,36 +1857,40 @@ def instTagCommon (leaf : HighType → Option String) (ty : HighType) : Option S
     stops re-enqueuing) + `fuel` backstop. -/
 partial def TypeLattice.substitutedAncestors (ctx : TypeLattice)
     (name : String) (args : List HighTypeMd) : List HighTypeMd := Id.run do
-  let mut out : List HighTypeMd := []
-  -- worklist of (composite name, its concrete args) to expand
-  let mut work : List (String × List HighTypeMd) := [(name, args)]
+  let mut out : Array HighTypeMd := #[]
+  -- `out` by base name, for the dedup
+  let mut byBase : Std.HashMap String (List HighTypeMd) := {}
+  -- worklist of (composite name, its concrete args) to expand, from `next` on
+  let mut work : Array (String × List HighTypeMd) := #[(name, args)]
+  let mut next := 0
   let mut fuel : Nat := 1024
-  while !work.isEmpty && fuel > 0 do
+  while next < work.size && fuel > 0 do
     fuel := fuel - 1
-    match work with
-    | [] => pure ()
-    | (curName, curArgs) :: rest =>
-      work := rest
-      match ctx.parentExprMap.get? curName with
-      | none => pure ()
-      | some (params, parentExprs) =>
-        let subst : Std.HashMap String HighTypeMd :=
-          (params.zip curArgs).foldl (fun m (p, a) => m.insert p.text a) {}
-        for pe in parentExprs do
-          let pe' := substTypeVars subst pe
-          -- Dedup by `highEq` — the same equality `isSubtype` uses on these ancestors, so no
-          -- separate key with its own "agrees with highEq" invariant to keep. Set is tiny.
-          unless out.any (fun a => highEq a pe') do
-            out := out ++ [pe']
-            -- enqueue the substituted parent for transitive ancestors
-            match pe'.val with
-            | .UserDefined pn => work := work ++ [(pn.text, [])]
-            | .Applied pb pargs =>
-              match highBaseName? pb.val with
-              | some pn => work := work ++ [(pn.text, pargs)]
-              | none => pure ()
-            | _ => pure ()
-  return out
+    let (curName, curArgs) := work[next]!
+    next := next + 1
+    match ctx.parentExprMap.get? curName with
+    | none => pure ()
+    | some (params, parentExprs) =>
+      let subst : Std.HashMap String HighTypeMd :=
+        (params.zip curArgs).foldl (fun m (p, a) => m.insert p.text a) {}
+      for pe in parentExprs do
+        let pe' := substTypeVars subst pe
+        -- Dedup by `highEq` — the same equality `isSubtype` uses on these ancestors — among the
+        -- ancestors with the same base, as `highEq` equates no two with different bases.
+        let base := ((highBaseName? pe'.val).map (·.text)).getD ""
+        let same := byBase.getD base []
+        unless same.any (fun a => highEq a pe') do
+          out := out.push pe'
+          byBase := byBase.insert base (pe' :: same)
+          -- enqueue the substituted parent for transitive ancestors
+          match pe'.val with
+          | .UserDefined pn => work := work.push (pn.text, [])
+          | .Applied pb pargs =>
+            match highBaseName? pb.val with
+            | some pn => work := work.push (pn.text, pargs)
+            | none => pure ()
+          | _ => pure ()
+  return out.toList
 
 /-- The arguments a holder of type `holderTy` supplies for the parameters of the composite
     `declType` that declares a member, by parameter name.

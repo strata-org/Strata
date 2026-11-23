@@ -234,6 +234,56 @@ procedure p(dog: Dog, cat: Cat) opaque {
 };
 #end
 
+/-! ## A gradual expected type settles no conflict
+
+A raw `Box` is consistent with every `Box`, so neither an expected `Cell<Box>` nor an
+`Array<Box>` lets a call take a `Box<bool>` into a `Holder<Box<int>>`. -/
+
+#eval testLaurelResolution <|
+#strata
+program Laurel;
+composite Box<T> { var v: T }
+composite Cell<X> { var v: X }
+composite Holder<T> { var h: T }
+procedure put<T>(h: Holder<T>, x: T) returns (r: Cell<T>) opaque;
+procedure p(h: Holder<Box<int>>, bb: Box<bool>) opaque {
+  var c: Cell<Box> := put(h, bb)
+//                    ^^^^^^^^^^ error: cannot infer type argument 'T' of 'put': 'Box<int>' and 'Box<bool>' disagree
+};
+procedure putA<T>(h: Holder<T>, x: T) returns (r: Array<T>) opaque;
+procedure pa(h: Holder<Box<int>>, bb: Box<bool>) opaque {
+  var c: Array<Box> := putA(h, bb)
+//                     ^^^^^^^^^^^ error: cannot infer type argument 'T' of 'putA': 'Box<int>' and 'Box<bool>' disagree
+};
+#end
+
+/-! ## An argument's implicit cast types the inference
+
+A `Dog` passed for a `NullableRef<V>` gives `V := Dog`, as its cast does, so a `Dog` and a `Cat`
+for two such parameters disagree over `V`, also under a raw `Cell`. On a `Box<Dog>`, a `Cat` is the
+argument that cannot be passed for its `NullableRef<V>`. -/
+
+#eval testLaurelResolution <|
+#strata
+program Laurel;
+composite Obj { }
+composite Dog extends Obj { }
+composite Cat extends Obj { }
+composite Cell<T> { var v: T }
+composite Sub extends Obj {
+  procedure m<V>(self: Sub, x: NullableRef<V>, y: NullableRef<V>) returns (r: Cell<V>) opaque;
+}
+composite Box<V> { procedure put(self: Box<V>, x: NullableRef<V>) returns (r: int) opaque; }
+procedure p(s: Sub, d: Dog, c: Cat) opaque {
+  var r: Cell := s#m(d, c)
+//               ^^^^^^^^^ error: cannot infer type argument 'V' of 'm': 'Dog' and 'Cat' disagree
+};
+procedure q(b: Box<Dog>, c: Cat) opaque {
+  var r: int := b#put(c)
+//                    ^ error: cannot pass 'Cat' as the 'NullableRef<Dog>' parameter of 'put'
+};
+#end
+
 /-! ## An earlier error's `Unknown` expected type is not reported against
 
 `x`'s type was already reported, so `mk`'s `T` is not; `two`'s `U`, which nothing mentions, still
