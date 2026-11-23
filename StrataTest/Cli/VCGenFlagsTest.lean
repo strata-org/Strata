@@ -20,7 +20,8 @@ since `--vcgen symexec:merge-above:N` sets its merging. `--vcgen symexec` is ref
 explicit pipeline without a symbolic execution phase. No default order runs the contextual
 rewriting phase; `--phases` runs it, after `betaReduce` in the order of `--vcgen symexec` or
 `--vcgen wp`. Every mode names the same phases (`nameablePhases`).
-`verify --phases` with no input file refuses the same flags (`phasesReport`). -/
+`verify --phases` with no input file refuses the same flags (`phasesReport`), and refuses
+`--vcgen` together with `--phases`, since each chooses the run's Core pipeline (`vcgenConflict`). -/
 
 meta section
 
@@ -37,8 +38,6 @@ To see what each phase requires and delivers, use --display-phase-contracts.
 
 Available, not in the default order:
 
-  symbolicEval
-  commonSubexprElim
   inlineProcedures
   unrollBoundedQuantifiers
   functionInlining
@@ -50,11 +49,19 @@ Available, not in the default order:
   deadDefElim
   guardProp
   ctorFold
+  symbolicEval
   symExec
+  commonSubexprElim
   hoistNondetChoices
   cfgLoopElim
-  passiveVC
+  passiveVC:usp
   lambdaLiftIfNeeded
+
+symExec merges paths at every join; symExec:MODE sets its merge mode, MODE being per-path, merged or merge-above:N (N ≥ 1).
+
+commonSubexprElim runs on every program; commonSubexprElim:minTreeSize=N runs only on a program with an expression whose tree has more than N nodes.
+
+passiveVC:usp derives the verification conditions by strongest postconditions, passiveVC:uwp by weakest preconditions.
 -/
 #guard_msgs in
 #eval IO.println (displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .wp })
@@ -66,9 +73,28 @@ private def issuesOf (flags : List (String × String))
   let pflags := flags.foldl (fun acc (k, v) => ParsedFlags.insert acc k (some v)) {}
   return vcgenFlagIssues (← parseVerifyOptions pflags Core.VerifyOptions.quiet) phases
 
-/-- info: [--path-cap applies only to a pipeline that runs symbolic evaluation, such as the default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and the pipeline of this run keeps none.] -/
+/-- The warnings `vcgenFlagWarnings` gives for the options these flags parse to, for the default
+    order. -/
+private def warningsOf (flags : List (String × String)) : IO (List String) := do
+  let pflags := flags.foldl (fun acc (k, v) => ParsedFlags.insert acc k (some v)) {}
+  return vcgenFlagWarnings (← parseVerifyOptions pflags Core.VerifyOptions.quiet)
+
+/-! Under the default order of `--vcgen wp`, which runs no symbolic evaluation, a path cap has no
+effect: it is not refused, and the run warns. -/
+
+/-- info: [] -/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "wp"), ("path-cap", "4")])
+
+/--
+info: [--path-cap has no effect under --vcgen wp; add --vcgen symbolic to bound symbolic evaluation's paths]
+-/
+#guard_msgs in
+#eval do IO.println (← warningsOf [("path-cap", "4")])
+
+/-- info: [] -/
+#guard_msgs in
+#eval do IO.println (← warningsOf [("vcgen", "symbolic"), ("path-cap", "4")])
 
 /-- info: [] -/
 #guard_msgs in
@@ -81,7 +107,9 @@ private def issuesOf (flags : List (String × String))
 #eval do IO.println (← issuesOf [("vcgen", "wp"), ("path-cap", "4")]
   (some [Core.symbolicEvalPipelinePhase]))
 
-/-- info: [--path-cap applies only to a pipeline that runs symbolic evaluation, such as the default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and the pipeline of this run keeps none.] -/
+/--
+info: [--path-cap applies only to a pipeline that runs symbolic evaluation: it bounds the paths symbolic evaluation keeps, and the phases of this run keep none. Add symbolicEval to --phases, or give --vcgen symbolic in place of --phases. To bound the paths of symbolic execution instead, name it symExec:merge-above:N in --phases.]
+-/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "wp"), ("path-cap", "4")]
   (some (Core.wpVCGenPhases Core.VerifyOptions.quiet)))
@@ -89,7 +117,9 @@ private def issuesOf (flags : List (String × String))
 /-! A pipeline without a symbolic evaluation phase does not read the path cap under
 `--vcgen symbolic` either. -/
 
-/-- info: [--path-cap applies only to a pipeline that runs symbolic evaluation, such as the default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and the pipeline of this run keeps none.] -/
+/--
+info: [--path-cap applies only to a pipeline that runs symbolic evaluation: it bounds the paths symbolic evaluation keeps, and the phases of this run keep none. Add symbolicEval to --phases, or give --vcgen symbolic in place of --phases. To bound the paths of symbolic execution instead, name it symExec:merge-above:N in --phases.]
+-/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("path-cap", "4")]
   (some (Core.wpVCGenPhases Core.VerifyOptions.quiet)))
@@ -170,7 +200,7 @@ info: [betaReduce, lambdaLift, separateVarNames]
 info: [betaReduce, commonSubexprElim, lambdaLift, separateVarNames]
 -/
 #guard_msgs in
-#eval afterBetaReduce []
+#eval afterBetaReduce [("vcgen", "symbolic")]
 
 /-! `--path-cap N` is refused under `--vcgen symexec` whatever the merge mode: it bounds the
 legacy symbolic evaluator's paths, and `--vcgen symexec:merge-above:N` sets when symbolic
@@ -201,41 +231,40 @@ info: [--path-cap bounds the legacy symbolic evaluator's paths; under --vcgen sy
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "symexec:per-path"), ("path-cap", "none")])
 
-/-- The merge mode symbolic execution runs under for these flags. -/
-private def modeOf (flags : List (String × String)) : IO Unit := do
+/-- The generator these flags select. -/
+private def vcgenOf (flags : List (String × String)) : IO Unit := do
   let pflags := flags.foldl (fun acc (k, v) => ParsedFlags.insert acc k (some v)) {}
-  IO.println (repr (← parseVerifyOptions pflags Core.VerifyOptions.quiet).symExec)
+  IO.println (repr (← parseVerifyOptions pflags Core.VerifyOptions.quiet).vcgen)
 
-/-- info: some (Core.MergeMode.pathsAbove 2) -/
+/-- info: Core.VCGenMode.symexec (Core.MergeMode.pathsAbove 2) -/
 #guard_msgs in
-#eval modeOf [("vcgen", "symexec:merge-above:2")]
+#eval vcgenOf [("vcgen", "symexec:merge-above:2")]
 
-/-- info: some (Core.MergeMode.never) -/
+/-- info: Core.VCGenMode.symexec (Core.MergeMode.never) -/
 #guard_msgs in
-#eval modeOf [("vcgen", "symexec:per-path"), ("path-cap", "none")]
+#eval vcgenOf [("vcgen", "symexec:per-path"), ("path-cap", "none")]
 
 -- `symexec` alone merges at every join.
-/-- info: some (Core.MergeMode.always) -/
+/-- info: Core.VCGenMode.symexec (Core.MergeMode.always) -/
 #guard_msgs in
-#eval modeOf [("vcgen", "symexec")]
+#eval vcgenOf [("vcgen", "symexec")]
 
--- `symbolic` and `wp` run no symbolic execution.
-/-- info: none -/
+/-- info: Core.VCGenMode.symbolic -/
 #guard_msgs in
-#eval modeOf [("vcgen", "symbolic")]
+#eval vcgenOf [("vcgen", "symbolic")]
 
-/-- info: none -/
+/-- info: Core.VCGenMode.wp -/
 #guard_msgs in
-#eval modeOf [("vcgen", "wp")]
+#eval vcgenOf [("vcgen", "wp")]
 
 -- Given more than once, the last `--vcgen` counts (`ParsedFlags.getString`).
-/-- info: some (Core.MergeMode.always) -/
+/-- info: Core.VCGenMode.symexec (Core.MergeMode.always) -/
 #guard_msgs in
-#eval modeOf [("vcgen", "wp"), ("vcgen", "symexec")]
+#eval vcgenOf [("vcgen", "wp"), ("vcgen", "symexec")]
 
-/-- info: none -/
+/-- info: Core.VCGenMode.symbolic -/
 #guard_msgs in
-#eval modeOf [("vcgen", "symexec:per-path"), ("vcgen", "symbolic")]
+#eval vcgenOf [("vcgen", "symexec:per-path"), ("vcgen", "symbolic")]
 
 /-! Every mode names the same phases (`nameablePhases`), each once. -/
 
@@ -243,17 +272,15 @@ private def modeOf (flags : List (String × String)) : IO Unit := do
 private def resolves (o : Core.VerifyOptions) (name : String) : Bool :=
   (Strata.Core.resolvePhases (Strata.Core.nameablePhases o) [name]).isOk
 
-/-- The modes: default, `--vcgen wp`, `--vcgen symexec` under each merge mode, and the
-    options of symbolic execution with `vcgen := .wp`, which no flag gives. -/
+/-- The modes: default (`--vcgen wp`), `--vcgen symbolic`, and `--vcgen symexec` under each
+    merge mode. -/
 private def modes : List Core.VerifyOptions :=
   let q := Core.VerifyOptions.quiet
-  [q, { q with vcgen := .wp }, { q with symExec := some .never },
-    { q with symExec := some .always },
-    { q with symExec := some (.pathsAbove 4) },
-    { q with symExec := some .never, vcgen := .wp }]
+  [q, { q with vcgen := .symbolic }, { q with vcgen := .symexec .never },
+    { q with vcgen := .symexec .always }, { q with vcgen := .symexec (.pathsAbove 4) }]
 
 #guard resolves Core.VerifyOptions.quiet "symExec"
-#guard resolves { Core.VerifyOptions.quiet with symExec := some .never } "symbolicEval"
+#guard resolves { Core.VerifyOptions.quiet with vcgen := .symexec .never } "symbolicEval"
 #guard modes.all fun o => ["symExec", "symbolicEval", "commonSubexprElim", "wp", "ssa",
   "declObligations", "deadDefElim", "contextualRewrite"].all (resolves o)
 #guard (modes ++ [{ Core.VerifyOptions.quiet with vcgen := .usp },
@@ -271,8 +298,8 @@ no merge mode, is refused (`parseVCGenFlag`, which `parseVerifyOptions` exits on
 
 /-- The verdict of `parseVCGenFlag` on `value` over the quiet options. -/
 private def vcgenFlagOf (value : String) : String :=
-  match parseVCGenFlag (some value) Core.VerifyOptions.quiet with
-  | .ok (vcgen, mode) => s!"ok {repr vcgen} {repr mode}"
+  match parseVCGenFlag (some value) Core.VerifyOptions.quiet.vcgen with
+  | .ok vcgen => s!"ok {repr vcgen}"
   | .error msg => s!"refused: {msg}"
 
 /--
@@ -324,23 +351,23 @@ info: refused: Invalid vcgen: 'symexec:'. The merge mode after 'symexec:' must b
 #guard_msgs (whitespace := lax) in
 #eval IO.println (vcgenFlagOf "symexec:")
 
-/-- info: ok Core.VCGenMode.symbolic some (Core.MergeMode.always) -/
+/-- info: ok Core.VCGenMode.symexec (Core.MergeMode.always) -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "symexec")
 
-/-- info: ok Core.VCGenMode.symbolic some (Core.MergeMode.always) -/
+/-- info: ok Core.VCGenMode.symexec (Core.MergeMode.always) -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "symexec:merged")
 
-/-- info: ok Core.VCGenMode.symbolic some (Core.MergeMode.never) -/
+/-- info: ok Core.VCGenMode.symexec (Core.MergeMode.never) -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "symexec:per-path")
 
-/-- info: ok Core.VCGenMode.symbolic none -/
+/-- info: ok Core.VCGenMode.symbolic -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "symbolic")
 
-/-- info: ok Core.VCGenMode.wp none -/
+/-- info: ok Core.VCGenMode.wp -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "wp")
 
@@ -360,11 +387,9 @@ private def reportOf (flags : List (String × String)) : IO Unit := do
   | .ok lines => lines.forM IO.println
   | .error msg => IO.println s!"refused: {msg}"
 
-/-- info: refused: --path-cap applies only to a pipeline that runs symbolic evaluation, such as the default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and the pipeline of this run keeps none. -/
-#guard_msgs in
-#eval reportOf [("vcgen", "wp"), ("path-cap", "3"), ("phases", wpOrder)]
-
-/-- info: refused: --path-cap applies only to a pipeline that runs symbolic evaluation, such as the default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and the pipeline of this run keeps none. -/
+/--
+info: refused: --path-cap applies only to a pipeline that runs symbolic evaluation: it bounds the paths symbolic evaluation keeps, and the phases of this run keep none. Add symbolicEval to --phases, or give --vcgen symbolic in place of --phases. To bound the paths of symbolic execution instead, name it symExec:merge-above:N in --phases.
+-/
 #guard_msgs in
 #eval reportOf [("path-cap", "3"), ("phases", wpOrder)]
 
@@ -372,7 +397,18 @@ private def reportOf (flags : List (String × String)) : IO Unit := do
 info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames
 -/
 #guard_msgs in
+#eval reportOf [("phases", wpOrder)]
+
+/-! Each run chooses its Core pipeline in exactly one way: `--vcgen` with `--phases` is refused,
+whatever the two say. -/
+
+/-- info: refused: --vcgen and --phases both choose the Core pipeline of the run: pass one. --vcgen selects the default order of a VC generator; --phases names the pipeline itself. -/
+#guard_msgs in
 #eval reportOf [("vcgen", "wp"), ("phases", wpOrder)]
+
+/-- info: refused: --vcgen and --phases both choose the Core pipeline of the run: pass one. --vcgen selects the default order of a VC generator; --phases names the pipeline itself. -/
+#guard_msgs in
+#eval reportOf [("vcgen", "symbolic"), ("phases", wpOrder)]
 
 /-! The default orders of `--vcgen symexec` and `--vcgen wp` with `contextualRewrite` after
 `betaReduce` compose. -/
@@ -387,30 +423,128 @@ private def withRewrite (o : Core.VerifyOptions) : String :=
 info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, commonSubexprElim, lambdaLift, separateVarNames
 -/
 #guard_msgs in
-#eval reportOf [("vcgen", "symexec:per-path"),
-  ("phases", withRewrite { Core.VerifyOptions.quiet with symExec := some .never })]
+#eval reportOf [("phases",
+  (withRewrite { Core.VerifyOptions.quiet with vcgen := .symexec .never }).replace ",symExec,"
+    ",symExec:per-path,")]
 
 /--
 info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames
 -/
 #guard_msgs in
-#eval reportOf [("vcgen", "wp"),
-  ("phases", withRewrite { Core.VerifyOptions.quiet with vcgen := .wp })]
+#eval reportOf [("phases", withRewrite { Core.VerifyOptions.quiet with vcgen := .wp })]
 
+/-! A phase list sets the merge mode of symbolic execution in the phase's name,
+`symExec:MODE`, with the modes of `--vcgen symexec:MODE`; a bare `symExec` merges at every
+join. Each mode resolves to the phase under that mode: only `per-path`, which never merges,
+establishes `noInits`. -/
+
+/-- Whether `name` resolves, and if so whether the phase establishes `noInits`. -/
+private def symExecNamed (name : String) : String :=
+  match Strata.Core.resolvePhases (Strata.Core.nameablePhases Core.VerifyOptions.quiet) [name]
+      (options := Core.VerifyOptions.quiet) with
+  | .ok [p] => s!"{Strata.Core.phaseName p}: noInits {(Strata.Pipeline.factsOf p.establishes).contains .noInits}"
+  | .ok _ => "unexpected"
+  | .error msg => s!"refused: {msg}"
+
+/--
+info: symExec: noInits false
+symExec: noInits true
+symExec: noInits false
+symExec: noInits false
+refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-path, merged or merge-above:N (N ≥ 1).
+-/
+#guard_msgs in
+#eval ["symExec", "symExec:per-path", "symExec:merged", "symExec:merge-above:3",
+  "symExec:sometimes"].forM fun n => IO.println (symExecNamed n)
+
+/--
+info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, commonSubexprElim, lambdaLift, separateVarNames
+-/
+#guard_msgs in
+#eval reportOf [("phases", ",".intercalate ((Core.corePipelinePhases
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never }).map Strata.Core.phaseName |>.map
+    fun n => if n == "symExec" then "symExec:per-path" else n))]
+
+/-! A phase list sets the tree-size bound of common subexpression elimination in the phase's
+name, `commonSubexprElim:minTreeSize=N`; a bare `commonSubexprElim` is unbounded. Another option,
+or a size that is not a number, is refused. -/
+
+/-- Whether `name` resolves to a phase. -/
+private def cseNamed (name : String) : String :=
+  match Strata.Core.resolvePhases (Strata.Core.nameablePhases Core.VerifyOptions.quiet) [name]
+      (options := Core.VerifyOptions.quiet) with
+  | .ok [p] => s!"{Strata.Core.phaseName p}"
+  | .ok _ => "unexpected"
+  | .error msg => s!"refused: {msg}"
+
+/--
+info: commonSubexprElim
+commonSubexprElim
+refused: Invalid option in 'commonSubexprElim:minTreeSize=big': after 'commonSubexprElim:' comes minTreeSize=N: run only on a program with an expression whose tree has more than N nodes.
+refused: Invalid option in 'commonSubexprElim:sometimes': after 'commonSubexprElim:' comes minTreeSize=N: run only on a program with an expression whose tree has more than N nodes.
+-/
+#guard_msgs in
+#eval ["commonSubexprElim", "commonSubexprElim:minTreeSize=100000",
+  "commonSubexprElim:minTreeSize=big", "commonSubexprElim:sometimes"].forM fun n =>
+    IO.println (cseNamed n)
+
+/-! `--display-phases` under `--vcgen symexec:per-path` prints the bound in the name, and only
+there. -/
+
+#guard ((displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .symexec .never }).splitOn
+  ",commonSubexprElim:minTreeSize=100000").length == 2
+#guard ((displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .symbolic }).splitOn
+  "commonSubexprElim:minTreeSize=").length == 2
+
+/-! `--display-phases` under `--vcgen symexec:per-path` names the phase `symExec:per-path` in
+the default order it prints, so that order, given back to `--phases`, runs under that mode. -/
+
+#guard ((displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .symexec .never }).splitOn
+  ",symExec:per-path,").length == 2
+
+#guard ((displayPhasesFor {}
+  { Core.VerifyOptions.quiet with vcgen := .symexec (.pathsAbove 2) }).splitOn
+  ",symExec:merge-above:2,").length == 2
+
+/-! `--fresh-retry-timeout PCT` takes a percentage from 1 to 99, and is refused together with
+`--no-fresh-retry`, which turns every fresh retry off. -/
+
+/-- What `parseFreshRetryTimeout` makes of these flags. -/
+private def freshRetryOf (flags : List (String × String)) : String :=
+  let pflags := flags.foldl (fun acc (k, v) => ParsedFlags.insert acc k (some v)) {}
+  match parseFreshRetryTimeout (pflags.getString "fresh-retry-timeout")
+      (pflags.getBool "no-fresh-retry") none with
+  | .ok p => s!"ok {p}"
+  | .error msg => s!"refused: {msg}"
+
+#guard freshRetryOf [] == "ok none"
+#guard freshRetryOf [("fresh-retry-timeout", "10")] == "ok (some 10)"
+
+/-- info: refused: Invalid fresh retry timeout: '100'. Must be a percentage from 1 to 99. -/
+#guard_msgs in
+#eval IO.println (freshRetryOf [("fresh-retry-timeout", "100")])
+
+/--
+info: refused: --fresh-retry-timeout and --no-fresh-retry cannot be given together: --no-fresh-retry turns off every fresh retry, that of a timed out goal included.
+-/
+#guard_msgs in
+#eval IO.println (freshRetryOf [("fresh-retry-timeout", "10"), ("no-fresh-retry", "")])
 
 /-! The passive generators: `--vcgen usp` and `--vcgen uwp` name them, with no symbolic
 execution mode, and a path cap, which only the legacy symbolic evaluator reads, is refused
 under them. -/
 
-/-- info: ok Core.VCGenMode.usp none -/
+/-- info: ok Core.VCGenMode.usp -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "usp")
 
-/-- info: ok Core.VCGenMode.uwp none -/
+/-- info: ok Core.VCGenMode.uwp -/
 #guard_msgs in
 #eval IO.println (vcgenFlagOf "uwp")
 
-/-- info: [--path-cap applies only to a pipeline that runs symbolic evaluation, such as the default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and the pipeline of this run keeps none.] -/
+/--
+info: [--path-cap applies only to a pipeline that runs symbolic evaluation: it bounds the paths symbolic evaluation keeps, and --vcgen usp runs none. Add --vcgen symbolic to run symbolic evaluation.]
+-/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "usp"), ("path-cap", "3")])
 

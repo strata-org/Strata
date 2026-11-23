@@ -48,20 +48,13 @@ procedure S ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: x_eq_1
-Property: assert
-Obligation:
-x@2 == 1
-
 ---
 info:
 Obligation: x_eq_1
 Property: assert
 Result: ❌ fail
 Model:
-(x@2, 0)
+(x@3, 0)
 -/
 #guard_msgs in
 #eval Core.verify havocPgm

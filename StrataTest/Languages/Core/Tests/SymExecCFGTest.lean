@@ -134,7 +134,7 @@ private def postIdomsAgree (g : Core.DetCFG) : Bool :=
 private def verifyCFG (pgm : StrataDDM.Program) (merge : Core.MergeMode := .never) :
     IO String :=
   verifyLines (Strata.Core.getProgram pgm).1
-    { Core.VerifyOptions.default with verbose := .quiet, symExec := some merge }
+    { Core.VerifyOptions.default with verbose := .quiet, vcgen := .symexec merge }
 
 /-- Print the results of verifying `pgm` under `--vcgen symexec` (`verifyCFG`), first under merge
     policy `never`, then under `always`. -/

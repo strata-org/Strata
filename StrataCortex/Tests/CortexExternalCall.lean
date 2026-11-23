@@ -40,7 +40,8 @@ private def verifyThroughCortex (externals : List String) (mode : Core.Verificat
   let cortex := { cortex with procedures := cortex.procedures.map fun p =>
     { p with external := externals.contains p.name } }
   let core ← IO.ofExcept (Cortex.toCoreProgram cortex)
-  let opts := { Core.VerifyOptions.quiet with symExec := some .default, checkMode := mode }
+  let opts := { Core.VerifyOptions.quiet with
+    vcgen := .symexec .default, checkMode := mode }
   let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
   for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
 

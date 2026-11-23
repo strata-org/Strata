@@ -1752,7 +1752,7 @@ Result: ✅ pass
 -- The back end requires `noLambdas`, so a pipeline that leaves out
 -- `lambdaLift` is rejected when it is assembled.
 /--
-info: phase #17 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions`
+info: phase #19 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`
 -/
 #guard_msgs in
 #eval match Strata.Core.validatePipeline ((_root_.Core.corePipelinePhases .quiet).filter
@@ -2291,7 +2291,7 @@ procedure P(k : (int -> int) -> int -> int, h1 : int -> int, h2 : int -> int)
 
 /--
 info: fullBad ❌ fail
-partialBad 🚨 SMT Encoding Error! Cannot encode partial application of k@1 to SMT: its type '(arrow (arrow int int) (arrow int int))' would be an array indexed by an array, so it is encoded as an uninterpreted function of its 2 arguments, but is applied to 1.
+partialBad 🚨 SMT Encoding Error! Cannot encode partial application of k@0 to SMT: its type '(arrow (arrow int int) (arrow int int))' would be an array indexed by an array, so it is encoded as an uninterpreted function of its 2 arguments, but is applied to 1.
 -/
 #guard_msgs in
 #eval printVerdicts fnOfFnPartialPgm

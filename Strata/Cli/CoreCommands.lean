@@ -82,9 +82,23 @@ structure PipelineChoice where
   pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none
   notes : List String := []
 
+/-- The refusal of `--vcgen` passed together with `flag` (`--phases`, or a resolver's own flag
+    such as `--pipeline`): each run chooses its Core pipeline in exactly one way, and both flags
+    choose it. -/
+def vcgenConflict (flag : String) : String :=
+  s!"--vcgen and {flag} both choose the Core pipeline of the run: pass one. --vcgen selects the \
+    default order of a VC generator; {flag} names the pipeline itself."
+
+/-- `vcgenConflict flag` when the flags hold both `--vcgen` and the flag named `name`. -/
+def vcgenConflictOf (pflags : ParsedFlags) (name : String) : Option String :=
+  if (pflags.getString "vcgen").isSome && (pflags.getString name).isSome then
+    some (vcgenConflict s!"--{name}")
+  else none
+
 /-- A binary's answer to which pipeline `verify` runs: the flags it accepts for choosing one,
     the phases it admits, and the resolution from the one to the other. The default value
-    accepts `--phases` and admits every phase Core defines. A binary keeping a registry of
+    accepts `--phases`, which `--vcgen` may not accompany (`vcgenConflict`), and admits every
+    phase Core defines. A binary keeping a registry of
     pipelines supplies a value that refuses a list it does not know and carries flags of its
     own, such as `--pipeline`. -/
 structure PipelineResolver where
@@ -98,9 +112,10 @@ structure PipelineResolver where
       match pflags.getString "phases" with
       | none => .ok {}
       | some names => do
+        if let some msg := vcgenConflictOf pflags "phases" then throw msg
         let phases ← Strata.Core.resolvePhases (Strata.Core.nameablePhases options)
           (names.splitToList (· == ','))
-          (hint := "Use --display-phases to see the available phases.")
+          (hint := "Use --display-phases to see the available phases.") (options := options)
         let (vp, notes) ← Strata.Core.validatePipelineRepairing phases
         pure { pipeline := some vp, notes }
   /-- Every phase this resolver accepts a name for. `--display-phases` lists these, so a
@@ -244,13 +259,14 @@ def transformCommand (dialects : LoadedDialects) : Command where
 
 /-- A rejected `--phases` list gets a pointer to the contract table, which is where the
     reason lives: the table shows, per phase, which requirement went unmet. An unknown phase
-    name is a different problem and already carries its own hint, so it is left alone, and a
-    command that offers no contracts flag adds nothing. -/
+    name is a different problem and already carries its own hint, so it is left alone, as is
+    `--phases` refused for coming with `--vcgen`; a command that offers no contracts flag adds
+    nothing. -/
 private def withContractsHint (resolver : PipelineResolver) (pflags : ParsedFlags)
     (msg : String) : String :=
   let flag := resolver.flagNames.displayContracts
   if (pflags.getString "phases").isSome && !flag.isEmpty
-      && !msg.startsWith "Unknown phase name" then
+      && !msg.startsWith "Unknown phase name" && (vcgenConflictOf pflags "phases").isNone then
     msg ++ s!"\n\nTo see where each phase's requirements are met across this order, run {flag}."
   else msg
 
@@ -282,7 +298,9 @@ def verifyCommand (dialects : LoadedDialects)
   args := [ "file" ]
   flags := includeFlag :: verifyOptionsFlags ++ extraFlags ++ resolver.extraFlags ++ [
     { name := "phases", help := "Run these phases, in this order (comma-separated). \
-        Without a file, report whether they compose.", takesArg := .arg "names" },
+        symExec:MODE sets the merge mode of symbolic execution, as --vcgen symexec:MODE does; \
+        commonSubexprElim:minTreeSize=N runs that phase only on a program with an expression \
+        whose tree has more than N nodes. Without a file, report whether they compose.", takesArg := .arg "names" },
     { name := "display-phases", help := "Print the phases available and the default order." },
     { name := "display-phase-contracts",
       help := "Print what each phase requires, delivers and preserves." },
@@ -301,13 +319,15 @@ def verifyCommand (dialects : LoadedDialects)
      -- Tables the order asked for, so `#` marks a requirement that order leaves unmet; with no
      -- `--phases` it tables the default order, which is the one a caller is comparing against.
      ("display-phase-contracts", fun pflags => do
+        if let some msg := vcgenConflictOf pflags "phases" then exitUserError msg
         let options ← parseVerifyOptions pflags { VerifyOptions.default with verbose := .quiet }
         let phases ← match pflags.getString "phases" with
           | none => pure (Strata.Core.corePipelinePhases options)
           | some names =>
             match Strata.Core.resolvePhases (Strata.Core.nameablePhases options)
                     (names.splitToList (· == ','))
-                    (hint := "Use --display-phases to see the available phases.") with
+                    (hint := "Use --display-phases to see the available phases.")
+                    (options := options) with
             | .ok phases => pure phases
             | .error msg => exitUserError msg
         IO.println (Strata.Core.displayPhaseContractsText phases)),
@@ -340,9 +360,7 @@ def verifyCommand (dialects : LoadedDialects)
     let pipeline := choice.pipeline
     -- Checked against the pipeline that runs, since a resolver may return one that runs
     -- symbolic evaluation, and so reads the path cap, whatever `--vcgen` says.
-    let vcgenIssues := vcgenFlagIssues opts (pipeline.map (·.phases))
-    unless vcgenIssues.isEmpty do
-      exitUserError (String.intercalate "\n" vcgenIssues)
+    checkVCGenFlags opts (pipeline.map (·.phases))
     -- `--procedures` narrows verification by splicing `filterProcedures`, which only the
     -- default pipeline does. A caller-supplied pipeline is run exactly as given, so the
     -- filter would be silently dropped and the run would report procedures the caller did

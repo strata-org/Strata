@@ -302,16 +302,138 @@ public section
 conditional whose condition it so turned into a literal: `iteLit` is not among the rewrites of
 `rwRoot`.  A condition built as a chain of testers over one value therefore keeps
 every arm the chain does not take, and keeps naming the functions those arms apply, which is
-what decides whether axiom pruning keeps a function's quantified axioms.  `rwAllC fac` is
-the bottom-up rewrite at `ctorRoot fac`, which adds `iteLit` after the rewrites of `rwRoot` at
-each node. -/
+what decides whether axiom pruning keeps a function's quantified axioms.  The same holds for a
+chain of equalities of a constructor application with other constructor applications.
+`rwAllC fac` is the bottom-up rewrite at `ctorRoot fac`, which adds `ctorNe fac` and `iteLit`
+after the rewrites of `rwRoot` at each node.
 
-/-- **The root rewrite of the constructor fold**: the rewrites of `rwRoot fac`, then the collapse
-    of a conditional whose condition they turned into a Boolean literal (`iteLit`).  `iteLit`
-    comes last so that the folds of `rwRoot` can produce the literal condition it reads. -/
+`ctorNe fac` folds `a == b` to `false` when a function of `fac` tells the two sides apart: its
+applications to them fold to different literals, a tester for two different constructors, a
+destructor for one constructor with different fields.  The fold goes through such functions, not
+through `LExpr.eql`, which decides the same disjointness and injectivity, because the value laws
+of a root rewrite hold for any factory with the factory's own semantics, while `LExpr.eql`'s
+soundness needs the factory's well-formedness and its agreement with the constructors'
+interpretation, which those laws do not carry.  A factory records no datatype, so the testers
+are found among its one-parameter Boolean functions on the constructors' datatype; the
+destructors are found by name. -/
+
+/-- The name of the function at the head of an application chain, when `fac` declares it as a
+    constructor. -/
+@[expose] def ctorHead (fac : Lambda.Factory CoreLParams) : Expression.Expr → Option String
+  | .app _ f _ => ctorHead fac f
+  | .op _ c _ => if (fac[c.name]?.map (·.isConstr)) = some true then some c.name else none
+  | _ => none
+
+/-- The operator `t : xty → bool` of a function `tf` of one parameter of type `xty` with a
+    Boolean output, such as a datatype's tester. -/
+@[expose] def testerOp (tf : Lambda.LFunc CoreLParams) : Option Expression.Expr :=
+  match tf.inputs.toList with
+  | [(_, xty)] =>
+    if tf.output = .bool then some (.op valueLoc tf.name (some (.arrow xty .bool))) else none
+  | _ => none
+
+/-- Does the operator `t`, with ground annotations, tell `a` and `b` apart: do its applications to
+    `a` and to `b` fold (`bodyFold fac`) to different Boolean literals? -/
+@[expose] def apartBy (fac : Lambda.Factory CoreLParams) (t a b : Expression.Expr) : Bool :=
+  annGround t &&
+    match bodyFold fac (.app valueLoc t a), bodyFold fac (.app valueLoc t b) with
+    | some (.boolConst p), some (.boolConst q) => p != q
+    | _, _ => false
+
+/-- The name of the datatype that the constructor at the head of `a` (`ctorHead`) outputs. -/
+@[expose] def ctorTypeName (fac : Lambda.Factory CoreLParams) (a : Expression.Expr) :
+    Option String :=
+  match (ctorHead fac a).bind (fac[·]?) with
+  | some f => match f.output with
+    | .tcons d _ => some d
+    | _ => none
+  | none => none
+
+/-- Whether `tf` has one parameter, of a type named `d`. -/
+@[expose] def paramTypeNamed (d : String) (tf : Lambda.LFunc CoreLParams) : Bool :=
+  match tf.inputs.toList with
+  | [(_, .tcons d' _)] => d' == d
+  | _ => false
+
+/-- Does a one-parameter Boolean function of `fac` whose parameter has the datatype of `a`
+    (`ctorTypeName`, `paramTypeNamed`) tell `a` and `b` apart (`apartBy`)?  For two applications
+    of different constructors of one datatype, the tester of either constructor does.  The scan
+    skips the functions on another type: applied to a constructor application typed as its
+    constructor declares, such a function does not type check, and `bodyFold` folds only
+    applications that do. -/
+@[expose] def ctorApart (fac : Lambda.Factory CoreLParams) (a b : Expression.Expr) : Bool :=
+  let d := ctorTypeName fac a
+  fac.toArray.any fun tf =>
+    d.any (paramTypeNamed · tf) && (testerOp tf).any fun t => apartBy fac t a b
+
+/-- The operator `t : xty → out` of a function `tf` of one parameter of type `xty` with a concrete
+    evaluator, such as a datatype's destructor. -/
+@[expose] def evalOp (tf : Lambda.LFunc CoreLParams) : Option Expression.Expr :=
+  match tf.inputs.toList with
+  | [(_, xty)] =>
+    if tf.concreteEval.isSome then some (.op valueLoc tf.name (some (.arrow xty tf.output)))
+    else none
+  | _ => none
+
+/-- Does the operator `t`, with ground annotations, tell `a` and `b` apart by its concrete
+    evaluator: do its applications to `a` and to `b` fold (`WP.closedFold fac`) to literals of one
+    type that `LConst.semEq?` tells apart? -/
+@[expose] def apartByEval (fac : Lambda.Factory CoreLParams) (t a b : Expression.Expr) : Bool :=
+  annGround t &&
+    match WP.closedFold fac (.app valueLoc t a), WP.closedFold fac (.app valueLoc t b) with
+    | some p, some q => p.ty == q.ty && LConst.semEq? (max p.depth q.depth) p q == some false
+    | _, _ => false
+
+/-- The destructors of the constructor at the head of `a`, by name: for a constructor of `fac`
+    whose output is the datatype `D` and whose fields are `x₁ … xₙ`, the functions
+    `D..x₁ … D..xₙ` that `fac` declares. -/
+@[expose] def headDestructors (fac : Lambda.Factory CoreLParams) (a : Expression.Expr) :
+    List (Lambda.LFunc CoreLParams) :=
+  match (ctorHead fac a).bind (fac[·]?) with
+  | some f => match f.output with
+    | .tcons d _ => f.inputs.toList.filterMap fun (x, _) =>
+        fac[s!"{d}{Lambda.destructorSeparator}{x.name}"]?
+    | _ => []
+  | none => []
+
+/-- Does a destructor of the constructor at the head of `a` (`headDestructors`) tell `a` and `b`
+    apart (`apartByEval`)?  For two applications of one constructor to literals, one of which
+    differs, the destructor of the field they differ in does. -/
+@[expose] def fieldsApart (fac : Lambda.Factory CoreLParams) (a b : Expression.Expr) : Bool :=
+  (headDestructors fac a).any fun tf => (evalOp tf).any fun t => apartByEval fac t a b
+
+/-- Do `a` and `b`, two constructor applications, differ by a function of `fac`: a tester when
+    their head constructors differ (`ctorApart`), a destructor when they are one constructor
+    (`fieldsApart`)? -/
+@[expose] def ctorsApart (fac : Lambda.Factory CoreLParams) (a b : Expression.Expr) : Bool :=
+  (ctorHead fac a).isSome && (ctorHead fac b).isSome &&
+    if ctorHead fac a = ctorHead fac b then fieldsApart fac a b else ctorApart fac a b
+
+/-- **An equality whose sides `apart` tells apart**, at the root: `a == b` becomes `false` when
+    both sides are self-typed at one type and `apart a b` holds. -/
+@[expose] def eqFalseWhen (apart : Expression.Expr → Expression.Expr → Bool) :
+    Expression.Expr → Expression.Expr
+  | e@(.eq _ a b) =>
+    if selfTyped a = selfTyped b ∧ (selfTyped a).isSome ∧ apart a b then
+      .const valueLoc (.boolConst false)
+    else e
+  | e => e
+
+/-- **An equality of two constructor applications that differ**, at the root: `C(…) == D(…)`
+    becomes `false` when the heads are constructors of `fac`, both sides are self-typed at one
+    type, and a tester or a destructor of `fac` tells them apart (`ctorsApart`).  That function is
+    what makes the rewrite keep the value: two sides with one value would give its applications to
+    them one value, and so one literal. -/
+@[expose] def ctorNe (fac : Lambda.Factory CoreLParams) : Expression.Expr → Expression.Expr :=
+  eqFalseWhen (ctorsApart fac)
+
+/-- **The root rewrite of the constructor fold**: the rewrites of `rwRoot fac`, then the
+    equalities of two constructor applications that differ (`ctorNe`), then the collapse of a
+    conditional whose condition they turned into a Boolean literal (`iteLit`).  `iteLit` comes
+    last so that the fold before it can produce the literal condition it reads. -/
 @[expose] def ctorRoot (fac : Lambda.Factory CoreLParams) (e : Expression.Expr) :
     Expression.Expr :=
-  iteLit (rwRoot fac e)
+  iteLit (ctorNe fac (rwRoot fac e))
 
 /-- **The normalization of the constructor fold**, with the substitution `g`: the bottom-up
     rewrite at `ctorRoot fac`. The arms of a conditional are rewritten before its condition is

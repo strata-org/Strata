@@ -16,14 +16,14 @@ meta section
 `--vcgen usp` and `--vcgen uwp` select the passive VC generator: `Core.verifyProgram`
 runs its order (`passiveVCGenPhases`), which lowers each body to a passification
 CFG and discharges its VCs via `Imperative.PassiveVCGen` (see `PassiveVCGenUwpUspTest`
-for detailed coverage), where `--vcgen symbolic`, the default, runs symbolic
-evaluation. The flag's values are tested in `VCGenFlagsTest`. -/
+for detailed coverage), where `--vcgen wp`, the default, runs the WP phase
+and the rewrite loop. The flag's values are tested in `VCGenFlagsTest`. -/
 
 namespace Core.VCGenModeTest
 
-/-! ## The default VC generator is symbolic evaluation -/
+/-! ## The default VC generator is `wp` -/
 
-#guard Core.VerifyOptions.default.vcgen == Core.VCGenMode.symbolic
+#guard Core.VerifyOptions.default.vcgen == Core.VCGenMode.wp
 
 /-! ## Dispatch: each mode runs its own phases
 

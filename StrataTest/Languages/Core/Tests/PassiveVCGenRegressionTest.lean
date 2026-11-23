@@ -624,7 +624,7 @@ cfg entry {
     [Core.VerifyOptions.quiet, { Core.VerifyOptions.quiet with vcgen := .wp },
      { Core.VerifyOptions.quiet with vcgen := .uwp },
      { Core.VerifyOptions.quiet with vcgen := .usp },
-     { Core.VerifyOptions.quiet with symExec := some .default }]
+     { Core.VerifyOptions.quiet with vcgen := .symexec .default }]
   let all := (modes.flatMap names).eraseDups
   modes.filterMap fun o =>
     let ns := names o
@@ -1901,7 +1901,7 @@ info: [(c_bad, other), (d_bad, other), (e_ok, pass)]
 #guard_msgs in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
-    [{ Core.VerifyOptions.quiet with symExec := some .default },
+    [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
      { Core.VerifyOptions.quiet with vcgen := .usp }]
   for o in modes do
     let r ← Strata.Core.verify tempClash (options := o)
@@ -1944,7 +1944,7 @@ info: [(si_bad, other), (sc_bad, other)]
 #guard_msgs in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
-    [{ Core.VerifyOptions.quiet with symExec := some .default },
+    [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
      { Core.VerifyOptions.quiet with vcgen := .usp },
      { Core.VerifyOptions.quiet with vcgen := .uwp }]
   for o in modes do
@@ -2004,7 +2004,7 @@ info: [($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_p
 #guard_msgs in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
-    [{ Core.VerifyOptions.quiet with symExec := some .default },
+    [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
      { Core.VerifyOptions.quiet with vcgen := .usp },
      { Core.VerifyOptions.quiet with vcgen := .uwp }]
   for o in modes do

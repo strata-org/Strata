@@ -54,24 +54,6 @@ procedure P ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: real_add_ge_good
-Property: assert
-Assumptions:
-real_x_ge_1: real.ge(x, 1.0)
-real_y_ge_2: real.ge(y, 2.0)
-Obligation:
-real.ge(real.add(x, y), 3.0)
-
-Label: real_add_ge_bad
-Property: assert
-Assumptions:
-real_x_ge_1: real.ge(x, 1.0)
-real_y_ge_2: real.ge(y, 2.0)
-Obligation:
-real.ge(real.add(x, y), 4.0)
-
 ---
 info:
 Obligation: real_add_ge_good
@@ -138,24 +120,6 @@ spec {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: bv_add_ge
-Property: assert
-Assumptions:
-bv_x_ge_1: bv8.uLe(bv{8}(1), x)
-bv_y_ge_2: bv8.uLe(bv{8}(2), y)
-Obligation:
-bv8.add(x, y) == bv8.add(y, x)
-
-Label: Q_ensures_0
-Property: assert
-Assumptions:
-bv_x_ge_1: bv8.uLe(bv{8}(1), x)
-bv_y_ge_2: bv8.uLe(bv{8}(2), y)
-Obligation:
-bv1.add(x@1, x@1) == bv1.sub(x@1, x@1)
 
 ---
 info:

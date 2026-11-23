@@ -1681,7 +1681,7 @@ info: [("pop$$wf", []), ("pop", ["pop$$wf"]), ("main$$wf", []), ("main", ["main$
 verdicts, in both modes, with the legacy evaluator and with symbolic execution. -/
 
 private def symExecQuiet : Core.VerifyOptions :=
-  { Core.VerifyOptions.quiet with symExec := some .always }
+  { Core.VerifyOptions.quiet with vcgen := .symexec .always }
 
 /--
 info:
@@ -2244,7 +2244,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Strata.Core.verify twicePgm
-  (options := { symExecQuiet with contractWF := .procedure, symExec := some .never })
+  (options := { symExecQuiet with contractWF := .procedure, vcgen := .symexec .never })
 
 /--
 info:

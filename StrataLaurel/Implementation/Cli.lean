@@ -58,8 +58,11 @@ def laurelAnalyzeBinaryCommand : Command where
     let options ← parseLaurelVerifyOptions pflags
     let stdinBytes ← (← IO.getStdin).readBinToEnd
     let combinedProgram ← Strata.readLaurelIonProgram stdinBytes
-    let diagnostics ← Strata.Laurel.verifyToMessages combinedProgram options
-
+    let (reached, diagnostics) ← Strata.Laurel.verifyToMessagesReached combinedProgram options
+    -- A consumer tells a run that generated verification conditions from one that stopped before
+    -- by the line `VCs:`, under every VC generator. Symbolic evaluation's own listing, which it
+    -- prints at the default verbosity, starts with the same line.
+    if reached then IO.println "VCs:"
     IO.println s!"==== DIAGNOSTICS ===="
     for diag in diagnostics do
       IO.println s!"{Std.format diag.fileRange.file}:{diag.fileRange.range.start}-{diag.fileRange.range.stop}: {diag.message}"

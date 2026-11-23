@@ -516,8 +516,8 @@ procedure never writes before the check is not listed.
 
 `--vc-directory`, `--sarif`, `--check-level`, `--check-mode`, `--solver`,
 `--solver-timeout`, `--procedures` and `--phases` apply as for the other
-generators. `cfgLoopElim` and `passiveVC` can be named in `--phases` under every
-`--vcgen`, and `cfgLoopElim` is available as `strata transform --pass
+generators. `cfgLoopElim` and the passive VC phase, as `passiveVC:usp` or
+`passiveVC:uwp`, can be named in `--phases` under every `--vcgen`, and `cfgLoopElim` is available as `strata transform --pass
 cfgLoopElim`. `--vcgen wp` and `--path-cap` select or bound the generators
 of `--vcgen symbolic`, and are refused under the default order of `uwp` and
 `usp`.

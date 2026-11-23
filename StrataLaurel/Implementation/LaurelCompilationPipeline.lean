@@ -801,15 +801,21 @@ def verifyToDiagnostics (files : Map Strata.Uri Lean.FileMap) (program : LaurelP
   | none => []
   return (translationDiags ++ vcDiags).toArray
 
-def verifyToMessages (program : LaurelProgram) (options : LaurelVerifyOptions := default)
-    : IO (Array Message) := do
+/-- The messages of `verifyToMessages`, with whether verification conditions were generated:
+    `true` exactly when the program translated and `Core.verify` returned results. -/
+def verifyToMessagesReached (program : LaurelProgram) (options : LaurelVerifyOptions := default)
+    : IO (Bool × Array Message) := do
   let results ← verifyToMergedResults program options
   let phases := Core.coreAbstractedPhases (options := effectiveCoreVerifyOptions options)
   let vcDiags := match results.fst with
   | none => []
   | some vcResults =>
     vcResults.toList.filterMap (fun (vcr : VCResult) => toMessage vcr phases)
-  return (results.snd ++ vcDiags).toArray
+  return (results.fst.isSome, (results.snd ++ vcDiags).toArray)
+
+def verifyToMessages (program : LaurelProgram) (options : LaurelVerifyOptions := default)
+    : IO (Array Message) :=
+  (·.2) <$> verifyToMessagesReached program options
 
 /-- Like `verifyToMessages`, but a verify-phase failure is **captured**
     as a structured `Message` (the same value `verifyToVcResults` would

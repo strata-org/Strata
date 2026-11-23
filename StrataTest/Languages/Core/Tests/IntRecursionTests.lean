@@ -72,29 +72,8 @@ rec function fib (n : int) : int
 };
 #end
 
-/-- info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: fib_terminates_0
-Property: assert
-Obligation:
-!(int.le(n@1, 1)) ==> int.le(0, int.sub(n@1, 1))
-
-Label: fib_terminates_1
-Property: assert
-Obligation:
-!(int.le(n@2, 1)) ==> int.lt(int.sub(n@2, 1), n@2)
-
-Label: fib_terminates_2
-Property: assert
-Obligation:
-!(int.le(n@3, 1)) ==> int.le(0, int.sub(n@3, 2))
-
-Label: fib_terminates_3
-Property: assert
-Obligation:
-!(int.le(n@4, 1)) ==> int.lt(int.sub(n@4, 2), n@4)
+/--
+info: [Strata.Core] Type checking succeeded.
 
 ---
 info:
@@ -112,7 +91,8 @@ Result: ✅ pass
 
 Obligation: fib_terminates_3
 Property: assert
-Result: ✅ pass -/
+Result: ✅ pass
+-/
 #guard_msgs in
 #eval Core.verify fibPgm (options := .default)
 

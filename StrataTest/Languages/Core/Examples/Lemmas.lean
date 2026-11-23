@@ -37,32 +37,6 @@ lemma [f_big]: int.gt(f(0), 1);
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: f_nonneg
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-Obligation:
-int.ge(f(x@1), 0)
-
-Label: f_two
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-Obligation:
-int.gt(int.add(f(x@2), f(y@1)), 1)
-
-Label: f_big
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-Obligation:
-int.gt(f(0), 1)
-
 ---
 info:
 Obligation: f_nonneg
@@ -99,18 +73,6 @@ procedure P()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: f_big
-Property: assert
-Obligation:
-int.gt(f(x@1), 1)
-
-Label: uses_f_big
-Property: assert
-Obligation:
-int.gt(f(0), 1)
-
 ---
 info:
 Obligation: f_big
@@ -139,13 +101,6 @@ lemma [select_update] <k, v> (m : Map k v, x : k, y : v): m[x := y][x] == y;
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: select_update
-Property: assert
-Obligation:
-(m@1[x@1:=y@1])[x@1] == y@1
 
 ---
 info:
@@ -446,18 +401,6 @@ function twoDiv(x : int, y : int, z : int) : int
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: twoDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(y@1 == 0) ==> !(y@1 == 0)
-
-Label: twoDiv_body_calls_Int.SafeDiv_1
-Property: division by zero check
-Obligation:
-!(y@2 == 0) ==> !(z@2 == 0)
 
 ---
 info:

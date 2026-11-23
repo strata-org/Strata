@@ -328,9 +328,9 @@ update_again: evaluator ✅ pass, cvc5 ✅ pass
 update_other: evaluator ✅ pass, cvc5 ✅ pass
 update_to_default: evaluator ✅ pass, cvc5 ✅ pass
 map_eq_same: evaluator ✅ pass, cvc5 ✅ pass
-map_eq_reordered: cvc5 ❓ unknown, cvc5 ❓ unknown
+map_eq_reordered: evaluator ✅ pass, cvc5 ❓ unknown DISAGREE
 map_eq_default_dropped: evaluator ✅ pass, cvc5 ❓ unknown DISAGREE
-map_neq: cvc5 ❓ unknown, cvc5 ❓ unknown
+map_neq: evaluator ✅ pass, cvc5 ❓ unknown DISAGREE
 seq_length: evaluator ✅ pass, cvc5 ✅ pass
 seq_select: evaluator ✅ pass, cvc5 ✅ pass
 seq_select_out: cvc5 ❓ unknown, cvc5 ❓ unknown

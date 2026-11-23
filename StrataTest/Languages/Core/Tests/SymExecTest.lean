@@ -857,7 +857,7 @@ private def view (pending : Nat) : JoinView :=
 #guard ["never", "always", "paths:2", "pathsAbove:2"].all (MergeMode.ofString? · |>.isNone)
 
 -- A custom policy given to the phase (`toSymExecObligationProgram`'s `policy`) replaces the
--- preset `symExec` names: one that always merges gives what `.always` gives.
+-- preset `vcgen := .symexec mode` names: one that always merges gives what `.always` gives.
 private def threeSeqPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -873,7 +873,7 @@ procedure P(x : int, out r : int) {
 private def phaseRun (pgm : StrataDDM.Program) (mode : MergeMode)
     (policy : Option MergePolicy := none) : String :=
   match (progOf pgm).map (toSymExecObligationProgram
-      { VerifyOptions.default with verbose := .quiet, symExec := some mode }
+      { VerifyOptions.default with verbose := .quiet, vcgen := .symexec mode }
       · (policy := policy)) with
   | none => "error: type checking failed"
   | some (.error e) => s!"error: {e.message}"

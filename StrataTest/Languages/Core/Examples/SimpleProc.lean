@@ -52,18 +52,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-(x@1 || x@1) == x@1
-
-Label: Test_ensures_1
-Property: assert
-Obligation:
-x@1 == (x@1 || x@1)
-
 ---
 info:
 Obligation: Test_ensures_0

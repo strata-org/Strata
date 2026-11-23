@@ -891,7 +891,9 @@ def Claim.isUnclaimed : Claim → Bool
     because "proved exactly once by one solver" and the descent order are properties of the
     schedule. -/
 structure Trace where
-  /-- Per goal, in tree order: where it sits, its label, and the session that proved it. -/
+  /-- Per goal, in tree order: where it sits, its label, and the session that proved it. It
+      records the session walk only: a goal whose result a fresh solver replaced after the walk
+      (`run`) keeps the session that left it inconclusive. -/
   perGoal : Array (Pos × String × Nat)
   /-- Per session, in plan order: its number, the checks it took, the contexts it built. -/
   perSession : Array (Nat × Nat × Nat)
@@ -1162,6 +1164,29 @@ def WorkerStats.of {τ σ : Type} (s : Session τ σ) : WorkerStats :=
   { name := s.name, checks := s.checks, contexts := s.contexts,
     goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos }
 
+/-- Whether an outcome for `item` leaves its verdict open: a check ran out of time, or the check
+    the verdict rests on came back `unknown` (the validity check when the goal asks for it, the
+    satisfiability check otherwise). -/
+def inconclusive (options : VerifyOptions) (item : WorkItem) :
+    Except VCError VCOutcome → Bool
+  | .error (.solverTimeout _) => true
+  | .error _ => false
+  | .ok o =>
+    let (satCheck, validCheck) := checksFor item.goal.property item.goal.md options
+    if validCheck then o.validityProperty matches .unknown _
+    else satCheck && o.satisfiabilityProperty matches .unknown _
+
+/-- Whether a retry's outcome for `item` settles its verdict: the solver answered, and the check
+    the verdict rests on came back `sat` or `unsat`. An error, such as a crash, settles nothing. -/
+def settles (options : VerifyOptions) (item : WorkItem) :
+    Except VCError VCOutcome → Bool
+  | .error _ => false
+  | .ok o =>
+    let (satCheck, validCheck) := checksFor item.goal.property item.goal.md options
+    let decided (r : SMT.Result) : Bool := r matches .sat _ || r matches .unsat
+    if validCheck then decided o.validityProperty
+    else satCheck && decided o.satisfiabilityProperty
+
 /-- Walk the tree with at most `n` workers running concurrently. The sessions are planned for
     `options.minSessions`, `n` by default, and each worker takes the next session not yet taken,
     resetting its solver first. Every assertion is proved exactly once, by its session's solver.
@@ -1170,7 +1195,16 @@ def WorkerStats.of {τ σ : Type} (s : Session τ σ) : WorkerStats :=
     sends its goal through `sendAlone`, the per-obligation discharge, since a solver opened for one
     goal shares nothing. Those sessions are taken from the same pool of `n` workers as the walked
     ones, and all start together. A solver is started only for a worker that has a session to walk,
-    so a run whose sessions all hold one goal starts none. -/
+    so a run whose sessions all hold one goal starts none.
+
+    After the walk, a goal whose verdict a session left open (`inconclusive`) is asked once more
+    on a fresh solver, by `n` workers that each take the next such goal as soon as they finish
+    one: through `retryTimeout` when the session timed out on it, and through
+    `retryFresh` when the session answered it otherwise, such as `unknown`. A goal whose retry is
+    `none` is not asked again. The retry's answer is reported when it settles the verdict
+    (`settles`). A shared context can make a solver lose its way on a goal it decides on its own,
+    and either answer is a solver's answer to the goal's own obligation. A run stopped under
+    `--stop-on-first-error` asks no goal again. -/
 def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (spawn : IO.Ref (Option String) → IO (AbstractSolver τ σ IO))
     (preludeOptions : Array (String × String))
@@ -1178,7 +1212,9 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (hook : Hook := noHook) (resetPerGoal : Bool := false)
     (axiomNames : List String := [])
     (prune : WorkItem → IO (List String) := fun _ => pure [])
-    (sendAlone : Option (WorkItem → IO VCResult) := none) :
+    (sendAlone : Option (WorkItem → IO VCResult) := none)
+    (retryFresh : Option (WorkItem → IO VCResult) := none)
+    (retryTimeout : Option (WorkItem → IO VCResult) := none) :
     IO (VCResults × Statistics × Trace) := do
   let exactPruning := options.exactPruning
   let l0 := layoutOf tree
@@ -1402,7 +1438,34 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         "incremental.goalsWithExtraAxioms" s.goalsWithExtraAxioms).increment
         "incremental.solveMs" (s.solveNanos / 1000000)
     let sent := (st.claims.filter fun | .sent .. => true | _ => false).size
-    return (results, stats.increment "incremental.sentAlone" sent, trace)
+    -- The goals a session left inconclusive, each with its retry, asked again `n` at a time (see
+    -- `run`).
+    let again : Array (WorkItem × Nat × (WorkItem → IO VCResult)) := if st.stopped then #[] else
+      tasks.zipIdx.filterMap fun (t, i) => match st.claims.getD t.id default with
+        | .done _ outcome _ _ =>
+          if !inconclusive options t outcome then none
+          else (if outcome matches .error (.solverTimeout _) then retryTimeout else retryFresh).map
+            ((t, i, ·))
+        | _ => none
+    let mut results := results
+    -- `n` workers take the next goal as soon as they finish one. A retry that throws settles
+    -- nothing, as one that crashes does.
+    let next ← Std.Mutex.new (0 : Nat)
+    let worker : IO (Array (Nat × WorkItem × VCResult)) := do
+      let mut out := #[]
+      repeat
+        let j ← next.atomically (modifyGet fun j => (j, j + 1))
+        let some (t, i, retry) := again[j]? | break
+        if let some r ← (try some <$> retry t catch _ => pure none) then out := out.push (i, t, r)
+      return out
+    let hs ← (List.range (min (max n 1) again.size)).mapM fun _ =>
+      IO.asTask (prio := .dedicated) worker
+    for h in hs do
+      if let .ok rs := h.get then
+        for (i, t, r) in rs do
+          if settles options t r.outcome then results := results.set! i r
+    return (results, (stats.increment "incremental.sentAlone" sent).increment
+      "incremental.freshRetries" again.size, trace)
 
 /-! ## Entry point
 
@@ -1474,6 +1537,8 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
     (factory : @Lambda.Factory CoreLParams := Factory)
     (axiomProgram : Option Program := none)
     (sendAlone : Option (WorkItem → IO VCResult) := none)
+    (retryFresh : Option (WorkItem → IO VCResult) := none)
+    (retryTimeout : Option (WorkItem → IO VCResult) := none)
     (typeCheckFirst : Bool := false) :
     IO (Except Format (VCResults × Statistics × Trace)) := do
   if let .error e := typeCheckGate typeCheckFirst options program factory then
@@ -1492,7 +1557,7 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
         recFnsAsDefineFunRec := options.recursiveFnsAsDefineFunRec }
       let r ← run E.factory (fun _ => session.spawn options) session.prelude smtCtx options tree
         sessions noHook false (axiomNamesOf (axiomProgram.getD program))
-        (← pruneFor options program axiomProgram) sendAlone
+        (← pruneFor options program axiomProgram) sendAlone retryFresh retryTimeout
       return .ok r
 
 /-- Verify a program by walking its obligation tree with `sessions` solvers.
@@ -1513,6 +1578,8 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
     (wrapSolver : AbstractSolver Term TermType IO → AbstractSolver Term TermType IO := id)
     (axiomProgram : Option Program := none)
     (sendAlone : Option (WorkItem → IO VCResult) := none)
+    (retryFresh : Option (WorkItem → IO VCResult) := none)
+    (retryTimeout : Option (WorkItem → IO VCResult) := none)
     (typeCheckFirst : Bool := false) :
     IO (Except Format (VCResults × Statistics × Trace)) := do
   if let .error e := typeCheckGate typeCheckFirst options program factory then
@@ -1539,7 +1606,7 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
       let r ← run E.factory spawn launch.prelude
         smtCtx options tree sessions hook resetPerGoal
         (axiomNamesOf (axiomProgram.getD program)) (← pruneFor options program axiomProgram)
-        sendAlone
+        sendAlone retryFresh retryTimeout
       return .ok r
 
 /-- The validity verdict, which is the one every `assert` gets in deductive mode. A goal
@@ -1647,7 +1714,7 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     -- Built on the first goal sent alone, and once, however many workers send at once.
     let env : Thunk (Except Strata.Pipeline.Message Env) := Thunk.mk fun _ =>
       (Core.buildEnv options oblProgram factory (registerCustomFunctions := true)).map (·.1)
-    let sendOne (item : WorkItem) : IO VCResult := do
+    let sendWith (options : VerifyOptions) (item : WorkItem) : IO VCResult := do
       let E ← match env.get with
         | .ok E => pure E
         | .error m => throw (ofMsg m)
@@ -1667,15 +1734,35 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       match rs[0]? with
       | some r => pure r
       | none => throw (IO.userError s!"no result for {item.goal.label}")
+    -- Under `--fresh-retry-timeout PCT`, a goal a session walks gets `(100 - PCT)%` of its time
+    -- limit on the session and the retry of a goal the session timed out on the rest
+    -- (`freshRetrySplit`); a limit too short to split keeps the whole limit and no such retry.
+    -- A goal sent alone shares no session and is not asked again, so it keeps the whole limit.
+    -- `--no-fresh-retry` turns every retry off.
+    let split := if options.freshRetry then
+        (options.freshRetryTimeoutPct.map options.freshRetrySplit).filter (·.2 > 0)
+      else none
+    let first := match split with
+      | some (t, _) => { options with solverTimeout := t }
+      | none => options
+    let sendOne := sendWith options
+    -- A goal a session answered `unknown` is asked once more on a fresh solver that is not
+    -- incremental, with the whole time limit; a goal it timed out on, only under `split`.
+    let retryFresh :=
+      if options.freshRetry then some (sendWith { options with incremental := false }) else none
+    let retryTimeout := split.map fun (_, t) =>
+      sendWith { options with incremental := false, solverTimeout := t }
     let alone := if sendAlone then some sendOne else none
     let walked ← try
         pure (Sum.inl (← match session with
           | some f =>
-            verifyProgramWith f oblProgram sessions options factory
-              (axiomProgram := axiomProgram) (sendAlone := alone) (typeCheckFirst := false)
+            verifyProgramWith f oblProgram sessions first factory
+              (axiomProgram := axiomProgram) (sendAlone := alone) (retryFresh := retryFresh)
+              (retryTimeout := retryTimeout) (typeCheckFirst := false)
           | none =>
-            verifyProgram oblProgram sessions options factory
-              (axiomProgram := axiomProgram) (sendAlone := alone) (typeCheckFirst := false)))
+            verifyProgram oblProgram sessions first factory
+              (axiomProgram := axiomProgram) (sendAlone := alone) (retryFresh := retryFresh)
+              (retryTimeout := retryTimeout) (typeCheckFirst := false)))
       catch e => pure (Sum.inr e)
     match walked with
     | .inr e =>

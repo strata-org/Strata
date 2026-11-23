@@ -110,16 +110,35 @@ def verifyOptionsFlags : List Flag := [
     takesArg := .arg "lemmas|procedure" },
   { name := "incremental",
     help := "Check the assertions of a Core program that share assumptions in long-lived solvers that keep the shared context. Other front ends (such as Laurel) keep one live solver per obligation. Ignored when SMT files are kept, which the per-obligation path writes." },
+  { name := "no-fresh-retry",
+    help := "With --incremental, ask no goal once more on a fresh solver. By default a goal "
+      ++ "that a solver session answers unknown is asked again: one more full per-obligation "
+      ++ "discharge of the goal, each of its solver checks under the same --solver-timeout. A "
+      ++ "goal the session timed out on is asked again only under --fresh-retry-timeout, which "
+      ++ "cannot be given together with this flag." },
+  { name := "fresh-retry-timeout",
+    help := "With --incremental, also ask a goal that a solver session timed out on once more "
+      ++ "on a fresh solver, within the goal's --solver-timeout: every goal a session walks gets "
+      ++ "(100-PCT)% of it there and that retry PCT% (PCT from 1 to 99; whole seconds that add "
+      ++ "up to --solver-timeout, each at least 1 s, so a limit of 1 s or none is not split and "
+      ++ "its timed out goals are not asked again). A goal sent alone to a solver of its own and "
+      ++ "the retry of a goal answered unknown keep the whole --solver-timeout. Off by default: "
+      ++ "a timed out goal is not asked again. Refused with --no-fresh-retry.",
+    takesArg := .arg "PCT" },
   { name := "path-cap",
     help := "Maximum continuing paths between statements of the legacy symbolic evaluator. "
-      ++ "'none' (default) disables; N merges paths when count exceeds N. Refused under "
-      ++ "--vcgen symexec, where --vcgen symexec:merge-above:N sets when to merge.",
+      ++ "'none' (default) disables; N merges paths when count exceeds N. A cap needs "
+      ++ "--vcgen symbolic: under the default --vcgen wp, which runs no symbolic evaluation, it "
+      ++ "has no effect and a warning says so; it is refused under --vcgen symexec, where "
+      ++ "--vcgen symexec:merge-above:N sets when to merge, and for a --phases list without "
+      ++ "symbolicEval.",
     takesArg := .arg "N|none" },
   { name := "vcgen",
-    help := "(experimental) Verification-condition generation: 'symbolic' (default, the legacy "
-      ++ "symbolic evaluator), 'wp' (the WP phase, the SSA phase, guard forwarding, the "
-      ++ "inlining of single-use definitions and dead-definition elimination), 'usp' or 'uwp' "
-      ++ "(passification of each procedure's control-flow graph, then strongest postconditions "
+    help := "Verification-condition generation: 'wp' (default: the WP phase, the SSA phase "
+      ++ "and a rewrite loop of beta reduction, guard forwarding, the inlining of single-use "
+      ++ "definitions, dead-definition elimination, guard propagation and the constructor "
+      ++ "fold), 'symbolic' (the legacy symbolic evaluator), 'usp' or 'uwp' (experimental: "
+      ++ "passification of each procedure's control-flow graph, then strongest postconditions "
       ++ "or weakest preconditions; these accept CFG bodies, and are not yet proved sound), or "
       ++ "'symexec[:MODE]' (symbolic execution by the path explorer, in place of the legacy "
       ++ "evaluator). MODE says when to merge the two branches of an if where they meet: "
@@ -192,49 +211,84 @@ def keepAllFilesBaseName : Option String → String
     reads it.
     `--path-cap none` sets no cap, so it is accepted. `phases` is the pipeline the run executes,
     `none` for the default order of `opts`, which runs symbolic evaluation exactly when
-    `opts.vcgen` is `.symbolic` and `opts.symExec` is `none`, and symbolic execution exactly
-    when `opts.vcgen` is `.symbolic` and `opts.symExec` is `some`. -/
+    `opts.vcgen` is `.symbolic`, and symbolic execution exactly when `opts.vcgen` is
+    `.symexec _`. A path cap on the default order of `--vcgen wp` is not refused: it has no
+    effect there, and `vcgenFlagWarnings` reports it. -/
 def vcgenFlagIssues (opts : Core.VerifyOptions)
     (phases : Option (List Core.PipelinePhase) := none) : List String :=
   let runs (name : String) (default : Bool) : Bool := match phases with
     | none => default
     | some ps => ps.any (·.phase.name == name)
-  let runsSymbolicEval := runs Core.symbolicEvalPipelinePhase.phase.name
-    (opts.vcgen == .symbolic && opts.symExec.isNone)
-  let runsSymExec := runs Core.symExecPipelinePhase.phase.name
-    (opts.vcgen == .symbolic && opts.symExec.isSome)
+  let symExecSet := opts.vcgen matches .symexec _
+  let runsSymbolicEval := runs Core.symbolicEvalPipelinePhase.phase.name (opts.vcgen == .symbolic)
+  let runsSymExec := runs Core.symExecPipelinePhase.phase.name symExecSet
   (if opts.pathCap.isSome && runsSymExec then
-    ["--path-cap bounds the legacy symbolic evaluator's paths; under --vcgen symexec, use \
-      --vcgen symexec:merge-above:N (merge whenever more than N paths would exist)."]
-  else if opts.pathCap.isSome && !runsSymbolicEval then
-    ["--path-cap applies only to a pipeline that runs symbolic evaluation, such as the \
-      default order of --vcgen symbolic: it bounds the paths symbolic evaluation keeps, and \
-      the pipeline of this run keeps none."]
+    [match phases with
+     | none => "--path-cap bounds the legacy symbolic evaluator's paths; under --vcgen symexec, \
+         use --vcgen symexec:merge-above:N (merge whenever more than N paths would exist)."
+     | some _ => s!"--path-cap bounds the legacy symbolic evaluator's paths; in --phases, name \
+         symbolic execution {Core.symExecPipelinePhase.phase.name}:merge-above:N instead \
+         (merge whenever more than N paths would exist)."]
+  else if opts.pathCap.isSome && !runsSymbolicEval && !(phases.isNone && opts.vcgen == .wp) then
+    [match phases with
+     | none =>
+       let generator := match opts.vcgen with
+         | .usp => "--vcgen usp runs"
+         | .uwp => "--vcgen uwp runs"
+         | _ => "--vcgen wp runs"
+       s!"--path-cap applies only to a pipeline that runs symbolic evaluation: it bounds \
+         the paths symbolic evaluation keeps, and {generator} none. Add --vcgen symbolic to run \
+         symbolic evaluation."
+     | some _ => s!"--path-cap applies only to a pipeline that runs symbolic evaluation: it \
+         bounds the paths symbolic evaluation keeps, and the phases of this run keep none. Add \
+         {Core.symbolicEvalPipelinePhase.phase.name} to --phases, or give --vcgen symbolic in \
+         place of --phases. To bound the paths of symbolic execution instead, name it \
+         {Core.symExecPipelinePhase.phase.name}:merge-above:N in --phases."]
   else [])
-  ++ (if opts.symExec.isSome && !runsSymExec then
+  ++ (if symExecSet && !runsSymExec then
     ["--vcgen symexec applies only to a pipeline that runs symbolic execution, such as the \
       default order of --vcgen symexec: it selects how symbolic execution merges paths, and the \
       pipeline of this run has no symbolic execution phase."]
   else [])
 
-/-- The `--vcgen` flag's value, if given, read against `base`: the generator it names and the
-    merge mode of symbolic execution, `some` for `symexec` and `symexec:MODE` and `none` for
-    `symbolic` and `wp` (which clear a mode `base` sets); `base`'s generator and mode when the
-    flag is absent; `.error` for a value that names no generator, or `symexec:` followed by a
-    value that names no merge mode. `symexec` alone means `symexec:merged`. -/
-def parseVCGenFlag (value : Option String) (base : VerifyOptions) :
-    Except String (Core.VCGenMode × Option Core.MergeMode) :=
+/-- The warnings for options a run accepts but does not read: a path cap (`--path-cap N`) on the
+    default order of `--vcgen wp`, which runs no symbolic evaluation, has no effect. `phases` is
+    as in `vcgenFlagIssues`. -/
+def vcgenFlagWarnings (opts : Core.VerifyOptions)
+    (phases : Option (List Core.PipelinePhase) := none) : List String :=
+  if opts.pathCap.isSome && phases.isNone && opts.vcgen == .wp then
+    ["--path-cap has no effect under --vcgen wp; add --vcgen symbolic to bound symbolic \
+      evaluation's paths"]
+  else []
+
+/-- Check the options against the pipeline the run executes (`phases`, as in `vcgenFlagIssues`):
+    refuse the run, with the reasons, when an option is set that the pipeline cannot read
+    (`vcgenFlagIssues`), and warn on standard error about each option it accepts but does not
+    read (`vcgenFlagWarnings`). Every command that verifies a Core program checks its options
+    through this. -/
+def checkVCGenFlags (opts : Core.VerifyOptions)
+    (phases : Option (List Core.PipelinePhase) := none) : IO Unit := do
+  let issues := vcgenFlagIssues opts phases
+  unless issues.isEmpty do
+    exitUserError (String.intercalate "\n" issues)
+  (vcgenFlagWarnings opts phases).forM fun w => IO.eprintln s!"warning: {w}"
+
+/-- The `--vcgen` flag's value, if given: the generator it names; `base` when the flag is
+    absent; `.error` for a value that names no generator, or `symexec:` followed by a value that
+    names no merge mode. `symexec` alone means `symexec:merged`. -/
+def parseVCGenFlag (value : Option String) (base : Core.VCGenMode) :
+    Except String Core.VCGenMode :=
   match value with
-  | none => .ok (base.vcgen, base.symExec)
-  | some "symbolic" => .ok (.symbolic, none)
-  | some "wp" => .ok (.wp, none)
-  | some "usp" => .ok (.usp, none)
-  | some "uwp" => .ok (.uwp, none)
-  | some "symexec" => .ok (.symbolic, some .default)
+  | none => .ok base
+  | some "symbolic" => .ok .symbolic
+  | some "wp" => .ok .wp
+  | some "usp" => .ok .usp
+  | some "uwp" => .ok .uwp
+  | some "symexec" => .ok (.symexec .default)
   | some v =>
     match v.dropPrefix? "symexec:" with
     | some m => match Core.MergeMode.ofString? m.toString with
-      | some mode => .ok (.symbolic, some mode)
+      | some mode => .ok (.symexec mode)
       | none => .error s!"Invalid vcgen: '{v}'. The merge mode after 'symexec:' must be \
         'per-path', 'merged' or 'merge-above:N' (N ≥ 1)."
     | none => .error s!"Invalid vcgen: '{v}'. Must be 'symbolic', 'wp', 'usp', 'uwp' or \
@@ -248,6 +302,22 @@ def parseCvc5RetryTimeout (value : Option String) (base : Nat) : Except String N
   | some s => match s.toNat? with
     | some n => .ok n
     | none => .error s!"Invalid cvc5 retry timeout: '{s}'"
+
+/-- The value of `--fresh-retry-timeout`: `base` when the flag is absent, else its percentage, or
+    an error message when that is not a number from 1 to 99, or when `--no-fresh-retry`
+    (`noFreshRetry`), which turns every retry off, is given too. -/
+def parseFreshRetryTimeout (value : Option String) (noFreshRetry : Bool) (base : Option Nat) :
+    Except String (Option Nat) :=
+  match value with
+  | none => .ok base
+  | some s =>
+    if noFreshRetry then
+      .error "--fresh-retry-timeout and --no-fresh-retry cannot be given together: \
+        --no-fresh-retry turns off every fresh retry, that of a timed out goal included."
+    else match s.toNat? with
+      | some n => if 1 ≤ n && n ≤ 99 then .ok (some n) else
+        .error s!"Invalid fresh retry timeout: '{s}'. Must be a percentage from 1 to 99."
+      | none => .error s!"Invalid fresh retry timeout: '{s}'. Must be a percentage from 1 to 99."
 
 /-- Build a VerifyOptions from parsed CLI flags, starting from a base config.
     Fields not present in the flags keep their base values.
@@ -269,6 +339,10 @@ def parseVerifyOptions (pflags : ParsedFlags)
   let cvc5RetryTimeout ← match parseCvc5RetryTimeout (pflags.getString "cvc5-retry-timeout")
       base.cvc5RetryTimeout with
     | .ok n => pure n
+    | .error msg => exitFailure msg
+  let freshRetryTimeoutPct ← match parseFreshRetryTimeout (pflags.getString "fresh-retry-timeout")
+      (pflags.getBool "no-fresh-retry") base.freshRetryTimeoutPct with
+    | .ok p => pure p
     | .error msg => exitFailure msg
   let noSolve := pflags.getBool "no-solve"
   let removeIrrelevantAxioms ← match pflags.getString "remove-irrelevant-axioms" with
@@ -303,7 +377,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
       | .none => exitFailure s!"Invalid path-cap: '{s}'. Must be a positive number or 'none'."
   -- A `--vcgen symexec` the pipeline does not read (an explicit pipeline without a symbolic
   -- execution phase) is refused by `vcgenFlagIssues`, against the pipeline the run executes.
-  let (vcgen, symExec) ← match parseVCGenFlag (pflags.getString "vcgen") base with
+  let vcgen ← match parseVCGenFlag (pflags.getString "vcgen") base.vcgen with
     | .ok r => pure r
     | .error msg => exitFailure msg
   let parallelWorkers ← match pflags.getString "parallel" with
@@ -413,9 +487,10 @@ def parseVerifyOptions (pflags : ParsedFlags)
         || base.removeIrrelevantDatatypes,
     outputSarif := pflags.getBool "sarif" || base.outputSarif,
     profile := pflags.getBool "profile" || base.profile,
-    symExec,
     contractWF,
     incremental := if noSolve then false else pflags.getBool "incremental" || base.incremental,
+    freshRetry := base.freshRetry && !pflags.getBool "no-fresh-retry",
+    freshRetryTimeoutPct,
     solverOptions,
     skipSolver,
     alwaysGenerateSMT := noSolve || base.alwaysGenerateSMT,

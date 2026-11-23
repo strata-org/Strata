@@ -270,7 +270,7 @@ Obligation: secondBad
 Property: assert
 Result: ❌ fail
 Model:
-(xs@1, Cons(1, Cons(7, Nil)))
+(xs@0, Cons(1, Cons(7, Nil)))
 -/
 #guard_msgs in
 #eval Core.verify second (options := { VerifyOptions.models with solver := "cvc5" })
@@ -281,7 +281,7 @@ Obligation: secondBad
 Property: assert
 Result: ❌ fail
 Model:
-(xs@1, Cons(1, Cons(7, Nil)))
+(xs@0, Cons(1, Cons(7, Nil)))
 -/
 #guard_msgs in
 #eval Core.verify second (options := { VerifyOptions.models with solver := "z3" })

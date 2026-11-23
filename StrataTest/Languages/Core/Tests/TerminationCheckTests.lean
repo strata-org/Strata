@@ -20,6 +20,11 @@ Tests termination checking for recursive functions over algebraic datatypes.
 
 namespace Strata.TerminationCheckTest
 
+/-- The options of the runs that list their VCs: `--vcgen symbolic` lists the termination
+    obligations at the default verbosity (`--vcgen wp` lists obligations only at `debug`). -/
+private def symDefault : Core.VerifyOptions :=
+  { Core.VerifyOptions.default with vcgen := .symbolic }
+
 ---------------------------------------------------------------------
 -- Test 1: listLen — basic structural recursion
 ---------------------------------------------------------------------
@@ -104,7 +109,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify listLenTermPgm (options := .default)
+#eval Core.verify listLenTermPgm (options := symDefault)
 
 ---------------------------------------------------------------------
 -- Test 2: contains — recursion on non-first parameter
@@ -406,7 +411,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify sharedDtPgm (options := .default)
+#eval Core.verify sharedDtPgm (options := symDefault)
 
 ---------------------------------------------------------------------
 -- Test 8: multiple recursive calls per branch — Tree with Branch and Chain
@@ -550,7 +555,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify treeSizePgm (options := .default)
+#eval Core.verify treeSizePgm (options := symDefault)
 
 ---------------------------------------------------------------------
 -- Test 9: polymorphic datatype specialized in monomorphic recursive function
@@ -598,7 +603,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify polyDtTermPgm (options := .default)
+#eval Core.verify polyDtTermPgm (options := symDefault)
 
 ---------------------------------------------------------------------
 -- Test 10: explicit `decreases` clause matching @[cases] parameter
@@ -715,7 +720,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify decreasesNonCasesPgm (options := .default)
+#eval Core.verify decreasesNonCasesPgm (options := symDefault)
 
 ---------------------------------------------------------------------
 -- Test 12: error — recursive function with no @[cases] or decreases
@@ -1238,7 +1243,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify extraAxiomsPgm (options := .default)
+#eval Core.verify extraAxiomsPgm (options := symDefault)
 
 ---------------------------------------------------------------------
 -- Test 25: error — decreases with non-variable expression

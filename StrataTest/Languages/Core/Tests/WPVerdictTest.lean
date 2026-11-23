@@ -19,7 +19,9 @@ literals, an assertion after an exit on a variable assigned a literal, and an as
 user-defined function with a concrete evaluator applied to a literal are closed without a solver
 in both modes; an assertion on the application of a local function fails in both modes; and the
 obligations of nested local functions that apply the previous one twice, and of applications of a
-local function nested in one expression, stay small. -/
+local function nested in one expression, stay small. An assertion on a map that a call may havoc
+in both branches of an `if`, assumed in one of them, is unknown in both modes when the callee has
+a body, and refuted in both modes when it is abstract. -/
 
 namespace Strata.WPVerdictTest
 
@@ -230,6 +232,62 @@ wp: both refuted, deep refuted, two refuted, vars refuted
 -/
 #guard_msgs in
 #eval printModesVerdicts earlyExitVariantsPgm (sorted := true)
+
+/-- A map that a call may havoc in both branches of an `if`, with an assumption on the map, under
+    the condition, in one branch only. `P` is neither opaque nor abstract, so call elimination
+    replaces each call by its contract, an over-approximation that havocs `h`, and marks the
+    paths through it: the counterexample of `fr` lies on such a path, so `fr` is unknown, not
+    refuted. `P` leaves `h` unchanged, so `fr` holds in every execution. -/
+def guardedHavocPgm :=
+#strata
+program Core;
+function same(h0: Map int int, h1: Map int int): bool {
+  forall o: int :: {h1[o]} h0[o] == h1[o]
+}
+procedure P(inout h: Map int int) { assume [t]: true; };
+procedure Q(c: bool, inout h: Map int int)
+{
+  var h0: Map int int := h;
+  if (c) { call P(inout h); assume [a1]: same(h0, h); }
+  else { call P(inout h); }
+  assert [fr]: same(h0, h);
+};
+#end
+
+/--
+info: symbolic: fr unknown
+wp: fr unknown
+-/
+#guard_msgs in
+#eval printModesVerdicts guardedHavocPgm
+
+/-- `guardedHavocPgm` with `P` abstract: `h` is havocked in both branches, and `fr` has a
+    counterexample in the `else` branch. The query of `fr` reads the map havocked in the `then`
+    branch, not a definition choosing between it and the map before the branch, under the
+    condition: with such a definition cvc5 answers `unknown` (incomplete) to the validity check
+    of `fr`. -/
+def guardedHavocAbstractPgm :=
+#strata
+program Core;
+function same(h0: Map int int, h1: Map int int): bool {
+  forall o: int :: {h1[o]} h0[o] == h1[o]
+}
+procedure P(inout h: Map int int);
+procedure Q(c: bool, inout h: Map int int)
+{
+  var h0: Map int int := h;
+  if (c) { call P(inout h); assume [a1]: same(h0, h); }
+  else { call P(inout h); }
+  assert [fr]: same(h0, h);
+};
+#end
+
+/--
+info: symbolic: fr refuted
+wp: fr refuted
+-/
+#guard_msgs in
+#eval printModesVerdicts guardedHavocAbstractPgm
 
 /-! ## The labels of `verdict`
 

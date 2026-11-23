@@ -86,9 +86,9 @@ private def pipelines : List (String × List _root_.Core.PipelinePhase) :=
   [("symbolic", _root_.Core.corePipelinePhases _root_.Core.VerifyOptions.quiet),
    ("wp", _root_.Core.corePipelinePhases { _root_.Core.VerifyOptions.quiet with vcgen := .wp }),
    ("symexec", _root_.Core.corePipelinePhases
-      { _root_.Core.VerifyOptions.quiet with symExec := some .default }),
+      { _root_.Core.VerifyOptions.quiet with vcgen := .symexec .default }),
    ("per-path", _root_.Core.corePipelinePhases
-      { _root_.Core.VerifyOptions.quiet with symExec := some .never }),
+      { _root_.Core.VerifyOptions.quiet with vcgen := .symexec .never }),
    ("passive", _root_.Core.corePipelinePhases
       { _root_.Core.VerifyOptions.quiet with vcgen := .uwp })]
 

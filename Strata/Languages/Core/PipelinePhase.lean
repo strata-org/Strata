@@ -352,6 +352,11 @@ structure PipelinePhase where
       `unavailable`: lifting stops at this phase. -/
   buildBackLink : Program → Program → RuntimeBackLink :=
     fun _ _ => .unavailable phase.name
+  /-- How a phase list (`--phases`, `--display-phases`) spells this phase: its name, followed by
+      the options it was built with when the name alone selects another variant of the phase,
+      such as `commonSubexprElim:minTreeSize=N`. A phase list is resolved by matching its
+      entries against these spellings. -/
+  spelling : String := phase.name
   /-- Facts that must hold on the input program for this phase to run. -/
   requires    : ProgramFactSet := factSet![]
   /-- Facts guaranteed to hold on the output program. -/

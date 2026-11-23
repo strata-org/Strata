@@ -13,8 +13,8 @@ the block. Symbolic evaluation nests a block per branch, and every resulting
 path repeats `y`. A CSE pass that is quadratic in the nesting depth, or that
 rewrites shared subterms once per statement, is slow here.
 
-The test verifies the program with 400 branches using the compiled
-`strataLaurel` executable, and reads the time of the `commonSubexprElim` phase
+The test verifies the program with 400 branches under `--vcgen symbolic`, whose pipeline runs
+CSE, using the compiled `strataLaurel` executable, and reads the time of the `commonSubexprElim` phase
 from `--profile`, keeping the fastest of three runs. `#eval` would interpret
 CSE, which hides most of the difference between linear and super-linear code.
 On one loaded host CSE took 0.65 to 0.9 s here, and 19 to 25 s before it was
@@ -60,7 +60,8 @@ def timedCse (n : Nat) : IO (String × Nat) := do
   let mut verdict := ""
   for i in [0:3] do
     let r ← IO.Process.output
-      { cmd := strataLaurelExe.toString, args := #["verify", "--profile", file.toString] }
+      { cmd := strataLaurelExe.toString
+        args := #["verify", "--vcgen", "symbolic", "--profile", file.toString] }
     let some ms := cseMillis r.stdout
       | IO.FS.removeDirAll dir
         throw <| IO.userError s!"no commonSubexprElim time (exit {r.exitCode}):\n{r.stdout}\n{r.stderr}"
@@ -108,7 +109,8 @@ def cseMillisOf (src : String) : IO Nat := do
   let mut best := 0
   for i in [0:3] do
     let r ← IO.Process.output
-      { cmd := strataLaurelExe.toString, args := #["verify", "--profile", file.toString] }
+      { cmd := strataLaurelExe.toString
+        args := #["verify", "--vcgen", "symbolic", "--profile", file.toString] }
     let some ms := cseMillis r.stdout
       | IO.FS.removeDirAll dir
         throw <| IO.userError s!"no commonSubexprElim time (exit {r.exitCode}):\n{r.stdout}\n{r.stderr}"

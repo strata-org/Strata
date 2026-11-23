@@ -13,6 +13,13 @@ meta section
 ---------------------------------------------------------------------
 namespace Strata
 
+/-! These tests pin how the symbolic evaluator (`--vcgen symbolic`) merges and splits paths,
+so every run sets `vcgen := .symbolic`. -/
+
+private def symQuiet : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen := .symbolic }
+private def symDefault : Core.VerifyOptions :=
+  { Core.VerifyOptions.default with vcgen := .symbolic }
+
 /-- Extract evaluator statistics from a program without running the solver. -/
 private def getEvalStats (program : StrataDDM.Program)
     (options : Core.VerifyOptions := .quiet) : IO (Statistics × Nat) := do
@@ -93,7 +100,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify issue419TestPgm
+#eval Core.verify issue419TestPgm (options := symDefault)
 
 /--
 info: merged=0 diverged=1 stmtMerged=0 obligations=3
@@ -134,7 +141,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify issue419TestPgm
-  (options := { Core.VerifyOptions.default with pathCap := some 1 })
+  (options := { symDefault with pathCap := some 1 })
 
 /--
 info: merged=0 diverged=1 stmtMerged=1 obligations=2
@@ -142,7 +149,7 @@ info: merged=0 diverged=1 stmtMerged=1 obligations=2
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats issue419TestPgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+    (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
 -- Cap 4: under cap, same as no cap.
@@ -152,7 +159,7 @@ info: merged=0 diverged=1 stmtMerged=0 obligations=3
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats issue419TestPgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 4 })
+    (options := { symQuiet with pathCap := some 4 })
   IO.println (statsLine stats numObs)
 
 ---------------------------------------------------------------------
@@ -186,7 +193,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify sequentialExitItePgm (options := .quiet)
+#eval Core.verify sequentialExitItePgm (options := symQuiet)
 /--
 info: merged=0 diverged=4 stmtMerged=0 obligations=5
 -/
@@ -204,7 +211,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify sequentialExitItePgm
-  (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+  (options := { symQuiet with pathCap := some 1 })
 
 /--
 info: merged=0 diverged=4 stmtMerged=1 obligations=1
@@ -212,7 +219,7 @@ info: merged=0 diverged=4 stmtMerged=1 obligations=1
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats sequentialExitItePgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+    (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
 ---------------------------------------------------------------------
@@ -249,7 +256,7 @@ info: merged=0 diverged=4 stmtMerged=4 obligations=1
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats exponentialItePgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+    (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
 -- Cap 2: batch processes both paths through each block, merges to 2.
@@ -259,7 +266,7 @@ info: merged=0 diverged=7 stmtMerged=3 obligations=2
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats exponentialItePgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 2 })
+    (options := { symQuiet with pathCap := some 2 })
   IO.println (statsLine stats numObs)
 
 ---------------------------------------------------------------------
@@ -307,7 +314,7 @@ info: merged=2 diverged=4 stmtMerged=4 obligations=1
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats nestedItePgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+    (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
 ---------------------------------------------------------------------
@@ -334,7 +341,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify sameExitCapPgm (options := .quiet)
+#eval Core.verify sameExitCapPgm (options := symQuiet)
 
 /--
 info: merged=0 diverged=1 stmtMerged=0 obligations=2
@@ -350,7 +357,7 @@ info: merged=0 diverged=1 stmtMerged=1 obligations=1
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats sameExitCapPgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+    (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
 ---------------------------------------------------------------------
@@ -380,7 +387,7 @@ Property: assert
 Result: ❌ fail
 -/
 #guard_msgs in
-#eval Core.verify buggyPgm (options := .quiet)
+#eval Core.verify buggyPgm (options := symQuiet)
 
 /-- info: merged=0 diverged=1 stmtMerged=0 obligations=2 -/
 #guard_msgs in
@@ -396,13 +403,13 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify buggyPgm
-  (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+  (options := { symQuiet with pathCap := some 1 })
 
 /-- info: merged=0 diverged=1 stmtMerged=1 obligations=1 -/
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats buggyPgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 1 })
+    (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
 /--
@@ -413,13 +420,13 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify buggyPgm
-  (options := { Core.VerifyOptions.quiet with pathCap := some 5 })
+  (options := { symQuiet with pathCap := some 5 })
 
 /-- info: merged=0 diverged=1 stmtMerged=0 obligations=2 -/
 #guard_msgs in
 #eval do
   let (stats, numObs) ← getEvalStats buggyPgm
-    (options := { Core.VerifyOptions.quiet with pathCap := some 5 })
+    (options := { symQuiet with pathCap := some 5 })
   IO.println (statsLine stats numObs)
 
 ---------------------------------------------------------------------
@@ -455,7 +462,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify concreteTrueDeadElse (options := .quiet)
+#eval Core.verify concreteTrueDeadElse (options := symQuiet)
 
 def concreteFalseDeadThen :=
 #strata
@@ -480,7 +487,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify concreteFalseDeadThen (options := .quiet)
+#eval Core.verify concreteFalseDeadThen (options := symQuiet)
 
 def concreteFalseDeadThenCover :=
 #strata
@@ -505,7 +512,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify concreteFalseDeadThenCover (options := .quiet)
+#eval Core.verify concreteFalseDeadThenCover (options := symQuiet)
 
 def programOrderConcreteFalse :=
 #strata
@@ -540,7 +547,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify programOrderConcreteFalse (options := .quiet)
+#eval Core.verify programOrderConcreteFalse (options := symQuiet)
 
 -- Unreachable annotation test: with full check level, dead-branch asserts carry
 -- `(❗unreachable in this context)` and dead-branch covers fail with the same annotation.
@@ -570,7 +577,7 @@ Result: ✅ pass (❗unreachable in this context)
 -/
 #guard_msgs in
 #eval Core.verify deadBranchAnnotations
-        (options := { Core.VerifyOptions.default with verbose := .quiet, checkLevel := .full })
+        (options := { symDefault with verbose := .quiet, checkLevel := .full })
 
 ---------------------------------------------------------------------
 -- No-duplication tests
@@ -625,7 +632,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify noDupConcreteTrue (options := .quiet)
+#eval Core.verify noDupConcreteTrue (options := symQuiet)
 
 def noDupConcreteFalse :=
 #strata
@@ -671,7 +678,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify noDupConcreteFalse (options := .quiet)
+#eval Core.verify noDupConcreteFalse (options := symQuiet)
 
 ---------------------------------------------------------------------
 /-! ## Test: scope of the live arm of an `if` whose guard folds to a literal
@@ -728,7 +735,7 @@ Model:
 (c@1, 0) (d@1, 0)
 -/
 #guard_msgs in
-#eval Core.verify foldedArmThenRedeclare
+#eval Core.verify foldedArmThenRedeclare (options := symDefault)
 
 /-- An assertion after the second declaration of `z`, on the path `d <= 0`. -/
 private def foldedArmAssertAfterRedeclare : StrataDDM.Program :=
@@ -788,7 +795,7 @@ Model:
 (c@1, 0) (d@1, 0)
 -/
 #guard_msgs in
-#eval Core.verify foldedArmAssertAfterRedeclare
+#eval Core.verify foldedArmAssertAfterRedeclare (options := symDefault)
 
 /-- Single path: the live arm of `if (true)` and of `if (false)` declares a
 variable that is declared again after the `if`. -/
@@ -825,7 +832,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify foldedArmSinglePath
+#eval Core.verify foldedArmSinglePath (options := symDefault)
 
 /-- Guards `1 == 1` and `c == c`. -/
 private def foldedArmEqGuards : StrataDDM.Program :=
@@ -861,7 +868,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify foldedArmEqGuards
+#eval Core.verify foldedArmEqGuards (options := symDefault)
 
 /-- The live arm of `if (true)` exits the block `L`: the arm's scope is popped
 on the exiting path too, so `L` pops its own scope and `w` is declared again
@@ -894,7 +901,7 @@ Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval Core.verify foldedArmExit
+#eval Core.verify foldedArmExit (options := symDefault)
 
 ---------------------------------------------------------------------
 

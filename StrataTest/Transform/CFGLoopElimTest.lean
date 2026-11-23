@@ -55,7 +55,7 @@ private def run (p : StrataDDM.SourcedProgram) (merge : Core.MergeMode := .alway
     IO Unit := do
   try
     IO.println (← Strata.Core.verify p
-      (options := { Core.VerifyOptions.quiet with symExec := some merge }))
+      (options := { Core.VerifyOptions.quiet with vcgen := .symexec merge }))
   catch e => IO.println s!"error: {e}"
 
 /-- The labels of the commands the cut generates, in order. -/
@@ -238,7 +238,7 @@ cfg entry {
 /-- For each result of verifying `p` under merge mode `merge`, its label and whether its
     assumptions carry the cut's marker. -/
 private def carriesMarker (p : StrataDDM.Program) (merge : Core.MergeMode) : IO Unit := do
-  let options := { Core.VerifyOptions.quiet with symExec := some merge }
+  let options := { Core.VerifyOptions.quiet with vcgen := .symexec merge }
   match ← (Strata.Core.verifyProgram (Strata.Core.getProgram p).1 options).toBaseIO with
   | .ok rs =>
     for r in rs do
@@ -1220,7 +1220,8 @@ and `--vcgen symexec` runs it after the procedure filter and before call elimina
 
 #guard Strata.Core.passCFGLoopElim.phase.name == "cfgLoopElim"
 #guard ((Core.transformPipelinePhases
-    { Core.VerifyOptions.default with symExec := some .always }).map (·.phase.name)).take 4 ==
+    { Core.VerifyOptions.default with vcgen := .symexec .always }).map
+      (·.phase.name)).take 4 ==
   ["hoistNondetChoices", "typeCheck", "cfgLoopElim", "callElim"]
 #guard !((Core.transformPipelinePhases).any (·.phase.name == "cfgLoopElim"))
 

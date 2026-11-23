@@ -46,44 +46,6 @@ procedure P2()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: use_a1_a2
-Property: assert
-Assumptions:
-a1: x == 5
-a2: y == 2
-f1: forall y : int :: int.gt(f(y), y)
-Obligation:
-int.gt(x, y)
-
-Label: use_f1
-Property: assert
-Assumptions:
-a1: x == 5
-a2: y == 2
-f1: forall y : int :: int.gt(f(y), y)
-Obligation:
-int.gt(f(int.add(x, y)), 7)
-
-Label: use_a1_again
-Property: assert
-Assumptions:
-a1: x == 5
-a2: y == 2
-f1: forall y : int :: int.gt(f(y), y)
-Obligation:
-y == 2
-
-Label: use_a2_again
-Property: assert
-Assumptions:
-a1: x == 5
-a2: y == 2
-f1: forall y : int :: int.gt(f(y), y)
-Obligation:
-int.gt(f(y), y)
-
 ---
 info:
 Obligation: use_a1_a2
@@ -135,18 +97,6 @@ info: []
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: axiomPgm2_main_assert
-Property: assert
-Assumptions:
-f_g_ax: forall x : int ::  { f(x) }
-  f(x) == int.add(g(x), 1)
-g_ax: forall x : int ::  { g(x), f(x) }
-  g(x) == int.mul(x, 2)
-Obligation:
-int.ge(x@1, 0) ==> int.gt(f(x@1), x@1)
 
 ---
 info:

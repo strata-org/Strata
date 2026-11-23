@@ -37,25 +37,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-⚠️ [addPathCondition] Label clash detected for test, using unique label test_1.
-
-VCs:
-Label: after_double_internal
-Property: assert
-Assumptions:
-test: int.ge(n@1, 2)
-test_1: int.ge(n@1, 0)
-Obligation:
-int.ge(int.add(n@1, n@1), 4)
-
-Label: double_correct
-Property: assert
-Assumptions:
-test: int.ge(n@1, 2)
-test_1: int.ge(n@1, 0)
-Obligation:
-int.add(n@1, n@1) == int.mul(n@1, 2)
-
 ---
 info:
 Obligation: after_double_internal
