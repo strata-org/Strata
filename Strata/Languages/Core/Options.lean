@@ -163,7 +163,8 @@ def CheckLevel.options : String :=
 inductive MergeMode where
   /-- Never merge: one path per way through the procedure. -/
   | never
-  /-- Merge at every join. -/
+  /-- Merge at every join where the two paths can be merged (the merge shape checks);
+      elsewhere keep them separate. -/
   | always
   /-- Merge whenever more than `n` paths would exist (`SymExec.MergePolicy.pathsAbove`). -/
   | pathsAbove (n : Nat)

@@ -401,6 +401,32 @@ info: [tpos] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, int.gt($
 #guard_msgs (whitespace := lax) in
 #eval obls twoDecls .always
 
+-- As `twoDecls`, but `j` assigns `t` (without reading it) before the `assert` reads it: the
+-- merge keeps `t`, so the assignment finds it.
+private def twoDeclsSet := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int)
+cfg entry {
+  entry: { branch (int.gt(x, 0)) goto d1 else goto d2; }
+  d1: { var t : int := 1; branch (int.gt(x, 5)) goto a else goto b; }
+  d2: { var t : int := 1; r := 0; return; }
+  a: { r := 1; goto j; }
+  b: { r := 2; goto j; }
+  j: { t := 2; assert [tpos]: int.gt(t, 1); return; }
+};
+#end
+
+/-- info: some { finished := 3, stopped := 0, obligations := 2, merges := 0, unreached := 0 } -/
+#guard_msgs in
+#eval summary twoDeclsSet
+/-- info: some { finished := 1, stopped := 0, obligations := 1, merges := 2, unreached := 0 } -/
+#guard_msgs in
+#eval summary twoDeclsSet .always
+/-- info: [tpos] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, int.gt($__symx_0, 0)]  check: true -/
+#guard_msgs (whitespace := lax) in
+#eval obls twoDeclsSet .always
+
 /-! ## A loop runs out of budget -/
 
 -- `y` counts up to `n`: each pass round the loop forks at `loop`, one path leaving and one
@@ -1061,7 +1087,7 @@ structured run does. It also merges an exiting path at the end of the block it e
 last `if` before that end joins there (the families below), and it differs in the two cases
 pinned at the end of this section. -/
 
-/-- The join a fork at block `b` of `g` opens (`cfgShape`'s `forkSite`) on a path whose
+/-- The join a fork at block `b` of `g` opens (`cfgShape`'s `merging.joinSite`) on a path whose
     innermost open join is at block `head` (`none`: no open join): `some j` for block `j`,
     `none` for no join. -/
 private def joinOf (g : Core.DetCFG) (b : String) (head : Option String := none) :
@@ -1070,7 +1096,7 @@ private def joinOf (g : Core.DetCFG) (b : String) (head : Option String := none)
   let env : IEnv Expression := { store := IStore.ofStore (fun _ => none), factory := Core.Factory }
   match g.blocks.lookup b with
   | some blk =>
-    match (cfgShape {} g).forkSite (head.map .block) (.inBlock g b [] blk.transfer env) with
+    match (cfgShape {} g).merging.joinSite (head.map .block) (.inBlock g b [] blk.transfer env) with
     | some (.block j) => some j
     | _ => none
   | none => none
@@ -1127,11 +1153,11 @@ private def strayOnlyG := graph "a" [("a", ["b", "c"]), ("b", ["z"]), ("c", ["z"
 #guard joinOf strayOnlyG "a" == none
 
 /-- Whether a path at block `l` of `g` has left the branches of a fork that joins at block `j`
-    (`cfgShape`'s `passedJoin`). -/
+    (`cfgShape`'s `merging.passedJoin`). -/
 private def passedAt (g : Core.DetCFG) (j l : String) : Bool :=
   letI := symLang {}
   let env : IEnv Expression := { store := IStore.ofStore (fun _ => none), factory := Core.Factory }
-  (cfgShape {} g).passedJoin (.block j) (.atBlock g l env)
+  (cfgShape {} g).merging.passedJoin (.block j) (.atBlock g l env)
 
 -- `X` cannot reach `H`, so a path there has left; `P` can, so a path there has not.
 #guard passedAt clampG "H" "X" && !passedAt clampG "H" "P"

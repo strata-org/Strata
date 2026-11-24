@@ -330,6 +330,11 @@ import Strata.Languages.Core.InterpreterSound
 import Strata.Languages.Core.SymExec
 import Strata.Languages.Core.PathExplorer
 import Strata.Languages.Core.PathExplorerProps
+import Strata.Languages.Core.PathExplorerCoverage
+import Strata.Languages.Core.PathExplorerComplete
+import Strata.Languages.Core.PathExplorerObligations
+import Strata.Languages.Core.PathExplorerCollect
+import Strata.Languages.Core.PathExplorerFresh
 import Strata.Languages.Core.SymExecProps
 import Strata.Languages.Core.SymExecReplay
 import Strata.Languages.Core.SymExecReplayProps

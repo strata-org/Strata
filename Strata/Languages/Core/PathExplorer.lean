@@ -42,7 +42,11 @@ That lets the explorer
   (`infeasibleStatus`): no run follows it, so the explorer neither explores nor merges it, and
   the checks only it would reach are reported unreached.
 
-`exploreProc` sets up one procedure and calls `explore`; `symExecProgram`, the entry point of
+A client (`ExplorerClient`) can run along: the explorer keeps its state on each path, tells it about
+every step and merge, and returns every ended path with its state (`exploreWith`).
+
+`exploreProcWith` sets up one procedure and calls `exploreWith`; `exploreProc` runs it with no
+client; `symExecProgram`, the entry point of
 symbolic execution for verification, checks `symExecRequires` and runs every procedure.
 -/
 
@@ -120,6 +124,14 @@ structure Result where
       recorded on the then-branch or differs on the else-branch (`nameJoinStep`); expected to be
       0. Function-typed values, never named, are not counted. -/
   joinValuesUnnamed : Nat := 0
+  /-- Fork steps with a merge site at which no join opened, because their outcomes' path
+      conditions did not have the shape merging needs (or the step had outcomes besides the
+      two); counted per fork step. -/
+  joinsNotOpened : Nat := 0
+  /-- Joins where the merge policy agreed to merge and the merge was refused (`mergeShapeOk`, a
+      path condition shorter than the fork's plus its guard, a branch not at the join, or
+      branches binding different variables). -/
+  mergesRefused : Nat := 0
   /-- The run's start: each formal (and `old` name) with the symbol it was bound to. -/
   entry : List (CoreIdent × Expression.Expr) := []
   /-- For a structured body, the statements the run executed (precondition assumes, body,
@@ -203,7 +215,8 @@ abbrev MergePolicy := JoinView → Bool
 
 /-- Never merge: one path per way through the procedure (per-path obligations). -/
 def MergePolicy.never : MergePolicy := fun _ => false
-/-- Merge at every join. -/
+/-- Agree to merge at every join; the branches merge where they can be merged (the merge shape
+    checks) and stay separate elsewhere. -/
 def MergePolicy.always : MergePolicy := fun _ => true
 /-- Merge whenever more than `n` paths would exist without merging: the two branches plus the
     pending and finished paths. It merges only where the branches can be merged
@@ -217,13 +230,16 @@ def MergePolicy.ofMode : MergeMode → MergePolicy
   | .always => MergePolicy.always
   | .pathsAbove n => MergePolicy.pathsAbove n
 
-/-- Where the branches of a fork meet again. -/
+/-- A point of a body where paths meet: where the branches of a fork meet again (a join), or
+    where a branch's region ends. -/
 inductive JoinSite where
-  /-- The end of the statement whose configuration has `n` sequence and block contexts above it:
-      an `if`, or the labelled block around it that catches the `exit`s of a branch that
-      always exits (`ifJoinDepth`). -/
+  /-- The end of the statement whose configuration has `n` sequence and block contexts above
+      it: for a join, an `if` or the labelled block around it that catches the `exit`s of a
+      branch that always exits (`ifJoinDepth`); for a region end, see `region`. -/
   | depth (n : Nat)
-  /-- The CFG block `label` where the fork's branches meet (`cfgShape` says which block). -/
+  /-- The start of CFG block `label`: for a join, where the fork's branches meet; for a region
+      end, the branching block's immediate post-dominator, counting a block that assumes
+      literal `false` as reaching no block (`cfgShape`, `cutAssumeFalse`). -/
   | block (label : String)
   deriving BEq, Repr
 
@@ -247,25 +263,172 @@ structure Join where
       numbered below it (`Def.idx`), those its branches add from it on. -/
   baseNext : Nat := 0
 
-/-- Worklist entry: configuration, path state, node, remaining step budget, and the open joins
-    of the forks it descends from (innermost first). -/
-structure Entry (C : Type) where
+/-! ## Clients
+
+A client is an analysis that runs along with the explorer. It keeps its own state on each path, and
+the explorer tells it about every step (`ExplorerClient.step`, with a `StepInfo`) and every merge
+(`ExplorerClient.merge`). Each outcome of a step starts from the path's client state: a client that
+watches steps gets its state after that outcome (`step` with the outcome's `StepInfo`), so the two
+outcomes of a fork can differ; otherwise both get a copy. At a merge, the explorer decides whether
+the two paths merge, and the client decides what its state becomes when they do
+(`ExplorerClient.merge`). The client state does not change which outcomes a step has, nor whether
+paths merge. -/
+
+/-- Which side of a branch an outcome took: `thenSide` where the guard holds (an `if`'s
+    then-branch, a loop's body, a CFG jump's first target), `elseSide` where it does not. -/
+inductive BranchSide where
+  | thenSide
+  | elseSide
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The side a branch takes when its guard evaluates to the given Boolean. -/
+def BranchSide.ofBool : Bool → BranchSide
+  | true => .thenSide
+  | false => .elseSide
+
+/-- What the explorer tells a client about a branch the step evaluated. -/
+structure BranchInfo where
+  /-- The condition as the program writes it, over program variables. -/
+  source : Expression.Expr
+  /-- The condition over the path's symbols: at a fork, the guard the then-side's path condition
+      adds; otherwise the condition evaluated on the path's store, over the path's named values
+      (`Memo.rewrite`), as `branch` records a guard. -/
+  guard : Expression.Expr
+  /-- Whether both sides continue from this step. -/
+  forked : Bool
+  /-- The side this outcome took. At a fork it is read off the outcome's order (`branch` gives the
+      then-side first), so it is right as long as a fork has exactly two continuing outcomes. -/
+  side : BranchSide
+  /-- The id of the branch's region: the code from the branch to the first point every path from
+      it that continues reaches (`StepView.regionEnd`; a path ends at a CFG block that assumes
+      literal `false`). An outcome that reaches that point lists the id in
+      `StepInfo.left`. That the point computed is the first every path reaches is not proved
+      (`computePostIdoms` for CFG bodies, `region` for structured ones). -/
+  region : Nat
+  /-- The variables the code of the branch's region writes (`init`, `set`, `havoc`), from either
+      side of the branch up to the region's end, or to the end of the body if the region has none
+      (`StepView.regionWrites`); each once. A path that takes one side may skip writes the other
+      side makes. -/
+  writes : List CoreIdent
+
+/-- What the explorer tells a client about one outcome of one step. -/
+structure StepInfo where
+  /-- The command the step ran, if it ran one. -/
+  cmd? : Option Command
+  /-- The outcome's store; for a stopped outcome, the store before the step. -/
+  store : IStore Expression
+  /-- The symbols the step created, oldest first. -/
+  created : List Expression.Expr
+  /-- The definitions the step made, newest first: each large assigned value named by a symbol
+      (`nameValue`), which then stands for the value in the outcome's store. A value the path
+      named before keeps its earlier symbol and is not defined again. -/
+  defs : List Def
+  /-- Set when the step evaluated a branch condition (`StepView.branchAt`): an `if`'s or a
+      loop's guard, or the condition of a CFG jump other than a `goto` (also one whose two
+      targets are the same block: its outcomes still differ in their path conditions). -/
+  branch? : Option BranchInfo
+  /-- The regions (`BranchInfo.region`) whose end this outcome has just reached. -/
+  left : List Nat
+  /-- Why the path stopped, if this outcome stopped it. -/
+  stopped? : Option StopReason
+
+/-- What the explorer tells a client about a merge. -/
+structure MergeInfo where
+  /-- The fork's guard: the then-side's paths are those where it holds. -/
+  guard : Expression.Expr
+  /-- The definitions the merge made, newest first (`nameJoinValues`): a fresh symbol, defined as
+      `if guard then a else b`, for each value that differs between the sides and has the same
+      recorded type on both and no function type; equal merged values share one symbol. The
+      symbol then stands for the value in the merged store; a value left unnamed stays there as
+      the `if`. -/
+  defs : List Def
+
+/-- A client with state `σ` on each path. -/
+structure ExplorerClient (σ : Type) where
+  /-- The state at the start of a run, from the formals (and, for in-out parameters, their `old`
+      names) and the symbols they are bound to. -/
+  init : List (CoreIdent × Expression.Expr) → σ
+  /-- The state after a step, from the step's outcome and the state before it, called once per
+      outcome of every step. `none`: the client does not watch steps; the explorer then builds
+      no `StepInfo` and keeps no regions, and the state changes only at merges. -/
+  step : Option (StepInfo → σ → σ) := none
+  /-- The state of a merged path, from what the merge did (`MergeInfo`: the fork's guard and the
+      definitions of the merged values) and the states of the then-side and the else-side. No
+      default: a client that tracks something per path must say how the two sides' states
+      combine; `fun _ a _ => a`, for one, keeps only the then-side's state, which is wrong for a
+      fact about each path. -/
+  merge : MergeInfo → σ → σ → σ
+
+/-- The client that keeps no state. -/
+def ExplorerClient.unit : ExplorerClient Unit := { init := fun _ => (), merge := fun _ _ _ => () }
+
+/-- A path that ended: its node and status, its environment (for a stopped path, the one before
+    the step that stopped it; for a path a step ended as infeasible, the one after it), its path
+    state (after the last step, also for a stopped path) and its client state at the end. A path
+    that merged does not end. -/
+structure Ended (σ : Type) where
+  node : Nat
+  status : NodeStatus
+  env : IEnv Expression
+  st : PathState
+  client : σ
+
+/-- An obligation with the client state of its path at the check: the state after
+    `ExplorerClient.step` on the outcome that recorded it. `node` and `index` say where the
+    obligation is in the path tree (`Result.nodes[node].obls[index]`). -/
+structure ClientObl (σ : Type) where
+  node : Nat
+  index : Nat
+  obl : Obl
+  client : σ
+
+/-- What `exploreWith` returns. -/
+structure Explored (σ : Type) where
+  /-- The path tree. -/
+  result : Result
+  /-- The paths that ended, in the order they ended (empty with `collect := false`). -/
+  ended : Array (Ended σ) := #[]
+  /-- The obligations the paths recorded, each with its client state, in the order recorded
+      (empty with `collect := false`). -/
+  obls : Array (ClientObl σ) := #[]
+  /-- The next unused symbol index. -/
+  next : Nat
+
+/-- A store of a symbolic run as a store of Core's interpreter language: the same base and
+    writes. -/
+def IStore.ofSym {scfg : ExploreCfg} (σ : @IStore Expression (symLang scfg)) : IStore Expression :=
+  { base := @IStore.base Expression (symLang scfg) σ,
+    writes := @IStore.writes Expression (symLang scfg) σ }
+
+/-- An environment of a symbolic run as an environment of Core's interpreter language. -/
+def IEnv.ofSym {scfg : ExploreCfg} (e : @IEnv Expression (symLang scfg)) : IEnv Expression :=
+  { store := IStore.ofSym (@IEnv.store Expression (symLang scfg) e),
+    factory := @IEnv.factory Expression (symLang scfg) e }
+
+/-- A branch's region still open on a path: its id (`BranchInfo.region`) and its end (`none`:
+    it lasts to the path's end). -/
+structure OpenRegion where
+  id : Nat
+  site : Option JoinSite
+
+/-- Worklist entry: configuration, path state, node, remaining step budget, the open joins of
+    the forks it descends from (innermost first), the client state, and the open regions (kept
+    only for a client that watches steps). -/
+structure Entry (C σ : Type) where
   cfg : C
   st : PathState
   node : Nat
   budget : Nat
   joins : List Join := []
+  client : σ
+  regions : List OpenRegion := []
 
 /-- The outcomes of one engine step, each with its path state. -/
 abbrev Outcomes (C : Type) : Type := List (Out C × PathState)
 
-/-- What the explorer needs to know about a kind of configuration `C` run under `symLang scfg`:
-    a structured body's (`structuredShape`) or a CFG body's (`cfgShape`). -/
-structure ProcBodyShape (scfg : ExploreCfg) (C : Type) where
-  /-- One engine step in `ForkM`, at step budget `fuel`. -/
-  step : Nat → C → ForkM C
-  /-- How a path at this configuration has ended (`finished`, `unmatchedExit`), if it has. -/
-  ended : C → Option NodeStatus
+/-- How a kind of configuration `C` lets the explorer merge paths: where a fork's branches meet
+    again, and how a path's environment is read and replaced there. -/
+structure JoinShape (scfg : ExploreCfg) (C : Type) where
   /-- Where the branches meet if the step at this configuration forks into two continuing
       paths, given the path's innermost open join (`none` if it has none); `none` if such a
       fork opens no join. A path's open joins are innermost first. `placeF` tests only the
@@ -273,7 +436,7 @@ structure ProcBodyShape (scfg : ExploreCfg) (C : Type) where
       bodies and acyclic CFGs (`cfgShape` clamps a join to the innermost open one). In a CFG
       with a cycle a path can reach an outer join while an inner one is open; it is not stopped
       there, so the outer fork's branches are not merged. -/
-  forkSite : Option JoinSite → C → Option JoinSite
+  joinSite : Option JoinSite → C → Option JoinSite
   /-- Whether a path at this configuration has reached the join at the site. -/
   atJoin : JoinSite → C → Bool
   /-- Whether a path at this configuration has left the fork's branches without reaching the
@@ -283,18 +446,71 @@ structure ProcBodyShape (scfg : ExploreCfg) (C : Type) where
   joinEnv : C → Option (@IEnv Expression (symLang scfg))
   /-- The configuration with the environment at its join replaced. -/
   setJoinEnv : C → @IEnv Expression (symLang scfg) → C
-  /-- The environment a branch brings to a merge at the site; it may leave out variables no
-      later step can read. -/
-  forMerge : JoinSite → @IEnv Expression (symLang scfg) → @IEnv Expression (symLang scfg)
+  /-- The environment a branch brings to a merge at the site: the branch's environment without
+      the variables it drops there. Only `cfgShape` drops any: a CFG's locals out of scope at
+      the join, which no later step reads; that rests on unproved facts (`cfgShape` says
+      which). `structuredShape` drops none. -/
+  dropAtJoin : JoinSite → @IEnv Expression (symLang scfg) → @IEnv Expression (symLang scfg)
+
+/-- No joins: no fork opens a join, so paths never merge, whatever the merge policy
+    (`MergePolicy`), and no fork counts in `Result.joinsNotOpened`. -/
+def JoinShape.noJoins {scfg : ExploreCfg} {C : Type} : JoinShape scfg C where
+  joinSite := fun _ _ => none
+  atJoin := fun _ _ => false
+  passedJoin := fun _ _ => false
+  joinEnv := fun _ => none
+  setJoinEnv := fun c _ => c
+  dropAtJoin := fun _ e => e
+
+/-- What one step at a configuration of kind `C` does, seen from outside: the command it runs,
+    the branch it evaluates, where that branch's region ends and what the region writes. The
+    explorer builds clients' `StepInfo` and `BranchInfo` from it. -/
+structure StepView (C : Type) where
+  /-- The command the step at this configuration runs, if it runs one. -/
+  cmdAt : C → Option Command
+  /-- The condition the step at this configuration evaluates to choose between two successors:
+      an `if`'s or a loop's guard, or the condition of a CFG jump other than a `goto` (also one
+      whose two targets are the same block). -/
+  branchAt : C → Option Expression.Expr
+  /-- Where the region of the branch at this configuration ends: the first point every path
+      from it that continues reaches (in a CFG body, a block that assumes literal `false` reaches
+      no block, as a path ends there). `none` if no such point is known; the region then lasts to
+      the path's end. -/
+  regionEnd : C → Option JoinSite
+  /-- The variables the code from the branch at this configuration to its region's end writes,
+      on either side (`BranchInfo.writes`). -/
+  regionWrites : C → List CoreIdent
+  /-- Whether a path at this configuration has reached the region end at the site. -/
+  atRegionEnd : JoinSite → C → Bool
+
+/-- What the explorer needs to know about a kind of configuration `C` run under `symLang scfg`:
+    a structured body's (`structuredShape`) or a CFG body's (`cfgShape`). Its fields are
+    stepping (`step`, `ended`, `env`, the checks a step skips, `skippedObls`, and the variable
+    a step declares, `declares`), merging
+    (`merging : JoinShape`) and the step view (`view : StepView`). Only merging has a default
+    (`JoinShape.noJoins`): a shape without merging explores every path separately, which costs
+    work and may reach the path limit (`ExploreCfg.maxPaths`) sooner, but tells clients and the
+    tree nothing false; a missing step-view field would silently tell clients less. -/
+structure ProcBodyShape (scfg : ExploreCfg) (C : Type) where
+  /-- One engine step in `ForkM`, at step budget `fuel`. -/
+  step : Nat → C → ForkM C
+  /-- How a path at this configuration has ended (`finished`, `unmatchedExit`), if it has. -/
+  ended : C → Option NodeStatus
+  /-- The environment the step at this configuration reads. -/
+  env : C → @IEnv Expression (symLang scfg)
   /-- The obligations for checks a step at this configuration, with these outcomes and this
       path condition, skips: a structured body's `if` at a decided guard (`deadBranchObls`). A
       CFG body has none. The other checks no path reached, in either kind of body, are added
       after the run (`Result.addUnreached`). -/
-  deadObls : C → Outcomes C → List (String × Expression.Expr) → List Obl
+  skippedObls : C → Outcomes C → List (String × Expression.Expr) → List Obl
   /-- The variable the next step at this configuration declares, with its declared type, if
       that step runs an `init` with a monotype (`initDecl?`): the explorer records it in the
       path's `PathState.types` before the step (`stepPath`). -/
   declares : C → Option (CoreIdent × LMonoTy)
+  /-- How paths merge (`JoinShape`); by default they never do. -/
+  merging : JoinShape scfg C := .noJoins
+  /-- What each step does, seen from outside (`StepView`), for clients. -/
+  view : StepView C
 
 /-- The variable a command declares and its declared type, if the command is an `init` whose
     type is a monotype. -/
@@ -476,6 +692,59 @@ private def ifJoinDepth {scfg : ExploreCfg} (head : Option JoinSite) (c : StmtCo
   | some (.depth h) => if site < h then d else site
   | _ => site
 
+/-- A context around the innermost configuration: a sequence context with the statements still
+    to run after its inner one, a stack of sequence contexts with no statements left (`seqs`), or
+    a block with its label. -/
+private inductive Frame where
+  | seq (rest : List Statement)
+  | seqs
+  | block (label : Option String)
+
+/-- The contexts around the innermost configuration, innermost first, each with the number of
+    sequence and block contexts above it. -/
+private def framesOf {scfg : ExploreCfg} (c : StmtConfig scfg) (n : Nat := 0)
+    (acc : List (Frame × Nat) := []) : List (Frame × Nat) :=
+  letI := symLang scfg
+  match c with
+  | .seq i rest => framesOf i (n + 1) ((.seq rest, n) :: acc)
+  | .seqs i _ => framesOf i (n + 1) ((.seqs, n) :: acc)
+  | .block l _ i => framesOf i (n + 1) ((.block l, n) :: acc)
+  | _ => acc
+
+/-- The region of the `if` with branches `t` and `e` at `c` (for a loop, `t` is the body and `e`
+    is empty): where it ends, as a number of sequence and block contexts above it, and its
+    statements. It ends at the end of the `if` if no `exit` in `t` or `e` leaves it; otherwise at
+    the end of the innermost enclosing context that catches every such `exit` and every `exit`
+    of the statements after the `if` within it (`Block.checkExitsCoveredByBlocks`). Its
+    statements are `t`, `e` and, in each context the walk passes, the statements after the
+    region so far. `none` for the end if no context catches them all; the statements then run
+    to the body's end. -/
+private def region {scfg : ExploreCfg} (c : StmtConfig scfg) (t e : List Statement) :
+    Option Nat × List Statement :=
+  let covered (us : List (List String × List Statement)) : Bool :=
+    us.all fun (ls, ss) => Block.checkExitsCoveredByBlocks ls ss
+  let rec walk : List (Frame × Nat) → List (List String × List Statement) →
+      Option Nat × List (List String × List Statement)
+    | [], us => (none, us)
+    | (f, n) :: fs, us =>
+      let us := match f with
+        | .seq rest => us ++ [([], rest)]
+        | .block (some l) => us.map fun (ls, ss) => (l :: ls, ss)
+        | _ => us
+      if covered us then (some n, us) else walk fs us
+  let us := [([], t), ([], e)]
+  let r := if covered us then (some (wrapperDepth c), us) else walk (framesOf c) us
+  (r.1, r.2.flatMap (·.2))
+
+/-- `xs` without repeats, in the order of their first occurrence. -/
+private def firstOccurrences (xs : List CoreIdent) : List CoreIdent :=
+  (xs.foldl (fun (seen, out) x => if seen.contains x then (seen, out) else
+    (seen.insert x, out.push x)) ((∅ : Std.HashSet CoreIdent), (#[] : Array CoreIdent))).2.toList
+
+/-- The variables statements `ss` write, each once. -/
+private def stmtsWrites (ss : List Statement) : List CoreIdent :=
+  firstOccurrences (Block.modifiedOrDefinedVars ss false)
+
 /-- Structured configurations: `stepInterp` steps; a fork at an `if` joins where its branches
     first meet: the end of the `if`, or, when a branch always exits, the end of the labelled
     block that catches its `exit`s (`ifJoinDepth`); a path leaves the branches without reaching
@@ -489,24 +758,45 @@ def structuredShape (scfg : ExploreCfg) : ProcBodyShape scfg (StmtConfig scfg) :
       | .terminal _ => some .finished
       | .exiting l _ => some (.unmatchedExit l)
       | _ => none
-    forkSite := fun head c => match deepest c with
-      | .stmt (.ite _ t e _) _ => some (.depth (ifJoinDepth head c (wrapperDepth c) t e))
-      | _ => none
-    atJoin := fun
-      | .depth d, c => stmtAtJoin d c
-      | _, _ => false
-    passedJoin := fun
-      | .depth d, c => wrapperDepth c ≤ d && !stmtAtJoin d c
-      | _, _ => false
-    joinEnv := fun c => match deepest c with
-      | .terminal e => some e
-      | _ => none
-    setJoinEnv := fun c e => replaceDeepest c (.terminal e)
-    forMerge := fun _ e => e
-    deadObls := deadBranchObls
+    env := IConfig.getEnv
+    skippedObls := deadBranchObls
     declares := fun c => match deepest c with
       | .stmt (.cmd cmd) _ => initDecl? cmd
-      | _ => none }
+      | _ => none
+    merging :=
+      { joinSite := fun head c => match deepest c with
+          | .stmt (.ite _ t e _) _ => some (.depth (ifJoinDepth head c (wrapperDepth c) t e))
+          | _ => none
+        atJoin := fun
+          | .depth d, c => stmtAtJoin d c
+          | _, _ => false
+        passedJoin := fun
+          | .depth d, c => wrapperDepth c ≤ d && !stmtAtJoin d c
+          | _, _ => false
+        joinEnv := fun c => match deepest c with
+          | .terminal e => some e
+          | _ => none
+        setJoinEnv := fun c e => replaceDeepest c (.terminal e)
+        dropAtJoin := fun _ e => e }
+    view :=
+      { cmdAt := fun c => match deepest c with
+          | .stmt (.cmd cmd) _ => some cmd
+          | _ => none
+        branchAt := fun c => match deepest c with
+          | .stmt (.ite (.det g) _ _ _) _ => some g
+          | .stmt (.loop (.det g) _ _ _ _) _ => some g
+          | _ => none
+        regionEnd := fun c => match deepest c with
+          | .stmt (.ite _ t e _) _ => (region c t e).1.map .depth
+          | .stmt (.loop _ _ _ body _) _ => (region c body []).1.map .depth
+          | _ => none
+        regionWrites := fun c => match deepest c with
+          | .stmt (.ite _ t e _) _ => stmtsWrites (region c t e).2
+          | .stmt (.loop _ _ _ body _) _ => stmtsWrites (region c body []).2
+          | _ => []
+        atRegionEnd := fun
+          | .depth d, c => wrapperDepth c < d || stmtAtJoin d c
+          | _, _ => false } }
 
 /-! ## CFG configurations -/
 
@@ -567,6 +857,41 @@ private def nestJoin (reaches : String → String → Bool) (acyclic : Bool) (he
   | some (.block h) => if acyclic && !reaches x h then .block h else .block x
   | _ => .block x
 
+/-- Whether the jump `condGoto g t e` is a `goto` (`DetTransferCmd.goto`): its targets are the
+    same block and its guard is literal `true`. Any other jump evaluates its guard. -/
+private def isGoto {L : Type} [BEq L] (g : Expression.Expr) (t e : L) : Bool :=
+  t == e && LExpr.isTrue _ g
+
+/-- The variables the blocks of a CFG (`blocks`, by label; `size` of them) reachable from
+    `starts` without entering block `stop` write, each once. -/
+private def blocksWrites
+    (blocks : Std.HashMap String (Imperative.DetBlock String Command Expression)) (size : Nat)
+    (stop : Option String) (starts : List String) : List CoreIdent :=
+  let succs (b : Imperative.DetBlock String Command Expression) : List String :=
+    match b.transfer with
+    | .condGoto _ t e _ => [t, e]
+    | .finish _ => []
+  -- Each block is expanded once; each expansion adds at most two labels.
+  let rec go : Nat → List String → Std.HashSet String → Array CoreIdent → Array CoreIdent
+    | 0, _, _, acc => acc
+    | _, [], _, acc => acc
+    | n + 1, l :: ls, seen, acc =>
+      if seen.contains l || stop == some l then go n ls seen acc else
+      match blocks.get? l with
+      | some b => go n (succs b ++ ls) (seen.insert l)
+          (acc ++ (b.cmds.flatMap Command.modifiedOrDefinedVars).toArray)
+      | none => go n ls (seen.insert l) acc
+  firstOccurrences (go (starts.length + 2 * size + 1) starts {} #[]).toList
+
+/-- `g` with each block that has a command `assume false` (literal `false`) jumping to itself:
+    a path that runs it ends there (`infeasibleStatus`), so for its region ends the block reaches
+    neither its successors nor the end of the body. -/
+private def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
+  { g with blocks := g.blocks.map fun (l, b) =>
+      if b.cmds.any (fun | .cmd (.assume _ e _) => LExpr.isFalse _ e | _ => false) then
+        (l, { b with transfer := .goto l })
+      else (l, b) }
+
 /-- CFG configurations of the CFG `g`: `stepInterpCFG` steps. Where a fork at the end of block
     `B`, with successors `t` and `e`, joins:
 
@@ -584,10 +909,19 @@ private def nestJoin (reaches : String → String → Bool) (acyclic : Bool) (he
     At a merge at block `J`, each branch leaves out the locals that no block dominating `J`
     declares (`computeDominators`): the CFG type checker (`CFG.typeCheck`) scopes each local to
     the blocks its declaring block dominates and refuses a declaration on a cycle, so no step
-    from `J` on reads them. -/
+    from `J` on reads or assigns them before a block declares them again. That last step is not
+    proved: it needs `computeDominators` to report exactly the true dominators: the reported
+    ones dominate (what the type checker assumes, also unproved; `CFGDominators`), and none of
+    `J`'s is missed. -/
 def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockConfig scfg) :=
   letI := symLang scfg
   let ipdoms := g.computePostIdoms
+  -- Region ends: immediate post-dominators of `g` with no edge out of a block that assumes
+  -- literal `false`. Joins keep `g`'s own (`ipdoms`).
+  let cut := cutAssumeFalse g
+  let regionIpdoms := cut.computePostIdoms
+  let cutBlocks : Std.HashMap String (Imperative.DetBlock String Command Expression) :=
+    .ofList cut.blocks
   let dom := g.computeDominators
   let decls := (g.blocks.map fun (d, b) => (d, WF.blockInitVars b)).filter (!·.2.isEmpty)
   -- Per block, the locals a merge there leaves out, computed at the first merge there.
@@ -613,34 +947,55 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
     ended := fun
       | .terminal _ => some .finished
       | _ => none
-    forkSite := fun
-      | head, .inBlock _ l [] (.condGoto ..) _ =>
-        (joinAt[l]?.map (·.get)).join.map (nestJoin reaches acyclic head)
-      | _, _ => none
-    atJoin := fun
-      | .block j, .atBlock _ l _ => l == j
-      | _, _ => false
-    passedJoin := fun
-      | .block j, .atBlock _ l _ | .block j, .inBlock _ l .. => acyclic && !reaches l j
-      | _, _ => false
-    joinEnv := fun
-      | .atBlock _ _ e | .terminal e => some e
-      | _ => none
-    setJoinEnv := fun
-      | .atBlock g' l _, e => .atBlock g' l e
-      | .terminal _, e => .terminal e
-      | c, _ => c
-    forMerge := fun
-      | .block j, e =>
-        let out := match outAt[j]? with
-          | some out => out.get
-          | none => localsOutOfScope dom decls j
-        { e with store := e.store.drop out }
-      | _, e => e
-    deadObls := fun _ _ _ => []
+    env := ICFGConfig.env
+    skippedObls := fun _ _ _ => []
     declares := fun
       | .inBlock _ _ (cmd :: _) _ _ => initDecl? cmd
-      | _ => none }
+      | _ => none
+    merging :=
+      { joinSite := fun
+          | head, .inBlock _ l [] (.condGoto ..) _ =>
+            (joinAt[l]?.map (·.get)).join.map (nestJoin reaches acyclic head)
+          | _, _ => none
+        atJoin := fun
+          | .block j, .atBlock _ l _ => l == j
+          | _, _ => false
+        passedJoin := fun
+          | .block j, .atBlock _ l _ | .block j, .inBlock _ l .. => acyclic && !reaches l j
+          | _, _ => false
+        joinEnv := fun
+          | .atBlock _ _ e | .terminal e => some e
+          | _ => none
+        setJoinEnv := fun
+          | .atBlock g' l _, e => .atBlock g' l e
+          | .terminal _, e => .terminal e
+          | c, _ => c
+        dropAtJoin := fun
+          | .block j, e =>
+            let out := match outAt[j]? with
+              | some out => out.get
+              | none => localsOutOfScope dom decls j
+            { e with store := e.store.drop out }
+          | _, e => e }
+    view :=
+      { cmdAt := fun
+          | .inBlock _ _ (cmd :: _) _ _ => some cmd
+          | _ => none
+        branchAt := fun
+          | .inBlock _ _ [] (.condGoto g t e _) _ => if isGoto g t e then none else some g
+          | _ => none
+        regionEnd := fun
+          | .inBlock _ l [] (.condGoto g t e _) _ =>
+            if isGoto g t e then none else (regionIpdoms.get? l).join.map .block
+          | _ => none
+        regionWrites := fun
+          | .inBlock _ l [] (.condGoto c t e _) _ =>
+            if isGoto c t e then [] else
+            blocksWrites cutBlocks cut.blocks.length (regionIpdoms.get? l).join [t, e]
+          | _ => []
+        atRegionEnd := fun
+          | .block j, .atBlock _ l _ => l == j
+          | _, _ => false } }
 
 /-! ## Merging -/
 
@@ -754,8 +1109,8 @@ def symType? : Expression.Expr → Option LMonoTy
   | _ => none
 
 /-- The state `nameJoinValues` threads through a join's merged values: the store, the
-    definitions, the symbol counter, the number of values left unnamed for want of a type, and
-    the values named so far with their symbols. -/
+    definitions, the symbol counter, the number of values left unnamed (no type recorded, or the
+    branches recorded different types), and the values named so far with their symbols. -/
 abbrev NameAcc (scfg : ExploreCfg) : Type :=
   @IStore Expression (symLang scfg) × List Def × Nat × Nat ×
     List (Expression.Expr × Expression.Expr)
@@ -800,10 +1155,11 @@ def nameJoinStep {scfg : ExploreCfg} (ta tb : Std.TreeMap CoreIdent LMonoTy iden
     counter, so that no other symbol of the run has a number counted here; the path state's
     counter becomes the one after the symbols used, and its memo (`PathState.memo`) records the
     new definitions, so a later assignment of an equal value reads the join's symbol. Also
-    returns how many values were left unnamed for want of a type, and that counter. -/
--- TODO: prove that naming preserves meaning: every model of the path condition extends, giving
--- each new symbol its definition's value, to one under which the named store denotes what the
--- unnamed one does.
+    returns how many values were left unnamed (no type recorded, or the branches recorded
+    different types), and that counter. Naming keeps the meaning: every valuation under which
+    the path condition and the definitions are true extends, giving each new symbol its
+    definition's value, to one under which the new definitions are true too and the named store
+    denotes what the unnamed one does (`nameJoinValues_meaning`). -/
 def nameJoinValues {scfg : ExploreCfg} (next : Nat) (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (diffs : List (CoreIdent × Expression.Expr))
     (env : @IEnv Expression (symLang scfg)) (st : PathState) :
@@ -816,21 +1172,24 @@ def nameJoinValues {scfg : ExploreCfg} (next : Nat) (ta tb : Std.TreeMap CoreIde
     r.2.2.2.1, r.2.2.1)
 
 /-- Merge the two branches of fork `j` at its join (`a` the then-branch, `b` the else-branch):
-    the environments each brings to the merge (`ProcBodyShape.forMerge`) merged by `mergeEnvs`,
+    the environments each brings to the merge (`JoinShape.dropAtJoin`) merged by `mergeEnvs`,
     with the merged values named by fresh symbols counted from the explorer's counter `next`
-    (`nameJoinValues`), at the then-branch's configuration. Also returns the number of
-    differing variables, the number left unnamed, and the counter after the merge. `none`
-    if a branch is not at a join, or `mergeEnvs` refuses. -/
-def mergeBranches {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (j : Join)
-    (next : Nat) (a b : Entry C) :
-    Option (Entry C × Nat × Nat × Nat) :=
-  match sh.joinEnv a.cfg, sh.joinEnv b.cfg with
+    (`nameJoinValues`), at the then-branch's configuration. The client state and regions are
+    the then-branch's; `joinBranchesF` replaces them with the merged ones. Also returns the
+    number of differing variables, the number left unnamed, and the counter after the merge.
+    `none` if a branch is not at a join, or `mergeEnvs` refuses. -/
+def mergeBranches {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (j : Join)
+    (next : Nat) (a b : Entry C σ) :
+    Option (Entry C σ × Nat × Nat × Nat) :=
+  match sh.merging.joinEnv a.cfg, sh.merging.joinEnv b.cfg with
   | some ea, some eb =>
-    match mergeEnvs j (sh.forMerge j.site ea) (sh.forMerge j.site eb) a.st b.st with
+    match mergeEnvs j (sh.merging.dropAtJoin j.site ea) (sh.merging.dropAtJoin j.site eb) a.st
+        b.st with
     | some (env, st, ds) =>
       let named := nameJoinValues next a.st.types b.st.types ds env st
-      some ({ cfg := sh.setJoinEnv a.cfg named.1, st := named.2.1, node := a.node,
-              budget := min a.budget b.budget, joins := a.joins.drop 1 },
+      some ({ cfg := sh.merging.setJoinEnv a.cfg named.1, st := named.2.1, node := a.node,
+              budget := min a.budget b.budget, joins := a.joins.drop 1, client := a.client,
+              regions := a.regions },
             ds.length, named.2.2.1, named.2.2.2)
     | none => none
   | _, _ => none
@@ -839,8 +1198,8 @@ def mergeBranches {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (j 
 
 /-- The explorer's state. A path inside a fork's branches is one whose `joins` still lists that
     fork. -/
-structure DState (C : Type) where
-  work : List (Entry C)
+structure DState (C σ : Type) where
+  work : List (Entry C σ)
   nodes : Array Node
   steps : Nat := 0
   next : Nat
@@ -849,16 +1208,47 @@ structure DState (C : Type) where
       join). -/
   inBranches : Array Nat := #[]
   /-- Per fork: the paths waiting at its join. -/
-  waiting : Array (List (Entry C)) := #[]
+  waiting : Array (List (Entry C σ)) := #[]
   /-- How many paths wait at joins: the total length of the lists in `waiting`. -/
   waitingCount : Nat := 0
   finished : Nat := 0
   merges : Nat := 0
   /-- Merged values left unnamed at joins (`Result.joinValuesUnnamed`). -/
   joinValuesUnnamed : Nat := 0
+  /-- Fork steps with a merge site at which no join opened (`forkGuard?` gave none), counted per
+      fork step. -/
+  joinsNotOpened : Nat := 0
+  /-- Joins where the policy agreed to merge and `mergeBranches` refused. -/
+  mergesRefused : Nat := 0
   /-- The checks some path reached (`checkOf`): for each label, the metadata of the checks with
       that label. -/
   reached : Std.HashMap String (Array (MetaData Expression)) := {}
+  /-- The paths that ended, in the order they ended. -/
+  ended : Array (Ended σ) := #[]
+  /-- The next unused region id. -/
+  nextRegion : Nat := 0
+  /-- The obligations the paths recorded, each with its client state, in the order recorded. -/
+  obls : Array (ClientObl σ) := #[]
+
+/-- What the explorer fixes for a whole run: the kind of body, the client, the merge policy, the
+    procedure's name, and whether the run records its ended paths and obligations
+    (`DState.ended`, `DState.obls`). -/
+private structure Run (scfg : ExploreCfg) (C σ : Type) where
+  /-- The kind of body. -/
+  sh : ProcBodyShape scfg C
+  /-- The client. -/
+  cl : ExplorerClient σ
+  /-- Whether to merge two branches at their join (`JoinView`). -/
+  pol : MergePolicy
+  /-- The procedure's name, for the merge policy (`JoinView.proc`). -/
+  proc : String
+  /-- Whether to record the ended paths and the obligations with their client states
+      (`DState.ended`, `DState.obls`). By default the run records them, since that is what a
+      client reads. A caller that needs only the tree turns it off (`explore`, `exploreProc`).
+      A run with it off builds the
+      same tree and ends at the same symbol counter as the same run with it on
+      (`exploreWith_collect_result`, `exploreWith_collect_next`). -/
+  collect : Bool := true
 
 mutual
 /-- Place a path that just stepped: make it wait at its innermost open join if it arrived
@@ -867,29 +1257,30 @@ mutual
     on top of the same enclosing joins, and each nested `joinBranchesF` places entries with one
     join fewer, so `e.joins.length` suffices. At `0` the entry goes on the worklist as is (its
     forks are then not merged); `place` passes `e.joins.length + 1`. -/
-private def placeF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (pol : MergePolicy)
-    (proc : String) (n : Nat) (s : DState C) (e : Entry C) : DState C :=
+private def placeF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (n : Nat)
+    (s : DState C σ) (e : Entry C σ) : DState C σ :=
   match e.joins, n with
   | [], _ | _, 0 => { s with work := e :: s.work }
   | j :: js, n + 1 =>
-    if sh.atJoin j.site e.cfg then
-      joinBranchesF sh pol proc (n + 1)
+    if R.sh.merging.atJoin j.site e.cfg then
+      joinBranchesF R (n + 1)
         { s with waiting := s.waiting.modify j.fork (· ++ [e]),
                  waitingCount := s.waitingCount + 1 } j.fork
-    else if sh.passedJoin j.site e.cfg then
-      let s := joinBranchesF sh pol proc (n + 1)
+    else if R.sh.merging.passedJoin j.site e.cfg then
+      let s := joinBranchesF R (n + 1)
         { s with inBranches := s.inBranches.modify j.fork (· - 1) } j.fork
-      placeF sh pol proc n s { e with joins := js }
+      placeF R n s { e with joins := js }
     else { s with work := e :: s.work }
   termination_by 2 * n + 1
   decreasing_by all_goals (try simp only [wfParam]) <;> omega
 
 /-- When every path still inside fork `f`'s branches waits at its join: merge the two branches
     (if the policy agrees and they are mergeable), else let the waiting paths continue
-    separately. `n` bounds the joins of those paths; at `0` they go back on the worklist
+    separately. The merged path's client state is the client's `merge` of the two branches'
+    states. `n` bounds the joins of those paths; at `0` they go back on the worklist
     unmerged. -/
-private def joinBranchesF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C)
-    (pol : MergePolicy) (proc : String) (n : Nat) (s : DState C) (f : Nat) : DState C :=
+private def joinBranchesF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (n : Nat)
+    (s : DState C σ) (f : Nat) : DState C σ :=
   let ps := s.waiting[f]?.getD []
   let inside := s.inBranches[f]?.getD 0
   if ps.isEmpty || ps.length != inside then s else
@@ -898,23 +1289,23 @@ private def joinBranchesF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scf
   match n with
   | 0 => ps.foldl (fun s p => { s with work := { p with joins := p.joins.drop 1 } :: s.work }) s
   | n + 1 =>
-  let release (s : DState C) : DState C :=
-    ps.foldl (fun s p => placeF sh pol proc n s { p with joins := p.joins.drop 1 }) s
+  let release (s : DState C σ) : DState C σ :=
+    ps.foldl (fun s p => placeF R n s { p with joins := p.joins.drop 1 }) s
   match ps with
   | [p, q] =>
     match p.joins.head?, q.joins.head? with
     | some jp, some jq =>
       let (a, b) := if jp.side then (p, q) else (q, p)
       if jp.side == jq.side then release s else
-      let merged := Thunk.mk fun _ => mergeBranches sh jp s.next a b
+      let merged := Thunk.mk fun _ => mergeBranches R.sh jp s.next a b
       -- `s.waitingCount` excludes `ps`: their fork's entry is cleared above.
-      let view : JoinView := { proc, depth := a.joins.length - 1,
+      let view : JoinView := { proc := R.proc, depth := a.joins.length - 1,
                                pending := s.work.length + s.waitingCount,
                                finished := s.finished,
                                differing := Thunk.mk fun _ => (merged.get.map (·.2.1)).getD 0 }
-      if !pol view then release s else
+      if !R.pol view then release s else
       match merged.get with
-      | none => release s
+      | none => release { s with mergesRefused := s.mergesRefused + 1 }
       | some (m, _, unnamed, next) =>
         let i := s.nodes.size
         let nodes := s.nodes.push { parent := none, cond := none, startPc := m.st.pc,
@@ -923,10 +1314,14 @@ private def joinBranchesF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scf
         let nodes := nodes.modify jp.node fun n => { n with cont := some i }
         -- The merged path counts once, not twice, inside every enclosing fork's branches.
         let inBranches := m.joins.foldl (fun l j => l.modify j.fork (· - 1)) s.inBranches
-        placeF sh pol proc n { s with nodes, inBranches, merges := s.merges + 1,
-                                      joinValuesUnnamed := s.joinValuesUnnamed + unnamed,
-                                      next }
-          { m with node := i }
+        placeF R n { s with nodes, inBranches, merges := s.merges + 1,
+                            joinValuesUnnamed := s.joinValuesUnnamed + unnamed, next }
+          -- The merge's definitions are the ones numbered from the counter before it on.
+          { m with node := i,
+                   client := R.cl.merge { guard := jp.guard,
+                                          defs := m.st.defs.takeWhile (·.idx ≥ s.next) }
+                     a.client b.client,
+                   regions := a.regions ++ b.regions.filter fun r => !a.regions.any (·.id == r.id) }
     | _, _ => release s
   | _ => release s
   termination_by 2 * n
@@ -934,27 +1329,37 @@ private def joinBranchesF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scf
 end
 
 /-- `placeF` with enough fuel for the entry's joins. -/
-private def place {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (pol : MergePolicy)
-    (proc : String) (s : DState C) (e : Entry C) : DState C :=
-  placeF sh pol proc (e.joins.length + 1) s e
+private def place {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : DState C σ)
+    (e : Entry C σ) : DState C σ :=
+  placeF R (e.joins.length + 1) s e
 
-/-- A path ended (finished, stopped, out of budget or work, unmatched exit): it no longer counts
-    toward any open join. -/
-private def endPath {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (pol : MergePolicy)
-    (proc : String) (s : DState C) (e : Entry C) (st : NodeStatus) : DState C :=
-  let s := { s with nodes := setStatus s.nodes e.node st,
-                    finished := s.finished + (match st with | .finished => 1 | _ => 0) }
+/-- The record of a path that ended at entry `e` with status `status`: its node, its environment
+    and path state at `e`, and its client state. -/
+private def Ended.ofEntry {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
+    (e : Entry C σ) (status : NodeStatus) : Ended σ :=
+  { node := e.node, status, env := IEnv.ofSym (sh.env e.cfg), st := e.st, client := e.client }
+
+/-- A path ended (finished, stopped, out of budget or work, unmatched exit): set its node's
+    status and, if the run records ended paths (`Run.collect`), record it in `DState.ended`; it
+    then counts toward no open join. -/
+private def endPath {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : DState C σ)
+    (e : Entry C σ) (status : NodeStatus) : DState C σ :=
+  let en := Ended.ofEntry R.sh e status
+  let s := { s with nodes := setStatus s.nodes e.node status,
+                    finished := s.finished + (match status with | .finished => 1 | _ => 0),
+                    ended := if R.collect then s.ended.push en else s.ended }
   e.joins.foldl (fun s j =>
-    joinBranchesF sh pol proc (e.joins.length + 1)
+    joinBranchesF R (e.joins.length + 1)
       { s with inBranches := s.inBranches.modify j.fork (· - 1) } j.fork) s
 
 /-- The run's result from the explorer's state. `unreached` holds the obligations of the checks
-    skipped at a decided guard (`ProcBodyShape.deadObls`) that no path reached; the checks of
+    skipped at a decided guard (`ProcBodyShape.skippedObls`) that no path reached; the checks of
     the body no path reached at all are added by `Result.addUnreached`. -/
-private def done {C : Type} (s : DState C) : Result :=
+private def done {C σ : Type} (s : DState C σ) : Result :=
   let notReached (o : Obl) := !checkReached s.reached (checkOf o)
   { nodes := s.nodes, steps := s.steps, unreached := s.dead.toList.filter notReached,
-    reached := s.reached, merges := s.merges, joinValuesUnnamed := s.joinValuesUnnamed }
+    reached := s.reached, merges := s.merges, joinValuesUnnamed := s.joinValuesUnnamed,
+    joinsNotOpened := s.joinsNotOpened, mergesRefused := s.mergesRefused }
 
 /-- `r` with the obligations of the checks in `checks` that no path of the run reached and
     `r.unreached` does not already hold, in the order of `checks`. A run that is not complete
@@ -966,71 +1371,78 @@ def Result.addUnreached (r : Result) (checks : List Obl) : Result :=
     { r with unreached := r.unreached ++ checks.filter (fun o => !checkReached seen (checkOf o)) }
   | .notAnalyzed _ => r
 
-/-- Give every pending or waiting path its final status when the run stops early: the status
-    `ProcBodyShape.ended` gives (`finished`, or `unmatchedExit` if exiting) if it has ended, else
-    `status` (`outOfWork` when the work bound runs out, `overPathLimit` at the path limit). -/
-private def markUnfinished {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (s : DState C)
-    (status : NodeStatus := .outOfWork) : DState C :=
-  let pending := s.work ++ s.waiting.toList.flatten
-  let nodes := pending.foldl (fun ns e => setStatus ns e.node ((sh.ended e.cfg).getD status))
-    s.nodes
-  { s with nodes }
+/-- Give every pending or waiting path its final status when the run stops early, and, if
+    `collect`, record it in `DState.ended`: the status `ProcBodyShape.ended` gives (`finished`,
+    or `unmatchedExit` if exiting) if it has ended, else `status` (`outOfWork` when the work
+    bound runs out, `overPathLimit` at the path limit). -/
+private def markUnfinished {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
+    (s : DState C σ) (status : NodeStatus := .outOfWork) (collect : Bool := true) :
+    DState C σ :=
+  (s.work ++ s.waiting.toList.flatten).foldl (fun s e =>
+    let status := (sh.ended e.cfg).getD status
+    { s with nodes := setStatus s.nodes e.node status,
+             ended := if collect then s.ended.push (Ended.ofEntry sh e status) else s.ended }) s
 
 /-- Whether the run has more paths than `ExploreCfg.maxPaths` allows: finished ones plus those still
     to be explored (on the worklist or waiting at a join). -/
-def overPathLimit {scfg : ExploreCfg} {C : Type} (s : DState C) : Bool :=
+def overPathLimit {scfg : ExploreCfg} {C σ : Type} (s : DState C σ) : Bool :=
   match scfg.maxPaths with
   | some n => s.finished + s.work.length + s.waitingCount > n
   | none => false
 
 /-- Whether no path waits at any join. -/
-private def noneWaiting {C : Type} (s : DState C) : Bool :=
+private def noneWaiting {C σ : Type} (s : DState C σ) : Bool :=
   s.waiting.toList.flatten.isEmpty
 
 /-- Put every waiting path back on the worklist, unmerged and with no open joins (with correct
     counts in `inBranches` no path is left waiting once the worklist is empty). -/
-private def releaseWaiting {C : Type} (s : DState C) : DState C :=
+private def releaseWaiting {C σ : Type} (s : DState C σ) : DState C σ :=
   s.waiting.toList.flatten.foldl (fun s p => { s with work := { p with joins := [] } :: s.work })
     { s with waiting := s.waiting.map (fun _ => []), waitingCount := 0 }
 
+/-- The guard of a fork whose outcomes have the shape merging needs (`mergeEnvs_pc`): two
+    outcomes, each with the path condition `pc` plus one entry, the guard `g` on the first
+    (the then-side) and `negate g` on the second. `none` for any other outcomes. Each tail is
+    normally `pc` itself, so `ptrFastEq` usually decides it by pointer identity. -/
+private def forkGuard? {C : Type} (pc : List (String × Expression.Expr)) (outs : Outcomes C) :
+    Option Expression.Expr :=
+  match outs with
+  | [(_, sa), (_, sb)] =>
+    match sa.pc, sb.pc with
+    | (_, g) :: ta, (_, ng) :: tb =>
+      if ptrFastEq ta pc && ptrFastEq tb pc && isNegationOf ng g then some g
+      else none
+    | _, _ => none
+  | _ => none
+
 /-- Count a step's outcomes inside the forks `e` descends from, and, if the step at `e`'s
     configuration forked into two continuing paths and the fork has a join
-    (`ProcBodyShape.forkSite`), open a join for its branches; returns the joins of the outcome on
+    (`JoinShape.joinSite`), open a join for its branches; returns the joins of the outcome on
     each side (`true` for the then-branch). Every outcome inherits `e`'s joins, so each
     enclosing fork counts the outcomes beyond the first, whether or not the step opens a join.
     -/
-private def openJoin {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (s : DState C)
-    (e : Entry C) (outs : Outcomes C) : DState C × (Bool → List Join) :=
+private def openJoin {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
+    (s : DState C σ) (e : Entry C σ) (outs : Outcomes C) : DState C σ × (Bool → List Join) :=
   let okCount := outs.countP fun (o, _) => match o with | .ok _ => true | _ => false
   let inBranches := e.joins.foldl (fun l j => l.modify j.fork (· + (outs.length - 1)))
     s.inBranches
   let s := { s with inBranches }
-  -- A join opens only at a fork whose two paths a merge could accept (`mergeShapeOk`): each
-  -- side's path condition is the entry's with one entry added, the guard `g` on the
-  -- then-branch and `negate g` on the else-branch. At any other fork no join opens, so its paths
-  -- never wait for each other. Each tail is normally the entry's list itself, so `ptrFastEq`
-  -- usually decides it by pointer identity.
-  let shaped? : Option Expression.Expr := match outs with
-    | [(_, sa), (_, sb)] =>
-      match sa.pc, sb.pc with
-      | (_, g) :: ta, (_, ng) :: tb =>
-        if ptrFastEq ta e.st.pc && ptrFastEq tb e.st.pc && isNegationOf ng g then some g
-        else none
-      | _, _ => none
-    | _ => none
   if okCount != 2 then (s, fun _ => e.joins) else
-  match shaped?, sh.forkSite (e.joins.head?.map (·.site)) e.cfg with
+  -- A join opens only where merging's assumption holds (`forkGuard?`). At any other fork the
+  -- two paths are not merged.
+  match forkGuard? e.st.pc outs, sh.merging.joinSite (e.joins.head?.map (·.site)) e.cfg with
   | some thenGuard, some site =>
     let f := s.inBranches.size
     ({ s with inBranches := s.inBranches.push 2, waiting := s.waiting.push [] }, fun side =>
       { fork := f, site, side, node := e.node,
         guard := thenGuard, basePcLen := e.st.pc.length,
         baseChoices := e.st.choices.length, baseNext := e.st.next } :: e.joins)
+  | none, some _ => ({ s with joinsNotOpened := s.joinsNotOpened + 1 }, fun _ => e.joins)
   | _, _ => (s, fun _ => e.joins)
 
 /-- Put a step's outcomes in the tree: one outcome stays in the entry's node, several become
     new children of it; returns each outcome with its node and side (`true` for the first). -/
-private def placeInTree {C : Type} (nodes : Array Node) (e : Entry C) (outs : Outcomes C) :
+private def placeInTree {C σ : Type} (nodes : Array Node) (e : Entry C σ) (outs : Outcomes C) :
     Array Node × List (Out C × PathState × Nat × Bool) :=
   match outs with
   | [(o, st)] => (addObls nodes e.node st.segment, [(o, st, e.node, true)])
@@ -1054,73 +1466,196 @@ def infeasibleStatus (_before : List (String × Expression.Expr))
   | (label, c) :: _ => if LExpr.isFalse _ c then some (.infeasible label) else none
   | [] => none
 
-/-- Continue one outcome of `e`'s step at node `i` with step budget `b` and open joins `joins`:
-    `place` it if it continues, `endPath` it if it stopped or is infeasible
-    (`infeasibleStatus`). -/
-private def placeOutcome {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C)
-    (pol : MergePolicy)
-    (proc : String) (s : DState C) (e : Entry C) (b : Nat) (joins : List Join) (o : Out C)
-    (st : PathState) (i : Nat) : DState C :=
+/-- What the step at `e` tells a client about its branch, for the outcome that is the first of the
+    step's outcomes if `first`, with region id `region`. `none` if the step evaluates no branch
+    condition (`branchAt`), or if it has fewer than two continuing outcomes and the condition does
+    not evaluate or its side cannot be read off (below). The guard is the one the then-side's path
+    condition adds at a fork with the shape merging needs (`forkGuard?`), else the condition
+    evaluated on `e`'s store, over the path's named values (`Memo.rewrite`). At a fork the first
+    outcome is the then-side (`branch` gives the then-side first). Otherwise the side is the one
+    the engine decides, read off the engine's own two stages (`resolveGuard`, `stepInterpCFG`): a
+    Boolean literal (`InterpLang.boolLit?`), else the one outcome of `branch` on `e`'s path
+    condition. -/
+private def branchInfo {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
+    (e : Entry C σ) (outs : Outcomes C) (first : Bool) (region : Nat) : Option BranchInfo :=
+  letI := symLang scfg
+  (sh.view.branchAt e.cfg).bind fun g =>
+  let env := sh.env e.cfg
+  -- Evaluated only where the fork's own guard is not available.
+  let evaluated (_ : Unit) := symEval scfg env.factory env.store.get g
+  let okCount := outs.countP fun (o, _) => match o with | .ok _ => true | _ => false
+  if okCount ≥ 2 then
+    let guard := match forkGuard? e.st.pc outs with
+      | some fg => fg
+      | none => e.st.memo.rewrite ((evaluated ()).getD g)
+    some { source := g, guard, forked := true, side := .ofBool first, region,
+           writes := sh.view.regionWrites e.cfg }
+  else
+    let decided (v : Expression.Expr) : Option BranchSide :=
+      match InterpLang.boolLit? (P := Expression) v with
+      | some b => some (.ofBool b)
+      | none =>
+        match @InterpEffects.branch Expression (symLang scfg) ForkM (forkEffects scfg) _
+            env.factory env.store.get v scfg e.st with
+        | [(.ok b, _)] => some (.ofBool b)
+        -- `branch` forks here only if the engine's step did too, which the `okCount ≥ 2` case
+        -- above handles: the engine evaluates the guard as `symEval` does (`symLang`) and its
+        -- `branch` reads the path condition `e.st.pc` the explorer passes it.
+        | _ => none
+    (evaluated ()).bind fun v => (decided v).map fun side =>
+      { source := g, guard := e.st.memo.rewrite v, forked := false, side, region,
+        writes := sh.view.regionWrites e.cfg }
+
+/-- What the explorer tells a client about the outcome `o` (path state `st`, the first of the
+    step's outcomes if `first`) of the step at `e`, whose outcomes are `outs`; `left` are the
+    regions whose end the outcome reached, and `region` the region of the step's branch, if it
+    has one. -/
+private def stepInfo {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
+    (e : Entry C σ) (outs : Outcomes C) (o : Out C) (st : PathState) (first : Bool)
+    (left : List Nat) (region : Nat) : StepInfo :=
+  let newChoices := st.choices.take (st.choices.length - e.st.choices.length)
+  let (store, stopped?) : IStore Expression × Option StopReason :=
+    match o with
+    | .ok c' => ((IEnv.ofSym (sh.env c')).store, none)
+    | .stop r => ((IEnv.ofSym (sh.env e.cfg)).store, some r)
+  { cmd? := sh.view.cmdAt e.cfg, store, left, stopped?,
+    -- The step's definitions are numbered from the path's counter on.
+    defs := st.defs.takeWhile (·.idx ≥ e.st.next),
+    created := (newChoices.filterMap fun | .sym x => some x | .merge .. => none).reverse,
+    branch? := branchInfo sh e outs first region }
+
+/-- Continue one outcome of `e`'s step at node `i` with step budget `b`, open joins `joins`,
+    client state `client` and open regions `regions`: `place` it if it continues, `endPath` it
+    if it stopped or is infeasible (`infeasibleStatus`). -/
+private def placeOutcome {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : DState C σ)
+    (e : Entry C σ) (b : Nat) (joins : List Join) (o : Out C) (st : PathState) (i : Nat)
+    (client : σ) (regions : List OpenRegion) : DState C σ :=
   match o with
   | .ok c' =>
     match infeasibleStatus e.st.pc st with
-    | some status => endPath sh pol proc s { e with node := i, joins } status
-    | none => place sh pol proc s { cfg := c', st := { st with segment := [] }, node := i,
-                                     budget := b, joins }
-  | .stop r => endPath sh pol proc s { e with node := i, joins } (.stopped r)
+    | some status =>
+      endPath R s { cfg := c', st := { st with segment := [] }, node := i, budget := b, joins,
+                    client, regions } status
+    | none => place R s { cfg := c', st := { st with segment := [] }, node := i,
+                          budget := b, joins, client, regions }
+  | .stop r =>
+    endPath R s { e with st := { st with segment := [] }, node := i, joins, client, regions }
+      (.stopped r)
+
+/-- `s` after `e`'s step with outcomes `outs`: the symbol counter past every symbol the
+    outcomes created, one more step, the checks the outcomes reached, the obligations of the
+    checks the step skipped (`ProcBodyShape.skippedObls`), and, for a client that watches steps
+    (`ExplorerClient.step`), one more region if the step evaluates a branch. -/
+private def recordStep {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : DState C σ)
+    (e : Entry C σ) (outs : Outcomes C) : DState C σ :=
+  let next := outs.foldl (fun n (_, st) => max n st.next) s.next
+  let reached := outs.foldl (fun r (_, st) =>
+    st.segment.foldl (fun r o => addCheck r (checkOf o)) r) s.reached
+  let nextRegion :=
+    match R.cl.step with
+    | some _ => if (R.sh.view.branchAt e.cfg).isSome then s.nextRegion + 1 else s.nextRegion
+    | none => s.nextRegion
+  { s with next, steps := s.steps + 1, reached, nextRegion,
+           dead := s.dead ++ R.sh.skippedObls e.cfg outs e.st.pc }
+
+/-- Continue the outcome `o` (path state `st`, node `i`, side `side`) of `e`'s step, whose
+    outcomes are `outs`, with step budget `b` and the joins `mkJoin side`. For a client that
+    watches steps: open the region `rid` if the step evaluates a branch, close the open regions
+    whose end the outcome reached, and give the outcome its client state
+    (`ExplorerClient.step`). If the run records obligations (`Run.collect`), record the outcome's
+    obligations with that client state in `DState.obls`. Then `placeOutcome` it. -/
+private def placeTarget {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (e : Entry C σ)
+    (b : Nat) (outs : Outcomes C) (mkJoin : Bool → List Join) (rid : Nat)
+    (t : Out C × PathState × Nat × Bool) (s : DState C σ) : DState C σ :=
+  let (o, st, i, side) := t
+  let joins := mkJoin side
+  let record (client : σ) : DState C σ :=
+    if R.collect then
+      -- The outcome's obligations are the last `st.segment.length` of node `i`'s (`placeInTree`).
+      let base := (s.nodes[i]?.map (·.obls.size)).getD 0 - st.segment.length
+      let obls := st.segment.reverse.zipIdx.foldl (fun acc (o, k) =>
+        acc.push { node := i, index := base + k, obl := o, client }) s.obls
+      { s with obls }
+    else s
+  match R.cl.step with
+  | some step =>
+    let opened : List OpenRegion := match R.sh.view.branchAt e.cfg with
+      | some _ => [{ id := rid, site := R.sh.view.regionEnd e.cfg }]
+      | none => []
+    let reached (r : OpenRegion) : Bool := match o, r.site with
+      | .ok c', some site => R.sh.view.atRegionEnd site c'
+      | _, _ => false
+    let regions := opened ++ e.regions
+    let info := stepInfo R.sh e outs o st side ((regions.filter reached).map (·.id)) rid
+    let client := step info e.client
+    placeOutcome R (record client) e b joins o st i client (regions.filter (!reached ·))
+  | none => placeOutcome R (record e.client) e b joins o st i e.client e.regions
+
+/-- The path state the engine starts a step from, at configuration `c`, for a path with path
+    state `st`, with the explorer's symbol counter `seed`: `st` without its recorded obligations,
+    with counter `seed`, and with the declared type of the variable the step declares, if any
+    (`ProcBodyShape.declares`), added to `PathState.types`. -/
+def stepInput {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (c : C) (st : PathState)
+    (seed : Nat) : PathState :=
+  let types := match sh.declares c with
+    | some (x, ty) => st.types.insert x ty
+    | none => st.types
+  { st with segment := [], next := seed, types }
 
 /-- Advance one path: end it if it has ended (`ProcBodyShape.ended`) or is out of budget; else
     take one engine step in `ForkM` (`ProcBodyShape.step`), record the checks it reaches (their
     obligations' positions, which it then removes) and the obligations of checks it skips, open
-    a join at a two-way fork, put the outcomes in the tree, and place or end each one. -/
-private def stepPath {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (pol : MergePolicy)
-    (proc : String) (s : DState C) (e : Entry C) : DState C :=
-  match sh.ended e.cfg with
-  | some status => endPath sh pol proc s e status
+    a join at a two-way fork, put the outcomes in the tree, give each outcome its client state
+    (`ExplorerClient.step`), and place or end each one. -/
+private def stepPath {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : DState C σ)
+    (e : Entry C σ) : DState C σ :=
+  match R.sh.ended e.cfg with
+  | some status => endPath R s e status
   | none =>
     match e.budget with
-    | 0 => endPath sh pol proc s e (.stopped .replayFuelExhausted)
+    | 0 => endPath R s e (.stopped .replayFuelExhausted)
     | b + 1 =>
-      let types := match sh.declares e.cfg with
-        | some (x, ty) => e.st.types.insert x ty
-        | none => e.st.types
-      let st0 := { e.st with segment := [], next := s.next, types }
-      let outs := sh.step (b + 1) e.cfg scfg st0
+      let outs := R.sh.step (b + 1) e.cfg scfg (stepInput R.sh e.cfg e.st s.next)
       -- A step with no outcome leaves the rest of the path unexplored: the path stops, which
       -- makes the run incomplete (`NodeStatus.incompleteReason?`).
       if outs.isEmpty then
-        endPath sh pol proc s e (.stopped (.interrupted "a step had no outcome"))
+        endPath R s e (.stopped (.interrupted "a step had no outcome"))
       else
-      let next := outs.foldl (fun n (_, st) => max n st.next) s.next
-      let reached := outs.foldl (fun r (_, st) =>
-        st.segment.foldl (fun r o => addCheck r (checkOf o)) r) s.reached
-      let s := { s with next, steps := s.steps + 1, reached,
-                        dead := s.dead ++ sh.deadObls e.cfg outs e.st.pc }
-      let (s, mkJoin) := openJoin sh s e outs
+      let rid := s.nextRegion
+      let (s, mkJoin) := openJoin R.sh (recordStep R s e outs) e outs
       let (nodes, targets) := placeInTree s.nodes e outs
-      targets.foldr (fun (o, st, i, side) s =>
-        placeOutcome sh pol proc s e b (mkJoin side) o st i) { s with nodes }
+      targets.foldr (placeTarget R e b outs mkJoin rid) { s with nodes }
 
-/-- Explore depth-first: advance the first path on the worklist (`stepPath`) until none is
-    left, merging the branches of a fork at its join when the policy says so. `maxSteps` bounds
-    the number of pops; paths still pending then are `outOfWork` (or the status
-    `ProcBodyShape.ended` gives, if they have ended). Once more paths exist than
-    `scfg.maxPaths` allows (`overPathLimit`), the paths still pending are `overPathLimit`
-    instead. The fresh-symbol counter is the explorer's, so names are unique across the whole
-    tree. The result records the checks some path reached (`Result.reached`), so a caller that
-    has the body can add the ones no path reached (`Result.addUnreached`). -/
-def explore {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (maxSteps : Nat)
-    (start : Entry C) (pol : MergePolicy := .never) (proc : String := "") : Result :=
-  let rec go : Nat → DState C → Result
-    | 0,        s => done (markUnfinished sh s)
+/-- Explore depth-first with the client `cl`: step the first path on the worklist (`stepPath`) until
+    none is left, merging a fork's branches at its join when `pol` agrees. After `maxSteps` rounds
+    (each pops one path or releases the waiting ones), or once more paths exist than `scfg.maxPaths`
+    allows, the paths still pending end as `outOfWork` or `overPathLimit`. Fresh symbols come from
+    one counter for the whole run. Returns the tree, the ended paths and the obligations with their
+    client states (if `collect`; the tree does not depend on it, `exploreWith_collect_result`), and
+    the next unused symbol index; `Result.addUnreached` adds the checks no path reached. -/
+def exploreWith {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (maxSteps : Nat)
+    (start : Entry C σ) (cl : ExplorerClient σ) (pol : MergePolicy := .never)
+    (proc : String := "") (collect : Bool := true) : Explored σ :=
+  let R : Run scfg C σ := { sh, cl, pol, proc, collect }
+  let finish (s : DState C σ) : Explored σ :=
+    { result := done s, ended := s.ended, obls := s.obls, next := s.next }
+  let rec go : Nat → DState C σ → Explored σ
+    | 0,        s => finish (markUnfinished sh s .outOfWork R.collect)
     | fuel + 1, s =>
-      if overPathLimit (scfg := scfg) s then done (markUnfinished sh s .overPathLimit)
+      if overPathLimit (scfg := scfg) s then
+        finish (markUnfinished sh s .overPathLimit R.collect)
       else
       match s.work with
-      | []        => if noneWaiting s then done s else go fuel (releaseWaiting s)
-      | e :: rest => go fuel (stepPath sh pol proc { s with work := rest } e)
+      | []        => if noneWaiting s then finish s else go fuel (releaseWaiting s)
+      | e :: rest => go fuel (stepPath R { s with work := rest } e)
   go maxSteps { work := [start], nodes := #[{ parent := none, cond := none }],
                 next := start.st.next }
+
+/-- `exploreWith` with the client that keeps no state, returning only the path tree; it does not
+    record ended paths or obligations (`collect := false`). -/
+def explore {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (maxSteps : Nat)
+    (start : Entry C Unit) (pol : MergePolicy := .never) (proc : String := "") : Result :=
+  (exploreWith sh maxSteps start .unit pol proc (collect := false)).result
 
 /-! ## Procedures -/
 
@@ -1140,7 +1675,7 @@ private def procNames (p : Procedure) : List String :=
     postcondition asserts) and finishing. The new labels are not labels, branch targets or the
     entry of `g`, nor each other (`Strata.Name.freshName` over the keys of `predMap` and `g`'s
     entry). -/
-private def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
+def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
   let used : Std.HashSet String := (Std.HashSet.ofList g.predMap.keys).insert g.entry
   let entry := Strata.Name.freshName used "$__symexec_entry"
   let exit := Strata.Name.freshName (used.insert entry) "$__symexec_exit"
@@ -1151,6 +1686,52 @@ private def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
   { entry,
     blocks := (entry, { cmds := pre, transfer := .goto g.entry }) :: blocks ++
       [(exit, { cmds := post, transfer := .finish #[] })] }
+
+/-- The configuration a run of `p` explores under: `cfg` with the prefix of its fresh symbols
+    (`ExploreCfg.pre`) chosen so that no name `p` mentions (`procNames`) and none of
+    `extraNames` starts with it (`choosePrefix`), extended by `tag`. With `procNamesFree`, the
+    caller vouches for `p`'s names and the prefix is chosen against `extraNames` alone. -/
+def procCfg (cfg : ExploreCfg) (p : Procedure) (extraNames : List String) (tag : String)
+    (procNamesFree : Bool := false) : ExploreCfg :=
+  let names := if procNamesFree then extraNames else extraNames ++ procNames p
+  { cfg with pre := choosePrefix names ++ tag }
+
+/-- The formals a run of `p` binds, each once: the inputs, then the outputs that are not inputs
+    (an in-out parameter is bound once, to its input symbol). -/
+def procFormals (p : Procedure) : List (CoreIdent × LMonoTy) :=
+  p.header.inputs.toList ++
+    p.header.outputs.toList.filter (fun (x, _) => !p.header.inputs.keys.contains x)
+
+/-- The store a run of `p` under `cfg` starts from, and its symbol counter: each formal
+    (`procFormals`) bound to the symbol of `cfg.pre` whose index is its position, then each
+    in-out parameter's `old` name bound to the parameter's symbol; the counter is the number of
+    formals. -/
+def procStartStore (cfg : ExploreCfg) (p : Procedure) : @IStore Expression (symLang cfg) × Nat :=
+  letI := symLang cfg
+  let (σ, n) := (procFormals p).foldl (fun (σ, n) (x, ty) =>
+    (σ.update x (mkSym cfg.pre n ty x.name), n + 1)) (IStore.ofStore (fun _ => none), 0)
+  let σ := p.header.inputs.keys.foldl (fun σ x =>
+    if p.header.outputs.keys.contains x then
+      match σ.get x with
+      | some v => σ.update (CoreIdent.mkOld x.name) v
+      | none => σ
+    else σ) σ
+  (σ, n)
+
+/-- The declared types a run of `p` starts with (`PathState.types`): those of the formals
+    (`procFormals`) and of their `old` names. -/
+def procTypes (p : Procedure) : Std.TreeMap CoreIdent LMonoTy identCmp :=
+  (procFormals p).foldl (fun t (x, ty) => (t.insert x ty).insert (CoreIdent.mkOld x.name) ty) {}
+
+/-- The commands a run of `p` starts with: an `assume` of each precondition, free or not
+    (`Imperative.Check.assumes`). -/
+def procPres (p : Procedure) : List (Imperative.Cmd Expression) :=
+  Imperative.Check.assumes p.spec.preconditions
+
+/-- The commands a run of `p` ends with: an `assert` of each postcondition; a free one becomes
+    `assume true` (`Imperative.Check.asserts`). -/
+def procPosts (p : Procedure) : List (Imperative.Cmd Expression) :=
+  Imperative.Check.asserts p.spec.postconditions
 
 /-- Set up a procedure: choose a symbol prefix no name of the procedure starts with; bind every
     input and output to a fresh symbol of its declared type; bind `old x` to `x`'s entry symbol
@@ -1168,57 +1749,66 @@ private def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
     are unrolled up to the run budget; a path that runs out of it stops, and the run is not
     complete.
 
+    The run carries the client `cl`, starting from `start?`, or, if that is `none`, from
+    `cl.init` of the formals (and `old` names) and their entry symbols. With
+    `collect := false` it records no ended paths or obligations (`exploreWith`).
+
     The caller passes the factory; for SMT-encodable obligations it should be the program's
     factory with `inline` functions removed (`Core.Simplify.withoutInline`).
 
     With `procNamesFree`, the caller vouches that no name of `p` starts with `defaultSymPrefix`
     (as `Transform.withClaimedPrefixes` tells a pass that claims it), and the prefix is chosen
-    against `extraNames` alone. -/
-def exploreProc (cfg : ExploreCfg) (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams)
-    (p : Procedure) (extraNames : List String := []) (tag : String := "")
-    (pol : MergePolicy := .never) (procNamesFree : Bool := false) : Result :=
+    against `extraNames` alone (`procCfg`). -/
+def exploreProcWith {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel : Nat)
+    (F : Lambda.Factory CoreLParams) (p : Procedure) (cl : ExplorerClient σ)
+    (start? : Option σ := none) (extraNames : List String := []) (tag : String := "")
+    (pol : MergePolicy := .never) (collect : Bool := true) (procNamesFree : Bool := false) :
+    Explored σ :=
   -- `tag` extends the chosen prefix (still a prefix no name starts with), so callers can keep
   -- symbols of different procedures apart; `extraNames` are further names to avoid (e.g. the
   -- factory's functions).
-  let names := if procNamesFree then extraNames else extraNames ++ procNames p
-  let cfg := { cfg with pre := choosePrefix names ++ tag }
+  let cfg := procCfg cfg p extraNames tag procNamesFree
   letI := symLang cfg
-  -- An in-out parameter is bound once (its input symbol).
-  let formals := p.header.inputs.toList ++
-    p.header.outputs.toList.filter (fun (x, _) => !p.header.inputs.keys.contains x)
-  let (σ, n) := formals.foldl (fun (σ, n) (x, ty) =>
-    (σ.update x (mkSym cfg.pre n ty x.name), n + 1)) (IStore.ofStore (fun _ => none), 0)
-  let σ := p.header.inputs.keys.foldl (fun σ x =>
-    if p.header.outputs.keys.contains x then
-      match σ.get x with
-      | some v => σ.update (CoreIdent.mkOld x.name) v
-      | none => σ
-    else σ) σ
-  let pre : List (Imperative.Cmd Expression) := Imperative.Check.assumes p.spec.preconditions
-  let post : List (Imperative.Cmd Expression) := Imperative.Check.asserts p.spec.postconditions
+  let formals := procFormals p
+  let start := procStartStore cfg p
+  let σ := start.1
+  let n := start.2
+  let pre := procPres p
+  let post := procPosts p
   let env : IEnv Expression := { store := σ, factory := F }
   -- The declared types of the formals and their `old` names (`PathState.types`).
-  let types : Std.TreeMap CoreIdent LMonoTy identCmp := formals.foldl (fun t (x, ty) =>
-    (t.insert x ty).insert (CoreIdent.mkOld x.name) ty) {}
+  let types := procTypes p
   let names := formals.map (·.1) ++ formals.map (fun (x, _) => CoreIdent.mkOld x.name)
   let entry := names.filterMap fun x => (σ.get x).map (x, ·)
+  let client := start?.getD (cl.init entry)
   match p.body with
   | .structured body _ =>
     let stmt (c : Imperative.Cmd Expression) : Statement := .cmd (.cmd c)
     let stmts := pre.map stmt ++ body ++ post.map stmt
-    let r := explore (structuredShape cfg) maxSteps
-      { cfg := .stmts stmts env, st := { next := n, types }, node := 0, budget := runFuel }
-      pol p.header.name.name
-    { r.addUnreached (stmtCheckObls stmts) with entry, stmts }
+    let r := exploreWith (structuredShape cfg) maxSteps
+      { cfg := .stmts stmts env, st := { next := n, types }, node := 0, budget := runFuel,
+        client }
+      cl pol p.header.name.name collect
+    { r with result := { r.result.addUnreached (stmtCheckObls stmts) with entry, stmts } }
   | .cfg g _ =>
     let g := wrapCFG g (pre.map CmdExt.cmd) (post.map CmdExt.cmd)
-    let r := explore (cfgShape cfg g) maxSteps
-      { cfg := .atBlock g g.entry env, st := { next := n, types }, node := 0, budget := runFuel }
-      pol p.header.name.name
-    { r.addUnreached (blockCheckObls g) with entry, graph := some g }
+    let r := exploreWith (cfgShape cfg g) maxSteps
+      { cfg := .atBlock g g.entry env, st := { next := n, types }, node := 0, budget := runFuel,
+        client }
+      cl pol p.header.name.name collect
+    { r with result := { r.result.addUnreached (blockCheckObls g) with entry, graph := some g } }
   -- An abstract procedure has no body to explore: its result is empty. The program-level folds
   -- skip abstract procedures, so they do not reach this arm.
-  | .abstract => { nodes := #[], steps := 0, entry }
+  | .abstract => { result := { nodes := #[], steps := 0, entry }, next := n }
+
+/-- `exploreProcWith` with the client that keeps no state, returning only the path tree; it
+    records no ended paths or obligations (`collect := false`), which do not change the tree
+    (`exploreProcWith_collect_result`). -/
+def exploreProc (cfg : ExploreCfg) (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams)
+    (p : Procedure) (extraNames : List String := []) (tag : String := "")
+    (pol : MergePolicy := .never) (procNamesFree : Bool := false) : Result :=
+  (exploreProcWith cfg maxSteps runFuel F p .unit none extraNames tag pol
+    (collect := false) (procNamesFree := procNamesFree)).result
 
 /-! ## Programs -/
 

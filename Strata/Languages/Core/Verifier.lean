@@ -1213,8 +1213,14 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
               "; merge paths with --vcgen symexec:merge-above:N or --vcgen symexec:merged"
             | none, .pathsAbove _ => "; merge more paths with a smaller N or --vcgen symexec:merged"
             | _, _ => ""
+          let unmerged :=
+            (if r.joinsNotOpened == 0 then "" else
+              s!"; {r.joinsNotOpened} fork(s) opened no join (their path conditions did not \
+                have the shape merging needs)") ++
+            (if r.mergesRefused == 0 then "" else
+              s!"; {r.mergesRefused} merge(s) refused")
           let limit := if r.countStatus (· matches .overPathLimit) == 0 then "" else
-            s!" (more than {symExecMaxPaths} paths{hint})"
+            s!" (more than {symExecMaxPaths} paths{hint}{unmerged})"
           throw (Message.fromString s!"symExec: procedure '{p.header.name}': {why}{limit}")
         | none =>
           let stats := (stats.increment "SymExec.paths" r.finished).increment
@@ -1224,6 +1230,8 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
           let stats := stats.increment "SymExec.joinValuesUnnamed" r.joinValuesUnnamed
           let stats := stats.increment "SymExec.infeasible"
             (r.countStatus (· matches .infeasible _))
+          let stats := (stats.increment "SymExec.joinsNotOpened" r.joinsNotOpened).increment
+            "SymExec.mergesRefused" r.mergesRefused
           -- One tree-shaped block per procedure (each assumption written once, on the tree
           -- edge that introduces it), plus one block per unreached check.
           let axAssumes := axioms.toList.map fun (l, e) => Statement.assume l e #[]

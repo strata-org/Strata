@@ -1637,6 +1637,24 @@ private def rewriteBaseOnElse : ProcBodyShape {} (StmtConfig {}) :=
         outs.map fun (o, st') => (o, { st' with pc := st'.pc.dropLast ++ [("pre", mkSym "$__s" 9 .bool "p")] })
       else outs }
 
+/-- The engine's step, except that on the else-branch each outcome's store also binds `extra`:
+    at the join the two branches bind different variables. -/
+private def extraVarOnElse : ProcBodyShape {} (StmtConfig {}) :=
+  letI := symLang {}
+  { structuredShape {} with
+    step := fun fuel c cfg st =>
+      let outs := (structuredShape {}).step fuel c cfg st
+      outs.map fun (o, st') =>
+        let onElse := (st'.pc.head?.map (·.1.startsWith "<label_ite_cond_false")).getD false
+        match o, onElse with
+        | .ok c', true =>
+          match (structuredShape {}).merging.joinEnv c' with
+          | some env =>
+            (.ok ((structuredShape {}).merging.setJoinEnv c'
+              { env with store := env.store.update (⟨"extra", ()⟩ : CoreIdent) Core.true }), st')
+          | none => (o, st')
+        | _, _ => (o, st') }
+
 /-- `twoBranches`'s body run by `sh` under the policy `pol` from a store binding `x` and `r` to
     symbols and the path condition `pc`. -/
 private def runShapeResult (sh : ProcBodyShape {} (StmtConfig {}))
@@ -1647,8 +1665,8 @@ private def runShapeResult (sh : ProcBodyShape {} (StmtConfig {}))
       let σ := (IStore.ofStore (fun _ => none)).update (⟨"x", ()⟩ : CoreIdent)
         (mkSym "$__s" 0 .int "x") |>.update (⟨"r", ()⟩ : CoreIdent) (mkSym "$__s" 1 .int "r")
       let env : IEnv Expression := { store := σ, factory := Core.Factory }
-      let start : Entry (StmtConfig {}) :=
-        { cfg := .stmts ss env, st := { next := 2, pc }, node := 0, budget := 1000 }
+      let start : Entry (StmtConfig {}) Unit :=
+        { cfg := .stmts ss env, st := { next := 2, pc }, node := 0, budget := 1000, client := () }
       some (explore sh 10000 start pol)
     | .cfg _ _ | .abstract => none
 
@@ -1668,6 +1686,25 @@ private def runShape (sh : ProcBodyShape {} (StmtConfig {}))
 -- Shared facts changed later on one branch: the join opens, the merge refuses
 -- (`mergeShapeOk`), so the branches stay apart.
 #guard runShape rewriteBaseOnElse [("pre", Core.true)] == some (2, 0)
+
+-- The forks and joins the shape checks refused are counted: no join opened at the fork
+-- (`extraAtFork`, `tailAtFork`), or the merge refused at the join (`rewriteBaseOnElse`,
+-- `extraVarOnElse`).
+private def refusedCounts (sh : ProcBodyShape {} (StmtConfig {}))
+    (pc : List (String × Expression.Expr) := []) : Option (Nat × Nat) :=
+  (runShapeResult sh pc).map fun r => (r.joinsNotOpened, r.mergesRefused)
+#guard refusedCounts (structuredShape {}) == some (0, 0)
+#guard refusedCounts extraAtFork == some (1, 0)
+#guard refusedCounts tailAtFork [("pre", Core.true)] == some (1, 0)
+#guard refusedCounts rewriteBaseOnElse [("pre", Core.true)] == some (0, 1)
+-- The branches bind different variables at the join: the merge is refused (`mergeEnvs`).
+#guard refusedCounts extraVarOnElse == some (0, 1)
+#guard runShape extraVarOnElse == some (2, 0)
+-- A merge is refused only where the policy agreed to it; a join that does not open is counted
+-- whatever the policy.
+#guard (runShapeResult rewriteBaseOnElse [("pre", Core.true)] .never).map (·.mergesRefused)
+  == some 0
+#guard (runShapeResult extraAtFork [] .never).map (·.joinsNotOpened) == some 1
 
 /-! ## A step with no outcome
 
