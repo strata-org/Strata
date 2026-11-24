@@ -365,18 +365,29 @@ def laurelAnalyzeToGotoCommand : Command where
           | .error e => exitInternalError s!"{e}"
         let typeSymsJson := Lean.toJson typeSyms
         let sourceText := some content
-        let axioms := tcPgm.decls.filterMap fun d => d.getAxiom?
+        let axiomCache := _root_.Core.IrrelevantAxioms.Cache.build tcPgm
         let distincts := tcPgm.decls.filterMap fun d => match d with
           | .distinct name es _ => some (name, es) | _ => none
         let mut symtabPairs : List (String × Lean.Json) := []
+        let mut procJsons : List
+            (String × List String × CoreToGOTO.CProverGOTO.Json) := []
+        let mut funcJsons : List (String × CoreToGOTO.CProverGOTO.Json) := []
         let mut gotoFns : Array Lean.Json := #[]
         for p in procs do
           let procName := Core.CoreIdent.toPretty p.header.name
-          match procedureToGotoCtx Env p (sourceText := sourceText) (axioms := axioms) (distincts := distincts)
-                with
-          | .error e => exitInternalError s!"{e}"
+          let (axioms, axiomWarnings) :=
+            cbmcAxiomsForProcedure tcPgm axiomCache p sourceText
+          for w in axiomWarnings do IO.eprintln w
+          match procedureToGotoCtx Env p (sourceText := sourceText) (axioms := axioms)
+                (distincts := distincts) with
+          | .error e =>
+            if procedureErrorIsCbmcKnownLimitation p axioms distincts e then
+              exitKnownLimitation s!"{e}"
+            else
+              exitInternalError s!"{e}"
           | .ok ctx =>
             let json ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson procName ctx)
+            procJsons := procJsons ++ [(procName, ctx.covers, json)]
             match json.symtab with
             | .obj m => symtabPairs := symtabPairs ++ m.toList
             | _ => pure ()
@@ -386,12 +397,25 @@ def laurelAnalyzeToGotoCommand : Command where
               | some (_, .arr fns) => gotoFns := gotoFns ++ fns
               | _ => pure ()
             | _ => pure ()
+        let hasAnyCover := procJsons.any fun (_, covers, _) => !covers.isEmpty
         for f in funcs do
           let funcName := Core.CoreIdent.toPretty f.name
-          match functionToGotoCtx Env f with
-          | .error e => exitInternalError s!"{e}"
+          match functionToGotoCtx Env f (sourceText := sourceText) with
+          | .error e =>
+            match f.body.bind fun body => cbmcSkippableUniversalError? body e with
+            | some _ =>
+              if procs.isEmpty || hasAnyCover then exitKnownLimitation s!"{e}"
+              IO.eprintln f!"warning: {e}; its body is not emitted and its applications remain uninterpreted"
+            | none =>
+              if CoreToGOTO.cbmcErrorIsKnownRouteLimitation e ||
+                  f.body.toList.any (fun body =>
+                    CoreToGOTO.cbmcErrorMatchesKnownRejection e [body]) then
+                exitKnownLimitation s!"{e}"
+              else
+                exitInternalError s!"{e}"
           | .ok ctx =>
             let json ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson funcName ctx)
+            funcJsons := funcJsons ++ [(funcName, json)]
             match json.symtab with
             | .obj m => symtabPairs := symtabPairs ++ m.toList
             | _ => pure ()
@@ -419,6 +443,9 @@ def laurelAnalyzeToGotoCommand : Command where
           .empty
         let symtab := CProverGOTO.wrapSymtab symtabObj (moduleName := baseName)
         let goto := Lean.Json.mkObj [("functions", Lean.Json.arr gotoFns)]
+        let (warning, coverError) := CoreToGOTO.uninterpretedStringOpsPerProc procJsons funcJsons
+        if let some w := warning then IO.eprintln w
+        if let some e := coverError then exitKnownLimitation e
         let symTabFile := s!"{baseName}.symtab.json"
         let gotoFile := s!"{baseName}.goto.json"
         writeJsonFile symTabFile symtab

@@ -160,6 +160,8 @@ structure CProverGOTO.Context where
   contracts : List (String × Lean.Json) := []
   /-- Optional types for local variables (output parameters, typed locals). -/
   localTypes : Std.HashMap String CProverGOTO.Ty := {}
+  /-- The program's `cover` commands, each as `<source position>: cover <name>`. -/
+  covers : List String := []
 
 open Lambda.LTy.Syntax in
 def transformToGoto (cprog : Core.Program) : Except Format CProverGOTO.Context := do
@@ -223,7 +225,8 @@ def transformToGoto (cprog : Core.Program) : Except Format CProverGOTO.Context :
       return { program := pgm,
                formals := formals_tys,
                ret := ret_ty,
-               locals := locals }
+               locals := locals,
+               covers := ans.covers }
   else
     throw f!"[transformToGoto] We can transform only a single Strata Core procedure to \
               GOTO at a time!"

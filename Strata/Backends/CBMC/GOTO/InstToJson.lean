@@ -500,15 +500,21 @@ structure FnAppInfo where
   deriving BEq
 
 private def collectFnAppsExpr (e : Expr) : List FnAppInfo :=
-  let children := e.operands.flatMap collectFnAppsExpr
+  let children :=
+    e.operands.flatMap collectFnAppsExpr ++
+    e.namedFields.flatMap fun field => collectFnAppsExpr field.2
   match e.id with
   | .functionApplication name =>
     { name, domainTypes := e.operands.map (·.type), codomainType := e.type } :: children
   | _ => children
   termination_by (SizeOf.sizeOf e)
-  decreasing_by all_goals (
-    cases e; simp_all only [Expr.mk.sizeOf_spec]; rename_i x_in;
-    have := List.sizeOf_lt_of_mem x_in; omega)
+  decreasing_by
+    all_goals
+      cases e
+      simp_all only [Expr.mk.sizeOf_spec]
+      rename_i x_in
+      have := List.sizeOf_lt_of_mem x_in
+      first | omega | (cases field <;> simp_all <;> omega)
 
 private def collectFnAppsCode (c : Code) : List FnAppInfo :=
   let fromOps := c.operands.flatMap collectFnAppsExpr
@@ -548,14 +554,20 @@ structure SymbolRefInfo where
   deriving BEq
 
 private def collectSymbolRefsExpr (e : Expr) : List SymbolRefInfo :=
-  let children := e.operands.flatMap collectSymbolRefsExpr
+  let children :=
+    e.operands.flatMap collectSymbolRefsExpr ++
+    e.namedFields.flatMap fun field => collectSymbolRefsExpr field.2
   match e.id with
   | .nullary (.symbol name) => { name, type := e.type } :: children
   | _ => children
   termination_by (SizeOf.sizeOf e)
-  decreasing_by all_goals (
-    cases e; simp_all only [Expr.mk.sizeOf_spec]; rename_i x_in;
-    have := List.sizeOf_lt_of_mem x_in; omega)
+  decreasing_by
+    all_goals
+      cases e
+      simp_all only [Expr.mk.sizeOf_spec]
+      rename_i x_in
+      have := List.sizeOf_lt_of_mem x_in
+      first | omega | (cases field <;> simp_all <;> omega)
 
 private def collectSymbolRefsCode (c : Code) : List SymbolRefInfo :=
   let fromOps := c.operands.flatMap collectSymbolRefsExpr

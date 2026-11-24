@@ -1,0 +1,26 @@
+program Core;
+procedure main() {
+  var x : int;
+  var s : string;
+  assume (x == 1);
+  assert [int_bad]: (x == 2);
+  assume (s == "abc");
+  var c : string := str.concat(s, "d");
+  assert [concat_t]: (c == "abcd");
+  assert [concat_f]: (c == "dabc");
+  var u : string := str.substr(c, 1, 2);
+  assert [substr_t]: (u == "bc");
+  assert [substr_f]: (u == "b");
+  var r : string := str.replace(c, "b", "");
+  assert [replace_t]: (r == "acd");
+  assert [replace_f]: (r == "abcd");
+  var a : string := str.at(c, 2);
+  assert [at_t]: (a == "c");
+  assert [at_f]: (a == "b");
+  var n : int := str.len(str.concat(c, c));
+  assert [len_t]: (n == 8);
+  assert [len_f]: (n == 4);
+  c := str.concat(c, c);
+  assert [reassign_t]: (c == "abcdabcd");
+  assert [reassign_f]: (c == "abcd");
+};

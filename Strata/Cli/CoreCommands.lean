@@ -184,8 +184,15 @@ def coreToGotoCommand (dialects : LoadedDialects) : Command where
     let symTabFile := dir / s!"{programName}.symtab.json"
     let gotoFile := dir / s!"{programName}.goto.json"
     try
-      CoreToGOTO.writeToGotoJson (programName := programName)
-        (symTabFileName := symTabFile.toString) (gotoFileName := gotoFile.toString) pgm
+      match ← CoreToGOTO.writeToGotoJsonResult (programName := programName)
+          (symTabFileName := symTabFile.toString) (gotoFileName := gotoFile.toString) pgm with
+      | .ok () => pure ()
+      | .error (.inputError message) =>
+        exitFailure s!"coreToGoto: {message}"
+      | .error (.knownLimitation message) =>
+        exitKnownLimitation s!"coreToGoto: {message}"
+      | .error (.internalError message) =>
+        exitInternalError s!"coreToGoto: {message}"
     catch e =>
       exitFailure s!"coreToGoto: {e}"
     IO.println s!"Written {symTabFile} and {gotoFile}"

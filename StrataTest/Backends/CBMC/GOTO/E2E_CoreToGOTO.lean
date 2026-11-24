@@ -284,6 +284,24 @@ procedure test() {
   let assumes := (goto.pretty.splitOn "ASSUME").length - 1
   assert! assumes >= 3
 
+-- A distinct-expression translation error keeps the declaration name and expression location.
+#guard
+  let cprog := translateCore E2E_Distinct
+  let proc? := cprog.decls.findSome? (·.getProc?)
+  let distinct? := cprog.decls.findSome? fun d => match d with
+    | .distinct name es _ => some (name, es)
+    | _ => none
+  match proc?, distinct? with
+  | some p, some (dname, exprs) =>
+    let bad : Core.Expression.Expr := Lambda.LExpr.strConst! exprs[0]!.metadata "é"
+    match procedureToGotoCtx Lambda.TEnv.default p
+        (distincts := [(dname, [bad, exprs[1]!])]) with
+    | .error e =>
+      let msg := toString e
+      msg.contains "distinct abc:" && msg.contains "non-ASCII code points"
+    | .ok _ => false
+  | _, _ => false
+
 -------------------------------------------------------------------------------
 
 -- Test: string and regex operations emit function_application with correct types
@@ -353,6 +371,41 @@ procedure test(x : int) {
   | .error e =>
     toString e == "[toGotoType] Function types not supported in GOTO translation"
   | .ok _ => false
+
+-------------------------------------------------------------------------------
+
+-- Test: `Re.Loop` with literal bounds translates to CBMC's built-in.
+def E2E_ReLoopLiteralBounds :=
+#strata
+program Core;
+procedure test(s : string) {
+  assert (str.in.re(s, re.loop(re.range("a", "z"), 1, 3)));
+};
+#end
+
+/-- The guards of the `ASSERT` instructions of the first procedure of `p`. -/
+private def assertGuards (p : StrataDDM.Program) : Except Std.Format (List CProverGOTO.Expr) := do
+  let some proc := (translateCore p).decls.findSome? (·.getProc?) | .error "no procedure"
+  let ctx ← procedureToGotoCtx Lambda.TEnv.default proc
+  return ctx.program.instructions.toList.filter (·.type == .ASSERT) |>.map (·.guard)
+
+-- The assertion is `in_regex(test::s, loop(range("a", "z"), 1, 3))`.
+#guard match assertGuards E2E_ReLoopLiteralBounds with
+  | .ok [g] =>
+    match g.id, g.operands with
+    | .functionApplication "cprover_string_in_regex_func", [s, loop] =>
+      s.id == .nullary (.symbol "test::s") &&
+      loop.id == .functionApplication "cprover_regex_loop_func" &&
+      loop.type == .Regex &&
+      (match loop.operands with
+       | [r, lo, hi] =>
+         r.id == .functionApplication "cprover_regex_range_func" &&
+         r.operands.map (·.id) == [.nullary (.constant "a"), .nullary (.constant "z")] &&
+         lo.id == .nullary (.constant "1") && hi.id == .nullary (.constant "3") &&
+         lo.type == .Integer && hi.type == .Integer
+       | _ => false)
+    | _, _ => false
+  | _ => false
 
 -------------------------------------------------------------------------------
 

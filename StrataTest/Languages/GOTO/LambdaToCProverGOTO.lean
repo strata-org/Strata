@@ -102,6 +102,284 @@ info: ok: { id := CProverGOTO.Expr.Identifier.nullary (CProverGOTO.Expr.Identifi
   let .ok r := fnToGotoID "Real.Ge" | Lean.IO.throwServerError "failed"
   assert! r == CProverGOTO.Expr.Identifier.binary .Ge
 
+-- Core string and regex operators map to CBMC 6.11's SMT-LIB-native built-ins.
+private def cbmcStringBuiltins : List (String × String) := [
+  ("Str.Length", "cprover_string_length_func"),
+  ("Str.Concat", "cprover_string_concat_func"),
+  ("Str.Substr", "cprover_string_substring_func"),
+  ("Str.ToRegEx", "cprover_string_to_regex_func"),
+  ("Str.InRegEx", "cprover_string_in_regex_func"),
+  ("Str.PrefixOf", "cprover_string_is_prefix_func"),
+  ("Str.SuffixOf", "cprover_string_is_suffix_func"),
+  ("Str.Replace", "cprover_string_replace_func"),
+  ("Re.All", "cprover_regex_all_func"),
+  ("Re.AllChar", "cprover_regex_allchar_func"),
+  ("Re.Range", "cprover_regex_range_func"),
+  ("Re.Concat", "cprover_regex_concat_func"),
+  ("Re.Star", "cprover_regex_star_func"),
+  ("Re.Plus", "cprover_regex_plus_func"),
+  ("Re.Loop", "cprover_regex_loop_func"),
+  ("Re.Union", "cprover_regex_union_func"),
+  ("Re.Inter", "cprover_regex_inter_func"),
+  ("Re.Comp", "cprover_regex_comp_func"),
+  ("Re.None", "cprover_regex_none_func")]
+
+private def mapsTo (coreName gotoName : String) : Bool :=
+  match fnToGotoID coreName with
+  | .ok r => r == CProverGOTO.Expr.Identifier.functionApplication gotoName
+  | .error _ => false
+
+#guard cbmcStringBuiltins.all fun (c, g) => mapsTo c g
+
+-- CBMC 6.11 has no SMT-LIB built-in for these, so they keep their Core names.
+#guard ["Str.Lt", "Str.Le", "Str.ToCode", "Str.FromCode", "Str.FromInt", "Str.ToInt"].all
+  fun c => mapsTo c c
+
+-- `Str.Contains` and `Str.IndexOf` are currently unsupported; `Str.At` is
+-- encoded only as a binary application.
+#guard ["Str.Contains", "Str.IndexOf", "Str.At"].all fun c =>
+  fnToGotoID c matches .error _
+
+#guard match fnToGotoID "Str.Contains" with
+  | .error e => toString e == "Str.Contains is currently unsupported by the CBMC translation"
+  | .ok _ => false
+
+open LTy.Syntax in
+private def strOp (name : String) (ty : LMonoTy) : LExpr TestParams.mono :=
+  .op () (Lambda.Identifier.mk name ()) (some ty)
+
+private def strLit (x : String) : LExpr TestParams.mono := LExpr.strConst! () x
+
+open LTy.Syntax in
+private def strVar (x : String) : LExpr TestParams.mono :=
+  .fvar () (Lambda.Identifier.mk x ()) (some mty[string])
+
+private def toGoto (e : LExpr TestParams.mono) : Except String CProverGOTO.Expr :=
+  (LExpr.toGotoExprCtx (TBase := TestParams) [] e).mapError toString
+
+private def nonAsciiStringError : String :=
+  "string constants with non-ASCII code points are not supported by the CBMC 6.11 translation \
+    because CBMC changes their SMT-LIB meaning"
+
+private def backslashUStringError : String :=
+  "string constants containing a backslash followed by 'u' are not supported by the CBMC 6.11 \
+    translation because CBMC reads them as SMT-LIB escapes"
+
+-- Both expression routes reject string constants whose meaning CBMC's SMT2 printer changes.
+#guard match toGoto (strLit "é") with
+  | .error e => e == nonAsciiStringError
+  | .ok _ => false
+
+#guard match toGoto (strLit "\\u{61}") with
+  | .error e => e == backslashUStringError
+  | .ok _ => false
+
+open LTy.Syntax in
+#guard match @LExprT.toGotoExpr TestParams.mono _
+    (.const ⟨(), mty[string]⟩ (.strConst (Strata.SmtStr.ofString! "é"))) with
+  | .error e => toString e == nonAsciiStringError
+  | .ok _ => false
+
+open LTy.Syntax in
+#guard match @LExprT.toGotoExpr TestParams.mono _
+    (.const ⟨(), mty[string]⟩ (.strConst (Strata.SmtStr.ofString! "\\u{61}"))) with
+  | .error e => toString e == backslashUStringError
+  | .ok _ => false
+
+open LTy.Syntax in
+private def testQuantifier (kind : QuantifierKind) (ty : LMonoTy) : LExpr TestParams.mono :=
+  .quant () kind "x" (some ty) (LExpr.noTrigger ()) (.const () (.boolConst true))
+
+open LTy.Syntax in
+#guard match (testQuantifier .all mty[string]).findUnsupportedUniversalQuantifierBinder? with
+  | some ty => ty == mty[string]
+  | none => false
+
+open LTy.Syntax in
+#guard match (testQuantifier .exist mty[string]).findUnsupportedExistentialQuantifierBinder? with
+  | some ty => ty == mty[string]
+  | none => false
+
+open LTy.Syntax in
+#guard match toGoto (testQuantifier .all mty[string]) with
+  | .error e => e == toString (unsupportedQuantifierBinderError .all (toString (Std.format mty[string])))
+  | .ok _ => false
+
+open LTy.Syntax in
+#guard match toGoto (testQuantifier .exist mty[string]) with
+  | .error e => e == toString (unsupportedQuantifierBinderError .exist (toString (Std.format mty[string])))
+  | .ok _ => false
+
+#guard
+  let forallString : CProverGOTO.Expr :=
+    { id := .binary .Forall, type := .Boolean,
+      operands := [.symbol "x" .String, .true] }
+  let existsString : CProverGOTO.Expr :=
+    { id := .binary .Exists, type := .Boolean,
+      operands := [.symbol "x" .String, .true] }
+  forallString.findUnsupportedUniversalQuantifierBinder? == some .String &&
+    existsString.findUnsupportedExistentialQuantifierBinder? == some .String
+
+private def fnApp (name : String) (g : CProverGOTO.Expr) : Bool :=
+  g.id == .functionApplication name
+
+-- `Str.At(s, i)` is `substring(s, i, 1)`, operands in that order.
+open LTy.Syntax in
+#guard match toGoto (.app () (.app () (strOp "Str.At" mty[string → int → string]) (strVar "s"))
+    (.const () (.intConst 2))) with
+  | .ok g => fnApp "cprover_string_substring_func" g && g.type == .String &&
+    g.operands.map (·.id) ==
+      [.nullary (.symbol "s"), .nullary (.constant "2"), .nullary (.constant "1")]
+  | .error _ => false
+
+-- `Str.Contains` is currently unsupported.
+open LTy.Syntax in
+#guard match toGoto (.app () (.app () (strOp "Str.Contains" mty[string → string → bool])
+    (strVar "s")) (strVar "t")) with
+  | .error e => e == toString strContainsError
+  | .ok _ => false
+
+-- `Str.IndexOf` is a translation error.
+open LTy.Syntax in
+#guard match toGoto (.app () (.app () (.app ()
+    (strOp "Str.IndexOf" mty[string → string → int → int]) (strVar "s")) (strLit "a"))
+    (.const () (.intConst 0))) with
+  | .error e => e == toString strIndexOfError
+  | .ok _ => false
+
+-- `Re.Loop(r, lo, hi)` translates only when both bounds are natural-number literals.
+open LTy.Syntax in
+private def reLoopApp (lo hi : LExpr TestParams.mono) : LExpr TestParams.mono :=
+  let loopOp : LExpr TestParams.mono :=
+    .op () (Lambda.Identifier.mk "Re.Loop" ()) (some mty[regex → int → int → regex])
+  let r : LExpr TestParams.mono :=
+    .app () (.op () (Lambda.Identifier.mk "Str.ToRegEx" ()) (some mty[string → regex]))
+      (LExpr.strConst! () "a")
+  .app () (.app () (.app () loopOp r) lo) hi
+
+private def intLit (n : Int) : LExpr TestParams.mono := .const () (.intConst n)
+
+open LTy.Syntax in
+private def intVar (x : String) : LExpr TestParams.mono :=
+  .fvar () (Lambda.Identifier.mk x ()) (some mty[int])
+
+private def reLoopResult (lo hi : LExpr TestParams.mono) : Except String CProverGOTO.Expr :=
+  (LExpr.toGotoExprCtx (TBase := TestParams) [] (reLoopApp lo hi)).mapError toString
+
+#guard match reLoopResult (intLit 1) (intLit 3) with
+  | .ok g => g.id == .functionApplication "cprover_regex_loop_func" && g.operands.length == 3
+  | .error _ => false
+
+#guard match reLoopResult (intLit 0) (intLit 0) with
+  | .ok g => g.id == .functionApplication "cprover_regex_loop_func" &&
+    (g.operands.drop 1).map (·.id) ==
+      [CProverGOTO.Expr.Identifier.nullary (.constant "0"), .nullary (.constant "0")]
+  | .error _ => false
+
+#guard match reLoopResult (intLit 0) (intLit 4294967295) with
+  | .ok g => g.id == .functionApplication "cprover_regex_loop_func"
+  | .error _ => false
+
+#guard match reLoopResult (intLit 0) (intLit 4294967296) with
+  | .error e => e == "Re.Loop bounds must be natural-number literals no greater than \
+      4294967295 to translate to CBMC, got 0 and 4294967296"
+  | .ok _ => false
+
+#guard match reLoopResult (intLit 1) (intVar "n") with
+  | .error e =>
+    e == "Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
+  | .ok _ => false
+
+#guard match reLoopResult (intLit (-1)) (intLit 2) with
+  | .error e => e == "Re.Loop bounds must be natural-number literals no greater than \
+      4294967295 to translate to CBMC, got -1 and 2"
+  | .ok _ => false
+
+#guard match reLoopResult (intVar "m") (intLit 2) with
+  | .error e => e == "Re.Loop bounds must be natural-number literals no greater than \
+      4294967295 to translate to CBMC, got m and 2"
+  | .ok _ => false
+
+-- The same check in the translation of type-annotated expressions.
+open LTy.Syntax in
+#guard
+  let loopOp : LExprT TestParams.mono :=
+    .op ⟨(), mty[regex → int → int → regex]⟩ (Lambda.Identifier.mk "Re.Loop" ()) none
+  let r : LExprT TestParams.mono := .op ⟨(), mty[regex]⟩ (Lambda.Identifier.mk "Re.All" ()) none
+  let n : LExprT TestParams.mono := .fvar ⟨(), mty[int]⟩ (Lambda.Identifier.mk "n" ()) none
+  let one : LExprT TestParams.mono := .const ⟨(), mty[int]⟩ (.intConst 1)
+  let e : LExprT TestParams.mono :=
+    .app ⟨(), mty[regex]⟩
+      (.app ⟨(), mty[int → regex]⟩ (.app ⟨(), mty[int → int → regex]⟩ loopOp r) one) n
+  match LExprT.toGotoExpr e with
+  | .error msg =>
+    toString msg == "Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
+  | .ok _ => false
+
+-- `findCbmcRejected?` returns the nested offending application and its exact
+-- diagnostic, and accepts literal bounds in the solver's range.
+open LTy.Syntax in
+#guard
+  let inRe : LExpr TestParams.mono :=
+    .op () (Lambda.Identifier.mk "Str.InRegEx" ()) (some mty[string → regex → bool])
+  let wrap (re : LExpr TestParams.mono) : LExpr TestParams.mono :=
+    .app () (.app () inRe (LExpr.strConst! () "aa")) re
+  let rejected := reLoopApp (intLit 1) (intVar "n")
+  (match LExpr.findCbmcRejected? (wrap rejected) with
+   | some (actual, msg) => actual == rejected &&
+      toString msg == "Re.Loop bounds must be natural-number literals no greater than \
+        4294967295 to translate to CBMC, got 1 and n"
+   | none => false) &&
+  (LExpr.findCbmcRejected? (wrap (reLoopApp (intLit 1) (intLit 2)))).isNone
+
+-- Quantifier triggers are not emitted to GOTO, so a rejected operation used
+-- only as a trigger does not reject the expression.
+open LTy.Syntax in
+#guard
+  let idx : LExpr TestParams.mono := .app () (.app () (.app ()
+    (strOp "Str.IndexOf" mty[string → string → int → int]) (strVar "s")) (strLit "a"))
+    (intLit 0)
+  let q : LExpr TestParams.mono :=
+    .quant () .all "i" (some mty[int]) idx (.const () (.boolConst true))
+  (LExpr.findCbmcRejected? q).isNone
+
+-- A procedure without a cover may leave a function whose only unsupported
+-- construct is a universal binder uninterpreted. Other rejections and
+-- existential binders remain errors.
+open LTy.Syntax in
+#guard
+  let truth : LExpr TestParams.mono := .const () (.boolConst true)
+  let universal : LExpr TestParams.mono :=
+    .quant () .all "s" (some mty[string]) truth truth
+  let existential : LExpr TestParams.mono :=
+    .quant () .exist "s" (some mty[string]) truth truth
+  let badBody : LExpr TestParams.mono :=
+    .eq () (LExpr.strConst! () "é") (LExpr.strConst! () "é")
+  let universalWithBadBody : LExpr TestParams.mono :=
+    .quant () .all "s" (some mty[string]) truth badBody
+  (LExpr.findCbmcRejected? universal).isSome &&
+  (LExpr.findCbmcRejected? universal (allowUnsupportedUniversal := true)).isNone &&
+  (LExpr.findCbmcRejected? existential (allowUnsupportedUniversal := true)).isSome &&
+  (LExpr.findCbmcRejected? universalWithBadBody (allowUnsupportedUniversal := true)).isSome
+
+-- `findCbmcRejected?` finds `Str.Contains`.
+open LTy.Syntax in
+#guard
+  let contains : LExpr TestParams.mono := .app () (.app ()
+    (strOp "Str.Contains" mty[string → string → bool]) (strVar "s")) (strLit "a")
+  match LExpr.findCbmcRejected? contains with
+  | some (actual, msg) => actual == contains && toString msg == toString strContainsError
+  | none => false
+
+-- `findCbmcRejected?` finds `Str.IndexOf`.
+open LTy.Syntax in
+#guard
+  let idx : LExpr TestParams.mono := .app () (.app () (.app ()
+    (strOp "Str.IndexOf" mty[string → string → int → int]) (strVar "s")) (strLit "a")) (intLit 0)
+  match LExpr.findCbmcRejected? (.eq () idx (intLit 0)) with
+  | some (_, msg) => toString msg == toString strIndexOfError
+  | none => false
+
 -- Test Int.DivT/ModT (truncating, mapped to GOTO div/mod) and BV Concat
 -- Int.Div/SafeDiv and Int.Mod/SafeMod are Euclidean and map to sentinel functionApplications.
 #eval do
@@ -136,6 +414,36 @@ open LTy.Syntax in
   let .ok r := LExpr.toGotoExprCtx (TBase := TestParams) [] oldExpr | Lean.IO.throwServerError "old(x) failed"
   assert! r.id == CProverGOTO.Expr.Identifier.unary .Old
   assert! r.operands.length == 1
+
+-- A future programmatic Core producer must not leave a compound `old` for
+-- goto-instrument to snapshot after string-assignment lowering has run.
+open LTy.Syntax in
+#guard
+  let oldOp : LExpr TestParams.mono :=
+    .op () (Lambda.Identifier.mk "old" ()) (some mty[int → int → int])
+  let typeArg : LExpr TestParams.mono := .const () (.intConst 0)
+  let addOp : LExpr TestParams.mono :=
+    .op () (Lambda.Identifier.mk "Int.Add" ()) (some mty[int → int → int])
+  let xVar : LExpr TestParams.mono :=
+    .fvar () (Lambda.Identifier.mk "x" ()) (some mty[int])
+  let one : LExpr TestParams.mono := .const () (.intConst 1)
+  let sum : LExpr TestParams.mono := .app () (.app () addOp xVar) one
+  let oldExpr : LExpr TestParams.mono := .app () (.app () oldOp typeArg) sum
+  let alreadyOldVar : LExpr TestParams.mono :=
+    .fvar () (Lambda.Identifier.mk "old x" ()) (some mty[int])
+  let nestedOldExpr : LExpr TestParams.mono :=
+    .app () (.app () oldOp typeArg) alreadyOldVar
+  match LExpr.findCbmcRejected? oldExpr,
+      LExpr.toGotoExprCtx (TBase := TestParams) [] oldExpr,
+      LExpr.findCbmcRejected? nestedOldExpr,
+      LExpr.toGotoExprCtx (TBase := TestParams) [] nestedOldExpr with
+  | some (_, found), .error translated,
+      some (_, nestedFound), .error nestedTranslated =>
+    toString found == toString oldOperandError &&
+      toString translated == toString oldOperandError &&
+      toString nestedFound == toString oldOperandError &&
+      toString nestedTranslated == toString oldOperandError
+  | _, _, _, _ => false
 
 -- Test BV Extract maps to Extractbits
 #eval do

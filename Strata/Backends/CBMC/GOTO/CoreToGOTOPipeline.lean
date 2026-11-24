@@ -9,6 +9,7 @@ public import Strata.Backends.CBMC.GOTO.CoreToCProverGOTO
 import Strata.Backends.CBMC.GOTO.HoistFnApps
 import Strata.Transform.ProcedureInlining
 import Strata.Transform.ProcBodyVerify
+public import Strata.Transform.IrrelevantAxioms
 public import Strata.Languages.Core.Factory
 import Strata.Backends.CBMC.CollectSymbols
 import Strata.Backends.CBMC.GOTO.DefaultSymbols
@@ -23,11 +24,13 @@ Translates Core procedures and functions into CProver GOTO contexts.
 
 #### Program-level declarations (`Core.Decl`)
 - **`Decl.ax`** (axioms): Emitted as ASSUME instructions at the start of each
-  procedure body.
+  procedure body. An axiom containing an operation the CBMC translation rejects
+  is omitted with a warning when Core's irrelevant-axiom analysis does not reach
+  it from the procedure; a procedure containing a `cover` keeps every axiom.
 - **`Decl.distinct`**: Emitted as pairwise `!=` ASSUME instructions at the
   start of each procedure body.
-- Both are emitted into every procedure, wherever they are declared. `Core.verify`
-  instead scopes them by position (a lemma or procedure is checked only under the axioms
+- The retained declarations are emitted into every procedure, wherever they are
+  declared. `Core.verify` instead scopes them by position (a lemma or procedure is checked only under the axioms
   and `distinct` declarations before it, as the language reference states), so a
   procedure that needs an axiom or `distinct` declared after it is not proved by
   `Core.verify` but can pass here.
@@ -126,11 +129,13 @@ private partial def coreStmtsToGoto
     : Except Std.Format (Imperative.GotoTransform Core.Expression.TyEnv) := do
   let toExpr := Lambda.LExpr.toGotoExprCtx
     (TBase := ⟨Core.ExpressionMetadata, Unit⟩) []
+  let located {α : Type} (md : Imperative.MetaData Core.Expression) (r : Except Std.Format α) :=
+    Imperative.withSourcePos md trans.sourceText r
   match stmts with
   | [] => return trans
   | stmt :: rest =>
     let trans ← match stmt with
-      | .cmd (.call procName _ callArgs _md) =>
+      | .cmd (.call procName _ callArgs md) =>
         let lhs := Imperative.CallArg.getLhs callArgs
         let args := Core.CallArg.getInputExprs callArgs
         let renamedLhs := lhs.map (renameIdent rn)
@@ -143,7 +148,7 @@ private partial def coreStmtsToGoto
             | some lty => Lambda.LExpr.fvar m id (some lty.toMonoTypeUnsafe)
             | none => e
           | _ => e
-        let argExprs ← typedArgs.mapM toExpr
+        let argExprs ← typedArgs.mapM (located md ∘ toExpr)
         let lhsExpr := match renamedLhs with
           | id :: _ =>
             let name := Core.CoreIdent.toPretty id
@@ -180,7 +185,7 @@ private partial def coreStmtsToGoto
         if hasCallStmt thenb || hasCallStmt elseb then
           let srcLoc := Imperative.metadataToSourceLoc md pname trans.sourceText
           let cond_expr ← match cond with
-            | .det e => toExpr (renameExpr rn e)
+            | .det e => located md (toExpr (renameExpr rn e))
             | .nondet => pure { id := .side_effect .Nondet, type := .Boolean, operands := [] : CProverGOTO.Expr }
           let (trans, goto_else_idx) :=
             Imperative.emitCondGoto (CProverGOTO.Expr.not cond_expr) srcLoc trans
@@ -202,7 +207,7 @@ private partial def coreStmtsToGoto
           let loop_head := trans.nextLoc
           let trans := Imperative.emitLabel s!"loop_{loop_head}" srcLoc trans
           let guard_expr ← match guard with
-            | .det e => toExpr (renameExpr rn e)
+            | .det e => located md (toExpr (renameExpr rn e))
             | .nondet => pure { id := .side_effect .Nondet, type := .Boolean, operands := [] : CProverGOTO.Expr }
           let (trans, goto_end_idx) :=
             Imperative.emitCondGoto (CProverGOTO.Expr.not guard_expr) srcLoc trans
@@ -211,15 +216,18 @@ private partial def coreStmtsToGoto
           if !invariants.isEmpty then
             -- CBMC stores the individual loop-invariant clauses as the operands
             -- of the `#spec_loop_invariant` annotation (cf. the C front end).
-            let invExprs ← invariants.mapM (fun (_, inv) => toExpr (renameExpr rn inv))
+            let invExprs ← invariants.mapM (fun (_, inv) => located md (toExpr (renameExpr rn inv)))
             let invAnnotation : CProverGOTO.Expr :=
               { id := .multiary .And, type := CProverGOTO.Ty.Boolean,
                 operands := invExprs }
             backGuard := backGuard.setNamedField "#spec_loop_invariant" invAnnotation
           match measure with
             | some meas =>
-              let meas_expr ← toExpr (renameExpr rn meas)
-              backGuard := backGuard.setNamedField "#spec_decreases" meas_expr
+              let meas_expr ← located md (toExpr (renameExpr rn meas))
+              -- CBMC treats the operands of `#spec_decreases` as a
+              -- lexicographic tuple, so a scalar measure needs one wrapper.
+              backGuard := backGuard.setNamedField "#spec_decreases"
+                (CProverGOTO.Expr.decreasesAnnotation meas_expr)
             | none => pure ()
           let backInst : CProverGOTO.Instruction :=
             { type := .GOTO, guard := backGuard, target := some loop_head,
@@ -237,6 +245,111 @@ private partial def coreStmtsToGoto
         let impStmt ← unwrapCmdExt rn other
         Imperative.Stmt.toGotoInstructions trans.T pname impStmt trans
     coreStmtsToGoto Env pname rn rest trans
+
+/-- `file(line, column): ` for the start of the Core expression location `loc`,
+using `sourceText` for line and column (the byte range without it), or `""`
+when `loc` has no range. -/
+def exprSourcePos (sourceText : Option String) (loc : Core.ExpressionMetadata) : String :=
+  if loc.range.isNone then "" else
+  let fr : Strata.FileRange := { file := loc.uri.getD (.file ""), range := loc.range }
+  s!"{fr.format (sourceText.map Lean.FileMap.ofString) (includeEnd? := false)}: "
+
+/-- The error for the body of function `fname` when the translation rejects an
+operation in it for CBMC (`Lambda.LExpr.findCbmcRejected?`), located at that
+operation, or `none`. -/
+def cbmcRejection? (sourceText : Option String) (fname : String)
+    (body : Core.Expression.Expr) : Option Std.Format :=
+  (Lambda.LExpr.findCbmcRejected? body).map fun (e, msg) =>
+    f!"{exprSourcePos sourceText e.metadata}function {fname}: {msg}"
+
+/-- Whether a failed procedure translation is one of the CBMC route's explicit
+source-level rejections. -/
+def procedureErrorIsCbmcKnownLimitation (p : Core.Procedure)
+    (axioms : List Core.Axiom)
+    (distincts : List (Core.Expression.Ident × List Core.Expression.Expr))
+    (error : Std.Format) : Bool :=
+  let specs := (p.spec.preconditions.values ++ p.spec.postconditions.values).map (·.expr)
+  let expressions := Core.Statements.allExprs p.body.statements ++ specs ++
+    axioms.map (·.e) ++ distincts.flatMap (·.2)
+  CoreToGOTO.cbmcErrorIsKnownRouteLimitation error ||
+    CoreToGOTO.cbmcErrorMatchesKnownRejection error expressions
+
+/-- The unsupported universal binder in `body` when that is its only CBMC
+rejection. Leaving this function body uninterpreted over-approximates its result,
+which is sound for assertion checking but not for cover witnesses. -/
+def cbmcSkippableUniversalBinder? (body : Core.Expression.Expr) : Option Lambda.LMonoTy :=
+  body.findUnsupportedUniversalQuantifierBinder?.filter fun _ =>
+    (Lambda.LExpr.findCbmcRejected? body (allowUnsupportedUniversal := true)).isNone
+
+/-- The skippable binder when `error` is specifically the translation error for
+that binder. This prevents an unrelated function-translation failure from being
+hidden merely because the body also contains an unsupported universal. -/
+def cbmcSkippableUniversalError? (body : Core.Expression.Expr)
+    (error : Std.Format) : Option Lambda.LMonoTy :=
+  cbmcSkippableUniversalBinder? body |>.filter fun ty =>
+    (toString error).endsWith
+      (toString (Lambda.unsupportedQuantifierBinderError .all (toString (Std.format ty))))
+
+/-- Whether a structured statement list contains a `cover`. Core's existing
+irrelevant-axiom analysis deliberately does not prune axioms for cover
+obligations, because removing an assumption could create a false witness. -/
+private partial def hasCover : List Core.Statement → Bool
+  | [] => false
+  | .cmd (.cmd (.cover ..)) :: _ => true
+  | .block _ body _ :: rest => hasCover body || hasCover rest
+  | .ite _ thenBody elseBody _ :: rest =>
+    hasCover thenBody || hasCover elseBody || hasCover rest
+  | .loop _ _ _ body _ :: rest => hasCover body || hasCover rest
+  | _ :: rest => hasCover rest
+
+/-- Names of the operators in `e` that the GOTO translation emits.
+Quantifier triggers are omitted because GOTO does not serialize them. -/
+private partial def gotoOpNames {T : Lambda.LExprParamsT} : Lambda.LExpr T → List String
+  | .op _ name _ => [name.name]
+  | .const .. | .bvar .. | .fvar .. => []
+  | .abs _ _ _ body => gotoOpNames body
+  | .quant _ _ _ _ _ body => gotoOpNames body
+  | .app _ fn arg => gotoOpNames fn ++ gotoOpNames arg
+  | .ite _ cond thenExpr elseExpr =>
+    gotoOpNames cond ++ gotoOpNames thenExpr ++ gotoOpNames elseExpr
+  | .eq _ lhs rhs => gotoOpNames lhs ++ gotoOpNames rhs
+
+/-- Function names used to query Core's irrelevant-axiom analysis for a whole
+procedure. A CBMC run checks all of the procedure's properties together, so the
+query uses the union of the names in its body and contracts. -/
+private def procedureAxiomSeeds (p : Core.Procedure) : List String :=
+  let specs := (p.spec.preconditions.values ++ p.spec.postconditions.values).map (·.expr)
+  (Core.Statements.allExprs p.body.statements ++ specs).flatMap gotoOpNames |>.eraseDups
+
+/-- The axioms to translate for `p`, and warnings for axioms omitted when
+CBMC cannot encode them or Core proves they are irrelevant. For a procedure
+without a `cover`, dropping any axiom is a sound over-approximation of assertion
+checking. A procedure containing a `cover` keeps every axiom, matching Core
+verification's cover rule. -/
+def cbmcAxiomsForProcedure (program : Core.Program)
+    (cache : _root_.Core.IrrelevantAxioms.Cache) (p : Core.Procedure)
+    (sourceText : Option String := none) : List Core.Axiom × List String :=
+  let axioms := program.decls.filterMap (·.getAxiom?)
+  if hasCover p.body.statements then (axioms, []) else
+  let irrelevant := Std.HashSet.ofList
+    (_root_.Core.IrrelevantAxioms.getIrrelevantAxioms program cache (procedureAxiomSeeds p))
+  let pname := Core.CoreIdent.toPretty p.header.name
+  axioms.foldl (init := ([], [])) fun (kept, warnings) ax =>
+    if let some ty := ax.e.findUnsupportedUniversalQuantifierBinder? then
+      let warning := s!"warning: {exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: \
+{Lambda.unsupportedQuantifierBinderError .all (toString (Std.format ty))}; omitted because dropping an assumption over-approximates assertion checking for procedure {pname}"
+      (kept, warnings ++ [warning])
+    else if let some ty := ax.e.findUnsupportedExistentialQuantifierBinder? then
+      let warning := s!"warning: {exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: \
+{Lambda.unsupportedQuantifierBinderError .exist (toString (Std.format ty))}; omitted because dropping an assumption over-approximates assertion checking for procedure {pname}"
+      (kept, warnings ++ [warning])
+    else
+      match irrelevant.contains ax.name, Lambda.LExpr.findCbmcRejected? ax.e with
+      | true, some (e, msg) =>
+        let warning := s!"warning: {exprSourcePos sourceText e.metadata}axiom {ax.name}: {msg}; \
+omitted because Core's irrelevant-axiom analysis does not reach it from procedure {pname}"
+        (kept, warnings ++ [warning])
+      | _, _ => (kept ++ [ax], warnings)
 
 /--
 Translate a Core procedure into a CProver GOTO context. Axioms and distinct
@@ -256,6 +369,7 @@ def procedureToGotoCtx
   -- 2. cfg → CProverGOTO (always operates on CFG, no pattern matching needed)
   -- An abstract procedure is exported with an empty body.
   let body ← p.body.getStructuredOrEmpty.mapError fun s => f!"{s}"
+  let procedureHasCover := hasCover body
   let pname := Core.CoreIdent.toPretty p.header.name
   if !p.header.typeArgs.isEmpty then
     .error f!"[procedureToGotoCtx] Polymorphic procedures unsupported."
@@ -300,10 +414,28 @@ def procedureToGotoCtx
   let mut axiomInsts : Array CProverGOTO.Instruction := #[]
   let mut axiomLoc : Nat := 0
   for ax in axioms do
+    -- Dropping an unsupported axiom is a sound over-approximation for assertions,
+    -- but it can create a false witness for a cover.
+    if let some ty := ax.e.findUnsupportedUniversalQuantifierBinder? then
+      if procedureHasCover then
+        throw f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {Lambda.unsupportedQuantifierBinderError .all (toString (Std.format ty))}"
+      else continue
+    if let some ty := ax.e.findUnsupportedExistentialQuantifierBinder? then
+      if procedureHasCover then
+        throw f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {Lambda.unsupportedQuantifierBinderError .exist (toString (Std.format ty))}"
+      else continue
     let gotoExpr ← Lambda.LExpr.toGotoExprCtx
       (TBase := ⟨Core.ExpressionMetadata, Unit⟩) [] ax.e
-    -- Skip axioms with quantifiers over types unsupported by CBMC's SMT2 backend
-    if gotoExpr.hasUnsupportedQuantifierTypes then continue
+      |>.mapError fun e => f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {e}"
+    -- Keep the GOTO-level checks as a backstop for translated expressions.
+    if let some ty := gotoExpr.findUnsupportedUniversalQuantifierBinder? then
+      if procedureHasCover then
+        throw f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {Lambda.unsupportedQuantifierBinderError .all (toString (Std.format ty))}"
+      else continue
+    if let some ty := gotoExpr.findUnsupportedExistentialQuantifierBinder? then
+      if procedureHasCover then
+        throw f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {Lambda.unsupportedQuantifierBinderError .exist (toString (Std.format ty))}"
+      else continue
     axiomInsts := axiomInsts.push
       { type := .ASSUME, locationNum := axiomLoc,
         guard := gotoExpr,
@@ -312,8 +444,10 @@ def procedureToGotoCtx
     axiomLoc := axiomLoc + 1
   -- Emit distinct declarations as pairwise != ASSUME instructions
   for (dname, exprs) in distincts do
-    let gotoExprs ← exprs.mapM
-      (Lambda.LExpr.toGotoExprCtx (TBase := ⟨Core.ExpressionMetadata, Unit⟩) [])
+    let gotoExprs ← exprs.mapM fun e =>
+      Lambda.LExpr.toGotoExprCtx (TBase := ⟨Core.ExpressionMetadata, Unit⟩) [] e
+        |>.mapError fun err =>
+          f!"{exprSourcePos sourceText e.metadata}distinct {Core.CoreIdent.toPretty dname}: {err}"
     for i in List.range gotoExprs.length do
       for j in List.range gotoExprs.length do
         if i < j then
@@ -343,19 +477,19 @@ def procedureToGotoCtx
   -- Translate procedure contracts to GOTO JSON annotations
   -- Free specs (CheckAttr.Free) are assumed but not checked, so we skip them.
   let mut contracts : List (String × Lean.Json) := []
-  let preExprs := p.spec.preconditions.values.filter (fun c => c.attr == .Default)
-    |>.map (fun c => renameExpr rn c.expr)
-  let postExprs := p.spec.postconditions.values.filter (fun c => c.attr == .Default)
-    |>.map (fun c => renameExpr rn c.expr)
-  let toGotoExpr := Lambda.LExpr.toGotoExprCtx
-    (TBase := ⟨Core.ExpressionMetadata, Unit⟩) []
-  if !preExprs.isEmpty then
-    let preGoto ← preExprs.mapM toGotoExpr
+  let preChecks := p.spec.preconditions.values.filter (fun c => c.attr == .Default)
+  let postChecks := p.spec.postconditions.values.filter (fun c => c.attr == .Default)
+  let checkToGoto (c : Core.Procedure.Check) :=
+    Imperative.withSourcePos c.md sourceText
+      (Lambda.LExpr.toGotoExprCtx (TBase := ⟨Core.ExpressionMetadata, Unit⟩) []
+        (renameExpr rn c.expr))
+  if !preChecks.isEmpty then
+    let preGoto ← preChecks.mapM checkToGoto
     let preJson ← (preGoto.mapM CProverGOTO.exprToJson).mapError (fun e => f!"{e}")
     contracts := contracts ++ [("#spec_requires",
       Lean.Json.mkObj [("id", ""), ("sub", Lean.Json.arr preJson.toArray)])]
-  if !postExprs.isEmpty then
-    let postGoto ← postExprs.mapM toGotoExpr
+  if !postChecks.isEmpty then
+    let postGoto ← postChecks.mapM checkToGoto
     let postJson ← (postGoto.mapM CProverGOTO.exprToJson).mapError (fun e => f!"{e}")
     contracts := contracts ++ [("#spec_ensures",
       Lean.Json.mkObj [("id", ""), ("sub", Lean.Json.arr postJson.toArray)])]
@@ -366,7 +500,7 @@ def procedureToGotoCtx
   let ctx : CoreToGOTO.CProverGOTO.Context :=
     { program := pgm, formals := formals_tys, ret := ret_ty,
       locals := outputs ++ locals, contracts := contracts,
-      localTypes := localTypes }
+      localTypes := localTypes, covers := ans.covers }
   return ctx
 
 /--
@@ -375,6 +509,7 @@ The body is emitted as a single SET_RETURN_VALUE instruction.
 -/
 def functionToGotoCtx
     (_Env : Core.Expression.TyEnv) (f : Core.Function)
+    (sourceText : Option String := none)
     : Except Std.Format CoreToGOTO.CProverGOTO.Context := do
   let fname := Core.CoreIdent.toPretty f.name
   if !f.typeArgs.isEmpty then
@@ -389,7 +524,8 @@ def functionToGotoCtx
   let rn : Std.HashMap String String :=
     (formals.zip new_formals).foldl (init := {}) fun m (k, v) => m.insert k v
   let bodyExpr := renameExpr rn body
-  let gotoBody ← Lambda.LExpr.toGotoExpr bodyExpr
+  let gotoBody ← Lambda.LExpr.toGotoExpr bodyExpr |>.mapError fun e =>
+    (cbmcRejection? sourceText fname body).getD e
   let retInst : CProverGOTO.Instruction :=
     { type := .SET_RETURN_VALUE, code := .set_return_value gotoBody, locationNum := 0 }
   let endInst : CProverGOTO.Instruction :=
@@ -503,6 +639,34 @@ private partial def collectHoistableFuncCtxs
     collectHoistableFuncCtxs Env (excluded.foldl (init := eligible) (·.erase ·)) ctx
       hoistRecursive
 
+/-- The bodies of the functions in `funcs` that `ctx`'s procedure reaches: those
+it applies anywhere GOTO emits (its instructions, quantifier bodies, spec
+annotations and contracts), and transitively those their bodies apply.
+Quantifier triggers do not count because GOTO does not serialize them. -/
+private def reachableFuncBodies (funcs : List Core.Function)
+    (ctx : CoreToGOTO.CProverGOTO.Context) : List (String × Core.Expression.Expr) := Id.run do
+  let bodies : Std.HashMap String Core.Expression.Expr :=
+    funcs.foldl (init := {}) fun m f =>
+      match f.body with
+      | some b => m.insert (Core.CoreIdent.toPretty f.name) b
+      | none => m
+  let mut queue := (CProverGOTO.collectFnApps ctx.program).map (·.name)
+    ++ CProverGOTO.residualFnApps ctx.program
+    ++ ctx.contracts.flatMap (fun (_, j) => CProverGOTO.jsonFnAppNames j)
+  let mut seen : Std.HashSet String := {}
+  let mut found : List (String × Core.Expression.Expr) := []
+  -- Each function is expanded at most once, so `bodies.size` rounds suffice.
+  for _ in [0:bodies.size + 1] do
+    let pending := queue.filter fun n => !seen.contains n && bodies.contains n
+    if pending.isEmpty then break
+    queue := []
+    for n in pending.eraseDups do
+      seen := seen.insert n
+      let body := bodies.getD n default
+      found := found ++ [(n, body)]
+      queue := queue ++ gotoOpNames body
+  return found
+
 /--
 Emit a procedure context and its associated functions as combined
 symtab/goto JSON. Emits a real GOTO function body for every eligible
@@ -513,7 +677,17 @@ bodies instead of treating the calls as uninterpreted. With the default
 `topLevelFuncs := []` nothing is hoisted. `Env` is the type environment the
 function bodies are translated in. Recursive functions stay uninterpreted
 unless `hoistRecursive` is set; set it only when cbmc runs with an
-`--unwind` bound.
+`--unwind` bound. A function body that cannot be translated stays
+uninterpreted, with a warning. It is an error, located with `sourceText`, when
+the translation rejects an operation for CBMC
+(`Lambda.LExpr.findCbmcRejected?`) in the body of any function the procedure
+reaches, hoisted or not. An unsupported universal binder may instead leave the
+function uninterpreted, with a warning, when the procedure has no `cover`;
+this over-approximates assertion checking. Prints a warning when the emitted programs apply a
+string operator that stays uninterpreted
+(`Imperative.cbmcUninterpretedStringOps`), and fails when an uninterpreted
+operator reaches a procedure with a `cover`
+(`CoreToGOTO.uninterpretedCoverError?`).
 -/
 def emitProc (procName : String)
     (ctx : CoreToGOTO.CProverGOTO.Context)
@@ -521,18 +695,35 @@ def emitProc (procName : String)
     (topLevelFuncs : List Core.Function := [])
     (Env : Core.Expression.TyEnv := Lambda.TEnv.default)
     (hoistRecursive : Bool := false)
+    (sourceText : Option String := none)
     : IO (Lean.Json × Lean.Json) := do
   let eligible : Std.HashMap String Core.Function :=
     topLevelFuncs.foldl (init := {}) fun m f =>
       if f.body.isSome && f.typeArgs.isEmpty then
         m.insert (Core.CoreIdent.toPretty f.name) f
       else m
+  -- A rejected reached body is normally an error. An unsupported universal
+  -- binder may stay uninterpreted for assertion checking: arbitrary function
+  -- results over-approximate the real body. Covers keep the strict rule because
+  -- an arbitrary interpretation could create a false witness.
+  let mut skippedUniversal : Std.HashSet String := {}
+  for (n, body) in reachableFuncBodies topLevelFuncs ctx do
+    if let some msg := cbmcRejection? sourceText n body then
+      if ctx.covers.isEmpty && (cbmcSkippableUniversalBinder? body).isSome then
+        skippedUniversal := skippedUniversal.insert n
+        IO.eprintln s!"warning: {msg}; its body is not emitted and its applications remain uninterpreted"
+      else
+        throw (IO.userError s!"{msg}")
   let (usedCtxs, defined, dropped) := collectHoistableFuncCtxs Env eligible ctx hoistRecursive
   for (n, e) in dropped do
-    IO.eprintln s!"warning: top-level function {n} could not be translated to GOTO ({e}); its applications remain uninterpreted"
+    unless skippedUniversal.contains n do
+      IO.eprintln s!"warning: top-level function {n} could not be translated to GOTO ({e}); its applications remain uninterpreted"
   let ctx := ctx.hoistFnApps defined procName
   let allFuncCtxs := usedCtxs.map fun (n, c) =>
     (n, c.hoistFnApps defined n)
+  if let some w := CoreToGOTO.uninterpretedStringOpsWarning
+      (ctx.program :: allFuncCtxs.map (·.2.program)) then
+    IO.eprintln w
   let json ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson procName ctx)
   let mut symtabObj := match json.symtab with | .obj m => m | _ => .empty
   let mut gotoFns := match json.goto with
@@ -562,7 +753,11 @@ def emitProc (procName : String)
       symtabObj := symtabObj.insert k v
   | _ => pure ()
   let symtab := CProverGOTO.wrapSymtab symtabObj (moduleName := moduleName)
-  return (symtab, Lean.Json.mkObj [("functions", Lean.Json.arr gotoFns)])
+  let goto := Lean.Json.mkObj [("functions", Lean.Json.arr gotoFns)]
+  if let some e := CoreToGOTO.uninterpretedCoverError? ctx.covers
+      (CProverGOTO.jsonFnAppNames symtab ++ CProverGOTO.jsonFnAppNames goto) then
+    throw (IO.userError e)
+  return (symtab, goto)
 
 /-! ## High-level pipeline steps
 
@@ -602,7 +797,10 @@ public def coreToGotoFiles (tcPgm : Core.Program) (Env : Core.Expression.TyEnv)
     | throw "entry point is not a procedure"
   -- Always use "main" as the GOTO function name (CBMC expects --function main)
   let procName := "main"
-  let axioms := tcPgm.decls.filterMap fun d => d.getAxiom?
+  let axiomCache := _root_.Core.IrrelevantAxioms.Cache.build tcPgm
+  let (axioms, axiomWarnings) := cbmcAxiomsForProcedure tcPgm axiomCache p sourceText
+  for w in axiomWarnings do
+    let _ ← IO.eprintln w |>.toBaseIO
   let distincts := tcPgm.decls.filterMap fun d => match d with
     | .distinct name es _ => some (name, es) | _ => none
   match procedureToGotoCtx Env p sourceText (axioms := axioms) (distincts := distincts)
@@ -619,7 +817,7 @@ public def coreToGotoFiles (tcPgm : Core.Program) (Env : Core.Expression.TyEnv)
     let (symtab, goto) ←
       match ← emitProc procName ctx extraSyms (moduleName := baseName)
               (topLevelFuncs := topLevelFuncs) (Env := Env)
-              (hoistRecursive := hoistRecursive) |>.toBaseIO with
+              (hoistRecursive := hoistRecursive) (sourceText := sourceText) |>.toBaseIO with
       | .ok r => pure r
       | .error e => throw s!"{e}"
     let symTabFile := s!"{baseName}.symtab.json"

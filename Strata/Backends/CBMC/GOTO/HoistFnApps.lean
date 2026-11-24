@@ -69,8 +69,8 @@ nests `Code.controlFlow` inside an instruction — so hoisting a nested
 statement's calls before the host instruction preserves conditionality.
 
 Notes:
-- Applications of names outside `defined` (built-in string/regex operators
-  the CBMC patches interpret at the solver level, or bodiless functions)
+- Applications of names outside `defined` (CBMC's string/regex built-ins,
+  which its SMT2 back-end interprets, or bodiless functions)
   are left as uninterpreted `function_application` nodes.
 - `hoistProgram` hoists every application of a name in `defined`, recursive
   or not; which recursive functions are in `defined` is decided by
