@@ -242,11 +242,13 @@ instance : ToString EncodingError where
     | .typeSerialization detail =>
       s!"SMT text encoding failed: type serialization: {detail}"
 
-/-- The `Str` text carrying an SMT string: each code point as `Chars.ofCp` gives it.
+/-- The `Str` text carrying an SMT string: each code point as `Chars.ofCp` gives it, read from
+    the packed bytes.
     **Only for the SMT dialect's printer** (`SMTDDM.translateFromTerm`): the result may hold
     surrogate stand-ins, so it is not a meaningful Lean string. Elsewhere use
     `SmtStr.toLiteral` or `SmtStr.toString?`. (Not `private`: the printer is another module.) -/
-def toCarrier (s : SmtStr) : String := String.ofList (s.cps.map Chars.ofCp)
+def toCarrier (s : SmtStr) : String :=
+  Str.StrOf.foldl (fun acc n => acc.push (Chars.ofCp n)) "" s
 
 /-- The SMT string a `Str` text carries, when every character is in the alphabet or a stand-in.
     **Only for the SMT dialect's reader**, on text the decoder produced; the inverse of

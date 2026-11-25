@@ -9,9 +9,9 @@ public import Strata.DL.Str.Carrier
 
 /-! # Properties of carriers and their strings
 
-Key theorems: `Carrier.mem_all` (`Carrier.all` lists every carrier),
-`StrOf.widen_injective`, and the round trip `StrOf.cast?_widen` with its converse
-`StrOf.widen_of_cast?`. -/
+Key theorems: `Carrier.mem_all` (`Carrier.all` lists every carrier), `Carrier.ok_of_includes`
+and `Carrier.wf_append`. The properties of the strings of a carrier are in
+`Strata.DL.Str.StrOfProps`. -/
 
 @[expose] public section
 
@@ -45,36 +45,6 @@ theorem wf_cons_iff (c : Carrier) (u : Nat) (s : List Nat) :
     c.wf (s ++ t) = (c.wf s && c.wf t) := List.all_append
 
 end Carrier
-
-namespace StrOf
-
-/-- Reading a string's own list back as a string of its carrier gives the string. -/
-theorem ofList?_val {c : Carrier} (s : StrOf c) : ofList? c s.val = some s := by
-  simp [ofList?, s.property]
-
-/-- Widening leaves the list unchanged. -/
-@[simp] theorem widen_val {c d : Carrier} (h : c.includes d = true) (s : StrOf d) :
-    (widen h s).val = s.val := rfl
-
-/-- `widen` loses nothing: two strings that widen to the same string are equal. -/
-theorem widen_injective {c d : Carrier} (h : c.includes d = true) {s t : StrOf d}
-    (heq : widen h s = widen h t) : s = t :=
-  Subtype.ext (congrArg (fun x : StrOf c => x.val) heq)
-
-/-- Casting back a widened string gives it back. -/
-theorem cast?_widen {c d : Carrier} (h : c.includes d = true) (s : StrOf d) :
-    cast? d (widen h s) = some s := by
-  simp [cast?, ofList?_val]
-
-/-- A string that casts to `t` is `t` widened. -/
-theorem widen_of_cast? {c d : Carrier} (h : c.includes d = true) {s : StrOf c} {t : StrOf d}
-    (hc : cast? d s = some t) : widen h t = s := by
-  simp only [cast?, ofList?] at hc
-  split at hc
-  · cases hc; rfl
-  · cases hc
-
-end StrOf
 
 end Strata.Str
 

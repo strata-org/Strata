@@ -293,7 +293,7 @@ mutual
 /-- Is every character of every string literal in the constant `c`, including the strings
     inside map and sequence literals and datatype values, in SMT-LIB's string alphabet (see `StrLitsInAlphabet`)? -/
 @[expose] def ConstStrsInAlphabet : LConst → Bool
-  | .strConst str => str.cps.all (· ≤ 0x2FFFF)
+  | .strConst str => Strata.Str.StrOf.all (· ≤ 0x2FFFF) str
   | .mapConst _ _ d ⟨es⟩ => ConstStrsInAlphabet d && EntriesStrsInAlphabet es
   | .sequenceConst _ ⟨es⟩ => ElemsStrsInAlphabet es
   | .dataConst _ _ _ ⟨es⟩ => ElemsStrsInAlphabet es

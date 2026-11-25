@@ -173,7 +173,7 @@ def matches? (r : Re) (s : SmtStr) : Option Bool :=
       acc.bind fun r =>
         let r' := (r.derivNullable c).1
         if r'.sizeLe maxSize then some r' else none
-    (s.cps.foldl step (some r)).map Re.nullable
+    (Str.StrOf.foldl step (some r) s).map Re.nullable
 
 end Strata.SMT.Regex
 

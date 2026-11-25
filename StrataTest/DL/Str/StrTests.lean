@@ -92,8 +92,9 @@ private def u (s : String) : List Nat := ofLeanString s
 #guard Carrier.codePoints.wf [0x10FFFF] && !Carrier.codePoints.wf [0x110000]
 #guard Carrier.bytes.wf [0xFF] && !Carrier.bytes.wf [0x100]
 #guard Carrier.all.all fun c => Carrier.codePoints.includes .smt && c.includes .bytes
-#guard (StrOf.cast? .smt (⟨[0x61, 0xE007F], rfl⟩ : StrOf .codePoints)).isNone
-#guard (StrOf.cast? .smt (⟨[0x61, 0xD800], rfl⟩ : StrOf .codePoints)).map (·.val) == some [0x61, 0xD800]
+#guard (StrOf.cast? .smt (StrOf.mk [0x61, 0xE007F] rfl : StrOf .codePoints)).isNone
+#guard (StrOf.cast? .smt (StrOf.mk [0x61, 0xD800] rfl : StrOf .codePoints)).map (·.val) ==
+  some [0x61, 0xD800]
 #guard fromCode .codePoints 0xE007F == [0xE007F] && fromCode .smt 0xE007F == []
 
 /-! ## Predicates -/
