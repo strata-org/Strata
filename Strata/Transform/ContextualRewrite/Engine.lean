@@ -89,14 +89,22 @@ mention fewer variables than the term, since a subterm can be replaced by the va
 give it, and may mention variables of the facts, such as those of a definition it reads
 through.
 
-This assumes one thing of the model: the operators each theory recognizes mean what the
-theory says. For the environment of a function table, this follows from the model being
-consistent with the table.
+This assumes one thing of the model (`Env.Sound`): the operators each theory recognizes mean
+what the theory says. `Env.ofFactory_sound` (`ContextualRewrite.RulesCorrect`) derives it, for
+the environment of a function table, from the model being consistent with the table.
 
-The facts are sound too: the empty facts hold in every state; the facts after `assume e` hold
-where the facts before it and `e` do; the facts without those that mention `xs` hold in every
-state that agrees, outside `xs`, with one where the facts hold; the join holds where either
-side holds; and facts marked dead hold in no state.
+The theorems, in `ContextualRewrite.RewriterCorrect` and `ContextualRewrite.EngineCorrect`:
+
+* `rewrite_sound`: the rewrite has the term's value where the facts hold;
+* `closes_sound`: a term `closes` accepts is `true` where the facts hold;
+* `Facts.holds_empty`: the empty facts hold in every state;
+* `Facts.assume_sound`: the facts after `assume e` hold where the facts before it and `e` do;
+* `Facts.forget_sound`: the facts without those that mention `xs` hold in every state that
+  agrees, outside `xs`, with one where the facts hold;
+* `Facts.holds_of_extends`: facts that hold keep holding in a state that only defines more
+  variables;
+* `Facts.join_sound`: the join holds where either side holds;
+* `Facts.dead_sound`: facts marked dead hold in no state.
 -/
 
 namespace Core.ContextualRewrite

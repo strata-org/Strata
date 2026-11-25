@@ -258,8 +258,11 @@ import Strata.Transform.WP.WPCorePrefix
 import Strata.Transform.EqualitySimplificationCorrect
 import Strata.Transform.FoldAxiomsEntry
 
--- Contextual rewriting: rewrites each goal under the facts on its path.
+-- Contextual rewriting: rewrites each goal under the facts on its path; its engine is sound.
 import Strata.Transform.ContextualRewrite
+import Strata.Transform.ContextualRewrite.EngineCorrect
+import Strata.Transform.ContextualRewrite.RulesCorrect
+import Strata.DL.Lambda.Denote.LExprDenoteCongr
 
 /- The monadic interpreter: the monad-generic engine, its soundness and completeness against
    the reference event semantics, Core's instantiation, the `EvalM`

@@ -97,8 +97,9 @@ when it does not, the engine is off: it learns no fact and rewrites nothing.
 
 ## Soundness
 
-Every rule of these theories, when its hypotheses hold, rewrites a term to one with the same
-value, so the environment they build is sound. This holds for a function table that keeps
+`Env.ofFactory_sound` (`ContextualRewrite.RulesCorrect`) shows that every rule of these
+theories, when its hypotheses hold, rewrites a term to one with the same value, so the
+environment they build is sound (`Env.Sound`). It holds for a function table that keeps
 Core's connectives and integer operations and has the generated datatype functions, in every
 model consistent with the table.
 -/
@@ -412,7 +413,9 @@ def siblingName (f : LFunc CoreLParams) (sib : String) : String :=
     For example, with `datatype T { A(a : int), B() }`, `T..isA : T → bool` is the tester of
     `A` with sibling `T..isB`, `T..a : T → int` is the selector of field `0` of `A`, and `A`
     and `B` are constructors of arities `1` and `0`; a function `$__mono#T..isA#int` is the
-    tester of `A` only when it is marked as the copy of `T..isA`. -/
+    tester of `A` only when it is marked as the copy of `T..isA`. Copies of testers (functions
+    marked as a copy, `FuncAttr.monoCopyOf`, of a tester) are outside `Env.ofFactory_sound`,
+    whose assumption `DatatypeFuncs.testerCopies` says the table has none. -/
 def DatatypeEnv.ofFactory (F : Lambda.Factory CoreLParams) (dts : List (LDatatype Unit)) :
     DatatypeEnv :=
   let (testerTable, selectorTable) := datatypeTables dts
