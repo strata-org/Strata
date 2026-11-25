@@ -20,7 +20,8 @@ points (`computeIdoms`, `dominatorsOfIdoms`, `computeDominators`, and the
 post-dominator analysis `computePostIdoms`) are in `Imperative.CFG`, so they
 read as `cfg.computeDominators`; so is `idomsFrom` (the algorithm on any
 successor and predecessor maps). The other helpers are in
-`Imperative.CFG.Dom`.
+`Imperative.CFG.Dom`. The loops of a header are `naturalLoop`, from its back edges
+(`backEdges`).
 The dominator map numbers the dominator tree, so `dominates` answers a query from
 the numbers in constant time; `computeIdomsDag` is the one-pass computation for
 acyclic graphs. `CFGDominatorsTest` compares them with the textbook fixpoint on
@@ -351,6 +352,32 @@ def backEdges (dom : Dom.DomMap) (reachable : Std.HashSet String)
           if !srcs.contains t then headers := headers.push t
           srcs := srcs.insert t ((srcs.getD t #[]).push b)
   return headers.map fun h => (h, srcs.getD h #[])
+
+/-- One more than the number of edges of the predecessor map `preds`. Computed once per graph, it
+bounds the steps of each search of `naturalLoop` with the number of back-edge sources. -/
+def predEdges (preds : Std.HashMap String (List String)) : Nat :=
+  preds.fold (init := 1) fun n _ ps => n + ps.length
+
+/-- The natural loop of the header `h` whose back edges come from `srcs`: `h` and every block of
+`reachable` from which a block of `srcs` is reachable without passing through `h`, found by a
+backward search over the predecessor map `preds`. `edges` is `predEdges preds`, which the caller
+computes once for all the headers of a graph. `naturalLoop_closed` (in `Imperative.CFGDominatorsProps`)
+proves the closure. -/
+def naturalLoop (preds : Std.HashMap String (List String)) (reachable : Std.HashSet String)
+    (edges : Nat) (h : String) (srcs : List String) : Std.HashSet String := Id.run do
+  -- Each step pops a block of `srcs` or an edge pushed by a block added before.
+  let fuel := srcs.length + edges
+  let mut loop : Std.HashSet String := Std.HashSet.emptyWithCapacity.insert h
+  let mut work := srcs
+  for _ in [0:fuel] do
+    match work with
+    | [] => break
+    | b :: rest =>
+      work := rest
+      if !loop.contains b && reachable.contains b then
+        loop := loop.insert b
+        work := preds.getD b [] ++ work
+  return loop
 
 /-- The blocks in `reachable` that carry a `loopInvariant` but are not loop headers
 (`backEdges`), in block order. A loop invariant means something only on a header. -/

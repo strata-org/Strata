@@ -5,17 +5,21 @@
 -/
 module
 
-public import Strata.Transform.ContextualRewrite.WalkCorrect
+public import Strata.Transform.ContextualRewrite.CFGCorrect
 public import Strata.Languages.Core.Logic.LangDef
 import Strata.Util.ListUtilsProps
 
 /-! # Replacing goals by `true` keeps the initial-environment gates
 
-The walk of contextual rewriting changes only goals, each to `true` (`StmtsGoalsReplaced`).
-The goal `true` reads no variable, operator or annotation, and every other part of a statement
-stays as written. So every field of Core's gate of statement lists, which reads the variables,
-operators, annotations, declarations, labels, loop measures and init types of a body, holds of
-the rewritten body wherever it holds of the original (`blockInitEnvWF_of_goalsReplaced`). -/
+The walk and the graph driver of contextual rewriting change only goals, each to `true`
+(`StmtsGoalsReplaced`, `CFGGoalsReplaced`). The goal `true` reads no variable, operator or
+annotation, and every other part of a statement or block stays as written. So every field of
+Core's gates, which reads the variables, operators, annotations, declarations, labels, loop
+measures and init types of a body, holds of the rewritten body wherever it holds of the
+original:
+
+* `blockInitEnvWF_of_goalsReplaced`: the gate of statement lists, `BlockInitEnvWF`;
+* `cfgInitEnvWF_of_goalsReplaced`: the gate of graphs, `CFGInitEnvWF`. -/
 
 namespace Core.ContextualRewrite
 
@@ -198,6 +202,60 @@ theorem blockInitEnvWF_of_goalsReplaced {params : InitEnvWFParams} {ss ss' : Sta
   simp only [Block.touchedVars, Block.modifiedOrDefinedVars, List.mem_append] at hx ⊢
   rw [hs.modifiedVars, hs.definedVars] at hx
   exact hx.imp_right (hs.getVars x)
+
+/-! ## Graphs -/
+
+/-- Lists related pointwise by `R` have `flatMap`s in the subset relation when related
+    elements give lists in that relation. -/
+private theorem rel₂_flatMap_sub {α β γ : Type} {R : α → β → Prop} {f : α → List γ}
+    {g : β → List γ} {l : List α} {l' : List β} (h : List.Rel₂ R l l')
+    (hfg : ∀ a b, R a b → ∀ x ∈ g b, x ∈ f a) : ∀ x ∈ l'.flatMap g, x ∈ l.flatMap f := by
+  induction h with
+  | nil => intro x hx; simp at hx
+  | cons hab _ ih =>
+    intro x hx
+    simp only [List.flatMap_cons, List.mem_append] at hx ⊢
+    exact hx.imp (hfg _ _ hab x) (ih x)
+
+/-- **A graph whose goals are replaced passes the gate wherever the graph does.** -/
+theorem cfgInitEnvWF_of_goalsReplaced {params : InitEnvWFParams} {cfg cfg' : DetCFG}
+    {ρ : Imperative.Env Expression} (hr : CFGGoalsReplaced cfg cfg')
+    (h : CFGInitEnvWF params cfg ρ) : CFGInitEnvWF params cfg' ρ := by
+  obtain ⟨-, hb⟩ := hr
+  have hcmds : ∀ {γ : Type} (f : Command → List γ),
+      (∀ c c', CmdGoalReplaced c c' → f c = f c') →
+      ∀ lb lb' : String × DetBlock String Command Expression, (lb'.1 = lb.1 ∧
+        lb'.2.transfer = lb.2.transfer ∧ List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds) →
+      lb.2.cmds.flatMap f = lb'.2.cmds.flatMap f :=
+    fun f hf _ _ hl => hl.2.2.flatMap_eq hf
+  have hdef : HasVarsImp.definedVars (P := Expression) cfg' false =
+      HasVarsImp.definedVars (P := Expression) cfg false :=
+    (hb.flatMap_eq (hcmds _ fun _ _ hc => (hc.cmdSame.definedVars false).symm)).symm
+  have hmod : HasVarsImp.modifiedVars (P := Expression) cfg' =
+      HasVarsImp.modifiedVars (P := Expression) cfg :=
+    (hb.flatMap_eq (hcmds _ fun _ _ hc => hc.cmdSame.modifiedVars.symm)).symm
+  have hinit : DetCFG.initTypes (P := Expression) cfg' = DetCFG.initTypes (P := Expression) cfg :=
+    (hb.flatMap_eq (hcmds _ fun _ _ hc => hc.cmdSame.initTypes.symm)).symm
+  have hread : ∀ x ∈ HasVarsImp.readVars (P := Expression) cfg',
+      x ∈ HasVarsImp.readVars (P := Expression) cfg := by
+    refine rel₂_flatMap_sub hb fun lb lb' hl x hx => ?_
+    change x ∈ lb'.2.cmds.flatMap _ ++ _ at hx
+    change x ∈ lb.2.cmds.flatMap _ ++ _
+    rw [hl.2.1] at hx
+    simp only [List.mem_append] at hx ⊢
+    exact hx.imp_left (rel₂_flatMap_sub hl.2.2 (fun _ _ hc => hc.cmdSame.readVars) x)
+  refine { h with
+    readWritesDefined := fun x hx hnd => ?_
+    defsUndefined := fun x hx => h.defsUndefined x (by rwa [hdef] at hx)
+    definedVarsNotReserved := fun x hx => h.definedVarsNotReserved x (by rwa [hdef] at hx)
+    initTypesInhabited := fun ty hty => h.initTypesInhabited ty (by
+      change ty ∈ DetCFG.initTypes cfg' at hty
+      rwa [hinit] at hty) }
+  rw [hdef] at hnd
+  refine h.readWritesDefined x ?_ hnd
+  simp only [List.mem_append] at hx ⊢
+  rw [hmod, hdef] at hx
+  exact hx.imp_right (hread x)
 
 end -- public section
 

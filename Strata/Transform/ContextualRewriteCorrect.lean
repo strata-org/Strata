@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Transform.ContextualRewrite.WalkCorrect
+public import Strata.Transform.ContextualRewrite.CFGCorrect
 public import Strata.Transform.ContextualRewrite.RulesCorrect
 public import Strata.Transform.Specification
 public import Strata.Transform.FoldAxiomsCorrect
@@ -39,38 +39,41 @@ replaces each procedure body by the one the walk writes from the facts of the gr
 declared before the procedure (`contextualRewritePhase_body`), and each lemma's goal by the
 one the engine writes; everything else is kept, in order (`contextualRewritePhase_decls`).
 
-The theorems are about one structured body at a time, over Core's event semantics; the phase
-leaves a body that is a control-flow graph, and an abstract one, as it is. They take the body to make no call
-(`StructuredOk`), which the phase's requirement `noCalls` gives. The walk itself handles
-calls: it forgets the variables a call writes back to and assumes nothing about the callee.
-But the phase rewrites the callees' bodies too, so the same theorems for bodies with calls
-would read the runs of the input and of the output under two procedure tables, one relating
-each callee to its rewrite. A call-free body reads no table, so the theorems hold for every
-table `π`. For each body:
+The theorems are about one body at a time, structured or a control-flow graph, over Core's
+event semantics; the phase leaves an abstract body as it is. A structured body is taken to make no call (`StructuredOk`), which the phase's
+requirement `noCalls` gives. The walk itself handles calls: it forgets the variables a call
+writes back to and assumes nothing about the callee. But the phase rewrites the callees' bodies
+too, so the same theorems for bodies with calls would read the runs of the input and of the
+output under two procedure tables, one relating each callee to its rewrite. A call-free body
+reads no table, so the theorems about structured bodies hold for every table `π`; those about
+graphs fix one table `π` for the calls on both sides, which in the pipeline plays no part. For
+each body:
 
 * the rewritten body over-approximates the traces of the original, and conversely, in the
   form of `Specification.OverapproximatesTracesUptoWhen`, event for event up to the first
   assumption that fails, from every entry where the phase is sound (`EntryOK`)
   (`rewriteStructured_overapproximates`, `rewriteStructured_overapproximates_rev`,
+  `rewriteCFG_overapproximates`, `rewriteCFG_overapproximates_rev`,
   `contextualRewritePhase_overapproximates`);
 * the phase preserves assertion validity, in the form of
   `Specification.AssertValidityPreservedWhen`: an assertion valid on the traces of the
   rewritten body, from the gated entries that satisfy a predicate `Pre`, is valid on those of
   the original from the gated entries that satisfy `Pre`, where the phase is sound and the
   original's goals have values (`contextualRewritePhase_assertValid`, with the entry
-  conditions in the language `coreBlockWhen`);
+  conditions in the languages `coreBlockWhen` and `coreCFGWhen`);
 * where the original's goals have values, the traces correspond by a relation that carries
-  validity back (`UpToFailedAssumeValued EvRel`, `rewriteStructured_overapproximates_valued`),
-  so the generic verifier lemma of `Specification` applies: a verifier sound on the gated
-  entries that passes the rewritten body makes every assertion of the original valid
-  (`contextualRewritePhase_validOnTracesVerifier`);
-* a Core Hoare triple proved on the rewritten body holds of the original, from the entries
-  where the phase is sound and the original's goals have values (`contextualRewrite_triple`);
+  validity back (`UpToFailedAssumeValued EvRel`, `rewriteStructured_overapproximates_valued`,
+  `rewriteCFG_overapproximates_valued`), so the generic verifier lemma of `Specification`
+  applies: a verifier sound on the gated entries that passes the rewritten body makes every
+  assertion of the original valid (`contextualRewritePhase_validOnTracesVerifier`);
+* a Core Hoare triple proved on a rewritten structured body holds of the original, from the
+  entries where the phase is sound and the original's goals have values
+  (`contextualRewrite_triple`);
 * for bug finding, a failure of an assertion on a trace of the original, after assumptions
   that hold, is one on a trace of the rewrite; conversely, where the original's goals have
   values, a failure or a satisfying occurrence on a trace of the rewrite is one on a trace of
   the original, so satisfiability carries back (`rewriteStructured_bugFinding`,
-  `contextualRewritePhase_assertSatisfiable`);
+  `rewriteCFG_bugFinding`, `contextualRewritePhase_assertSatisfiable`);
 * a lemma's new goal has the old one's value in every model of the table where the ground
   axioms declared before it hold (`contextualRewritePhase_lemma`);
 * for a structured body whose goals are typed (`GoalsTyped`), validity, a verifier's verdict
@@ -123,10 +126,11 @@ proved here.
     generated functions and that monomorphization keeps the evaluator and `isConstr` of what
     it copies; `constrs`, `generated`, `names` and `checked` would follow from
     `TypeFactory.addMutualBlock`.
-* `AxiomsOk F pre`, `StructuredOk F ss`: the ground axioms declared before the procedure and
-  the expressions of its body have operators annotated at instances of their signatures in
-  `F`, and are fully annotated, and the body makes no call. Reason: type checking annotates
-  operators so, and `typeAnnotated` and `noCalls` are requirements of the phase.
+* `AxiomsOk F pre`, `StructuredOk F ss`, `CFGOk F cfg`: the ground axioms declared before the
+  procedure and the expressions of its body have operators annotated at instances of their
+  signatures in `F`, and are fully annotated, and a structured body makes no call. Reason: type
+  checking annotates operators so, and `typeAnnotated` and `noCalls` are requirements of the
+  phase.
 * `EntryOK` on the entry environment, part of the entry relation. Its parts are what the
   solver provides, as it checks each obligation in every model of the program's declarations
   where the axioms hold. The last section derives it at the verifier's entries
@@ -153,19 +157,31 @@ proved here.
     axioms hold in the entry store, which gives this when they are closed (`AxiomsClosed`.
     Reason: type checking checks an axiom with no variable in scope) and no earlier procedure
     has the procedure's name (type checking rejects a second declaration of a name).
-* The gate of the event language at the entry (`BlockInitEnvWF`), which every trace statement
-  takes: Core's semantics runs from such entries. Its typing of the store makes the
-  annotations of the list agree with the values the store holds. The rewrite satisfies the
-  gate wherever the original does, since `true` reads nothing
-  (`blockInitEnvWF_of_goalsReplaced`); the converse takes the original's gate in its entry
-  relation (`EntryRelRev`), since the original reads the variables of the goals the rewrite
-  replaced.
-* `GoalsHaveValues`, for validity and for carrying failures and satisfiability back: each
-  occurrence of the assertion in question that a run reaches with its assumptions holding has
-  a goal with a value. The phase may replace a goal with no value by `true`. This is about
-  runs; it follows from the program text at an entry that satisfies the gate, when the goal of
-  each `assert` has a type under its own annotations (`GoalsTyped`, the judgment
-  `TypeCheckWellTypes` asks of type-checked programs; `goalsHaveValues_of_typed`).
+* The gate of the event language at the entry (`BlockInitEnvWF`, `CFGInitEnvWF`), which every
+  trace statement takes: Core's semantics runs from such entries. For a statement list its
+  typing of the store makes the annotations of the list agree with the values the store
+  holds. The rewrite satisfies the gate wherever the original does, since `true` reads
+  nothing (`blockInitEnvWF_of_goalsReplaced`, `cfgInitEnvWF_of_goalsReplaced`); the
+  converse takes the original's gate in its entry relation (`EntryRelRev`, `EntryRelCFGRev`),
+  since the original reads the variables of the goals the rewrite replaced.
+* For a graph, the entry store types the graph's annotations (`CFGTyped`, in `EntryRelCFG`):
+  there is a typing at the start of each block, with the store typed by the entry's, such
+  that each annotation of a block agrees with its typing extended with the declarations before
+  it, and the typing at the end of a block contains that of each target. A name may be declared at
+  two types in two blocks. The graph theorems hold from entries whose store is typed so. The
+  gate of graphs (`CFGInitEnvWF`), unlike that of statement lists (`BlockInitEnvWF`, whose
+  `fvarTypesOk` gives the typing), has no typing field, so this is a hypothesis on the entry.
+  A typing field in `CFGInitEnvWF` would let the gate supply it; that narrows every theorem
+  about graphs that uses the gate, so it is a change of its own.
+* `GoalsHaveValues`, `CFGGoalsHaveValues`, for validity and for carrying failures and
+  satisfiability back: each occurrence of the assertion in question that a run reaches with
+  its assumptions holding has a goal with a value. The phase may replace a goal with no value
+  by `true`. This is about runs. For a structured body it follows from the program text at an
+  entry that satisfies the gate, when the goal of each `assert` has a type under its own
+  annotations (`GoalsTyped`, the judgment `TypeCheckWellTypes` asks of type-checked programs;
+  `goalsHaveValues_of_typed`). For a graph it covers the assertions a call emits for its
+  callee, and the gate of graphs does not say that the variables a goal reads are defined, so
+  it does not follow from the typing of the goals alone.
 
 No hypothesis says that functions have no preconditions: the semantics gives every function
 application a value. The phase requires `noPrecondsFromFuncs` for the pipeline, not for these
@@ -207,12 +223,12 @@ private theorem programDatatypes_eq (p : Program) : programDatatypes p = (progra
 @[expose] def procFacts (env : Env Theories) (pre : List Decl) (q : Procedure) : Facts :=
   (declFacts env pre).forget (procLocals q)
 
-/-- The body the phase writes for the body `b` from the facts `fs`: a control-flow graph and
-    an abstract body are kept as they are. -/
+/-- The body the phase writes for the body `b` from the facts `fs`: an abstract body is kept
+    as it is. -/
 @[expose] def rewriteBody (env : Env Theories) (fs : Facts) :
     Imperative.Body Expression Command → Imperative.Body Expression Command
   | .structured ss o => .structured (walkStmts env fs ss) o
-  | .cfg cfg o => .cfg cfg o
+  | .cfg cfg o => .cfg (walkCFG env fs cfg) o
   | .abstract => .abstract
 
 /-! ### The run of the phase -/
@@ -233,21 +249,11 @@ private theorem rewriteProc_run_fst (env : Env Theories) (fs : Facts) (q : Proce
     simp only [rewriteProc, rewriteBody, walkStmts, procLocals, WalkM.run_bind]
     rw [envForExprs_run_fst, stepStmts_run_fst _ _ ss none false {}]
     rfl
-  | cfg cfg o => rfl
+  | cfg cfg o =>
+    simp only [rewriteProc, rewriteBody, walkCFG, procLocals, WalkM.run_bind]
+    rw [envForExprs_run_fst, rewriteCFG_run_fst _ _ cfg {}]
+    rfl
   | abstract => rfl
-
-/-- The goal `replaceGoal` writes does not depend on the counts it starts from. -/
-private theorem replaceGoal_fst (env : Env Theories) (fs : Facts) (e : Expression.Expr)
-    (c c' : Counts) : ((replaceGoal env fs e).run c).1 = ((replaceGoal env fs e).run c').1 := by
-  unfold replaceGoal
-  repeat' split
-  all_goals rfl
-
-/-- The facts `assumeFact` gives do not depend on the counts it starts from. -/
-private theorem assumeFact_fst (env : Env Theories) (fs : Facts) (e : Expression.Expr)
-    (c c' : Counts) : ((assumeFact env fs e).run c).1 = ((assumeFact env fs e).run c').1 := by
-  unfold assumeFact
-  split <;> rfl
 
 /-- What `rewriteDecl` writes and the facts it gives do not depend on the counts it starts
     from. -/
@@ -260,14 +266,14 @@ private theorem rewriteDecl_run_fst (env : Env Theories) (fs : Facts) (d : Decl)
     simp only [rewriteDecl]
     rw [run_bind_pure_fst, run_bind_pure_fst, h1, h2]
   | lemma l md =>
-    have h1 := replaceGoal_fst env fs l.e c c'
+    have hcf := CFGDriver.replaceGoal_countFree env fs l.e c c'
     simp only [rewriteDecl]
-    rw [run_bind_pure_fst, run_bind_pure_fst, h1]
+    rw [run_bind_pure_fst, run_bind_pure_fst, hcf]
   | ax a md =>
     simp only [rewriteDecl]
     split
     · rfl
-    · have := assumeFact_fst env fs a.e c c'
+    · have := CFGDriver.assumeFact_countFree env fs a.e c c'
       rw [run_bind_pure_fst, run_bind_pure_fst, this]
   | _ => rfl
 
@@ -475,6 +481,21 @@ theorem modelOf_of_factory {F : Lambda.Factory CoreLParams} {M : Expression.Fact
     (ρ ρ' : Imperative.Env Expression) : Prop :=
   EntryRel F pre q ρ ρ' ∧ BlockInitEnvWF params ss ρ
 
+/-- The entry relation for a graph `cfg`: the entry relation, at an entry whose store types the
+    graph's annotations (`CFGTyped`). The gate of graphs has no typing field, unlike that of
+    statement lists, so the typing is part of the entry relation. -/
+@[expose] def EntryRelCFG (F : Lambda.Factory CoreLParams) (pre : List Decl) (q : Procedure)
+    (cfg : DetCFG) (ρ ρ' : Imperative.Env Expression) : Prop :=
+  EntryRel F pre q ρ ρ' ∧ CFGTyped ρ.factory ρ.store cfg
+
+/-- The entry relation of the converse for a graph `cfg`: the entry relation for graphs, with
+    the input's gate. The input reads the variables of the goals the rewrite replaced, which
+    the gate of the rewrite says nothing about. -/
+@[expose] def EntryRelCFGRev (F : Lambda.Factory CoreLParams) (pre : List Decl)
+    (q : Procedure) (params : InitEnvWFParams) (cfg : DetCFG)
+    (ρ ρ' : Imperative.Env Expression) : Prop :=
+  EntryRelCFG F pre q cfg ρ ρ' ∧ CFGInitEnvWF params cfg ρ
+
 /-- **A statement list the theorems cover**, for the function table `F`: the expressions the
     walk reads are well formed for `F`, and the list makes no call. The phase requires
     `noCalls`, which gives the second part in the pipeline. The walk handles calls, but the
@@ -486,6 +507,10 @@ structure StructuredOk (F : Lambda.Factory CoreLParams) (ss : Statements) : Prop
   /-- The list makes no call. -/
   noCalls : Statements.noCalls ss = true
 
+/-- The expressions of the graph `cfg` that the driver reads are well formed for `F`. -/
+@[expose] def CFGOk (F : Lambda.Factory CoreLParams) (cfg : DetCFG) : Prop :=
+  CFGExprsOk (WalkExprOk F) cfg
+
 /-- Every occurrence of the assertion `aid` that a run of the statement list `ss` from `ρ`
     reaches with the assumptions before it holding has a goal with a value. This is
     `GoalRewrite.GoalsDefined` over Core's semantics, for one assertion and where the
@@ -496,12 +521,26 @@ structure StructuredOk (F : Lambda.Factory CoreLParams) (ss : Statements) : Prop
     (ρ : Imperative.Env Expression) (aid : AssertId Expression) : Prop :=
   ∀ cfg tr, CoreStepStarE π (.stmts ss ρ) tr cfg → AssertHasValues aid tr
 
+/-- Every occurrence of the assertion `aid` that a run of the graph `cfg` from `ρ` reaches
+    with the assumptions before it holding has a goal with a value. -/
+@[expose] def CFGGoalsHaveValues (π : String → Option Procedure) (cfg : DetCFG)
+    (ρ : Imperative.Env Expression) (aid : AssertId Expression) : Prop :=
+  ∀ c tr, StepCFGStarE Expression (EvalCommandE π) (.atBlock cfg cfg.entry ρ) tr c →
+    AssertHasValues aid tr
+
 /-- The entry relation that carries validity back, for the statement list `ss`: the entry
     relation, at an entry from which every assertion a run of `ss` reaches has a value. -/
 @[expose] def EntryRelValued (F : Lambda.Factory CoreLParams) (pre : List Decl)
     (q : Procedure) (π : String → Option Procedure) (ss : Statements)
     (ρ ρ' : Imperative.Env Expression) : Prop :=
   EntryRel F pre q ρ ρ' ∧ ∀ aid, GoalsHaveValues π ss ρ aid
+
+/-- The entry relation that carries validity back, for the graph `cfg`: the entry relation for
+    graphs, at an entry from which every assertion a run of `cfg` reaches has a value. -/
+@[expose] def EntryRelCFGValued (F : Lambda.Factory CoreLParams) (pre : List Decl)
+    (q : Procedure) (π : String → Option Procedure) (cfg : DetCFG)
+    (ρ ρ' : Imperative.Env Expression) : Prop :=
+  EntryRelCFG F pre q cfg ρ ρ' ∧ ∀ aid, CFGGoalsHaveValues π cfg ρ aid
 
 /-! ## The facts a body starts from -/
 
@@ -629,14 +668,57 @@ theorem rewriteStructured_overapproximates_rev (π : String → Option Procedure
   · obtain ⟨tr', h', hu⟩ := hc.bwdExiting l ρ' tr h
     exact ⟨ρ', tr', h', rfl, hu⟩
 
+/-- **The rewrite of a control-flow graph over-approximates its traces**, from every entry where
+    the phase is sound, whose store types the graph's annotations, and that satisfies the gate
+    `CFGInitEnvWF`; and the rewrite satisfies the gate there too. -/
+theorem rewriteCFG_overapproximates (π : String → Option Procedure)
+    (params : InitEnvWFParams) {F : Lambda.Factory CoreLParams} {program : Program}
+    (hF : FactoryFacts F program) {pre : List Decl} (hax : AxiomsOk F pre) (q : Procedure)
+    (cfg : DetCFG) (hcfg : CFGOk F cfg) :
+    let env := Env.ofFactory F (programDatatypes program)
+    OverapproximatesTracesUptoWhen (UpToFailedAssume EvRel) (EntryRelCFG F pre q cfg)
+      (· = ·) (EventLang.coreCFG π) (EventLang.coreCFG π)
+      (fun g => some (walkCFG env (procFacts env pre q) g)) (· = cfg) params params := by
+  intro env g out hT hpre ρ₀ _ ⟨⟨rfl, hE⟩, hty⟩ hwf
+  obtain rfl := Option.some.inj hT
+  subst hpre
+  obtain ⟨hfs, hwf'⟩ := procFacts_holds hF hax hE
+  have hc := rewriteCFG_correspond (env_sound_of_entry hF hE) π rfl hfs hwf' hcfg hty
+  refine ⟨hc.fwd, fun ρ' tr h => ?_, fun l ρ' tr h => ?_,
+    cfgInitEnvWF_of_goalsReplaced (rewriteCFG_goalsReplaced _ _ g {}) hwf⟩ <;>
+  · obtain ⟨tr', h', hu⟩ := hc.fwdTerminal ρ' tr h
+    exact ⟨ρ', tr', h', rfl, hu⟩
+
+/-- **The rewrite of a control-flow graph adds no traces**, up to the first assumption that
+    fails: from every entry where the phase is sound, whose store types the graph's
+    annotations, and that satisfies the gate of the original `cfg`. -/
+theorem rewriteCFG_overapproximates_rev (π : String → Option Procedure)
+    (params : InitEnvWFParams) {F : Lambda.Factory CoreLParams} {program : Program}
+    (hF : FactoryFacts F program) {pre : List Decl} (hax : AxiomsOk F pre) (q : Procedure)
+    (cfg : DetCFG) (hcfg : CFGOk F cfg) :
+    let env := Env.ofFactory F (programDatatypes program)
+    OverapproximatesTracesUptoWhen (UpToFailedAssume (fun e' e => EvRel e e'))
+      (EntryRelCFGRev F pre q params cfg) (· = ·) (EventLang.coreCFG π)
+      (EventLang.coreCFG π) (fun _ => some cfg) (· = walkCFG env (procFacts env pre q) cfg)
+      params params := by
+  intro env out g hT hpre ρ₀ _ ⟨⟨⟨rfl, hE⟩, hty⟩, hwf⟩ _
+  obtain rfl := Option.some.inj hT
+  subst hpre
+  obtain ⟨hfs, hwf'⟩ := procFacts_holds hF hax hE
+  have hc := rewriteCFG_correspond (env_sound_of_entry hF hE) π rfl hfs hwf' hcfg hty
+  refine ⟨hc.bwd, fun ρ' tr h => ?_, fun l ρ' tr h => ?_, hwf⟩ <;>
+  · obtain ⟨tr', h', hu⟩ := hc.bwdTerminal ρ' tr h
+    exact ⟨ρ', tr', h', rfl, hu⟩
+
 /-- **The phase over-approximates the traces of each procedure body, and conversely.** Let a run
     of `contextualRewritePhase` on `program` succeed with `out`, and `q` be a procedure of
     `program`. The run computes the program's function table `F`; `q` is declared after some
     declarations `pre`; and `out` has `q` with the body the walk writes. When `F` has the facts
     the phase rests on and the walk may assume the ground axioms of `pre`, the rewritten body
     over-approximates the traces of `q`'s body and conversely, from every entry where the phase
-    is sound, for a structured body whose expressions are well formed; the converse from
-    entries that also satisfy the original's gate. -/
+    is sound (for a graph, whose store also types its annotations), for a structured body whose
+    expressions are well formed and for a graph whose expressions are well formed; the converse
+    from entries that also satisfy the original's gate. -/
 theorem contextualRewritePhase_overapproximates {program out : Program}
     {s s' : Transform.CoreTransformState} {b : Bool}
     (h : (Core.contextualRewritePhase.transform program).run s = (.ok (b, out), s'))
@@ -656,13 +738,23 @@ theorem contextualRewritePhase_overapproximates {program out : Program}
             OverapproximatesTracesUptoWhen (UpToFailedAssume (fun e' e => EvRel e e'))
               (EntryRelRev F pre q params ss) (· = ·)
               (EventLang.coreBlock π) (EventLang.coreBlock π) (fun _ => some ss)
-              (· = walkStmts env fs ss) params params)) := by
+              (· = walkStmts env fs ss) params params) ∧
+          (∀ cfg o, q.body = .cfg cfg o → CFGOk F cfg →
+            OverapproximatesTracesUptoWhen (UpToFailedAssume EvRel)
+              (EntryRelCFG F pre q cfg) (· = ·) (EventLang.coreCFG π)
+              (EventLang.coreCFG π) (fun g => some (walkCFG env fs g)) (· = cfg) params params ∧
+            OverapproximatesTracesUptoWhen (UpToFailedAssume (fun e' e => EvRel e e'))
+              (EntryRelCFGRev F pre q params cfg) (· = ·) (EventLang.coreCFG π)
+              (EventLang.coreCFG π) (fun _ => some cfg) (· = walkCFG env fs cfg) params
+              params)) := by
   obtain ⟨F, s1, hF, pre, hpre, hmem⟩ := contextualRewritePhase_body h hq
   refine ⟨F, s1, hF, pre, hpre, ?_⟩
   intro env fs
-  exact ⟨hmem, fun hFF hax π params ss _ _ hss =>
-    ⟨rewriteStructured_overapproximates π params hFF hax q,
-      rewriteStructured_overapproximates_rev π params hFF hax q hss⟩⟩
+  exact ⟨hmem, fun hFF hax π params =>
+    ⟨fun ss _ _ hss => ⟨rewriteStructured_overapproximates π params hFF hax q,
+        rewriteStructured_overapproximates_rev π params hFF hax q hss⟩,
+      fun cfg _ _ hcfg => ⟨rewriteCFG_overapproximates π params hFF hax q cfg hcfg,
+        rewriteCFG_overapproximates_rev π params hFF hax q cfg hcfg⟩⟩⟩
 
 /-! ## Assertion validity -/
 
@@ -674,20 +766,29 @@ theorem contextualRewritePhase_overapproximates {program out : Program}
   { EventLang.coreBlock π with
     initEnvWF := fun params ss ρ => BlockInitEnvWF params ss ρ ∧ W ss ρ }
 
+/-- Core's event language for control-flow graphs whose entries satisfy `W` as well as the
+    gate `CFGInitEnvWF`. Its runs are those of `EventLang.coreCFG`. -/
+@[expose] def coreCFGWhen (π : String → Option Procedure)
+    (W : DetCFG → Imperative.Env Expression → Prop) :
+    Strata.Logic.EventLang Expression (Event Expression) :=
+  { EventLang.coreCFG π with
+    initEnvWF := fun params g ρ => CFGInitEnvWF params g ρ ∧ W g ρ }
+
 /-- **The phase keeps assertions valid.** Under the hypotheses of
     `contextualRewritePhase_overapproximates`, and for any predicate `Pre` on entries, the
     phase preserves assertion validity (`AssertValidityPreservedWhen`) from the rewritten
-    structured body `ss` back to `ss`: an assertion valid on every trace of the rewritten body
-    from every entry that satisfies its gate and `Pre` is valid on every trace of `ss` from
+    body back to `q`'s body: an assertion valid on every trace of the rewritten body from
+    every entry that satisfies its gate and `Pre` is valid on every trace of `q`'s body from
     every entry that satisfies the original's gate and `Pre`, where the phase is sound, and
-    from which the original's goals have values.
+    from which the original's goals have values (for a graph, whose store also types the
+    graph's annotations).
 
     `Pre` restricts the entries to those the verifier considers, such as those whose model
     satisfies the program's axioms and whose store satisfies the preconditions: the rewritten
     body need not be valid elsewhere. The goals need values because the phase may replace a
     goal that has none by `true`: the engine proves a goal only where any value it has is
-    `true`. The theorem is a corollary of the trace over-approximation
-    (`rewriteStructured_overapproximates`). -/
+    `true`. The theorem is a corollary of the trace over-approximations
+    (`rewriteStructured_overapproximates`, `rewriteCFG_overapproximates`). -/
 theorem contextualRewritePhase_assertValid {program out : Program}
     {s s' : Transform.CoreTransformState} {b : Bool}
     (h : (Core.contextualRewritePhase.transform program).run s = (.ok (b, out), s'))
@@ -707,18 +808,33 @@ theorem contextualRewritePhase_assertValid {program out : Program}
                 Pre ρ ∧ EntryOK F pre q ρ ∧ ∀ aid, GoalsHaveValues π ss ρ aid)
               (coreBlockWhen π fun _ ρ => Pre ρ)
               (fun (s : Statements) => if s = ss then some (walkStmts env fs ss) else none)
-              (StructuredOk F) params params)) := by
+              (StructuredOk F) params params) ∧
+          (∀ cfg o, q.body = .cfg cfg o →
+            AssertValidityPreservedWhen evalInterp
+              (coreCFGWhen π fun g ρ => Pre ρ ∧ EntryOK F pre q ρ ∧
+                CFGTyped ρ.factory ρ.store g ∧ ∀ aid, CFGGoalsHaveValues π g ρ aid)
+              (coreCFGWhen π fun _ ρ => Pre ρ)
+              (fun (g : DetCFG) => if g = cfg then some (walkCFG env fs cfg) else none)
+              (CFGOk F) params params)) := by
   obtain ⟨F, s1, hF, pre, hpre, hmem⟩ := contextualRewritePhase_body h hq
   refine ⟨F, s1, hF, pre, hpre, ?_⟩
   intro env fs
-  refine ⟨hmem, fun hFF hax π params Pre ss _ _ => ?_⟩
-  refine assertValidityPreservedWhen_single evalInterp fun hss aid hvalid => ?_
-  intro ρ c tr ⟨hwf, hP, hE, hgv⟩ htr
-  obtain ⟨hfwd, -, -, hwf'⟩ :=
-    rewriteStructured_overapproximates π params hFF hax q ss _ rfl hss ρ ρ ⟨rfl, hE⟩ hwf
-  obtain ⟨c', tr', htr', hu⟩ := hfwd c tr htr
-  exact upToFailedAssume_assertionValid hu (hgv aid c tr htr)
-    (hvalid ρ c' tr' ⟨hwf', hP⟩ htr')
+  refine ⟨hmem, fun hFF hax π params Pre => ⟨fun ss _ _ => ?_, fun cfg _ _ => ?_⟩⟩
+  · refine assertValidityPreservedWhen_single evalInterp fun hss aid hvalid => ?_
+    intro ρ c tr ⟨hwf, hP, hE, hgv⟩ htr
+    obtain ⟨hfwd, -, -, hwf'⟩ :=
+      rewriteStructured_overapproximates π params hFF hax q ss _ rfl hss ρ ρ ⟨rfl, hE⟩ hwf
+    obtain ⟨c', tr', htr', hu⟩ := hfwd c tr htr
+    exact upToFailedAssume_assertionValid hu (hgv aid c tr htr)
+      (hvalid ρ c' tr' ⟨hwf', hP⟩ htr')
+  · refine assertValidityPreservedWhen_single evalInterp fun hcfg aid hvalid => ?_
+    intro ρ c tr ⟨hwf, hP, hE, hty, hgv⟩ htr
+    obtain ⟨hfwd, -, -, hwf'⟩ :=
+      rewriteCFG_overapproximates π params hFF hax q cfg hcfg cfg _ rfl rfl ρ ρ
+        ⟨⟨rfl, hE⟩, hty⟩ hwf
+    obtain ⟨c', tr', htr', hu⟩ := hfwd c tr htr
+    exact upToFailedAssume_assertionValid hu (hgv aid c tr htr)
+      (hvalid ρ c' tr' ⟨hwf', hP⟩ htr')
 
 /-! ## Composing with a verifier -/
 
@@ -739,6 +855,32 @@ theorem rewriteStructured_overapproximates_valued (π : String → Option Proced
   obtain ⟨hfwd, hterm, hexit, hwf'⟩ :=
     rewriteStructured_overapproximates π params hF hax q s out hT hss ρ₀ ρ₀' hrel hwf
   obtain rfl := hrel.1
+  refine ⟨fun c tr h => ?_, fun ρ' tr h => ?_, fun l ρ' tr h => ?_, hwf'⟩
+  · obtain ⟨c', tr', h', hu⟩ := hfwd c tr h
+    exact ⟨c', tr', h', hu, fun aid => hgv aid c tr h⟩
+  · obtain ⟨ρ'', tr', h', hρ, hu⟩ := hterm ρ' tr h
+    exact ⟨ρ'', tr', h', hρ, hu, fun aid => hgv aid _ tr h⟩
+  · obtain ⟨ρ'', tr', h', hρ, hu⟩ := hexit l ρ' tr h
+    exact ⟨ρ'', tr', h', hρ, hu, fun aid => hgv aid _ tr h⟩
+
+/-- **The rewrite of a control-flow graph over-approximates its traces by a relation that
+    carries validity back**, from every entry where the phase is sound, whose store types the
+    graph's annotations, from which the assertions of `cfg` have values, and that satisfies
+    the gate. -/
+theorem rewriteCFG_overapproximates_valued (π : String → Option Procedure)
+    (params : InitEnvWFParams) {F : Lambda.Factory CoreLParams} {program : Program}
+    (hF : FactoryFacts F program) {pre : List Decl} (hax : AxiomsOk F pre) (q : Procedure)
+    (cfg : DetCFG) (hcfg : CFGOk F cfg) :
+    let env := Env.ofFactory F (programDatatypes program)
+    OverapproximatesTracesUptoWhen (UpToFailedAssumeValued EvRel)
+      (EntryRelCFGValued F pre q π cfg) (· = ·) (EventLang.coreCFG π)
+      (EventLang.coreCFG π) (fun g => some (walkCFG env (procFacts env pre q) g)) (· = cfg)
+      params params := by
+  intro env g out hT hg ρ₀ ρ₀' ⟨hrel, hgv⟩ hwf
+  obtain ⟨hfwd, hterm, hexit, hwf'⟩ :=
+    rewriteCFG_overapproximates π params hF hax q cfg hcfg g out hT hg ρ₀ ρ₀' hrel hwf
+  subst hg
+  obtain rfl := hrel.1.1
   refine ⟨fun c tr h => ?_, fun ρ' tr h => ?_, fun l ρ' tr h => ?_, hwf'⟩
   · obtain ⟨c', tr', h', hu⟩ := hfwd c tr h
     exact ⟨c', tr', h', hu, fun aid => hgv aid c tr h⟩
@@ -768,6 +910,25 @@ private theorem rewriteStructured_validOnTracesVerifier (π : String → Option 
     (fun _ _ h hv => upToFailedAssumeValued_assertionsValid h hv)
     (rewriteStructured_overapproximates_valued π params hF hax q ss) hsound
 
+/-- **A verifier run after the rewrite of a control-flow graph is sound for the graph**, from
+    every gated entry where the phase is sound, whose store types the graph's annotations, and
+    from which the assertions of `cfg` have values. -/
+private theorem rewriteCFG_validOnTracesVerifier (π : String → Option Procedure)
+    (params : InitEnvWFParams) {F : Lambda.Factory CoreLParams} {program : Program}
+    (hF : FactoryFacts F program) {pre : List Decl} (hax : AxiomsOk F pre) (q : Procedure)
+    (cfg : DetCFG) (hcfg : CFGOk F cfg) {analyze : DetCFG → Bool}
+    (hsound : Analysis.ValidOnTracesVerifier (EventLang.coreCFG π) evalInterp
+      (CFGInitEnvWF params) analyze) :
+    let env := Env.ofFactory F (programDatatypes program)
+    Analysis.ValidOnTracesVerifier (EventLang.coreCFG π) evalInterp
+      (fun g ρ => g = cfg ∧ CFGInitEnvWF params g ρ ∧
+        ∃ ρ', EntryRelCFGValued F pre q π cfg ρ ρ')
+      (Analysis.thenVerify (L₁ := EventLang.coreCFG π) (L₂ := EventLang.coreCFG π)
+        (fun g => some (walkCFG env (procFacts env pre q) g)) analyze) :=
+  Analysis.ValidOnTracesVerifier.of_overapproximatesTracesUptoWhen
+    (fun _ _ h hv => upToFailedAssumeValued_assertionsValid h hv)
+    (rewriteCFG_overapproximates_valued π params hF hax q cfg hcfg) hsound
+
 /-- **A verifier run after the phase is sound for each procedure body.** Let a run of
     `contextualRewritePhase` on `program` succeed with `out`, and `q` be a procedure of
     `program`, declared after `pre`, whose body `out` replaces by the one the walk writes, as
@@ -775,7 +936,7 @@ private theorem rewriteStructured_validOnTracesVerifier (π : String → Option 
     the walk may assume the ground axioms of `pre`, a verifier sound on the gated entries that
     passes the rewritten body makes every assertion of `q`'s body valid on its traces, from
     every gated entry where the phase is sound and from which the body's assertions have
-    values. -/
+    values (for a graph, whose store also types its annotations). -/
 theorem contextualRewritePhase_validOnTracesVerifier {program out : Program}
     {s s' : Transform.CoreTransformState} {b : Bool}
     (h : (Core.contextualRewritePhase.transform program).run s = (.ok (b, out), s'))
@@ -795,14 +956,26 @@ theorem contextualRewritePhase_validOnTracesVerifier {program out : Program}
             analyze (walkStmts env fs ss) = true →
             AllAssertsValidOnTracesWhen (EventLang.coreBlock π) evalInterp
               (fun ρ => BlockInitEnvWF params ss ρ ∧ EntryOK F pre q ρ ∧
-                ∀ aid, GoalsHaveValues π ss ρ aid) ss)) := by
+                ∀ aid, GoalsHaveValues π ss ρ aid) ss) ∧
+          (∀ cfg o, q.body = .cfg cfg o → CFGOk F cfg →
+            ∀ analyze : DetCFG → Bool,
+            Analysis.ValidOnTracesVerifier (EventLang.coreCFG π) evalInterp
+              (CFGInitEnvWF params) analyze →
+            analyze (walkCFG env fs cfg) = true →
+            AllAssertsValidOnTracesWhen (EventLang.coreCFG π) evalInterp
+              (fun ρ => CFGInitEnvWF params cfg ρ ∧ EntryOK F pre q ρ ∧
+                CFGTyped ρ.factory ρ.store cfg ∧ ∀ aid, CFGGoalsHaveValues π cfg ρ aid) cfg)) := by
   obtain ⟨F, s1, hF, pre, hpre, hmem⟩ := contextualRewritePhase_body h hq
   refine ⟨F, s1, hF, pre, hpre, ?_⟩
   intro env fs
-  refine ⟨hmem, fun hFF hax π params ss _ _ hss analyze hsound hpass => ?_⟩
-  intro ρ c tr ⟨hwf, hE, hgv⟩ htr
-  exact rewriteStructured_validOnTracesVerifier π params hFF hax q ss hsound ss hpass ρ c tr
-    ⟨⟨rfl, hss⟩, hwf, ρ, ⟨rfl, hE⟩, hgv⟩ htr
+  refine ⟨hmem, fun hFF hax π params => ⟨fun ss _ _ hss analyze hsound hpass => ?_,
+    fun cfg _ _ hcfg analyze hsound hpass => ?_⟩⟩
+  · intro ρ c tr ⟨hwf, hE, hgv⟩ htr
+    exact rewriteStructured_validOnTracesVerifier π params hFF hax q ss hsound ss hpass ρ c tr
+      ⟨⟨rfl, hss⟩, hwf, ρ, ⟨rfl, hE⟩, hgv⟩ htr
+  · intro ρ c tr ⟨hwf, hE, hty, hgv⟩ htr
+    exact rewriteCFG_validOnTracesVerifier π params hFF hax q cfg hcfg hsound cfg hpass ρ c tr
+      ⟨rfl, hwf, ρ, ⟨⟨rfl, hE⟩, hty⟩, hgv⟩ htr
 
 /-! ## Hoare triples -/
 
@@ -940,13 +1113,51 @@ theorem rewriteStructured_bugFinding (π : String → Option Procedure) (params 
     exact ⟨fun hf => ⟨c, tr, h, upToFailedAssume_assertFails_rev hu (hgv c tr h) hf⟩,
       fun hs => ⟨c, tr, h, upToFailedAssume_assertionSatisfiable hu (hgv c tr h) hs⟩⟩
 
+/-- **The rewrite of a control-flow graph keeps the failures of an assertion, and adds no
+    failure or satisfying run where the goals have values**, from an entry where the phase is
+    sound, whose store types the graph's annotations, and that satisfies the gate of `cfg`. -/
+theorem rewriteCFG_bugFinding (π : String → Option Procedure) (params : InitEnvWFParams)
+    {F : Lambda.Factory CoreLParams} {program : Program} (hF : FactoryFacts F program)
+    {pre : List Decl} (hax : AxiomsOk F pre) (q : Procedure) {cfg : DetCFG} (hcfg : CFGOk F cfg)
+    {ρ : Imperative.Env Expression} (hwf : CFGInitEnvWF params cfg ρ)
+    (hE : EntryOK F pre q ρ) (hty : CFGTyped ρ.factory ρ.store cfg)
+    (aid : AssertId Expression) :
+    let env := Env.ofFactory F (programDatatypes program)
+    let cfg' := walkCFG env (procFacts env pre q) cfg
+    (∀ c tr, StepCFGStarE Expression (EvalCommandE π) (.atBlock cfg cfg.entry ρ) tr c →
+      AssertFails aid tr → ∃ c' tr',
+        StepCFGStarE Expression (EvalCommandE π) (.atBlock cfg' cfg'.entry ρ) tr' c' ∧
+        AssertFails aid tr') ∧
+    (CFGGoalsHaveValues π cfg ρ aid → ∀ c' tr',
+      StepCFGStarE Expression (EvalCommandE π) (.atBlock cfg' cfg'.entry ρ) tr' c' →
+      (AssertFails aid tr' → ∃ c tr,
+        StepCFGStarE Expression (EvalCommandE π) (.atBlock cfg cfg.entry ρ) tr c ∧
+        AssertFails aid tr) ∧
+      (Trace.AssertionSatisfiable Expression evalInterp aid tr' → ∃ c tr,
+        StepCFGStarE Expression (EvalCommandE π) (.atBlock cfg cfg.entry ρ) tr c ∧
+        Trace.AssertionSatisfiable Expression evalInterp aid tr)) := by
+  intro env cfg'
+  have hwf' : CFGInitEnvWF params cfg' ρ :=
+    cfgInitEnvWF_of_goalsReplaced (rewriteCFG_goalsReplaced _ _ cfg {}) hwf
+  refine ⟨fun c tr h hf => ?_, fun hgv c' tr' h' => ?_⟩
+  · obtain ⟨hfwd, -⟩ := rewriteCFG_overapproximates π params hF hax q cfg hcfg cfg _ rfl rfl ρ ρ
+      ⟨⟨rfl, hE⟩, hty⟩ hwf
+    obtain ⟨c', tr', h', hu⟩ := hfwd c tr h
+    exact ⟨c', tr', h', upToFailedAssume_assertFails hu hf⟩
+  · obtain ⟨hbwd, -⟩ := rewriteCFG_overapproximates_rev π params hF hax q cfg hcfg cfg' cfg rfl
+      rfl ρ ρ ⟨⟨⟨rfl, hE⟩, hty⟩, hwf⟩ hwf'
+    obtain ⟨c, tr, h, hu⟩ := hbwd c' tr' h'
+    exact ⟨fun hf => ⟨c, tr, h, upToFailedAssume_assertFails_rev hu (hgv c tr h) hf⟩,
+      fun hs => ⟨c, tr, h, upToFailedAssume_assertionSatisfiable hu (hgv c tr h) hs⟩⟩
+
 /-- **Bug finding after the phase is sound for each procedure body.** Under the hypotheses of
     `contextualRewritePhase_overapproximates`, and for any predicate `Pre` on entries, an
     assertion satisfiable on the traces of the rewritten body, from the entries that satisfy
     the original's gate and `Pre`, where the phase is sound and the original's occurrences of
-    it have values, is satisfiable on the traces of `q`'s body from those entries. Bug finding
-    reports an assertion as possibly holding when it is satisfiable, so a report about the
-    rewritten body is one about the original. -/
+    it have values (for a graph, whose store also types its annotations), is satisfiable on
+    the traces of `q`'s body from those entries. Bug finding reports an assertion as possibly
+    holding when it is satisfiable, so a report about the rewritten body is one about the
+    original. -/
 theorem contextualRewritePhase_assertSatisfiable {program out : Program}
     {s s' : Transform.CoreTransformState} {b : Bool}
     (h : (Core.contextualRewritePhase.transform program).run s = (.ok (b, out), s'))
@@ -965,16 +1176,28 @@ theorem contextualRewritePhase_assertSatisfiable {program out : Program}
               GoalsHaveValues π ss ρ aid
             AssertSatisfiableOnTracesWhen (EventLang.coreBlock π) evalInterp E
               (walkStmts env fs ss) aid →
-            AssertSatisfiableOnTracesWhen (EventLang.coreBlock π) evalInterp E ss aid)) := by
+            AssertSatisfiableOnTracesWhen (EventLang.coreBlock π) evalInterp E ss aid) ∧
+          (∀ cfg o, q.body = .cfg cfg o → CFGOk F cfg →
+            let E := fun ρ => CFGInitEnvWF params cfg ρ ∧ Pre ρ ∧ EntryOK F pre q ρ ∧
+              CFGTyped ρ.factory ρ.store cfg ∧ CFGGoalsHaveValues π cfg ρ aid
+            AssertSatisfiableOnTracesWhen (EventLang.coreCFG π) evalInterp E
+              (walkCFG env fs cfg) aid →
+            AssertSatisfiableOnTracesWhen (EventLang.coreCFG π) evalInterp E cfg aid)) := by
   obtain ⟨F, s1, hF, pre, hpre, hmem⟩ := contextualRewritePhase_body h hq
   refine ⟨F, s1, hF, pre, hpre, ?_⟩
   intro env fs
-  refine ⟨hmem, fun hFF hax π params Pre aid ss _ _ hss hsat => ?_⟩
-  obtain ⟨ρ, c', tr', hρ, h', hs⟩ := hsat
-  have ⟨hwf, _, hE, hgv⟩ := hρ
-  obtain ⟨c, tr, h, hs'⟩ :=
-    ((rewriteStructured_bugFinding π params hFF hax q hss hwf hE aid).2 hgv c' tr' h').2 hs
-  exact ⟨ρ, c, tr, hρ, h, hs'⟩
+  refine ⟨hmem, fun hFF hax π params Pre aid => ⟨fun ss _ _ hss hsat => ?_,
+    fun cfg _ _ hcfg hsat => ?_⟩⟩
+  · obtain ⟨ρ, c', tr', hρ, h', hs⟩ := hsat
+    have ⟨hwf, _, hE, hgv⟩ := hρ
+    obtain ⟨c, tr, h, hs'⟩ :=
+      ((rewriteStructured_bugFinding π params hFF hax q hss hwf hE aid).2 hgv c' tr' h').2 hs
+    exact ⟨ρ, c, tr, hρ, h, hs'⟩
+  · obtain ⟨ρ, c', tr', hρ, h', hs⟩ := hsat
+    have ⟨hwf, _, hE, hty, hgv⟩ := hρ
+    obtain ⟨c, tr, h, hs'⟩ :=
+      ((rewriteCFG_bugFinding π params hFF hax q hcfg hwf hE hty aid).2 hgv c' tr' h').2 hs
+    exact ⟨ρ, c, tr, hρ, h, hs'⟩
 
 /-! ## Lemmas -/
 

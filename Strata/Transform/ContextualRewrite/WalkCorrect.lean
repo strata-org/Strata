@@ -2167,7 +2167,8 @@ theorem stepStmts_correspond {env : Env Theories} {M : Expression.Factory}
 
 What the walk does at one command or one condition: the facts after a command hold and are
 well formed, a goal it replaces holds where the facts hold, and a branch starts from facts
-that hold. -/
+that hold. The proofs for control-flow graphs use these block by block
+(`ContextualRewrite.CFGCorrect`). -/
 
 /-- **The facts after a command hold after it** when they held before it and its assumptions
     hold: `assume` learns its formula, `init x := e` records `x == e`, writes forget what they

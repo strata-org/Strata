@@ -270,6 +270,8 @@ import Strata.DL.Lambda.Denote.LExprDenoteCongr
 import Strata.DL.Imperative.BigStep.Paired
 import Strata.DL.Imperative.BigStep.PairedProps
 import Strata.Transform.ContextualRewrite.WalkCorrect
+import Strata.Transform.ContextualRewrite.CFGPass
+import Strata.Transform.ContextualRewrite.CFGCorrect
 import Strata.Transform.ContextualRewrite.GatesCorrect
 import Strata.Transform.ContextualRewriteCorrect
 
