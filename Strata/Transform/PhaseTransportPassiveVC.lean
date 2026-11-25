@@ -16,6 +16,7 @@ import all Strata.Languages.Core.PipelinePhase
 import all Strata.Transform.CoreTypeCheck
 import all Strata.Languages.Core.Verifier
 import all Strata.Languages.Core.NameSets
+import all Strata.Languages.Core.Program
 
 /-! # `BracketPre` at the input of the passive VC phase
 
@@ -37,12 +38,12 @@ open Imperative PassiveVC
 public section
 
 /-- The phases `--vcgen usp/uwp` runs after type checking and before simplification: the
-    procedure filters, CFG loop elimination, call elimination, the termination check,
-    precondition elimination, the rewrite of checked sequence operations, the loop invariant
-    and measure assertions, loop elimination, opaque type parameters and function
-    monomorphization. -/
+    erasure of type ascriptions, the procedure filters, CFG loop elimination, call elimination,
+    the termination check, precondition elimination, the rewrite of checked sequence
+    operations, the loop invariant and measure assertions, loop elimination, opaque type
+    parameters and function monomorphization. -/
 @[expose] def passiveVCMidPhases (options : VerifyOptions) : List PipelinePhase :=
-  (procedureFilterPhases options).1 ++
+  eraseAscriptionsPipelinePhase :: (procedureFilterPhases options).1 ++
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
      precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++
     (procedureFilterPhases options).2 ++
@@ -92,6 +93,44 @@ theorem phasesRun_keeps {P : Program → Prop} :
     phasesRun_keeps (fun φ hφ => hk φ (List.mem_cons_of_mem _ hφ)) hrest
       (hk _ List.mem_cons_self _ _ ⟨_, _, b, hr⟩ hP)
 
+/-- Erasing the type ascriptions of an expression keeps its free variables. -/
+private theorem getVars_eraseAscriptions (e : Expression.Expr) :
+    Lambda.LExpr.LExpr.getVars e.eraseAscriptions = Lambda.LExpr.LExpr.getVars e := by
+  induction e with
+  | app m f a ihf iha =>
+    simp only [Lambda.LExpr.eraseAscriptions]
+    split
+    · rename_i hf
+      match f, hf with
+      | .abs _ _ (some _) (.bvar _ 0), _ => simp [Lambda.LExpr.LExpr.getVars, iha]
+    · simp [Lambda.LExpr.LExpr.getVars, ihf, iha]
+  | _ => simp_all [Lambda.LExpr.eraseAscriptions, Lambda.LExpr.LExpr.getVars]
+
+/-- **Erasing the type ascriptions keeps `BracketPre`**: it rewrites the expressions of
+    contracts and CFG bodies only, keeping their free variables, and keeps every header and
+    every block label. -/
+private theorem eraseAscriptions_keeps_bracketPre :
+    PhaseKeeps eraseAscriptionsPipelinePhase (EveryProc BracketPre) := by
+  intro prog out ⟨s, s', b, h⟩ hP
+  simp only [eraseAscriptionsPipelinePhase, modelPreservingPipelinePhase] at h
+  split at h
+  · cases (Transform.ok_pair_inj h).1; exact hP
+  cases (Transform.ok_pair_inj h).1
+  intro q md hq
+  simp only [Program.eraseAscriptions, Program.mapExprs] at hq
+  obtain ⟨d, hd, hdq⟩ := List.mem_map.1 hq
+  rcases d with _ | _ | _ | _ | ⟨p, md'⟩ | _ | _ <;> simp only [Decl.mapExprs, reduceCtorEq] at hdq
+  cases hdq
+  refine bracketPre_of_specMap (p := p)
+    (m := fun lc => (lc.1, { lc.2 with expr := Lambda.LExpr.eraseAscriptions lc.2.expr }))
+    (fun lc => ⟨rfl, rfl, getVars_eraseAscriptions _⟩) rfl rfl rfl ?_ (hP p _ hd)
+  simp only [Procedure.mapExprs]
+  intro g' o' h'
+  rcases hb : p.body with ⟨ss, o⟩ | ⟨g, o⟩ | _ <;>
+    simp only [hb, Body.cfg.injEq, reduceCtorEq] at h'
+  obtain ⟨rfl, rfl⟩ := h'
+  exact ⟨g, rfl, labels_mapCmdsGuards _ _ _⟩
+
 /-- The phases of `passiveVCMidPhases` keep `BracketPre` of every procedure. -/
 theorem passiveVCMidPhases_keeps (options : VerifyOptions) :
     ∀ φ ∈ passiveVCMidPhases options, PhaseKeeps φ (EveryProc BracketPre) := by
@@ -103,7 +142,8 @@ theorem passiveVCMidPhases_keeps (options : VerifyOptions) :
   intro φ hφ
   simp only [passiveVCMidPhases, List.mem_append, List.mem_cons, List.not_mem_nil,
     or_false] at hφ
-  rcases hφ with ((hφ | rfl | rfl | rfl | rfl | rfl) | hφ) | rfl | rfl | rfl | rfl
+  rcases hφ with (((rfl | hφ) | rfl | rfl | rfl | rfl | rfl) | hφ) | rfl | rfl | rfl | rfl
+  · exact eraseAscriptions_keeps_bracketPre
   · exact hf φ (List.mem_append_left _ hφ)
   · exact cfgLoopElim_keeps_bracketPre
   · exact callElim_keeps_bracketPre

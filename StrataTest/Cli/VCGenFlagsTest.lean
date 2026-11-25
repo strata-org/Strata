@@ -31,7 +31,7 @@ open Strata.Cli
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
+  --phases typeCheck,eraseAscriptions,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.
@@ -398,7 +398,7 @@ info: refused: --path-cap applies only to a pipeline that runs symbolic evaluati
 #eval reportOf [("path-cap", "3"), ("phases", wpOrder)]
 
 /--
-info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames
+info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", wpOrder)]
@@ -423,7 +423,7 @@ private def withoutRewrite (o : Core.VerifyOptions) : String :=
     "contextualRewrite")
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases",
@@ -431,7 +431,7 @@ info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim,
     ",symExec:per-path,")]
 
 /--
-info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames
+info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", withoutRewrite { Core.VerifyOptions.quiet with vcgen := .wp })]
@@ -461,7 +461,7 @@ refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-p
   "symExec:sometimes"].forM fun n => IO.println (symExecNamed n)
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", ",".intercalate ((Core.corePipelinePhases

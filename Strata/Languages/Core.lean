@@ -306,6 +306,11 @@ def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.defau
     Core.PipelinePhase :=
   Core.unchangedLabelCexLink (_root_.Core.typeCheckPipelinePhase options)
 
+/-- Replace each type ascription `(e : T)` of a type-checked program by `e`; the verification
+    pipelines run it right after type checking. -/
+def Core.passEraseAscriptions : Core.PipelinePhase :=
+  Core.unchangedLabelCexLink _root_.Core.eraseAscriptionsPipelinePhase
+
 /-- The phases to run before the transform passes named `passNames`: type checking, which
     every pass relies on, preceded by `hoistNondetChoices` when `cfgLoopElim` is among them,
     since type checking rejects the declaration of a nondeterministic `goto`'s choice in a

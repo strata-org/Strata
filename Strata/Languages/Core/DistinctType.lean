@@ -82,7 +82,7 @@ def typeCheck (C : Expression.TyContext) (Env : Expression.TyEnv)
         .ok (out.map (·.1), EnvR)
       else
         .error (format <| Function.undeterminedTypeMsg s!"Distinct '{name}'"
-          "an unresolved type variable" "annotating a binder")
+          "an unresolved type variable" s!"{Function.ascriptionFix} or annotating a binder")
 
 end Distinct
 

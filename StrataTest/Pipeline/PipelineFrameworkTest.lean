@@ -516,6 +516,7 @@ private def unprovedSummary (p : PipelinePhase) : String :=
 
 /--
 info: typeCheck: all
+eraseAscriptions: all
 assertNoCFGBodies: none
 callElim: all
 termCheck: typeAnnotated
@@ -800,25 +801,26 @@ LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInit
                               WF  Ca  LI  UI  SS  La  PO  HO  PP  TA  TF  AH  VN
 phase                           CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
  1 typeCheck                  V : : : : :     : :   :   :   : : : V :   V   :
- 2 assertNoCFGBodies          | V : : : : : : : : : : : : : : : : | : : | : : :
- 3 callElim                   + | V : : :           :   :   : : : +     |   :
- 4 termCheck                  ' | | : : :     :     :   :   :     + :   |   :
- 5 precondElim                  | | : : :     :     V V :   :   : + :   |   :
- 6 seqTotalize                : | | : : : : : : : : + + : : : : : | : : | : :
- 7 insertLoopInvariantAsserts   | | : V V     : :   | ' :   : : : +     |   :
- 8 loopElim                     | | V + +       :   |   :   : : : +     |   :
- 9 genOpaqueTypeParams          | + | | |     : :   |   :   : V : + :   |   :
-10 monomorphizeFunctions        | | | | |     : :   |   :   : + V + :   |   :
-11 simplify                     | + | | |     :     +   : : : | | + : : |   :
-12 nondetElim                   | + | | |       :   |   V   : | | +     |   :
-13 declObligations              | | | | |           +   |     | | +     |   :
-14 wp                           + + + | |           |   -   V | | +   V + V
-15 ssa                          + | | | |     V     |     V + | | +   - | +
-16 wpLoop                     : + + + | |     +     +   : + | | | + : : | |
-17 betaReduce                   | | | | |     | V   |   : | | | | + : : | | :
-18 contextualRewrite          : | + | | | : : | |   +   : | | | | + : : | | :
-19 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
-20 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
+ 2 eraseAscriptions           | : : : : : : : : : : : : : : : : : | : : | : : :
+ 3 assertNoCFGBodies          | V : : : : : : : : : : : : : : : : | : : | : : :
+ 4 callElim                   + | V : : :           :   :   : : : +     |   :
+ 5 termCheck                  ' | | : : :     :     :   :   :     + :   |   :
+ 6 precondElim                  | | : : :     :     V V :   :   : + :   |   :
+ 7 seqTotalize                : | | : : : : : : : : + + : : : : : | : : | : :
+ 8 insertLoopInvariantAsserts   | | : V V     : :   | ' :   : : : +     |   :
+ 9 loopElim                     | | V + +       :   |   :   : : : +     |   :
+10 genOpaqueTypeParams          | + | | |     : :   |   :   : V : + :   |   :
+11 monomorphizeFunctions        | | | | |     : :   |   :   : + V + :   |   :
+12 simplify                     | + | | |     :     +   : : : | | + : : |   :
+13 nondetElim                   | + | | |       :   |   V   : | | +     |   :
+14 declObligations              | | | | |           +   |     | | +     |   :
+15 wp                           + + + | |           |   -   V | | +   V + V
+16 ssa                          + | | | |     V     |     V + | | +   - | +
+17 wpLoop                     : + + + | |     +     +   : + | | | + : : | |
+18 betaReduce                   | | | | |     | V   |   : | | | | + : : | | :
+19 contextualRewrite          : | + | | | : : | |   +   : | | | | + : : | | :
+20 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
+21 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
    the backend                  + + +         + + + +     + + + + +
 
 established and preserved, name it once: none
@@ -869,6 +871,7 @@ preserves all: {(ProgramFact.assertPhase .noCFGBodies).preserves.facts == Progra
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -897,6 +900,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   filterProcedures
   assertNoCFGBodies
   callElim
@@ -932,6 +936,7 @@ because the type check and the assertion have established the facts it requires.
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   inlineProcedures
   callElim
@@ -971,7 +976,7 @@ somewhere the caller did not ask for. -/
 spliced phases end the list. -/
 
 /--
-info: [typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symbolicEval, betaReduce, commonSubexprElim, inlineProcedures, lambdaLift, separateVarNames]
+info: [typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symbolicEval, betaReduce, commonSubexprElim, inlineProcedures, lambdaLift, separateVarNames]
 -/
 #guard_msgs in
 #eval IO.println (match Strata.Core.splicePhasesAfter "commonSubexprElim"
@@ -1002,6 +1007,7 @@ private def withInliningAndUnrolling : List PipelinePhase :=
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1028,6 +1034,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1063,6 +1070,7 @@ private def withDeadDefElim : List PipelinePhase :=
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1092,9 +1100,9 @@ the functions it calls. -/
 
 /--
 info: rejected: phase #1 `deadDefElim` requires:
-  • `noCalls`: no preceding phase guarantees it — phase #4 `callElim` later in this pipeline establishes it, so it may be ordered too late
-  • `noLoops`: no preceding phase guarantees it — phase #9 `loopElim` later in this pipeline establishes it, so it may be ordered too late
-  • `noPrecondsFromFuncs`: no preceding phase guarantees it — phase #6 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noCalls`: no preceding phase guarantees it — phase #5 `callElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noLoops`: no preceding phase guarantees it — phase #10 `loopElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noPrecondsFromFuncs`: no preceding phase guarantees it — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
   • `typeAnnotated`: no preceding phase guarantees it — phase #2 `typeCheck` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
@@ -1113,9 +1121,9 @@ info: rejected: phase #1 `filterProcedures` requires `typeAnnotated` but no prec
 /-! After `callElim`, `noCalls` holds, but `noLoops` and `noPrecondsFromFuncs` do not yet. -/
 
 /--
-info: rejected: phase #4 `deadDefElim` requires:
-  • `noLoops`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #9 `loopElim` later in this pipeline establishes it, so it may be ordered too late
-  • `noPrecondsFromFuncs`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #6 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #5 `deadDefElim` requires:
+  • `noLoops`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #10 `loopElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noPrecondsFromFuncs`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (do
@@ -1129,6 +1137,7 @@ info: rejected: phase #4 `deadDefElim` requires:
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1160,7 +1169,7 @@ rejected: run in that order, the rewrite would leave `precondElim` no checked op
 a bounds obligation for. -/
 
 /--
-info: rejected: phase #6 `seqTotalize` requires `precondObligationsEmitted` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, typeAnnotated, exitsCovered` — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #7 `seqTotalize` requires `precondObligationsEmitted` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, typeAnnotated, exitsCovered` — phase #8 `precondElim` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (do
@@ -1175,6 +1184,7 @@ info: rejected: phase #6 `seqTotalize` requires `precondObligationsEmitted` but 
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1204,6 +1214,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1246,7 +1257,7 @@ supplies `staticSingleAssignment`: only symbolic evaluation establishes
 `hasObligationForm`. -/
 
 /--
-info: rejected: phase #15 `unrollBoundedQuantifiers` requires `hasObligationForm` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered` — phase #16 `symbolicEval` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #16 `unrollBoundedQuantifiers` requires `hasObligationForm` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered` — phase #17 `symbolicEval` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (match Strata.Core.resolvePhases
@@ -1264,7 +1275,7 @@ info: rejected: phase #15 `unrollBoundedQuantifiers` requires `hasObligationForm
 #guard requiredThenDropped functionInliningPipelinePhase == []
 
 /--
-info: rejected: phase #2 `functionInlining` requires `noPrecondsFromFuncs` but preceding phases only guarantee `wellFormedCalls, typeAnnotated, exitsCovered` — phase #6 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #2 `functionInlining` requires `noPrecondsFromFuncs` but preceding phases only guarantee `wellFormedCalls, typeAnnotated, exitsCovered` — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
@@ -1480,6 +1491,7 @@ back end needs. -/
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1505,7 +1517,7 @@ exit: noCFGBodies, noCalls, noLoops, staticSingleAssignment, noBetaRedexes, noLa
 phase that needed it. -/
 
 /--
-info: rejected: phase #11 `symbolicEval` requires `noLoops` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered`
+info: rejected: phase #12 `symbolicEval` requires `noLoops` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered`
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
@@ -1518,7 +1530,7 @@ the phases that exist but are not in it. -/
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
+  --phases typeCheck,eraseAscriptions,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.

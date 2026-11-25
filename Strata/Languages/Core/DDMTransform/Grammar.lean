@@ -172,6 +172,13 @@ fn if (tp : Type, c : bool, t : tp, f : tp) : tp => @[prec(2)] "if " c:0 " then 
 
 fn old (tp : Type, v : tp) : tp => "old " v;
 
+// ---- Type ascription ----
+// `(e : T)` checks that `e` has type `T`. It fixes the type parameters of a
+// polymorphic expression that nothing else determines, as in
+// `sz((emp() : Sequence int))`; it never converts a value. As a call argument
+// it keeps its own parentheses.
+fn ascribe (tp : Type, e : tp) : tp => "(" e:0 " : " tp ")";
+
 // ---- Maps ----
 fn map_get (K : Type, V : Type, m : Map K V, k : K) : V => m "[" k "]";
 fn map_set (K : Type, V : Type, m : Map K V, k : K, v : V) : Map K V =>

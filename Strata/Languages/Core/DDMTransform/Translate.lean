@@ -1554,6 +1554,11 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
      match x with
      | .fvar m' ident ty => return .fvar m' (Core.CoreIdent.mkOld ident.name) ty
      | _ => TransM.error s!"old: expected an identifier, got {x}"
+  -- Type ascription: `(e : T)` is the identity on `e` at type `T`.
+  | .fn m q`Core.ascribe, [tpa, ea] =>
+     let ty ← translateLMonoTy bindings tpa
+     let e ← translateExpr p bindings ea
+     return LExpr.mkAscription (loc m) ty e
   -- Map get/set: key and value types are implicit in the surface syntax. Like
   -- the seq operators, the type arguments are left as placeholders and Core's
   -- `resolve` recovers them from the map argument. (map_const below keeps its

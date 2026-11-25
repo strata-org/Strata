@@ -1282,6 +1282,8 @@ partial def lappToExpr {M} [Inhabited M]
     (e : Lambda.LExpr CoreLParams.mono)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
+  if let some (inner, ty) := e.ascription? then
+    return .ascribe default (← lmonoTyToCoreType ty) (← lexprToExpr inner qLevel)
   let (head, args) := Lambda.getLFuncCall e
   match head with
   | .op _ fn ty =>

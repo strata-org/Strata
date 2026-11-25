@@ -53,11 +53,7 @@ private def reduceExpr (e : Expression.Expr) : Expression.Expr :=
 /-- Beta-reduce every expression of a top-level function declaration: its body,
     axioms, preconditions, and measure. -/
 private def reduceFunction (f : Function) : Function :=
-  { f with
-    body := f.body.map reduceExpr
-    axioms := f.axioms.map reduceExpr
-    preconditions := f.preconditions.map fun pc => { pc with expr := reduceExpr pc.expr }
-    measure := f.measure.map reduceExpr }
+  f.mapExprs reduceExpr
 
 mutual
 /-- Beta-reduce all expressions in a statement, recursing into the statements

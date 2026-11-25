@@ -162,8 +162,8 @@ private def testLink : ObligationExtraction.ExtractBackLink :=
 private def defaultNames := phaseNames
 
 -- The default execution order of the built-in phases.
-#guard defaultNames == ["typeCheck", "assertNoCFGBodies", "callElim",
-  "termCheck", "precondElim", "seqTotalize", "insertLoopInvariantAsserts", "loopElim",
+#guard defaultNames == ["typeCheck", "eraseAscriptions", "assertNoCFGBodies",
+  "callElim", "termCheck", "precondElim", "seqTotalize", "insertLoopInvariantAsserts", "loopElim",
   "genOpaqueTypeParams", "monomorphizeFunctions", "simplify",
   "nondetElim",
   "declObligations", "wp", "ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift",
@@ -238,7 +238,7 @@ private def endToEndCex (F : @Lambda.Factory CoreLParams) : CexA Expression Comm
 -- Running the default pipeline on `endToEndProgram` records a link for each of the 20
 -- phases; composing them for the target `t`, which the destination statement does not
 -- fail, gives the empty outcome.
-/-- info: (20, true) -/
+/-- info: (21, true) -/
 #guard_msgs in
 #eval do
   let (_, F, links) ← runEndToEnd

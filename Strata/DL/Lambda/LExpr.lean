@@ -466,6 +466,69 @@ def LExpr.mkHave {T : LExprParamsT} (m : T.base.Metadata) (name : String)
     (ty : Option T.TypeType) (value body : LExpr T) : LExpr T :=
   .app m (.abs m name ty body) value
 
+/--
+A type ascription `(e : ty)` is the identity on `e` with its bound variable
+annotated `ty`, `(λ x : ty. x) e`. It introduces no new AST node: the binder
+annotation makes type inference unify the type of `e` with `ty`, which fixes
+type parameters of `e` that nothing else determines.
+-/
+def LExpr.mkAscription {T : LExprParamsT} (m : T.base.Metadata) (ty : T.TypeType)
+    (e : LExpr T) : LExpr T :=
+  LExpr.mkHave m LExpr.ascriptionBinder (some ty) e (.bvar m 0)
+
+/-- Whether `f` is the identity abstraction `λ x : ty. x` that `LExpr.mkAscription` applies.
+    A written abstraction with the same binder name and body is an identity too, so erasing it
+    keeps its meaning. -/
+@[expose] def LExpr.isAscriptionHead {T : LExprParamsT} : LExpr T → Bool
+  | .abs _ n (some _) (.bvar _ 0) => n == LExpr.ascriptionBinder
+  | _ => false
+
+/-- The expression and type of an ascription built by `LExpr.mkAscription`, or `none` for any
+    other expression. -/
+def LExpr.ascription? {T : LExprParamsT} : LExpr T → Option (LExpr T × T.TypeType)
+  | .app _ f e =>
+    match f with
+    | .abs _ _ (some ty) _ => if f.isAscriptionHead then some (e, ty) else none
+    | _ => none
+  | _ => none
+
+/-- The type ascriptions `(e' : ty)` of `e`, outermost first, as pairs `(e', ty)`. -/
+def LExpr.ascriptions {T : LExprParamsT} : LExpr T → List (LExpr T × T.TypeType)
+  | .app m f a =>
+    let inner := f.ascriptions ++ a.ascriptions
+    match (LExpr.app m f a).ascription? with
+    | some p => p :: inner
+    | none => inner
+  | .abs _ _ _ b => b.ascriptions
+  | .quant _ _ _ _ tr b => tr.ascriptions ++ b.ascriptions
+  | .ite _ c t f => c.ascriptions ++ t.ascriptions ++ f.ascriptions
+  | .eq _ a b => a.ascriptions ++ b.ascriptions
+  | _ => []
+
+/-- `e` with every ascription `(e' : ty)` replaced by `e'`. Once type inference has fixed the
+    instances inside `e'`, the identity around it has no further use. -/
+@[expose] def LExpr.eraseAscriptions {T : LExprParamsT} : LExpr T → LExpr T
+  | .const m c => .const m c
+  | .op m o ty => .op m o ty
+  | .bvar m i => .bvar m i
+  | .fvar m x ty => .fvar m x ty
+  | .app m f a =>
+    if f.isAscriptionHead then a.eraseAscriptions
+    else .app m f.eraseAscriptions a.eraseAscriptions
+  | .abs m name ty b => .abs m name ty b.eraseAscriptions
+  | .quant m qk name ty tr b => .quant m qk name ty tr.eraseAscriptions b.eraseAscriptions
+  | .ite m c t f => .ite m c.eraseAscriptions t.eraseAscriptions f.eraseAscriptions
+  | .eq m a b => .eq m a.eraseAscriptions b.eraseAscriptions
+
+/-- Whether `e` contains a type ascription, that is, whether `e.ascriptions` is nonempty. -/
+def LExpr.hasAscription {T : LExprParamsT} : LExpr T → Bool
+  | .app _ f a => f.isAscriptionHead || f.hasAscription || a.hasAscription
+  | .abs _ _ _ b => b.hasAscription
+  | .quant _ _ _ _ tr b => tr.hasAscription || b.hasAscription
+  | .ite _ c t f => c.hasAscription || t.hasAscription || f.hasAscription
+  | .eq _ a b => a.hasAscription || b.hasAscription
+  | _ => false
+
 @[simp, expose]
 def LExpr.sizeOf: LExpr T → Nat
   | LExpr.abs _ _ _ e => 2 + sizeOf e

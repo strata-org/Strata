@@ -20,6 +20,7 @@ public import Strata.DL.Lambda.TypeFactoryProps
 public import Strata.Util.StringProps
 public import Strata.Util.ListUtilsProps
 public import Strata.Util.HMapsProps
+import Strata.Util.ExceptProps
 import Strata.Util.NameProofs
 import Strata.DL.Imperative.CmdProps
 public import Strata.Languages.Core.WF
@@ -458,6 +459,7 @@ theorem resolve_decompose
   have hreserved := resolve_reservedBinderAnnot?_eq_none C Env Env' source typed h
   simp only [resolve, hreserved, bind, Except.bind] at h
   elim_err h with result hresolve
+  have hresolve := Except.mapError_ok_h' hresolve
   obtain ⟨typedR, EnvR⟩ := result
   elim_err h with EnvL hlink
   simp only [Except.ok.injEq, Prod.mk.injEq] at h

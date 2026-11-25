@@ -728,6 +728,34 @@ def Program.arityIn (arities : Std.HashMap String Nat) (F : @Lambda.Factory Core
   let lookup (n : String) := arities[n]? <|> (F[n]?).map (·.inputs.length)
   lookup name <|> lookup (Core.NameMangling.demangledBaseNameAnyPrefix name)
 
+/-- `f` applied to every expression of a declaration. A procedure's CFG body is covered: its
+    commands, transfer guards and block metadata, which `Procedure.mapExprs` leaves unchanged. -/
+def Decl.mapExprs (f : Expression.Expr → Expression.Expr) (d : Decl) : Decl :=
+  match d with
+  | .proc q md =>
+    let q := Procedure.mapExprs f q
+    let body := match q.body with
+      | .cfg g o => .cfg (DetCFG.mapCmdsGuards g (Command.mapExpr f) f) o
+      | b => b
+    .proc { q with body } md
+  | .func fn md => .func (fn.mapExprs f) md
+  | .recFuncBlock fs md => .recFuncBlock (fs.map (·.mapExprs f)) md
+  | .ax a md => .ax { a with e := f a.e } md
+  | .lemma l md => .lemma { l with e := f l.e } md
+  | .distinct n es md => .distinct n (es.map f) md
+  | .type t md => .type t md
+
+/-- `f` applied to every expression of `p`, in a statement or not: the expressions
+    `Program.allExprs` reads. -/
+def Program.mapExprs (f : Expression.Expr → Expression.Expr) (p : Program) : Program :=
+  { p with decls := p.decls.map (Decl.mapExprs f) }
+
+/-- `p` with every type ascription `(e : T)` replaced by `e`. In a checked program the
+    instances inside `e` are already fixed at `T`, so the identity around `e` has no further
+    use, and a back end sees `e` itself. -/
+def Program.eraseAscriptions (p : Program) : Program :=
+  p.mapExprs Lambda.LExpr.eraseAscriptions
+
 /-- Does no function `p` declares, at top level or in a recursive block, carry a
     precondition? -/
 @[expose] def Program.noFuncPreconditions (p : Program) : Bool :=

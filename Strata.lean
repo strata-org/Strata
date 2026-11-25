@@ -474,6 +474,7 @@ import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubstOpaque
 import Strata.DL.Lambda.IntBoolFactoryProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteAscription
 import Strata.DL.Lambda.DenoteEval.LExprDenoteBeta
 import Strata.DL.Lambda.LExprEvalFully
 import Strata.DL.Lambda.LExprEvalCounted

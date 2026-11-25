@@ -326,16 +326,42 @@ def reservedBinderAnnot? (e : Core.Expression.Expr) : Option LMonoTy :=
   (LExpr.binderAnnotations e).find? fun ty =>
     !ty.freeVars.all TyVarAdmissibility.notGeneratedOrRigid
 
+/-- The message for an ascription `(e' : ty)` of `e` whose expression has, on its own, a type
+    that does not unify with `ty`: "An ascribed expression has type int, but its ascription
+    expects type bool".
+    An ascription whose expression mentions a variable bound outside it is not checked on its
+    own. `none` when no ascription is at fault, so the failure lies elsewhere. -/
+def ascriptionMismatch? (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
+    (e : Core.Expression.Expr) : Option Format :=
+  e.ascriptions.findSome? fun (inner, ty) =>
+    if !LExpr.lcAt 0 inner then none else
+    match LExpr.resolve C Env inner with
+    | .error _ => none
+    | .ok (typed, EnvI) =>
+      -- The ascribed type is checked as inference checks a binder annotation, which expands
+      -- its type synonyms, so a synonym of the expression's type is not reported.
+      match LMonoTy.instantiateWithCheck ty C EnvI with
+      | .error _ => none
+      | .ok (tyR, EnvT) =>
+      match Constraints.unify [(typed.toLMonoTy, tyR)] EnvT.stateSubstInfo with
+      | .ok _ => none
+      | .error _ =>
+        some f!"An ascribed expression has type \
+          {LMonoTy.subst EnvT.stateSubstInfo.subst typed.toLMonoTy}, but its ascription \
+          expects type {ty}"
+
 /-- Resolve a Core source expression, keeping the identity of type variables written on
     free-variable occurrences and binders. Binder annotations naming generator or rigid type
-    variables are rejected. -/
+    variables are rejected. When resolution fails at an ascription whose expression does not
+    have the ascribed type, the error names both types. -/
 def resolve
     (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
     (e : Core.Expression.Expr) :
     Except Format (LExprT CoreLParams.mono × Core.Expression.TyEnv) := do
   if let some ty := reservedBinderAnnot? e then
     throw f!"Binder annotation {ty} contains a free type variable that is not admissible here."
-  let (typed, Env) ← LExpr.resolve C Env e
+  let (typed, Env) ← (LExpr.resolve C Env e).mapError
+    fun err => (ascriptionMismatch? C Env e).getD err
   let Env ← linkFVarAnnotations C e typed Env
   .ok (typed, Env)
 

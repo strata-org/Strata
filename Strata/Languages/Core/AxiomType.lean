@@ -34,7 +34,7 @@ def typeCheckProp (scope : Thunk (Std.HashSet String)) (kind : String)
     throw (format <| Function.undeterminedTypeMsg s!"{kind.capitalize} '{name}'"
       (if typeArgs.isEmpty then "an unresolved type variable"
        else s!"an unresolved type variable, which is not a type parameter of the {kind}")
-      "annotating a binder")
+      s!"{Function.ascriptionFix} or annotating a binder")
   .ok (out, EnvR)
 
 namespace Axiom

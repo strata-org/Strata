@@ -360,7 +360,7 @@ private theorem getFvars_totalize (e : Expression.Expr) :
   rfl
 
 /-- Rewriting the commands and guards of a CFG keeps its block labels. -/
-private theorem labels_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
+theorem labels_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
     (fe : Expression.Expr → Expression.Expr) : (g.mapCmdsGuards fc fe).labels = g.labels := by
   simp [DetCFG.mapCmdsGuards, CFG.labels, List.map_map, Function.comp_def]
 

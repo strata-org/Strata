@@ -99,7 +99,8 @@ def genVCsWithError (program : Program) (options : VerifyOptions := .default) :
   -- `requires` makes `extractObligations` fail ("still carries a
   -- precondition"), so `gen_smt_vcs` silently produced no goals for such
   -- programs.
-  let phases := [typeCheckPipelinePhase options, termCheckPipelinePhase,
+  let phases := [typeCheckPipelinePhase options, eraseAscriptionsPipelinePhase,
+                 termCheckPipelinePhase,
                  precondElimPipelinePhase, seqTotalizePipelinePhase,
                  insertLoopInvariantAssertsPipelinePhase,
                  loopElimPipelinePhase] ++ preSymbolicEvalPipelinePhases

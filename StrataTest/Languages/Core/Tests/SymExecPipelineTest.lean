@@ -920,6 +920,7 @@ procedure Q(x : int, out s : int) {
 /--
 info: hoistNondetChoices: all claims hold
 typeCheck: all claims hold
+eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
@@ -943,6 +944,7 @@ separateVarNames: all claims hold
 /--
 info: hoistNondetChoices: all claims hold
 typeCheck: all claims hold
+eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
@@ -966,6 +968,7 @@ separateVarNames: all claims hold
 /--
 info: hoistNondetChoices: all claims hold
 typeCheck: all claims hold
+eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold

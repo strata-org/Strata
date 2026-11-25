@@ -70,7 +70,8 @@ Key theorems:
   unchanged;
 * `nondetElimPhase_hasProc`, `nondetElimPhase_unitNamed` — `nondetElim` keeps the
   procedure names and maps each unit by `Block.nondetElim`;
-* `typeCheckPhase_procNamesUnique`, `filterProceduresPhase_procNamesUnique`,
+* `typeCheckPhase_procNamesUnique`, `eraseAscriptionsPhase_procNamesUnique`,
+  `filterProceduresPhase_procNamesUnique`,
   `cfgLoopElimPhase_procNamesUnique`, `callElimPhase_procNamesUnique`,
   `termCheckPhase_procNamesUnique`, `precondElimPhase_procNamesUnique`,
   `seqTotalizePhase_procNamesUnique` — these phases keep unique procedure names unique. -/
@@ -672,6 +673,27 @@ theorem typeCheckPhase_procNamesUnique {options : VerifyOptions}
     (hu : p.ProcNamesUnique) : p'.ProcNamesUnique :=
   procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
     (typeCheckPhase_procNames p)) hu
+
+/-- A successful run of the ascription-erasing phase keeps the procedure name at every position
+    of the declarations: it rewrites expressions only. -/
+private theorem eraseAscriptionsPhase_procNames (p : Program) :
+    Post (eraseAscriptionsPipelinePhase.transform p)
+      (fun r => r.2.decls.map Decl.procName? = p.decls.map Decl.procName?) := by
+  simp only [eraseAscriptionsPipelinePhase, modelPreservingPipelinePhase]
+  split
+  · exact .pure rfl
+  · refine .pure ?_
+    simp only [Program.eraseAscriptions, Program.mapExprs, List.map_map]
+    congr 1
+    funext d
+    cases d <;> simp [Decl.mapExprs, Decl.procName?, Procedure.mapExprs]
+
+/-- The ascription-erasing phase keeps procedure names unique (`Program.ProcNamesUnique`). -/
+theorem eraseAscriptionsPhase_procNamesUnique {p p' : Program}
+    (hp : eraseAscriptionsPipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique :=
+  procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
+    (eraseAscriptionsPhase_procNames p)) hu
 
 /-! ## `callElim` -/
 

@@ -4508,7 +4508,8 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default)
     [unchangedLabelCexLink hoistNondetChoicesPipelinePhase,
       unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns))] else []
   let cutCFGLoops := if symExecCFG then [unchangedLabelCexLink cfgLoopElimPipelinePhase] else []
-  hoistChoices ++ filterPhases ++
+  -- Type checking keeps the type ascriptions, which every later phase sees erased.
+  hoistChoices ++ [unchangedLabelCexLink eraseAscriptionsPipelinePhase] ++ filterPhases ++
     cfgCheck.map unchangedLabelCexLink ++ cutCFGLoops ++
     [callElimCexLink callElimPipelinePhase,
       termCheckCexLink termCheckPipelinePhase,
@@ -4765,7 +4766,8 @@ def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
   -- The choices of nondeterministic `goto`s in CFG loops are declared at the entry first,
   -- since type checking rejects a declaration on a cycle.
   let before := [hoistNondetChoicesPipelinePhase,
-      typeCheckPipelinePhase options (moreFns := moreFns)] ++ filterPhases ++
+      typeCheckPipelinePhase options (moreFns := moreFns), eraseAscriptionsPipelinePhase] ++
+    filterPhases ++
     -- CFG loop elimination comes before call elimination, so that the program its
     -- validation replays a model through still has its calls, whose callees replay runs.
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,

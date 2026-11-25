@@ -210,12 +210,18 @@ def LFuncDefined.inputMonoSignature (f : (LFuncDefined T)) : @LTySignature T.IDM
 def LFuncDefined.outputPolyType (f : (LFuncDefined T)) : LTy :=
   .forAll f.typeArgs f.output
 
-def LFuncDefined.eraseTypes (f : LFuncDefined T) : LFuncDefined T :=
+/-- `g` applied to every expression of `f`: its body, axioms, preconditions and measure, the
+    expressions `LFunc.exprs` lists. -/
+@[expose] def LFuncDefined.mapExprs (g : LExpr T.mono → LExpr T.mono) (f : LFuncDefined T) :
+    LFuncDefined T :=
   { f with
-    body := f.body.map LExpr.eraseTypes,
-    axioms := f.axioms.map LExpr.eraseTypes,
-    preconditions := f.preconditions.map fun p => { p with expr := p.expr.eraseTypes },
-    measure := f.measure.map LExpr.eraseTypes }
+    body := f.body.map g,
+    axioms := f.axioms.map g,
+    preconditions := f.preconditions.map fun p => { p with expr := g p.expr },
+    measure := f.measure.map g }
+
+def LFuncDefined.eraseTypes (f : LFuncDefined T) : LFuncDefined T :=
+  f.mapExprs LExpr.eraseTypes
 
 /-- Every expression `f` carries: its body, its axioms, its preconditions and
     its measure. The `LFunc` fields it reads are `Func`'s, so this is that
