@@ -252,6 +252,8 @@ import Strata.Languages.Core.IncrementalSolve
 import Strata.Languages.Core.IncrementalSolveCorrect
 import Strata.Languages.Core.DeclFormulas
 import Strata.Languages.Core.ObligationExtractionProps
+import Strata.Languages.Core.TriggerWF
+import Strata.Languages.Core.TriggerWFProps
 import Strata.Languages.Core.ProgramFact
 import Strata.Languages.Core.ProgramChecks
 import Strata.Languages.Core.ProgramFactProps

@@ -73,6 +73,7 @@ Model:
 /--
 info: [Strata.Core] Type checking succeeded.
 
+[warning] dropped a trigger group: in the trigger group {f(x)}, no pattern of the group mentions the bound variable y
 ---
 info:
 Obligation: trigger_assert

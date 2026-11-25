@@ -728,6 +728,46 @@ axiom [label] (x : int, y : int) { f(x, y) }: expression;
 axiom [label]: forall x : int, y : int :: { f(x, y) } expression;
 ```
 
+A trigger is a list of groups, each written in braces. A group is a list of patterns.
+The solver uses the quantifier when it finds terms that match every pattern of a group.
+
+Triggers are hints for the SMT solver; they do not change what a formula means. A trigger
+must type-check like any other expression, but Strata does not reject a program because a
+trigger is one the solver cannot use. Instead, before it sends a quantifier to the solver,
+Strata drops each group the solver cannot use. The quantifier keeps its other groups. If
+no group is left, the solver picks its own triggers. A group is dropped when:
+
+- It does not mention every variable the quantifier binds. Examples:
+  `forall x : int, y : int :: { f(x) } ...` and
+  `forall x : int :: forall y : int :: { f(y) } ...`. In the second, the inner trigger
+  is also the trigger of the outer quantifier. That holds when the outer quantifier has
+  no trigger of its own and is the same kind (both `forall` or both `exists`).
+- One of its patterns is a variable on its own, such as `{ x }`. A solver needs a term
+  to match.
+- One of its patterns contains a binder: a quantifier or a lambda. SMT-LIB patterns have
+  no binders.
+- One of its patterns contains an if-then-else or a Boolean connective once encoded for
+  the solver: `if`, `&&`, `||`, `==>`, or a `!` inside the pattern. Some operators are
+  encoded this way too: truncating division and remainder, and the bit-vector checks for
+  signed-division and unsigned-negation overflow. z3 ignores such a pattern, and cvc5
+  never matches it. A `!` at the top of a pattern, equality and arithmetic are fine.
+
+Strata judges a pattern after beta reduction, so `{ have z : int = x in z }` counts as
+the bare variable `x`.
+
+A pattern may call a function that has a body. Strata sends a non-recursive function with
+a body to the solver as a definition, and z3 expands such definitions inside patterns. So
+Strata applies the rules to the expanded pattern too: `{ incr(x) }`, with `incr(a) { a }`,
+is dropped because it expands to the bare `x`. If the expansion is too large (more than
+10,000 nodes, or more than 100,000 nodes of work), Strata judges the pattern as written.
+
+To see what was dropped, use the statistic `Evaluator.smtDroppedTriggerGroups`. It counts
+the groups dropped from each obligation's goal and assumptions, but not from function
+bodies or function axioms. At the default verbosity, a run prints one warning for each group
+dropped from the program as type checking returns it, with the location of its quantifier.
+`--verbose debug` also prints one line per group dropped from each obligation, on both back
+ends.
+
 Like every declaration, an axiom affects only the declarations placed after it (see
 Programs below). An axiom may be *attached* to a function block: a function, or a `rec`
 function block, by its name, or by the name of its first function for a `rec` block. An

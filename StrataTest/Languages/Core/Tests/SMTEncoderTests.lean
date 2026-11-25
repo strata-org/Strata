@@ -71,7 +71,7 @@ info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(asse
        (.read testLoc "x" (.some .int))))
 
 /--
-info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(assert (exists ((i Int)) (! (= (select f i) x) :pattern (f))))\n"
+info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(assert (exists ((i Int)) (= (select f i) x)))\n"
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert

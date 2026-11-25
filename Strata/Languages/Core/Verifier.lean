@@ -6975,6 +6975,8 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
     datatypes,
     useArrayTheory := options.useArrayTheory,
     recFnsAsDefineFunRec := options.recursiveFnsAsDefineFunRec }
+  -- What the trigger rules need to know about the functions, computed once for the run.
+  let smtCtx := { smtCtx with triggerCtx := some (smtCtx.triggerCtxFor E.factory) }
   let mut encState : SMTEncodeState := .init { ctx := smtCtx }
   -- Pointer-memoized snapshot assembly, threaded like `encState`
   -- (see `Strata.PtrCache`).
@@ -7099,6 +7101,12 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
       | .ok (encoded, encState', snapCache') =>
         let { assumptions := assumptionTerms, varDefs, varDecls,
               goal := obligationTerm, stats := encStats, .. } := encoded
+        -- One line per trigger group the encoder dropped from this obligation's formulas, for
+        -- debugging: a group a phase rewrote is not one the user can fix.
+        if options.verbose >= .debug then
+          for drop in encoded.droppedTriggerGroups do
+            IO.toEIO (fun e => Message.fromFormat f!"{e}")
+              (IO.eprintln (droppedTriggerGroupLine drop))
         let ctx := encoded.declaredCtx options.removeIrrelevantDatatypes
         -- An unread definition's variable is not declared either: no kept term mentions it.
         let ctx := if unreadNow.isEmpty then ctx else
@@ -10219,6 +10227,18 @@ def verifyPipeline (program : Program)
     pure (prog, state.factory, state.statistics, links, tcInputs ++ inputs, tcProg,
       tcDropped ++ dropped, state.unchangedSteps.map (· + tcPhases.length),
       state.heapLayoutApplied, lemmaRecord, state.deadChecksAt)
+  -- The trigger groups the SMT encoder drops from the program as type checking returns it, once
+  -- per run, with the location of each group's quantifier. The groups dropped from what later
+  -- phases produce are reported per obligation at `--verbose debug`.
+  if options.verbose >= .normal then
+    for (md, problem) in tcProgram.droppedTriggerGroups do
+      let fileRange : Strata.FileRange := match md.uri with
+        | some uri => ⟨uri, md.range⟩
+        | none => { (default : Strata.FileRange) with range := md.range }
+      let msg : Message := { fileRange,
+                             message := s!"dropped a trigger group: {problem.format}",
+                             kind := .warning }
+      IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.eprintln s!"[warning] {msg.format fileMap}")
   -- A phase that validates models against its input gets the input it was given.
   -- A layout that introduced no storage has no new abstraction to validate
   -- (`validateOnlyOnChange`); other validators may enforce a caller's model policy or

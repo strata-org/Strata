@@ -342,8 +342,8 @@ S4: frames=1 captured=yes matchesEncodeCore=true
 #eval
   let t : Term := .prim (.bool true)
   let out : SMTEncodedPathCondition :=
-    { assumptionsRev := [⟨"h1", .ok (t, {})⟩, ⟨"h0", .ok (t, {})⟩],
-      distinctsRev := [⟨"d1", .ok (t, {})⟩, ⟨"d0", .ok (t, {})⟩],
+    { assumptionsRev := [⟨"h1", .ok (t, {}), []⟩, ⟨"h0", .ok (t, {}), []⟩],
+      distinctsRev := [⟨"d1", .ok (t, {}), []⟩, ⟨"d0", .ok (t, {}), []⟩],
       varDefsRev := [(⟨"y", .bool, t⟩, {}), (⟨"y0", .bool, t⟩, {})],
       varDeclsRev := [⟨"x", .bool⟩, ⟨"x0", .bool⟩] }
   -- The delta: one entry of each kind (the newest of each Rev list).

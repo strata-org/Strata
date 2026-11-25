@@ -54,6 +54,11 @@ inductive Stats where
   /-- Total number of assumption terms (distinct + path condition) per proof
       obligation, summed across all obligations encoded to SMT. -/
   | smtProofObligation_numAssumptions
+  /-- Number of ill-formed quantifier trigger groups the SMT encoder dropped from the goal and
+      the kept path condition of each obligation encoded to SMT
+      (`EncodeResult.droppedTriggerGroups`), summed across obligations. Groups dropped from
+      function bodies and function axioms are not counted. -/
+  | smtDroppedTriggerGroups
 
 #derive_prefixed_toString Stats "Evaluator"
 

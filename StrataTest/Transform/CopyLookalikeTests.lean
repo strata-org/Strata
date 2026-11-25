@@ -223,9 +223,9 @@ private def selectLike (marked : Bool) : Lambda.LFunc _root_.Core.CoreLParams :=
 #guard _root_.Core.seedNames ⟨"$__mono_pad", ()⟩ == ["$__mono_pad"]
 
 -- The encoder's trigger spine matches the trigger operators by their exact names.
-#guard _root_.Core.isCoreTriggerListExpr
+#guard _root_.Core.isTriggerListExpr
     (.op default ⟨"$__mono#Triggers.empty#int", ()⟩ none) == false
-#guard _root_.Core.isCoreTriggerListExpr (.op default ⟨"Triggers.empty", ()⟩ none)
+#guard _root_.Core.isTriggerListExpr (.op default ⟨"Triggers.empty", ()⟩ none)
 
 -- A collection literal whose operator has neither its built-in nor a marked copy in the factory
 -- is an encoding error, never a function picked by its name.

@@ -1030,6 +1030,23 @@ decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
 
 attribute [simp] Lambda.LExpr.hasAbs
 
+/-- Checks if the expression contains a quantifier anywhere. -/
+def hasQuant {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I] :
+    LExpr T L → Bool
+  | .quant .. => true
+  | .abs _ _ _ e => hasQuant (I := I) e
+  | .app _ e1 e2 => hasQuant (I := I) e1 || hasQuant (I := I) e2
+  | .ite _ c t e => hasQuant (I := I) c || hasQuant (I := I) t || hasQuant (I := I) e
+  | .eq _ e1 e2 => hasQuant (I := I) e1 || hasQuant (I := I) e2
+  | .const _ _ => false
+  | .op _ _ _ => false
+  | .bvar _ _ => false
+  | .read m l ty =>
+      (LocShape.children (T := T) (I := I) l).attach.any
+        (fun p => have := LExpr.rank_lt_read m l ty p; hasQuant (I := I) p.1)
+termination_by e => LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
 def isConst {T : LExprParamsT} (e : LExpr T L) : Bool :=
   match e with
   | .const _ _ => true

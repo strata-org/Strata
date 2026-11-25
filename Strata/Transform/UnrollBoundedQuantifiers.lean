@@ -450,15 +450,6 @@ def resolveCount (env : UEnv) (ub : Core.CoreExpr) (strict : Bool) :
     Option Nat :=
   (resolveIntValue env ub).map (indexCount · strict)
 
-/-- Whether `e` holds a quantifier anywhere, of any kind. -/
-def containsQuant : Core.CoreExpr → Bool
-  | .quant _ _ _ _ _ _ => true
-  | .app _ f a => containsQuant f || containsQuant a
-  | .abs _ _ _ b => containsQuant b
-  | .ite _ c t f => containsQuant c || containsQuant t || containsQuant f
-  | .eq _ a b => containsQuant a || containsQuant b
-  | _ => false
-
 /-- Does `e` reference any of the `depth` binders enclosing it? -/
 def refsEnclosing (depth : Nat) (e : Core.CoreExpr) : Bool :=
   (List.range depth).any (fun i => LExpr.bvarUsed i e)
@@ -468,7 +459,7 @@ def refsEnclosing (depth : Nat) (e : Core.CoreExpr) : Bool :=
     which does not lift bound variables and would capture such a subterm. -/
 def reduceUnderBinders (env : UEnv) (depth : Nat) (e : Core.CoreExpr) :
     Core.CoreExpr :=
-  if !containsQuant e && !refsEnclosing depth e then evalTerm env.F e
+  if !LExpr.hasQuant e && !refsEnclosing depth e then evalTerm env.F e
   else
     match e with
     | .quant m k n t tr b => .quant m k n t tr (reduceUnderBinders env (depth + 1) b)
@@ -537,7 +528,7 @@ def unrollExpr (env : UEnv) (fuel : Nat) (prod : Nat) (depth : Nat)
                   (LExpr.betaReduce (.const coreLoc (.intConst (Int.ofNat k))) body))))
             let folded := foldConnectives (combineFold qk instances)
             -- Stricter than the per-obligation rule: an instance copies what is inside it.
-            if containsQuant folded then (e, cinst.discardFolds + Counts.one .reverted)
+            if LExpr.hasQuant folded then (e, cinst.discardFolds + Counts.one .reverted)
             else (folded, cinst + Counts.one .unrolled)
       | none =>
         let (kept, ckept) := keep ()

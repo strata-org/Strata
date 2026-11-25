@@ -135,6 +135,49 @@ procedure observesBump()
 };
 #end
 
+/-! ## Which heap-field triggers the SMT encoder keeps
+
+A procedure that reads `c#value` gets an axiom quantified over the heap as well as over `c`.
+`invokeOn P(c#value)` mentions the heap through the field read, so the SMT encoder keeps its
+group; `invokeOn P(c)` does not, so the encoder drops it (`Core.filterTriggers`). This prints what
+is wrong with each group the encoder drops from the program's formulas
+(`Core.Program.droppedTriggerGroups`). -/
+
+/-- The problem of each trigger group the SMT encoder drops from the Core program `p` lowers to. -/
+private def droppedTriggerGroups (p : StrataDDM.Program) : IO Unit := do
+  let .ok laurel := Laurel.TransM.run (Strata.Uri.file "<#strata>") (Laurel.parseProgram p)
+    | throw (IO.userError "translation failed")
+  let (some core, _) ← Laurel.translate {} laurel | throw (IO.userError "lowering failed")
+  let .ok core := Core.typeCheck Core.VerifyOptions.quiet core
+    | throw (IO.userError "Core type checking failed")
+  for (_, problem) in core.droppedTriggerGroups do
+    IO.println (problem.format.pretty 100)
+
+/--
+info: in the trigger group {R$asFunction(c)}, no pattern of the group mentions the bound variable $heap
+-/
+#guard_msgs in
+#eval droppedTriggerGroups <|
+#strata
+program Laurel;
+composite MetadataCell {
+  var value: int
+}
+var c: MetadataCell := <??>
+procedure P(x: int): bool;
+procedure R(x: MetadataCell): bool;
+procedure keptTrigger()
+  invokeOn P(c#value)
+  opaque
+  ensures P(c#value)
+  reads c;
+procedure droppedTrigger()
+  invokeOn R(c)
+  opaque
+  ensures R(c) && P(c#value)
+  reads c;
+#end
+
 /-! ## A trigger that is itself a quantifier
 
 `invokeOn forall(x: nat) => P(x) & g == g` is the one `invokeOn` shape nothing else here
@@ -148,30 +191,16 @@ the innermost quantifier's PATTERN (`mkInvokeOnAxiom`). The pattern slot therefo
 The `ensures` is what makes this a verification case at all. `contractPass`
 discards an `invokeOn` whose procedure has no postcondition — `if postconds.isEmpty then
 { proc with invokeOn := none }` — so without `ensures g >= 0` no axiom is built, nothing is
-encoded, and the program verifies silently. A version of this case that only counted translation
-diagnostics passed for exactly that reason while asserting nothing; deleting either the
-`invokeOn` line or the `ensures` line below now makes the test fail.
+encoded, and the program verifies silently.
 
-TRANSITIONAL. The SMT text encoder has no serialization for a `forall` in a pattern position, so
-this does not yet encode. The resulting `strata-bug` is pinned rather than hidden, so the gap is
-visible in the test suite instead of living only in a comment. The pin is self-clearing: when the
-encoder learns this shape the diagnostic stops firing, the annotation reports "expected but never
-fired", and the build fails until the case is updated — which is exactly when it should become an
-ordinary clean verification.
-
-Only the stable headline is matched. The real message continues for another ~130 lines with a
-`repr` dump of the offending `Strata.SMTDDM.Term`, which no test should pin.
-
-The reported RANGE is WRONG, and recording that is part of the point. The diagnostic is blamed on
-the `0` witness of the `constrained nat` declaration, which has nothing to do with the trigger,
-so the annotation sits under the witness literal — where the diagnostic actually lands — rather
-than under the `invokeOn` line it is really about. -/
+A pattern may not contain a quantifier, so the SMT encoder drops the group, and the lemma
+reaches the solver with no trigger: the solver picks its own instantiations, and the program
+verifies. -/
 
 #eval testLaurelVerification <|
 #strata
 program Laurel;
 constrained nat = x: int where x >= 0 witness 0
-//                                            ^ strata-bug: analysis error: SMT Encoding Error! SMT text encoding failed: term serialization: Doesn't know how to convert Strata.SMTDDM.Term.forall_smt
 var g: nat := 0
 procedure P(x: int): bool;
 procedure trigger()
@@ -179,6 +208,26 @@ procedure trigger()
   opaque
   ensures g >= 0
 { };
+#end
+
+/-! The axiom built from such an `invokeOn` reaches the solver even though its group is dropped.
+Here the postcondition `g < 0` contradicts the constraint on `g`, so the procedure fails to
+establish it, and the axiom it adds is false: with the axiom, `assert false` in `user` is proved.
+If the axiom did not reach the solver, that assertion would fail. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+constrained nat = x: int where x >= 0 witness 0
+var g: nat := 0
+procedure P(x: int): bool;
+procedure trigger()
+  invokeOn forall(x: nat) => P(x) & g == g
+  opaque
+  ensures g < 0
+//        ^^^^^ error: postcondition does not hold
+{ };
+procedure user() opaque { assert false };
 #end
 
 /-! ## The axioms of procedures on a cycle of calls

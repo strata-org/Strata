@@ -3160,6 +3160,19 @@ to fire whenever the term `P(x)` appears. Nothing calls `pLemma`.
 An `invokeOn` procedure may not declare outputs, because an output would be unbound in the
 resulting quantified fact.
 
+A trigger group that does not mention every variable its quantifier binds, that has a
+pattern that is a variable on its own, or that has `if`, `&&`, `||` or `==>` in a pattern
+(Laurel lowers each to an `if`), is dropped before the program reaches the SMT solver,
+which then picks its own instantiations. In `forall(i: int) => forall(j: int) { P(i) } => ...`
+the inner trigger also serves the outer quantifier, so it must mention both `i` and `j`.
+
+The trigger of an `invokeOn` lemma has to mention every variable of the quantified fact, and the
+fact quantifies over more than the parameters. It also quantifies over each global the procedure
+reads. If the procedure reads a field of an object, as `c#value` does, it quantifies over the heap
+too, and a trigger mentions the heap only through a field read. For a procedure that reads
+`c#value`, then, `invokeOn P(c#value)` is kept, and `invokeOn R(c)`, for a predicate `R` on
+the object, is dropped, because the pattern `R(c)` never mentions the heap.
+
 ## Termination checking
 
 To be designed..

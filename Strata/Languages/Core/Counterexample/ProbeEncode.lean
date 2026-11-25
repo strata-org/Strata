@@ -326,6 +326,7 @@ def probeAssertions (F : @Lambda.Factory CoreLParams) (ctx : SMT.Context)
     match (inlineDefs defs declared defs.size e).run maxProbeNodes with
     | none => none
     | some (e, _) =>
+    let (e, c) := c.filterTriggers F e
     match toSMTTerm F [] (.eq default (.read default ⟨n, ()⟩ (some ty)) e) c {} with
     | .ok (t, c', pending) =>
       if pending.toList.isEmpty && addsNoDefinition c c' then some (t, c') else none

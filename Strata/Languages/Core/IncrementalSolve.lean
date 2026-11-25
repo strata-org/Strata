@@ -534,6 +534,9 @@ structure Session (τ σ : Type) where
   goalsWithExtraAxioms : Nat := 0
   /-- Restarts after a goal whose own query held a recursive definition (`resetAfter`). -/
   recursiveResets : Nat := 0
+  /-- Trigger groups the encoder dropped from the formulas of the goals this session encoded
+      (`EncodeResult.droppedTriggerGroups`). -/
+  droppedTriggerGroups : Nat := 0
   /-- Nanoseconds spent inside the solver's checks, so a run can separate time spent solving
       from time spent encoding and sending what the solver is told. -/
   solveNanos : Nat := 0
@@ -618,6 +621,7 @@ def Session.rebuild {τ σ : Type} (s : Session τ σ) (ctx0 : SMT.Context) :
       core := .init { ctx := ctx0 },
       checks := s.checks, contexts := s.contexts + 1,
       goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
+      droppedTriggerGroups := s.droppedTriggerGroups,
       recursiveResets := s.recursiveResets, preludeOptions := s.preludeOptions,
       answered := s.answered, evalTrail := s.evalTrail }
   s.startContext
@@ -657,6 +661,7 @@ def Session.respawn {τ σ : Type} (s : Session τ σ)
   let fresh ← Session.open s.name solver s.encodingFailure s.preludeOptions ctx0
   return { fresh with checks := s.checks, contexts := s.contexts + 1,
                       goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
+                      droppedTriggerGroups := s.droppedTriggerGroups,
                       recursiveResets := s.recursiveResets, evalTrail := s.evalTrail }
 
 /-- Turn a solver verdict and the counterexample text that came with it into the `SMT.Result`
@@ -755,7 +760,10 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     (shadowed : Std.HashSet String := {})
     -- Where the export of an undecided check goes instead of being run, when the model search
     -- may still decide it (`VCResult.leanExportLater`).
-    (holdExport : Option ((Option LeanExport.Answer → IO Unit) → IO Unit) := none) :
+    (holdExport : Option ((Option LeanExport.Answer → IO Unit) → IO Unit) := none)
+    -- Whether to print a line for each trigger group the encoder drops from this goal's
+    -- formulas (`droppedTriggerGroupLine`).
+    (debugDrops : Bool := false) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
   -- Append the runs of facts this session has not walked yet. `appendEntry` takes
   -- one entry at a time, so nothing is compared: a session knows what it holds
@@ -783,6 +791,8 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     s.encodingFailure.set (some s!"{e}")
     throw (IO.userError s!"encoding failed: {e}")
   | .ok r =>
+    if debugDrops then
+      for drop in r.droppedTriggerGroups do IO.eprintln (droppedTriggerGroupLine drop)
     -- The context to declare from is the one `snapshotObligation` returns. It encodes the goal
     -- against a fork and deliberately does not write the goal's discoveries back, so a sort,
     -- function, axiom or datatype reachable only from the goal and from no assumption on the path
@@ -968,6 +978,7 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
                toldDefNames,
                heldLevels := levels, heldPos := item.pos,
                checks := s.checks + 1, answered := s.answered + 1,
+               droppedTriggerGroups := s.droppedTriggerGroups + r.droppedTriggerGroups.length,
                solveNanos := s.solveNanos + (← solveTime.get),
                incompleteGoal, resetAfter := ownRecursive })
 
@@ -1243,6 +1254,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
               ((), { st with heldExports := st.heldExports.insert item.id write }))
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
             options.removeIrrelevantDatatypes options.leanExport l.shadowed holdExport
+            (options.verbose >= .debug)
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1319,6 +1331,7 @@ structure WorkerStats where
   checks : Nat
   contexts : Nat
   goalsWithExtraAxioms : Nat
+  droppedTriggerGroups : Nat
   solveNanos : Nat
   recursiveResets : Nat
 
@@ -1326,7 +1339,7 @@ structure WorkerStats where
 def WorkerStats.of {τ σ : Type} (s : Session τ σ) : WorkerStats :=
   { name := s.name, checks := s.checks, contexts := s.contexts,
     goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
-    recursiveResets := s.recursiveResets }
+    droppedTriggerGroups := s.droppedTriggerGroups, recursiveResets := s.recursiveResets }
 
 /-- Whether an outcome for `item` leaves its verdict open: a check ran out of time, or the check
     the verdict rests on came back `unknown` (the validity check when the goal asks for it, the
@@ -1393,6 +1406,8 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (shadowed : Std.HashSet String := {})
     (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (VCResults × Statistics × Trace) := do
+  -- What the trigger rules need to know about the functions, computed once for the run.
+  let ctx0 := { ctx0 with triggerCtx := some (ctx0.triggerCtxFor factory) }
   let exactPruning := options.exactPruning
   let l0 := { layoutOf tree with shadowed }
   let bit : Std.HashMap String Nat :=
@@ -1616,11 +1631,12 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           (st.perSession.getD j none).map fun (checks, contexts) => (j, checks, contexts) }
     -- Per-worker counters go where the pipeline already carries measurements.
     let stats := finals.foldl (init := ({} : Statistics)) fun acc s =>
-      ((((acc.increment s!"incremental.worker{s.name}.checks" s.checks).increment
+      (((((acc.increment s!"incremental.worker{s.name}.checks" s.checks).increment
         s!"incremental.worker{s.name}.contexts" s.contexts).increment
         "incremental.goalsWithExtraAxioms" s.goalsWithExtraAxioms).increment
         "incremental.solveMs" (s.solveNanos / 1000000)).increment
-        "incremental.recursiveResets" s.recursiveResets
+        "incremental.recursiveResets" s.recursiveResets).increment
+        s!"{Evaluator.Stats.smtDroppedTriggerGroups}" s.droppedTriggerGroups
     let sent := (st.claims.filter fun | .sent .. => true | _ => false).size
     -- The goals a session left inconclusive, each with its retry, asked again `n` at a time (see
     -- `run`).
@@ -2003,8 +2019,13 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     let linkOf (ob : Imperative.ProofObligation Expression) : Option ObligationExtraction.LinkedObligation :=
       (((linksByLabel.get[ob.label]?).getD #[]).find? (sameObligation ·.1 ob)).bind
         fun (lob, link?) => link?.map (lob, ·)
+    -- The trigger groups the encoder drops from the goals sent alone, which no session encodes.
+    -- Several workers send goals alone at once, so the count is kept under a mutex.
+    let droppedAlone ← Std.Mutex.new (0 : Nat)
+    let droppedKey := s!"{Evaluator.Stats.smtDroppedTriggerGroups}"
     let sendObligation (extracted : Imperative.ProofObligation Expression)
-        (dir : System.FilePath := tempDir) (opts : VerifyOptions := options) :
+        (dir : System.FilePath := tempDir) (opts : VerifyOptions := options)
+        (countDropped : Bool := false) :
         IO VCResult := do
       let E ← match env.get with
         | .ok E => pure E
@@ -2017,11 +2038,13 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       -- Each goal gets a pipeline context of its own, since a context's phase stack is not
       -- meant to be shared by concurrent workers, and nothing reads these contexts back.
       let goalCtx ← (Strata.Pipeline.PipelineContext.create (outputMode := .quiet) : BaseIO _)
-      let (rs, _) ← EIO.toIO ofMsg (dischargeObligations E #[ob]
+      let (rs, stats) ← EIO.toIO ofMsg (dischargeObligations E #[ob]
         { opts with parallelWorkers := 1, stopOnFirstError := false } counter dir
         axiomCache axiomNames (axiomProgram := axProg) (mkDischarge := mkDischarge)
         (vcCheckFactory := some cel.factory)
         (extractionLinks := Thunk.mk fun _ => #[linkOf extracted]) (pctx := goalCtx))
+      if countDropped then
+        droppedAlone.atomically (modify (· + (stats.get droppedKey).toNat))
       match rs[0]? with
       | some r => pure r
       | none => throw (IO.userError s!"no result for {extracted.label}")
@@ -2055,7 +2078,8 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     let first := match split with
       | some (t, _) => { options with solverTimeout := t }
       | none => options
-    let sendOne := sendWith options
+    let sendOne (item : WorkItem) : IO VCResult :=
+      sendObligation (obligationOf item) tempDir options (countDropped := true)
     -- A goal a session answered `unknown` is asked once more on a fresh solver that is not
     -- incremental, with the whole time limit; a goal it timed out on, only under `split`.
     let retryFresh :=
@@ -2117,7 +2141,9 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       IO.eprintln s!"{msg}; every goal is sent alone"
       perObligation
     | .inl (.error e) => throw (IO.userError (toString e))
-    | .inl (.ok (results, stats, _)) => pure (results.map withProbeRequery, stats)
+    | .inl (.ok (results, stats, _)) =>
+      let dropped ← droppedAlone.atomically get
+      pure (results.map withProbeRequery, stats.increment droppedKey dropped)
 
 end
 
