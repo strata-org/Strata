@@ -220,7 +220,10 @@ are classified.
    path to an assertion can be taken. An assertion whose goal is reduced by the
    evaluator to the literal `false` is reported failing without asking the
    solver whether its path condition is satisfiable, unless one of its
-   assumptions is literally `false`. Passes mean what they mean in `deductive`.
+   assumptions is literally `false`. With contextual rewriting, which the
+   default orders of `--vcgen symexec` and `--vcgen wp` run, a path whose
+   assumptions the rewriting engine finds contradictory is dead too, so its
+   goals pass. Passes mean what they mean in `deductive`.
 
 Each verification condition produces two queries: a satisfiability check
 (`P ∧ Q`) asking whether the property can be true given the path condition,

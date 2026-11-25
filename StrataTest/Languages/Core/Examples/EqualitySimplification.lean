@@ -30,11 +30,12 @@ namespace Strata.EqualitySimplificationTest
 private def parse (p : StrataDDM.Program) : Core.Program :=
   (TransM.run Inhabited.default (translateProgram p)).fst
 
-/-- The default order with the phase after `simplify`, or the default order itself. -/
+/-- The default order with the phase after `simplify`, or the default order itself, without
+    contextual rewriting, so that a goal the phase leaves reaches the discharge. -/
 private def pipelineWith (phase : Bool) (after : String := "simplify")
     (foldAxioms : Bool := false) : IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
   -- Built from the options the tests verify with, so type checking stays quiet.
-  let base := Core.corePipelinePhases .quiet
+  let base := (Core.corePipelinePhases .quiet).filter (Core.phaseName · != "contextualRewrite")
   let extra := (if foldAxioms then [Strata.Core.passFoldAxioms] else []) ++
     (if phase then [Strata.Core.passEqualitySimplification] else [])
   let phases := (Strata.Core.splicePhasesAfter after extra base).toOption.getD base

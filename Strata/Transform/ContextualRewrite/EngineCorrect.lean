@@ -718,7 +718,7 @@ private theorem assumeWith_wf {env : Env Th} {M : Expression.Factory}
           fun _ _ h => by simp [Facts.unreachable] at h,
           fun _ _ h => by simp [Facts.unreachable] at h⟩
       · rename_i fs1 ls hrun
-        obtain ⟨hwf1, hls⟩ := learn_wf hE hen hwf he {} fs1 ls hrun
+        obtain ⟨hwf1, hls⟩ := learn_wf hE hen hwf he _ fs1 ls hrun
         exact foldl_invariant _ (addLiterals_wf hwf1 hls)
           fun fs' d hd h' => ih fs' d h' (consequences_wf hwf1 hd)
 
@@ -735,8 +735,8 @@ private theorem assumeWith_sound {env : Env Th} {M : Expression.Factory}
   | zero => intro fs e hfs _ _ _; exact hfs
   | succ n ih =>
     intro fs e hfs hwf he hv
-    obtain ⟨fs1, ls, hrun, hfs1, hwf1, hls⟩ := learn_sound hE hen hfs hwf he hv {}
-    have hrun' : (learn env fs e).run' {} = some (fs1, ls) := hrun
+    obtain ⟨fs1, ls, hrun, hfs1, hwf1, hls⟩ := learn_sound hE hen hfs hwf he hv { allowance := maxLearnRead }
+    have hrun' : (learn env fs e).run' { allowance := maxLearnRead } = some (fs1, ls) := hrun
     simp only [Facts.assumeWith, hfs.live, Bool.false_eq_true, ↓reduceIte, hrun']
     refine (foldl_invariant (fun fs : Facts => fs.Holds M σ ∧ fs.WF env.functions)
       ⟨addLiterals_holds hE hen hfs1 hls,

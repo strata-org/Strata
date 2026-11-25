@@ -101,7 +101,8 @@ private def verdictKind (outcome : String) : String :=
   if (outcome.splitOn encodingError).length > 1 then encodingError else outcome
 
 /-- The verdict on each obligation of `text`, and whether a query for it reached the
-    solver, by label. -/
+    solver, by label. The run leaves out contextual rewriting
+    (`pipelineWithoutContextualRewrite`), so that every lemma reaches the solver. -/
 private def verdicts (text : String) : IO (List (String × String × Bool)) := do
   let reached ← IO.mkRef ([] : List String)
   let mk : Core.MkDischargeFn := fun options counter dir vars md label cache captured pctx =>
@@ -110,7 +111,8 @@ private def verdicts (text : String) : IO (List (String × String × Bool)) := d
       Core.mkDischargeFn options counter dir vars md label cache captured pctx
         as goal ctx sat val defs decls
   let options := { Core.VerifyOptions.quiet with solver := "cvc5" }
-  match ← (Strata.Core.verifyProgram (← parseText text) options
+  let pipeline ← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)
+  match ← (Strata.Core.verifyProgram (← parseText text) options (pipeline := some pipeline)
       (mkDischarge := mk)).toBaseIO with
   | .error e => throw (IO.userError s!"verification failed: {e}")
   | .ok results =>

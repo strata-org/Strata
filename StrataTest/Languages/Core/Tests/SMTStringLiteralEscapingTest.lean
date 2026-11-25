@@ -354,7 +354,9 @@ Result: ❓ unknown
 
 Classification uses `SolverError.encoding`, not diagnostic text. This fake
 backend deliberately throws an ordinary IO error whose text resembles an
-encoding error; it must remain a fatal pipeline error. -/
+encoding error; it must remain a fatal pipeline error. The run leaves out
+contextual rewriting (`pipelineWithoutContextualRewrite`), which would prove the
+goal before it reaches the backend. -/
 
 private def similarLookingIOFailure : Core.MkDischargeFn :=
   fun _options _counter _tempDir _vars _md _label _termCache _captured _pctx =>
@@ -366,9 +368,11 @@ private def similarLookingIOFailure : Core.MkDischargeFn :=
 error: SMT text encoding failed: this is an ordinary backend IO failure
 -/
 #guard_msgs in
-#eval Core.verify sameNonAsciiLiteralProves
-  (options := Core.VerifyOptions.quiet)
-  (mkDischarge := similarLookingIOFailure)
+#eval do
+  Core.verify sameNonAsciiLiteralProves
+    (options := Core.VerifyOptions.quiet)
+    (pipeline := some (← IO.ofExcept (Core.pipelineWithoutContextualRewrite .quiet)))
+    (mkDischarge := similarLookingIOFailure)
 
 /-! ### The alphabet check looks inside collection literals
 

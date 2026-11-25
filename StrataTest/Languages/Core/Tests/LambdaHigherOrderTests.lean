@@ -1239,7 +1239,8 @@ Result: ✅ pass
 /-! ## Recursion through the result of a function type -/
 
 -- A tree whose children are indexed by an integer recurses through an array,
--- which cvc5 rejects as a nested-recursive datatype.
+-- which cvc5 rejects as a nested-recursive datatype. The run leaves out contextual
+-- rewriting, which would prove the goal before it reaches the encoder.
 def treeThroughFunctionPgm :=
 #strata
 program Core;
@@ -1253,6 +1254,19 @@ procedure Test(t : Tree)
 #end
 
 /-- error: Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type. -/
+#guard_msgs in
+#eval do
+  Strata.Core.verify treeThroughFunctionPgm (options := .quiet)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite .quiet)))
+
+-- In the default order, contextual rewriting proves the goal before any query, so the
+-- encoder never sees the datatype and the goal passes.
+/--
+info:
+Obligation: node
+Property: assert
+Result: ✅ pass
+-/
 #guard_msgs in
 #eval Strata.Core.verify treeThroughFunctionPgm (options := .quiet)
 
@@ -1750,13 +1764,14 @@ Result: ✅ pass
 /-! ## A pipeline without `lambdaLift` -/
 
 -- The back end requires `noLambdas`, so a pipeline that leaves out
--- `lambdaLift` is rejected when it is assembled.
+-- `lambdaLift` is rejected when it is assembled. The order also leaves out contextual
+-- rewriting, as the test of the back end it is.
 /--
 info: phase #19 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`
 -/
 #guard_msgs in
 #eval match Strata.Core.validatePipeline ((_root_.Core.corePipelinePhases .quiet).filter
-    (·.phase.name != "lambdaLift")) with
+    (fun p => p.phase.name != "lambdaLift" && p.phase.name != "contextualRewrite")) with
   | .ok _ => IO.println "accepted"
   | .error e => IO.println e
 
@@ -2180,6 +2195,19 @@ procedure Q(b : B)
 #end
 
 /-- error: Cannot encode datatype 'B' to SMT: constructor 'MkB' has field 'k' of type '(arrow (arrow int int) int)', whose SMT sort is an array indexed by an array, which cvc5 rejects. -/
+#guard_msgs in
+#eval do
+  Strata.Core.verify fieldOfFunctionPgm (options := .quiet)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite .quiet)))
+
+-- In the default order, contextual rewriting proves the goal before any query, so the
+-- encoder never sees the datatype and the goal passes.
+/--
+info:
+Obligation: field
+Property: assert
+Result: ✅ pass
+-/
 #guard_msgs in
 #eval Strata.Core.verify fieldOfFunctionPgm (options := .quiet)
 
