@@ -91,7 +91,7 @@ through.
 
 This assumes one thing of the model: the operators each theory recognizes mean what the
 theory says. For the environment of a function table, this follows from the model being
-consistent with the table and its testers meaning what they say.
+consistent with the table.
 
 The facts are sound too: the empty facts hold in every state; the facts after `assume e` hold
 where the facts before it and `e` do; the facts without those that mention `xs` hold in every

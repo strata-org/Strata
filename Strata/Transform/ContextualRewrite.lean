@@ -361,9 +361,8 @@ public section
 
     Model-preserving: a goal is replaced by `true` only when it is `true` wherever it has a
     value, in the states a run reaches it in with the assumptions before it holding, in every
-    model of the function table where the ground axioms declared before the procedure hold
-    and the datatype testers mean what they say; a lemma only when it is `true` wherever it
-    has a value in every such model. No
+    model of the function table where the ground axioms declared before the procedure hold;
+    a lemma only when it is `true` wherever it has a value in every such model. No
     declaration, statement or block is added, removed or reordered.
 
     It requires:

@@ -58,6 +58,19 @@ theorem LMonoTy.mkArrow'_injective {ret₁ ret₂ : LMonoTy} {ins₁ ins₂ : Li
       have ⟨h_ret, h_tl⟩ := ih h_len h.2
       exact ⟨h_ret, by rw [h.1, h_tl]⟩
 
+/-- Two arrow chains into the same type, when that type is not a function type, have the same
+    input types. -/
+theorem LMonoTy.mkArrow'_injective_of_not_arrow {ret : LMonoTy}
+    (hret : ∀ a b, ret ≠ LMonoTy.arrow a b) :
+    ∀ {ins₁ ins₂ : List LMonoTy}, LMonoTy.mkArrow' ret ins₁ = LMonoTy.mkArrow' ret ins₂ →
+      ins₁ = ins₂
+  | [], [], _ => rfl
+  | [], y :: ys, h => (hret y (mkArrow' ret ys) (by simpa using h)).elim
+  | x :: xs, [], h => (hret x (mkArrow' ret xs) (by simpa using h.symm)).elim
+  | _ :: _, _ :: _, h => by
+    simp only [mkArrow'_cons, arrow, tcons.injEq, List.cons.injEq, and_true, true_and] at h
+    rw [h.1, mkArrow'_injective_of_not_arrow hret h.2]
+
 /-- An arrow chain `mkArrow' a xs` equal to an arrow chain `mkArrow' b ys` with at least as many
     inputs has as result type `a` the rest of the longer chain: the arrow chain from the inputs
     of `ys` after its first `xs.length` ones into `b`. -/

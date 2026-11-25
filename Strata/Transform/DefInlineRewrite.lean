@@ -190,9 +190,10 @@ public section
     with a concrete evaluator, at an instance of its declared type, to arguments that the
     evaluator maps to `(λ τ₁ … λ τₙ. k) a₁ … aₙ`; and the application and that result type
     check at the type of `k`.  A tester of a datatype is such a function: its body applies the
-    eliminator, and the eliminator's evaluator on a constructor application with no recursive
-    field gives the case of that constructor, `λ τ₁ … λ τₙ. b`, applied to the fields, with `b`
-    the literal `true` for the tested constructor and `false` for the others. -/
+    eliminator, and the eliminator's evaluator on a constructor application gives the case of
+    that constructor, `λ τ₁ … λ τₙ. b`, applied to the fields and to the recursive calls on its
+    fields of a datatype of the block, with `b` the literal `true` for the tested constructor
+    and `false` for the others. -/
 @[expose] def bodyFold (fac : Lambda.Factory CoreLParams) : Expression.Expr → Option LConst
   | e@(.app _ (.op _ t (some τt)) a) =>
     match fac[t.name]? with

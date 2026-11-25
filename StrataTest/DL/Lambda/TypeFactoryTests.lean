@@ -35,6 +35,13 @@ private instance : Coe String TestParams.Identifier where
 private def absMulti' (n: Nat) (body: LExpr TestParams.mono) : LExpr TestParams.mono :=
   List.foldr (fun _ e => .abs () "" .none e) body (List.range n)
 
+/-- The body of the tester of `c`, a constructor of the datatype `d` of `block`, as generated. -/
+private def testerBody (block : MutualDatatype Unit) (d : LDatatype Unit) (c : LConstr Unit) :
+    Format :=
+  match (testerFunc (T := TestParams) block d c ()).body with
+  | some b => format b
+  | none => "none"
+
 /-
 We write the tests as pattern matches, even though we use eliminators
 -/
@@ -272,6 +279,17 @@ info: #true
 #eval format $
   typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
   ((LExpr.op () ("isCons" : TestParams.Identifier) .none).mkApp () [cons (intConst () 1) nil])
+
+-- The generated body of `isCons`: the eliminator, at the instance of its type whose result type
+-- is `bool`, applied to the input and to one constant case function per constructor.
+/--
+info: ((~List$Elim : (arrow (List a) (arrow bool (arrow (arrow a (arrow (List a) (arrow bool bool))) bool))))
+ ($__tvar0 : (List a))
+ #false
+ (λ (bvar:a) (λ (bvar:(List a)) (λ (bvar:bool) #true))))
+-/
+#guard_msgs in
+#eval testerBody [listTy] listTy consConstr
 
 -- But a non-value should NOT reduce
 
@@ -909,6 +927,19 @@ info: #true
 #eval format $
   typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
     ((LExpr.op () ("isFCons" : TestParams.Identifier) .none).mkApp () [fcons' (node' (intConst () 1) fnil') fnil'])
+
+-- The generated body of `isFCons`: the eliminator of `Forest`, at the instance of its type whose
+-- result types are `bool`, applied to the input and to one constant case function per
+-- constructor of the block, the recursive arguments of each typed `bool`.
+/--
+info: ((~Forest$Elim : (arrow (Forest a) (arrow (arrow a (arrow (Forest a) (arrow bool bool))) (arrow bool (arrow (arrow (RoseTree a) (arrow (Forest a) (arrow bool (arrow bool bool)))) bool)))))
+ ($__tvar0 : (Forest a))
+ (λ (bvar:a) (λ (bvar:(Forest a)) (λ (bvar:bool) #false)))
+ #false
+ (λ (bvar:(RoseTree a)) (λ (bvar:(Forest a)) (λ (bvar:bool) (λ (bvar:bool) #true)))))
+-/
+#guard_msgs in
+#eval testerBody roseForestBlock forestTy' fconsConstr'
 
 -- Test destructors
 /--
