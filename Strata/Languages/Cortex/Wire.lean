@@ -158,10 +158,18 @@ structure Field where
   ty : Ty
   deriving Repr, Inhabited
 
+/-- An entry of a composite's dispatch table (`Cortex.CompositeDecl.selects`): a virtual call that names procedure
+`called` runs `target` on an object of the composite, or of a subtype without a nearer entry for the call. -/
+structure Select where
+  called : String
+  target : String
+  deriving Repr, Inhabited
+
 structure Composite where
   name : String
   extending : List String
   fields : List Field
+  selects : List Select := []
   deriving Repr, Inhabited
 
 structure Constrained where
@@ -374,6 +382,14 @@ def Program.checkCallArities (p : Program) : Except String Unit := do
           | .virtualCall lhs owner method args _ =>
             check q.name (Cortex.implName owner method) args.length lhs.length
           | _ => pure ()
+  for c in p.composites do
+    for e in c.selects do
+      let some a := arities[e.called]?
+        | throw s!"composite '{c.name}': dispatch table entry for unknown procedure '{e.called}'"
+      let some a' := arities[e.target]?
+        | throw s!"composite '{c.name}': dispatch table entry for '{e.called}' runs unknown procedure '{e.target}'"
+      unless a' == a do
+        throw s!"composite '{c.name}': '{e.target}' takes or returns another number of values than '{e.called}'"
 
 def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "composite" (p.composites.map (·.name))
@@ -384,9 +400,12 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
     throw s!"the constrained type '{c.name}' has the name of a composite"
   checkUnique "procedure" (p.procedures.map (·.name))
   checkUnique "global" (p.globals.map (·.name))
+  for c in p.composites do
+    checkUnique s!"dispatch table entry of composite '{c.name}' for" (c.selects.map (·.called))
   let composites := p.composites.map fun c =>
     ({ name := c.name, extending := c.extending,
-       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy } } : Cortex.CompositeDecl)
+       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
+       selects := c.selects.map fun e => (e.called, e.target) } : Cortex.CompositeDecl)
   for c in composites do
     for parent in c.extending do
       unless composites.any (·.name == parent) do
