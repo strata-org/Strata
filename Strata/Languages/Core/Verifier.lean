@@ -1958,30 +1958,13 @@ def maskOutcome (outcome : VCOutcome) (satisfiabilityCheck validityCheck : Bool)
   else
     { outcome with satisfiabilityProperty := .unknown, validityProperty := .unknown }
 
-instance : ToFormat VCResult where
-  format r :=
-    match r.outcome with
-    | .error e =>
-      let prop := r.obligation.property
-      f!"Obligation: {r.obligation.label}\nProperty: {prop}\nResult: 🚨 {toString e}"
-    | .ok outcome =>
-      let modelFmt :=
-        if r.verbose >= .models && !r.lexprModel.isEmpty then
-          f!"\n{r.modelHeading}\n{r.lexprModel}"
-        else f!""
-      let prop := r.obligation.property
-      -- At `--verbose debug`, the condition checked, as the VC generator stated it.
-      let condFmt :=
-        if r.verbose >= .debug then f!"\nCondition: {r.obligation.obligation}" else f!""
-      f!"Obligation: {r.obligation.label}\nProperty: {prop}{condFmt}\nResult: \
-        {outcome.emoji prop r.checkLevel r.checkMode} \
-        {outcome.label prop r.checkLevel r.checkMode}{modelFmt}"
-
 /-- Compact single-line outcome string: emoji + label
     (e.g. "✅ pass", "❌ fail"). Uses the property, check level,
     and check mode stored in the result. A counterexample the reconstruction gate did not
     confirm (`VCResult.counterexampleNotConfirmed`) is followed by why
-    (`VCResult.notConfirmedText`), e.g. "❓ unknown (counterexample not confirmed)". -/
+    (`VCResult.notConfirmedText`), e.g. "❓ unknown (counterexample not confirmed)". An obligation
+    a stopped run did not check (`VCResult.notChecked`) reads `❓ not checked: …` whatever its
+    outcome. -/
 def VCResult.formatOutcome (r : VCResult) : String :=
   let prop := r.obligation.property
   if let some why := r.notChecked then s!"❓ not checked: {why}" else
@@ -1992,6 +1975,29 @@ def VCResult.formatOutcome (r : VCResult) : String :=
     s!"{o.emoji prop r.checkLevel r.checkMode} \
        {o.label prop r.checkLevel r.checkMode}{suffix}{unconfirmed}"
   | .error e => s!"🚨 {toString e}"
+
+/-- The printed form of a result. A result not checked prints its `Result:` line with
+    `formatOutcome`. -/
+instance : ToFormat VCResult where
+  format r :=
+    let prop := r.obligation.property
+    -- At `--verbose debug`, the condition checked, as the VC generator stated it.
+    let condFmt :=
+      if r.verbose >= .debug then f!"\nCondition: {r.obligation.obligation}" else f!""
+    if r.notChecked.isSome then
+      f!"Obligation: {r.obligation.label}\nProperty: {prop}{condFmt}\nResult: {r.formatOutcome}"
+    else
+    match r.outcome with
+    | .error e =>
+      f!"Obligation: {r.obligation.label}\nProperty: {prop}\nResult: 🚨 {toString e}"
+    | .ok outcome =>
+      let modelFmt :=
+        if r.verbose >= .models && !r.lexprModel.isEmpty then
+          f!"\n{r.modelHeading}\n{r.lexprModel}"
+        else f!""
+      f!"Obligation: {r.obligation.label}\nProperty: {prop}{condFmt}\nResult: \
+        {outcome.emoji prop r.checkLevel r.checkMode} \
+        {outcome.label prop r.checkLevel r.checkMode}{modelFmt}"
 
 /-- Deductive-mode success: the assertion's validity is proven (`isPass`).
     Includes unreachable paths (vacuously true). For bug-finding mode,
