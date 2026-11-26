@@ -18,13 +18,10 @@ in range and then fails an assertion.
 
 Under `--cel-mode gating`, both vcgens, the lift's per-phase record (one line per phase in lift
 order: the slices and the claim's fuel each phase received and produced) shows the claim passing
-`seqTotalize` (`in 0/10000 out 0/10000`). The chain ends at the program as written, where the
-replay of type checking's link does not confirm it (`out 1/10000`), so `big` is `❓ unknown`;
-the bounds check that precondition elimination adds passes. The claim is lost because that
-replay runs the program before type checking, which lacks the annotations type checking adds (as
-for `polyBad` in `CounterexamplePolymorphicFunctionTest`), not because of the checked operation:
-`totalSelect`, the same procedure with the total `Sequence.select!`, which `seqTotalize` leaves
-unchanged, gives the same record and verdict. -/
+`seqTotalize` (`in 0/10000 out 0/10000`). The chain ends at the program type checking returns,
+where the claim stands, so `big` is `❌ fail`; the bounds check that precondition elimination
+adds passes. `totalSelect`, the same procedure with the total `Sequence.select!`, which
+`seqTotalize` leaves unchanged, is `❌ fail` too. -/
 
 meta section
 
@@ -64,7 +61,7 @@ private def gated (pgm : StrataDDM.SourcedProgram) : IO Unit := do
     let rs ← Core.verify pgm (options := options)
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
-    let names := ((_root_.Core.corePipelinePhases options).map (·.phase.name)).reverse
+    let names := ((_root_.Core.coreLinkedPhases options).map (·.phase.name)).reverse
     for r in rs.toList do
       if r.obligation.label == "big" then
         for l in r.liftPhaseLogLines names do
@@ -76,17 +73,15 @@ info:
 Obligation big: failed!
 
 Result obtained during evaluation.
-Core.VCGenMode.symbolic: [init_calls_Sequence.select_0 ✅ pass, big ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.symbolic: [init_calls_Sequence.select_0 ✅ pass, big ❌ fail]
 seqTotalize: in 0/10000 out 0/10000
-typeCheck: in 0/10000 out 1/10000
 
 
 Obligation big: failed!
 
 Result obtained during evaluation.
-Core.VCGenMode.wp: [init_calls_Sequence.select_0 ✅ pass, big ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [init_calls_Sequence.select_0 ✅ pass, big ❌ fail]
 seqTotalize: in 0/10000 out 0/10000
-typeCheck: in 0/10000 out 1/10000
 -/
 #guard_msgs in
 #eval gated checkedSelect
@@ -97,17 +92,15 @@ info:
 Obligation big: failed!
 
 Result obtained during evaluation.
-Core.VCGenMode.symbolic: [big ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.symbolic: [big ❌ fail]
 seqTotalize: in 0/10000 out 0/10000
-typeCheck: in 0/10000 out 1/10000
 
 
 Obligation big: failed!
 
 Result obtained during evaluation.
-Core.VCGenMode.wp: [big ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [big ❌ fail]
 seqTotalize: in 0/10000 out 0/10000
-typeCheck: in 0/10000 out 1/10000
 -/
 #guard_msgs in
 #eval gated totalSelect

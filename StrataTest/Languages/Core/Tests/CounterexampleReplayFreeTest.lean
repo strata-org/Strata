@@ -21,7 +21,8 @@ without a call (resp. a loop) their link is the replay-free unchanged-unit link
 (`plainOrSlicedLink`).
 
 The lift's per-phase record (`VCResult.liftPhaseLogLines`, one line per phase in lift order:
-the slices and the claim's fuel it received and produced) shows that shape: the obligation's
+the slices and the claim's fuel it received and produced) covers the phases after type checking
+(`coreLinkedPhases`), and shows that shape: the obligation's
 claim enters the tail at the fuel of the level-`(b)` validation, a phase that carries the head
 up produces one unconfirmed slice and no claim, a phase that replays produces the claim at the
 replay's fuel `replayFuelGuess` (10000), and every other phase hands the claim on unchanged.
@@ -55,7 +56,7 @@ spec { requires [pos]: int.le(0, x); }
 def report (vcgen : VCGenMode) : IO Unit := do
   let options := { VerifyOptions.quiet with vcgen, solver := "z3", celMode := some .gating }
   let rs ← Core.verify plain (options := options)
-  let names := ((_root_.Core.corePipelinePhases options).map (·.phase.name)).reverse
+  let names := ((_root_.Core.coreLinkedPhases options).map (·.phase.name)).reverse
   for r in rs.toList do
     if r.obligation.label == "bad" then
       IO.println s!"{r.formatOutcome}"
@@ -79,7 +80,6 @@ precondElim: in 0/10000 out 0/10000
 termCheck: in 0/10000 out 0/10000
 callElim: in 0/10000 out 0/10000
 assertNoCFGBodies: in 0/10000 out 0/10000
-typeCheck: in 0/10000 out 0/10000
 -/
 #guard_msgs in
 #eval report .symbolic
@@ -104,7 +104,6 @@ precondElim: in 0/10000 out 0/10000
 termCheck: in 0/10000 out 0/10000
 callElim: in 0/10000 out 0/10000
 assertNoCFGBodies: in 0/10000 out 0/10000
-typeCheck: in 0/10000 out 0/10000
 -/
 #guard_msgs in
 #eval report .wp

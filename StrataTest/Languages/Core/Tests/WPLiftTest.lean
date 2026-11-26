@@ -191,7 +191,7 @@ Result: ❌ fail
 private def seeds : IO Unit := do
   let options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating }
   let rs ← Core.verify wpLiftPgm (options := options)
-  let names := ((_root_.Core.corePipelinePhases options).map (·.phase.name)).reverse
+  let names := ((_root_.Core.coreLinkedPhases options).map (·.phase.name)).reverse
   for r in rs.toList do
     if r.formatOutcome.startsWith "❌" then
       let lines := (r.liftPhaseLogLines names).filter fun l =>

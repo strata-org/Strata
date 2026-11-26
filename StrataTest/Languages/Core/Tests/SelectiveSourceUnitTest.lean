@@ -17,7 +17,8 @@ is verified. Call elimination rewrites the failing call-site check to `Helper`'s
 precondition `n_positive`, so above it the target's label names an assertion of
 `Unverified`.  The unit every level lifts at is still `MainProc`'s: the procedure
 threaded from the obligation is kept, at the filter too, in both vcgen modes; and the
-outcome `verify` reconstructs has its claim at the top of `MainProc`. -/
+outcome `verify` reconstructs has its claim at the top of `MainProc` in the program type
+checking returns, where the chain ends, whose body is `MainProc`'s up to type annotations. -/
 
 meta section
 
@@ -94,7 +95,8 @@ info: $__callElimAssert_n_positive_2: filter level at MainProc: true,
 #guard_msgs in
 #eval levelUnits .wp
 
-/-- Whether the claim `verify` reconstructs starts at the top of `MainProc`. -/
+/-- Whether the claim `verify` reconstructs starts at the top of `MainProc`, up to the type
+    annotations the type checker adds. -/
 private def claimAt (vcgen : Core.VCGenMode) : IO Unit := do
   let options := { Core.VerifyOptions.quiet with
     proceduresToVerify := some ["MainProc"], celMode := some .gating, vcgen }
@@ -104,7 +106,8 @@ private def claimAt (vcgen : Core.VCGenMode) : IO Unit := do
     | .reconstructed o =>
       let atMain := match o.chain.head? with
         | some h => match h.cfg with
-          | .stmts s _ => decide (s = corePgm.unitBodyOf "MainProc")
+          | .stmts s _ => Core.Statements.eraseTypes s ==
+              Core.Statements.eraseTypes (corePgm.unitBodyOf "MainProc")
           | _ => false
         | none => false
       IO.println s!"{r.obligation.label}: claim {o.claim.isSome}, at MainProc {atMain}"

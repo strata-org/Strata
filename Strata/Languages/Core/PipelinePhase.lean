@@ -861,7 +861,8 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
     * `pipelineCtx` — when provided, each phase is wrapped in
       `withRepeatedPhasePure` for telemetry.
     * `keepAllFilesPrefix` — when provided, the program after each phase is
-      written to `{prefix}.{n}.{phaseName}.core.st` (1-indexed). Creates the
+      written to `{prefix}.{n}.{phaseName}.core.st` (numbered from `firstStep + 1`, so a run
+      that continues an earlier one continues its numbering). Creates the
       parent directory if needed.
 
     Also returns the input of each phase that validates models against its input
@@ -886,7 +887,7 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
 def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
-    (keepAllFilesPrefix : Option String := none)
+    (keepAllFilesPrefix : Option String := none) (firstStep : Nat := 0)
     : EIO Transform.Err
         (Program × Transform.CoreTransformState × List RuntimeBackLink × List (Nat × Program)) := do
   -- The input's recorded prefixes may be stale: the caller may have changed the program since
@@ -899,7 +900,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
   let mut current := p
   let mut state := initState
   let mut links : List RuntimeBackLink := []
-  let mut step := 0
+  let mut step := firstStep
   let mut inputs : Array (Nat × Program) := #[]
   let mut unmarked := false
   have : Inhabited (Except Transform.Err (Bool × Program) × Transform.CoreTransformState) :=

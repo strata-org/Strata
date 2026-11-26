@@ -3783,8 +3783,21 @@ qualifies, the link being guarded by `BackLink.guardEmptyUnit`).  A wiring that 
 a target is valid because at a rewritten target its link is built for the new target
 from the incoming outcome's shape and well-formedness alone. -/
 
-/-- The Core verification pipeline phases. Each entry pairs a program
-    transformation with its per-obligation model validation. The pipeline
+/-- The phases before the linked phases of `transformLinkedPhases`: type checking, when it comes
+    first, that is, except under `--vcgen symexec`. The verifier runs it without recording a
+    back-link carrier (`splitAfterTypeCheck`), so the lift's chain ends at the program type
+    checking returns, whose expressions are annotated and whose overloads are resolved, and a
+    counterexample is confirmed on that program. -/
+def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    List PipelinePhase :=
+  if options.vcgen matches .symexec _ then []
+  else [labelRewriteCexLink (typeCheckPipelinePhase options (moreFns := moreFns))]
+
+/-- The Core verification pipeline phases that follow a leading type-checking phase
+    (`transformTypeCheckPhases`), whose counterexample back-links the lift composes; under
+    `--vcgen symexec` they start with `hoistNondetChoices` and type checking. Each entry
+    pairs a program transformation with its per-obligation model validation. The pipeline
     extracts transforms from this list, and the validation extracts phases,
     ensuring they stay in sync.
 
@@ -3813,16 +3826,16 @@ from the incoming outcome's shape and well-formedness alone. -/
     during evaluation (not as a program-to-program pass), making it the
     closest phase to SMT.
 
-    `typeCheck` comes first and checks the whole program as written, so an ill-typed
-    procedure or ill-formed call is reported even when the filter then drops it. Every later
-    phase relies on its annotations and on the well-formed calls it establishes. The filter
-    follows. Without `--vcgen symexec`, `assertNoCFGBodies` comes next, so a CFG body is refused
-    by a message naming the fact. Under `--vcgen symexec` CFG bodies go on to the path
-    explorer: before type checking, `hoistNondetChoices` declares the choices of
-    nondeterministic `goto`s in CFG loops at the entry; after the filter, `cfgLoopElim` cuts
-    the loops of CFG bodies at their headers; call elimination and precondition elimination
-    rewrite the commands of their blocks, and the other phases keep them as they are. -/
-def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
+    Type checking runs before the filter and checks the whole program as written, so an
+    ill-typed procedure or ill-formed call is reported even when the filter then drops it. Every
+    later phase relies on its annotations and on the well-formed calls it establishes. Without
+    `--vcgen symexec`, `assertNoCFGBodies` comes next, so a CFG body is refused by a message
+    naming the fact. Under `--vcgen symexec` CFG bodies go on to the path explorer: before type
+    checking, `hoistNondetChoices` declares the choices of nondeterministic `goto`s in CFG loops
+    at the entry; after the filter, `cfgLoopElim` cuts the loops of CFG bodies at their headers;
+    call elimination and precondition elimination rewrite the commands of their blocks, and the
+    other phases keep them as they are. -/
+def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
@@ -3835,11 +3848,13 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
   -- Under `--vcgen symexec` the loops of CFG bodies are cut at their headers before call
   -- elimination, so every later phase sees acyclic CFG bodies. The choices of
   -- nondeterministic `goto`s in CFG loops are declared at the entry before type checking,
-  -- which rejects a declaration on a cycle.
-  let hoistChoices := if symExecCFG then [noLiftCexLink hoistNondetChoicesPipelinePhase] else []
+  -- which rejects a declaration on a cycle; type checking then does not come first, so it is
+  -- linked here (`transformTypeCheckPhases`).
+  let hoistChoices := if symExecCFG then
+    [noLiftCexLink hoistNondetChoicesPipelinePhase,
+      labelRewriteCexLink (typeCheckPipelinePhase options (moreFns := moreFns))] else []
   let cutCFGLoops := if symExecCFG then [noLiftCexLink cfgLoopElimPipelinePhase] else []
-  hoistChoices ++
-    [labelRewriteCexLink (typeCheckPipelinePhase options (moreFns := moreFns))] ++ filterPhases ++
+  hoistChoices ++ filterPhases ++
     cfgCheck.map unchangedLabelCexLink ++ cutCFGLoops ++
     [callElimCexLink callElimPipelinePhase,
       termCheckCexLink termCheckPipelinePhase,
@@ -3848,6 +3863,14 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     ++ postFilterPhases ++
       [insertLoopInvCexLink insertLoopInvariantAssertsPipelinePhase,
        loopElimCexLink loopElimPipelinePhase]
+
+/-- The program-to-program transform phases that start the verification pipeline, from type
+    checking through loop elimination: `transformTypeCheckPhases`, then
+    `transformLinkedPhases`. -/
+def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    List PipelinePhase :=
+  transformTypeCheckPhases options moreFns ++ transformLinkedPhases options moreFns
 
 /-- Symbolic-evaluation pipeline phase: partially evaluates the program into
     the passive proof-obligation form consumed by obligation extraction.
@@ -4070,18 +4093,41 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
    simplifyPhase,
    NondetElim.nondetElimPipelinePhase]
 
-/-- The full pipeline phases for program-to-program transforms: type checking, the transforms
-    before VC generation, and the VC generation phases of `options.vcgen`. Under `--vcgen wp`,
-    the default, these are the declaration, WP and SSA phases, the rewrite loop and beta
-    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, with no
-    common subexpression elimination: the explorer names large and merged values itself. Under
-    `--vcgen symbolic`, they are symbolic evaluation, beta reduction and common subexpression
-    elimination; CSE runs after symbolic evaluation to extract common subexpressions introduced
-    by partial evaluation inlining; it is model-preserving (a pipeline that omits it is still
-    sound, though solver outcomes may differ on individual obligations). Under `--vcgen symexec`
-    and `--vcgen wp`, contextual rewriting (`contextualRewritePhase`) follows `betaReduce`;
-    `--vcgen symbolic`, `usp` and `uwp` do not run it. -/
-def corePipelinePhases
+/-- A phase list split after its type-checking phase (`typeCheckPipelinePhase`, by name) when
+    that phase comes first: the type-checking phase, which the verifier runs without a back-link
+    carrier, and the rest, whose carriers the lift composes, so the lift's chain ends at the
+    program type checking returns. A list that does not start with type checking is linked
+    whole, so no phase loses its back-link. -/
+def splitAfterTypeCheck (phases : List PipelinePhase) : List PipelinePhase × List PipelinePhase :=
+  match phases with
+  | p :: rest => if p.phase.name == (typeCheckPipelinePhase).phase.name then ([p], rest)
+    else ([], phases)
+  | [] => ([], [])
+
+/-- The type-checking phase of the default order under `options` when it comes first, which runs
+    before `coreLinkedPhases` without a back-link carrier (`splitAfterTypeCheck`): none under
+    `--vcgen symexec`, `usp` and `uwp`, whose orders hoist before type checking, otherwise
+    `transformTypeCheckPhases`. -/
+def coreTypeCheckPhases
+    (options : VerifyOptions := VerifyOptions.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+  match options.vcgen with
+  | .usp | .uwp => []
+  | .symbolic | .wp | .symexec _ => transformTypeCheckPhases options moreFns
+
+/-- The pipeline phases that follow a leading type-checking phase (`coreTypeCheckPhases`), whose
+    counterexample back-links the lift composes: the program-to-program transforms, the
+    transforms before VC generation, and the VC generation phases of `options.vcgen`. Under
+    `--vcgen wp`, the default, these are the declaration, WP and SSA phases, the rewrite loop and
+    beta reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction,
+    with no common subexpression elimination: the explorer names large and merged values itself.
+    Under `--vcgen symbolic`, they are symbolic evaluation, beta reduction and common
+    subexpression elimination; CSE runs after symbolic evaluation to extract common
+    subexpressions introduced by partial evaluation inlining; it is model-preserving (a pipeline
+    that omits it is still sound, though solver outcomes may differ on individual obligations).
+    Under `--vcgen symexec` and `--vcgen wp`, contextual rewriting (`contextualRewritePhase`)
+    follows `betaReduce`; `--vcgen symbolic`, `usp` and `uwp` do not run it. -/
+def coreLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   -- A variable may shadow a function, but obligation extraction and the SMT encoding put
@@ -4093,7 +4139,7 @@ def corePipelinePhases
   | .usp | .uwp =>
     (passiveVCGenPhases options moreFns ++ [separateVarNamesPipelinePhase]).map noLiftCexLink
   | .symbolic | .wp | .symexec _ =>
-    transformPipelinePhases options moreFns
+    transformLinkedPhases options moreFns
       ++ preSymbolicEvalPipelinePhases.map (fun phase =>
           if phase.phase.name == NondetElim.nondetElimPipelinePhase.phase.name then
             nondetElimCexLink phase
@@ -4132,6 +4178,14 @@ def corePipelinePhases
       -- direct link on a unit it renamed; under `--vcgen symexec` it lifts nothing.
       ++ [if options.vcgen matches .symexec _ then noLiftCexLink separateVarNamesPipelinePhase
           else labelRewriteCexLink separateVarNamesPipelinePhase]
+
+/-- The full pipeline phases for program-to-program transforms, including
+    type checking, symbolic evaluation, and common subexpression elim: the type-checking phase
+    when it comes first (`coreTypeCheckPhases`), then the linked phases (`coreLinkedPhases`). -/
+def corePipelinePhases
+    (options : VerifyOptions := VerifyOptions.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+  coreTypeCheckPhases options moreFns ++ coreLinkedPhases options moreFns
 
 /-- What the back end needs of the program the pipeline hands it, as opposed to
     what one phase asks of another. A phase list that does not deliver these is
@@ -6621,19 +6675,31 @@ def verifyPipeline (program : Program)
   -- The run records the back-link carriers only when it lifts counterexamples
   -- (`VerifyOptions.liftsCounterexamples`): a carrier holds its phase's input, which the phase
   -- then cannot update in place, so a run that never lifts records none.
-  let (oblProgram, factory, pipelineStats, firstLinks, inputs) ←
+  -- The phases up to type checking run without carriers, so the lift's chain ends at the
+  -- program type checking returns (`tcProgram`), on which a counterexample is confirmed.
+  let (tcPhases, linkedPhases) := splitAfterTypeCheck pipelinePhases
+  let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, tcState) ←
       pctx.withPhase "programTransformations" do
-    let (prog, state, links, inputs) ←
-      runTransformsRecording options.liftsCounterexamples program pipelinePhases
-        (initState := { Transform.CoreTransformState.emp with factory := factory })
+    let (tcProg, tcState, _, tcInputs) ←
+      runTransformsRecording false program tcPhases
+        (initState := { Transform.CoreTransformState.emp with factory := initFactory })
         (pipelineCtx := some pctx)
         (keepAllFilesPrefix := options.keepAllFilesPrefix)
+    let (prog, state, links, inputs) ←
+      runTransformsRecording options.liftsCounterexamples tcProg linkedPhases
+        (initState := tcState)
+        (pipelineCtx := some pctx)
+        (keepAllFilesPrefix := options.keepAllFilesPrefix) (firstStep := tcPhases.length)
+    -- An input recorded by the second run is the one its phase was given unless a phase of
+    -- the first may have left abstractions unmarked (`runTransformsRecording`).
+    let inputs := if tcPhases.any (·.phase.leavesUnmarkedAbstractions) then []
+      else inputs.map fun (i, q) => (i + tcPhases.length, q)
     -- The warnings the phases report, such as a pass's prefix conflicting with the program's
     -- names (`Transform.withClaimedPrefixes`), unless the caller asked for quiet output.
     if options.verbose >= .normal then
       for w in state.warnings do
         IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.eprintln s!"[warning] {w.message}")
-    pure (prog, state.factory, state.statistics, links, inputs)
+    pure (prog, state.factory, state.statistics, links, tcInputs ++ inputs, tcProg, tcState)
   -- A phase that validates models against its input gets the input it was given.
   let phases := pipelinePhases.zipIdx.map fun (p, i) =>
     match inputs.lookup i with
@@ -6676,9 +6742,9 @@ def verifyPipeline (program : Program)
   if profile then
     let _ ← (IO.println allStats.format |>.toBaseIO)
   let results : VCResults := (VCss.map (·.fst)).toArray.flatten
-  -- `π` resolves callees for `.call` replay from the original program, whose
-  -- procedures survive `callElim`.
-  let π : String → Option Procedure := program.findProcByString?
+  -- `π` resolves callees for `.call` replay from the type-checked program, the one the lift's
+  -- chain ends at, whose procedures survive `callElim` and whose bodies are annotated.
+  let π : String → Option Procedure := tcProgram.findProcByString?
   -- The contract guard (`VCResult.contractDemotion?`) runs only for a program with a bodied
   -- procedure that has a contract.
   let hasContracts := program.decls.any fun d => match d with
@@ -6735,7 +6801,8 @@ def verifyPipeline (program : Program)
     else results
   -- Under `advisory` without SARIF output a result with a gated model gets a deferred lift
   -- (`VCResult.deferredLift`), which reads the carriers of a second, quiet run of the phases
-  -- (`backLinksOf`), made once for all such results.
+  -- after type checking from the type-checked program (`backLinksOf`), made once for all such
+  -- results.
   let deferredLinks : Thunk (List RuntimeBackLink × Program) := Thunk.mk fun _ =>
     let quiet := { options with verbose := .quiet }
     let quietPhases := match pipeline, coreValidatedPipeline quiet moreFns with
@@ -6744,8 +6811,7 @@ def verifyPipeline (program : Program)
     let quietPhases := quietPhases.map fun p =>
       if p.phase.name == (recursiveAxiomsPhase).phase.name then recursiveAxiomsPhase quiet
       else p
-    match backLinksOf program quietPhases
-        { Transform.CoreTransformState.emp with factory := initFactory } with
+    match backLinksOf tcProgram (splitAfterTypeCheck quietPhases).2 tcState with
     | .ok (q, links) => (links, if q = oblProgram then oblProgram else q)
     | .error _ => ([], oblProgram)
   let deferredCEL := CELInputs.of options oblProgram factory

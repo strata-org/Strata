@@ -41,10 +41,11 @@ import all Strata.Languages.Core.Env
 import all Strata.Transform.WP.WPCoreProgram
 import all Strata.Transform.SSA.SSACoreProgram
 import all Strata.Transform.CoreTypeCheck
+import all Strata.Transform.CFGLoopElim
 
 /-! # Per-level validity of the production pipeline
 
-Each phase wiring of `corePipelinePhases` preserves outcome validity at the pairs its
+Each phase wiring of `coreLinkedPhases` preserves outcome validity at the pairs its
 back-link relates (the `*_linkPreservesAt` lemmas, one per wiring); they compose into the per-level
 validity below.
 
@@ -54,10 +55,14 @@ Key theorems:
   `nondetElimCexLink_linkPreservesAtT` — the identity- and `nondetElim`-certificate
   wirings are valid at any pair for a declaration-check target, and at a pair their
   certificate relates for any other target;
-* `corePipelinePhases_levelsOKT` — along a run of `corePipelinePhases`, every level is
+* `coreLinkedPhases_levelsOKT` — along a run of `coreLinkedPhases`, every level is
   valid for the target it lifts, for all options;
+* `splitAfterTypeCheck_corePipelinePhases` — the default order split after type checking, as
+  the verifier splits it, gives `coreTypeCheckPhases` and `coreLinkedPhases`;
 * `verify_counterexample_sound_pipeline` — the end-to-end statement on the production
   pipeline with no premise about its levels;
+* `verify_counterexample_sound_pipeline_of_source` — the same from the source program, through
+  a run of the leading type-checking phase;
 * `verify_counterexample_sound_pipeline_divZero` — the same at the factory extended at a zero
   divisor (`extendDivZero`), from a well-formed factory without Boolean constructors;
 * `verify_counterexample_sound_pipeline_lift` — the same at the factory `verify` lifts with,
@@ -1087,31 +1092,59 @@ macro "level_any" : tactic => `(tactic| first
      rotate_left
      assumption))
 
+/-- **The verifier links the phases the soundness theorems are stated over.**  Split after type
+    checking (`splitAfterTypeCheck`, as `verifyPipeline` splits its phases), the default order
+    gives its leading type-checking phase (`coreTypeCheckPhases`), which runs without a carrier,
+    and the linked phases (`coreLinkedPhases`) of `coreLinkedPhases_levelsOKT` and
+    `verify_counterexample_sound_pipeline`, for every `options`; an order that hoists before type
+    checking (`--vcgen symexec`, `usp`, `uwp`) is linked whole. -/
+theorem splitAfterTypeCheck_corePipelinePhases (options : VerifyOptions)
+    (moreFns : @Lambda.Factory CoreLParams) :
+    splitAfterTypeCheck (corePipelinePhases options moreFns) =
+      (coreTypeCheckPhases options moreFns, coreLinkedPhases options moreFns) := by
+  have hne : (hoistNondetChoicesPipelinePhase.phase.name ==
+      (typeCheckPipelinePhase).phase.name) = false := rfl
+  have htc : (typeCheckPipelinePhase options none moreFns).phase.name =
+      (typeCheckPipelinePhase).phase.name := rfl
+  unfold corePipelinePhases coreTypeCheckPhases coreLinkedPhases transformTypeCheckPhases
+    transformLinkedPhases
+  rcases hv : options.vcgen <;>
+    simp [splitAfterTypeCheck, hv, passiveVCGenPhases, noLiftCexLink, labelRewriteCexLink,
+      hne, htc]
+
 set_option maxHeartbeats 400000 in
 -- One declaration closes every level of each of the eight phase lists of the production
 -- pipeline (about 140 levels, each by `level_any`), which exceeds the default budget.
 /-- **Every level of the production pipeline is valid for the lifted target.**  Along a
-    successful run of `corePipelinePhases options moreFns` from `p`, every recorded link is
+    successful run of `coreLinkedPhases options moreFns` from `p`, every recorded link is
     valid at its unit pair for the target the runtime fold lifts it for (`LevelsOKT`), for
     any procedure table, target, starting procedure and final unit, provided, when a subset
     of the procedures is verified, the procedure names of `p` are unique
-    (`Program.ProcNamesUnique`). -/
-theorem corePipelinePhases_levelsOKT (π : String → Option Procedure) (p : Program)
+    (`Program.ProcNamesUnique`).
+
+    The verifier runs these phases on the program its leading type-checking phase returns
+    (`coreTypeCheckPhases`, `splitAfterTypeCheck`), so `p` is that program: a confirmed
+    counterexample is a failing run of the program type checking returns. The source text has
+    no semantics until its operators are annotated, and the verifier's pass verdicts are about
+    that same program. Under `--vcgen symexec`, `usp` and `uwp`, which hoist before type
+    checking, no phase leads and `p` is the source program.
+    `verify_counterexample_sound_pipeline_of_source` starts from the source program. -/
+theorem coreLinkedPhases_levelsOKT (π : String → Option Procedure) (p : Program)
     (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) (pk : Program)
     (links : List RuntimeBackLink) (records : List PhaseRecord)
-    (hrec : RunRecords p (corePipelinePhases options moreFns) pk links records)
-    (hmap : records.map (·.phase) = corePipelinePhases options moreFns)
+    (hrec : RunRecords p (coreLinkedPhases options moreFns) pk links records)
+    (hmap : records.map (·.phase) = coreLinkedPhases options moreFns)
     (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
     (last : List Statement) (target : Target) (procName0 : Option String) :
     LevelsOKT π last target procName0 links := by
   obtain ⟨rfl, hch, hhead, -, hprod⟩ := hrec
   rcases hv : options.vcgen with _ | _ | _ | _ | _
   case uwp | usp =>
-    simp only [corePipelinePhases, hv] at hmap
+    simp only [coreLinkedPhases, hv] at hmap
     exact levelsOKT_noLift π last target procName0 records _ hmap
   all_goals
     rcases hp : options.proceduresToVerify with _ | ps <;>
-      simp only [corePipelinePhases, transformPipelinePhases, procedureFilterPhases, hp, hv,
+      simp only [coreLinkedPhases, transformLinkedPhases, procedureFilterPhases, hp, hv,
         preSymbolicEval_wired, wpVCGen_wired, Bool.false_eq_true, ite_true, ite_false,
         List.map_cons, List.map_nil, List.nil_append, List.cons_append, List.append_nil,
         List.map_eq_cons_iff, List.map_eq_nil_iff] at hmap
@@ -1187,90 +1220,90 @@ theorem corePipelinePhases_levelsOKT (π : String → Option Procedure) (p : Pro
         (PhaseRecord.sourceUnit_nil_of h16 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
   case symbolic.none =>
-    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
-    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
-    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
+    obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
+    obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
-    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, hmap⟩ := hmap
-    obtain ⟨r16, _, rfl, h16, r17, _, rfl, h17, rfl⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, rfl⟩ := hmap
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15,
-      hc16, -⟩ := hch
-    have hP4 := h4 ▸ (hprod r4 (by simp)).2
-    have hP12 := h12 ▸ (hprod r12 (by simp)).2
+      -⟩ := hch
+    have hP3 := h3 ▸ (hprod r3 (by simp)).2
+    have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
-    case refine_4 =>
-      exact level_termCheck π r4 r5 h4 hP4 hc4
-        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_12 => exact level_nondetElim_symbolicEval π r12 r13 _ _ h12 hP12 hc12 h13 _ _ _ _
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_3 =>
+      exact level_termCheck π r3 r4 h3 hP3 hc3
+        (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h4 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_11 => exact level_nondetElim_symbolicEval π r11 r12 _ _ h11 hP11 hc11 h12 _ _ _ _
     all_goals level_any
   case wp.none =>
-    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
-    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
-    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
+    obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
+    obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
-    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
-      hc17, hc18, -⟩ := hch
-    have hP4 := h4 ▸ (hprod r4 (by simp)).2
-    have hP12 := h12 ▸ (hprod r12 (by simp)).2
+      hc17, -⟩ := hch
+    have hP3 := h3 ▸ (hprod r3 (by simp)).2
+    have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
-    case refine_4 =>
-      exact level_termCheck π r4 r5 h4 hP4 hc4
-        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_12 =>
-      exact level_nondetElim π r12 r13 h12 hP12 hc12
-        (.of h13 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h13 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_3 =>
+      exact level_termCheck π r3 r4 h3 hP3 hc3
+        (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h4 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_11 =>
+      exact level_nondetElim π r11 r12 h11 hP11 hc11
+        (.of h12 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h12 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
   case symbolic.some =>
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
     obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
-    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
-    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, r18, _,
+      rfl, h18, rfl⟩ := hmap
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
-      hc17, hc18, -⟩ := hch
-    have hu2 : r2.input.ProcNamesUnique := hc1 ▸ typeCheckPhase_procNamesUnique
-      (h1 ▸ (hprod r1 (by simp)).2 :) (hhead r1 rfl ▸ huniq (by simp [hp]))
-    have hP2 := h2 ▸ (hprod r2 (by simp)).2
-    have hP5 := h5 ▸ (hprod r5 (by simp)).2
-    have hP8 := h8 ▸ (hprod r8 (by simp)).2
-    have hP14 := h14 ▸ (hprod r14 (by simp)).2
-    have hu3 : r3.input.ProcNamesUnique := hc2 ▸ filterProceduresPhase_procNamesUnique hP2 hu2
-    have hu4 : r4.input.ProcNamesUnique := by
-      rw [← hc3, assertFactPhase_output (h3 ▸ (hprod r3 (by simp)).2 :)]
-      exact hu3
+      hc17, -⟩ := hch
+    have hu1 : r1.input.ProcNamesUnique := hhead r1 rfl ▸ huniq (by simp [hp])
+    have hP1 := h1 ▸ (hprod r1 (by simp)).2
+    have hP4 := h4 ▸ (hprod r4 (by simp)).2
+    have hP7 := h7 ▸ (hprod r7 (by simp)).2
+    have hP13 := h13 ▸ (hprod r13 (by simp)).2
+    have hu2 : r2.input.ProcNamesUnique :=
+      hc1 ▸ filterProceduresPhase_procNamesUnique hP1 hu1
+    have hu3 : r3.input.ProcNamesUnique := by
+      rw [← hc2, assertFactPhase_output (h2 ▸ (hprod r2 (by simp)).2 :)]
+      exact hu2
+    have hu4 : r4.input.ProcNamesUnique :=
+      hc3 ▸ callElimPhase_procNamesUnique (h3 ▸ (hprod r3 (by simp)).2 :) hu3
     have hu5 : r5.input.ProcNamesUnique :=
-      hc4 ▸ callElimPhase_procNamesUnique (h4 ▸ (hprod r4 (by simp)).2 :) hu4
-    have hu6 : r6.input.ProcNamesUnique := hc5 ▸ termCheckPhase_procNamesUnique hP5 hu5
+      hc4 ▸ termCheckPhase_procNamesUnique hP4 hu4
+    have hu6 : r6.input.ProcNamesUnique :=
+      hc5 ▸ precondElimPhase_procNamesUnique (h5 ▸ (hprod r5 (by simp)).2 :) hu5
     have hu7 : r7.input.ProcNamesUnique :=
-      hc6 ▸ precondElimPhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
-    have hu8 : r8.input.ProcNamesUnique :=
-      hc7 ▸ seqTotalizePhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
+      hc6 ▸ seqTotalizePhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
     simp only [List.map_cons, List.map_nil]
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
-    case refine_2 =>
-      exact level_filter π r2 r3 _ true h2
-        (filterProceduresPhase_filter_unique hP2 hu2) hc2
-        (.of h3 fun _ _ =>
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_1 =>
+      exact level_filter π r1 r2 _ true h1
+        (filterProceduresPhase_filter_unique hP1 hu1) hc1
+        (.of h2 fun _ _ =>
           ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h3 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_5 =>
-      exact level_termCheck π r5 r6 h5 hP5 hc5
-        (.of h6 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h6 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_8 =>
-      exact level_filter π r8 r9 _ false h8
-        (filterProceduresPhase_filter_unique hP8 hu8) hc8
-        (.of h9 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h9 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_14 => exact level_nondetElim_symbolicEval π r14 r15 _ _ h14 hP14 hc14 h15 _ _ _ _
+        (PhaseRecord.sourceUnit_nil_of h2 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_4 =>
+      exact level_termCheck π r4 r5 h4 hP4 hc4
+        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_7 =>
+      exact level_filter π r7 r8 _ false h7
+        (filterProceduresPhase_filter_unique hP7 hu7) hc7
+        (.of h8 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h8 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_13 => exact level_nondetElim_symbolicEval π r13 r14 _ _ h13 hP13 hc13 h14 _ _ _ _
     all_goals level_any
   case wp.some =>
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
@@ -1278,56 +1311,56 @@ theorem corePipelinePhases_levelsOKT (π : String → Option Procedure) (p : Pro
     obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
-    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, hmap⟩ := hmap
-    obtain ⟨r20, _, rfl, h20, r21, _, rfl, h21, r22, _, rfl, h22, rfl⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, r21, _, rfl, h21, rfl⟩ := hmap
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
-      hc17, hc18, hc19, hc20, -⟩ := hch
-    have hu2 : r2.input.ProcNamesUnique := hc1 ▸ typeCheckPhase_procNamesUnique
-      (h1 ▸ (hprod r1 (by simp)).2 :) (hhead r1 rfl ▸ huniq (by simp [hp]))
-    have hP2 := h2 ▸ (hprod r2 (by simp)).2
-    have hP5 := h5 ▸ (hprod r5 (by simp)).2
-    have hP8 := h8 ▸ (hprod r8 (by simp)).2
-    have hP14 := h14 ▸ (hprod r14 (by simp)).2
-    have hu3 : r3.input.ProcNamesUnique := hc2 ▸ filterProceduresPhase_procNamesUnique hP2 hu2
-    have hu4 : r4.input.ProcNamesUnique := by
-      rw [← hc3, assertFactPhase_output (h3 ▸ (hprod r3 (by simp)).2 :)]
-      exact hu3
+      hc17, hc18, hc19, -⟩ := hch
+    have hu1 : r1.input.ProcNamesUnique := hhead r1 rfl ▸ huniq (by simp [hp])
+    have hP1 := h1 ▸ (hprod r1 (by simp)).2
+    have hP4 := h4 ▸ (hprod r4 (by simp)).2
+    have hP7 := h7 ▸ (hprod r7 (by simp)).2
+    have hP13 := h13 ▸ (hprod r13 (by simp)).2
+    have hu2 : r2.input.ProcNamesUnique :=
+      hc1 ▸ filterProceduresPhase_procNamesUnique hP1 hu1
+    have hu3 : r3.input.ProcNamesUnique := by
+      rw [← hc2, assertFactPhase_output (h2 ▸ (hprod r2 (by simp)).2 :)]
+      exact hu2
+    have hu4 : r4.input.ProcNamesUnique :=
+      hc3 ▸ callElimPhase_procNamesUnique (h3 ▸ (hprod r3 (by simp)).2 :) hu3
     have hu5 : r5.input.ProcNamesUnique :=
-      hc4 ▸ callElimPhase_procNamesUnique (h4 ▸ (hprod r4 (by simp)).2 :) hu4
-    have hu6 : r6.input.ProcNamesUnique := hc5 ▸ termCheckPhase_procNamesUnique hP5 hu5
+      hc4 ▸ termCheckPhase_procNamesUnique hP4 hu4
+    have hu6 : r6.input.ProcNamesUnique :=
+      hc5 ▸ precondElimPhase_procNamesUnique (h5 ▸ (hprod r5 (by simp)).2 :) hu5
     have hu7 : r7.input.ProcNamesUnique :=
-      hc6 ▸ precondElimPhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
-    have hu8 : r8.input.ProcNamesUnique :=
-      hc7 ▸ seqTotalizePhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
+      hc6 ▸ seqTotalizePhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
     simp only [List.map_cons, List.map_nil]
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
-    case refine_2 =>
-      exact level_filter π r2 r3 _ true h2
-        (filterProceduresPhase_filter_unique hP2 hu2) hc2
-        (.of h3 fun _ _ =>
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_1 =>
+      exact level_filter π r1 r2 _ true h1
+        (filterProceduresPhase_filter_unique hP1 hu1) hc1
+        (.of h2 fun _ _ =>
           ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h3 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_5 =>
-      exact level_termCheck π r5 r6 h5 hP5 hc5
-        (.of h6 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h6 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_8 =>
-      exact level_filter π r8 r9 _ false h8
-        (filterProceduresPhase_filter_unique hP8 hu8) hc8
-        (.of h9 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h9 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
-    case refine_14 =>
-      exact level_nondetElim π r14 r15 h14 hP14 hc14
-        (.of h15 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h15 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+        (PhaseRecord.sourceUnit_nil_of h2 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_4 =>
+      exact level_termCheck π r4 r5 h4 hP4 hc4
+        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_7 =>
+      exact level_filter π r7 r8 _ false h7
+        (filterProceduresPhase_filter_unique hP7 hu7) hc7
+        (.of h8 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h8 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_13 =>
+      exact level_nondetElim π r13 r14 h13 hP13 hc13
+        (.of h14 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h14 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
 
 /-- **End-to-end soundness of a lifted counterexample on the production pipeline
     (`verify_counterexample_sound_pipeline`).**
 
     Under the premises `LiftPremises` for a run of the production phases
-    `corePipelinePhases options moreFns` on the program `p` with output program `pk` and
+    `coreLinkedPhases options moreFns` on the program `p` with output program `pk` and
     carriers `links`, and a result pending with the solver's `valuation` for an obligation and
     link the linked extraction produced from `pk`, of which the result's obligation is the
     obligation without some definitions, the conclusion of
@@ -1338,7 +1371,9 @@ theorem corePipelinePhases_levelsOKT (π : String → Option Procedure) (p : Pro
     the unit the first level lifts at.
 
     Premise beyond `LiftPremises`, about `p`: when only some procedures are verified, the
-    procedure names of `p` are unique (`Program.ProcNamesUnique`). -/
+    procedure names of `p` are unique (`Program.ProcNamesUnique`).
+
+    `p` is the program type checking returns, as for `coreLinkedPhases_levelsOKT`. -/
 theorem verify_counterexample_sound_pipeline
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (pk : Program) (links : List RuntimeBackLink)
@@ -1346,9 +1381,9 @@ theorem verify_counterexample_sound_pipeline
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
-    (h : LiftPremises p (corePipelinePhases options moreFns) pk links factory result valuation
+    (h : LiftPremises p (coreLinkedPhases options moreFns) pk links factory result valuation
       link) :
-    (∃ records, RunRecords p (corePipelinePhases options moreFns) pk links records) ∧
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
     ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
       ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
         pk.bodyOf n = link.entryStatements ∧
@@ -1362,8 +1397,62 @@ theorem verify_counterexample_sound_pipeline
   obtain ⟨_, _, _, _, _, _, hrun⟩ := h.run
   obtain ⟨records, hrec, hmap⟩ := runTransformsWithBackLinks_records_phases _ _ _ _ _ _ _ _ _ _ hrun
   refine ⟨hrecs, n, hn, fun hu => ⟨(hv hu).1, fun hcf => (hv hu).2 hcf ?_⟩⟩
-  exact corePipelinePhases_levelsOKT π p options moreFns pk links records hrec hmap huniq
+  exact coreLinkedPhases_levelsOKT π p options moreFns pk links records hrec hmap huniq
     _ _ _
+
+/-- A run whose every phase keeps unique procedure names unique ends at a program with unique
+    procedure names when it starts at one. -/
+private theorem runRecords_procNamesUnique {s p : Program} {phases : List PipelinePhase}
+    {links : List RuntimeBackLink} {records : List PhaseRecord}
+    (hpres : ∀ q ∈ phases, ∀ a b, q.Produces a b → a.ProcNamesUnique → b.ProcNamesUnique)
+    (h : RunRecords s phases p links records) (hs : s.ProcNamesUnique) : p.ProcNamesUnique := by
+  obtain ⟨-, hch, hhead, hlast, hall⟩ := h
+  induction records generalizing s with
+  | nil => exact hlast ▸ hs
+  | cons r rs ih =>
+    have hr := hall r (by simp)
+    have hout := hpres _ hr.1 _ _ hr.2 (hhead r rfl ▸ hs)
+    cases rs with
+    | nil => simpa using hlast ▸ hout
+    | cons r' rs =>
+      exact ih (hch.1 ▸ hout) hch.2 (fun x hx => by simp_all)
+        (by simpa [List.getLast?_eq_some_getLast (List.cons_ne_nil r' rs)] using hlast)
+        (fun q hq => hall q (List.mem_cons_of_mem _ hq))
+
+/-- **End-to-end soundness from the source program.**  `verify_counterexample_sound_pipeline`
+    for the program `p` that a run of the leading type-checking phases
+    (`coreTypeCheckPhases options moreFns`) produces from the source program `s`: when only some
+    procedures are verified, unique procedure names of `s` give those of `p`
+    (`typeCheckPhase_procNamesUnique`). -/
+theorem verify_counterexample_sound_pipeline_of_source
+    (s p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (tcLinks : List RuntimeBackLink) (tcRecords : List PhaseRecord)
+    (htc : RunRecords s (coreTypeCheckPhases options moreFns) p tcLinks tcRecords)
+    (hsu : options.proceduresToVerify.isSome → s.ProcNamesUnique)
+    (pk : Program) (links : List RuntimeBackLink)
+    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (h : LiftPremises p (coreLinkedPhases options moreFns) pk links factory result valuation
+      link) :
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
+    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
+      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
+        pk.bodyOf n = link.entryStatements ∧
+        (pk.ContractFree →
+          ∀ o, (result.liftCounterexample factory π links pk).reconstruction = .reconstructed o →
+            ValidOutcomeOf (genuineFeasibleT π)
+              (runtimeState result.target (some n) links).1
+              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
+              o)) := by
+  refine verify_counterexample_sound_pipeline p options moreFns pk links
+    (fun hsome => runRecords_procNamesUnique ?_ htc (hsu hsome)) factory π result valuation link h
+  intro q hq a b hab
+  have : q = labelRewriteCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) := by
+    unfold coreTypeCheckPhases transformTypeCheckPhases at hq
+    split at hq <;> (try split at hq) <;> simp_all
+  subst this
+  exact typeCheckPhase_procNamesUnique hab
 
 /-- **End-to-end soundness on the production pipeline at the factory extended at a zero
     divisor.**  `verify_counterexample_sound_pipeline` at the factory `extendDivZero F` the lift
@@ -1380,7 +1469,7 @@ theorem verify_counterexample_sound_pipeline_divZero
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
-      (corePipelinePhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
+      (coreLinkedPhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
     (hpend : ∃ verdict lob, result.reconstruction =
       .pending (some (valuation, verdict, link, lob)))
     (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧
@@ -1391,7 +1480,7 @@ theorem verify_counterexample_sound_pipeline_divZero
       valuationToEnv (extendDivZero F) (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
-    (∃ records, RunRecords p (corePipelinePhases options moreFns) pk links records) ∧
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
     ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
       ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
         pk.bodyOf n = link.entryStatements ∧
@@ -1447,7 +1536,7 @@ theorem verify_counterexample_sound_pipeline_lift
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
-      (corePipelinePhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
+      (coreLinkedPhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
     (hpend : ∃ verdict lob, result.reconstruction =
       .pending (some (valuation, verdict, link, lob)))
     (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧
@@ -1460,7 +1549,7 @@ theorem verify_counterexample_sound_pipeline_lift
           (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
-    (∃ records, RunRecords p (corePipelinePhases options moreFns) pk links records) ∧
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
     ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
       ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
         pk.bodyOf n = link.entryStatements ∧
