@@ -356,6 +356,181 @@ procedure test (inout g : int, y : int)
 #guard_msgs in
 #eval (Std.format (transformProgram loopGuardPrecondPgm))
 
+/-! ### Test 9a: Division in loop invariant is checked on entry and at the end of the body
+
+After the last iteration below, `i == n`, so the invariant divides by zero. The
+check at the end of the body is what catches it. -/
+
+def loopInvariantPrecondPgm :=
+#strata
+program Core;
+procedure test(n : int)
+spec {
+  requires int.gt(n, 0);
+} {
+  var i : int := 0;
+  while (int.lt(i, n))
+    invariant int.le(i, n)
+    invariant [div]: int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
+  { i := int.add(i, 1); }
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+procedure test (n : int)
+spec {
+  requires [test_requires_0]: int.gt(n, 0);
+  } {
+  var i : int := 0;
+  assert [loop_invariant_div_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+  assert [loop_invariant_div_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+  while (int.lt(i, n))
+  invariant int.le(i, n)
+  invariant [div]: int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
+  {
+    i := int.add(i, 1);
+    assert [loop_invariant_div_end_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+    assert [loop_invariant_div_end_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram loopInvariantPrecondPgm))
+
+/-! ### Test 9b: Generated loop-invariant check labels stay distinct
+
+The entry checks of an invariant labeled `end` and the end-of-body checks of an
+unlabeled invariant share the prefix `loop_invariant_end`; the inserted checks are
+relabeled fresh, so their labels differ. -/
+
+def loopInvariantLabelClashPgm :=
+#strata
+program Core;
+procedure test(n : int, d : int)
+spec {
+  requires int.gt(d, 0);
+} {
+  var i : int := 0;
+  while (int.lt(i, n))
+    invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+    invariant [end]: int.safeDiv(n, d) == int.safeDiv(n, d)
+  { i := int.add(i, 1); }
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+procedure test (n : int, d : int)
+spec {
+  requires [test_requires_0]: int.gt(d, 0);
+  } {
+  var i : int := 0;
+  assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+  assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+  assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+  assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+  while (int.lt(i, n))
+  invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+  invariant [end]: int.safeDiv(n, d) == int.safeDiv(n, d)
+  {
+    i := int.add(i, 1);
+    assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+    assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+    assert [loop_invariant_end_end_calls_Int.SafeDiv_0]: !(d == 0);
+    assert [loop_invariant_end_end_calls_Int.SafeDiv_1]: !(d == 0);
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram loopInvariantLabelClashPgm))
+
+/-! ### Test 9c: End-of-body invariant checks with exits and a nested loop
+
+The end-of-body checks go after the body's last statement. An `exit` to a block
+inside the body (a continue) still reaches them; an `exit` out of the loop (a
+break) skips them, which is sound since nothing reads the invariant on that
+path. A nested loop gets its own end-of-body checks at the end of its own body. -/
+
+def loopInvariantExitPgm :=
+#strata
+program Core;
+procedure test(n : int, d : int)
+spec {
+  requires int.gt(d, 0);
+} {
+  var i : int := 0;
+  lout: {
+    while (int.lt(i, n))
+      invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+    {
+      lbody: {
+        i := int.add(i, 1);
+        if (i == 3) { exit lbody; }
+        if (i == n) { exit lout; }
+      }
+      var j : int := 0;
+      while (int.lt(j, i))
+        invariant int.safeDiv(j, d) == int.safeDiv(j, d)
+      { j := int.add(j, 1); }
+    }
+  }
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+procedure test (n : int, d : int)
+spec {
+  requires [test_requires_0]: int.gt(d, 0);
+  } {
+  var i : int := 0;
+  lout: {
+    assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+    assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+    while (int.lt(i, n))
+    invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+    {
+      lbody: {
+        i := int.add(i, 1);
+        if (i == 3) {
+          exit lbody;
+        }
+        if (i == n) {
+          exit lout;
+        }
+      }
+      var j : int := 0;
+      assert [loop_invariant_calls_Int.SafeDiv_0_1]: !(d == 0);
+      assert [loop_invariant_calls_Int.SafeDiv_1_1]: !(d == 0);
+      while (int.lt(j, i))
+      invariant int.safeDiv(j, d) == int.safeDiv(j, d)
+      {
+        j := int.add(j, 1);
+        assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+        assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+      }
+      assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+      assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+    }
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram loopInvariantExitPgm))
+
 /-! ### Test 10: `collectPrecondAsserts` tags Sequence bounds obligations with `outOfBoundsAccess`
 
 Exercises the full `collectPrecondAsserts` path — the code called by

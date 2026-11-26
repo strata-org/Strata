@@ -198,6 +198,10 @@ Obligation: insertLoopInvAssert_measure_lb_loop_0
 Property: assert
 Result: ✅ pass
 
+Obligation: loop_invariant_end_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ pass
+
 Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
@@ -584,5 +588,106 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify precondElimMeasureBodyMutatesPgm (options := .quiet)
+
+---------------------------------------------------------------------
+
+-- This example shows why `loop_invariant_end` is necessary even when
+-- `loop_invariant` passes.  At loop entry `i == 0 < n`, so the division in
+-- the invariant is defined.  After the last iteration `i == n`, so the
+-- invariant divides by zero, which `loop_invariant_end_calls_Int.SafeDiv_0`
+-- reports.
+def precondElimInvariantAfterBodyPgm :=
+#strata
+program Core;
+
+procedure invDivAfterBody(n : int)
+spec {
+  requires (int.gt(n, 0));
+}
+{
+  var i : int := 0;
+  while (int.lt(i, n))
+    invariant int.le(i, n)
+    invariant int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
+  {
+    i := int.add(i, 1);
+  }
+};
+#end
+
+/--
+info:
+Obligation: loop_invariant_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ pass
+
+Obligation: loop_invariant_calls_Int.SafeDiv_1
+Property: division by zero check
+Result: ✅ pass
+
+Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Property: assert
+Result: ✅ pass
+
+Obligation: insertLoopInvAssert_entry_invariant_loop_0_1
+Property: assert
+Result: ✅ pass
+
+Obligation: loop_invariant_end_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❓ unknown
+
+Obligation: loop_invariant_end_calls_Int.SafeDiv_1
+Property: division by zero check
+Result: ❓ unknown
+
+Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Property: assert
+Result: ✅ pass
+
+Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify precondElimInvariantAfterBodyPgm (options := .quiet)
+
+/--
+info:
+Obligation: loop_invariant_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ pass
+
+Obligation: loop_invariant_calls_Int.SafeDiv_1
+Property: division by zero check
+Result: ✅ pass
+
+Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Property: assert
+Result: ✅ pass
+
+Obligation: insertLoopInvAssert_entry_invariant_loop_0_1
+Property: assert
+Result: ✅ pass
+
+Obligation: loop_invariant_end_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❓ unknown
+
+Obligation: loop_invariant_end_calls_Int.SafeDiv_1
+Property: division by zero check
+Result: ❓ unknown
+
+Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Property: assert
+Result: ✅ pass
+
+Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify precondElimInvariantAfterBodyPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .symexec .always })
 
 end Strata

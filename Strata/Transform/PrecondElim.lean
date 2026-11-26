@@ -508,34 +508,38 @@ def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (s : Stateme
     return (changed || changed' || !condAsserts.isEmpty,
       condAsserts ++ [.ite c thenb' elseb' md])
   | .loop guard measure invariant body md => do
-    let measureAsserts := match measure with
-      | none => []
-      | some m => collectPrecondAsserts F m "loop_measure" md (some mark)
-    let measureAssertsEnd := match measure with
-      | none => []
-      | some m => collectPrecondAsserts F m "loop_measure_end" md (some mark)
-    -- Preserve the per-invariant label in the generated preconditions' prefix.
-    -- For unlabeled invariants, fall back to the plain "loop_invariant" prefix.
-    let invAsserts := invariant.flatMap (fun (lbl, inv) =>
-      let prefix' := if lbl.isEmpty then "loop_invariant" else s!"loop_invariant_{lbl}"
-      collectPrecondAsserts F inv prefix' md (some mark))
-    let guardAsserts := match guard with
-      | .det g => collectPrecondAsserts F g "loop_guard" md (some mark)
-      | .nondet => []
-    let guardAssertsEnd := match guard with
-      | .det g => collectPrecondAsserts F g "loop_guard_end" md (some mark)
-      | .nondet => []
+    -- The guard, the measure and each invariant are evaluated on entry and again
+    -- at the end of each iteration, so their calls' preconditions are checked at
+    -- both places: before the loop under `role`, and at the end of the body under
+    -- `role_end`.
+    let atEntryAndEnd (role : String) (e : Expression.Expr) :
+        List Statement × List Statement :=
+      (collectPrecondAsserts F e role md (some mark),
+       collectPrecondAsserts F e s!"{role}_end" md (some mark))
+    let (measureAsserts, measureAssertsEnd) := match measure with
+      | none => ([], [])
+      | some m => atEntryAndEnd "loop_measure" m
+    -- The per-invariant label is kept in the generated preconditions' prefix; an
+    -- unlabeled invariant gets the plain "loop_invariant" prefix.
+    let invChecks := invariant.map fun (lbl, inv) =>
+      atEntryAndEnd (if lbl.isEmpty then "loop_invariant" else s!"loop_invariant_{lbl}") inv
+    let invAsserts := invChecks.flatMap (·.1)
+    let invAssertsEnd := invChecks.flatMap (·.2)
+    let (guardAsserts, guardAssertsEnd) := match guard with
+      | .det g => atEntryAndEnd "loop_guard" g
+      | .nondet => ([], [])
 
     incrementStat s!"{Stats.callSiteAssertsEmitted}"
-      (measureAsserts.length + measureAssertsEnd.length +
-       invAsserts.length + guardAsserts.length + guardAssertsEnd.length)
+      (measureAsserts.length + measureAssertsEnd.length + invAsserts.length +
+       invAssertsEnd.length + guardAsserts.length + guardAssertsEnd.length)
 
     let savedF ← getFactory
     let (changed, body') ← transformStmts mark body
     setFactory savedF
     return (changed || !invAsserts.isEmpty || !guardAsserts.isEmpty || !measureAsserts.isEmpty,
       guardAsserts ++ invAsserts ++ measureAsserts ++
-      [.loop guard measure invariant (body' ++ measureAssertsEnd ++ guardAssertsEnd) md])
+      [.loop guard measure invariant
+        (body' ++ invAssertsEnd ++ measureAssertsEnd ++ guardAssertsEnd) md])
   | .exit lbl md =>
     return (false, [.exit lbl md])
   | .typeDecl _ _ =>

@@ -21,7 +21,7 @@ so each is confirmed only by the evaluation of the guard it stands for:
   check, which `invariant int.le(g, 0)` would prove, is not confirmed by the first evaluation:
   `❓ unknown`;
 * `invariantEntry`: the entry check of an invariant's precondition, which holds at entry, is not
-  confirmed by a re-entry: `❓ unknown`;
+  confirmed by a re-entry: `❓ unknown`; its end check fails with `g == 0`: `❌ fail`;
 * `measureEntry`: likewise the entry check of a measure's precondition: `❓ unknown`; its end
   check fails with `g == 0`: `❌ fail`;
 * `nestedEntry`: an inner loop entered on each iteration of an outer one, with `g == 1` on the
@@ -143,8 +143,8 @@ Core.VCGenMode.wp: [loop_guard_calls_Int.SafeDiv_0 ❌ fail, loop_guard_end_call
 #eval run endHolds
 
 /--
-info: Core.VCGenMode.symbolic: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ❌ fail]
-Core.VCGenMode.wp: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ❌ fail]
+info: Core.VCGenMode.symbolic: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed), loop_invariant_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ❌ fail]
+Core.VCGenMode.wp: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed), loop_invariant_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ❌ fail]
 -/
 #guard_msgs in
 #eval run invariantEntry
