@@ -21,6 +21,7 @@ public import Strata.Languages.Cortex.InoutArgs
 public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Cortex.CopyAssignedInputs
 public import Strata.Languages.Cortex.Cleanup
+public import Strata.Languages.Cortex.TypeCheck
 
 namespace Cortex
 
@@ -91,10 +92,18 @@ heap, then the globals. -/
 def interpreterPasses : List Pass :=
   [Pass.onUnordered "FieldCasts" FieldCasts.run, LowerHeapExec.pass, LowerGlobals.pass]
 
+/-- The Cortex type checker `TypeCheck.run` as a pass: it refuses a variable declared at two
+types, and annotates each operator with its type, in every expression of the program, the
+postconditions included. It runs after `LowerDynamic`, the first point of the route to Core where the
+program has the form the checker assumes: its reference types are `$Composite`, no command
+reads a field, an array element or a thrown value, and every type and operator the program
+mentions is declared. -/
+def typeCheckPass : Pass := Pass.onUnordered "TypeCheck" TypeCheck.run
+
 /-- The passes that lower a Cortex program to the form `ToCore` translates. -/
 def loweringPasses : List Pass :=
-  sharedPasses false ++ [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, LowerDynamic.pass, Ordering.pass,
-    CopyAssignedInputs.pass]
+  sharedPasses false ++ [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, LowerDynamic.pass,
+    typeCheckPass, Ordering.pass, CopyAssignedInputs.pass]
 
 /-- The passes of the route to Core: the cleanup, then the lowering passes. -/
 def passes : List Pass := Cleanup.pass :: loweringPasses
