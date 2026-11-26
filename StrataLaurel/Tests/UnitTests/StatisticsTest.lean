@@ -63,4 +63,27 @@ procedure p2(x: int) returns (y: int)
 };
 #end
 
+/-! ## Laurel Statistics: a hole that resolution types, assigned to an array element
+
+Resolution types the hole of `a[1] := <?>` at `int`. `InferHoleTypes` keeps that type, and
+types the hole of `<?> + 1` from its context, so both holes are annotated and none is left
+`Unknown`. -/
+
+/--
+info: [statistics] EliminateHoles.holesEliminated: 2
+[statistics] InferHoleTypes.holesAnnotated: 2
+-/
+#guard_msgs in
+#eval printStats <|
+#strata
+program Laurel;
+procedure p() returns (r: int)
+  opaque
+{
+  var a: Array<int> := new Array<int>(3);
+  a[1] := <?>;
+  r := <?> + 1
+};
+#end
+
 end Laurel

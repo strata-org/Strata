@@ -49,6 +49,7 @@ public abbrev AliasMap := Std.HashMap String (List Identifier × HighTypeMd)
       | some ([], target), fuel + 1 => resolveAliasType amap target (visited.insert name.text) fuel
       | _, _ => ty
   | ⟨.TSet et, src⟩ => { val := .TSet (resolveAliasType amap et visited fuel), source := src }
+  | ⟨.TArray et, src⟩ => { val := .TArray (resolveAliasType amap et visited fuel), source := src }
   | ⟨.TMap kt vt, src⟩ =>
     { val := .TMap (resolveAliasType amap kt visited fuel) (resolveAliasType amap vt visited fuel), source := src }
   | ⟨.Applied base args, src⟩ =>

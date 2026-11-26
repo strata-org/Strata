@@ -294,7 +294,9 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
       -- elimination emits an uninterpreted fn over `Unknown`, rather than treating it as a contextless
       -- hole that "could not infer type". A contextless hole is not an assign RHS, so it still errors.
       let value' ← match value.val, targetType.val with
-        | .Hole det _, .Unknown => do
+        -- A hole that already carries a concrete type keeps it, as in the `.Hole` case.
+        | .Hole det ty?, .Unknown =>
+          if ty?.any (·.val != .Unknown) then inferExpr value targetType outputType else do
             modify fun s => { s with
               statistics := s.statistics.increment s!"{InferHoleTypesStats.holesLeftUnknown}" }
             pure (⟨.Hole det (some ⟨.Unknown, value.source⟩), value.source⟩ : StmtExprMd)
@@ -352,11 +354,13 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
       return ⟨.Assume (← inferExpr cond ⟨ .TBool, source ⟩ outputType), source⟩
   | .Throw v =>
       return ⟨.Throw (← inferExpr v ⟨ .Unknown, source ⟩ outputType), source⟩
-  -- `Try` is returned unchanged rather than recursed into: descending through the
-  -- catch-clause list would force this mutual block from structural onto well-founded
-  -- recursion. Consequence: holes inside `try`/`catch`/`finally` arms are not
-  -- type-inferred yet. Revisit if holes in those positions need inference.
-  | .Try .. => return expr
+  | .Try body catches fin =>
+      let body' ← inferExpr body ⟨ .TVoid, source ⟩ outputType
+      let catches' ← catches.attach.mapM fun ⟨c, _⟩ => do
+        let predicate ← c.predicate.attach.mapM fun ⟨p, _⟩ => inferExpr p ⟨ .TBool, source ⟩ outputType
+        pure { c with predicate, body := ← inferExpr c.body ⟨ .TVoid, source ⟩ outputType }
+      let fin' ← fin.attach.mapM fun ⟨f, _⟩ => inferExpr f ⟨ .TVoid, source ⟩ outputType
+      return ⟨.Try body' catches' fin', source⟩
   | .Return (retExpr :: rest) =>
       if rest.isEmpty then
         return ⟨.Return [← inferExpr retExpr outputType outputType], source⟩
@@ -395,6 +399,15 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
   termination_by sizeOf expr
   decreasing_by
     all_goals simp_wf
+    all_goals (try (
+      have hmember := List.sizeOf_lt_of_mem ‹_ ∈ _›
+      have hbody := CatchClause.sizeOf_body_lt ‹_›
+      omega))
+    all_goals (try (
+      have hmember := List.sizeOf_lt_of_mem ‹c ∈ catches›
+      have hguard := CatchClause.sizeOf_predicate_lt c
+      simp only [‹c.predicate = some p›, Option.some.sizeOf_spec] at hguard
+      omega))
     all_goals (try have := AstNode.sizeOf_val_lt expr)
     all_goals (try term_by_mem)
     all_goals (try (cases expr; simp_all; omega))
