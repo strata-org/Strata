@@ -406,6 +406,10 @@ The other outputs keep their values. -/
 in which every output holds a value from `Effects.choose`. Its preconditions
 are checked in that frame, each located at the call.
 
+The interpreter executes: a callee with a body runs that body, an opaque one
+(`Body.isOpaque`) included, as Core's interpreter does under `CallMode.execute`.
+The relation, like verification, reads a call of an opaque callee by its contract.
+
 A procedure without a body returns from that frame at once, with one change:
 each output of composite type that is not also an input gets a fresh object, so
 the caller can read and write the fields of the result, and each such output of
@@ -425,7 +429,10 @@ callee. -/
   | some p =>
     let σ₀ ← callFrame prog ρ.factory ρ.store p args
     for pre in p.requires do
-      Effects.emit (emittedEvents (.assert s!"requires_{p.name}" pre.cond (preconditionMd callMd pre)) ρ.factory σ₀)
+      let label := s!"requires_{p.name}"
+      let md := preconditionMd callMd pre
+      Effects.emit (emittedEvents (if pre.free then .assume label pre.cond md
+        else .assert label pre.cond md) ρ.factory σ₀)
     let ρ₀ : IEnv :=
       { store := σ₀, heap := ρ.heap, factory := ρ.factory, next := ρ.next, tys := paramTys p }
     let final ← match p.body with

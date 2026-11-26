@@ -1320,4 +1320,222 @@ info: type error: function same: the interpreter does not run a function over th
 #guard_msgs in
 #eval interpretWrap
 
+/-- `typeCheck` on the route over the heap API. -/
+meta def typeCheckHeapApi (p : Wire.Program) : IO Unit :=
+  match Cortex.wireToCortex p with
+  | .error e => IO.println s!"invalid Cortex program: {e}"
+  | .ok m => match Cortex.toCoreProgramHeapApi m with
+    | .error e => IO.println s!"Cortex lowering failed: {e}"
+    | .ok core => match Core.typeCheck .quiet core with
+      | .error e => IO.println s!"Core type checking failed: {e}"
+      | .ok _ => IO.println "Core type checking succeeded."
+
+/-- An entry procedure that allocates and calls a procedure with a reference input: on the
+route over the heap API, the entry declares `$heap`, its arbitrary initial heap. -/
+meta def entryAllocates : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [] }],
+    constrained := [],
+    procedures := [
+      { name := "use", inputs := [{ name := "b", ty := .named "Box" }], outputs := [],
+        throws := none, requires := [], entry := false, source := at_ 70,
+        body := some { entry := "b0", handlers := [], blocks := [blk "b0" [] (.finish (at_ 71))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 72,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "x" (.named "Box") none (at_ 73), .new "x" "Box" (at_ 74),
+                    .call [] "use" [.var "x"] (at_ 75)] (.finish (at_ 76))] } }] }
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckHeapApi entryAllocates
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckHeapApi entryProgram
+
+/-- `typeCheck` on the default route and on the route over the heap API. -/
+meta def typeCheckBoth (p : Wire.Program) : IO Unit := do
+  typeCheck p
+  typeCheckHeapApi p
+
+/-- A procedure `p` of `modifiesProgram`, with body `cmds` and the clause `m`. -/
+meta def modProc (name : String) (inputs : List Param) (m : Option (List String))
+    (body : Option (List Cmd)) (n : Nat) : Wire.Procedure :=
+  { name, inputs, outputs := [], throws := none, requires := [], entry := false,
+    source := at_ n, modifies := m,
+    body := body.map fun cmds => { entry := "b0", handlers := [], blocks := [blk "b0" cmds (.finish (at_ n))] } }
+
+/-- Procedures with a `modifies` clause that allocate, write a field, and call a procedure
+without a clause: a clause frames globals only, so the heap stays open and none is refused. -/
+meta def modifiesProgram : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [], globals := [{ name := "g", ty := .int, init := none, source := at_ 79 }],
+    procedures := [
+      modProc "alloc" [] (some []) (some [.init "x" (.named "Box") none (at_ 81), .new "x" "Box" (at_ 82)]) 80,
+      modProc "wr" [{ name := "b", ty := .named "Box" }] (some ["g"])
+        (some [.writeField (.var "b") "Box" "v" (.int 1) (at_ 84), .set "g" (some (.int 3)) (at_ 85)]) 83,
+      modProc "ext" [] none none 86,
+      modProc "callsExt" [] (some ["g"]) (some [.call [] "ext" [] (at_ 88)]) 87] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth modifiesProgram
+
+/-- A procedure named like the field constant `Box.v` of the field `v` of `Box`, called by a
+procedure that writes that field: on the route over the heap API, `ExposeRef` renames the
+procedure and its call to `Box.v$user`, so the field constant keeps its name. -/
+meta def fieldNamedProc : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [],
+    procedures := [
+      modProc "Box.v" [] none (some []) 90,
+      modProc "user" [{ name := "b", ty := .named "Box" }] none
+        (some [.writeField (.var "b") "Box" "v" (.int 1) (at_ 92), .call [] "Box.v" [] (at_ 93)])
+        91] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth fieldNamedProc
+
+/-- The postcondition `Null >= 0`, over a parameter `Null`. -/
+meta def nullPost : Wire.Postcondition :=
+  { label := "e", cond := .op "Int.Ge" [.var "Null", .int 0], summary := none, source := at_ 97 }
+
+/-- Variables named like names of the route over the heap API: a parameter `Null`, which a
+postcondition reads, a parameter `Box.v`, like the field constant of the field `v` of `Box`, and a
+local `Box$Tag`, like the tag constant of `Box`. On that route `ExposeRef` renames each to the name
+followed by `$user`, with its uses, so none collides with the heap API's declarations. -/
+meta def varNamedProcs : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [],
+    procedures := [
+      { modProc "p" [{ name := "Null", ty := .int }, { name := "Box.v", ty := .int }] none
+          (some [.init "Box$Tag" .int (some (.var "Null")) (at_ 95),
+            .assert "a" (.op "Int.Ge" [.var "Box$Tag", .var "Box.v"]) none (at_ 96)]) 94 with
+        ensures := [nullPost] }] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth varNamedProcs
+
+/-- A parameter `Null` of `p` and a local `Null$user` of `q`: on the route over the heap API,
+`ExposeRef` renames the parameter to `Null$user`, which gives no name twice in `p`. -/
+meta def nullInTwoProcs : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      modProc "p" [{ name := "Null", ty := .int }] none
+        (some [.assert "a" (.op "Int.Ge" [.var "Null", .var "Null"]) none (at_ 246)]) 245,
+      modProc "q" [] none
+        (some [.init "Null$user" .int none (at_ 248),
+          .assume "h" (.eq (.var "Null$user") (.int 1)) (at_ 248),
+          .assert "b" (.eq (.var "Null$user") (.int 1)) none (at_ 249)]) 247] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth nullInTwoProcs
+
+/-- A procedure named like the Core axiom `Heap.allocated_axiom_0` that `ToCore` emits for the
+heap API's `Heap.allocated`, called by a procedure that allocates. `ToCore` names the axiom
+`Heap.allocated_axiom_0_1` instead, so the two declarations do not collide. -/
+meta def axiomNamedProc : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [],
+    procedures := [
+      modProc "Heap.allocated_axiom_0" [] none (some []) 98,
+      modProc "user" [] none
+        (some [.init "b" (.named "Box") none (at_ 100), .new "b" "Box" (at_ 101),
+          .call [] "Heap.allocated_axiom_0" [] (at_ 102)]) 99] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth axiomNamedProc
+
+/-- The label and outcome of each obligation of the Core program that the wire program `p`
+lowers to on the route over the heap API, verified by symbolic execution with the route's options
+(`Cortex.heapApiVerifyOptions`), and the assumptions
+`allocated` of its global initialization. -/
+meta def verifyHeapApi (p : Wire.Program) : IO Unit := do
+  let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
+  let core ← IO.ofExcept ((Cortex.toCoreProgramHeapApi m).mapError
+    (s!"Cortex lowering failed: {·}"))
+  let opts := Cortex.heapApiVerifyOptions
+    { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+  let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
+  for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+
+/-- A global `gb` of a class type without an initial value, and an entry that allocates `x`
+and asserts that `x` is not `gb`. -/
+meta def globalRef (global : Bool) : Wire.Program :=
+  let init : List Cmd := if global then [] else [.init "gb" (.named "Box") none (at_ 104)]
+  let gb : Global := { name := "gb", ty := .named "Box", init := none, source := at_ 103 }
+  { composites := [{ name := "Box", extending := [], fields := [] }],
+    constrained := [],
+    globals := if global then [gb] else [],
+    procedures := [
+      modProc "use" [{ name := "b", ty := .named "Box" }] none (some []) 105,
+      { modProc "main" [] none (some (init ++ [.init "x" (.named "Box") none (at_ 107),
+          .new "x" "Box" (at_ 108),
+          .assert "fresh" (.op "Bool.Not" [.eq (.var "x") (.var "gb")]) none (at_ 109),
+          .call [] "use" [.var "gb"] (at_ 110)])) 106 with entry := true }] }
+
+-- On the route over the heap API, the global initialization assumes that `gb`, which it gives
+-- an arbitrary value, is `Null` or allocated in the entry heap, as a local's `init` does, so
+-- the fresh `x` is not `gb` in both forms.
+/--
+info: fresh: ✅ pass
+fresh: ✅ pass
+-/
+#guard_msgs in
+#eval do verifyHeapApi (globalRef true); verifyHeapApi (globalRef false)
+
+/-- The calls of `op` in the Core program of `p` on each route. -/
+meta def opCalls (p : Wire.Program) : IO Unit :=
+  match Cortex.wireToCortex p with
+  | .error e => IO.println s!"invalid Cortex program: {e}"
+  | .ok m => for (route, core) in [("default", Cortex.toCoreProgram m),
+      ("heap API", Cortex.toCoreProgramHeapApi m)] do
+    match core with
+    | .error e => IO.println s!"{route}: lowering failed: {e}"
+    | .ok core =>
+      let calls := (toString (Std.format core)).splitOn "\n" |>.filter fun l =>
+        (l.splitOn "call op(").length > 1
+      IO.println s!"{route}: {calls.map fun l => l.trimAscii.toString}"
+
+/-- An abstract procedure that modifies nothing may still write the heap: each route passes it
+the heap in and out, so a caller does not keep what it knew of the heap. -/
+meta def heapOpenProgram : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [],
+    procedures := [
+      modProc "op" [{ name := "b", ty := .named "Box" }] (some []) none 90,
+      modProc "caller" [{ name := "c", ty := .named "Box" }] none
+        (some [.writeField (.var "c") "Box" "v" (.int 1) (at_ 92),
+               .call [] "op" [.var "c"] (at_ 93)]) 91] }
+
+/--
+info: default: [call op(c, inout $heap);]
+heap API: [call op(c, inout $heap);]
+-/
+#guard_msgs in
+#eval opCalls heapOpenProgram
+
 end Cortex.WireTest

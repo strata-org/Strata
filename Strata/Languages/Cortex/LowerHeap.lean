@@ -157,7 +157,7 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
       | some b => some <$> lowerBody p outs writers pr.inputs b
       | none => pure none
     return { pr with body }
-  return { p with procedures := procs, composites := [],
+  return { p with procedures := procs.map (·.addModifies [ident heapVar]), composites := [],
                   globals := p.globals ++ [(ident heapVar, mono (tcon heapTy))],
                   globalInit := p.globalInit ++ heapInit mapTy,
                   datatypes := p.datatypes ++ [fieldDt, heapDt] }

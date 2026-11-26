@@ -94,6 +94,8 @@ structure Body where
   entry : String
   blocks : List Block
   handlers : List Handler
+  /-- Whether the body is opaque: a call takes the procedure's contract. -/
+  isOpaque : Bool := false
   deriving Repr, Inhabited
 
 structure Param where
@@ -112,7 +114,8 @@ structure Global where
   deriving Repr, Inhabited
 
 /-- A precondition over the procedure's inputs, checked at each call with the
-call's location and `summary`. -/
+call's location and `summary`. The wire format has no free precondition: only passes produce
+one (`Cortex.Precondition.free`). -/
 structure Precondition where
   cond : Expr
   summary : Option String
@@ -129,6 +132,8 @@ structure Postcondition where
   cond : Expr
   summary : Option String
   source : Strata.FileRange
+  /-- Whether the postcondition is free: assumed by callers, not checked. -/
+  free : Bool := false
   deriving Repr, Inhabited
 
 structure Procedure where
@@ -144,6 +149,8 @@ structure Procedure where
   A message without the field reads as `false`. -/
   external : Bool := false
   ensures : List Postcondition := []
+  /-- The globals the procedure may write; every global when absent. -/
+  modifies : Option (List String) := none
   deriving Repr, Inhabited
 
 structure Field where
@@ -273,7 +280,7 @@ def Body.toCortex (proc : String) (b : Body) : Except String Cortex.Body := do
   let handlers := b.handlers.map fun h =>
     ({ covered := h.covered, catchType := h.catchType, binder := ident h.binder, target := h.target,
        md := mdOf h.source } : Cortex.Handler)
-  return { cfg := { entry := b.entry, blocks }, handlers }
+  return { cfg := { entry := b.entry, blocks }, handlers, isOpaque := b.isOpaque }
 
 /-- `globals` are the program's global names. Lowering matches a variable to a global by its
 name, so a parameter or local may not have one. -/
@@ -330,6 +337,8 @@ of global '{g}', which is a local of its body there"
       for c in blk.cmds do
         if let .init x _ _ _ := c then
           if globals.contains x then throw s!"'{p.name}': local '{x}' has the name of a global"
+  for g in p.modifies.getD [] do
+    unless globals.contains g do throw s!"'{p.name}': modifies '{g}', which is not a global"
   let body ← p.body.mapM (Body.toCortex p.name)
   let md := mdOf p.source
   let md := if p.entry then md.pushElem MetaData.interpretEntry (.switch true) else md
@@ -339,10 +348,11 @@ of global '{g}', which is a local of its body there"
   let requires := p.requires.map fun pre =>
     ({ cond := pre.cond.toCore, md := withSummary .empty pre.summary } : Cortex.Precondition)
   let ensures := p.ensures.map fun post =>
-    ({ label := post.label, cond := post.cond.toCore,
+    ({ label := post.label, cond := post.cond.toCore, free := post.free,
        md := withSummary (mdOf post.source) post.summary } : Cortex.Postcondition)
   return { name := p.name, inputs := params p.inputs, outputs := params p.outputs, throws := p.throws,
-           body, md, requires, ensures, external := p.external }
+           body, md, requires, ensures, external := p.external,
+           modifies := p.modifies.map (·.map ident) }
 
 def Program.checkCallArities (p : Program) : Except String Unit := do
   let arities : Std.HashMap String (Nat × Nat) :=

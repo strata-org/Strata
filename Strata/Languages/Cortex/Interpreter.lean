@@ -227,6 +227,11 @@ where
   | c => .ext fun fuel env => do
     pure (.done (← extCmd fuel env.factory env.store c))
 
+/-- A free precondition becomes a `Free` check, assumed at a call and not checked; any other
+precondition a `Default` one. -/
+@[expose] def preAttr (pre : Precondition) : Imperative.CheckAttr :=
+  if pre.free then .Free else .Default
+
 @[expose] def calleeTable (prog : UnorderedProgram) (n : String) : Option IProcedure :=
   (prog.findProcedure? n).map fun p =>
     let body := (p.body.getD { cfg := { entry := "$none", blocks := [] }, handlers := [] }).cfg
@@ -243,7 +248,8 @@ where
                   outputs := p.outputs.map Prod.fst }
       spec := { preconditions := ListMap.ofList ((p.requires.zipIdx.filter fun (pre, _) =>
                     (stopSummary? pre.cond pre.md).isNone).map fun (pre, i) =>
-                  (s!"requires_{i}", ({ expr := pre.cond, md := pre.md } : Imperative.Check CortexExpression)))
+                  (s!"requires_{i}", ({ expr := pre.cond, md := pre.md, attr := preAttr pre }
+                    : Imperative.Check CortexExpression)))
                 postconditions := ListMap.ofList [] }
       body := .cfg body false }
 

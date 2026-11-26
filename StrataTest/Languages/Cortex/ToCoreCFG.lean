@@ -157,6 +157,25 @@ info: type check ok
 #guard_msgs in
 #eval report (passes := [LowerCTE.pass, Ordering.pass]) constrainedContract
 
+/-! ## Axioms of functions without a body
+
+The axioms come after the program's last function, so an axiom may mention a function declared
+after the function it belongs to. -/
+
+/-- Two constants `f` and `g` without a body, in that order, where `f` has the axiom `f == g`. -/
+def forwardAxiom : UnorderedProgram :=
+  { composites := [],
+    functions := [LowerCompositesRef.opaqueFunc "f" [] .int
+        (axioms := [.eq Core.coreLoc (mkOp "f") (mkOp "g")]),
+      LowerCompositesRef.opaqueFunc "g" [] .int],
+    procedures := [] }
+
+/--
+info: type check ok
+-/
+#guard_msgs in
+#eval report forwardAxiom
+
 end Cortex.ToCoreCFGTest
 
 end

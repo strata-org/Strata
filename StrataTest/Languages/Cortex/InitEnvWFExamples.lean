@@ -21,6 +21,7 @@ import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
 import all StrataTest.Languages.Cortex.HeapModelHelpers
+import Strata.Languages.Cortex.SafeRefsProps
 
 /-! # The initial-environment well-formedness of Cortex is satisfiable
 
@@ -67,6 +68,10 @@ private instance carrier_inhabited : TyConstrInterp.AllInhabited carrier where
 /-- The interpretation of the operators. -/
 private noncomputable def opI : (name : String) → (s : LSort) → SortDenote carrier s
   | "Bool.Not", .tcons "arrow" [.tcons "bool" [], .tcons "bool" []] => fun (b : Bool) => !b
+  | "Bool.Or", .tcons "arrow" [.tcons "bool" [], .tcons "arrow" [.tcons "bool" [],
+      .tcons "bool" []]] => fun (a b : Bool) => a || b
+  | "Bool.Implies", .tcons "arrow" [.tcons "bool" [], .tcons "arrow" [.tcons "bool" [],
+      .tcons "bool" []]] => fun (a b : Bool) => !a || b
   | "Null", .tcons "Ref" [] => (none : Option Int)
   | "Obj", .tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "Tag" [], .tcons "Ref" []]] =>
     fun (a : Int) (_ : Unit) => (some a : Option Int)
@@ -86,6 +91,8 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
       .tcons "bool" []]] => fun (_ : Option Int → Int) (_ : Option Int) => false
   | "Heap.grows", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Heap" [],
       .tcons "bool" []]] => fun (_ _ : Option Int → Int) => true
+  | "Heap.closed", .tcons "arrow" [.tcons "Heap" [], .tcons "bool" []] =>
+    fun (_ : Option Int → Int) => true
   | "Heap.onlyModifies", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Heap" [],
       .tcons "arrow" [.tcons "Locs" [], .tcons "bool" []]]] =>
     fun (h h' : Option Int → Int) (l : Option Int → Bool) =>
@@ -104,8 +111,8 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
 /-- The names of the reference, tag and heap-API functions of both programs. -/
 private def apiNames : List String :=
   ["Null", "Obj", "Ref..isObj", "Ref.tag", "Box$Tag", "Locs.none", "Heap.read", "Heap.write",
-    "Heap.allocated", "Heap.grows", "Heap.onlyModifies", "Field.id", "Locs.mem", "Locs.at",
-    "Locs.object", "Box.v"]
+    "Heap.allocated", "Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id", "Locs.mem",
+    "Locs.at", "Locs.object", "Box.v"]
 
 /-- The functions of the factory have distinct names. -/
 private theorem funcs_nodup : ((funcs apiNames).toList.map (·.name.name)).Nodup := by decide
@@ -358,6 +365,19 @@ private theorem heapApi {Γ : UnorderedProgram}
     obtain ⟨q, rfl⟩ := ofTy hp
     cases (write_eval x y z).symm.trans hwr
     exact (allocated_eval _ q).trans (allocated_eval x q).symm
+  boolNot _ := rfl
+  boolOr _ _ := rfl
+  boolImplies _ _ := rfl
+  closed h hh := by
+    obtain ⟨x, rfl⟩ := ofTy hh
+    refine ⟨fun _ r d hd o w ho hr => ?_, fun _ => ?_⟩
+    · obtain ⟨rfl, hft⟩ := hf r d (findField?_mem hd)
+      obtain ⟨y, rfl⟩ := ofTy ho
+      rw [hft] at hr
+      cases (read_eval x y).symm.trans hr
+      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide)
+    · api_eval
+      rfl
 
 /-! ## The programs -/
 
@@ -424,10 +444,18 @@ private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEn
   entryReadsDefined x hx := by
     simp [mainFrame, mainBody, oneBlock, Body.used, IRCmd.exprs, IRCmd.updated,
       HasFvars.getFvars, LExpr.LExpr.getVars] at hx
+  entryDeclaredUndefined x hx := by
+    simp only [env₀]
+    split
+    · simp_all [mainFrame, mainBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
+    · rfl
   globalsTyped xt hx v h := by simp [env₀, hfree xt (.inl hx)] at h
   paramsTyped p hp _ xt hx v h := by simp [env₀, hfree xt (.inr ⟨p, hp, hx⟩)] at h
   entryHeap := ⟨heap₀, by simp [env₀], ⟨rfl, rfl⟩,
     fun _ ho ha => absurd ha (not_holds_of_fails (allocated_fails ⟨rfl, rfl⟩ ho))⟩
+  entryRefsBound p _ _ hin x hx := by
+    simp only [mainFrame, List.map_eq_nil_iff] at hin
+    simp [refInputs, hin] at hx
   reservedFresh n hn h := by
     simp [env₀, hn] at h
 

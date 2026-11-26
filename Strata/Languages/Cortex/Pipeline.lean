@@ -15,6 +15,8 @@ public import Strata.Languages.Cortex.LowerHeap
 public import Strata.Languages.Cortex.LowerDynamic
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.ConcretizeRef
+public import Strata.Languages.Cortex.HeapExplicit
+public import Strata.Languages.Cortex.ExposeRef
 public import Strata.Languages.Cortex.LowerGlobals
 public import Strata.Languages.Cortex.FieldCasts
 public import Strata.Languages.Cortex.InoutArgs
@@ -22,6 +24,7 @@ public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Cortex.CopyAssignedInputs
 public import Strata.Languages.Cortex.Cleanup
 public import Strata.Languages.Cortex.TypeCheck
+public import Strata.Languages.Core.Options
 
 namespace Cortex
 
@@ -117,6 +120,17 @@ def loweringPasses : List Pass :=
     [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, LowerDynamic.pass, Ordering.pass,
       CopyAssignedInputs.pass]
 
+/-- The passes of the route to Core over the heap API: the shared passes before the composite
+lowering, the Cortex type checker (`typeCheckPass`), the composite lowering up to references over
+the heap API's reference vocabulary, under its names (`ExposeRef`), the heap made explicit over the
+heap API (`HeapExplicit`), and the lowering passes after the heap. `Ref`, `Tag`, `Heap` and the
+rest of the heap API stay abstract: an encoding of the heap API gives them a representation. -/
+def heapApiLoweringPasses : List Pass :=
+  sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: [LowerCompositesRef.pass,
+    ExposeRef.pass,
+    HeapExplicit.pass, HeapExplicit.dropComposites, LowerGlobals.pass, LowerCTE.pass,
+    LowerDynamic.pass, Ordering.pass, CopyAssignedInputs.pass]
+
 /-- The passes of the route to Core: the cleanup, then the lowering passes. -/
 def passes : List Pass := Cleanup.pass :: loweringPasses
 
@@ -130,6 +144,22 @@ emitted as a Core CFG body. With `cleanup := false` the cleanup passes are
 skipped, for comparing the two results. -/
 def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true) : Except String Core.Program := do
   ToCore.programToCore (← runPasses (if cleanup then passes else loweringPasses) (.unordered prog))
+
+/-- Lower a Cortex program over the heap API (`heapApiLoweringPasses`), after the cleanup, and
+translate it to Core, with the heap API's declarations unencoded. -/
+def toCoreProgramHeapApi (prog : UnorderedProgram) : Except String Core.Program := do
+  ToCore.programToCore (← runPasses (Cleanup.pass :: heapApiLoweringPasses) (.unordered prog))
+
+/-- The options to verify the Core program of `toCoreProgramHeapApi` with: `opts`, and, when the
+solver is cvc5, cvc5's finite model finding (`finite-model-find`). The heap API's axioms
+quantify over the uninterpreted sorts `Heap` and `Ref`, and every goal of the program gets
+them, so without it cvc5 answers `unknown` on a goal that has a counterexample, also one
+that does not mention the heap. With it, cvc5 looks for a model whose uninterpreted sorts are
+finite, which is a model, so a goal with one fails with a counterexample. -/
+def heapApiVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptions :=
+  if opts.solver == "cvc5" then
+    { opts with solverOptions := opts.solverOptions.push ("finite-model-find", "true") }
+  else opts
 
 end
 

@@ -1,0 +1,429 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Languages.Cortex.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.Semantics
+import all Strata.Languages.Cortex.SafeRefsProps
+import all Strata.Languages.Cortex.Module
+import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicitCallsStep
+
+/-! # The events of a call in the output
+
+A call's checks and the conditions of its contract read no name with the prefix `$heap`, so they
+have the same values in the input's entry store and in the output's, which binds `$heap` besides.
+The output's free contract of the callee adds assumptions that hold.
+
+## Key results
+
+- `expr_off`: an expression that names no variable with the prefix `$heap` names none once
+  erased.
+- `checkEvents_htrace`: the events of the same checks in two stores that agree off the heap's
+  names.
+- `requiresEvents_htrace`: the precondition events of a call of the input's procedure and of the
+  output's.
+-/
+
+namespace Cortex.HeapExplicit
+
+open Imperative Lambda Cortex.Sem
+
+public section
+
+/-- An expression whose variables have no prefix `$heap` names none once erased. -/
+theorem expr_off {Γ : UnorderedProgram} {e : Expr}
+    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, ¬ pfx.isPrefixOf x.name) :
+    ExprOffHeap (eraseExpr Γ e) := by
+  intro x ty hx
+  simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
+  obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
+  exact he y (by
+    simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+    exact ⟨(y, ty'), hy, rfl⟩)
+
+/-- The events of the same checks in two stores that agree off the heap's names have the same
+values. -/
+theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {cs : List (Cmd Core.Expression)} (hc : ∀ c ∈ cs, ChkCmd Γ (.cmd c)) {f : Fac} {σ σ' : Store}
+    (hσ : OffHeap σ σ') :
+    HTrace ((checkEvents (Program.unordered Γ).ctx cs f σ).flatMap CEvent.erase)
+      ((checkEvents (Program.unordered Γ').ctx cs f σ').flatMap CEvent.erase) := by
+  obtain ⟨-, het, hee⟩ := ctx_erase hrun
+  have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
+    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+  have hcmd : eraseCmd (Program.unordered Γ').ctx = eraseCmd (Program.unordered Γ).ctx := by
+    funext c; simp only [eraseCmd, hee, het]
+  rw [show checkEvents (Program.unordered Γ').ctx = checkEvents (Program.unordered Γ).ctx by
+    funext cs f σ; simp only [checkEvents, hcmd]]
+  induction cs with
+  | nil => exact .nil
+  | cons c cs ih =>
+    obtain ⟨l, e, md, hce', he⟩ := hc c (.head _)
+    have ih' := ih fun c' h' => hc c' (.tail _ h')
+    have hev := eval_offHeap (f := f) (hce ▸ he) hσ
+    simp only [checkEvents, List.flatMap_cons, List.flatMap_append] at ih' ⊢
+    simp only [IRCmd.cmd.injEq] at hce'
+    rcases hce' with rfl | rfl <;>
+      simp only [eraseCmd, mapBaseCmd, Cmd.emittedEvents, List.map_cons, List.map_nil,
+        List.flatMap_cons, List.flatMap_nil, CEvent.erase, List.append_nil, List.cons_append,
+        List.nil_append] <;>
+      exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ ih'
+
+/-- The conditions of the contract of a procedure of the input name no variable with the prefix
+`$heap`. -/
+theorem run_contractOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) :
+    (∀ pre ∈ p.requires, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) pre.cond,
+      ¬ pfx.isPrefixOf x.name) ∧
+    ∀ post ∈ p.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+      reservedName x.name = false := by
+  constructor
+  · intro pre hpre x hx
+    exact run_names_off hrun _ (List.mem_append_left _ (List.mem_append_right _
+      (List.mem_flatMap.2 ⟨p, hp, List.mem_append_right _ (List.mem_map.2
+        ⟨x, List.mem_append_left _ (List.mem_flatMap.2 ⟨pre, hpre, hx⟩), rfl⟩)⟩)))
+  · intro post hpost x hx
+    exact run_reserved_off hrun _ (List.mem_append_left _ (List.mem_append_right _
+      (List.mem_flatMap.2 ⟨p, hp, List.mem_append_right _ (List.mem_map.2
+        ⟨x, List.mem_append_right _ (List.mem_flatMap.2 ⟨post, hpost, hx⟩), rfl⟩)⟩)))
+
+/-- The erasure in the output keeps the inserted assumption that a reference is null or
+allocated. -/
+theorem ctx_eraseExpr_entryAllocated {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    (x : Core.Expression.Ident) :
+    eraseExpr (Program.unordered Γ').ctx (entryAllocatedT x) = entryAllocatedT x := by
+  obtain ⟨hm, -, -⟩ := ctx_erase hrun
+  have h := ctx_eraseMono Γ
+  exact eraseExpr_entryAllocated (by rw [hm, h]; exact run_eraseMono_heapTy hrun)
+    (by rw [hm, h]; exact run_eraseMono_refTy hrun) (by rw [hm, h]; exact run_eraseMono_bool hrun) x
+
+/-- The precondition events of a call of the output's procedure are the input's, followed by the
+assumptions of the free preconditions `addRefContract` adds, which hold. -/
+theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
+    (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {md : MD} {f : Fac} {σ₀ σ₀' : Store}
+    (hσ : OffHeap σ₀ σ₀')
+    (hx : LowerGlobals.isEntry p = false → ∀ x ∈ refInputs Γ p,
+      Core.Expression.eval f σ₀' (entryAllocatedT x) = some (HasBool.ttVal (P := Core.Expression) f)) :
+    HTrace ((requiresEvents (Program.unordered Γ).ctx p md f σ₀).flatMap CEvent.erase)
+      ((requiresEvents (Program.unordered Γ').ctx p' md f σ₀').flatMap CEvent.erase) := by
+  obtain ⟨-, -, hee⟩ := ctx_erase hrun
+  have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
+    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+  have hoff := (run_contractOff hrun hp).1
+  simp only [requiresEvents, hl.requires, hl.name, List.map_append, List.flatMap_append]
+  rw [← List.append_nil ((p.requires.map _).flatMap CEvent.erase)]
+  refine HTrace.append ?_ ?_
+  · have hkeep : ∀ pres : List Precondition, (∀ pre ∈ pres, pre ∈ p.requires) →
+        HTrace ((pres.map fun pre => CEvent.std ((if pre.free then Event.assume else Event.assert)
+          { factory := f, store := σ₀, label := s!"requires_{p.name}",
+            expr := eraseExpr (Program.unordered Γ).ctx pre.cond,
+            metadata := preconditionMd md pre })).flatMap CEvent.erase)
+        ((pres.map fun pre => CEvent.std ((if pre.free then Event.assume else Event.assert)
+          { factory := f, store := σ₀', label := s!"requires_{p.name}",
+            expr := eraseExpr (Program.unordered Γ).ctx pre.cond,
+            metadata := preconditionMd md pre })).flatMap CEvent.erase) := by
+      intro pres hpres
+      induction pres with
+      | nil => exact .nil
+      | cons pre pres ih =>
+        have hev : Core.Expression.eval f σ₀' (eraseExpr (Program.unordered Γ).ctx pre.cond) =
+            Core.Expression.eval f σ₀ (eraseExpr (Program.unordered Γ).ctx pre.cond) := by
+          rw [hce]; exact eval_offHeap (expr_off (hoff pre (hpres pre (.head _)))) hσ
+        simp only [List.map_cons, List.flatMap_cons, CEvent.erase, List.cons_append,
+          List.nil_append]
+        split <;> exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩
+          (ih fun q hq => hpres q (.tail _ hq))
+    rw [hee]
+    exact hkeep p.requires fun _ h => h
+  · split
+    · exact .nil
+    · rename_i he
+      have hx' := hx (Bool.eq_false_iff.2 he)
+      simp only [refRequires, List.map_map]
+      generalize hri : refInputs Γ p = ri at hx'
+      have hsub : ∀ x ∈ ri, x ∈ refInputs Γ p := fun x h => hri ▸ h
+      clear hri
+      induction ri with
+      | nil => exact .nil
+      | cons x ri ih =>
+        simp only [List.map_cons, List.flatMap_cons, Function.comp_def, CEvent.erase,
+          List.cons_append, List.nil_append, ↓reduceIte]
+        refine .assume ?_ (ih (fun y hy => hx' y (.tail _ hy)) fun y hy => hsub y (.tail _ hy))
+        simp only [ctx_eraseExpr_entryAllocated hrun]
+        exact hx' x (.head _)
+
+/-- The globals of the input have no prefix `$heap`. -/
+theorem run_globalsOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    NamesOff (Γ.globals.map Prod.fst) := fun x hx => by
+  obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+  have hres := run_global_reserved hrun (List.mem_map.mpr ⟨y, hy, rfl⟩)
+  simp only [reservedName, Bool.or_eq_false_iff] at hres
+  simp [hres.1]
+
+/-- The entry values a postcondition of the output reads, at a name without the prefix `$heap`
+but `old $heap`, are the input's, from entry stores that agree off the heap's names, for
+parameters without that prefix. -/
+theorem entryOld_agree {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {ins outs : List Core.Expression.Ident} (hins : NamesOff ins) {σ₀ σ₀' : Store}
+    (hσ : OffHeap σ₀ σ₀') {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x.name)
+    (hxo : x ≠ Core.CoreIdent.mkOld heapVar) :
+    entryOld (Program.unordered Γ').ctx ins outs σ₀' x =
+      entryOld (Program.unordered Γ).ctx ins outs σ₀ x := by
+  have hglo := run_globalsOff hrun
+  obtain ⟨procs, -, rfl⟩ := run_ok hrun
+  simp only [entryOld, Program.ctx, List.map_append, List.map_cons, List.map_nil,
+    List.append_assoc, List.find?_append]
+  have hh : [ident heapVar].find? (fun g => Core.CoreIdent.mkOld g.name == x) = none := by
+    simp only [List.find?_cons, List.find?_nil]
+    rw [show (Core.CoreIdent.mkOld (ident heapVar).name == x) = false from
+      beq_false_of_ne (Ne.symm hxo)]
+  cases hg : (Γ.globals.map Prod.fst).find? (fun g => Core.CoreIdent.mkOld g.name == x) with
+  | some g =>
+    simp only [Option.some_or]
+    exact hσ g (hglo g (List.mem_of_find?_eq_some hg))
+  | none =>
+    simp only [Option.none_or, hh]
+    cases hi : (ins.filter (· ∈ outs)).find? (fun g => Core.CoreIdent.mkOld g.name == x) with
+    | some g =>
+      exact hσ g (hins g (List.mem_filter.mp (List.mem_of_find?_eq_some hi)).1)
+    | none =>
+      simp only
+      split
+      · exact hσ x hx
+      · rfl
+
+/-- A condition whose variables have neither the prefix `$heap` nor the name `old $heap` has the
+same value in two stores that agree on all other names. -/
+theorem eval_offOld {f : Fac} {σ σ' : Store} {e : Expr}
+    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, reservedName x.name = false)
+    (hσ : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
+      x ≠ Core.CoreIdent.mkOld heapVar → σ' x = σ x) (Γ : UnorderedProgram) :
+    Core.Expression.eval f σ' (eraseExpr Γ e) = Core.Expression.eval f σ (eraseExpr Γ e) := by
+  refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx => ?_
+  simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
+  obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
+  have hr := he y (by
+    simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+    exact ⟨(y, ty'), hy, rfl⟩)
+  simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hr
+  exact hσ y (by simp [hr.1]) fun e => hr.2 (e ▸ rfl)
+
+/-- Assumptions of conditions that read neither a name with the prefix `$heap` nor `old $heap`,
+captured in two stores that agree on all other names, have the same values. -/
+theorem assumes_keep {Γ : UnorderedProgram} {f : Fac} {P P' : Store}
+    (hP : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
+      x ≠ Core.CoreIdent.mkOld heapVar → P' x = P x) (posts : List Postcondition)
+    (hoff : ∀ q ∈ posts, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) q.cond,
+      reservedName x.name = false) :
+    HTrace ((posts.map fun post =>
+        CEvent.std (.assume ⟨f, P, post.label, eraseExpr Γ post.cond, post.md⟩)).flatMap
+          CEvent.erase)
+      ((posts.map fun post =>
+        CEvent.std (.assume ⟨f, P', post.label, eraseExpr Γ post.cond, post.md⟩)).flatMap
+          CEvent.erase) := by
+  induction posts with
+  | nil => exact .nil
+  | cons q qs ih =>
+    simp only [List.map_cons, List.flatMap_cons, CEvent.erase, List.cons_append, List.nil_append]
+    exact .keep ⟨rfl, rfl, trivial, rfl, rfl, eval_offOld (hoff q (.head _)) hP _⟩
+      (ih fun q' h => hoff q' (.tail _ h))
+
+/-- The postcondition events of a call of the output's abstract procedure are the input's,
+followed by the assumptions of the free postconditions `addRefContract` adds, which hold. -/
+theorem assumeEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
+    (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {f : Fac} {σ₀ σ₀' σ₁ σ₁' : Store}
+    (hσ₀ : OffHeap σ₀ σ₀') (hσ₁ : OffHeap σ₁ σ₁')
+    (hx : LowerGlobals.isEntry p = false → ∀ q ∈ refEnsures Γ p,
+      Core.Expression.eval f (postStore (entryOld (Program.unordered Γ').ctx
+        (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀') σ₁')
+        (eraseExpr (Program.unordered Γ').ctx q.cond) =
+          some (HasBool.ttVal (P := Core.Expression) f)) :
+    HTrace ((assumeEnsuresEvents (Program.unordered Γ).ctx p f σ₀ σ₁).flatMap CEvent.erase)
+      ((assumeEnsuresEvents (Program.unordered Γ').ctx p' f σ₀' σ₁').flatMap CEvent.erase) := by
+  obtain ⟨-, -, hee⟩ := ctx_erase hrun
+  have hoff := (run_contractOff hrun hp).2
+  have hins := (run_paramsOff hrun hp).1
+  have hpost : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
+      x ≠ Core.CoreIdent.mkOld heapVar →
+      postStore (entryOld (Program.unordered Γ').ctx (p.inputs.map Prod.fst)
+        (p.outputs.map Prod.fst) σ₀') σ₁' x =
+      postStore (entryOld (Program.unordered Γ).ctx (p.inputs.map Prod.fst)
+        (p.outputs.map Prod.fst) σ₀) σ₁ x := fun x hx hxo => by
+    simp only [postStore, entryOld_agree hrun hins hσ₀ hx hxo, hσ₁ x hx]
+  simp only [assumeEnsuresEvents, hl.ensures, hl.inputs, hl.outputs, List.map_append,
+    List.flatMap_append, hee]
+  rw [← List.append_nil ((p.ensures.map _).flatMap CEvent.erase)]
+  refine HTrace.append ?_ ?_
+  · exact assumes_keep hpost p.ensures hoff
+  · split
+    · exact .nil
+    · rename_i he
+      have hx' := hx (Bool.eq_false_iff.2 he)
+      rw [hee] at hx'
+      generalize refEnsures Γ p = qs at hx'
+      induction qs with
+      | nil => exact .nil
+      | cons q qs ih =>
+        simp only [List.map_cons, List.flatMap_cons, CEvent.erase, List.cons_append,
+          List.nil_append]
+        exact .assume (hx' q (.head _)) (ih fun q' h => hx' q' (.tail _ h))
+
+/-- `Heap.grows(old $heap, $heap)` holds in a store whose `old $heap` holds a heap `h` and whose
+`$heap` holds a heap `h'` that allocates what `h` allocates. -/
+theorem eval_growsT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {P : Store}
+    {h h' : SemValue} (hP0 : P (Core.CoreIdent.mkOld heapVar) = some h)
+    (hP1 : P (ident heapVar) = some h') (hh : IsOfTy f h heapTy) (hh' : IsOfTy f h' heapTy)
+    (hg : ∀ o, IsOfTy f o refTy →
+      apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
+      apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
+    Core.Expression.eval f P (growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar)) =
+      some (HasBool.ttVal (P := Core.Expression) f) := by
+  have he : growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar) =
+      (growsT (apiVar "$h") (apiVar "$h'")).substFvarsBy
+        (apiRenameTo [("$h", (Core.CoreIdent.mkOld heapVar).name), ("$h'", heapVar)]) := (rfl)
+  rw [he, eval_apiRenameTo (bs := [("$h", h), ("$h'", h')])]
+  · exact (hm.grows h h' hh hh').mpr hg
+  · intro x ty hx
+    simp only [growsT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
+      List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.cons_append,
+      List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+    rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    · exact ⟨_, rfl, hP0⟩
+    · exact ⟨_, rfl, hP1⟩
+
+/-- `Heap.closed($heap)` holds in a store whose `$heap` holds a closed heap. -/
+theorem eval_closedT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {P : Store}
+    {h : SemValue} (hP : P (ident heapVar) = some h) (hh : IsOfTy f h heapTy)
+    (hc : HeapClosed Γ f h) :
+    Core.Expression.eval f P (closedT (mkFvar heapVar)) =
+      some (HasBool.ttVal (P := Core.Expression) f) := by
+  have he : closedT (mkFvar heapVar) =
+      (closedT (apiVar "$h")).substFvarsBy (apiRenameTo [("$h", heapVar)]) := (rfl)
+  rw [he, eval_apiRenameTo (bs := [("$h", h)])]
+  · exact (hm.closed h hh).mpr hc
+  · intro x ty hx
+    simp only [closedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
+      List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.mem_cons,
+      Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+    obtain ⟨rfl, -⟩ := hx
+    exact ⟨_, rfl, hP⟩
+
+/-- The erasure in the output keeps the inserted conditions `Heap.grows` and `Heap.closed`. -/
+theorem ctx_eraseExpr_growsClosed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (a b : String) :
+    eraseExpr (Program.unordered Γ').ctx (growsT (mkFvar a) (mkFvar b)) =
+        growsT (mkFvar a) (mkFvar b) ∧
+      eraseExpr (Program.unordered Γ').ctx (closedT (mkFvar b)) = closedT (mkFvar b) := by
+  obtain ⟨hm, -, -⟩ := ctx_erase hrun
+  have hH : eraseMono (Program.unordered Γ').ctx heapTy = heapTy := by
+    rw [hm, ctx_eraseMono]; exact run_eraseMono_heapTy hrun
+  have hB : eraseMono (Program.unordered Γ').ctx .bool = .bool := by
+    rw [hm, ctx_eraseMono]; exact run_eraseMono_bool hrun
+  constructor <;>
+    simp [eraseExpr, growsT, closedT, apiCall, mkApp, LExpr.replaceUserProvidedType, mkFvar,
+      eraseMono_arrow, hH, hB]
+
+/-- A name that is no `old` name of another, and no input but an output, is undefined in the
+entry values a postcondition reads. -/
+theorem entryOld_none {Γ : UnorderedProgram} {ins outs : List Core.Expression.Ident} {σ₀ : Store}
+    {x : Core.Expression.Ident} (hx : ∀ g : String, Core.CoreIdent.mkOld g ≠ x)
+    (hin : x ∉ ins ∨ x ∈ outs) : entryOld Γ ins outs σ₀ x = none := by
+  simp only [entryOld]
+  rw [List.find?_eq_none.mpr fun g _ => by simpa using hx g.name]
+  simp only
+  split
+  · rename_i h; rcases hin with hin | hin <;> simp_all
+  · rfl
+
+/-- In the output, a postcondition reads `old $heap` as the entry value of `$heap`. -/
+theorem entryOld_oldHeap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    (ins outs : List Core.Expression.Ident) (σ₀ : Store) :
+    entryOld (Program.unordered Γ').ctx ins outs σ₀ (Core.CoreIdent.mkOld heapVar) =
+      σ₀ (ident heapVar) := by
+  have hglo := run_globalsOff hrun
+  obtain ⟨procs, -, rfl⟩ := run_ok hrun
+  simp only [entryOld, Program.ctx, List.map_append, List.map_cons, List.map_nil,
+    List.append_assoc, List.find?_append]
+  have hg : (Γ.globals.map Prod.fst).find?
+      (fun g => Core.CoreIdent.mkOld g.name == Core.CoreIdent.mkOld heapVar) = none := by
+    refine List.find?_eq_none.mpr fun g hg he => ?_
+    have hn : g.name = heapVar := by
+      simp only [beq_iff_eq, Core.CoreIdent.mkOld, Identifier.mk.injEq, and_true] at he
+      exact (String.append_right_inj _).mp he
+    exact hglo g hg (by rw [hn]; exact pfx_heapVar)
+  have hb : (Core.CoreIdent.mkOld (ident heapVar).name == Core.CoreIdent.mkOld heapVar) = true :=
+    beq_self_eq_true _
+  simp only [hg, Option.none_or, List.find?_cons, hb, Option.some_or]
+
+/-- The free postconditions `addRefContract` adds to an abstract procedure hold after a call of
+it in the output: the results of a reference type hold references safe in the new heap `h'`,
+which grows the heap `h` the call entered with, and `h'` is closed. -/
+theorem refEnsures_hold {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) {f : Fac} (hm : HeapApiModel (Program.unordered Γ).ctx f)
+    {σ₀' σ₁ σ₁' : Store} {h h' : SemValue} (hσ₁ : OffHeap σ₁ σ₁')
+    (hh0 : σ₀' (ident heapVar) = some h) (hh1 : σ₁' (ident heapVar) = some h')
+    (hht : IsOfTy f h heapTy) (hht' : IsOfTy f h' heapTy)
+    (hg : ∀ o, IsOfTy f o refTy →
+      apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
+      apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")))
+    (hcl : HeapClosed (Program.unordered Γ).ctx f h') (hss : StoreSafe f h' σ₁)
+    (hres : ∀ y ∈ refResults Γ p, ∃ v, σ₁ y = some v ∧ IsOfTy f v refTy)
+    (hnin : ∀ y ∈ refResults Γ p, y ∉ p.inputs.map Prod.fst ∨ y ∈ p.outputs.map Prod.fst) :
+    ∀ q ∈ refEnsures Γ p, Core.Expression.eval f (postStore (entryOld (Program.unordered Γ').ctx
+        (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀') σ₁')
+        (eraseExpr (Program.unordered Γ').ctx q.cond) =
+      some (HasBool.ttVal (P := Core.Expression) f) := by
+  have hins := (run_paramsOff hrun hp).1
+  have hP1 : postStore (entryOld (Program.unordered Γ').ctx (p.inputs.map Prod.fst)
+      (p.outputs.map Prod.fst) σ₀') σ₁' (ident heapVar) = some h' := by
+    simp only [postStore, entryOld_none (fun g => fun e => mkOld_ne_heapVar g (congrArg (·.name) e))
+      (.inl (heapVar_not_mem hins)), Option.none_or, hh1]
+  intro q hq
+  have hc : q.cond ∈ (refEnsures Γ p).map (·.cond) := List.mem_map_of_mem hq
+  rw [refEnsures_conds, List.mem_append] at hc
+  rcases hc with hc | hc
+  · obtain ⟨y, hy, hyc⟩ := List.mem_map.mp hc
+    rw [← hyc, ctx_eraseExpr_entryAllocated hrun]
+    obtain ⟨v, hv, hvt⟩ := hres y hy
+    have hyp : (∃ p ∈ Γ.procedures, y.name ∈ (p.inputs ++ p.outputs).map (·.1.name)) ∨
+        y.name ∈ Γ.globals.map (·.1.name) := by
+      simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
+      obtain ⟨⟨y', t⟩, ⟨hy' | hy', -⟩, rfl⟩ := hy
+      · exact .inl ⟨p, hp, List.mem_map.mpr ⟨(y', t), List.mem_append_right _ hy', rfl⟩⟩
+      · simp only [writtenGlobals, List.mem_filter] at hy'
+        exact .inr (List.mem_map.mpr ⟨(y', t), hy'.1, rfl⟩)
+    have hyo : ¬ pfx.isPrefixOf y.name := by
+      rcases hyp with ⟨p₁, hp₁, hy₁⟩ | hy₁
+      · obtain ⟨⟨z, t⟩, hz, he⟩ := List.mem_map.mp hy₁
+        have hz' : (z, t) ∈ p₁.inputs ++ p₁.outputs := hz
+        have h₁ := run_paramsOff hrun hp₁
+        rw [← he]
+        rcases List.mem_append.mp hz' with hz' | hz'
+        · exact h₁.1 _ (List.mem_map.mpr ⟨_, hz', rfl⟩)
+        · exact h₁.2.1 _ (List.mem_map.mpr ⟨_, hz', rfl⟩)
+      · obtain ⟨⟨z, t⟩, hz, he⟩ := List.mem_map.mp hy₁
+        rw [← he]; exact run_globalsOff hrun _ (List.mem_map.mpr ⟨_, hz, rfl⟩)
+    have hPy : postStore (entryOld (Program.unordered Γ').ctx (p.inputs.map Prod.fst)
+        (p.outputs.map Prod.fst) σ₀') σ₁' y = some v := by
+      simp only [postStore, entryOld_none (fun g e => run_oldClean hrun hyp g
+        (congrArg (·.name) e).symm) (hnin y hy), Option.none_or, hσ₁ y hyo, hv]
+    exact eval_entryAllocated hm hP1 hPy hht' hvt (hss y v hv)
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    obtain ⟨hG, hC⟩ := ctx_eraseExpr_growsClosed hrun (Core.CoreIdent.mkOld heapVar).name heapVar
+    rcases hc with hc | hc <;> rw [hc]
+    · rw [hG]
+      refine eval_growsT hm ?_ hP1 hht hht' hg
+      simp only [postStore, entryOld_oldHeap hrun, hh0, Option.some_or]
+    · rw [hC]
+      exact eval_closedT hm hP1 hht' hcl
+
+end -- public section
+
+end Cortex.HeapExplicit

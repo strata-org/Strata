@@ -316,7 +316,7 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram := withNoObje
         return (l, { blk with cmds })
       return { p with body := some { b with cfg := { b.cfg with blocks } } }
   return { prog with
-    procedures
+    procedures := procedures.map (·.addModifies [ident heapVar, ident nextVar])
     datatypes := prog.datatypes ++ datatypes tys
     functions := prog.functions ++ functions
     globals := (ident heapVar, mono (tcon heapTy)) :: (ident nextVar, mono .int) :: prog.globals
