@@ -1003,8 +1003,8 @@ info: invalid Cortex program: 'dec': postcondition label 'ensures_0' is also the
   { q with body := q.body.map fun b => { b with blocks := b.blocks.map fun blk =>
     { blk with cmds := .assert "ensures_0" (.bool true) none default :: blk.cmds } } } }
 
--- The lowering to Core runs the type checker after `LowerDynamic` (`typeCheckPass`), so it
--- refuses a variable declared at two types, here `x` in two branches, as the interpreter does.
+-- The lowering to Core runs the type checker (`typeCheckPass`), so it refuses a variable
+-- declared at two types, here `x` in two branches, as the interpreter does.
 meta def twoTypes : Wire.Program :=
   { composites := [], constrained := [],
     procedures := [{ proc "main" (at_ 190) [] with
@@ -1082,5 +1082,242 @@ info: below: Int.Lt : (arrow int (arrow int bool))
 -/
 #guard_msgs in
 #eval routePostOps ensuresProgram "dec"
+
+/-- The variables and operators of an expression, each with its type annotation. -/
+meta partial def annotatedNames :
+    Lambda.LExpr Core.CoreLParams.mono → List (String × Option Lambda.LMonoTy)
+  | .op _ o ty | .fvar _ o ty => [(o.name, ty)]
+  | .app _ a b | .eq _ a b => annotatedNames a ++ annotatedNames b
+  | .ite _ c t e => annotatedNames c ++ annotatedNames t ++ annotatedNames e
+  | .abs _ _ _ b => annotatedNames b
+  | .quant _ _ _ _ tr b => annotatedNames tr ++ annotatedNames b
+  | _ => []
+
+/-- Each variable and operator of the body of the procedure `name` of the program that the
+route to Core type-checks, the cleanup and `sharedFrontPasses false` applied to `p`, after
+`typeCheckPass`, with its type annotation. -/
+meta def sourceAnnotations (p : Wire.Program) (name : String) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex p)
+  let .unordered q ← IO.ofExcept
+      (runPasses (Cleanup.pass :: sharedFrontPasses false ++ [typeCheckPass]) (.unordered m))
+    | throw (IO.userError "the type checker gave an ordered program")
+  for pr in q.procedures do
+    if pr.name == name then
+      for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
+        let exprs := blk.cmds.flatMap LowerGlobals.cmdExprs ++ LowerGlobals.transferExprs blk.transfer
+        for (o, ty) in exprs.flatMap annotatedNames do
+          let ty := match ty with | some t => toString (Std.format t) | none => "none"
+          IO.println s!"{o} : {ty}"
+
+-- Before the composite lowering, the checker types a reference, here the receiver of a field, as
+-- `$AnyComposite`, which the relational semantics reads as `Ref`.
+/--
+info: x : $AnyComposite
+x : $AnyComposite
+t : int
+-/
+#guard_msgs in
+#eval sourceAnnotations program "heap"
+
+-- `LowerExceptions` has replaced the `throw` of `exc` by the exception variable `$exv` and the
+-- type test `$exnTest` of the catch: the exception value and the tested object are typed
+-- `$AnyComposite`, the result of the test `bool`.
+/--
+info: $exv : $AnyComposite
+$exv : $AnyComposite
+$exnTest : bool
+x : $AnyComposite
+-/
+#guard_msgs in
+#eval sourceAnnotations program "exc"
+
+-- A constrained type reads as its base type, so `t` above, and the inputs `a` and `b` of `add`
+-- and its operator over them, which are `int32` values, are typed over `int`.
+/--
+info: Int.Add : (arrow int (arrow int int))
+a : int
+b : int
+-/
+#guard_msgs in
+#eval sourceAnnotations program "add"
+
+-- The type checker runs after `PruneUnreachable`: `x` is declared as `bool` only after the
+-- `throw` of `b1`, where no run reaches, so the route accepts the program.
+meta def deadHandler : Wire.Handler :=
+  { covered := ["b1"], catchType := some "Exn", binder := "h", target := "hb", source := at_ 209 }
+
+meta def deadConflict : Wire.Program :=
+  { program with procedures := [{ proc "main" (at_ 200) [] with
+      body := some { entry := "b0", handlers := [deadHandler], blocks := [
+        blk "b0" [.init "c" .bool none (at_ 201)] (.condGoto (.var "c") "b1" "b2" (at_ 201)),
+        blk "b1" [.init "h" (.named "Exn") none (at_ 202), .init "e" (.named "Exn") none (at_ 202),
+                  .new "e" "Exn" (at_ 202),
+                  .throw (.var "e") none (at_ 203), .init "x" .bool none (at_ 204),
+                  .assert "dead" (.var "x") none (at_ 204)] (.finish (at_ 205)),
+        blk "b2" [.init "x" .int none (at_ 206),
+                  .assert "zero" (.eq (.var "x") (.int 0)) none (at_ 206)] (.finish (at_ 207)),
+        blk "hb" [] (.finish (at_ 208))] } }] }
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck deadConflict
+
+/-- A procedure `main` that declares `x : int` and asserts `x == x`. -/
+meta def annotatedX : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [proc "main" (at_ 210)
+      [.init "x" .int (some (.int 0)) (at_ 211), .assert "a" (.eq (.var "x") (.var "x")) none (at_ 212)]] }
+
+/-- The lowering passes and `ToCore` on `annotatedX` with each occurrence of `x` annotated at the
+type `t`, without the cleanup, which would substitute `x`'s value for it. -/
+meta def annotatedXAt (t : Lambda.LMonoTy) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex annotatedX)
+  let m := ConcretizeRef.mapProgramExprs (mapExpr fun
+    | .fvar md x none => if x.name == "x" then some (.fvar md x (some t)) else none
+    | _ => none) m
+  match toCoreProgram m (cleanup := false) with
+  | .ok _ => IO.println "accepted"
+  | .error e => IO.println e
+
+-- The checker drops only the annotation `LaurelResolutionErrorPlaceholder` of a declared
+-- variable: an occurrence of `x : int` annotated `bool` is refused, one annotated with the
+-- placeholder is typed by the declaration and accepted.
+/-- info: TypeCheck: procedure main: variable x is declared with the type int and annotated bool -/
+#guard_msgs in
+#eval annotatedXAt .bool
+
+/-- info: accepted -/
+#guard_msgs in
+#eval annotatedXAt (.tcons "LaurelResolutionErrorPlaceholder" [])
+
+-- An annotation with a type variable is not compared with the declaration, which it may be an
+-- instance of.
+/-- info: accepted -/
+#guard_msgs in
+#eval annotatedXAt (.ftvar "a")
+
+/-- A type test of an `int` value against the constrained type `int32` over `int`, which the
+checker reads at `int`. -/
+meta def intTest : Wire.Program :=
+  { composites := [], constrained := [int32],
+    procedures := [proc "main" (at_ 215)
+      [.init "small" .int (some (.int 5)) (at_ 216), .init "ok" .bool none (at_ 217),
+       .instanceOf "ok" (.var "small") i32 (at_ 218), .assert "a" (.var "ok") none (at_ 219)]] }
+
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval typeCheck intTest
+
+-- A use of a name of the internal reference vocabulary is refused before the type checker, with
+-- the refusal of `LowerCompositesRef`.
+/--
+info: Cortex lowering failed: LowerCompositesRef: the program uses '$Null', a name of the internal reference vocabulary
+-/
+#guard_msgs in
+#eval typeCheck { annotatedX with procedures := [proc "main" (at_ 213)
+  [.assert "a" (.op "$Null" []) none (at_ 214)]] }
+
+/-- The lowering to Core and Core's type check of `annotatedX` with a function
+`allRefs(n : int) : bool := ∀ o : t. o == o`. -/
+meta def allRefsAt (t : Lambda.LMonoTy) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex annotatedX)
+  let body : Expr := .quant Core.coreLoc .all "o" (some t) (.bvar Core.coreLoc 0)
+    (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0))
+  let f : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"allRefs", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool, body := some body,
+      isRecursive := true }
+  match toCoreProgram { m with functions := m.functions ++ [f] } with
+  | .error e => IO.println e
+  | .ok core => match _root_.Core.typeCheck .quiet core with
+    | .ok _ => IO.println "Core type checking succeeded."
+    | .error e => IO.println s!"Core type checking failed: {e}"
+
+-- The checker types the binder of a quantifier over a reference type in a function body as
+-- `$AnyComposite`, and the composite lowering lowers the types of the functions as those of the
+-- procedures, so Core receives `$Composite`.
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval allRefsAt (.tcons "$AnyComposite" [])
+
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval allRefsAt (.tcons "Array" [.int])
+
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval allRefsAt .int
+
+/-- The cleanup, `Interp.prepare` and a run of `main` on a program whose `main` allocates
+`b : Box` and asserts `same(b)`, or `true` when `calls` is false, for a function
+`same(c : t) : bool := c == c`. -/
+meta def interpretSameAt (t : Lambda.LMonoTy) (calls : Bool := true) : IO Unit := do
+  let boxSame : Wire.Program :=
+    { composites := [{ name := "Box", extending := [], fields := [] }], constrained := [],
+      procedures := [proc "main" (at_ 240)
+        [.init "b" (.named "Box") none (at_ 241), .new "b" "Box" (at_ 242),
+         .assert "a" (if calls then .op "same" [.var "b"] else .bool true) none (at_ 243)]] }
+  let m ← IO.ofExcept (wireToCortex boxSame)
+  let c : Expr := .fvar Core.coreLoc ⟨"c", ()⟩ none
+  let f : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, t)], output := .bool,
+      body := some (.eq Core.coreLoc c c) }
+  match Interp.prepare (← IO.ofExcept (Cleanup.run { m with functions := m.functions ++ [f] })) with
+  | .error (.typeError e) => IO.println s!"type error: {e}"
+  | .error _ => IO.println "refused"
+  | .ok q =>
+    let (_, tr) := Interp.runPreparedTraced q 5000 "main"
+    IO.println s!"failures {(Interp.failures tr).length}, unevaluated {Interp.unevaluated tr}"
+
+-- The executable heap of the interpreter passes a reference as an `int` address, so the
+-- interpreter refuses a function over a reference type that a run evaluates, as the route to
+-- Core does not.
+/--
+info: type error: function same: the interpreter does not run a function over the reference type $AnyComposite
+-/
+#guard_msgs in
+#eval interpretSameAt (.tcons "$AnyComposite" [])
+
+/--
+info: type error: function same: the interpreter does not run a function over the reference type Box
+-/
+#guard_msgs in
+#eval interpretSameAt (.tcons "Box" [])
+
+-- A function over a reference type that no run evaluates is accepted.
+/-- info: failures 0, unevaluated 0 -/
+#guard_msgs in
+#eval interpretSameAt (.tcons "$AnyComposite" []) (calls := false)
+
+/-- info: failures 0, unevaluated 0 -/
+#guard_msgs in
+#eval interpretSameAt (.tcons "Array" [.int]) (calls := false)
+
+/-- The cleanup and `Interp.prepare` on a program whose `main` asserts `wrap(0)`, for functions
+`wrap(n : int) : bool := ∀ o : $AnyComposite. same(o)` and `same(c : $AnyComposite) : bool`. -/
+meta def interpretWrap : IO Unit := do
+  let callsWrap : Wire.Program :=
+    { composites := [], constrained := [],
+      procedures := [proc "main" (at_ 244) [.assert "a" (.op "wrap" [.int 0]) none (at_ 244)]] }
+  let m ← IO.ofExcept (wireToCortex callsWrap)
+  let any : Lambda.LMonoTy := .tcons "$AnyComposite" []
+  let same : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, any)], output := .bool, body := none }
+  let body : Expr := .quant Core.coreLoc .all "o" (some any) (.bvar Core.coreLoc 0)
+    (.app Core.coreLoc (.op Core.coreLoc ⟨"same", ()⟩ none) (.bvar Core.coreLoc 0))
+  let wrap : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"wrap", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool, body := some body }
+  match Interp.prepare (← IO.ofExcept (Cleanup.run { m with functions := [same, wrap] })) with
+  | .error (.typeError e) => IO.println s!"type error: {e}"
+  | .error _ => IO.println "refused"
+  | .ok _ => IO.println "prepared"
+
+-- A function that a used function names is used too.
+/--
+info: type error: function same: the interpreter does not run a function over the reference type $AnyComposite
+-/
+#guard_msgs in
+#eval interpretWrap
 
 end Cortex.WireTest

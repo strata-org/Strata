@@ -118,7 +118,7 @@ def Info.tagOf (i : Info) (c : TypeName) : Expr := intLit ((i.tags.idxOf c : Nat
 def Info.fieldOf (i : Info) (f : FieldRef) : Expr := intLit ((i.fields.idxOf f : Nat) : Int)
 
 def runtimeTy (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String LMonoTy :=
-  TypeCheck.eraseTy prog t
+  TypeCheck.eraseTy .lowered prog t
 
 def noObjectTag : TypeName := "$NoObject"
 

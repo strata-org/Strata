@@ -382,9 +382,39 @@ def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
   let prog ← (LowerCTE.runWith true typed).mapError (s!"LowerCTE: {·}")
   return LowerHeapExec.eraseArrays prog
 
+/-- The functions of `prog` that a run may evaluate: those whose names the program uses outside
+its functions (`ProgramNames.usedOps`), and those that the body, an axiom, a precondition or the
+measure of such a function names, transitively. A worklist over the names: each name enters the
+set once and is expanded once, so the time is linear in the size of `prog`. -/
+def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
+  let callees : Std.HashMap String (List String) := prog.functions.foldl (init := {}) fun m f =>
+    m.insert f.name.name (f.toFunc.exprs.flatMap ProgramNames.opsOfExpr ++ m.getD f.name.name [])
+  let push (ns : List String) (acc : List String × Std.HashSet String) :=
+    ns.foldl (init := acc) fun (w, s) n => if s.contains n then (w, s) else (n :: w, s.insert n)
+  let roots := ProgramNames.usedOps { prog with functions := [] }
+  -- Every name is pushed at most once, so the number of pushes bounds the iterations.
+  let rec go : Nat → List String × Std.HashSet String → Std.HashSet String
+    | fuel + 1, (n :: work, seen) => go fuel (push (callees.getD n []) (work, seen))
+    | _, (_, seen) => seen
+  go (callees.fold (fun k _ l => k + l.length) roots.length) (push roots ([], {}))
+
+/-- The refusal of a function that a run may evaluate (`usedFunctions`) whose input or output has
+a reference type (a class, a `$Any…` type or an array type, `TypeCheck.eraseMono`): the
+executable heap passes a reference as an `int` address, which such a function's signature does
+not take. A function that no run evaluates is not refused. -/
+def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
+  let used := usedFunctions prog
+  (prog.functions.filter (used.contains ·.name.name)).forM fun f =>
+    (f.inputs.map (·.2) ++ [f.output]).forM fun t =>
+      if (TypeCheck.eraseMono .lowered prog t).getTyConstructors.contains TypeCheck.Form.lowered.ref
+      then throw s!"function {f.name.name}: the interpreter does not run a function over the \
+        reference type {Std.format t}"
+      else pure ()
+
 def prepare (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do
+  (refuseRefFunctions prog).mapError StopReason.typeError
   let prog ← (lower prog).mapError StopReason.lowering
-  (TypeCheck.run prog).mapError StopReason.typeError
+  (TypeCheck.run .lowered prog).mapError StopReason.typeError
 
 /-- Run `name` of a prepared program as its entry: how the run ended, and the trace up to there, also when a stop
 ended it. -/
@@ -396,9 +426,9 @@ def runPreparedTraced (prog : UnorderedProgram) (fuel : Nat) (name : ProcName) :
     match programFactory prog with
     | .error e => (.error (.invalidDatatypes e.message), [])
     | .ok lf =>
-      let oracle : Oracle := match TypeCheck.context prog with
+      let oracle : Oracle := match TypeCheck.context .lowered prog with
         | .ok C => fun lf ty n => (defaultValue prog lf ty n).map fun v =>
-            (TypeCheck.annotate prog C [] v (LTy.toMonoType? (ty : LTy))).toOption.getD v
+            (TypeCheck.annotate .lowered prog C [] v (LTy.toMonoType? (ty : LTy))).toOption.getD v
         | .error _ => defaultValue prog
       let (r, st) := (((startProc prog lf fuel p).run oracle).run).run {}
       (r, st.trace.toList)

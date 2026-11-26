@@ -223,6 +223,17 @@ def UnorderedProgram.mapMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LM
     (p : UnorderedProgram) : UnorderedProgram :=
   { mapProgramMonoTys m elem p with datatypes := p.datatypes.map (mapDatatypeTys m) }
 
+/-- Applies `m` to every type of the functions of the program: their inputs, their outputs and
+the types in their bodies, axioms, preconditions and measures. -/
+def UnorderedProgram.mapFunctionMonoTys (m : LMonoTy → LMonoTy) (p : UnorderedProgram) :
+    UnorderedProgram :=
+  let g := mapExprMonoTys m
+  { p with functions := p.functions.map fun f =>
+      { f with inputs := f.inputs.map fun (x, t) => (x, m t), output := m f.output,
+               body := f.body.map g, axioms := f.axioms.map g,
+               preconditions := f.preconditions.map fun pre => { pre with expr := g pre.expr },
+               measure := f.measure.map g } }
+
 def UnorderedProgram.mapTys (f : String → Option LMonoTy) (p : UnorderedProgram) : UnorderedProgram :=
   p.mapMonoTys (mapMonoTy f)
 

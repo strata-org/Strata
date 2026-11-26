@@ -663,7 +663,7 @@ direct interpreter factory: datatype A is declared twice
   match Cortex.toCoreProgram m with
   | .error e => IO.println s!"route to Core: {e}"
   | .ok _ => IO.println "route to Core: accepted"
-  match Cortex.TypeCheck.run m with
+  match Cortex.TypeCheck.run .lowered m with
   | .error e => IO.println s!"interpreter: {e}"
   | .ok _ => IO.println "interpreter: accepted"
   match Cortex.Interp.programFactory m with
@@ -700,7 +700,7 @@ Some : (arrow T (Option T))
 #guard_msgs in
 #eval show IO Unit from do
   let (some m, _) := Cortex.toCortex {} (← parse genericCall) | IO.println "not translated"
-  let q ← IO.ofExcept (Cortex.TypeCheck.run m)
+  let q ← IO.ofExcept (Cortex.TypeCheck.run .lowered m)
   for pr in q.procedures do
     if pr.name == "q" then
       for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
@@ -711,7 +711,7 @@ Some : (arrow T (Option T))
 /-- The operators of the body of `q` in `src` after the type checker, each with its annotation. -/
 private def qOps (src : String) : IO Unit := do
   let (some m, _) := Cortex.toCortex {} (← parse src) | IO.println "not translated"
-  let p ← IO.ofExcept (Cortex.TypeCheck.run m)
+  let p ← IO.ofExcept (Cortex.TypeCheck.run .lowered m)
   for pr in p.procedures do
     if pr.name == "q" then
       for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
