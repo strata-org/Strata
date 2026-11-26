@@ -16,6 +16,10 @@ import all Strata.Util.ListMapProps
 /-! ## A Minimal Factory with Support for Unbounded Integer and Boolean Operations
 
 See also `Strata.DL.Lambda.Factory`.
+
+Key theorem: `LExpr.denoteStrOf_eraseMetadata`, that reading a string of any carrier ignores
+metadata, which the `LambdaLeanType` instances of the string types other than SMT-LIB's
+(`strOfLeanType`) are built on.
 -/
 
 ---------------------------------------------------------------------
@@ -101,12 +105,37 @@ instance : LambdaLeanType .string Strata.SmtStr where
   cevalTy_eraseMetadata := by
     intro T e1 e2 h
     exact cevalTy_of_eraseMetadata_eq LExpr.denoteString
-      (by intro m1 m2 c; cases c <;> simp [LExpr.denoteString])
+      (by intro m1 m2 k; cases k with | strConst d _ => cases d <;> rfl | _ => rfl)
       (by intro e he; cases e <;> simp_all [LExpr.denoteString])
       e1 e2 h
   mkConst_eraseMetadata := by
     intro T md1 md2 v
     simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
+
+/-- `denoteStrOf c` reads the same string from two expressions equal up to metadata. -/
+theorem LExpr.denoteStrOf_eraseMetadata (c : Strata.Str.Carrier) (T : LExprParams)
+    (e1 e2 : LExpr T.mono) (h : LExpr.eraseMetadata e1 = LExpr.eraseMetadata e2) :
+    LExpr.denoteStrOf c e1 = LExpr.denoteStrOf c e2 :=
+  cevalTy_of_eraseMetadata_eq (LExpr.denoteStrOf c)
+    (by intro m1 m2 k; cases k <;> simp [LExpr.denoteStrOf])
+    (by intro e he; cases e <;> simp_all [LExpr.denoteStrOf])
+    e1 e2 h
+
+/-- The strings of carrier `c` as the Lean values of the type `LMonoTy.strOf c`. Only the
+    carriers other than `smt` get an instance: SMT-LIB's strings have theirs at `.string`. -/
+@[reducible, expose] def strOfLeanType (c : Strata.Str.Carrier) (ty : LMonoTy) :
+    LambdaLeanType ty (Strata.Str.StrOf c) where
+  mkConst _ m v := LExpr.strConstOf m c v
+  cevalTy T := LExpr.denoteStrOf (T := T) c
+  cevalTy_eraseMetadata T := LExpr.denoteStrOf_eraseMetadata c T
+  mkConst_eraseMetadata := by
+    intro T md1 md2 v
+    simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
+
+instance : LambdaLeanType .cpString (Strata.Str.StrOf .codePoints) := strOfLeanType .codePoints _
+instance : LambdaLeanType .u16String (Strata.Str.StrOf .units) := strOfLeanType .units _
+instance : LambdaLeanType .u8String (Strata.Str.StrOf .bytes) := strOfLeanType .bytes _
+instance : LambdaLeanType .u32String (Strata.Str.StrOf .units32) := strOfLeanType .units32 _
 
 instance (n : Nat) : LambdaLeanType (.bitvec n) (BitVec n) where
   mkConst _ m v := LExpr.bitvecConst m n v

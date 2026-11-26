@@ -522,14 +522,18 @@ theorem computableEval_of_inFragment {F : Expression.Factory} (hF : FragmentFact
 
 /-! ## The static criterion on programs -/
 
-/-- Whether a monomorphic type is a type of literals: `bool`, `int`, `string`, or a bit-vector
-    type. `real` is excluded, for the reason given at the start of this section, for instance
+/-- Whether a monomorphic type is a type of literals: `bool`, `int`, a string type, or a
+    bit-vector type. `real` is excluded, for the reason given at the start of this section, for instance
     `var x : real; havoc x`. Deterministic real code (literals, copies, conditionals) could be
     readmitted under the invariant that every stored real is the value of a rational literal. -/
 @[expose] def isLitMonoTy : LMonoTy → Bool
   | .tcons "bool" [] => true
   | .tcons "int" [] => true
   | .tcons "string" [] => true
+  | .tcons "cpString" [] => true
+  | .tcons "u16String" [] => true
+  | .tcons "u8String" [] => true
+  | .tcons "u32String" [] => true
   | .bitvec _ => true
   | _ => false
 
@@ -557,7 +561,11 @@ theorem eq_ofConst_of_isLitMonoTy {v : SemValue} {op : OpInterp v.tc}
            first
            | exact ⟨.boolConst val, rfl, rfl, rfl⟩
            | exact ⟨.intConst val, rfl, rfl, rfl⟩
-           | exact ⟨.strConst val, rfl, rfl, rfl⟩)
+           | exact ⟨.strConst .smt val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .codePoints val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .units val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .bytes val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .units32 val, rfl, rfl, rfl⟩)
       | cases heq
       | cases h
 
@@ -805,6 +813,7 @@ theorem reifyAt_ofConst {c : LConst} (hc : c.isPrimitive = true) :
   | mapConst => cases hc
   | sequenceConst => cases hc
   | dataConst => cases hc
+  | strConst k _ => cases k <;> rfl
   | _ => rfl
 
 /-- The value of a computable expression on a store of literals, none of whose literals and
@@ -897,7 +906,9 @@ private theorem LitStore.evals {F : Expression.Factory} {σ : CoreStore}
 /-- The type of a primitive literal whose type is not `real` is a type of literals. -/
 private theorem isLitMonoTy_ty {c : LConst} (hc : c.isPrimitive = true)
     (h : notRealResult c.ty = true) : isLitMonoTy c.ty = true := by
-  cases c <;> first | rfl | cases h | cases hc
+  cases c with
+  | strConst k _ => cases k <;> rfl
+  | _ => first | rfl | cases h | cases hc
 
 /-- A value of a type of literals is the value of a literal. -/
 private theorem litVal_of_valueOfTy {F : Expression.Factory} {v : Expression.Val}

@@ -6,6 +6,7 @@
 module
 
 import Strata.Util.Tactics
+public import Strata.DL.Str.Carrier
 public meta import Lean.Elab.Term.TermElabM
 import Std.Data.DTreeMap -- shake: keep
 import Std.Tactic.BVDecide -- shake: keep
@@ -80,6 +81,68 @@ def LMonoTy.bv64 : LMonoTy :=
 @[expose, match_pattern]
 def LMonoTy.string : LMonoTy :=
   .tcons "string" []
+
+/-- The type of the code-point strings (`Strata.Str.Carrier.codePoints`), Core's `cpString`. -/
+@[expose, match_pattern]
+def LMonoTy.cpString : LMonoTy :=
+  .tcons "cpString" []
+
+/-- The type of the UTF-16 unit strings (`Strata.Str.Carrier.units`), Core's `u16String`. -/
+@[expose, match_pattern]
+def LMonoTy.u16String : LMonoTy :=
+  .tcons "u16String" []
+
+/-- The type of the byte strings (`Strata.Str.Carrier.bytes`), Core's `u8String`. -/
+@[expose, match_pattern]
+def LMonoTy.u8String : LMonoTy :=
+  .tcons "u8String" []
+
+/-- The type of the 32-bit unit strings (`Strata.Str.Carrier.units32`), Core's `u32String`. -/
+@[expose, match_pattern]
+def LMonoTy.u32String : LMonoTy :=
+  .tcons "u32String" []
+
+/-- The name of the type of the strings of carrier `c`. SMT-LIB's strings keep the name
+    `string` (Core writes the type `smtString`). -/
+@[expose]
+def strTyName : Strata.Str.Carrier → String
+  | .smt => "string"
+  | .codePoints => "cpString"
+  | .units => "u16String"
+  | .bytes => "u8String"
+  | .units32 => "u32String"
+
+/-- The name of the type of the strings of a carrier is one of the five string type names, and
+    determines the carrier. Kept beside `strTyName`, as a `simp` lemma, so that every file that
+    unfolds the string type names has it, not only those importing `LTyProps`. -/
+@[simp] theorem strTyName_eq_iff (c : Strata.Str.Carrier) (n : String) :
+    strTyName c = n ↔ (c = .smt ∧ n = "string") ∨ (c = .codePoints ∧ n = "cpString") ∨
+      (c = .units ∧ n = "u16String") ∨ (c = .bytes ∧ n = "u8String") ∨
+      (c = .units32 ∧ n = "u32String") := by
+  cases c <;> simp [strTyName, eq_comm]
+
+/-- A name equals the type name of the strings of carrier `c` exactly when it is the one of
+    the five string type names that belongs to `c` (`strTyName_eq_iff` with the name on the left). -/
+@[simp] theorem eq_strTyName_iff (c : Strata.Str.Carrier) (n : String) :
+    n = strTyName c ↔ (c = .smt ∧ n = "string") ∨ (c = .codePoints ∧ n = "cpString") ∨
+      (c = .units ∧ n = "u16String") ∨ (c = .bytes ∧ n = "u8String") ∨
+      (c = .units32 ∧ n = "u32String") := by
+  rw [eq_comm]; exact strTyName_eq_iff c n
+
+/-- The type of the strings of carrier `c`. -/
+@[expose]
+def LMonoTy.strOf (c : Strata.Str.Carrier) : LMonoTy :=
+  .tcons (strTyName c) []
+
+/-- The carrier whose strings have the type named `n`, if there is one. -/
+@[expose]
+def strCarrierOfTyName? : String → Option Strata.Str.Carrier
+  | "string" => some .smt
+  | "cpString" => some .codePoints
+  | "u16String" => some .units
+  | "u8String" => some .bytes
+  | "u32String" => some .units32
+  | _ => none
 
 @[expose, match_pattern]
 def LMonoTy.arrow (t1 t2 : LMonoTy) : LMonoTy :=

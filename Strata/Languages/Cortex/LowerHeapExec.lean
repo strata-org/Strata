@@ -136,7 +136,11 @@ partial def defaultOf (prog : UnorderedProgram) (t : Core.Expression.Ty) : Excep
   match (t : LTy) with
   | .forAll [] (.tcons "int" []) => .ok (intLit 0)
   | .forAll [] (.tcons "bool" []) => .ok ff
-  | .forAll [] (.tcons "string" []) => .ok (.const Core.valueLoc (.strConst Strata.SmtStr.empty))
+  | .forAll [] (.tcons "string" []) => .ok (.const Core.valueLoc (.strConst .smt Strata.SmtStr.empty))
+  | .forAll [] (.tcons "cpString" []) => .ok (.const Core.valueLoc (.strConst .codePoints (Strata.Str.StrOf.empty _)))
+  | .forAll [] (.tcons "u16String" []) => .ok (.const Core.valueLoc (.strConst .units (Strata.Str.StrOf.empty _)))
+  | .forAll [] (.tcons "u8String" []) => .ok (.const Core.valueLoc (.strConst .bytes (Strata.Str.StrOf.empty _)))
+  | .forAll [] (.tcons "u32String" []) => .ok (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)))
   | .forAll [] (.tcons "real" []) => .ok (.const Core.valueLoc (.rationalConst 0))
   | .forAll [] (.bitvec n) => .ok (.const Core.valueLoc (.bitvecConst n 0))
   | .forAll [] (.tcons n []) =>

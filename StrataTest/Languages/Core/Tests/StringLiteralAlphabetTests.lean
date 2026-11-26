@@ -22,10 +22,10 @@ anyway (from Ion, say) is refused by translation, through every caller of `trans
 - `strataProgramToCore` and `Core.getProgram` report the translation error;
 - `Strata.typeCheck` (Verifier) reports it too.
 
-A prefixed literal (`cp"…"`, …) parses, as the DDM knows every carrier, but Core has no type for
-it, and translation refuses it. (The SMT encoder's refusal of `$Str.OutsideAlphabet`, which
-other front ends still produce with `Core.strLitExpr`, is tested in
-`SMTStringLiteralEscapingTest`, and the GOTO translation's in `E2E_CoreToGOTO`.)
+A prefixed literal (`cp"…"`, …) is a string of another carrier (`cpString`, …), which can hold
+such a code point (`CarrierStringTests`). The other front ends refuse a literal outside the
+alphabet: Laurel's translation to Core reports it as unsupported, and so does Cortex's wire
+format.
 -/
 
 namespace Core.StringLiteralAlphabetTests
@@ -101,7 +101,8 @@ info: DDM Transform Error: #["string literal has a code point outside SMT-LIB's 
   | .ok _ => IO.println "type checked"
   | .error e => IO.println (toString e.message)
 
-/-- A prefixed literal parses, and translation refuses it. -/
+/-- A prefixed literal is a string of another carrier: `cp"ab"` is a `cpString`, which translation
+    accepts and the type checker refuses where a `string` is expected. -/
 private def prefixed : StrataDDM.Program :=
 #strata
 program Core;
@@ -113,13 +114,21 @@ procedure P()
 #end
 
 /--
-info: Core DDM translation errors:
-Core string literals take no prefix: cp"…" literals are not supported
+info: translated
 -/
 #guard_msgs in
 #eval match strataProgramToCore prefixed with
   | .ok _ => IO.println "translated"
   | .error e => IO.println e
+
+/--
+info: Procedure 'P': Impossible to unify (arrow string int) with (arrow cpString _).
+First mismatch: string with cpString.
+-/
+#guard_msgs in
+#eval match Strata.typeCheck Inhabited.default prefixed with
+  | .ok _ => IO.println "type checked"
+  | .error e => IO.println (toString e.message)
 
 /-! A Core string with a surrogate, which evaluation or a model can give, prints as a literal
 with `\u{…}` for the surrogate. -/

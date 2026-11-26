@@ -274,7 +274,7 @@ theorem coreEvaluator_WellFormedSemanticEvalBool (f : Expression.Factory)
                 fun h => absurd (hevTm.symm.trans h) hTF⟩,
                ⟨fun _ => hevTm, fun _ => hevFm⟩⟩
     | intConst i => exact hApp _
-    | strConst s => exact hApp _
+    | strConst c s => exact hApp _
     | rationalConst r => exact hApp _
     | bitvecConst n bv => exact hApp _
     | mapConst k v d es => exact hApp _

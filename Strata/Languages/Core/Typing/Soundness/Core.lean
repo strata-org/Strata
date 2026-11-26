@@ -134,7 +134,8 @@ private theorem allLiteralTysKnown_init :
   rw [heq]
   refine LMonoTy.wellKinded_knownInstance c.ty Core.KnownTypes
     (wellKinded_of_knownArityOkB 1 c.ty ?_)
-  cases c <;> first | rfl | exact absurd hp Bool.false_ne_true
+  -- A string literal's type is named after its carrier: every carrier's string type is registered.
+  cases c <;> first | rfl | exact absurd hp Bool.false_ne_true | (rename_i k _; cases k <;> rfl)
 
 /-! ### Invariants of the initial context and environment -/
 

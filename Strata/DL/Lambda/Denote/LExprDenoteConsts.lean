@@ -67,7 +67,9 @@ public theorem LConst.wt_of_isPrimitive {c : LConst} (h : c.isPrimitive = true) 
 (`LConst.eqDecidable`). -/
 public theorem LConst.eqDecidable_of_isPrimitive {c : LConst} (h : c.isPrimitive = true) :
     c.eqDecidable = true := by
-  cases c <;> first | rfl | cases h
+  cases c with
+  | strConst k _ => cases k <;> rfl
+  | _ => first | rfl | cases h
 
 /-- A well-typed constant of the type of a primitive constant is primitive. -/
 public theorem LConst.isPrimitive_of_ty {c c' : LConst} (hw : c'.wt = true) (h : c'.ty = c.ty)
@@ -105,9 +107,11 @@ public theorem constVal_rationalConst (r : Rat) :
   · rfl
   · exact absurd rfl ‹_›
 
-/-- The value of a string literal at the string sort is the string itself. -/
-public theorem constVal_strConst (x : Strata.SmtStr) :
-    constVal tcInterp opInterp .string (.strConst x) = some x := by
+/-- The value of a string literal of carrier `c` at the sort of the strings of `c` is the
+    string itself. -/
+public theorem constVal_strConst (c : Strata.Str.Carrier) (x : Strata.Str.StrOf c) :
+    constVal tcInterp opInterp (.strOf c) (.strConst c x) =
+      some (SortDenote.ofStrOf tcInterp c x) := by
   unfold constVal; split
   · rfl
   · exact absurd rfl ‹_›
@@ -193,7 +197,7 @@ public theorem constVal_denoteConst (vt : TyVarVal) {c : LConst} (h : c.wt = tru
   | boolConst b => exact constVal_boolConst b
   | intConst i => exact constVal_intConst i
   | rationalConst r => exact constVal_rationalConst r
-  | strConst x => exact constVal_strConst x
+  | strConst c x => exact constVal_strConst c x
   | bitvecConst n b => exact constVal_bitvecConst n b
   | mapConst k v d es =>
     simp only [denoteConst, denoteCollection, h, dite_true]
@@ -266,13 +270,23 @@ public theorem constVal_injective : ∀ {s : LSort} (a b : LConst) {x : SortDeno
     rw [constVal_rationalConst] at ha hb
     exact congrArg _ (Strata.Util.Real.ofRat_inj.mp
       ((Option.some.inj ha).trans (Option.some.inj hb).symm))
-  | s, .strConst i, b, x, _, _, ha, hb => by
+  | s, .strConst c i, b, x, _, _, ha, hb => by
     have hsb := constVal_sort hb
-    obtain rfl : s = .string := (constVal_sort ha).symm
-    cases b <;> simp [LConst.sort] at hsb <;>
-      try (have := (constVal_dataConst_some hb).2; simp_all [LSort.isDataSort]; done)
-    rw [constVal_strConst] at ha hb
-    exact congrArg _ ((Option.some.inj ha).trans (Option.some.inj hb).symm)
+    obtain rfl : s = .strOf c := (constVal_sort ha).symm
+    cases b with
+    | strConst d j =>
+      have hcd : d = c := by
+        simp only [LConst.sort, LSort.tcons.injEq, and_true] at hsb
+        cases c <;> cases d <;> simp_all [strTyName]
+      subst hcd
+      rw [constVal_strConst] at ha hb
+      have hij := (Option.some.inj ha).trans (Option.some.inj hb).symm
+      congr 1
+      cases d <;> exact hij
+    | dataConst =>
+      have := (constVal_dataConst_some hb).2
+      cases c <;> simp_all [LSort.isDataSort, LSort.strOf, strTyName]
+    | _ => simp [LConst.sort] at hsb
   | s, .bitvecConst n i, b, x, _, _, ha, hb => by
     have hsb := constVal_sort hb
     obtain rfl : s = .bitvec n := (constVal_sort ha).symm

@@ -57,7 +57,7 @@ mutual
     LConst.toLExprApp md
       (.op md ⟨n, default⟩ (some (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy))))) es
   | .intConst i => .const md (.intConst i)
-  | .strConst x => .const md (.strConst x)
+  | .strConst c x => .const md (.strConst c x)
   | .rationalConst r => .const md (.rationalConst r)
   | .bitvecConst n b => .const md (.bitvecConst n b)
   | .boolConst b => .const md (.boolConst b)
@@ -109,7 +109,7 @@ mutual
 /-- Whether every datatype value in a constant names a constructor of `F` at its ground signature
     (`Factory.isGroundConstr`). -/
 @[expose] def LConst.ctorsIn (F : Factory T) : LConst → Bool
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
   | .mapConst _ _ d ⟨es⟩ => d.ctorsIn F && LConst.ctorsInEntries F es
   | .sequenceConst _ ⟨es⟩ => LConst.ctorsInElems F es
   | .dataConst n as s ⟨es⟩ => F.isGroundConstr n as s && LConst.ctorsInElems F es
@@ -154,7 +154,7 @@ mutual
     (`LSort.mkArrow sort argSorts`), from `n` to `f n srt`. -/
 @[expose] def LConst.renameData (f : String → LSort → String) : LConst → LConst
   | .intConst i => .intConst i
-  | .strConst x => .strConst x
+  | .strConst c x => .strConst c x
   | .rationalConst r => .rationalConst r
   | .bitvecConst n b => .bitvecConst n b
   | .boolConst b => .boolConst b

@@ -184,13 +184,13 @@ private def backslashUStringError : String :=
 
 open LTy.Syntax in
 #guard match @LExprT.toGotoExpr TestParams.mono _
-    (.const ⟨(), mty[string]⟩ (.strConst (Strata.SmtStr.ofString! "é"))) with
+    (.const ⟨(), mty[string]⟩ (.strConst .smt (Strata.SmtStr.ofString! "é"))) with
   | .error e => toString e == nonAsciiStringError
   | .ok _ => false
 
 open LTy.Syntax in
 #guard match @LExprT.toGotoExpr TestParams.mono _
-    (.const ⟨(), mty[string]⟩ (.strConst (Strata.SmtStr.ofString! "\\u{61}"))) with
+    (.const ⟨(), mty[string]⟩ (.strConst .smt (Strata.SmtStr.ofString! "\\u{61}"))) with
   | .error e => toString e == backslashUStringError
   | .ok _ => false
 

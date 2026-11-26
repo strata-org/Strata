@@ -99,9 +99,10 @@ inductive LConst : Type where
   /-- An unbounded integer constant. -/
   | intConst (i: Int)
 
-  /-- A string constant: an SMT-LIB 2.6 string (`Strata.SmtStr`), a sequence of code points
-  below `0x30000`, surrogates included. -/
-  | strConst (s: Strata.SmtStr)
+  /-- A string constant of carrier `c`: a sequence of naturals each below `c`'s bound
+  (`Strata.Str.StrOf c`). Its type is `LMonoTy.strOf c`; the strings of `Strata.Str.Carrier.smt`
+  are SMT-LIB 2.6 strings (`Strata.SmtStr`), Core's `smtString`. -/
+  | strConst (c : Strata.Str.Carrier) (s : Strata.Str.StrOf c)
 
   /-- A literal of type `real`. Literals are exact rationals because every real
   written in Strata's finite literal notation (a decimal or `frac{n, d}`) is
@@ -147,8 +148,11 @@ does not support the nested occurrences of `LConst` in `Array`. -/
 def decEqConst : (a b : LConst) → Decidable (a = b)
   | .intConst i, .intConst j =>
     if h : i = j then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
-  | .strConst i, .strConst j =>
-    if h : i = j then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
+  | .strConst c i, .strConst d j =>
+    if hc : c = d then
+      if h : hc ▸ i = j then isTrue (by subst hc h; rfl)
+      else isFalse (by intro e; cases e; exact h rfl)
+    else isFalse (by intro e; cases e; exact hc rfl)
   | .rationalConst i, .rationalConst j =>
     if h : i = j then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
   | .bitvecConst n i, .bitvecConst n' j =>
@@ -179,26 +183,26 @@ def decEqConst : (a b : LConst) → Decidable (a = b)
       | isTrue h' => isTrue (by obtain ⟨rfl, rfl, rfl⟩ := h; subst h'; rfl)
       | isFalse h' => isFalse (by intro e; cases e; exact h' rfl)
     else isFalse (by intro e; cases e; exact h ⟨rfl, rfl, rfl⟩)
-  | .intConst _, .strConst _ | .intConst _, .rationalConst _ | .intConst _, .bitvecConst ..
+  | .intConst _, .strConst .. | .intConst _, .rationalConst _ | .intConst _, .bitvecConst ..
   | .intConst _, .boolConst _ | .intConst _, .mapConst .. | .intConst _, .sequenceConst ..
-  | .strConst _, .intConst _ | .strConst _, .rationalConst _ | .strConst _, .bitvecConst ..
-  | .strConst _, .boolConst _ | .strConst _, .mapConst .. | .strConst _, .sequenceConst ..
-  | .rationalConst _, .intConst _ | .rationalConst _, .strConst _
+  | .strConst .., .intConst _ | .strConst .., .rationalConst _ | .strConst .., .bitvecConst ..
+  | .strConst .., .boolConst _ | .strConst .., .mapConst .. | .strConst .., .sequenceConst ..
+  | .rationalConst _, .intConst _ | .rationalConst _, .strConst ..
   | .rationalConst _, .bitvecConst .. | .rationalConst _, .boolConst _
   | .rationalConst _, .mapConst .. | .rationalConst _, .sequenceConst ..
-  | .bitvecConst .., .intConst _ | .bitvecConst .., .strConst _
+  | .bitvecConst .., .intConst _ | .bitvecConst .., .strConst ..
   | .bitvecConst .., .rationalConst _ | .bitvecConst .., .boolConst _
   | .bitvecConst .., .mapConst .. | .bitvecConst .., .sequenceConst ..
-  | .boolConst _, .intConst _ | .boolConst _, .strConst _ | .boolConst _, .rationalConst _
+  | .boolConst _, .intConst _ | .boolConst _, .strConst .. | .boolConst _, .rationalConst _
   | .boolConst _, .bitvecConst .. | .boolConst _, .mapConst .. | .boolConst _, .sequenceConst ..
-  | .mapConst .., .intConst _ | .mapConst .., .strConst _ | .mapConst .., .rationalConst _
+  | .mapConst .., .intConst _ | .mapConst .., .strConst .. | .mapConst .., .rationalConst _
   | .mapConst .., .bitvecConst .. | .mapConst .., .boolConst _ | .mapConst .., .sequenceConst ..
-  | .sequenceConst .., .intConst _ | .sequenceConst .., .strConst _
+  | .sequenceConst .., .intConst _ | .sequenceConst .., .strConst ..
   | .sequenceConst .., .rationalConst _ | .sequenceConst .., .bitvecConst ..
   | .sequenceConst .., .boolConst _ | .sequenceConst .., .mapConst ..
-  | .dataConst .., .intConst _ | .dataConst .., .strConst _ | .dataConst .., .rationalConst _
+  | .dataConst .., .intConst _ | .dataConst .., .strConst .. | .dataConst .., .rationalConst _
   | .dataConst .., .bitvecConst .. | .dataConst .., .boolConst _ | .dataConst .., .mapConst ..
-  | .dataConst .., .sequenceConst .. | .intConst _, .dataConst .. | .strConst _, .dataConst ..
+  | .dataConst .., .sequenceConst .. | .intConst _, .dataConst .. | .strConst .., .dataConst ..
   | .rationalConst _, .dataConst .. | .bitvecConst .., .dataConst .. | .boolConst _, .dataConst ..
   | .mapConst .., .dataConst .. | .sequenceConst .., .dataConst .. =>
     isFalse (by intro e; cases e)
@@ -425,14 +429,19 @@ def LExpr.exist {T : LExprParamsT} (m : T.base.Metadata) (name : String) (ty : O
 def LExpr.intConst (m : T.base.Metadata) (n: Int) : LExpr T := .const m <| LConst.intConst n
 @[expose, match_pattern]
 def LExpr.strConst (m : T.base.Metadata) (s: Strata.SmtStr) : LExpr T :=
-  .const m <| LConst.strConst s
+  .const m <| LConst.strConst .smt s
+
+/-- The string constant `s` of carrier `c`. -/
+@[expose, match_pattern]
+def LExpr.strConstOf (m : T.base.Metadata) (c : Strata.Str.Carrier) (s : Strata.Str.StrOf c) :
+    LExpr T := .const m <| LConst.strConst c s
 
 /-- The string constant of a Lean string known to be in SMT-LIB's alphabet (no code point at or
     above `0x30000`), such as a literal the code writes. Not for input: use
     `Strata.SmtStr.ofString?` and fail on `none`. -/
 @[expose]
 def LExpr.strConst! (m : T.base.Metadata) (s: String) : LExpr T :=
-  .const m <| LConst.strConst (Strata.SmtStr.ofString! s)
+  .const m <| LConst.strConst .smt (Strata.SmtStr.ofString! s)
 @[expose, match_pattern]
 def LExpr.rationalConst (m : T.base.Metadata) (r: Rat) : LExpr T := .const m <| LConst.rationalConst r
 @[expose, match_pattern]
@@ -473,7 +482,7 @@ value. -/
 @[expose]
 def LConst.sort : LConst → LSort
   | .intConst _ => .int
-  | .strConst _ => .string
+  | .strConst c _ => .strOf c
   | .bitvecConst n _ => .bitvec n
   | .rationalConst _ => .real
   | .boolConst _ => .bool
@@ -488,7 +497,7 @@ it has a datatype sort (`LSort.isDataSort`) and one well-typed argument of each 
 sorts. Primitive constants are always well typed. -/
 @[expose]
 def LConst.wt : LConst → Bool
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
   | .mapConst k v d ⟨es⟩ => d.wt && decide (d.sort = v) && LConst.wtEntries k v es
   | .sequenceConst a ⟨es⟩ => LConst.wtElems a es
   | .dataConst _ as s ⟨es⟩ => s.isDataSort && LConst.wtArgs as es
@@ -518,7 +527,7 @@ those of its default, keys, values and elements, and for a datatype value those 
 arguments. -/
 @[expose]
 def LConst.size : LConst → Nat
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => 1
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => 1
   | .mapConst _ _ d ⟨es⟩ => 1 + d.size + LConst.sizeEntries es
   | .sequenceConst _ ⟨es⟩ => 1 + LConst.sizeElems es
   | .dataConst _ _ _ ⟨es⟩ => 1 + LConst.sizeElems es
@@ -538,7 +547,7 @@ mutual
 /-- Whether a constant is or contains a datatype value (`LConst.dataConst`). -/
 @[expose]
 def LConst.hasData : LConst → Bool
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => false
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => false
   | .mapConst _ _ d ⟨es⟩ => d.hasData || LConst.hasDataEntries es
   | .sequenceConst _ ⟨es⟩ => LConst.hasDataElems es
   | .dataConst .. => true
@@ -560,7 +569,7 @@ mutual
 at these. -/
 @[expose]
 def LConst.dataOps : LConst → List (String × LSort)
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => []
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => []
   | .mapConst _ _ d ⟨es⟩ => d.dataOps ++ LConst.dataOpsEntries es
   | .sequenceConst _ ⟨es⟩ => LConst.dataOpsElems es
   | .dataConst n as s ⟨es⟩ => (n, LSort.mkArrow s as) :: LConst.dataOpsElems es
@@ -589,7 +598,7 @@ collection is expected.
 def LConst.ty (c: LConst) : LMonoTy :=
   match c with
   | .intConst _ => .int
-  | .strConst _ => .string
+  | .strConst c _ => .strOf c
   | .bitvecConst n _ => .bitvec n
   | .rationalConst _ => .real
   | .boolConst _ => .bool
@@ -606,7 +615,7 @@ sort.
 def LConst.tyName (c: LConst) : String :=
   match c with
   | .intConst _ => "int"
-  | .strConst _ => "string"
+  | .strConst c _ => strTyName c
   | .bitvecConst _ _ => "bitvec"
   | .rationalConst _ => "real"
   | .boolConst _ => "bool"
@@ -621,7 +630,8 @@ Get type name of a constant `c` as a Format (e.g. "Integers")
 def LConst.tyNameFormat (c: LConst) : Format :=
   match c with
   | .intConst _ => f!"Integers"
-  | .strConst _ => f!"Strings"
+  | .strConst .smt _ => f!"Strings"
+  | .strConst c _ => f!"Strings ({strTyName c})"
   | .bitvecConst n _ => f!"Bit vectors of size {n}"
   | .rationalConst _ => f!"Reals"
   | .boolConst _ => f!"Booleans"
@@ -1007,6 +1017,15 @@ def denoteString {T : LExprParams} (e : LExpr T.mono) : Option Strata.SmtStr :=
   | .strConst _ s => some s
   | _ => none
 
+/--
+If `e` is an `LExpr` string of carrier `c`, then denote that into a `Strata.Str.StrOf c`.
+-/
+def denoteStrOf {T : LExprParams} (c : Strata.Str.Carrier) (e : LExpr T.mono) :
+    Option (Strata.Str.StrOf c) :=
+  match e with
+  | .const _ (.strConst d s) => if h : d = c then some (h ▸ s) else none
+  | _ => none
+
 def mkApp {T : LExprParamsT} (m : T.base.Metadata) (fn : LExpr T) (args : List (LExpr T)) : LExpr T :=
   match args with
   | [] => fn
@@ -1157,7 +1176,8 @@ mutual
 applied to its arguments, `f(a₁, …)`, or `f` without arguments. -/
 def LConst.toStr : LConst → String
   | .intConst i => toString i
-  | .strConst s => s.toString?.getD s.toLiteral
+  | .strConst .smt s => (Strata.SmtStr.toString? s).getD (Strata.SmtStr.toLiteral s)
+  | .strConst c s => strTyName c ++ toString s.val
   | .rationalConst r => toString r
   | .bitvecConst _ b => toString (b.toNat)
   | .boolConst b => toString b
@@ -1339,8 +1359,8 @@ meta def elabLConstMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
         SMT-LIB's string alphabet"
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    let lconstVal ← mkAppM ``LConst.strConst
-      #[Lean.mkApp (Lean.mkConst ``Strata.SmtStr.ofString!) (Lean.mkStrLit s)]
+    let lconstVal ← mkAppM ``LConst.strConst #[Lean.mkConst ``Strata.Str.Carrier.smt,
+      Lean.mkApp (Lean.mkConst ``Strata.SmtStr.ofString!) (Lean.mkStrLit s)]
     return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
   | _ => throwUnsupportedSyntax
 

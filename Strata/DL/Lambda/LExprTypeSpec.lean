@@ -124,11 +124,11 @@ inductive HasType {T: LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta] (C
             C.knownTypes.containsName "real" →
             HasType C Γ (.rationalConst m r) (.forAll [] .real)
 
-  /-- A string constant has type `.string` if `string` is a known type in this
-  context. -/
-  | tstr_const : ∀ Γ m s,
-            C.knownTypes.containsName "string" →
-            HasType C Γ (.strConst m s) (.forAll [] .string)
+  /-- A string constant of carrier `c` has type `.strOf c` if that type (`string` for SMT-LIB's
+  strings) is a known type in this context. -/
+  | tstr_const : ∀ Γ m c s,
+            C.knownTypes.containsName (strTyName c) →
+            HasType C Γ (.strConstOf m c s) (.forAll [] (.strOf c))
 
   /-- A bit vector constant of size `n` has type `.bitvec n` if `bitvec` is a
   known type in this context. -/
@@ -1139,7 +1139,7 @@ theorem HasType_FindEq (C : LContext T) (Γ Ξ : TContext T.IDMeta)
   | tbool_const Γ m b h => exact .tbool_const Ξ m b h
   | tint_const Γ m n h => exact .tint_const Ξ m n h
   | treal_const Γ m r h => exact .treal_const Ξ m r h
-  | tstr_const Γ m s h => exact .tstr_const Ξ m s h
+  | tstr_const Γ m c s h => exact .tstr_const Ξ m c s h
   | tbitvec_const Γ m n b h => exact .tbitvec_const Ξ m n b h
   | tmap_const Γ m k v d es h hw => exact .tmap_const Ξ m k v d es h hw
   | tseq_const Γ m a es h hw => exact .tseq_const Ξ m a es h hw
@@ -5820,7 +5820,7 @@ private theorem resolveAux_HasType_fits :
       | boolConst b => exact HasType.tbool_const _ _ _ h_known
       | intConst i => exact HasType.tint_const _ _ _ h_known
       | rationalConst r => exact HasType.treal_const _ _ _ h_known
-      | strConst s => exact HasType.tstr_const _ _ _ h_known
+      | strConst c s => exact HasType.tstr_const _ _ _ _ h_known
       | bitvecConst n b => exact HasType.tbitvec_const _ _ _ _ h_known
       | mapConst k v d es => exact HasType.tmap_const _ _ _ _ _ _ h_known h_wt
       | sequenceConst a es => exact HasType.tseq_const _ _ _ _ h_known h_wt
@@ -6543,7 +6543,7 @@ private theorem HasType_transfer_empty_scope
   | tbool_const _ m b h_known => exact HasType.tbool_const _ m b h_known
   | tint_const _ m n h_known => exact HasType.tint_const _ m n h_known
   | treal_const _ m r h_known => exact HasType.treal_const _ m r h_known
-  | tstr_const _ m s h_known => exact HasType.tstr_const _ m s h_known
+  | tstr_const _ m c s h_known => exact HasType.tstr_const _ m c s h_known
   | tbitvec_const _ m n b h_known => exact HasType.tbitvec_const _ m n b h_known
   | tmap_const _ m k v d es h_known hw => exact HasType.tmap_const _ m k v d es h_known hw
   | tseq_const _ m a es h_known hw => exact HasType.tseq_const _ m a es h_known hw

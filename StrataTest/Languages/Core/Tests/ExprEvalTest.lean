@@ -147,6 +147,15 @@ def checkFactoryOps (verbose:Bool): IO Unit := do
     if ¬ e.typeArgs.isEmpty then
       print "- Has non-empty type arguments, skipping..."
       continue
+    -- The strings of the carriers other than SMT-LIB's, and the validity predicates and
+    -- conversions, have no SMT encoding yet (the encoder refuses them), so the functions over
+    -- them (`CpStr.Length`, `Str.Scalar`, …) are checked against their Lean definitions in
+    -- `CarrierStringTests` instead of against the solver.
+    else if Core.strExtraFuncNames.contains e.name.name ||
+        (e.output :: e.inputs.map (·.snd)).any fun t =>
+          t matches .cpString | .u16String | .u8String | .u32String then
+      print "- Over a string type without an SMT encoding, skipping..."
+      continue
     else
       let cnt := 5
       let mut unsupported := false

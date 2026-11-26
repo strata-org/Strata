@@ -112,12 +112,18 @@ theorem den_int {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMon
     (LExpr.denote tc op fv vt bv (.const m (.intConst i)) .int h : Int) = i :=
   denote_intConst _ _ _ _ _ _
 
-/-- A string literal denotes its value. -/
+/-- A string literal of carrier `c` denotes its string. -/
 theorem den_str {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
-    (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {x : Strata.SmtStr}
-    (h : LExpr.HasTypeA Δ (.const m (.strConst x) : Expression.Expr) .string) :
-    (LExpr.denote tc op fv vt bv (.const m (.strConst x)) .string h : Strata.SmtStr) = x :=
-  denote_strConst _ _ _ _ _ _
+    (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {c : Strata.Str.Carrier} {x : Strata.Str.StrOf c}
+    (h : LExpr.HasTypeA Δ (.const m (.strConst c x) : Expression.Expr) (.strOf c)) :
+    LExpr.denote tc op fv vt bv (.const m (.strConst c x)) (.strOf c) h =
+      SortDenote.ofStrOf tc c x :=
+  denote_strConstOf _ _ _ _ _ _
+
+/-- Two strings of carrier `c` with the same value are the same string. -/
+theorem ofStrOf_injective {c : Strata.Str.Carrier} {x y : Strata.Str.StrOf c}
+    (h : SortDenote.ofStrOf tc c x = SortDenote.ofStrOf tc c y) : x = y := by
+  cases c <;> exact h
 
 /-- A rational literal denotes its value as a real number. -/
 theorem den_real {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}

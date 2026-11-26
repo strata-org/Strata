@@ -468,7 +468,15 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
   | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Core.Expression.Expr)
   | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr)
   | .forAll [] (.tcons "string" []) =>
-    some (.const Core.valueLoc (.strConst Strata.SmtStr.empty) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .smt Strata.SmtStr.empty) : Core.Expression.Expr)
+  | .forAll [] (.tcons "cpString" []) =>
+    some (.const Core.valueLoc (.strConst .codePoints (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+  | .forAll [] (.tcons "u16String" []) =>
+    some (.const Core.valueLoc (.strConst .units (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+  | .forAll [] (.tcons "u8String" []) =>
+    some (.const Core.valueLoc (.strConst .bytes (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+  | .forAll [] (.tcons "u32String" []) =>
+    some (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
   | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
   | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
   | t@(.forAll [] (.tcons n [])) =>

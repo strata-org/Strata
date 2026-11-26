@@ -13,8 +13,8 @@ public import Strata.DL.Str.CarrierProps
 Key theorems: `encodeUtf16_decodeUtf16` (decoding then encoding is the identity on
 every unit string), `decodeUtf16_injective`, `decodeUtf16_encodeUtf16` (encoding then
 decoding is the identity on code-point strings with no high surrogate directly before a
-low one), `decodeUtf16_encodeUtf16_pair` (the round trip that fails), and
-`encodeUtf16_wf`. -/
+low one), `decodeUtf16_encodeUtf16_pair` (the round trip that fails), `encodeUtf16_wf` and
+`decodeUtf16_wf`. -/
 
 @[expose] public section
 
@@ -182,6 +182,25 @@ theorem encodeUtf16_wf {cs : List Nat} (h : Carrier.codePoints.wf cs = true) :
       exact (units_wf_cons_iff c []).mpr ⟨hsmall, rfl⟩
     · rw [utf16Units_of_ge hsmall]
       refine (units_wf_cons_iff _ _).mpr ⟨by omega, (units_wf_cons_iff _ _).mpr ⟨by omega, rfl⟩⟩
+
+/-- Every UTF-16 decoding of a unit string is a code-point string: a unit is below `0x10000`, and
+    a joined pair is at most `0x10FFFF`. -/
+theorem decodeUtf16_wf : ∀ {us : List Nat}, Carrier.units.wf us = true →
+    Carrier.codePoints.wf (decodeUtf16 us) = true
+  | [], _ => rfl
+  | [u], h => by
+    have hu := ((units_wf_cons_iff u []).mp h).1
+    exact (codePoints_wf_cons_iff u []).mpr ⟨by omega, rfl⟩
+  | u :: v :: rest, h => by
+    obtain ⟨hu, h'⟩ := (units_wf_cons_iff u _).mp h
+    obtain ⟨_, hrest⟩ := (units_wf_cons_iff v _).mp h'
+    unfold decodeUtf16
+    split
+    · rename_i hpair
+      simp only [isHighSurrogate, isLowSurrogate, Bool.and_eq_true, decide_eq_true_eq] at hpair
+      refine (codePoints_wf_cons_iff _ _).mpr ⟨?_, decodeUtf16_wf hrest⟩
+      unfold joinSurrogates; omega
+    · exact (codePoints_wf_cons_iff _ _).mpr ⟨by omega, decodeUtf16_wf h'⟩
 
 end Strata.Str
 

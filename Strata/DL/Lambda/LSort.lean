@@ -39,6 +39,8 @@ protected abbrev LSort.int : LSort := .tcons "int" []
 protected abbrev LSort.real : LSort := .tcons "real" []
 /-- The string sort. -/
 protected abbrev LSort.string : LSort := .tcons "string" []
+/-- The sort of the strings of carrier `c`. -/
+protected abbrev LSort.strOf (c : Strata.Str.Carrier) : LSort := .tcons (strTyName c) []
 /-- The sort `Map k v` of the total maps from `k` to `v`. -/
 protected abbrev LSort.map (k v : LSort) : LSort := .tcons "Map" [k, v]
 /-- The sort `Sequence a` of the finite sequences of `a`. -/
@@ -91,18 +93,21 @@ where
   | s :: ss => .tcons "arrow" [s, LSort.mkArrow ret ss]
 
 /-- Whether a sort can be the sort of a datatype value (`LConst.dataConst`): a type
-constructor other than the built-in `bool`, `int`, `real`, `string`, `arrow`, `Map` and
-`Sequence`. -/
+constructor other than the built-in `bool`, `int`, `real`, the five string types (`string`,
+`cpString`, `u16String`, `u8String`, `u32String`), `arrow`, `Map` and `Sequence`. -/
 @[expose] public def LSort.isDataSort : LSort → Bool
-  | .tcons name _ => !["bool", "int", "real", "string", "arrow", "Map", "Sequence"].contains name
+  | .tcons name _ => !["bool", "int", "real", "string", "cpString", "u16String", "u8String",
+      "u32String", "arrow", "Map", "Sequence"].contains name
   | .bitvec _ => false
 
 /-- Whether syntactic equality of well-typed constants of a sort is semantic equality: the sorts
-built from `bool`, `int`, `real`, `string`, `bitvec n` and `Sequence`. A map literal is not
+built from `bool`, `int`, `real`, the five string types, `bitvec n` and `Sequence`. A map literal is not
 canonical (two different literals can denote the same map, e.g. when the key sort is finite),
 nor is a datatype value (`LConst.dataConst`), whose operator need not be a constructor. -/
 @[expose] public def LSort.litCanonical : LSort → Bool
-  | .tcons "bool" [] | .tcons "int" [] | .tcons "real" [] | .tcons "string" [] => true
+  | .tcons "bool" [] | .tcons "int" [] | .tcons "real" [] => true
+  | .tcons "string" [] | .tcons "cpString" [] | .tcons "u16String" [] | .tcons "u8String" []
+  | .tcons "u32String" [] => true
   | .bitvec _ => true
   | .tcons "Sequence" [a] => litCanonical a
   | _ => false
