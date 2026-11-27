@@ -494,24 +494,24 @@ variable {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReas
 
 /-! ## The driver under `obs.run` -/
 
-/-- At fuel `0`, `runInterp` on a non-terminal, non-exiting configuration runs to the
+/-- At fuel `0`, `runInterp.go` on a non-terminal, non-exiting configuration runs to the
     fuel-exhaustion error with the state unchanged. -/
-theorem obs_run_zero (obs : InterpObs P m) (stepCmd : StepCmdM P CmdT m)
+theorem obs_run_zero (obs : InterpObs P m) (stepCmd : StepCmdM P CmdT m) (bound : Nat)
     (cfg : IConfig P CmdT) (cfgr : obs.Cfg) (st : obs.St)
     (hnt : ∀ e, cfg ≠ .terminal e) (hex : ∀ l e, cfg ≠ .exiting l e) :
-    obs.run (runInterp stepCmd 0 cfg) cfgr st = (.error .replayFuelExhausted, st) := by
+    obs.run (runInterp.go stepCmd bound 0 cfg) cfgr st = (.error .replayFuelExhausted, st) := by
   cases cfg <;> simp_all!
 
-/-- At successor fuel, `runInterp` on a non-terminal, non-exiting configuration runs one
-    `stepInterp` step, then continues from the resulting configuration and state, stopping at
-    the first error. -/
+/-- At successor fuel, `runInterp.go` on a non-terminal, non-exiting configuration runs one
+    `stepInterp` step at the bound, then continues from the resulting configuration and state,
+    stopping at the first error. -/
 theorem obs_run_succ (obs : InterpObs P m) (stepCmd : StepCmdM P CmdT m)
-    (fuel : Nat) (cfg : IConfig P CmdT) (cfgr : obs.Cfg) (st : obs.St)
+    (bound fuel : Nat) (cfg : IConfig P CmdT) (cfgr : obs.Cfg) (st : obs.St)
     (hnt : ∀ e, cfg ≠ .terminal e) (hex : ∀ l e, cfg ≠ .exiting l e) :
-    obs.run (runInterp stepCmd (fuel + 1) cfg) cfgr st
-      = (match obs.run (stepInterp stepCmd (fuel + 1) cfg) cfgr st with
-         | (.ok next, s) => obs.run (runInterp stepCmd fuel next) cfgr s
-         | (.error e, s) => (.error e, s)) := by grind [runInterp_succ_nonterminal]
+    obs.run (runInterp.go stepCmd bound (fuel + 1) cfg) cfgr st
+      = (match obs.run (stepInterp stepCmd bound cfg) cfgr st with
+         | (.ok next, s) => obs.run (runInterp.go stepCmd bound fuel next) cfgr s
+         | (.error e, s) => (.error e, s)) := by grind [runInterp.go_succ_nonterminal]
 
 end
 end Imperative
@@ -536,7 +536,8 @@ theorem obs_runInterp_ok_final (obs : InterpObs P m) {CmdT : Type} [CmdDefs P Cm
       obs.run (runInterp stepCmd fuel cfg) cfgr st = (.ok cfg', st') →
       (∃ e, cfg' = .terminal e) ∨ (∃ l e, cfg' = .exiting l e) := by
   intro F c _ _ s _ h
-  fun_induction runInterp stepCmd F c generalizing s <;> grind
+  unfold runInterp at h
+  fun_induction runInterp.go stepCmd F F c generalizing s <;> grind
 
 omit [HasBoolOps P] [HasFvar P] [DecidableEq P.Ident] in
 /-- Emitting a list of events prepends exactly that list to the trace. -/

@@ -32,10 +32,10 @@ guard is evaluated with `InterpLang.boundedEval`, the same bounded evaluator
 
 Fuel bounds the total number of steps (hence back-edges/loops): each step
 consumes one unit, and `0` fuel on a non-terminal config throws
-`replayFuelExhausted`, exactly as the structured `runInterp` does.  Unlike
-`runInterp`, which evaluates at the fuel left, `runInterpCFG` evaluates every step at
-the fuel the run starts with (its loop `go` keeps that fuel while it counts the steps left),
-so whether a step's guard or command evaluates does not depend on how much fuel is left. -/
+`replayFuelExhausted`, exactly as the structured `runInterp` does.  Like
+`runInterp`, `runInterpCFG` evaluates every step at the fuel the run starts with (its loop
+`go` keeps that fuel while it counts the steps left), so whether a step's guard or command
+evaluates does not depend on how much fuel is left. -/
 
 namespace Imperative
 

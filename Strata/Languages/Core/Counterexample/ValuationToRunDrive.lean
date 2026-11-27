@@ -52,10 +52,10 @@ variable {d : Nat}
 
 /-! ### Block runs preserve the inner run's trace
 
-Running `.block l frame inner` steps `inner` at the block's current fuel and re-wraps the
-result under the frame extended by the inner step's recorded names, and the terminal/exiting
-exit step leaves `ReplayState` (hence `traceRev`) untouched, so the block run records exactly
-the `traceRev` of the standalone `inner` run at the same fuel, for every frame. -/
+Running `.block l frame inner` steps `inner` at the run's bound and re-wraps the result under
+the frame extended by the inner step's recorded names, and the terminal/exiting exit step
+leaves `ReplayState` (hence `traceRev`) untouched, so the block run records exactly the
+`traceRev` of the standalone `inner` run at the same bound and fuel, for every frame. -/
 
 /-- One `stepInterp` on a block whose inner is non-terminal/non-exiting steps the
     inner at the block's fuel and re-wraps it under the frame extended by the inner
@@ -71,22 +71,23 @@ private theorem stepInterp_block_reduce (π : String → Option Procedure) (fuel
   stepInterp_block_unfold_gen _ _ _ _ _ hnt1 hnt2
 
 /-- Running `.block l frame inner` records the same final `traceRev` as running `inner`,
-    at every fuel and for every frame. -/
-private theorem run_block_traceRev_eq (π : String → Option Procedure) (l : Option String) :
+    at every bound and fuel and for every frame. -/
+private theorem run_block_traceRev_eq (π : String → Option Procedure) (l : Option String)
+    (bound : Nat) :
     ∀ (F : Nat) (inner : IConfig Expression Command) (frame : ScopeFrame Expression)
       (cfg : ReplayCfg Expression) (st : ReplayState Expression),
-      (rrun (runInterp (replayStepCmd π d) F (.block l frame inner)) cfg st).2.traceRev
-        = (rrun (runInterp (replayStepCmd π d) F inner) cfg st).2.traceRev := by
+      (rrun (runInterp.go (replayStepCmd π d) bound F (.block l frame inner)) cfg st).2.traceRev
+        = (rrun (runInterp.go (replayStepCmd π d) bound F inner) cfg st).2.traceRev := by
   intro F
   induction F <;> intro inner frame cfg st
   case zero => cases inner <;> rfl
   case succ F ih =>
     cases inner
     case terminal | exiting =>
-      cases F <;> simp only [runInterp, stepInterp] <;> (try split) <;> rfl
+      cases F <;> simp only [runInterp.go, stepInterp] <;> (try split) <;> rfl
     all_goals
-      rw [runInterp_succ_block, stepInterp_block_reduce π _ _ _ _ (by simp) (by simp)]
-      simp only [runInterp, rrun, bind_assoc, pure_bind, replayM_run_bind]
+      rw [runInterp.go_succ_block, stepInterp_block_reduce π _ _ _ _ (by simp) (by simp)]
+      simp only [runInterp.go, rrun, bind_assoc, pure_bind, replayM_run_bind]
       split <;> simp only [ih, rrun]
 
 /-- **`init` fold witness.**  For a det-`init` `name := ev0` at `pre ++ · :: suf` in the
@@ -97,7 +98,7 @@ private theorem run_block_traceRev_eq (π : String → Option Procedure) (l : Op
 private theorem init_fold_witness
     (factory : @Lambda.Factory CoreLParams)
     (hWF : Lambda.FactoryWF factory)
-    (fb F' : Nat) (hfbF : fb ≤ F' + 2)
+    (fb F' : Nat) (hfbF : fb ≤ F')
     (name : CoreIdent) (ty : Expression.Ty) (ev0 : Expression.Expr)
     (pre suf : Imperative.PathCondition Expression)
     (store threaded σRun : RStore Expression)
@@ -111,7 +112,7 @@ private theorem init_fold_witness
     (hwfRun : RWellFormedStore σRun factory)
     (hmatch : ∀ x ∈ HasFvars.getFvars (P := Expression) ev0, ∀ w,
         threaded x = some w → σRun x = some w) :
-    ∃ v, evalBounded (F' + 2) factory σRun ev0 = some v
+    ∃ v, evalBounded F' factory σRun ev0 = some v
       ∧ ((InterpLang.ops (P := Expression)).isValue factory v
           && (InterpLang.ops (P := Expression)).hasType factory v ty) = true
       ∧ (∀ w, threaded name = some w → w = v)
@@ -126,12 +127,13 @@ private theorem init_fold_witness
 
 /-- **nondet-`ite` lift.**  Any property `Q` of the final `traceRev` of the selected arm
     block's run at fuel `F`, from the state after the oracle pops the branch Boolean, holds of
-    the final `traceRev` of the run of the sole nondet-`ite` `.stmts [ite] env` at `F + 2`,
-    when the oracle head is the Boolean selecting that arm (the two traces are equal). -/
+    the final `traceRev` of the run of the sole nondet-`ite` `.stmts [ite] env` at `F + 2`, at
+    the same bound, when the oracle head is the Boolean selecting that arm (the two traces are
+    equal). -/
 private theorem driveRecords_ite_lift_pred (Q : List (IEvent Expression) → Prop) (b : Bool)
     (thenSs elseSs : List (Stmt Expression Command)) (md : Imperative.MetaData Expression)
     (env : IEnv Expression) (cfg : ReplayCfg Expression) (st : ReplayState Expression)
-    (F : Nat) (rest : List Expression.Expr)
+    (bound F : Nat) (rest : List Expression.Expr)
     (hrem : st.remaining = (if b then HasBool.tt (P := Expression) else HasBool.ff (P :=
         Expression)) :: rest)
     (hval : ((InterpLang.ops (P := Expression)).isValue env.factory
@@ -139,32 +141,35 @@ private theorem driveRecords_ite_lift_pred (Q : List (IEvent Expression) → Pro
             && (InterpLang.ops (P := Expression)).hasType env.factory
               (if b then HasBool.tt (P := Expression) else HasBool.ff (P := Expression))
               (HasBool.boolTy (P := Expression))) = true)
-    (hinner : Q (rrun (runInterp (replayStepCmd (fun _ => none) d) F
+    (hinner : Q (rrun (runInterp.go (replayStepCmd (fun _ => none) d) bound F
         (.block .none (.opened env.store) (.stmts (if b then thenSs else elseSs) env)))
         cfg { st with
           remaining := rest
           usedRev := (if b then HasBool.tt (P := Expression) else HasBool.ff (P := Expression)) ::
             st.usedRev }).2.traceRev) :
-    Q (rrun (runInterp (replayStepCmd (fun _ => none) d) (F + 2)
+    Q (rrun (runInterp.go (replayStepCmd (fun _ => none) d) bound (F + 2)
         (.stmts [.ite .nondet thenSs elseSs md] env)) cfg st).2.traceRev := by
   have hseqs : ∀ (F : Nat) (inner : IConfig Expression Command) (k : Nat)
       (st : ReplayState Expression),
-      (rrun (runInterp (replayStepCmd (fun _ => none) d) F (.seqs inner k)) cfg st).2.traceRev
-        = (rrun (runInterp (replayStepCmd (fun _ => none) d) F inner) cfg st).2.traceRev := by
+      (rrun (runInterp.go (replayStepCmd (fun _ => none) d) bound F (.seqs inner k)) cfg
+          st).2.traceRev
+        = (rrun (runInterp.go (replayStepCmd (fun _ => none) d) bound F inner) cfg
+          st).2.traceRev := by
     intro F
     induction F <;> intro inner k st
     case zero => cases inner <;> rfl
     case succ F ih =>
-      rw [runInterp_succ_nonterminal (P := Expression) _ _ (.seqs inner k) (by simp) (by simp)]
+      rw [runInterp.go_succ_nonterminal (P := Expression) _ _ _ (.seqs inner k) (by simp)
+        (by simp)]
       cases inner
       case terminal e =>
-        cases k <;> simp only [stepInterp, pure_bind, ih, runInterp_terminal] <;>
-          cases F <;> simp only [runInterp, stepInterp, pure_bind] <;> rfl
+        cases k <;> simp only [stepInterp, pure_bind, ih, runInterp.go_terminal] <;>
+          cases F <;> simp only [runInterp.go, stepInterp, pure_bind] <;> rfl
       case exiting l e =>
-        cases k <;> simp only [stepInterp, pure_bind, ih, runInterp_exiting] <;>
-          cases F <;> simp only [runInterp, stepInterp, pure_bind] <;> rfl
+        cases k <;> simp only [stepInterp, pure_bind, ih, runInterp.go_exiting] <;>
+          cases F <;> simp only [runInterp.go, stepInterp, pure_bind] <;> rfl
       all_goals
-        rw [runInterp_succ_nonterminal (P := Expression) _ _ _ (by simp) (by simp)]
+        rw [runInterp.go_succ_nonterminal (P := Expression) _ _ _ _ (by simp) (by simp)]
         conv => lhs; rw [stepInterp.eq_def (P := Expression)]
         dsimp only
         simp only [rrun, bind_assoc]
@@ -174,8 +179,8 @@ private theorem driveRecords_ite_lift_pred (Q : List (IEvent Expression) → Pro
           cases a <;> simp only [pure_bind]
           all_goals first | exact (ih _ _ _).trans (ih _ _ _).symm | exact ih _ _ _
         · rfl
-  rw [runInterp_succ_stmts, rrun_bind_ok _ _ _ _ _ _ (rfl), hseqs,
-    runInterp_succ_stmt (P := Expression)]
+  rw [runInterp.go_succ_stmts, rrun_bind_ok _ _ _ _ _ _ (rfl), hseqs,
+    runInterp.go_succ_stmt (P := Expression)]
   cases b <;> rwa [rrun_bind_ok _ _ _ _ _ _ (by
       first
         | exact step_ite_nondet_false_run _ _ _ _ _ _ _ _ _ hrem hval
@@ -202,12 +207,12 @@ private theorem convertMetaDataPropertyType_ne_cover (md : Imperative.MetaData E
 
 /-- **The reachability drive.**  For a step of the `extractGoLinked` walk over `ss` that
     produces the pair `(obligation, link)` (it is in the result `arr` but not in the
-    accumulator `acc`), running `.stmts ss env'` at any fuel `F ≥ Block.stepBudget ss + fb`, from
-    a run store that agrees with `threaded` (`StoreAgreesThreaded`) and an oracle built
-    from the remaining events, records the target event followed (in `traceRev`) by a
-    prefix `pre`; `pre` is path-feasible whenever the threaded assumptions hold and the
-    initial trace is feasible; and the run store `σRun` at the target agrees with
-    `threaded`, is defined at the goal's free vars, and is well-formed. -/
+    accumulator `acc`), running `.stmts ss env'` at the bound `Ftop ≥ fb` and any fuel
+    `F ≥ Block.stepBudget ss`, from a run store that agrees with `threaded`
+    (`StoreAgreesThreaded`) and an oracle built from the remaining events, records the target
+    event followed (in `traceRev`) by a prefix `pre`; `pre` is path-feasible whenever the
+    threaded assumptions hold and the initial trace is feasible; and the run store `σRun` at
+    the target agrees with `threaded`, is defined at the goal's free vars, and is well-formed. -/
 private theorem drive_walk
     (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression)
@@ -242,12 +247,12 @@ private theorem drive_walk
       (∀ x, (env'.store.get x).isSome →
         x ∈ (PassiveUnit.forObligation link obligation).inputs.map (·.1)
           ∨ x ∈ allVarNames pc.consume) →
-      Block.stepBudget ss + fb ≤ F →
+      Block.stepBudget ss ≤ F →
       (cfg.interruptOn = fun _ => none) →
       ∃ (σRun : RStore Expression) (pre : List (IEvent Expression)),
         (targetEvent obligation factory σRun obligation.metadata :: pre)
-          <:+ (rrun (runInterp (replayStepCmd (fun _ => none) d) F (.stmts ss env')) cfg
-              st).2.traceRev
+          <:+ (rrun (runInterp.go (replayStepCmd (fun _ => none) d) Ftop F (.stmts ss env'))
+              cfg st).2.traceRev
         ∧ (AssumesHoldThreaded factory obligation threaded fb →
             PathFeasible Ftop st.traceRev → PathFeasible Ftop pre)
         ∧ StoreAgreesThreaded σRun threaded
@@ -287,7 +292,7 @@ private theorem drive_walk
     by_cases hEq : (obligation, link) = (obl, lnk)
     · rw [(Prod.mk.inj hEq).1]
       simp +zetaDelta only [targetEvent, convertMetaDataPropertyType_ne_cover, ↓reduceIte]
-      exact ⟨_, _, runInterp_traceRev_suffix _ _ _ {st with traceRev := _ :: st.traceRev},
+      exact ⟨_, _, runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: st.traceRev},
         fun _ => id, hagree, fun x h => hscoped.1 x (hfv h), hwf⟩
     · obtain ⟨σRun, pre, hsuf, hfeas, hrest⟩ :=
         ih _ _ _ {st with traceRev := _ :: st.traceRev} F _ hext hmem (by simp [hnotin, hEq])
@@ -319,7 +324,7 @@ private theorem drive_walk
     obtain rfl : evFuture = .branch b :: evTail := by simpa [← hevTail] using hevents
     rcases hor : eventsToOracle env.factory store evTail with _ | oracleTail <;>
       simp! only [eventsToOracle, eventChoice, hor, reduceCtorEq, Option.some.injEq] at horacle
-    rw [driveRecords_ite_lift_pred (· = _) b _ _ _ _ _ _ _ _ horacle.symm
+    rw [driveRecords_ite_lift_pred (· = _) b _ _ _ _ _ _ _ _ _ horacle.symm
         (by cases b <;> exact Bool.and_eq_true _ _ ▸ ⟨Lambda.isValue_const_true .., rfl⟩)
         rfl,
       run_block_traceRev_eq]
@@ -333,7 +338,7 @@ private theorem drive_walk
     simp only [allVarNames, ← hpre, List.flatMap_append, List.nodup_append] at hssaNodup hssaDisj
     cases value <;> simp only [WellScopedObl] at hscoped
     case' det ev0 =>
-      obtain ⟨v, heval, hvalTy, hmatchV, -⟩ := init_fold_witness _ hWF fb F (by omega)
+      obtain ⟨v, heval, hvalTy, hmatchV, -⟩ := init_fold_witness _ hWF fb Ftop hFtop
         _ _ _ _ _ _ _ _ (by simpa [← hpre] using hthreadFlat)
         (by grind)
         (fun h => by simpa [hscoped.2.1] using hscoped.1 name (hfv h))

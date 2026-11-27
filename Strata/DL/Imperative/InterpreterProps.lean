@@ -12,9 +12,9 @@ import all Strata.DL.Imperative.Interpreter
 Monad-generic equation lemmas for the engine of `Interpreter.lean` (`runInterp`,
 `stepInterp`, `stepBaseCmdStore`), so proofs can reason about a run one step at a time
 without unfolding the driver by hand. Key theorems: `runInterp_terminal`,
-`runInterp_exiting` and `runInterp_succ_nonterminal` (the driver at a stopping
-configuration and at successor fuel), `runInterp_zero_stmt` and `runInterp_succ_stmt` (the driver
-on a `.stmt` configuration at zero and successor fuel), the `stepInterp_*` equations for each
+`runInterp_exiting` and `runInterp.go_succ_nonterminal` (the driver at a stopping
+configuration and at successor fuel), `runInterp_zero_stmt` and `runInterp.go_succ_stmt` (the
+driver on a `.stmt` configuration at zero and successor fuel), the `stepInterp_*` equations for each
 configuration shape, and the `stepBaseCmdStore_*` equations for each base command. -/
 
 namespace Imperative
@@ -25,26 +25,38 @@ variable {P : PureExpr} {CmdT : Type} {m : Type → Type}
 variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] [CmdDefs P CmdT]
     [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
 
+/-- `runInterp.go` halts on a terminal configuration. -/
+@[simp] theorem runInterp.go_terminal (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
+    (env : IEnv P) : runInterp.go stepCmd bound fuel (.terminal env) = pure (.terminal env) := by
+  rw [runInterp.go]
+
+/-- `runInterp.go` halts on an exiting configuration. -/
+@[simp] theorem runInterp.go_exiting (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
+    (label : String) (env : IEnv P) :
+    runInterp.go stepCmd bound fuel (.exiting label env) = pure (.exiting label env) := by
+  rw [runInterp.go]
+
 /-- `runInterp` halts on a terminal configuration. -/
 @[simp] theorem runInterp_terminal (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
-    (env : IEnv P) : runInterp stepCmd fuel (.terminal env) = pure (.terminal env) := by
-  rw [runInterp]
+    (env : IEnv P) : runInterp stepCmd fuel (.terminal env) = pure (.terminal env) :=
+  runInterp.go_terminal stepCmd fuel fuel env
 
 /-- `runInterp` halts on an exiting configuration. -/
 @[simp] theorem runInterp_exiting (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
     (label : String) (env : IEnv P) :
-    runInterp stepCmd fuel (.exiting label env) = pure (.exiting label env) := by rw [runInterp]
+    runInterp stepCmd fuel (.exiting label env) = pure (.exiting label env) :=
+  runInterp.go_exiting stepCmd fuel fuel label env
 
 /-- `runInterp` out of fuel on a non-terminal configuration throws. -/
 theorem runInterp_zero_stmt (stepCmd : StepCmdM P CmdT m)
     (stmt : Stmt P CmdT) (env : IEnv P) :
     runInterp stepCmd 0 (.stmt stmt env) = throw .replayFuelExhausted := (rfl)
 
-/-- One driver step on a `.stmt` config at successor fuel: step once, then recurse. -/
-theorem runInterp_succ_stmt (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+/-- One driver step on a `.stmt` config at successor fuel: step once at the bound, then recurse. -/
+theorem runInterp.go_succ_stmt (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
     (stmt : Stmt P CmdT) (env : IEnv P) :
-    runInterp stepCmd (fuel + 1) (.stmt stmt env)
-      = stepInterp stepCmd (fuel + 1) (.stmt stmt env) >>= runInterp stepCmd fuel := (rfl)
+    runInterp.go stepCmd bound (fuel + 1) (.stmt stmt env)
+      = stepInterp stepCmd bound (.stmt stmt env) >>= runInterp.go stepCmd bound fuel := (rfl)
 
 /-- `stepInterp` on a base-`cmd` statement delegates to the command stepper. -/
 @[simp] theorem stepInterp_stmt_cmd (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
@@ -161,13 +173,14 @@ variable {P : PureExpr} {CmdT : Type}
 variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] [CmdDefs P CmdT]
     [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
 
-/-- At successor fuel, `runInterp` on a non-terminal, non-exiting configuration is one step bound
-    into the tail. -/
-theorem runInterp_succ_nonterminal {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+/-- At successor fuel, `runInterp.go` on a non-terminal, non-exiting configuration is one step at
+    the bound, then the run at the fuel left. -/
+theorem runInterp.go_succ_nonterminal {m : Type → Type} [Monad m] [InterpEffects P m]
+    [MonadExcept StopReason m] (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
     (cfg : IConfig P CmdT) (hnt : ∀ e, cfg ≠ .terminal e) (hex : ∀ l e, cfg ≠ .exiting l e) :
-    runInterp stepCmd (fuel + 1) cfg
-      = (stepInterp stepCmd (fuel + 1) cfg >>= runInterp stepCmd fuel) := by cases cfg <;> simp_all!
+    runInterp.go stepCmd bound (fuel + 1) cfg
+      = (stepInterp stepCmd bound cfg >>= runInterp.go stepCmd bound fuel) := by
+  cases cfg <;> simp_all!
 
 end
 end Imperative

@@ -387,10 +387,9 @@ theorem core_runCoreInterp_complete_eval {F : Expression.Factory} (π : String �
       (fun _ _ _ _ _ h => h) (fun f _ => HasBool.boolIsValOfTy f) hstart.1 hstart.2.1 hrun'
       (fun _ h => h) st rfl
   refine ⟨f0 + k, cy, st', ⟨hdy, hty, hy⟩, fun fuel d hfuel hd => ?_, ht⟩
-  have hk := h (fuel - k) d (by omega) (by omega)
-  unfold Calls.runCallInterp at hk
+  have hk := h fuel (fuel - k) d (by omega) (by omega)
   rw [Nat.sub_add_cancel (by omega : k ≤ fuel),
-    runInterp_of_abs_done (P := Expression) (c := cy) _ _ (hy ▸ hdone)] at hk
+    runInterp.go_of_abs_done (P := Expression) (c := cy) _ _ _ (hy ▸ hdone)] at hk
   exact hk.trans (evalRun_pure cy opts st')
 
 /-- **Whole-run Core `EvalM` completeness with calls, on deterministic programs.**  A reference
