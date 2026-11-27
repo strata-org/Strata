@@ -7,6 +7,7 @@ module
 public import Strata.Pipeline.Messages
 
 public import Strata.Languages.Core.PipelinePhase
+public import Strata.Languages.Core.Options
 import all Strata.DL.Imperative.Stmt
 public import Strata.Util.DecideProp
 import Strata.DL.Lambda.Preconditions
@@ -27,7 +28,10 @@ the call site.
 2. For every function and procedure contract, it generates well-formedness
 lemmas, one per call to a function with preconditions within the contract,
 stating that the call's preconditions hold under the earlier conditions. The
-function or procedure lists these lemmas among its dependencies.
+function or procedure lists these lemmas among its dependencies. With
+`ContractWFMode.procedure`, a procedure's contract is checked instead by one
+procedure (`mkContractWFProc`), with the same checks, which the procedure lists
+in place of its lemmas.
 3. For function declarations, well-formedness lemmas also state the
 preconditions of any partial functions called within the body.
 4. The returned program consists only of total functions (no preconditions).
@@ -52,6 +56,7 @@ inductive Stats where
   | callSiteAssertsEmitted
   | wfProcedureBodyStmtsEmitted
   | wfLemmasGenerated
+  | wfProceduresGenerated
   | numFuncsRemovedAfterPrecondStripped
 
 #derive_prefixed_toString Stats "PrecondElim"
@@ -229,6 +234,8 @@ share a label, since each condition numbers its checks from 0.
 
 We should emit only one lemma in the future, whose formula keeps the whole tree
 of checks, and be able to verify it incrementally while reporting each check.
+For a procedure's contract, `mkContractWFProc` gets this effect with a procedure
+whose body states each clause once.
 -/
 def mkWFLemmas (taken : Std.HashSet String) (fns : List Function) (typeArgs : List TyIdentifier)
     (binders : List (Expression.Ident × Lambda.LMonoTy)) (stmts : List Statement) :
@@ -248,6 +255,21 @@ def mkWFLemmas (taken : Std.HashSet String) (fns : List Function) (typeArgs : Li
   lemmas.reverse
 
 /--
+The statements `processCondition` builds for a procedure's contract, its preconditions first:
+for each clause, the checks of the partial functions it calls, then the clause assumed.
+`pre` and `post` rewrite the preconditions and the postconditions before that, to name an in-out
+parameter's value on entry. `mkContractWFLemmas` and `mkContractWFProc` both build their checks
+here, so the two forms check the same calls under the same clauses.
+-/
+private def contractCondStmts (F : @Lambda.Factory CoreLParams) (proc : Procedure)
+    (pre post : Expression.Expr → Expression.Expr) : List Statement :=
+  let name := proc.header.name.name
+  (proc.spec.preconditions.flatMap fun (label, check) =>
+      processCondition F (pre check.expr) s!"{name}_pre_{label}" label check.md) ++
+    proc.spec.postconditions.flatMap fun (label, check) =>
+      processCondition F (post check.expr) s!"{name}_post_{label}" label check.md
+
+/--
 Generate the well-formedness lemmas for a procedure's contract.
 
 For each precondition+postcondition (in order):
@@ -260,18 +282,71 @@ in-out parameter stands for its `old` value.
 -/
 def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String)
     (proc : Procedure) : List Decl :=
-  let name := proc.header.name.name
   let inouts := proc.header.getInoutParams.toList
   let atEntry (e : Expression.Expr) : Expression.Expr :=
     inouts.foldl (init := e) fun e (x, ty) =>
       LExpr.substFvar e x (.fvar coreLoc (CoreIdent.mkOld x.name) (some ty))
-  let precondStmts := proc.spec.preconditions.flatMap fun (label, check) =>
-    processCondition F (atEntry check.expr) s!"{name}_pre_{label}" label check.md
-  let postcondStmts := proc.spec.postconditions.flatMap fun (label, check) =>
-    processCondition F check.expr s!"{name}_post_{label}" label check.md
   let binders := proc.header.inputs.toList ++ proc.header.getOutputOnlyParams.toList ++
     inouts.map fun (x, ty) => (CoreIdent.mkOld x.name, ty)
-  mkWFLemmas taken [] proc.header.typeArgs binders (precondStmts ++ postcondStmts)
+  mkWFLemmas taken [] proc.header.typeArgs binders (contractCondStmts F proc atEntry id)
+
+private def isAssume : Statement → Bool
+  | .assume _ _ _ => true
+  | _ => false
+
+/--
+The well-formedness procedure for a procedure's contract (`ContractWFMode.procedure`), and the
+names of its checks. It checks what `mkContractWFLemmas` checks, the same
+checks under the same names and with the same metadata, but states each clause once. Its body
+assumes the contract's clauses in order, and asserts before each clause the preconditions of the
+partial functions it calls. An assertion is not assumed after it, so each check is proved under
+exactly the clauses before it, the hypotheses of its lemma. The body ends with the last check,
+since an `assume` after it would constrain nothing.
+
+Its inputs are the lemmas' binders: the procedure's parameters, and for each in-out parameter
+`x` a fresh input `x_old` for `old x` (a parameter cannot be named `old x`). In the body, `x_old`
+is the entry value of `x` and `x` its exit value: the preconditions read `x` as `x_old`, and the
+postconditions read `old x` as `x_old`. The procedure has no contract and keeps the type
+parameters of `proc`. It is named `P$$wf` for the procedure `P`, with a `_k` suffix if that name
+is taken (`Procedure.isWFProcName`). There is none when the contract calls no partial function.
+-/
+def mkContractWFProc (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String)
+    (proc : Procedure) : Option (Procedure × List String) :=
+  let inouts := proc.header.getInoutParams.toList
+  -- The inputs standing for `old x` avoid the program's names, the procedure's parameters and
+  -- every variable its contract mentions.
+  let clauses := (proc.spec.preconditions.values ++ proc.spec.postconditions.values).map (·.expr)
+  let avoid := (proc.header.inputs.keys ++ proc.header.outputs.keys).map (·.name) ++
+    clauses.flatMap fun e => (LExpr.freeVars e).map (·.1.name)
+  let (olds, _) := Strata.Name.freshNames (taken.insertMany avoid)
+    (inouts.map fun (x, _) => s!"{x.name}_old")
+  let entry : List (Expression.Ident × Lambda.LMonoTy × Expression.Ident) :=
+    (inouts.zip olds).map fun ((x, ty), n) => (x, ty, ⟨n, ()⟩)
+  let subst (from_ : Expression.Ident → Expression.Ident) (e : Expression.Expr) :=
+    entry.foldl (init := e) fun e (x, ty, x₀) =>
+      LExpr.substFvar e (from_ x) (.fvar coreLoc x₀ (some ty))
+  let stmts := contractCondStmts F proc (subst id) (subst fun x => CoreIdent.mkOld x.name)
+  if !hasAssert stmts then none else
+  -- Each check is named as `mkWFLemmas` names its lemma, and is not marked as inserted, so
+  -- `freshenCheckLabels` keeps the name.
+  let (revStmts, names, revLabels) := stmts.foldl
+    (init := (([] : List Statement), taken, ([] : List String)))
+    fun (acc, names, labels) s =>
+      match s with
+      | .assert label q md =>
+        let n := Strata.Name.freshName names label
+        (Statement.assert n q (md.eraseAllElems insertedCheck) :: acc, names.insert n, n :: labels)
+      | s => (s :: acc, names, labels)
+  let body := (revStmts.dropWhile isAssume).reverse
+  let wfName := Strata.Name.freshName names (Procedure.wfProcBaseName proc.header.name.name)
+  let header : Procedure.Header :=
+    { name := ⟨wfName, ()⟩, typeArgs := proc.header.typeArgs,
+      inputs := ListMap.ofList (proc.header.inputs.toList ++
+        proc.header.getOutputOnlyParams.toList ++ entry.map fun (_, ty, x₀) => (x₀, ty)),
+      outputs := ListMap.empty }
+  some ({ header, spec := { preconditions := ListMap.empty, postconditions := ListMap.empty },
+          body := .structured body false },
+        revLabels.reverse)
 
 /-! ## Function well-formedness generation -/
 
@@ -440,13 +515,25 @@ private def freshenCheckLabels (global : Std.HashSet String) (decls : List Decl)
 
 /--
 Transform an entire program:
-1. For each procedure, transform its body and if needed generate a WF lemma
+1. For each procedure, transform its body and if needed generate WF lemmas, or
+   with `contractWF := .procedure` a WF procedure (`mkContractWFProc`)
 2. For each function, strip preconditions and if needed generate a WF lemma
 3. For each function call, assert that the preconditions hold
 
+A WF procedure that an earlier run generated is left as it is: its checks already
+are the checks of its owner's contract. It is recognized as a procedure without a
+contract whose declaration carries the mark `Procedure.wfProcField`, and that a procedure
+`P` lists among its lemmas under a name `mkContractWFProc` gives `P`'s
+(`Procedure.isWFProcName`). Any other procedure gets its checks, whatever its name and
+whoever lists it.
+
+A contract with a clause whose metadata asks for a full check (`MetaData.hasFullCheck`)
+is checked with lemmas in both modes: in `P$$wf` that request would make the solver also
+check whether each check is reachable, which a lemma does not ask.
+
 Returns (changed, transformed program).
 -/
-def precondElim (p : Program)
+def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
     : CoreTransformM (Bool × Program) := do
   -- The factory is accumulated across declarations *within* this pass so that
   -- WF-obligation collection can resolve calls to earlier declarations. This
@@ -460,45 +547,75 @@ def precondElim (p : Program)
     -- program; the checks inserted in procedure bodies are renamed after it.
     let taken := Std.HashSet.ofList p.takenNames
     let listed := Std.HashSet.ofList (p.decls.flatMap Decl.lemmaNames)
-    let (changed, newDecls) ← transformDecls taken listed p.decls
-    let declNames := Std.HashSet.ofList (newDecls.flatMap fun d => d.names.map (·.name))
+    let generatedWF := Std.HashSet.ofList <| p.decls.flatMap fun
+      | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)
+      | _ => []
+    let (changed, newDecls, wfLabels) ← transformDecls taken listed generatedWF p.decls
+    -- The checks inserted in procedure bodies avoid the names of the WF procedures'
+    -- checks too, as they avoid the names of the lemmas.
+    let declNames := (Std.HashSet.ofList (newDecls.flatMap fun d => d.names.map (·.name)))
+      |>.insertMany wfLabels
     setFactory savedF
     return (changed, { decls := freshenCheckLabels declNames newDecls })
   catch e =>
     setFactory savedF
     throw e
 where
-  transformDecls (taken listed : Std.HashSet String) (decls : List Decl)
-      : CoreTransformM (Bool × List Decl) := do
+  transformDecls (taken listed generatedWF : Std.HashSet String) (decls : List Decl)
+      : CoreTransformM (Bool × List Decl × List String) := do
     -- Each generated name is reserved as soon as it is chosen, so that the
     -- lemmas of later declarations cannot take it too.
     let mut taken := taken
     let mut acc : Array Decl := #[]
     let mut changed := false
+    -- The names of the checks of the WF procedures.
+    let mut wfLabels : Array String := #[]
     let mut remaining := decls
     while h : remaining ≠ [] do
       let d := remaining.head h
       let rest := remaining.tail
       match d with
-      | .proc proc md => do
-        let F ← getFactory
-        let (bodyChanged, proc') ← match proc.body with
-          | .structured ss o =>
-            let (c, body') ← transformStmts ss
-            pure (c, { proc with body := .structured body' o })
-          | .cfg g o =>
-            let (c, g') ← transformCFG proc.header.name.1 g
-            pure (c, { proc with body := .cfg g' o })
-          | .abstract => pure (false, proc)
-        setFactory F -- reset factory
-        let wfDecls := mkContractWFLemmas F taken proc
-        taken := taken.insertMany (wfDecls.map (·.name.name))
-        incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
-        changed := changed || bodyChanged || !wfDecls.isEmpty
-        acc := acc ++ wfDecls.toArray
-        let header := { proc'.header with
-          lemmas := proc'.header.lemmas ++ wfDecls.map (·.name.name) }
-        acc := acc.push (Decl.proc { proc' with header } md)
+      | .proc proc md =>
+        if generatedWF.contains proc.header.name.name && Procedure.isMarkedWFProc md &&
+            proc.spec.preconditions.isEmpty && proc.spec.postconditions.isEmpty then
+          acc := acc.push d
+        else do
+          let F ← getFactory
+          let (bodyChanged, proc') ← match proc.body with
+            | .structured ss o =>
+              let (c, body') ← transformStmts ss
+              pure (c, { proc with body := .structured body' o })
+            | .cfg g o =>
+              let (c, g') ← transformCFG proc.header.name.1 g
+              pure (c, { proc with body := .cfg g' o })
+            | .abstract => pure (false, proc)
+          setFactory F -- reset factory
+          let mut wfDecls : List Decl := []
+          -- A full check requested on a clause would also make the solver check each check
+          -- of `P$$wf` for reachability, which the lemmas do not ask: such a contract keeps
+          -- its lemmas.
+          let fullCheckClause :=
+            proc.spec.preconditions.any (fun (_, c) => c.md.hasFullCheck) ||
+              proc.spec.postconditions.any (fun (_, c) => c.md.hasFullCheck)
+          match (if fullCheckClause then .lemmas else contractWF : ContractWFMode) with
+          | .lemmas =>
+            wfDecls := mkContractWFLemmas F taken proc
+            taken := taken.insertMany (wfDecls.map (·.name.name))
+            incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
+          | .procedure =>
+            if let some (wfProc, labels) := mkContractWFProc F taken proc then
+              wfDecls := [Decl.proc wfProc (md.pushElem Procedure.wfProcField (.switch true))]
+              taken := (taken.insert wfProc.header.name.name).insertMany labels
+              wfLabels := labels.foldl (·.push ·) wfLabels
+              incrementStat s!"{Stats.wfProceduresGenerated}"
+              incrementStat s!"{Stats.wfProcedureBodyStmtsEmitted}"
+                (match wfProc.body with | .structured ss _ => ss.length | _ => 0)
+          changed := changed || bodyChanged || !wfDecls.isEmpty
+          -- The lemmas or the WF procedure precede the procedure, which lists them.
+          acc := acc ++ wfDecls.toArray
+          let header := { proc'.header with
+            lemmas := proc'.header.lemmas ++ wfDecls.flatMap fun d => d.names.map (·.name) }
+          acc := acc.push (Decl.proc { proc' with header } md)
       | .func func md => do
         let F ← getFactory
         let .isFalse notMem := Strata.decideProp (func.name.name ∈ F)
@@ -566,14 +683,14 @@ where
       | _ => do
         acc := acc.push d
       remaining := rest
-    return (changed, acc.toList)
+    return (changed, acc.toList, wfLabels.toList)
 
 end PrecondElim
 
 /-- PrecondElim pipeline phase: generates well-formedness checks for
     partial-function preconditions. Model-preserving because it only adds
     new assertions and procedures without abstracting existing ones. -/
-def precondElimPipelinePhase : PipelinePhase :=
+def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : PipelinePhase :=
   -- A CFG body gets its checks in its blocks (`PrecondElim.transformCFG`).
   -- The pass only inserts assertion commands ahead of existing statements and
   -- never introduces new assignments, so `staticSingleAssignment` survives.
@@ -595,7 +712,7 @@ def precondElimPipelinePhase : PipelinePhase :=
     -- prefixes (`Lambda.reservedNamePrefixes`), which type checking renames away from the
     -- program's type parameters, so the pass only records them.
     fun prog => Transform.recordIdentPrefixes [Lambda.precondTyVarPrefix, abstractTyPrefix] prog
-      (PrecondElim.precondElim prog)
+      (PrecondElim.precondElim prog contractWF)
 
 end Core
 

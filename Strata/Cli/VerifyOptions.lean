@@ -98,6 +98,16 @@ def verifyOptionsFlags : List Flag := [
   { name := "overflow-checks",
     help := "Comma-separated overflow checks to enable (signed,unsigned,float64,all,none).",
     takesArg := .arg "checks" },
+  { name := "contract-wf",
+    help := "How a procedure contract's well-formedness (the preconditions of the partial \
+      functions its clauses call) is checked: 'lemmas' (default: one lemma per check, under \
+      the clauses before it) or 'procedure' (one procedure per contract that assumes the \
+      clauses in order and asserts each check before its clause, so each clause is written \
+      once). The checks, their names and their verdicts are the same. 'procedure' applies to \
+      deductive checking below the full check level; other check modes and the full level use \
+      'lemmas', since there a contract whose clauses contradict each other would get other \
+      verdicts.",
+    takesArg := .arg "lemmas|procedure" },
   { name := "incremental",
     help := "Check the assertions of a Core program that share assumptions in long-lived solvers that keep the shared context. Other front ends (such as Laurel) keep one live solver per obligation. Ignored when SMT files are kept, which the per-obligation path writes." },
   { name := "path-cap",
@@ -269,6 +279,11 @@ def parseVerifyOptions (pflags : ParsedFlags)
     | .some "directed" => pure .Directed
     | .some s => exitFailure s!"Invalid remove-irrelevant-axioms mode: '{s}'. \
         Must be 'off', 'aggressive', 'precise', or 'directed'."
+  let contractWF ← match pflags.getString "contract-wf" with
+    | .none => pure base.contractWF
+    | .some s => match Core.ContractWFMode.ofString? s with
+      | .some m => pure m
+      | .none => exitFailure s!"Invalid contract-wf: '{s}'. Must be 'lemmas' or 'procedure'."
   let overflowChecks := match pflags.getString "overflow-checks" with
     | .none => base.overflowChecks
     | .some s => s.splitOn "," |>.foldl (fun acc c =>
@@ -399,6 +414,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
     outputSarif := pflags.getBool "sarif" || base.outputSarif,
     profile := pflags.getBool "profile" || base.profile,
     symExec,
+    contractWF,
     incremental := if noSolve then false else pflags.getBool "incremental" || base.incremental,
     solverOptions,
     skipSolver,

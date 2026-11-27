@@ -2287,8 +2287,8 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
   let cutCFGLoops := if symExecCFG then [cfgLoopElimPipelinePhase] else []
   hoistChoices ++ [typeCheckPipelinePhase options (moreFns := moreFns)] ++ filterPhases ++
     cfgCheck ++ cutCFGLoops ++
-    [callElimPipelinePhase, termCheckPipelinePhase, precondElimPipelinePhase,
-      seqTotalizePipelinePhase]
+    [callElimPipelinePhase, termCheckPipelinePhase,
+      precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase]
     ++ postFilterPhases ++ [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase]
 
 /-- Symbolic-evaluation pipeline phase: partially evaluates the program into
@@ -2446,7 +2446,7 @@ def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     -- CFG loop elimination comes before call elimination, so that the program its
     -- validation replays a model through still has its calls, whose callees replay runs.
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
-     precondElimPipelinePhase, seqTotalizePipelinePhase] ++ postFilterPhases ++
+     precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++ postFilterPhases ++
     [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
      genOpaqueTypeParamsPipelinePhase,
      monomorphizeFunctionsPipelinePhase,

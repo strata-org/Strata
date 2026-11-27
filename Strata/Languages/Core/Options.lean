@@ -203,6 +203,24 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       | none => none
     else none
 
+/-- How precondition elimination checks the well-formedness of a procedure's contract: that
+    the preconditions of the partial functions each clause calls hold under the clauses before
+    it. -/
+inductive ContractWFMode where
+  /-- One lemma per check, whose hypotheses are the clauses before it. -/
+  | lemmas
+  /-- One procedure per contract, whose body assumes the clauses in order and asserts each
+      check before the clause it belongs to, so that each clause is written once. It is used
+      only where it gives the verdicts of `lemmas` (`VerifyOptions.effectiveContractWF`). -/
+  | procedure
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The modes by name: `lemmas` and `procedure`. -/
+def ContractWFMode.ofString? : String → Option ContractWFMode
+  | "lemmas" => some .lemmas
+  | "procedure" => some .procedure
+  | _ => none
+
 /-- Options controlling the verification pipeline.
     When adding or removing fields, keep `verifyOptionsFlags` and
     `parseVerifyOptions` in StrataMain.lean in sync. -/
@@ -307,6 +325,9 @@ structure VerifyOptions where
       symbolic evaluator. Ignored unless `vcgen` is `.symbolic`; `pathCap` does not apply to
       symbolic execution. -/
   symExec : Option MergeMode := none
+  /-- How precondition elimination checks the well-formedness of procedure contracts
+      (`--contract-wf`); see `ContractWFMode` and `effectiveContractWF`. -/
+  contractWF : ContractWFMode := .lemmas
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool
@@ -413,6 +434,15 @@ def VerifyOptions.models : VerifyOptions :=
 
 def VerifyOptions.debug : VerifyOptions :=
   { VerifyOptions.default with verbose := .debug }
+
+/-- The way precondition elimination checks procedure contracts: `contractWF`, except that
+    `.procedure` is used only in deductive checking below the full check level, and `.lemmas`
+    everywhere else. The two give the same verdicts there. Elsewhere they differ on a contract
+    whose clauses contradict each other: the procedure assumes the clauses, so its later checks are
+    unreachable, which the bug-finding modes report as failures and the full check level reports
+    as unreachable, while each lemma, whose hypotheses are those clauses, is valid. -/
+def VerifyOptions.effectiveContractWF (o : VerifyOptions) : ContractWFMode :=
+  if o.checkMode == .deductive && o.checkLevel != .full then o.contractWF else .lemmas
 
 end Core
 end

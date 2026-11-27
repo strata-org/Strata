@@ -10,6 +10,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Languages.Core.ProgramType
 meta import Strata.Transform.PrecondElim
+meta import Strata.Transform.FilterProcedures
 meta import Strata.Transform.GenOpaqueTypeParams
 meta import StrataTest.Languages.Core.Tests.TestUtil
 
@@ -1543,6 +1544,1078 @@ cfg entry {
     IO.println (q.decls.filterMap fun (d : Core.Decl) => match d with
       | Core.Decl.proc pr md => some (dropFirst pr md).builtinPrecondsAsserted
       | _ => none)
+
+/-! ### Contract well-formedness as a procedure (`ContractWFMode.procedure`)
+
+With `contractWF := .procedure`, a procedure's contract is checked by one
+procedure `P$$wf` instead of one lemma per check. Its body assumes the clauses in
+order and asserts each check before the clause it belongs to, under the name and
+with the metadata of the lemma it replaces. Its inputs are the lemmas' binders,
+with a fresh input for `old xs`. The final `assume` is dropped. `P` lists
+`P$$wf` where it would list its lemmas. -/
+
+def popPgm :=
+#strata
+program Core;
+
+datatype List { Nil(), Cons(head : int, tail : List) };
+
+procedure pop(inout xs : List, out h : int)
+spec {
+  requires [long]: List..isCons(xs) && List..isCons(List..tail(xs));
+  free ensures [popped]: xs == List..tail(old xs);
+  free ensures [h_is_head]: h == List..head(old xs);
+  free ensures [next_pos]: int.gt(List..head(xs), 0);
+}
+{
+};
+
+procedure main(inout ys : List, out r : int)
+spec {
+  requires [ys_long]: List..isCons(ys) && List..isCons(List..tail(ys));
+}
+{
+  call pop(inout ys, out r);
+};
+
+#end
+
+/-- The same contract, whose precondition no longer establishes that the popped
+    list is non-empty: the check of `next_pos` fails. -/
+def popFailPgm :=
+#strata
+program Core;
+
+datatype List { Nil(), Cons(head : int, tail : List) };
+
+procedure pop(inout xs : List, out h : int)
+spec {
+  requires [long]: List..isCons(xs);
+  free ensures [popped]: xs == List..tail(old xs);
+  free ensures [h_is_head]: h == List..head(old xs);
+  free ensures [next_pos]: int.gt(List..head(xs), 0);
+}
+{
+};
+
+#end
+
+/-- Run `precondElim` with the contract well-formedness mode `mode`, then type
+    check the output, which must succeed. -/
+def transformProgramWF (mode : ContractWFMode) (t : StrataDDM.Program) : Core.Program :=
+  let program := translate t
+  match Core.Transform.run program (PrecondElim.precondElim · mode) coreFactoryState with
+  | .error e => panic! s!"PrecondElim failed: {e}"
+  | .ok (_, program) =>
+    match Core.typeCheck Core.VerifyOptions.default program with
+    | .error e => panic! s!"Type check failed: {Std.format e}"
+    | .ok program => program.stripMetaData
+
+/-- The names of the procedures each procedure of `p` lists among its lemmas. -/
+def listedLemmas (p : Core.Program) : List (String × List String) :=
+  p.decls.filterMap fun | .proc q _ => some (q.header.name.name, q.header.lemmas) | _ => none
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+program Core;
+
+datatype List {
+  Nil(),
+  Cons(head : int, tail : List)
+};
+procedure pop$$wf (xs : List, h : int, xs_old : List)
+{
+  assert [pop_pre_long_calls_List..tail_0]: List..isCons(xs_old) ==> List..isCons(xs_old);
+  assume [long]: List..isCons(xs_old) && List..isCons(List..tail(xs_old));
+  assert [pop_post_popped_calls_List..tail_0]: List..isCons(xs_old);
+  assume [popped]: xs == List..tail(xs_old);
+  assert [pop_post_h_is_head_calls_List..head_0]: List..isCons(xs_old);
+  assume [h_is_head]: h == List..head(xs_old);
+  assert [pop_post_next_pos_calls_List..head_0]: List..isCons(xs);
+};
+procedure pop (inout xs : List, out h : int)
+spec {
+  requires [long]: List..isCons(xs) && List..isCons(List..tail(xs));
+  free ensures [popped]: xs == List..tail(old xs);
+  free ensures [h_is_head]: h == List..head(old xs);
+  free ensures [next_pos]: int.gt(List..head(xs), 0);
+  } {
+  
+};
+procedure main$$wf (ys : List, r : int, ys_old : List)
+{
+  assert [main_pre_ys_long_calls_List..tail_0]: List..isCons(ys_old) ==> List..isCons(ys_old);
+};
+procedure main (inout ys : List, out r : int)
+spec {
+  requires [ys_long]: List..isCons(ys) && List..isCons(List..tail(ys));
+  } {
+  call pop(inout ys, out r);
+};
+-/
+#guard_msgs in
+#eval IO.println ((Std.format (transformProgramWF .procedure popPgm)).pretty 100)
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: [("pop$$wf", []), ("pop", ["pop$$wf"]), ("main$$wf", []), ("main", ["main$$wf"])]
+-/
+#guard_msgs in
+#eval listedLemmas (transformProgramWF .procedure popPgm)
+
+/-! Every expression of the output is annotated, as `precondElim` claims
+(`typeAnnotated`). -/
+#guard
+  let program := translate popPgm
+  match Core.typeCheck Core.VerifyOptions.default program with
+  | .error _ => false
+  | .ok program =>
+    match Core.Transform.run program (PrecondElim.precondElim · .procedure) coreFactoryState with
+    | .error _ => false
+    | .ok (_, program) => Program.allExprs Lambda.LExpr.fullyAnnotated program
+
+/-! Verification reports the same checks, under the same names and with the same
+verdicts, in both modes, with the legacy evaluator and with symbolic execution. -/
+
+private def symExecQuiet : Core.VerifyOptions :=
+  { Core.VerifyOptions.quiet with symExec := some .always }
+
+/--
+info:
+Obligation: pop_pre_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_popped_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_h_is_head_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_next_pos_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: main_pre_ys_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assert_$__callElimAssert_long_4_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: $__callElimAssert_long_4
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_popped_5_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_h_is_head_6_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_next_pos_7_calls_List..head_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify popPgm (options := .quiet)
+
+/--
+info:
+Obligation: pop_pre_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_popped_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_h_is_head_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_next_pos_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: main_pre_ys_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assert_$__callElimAssert_long_4_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: $__callElimAssert_long_4
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_popped_5_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_h_is_head_6_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_next_pos_7_calls_List..head_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify popPgm (options := { Core.VerifyOptions.quiet with contractWF := .procedure })
+
+/--
+info:
+Obligation: pop_pre_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_popped_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_h_is_head_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_next_pos_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: main_pre_ys_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assert_$__callElimAssert_long_4_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: $__callElimAssert_long_4
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_popped_5_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_h_is_head_6_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_next_pos_7_calls_List..head_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify popPgm (options := { symExecQuiet with contractWF := .procedure })
+
+/--
+info:
+Obligation: pop_post_popped_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_h_is_head_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_next_pos_calls_List..head_0
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify popFailPgm (options := symExecQuiet)
+
+/--
+info:
+Obligation: pop_post_popped_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_h_is_head_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_next_pos_calls_List..head_0
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify popFailPgm (options := { symExecQuiet with contractWF := .procedure })
+
+/-! Selective verification keeps `pop$$wf` when it verifies `pop`, and drops it
+with `pop` otherwise. -/
+
+/--
+info:
+Obligation: pop_pre_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_popped_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_h_is_head_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pop_post_next_pos_calls_List..head_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify popPgm
+  (options := { symExecQuiet with contractWF := .procedure, proceduresToVerify := some ["pop"] })
+
+/--
+info:
+Obligation: main_pre_ys_long_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assert_$__callElimAssert_long_4_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: $__callElimAssert_long_4
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_popped_5_calls_List..tail_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_h_is_head_6_calls_List..head_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_next_pos_7_calls_List..head_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify popPgm
+  (options := { symExecQuiet with contractWF := .procedure, proceduresToVerify := some ["main"] })
+
+/-! A contract that calls no partial function gets no procedure. -/
+
+def totalContractPgm :=
+#strata
+program Core;
+
+procedure t(x : int, out y : int)
+spec {
+  requires [pos]: int.gt(x, 0);
+  free ensures [same]: y == x;
+}
+{
+};
+
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+program Core;
+
+procedure t (x : int, out y : int)
+spec {
+  requires [pos]: int.gt(x, 0);
+  free ensures [same]: y == x;
+  } {
+  
+};
+-/
+#guard_msgs in
+#eval IO.println ((Std.format (transformProgramWF .procedure totalContractPgm)).pretty 100)
+
+/-! A polymorphic contract: `q$$wf` keeps `q`'s type parameter, and the output
+type checks after `genOpaqueTypeParams` replaces it by an opaque type. -/
+
+def polyContractPgm :=
+#strata
+program Core;
+
+procedure q<a>(s : Sequence a, i : int, out r : a)
+spec {
+  requires [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  free ensures [sel]: r == Sequence.select(s, i);
+}
+{
+};
+
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+program Core;
+
+procedure q$$wf<a> (s : Sequence a, i : int, r : a)
+{
+  assume [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  assert [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
+};
+procedure q<a> (s : Sequence a, i : int, out r : a)
+spec {
+  requires [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  free ensures [sel]: r == Sequence.select(s, i);
+  } {
+  
+};
+-/
+#guard_msgs in
+#eval IO.println ((Std.format (transformProgramWF .procedure polyContractPgm)).pretty 100)
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+program Core;
+
+type $__opaque_q$$wf_a_0;
+procedure q$$wf (s : Sequence $__opaque_q$$wf_a_0, i : int, r : $__opaque_q$$wf_a_0)
+{
+  assume [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  assert [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
+};
+type $__opaque_q_a_1;
+procedure q (s : Sequence $__opaque_q_a_1, i : int, out r : $__opaque_q_a_1)
+spec {
+  requires [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  free ensures [sel]: r == Sequence.select(s, i);
+  } {
+  
+};
+-/
+#guard_msgs in
+#eval
+  let program := translate polyContractPgm
+  let passes := fun p => do
+    let (_, p) ← PrecondElim.precondElim p .procedure
+    Core.genOpaqueTypeParams p
+  match Core.Transform.run program passes coreFactoryState with
+  | .error e => IO.println f!"transform failed: {e}"
+  | .ok (_, p) =>
+    match Core.typeCheck Core.VerifyOptions.default p with
+    | .error e => IO.println f!"type error: {Std.format e}"
+    | .ok p => IO.println ((Std.format p.stripMetaData).pretty 100)
+
+/-! Running the pass again on its output leaves `pop$$wf`, which `pop` lists and
+whose declaration carries the mark of a generated WF procedure, as it is, as it leaves
+the lemmas a declaration lists. -/
+#guard
+  let once := match Core.Transform.run (translate popPgm) (PrecondElim.precondElim · .procedure)
+      coreFactoryState with
+    | .error _ => none
+    | .ok (_, p) => (Core.typeCheck Core.VerifyOptions.default p).toOption
+  match once with
+  | none => false
+  | some program =>
+    match Core.Transform.run program (PrecondElim.precondElim · .procedure) coreFactoryState with
+    | .error _ => false
+    | .ok (_, program') =>
+      (program'.decls.find? fun d => d.name.name == "pop$$wf") ==
+        (program.decls.find? fun d => d.name.name == "pop$$wf")
+
+/-! A check of `pop$$wf` is named apart from the program's labels, as its lemma
+would be: `main` already has a check named like the first check of `pop`'s
+postconditions, so that check gets a `_1` suffix. -/
+
+def wfLabelClashPgm :=
+#strata
+program Core;
+
+datatype List { Nil(), Cons(head : int, tail : List) };
+
+procedure pop(inout xs : List, out h : int)
+spec {
+  requires [long]: List..isCons(xs);
+  free ensures [popped]: xs == List..tail(old xs);
+}
+{
+};
+
+procedure main(x : int)
+{
+  assert [pop_post_popped_calls_List..tail_0]: x == x;
+};
+
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+program Core;
+
+datatype List {
+  Nil(),
+  Cons(head : int, tail : List)
+};
+procedure pop$$wf (xs : List, h : int, xs_old : List)
+{
+  assume [long]: List..isCons(xs_old);
+  assert [pop_post_popped_calls_List..tail_0_1]: List..isCons(xs_old);
+};
+procedure pop (inout xs : List, out h : int)
+spec {
+  requires [long]: List..isCons(xs);
+  free ensures [popped]: xs == List..tail(old xs);
+  } {
+  
+};
+procedure main (x : int)
+{
+  assert [pop_post_popped_calls_List..tail_0]: x == x;
+};
+-/
+#guard_msgs in
+#eval IO.println ((Std.format (transformProgramWF .procedure wfLabelClashPgm)).pretty 100)
+
+/-! `contractWF := .procedure` applies to deductive checking below the full check
+level, and other check modes and the full level use the lemmas. They differ on a
+contract whose clauses contradict each other: `c$$wf` assumes `a` and `b`, so its
+check of `q` is unreachable, which the bug-finding modes report as a failure and the
+full level as unreachable, while the lemma `a ==> b ==> !(x == 0)` is valid. -/
+
+def contraPgm :=
+#strata
+program Core;
+
+procedure c(x : int, out y : int)
+spec {
+  requires [a]: x == 0;
+  requires [b]: !(x == 0);
+  free ensures [q]: y == int.safeDiv(5, x);
+}
+{
+};
+
+#end
+
+#guard ({ Core.VerifyOptions.default with contractWF := .procedure }).effectiveContractWF
+  == .procedure
+#guard ({ Core.VerifyOptions.default with contractWF := .procedure, checkLevel := .minimalVerbose }).effectiveContractWF == .procedure
+#guard ({ Core.VerifyOptions.default with contractWF := .procedure, checkLevel := .full }).effectiveContractWF == .lemmas
+#guard ({ Core.VerifyOptions.default with contractWF := .procedure, checkMode := .bugFinding }).effectiveContractWF == .lemmas
+#guard ({ Core.VerifyOptions.default with contractWF := .procedure, checkMode := .bugFindingAssumingCompleteSpec }).effectiveContractWF == .lemmas
+#guard ({ Core.VerifyOptions.default with contractWF := .procedure, checkMode := .deductiveAssumingSatisfiablePaths }).effectiveContractWF == .lemmas
+#guard Core.VerifyOptions.default.effectiveContractWF == .lemmas
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify contraPgm
+  (options := { symExecQuiet with contractWF := .procedure })
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❓ satisfiable
+-/
+#guard_msgs in
+#eval Strata.Core.verify contraPgm
+  (options := { symExecQuiet with contractWF := .procedure, checkMode := .bugFinding })
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❓ satisfiable
+-/
+#guard_msgs in
+#eval Strata.Core.verify contraPgm
+  (options := { symExecQuiet with contractWF := .lemmas, checkMode := .bugFinding })
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❓ satisfiable
+-/
+#guard_msgs in
+#eval Strata.Core.verify contraPgm
+  (options := { symExecQuiet with contractWF := .procedure,
+                                  checkMode := .bugFindingAssumingCompleteSpec })
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ always true and is reachable from declaration entry
+-/
+#guard_msgs in
+#eval Strata.Core.verify contraPgm
+  (options := { symExecQuiet with contractWF := .procedure, checkLevel := .full })
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ always true and is reachable from declaration entry
+-/
+#guard_msgs in
+#eval Strata.Core.verify contraPgm
+  (options := { symExecQuiet with contractWF := .lemmas, checkLevel := .full })
+
+/-! An assertion is not assumed after it in any VC generator, so a check of
+`t$$wf` is proved under the clauses before it and not under the checks before
+it, as its lemma is. `t_pre_a`'s check of `x != 0` fails, and `t_post_b`'s check
+of `x != 0` holds only if that failed check were assumed, since `a` does not
+imply it. Both fail, in each generator, batch and incremental, as in lemma mode. -/
+
+def twicePgm :=
+#strata
+program Core;
+
+procedure t(x : int, out y : int)
+spec {
+  requires [a]: int.gt(int.safeDiv(1, x), 0);
+  free ensures [b]: y == int.safeDiv(2, x);
+}
+{
+};
+
+#end
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm (options := { symExecQuiet with contractWF := .lemmas })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { Core.VerifyOptions.quiet with contractWF := .procedure })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm (options := { symExecQuiet with contractWF := .procedure })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { symExecQuiet with contractWF := .procedure, symExec := some .never })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { Core.VerifyOptions.quiet with contractWF := .procedure, vcgen := .wp })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { Core.VerifyOptions.quiet with contractWF := .procedure, vcgen := .usp })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { Core.VerifyOptions.quiet with contractWF := .procedure, vcgen := .uwp })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { symExecQuiet with contractWF := .procedure, incremental := true })
+
+/--
+info:
+Obligation: t_pre_a_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: t_post_b_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify twicePgm
+  (options := { Core.VerifyOptions.quiet with contractWF := .procedure, vcgen := .wp, incremental := true })
+
+/-! Only the WF procedures an earlier run generated are left as they are: a
+procedure without a contract that a procedure `P` lists under the name
+`mkContractWFProc` gives `P`'s. -/
+
+#guard Procedure.isWFProcName "P" "P$$wf"
+#guard Procedure.isWFProcName "P" "P$$wf_2"
+#guard !Procedure.isWFProcName "P" "P$$wf_"
+#guard !Procedure.isWFProcName "P" "P$$wfx"
+#guard !Procedure.isWFProcName "P" "Q$$wf"
+#guard !Procedure.isWFProcName "P" "helper"
+
+/-! A user procedure that another declaration lists among its lemmas keeps its
+checks: `helper`'s body gets the call-site check of its division, and its
+contract gets `helper$$wf`. -/
+
+def listedHelperPgm :=
+#strata
+program Core;
+
+procedure helper(y : int)
+spec {
+  requires [r]: int.gt(int.safeDiv(1, y), 0);
+}
+{
+  assert [h]: int.gt(int.safeDiv(2, y), 0);
+};
+
+procedure main(z : int)
+{
+};
+
+#end
+
+/-- `listedHelperPgm` with `main` listing `helper` among its lemmas, as an API
+    caller or another front end could. -/
+def listedHelperProgram : Core.Program :=
+  { decls := (translate listedHelperPgm).decls.map fun
+      | .proc q md =>
+        if q.header.name.name == "main" then
+          .proc { q with header := { q.header with lemmas := ["helper"] } } md
+        else .proc q md
+      | d => d }
+
+/--
+info: program Core;
+
+procedure helper$$wf (y : int)
+{
+  assert [helper_pre_r_calls_Int.SafeDiv_0]: !(y == 0);
+};
+procedure helper (y : int)
+spec {
+  requires [r]: int.gt(int.safeDiv(1, y), 0);
+  } {
+  assert [assert_h_calls_Int.SafeDiv_0]: !(y == 0);
+  assert [h]: int.gt(int.safeDiv(2, y), 0);
+};
+procedure main (z : int)
+{
+  
+};
+-/
+#guard_msgs in
+#eval
+  match Core.Transform.run listedHelperProgram (PrecondElim.precondElim · .procedure)
+      coreFactoryState with
+  | .error e => IO.println f!"transform failed: {e}"
+  | .ok (_, p) => IO.println ((Std.format p.stripMetaData).pretty 100)
+
+/-! Selective verification keeps a kept procedure's generated WF procedure, but no
+other procedure it lists: `main` lists `helper`, which calls `leaf`, and
+`--procedures main` drops both, as it would without the listing. Keeping `helper`
+without `leaf` would break call elimination. -/
+
+def listedCallerPgm :=
+#strata
+program Core;
+
+procedure leaf(y : int)
+spec {
+  requires [pos]: int.gt(y, 0);
+}
+{
+};
+
+procedure helper(y : int)
+{
+  call leaf(y);
+};
+
+procedure main(z : int)
+{
+  assert [m]: z == z;
+};
+
+#end
+
+/-- `listedCallerPgm` with `main` listing `helper` among its lemmas. -/
+def listedCallerProgram : Core.Program :=
+  { decls := (translate listedCallerPgm).decls.map fun
+      | .proc q md =>
+        if q.header.name.name == "main" then
+          .proc { q with header := { q.header with lemmas := ["helper"] } } md
+        else .proc q md
+      | d => d }
+
+#guard
+  match Core.Transform.run listedCallerProgram (Core.FilterProcedures.run · ["main"])
+      coreFactoryState with
+  | .error _ => false
+  | .ok (_, p) => (p.decls.flatMap fun d => d.names.map (·.name)) == ["main"]
+
+/--
+info:
+Obligation: m
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Strata.Core.verify listedCallerPgm
+  (options := { Core.VerifyOptions.quiet with proceduresToVerify := some ["main"] })
+
+/--
+info:
+Obligation: m
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval EIO.toIO IO.userError <| Strata.Core.verifyProgram listedCallerProgram
+  (options := { Core.VerifyOptions.quiet with proceduresToVerify := some ["main"] })
+
+/--
+info:
+Obligation: m
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval EIO.toIO IO.userError <| Strata.Core.verifyProgram listedCallerProgram
+  (options := { symExecQuiet with contractWF := .procedure, proceduresToVerify := some ["main"] })
+
+/-! A generated WF procedure is recognized by the mark on its declaration
+(`Procedure.wfProcField`), not by its name. A user procedure named `main$$wf`, which
+`main` lists, gets its call-site checks, and `--procedures main` drops it with its
+callee `leaf`, as it would any other listed procedure. -/
+
+def lookalikePgm :=
+#strata
+program Core;
+
+procedure leaf(y : int)
+spec {
+  requires [pos]: int.gt(y, 0);
+}
+{
+};
+
+procedure helper(y : int)
+{
+  call leaf(y);
+  assert [h]: int.safeDiv(2, y) == int.safeDiv(2, y);
+};
+
+procedure main(z : int)
+{
+  assert [m]: z == z;
+};
+
+#end
+
+/-- `lookalikePgm` with `helper` renamed `main$$wf` and listed by `main`. -/
+def lookalikeProgram : Core.Program :=
+  { decls := (translate lookalikePgm).decls.map fun
+      | .proc q md =>
+        if q.header.name.name == "helper" then
+          .proc { q with header := { q.header with
+            name := { q.header.name with name := "main$$wf" } } } md
+        else if q.header.name.name == "main" then
+          .proc { q with header := { q.header with lemmas := ["main$$wf"] } } md
+        else .proc q md
+      | d => d }
+
+#guard Procedure.isWFProcName "main" "main$$wf"
+
+#guard
+  match Core.Transform.run lookalikeProgram (PrecondElim.precondElim · .procedure)
+      coreFactoryState with
+  | .error _ => false
+  | .ok (_, p) =>
+    let s := toString (Std.format p.stripMetaData)
+    (s.splitOn "assert_h_calls_Int.SafeDiv_0").length > 1 &&
+      !(p.decls.any fun d => Procedure.isMarkedWFProc d.metadata)
+
+#guard
+  match Core.Transform.run lookalikeProgram (Core.FilterProcedures.run · ["main"])
+      coreFactoryState with
+  | .error _ => false
+  | .ok (_, p) => (p.decls.flatMap fun d => d.names.map (·.name)) == ["main"]
+
+/--
+info:
+Obligation: $__callElimAssert_pos_1
+Property: assert
+Result: ❌ fail
+
+Obligation: assert_h_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: assert_h_calls_Int.SafeDiv_1
+Property: division by zero check
+Result: ❌ fail
+
+Obligation: h
+Property: assert
+Result: ✅ pass
+
+Obligation: m
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval EIO.toIO IO.userError <| Strata.Core.verifyProgram lookalikeProgram
+  (options := { symExecQuiet with contractWF := .procedure })
+
+/--
+info:
+Obligation: m
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval EIO.toIO IO.userError <| Strata.Core.verifyProgram lookalikeProgram
+  (options := { symExecQuiet with contractWF := .procedure, proceduresToVerify := some ["main"] })
+
+/-! The generated `pop$$wf` carries the mark, so `--procedures pop` keeps it (above)
+and a second run of the pass leaves it as it is (above). -/
+
+#guard
+  match Core.Transform.run (translate popPgm) (PrecondElim.precondElim · .procedure)
+      coreFactoryState with
+  | .error _ => false
+  | .ok (_, p) => p.decls.any fun d =>
+    d.names.any (·.name == "pop$$wf") && Procedure.isMarkedWFProc d.metadata
+
+/-! A contract with a clause that asks for a full check keeps its lemmas in procedure
+mode. In `c$$wf` the request would also check the reachability of each check, and
+report the check of `q` in the contradictory contract `c` unreachable, where its lemma
+passes. -/
+
+/-- `contraPgm` with a full check requested on its postcondition `q`. -/
+def contraFullCheckProgram : Core.Program :=
+  { decls := (translate contraPgm).decls.map fun
+      | .proc q md =>
+        let post := q.spec.postconditions.map fun (l, c) =>
+          (l, { c with md := c.md.pushElem Imperative.MetaData.fullCheck (.switch true) })
+        .proc { q with spec := { q.spec with postconditions := post } } md
+      | d => d }
+
+#guard
+  match Core.Transform.run contraFullCheckProgram (PrecondElim.precondElim · .procedure)
+      coreFactoryState with
+  | .error _ => false
+  | .ok (_, p) =>
+    let names := p.decls.flatMap fun d => d.names.map (·.name)
+    !names.contains "c$$wf" && names.contains "c_post_q_calls_Int.SafeDiv_0"
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval EIO.toIO IO.userError <| Strata.Core.verifyProgram contraFullCheckProgram
+  (options := symExecQuiet)
+
+/--
+info:
+Obligation: c_post_q_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval EIO.toIO IO.userError <| Strata.Core.verifyProgram contraFullCheckProgram
+  (options := { symExecQuiet with contractWF := .procedure })
+
+/-! `Core.passPrecondElim` checks contracts as its options say. -/
+
+#guard
+  let program := translate popPgm
+  let names (opts : Core.VerifyOptions) : List String :=
+    match Core.Transform.run program (Core.passPrecondElim opts).transform coreFactoryState with
+    | .error _ => []
+    | .ok (_, p) => p.decls.flatMap fun d => d.names.map (·.name)
+  (names { Core.VerifyOptions.default with contractWF := .procedure }).contains "pop$$wf" &&
+    !(names Core.VerifyOptions.default).contains "pop$$wf" &&
+    !(names { Core.VerifyOptions.default with contractWF := .procedure,
+                                              checkMode := .bugFinding }).contains "pop$$wf"
 
 end PrecondElimTests
 end

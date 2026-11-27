@@ -218,9 +218,11 @@ by a caller, which is what makes adding one a deliberate act. -/
 def Core.passTermCheck : Core.PipelinePhase :=
   Core.termCheckPipelinePhase
 
-/-- Emit the obligations that a function's preconditions hold at each use. -/
-def Core.passPrecondElim : Core.PipelinePhase :=
-  Core.precondElimPipelinePhase
+/-- Emit the obligations that a function's preconditions hold at each use. A procedure's
+    contract is checked as `options` says (`VerifyOptions.effectiveContractWF`). -/
+def Core.passPrecondElim (options : Core.VerifyOptions := Core.VerifyOptions.default) :
+    Core.PipelinePhase :=
+  Core.precondElimPipelinePhase options.effectiveContractWF
 
 /-- Rewrite each checked sequence operation to its total twin, after `passPrecondElim` has
     emitted its bounds obligation. -/
