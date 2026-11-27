@@ -20,7 +20,7 @@ import Strata.Languages.Core.Factory
 import StrataLaurel.Implementation.LaurelTypes
 
 open Core (VerifyOptions)
-open Core (intAddOp intSubOp intMulOp intDivOp intSafeDivOp intModOp intSafeModOp intDivTOp intSafeDivTOp intModTOp intSafeModTOp intNegOp intLtOp intLeOp intGtOp intGeOp boolAndOp boolOrOp boolNotOp boolImpliesOp strConcatOp strLtOp strLeOp)
+open Core (intAddOp intSubOp intMulOp intDivOp intSafeDivOp intModOp intSafeModOp intDivTOp intSafeDivTOp intModTOp intSafeModTOp intNegOp intLtOp intLeOp intGtOp intGeOp boolAndOp boolOrOp boolNotOp boolImpliesOp strConcatOp strLtOp strLeOp strLengthOp strAtOp strToCodeOp strFromCodeOp strFromIntOp)
 open Core (realAddOp realSubOp realMulOp realDivOp realNegOp realLtOp realLeOp realGtOp realGeOp)
 -- Signed bitvector comparisons, generated per width by `Factory.lean`'s
 -- `DefBVOpFuncExprs [1, 8, 16, 32, 64]`.
@@ -573,7 +573,9 @@ private def isOperatorProcName (name : String) : Bool :=
   -- `strConcat` is reached under the operator wrapper's own name; `strLt`/`strLe`
   -- are separate delegates because `$lt`/`$le` are overloaded names that also
   -- have int/real/bv arms, so they cannot be `external` under the wrapper name.
-  name == "strConcat" || name == "strLt" || name == "strLe"
+  name == "strConcat" || name == "strLt" || name == "strLe" ||
+  name == "strLength" || name == "strAt" || name == "strToCode" || name == "strFromCode" ||
+  name == "strFromInt"
 
 /-- Decode a binary operator procedure name into its Core operator expression.
     Returns `none` for a unary operator or an unrecognized name, allowing the
@@ -613,6 +615,7 @@ private def binaryOperatorOp? (name : String) : Option Core.Expression.Expr := d
   | "strConcat" => some strConcatOp
   | "strLt" => some strLtOp
   | "strLe" => some strLeOp
+  | "strAt" => some strAtOp
   | _ => none
 
 /-- Decode a unary bitvector operator or Bv/Int cast into its Core operator.
@@ -620,7 +623,12 @@ private def binaryOperatorOp? (name : String) : Option Core.Expression.Expr := d
     caller to report a wrong-arity diagnostic rather than panic. -/
 private def unaryOperatorOp? (name : String) : Option Core.Expression.Expr := do
   let name ← dropReservedPrefix name
-  (bvUnaryOperatorNamed name).orElse fun _ => intToBvNamed name
+  match name with
+  | "strLength" => some strLengthOp
+  | "strToCode" => some strToCodeOp
+  | "strFromCode" => some strFromCodeOp
+  | "strFromInt" => some strFromIntOp
+  | _ => (bvUnaryOperatorNamed name).orElse fun _ => intToBvNamed name
 
 /--
 Translate Laurel StmtExpr to Core Expression using the `TranslateM` monad.
