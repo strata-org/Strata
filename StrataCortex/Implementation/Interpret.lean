@@ -265,6 +265,19 @@ def interpretWire (program : Wire.Program) (fuel : Nat) : Except String Interpre
   let m ← (wireToCortex program).mapError (s!"invalid Cortex program: {·}")
   interpretProgram m fuel
 
+/-- Check a wire program without running it or translating it to Core: translate it to
+Cortex, lower it as `interpretProgram` does and type-check the Cortex program. For a consumer
+of the Cortex program, which accepts what the route to Core does not, such as arrays. The error
+names the step that rejected the program. -/
+def typeCheckWire (program : Wire.Program) : Except String Unit := do
+  let m ← (wireToCortex program).mapError (s!"invalid Cortex program: {·}")
+  let m ← (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}")
+  match prepare m with
+  | .ok _ => pure ()
+  | .error (.lowering e) => throw s!"lowering: {e}"
+  | .error (.typeError e) => throw s!"Cortex type checking failed: {e}"
+  | .error e => throw (cortexStopMessage e)
+
 end
 
 end Cortex

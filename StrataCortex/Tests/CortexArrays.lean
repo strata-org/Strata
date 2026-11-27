@@ -984,4 +984,21 @@ info: translated to Core
 #guard_msgs in
 #eval toCore (refProgram [onArray objRef [.instanceOf "ok" (.var "arr") (.named "A") (at_ 1)]])
 
+/-! A program with arrays type-checks as a Cortex program (`typeCheckWire`), but not on the
+route to Core (`checkWire`), which does not lower arrays. -/
+meta def check (p : Wire.Program) : IO Unit := do
+  match Cortex.typeCheckWire p with
+  | .error e => IO.println e
+  | .ok () => IO.println "Cortex type checking succeeded."
+  match Cortex.checkWire p with
+  | .error e => IO.println e
+  | .ok () => IO.println "Core type checking succeeded."
+
+/--
+info: Cortex type checking succeeded.
+Cortex lowering failed: LowerHeap: Cortex array types are not lowered to Core
+-/
+#guard_msgs in
+#eval check (program [defaults])
+
 end Cortex.ArraysTest
