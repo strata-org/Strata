@@ -16,7 +16,8 @@ reported `unknown` (`VCResult.counterexampleNotConfirmed`). Its verdict line say
 lift's reason when it gives one (`VCResult.notConfirmedText`), and so does its SARIF message, with
 `counterexampleStatus` `unknown`, so that it does not read as a solver timeout. The cases:
 * `uninterp`: an assertion over an uninterpreted function, whose value the replay cannot
-  evaluate;
+  evaluate from the first check's model; under `gating` the probed second check gives it
+  (`Core.Counterexample.ProbeEncode`), so the failure is confirmed: `❌ fail`, `genuine`;
 * `mapRead`: a failing assertion after a read of a map input, which the replay does not read from
   the counterexample;
 * `fib26`: a lift over the work budget (`VCResult.overWorkBudget`), whose reason is the budget;
@@ -70,8 +71,8 @@ private def run (pgm : StrataDDM.Program) (label : String) : IO Unit := do
 /--
 info: Core.CELMode.off Core.VCGenMode.symbolic a: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 2)
 Core.CELMode.off Core.VCGenMode.wp a: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@0, 2)
-Core.CELMode.gating Core.VCGenMode.symbolic a: ❓ unknown (counterexample not confirmed) | unknown | Unknown (counterexample not confirmed)
-Core.CELMode.gating Core.VCGenMode.wp a: ❓ unknown (counterexample not confirmed) | unknown | Unknown (counterexample not confirmed)
+Core.CELMode.gating Core.VCGenMode.symbolic a: ❌ fail | genuine | Can be false and is reachable, unknown if always false with counterexample: (x@1, 2)
+Core.CELMode.gating Core.VCGenMode.wp a: ❌ fail | genuine | Can be false and is reachable, unknown if always false with counterexample: (x@0, 2)
 -/
 #guard_msgs in
 #eval run uninterp "a"

@@ -903,9 +903,11 @@ inductive Claim where
       while the session that produced it is alive: turning a `sat` into a model needs
       `processModel` against that session's `EncoderState`, which dies with the session, and so
       does its counterexample. `missing` names the variables asked for that the
-      counterexample has no value for, and each check's own model (`ModelReport`). -/
+      counterexample has no value for, and each check's own model (`ModelReport`). `ns` is the
+      nanoseconds the session took to answer the goal (`VCResult.sessionCheckNanos`), `none` for
+      a goal no solver was asked. -/
   | done (by_ : Nat) (outcome : Except VCError VCOutcome) (model : LExprModel)
-      (missing : ModelReport)
+      (missing : ModelReport) (ns : Option Nat)
   /-- The result of a goal session `by_` sent alone, as the per-obligation discharge built it. -/
   | sent (by_ : Nat) (result : VCResult)
 
@@ -980,16 +982,17 @@ where
   go (acc : Array Nat) (v : Nat) : Array Nat :=
     (l.children.getD v #[]).foldl go (acc.push v)
 
-/-- Record a goal's outcome. Under `--stop-on-first-error`, a result that does not pass
+/-- Record a goal's outcome, and the nanoseconds `ns` the session took to answer it (`none` for a
+    goal no solver was asked). Under `--stop-on-first-error`, a result that does not pass
     (`VCResult.passes`) stops the schedule, as it stops the per-obligation loop. -/
 private def Schedule.finish (st : Schedule) (options : VerifyOptions) (item : WorkItem) (g : Nat)
     (by_ : Nat) (outcome : Except VCError VCOutcome) (model : LExprModel)
-    (missing : ModelReport) : Schedule :=
+    (missing : ModelReport) (ns : Option Nat := none) : Schedule :=
   -- The result is built only under `--stop-on-first-error`, since this runs under the lock.
   let failed := fun (_ : Unit) =>
     !({ obligation := obligationOf item, outcome, verbose := options.verbose,
         checkLevel := options.checkLevel, checkMode := options.checkMode } : VCResult).passes
-  { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing),
+  { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing ns),
             stopped := st.stopped || (options.stopOnFirstError && failed ()) }
 
 /-- For `workLoop`, after a proved `assert false`: the goals of session `me` in the subtree of `u`
@@ -1152,6 +1155,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       -- that had answered nothing since it was started is the goal's own, since a new solver
       -- would be asked the same thing, and so is a second failure; either is kept to this goal,
       -- as the per-obligation path keeps it to the obligation.
+      let startNs ← IO.monoNanosNow
       let (s, refusedBefore) ← if s.dead then replace s else pure (s, none)
       let ((outcome, model, missing), s') ← match refusedBefore with
         | some r =>
@@ -1164,6 +1168,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
           match ← attempt s' with
           | .inl r => pure r
           | .inr (e, s', refused) => pure (crash e refused, s')
+      let ns := (← IO.monoNanosNow) - startNs
       -- A contradiction decides everything below it, so nobody asks a solver for those. Only goals
       -- whose own pruning keeps every axiom the solver held may be decided this way, since those
       -- are the axioms the contradiction may have used.
@@ -1174,7 +1179,8 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
         | true, some u => decidedBelow l options owner u me s'.heldAxioms
         | _, _ => #[]
       Schedule.update shared fun st =>
-        ((), decideBelow options me decided (st.finish options item g me outcome model missing))
+        ((), decideBelow options me decided
+          (st.finish options item g me outcome model missing (some ns)))
       hook Event.afterCheck s'.name s'.checks
       -- Throwing the context away here turns this worker into one that rebuilds per goal,
       -- which is what the per-obligation path does. Everything else is unchanged, so the
@@ -1428,7 +1434,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     let resultOf (t : WorkItem) : VCResult :=
       match st.claims.getD t.id default with
       | .sent _ r => r.withObligation (obligationOf t)
-      | .done _ outcome model missing =>
+      | .done _ outcome model missing ns =>
         -- Counterexamples are given in the program's variables (`atCheck`).
         let atCheck m := LExprModel.atCheck (obligationOf t).metadata m missing.constants
         let missingAt := LExprModel.missingAtCheck (obligationOf t).metadata
@@ -1438,7 +1444,8 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           modelMissing := missingAt missing.missing,
           checkModelMissing := (missingAt missing.checkMissing.1, missingAt missing.checkMissing.2),
           checkModels :=
-            (some (atCheck missing.checkModels.1), some (atCheck missing.checkModels.2)) }
+            (some (atCheck missing.checkModels.1), some (atCheck missing.checkModels.2)),
+          sessionCheckNanos := ns }
       | .unclaimed =>
         -- No verdict was obtained, which `unknown` says.
         let outcome := match firstError with
@@ -1456,7 +1463,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     let trace : Trace :=
       { perGoal := tasks.map fun t =>
           (t.pos, t.goal.label, match st.claims.getD t.id default with
-            | .done by_ _ _ _ | .sent by_ _ => by_
+            | .done by_ _ _ _ _ | .sent by_ _ => by_
             -- A goal without an outcome: a run whose workers failed, or a stopped run that did
             -- not reach it.
             | .unclaimed => 0),
@@ -1474,7 +1481,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     -- `run`).
     let again : Array (WorkItem × Nat × (WorkItem → IO VCResult)) := if st.stopped then #[] else
       tasks.zipIdx.filterMap fun (t, i) => match st.claims.getD t.id default with
-        | .done _ outcome _ _ =>
+        | .done _ outcome _ _ _ =>
           if !inconclusive options t outcome then none
           else (if outcome matches .error (.solverTimeout _) then retryTimeout else retryFresh).map
             ((t, i, ·))
@@ -1760,11 +1767,12 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     let linkOf (ob : Imperative.ProofObligation Expression) : Option ObligationExtraction.LinkedObligation :=
       (((linksByLabel.get[ob.label]?).getD #[]).find? (sameObligation ·.1 ob)).bind
         fun (lob, link?) => link?.map (lob, ·)
-    let sendWith (options : VerifyOptions) (item : WorkItem) : IO VCResult := do
+    let sendObligation (extracted : Imperative.ProofObligation Expression)
+        (dir : System.FilePath := tempDir) (opts : VerifyOptions := options) :
+        IO VCResult := do
       let E ← match env.get with
         | .ok E => pure E
         | .error m => throw (ofMsg m)
-      let extracted := obligationOf item
       let ob := pruneUnusedDefinitions extracted
       -- A goal sent alone is a single obligation, so it is discharged with one worker whatever
       -- the caller's worker count. That count describes this call only: several of the walk's
@@ -1774,13 +1782,15 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       -- meant to be shared by concurrent workers, and nothing reads these contexts back.
       let goalCtx ← (Strata.Pipeline.PipelineContext.create (outputMode := .quiet) : BaseIO _)
       let (rs, _) ← EIO.toIO ofMsg (dischargeObligations E #[ob]
-        { options with parallelWorkers := 1, stopOnFirstError := false } counter tempDir
+        { opts with parallelWorkers := 1, stopOnFirstError := false } counter dir
         axiomCache axiomNames (axiomProgram := axProg) (mkDischarge := mkDischarge)
         (vcCheckFactory := some cel.factory)
         (extractionLinks := Thunk.mk fun _ => #[linkOf extracted]) (pctx := goalCtx))
       match rs[0]? with
       | some r => pure r
-      | none => throw (IO.userError s!"no result for {item.goal.label}")
+      | none => throw (IO.userError s!"no result for {extracted.label}")
+    let sendWith (options : VerifyOptions) (item : WorkItem) : IO VCResult :=
+      sendObligation (obligationOf item) tempDir options
     -- Under `--fresh-retry-timeout PCT`, a goal a session walks gets `(100 - PCT)%` of its time
     -- limit on the session and the retry of a goal the session timed out on the rest
     -- (`freshRetrySplit`); a limit too short to split keeps the whole limit and no such retry.
@@ -1800,6 +1810,30 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     let retryTimeout := split.map fun (_, t) =>
       sendWith { options with incremental := false, solverTimeout := t }
     let alone := if sendAlone then some sendOne else none
+    -- Under `gating`, a goal checked in a shared session can be checked once more on its probed
+    -- query (`VCResult.probeRequery`), as a goal sent alone can: the second check sends the goal
+    -- alone, as the per-obligation path sends it, and runs that result's own second check. Its
+    -- result's obligation is the goal's, as extracted (`obligationOf`). Both run in the
+    -- directory `verifyPipeline` gives them, since this one is gone by then, and share one
+    -- budget: what the session's check of the goal left over of the solver time limit when the
+    -- session measured that check (`VCResult.sessionCheckNanos`), else the whole limit, and
+    -- never less than the time limit `floor` `verifyPipeline` gives every second check
+    -- (`probeLeftoverTimeout`). The re-send runs under that budget, and the probed check under
+    -- what the re-send left of it, at least `floor` (`ProbeRequery.afterCheck`), so the
+    -- session's check, the re-send and the probed check together exceed the solver time limit
+    -- by at most `floor`, as the per-obligation path's two checks do. The goal already has
+    -- a gated model from the session. No goal whose label does not read the gated check is sent
+    -- (`labelReadsGated`), since its result gets no second check.
+    let withProbeRequery (r : VCResult) : VCResult :=
+      if options.effectiveCELMode != .gating || r.probeRequery.isSome || !r.hasGatedModel ||
+          !labelReadsGated options r.obligation.property then r
+      else { r with probeRequery := some fun rpctx rdir floor => do
+        let rto := probeLeftoverTimeout options.solverTimeout (r.sessionCheckNanos.getD 0) floor
+        let alone ← IO.toEIO toMsg (sendObligation r.obligation rdir
+          { options with solverTimeout := rto })
+        match alone.probeRequery with
+        | some requery => requery rpctx rdir floor
+        | none => pure none }
     let walked ← try
         pure (Sum.inl (← match session with
           | some f =>
@@ -1819,7 +1853,7 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       IO.eprintln s!"{msg}; every goal is sent alone"
       perObligation
     | .inl (.error e) => throw (IO.userError (toString e))
-    | .inl (.ok (results, stats, _)) => pure (results, stats)
+    | .inl (.ok (results, stats, _)) => pure (results.map withProbeRequery, stats)
 
 end
 

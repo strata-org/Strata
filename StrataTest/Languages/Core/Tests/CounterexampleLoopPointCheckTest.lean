@@ -23,7 +23,9 @@ so each is confirmed only by the evaluation of the guard it stands for:
 * `invariantEntry`: the entry check of an invariant's precondition, which holds at entry, is not
   confirmed by a re-entry: `❓ unknown`; its end check fails with `g == 0`: `❌ fail`;
 * `measureEntry`: likewise the entry check of a measure's precondition: `❓ unknown`; its end
-  check fails with `g == 0`: `❌ fail`;
+  check fails with `g == 0`: `❌ fail`. The measure's lower-bound and decrease checks read
+  `int.safeDiv(10, g)` at `g == 0`, whose value the probed second check gives
+  (`Core.Counterexample.ProbeEncode`): `❌ fail`;
 * `nestedEntry`: an inner loop entered on each iteration of an outer one, with `g == 1` on the
   first and `g == 0` on the second: its entry check fails at its first arrival in the second
   outer iteration: `❌ fail`; its end check holds: `✅ pass`;
@@ -123,8 +125,8 @@ procedure test()
 /-- The verdicts of `pgm` under `--cel-mode gating`, each VC generator. -/
 private def run (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
-    let rs ← Core.verify pgm
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+    let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
+      vcgen := v, celMode := some .gating, solverTimeout := 60 })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -150,8 +152,8 @@ Core.VCGenMode.wp: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexamp
 #eval run invariantEntry
 
 /--
-info: Core.VCGenMode.symbolic: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_lb_loop_0 ❓ unknown (counterexample not confirmed), loop_measure_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_measure_decrease_loop_0 ❓ unknown (counterexample not confirmed)]
-Core.VCGenMode.wp: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_lb_loop_0 ❓ unknown (counterexample not confirmed), loop_measure_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_measure_decrease_loop_0 ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_lb_loop_0 ❌ fail, loop_measure_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_measure_decrease_loop_0 ❌ fail]
+Core.VCGenMode.wp: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_lb_loop_0 ❌ fail, loop_measure_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_measure_decrease_loop_0 ❌ fail]
 -/
 #guard_msgs in
 #eval run measureEntry

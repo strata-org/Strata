@@ -13,8 +13,8 @@ import StrataDDM.Integration.Lean.HashCommands
 Core gives a division or remainder by zero no value. The replay of a counterexample under
 `--cel-mode gating` gives a bitvector division by zero SMT-LIB's value, the one the solver's
 model uses (`Core.extendDivZero`), so a failure after such a division is confirmed. An integer
-division by zero has no value in the replay: the model's value of it is not read, so a failure
-that the replay must pass such a division to reach stays `❓ unknown`. -/
+division by zero takes the value the solver's model gives it, which the verifier asks for
+(`Core.Counterexample.ProbeEncode`), so a failure after it is confirmed too. -/
 
 meta section
 
@@ -62,8 +62,8 @@ Core.VCGenMode.wp: [set_e_calls_Bv32.SafeSDiv_0 ❌ fail, set_e_calls_Bv32.SafeS
 #eval gatingVerdicts safeBvOps
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)]
-Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [aOne ❌ fail]
+Core.VCGenMode.wp: [aOne ❌ fail]
 -/
 #guard_msgs in
 #eval gatingVerdicts intDiv

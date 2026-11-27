@@ -16,6 +16,7 @@ public import Strata.Transform.CoreTypeCheck
 public import Strata.Languages.Core.Counterexample.Model
 public import Strata.Transform.SeparateVarNames
 public import Strata.Languages.Core.Counterexample.DivZero
+public import Strata.Languages.Core.Counterexample.ProbeEncode
 public import Strata.Transform.WP.WPCoreProgram
 public import Strata.Transform.SSA.SSACoreProgram
 public import Strata.Transform.DeadDefElim
@@ -1785,6 +1786,24 @@ inductive Reconstruction where
         ObligationExtraction.ExtractBackLink × ProofObligation Expression))
   | reconstructed (outcome : BackLinkOutcome Expression Command)
 
+/-- The fields of a result (`VCResult`) that a check of its obligation on the probed query
+    determines (`VCResult.probeRequery`): its outcome, encoder state, models, reconstruction
+    inputs and probe table. -/
+structure ProbedCheck where
+  outcome : Except VCError VCOutcome
+  estate : EncoderState
+  lexprModel : LExprModel
+  modelMissing : List String
+  checkModelMissing : List String × List String
+  checkModels : Option LExprModel × Option LExprModel
+  reconstruction : Reconstruction
+  probeTable : ProbeTable
+
+/-- A second check on a probed query (`VCResult.probeRequery`): given the pipeline context, the
+    temporary directory to write its query under and its solver time limit in seconds, the
+    fields of its result, or `none` when nothing is probed. -/
+abbrev ProbeRequery := PipelineContext → System.FilePath → Nat → EIO Message (Option ProbedCheck)
+
 /--
 A collection of all information relevant to a verification condition's
 analysis.
@@ -1882,6 +1901,50 @@ structure VCResult where
       check the lift gates (`VCResult.externallyRejected`), so that the SARIF counterexample
       status follows the reported verdict (`VCResult.liftConfirmed`). -/
   externalRejects : Bool := false
+  /-- The values the gated check's model gives the applications probed for this result
+      (`Core.Counterexample.ProbeEncode`), which the VC check and the lift evaluate those
+      applications to (`extendProbes`); empty when nothing was probed. -/
+  probeTable : ProbeTable := []
+  /-- Under `gating`, the check of this obligation once more, on its query with the
+      applications the replay may not evaluate probed (`Core.Counterexample.ProbeEncode`): the
+      fields of the result of that check (`ProbedCheck`), or `none` when nothing is probed.
+      `verifyPipeline` runs it for a result with a gated model whose lift does not confirm a
+      failure, in its own temporary directory (the second argument), since the back end's may
+      be gone by then, and under its own time limit (the third), and reports the probed result
+      only when its lift confirms one. -/
+  probeRequery : Option ProbeRequery := none
+  /-- The nanoseconds the check of this obligation took in an incremental session
+      (`Core.IncrementalSolve.run`), which gives the second check of a goal the session walked
+      the time that check left over (`probeLeftoverTimeout`); `none` for a result no session
+      answered. -/
+  sessionCheckNanos : Option Nat := none
+
+/-- The fields a check of the obligation determines, of `r` (`ProbedCheck`). -/
+def VCResult.probedCheck (r : VCResult) : ProbedCheck :=
+  { outcome := r.outcome, estate := r.estate, lexprModel := r.lexprModel,
+    modelMissing := r.modelMissing, checkModelMissing := r.checkModelMissing,
+    checkModels := r.checkModels, reconstruction := r.reconstruction,
+    probeTable := r.probeTable }
+
+/-- `r` with the answer of the check the reconstruction gates (the satisfiability check of a
+    cover, the validity check otherwise) taken from the check `c`, with that check's model, and
+    `c`'s reconstruction inputs and probe table; the other check's answer and model stay `r`'s. -/
+def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
+  let isCover := r.obligation.property == .cover
+  let outcome := match r.outcome, c.outcome with
+    | .ok o, .ok o' =>
+      .ok (if isCover then { o with satisfiabilityProperty := o'.satisfiabilityProperty }
+        else { o with validityProperty := o'.validityProperty })
+    | _, o' => o'
+  let pick {α : Type} (orig probed : α × α) : α × α :=
+    if isCover then (probed.1, orig.2) else (orig.1, probed.2)
+  let checkModels := pick r.checkModels c.checkModels
+  let checkModelMissing := pick r.checkModelMissing c.checkModelMissing
+  let gatedModel := if isCover then checkModels.1 else checkModels.2
+  let gatedMissing := if isCover then checkModelMissing.1 else checkModelMissing.2
+  { r with outcome, estate := c.estate, lexprModel := gatedModel.getD c.lexprModel,
+           modelMissing := gatedMissing, checkModelMissing, checkModels,
+           reconstruction := c.reconstruction, probeTable := c.probeTable }
 
 /-- The target a result's lift starts from: the assertion of its obligation. -/
 @[expose] def VCResult.target (result : VCResult) : Target :=
@@ -2147,6 +2210,39 @@ instance : ToString VCResults where
 def gatedProperty (property : PropertyType) (o : VCOutcome) : SMT.Result :=
   if property == .cover then o.satisfiabilityProperty else o.validityProperty
 
+/-- The time limit, in seconds, of the second check on a probed query (`VCResult.probeRequery`)
+    under the solver time limit `t`: a fifth of `t`, at least 2 s and at most `t`, `t` being the
+    default solver time limit when it is none (`0`), so the second check always has a limit. It
+    is the least limit of every second check, which gets the time its obligation's first check
+    left over when that is longer (`probeLeftoverTimeout`). A second check that
+    runs out of time gives no probe table, so its result keeps the first check's outcome. -/
+def probeSolverTimeout (t : Nat) : Nat :=
+  let t := if t = 0 then VerifyOptions.default.solverTimeout else t
+  min t (max 2 (t / 5))
+
+/-- The time limit, in seconds, of the second check on a probed query (`VCResult.probeRequery`)
+    of an obligation whose first check took `ns` nanoseconds under the solver time limit `t`: the
+    whole seconds that check left of `t`, `t` being the default solver time limit when it is
+    none (`0`), and at least the time limit `floor` the run gives every second check
+    (`probeSolverTimeout`). -/
+def probeLeftoverTimeout (t ns floor : Nat) : Nat :=
+  let t := if t = 0 then VerifyOptions.default.solverTimeout else t
+  max floor (t - (ns + 999999999) / 1000000000)
+
+/-- The second check `q` of an obligation whose first check took `ns` nanoseconds under the
+    solver time limit `t`, run under the time it is given or the time that first check left over,
+    whichever is longer (`probeLeftoverTimeout`). -/
+def ProbeRequery.afterCheck (q : ProbeRequery) (t ns : Nat) : ProbeRequery :=
+  fun pctx dir floor => q pctx dir (probeLeftoverTimeout t ns floor)
+
+/-- Whether the reported label of a result of `property` reads the property the reconstruction
+    gates (`gatedProperty`). It does not for an assertion (a property that passes when
+    unreachable) in a non-deductive check mode at the minimal check level, whose label reads the
+    satisfiability check alone (`VCOutcome.label`). -/
+def labelReadsGated (options : VerifyOptions) (property : PropertyType) : Bool :=
+  !(options.checkLevel == .minimal && property.passWhenUnreachable &&
+    !options.checkMode.isDeductive)
+
 /-- Merge two `VCResult`s from different paths to the same assertion.
     Outcomes are merged at the `VCOutcome` level (sat dominates), and the first result's
     obligation metadata is preserved.
@@ -2156,11 +2252,11 @@ def gatedProperty (property : PropertyType) (o : VCOutcome) : SMT.Result :=
     first result's mode) the one whose lift confirms (`VCResult.reportsGenuine`), so that other
     modes report the path `off` reports; else a path whose gated check is unknown with a model;
     else the second. The first result is taken on a tie. The reconstruction, with the phase log
-    it was computed with (`liftPhaseLog`), is the reported path's. When the reported path's gated
-    check has a model, the merged gated check, its model (`lexprModel`) and its model components
-    are the reported path's too, unless either path's gated check is a solver error, which the
-    merged check keeps (`SMT.Result.merge`); otherwise the model is that of a result with a sat
-    check. -/
+    and probe table it was computed with (`liftPhaseLog`, `probeTable`), is the reported path's.
+    When the reported path's gated check has a model, the merged gated check, its model
+    (`lexprModel`) and its model components are the reported path's too, unless either path's
+    gated check is a solver error, which the merged check keeps (`SMT.Result.merge`); otherwise
+    the model is that of a result with a sat check. -/
 def VCResult.merge (a b : VCResult) : VCResult :=
   match a.outcome, b.outcome with
   | .error _, _ => a  -- preserve errors
@@ -2211,7 +2307,8 @@ def VCResult.merge (a b : VCResult) : VCResult :=
                -- A cover a checked path already satisfies is decided.
                let decided := a.obligation.property == .cover && merged.isSatisfiable
                if explained a oa && explained b ob && !decided then a.notChecked <|> b.notChecked
-               else none }
+               else none
+             probeTable := selected.probeTable }
 
 /-- The grouping key of a `VCResult` (`mergeByAssertion`). A result with a source range is keyed
     by its display label (property summary, else label), its primary `FileRange` and the related
@@ -5048,13 +5145,13 @@ def traceSolverError
     (`unknown (some m)` arises when the solver returns a candidate model it cannot certify,
     e.g. cvc5 with quantified bridge axioms; the VC check, the phases or the reconstruction gate
     may promote it to `sat`, and the model stays available for display), restricted to the
-    variables `Core.SMT.isReportedName` names, with the requested variables each model misses
-    (`ModelReport.of`, with each check's own model, which a SARIF message prints), leaving out of
-    those the program's `constants`. -/
+    variables `Core.SMT.isReportedName` names other than the probe constants `probeNames` of the
+    query, with the requested variables each model misses (`ModelReport.of`, with each check's own
+    model, which a SARIF message prints), leaving out of those the program's `constants`. -/
 def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     (satResult validityResult : SMT.Result)
     (varDefinitions : List VarDefinition) (requestedVars : List Expression.TypedIdent)
-    (constants : Std.HashSet String := {}) :
+    (constants : Std.HashSet String := {}) (probeNames : Std.HashSet String := {}) :
     LExprModel × ModelReport :=
   let shown : FlaggedLExprModel := match satResult, validityResult with
     | .sat _, _            => satLifted.getD []
@@ -5063,7 +5160,8 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     | _, .unknown (some _) => valLifted.getD []
     | _, _                 => []
   let unflag (m : FlaggedLExprModel) : LExprModel := m.map fun (id, e, _) => (id, e)
-  let isReported := Core.SMT.isReportedName (definedNameSet varDefinitions)
+  let isReported (n : String) :=
+    Core.SMT.isReportedName (definedNameSet varDefinitions) n && !probeNames.contains n
   -- A constant is never missing: the model is partial only for want of a variable's value.
   ModelReport.of ((requestedVars.map (·.1.name)).filter fun v =>
       isReported v && !constants.contains v) isReported (unflag shown)
@@ -5081,7 +5179,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     (factory : Thunk (@Lambda.Factory CoreLParams))
     (extractionLink? : Thunk (Option ObligationExtraction.LinkedObligation))
     (gatedByEvaluator : Bool)
-    (requestedConstants : Std.HashSet String := {}) : VCResult :=
+    (requestedConstants : Std.HashSet String := {}) (probes : List Probe := []) : VCResult :=
   match ans with
   | .error solverError =>
     { obligation := obligation,
@@ -5095,6 +5193,16 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     -- Each check's model, lifted once for the VC check.
     let satLifted := satResult.liftModel? constructorNames
     let valLifted := validityResult.liftModel? constructorNames
+    -- The values each check's model gives the probed applications, which the VC check of that
+    -- check and the reconstruction read through the factory (`extendProbes`). Only a model of a
+    -- `sat` answer gives values: the candidate model of an `unknown` answer need not satisfy the
+    -- axioms that constrain the probed functions.
+    let tableOf (r : SMT.Result) (lifted : Option FlaggedLExprModel) : ProbeTable :=
+      if probes.isEmpty || !r.isSat then []
+      else (lifted.map (probeTableOf factory.get probes ·)).getD []
+    let satTable := tableOf satResult satLifted
+    let valTable := tableOf validityResult valLifted
+    let gatedTable := if obligation.property == .cover then satTable else valTable
     -- The VC check runs on the check the reconstruction gate reads: not under `off`; under
     -- `advisory` with SARIF output, logging its verdict only; under `gating`, adjusting it.
     let vcCheck (checkName : String) (isValidityCheck : Bool) (r : SMT.Result)
@@ -5110,8 +5218,9 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
         let vc := runVCCheckForResult factory.get vcCheckDefaultFuel obligation
           checkName isValidityCheck r lifted
         { vc with adjusted := r, logEntry := vc.logEntry.map ({ · with result := r }) }
-      | _ => runVCCheckForResult factory.get vcCheckDefaultFuel obligation
-          checkName isValidityCheck r lifted
+      | _ =>
+        runVCCheckForResult (extendProbes (if isValidityCheck then valTable else satTable)
+          factory.get) vcCheckDefaultFuel obligation checkName isValidityCheck r lifted
     let satVC := vcCheck "vc.sat" (isValidityCheck := false) satResult satLifted
     let valVC := vcCheck "vc.val" (isValidityCheck := true) validityResult valLifted
     let vcLog : Array SolverPhaseLog :=
@@ -5130,6 +5239,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     let (model, report) := reportedModels
       (satShown.shownModel? constructorNames) (valShown.shownModel? constructorNames)
       satShown valShown varDefinitions requestedVars requestedConstants
+      (probes.foldl (fun acc p => p.vars.foldl (·.insert ·.1.name) acc) {})
     let atCheck m := LExprModel.atCheck obligation.metadata m requestedConstants
     let missingAt := LExprModel.missingAtCheck obligation.metadata
     { obligation,
@@ -5151,8 +5261,9 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
               (if obligation.property == .cover then satLifted else valLifted).isNone)
            then none else
             selectReconstructionInputs obligation.property satResult validityResult
-              constructorNames factory.get obligation extractionLink?.get satLifted
-              valLifted satVC.checked valVC.checked)
+              constructorNames (extendProbes gatedTable factory.get) obligation
+              extractionLink?.get satLifted valLifted satVC.checked valVC.checked)
+      probeTable := gatedTable
       -- Under `advisory` without SARIF output the same selection is deferred,
       -- with the VC check `advisory` runs when SARIF output is requested.
       deferredInputs :=
@@ -5207,6 +5318,13 @@ given proof obligation. The result depends only on the backend's answer and the 
     varDefinitions prunedAxiomLabels requestedVars factory extractionLink? gatedByEvaluator
     requestedConstants
 
+/-- Whether the check a result's reconstruction gates (`gatedProperty`) carries a model: a result
+    that can be checked again on its probed query (`VCResult.probeRequery`). -/
+private def VCResult.gatedModelPresent (r : VCResult) : Bool :=
+  match r.outcome with
+  | .ok o => (gatedProperty r.obligation.property o).model?.isSome
+  | .error _ => false
+
 /-- Data needed to dispatch a single obligation to the solver. Produced by the
     sequential preprocessing phase and consumed by the (potentially parallel)
     solver dispatch phase. -/
@@ -5233,6 +5351,8 @@ private structure SolverJob where
       obligation it is paired with, threaded so discharge can build the combined
       reconstruction `pending` inputs. -/
   extractionLink? : Thunk (Option ObligationExtraction.LinkedObligation) := Thunk.pure none
+  /-- The second check of the result on the probed query (`VCResult.probeRequery`). -/
+  probeRequery : Option ProbeRequery := none
 
 /-- Disposition of one obligation coming out of the `smtDischarge` phase: either
     solved inline with a ready `VCResult` (`resolved` -- also used for encoding
@@ -5252,6 +5372,7 @@ private def dispatchSolverJob (job : SolverJob) (p : Program)
   -- ref) and no captured file (see `useCapture` in `verifySingleEnv`).
   let discharge := mkDischarge options counter tempDir
     job.typedVarsInObligation job.obligation.metadata job.obligation.label none none pctx
+  let startNs ← IO.monoNanosNow
   let resultOrErr ← (getObligationResult job.assumptionTerms job.obligationTerm job.ctx
     job.obligation p options discharge job.needSatCheck job.needValCheck
     job.factory
@@ -5272,7 +5393,12 @@ private def dispatchSolverJob (job : SolverJob) (p : Program)
           answeredOutcome :=
             result.answeredOutcome.map (withEvaluator job.peSatResult? job.peValResult?) }
       | .error _ => result
-    return .ok result
+    -- Only a result with a gated model can be checked again (`VCResult.probeRequery`), with at
+    -- least the time its first check left over (`ProbeRequery.afterCheck`).
+    let ns := (← IO.monoNanosNow) - startNs
+    let probeRequery := job.probeRequery.map (·.afterCheck options.solverTimeout ns)
+    return .ok { result with
+      probeRequery := if result.gatedModelPresent then probeRequery else none }
 
 /-- Dispatch solver jobs using a bounded worker pool. Workers pull from a shared
     queue; results returned in original order.
@@ -5609,6 +5735,18 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
   -- whose paths share most of their expressions (`ExprFacts`). Read on the sequential pass
   -- below on both paths, so never from two threads.
   let exprCache ← (IO.mkRef ExprFactsCache.empty : BaseIO _)
+  -- The probe candidates of each expression the obligations share, walked once
+  -- (`Core.Counterexample.ProbeEncode`).
+  -- Whether the discharged obligations read the extracted obligations' variable names: the
+  -- back end renames apart a variable named like a function of the factory (`obligationsOf`),
+  -- which the pipeline's last phase (`separateVarNames`) has done unless a custom pipeline
+  -- leaves it out. Otherwise the probes are read from the discharged obligation, under the
+  -- query's names (`probeRequery`). `E.factory` extends the factory `obligationsOf` renames
+  -- against, so a program it renames nothing in is one `obligationsOf` renames nothing in.
+  let namesKept : Thunk Bool := Thunk.mk fun _ =>
+    (p.renameShadowingBinders (fun n => decide (n ∈ E.factory)) E.factory.toArray.size).isNone
+  let probeCache ← (IO.mkRef
+    (Strata.PtrCache.PtrCache.empty (f := exprProbeCandidates E.factory)) : BaseIO _)
   -- Each function's relevant axioms, for this env's obligations, which all ask
   -- `axiomCache` about `axiomProgram`.
   let relevanceMemo ← (IO.mkRef ({} : IrrelevantAxioms.RelevanceMemo) : BaseIO _)
@@ -5762,13 +5900,102 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
             match ty with
             | .some ty => return (v,Lambda.LTy.forAll [] ty)
             | .none => throw (Message.fromString s!"{v} untyped"))
+        -- Under `gating`, a result whose lift does not confirm its counterexample is checked once
+        -- more, on the query with the applications the replay may not evaluate probed
+        -- (`Core.Counterexample.ProbeEncode`): each gets a fresh constant, equated to it, that
+        -- the counterexample model reports. They are taken from every expression of the
+        -- extracted obligation the lift replays (the definitions and axioms the query leaves out
+        -- included, since the replay evaluates every definition), with the definitions the
+        -- query leaves out inlined (`probeAssertions`); from the discharged obligation, under the
+        -- query's names, when the back end renamed variables apart (`namesKept`). The probe
+        -- table is keyed by values, so either reads the replay's applications. The check is
+        -- built here and run by `verifyPipeline` (`VCResult.probeRequery`); it gives no result
+        -- when nothing is probed. It is not built when the result's label does not read the
+        -- gated check (`labelReadsGated`), since the probed check replaces that check only.
+        let probeRequery : Option ProbeRequery :=
+          if options.effectiveCELMode != .gating || !labelReadsGated options obligation.property
+          then none else some fun rpctx rdir rto => do
+          let ob := if namesKept.get then (extractionLink?.get.map (·.1)).getD origObligation
+            else origObligation
+          let entries := ob.assumptions.flatten
+          let exprs := ob.obligation :: entries.filterMap (fun
+            | .varDecl _ _ (.det e) => some e
+            | _ => none) ++ entries.filterMap fun
+            | .assumption _ e _ => some e
+            | _ => none
+          let defs : Std.HashMap String Expression.Expr :=
+            entries.foldl (fun m entry => match entry with
+              | .varDecl x _ (.det e) => m.insert x.name e
+              | _ => m) {}
+          let cands ← probeCache.modifyGet fun c => (probeCandidates E.factory exprs).run c
+          let first := probeAssertions E.factory ctx defs cands
+          if first.2.2.1.isEmpty then return none
+          -- The probed query holds every axiom irrelevant-axiom removal left out of the query
+          -- that can constrain a probed function, directly, through function bodies or through
+          -- other such axioms (`readdedAxioms`), so that its model satisfies them and its failure
+          -- can pass the whole-obligation check of `liftConfirmsOf`, which is what
+          -- keeps a probe table that violates a pruned axiom from being confirmed.
+          let probedFns := Std.HashSet.ofList (first.2.2.1.map (·.fn))
+          let pruned := Std.HashSet.ofList prunedAxiomLabels
+          let prunedAxioms := (p.decls ++ (axiomProgram.map (·.decls)).getD []).filterMap (fun
+            | .ax a _ => if pruned.contains a.name then some (a.name, a.e) else none
+            | _ => none) ++ origObligation.assumptions.flatten.filterMap fun
+            | .assumption l e _ => if pruned.contains l then some (l, e) else none
+            | _ => none
+          let readded := readdedAxioms E.factory probedFns prunedAxioms
+          let stillPruned := prunedAxiomLabels.filter (!readded.contains ·)
+          let query : Option (List Term × SMT.Context × List Probe × List (Expression.Ident × LTy) ×
+              List Term × Term × List VarDefinition × List VarDeclaration) :=
+            if readded.isEmpty then
+              let (probeTerms, queryCtx, probes, probeVars) := first
+              some (probeTerms, queryCtx, probes, probeVars, assumptionTerms, obligationTerm,
+                varDefs, varDecls)
+            else
+              let goal := origObligation.obligation
+              match snapshotObligation E.factory encState' goal stillPruned unreadNow with
+              | .error _ => none
+              | .ok r =>
+                let c := r.declaredCtx options.removeIrrelevantDatatypes
+                let c := if unreadNow.isEmpty then c else
+                  { c with ufs := Strata.Util.OrderedSet.ofArray (c.ufs.toArray.filter fun uf =>
+                      !(uf.args.isEmpty && unreadNow.contains uf.id)) }
+                -- Only the probes the first encoding kept, so the probed functions are those
+                -- whose axioms were re-added.
+                let kept := Std.HashSet.ofList (first.2.2.1.map (·.name))
+                let (probeTerms, queryCtx, probes, probeVars) :=
+                  probeAssertions E.factory c defs (cands.filter (kept.contains ·.name))
+                some (probeTerms, queryCtx, probes, probeVars, r.assumptions, r.goal, r.varDefs,
+                  r.varDecls)
+          let some (probeTerms, queryCtx, probes, probeVars, qAssumptions, qGoal, qDefs, qDecls) :=
+            query | return none
+          if probes.isEmpty then return none
+          let vars := typedVarsInObligation ++ probeVars
+          -- Only the gated check (`gatedProperty`) is run: the reported result takes only its
+          -- answer and model from the probed check (`VCResult.withProbedCheck`), and the
+          -- reconstruction reads only its model (`selectReconstructionInputs`).
+          let (probeSat, probeVal) :=
+            if obligation.property == .cover then (needSatCheck, false) else (false, needValCheck)
+          let discharge := mkDischarge
+            { options with solverTimeout := rto } counter
+            rdir vars obligation.metadata obligation.label none none rpctx
+          let ans ← IO.toEIO (fun e => Message.fromFormat f!"{e}")
+            (discharge (qAssumptions ++ probeTerms) qGoal queryCtx probeSat probeVal qDefs
+              qDecls)
+          let r := obligationResultOf ans queryCtx obligation options probeSat probeVal
+            qDefs stillPruned vars vcCheckFactory
+            extractionLink? (((if obligation.property == .cover then peSatResult?
+              else peValResult?).bind SMT.Result.model?).isSome) constantsInObligation probes
+          return some (match r.outcome with
+            | .ok solverOutcome =>
+              { r with outcome := .ok (withEvaluator peSatResult? peValResult? solverOutcome) }
+            | .error _ => r).probedCheck
         if useParallel then
           -- Prepared only; the phase-2 dispatch solves it later.
           let job : SolverJob := {
             obligation, assumptionTerms, obligationTerm, ctx,
             needSatCheck, needValCheck, peSatResult?, peValResult?,
             typedVarsInObligation, constantsInObligation, factory := vcCheckFactory, varDefs,
-            varDecls, prunedAxiomLabels, extractionLink? }
+            varDecls, prunedAxiomLabels, extractionLink?, probeRequery }
           -- Capture is sequential-path only; `emState0` is left untouched.
           pure (ObligationDisposition.deferred job, encStats, encState', snapCache', emState0)
         else
@@ -5787,6 +6014,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
           let discharge := mkDischarge options counter tempDir
             typedVarsInObligation obligation.metadata obligation.label (some termCache)
             captured pctx
+          let startNs ← IO.monoNanosNow
           let result ← getObligationResult assumptionTerms obligationTerm ctx obligation p options
                         discharge needSatCheck needValCheck
                         vcCheckFactory
@@ -5805,6 +6033,12 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
                 answeredOutcome :=
                   result.answeredOutcome.map (withEvaluator peSatResult? peValResult?) }
             | .error _ => result
+          -- Only a result with a gated model can be checked again (`VCResult.probeRequery`),
+          -- with at least the time its first check left over (`ProbeRequery.afterCheck`).
+          let ns := (← IO.monoNanosNow) - startNs
+          let probeRequery := probeRequery.map (·.afterCheck options.solverTimeout ns)
+          let result := { result with
+            probeRequery := if result.gatedModelPresent then probeRequery else none }
           pure (ObligationDisposition.resolved result, encStats, encState', snapCache', emState1)
       ).toBaseIO
     let (disposition, encStats, encStateNext, snapCacheNext, emStateNext) ←
@@ -6002,6 +6236,71 @@ def liftConfirmsOf (oblProgram : Program) (lob : ProofObligation Expression)
     Bool :=
   (lob.factsIn (facts.insertMany oblProgram.factLabels)).isEmpty ||
     (verdict matches .genuine) && fullGenuine
+
+/-- The diagnostic for a second check (`VCResult.probeRequery`) that failed with `msg`, whose
+    result keeps the first check's outcome. -/
+def probeRequeryFailedMessage (msg : String) : String :=
+  s!"the second check on the probed query failed ({msg}); its result keeps the first \
+    check's outcome"
+
+/-- Run the second checks `requeries` (each with the index of its result,
+    `VCResult.probeRequery`), on `workers` workers when there are more than one, each with a fork
+    of `pctx`, writing their queries under `tempDir`, each under the solver time limit `timeout`;
+    the checks' results by index. The checks are taken off one work list, which holds the only
+    reference to each, so a check and what it captures are released once it has run. A check
+    that throws (an IO error writing or discharging its query) gives no result, so its result
+    keeps the first check's outcome, and is reported as an internal warning of category
+    `counterexampleLift` (`probeRequeryFailedMessage`). -/
+def runProbeRequeries
+    (requeries : List (Nat × ProbeRequery))
+    (workers : Nat) (tempDir : System.FilePath) (timeout : Nat) (pctx : PipelineContext) :
+    EIO Message (Std.HashMap Nat (Option ProbedCheck)) := do
+  let kept (r : Except Message (Option ProbedCheck)) : BaseIO (Option ProbedCheck) := do
+    match r with
+    | .ok c => return c
+    | .error e =>
+      let kind : Strata.Pipeline.MessageKind :=
+        { category := "counterexampleLift", impact := .internalWarning }
+      let _ ← ((Strata.Pipeline.emitMessage kind (probeRequeryFailedMessage (toString e))).run
+        pctx).toBaseIO
+      return none
+  let count := requeries.length
+  let queue ← IO.mkRef requeries
+  let results ← IO.mkRef ({} : Std.HashMap Nat (Except Message (Option ProbedCheck)))
+  let workerFn (wctx : PipelineContext) : BaseIO Unit := do
+    let mut running := true
+    while running do
+      let next ← queue.modifyGet fun q => match q with
+        | [] => (none, [])
+        | e :: t => (some e, t)
+      match next with
+      | none => running := false
+      | some (i, q) =>
+        let r ← (q wctx tempDir timeout).toBaseIO
+        results.modify (·.insert i r)
+  if workers ≤ 1 || count ≤ 1 then
+    workerFn pctx
+  else
+    let ctxs ← (List.range (min workers count)).mapM fun _ => (pctx.fork : BaseIO _)
+    let startNs ← IO.monoNanosNow
+    let tasks ← ctxs.mapM fun c => (IO.asTask (prio := .dedicated) (workerFn c) : BaseIO _)
+    for t in tasks do
+      let _ ← IO.wait t
+    pctx.joinForks ctxs ((← IO.monoNanosNow) - startNs)
+  (← results.get).foldM (fun m i r => return m.insert i (← kept r)) {}
+
+/-- Whether the lift confirms a failure of a reported result: its reconstruction is a lone
+    claim at the top of the source unit (`BackLinkOutcome.isFail`), the replay confirms the
+    counterexample (`VCResult.liftConfirms`, by `liftConfirmsOf`), and the property the
+    reconstruction gates (`gatedProperty`) is reported `sat`. -/
+def VCResult.liftConfirmsFail (r : VCResult) : Bool :=
+  r.liftConfirms &&
+  (match r.reconstruction with
+    | .reconstructed o => o.isFail
+    | .pending _ => false) &&
+  (match r.outcome with
+    | .ok o => (gatedProperty r.obligation.property o).isSat
+    | .error _ => false)
 
 /-- Reconstruct one assertion result through the back-link path: form the target
     assertion id from the failed obligation, mint the `(b) → (a)` outcome from the extracted
@@ -6942,8 +7241,8 @@ def verifyPipeline (program : Program)
             declaring.map fun p => Thunk.mk fun _ => declaredLemmasOf options moreFns initFactory p) }
   let lift (links : List RuntimeBackLink) (linkProgram : Program) (r : VCResult) : VCResult :=
     r.liftCounterexampleChecked
-      (if r.hasGatedModel then r.anonFactory divZeroFactory.get else factory) π links linkProgram
-      sourceFacts lemmas hasContracts
+      (if r.hasGatedModel then r.anonFactory (extendProbes r.probeTable divZeroFactory.get)
+        else factory) π links linkProgram sourceFacts lemmas hasContracts
   -- A back end passed in need not select reconstruction inputs (the tree walk selects none for
   -- a goal it checks in a shared session); they are selected here for each of its results that
   -- carries a model and has none (`VCResult.withReconstructionInputs`), as the default back end
@@ -7011,8 +7310,38 @@ def verifyPipeline (program : Program)
       pure (results.map (report (lift firstLinks oblProgram)))
     else pctx.withPhasePure "counterexampleLift" fun _ =>
       results.map (report (lift firstLinks oblProgram))
-  return ((VCResults.mergeByAssertion reported).demoteUnprovedTermination
-    options.effectiveCELMode program).flagUnprovedTermination options.effectiveCELMode program
+  -- Under `gating`, a result with a gated model whose lift confirms no failure is checked once
+  -- more on its probed query (`VCResult.probeRequery`); the probed result is reported instead
+  -- only when the solver answers that query `sat` and the lift confirms a failure from that
+  -- model, so every failure the first lift confirms stays.
+  let reported : VCResults ←
+    if options.effectiveCELMode != .gating ||
+        !results.any (fun r => r.hasGatedModel && r.probeRequery.isSome) then pure reported
+    else pctx.withPhase "probeRequery" do
+      let pending := (results.zip reported).toList.zipIdx.filterMap fun ((raw, r), i) =>
+        match raw.probeRequery with
+        | some requery =>
+          if raw.hasGatedModel && !r.liftConfirmsFail then some (i, requery) else none
+        | none => none
+      -- The work list holds the only reference to each second check, so a check, and what it
+      -- captures (encoder state, context, terms), is released once it has run.
+      let results := results.map ({ · with probeRequery := none })
+      let reported := reported.map ({ · with probeRequery := none })
+      let probed ← runProbeRequeries pending options.parallelWorkers tempDir
+        (probeSolverTimeout options.solverTimeout) pctx
+      pure <| (results.zip reported).zipIdx.map fun ((raw, r), i) =>
+        match probed[i]? with
+        -- A probed check whose gated answer is not `sat` has no probe table, and is not
+        -- reported: its candidate model need not satisfy the program's axioms.
+        | some (some c) =>
+          if c.probeTable.isEmpty then r else
+          let r' := report (lift firstLinks oblProgram) (raw.withProbedCheck c)
+          if r'.liftConfirmsFail then r' else r
+        | _ => r
+  -- No result keeps a second check, nor what it captures.
+  return (VCResults.mergeByAssertion (reported.map ({ · with probeRequery := none })))
+    |>.demoteUnprovedTermination options.effectiveCELMode program
+    |>.flagUnprovedTermination options.effectiveCELMode program
 
 /-- Quality point of a reconstructed imperative counterexample entry. -/
 def counterexampleQuality (cex : CexA Expression Command) : String :=

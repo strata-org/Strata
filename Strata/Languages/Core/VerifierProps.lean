@@ -22,6 +22,7 @@ import Strata.Languages.Core.Counterexample.BackLinkExactTyArgs
 import all Strata.Languages.Core.Verifier
 import Strata.Languages.Core.Counterexample.ModelAnonymousProps
 import Strata.Languages.Core.Counterexample.DivZeroProps
+import Strata.Languages.Core.Counterexample.ProbesProps
 import Strata.Languages.Core.FactoryWF
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Languages.Core.PipelineUnitChain
@@ -65,8 +66,12 @@ Key theorems:
   a run of the leading type-checking phase;
 * `verify_counterexample_sound_pipeline_divZero` — the same at the factory extended at a zero
   divisor (`extendDivZero`), from a well-formed factory without Boolean constructors;
-* `verify_counterexample_sound_pipeline_lift` — the same at the factory `verify` lifts with,
-  that one extended with the anonymous values of the valuation (`VCResult.anonFactory`);
+* `verify_counterexample_sound_pipeline_lift` — the same at the factory `verify` lifts with
+  when nothing was probed, that one extended with the anonymous values of the valuation
+  (`VCResult.anonFactory`);
+* `verify_counterexample_sound_pipeline_probes` — the same at the factory `verify` lifts with,
+  extended with the values the gated check's model gives the probed applications
+  (`extendProbes`);
 * `extractVerifiedObligations_eq_linked` — on a program whose linked extraction succeeds,
   the verifier's extraction is the linked extraction, every obligation with its back-link;
 * `extractVerifiedObligations_fst` — without their back-links, the obligations of
@@ -1570,8 +1575,9 @@ private theorem VCResult.anonFactory_constrsNotBool (r : VCResult) {F : @Lambda.
 /-- **End-to-end soundness on the production pipeline at the factory the verifier lifts
     with.**  `verify_counterexample_sound_pipeline` at the factory
     `result.anonFactory (extendDivZero F)`, the one `verify` lifts a result with a gated model
-    with (its lift factory `F` extended at a zero divisor, then with the anonymous values the
-    valuation gives), for a well-formed factory `F` none of whose constructors produces a
+    with when nothing was probed (its lift factory `F` extended at a zero divisor, then with the
+    anonymous values the valuation gives; `verify_counterexample_sound_pipeline_probes` with
+    probes), for a well-formed factory `F` none of whose constructors produces a
     Boolean, when no anonymous value of a value of `valuation` has sort `bool`: the factory is
     then well-formed with no Boolean constructor (`VCResult.anonFactory_wf`,
     `VCResult.anonFactory_constrsNotBool`), and the other premises of `LiftPremises` are taken
@@ -1613,6 +1619,71 @@ theorem verify_counterexample_sound_pipeline_lift
   verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
     ⟨hrun, result.anonFactory_wf (extendDivZero_wf hWF),
       result.anonFactory_constrsNotBool (extendDivZero_constrsNotBool hCB) hpend' hanon, hpend,
+      hext, hmb, hsc⟩
+
+/-- **End-to-end soundness on the production pipeline at the factory the verifier lifts
+    with, probes included.**  `verify_counterexample_sound_pipeline` at the factory
+    `result.anonFactory (extendProbes result.probeTable (extendDivZero F))`, the one `verify`
+    lifts a result with a gated model with: its lift factory `F` extended at a zero divisor, then
+    with the values the gated check's model gives the probed applications (`extendProbes`), then
+    with the anonymous values the valuation gives. For a well-formed factory `F` none of whose
+    constructors produces a Boolean, when no anonymous value of a value of `valuation` has sort
+    `bool`, that factory is well-formed with no Boolean constructor (`extendDivZero_wf`,
+    `extendProbes_wf`, `VCResult.anonFactory_wf` and their `constrsNotBool` counterparts), and the
+    other premises of `LiftPremises` are taken as they are, at that factory.
+
+    The validity concluded is relative to the interpretations of that factory: those of `F` that
+    give the probed applications the table's values (`Interp.ofExtendProbes`,
+    `Interp.extendProbes`). That such an interpretation exists, satisfying the axioms of `F` and
+    of the program, is not proved. It rests on the solver's `sat` answer to the probed query being
+    sound, together with the whole-obligation check of `liftConfirmsOf`: the probed query declares
+    every probed function with the axioms the query keeps for it, and the table is read only from
+    the model of a `sat` answer; an axiom pruned from the query and not re-added is satisfied by
+    the table only because, with a fact pruned, a failure is confirmed only when the model
+    satisfies the whole extracted obligation (`liftConfirmsOf`). A route that confirms a probed
+    result without that check has to establish the table's values itself.
+
+    `p` is the program type checking returns, as for `coreLinkedPhases_levelsOKT`. -/
+theorem verify_counterexample_sound_pipeline_probes
+    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (pk : Program) (links : List RuntimeBackLink)
+    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
+    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
+      (coreLinkedPhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
+    (hpend : ∃ verdict lob, result.reconstruction =
+      .pending (some (valuation, verdict, link, lob)))
+    (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧
+      (result.liftObligation, link) ∈ arr.toList ∧
+      DefinitionsRemoved result.liftObligation result.obligation)
+    (hanon : ∀ n e, valuation n = some e → ∀ x ∈ anonElems e, x.2 ≠ .bool)
+    (hmb : ModelBinds link result.liftObligation
+      (result.anonFactory (extendProbes result.probeTable (extendDivZero F))) valuation)
+    (hsc : ∀ env oracle,
+      valuationToEnv (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))
+          (PassiveUnit.forObligation link result.liftObligation)
+          result.liftObligation link valuation = .ok (env, oracle) →
+      WellScopedObl env.store.get link.entryStatements) :
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
+    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
+      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
+        pk.bodyOf n = link.entryStatements ∧
+        (pk.ContractFree →
+          ∀ o, (result.liftCounterexample
+              (result.anonFactory (extendProbes result.probeTable (extendDivZero F))) π links
+              pk).reconstruction = .reconstructed o →
+            ValidOutcomeOf (genuineFeasibleT π)
+              (runtimeState result.target (some n) links).1
+              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
+              o)) :=
+  have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
+  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+    ⟨hrun, result.anonFactory_wf (extendProbes_wf (extendDivZero_wf hWF)),
+      result.anonFactory_constrsNotBool
+        (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon, hpend,
       hext, hmb, hsc⟩
 
 /-! ## Obligation extraction with back-links -/

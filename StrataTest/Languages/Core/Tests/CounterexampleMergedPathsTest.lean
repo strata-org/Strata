@@ -17,11 +17,12 @@ whose result it reports (`VCResult.merge`): a path whose gated check is `sat`, e
 `unknown` with a model; when both paths are `sat`, under `gating` the one whose lift confirms,
 and under `advisory` the first, as `off` reports.
 
-* `twoFail`: both paths fail `a`, and only the second path's lift confirms, since the first reads
-  the uninterpreted `f`. `gating` reports the second path's lift, `genuine`; `advisory` the
-  first path's, `unknown`.
-* `failAndPass`: the first path fails `a` and is not confirmed, the second passes. `gating`
-  reports the first path's model and lift. -/
+* `twoFail`: both paths fail `a`; the first reads the uninterpreted `f`, whose value the probed
+  second check gives (`Core.Counterexample.ProbeEncode`), so under `gating` both paths' lifts
+  confirm: `genuine`. `advisory`, which makes no second check, reports the first path's lift,
+  `unknown`.
+* `failAndPass`: the first path fails `a`, the second passes. Under `gating` the probed second
+  check confirms the first path's failure: `❌ fail`, `genuine`. -/
 
 namespace Strata.CounterexampleMergedPathsTest
 
@@ -57,7 +58,7 @@ procedure P(x : int, c : bool) {
 private def report (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for m in [Core.CELMode.advisory, .gating] do
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := .symbolic, celMode := some m, outputSarif := true })
+      vcgen := .symbolic, celMode := some m, outputSarif := true, solverTimeout := 60 })
     for r in rs do
       if r.obligation.label == "a" then
         let s := (_root_.Core.Sarif.vcResultToSarifResult .deductive {} r).properties
@@ -66,14 +67,14 @@ private def report (pgm : StrataDDM.SourcedProgram) : IO Unit := do
 
 /--
 info: Core.CELMode.advisory: ❌ fail; model true; unknown; chain 1
-Core.CELMode.gating: ❌ fail (fail on 1 path, unknown on 1 path); model true; genuine; chain 1
+Core.CELMode.gating: ❌ fail; model true; genuine; chain 1
 -/
 #guard_msgs in
 #eval report twoFail
 
 /--
 info: Core.CELMode.advisory: ❌ fail (fail on 1 path, pass on 1 path); model true; unknown; chain 1
-Core.CELMode.gating: ❓ unknown (pass on 1 path, unknown on 1 path) (counterexample not confirmed); model true; unknown; chain 1
+Core.CELMode.gating: ❌ fail (fail on 1 path, pass on 1 path); model true; genuine; chain 1
 -/
 #guard_msgs in
 #eval report failAndPass
