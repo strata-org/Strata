@@ -341,9 +341,10 @@ def probeAssertions (F : @Lambda.Factory CoreLParams) (ctx : SMT.Context)
     only when it is then a value of `F` (`LExpr.isValue`). -/
 def probeTableOf (F : @Lambda.Factory CoreLParams) (probes : List Probe)
     (model : FlaggedLExprModel) : ProbeTable :=
+  let G := ModelMapFactories.of F
   let value (n : String) (ty : LMonoTy) : Option Expression.Expr :=
     (model.find? (·.1.name == n)).bind fun (_, v, _) =>
-      let v := annotateConstrValue F ty v
+      let v := annotateConstrValue F G ty v
       if Lambda.LExpr.isValue F v then some v else none
   probes.filterMap fun p => do
     let v ← value p.name p.ty

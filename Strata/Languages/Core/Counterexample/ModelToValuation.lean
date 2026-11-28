@@ -28,7 +28,7 @@ every other operator as in `F`; `IsValuationObligationCexWith` is the level-`(b)
 counterexample property under it.
 
 Key definitions: `flaggedModelToValuation`, `valuationDefaults`, `completeValuation`,
-`modelValuation`, `runVCCheck`, `DistinctLiteralsAt`, `withConsts`,
+`modelValuation`, `runVCCheck`, `runModelVCCheck`, `DistinctLiteralsAt`, `withConsts`,
 `IsValuationObligationCexWith`.
 -/
 
@@ -163,6 +163,36 @@ abbrev bcRuntime (fuel : Nat) :
     verdict. -/
 def formatVerdictRecord (label : String) (v : CEValidationVerdict String) : String :=
   s!"{label}: {v.describe}"
+
+/-- Whether an expression holds a map literal (a `mapConst` constant). -/
+def exprHoldsMapConst : Expression.Expr → Bool
+  | .const _ (.mapConst ..) => true
+  | .app _ f a => exprHoldsMapConst f || exprHoldsMapConst a
+  | _ => false
+
+/-- The variables the obligation reads (`obligationReadVars`) that the model gives no liftable value
+    and whose default (`valuationDefaults`) holds a map literal. The query asks the solver for
+    every constant it declares except defined and generated names (`SMT.isReportedName`), so
+    such a variable either has a value the read-back lost (a long `store` chain, z3's
+    `(_ as-array k!0)`) or is not declared by the query, because no term the query sends
+    mentions it. A default would stand for a value the solver did not choose. -/
+def unliftedMapInputs (F : @Lambda.Factory CoreLParams) (obligation : ProofObligation Expression)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :
+    List Expression.Ident :=
+  let defaults := valuationDefaults F obligation
+  ((obligationReadVars obligation).map (·.1)).eraseDups.filter fun n =>
+    !(liftedModel.any fun (m, _, l) => l && m == n) && (defaults[n]?.any exprHoldsMapConst)
+
+/-- The VC check of a solver model: `runVCCheck`, except that it reports `cantValidate` when a
+    variable the obligation reads has no liftable value in the model and a default holding a map
+    literal (`unliftedMapInputs`), so the check gives no map input a default. -/
+def runModelVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (obligation : ProofObligation Expression)
+    (isValidityCheck : Bool) : CEValidationVerdict String :=
+  match unliftedMapInputs F obligation liftedModel with
+  | [] => runVCCheck F fuel liftedModel obligation isValidityCheck
+  | n :: _ => .cantValidate s!"the model gives {n.name} no value that reads back as a map literal"
 
 
 /-- `f` with the value `I` gives it as an inlined body, when `f` is an uninterpreted

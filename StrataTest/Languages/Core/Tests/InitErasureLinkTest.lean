@@ -196,8 +196,8 @@ def liftedGenuine (o : BackLinkOutcome Expression Command) : Bool :=
     (.intConst default (-1))
   (o.claim.isSome, o.slices.length)
 
--- A erased nondeterministic `init` at a map type: not confirmed (no default map value).
-/-- info: (false, 1) -/
+-- A erased nondeterministic `init` at a map type: confirmed with the default map value.
+/-- info: (true, 0) -/
 #guard_msgs in
 #eval let o := lifted (stWith (mapTy .int .int) .nondet) (.intConst default (-1))
   (o.claim.isSome, o.slices.length)

@@ -2113,14 +2113,21 @@ def VCResult.reportsGenuine (r : VCResult) : Bool :=
   | .reconstructedCFG o => o.isFail && r.liftConfirmed
   | .pending _ => false
 
-/-- Whether the result is a counterexample the reconstruction gate did not confirm: under
-    `CELMode.gating`, the check the gate decides (the satisfiability check of a cover, the
-    validity check of any other property) is `unknown` with a model. The gate makes a `sat` it
-    does not confirm `unknown` with its model, and a model it confirms `sat`, so a solver
-    `unknown` without a model is not such a result. -/
+/-- Whether the result is a counterexample the reconstruction gate did not confirm, and its
+    verdict reads the check the gate decides: under `CELMode.gating`, that check (the
+    satisfiability check of a cover, the validity check of any other property) is `unknown`
+    with a model. The gate makes a `sat` it does not confirm `unknown` with its model, and a
+    model it confirms `sat`, so a solver `unknown` without a model is not such a result. A
+    property other than a cover whose satisfiability check is `unsat` is not such a result
+    either: its verdict is then a failure the satisfiability check shows, which the gate does
+    not lift. The exception is a deductive mode at `CheckLevel.minimal`, whose verdict reads the
+    validity check alone (`VCOutcome.label`). -/
 def VCResult.counterexampleNotConfirmed (r : VCResult) : Bool :=
+  let cover := r.obligation.property == .cover
   r.celMode == .gating && match r.outcome with
-    | .ok o => (gatedProperty r.obligation.property o matches .unknown (some _))
+    | .ok o => (gatedProperty r.obligation.property o matches .unknown (some _)) &&
+        (cover || !(o.satisfiabilityProperty matches .unsat) ||
+          (r.checkLevel == .minimal && r.checkMode.isDeductive))
     | .error _ => false
 
 /-- Why the result's counterexample is not confirmed (`VCResult.counterexampleNotConfirmed`):
@@ -4188,7 +4195,8 @@ abbrev segmentInnerCexLink : PipelinePhase → PipelinePhase := headOnlyCexLink
     direct link, which replays the incoming head at the phase's input with the head's factory
     extended by `fns` and by Core's built-in functions (`Core.Factory`), since the factory
     below holds the specialized functions and not the generic ones the input calls (its own,
-    and the polymorphic built-ins such as `select` and `update`). At any other target,
+    and the polymorphic built-ins such as `select` and `update`), with the map and sequence
+    operations extended to datatype values (`extendDataLits`). At any other target,
     `unchangedLabelBuild`. -/
 @[expose] def segmentTopBuild (unch : String → Bool)
     (fns : Thunk (List (Lambda.LFunc CoreLParams))) (name : String) :
@@ -4201,7 +4209,7 @@ abbrev segmentInnerCexLink : PipelinePhase → PipelinePhase := headOnlyCexLink
         else
           (directAssertionBackLink π a name).lift st
             (withHeadFactory (fun F =>
-              (extendReplayFactory fns.get F).append Core.Factory.toArray) o) }
+              extendDataLits ((extendReplayFactory fns.get F).append Core.Factory.toArray)) o) }
   | t, n, π => unchangedLabelBuild unch name t n π
 
 /-- The back-link of `genOpaqueTypeParams`, the top of the segment: `segmentTopBuild`, with
@@ -5772,8 +5780,8 @@ where
     The valuation is `modelValuation` of the lifted model as the VC check reads it
     (`checkedModel`: annotated, then type-gated, so that only a value of the type the
     obligation reads its variable at keeps its flag; the empty valuation when the result
-    carries no model); the verdict is `runVCCheck` on the validity query (`A ∧ ¬Q`), which reports
-    `genuine` when the valuation makes `A` true and `Q` false under the
+    carries no model); the verdict is `runModelVCCheck` on the validity query (`A ∧ ¬Q`), which
+    reports `genuine` when the valuation makes `A` true and `Q` false under the
     fuel-bounded evaluator, `spurious`/`cantValidate` otherwise.
 
     `lifted` is the result's lifted model (`liftModel?`). `checked?` is a VC check
@@ -5794,9 +5802,9 @@ def SMT.Result.toValuation (r : SMT.Result) (constructorNames : Std.HashSet Stri
      match checked?.filter fun (m, _) => decide (m = flagged) with
      | some (_, verdict) => verdict
      | none =>
-       let F := extendAnon F (flagged.map (·.2.1))
+       let F := extendDataLits (extendAnon F (flagged.map (·.2.1)))
        if withinCheckWork F obligation (modelValuation (valuationDefaults F obligation) flagged)
-       then runVCCheck F fuel flagged obligation (isValidityCheck := isValidityCheck)
+       then runModelVCCheck F fuel flagged obligation (isValidityCheck := isValidityCheck)
        else .cantValidate s!"the check needs more than {liftWorkBudget} steps")
   | none => (fun _ => none, .cantValidate "no model")
 
@@ -5827,10 +5835,10 @@ def runVCCheckForResult (F : @Lambda.Factory CoreLParams) (fuel : Nat)
   | none => { adjusted := r, logEntry := none }
   | some lm =>
     let lm := checkedModel F obligation lm
-    let F := extendAnon F (lm.map (·.2.1))
+    let F := extendDataLits (extendAnon F (lm.map (·.2.1)))
     let verdict := if withinCheckWork F obligation
         (modelValuation (valuationDefaults F obligation) lm) then
-      runVCCheck F fuel lm obligation isValidityCheck
+      runModelVCCheck F fuel lm obligation isValidityCheck
       else .cantValidate s!"the check needs more than {liftWorkBudget} steps"
     let adjusted := applyVCVerdict verdict r
     { adjusted,
@@ -8799,7 +8807,8 @@ def verifyPipeline (program : Program)
   -- Replay evaluates datatype constructors, selectors and testers, which the pipeline's factory
   -- does not hold, and the program's own functions: the lift's factory is the VC check's
   -- (`CELInputs.factory`). The lift reads its factory only for a result with a gated model
-  -- (`liftCounterexample_factory_irrelevant`), so it is built on first use.
+  -- (`liftCounterexample_factory_irrelevant`), so it is built on first use. Its map and
+  -- sequence operations also compute on literals holding datatype values (`extendDataLits`).
   let cel := CELInputs.of options oblProgram factory
   -- A lemma counterexample is confirmed only against the lemma as first declared
   -- (`VCResult.liftDemotion?`), from the programs the run recorded (`lemmaRecord`): the
@@ -8812,12 +8821,13 @@ def verifyPipeline (program : Program)
             declaring.map fun p => Thunk.mk fun _ => declaredLemmasOf options moreFns initFactory p) }
   -- The factory a result is lifted with, and its fact recheck reads the replay's values in.
   let liftFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
-    if r.hasGatedModel then r.anonFactory (extendProbes r.probeTable cel.factory.get)
+    if r.hasGatedModel then
+      extendDataLits (r.anonFactory (extendProbes r.probeTable cel.factory.get))
     else factory
   -- The same factory without the probe table's values: how Core interprets the program's
   -- functions, the fact recheck pinning the probed values in its query instead.
   let unprobedFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
-    if r.hasGatedModel then r.anonFactory cel.factory.get else factory
+    if r.hasGatedModel then extendDataLits (r.anonFactory cel.factory.get) else factory
   let lift (r : VCResult) : VCResult :=
     r.liftWithCarriers (liftFactoryOf r) π firstLinks oblProgram sourceFacts lemmas hasContracts
   -- A back end passed in need not select reconstruction inputs (the tree walk selects none for

@@ -127,8 +127,9 @@ private def statuses (pgm : StrataDDM.SourcedProgram) : IO Unit := do
             |>.counterexampleStatus).getD "-"}"}"
       | .error e => IO.println s!"{repr cel} {repr vcgen}: error: {e}"
 
-/-- A failure whose lift gives the empty outcome and no reason: the replay does not read a map
-    input from the counterexample. -/
+/-- A failure after a read of a map input, confirmed: the map input reads back as a map literal or,
+    when the counterexample leaves it unbound, gets a constant map as its default, so the replay
+    reads it and fails the assertion. -/
 private def mapInput :=
 #strata
 program Core;
@@ -137,10 +138,10 @@ procedure P(inout a : MapII) spec { requires a[0] == 0; } { assert [m]: a[0] == 
 #end
 
 /--
-info: Core.CELMode.advisory Core.VCGenMode.symbolic: [m unknown]
-Core.CELMode.advisory Core.VCGenMode.wp: [m unknown]
-Core.CELMode.gating Core.VCGenMode.symbolic: [m unknown]
-Core.CELMode.gating Core.VCGenMode.wp: [m unknown]
+info: Core.CELMode.advisory Core.VCGenMode.symbolic: [m genuine]
+Core.CELMode.advisory Core.VCGenMode.wp: [m genuine]
+Core.CELMode.gating Core.VCGenMode.symbolic: [m genuine]
+Core.CELMode.gating Core.VCGenMode.wp: [m genuine]
 -/
 #guard_msgs in
 #eval statuses mapInput

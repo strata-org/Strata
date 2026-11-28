@@ -22,6 +22,7 @@ import all Strata.Languages.Core.Verifier
 import Strata.Languages.Core.Counterexample.ModelAnonymousProps
 import Strata.Languages.Core.Counterexample.DivZeroProps
 import Strata.Languages.Core.Counterexample.ProbesProps
+import Strata.Languages.Core.DataLitsProps
 import Strata.Languages.Core.FactoryWF
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Languages.Core.PipelineUnitChain
@@ -75,6 +76,9 @@ Key theorems:
 * `verify_counterexample_sound_pipeline_probes` — the same at the factory `verify` lifts with,
   extended with the values the gated check's model gives the probed applications
   (`extendProbes`);
+* `verify_counterexample_sound_pipeline_probes_dataLits` — the same at the factory `verify`
+  lifts with, probes included, that one with its map and sequence operations extended to
+  datatype values (`extendDataLits`);
 * `extractVerifiedObligations_eq_linked` — on a program whose linked extraction succeeds,
   the verifier's extraction is the linked extraction, every obligation with its back-link;
 * `extractVerifiedObligations_fst` — without their back-links, the obligations of
@@ -596,8 +600,10 @@ private theorem segmentTopBuild_preserves (unch : String → Bool)
     split
     · exact hU st st' hT o hvalid
     · exact directAssertionBackLink_valid_of_wf _ _ name _ _
-        (withHeadFactory_wf (fun _ hF => append_factoryOK ⟨Factory_wf, Factory_constrsNotBool⟩
-          (extendReplayFactory_ok _ hF)) o hvalid.2.2)
+        (withHeadFactory_wf (fun _ hF =>
+          have hA := append_factoryOK ⟨Factory_wf, Factory_constrsNotBool⟩
+            (extendReplayFactory_ok _ hF)
+          ⟨extendDataLits_wf hA.1, extendDataLits_constrsNotBool hA.2⟩) o hvalid.2.2)
   | _ => exact hU
 
 /-- The wiring at the top of the segment is valid at every unit pair. -/
@@ -1750,6 +1756,63 @@ theorem verify_counterexample_sound_pipeline_probes
       result.anonFactory_constrsNotBool
         (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon, hpend,
       hext, hmb, hsc⟩
+
+/-- **End-to-end soundness on the production pipeline at the factory the verifier lifts
+    with, probes included, with datatype values in literals.**
+    `verify_counterexample_sound_pipeline` at the factory
+    `extendDataLits (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))`, the
+    one `verify` lifts a result with a gated model with: the factory of
+    `verify_counterexample_sound_pipeline_probes` with its map and sequence operations extended to
+    compute on literals holding datatype values. The premises are those of
+    `verify_counterexample_sound_pipeline_probes`; the lift factory is then well-formed with no
+    Boolean constructor (`extendDataLits_wf`, `extendDataLits_constrsNotBool`), and the validity
+    concluded is relative to the interpretations of that factory, as for
+    `verify_counterexample_sound_pipeline_probes`. When nothing was probed
+    (`result.probeTable = []`), `extendProbes` returns its factory unchanged, so the statement
+    covers that lift factory too. -/
+theorem verify_counterexample_sound_pipeline_probes_dataLits
+    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (pk : Program) (links : List RuntimeBackLink)
+    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
+    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
+      (coreLinkedPhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
+    (hpend : ∃ verdict lob, result.reconstruction =
+      .pending (some (valuation, verdict, link, lob)))
+    (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧
+      (result.liftObligation, link) ∈ arr.toList ∧
+      DefinitionsRemoved result.liftObligation result.obligation)
+    (hanon : ∀ n e, valuation n = some e → ∀ x ∈ anonElems e, x.2 ≠ .bool)
+    (hmb : ModelBinds link result.liftObligation
+      (extendDataLits (result.anonFactory (extendProbes result.probeTable (extendDivZero F))))
+      valuation)
+    (hsc : ∀ env oracle,
+      valuationToEnv
+          (extendDataLits (result.anonFactory (extendProbes result.probeTable (extendDivZero F))))
+          (PassiveUnit.forObligation link result.liftObligation)
+          result.liftObligation link valuation = .ok (env, oracle) →
+      WellScopedObl env.store.get link.entryStatements) :
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
+    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
+      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
+        pk.bodyOf n = link.entryStatements ∧
+        (pk.ContractFree →
+          ∀ o, (result.liftCounterexample (extendDataLits
+              (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))) π links
+              pk).reconstruction = .reconstructed o →
+            ValidOutcomeOf (genuineFeasibleT π)
+              (runtimeState result.target (some n) links).1
+              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
+              o)) :=
+  have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
+  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+    ⟨hrun, extendDataLits_wf (result.anonFactory_wf (extendProbes_wf (extendDivZero_wf hWF))),
+      extendDataLits_constrsNotBool (result.anonFactory_constrsNotBool
+        (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon),
+      hpend, hext, hmb, hsc⟩
 
 /-! ## Obligation extraction with back-links -/
 

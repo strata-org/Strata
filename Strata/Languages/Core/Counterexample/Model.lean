@@ -13,6 +13,7 @@ public import Strata.Languages.Core.SMTEncoder
 public import Strata.DL.Lambda.LExpr
 public import Strata.DL.Lambda.LExprEval
 public import Strata.Languages.Core.Counterexample.ModelAnonymous
+public import Strata.Languages.Core.DataLits
 
 /-! # Level-(c) counterexamples: solver models as Core expressions
 
@@ -66,34 +67,58 @@ def obligationReadVars (obligation : ProofObligation Expression) :
     (`modelMapLiteral?`): enough for literals of `maxLitSize` constants. -/
 def modelMapEvalFuel : Nat := 4096
 
+/-- The parts of the factory a map model term's operator expression is evaluated under
+    (`ModelMapFactories.at`) that do not depend on the expression, built once per model:
+    `base`, Core's map operations and the constructors of `F`, and `dataLits`, `base` extended
+    to datatype values, which is that factory for every expression without anonymous values. -/
+structure ModelMapFactories where
+  base : @Lambda.Factory CoreLParams
+  dataLits : @Lambda.Factory CoreLParams
+
+/-- `ModelMapFactories` for the program's factory `F`. -/
+def ModelMapFactories.of (F : @Lambda.Factory CoreLParams) : ModelMapFactories :=
+  let base := Core.Factory.append (F.toArray.filter (·.isConstr))
+  { base, dataLits := extendDataLits base }
+
+/-- The factory a map model term's operator expression `b` is evaluated under
+    (`modelMapLiteral?`), from the factories `G` built once for the program's factory `F`
+    (`ModelMapFactories.of`): Core's map operations (`Core.Factory`, whose `mapConst` and
+    `update` `F` may hold only as monomorphic copies), the constructors of `F`, and a constructor
+    for each anonymous value of `b` (`extendAnon`), with the map operations extended to datatype
+    values (`extendDataLits`), so that defaults, keys and values built from these constructors
+    become entries of the literal. -/
+def ModelMapFactories.at (G : ModelMapFactories) (b : Expression.Expr) :
+    @Lambda.Factory CoreLParams :=
+  if (anonElems b).isEmpty then G.dataLits else extendDataLits (extendAnon G.base [b])
+
 mutual
 /-- The Core expression that builds the map a solver's array term denotes at the map type
     `Map kt vt`: `((as const (Array K V)) d)`, lifted as `const` applied to `d`, is
     `mapConst(d)`, and `(store a i x)` is `update(a, i, x)`; defaults, keys and values are
     lifted at their types (`annotateConstrValue`), and each operator carries its type at `kt`
     and `vt`. Any other term has no such expression. -/
-partial def modelMapExpr? (F : @Lambda.Factory CoreLParams) (kt vt : Lambda.LMonoTy) :
+partial def modelMapExpr? (F : @Lambda.Factory CoreLParams) (G : ModelMapFactories)
+    (kt vt : Lambda.LMonoTy) :
     Expression.Expr → Option Expression.Expr
   | .app m (.fvar _ c _) d =>
     if c.name != "const" then none else
     some (.app m (.op m ⟨"mapConst", ()⟩ (some (.arrow vt (mapTy kt vt))))
-      (annotateConstrValue F vt d))
+      (annotateConstrValue F G vt d))
   | .app m (.app _ (.app _ (.fvar _ s _) a) i) x =>
     if s.name != "store" then none else
-    (modelMapExpr? F kt vt a).map fun a' =>
+    (modelMapExpr? F G kt vt a).map fun a' =>
       let updTy := Lambda.LMonoTy.arrow (mapTy kt vt) (.arrow kt (.arrow vt (mapTy kt vt)))
       .app m (.app m (.app m (.op m ⟨"update", ()⟩ (some updTy)) a')
-        (annotateConstrValue F kt i)) (annotateConstrValue F vt x)
+        (annotateConstrValue F G kt i)) (annotateConstrValue F G vt x)
   | _ => none
 
 /-- The map literal a solver's array term denotes at the map type `Map kt vt`: its operator
-    expression (`modelMapExpr?`) evaluated by Core's map operations (`evalBounded` under
-    `Core.Factory`, whose `mapConst` and `update` the program's factory may hold only as
-    monomorphic copies), when that gives a constant. -/
-partial def modelMapLiteral? (F : @Lambda.Factory CoreLParams) (kt vt : Lambda.LMonoTy)
-    (e : Expression.Expr) : Option Expression.Expr :=
-  (modelMapExpr? F kt vt e).bind fun b =>
-    (evalBounded modelMapEvalFuel Core.Factory (fun _ => none) b).filter fun
+    expression (`modelMapExpr?`) evaluated by Core's map operations, extended to the datatype
+    values of `F` (`evalBounded` under `ModelMapFactories.at`), when that gives a constant. -/
+partial def modelMapLiteral? (F : @Lambda.Factory CoreLParams) (G : ModelMapFactories)
+    (kt vt : Lambda.LMonoTy) (e : Expression.Expr) : Option Expression.Expr :=
+  (modelMapExpr? F G kt vt e).bind fun b =>
+    (evalBounded modelMapEvalFuel (G.at b) (fun _ => none) b).filter fun
       | .const _ _ => true
       | _ => false
 
@@ -106,10 +131,10 @@ partial def modelMapLiteral? (F : @Lambda.Factory CoreLParams) (kt vt : Lambda.L
     solver's array term becomes the map literal it denotes (`modelMapLiteral?`), when it has
     one.  A value that is not a constructor application of `F`, or whose constructor's
     output does not unify with `expected`, is returned unchanged. -/
-partial def annotateConstrValue (F : @Lambda.Factory CoreLParams)
+partial def annotateConstrValue (F : @Lambda.Factory CoreLParams) (G : ModelMapFactories)
     (expected : Lambda.LMonoTy) (e : Expression.Expr) : Expression.Expr :=
   match expected, e with
-  | .tcons "Map" [kt, vt], _ => (modelMapLiteral? F kt vt e).getD e
+  | .tcons "Map" [kt, vt], _ => (modelMapLiteral? F G kt vt e).getD e
   | _, _ =>
   match e with
   | .fvar m n _ =>
@@ -134,7 +159,7 @@ partial def annotateConstrValue (F : @Lambda.Factory CoreLParams)
     | some S =>
       let inst (ty : Lambda.LMonoTy) : Lambda.LMonoTy := Lambda.LMonoTy.subst S ty
       let argTys := f.inputs.values.map inst
-      let args' := (args.zip argTys).map fun (a, ty) => annotateConstrValue F ty a
+      let args' := (args.zip argTys).map fun (a, ty) => annotateConstrValue F G ty a
       args'.foldl (fun acc a => .app m acc a) (.op m name (some (inst generic)))
   | _ => e
 end
@@ -154,10 +179,11 @@ def annotateFlaggedModel (F : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression) (model : FlaggedLExprModel) :
     FlaggedLExprModel :=
   let tys := obligationReadVars obligation
+  let G := ModelMapFactories.of F
   model.map fun (name, value, liftable) =>
     match tys.find? (fun entry => entry.1 == name) with
     | some (_, ty) =>
-      let value' := annotateConstrValue F ty value
+      let value' := annotateConstrValue F G ty value
       -- A value holding an anonymous value is liftable when it is canonical once its
       -- anonymous values have their constructors (`extendAnon`).
       let liftable := liftable ||
@@ -224,12 +250,13 @@ def _root_.Imperative.SMT.Result.splitConsts (r : Imperative.SMT.Result Expressi
     (constructorNames : Std.HashSet String) :
     Imperative.SMT.Result Expression.Ident × ConstInterp :=
   if consts.isEmpty then (r, []) else
+  let G := ModelMapFactories.of F
   let split (m : Imperative.SMT.Model Expression.Ident) :
       Imperative.SMT.Model Expression.Ident × ConstInterp :=
     (m.toList.filter fun (k, _) => !consts.any (·.1 == k),
      consts.filterMap fun (c, ty) => do
        let t ← (m.toList.find? (·.1 == c)).map (·.2)
-       let v := annotateConstrValue F ty (smtTermToLExpr t constructorNames)
+       let v := annotateConstrValue F G ty (smtTermToLExpr t constructorNames)
        if smtTermIsValue t constructorNames && valueHasMonoType F v ty then some (c.name, v)
        else none)
   match r with
