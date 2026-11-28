@@ -616,7 +616,7 @@ private def checkCondition (C : Core.Expression.TyContext) (Env : Core.Expressio
     (procName : CoreIdent) (σ : RigidNames) (label : CoreLabel) (chk : Check) :
     Except Message Check := do
   let (expr, _, EnvR) ←
-    (Function.checkBoolProp C Env (σ.map Prod.fst) σ (format chk.expr) (fun _ => true)
+    (Function.checkBoolProp C Env (σ.map Prod.fst) σ (fun _ => format chk.expr) (fun _ => true)
       chk.expr).mapError
       (conditionErrorMessage C.knownTypes procName σ label chk.md)
   unless ambientRigidVarsFixed C.rigidTypeVars EnvR.stateSubstInfo.subst do
