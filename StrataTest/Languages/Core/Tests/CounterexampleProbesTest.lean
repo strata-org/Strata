@@ -442,11 +442,12 @@ Core.VCGenMode.wp: probed queries quantified: [false]
 #eval probedQueryQuantified prunedSharedStr
 
 /-- A failure that needs the probed `g(0)`, in a program with a `distinct` declaration, which
-    the replay does not read: the second check is made, and the result stays `❓ unknown`, its
-    replay not confirming a counterexample that may violate a program-level fact
-    (`liftConfirmsOf`; a probed result is reported only when it does,
-    `VCResult.liftConfirmsFail`). With the axiom `ax` on `g(0)` instead, which the probe lets
-    the VC check evaluate, the model is genuine and the failure is `❌ fail`. -/
+    the replay does not read: the second check is made, and its replay does not confirm a
+    counterexample that may violate a program-level fact (`VCResult.liftConfirmsOf`). The fact
+    recheck then checks the whole obligation, the `distinct` fact included, with the probed
+    `g(0)` pinned (`VCResult.factRecheck`); the solver answers `sat`, and the failure is
+    `❌ fail`. With the axiom `ax` on `g(0)` instead, which the probe lets the VC check
+    evaluate, the model is genuine and the failure is `❌ fail` without a recheck. -/
 private def probedDistinct :=
 #strata
 program Core;
@@ -474,8 +475,8 @@ procedure P(out a: int)
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probed: false
-Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed)] probed: false
+info: Core.VCGenMode.symbolic: [aOne ❌ fail] probed: true
+Core.VCGenMode.wp: [aOne ❌ fail] probed: true
 -/
 #guard_msgs in
 #eval verdicts probedDistinct .gating
@@ -486,6 +487,108 @@ Core.VCGenMode.wp: [aOne ❌ fail] probed: true
 -/
 #guard_msgs in
 #eval verdicts probedAxiom .gating
+
+/-- A failure the replay confirms without reading `g(0)`, under an axiom on `g(0)` and a
+    `distinct` declaration, which the replay does not read: its lift fails without confirming
+    (`VCResult.liftConfirmsOf`), with and without the probed `g(0)`, so both results are
+    rechecked. -/
+private def probedBoth :=
+#strata
+program Core;
+function g (x : int) : int;
+const c1 : int;
+const c2 : int;
+distinct [cs]: [c1, c2];
+axiom [ax]: int.gt(g(0), 0);
+procedure P(out a: int)
+{
+  a := 2;
+  assert [aOne]: a == 1;
+};
+#end
+
+/-- The verdicts of `pgm` under `gating` when the solver answers `unsat` to the first fact
+    recheck of the run, the probed one, and as usual to every other query, with the number of
+    rechecks: the run falls back to rechecking the result as reported, without the probe table,
+    which confirms the failure. -/
+private def refutedProbedRecheck (pgm : StrataDDM.SourcedProgram) : IO Unit := do
+  for v in [Core.VCGenMode.symbolic, .wp] do
+    let rechecks ← IO.mkRef 0
+    let refuteFirst : Core.MkDischargeFn := fun options counter tempDir vars md label tc cf pctx =>
+      fun assumptions obligation ctx sat valid varDefs varDecls => do
+        let r ← Core.mkDischargeFn options counter tempDir vars md label tc cf pctx
+          assumptions obligation ctx sat valid varDefs varDecls
+        if !label.endsWith "_factRecheck" then return r
+        let n ← rechecks.modifyGet fun n => (n, n + 1)
+        match r with
+        | .ok (_, _, estate) => if n == 0 then return .ok (.unsat, .unsat, estate) else return r
+        | e => return e
+    let rs ← Core.verify pgm (mkDischarge := refuteFirst)
+      (options := { Core.VerifyOptions.quiet with
+        vcgen := v, celMode := some .gating, solverTimeout := 60 })
+    IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
+      s!"{r.obligation.label} {r.formatOutcome}"} rechecks: {← rechecks.get}"
+
+/--
+info: Core.VCGenMode.symbolic: [aOne ❌ fail] rechecks: 2
+Core.VCGenMode.wp: [aOne ❌ fail] rechecks: 2
+-/
+#guard_msgs in
+#eval refutedProbedRecheck probedBoth
+
+/-- `probedBoth` with two failing assertions. -/
+private def probedBothTwice :=
+#strata
+program Core;
+function g (x : int) : int;
+const c1 : int;
+const c2 : int;
+distinct [cs]: [c1, c2];
+axiom [ax]: int.gt(g(0), 0);
+procedure P(out a: int)
+{
+  a := 2;
+  assert [aOne]: a == 1;
+  assert [aThree]: a == 3;
+};
+#end
+
+/-- The verdicts of `pgm` under `gating` when the solver answers `unknown` to each result's first
+    fact recheck, the probed one, and `unsat` to its second, as reported, with the number of
+    rechecks and the run's `counterexampleLift` warnings: in `probedBothTwice`, the second
+    result's probed recheck is the run's second undecided answer, so its recheck as reported is
+    not run, and the run reports that result skipped (`factRecheckSkippedMessage`). -/
+private def undecidedProbedRechecks (pgm : StrataDDM.SourcedProgram) : IO Unit := do
+  for v in [Core.VCGenMode.symbolic, .wp] do
+    let rechecks ← IO.mkRef 0
+    let seen ← IO.mkRef (Std.HashSet.emptyWithCapacity : Std.HashSet String)
+    let undecide : Core.MkDischargeFn := fun options counter tempDir vars md label tc cf pctx =>
+      fun assumptions obligation ctx sat valid varDefs varDecls => do
+        let r ← Core.mkDischargeFn options counter tempDir vars md label tc cf pctx
+          assumptions obligation ctx sat valid varDefs varDecls
+        if !label.endsWith "_factRecheck" then return r
+        rechecks.modify (· + 1)
+        let probed := !(← seen.get).contains label
+        seen.modify (·.insert label)
+        match r with
+        | .ok (_, _, estate) =>
+          return .ok (if probed then (.unknown, .unknown, estate) else (.unsat, .unsat, estate))
+        | e => return e
+    let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
+    let rs ← Core.verify pgm (mkDischarge := undecide) (pipelineCtx := some pctx)
+      (options := { Core.VerifyOptions.quiet with
+        vcgen := v, celMode := some .gating, solverTimeout := 60 })
+    let warnings := (← pctx.getMessages).filter (·.kind.category == "counterexampleLift")
+    IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
+      s!"{r.obligation.label} {r.formatOutcome}"} rechecks: {← rechecks.get} \
+      warnings {warnings.toList.map (·.message)}"
+
+/--
+info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed), aThree ❓ unknown (counterexample not confirmed)] rechecks: 3 warnings [the fact recheck stopped after 2 undecided answers; 1 unconfirmed failing result(s) were not fully rechecked and stay unknown]
+Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed), aThree ❓ unknown (counterexample not confirmed)] rechecks: 3 warnings [the fact recheck stopped after 2 undecided answers; 1 unconfirmed failing result(s) were not fully rechecked and stay unknown]
+-/
+#guard_msgs in
+#eval undecidedProbedRechecks probedBothTwice
 
 /-! `VCResult.liftConfirmsFail`, by which `verifyPipeline` both makes a second check for a
 result and reports a probed result: a lone claim, a `sat` gated check, and a replay that

@@ -204,7 +204,9 @@ def verifyOptionsFlags : List Flag := [
       ++ "result's and each reached cover's counterexample, which adds that replay's time to "
       ++ "the run: each lift redoes per-procedure work, so the lift time grows with the number "
       ++ "of failures and reached covers times the procedure's size (600 failing assertions in "
-      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off').",
+      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off'), and may add "
+      ++ "one bounded solver call per failure or reached cover the replay reaches but cannot "
+      ++ "confirm against the axioms and distinct facts declared before its check.",
     takesArg := .arg "off|advisory|gating" },
   { name := "parallel",
     help := "Number of parallel solver workers (default: 1, sequential).",

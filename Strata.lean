@@ -328,6 +328,7 @@ import Strata.Languages.Core.Counterexample.DivZeroProps
 import Strata.Languages.Core.Counterexample.Probes
 import Strata.Languages.Core.Counterexample.ProbesProps
 import Strata.Languages.Core.Counterexample.ProbeEncode
+import Strata.Languages.Core.Counterexample.FactRecheck
 import Strata.Languages.Core.Counterexample.BackLinkRelSimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactProps
 import Strata.Languages.Core.InterpreterCallComplete

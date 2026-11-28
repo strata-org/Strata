@@ -116,7 +116,8 @@ procedure P(x : int)
     carries the reconstruction inputs of the extracted obligation, with `fId`, as on the
     per-obligation back end, so both agree. Pruning dropped `fId`, and the bounded check of the
     extracted obligation cannot decide the quantified axiom, so the replay does not confirm the
-    model (`liftConfirmsOf`) and the failure is `❓ unknown` on both. -/
+    model (`liftConfirmsOf`). Nor does the fact recheck (`VCResult.factRecheck`): cvc5
+    answers no `sat` on `fId`, so the failure is `❓ unknown` on both. -/
 def prunedVerdicts (p : Program) : IO (List (List String)) :=
   [false, true].mapM fun incremental => do
     let results ← Core.verify p (options := { VerifyOptions.quiet with

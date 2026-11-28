@@ -86,6 +86,8 @@ Key theorems:
   work budget is not run and not reported failing;
 * `VCResult.demoteSat_gated`, `VCResults.demoteUnprovedTermination_only_demotes` — the
   recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
+* `confirmByRecheck_reconstruction`, `confirmByRecheck_outcome` — confirming a counterexample
+  after its fact recheck keeps the lift's reconstruction and gates the outcome as confirmed;
 * `buildEnv_constrsNotBool` — building the evaluation environment of a program from a
   factory without Boolean constructors gives one without Boolean constructors, when no
   datatype of the program is named `bool`;
@@ -1753,6 +1755,25 @@ theorem liftCounterexample_reconstruction_facts (r : VCResult) (F : @Lambda.Fact
       (r.liftCounterexample F π links p).reconstruction := by
   unfold VCResult.liftCounterexample
   split <;> (try split) <;> rfl
+
+/-- **A fact recheck keeps the lift's reconstruction.**  Confirming a lifted result after its
+    fact recheck (`VCResult.confirmByRecheck`) changes its gate's verdict only, so the
+    reconstruction reported is the one the lift computed, which the end-to-end theorems are
+    about. The end-to-end theorems cover the replay; that the facts the obligation assumes hold
+    for the replayed values is checked by the solver, not proved, and relies on the facts being
+    encoded exactly (`factRecheckEncodesExactly`). -/
+theorem confirmByRecheck_reconstruction (pre lifted : VCResult) :
+    (pre.confirmByRecheck lifted).reconstruction = lifted.reconstruction := by
+  unfold VCResult.confirmByRecheck; split <;> rfl
+
+/-- **A fact recheck gates the outcome as a confirmed one.**  For a lifted result whose
+    reconstruction is `o`, the outcome after its fact recheck is the outcome before the lift
+    under the reconstruction gate with the counterexample confirmed. -/
+theorem confirmByRecheck_outcome (pre lifted : VCResult) (o : BackLinkOutcome Expression Command)
+    (h : lifted.reconstruction = .reconstructed o) :
+    (pre.confirmByRecheck lifted).outcome =
+      pre.outcome.map (applyReconstructionVerdict pre.obligation.property o true) := by
+  simp [VCResult.confirmByRecheck, h]
 
 /-- **The factory of a program's environment has no Boolean constructor.**  Building the
     evaluation environment of `program` (`buildEnv`, registering the program's datatypes

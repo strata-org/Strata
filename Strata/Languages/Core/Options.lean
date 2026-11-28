@@ -198,7 +198,12 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
     * `gating` — the VC verdict (`applyVCVerdict`) and the reconstruction outcome
       (`reconstructionGate`) decide the outcome: only a reconstructed counterexample
       keeps `sat`; Core's own phases' model validation applies only to the check the gate
-      does not decide (`VCResult.applyGatingPhases`).  A run that combines
+      does not decide (`VCResult.applyGatingPhases`). A failure the replay reaches but whose
+      gate cannot rule out the facts its query contains (the axioms and `distinct` facts
+      declared before its check) gets one bounded solver call (`VCResult.factRecheck`); the
+      end-to-end theorems cover the replay, and that those facts hold for the replayed values
+      is checked by the solver, not proved, and
+      relies on the facts being encoded exactly.  A run that combines
       it with symbolic execution (`--vcgen symexec`) or passive VC generation (`--vcgen usp`,
       `--vcgen uwp`), which have no proved back-link, is refused
       (`celModeGatingNoBackLinkMessage`). -/
@@ -289,6 +294,13 @@ structure VerifyOptions where
   solver : String
   /-- Solver time limit in seconds. -/
   solverTimeout : Nat
+  /-- A wall-clock limit, in milliseconds, on each solver run of the back end that writes the
+      query to a file, whatever the solver's name and flags (`Imperative.SMT.runSolver`); 0 for
+      none. The fact recheck sets it (`factRecheckOptions`); no command-line option does. It is
+      meant for a query file with a single check: a stopped run keeps whatever the solver printed
+      before it was stopped, and nothing matches those answers to their checks, so it is not for
+      a file with several checks nor for the incremental back end. -/
+  solverWallClockLimit : Nat := 0
   /-- Directory to store generated SMT-Lib (`.smt2`) files. Concurrent runs may share it: each
       verdict answers its own run's query, and a file name both runs use holds the query of the
       run that wrote it last. -/

@@ -9,6 +9,7 @@ public import Strata.Languages.Core.LeanExport
 public import Lean.Meta.Check
 public import Lean.Elab.SyntheticMVars
 public import Lean.Parser.Extension
+public import Strata.Util.Process
 import all Strata.DL.SMT.DenoteTyped
 
 /-! # Shared helpers of the Lean export tests -/
@@ -163,23 +164,14 @@ starts, so that a process given this environment finds no module of this build. 
 def noLeanEnvironment : Array (String × Option String) :=
   #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LEAN_SYSROOT", none)]
 
-/-- `IO.Process.output` with a deadline. The process runs in a process group of its own; when
-it has not ended after `seconds`, the group is stopped and this is an error. -/
+/-- `IO.Process.output` with a deadline (`Strata.outputWithin`): when the process has not ended
+after `seconds`, its process group is stopped and this is an error. -/
 def outputWithin (args : IO.Process.SpawnArgs) (seconds : Nat := 600) :
     IO IO.Process.Output := do
-  let child ← IO.Process.spawn
-    { args with stdout := .piped, stderr := .piped, stdin := .null, setsid := true }
-  let stdout ← IO.asTask child.stdout.readToEnd .dedicated
-  let stderr ← IO.asTask child.stderr.readToEnd .dedicated
-  let deadline := (← IO.monoMsNow) + seconds * 1000
-  repeat
-    if let some exitCode ← child.tryWait then
-      return { exitCode, stdout := ← IO.ofExcept stdout.get, stderr := ← IO.ofExcept stderr.get }
-    if (← IO.monoMsNow) ≥ deadline then break
-    IO.sleep 50
-  child.kill
-  discard child.wait
-  throw <| IO.userError s!"{args.cmd} has not ended after {seconds} s; it was stopped"
+  let (output, stopped) ← Strata.outputWithin args (seconds * 1000)
+  if stopped then
+    throw <| IO.userError s!"{args.cmd} has not ended after {seconds} s; it was stopped"
+  return output
 
 /-- Run Lean on an exported file, in the file's directory and without the search paths of
 this build: the file imports nothing, compiles, and Lean reports the open proof and nothing

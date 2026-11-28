@@ -22,9 +22,11 @@ declared later does not count, even one that makes the whole program inconsisten
   check of a function counts the recursive functions declared before that function's block.
 - **Axioms and `distinct` facts** (`liftConfirmsOf`): the replay reads none of them, so a failure
   whose query contains one confirms only when the model satisfies the whole extracted
-  obligation. A fact marked `generatedFact` (fixed text independent of the user's program, such
-  as a front end's prelude: `Program.markGeneratedFacts`) counts like any other: no caller is
-  trusted. The Core parser refuses the mark as an annotation.
+  obligation, or when the fact recheck (`VCResult.factRecheck`) finds a model of the facts the
+  query contains with the replayed values fixed. A fact marked `generatedFact` (fixed text
+  independent of the user's program, such as a front end's prelude:
+  `Program.markGeneratedFacts`) counts like any other: no caller is trusted. The Core parser
+  refuses the mark as an annotation.
 
 Every run below is under `--cel-mode gating`, z3, with `--vcgen symbolic` and `--vcgen wp`. -/
 
@@ -379,8 +381,9 @@ Core.VCGenMode.wp: [lh ✅ pass]
 #eval gated bodyAxiomLemma
 
 /-- A user axiom the replay cannot check (it quantifies), declared before an unrelated failing
-    check: the query of `t` contains it and the full-obligation check is not genuine, so `t` is
-    not confirmed. -/
+    check: the query of `t` contains it and the full-obligation check is not genuine, so the lift
+    does not confirm `t`. The fact recheck (`VCResult.factRecheck`), with `y` fixed and the axiom
+    kept, answers `sat`, so `t` is `❌ fail`. -/
 private def userAxiom :=
 #strata
 program Core;
@@ -390,8 +393,8 @@ procedure P(y : int) { assert [t]: int.gt(y, 0); };
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
-Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [t ❌ fail]
+Core.VCGenMode.wp: [t ❌ fail]
 -/
 #guard_msgs in
 #eval gated userAxiom
@@ -412,6 +415,62 @@ Core.VCGenMode.wp: [t ❌ fail]
 #guard_msgs in
 #eval gated laterAxiom
 
+/-- `userAxiom` with an axiom declared after the failing check that contradicts `gz`: the program
+    has no model, but the fact recheck (`VCResult.factRecheck`) holds only the facts declared
+    before `P`, so it answers `sat` and `t` is `❌ fail`. -/
+private def laterContradiction :=
+#strata
+program Core;
+function g(x : int) : int;
+axiom [gz]: forall x : int :: g(x) == 0;
+procedure P(y : int) { assert [t]: int.gt(y, 0); };
+axiom [gone]: forall x : int :: g(x) == 1;
+#end
+
+/--
+info: Core.VCGenMode.symbolic: [t ❌ fail]
+Core.VCGenMode.wp: [t ❌ fail]
+-/
+#guard_msgs in
+#eval gated laterContradiction
+
+/-- An axiom declared before the failing check that gives `T` one value, under precise pruning:
+    the solver's model of `t` has `x ≠ y`, which the axiom rules out. The fact recheck holds the
+    axiom, answers `unsat`, and `t` stays `❓ unknown`. -/
+private def violatedBefore :=
+#strata
+program Core;
+type T;
+const k : T;
+axiom [onlyk]: forall a : T :: a == k;
+procedure P(x : T, y : T) { assert [t]: x == y; };
+#end
+
+/--
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
+-/
+#guard_msgs in
+#eval gated violatedBefore { Core.VerifyOptions.quiet with removeIrrelevantAxioms := .Precise }
+
+/-- `violatedBefore` with the axiom declared after the failing check: the query of `t` does not
+    contain it, so `t` is `❌ fail`. -/
+private def violatedAfter :=
+#strata
+program Core;
+type T;
+const k : T;
+procedure P(x : T, y : T) { assert [t]: x == y; };
+axiom [onlyk]: forall a : T :: a == k;
+#end
+
+/--
+info: Core.VCGenMode.symbolic: [t ❌ fail]
+Core.VCGenMode.wp: [t ❌ fail]
+-/
+#guard_msgs in
+#eval gated violatedAfter { Core.VerifyOptions.quiet with removeIrrelevantAxioms := .Precise }
+
 /-- A ground user axiom, which every model satisfies, as the full-obligation check shows: `t` is
     confirmed. -/
 private def groundAxiom :=
@@ -429,10 +488,11 @@ Core.VCGenMode.wp: [t ❌ fail]
 #eval gated groundAxiom
 
 -- `userAxiom` with its axiom marked `generatedFact`, as a prelude's would be: the gate counts it
--- like a user fact, and `t` is not confirmed.
+-- like a user fact, so the lift does not confirm `t`, and the fact recheck, with the axiom kept,
+-- confirms it, as for `userAxiom`.
 /--
-info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
-Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [t ❌ fail]
+Core.VCGenMode.wp: [t ❌ fail]
 -/
 #guard_msgs in
 #eval gatedProgram (coreOf userAxiom).markGeneratedFacts
