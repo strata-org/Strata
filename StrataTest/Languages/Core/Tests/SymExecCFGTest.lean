@@ -652,10 +652,12 @@ cfg entry {
 #guard_msgs in
 #eval verifyCFG pricePgm (.pathsAbove 2)
 
--- Without `--vcgen symexec`, the legacy symbolic evaluator cannot verify a CFG body, and the
--- verifier refuses it.
+-- Under the default `--vcgen wp`, which cannot verify a CFG body, the verifier refuses it.
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure Price with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure Price with a
+  CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs (whitespace := lax) in
 #eval do
@@ -665,6 +667,104 @@ info: error: ❌ Expected every procedure body to be structured, but found proce
       (Strata.Core.verifyProgram coreProg { Core.VerifyOptions.default with verbose := .quiet })
     IO.println "verified"
   catch e => IO.println s!"error: {withoutRange (toString e)}"
+
+/-- A loop in a CFG body, with invariants at its header. -/
+private def countUpPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure CountUp(n : int, out y : int)
+spec { requires (int.ge(n, 0)); ensures [y_eq_n]: (y == n); }
+cfg entry {
+  entry: { y := 0; goto loop; }
+  @[loopInvariant = (int.le(y, n)), loopInvariant = (int.ge(y, 0))]
+  loop: { branch (int.lt(y, n)) goto body else goto done; }
+  body: { y := int.add(y, 1); goto loop; }
+  done: { return; }
+};
+#end
+
+/-- The results of verifying `pgm` under `vcgen`, at quiet verbosity, restricted to `procs`
+    when given. -/
+private def verifyUnder (pgm : StrataDDM.Program) (vcgen : Core.VCGenMode)
+    (procs : Option (List String) := none) : IO String :=
+  verifyLines (Strata.Core.getProgram pgm).1
+    { Core.VerifyOptions.default with verbose := .quiet, vcgen, proceduresToVerify := procs }
+
+-- A CFG loop with invariants verifies under `symexec`, `usp` and `uwp`, and is refused under
+-- the default.
+/--
+info: "cfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_entry_loop_1: ✅
+  pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_1:
+  ✅ pass\ny_eq_n: ✅ pass"
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm (.symexec .never)
+/--
+info: "y_eq_n: ✅ pass\ncfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_entry_loop_1: ✅
+  pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_1:
+  ✅ pass"
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm .usp
+/--
+info: "y_eq_n: ✅ pass\ncfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_entry_loop_1: ✅
+  pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_1:
+  ✅ pass"
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm .uwp
+/--
+info: "error: ❌ Expected every procedure body to be structured, but found procedure CountUp with
+  a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly."
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm .wp
+
+/-- `CountUp` next to a structured procedure `Free` that calls nothing and a structured
+    procedure `Caller` that calls `CountUp`. -/
+private def withSiblingsPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure CountUp(n : int, out y : int)
+spec { requires (int.ge(n, 0)); ensures [y_eq_n]: (y == n); }
+cfg entry {
+  entry: { y := 0; goto loop; }
+  @[loopInvariant = (int.le(y, n)), loopInvariant = (int.ge(y, 0))]
+  loop: { branch (int.lt(y, n)) goto body else goto done; }
+  body: { y := int.add(y, 1); goto loop; }
+  done: { return; }
+};
+procedure Free(x : int, out r : int)
+spec { ensures [r_pos]: int.gt(r, x); }
+{ r := int.add(x, 1); };
+procedure Caller(out r : int)
+spec { ensures [r_three]: r == 3; }
+{ call CountUp(3, out r); };
+#end
+
+-- Under the default the whole program is refused, unless `--procedures` names only procedures
+-- that neither have a CFG body nor call one.
+/--
+info: "error: ❌ Expected every procedure body to be structured, but found procedure CountUp with
+  a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly."
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder withSiblingsPgm .wp
+/-- info: "r_pos: ✅ pass" -/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder withSiblingsPgm .wp (some ["Free"])
+/--
+info: "error: ❌ Expected every procedure body to be structured, but found procedure CountUp with
+  a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly."
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder withSiblingsPgm .wp (some ["Caller"])
 
 -- A loop in a CFG body is cut at its header (`cfgLoopElim`), using the header's invariant.
 /--

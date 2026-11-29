@@ -965,8 +965,8 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
             if/loop guard; run nondetElim before symbolic evaluation."
         | .cfg _ _ =>
           some s!"procedure '{proc.header.name.1}' has a CFG body; symbolic \
-            evaluation supports only structured bodies. Pass --vcgen symexec (for an \
-            acyclic one) or --vcgen usp (or uwp) to verify it."
+            evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, \
+            or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound)."
         | .abstract => none)
     | _ => none) with
   | some msg => throw (Message.fromString s!"toCoreProofObligationProgram: {msg}")

@@ -1298,7 +1298,7 @@ private def runPhases (phases : List PipelinePhase) (p : Program) : String :=
     { Core.VerifyOptions.quiet with proceduresToVerify := some ["structured"] }) namedMixedProgram)
 
 /--
-info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgHelper with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgHelper with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval IO.println (runPhases (transformPipelinePhases
@@ -1564,7 +1564,7 @@ private def runAsserter (phase : PipelinePhase) (p : Program) : String :=
   | (.error e, _) => s!"rejected: {e.message}"
 
 /--
-info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval IO.println (runAsserter (ProgramFact.assertPhase .noCFGBodies) cfgBodiedProgram)
@@ -1575,7 +1575,7 @@ info: rejected: ❌ Expected every procedure body to be structured, but found pr
 
 -- The phase that `--phases assertNoCFGBodies` names reports the same message.
 /--
-info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval IO.println (match Strata.Core.assertPhaseFor "assertNoCFGBodies" with
@@ -1659,7 +1659,7 @@ procedure '_': [ERROR] cannot evaluate a `loop` statement: eliminate loops befor
 
 /--
 info: rejected: ❌ Symbolic evaluation error.
-toCoreProofObligationProgram: procedure 'cfgProc' has a CFG body; symbolic evaluation supports only structured bodies. Pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp) to verify it.
+toCoreProofObligationProgram: procedure 'cfgProc' has a CFG body; symbolic evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound).
 -/
 #guard_msgs in
 #eval IO.println (runAsserter (symbolicEvalPipelinePhase) cfgBodiedProgram)
@@ -1821,7 +1821,7 @@ private def mixedProgram : Program :=
 
 /--
 info: rejected: ❌ Symbolic evaluation error.
-toCoreProofObligationProgram: procedure '_' has a CFG body; symbolic evaluation supports only structured bodies. Pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp) to verify it.
+toCoreProofObligationProgram: procedure '_' has a CFG body; symbolic evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound).
 -/
 #guard_msgs in
 #eval IO.println (runAsserter (symbolicEvalPipelinePhase) mixedProgram)
