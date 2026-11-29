@@ -287,13 +287,16 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
           | .Field _ fieldName => computeExprType model ⟨.Var (.Field ⟨.Hole, target.source⟩ fieldName), target.source⟩
           | .Declare param => param.type.getD ⟨ .Unknown, target.source ⟩
           | .Stack t => t.getD ⟨ .Unknown, target.source ⟩
+          | .ArrayElement .. => ⟨ .Unknown, target.source ⟩
         | _ => ⟨ .Unknown, source ⟩
       -- An unmodeled field-write target yields `targetType = .Unknown`. The RHS of an assignment whose
       -- target type is Unknown is a sound gradual hole: annotate it `.Unknown` directly so hole
       -- elimination emits an uninterpreted fn over `Unknown`, rather than treating it as a contextless
       -- hole that "could not infer type". A contextless hole is not an assign RHS, so it still errors.
       let value' ← match value.val, targetType.val with
-        | .Hole det _, .Unknown => do
+        -- A hole that already carries a concrete type keeps it, as in the `.Hole` case.
+        | .Hole det ty?, .Unknown =>
+          if ty?.any (·.val != .Unknown) then inferExpr value targetType outputType else do
             modify fun s => { s with
               statistics := s.statistics.increment s!"{InferHoleTypesStats.holesLeftUnknown}" }
             pure (⟨.Hole det (some ⟨.Unknown, value.source⟩), value.source⟩ : StmtExprMd)
@@ -304,6 +307,9 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
             return ⟨.Field
               (← inferExpr receiver (fieldOwnerType model fieldName receiver.source) outputType)
               fieldName, target.source⟩
+        | .ArrayElement a i =>
+            return ⟨.ArrayElement (← inferExpr a ⟨.Unknown, a.source⟩ outputType)
+              (← inferExpr i ⟨.TInt, i.source⟩ outputType), target.source⟩
         | .Local _ | .Declare _ | .Stack _ => pure target
       return ⟨.Assign targets' value', source⟩
   | .Var (.Field receiver fieldName) =>
@@ -316,7 +322,7 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
             pure ⟨.Field
               (← inferExpr receiver (fieldOwnerType model fieldName receiver.source) outputType)
               fieldName, target.source⟩
-        | .Local _ | .Declare _ | .Stack _ => pure target
+        | .Local _ | .Declare _ | .Stack _ | .ArrayElement .. => pure target
       return ⟨.IncrDecr mode op target', source⟩
   | .CompoundAssign op target rhs =>
       let targetType := match target.val with
@@ -324,12 +330,13 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
         | .Field _ fieldName => computeExprType model ⟨.Var (.Field ⟨.Hole, target.source⟩ fieldName), target.source⟩
         | .Declare param => param.type.getD ⟨ .Unknown, target.source ⟩
         | .Stack t => t.getD ⟨ .Unknown, target.source ⟩
+        | .ArrayElement .. => ⟨ .Unknown, target.source ⟩
       let target' ← match _targetEq : target.val with
         | .Field receiver fieldName =>
             pure ⟨.Field
               (← inferExpr receiver (fieldOwnerType model fieldName receiver.source) outputType)
               fieldName, target.source⟩
-        | .Local _ | .Declare _ | .Stack _ => pure target
+        | .Local _ | .Declare _ | .Stack _ | .ArrayElement .. => pure target
       return ⟨.CompoundAssign op target' (← inferExpr rhs targetType outputType), source⟩
   | .PureFieldUpdate target fieldName newValue =>
       let valueType := computeExprType model ⟨.Var (.Field target fieldName), source⟩
@@ -347,11 +354,13 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
       return ⟨.Assume (← inferExpr cond ⟨ .TBool, source ⟩ outputType), source⟩
   | .Throw v =>
       return ⟨.Throw (← inferExpr v ⟨ .Unknown, source ⟩ outputType), source⟩
-  -- `Try` is returned unchanged rather than recursed into: descending through the
-  -- catch-clause list would force this mutual block from structural onto well-founded
-  -- recursion. Consequence: holes inside `try`/`catch`/`finally` arms are not
-  -- type-inferred yet. Revisit if holes in those positions need inference.
-  | .Try .. => return expr
+  | .Try body catches fin =>
+      let body' ← inferExpr body ⟨ .TVoid, source ⟩ outputType
+      let catches' ← catches.attach.mapM fun ⟨c, _⟩ => do
+        let predicate ← c.predicate.attach.mapM fun ⟨p, _⟩ => inferExpr p ⟨ .TBool, source ⟩ outputType
+        pure { c with predicate, body := ← inferExpr c.body ⟨ .TVoid, source ⟩ outputType }
+      let fin' ← fin.attach.mapM fun ⟨f, _⟩ => inferExpr f ⟨ .TVoid, source ⟩ outputType
+      return ⟨.Try body' catches' fin', source⟩
   | .Return (retExpr :: rest) =>
       if rest.isEmpty then
         return ⟨.Return [← inferExpr retExpr outputType outputType], source⟩
@@ -382,9 +391,23 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
   | .Goto _ _ | .Return [] | .LiteralInt _ | .LiteralBool _ | .LiteralString _
   | .LiteralDecimal _ | .LiteralBv _ _ | .Var (.Local _) | .Var (.Declare _) | .Var (.Stack _)
   | .New .. | .This | .Abstract | .All | .Yield | .Snapshot _ => return expr
+  | .Var (.ArrayElement a i) =>
+      return ⟨.Var (.ArrayElement (← inferExpr a ⟨.Unknown, a.source⟩ outputType)
+        (← inferExpr i ⟨.TInt, i.source⟩ outputType)), source⟩
+  | .NewArray t n => return ⟨.NewArray t (← inferExpr n ⟨.TInt, n.source⟩ outputType), source⟩
+  | .ArrayLength a => return ⟨.ArrayLength (← inferExpr a ⟨.Unknown, a.source⟩ outputType), source⟩
   termination_by sizeOf expr
   decreasing_by
     all_goals simp_wf
+    all_goals (try (
+      have hmember := List.sizeOf_lt_of_mem ‹_ ∈ _›
+      have hbody := CatchClause.sizeOf_body_lt ‹_›
+      omega))
+    all_goals (try (
+      have hmember := List.sizeOf_lt_of_mem ‹c ∈ catches›
+      have hguard := CatchClause.sizeOf_predicate_lt c
+      simp only [‹c.predicate = some p›, Option.some.sizeOf_spec] at hguard
+      omega))
     all_goals (try have := AstNode.sizeOf_val_lt expr)
     all_goals (try term_by_mem)
     all_goals (try (cases expr; simp_all; omega))
@@ -394,6 +417,14 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
     all_goals (try (
       have hmember := List.sizeOf_lt_of_mem ‹_›
       have hfield := Variable.sizeOf_field_target_lt_of_eq (by assumption)
+      omega))
+    all_goals (try (
+      have hmember := List.sizeOf_lt_of_mem ‹_›
+      have harr := Variable.sizeOf_arrayElement_array_lt_of_eq (by assumption)
+      omega))
+    all_goals (try (
+      have hmember := List.sizeOf_lt_of_mem ‹_›
+      have hidx := Variable.sizeOf_arrayElement_index_lt_of_eq (by assumption)
       omega))
 end
 

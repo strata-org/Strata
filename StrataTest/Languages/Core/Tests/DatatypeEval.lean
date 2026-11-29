@@ -33,13 +33,6 @@ procedure test ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: constr_tester_cancel
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: constr_tester_cancel
@@ -70,15 +63,6 @@ procedure test ()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: constr_destr_cancel
-Property: assert
-Assumptions:
-assume_0: b@1 == true
-Obligation:
-b@1
 
 ---
 info:

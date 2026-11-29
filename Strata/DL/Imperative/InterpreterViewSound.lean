@@ -519,7 +519,9 @@ private theorem cfgCfgInvV_starE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr)
     {a : CFGConfig l CmdT P} {emitted : Trace P} {b : CFGConfig l CmdT P}
     (h : StepCFGStarE P (EvalCommandVT S π) a emitted b)
     (hinv : CFGCfgInvV S fac a) : CFGCfgInvV S fac b := by
-  induction h <;> grind [cfgCfgInvV_stepE]
+  induction h with
+  | refl => exact hinv
+  | step _ _ _ _ _ hs _ ih => exact ih (cfgCfgInvV_stepE S π fac hs hinv)
 
 omit [DecidableEq P.Expr] [HasOldIdent P] [CmdDefs P CmdT] [ProcedureHeader P Hdr] in
 /-- `CfgInvV S` projects into the inner configuration of a `.seq`. -/

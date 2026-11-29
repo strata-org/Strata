@@ -100,7 +100,7 @@ when it does not, the engine is off: it learns no fact and rewrites nothing.
 Every rule of these theories, when its hypotheses hold, rewrites a term to one with the same
 value, so the environment they build is sound. This holds for a function table that keeps
 Core's connectives and integer operations and has the generated datatype functions, in every
-model consistent with the table whose datatype testers mean what they say.
+model consistent with the table.
 -/
 
 namespace Core.ContextualRewrite

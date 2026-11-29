@@ -11,9 +11,9 @@ import StrataDDM.Integration.Lean.HashCommands
 
 /-! # Symbolic execution (`--vcgen symexec`) in the verification pipeline
 
-* End to end: `Strata.Core.verifyProgram` with `symExec` set, once per merge mode, on a program
-  with two branches, an assert that fails on one of them and a cover. The default order picks
-  `symExecPipelinePhase` in place of symbolic evaluation; under `per-path`, common
+* End to end: `Strata.Core.verifyProgram` with `vcgen := .symexec mode`, once per merge mode,
+  on a program with two branches, an assert that fails on one of them and a cover. The default
+  order picks `symExecPipelinePhase` in place of symbolic evaluation; under `per-path`, common
   subexpression elimination after it, on a program with a large expression; when paths can
   merge, no common subexpression elimination.
 * Checks no path reaches (an `exit` jumps past them) get a result each.
@@ -25,13 +25,13 @@ import StrataDDM.Integration.Lean.HashCommands
   with its label and metadata are grouped.
 * The facts `symExecPipelinePhase` and the common subexpression elimination after it (per path)
   claim:
-  the default order with `symExec` set, cut right after the phase, followed by the
+  the default order with `vcgen := .symexec mode`, cut right after the phase, followed by the
   `assert<Fact>` phase (`Core.assertPhaseFor`) for every fact the phase claims to establish,
   and for every fact it claims to preserve that held before it; each fact it requires is
   checked on its input. The program has two procedures, nested `if`s, an early `exit`, an
   axiom and a lemma.
-* The claims of every phase of the default order with `symExec` set, in each merge mode, on a
-  program with a CFG procedure that calls a procedure and uses a partial function, and a
+* The claims of every phase of the default order with `vcgen := .symexec mode`, in each merge
+  mode, on a program with a CFG procedure that calls a procedure and uses a partial function, and a
   structured procedure that calls it.
 -/
 
@@ -44,7 +44,7 @@ private def parse (p : StrataDDM.Program) : Core.Program :=
 
 /-- The options of a `--vcgen symexec` run under merge mode `mode`. -/
 private def symOpts (mode : Core.MergeMode) : Core.VerifyOptions :=
-  { Core.VerifyOptions.quiet with symExec := some mode }
+  { Core.VerifyOptions.quiet with vcgen := .symexec mode }
 
 /-- Run `phases` on `prog`: the output program and the statistics the phases recorded, or the
     error. -/
@@ -69,9 +69,10 @@ private def runPhases (prog : Core.Program) (phases : List Core.PipelinePhase) :
 private def vcPhases (mode : Core.MergeMode) : List String :=
   ((Core.corePipelinePhases (symOpts mode)).map Core.phaseName).dropWhile (· != "symExec")
 
-#guard vcPhases .never == ["symExec", "betaReduce", "commonSubexprElim", "lambdaLift"]
-#guard vcPhases (.pathsAbove 2) == ["symExec", "betaReduce", "lambdaLift"]
-#guard vcPhases .always == ["symExec", "betaReduce", "lambdaLift"]
+#guard vcPhases .never ==
+  ["symExec", "betaReduce", "commonSubexprElim", "lambdaLift", "separateVarNames"]
+#guard vcPhases (.pathsAbove 2) == ["symExec", "betaReduce", "lambdaLift", "separateVarNames"]
+#guard vcPhases .always == ["symExec", "betaReduce", "lambdaLift", "separateVarNames"]
 
 /-- Two branches; `pos` fails on the else branch; `big` is reachable. -/
 private def branchPgm :=
@@ -857,6 +858,7 @@ cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
 precondElim: all claims hold
+seqTotalize: all claims hold
 insertLoopInvariantAsserts: all claims hold
 loopElim: all claims hold
 genOpaqueTypeParams: all claims hold
@@ -867,6 +869,7 @@ symExec: all claims hold
 betaReduce: all claims hold
 commonSubexprElim: all claims hold
 lambdaLift: all claims hold
+separateVarNames: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .never
@@ -878,6 +881,7 @@ cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
 precondElim: all claims hold
+seqTotalize: all claims hold
 insertLoopInvariantAsserts: all claims hold
 loopElim: all claims hold
 genOpaqueTypeParams: all claims hold
@@ -887,6 +891,7 @@ nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
 lambdaLift: all claims hold
+separateVarNames: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .always
@@ -898,6 +903,7 @@ cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
 precondElim: all claims hold
+seqTotalize: all claims hold
 insertLoopInvariantAsserts: all claims hold
 loopElim: all claims hold
 genOpaqueTypeParams: all claims hold
@@ -907,6 +913,7 @@ nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
 lambdaLift: all claims hold
+separateVarNames: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) (.pathsAbove 2)

@@ -51,23 +51,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: good_assert
-Property: assert
-Obligation:
-forall l : int :: !(l == int.add(l, 1))
-
-Label: good
-Property: assert
-Obligation:
-forall y : int :: exists z : int :: int.add(int.add(x@1, 1), int.add(z, y)) == int.add(y, int.add(z, int.add(x@1, 1)))
-
-Label: bad
-Property: assert
-Obligation:
-forall q : int :: int.lt(q, x@1)
-
 ---
 info:
 Obligation: good_assert
@@ -82,57 +65,13 @@ Obligation: bad
 Property: assert
 Result: ❌ fail
 Model:
-(x@1, 0)
+(x@0, 0)
 -/
 #guard_msgs in
 #eval Core.verify quantPgm (options := .default)
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: trigger_assert
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-g_neg: forall x : int :: forall y : int ::  { g(x, y) }
-  int.gt(x, 0) ==> int.lt(g(x, y), 0)
-f_and_g: forall x : int :: forall y : int ::  { g(x, y), f(x) }
-  int.lt(g(x, y), f(x))
-f_and_g2: forall x : int :: forall y : int ::  { g(x, y), f(x) }
-  int.lt(g(x, y), f(x))
-Obligation:
-int.gt(f(x@1), 0)
-
-Label: multi_trigger_assert
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-g_neg: forall x : int :: forall y : int ::  { g(x, y) }
-  int.gt(x, 0) ==> int.lt(g(x, y), 0)
-f_and_g: forall x : int :: forall y : int ::  { g(x, y), f(x) }
-  int.lt(g(x, y), f(x))
-f_and_g2: forall x : int :: forall y : int ::  { g(x, y), f(x) }
-  int.lt(g(x, y), f(x))
-Obligation:
-forall y : int :: int.lt(g(x@1, y), f(x@1))
-
-Label: f_and_g
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-g_neg: forall x : int :: forall y : int ::  { g(x, y) }
-  int.gt(x, 0) ==> int.lt(g(x, y), 0)
-f_and_g: forall x : int :: forall y : int ::  { g(x, y), f(x) }
-  int.lt(g(x, y), f(x))
-f_and_g2: forall x : int :: forall y : int ::  { g(x, y), f(x) }
-  int.lt(g(x, y), f(x))
-Obligation:
-int.lt(g(f(x@1), x@1), 0)
 
 ---
 info:

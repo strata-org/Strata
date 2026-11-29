@@ -80,6 +80,20 @@ structure AssertId (P : PureExpr) where
     the same type as `AssertId`, with the same meaning for covers. -/
 abbrev CoverId (P : PureExpr) := AssertId P
 
+/-- The identifier without its message-only metadata: the fields that shape how a check's
+    results are reported but do not tell checks apart. There is one, `MetaData.onlyCheck`. -/
+def AssertId.eraseMessageOnly [BEq P.Ident] (a : AssertId P) : AssertId P :=
+  { a with md := a.md.eraseAllElems MetaData.onlyCheck }
+
+/-- **Whether two identifiers name the same check**: same label, and the same metadata once
+    the message-only fields are erased (`AssertId.eraseMessageOnly`). The verifier adds
+    `MetaData.onlyCheck` only to a check whose label and metadata no other check of the program
+    has, so erasing it maps each marked check back to its own identifier. Program text can
+    also write that field (`@[symExecOnlyCheck]`); two parsed checks still differ by their
+    source locations, so erasing it merges none of them. -/
+def AssertId.sameCheck [DecidableEq P.Ident] [DecidableEq P.Expr] (a b : AssertId P) : Bool :=
+  a.label == b.label && a.eraseMessageOnly.md == b.eraseMessageOnly.md
+
 /-! ## Commands
 
 Commands form the core of the Imperative dialect. They include constructs for

@@ -44,38 +44,6 @@ procedure SetOps()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: contains_inserted
-Property: assert
-Obligation:
-Set.contains(Set.insert(Set.empty<int>(), 1), 1)
-
-Label: not_in_empty
-Property: assert
-Obligation:
-!(Set.contains(Set.empty<int>(), 1))
-
-Label: removed
-Property: assert
-Obligation:
-!(Set.contains(Set.remove(Set.insert(Set.empty<int>(), 1), 1), 1))
-
-Label: in_union
-Property: assert
-Obligation:
-Set.contains(Set.union(Set.insert(Set.empty<int>(), 1), Set.insert(Set.empty<int>(), 2)), 2)
-
-Label: in_intersect
-Property: assert
-Obligation:
-Set.contains(Set.intersect(Set.insert(Set.empty<int>(), 1), Set.insert(Set.empty<int>(), 1)), 1)
-
-Label: not_in_difference
-Property: assert
-Obligation:
-!(Set.contains(Set.difference(Set.insert(Set.empty<int>(), 1), Set.insert(Set.empty<int>(), 1)), 1))
-
 ---
 info:
 Obligation: contains_inserted

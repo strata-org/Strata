@@ -59,6 +59,9 @@ import Strata.Languages.Core.Analysis.DeductiveVerificationProps
 import Strata.Languages.Core.Analysis.FragmentFactory
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
+import Strata.DL.Lambda.Denote.LConstDataProps
+import Strata.Languages.Core.DataLits
+import Strata.Languages.Core.DataLitsProps
 import Strata.Transform.MonomorphizeFunctionsProps
 import Strata.Transform.MonomorphizeFunctionsCorrect
 import Strata.Languages.Core.ProcedureProps
@@ -130,6 +133,7 @@ import Strata.Languages.Core.IncrementalSolveCorrect
 import Strata.Languages.Core.DeclFormulas
 import Strata.Languages.Core.ObligationExtractionProps
 import Strata.Languages.Core.ProgramFact
+import Strata.Languages.Core.ProgramChecks
 import Strata.Languages.Core.ProgramFactProps
 import Strata.Languages.Core.ProgramFactSet
 import Strata.Languages.Core.ProgramFactSetProps
@@ -262,12 +266,14 @@ import Strata.Transform.ContextualRewrite
    on it -/
 import Strata.DL.Imperative.InterpreterFuelMono
 import Strata.DL.Imperative.InterpreterTowerProps
+import Strata.DL.Imperative.InterpreterNested
 import Strata.Languages.Core.ConfigWF
 import Strata.Languages.Core.EnvProps
 import Strata.Languages.Core.ReplayWF
 import Strata.Languages.Core.Interpreter
 import Strata.Languages.Core.InterpreterDomainProps
 import Strata.Languages.Core.InterpreterEvalSound
+import Strata.Languages.Core.AggregateTypesFactoryProps
 import Strata.Languages.Core.FactoryEvalSoundWF
 import Strata.Languages.Core.InterpreterBridgeStatements
 -- Counterexample lifting (CEL): levels (c) model, (b) valuation, (a) run, and back-links
@@ -283,10 +289,8 @@ import Strata.Languages.Core.Counterexample.ModelToValuation
 import Strata.Languages.Core.Counterexample.ModelToValuationProps
 import Strata.Languages.Core.Counterexample.ModelProps
 import Strata.Languages.Core.Counterexample.ModelAnonymousProps
-import Strata.Languages.Core.Counterexample.BackLinkRelSim
 import Strata.Languages.Core.Counterexample.BackLinkRelSimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactProps
-import Strata.Languages.Core.Counterexample.BackLinkExact
 import Strata.Languages.Core.InterpreterCallComplete
 import Strata.Languages.Core.InterpreterCallSound
 import Strata.Languages.Core.InterpreterComplete
@@ -313,6 +317,27 @@ import Strata.Languages.Core.SymExecReplay
 import Strata.Languages.Core.SymExecReplayProps
 import Strata.Languages.Core.SymExecTree
 import Strata.Languages.Core.StmtCallFree
+
+-- Counterexample lifting: per-phase back-links, exact-phase relations,
+-- pipeline composition
+import Strata.Languages.Core.Counterexample.ValuationToRunDriveA
+import Strata.Languages.Core.Counterexample.ValuationToRunDrive
+import Strata.Languages.Core.Counterexample.BackLinkExactNondet
+import Strata.Languages.Core.Counterexample.BackLinkTargetLinks
+import Strata.Languages.Core.Counterexample.RunTargetSound
+import Strata.Languages.Core.ObligationIds
+import Strata.Languages.Core.PipelineRunRecords
+import Strata.Languages.Core.Counterexample.BackLinkCallElimProps
+import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
+import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
+import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
+import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
+import Strata.Languages.Core.Counterexample.BackLinkLoopElimProps
+import Strata.Languages.Core.Counterexample.BackLinkTargetLinksProps
+import Strata.Languages.Core.PipelinePhaseUnitsProps
+import Strata.Languages.Core.PipelineRunRecordsProps
+import Strata.Languages.Core.PipelineUnitChainProps
+import Strata.Languages.Core.ProcedureUnitProps
 
  -- deletion candidates: nothing imports these modules:
 
@@ -350,6 +375,8 @@ import Strata.DL.Lambda.LExprEvalSound
 import Strata.DL.Lambda.TypeFactoryWF
 import Strata.DL.Lambda.LExprTypeEnvProps
 import Strata.DL.Lambda.DatatypeFactoryWFProps
+import Strata.DL.Lambda.TypeFactoryElimProps
+import Strata.DL.Lambda.TypeFactoryTesterProps
 import Strata.DL.Lambda.KnownTypesProps
 import Strata.Util.HListProps
 import Strata.Util.HMapsProps

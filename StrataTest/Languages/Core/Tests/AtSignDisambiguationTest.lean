@@ -36,20 +36,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-g@2 == g@3
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(g@2, int.neg(1)) (g@3, 0)
+(g@0, int.neg(1)) (g@1@1, 0)
 -/
 #guard_msgs in
 #eval Core.verify atSignDisambiguation

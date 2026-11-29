@@ -7,6 +7,8 @@ module
 
 public import StrataLaurel.Implementation.LaurelCompilationPipeline
 public import StrataLaurel.Implementation.InferThrows
+public import StrataLaurel.Implementation.TypeAliasElim
+public import StrataLaurel.Implementation.InferHoleTypes
 public import StrataCortex.Implementation.FromLaurel
 public import Strata.Languages.Cortex.Pipeline
 public import Strata.Languages.Cortex.Wire
@@ -18,34 +20,72 @@ open Strata Strata.Laurel
 
 public section
 
+/-- `program` with every hole typed from its context (`inferHoleTypes`), as the Laurel pipeline
+types them: the translation to Cortex refuses an expression of no type. A hole that has no
+context keeps no type, and its error is not kept: the translation refuses such a hole in a
+procedure it translates, and leaves out a procedure that no entry reaches. -/
+def typeHoles (program : LaurelProgram) (model : SemanticModel) (errs : List Message) :
+    Except (List Message) (LaurelProgram × List Message) :=
+  let (typed, ds, _) := inferHoleTypes model (.Unordered program)
+  let all := errs ++ ds.filter (·.kind == .warning)
+  match typed with
+  | .Unordered typed => .ok (typed, all)
+  | other =>
+    .error [Message.fromString s!"inferHoleTypes returned a {other.kind} program" .strataBug]
+
+/-- Whether a hole of `program`, in a body or a specification, has no type or the type
+`Unknown`, which resolution gives a hole it checks against no type. -/
+def hasUntypedHole (program : LaurelProgram) : Bool :=
+  ((mapLaurelProgramProceduresM (m := StateM Bool) (mapProcedureM fun b => do
+    if anyStmtExpr (fun e => match e.val with
+        | .Hole _ t => t.all (·.val matches .Unknown)
+        | _ => false) b then set true
+    pure b) program).run false).2
+
 def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
-    Except (List Message) (LaurelProgram × SemanticModel × List Message) :=
+    Except (List Message) (LaurelProgram × SemanticModel × List Message) := do
   let dollar := validateNoDollarNames program
-  if dollar.any (·.kind != .warning) then .error dollar else
+  if dollar.any (·.kind != .warning) then throw dollar
   let program := { program with
     staticProcedures := coreDefinitionsForLaurel.staticProcedures ++ program.staticProcedures
     types := coreDefinitionsForLaurel.types ++ program.types }
-  let result := resolveWithInferredThrows program
-    (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
-    (reservedNames := options.reservedNames)
+  -- `program` resolved, after a resolution to `model?` if any, with the messages `errs` and
+  -- those of the resolution. The first resolution infers the `throws` clauses, which a later one
+  -- keeps; a later one carries `model?`, whose `nextId` is above every id the program carries.
+  let resolveFrom (model? : Option SemanticModel) (errs : List Message) (program : LaurelProgram) :
+      Except (List Message) (LaurelProgram × SemanticModel × List Message) :=
     -- An entry procedure may use a global of a constrained type here. The Laurel pipeline
     -- enforces such a global's constraint through contracts on the procedures that take it
     -- as a hidden parameter, and an entry procedure takes none, so it refuses that use.
     -- `LowerCTE` instead checks the constraint in the body: where the global is
     -- initialized, at each assignment and around each call, which an entry procedure has.
-    (entryConstrainedGlobals := true)
-  let errs := result.errors.toList
-  if errs.any (·.kind != .warning) then .error errs else
-  if !programTouchesStack result.program then .ok (result.program, result.model, errs) else
-  let (eliminated, stackDiags) := eliminateStack result.program (exprReadsHeap result.model.heapReaders)
-    (some result.model.heapWriters)
-  if !stackDiags.isEmpty then .error (errs ++ stackDiags) else
-  let again := resolveWithInferredThrows eliminated
-    (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
-    (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
-  let errs' := again.errors.toList
-  let all := errs ++ errs'.filter (!errs.contains ·)
-  if errs'.any (·.kind != .warning) then .error all else .ok (again.program, again.model, all)
+    let result := match model? with
+      | none => resolveWithInferredThrows program
+          (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
+          (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
+      | some model => resolve program (some model)
+          (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
+          (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
+    let new := result.errors.toList
+    let all := errs ++ new.filter (!errs.contains ·)
+    if new.any (·.kind != .warning) then .error all else .ok (result.program, result.model, all)
+  let (program, model, errs) ← resolveFrom none [] program
+  -- The translation to Cortex types expressions with the type translation of the Laurel
+  -- pipeline, which does not unfold type aliases, so they are eliminated, as the Laurel
+  -- pipeline does: after a resolution, which checks their declarations and gives each type
+  -- parameter its own type variable, and before another.
+  let (program, model, errs) ← if (buildAliasMap program.types).isEmpty then pure (program, model, errs)
+    else resolveFrom model errs (typeAliasElim model program)
+  let (program, model, errs) ← if !programTouchesStack program then pure (program, model, errs) else
+    let (eliminated, stackDiags) := eliminateStack program (exprReadsHeap model.heapReaders)
+      (some model.heapWriters)
+    if !stackDiags.isEmpty then throw (errs ++ stackDiags)
+    resolveFrom model errs eliminated
+  -- Resolution types a hole where its context is checked; `inferHoleTypes` types the others,
+  -- at types that a resolution then resolves.
+  if !hasUntypedHole program then return (program, model, errs)
+  let (typed, errs) ← typeHoles program model errs
+  resolveFrom model errs typed
 
 /-- Translate a Laurel program to Cortex. There is no Cortex program when the
 Laurel program does not resolve or Cortex does not accept it; the messages say

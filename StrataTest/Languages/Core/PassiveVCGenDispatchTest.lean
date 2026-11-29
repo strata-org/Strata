@@ -16,14 +16,14 @@ meta section
 `--vcgen usp` and `--vcgen uwp` select the passive VC generator: `Core.verifyProgram`
 runs its order (`passiveVCGenPhases`), which lowers each body to a passification
 CFG and discharges its VCs via `Imperative.PassiveVCGen` (see `PassiveVCGenUwpUspTest`
-for detailed coverage), where `--vcgen symbolic`, the default, runs symbolic
-evaluation. The flag's values are tested in `VCGenFlagsTest`. -/
+for detailed coverage), where `--vcgen wp`, the default, runs the WP phase
+and the rewrite loop. The flag's values are tested in `VCGenFlagsTest`. -/
 
 namespace Core.VCGenModeTest
 
-/-! ## The default VC generator is symbolic evaluation -/
+/-! ## The default VC generator is `wp` -/
 
-#guard Core.VerifyOptions.default.vcgen == Core.VCGenMode.symbolic
+#guard Core.VerifyOptions.default.vcgen == Core.VCGenMode.wp
 
 /-! ## Dispatch: each mode runs its own phases
 
@@ -66,21 +66,21 @@ def phasesOf (mode : Core.VCGenMode) : List String :=
 -- Each mode runs exactly the phases its pipeline lists: symbolic evaluation under
 -- `--vcgen symbolic`, CFG loop elimination and the passive VC phase under `uwp` and `usp`.
 /--
-info: true: [typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symbolicEval, betaReduce, commonSubexprElim, lambdaLift]
+info: true: [typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symbolicEval, betaReduce, commonSubexprElim, lambdaLift, separateVarNames]
 -/
 #guard_msgs in #eval do
   let (ran, _) ← runUnder .symbolic
   IO.println s!"{ran == phasesOf .symbolic}: {ran}"
 
 /--
-info: true: [hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift]
+info: true: [hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift, separateVarNames]
 -/
 #guard_msgs in #eval do
   let (ran, _) ← runUnder .uwp
   IO.println s!"{ran == phasesOf .uwp}: {ran}"
 
 /--
-info: true: [hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift]
+info: true: [hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift, separateVarNames]
 -/
 #guard_msgs in #eval do
   let (ran, _) ← runUnder .usp

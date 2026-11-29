@@ -33,9 +33,6 @@ procedure test ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-
 ---
 info:
 -/

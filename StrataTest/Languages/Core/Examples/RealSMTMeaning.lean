@@ -70,53 +70,6 @@ procedure P(x : real, y : real)
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: div_zero_functional
-Property: assert
-Obligation:
-true
-
-Label: div_zero_unconstrained
-Property: assert
-Obligation:
-real.div(x@1, 0.0) == 0.0
-
-Label: div_zero_unconstrained_one
-Property: assert
-Obligation:
-real.div(x@1, 0.0) == 1.0
-
-Label: div_nonzero
-Property: assert
-Obligation:
-real.div(1.0, 4.0) == 0.25
-
-Label: div_mul_cancel
-Property: assert
-Obligation:
-!(y@1 == 0.0) ==> real.mul(real.div(x@1, y@1), y@1) == x@1
-
-Label: neg_sub
-Property: assert
-Obligation:
-real.neg(real.sub(x@1, y@1)) == real.sub(y@1, x@1)
-
-Label: lt_irrefl
-Property: assert
-Obligation:
-!(real.lt(x@1, x@1))
-
-Label: le_total
-Property: assert
-Obligation:
-real.le(x@1, y@1) || real.ge(x@1, y@1)
-
-Label: gt_lt
-Property: assert
-Obligation:
-real.gt(x@1, y@1) == real.lt(y@1, x@1)
-
 ---
 info:
 Obligation: div_zero_functional
@@ -127,13 +80,13 @@ Obligation: div_zero_unconstrained
 Property: assert
 Result: ❌ fail
 Model:
-(x@1, 0.0)
+(x@0, 0.0)
 
 Obligation: div_zero_unconstrained_one
 Property: assert
 Result: ❌ fail
 Model:
-(x@1, 0.0)
+(x@0, 0.0)
 
 Obligation: div_nonzero
 Property: assert

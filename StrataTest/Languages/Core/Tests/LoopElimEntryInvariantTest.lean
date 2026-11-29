@@ -40,21 +40,6 @@ procedure zeroIter(out s : int)
 info: [Strata.Core] Type checking succeeded.
 
 
-VCs:
-Label: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Obligation:
-false
-
-Label: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Assumptions:
-<dead_branch: false>: false
-$__insertLoopInvAssume_entry_invariant_loop_0_0: false
-Obligation:
-true
-
-
 
 Obligation insertLoopInvAssert_entry_invariant_loop_0_0: failed!
 

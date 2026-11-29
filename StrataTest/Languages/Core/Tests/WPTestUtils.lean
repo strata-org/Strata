@@ -28,10 +28,13 @@ namespace Strata.WPTestUtils
 
 open _root_.Core Imperative Imperative.BigStep Imperative.WP
 
+/-- The quiet options of `--vcgen symbolic`. -/
+def symQuiet : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen := .symbolic }
+
 /-- The two modes the tests compare, each with its name: symbolic evaluation and
     `--vcgen wp`. -/
 def modes : List (String × Core.VerifyOptions) :=
-  [("symbolic", Core.VerifyOptions.quiet), ("wp", { Core.VerifyOptions.quiet with vcgen := .wp })]
+  [("symbolic", symQuiet), ("wp", Core.VerifyOptions.quiet)]
 
 /-- `unknown` when the solver answered unknown to both checks, `error` when the pipeline or the
     solver failed (an SMT encoding error, a solver crash or a timeout), and `other` otherwise. -/

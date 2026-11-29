@@ -41,33 +41,6 @@ procedure TestFoo () {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: implies_and_eq_not_or_1
-Property: assert
-Obligation:
-((a@1 ==> b@1) && (c@1 ==> d@1)) == foo(a@1, b@1, c@1, d@1)
-
-Label: implies_and_eq_not_or_2
-Property: assert
-Obligation:
-((a@1 ==> b@1) && (c@1 ==> d@1)) == foo(a@1, b@1, c@1, d@1)
-
-Label: implies_and_eq_not_or_3
-Property: assert
-Obligation:
-((a@1 ==> b@1) && (c@1 ==> d@1)) == foo(a@1, b@1, c@1, d@1)
-
-Label: implies_and_eq_not_or_4
-Property: assert
-Obligation:
-((a@1 ==> b@1) && (c@1 ==> d@1)) == foo(a@1, b@1, c@1, d@1)
-
-Label: implies_equiv
-Property: assert
-Obligation:
-a@1 ==> b@1 <==> !a@1 || b@1
-
 ---
 info:
 Obligation: implies_and_eq_not_or_1

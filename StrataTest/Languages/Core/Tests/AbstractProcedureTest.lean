@@ -95,20 +95,6 @@ spec {
 info: [Strata.Core] Type checking succeeded.
 
 
-VCs:
-Label: Noop_ensures_0
-Property: assert
-Obligation:
-false
-
-Label: Caller_ensures_0
-Property: assert
-Assumptions:
-callElimPost_Seven_ensures_0_1: y@2 == 7
-Obligation:
-y@2 == 7
-
-
 
 Obligation Noop_ensures_0: failed!
 

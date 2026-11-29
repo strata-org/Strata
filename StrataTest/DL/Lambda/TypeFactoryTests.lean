@@ -35,6 +35,13 @@ private instance : Coe String TestParams.Identifier where
 private def absMulti' (n: Nat) (body: LExpr TestParams.mono) : LExpr TestParams.mono :=
   List.foldr (fun _ e => .abs () "" .none e) body (List.range n)
 
+/-- The body of the tester of `c`, a constructor of the datatype `d` of `block`, as generated. -/
+private def testerBody (block : MutualDatatype Unit) (d : LDatatype Unit) (c : LConstr Unit) :
+    Format :=
+  match (testerFunc (T := TestParams) block d c ()).body with
+  | some b => format b
+  | none => "none"
+
 /-
 We write the tests as pattern matches, even though we use eliminators
 -/
@@ -272,6 +279,17 @@ info: #true
 #eval format $
   typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
   ((LExpr.op () ("isCons" : TestParams.Identifier) .none).mkApp () [cons (intConst () 1) nil])
+
+-- The generated body of `isCons`: the eliminator, at the instance of its type whose result type
+-- is `bool`, applied to the input and to one constant case function per constructor.
+/--
+info: ((~List$Elim : (arrow (List a) (arrow bool (arrow (arrow a (arrow (List a) (arrow bool bool))) bool))))
+ ($__tvar0 : (List a))
+ #false
+ (λ (bvar:a) (λ (bvar:(List a)) (λ (bvar:bool) #true))))
+-/
+#guard_msgs in
+#eval testerBody [listTy] listTy consConstr
 
 -- But a non-value should NOT reduce
 
@@ -910,6 +928,19 @@ info: #true
   typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
     ((LExpr.op () ("isFCons" : TestParams.Identifier) .none).mkApp () [fcons' (node' (intConst () 1) fnil') fnil'])
 
+-- The generated body of `isFCons`: the eliminator of `Forest`, at the instance of its type whose
+-- result types are `bool`, applied to the input and to one constant case function per
+-- constructor of the block, the recursive arguments of each typed `bool`.
+/--
+info: ((~Forest$Elim : (arrow (Forest a) (arrow (arrow a (arrow (Forest a) (arrow bool bool))) (arrow bool (arrow (arrow (RoseTree a) (arrow (Forest a) (arrow bool (arrow bool bool)))) bool)))))
+ ($__tvar0 : (Forest a))
+ (λ (bvar:a) (λ (bvar:(Forest a)) (λ (bvar:bool) #false)))
+ #false
+ (λ (bvar:(RoseTree a)) (λ (bvar:(Forest a)) (λ (bvar:bool) (λ (bvar:bool) #true)))))
+-/
+#guard_msgs in
+#eval testerBody roseForestBlock forestTy' fconsConstr'
+
 -- Test destructors
 /--
 info: Annotated expression:
@@ -1435,9 +1466,9 @@ def paramTy (tyArgs : List TyIdentifier) (fieldTy : LMonoTy) : LDatatype Unit :=
 #guard_msgs in
 #eval IO.println (validateMsg [paramTy ["$__cety_0"] (.ftvar "$__cety_0")])
 
-/-- info: Datatype 'Pa': type parameter '$__inlinety_0' is a reserved name -/
+/-- info: Datatype 'Pa': type parameter '$__inlty_0' is a reserved name -/
 #guard_msgs in
-#eval IO.println (validateMsg [paramTy ["$__inlinety_0"] (.ftvar "$__inlinety_0")])
+#eval IO.println (validateMsg [paramTy ["$__inlty_0"] (.ftvar "$__inlty_0")])
 
 /-- info: Datatype 'Pa': type parameter '$__precond_b' is a reserved name -/
 #guard_msgs in
@@ -1478,7 +1509,7 @@ section ElimEvalArity
 /-- The eliminator's concrete evaluator for the single-datatype block `[weekTy]`,
     applied to `args`. -/
 def dayElimEval (args : List (LExpr TestParams.mono)) : Option (LExpr TestParams.mono) :=
-  elimConcreteEval (T := TestParams) [weekTy] () () none args
+  elimConcreteEval (T := TestParams) [weekTy] 0 () () none args
 
 /-- The `Day` value built by constructor `c`. -/
 def dayVal (c : String) : LExpr TestParams.mono :=
@@ -1501,6 +1532,29 @@ def dayCases : List (LExpr TestParams.mono) :=
 #eval IO.println (format (dayElimEval [dayVal "Su", intConst () 0]))
 
 end ElimEvalArity
+
+section ElimEvalOwnDatatype
+
+/- Each eliminator of a mutual block evaluates only its own datatype's constructors. -/
+
+/-- The concrete evaluator of the `i`-th eliminator of `roseForestBlock`, applied to `x` and
+    the cases `0`, `1` and `2`, one per constructor of the block. -/
+def roseForestElimEval (i : Nat) (x : LExpr TestParams.mono) : Option (LExpr TestParams.mono) :=
+  (elimFuncs (T := TestParams) roseForestBlock ())[i]? >>= (·.concreteEval) >>=
+    fun ev => ev () none (x :: (List.range 3).map (intConst () ∘ Int.ofNat))
+
+-- `FNil` is a `Forest` constructor, so `RoseTree$Elim` gives no result on it, even when it is
+-- annotated at `RoseTree int`.
+/-- info: none -/
+#guard_msgs in
+#eval IO.println (format (roseForestElimEval 0
+  (.op () ("FNil" : TestParams.Identifier) (.some (.tcons "RoseTree" [.int])))))
+
+/-- info: some #1 -/
+#guard_msgs in
+#eval IO.println (format (roseForestElimEval 1 fnil'))
+
+end ElimEvalOwnDatatype
 
 section ConstructorFieldNames
 

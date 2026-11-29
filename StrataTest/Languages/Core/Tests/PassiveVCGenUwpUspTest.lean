@@ -711,7 +711,7 @@ Result: ✅ pass
 
 Call elimination rewrites calls in CFG blocks as well as in structured bodies, so a
 `cfg` procedure may call other procedures. Each call becomes an `assert` of the
-callee's precondition (labelled `callElimAssert_…`), a `havoc` of its outputs, and
+callee's precondition (labelled `$__callElimAssert_…`), a `havoc` of its outputs, and
 an `assume` of its postcondition, in place in its block. `CfgCaller` calls `Inc`
 once on one branch and twice on the other; its preconditions and postcondition
 hold. `CfgBadCaller` has no precondition, so `Inc`'s `x ≥ 0` cannot be shown. -/
@@ -766,15 +766,15 @@ Obligation: inc_post
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_2
+Obligation: $__callElimAssert_inc_nonneg_2
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_6
+Obligation: $__callElimAssert_inc_nonneg_6
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_10
+Obligation: $__callElimAssert_inc_nonneg_10
 Property: assert
 Result: ✅ pass
 
@@ -786,7 +786,7 @@ Obligation: m_gt_a
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_14
+Obligation: $__callElimAssert_inc_nonneg_14
 Property: assert
 Result: ❌ fail
 -/
@@ -799,15 +799,15 @@ Obligation: inc_post
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_2
+Obligation: $__callElimAssert_inc_nonneg_2
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_6
+Obligation: $__callElimAssert_inc_nonneg_6
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_10
+Obligation: $__callElimAssert_inc_nonneg_10
 Property: assert
 Result: ✅ pass
 
@@ -819,7 +819,7 @@ Obligation: m_gt_a
 Property: assert
 Result: ✅ pass
 
-Obligation: callElimAssert_inc_nonneg_14
+Obligation: $__callElimAssert_inc_nonneg_14
 Property: assert
 Result: ❌ fail
 -/
@@ -1329,5 +1329,50 @@ Model:
 -/
 #guard_msgs in
 #eval Core.verify reachPgm (options := { Core.VerifyOptions.models with vcgen := .usp })
+
+/-! ## The displayed order of `uwp` and `usp`, given back to `--phases`
+
+`--display-phases` spells the passive VC phase with its generator, `passiveVC:uwp` or
+`passiveVC:usp`, so the default order of `--vcgen uwp` (or `usp`), resolved as `--phases` resolves
+it (against the phases nameable under the default options), runs the same phases: on
+`guardedPgm` it gives the same program. The two generators give different programs, so the
+comparison tells them apart. A generator other than `usp` or `uwp` is refused. -/
+
+/-- `guardedPgm` after `phases`, formatted, or the error. -/
+private def afterPhases (phases : List Core.PipelinePhase) : IO String := do
+  let (p, _) := Strata.Core.getProgram guardedPgm
+  match ← (Strata.Core.runTransforms p phases).toBaseIO with
+  | .ok (q, _) => pure (Core.formatProgram q).pretty
+  | .error e => pure s!"error: {e}"
+
+/-- For `vcgen`, the spelling of its passive VC phase, and whether its default order resolved
+    from its spellings gives the program the default order gives; then its program. -/
+private def roundTrip (vcgen : Core.VCGenMode) : IO (String × String) := do
+  let order := Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen }
+  let spellings := order.map (·.spelling)
+  match Strata.Core.resolvePhases (Strata.Core.nameablePhases Core.VerifyOptions.quiet) spellings
+      (options := Core.VerifyOptions.quiet) with
+  | .error msg => pure (s!"refused: {msg}", "")
+  | .ok resolved =>
+    let out ← afterPhases order
+    let phase := (spellings.filter (·.startsWith "passiveVC")).toString
+    pure (s!"{phase} same: {decide (out == (← afterPhases resolved))}", out)
+
+/--
+info: [passiveVC:uwp] same: true
+[passiveVC:usp] same: true
+generators differ: true
+refused: Invalid generator in 'passiveVC:wp': after 'passiveVC:' comes usp (strongest postconditions) or uwp (weakest preconditions).
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let (uwp, uwpOut) ← roundTrip .uwp
+  let (usp, uspOut) ← roundTrip .usp
+  IO.println uwp; IO.println usp
+  IO.println s!"generators differ: {decide (uwpOut != uspOut)}"
+  match Strata.Core.resolvePhases (Strata.Core.nameablePhases Core.VerifyOptions.quiet)
+      ["passiveVC:wp"] (options := Core.VerifyOptions.quiet) with
+  | .error msg => IO.println s!"refused: {msg}"
+  | .ok _ => IO.println "accepted"
 
 end Strata

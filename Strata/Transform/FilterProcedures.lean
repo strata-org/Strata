@@ -32,10 +32,14 @@ entries from the HashMap) to save computation.
 
 A lemma listed in a procedure's `lemmas` is kept exactly when that procedure
 is, and one listed in a function's `lemmas` is kept when the function is named
-in `targetProcs`. Any other lemma, such as one the user wrote, is kept only when
-`keepUnlistedLemmas` is true. Selective verification therefore checks only the
-requested procedures and functions and their lemmas: its second pass, which
-sets `keepUnlistedLemmas` to false, drops every other lemma.
+in `targetProcs`. So is the well-formedness procedure of a procedure's contract
+(`PrecondElim.mkContractWFProc`) that the procedure lists in its `lemmas`: a procedure
+marked as generated (`Procedure.isMarkedWFProc`) under a name `Procedure.isWFProcName`
+recognizes. Another procedure listed there is kept only when it is needed anyway.
+Any other lemma, such as one the user wrote, is kept only when `keepUnlistedLemmas` is
+true. Selective verification therefore checks only the requested procedures and
+functions and their lemmas: its second pass, which sets `keepUnlistedLemmas` to false,
+drops every other lemma.
 -/
 def run (prog : Program) (targetProcs : List String)
     (keepUnlistedLemmas : Bool := true) :
@@ -50,17 +54,28 @@ def run (prog : Program) (targetProcs : List String)
 
   -- Create a program with target procedures + dependencies.
   let numProcsBefore := prog.decls.countP (fun | .proc _ _ => true | _ => false)
-  let keepProc (p : Procedure) := isNeededProc (CoreIdent.toPretty p.header.name)
+  let isNeeded (p : Procedure) := isNeededProc (CoreIdent.toPretty p.header.name)
+  -- A kept procedure's well-formedness procedure, which it lists in `lemmas`, is
+  -- kept with it. Only a generated one counts: marked, under a name `isWFProcName`
+  -- recognizes. Such a procedure calls nothing and lists nothing, so keeping it needs
+  -- no callees.
+  let listedByNeeded := Std.HashSet.ofList <| prog.decls.flatMap fun
+    | .proc p _ =>
+      if isNeeded p then p.header.lemmas.filter (Procedure.isWFProcName p.header.name.name)
+      else []
+    | _ => []
+  let keepProc (p : Procedure) (md : Imperative.MetaData Expression) :=
+    isNeeded p || (listedByNeeded.contains p.header.name.name && Procedure.isMarkedWFProc md)
   let procLemmas := prog.decls.flatMap fun | .proc p _ => p.header.lemmas | _ => []
   let funcLemmas (f : Function) := if targetProcs.contains f.name.name then f.lemmas else []
   let keptLemmas := prog.decls.flatMap fun
-    | .proc p _ => if keepProc p then p.header.lemmas else []
+    | .proc p md => if keepProc p md then p.header.lemmas else []
     | .func f _ => funcLemmas f
     | .recFuncBlock fs _ => fs.flatMap funcLemmas
     | _ => []
   let prunedDecls := prog.decls.filter (fun decl =>
     match decl with
-    | .proc p _ => keepProc p
+    | .proc p md => keepProc p md
     | .lemma l _ => keptLemmas.contains l.name || (keepUnlistedLemmas && !procLemmas.contains l.name)
     | _ => true) -- Keep all other declarations
   let numProcsAfter := prunedDecls.countP (fun | .proc _ _ => true | _ => false)
@@ -104,7 +119,7 @@ def filterProceduresPipelinePhase (procs : List String)
   -- afterwards. `wellFormedCalls` checks each call against its callee, and still
   -- holds because the filter keeps every callee of a procedure it keeps: every call
   -- in the input names a declared procedure, so the callee closure is complete.
-  modelPreservingPipelinePhase "filterProcedures"
+  modelPreservingPipelinePhase "filterProcedures" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,

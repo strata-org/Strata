@@ -31,7 +31,7 @@ private def parse (p : StrataDDM.Program) : Core.Program :=
 
 /-- The options of a `--vcgen symexec` run under merge mode `mode`. -/
 private def opts (mode : Core.MergeMode := .always) : Core.VerifyOptions :=
-  { Core.VerifyOptions.quiet with symExec := some mode }
+  { Core.VerifyOptions.quiet with vcgen := .symexec mode }
 
 /-- The default order of `o` with the phase after `betaReduce`, as `--phases` names it, checked
     to compose. -/

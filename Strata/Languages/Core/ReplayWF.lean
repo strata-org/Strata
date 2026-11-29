@@ -281,7 +281,8 @@ private theorem runInterpCFG_closed {l CmdT : Type} [BEq l]
     (hsc : ∀ k f σ c, StoreClosed (IStore.get σ) → OkPost (sc k f σ c) (StoreClosed ·.get)) :
     ∀ (n : Nat) (c : ICFGConfig l CmdT Expression), StoreClosed c.env.store.get →
       OkPost (runInterpCFG sc n c) (StoreClosed ·.env.store.get) := fun n c h => by
-  fun_induction runInterpCFG <;> first
+  unfold runInterpCFG
+  fun_induction runInterpCFG.go <;> first
     | exact .pure h
     | exact .bind (stepInterpCFG_closed hsc _ _ h) ‹_›
     | exact .throw _

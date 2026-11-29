@@ -13,6 +13,7 @@ import Strata.Languages.Core.ProgramType
 import Strata.Languages.Core.Factory
 import all Strata.Languages.Core.FactoryProps
 import all Strata.Transform.CoreTypeCheck
+import all Strata.Transform.CoreTypeCheckBody
 import Strata.Languages.Core.Identifiers
 import all Init.Util
 import Strata.Languages.Core.IdentifiersProps

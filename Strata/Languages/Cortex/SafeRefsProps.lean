@@ -786,8 +786,10 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (motive_3 := fun _ s₀ _ r _ => s₀.Safe Γ f → ResultSafe Γ f s₀.heap r)
     (motive_4 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_5 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
-  · rintro s c σ' evs - hw ⟨hf, hs, hc⟩
+    (motive_6 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+  · rintro s c s' evs hev hw ⟨hf, hs, hc⟩
+    obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
     refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, trivial⟩
     by_cases hold : s.env.store x = some v
     · exact hs x v hold
@@ -829,10 +831,7 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     obtain ⟨hc₁, g⟩ := ih hc
     obtain ⟨hc', g'⟩ := ih' hc₁
     exact ⟨hc', g.trans g'⟩
-  · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
-  · intro _ _ _ _ _ _ _ _ _ ih hs
-    obtain ⟨hs', hg, -⟩ := ih hs
-    exact ⟨hs', .of hg rfl rfl⟩
+  · exact fun _ ih => ih
   · intro _ _ _ _ _ _ _ _ _ _ h _ _ _ ih hs
     obtain ⟨⟨hf, hs', hc'⟩, hg, hv⟩ := ih hs
     exact ⟨⟨hf, hs'.update hv, hc'⟩, .of hg rfl rfl⟩
@@ -842,10 +841,14 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
   · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hs
     obtain ⟨hs', hg, -⟩ := ih hs
     exact ⟨hs', .of hg rfl rfl⟩
+  · exact fun _ => ⟨trivial, fun _ _ _ h => (nomatch h), fun h => (nomatch h)⟩
+  · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
+  · intro _ _ _ _ _ _ _ _ _ ih hs
+    obtain ⟨hs', hg, -⟩ := ih hs
+    exact ⟨hs', .of hg rfl rfl⟩
   · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
   · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
   · exact fun hs => ⟨hs, .of .refl rfl rfl⟩
-  · exact fun _ => ⟨trivial, fun _ _ _ h => (nomatch h), fun h => (nomatch h)⟩
 
 /-- **Every reference is `Null` or allocated.** In every configuration that a Cortex run
 reaches from an initial environment satisfying `CortexInitEnvWF` in which it starts with safe
