@@ -128,7 +128,7 @@ theorem runLits_run {π : String → Option Procedure} {fuel : Nat} :
       ∀ {ρ ρ' : Imperative.Env Expression} {tr : Trace Expression},
       ρ.factory.factory = Core.Factory →
       LitBinds.Holds ρ.factory.model.tcInterp ρ.factory.model.opInterp ρ.store bs →
-     
+
       StepStmtStarE Expression (EvalCommandE π) (.stmts ss ρ) tr (.terminal ρ') →
       tr = [] ∧ ρ'.factory = ρ.factory ∧
         LitBinds.Holds ρ'.factory.model.tcInterp ρ'.factory.model.opInterp ρ'.store bs'
