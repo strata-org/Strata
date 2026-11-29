@@ -6,7 +6,7 @@
 
 import Strata.Languages.Core
 import Strata.Languages.Core.ProgramProps
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import StrataDDM.Integration.Lean.HashCommands
 

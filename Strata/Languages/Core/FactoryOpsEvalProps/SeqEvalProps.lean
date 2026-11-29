@@ -6,8 +6,8 @@
 
 module
 
-public import Strata.Languages.Core.IntEvalProps
-public import Strata.Languages.Core.BoolEvalProps
+public import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
+public import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import all Strata.DL.Lambda.Denote.LExprAnnotated
@@ -29,7 +29,7 @@ Key results:
 - `Core.seqLengthOf`, `Core.seqSelectOf` and `Core.seqSelectBangOf` name a model's length and
   element functions at an element sort;
 - `Core.seqLength_nonneg`: a length is nonnegative;
-- `Core.seqSelectBang_eq_select`: `select!` and `select` agree in range;
+- `Core.seqSelectBang_eq_select`: `select!` and `select` agree at every index;
 - `Core.eval_seqLength`, `Core.eval_seqSelect` and `Core.eval_seqSelectBang` give Core's
   evaluation of the three operators;
 - `Core.coreFactory_seqLength`, `Core.coreFactory_seqSelect` and
@@ -123,16 +123,12 @@ theorem seqLength_nonneg {F : Lambda.Factory CoreLParams} (model : Lambda.Interp
   exact of_decide_eq_true
     ((intGe_opInterp_of_lookup model hge (seqLengthOf model a s) 0).symm.trans hb)
 
-/-- **`select!` and `select` agree in range**, in every model of a factory that resolves
-    `Sequence.select` and the connectives and comparisons of its axiom to Core's built-ins: the
-    axiom `0 <= i < length(s) ==> select!(s, i) == select(s, i)` of `Sequence.select`. -/
+/-- **`select!` and `select` agree**, at every index, in every model of a factory that
+    resolves `Sequence.select` to Core's built-in: the axiom
+    `select!(s, i) == select(s, i)` of `Sequence.select`. -/
 theorem seqSelectBang_eq_select {F : Lambda.Factory CoreLParams} (model : Lambda.Interp F)
     (hsel : F["Sequence.select"]? = some seqSelectFunc.func)
-    (hand : F["Bool.And"]? = some (Lambda.boolAndFunc (T := CoreLParams)).func)
-    (hle : F["Int.Le"]? = some (Lambda.intLeFunc (T := CoreLParams)).func)
-    (hlt : F["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
-    (a : LSort) (s : SortDenote model.tcInterp (.tcons "Sequence" [a])) (i : Int)
-    (h0 : 0 ≤ i) (hi : i < seqLengthOf model a s) :
+    (a : LSort) (s : SortDenote model.tcInterp (.tcons "Sequence" [a])) (i : Int) :
     seqSelectBangOf model a s i = seqSelectOf model a s i := by
   have hax := model.axiomsSatisfied "Sequence.select" (Factory.getElem?_some_implies_mem hsel)
   rw [Factory.getElem?_some_getElem hsel] at hax
@@ -146,17 +142,7 @@ theorem seqSelectBang_eq_select {F : Lambda.Factory CoreLParams} (model : Lambda
   have hv2 := Eq.mp (denote_true_iff_of_Denotes (by denotes)) (hv s)
   rw [classical_decide_eq_true] at hv2
   have hb := Eq.mp (denote_true_iff_of_Denotes (by denotes)) (hv2 i)
-  dsimp only [LMonoTy.substTyVars, LMonoTy.substTyVars.map, denoteConst, LConst.ty] at hb
-  -- The guard: the comparisons and the conjunction as the model interprets them.
-  have e1 := intLe_opInterp_of_lookup model hle 0 i
-  have e2 := intLt_opInterp_of_lookup model hlt i (seqLengthOf model a s)
-  have e3 := boolAnd_opInterp_of_lookup model hand (decide (0 ≤ i))
-    (decide (i < seqLengthOf model a s))
-  dsimp only [LSort.mkArrow, List.foldr, seqLengthOf] at e1 e2 e3
-  rw [show (Int.ofNat 0) = 0 from rfl, e1, e2, e3] at hb
-  have hi' : i < model.opInterp "Sequence.length"
-      (LSort.tcons "arrow" [LSort.tcons "Sequence" [a], LSort.int]) s := hi
-  simp only [h0, hi', decide_true, Bool.and_self] at hb
+  dsimp only [LMonoTy.substTyVars, LMonoTy.substTyVars.map] at hb
   exact @of_decide_eq_true _ (Classical.propDecidable _) hb
 
 /-! ## Evaluation -/

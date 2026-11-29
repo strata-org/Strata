@@ -29,10 +29,10 @@ import Strata.Util.Worklist
 import Strata.Util.WorklistProps
 
 /- Strata Languages -/
-import Strata.Languages.Core.BitVecEvalProps
-import Strata.Languages.Core.BoolEvalProps
-import Strata.Languages.Core.IntEvalProps
-import Strata.Languages.Core.SeqEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.SeqEvalProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.InstExprTyping
 import Strata.Languages.Core.FactoryWF

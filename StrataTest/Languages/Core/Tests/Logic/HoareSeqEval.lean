@@ -6,19 +6,20 @@
 
 import Strata.Languages.Core
 import Strata.Languages.Core.ProgramProps
-import Strata.Languages.Core.SeqEvalProps
-import Strata.Languages.Core.BoolEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.SeqEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import StrataDDM.Integration.Lean.HashCommands
 
 /-! # A contract over a sequence the procedure does not build
 
-`ReadAt` reads `s` at `i` with the total `Sequence.select!` and ensures the result is
-`Sequence.select(s, i)`. Its input sequence is arbitrary, so the concrete evaluator cannot run
-the body; the proof instead evaluates the precondition and the postcondition with the
-evaluation lemmas of `Strata.Languages.Core.SeqEvalProps` and `BoolEvalProps`, and closes the
-postcondition with `Core.seqSelectBang_eq_select`: in every model, the two selectors agree in
-range, which is what the precondition gives. The program declares a function before the
+`ReadAt` reads `s` at `i` with the total `Sequence.select!`, in range, and ensures the result
+is `Sequence.select(s, i)` and that `s` is not empty. Its input sequence is arbitrary, so the concrete evaluator cannot run
+the body; the proof instead evaluates the precondition and the postconditions with the
+evaluation lemmas of `Strata.Languages.Core.FactoryOpsEvalProps.SeqEvalProps` and
+`BoolEvalProps`. The first postcondition follows from `Core.seqSelectBang_eq_select`: in every
+model, the two selectors agree. The second, that the sequence is not empty, follows from the
+precondition. The program declares a function before the
 procedure, so the procedure's factory is not `Core.Factory`; it still resolves the built-ins
 (`Core.Program.factoryBeforeProcedure_getElem?_of_core`).
 
@@ -42,6 +43,7 @@ procedure ReadAt(s : Sequence int, i : int, out r : int)
 spec {
   requires [inRange]: int.le(0, i) && int.lt(i, Sequence.length(s));
   ensures [same]: r == Sequence.select(s, i);
+  ensures [nonEmpty]: int.gt(Sequence.length(s), 0);
 }
 {
   r := Sequence.select!(s, i);
@@ -78,6 +80,10 @@ private abbrev preE : Core.Expression.Expr :=
 /-- `r == Sequence.select(s, i)`. -/
 private abbrev postE : Core.Expression.Expr := .eq Core.valueLoc (v rId) (selE "Sequence.select")
 
+/-- `int.gt(Sequence.length(s), 0)`. -/
+private abbrev nonEmptyE : Core.Expression.Expr :=
+  .app Core.valueLoc (.app Core.valueLoc Core.intGtOp lenE) (.intConst Core.valueLoc 0)
+
 private def readMd : Imperative.MetaData Core.Expression :=
   match bodyOf seqAST "ReadAt" with
   | [.cmd (.cmd (.set _ _ md))] => md
@@ -94,7 +100,7 @@ private theorem read_pre_shape :
   native_decide
 
 private theorem read_post_shape :
-    ∀ lc ∈ (procOf seqAST "ReadAt").spec.postconditions.toList, lc.2.expr = postE := by
+    (procOf seqAST "ReadAt").spec.postconditions.toList.map (·.2.expr) = [postE, nonEmptyE] := by
   native_decide
 
 private theorem read_pre_ne : (procOf seqAST "ReadAt").spec.preconditions.toList ≠ [] := by
@@ -124,7 +130,8 @@ private theorem seq_input {ρ : Imperative.Env Core.Expression}
   obtain rfl : tc = ρ.factory.model.tcInterp := htc
   exact ⟨val, hw⟩
 
-/-- **`ReadAt` meets its contract**: in range, `select!` reads what `select` does. -/
+/-- **`ReadAt` meets its contract**: `select!` reads what `select` does, and a sequence with
+    an index in range is not empty. -/
 theorem readAt_meets_contract :
     Core.Logic.Hoare.Procedure.contractTriple seqAST testParams "ReadAt" := by
   let command : Core.Command :=
@@ -175,23 +182,35 @@ theorem readAt_meets_contract :
           rw [hv] at hnew
           refine ⟨True.intro, fun _ label check hmem' _ _ => .inl ⟨hfac, ?_⟩⟩
           change Core.Expression.eval F σ' check.expr = some (Imperative.HasBool.ttVal F)
-          rw [read_post_shape _ hmem']
-          -- In `σ'`, `s` and `i` are unchanged and `r` holds `select!(s, k)`, which is
-          -- `select(s, k)` in range.
+          -- In `σ'`, `s` and `i` are unchanged and `r` holds `select!(s, k)`.
           have hs' : σ' sId = some ⟨F.model.tcInterp, _, sv⟩ := (hoth sId (by decide)).trans hs
           have hk' : σ' iId = some (SemValue.ofInt F.model.tcInterp k) :=
             (hoth iId (by decide)).trans hk
-          have hsel := Core.eval_seqSelect (m := Core.valueLoc) (m' := Core.valueLoc)
-            (m'' := Core.valueLoc) (a := intMono) rfl
-            (Core.eval_fvar (m := Core.valueLoc) (ty := some seqInt) F hs' rfl)
-            (Core.eval_fvar_int (m := Core.valueLoc) (ty := some intMono) F hk')
-          have hagree := Core.seqSelectBang_eq_select F.model
-            (builtin hfac Core.coreFactory_seqSelect) (builtin hfac Core.coreFactory_boolAnd)
-            (builtin hfac Core.coreFactory_intLe) (builtin hfac Core.coreFactory_intLt)
-            (intMono.substTyVars F.tyVarVal) sv k hrange.1 hrange.2
-          refine Core.eval_eq_true F (Core.eval_fvar F hnew rfl) ?_
-          rw [hagree]
-          exact hsel
+          have hsE' := Core.eval_fvar (m := Core.valueLoc) (ty := some seqInt) F hs' rfl
+          have hpost : check.expr ∈ [postE, nonEmptyE] := by
+            rw [← read_post_shape]
+            exact List.mem_map_of_mem (f := fun lc => lc.2.expr) hmem'
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hpost
+          rcases hpost with hpost | hpost <;> rw [hpost]
+          · -- `r == select(s, i)`: `select!(s, k)` is `select(s, k)`.
+            have hsel := Core.eval_seqSelect (m := Core.valueLoc) (m' := Core.valueLoc)
+              (m'' := Core.valueLoc) (a := intMono) rfl hsE'
+              (Core.eval_fvar_int (m := Core.valueLoc) (ty := some intMono) F hk')
+            have hagree := Core.seqSelectBang_eq_select F.model
+              (builtin hfac Core.coreFactory_seqSelect) (intMono.substTyVars F.tyVarVal) sv k
+            refine Core.eval_eq_true F (Core.eval_fvar F hnew rfl) ?_
+            rw [hagree]
+            exact hsel
+          · -- `length(s) > 0`: the precondition gives `0 ≤ k < length(s)`.
+            have hlen' := Core.eval_seqLength (m := Core.valueLoc) (m' := Core.valueLoc)
+              (a := intMono) rfl hsE'
+            have hgt := Core.eval_intGt (m := Core.valueLoc) (m' := Core.valueLoc)
+              (builtin hfac Core.coreFactory_intGt) hlen'
+              (Core.eval_intConst F (m := Core.valueLoc) σ' 0)
+            have hpos : Core.seqLengthOf F.model (intMono.substTyVars F.tyVarVal) sv > 0 :=
+              Int.lt_of_le_of_lt hrange.1 hrange.2
+            rw [decide_eq_true hpos] at hgt
+            exact hgt
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [command, Imperative.Block.definedVars, Imperative.Stmt.definedVars,
         Imperative.HasVarsImp.definedVars, Imperative.CmdExt.definedVars,
