@@ -708,7 +708,7 @@ function f() : bool { anyval() == anyval() }
 #end
 
 /--
-info: error: Function 'f': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: error: Function 'f': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs (whitespace := lax) in
 #eval
@@ -766,7 +766,7 @@ private def undeterminedBinderFunc : Core.Function :=
       (.fvar Core.coreLoc ⟨"x", ()⟩ none) (.fvar Core.coreLoc ⟨"x", ()⟩ none)) }
 
 /--
-info: error: Function 'f': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: error: Function 'f': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval checkedSummary undeterminedBinderFunc
@@ -776,7 +776,7 @@ private def undeterminedBinderMonoFunc : Core.Function :=
   { undeterminedBinderFunc with typeArgs := [], inputs := [(⟨"x", ()⟩, .int)], output := .int }
 
 /--
-info: error: Function 'f': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: error: Function 'f': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval checkedSummary undeterminedBinderMonoFunc
@@ -793,7 +793,7 @@ private def undeterminedEmptySeqPgm : Program :=
                  (.intConst Core.coreLoc 0)) } .empty] }
 
 /--
-info: REJECTED: Function 'f': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: REJECTED: Function 'f': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval programVerdict undeterminedEmptySeqPgm
@@ -953,7 +953,7 @@ private def reservedParamFunc : Core.Function :=
   | .ok (f, _) => f!"ok: {f.inputs.keys}"
   | .error e => f!"error: {e}"
 
--- A parameter named like an in-scope function (the constant `x`) is rejected.
+-- A parameter named like an in-scope function (the constant `x`) shadows it.
 open Strata in
 private def funcParamCollidesPgm :=
 #strata
@@ -966,26 +966,34 @@ function f(x : int) : int {
 #end
 
 /--
-info: error: Function 'f': parameter 'x' collides with a function or constant of the same name
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: ok: program Core;
+
+function x () : int;
+function f (x : int) : int {
+  x
+}
 -/
 #guard_msgs in
 #eval
   Std.format (Core.typeCheck .default (translate funcParamCollidesPgm))
 
--- A recursive block member's parameter named like a member of the block, another or itself, is
--- rejected.
+-- A recursive block member's parameter named like a member of the block, another or itself,
+-- shadows it.
 private def recMember (name param : String) : Core.Function :=
   { name := ⟨name, ()⟩, typeArgs := [], isRecursive := true, inputs := [(⟨param, ()⟩, .int)],
     output := .int, body := none }
 
 /--
-info: REJECTED: Function 'f': parameter 'g' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs in
 #eval recBlockResult [recMember "f" "g", recMember "g" "y"]
 
 /--
-info: REJECTED: Function 'f': parameter 'f' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs in
 #eval recBlockResult [recMember "f" "f"]

@@ -167,7 +167,8 @@ theorem runInterpCFG_soundE [InterpLangBool P]
         ∧ StepCFGStarE P EvalCmd (start.abs F) (revs.map (REvent.abs F)) (final.abs F)
         ∧ final.Denoting F := by
   intro fuel c _ _ s _ hd hi h
-  fun_induction runInterpCFG stepCmd fuel c generalizing s <;>
+  unfold runInterpCFG at h
+  fun_induction runInterpCFG.go stepCmd fuel fuel c generalizing s <;>
     simp only [InterpObs.run_pure, InterpObs.run_throw, InterpObs.run_bind, Prod.mk.injEq,
       Except.ok.injEq, reduceCtorEq, false_and] at h
   · obtain ⟨rfl, rfl⟩ := h

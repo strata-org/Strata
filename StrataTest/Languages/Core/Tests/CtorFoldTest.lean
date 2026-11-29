@@ -17,9 +17,10 @@ arm is not, since a conditional has a value only when both arms have one.
 `Core.CtorFold.ctorFold` on obligation programs: a chain of conditionals over the testers of a
 name whose `init` gives it a constructor application collapses to the arm the constructor
 selects, the arms the chain does not take are discarded with the functions only they named, and
-the `init`, left unread, is erased.  A name none of whose reads fold is left alone, with its
-`init`.  The selector of the taken arm need not fold — what the phase is for is discarding the
-other arms, not reaching a literal. -/
+the `init`, left unread, is erased.  An equality of two different constructors is `false`, and
+so is one of one constructor with different literal fields.  A name none of whose reads fold is
+left alone, with its `init`.  The selector of the taken arm need not fold — what the phase is
+for is discarding the other arms, not reaching a literal. -/
 
 namespace CtorFoldTest
 
@@ -102,6 +103,31 @@ are gone, leaving the selector applied to the constructor. -/
 #guard ctorFold fac [initO "y" (some' (int 2)),
     assert' "a" (ite (test "isSome" (ov "y")) (val' (ov "y")) (int 0))]
   == [assert' "a" (val' (some' (int 2)))]
+
+/-! ## An equality of two constructor applications that differ
+
+`Core.DefInline.ctorNe`: `Some 2 == None` is `false`, since the tester `isSome` folds to `true`
+on one side and to `false` on the other; `Some 2 == Some 3` is `false`, since the destructor of
+`val` evaluates to `2` on one side and to `3` on the other.  Inside the fold, the conditional it
+decides then collapses (`iteLit`). -/
+
+def none' : Expression.Expr := opE "None" optT
+
+#guard ctorNe fac (.eq valueLoc (some' (int 2)) none') == Core.false
+#guard ctorNe fac (.eq valueLoc none' (some' (int 2))) == Core.false
+#guard ctorNe fac (.eq valueLoc (some' (int 2)) (some' (int 3))) == Core.false
+#guard ctorFold fac [assert' "a" (ite (.eq valueLoc (some' (int 2)) none') Core.false Core.true)]
+  == [assert' "a" Core.true]
+#guard ctorFold fac [assert' "a" (ite (.eq valueLoc (some' (int 2)) (some' (int 3))) Core.false
+    Core.true)] == [assert' "a" Core.true]
+
+/-! Left alone: the same fields, a field that is not a literal, and a constructor application
+against a variable. -/
+#guard ctorNe fac (.eq valueLoc (some' (int 2)) (some' (int 2)))
+  == .eq valueLoc (some' (int 2)) (some' (int 2))
+#guard ctorNe fac (.eq valueLoc (some' (int 2)) (some' (iv "x")))
+  == .eq valueLoc (some' (int 2)) (some' (iv "x"))
+#guard ctorNe fac (.eq valueLoc (some' (int 2)) (ov "y")) == .eq valueLoc (some' (int 2)) (ov "y")
 
 /-! ## Names and reads the fold leaves alone
 

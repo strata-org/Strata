@@ -18,6 +18,8 @@ Properties of `callOfLFunc` (factory function applications). Proves that
 denotation of a factory call equals `opInterp` applied to argument denotations.
 
 - `callOfLFunc_denote` — denotation of a factory call equals `opInterp` applied to args
+- `denote_app_chain` — denotation of an application spine is its head's denotation applied to
+  the arguments' denotations
 -/
 
 namespace Lambda
@@ -692,7 +694,10 @@ private theorem denote_app_chain_go
     subst h_tys; rfl
 
 set_option backward.isDefEq.respectTransparency false in
-private theorem denote_app_chain
+/-- The denotation of a typed expression whose application spine (`getLFuncCall`) is `op`
+applied to `args`: the denotation of `op`, at the arrow from the arguments' types, applied to the
+arguments' denotations. -/
+theorem denote_app_chain
     {e : LExpr T.mono} {τ : LMonoTy}
     {op : LExpr T.mono} {args : List (LExpr T.mono)}
     {argTys : List LMonoTy}

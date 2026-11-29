@@ -50,15 +50,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: assert_0
-Property: assert
-Assumptions:
-Test_requires_0: x@1 == 1
-Obligation:
-x@1 == 1
-
 ---
 info:
 Obligation: assert_0

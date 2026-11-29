@@ -8,16 +8,29 @@ module
 public import Strata.Pipeline.Messages
 public import Strata.Transform.CoreTransform
 public import Strata.DL.Imperative.SMTUtils
+public import Strata.DL.Imperative.Counterexample.Run
+public import Strata.DL.Imperative.Counterexample.BackLink
+public import Strata.Languages.Core.Counterexample.RunTarget
 public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Core.ProgramFactProps
 public import Strata.Languages.Core.ProgramFactSetProps
+public import Strata.Languages.Core.ProcedureUnit
+public import Strata.Languages.Core.Interpreter
+public import Strata.Util.DecidableEqProps
 
 /-! # Pipeline Phase Definitions for Model Validation
 
 This module defines the types used to describe how verification pipeline
 phases affect model soundness. Individual transform passes define their
 own pipeline phases using these types, ensuring that the soundness
-annotation lives next to the transform implementation. -/
+annotation lives next to the transform implementation.
+
+The import of `Core.Interpreter` is public because the types of
+`RuntimeBackLink`'s constructors mention `BackLink Expression Command Command`, whose
+`InterpLang Expression` instance the interpreter provides, so that instance has to be
+reachable wherever `RuntimeBackLink` is used. It therefore puts `Core.Env` in scope: a
+consumer inside `namespace Core` writes `Imperative.Env` for the imperative execution
+environment, since a bare `Env` there is `Core.Env`. -/
 
 namespace Core
 open Imperative Lambda
@@ -41,6 +54,16 @@ inductive ModelValidation where
       model can reach one of the markers is not sound. A model that reaches none of them is
       passed through, never promoted. -/
   | markersOnPath (guards : List (List Expression.Expr))
+
+/-- **Where an assertion of a phase's output comes from**, by its label and metadata: the same
+    assertion of the input (`same`), another one (`of a`: a copy the phase made, such as an
+    inlined call site's, under a new label or metadata), or none (`generated a`: a check the
+    phase adds, such as a well-formedness lemma or a loop invariant's check, reported under `a`
+    and never on the line of an assertion of the input). -/
+inductive AssertOrigin where
+  | same
+  | of (a : Imperative.AssertId Expression)
+  | generated (a : Imperative.AssertId Expression)
 
 /-- A phase in the verification pipeline. Each phase determines per-obligation
     whether its models need validation, based on whether the obligation is
@@ -74,6 +97,33 @@ structure AbstractedPhase where
       diagnostics (e.g. "precondition 'nat'"). Returns `none` when the
       label does not belong to this phase. -/
   getAssertDescription : String → Option String := fun _ => none
+  /-- Where each assertion of this phase's output comes from (`AssertOrigin`). A phase that
+      keeps every assertion as it is leaves the default, `none`; one that copies, renames or
+      adds assertions says which input assertion each output assertion stands for, so that
+      results are reported under the assertion the user wrote. -/
+  origin : Option (Imperative.AssertId Expression → AssertOrigin) := none
+  /-- The assertions of the input program that this phase removes, given the input and output
+      programs, such as an assertion no execution reaches or one its path condition already
+      implies. A removed assertion has no result of its own and contributes a proved result:
+      the phase's correctness theorem states that the input's assertions hold whenever the
+      output's do, which covers the assertions it removes. The entry adds that result and
+      replaces none: when the output keeps another check under the same identifier (a copy
+      per path or per context, or two checks a program builds with the same label and
+      metadata), that check's own results still stand. -/
+  dropped : (input output : Program) → List (Imperative.AssertId Expression) := fun _ _ => []
+
+/-- **The phase's origin map keeps every assertion's id**: it maps each assertion to itself, as
+    the same one (`same`) or as a check the phase generated under its own id (`generated a`).
+    Such a map never ties a result to another assertion, so a reported line is named by its
+    results' own id. -/
+@[expose] def AbstractedPhase.KeepsIds (p : AbstractedPhase) : Prop :=
+  ∀ o, p.origin = some o → ∀ a, o a = .same ∨ o a = .generated a
+
+/-- **Whether the phase removes `a`**: `a` is among its `dropped` assertions, matched by
+    `AssertId.sameCheck`. -/
+@[expose] def AbstractedPhase.drops (p : AbstractedPhase) (input output : Program)
+    (a : Imperative.AssertId Expression) : Bool :=
+  (p.dropped input output).any (·.sameCheck a)
 
 /-- The phase, validating models against `input`, the program it was given, when it has
     such a validation (`getValidationOn`). -/
@@ -189,6 +239,134 @@ whatever it is handed. And write `preserves` out fact by fact rather than as
 phase's claim — the exception is a phase that returns its input unchanged, where
 `ProgramFactSet.all` is the honest answer. -/
 
+/-! ## Pipeline composition: runtime carriers and reverse composition
+
+`RuntimeBackLink`, `composeRuntimeBackLinks`, and `runTransformsWithBackLinks`
+are the pipeline-specific half of the back-link layer: they accumulate one
+carrier per executed phase and compose the carriers in reverse.  They are
+distinct from the per-transformation back-link *implementations* (in
+`Strata.Languages.Core.Counterexample.BackLinkPhases`) and from the generic back-link
+*specification* and `composeBackLinks` (in `Strata.DL.Imperative.Counterexample.BackLink`). -/
+
+/-- Runtime carrier of a phase's back-link: the back-link cannot be built at the
+    transform boundary, because back-links bake in the target id and the procedure
+    environment `π` — both known only per failed obligation, at counterexample-lift time.
+    So the carrier holds a *deferred builder* `Target → Option String → π → BackLink`,
+    instantiated once the target, the name of the obligation's procedure and `π` are
+    known. -/
+inductive RuntimeBackLink where
+  /-- A linked phase.  `build` is the deferred back-link builder, instantiated at the
+      phase's *upstream* target id and at `procBelow`, the name of the obligation's
+      procedure in the phase's output, passed up by the phases downstream.
+      `sourceUnit downstreamTarget procBelow` is the phase's input verification unit for
+      the obligation (the statement list the back-link lifts at); a recorded phase keeps a
+      non-empty supplied unit, and where the supplied unit is empty it lifts at the unit
+      `Program.sourceUnitFor` picks in the phase's input and output programs.
+      `upstreamTarget downstreamTarget procBelow` maps the phase's downstream target id to
+      the id the same obligation has in the phase's input (identity except where a phase
+      synthesizes the obligation, e.g. call elimination's precondition asserts). -/
+  | linked (build : Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command)
+      (sourceUnit : Target → Option String → List (Stmt Expression Command) := fun _ _ => [])
+      (upstreamTarget : Target → Option String → Target := fun target _ => target)
+  | unavailable (phase : String)
+
+/-- The structured body of the procedure named `n`, if the declaration is that procedure
+    with a structured body. -/
+@[expose] def Decl.bodyNamed (n : String) : Decl → Option (List (Stmt Expression Command))
+  | .proc procedure _ =>
+    if procedure.header.name.1 == n then
+      match procedure.body with
+      | .structured statements _ => some statements
+      | .cfg _ _ | .abstract => none
+    else none
+  | _ => none
+
+/-- Does the program declare a procedure named `n`? -/
+@[expose] def Program.hasProc (p : Program) (n : String) : Bool :=
+  p.decls.any fun d => match d with
+    | .proc q _ => q.header.name.1 == n
+    | _ => false
+
+/-- The unit (`WPObl.procPassive`: preconditions assumed, body, postconditions asserted)
+    of the procedure named `n`, if the declaration is that procedure with a structured
+    body. -/
+@[expose] def Decl.unitNamed (n : String) : Decl → Option (List (Stmt Expression Command))
+  | .proc procedure _ =>
+    if procedure.header.name.1 == n then
+      match procedure.body with
+      | .structured statements _ => some (WPObl.procPassive procedure statements)
+      | .cfg _ _ | .abstract => none
+    else none
+  | _ => none
+
+/-- The unit of the procedure named `n` at a phase: its contract-wrapped body
+    (`Decl.unitNamed`) in the phase's `input`; for a procedure the phase generated (absent
+    from its input), its unit in the phase's `output` — the *derived unit* the phase
+    built.  `[]` when there is no such structured
+    body.  An obligation-program procedure has an empty contract, so its unit is its
+    body. -/
+@[expose] def Program.unitOf (input output : Program)
+    (n : String) : List (Stmt Expression Command) :=
+  if input.hasProc n then (input.decls.findSome? (Decl.unitNamed n)).getD []
+  else (output.decls.findSome? (Decl.unitNamed n)).getD []
+
+/-- A phase's input verification unit for the obligation `target`, with the name of
+    its procedure.  The procedure is identified by name, passed up from downstream:
+    `below` is the procedure the downstream phases lift at (at the bottom, the procedure
+    the verifier extracted the obligation from), and every phase keeps the name of the
+    procedure it transforms, so the unit is that procedure's (`Program.unitOf`: in the
+    phase's `input`, or in its `output` for a procedure the phase generated).  A
+    declaration check carries its derived unit. -/
+def Program.sourceUnitFor (input output : Program) (target : Target)
+    (below : Option String) : List (Stmt Expression Command) × Option String :=
+  match target with
+  | .declCheck id => (id.unit, below)
+  | _ =>
+    match below with
+    | none => ([], none)
+    | some name => (input.unitOf output name, some name)
+
+/-- Record a phase's input/output programs in its carrier: a linked carrier keeps a
+    non-empty unit the phase supplies, and lifts at the unit
+    `Program.sourceUnitFor input output` picks where the supplied unit is empty. -/
+def RuntimeBackLink.withPrograms (link : RuntimeBackLink) (input output : Program) :
+    RuntimeBackLink :=
+  match link with
+  | .linked build su upstreamTarget =>
+    .linked build (fun t below =>
+      let u := su t below
+      if u.isEmpty then (input.sourceUnitFor output t below).1 else u) upstreamTarget
+  | .unavailable phase => .unavailable phase
+
+/-- Lift the outcome `initial`, produced at the last phase's output, back through the
+    phases' carriers `links` (in execution order): instantiate each deferred builder at the
+    concrete `target`/`π` (from the failed obligation) and compose in reverse; once the
+    outcome is empty, or a phase is unavailable, the result is the empty outcome.  The fold
+    threads the target id: each linked phase is built at its upstream id
+    `upstreamTarget t procName` and at `procName` (where `t` is the id at its output and
+    `procName` the name of the obligation's procedure there) and lifts at its input unit
+    `sourceUnit t procName`, as `composeBackLinks` gives each link its own input unit.  The
+    fold passes `procName` up unchanged while the phases find a unit for it; above a phase
+    with the empty unit it passes no name, since the name then names no procedure the
+    phases above transform. -/
+def composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
+    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
+    (procName : Option String := none) :
+    BackLinkOutcome Expression Command :=
+  (links.reverse.foldl (init := (initial, target, procName))
+      fun (outcome, tgt, procName) runtimeLink =>
+    match outcome with
+    | ⟨[], none⟩ => (.empty, tgt, procName)
+    | _ =>
+      match runtimeLink with
+      | .unavailable _ => (.empty, tgt, procName)
+      | .linked build sourceUnit upstreamTarget =>
+        let tgt' := upstreamTarget tgt procName
+        let unit := sourceUnit tgt procName
+        ((build tgt' procName π).lift unit outcome, tgt',
+          if unit.isEmpty then none else procName)).1
+
 /-- A verification pipeline phase: a program transformation, its model
     validation, and its phase contract (empty by default).
 
@@ -205,6 +383,17 @@ structure PipelinePhase where
   transform : Program → Transform.CoreTransformM (Bool × Program)
   /-- The model validation for this phase. -/
   phase : AbstractedPhase
+  /-- Build the runtime counterexample carrier from the exact input/output of this
+      transform: a *deferred* back-link builder (the concrete link needs the
+      per-obligation target id and `π`, supplied at lift time).  The default is
+      `unavailable`: lifting stops at this phase. -/
+  buildBackLink : Program → Program → RuntimeBackLink :=
+    fun _ _ => .unavailable phase.name
+  /-- How a phase list (`--phases`, `--display-phases`) spells this phase: its name, followed by
+      the options it was built with when the name alone selects another variant of the phase,
+      such as `commonSubexprElim:minTreeSize=N`. A phase list is resolved by matching its
+      entries against these spellings. -/
+  spelling : String := phase.name
   /-- Facts that must hold on the input program for this phase to run. -/
   requires    : ProgramFactSet := factSet![]
   /-- Facts guaranteed to hold on the output program. -/
@@ -217,6 +406,15 @@ structure PipelinePhase where
       default every fact, so a phase owes no proof until it lists less. A test pins what
       each shipped phase leaves unproved, so proving a fact means updating that test too. -/
   unproved : ProgramFactSet := ProgramFactSet.all
+  /-- Whether the output's recorded `$__` prefixes (`Program.usedIdentPrefixes`) cover its `$__`
+      names when the input's did: the phase records the prefixes of the `$__` names it generates
+      (`Transform.recordIdentPrefixes`, `Transform.withClaimedPrefixes`,
+      `Transform.recollectIdentPrefixes`), or it generates none. After a phase that does not say
+      so, `runTransformsRecording` does not let the next phase trust the record
+      (`Transform.CoreTransformState.identPrefixesTrusted`), so that a later pass collects the
+      prefixes again rather than trust a record that may miss some: a phase that forgets to set
+      this only loses speed. -/
+  maintainsIdentPrefixes : Bool := false
   /-- Every fact in `establishes` that is not `unproved` holds on the output.
       The shape is "any successful run of the transform on a program meeting
       `requires` produces a program on which every such fact holds." `s'` is the
@@ -243,13 +441,17 @@ structure PipelinePhase where
     cannot introduce spurious models (e.g. it only removes information). -/
 def modelPreservingPipelinePhase (name : String)
     (t : Program → Transform.CoreTransformM (Bool × Program))
-    («requires» establishes preserves : ProgramFactSet := factSet![]) : PipelinePhase where
+    («requires» establishes preserves : ProgramFactSet := factSet![])
+    (maintainsIdentPrefixes : Bool := false)
+    (origin : Option (Imperative.AssertId Expression → AssertOrigin) := none) : PipelinePhase where
   transform := t
   phase.name := name
   phase.getValidation _ := .modelPreserving
+  phase.origin := origin
   requires := requires
   establishes := establishes
   preserves := preserves
+  maintainsIdentPrefixes := maintainsIdentPrefixes
 
 /-- The name of the `assert` phase for a fact: `assert` followed by the fact's
     name with its first letter capitalized, so `noCFGBodies` gives
@@ -333,8 +535,13 @@ def assertFactPhase (f : ProgramFact) (hc : f.check?.isSome = true := by decide)
     PipelinePhase where
   transform := assertFact f hc
   phase.name := f.assertPhaseName
+  buildBackLink := fun _ _ => .linked (fun _tgt _n _π => {
+    name := f.assertPhaseName
+    lift := fun _st outcome => outcome })
   establishes := ProgramFactSet.ofList [f]
   preserves := ProgramFactSet.all
+  -- It returns its input.
+  maintainsIdentPrefixes := true
   unproved := ProgramFactSet.empty
   establishes_ok := by
     intro p s b p' s' _ hrun g hg _
@@ -432,19 +639,38 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
     Also returns the input of each phase that validates models against its input
     (`AbstractedPhase.getValidationOn`), by position in `phases`, unless an earlier
     phase changed the program and may leave abstractions unmarked
-    (`AbstractedPhase.leavesUnmarkedAbstractions`). -/
-def runTransformsRecording (p : Program) (phases : List PipelinePhase)
+    (`AbstractedPhase.leavesUnmarkedAbstractions`).
+
+    `recordLinks` says whether the run builds the counterexample back-link carrier of each
+    executed phase (`PipelinePhase.buildBackLink`). A carrier keeps its phase's input and output
+    programs alive until the run returns, so a run whose links are not used passes `false`, and
+    the returned list of carriers is then empty.
+
+    The programs are passed from phase to phase as the phases return them. Whether a phase may
+    trust its input's recorded `$__` prefixes (`Program.usedIdentPrefixes`) is set in the
+    transform state it runs from (`Transform.CoreTransformState.identPrefixesTrusted`): not for
+    the first phase, since the caller may have changed the program after the record was computed,
+    nor after a phase that does not maintain the record (`PipelinePhase.maintainsIdentPrefixes`);
+    after a phase that does, when its input's record was trusted or its output's record is found
+    to cover the output's `$__` names (`Program.identPrefixesCovered`). The warnings the phases
+    report are in the returned state (`Transform.CoreTransformState.warnings`); printing them is
+    left to the caller. -/
+def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none)
-    : EIO Transform.Err (Program × Transform.CoreTransformState × List (Nat × Program)) := do
-  let initState := { initState with currentProgram := .some p }
+    : EIO Transform.Err
+        (Program × Transform.CoreTransformState × List RuntimeBackLink × List (Nat × Program)) := do
+  -- The input's recorded prefixes may be stale: the caller may have changed the program since
+  -- they were computed. So the first phase does not trust them.
+  let initState := { initState with currentProgram := .some p, identPrefixesTrusted := false }
   if let some pfx := keepAllFilesPrefix then
     if let some parent := (System.FilePath.mk pfx).parent then
       IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
         (IO.FS.createDirAll parent)
   let mut current := p
   let mut state := initState
+  let mut links : List RuntimeBackLink := []
   let mut step := 0
   let mut inputs : Array (Nat × Program) := #[]
   let mut unmarked := false
@@ -461,24 +687,45 @@ def runTransformsRecording (p : Program) (phases : List PipelinePhase)
     match result with
     | .ok (changed, next) =>
       unmarked := unmarked || (changed && pp.phase.leavesUnmarkedAbstractions)
+      if recordLinks then
+        links := links ++ [(pp.buildBackLink current next).withPrograms current next]
+      -- The next phase trusts the record when this phase maintains it and either trusted its
+      -- input's or produced one that covers its output (as type checking does), which is
+      -- checked only while the record is not trusted.
+      let trusted := pp.maintainsIdentPrefixes &&
+        (state.identPrefixesTrusted || next.identPrefixesCovered)
       current := next
-      state := newState
+      state := { newState with identPrefixesTrusted := trusted }
       step := step + 1
       if let some pfx := keepAllFilesPrefix then
         let path := s!"{pfx}.{step}.{pp.phase.name}.core.st"
         IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
           (IO.FS.writeFile path (toString current ++ "\n"))
     | .error e => throw e
-  pure (current, state, inputs.toList)
+  pure (current, state, links, inputs.toList)
 
-/-- `runTransformsRecording` without the recorded inputs. -/
-def runTransforms (p : Program) (phases : List PipelinePhase)
+/-- `runTransformsRecording` with the counterexample back-link carrier of every executed phase
+    recorded, one per phase in order, without the recorded inputs. -/
+def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none)
-    : EIO Transform.Err (Program × Transform.CoreTransformState) := do
-  let (p, s, _) ← runTransformsRecording p phases initState pipelineCtx keepAllFilesPrefix
-  pure (p, s)
+    : EIO Transform.Err
+        (Program × Transform.CoreTransformState × List RuntimeBackLink) := do
+  let (program, state, links, _) ← runTransformsRecording true p phases initState pipelineCtx
+    keepAllFilesPrefix
+  pure (program, state, links)
+
+/-- `runTransformsRecording` building no counterexample back-link carrier, without the recorded
+    inputs. -/
+def runTransforms (p : Program) (phases : List PipelinePhase)
+    (initState : Transform.CoreTransformState := .emp)
+    (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
+    (keepAllFilesPrefix : Option String := none) :
+    EIO Transform.Err (Program × Transform.CoreTransformState) := do
+  let (program, state, _, _) ← runTransformsRecording false p phases initState pipelineCtx
+    keepAllFilesPrefix
+  pure (program, state)
 
 /-- `phase` turns `p` into `p'`, from transform state `s` to state `s'`. -/
 @[expose] def PipelinePhase.Runs (phase : PipelinePhase)

@@ -98,12 +98,99 @@ private def rwD : Expression.Expr → Expression.Expr := rwAll dtFac fun _ => no
 #guard rwD (test "isNone" optT (some' (lit 2))) == .const Core.valueLoc (.boolConst false)
 #guard rwD (test "isSome" optT (opE "None" optT)) == .const Core.valueLoc (.boolConst false)
 #guard rwD (.eq Core.valueLoc (test "isNone" optT (opE "None" optT)) Core.true) == Core.true
--- Unchanged: a field without annotation may have no value; a constructor with a field of the
--- datatype itself, whose eliminator case receives the recursive call unannotated.
+-- Unchanged: a field without annotation may have no value.
 #guard rwD (test "isSome" optT (some' xBare)) == test "isSome" optT (some' xBare)
+-- A constructor with a field of the datatype itself: the eliminator's case receives the
+-- recursive call, annotated with its type, and the tester folds.
 private def cons' : Expression.Expr :=
   .app Core.valueLoc (.app Core.valueLoc (opE "Cons" (arr intT (arr listT listT))) (lit 1)) (opE "Nil" listT)
-#guard rwD (test "isCons" listT cons') == test "isCons" listT cons'
+#guard rwD (test "isCons" listT cons') == Core.true
+#guard rwD (test "isNil" listT cons') == .const Core.valueLoc (.boolConst false)
+
+-- A recursive field of function type, and a mutual block: the eliminator's case receives the
+-- recursive calls, annotated with their types, and the tester folds.
+private def itT : LMonoTy := .tcons "ITree" []
+private def irT : LMonoTy := .tcons "IRose" []
+private def ifT : LMonoTy := .tcons "IForest" []
+private def itD : LDatatype Unit :=
+  { name := "ITree", typeArgs := [], constrs_ne := rfl,
+    constrs := [{ name := ⟨"ILeaf", ()⟩, args := [(⟨"ilval", ()⟩, intT)] },
+      { name := ⟨"INode", ()⟩, args := [(⟨"ikids", ()⟩, arr intT itT)] }] }
+private def irD : LDatatype Unit :=
+  { name := "IRose", typeArgs := [], constrs_ne := rfl,
+    constrs := [{ name := ⟨"IRNode", ()⟩, args := [(⟨"irval", ()⟩, intT),
+      (⟨"irkids", ()⟩, ifT)] }] }
+private def ifD : LDatatype Unit :=
+  { name := "IForest", typeArgs := [], constrs_ne := rfl,
+    constrs := [{ name := ⟨"IFNil", ()⟩, args := [] },
+      { name := ⟨"IFCons", ()⟩, args := [(⟨"ifhd", ()⟩, irT), (⟨"iftl", ()⟩, ifT)] }] }
+private def recFac : Lambda.Factory CoreLParams :=
+  ((genBlockFactory (T := CoreLParams) [itD]) >>= fun f =>
+    genBlockFactory (T := CoreLParams) [irD, ifD] >>= f.addFactory).toOption.getD default
+private def rwR : Expression.Expr → Expression.Expr := rwAll recFac fun _ => none
+private def app2 (f a b : Expression.Expr) : Expression.Expr :=
+  .app Core.valueLoc (.app Core.valueLoc f a) b
+private def ff : Expression.Expr := .const Core.valueLoc (.boolConst false)
+-- `INode (λ z. ILeaf 1)`.
+private def inode1 : Expression.Expr :=
+  .app Core.valueLoc (opE "INode" (arr (arr intT itT) itT))
+    (.abs Core.valueLoc "z" (some intT) (.app Core.valueLoc (opE "ILeaf" (arr intT itT)) (lit 1)))
+#guard rwR (test "isINode" itT inode1) == Core.true
+#guard rwR (test "isILeaf" itT inode1) == ff
+-- `IFCons (IRNode 1 IFNil) IFNil` and `IRNode 1 IFNil`.
+private def irnode1 : Expression.Expr :=
+  app2 (opE "IRNode" (arr intT (arr ifT irT))) (lit 1) (opE "IFNil" ifT)
+private def ifcons1 : Expression.Expr :=
+  app2 (opE "IFCons" (arr irT (arr ifT ifT))) irnode1 (opE "IFNil" ifT)
+#guard rwR (test "isIFCons" ifT ifcons1) == Core.true
+#guard rwR (test "isIFNil" ifT ifcons1) == ff
+#guard rwR (test "isIRNode" irT irnode1) == Core.true
+
+-- Datatypes with a type parameter, at the instance `int`: the eliminator's evaluator, called
+-- at its type at that instance with constant cases, gives a constant redex that type checks
+-- at `bool`, its recursive calls annotated with their types at the instance.
+private def plT (a : LMonoTy) : LMonoTy := .tcons "PList" [a]
+private def treeT (a : LMonoTy) : LMonoTy := .tcons "Tree" [a]
+private def plD : LDatatype Unit :=
+  { name := "PList", typeArgs := ["a"], constrs_ne := rfl,
+    constrs := [{ name := ⟨"PNil", ()⟩, args := [] },
+      { name := ⟨"PCons", ()⟩, args := [(⟨"phd", ()⟩, .ftvar "a"), (⟨"ptl", ()⟩, plT (.ftvar "a"))] }] }
+private def treeD : LDatatype Unit :=
+  { name := "Tree", typeArgs := ["a"], constrs_ne := rfl,
+    constrs := [{ name := ⟨"Leaf", ()⟩, args := [(⟨"lval", ()⟩, .ftvar "a")] },
+      { name := ⟨"Node", ()⟩, args := [(⟨"kids", ()⟩, arr intT (treeT (.ftvar "a")))] }] }
+private def polyFac : Lambda.Factory CoreLParams :=
+  ((genBlockFactory (T := CoreLParams) [plD]) >>= fun f =>
+    genBlockFactory (T := CoreLParams) [treeD] >>= f.addFactory).toOption.getD default
+private def elimAt (n : String) (τ : LMonoTy) (args : List Expression.Expr) : Option Expression.Expr :=
+  (polyFac[n]?).bind (·.concreteEval) |>.bind fun ce => ce Core.valueLoc (some τ) args
+private def kfun (tys : List LMonoTy) (k : Bool) : Expression.Expr :=
+  tys.foldr (fun ty b => .abs Core.valueLoc "" (some ty) b) (.const Core.valueLoc (.boolConst k))
+private def foldsTo (r : Option Expression.Expr) (k : Bool) : Bool :=
+  (r.bind (LExpr.typeCheck [] ·)) == some boolT && (r.bind constRedex) == some (0, .boolConst k)
+-- `PCons 1 PNil` at `PList int`.
+private def pcons1 : Expression.Expr :=
+  app2 (opE "PCons" (arr intT (arr (plT intT) (plT intT)))) (lit 1) (opE "PNil" (plT intT))
+private def plCases (k : Bool) : List Expression.Expr := [kfun [] (!k), kfun [intT, plT intT, boolT] k]
+private def plElimTy : LMonoTy :=
+  arr (plT intT) (arr boolT (arr (arr intT (arr (plT intT) (arr boolT boolT))) boolT))
+#guard foldsTo (elimAt "PList$Elim" plElimTy (pcons1 :: plCases true)) true
+#guard foldsTo (elimAt "PList$Elim" plElimTy (pcons1 :: plCases false)) false
+-- `Node (λ z. Leaf 1)` at `Tree int`.
+private def node1 : Expression.Expr :=
+  .app Core.valueLoc (opE "Node" (arr (arr intT (treeT intT)) (treeT intT)))
+    (.abs Core.valueLoc "z" (some intT) (.app Core.valueLoc (opE "Leaf" (arr intT (treeT intT))) (lit 1)))
+private def treeCases (k : Bool) : List Expression.Expr :=
+  [kfun [intT] (!k), kfun [arr intT (treeT intT), arr intT boolT] k]
+private def treeElimTy : LMonoTy :=
+  arr (treeT intT) (arr (arr intT boolT)
+    (arr (arr (arr intT (treeT intT)) (arr (arr intT boolT) boolT)) boolT))
+#guard foldsTo (elimAt "Tree$Elim" treeElimTy (node1 :: treeCases true)) true
+#guard foldsTo (elimAt "Tree$Elim" treeElimTy (node1 :: treeCases false)) false
+-- Unchanged: a tester of a datatype with a type parameter folds only at its declared type, which
+-- is not ground.
+private def rwP : Expression.Expr → Expression.Expr := rwAll polyFac fun _ => none
+#guard rwP (test "isPCons" (plT intT) pcons1) == test "isPCons" (plT intT) pcons1
 
 end Core.DefInline.Tests
 

@@ -361,9 +361,8 @@ public section
 
     Model-preserving: a goal is replaced by `true` only when it is `true` wherever it has a
     value, in the states a run reaches it in with the assumptions before it holding, in every
-    model of the function table where the ground axioms declared before the procedure hold
-    and the datatype testers mean what they say; a lemma only when it is `true` wherever it
-    has a value in every such model. No
+    model of the function table where the ground axioms declared before the procedure hold;
+    a lemma only when it is `true` wherever it has a value in every such model. No
     declaration, statement or block is added, removed or reordered.
 
     It requires:
@@ -401,7 +400,9 @@ public section
     `--check-level full`: passed and unreachable), which is right for a goal that no state
     reaches. -/
 def Core.contextualRewritePhase : Core.PipelinePhase :=
-  Core.modelPreservingPipelinePhase "contextualRewrite" Core.ContextualRewrite.runContextualRewrite
+  -- It only rewrites goals and generates no names, so it keeps the recorded `$__` prefixes.
+  Core.modelPreservingPipelinePhase "contextualRewrite" (maintainsIdentPrefixes := true)
+    Core.ContextualRewrite.runContextualRewrite
     (requires := factSet![.noCFGBodies, .noCalls, .noPrecondsFromFuncs, .typeAnnotated])
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                          .noLoopInvariants, .noLoopMeasures, .uniqueInits, .loopBodyNoInits,

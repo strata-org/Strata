@@ -56,7 +56,9 @@ set_option hygiene false in
     `X_{forM_emit,stepBaseCmdStore,stepInterp,runInterp,stepInterpCFG,runInterpCFG,stepCmd}`
     lemma by its recursion, then `bridge_close X`.  A `stepCmd` lemma is stated over the fuel
     and then the call-depth budget; its recursion is on the fuel, and the callee body's case
-    uses the induction hypothesis at the callee's budget. -/
+    uses the induction hypothesis at the callee's budget.  A `runInterpCFG` lemma recurses as
+    `runInterpCFG.go` does, at a fixed bound; its cases drop their hypothesis that the
+    configuration is not terminal, which `apply_assumption` would apply to every goal. -/
 macro "bridge_ind " b:ident : tactic => `(tactic| first
   | (match evs with
       | [] | _ :: _ =>
@@ -73,9 +75,12 @@ macro "bridge_ind " b:ident : tactic => `(tactic| first
   | (intro n c
      cases c <;> intro _ _ <;> unfold stepInterpCFG <;> bridge_close $b
      done)
-  | (intro n
-     induction n <;> intro c _ _ <;> cases c <;> unfold runInterpCFG <;> bridge_close $b
-     done)
+  | (intro n c
+     unfold runInterpCFG
+     fun_induction runInterpCFG.go with
+     | case1 => intro _ _; bridge_close $b
+     | case2 _ h => clear h; intro _ _; bridge_close $b
+     | case3 _ _ h _ => clear h; intro _ _; bridge_close $b)
   | (intro k
      induction k with
      | zero =>

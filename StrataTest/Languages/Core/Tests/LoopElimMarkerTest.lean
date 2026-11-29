@@ -35,8 +35,8 @@ open Strata.WPTestUtils
 /-- The `modes` of `WPTestUtils`, symbolic execution (`--vcgen symexec`) and its per-path mode
     (`--vcgen symexec:per-path`, which never merges paths), each with its name. -/
 def markerModes : List (String × Core.VerifyOptions) :=
-  modes ++ [("symexec", { Core.VerifyOptions.quiet with symExec := some .default }),
-    ("per-path", { Core.VerifyOptions.quiet with symExec := some .never })]
+  modes ++ [("symexec", { symQuiet with vcgen := .symexec .default }),
+    ("per-path", { symQuiet with vcgen := .symexec .never })]
 
 /-- Prints, for each of the `markerModes`, one line `mode: ` followed by `label verdict` for every
     obligation of `pgm`, comma-separated, the verdict being `proved`, `failed` or `unknown`. -/
@@ -865,10 +865,12 @@ procedure P (x : int)
 };
 #end
 
-/-- info: symbolic: x_pos failed
+/--
+info: symbolic: x_pos failed
 wp: x_pos failed
 symexec: x_pos failed
-per-path: x_pos failed -/
+per-path: x_pos failed
+-/
 #guard_msgs in
 #eval printMarkerVerdicts markerPrefixVarPgm
 

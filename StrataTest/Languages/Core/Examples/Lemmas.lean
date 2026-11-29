@@ -37,32 +37,6 @@ lemma [f_big]: int.gt(f(0), 1);
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: f_nonneg
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-Obligation:
-int.ge(f(x@1), 0)
-
-Label: f_two
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-Obligation:
-int.gt(int.add(f(x@2), f(y@1)), 1)
-
-Label: f_big
-Property: assert
-Assumptions:
-f_pos: forall x : int ::  { f(x) }
-  int.gt(f(x), 0)
-Obligation:
-int.gt(f(0), 1)
-
 ---
 info:
 Obligation: f_nonneg
@@ -99,18 +73,6 @@ procedure P()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: f_big
-Property: assert
-Obligation:
-int.gt(f(x@1), 1)
-
-Label: uses_f_big
-Property: assert
-Obligation:
-int.gt(f(0), 1)
-
 ---
 info:
 Obligation: f_big
@@ -139,13 +101,6 @@ lemma [select_update] <k, v> (m : Map k v, x : k, y : v): m[x := y][x] == y;
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: select_update
-Property: assert
-Obligation:
-(m@1[x@1:=y@1])[x@1] == y@1
 
 ---
 info:
@@ -447,18 +402,6 @@ function twoDiv(x : int, y : int, z : int) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: twoDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(y@1 == 0) ==> !(y@1 == 0)
-
-Label: twoDiv_body_calls_Int.SafeDiv_1
-Property: division by zero check
-Obligation:
-!(y@2 == 0) ==> !(z@2 == 0)
-
 ---
 info:
 Obligation: twoDiv_body_calls_Int.SafeDiv_0
@@ -523,7 +466,8 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify shadowConstLemmaPgm (options := .quiet)
 
-/-! A function parameter named like a global constant is rejected. -/
+/-! A function parameter named like a global constant shadows it, so the constant's axiom says
+nothing about it and the division-by-zero check fails. -/
 
 def shadowConstPgm :=
 #strata
@@ -536,8 +480,10 @@ function f(n : int) : int { int.safeDiv(1, n) }
 #end
 
 /--
-error: ❌ Type checking error.
-Function 'f': parameter 'n' collides with a function or constant of the same name
+info:
+Obligation: f_body_calls_Int.SafeDiv_0
+Property: division by zero check
+Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify shadowConstPgm (options := .quiet)

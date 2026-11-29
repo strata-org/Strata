@@ -244,6 +244,13 @@ command, factory, and input store.
 
 {docstring Imperative.Cmd.emittedEvents}
 
+The base-command rules are stated once over an abstract state, which they read and write only
+through explicit store operations.
+
+{docstring Imperative.EvalCmdStateE}
+
+Core's base-command relation is the instance at the variable store itself.
+
 {docstring Imperative.EvalCmdE}
 
 The relation agrees with that deterministic trace.
@@ -288,8 +295,13 @@ state is tracked by a {name Imperative.CFGConfig}`CFGConfig`.
 
 {docstring Imperative.CFGConfig}
 
+The CFG step rules are stated once over an abstract state, as the base-command rules are.
+
+{docstring Imperative.StepCFGStateE}
+
 The {name Imperative.StepCFGE}`StepCFGE` relation takes one execution step over a
-deterministic CFG, emitting the events of the command it runs.
+deterministic CFG, emitting the events of the command it runs. It is the instance of these rules
+at Core's configurations.
 
 {docstring Imperative.StepCFGE}
 

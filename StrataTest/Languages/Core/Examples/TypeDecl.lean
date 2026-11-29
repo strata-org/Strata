@@ -37,13 +37,6 @@ info: #[]
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: f_test
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: f_test
@@ -105,16 +98,6 @@ info: #[]
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: fooAssertion
-Property: assert
-Assumptions:
-fooConst1_value: fooConst1 == fooVal
-fooConst2_value: fooConst2 == fooVal
-Obligation:
-fooConst1 == fooConst2
 
 ---
 info:

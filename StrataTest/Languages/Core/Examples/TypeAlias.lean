@@ -87,16 +87,6 @@ procedure P ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: fooAssertion
-Property: assert
-Assumptions:
-fooConst1_value: fooConst1 == fooVal
-fooConst2_value: fooConst2 == fooVal
-Obligation:
-fooConst1 == fooConst2
-
 ---
 info:
 Obligation: fooAssertion
@@ -129,15 +119,6 @@ procedure test () {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: assert_0
-Property: assert
-Assumptions:
-assume_0: v@1 == 0
-Obligation:
-MapGetEq(d@1, k@1, v@1) == MapGetEq(d@1, k@1, 0)
 
 ---
 info:

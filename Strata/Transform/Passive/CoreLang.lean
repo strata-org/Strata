@@ -40,16 +40,21 @@ instance, their laws, from the Lambda facts about evaluation and substitution.
 function's declared type, by a type substitution `tyInst?` finds, the application type checks at
 the type of the constant the evaluator returns, and every argument is a constant.
 
-Key definitions: `iteView?`, `constFold`, `tyInst?`, `concreteFold`, `recordableLam` (the function
-values the SSA phase records), `substLam` (where it substitutes them), the `WPOps Expression` and
-`WPLang Expression` instances.
+Key definitions: `iteView?`, `constFold`, `tyInst?`, `concreteFold`, `closedFold` (`concreteFold`
+with closed arguments in place of constants), `recordableLam` (the function values the SSA phase
+records), `substLam` (where it substitutes them), the `WPOps Expression` and `WPLang Expression`
+instances.
 
 Key theorems: `iteView?_size` — the parts of a conditional are smaller than it;
 `tyInst?_subst` — the substitution `tyInst?` finds instantiates the type to the instance;
 `coreEvaluator_WellFormedSemanticEvalOp` — under a factory whose functions are those of `fac`,
 the Core evaluator agrees with the evaluation of operator applications under `fac`;
 `coreEvaluator_WellFormedSemanticEvalSubstExprs` — the Core evaluator satisfies
-`WellFormedSemanticEvalSubstExprs`. -/
+`WellFormedSemanticEvalSubstExprs`;
+`closedFold_eval` — an expression `closedFold` folds to a constant has, in every store, the value
+of that constant;
+`ofConst_ne_of_semEq` — two well-typed literals of one type that `semEq?` tells apart have
+different values. -/
 
 open Imperative Lambda
 
@@ -217,6 +222,45 @@ theorem tyInst?_subst {decl ty : LMonoTy} {S : Subst} (h : tyInst? decl ty = som
       | _ => none
     else none
   | _ => none
+
+/-- `concreteFold` with closed arguments in place of constants: the constant the concrete
+    evaluator of a function of `fac` gives an application of the function, at an instance of its
+    declared type (`tyInst?`), to arguments with no free variable, such as a datatype's destructor
+    applied to a constructor application of literals. -/
+@[expose] def closedFold (fac : Lambda.Factory CoreLParams) (e : Expression.Expr) :
+    Option LConst :=
+  match fac.callOfLFunc e with
+  | some (.op _ o (some ty), args, fn) =>
+    if fn.name.name = o.name ∧
+        (tyInst? (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)) ty).isSome ∧
+        args.all (·.freeVars.isEmpty) = true then
+      match fn.concreteEval.bind (fun ce => ce coreLoc (some ty) args) with
+      | some (.const _ c) =>
+        if c.wt = true ∧ LExpr.typeCheck [] e = some c.ty then some c else none
+      | _ => none
+    else none
+  | _ => none
+
+/-- **`closedFold` yields only well-typed literals.** -/
+theorem closedFold_wt {fac : Lambda.Factory CoreLParams} {e : Expression.Expr}
+    {c : LConst} (h : closedFold fac e = some c) : c.wt = true := by
+  unfold closedFold at h
+  (repeat' split at h) <;> cases h
+  exact ‹_ ∧ _›.1
+
+/-- `concreteFold` folds only where `closedFold` folds, to the same constant. -/
+private theorem closedFold_of_concreteFold {fac : Lambda.Factory CoreLParams}
+    {e : Expression.Expr} {c : LConst} (h : concreteFold fac e = some c) :
+    closedFold fac e = some c := by
+  unfold concreteFold at h
+  unfold closedFold
+  split at h <;> try cases h
+  split at h <;> try cases h
+  rename_i hc
+  rw [ite_eq_left ⟨hc.1, hc.2.1, List.all_eq_true.2 fun a ha => by
+    have := List.all_eq_true.1 hc.2.2 a ha
+    cases a <;> simp_all [LExpr.isConst, LExpr.freeVars]⟩]
+  exact h
 
 /-- An expression `concreteFold` folds to the literal `c` type checks at `c`'s type. -/
 theorem concreteFold_typeCheck {fac : Lambda.Factory CoreLParams} {e : Expression.Expr}
@@ -407,21 +451,21 @@ instance : Imperative.WP.WPLang Expression where
 /-! ## The evaluation of operator applications on constants -/
 
 /-- A well-typed literal's value as a `SemValue` is its `constVal` at the sort of its type. -/
-private theorem ofConst_eq_mk {tc : TyConstrInterp} {c : LConst} (hw : c.wt = true)
-    {s : LSort} (hs : c.ty.substTyVars refTyVarVal = s) {x : SortDenote tc s}
-    (hx : constVal tc s c = some x) : SemValue.ofConst tc c = ⟨tc, s, x⟩ := by
+private theorem ofConst_eq_mk {tc : TyConstrInterp} {op : OpInterp tc} {c : LConst}
+    (hw : c.wt = true) {s : LSort} (hs : c.ty.substTyVars refTyVarVal = s) {x : SortDenote tc s}
+    (hx : constVal tc op s c = some x) : SemValue.ofConst tc op c = ⟨tc, s, x⟩ := by
   subst hs
   exact Option.some.inj ((constVal_denoteConst refTyVarVal hw).symm.trans hx) ▸ rfl
 
 /-- **Two well-typed literals of one type have equal values exactly as `semEq?` decides**, when
     it decides. -/
 private theorem ofConst_eq_iff_semEq {tc : TyConstrInterp} [TyConstrInterp.AllInhabited tc]
-    {ca cb : LConst} (hca : ca.wt = true) (hcb : cb.wt = true) (hty : ca.ty = cb.ty) {n : Nat}
-    {b : Bool} (h : LConst.semEq? n ca cb = some b) :
-    SemValue.ofConst tc ca = SemValue.ofConst tc cb ↔ b = true := by
-  obtain ⟨y, hy⟩ : ∃ y, constVal tc (ca.ty.substTyVars refTyVarVal) cb = some y :=
+    {op : OpInterp tc} {ca cb : LConst} (hca : ca.wt = true) (hcb : cb.wt = true)
+    (hty : ca.ty = cb.ty) {n : Nat} {b : Bool} (h : LConst.semEq? n ca cb = some b) :
+    SemValue.ofConst tc op ca = SemValue.ofConst tc op cb ↔ b = true := by
+  obtain ⟨y, hy⟩ : ∃ y, constVal tc op (ca.ty.substTyVars refTyVarVal) cb = some y :=
     hty ▸ ⟨_, constVal_denoteConst refTyVarVal hcb⟩
-  have hx := constVal_denoteConst (tcInterp := tc) refTyVarVal hca
+  have hx := constVal_denoteConst (tcInterp := tc) (opInterp := op) refTyVarVal hca
   rw [ofConst_eq_mk hca rfl hx, ofConst_eq_mk hcb (by rw [hty]) hy, ← LConst.semEq?_sound n hx hy h]
   exact ⟨fun he => by cases he; rfl, fun he => by rw [he]⟩
 
@@ -452,7 +496,7 @@ private theorem eval_boolNot {F : Expression.Factory}
 private theorem constFold_eval {F : Expression.Factory}
     (hB : WellFormedSemanticEvalBool (P := Expression) F) (σ : SemanticStore Expression) :
     ∀ {e : Expression.Expr} {c : LConst}, constFold e = some c →
-      Expression.eval F σ e = some (SemValue.ofConst F.model.tcInterp c)
+      Expression.eval F σ e = some (SemValue.ofConst F.model.tcInterp F.model.opInterp c)
   | .const _ c, _, h => by
     simp only [constFold] at h
     split at h <;> cases h
@@ -467,7 +511,8 @@ private theorem constFold_eval {F : Expression.Factory}
     have hcb := constFold_eval hB σ hb
     letI := F.model.allInhabited
     obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
-    have hiff := ofConst_eq_iff_semEq (tc := F.model.tcInterp) (constFold_wt ha)
+    have hiff := ofConst_eq_iff_semEq (tc := F.model.tcInterp) (op := F.model.opInterp)
+      (constFold_wt ha)
       (constFold_wt hb) hty hr
     cases r
     · exact LExpr.denoteEval_eq_false (T := CoreLParams) hca hcb
@@ -491,15 +536,15 @@ private theorem getLFuncCall_go_getVars (e : Expression.Expr) (acc : List Expres
       ∃ a ∈ (getLFuncCall.go e acc).2, y ∈ LExpr.LExpr.getVars a := by
   fun_induction getLFuncCall.go e acc <;> grind [LExpr.LExpr.getVars]
 
-/-- An expression `concreteFold` folds to the constant `c` under the functions of the factory
+/-- An expression `closedFold` folds to the constant `c` under the functions of the factory
     `F` has, in every store, the value of `c`: the model interprets the function at the
     arguments' values as the evaluator's result. -/
-private theorem concreteFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLParams}
+theorem closedFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLParams}
     (hF : F.factory = fac) (σ : SemanticStore Expression) {e : Expression.Expr} {c : LConst}
-    (h : concreteFold fac e = some c) :
+    (h : closedFold fac e = some c) :
     Expression.eval F σ e = Expression.eval F σ (.const valueLoc c) := by
   subst hF
-  unfold concreteFold at h
+  unfold closedFold at h
   split at h <;> try cases h
   rename_i m o ty args fn hcall
   split at h <;> try cases h
@@ -518,7 +563,7 @@ private theorem concreteFold_eval {F : Expression.Factory} {fac : Lambda.Factory
     rcases hgl ▸ (getLFuncCall_go_getVars e []).2 y hy with h2 | ⟨a, ha, hya⟩
     · simp [LExpr.LExpr.getVars] at h2
     · have hca := List.all_eq_true.1 hargs a ha
-      cases a <;> simp_all [LExpr.isConst, LExpr.LExpr.getVars]
+      simp_all [getVars_eq_freeVars_idents]
   have hann : ∀ e' : Expression.Expr, (∀ y, y ∉ LExpr.LExpr.getVars e') →
       e'.annotateFvars (ValStore.ann (T := CoreLParams) σ) = e' := fun e' h' =>
     LExpr.annotateFvars_eq_self e' fun x ty hx =>
@@ -575,6 +620,21 @@ private theorem concreteFold_eval {F : Expression.Factory} {fac : Lambda.Factory
       ((hconst hout.symm hres (.const hcw)).trans (hcongr (hann _ hcc).symm rfl _ _)))
   · exact congrArg _ hout
   · rw [← hty, substTyVars_mkArrow', ← hout]
+
+/-- An expression `concreteFold` folds to the constant `c` has, in every store, the value of
+    `c` (`closedFold_eval`). -/
+private theorem concreteFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLParams}
+    (hF : F.factory = fac) (σ : SemanticStore Expression) {e : Expression.Expr} {c : LConst}
+    (h : concreteFold fac e = some c) :
+    Expression.eval F σ e = Expression.eval F σ (.const valueLoc c) :=
+  closedFold_eval hF σ (closedFold_of_concreteFold h)
+
+/-- **Two well-typed literals of one type that `semEq?` tells apart have different values.** -/
+theorem ofConst_ne_of_semEq {tc : TyConstrInterp} [TyConstrInterp.AllInhabited tc]
+    {op : OpInterp tc} {ca cb : LConst} (hca : ca.wt = true) (hcb : cb.wt = true)
+    (hty : ca.ty = cb.ty) {n : Nat} (h : LConst.semEq? n ca cb = some false) :
+    SemValue.ofConst tc op ca ≠ SemValue.ofConst tc op cb :=
+  fun he => by simpa using (ofConst_eq_iff_semEq hca hcb hty h).1 he
 
 /-- **The Core evaluation of operator applications on constants agrees with the evaluator**
     (`WellFormedSemanticEvalOp`) under the factory `fac`, for a factory `F` whose functions are

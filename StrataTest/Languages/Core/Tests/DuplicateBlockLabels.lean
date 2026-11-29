@@ -51,9 +51,6 @@ procedure test () {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-
 ---
 info:
 -/
@@ -75,9 +72,6 @@ procedure test () {
 -- A label may recur in blocks that are not nested in one another.
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
 
 ---
 info:

@@ -191,7 +191,7 @@ Obligation: bad
 Property: assert
 Result: ❌ fail
 Model:
-(x@1, 0)
+(x@0, 0)
 -/
 #guard_msgs in
 #eval Core.verify quantModelPgm (options := .models)

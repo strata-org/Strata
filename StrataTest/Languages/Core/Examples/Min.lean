@@ -30,13 +30,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: min_ensures_0
-Property: assert
-Obligation:
-int.le(if int.lt(n@1, m@1) then n@1 else m@1, n@1) && int.le(if int.lt(n@1, m@1) then n@1 else m@1, m@1)
-
 ---
 info:
 Obligation: min_ensures_0

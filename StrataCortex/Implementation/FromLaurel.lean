@@ -10,6 +10,7 @@ public import StrataLaurel.Implementation.MapStmtExpr
 public import StrataLaurel.Implementation.LaurelTypes
 public import StrataLaurel.Implementation.CoreDefinitionsForLaurel
 public import Strata.Languages.Cortex.Module
+import StrataLaurel.Implementation.FilterPrelude
 
 namespace Cortex.FromLaurel
 
@@ -127,7 +128,10 @@ partial def unfoldAlias (model : SemanticModel) (t : HighTypeMd) (fuel : Nat := 
   | .TMap k v => { t with val := .TMap (unfoldAlias model k fuel) (unfoldAlias model v fuel) }
   | _ => t
 
-def lty (t : HighTypeMd) : CM LTy := do
+/-- `$AnyComposite`, the type of every raised value. -/
+def anyCompositeTy (src : FileRange) : HighTypeMd := ⟨.UserDefined ⟨"$AnyComposite", none, src⟩, src⟩
+
+partial def lty (t : HighTypeMd) : CM LTy := do
   let model := (← getThe TranslateState).model
   let t := unfoldAlias model t
   match t.val with
@@ -147,7 +151,17 @@ def lty (t : HighTypeMd) : CM LTy := do
         return .forAll [] (.tcons n.text [])
       | _ => return .forAll [] (← translateType t)
     | _ => return .forAll [] (← translateType t)
+  | .TArray elem =>
+    match ← lty elem with
+    | .forAll _ m => return .forAll [] (Cortex.arrayTy m)
   | _ => return .forAll [] (← translateType t)
+
+def elemTyOf (arrayTy : HighTypeMd) (src : FileRange) : CM LTy := do
+  match arrayTy.val with
+  | .TArray elem => lty elem
+  | _ =>
+    unsupported src "an array whose element type is not known"
+    return .forAll [] .int
 
 def declLocal (name : String) (ty : LTy) : CM Unit := do
   let s ← get
@@ -203,6 +217,7 @@ def headImpure (model : SemanticModel) (procNames : Std.HashSet String) (prelude
   match e.val with
   | .Call none c _ _ => isProcCallee model procNames c || (preludePre? model prelude c).isSome
   | .New .. | .Var (.Field ..) | .Var (.Declare ..) | .IsType .. | .AsType .. | .Assign .. | .IncrDecr ..
+  | .Var (.ArrayElement ..) | .NewArray .. | .ArrayLength ..
   | .CompoundAssign .. | .Block .. | .Hole .. | .Call (some _) .. | .Throw .. | .Return ..
   | .Goto .. | .While .. | .Try .. | .Assert .. | .Assume .. => true
   | _ => false
@@ -418,6 +433,24 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
     let r ← freshTemp (← typeOf e) src
     emit (.readField ⟨r.text, ()⟩ o ref md)
     return varNode r src
+  | .Var (.ArrayElement array index) =>
+    let elemTy ← elemTyOf (← typeOf array) src
+    let a ← expr array
+    let i ← expr index
+    let r ← freshTemp (← typeOf e) src
+    emit (.readElem ⟨r.text, ()⟩ a i elemTy md)
+    return varNode r src
+  | .ArrayLength array =>
+    let a ← expr array
+    let r ← freshTemp ⟨.TInt, src⟩ src
+    emit (.arrayLength ⟨r.text, ()⟩ a md)
+    return varNode r src
+  | .NewArray elementType length =>
+    let elemTy ← lty elementType
+    let n ← expr length
+    let r ← freshTemp ⟨.TArray elementType, src⟩ src
+    emit (.newArray ⟨r.text, ()⟩ elemTy n md)
+    return varNode r src
   | .New ref tyArgs =>
     unless tyArgs.isEmpty do unsupported src "generic composite allocation"
     let r ← freshTemp ⟨.UserDefined ref, src⟩ src
@@ -457,6 +490,7 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
       | .Local i => return varNode i src
       | .Declare p => return varNode p.name src
       | .Field o f => return { e with val := .Var (.Field o f) } |> fun n => n
+      | .ArrayElement a i => purify { e with val := .Var (.ArrayElement a i) }
       | .Stack _ =>
         unsupported src "a stack value"
         return e
@@ -527,6 +561,7 @@ partial def readVar (v : AstNode Variable) : CM Expr := do
   match v.val with
   | .Local i => pureExpr (varNode i v.source)
   | .Field o f => expr { val := .Var (.Field o f), source := v.source }
+  | .ArrayElement a i => expr { val := .Var (.ArrayElement a i), source := v.source }
   | .Declare p => return mkFvar p.name.text
   | .Stack _ =>
     unsupported v.source "a stack value"
@@ -541,6 +576,11 @@ partial def writeVar (v : AstNode Variable) (val : Expr) (md : MD) : CM Unit := 
   | .Field o f =>
     let o' ← expr o
     emit (.writeField o' (← fieldRefOf f) val md)
+  | .ArrayElement a i =>
+    let elemTy ← elemTyOf (← typeOf a) v.source
+    let a' ← expr a
+    let i' ← expr i
+    emit (.writeElem a' i' val elemTy md)
   | .Stack _ => unsupported v.source "a stack push"
 
 partial def incrDecrExpr (op : IncrDecrOp) (x : Expr) : Expr :=
@@ -667,10 +707,11 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     match value.val with
     | .Call none callee args _ =>
       if isProcCallee (← getThe TranslateState).model (← get).procNames callee then
-        assignCall targets md src fun lhs => callStmt callee args (some lhs) md src
+        assignCall targets md src fun lhs =>
+          callStmt callee args (some lhs) (astNodeToCoreMd value) value.source
       else assignValue targets value md src
     | .Call (some target) callee args _ =>
-      let temps ← virtualCallOf target callee args md src none
+      let temps ← virtualCallOf target callee args (astNodeToCoreMd value) src none
       for (t, tv) in targets.zip temps do
         writeVar t (mkFvar tv.text) md
     | _ => assignValue targets value md src
@@ -725,12 +766,14 @@ partial def assignCall (targets : List (AstNode Variable)) (md : MD) (src : File
         declLocal p.name.text (← lty (p.type.getD ⟨.Unknown, src⟩))
         pure p.name.text
       | .Field _ f => pure f.text
+      | .ArrayElement .. => pure "$arrayElement"
       | .Stack _ => pure "$stack"
     k names
   else
     let temps ← targets.mapM fun t => do
       let ty ← match t.val with
         | .Field o f => typeOf { val := .Var (.Field o f), source := t.source }
+        | .ArrayElement a i => typeOf { val := .Var (.ArrayElement a i), source := t.source }
         | .Local i => typeOf (varNode i t.source)
         | .Declare p => pure (p.type.getD ⟨.Unknown, src⟩)
         | .Stack _ => pure ⟨.Unknown, src⟩
@@ -762,7 +805,7 @@ partial def tryStmt (body : StmtExprMd) (catches : List CatchClause) (finally? :
   let outer := (← get).cur.region
   let hid := (← get).handlers.size
   let finId := hid + 1
-  let anyExn : HighTypeMd := ⟨.UserDefined ⟨"$AnyComposite", none, src⟩, src⟩
+  let anyExn := anyCompositeTy src
   let excVar ← freshTemp anyExn src
   let dispatch ← freshLabel "$catch_dispatch"
   modify fun s => { s with handlers := s.handlers.push { id := hid, binder := excVar.text, target := dispatch } }
@@ -866,7 +909,7 @@ def renameVar (r : Std.HashMap Nat String) (v : AstNode Variable) : AstNode Vari
   match v.val with
   | .Local i => { v with val := .Local (renameId r i) }
   | .Declare p => { v with val := .Declare { p with name := renameId r p.name } }
-  | .Field .. | .Stack _ => v
+  | .Field .. | .Stack _ | .ArrayElement .. => v
 
 def renameShadowed (params : List Identifier) (body : StmtExprMd) : StmtExprMd :=
   let r := shadowRenames params body
@@ -879,7 +922,8 @@ def renameShadowed (params : List Identifier) (body : StmtExprMd) : StmtExprMd :
     | .Try b cs f => { n with val := .Try b (cs.map fun c => { c with binding := renameId r c.binding }) f }
     | _ => n) body
 
-def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) : CM Cortex.Body := do
+def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) (posts : List Condition := []) :
+    CM Cortex.Body := do
   modify fun s => { s with
     sealed := #[], cur := { label := "$start" }, frames := [], finals := [], handlers := #[],
     locals := #[], outputs := proc.outputs.map (·.name.text) }
@@ -889,6 +933,8 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) : CM Cort
   stmt (renameShadowed ((← get).globals ++ (proc.inputs ++ proc.outputs).map (·.name)) body)
   jumpTo "$return"
   switchTo "$return"
+  for c in posts do
+    stmt { c.condition with val := .Assert c.condition (c.summary.orElse fun _ => some "postcondition") }
   sealWith (.finish .empty) "$unused"
   let s ← get
   let inits : List IRCmd := s.locals.toList.filterMap fun (x, ty) =>
@@ -948,9 +994,27 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
     | .Transparent b => some b
     | .Opaque _ impl _ => impl
     | _ => none
-  if hasContract proc then
+  let interpreting := !(← get).uncheck && impl.isSome
+  let runWithoutBody := !(← get).uncheck && impl.isNone && !(proc.body matches .External)
+
+  let posts := match proc.body with
+    | .Opaque posts _ _ => posts.filter (·.mode != .Assume)
+    | _ => []
+  let mut requires : List Cortex.Precondition := []
+  if interpreting && proc.throwsOn.isEmpty then
+    for c in proc.preconditions do
+      if c.mode == .Assume then continue
+      if ← isImpure c.condition then
+        unsupported c.condition.source s!"a precondition of procedure '{proc.name.text}' that reads the heap, calls a procedure or tests a type"
+      let md := (astNodeToCoreMd c.condition).pushElem Imperative.MetaData.propertySummary
+        (.msg (c.summary.getD "precondition"))
+      requires := requires ++ [{ cond := ← pureExpr c.condition, md }]
+    for c in posts do
+      if anyStmtExpr (fun e => e.val matches .Old ..) c.condition then
+        unsupported c.condition.source s!"a postcondition of procedure '{proc.name.text}' that uses old"
+  else if hasContract proc && !runWithoutBody then
     unsupported proc.name.source s!"the contract of procedure '{proc.name.text}'"
-  if hasFrame (← getThe TranslateState).model (← get).composites proc then
+  if !interpreting && !runWithoutBody && hasFrame (← getThe TranslateState).model (← get).composites proc then
     unsupported proc.name.source s!"the frame of procedure '{proc.name.text}'"
   let throws ← match proc.throwsType with
     | none => pure none
@@ -966,10 +1030,10 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
       unsupported p.name.source s!"the parameter '{p.name.text}', which has the name of a global variable"
   let inputs ← translateParams proc.inputs
   let outputs ← translateParams proc.outputs
-  let body ← impl.mapM (translateBody proc)
+  let body ← impl.mapM fun b => translateBody proc b (if interpreting then posts else [])
   let md := identifierToCoreMd proc.name
   let md := if proc.isInterpretEntry then md.pushElem Imperative.MetaData.interpretEntry (.switch true) else md
-  return { name := cortexName, inputs, outputs, throws, body, md }
+  return { name := cortexName, inputs, outputs, throws, body, md, requires }
 
 def translateComposite (c : CompositeType) : CM Cortex.CompositeDecl := do
   unless c.typeArgs.isEmpty do unsupported c.name.source "generic composite types"
@@ -977,6 +1041,11 @@ def translateComposite (c : CompositeType) : CM Cortex.CompositeDecl := do
   return { name := c.name.text, extending := c.extending.filterMap compositeNameOf, fields }
 
 def translateConstrained (c : ConstrainedType) : CM Cortex.ConstrainedDecl := do
+  -- The constraint and the witness read the binder at the constrained type's base type; the
+  -- model of the resolved program does not type the binder, so it is registered here.
+  if let some id := c.valueName.uniqueId then
+    modifyThe TranslateState fun ts => { ts with model := { ts.model with
+      refToDef := ts.model.refToDef.insert id (.quantifierVar c.valueName c.base) } }
   let constraint ← if ← isImpureIgnoringPreconditions c.constraint then do
       unsupported c.constraint.source s!"a constraint of '{c.name.text}' that reads the heap, calls a procedure or tests a type"
       pure Cortex.tt
@@ -1003,7 +1072,61 @@ def translateGlobal (f : Field) : CM ((Core.Expression.Ident × LTy) × Imperati
       else .det <$> pureExpr e
   return ((x, ty), .init x ty init md)
 
+def calleeNames (e : StmtExprMd) : List String :=
+  collectStmtExprList (fun n => match n.val with
+    | .Call _ callee _ _ => [callee.text]
+    | _ => []) e
+
+def procedureCallees (p : Strata.Laurel.Procedure) : List String :=
+  ((foldProcedureExprsM (m := StateM (List String)) (fun e => modify (· ++ calleeNames e)) p).run []).2
+
+/-- The names of the procedures that the entry procedures of `program` can reach through calls,
+    including the instance procedures named by an instance call on any composite, and every
+    procedure that a global initializer or a constraint calls. `none` when the program marks no
+    entry procedure. -/
+def reachableProcedures (program : LaurelProgram) : Option (Std.HashSet String) := Id.run do
+  let entries := program.staticProcedures.filter (·.isInterpretEntry)
+  if entries.isEmpty then return none
+  let composites := program.types.filterMap fun | .Composite c => some c | _ => none
+  let instanceProcs := composites.flatMap fun c =>
+    c.instanceProcedures.map fun p => (p.name.text, s!"{c.name.text}${p.name.text}", p)
+  let roots := entries.map (·.name.text) ++
+    program.staticFields.flatMap (fun f => f.initializer.toList.flatMap calleeNames) ++
+    program.types.flatMap (fun | .Constrained c => calleeNames c.constraint ++ calleeNames c.witness | _ => [])
+  let mut seen : Std.HashSet String := {}
+  let mut work := roots
+  let mut steps := 0
+  while !work.isEmpty && steps < 1000000 do
+    steps := steps + 1
+    match work with
+    | [] => pure ()
+    | n :: rest =>
+      work := rest
+      if seen.contains n then continue
+      seen := seen.insert n
+      for p in program.staticProcedures do
+        if p.name.text == n then work := procedureCallees p ++ work
+      for (short, full, p) in instanceProcs do
+        if short == n || full == n then
+          seen := seen.insert full
+          work := procedureCallees p ++ work
+  return some seen
+
 def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) : CM Cortex.UnorderedProgram := do
+  let reachable? := reachableProcedures program
+  let isReachable (n : String) : Bool := reachable?.all (·.contains n)
+  let program : LaurelProgram := { program with
+    staticProcedures := program.staticProcedures.filter fun p =>
+      prelude.contains p.name.text || isReachable p.name.text
+    types := program.types.filterMap fun (t : TypeDefinition) => match t with
+      | .Composite c =>
+        if !c.typeArgs.isEmpty && reachable?.isSome then none
+        else
+          let keep := c.instanceProcedures.filter fun p => isReachable s!"{c.name.text}${p.name.text}"
+          some (TypeDefinition.Composite { c with instanceProcedures := keep })
+      | t => some t }
+  for p in program.staticProcedures do
+    if p.is_coroutine then unsupported p.name.source s!"the coroutine '{p.name.text}'"
   unless program.staticFunctions.isEmpty do unsupported .unknown "static functions"
   unless program.constants.isEmpty do unsupported .unknown "constants"
   let composites := program.types.filterMap fun | .Composite c => some c | _ => none
@@ -1016,11 +1139,22 @@ def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) : 
     if composites.any fun c => c.fields.any (·.name.text == g.name.text) then
       unsupported g.name.source s!"the global '{g.name.text}', which has the name of a composite field"
   let globals ← program.staticFields.mapM translateGlobal
+  -- The types that the translated procedures and globals mention, directly or through other
+  -- types. A type that none mentions is translated too, but the type translation's diagnostics
+  -- on it do not refuse the program.
+  let mentioned? : Option (Std.HashSet String) :=
+    let user := { program with types := [],
+                               staticProcedures := program.staticProcedures ++
+                                 composites.flatMap (·.instanceProcedures) }
+    match filterPrelude { staticProcedures := [], staticFields := [], types := program.types } user with
+    | .ok p => some (p.types.foldl (fun s t => s.insert t.name.text) {})
+    | .error _ => none
   let mut datatypes : Array (LDatatype Unit) := #[]
   let mut opaqueTypes : Array TypeConstructor := #[]
   let mut cdecls := #[]
   let mut constrained := #[]
   for t in program.types do
+    let reported := (← getThe TranslateState).coreDiagnostics
     match t with
     | .Composite c => cdecls := cdecls.push (← translateComposite c)
     | .Constrained c => constrained := constrained.push (← translateConstrained c)
@@ -1028,9 +1162,11 @@ def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) : 
       let ldt ← translateDatatypeDefinition dt
       datatypes := datatypes.push ldt
     | .Opaque ot =>
-      if Core.KnownTypes.keywords.contains ot.name.text then continue
-      opaqueTypes := opaqueTypes.push { name := ot.name.text, params := ot.typeArgs.map (·.text) }
+      unless Core.KnownTypes.keywords.contains ot.name.text do
+        opaqueTypes := opaqueTypes.push { name := ot.name.text, params := ot.typeArgs.map (·.text) }
     | .Alias _ => pure ()
+    if !mentioned?.all (·.contains t.name.text) then
+      modifyThe TranslateState fun ts => { ts with coreDiagnostics := reported }
   let mut procs := #[]
   for p in userProcs do
     procs := procs.push (← translateProcedure p.name.text p)
@@ -1042,14 +1178,115 @@ def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) : 
            datatypes := datatypes.toList, opaqueTypes := opaqueTypes.toList,
            procedures := procs.toList }
 
+/-- The locals that `e` yields when every value it can yield is a read of a local: through the
+branches of a conditional and the last statement of a block. -/
+private partial def copiedLocals (e : StmtExprMd) : Option (List Nat) :=
+  match e.val with
+  | .Var (.Local y) => y.uniqueId.map ([·])
+  | .IfThenElse _ t (some f) => return (← copiedLocals t) ++ (← copiedLocals f)
+  | .Block stmts _ [] none => stmts.getLast?.bind copiedLocals
+  | _ => none
+
+/-- `model` and `program` with the type `$AnyComposite` of a raised value given to each `catch`
+binding that resolution leaves untyped, and to the largest set of locals declared at `Unknown`
+such that each local of the set is assigned at least one value other than a hole of no type, and
+each such value yields only bindings and locals of the set: the stack slots a handler stores the
+binding in, which stack elimination declares at the binding's type, and their copies, including
+a copy assigned through itself. A hole of no type assigned to such a local, which
+`RestructureGotos` assigns at a declaration it hoists, takes the local's type. A local that is
+also assigned another value keeps `Unknown`, and the program is refused. -/
+private def typeRaisedCopies (model : SemanticModel) (program : LaurelProgram) :
+    SemanticModel × LaurelProgram := Id.run do
+  let unknown (t : Option HighTypeMd) : Bool := t.all (·.val matches .Unknown)
+  let untypedHole (v : StmtExprMd) : Bool := match v.val with
+    | .Hole _ t => unknown t
+    | _ => false
+  -- The untyped bindings, the locals declared at `Unknown`, and each assignment of a local other
+  -- than of a hole of no type, with the locals its value yields when it yields only locals.
+  let scan (n : StmtExprMd) : StateM (List Nat × List Nat × List (Nat × Option (List Nat))) Unit := do
+    match n.val with
+    | .Try _ catches _ =>
+      for c in catches do
+        if let (true, some id) := (c.bindingType.val matches .Unknown, c.binding.uniqueId) then
+          modify fun (b, d, a) => (id :: b, d, a)
+    | .Var (.Declare p) =>
+      if let (true, some id) := (unknown p.type, p.name.uniqueId) then
+        modify fun (b, d, a) => (b, id :: d, a)
+    | .Assign ts v =>
+      let hole := ts.length == 1 && untypedHole v
+      let read := if ts.length == 1 then copiedLocals v else none
+      for t in ts do
+        match t.val with
+        | .Local x =>
+          if let (false, some id) := (hole, x.uniqueId) then modify fun (b, d, a) => (b, d, (id, read) :: a)
+        | .Declare p =>
+          if let some id := p.name.uniqueId then
+            modify fun (b, d, a) =>
+              (b, if unknown p.type then id :: d else d, if hole then a else (id, read) :: a)
+        | _ => pure ()
+    | _ => pure ()
+  let (_, (bound, declared, assigns)) :=
+    (mapLaurelProgramProceduresM (mapProcedureBodiesM fun b => do foldStmtExprM scan b; pure b)
+      program).run ([], [], [])
+  if bound.isEmpty then return (model, program)
+  -- The greatest fixed point: from every declared local whose values all yield only locals, each
+  -- round but the last removes the locals with a value that yields a local outside the set.
+  let sourcesOf (x : Nat) := assigns.filter (·.1 == x)
+  let mut typed : Std.HashSet Nat := Std.HashSet.ofList bound
+  let mut cand := declared.filter fun x =>
+    !typed.contains x && !(sourcesOf x).isEmpty && (sourcesOf x).all (·.2.isSome)
+  typed := cand.foldl (·.insert ·) typed
+  for _ in declared do
+    let out := cand.filter fun x => !(sourcesOf x).all (·.2.any (·.all typed.contains))
+    if out.isEmpty then break
+    typed := out.foldl (·.erase ·) typed
+    cand := cand.filter (!out.contains ·)
+  let refToDef := typed.fold (init := model.refToDef) fun m id =>
+    match m.get? id with
+    | some (.var n _) => m.insert id (.var n (anyCompositeTy n.source))
+    | _ => m
+  let retype (p : Parameter?) : Parameter? :=
+    if p.name.uniqueId.any typed.contains then { p with type := some (anyCompositeTy p.name.source) } else p
+  let program := mapLaurelProgramProcedures (mapProcedureBodiesM (m := Id) (mapStmtExpr fun n =>
+    match n.val with
+    | .Var (.Declare p) => ⟨.Var (.Declare (retype p)), n.source⟩
+    | .Try body catches fin => ⟨.Try body (catches.map fun c =>
+        if c.binding.uniqueId.any typed.contains then
+          { c with bindingType := anyCompositeTy c.bindingType.source } else c) fin, n.source⟩
+    | .Assign ts v =>
+      let target := match ts with
+        | [⟨.Local x, _⟩] => x.uniqueId
+        | [⟨.Declare p, _⟩] => p.name.uniqueId
+        | _ => none
+      let v := match v.val with
+        | .Hole d t =>
+          if unknown t && target.any typed.contains then ⟨.Hole d (some (anyCompositeTy v.source)), v.source⟩
+          else v
+        | _ => v
+      ⟨.Assign (ts.map fun t => match t.val with
+        | .Declare p => ⟨.Declare (retype p), t.source⟩
+        | _ => t) v, n.source⟩
+    | _ => n)) program
+  return ({ model with refToDef }, program)
+
 def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core.OverflowChecks := {})
     (uncheck : Bool := true) : Option Cortex.UnorderedProgram × List Message :=
   let prelude : Std.HashSet String :=
     coreDefinitionsForLaurel.staticProcedures.foldl (fun s p => s.insert p.name.text) {}
-  let initState : TranslateState := { model, overflowChecks }
+  let (model, program) := typeRaisedCopies model program
+  let keptTypeNames := model.refToDef.fold (init := {}) fun (s : Std.HashSet String) _ n =>
+    match n with
+    | .compositeType c => s.insert c.name.text
+    | .constrainedType c => s.insert c.name.text
+    | _ => s
+  let initState : TranslateState := { model, overflowChecks, keepUserTypes := true, keptTypeNames }
   let st : CState := { cur := { label := "$start" }, uncheck }
   let (res, ts) := runTranslateM initState ((translateProgram prelude program).run' st)
+  -- The type translation reports a type it cannot translate as a core diagnostic and goes on
+  -- with the type `LaurelResolutionErrorPlaceholder`, so the program is refused on any of them.
+  -- An expression diagnostic is reported as both, and is kept once.
   let diags := ts.diagnostics.reverse
+  let diags := diags ++ ts.coreDiagnostics.filter (!diags.contains ·)
   match res with
   | .error msg => (none, diags ++ [Message.fromString s!"Cortex translation failed: {msg}" MessageKind.strataBug])
   | .ok m => if diags.any (·.kind != .warning) then (none, diags) else (some m, diags)

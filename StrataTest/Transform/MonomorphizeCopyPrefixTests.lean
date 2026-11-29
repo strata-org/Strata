@@ -244,7 +244,8 @@ spec {
   unless v == [("copyIsId", true), ("userFnKept", true), ("mapUpdated", true)] do
     throw (IO.userError s!"paddedVerifyPgm: {v}")
 
--- The verbose obligation dump decodes copies under any prefix monomorphization can choose, so
+-- The obligation dump of symbolic evaluation, which lists the obligations at the default
+-- verbosity, decodes copies under any prefix monomorphization can choose, so
 -- the padded copies show as `id(5)` and `m@1[1:=2]`. **Known display limitation, pinned:** the
 -- printer does not know the chosen prefix, so the user's `$__mono#id#int` also shows as `id` in
 -- `userFnKept`'s obligation. The verdicts are right.
@@ -284,6 +285,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Strata.Core.verify paddedVerifyPgm
+  (options := { _root_.Core.VerifyOptions.default with vcgen := .symbolic })
 
 end Core.MonomorphizeFunctions.CopyPrefixTests
 

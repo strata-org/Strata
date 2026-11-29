@@ -49,38 +49,6 @@ procedure MapLits()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: sel_1
-Property: assert
-Obligation:
-true
-
-Label: sel_2
-Property: assert
-Obligation:
-true
-
-Label: sel_dflt
-Property: assert
-Obligation:
-true
-
-Label: overwrite
-Property: assert
-Obligation:
-true
-
-Label: reset_to_dflt
-Property: assert
-Obligation:
-true
-
-Label: sym_key
-Property: assert
-Obligation:
-(((mapConst<int>(0))[2:=20])[1:=10])[k] == (((mapConst<int>(0))[1:=10])[2:=20])[k]
-
 ---
 info:
 Obligation: sel_1
@@ -139,88 +107,6 @@ procedure SeqLits()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: len
-Property: assert
-Obligation:
-true
-
-Label: assert_sel_calls_Sequence.select_0
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: sel
-Property: assert
-Obligation:
-true
-
-Label: assert_upd_calls_Sequence.update_0
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: assert_upd_calls_Sequence.select_1
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: upd
-Property: assert
-Obligation:
-true
-
-Label: contains
-Property: assert
-Obligation:
-true
-
-Label: not_contains
-Property: assert
-Obligation:
-true
-
-Label: assert_take_calls_Sequence.take_0
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: assert_take_calls_Sequence.take_1
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: assert_take_calls_Sequence.drop_2
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: take
-Property: assert
-Obligation:
-true
-
-Label: assert_drop_calls_Sequence.drop_0
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: drop
-Property: assert
-Obligation:
-true
-
-Label: seq_ne
-Property: assert
-Obligation:
-true
-
-Label: take_oob
-Property: assert
-Obligation:
-int.ge(Sequence.length(Sequence.take!(Sequence.empty<int>(), 1)), 0)
 
 ---
 info:
@@ -315,13 +201,6 @@ procedure NestedLits()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: nested_sym_key
-Property: assert
-Obligation:
-k == 1 ==> Sequence.length(((mapConst<int>(Sequence.empty<int>()))[1:=Sequence.build(Sequence.empty<int>(), 7)])[k]) == 1
 
 ---
 info:

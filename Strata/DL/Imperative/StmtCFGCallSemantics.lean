@@ -279,7 +279,7 @@ section ViewSemantics
 variable {P : PureExpr}
   [DecidableEq P.Ident] [HasOldIdent P]
   {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]
-  [HasBool P] [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
+  [HasBool P]
 
 mutual
 
@@ -287,7 +287,8 @@ mutual
     as `BigStepE` is over `EvalCmdExtE π`: a structured body runs as `.block "" ss` to a
     terminal configuration, a CFG body from its entry block to `finish`, and its final store is
     projected through the entry store. -/
-inductive BigStepViewE (S : Calls.CmdSem P CmdT Hdr)
+inductive BigStepViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
+    (S : Calls.CmdSem P CmdT Hdr)
     (π : String → Option (Procedure P CmdT Hdr)) :
     Body P CmdT → Env P → SemanticStore P → Trace P → Prop where
   | structured :
@@ -298,7 +299,11 @@ inductive BigStepViewE (S : Calls.CmdSem P CmdT Hdr)
       ----
       BigStepViewE S π (.structured ss opq) ρ ρ'.store emitted
   | cfg :
-      ReflTransTrace (StepCFGE P (EvalCmdViewE S π))
+      ReflTransTrace (StepCFGStateE P (fun g => g) (fun _ b => b.cmds) Env.factory
+          (fun ρ c => P.eval ρ.factory ρ.store c)
+          (fun ρ c σ' evs => EvalCmdViewE S π ρ.factory ρ.store c σ' evs)
+          (fun ρ σ' => { ρ with store := σ' }) CFGConfig.atBlock CFGConfig.inBlock
+          (fun _ _ => []) (fun _ ρ => .terminal ρ))
         (.atBlock g g.entry ρ)
         emitted
         (.terminal ρ') →
@@ -309,7 +314,8 @@ inductive BigStepViewE (S : Calls.CmdSem P CmdT Hdr)
     callee table `π`, as `EvalCmdExtE` is for `CmdExt P`. A base command delegates to `EvalCmdE`,
     a call runs as in `EvalCmdExtE.call_sem`, or as its contract when its callee is opaque
     (`EvalCmdExtE.call_abstract_sem`), and an extension command follows `S.ExtE`. -/
-inductive EvalCmdViewE (S : Calls.CmdSem P CmdT Hdr)
+inductive EvalCmdViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
+    (S : Calls.CmdSem P CmdT Hdr)
     (π : String → Option (Procedure P CmdT Hdr)) :
     P.Factory → SemanticStore P → CmdT → SemanticStore P → Trace P → Prop where
   /-- A base command `b` evaluates as `EvalCmdE` evaluates `b`. -/

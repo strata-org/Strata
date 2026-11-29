@@ -80,43 +80,26 @@ private theorem Procedure.ensureAmbientRigidVarsFixed_ok (procName : CoreIdent)
   elim_err h
   assumption
 
-/-- A command with no error mentions no type variable outside the type parameters in a local's
-    declared type or a call type argument. -/
-private theorem Procedure.cmdUnboundTyVars_of_msg_none
-    (typeArgs : List TyIdentifier) (c : Command)
-    (h : Procedure.cmdUnboundMsg? typeArgs c = none) :
-    Procedure.cmdUnboundTyVars typeArgs c = [] := by
-  unfold Procedure.cmdUnboundMsg? at h
+/-- A successful check means every type variable that a procedure mentions in its conditions,
+    its statements and the annotations of their expressions is one of its type parameters. -/
+private theorem Procedure.annotTyVarsBound_of_check (procName : CoreIdent)
+    (md : MetaData Expression) (proc : Procedure)
+    (h : Procedure.checkAnnotTyVarsBound procName md proc = .ok ()) :
+    ∀ v ∈ procCollect annotTyVars LMonoTy.freeVars proc, v ∈ proc.header.typeArgs := by
+  intro v hv
+  unfold Procedure.checkAnnotTyVarsBound at h
+  dsimp only at h
   split at h
   · rename_i hnil
-    exact hnil
-  · simp at h
-
-/-- A successful check means every type variable that the body mentions in a local's declared
-    type or in a call type argument is one of the procedure's type parameters. -/
-private theorem Procedure.declTyVarsBound_of_check (procName : CoreIdent)
-    (md : MetaData Expression) (typeArgs : List TyIdentifier) (body : Procedure.Body)
-    (h : Procedure.checkDeclTyVarsBound procName md typeArgs body = .ok ()) :
-    ∀ v ∈ bodyCollect (fun _ => []) LMonoTy.freeVars body, v ∈ typeArgs := by
-  intro v hv
-  rw [Procedure.bodyCollect_noExprs_eq_cmds, List.mem_flatMap] at hv
-  obtain ⟨c, hc, hvc⟩ := hv
-  unfold Procedure.checkDeclTyVarsBound at h
-  split at h
-  · rename_i hnone
-    have hcnone : Procedure.cmdUnboundMsg? typeArgs c = none :=
-      List.filterMap_eq_nil_iff.mp hnone c hc
-    have hnil := Procedure.cmdUnboundTyVars_of_msg_none typeArgs c hcnone
-    by_cases hin : v ∈ typeArgs
-    · exact hin
-    · have hmem : v ∈ Procedure.cmdUnboundTyVars typeArgs c := by
-        unfold Procedure.cmdUnboundTyVars
-        have hnotin : decide (v ∉ typeArgs) = true := by simpa using hin
-        rw [List.mem_eraseDups, List.mem_filter]
-        exact ⟨hvc, hnotin⟩
+    by_cases hn : v ∈ proc.header.typeArgs
+    · exact hn
+    · have hmem : v ∈ ((procCollect annotTyVars LMonoTy.freeVars proc).filter
+          (· ∉ proc.header.typeArgs)).eraseDups :=
+        List.mem_eraseDups.mpr (List.mem_filter.mpr ⟨hv, by simpa using hn⟩)
       rw [hnil] at hmem
-      exact absurd hmem (List.not_mem_nil)
-  · simp at h
+      exact absurd hmem List.not_mem_nil
+  · simp only [throw, throwThe, MonadExceptOf.throw] at h
+    cases h
 
 /-- The signature the body scope is built from. -/
 def bodySig (hdr : Procedure.Header) : @LMonoTySignature Unit :=
@@ -215,10 +198,9 @@ private structure Procedure.CheckRun (sc ps : Thunk (Std.HashSet String))
       (Function.formalsEnv Env (Procedure.rigidNames sc ps C proc tn) (bodySig proc'.header))
       proc.header.name (Procedure.rigidNames sc ps C proc tn) a.1 a.2 = .ok b.2)
     proc.spec.postconditions proc'.spec.postconditions
-  /-- The returned body mentions only type parameters in the declared types of its locals and in
-      its call type arguments. -/
-  declTyVarsBound : Procedure.checkDeclTyVarsBound proc.header.name md proc.header.typeArgs
-    proc'.body = .ok ()
+  /-- The returned procedure mentions only type parameters in its conditions, its statements and
+      the annotations of their expressions. -/
+  annotTyVarsBound : Procedure.checkAnnotTyVarsBound proc.header.name md proc' = .ok ()
   /-- A CFG body, skolemized, passes the CFG checker in the body scope, and the returned body is
       the deskolemized result. -/
   bodyCfg : ∀ c o, proc.body = .cfg c o → ∃ loc cOut EnvX,
@@ -328,8 +310,14 @@ private theorem Procedure.typeCheckCore_ok_inv
           LMonoTy.subst EnvX.stateSubstInfo.subst (.ftvar v) = .ftvar v) ∧
         body' = .structured
           (mapStmtsTys (deskolemizeTy (Procedure.rigidNames sc ps C proc tn)) ssOut) o) ∧
-      Procedure.checkDeclTyVarsBound proc.header.name md proc.header.typeArgs body' = .ok () ∧
       (proc.body = .abstract → body' = .abstract) ∧
+      Procedure.checkAnnotTyVarsBound proc.header.name md
+        { proc with
+          header :=
+            { proc.header with inputs := proc.header.inputs.keys.zip insR,
+                               outputs := proc.header.outputs.keys.zip outsR },
+          spec := { preconditions := preconds', postconditions := postconds' },
+          body := body' } = .ok () ∧
       ({ proc with
           header :=
             { proc.header with inputs := proc.header.inputs.keys.zip insR,
@@ -341,8 +329,9 @@ private theorem Procedure.typeCheckCore_ok_inv
       elim_err h with vC hC
       obtain ⟨cOut, EnvX⟩ := vC
       elim_err h
-      elim_err h with hchk
-      refine ⟨_, fun c' o' hc' => ?_, fun ss o' hss => ?_, hchk, fun ha => ?_, Except.ok.inj h⟩
+      elim_err h
+      elim_err h with hann
+      refine ⟨_, fun c' o' hc' => ?_, fun ss o' hss => ?_, fun ha => ?_, hann, Except.ok.inj h⟩
       · rw [hc] at hc'
         cases hc'
         have hC' := Except.mapError_ok_h' hC
@@ -357,8 +346,9 @@ private theorem Procedure.typeCheckCore_ok_inv
       elim_err h with vB hBMap
       obtain ⟨ssOut, EnvX⟩ := vB
       elim_err h with hrig
-      elim_err h with hchk
-      refine ⟨_, fun c o' hc => ?_, fun ss' o' hss' => ?_, hchk, fun ha => ?_, Except.ok.inj h⟩
+      elim_err h
+      elim_err h with hann
+      refine ⟨_, fun c o' hc => ?_, fun ss' o' hss' => ?_, fun ha => ?_, hann, Except.ok.inj h⟩
       · rw [hss] at hc
         cases hc
       · rw [hss] at hss'
@@ -372,13 +362,14 @@ private theorem Procedure.typeCheckCore_ok_inv
       · rw [hss] at ha
         cases ha
     · rename_i ha
-      elim_err h with hchk
-      refine ⟨_, fun c o hc => ?_, fun ss o hss => ?_, hchk, fun _ => rfl, Except.ok.inj h⟩
+      elim_err h
+      elim_err h with hann
+      refine ⟨_, fun c o hc => ?_, fun ss o hss => ?_, fun _ => rfl, hann, Except.ok.inj h⟩
       · rw [ha] at hc
         cases hc
       · rw [ha] at hss
         cases hss
-  obtain ⟨body', hbodyCfg, hbodyStructured, hbodyChk, hbodyAbstract, hret⟩ := hbody
+  obtain ⟨body', hbodyCfg, hbodyStructured, hbodyAbstract, hbodyAnn, hret⟩ := hbody
   simp only [Prod.mk.injEq] at hret
   obtain ⟨rfl, rfl⟩ := hret
   have hpreRun := Procedure.conditionsMapM_ok
@@ -416,7 +407,7 @@ private theorem Procedure.typeCheckCore_ok_inv
       postconditionsStored := hpostStored
       preconditionsRel := (mapM_except_rel₂ _ _ _ hPre).imp ?preRel
       postconditionsRel := (mapM_except_rel₂ _ _ _ hPost).imp ?postRel
-      declTyVarsBound := hbodyChk
+      annotTyVarsBound := hbodyAnn
       bodyCfg := hbodyCfg
       bodyStructured := hbodyStructured
       bodyAbstract := hbodyAbstract }⟩
@@ -1230,7 +1221,7 @@ private theorem bodyTyped_skolemized
     (∃ C1 ts1, StatementsWellTyped (p.resolveSigs Env.context.aliases) (addSkolemTypes C σ)
         (TContext.subst (Function.formalsEnv Env σ sig).context.dealias
           EnvX.stateSubstInfo.subst).types [] ssOut C1 ts1) ∧
-      StatementsNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions) ssOut := by
+      StatementsNamesWF (p.resolveSigs Env.context.aliases) ssOut := by
   have hwf := formalsEnv_TEnvWF Env σ sig h_env h_sigFreeVars
   have hares := formalsEnv_AliasesResolved Env σ sig h_resolved
   have hfac' := FactorySigWF.addSkolemTypes C σ h_fac
@@ -1246,7 +1237,7 @@ private theorem bodyTyped_skolemized
       (addSkolemTypes C σ) _ EnvX p
       (some proc) _ ssOut hB hwf hfac' hares (skolemScopeEnv_types_ne σ Env sig)
       (formalsEnv_MonoScope Env σ sig h_mono) hfreshSk hsigSk
-  rw [LContext.resolveTable_eq_self hsigSk, hal, addSkolemTypes_functions] at hwff
+  rw [LContext.resolveTable_eq_self hsigSk, hal] at hwff
   exact hwff
 
 /-- A checked skolemized body, deskolemized, is well typed against the alias-resolved procedures in
@@ -1283,7 +1274,7 @@ private theorem bodyTyped_output_core
         { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst }
         (Env.context.dealias.types.push (formalsScope sig)) []
         (mapStmtsTys (deskolemizeTy σ) ssOut) Cout tsOut) ∧
-      StatementsNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions)
+      StatementsNamesWF (p.resolveSigs Env.context.aliases)
         (mapStmtsTys (deskolemizeTy σ) ssOut) := by
   obtain ⟨⟨C1, ts1, hj⟩, hnames⟩ := bodyTyped_skolemized C Env EnvX p proc σ sig ssIn ssOut hB
     h_env h_fac h_resolved h_mono h_sigFreeVars h_aliasFresh h_sigsFixed
@@ -1973,7 +1964,7 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
       { C with rigidTypeVars := C.rigidTypeVars ++ proc'.header.typeArgs }
       (procBodyScopes Env.context.dealias.types proc') proc'.body ∧
     ∀ ss o, proc'.body = .structured ss o →
-      StatementsNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions) ss := by
+      StatementsNamesWF (p.resolveSigs Env.context.aliases) ss := by
   have hresP := Procedure.typeCheckCore_paramTypes_resolved C Env Env' p proc proc' md h
     h_aliasNamesFresh
   refine Procedure.typeCheckCore_body_cases C Env Env' p proc proc' md h hcov hdecl h_env
@@ -1982,7 +1973,7 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
       { C with rigidTypeVars := C.rigidTypeVars ++ proc'.header.typeArgs }
       (procBodyScopes Env.context.dealias.types proc') b ∧
       ∀ ss o, b = .structured ss o →
-        StatementsNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions) ss)
+        StatementsNamesWF (p.resolveSigs Env.context.aliases) ss)
     (fun c o => ⟨.cfg c o, fun _ _ hss => nomatch hss⟩) ⟨.abstract, fun _ _ hss => nomatch hss⟩ ?_
   intro ssIn ssOut EnvX o hbodyEq hB hta hpfx hfactoryRel hfactorySafe haliasNoSkolem hrt hσ
     hfreshSk hresSk
@@ -2017,8 +2008,7 @@ private theorem sourceTyWF_of_resolve_known {C : Expression.TyContext}
 
 /-- A procedure with allowed type parameters that the checker proper (`typeCheckCore`) accepts
     satisfies `ProcHasTypeExact` in the ambient context, when its header has distinct type
-    parameters, declares every type variable of its signature and has no parameter named like a
-    function. -/
+    parameters and declares every type variable of its signature. -/
 private theorem Procedure.typeCheckCore_sound
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2027,8 +2017,6 @@ private theorem Procedure.typeCheckCore_sound
     (htn : ∀ n ∈ procTyNames proc (procAnnotTys proc), n ∈ tn ())
     (hP : ∀ n ∈ Program.procSigTyNames p, n ∈ ps.get)
     (hnd : proc.header.typeArgs.Nodup) (hdecl : proc.header.SigDeclared)
-    (hformals : ∀ id ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-      id.name ∉ C.functions)
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h_closed : LExpr.checkContextTypesClosed (T := CoreLParams) Env)
     (h_mono : MonoScope Env.context)
@@ -2070,13 +2058,12 @@ private theorem Procedure.typeCheckCore_sound
       Procedure.typeCheckCore_postconditionsInScope_input C Env Env' p proc proc' md h
     bodyTyped :=
       Procedure.typeCheckCore_bodyTyped_input C Env Env' p proc proc' md h hcov htn hP hdecl h_env
-        h_fac h_closed h_mono h_aliasNames hsigs hS hta
-    formalsNotFunctions := hformals }
+        h_fac h_closed h_mono h_aliasNames hsigs hS hta }
 
 /-- Output soundness for the checker proper (`typeCheckCore`): when the header has distinct type
-    parameters, declares every type variable of its signature and has no parameter named like a
-    function, the returned procedure is well typed over the alias-resolved variable scopes,
-    against the alias-resolved table and program, and its names are valid. -/
+    parameters and declares every type variable of its signature, the returned procedure is well
+    typed over the alias-resolved variable scopes, against the alias-resolved table and program,
+    and its names are valid. -/
 private theorem Procedure.typeCheckCore_sound_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2085,8 +2072,6 @@ private theorem Procedure.typeCheckCore_sound_output
     (htn : ∀ n ∈ procTyNames proc (procAnnotTys proc), n ∈ tn ())
     (hP : ∀ n ∈ Program.procSigTyNames p, n ∈ ps.get)
     (hnd : proc.header.typeArgs.Nodup) (hdecl : proc.header.SigDeclared)
-    (hformals : ∀ id ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-      id.name ∉ C.functions)
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h_resolved : TContext.AliasesResolved Env.context)
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
@@ -2100,7 +2085,7 @@ private theorem Procedure.typeCheckCore_sound_output
     (h_known : AmbientTypesKnown C.knownTypes Env) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
       Env.context.dealias.types proc' ∧
-    ProcNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions) proc' := by
+    ProcNamesWF (p.resolveSigs Env.context.aliases) proc' := by
   have hresP := Procedure.typeCheckCore_paramTypes_resolved C Env Env' p proc proc' md h
     h_aliasNamesFresh
   have hin : TContext.FindEq (T := CoreLParams) (procInputContext Env.context.dealias proc')
@@ -2147,10 +2132,9 @@ private theorem Procedure.typeCheckCore_sound_output
       noUndeclaredVars :=
         Procedure.typeCheckCore_noUndeclaredVars C Env Env' p proc proc' md h hdecl
           h_env.aliasesWF
-      declTyVarsBound := by
+      annotTyVarsBound := by
         obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv h
-        rw [htaEq]
-        exact Procedure.declTyVarsBound_of_check _ _ _ _ run.declTyVarsBound
+        exact Procedure.annotTyVarsBound_of_check _ _ _ run.annotTyVarsBound
       signatureWellKinded := fun ty hty => (ResolvedTyWF.of_knownInstance
         (Procedure.typeCheckCore_paramTypes_knownInstance C Env Env' p proc proc' md h ty
           hty)).wellKinded
@@ -2158,10 +2142,9 @@ private theorem Procedure.typeCheckCore_sound_output
       preconditionsTyped := fun c hc => TypeSpec.ExprWellTyped.of_find? hin.1 (hpre c hc)
       postconditionsTyped := fun c hc => TypeSpec.ExprWellTyped.of_find? hbody.1 (hpost c hc)
       bodyTyped := hbody'.withRigid C.rigidTypeVars },
-    ?_, ?_⟩
-  · rw [hinKeys, houtKeys]
-    exact hformals
-  · cases hb : proc'.body with
+    ?_⟩
+  · unfold ProcNamesWF
+    cases hb : proc'.body with
     | structured ss o => exact hbnames ss o hb
     | cfg c o => trivial
     | abstract => trivial
@@ -2261,7 +2244,7 @@ theorem TypeSpec.ProcWellTyped.program_congr_calls {P1 P2 : Program} {C : LConte
   oldNamesFresh := h.oldNamesFresh
   typeArgsNodup := h.typeArgsNodup
   noUndeclaredVars := h.noUndeclaredVars
-  declTyVarsBound := h.declTyVarsBound
+  annotTyVarsBound := h.annotTyVarsBound
   signatureWellKinded := h.signatureWellKinded
   modRights := h.modRights
   preconditionsTyped := h.preconditionsTyped
@@ -2292,7 +2275,7 @@ theorem TypeSpec.ProcWellTyped.withIdents {C : Expression.TyContext} {j : Identi
   oldNamesFresh := h.oldNamesFresh
   typeArgsNodup := h.typeArgsNodup
   noUndeclaredVars := h.noUndeclaredVars
-  declTyVarsBound := h.declTyVarsBound
+  annotTyVarsBound := h.annotTyVarsBound
   signatureWellKinded := h.signatureWellKinded
   modRights := h.modRights
   preconditionsTyped := fun c hc => (h.preconditionsTyped c hc).withIdents
@@ -2527,18 +2510,17 @@ private theorem Procedure.typeCheckCore_forwardCalleeSigResolved
 parameters renamed (`Procedure.renameReservedTypeArgs`). The lemmas below state properties of
 `Procedure.typeCheckIn` for any name sets. -/
 
-/-- A procedure `Procedure.typeCheckIn` accepts has distinct type parameters, declares every type
-    variable of its signature and has no parameter named like a function. -/
+/-- A procedure `Procedure.typeCheckIn` accepts has distinct type parameters and declares every
+    type variable of its signature. -/
 private theorem Procedure.typeCheckIn_headerNames {C : Expression.TyContext}
     {Env Env' : Expression.TyEnv} {p : Program} {proc proc' : Procedure}
     {md : MetaData Expression}
     (h : Procedure.typeCheckIn sc ps C Env p proc md = .ok (proc', Env')) :
-    proc.header.typeArgs.Nodup ∧ proc.header.SigDeclared ∧
-      ∀ id ∈ proc.header.inputs.keys ++ proc.header.outputs.keys, id.name ∉ C.functions := by
+    proc.header.typeArgs.Nodup ∧ proc.header.SigDeclared := by
   unfold Procedure.typeCheckIn at h
   obtain ⟨⟨⟩, hnames, -⟩ := (Except.bind_is_ok _ _ _).mp h
-  obtain ⟨hnd, hdecl, hformals⟩ := checkSignatureNames_ok (Except.mapError_ok_h' hnames)
-  refine ⟨hnd, fun v hv => hdecl v ?_, hformals⟩
+  obtain ⟨hnd, hdecl⟩ := checkSignatureNames_ok (Except.mapError_ok_h' hnames)
+  refine ⟨hnd, fun v hv => hdecl v ?_⟩
   rw [LExpr.LMonoTys.freeVars_append]
   exact hv
 
@@ -2564,25 +2546,17 @@ private theorem Procedure.typeCheckIn_alphaVariant {C : Expression.TyContext}
   exact List.mem_append_right _ hv
 
 /-- The renaming of the reserved type parameters of a procedure `Procedure.typeCheckIn` accepts
-    has distinct type parameters, declares every type variable of its signature and has no
-    parameter named like a function. -/
+    has distinct type parameters and declares every type variable of its signature. -/
 private theorem Procedure.typeCheckIn_renamed_headerNames {C : Expression.TyContext}
     {Env Env' : Expression.TyEnv} {p : Program} {proc proc' : Procedure}
     {md : MetaData Expression}
     (h : Procedure.typeCheckIn sc ps C Env p proc md = .ok (proc', Env')) :
     (Procedure.renamedForCheck C Env proc).header.typeArgs.Nodup ∧
-      (Procedure.renamedForCheck C Env proc).header.SigDeclared ∧
-      ∀ id ∈ (Procedure.renamedForCheck C Env proc).header.inputs.keys ++
-          (Procedure.renamedForCheck C Env proc).header.outputs.keys,
-        id.name ∉ C.functions := by
-  obtain ⟨hnd, hdecl, hformals⟩ := Procedure.typeCheckIn_headerNames h
+      (Procedure.renamedForCheck C Env proc).header.SigDeclared := by
+  obtain ⟨hnd, hdecl⟩ := Procedure.typeCheckIn_headerNames h
   obtain ⟨-, ren, hren, heq⟩ := Procedure.typeCheckIn_alphaVariant h
-  obtain ⟨hnd', hdecl'⟩ := Procedure.renameTypeArgs_sigDeclared hren.1 hnd hdecl
-  obtain ⟨-, hkIn, hkOut⟩ := Procedure.renameTypeArgs_names proc ren
   rw [heq]
-  refine ⟨hnd', hdecl', ?_⟩
-  rw [hkIn, hkOut]
-  exact hformals
+  exact Procedure.renameTypeArgs_sigDeclared hren.1 hnd hdecl
 
 /-- The type parameters of a procedure `Procedure.typeCheckIn` accepts are distinct. -/
 theorem Procedure.typeCheckIn_typeArgs_nodup {scope progSigs : Thunk (Std.HashSet String)}
@@ -2633,10 +2607,10 @@ theorem Procedure.typeCheckIn_sound (scope progSigs : Thunk (Std.HashSet String)
       · exact hnot (List.mem_append_left _ (List.mem_append_right _ hf))
   have htn := Procedure.mem_procTyNames_of_renamed
     (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env) proc (fun _ => procAnnotTys proc)
-  obtain ⟨hnd, hdecl, hformals⟩ := Procedure.typeCheckIn_renamed_headerNames h
+  obtain ⟨hnd, hdecl⟩ := Procedure.typeCheckIn_renamed_headerNames h
   exact ⟨_, (Procedure.typeCheckIn_alphaVariant h).2,
     Procedure.typeCheckCore_sound C Env Env' p _ proc' md (Procedure.typeCheckIn_core_ok h) hcov
-      htn hP hnd hdecl hformals h_env h_fac h_closed h_mono h_aliasNames hsigs hSr
+      htn hP hnd hdecl h_env h_fac h_closed h_mono h_aliasNames hsigs hSr
       (Procedure.renameReservedTypeArgs_typeArgs_allowed _ proc _)⟩
 
 /-- Input soundness for procedures: a procedure the checker accepts satisfies `ProcHasType` in
@@ -2686,12 +2660,12 @@ theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet 
     (h_known : AmbientTypesKnown C.knownTypes Env) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
       Env.context.dealias.types proc' ∧
-    ProcNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions) proc' :=
+    ProcNamesWF (p.resolveSigs Env.context.aliases) proc' :=
   have hnames := Procedure.typeCheckIn_renamed_headerNames h
   have htn := Procedure.mem_procTyNames_of_renamed
     (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env) proc (fun _ => procAnnotTys proc)
   Procedure.typeCheckCore_sound_output C Env Env' p _ proc' md (Procedure.typeCheckIn_core_ok h)
-    hcov htn hP hnames.1 hnames.2.1 hnames.2.2 h_env h_fac h_resolved h_mono h_aliasNamesFresh
+    hcov htn hP hnames.1 hnames.2 h_env h_fac h_resolved h_mono h_aliasNamesFresh
     h_sigsFixed h_arrow h_lit h_substRange h_closed h_known
 
 /-- Output soundness for procedures: the returned procedure is well typed over the alias-resolved
@@ -2718,7 +2692,7 @@ theorem Procedure.typeCheck_sound_output
     (h_known : AmbientTypesKnown C.knownTypes Env) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
       Env.context.dealias.types proc' ∧
-    ProcNamesWF (p.resolveSigs Env.context.aliases) (· ∈ C.functions) proc' :=
+    ProcNamesWF (p.resolveSigs Env.context.aliases) proc' :=
   Procedure.typeCheckIn_sound_output _ _ C Env Env' p proc proc' md h
     (scopeTyNameThunk_cover C Env) (procSigTyNameThunk_cover p) h_env h_fac h_resolved h_mono
     h_aliasNamesFresh h_sigsFixed h_arrow h_lit h_substRange h_closed h_known
@@ -2784,7 +2758,7 @@ theorem Procedure.typeCheckIn_noUndeclaredVars (scope progSigs : Thunk (Std.Hash
     ∀ v, v ∈ LMonoTys.freeVars proc.header.inputs.values ++
             LMonoTys.freeVars proc.header.outputs.values →
         v ∈ proc.header.typeArgs :=
-  (Procedure.typeCheckIn_headerNames h).2.1
+  (Procedure.typeCheckIn_headerNames h).2
 
 /-- Every parameter type of the procedure `Procedure.typeCheckIn` returns is
     an instance of a registered type. -/
@@ -2864,7 +2838,7 @@ theorem Procedure.typeCheckIn_forwardCalleeSigResolved
   exact Procedure.typeCheckCore_forwardCalleeSigResolved program Ccaller Envcaller Envcaller'
     _ caller' mdcaller Ccallee Envcallee Envcallee' callee callee' mdcallee calleeName ren
     (Procedure.typeCheckIn_core_ok hcaller) hP
-    (Procedure.typeCheckIn_renamed_headerNames hcaller).2.1
+    (Procedure.typeCheckIn_renamed_headerNames hcaller).2
     hcalled' hfind hren.1 hcalleeCore hgrow
     hnoCalleeOnlyAliasIsCallerKnownType hcalleeOnlyAliasDeclared h_env h_fac h_closed
 
