@@ -18,6 +18,9 @@ import all Init.Data.Repr
 * `Nat.toString_injective` — decimal `toString` on `Nat` is injective
 * `listCharToNat?_roundtrip` — parsing the decimal digits of `n` recovers `n`
 * `isPrefixOf_append_self` — a list is a prefix of itself appended with any suffix
+* `String.startsWith_append_self`, `String.startsWith_append_of_startsWith` — appending keeps
+  the prefixes a string starts with; `String.length_le_of_startsWith` — a prefix is no longer
+  than the string
 * `hexVal_hexDigit` — reading back a hex digit recovers the value it names
 * `isHexDigit_hexDigit` — every character `hexDigit` produces is a hex digit
 * `char_toNat_lt` — every code point is below `0x110000`
@@ -119,6 +122,27 @@ theorem isPrefixOf_append_self (pfx sfx : List Char) :
   rw [List.isPrefixOf_iff_prefix]
   exact List.prefix_append pfx sfx
 
+
+/-! ### String prefixes -/
+
+/-- A string starts with itself followed by anything. -/
+theorem String.startsWith_append_self (s t : String) : (s ++ t).startsWith s = true := by
+  rw [String.startsWith_string_iff, String.toList_append]
+  exact List.prefix_append _ _
+
+/-- Appending to a string keeps every prefix it starts with. -/
+theorem String.startsWith_append_of_startsWith {s p : String} (t : String)
+    (h : s.startsWith p = true) : (s ++ t).startsWith p = true := by
+  rw [String.startsWith_string_iff] at h ⊢
+  rw [String.toList_append]
+  exact h.trans (List.prefix_append _ _)
+
+/-- A string is at least as long as every prefix it starts with. -/
+theorem String.length_le_of_startsWith {s p : String} (h : s.startsWith p = true) :
+    p.length ≤ s.length := by
+  rw [String.startsWith_string_iff] at h
+  have := h.length_le
+  simpa [String.length] using this
 
 /-! ### `listCharToNat?` roundtrip -/
 

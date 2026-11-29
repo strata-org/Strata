@@ -194,18 +194,18 @@ structure Naming where
   defPrefix : String := "$__vc"
   deriving Inhabited, Repr
 
+/-- `c`, with `grow` put in front of it until none of `names` contains it, at most `fuel`
+    times. -/
+def Naming.pick (names : List String) (grow : String) : Nat → String → String
+  | 0, c => c
+  | fuel + 1, c => if names.any (·.contains c) then pick names grow fuel (grow ++ c) else c
+
 /-- The defaults `@` and `$__vc`, each lengthened (`@@`, …; `$$__vc`, …) until none of
     `names` contains it. -/
 def Naming.avoiding (names : List String) : Naming :=
-  let occursIn := fun (pat s : String) => (s.splitOn pat).length > 1
   -- Longer than every name, a candidate occurs in none.
   let bound := names.foldl (fun n s => max n s.length) 0 + 1
-  let pick := fun (base grow : String) => Id.run do
-    let mut c := base
-    for _ in [0:bound] do
-      if names.any (occursIn c) then c := grow ++ c else break
-    return c
-  { sep := pick "@" "@", defPrefix := pick "$__vc" "$" }
+  { sep := Naming.pick names "@" bound "@", defPrefix := Naming.pick names "$" bound "$__vc" }
 
 /-- The passive variable name for the `n`-th incarnation of `x`, e.g. `x@3`. -/
 def incarnate [ToString P.Ident] [HasIdent P] (nm : Naming) (x : P.Ident) (n : Nat) :

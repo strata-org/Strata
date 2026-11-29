@@ -991,16 +991,32 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
     for the program without its procedures (`evalProgramDecls`, the evaluation symbolic mode
     runs, done once); the axioms, `distinct` declarations and procedures are kept in place, so
     the `distinct` groups `evalProgramDecls` returns are not used; each lemma becomes the
-    obligation unit of its obligation. -/
-def declObligationsProgram (options : VerifyOptions) (program : Program)
+    obligation unit of its obligation.
+
+    Also returns the `$__` prefixes (`Program.collectIdentPrefixes`) of the lemmas' obligation
+    units: stating a lemma's obligation opens its outermost `forall`s into free variables named
+    after their binders (`Program.eval`), and binder names are not internal names of the input
+    (`Program.internalNames`). -/
+private def declObligationsProgramWithPrefixes (options : VerifyOptions) (program : Program)
     (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
-    Except Message (Program × Statistics) := do
+    Except Message (Program × Statistics × List String) := do
   let lemmaSource : Program :=
     { decls := program.decls.filter fun d => match d with | .proc _ _ => false | _ => true }
   let (decls, _, lemmaObls, stats) ← evalProgramDecls options lemmaSource moreFns
   match WP.declObligationsProgramWith { decls := decls } lemmaObls.toList program with
-  | .ok p => return (p, stats)
+  | .ok p =>
+    -- The obligation units are few and small next to the procedures, so collecting their
+    -- prefixes costs little.
+    let units : Program := { decls := lemmaObls.toList.map fun ob => WP.lemmaUnit ob.label ob }
+    return (p, stats, units.collectIdentPrefixes)
   | .error e => throw (Message.fromString e)
+
+/-- `declObligationsProgramWithPrefixes` without the prefixes of the obligation units. -/
+def declObligationsProgram (options : VerifyOptions) (program : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    Except Message (Program × Statistics) := do
+  let (p, stats, _) ← declObligationsProgramWithPrefixes options program moreFns
+  return (p, stats)
 
 /-- The declaration phase of a program, then its WP phase, then its SSA phase. -/
 def wpSSAProgram (options : VerifyOptions) (program : Program)
@@ -1106,11 +1122,25 @@ private def markOnlyChecks (counts : Std.HashMap String Nat) (p : Procedure) : P
     fails a fact `SymExec.failedRequires` checks (a CFG body with a loop fails `noCFGCycles`), or,
     naming the procedure and the reason, if a procedure's run is incomplete
     (`symExecIncomplete`, such as the path limit or a path that stopped); no obligations are
-    produced then. -/
-def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
+    produced then.
+
+    Also returns the `$__` prefixes (`Program.collectIdentPrefixes`) of the lemma blocks, the one
+    part of the output that brings in term names neither the input nor `exploreProc` chose:
+    stating a lemma's obligation opens its outermost `forall`s into free variables named after
+    their binders (`Program.eval`), and binder names are not internal names of the input
+    (`Program.internalNames`). Every other name of the output is the input's or a symbol
+    `exploreProc` makes (`SymExec.mkSym`), and every other type variable the input's or one under
+    `Lambda.callTyVarPrefix`, which the evaluator gives a type parameter a call does not determine
+    when it unfolds a function's body (`LFunc.instanceSubst`). So these prefixes, the input's,
+    `SymExec.defaultSymPrefix` and `Lambda.callTyVarPrefix` cover the output, given that no
+    factory function brings in a `$__` name of its own.
+
+    With `procNamesFree`, no name of the program starts with `SymExec.defaultSymPrefix`, so each
+    procedure's symbol prefix is chosen against the factory's names alone (`exploreProc`). -/
+private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (program : Program)
     (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
-    (policy : Option SymExec.MergePolicy := none) :
-    Except Message (Program × Statistics) := do
+    (policy : Option SymExec.MergePolicy := none) (procNamesFree : Bool := false) :
+    Except Message (Program × Statistics × List String) := do
   match SymExec.failedRequires program with
   | [] => pure ()
   | fs => throw (Message.fromString
@@ -1146,7 +1176,7 @@ def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
         let pol := policy.getD (SymExec.MergePolicy.ofMode options.symExecMode)
         let r := SymExec.exploreProc { simpFuel := postEvalEnv.exprEnv.config.fuel,
                                        maxPaths := some symExecMaxPaths }
-          symExecMaxSteps symExecRunFuel F p fnNames s!"{idx}_" pol
+          symExecMaxSteps symExecRunFuel F p fnNames s!"{idx}_" pol procNamesFree
         match symExecIncomplete r with
         | some why =>
           -- The hint names the merge modes that merge more paths than the one in use.
@@ -1177,7 +1207,19 @@ def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
     ((#[] : Array (String × Expression.Expr)), 0, 0, (#[] : Array (Nat × List Statement)), stats)
   let oblProgram ← scopedObligationProgram program decls distincts
     (lemmaBlocks ++ procBlocks.toList)
-  return (oblProgram, stats)
+  -- Lemma blocks are few and small next to the procedures' trees, so collecting their prefixes
+  -- costs little.
+  let lemmaPrefixes :=
+    ({ decls := obligationProcs program 0 (lemmaBlocks.map (·.2)) } : Program).collectIdentPrefixes
+  return (oblProgram, stats, lemmaPrefixes)
+
+/-- `symExecObligationProgramWithPrefixes` without the prefixes of the lemma blocks. -/
+def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (policy : Option SymExec.MergePolicy := none) :
+    Except Message (Program × Statistics) := do
+  let (p, stats, _) ← symExecObligationProgramWithPrefixes options program moreFns policy
+  return (p, stats)
 
 /-- Convenience: type check then build obligation program. The program's lemmas keep their
     type parameters; the verification pipeline's opaque-type phase closes them. -/
@@ -2352,12 +2394,17 @@ def declObligationsPipelinePhase
                          .noPrecondsFromFuncs, .noNondetGuards,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles])
+    -- The output keeps the input's record and adds the prefixes of the lemmas' obligation
+    -- units and `Lambda.callTyVarPrefix`, the type variables evaluation gives a type parameter a
+    -- call does not determine when it unfolds a function's body (`LFunc.instanceSubst`), as in
+    -- the recursive axioms of the functions it emits.
     fun prog => do
-      let (prog', stats) ← Transform.liftDiag
-        (Core.declObligationsProgram options prog moreFns |>.mapError fun err =>
+      let (prog', stats, unitPrefixes) ← Transform.liftDiag
+        (declObligationsProgramWithPrefixes options prog moreFns |>.mapError fun err =>
           { err with message := s!"❌ Declaration error.\n{err.message}" })
       modify fun σ => { σ with statistics := σ.statistics.merge stats }
-      return (true, prog')
+      Transform.recordIdentPrefixes (Lambda.callTyVarPrefix :: unitPrefixes) prog
+        (pure (true, prog'))
 
 /-- The phases `--vcgen wp` runs in place of `symbolicEvalPipelinePhase`: the declaration phase,
     the WP phase, the SSA phase, then the loop that repeats beta reduction, guard forwarding, the
@@ -2395,13 +2442,17 @@ def symExecPipelinePhase
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
-    -- Its output carries names it does not choose, so the prefixes are collected again.
-    fun prog => Transform.recollectIdentPrefixes prog do
-      let (prog', stats) ← Transform.liftDiag
-        (Core.toSymExecObligationProgram options prog moreFns policy |>.mapError
-          fun err => { err with message := s!"❌ Symbolic execution error.\n{err.message}" })
-      modify fun σ => { σ with statistics := σ.statistics.merge stats }
-      return (true, prog')
+    -- It claims `SymExec.defaultSymPrefix`: when the program has no name with it, the explorer
+    -- skips collecting each procedure's names. The output records the input's prefixes, that one,
+    -- `Lambda.callTyVarPrefix` and the lemma blocks' (`symExecObligationProgramWithPrefixes` says
+    -- why these cover it), with no walk over the output.
+    fun prog => Transform.withClaimedPrefixes "symExec" [SymExec.defaultSymPrefix] prog
+      fun free => do
+        let (prog', stats, lemmaPrefixes) ← Transform.liftDiag
+          (symExecObligationProgramWithPrefixes options prog moreFns policy free |>.mapError
+            fun err => { err with message := s!"❌ Symbolic execution error.\n{err.message}" })
+        modify fun σ => { σ with statistics := σ.statistics.merge stats }
+        return (true, prog'.addIdentPrefixes (Lambda.callTyVarPrefix :: lemmaPrefixes))
   { p with spelling }
 
 /-- The passive VC pipeline phase (`--vcgen uwp/usp`): each procedure that is not an
@@ -2417,9 +2468,15 @@ def symExecPipelinePhase
     (`moreFns`, which `verifyPipeline` seeds it with), so no pipeline can leave them out. -/
 def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : PipelinePhase where
   maintainsIdentPrefixes := true
-  -- Its output carries names it chooses away from the program's, so the prefixes are collected
-  -- again.
-  transform prog := Transform.recollectIdentPrefixes prog do
+  -- The names it introduces are incarnations `x@n` and renamed declarations `x$u…` of the
+  -- program's names `x`, the lowering's labels (under
+  -- `Imperative.StructuredToUnstructured.s2uPrefix`) and labels extending them or starting with
+  -- a character other than `$__`'s (`$gT$…`, `$edge$…`, `$return`), and definitions under
+  -- `PassiveVCGen.Naming.defPrefix` (`$__vc`, or a longer prefix without `$__`). An extension of a
+  -- name starts with every prefix that name does, so the output records the input's prefixes
+  -- and these two, with no walk over the output.
+  transform prog := Transform.recordIdentPrefixes
+      [Imperative.StructuredToUnstructured.s2uPrefix, ({} : PassiveVCGen.Naming).defPrefix] prog do
     let F ← Transform.getFactory
     let prog' ← Transform.liftDiag
       (PassiveVC.passiveVCProgram (PassiveVC.vcModeToMethod vcMode) prog

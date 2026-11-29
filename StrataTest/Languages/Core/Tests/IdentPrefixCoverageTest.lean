@@ -42,9 +42,20 @@ private def examples : IO (List (String × Core.Program)) := do
       out := out ++ [(path, ← parseText path text)]
   return out
 
-/-- The programs checked: the shipped examples and 40 random programs. -/
+/-- Lemmas whose bound variables are in the `$__` namespace: stating a lemma's obligation opens
+    them into free variables named after them, which are not names of the input. -/
+private def lemmaBindersText : String := "program Core;
+lemma [L1] <a>: (forall $__u : a :: forall $__v : a :: $__u == $__u);
+lemma [L2] ($__q : int, $__w : bool): int.ge(int.mul($__q, $__q), 0);
+procedure P(x : int, out r : int) {
+  if (int.gt(x, 0)) { r := x; } else { r := int.sub(1, x); }
+  assert [pos]: int.gt(r, 0);
+};"
+
+/-- The programs checked: the shipped examples, lemmas with `$__` binders, and 40 random
+    programs. -/
 private def programs : IO (List (String × _root_.Core.Program)) := do
-  return (← examples) ++
+  return (← examples) ++ [("lemma binders", ← parseText "lemmaBinders" lemmaBindersText)] ++
     (List.range 40).map fun seed => (s!"random {seed}", _root_.Core.RandomPrograms.generate seed)
 
 /-- Run `phases` on `p` one by one, as `runTransformsRecording` does, and return a line for each

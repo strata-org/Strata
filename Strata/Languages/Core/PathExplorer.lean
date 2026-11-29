@@ -1169,14 +1169,18 @@ private def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
     complete.
 
     The caller passes the factory; for SMT-encodable obligations it should be the program's
-    factory with `inline` functions removed (`Core.Simplify.withoutInline`). -/
+    factory with `inline` functions removed (`Core.Simplify.withoutInline`).
+
+    With `procNamesFree`, the caller vouches that no name of `p` starts with `defaultSymPrefix`
+    (as `Transform.withClaimedPrefixes` tells a pass that claims it), and the prefix is chosen
+    against `extraNames` alone. -/
 def exploreProc (cfg : ExploreCfg) (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams)
     (p : Procedure) (extraNames : List String := []) (tag : String := "")
-    (pol : MergePolicy := .never) : Result :=
+    (pol : MergePolicy := .never) (procNamesFree : Bool := false) : Result :=
   -- `tag` extends the chosen prefix (still a prefix no name starts with), so callers can keep
   -- symbols of different procedures apart; `extraNames` are further names to avoid (e.g. the
   -- factory's functions).
-  let names := extraNames ++ procNames p
+  let names := if procNamesFree then extraNames else extraNames ++ procNames p
   let cfg := { cfg with pre := choosePrefix names ++ tag }
   letI := symLang cfg
   -- An in-out parameter is bound once (its input symbol).

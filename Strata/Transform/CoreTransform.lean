@@ -284,9 +284,10 @@ def incrementStat (key : String) (n : Nat := 1) : CoreTransformM Unit :=
     prefixes of `p` (`Program.knownIdentPrefixes`) and `pfxs` to those of its output
     (`Program.addIdentPrefixes`), so that the output's recorded prefixes keep covering its
     internal names (`Program.identPrefixesCovered`), also when `t` builds its output from
-    scratch. It does not look at whether `p` already uses `pfxs`: a pass that numbers its names
+    scratch. It does not look at whether `p` already uses `pfxs`. A pass that numbers its names
     without looking at the program's uses it, with a TODO saying where it must generate them
-    freshly instead. -/
+    freshly instead; so does a pass that avoids the program's names by a check a prefix cannot
+    stand for (passive VC generation's names avoid every name that contains them). -/
 @[expose] def recordIdentPrefixes (pfxs : List String) (p : Program)
     (t : CoreTransformM (Bool × Program)) : CoreTransformM (Bool × Program) := do
   let (changed, p') ← t

@@ -147,6 +147,7 @@ import Strata.Languages.Core.CoreGenProps
 import Strata.Languages.Core.VerifierSlicingProofs
 import Strata.Languages.Core.WPRewritePipelineProofs
 import Strata.DL.Imperative.PathConditionHoldsProps
+import Strata.DL.Imperative.PassiveVCGenProps
 import Strata.Languages.GOTO
 
 /- DDM -/

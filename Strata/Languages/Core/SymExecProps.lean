@@ -10,6 +10,7 @@ public import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 public import Strata.DL.Lambda.Denote.Assumptions
 public import Strata.DL.Imperative.InterpreterCFG
 import Strata.DL.Lambda.LExprProps
+import Strata.Util.StringProps
 import all Strata.DL.Imperative.InterpreterCFG
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.Denote.Assumptions
@@ -19,6 +20,7 @@ import all Strata.DL.Imperative.Interpreter
 
 * `choosePrefix_fresh`: symbols never collide with the procedure's own names.
 * `choosePrefix_startsWith`: the chosen prefix starts with the base it was chosen from.
+* `mkSym_startsWith`: every symbol of a run is named under `defaultSymPrefix`.
 * `symEval_denote`: `symEval`'s result has the type and denotation of its input.
 * `symEval_agrees_concrete`: `symEval` and the concrete evaluator agree up to denotation.
 * `forkBranch_outcomes`: every outcome of `branch` extends the path condition by the guard it
@@ -50,13 +52,6 @@ open Imperative Lambda
 public section
 
 /-! ## Symbol prefixes -/
-
-/-- A string starts only with prefixes no longer than itself. -/
-private theorem length_le_of_startsWith {s p : String} (h : s.startsWith p = true) :
-    p.length ≤ s.length := by
-  rw [String.startsWith_string_iff] at h
-  have := h.length_le
-  simpa [String.length] using this
 
 /-- The fold computing the longest name never decreases its accumulator. -/
 private theorem le_foldl_max (l : List String) (a : Nat) :
@@ -90,7 +85,7 @@ private theorem choosePrefix_go_fresh (names : List String) (bound : Nat)
     simp only [choosePrefix.go]
     cases h : n.startsWith p with
     | false => exact h
-    | true => have := length_le_of_startsWith h; have := hb n hn; omega
+    | true => have := String.length_le_of_startsWith h; have := hb n hn; omega
   | succ k ih =>
     intro p hp n hn
     generalize hq : choosePrefix.go names (k + 1) p = q
@@ -136,6 +131,19 @@ theorem choosePrefix_startsWith (names : List String) (base : String := defaultS
   refine choosePrefix_go_startsWith names base _ base ?_
   rw [String.startsWith_string_iff]
   exact List.prefix_refl _
+
+/-- Every symbol a run makes (`mkSym` under the prefix `exploreProc` chooses, extended by the
+    caller's tag) is a typed free variable whose name starts with `defaultSymPrefix`. -/
+theorem mkSym_startsWith (names : List String) (tag : String) (k : Nat) (ty : LMonoTy)
+    (name : String) :
+    ∃ x : CoreIdent, mkSym (choosePrefix names ++ tag) k ty name = .fvar symExecLoc x (some ty) ∧
+      x.name.startsWith defaultSymPrefix = true := by
+  have h := String.startsWith_append_of_startsWith tag (choosePrefix_startsWith names)
+  refine ⟨_, rfl, ?_⟩
+  split
+  · exact String.startsWith_append_of_startsWith _ h
+  · exact String.startsWith_append_of_startsWith _ (String.startsWith_append_of_startsWith _
+      (String.startsWith_append_of_startsWith _ h))
 
 /-! ## The symbolic evaluator -/
 

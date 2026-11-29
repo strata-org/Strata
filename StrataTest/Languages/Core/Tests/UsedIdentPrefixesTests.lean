@@ -434,6 +434,16 @@ info: recorded: (some [$__x])
 #eval runPhases [Core.typeCheckPipelinePhase .quiet, Core.symbolicEvalPipelinePhase .quiet]
   (Core.getProgram doublingPgm).fst
 
+/-- Runs `phases` on `p` and prints the warnings, the record and whether it covers the output's
+    internal names (`Program.identPrefixesCovered`). -/
+private def runPhasesCovered (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  match ← (Core.runTransforms p phases).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
+    IO.println s!"covered: {p'.identPrefixesCovered}"
+
 /-- A CFG body whose entry block `h` is a loop header, so a jump target, with a nondeterministic
     `goto` after the loop. -/
 def hoistEntryPgm :=
@@ -457,12 +467,104 @@ info: recorded: (some [$__cfgLoopElim, $__nondet])
 covered: true
 -/
 #guard_msgs in
-#eval show IO Unit from do
-  match ← (Core.runTransforms (Core.getProgram hoistEntryPgm).fst
-      [Core.typeCheckPipelinePhase .quiet, Core.hoistNondetChoicesPipelinePhase]).toBaseIO with
-  | .error e => IO.println e.message
-  | .ok (p', _) =>
-    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
-    IO.println s!"covered: {p'.identPrefixesCovered}"
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.hoistNondetChoicesPipelinePhase]
+  (Core.getProgram hoistEntryPgm).fst
+
+/-- A procedure with a branch and a lemma whose binder is in the `$__` namespace. The binder is
+    not a name of the program, so type checking does not record its prefix. -/
+private def lemmaBinderPgm :=
+#strata
+program Core;
+lemma [sq] ($__q : int): int.ge(int.mul($__q, $__q), 0);
+procedure P(x : int, out r : int) {
+  if (int.gt(x, 0)) { r := int.add(x, 1); } else { r := int.sub(1, x); }
+  assert [pos]: int.gt(r, 0);
+};
+#end
+
+-- The path explorer records its symbols' prefix `$__sym` and the evaluator's `$__callty` without
+-- walking its output. Stating the lemma opens its `forall` into a free variable named after the
+-- binder, so the prefix of that variable, collected from the lemma's block alone, is recorded
+-- too.
+/--
+info: recorded: (some [$__callty, $__q, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
+  (Core.getProgram lemmaBinderPgm).fst
+
+-- The same with the paths kept apart.
+/--
+info: recorded: (some [$__callty, $__q, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet,
+    Core.symExecPipelinePhase .quiet (policy := some .never)]
+  (Core.getProgram lemmaBinderPgm).fst
+
+-- Passive VC generation records the lowering's prefix `$__s2u_` and its definitions' prefix
+-- `$__vc` without walking its output.
+/--
+info: recorded: (some [$__s2u_, $__vc])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet,
+    Core.passiveVCPipelinePhase .uwp []]
+  (Core.getProgram lemmaBinderPgm).fst
+
+-- `Naming.avoiding` lengthens a candidate that a name contains anywhere, not only at its start.
+#guard let n := Imperative.PassiveVCGen.Naming.avoiding ["ab$__vcx", "a@b"]
+  (n.sep, n.defPrefix) == ("@@", "$$__vc")
+#guard let n := Imperative.PassiveVCGen.Naming.avoiding ["x", "y"]
+  (n.sep, n.defPrefix) == ("@", "$__vc")
+
+/-- A program variable whose name contains `$__vc` and is assigned twice: passive VC generation
+    incarnates it (`$__vcx@1`, …) and lengthens its definitions' prefix to `$$__vc`. -/
+private def passiveNamesPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var $__vcx : int := x;
+  if (int.gt(x, 0)) { $__vcx := int.add($__vcx, 1); } else { $__vcx := int.sub(1, x); }
+  r := $__vcx;
+  assert [pos]: int.gt(r, 0);
+};
+#end
+
+-- The incarnations extend the program's `$__vcx`, which type checking records, and no definition
+-- is in the `$__` namespace, so the record covers the output.
+/--
+info: recorded: (some [$__s2u_, $__vc, $__vcx])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet,
+    Core.passiveVCPipelinePhase .uwp []]
+  (Core.getProgram passiveNamesPgm).fst
+
+/-- A program variable under the explorer's prefix `$__sym`. -/
+private def symClashPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var $__sym0_r : int := int.add(x, 1);
+  if (int.gt(x, 0)) { r := $__sym0_r; } else { r := int.sub(1, x); }
+  assert [pos]: int.gt(r, 0);
+};
+#end
+
+-- The program uses the prefix the path explorer claims, so the phase warns and chooses its
+-- symbols' prefix against the procedure's names; the record covers the output.
+/--
+info: [warning] symExec: the program uses names starting with '$__sym', which overlaps the prefixes '$__sym' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__callty, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
+  (Core.getProgram symClashPgm).fst
 
 end Strata.UsedIdentPrefixesTests
