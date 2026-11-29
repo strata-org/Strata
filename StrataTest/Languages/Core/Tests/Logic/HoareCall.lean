@@ -9,13 +9,13 @@ import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import Strata.Languages.Core.Logic.HoareCall
 import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core.Analysis.ProcedureCorrectnessProps
-import Strata.Languages.Core.BitVecEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.DL.Lambda.LExprEvalProps
 import Strata.DL.Lambda.Denote.LExprDenote
 import Strata.DL.Lambda.Denote.LExprDenoteProps
 import StrataDDM.Integration.Lean.HashCommands
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 
 /-! # Hoare logic for Core procedure calls
 

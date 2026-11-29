@@ -7,7 +7,7 @@
 import Strata.Languages.Core
 import Strata.Languages.Core.Logic.LangDef
 import Strata.Languages.Core.InstWellFormedSemanticsEval
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Imperative.Logic.TerminationProps
 import Strata.DL.Imperative.Analysis.Verdict
 import Strata.DL.Imperative.Logic.ProgramEntries
