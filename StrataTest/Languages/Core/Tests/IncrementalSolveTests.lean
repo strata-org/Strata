@@ -3185,11 +3185,12 @@ walked big: [x@1], generated [$__cse.0]
 
 /-! ### The default order of `--vcgen symexec:per-path`, printed and given back, is the same run
 
-`--display-phases` under `--vcgen symexec:per-path` prints common subexpression elimination as
-`commonSubexprElim:minTreeSize=100000`, the bound that order gives it. That order, given back to
+`--display-phases` under `--vcgen symexec:per-path` prints an order without common
+subexpression elimination: the path explorer names values itself. That order, given back to
 `--phases` (resolved by `resolvePhases`), runs the same phases as `--vcgen symexec:per-path`:
-`hoistedTerm`, whose terms are small, gets no generated name either way. The same list with a
-bare `commonSubexprElim` is unbounded and names the repeated term `f(x + 1)`. -/
+`hoistedTerm` gets no generated name either way. The same list with `commonSubexprElim` after
+`betaReduce` does not compose: CSE requires `noInits`, which the explorer's output, declaring
+its symbols, does not have. -/
 
 private def perPath : VerifyOptions := { VerifyOptions.quiet with vcgen := .symexec .never }
 
@@ -3209,7 +3210,7 @@ private def pipelineOf (names : List String) :
   | .ok ps => (Core.ValidatedPipeline.ofList ps).toOption
   | .error _ => none
 
-#guard (printedOrder perPath).contains "commonSubexprElim:minTreeSize=100000"
+#guard !(printedOrder perPath).any (·.startsWith "commonSubexprElim")
 #guard (printedOrder perPath).contains "symExec:per-path"
 #guard (pipelineOf (printedOrder perPath)).isSome
 
@@ -3229,14 +3230,8 @@ walked big: [$__sym0_x_0]
 #guard_msgs in
 #eval modelNames (parse hoistedTerm) (pipeline := pipelineOf (printedOrder perPath))
 
-/--
-info: per-obligation big: [$__sym0_x_0], generated [$__cse.0]
-incremental big: [$__sym0_x_0], generated [$__cse.0]
-walked big: [$__sym0_x_0], generated [$__cse.0]
--/
-#guard_msgs in
-#eval modelNames (parse hoistedTerm) (pipeline := pipelineOf ((printedOrder perPath).map
-  fun n => if n.startsWith "commonSubexprElim" then "commonSubexprElim" else n))
+#guard (pipelineOf ((printedOrder perPath).flatMap
+  fun n => if n == "betaReduce" then [n, "commonSubexprElim"] else [n])).isNone
 
 /-! ### A goal the solver cannot be told fails alone, inside the walk
 

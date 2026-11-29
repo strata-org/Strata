@@ -9,7 +9,6 @@ public import Strata.Languages.Core.AbstractionMarkers
 public import Strata.Languages.Core.Interpreter
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.ProgramFact
-public import Strata.Languages.Core.JoinValueNames
 
 /-! # Symbolic execution on the monadic interpreter
 
@@ -41,21 +40,29 @@ abbrev symExecLoc : ExprSourceLoc := ExprSourceLoc.synthesized "symexec"
     procedure uses starts with it (`choosePrefix`). -/
 def defaultSymPrefix : String := "$__sym"
 
+/-- The default of `ExploreCfg.nameAbove`: an assigned value whose tree has more than this many
+    nodes gets a name. A value that copies itself (`r := r + r`) then stays within about twice
+    this size however often it is copied. Smaller values stay inline, where the evaluator can
+    still fold them and the explorer can still decide guards over them syntactically
+    (`pcContains`, `pcRefutes`). -/
+def defaultNameAbove : Nat := 16
+
 /-- Run configuration. -/
 structure ExploreCfg where
   /-- Fuel for `LExpr.eval` (the simplification fuel, independent of the run fuel); by default
       the default of `Lambda.EvalConfig.fuel`. -/
   simpFuel : Nat := ({ factory := Lambda.Factory.default } : Lambda.EvalConfig CoreLParams).fuel
-  /-- The symbol prefix: a name that starts with it is a symbol the run created for an input or
-      a havoc; no program name starts with it (`exploreProc`, `choosePrefix_fresh`). -/
+  /-- The symbol prefix: a name that starts with it is a symbol the run created, for an input,
+      a havoc, or a value it named (`PathState.defs`); no program name starts with it
+      (`exploreProc`, `choosePrefix_fresh`). -/
   pre : String := defaultSymPrefix
-  /-- The prefix of the symbols that name merged values at joins (`nameJoinValues`); no program
-      name starts with it either, and neither it nor `pre` starts with the other. -/
-  joinPre : String := defaultJoinPrefix
   /-- A bound on the paths of a run: once more than this many paths exist (finished, or still
       to be explored), the explorer explores no further and the paths left are `overPathLimit`
       (`explore`). `none` sets no bound. -/
   maxPaths : Option Nat := none
+  /-- An assigned value whose tree has more than this many nodes is named by a fresh symbol
+      (`nameValue`); by default `defaultNameAbove`. -/
+  nameAbove : Nat := defaultNameAbove
 
 /-- Whether `x` is a symbol: its name starts with `pre`. Decided from the name alone, since the
     evaluator does not see the path state; `exploreProc` chooses `pre` so that no name the
@@ -74,8 +81,6 @@ def mkSym (pre : String) (k : Nat) (ty : LMonoTy) (name : String := "") : Expres
 /-- The shortest extension of `base` (by default `defaultSymPrefix`) by underscores that no name
     in `names` starts with. The fuel, one more than the longest name's length, suffices: a name
     starts only with prefixes no longer than itself. -/
--- TODO: prove that `choosePrefix names base` starts with `base`, which recognising join symbols
--- by name (`isJoinValueName`: `joinDefSym?`, `Core.pruneUnusedDefinitions`) relies on.
 def choosePrefix (names : List String) (base : String := defaultSymPrefix) : String :=
   let maxLen := names.foldl (fun m n => max m n.length) 0
   let rec go : Nat → String → String
@@ -91,7 +96,7 @@ def choosePrefix (names : List String) (base : String := defaultSymPrefix) : Str
     not bind. -/
 def symEval (cfg : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
     (e : Expression.Expr) : Option Expression.Expr :=
-  -- Checked on the input, not the result: stored values mention only symbols and join symbols
+  -- Checked on the input, not the result: stored values mention only symbols
   -- (every stored value is built from `symEval` results, fresh symbols, merge `if`s and join
   -- symbols), so the result mentions a program variable only if `e` mentions one the store does
   -- not bind. This keeps the check proportional to `e` rather than to the (growing) stored
@@ -140,14 +145,93 @@ inductive Choice where
   | sym (x : Expression.Expr)
   | merge (guard : Expression.Expr) (thenChoices elseChoices : List Choice)
 
+/-- The definition of a symbol that names an assigned value (`nameValue`) or a value merged at
+    a join (`nameJoinValues`): `sym`, a fresh symbol of the run annotated with its type, stands
+    for `value`, which mentions only inputs, havocs and the symbols of older definitions. -/
+structure Def where
+  sym : Expression.Expr
+  value : Expression.Expr
+  /-- The counter value (`PathState.next`) `sym` was numbered with. Along a path, a definition
+      made after another has a larger one. -/
+  idx : Nat
+
+/-- The path's named values, for reuse (`nameValue`): by `LExpr.hashExpr` of the value (which
+    ignores metadata), the type, value and symbol of each definition with that hash. -/
+abbrev Memo : Type :=
+  Std.TreeMap UInt64 (List (LMonoTy × Expression.Expr × Expression.Expr)) compare
+
+/-- The symbol of type `ty` that `m` records for a value equal to `v` up to metadata
+    (`LExpr.beqIgnoringMetadataFast`, the equality the evaluator folds `==` by), if any. -/
+def Memo.find? (m : Memo) (ty : LMonoTy) (v : Expression.Expr) : Option Expression.Expr :=
+  ((m.getD (LExpr.hashExpr v) []).find? fun (ty', v', _) =>
+    ty' == ty && v'.beqIgnoringMetadataFast v).map (·.2.2)
+
+/-- `m` recording the symbol `t` of type `ty` for the value `v`. -/
+def Memo.insert (m : Memo) (ty : LMonoTy) (v t : Expression.Expr) : Memo :=
+  let h := LExpr.hashExpr v
+  Std.TreeMap.insert m h ((ty, v, t) :: m.getD h [])
+
+/-- `m` recording the definition `d`, if its symbol carries a type annotation (as every symbol
+    `mkSym` builds does). -/
+def Memo.insertDef (m : Memo) (d : Def) : Memo :=
+  match d.sym with
+  | .fvar _ _ (some ty) => m.insert ty d.value d.sym
+  | _ => m
+
+/-- The symbol `m` records for a value equal to `v` up to metadata among the entries with hash
+    `h`, whatever their type: values equal up to metadata have the same type, since the equality
+    compares the type annotations of operators and free variables. -/
+def Memo.findValue? (m : Memo) (h : UInt64) (v : Expression.Expr) : Option Expression.Expr :=
+  ((m.getD h []).find? fun (_, v', _) => v'.beqIgnoringMetadataFast v).map (·.2.2)
+
+/-- One node of `Memo.rewrite`: the node `e`, whose hash is `h`, and `e'`, the node over the
+    rewritten children, whose hash is `h'` (`changed` when a child was rewritten). Returns the
+    hashes of the original and of the result, the result, and whether it differs from `e`: the
+    symbol the memo records for `e'`, else for `e`, else `e'`. -/
+def Memo.rewriteAt (m : Memo) (h h' : UInt64) (e e' : Expression.Expr) (changed : Bool) :
+    UInt64 × UInt64 × Expression.Expr × Bool :=
+  match (if changed then m.findValue? h' e' else none) <|> m.findValue? h e with
+  | some t => (h, LExpr.hashExpr t, t, true)
+  | none => (h, h', if changed then e' else e, changed)
+
+/-- The bottom-up pass of `Memo.rewrite`: the hash of `e` (`LExpr.hashExpr`), the hash of the
+    result, the result, and whether it differs from `e` (otherwise it is `e` itself). Applications,
+    `if`s and equations are rewritten below and looked up; other nodes (constants, variables,
+    abstractions and quantifiers, whose bodies have bound variables no memo value has) are kept
+    as they are. -/
+def Memo.rewriteGo (m : Memo) : Expression.Expr → UInt64 × UInt64 × Expression.Expr × Bool
+  | e@(.app md f a) =>
+    let (hf, hf', f', cf) := m.rewriteGo f
+    let (ha, ha', a', ca) := m.rewriteGo a
+    m.rewriteAt (LExpr.hashApp hf ha) (LExpr.hashApp hf' ha') e (.app md f' a') (cf || ca)
+  | e@(.ite md c t f) =>
+    let (hc, hc', c', cc) := m.rewriteGo c
+    let (ht, ht', t', ct) := m.rewriteGo t
+    let (hf, hf', f', cf) := m.rewriteGo f
+    m.rewriteAt (LExpr.hashIte hc ht hf) (LExpr.hashIte hc' ht' hf') e (.ite md c' t' f')
+      (cc || ct || cf)
+  | e@(.eq md x y) =>
+    let (hx, hx', x', cx) := m.rewriteGo x
+    let (hy, hy', y', cy) := m.rewriteGo y
+    m.rewriteAt (LExpr.hashEqExpr hx hy) (LExpr.hashEqExpr hx' hy') e (.eq md x' y') (cx || cy)
+  | e => let h := LExpr.hashExpr e; (h, h, e, false)
+
+/-- `e` with each application, `if` or equation the memo `m` records a symbol for (up to
+    metadata) replaced by that symbol, innermost first, so that a guard or assumption written
+    over a value the path named reads its symbol, as the store does. Visits each node once. -/
+def Memo.rewrite (m : Memo) (e : Expression.Expr) : Expression.Expr :=
+  if m.isEmpty then e else (m.rewriteGo e).2.2.1
+
 /-- An obligation from an `assert` or a `cover` (`kind`): its condition `cond` under the path
-    condition `pc` (newest first). -/
+    condition `pc` (newest first) and the definitions `defs` (newest first). -/
 structure Obl where
   kind : OblKind
   label : String
   pc : List (String × Expression.Expr)
   cond : Expression.Expr
   md : MetaData Expression
+  /-- The path's definitions before the check (`PathState.defs`), newest first. -/
+  defs : List Def := []
   /-- The path's record of choices before the check, newest first: the oracle a replay of this
       path consumes. -/
   choices : List Choice := []
@@ -175,6 +259,15 @@ structure PathState where
       has its declared type here, and that both branches of a join agree on it, so naming
       never skips a value for want of a type (`Result.joinValuesUnnamed` is 0). -/
   types : Std.TreeMap CoreIdent LMonoTy identCmp := {}
+  /-- The definitions of the symbols that name assigned values (`nameValue`) and merged values
+      (`nameJoinValues`) on this path, newest first. Kept apart from the path condition: each
+      defines a fresh symbol, so it constrains nothing else, and the obligation program
+      declares each by an `init` (`SymExec.newEntries`). -/
+  defs : List Def := []
+  /-- The values of `defs` by hash, so that naming a value equal to one the path already named
+      reuses its symbol (`nameValue`); every entry is the type, value and symbol of a definition
+      in `defs`. -/
+  memo : Memo := {}
 
 /-- One outcome of a path. -/
 inductive Out (α : Type) where
@@ -217,13 +310,14 @@ def pcRefutes (pc : List Expression.Expr) (c : Expression.Expr) : Bool :=
 /-- The conditions of a path condition, without their labels. -/
 def pcExprs (pc : List (String × Expression.Expr)) : List Expression.Expr := pc.map (·.2)
 
-/-- Add `c` to the path condition under `label`, the `assume`'s label, which the obligations
-    keep. Literal `true` under a label that is not an abstraction marker
+/-- Add `c`, over the path's named values (`Memo.rewrite`), to the path condition under
+    `label`, the `assume`'s label, which the obligations keep. Literal `true` under a label that is not an abstraction marker
     (`Core.isAbstractionMarker`), and `c` already present under the same label, are not added
     (both up to source locations); `c` present under another label is added again under this
     one. Literal `false` is added too; the path explorer then ends the path as infeasible after
     the step (`infeasibleStatus`, `PathExplorer.lean`). -/
 def assumeCond (label : String) (c : Expression.Expr) : ForkM Unit := fun _ st =>
+  let c := st.memo.rewrite c
   if (LExpr.isTrue _ c && !isAbstractionMarker label) ||
       st.pc.any (fun (l, d) => l == label && d.beqIgnoringMetadata c) then [(.ok (), st)]
   else [(.ok (), { st with pc := (label, c) :: st.pc })]
@@ -242,7 +336,7 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
   fun _ st =>
     [(.ok (), { st with segment := { kind, label := arg.label, pc := st.pc, cond := c,
                                      md := arg.metadata, choices := st.choices,
-                                     merged := st.merged } :: st.segment })]
+                                     merged := st.merged, defs := st.defs } :: st.segment })]
 
 /-- `ForkM`'s effects, for the symbolic language data of configuration `c` (the effects interface
     is indexed by the language data). `choose` names its symbol after `name`, the variable it
@@ -262,6 +356,9 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
       | .assert arg => do record .assert arg (← evalCond arg)
       | .cover arg => do record .cover arg (← evalCond arg)
     branch _ _ g := fun _ st =>
+      -- Over the path's named values (`Memo.rewrite`), bound once: a merge checks the two
+      -- entries by pointer (`isNegationOf`).
+      let g := st.memo.rewrite g
       if pcContains (pcExprs st.pc) g then [(.ok true, st)]
       else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
       else
@@ -284,13 +381,69 @@ def havocName : Imperative.Cmd Expression → String
   | .init x _ .nondet _ | .set x .nondet _ => x.name
   | _ => ""
 
+/-- Whether the tree of `e` has at most `n` nodes, counting every constructor (a quantifier's
+    trigger too). Visits at most `n + 1` nodes, so it costs no more than `n` however large `e`
+    is. -/
+def sizeAtMost (n : Nat) (e : Expression.Expr) : Bool := (go e n).isSome
+where
+  /-- The budget left after counting the nodes of `e` against `b`, if they fit. -/
+  go : Expression.Expr → Nat → Option Nat
+    | _, 0 => none
+    | .abs _ _ _ e, b + 1 => go e b
+    | .quant _ _ _ _ tr e, b + 1 => go tr b >>= go e
+    | .app _ f a, b + 1 => go f b >>= go a
+    | .ite _ c t f, b + 1 => go c b >>= go t >>= go f
+    | .eq _ x y, b + 1 => go x b >>= go y
+    | _, b + 1 => some b
+
+/-- The variable a base command assigns a deterministic value to (`x := e`, or `var x := e`), if
+    any. -/
+def detAssigned : Imperative.Cmd Expression → Option CoreIdent
+  | .init x _ (.det _) _ | .set x (.det _) _ => some x
+  | _ => none
+
+/-- Name the value `v` just assigned to variable `x`, when its tree has more than
+    `ExploreCfg.nameAbove` nodes and the path recorded `x`'s declared type `ty`
+    (`PathState.types`), not a type containing a function type: return the symbol of type `ty`
+    the path already defined as a value equal to `v` up to metadata (`PathState.memo`), if any,
+    leaving the state as it is; else the fresh symbol `t := mkSym cfg.pre st.next ty x`, moving
+    the counter on and adding the definition of `t` as `v` (`Def`) to the path's definitions
+    and its memo. Otherwise return `v`. Every later expression that reads `x` then mentions the
+    symbol, so a value that copies itself (`r := r + r`) stays small, as does its obligation,
+    and two variables given equal values read one symbol, so a comparison of them folds. Leaves
+    the path condition as it is. -/
+-- TODO: prove that naming preserves meaning: every model of the path condition extends, giving
+-- `t` its definition's value, to one under which the named store denotes what the unnamed one
+-- does (the join case's debt, `nameJoinValues`).
+def nameValue (x : CoreIdent) (v : Expression.Expr) : ForkM Expression.Expr := fun cfg st =>
+  match st.types[x]? with
+  | some ty =>
+    if ty.containsArrow || sizeAtMost cfg.nameAbove v then [(.ok v, st)]
+    else match st.memo.find? ty v with
+    | some t => [(.ok t, st)]
+    | none =>
+      let t := mkSym cfg.pre st.next ty x.name
+      [(.ok t, { st with next := st.next + 1,
+                         defs := { sym := t, value := v, idx := st.next } :: st.defs,
+                         memo := st.memo.insert ty v t })]
+  | none => [(.ok v, st)]
+
 /-- One base command through the engine's generic stepper, with `choose` naming its symbol
-    after the variable the command havocs (`havocName`). -/
+    after the variable the command havocs (`havocName`); then a deterministic assignment's value
+    is named if it is large (`nameValue`). Naming is part of the step, so the explorer places
+    the step's outcomes as they are. -/
 def stepBase (cfg : ExploreCfg) (fuel : Nat) (env : @IEnv Expression (symLang cfg))
     (base : Imperative.Cmd Expression) : ForkM (@IStore Expression (symLang cfg)) :=
   letI := symLang cfg
   letI := forkEffects cfg (havocName base)
-  stepBaseCmdStore fuel env.factory env.store base
+  do
+    let store ← stepBaseCmdStore fuel env.factory env.store base
+    match detAssigned base with
+    | some x =>
+      match store.get x with
+      | some v => return store.update x (← nameValue x v)
+      | none => return store
+    | none => return store
 
 /-- Steps Core commands under `symLang cfg`: base commands through the engine's generic stepper
     (`stepBase`). A call stops its path: the pipeline eliminates calls first
