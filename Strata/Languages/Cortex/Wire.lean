@@ -127,7 +127,9 @@ structure Postcondition where
   /-- The source's name for this postcondition, reported when it fails; empty when the source
   gave none, in which case Core names it `ensures_i`, `i` its index among the procedure's
   postconditions (`Cortex.postconditionLabels`). The labels of a procedure's postconditions,
-  after that naming, are distinct, and none is the label of an `assert` of its body. -/
+  after that naming, are distinct, and none is the label of an `assert` of its body in the wire
+  input. Lowering adds asserts of its own (`uncaught_exception`, `constraint_…`), whose labels
+  are not checked against them. -/
   label : String
   cond : Expr
   summary : Option String
