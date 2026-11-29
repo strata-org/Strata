@@ -7,7 +7,7 @@ module
 
 import Strata.Languages.Cortex.SafeRefsProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import all StrataTest.Languages.Cortex.HeapModelHelpers
 import Strata.DL.Lambda.LExprDenoteEvalProps
