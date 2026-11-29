@@ -693,23 +693,17 @@ private def verifyUnder (pgm : StrataDDM.Program) (vcgen : Core.VCGenMode)
 -- A CFG loop with invariants verifies under `symexec`, `usp` and `uwp`, and is refused under
 -- the default.
 /--
-info: "cfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_entry_loop_1: ✅
-  pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_1:
-  ✅ pass\ny_eq_n: ✅ pass"
+info: "$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_entry_loop_1: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_1: ✅ pass\ny_eq_n: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyUnder countUpPgm (.symexec .never)
 /--
-info: "y_eq_n: ✅ pass\ncfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_entry_loop_1: ✅
-  pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_1:
-  ✅ pass"
+info: "y_eq_n: ✅ pass\n$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_entry_loop_1: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_1: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyUnder countUpPgm .usp
 /--
-info: "y_eq_n: ✅ pass\ncfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_entry_loop_1: ✅
-  pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_1:
-  ✅ pass"
+info: "y_eq_n: ✅ pass\n$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_entry_loop_1: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_1: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyUnder countUpPgm .uwp
@@ -768,8 +762,7 @@ info: "error: ❌ Expected every procedure body to be structured, but found proc
 
 -- A loop in a CFG body is cut at its header (`cfgLoopElim`), using the header's invariant.
 /--
-info: "cfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_0:
-  ✅ pass\neq: ✅ pass"
+info: "$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\neq: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyCFG <|
@@ -789,7 +782,7 @@ cfg entry {
 -- A call in a block on a cycle: the loop is cut before call elimination, so the call's `init`s
 -- are in an acyclic body, and the invariant gives the callee's precondition.
 /--
-info: "cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__callElimAssert_inc_pre_2: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass"
+info: "$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__callElimAssert_inc_pre_2: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyCFG <|

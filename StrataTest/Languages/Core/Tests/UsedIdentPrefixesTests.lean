@@ -312,4 +312,35 @@ info: recorded: (some [$__x])
 #eval runPhases [Core.typeCheckPipelinePhase .quiet, Core.symbolicEvalPipelinePhase .quiet]
   (Core.getProgram doublingPgm).fst
 
+/-- A CFG body whose entry block `h` is a loop header, so a jump target, with a nondeterministic
+    `goto` after the loop. -/
+def hoistEntryPgm :=
+#strata
+program Core;
+procedure P(out y : int)
+cfg h {
+  @[loopInvariant = (int.ge(y, 0))]
+  h: { branch (int.lt(y, 10)) goto body else goto done; }
+  body: { y := int.add(y, 1); goto h; }
+  done: { goto a, b; }
+  a: { return; }
+  b: { return; }
+};
+#end
+
+-- Hoisting the loop's choice needs a new entry block, `$__cfgLoopElim_entry`, since `h` is a
+-- jump target: the phase records its prefix, so the record still covers the program's names.
+/--
+info: recorded: (some [$__cfgLoopElim, $__nondet])
+covered: true
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms (Core.getProgram hoistEntryPgm).fst
+      [Core.typeCheckPipelinePhase .quiet, Core.hoistNondetChoicesPipelinePhase]).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', _) =>
+    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
+    IO.println s!"covered: {p'.identPrefixesCovered}"
+
 end Strata.UsedIdentPrefixesTests
