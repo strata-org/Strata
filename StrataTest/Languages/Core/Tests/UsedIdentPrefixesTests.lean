@@ -249,9 +249,11 @@ procedure P(x : int, out r : int) { call h(x, out r); assert [ok]: (r == x); };
 
 -- Inlining twice: the first run records the prefix of its variables, `$__inline`, but not that of
 -- its opaque types, `$__inlty`, since it declares none; the two prefixes do not overlap. So the
--- second run finds its type prefix free and does not warn.
+-- second run finds its type prefix free, but its names' prefix used by the first run's names: it
+-- warns and names its variables apart from them.
 /--
-info: recorded: (some [$__inline])
+info: [warning] inlineProcedures: the program uses names starting with '$__inline', which overlaps the prefixes '$__inline' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__inline])
 covered: true
 -/
 #guard_msgs in
@@ -260,9 +262,109 @@ covered: true
       [Core.typeCheckPipelinePhase .quiet, Core.procedureInliningPipelinePhase {},
        Core.procedureInliningPipelinePhase {}]).toBaseIO with
   | .error e => IO.println e.message
-  | .ok (p', _) =>
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
     IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
     IO.println s!"covered: {p'.identPrefixesCovered}"
+
+/-- The warnings and the variables `C` declares, at any depth, after the phases `phases`. -/
+def varsOfC (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  match ← (Core.runTransforms p phases).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    let vars := p'.decls.flatMap fun d =>
+      if d.name.name == "C" then d.statements.flatMap (·.definedVars false) else []
+    IO.println s!"vars: {vars.map (·.name)}"
+
+/-- `C` declares a variable named like the first variable inlining would give `g`'s parameter
+    `x`, and keeps its value `5` across the call. -/
+def inlineClashPgm :=
+#strata
+program Core;
+procedure g(x : int, out y : int) { y := x; };
+procedure C(n : int, out r : int) {
+  var $__inline1_x : int := 5;
+  call g(7, out r);
+  assert [kept]: ($__inline1_x == 5);
+};
+#end
+
+-- Type checking records `$__inline`, so inlining warns and skips the site number `1`, whose
+-- names the program's `$__inline1_x` starts with: the parameter's copy is `$__inline2_x`.
+/--
+info: [warning] inlineProcedures: the program uses names starting with '$__inline', which overlaps the prefixes '$__inline' this pass generates; it checks its generated names against the program's (slower).
+vars: [$__inline1_x, $__inline2_x, $__inline2_y]
+-/
+#guard_msgs in
+#eval varsOfC [Core.typeCheckPipelinePhase .quiet, Core.procedureInliningPipelinePhase {}]
+  (Core.getProgram inlineClashPgm).fst
+
+/-- A function named like the first function lambda lifting generates, next to a lambda. -/
+def liftClashPgm :=
+#strata
+program Core;
+function $__lam_0(x : int) : int { x }
+function gi(f : int -> int) : int;
+procedure Test(i : int) {
+  assert [a]: gi(fun x : int => x) == $__lam_0(i);
+};
+#end
+
+-- Lambda lifting warns and names its function `$__lam_1`, skipping the program's `$__lam_0`,
+-- rather than redeclaring it.
+/--
+info: [warning] lambdaLift: the program uses names starting with '$__lam', which overlaps the prefixes '$__lam' this pass generates; it checks its generated names against the program's (slower).
+functions: [$__lam_0, gi, $__lam_1]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms (Core.getProgram liftClashPgm).fst
+      [Core.typeCheckPipelinePhase .quiet, Core.lambdaLiftPipelinePhase]).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"functions: {p'.decls.filterMap fun d =>
+      match d with | .func f _ => some f.name.name | _ => none}"
+
+/-- An assertion labeled like the first function lambda lifting generates, next to a lambda. -/
+def liftLabelClashPgm :=
+#strata
+program Core;
+function gi(f : int -> int) : int;
+procedure Test() {
+  assume [pos]: int.gt(gi(fun x : int => x), 0);
+  assert [$__lam_0]: int.ge(gi(fun x : int => x), 0);
+};
+#end
+
+/-- A function the caller supplies, unused by `liftLabelClashPgm`, named like the second
+    function lambda lifting generates. -/
+def liftExternalFunc : Lambda.LFunc Core.CoreLParams :=
+  { name := "$__lam_1", typeArgs := [], inputs := [(⟨"x", ()⟩, .int)], output := .int }
+
+-- Lambda lifting skips the program's `$__lam_0` and the supplied `$__lam_1`, so it names its
+-- function `$__lam_2`, and the back end registers it next to `$__lam_1`.
+/--
+info: [warning] lambdaLift: the program uses names starting with '$__lam', which overlaps the prefixes '$__lam' this pass generates; it checks its generated names against the program's (slower).
+functions: [gi, $__lam_2]
+$__lam_0: proved
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let F ← IO.ofExcept (Core.Factory.addFactory (Lambda.Factory.ofArray #[liftExternalFunc]))
+  match ← (Core.runTransforms (Core.getProgram liftLabelClashPgm).fst
+      [Core.typeCheckPipelinePhase .quiet, Core.lambdaLiftPipelinePhase]
+      (initState := { Core.Transform.CoreTransformState.emp with factory := F })).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"functions: {p'.decls.filterMap fun d =>
+      match d with | .func f _ => some f.name.name | _ => none}"
+  let rs ← (Core.verifyProgram (Core.getProgram liftLabelClashPgm).fst .quiet
+    (Lambda.Factory.ofArray #[liftExternalFunc])).toIO fun e => IO.userError e
+  for r in rs do
+    IO.println s!"{r.obligation.label}: {if r.isSuccess then "proved" else "not proved"}"
 
 /-- The warnings, then the recorded prefixes (sorted), after the phases `phases`. -/
 def runPhases (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
@@ -271,6 +373,26 @@ def runPhases (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit :=
   | .ok (p', st) =>
     for w in st.warnings do IO.println s!"[warning] {w.message}"
     IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
+
+/-- An obligation whose models may be spurious, and no lambda. -/
+def markOnlyPgm :=
+#strata
+program Core;
+function c() : int;
+procedure Q() {
+  assume [allFns]: forall g : int -> int :: g(0) == c() || g(0) != c();
+  assert [q]: c() == 1;
+};
+#end
+
+-- Lambda lifting twice on a program it only marks: neither run lifts a lambda, so neither
+-- records `$__lam` and the second run does not warn.
+/--
+info: recorded: (some [$__spuriousModels])
+-/
+#guard_msgs in
+#eval runPhases [Core.typeCheckPipelinePhase .quiet, Core.lambdaLiftPipelinePhase,
+  Core.lambdaLiftPipelinePhase] (Core.getProgram markOnlyPgm).fst
 
 -- Opaque type generation twice on a program with no polymorphic procedure: neither run declares a
 -- type, so neither records a prefix and the second run does not warn.

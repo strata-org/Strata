@@ -84,8 +84,8 @@ a leading `?n`. Every other name is written as is. -/
 
 /-- Prefix of the functions `lambdaLift` declares for lifted lambdas. Names starting
     with `$__` are meant for internal use. The parser does not refuse them, so a
-    program can declare `$__lam_0` itself; a lifted function of the same name is then
-    refused as a redefinition, which fails closed. -/
+    program can declare `$__lam_0` itself; lambda lifting then skips the program's names, and
+    always the factory's functions with this prefix (`LambdaLift.liftTaken`). -/
 @[expose] def liftedLambdaPrefix : String := "$__lam"
 
 /-- Reserved prefix of the constant array the SMT encoder gives a function

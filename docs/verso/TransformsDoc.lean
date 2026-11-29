@@ -64,23 +64,24 @@ list keeps covering the program's names through the pipeline (a test runs the sh
 and random programs through each pipeline and checks this after every phase).
 
 A transform that already generates names avoiding the program's, such as call elimination,
-procedure inlining for its types, and `genOpaqueTypeParams`, compares its prefixes with the
+procedure inlining, `genOpaqueTypeParams` and lambda lifting, compares its prefixes with the
 recorded ones first:
 
 * When no recorded prefix is a prefix of one of the transform's prefixes, or the other way
   round, the program has no name starting with the transform's prefix, and the transform skips
   collecting the program's names. This is the fast path.
 * Otherwise the transform prints one warning per run naming the conflicting prefixes and avoids
-  the program's names as before.
+  the program's names. Procedure inlining and lambda lifting skip the numbers whose names the
+  program has: with `$__inline1_x` in the program, the first inlined call's variables are named
+  `$__inline2_…`.
 
 The other transforms that generate `$__` names only record their prefixes. Some are protected
 another way: a reserved type-variable prefix (`Lambda.reservedNamePrefixes`), which type
 checking renames away from the program's type parameters, or a check that rejects a program
 using the prefix. The others (nondeterminism elimination, common subexpression elimination,
-loop elimination, the insertion of loop invariant checks, the variables of procedure
-inlining and the functions of lambda lifting) still number their names without looking at the
-program, and carry a TODO: when the program may use their prefix, they must generate their names
-freshly.
+loop elimination and the insertion of loop invariant checks) still number their names without
+looking at the program, and carry a TODO: when the program may use their prefix, they must
+generate their names freshly.
 
 The reserved prefix is a performance device, not a restriction on the input. A program that
 already uses names starting with a transform's prefix must still be transformed correctly, only
