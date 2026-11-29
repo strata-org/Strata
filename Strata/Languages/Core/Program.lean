@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.TypeDecl
 public import Strata.Languages.Core.Axiom
 import Strata.Languages.Core.NameMangling
+import Strata.Util.DecidableEq
 public import Strata.DL.Lambda.LExprTraversal
 public import Strata.Languages.Core.DDMTransform.FormatCore
 
@@ -391,6 +392,94 @@ def Program.Procedure.find? (P : Program) (x : Expression.Ident) : Option Proced
   match H: (P.find? .proc x) with
   | none => none
   | some d => some $ d.getProc $ Program.find?_kind H
+
+/-- `d` is a procedure named `n`. -/
+@[expose] def Decl.isProcNamed (n : String) : Decl → Bool
+  | .proc q _ => q.header.name.1 == n
+  | _ => false
+
+/-- No two procedures of `p` share a name. -/
+@[expose] def Program.ProcNamesUnique (p : Program) : Prop :=
+  ∀ n, (p.decls.filter (Decl.isProcNamed n)).length ≤ 1
+
+/-- The name of a declaration that is a procedure, `none` for any other declaration. -/
+@[expose] def Decl.procName? : Decl → Option String
+  | .proc q _ => some q.header.name.1
+  | _ => none
+
+/-- The name of the first procedure of `p` whose structured body is `ss` (the obligation
+    procedure an extracted obligation's entry statements come from). -/
+@[expose] def Program.procNameOfBody? (p : Program) (ss : List (Stmt Expression Command)) :
+    Option String :=
+  p.decls.findSome? fun d => match d with
+    | .proc q _ =>
+      match q.body with
+      | .structured b _ => if b = ss then some q.header.name.1 else none
+      | .cfg _ _ | .abstract => none
+    | _ => none
+
+/-- `Program.procNameOfBody?` with each body compared to `ss` by pointer first (`ptrFastEq`):
+    an extracted obligation's entry statements are the body itself, so the comparison does not
+    walk them. -/
+def Program.procNameOfBodyPtr? (p : Program) (ss : List (Stmt Expression Command)) :
+    Option String :=
+  p.decls.findSome? fun d => match d with
+    | .proc q _ =>
+      match q.body with
+      | .structured b _ => if ptrFastEq b ss then some q.header.name.1 else none
+      | .cfg _ _ | .abstract => none
+    | _ => none
+
+/-- The metadata field of `generatedFact`. -/
+def generatedFactField : MetaDataElem.Field Expression := .label "generatedFact"
+
+/-- Marks a program-level fact (an axiom or a `distinct` declaration) that comes from fixed text
+    independent of the user's program, such as a front end's prelude. No caller is trusted: the
+    counterexample lift does not read the mark, and counts a marked fact like a user fact
+    (`Program.factLabels`). Only Lean code sets it (`Program.markGeneratedFacts`): the Core parser
+    refuses it as an annotation (`reservedMetaDataKeys`). -/
+def generatedFact : MetaDataElem Expression := { fld := generatedFactField, value := .switch true }
+
+/-- The metadata field of `terminationMark`. -/
+def terminationObligationField : MetaDataElem.Field Expression := .label "terminationObligation"
+
+/-- Marks the `i`-th of the `n` termination lemmas that termination checking generates for the
+    recursive function `f`, and the obligations extracted from it
+    (`MetaData.terminationObligation?`). Only Lean code sets it: the Core parser refuses it as an
+    annotation (`reservedMetaDataKeys`). -/
+def terminationMark (f : String) (i n : Nat) : MetaDataElem Expression :=
+  { fld := terminationObligationField, value := .msg s!"{i}/{n}/{f}" }
+
+/-- The function, position and count a termination mark in `md` gives (`terminationMark`), if
+    `md` has one. -/
+def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression) :
+    Option (String × Nat × Nat) := do
+  let .msg s := (← md.findElem terminationObligationField).value | none
+  let i :: n :: f := s.splitOn "/" | none
+  pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
+
+/-- The annotation keys the Core parser refuses: the marks only Lean code sets
+    (`generatedFact`, `terminationMark`). -/
+def reservedMetaDataKeys : List String := ["generatedFact", "terminationObligation"]
+
+/-- `p` with every axiom and `distinct` declaration marked `generatedFact`: for a program that is
+    fixed text independent of the user's program, such as a front end's prelude. No caller is
+    trusted: the counterexample lift does not read the mark, and counts a marked fact like a user
+    fact (`Program.factLabels`). -/
+def Program.markGeneratedFacts (p : Program) : Program :=
+  { p with decls := p.decls.map fun
+    | .ax a md => .ax a (md.push generatedFact)
+    | .distinct n es md => .distinct n es (md.push generatedFact)
+    | d => d }
+
+/-- The names of the program-level facts a program declares, which every obligation extracted
+    from it assumes under these labels: its axioms and its `distinct` declarations, those marked
+    `generatedFact` included. -/
+def Program.factLabels (p : Program) : Std.HashSet String :=
+  Std.HashSet.ofList <| p.decls.filterMap fun
+    | .ax a _ => some a.name
+    | .distinct name _ _ => some (toString name)
+    | _ => none
 
 /-- A `String → Option Procedure` view of a `Program`, suitable for use as
     the `π` argument to the Core small-step semantics. -/

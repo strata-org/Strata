@@ -16,7 +16,7 @@ check at a statement (`PointCheckId`), or a check about a declaration (`DeclChec
 validity of a claim for each kind of target is `genuineFeasibleT`
 (`Strata.Languages.Core.Counterexample.Run`).
 
-Key definitions: `Target`, `LoopVCId`, `PointCheckId`, `DeclCheckId`. -/
+Key definitions: `Target`, `LoopVCId`, `StmtKind`, `PointCheckId`, `DeclCheckId`. -/
 
 namespace Core
 
@@ -44,13 +44,31 @@ structure LoopVCId where
   kind : LoopVCKind
   deriving DecidableEq
 
+/-- The constructor of a statement. -/
+inductive StmtKind where
+  | cmd | block | ite | loop | exit | typeDecl
+  deriving DecidableEq, Repr
+
+/-- The constructor of the statement `s`. -/
+@[expose] def stmtKind : Statement → StmtKind
+  | .cmd _ => .cmd
+  | .block .. => .block
+  | .ite .. => .ite
+  | .loop .. => .loop
+  | .exit .. => .exit
+  | .typeDecl .. => .typeDecl
+
 /-- A check that belongs at a statement of the program but is not a statement of it: a
     precondition of a partial function called in the statement's expressions
-    (`precondElim`'s call-site checks).  The statement is identified by its metadata, the
-    check by its expression (evaluated in the store just before the statement runs). -/
+    (`precondElim`'s call-site checks).  The statement is identified by its metadata and its
+    constructor (`kind`, any when `none`), the check by its expression (evaluated in the store
+    just before the statement runs). A check at the end of a loop's body belongs at the loop's
+    head when it is reached again (`reentry`), one before the loop at its first arrival. -/
 structure PointCheckId where
   stmtMd : MetaData Expression
   expr : Expression.Expr
+  kind : Option StmtKind := none
+  reentry : Bool := false
   deriving DecidableEq
 
 /-- What a check about a declaration (not an execution) checks. -/

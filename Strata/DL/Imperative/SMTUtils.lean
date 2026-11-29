@@ -64,6 +64,14 @@ inductive Result (Ident : Type) where
 def Result.isSat {T} (r : Result T) : Bool :=
   match r with | .sat _ => true | _ => false
 
+/-- The model carried by a result, if any: `.sat m` or `.unknown (some m)`.
+    `.unsat`, `.unknown none`, and `.err` carry none. -/
+def Result.model? {Ident} (r : Result Ident) : Option (Model Ident) :=
+  match r with
+  | .sat m => some m
+  | .unknown (some m) => some m
+  | _ => none
+
 def Result.formatWithVerbose {Ident} [ToFormat Ident]
   (r : Result Ident) (verbose : Bool) : Format :=
   match r with

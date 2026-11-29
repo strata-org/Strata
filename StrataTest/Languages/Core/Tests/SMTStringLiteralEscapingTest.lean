@@ -377,6 +377,27 @@ Result: ❓ unknown
   (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
   (mkDischarge := reportCSEDefinitionCount)
 
+/-! Under `CELMode.gating`, which reconstructs and replays each counterexample, the solver is
+sent the same definitions. -/
+
+/--
+info: first: 1 shared CSE definitions
+second: 1 shared CSE definitions
+---
+info:
+Obligation: first
+Property: assert
+Result: ❓ unknown
+
+Obligation: second
+Property: assert
+Result: ❓ unknown
+-/
+#guard_msgs in
+#eval Core.verify encodableCSEDefinitionsArePruned
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (mkDischarge := reportCSEDefinitionCount)
+
 /-! ### Similar-looking IO errors are not encoding results
 
 Classification uses `SolverError.encoding`, not diagnostic text. This fake

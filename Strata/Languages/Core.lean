@@ -168,30 +168,30 @@ def Core.runTransforms (p : Core.Program) (phases : List Core.PipelinePhase)
 
 /-- Inline procedure calls. By default inlines every non-recursive call. -/
 def Core.passInlineAll : Core.PipelinePhase :=
-  Core.procedureInliningPipelinePhase {}
+  Core.withDirectCexLink (Core.procedureInliningPipelinePhase {})
 
 /-- Inline only the named procedures' call sites. -/
 def Core.passInlineMatching (procs : List String) : Core.PipelinePhase :=
-  Core.procedureInliningPipelinePhase
-    { doInline := fun _caller callee _ => callee ∈ procs }
+  Core.withDirectCexLink (Core.procedureInliningPipelinePhase
+    { doInline := fun _caller callee _ => callee ∈ procs })
 
 /-- Inline every procedure call except calls to the named procedures. -/
 def Core.passInlineExcept (procs : List String) : Core.PipelinePhase :=
-  Core.procedureInliningPipelinePhase
-    { doInline := fun _caller callee _ => callee ∉ procs }
+  Core.withDirectCexLink (Core.procedureInliningPipelinePhase
+    { doInline := fun _caller callee _ => callee ∉ procs })
 
 /-- Materialize each loop's invariant/measure verification conditions as
     explicit assert/assume statements (run before `passLoopElim`). -/
 def Core.passInsertLoopInvariantAsserts : Core.PipelinePhase :=
-  Core.insertLoopInvariantAssertsPipelinePhase
+  Core.insertLoopInvCexLink Core.insertLoopInvariantAssertsPipelinePhase
 
 /-- Replace each loop with assertions/assumptions about its invariants. -/
 def Core.passLoopElim : Core.PipelinePhase :=
-  Core.loopElimPipelinePhase
+  Core.loopElimCexLink Core.loopElimPipelinePhase
 
 /-- Replace each procedure call with assertions/assumptions about its contract. -/
 def Core.passCallElim : Core.PipelinePhase :=
-  Core.callElimPipelinePhase
+  Core.callElimCexLink Core.callElimPipelinePhase
 
 /-- Cut the loops of CFG bodies at their headers, using the headers'
     `@[loopInvariant = (e)]` metadata (`true` when there is none), so that every
@@ -201,12 +201,12 @@ def Core.passCFGLoopElim : Core.PipelinePhase :=
 
 /-- Keep only the named procedures and their transitive callees. -/
 def Core.passFilterProcedures (procs : List String) : Core.PipelinePhase :=
-  Core.filterProceduresPipelinePhase procs
+  Core.filterProceduresCexLink (Core.filterProceduresPipelinePhase procs)
 
 /-- Remove axiom declarations that are irrelevant to the named functions
     (based on call graph analysis). -/
 def Core.passRemoveIrrelevantAxioms (funcs : List String) : Core.PipelinePhase :=
-  Core.irrelevantAxiomsPipelinePhase funcs
+  Core.withDirectCexLink (Core.irrelevantAxiomsPipelinePhase funcs)
 
 /-! ### The phases of the default order
 
@@ -216,31 +216,31 @@ by a caller, which is what makes adding one a deliberate act. -/
 
 /-- Emit the termination obligations of recursive functions. -/
 def Core.passTermCheck : Core.PipelinePhase :=
-  Core.termCheckPipelinePhase
+  Core.termCheckCexLink _root_.Core.termCheckPipelinePhase
 
 /-- Emit the obligations that a function's preconditions hold at each use. A procedure's
     contract is checked as `options` says (`VerifyOptions.effectiveContractWF`). -/
 def Core.passPrecondElim (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     Core.PipelinePhase :=
-  Core.precondElimPipelinePhase options.effectiveContractWF
+  Core.precondElimCexLink (_root_.Core.precondElimPipelinePhase options.effectiveContractWF)
 
 /-- Rewrite each checked sequence operation to its total twin, after `passPrecondElim` has
     emitted its bounds obligation. -/
 def Core.passSeqTotalize : Core.PipelinePhase :=
-  Core.seqTotalizePipelinePhase
+  Core.labelRewriteCexLink Core.seqTotalizePipelinePhase
 
 /-- Replace the type parameters of procedures and lemmas by fresh opaque types. -/
 def Core.passGenOpaqueTypeParams : Core.PipelinePhase :=
-  Core.genOpaqueTypeParamsPipelinePhase
+  Core.segmentTopCexLink _root_.Core.genOpaqueTypeParamsPipelinePhase
 
 /-- Replace polymorphic functions with instances at the types used. -/
 def Core.passMonomorphizeFunctions : Core.PipelinePhase :=
-  Core.monomorphizeFunctionsPipelinePhase
+  Core.segmentInnerCexLink _root_.Core.monomorphizeFunctionsPipelinePhase
 
 /-- Partially evaluate the program: fold constants, substitute known values, expand calls
     whose expansion cannot compound, and drop definitions nothing reads. -/
 def Core.passSimplify : Core.PipelinePhase :=
-  Core.simplifyPhase
+  Core.segmentInnerCexLink Core.simplifyPhase
 
 /-- Substitute into each `assert`, `cover` and lemma goal the values that
     ground axioms, `assume`s and definitions give its terms, and fold. No
@@ -252,7 +252,7 @@ def Core.passEqualitySimplification : Core.PipelinePhase :=
     rewrites to `true`. The default orders of `--vcgen symexec` and `--vcgen wp` run it after
     `betaReduce`. -/
 def Core.passContextualRewrite : Core.PipelinePhase :=
-  _root_.Core.contextualRewritePhase
+  Core.headOnlyCexLink _root_.Core.contextualRewritePhase
 
 /-- Fold every axiom without quantifiers, so that a later phase reads values that
     only appear once a field of a constructor application is selected. No default
@@ -270,30 +270,30 @@ def Core.passRecursiveAxioms (options : Core.VerifyOptions := Core.VerifyOptions
 
 /-- Replace non-deterministic guards with havoc and assumption. -/
 def Core.passNondetElim : Core.PipelinePhase :=
-  Core.NondetElim.nondetElimPipelinePhase
+  Core.nondetElimCexLink _root_.Core.NondetElim.nondetElimPipelinePhase
 
 /-- Reduce beta redexes, leaving terms in normal form. -/
 def Core.passBetaReduce : Core.PipelinePhase :=
-  Core.betaReducePipelinePhase
+  Core.headOnlyCexLink _root_.Core.betaReducePipelinePhase
 
 /-- Replace every abstraction by a function applied to what it captures. -/
 def Core.passLambdaLift : Core.PipelinePhase :=
-  Core.lambdaLiftPipelinePhase
+  Core.headOnlyCexLink Core.lambdaLiftPipelinePhase
 
 /-- `passLambdaLift`, run only on a program it has work to do on; every other program is
     returned unchanged. -/
 def Core.passLambdaLiftIfNeeded : Core.PipelinePhase :=
-  Core.lambdaLiftIfNeededPipelinePhase
+  Core.headOnlyCexLink Core.lambdaLiftIfNeededPipelinePhase
 
 /-- Rename apart each variable named like a function or constant, establishing
     `varsNotFunctions`, which obligation extraction reads. -/
 def Core.passSeparateVarNames : Core.PipelinePhase :=
-  Core.separateVarNamesPipelinePhase
+  Core.labelRewriteCexLink Core.separateVarNamesPipelinePhase
 
 /-- Type check the program, annotating expressions with their types. -/
 def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     Core.PipelinePhase :=
-  Core.typeCheckPipelinePhase options
+  Core.labelRewriteCexLink (_root_.Core.typeCheckPipelinePhase options)
 
 /-- The phases to run before the transform passes named `passNames`: type checking, which
     every pass relies on, preceded by `hoistNondetChoices` when `cfgLoopElim` is among them,
@@ -308,26 +308,26 @@ def Core.transformPrefix (passNames : List String) : List Core.PipelinePhase :=
 def Core.passSymbolicEval (options : Core.VerifyOptions := Core.VerifyOptions.default)
     (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
     Core.PipelinePhase :=
-  Core.symbolicEvalPipelinePhase options moreFns
+  Core.symbolicEvalCexLink (_root_.Core.symbolicEvalPipelinePhase options moreFns)
 
 /-- Build the program-level declarations and the lemmas' obligation units, keeping every
     procedure, the first phase that `--vcgen wp` runs in place of `passSymbolicEval`. -/
 def Core.passDeclObligations (options : Core.VerifyOptions := Core.VerifyOptions.default)
     (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
     Core.PipelinePhase :=
-  _root_.Core.declObligationsPipelinePhase options moreFns
+  Core.declObligationsCexLink (_root_.Core.declObligationsPipelinePhase options moreFns)
 
 /-- Build the guarded program of the WP phase, the phase that `--vcgen wp` runs after
     `passDeclObligations`. -/
 def Core.passWP (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
     Core.PipelinePhase :=
-  _root_.Core.wpPipelinePhase moreFns
+  Core.wpCexLink (_root_.Core.wpPipelinePhase moreFns) (_root_.Core.wpReserved moreFns)
 
 /-- Build the obligation program of the SSA phase from a guarded program, the phase that
     `--vcgen wp` runs after `passWP`. -/
 def Core.passSSA (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
     Core.PipelinePhase :=
-  _root_.Core.ssaPipelinePhase moreFns
+  Core.ssaCexLink (_root_.Core.ssaPipelinePhase moreFns) moreFns
 
 /-- Rewrite the `init` right-hand sides and `assume` conditions of an obligation program under
     the guards known at each position, and its assertions and covers exactly, a component of
@@ -342,7 +342,7 @@ def Core.passDefInline : Core.PipelinePhase :=
 
 /-- Erase the unread `init`s of an obligation program. -/
 def Core.passDeadDefElim : Core.PipelinePhase :=
-  Core.deadDefElimPipelinePhase
+  Core.initErasureCexLink _root_.Core.deadDefElimPipelinePhase
 
 /-- Generate obligations by symbolic execution (`--vcgen symexec`), in place of
     `passSymbolicEval`. -/
@@ -356,7 +356,7 @@ def Core.passSymExec (options : Core.VerifyOptions := Core.VerifyOptions.default
     until a round changes nothing, the phase that `--vcgen wp` runs after `passSSA`. -/
 def Core.passWPLoop (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
     Core.PipelinePhase :=
-  _root_.Core.wpRewriteLoopPipelinePhase moreFns
+  Core.initErasureCexLink (_root_.Core.wpRewriteLoopPipelinePhase moreFns)
 
 /-- Rewrite the conditions of the assumptions, assertions and covers of an obligation program
     under the guard facts and guard values known at each position, a component of
@@ -373,19 +373,19 @@ def Core.passCtorFold (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Fact
 
 /-- Extract common subexpressions introduced by partial evaluation. -/
 def Core.passCommonSubexprElim : Core.PipelinePhase :=
-  Core.commonSubexprElimPhase
+  Core.headOnlyCexLink _root_.Core.commonSubexprElimPhase
 
 /-- Replace calls to the program's own non-recursive functions with their bodies, so a term
     carries the definition rather than an uninterpreted application. -/
 def Core.passFunctionInlining : Core.PipelinePhase :=
-  Core.functionInliningPipelinePhase
+  Core.withDirectCexLink _root_.Core.functionInliningPipelinePhase
 
 /-- Replace a bounded index quantifier whose instance count is known with the conjunction or
     disjunction of its instances. In no default order: a pipeline that wants it names it, after
     `passBetaReduce`, because the eligibility matchers read a guard syntactically and a guard
     left under a redex states no range they recognize. -/
 def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
-  Core.unrollBoundedQuantifiersPipelinePhase
+  Core.withDirectCexLink _root_.Core.unrollBoundedQuantifiersPipelinePhase
 
 /-- Every phase a caller may name: the default order, plus the phases outside it that a caller
     may still ask for. A vocabulary rather than an order, so where a phase sits here says
@@ -430,7 +430,7 @@ def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.defa
 The verification pipeline performs a sequence of program-to-program transforms
 (`transformPipelinePhases`), whose initial shape checks decide what the rest
 may assume about the program they are handed. `coreAbstractedPhases` exposes
-only the abstracted (model-validation) view used downstream.
+only the abstracted view (names and assertion descriptions) used for diagnostics.
 -/
 
 /-- The program-to-program transform phases that start the verification pipeline, from type

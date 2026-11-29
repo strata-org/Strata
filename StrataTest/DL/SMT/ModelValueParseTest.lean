@@ -8,6 +8,7 @@ module
 meta import Strata.DL.Imperative.SMTUtils
 meta import Strata.Languages.Core.SMTEncoder
 meta import StrataTest.DL.SMT.ModelTestHarness
+meta import StrataTest.Util.TimeBound
 
 meta section
 
@@ -239,6 +240,59 @@ let-shared-25: 720 bytes, 1 pair(s)
     let (dr, r) := edgePath false t
     let render (u : Strata.SMT.Term) := (Strata.SMTDDM.termToString u).toOption.getD "?"
     IO.println s!"  leftmost path {dl} to {render l}, rightmost path {dr} to {render r}"
+
+/-! The value of `sharedLets 16` has 2^17 - 1 term nodes, more than `modelValueNodeLimit`, so the
+lift's model conversion (`convertModelWithValues` under that limit) gives it the variable
+`modelValueTooLarge`, not a liftable value, and parsing, converting and printing it take well
+under a second: without the bound, converting and printing walk the whole tree. `sharedLets 8`
+(511 nodes) converts in full. -/
+
+/-- Each binding of `model` converted as the lift converts it (`convertModelWithValues` under
+    `modelValueNodeLimit`): the value printed, or the number of `Cons` nodes it prints, and its
+    value flag. -/
+private def convertedSummary (model : Imperative.SMT.Model Core.Expression.Ident) : String :=
+  let entry (x : Core.Expression.Ident × Lambda.LExpr Core.CoreLParams.mono × Bool) : String :=
+    let shown := toString (Std.format x.2.1)
+    let conses := (shown.splitOn "Cons").length - 1
+    let body := if conses == 0 then shown else s!"{conses} Cons nodes"
+    s!"{x.1.name}: {body} (value: {x.2.2})"
+  String.intercalate "; " ((Core.convertModelWithValues model {"Cons"}
+    (limit := some Core.modelValueNodeLimit)).map entry)
+
+/--
+info: (some (x: |<value too large>| (value: false)))
+(some (x: 255 Cons nodes (value: true)))
+-/
+#guard_msgs in
+#eval do
+  for n in [16, 8] do
+    let pairs ← parseModelDDM (sharedLets n)
+    let model : Imperative.SMT.Model Core.Expression.Ident :=
+      pairs.map fun (k, t) => (⟨k, ()⟩, t)
+    IO.println (← StrataTest.TimeBound.withinMs 2000 fun _ => convertedSummary model)
+
+/-! The node budget (`smtTermFitsIn`) counts the triggers and the body of a quantified term:
+a quantifier whose body or whose trigger is the value of `sharedLets 16` is over
+`modelValueNodeLimit`, and one whose body and trigger are the value of `sharedLets 8` is
+within it. -/
+
+/-- Whether the quantified terms built from the value `v` of `sharedLets n` fit the limit:
+    `v` as the body, then `v` as the only trigger with body `true`. -/
+private def quantFits (n : Nat) : IO (Bool × Bool) := do
+  let pairs ← parseModelDDM (sharedLets n)
+  let some (_, v) := pairs.head? | throw (IO.userError "no pair")
+  let tt : Strata.SMT.Term := .prim (.bool true)
+  return (Core.smtTermFitsIn Core.modelValueNodeLimit (.quant .all [] [] v),
+    Core.smtTermFitsIn Core.modelValueNodeLimit (.quant .exist [] [[v]] tt))
+
+/--
+info: (false, false)
+(true, true)
+-/
+#guard_msgs in
+#eval do
+  for n in [16, 8] do
+    IO.println (← quantFits n)
 
 /-! ### Keys, and responses mixing readable and unreadable pairs
 

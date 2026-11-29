@@ -234,6 +234,11 @@ def inlineBodiedFunctions (prog : Program) : Program :=
       | .recFuncBlock fs md => .recFuncBlock (fs.map addInline) md
       | other => other }
 
+/-- The functions of `p` as replay evaluates them: unfolded as the lift factory unfolds the
+    obligation program's (`inlineBodiedFunctions`). -/
+@[expose] def replayFunctions (p : Program) : List (Lambda.LFunc CoreLParams) :=
+  (inlineBodiedFunctions p).decls.flatMap fun d => d.funcs.map (·.toLFunc)
+
 /-! ### Interpreting `Map` operations
 
 In `Core.Factory`, `mapConst`, `update` and `select` reduce only on literal

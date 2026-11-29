@@ -313,6 +313,17 @@ private def validityAfterValidation (phases : List AbstractedPhase)
 -- validateModels: an accepted model becomes sat when none were dropped
 #guard validityAfterValidation [acceptingPhase] false == some satResult
 
+-- A result without a model passes every phase unchanged, a rejecting one included (its
+-- validation is not built), and each phase still records it in the log.
+#guard (AbstractedPhase.validateModel [rejectingPhase, preservingPhase] (.unknown none)
+    dummyObligation).1 == .unknown none
+#guard ((AbstractedPhase.validateModel [rejectingPhase, preservingPhase] (.unknown none)
+    dummyObligation).2.map (·.phase)) == ["Preserving", "Rejecting"]
+#guard (AbstractedPhase.validateModel [rejectingPhase] unsatResult dummyObligation).1 == unsatResult
+-- A model is still validated by every phase.
+#guard (AbstractedPhase.validateModel [rejectingPhase] satResult dummyObligation).1 == unknownResult
+#guard (AbstractedPhase.validateModel [acceptingPhase] unknownResult dummyObligation).1 == satResult
+
 /-! ### Combined and front-end phase validation tests -/
 
 /-- Obligation with call-elimination labels in path conditions. -/

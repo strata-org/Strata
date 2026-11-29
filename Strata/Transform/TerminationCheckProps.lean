@@ -56,16 +56,16 @@ private theorem mkAdtRankDecls_func (a : String) (tf : @Lambda.TypeFactory Unit)
     block with its lemma list changed. -/
 private theorem rankStep_inv {decls : List Decl} {acc : Array Decl} {rest : List Decl}
     {funcs : List Function} {md : Imperative.MetaData Expression}
-    (R : List Decl) (L : List Lemma) (fs' : List Function)
+    (R : List Decl) (L : List (Lemma × Imperative.MetaData Expression)) (fs' : List Function)
     (hR : ∀ x ∈ R, ∃ f, x = Decl.func f md ∧ f.preconditions = [])
     (hfs : ∀ f ∈ fs', ∃ g ∈ funcs, f = { g with lemmas := f.lemmas })
     (hd : Decl.recFuncBlock funcs md ∈ decls)
     (hprocs : (acc.toList ++ Decl.recFuncBlock funcs md :: rest).filter Decl.isProc =
       decls.filter Decl.isProc)
     (hacc : ∀ d ∈ acc.toList, TermCheck.FromInput decls d) (hrest : ∀ e ∈ rest, e ∈ decls) :
-    (((acc ++ R.toArray ++ (L.map (Decl.lemma · md)).toArray).push
+    (((acc ++ R.toArray ++ (L.map fun p => Decl.lemma p.1 p.2).toArray).push
         (Decl.recFuncBlock fs' md)).toList ++ rest).filter Decl.isProc = decls.filter Decl.isProc ∧
-    (∀ e ∈ ((acc ++ R.toArray ++ (L.map (Decl.lemma · md)).toArray).push
+    (∀ e ∈ ((acc ++ R.toArray ++ (L.map fun p => Decl.lemma p.1 p.2).toArray).push
         (Decl.recFuncBlock fs' md)).toList, TermCheck.FromInput decls e) ∧
     ∀ e ∈ rest, e ∈ decls := by
   have hRp : R.filter Decl.isProc = [] := Decl.filter_isProc_eq_nil fun x hx => by

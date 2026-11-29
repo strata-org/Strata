@@ -228,10 +228,11 @@ end ExactCert
   ((pre.reverse.takeWhile (insertedCheck isInput)).reverse.filterMap assertLabel?).filter
     (·.startsWith loopInvEntryPrefix)
 
-/-- The loop VC an inserted assertion `label` in a bare loop's body checks, if any. -/
-@[expose] def bodyLoopVC (label : String) (md : MetaData Expression) (body : List Statement) :
-    Option LoopVCId :=
-  let asserts := body.filterMap assertLabel?
+/-- The loop VC an inserted assertion `label` in a bare loop's body checks, if any, among the
+    checks of the body the phase inserted (`insertedCheck isInput`). -/
+@[expose] def bodyLoopVC (isInput : AssertId Expression → Bool) (label : String)
+    (md : MetaData Expression) (body : List Statement) : Option LoopVCId :=
+  let asserts := (body.filter (insertedCheck isInput)).filterMap assertLabel?
   if asserts.contains label then
     if label.startsWith loopInvMeasureLbPrefix then some ⟨md, .measureLowerBound⟩
     else if label.startsWith loopInvMeasureDecPrefix then some ⟨md, .measureDecrease⟩
@@ -255,7 +256,8 @@ mutual
     (pre : List Statement) : Statement → Option LoopVCId
   | .loop _ _ _ body md =>
     ((entryAssertsBefore isInput pre).idxOf? label |>.map fun i => ⟨md, .entryInvariant i⟩).orElse
-      fun _ => (bodyLoopVC label md body).orElse fun _ => loopVCInStmts isInput label [] body
+      fun _ => (bodyLoopVC isInput label md body).orElse fun _ =>
+        loopVCInStmts isInput label [] body
   | .block _ b _ => loopVCInStmts isInput label [] b
   | .ite _ t e _ =>
     (loopVCInStmts isInput label [] t).orElse fun _ => loopVCInStmts isInput label [] e
@@ -294,36 +296,49 @@ procedure, so no target rewrite maps to them. -/
   | .cmd (.cmd (.assert _ e _)) => some e
   | _ => none
 
-/-- The metadata of the statement the inserted assertion `label` checks, and the assertion's
-    expression, in a statement list (`loopMd?`: the enclosing loop's metadata, the point of a
-    check at the end of its body). -/
-@[expose] def pointInStmts (label : String) (loopMd? : Option (MetaData Expression)) :
-    List Statement → Option (MetaData Expression × Expression.Expr)
+/-- Is `s` a check `precondElim` inserted: an `assert` with a label of the shape the phase
+    gives, that is not an obligation of the phase's input (`isInput`, by id)? -/
+@[expose] def insertedPrecondCheck (isInput : AssertId Expression → Bool) (s : Statement) :
+    Bool :=
+  (assertLabel? s).any precondElimExt && !(assertId? s).any isInput
+
+/-- The point check of the inserted assertion `label` in a statement list (`isInput`: is an id
+    an obligation of the phase's input): the metadata and constructor of the statement it
+    checks, the first following statement that is not an inserted check
+    (`insertedPrecondCheck isInput`), and the assertion's expression; for a check at the end of
+    a loop's body, the enclosing loop (`loopMd?`: its metadata), at its re-entry. -/
+@[expose] def pointInStmts (isInput : AssertId Expression → Bool) (label : String)
+    (loopMd? : Option (MetaData Expression)) : List Statement → Option PointCheckId
   | [] => none
   | s :: rest =>
-    if assertLabel? s = some label then
+    if assertLabel? s = some label && !(assertId? s).any isInput then
       (assertExpr? s).bind fun e =>
-        (match rest.find? fun s' => !((assertLabel? s').any precondElimExt) with
-         | some s' => some s'.getMetaData
-         | none => loopMd?).map (·, e)
-    else (pointInStmt label s).orElse fun _ => pointInStmts label loopMd? rest
+        match rest.find? fun s' => !insertedPrecondCheck isInput s' with
+        | some s' => some { stmtMd := s'.getMetaData, expr := e, kind := some (stmtKind s') }
+        | none => loopMd?.map fun md =>
+          { stmtMd := md, expr := e, kind := some .loop, reentry := true }
+    else (pointInStmt label s).orElse fun _ => pointInStmts isInput label loopMd? rest
 where
-  /-- The point and expression of the check `label` inside one statement. -/
-  pointInStmt (label : String) : Statement → Option (MetaData Expression × Expression.Expr)
-    | .block _ b _ => pointInStmts label none b
-    | .ite _ t e _ => (pointInStmts label none t).orElse fun _ => pointInStmts label none e
-    | .loop _ _ _ body md => pointInStmts label (some md) body
+  /-- The point check `label` inside one statement. -/
+  pointInStmt (label : String) : Statement → Option PointCheckId
+    | .block _ b _ => pointInStmts isInput label none b
+    | .ite _ t e _ =>
+      (pointInStmts isInput label none t).orElse fun _ => pointInStmts isInput label none e
+    | .loop _ _ _ body md => pointInStmts isInput label (some md) body
     | _ => none
 
 /-- **The target rewrite of `precondElim`**: a check the phase inserted in the procedure `n`
     (the obligation's procedure, passed up from downstream) names, upstream, the point check
-    of the statement it precedes in `n`'s body in the phase's output; every other target is
-    unchanged. -/
-@[expose] def precondElimUpstreamTarget (output : Program) : Target → Option String → Target
+    of the statement it precedes in `n`'s body in the phase's output `output`, among the checks
+    that are not obligations of its input `input`; every other target is unchanged. -/
+@[expose] def precondElimUpstreamTarget (input output : Program) :
+    Target → Option String → Target
   | .assert a, some n =>
     if precondElimExt a.label then
-      match (output.decls.findSome? (Decl.bodyNamed n)).bind (pointInStmts a.label none) with
-      | some (md, e) => .atPoint { stmtMd := md, expr := e }
+      let obls := ObligationIds.programObls input
+      match (output.decls.findSome? (Decl.bodyNamed n)).bind
+          (pointInStmts (fun i => obls.any (ObligationIds.sameId i)) a.label none) with
+      | some id => .atPoint id
       | none => .assert a
     else .assert a
   | t, _ => t

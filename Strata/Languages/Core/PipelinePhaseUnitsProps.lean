@@ -9,14 +9,42 @@ import Strata.Util.ExceptProps
 import Strata.Transform.CoreTransformProps
 public import Strata.Languages.Core.PipelinePhaseUnits
 public import Strata.Languages.Core.PipelineUnitChainProps
+public import Strata.Languages.Core.PipelinePhaseProps
+public import Strata.Transform.CallElim
+public import Strata.Transform.CoreTypeCheck
+import all Strata.Transform.CoreTypeCheckBody
 public import Strata.Transform.TerminationCheckPhase
 import all Strata.Languages.Core.PipelineUnitChain
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Transform.TerminationCheck
 import all Strata.Transform.TerminationCheckPhase
 import all Strata.Transform.NondetElim
+import all Strata.Languages.Core.NameSets
+import Strata.Languages.Core.NameSetsProps
 import all Strata.Transform.FilterProcedures
+import all Strata.Transform.CoreTransform
+import all Strata.Transform.CallElim
+public import Strata.Transform.CFGLoopElim
+import all Strata.Transform.CFGLoopElim
+public import Strata.Transform.SeqTotalize
+public import Strata.Transform.PrecondElim
+import Strata.Transform.PrecondElimProps
+import all Strata.Transform.PrecondElim
+import all Strata.Transform.SeqTotalize
+import all Strata.Languages.Core.Counterexample.Model
+import all Strata.Languages.Core.Counterexample.ModelToValuation
+import all Strata.Languages.Core.Counterexample.ValuationToRun
 import Strata.DL.Imperative.Counterexample.Tactics
+import all Strata.Languages.Core.Program
+import all Strata.Transform.CoreTypeCheck
+import all Strata.Languages.Core.ProgramType
+import all Strata.Languages.Core.ProcedureType
+import all Strata.Languages.Core.TypeSkolem
+import all Strata.Languages.Core.Procedure
+import all Init.Util
+import Strata.Languages.Core.ProcedureTypeProps
+import Strata.Util.Tactics
+import Strata.Languages.Core.ProgramProps
 
 /-! # Phases act procedure by procedure
 
@@ -33,7 +61,17 @@ Key theorems:
   every unit by `Block.nondetElim`;
 * `filterProceduresPhase_bodyOf`, `filterProceduresPhase_unitBodyOf` — `filterProcedures`
   keeps the body and the unit of every procedure it keeps;
-* `assertFactPhase_output` — an `assertFactPhase` returns its input program. -/
+* `assertFactPhase_output` — an `assertFactPhase` returns its input program;
+* `filterProceduresPhase_filter_unique` — a filter keeps every procedure of a name it keeps,
+  when the input's names are unique (`Program.ProcNamesUnique`);
+* `termCheckPhase_unitNamed` — `termCheck` leaves the unit of every input procedure
+  unchanged;
+* `nondetElimPhase_hasProc`, `nondetElimPhase_unitNamed` — `nondetElim` keeps the
+  procedure names and maps each unit by `Block.nondetElim`;
+* `typeCheckPhase_procNamesUnique`, `filterProceduresPhase_procNamesUnique`,
+  `cfgLoopElimPhase_procNamesUnique`, `callElimPhase_procNamesUnique`,
+  `termCheckPhase_procNamesUnique`, `precondElimPhase_procNamesUnique`,
+  `seqTotalizePhase_procNamesUnique` — these phases keep unique procedure names unique. -/
 
 namespace Core
 
@@ -336,4 +374,422 @@ theorem assertFactPhase_linkPreservesAt {f : ProgramFact}
     (linkPreservesAt_linked_id _ _ _ fun _ _ _ h _ ho => by grind [unitStep])
 
 end -- public section
+end Core
+
+namespace Core
+
+open Imperative Transform
+
+public section
+
+/-- `hasProc` asks whether some declaration is a procedure of that name. -/
+private theorem Program.hasProc_eq_any (p : Program) (n : String) :
+    p.hasProc n = p.decls.any (Decl.isProcNamed n) :=
+  rfl
+
+/-- Programs with the same procedures named `m` have the same unit for `m`. -/
+theorem findSome_unitNamed_eq_of_filter {p p' : Program} {m : String}
+    (h : p'.decls.filter (Decl.isProcNamed m) = p.decls.filter (Decl.isProcNamed m)) :
+    p'.decls.findSome? (Decl.unitNamed m) = p.decls.findSome? (Decl.unitNamed m) := by
+  have hfilter := List.findSome?_filter (Decl.unitNamed m) (Decl.isProcNamed m)
+    (fun x h => by cases x <;> simp_all [Decl.isProcNamed, Decl.unitNamed])
+  rw [← hfilter, h, hfilter]
+
+/-- `termCheck` keeps the procedures of every name. -/
+private theorem termCheckPhase_filter {p p' : Program} (hp : termCheckPipelinePhase.Produces p p')
+    {n : String} :
+    p'.decls.filter (Decl.isProcNamed n) = p.decls.filter (Decl.isProcNamed n) := by
+  exact hp.of_post (Q := fun q => q.decls.filter (Decl.isProcNamed n) = _) fun _ ⟨_, _⟩ _ hr => by
+    simp only [termCheckPipelinePhase] at hr
+    obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+    have h := termCheck_filter (n := n) p _ _ _ ht
+    exact h
+
+/-- `termCheck` leaves the unit of every procedure name unchanged. -/
+theorem termCheckPhase_unitNamed {p p' : Program} (hp : termCheckPipelinePhase.Produces p p')
+    (m : String) :
+    p'.decls.findSome? (Decl.unitNamed m) = p.decls.findSome? (Decl.unitNamed m) :=
+  findSome_unitNamed_eq_of_filter (termCheckPhase_filter hp)
+
+/-- A filter on an input with unique procedure names keeps every procedure of a name it
+    keeps. -/
+theorem filterProceduresPhase_filter_unique {procs : List String} {respectNoFilter : Bool}
+    {p p' : Program}
+    (hp : (filterProceduresPipelinePhase procs respectNoFilter).Produces p p')
+    (huniq : p.ProcNamesUnique) (m : String) (h : p'.hasProc m = true) :
+    p'.decls.filter (Decl.isProcNamed m) = p.decls.filter (Decl.isProcNamed m) := by
+  obtain ⟨keep, hk⟩ := filterProceduresPhase_decls hp
+  rw [Program.hasProc_eq_any, List.any_eq_true] at h
+  obtain ⟨d, hd, hn⟩ := h
+  rw [hk] at hd ⊢
+  have hpos := List.length_pos_of_mem (List.mem_filter.2 ⟨hd, hn⟩)
+  exact (List.filter_sublist.filter _).eq_of_length_le (Nat.le_trans (huniq m) hpos)
+
+/-- A filter keeps unique procedure names unique: it drops declarations and adds none. -/
+theorem filterProceduresPhase_procNamesUnique {procs : List String} {respectNoFilter : Bool}
+    {p p' : Program}
+    (hp : (filterProceduresPipelinePhase procs respectNoFilter).Produces p p')
+    (hu : p.ProcNamesUnique) : p'.ProcNamesUnique := fun n => by
+  obtain ⟨keep, hk⟩ := filterProceduresPhase_decls hp
+  rw [hk]
+  exact Nat.le_trans (List.filter_sublist.filter _).length_le (hu n)
+
+/-- `termCheck` keeps unique procedure names unique: it keeps the procedures of every name. -/
+theorem termCheckPhase_procNamesUnique {p p' : Program}
+    (hp : termCheckPipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique := fun n => by
+  rw [termCheckPhase_filter hp]
+  exact hu n
+
+/-- `nondetElim` keeps every declaration's procedure name and maps its unit by
+    `Block.nondetElim`. -/
+private theorem nondetElim_decls_ok (p : Program) :
+    Post (Core.NondetElim.nondetElim p) (fun r => List.Rel₂ (fun d d' => ∀ n,
+      Decl.isProcNamed n d' = Decl.isProcNamed n d ∧
+      Decl.unitNamed n d' = (Decl.unitNamed n d).map Block.nondetElim) p.decls r.2.decls) := by
+  refine nondetElim_ok (Q := fun q => List.Rel₂ _ p.decls q.decls)
+    fun ys hys => mapM_ok_listRel (fun d y hy n => ?_) hys
+  rcases d with _ | _ | _ | _ | ⟨⟨_, _, _ | _⟩⟩ | _ <;>
+    simp only [NondetElim.nondetElimDecl] at hy <;> cases hy <;>
+    simp! [Decl.unitNamed, nondetElim_procPassive] <;> try (split <;> rfl)
+
+/-- Related declaration lists agree on declaring a procedure of each name. -/
+private theorem any_isProcNamed_of_rel {R : Decl → Decl → Prop}
+    (hR : ∀ d d', R d d' → ∀ n, Decl.isProcNamed n d' = Decl.isProcNamed n d) (n : String) :
+    ∀ {xs ys : List Decl}, List.Rel₂ R xs ys →
+      ys.any (Decl.isProcNamed n) = xs.any (Decl.isProcNamed n)
+  | _, _, .nil => rfl
+  | _, _, .cons h hs => by simp [hR _ _ h n, any_isProcNamed_of_rel hR n hs]
+
+/-- `nondetElim` keeps the procedure names. -/
+theorem nondetElimPhase_hasProc {p p' : Program}
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') (n : String) :
+    p'.hasProc n = p.hasProc n := by
+  have h := hp.of_post (Q := fun q => List.Rel₂ _ p.decls q.decls) fun _ ⟨_, _⟩ _ hr => by
+    simp only [NondetElim.nondetElimPipelinePhase, modelPreservingPipelinePhase] at hr
+    obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+    have h := nondetElim_decls_ok p _ _ _ ht
+    exact h
+  rw [Program.hasProc_eq_any, Program.hasProc_eq_any]
+  exact any_isProcNamed_of_rel (fun _ _ h n => (h n).1) n h
+
+/-- `nondetElim` maps the unit of every procedure by `Block.nondetElim`. -/
+theorem nondetElimPhase_unitNamed {p p' : Program}
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') (n : String) :
+    p'.decls.findSome? (Decl.unitNamed n) =
+      (p.decls.findSome? (Decl.unitNamed n)).map Block.nondetElim := by
+  have h := hp.of_post (Q := fun q => List.Rel₂ _ p.decls q.decls) fun _ ⟨_, _⟩ _ hr => by
+    simp only [NondetElim.nondetElimPipelinePhase, modelPreservingPipelinePhase] at hr
+    obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+    have h := nondetElim_decls_ok p _ _ _ ht
+    exact h
+  exact findSome?_forall₂_map _ _ (fun _ _ h => (h n).2) h
+
+/-! ## `typeCheck` -/
+
+/-- `Decl.procName?` is the direct match on the declaration: a procedure's name, and none for any
+    other declaration. -/
+private theorem procNameOf_eq :
+    Decl.procName? = fun d => match d with | .proc q _ => some q.header.name.1 | _ => none := by
+  funext d; cases d <;> rfl
+
+/-- A program with the procedure names of a program with unique procedure names, in the same
+    order, has unique procedure names. -/
+private theorem procNamesUnique_of_names {p q : Program}
+    (h : q.decls.filterMap Decl.procName? = p.decls.filterMap Decl.procName?)
+    (hu : p.ProcNamesUnique) :
+    q.ProcNamesUnique := fun n => by
+  rw [Decl.filter_isProcNamed_length, h, ← Decl.filter_isProcNamed_length]
+  exact hu n
+
+/-- `procNamesUnique_of_names` from the procedure names of every declaration (`none` for a
+    declaration that is not a procedure). -/
+private theorem procNamesUnique_of_map {p q : Program}
+    (h : q.decls.map Decl.procName? = p.decls.map Decl.procName?) (hu : p.ProcNamesUnique) :
+    q.ProcNamesUnique :=
+  procNamesUnique_of_names (by simpa [List.filterMap_map] using congrArg (List.filterMap id) h)
+    hu
+
+/-- Renaming the reserved type parameters of a procedure keeps its name. -/
+private theorem renameReservedTypeArgs_name (avoid : Unit → List String) (proc : Procedure)
+    (annot : Unit → List Lambda.LMonoTy) :
+    (proc.renameReservedTypeArgs avoid annot).header.name = proc.header.name := by
+  unfold Procedure.renameReservedTypeArgs renameReservedWith
+  dsimp only
+  split
+  all_goals rfl
+
+/-- A procedure the checker proper (`typeCheckCore`) accepts comes back with its name. -/
+private theorem typeCheckCore_name {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {tn : Unit → List String}
+    {r : Procedure × Expression.TyEnv}
+    (h : Procedure.typeCheckCore scope progSigs C Env p proc md tn = .ok r) :
+    r.1.header.name = proc.header.name := by
+  unfold Procedure.typeCheckCore at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  elim_errs h
+  split at h <;> elim_errs h <;> cases h <;> rfl
+
+/-- A procedure the procedure checker (`Procedure.typeCheckIn`) accepts comes back with its
+    name. -/
+private theorem typeCheckIn_name {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {r : Procedure × Expression.TyEnv}
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok r) :
+    r.1.header.name = proc.header.name :=
+  (typeCheckCore_name (Procedure.typeCheckIn_core_ok h)).trans (renameReservedTypeArgs_name ..)
+
+/-- The declaration the proposition check returns for `d` (`d` itself when it returns none)
+    has the procedure name of `d`. -/
+private theorem routeProp_procName {d : Decl} {S : Std.HashSet String}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {fr : Strata.FileRange}
+    {r : Option Decl × Expression.TyEnv}
+    (h : d.routePropBeforeRegistration S C Env fr = .ok r) :
+    Decl.procName? (r.1.getD d) = Decl.procName? d := by
+  unfold Decl.routePropBeforeRegistration Decl.propCheck? at h
+  cases d <;> simp only [bind, Except.bind] at h <;>
+    grind [Decl.procName?, Decl.getProc?, Except.mapError]
+
+/-- A successful step of the program checker on `decl` continues with a checked declaration
+    that has the procedure name of `decl`. -/
+private theorem stepThen_ok {α : Type} {program : Program} {PS : Thunk (Std.HashSet String)}
+    {S : Std.HashSet String} {C : Expression.TyContext} {Env : Expression.TyEnv} {decl : Decl}
+    {k : Decl → Expression.TyContext → Expression.TyEnv → Std.HashSet String →
+      Except Strata.Message α} {r : α}
+    (h : Program.typeCheck.stepThen program PS S C Env decl k = .ok r) :
+    ∃ decl' C' Env' S',
+      Decl.procName? decl' = Decl.procName? decl ∧ k decl' C' Env' S' = .ok r := by
+  unfold Program.typeCheck.stepThen at h
+  simp only [bind, Except.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch, Except.tryCatch]
+    at h
+  repeat' (split at h <;> try (first | cases h | contradiction))
+  all_goals refine ⟨_, _, _, _, ?_, h⟩
+  all_goals clear h
+  all_goals try rfl
+  all_goals rename_i heq
+  all_goals repeat' (split at heq <;> try (first | (cases heq; done) | contradiction))
+  all_goals try
+    cases heq
+    rename_i heq
+    repeat' (split at heq <;> try (first | (cases heq; done) | contradiction))
+    all_goals cases heq
+  all_goals try rfl
+  all_goals grind [Decl.procName?, Decl.getProc?, typeCheckIn_name, routeProp_procName]
+
+/-- A successful run of the program checker's declaration walk over `ds` after the checked
+    declarations `acc` returns declarations with the procedure names of `acc` reversed
+    followed by those of `ds`, position by position. -/
+private theorem goWith_procNames {program : Program} {PS : Thunk (Std.HashSet String)} :
+    ∀ (ds acc : List Decl) (S : Std.HashSet String) (C : Expression.TyContext)
+      (Env : Expression.TyEnv) (r : Decls × Expression.TyEnv),
+      Program.typeCheck.goWith program PS S C Env ds acc = .ok r →
+      r.1.map Decl.procName? = acc.reverse.map Decl.procName? ++ ds.map Decl.procName?
+  | [], acc, S, C, Env, r, h => by cases h; simp
+  | d :: ds, acc, S, C, Env, r, h => by
+    obtain ⟨d', C', E', S', hn, h⟩ := stepThen_ok h
+    simp [goWith_procNames ds (d' :: acc) S' C' E' r h, hn]
+
+/-- A program the program checker accepts comes back with the procedure name at every
+    position of its declarations. -/
+private theorem programTypeCheckIn_procNames {S : Std.HashSet String}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program}
+    {r : Program × Expression.TyEnv}
+    (h : Program.typeCheckIn S C Env p = .ok r) :
+    r.1.decls.map Decl.procName? = p.decls.map Decl.procName? := by
+  unfold Program.typeCheckIn Program.typeCheck.withStart at h
+  obtain ⟨⟨ds, E⟩, hg, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  cases h
+  simpa using goWith_procNames _ _ _ _ _ _ hg
+
+/-- A program `Core.typeCheck` accepts comes back with the procedure name at every position
+    of its declarations. -/
+private theorem coreTypeCheck_procNames {options : VerifyOptions} {p p' : Program}
+    {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
+    (h : Core.typeCheck options p factory moreFns = .ok p') :
+    p'.decls.map Decl.procName? = p.decls.map Decl.procName? := by
+  unfold Core.typeCheck at h
+  simp only [bind, Except.bind] at h
+  repeat' (split at h <;> try (first | (cases h; done) | contradiction))
+  all_goals
+    simp only [dbgTrace, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact programTypeCheckIn_procNames ‹_›
+
+/-- A successful run of the type-checking phase keeps the procedure name at every position of
+    the declarations. -/
+private theorem typeCheckPhase_procNames {options : VerifyOptions}
+    {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
+    (p : Program) :
+    Post ((typeCheckPipelinePhase options factory moreFns).transform p)
+      (fun r => r.2.decls.map Decl.procName? = p.decls.map Decl.procName?) := by
+  simp only [typeCheckPipelinePhase, modelPreservingPipelinePhase]
+  split
+  · refine .pure ?_
+    simp only [Program.withCollectedIdentPrefixes, Program.addIdentPrefixes_decls]
+    exact coreTypeCheck_procNames ‹_›
+  · exact Post.throw
+
+/-- The type-checking phase keeps procedure names unique (`Program.ProcNamesUnique`). -/
+theorem typeCheckPhase_procNamesUnique {options : VerifyOptions}
+    {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
+    {p p' : Program} (hp : (typeCheckPipelinePhase options factory moreFns).Produces p p')
+    (hu : p.ProcNamesUnique) : p'.ProcNamesUnique :=
+  procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
+    (typeCheckPhase_procNames p)) hu
+
+/-! ## `callElim` -/
+
+/-- `runProgramTyped` keeps the procedure name at every position of the declarations. -/
+private theorem runProgramTyped_procNames
+    (f : TypeSpec.TypeScopes → Statement → CoreTransformM (Option (List Statement)))
+    (p : Program) (tl : Option (List String))
+    (cc : Option (TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command))))
+    (cb : Option (Procedure → DetCFG → CoreTransformM (Bool × DetCFG))) :
+    Post (runProgramTyped f p tl cc cb) (fun r => r.2.decls.map (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none) = p.decls.map (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none)) := by
+  unfold runProgramTyped
+  refine .bind (Post.true _) fun _ _ => ?_
+  refine .bind (Post.forIn_list _ (fun b => b.2.map (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none) = p.decls.map (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none)) rfl ?_) fun b h => ?_
+  · rintro ⟨d, i⟩ hx b hb
+    dsimp only
+    repeat' first
+      | exact .pure hb
+      | exact Post.throw
+      | split
+      | refine .bind (Post.true _) fun _ _ => ?_
+    all_goals
+      refine .pure ?_
+      rw [List.mem_zipIdx_iff_getElem?] at hx
+      simp only [ForInStep.value]
+      rw [List.map_set, hb]
+      apply List.ext_getElem?
+      intro j
+      rw [List.getElem?_set]
+      split <;> (try split) <;> simp_all [List.getElem?_map]
+  · obtain ⟨_, _⟩ := b
+    exact .bind (Post.true _) fun _ _ => .pure h
+
+/-- The phase that declares the choices of CFG loops at the entry
+    (`hoistNondetChoicesPipelinePhase`) keeps the procedure names unique. -/
+theorem hoistPhase_procNamesUnique {p p' : Program}
+    (hp : hoistNondetChoicesPipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique := by
+  have hc : Post (CFGLoopElim.hoistNondetChoicesInLoops p)
+      (fun r => r.2.decls.map Decl.procName? = p.decls.map Decl.procName?) :=
+    procNameOf_eq ▸ runProgramTyped_procNames _ p none _ _
+  refine procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
+    fun _ ⟨_, _⟩ _ hr => ?_) hu
+  simp only [hoistNondetChoicesPipelinePhase, modelPreservingPipelinePhase] at hr
+  obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+  simpa only [Program.addIdentPrefixes_decls] using hc _ _ _ ht
+
+/-- A transform `t` that keeps the procedure name at every position of the declarations of
+    `p`, followed by the declarations of the types it generated (`declareGeneratedTypes`),
+    keeps the procedure names of `p` in order. -/
+private theorem declareGeneratedTypes_procNames (pre : String) (taken : Std.HashSet String)
+    (t : CoreTransformM (Bool × Program)) (p : Program)
+    (h : Post t (fun r => r.2.decls.map (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none) = p.decls.map (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none))) :
+    Post (declareGeneratedTypes pre taken t) (fun r => r.2.decls.filterMap (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none) = p.decls.filterMap (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none)) := by
+  unfold declareGeneratedTypes
+  refine .bind (Post.true _) fun _ _ => ?_
+  refine .bind h fun r hr => ?_
+  have hf := congrArg (List.filterMap id) hr
+  simp only [List.filterMap_map, Function.id_comp] at hf
+  refine .bind (Post.true _) fun _ _ => ?_
+  dsimp only
+  split
+  · exact .pure hf
+  · exact .bind (Post.true _) fun _ _ => .pure (by simp [hf, Decl.opaqueType])
+
+/-- `callElim` keeps the procedure names, in order. -/
+private theorem callElimPhase_names {p p' : Program} (hp : callElimPipelinePhase.Produces p p') :
+    p'.decls.filterMap Decl.procName? = p.decls.filterMap Decl.procName? := by
+  have hok (avoid : Bool) := declareGeneratedTypes_procNames CallElim.callElimTyPrefix
+    (if avoid then p.typeNamesWithPrefix CallElim.callElimTyPrefix else {}) _ p
+    (runProgramTyped_procNames (CallElim.callElimCmd
+        (if avoid then p.typeNamesWithPrefix CallElim.callElimTyPrefix else {})
+        (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {})) p none
+      (some (CallElim.callElimCommand
+        (if avoid then p.typeNamesWithPrefix CallElim.callElimTyPrefix else {})
+        (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}))) none)
+  rw [procNameOf_eq]
+  exact hp.of_post (Q := fun q => q.decls.filterMap (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none) = p.decls.filterMap (fun d => match d with
+      | .proc q _ => some q.header.name.1 | _ => none))
+    (fun _ ⟨_, _⟩ _ hr => by
+      simp only [callElimPipelinePhase] at hr
+      obtain ⟨_, _, _, ht, rfl⟩ := Transform.withClaimedPrefixes_run hr
+      have h := (Post.bind (Post.true _) fun _ _ => .bind (Post.true _) fun _ _ =>
+        hok (!Strata.Name.prefixesFree _ _)) _ _ _ ht
+      exact h)
+
+/-- `callElim` keeps unique procedure names unique. -/
+theorem callElimPhase_procNamesUnique {p p' : Program} (hp : callElimPipelinePhase.Produces p p')
+    (hu : p.ProcNamesUnique) : p'.ProcNamesUnique :=
+  procNamesUnique_of_names (callElimPhase_names hp) hu
+
+/-- CFG loop elimination keeps unique procedure names unique: it rewrites procedure bodies
+    only. -/
+theorem cfgLoopElimPhase_procNamesUnique {p p' : Program}
+    (hp : cfgLoopElimPipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique := by
+  have hc : Post (CFGLoopElim.cfgLoopElim p)
+      (fun r => r.2.decls.map Decl.procName? = p.decls.map Decl.procName?) :=
+    procNameOf_eq ▸ runProgramTyped_procNames _ p none _ _
+  refine procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
+    fun _ ⟨_, _⟩ _ hr => ?_) hu
+  simp only [cfgLoopElimPipelinePhase] at hr
+  obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+  simp only [Program.addIdentPrefixes_decls]
+  exact (Post.bind (Post.true _) fun _ _ => hc) _ _ _ ht
+
+/-- The rewrite of checked sequence operations keeps unique procedure names unique: it maps
+    each procedure to one with the same header name. -/
+theorem seqTotalizePhase_procNamesUnique {p p' : Program}
+    (hp : seqTotalizePipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique := by
+  refine procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _) ?_) hu
+  have hm : (p.decls.map fun decl => match decl with
+      | .proc proc md => .proc (SeqTotalize.totalizeProcedure proc) md
+      | .func f md => .func (SeqTotalize.totalizeFunction f) md
+      | .recFuncBlock fs md => .recFuncBlock (fs.map SeqTotalize.totalizeFunction) md
+      | .ax a md => .ax { a with e := SeqTotalize.totalize a.e } md
+      | .lemma l md => .lemma { l with e := SeqTotalize.totalize l.e } md
+      | .distinct n es md => .distinct n (es.map SeqTotalize.totalize) md
+      | .type .. => decl).map Decl.procName? = p.decls.map Decl.procName? := by
+    rw [List.map_map]
+    refine List.map_congr_left fun d _ => ?_
+    cases d <;> try rfl
+    rename_i q _
+    simp only [Function.comp_apply, Decl.procName?,
+      SeqTotalize.totalizeProcedure, Procedure.mapExprs]
+    split <;> rfl
+  simp only [seqTotalizePipelinePhase, modelPreservingPipelinePhase, SeqTotalize.totalizeProgram]
+  refine .bind (Post.true _) fun _ _ => ?_
+  split
+  · exact .bind (Post.true _) fun _ _ => .pure hm
+  · exact .pure hm
+
+/-- Precondition elimination keeps unique procedure names unique, in either way of checking
+    contracts: the procedures it generates for contracts get fresh names. -/
+theorem precondElimPhase_procNamesUnique {mode : ContractWFMode} {p p' : Program}
+    (hp : (precondElimPipelinePhase mode).Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique :=
+  hp.of_post (Q := Program.ProcNamesUnique) fun _ ⟨_, _⟩ _ hr => by
+    simp only [precondElimPipelinePhase, modelPreservingPipelinePhase] at hr
+    obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+    intro n
+    rw [Program.addIdentPrefixes_decls]
+    exact PrecondElim.precondElim_procNamesUnique p mode hu _ _ _ ht n
+
+end -- public section
+
 end Core

@@ -184,6 +184,45 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       | some n => if n == 0 then none else some (.pathsAbove n)
       | none => none
     else none
+/-- How counterexample lifting (CEL) affects verification verdicts.
+    * `off` — no VC check and no counterexample reconstruction; a solver `sat` is
+      adjusted only by the pipeline phases' model validation
+      (`AbstractedPhase.getValidation`).
+    * `advisory` — the reported outcome is the one `off` reports. When SARIF output is
+      requested (`VerifyOptions.outputSarif`), the VC check and the reconstruction run, and
+      their verdicts are recorded on each result (the solver log's VC-check entries and
+      `VCResult.reconstruction`, which the SARIF `counterexample*` properties report);
+      otherwise both are deferred (`VCResult.deferredLift`) and run when a reader of the
+      reconstruction, such as `vcResultsToSarif`, needs it.
+    * `gating` — the VC verdict (`applyVCVerdict`) and the reconstruction outcome
+      (`reconstructionGate`) decide the outcome: only a reconstructed counterexample
+      keeps `sat`; Core's own phases' model validation applies only to the check the gate
+      does not decide (`VCResult.applyGatingPhases`).  A run that combines
+      it with symbolic execution (`--vcgen symexec`) or passive VC generation (`--vcgen usp`,
+      `--vcgen uwp`), which have no proved back-link, is refused
+      (`celModeGatingNoBackLinkMessage`). -/
+inductive CELMode where
+  | off
+  | advisory
+  | gating
+  deriving Repr, DecidableEq, Inhabited
+
+def CELMode.ofString? (s : String) : Option CELMode :=
+  match s with
+  | "off" => some .off
+  | "advisory" => some .advisory
+  | "gating" => some .gating
+  | _ => none
+
+/-- The mode of a run that writes SARIF and names no mode: `off`, so that lifting
+    counterexamples under SARIF output is opt-in. -/
+def CELMode.sarifDefault : CELMode := .off
+
+def CELMode.options : String :=
+  "'off' (no counterexample lifting), 'advisory' (lift and record, verdicts unchanged), "
+    ++ "or 'gating' (only a reconstructed counterexample is reported as a failure, "
+    ++ "except the failures --check-mode bugFinding reports from the satisfiability check, which "
+    ++ "are not lifted)"
 
 /-- How precondition elimination checks the well-formedness of a procedure's contract: that
     the preconditions of the partial functions each clause calls hold under the clauses before
@@ -324,6 +363,9 @@ structure VerifyOptions where
   /-- How precondition elimination checks the well-formedness of procedure contracts
       (`--contract-wf`); see `ContractWFMode` and `effectiveContractWF`. -/
   contractWF : ContractWFMode := .lemmas
+  /-- How counterexample lifting affects verdicts (`--cel-mode`); see `CELMode`. `none` selects
+      the mode by the output: `VerifyOptions.effectiveCELMode`. -/
+  celMode : Option CELMode := none
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool
@@ -417,6 +459,7 @@ def VerifyOptions.default : VerifyOptions := {
   solverOptions := #[]
   pathCap := .none
   parallelWorkers := 1
+  celMode := none
   keepAllFilesPrefix := none
   recursiveFnsAsDefineFunRec := false
   obligationsToVerify := none
@@ -432,6 +475,24 @@ def VerifyOptions.symExecMode (o : VerifyOptions) : MergeMode :=
   match o.vcgen with
   | .symexec mode => mode
   | _ => .default
+
+/-- The CEL mode a run uses that writes SARIF exactly when `writesSarif`: the one `celMode`
+    names; when `celMode` is `none`, `CELMode.sarifDefault` for a run that writes SARIF, so
+    that lifting under SARIF output is opt-in, and `advisory` for a run that does not. -/
+def VerifyOptions.celModeFor (o : VerifyOptions) (writesSarif : Bool) : CELMode :=
+  o.celMode.getD (if writesSarif then CELMode.sarifDefault else .advisory)
+
+/-- The CEL mode a run uses (`VerifyOptions.celModeFor`), which writes SARIF exactly when
+    `outputSarif`. -/
+def VerifyOptions.effectiveCELMode (o : VerifyOptions) : CELMode :=
+  o.celModeFor o.outputSarif
+
+/-- Whether a run lifts counterexamples as it reports: under `gating`, whose verdicts the lift
+    decides, and under `advisory` when SARIF output is requested (`outputSarif`), since the
+    SARIF `counterexample*` properties are what reads the lift's reconstruction. Under
+    `advisory` otherwise, the lift is deferred (`VCResult.deferredLift`). -/
+def VerifyOptions.liftsCounterexamples (o : VerifyOptions) : Bool :=
+  o.effectiveCELMode == .gating || (o.effectiveCELMode == .advisory && o.outputSarif)
 
 /-- Whether the default discharge function sends a check to the incremental backend (a live
     solver session) and not to the batch backend (one SMT-LIB file per check). -/
@@ -450,6 +511,38 @@ def VerifyOptions.freshRetrySplit (o : VerifyOptions) (pct : Nat) : Nat × Nat :
   if pct == 0 || t ≤ 1 then (t, 0) else
   let retry := max 1 (min ((t * pct + 50) / 100) (t - 1))
   (t - retry, retry)
+
+/-- The error a run reports when it combines `CELMode.gating` with a pipeline that runs a VC
+    generation phase without a proved counterexample back-link: symbolic execution
+    (`--vcgen symexec`) or passive VC generation (`--vcgen usp`, `--vcgen uwp`). -/
+def celModeGatingNoBackLinkMessage : String :=
+  "--cel-mode gating cannot be used with --vcgen symexec, usp or uwp: gating reports a failure \
+    only for a counterexample lifted back to the source program, and symbolic execution and \
+    passive VC generation have no proved counterexample back-link, so every result would be \
+    reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode \
+    gating with --vcgen symbolic or wp."
+
+/-- Whether the default phase order of `o`'s VC generator runs symbolic execution
+    (`--vcgen symexec`). -/
+def VerifyOptions.defaultRunsSymExec (o : VerifyOptions) : Bool :=
+  o.vcgen matches .symexec _
+
+/-- Whether the default phase order of `o`'s VC generator runs passive VC generation
+    (`--vcgen usp`, `--vcgen uwp`). -/
+def VerifyOptions.defaultRunsPassiveVC (o : VerifyOptions) : Bool :=
+  o.vcgen == .usp || o.vcgen == .uwp
+
+/-- Whether `o` asks for `CELMode.gating` on a pipeline that runs a VC generation phase without
+    a proved counterexample back-link, given whether the pipeline runs symbolic execution
+    (`runsSymExec`) and passive VC generation (`runsPassiveVC`); such a run is refused with
+    `celModeGatingNoBackLinkMessage`. -/
+def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsSymExec runsPassiveVC : Bool) :
+    Bool :=
+  o.effectiveCELMode == .gating && (runsSymExec || runsPassiveVC)
+
+/-- `VerifyOptions.celGatingNoBackLink` for the default phase order of `o`'s VC generator. -/
+def VerifyOptions.celGatingUnsupported (o : VerifyOptions) : Bool :=
+  o.celGatingNoBackLink o.defaultRunsSymExec o.defaultRunsPassiveVC
 
 def VerifyOptions.quiet : VerifyOptions :=
   { VerifyOptions.default with verbose := .quiet }

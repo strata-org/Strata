@@ -120,7 +120,7 @@ def good (params : List String) (ss : Statements) : Bool :=
 
 /-- Is every `assert` of the translation of `ss` the last statement of its list? -/
 def assertLast (params : List String) (ss : Statements) : Bool :=
-  match tr params ss with | .ok out => NoStmtAfterAssert out | .error _ => false
+  match tr params ss with | .ok out => Strata.WPTestUtils.NoStmtAfterAssert out | .error _ => false
 
 /-- Number of root-to-leaf paths ending in an obligation. -/
 partial def paths : Statements → Nat

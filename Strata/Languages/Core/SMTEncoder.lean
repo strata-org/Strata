@@ -1624,6 +1624,57 @@ def smtTermIsValue (t : Strata.SMT.Term)
 termination_by sizeOf t
 decreasing_by all_goals (first | omega | term_by_mem)
 
+/-- The largest model value, in term nodes, that `convertModelWithValues` translates. A solver
+    shares a repeated subterm through `let`, and the model reader keeps that sharing
+    (`translateFromDDMTermToUntyped`), so a short answer can denote a value whose tree is
+    exponentially larger; translating or printing such a value walks the whole tree. -/
+def modelValueNodeLimit : Nat := 10000
+
+/-- The name `convertModelWithValues` gives a value larger than `modelValueNodeLimit`: an unbound
+    variable, so the value is not liftable and prints as this name (`|<value too large>|`). -/
+def modelValueTooLarge : String := "<value too large>"
+
+/-- `n` minus the number of term nodes of `t`, or `none` when `t` has more than `n` nodes. It
+    visits at most `n + 1` nodes, so it is fast on a term whose tree is exponentially larger
+    than its shared representation. -/
+def smtTermBudget (n : Nat) (t : Strata.SMT.Term) : Option Nat :=
+  match n with
+  | 0 => none
+  | n + 1 =>
+    match t with
+    | .app _ args _ => args.attach.foldlM (fun k ⟨a, _⟩ => smtTermBudget k a) n
+    | .some t => smtTermBudget n t
+    | .quant _ _ tr body => do
+      let n ← tr.attach.foldlM (fun k ⟨g, _⟩ =>
+        g.attach.foldlM (fun k ⟨trm, _⟩ => smtTermBudget k trm) k) n
+      smtTermBudget n body
+    | _ => some n
+termination_by sizeOf t
+decreasing_by all_goals (first | omega | term_by_mem)
+
+/-- Does `t` have at most `n` term nodes? -/
+def smtTermFitsIn (n : Nat) (t : Strata.SMT.Term) : Bool := (smtTermBudget n t).isSome
+
+/--
+Convert a model map from `SMT.Term` values to `LExpr` values, together with a
+per-binding `value?` flag (see `smtTermIsValue`).
+
+The conversion is total: every entry yields an `LExpr` via `smtTermToLExpr`; under a node limit
+`limit` (the lift passes `modelValueNodeLimit`), a value of more term nodes yields the variable
+named `modelValueTooLarge`, flagged as no value. The `Bool` is `true` iff the source `SMT.Term`
+is a recognized value, and is computed in the same traversal.
+
+`constructorNames` allows zero-argument constructors (which the SMT solver
+returns as plain variables) to be distinguished from ordinary variables (.fvar)
+-/
+def convertModelWithValues (model : Imperative.SMT.Model Expression.Ident)
+    (constructorNames : Std.HashSet String := {}) (limit : Option Nat := none)
+    : List (Expression.Ident × LExpr CoreLParams.mono × Bool) :=
+  model.map fun (id, t) =>
+    if limit.all (smtTermFitsIn · t) then
+      (id, smtTermToLExpr t constructorNames, smtTermIsValue t constructorNames)
+    else (id, .fvar smtModelLoc ⟨modelValueTooLarge, ()⟩ none, false)
+
 /--
 Convert a model map from `SMT.Term` values to `LExpr` values,
 so that model values can be displayed using Core's expression formatter.

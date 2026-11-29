@@ -238,6 +238,95 @@ inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
     (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
   initsOfC [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
 
+/-- The variables `C` initializes in `p`. -/
+def initsIn (p : Core.Program) : List String :=
+  p.decls.flatMap fun d =>
+    if d.name.name == "C" then d.statements.filterMap fun
+      | .cmd (.cmd (.init x _ _ _)) => some x.name
+      | _ => none
+    else []
+
+/-- Runs `phases` on `p` with the lift's pure run (`backLinksOf`) and with the verifier's
+    recording run (`runTransformsWithBackLinks`), from a state that trusts the input's record,
+    and prints whether the two output programs agree, the number of carriers each builds, and the
+    variables `C` initializes in `backLinksOf`'s output. -/
+def backLinksAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  let st := { Core.Transform.CoreTransformState.emp with identPrefixesTrusted := true }
+  let (q, links) ← IO.ofExcept ((_root_.Core.backLinksOf p phases st).mapError (·.message))
+  match ← (_root_.Core.runTransformsWithBackLinks p phases st).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (q', _, links') =>
+    let same := toString q == toString q'
+    IO.println s!"same output: {same}, carriers: {links.length} {links'.length}"
+    IO.println s!"inits: {initsIn q}"
+
+-- The lift's pure run sets prefix trust as the verifier's run does: neither lets call elimination
+-- trust the stale record after `staleRecordPhase`, or the input's stale record when it runs
+-- first, so both avoid the program's variable `$__callElimTmp_arg_0`.
+/--
+info: same output: true, carriers: 2 2
+inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+-/
+#guard_msgs in
+#eval backLinksAgree [staleRecordPhase (Core.getProgram callTempPgm).fst,
+  Core.callElimPipelinePhase] (Core.getProgram callTempPgm).fst
+
+/--
+info: same output: true, carriers: 1 1
+inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let q := (Core.getProgram callTempPgm).fst
+  let (_, checked) ← IO.ofExcept ((Core.Transform.run q
+    (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
+  backLinksAgree [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
+
+/-- The files a run wrote under `dir`, sorted by name, with their contents. -/
+def filesUnder (dir : System.FilePath) : IO (List (String × String)) := do
+  let names : List String := ((← dir.readDir).map (·.fileName)).toList.mergeSort
+  names.mapM fun (n : String) => do
+    let text ← IO.FS.readFile (dir / n)
+    pure (n, text)
+
+/-- Runs `phases` on `p` with `runTransforms` and with `runTransformsRecording false`, each from a
+    state that trusts the input's record and writing the program after each phase under its own
+    `keepAllFilesPrefix`, and prints whether the two output programs, the prefix trust of the two
+    final states and the files the two runs wrote agree. -/
+def runsAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let st := { Core.Transform.CoreTransformState.emp with identPrefixesTrusted := true }
+    let r1 ← (_root_.Core.runTransforms p phases st
+      (keepAllFilesPrefix := some (dir / "a" / "out").toString)).toBaseIO
+    let r2 ← (_root_.Core.runTransformsRecording false p phases st
+      (keepAllFilesPrefix := some (dir / "b" / "out").toString)).toBaseIO
+    match r1, r2 with
+    | .ok (q1, st1), .ok (q2, st2, _, _) =>
+      let fa ← filesUnder (dir / "a")
+      IO.println s!"same output: {toString q1 == toString q2}, \
+        same trust: {st1.identPrefixesTrusted == st2.identPrefixesTrusted}, \
+        same files: {fa == (← filesUnder (dir / "b"))} ({fa.length})"
+    | _, _ => IO.println "a run failed"
+
+-- `runTransforms` sets prefix trust, and writes the program after each phase, as
+-- `runTransformsRecording` does, on the programs and phases of `backLinksAgree`.
+/--
+info: same output: true, same trust: true, same files: true (2)
+-/
+#guard_msgs in
+#eval runsAgree [staleRecordPhase (Core.getProgram callTempPgm).fst,
+  Core.callElimPipelinePhase] (Core.getProgram callTempPgm).fst
+
+/--
+info: same output: true, same trust: true, same files: true (1)
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let q := (Core.getProgram callTempPgm).fst
+  let (_, checked) ← IO.ofExcept ((Core.Transform.run q
+    (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
+  runsAgree [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
+
 /-- `P` calls `h`, which calls `g`. -/
 def inlineTwicePgm :=
 #strata

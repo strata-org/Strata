@@ -52,6 +52,20 @@ Model:
 #guard_msgs in
 #eval Core.verify freeReqEnsPgm
 
+-- Under `--cel-mode gating`, the replay of `g_eq_15_internal`'s counterexample runs `Proc` with
+-- `g_eq_15` false at entry, as the call's encoding allows, and confirms the failure.
+/--
+info: Core.VCGenMode.symbolic: [g_gt_10_internal ✅ pass, g_eq_15_internal ❌ fail]
+Core.VCGenMode.wp: [g_gt_10_internal ✅ pass, g_eq_15_internal ❌ fail]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for v in [Core.VCGenMode.symbolic, .wp] do
+    let rs ← Core.verify freeReqEnsPgm
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+    IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
+      s!"{r.obligation.label} {r.formatOutcome}"}"
+
 end Strata
 end
 ---------------------------------------------------------------------

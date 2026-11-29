@@ -364,11 +364,13 @@ theorem pointRun_sound (π : String → Option Procedure)
     PointReached π F id f cex.cfg := by
   obtain ⟨revs, c, hrun, hden, hfeas, ⟨_, hpre, _⟩ | ⟨_, hpost⟩⟩ :=
     targetWalk_sound π hprocs
-      { pre := fun _ c => pointFires id f c, post := fun _ _ => false }
+      { pre := fun opens c => pointFires id f c && pointArrives id opens c,
+        post := fun _ _ => false }
       f _ F hEval hfac hd ht hinv h
-  · simp only [pointFires] at hpre
-    split at hpre <;> simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.false_eq_true] at hpre
-    exact ⟨revs, c, _, _, _, hrun, hden, hfeas, ‹_›, hpre.1, evalsFalse_iff.1 hpre.2⟩
+  · have hp := (Bool.and_eq_true _ _ ▸ hpre).1
+    simp only [pointFires] at hp
+    split at hp <;> simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.false_eq_true] at hp
+    exact ⟨revs, c, _, _, _, hrun, hden, hfeas, ‹_›, hp.1.1, evalsFalse_iff.1 hp.2⟩
   · cases hpost
 
 /-- **Soundness of the point-check decision procedure against the reference semantics.** For a

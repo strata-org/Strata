@@ -1,0 +1,1736 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Languages.Core.PipelineVerifySound
+public import Strata.Languages.Core.PipelineUnitChainProps
+public import Strata.Languages.Core.PipelinePhaseUnitsProps
+public import Strata.Languages.Core.PipelineRunRecordsProps
+public import Strata.Transform.GenOpaqueTypeParams
+public import Strata.Transform.MonomorphizeFunctions
+public import Strata.Languages.Core.EnvProps
+import all Strata.Languages.Core.Counterexample.BackLinkTargetLinksProps
+import all Strata.Languages.Core.Counterexample.BackLinkPhasesProps
+import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
+import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
+import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
+import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
+import Strata.Languages.Core.Counterexample.BackLinkExactTyArgs
+import all Strata.Languages.Core.Verifier
+import Strata.Languages.Core.Counterexample.ModelAnonymousProps
+import Strata.Languages.Core.Counterexample.DivZeroProps
+import Strata.Languages.Core.FactoryWF
+import all Strata.Languages.Core.PipelinePhase
+import all Strata.Languages.Core.PipelineUnitChain
+import all Strata.Languages.Core.RuntimeCompositionProof
+import all Strata.Languages.Core.Counterexample.BackLinkTargetLinks
+import all Strata.Transform.GenOpaqueTypeParams
+import all Strata.Transform.MonomorphizeFunctions
+import all Strata.Transform.NondetElim
+import all Strata.Transform.Simplify
+import all Strata.Transform.DeadDefElim
+import all Strata.Transform.WPRewriteLoop
+import all Strata.Languages.Core.ObligationExtraction
+import Strata.Languages.Core.ObligationExtractionProps
+import all Strata.DL.Lambda.LState
+import all Strata.DL.Lambda.Factory
+import all Strata.Languages.Core.Env
+import all Strata.Transform.WP.WPCoreProgram
+import all Strata.Transform.SSA.SSACoreProgram
+import all Strata.Transform.CoreTypeCheck
+
+/-! # Per-level validity of the production pipeline
+
+Each phase wiring of `corePipelinePhases` preserves outcome validity at the pairs its
+back-link relates (the `*_linkPreservesAt` lemmas, one per wiring); they compose into the per-level
+validity below.
+
+Key theorems:
+
+* `filterProceduresCexLink_linkPreservesAtT`, `termCheckCexLink_linkPreservesAtT`,
+  `nondetElimCexLink_linkPreservesAtT` — the identity- and `nondetElim`-certificate
+  wirings are valid at any pair for a declaration-check target, and at a pair their
+  certificate relates for any other target;
+* `corePipelinePhases_levelsOKT` — along a run of `corePipelinePhases`, every level is
+  valid for the target it lifts, for all options;
+* `verify_counterexample_sound_pipeline` — the end-to-end statement on the production
+  pipeline with no premise about its levels;
+* `verify_counterexample_sound_pipeline_divZero` — the same at the factory extended at a zero
+  divisor (`extendDivZero`), from a well-formed factory without Boolean constructors;
+* `verify_counterexample_sound_pipeline_lift` — the same at the factory `verify` lifts with,
+  that one extended with the anonymous values of the valuation (`VCResult.anonFactory`);
+* `extractVerifiedObligations_eq_linked` — on a program whose linked extraction succeeds,
+  the verifier's extraction is the linked extraction, every obligation with its back-link;
+* `extractVerifiedObligations_fst` — without their back-links, the obligations of
+  `extractVerifiedObligations` are those of `extractObligations`;
+* `liftCounterexample_factory_irrelevant` — the lift of a result with no gated model does not
+  depend on its factory;
+* `liftCounterexample_reconstruction_facts` — the lift's reconstruction does not depend on the
+  source program's facts it is given;
+* `VCResult.liftCheckedWithin_gated_not_sat` — a replay the contract guard rejects is not
+  reported failing;
+* `VCResult.liftCounterexampleChecked_overBudget_not_sat` — a lift that does not fit in the
+  work budget is not run and not reported failing;
+* `VCResult.demoteSat_gated`, `VCResults.demoteUnprovedTermination_only_demotes` — the
+  recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
+* `buildEnv_constrsNotBool` — building the evaluation environment of a program from a
+  factory without Boolean constructors gives one without Boolean constructors, when no
+  datatype of the program is named `bool`;
+* `buildEnv_constrsNotBool_funcs` — the same when `buildEnv` also registers the program's
+  functions, none of which is a constructor producing a Boolean. -/
+
+namespace Core
+
+open Imperative
+
+public section
+
+/-- The replay-free back-link of `ExactCert.ofCallTyArgs` preserves outcome validity
+    (`BackLinkPreserves`: it lifts every outcome valid at the downstream unit to one valid at the
+    upstream unit), for any forward map `T`. -/
+private theorem tyArgsExactBackLink_preserves (π : String → Option Procedure)
+    (target : AssertId Expression) (T : List Statement → Option (List Statement))
+    (name : String) :
+    BackLinkPreserves π target T (exactBackLink name (ExactCert.ofCallTyArgs π T)) :=
+  exactBackLink_backLinkPreserves π target name _ rfl
+
+/-- The `nondetElim` back-link is the exact link of `nondetElimCert`. -/
+private theorem nondetElimCexLink_eq (phase : PipelinePhase) :
+    nondetElimCexLink phase = exactCexLink phase "nondetElim" fun π => nondetElimCert π π := by
+  simp only [nondetElimCexLink, exactCexLink, nondetElimCertWith_eq]
+
+/-- `insBuildWith` is `insBuild`, whatever the facts. -/
+private theorem insBuildWith_eq (name : String) (ext : String → Bool) (facts : Option
+    (InsUnitFacts ext))
+    (t : Target) (π : String → Option Procedure) :
+    insBuildWith name ext facts t π = insBuild name ext t π := by
+  simp only [insBuildWith, insBuild, insCertWith_eq]
+
+/-- `tyArgsUnchangedIn` is `unitUnchangedUpToCallTyArgsFor`, whatever the map. -/
+private theorem tyArgsUnchangedIn_eq (input output : Program)
+    (m : Thunk (Std.HashMap String
+      {p : String × Bool // p.2 = unitUnchangedUpToCallTyArgsFor input output p.1}))
+    (n : String) :
+    tyArgsUnchangedIn input output m n = unitUnchangedUpToCallTyArgsFor input output n := by
+  unfold tyArgsUnchangedIn
+  split
+  · rename_i n' b h _
+    split
+    · subst_vars
+      exact h
+    · rfl
+  · rfl
+
+/-- `labelRewriteBuildWith` is `labelRewriteBuild` when `tyEq` is the check of a change of
+    call type arguments (`unitUnchangedUpToCallTyArgsFor`). -/
+private theorem labelRewriteBuildWith_eq (unch tyEq : String → Bool) (input output : Program)
+    (name : String) (h : ∀ n, tyEq n = unitUnchangedUpToCallTyArgsFor input output n)
+    (t : Target) (n : Option String) (π : String → Option Procedure) :
+    labelRewriteBuildWith unch tyEq name t n π =
+      labelRewriteBuild unch input output name t n π := by
+  rcases t with _ | _ | _ | _ <;> rcases n with _ | n <;>
+    simp [labelRewriteBuildWith, labelRewriteBuild, h]
+
+section LinkValidity
+open _root_.Lambda Strata.SMT Strata
+
+/-- Every value `symEvalWithOlds` binds is one its parameter values `pv` bind. -/
+private theorem symEvalWithOlds_mem {proc : Procedure}
+    {pv : List (CoreIdent × Option Expression.Expr)} {y : CoreIdent} {r : Option Expression.Expr}
+    (h : (y, r) ∈ symEvalWithOlds proc pv) : ∃ z, (z, r) ∈ pv := by
+  simp only [symEvalWithOlds, List.mem_append, List.mem_filterMap] at h
+  rcases h with h | ⟨g, -, hg⟩
+  · exact ⟨y, h⟩
+  · obtain ⟨r', hr', he⟩ := Option.map_eq_some_iff.1 hg
+    obtain ⟨l₁, l₂, hl, -⟩ := List.lookup_eq_some_iff.1 hr'
+    obtain ⟨-, rfl⟩ := Prod.mk.inj he
+    exact ⟨g, hl ▸ List.mem_append_right l₁ (List.mem_cons_self ..)⟩
+
+/-- The seeded entry store of a unit is closed when the obligation-program store is: its
+    values are the store's values or default values of the factory. -/
+private theorem symEvalSeedStore_closed (F : @Lambda.Factory CoreLParams) (proc : Procedure)
+    (st : Statements) (vars : List CoreIdent) {σ : RStore Expression}
+    (h : StoreClosed σ) :
+    StoreClosed (symEvalSeedStore (symEvalWithOlds proc (symEvalParamVals F proc vars σ))
+      (Imperative.Block.definedVars st false) σ) := by
+  intro y v hy
+  simp only [symEvalSeedStore] at hy
+  split at hy
+  · rename_i hr
+    obtain ⟨l₁, l₂, hl, -⟩ := List.lookup_eq_some_iff.1 (hy ▸ hr)
+    have hm := hl ▸ List.mem_append_right l₁ (List.mem_cons_self ..)
+    obtain ⟨_, hpv⟩ := symEvalWithOlds_mem hm
+    obtain ⟨⟨x, ty⟩, -, hxr⟩ := List.mem_map.1 hpv
+    rcases Option.or_eq_some_iff.1 (Prod.mk.inj hxr).2 with hv | ⟨-, hd⟩
+    · simp only [symEvalValueAt, Option.orElse] at hv
+      split at hv
+      · rename_i hb; obtain ⟨n, -, hn⟩ := Option.bind_eq_some_iff.1 (hv ▸ hb); exact h n _ hn
+      · obtain ⟨n, -, hn⟩ := List.mem_filterMap.1 (List.mem_of_getElem? hv)
+        exact h n _ hn
+    · exact Lambda.isValue_getVars_nil F _ (defaultValueIn_isCanonical _ _ _ hd)
+  · split at hy
+    · cases hy
+    · exact h y v hy
+
+/-- Reading a closed store through the renumbering of generated names with any offsets gives a
+    closed store. -/
+private theorem symEvalLocalNamesOff_closed (off : String → Nat)
+    (vars : List CoreIdent) {σ : RStore Expression} (h : StoreClosed σ) :
+    StoreClosed (symEvalLocalNamesOff off vars σ).2 := by
+  intro y v hy
+  simp only [symEvalLocalNamesOff] at hy
+  split at hy <;> exact h _ v hy
+
+/-- Replacing the head by a slice whose store `seed` computes, closed whenever the head's
+    store is, keeps every slice of the outcome well-formed. -/
+private theorem seedHead_wf
+    (seed : IEnv Expression → RStore Expression × List Expression.Expr)
+    (hs : ∀ env, StoreClosed env.store.get → StoreClosed (seed env).1)
+    (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) : ∀ x ∈ (seedHead seed o).chain, CexWF x := by
+  unfold seedHead
+  split
+  · exact hwf
+  · have henv := CfgWF.getEnv (hwf _ (BackLinkOutcome.mem_chain_of_head ‹_›))
+    simp_all [BackLinkOutcome.chain, CexWF, EnvWF]
+
+/-- `topSliceBackLink` returns an outcome valid at the unit for any target from every incoming
+    outcome whose chain elements are well-formed: its lone slice is the well-formed top of the
+    unit. -/
+private theorem topSliceBackLink_valid_of_wf (π : String → Option Procedure) (name : String)
+    (t : Target) (st : List Statement) (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ValidOutcomeOf (genuineFeasibleT π) t st ((topSliceBackLink name).lift st o) := by
+  simp only [topSliceBackLink, List.isEmpty_iff]
+  have hhead := @headEnv_wf o
+  (repeat' split) <;> grind [ValidOutcomeOf, BackLinkOutcome.chain, BackLinkOutcome.empty, CexWF,
+    isTopLevelAt, directSourceEnv, completeStore_closed, CfgWF, EnvWF, IStore.get_ofStore]
+
+/-- The link of a phase of the VC-generation tail, built at any upstream target, lifts an
+    outcome valid for any downstream target to one valid for the upstream target, for any
+    forward map `T`, when the phase's seed keeps every slice well-formed: the replaying link
+    re-validates its claim, and the carrying link claims nothing. -/
+private theorem vcTailBuild_preserves (name : String) (replay : Bool)
+    (seed : AssertId Expression → Statements → BackLinkOutcome Expression Command →
+      BackLinkOutcome Expression Command)
+    (hseed : ∀ a st o, (∀ x ∈ o.chain, CexWF x) → ∀ x ∈ (seed a st o).chain, CexWF x)
+    (π : String → Option Procedure) (t t' : Target)
+    (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
+    BackLinkPreservesT π t t' T (vcTailBuild name replay seed t' π) := by
+  cases t' <;> try apply_rules [directTargetBackLink_preserves, name]
+  rename_i a
+  intro st _ _ o ⟨_, _, hwf⟩
+  simp only [vcTailBuild]
+  split
+  · exact directAssertionBackLink_valid_of_wf π a name st _ (hseed a st o hwf)
+  · exact topSliceBackLink_valid_of_wf π name _ st _ (hseed a st o hwf)
+
+/-- symbolicEval's seed with precomputed renumbering offsets keeps every slice of the outcome
+    well-formed. -/
+private theorem symbolicEvalSeedWith_wf (offsets : Thunk SymEvalOffsets)
+    (units : Thunk (Std.HashMap (List String) (Array (Statements × Procedure × Thunk Unit))))
+    (paths : Thunk PathSourcesIndex) (a : AssertId Expression) (st : Statements)
+    (o : BackLinkOutcome Expression Command) (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (symbolicEvalSeedWith offsets units paths a st o).chain, CexWF x := by
+  unfold symbolicEvalSeedWith
+  split
+  · exact seedHead_wf _ (fun _ hs => symEvalSeedStore_closed _ _ _ _
+      (symEvalLocalNamesOff_closed _ _ hs)) _ hwf
+  · exact hwf
+
+/-- The guarded entry store of a closed obligation-program store is closed: its values are the
+    store's values or default values of the factory. -/
+private theorem ssaEntryStore_closed (F : @Lambda.Factory CoreLParams)
+    (tys : Imperative.WP.Tys Expression)
+    (ρ0 : Imperative.WP.Ren Expression) (locals : List CoreIdent) {σ : RStore Expression}
+    (h : StoreClosed σ) : StoreClosed (WP.ssaEntryStore F tys ρ0 locals σ) := by
+  intro x v hx
+  simp only [WP.ssaEntryStore] at hx
+  split at hx
+  · rename_i y _
+    cases hσ : σ y with
+    | some w =>
+      simp only [hσ, Option.orElse_some, Option.some.injEq] at hx
+      exact hx ▸ h y w hσ
+    | none =>
+      simp only [hσ, Option.orElse_none, Option.bind_eq_some_iff] at hx
+      obtain ⟨_, -, _, -, hd⟩ := hx
+      exact Lambda.isValue_getVars_nil F _ (defaultValueIn_isCanonical _ _ _ hd)
+  · split at hx
+    · cases hx
+    · exact h x v hx
+
+/-- The outcome prepared for the WP phase's input keeps every slice well-formed. -/
+private theorem wpSeedHead_wf
+    (units : Thunk (List (Statements × Procedure ×
+      Thunk (Except String (Imperative.WP.WOut Expression)))))
+    (st : Statements) (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (wpSeedHead units st o).chain, CexWF x := by
+  unfold wpSeedHead
+  repeat' split
+  all_goals first
+    | exact hwf
+    | exact seedHead_wf _ (fun _ h => h) _ hwf
+
+/-- The outcome prepared for the SSA phase's input keeps every slice well-formed. -/
+private theorem ssaSeedHead_wf
+    (units : Thunk (List (Statements × Procedure ×
+      Thunk (Except String (Imperative.WP.Ren Expression × Imperative.WP.SOut Expression)))))
+    (a : Imperative.AssertId Expression)
+    (st : Statements) (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (ssaSeedHead units a st o).chain, CexWF x := by
+  unfold ssaSeedHead
+  repeat' split
+  all_goals first
+    | exact hwf
+    | exact seedHead_wf _ (fun env h => ssaEntryStore_closed env.factory _ _ _ h) _ hwf
+
+/-- Gap filling for the input of a phase that erases `init`s keeps the environment
+    well-formed: it keeps the factory and binds only default values, which are canonical. -/
+private theorem InitErasure.fillDefaults_wf (st : Statements) {env : IEnv Expression}
+    (h : EnvWF env) : EnvWF (InitErasure.fillDefaults st env) := by
+  obtain ⟨σ, F⟩ := env
+  obtain ⟨hF, hσ⟩ := h
+  simp only [InitErasure.fillDefaults]
+  generalize (st.allExprs.flatMap _) = fvs
+  induction fvs generalizing σ with
+  | nil => exact ⟨hF, hσ⟩
+  | cons p _ ih =>
+    simp only [List.foldl_cons]
+    (repeat' split) <;> try exact ih _ hF hσ
+    rename_i hv
+    obtain ⟨ty, -, hty⟩ := Option.bind_eq_some_iff.1 hv
+    have hσ' := hσ.update p.fst (isValue_getVars_nil _ _ (defaultValueIn_isCanonical F _ _ hty))
+    exact ih _ hF (by simpa [IStore.get_ofStore] using hσ')
+
+/-- The outcome prepared for the input of a phase that erases `init`s keeps every slice
+    well-formed. -/
+private theorem initErasureSeedHead_wf
+    (units : Thunk (List (Statements × Procedure × Thunk (Std.HashSet CoreIdent))))
+    (st : Statements) (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) : ∀ x ∈ (initErasureSeedHead units st o).chain, CexWF x := by
+  unfold initErasureSeedHead
+  split
+  · have henv := CfgWF.getEnv (hwf _ (BackLinkOutcome.mem_chain_of_head ‹_›))
+    simp_all [BackLinkOutcome.chain, CexWF, InitErasure.fillDefaults_wf]
+  · exact hwf
+
+/-- The insertion builder preserves outcome validity (`ValidOutcomeOf (genuineFeasibleT π)`)
+    along every forward map `T` keeping the target: the certificate link for an assertion
+    target whose label `ext` does not reserve, the direct link for a reserved one, the checked
+    certificate translation otherwise. -/
+private theorem insBuild_preserves (name : String) (ext : String → Bool)
+    (π : String → Option Procedure) (t : Target)
+    (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
+    BackLinkPreservesT π t t T (insBuild name ext t π) := by
+  cases t with
+  | assert a =>
+    refine backLinkPreservesT_assert ?_
+    simp only [insBuild]
+    split
+    · exact directAssertionBackLink_preserves π a _ _
+    · exact orElseIfEmpty_preserves π a (guardEmptyUnit_preserves π a
+        (insExactBackLink_backLinkPreserves _ π a (by grind) T _))
+        (directAssertionBackLink_preserves π a _ _)
+  | _ => exact exactCheckedTargetLink_preserves π _ (insCert ext π π T) _ _
+
+/-- The insertion builder, at any downstream target, preserves validity for a target that
+    is not an assertion (the checked translation uses only the incoming outcome's shape and
+    well-formedness). -/
+private theorem insBuild_nonAssert_preserves (name : String) (ext : String → Bool)
+    (π : String → Option Procedure) (t t' : Target) (ht' : ∀ a, t' ≠ .assert a)
+    (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
+    BackLinkPreservesT π t t' T (insBuild name ext t' π) := by
+  cases t'
+  case assert a => exact absurd rfl (ht' a)
+  all_goals exact exactCheckedTargetLink_preserves π name (insCert ext π π T) t _
+
+/-- A linked carrier is valid at a pair when, for every downstream target and procedure
+    name, its link built at the rewritten target is valid for it. -/
+private theorem linkPreservesAt_linked_rewrite (π : String → Option Procedure)
+    (build : Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command)
+    (sourceUnit : Target → Option String → List (Stmt Expression Command))
+    (upstream : Target → Option String → Target) {a b : List Statement}
+    (h : ∀ t n, BackLinkPreservesT π t (upstream t n) (unitStep a b) (build (upstream t n) n π)) :
+    LinkPreservesAt π (.linked build sourceUnit upstream) a b := fun n t => h t n
+
+/-- A linked runtime link preserving every target at its upstream rewrite is valid at a pair,
+    whatever programs it records. -/
+private theorem cel_lpRw {π : String → Option Procedure}
+    {build : Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command}
+    {sourceUnit : Target → Option String → List (Stmt Expression Command)}
+    {upstream : Target → Option String → Target} {a b : List Statement} {input output : Program}
+    (h : ∀ t n, BackLinkPreservesT π t (upstream t n) (unitStep a b) (build (upstream t n) n π)) :
+    LinkPreservesAt π ((RuntimeBackLink.linked build sourceUnit upstream).withPrograms input
+        output) a b :=
+  (linkPreservesAt_withPrograms ..).2 (linkPreservesAt_linked_rewrite π _ _ _ h)
+
+/-- A linked runtime link without target rewrite preserving every target is valid at a pair,
+    whatever programs it records. -/
+private theorem cel_lpId {π : String → Option Procedure}
+    {build : Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command}
+    {sourceUnit : Target → Option String → List (Stmt Expression Command)}
+    {a b : List Statement} {input output : Program}
+    (h : ∀ t n, BackLinkPreservesT π t t (unitStep a b) (build t n π)) :
+    LinkPreservesAt π ((RuntimeBackLink.linked build sourceUnit fun t _ => t).withPrograms input
+        output) a b :=
+  (linkPreservesAt_withPrograms ..).2 (linkPreservesAt_linked_id π _ _ fun n t => h t n)
+
+/-- The direct wiring is valid at every unit pair. -/
+private theorem withDirectCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((withDirectCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := cel_lpId fun t _ => directTargetBackLink_preserves π _ t t _
+
+/-- symbolicEval's wiring is valid at every unit pair. -/
+private theorem symbolicEvalCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((symbolicEvalCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := fun _ t =>
+    vcTailBuild_preserves _ _ _ (symbolicEvalSeedWith_wf _ _ _) π t _ _
+
+
+/-- The unchanged-unit exact link at one table, with the unchanged-unit certificate over
+    targets, preserves every target at itself, for any forward map: the certificates' own map is
+    a phantom of their types, so the link is the same function whichever map the certificates are
+    built at. -/
+private theorem cel_unchAny (π : String → Option Procedure) (name : String) (t : Target)
+    (T : List Statement → Option (List Statement)) :
+    BackLinkPreservesT π t t T (unchangedUnitTargetLink π name t) :=
+  exactTransportTargetLink_preserves π name (ExactCert.ofUnchangedUnit (π' := π) (π := π)
+    (isReplaySimulation_of_sub fun _ _ h => h) T) (ExactCert.ofUnchangedUnitT π T)
+    (fun a => unchangedExactBackLink_preserves π a T _) rfl t
+
+/-- `unchangedLabelBuild` lifts an outcome valid for a target to one valid for the same target,
+    for any forward map, whichever procedures' units `unch` reports unchanged: where it reports
+    the unit unchanged the unchanged-unit certificate carries the chain, and elsewhere the
+    direct link claims from the input unit. -/
+private theorem unchangedLabelBuild_preserves (unch : String → Bool)
+    (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
+    (T : List Statement → Option (List Statement)) :
+    BackLinkPreservesT π t t T (unchangedLabelBuild unch name t n π) := by
+  rcases t with t | _ | _ | _ <;> rcases n with _ | n
+  all_goals first
+    | exact cel_unchAny _ _ _ _
+    | skip
+  cases h : unch n
+  · simp only [unchangedLabelBuild, Option.all_some, h, Bool.false_eq_true, ↓reduceIte]
+    exact directTargetBackLink_preserves _ _ _ _ _
+  · simp only [h, ↓reduceIte, unchangedLabelBuild, Option.all_some]
+    exact cel_unchAny _ _ _ _
+
+/-- `labelRewriteBuild` lifts an outcome valid for a target to one valid for the same target, for
+    any forward map: on a unit changed only in its calls' type arguments the certificate of such
+    a change carries the chain, and elsewhere `unchangedLabelBuild` does. -/
+private theorem labelRewriteBuild_preserves (unch : String → Bool) (input output : Program)
+    (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
+    (T : List Statement → Option (List Statement)) :
+    BackLinkPreservesT π t t T (labelRewriteBuild unch input output name t n π) := by
+  rcases t with a | _ | _ | _ <;> rcases n with _ | n
+  all_goals first
+    | exact unchangedLabelBuild_preserves unch name π _ _ T
+    | (simp only [labelRewriteBuild]; exact unchangedLabelBuild_preserves unch name π _ _ T)
+    | skip
+  have hu := unchangedLabelBuild_preserves unch name π (.assert a) (some n) T
+  simp only [labelRewriteBuild]
+  split
+  · exact backLinkPreservesT_assert (orElseIfEmpty_preserves π a
+      (guardEmptyUnit_preserves π a (tyArgsExactBackLink_preserves π a T _))
+      (directAssertionBackLink_preserves π a _ _))
+  · exact hu
+
+/-- The label-rewrite wiring is valid at every unit pair. -/
+private theorem labelRewriteCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((labelRewriteCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := cel_lpRw fun t n => by
+  rw [labelRewriteBuildWith_eq _ _ input output _ (tyArgsUnchangedIn_eq input output _)]
+  exact labelRewriteBuild_preserves _ input output _ π t n _
+
+/-- The wiring of a phase that keeps labels and may rewrite expressions is valid at every
+    unit pair. -/
+private theorem unchangedLabelCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((unchangedLabelCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := cel_lpRw fun t n => unchangedLabelBuild_preserves _ _ π t n _
+
+/-- The wiring of `noLiftCexLink` is valid at every unit pair: its link lifts every outcome to
+    the empty outcome, which is valid at every unit. -/
+private theorem noLiftCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((noLiftCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  fun _ t st _ _ _ _ => validOutcomeT_empty π t st
+
+/-- Every level of a run whose phases all lift nothing (`noLiftCexLink`) is valid for every
+    target. -/
+private theorem levelsOKT_noLift (π : String → Option Procedure) (last : List Statement)
+    (target : Target) (procName0 : Option String) :
+    ∀ (records : List PhaseRecord) (qs : List PipelinePhase),
+      records.map (·.phase) = qs.map noLiftCexLink →
+      LevelsOKT π last target procName0 (records.map (·.link))
+  | [], _, _ => trivial
+  | _ :: _, [], h => nomatch h
+  | _ :: rs, _ :: qs, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    exact ⟨levelOKT_of_any h.1 (noLiftCexLink_linkPreservesAt _ _) _ _ _ _,
+      levelsOKT_noLift π last target procName0 rs qs h.2⟩
+
+/-- The wiring of `headOnlyCexLink` is valid at every unit pair: its link is the carrying link
+    of the VC-generation tail with the identity seed. -/
+private theorem headOnlyCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((headOnlyCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  cel_lpId fun t _ => vcTailBuild_preserves _ _ _ (fun _ _ _ h => h) π t t _
+
+/-- Extending a factory for replay keeps it well formed (`FactoryOK`). -/
+private theorem extendReplayFactory_ok (fs : List (Lambda.LFunc CoreLParams)) :
+    ∀ {F : @Lambda.Factory CoreLParams}, FactoryOK F → FactoryOK (extendReplayFactory fs F) := by
+  induction fs with
+  | nil => exact id
+  | cons f fs ih =>
+    intro F hF
+    apply ih
+    dsimp only
+    split
+    · rename_i hok
+      have hmem : ∀ g, g ∈ (F.pushIfNew f).toArray → g ∈ F.toArray ∨ g = f := by
+        grind [Lambda.Factory.pushIfNew, Lambda.Factory.push]
+      obtain ⟨hc, he, h1, h2, h3, h4, h5, h6, h7⟩ := hok
+      refine ⟨⟨fun g hg => ?_⟩, fun g hg hcg => ?_⟩ <;> rcases hmem g hg with h | rfl
+      · exact hF.1.lfuncs_wf g h
+      · exact {
+          arg_nodup := h1, typeArgs_nodup := h2, inputs_typevars_in_typeArgs := h3,
+          output_typevars_in_typeArgs := h4, body_freevars := h5, precond_freevars := h6,
+          constr_no_eval := by simp [hc], typeArgs_no_gen_prefix := h7,
+          concreteEval_argmatch := by simp [he], body_or_concreteEval := by simp [he],
+          concreteEval_eraseMetadata := by simp [he], concreteEval_freeVars := by simp [he],
+          shortCircuit_substFvars := by simp [he] }
+      · exact hF.2 g h hcg
+      · simp [hc] at hcg
+    · exact hF
+
+/-- Extending a factory with the functions of a well-formed factory `G` that it does not
+    name keeps it well formed (`FactoryOK`). -/
+private theorem append_factoryOK {G : @Lambda.Factory CoreLParams} (hG : FactoryOK G)
+    {F : @Lambda.Factory CoreLParams} (hF : FactoryOK F) : FactoryOK (F.append G.toArray) := by
+  unfold Lambda.Factory.append
+  rw [← Array.foldl_toList]
+  have hl : ∀ g ∈ G.toArray.toList, g ∈ G.toArray := fun _ h => Array.mem_toList_iff.mp h
+  revert hl hF F
+  generalize G.toArray.toList = l
+  induction l with
+  | nil => exact fun hF _ => hF
+  | cons g l ih =>
+    intro F hF hl
+    refine ih ⟨⟨fun f hf => ?_⟩, fun f hf hcf => ?_⟩ fun x hx => hl x (.tail _ hx) <;>
+      rcases Lambda.Factory.mem_pushIfNew hf with h | rfl
+    · exact hF.1.lfuncs_wf f h
+    · exact hG.1.lfuncs_wf f (hl f (.head _))
+    · exact hF.2 f h hcf
+    · exact hG.2 f (hl f (.head _)) hcf
+
+/-- Replacing the head's factory by a well-formedness-preserving map keeps every slice of
+    the outcome well formed. -/
+private theorem withHeadFactory_wf {g : @Lambda.Factory CoreLParams → @Lambda.Factory CoreLParams}
+    (hg : ∀ F, FactoryOK F → FactoryOK (g F)) (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) : ∀ x ∈ (withHeadFactory g o).chain, CexWF x := by
+  have hcfg : ∀ {F} (c : IConfig Expression Command), FactoryOK F → CfgWF c →
+      CfgWF (cfgWithFactory F c) := fun c hF => by
+    induction c <;> simp_all [cfgWithFactory, CfgWF, EnvWF]
+  have hset : ∀ h : CexA Expression Command, CexWF h →
+      CexWF { h with cfg := cfgWithFactory (g h.cfg.getEnv.factory) h.cfg } := fun h hh =>
+    hcfg _ (hg _ (CfgWF.getEnv hh).1) hh
+  rcases o with ⟨_ | ⟨h, rest⟩, _ | ⟨c, f⟩⟩ <;>
+    simp_all [withHeadFactory, BackLinkOutcome.chain, CexWF]
+
+/-- The link at the top of the segment from `genOpaqueTypeParams` to `simplify` lifts an outcome
+    valid for a target to one valid for the same target, for any forward map, whichever
+    procedures' units `unch` reports unchanged and whichever functions `fns` extend the factory. -/
+private theorem segmentTopBuild_preserves (unch : String → Bool)
+    (fns : Thunk (List (Lambda.LFunc CoreLParams))) (name : String)
+    (π : String → Option Procedure) (t : Target) (n : Option String)
+    (T : List Statement → Option (List Statement)) :
+    BackLinkPreservesT π t t T (segmentTopBuild unch fns name t n π) := by
+  have hU := unchangedLabelBuild_preserves unch name π t n T
+  cases t with
+  | assert a =>
+    intro st st' hT o hvalid
+    simp only [segmentTopBuild]
+    split
+    · exact hU st st' hT o hvalid
+    · exact directAssertionBackLink_valid_of_wf _ _ name _ _
+        (withHeadFactory_wf (fun _ hF => append_factoryOK ⟨Factory_wf, Factory_constrsNotBool⟩
+          (extendReplayFactory_ok _ hF)) o hvalid.2.2)
+  | _ => exact hU
+
+/-- The wiring at the top of the segment is valid at every unit pair. -/
+private theorem segmentTopCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((segmentTopCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := cel_lpRw fun t n => segmentTopBuild_preserves _ _ _ π t n _
+
+/-- The wiring inside the segment is valid at every unit pair: its link is the carrying link of
+    the VC-generation tail with the identity seed, at the label-keeping rewrite of the target. -/
+private theorem segmentInnerCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((segmentInnerCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (fun _ _ _ h => h) π t _ _
+
+/-- The insertion wiring with a rewrite that reads the input's obligations grouped by label is
+    valid at every pair, for any such rewrite that only maps an assertion to a target that is
+    not an assertion or leaves it unchanged. -/
+private theorem insCexLinkIn_linkPreservesAt (phase : PipelinePhase) (ext : String → Bool)
+    (upstream : Thunk (Std.HashMap String (Array (AssertId Expression))) → Program → Program →
+      Target → Option String → Target)
+    (hup : ∀ ids input output t n, upstream ids input output t n = t ∨
+      ∀ a, upstream ids input output t n ≠ .assert a)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((insCexLinkIn phase ext upstream).buildBackLink input output).withPrograms
+      input output) a b := cel_lpRw fun t n => by
+  rw [insBuildWith_eq]
+  exact (hup _ _ _ t n).elim (fun h => h.symm ▸ insBuild_preserves _ _ π t _)
+    (fun h => insBuild_nonAssert_preserves _ _ π t _ h _)
+
+/-- `precondElim`'s rewrite maps an assertion to itself or to a point check. -/
+private theorem precondElimUpstreamTarget_cases (input output : Program) (t : Target)
+    (n : Option String) :
+    precondElimUpstreamTarget input output t n = t ∨
+      ∀ a, precondElimUpstreamTarget input output t n ≠ .assert a := by
+  unfold precondElimUpstreamTarget
+  grind
+
+/-- Keeping the input's obligations, grouped by label, keeps a rewrite that maps a target to
+    itself or to a target that is not an assertion. -/
+private theorem keepInputOblsIn_cases
+    (ids : Thunk (Std.HashMap String (Array (AssertId Expression))))
+    (u : Target → Option String → Target)
+    (hu : ∀ t n, u t n = t ∨ ∀ a, u t n ≠ .assert a) (t : Target) (n : Option String) :
+    keepInputOblsIn ids u t n = t ∨ ∀ a, keepInputOblsIn ids u t n ≠ .assert a := by
+  unfold keepInputOblsIn
+  split
+  · split
+    · exact .inl rfl
+    · exact hu _ n
+  · exact hu _ n
+
+/-- `insertLoopInvariantAsserts`' rewrite maps an assertion to itself or to a loop VC. -/
+private theorem insertLoopInvUpstreamTarget_cases (input output : Program) (t : Target)
+    (n : Option String) :
+    insertLoopInvUpstreamTarget input output t n = t ∨
+      ∀ a, insertLoopInvUpstreamTarget input output t n ≠ .assert a := by
+  unfold insertLoopInvUpstreamTarget
+  grind
+
+/-- The `precondElim` wiring is valid at every unit pair. -/
+private theorem precondElimCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((precondElimCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  insCexLinkIn_linkPreservesAt phase _ _
+    (fun ids input output t n => keepInputOblsIn_cases ids _
+      (precondElimUpstreamTarget_cases input output) t n)
+    π input output a b
+
+/-- The `insertLoopInvariantAsserts` wiring is valid at every unit pair. -/
+private theorem insertLoopInvCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((insertLoopInvCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := insCexLinkIn_linkPreservesAt phase _ _
+    (fun ids input output t n => keepInputOblsIn_cases ids _
+      (insertLoopInvUpstreamTarget_cases input output) t n) π input output a b
+
+/-- Renaming a link to record whether its seed applies (`seedNoted`) keeps its validity: only
+    its name changes. -/
+private theorem seedNoted_preserves {π : String → Option Procedure} {t t' : Target}
+    {T : List Statement → Option (List Statement)} {link : BackLink Expression Command Command}
+    (b : Bool) (h : BackLinkPreservesT π t t' T link) :
+    BackLinkPreservesT π t t' T (seedNoted b link) := by
+  unfold seedNoted
+  split
+  · exact h
+  · exact h
+
+/-- The WP wiring is valid at every unit pair. -/
+private theorem wpCexLink_linkPreservesAt (phase : PipelinePhase)
+    (reserved : List Expression.Ident) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((wpCexLink phase reserved).buildBackLink input output).withPrograms
+      input output) a b := cel_lpRw fun t _ => by
+  split
+  · exact seedNoted_preserves _ (vcTailBuild_preserves _ _ _ (fun _ => wpSeedHead_wf _) π t _ _)
+  · exact vcTailBuild_preserves _ _ _ (fun _ => wpSeedHead_wf _) π t _ _
+
+/-- The declaration phase's target rewrite is the identity at an assertion that is not the
+    obligation of a lemma. -/
+private theorem wpUpstreamT_assert_of_not_lemma (input output : Program)
+    (a : AssertId Expression) (n : Option String)
+    (h : wpLemmaCheck? input output a = none) :
+    wpUpstreamT input output (.assert a) n = .assert a := by
+  simp only [wpUpstreamT, h]
+
+/-- The declaration phase's link, built at its target rewrite `wpUpstreamT` of a target, lifts
+    an outcome valid for that target to one valid for the rewritten one, for any forward map,
+    whichever procedures' units `unch` reports unchanged. -/
+private theorem declObligationsBuild_preserves (input output : Program) (unch : String → Bool)
+    (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
+    (T : List Statement → Option (List Statement)) :
+    BackLinkPreservesT π t (wpUpstreamT input output t n) T
+      (declObligationsBuild unch name (wpUpstreamT input output t n) n π) := by
+  rcases t with tgt | _ | _ | id
+  · cases hl : wpLemmaCheck? input output tgt with
+    | some id =>
+      simp only [wpUpstreamT, hl, declObligationsBuild]
+      exact directTargetBackLink_preserves _ _ _ _ _
+    | none =>
+      rw [wpUpstreamT_assert_of_not_lemma input output tgt n hl]
+      rcases n with _ | n
+      · exact cel_unchAny _ _ _ _
+      cases h : unch n
+      · simp only [declObligationsBuild, unchangedLabelBuild, Option.all_some, h,
+          Bool.false_eq_true, ↓reduceIte]
+        exact directTargetBackLink_preserves _ _ _ _ _
+      · simp only [declObligationsBuild, unchangedLabelBuild, Option.all_some, h, ↓reduceIte]
+        exact cel_unchAny _ _ _ _
+  iterate 2 exact cel_unchAny _ _ _ _
+  exact directTargetBackLink_preserves _ _ _ _ _
+
+/-- The declaration-phase wiring is valid at every unit pair. -/
+private theorem declObligationsCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((declObligationsCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  cel_lpRw fun t n => declObligationsBuild_preserves input output _ _ π t n _
+
+/-- The SSA wiring is valid at every unit pair. -/
+private theorem ssaCexLink_linkPreservesAt (phase : PipelinePhase)
+    (moreFns : @Lambda.Factory CoreLParams) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((ssaCexLink phase moreFns).buildBackLink input output).withPrograms
+      input output) a b := cel_lpRw fun t _ => by
+  split
+  · exact seedNoted_preserves _ (vcTailBuild_preserves _ _ _ (ssaSeedHead_wf _) π t _ _)
+  · exact vcTailBuild_preserves _ _ _ (ssaSeedHead_wf _) π t _ _
+
+/-- The `init`-erasure wiring is valid at every unit pair. -/
+private theorem initErasureCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((initErasureCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := cel_lpId fun t _ =>
+  vcTailBuild_preserves _ _ _ (fun _ st o => initErasureSeedHead_wf _ st o) π t t _
+
+/-- The loop-elimination wiring is valid at every unit pair. -/
+private theorem loopElimCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure)
+    (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((loopElimCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := cel_lpId fun t _ => by
+  cases t <;> solve_by_elim [backLinkPreservesT_assert, loopElimBackLink_preserves,
+    directTargetBackLink_preserves]
+
+/-- `callElimBuild`, with assertion targets rewritten upstream by `callElimUpstreamTarget` (other
+    targets unchanged), is per-level preserving along any forward map `T`
+    (`TargetedBackLinkPreserves`): for every target `t`, the link built at the rewritten target
+    lifts an outcome valid for `t` at the output unit to one valid for the rewritten target at
+    the input unit. -/
+private theorem callElimBuild_targetedPreserves (π : String → Option Procedure)
+    (origins : List CallElim.CallOrigin) (T : List Statement → Option (List Statement)) :
+    TargetedBackLinkPreserves π T
+      { build := callElimBuild π origins
+        upstream := Target.mapAssert (callElimUpstreamTarget origins) } := by
+  intro t
+  cases t with
+  | assert a => exact callElimBackLink_targetedPreserves π origins T (.assert a)
+  | _ => exact cel_unchAny π _ _ T
+
+/-- `callElimBuild`, with assertion targets rewritten upstream by `callElimUpstreamTarget` except
+    the obligations of the phase's input (`keepInputOblsIn`), which keep their id, is per-level
+    preserving along any forward map `T`: at a kept assertion the link is built at the assertion
+    itself, whose sliced lift is valid for it. -/
+private theorem callElimBuild_keep_targetedPreserves (π : String → Option Procedure)
+    (origins : List CallElim.CallOrigin)
+    (ids : Thunk (Std.HashMap String (Array (AssertId Expression)))) (n : Option String)
+    (T : List Statement → Option (List Statement)) :
+    TargetedBackLinkPreserves π T
+      { build := callElimBuild π origins
+        upstream := fun t => keepInputOblsIn ids
+          (fun t _ => Target.mapAssert (callElimUpstreamTarget origins) t) t n } := by
+  intro t
+  have h := callElimBuild_targetedPreserves π origins T t
+  cases t with
+  | assert a =>
+    simp only [keepInputOblsIn] at h ⊢
+    split
+    · exact plainOrSlicedLink_preserves_of π _ _ _ _ _ (fun st o hwf =>
+        slicedChainOutcome_valid π _ st _ _ _ (fun _ => dropFreshEnv_wf _)
+          (callElimSlice_wf π _ _) (fun c _ => uncallElimConfig_wf _ c) o hwf)
+        (fun _ _ => rfl) T
+    · exact h
+  | _ => exact h
+
+/-- The call-elimination wiring is valid at every unit pair. -/
+private theorem callElimCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure)
+    (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((callElimCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := by
+  simp only [callElimCexLink]
+  split
+  · exact (linkPreservesAt_withPrograms ..).2 (linkPreservesAt_of_any
+      (fun T n => callElimBuild_keep_targetedPreserves π _ _ n T) a b)
+  · exact cel_lpId fun t _ => directTargetBackLink_preserves π _ t t _
+
+/-- An exact target link whose certificate covers every non-empty unit step preserves every target
+    at itself. -/
+private theorem cel_exT (π : String → Option Procedure) (name : String)
+    {T : List Statement → Option (List Statement)}
+    (cert : ExactCert T (genuineFeasible π) (genuineFeasible π))
+    (hp : ∀ tgt, BackLinkPreserves π tgt T (exactBackLink name cert)) {a b : List Statement}
+    (hT : ∀ st st', unitStep a b st = some st' → st ≠ [] → T st = some st') (t : Target) :
+    BackLinkPreservesT π t t (unitStep a b) (exactTargetBackLink π name cert t) := by
+  cases t with
+  | assert tgt =>
+    exact backLinkPreservesT_assert (orElseIfEmpty_preserves π tgt
+      (guardEmptyUnit_preserves_of_nonempty (hp tgt) hT)
+      (directAssertionBackLink_preserves π tgt _ _))
+  | _ => exact exactCheckedTargetLink_preserves_of_nonempty π name cert _ _ hT
+
+/-- An identity-certificate wiring with a certificate over targets (`exactCexLinkT`,
+    `T = fun st => some st`) is valid at a pair whose non-empty input unit is unchanged, for a
+    target rewrite that maps every target to itself. -/
+private theorem exactCexLinkT_id_linkPreservesAt (phase : PipelinePhase) (name : String)
+    (cert : (π : String → Option Procedure) →
+      ExactCert (fun st => some st) (genuineFeasible π) (genuineFeasible π))
+    (certT : (π : String → Option Procedure) →
+      ExactCert (fun st => some st) (genuineFeasibleT π) (genuineFeasibleT π))
+    (hp : ∀ π tgt, BackLinkPreserves π tgt (fun st => some st) (exactBackLink name (cert π)))
+    (htgt : ∀ π, (certT π).backTarget = id)
+    (upstream : Program → Program → Target → Option String → Target)
+    (hup : ∀ input output t n, upstream input output t n = t)
+    (π : String → Option Procedure) (input output : Program) {a b : List Statement}
+    (hab : a ≠ [] → b = a) :
+    LinkPreservesAt π (((exactCexLinkT phase name cert certT upstream).buildBackLink input
+      output).withPrograms input output) a b := cel_lpRw fun t n => by
+  rw [hup]
+  exact exactTransportTargetLink_preserves_of_nonempty π _ (cert π) (certT π) (hp π) (htgt π)
+    (by grind [unitStep_eq_some]) t
+
+/-- The `filterProcedures` wiring is valid at every unit pair whose non-empty input unit
+    is unchanged. -/
+private theorem filterProceduresCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) {a b : List Statement}
+    (hab : a ≠ [] → b = a) :
+    LinkPreservesAt π (((filterProceduresCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := exactCexLinkT_id_linkPreservesAt phase _ _ _
+    filterProceduresBackLink_preserves (fun _ => rfl) _ (fun _ _ _ _ => rfl) π input output hab
+
+/-- The `termCheck` wiring is valid at every unit pair whose non-empty input unit is
+    unchanged. -/
+private theorem termCheckCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) {a b : List Statement}
+    (hab : a ≠ [] → b = a) :
+    LinkPreservesAt π (((termCheckCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := exactCexLinkT_id_linkPreservesAt phase _ _ _
+    termCheckBackLink_preserves (fun _ => rfl) _ (fun _ _ _ _ => rfl) π input output hab
+
+/-- The `nondetElim` wiring is valid at every unit pair whose non-empty input unit is
+    mapped by `Block.nondetElim`. -/
+private theorem nondetElimCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) {a b : List Statement}
+    (hab : a ≠ [] → b = Block.nondetElim a) :
+    LinkPreservesAt π (((nondetElimCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := nondetElimCexLink_eq phase ▸
+  cel_lpRw fun t _ => cel_exT π _ _ (nondetElimExactBackLink_preserves π)
+    (by grind [unitStep_eq_some, nondetElimUnit]) t
+
+end LinkValidity
+
+/-- The filter wiring is valid for a target at a pair its identity certificate relates,
+    and at any pair for a declaration check. -/
+theorem filterProceduresCexLink_linkPreservesAtT (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
+    {a b : List Statement} (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] → b = a) :
+    LinkPreservesAtT π (((filterProceduresCexLink phase).buildBackLink input output).withPrograms
+      input output) t n a b := by
+  rcases t with _ | _ | _ | id
+  iterate 3 exact filterProceduresCexLink_linkPreservesAt phase π input output (hab nofun) n _
+  exact directTargetBackLink_preserves π _ _ _ _
+
+/-- The `termCheck` wiring is valid for a target at a pair its identity certificate
+    relates, and at any pair for a target it rewrites into a declaration check. -/
+theorem termCheckCexLink_linkPreservesAtT (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
+    {a b : List Statement} (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] → b = a) :
+    LinkPreservesAtT π (((termCheckCexLink phase).buildBackLink input output).withPrograms
+      input output) t n a b := by
+  rcases hup : termCheckUpstreamTarget input output t n with _ | _ | _ | id
+  all_goals first
+    | (simp only [LinkPreservesAtT, toTargeted_linked, termCheckCexLink, exactCexLinkT,
+        RuntimeBackLink.withPrograms, hup]
+       exact directTargetBackLink_preserves π _ _ _ _)
+    | refine termCheckCexLink_linkPreservesAt phase π input output (hab ?_) n _
+  all_goals
+    rintro id rfl
+    simp [termCheckUpstreamTarget] at hup
+
+/-- The `nondetElim` wiring is valid for a target at a pair its certificate relates, and at
+    any pair for a declaration check. -/
+theorem nondetElimCexLink_linkPreservesAtT (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
+    {a b : List Statement}
+    (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] → b = Block.nondetElim a) :
+    LinkPreservesAtT π (((nondetElimCexLink phase).buildBackLink input output).withPrograms
+      input output) t n a b := by
+  rcases t with _ | _ | _ | id
+  iterate 3 exact nondetElimCexLink_linkPreservesAt phase π input output (hab nofun) n _
+  exact directTargetBackLink_preserves π _ _ _ _
+
+/-- The phases between the transform phases and symbolic evaluation, as the production
+    pipeline wires them. -/
+private theorem preSymbolicEval_wired :
+    preSymbolicEvalPipelinePhases.map (fun phase =>
+        if phase.phase.name == NondetElim.nondetElimPipelinePhase.phase.name then
+          nondetElimCexLink phase
+        else if phase.phase.name == genOpaqueTypeParamsPipelinePhase.phase.name then
+          segmentTopCexLink phase
+        else if phase.phase.name == monomorphizeFunctionsPipelinePhase.phase.name then
+          segmentInnerCexLink phase
+        else if phase.phase.name == simplifyPhase.phase.name then segmentInnerCexLink phase
+        else withDirectCexLink phase) =
+    [segmentTopCexLink genOpaqueTypeParamsPipelinePhase,
+     segmentInnerCexLink monomorphizeFunctionsPipelinePhase,
+     segmentInnerCexLink simplifyPhase,
+     nondetElimCexLink NondetElim.nondetElimPipelinePhase] := by
+  simp [preSymbolicEvalPipelinePhases, NondetElim.nondetElimPipelinePhase,
+    genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase, simplifyPhase,
+    modelPreservingPipelinePhase]
+
+/-- The phases of `--vcgen wp`, as the production pipeline wires them. -/
+private theorem wpVCGen_wired (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) :
+    (wpVCGenPhases options moreFns).map (wpVCGenLink moreFns) =
+    [declObligationsCexLink (declObligationsPipelinePhase options moreFns),
+     wpCexLink (wpPipelinePhase moreFns) (wpReserved moreFns),
+     ssaCexLink (ssaPipelinePhase moreFns) moreFns,
+     initErasureCexLink (wpRewriteLoopPipelinePhase moreFns)] := by
+  simp [wpVCGenPhases, wpVCGenLink, declObligationsPipelinePhase, wpPipelinePhase,
+    ssaPipelinePhase, wpRewriteLoopPipelinePhase, modelPreservingPipelinePhase]
+
+/-- A filter level is valid for the lifted target when the filter keeps every procedure of
+    a name it keeps. -/
+private theorem level_filter (π : String → Option Procedure) (r next : PhaseRecord)
+    (procs : List String) (rnf : Bool)
+    (hr : r.phase = filterProceduresCexLink (filterProceduresPipelinePhase procs rnf))
+    (hkeep : ∀ m, r.output.hasProc m = true →
+      r.output.decls.filter (Decl.isProcNamed m) = r.input.decls.filter (Decl.isProcNamed m))
+    (hchain : r.output = next.input) (hn : next.KeepsDeclCheck)
+    (hsu : ∀ b su up, next.phase.buildBackLink next.input next.output = .linked b su up →
+      ∀ t n, su t n = [])
+    (rest : List RuntimeBackLink) (target : Target) (procName0 : Option String)
+    (last : List Statement) :
+    LinkPreservesAtT π r.link (runtimeState target procName0 (next.link :: rest)).1
+      (runtimeState target procName0 (next.link :: rest)).2
+      ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
+      ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
+  obtain ⟨build, su, up, hnext, hup⟩ := hn
+  refine levelOKT_of_stable π r next id (fun m _ hO => ?_) (fun _ _ _ => rfl)
+    (fun _ _ _ _ h => by rw [hr] at h; cases h) (PhaseRecord.sourceUnit_nil_of hr fun _ _ =>
+      ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain build su up hnext (hsu _ _ _ hnext) hup rest
+    target procName0 last
+  · simpa using findSome_unitNamed_eq_of_filter (hkeep m hO)
+  · simp only [PhaseRecord.link, hr]
+    exact filterProceduresCexLink_linkPreservesAtT _ π _ _ t n hab
+
+/-- The `termCheck` level is valid for the lifted target. -/
+private theorem level_termCheck (π : String → Option Procedure) (r next : PhaseRecord)
+    (hr : r.phase = termCheckCexLink termCheckPipelinePhase)
+    (hP : termCheckPipelinePhase.Produces r.input r.output)
+    (hchain : r.output = next.input) (hn : next.KeepsDeclCheck)
+    (hsu : ∀ b su up, next.phase.buildBackLink next.input next.output = .linked b su up →
+      ∀ t n, su t n = [])
+    (rest : List RuntimeBackLink) (target : Target) (procName0 : Option String)
+    (last : List Statement) :
+    LinkPreservesAtT π r.link (runtimeState target procName0 (next.link :: rest)).1
+      (runtimeState target procName0 (next.link :: rest)).2
+      ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
+      ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
+  obtain ⟨build, su, up, hnext, hup⟩ := hn
+  refine levelOKT_of_stable π r next id (fun m _ _ => ?_) (fun _ _ _ => rfl)
+    (fun _ _ _ _ h => by rw [hr] at h; cases h) (PhaseRecord.sourceUnit_nil_of hr fun _ _ =>
+      ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain build su up hnext (hsu _ _ _ hnext) hup rest
+    target procName0 last
+  · simpa using termCheckPhase_unitNamed hP m
+  · simp only [PhaseRecord.link, hr]
+    exact termCheckCexLink_linkPreservesAtT _ π _ _ t n hab
+
+/-- The `nondetElim` level is valid for the lifted target. -/
+private theorem level_nondetElim (π : String → Option Procedure) (r next : PhaseRecord)
+    (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
+    (hP : NondetElim.nondetElimPipelinePhase.Produces r.input r.output)
+    (hchain : r.output = next.input) (hn : next.KeepsDeclCheck)
+    (hsu : ∀ b su up, next.phase.buildBackLink next.input next.output = .linked b su up →
+      ∀ t n, su t n = [])
+    (rest : List RuntimeBackLink) (target : Target) (procName0 : Option String)
+    (last : List Statement) :
+    LinkPreservesAtT π r.link (runtimeState target procName0 (next.link :: rest)).1
+      (runtimeState target procName0 (next.link :: rest)).2
+      ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
+      ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
+  obtain ⟨build, su, up, hnext, hup⟩ := hn
+  refine levelOKT_of_stable π r next Block.nondetElim (fun m _ _ => nondetElimPhase_unitNamed hP m)
+    (fun m hI hO => ?_) (fun _ _ _ _ h => by rw [hr] at h; cases h)
+    (PhaseRecord.sourceUnit_nil_of hr fun _ _ => ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain
+    build su up hnext (hsu _ _ _ hnext) hup rest target procName0 last
+  · simp [nondetElimPhase_hasProc hP, hI] at hO
+  · simp only [PhaseRecord.link, hr]
+    exact nondetElimCexLink_linkPreservesAtT _ π _ _ t n hab
+
+/-- The `nondetElim` level is valid for the lifted target when the next recorded phase is
+    symbolic evaluation: the level lifts at the unit of the procedure symbolic evaluation's
+    carrier names (`RuntimeBackLink.linkedRenaming`), which `nondetElim` maps to that
+    procedure's unit in symbolic evaluation's input, or, for the obligation of a lemma, at the
+    lemma's declaration check (`symbolicEvalLemmaCheck?`). -/
+private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
+    (r next : PhaseRecord) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
+    (hP : NondetElim.nondetElimPipelinePhase.Produces r.input r.output)
+    (hchain : r.output = next.input)
+    (hn : next.phase = symbolicEvalCexLink (symbolicEvalPipelinePhase options moreFns))
+    (rest : List RuntimeBackLink) (target : Target) (procName0 : Option String)
+    (last : List Statement) :
+    LinkPreservesAtT π r.link (runtimeState target procName0 (next.link :: rest)).1
+      (runtimeState target procName0 (next.link :: rest)).2
+      ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
+      ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
+  simp only [PhaseRecord.link, hr]
+  refine nondetElimCexLink_linkPreservesAtT _ π _ _ _ _ fun hnd hne => ?_
+  simp only [hn, symbolicEvalCexLink, nondetElimCexLink,
+    RuntimeBackLink.withPrograms, runtimeUnits, runtimeState, List.headD_cons] at hnd hne ⊢
+  generalize runtimeState target procName0 rest = st at hnd hne ⊢
+  obtain ⟨t1, s1⟩ := st
+  generalize symbolicEvalLemmaCheck? _ _ _ t1 = c at hnd hne ⊢
+  rcases c with _ | id
+  case some => exact absurd rfl (hnd id)
+  have hd1 : ∀ id, t1 ≠ .declCheck id := by
+    rintro id rfl
+    exact hnd id rfl
+  simp only [← hchain] at hnd hne ⊢
+  rw [sourceUnitFor_fst _ _ _ hd1, sourceUnitFor_snd _ _ hd1]
+  exact sourceUnitFor_stable Block.nondetElim (fun m _ _ => nondetElimPhase_unitNamed hP m)
+    (fun m hI hO => by simp [nondetElimPhase_hasProc hP, hI] at hO) _ hnd _ hne
+
+/-- Close a level whose wiring is valid at every pair for every target. -/
+macro "level_any" : tactic => `(tactic| first
+  | (refine levelOKT_of_any (pp := noLiftCexLink ?_) ?_
+       (noLiftCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := withDirectCexLink ?_) ?_
+       (withDirectCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := unchangedLabelCexLink ?_) ?_
+       (unchangedLabelCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := headOnlyCexLink ?_) ?_
+       (headOnlyCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := segmentTopCexLink ?_) ?_
+       (segmentTopCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := segmentInnerCexLink ?_) ?_
+       (segmentInnerCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := callElimCexLink ?_) ?_
+       (callElimCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := precondElimCexLink ?_) ?_
+       (precondElimCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := insertLoopInvCexLink ?_) ?_
+       (insertLoopInvCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := loopElimCexLink ?_) ?_
+       (loopElimCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := labelRewriteCexLink ?_) ?_
+       (labelRewriteCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | (refine levelOKT_of_any (pp := symbolicEvalCexLink ?_) ?_
+       (symbolicEvalCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
+  | exact levelOKT_of_any (pp := declObligationsCexLink _) ‹_›
+      (declObligationsCexLink_linkPreservesAt _ _) _ _ _ _
+  | exact levelOKT_of_any (pp := wpCexLink _ _) ‹_› (wpCexLink_linkPreservesAt _ _ _) _ _ _ _
+  | exact levelOKT_of_any (pp := ssaCexLink _ _) ‹_› (ssaCexLink_linkPreservesAt _ _ _) _ _ _ _
+  | (refine levelOKT_of_any (pp := initErasureCexLink ?_) ?_
+       (initErasureCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption))
+
+set_option maxHeartbeats 400000 in
+-- One declaration closes every level of each of the eight phase lists of the production
+-- pipeline (about 140 levels, each by `level_any`), which exceeds the default budget.
+/-- **Every level of the production pipeline is valid for the lifted target.**  Along a
+    successful run of `corePipelinePhases options moreFns` from `p`, every recorded link is
+    valid at its unit pair for the target the runtime fold lifts it for (`LevelsOKT`), for
+    any procedure table, target, starting procedure and final unit, provided, when a subset
+    of the procedures is verified, the procedure names of `p` are unique
+    (`Program.ProcNamesUnique`). -/
+theorem corePipelinePhases_levelsOKT (π : String → Option Procedure) (p : Program)
+    (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) (pk : Program)
+    (links : List RuntimeBackLink) (records : List PhaseRecord)
+    (hrec : RunRecords p (corePipelinePhases options moreFns) pk links records)
+    (hmap : records.map (·.phase) = corePipelinePhases options moreFns)
+    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (last : List Statement) (target : Target) (procName0 : Option String) :
+    LevelsOKT π last target procName0 links := by
+  obtain ⟨rfl, hch, hhead, -, hprod⟩ := hrec
+  rcases hv : options.vcgen with _ | _ | _ | _ | _
+  case uwp | usp =>
+    simp only [corePipelinePhases, hv] at hmap
+    exact levelsOKT_noLift π last target procName0 records _ hmap
+  all_goals
+    rcases hp : options.proceduresToVerify with _ | ps <;>
+      simp only [corePipelinePhases, transformPipelinePhases, procedureFilterPhases, hp, hv,
+        preSymbolicEval_wired, wpVCGen_wired, Bool.false_eq_true, ite_true, ite_false,
+        List.map_cons, List.map_nil, List.nil_append, List.cons_append, List.append_nil,
+        List.map_eq_cons_iff, List.map_eq_nil_iff] at hmap
+  case symexec.none =>
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, hmap⟩ := hmap
+    obtain ⟨r16, _, rfl, h16, r17, _, rfl, h17, r18, _, rfl, h18, rfl⟩ := hmap
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15,
+      hc16, -⟩ := hch
+    have hP5 := h5 ▸ (hprod r5 (by simp)).2
+    have hP13 := h13 ▸ (hprod r13 (by simp)).2
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_5 =>
+      exact level_termCheck π r5 r6 h5 hP5 hc5
+        (.of h6 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h6 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_13 =>
+      exact level_nondetElim π r13 r14 h13 hP13 hc13
+        (.of h14 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h14 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    all_goals level_any
+  case symexec.some =>
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15,
+      hc16, hc17, hc18, -⟩ := hch
+    have hu2 : r2.input.ProcNamesUnique := hc1 ▸ hoistPhase_procNamesUnique
+      (h1 ▸ (hprod r1 (by simp)).2 :) (hhead r1 rfl ▸ huniq (by simp [hp]))
+    have hu3 : r3.input.ProcNamesUnique := hc2 ▸ typeCheckPhase_procNamesUnique
+      (h2 ▸ (hprod r2 (by simp)).2 :) hu2
+    have hP3 := h3 ▸ (hprod r3 (by simp)).2
+    have hP6 := h6 ▸ (hprod r6 (by simp)).2
+    have hP9 := h9 ▸ (hprod r9 (by simp)).2
+    have hP15 := h15 ▸ (hprod r15 (by simp)).2
+    have hu4 : r4.input.ProcNamesUnique := hc3 ▸ filterProceduresPhase_procNamesUnique hP3 hu3
+    have hu5 : r5.input.ProcNamesUnique :=
+      hc4 ▸ cfgLoopElimPhase_procNamesUnique (h4 ▸ (hprod r4 (by simp)).2 :) hu4
+    have hu6 : r6.input.ProcNamesUnique :=
+      hc5 ▸ callElimPhase_procNamesUnique (h5 ▸ (hprod r5 (by simp)).2 :) hu5
+    have hu7 : r7.input.ProcNamesUnique := hc6 ▸ termCheckPhase_procNamesUnique hP6 hu6
+    have hu8 : r8.input.ProcNamesUnique :=
+      hc7 ▸ precondElimPhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
+    have hu9 : r9.input.ProcNamesUnique :=
+      hc8 ▸ seqTotalizePhase_procNamesUnique (h8 ▸ (hprod r8 (by simp)).2 :) hu8
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_3 =>
+      exact level_filter π r3 r4 _ true h3
+        (filterProceduresPhase_filter_unique hP3 hu3) hc3
+        (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h4 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_6 =>
+      exact level_termCheck π r6 r7 h6 hP6 hc6
+        (.of h7 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h7 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_9 =>
+      exact level_filter π r9 r10 _ false h9
+        (filterProceduresPhase_filter_unique hP9 hu9) hc9
+        (.of h10 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h10 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_15 =>
+      exact level_nondetElim π r15 r16 h15 hP15 hc15
+        (.of h16 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h16 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    all_goals level_any
+  case symbolic.none =>
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, hmap⟩ := hmap
+    obtain ⟨r16, _, rfl, h16, r17, _, rfl, h17, rfl⟩ := hmap
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15,
+      hc16, -⟩ := hch
+    have hP4 := h4 ▸ (hprod r4 (by simp)).2
+    have hP12 := h12 ▸ (hprod r12 (by simp)).2
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_4 =>
+      exact level_termCheck π r4 r5 h4 hP4 hc4
+        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_12 => exact level_nondetElim_symbolicEval π r12 r13 _ _ h12 hP12 hc12 h13 _ _ _ _
+    all_goals level_any
+  case wp.none =>
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
+      hc17, hc18, -⟩ := hch
+    have hP4 := h4 ▸ (hprod r4 (by simp)).2
+    have hP12 := h12 ▸ (hprod r12 (by simp)).2
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_4 =>
+      exact level_termCheck π r4 r5 h4 hP4 hc4
+        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_12 =>
+      exact level_nondetElim π r12 r13 h12 hP12 hc12
+        (.of h13 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h13 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    all_goals level_any
+  case symbolic.some =>
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
+      hc17, hc18, -⟩ := hch
+    have hu2 : r2.input.ProcNamesUnique := hc1 ▸ typeCheckPhase_procNamesUnique
+      (h1 ▸ (hprod r1 (by simp)).2 :) (hhead r1 rfl ▸ huniq (by simp [hp]))
+    have hP2 := h2 ▸ (hprod r2 (by simp)).2
+    have hP5 := h5 ▸ (hprod r5 (by simp)).2
+    have hP8 := h8 ▸ (hprod r8 (by simp)).2
+    have hP14 := h14 ▸ (hprod r14 (by simp)).2
+    have hu3 : r3.input.ProcNamesUnique := hc2 ▸ filterProceduresPhase_procNamesUnique hP2 hu2
+    have hu4 : r4.input.ProcNamesUnique := by
+      rw [← hc3, assertFactPhase_output (h3 ▸ (hprod r3 (by simp)).2 :)]
+      exact hu3
+    have hu5 : r5.input.ProcNamesUnique :=
+      hc4 ▸ callElimPhase_procNamesUnique (h4 ▸ (hprod r4 (by simp)).2 :) hu4
+    have hu6 : r6.input.ProcNamesUnique := hc5 ▸ termCheckPhase_procNamesUnique hP5 hu5
+    have hu7 : r7.input.ProcNamesUnique :=
+      hc6 ▸ precondElimPhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
+    have hu8 : r8.input.ProcNamesUnique :=
+      hc7 ▸ seqTotalizePhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_2 =>
+      exact level_filter π r2 r3 _ true h2
+        (filterProceduresPhase_filter_unique hP2 hu2) hc2
+        (.of h3 fun _ _ =>
+          ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h3 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_5 =>
+      exact level_termCheck π r5 r6 h5 hP5 hc5
+        (.of h6 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h6 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_8 =>
+      exact level_filter π r8 r9 _ false h8
+        (filterProceduresPhase_filter_unique hP8 hu8) hc8
+        (.of h9 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h9 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_14 => exact level_nondetElim_symbolicEval π r14 r15 _ _ h14 hP14 hc14 h15 _ _ _ _
+    all_goals level_any
+  case wp.some =>
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, hmap⟩ := hmap
+    obtain ⟨r20, _, rfl, h20, r21, _, rfl, h21, r22, _, rfl, h22, rfl⟩ := hmap
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
+      hc17, hc18, hc19, hc20, -⟩ := hch
+    have hu2 : r2.input.ProcNamesUnique := hc1 ▸ typeCheckPhase_procNamesUnique
+      (h1 ▸ (hprod r1 (by simp)).2 :) (hhead r1 rfl ▸ huniq (by simp [hp]))
+    have hP2 := h2 ▸ (hprod r2 (by simp)).2
+    have hP5 := h5 ▸ (hprod r5 (by simp)).2
+    have hP8 := h8 ▸ (hprod r8 (by simp)).2
+    have hP14 := h14 ▸ (hprod r14 (by simp)).2
+    have hu3 : r3.input.ProcNamesUnique := hc2 ▸ filterProceduresPhase_procNamesUnique hP2 hu2
+    have hu4 : r4.input.ProcNamesUnique := by
+      rw [← hc3, assertFactPhase_output (h3 ▸ (hprod r3 (by simp)).2 :)]
+      exact hu3
+    have hu5 : r5.input.ProcNamesUnique :=
+      hc4 ▸ callElimPhase_procNamesUnique (h4 ▸ (hprod r4 (by simp)).2 :) hu4
+    have hu6 : r6.input.ProcNamesUnique := hc5 ▸ termCheckPhase_procNamesUnique hP5 hu5
+    have hu7 : r7.input.ProcNamesUnique :=
+      hc6 ▸ precondElimPhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
+    have hu8 : r8.input.ProcNamesUnique :=
+      hc7 ▸ seqTotalizePhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_2 =>
+      exact level_filter π r2 r3 _ true h2
+        (filterProceduresPhase_filter_unique hP2 hu2) hc2
+        (.of h3 fun _ _ =>
+          ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h3 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_5 =>
+      exact level_termCheck π r5 r6 h5 hP5 hc5
+        (.of h6 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h6 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_8 =>
+      exact level_filter π r8 r9 _ false h8
+        (filterProceduresPhase_filter_unique hP8 hu8) hc8
+        (.of h9 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h9 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_14 =>
+      exact level_nondetElim π r14 r15 h14 hP14 hc14
+        (.of h15 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h15 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    all_goals level_any
+
+/-- **End-to-end soundness of a lifted counterexample on the production pipeline
+    (`verify_counterexample_sound_pipeline`).**
+
+    Under the premises `LiftPremises` for a run of the production phases
+    `corePipelinePhases options moreFns` on the program `p` with output program `pk` and
+    carriers `links`, and a result pending with the solver's `valuation` for an obligation and
+    link the linked extraction produced from `pk`, of which the result's obligation is the
+    obligation without some definitions, the conclusion of
+    `verify_counterexample_sound` holds with no premise about the levels of the run: the
+    carriers are those of a chained run, the lift starts at the procedure `n` of `pk` whose
+    body is the link's entry, and when `n` is unique in `pk` and `pk` is contract-free, the
+    outcome the lift reconstructs is valid for the target as rewritten along the pipeline, at
+    the unit the first level lifts at.
+
+    Premise beyond `LiftPremises`, about `p`: when only some procedures are verified, the
+    procedure names of `p` are unique (`Program.ProcNamesUnique`). -/
+theorem verify_counterexample_sound_pipeline
+    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (pk : Program) (links : List RuntimeBackLink)
+    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (h : LiftPremises p (corePipelinePhases options moreFns) pk links factory result valuation
+      link) :
+    (∃ records, RunRecords p (corePipelinePhases options moreFns) pk links records) ∧
+    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
+      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
+        pk.bodyOf n = link.entryStatements ∧
+        (pk.ContractFree →
+          ∀ o, (result.liftCounterexample factory π links pk).reconstruction = .reconstructed o →
+            ValidOutcomeOf (genuineFeasibleT π)
+              (runtimeState result.target (some n) links).1
+              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
+              o)) := by
+  obtain ⟨hrecs, n, hn, hv⟩ := verify_counterexample_sound_levelsT _ _ _ _ _ π _ _ _ h
+  obtain ⟨_, _, _, _, _, _, hrun⟩ := h.run
+  obtain ⟨records, hrec, hmap⟩ := runTransformsWithBackLinks_records_phases _ _ _ _ _ _ _ _ _ _ hrun
+  refine ⟨hrecs, n, hn, fun hu => ⟨(hv hu).1, fun hcf => (hv hu).2 hcf ?_⟩⟩
+  exact corePipelinePhases_levelsOKT π p options moreFns pk links records hrec hmap huniq
+    _ _ _
+
+/-- **End-to-end soundness on the production pipeline at the factory extended at a zero
+    divisor.**  `verify_counterexample_sound_pipeline` at the factory `extendDivZero F` the lift
+    replays with, for a well-formed factory `F` none of whose constructors produces a Boolean:
+    the extension is then well-formed with no Boolean constructor (`extendDivZero_wf`,
+    `extendDivZero_constrsNotBool`), and the other premises of `LiftPremises` are taken as they
+    are, at `extendDivZero F`. -/
+theorem verify_counterexample_sound_pipeline_divZero
+    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (pk : Program) (links : List RuntimeBackLink)
+    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
+    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
+      (corePipelinePhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
+    (hpend : ∃ verdict lob, result.reconstruction =
+      .pending (some (valuation, verdict, link, lob)))
+    (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧
+      (result.liftObligation, link) ∈ arr.toList ∧
+      DefinitionsRemoved result.liftObligation result.obligation)
+    (hmb : ModelBinds link result.liftObligation (extendDivZero F) valuation)
+    (hsc : ∀ env oracle,
+      valuationToEnv (extendDivZero F) (PassiveUnit.forObligation link result.liftObligation)
+          result.liftObligation link valuation = .ok (env, oracle) →
+      WellScopedObl env.store.get link.entryStatements) :
+    (∃ records, RunRecords p (corePipelinePhases options moreFns) pk links records) ∧
+    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
+      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
+        pk.bodyOf n = link.entryStatements ∧
+        (pk.ContractFree →
+          ∀ o, (result.liftCounterexample (extendDivZero F) π links pk).reconstruction =
+              .reconstructed o →
+            ValidOutcomeOf (genuineFeasibleT π)
+              (runtimeState result.target (some n) links).1
+              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
+              o)) :=
+  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+    ⟨hrun, extendDivZero_wf hWF, extendDivZero_constrsNotBool hCB, hpend, hext, hmb, hsc⟩
+
+/-- The factory a result's counterexample is lifted with (`VCResult.anonFactory`) is
+    well-formed when the factory it extends is. -/
+private theorem VCResult.anonFactory_wf (r : VCResult) {F : @Lambda.Factory CoreLParams}
+    (h : Lambda.FactoryWF F) : Lambda.FactoryWF (r.anonFactory F) := by
+  unfold VCResult.anonFactory
+  split
+  · exact extendAnon_wf h _
+  · exact h
+
+/-- The factory a result pending with `valuation` is lifted with (`VCResult.anonFactory`) has
+    no constructor producing a Boolean when the factory it extends has none and no anonymous
+    value (`anonElems`) of a value of `valuation` has sort `bool`. -/
+private theorem VCResult.anonFactory_constrsNotBool (r : VCResult) {F : @Lambda.Factory CoreLParams}
+    (h : F.ConstrsNotBool) {valuation : RStore Expression}
+    (hpend : ∃ verdict link lob, r.reconstruction = .pending (some (valuation, verdict, link, lob)))
+    (hanon : ∀ n e, valuation n = some e → ∀ x ∈ anonElems e, x.2 ≠ .bool) :
+    (r.anonFactory F).ConstrsNotBool := by
+  obtain ⟨_, _, _, hp⟩ := hpend
+  simp only [VCResult.anonFactory, hp]
+  refine extendAnon_constrsNotBool h fun x hx => ?_
+  obtain ⟨e, he, hxe⟩ := List.mem_flatMap.1 hx
+  obtain ⟨n, -, hn⟩ := List.mem_filterMap.1 he
+  exact hanon n e hn x hxe
+
+/-- **End-to-end soundness on the production pipeline at the factory the verifier lifts
+    with.**  `verify_counterexample_sound_pipeline` at the factory
+    `result.anonFactory (extendDivZero F)`, the one `verify` lifts a result with a gated model
+    with (its lift factory `F` extended at a zero divisor, then with the anonymous values the
+    valuation gives), for a well-formed factory `F` none of whose constructors produces a
+    Boolean, when no anonymous value of a value of `valuation` has sort `bool`: the factory is
+    then well-formed with no Boolean constructor (`VCResult.anonFactory_wf`,
+    `VCResult.anonFactory_constrsNotBool`), and the other premises of `LiftPremises` are taken
+    as they are, at that factory. -/
+theorem verify_counterexample_sound_pipeline_lift
+    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (pk : Program) (links : List RuntimeBackLink)
+    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
+    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
+      (corePipelinePhases options moreFns) s0 ctx pfx w = .ok (pk, st, links) w')
+    (hpend : ∃ verdict lob, result.reconstruction =
+      .pending (some (valuation, verdict, link, lob)))
+    (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧
+      (result.liftObligation, link) ∈ arr.toList ∧
+      DefinitionsRemoved result.liftObligation result.obligation)
+    (hanon : ∀ n e, valuation n = some e → ∀ x ∈ anonElems e, x.2 ≠ .bool)
+    (hmb : ModelBinds link result.liftObligation (result.anonFactory (extendDivZero F)) valuation)
+    (hsc : ∀ env oracle,
+      valuationToEnv (result.anonFactory (extendDivZero F))
+          (PassiveUnit.forObligation link result.liftObligation)
+          result.liftObligation link valuation = .ok (env, oracle) →
+      WellScopedObl env.store.get link.entryStatements) :
+    (∃ records, RunRecords p (corePipelinePhases options moreFns) pk links records) ∧
+    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
+      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
+        pk.bodyOf n = link.entryStatements ∧
+        (pk.ContractFree →
+          ∀ o, (result.liftCounterexample (result.anonFactory (extendDivZero F)) π links
+              pk).reconstruction = .reconstructed o →
+            ValidOutcomeOf (genuineFeasibleT π)
+              (runtimeState result.target (some n) links).1
+              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
+              o)) :=
+  have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
+  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+    ⟨hrun, result.anonFactory_wf (extendDivZero_wf hWF),
+      result.anonFactory_constrsNotBool (extendDivZero_constrsNotBool hCB) hpend' hanon, hpend,
+      hext, hmb, hsc⟩
+
+/-! ## Obligation extraction with back-links -/
+
+/-- **Extraction with back-links agrees with the linked extraction.**  On a program whose
+    linked extraction succeeds, `extractVerifiedObligations` gives exactly the obligations of
+    that extraction, each with its back-link. -/
+theorem extractVerifiedObligations_eq_linked (p : Program)
+    {linked : Array ObligationExtraction.LinkedObligation}
+    (h : ObligationExtraction.extractLinkedObligations p = .ok linked) :
+    extractVerifiedObligations p = .ok (linked.map fun (ob, l) => (ob, some l)) := by
+  simp only [extractVerifiedObligations,
+    ObligationExtraction.extractObligations_of_extractLinkedObligations p linked h, h, bind,
+    Except.bind, Array.size_map, ↓reduceIte, pure, Except.pure, Array.zipWith_map_left,
+    Array.zipWith_self]
+  simp
+
+/-- **Dropping the back-links gives the plain extraction.**  The obligations
+    `extractVerifiedObligations` returns, without their back-links, are exactly the obligations
+    `extractObligations` returns: an obligation that takes its linked counterpart agrees with
+    it field by field, so it is the same obligation, and the extraction fails exactly when
+    `extractObligations` fails. -/
+theorem extractVerifiedObligations_fst (p : Program) :
+    (extractVerifiedObligations p).map (·.map Prod.fst) =
+      ObligationExtraction.extractObligations p := by
+  unfold extractVerifiedObligations
+  cases ObligationExtraction.extractObligations p with
+  | error => rfl
+  | ok obs =>
+    simp only [bind, Except.bind]
+    split
+    · split
+      · rename_i linked _ hsz
+        simp only [pure, Except.pure, Except.map, Except.ok.injEq]
+        apply Array.ext (by simp [hsz])
+        intro i _ _
+        simp only [Array.getElem_map, Array.getElem_zipWith]
+        split
+        · revert ‹_ ∧ _›
+          cases linked[i].fst
+          cases obs[i]
+          rintro ⟨rfl, rfl, rfl, rfl, rfl⟩
+          rfl
+        · rfl
+      · simp [pure, Except.pure, Except.map, Array.map_map, Function.comp_def]
+    · simp [pure, Except.pure, Except.map, Array.map_map, Function.comp_def]
+
+/-- **The lift reads its factory only for a result with a gated model.**  When the property
+    the reconstruction gates carries no model (`VCResult.hasGatedModel` is false), lifting a
+    result gives the same result whatever factory the lift is given: no outcome can change
+    the verdict, so the lift does not replay. -/
+theorem liftCounterexample_factory_irrelevant (r : VCResult) (h : r.hasGatedModel = false)
+    (F F' : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    (links : List RuntimeBackLink) (p : Program) :
+    r.liftCounterexample F π links p = r.liftCounterexample F' π links p := by
+  unfold VCResult.liftCounterexample
+  split <;> simp [h]
+
+/-- **The reconstruction does not read the source program's facts.**  The facts `verify` passes
+    the lift (`VCResult.liftCounterexample`'s `facts`) decide only whether a `Fail` outcome
+    confirms the counterexample (`liftConfirmsOf`): the reconstruction is the one the lift
+    gives with none, which is the one the end-to-end theorems are about. -/
+theorem liftCounterexample_reconstruction_facts (r : VCResult) (F : @Lambda.Factory CoreLParams)
+    (π : String → Option Procedure) (links : List RuntimeBackLink) (p : Program)
+    (facts : Std.HashSet String) :
+    (r.liftCounterexample F π links p facts).reconstruction =
+      (r.liftCounterexample F π links p).reconstruction := by
+  unfold VCResult.liftCounterexample
+  split <;> (try split) <;> rfl
+
+/-- **The factory of a program's environment has no Boolean constructor.**  Building the
+    evaluation environment of `program` (`buildEnv`, registering the program's datatypes
+    and no other function) from a factory none of whose constructors produces a Boolean,
+    when no datatype the program declares is named `bool`, gives an environment whose
+    factory has no constructor producing a Boolean. -/
+theorem buildEnv_constrsNotBool {options : VerifyOptions} {program : Program}
+    {factory : @Lambda.Factory CoreLParams} {E : Env} {stats : Statistics}
+    (hF : factory.ConstrsNotBool)
+    (hname : ∀ b md, Decl.type (.data b) md ∈ program.decls → ∀ d ∈ b, d.name ≠ "bool")
+    (h : buildEnv options program factory = .ok (E, stats)) : E.factory.ConstrsNotBool := by
+  simp only [buildEnv, Lambda.LState.addFactory, bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  · rename_i F0 hF0
+    split at h
+    · cases h
+    · rename_i E1 hE1
+      simp only [Bool.false_eq_true, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      refine Env.addDatatypes_constrsNotBool ?_ (fun b hb d hd => ?_) hE1
+      · split at hF0
+        · cases hF0
+        · rename_i v hv
+          cases hF0
+          exact Lambda.Factory.ConstrsNotBool.addFactory
+            (fun _ hfn => absurd hfn (by simp [Lambda.LState.init, Lambda.EvalConfig.init,
+              Lambda.Factory.default])) hF hv
+      · obtain ⟨decl, hdecl, hb⟩ := List.mem_filterMap.mp hb
+        split at hb
+        · cases hb
+          exact hname _ _ hdecl d hd
+        · cases hb
+
+/-- **The factory of a program's environment, with its functions, has no Boolean
+    constructor.**  Building the evaluation environment of `program` (`buildEnv`, whether or
+    not it registers the program's functions, as `verify` does for the factory it lifts
+    counterexamples with) from a factory none of whose constructors produces a Boolean, when
+    no datatype the program declares is named `bool` and no function the program declares
+    (`Decl.funcs`) is a constructor whose output can be `bool`, gives an environment whose
+    factory has no constructor producing a Boolean. -/
+theorem buildEnv_constrsNotBool_funcs {options : VerifyOptions} {program : Program}
+    {factory : @Lambda.Factory CoreLParams} {registerCustomFunctions : Bool} {E : Env}
+    {stats : Statistics}
+    (hF : factory.ConstrsNotBool)
+    (hname : ∀ b md, Decl.type (.data b) md ∈ program.decls → ∀ d ∈ b, d.name ≠ "bool")
+    (hfun : ∀ d ∈ program.decls, ∀ f ∈ d.funcs,
+      f.isConstr = true → ∀ S, Lambda.LMonoTy.subst S f.output ≠ .bool)
+    (h : buildEnv options program factory registerCustomFunctions = .ok (E, stats)) :
+    E.factory.ConstrsNotBool := by
+  have hinv : ∀ {α : Type} (l : List α) (f : α → Env → Except Strata.Message (ForInStep Env)),
+      (∀ a ∈ l, ∀ s s', s.factory.ConstrsNotBool → f a s = .ok s' →
+        ∃ b, s' = .yield b ∧ b.factory.ConstrsNotBool) →
+      ∀ s s', s.factory.ConstrsNotBool → forIn l s f = .ok s' → s'.factory.ConstrsNotBool := by
+    intro α l f hf
+    induction l <;> intro s s' hs h <;>
+      simp only [List.forIn_nil, List.forIn_cons, Except.bind_is_ok, Except.pure_is_ok] at h <;>
+      grind
+  simp only [buildEnv, bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  rename_i F0 hF0
+  split at h
+  · cases h
+  rename_i E1 hE1
+  have h1 : E1.factory.ConstrsNotBool := buildEnv_constrsNotBool hF hname (options := options)
+    (by simp only [buildEnv, bind, Except.bind, pure, Except.pure, hF0, hE1,
+      Bool.false_eq_true, ↓reduceIte]; rfl)
+  split at h
+  · split at h
+    · cases h
+    rename_i E2 hE2
+    cases h
+    refine hinv _ _ (fun d hd s s' hs hs' => ?_) _ _ h1 hE2
+    have hfn := hfun d hd
+    split at hs'
+    · split at hs' <;> cases hs'
+      refine ⟨_, rfl, Env.addFactoryFunc_constrsNotBool hs ?_ ‹_›⟩
+      exact hfn _ (List.mem_singleton_self _)
+    · split at hs'
+      · cases hs'
+      split at hs' <;> cases hs'
+      refine ⟨_, rfl, hinv _ _ (fun f hf s s' hs hs' => ?_) _ _ hs ‹_›⟩
+      split at hs' <;> cases hs'
+      refine ⟨_, rfl, Env.addFactoryFunc_constrsNotBool hs ?_ ‹_›⟩
+      exact hfn _ hf
+    all_goals exact ⟨_, (Except.ok.inj hs').symm, hs⟩
+  · cases h
+    exact h1
+
+/-- The reconstruction gate never reports `sat` when given a reason to demote. -/
+private theorem reconstructionGate_demoted (o : BackLinkOutcome Expression Command) (c : Bool)
+    (r : SMT.Result) (w : String) (m : Imperative.SMT.Model Expression.Ident) :
+    reconstructionGate o c r (some w) ≠ .sat m := by
+  cases r <;> simp [reconstructionGate]
+
+/-- **A replay outside a callee's contract is not reported failing.**  When the lift of
+    `result` ends in a `Fail` outcome `o` whose claim `(c, f)` the contract guard rejects
+    (`contractGuardHolds` is `false` at the target the lift reaches, `runtimeState`), the
+    property the lift gates (`gatedProperty`) is not `sat` in the outcome
+    `VCResult.liftCheckedWithin` reports: the guard's reason (`VCResult.contractDemotion?`)
+    reaches the reconstruction gate, which demotes a `sat` (`reconstructionGate`). -/
+theorem VCResult.liftCheckedWithin_gated_not_sat (result : VCResult)
+    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    (links : List RuntimeBackLink) (oblProgram : Program) (facts : Std.HashSet String)
+    (lemmas : LemmaCheck)
+    {o : BackLinkOutcome Expression Command} {v : RStore Expression} {verdict}
+    {link : ObligationExtraction.ExtractBackLink} {lob : ProofObligation Expression}
+    {c : CexA Expression Command} {f : Nat} {vo : VCOutcome}
+    {m : Imperative.SMT.Model Expression.Ident}
+    (hl : (result.liftCounterexample factory π links oblProgram facts).reconstruction =
+      .reconstructed o)
+    (hfail : o.isFail = true)
+    (hp : result.reconstruction = .pending (some (v, verdict, link, lob)))
+    (hcl : o.claim = some (c, f))
+    (hg : contractGuardHolds π (runtimeState (.assert ⟨result.obligation.label,
+      result.obligation.metadata⟩) (oblProgram.procNameOfBody? link.entryStatements) links).1
+      f c = false)
+    (hout : (result.liftCheckedWithin factory π links oblProgram facts lemmas true).outcome =
+      .ok vo) :
+    gatedProperty result.obligation.property vo ≠ .sat m := by
+  have hd : (result.contractDemotion? π true links oblProgram o).isSome := by
+    simp [VCResult.contractDemotion?, hp, hcl, hg]
+  obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hd
+  simp only [VCResult.liftCheckedWithin, hl, hfail] at hout
+  simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hout
+  rcases hr : result.outcome with _ | o₀ <;>
+    cases h1 : result.liftDemotion? factory links oblProgram lemmas <;>
+    simp only [HOrElse.hOrElse, OrElse.orElse,
+      Option.orElse, h1, Except.map, hr, Except.ok.injEq, reduceCtorEq] at hout <;>
+    subst hout <;> by_cases hc : result.obligation.property = .cover <;>
+    simp only [gatedProperty, hc, BEq.rfl, ↓reduceIte, applyReconstructionVerdict, beq_iff_eq] <;>
+    apply reconstructionGate_demoted
+
+/-- **A lift over the work budget is not reported failing.**  When the lift of `result` does
+    not fit in `liftWorkBudget` (`VCResult.liftWorkFits` is `false`),
+    `VCResult.liftCounterexampleChecked` does not run it, and the property the lift gates
+    (`gatedProperty`) is not `sat` in the outcome it reports: the budget's reason reaches the
+    reconstruction gate, which demotes a `sat` (`reconstructionGate`). -/
+theorem VCResult.liftCounterexampleChecked_overBudget_not_sat (result : VCResult)
+    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    (links : List RuntimeBackLink) (oblProgram : Program) (facts : Std.HashSet String)
+    (lemmas : LemmaCheck) (hasContracts : Bool)
+    {vo : VCOutcome} {m : Imperative.SMT.Model Expression.Ident}
+    (hw : result.liftWorkFits factory π links oblProgram = false)
+    (hout : (result.liftCounterexampleChecked factory π links oblProgram facts lemmas
+      hasContracts).outcome = .ok vo) :
+    gatedProperty result.obligation.property vo ≠ .sat m := by
+  simp only [VCResult.liftCounterexampleChecked, hw, Bool.false_eq_true, ↓reduceIte,
+    VCResult.overWorkBudget] at hout
+  rcases hr : result.outcome with _ | o₀ <;>
+    simp only [hr, Except.map, reduceCtorEq, Except.ok.injEq] at hout
+  subst hout
+  by_cases hc : result.obligation.property = .cover <;>
+    simp only [gatedProperty, hc, BEq.rfl, ↓reduceIte, applyReconstructionVerdict, beq_iff_eq] <;>
+    apply reconstructionGate_demoted
+
+/-- **Demoting a result only demotes.** `VCResult.demoteSat` keeps the result's obligation, and
+    turns the check its lift gates (`gatedProperty`) from `sat` into `unknown` with the same
+    model; every other outcome, a solver error included, is unchanged. -/
+theorem VCResult.demoteSat_gated (r : VCResult) (why : String) :
+    (r.demoteSat why).obligation = r.obligation ∧
+    (r.demoteSat why).outcome.map (gatedProperty r.obligation.property) =
+      r.outcome.map fun o => match gatedProperty r.obligation.property o with
+        | .sat m => .unknown (some m)
+        | g => g := by
+  unfold VCResult.demoteSat
+  rcases hr : r.outcome with e | o
+  · simp [Except.map, hr]
+  · rcases hg : gatedProperty r.obligation.property o <;>
+      by_cases hc : r.obligation.property = .cover <;> simp_all [Except.map, gatedProperty]
+
+/-- **The recursive-definition rule only demotes.** `VCResults.demoteUnprovedTermination` maps
+    each result of a run to itself or to its demotion `VCResult.demoteSat` for the reason
+    `recTerminationDemotion`, so it never makes a check `sat` (`VCResult.demoteSat_gated`). -/
+theorem VCResults.demoteUnprovedTermination_only_demotes (mode : CELMode) (p : Program)
+    (rs : VCResults) :
+    ∃ f : VCResult → VCResult, (∀ r, f r = r ∨ f r = r.demoteSat recTerminationDemotion) ∧
+      rs.demoteUnprovedTermination mode p = rs.map f := by
+  unfold VCResults.demoteUnprovedTermination
+  split
+  · exact ⟨id, fun _ => .inl rfl, (Array.map_id rs).symm⟩
+  dsimp only
+  split
+  · exact ⟨id, fun _ => .inl rfl, (Array.map_id rs).symm⟩
+  exact ⟨_, fun r => by split <;> simp, rfl⟩
+
+end -- public section
+
+end Core

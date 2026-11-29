@@ -182,6 +182,14 @@ theorem runInterp.go_succ_nonterminal {m : Type → Type} [Monad m] [InterpEffec
       = (stepInterp stepCmd bound cfg >>= runInterp.go stepCmd bound fuel) := by
   cases cfg <;> simp_all!
 
+/-- At zero fuel, `runInterp` on a non-terminal, non-exiting configuration stops for want of
+    fuel. -/
+theorem runInterp_zero_nonterminal {m : Type → Type} [Monad m] [InterpEffects P m]
+    [MonadExcept StopReason m] (stepCmd : StepCmdM P CmdT m)
+    (cfg : IConfig P CmdT) (hnt : ∀ e, cfg ≠ .terminal e) (hex : ∀ l e, cfg ≠ .exiting l e) :
+    runInterp stepCmd 0 cfg = throw .replayFuelExhausted := by
+  cases cfg <;> simp_all! [runInterp, runInterp.go]
+
 end
 end Imperative
 
@@ -220,6 +228,19 @@ theorem stepInterp_block_unfold_gen (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
       = (stepInterp stepCmd fuel inner >>= fun i =>
           pure (.block label (frame.record inner.levelCmd?) i)) := by
   cases inner <;> simp_all!
+
+omit [HasBoolOps P] [HasFvar P] [LawfulMonad m] in
+/-- `stepInterp` on a `.seqs` tower whose inner configuration is neither terminal nor exiting
+    steps the inner configuration, merging a resulting tower into it. -/
+theorem stepInterp_seqs_unfold_gen (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+    (inner : IConfig P CmdT) (k : Nat)
+    (hnt : ∀ e, inner ≠ IConfig.terminal e) (hex : ∀ l e, inner ≠ IConfig.exiting l e) :
+    stepInterp stepCmd fuel (.seqs inner k)
+      = (stepInterp stepCmd fuel inner >>= fun i =>
+          match i with
+          | .seqs c j => pure (.seqs c (j + k + 1))
+          | _ => pure (.seqs i k)) := by
+  cases inner <;> simp_all! <;> (congr 1; try (funext i; cases i <;> rfl))
 
 omit [HasBoolOps P] [HasFvar P] [LawfulMonad m] in
 /-- `stepInterp` on a `.seq` whose inner configuration is not done (`IConfig.Done`) steps the

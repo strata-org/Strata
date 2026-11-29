@@ -446,7 +446,12 @@ def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeF
           revNamed := { l with name } :: revNamed
         revTermLemmass := revNamed.reverse :: revTermLemmass
       let termLemmass := revTermLemmass.reverse
-      let termDecls := termLemmass.flatten.map (Decl.lemma · md)
+      -- Each lemma is marked with its function, position and count (`terminationMark`), so
+      -- that a run can tell whether it proved the function's termination.
+      let marked : List (Lemma × Imperative.MetaData Expression) :=
+        (funcs.zip termLemmass).flatMap fun (func, ls) =>
+          ls.mapIdx fun i l => (l, md.push (terminationMark func.name.name i ls.length))
+      let termDecls := marked.map fun p => Decl.lemma p.1 p.2
       incrementStat s!"{Stats.termCheckLemmasGenerated}" termDecls.length
       let funcs' := (funcs.zip termLemmass).map fun (func, lemmas) =>
         { func with lemmas := func.lemmas ++ lemmas.map (·.name) }

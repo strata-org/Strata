@@ -714,10 +714,14 @@ def obligationOf (item : WorkItem) : Imperative.ProofObligation Expression :=
     and cvc5 this way: its sibling `assert(259)` needs the axiom of `mapConst`. In the Python
     test `test_model_soundness_433_integer_division_always_truncates_toward_negative_infinity`,
     `assert(1468)` and `assert(1477)` are checked under labelled axioms a sibling kept: they get
-    their per-obligation verdict under `exactPruning` and read `unknown` under lazy pruning. -/
+    their per-obligation verdict under `exactPruning` and read `unknown` under lazy pruning.
+
+    When the run lifts counterexamples (`lifts`), the variables asked of the model are collected
+    without the path's declarations, as the per-obligation back end collects them, so that the
+    VC check can evaluate a definition of a declared name. -/
 def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory CoreLParams)
     (item : WorkItem) (satCheck validCheck removeDatatypes : Bool)
-    (leanExport : Option LeanExport.ExportConfig) :
+    (leanExport : Option LeanExport.ExportConfig) (lifts : Bool := false) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
   -- Append the runs of facts this session has not walked yet. `appendEntry` takes
   -- one entry at a time, so nothing is compared: a session knows what it holds
@@ -766,7 +770,7 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let vars := (collectModelVars
         (ProofObligation.withoutDefinitions (pruneUnusedCSEDefinitions (obligationOf item))
           item.unreadDefs)
-        r.varDefs r.varDecls).filterMap fun
+        r.varDefs (if lifts then [] else r.varDecls)).filterMap fun
       | (v, some ty) => some (v, Lambda.LTy.forAll [] ty)
       | (_, none) => none
     let solveTime ← IO.mkRef (0 : Nat)
@@ -1086,7 +1090,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
         s.encodingFailure.set none
         try
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
-            options.removeIrrelevantDatatypes options.leanExport
+            options.removeIrrelevantDatatypes options.leanExport options.liftsCounterexamples
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1307,7 +1311,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         let r ← try send item catch e => pure (crashed e)
         Schedule.update shared fun st =>
           ((), { st with claims := st.claims.setIfInBounds g (Claim.sent j r),
-                         stopped := st.stopped || (options.stopOnFirstError && !r.passes) })
+                         stopped := st.stopped || (options.stopOnFirstError && r.stopsRun) })
     | _, _ => pure ()
   -- The next session sent alone nobody has taken yet, if the run goes on.
   let takeAlone : IO (Option Nat) := Schedule.update shared fun st =>
@@ -1414,7 +1418,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         { obligation := obligationOf t, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
           checkMode := options.checkMode }
-    let stoppedAt := (reached.map resultOf).find? (!·.passes) |>.map (·.obligation.label)
+    let stoppedAt := (reached.map resultOf).find? (·.stopsRun) |>.map (·.obligation.label)
     let results : VCResults := tasks.map fun t =>
       if stopped && (st.claims.getD t.id default).isUnclaimed then
         VCResult.ofNotChecked (obligationOf t) options stoppedAt
@@ -1712,12 +1716,24 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     -- Built on the first goal sent alone, and once, however many workers send at once.
     let env : Thunk (Except Strata.Pipeline.Message Env) := Thunk.mk fun _ =>
       (Core.buildEnv options oblProgram factory (registerCustomFunctions := true)).map (·.1)
+    -- A goal sent alone gets the reconstruction inputs the per-obligation path selects for it:
+    -- the VC check's factory and the back-link of the extracted obligation the goal is, read
+    -- only for a result with a model. Its result carries the discharged obligation, which may
+    -- lack axioms and definitions, so the inputs cannot be selected from the result later.
+    let cel := CELInputs.of options oblProgram factory
+    let linksByLabel : Thunk (Std.HashMap String
+        (Array (Imperative.ProofObligation Expression × Option ObligationExtraction.ExtractBackLink))) :=
+      Thunk.mk fun _ => cel.linked.get.foldl (init := {}) fun m l =>
+        m.alter l.1.label fun ls? => some ((ls?.getD #[]).push l)
+    let linkOf (ob : Imperative.ProofObligation Expression) : Option ObligationExtraction.LinkedObligation :=
+      (((linksByLabel.get[ob.label]?).getD #[]).find? (sameObligation ·.1 ob)).bind
+        fun (lob, link?) => link?.map (lob, ·)
     let sendWith (options : VerifyOptions) (item : WorkItem) : IO VCResult := do
       let E ← match env.get with
         | .ok E => pure E
         | .error m => throw (ofMsg m)
-      let ob := obligationOf item
-      let ob := pruneUnusedDefinitions ob
+      let extracted := obligationOf item
+      let ob := pruneUnusedDefinitions extracted
       -- A goal sent alone is a single obligation, so it is discharged with one worker whatever
       -- the caller's worker count. That count describes this call only: several of the walk's
       -- workers may send goals at once, so a back end that shares one connection between
@@ -1728,7 +1744,8 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       let (rs, _) ← EIO.toIO ofMsg (dischargeObligations E #[ob]
         { options with parallelWorkers := 1, stopOnFirstError := false } counter tempDir
         axiomCache axiomNames (axiomProgram := axProg) (mkDischarge := mkDischarge)
-        (pctx := goalCtx))
+        (vcCheckFactory := some cel.factory)
+        (extractionLinks := Thunk.mk fun _ => #[linkOf extracted]) (pctx := goalCtx))
       match rs[0]? with
       | some r => pure r
       | none => throw (IO.userError s!"no result for {item.goal.label}")

@@ -52,9 +52,12 @@ upstream run stutters).
   `.stmts us env` (fresh names dropped from the store) when the checker `ndListB`
   confirms `NdL ss us`, `us` being the phase's input unit when `ss` is its output unit
   and the syntactic inverse `undoNdL ss` otherwise; the oracle, target and fuel are
-  unchanged.
+  unchanged;
+* `nondetElimCertWith` — the same certificate (`nondetElimCertWith_eq`), whose configuration map
+  reads facts of the pair of units computed once (`NdUnitFacts`) instead of walking them.
 
-Key definition: `nondetElimCert`, built on the per-step obligation `nd_relStepSim`. -/
+Key definitions: `nondetElimCert`, built on the per-step obligation `nd_relStepSim`, and
+`nondetElimCertWith`. Key theorem: `nondetElimCertWith_eq`. -/
 
 namespace Core
 
@@ -593,6 +596,83 @@ private theorem ndBackCfg_eq_some {st : List Statement} {c' c : IConfig Expressi
       (fun _ h => absurd h id)
     exact claim_back_of_relSimulation (Nat.le_refl f) (evAgree_transfer ndFresh t (Nat.le_refl f))
       (fun _ h => absurd h id) (nd_relStepSim hK rfl (fun _ _ h => h) π' π _) c' _ hR hg
+
+/-- What the configuration map of the `nondetElim` certificate reads of one pair of units, the
+    phase's input unit `sIn` and its output unit `sOut`, computed once for all the slices
+    translated at that pair: whether `sOut` is `Block.nondetElim sIn`, and whether the two are
+    related (`ndListB`). -/
+structure NdUnitFacts where
+  /-- The phase's input unit. -/
+  sIn : List Statement
+  /-- The phase's output unit. -/
+  sOut : List Statement
+  /-- Whether `sOut` is the phase's map of `sIn`. -/
+  isElim : Bool
+  isElim_eq : isElim = decide (sOut = Block.nondetElim sIn)
+  /-- Whether `sOut` and `sIn` are related. -/
+  related : Bool
+  related_eq : related = ndListB sOut sIn
+
+/-- The `NdUnitFacts` of the input unit `sIn` and the output unit `sOut`. -/
+@[expose] def NdUnitFacts.of (sIn sOut : List Statement) : NdUnitFacts :=
+  ⟨sIn, sOut, _, rfl, _, rfl⟩
+
+/-- `ndBackCfg` reading the facts `facts` of a pair of units: a slice start at the output unit
+    `facts.sOut`, translated at the input unit `facts.sIn`, both recognized by pointer
+    (`ptrFastEq`), is mapped from the facts without comparing or walking the units; any other
+    slice start as by `ndBackCfg`. -/
+@[expose] def ndBackCfgWith (facts : Option NdUnitFacts) (st : List Statement)
+    (c : IConfig Expression Command) : Option (IConfig Expression Command) :=
+  match facts, c with
+  | some f, .stmts ss env =>
+    if ptrFastEq st f.sIn && ptrFastEq ss f.sOut && f.isElim then
+      if f.related then some (.stmts st (ndDropEnv env)) else none
+    else ndBackCfg st c
+  | _, _ => ndBackCfg st c
+
+/-- `ndBackCfgWith` is `ndBackCfg`, whatever the facts. -/
+private theorem ndBackCfgWith_eq (facts : Option NdUnitFacts) (st : List Statement)
+    (c : IConfig Expression Command) : ndBackCfgWith facts st c = ndBackCfg st c := by
+  unfold ndBackCfgWith
+  split
+  · rename_i f ss env
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨⟨h1, h2⟩, h3⟩ := h
+      cases ptrFastEq_eq h1
+      cases ptrFastEq_eq h2
+      have he : f.sOut = Block.nondetElim f.sIn := by simpa [f.isElim_eq] using h3
+      simp only [ndBackCfg, ndUpList, he, ↓reduceIte, decide_true, Bool.true_or, Bool.and_true]
+      rw [← he, ← f.related_eq]
+    · rfl
+  · rfl
+
+/-- `nondetElimCert` with its configuration map reading the facts `facts` of the pair of units
+    it translates at (`ndBackCfgWith`). -/
+@[expose] def nondetElimCertWith (facts : Option NdUnitFacts) (π' π : String → Option Procedure) :
+    ExactCert nondetElimUnit (genuineFeasible π') (genuineFeasible π) where
+  backCfg := fun st _ c => ndBackCfgWith facts st c
+  backOracle := fun _ _ o => o
+  backTarget := id
+  backFuel := fun _ => id
+  top_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert π' π).top_back
+  nontop_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert π' π).nontop_back
+  wf_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert π' π).wf_back
+  claim_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert π' π).claim_back
+
+/-- `nondetElimCertWith` is `nondetElimCert`, whatever the facts. -/
+theorem nondetElimCertWith_eq (facts : Option NdUnitFacts) (π' π : String → Option Procedure) :
+    nondetElimCertWith facts π' π = nondetElimCert π' π := by
+  simp only [nondetElimCertWith, nondetElimCert, ndBackCfgWith_eq]
 
 end -- public section
 

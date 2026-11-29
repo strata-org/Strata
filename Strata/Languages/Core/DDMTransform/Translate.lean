@@ -231,12 +231,20 @@ def translateMetadataAnnEntry
     TransM (Imperative.MetaDataElem Core.Expression) := do
   let .op op := arg
     | TransM.error s!"translateMetadataAnnEntry expected op {repr arg}"
+  -- The marks only Lean code sets (`Core.reservedMetaDataKeys`) are not annotations: one is
+  -- reported as an error, and the translation carries no mark (the default element).
+  let reserved (key : String) : TransM Bool :=
+    if Core.reservedMetaDataKeys.contains key then
+      TransM.recordError s!"annotation `{key}` is reserved: only Strata sets it" true
+    else pure false
   match op.name, op.args with
   | q`Core.mdAnnFlag, #[keyArg] =>
     let key ← translateMetadataAnnKey keyArg
+    if ← reserved key then return default
     return { fld := .label key, value := .switch true }
   | q`Core.mdAnnKV, #[keyArg, valArg] =>
     let key ← translateMetadataAnnKey keyArg
+    if ← reserved key then return default
     let .op valOp := valArg
       | TransM.error s!"translateMetadataAnnEntry: expected op for value {repr valArg}"
     match valOp.name, valOp.args with

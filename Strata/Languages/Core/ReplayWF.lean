@@ -71,17 +71,17 @@ theorem throw' {α : Type} {Q : α → Prop} (e : StopReason) :
 
 /-- Every successful result of `x >>= g` satisfies `Q` when every successful result `a` of `x`
     satisfies `R` and, for every such `a`, every successful result of `g a` satisfies `Q`. -/
-private theorem bind {α β : Type} {x : ReplayM Expression α} {g : α → ReplayM Expression β}
+theorem bind {α β : Type} {x : ReplayM Expression α} {g : α → ReplayM Expression β}
     {R : α → Prop} {Q : β → Prop} (hx : OkPost x R) (hg : ∀ a, R a → OkPost (g a) Q) :
     OkPost (x >>= g) Q := by grind [OkPost, replayM_run_bind]
 
 /-- A postcondition every successful result of `X` satisfies can be weakened: if `Q` implies
     `R`, every successful result of `X` satisfies `R`. -/
-private theorem mono {α : Type} {X : ReplayM Expression α} {Q R : α → Prop} (h : OkPost X Q)
+theorem mono {α : Type} {X : ReplayM Expression α} {Q R : α → Prop} (h : OkPost X Q)
     (hQR : ∀ a, Q a → R a) : OkPost X R := fun c s a s' e => hQR a (h c s a s' e)
 
 /-- Every successful result of every computation satisfies the trivial postcondition `True`. -/
-private theorem true {α : Type} (X : ReplayM Expression α) : OkPost X (fun _ => True) := by
+theorem true {α : Type} (X : ReplayM Expression α) : OkPost X (fun _ => True) := by
   simp [OkPost]
 
 end OkPost

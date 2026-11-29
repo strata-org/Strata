@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.Program
 import Strata.Util.ListUtilsProps
+import Strata.Util.DecidableEqProps
 import all Strata.DL.Lambda.FactoryProps
 import all Strata.DL.Lambda.Factory
 import all Strata.Languages.Core.Program
@@ -32,6 +33,12 @@ Key results:
   resolves every name of `Core.Factory` as `Core.Factory` does, whatever precedes it.
 - `Program.declsBeforeProcedure_eq` — the declarations before the first procedure
   of a name are `declsBeforeProcedure` of that name.
+- `Program.procNameOfBody?_of_mem` — if some procedure of the program has structured body `ss`,
+  `procNameOfBody? ss` names a procedure of the program with that body.
+- `Program.procNamesUnique_iff` — a program has unique procedure names exactly when its
+  procedure names have no duplicates.
+- `Program.procNameOfBody?_eq_ptr` — `procNameOfBody?` is its pointer-first form
+  `procNameOfBodyPtr?`, which the compiler runs in its place (`@[csimp]`).
 -/
 
 public section
@@ -493,6 +500,55 @@ theorem Program.funcsAll_of_funcs {c : Function → Bool} {p p' : Program}
   rcases h d' hd' f' hf' with h | ⟨d, hd, f, hf, hc⟩
   · exact h
   · exact hc.trans (hp d hd f hf)
+
+/-- If some procedure of `p` has structured body `ss`, `p.procNameOfBody? ss` is the name
+    of a procedure of `p` whose structured body is `ss`. -/
+theorem Program.procNameOfBody?_of_mem {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {ss : List Statement}
+    (hmem : Decl.proc proc md ∈ p.decls) (hb : proc.body = .structured ss opq) :
+    ∃ q md' opq', p.procNameOfBody? ss = some q.header.name.1 ∧ Decl.proc q md' ∈ p.decls ∧
+      q.body = .structured ss opq' := by
+  obtain ⟨n, hname⟩ := Option.isSome_iff_exists.1 (List.findSome?_isSome_iff.2 ⟨_, hmem,
+    by simp [hb]⟩ : (p.procNameOfBody? ss).isSome)
+  obtain ⟨pre, d, post, hsplit, hd, -⟩ := List.findSome?_eq_some_iff.1 hname
+  split at hd <;> try simp only [reduceCtorEq] at hd
+  rename_i q md'
+  split at hd <;> simp only [Option.ite_none_right_eq_some, Option.some.injEq, reduceCtorEq] at hd
+  obtain ⟨rfl, rfl⟩ := hd
+  exact ⟨q, md', _, hname, hsplit ▸ by simp, ‹_›⟩
+
+/-- The number of procedures named `n` in `l` is the number of times `n` occurs among the
+    procedure names of `l` (`Decl.procName?`). -/
+theorem Decl.filter_isProcNamed_length (n : String) :
+    ∀ l : List Decl, (l.filter (Decl.isProcNamed n)).length = (l.filterMap Decl.procName?).count n
+  | [] => rfl
+  | d :: l => by
+    cases d <;> simp only [Decl.procName?, Decl.isProcNamed, List.filter_cons, List.count_cons,
+      List.filterMap_cons, beq_iff_eq] <;> grind [Decl.filter_isProcNamed_length n l]
+
+/-- `p` has unique procedure names exactly when its procedure names have no duplicates. -/
+theorem Program.procNamesUnique_iff (p : Program) :
+    p.ProcNamesUnique ↔ (p.decls.filterMap Decl.procName?).Nodup := by
+  simp only [Program.ProcNamesUnique, Decl.filter_isProcNamed_length, List.nodup_iff_count]
+
+/-- `Program.procNameOfBody?` is `Program.procNameOfBodyPtr?`, which the compiler runs in its
+    place. -/
+@[csimp] theorem Program.procNameOfBody?_eq_ptr :
+    @Program.procNameOfBody? = @Program.procNameOfBodyPtr? := by
+  funext p ss
+  simp only [Program.procNameOfBody?, Program.procNameOfBodyPtr?]
+  congr
+  funext d
+  cases d <;> try rfl
+  rename_i q _
+  simp only
+  cases q.body with
+  | structured b _ =>
+    by_cases h : b = ss
+    · simp [h, ptrFastEq_self]
+    · simp [h, show ptrFastEq b ss = false from Bool.eq_false_iff.2 (h ∘ ptrFastEq_eq)]
+  | cfg _ _ => rfl
+  | abstract => rfl
 
 end Core
 
