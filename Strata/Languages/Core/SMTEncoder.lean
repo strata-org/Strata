@@ -935,7 +935,8 @@ def functionValueToSMT (fn : CoreIdent) (intys : LMonoTys) (op : List Term → T
 mutual
 /-- Encode a constant. A collection literal is encoded as the applications of the operators
     that build it (see `Core.litToOpExpr`): `mapConst` and `update` for a map, the first entry
-    outermost, and `Sequence.empty` and `Sequence.build` for a sequence. -/
+    outermost, and `Sequence.empty` and `Sequence.build` for a sequence. A datatype value is
+    encoded as its operator applied to its arguments. -/
 def litToSMTTerm (factory : @Lambda.Factory CoreLParams) (c : LConst) (ctx : SMT.Context)
     (pending : SMT.PendingFnQueue) :
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) :=
@@ -966,6 +967,20 @@ def litToSMTTerm (factory : @Lambda.Factory CoreLParams) (c : LConst) (ctx : SMT
     let (mk, sty, ctx, pending) ←
       toSMTOp factory (← collectionOpIdent factory "Sequence.empty" [et]) (seqTy et) ctx pending
     litElemsToSMTTerm factory et (mk [] sty) xs ctx pending
+  | .dataConst n as s ⟨xs⟩ => do
+    let (argTs, ctx, pending) ← litArgsToSMTTerms factory xs ctx pending
+    let (mk, rty, ctx, pending) ←
+      toSMTOp factory ⟨n, ()⟩ (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy))) ctx pending
+    .ok (mk argTs rty, ctx, pending)
+/-- Encode the arguments of a datatype value, in order. -/
+def litArgsToSMTTerms (factory : @Lambda.Factory CoreLParams) :
+    List LConst → SMT.Context → SMT.PendingFnQueue →
+    Except Format (List Term × SMT.Context × SMT.PendingFnQueue)
+  | [], ctx, pending => .ok ([], ctx, pending)
+  | x :: rest, ctx, pending => do
+    let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
+    let (restTs, ctx, pending) ← litArgsToSMTTerms factory rest ctx pending
+    .ok (xT :: restTs, ctx, pending)
 /-- Encode `base` updated with map entries, the first one outermost. -/
 def litEntriesToSMTTerm (factory : @Lambda.Factory CoreLParams) (kt vt : LMonoTy) (base : Term) :
     List (LConst × LConst) → SMT.Context → SMT.PendingFnQueue →
@@ -1402,12 +1417,16 @@ def SMT.encodeAssumptionItem (factory : @Lambda.Factory CoreLParams)
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) :=
   Core.toSMTTerm factory [] e ctx pending
 
-/-- Encode one distinctness group entry into a single `distinct` assertion. -/
+/-- Encode one distinctness group entry into a single `distinct` assertion. SMT-LIB's
+    `distinct` takes two or more terms, so a group of fewer expressions, which holds
+    trivially, is encoded as `true`. -/
 def SMT.encodeDistinctItem (factory : @Lambda.Factory CoreLParams)
     (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
   let (ts, ctx, pending) ← Core.toSMTTerms factory es ctx pending
-  .ok (Term.app (.core .distinct) ts .bool, ctx, pending)
+  match ts with
+  | _ :: _ :: _ => .ok (Term.app (.core .distinct) ts .bool, ctx, pending)
+  | _ => .ok (Term.bool true, ctx, pending)
 
 /-- Encode one variable-definition entry (`init name ty (.det e)`), emitted by
     callers as `define-fun`. -/

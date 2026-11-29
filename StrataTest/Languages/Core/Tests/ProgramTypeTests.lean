@@ -680,7 +680,7 @@ Free Variables: [$__var0]
                       (.const Core.coreLoc (.intConst 1)))))
 
 -- An axiom whose binder type nothing constrains is rejected.
-/-- info: REJECTED: Axiom 'A' is typed at a generated type variable that is not declared -/
+/-- info: REJECTED: Axiom 'A' leaves a type undetermined: it mentions an unresolved type variable; fix the type, for instance by annotating a binder -/
 #guard_msgs in
 #eval programVerdict (axiomProgram "A"
                       (allOf none (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0))))
@@ -829,7 +829,7 @@ Free Variables: [y]
     (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.fvar Core.coreLoc "y" (some (.ftvar "a"))))))
 
 -- A lemma whose binder type nothing constrains is rejected.
-/-- info: REJECTED: Lemma 'L' is typed at a generated type variable that is not declared -/
+/-- info: REJECTED: Lemma 'L' leaves a type undetermined: it mentions an unresolved type variable; fix the type, for instance by annotating a binder -/
 #guard_msgs in
 #eval programVerdict (lemmaProgram "L" []
                       (allOf none (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0))))
@@ -915,7 +915,7 @@ Free Variables: [$__var0]
    .const Core.coreLoc (.boolConst true)])
 
 -- A distinct group containing a binder whose type nothing constrains is rejected.
-/-- info: REJECTED: Distinct 'g' is typed at a generated type variable that is not declared -/
+/-- info: REJECTED: Distinct 'g' leaves a type undetermined: it mentions an unresolved type variable; fix the type, for instance by annotating a binder -/
 #guard_msgs in
 #eval programVerdict (distinctProgram "g"
   [allOf none (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0)),
@@ -966,12 +966,13 @@ REJECTED: Distinct 'g': #1 has type int but #true has type bool
 #eval printEach (bothVerdicts "g"
                  [.const Core.coreLoc (.intConst 1), .const Core.coreLoc (.boolConst true)])
 
--- A group must contain at least two expressions; two expressions of the same type are accepted.
+-- A group of no expression or of one, which is trivially distinct, and two expressions of the
+-- same type are accepted.
 /--
-info: REJECTED: Distinct 'g' must contain at least two expressions
-REJECTED: Distinct 'g' must contain at least two expressions
-REJECTED: Distinct 'g' must contain at least two expressions
-REJECTED: Distinct 'g' must contain at least two expressions
+info: ACCEPTED
+ACCEPTED
+ACCEPTED
+ACCEPTED
 ACCEPTED
 ACCEPTED
 -/
@@ -1110,7 +1111,7 @@ function g(x : int) : int requires (Sequence.length(loose()) == 0);
 #end
 
 /--
-info: REJECTED: Function 'g': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: REJECTED: Function 'g': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval programVerdict (translate looseSiblingClausesPgm)
@@ -1126,7 +1127,7 @@ function gb(x : int) : int { Sequence.length(loose()) }
 #end
 
 /--
-info: REJECTED: Function 'gb': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: REJECTED: Function 'gb': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval programVerdict (translate looseBodyPgm)
@@ -1141,7 +1142,7 @@ function gs(x : int) : int requires (Sequence.length(loose()) == 0); { x }
 #end
 
 /--
-info: REJECTED: Function 'gs': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: REJECTED: Function 'gs': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval programVerdict (translate looseOneClausePgm)
@@ -1208,7 +1209,7 @@ private def setEmptyPgm (elemTy : Option LMonoTy) : Program :=
 #eval programVerdict (setEmptyPgm (some LMonoTy.int))
 
 /--
-info: REJECTED: Function 'k': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+info: REJECTED: Function 'k': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval programVerdict (setEmptyPgm none)
@@ -1335,9 +1336,10 @@ function mkI(f : int) : int;
 axiom [refl]: mkI(3) == mkI(3);
 #end
 
--- A parameter of an extra function may not share its name with an earlier extra function.
+-- A parameter of an extra function may share its name with an earlier extra function, which it
+-- shadows.
 /--
-info: REJECTED: Function 'mkI': parameter 'f' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs in
 #eval check paramCollisionPgm ["f", "mkI"]
@@ -1599,7 +1601,8 @@ rec function countdown (n : int) : int
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate recBlockFreshNamePgm)
 
--- Rejected: a recursive block member with a parameter named after another member of the block.
+-- Accepted: a recursive block member with a parameter named after another member of the block,
+-- which the parameter shadows in the member's body.
 
 def recBlockParamCollisionPgm : Program :=
 #strata
@@ -1618,12 +1621,12 @@ function g (n : int) : int
 #end
 
 /--
-info: REJECTED: Function 'f': parameter 'g' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate recBlockParamCollisionPgm)
 
--- A body-local `function` declares a local variable, which may not reuse a builtin's name.
+-- A body-local `function` declares a local variable, which may shadow a builtin.
 
 def nestedSelectCollisionPgm : Program :=
 #strata
@@ -1636,12 +1639,12 @@ procedure P()
 #end
 
 /--
-info: REJECTED: Procedure 'P': Local variable 'select' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate nestedSelectCollisionPgm)
 
--- A local variable may not reuse a datatype constructor's name.
+-- A local variable may shadow a datatype constructor.
 def nestedConstructorCollisionPgm : Program :=
 #strata
 program Core;
@@ -1655,12 +1658,12 @@ procedure P()
 #end
 
 /--
-info: REJECTED: Procedure 'P': Local variable 'MkBox' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate nestedConstructorCollisionPgm)
 
--- A local variable may not reuse the name of a function declared earlier in the program.
+-- A local variable may shadow a function declared earlier in the program.
 def nestedEarlierFunctionCollisionPgm : Program :=
 #strata
 program Core;
@@ -1674,7 +1677,7 @@ procedure P()
 #end
 
 /--
-info: REJECTED: Procedure 'P': Local variable 'dup' collides with a function or constant of the same name
+info: ACCEPTED
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate nestedEarlierFunctionCollisionPgm)

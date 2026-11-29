@@ -37,16 +37,6 @@ info: #[]
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: trans
-Property: assert
-Assumptions:
-ab: a@1 == b@1
-bc: b@1 == c@1
-Obligation:
-a@1 == c@1
-
 ---
 info:
 Obligation: trans
@@ -103,15 +93,6 @@ info: #[]
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: reflexive
-Property: assert
-Assumptions:
-x_eq_z: x@1 == z@1
-Obligation:
-true
-
 ---
 info:
 Obligation: reflexive
@@ -143,15 +124,6 @@ info: #[]
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: neq
-Property: assert
-Assumptions:
-diff: !(x@1 == y@1)
-Obligation:
-!(x@1 == y@1)
 
 ---
 info:

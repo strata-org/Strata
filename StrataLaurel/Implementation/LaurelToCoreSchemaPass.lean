@@ -86,6 +86,16 @@ structure TranslateState where
       `UserDefined` name matching one of these lowers to a Core free type
       variable rather than a nullary type constructor. -/
   typeParams : List String := []
+  /-- Whether a `UserDefined` composite or constrained type, or a type `$Any…` of the Cortex
+      translation, lowers to the nullary type of its name, and an array type to `Array` without
+      a diagnostic. The translation to Core supports none of them, so one that reaches it is an
+      error there; the Cortex translation keeps them and sets this. With it, a type that names a
+      coroutine is reported as a coroutine, which the Cortex translation does not support. -/
+  keepUserTypes : Bool := false
+  /-- The names of the composite and constrained types of the program, under `keepUserTypes`. A
+      `UserDefined` type that resolution synthesized without an id (the type argument of an
+      implicit cast it inserts) and that has one of these names is kept as that type. -/
+  keptTypeNames : Std.HashSet String := {}
   /-- Diagnostics that indicate the Core program should not be processed further.
       When non-empty, the produced Core program is suppressed. Each entry records
       why the program was deemed invalid so that if no other diagnostics explain
@@ -160,6 +170,10 @@ def translateType (ty : HighTypeMd) : TranslateM LMonoTy := do
   | .TBv n => return LMonoTy.bitvec n
   | .TVoid => return LMonoTy.bool -- Using bool as placeholder for void
   | .TSet elementType => return Core.mapTy (← translateType elementType) LMonoTy.bool
+  | .TArray elementType =>
+    let d := diagnosticFromSource ty.source "arrays are not yet supported by the translation to Core" MessageKind.notYetImplemented
+    unless (← get).keepUserTypes || (← get).coreDiagnostics.contains d do emitCoreDiagnostic d
+    return .tcons "Array" [← translateType elementType]
   | .TMap keyType valueType => return Core.mapTy (← translateType keyType) (← translateType valueType)
   | .UserDefined name =>
     -- A `UserDefined` whose name is a primitive keyword lowers to that primitive
@@ -192,7 +206,21 @@ def translateType (ty : HighTypeMd) : TranslateM LMonoTy := do
       | some (.opaqueType ot) =>
         let args ← ot.typeArgs.mapM (fun _ => freshTVar)
         return .tcons ot.name.text args
-      | _ => do
+      | entry => do
+        -- The Cortex translation keeps composite and constrained types, and the type `$Any…`
+        -- of every raised value.
+        let keptNames := (← get).keptTypeNames
+        let kept := match entry with
+          | some (.constrainedType _) | some (.compositeType _) => true
+          | none => name.text.startsWith "$Any" ||
+              (name.uniqueId.isNone && keptNames.contains name.text)
+          | _ => name.text.startsWith "$Any"
+        if (← get).keepUserTypes && kept then return .tcons name.text []
+        -- The Cortex translation does not translate coroutines, which also name types.
+        if let (true, some (.coroutineType _)) := ((← get).keepUserTypes, entry) then
+          let d := diagnosticFromSource ty.source s!"Cortex does not support the coroutine '{name}'" MessageKind.notYetImplemented
+          unless (← get).coreDiagnostics.contains d do emitCoreDiagnostic d
+          return .tcons name.text []
         -- Resolution should already have emitted a diagnostic, so surface the
         -- unresolved-composite error.
         emitCoreDiagnostic (diagnosticFromSource ty.source s!"UserDefined type {name} could not be resolved to a composite or datatype" MessageKind.strataBug)
@@ -921,6 +949,7 @@ def translateExpr (expr : StmtExprMd)
   | .IsType _ _ =>
       emitExprDiagnostic $ diagnosticFromSource expr.source "IsType should have been lowered" MessageKind.strataBug
   | .New .. => emitExprDiagnostic $ diagnosticFromSource expr.source s!"New should have been eliminated by lowerComposite" MessageKind.strataBug
+  | .NewArray .. | .ArrayLength .. | .Var (.ArrayElement ..) => emitExprDiagnostic $ diagnosticFromSource expr.source "arrays are not yet supported by the translation to Core" MessageKind.notYetImplemented
   | .AsType target _ => emitExprDiagnostic $ diagnosticFromSource expr.source "AsType expression translation" MessageKind.notYetImplemented
   | .Assigned _ => emitExprDiagnostic $ diagnosticFromSource expr.source "assigned expression translation" MessageKind.notYetImplemented
   | .Old _ (some label) =>
@@ -1118,6 +1147,8 @@ def translateStmt (stmt : StmtExprMd)
         throwStmtDiagnostic $ md.toDiagnostic "Field targets in assignment should have been lowered by heap parameterization" MessageKind.strataBug
       else if targets.any (·.val matches .Stack _) then
         throwStmtDiagnostic $ md.toDiagnostic "a stack value should have been turned into a local" MessageKind.strataBug
+      else if targets.any (·.val matches .ArrayElement ..) then
+        throwStmtDiagnostic $ md.toDiagnostic "arrays are not yet supported by the translation to Core" MessageKind.notYetImplemented
       else
       -- Dispatch over targets, calling onDeclare/onLocal per target type.
       let dispatchTargets
@@ -1134,7 +1165,7 @@ def translateStmt (stmt : StmtExprMd)
           | .Local name =>
             let ident : Core.CoreIdent := ⟨name.text, ()⟩
             result := result ++ (← onLocal ident)
-          | .Field _ _ | .Stack _ => pure () -- already handled above
+          | .Field _ _ | .Stack _ | .ArrayElement .. => pure () -- already handled above
         return result
       -- Partition targets into init-nondet statements and CoreIdent list (for procedure calls).
       let initTargetsNondet : TranslateM (List Core.Statement × List Core.CoreIdent) := do
@@ -1150,7 +1181,7 @@ def translateStmt (stmt : StmtExprMd)
           | .Local name =>
             let ident : Core.CoreIdent := ⟨name.text, ()⟩
             lhs := lhs ++ [ident]
-          | .Field _ _ | .Stack _ => pure () -- already handled above
+          | .Field _ _ | .Stack _ | .ArrayElement .. => pure () -- already handled above
         return (inits, lhs)
       -- Translate a procedure/instance call: init Declare targets with nondet, then emit call.
       let translateCallTargets (calleeId : Identifier) (args : List StmtExprMd) : TranslateM (List Core.Statement) := do
@@ -1161,7 +1192,7 @@ def translateStmt (stmt : StmtExprMd)
         let targetTypes : List HighTypeMd := targets.filterMap fun t => match t.val with
           | .Declare param => some (param.type.getD ⟨.Unknown, t.source⟩)
           | .Local name => some (model.get name).getType
-          | .Field _ _ | .Stack _ => none
+          | .Field _ _ | .Stack _ | .ArrayElement .. => none
         let mut callArgs := callArgs
         let mut outArgs : List (Imperative.CallArg Core.Expression) := []
         let mut tempInits : List Core.Statement := []

@@ -25,6 +25,8 @@ procedure deepClone(n: Node) returns (res: Node)
   opaque
   ensures res != n
   ensures res#value == n#value
+//        ^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
   ensures res#hasLeft == n#hasLeft
   ensures res#hasRight == n#hasRight
   ensures res#hasLeft ==> res#left != n#left

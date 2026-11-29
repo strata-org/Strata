@@ -56,37 +56,6 @@ procedure Test2(x : int, out y : bool)
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: a1
-Property: assert
-Obligation:
-true
-
-Label: a3
-Property: assert
-Obligation:
-true
-
-Label: a4
-Property: assert
-Obligation:
-true
-
-Label: a6
-Property: assert
-Assumptions:
-<label_ite_cond_true: int.gt(x, 0)>: int.gt(x@2, 0)
-Obligation:
-int.gt(int.mul(x@2, 2), x@2)
-
-Label: a7
-Property: assert
-Assumptions:
-<label_ite_cond_false: !(int.gt(x, 0))>: if int.gt(x@2, 0) then false else true
-Obligation:
-int.le(x@2, 0)
-
 ---
 info:
 Obligation: a1

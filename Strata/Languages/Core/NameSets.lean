@@ -6,6 +6,7 @@
 module
 public import Strata.Languages.Core.Program
 public import Strata.Util.Name
+public import Strata.Util.PtrCache
 
 /-! # The names a generated name avoids
 
@@ -31,19 +32,52 @@ public section
 
 namespace Core
 
+mutual
+/-- `Procedure.Body.mapCheckLabelsM` on a statement: `g` on each command and
+    `fLoop` on each loop's invariant labels and metadata, before its body. -/
+private def Statement.mapChecksM {M : Type → Type} [Monad M] (g : Command → M Command)
+    (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression))
+    (s : Statement) : M Statement := do
+  match s with
+  | .cmd c => return .cmd (← g c)
+  | .block l ss md => return .block l (← Statements.mapChecksM g fLoop ss) md
+  | .ite c tss ess md =>
+    return .ite c (← Statements.mapChecksM g fLoop tss) (← Statements.mapChecksM g fLoop ess) md
+  | .loop guard measure inv body md =>
+    let md ← fLoop (inv.map (·.1)) md
+    return .loop guard measure inv (← Statements.mapChecksM g fLoop body) md
+  | .exit _ _ | .typeDecl _ _ => return s
+  termination_by structural s
+
+/-- `Statement.mapChecksM` on each statement of `ss`, in order. -/
+private def Statements.mapChecksM {M : Type → Type} [Monad M] (g : Command → M Command)
+    (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression))
+    (ss : Statements) : M Statements := do
+  match ss with
+  | [] => return []
+  | s :: ss => return (← Statement.mapChecksM g fLoop s) :: (← Statements.mapChecksM g fLoop ss)
+  termination_by structural ss
+end
+
 /-- Replace the label and the metadata of each `assert`, `assume` and `cover` of
-    a procedure body by what `f` returns for them, at every depth of a
-    structured body and in every block of a CFG body, in order. -/
+    a procedure body by what `f` returns for them, and the metadata of each loop
+    by what `fLoop` returns for the loop's invariant labels and metadata (which
+    its invariants' checks inherit, `MetaData.invariantMd`), at every depth of a
+    structured body and in every block of a CFG body, in order. A loop is
+    visited before its body. A CFG block's loop invariants are unlabelled block
+    metadata, which `fLoop` does not visit. -/
 def Procedure.Body.mapCheckLabelsM {M : Type → Type} [Monad M]
     (f : String → Imperative.MetaData Expression → M (String × Imperative.MetaData Expression))
-    (body : Procedure.Body) : M Procedure.Body := do
+    (body : Procedure.Body)
+    (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression) :=
+      fun _ md => pure md) : M Procedure.Body := do
   let g : Command → M Command := fun
     | .cmd (.assert l e md) => do let (l, md) ← f l md; return .cmd (.assert l e md)
     | .cmd (.assume l e md) => do let (l, md) ← f l md; return .cmd (.assume l e md)
     | .cmd (.cover l e md) => do let (l, md) ← f l md; return .cmd (.cover l e md)
     | c => pure c
   match body with
-  | .structured ss o => return .structured (← Imperative.Block.mapExprM pure g ss) o
+  | .structured ss o => return .structured (← Statements.mapChecksM g fLoop ss) o
   | .cfg g' o =>
     return .cfg { g' with blocks := ← g'.blocks.mapM fun (l, b) =>
       return (l, { b with cmds := ← b.cmds.mapM g }) } o
@@ -51,21 +85,20 @@ def Procedure.Body.mapCheckLabelsM {M : Type → Type} [Monad M]
 
 /-- The labels of a procedure's checks: its contract's `requires` and `ensures`
     clauses, which the procedure check turns into an `assume` and an `assert`
-    under the same label; its body's `assert`, `assume` and `cover` commands
-    (`Procedure.Body.mapCheckLabelsM`); and the loop invariants of a structured
-    body. CFG blocks carry no labelled loop invariants, and a block's transfer
+    under the same label; and its body's `assert`, `assume` and `cover` commands
+    and loop invariants (`Procedure.Body.mapCheckLabelsM`). A block's transfer
     carries no label. -/
 def Decl.checkLabels : Decl → List String
   | .proc q _ =>
     let record (l : String) (md : Imperative.MetaData Expression) :
         StateM (List String) (String × Imperative.MetaData Expression) :=
       modifyGet fun ls => ((l, md), l :: ls)
-    let (_, bodyLabels) := (Procedure.Body.mapCheckLabelsM record q.body).run []
-    let invariantLabels := match q.body with
-      | .structured ss _ => (Statements.collectAssertIds ss).map (·.label)
-      | .cfg _ _ | .abstract => []
-    q.spec.preconditions.map (·.1) ++ q.spec.postconditions.map (·.1) ++
-      bodyLabels.reverse ++ invariantLabels
+    let recordLoop (inv : List String) (md : Imperative.MetaData Expression) :
+        StateM (List String) (Imperative.MetaData Expression) :=
+      modifyGet fun ls => (md, inv.reverse ++ ls)
+    let (_, bodyLabels) :=
+      (Procedure.Body.mapCheckLabelsM record q.body (fLoop := recordLoop)).run []
+    q.spec.preconditions.map (·.1) ++ q.spec.postconditions.map (·.1) ++ bodyLabels.reverse
   | _ => []
 
 /-- The type parameters of the program's datatypes. The SMT encoder declares a datatype with
@@ -108,20 +141,21 @@ def Program.takenNames (p : Program) : List String :=
 Names starting with `$__` (`Strata.Name.internalMarker`) are reserved for the names Strata
 generates. `Program.internalNames` lists every such name of a program, wherever it occurs, and
 `Program.usedIdentPrefixes` records prefixes covering them (`Program.identPrefixesCovered`): the
-type-checking phase collects them, and a pass that adds such names is to add their prefixes
-(`Program.addIdentPrefixes`). When the record is `none`, the prefixes are collected on demand
-(`Program.knownIdentPrefixes`). -/
+type-checking phase collects them, and a pass that adds such names adds their prefixes
+(`Program.addIdentPrefixes`, through `Transform.recordIdentPrefixes`). When the record is
+`none`, the prefixes are collected on demand (`Program.knownIdentPrefixes`). -/
 
 namespace Program.InternalNames
 
 open Imperative Lambda
 
-/-- The names collected so far. -/
-abbrev Acc := Array String
+/-- The names collected so far, each once: an expression whose subterms are shared may name the
+    same variable many times. -/
+abbrev Acc := Std.HashSet String
 
 /-- Add `n` to `acc` when it is internal. -/
 @[inline] def add (acc : Acc) (n : String) : Acc :=
-  if Strata.Name.isInternal n then acc.push n else acc
+  if Strata.Name.isInternal n then acc.insert n else acc
 
 /-- Add the internal names of `ns`. -/
 def addAll (acc : Acc) (ns : List String) : Acc := ns.foldl add acc
@@ -149,15 +183,94 @@ def optTy (acc : Acc) : Option LMonoTy → Acc
 
 /-- The internal names of an expression: its operators, free variables and type annotations. The
     display names of binders are not names a program refers to, so they are not collected. -/
-def expr (acc : Acc) : Expression.Expr → Acc
-  | .const _ _ | .bvar _ _ => acc
-  | .op _ o t => optTy (add acc o.name) t
-  | .fvar _ x t => optTy (add acc x.name) t
-  | .abs _ _ t e => expr (optTy acc t) e
-  | .quant _ _ _ t tr e => expr (expr (optTy acc t) tr) e
-  | .app _ f a => expr (expr acc f) a
-  | .ite _ c t e => expr (expr (expr acc c) t) e
-  | .eq _ a b => expr (expr acc a) b
+def exprNames : Expression.Expr → Acc
+  | .const _ _ | .bvar _ _ => {}
+  | .op _ o t => optTy (add {} o.name) t
+  | .fvar _ x t => optTy (add {} x.name) t
+  | .abs _ _ t e => optTy {} t ∪ exprNames e
+  | .quant _ _ _ t tr e => optTy {} t ∪ exprNames tr ∪ exprNames e
+  | .app _ f a => exprNames f ∪ exprNames a
+  | .ite _ c t e => exprNames c ∪ exprNames t ∪ exprNames e
+  | .eq _ a b => exprNames a ∪ exprNames b
+
+open Strata.PtrCache in
+/-- `exprNames`, memoized by pointer address (`PtrCache`), so that each physically distinct
+    subterm is visited once: the output of symbolic evaluation shares subterms, and a tree walk
+    over it can take time exponential in its size. The result carries a proof that it is
+    `exprNames e`. -/
+def exprNamesPtrCache : (e : Expression.Expr) → PtrCacheM exprNames e
+  | .const _ _ => pure ⟨{}, by simp only [exprNames]⟩
+  | .bvar _ _ => pure ⟨{}, by simp only [exprNames]⟩
+  | .op _ o t => pure ⟨optTy (add {} o.name) t, by simp only [exprNames]⟩
+  | .fvar _ x t => pure ⟨optTy (add {} x.name) t, by simp only [exprNames]⟩
+  | .abs _ _ t e => do
+    let r ← evalPtrCache e (exprNamesPtrCache e)
+    pure ⟨optTy {} t ∪ r.output, by simp only [exprNames, r.h]⟩
+  | .quant _ _ _ t tr e => do
+    let r₁ ← evalPtrCache tr (exprNamesPtrCache tr)
+    let r₂ ← evalPtrCache e (exprNamesPtrCache e)
+    pure ⟨optTy {} t ∪ r₁.output ∪ r₂.output, by simp only [exprNames, r₁.h, r₂.h]⟩
+  | .app _ f a => do
+    let r₁ ← evalPtrCache f (exprNamesPtrCache f)
+    let r₂ ← evalPtrCache a (exprNamesPtrCache a)
+    pure ⟨r₁.output ∪ r₂.output, by simp only [exprNames, r₁.h, r₂.h]⟩
+  | .ite _ c t e => do
+    let r₁ ← evalPtrCache c (exprNamesPtrCache c)
+    let r₂ ← evalPtrCache t (exprNamesPtrCache t)
+    let r₃ ← evalPtrCache e (exprNamesPtrCache e)
+    pure ⟨r₁.output ∪ r₂.output ∪ r₃.output, by simp only [exprNames, r₁.h, r₂.h, r₃.h]⟩
+  | .eq _ a b => do
+    let r₁ ← evalPtrCache a (exprNamesPtrCache a)
+    let r₂ ← evalPtrCache b (exprNamesPtrCache b)
+    pure ⟨r₁.output ∪ r₂.output, by simp only [exprNames, r₁.h, r₂.h]⟩
+
+/-- Add the internal names of an expression to `acc`, walking it as a tree, with at most `fuel`
+    nodes: each occurrence of a shared subterm is walked again, but the names go into the one
+    set `acc`. Returns the set and the fuel left, or `none` when the tree has more than `fuel`
+    nodes. -/
+def exprTree (acc : Acc) (fuel : Nat) : Expression.Expr → Option (Acc × Nat)
+  | .const _ _ | .bvar _ _ => step acc
+  | .op _ o t => step (optTy (add acc o.name) t)
+  | .fvar _ x t => step (optTy (add acc x.name) t)
+  | .abs _ _ t e => do let (acc, fuel) ← step (optTy acc t); exprTree acc fuel e
+  | .quant _ _ _ t tr e => do
+    let (acc, fuel) ← step (optTy acc t)
+    let (acc, fuel) ← exprTree acc fuel tr
+    exprTree acc fuel e
+  | .app _ f a => do
+    let (acc, fuel) ← step acc
+    let (acc, fuel) ← exprTree acc fuel f
+    exprTree acc fuel a
+  | .ite _ c t e => do
+    let (acc, fuel) ← step acc
+    let (acc, fuel) ← exprTree acc fuel c
+    let (acc, fuel) ← exprTree acc fuel t
+    exprTree acc fuel e
+  | .eq _ a b => do
+    let (acc, fuel) ← step acc
+    let (acc, fuel) ← exprTree acc fuel a
+    exprTree acc fuel b
+where
+  /-- Spend one node of fuel. -/
+  step (acc : Acc) : Option (Acc × Nat) :=
+    match fuel with
+    | 0 => none
+    | fuel + 1 => some (acc, fuel)
+
+/-- The number of nodes `expr` walks as a tree before it turns to `exprNamesPtrCache`. -/
+def treeWalkFuel : Nat := 1 <<< 16
+
+/-- Add the internal names of an expression (`exprNames`). It is walked as a tree (`exprTree`),
+    which costs its tree size, unless the tree has more than `treeWalkFuel` nodes. A tree that
+    large usually shares subterms (the output of symbolic evaluation can be a tree exponentially
+    larger than its DAG), so it is then walked through `exprNamesPtrCache`, which visits each
+    distinct subterm once but builds a set per subterm: it costs about the number of distinct
+    subterms times the number of names they hold. Most expressions are far smaller than the
+    limit, and their names go into one set, as before memoization. -/
+def expr (acc : Acc) (e : Expression.Expr) : Acc :=
+  match exprTree acc treeWalkFuel e with
+  | some (acc', _) => acc'
+  | none => acc ∪ ((exprNamesPtrCache e).run' Strata.PtrCache.PtrCache.empty).output
 
 /-- `expr` for each expression of a list. -/
 def exprs (acc : Acc) (es : List Expression.Expr) : Acc := es.foldl expr acc
@@ -270,7 +383,7 @@ end Program.InternalNames
     blocks, contract clauses and assertions, and the type names of every type and annotation. -/
 @[expose] def Program.internalNames (p : Program) : List String :=
   -- The traversal adds internal names only; the filter states it where proofs can read it.
-  (p.decls.foldl Program.InternalNames.decl #[]).toList.filter Strata.Name.isInternal
+  (p.decls.foldl Program.InternalNames.decl {}).toList.filter Strata.Name.isInternal
 
 /-- The prefixes of the internal names of `p` (`Strata.Name.internalPrefixOf`), each once. -/
 @[expose] def Program.collectIdentPrefixes (p : Program) : List String :=
@@ -308,8 +421,7 @@ def Program.withCollectedIdentPrefixes (p : Program) : Program :=
 
 /-- Is no known prefix of `p` comparable with a prefix of `pfxs`? -/
 @[expose] def Program.identPrefixesFree (p : Program) (pfxs : List String) : Bool :=
-  let known := p.knownIdentPrefixes
-  pfxs.all fun pfx => !known.any (Strata.Name.prefixesComparable pfx)
+  Strata.Name.prefixesFree p.knownIdentPrefixes pfxs
 
 end Core
 

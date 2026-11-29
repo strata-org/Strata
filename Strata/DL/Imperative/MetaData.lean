@@ -245,6 +245,14 @@ abbrev MetaData.validityCheck : MetaDataElem.Field P := .label "validityCheck"
 @[match_pattern]
 abbrev MetaData.satisfiabilityCheck : MetaDataElem.Field P := .label "satisfiabilityCheck"
 
+/-- Marks a check that is the only one in its program with its label and metadata. Symbolic
+    execution's verifier adds it, as a `.switch true` value, to each such check before running,
+    so that the per-path results of the check are grouped together even without a source range.
+    It only shapes how results are reported: a check's identity ignores it
+    (`AssertId.sameCheck`). -/
+@[match_pattern]
+abbrev MetaData.onlyCheck : MetaDataElem.Field P := .label "symExecOnlyCheck"
+
 /-- Key names for check-related metadata fields. -/
 def MetaData.checkKeys : Std.HashSet String :=
   Std.HashSet.ofList ["reachCheck", "fullCheck", "validityCheck", "satisfiabilityCheck"]

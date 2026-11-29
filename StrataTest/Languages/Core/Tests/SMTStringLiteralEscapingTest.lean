@@ -52,15 +52,6 @@ procedure Test()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: bad
-Property: assert
-Assumptions:
-h: f("héllo") == 6
-Obligation:
-false
-
 ---
 info:
 Obligation: bad
@@ -91,16 +82,6 @@ procedure Test()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: bad
-Property: assert
-Assumptions:
-h1: f("\\u{41}") == 1
-h2: f("A") == 2
-Obligation:
-false
 
 ---
 info:
@@ -134,16 +115,6 @@ procedure Test()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: bad
-Property: assert
-Assumptions:
-h1: f("héllo") == 1
-h2: f("hállo") == 2
-Obligation:
-false
-
 ---
 info:
 Obligation: bad
@@ -176,15 +147,6 @@ procedure Test()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: good
-Property: assert
-Assumptions:
-h: f("héllo") == 6
-Obligation:
-6 == f("héllo")
-
 ---
 info:
 Obligation: good
@@ -214,16 +176,6 @@ procedure Test()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: bad
-Property: assert
-Assumptions:
-h1: f("😀") == 1
-h2: f("x") == 2
-Obligation:
-false
 
 ---
 info:
@@ -259,22 +211,6 @@ procedure Unrelated()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: unsupported
-Property: assert
-Assumptions:
-h: f("a󠀁b") == 1
-Obligation:
-false
-
-Label: unrelated
-Property: assert
-Assumptions:
-safe: f("safe") == 2
-Obligation:
-f("safe") == 2
 
 ---
 info:
@@ -317,23 +253,6 @@ procedure Unrelated()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: cse_unsupported
-Property: assert
-Assumptions:
-h1: f("a󠀁b") == 1
-h2: f("a󠀁b") == 1
-Obligation:
-false
-
-Label: cse_unrelated
-Property: assert
-Assumptions:
-safe: f("safe") == 2
-Obligation:
-f("safe") == 2
 
 ---
 info:
@@ -428,7 +347,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify encodableCSEDefinitionsArePruned
-  (options := Core.VerifyOptions.quiet)
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
   (mkDischarge := reportCSEDefinitionCount)
 
 /-! ### Similar-looking IO errors are not encoding results

@@ -666,38 +666,38 @@ theorem alloc_run :
   have he : entryHeap env₀.factory env₀.store = sv heapTy heap₀ := by
     simp [entryHeap, env₀, entryHeapVar]
   simp only [EventLang.cortex, Strata.Logic.EventLang.traceStar, he]
-  refine step_nil (StepCortex.fetch rfl) ?_
-  refine step_nil (StepCortex.cmd_normal (EvalIRCmd.base (evs := [])
+  refine step_nil (.base (.fetch rfl)) ?_
+  refine step_nil (.base (.step_cmd (EvalIRCmd.base (evs := [])
     (.eval_init_unconstrained
       (InitState.of_update (v := sv refTy none) (by simp [env₀, entryHeapVar]))
       (by rw [eraseTy_box]; exact ⟨rfl, rfl⟩) hwf)
-    (safe_writes_update (v := sv refTy none) (null_safe _)))) ?_
-  refine step_nil (StepCortex.cmd_normal (EvalIRCmd.base (evs := [])
+    (safe_writes_update (v := sv refTy none) (null_safe _))))) ?_
+  refine step_nil (.base (.step_cmd (EvalIRCmd.base (evs := [])
     (.eval_init_unconstrained (InitState.of_update (v := sv .int (0 : Int))
       (by simp [env₀, entryHeapVar, SemanticStore.update]))
       (by rw [eraseTy_int]; exact ⟨rfl, rfl⟩) hwf)
-    (safe_writes_update (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide))))) ?_
-  refine step_nil (StepCortex.cmd_normal (EvalIRCmd.base (evs := [])
+    (safe_writes_update (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide)))))) ?_
+  refine step_nil (.base (.step_cmd (EvalIRCmd.base (evs := [])
     (.eval_init_unconstrained (InitState.of_update (v := sv refTy none)
       (by simp [env₀, entryHeapVar, SemanticStore.update]))
       (by rw [eraseTy_box]; exact ⟨rfl, rfl⟩) hwf)
-    (safe_writes_update (v := sv refTy none) (null_safe _)))) ?_
-  refine step_nil (StepCortex.cmd_normal (EvalIRCmd.new rfl (newObj_model heap₀)
+    (safe_writes_update (v := sv refTy none) (null_safe _))))) ?_
+  refine step_nil (.base (.step_cmd (EvalIRCmd.new rfl (newObj_model heap₀)
     ⟨sv refTy none, .forAll [] refTy, by simp [SemanticStore.update], ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
-    (UpdateState.of_update (old := sv refTy none) (by simp [SemanticStore.update])))) ?_
-  refine step_nil (StepCortex.cmd_normal (EvalIRCmd.readField
+    (UpdateState.of_update (old := sv refTy none) (by simp [SemanticStore.update]))))) ?_
+  refine step_nil (.base (.step_cmd (EvalIRCmd.readField
     (Core.eval_fvar fac (by simp [SemanticStore.update, heap₀]) rfl)
     ((allocated_eval heap₁ (some 0)).trans (some_bool rfl)) rfl
     ((congrArg (fun t => apiEval fac _ (readT t _ _ (fieldConst fv t))) fieldMonoTy_v).trans
       (readV_eval heap₁ (some 0)))
-    (UpdateState.of_update (old := sv .int (0 : Int)) (by simp [SemanticStore.update])))) ?_
-  refine step_nil (StepCortex.cmd_normal (EvalIRCmd.readField
+    (UpdateState.of_update (old := sv .int (0 : Int)) (by simp [SemanticStore.update]))))) ?_
+  refine step_nil (.base (.step_cmd (EvalIRCmd.readField
     (Core.eval_fvar fac (by simp [SemanticStore.update, heap₀]) rfl)
     ((allocated_eval heap₁ (some 0)).trans (some_bool rfl)) rfl
     ((congrArg (fun t => apiEval fac _ (readT t _ _ (fieldConst fn t))) fieldMonoTy_next).trans
       (readN_eval heap₁ (some 0)))
-    (UpdateState.of_update (old := sv refTy none) (by simp [SemanticStore.update])))) ?_
-  exact step_nil StepCortex.finish (step_nil StepCortex.close (.refl _))
+    (UpdateState.of_update (old := sv refTy none) (by simp [SemanticStore.update]))))) ?_
+  exact step_nil (.base .finish) (step_nil .close (.refl _))
 
 /-! ## No vacuous premise for the object commands -/
 

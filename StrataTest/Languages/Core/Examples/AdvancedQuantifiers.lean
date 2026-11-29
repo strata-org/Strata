@@ -30,22 +30,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: a
-Property: assert
-Assumptions:
-mapAllValues0: forall m : (Map int int) :: forall k : int :: m[k] == 0
-Obligation:
-mArg@1[kArg@1] == 0
-
-Label: Update_ensures_0
-Property: assert
-Assumptions:
-mapAllValues0: forall m : (Map int int) :: forall k : int :: m[k] == 0
-Obligation:
-mArg@1[kArg@1] == 0
-
 ---
 info:
 Obligation: a

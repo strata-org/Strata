@@ -474,16 +474,24 @@ theorem stepInterpCFG_grows {cfg : ReplayCfg Expression}
     | with_reducible exact h _ _ _ _ | with_reducible exact Grows.throw _ _
     | with_reducible exact Grows.branch _ _ _ _ | split)
 
+/-- A CFG run, each step at any bound, grows the trace when every run of its store stepper does. -/
+private theorem runInterpCFG.go_grows {cfg : ReplayCfg Expression}
+    {sc : StepCmdStoreM Expression Command (ReplayM Expression)}
+    (h : ∀ k f σ c, Grows cfg (sc k f σ c)) :
+    ∀ (bound n : Nat) (c : ICFGConfig String Command Expression),
+      Grows cfg (runInterpCFG.go sc bound n c) := by
+  intro bound n
+  induction n <;> intro c <;> cases c <;> unfold runInterpCFG.go <;> first
+    | with_reducible exact .pure _ _ | with_reducible exact .throw _ _
+    | with_reducible exact .bind (stepInterpCFG_grows h _ _) ‹_›
+
 /-- A CFG run over a store stepper whose every run grows the trace grows the trace. -/
 theorem runInterpCFG_grows {cfg : ReplayCfg Expression}
     {sc : StepCmdStoreM Expression Command (ReplayM Expression)}
     (h : ∀ k f σ c, Grows cfg (sc k f σ c)) :
     ∀ (n : Nat) (c : ICFGConfig String Command Expression),
-      Grows cfg (runInterpCFG sc n c) := by
-  intro n
-  induction n <;> intro c <;> cases c <;> unfold runInterpCFG <;> first
-    | with_reducible exact .pure _ _ | with_reducible exact .throw _ _
-    | with_reducible exact .bind (stepInterpCFG_grows h _ _) ‹_›
+      Grows cfg (runInterpCFG sc n c) :=
+  fun n => runInterpCFG.go_grows h n n
 
 /-- **Single CFG step domination**: if the downstream store stepper at fuel `k` is dominated by
     the upstream one at every fuel `k' ≥ k`, one CFG step at downstream fuel `k` is dominated by
@@ -505,13 +513,17 @@ theorem runInterpCFG_dom {K : RelCtx} (hK : K.EqCompat)
     (h : ∀ k k' f σ c, k ≤ k' → RelDom K (sc' k f σ c) (sc k' f σ c) Eq) :
     ∀ (n n' : Nat), n ≤ n' → ∀ (c : ICFGConfig String Command Expression),
       RelDom K (runInterpCFG sc' n c) (runInterpCFG sc n' c) Eq := by
+  suffices ∀ (b b' : Nat), b ≤ b' → ∀ (n n' : Nat), n ≤ n' →
+      ∀ (c : ICFGConfig String Command Expression),
+      RelDom K (runInterpCFG.go sc' b n c) (runInterpCFG.go sc b' n' c) Eq from
+    fun n n' hle => this n n' hle n n' hle
   have hg : ∀ k f σ c, Grows K.cfgU (sc k f σ c) := fun _ _ _ _ => (h 0 _ _ _ _ (Nat.zero_le _)).1
-  have hU := fun k n c => Grows.bind (stepInterpCFG_grows hg k c) (runInterpCFG_grows hg n)
-  intro n
-  induction n <;> intro n' hle c <;> cases n' <;> cases c <;> unfold runInterpCFG <;> first
+  have hU := fun k b n c => Grows.bind (stepInterpCFG_grows hg k c) (runInterpCFG.go_grows hg b n)
+  intro b b' hb n
+  induction n <;> intro n' hle c <;> cases n' <;> cases c <;> unfold runInterpCFG.go <;> first
     | omega | with_reducible exact .pure rfl | with_reducible exact .throw hK.compat _ _
-    | with_reducible exact .throw_left hK.compat _ (hU _ _ _)
-    | exact .bind_eq (stepInterpCFG_dom hK h _ _ _ (by omega)) fun _ => by
+    | with_reducible exact .throw_left hK.compat _ (hU _ _ _ _)
+    | exact .bind_eq (stepInterpCFG_dom hK h _ _ _ hb) fun _ => by
         apply_assumption; omega
 
 /-- A callee body run (`Calls.runCallee`) over a growing command stepper grows the trace. -/

@@ -745,15 +745,21 @@ end Core.CSE
     has a different shape, which can affect whether the solver reaches a
     conclusive result. With `minTreeSize := some n`, the phase runs only on a program with
     an expression whose tree has more than `n` nodes (`Core.CSE.runCSEAbove`), and leaves
-    any other program unchanged. -/
+    any other program unchanged. A phase list spells the bounded phase
+    `commonSubexprElim:minTreeSize=n`. -/
 def Core.commonSubexprElimPhase (minTreeSize : Option Nat := none) : Core.PipelinePhase :=
   -- Naming a shared subexpression replaces it with a variable, which puts no
   -- abstraction in a function position, so `noBetaRedexes` survives the last
   -- phase before the encoder.
-  Core.modelPreservingPipelinePhase "commonSubexprElim"
-    (match minTreeSize with
-     | none => Core.CSE.runCSE
-     | some n => Core.CSE.runCSEAbove n)
+  -- TODO: the variables are numbered from 0 without looking at the program's names, so a
+  -- program name with `cseVarPrefix` can be captured. When the program may use the prefix
+  -- (`Program.identPrefixesFree`), the variables must be generated freshly.
+  let phase := Core.modelPreservingPipelinePhase "commonSubexprElim"
+    (maintainsIdentPrefixes := true)
+    (fun p => Core.Transform.recordIdentPrefixes [Core.CSE.cseVarPrefix] p
+      (match minTreeSize with
+       | none => Core.CSE.runCSE p
+       | some n => Core.CSE.runCSEAbove n p))
     -- Abbreviating an expression is only sound if its value cannot change
     -- between the definition and the uses, which is what
     -- `staticSingleAssignment` gives. The abbreviations are prepended to the
@@ -771,5 +777,8 @@ def Core.commonSubexprElimPhase (minTreeSize : Option Nat := none) : Core.Pipeli
                          .hasObligationForm, .noProcedureContracts,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
+  { phase with spelling := match minTreeSize with
+      | none => "commonSubexprElim"
+      | some n => s!"commonSubexprElim:minTreeSize={n}" }
 
 end -- public section

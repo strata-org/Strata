@@ -17,6 +17,7 @@ public import Strata.Languages.Cortex.LowerHeapExec
 public import Strata.Languages.Cortex.LowerGlobals
 public import Strata.Languages.Cortex.LowerCTE
 public import Strata.Languages.Core.Factory
+public import Strata.Languages.Cortex.FloatFactory
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.Interpreter
 public import Strata.Languages.Core.StatementSemantics
@@ -77,6 +78,7 @@ inductive StopReason where
   | exceptionsUnsupported
   | inoutArgumentMismatch (name : ProcName)
   | procedureWithoutBody (name : ProcName)
+  | callWithoutBody (name : ProcName)
   | invalidDatatypes (msg : String)
   /-- A stop that a frontend placed where it has no model (`stopSummary?`). -/
   | stop (summary : String)
@@ -119,10 +121,10 @@ variable {m : Type → Type} [Monad m] [InterpEffects CortexExpression m]
 @[expose] def stepBase (fuel : Nat) (f : LFactory) (σ : Store) (c : Cmd Core.Expression) : m Store :=
   stepBaseCmdStore (P := CortexExpression) fuel f σ c
 
-def datatypeDefault (prog : UnorderedProgram) (n : String) : Option Expr :=
-  if n == LowerComposites.compositeTy then (LowerHeapExec.defaultOf prog (.forAll [] (.tcons n []))).toOption else
+def datatypeDefault (prog : UnorderedProgram) (n : String) (args : List LMonoTy := []) : Option Expr :=
+  if n == LowerComposites.compositeTy && args.isEmpty then (LowerHeapExec.defaultOf prog (.forAll [] (.tcons n []))).toOption else
   prog.datatypes.find? (·.name == n) >>= fun d =>
-    if d.typeArgs.isEmpty then
+    if d.typeArgs.length == args.length then
       (d.constrs.find? (·.args.isEmpty)).map fun c => (constrFunc (T := Core.CoreLParams) c d).opExpr
     else none
 
@@ -136,6 +138,7 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
   | t@(.forAll [] (.tcons n [])) =>
     if isRefTy prog t then some (.const Core.valueLoc (.intConst (-1)) : Core.Expression.Expr)
     else datatypeDefault prog n
+  | .forAll [] (.tcons n args) => datatypeDefault prog n args
   | _ => none
 
 @[expose] def extCmd (fuel : Nat) (f : LFactory) (σ : Store) : IRCmd → m Store
@@ -175,6 +178,10 @@ where
         | _, _ => none
       | none => (merge is os).map (CallArg.inArg (P := CortexExpression) a :: ·)
 
+/-- Whether a call to `p` fails the run at once: `p` has no body to run, and no precondition of it marks a stop. -/
+@[expose] def callsWithoutBody (p : Procedure) : Bool :=
+  p.body.isNone && (p.requires.findSome? fun pre => stopSummary? pre.cond pre.md).isNone
+
 @[expose] def view (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m
   | .cmd c =>
     -- A stop ends the run here, rather than continuing on values a frontend invented.
@@ -188,6 +195,7 @@ where
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
         lhs.map (CallArg.outArg (P := CortexExpression))) md some
     | some p =>
+      if callsWithoutBody p then .ext fun _ _ => throwThe StopReason (.callWithoutBody n) else
       match callArgs p lhs args with
       | some cas => .call n cas md some
       | none => .ext fun _ _ => throwThe StopReason (.inoutArgumentMismatch n)
@@ -195,29 +203,6 @@ where
   | .throw _ _ => .ext fun _ _ => throwThe StopReason .exceptionsUnsupported
   | c => .ext fun fuel env => do
     pure (.done (← extCmd fuel env.factory env.store c))
-
-@[expose] def stubBody (tyProg prog : UnorderedProgram) (p : Procedure) : Except String Body := do
-  let declared := ((tyProg.findProcedure? p.name).map (·.outputs)).getD p.outputs
-  let cmds ← (p.outputs.filter fun (x, _) => !p.inputs.any (·.1 == x)).flatMapM fun (x, ty) =>
-    match ((declared.lookup x).getD ty : LTy) with
-    | .forAll [] t =>
-      match arrayElem? t, t with
-      | some e, _ => LowerHeapExec.lowerCmd (LowerHeapExec.info prog) (.newArray x (mono e) (intLit 0) .empty)
-      | none, .tcons n [] =>
-        if (prog.findComposite? n).isSome then LowerHeapExec.lowerCmd (LowerHeapExec.info prog) (.new x n .empty)
-        else pure (stubChoice x ty)
-      | none, _ => pure (stubChoice x ty)
-    | _ => pure (stubChoice x ty)
-  return { cfg := { entry := "$stub", blocks := [("$stub", { cmds, transfer := .finish .empty })] },
-           handlers := [] }
-where
-  stubChoice (x : Core.Expression.Ident) (ty : Core.Expression.Ty) : List IRCmd :=
-    let tmp : Core.Expression.Ident := ⟨s!"$stub${x.name}", ()⟩
-    [.cmd (.init tmp ty .nondet .empty), .cmd (.set x (.det (mkFvar tmp.name)) .empty)]
-
-@[expose] def withStubBodies (tyProg prog : UnorderedProgram) : Except String UnorderedProgram := do
-  return { prog with procedures := ← prog.procedures.mapM fun p => do
-      if p.body.isSome then pure p else pure { p with body := some (← stubBody tyProg prog p) } }
 
 @[expose] def calleeTable (prog : UnorderedProgram) (n : String) : Option IProcedure :=
   (prog.findProcedure? n).map fun p =>
@@ -276,21 +261,26 @@ location. -/
   | .inBlock g _ cmds tr _ => firstLocated g g.blocks.length cmds tr
   | .terminal _ => .empty
 
-@[expose] def runCFG (step : Imperative.StepCmdStoreM CortexExpression IRCmd m) :
-    Nat → Config → m Config
-  | fuel, cfgc =>
-    match cfgc with
-    | .terminal _ => pure cfgc
-    | _ =>
-      match fuel with
-      -- Out of fuel: the stop is where the run would have gone on; in a callee, which Core's call rule runs, the call.
-      | 0 => locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
-      | fuel + 1 => do
-        let next ← match cfgc with
-          | .inBlock _ _ [] (.condGoto _ _ _ md) _ =>
-            locatedAt md (Imperative.stepInterpCFG step (fuel + 1) cfgc)
-          | _ => Imperative.stepInterpCFG step (fuel + 1) cfgc
-        runCFG step fuel next
+/-- Run `cfgc` until it ends or `fuel` runs out, each step at `fuel`. -/
+@[expose] def runCFG (step : Imperative.StepCmdStoreM CortexExpression IRCmd m) (fuel : Nat)
+    (cfgc : Config) : m Config :=
+  go fuel cfgc
+where
+  /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
+  go : Nat → Config → m Config
+    | n, cfgc =>
+      match cfgc with
+      | .terminal _ => pure cfgc
+      | _ =>
+        match n with
+        -- Out of fuel: the stop is where the run would have gone on; in a callee, which Core's call rule runs, the call.
+        | 0 => locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
+        | n + 1 => do
+          let next ← match cfgc with
+            | .inBlock _ _ [] (.condGoto _ _ _ md) _ =>
+              locatedAt md (Imperative.stepInterpCFG step fuel cfgc)
+            | _ => Imperative.stepInterpCFG step fuel cfgc
+          go n next
 
 abbrev Oracle := LFactory → Core.Expression.Ty → Nat → Option Expr
 
@@ -323,8 +313,11 @@ structure RunResult where
   final : Config
   trace : Trace
 
+/-- The functions an expression of `prog` may call: Core's, the floating-point ones, those of
+the program's datatypes and the program's own. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
-  let F ← prog.datatypes.foldlM (init := Core.Factory) fun F d => do
+  let F ← Lambda.Factory.addFactory Core.Factory FloatFactory.factory
+  let F ← prog.datatypes.foldlM (init := F) fun F d => do
     let bf ← Lambda.genBlockFactory (T := Core.CoreLParams) [d]
     Lambda.Factory.addFactory F bf
   Lambda.Factory.addFactory F (Lambda.Factory.ofArray prog.functions.toArray)
@@ -361,7 +354,6 @@ def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
     | .unordered p => pure p
     | .ordered _ => throw "the shared passes gave an ordered program"
   let prog ← (LowerCTE.runWith true typed).mapError (s!"LowerCTE: {·}")
-  let prog ← (withStubBodies typed prog).mapError (s!"stub bodies: {·}")
   return LowerHeapExec.eraseArrays prog
 
 def prepare (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do

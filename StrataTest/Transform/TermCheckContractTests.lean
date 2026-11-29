@@ -206,10 +206,10 @@ def verdict {σ : Core.ProgramFactSet} (r : Except String (Core.ValidatedPipelin
     facts it assumes. -/
 def shippedOrderVerdicts : List (String × String) :=
   let q := Core.VerifyOptions.quiet
-  let defaults := [("default", q), ("default wp", { q with vcgen := .wp }),
-    ("default symexec never", { q with symExec := some .never }),
-    ("default symexec always", { q with symExec := some .always }),
-    ("default symexec pathsAbove 4", { q with symExec := some (.pathsAbove 4) })]
+  let defaults := [("default", q), ("default symbolic", { q with vcgen := .symbolic }),
+    ("default symexec never", { q with vcgen := .symexec .never }),
+    ("default symexec always", { q with vcgen := .symexec .always }),
+    ("default symexec pathsAbove 4", { q with vcgen := .symexec (.pathsAbove 4) })]
   let defaultVerdicts := defaults.map fun (n, o) =>
     (n, verdict (Core.validatePipeline (Core.corePipelinePhases o)))
   let metaOrder := [_root_.Core.typeCheckPipelinePhase q, _root_.Core.termCheckPipelinePhase,
@@ -298,7 +298,7 @@ repaired: typeCheck,genOpaqueTypeParams,assertNoPolymorphicFunctions,termCheck,p
 
 /--
 info: default: ok
-default wp: ok
+default symbolic: ok
 default symexec never: ok
 default symexec always: ok
 default symexec pathsAbove 4: ok

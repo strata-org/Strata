@@ -103,4 +103,22 @@ out of call depth: stops, exit 4: [33: the run stops here: resource-limit: the c
     (globals := [{ name := "g", ty := .int, init := some (.int 0), source := noLoc }])
   run "out of call depth" [recurses 32, entry "e" 34 [.call [] "r" [] (at_ 35)]] (fuel := 2000)
 
+/-- An entry that counts `x` up from 1 while `x < 1000000`, longer than the runs' fuel lasts. -/
+meta def counts : Wire.Procedure :=
+  { name := "e", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+    source := at_ 40, body := some { entry := "b0", handlers := [], blocks := [
+      blk "b0" [.init "x" .int (some (.int 1)) (at_ 41)] (.goto "b1" (at_ 41)),
+      blk "b1" [] (.condGoto (.op "Int.Lt" [.var "x", .int 1000000]) "b2" "b3" (at_ 42)),
+      blk "b2" [.set "x" (some (.op "Int.Add" [.var "x", .int 1])) (at_ 43)] (.goto "b1" (at_ 43)),
+      blk "b3" [] (.finish (at_ 44))] } }
+
+-- The fuels from 1 to 60 at which the run of `counts` does not stop out of fuel.
+/-- info: [] -/
+#guard_msgs in
+#eval (List.range' 1 60).filter fun fuel =>
+  match Cortex.interpretWire (program [counts]) fuel with
+  | .ok o =>
+    o.diagnostics.toList.map (·.message) != ["the run stops here: resource-limit: out of fuel"]
+  | .error _ => true
+
 end Cortex.RunOutcomeTest

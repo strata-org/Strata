@@ -30,18 +30,6 @@ procedure bitVecParseTest() {
 info: [Strata.Core] Type checking succeeded.
 
 
-VCs:
-Label: bitvec32_test
-Property: assert
-Obligation:
-true
-
-Label: bitvec64_test
-Property: assert
-Obligation:
-false
-
-
 
 Obligation bitvec64_test: failed!
 

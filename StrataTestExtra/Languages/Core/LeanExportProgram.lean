@@ -250,7 +250,7 @@ private def timedOut (result : Core.VCResult) : Bool :=
 
 /-- The per-obligation path, with `solver`: every check has a solver run of its own. -/
 private def batch (solver : String) : Core.VerifyOptions :=
-  { Core.VerifyOptions.quiet with solver }
+  { Core.VerifyOptions.quiet with solver, vcgen := .symbolic }
 
 /-- The incremental backend after symbolic evaluation, which gives every check a leaf of its
 own: each check is sent alone, through the per-obligation discharge on a live solver. -/
@@ -275,6 +275,11 @@ private def withRewrite (options : Core.VerifyOptions) :
   IO.ofExcept (Strata.Core.splicePhasesAfter "betaReduce" [Strata.Core.passContextualRewrite]
     (Strata.Core.corePipelinePhases options) >>= Strata.Core.validatePipeline)
 
+/-- The checks the stand-in answers on `backend` when it leaves each of the `n` checks it is
+    asked undecided: on the walk, a check its session answers `unknown` is asked once more on a
+    fresh solver, so twice as many. -/
+private def asked (backend : String) (n : Nat) : Nat := if backend == "walk" then 2 * n else n
+
 /-- The three ways a check reaches the solver, by name. The walk comes first: when its solver
 fails, the solver it starts in its place may still be starting as the run returns, and finds
 the stand-in installed while the other two run. -/
@@ -288,10 +293,13 @@ run_elab do
     for (backend, options) in backends standIn.solver do
       -- Both undecided checks are exported. Each is asked once, with the export as without.
       let (config, dir, events) ← newConfig root s!"core-{backend}"
-      unless bothUnknown (← standIn.unchanged 2 options config) do
+      unless bothUnknown (← standIn.unchanged (asked backend 2) options config) do
         throw <| IO.userError s!"The stand-in did not leave two checks undecided ({backend})"
       let _ ← expectExported dir (both "unknown")
-      unless (← events.get).size == 2 && (← events.get).all (·.stage == .exported) do
+      -- On the walk, the fresh solver that asks each check again finds its file and keeps it.
+      let evs ← events.get
+      unless (evs.filter (·.stage == .exported)).size == 2 && evs.size == asked backend 2 &&
+          evs.all (fun e => e.stage == .exported || e.stage == .kept) do
         throw <| IO.userError s!"Expected two exported checks ({backend}): \
           {(← events.get).map fun event => s!"{event.label}: {event.stage}"}"
       -- For these two checks, which the stand-in leaves `unknown`, two workers write the
@@ -299,13 +307,14 @@ run_elab do
       -- depend on the number of workers. On the walk the number of workers can change which
       -- checks are exported, and how the header words an `unsat`.
       let (parallel, parallelDir, _) ← newConfig root s!"core-parallel-{backend}"
+      -- With two workers each check is a session of its own, sent alone, and not asked again.
       let _ ← standIn.verify 2 { options with parallelWorkers := 2, leanExport := some parallel }
       unless (← contents parallelDir) == (← contents dir) do
         throw <| IO.userError s!"Two workers exported other files than one ({backend}): \
           {← entries parallelDir} instead of {← entries dir}"
       -- Satisfiability-only verification has no validity check to export.
       let (config, dir, events) ← newConfig root s!"bug-finding-{backend}"
-      let _ ← standIn.unchanged 2 { options with checkMode := .bugFinding } config
+      let _ ← standIn.unchanged (asked backend 2) { options with checkMode := .bugFinding } config
       let _ ← expectExported dir []
       unless (← events.get).isEmpty do
         throw <| IO.userError s!"Satisfiability-only verification reported an export ({backend})"
@@ -349,6 +358,7 @@ run_elab do
     -- the solver leaves undecided is exported with the solver's answer.
     for (backend, options) in [("alone", alone standIn.solver), ("walk", walk standIn.solver)] do
       let (config, dir, _) ← newConfig root s!"skip-{backend}"
+      -- The fresh solver of the walk takes the per-obligation path, which honours `skipSolver`.
       unless bothUnknown (← standIn.unchanged 2 { options with skipSolver := true } config) do
         throw <| IO.userError s!"`skipSolver` kept the incremental backend from asking ({backend})"
       let _ ← expectExported dir (both "unknown")
@@ -432,14 +442,15 @@ timeout is the outcome of both: each obligation has a run of its own, so both va
 are exported as timeouts. A check sent alone by the incremental backend is not asked again
 after the timeout. On a shared session the walk asks every check of both obligations: the
 first obligation is reported as a timeout, and both validity checks are exported with the
-answer they got, `unknown`. -/
+answer they got, `unknown`. The walk then asks the second obligation, which its session left
+`unknown`, again on a fresh solver, and not the first, which timed out. -/
 #guard_msgs in
 run_elab do
   liftM (m := IO) <| withSolver (name := "timeout-first-solver") fun standIn =>
       IO.FS.withTempDir fun root => do
     -- In the order of `backends`: the checks answered, the timeouts reported, the files' answer.
     for ((backend, options), checks, timeouts, answer) in (backends standIn.solver).zip
-        [(4, 1, "unknown"), (4, 2, "timeout"), (2, 2, "timeout")] do
+        [(6, 1, "unknown"), (4, 2, "timeout"), (2, 2, "timeout")] do
       let (config, dir, _) ← newConfig root s!"timeout-first-{backend}"
       let results ← standIn.unchanged checks { options with checkLevel := .full } config
       unless results.size == 2 && (results.filter timedOut).size == timeouts do
@@ -456,12 +467,12 @@ run_elab do
     -- One solver walks the four checks: only the first check it is asked times out.
     withSolver (name := "timeout-first-solver") fun standIn => do
       let (_, results) ← IO.FS.withIsolatedStreams (isolateStderr := true) <|
-        standIn.verify 4 (walk standIn.solver) twoArmProgram
+        standIn.verify 7 (walk standIn.solver) twoArmProgram
       unless results.size == 4 && (results.filter timedOut).size == 1 do
         throw <| IO.userError s!"The two arms are not walked by one solver: {results}"
     withSolver fun standIn => do
       let (config, dir, _) ← newConfig root "arms-walk"
-      let results ← standIn.unchanged 4 (walk standIn.solver) config twoArmProgram
+      let results ← standIn.unchanged 8 (walk standIn.solver) config twoArmProgram
       unless results.size == 4 && results.all (·.hasValidityUnknown) do
         throw <| IO.userError s!"The stand-in did not leave four checks undecided: {results}"
       let files ← expectExported dir [("thenSum", "unknown"), ("thenBound", "unknown"),
@@ -476,7 +487,8 @@ run_elab do
       for (name, options) in [("two solvers", { walk standIn.solver with parallelWorkers := 2 }),
           ("the per-obligation path", { walk standIn.solver with incremental := false })] do
         let (config, otherDir, _) ← newConfig root s!"arms-{name}"
-        let _ ← standIn.verify 4 { options with leanExport := some config } twoArmProgram
+        let _ ← standIn.verify (if name == "two solvers" then 8 else 4)
+          { options with leanExport := some config } twoArmProgram
         unless (← contents otherDir) == (← contents dir) do
           throw <| IO.userError s!"One walking solver exported other files than {name}: \
             {← entries dir} instead of {← entries otherDir}"
@@ -491,8 +503,8 @@ run_elab do
       for scope in [Scope.undecided, .all] do
         let (config, dir, events) ← newConfig root s!"not-exported-{backend}-{repr scope}" scope
         -- The cover and the ordinary check are each asked both of their checks.
-        let results ← standIn.unchanged 4 { options with checkLevel := .full } config
-          notExportedProgram
+        let results ← standIn.unchanged (asked backend 4) { options with checkLevel := .full }
+          config notExportedProgram
         let encodingErrors := results.filter fun result => match result.outcome with
           | .error (.encoding _) => true
           | _ => false
@@ -501,7 +513,9 @@ run_elab do
           throw <| IO.userError s!"Expected three results, one an encoding error ({backend}): \
             {results}"
         let _ ← expectExported dir [("plain", "unknown")]
-        unless (← events.get).map (·.label) == #["plain"] do
+        -- On the walk, `plain` is asked again on a fresh solver, which keeps its file.
+        unless (← events.get).map (·.label) ==
+            (if backend == "walk" then #["plain", "plain"] else #["plain"]) do
           throw <| IO.userError s!"Expected one event, for `plain` ({backend}): \
             {(← events.get).map fun event => s!"{event.label}: {event.stage}"}"
     -- With cvc5, which decides the cover and the ordinary check, the cover has no file either.
@@ -524,18 +538,19 @@ run_elab do
 /-! The walk with contextual rewriting after `betaReduce` (`withRewrite`). A check the phase
 proves from the assumptions on its path reaches no solver and is not exported; the others are
 walked as with the phase off. For each program, the first line gives the number of checks the
-stand-in answers with the phase on and the checks exported; the second, each check's verdict
+stand-in answers with the phase on, each one twice since the walk asks it once more on a fresh
+solver (`asked`), and the checks exported; the second, each check's verdict
 with cvc5 with the phase off and on (`other` for a cover and for a check whose encoding fails).
 The phase proves both checks of `validProgram` and `plain`; every verdict is the same with the
 phase off and on. -/
 /--
 info: valid: stand-in answered 0, exported []
 valid: off [first pass, second pass], on [first pass, second pass]
-refuted: stand-in answered 2, exported [low, high]
+refuted: stand-in answered 4, exported [low, high]
 refuted: off [low fail, high fail], on [low fail, high fail]
-twoArm: stand-in answered 4, exported [thenSum, thenBound, elseSum, elseBound]
+twoArm: stand-in answered 8, exported [thenSum, thenBound, elseSum, elseBound]
 twoArm: off [thenSum pass, thenBound pass, elseSum pass, elseBound pass], on [thenSum pass, thenBound pass, elseSum pass, elseBound pass]
-notExported: stand-in answered 1, exported []
+notExported: stand-in answered 2, exported []
 notExported: off [reachable other, unencodable other, plain pass], on [reachable other, unencodable other, plain pass]
 -/
 #guard_msgs in
@@ -583,8 +598,9 @@ run_elab do
 `crash-solver` silently, and as `crash-timeout-solver` with a message that reads as a timeout.
 On the per-obligation path, which a check sent alone takes too, a crash is exported in the
 scope `all`, as an error, and a failure that reads as a timeout is a timeout of the check. On
-the walk a check whose session fails without an answer is not exported. Either way the
-failures are reported as without the export. -/
+the walk a check whose session fails without an answer is not exported, also when the failure
+reads as a timeout: the walk does not ask a timed out check again. Either way the failures are
+reported as without the export. -/
 #guard_msgs in
 run_elab do
   liftM (m := IO) <| IO.FS.withTempDir fun root => do
@@ -675,27 +691,25 @@ run_elab do
       unless printed == "Lean export: a: wrote f (not appended to export.log)\n" do
         throw <| IO.userError s!"A line that cannot be logged is not printed: {printed.quote}"
 
-/-! A variable with the name of a function. The type checker rejects a procedure whose own
-variable has a function's name, but the phase that names common subexpressions `$__cse.<n>`
-does not look at the functions. The procedure below gets two such variables. With a function
-named like the first or like the second, the context of each check has one symbol for the
-two: neither check is exported and each is reported, on the per-obligation path and sent alone
-by the incremental backend. With another function name both checks are exported. Walked by the
-incremental backend under `--vcgen symexec`, which puts the two checks into one session and
-merges paths, no phase names common subexpressions, so both checks are exported with every
-function name. With contextual rewriting after `betaReduce` in that order (`rewrite`, through
-`--phases`), the phase proves `b` from the assumption `h`, so only `a` reaches the solver and is
-exported. -/
+/-! A variable with the name of a function. The phase that names common subexpressions
+`$__cse.<n>` does not look at the functions, so the procedure below gets two variables, and
+a function may be named like the first or the second. The back end renames such a variable
+apart before it extracts the checks (`separateVarNames`), so each check has one symbol for the
+function and another for the variable, and both checks are exported, whatever the function's
+name: on the per-obligation path, sent alone by the incremental backend, and walked by it
+(symbolic execution puts the two checks into one session). With contextual rewriting after
+`betaReduce` in that order (`rewrite`, through `--phases`), the phase proves `b` from the
+assumption `h`, so only `a` reaches the solver and is exported. -/
 #guard_msgs in
 run_elab do
   liftM (m := IO) <| withSolver fun standIn => IO.FS.withTempDir fun root => do
-    for (name, backend) in [("batch", #[]), ("alone", #["--incremental"]),
+    for (name, backend) in [("batch", #["--vcgen", "symbolic"]),
+        ("alone", #["--incremental", "--vcgen", "symbolic"]),
         ("walk", #["--incremental", "--vcgen", "symexec"]),
-        ("rewrite", #["--incremental", "--vcgen", "symexec", "--phases", ",".intercalate
-          (withRewriteNames { Core.VerifyOptions.quiet with symExec := some .always })])] do
+        ("rewrite", #["--incremental", "--phases", ",".intercalate
+          (withRewriteNames { Core.VerifyOptions.quiet with vcgen := .symexec .always })])] do
       for function in ["$__cse.0", "$__cse.1", "c"] do
-        let exported := if name == "rewrite" then ["a"]
-          else if name == "walk" || function == "c" then ["a", "b"] else []
+        let exported := if name == "rewrite" then ["a"] else ["a", "b"]
         let source := root / s!"shadow-{function}.core.st"
         IO.FS.writeFile source s!"program Core;\n\
           function {function}() : bool \{ false }\n\

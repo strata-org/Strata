@@ -27,13 +27,6 @@ function safeDiv(x : int, y : int) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: safeDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(y@1 == 0) ==> !(y@1 == 0)
-
 ---
 info:
 Obligation: safeDiv_body_calls_Int.SafeDiv_0
@@ -58,9 +51,6 @@ function safeSub(x : int, y : int) : int
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
 
 ---
 info:
@@ -88,22 +78,6 @@ procedure testHead()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: init_calls_List..head_0
-Property: assert
-Assumptions:
-assume_0: x@2 == 1
-Obligation:
-true
-
-Label: assert_0
-Property: assert
-Assumptions:
-assume_0: x@2 == 1
-Obligation:
-x@2 == 1
 
 ---
 info:
@@ -134,9 +108,6 @@ function get(x : Option) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-
 ---
 info:
 -/
@@ -157,18 +128,6 @@ function foo(x : int, y : int) : int
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: foo_precond_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-int.gt(y@1, 0) ==> !(y@1 == 0)
-
-Label: foo_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-int.gt(y@2, 0) ==> int.gt(int.safeDiv(x@2, y@2), 0) ==> !(y@2 == 0)
 
 ---
 info:
@@ -200,18 +159,6 @@ function doubleDiv(x : int, y : int, z : int) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: doubleDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(y@1 == 0) ==> !(z@1 == 0) ==> !(y@1 == 0)
-
-Label: doubleDiv_body_calls_Int.SafeDiv_1
-Property: division by zero check
-Obligation:
-!(y@2 == 0) ==> !(z@2 == 0) ==> !(z@2 == 0)
-
 ---
 info:
 Obligation: doubleDiv_body_calls_Int.SafeDiv_0
@@ -239,13 +186,6 @@ function badDiv(x : int) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: badDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-false
-
 ---
 info:
 Obligation: badDiv_body_calls_Int.SafeDiv_0
@@ -270,15 +210,9 @@ procedure test()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: init_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-true
-
 ---
-info: Obligation: init_calls_Int.SafeDiv_0
+info:
+Obligation: init_calls_Int.SafeDiv_0
 Property: division by zero check
 Result: ✅ pass
 -/
@@ -303,15 +237,6 @@ procedure test(a : int)
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: set_z_calls_Int.SafeDiv_0
-Property: division by zero check
-Assumptions:
-<label_ite_cond_true: int.gt(a, 0)>: int.gt(a@1, 0)
-Obligation:
-!(a@1 == 0)
 
 ---
 info:
@@ -341,20 +266,6 @@ procedure test(a : int)
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: safeDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(y@1 == 0) ==> !(y@1 == 0)
-
-Label: init_calls_safeDiv_0
-Property: assert
-Assumptions:
-assume_0: !(a@1 == 0)
-Obligation:
-!(a@1 == 0)
 
 ---
 info:
@@ -388,18 +299,6 @@ function allPositiveDiv(y : int) : bool
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: safeDiv_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(y@1 == 0) ==> !(y@1 == 0)
-
-Label: allPositiveDiv_body_calls_safeDiv_0
-Property: assert
-Obligation:
-int.ge(y@2, 0) ==> (forall x : int :: int.gt(x, 0) ==> !(x == 0))
 
 ---
 info:
@@ -461,44 +360,6 @@ spec {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: loop_guard_calls_Int.SafeDiv_0
-Property: division by zero check
-Assumptions:
-test_requires_0: !(n@1 == 0)
-Obligation:
-!(n@1 == 0)
-
-Label: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Assumptions:
-test_requires_0: !(n@1 == 0)
-Obligation:
-true
-
-Label: loop_guard_end_calls_Int.SafeDiv_0
-Property: division by zero check
-Assumptions:
-<label_ite_cond_true: int.lt(int.safeDiv(0, n), 10)>: int.lt(int.safeDiv(0, n@1), 10)
-$__loopElimAssume_guard_loop_1: int.lt(int.safeDiv(i@1, n@1), 10)
-$__insertLoopInvAssume_invariant_loop_0_0: int.ge(i@1, 0)
-test_requires_0: !(n@1 == 0)
-$__insertLoopInvAssume_entry_invariant_loop_0_0: true
-Obligation:
-!(n@1 == 0)
-
-Label: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Assumptions:
-<label_ite_cond_true: int.lt(int.safeDiv(0, n), 10)>: int.lt(int.safeDiv(0, n@1), 10)
-$__loopElimAssume_guard_loop_1: int.lt(int.safeDiv(i@1, n@1), 10)
-$__insertLoopInvAssume_invariant_loop_0_0: int.ge(i@1, 0)
-test_requires_0: !(n@1 == 0)
-$__insertLoopInvAssume_entry_invariant_loop_0_0: true
-Obligation:
-int.ge(int.add(i@1, 1), 0)
 
 ---
 info:

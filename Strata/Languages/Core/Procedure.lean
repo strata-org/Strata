@@ -184,9 +184,36 @@ structure Procedure.Header where
   /-- Output parameters: passed by value from callee to caller (mutable in body). -/
   outputs  : @LMonoTySignature Unit
   /-- Names of the top-level lemmas this procedure depends on, such as the
-      well-formedness lemmas of its contract. -/
+      well-formedness lemmas of its contract, or of the procedure that checks its
+      contract's well-formedness instead (`PrecondElim.mkContractWFProc`). -/
   lemmas : List String := []
   deriving Repr, DecidableEq, Inhabited
+
+/-- The name `PrecondElim.mkContractWFProc` gives the well-formedness procedure of the
+    procedure `P`, before a `_k` suffix: `P$$wf`. -/
+def Procedure.wfProcBaseName (owner : String) : String := s!"{owner}$$wf"
+
+/-- Whether `q` is a name `PrecondElim.mkContractWFProc` can give the well-formedness
+    procedure of `owner`: `owner$$wf`, or `owner$$wf_k` for a number `k`. -/
+def Procedure.isWFProcName (owner q : String) : Bool :=
+  let base := Procedure.wfProcBaseName owner
+  q == base || (q.startsWith (base ++ "_") && (q.drop (base.length + 1)).toString.isNat)
+
+/-- Marks, as `.switch true` in its declaration's metadata, a well-formedness procedure
+    that `PrecondElim.mkContractWFProc` generated. A user procedure named like one is not
+    marked, so passes that treat generated WF procedures specially leave it alone. -/
+@[match_pattern]
+abbrev Procedure.wfProcField : Imperative.MetaDataElem.Field Expression := .label "contractWFProc"
+
+/-- Whether the declaration metadata `md` marks a generated well-formedness procedure
+    (`Procedure.wfProcField`). -/
+def Procedure.isMarkedWFProc (md : Imperative.MetaData Expression) : Bool :=
+  match md.findElem Procedure.wfProcField with
+  | some elem =>
+    match elem.value with
+    | .switch true => true
+    | _ => false
+  | none => false
 
 /-- The free type variables of a procedure signature are among its type parameters. -/
 @[expose] def Procedure.Header.SigDeclared (hdr : Procedure.Header) : Prop :=

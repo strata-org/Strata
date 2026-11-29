@@ -37,22 +37,6 @@ procedure ProcCaller (inout g : int, out x : int) {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: g_gt_10_internal
-Property: assert
-Assumptions:
-g_eq_15: g@1 == 15
-Obligation:
-int.gt(g@1, 10)
-
-Label: g_eq_15_internal
-Property: assert
-Assumptions:
-$__callElimAssume_g_lt_10_2: int.lt(g@3, 10)
-Obligation:
-g@3 == 15
-
 ---
 info:
 Obligation: g_gt_10_internal

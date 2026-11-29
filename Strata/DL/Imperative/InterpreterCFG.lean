@@ -20,19 +20,22 @@ nondeterminism via `InterpEffects.choose`) — so this module supplies only the
 `ReplayM` and `EvalM` instances both run CFG programs unchanged.
 
 Correspondence to `StepCFGE` (`CFGSemantics.lean`):
-* `.atBlock` fetch  ↔ `StepCFGE.fetch` (`List.lookup t cfg.blocks`).
-* `.inBlock (c::cs)` ↔ `StepCFGE.step_cmd` (one command via `stepCmd`).
-* `.inBlock []` transfer ↔ `StepCFGE.goto_true`/`goto_false`/`finish`.
+* `.atBlock` fetch  ↔ `StepCFGStateE.fetch` (`List.lookup t cfg.blocks`).
+* `.inBlock (c::cs)` ↔ `StepCFGStateE.step_cmd` (one command via `stepCmd`).
+* `.inBlock []` transfer ↔ `StepCFGStateE.goto_true`/`goto_false`/`finish`.
 
 As in the structured monad-generic engine (`runInterp`), condition evaluation is
 bounded: `StepCFGE` evaluates a `condGoto` guard with the unbounded `P.eval`; here the
-guard is evaluated with `InterpLang.boundedEval fuel`, the same bounded evaluator
+guard is evaluated with `InterpLang.boundedEval`, the same bounded evaluator
 `stepBaseCmdStore` uses, so production never invokes `evalFully`. A failing assert is
 `emit`-ted (the halt/collect policy lives in each instance's `emit`).
 
 Fuel bounds the total number of steps (hence back-edges/loops): each step
 consumes one unit, and `0` fuel on a non-terminal config throws
-`replayFuelExhausted`, exactly as the structured `runInterp` does. -/
+`replayFuelExhausted`, exactly as the structured `runInterp` does.  Unlike
+`runInterp`, which evaluates at the fuel left, `runInterpCFG` evaluates every step at
+the fuel the run starts with (its loop `go` keeps that fuel while it counts the steps left),
+so whether a step's guard or command evaluates does not depend on how much fuel is left. -/
 
 namespace Imperative
 
@@ -134,19 +137,22 @@ def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
     | .finish _ => pure (.terminal ρ)
   | .terminal ρ => pure (.terminal ρ)
 
-/-- The CFG driver: step until a `.terminal` config or fuel runs out.
-    Mirrors `runInterp` (structural fuel recursion). -/
-def runInterpCFG (stepCmd : StepCmdStoreM P CmdT m) :
-    Nat → ICFGConfig l CmdT P → m (ICFGConfig l CmdT P)
-  | fuel, cfgc =>
-    match cfgc with
-    | .terminal _ => pure cfgc
-    | _ =>
-      match fuel with
-      | 0 => throw .replayFuelExhausted
-      | fuel + 1 => do
-        let next ← stepInterpCFG stepCmd (fuel + 1) cfgc
-        runInterpCFG stepCmd fuel next
+/-- The CFG driver: step until a `.terminal` config or `fuel` runs out, each step at `fuel`. -/
+abbrev runInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) (cfgc : ICFGConfig l CmdT P) :
+    m (ICFGConfig l CmdT P) :=
+  go fuel cfgc
+where
+  /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
+  go : Nat → ICFGConfig l CmdT P → m (ICFGConfig l CmdT P)
+    | n, cfgc =>
+      match cfgc with
+      | .terminal _ => pure cfgc
+      | _ =>
+        match n with
+        | 0 => throw .replayFuelExhausted
+        | n + 1 => do
+          let next ← stepInterpCFG stepCmd fuel cfgc
+          go n next
 
 end -- public section
 
