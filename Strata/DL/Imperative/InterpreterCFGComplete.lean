@@ -184,12 +184,12 @@ variable {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReas
   | _ => False
 
 omit [HasBoolOps P] [HasFvars P] in
-/-- `runInterpCFG` on a `Done` config returns it unchanged, at any fuel. -/
-private theorem runInterpCFG_done (obs : InterpObs P m)
-    (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) {c : ICFGConfig l CmdT P} (hc : c.Done)
+/-- `runInterpCFG.go` on a `Done` config returns it unchanged, at any bound and fuel. -/
+private theorem runInterpCFG.go_done (obs : InterpObs P m)
+    (stepCmd : StepCmdStoreM P CmdT m) (bound fuel : Nat) {c : ICFGConfig l CmdT P} (hc : c.Done)
     (cfgr : obs.Cfg) (st : obs.St) :
-    obs.run (runInterpCFG stepCmd fuel c) cfgr st = (.ok c, st) := by
-  cases c <;> simp_all! [obs.run_pure, runInterpCFG]
+    obs.run (runInterpCFG.go stepCmd bound fuel c) cfgr st = (.ok c, st) := by
+  cases c <;> simp_all! [obs.run_pure, runInterpCFG.go]
 
 omit [BEq l] [HasBool P] [HasBoolOps P] [HasFvars P] [DecidableEq P.Expr] in
 /-- A CFG interpreter configuration halts exactly when the `CFGConfig` it stands for halts. -/
@@ -198,12 +198,12 @@ private theorem ICFGConfig.abs_done_iff {F : P.Factory} {c : ICFGConfig l CmdT P
   cases c <;> exact Iff.rfl
 
 omit [HasBoolOps P] [HasFvars P] [DecidableEq P.Expr] in
-/-- On a configuration that does not halt, `runInterpCFG` at fuel `k + 1` runs one
-    `stepInterpCFG` step at fuel `k + 1` and continues at fuel `k`. -/
-private theorem runInterpCFG_succ_of_not_done (stepCmd : StepCmdStoreM P CmdT m) (k : Nat)
+/-- On a configuration that does not halt, `runInterpCFG.go` at fuel `k + 1` runs one
+    `stepInterpCFG` step at its bound and continues at fuel `k`. -/
+private theorem runInterpCFG.go_succ_of_not_done (stepCmd : StepCmdStoreM P CmdT m) (bound k : Nat)
     {c : ICFGConfig l CmdT P} (hc : ¬ c.Done) :
-    runInterpCFG stepCmd (k + 1) c =
-      stepInterpCFG stepCmd (k + 1) c >>= runInterpCFG stepCmd k := by
+    runInterpCFG.go stepCmd bound (k + 1) c =
+      stepInterpCFG stepCmd bound c >>= runInterpCFG.go stepCmd bound k := by
   cases c <;> first | rfl | exact absurd trivial hc
 
 omit [HasBoolOps P] [HasFvars P] in
@@ -281,20 +281,26 @@ theorem runInterpCFG_completeE
     ∃ f0 st', ∃ final' : ICFGConfig l CmdT P, final'.Denotes F final ∧ (∀ fuel, f0 ≤ fuel →
         obs.run (runInterpCFG stepCmd fuel start) cfgr st = (.ok final', st'))
       ∧ obs.TraceExt F st st' evs := by
+  suffices ∃ f0 st', ∃ final' : ICFGConfig l CmdT P, final'.Denotes F final ∧
+      (∀ bound fuel, f0 ≤ bound → f0 ≤ fuel →
+        obs.run (runInterpCFG.go stepCmd bound fuel start) cfgr st = (.ok final', st'))
+      ∧ obs.TraceExt F st st' evs by
+    obtain ⟨f0, st', final', hd, h, ht⟩ := this
+    exact ⟨f0, st', final', hd, fun fuel hf => h fuel fuel hf hf, ht⟩
   generalize hs : start.abs F = s at hstar
   induction hstar generalizing start st with
-  | refl => exact ⟨0, st, start, ⟨hden, hs⟩, fun _ _ =>
-      runInterpCFG_done obs _ _ (ICFGConfig.abs_done_iff.1 (hs ▸ hdone)) _ _, [], rfl, rfl⟩
+  | refl => exact ⟨0, st, start, ⟨hden, hs⟩, fun _ _ _ _ =>
+      runInterpCFG.go_done obs _ _ _ (ICFGConfig.abs_done_iff.1 (hs ▸ hdone)) _ _, [], rfl, rfl⟩
   | step x e y rest z hstep _ ih =>
     obtain ⟨f1, s1, y1, ⟨hd1, hy⟩, h1, t1⟩ :=
       stepInterpCFG_completeE obs EvalCmd stepCmd F hCmdC hMono hden (hs ▸ hstep) cfgr st
     obtain ⟨f2, s2, z1, hz, h2, t2⟩ := ih hd1 hdone s1 hy
-    refine ⟨f1 + f2 + 1, s2, z1, hz, fun fuel hf => ?_, t1.append t2⟩
+    refine ⟨f1 + f2 + 1, s2, z1, hz, fun bound fuel hb hf => ?_, t1.append t2⟩
     obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
     have hnd : ¬ x.Done := by cases hstep <;> exact id
     subst hs
-    simp only [runInterpCFG_succ_of_not_done _ _ (mt ICFGConfig.abs_done_iff.2 hnd),
-      obs.run_bind, h1 (k + 1) (by omega), h2 k (by omega)]
+    simp only [runInterpCFG.go_succ_of_not_done _ _ _ (mt ICFGConfig.abs_done_iff.2 hnd),
+      obs.run_bind, h1 bound (by omega), h2 bound k (by omega) (by omega)]
 
 /-! ## Completeness along an oracle, for a family of command steppers
 
@@ -418,28 +424,35 @@ theorem runInterpCFG_follows_fam (obs : InterpObs P m) (cfgr : obs.Cfg) (F : P.F
       (∀ i j fuel, f0 ≤ i → f0 ≤ j → f0 ≤ fuel →
         obs.run (runInterpCFG (S i j) fuel x1) cfgr st = (.ok y1, st'))
       ∧ Pending st' y.2 ∧ obs.TraceExt F st st' evs := by
+  suffices ∀ st, Pending st o → ∃ f0 st', ∃ y1 : ICFGConfig l CmdT P, y1.Denotes F y.1 ∧
+      (∀ i j bound fuel, f0 ≤ i → f0 ≤ j → f0 ≤ bound → f0 ≤ fuel →
+        obs.run (runInterpCFG.go (S i j) bound fuel x1) cfgr st = (.ok y1, st'))
+      ∧ Pending st' y.2 ∧ obs.TraceExt F st st' evs by
+    intro st hst
+    obtain ⟨f0, st', y1, hd, h, hp, ht⟩ := this st hst
+    exact ⟨f0, st', y1, hd, fun i j fuel hi hj hf => h i j fuel fuel hi hj hf hf, hp, ht⟩
   generalize hx : ((x1.abs F), o) = x at h
   induction h generalizing x1 o with
   | refl =>
     subst hx
-    exact fun st hst => ⟨0, st, x1, ⟨hden, rfl⟩, fun _ _ _ _ _ _ => runInterpCFG_done obs _ _
-      (ICFGConfig.abs_done_iff.1 hdone) _ _, hst, [], rfl, rfl⟩
+    exact fun st hst => ⟨0, st, x1, ⟨hden, rfl⟩, fun _ _ _ _ _ _ _ _ =>
+      runInterpCFG.go_done obs _ _ _ (ICFGConfig.abs_done_iff.1 hdone) _ _, hst, [], rfl, rfl⟩
   | step x e y rest z hs _ ih =>
     intro st hst
     simp only [List.forall_mem_append] at hq
     obtain ⟨f1, s1, y1, ⟨hd1, hy⟩, h1, p1, t1⟩ :=
       stepInterpCFG_follows_fam obs cfgr F Pending S hcmd hMono hden (hx ▸ hs) hq.1 st hst
     obtain ⟨f2, s2, z1, hz, h2, p2, t2⟩ := ih hd1 hdone hq.2 (Prod.ext hy rfl) s1 p1
-    refine ⟨f1 + f2 + 1, s2, z1, hz, fun i j fuel hi hj hf => ?_, p2, t1.append t2⟩
+    refine ⟨f1 + f2 + 1, s2, z1, hz, fun i j bound fuel hi hj hb hf => ?_, p2, t1.append t2⟩
     obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
     have hnd : ¬ x.1.Done := by
       cases hs with
       | step_cmd => exact id
       | step_admin h => cases h <;> exact id
     subst hx
-    simp only [runInterpCFG_succ_of_not_done _ _ (mt ICFGConfig.abs_done_iff.2 hnd),
-      obs.run_bind, h1 i j (k + 1) (by omega) (by omega) (by omega),
-      h2 i j k (by omega) (by omega) (by omega)]
+    simp only [runInterpCFG.go_succ_of_not_done _ _ _ (mt ICFGConfig.abs_done_iff.2 hnd),
+      obs.run_bind, h1 i j bound (by omega) (by omega) (by omega),
+      h2 i j bound k (by omega) (by omega) (by omega) (by omega)]
 
 end -- public section
 

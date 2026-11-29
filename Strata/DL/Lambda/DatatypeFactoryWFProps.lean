@@ -360,13 +360,14 @@ private theorem getVars_getBVars {T : LExprParams} (m : T.Metadata) (n : Nat) :
 private theorem elimRecCall_eraseMetadata_congr {T : LExprParams}
     [Inhabited T.IDMeta]
     (block : MutualDatatype T.IDMeta) (r₁ r₂ : LExpr T.mono) (rty : LMonoTy)
-    (xs₁ xs₂ : List (LExpr T.mono)) (m : T.Metadata)
+    (xs₁ xs₂ : List (LExpr T.mono)) (S : Option Subst)
+    (m : T.Metadata)
     (hr : r₁.eraseMetadata = r₂.eraseMetadata)
     (hxs : xs₁.map LExpr.eraseMetadata = xs₂.map LExpr.eraseMetadata) :
-    (elimRecCall block r₁ rty xs₁ m = none ∧
-      elimRecCall block r₂ rty xs₂ m = none) ∨
-    (∃ e₁ e₂, elimRecCall block r₁ rty xs₁ m = some e₁ ∧
-      elimRecCall block r₂ rty xs₂ m = some e₂ ∧
+    (elimRecCall block r₁ rty xs₁ S m = none ∧
+      elimRecCall block r₂ rty xs₂ S m = none) ∨
+    (∃ e₁ e₂, elimRecCall block r₁ rty xs₁ S m = some e₁ ∧
+      elimRecCall block r₂ rty xs₂ S m = some e₂ ∧
       e₁.eraseMetadata = e₂.eraseMetadata) := by
   simp only [elimRecCall]
   cases hf : findRecTy block rty with
@@ -385,8 +386,9 @@ private theorem elimRecCall_eraseMetadata_congr {T : LExprParams}
     recursive argument and of the case functions. -/
 private theorem getVars_elimRecCall {T : LExprParams} [Inhabited T.IDMeta]
     (block : MutualDatatype T.IDMeta) (recArg : LExpr T.mono) (rty : LMonoTy)
-    (xs : List (LExpr T.mono)) (m : T.Metadata) (res : LExpr T.mono)
-    (h : elimRecCall block recArg rty xs m = some res) :
+    (xs : List (LExpr T.mono)) (S : Option Subst)
+    (m : T.Metadata) (res : LExpr T.mono)
+    (h : elimRecCall block recArg rty xs S m = some res) :
     ∀ y ∈ LExpr.LExpr.getVars res,
       y ∈ LExpr.LExpr.getVars recArg ∨ ∃ b ∈ xs, y ∈ LExpr.LExpr.getVars b := by
   simp only [elimRecCall] at h
@@ -524,9 +526,9 @@ private theorem matchConstr_getVars {T : LExprParams} [BEq T.Identifier]
 /-- The eliminator's evaluator succeeds only on a scrutinee together with one
     case function per constructor of the block. -/
 private theorem elimConcreteEval_length {T : LExprParams} [BEq T.Identifier]
-    [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (m md : T.Metadata)
+    [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (dtIdx : Nat) (m md : T.Metadata)
     (opTy : Option LMonoTy) (args : List (LExpr T.mono))
-    (res : LExpr T.mono) (h : elimConcreteEval block m md opTy args = some res) :
+    (res : LExpr T.mono) (h : elimConcreteEval block dtIdx m md opTy args = some res) :
     args.length = blockConstrCount block + 1 := by
   simp only [elimConcreteEval] at h
   elim_err h with hlen
@@ -536,12 +538,12 @@ private theorem elimConcreteEval_length {T : LExprParams} [BEq T.Identifier]
     argument list, it succeeds on any list differing only in metadata, with a
     result differing only in metadata. -/
 theorem elimConcreteEval_eraseMetadata {T : LExprParams} [BEq T.Identifier]
-    [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta)
+    [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (dtIdx : Nat)
     (m md1 md2 : T.Metadata) (opTy : Option LMonoTy)
     (args1 args2 : List (LExpr T.mono)) (res1 : LExpr T.mono)
     (hmap : args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata)
-    (h : elimConcreteEval block m md1 opTy args1 = some res1) :
-    ∃ res2, elimConcreteEval block m md2 opTy args2 = some res2 ∧
+    (h : elimConcreteEval block dtIdx m md1 opTy args1 = some res1) :
+    ∃ res2, elimConcreteEval block dtIdx m md2 opTy args2 = some res2 ∧
       LExpr.eraseMetadata res1 = LExpr.eraseMetadata res2 := by
   have hlen : args1.length = args2.length := by
     have h_len := congrArg List.length hmap
@@ -560,11 +562,13 @@ theorem elimConcreteEval_eraseMetadata {T : LExprParams} [BEq T.Identifier]
       obtain ⟨hx, hxs⟩ := hmap
       simp only at h ⊢
       rcases matchConstr_eraseMetadata_congr block x1 x2 hx with
-        ⟨hn1, hn2⟩ | ⟨dtIdx, constrIdx, c, a₁, a₂, r₁, r₂, hm1, hm2, ha, hr⟩
+        ⟨hn1, hn2⟩ | ⟨xIdx, constrIdx, c, a₁, a₂, r₁, r₂, hm1, hm2, ha, hr⟩
       · rw [hn1] at h; exact absurd h (by simp)
       rw [hm1] at h
       rw [hm2]
       simp only at h ⊢
+      elim_err h with hidx
+      rw [ite_eq_right hidx]
       cases hf1 : xs1[blockConstrIdx block dtIdx constrIdx]? with
       | none => rw [hf1] at h; exact absurd h (by simp)
       | some f1 =>
@@ -575,17 +579,17 @@ theorem elimConcreteEval_eraseMetadata {T : LExprParams} [BEq T.Identifier]
         refine ⟨_, rfl, ?_⟩
         have hrec : List.Rel₂
             (fun p q => LExpr.eraseMetadata p = LExpr.eraseMetadata q)
-            (r₁.filterMap (fun q => elimRecCall block q.1 q.2 xs1 m))
-            (r₂.filterMap (fun q => elimRecCall block q.1 q.2 xs2 m)) := by
+            (r₁.filterMap (fun q => elimRecCall block q.1 q.2 xs1 (elimCallSubst block opTy dtIdx) m))
+            (r₂.filterMap (fun q => elimRecCall block q.1 q.2 xs2 (elimCallSubst block opTy dtIdx) m)) := by
           refine List.forall₂_filterMap _ _ _ _ ?_ r₁ r₂ hr
           intro p q hpq
           rw [← hpq.2]
-          exact elimRecCall_eraseMetadata_congr block p.1 q.1 p.2 xs1 xs2 m
+          exact elimRecCall_eraseMetadata_congr block p.1 q.1 p.2 xs1 xs2 _ m
             hpq.1 hxs
         have hargs :
-            (a₁ ++ r₁.filterMap (fun q => elimRecCall block q.1 q.2 xs1 m)).map
+            (a₁ ++ r₁.filterMap (fun q => elimRecCall block q.1 q.2 xs1 (elimCallSubst block opTy dtIdx) m)).map
               LExpr.eraseMetadata =
-            (a₂ ++ r₂.filterMap (fun q => elimRecCall block q.1 q.2 xs2 m)).map
+            (a₂ ++ r₂.filterMap (fun q => elimRecCall block q.1 q.2 xs2 (elimCallSubst block opTy dtIdx) m)).map
               LExpr.eraseMetadata := by
           rw [List.map_append, List.map_append, ha,
             (forall₂_iff_map_eraseMetadata_eq _ _).mp hrec]
@@ -595,9 +599,9 @@ theorem elimConcreteEval_eraseMetadata {T : LExprParams} [BEq T.Identifier]
 /-- Every variable of the eliminator evaluator's result is a variable of some
     argument. -/
 theorem elimConcreteEval_getVars {T : LExprParams} [BEq T.Identifier]
-    [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (m md : T.Metadata)
+    [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (dtIdx : Nat) (m md : T.Metadata)
     (opTy : Option LMonoTy) (args : List (LExpr T.mono))
-    (res : LExpr T.mono) (h : elimConcreteEval block m md opTy args = some res) :
+    (res : LExpr T.mono) (h : elimConcreteEval block dtIdx m md opTy args = some res) :
     ∀ z ∈ LExpr.LExpr.getVars res, ∃ a ∈ args, z ∈ LExpr.LExpr.getVars a := by
   simp only [elimConcreteEval] at h
   elim_err h
@@ -608,16 +612,17 @@ theorem elimConcreteEval_getVars {T : LExprParams} [BEq T.Identifier]
     cases hmc : matchConstr block x with
     | none => rw [hmc] at h; exact absurd h (by simp)
     | some v =>
-      obtain ⟨dtIdx, constrIdx, c, a, recs⟩ := v
+      obtain ⟨xIdx, constrIdx, c, a, recs⟩ := v
       rw [hmc] at h
       simp only at h
+      elim_err h
       cases hf : xs[blockConstrIdx block dtIdx constrIdx]? with
       | none => rw [hf] at h; exact absurd h (by simp)
       | some f =>
         rw [hf, Option.bind_some, Option.some.injEq] at h
         subst h
         obtain ⟨hargs, hrecs⟩ :=
-          matchConstr_getVars block x dtIdx constrIdx c a recs hmc
+          matchConstr_getVars block x xIdx constrIdx c a recs hmc
         have hxs : ∀ b ∈ xs, ∀ z ∈ LExpr.LExpr.getVars b,
             ∃ e ∈ x :: xs, z ∈ LExpr.LExpr.getVars e :=
           fun b hb z hz => ⟨b, List.mem_cons_of_mem x hb, hz⟩
@@ -627,7 +632,7 @@ theorem elimConcreteEval_getVars {T : LExprParams} [BEq T.Identifier]
         rcases List.mem_append.mp hb with hb_a | hb_rec
         · exact ⟨x, List.mem_cons_self, hargs b hb_a z hbz⟩
         obtain ⟨p, hp, hcall⟩ := List.mem_filterMap.mp hb_rec
-        rcases getVars_elimRecCall block p.1 p.2 xs m b hcall z hbz with
+        rcases getVars_elimRecCall block p.1 p.2 xs _ m b hcall z hbz with
           hrz | ⟨e, he, hez⟩
         · exact ⟨x, List.mem_cons_self, hrecs p hp z hrz⟩
         · exact hxs e he z hez
@@ -680,8 +685,7 @@ private theorem getVars_testerFuncBody {T : LExprParams} [Inhabited T.IDMeta]
   · simp only [LExpr.LExpr.getVars, List.not_mem_nil] at hop
   · rcases List.mem_cons.mp ha with rfl | hargs
     · exact hya
-    · obtain ⟨d', -, hd'⟩ := List.mem_flatMap.mp hargs
-      obtain ⟨c1, -, rfl⟩ := List.mem_map.mp hd'
+    · obtain ⟨p, -, rfl⟩ := List.mem_map.mp hargs
       rw [getVars_absMulti] at hya
       simp only [LExpr.LExpr.getVars, List.not_mem_nil] at hya
 
@@ -856,7 +860,7 @@ private theorem destructorFuncs_wf {T : LExprParams} [BEq T.Identifier]
     parameters. -/
 private theorem elimFunc_wf {T : LExprParams} [Inhabited T.IDMeta]
     [BEq T.Identifier]
-    (block : MutualDatatype T.IDMeta) (m : T.Metadata) (d : LDatatype T.IDMeta)
+    (block : MutualDatatype T.IDMeta) (dtIdx : Nat) (m : T.Metadata) (d : LDatatype T.IDMeta)
     (retTyVars : List TyIdentifier) (outputTyVar : TyIdentifier)
     (allConstrs : List (Nat × LConstr T.IDMeta))
     (hownnodup : d.typeArgs.Nodup)
@@ -876,7 +880,7 @@ private theorem elimFunc_wf {T : LExprParams} [Inhabited T.IDMeta]
           (dataDefault d ::
             allConstrs.map (fun q => elimTy block retTyVars q.1 q.2))
         output := .ftvar outputTyVar
-        concreteEval := some (elimConcreteEval block m)
+        concreteEval := some (elimConcreteEval block dtIdx m)
         attr := #[.evalIfConstr 0] } := by
   have hlensame :
       (genArgNames (IDMeta := T.IDMeta) (allConstrs.length + 1)).length
@@ -939,19 +943,19 @@ private theorem elimFunc_wf {T : LExprParams} [Inhabited T.IDMeta]
   · intro fn md opTy args res hfn heval
     simp only [Option.some.injEq] at hfn
     subst hfn
-    rw [elimConcreteEval_length block m md opTy args res heval, List.length_zip,
+    rw [elimConcreteEval_length block dtIdx m md opTy args res heval, List.length_zip,
       ← hlensame, genArgNames_length, hcount]
     simp
   · simp
   · intro ceval hceval md1 md2 opTy args1 args2 res1 hmap heval
     simp only [Option.some.injEq] at hceval
     subst hceval
-    exact elimConcreteEval_eraseMetadata block m md1 md2 opTy args1 args2 res1 hmap
+    exact elimConcreteEval_eraseMetadata block dtIdx m md1 md2 opTy args1 args2 res1 hmap
       heval
   · intro ceval hceval md opTy args res heval z hz
     simp only [Option.some.injEq] at hceval
     subst hceval
-    exact elimConcreteEval_getVars block m md opTy args res heval z hz
+    exact elimConcreteEval_getVars block dtIdx m md opTy args res heval z hz
 
 /-- Every eliminator a mutual block generates is well formed when each
     datatype's type parameters are distinct and none of them starts with
@@ -969,24 +973,19 @@ private theorem elimFuncs_wf {T : LExprParams} [Inhabited T.IDMeta]
       ∀ v ∈ LMonoTy.freeVars arg.2, v ∈ d.typeArgs) :
     ∀ f ∈ elimFuncs (T := T) block m, LFuncWF f := by
   intro f hf
-  simp only [elimFuncs] at hf
-  elim_err hf with hne
-  have hblocklen : 0 < block.length := by
-    rcases block with _ | ⟨_, _⟩
-    · exact absurd rfl hne
-    · simp
-  obtain ⟨p, hp, hpf⟩ := List.mem_map.mp hf
-  obtain ⟨d, outputTyVar⟩ := p
-  have hd : d ∈ block := (List.of_mem_zip hp).1
-  have houtmem : outputTyVar ∈ freshTypeArgs block.length block[0].typeArgs :=
-    (List.of_mem_zip hp).2
-  subst hpf
-  refine elimFunc_wf block m d _ outputTyVar _ (hnodup d hd)
-    (freshTypeArgs_nodup _ _) ?_ (freshTypeArgs_length _ _) houtmem ?_
-    (hres d hd) (length_blockConstrs block) ?_
+  simp only [elimFuncs, List.mem_mapIdx] at hf
+  obtain ⟨i, hi, rfl⟩ := hf
+  have hd : block[i] ∈ block := List.getElem_mem hi
+  have hilt : i < (elimRetTyVars block).length := by rw [elimRetTyVars_length]; exact hi
+  have hhead : block.head? = some (block[0]'(Nat.lt_of_le_of_lt (Nat.zero_le i) hi)) := by
+    rw [List.head?_eq_getElem?, List.getElem?_eq_getElem]
+  refine elimFunc_wf block i m block[i] (elimRetTyVars block) _ (blockConstrs block)
+    (hnodup _ hd) (freshTypeArgs_nodup _ _) ?_ (elimRetTyVars_length block)
+    (by rw [List.getElem?_eq_getElem hilt]; exact List.getElem_mem hilt) ?_
+    (hres _ hd) (length_blockConstrs block) ?_
   · intro v hv hvd
-    exact freshTypeArgs_not_mem _ _ v hv
-      ((hagree d hd block[0] (List.getElem_mem hblocklen) v).mp hvd)
+    exact not_mem_typeArgs_of_mem_elimRetTyVars hhead hv
+      ((hagree _ hd _ (List.getElem_mem _) v).mp hvd)
   · intro v hv
     obtain ⟨i, hi⟩ := freshTypeArgs_mem_elimTyPrefix _ _ v hv
     rw [hi]
@@ -995,7 +994,7 @@ private theorem elimFuncs_wf {T : LExprParams} [Inhabited T.IDMeta]
     obtain ⟨hlt, hcmem⟩ := mem_blockConstrs block q.1 q.2 hq
     refine ⟨hlt, ?_⟩
     intro arg harg w hw
-    exact (hagree block[q.1] (List.getElem_mem hlt) d hd w).mp
+    exact (hagree block[q.1] (List.getElem_mem hlt) _ hd w).mp
       (hscoped block[q.1] (List.getElem_mem hlt) q.2 hcmem arg harg w hw)
 
 /-! ### All generated functions -/
@@ -1086,13 +1085,9 @@ theorem genBlockFactory_sigs_of {T : LExprParams} [Inhabited T.Metadata]
   rcases mem_genBlockFactory hgen hf with
     helim | ⟨d, hd, c, hc, rfl⟩ | ⟨d, hd, c, hc, rfl⟩ | ⟨d, hd, c, hc, hcf⟩ |
       ⟨d, hd, c, hc, hcf⟩
-  · simp only [elimFuncs] at helim
-    split at helim
-    · exact absurd helim (by simp)
-    obtain ⟨p, hp, hpf⟩ := List.mem_map.mp helim
-    obtain ⟨d, outputTyVar⟩ := p
-    have hd : d ∈ block := (List.of_mem_zip hp).1
-    rw [← hpf]
+  · simp only [elimFuncs, List.mem_mapIdx] at helim
+    obtain ⟨i, hi, rfl⟩ := helim
+    have hd : block[i] ∈ block := List.getElem_mem hi
     refine List.forall_mem_cons.mpr ⟨h_ftvar _, ?_⟩
     intro ty hty
     rw [ListMap.values_eq_map_snd] at hty
@@ -1101,7 +1096,7 @@ theorem genBlockFactory_sigs_of {T : LExprParams} [Inhabited T.Metadata]
     rw [← hqty]
     rcases List.mem_cons.mp hqsnd with hdef | hcase
     · rw [hdef]
-      exact hdata d hd
+      exact hdata _ hd
     · obtain ⟨r, hr, hrty⟩ := List.mem_map.mp hcase
       obtain ⟨hlt, hcmem⟩ := mem_blockConstrs block r.1 r.2 hr
       rw [← hrty]

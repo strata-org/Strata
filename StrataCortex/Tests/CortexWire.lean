@@ -101,7 +101,8 @@ meta def interpret (p : Wire.Program) : IO Unit :=
 
 /--
 info: 45: assertion does not hold
-59: assertion does not hold
+52: the interpreter fails here: a call to 'lib', which has no body to run
+stopped: 'callsLib': a call to 'lib', which has no body to run
 -/
 #guard_msgs in
 #eval interpret entryProgram
@@ -564,7 +565,9 @@ meta def constrainedComposite : Wire.Program :=
     constrained := [int32, { name := "NB", base := .named "Box", binder := "$v", constraint := .bool true, witness := none }],
     procedures := [
       { name := "mk", inputs := [], outputs := [{ name := "r", ty := .named "NB" }], throws := none, requires := [],
-        entry := false, source := at_ 170, body := none },
+        entry := false, source := at_ 170,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.new "r" "Box" (at_ 170)] (.finish (at_ 170))] } },
       { name := "input", inputs := [{ name := "x", ty := .named "NB" }], outputs := [], throws := none, requires := [],
         entry := false, source := at_ 171,
         body := some { entry := "b0", handlers := [], blocks := [
@@ -592,40 +595,6 @@ info: Core type checking succeeded.
 
 #guard_msgs in
 #eval interpret (runOnly ["fieldRead", "callOut"] constrainedComposite)
-
--- A call to a procedure without a body leaves every global as it is, also one that holds an object.
-meta def bodilessKeepsGlobals : Wire.Program :=
-  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := i32 }] }],
-    constrained := [int32],
-    globals := [{ name := "n", ty := i32, init := some (i32v 4), source := at_ 200 },
-                { name := "box", ty := .named "Box", init := none, source := at_ 201 }],
-    procedures := [
-      { name := "lib", inputs := [], outputs := [], throws := none, requires := [], body := none,
-        entry := false, source := at_ 202 },
-      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true, source := at_ 203,
-        body := some { entry := "b0", handlers := [], blocks := [
-          blk "b0" [.init "b" (.named "Box") none (at_ 204), .new "b" "Box" (at_ 204),
-                    .writeField (.var "b") "Box" "v" (i32v 7) (at_ 205),
-                    .set "box" (some (.var "b")) (at_ 206),
-                    .call [] "lib" [] (at_ 207),
-                    .init "t" i32 none (at_ 208),
-                    .readField "t" (.var "box") "Box" "v" (at_ 208),
-                    .assert "sameObject" (.eq (.var "box") (.var "b")) none (at_ 209),
-                    .assert "fieldKept" (.eq (.var "t") (i32v 7)) none (at_ 210),
-                    .assert "intKept" (.eq (.var "n") (i32v 4)) none (at_ 211),
-                    .assert "intChanged" (.eq (.var "n") (i32v 5)) none (at_ 212)] (.finish (at_ 213))] } }] }
-
-/--
-info: 212: assertion does not hold
--/
-#guard_msgs in
-#eval interpret bodilessKeepsGlobals
-
-/--
-info: Core type checking succeeded.
--/
-#guard_msgs in
-#eval typeCheck bodilessKeepsGlobals
 
 -- An entry procedure cannot be called, also one that uses only the heap.
 meta def callsEntry : Wire.Program :=
@@ -889,7 +858,7 @@ lowers to, verified by symbolic execution. -/
 meta def verifyWire (p : Wire.Program) : IO Unit := do
   let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
   let core ← IO.ofExcept ((toCoreProgram m).mapError (s!"Cortex lowering failed: {·}"))
-  let opts := { Core.VerifyOptions.quiet with symExec := some .default }
+  let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
   let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
   IO.println s!"obligations: {rs.toList.map (·.obligation.label)}"
   for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
@@ -991,5 +960,57 @@ info: Core type checking succeeded.
 -/
 #guard_msgs in
 #eval typeCheck (postScope "x")
+
+-- A postcondition's label names it, so two postconditions of one procedure may not share
+-- a non-empty one: `dec` of `ensuresProgram` has the distinct labels `below` and `wrong`
+-- and is accepted (above), and the same procedure with `below` twice is refused.
+/--
+info: invalid Cortex program: duplicate postcondition label of 'dec' 'below'
+-/
+#guard_msgs in
+#eval typeCheck { ensuresProgram with procedures := ensuresProgram.procedures.map fun q =>
+  if q.name != "dec" then q else
+  { q with ensures := q.ensures.map fun post => { post with label := "below" } } }
+
+/-- `ensuresProgram` with the labels of `dec`'s two postconditions replaced by `labels`. -/
+meta def relabeled (labels : List String) : Wire.Program :=
+  { ensuresProgram with procedures := ensuresProgram.procedures.map fun q =>
+    if q.name != "dec" then q else
+    { q with ensures := (q.ensures.zip labels).map fun (post, l) => { post with label := l } } }
+
+-- An unlabeled postcondition reaches Core as `ensures_i`, `i` its index, so several of them are
+-- accepted and each obligation of `dec` is reported under its own name.
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (relabeled ["", ""])
+
+/--
+info: obligations: [ensures_0, ensures_1]
+ensures_0: ✅ pass
+ensures_1: ❌ fail
+-/
+#guard_msgs in
+#eval verifyWire (relabeled ["", ""])
+
+-- The uniqueness check reads the labels after that naming: a source label `ensures_0` next to an
+-- unlabeled postcondition at index 0 is refused.
+/--
+info: invalid Cortex program: duplicate postcondition label of 'dec' 'ensures_0'
+-/
+#guard_msgs in
+#eval typeCheck (relabeled ["", "ensures_0"])
+
+-- A body `assert` is reported under its label as a postcondition is, so an `assert` labeled
+-- `ensures_0` in `dec` next to an unlabeled postcondition at index 0 is refused.
+/--
+info: invalid Cortex program: 'dec': postcondition label 'ensures_0' is also the label of an assert
+-/
+#guard_msgs in
+#eval typeCheck { relabeled ["", ""] with procedures := (relabeled ["", ""]).procedures.map fun q =>
+  if q.name != "dec" then q else
+  { q with body := q.body.map fun b => { b with blocks := b.blocks.map fun blk =>
+    { blk with cmds := .assert "ensures_0" (.bool true) none default :: blk.cmds } } } }
 
 end Cortex.WireTest

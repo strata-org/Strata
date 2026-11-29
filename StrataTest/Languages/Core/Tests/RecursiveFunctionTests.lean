@@ -58,41 +58,6 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: listLen_terminates_0
-Property: assert
-Obligation:
-(forall x : IntList ::  { IntList..adtRank(x) }
-  int.ge(IntList..adtRank(x), 0)) ==> (forall hd : int :: forall tl : IntList ::  { IntList..adtRank(Cons(hd, tl)) }
-  int.lt(IntList..adtRank(tl), IntList..adtRank(Cons(hd, tl)))) ==> (forall x : IntList ::  { IntList..adtRank(x) }
-  !(IntList..isNil(x)) ==> int.ge(IntList..adtRank(x), 1)) ==> !(IntList..isNil(xs@1)) ==> int.lt(IntList..adtRank(IntList..tl(xs@1)), IntList..adtRank(xs@1))
-
-Label: listLen_body_calls_IntList..tl_0
-Property: assert
-Obligation:
-!(IntList..isNil(xs@2)) ==> IntList..isCons(xs@2)
-
-Label: nilLen
-Property: assert
-Obligation:
-true
-
-Label: oneLen
-Property: assert
-Obligation:
-true
-
-Label: twoLen
-Property: assert
-Obligation:
-true
-
-Label: TestListLen_ensures_0
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: listLen_terminates_0
@@ -162,56 +127,6 @@ spec {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: listLen_terminates_0
-Property: assert
-Obligation:
-(forall x : IntList ::  { IntList..adtRank(x) }
-  int.ge(IntList..adtRank(x), 0)) ==> (forall hd : int :: forall tl : IntList ::  { IntList..adtRank(Cons(hd, tl)) }
-  int.lt(IntList..adtRank(tl), IntList..adtRank(Cons(hd, tl)))) ==> (forall x : IntList ::  { IntList..adtRank(x) }
-  !(IntList..isNil(x)) ==> int.ge(IntList..adtRank(x), 1)) ==> !(IntList..isNil(xs@1)) ==> int.lt(IntList..adtRank(IntList..tl(xs@1)), IntList..adtRank(xs@1))
-
-Label: listLen_body_calls_IntList..tl_0
-Property: assert
-Obligation:
-!(IntList..isNil(xs@2)) ==> IntList..isCons(xs@2)
-
-Label: nilCase
-Property: assert
-Assumptions:
-TestNilCase_requires_0: IntList..isNil(xs@3)
-Obligation:
-listLen(xs@3) == 0
-
-Label: TestNilCase_ensures_1
-Property: assert
-Assumptions:
-TestNilCase_requires_0: IntList..isNil(xs@3)
-Obligation:
-true
-
-Label: assert_consLen_calls_IntList..tl_0
-Property: assert
-Assumptions:
-TestConsCase_requires_0: IntList..isCons(xs@4)
-Obligation:
-IntList..isCons(xs@4)
-
-Label: consLen
-Property: assert
-Assumptions:
-TestConsCase_requires_0: IntList..isCons(xs@4)
-Obligation:
-listLen(xs@4) == int.add(1, listLen(IntList..tl(xs@4)))
-
-Label: TestConsCase_ensures_1
-Property: assert
-Assumptions:
-TestConsCase_requires_0: IntList..isCons(xs@4)
-Obligation:
-true
 
 ---
 info:
@@ -352,84 +267,6 @@ spec {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: listLen_terminates_0
-Property: assert
-Obligation:
-(forall x : IntList ::  { IntList..adtRank(x) }
-  int.ge(IntList..adtRank(x), 0)) ==> (forall hd : int :: forall tl : IntList ::  { IntList..adtRank(Cons(hd, tl)) }
-  int.lt(IntList..adtRank(tl), IntList..adtRank(Cons(hd, tl)))) ==> (forall x : IntList ::  { IntList..adtRank(x) }
-  !(IntList..isNil(x)) ==> int.ge(IntList..adtRank(x), 1)) ==> !(IntList..isNil(xs@1)) ==> int.lt(IntList..adtRank(IntList..tl(xs@1)), IntList..adtRank(xs@1))
-
-Label: listLen_body_calls_IntList..tl_0
-Property: assert
-Obligation:
-!(IntList..isNil(xs@2)) ==> IntList..isCons(xs@2)
-
-Label: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Obligation:
-int.add(0, listLen(xs@3)) == listLen(xs@3)
-
-Label: insertLoopInvAssert_entry_invariant_loop_0_1
-Property: assert
-Obligation:
-true
-
-Label: set_cur_calls_IntList..tl_0
-Property: assert
-Assumptions:
-<label_ite_cond_true: !(IntList..isNil(xs))>: !(IntList..isNil(xs@3))
-$__loopElimAssume_guard_loop_1: !(IntList..isNil(cur@2))
-$__insertLoopInvAssume_invariant_loop_0_0: int.add(acc@2, listLen(cur@2)) == listLen(xs@3)
-$__insertLoopInvAssume_invariant_loop_0_1: int.ge(acc@2, 0)
-$__insertLoopInvAssume_entry_invariant_loop_0_0: int.add(0, listLen(xs@3)) == listLen(xs@3)
-$__insertLoopInvAssume_entry_invariant_loop_0_1: true
-Obligation:
-IntList..isCons(cur@2)
-
-Label: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Assumptions:
-<label_ite_cond_true: !(IntList..isNil(xs))>: !(IntList..isNil(xs@3))
-$__loopElimAssume_guard_loop_1: !(IntList..isNil(cur@2))
-$__insertLoopInvAssume_invariant_loop_0_0: int.add(acc@2, listLen(cur@2)) == listLen(xs@3)
-$__insertLoopInvAssume_invariant_loop_0_1: int.ge(acc@2, 0)
-$__insertLoopInvAssume_entry_invariant_loop_0_0: int.add(0, listLen(xs@3)) == listLen(xs@3)
-$__insertLoopInvAssume_entry_invariant_loop_0_1: true
-Obligation:
-int.add(int.add(acc@2, 1), listLen(IntList..tl(cur@2))) == listLen(xs@3)
-
-Label: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
-Property: assert
-Assumptions:
-<label_ite_cond_true: !(IntList..isNil(xs))>: !(IntList..isNil(xs@3))
-$__loopElimAssume_guard_loop_1: !(IntList..isNil(cur@2))
-$__insertLoopInvAssume_invariant_loop_0_0: int.add(acc@2, listLen(cur@2)) == listLen(xs@3)
-$__insertLoopInvAssume_invariant_loop_0_1: int.ge(acc@2, 0)
-$__insertLoopInvAssume_entry_invariant_loop_0_0: int.add(0, listLen(xs@3)) == listLen(xs@3)
-$__insertLoopInvAssume_entry_invariant_loop_0_1: true
-Obligation:
-int.ge(int.add(acc@2, 1), 0)
-
-Label: equiv
-Property: assert
-Assumptions:
-$__insertLoopInvAssume_entry_invariant_loop_0_0: int.add(0, listLen(xs@3)) == listLen(xs@3)
-$__insertLoopInvAssume_entry_invariant_loop_0_1: true
-<label_ite_cond_true: !(IntList..isNil(xs))>: if !(IntList..isNil(xs@3)) then !(IntList..isNil(xs@3)) else true
-$__loopElimAssume_guard_loop_1: if !(IntList..isNil(xs@3)) then !(IntList..isNil(cur@2)) else true
-$__insertLoopInvAssume_invariant_loop_0_0: if !(IntList..isNil(xs@3)) then int.add(acc@2, listLen(cur@2)) == listLen(xs@3) else true
-$__insertLoopInvAssume_invariant_loop_0_1: if !(IntList..isNil(xs@3)) then int.ge(acc@2, 0) else true
-$__loopElimAssume_not_guard_loop_1: if !(IntList..isNil(xs@3)) then !(!(IntList..isNil(cur@3))) else true
-<label_ite_cond_false: !(!(IntList..isNil(xs)))>: if if !(IntList..isNil(xs@3)) then false else true then if !(IntList..isNil(xs@3)) then false else true else true
-$__insertLoopInvAssume_exit_invariant_loop_0_0: int.add(if !(IntList..isNil(xs@3)) then acc@3 else 0, listLen(if !(IntList..isNil(xs@3)) then cur@3 else xs@3)) == listLen(xs@3)
-$__insertLoopInvAssume_exit_invariant_loop_0_1: int.ge(if !(IntList..isNil(xs@3)) then acc@3 else 0, 0)
-$__insertLoopInvAssume_exit_not_guard_loop_0: !(!(IntList..isNil(if !(IntList..isNil(xs@3)) then cur@3 else xs@3)))
-Obligation:
-(if !(IntList..isNil(xs@3)) then acc@3 else 0) == listLen(xs@3)
 
 ---
 info:
@@ -694,6 +531,72 @@ decreases int.add(n, 1)
 #guard_msgs (whitespace := lax) in
 #eval Core.typeCheck .quiet (translateWithMetaData measureIntExprPgm)
 
+---------------------------------------------------------------------
+-- A self-call whose arguments leave its type argument open
+---------------------------------------------------------------------
+
+/-! The arguments of `f(Nil(), …)` inside `f<a>` do not fix its type argument. The checker
+reads the self-call at the function's own type parameter, as it does whenever that reading
+type checks, and falls back to a fresh instance only when it does not. The program type checks
+and verifies. -/
+
+def selfCallOpenTypePgm : Program :=
+#strata
+program Core;
+
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+
+rec function f<a> (xs : MyList a, n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else int.add(1, f(Nil(), int.sub(n, 1)))
+};
+
+procedure P()
+{
+  assert [two]: f(Cons(1, Nil()), 2) == 2;
+};
+#end
+
+/--
+info:
+Obligation: f_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: f_terminates_1
+Property: assert
+Result: ✅ pass
+
+Obligation: two
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify selfCallOpenTypePgm (options := .quiet)
+
+/-! A body with a self-call whose arguments leave its type open and one at another instance
+fails both readings. The second reading leaves a type open, so the message is that of the first
+reading, at the function's own type parameter, which points at the call at another instance. -/
+
+def selfCallsBothReadingsFailPgm : Program :=
+#strata
+program Core;
+
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+
+rec function f<a> (xs : MyList a, n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0
+  else int.add(f(Nil(), int.sub(n, 1)), f(Cons(xs, Nil()), int.sub(n, 1)))
+};
+#end
+
+/-- info: error: (13556-13723) Rigid type variable 'a' was refined to '(MyList a)' -/
+#guard_msgs in
+#eval Core.typeCheck .quiet (translateWithMetaData selfCallsBothReadingsFailPgm)
+
 end Strata.RecursiveFunctionTest
 
 /-! ## Recursive function block type checking -/
@@ -886,8 +789,7 @@ private def recMemberSignatures (pgm : Core.Program) : Format :=
 -- The signature stub of the member has the same type parameter.
 /-- info: f<[a_1]> : [a_1] → a_1 -/
 #guard_msgs (whitespace := lax) in
-#eval match RecFuncBlock.checkSignature initTyContext TEnv.default [reservedParamMember]
-    reservedParamMember with
+#eval match RecFuncBlock.checkSignature initTyContext TEnv.default reservedParamMember with
   | .error e => IO.println e
   | .ok sig =>
     let stub := sig.stub

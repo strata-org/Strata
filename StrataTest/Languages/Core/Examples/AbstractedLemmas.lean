@@ -583,34 +583,6 @@ rec function h (@[cases] xs : IntList, y : int) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: h_terminates_0
-Property: assert
-Obligation:
-(forall x : IntList ::  { IntList..adtRank(x) }
-  int.ge(IntList..adtRank(x), 0)) ==> (forall hd : int :: forall tl : IntList ::  { IntList..adtRank(Cons(hd, tl)) }
-  int.lt(IntList..adtRank(tl), IntList..adtRank(Cons(hd, tl)))) ==> (forall x : IntList ::  { IntList..adtRank(x) }
-  !(IntList..isNil(x)) ==> int.ge(IntList..adtRank(x), 1)) ==> !(IntList..isNil(xs@1)) ==> int.lt(IntList..adtRank(IntList..tl(xs@1)), IntList..adtRank(xs@1))
-
-Label: h_terminates_1
-Property: assert
-Obligation:
-(forall x : IntList ::  { IntList..adtRank(x) }
-  int.ge(IntList..adtRank(x), 0)) ==> (forall hd : int :: forall tl : IntList ::  { IntList..adtRank(Cons(hd, tl)) }
-  int.lt(IntList..adtRank(tl), IntList..adtRank(Cons(hd, tl)))) ==> (forall x : IntList ::  { IntList..adtRank(x) }
-  !(IntList..isNil(x)) ==> int.ge(IntList..adtRank(x), 1)) ==> (forall z : int :: int.ge(h_fn@1(IntList..tl(xs@2), z), 0)) ==> !(IntList..isNil(xs@2)) ==> int.lt(IntList..adtRank(IntList..tl(xs@2)), IntList..adtRank(xs@2))
-
-Label: h_body_calls_IntList..tl_0
-Property: assert
-Obligation:
-!(IntList..isNil(xs@3)) ==> IntList..isCons(xs@3)
-
-Label: h_body_calls_IntList..tl_1
-Property: assert
-Obligation:
-(forall z : int :: int.ge(h_fn@2(IntList..tl(xs@4), z), 0)) ==> !(IntList..isNil(xs@4)) ==> IntList..isCons(xs@4)
-
 ---
 info:
 Obligation: h_terminates_0
@@ -858,7 +830,7 @@ function g<b> (@[cases] ys : MyList int) : MyList b
 
 /--
 error: ❌ Type checking error.
-Function 'f': the body, the decreases expression, a precondition or an axiom is typed at a generated type variable that is not declared. Nothing fixes the type of a polymorphic instance there; annotate it, or use a type parameter the signature mentions
+Function 'f': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by annotating a binder or using a type parameter the signature mentions
 -/
 #guard_msgs in
 #eval Core.verify outputOnlyTypeParamPgm (options := .quiet)
@@ -923,23 +895,6 @@ rec function r (n : int) : int
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: r_terminates_0
-Property: assert
-Obligation:
-!(int.le(n@1, 0)) ==> int.le(0, int.sub(n@1, 1))
-
-Label: r_terminates_1
-Property: assert
-Obligation:
-!(int.le(n@2, 0)) ==> int.lt(int.sub(n@2, 1), n@2)
-
-Label: r_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(int.le(n@3, 0)) ==> !(r_fn@1(int.sub(n@3, 1)) == 0)
-
 ---
 info:
 Obligation: r_terminates_0
@@ -961,23 +916,6 @@ Model:
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: r_terminates_0
-Property: assert
-Obligation:
-!(int.le(n@1, 0)) ==> int.le(0, int.sub(n@1, 1))
-
-Label: r_terminates_1
-Property: assert
-Obligation:
-!(int.le(n@2, 0)) ==> int.lt(int.sub(n@2, 1), n@2)
-
-Label: r_body_calls_Int.SafeDiv_0
-Property: division by zero check
-Obligation:
-!(int.le(n@3, 0)) ==> !(r_fn@1(int.sub(n@3, 1)) == 0)
 
 ---
 info:

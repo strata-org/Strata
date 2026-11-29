@@ -50,18 +50,6 @@ fooConst callees: []
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: barEq
-Property: assert
-Obligation:
-barTest1(a@1) == a@1
-
-Label: fooEq
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: barEq
@@ -102,13 +90,6 @@ procedure testMultiArg(a : int, b : int) {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: addComm
-Property: assert
-Obligation:
-add(a@1, b@1) == add(b@1, a@1)
-
 ---
 info:
 Obligation: addComm
@@ -141,13 +122,6 @@ procedure testQuantBody(n : int) {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: quantOk
-Property: assert
-Obligation:
-int.gt(n@1, 0) ==> allPositive(n@1)
 
 ---
 info:

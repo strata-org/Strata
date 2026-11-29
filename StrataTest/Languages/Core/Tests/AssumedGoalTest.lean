@@ -61,7 +61,7 @@ procedure Q(x : int)
     `--vcgen wp`. -/
 def printCoversWithoutSolver : IO Unit := do
   let noSolver := { Core.VerifyOptions.quiet with solver := "/nonexistent/strata-test-solver" }
-  for (mode, opts) in [("symbolic", noSolver), ("wp", { noSolver with vcgen := .wp })] do
+  for (mode, opts) in [("symbolic", { noSolver with vcgen := .symbolic }), ("wp", noSolver)] do
     for r in ← Core.verify refutedCoverPgm (options := opts) do
       let verdict := match r.outcome with
         | .ok _ =>
@@ -73,7 +73,7 @@ def printCoversWithoutSolver : IO Unit := do
     evaluation and `--vcgen wp`, with a solver that cannot be started. -/
 def printWithoutSolver : IO Unit := do
   let noSolver := { Core.VerifyOptions.quiet with solver := "/nonexistent/strata-test-solver" }
-  for (mode, opts) in [("symbolic", noSolver), ("wp", { noSolver with vcgen := .wp })] do
+  for (mode, opts) in [("symbolic", { noSolver with vcgen := .symbolic }), ("wp", noSolver)] do
     for r in ← Core.verify assumedPgm (options := opts) do
       IO.println s!"{mode} {r.obligation.label}: {if r.isSuccess then "proved" else "not proved"}"
 

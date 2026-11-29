@@ -64,20 +64,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-a@1 == b@1
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(a@1, |@S_0|) (b@1, |@S_1|)
+(a@0, |@S_0|) (b@1, |@S_1|)
 -/
 #guard_msgs in
 #eval Core.verify constructorInjection
@@ -102,20 +95,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-0 == |Box..x'|(b@1)
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(b@1, MkBox(int.neg(1)))
+(b@0, MkBox(int.neg(1)))
 -/
 #guard_msgs in
 #eval Core.verify apostropheSelector
@@ -141,20 +127,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-0 == |a\|b@1|
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(a|b@1, int.neg(1))
+(a|b@0, int.neg(1))
 -/
 #guard_msgs in
 #eval Core.verify pipeInName
@@ -180,20 +159,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-a@1 == b@1
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(a@1, |@_a b__0|) (b@1, |@_a b__1|)
+(a@0, |@_a b__0|) (b@1, |@_a b__1|)
 -/
 #guard_msgs in
 #eval Core.verify spaceInSortName
@@ -220,20 +192,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-0 == |v'@1|
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(v'@1, int.neg(1))
+(v'@0, int.neg(1))
 -/
 #guard_msgs in
 #eval Core.verify modelReadBack
@@ -261,20 +226,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-a@1 == b@1
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(a@1, |@_`40x__0|) (b@1, |@_`40x__1|)
+(a@0, |@_`40x__0|) (b@1, |@_`40x__1|)
 -/
 #guard_msgs in
 #eval Core.verify reservedFirstCharSort
@@ -304,20 +262,13 @@ spec {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-0 == |.v@1|
-
 ---
 info:
 Obligation: Test_ensures_0
 Property: assert
 Result: ❌ fail
 Model:
-(.v@1, int.neg(1))
+(.v@0, int.neg(1))
 -/
 #guard_msgs in
 #eval Core.verify reservedFirstCharVar

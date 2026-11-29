@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.LowerExceptions
 public import Strata.DL.Imperative.StmtSemantics
+public import Strata.DL.Imperative.CFGSemantics
 
 /-! # Relational semantics of Cortex
 
@@ -748,20 +749,24 @@ where
 /-! ## Step relation -/
 
 /-- One step of a Cortex configuration, with the command relation `EvalCmd` as a
-parameter. A command step updates the state and, on an exception, routes it to the
-covering handler, to `raised`, or (without `throws`) to an `uncaught` event and a normal
+parameter. Its fetch, normal command, jump and `finish` steps are Imperative's
+`StepCFGStateE` (rule `base`). A command step updates the state and, on an exception, routes
+it to the covering handler, to `raised`, or (without `throws`) to an `uncaught` event and a normal
 return. No rule applies to an exception whose value has no dynamic class. -/
 inductive StepCortex (Γ : UnorderedProgram)
     (EvalCmd : CState → IRCmd → CState → COutcome → List CEvent → Prop) :
     CConfig → List CEvent → CConfig → Prop where
-  /-- Fetch the block `t`, its commands with their constraint checks. -/
-  | fetch {fr t s blk} :
-      List.lookup t fr.body.cfg.blocks = some blk →
-      StepCortex Γ EvalCmd (.atBlock fr t s) [] (.inBlock fr t (fr.blockCmds Γ blk) blk.transfer s)
-  /-- A command that ends normally. -/
-  | cmd_normal {fr t c cs tr s s' evs} :
-      EvalCmd s c s' .normal evs →
-      StepCortex Γ EvalCmd (.inBlock fr t (c :: cs) tr s) evs (.inBlock fr t cs tr s')
+  /-- A fetch, a command that ends normally, a jump, or `finish`: a step of the
+  state-generic CFG rules at Cortex's frames, states and configurations, with `ceval` for
+  conditions and `finish` asserting the postconditions and ending in `returned`. -/
+  | base {c evs c'} :
+      StepCFGStateE Core.Expression (fun (fr : Fr) => fr.body.cfg) (Fr.blockCmds Γ)
+        (fun (s : CState) => s.env.factory)
+        (fun (s : CState) c => ceval Γ s.env.factory s.env.store c)
+        (fun s c s' evs => EvalCmd s c s' .normal evs) (fun _ s' => s')
+        CConfig.atBlock CConfig.inBlock (ensuresEvents Γ) (fun _ (s : CState) => CConfig.returned s)
+        c evs c' →
+      StepCortex Γ EvalCmd c evs c'
   /-- An exception caught by the handler `h`, its binder set to the exception. -/
   | cmd_caught {fr t c cs tr s s' v evs ty h} :
       EvalCmd s c s' (.exn v) evs →
@@ -786,18 +791,6 @@ inductive StepCortex (Γ : UnorderedProgram)
       StepCortex Γ EvalCmd (.inBlock fr t (c :: cs) tr s)
         (evs ++ [.uncaught s'.env.factory s'.env.store (IRCmd.md c) (raiseSummary Γ c)])
         (.returned s')
-  /-- A conditional jump whose condition is true. -/
-  | goto_true {fr t c lt lf md s} :
-      ceval Γ s.env.factory s.env.store c = some (HasBool.ttVal s.env.factory) →
-      StepCortex Γ EvalCmd (.inBlock fr t [] (.condGoto c lt lf md) s) [] (.atBlock fr lt s)
-  /-- A conditional jump whose condition is false. -/
-  | goto_false {fr t c lt lf md s} :
-      ceval Γ s.env.factory s.env.store c = some (HasBool.ffVal s.env.factory) →
-      StepCortex Γ EvalCmd (.inBlock fr t [] (.condGoto c lt lf md) s) [] (.atBlock fr lf s)
-  /-- A normal return, asserting the postconditions. -/
-  | finish {fr t md s} :
-      StepCortex Γ EvalCmd (.inBlock fr t [] (.finish md) s) (ensuresEvents Γ fr s)
-        (.returned s)
   /-- The end of a run that returned normally. -/
   | close {s} :
       StepCortex Γ EvalCmd (.returned s) [] (.terminal s.env)
@@ -857,17 +850,43 @@ equality of values), `h'` grows `h`
   apiHolds f [("$h", h), ("$h'", h')] (growsT (apiVar "$h") (apiVar "$h'")) ∧
   apiHolds f [("$h", h), ("$h'", h')] (onlyModifiesT (apiVar "$h") (apiVar "$h'") locsNoneT)
 
+/-- A variable write on a Cortex state by the store relation `R` (`InitState` or
+`UpdateState`): the store changes as `R` says, and the factory and the heap are kept. -/
+@[expose] def CState.WriteVar (R : Store → Core.Expression.Ident → SemValue → Store → Prop)
+    (s : CState) (x : Core.Expression.Ident) (v : SemValue) (s' : CState) : Prop :=
+  ∃ σ', R s.env.store x v σ' ∧ s' = ⟨{ s.env with store := σ' }, s.heap⟩
+
+/-- The base commands at Cortex's state: `EvalCmdStateE` reading and evaluating in the store of
+the state, and initializing and updating a variable by `CState.WriteVar`. -/
+abbrev EvalCState : Fac → CState → Cmd Core.Expression → CState → Trace Core.Expression → Prop :=
+  EvalCmdStateE Core.Expression (fun s => s.env.store)
+    (fun f s e => Core.Expression.eval f s.env.store e)
+    (CState.WriteVar (InitState Core.Expression)) (CState.WriteVar (UpdateState Core.Expression))
+
+/-- A base command at a Cortex state is the command at its store, by `EvalCmdE`, with the
+state after it holding the resulting store, the same factory and the same heap. -/
+theorem evalCState_iff {f : Fac} {s : CState} {c : Cmd Core.Expression} {s' : CState}
+    {evs : Trace Core.Expression} :
+    EvalCState f s c s' evs ↔
+      ∃ σ', EvalCmdE Core.Expression f s.env.store c σ' evs ∧
+        s' = ⟨{ s.env with store := σ' }, s.heap⟩ := by
+  refine ⟨fun h => ?_, fun ⟨σ', h, hs⟩ => hs ▸ ?_⟩
+  · cases h
+    all_goals try obtain ⟨σ', hw, rfl⟩ := ‹CState.WriteVar _ _ _ _ _›
+    all_goals exact ⟨_, by constructor <;> assumption, rfl⟩
+  · cases h <;> constructor <;> first | assumption | exact ⟨_, ‹_›, rfl⟩
+
 mutual
 
 /-- One Cortex command: the state after it, its outcome and its events. -/
 inductive EvalIRCmd (Γ : UnorderedProgram) :
     CState → IRCmd → CState → COutcome → List CEvent → Prop where
-  /-- A base command, by `EvalCmdE` on its erasure, whose write is a safe reference; the
-  heap is unchanged. -/
-  | base {s c σ' evs} :
-      EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ c) σ' evs →
-      (∀ x v, σ' x = some v → s.env.store x ≠ some v → SafeRef s.env.factory s.heap v) →
-      EvalIRCmd Γ s (.cmd c) ⟨{ s.env with store := σ' }, s.heap⟩ .normal (evs.map .std)
+  /-- A base command, by the base-command rules at Cortex's state (`EvalCState`) on its
+  erasure, whose write is a safe reference. -/
+  | baseState {s c s' evs} :
+      EvalCState s.env.factory s (eraseCmd Γ c) s' evs →
+      (∀ x v, s'.env.store x = some v → s.env.store x ≠ some v → SafeRef s.env.factory s.heap v) →
+      EvalIRCmd Γ s (.cmd c) s' .normal (evs.map .std)
   /-- Allocation of any fresh reference of class `ty`, written to a variable that holds a value
   of the reference's type. -/
   | new {s x ty md cd v h' σ'} :
@@ -982,6 +1001,15 @@ inductive RunBody (Γ : UnorderedProgram) :
       RunBody Γ p s₀ evs (.raised sE v)
 
 end
+
+/-- A base command, by `EvalCmdE` on its erasure, whose write is a safe reference; the heap is
+unchanged. -/
+theorem EvalIRCmd.base {Γ : UnorderedProgram} {s : CState} {c : Cmd Core.Expression} {σ' : Store}
+    {evs : Trace Core.Expression}
+    (h : EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ c) σ' evs)
+    (hsafe : ∀ x v, σ' x = some v → s.env.store x ≠ some v → SafeRef s.env.factory s.heap v) :
+    EvalIRCmd Γ s (.cmd c) ⟨{ s.env with store := σ' }, s.heap⟩ .normal (evs.map .std) :=
+  .baseState (evalCState_iff.2 ⟨σ', h, rfl⟩) hsafe
 
 end -- public section
 

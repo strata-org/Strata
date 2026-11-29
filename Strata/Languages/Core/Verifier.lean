@@ -14,6 +14,7 @@ public import Strata.DL.Lambda.RecursiveAxioms
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.CoreTypeCheck
 public import Strata.Languages.Core.Counterexample.Model
+public import Strata.Transform.SeparateVarNames
 public import Strata.Transform.WP.WPCoreProgram
 public import Strata.Transform.SSA.SSACoreProgram
 public import Strata.Transform.DeadDefElim
@@ -38,6 +39,7 @@ import Strata.Transform.GenOpaqueTypeParams
 import Strata.Transform.MonomorphizeFunctions
 import Strata.Transform.NondetElim
 import Strata.Transform.PrecondElim
+import Strata.Transform.SeqTotalize
 public import Strata.Transform.RecursiveFunctionAxiomsPhase
 import Strata.Transform.TerminationCheckPhase
 import Strata.Languages.Core.ObligationExtraction
@@ -1036,7 +1038,7 @@ private def symExecMaxPaths : Nat := 10000
     metadata. The per-path results of a marked check are grouped together even without a source
     range (`vcResultGroupKey`); for an unmarked one, label and metadata name several checks, so
     each result is kept apart. -/
-private def onlyCheckField : MetaDataElem.Field Expression := .label "symExecOnlyCheck"
+private def onlyCheckField : MetaDataElem.Field Expression := MetaData.onlyCheck
 
 /-- Whether `md` carries the mark (`onlyCheckField`). -/
 private def isOnlyCheck (md : MetaData Expression) : Bool :=
@@ -2272,20 +2274,20 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
-  let cfgCheck := if options.symExec.isSome && options.vcgen == .symbolic then []
-    else [ProgramFact.assertPhase .noCFGBodies]
+  let symExecCFG := options.vcgen matches .symexec _
+  let cfgCheck := if symExecCFG then [] else [ProgramFact.assertPhase .noCFGBodies]
   -- The filter runs before `assertNoCFGBodies`, so a caller naming structured
   -- procedures to verify is not refused for an excluded CFG body.
   -- Under `--vcgen symexec` the loops of CFG bodies are cut at their headers before call
   -- elimination, so every later phase sees acyclic CFG bodies. The choices of
   -- nondeterministic `goto`s in CFG loops are declared at the entry before type checking,
   -- which rejects a declaration on a cycle.
-  let symExecCFG := options.symExec.isSome && options.vcgen == .symbolic
   let hoistChoices := if symExecCFG then [hoistNondetChoicesPipelinePhase] else []
   let cutCFGLoops := if symExecCFG then [cfgLoopElimPipelinePhase] else []
   hoistChoices ++ [typeCheckPipelinePhase options (moreFns := moreFns)] ++ filterPhases ++
     cfgCheck ++ cutCFGLoops ++
-    [callElimPipelinePhase, termCheckPipelinePhase, precondElimPipelinePhase]
+    [callElimPipelinePhase, termCheckPipelinePhase,
+      precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase]
     ++ postFilterPhases ++ [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase]
 
 /-- Symbolic-evaluation pipeline phase: partially evaluates the program into
@@ -2301,7 +2303,7 @@ def symbolicEvalPipelinePhase
   -- carries forward were established upstream; it preserves rather than
   -- re-establishes them. `noNondetGuards` is not preserved: the output separates
   -- obligations with `ite *`.
-  modelPreservingPipelinePhase "symbolicEval"
+  modelPreservingPipelinePhase "symbolicEval" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCFGBodies, .noLoops, .noNondetGuards, .typeAnnotated])
     (establishes := factSet![.noCalls, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts, .noInits])
@@ -2309,7 +2311,8 @@ def symbolicEvalPipelinePhase
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
-    fun prog => do
+    -- Its output carries names it does not choose, so the prefixes are collected again.
+    fun prog => Transform.recollectIdentPrefixes prog do
       let (prog', stats) ← Transform.liftDiag (Core.toCoreProofObligationProgram options prog moreFns |>.mapError
         fun err => { err with message := s!"❌ Symbolic evaluation error.\n{err.message}" })
       modify fun σ => { σ with statistics := σ.statistics.merge stats }
@@ -2326,7 +2329,7 @@ def symbolicEvalPipelinePhase
 def declObligationsPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
-  modelPreservingPipelinePhase "declObligations"
+  modelPreservingPipelinePhase "declObligations" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
     (establishes := factSet![])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
@@ -2362,7 +2365,13 @@ def symExecPipelinePhase
     (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
   -- Its output's only procedure is the obligation procedure, whose body is structured, so it
   -- establishes `noCFGBodies` for the CFG bodies it accepts.
-  modelPreservingPipelinePhase "symExec"
+  -- A phase list spells the phase with the merge mode it runs under, unless that is the
+  -- default (`merged`), which the bare name selects.
+  let spelling := match policy, options.vcgen with
+    | none, .symexec .never => "symExec:per-path"
+    | none, .symexec (.pathsAbove k) => s!"symExec:merge-above:{k}"
+    | _, _ => "symExec"
+  let p := modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
     (requires := ProgramFactSet.ofList SymExec.symExecRequires)
     (establishes := if policy.isNone && options.symExecMode == .never then
         factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
@@ -2373,12 +2382,14 @@ def symExecPipelinePhase
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
-    fun prog => do
+    -- Its output carries names it does not choose, so the prefixes are collected again.
+    fun prog => Transform.recollectIdentPrefixes prog do
       let (prog', stats) ← Transform.liftDiag
         (Core.toSymExecObligationProgram options prog moreFns policy |>.mapError
           fun err => { err with message := s!"❌ Symbolic execution error.\n{err.message}" })
       modify fun σ => { σ with statistics := σ.statistics.merge stats }
       return (true, prog')
+  { p with spelling }
 
 /-- The passive VC pipeline phase (`--vcgen uwp/usp`): each procedure that is not an
     obligation unit becomes an obligation procedure (`PassiveVC.passiveVCProgram`), whose
@@ -2392,7 +2403,10 @@ def symExecPipelinePhase
     in the transform state's factory, which holds the functions given outside the program
     (`moreFns`, which `verifyPipeline` seeds it with), so no pipeline can leave them out. -/
 def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : PipelinePhase where
-  transform prog := do
+  maintainsIdentPrefixes := true
+  -- Its output carries names it chooses away from the program's, so the prefixes are collected
+  -- again.
+  transform prog := Transform.recollectIdentPrefixes prog do
     let F ← Transform.getFactory
     let prog' ← Transform.liftDiag
       (PassiveVC.passiveVCProgram (PassiveVC.vcModeToMethod vcMode) prog
@@ -2402,6 +2416,9 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
         Strata.Message.fromString s!"❌ Passive VC generation error.\n{err}")
     return (true, prog')
   phase.name := "passiveVC"
+  -- A phase list spells the phase with its generator, so that the order `--display-phases`
+  -- prints under `--vcgen uwp`, given back to `--phases`, runs `uwp`.
+  spelling := if vcMode == .uwp then "passiveVC:uwp" else "passiveVC:usp"
   phase.validationPrefixes := [PassiveVCGen.joinResetLabel]
   -- A result resting on a reset at a join (a variable written different lambdas
   -- on different paths) is not about the program, so it is not reported as definite.
@@ -2418,8 +2435,9 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
 /-- The phases `--vcgen uwp/usp` runs, in place of the whole default order: type
     checking and the procedure filters of `transformPipelinePhases` (the second filter
     after precondition elimination); CFG loop elimination, which cuts the loops of CFG
-    bodies at their headers; call elimination; the termination check and
-    precondition elimination; the invariant and measure assertions and loop
+    bodies at their headers; call elimination; the termination check,
+    precondition elimination and the rewrite of checked sequence operations to their
+    total twins; the invariant and measure assertions and loop
     elimination of structured bodies (a CFG body is left to the CFG phase); opaque
     type parameters and function monomorphization; simplification, which unfolds calls of
     recursive functions on values as in the default order (`simplifyPhase`);
@@ -2437,7 +2455,7 @@ def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     -- CFG loop elimination comes before call elimination, so that the program its
     -- validation replays a model through still has its calls, whose callees replay runs.
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
-     precondElimPipelinePhase] ++ postFilterPhases ++
+     precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++ postFilterPhases ++
     [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
      genOpaqueTypeParamsPipelinePhase,
      monomorphizeFunctionsPipelinePhase,
@@ -2465,42 +2483,48 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
     copy. -/
 def symExecPerPathCSETreeSize : Nat := 100000
 
-/-- The full pipeline phases for program-to-program transforms, including
-    type checking, symbolic evaluation, and common subexpression elim.
-    CSE runs after symbolic evaluation to extract common
-    subexpressions introduced by partial evaluation inlining; it is
-    model-preserving (a pipeline that omits it is still sound,
-    though solver outcomes may differ on individual obligations). -/
+/-- The full pipeline phases for program-to-program transforms: type checking, the transforms
+    before VC generation, and the VC generation phases of `options.vcgen`. Under `--vcgen wp`,
+    the default, these are the declaration, WP and SSA phases, the rewrite loop and beta
+    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, then common
+    subexpression elimination when paths never merge. Under `--vcgen symbolic`, they are symbolic evaluation, beta
+    reduction and common subexpression elimination; CSE runs after symbolic evaluation to
+    extract common subexpressions introduced by partial evaluation inlining; it is
+    model-preserving (a pipeline that omits it is still sound, though solver outcomes may differ
+    on individual obligations). -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
-  match options.vcgen with
+  -- A variable may shadow a function, but obligation extraction and the SMT encoding put
+  -- both in one namespace: the last phase renames such variables apart (`varsNotFunctions`).
+  (match options.vcgen with
   | .usp | .uwp => passiveVCGenPhases options moreFns
-  | .symbolic | .wp =>
+  | .symbolic | .wp | .symexec _ =>
     transformPipelinePhases options moreFns
       ++ preSymbolicEvalPipelinePhases
       ++ (match options.vcgen with
+          -- Under `never`, CSE runs only on a program with an expression whose tree has more
+          -- than `symExecPerPathCSETreeSize` nodes (a value that copies itself, such as
+          -- `r := r + r` repeated). When paths can merge (`always`, `pathsAbove`) it does not
+          -- run: the explorer names each merged value at its join, and its output declares
+          -- those names, which CSE's `noInits` excludes.
+          | .symexec mode =>
+            if mode == .never then
+              [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+                commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
+                lambdaLiftPipelinePhase]
+            else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+              lambdaLiftPipelinePhase]
           | .symbolic =>
-            if options.symExec.isSome then
-              -- Under `never`, CSE runs only on a program with an expression whose tree has
-              -- more than `symExecPerPathCSETreeSize` nodes (a value that copies itself, such
-              -- as `r := r + r` repeated). When paths can merge (`always`, `pathsAbove`) it
-              -- does not run: the explorer names each merged value at its join, and its output
-              -- declares those names, which CSE's `noInits` excludes.
-              if options.symExecMode == .never then
-                [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-                  commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
-                  lambdaLiftPipelinePhase]
-              else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-                  lambdaLiftPipelinePhase]
-            else [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
-                  commonSubexprElimPhase, lambdaLiftPipelinePhase]
+            [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
+              commonSubexprElimPhase, lambdaLiftPipelinePhase]
           -- CSE requires `noInits`, which the SSA phase does not establish. The rewrite loop
           -- beta-reduces procedure bodies; `betaReducePipelinePhase` reduces the other
           -- declarations (function bodies, axioms).
           | .wp => wpVCGenPhases options moreFns ++ [betaReducePipelinePhase,
                                                      lambdaLiftPipelinePhase]
-          | .usp | .uwp => [])
+          | .usp | .uwp => []))
+    ++ [separateVarNamesPipelinePhase]
 
 /-- What the back end needs of the program the pipeline hands it, as opposed to
     what one phase asks of another. A phase list that does not deliver these is
@@ -2522,13 +2546,37 @@ def corePipelinePhases
     spurious-model marker: a pipeline that meets `noLambdas` by asserting it, without
     `lambdaLift` or `lambdaLiftIfNeeded`, leaves an obligation that quantifies over a
     function type unmarked, and a possibly spurious model of it is reported as a
-    counterexample. -/
+    counterexample.
+
+    `varsNotFunctions` is absent although obligation extraction and the SMT encoding name a
+    variable and a function alike: each back end renames such variables apart itself, with
+    the run's factory, before it extracts (`ObligationExtraction.separated`), so a pipeline
+    that does not end with `separateVarNames` gets the same verdicts. The default orders end
+    with it all the same. Requiring the fact here would refuse every pipeline built outside
+    this package until it adds the phase; that requirement is added once they have. -/
 def backEndRequiredFacts : ProgramFactSet :=
   factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
            .noBetaRedexes, .noLambdas, .noPrecondsFromFuncs, .hasObligationForm,
            .noProcedureContracts,
            .noPolymorphicProcedures, .noPolymorphicFunctions,
            .typeAnnotated]
+
+/-- The hint appended to a refusal that lists `varsNotFunctions` as missing: it says which
+    phase to add to deliver the fact. -/
+def separateVarNamesHint : String :=
+  "; append the phase separateVarNames (separateVarNamesPipelinePhase) as the last phase"
+
+/-- `err`, the refusal of the phase list `phases` run from facts `σ`, with
+    `separateVarNamesHint` added when the phases compose but do not deliver `varsNotFunctions`
+    and the back end requires it. It does not yet (`backEndRequiredFacts`), so for now the hint
+    is never added; it takes effect when the requirement is. -/
+def withSeparateVarNamesHint (σ : ProgramFactSet) (phases : List PipelinePhase) (err : String) :
+    String :=
+  match ValidatedPipeline.ofListFrom σ phases with
+  | .ok vp =>
+    if (Strata.Pipeline.missingFacts backEndRequiredFacts vp.establishes).contains
+        .varsNotFunctions then err ++ separateVarNamesHint else err
+  | .error _ => err
 
 /-- The Core pipeline, checked as it is assembled: the phase list built from
     `options`, validated against the phases' contracts and against what the back
@@ -2542,8 +2590,9 @@ def coreValidatedPipeline
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     Except String (ValidatedPipeline ProgramFactSet.empty) :=
-  ValidatedPipeline.ofListDelivering "the verification back end" backEndRequiredFacts
-    (corePipelinePhases options moreFns)
+  (ValidatedPipeline.ofListDelivering "the verification back end" backEndRequiredFacts
+    (corePipelinePhases options moreFns)).mapError
+    (withSeparateVarNamesHint ProgramFactSet.empty (corePipelinePhases options moreFns))
 
 /-- The model check of the markers that a front end places after a call to a procedure that
     models code Strata does not see (`externalAssumePrefix`). It is not a pipeline phase: the
@@ -3399,10 +3448,14 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
   return (results, stats)
 
 /-- The obligations `extractObligations` reads from a program, each without the generated
-    definitions it does not use (see `pruneUnusedDefinitions`). -/
-def obligationsOf (oblProgram : Program) :
+    definitions it does not use (see `pruneUnusedDefinitions`). A program handed to this back
+    end directly may still have a variable named like a function; such variables are renamed
+    apart first, as the pipeline's last phase does, so no program is refused for it. -/
+def obligationsOf (oblProgram : Program)
+    (factory : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     Except Message (ProofObligations Expression) :=
-  match Core.ObligationExtraction.extractObligations oblProgram with
+  match Core.ObligationExtraction.extractObligations
+      (Core.ObligationExtraction.separated oblProgram factory) with
   | .ok obs => .ok (obs.map pruneUnusedDefinitions)
   | .error e => .error (Message.fromFormat f!"ObligationExtraction error: {e}")
 
@@ -3420,7 +3473,7 @@ def verifySingleEnv (oblProgram : Program)
   -- Build SMT encoding context from the obligations program itself
   let E ← EIO.ofExcept
     (Core.buildEnv options oblProgram factory (registerCustomFunctions := true) |>.map (·.1))
-  let obligations ← EIO.ofExcept (obligationsOf oblProgram)
+  let obligations ← EIO.ofExcept (obligationsOf oblProgram factory)
   dischargeObligations E obligations options counter tempDir axiomCache axiomNames axiomProgram
     mkDischarge pctx
 
@@ -3495,7 +3548,8 @@ def verifyPipeline (program : Program)
       | missing =>
         throw (Message.fromFormat f!"❌ This pipeline does not deliver what the \
           verification back end requires.\nMissing: \
-          {", ".intercalate (missing.map (·.name))}")
+          {", ".intercalate (missing.map (·.name))}\
+          {if missing.contains .varsNotFunctions then separateVarNamesHint else ""}")
     | none =>
       match coreValidatedPipeline options moreFns with
       | .ok vp => pure vp.phases
@@ -3510,10 +3564,15 @@ def verifyPipeline (program : Program)
     if p.phase.name == (recursiveAxiomsPhase).phase.name then recursiveAxiomsPhase options
     else p
   let (oblProgram, factory, pipelineStats, inputs) ← pctx.withPhase "programTransformations" do
-    let (prog, state, inputs) ← runTransformsRecording program pipelinePhases
+    let (prog, state, _, inputs) ← runTransformsRecording false program pipelinePhases
       (initState := { Transform.CoreTransformState.emp with factory := factory })
       (pipelineCtx := some pctx)
       (keepAllFilesPrefix := options.keepAllFilesPrefix)
+    -- The warnings the phases report, such as a pass's prefix conflicting with the program's
+    -- names (`Transform.withClaimedPrefixes`), unless the caller asked for quiet output.
+    if options.verbose >= .normal then
+      for w in state.warnings do
+        IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.eprintln s!"[warning] {w.message}")
     pure (prog, state.factory, state.statistics, inputs)
   -- A phase that validates models against its input gets the input it was given.
   let phases := (pipelinePhases.zipIdx.map fun (p, i) =>
@@ -3535,7 +3594,7 @@ def verifyPipeline (program : Program)
       -- the definitions each reads, when the default back end discharges them.
       if options.verbose >= .debug && solver.isNone &&
           !(externalPhases ++ phases).any (·.name == "symbolicEval") then
-        if let .ok obligations := obligationsOf oblProgram then
+        if let .ok obligations := obligationsOf oblProgram factory then
           dbg_trace f!"{Std.Format.line}VCs:"
           dbg_trace f!"{formatProofObligationsWithReads obligations}"
           pure ()

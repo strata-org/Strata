@@ -773,6 +773,18 @@ theorem freshTypeArgs_length (n : Nat) (l : List TyIdentifier) :
   simp only [freshTypeArgs]
   exact hbound _ (String.nodup_map_append_toString elimTyPrefix _) (by simp)
 
+/-- There is one result type variable per datatype of the block. -/
+theorem elimRetTyVars_length {IDMeta : Type} (block : MutualDatatype IDMeta) :
+    (elimRetTyVars block).length = block.length := freshTypeArgs_length _ _
+
+/-- The result type variables of a block's eliminators are not type parameters of the block's
+    first datatype. -/
+theorem not_mem_typeArgs_of_mem_elimRetTyVars {IDMeta : Type} {block : MutualDatatype IDMeta}
+    {d : LDatatype IDMeta} (hd : block.head? = some d) {v : TyIdentifier}
+    (hv : v ∈ elimRetTyVars block) : v ∉ d.typeArgs := by
+  simp only [elimRetTyVars, hd, Option.map_some, Option.getD_some] at hv
+  exact freshTypeArgs_not_mem _ _ v hv
+
 /-- Generated argument names are distinct. -/
 private theorem genArgNames_names_nodup {IDMeta : Type} [Inhabited IDMeta]
     (n : Nat) :
@@ -788,9 +800,8 @@ private theorem genArgNames_length {IDMeta : Type} [Inhabited IDMeta]
 /-- Pairing each block constructor with its datatype's index gives
     `blockConstrCount block` pairs. -/
 theorem length_blockConstrs {IDMeta : Type} (block : MutualDatatype IDMeta) :
-    ((block.mapIdx (fun dtIdx d =>
-        d.constrs.map (fun c => (dtIdx, c)))).flatten).length
-      = blockConstrCount block := by
+    (blockConstrs block).length = blockConstrCount block := by
+  unfold blockConstrs
   suffices hgen : ∀ (f : Nat → LDatatype IDMeta → List (Nat × LConstr IDMeta)),
       (∀ i d, (f i d).length = d.constrs.length) →
       (block.mapIdx f).flatten.length
@@ -853,22 +864,9 @@ theorem elimFuncs_names {T : LExprParams} [Inhabited T.IDMeta]
     [BEq T.Identifier] (block : MutualDatatype T.IDMeta) (m : T.Metadata) :
     (elimFuncs (T := T) block m).map (fun f => f.name.name)
       = block.map (fun d => (elimFuncName d).name) := by
-  simp only [elimFuncs]
-  split
-  · rename_i hempty
-    rw [List.isEmpty_iff.mp hempty]
-    rfl
-  · have hzip : ∀ l : List TyIdentifier, block.length ≤ l.length →
-        (block.zip l).map (fun p => (elimFuncName p.1).name) =
-          block.map (fun d => (elimFuncName d).name) := by
-      intro l hlen
-      conv => rhs; rw [← List.map_fst_zip hlen, List.map_map]
-      rfl
-    rw [List.map_map]
-    refine (List.map_congr_left ?_).trans
-      (hzip _ (Nat.le_of_eq (freshTypeArgs_length _ _).symm))
-    intro p _
-    rfl
+  apply List.ext_getElem (by simp [elimFuncs])
+  intro n _ _
+  simp [elimFuncs]
 
 /-! ### The datatype's own type -/
 
@@ -919,11 +917,9 @@ private theorem freeVars_genRecTy {IDMeta : Type}
 /-- Each (index, constructor) pair in the block's constructor listing has an
     in-range index whose datatype has that constructor. -/
 theorem mem_blockConstrs {IDMeta : Type} (block : MutualDatatype IDMeta)
-    (dtIdx : Nat) (c : LConstr IDMeta)
-    (h : (dtIdx, c) ∈
-      (block.mapIdx (fun i d => d.constrs.map (fun c => (i, c)))).flatten) :
+    (dtIdx : Nat) (c : LConstr IDMeta) (h : (dtIdx, c) ∈ blockConstrs block) :
     ∃ hlt : dtIdx < block.length, c ∈ (block[dtIdx]'hlt).constrs := by
-  simp only [List.mem_flatten, List.mem_mapIdx] at h
+  simp only [blockConstrs, List.mem_flatten, List.mem_mapIdx] at h
   obtain ⟨_, ⟨i, hi, rfl⟩, hp⟩ := h
   obtain ⟨c', hc', ⟨⟩⟩ := List.mem_map.mp hp
   exact ⟨hi, hc'⟩
@@ -1127,11 +1123,8 @@ theorem genBlockFactory_constrsNotBool [BEq T.Identifier] {block : MutualDatatyp
     simp only [List.mem_append, List.mem_flatMap, List.mem_map, elimFuncs, testerFunc,
       destructorFuncs, unsafeDestructorFuncs, mkDestructorFunc, List.mem_mapIdx] at hfn
     rcases hfn with (((hfn | hfn) | hfn) | hfn) | hfn
-    · split at hfn
-      · simp at hfn
-      · simp only [List.mem_map] at hfn
-        obtain ⟨_, -, rfl⟩ := hfn
-        simp at hc
+    · obtain ⟨_, _, rfl⟩ := hfn
+      simp at hc
     · obtain ⟨d, hd, c, -, rfl⟩ := hfn
       exact subst_dataDefault_ne_bool (hname d hd)
     all_goals grind

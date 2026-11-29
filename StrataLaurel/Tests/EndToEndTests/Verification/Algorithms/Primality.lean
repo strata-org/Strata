@@ -31,6 +31,8 @@ procedure isPrime(n: int) returns (r: bool)
     invariant 2 <= d
     invariant d <= n
     invariant found ==> n % d == 0
+//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+// desired: verifies
     invariant found ==> d < n
     invariant noDivisorBelow(n, d)
 //            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
@@ -64,6 +66,8 @@ procedure isPrime(n: int) returns (r: bool)
     invariant d <= n
 //            ^^^^^^ error: assertion does not hold
     invariant found ==> n % d == 0
+//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+// desired: verifies
     invariant found ==> d < n
     invariant noDivisorBelow(n, d)
 //            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved

@@ -57,59 +57,6 @@ info: true
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: isEven_terminates_0
-Property: assert
-Obligation:
-(forall x : MyNat ::  { MyNat..adtRank(x) }
-  int.ge(MyNat..adtRank(x), 0)) ==> (forall pred : MyNat ::  { MyNat..adtRank(Succ(pred)) }
-  int.lt(MyNat..adtRank(pred), MyNat..adtRank(Succ(pred)))) ==> (forall x : MyNat ::  { MyNat..adtRank(x) }
-  !(MyNat..isZero(x)) ==> int.ge(MyNat..adtRank(x), 1)) ==> !(MyNat..isZero(n@1)) ==> int.lt(MyNat..adtRank(MyNat..pred(n@1)), MyNat..adtRank(n@1))
-
-Label: isOdd_terminates_0
-Property: assert
-Obligation:
-(forall x : MyNat ::  { MyNat..adtRank(x) }
-  int.ge(MyNat..adtRank(x), 0)) ==> (forall pred : MyNat ::  { MyNat..adtRank(Succ(pred)) }
-  int.lt(MyNat..adtRank(pred), MyNat..adtRank(Succ(pred)))) ==> (forall x : MyNat ::  { MyNat..adtRank(x) }
-  !(MyNat..isZero(x)) ==> int.ge(MyNat..adtRank(x), 1)) ==> !(MyNat..isZero(n@2)) ==> int.lt(MyNat..adtRank(MyNat..pred(n@2)), MyNat..adtRank(n@2))
-
-Label: isEven_body_calls_MyNat..pred_0
-Property: assert
-Obligation:
-!(MyNat..isZero(n@3)) ==> MyNat..isSucc(n@3)
-
-Label: isOdd_body_calls_MyNat..pred_0
-Property: assert
-Obligation:
-!(MyNat..isZero(n@4)) ==> MyNat..isSucc(n@4)
-
-Label: zeroEven
-Property: assert
-Obligation:
-true
-
-Label: zeroNotOdd
-Property: assert
-Obligation:
-true
-
-Label: oneOdd
-Property: assert
-Obligation:
-true
-
-Label: oneNotEven
-Property: assert
-Obligation:
-true
-
-Label: TestMutual_ensures_0
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: isEven_terminates_0

@@ -18,8 +18,6 @@ constrained int32 = x: int where -2147483648 <= x && x <= 2147483647 witness 0
 procedure fact(n: int): int;
 
 procedure factorial(n: int) returns (r: int32)
-//                                      ^^^^^ error: postcondition could not be proved
-// desired: verifies
   requires 0 <= n
   requires n <= 12
   requires fact(0) == 1

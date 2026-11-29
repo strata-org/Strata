@@ -130,16 +130,17 @@ spec {
 };
 #end
 
-/-- info: program Core;
+/--
+info: program Core;
 
 procedure P ()
 {
-  var $__cse.0 : bool := int.ge(x@1, 0);
-  assume [P_requires_0]: $__cse.0;
-  assert [assert_0]: $__cse.0;
+  assume [P_requires_0]: int.ge(x@0, 0);
+  assert [assert_0]: int.ge(x@0, 0);
 };
 
-hasObligationForm: true -/
+hasObligationForm: true
+-/
 #guard_msgs in
 #eval runDefault oneObligationPgm
 

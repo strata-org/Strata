@@ -1337,9 +1337,10 @@ def litGuard : Statements := [ite' tt' [assert' "t" (gt (iv "x") (int 0))]
   [assert' "e" (gt (iv "x") (int 1))], assert' "a" (gt (iv "x") (int 2))]
 #guard match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
     (proc ["x"] litGuard) litGuard with
-  | .ok (_, _, so) => so.defs.any fun (_, v) => match v with
-    | .lit (.const _ (.boolConst true)) _ _ => true
-    | _ => false
+  | .ok (_, _, so) =>
+    so.defs.map (fun ((k, v) : Expression.Ident × SVal Expression) => (k.name, match v with
+      | .lit (.const _ (.boolConst true)) (.forAll [] (.tcons "bool" [])) (some m) => some m.name
+      | _ => none)) == [("g@0", some "g@1"), ("r@1", some "r@2")]
   | .error _ => false
 
 /-! ## Tree form -/

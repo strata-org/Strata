@@ -61,18 +61,6 @@ procedure test (h : Heap, ref : Ref, |field| : Field)
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: assert_0
-Property: assert
-Assumptions:
-axiom_0: forall m : (Map Field int) :: forall okk : Field :: forall kk : Field :: forall vv : int :: !(okk == kk) ==> m[okk] == (m[kk:=vv])[okk]
-axiom_1: forall m : (Map Field int) :: forall kk : Field :: forall vv : int :: (m[kk:=vv])[kk] == vv
-axiom_2: forall m : (Map Ref (Map Field int)) :: forall okk : Ref :: forall kk : Ref :: forall vv : (Map Field int) :: !(okk == kk) ==> m[okk] == (m[kk:=vv])[okk]
-axiom_3: forall m : (Map Ref (Map Field int)) :: forall kk : Ref :: forall vv : (Map Field int) :: (m[kk:=vv])[kk] == vv
-Obligation:
-((h@1[ref@1:=(h@1[ref@1])[|field@1|:=int.add((h@1[ref@1])[|field@1|], 1)]])[ref@1])[|field@1|] == int.add((h@1[ref@1])[|field@1|], 1)
-
 ---
 info:
 Obligation: assert_0

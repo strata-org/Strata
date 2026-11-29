@@ -162,9 +162,9 @@ example {s args v w} (hargs : EvalExpressions s.env.factory s.env.store
       { cmds := [], transfer := .finish .empty } = [] := fun _ => (rfl)
   have hrun : RunBody bumpCtx bump ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩ []
       (.returned ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩) := by
-    refine .returned rfl (.step _ [] _ [] _ (.fetch rfl) ?_)
+    refine .returned rfl (.step _ [] _ [] _ (.base (.fetch rfl)) ?_)
     rw [hcmds]
-    exact .step _ [] _ [] _ .finish (.refl _)
+    exact .step _ [] _ [] _ (.base .finish) (.refl _)
   have hup : UpdateStates s.env.store [gId] [v] (s.env.store.update gId v) :=
     .update_some (.update hw (by simp [SemanticStore.update]) fun y hy => by
       simp [SemanticStore.update, Ne.symm hy]) .update_none

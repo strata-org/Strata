@@ -45,13 +45,6 @@ def runAndCheckForSMTFiles : IO Unit := do
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: Test_ensures_0
-Property: assert
-Obligation:
-true
-
 Number of `.smt2` files: 1
 -/
 #guard_msgs in

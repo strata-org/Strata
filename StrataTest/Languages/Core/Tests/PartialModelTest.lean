@@ -51,7 +51,7 @@ info: Obligation: sum
 Property: assert
 Result: ❌ fail
 Model: (partial; no value for y@1)
-(x@1, 7)
+(x@0, 7)
 -/
 #guard_msgs in
 #eval report twoVars firstVarOnly
@@ -68,7 +68,7 @@ info: Obligation: sum
 Property: assert
 Result: ❌ fail
 Model:
-(x@1, 7) (y@1, 7)
+(x@0, 7) (y@1, 7)
 -/
 #guard_msgs in
 #eval report twoVars everyVar
@@ -84,11 +84,15 @@ private def reportSarif (p : StrataDDM.Program) (mk : Core.MkDischargeFn) : IO U
       IO.println (Core.Sarif.vcResultToSarifResult .deductive {} r).message.text
   | .error e => IO.println s!"error: {e}"
 
-/-- info: Can be false and is reachable, unknown if always false with counterexample: (x@1, 7) (partial; no value for y@1) -/
+/--
+info: Can be false and is reachable, unknown if always false with counterexample: (x@0, 7) (partial; no value for y@1)
+-/
 #guard_msgs in
 #eval reportSarif twoVars firstVarOnly
 
-/-- info: Can be false and is reachable, unknown if always false with counterexample: (x@1, 7) (y@1, 7) -/
+/--
+info: Can be false and is reachable, unknown if always false with counterexample: (x@0, 7) (y@1, 7)
+-/
 #guard_msgs in
 #eval reportSarif twoVars everyVar
 
@@ -135,7 +139,9 @@ private def reportSarifFull (p : StrataDDM.Program) (mk : Core.MkDischargeFn) : 
       IO.println (Core.Sarif.vcResultToSarifResult .deductive {} r).message.text
   | .error e => IO.println s!"error: {e}"
 
-/-- info: True or false depending on inputs (true: (x@1, 7), false: (y@1, 7)) (partial; the true model has no value for y@1; the false model has no value for x@1) -/
+/--
+info: True or false depending on inputs (true: (x@0, 7), false: (y@1, 7)) (partial; the true model has no value for y@1; the false model has no value for x@0)
+-/
 #guard_msgs in
 #eval reportSarifFull twoVars splitModels
 
@@ -195,7 +201,9 @@ private def negRational : Core.MkDischargeFn := fun _ _ _ vars _ _ _ _ _ =>
     let model := (vars.take 1).flatMap fun (v, _) => pairs.map fun (_, t) => (v, t)
     pure (.ok (.unknown, .sat model, Strata.SMT.EncoderState.init))
 
-/-- info: Can be false and is reachable, unknown if always false with counterexample: (r@1, real.neg(2.5)) -/
+/--
+info: Can be false and is reachable, unknown if always false with counterexample: (r@0, real.neg(2.5))
+-/
 #guard_msgs in
 #eval reportSarif realVar negRational
 

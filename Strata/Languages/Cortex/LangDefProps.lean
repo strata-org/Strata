@@ -168,6 +168,7 @@ private theorem bridge_fwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
     intro d ρ' hc hr
     cases hr with
     | atBlock t ρ =>
+      obtain ⟨hs⟩ := hs
       cases hs with
       | fetch hl =>
         rw [hb] at hl
@@ -182,15 +183,19 @@ private theorem bridge_fwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
       cases cs with
       | cons c cs =>
         cases hs with
-        | cmd_normal hev =>
-          cases hev with
-          | base hev hsafe =>
-            obtain ⟨τ, rfl, hτ⟩ := ih hc (.inBlock t cs tr _)
-            exact ⟨_ ++ τ, List.map_append.symm, .step _ _ _ _ _ (.step_cmd ⟨hev, hsafe⟩) hτ⟩
+        | base hs =>
+          cases hs with
+          | step_cmd hev =>
+            cases hev with
+            | baseState hst hsafe =>
+              obtain ⟨σ', hev, rfl⟩ := evalCState_iff.1 hst
+              obtain ⟨τ, rfl, hτ⟩ := ih hc (.inBlock t cs tr _)
+              exact ⟨_ ++ τ, List.map_append.symm, .step _ _ _ _ _ (.step_cmd ⟨hev, hsafe⟩) hτ⟩
         | cmd_caught hev | cmd_uncaught_throws hev | cmd_uncaught_nothrows hev => cases hev
       | nil =>
         cases tr with
         | condGoto e lt lf md =>
+          obtain ⟨hs⟩ := hs
           cases hs with
           | goto_true hv =>
             obtain ⟨τ, rfl, hτ⟩ := ih hc (.atBlock lt ρ)
@@ -199,14 +204,15 @@ private theorem bridge_fwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
             obtain ⟨τ, rfl, hτ⟩ := ih hc (.atBlock lf ρ)
             exact ⟨[] ++ τ, rfl, .step _ _ _ _ _ (.goto_false hv) hτ⟩
         | finish md =>
-          cases hs
+          obtain ⟨⟨⟩⟩ := hs
           obtain ⟨τ, rfl, hτ⟩ := ih hc (.returned ρ)
           refine ⟨[] ++ τ, ?_, .step _ _ _ _ _ .finish hτ⟩
           simp [ensuresEvents, he]
     | returned ρ =>
-      cases hs
-      exact ih hc (.terminal ρ)
-    | terminal => cases hs
+      cases hs with
+      | base hs => cases hs
+      | close => exact ih hc (.terminal ρ)
+    | terminal => cases hs with | base hs => cases hs
 
 /-- A CFG run to `.terminal` over `eraseCFG Γ g` has a corresponding Cortex run over
 `liftCFG g`, with no postconditions, whose trace wraps the CFG trace. -/
@@ -231,7 +237,7 @@ private theorem bridge_bwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
           Option.map_eq_some_iff.1 ((lookup_map_snd (eraseBlock Γ _) t _).symm.trans hl)
         have hl' : List.lookup t fr.body.cfg.blocks = some (liftBlock b) :=
           hb ▸ (lookup_map_snd liftBlock t g.blocks).trans (congrArg _ hb')
-        have hstep := StepCortex.fetch (Γ := Γ) (EvalCmd := EvalIRCmd Γ) (s := ⟨ρ, h⟩) hl'
+        have hstep : StepCortex Γ (EvalIRCmd Γ) _ _ _ := .base (.fetch (s := ⟨ρ, h⟩) hl')
         rw [blockCmds_liftBlock hx, hv] at hstep
         exact .step _ _ _ _ _ hstep (ih hc (.inBlock t _ b.transfer ρ))
     | inBlock t cs tr ρ =>
@@ -240,17 +246,19 @@ private theorem bridge_bwd {Γ g fr h} (hb : fr.body.cfg = liftCFG g) (he : fr.e
         cases hs with
         | step_cmd hev =>
           exact List.map_append ▸
-            .step _ _ _ _ _ (.cmd_normal (.base hev.1 hev.2)) (ih hc (.inBlock t cs tr _))
+            .step _ _ _ _ _ (.base (.step_cmd (.base hev.1 hev.2))) (ih hc (.inBlock t cs tr _))
       | nil =>
         cases tr with
         | condGoto e lt lf md =>
           cases hs with
-          | goto_true hv => exact .step _ _ _ _ _ (.goto_true hv) (ih hc (.atBlock lt ρ))
-          | goto_false hv => exact .step _ _ _ _ _ (.goto_false hv) (ih hc (.atBlock lf ρ))
+          | goto_true hv => exact .step _ _ _ _ _ (.base (.goto_true hv)) (ih hc (.atBlock lt ρ))
+          | goto_false hv => exact .step _ _ _ _ _ (.base (.goto_false hv)) (ih hc (.atBlock lf ρ))
         | finish md =>
           cases hs
           have hens : ensuresEvents Γ fr ⟨ρ, h⟩ = [] := by simp [ensuresEvents, he]
-          exact .step _ _ _ _ _ (hens ▸ StepCortex.finish (EvalCmd := EvalIRCmd Γ))
+          exact .step _ _ _ _ _
+            (hens ▸ StepCortex.base (EvalCmd := EvalIRCmd Γ)
+              (.finish (fr := fr) (s := CState.mk ρ h)))
             (ih hc (.returned ρ))
     | returned => cases hs
     | terminal => cases hs

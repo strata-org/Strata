@@ -33,6 +33,9 @@ lemma [L1]: forall x : int :: P(x);
 lemma [L2]: P(3);
 #end
 
+/-- The quiet options of `--vcgen symbolic`. -/
+private def symQuiet : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen := .symbolic }
+
 private def verdicts (o : Core.VerifyOptions) : IO Unit := do
   for r in ← Strata.Core.verify pgm (options := o) do
     IO.println s!"{r.obligation.label}: {r.formatOutcome}"
@@ -43,7 +46,7 @@ L1: ❌ fail
 L2: ❌ fail
 -/
 #guard_msgs in
-#eval verdicts .quiet
+#eval verdicts symQuiet
 
 /--
 info: L0: ✅ pass
@@ -59,7 +62,7 @@ L1: ❌ fail
 L2: ❌ fail
 -/
 #guard_msgs in
-#eval verdicts { Core.VerifyOptions.quiet with incremental := true }
+#eval verdicts { symQuiet with incremental := true }
 
 /--
 info: L0: ✅ pass
@@ -67,7 +70,7 @@ L1: ❌ fail
 L2: ❌ fail
 -/
 #guard_msgs in
-#eval verdicts { Core.VerifyOptions.quiet with symExec := some .never }
+#eval verdicts { symQuiet with vcgen := .symexec .never }
 
 /--
 info: L0: ✅ pass
@@ -75,16 +78,16 @@ L1: ❌ fail
 L2: ❌ fail
 -/
 #guard_msgs in
-#eval verdicts { Core.VerifyOptions.quiet with symExec := some .always }
+#eval verdicts { symQuiet with vcgen := .symexec .always }
 
 /-- The proof-obligation modes: symbolic evaluation, `--vcgen wp`, `--incremental`, and
     `--vcgen symexec` both per path and with paths merged. -/
 private def allModes : List (String × Core.VerifyOptions) :=
-  [("symbolic", .quiet),
-   ("wp", { Core.VerifyOptions.quiet with vcgen := .wp }),
-   ("incremental", { Core.VerifyOptions.quiet with incremental := true }),
-   ("symexec:per-path", { Core.VerifyOptions.quiet with symExec := some .never }),
-   ("symexec:merged", { Core.VerifyOptions.quiet with symExec := some .always })]
+  [("symbolic", symQuiet),
+   ("wp", Core.VerifyOptions.quiet),
+   ("incremental", { symQuiet with incremental := true }),
+   ("symexec:per-path", { symQuiet with vcgen := .symexec .never }),
+   ("symexec:merged", { symQuiet with vcgen := .symexec .always })]
 
 /-- Prints, for each of `allModes`, one line `mode: ` followed by `label verdict` for every
     obligation of `p`, the verdict being `proved`, `failed` or `unknown`. -/

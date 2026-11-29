@@ -1192,13 +1192,13 @@ theorem embedCFGConfig_stepCFGE
     StepCFGE P (EvalCmdExtE π) (embedCFGConfig c) tr (embedCFGConfig c') := by
   cases h with
   | step_cmd hcmd =>
-      exact StepCFGE.step_cmd (EvalCmdExtE.cmd_sem hcmd)
+      exact StepCFGStateE.step_cmd (EvalCmdExtE.cmd_sem hcmd)
   | fetch hlookup =>
-      refine StepCFGE.fetch (b := embedDetBlock _) ?_
+      refine StepCFGStateE.fetch (b := embedDetBlock _) ?_
       rw [lookup_embedCFG_blocks, hlookup]; rfl
-  | goto_true hcond => exact StepCFGE.goto_true hcond
-  | goto_false hcond => exact StepCFGE.goto_false hcond
-  | finish => exact StepCFGE.finish
+  | goto_true hcond => exact StepCFGStateE.goto_true hcond
+  | goto_false hcond => exact StepCFGStateE.goto_false hcond
+  | finish => exact StepCFGStateE.finish
 
 /-- The CFG forward bridge carries a whole base CFG run forward, preserving its
 trace. -/

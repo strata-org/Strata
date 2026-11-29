@@ -19,7 +19,12 @@ public section
 Small, transformation-agnostic store lemmas shared across the
 structured-to-unstructured passes (`projectStore_undef_at`).  They depend only on
 the base statement semantics, so they sit below every pass-specific correctness
-proof. -/
+proof.
+
+`Core.Transform.recordIdentPrefixes_run` and `Core.Transform.withClaimedPrefixes_run` reduce a
+successful run of a pass that records or claims name prefixes to a run of the pass itself, with
+the same declarations; `Core.Transform.recordIdentPrefixes_run_of_run` goes the other way.
+Pipeline-phase correctness proofs use them. -/
 
 
 namespace Imperative
@@ -56,6 +61,8 @@ state satisfying `Q`). Key results:
 - `runProgram_postGen`, `runProgramUntil_postGen` — the same, following the generator state,
   so that a transformation can show that the names it draws in different passes differ; the
   two results above are their instances.
+- `Post.forIn_list`, `Post.forIn_loop`, `Post.mapM`, `Post.filterMapM` — `Post` through `for`
+  loops over lists, `while` loops (with a decreasing measure), `mapM` and `filterMapM`.
 
 - `freshenTypeArgsSubst_fresh` — every type in the substitution's range is a
   nullary type constant with a fresh `<prefix>_<n>` name, present in the output
@@ -206,6 +213,77 @@ theorem Post.loop {β : Type} {f : Unit → β → CoreTransformM (ForInStep β)
     cases r with
     | done b' => exact Post.pure hr
     | yield b' => exact ih b' (by have := hr.2; omega) hr.1
+
+/-- `for x in xs` preserves an invariant `I` of its accumulator: if `I init` holds and,
+    for every element `x` of `xs` and accumulator `b` with `I b`, every successful run of
+    the body returns a step whose accumulator satisfies `I`, every successful run of the
+    loop returns an accumulator satisfying `I`. -/
+theorem Post.forIn_list {α β : Type} (xs : List α) {init : β}
+    {f : α → β → CoreTransformM (ForInStep β)} (I : β → Prop) (hinit : I init)
+    (hstep : ∀ x ∈ xs, ∀ b, I b → Post (f x b) (fun r => I r.value)) :
+    Post (ForIn.forIn xs init f) I := by
+  induction xs generalizing init with
+  | nil => exact .pure hinit
+  | cons x _ ih =>
+    rw [List.forIn_cons]
+    exact .bind (hstep x (.head _) _ hinit) fun
+      | .done _, hr => .pure hr
+      | .yield _, hr => ih hr fun y hy => hstep y (.tail _ hy)
+
+/-- If, for every element `x` of `xs`, every successful run of `f x` returns `none` or a
+    value satisfying `P`, every successful run of `xs.filterMapM f` returns a list whose
+    elements all satisfy `P`. -/
+theorem Post.filterMapM {α β : Type} (xs : List α) {f : α → CoreTransformM (Option β)}
+    (P : β → Prop) (hf : ∀ x ∈ xs, Post (f x) (fun o => ∀ y, o = some y → P y)) :
+    Post (xs.filterMapM f) (fun ys => ∀ y ∈ ys, P y) := by
+  induction xs with
+  | nil => exact .pure nofun
+  | cons x _ ih =>
+    rw [List.filterMapM_cons]
+    have hrest := ih fun y hy => hf y (.tail _ hy)
+    exact .bind (hf x (.head _)) fun
+      | none, _ => hrest
+      | some _, _ => .bind hrest fun _ _ => .pure (by grind)
+
+/-- If every successful run of `f x` returns a value related to `x` by `R`, every
+    successful run of `xs.mapM f` returns a list related to `xs` elementwise by `R`
+    (`List.Rel₂ R`). -/
+theorem Post.mapM {α β : Type} {f : α → CoreTransformM β} (R : α → β → Prop)
+    (hf : ∀ x, Post (f x) (R x)) :
+    ∀ xs : List α, Post (xs.mapM f) (List.Rel₂ R xs) := fun xs => by
+  induction xs with
+  | nil => exact .pure .nil
+  | cons x xs ih =>
+    simp only [List.mapM_cons, bind_pure_comp]
+    exact .bind (hf x) fun y hy => .bind ih fun _ hys => .pure (.cons hy hys)
+
+/-- A `while` loop (`Loop.forIn`): let `I init` hold, and let every successful run of an
+    iteration from an accumulator `b` with `I b` either stop with an accumulator
+    satisfying `J`, or continue with an accumulator satisfying `I` whose measure `μ` is
+    smaller than `μ b`.  Then every successful run of the loop returns an accumulator
+    satisfying `J`. -/
+theorem Post.forIn_loop {β : Type} {init : β}
+    {f : Unit → β → CoreTransformM (ForInStep β)} (I J : β → Prop) (μ : β → Nat)
+    (hinit : I init)
+    (hstep : ∀ b, I b → Post (f () b) (fun r => match r with
+      | .done b' => J b'
+      | .yield b' => I b' ∧ μ b' < μ b)) :
+    Post (ForIn.forIn Lean.Loop.mk init f) J := by
+  have hne : Nonempty β := ⟨init⟩
+  suffices H : ∀ n b, μ b = n → I b → Post (repeatM (fun b => do
+      match ← f () b with
+      | .done i => .pure (.inr i)
+      | .yield i => .pure (.inl i)) b) J from
+    H _ _ rfl hinit
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro b hμ hb
+    rw [repeatM.Internal.eq_of_monadTail]
+    exact .bind (Q₁ := fun x => match x with | .inl a => I a ∧ μ a < μ b | .inr c => J c)
+      (.bind (hstep b hb) fun r hr => by cases r <;> exact .pure hr) fun
+        | .inl a, hr => ih _ (hμ ▸ hr.2) a rfl hr.1
+        | .inr _, hr => .pure hr
 
 /-! ## Successful runs and the generator state
 
@@ -645,6 +723,9 @@ theorem runProgramUntil_post {f : Statement → CoreTransformM (Option (List Sta
 variable (prefixStr : String)
 
 variable (taken : Std.HashSet String)
+-- The prefix call elimination's temporaries carry (`CallElim.callElimPrefix` in the pass); the
+-- freshness results below hold for any.
+variable {pfx : String}
 
 /-- A name `CoreGenState.gen` draws at the prefix `prefixStr` has the `<prefix>_<n>` shape. -/
 private theorem gen_form (γ : CoreGenState) :
@@ -841,28 +922,28 @@ private theorem mapM_fresh_spec {α : Type} (g : α → CoreGenM Expression.Iden
 /-- The argument temporaries `genArgExprIdents` draws are pairwise distinct, new, and not in
     `taken`. -/
 private theorem genArgExprIdents_spec (k : Nat) {γ γ' : CoreGenState} {ns : List Expression.Ident}
-    (hwf : γ.WF) (h : genArgExprIdents taken k γ = (ns, γ')) :
+    (hwf : γ.WF) (h : genArgExprIdents pfx taken k γ = (ns, γ')) :
     γ'.WF ∧ γ.generated ⊆ γ'.generated ∧ ns.Nodup ∧
       ∀ n ∈ ns, n ∈ γ'.generated ∧ n ∉ γ.generated ∧ n.name ∉ taken :=
-  mapM_fresh_spec taken (fun _ => genArgExprIdent taken)
+  mapM_fresh_spec taken (fun _ => genArgExprIdent pfx taken)
     (fun _ _ _ _ hwf h => genTempIdent_spec taken _ _ hwf h) _ hwf h
 
 /-- The output temporaries `genOutExprIdents` draws are pairwise distinct, new, and not in
     `taken`. -/
 private theorem genOutExprIdents_spec (idents : List Expression.Ident) {γ γ' : CoreGenState}
-    {ns : List Expression.Ident} (hwf : γ.WF) (h : genOutExprIdents taken idents γ = (ns, γ')) :
+    {ns : List Expression.Ident} (hwf : γ.WF) (h : genOutExprIdents pfx taken idents γ = (ns, γ')) :
     γ'.WF ∧ γ.generated ⊆ γ'.generated ∧ ns.Nodup ∧
       ∀ n ∈ ns, n ∈ γ'.generated ∧ n ∉ γ.generated ∧ n.name ∉ taken :=
-  mapM_fresh_spec taken (genOutExprIdent taken)
+  mapM_fresh_spec taken (genOutExprIdent pfx taken)
     (fun _ _ _ _ hwf h => genTempIdent_spec taken _ _ hwf h) _ hwf h
 
 /-- The `old` variables `genOldExprIdents` draws are pairwise distinct, new, and not in
     `taken`. -/
 private theorem genOldExprIdents_spec (idents : List Expression.Ident) {γ γ' : CoreGenState}
-    {ns : List Expression.Ident} (hwf : γ.WF) (h : genOldExprIdents taken idents γ = (ns, γ')) :
+    {ns : List Expression.Ident} (hwf : γ.WF) (h : genOldExprIdents pfx taken idents γ = (ns, γ')) :
     γ'.WF ∧ γ.generated ⊆ γ'.generated ∧ ns.Nodup ∧
       ∀ n ∈ ns, n ∈ γ'.generated ∧ n ∉ γ.generated ∧ n.name ∉ taken :=
-  mapM_fresh_spec taken (genOldExprIdent taken)
+  mapM_fresh_spec taken (genOldExprIdent pfx taken)
     (fun _ _ _ _ hwf h => genTempIdent_spec taken _ _ hwf h) _ hwf h
 
 /-- Names drawn in two consecutive runs, each giving pairwise distinct names new to its input
@@ -888,9 +969,9 @@ private theorem fresh_append {γ γ1 γ2 : CoreGenState} {ns1 ns2 : List Express
     pairwise distinct, new to the generator, and none is in `taken`. -/
 theorem callElimTemps_spec (k : Nat) (outs olds : List Expression.Ident)
     {γ γ1 γ2 γ3 : CoreGenState} {as os ds : List Expression.Ident} (hwf : γ.WF)
-    (ha : genArgExprIdents taken k γ = (as, γ1))
-    (ho : genOutExprIdents taken outs γ1 = (os, γ2))
-    (hd : genOldExprIdents taken olds γ2 = (ds, γ3)) :
+    (ha : genArgExprIdents pfx taken k γ = (as, γ1))
+    (ho : genOutExprIdents pfx taken outs γ1 = (os, γ2))
+    (hd : genOldExprIdents pfx taken olds γ2 = (ds, γ3)) :
     γ3.WF ∧ (as ++ os ++ ds).Nodup ∧ ∀ n ∈ as ++ os ++ ds, n ∉ γ.generated ∧ n.name ∉ taken := by
   obtain ⟨hwf1, hsub1, hnd1, h1⟩ := genArgExprIdents_spec taken k hwf ha
   obtain ⟨hwf2, hsub2, hnd2, h2⟩ := genOutExprIdents_spec taken outs hwf1 ho
@@ -921,6 +1002,76 @@ theorem createInitVars_eq_cmds
     createInitVars trips md = (createInitVarCmds trips md).map .cmd := by
   simp only [createInitVars, createInitVarCmds, List.map_map]
   congr 1
+
+/-- A successful run of `recordIdentPrefixes` is a run of `t` with the same declarations: only
+    the recorded prefixes of the output differ. -/
+theorem recordIdentPrefixes_run {pfxs : List String} {p : Program}
+    {t : CoreTransformM (Bool × Program)} {s s' : CoreTransformState} {changed : Bool}
+    {out : Program}
+    (h : (recordIdentPrefixes pfxs p t).run s = (.ok (changed, out), s')) :
+    ∃ out₀, t.run s = (.ok (changed, out₀), s') ∧
+      out = out₀.addIdentPrefixes (p.knownIdentPrefixes ++ pfxs) := by
+  unfold recordIdentPrefixes at h
+  rcases ht : t.run s with ⟨_ | ⟨c, o⟩, σ⟩ <;>
+    simp_all only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure,
+      StateT.bind, ExceptT.bindCont, StateT.pure]
+  · cases h
+  · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    exact ⟨o, rfl, rfl⟩
+
+/-- A property of the output program that holds after every run of `t` holds after every run of
+    `recordIdentPrefixes`, when recording prefixes keeps it. -/
+theorem Post.recordIdentPrefixes {pfxs : List String} {p : Program}
+    {t : CoreTransformM (Bool × Program)} {Q : Program → Prop} (h : Post t fun r => Q r.2)
+    (hQ : ∀ q pfxs, Q q → Q (q.addIdentPrefixes pfxs)) :
+    Post (Transform.recordIdentPrefixes pfxs p t) fun r => Q r.2 := fun _ _ _ hr => by
+  obtain ⟨_, ht, hout⟩ := recordIdentPrefixes_run (s := _) (s' := _) hr
+  exact hout ▸ hQ _ _ (h _ _ _ ht)
+
+/-- When `t` succeeds, so does `recordIdentPrefixes`, with the prefixes added to its output. -/
+theorem recordIdentPrefixes_run_of_run {pfxs : List String} {p : Program}
+    {t : CoreTransformM (Bool × Program)} {s s' : CoreTransformState} {changed : Bool}
+    {out : Program} (h : t.run s = (.ok (changed, out), s')) :
+    (recordIdentPrefixes pfxs p t).run s =
+      (.ok (changed, out.addIdentPrefixes (p.knownIdentPrefixes ++ pfxs)), s') := by
+  unfold recordIdentPrefixes
+  simp only [ExceptT.run] at h
+  simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure, StateT.bind,
+    ExceptT.bindCont, StateT.pure, h]
+
+/-- A successful run of `withClaimedPrefixes` is a run of `t` at whether the prefixes `pfxs` are
+    free among the prefixes `known` it read (the recorded ones of `p` when the state trusts them,
+    `Program.knownIdentPrefixes`, or those collected from `p`), from a state that may hold one
+    more warning, with the same declarations. -/
+theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Program}
+    {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
+    {s s' : CoreTransformState} {changed : Bool} {out : Program}
+    (h : (withClaimedPrefixes pass pfxs p t recorded).run s = (.ok (changed, out), s')) :
+    ∃ known s₀ out₀,
+      (t (Strata.Name.prefixesFree known pfxs)).run s₀ = (.ok (changed, out₀), s') ∧
+      out = out₀.addIdentPrefixes (known ++ recorded changed out₀) := by
+  unfold withClaimedPrefixes at h
+  simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure,
+      StateT.bind, ExceptT.bindCont, get, getThe,
+      MonadStateOf.get, StateT.get, ExceptT.lift, liftM, monadLift,
+      modify, modifyGet, MonadStateOf.modifyGet,
+      MonadLift.monadLift, Functor.map, StateT.map] at h
+  generalize (if s.identPrefixesTrusted = true then p.knownIdentPrefixes
+    else p.collectIdentPrefixes) = known at h
+  refine ⟨known, ?_⟩
+  cases hfree : Strata.Name.prefixesFree known pfxs <;>
+    simp only [hfree, ↓reduceIte, Bool.false_eq_true, StateT.bind, StateT.map, StateT.modifyGet,
+      ExceptT.bindCont, pure_bind] at h
+  · generalize hr : t false _ = r at h
+    obtain ⟨_ | ⟨c, o⟩, σ⟩ := r
+    · cases h
+    · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+      exact ⟨_, o, hr, rfl⟩
+  · generalize hr : t true s = r at h
+    obtain ⟨_ | ⟨c, o⟩, σ⟩ := r
+    · cases h
+    · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+      exact ⟨_, o, hr, rfl⟩
 
 end Transform
 

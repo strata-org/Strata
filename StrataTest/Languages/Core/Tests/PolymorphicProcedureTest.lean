@@ -43,25 +43,13 @@ procedure Test() spec { ensures true; }
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: callElimAssert_Extract_requires_0_2
-Property: assert
-Obligation:
-List..isCons(xs@2)
-
-Label: Test_ensures_0
-Property: assert
-Obligation:
-true
-
 ---
 info:
-Obligation: callElimAssert_Extract_requires_0_2
+Obligation: $__callElimAssert_Extract_requires_0_2
 Property: assert
 Result: ❌ fail
 Model:
-(xs@2, Nil)
+(xs@3, Nil)
 
 Obligation: Test_ensures_0
 Property: assert
@@ -94,22 +82,6 @@ procedure Test() spec { ensures true; }
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: assert_0
-Property: assert
-Assumptions:
-callElimPost_MkCons_ensures_0_2: List..isCons(r@2)
-Obligation:
-List..isCons(r@2)
-
-Label: Test_ensures_0
-Property: assert
-Assumptions:
-callElimPost_MkCons_ensures_0_2: List..isCons(r@2)
-Obligation:
-true
 
 ---
 info:
