@@ -343,11 +343,11 @@ theorem handlerFor_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {refIns refPars : List Core.Expression.Ident} {b b' : Body}
     (hl : lowerBody Γ refIns refPars b = .ok b') (t : Label) (ty : LMonoTy) :
     b'.handlerFor? (Program.unordered Γ').ctx t ty = b.handlerFor? (Program.unordered Γ).ctx t ty := by
-  obtain ⟨hc, -⟩ := run_keeps hrun
+  obtain ⟨hc, hk⟩ := run_keeps hrun
   have hst : (Program.unordered Γ').ctx.isSubtypeTy = (Program.unordered Γ).ctx.isSubtypeTy := by
     funext a b
     exact isSubtypeTy_congr (p := (Program.unordered Γ').ctx) (q := (Program.unordered Γ).ctx) hc
-      rfl rfl a b
+      hk rfl rfl a b
   simp only [Body.handlerFor?, Handler.catches, hst, (lowered_entry hl).2.1]
 
 /-- The summary of a property of the escape of an exception from a command is the same in the

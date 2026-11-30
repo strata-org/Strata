@@ -572,9 +572,10 @@ mutual
     match arrayElem? a.type with
     | none => throw .notAnArray
     | some et =>
-      if isRefTy prog (mono et) then
+      let ct := prog.componentOf et
+      if isRefTy prog (mono ct) then
         let (_, o) ← deref ρ.heap (← evalExpr ρ.factory ρ.store obj)
-        let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type et then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
+        let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type ct then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
         pure ⟨σ', ρ.heap, ρ.next, .normal⟩
       else throw (.elementNotAReference a.type)
   | _, ρ, .throw e _ => do

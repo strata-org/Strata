@@ -900,6 +900,274 @@ stop: 'arrayDefault'
      .init "x" arrA none (at_ 3), .readElem "x" (.var "aa") (.int 0) arrA (at_ 3)] ++
     isInstance "ok" "x" arrA 6))])
 
+/-! ## Element types that stand for a reference type
+
+A constrained type with a `component` is the element type of the arrays whose elements hold
+a reference to an object of the component or to none. The element types here constrain the
+Java prelude's `NullableRef`, whose values are `Null()` and `NonNull` of a reference. Array
+types of such element types are related as the array types of their components are, and the
+store check tests an object against the component. -/
+
+meta def nullable : Ty := .named "NullableRef"
+
+/-- The element type `name`: every `NullableRef`, standing for the reference type `component`. -/
+meta def nullableElem (name : String) (component : Ty) : Constrained :=
+  { name, base := nullable, binder := "$v", constraint := .bool true, witness := some (.op "Null" []),
+    component := some component }
+
+meta def objN : Ty := .named "java.lang.Object?"
+meta def aN : Ty := .named "A?"
+meta def bN : Ty := .named "B?"
+meta def intsN : Ty := .named "int[]?"
+
+/-- `refProgram` with the element types `java.lang.Object?`, `A?` and `B?`, which stand for
+the classes they are named after, and `int[]?`, which stands for `Array bv32`. -/
+meta def nullableProgram (procedures : List Wire.Procedure) (covariantArrays : Bool := true) : Wire.Program :=
+  { refProgram procedures covariantArrays with
+    constrained := [int32, nullableElem "java.lang.Object?" objRef, nullableElem "A?" (.named "A"),
+                    nullableElem "B?" (.named "B"), nullableElem "int[]?" ints],
+    preludes := ["java"] }
+
+/-- Asserts, at the offset given with each, that an array is an instance of a type. The
+arrays are `nb` of type `Array B?`, `na` of type `Array A?`, `ni` of type `Array int[]?`, `nn`
+of type `Array NullableRef` and `b` of type `Array B`. -/
+meta def nullableSubtyping : Wire.Procedure :=
+  entry "nullableSubtyping" ([
+    .init "nb" (.array bN) none (at_ 0), .newArray "nb" bN (.int 1) (at_ 0),
+    .init "na" (.array aN) none (at_ 0), .newArray "na" aN (.int 1) (at_ 0),
+    .init "ni" (.array intsN) none (at_ 0), .newArray "ni" intsN (.int 1) (at_ 0),
+    .init "nn" (.array nullable) none (at_ 0), .newArray "nn" nullable (.int 1) (at_ 0),
+    .init "b" arrB none (at_ 0), .newArray "b" (.named "B") (.int 1) (at_ 0)] ++
+    expectInstance "nb" (.array bN) 1 ++
+    expectInstance "nb" (.array aN) 2 ++
+    expectInstance "nb" (.array objN) 3 ++
+    expectInstance "nb" objRef 4 ++
+    expectInstance "na" (.array bN) 5 ++
+    expectInstance "na" (.array objN) 6 ++
+    expectInstance "ni" (.array objN) 7 ++
+    expectInstance "ni" (.array aN) 8 ++
+    expectInstance "nb" (.array intsN) 9 ++
+    expectInstance "nb" arrA 10 ++
+    expectInstance "b" (.array aN) 11 ++
+    expectInstance "nb" (.array nullable) 12 ++
+    expectInstance "nn" (.array objN) 13 ++
+    expectInstance "nn" (.array nullable) 14)
+
+/-! With covariant arrays, an `Array B?` is an `Array A?` and an `Array java.lang.Object?`,
+since `B` extends `A`, and an `Array A?` is no `Array B?`. The component of `int[]?` is an
+array type, which is a `java.lang.Object` and no `A`. An element type with a component and
+one without are unrelated: an `Array B?` is no `Array A`, an `Array B` no `Array A?`, and
+neither `Array B?` nor `Array NullableRef` is the other. The offsets listed are the tests
+that are false. -/
+
+/--
+info: 5: assertion does not hold
+8: assertion does not hold
+9: assertion does not hold
+10: assertion does not hold
+11: assertion does not hold
+12: assertion does not hold
+13: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [nullableSubtyping])
+
+/-! Without covariant arrays, the tests at offsets 2, 3, 6 and 7 are false as well. -/
+
+/--
+info: 2: assertion does not hold
+3: assertion does not hold
+5: assertion does not hold
+6: assertion does not hold
+7: assertion does not hold
+8: assertion does not hold
+9: assertion does not hold
+10: assertion does not hold
+11: assertion does not hold
+12: assertion does not hold
+13: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [nullableSubtyping] (covariantArrays := false))
+
+/-! Components that are array types are compared through their own components, as deep as
+the chain goes. `X2?` stands for `Array Y2?` and `Y2?` for `B`; `X3?` stands for `Array Y3?`
+and `Y3?` for `A`. So an `Array X2?`, a `B[][]`, is an `Array X3?`, an `A[][]`, and not the
+other way round. `S?` and `T?` each stand for an array of themselves: the comparison of
+`Array S?` with `Array T?` never reaches a type that is no array, and its answer is `false`.
+The offsets listed are the tests that are false. -/
+
+/-- `nullableProgram`'s element types, and `X2?`, `Y2?`, `X3?`, `Y3?`, `S?` and `T?`. -/
+meta def chainProgram (procedures : List Wire.Procedure) : Wire.Program :=
+  let p := nullableProgram procedures
+  { p with constrained := p.constrained ++ [
+      nullableElem "Y2?" (.named "B"), nullableElem "X2?" (.array (.named "Y2?")),
+      nullableElem "Y3?" (.named "A"), nullableElem "X3?" (.array (.named "Y3?")),
+      nullableElem "S?" (.array (.named "S?")), nullableElem "T?" (.array (.named "T?"))] }
+
+meta def componentChains : Wire.Procedure :=
+  entry "componentChains" ([
+    .init "x2" (.array (.named "X2?")) none (at_ 0), .newArray "x2" (.named "X2?") (.int 1) (at_ 0),
+    .init "x3" (.array (.named "X3?")) none (at_ 0), .newArray "x3" (.named "X3?") (.int 1) (at_ 0),
+    .init "s" (.array (.named "S?")) none (at_ 0), .newArray "s" (.named "S?") (.int 1) (at_ 0)] ++
+    expectInstance "x2" (.array (.named "X3?")) 1 ++
+    expectInstance "x3" (.array (.named "X2?")) 2 ++
+    expectInstance "s" (.array (.named "S?")) 3 ++
+    expectInstance "s" (.array (.named "T?")) 4)
+
+/--
+info: 2: assertion does not hold
+4: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret (chainProgram [componentChains])
+
+/-! Every element of a new `Array B?` is `Null()`, the default of `NullableRef`. Held in a
+variable of type `Array java.lang.Object?`, the array is read and written at the element
+type `java.lang.Object?`, and through its own variable at `B?`: a `NonNull` of a `B` written
+through one is read through the other, and a `Null()` is written over it. The assertions
+from offset 20 state the opposite of ones before them. -/
+
+meta def nullableElements : Wire.Procedure :=
+  entry "nullableElements" [
+    .init "nb" (.array bN) none (at_ 1), .newArray "nb" bN (.int 2) (at_ 1),
+    .init "held" (.array objN) (some (.var "nb")) (at_ 2),
+    .init "b" (.named "B") none (at_ 3), .new "b" "B" (at_ 3),
+    .init "d" nullable none (at_ 4), .readElem "d" (.var "held") (.int 1) objN (at_ 4),
+    .writeElem (.var "held") (.int 1) (.op "NonNull" [.var "b"]) objN (at_ 5),
+    .init "x" nullable none (at_ 6), .readElem "x" (.var "nb") (.int 1) bN (at_ 6),
+    .init "y" nullable none (at_ 7), .readElem "y" (.var "held") (.int 0) objN (at_ 7),
+    .writeElem (.var "nb") (.int 1) (.op "Null" []) bN (at_ 8),
+    .init "z" nullable none (at_ 9), .readElem "z" (.var "held") (.int 1) objN (at_ 9),
+    isTrue "defaultIsNull" (.op "isNull" [.var "d"]) 10,
+    isTrue "written" (.eq (.var "x") (.op "NonNull" [.var "b"])) 11,
+    isTrue "writtenObject" (.eq (.op "NullableRef..value!" [.var "x"]) (.var "b")) 12,
+    isTrue "untouched" (.op "isNull" [.var "y"]) 13,
+    isTrue "nullWritten" (.op "isNull" [.var "z"]) 14,
+    isTrue "defaultIsNonNull" (.op "isNonNull" [.var "d"]) 20,
+    isTrue "writeLost" (.op "isNull" [.var "x"]) 21,
+    isTrue "nullLost" (.eq (.var "z") (.op "NonNull" [.var "b"])) 22]
+
+/--
+info: 20: assertion does not hold
+21: assertion does not hold
+22: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [nullableElements])
+
+/-! Without covariant arrays, an `Array B?` is no `Array java.lang.Object?`, and the run ends
+on an interpreter error at the read at that element type. -/
+
+/--
+info: 4: the interpreter fails here: an expression did not evaluate
+error: 'nullableElements': an expression did not evaluate
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [nullableElements] (covariantArrays := false))
+
+/-! The store check tests an object against the component of the array's element type. An
+`A` and a `B` may be stored in an `Array A?`, and a `java.lang.Object` may not; an `A` may
+not be stored in an `Array B?`, whatever the variable that holds the array. Any object, an
+array included, may be stored in an `Array java.lang.Object?`. An `Array int[]?` takes an
+`Array bv32` and no `A`. -/
+
+meta def nullableStoreChecks : Wire.Procedure :=
+  entry "nullableStoreChecks" (refs (
+    [.init "no" (.array objN) none (at_ 3), .newArray "no" objN (.int 1) (at_ 3),
+     .init "na" (.array aN) none (at_ 3), .newArray "na" aN (.int 1) (at_ 3),
+     .init "nb" (.array bN) none (at_ 3), .newArray "nb" bN (.int 1) (at_ 3),
+     .init "ni" (.array intsN) none (at_ 3), .newArray "ni" intsN (.int 1) (at_ 3),
+     .init "i" ints none (at_ 3), .newArray "i" bv32 (.int 1) (at_ 3),
+     .init "held" (.array objN) (some (.var "nb")) (at_ 3)] ++
+    storable "bIntoNa" "b" "na" 4 ++ storable "aIntoNa" "a" "na" 5 ++
+    storable "oIntoNa" "o" "na" 6 ++ storable "aIntoNb" "a" "nb" 7 ++
+    storable "bIntoNb" "b" "nb" 8 ++ storable "oIntoNo" "o" "no" 9 ++
+    storable "nbIntoNo" "nb" "no" 10 ++ storable "aIntoHeld" "a" "held" 11 ++
+    storable "bIntoHeld" "b" "held" 12 ++ storable "iIntoNi" "i" "ni" 13 ++
+    storable "aIntoNi" "a" "ni" 14 ++ storable "iIntoNo" "i" "no" 15 ++ [
+    isTrue "childIntoParentArray" (.var "bIntoNa") 20,
+    isTrue "ownClass" (.var "aIntoNa") 21,
+    isTrue "notParentIntoArray" (.op "Bool.Not" [.var "oIntoNa"]) 22,
+    isTrue "notParentIntoChildArray" (.op "Bool.Not" [.var "aIntoNb"]) 23,
+    isTrue "childIntoChildArray" (.var "bIntoNb") 24,
+    isTrue "objectIntoObjectArray" (.var "oIntoNo") 25,
+    isTrue "arrayIntoObjectArray" (.var "nbIntoNo") 26,
+    isTrue "notParentIntoHeldChildArray" (.op "Bool.Not" [.var "aIntoHeld"]) 27,
+    isTrue "childIntoHeldChildArray" (.var "bIntoHeld") 28,
+    isTrue "arrayIntoArrayOfArrays" (.var "iIntoNi") 29,
+    isTrue "notObjectIntoArrayOfArrays" (.op "Bool.Not" [.var "aIntoNi"]) 30,
+    isTrue "primitiveArrayIntoObjectArray" (.var "iIntoNo") 31,
+    isTrue "parentIntoChildArray" (.var "aIntoNb") 40,
+    isTrue "parentIntoHeldChildArray" (.var "aIntoHeld") 41,
+    isTrue "notChildIntoParentArray" (.op "Bool.Not" [.var "bIntoNa"]) 42,
+    isTrue "objectIntoArrayOfArrays" (.var "aIntoNi") 43]))
+
+/--
+info: 40: assertion does not hold
+41: assertion does not hold
+42: assertion does not hold
+43: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [nullableStoreChecks])
+
+/-- An entry procedure that stores a new object of class `cls` in a new `Array B?` held in a
+variable of type `Array java.lang.Object?`, as a frontend translates a checked store of a
+reference that is not null: by an `instanceOfComponent` on the object, and an
+`ArrayStoreException` thrown at offset `n + 1` when it is false. After the store, the
+assertion at `n + 3` holds and the one at `n + 4` fails. -/
+meta def storeNullable (name cls : String) (n : Nat) : Wire.Procedure :=
+  entryBlocks name [
+    blk "b0" ([.init "arr" (.array objN) none (at_ n), .newArray "arr" bN (.int 1) (at_ n),
+               .init "v" (.named cls) none (at_ n), .new "v" cls (at_ n),
+               .init "e" (.named "java.lang.ArrayStoreException") none (at_ n),
+               .init "x" nullable none (at_ n)] ++ storable "ok" "v" "arr" n)
+      (.condGoto (.var "ok") "store" "fail" (at_ n)),
+    blk "fail" [.new "e" "java.lang.ArrayStoreException" (at_ (n + 1)), .throw (.var "e") none (at_ (n + 1))]
+      (.finish (at_ (n + 1))),
+    blk "store" [.writeElem (.var "arr") (.int 0) (.op "NonNull" [.var "v"]) objN (at_ (n + 2)),
+                 .readElem "x" (.var "arr") (.int 0) objN (at_ (n + 2)),
+                 isTrue "stored" (.eq (.op "NullableRef..value!" [.var "x"]) (.var "v")) (n + 3),
+                 isTrue "notStored" (.op "isNull" [.var "x"]) (n + 4)]
+      (.finish (at_ (n + 2)))]
+
+/-! A `B` is stored in the `Array B?`, and storing an `A` in it throws. -/
+
+/--
+info: 14: assertion does not hold
+21: uncaught exception is not thrown does not hold
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [storeNullable "storeB" "B" 10, storeNullable "storeA" "A" 20])
+
+/-! An element type without a component is no reference type: a run ends on an interpreter
+error at an `instanceOfComponent` on an `Array NullableRef`. -/
+
+/--
+info: 4: the interpreter fails here: an expression did not evaluate
+error: 'noComponent': an expression did not evaluate
+-/
+#guard_msgs in
+#eval interpret (nullableProgram [
+  entry "noComponent" (refs (
+    [.init "nn" (.array nullable) none (at_ 3), .newArray "nn" nullable (.int 1) (at_ 3)] ++
+    storable "ok" "a" "nn" 4))])
+
+/-! A component is a composite of the program or an array type. -/
+
+/--
+info: error: invalid Cortex program: constrained type 'Missing?': its component 'Missing' is not a composite
+-/
+#guard_msgs in
+#eval interpret { nullableProgram [] with constrained := [nullableElem "Missing?" (.named "Missing")] }
+
+/--
+info: error: invalid Cortex program: constrained type 'int?': its component is not a composite or an array type
+-/
+#guard_msgs in
+#eval interpret { nullableProgram [] with constrained := [nullableElem "int?" bv32] }
+
 /-! ## The Ion encoding
 
 An array type is written `(array elem)`, at any depth. `covariantArrays` and `arrayParents`
@@ -934,6 +1202,37 @@ covariantArrays := true, arrayParents := [C]
 -/
 #guard_msgs in
 #eval decode (programIon #[("covariantArrays", .bool true), ("arrayParents", .list #[.string "C"])])
+
+/-! The `component` of a constrained type is optional: a type written without it has none. -/
+
+/-- A program with the composite `C` and the constrained type `C?` over `NullableRef`, with
+the extra struct fields `extra`. -/
+meta def constrainedIon (extra : Array (String × Ion.Ion String)) : Ion.Ion String :=
+  .struct #[
+    ("composites", .list #[.struct #[("name", .string "C"), ("extending", .list #[]), ("fields", .list #[])]]),
+    ("constrained", .list #[.struct (#[
+      ("name", .string "C?"), ("base", .sexp #[.symbol "named", .string "NullableRef"]),
+      ("binder", .string "$v"), ("constraint", .sexp #[.symbol "bool", .bool true]),
+      ("witness", .null)] ++ extra)]),
+    ("procedures", .list #[])]
+
+/-- The components of the constrained types of the program that `ion` encodes. -/
+meta def components (ion : Ion.Ion String) : IO Unit :=
+  match readProgram (Ion.internAndSerialize [ion]) with
+  | .error e => IO.println s!"error: {e}"
+  | .ok p => IO.println s!"{repr (p.constrained.map fun c => c.component.map Ty.toMono)}"
+
+/-- info: [none] -/
+#guard_msgs in
+#eval components (constrainedIon #[])
+
+/-- info: [some (Lambda.LMonoTy.tcons "C" [])] -/
+#guard_msgs in
+#eval components (constrainedIon #[("component", .sexp #[.symbol "named", .string "C"])])
+
+/-- info: [some (Lambda.LMonoTy.tcons "Array" [Lambda.LMonoTy.bitvec 32])] -/
+#guard_msgs in
+#eval components (constrainedIon #[("component", .sexp #[.symbol "array", .sexp #[.symbol "bv", .int 32]])])
 
 /-! ## The translation to Core
 

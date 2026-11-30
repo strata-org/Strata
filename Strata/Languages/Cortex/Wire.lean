@@ -223,6 +223,9 @@ structure Constrained where
   binder : String
   constraint : Expr
   witness : Option Expr
+  /-- The composite or array type that the type stands for as an array element type; see
+  `Cortex.ConstrainedDecl.component`. -/
+  component : Option Ty := none
   deriving Repr, Inhabited
 
 structure Program where
@@ -234,7 +237,8 @@ structure Program where
   `Cortex.Preludes`. -/
   preludes : List String := []
   /-- Whether an array type is a subtype of the array type of each supertype of its element
-  type, when the element type is a composite or an array type. -/
+  type, when the element type is a composite or an array type, or a constrained type with
+  such a `component`. -/
   covariantArrays : Bool := false
   /-- The composites that every array type is a subtype of. -/
   arrayParents : List String := []
@@ -516,11 +520,18 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   for parent in p.arrayParents do
     unless composites.any (·.name == parent) do
       throw s!"array parent '{parent}' is not a composite"
+  for c in p.constrained do
+    match c.component with
+    | none | some (.array _) => pure ()
+    | some (.named n) =>
+      unless composites.any (·.name == n) do
+        throw s!"constrained type '{c.name}': its component '{n}' is not a composite"
+    | some _ => throw s!"constrained type '{c.name}': its component is not a composite or an array type"
   let constrained ← p.constrained.mapM fun c => do
     let constraint ← c.constraint.toCore
     let witness ← c.witness.mapM Expr.toCore
-    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness }
-      : Cortex.ConstrainedDecl)
+    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness,
+              component := c.component.map Ty.toMono } : Cortex.ConstrainedDecl)
   let procedures ← p.procedures.mapM (Procedure.toCortex (p.globals.map (·.name)))
   p.checkCallArities
   -- The initializers run in declaration order, each able to read the globals before it.
