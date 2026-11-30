@@ -196,13 +196,14 @@ def toCoreProgramHeapApi (prog : UnorderedProgram) : Except String Core.Program 
   ToCore.programToCore (← runPasses (Cleanup.pass :: heapApiLoweringPasses) (.unordered prog))
 
 /-- The options to verify the Core program of `toCoreProgramHeapApi` with: `opts`, and, when the
-solver is cvc5, cvc5's finite model finding (`finite-model-find`). The heap API's axioms
-quantify over the uninterpreted sorts `Heap` and `Ref`, and every goal of the program gets
-them, so without it cvc5 answers `unknown` on a goal that has a counterexample, also one
-that does not mention the heap. With it, cvc5 looks for a model whose uninterpreted sorts are
-finite, which is a model, so a goal with one fails with a counterexample. -/
+solver is cvc5 (`Core.isCvc5`), cvc5's finite model
+finding (`finite-model-find`). The heap API's axioms quantify over the uninterpreted sorts `Heap`
+and `Ref`, and every goal of the program gets them, so without it cvc5 answers `unknown` on a goal
+that has a counterexample, also one that does not mention the heap. With it, cvc5 looks for a
+model whose uninterpreted sorts are finite, which is a model, so a goal with one fails with a
+counterexample. Other solvers get `opts` unchanged; under z3 such a goal is `unknown`. -/
 def heapApiVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptions :=
-  if opts.solver == "cvc5" then
+  if Core.isCvc5 opts.solver then
     { opts with solverOptions := opts.solverOptions.push ("finite-model-find", "true") }
   else opts
 

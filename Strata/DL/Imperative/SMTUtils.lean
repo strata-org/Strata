@@ -209,7 +209,7 @@ def withoutTlimitPer (text : String) : String :=
     check) was `unknown` for `incomplete`: the query is rerun with `(get-info :reason-unknown)`
     appended. Only cvc5 is asked; any other solver gives `false`. -/
 def reasonIsIncomplete (solver filename text : String) (args : Array String) : IO Bool := do
-  if solver != "cvc5" then return false
+  if !Core.isCvc5 solver then return false
   -- The last check in the file is the validity check (`writeCheckSatBlock` writes the
   -- satisfiability check first when both run), so `:reason-unknown` refers to it.
   let out ← runSolverOnText solver (filename ++ ".reason.smt2")

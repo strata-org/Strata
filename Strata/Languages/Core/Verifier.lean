@@ -607,20 +607,17 @@ def cvc5FullSaturateFlags (options : VerifyOptions) : Array String :=
     `tlimit-per` `set-option` (`Imperative.SMT.withoutTlimitPer`), which would otherwise override
     this limit, so `cvc5RetryTimeout` is the retry's limit whatever `tlimit-per` the user sets. -/
 def cvc5RetryFlags (options : VerifyOptions) : Array String :=
-  if options.cvc5RetryFullSaturateQuant && options.solver == "cvc5" && !options.incremental then
+  if options.cvc5RetryFullSaturateQuant && isCvc5 options.solver && !options.incremental then
     #["--full-saturate-quant"] ++
       (if options.cvc5RetryTimeout > 0 then #[s!"--tlimit-per={options.cvc5RetryTimeout * 1000}"]
        else if options.solverTimeout > 0 then #[]
        else #[s!"--tlimit-per={VerifyOptions.default.solverTimeout * 1000}"])
   else #[]
 
-/-- Whether `solver` names cvc5 by a path (`/usr/bin/cvc5`), not by the bare name `cvc5`. -/
-def solverIsCvc5Path (solver : String) : Bool :=
-  solver != "cvc5" && (solver.splitOn "/").getLast? == some "cvc5"
-
-/-- The solver's command-line flags. A cvc5 given by path gets `--produce-models` only, so that
-    its `sat` results carry the model the counterexample lift reads; it gets none of the bare
-    name's time limit or retry flags.
+/-- The solver's command-line flags. A cvc5 (`isCvc5`: the bare name `cvc5` or a path ending in
+    `cvc5`) gets `--produce-models`, so that its `sat` results carry the model the counterexample
+    lift reads, and its time limit; the bare name `z3` gets its time limit; any other solver gets
+    no flag.
 
     cvc5's limit is per check (`--tlimit-per`), as on a live solver (`incrementalLaunch`). Its
     whole-run `--tlimit` is checked only at points of the search that nonlinear arithmetic can go
@@ -630,14 +627,13 @@ def solverIsCvc5Path (solver : String) : Bool :=
     a wall-clock limit on the whole run, which z3 enforces from a timer, so it stays. -/
 def getSolverFlags (options : VerifyOptions) : Array String :=
   let produceModels :=
-    match options.solver with
-    | "cvc5" => #["--produce-models"] ++ cvc5FullSaturateFlags options
+    if isCvc5 options.solver then #["--produce-models"] ++ cvc5FullSaturateFlags options
     -- No need to specify -model for Z3 because we already have `get-value`
     -- in the generated SMT file.
-    | s => if solverIsCvc5Path s then #["--produce-models"] else #[]
+    else #[]
   let setTimeout :=
-    match options.solver with
-    | "cvc5" => #[s!"--tlimit-per={options.solverTimeout*1000}"]
+    if isCvc5 options.solver then #[s!"--tlimit-per={options.solverTimeout*1000}"]
+    else match options.solver with
     | "z3" => #[s!"-T:{options.solverTimeout}"]
     | _ => #[]
   produceModels ++ setTimeout
@@ -673,14 +669,15 @@ def perCheckTimeOptions (options : VerifyOptions) (timeKey : Option String) :
     sets cannot raise the limit `getSolverFlags` gives, as under `--incremental`; for any other
     solver, the user's options as given. -/
 def fileSolverOptions (options : VerifyOptions) : Array (String × String) :=
-  if options.solver == "cvc5" then (perCheckTimeOptions options (some "tlimit-per")).1
+  if isCvc5 options.solver then (perCheckTimeOptions options (some "tlimit-per")).1
   else options.solverOptions
 
 /-- The per-check limit, in milliseconds, at which a cvc5 check's `unknown` on the path that
-    writes the query to a file reads as a timeout (`perCheckTimeOptions`); 0 for another solver,
-    a cvc5 given by path, `solverTimeout` 0, or a smaller `tlimit-per` the user set. -/
+    writes the query to a file reads as a timeout (`perCheckTimeOptions`), for a cvc5 given by
+    name or by path (`isCvc5`); 0 for another solver, `solverTimeout` 0, or a smaller
+    `tlimit-per` the user set. -/
 def cvc5TimeLimitMs (options : VerifyOptions) : Nat :=
-  if options.solver == "cvc5" then (perCheckTimeOptions options (some "tlimit-per")).2 else 0
+  if isCvc5 options.solver then (perCheckTimeOptions options (some "tlimit-per")).2 else 0
 
 /-- How a live solver is started for `--incremental`, and what it is told once started. The tree
     walk and the one-shot incremental discharge both start their solvers from this, so a goal
@@ -698,8 +695,8 @@ structure IncrementalLaunch where
     because a session resets its solver to cross to a branch it cannot extend, and `(reset)`
     clears options while launch flags survive it. Without it cvc5 answers `(get-model)` with
     "cannot get model unless model generation is enabled"; z3 produces models by default. A cvc5
-    given by path (`solverIsCvc5Path`) gets the flags that run it on a live session and
-    `--produce-models`, and no time limit; any other solver given by path gets no flag.
+    (`isCvc5`), whether given by name or by path, gets the same flags; a solver that is neither
+    a cvc5 nor the bare name `z3` gets no flag.
 
     The timeout is per check: cvc5's `--tlimit` and z3's `-T` bound a whole run, which for a
     session shared by many checks would make a later check fail for having been preceded by others,
@@ -712,15 +709,17 @@ structure IncrementalLaunch where
     user's own time option for that solver (`perCheckTimeOptions`). -/
 def incrementalLaunch (options : VerifyOptions) : IncrementalLaunch :=
   let limitMs := options.solverTimeout * 1000
-  let flags := match options.solver with
-    | "cvc5" =>
+  let flags :=
+    if isCvc5 options.solver then
       #["--quiet", "--lang", "smt", "--incremental", "--produce-models", s!"--tlimit-per={limitMs}"] ++
         cvc5FullSaturateFlags options
+    else match options.solver with
     | "z3" => #["-in", s!"-t:{limitMs}"]
-    | s => if solverIsCvc5Path s then #["--quiet", "--lang", "smt", "--incremental",
-        "--produce-models"] else #[]
-  let timeKey : Option String := match options.solver with
-    | "z3" => some "timeout" | "cvc5" => some "tlimit-per" | _ => none
+    | _ => #[]
+  let timeKey : Option String :=
+    if isCvc5 options.solver then some "tlimit-per"
+    else match options.solver with
+    | "z3" => some "timeout" | _ => none
   let (userOptions, timeLimitMs) := perCheckTimeOptions options timeKey
   { flags, prelude := solverPreludeOptions options.solver userOptions, timeLimitMs }
 
@@ -744,7 +743,7 @@ def dischargeObligation
   let baseFlags := getSolverFlags options
   let needsIncremental := satisfiabilityCheck && validityCheck
   let solverFlags :=
-    if needsIncremental && options.solver == "cvc5" && !baseFlags.contains "--incremental" then
+    if needsIncremental && isCvc5 options.solver && !baseFlags.contains "--incremental" then
       baseFlags ++ #["--incremental"]
     else
       baseFlags
@@ -760,7 +759,7 @@ def dischargeObligation
         assumptionTerms obligationTerm md satisfiabilityCheck validityCheck
         (label := label) (varDefinitions := varDefinitions) (varDeclarations := varDeclarations)
         (pctx := pctx)
-        (omitRegex := options.solver == "cvc5" || solverIsCvc5Path options.solver)
+        (omitRegex := isCvc5 options.solver)
   Imperative.SMT.dischargeObligationWithRetry
     (P := Core.Expression)
     encodeAct
@@ -6726,7 +6725,7 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
                 (managedNameSet varDefs varDecls)
                 (unreadNow.fold (·.insert ·) (definedNameSet varDefs)) needSatCheck
                 needValCheck (sliced := unreadNow)
-                (omitRegex := options.solver == "cvc5" || Core.SMT.solverIsCvc5Path options.solver)
+                (omitRegex := Core.isCvc5 options.solver)
               pure (some es, cf)
           let discharge := mkDischarge options counter tempDir
             typedVarsInObligation obligation.metadata obligation.label (some termCache)
@@ -7714,9 +7713,9 @@ call (`VCResult.factRecheck`) and the verdict it gives (`VCResult.confirmByReche
     quantifier instantiation (`smt.mbqi`), which the verification prelude
     (`solverPreludeOptions`) turns off, and cvc5's finite model finding (`finite-model-find`).
     Not cvc5's `mbqi`, which does not stop at the time limit. Other solvers: none. The solver is
-    named by the file name of its path (`/usr/bin/cvc5` is cvc5), as in `solverIsCvc5Path`. -/
+    named by its file name (`solverFileName`: `/usr/bin/cvc5` is cvc5). -/
 def factRecheckSolverOptions (solver : String) : Array (String × String) :=
-  match (solver.splitOn "/").getLast?.getD solver with
+  match solverFileName solver with
   | "z3" => #[("smt.mbqi", "true")]
   | "cvc5" => #[("finite-model-find", "true")]
   | _ => #[]

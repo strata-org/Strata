@@ -98,6 +98,23 @@ instance : DecidableRel (fun a b : VerboseMode => a ≤ b) :=
 /-- Default SMT solver to use -/
 def defaultSolver : String := "cvc5"
 
+/-- The file name of the solver executable `solver`, given by itself or under a path
+(`/opt/x/z3` is `z3`), by which the solver-specific flags and options are chosen. -/
+def solverFileName (solver : String) : String :=
+  (System.FilePath.mk solver).fileName.getD solver
+
+#guard solverFileName "/opt/x/z3" == "z3"
+#guard solverFileName "cvc5" == "cvc5"
+
+/-- Whether the solver executable `solver` is cvc5: its file name (`solverFileName`) is `cvc5`.
+The cvc5-specific flags and options go to such a solver. -/
+def isCvc5 (solver : String) : Bool :=
+  solverFileName solver == "cvc5"
+
+#guard isCvc5 "cvc5"
+#guard isCvc5 "/opt/x/cvc5"
+#guard !isCvc5 "z3"
+
 /--
 Control how aggressively irrelevant axioms are pruned from proof obligations.
 

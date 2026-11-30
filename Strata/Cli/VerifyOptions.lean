@@ -54,10 +54,10 @@ def verifyOptionsFlags : List Flag := [
   { name := "profile", help := "Print elapsed time for each pipeline step." },
   { name := "sarif", help := "Write results as SARIF to <file>.sarif. Counterexamples are lifted to the source program, and their SARIF properties written, only with --cel-mode advisory or gating." },
   { name := "solver",
-    help := s!"SMT solver executable (default: {Core.defaultSolver}). A solver given by path "
-      ++ "gets no time limit (--solver-timeout does not apply) and no solver-specific flags, "
-      ++ "except --produce-models for a cvc5 given by path, which under --incremental also "
-      ++ "gets the flags that run it on a live session. A z3 given by path does not run under "
+    help := s!"SMT solver executable (default: {Core.defaultSolver}). A cvc5 given by path "
+      ++ "(a path ending in cvc5) gets the flags and time limit of cvc5 given by name. Any other "
+      ++ "solver given by path gets no time limit (--solver-timeout does not apply) and no "
+      ++ "solver-specific flags. A z3 given by path does not run under "
       ++ "--incremental, which starts it without the flag that makes it read its input, so "
       ++ "--incremental needs z3 given by name.",
     takesArg := .arg "name" },

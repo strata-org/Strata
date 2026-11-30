@@ -210,11 +210,14 @@ def refuseReservedNames (p : UnorderedProgram) : Except String Unit :=
 
 /-! ## The mono encoding: one boxed map -/
 
-/-- Whether `pr` writes the monolithic heap by itself. -/
+/-- Whether `pr` writes the monolithic heap by itself, without its callees: it is abstract
+(`Procedure.isAbstract`: no body, or an opaque one), or its body allocates or writes a field or
+an element. A call of an abstract procedure takes its contract and havocs `$heap`, so it counts
+as a writer whatever its body does. Its callers get the `heapMonotone` assumption across the
+call, which rests on every Cortex heap operation being monotone (allocating or writing, never
+freeing); for a bodiless procedure implemented outside Cortex this is trusted, not checked. -/
 def directWriter (pr : Procedure) : Bool :=
-  match pr.body with
-  | none => true
-  | some b => b.cfg.blocks.any fun (_, blk) => blk.cmds.any fun
+  pr.isAbstract || pr.body.any fun b => b.cfg.blocks.any fun (_, blk) => blk.cmds.any fun
     | .new .. | .writeField .. | .newArray .. | .writeElem .. => true
     | _ => false
 
