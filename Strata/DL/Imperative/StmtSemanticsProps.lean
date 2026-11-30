@@ -50,7 +50,9 @@ Key results for `StepStmtE` / `StepStmtStarE`:
 - `seq_run_decomposeE`, `seq_reaches_terminalE`, and
   `seq_reaches_exitingE` split traced sequence runs chronologically;
   `stmtRun_to_singletonE` lifts a completed statement run to its singleton-list run, and
-  `singletonRun_to_stmtRunE` recovers a statement run from a completed singleton-list run.
+  `singletonRun_to_stmtRunE` recovers a statement run from a completed singleton-list run;
+  `stmts_single_terminalE` / `stmts_single_exitingE` relate a one-statement list's
+  finished runs to its statement's.
 - `stepStmtStarE_from_terminal` / `stepStmtStarE_from_exiting`, `cmdRun_invE`,
   `block_reaches_doneE`, and `stmt_block_reaches_doneE` characterize completed
   traced runs.
@@ -547,6 +549,39 @@ theorem singletonRun_to_stmtRunE
       · exact .inr ⟨lbl, hhead⟩
       · obtain ⟨_, hcfg⟩ := stmts_nil_runE EvalCmd htail
         rcases hcfg with hcfg | hcfg <;> simp at hcfg
+
+/-- A one-statement list's traced run ends normally exactly when its statement's does, with the
+same trace. -/
+theorem stmts_single_terminalE
+    {s : Stmt P CmdT} {ρ ρ' : Env P} {tr : List EventT} :
+    StepStmtStarE P EvalCmd (.stmts [s] ρ) tr (.terminal ρ') ↔
+      StepStmtStarE P EvalCmd (.stmt s ρ) tr (.terminal ρ') := by
+  refine ⟨fun h => ?_, stmtRun_to_singletonE EvalCmd⟩
+  rcases stmts_cons_headE EvalCmd h with ⟨h, -⟩ | h
+  · cases h
+  obtain ⟨ρ₁, tr₁, tr₂, rfl, h₁, h₂⟩ := seq_reaches_terminalE EvalCmd h
+  obtain ⟨rfl, h₃ | h₃⟩ := stmts_nil_runE EvalCmd h₂
+  · cases h₃
+  · cases h₃
+    simpa using h₁
+
+/-- A one-statement list's traced run exits exactly when its statement's does, with the same
+trace. -/
+theorem stmts_single_exitingE
+    {s : Stmt P CmdT} {l : String} {ρ ρ' : Env P} {tr : List EventT} :
+    StepStmtStarE P EvalCmd (.stmts [s] ρ) tr (.exiting l ρ') ↔
+      StepStmtStarE P EvalCmd (.stmt s ρ) tr (.exiting l ρ') := by
+  constructor
+  · intro h
+    rcases stmts_cons_headE EvalCmd h with ⟨h, -⟩ | h
+    · cases h
+    rcases seq_reaches_exitingE EvalCmd h with h | ⟨ρ₁, tr₁, tr₂, rfl, -, h₂⟩
+    · exact h
+    · obtain ⟨-, h₃ | h₃⟩ := stmts_nil_runE EvalCmd h₂ <;> cases h₃
+  · intro h
+    simpa using ReflTransTrace.step _ _ _ _ _ .step_stmts_cons
+      (ReflTransTrace.trans _ (seq_inner_starE EvalCmd (ss := []) h)
+        (ReflTransTrace.step _ _ _ _ _ .step_seq_exit (.refl _)))
 
 omit [HasBool P] in
 /-- Helper: when the inner of a block reaches `.exiting l` and the

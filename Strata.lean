@@ -18,6 +18,8 @@ import Strata.DL.Str
 import Strata.DL.Util.StringGenProps
 import Strata.Languages.Core.NameManglingProps
 import Strata.DL.Util.SmtStrProps
+import Strata.DL.Semantics.Monadic
+import Strata.DL.Imperative.Monadic
 
 /- Utilities -/
 import Strata.Util.NameProofs
@@ -49,6 +51,7 @@ import Strata.Languages.Core.SMTEncoderProps
 import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.StatementSemantics
+import Strata.Languages.Core.Monadic
 import Strata.Languages.Core.SarifOutput
 import Strata.Languages.Core.ToExpr
 import Strata.Languages.Core.WFProps
