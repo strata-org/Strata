@@ -3163,7 +3163,7 @@ private theorem emptyStmtsSim {P : PureExpr}
 
 private theorem flushGotoSim {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P]
-    [DecidableEq P.Ident] [LawfulHasVal P]
+    [DecidableEq P.Ident]
     (cfg : CFG String (DetBlock String (Cmd P) P))
     (genPrefix continuation : String) (accum : List (Cmd P))
     (gen gen' : StringGenState) (entry : String)
@@ -6080,8 +6080,7 @@ private structure AnalysesMemEq {P : PureExpr} [HasFvars P]
   simp [Cmds.initTypes]
 
 private theorem flushCmds_analyses {P : PureExpr}
-    [HasBool P] [HasFvar P] [HasFvars P] [LawfulHasVal P] [LawfulHasBool P] [HasOps P]
-        [LawfulHasFvar P]
+    [HasBool P] [HasFvar P] [HasFvars P] [LawfulHasBool P] [HasOps P]
     (pfx : String) (accum : List (Cmd P))
     (transfer? : Option (DetTransferCmd String P)) (k : String)
     (gen gen' : StringGenState) (entry : String)
@@ -6565,7 +6564,7 @@ caller's inherited prefixes. -/
 theorem cfgInitEnvWF {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] [LawfulHasVal P] [LawfulHasBool P]
     [HasInt P] [HasIntOps P] [DecidableEq P.Ident] [HasOps P]
-    [LawfulHasFvar P] [LawfulHasIdent P] [HasSubstFvar P]
+    [LawfulHasFvar P] [HasSubstFvar P]
     (base : InitEnvWFParams P)
     (statements : List (Stmt P (Cmd P)))
     (hpre :

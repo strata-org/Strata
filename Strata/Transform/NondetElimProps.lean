@@ -676,7 +676,7 @@ end NondetElimDefinedRel
 
 /-- If every register in a list is source-defined, then under the
 defined-register relation every register is target-defined. -/
-private theorem all_target_true {P : PureExpr} [HasIdent P] [LawfulHasIdent P]
+private theorem all_target_true {P : PureExpr} [HasIdent P]
     [DecidableEq P.Ident]
     {σ : StringGenState} {source target : P.Ident → Bool}
     (hrel : NondetElimDefinedRel σ source target)

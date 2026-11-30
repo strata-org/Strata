@@ -114,7 +114,7 @@ mutual
     an annotated run of `ss` from any store agreeing with `σ` on the identifiers of `ss` and on
     `live`, for any requirement on untaken ends implied by the original one on outcomes of the
     same kind and label, observed alike, whose outcome agrees with the original on `live`. -/
-private theorem drun_agr [BEq P.Ident] [LawfulBEq P.Ident] [LawfulHasVal P] (hE : EvCongr F) :
+private theorem drun_agr [BEq P.Ident] [LawfulHasVal P] (hE : EvCongr F) :
     ∀ {X : Outcome P → Prop} {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)}
     {o : Outcome P}, DRun F X ss σ evs o → ∀ {X' : Outcome P → Prop} {live : List P.Ident}
     {σ' : SemanticStore P}, PImp X X' → WellFormedStore σ F → Agree (Block.idents ss ++ live) σ σ' →
@@ -143,7 +143,7 @@ private theorem drun_agr [BEq P.Ident] [LawfulBEq P.Ident] [LawfulHasVal P] (hE 
     obtain ⟨rfl, hA1, hC1⟩ := hO1
     exact ⟨evs1', _, .cons_exit h1', hm1, rfl, hA1.mono fun _ => List.mem_append_right _, hC1⟩
 /-- **An annotated statement run, replayed**: `drun_agr` for one statement. -/
-private theorem drunS_agr [BEq P.Ident] [LawfulBEq P.Ident] [LawfulHasVal P] (hE : EvCongr F) :
+private theorem drunS_agr [BEq P.Ident] [LawfulHasVal P] (hE : EvCongr F) :
     ∀ {X : Outcome P → Prop} {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)}
     {o : Outcome P}, DRunS F X s σ evs o → ∀ {X' : Outcome P → Prop} {live : List P.Ident}
     {σ' : SemanticStore P}, PImp X X' → WellFormedStore σ F → Agree (Stmt.idents s ++ live) σ σ' →

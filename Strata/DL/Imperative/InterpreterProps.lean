@@ -129,7 +129,7 @@ theorem runInterp_succ_stmt (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
 
 /-- `stepBaseCmdStore` on a successful deterministic `init` (target undefined, RHS
     evaluates to a well-typed value) updates the store at that variable. -/
-theorem stepBaseCmdStore_init_det [LawfulMonad m] (fuel : Nat) (factory : InterpLang.RFactory P)
+theorem stepBaseCmdStore_init_det (fuel : Nat) (factory : InterpLang.RFactory P)
     (store : IStore P) (name : P.Ident) (ty : P.Ty) (e : P.Expr) (md) (v : P.Expr)
     (hu : store.get name = none)
     (he : InterpLang.boundedEval (P := P) fuel factory store.get e = some v)
@@ -140,7 +140,7 @@ theorem stepBaseCmdStore_init_det [LawfulMonad m] (fuel : Nat) (factory : Interp
 
 /-- `stepBaseCmdStore` on a successful deterministic `set` (target defined, RHS
     evaluates to a same-typed value) updates the store at that variable. -/
-theorem stepBaseCmdStore_set_det [LawfulMonad m] (fuel : Nat) (factory : InterpLang.RFactory P)
+theorem stepBaseCmdStore_set_det (fuel : Nat) (factory : InterpLang.RFactory P)
     (store : IStore P) (name : P.Ident) (e : P.Expr) (md) (old v : P.Expr)
     (hd : store.get name = some old)
     (he : InterpLang.boundedEval (P := P) fuel factory store.get e = some v)

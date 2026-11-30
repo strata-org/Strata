@@ -214,7 +214,7 @@ public theorem keys_erase_subset [LawfulBEq α] [LawfulHashable α]
   exact Std.HashMap.mem_of_mem_erase hk
 
 /-- A value is in `values` iff some key maps to it. -/
-public theorem mem_values_iff_find? [LawfulBEq α] [LawfulHashable α]
+public theorem mem_values_iff_find? [LawfulBEq α]
     (m : HMap α β) (v : β) :
     v ∈ m.values ↔ ∃ k, m.find? k = some v := by
   simp only [values, find?, List.mem_map, toList]
@@ -511,7 +511,7 @@ private theorem getElem?_foldl_insertIfNew [LawfulBEq α] [LawfulHashable α]
       simp only [h_ne, Bool.false_eq_true, false_and, ite_false]
 
 /-- The first entry for `k` in a map's entry list carries the map's binding for `k`. -/
-private theorem find?_toList_snd [LawfulBEq α] [LawfulHashable α]
+private theorem find?_toList_snd [LawfulBEq α]
     (m : Std.HashMap α β) (k : α) :
     (m.toList.find? (fun p => p.1 == k)).map Prod.snd = m[k]? := by
   cases hf : m.toList.find? (fun p => p.1 == k) with
@@ -551,7 +551,7 @@ public theorem mem_keys_union [LawfulBEq α] [LawfulHashable α]
 
 /-- Looking up in `mapValues f m` maps the found value through `f`. -/
 @[simp]
-public theorem find?_mapValues [LawfulBEq α] [LawfulHashable α]
+public theorem find?_mapValues [LawfulBEq α]
     (f : β → γ) (m : HMap α β) (k : α) :
     (m.mapValues f).find? k = (m.find? k).map f := by
   simp only [find?, mapValues, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_map]

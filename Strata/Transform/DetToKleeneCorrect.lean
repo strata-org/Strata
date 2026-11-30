@@ -198,7 +198,7 @@ omit [HasFvar P] [HasBoolOps P] [HasOps P] [HasInt P] [HasIntOps P]
 omit [HasFvars P] in
 /-- The trailing skip assertion inserted by the block translation is
 semantically true, hence stutter-eligible. -/
-private theorem skip_assert_event_true [LawfulHasVal P]
+private theorem skip_assert_event_true
     {ρ : Env P}
     (hwfv : WellFormedSemanticEvalVal (P := P) ρ.factory) :
     Event.isTrueAssumeOrAssert
