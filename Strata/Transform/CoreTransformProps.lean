@@ -24,7 +24,9 @@ proof.
 `Core.Transform.recordIdentPrefixes_run` and `Core.Transform.withClaimedPrefixes_run` reduce a
 successful run of a pass that records or claims name prefixes to a run of the pass itself, with
 the same declarations; `Core.Transform.recordIdentPrefixes_run_of_run` goes the other way.
-Pipeline-phase correctness proofs use them. -/
+`Core.Transform.Post.recordIdentPrefixes` and `Core.Transform.Post.withClaimedPrefixes` carry a
+property of the output program through recording, when recording keeps it. Pipeline-phase
+correctness proofs use them. -/
 
 
 namespace Imperative
@@ -1072,6 +1074,18 @@ theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Progra
     · cases h
     · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
       exact ⟨_, o, hr, rfl⟩
+
+/-- A property of the output program that holds after every run of `t`, whichever way it is told
+    the prefixes are, holds after every run of `withClaimedPrefixes`, when recording prefixes
+    keeps it. -/
+theorem Post.withClaimedPrefixes {pass : String} {pfxs : List String} {p : Program}
+    {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
+    {Q : Program → Prop} (h : ∀ b, Post (t b) fun r => Q r.2)
+    (hQ : ∀ q pfxs, Q q → Q (q.addIdentPrefixes pfxs)) :
+    Post (Transform.withClaimedPrefixes pass pfxs p t recorded) fun r => Q r.2 :=
+  fun _ _ _ hr => by
+    obtain ⟨_, _, _, ht, hout⟩ := withClaimedPrefixes_run (s := _) (s' := _) hr
+    exact hout ▸ hQ _ _ (h _ _ _ _ ht)
 
 end Transform
 

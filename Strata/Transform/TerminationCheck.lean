@@ -43,9 +43,8 @@ open Strata.DL.Util (FuncAttr)
 open Core.Transform
 
 /-- Prefix of the type variables standing for a callee's type parameters that a call does not
-    determine, in a Core termination lemma.
-    Kept as a literal copy in `Lambda.reservedNamePrefixes`, so type checking still
-    rejects or renames program names that use it. -/
+    determine, in a Core termination lemma. A program may use it: the pass then names them apart
+    from the program's names (`tyVarsTakenFor`). -/
 @[expose] def termTyVarPrefix : String := "$__termty"
 
 /-- Statistics keys tracked by the termination checking transformation. -/
@@ -286,6 +285,7 @@ private def mkTermCheckLemmas
     (funcKindMap : List (String × DecreasesKind × Function))
     (adtRankAxioms : List (String × Expression.Expr))
     (tf : @TypeFactory Unit)
+    (tyTaken : Std.HashSet String := {})
     : Except String (List Lemma) := do
   let some body := func.body | return []
   let recFuncNames := block.map (·.name.name)
@@ -299,7 +299,7 @@ private def mkTermCheckLemmas
     match funcKindMap.find? (fun (n, _, _) => n == calleeName) with
     | some (_, calleeKind, callee) =>
       let inst := (LFuncDefined.opInstance? callee opTy).map
-        (SubstOne.completeParams callee.typeArgs termTyVarPrefix)
+        (SubstOne.completeParams callee.typeArgs termTyVarPrefix · tyTaken)
       -- A type-checked call's annotation always instantiates the callee's signature. One that
       -- does not would give the call's measure a type the lemma does not bind.
       if opTy.isSome && inst.isNone then
@@ -367,9 +367,10 @@ private def mkAdtRankDecls
           (s!"{adtRankFuncName dt.name}_{i}", ax) }
 
 /-- The declaration loop of `termCheck`: generates the rank functions and the termination
-    lemmas of each recursive block, and passes every other declaration through. -/
+    lemmas of each recursive block, and passes every other declaration through. The lemmas name
+    the type parameters of a callee that a call does not determine apart from `tyTaken`. -/
 def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeFactory Unit)
-    (emittedAdtRank : Std.HashSet String)
+    (emittedAdtRank : Std.HashSet String) (tyTaken : Std.HashSet String := {})
     : CoreTransformM (Bool × List Decl) := do
   let mut acc : Array Decl := #[]
   let mut changed := false
@@ -436,7 +437,7 @@ def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeF
         let lemmas ← match callerKind with
           | none => pure []
           | some (_, kind, _) =>
-            match mkTermCheckLemmas func funcs kind funcKindMap allAdtRank.axioms tf with
+            match mkTermCheckLemmas func funcs kind funcKindMap allAdtRank.axioms tf tyTaken with
             | .error msg => do throwErr msg; pure []
             | .ok r => pure r
         let mut revNamed : List Lemma := []
@@ -475,12 +476,22 @@ def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeF
   return (changed, acc.toList)
 
 /-- Main transformation: iterate over declarations, generating adtRank axioms
-    and termination-checking lemmas for each `recFuncBlock`. -/
-def termCheck (p : Program) : CoreTransformM (Bool × Program) := do
+    and termination-checking lemmas for each `recFuncBlock`. The lemmas name the type parameters
+    of a callee that a call does not determine `termTyVarPrefix` followed by their position, apart
+    from the names in `tyTaken`. -/
+def termCheck (p : Program) (tyTaken : Std.HashSet String := {}) :
+    CoreTransformM (Bool × Program) := do
   -- Generated lemmas are named away from every name of the program.
   let taken := Std.HashSet.ofList p.takenNames
-  let (changed, newDecls) ← termCheckDecls taken p.decls TypeFactory.default {}
+  let (changed, newDecls) ← termCheckDecls taken p.decls TypeFactory.default {} tyTaken
   return (changed, { decls := newDecls })
+
+/-- The names `termCheck`'s type variables must avoid: none when `termTyVarPrefix` is free in `p`
+    (`free`), since no name of `p` then starts with it; otherwise the `$__` names of `p` that start
+    with it, so no type variable of a lemma is a type parameter of the program. -/
+def tyVarsTakenFor (free : Bool) (p : Program) : Std.HashSet String :=
+  if free then {}
+  else namesWithPrefix p.internalNames termTyVarPrefix
 
 end TermCheck
 

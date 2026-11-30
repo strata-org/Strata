@@ -90,8 +90,8 @@ private theorem rankStep_inv {decls : List Decl} {acc : Array Decl} {rest : List
     one without preconditions, or a recursive block whose members are the input's with their
     lemma lists extended. -/
 private theorem termCheckDecls_post (taken : Std.HashSet String) (decls : List Decl)
-    (tf : @Lambda.TypeFactory Unit) (emitted : Std.HashSet String) :
-    Post (TermCheck.termCheckDecls taken decls tf emitted) fun (_, out) =>
+    (tf : @Lambda.TypeFactory Unit) (emitted : Std.HashSet String) (tyTaken : Std.HashSet String) :
+    Post (TermCheck.termCheckDecls taken decls tf emitted tyTaken) fun (_, out) =>
       out.filter Decl.isProc = decls.filter Decl.isProc ∧
       ∀ d ∈ out, TermCheck.FromInput decls d := by
   unfold TermCheck.termCheckDecls
@@ -190,12 +190,12 @@ private theorem FromInput.funcs {decls : List Decl} {d : Decl}
   | _ => simp [Decl.funcs] at hf
 
 /-- `termCheck` keeps the procedures of its input in order, and keeps `noPrecondsFromFuncs`. -/
-theorem termCheck_post (p : Program) :
-    Post (TermCheck.termCheck p) fun (_, p') =>
+theorem termCheck_post (p : Program) (tyTaken : Std.HashSet String := {}) :
+    Post (TermCheck.termCheck p tyTaken) fun (_, p') =>
       p'.decls.filter Decl.isProc = p.decls.filter Decl.isProc ∧
       (p.noFuncPreconditions = true → p'.noFuncPreconditions = true) := by
   unfold TermCheck.termCheck
-  refine Post.bind (termCheckDecls_post _ _ _ _) ?_
+  refine Post.bind (termCheckDecls_post _ _ _ _ _) ?_
   rintro ⟨changed, D⟩ ⟨hprocs, hfrom⟩
   refine Post.pure ⟨hprocs, fun hpre => ?_⟩
   rw [Program.noFuncPreconditions_eq_funcsAll] at hpre ⊢

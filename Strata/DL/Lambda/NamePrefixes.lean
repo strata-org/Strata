@@ -50,11 +50,12 @@ def exprPrefix : String := "$__tvar"
     type checking renames a type parameter of a function, procedure or lemma that has a
     reserved prefix.
 
-    The last five entries are copies of prefixes defined by the Core passes that generate
+    The last four entries are copies of prefixes defined by the Core passes that generate
     them, which Lambda does not import: `Core.CallElim.callElimTyPrefix` (`$__cety`),
-    `Core.ProcedureInlining.inlineTyPrefix` (`$__inlty`),
-    `Core.TermCheck.termTyVarPrefix` (`$__termty`), `Core.abstractTyPrefix`
+    `Core.ProcedureInlining.inlineTyPrefix` (`$__inlty`), `Core.abstractTyPrefix`
     (`$__abs_`) and `Core.GenOpaqueTypeParams.freeTyPrefix` (`$__free_`).
+    `Core.TermCheck.termTyVarPrefix` (`$__termty`) is not reserved: termination checking names
+    its type variables apart from the program's names when the program may use it.
 
     Generated identifiers do not rely on this list: a Core pass records the prefixes of the
     `$__` names it generates in `Core.Program.usedIdentPrefixes`, and a pass that avoids the
@@ -68,7 +69,7 @@ def exprPrefix : String := "$__tvar"
 @[expose]
 def reservedNamePrefixes : List String :=
   [genTyPrefix, skolemPrefix, elimTyPrefix, precondTyVarPrefix, callTyVarPrefix,
-    "$__cety", "$__inlty", "$__termty", "$__abs_", "$__free_"]
+    "$__cety", "$__inlty", "$__abs_", "$__free_"]
 
 /-- A name is allowed when it starts with no reserved prefix. -/
 @[expose]

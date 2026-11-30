@@ -53,9 +53,12 @@ which cannot import those passes; these checks keep the copies in sync. -/
 
 #guard Lambda.reservedNamePrefixes.contains Core.CallElim.callElimTyPrefix
 #guard Lambda.reservedNamePrefixes.contains Core.ProcedureInlining.inlineTyPrefix
-#guard Lambda.reservedNamePrefixes.contains Core.TermCheck.termTyVarPrefix
 #guard Lambda.reservedNamePrefixes.contains Core.GenOpaqueTypeParams.freeTyPrefix
 #guard Lambda.reservedNamePrefixes.contains Core.abstractTyPrefix
+
+-- `termTyVarPrefix` is not reserved: termination checking names its type variables apart from
+-- the program's names.
+#guard !Lambda.reservedNamePrefixes.contains Core.TermCheck.termTyVarPrefix
 
 /-! A declared type named like the opaque type that closes a lemma's free type
 variable must not be taken for it: the axiom makes that type a singleton, under

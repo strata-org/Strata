@@ -64,8 +64,8 @@ list keeps covering the program's names through the pipeline (a test runs the sh
 and random programs through each pipeline and checks this after every phase).
 
 A transform that already generates names avoiding the program's, such as call elimination,
-procedure inlining, `genOpaqueTypeParams` and lambda lifting, compares its prefixes with the
-recorded ones first:
+procedure inlining, `genOpaqueTypeParams`, lambda lifting and termination checking (for the type
+variables of its lemmas), compares its prefixes with the recorded ones first:
 
 * When no recorded prefix is a prefix of one of the transform's prefixes, or the other way
   round, the program has no name starting with the transform's prefix, and the transform skips

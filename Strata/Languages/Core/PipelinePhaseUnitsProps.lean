@@ -113,22 +113,22 @@ private theorem filter_isProc_isProcNamed (n : String) (l : List Decl) :
 
 /-- A successful run of `termCheck` returns declarations with the same procedures named `n`,
     in the same order, as its input (from `termCheck_post`). -/
-private theorem termCheck_filter (p : Program) {n : String} :
-    Post (TermCheck.termCheck p)
+private theorem termCheck_filter (p : Program) {tyTaken : Std.HashSet String} {n : String} :
+    Post (TermCheck.termCheck p tyTaken)
       (fun r => r.2.decls.filter (Decl.isProcNamed n) = p.decls.filter (Decl.isProcNamed n)) :=
-  (termCheck_post p).mono fun _ h => by
+  (termCheck_post p tyTaken).mono fun _ h => by
     rw [← filter_isProc_isProcNamed, h.1, filter_isProc_isProcNamed]
 
 /-- **`termCheck` leaves every procedure unchanged**: for every name `n`, the body of `n`
     after a successful run is the body before. -/
-private theorem termCheck_bodyOf_ok (p : Program) {n : String} :
-    Post (TermCheck.termCheck p) (fun r => r.2.bodyOf n = p.bodyOf n) :=
+private theorem termCheck_bodyOf_ok (p : Program) {tyTaken : Std.HashSet String} {n : String} :
+    Post (TermCheck.termCheck p tyTaken) (fun r => r.2.bodyOf n = p.bodyOf n) :=
   (termCheck_filter p).mono fun _ h => Program.bodyOf_eq_of_filter h
 
 /-- For every name `n`, the unit of `n` (its contract-wrapped body) after a successful run
     of `termCheck` is the unit before. -/
-private theorem termCheck_unitBodyOf_ok (p : Program) {n : String} :
-    Post (TermCheck.termCheck p) (fun r => r.2.unitBodyOf n = p.unitBodyOf n) :=
+private theorem termCheck_unitBodyOf_ok (p : Program) {tyTaken : Std.HashSet String} {n : String} :
+    Post (TermCheck.termCheck p tyTaken) (fun r => r.2.unitBodyOf n = p.unitBodyOf n) :=
   (termCheck_filter p).mono fun _ h => Program.unitBodyOf_eq_of_filter h
 
 /-! ## `nondetElim` -/
@@ -286,10 +286,13 @@ private theorem PipelinePhase.Produces.of_post {pp : PipelinePhase} {p p' : Prog
 theorem termCheckPhase_bodyOf {p p' : Program} (hp : termCheckPipelinePhase.Produces p p')
     {n : String} : p'.bodyOf n = p.bodyOf n :=
   hp.of_post (Q := (·.bodyOf n = _)) (by
-    show Post (Transform.recordIdentPrefixes [TermCheck.termTyVarPrefix, abstractTyPrefix] p
-      (termCheck p)) _
-    exact Post.recordIdentPrefixes (Q := (·.bodyOf n = _)) (termCheck_bodyOf_ok p)
-      fun _ _ h => h)
+    show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
+      (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
+        (fun free => termCheck p (TermCheck.tyVarsTakenFor free p))
+        (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
+    exact Post.recordIdentPrefixes (Q := (·.bodyOf n = _))
+      (Post.withClaimedPrefixes (Q := (·.bodyOf n = _)) (fun _ => termCheck_bodyOf_ok p)
+        fun _ _ h => h) fun _ _ h => h)
 
 /-- If `nondetElim` produces `p'` from `p` (`PipelinePhase.Produces`), it maps the body of
     every procedure by `Block.nondetElim`. -/
@@ -325,10 +328,13 @@ theorem filterProceduresPhase_bodyOf {procs : List String} {respectNoFilter : Bo
 theorem termCheckPhase_unitBodyOf {p p' : Program} (hp : termCheckPipelinePhase.Produces p p')
     {n : String} : p'.unitBodyOf n = p.unitBodyOf n :=
   hp.of_post (Q := (·.unitBodyOf n = _)) (by
-    show Post (Transform.recordIdentPrefixes [TermCheck.termTyVarPrefix, abstractTyPrefix] p
-      (termCheck p)) _
-    exact Post.recordIdentPrefixes (Q := (·.unitBodyOf n = _)) (termCheck_unitBodyOf_ok p)
-      fun _ _ h => h)
+    show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
+      (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
+        (fun free => termCheck p (TermCheck.tyVarsTakenFor free p))
+        (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
+    exact Post.recordIdentPrefixes (Q := (·.unitBodyOf n = _))
+      (Post.withClaimedPrefixes (Q := (·.unitBodyOf n = _)) (fun _ => termCheck_unitBodyOf_ok p)
+        fun _ _ h => h) fun _ _ h => h)
 
 /-- If `nondetElim` produces `p'` from `p` (`PipelinePhase.Produces`), it maps the unit
     (contract-wrapped body) of every procedure by `Block.nondetElim`. -/
@@ -402,7 +408,8 @@ private theorem termCheckPhase_filter {p p' : Program} (hp : termCheckPipelinePh
   exact hp.of_post (Q := fun q => q.decls.filter (Decl.isProcNamed n) = _) fun _ ⟨_, _⟩ _ hr => by
     simp only [termCheckPipelinePhase] at hr
     obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-    have h := termCheck_filter (n := n) p _ _ _ ht
+    obtain ⟨_, _, _, ht', rfl⟩ := Transform.withClaimedPrefixes_run ht
+    have h := termCheck_filter (n := n) p _ _ _ ht'
     exact h
 
 /-- `termCheck` leaves the unit of every procedure name unchanged. -/
