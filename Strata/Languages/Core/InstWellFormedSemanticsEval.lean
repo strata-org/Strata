@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Lambda.LExprDenoteEval
 public import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.LExprDenoteEvalCall
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LExprWF
@@ -44,6 +45,11 @@ consistent model interprets the operator, at any instance of its type, as its co
 computes (`opInterp_of_concreteEval` at the declared type), and `eval_app1_op` and
 `eval_app2_op` evaluate an operator applied to one or two values to its interpretation at them; `eval_app2_op_of_sort` says
 that any operator of type `s → s → s` applied to two values of sort `s` evaluates to one.
+
+For a function defined by a body whose formals and output have ground types,
+`eval_call_of_interpConsistentBody` evaluates a saturated call to what the body evaluates to with
+each formal bound to its actual's value; for a factory member and its stored body,
+`Lambda.Factory.InterpConsistent.interpConsistentBody` supplies its consistency premise.
 -/
 
 ---------------------------------------------------------------------
@@ -601,6 +607,33 @@ theorem eval_app2_op {f : Expression.Factory} (name : String) {m m' m'' : Expres
       some ⟨f.model.tcInterp, c.substTyVars f.tyVarVal, w⟩ := by
   rw [← hop]
   exact LExpr.denoteEval_app2_op_val (T := CoreLParams) ha hb hc hx hy
+
+/-- **Evaluation of a call of a defined function.**  Where the model interprets the function
+    `g` as its body `body` (`LFunc.InterpConsistentBody`), `g`'s formals and output have ground
+    types (its output no free type variable), the body is typed at `g`'s output, its free
+    variables are formals of `g`, each named once and annotated at its type, and the actuals `us`
+    evaluate to values of the formals' types: the saturated application of `g`, annotated at its
+    type, evaluates to what the body evaluates to with each formal bound to its actual's
+    value. -/
+theorem eval_call_of_interpConsistentBody (F : Expression.Factory) (σ : CoreStore)
+    (g : LFunc CoreLParams) (body : Expression.Expr) (us : List Expression.Expr)
+    (m m' : ExpressionMetadata) (w : Expression.Val)
+    (hc : LFunc.InterpConsistentBody F.model.tcInterp F.model.opInterp g body)
+    (ht : LExpr.HasTypeA [] body g.output) (ground : g.output.freeVars = [])
+    (hn : (g.inputs.map (·.1)).Nodup)
+    (hb : ∀ x ty, (x, ty) ∈ body.freeVars → ∃ τ, (x, τ) ∈ g.inputs.toList ∧ ty = some τ)
+    (ha : List.Rel₂ (fun u (p : CoreIdent × LMonoTy) =>
+      ∃ v, Expression.eval F σ u = some v ∧ HasVal.valueOfTy F v (.forAll [] p.2)) us g.inputs)
+    (he : Expression.eval F
+      (fun z => ((Map.find? ((g.inputs.map (·.1)).zip us) z).bind (Expression.eval F σ))) body =
+        some w) :
+    Expression.eval F σ (us.foldl (.app m · ·)
+      (.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2)))))) = some w := by
+  rw [← LExpr.mkApp_eq_foldl]
+  refine LExpr.denoteEval_call_of_interpConsistentBody hc ht
+    (LMonoTy.IsGround.of_freeVars_eq_nil ground) hn hb ?_ he
+  refine List.Rel₂.imp (fun u p ⟨v, hv, htc, hty⟩ => ⟨v, hv, htc, ?_⟩) ha
+  exact (Option.some.inj hty).symm
 
 /-- A semantic value of a sort `t` equal to `s` is the value of sort `s` it is cast from. -/
 private theorem SemValue.mk_cast {tc : TyConstrInterp} {s t : LSort} (h : t = s)

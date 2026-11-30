@@ -384,6 +384,7 @@ import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.LExprDenoteEvalSubst
 import Strata.DL.Lambda.LExprDenoteEvalCongr
+import Strata.DL.Lambda.LExprDenoteEvalCall
 import Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
