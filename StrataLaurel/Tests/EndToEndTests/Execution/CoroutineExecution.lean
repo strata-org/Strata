@@ -819,3 +819,37 @@ procedure driveSuspendingReceivers()
   assert s#n == 2 && d#x == 11
 };
 #end
+
+/-! ## An invariant checked after a resumed iteration
+
+The second `resume` finishes the iteration it suspended in, and the loop then exits: the
+invariant is checked at the head after that iteration, as after any other, and fails. -/
+
+#eval testLaurelExecution laurelOnly <|
+#strata
+program Laurel;
+coroutine ticker(n: int) yields (x: int)
+  modifies *
+{
+  var i: int := 0;
+  while (i < n)
+    invariant i < 1
+//            ^^^^^ error: loop invariant 0 maintained does not hold
+  {
+    x := i;
+    yield;
+    i := i + 1
+  }
+};
+
+procedure driveLoop()
+  entry
+  opaque
+  modifies *
+{
+  var co: ticker := ticker(1);
+  var a: int := resume(co);
+  resume(co);
+  assert !has_next(co)
+};
+#end

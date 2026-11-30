@@ -562,8 +562,7 @@ inductive StmtExpr : Type where
       backward `Goto` (`destination = .blockStart`), which makes the block a loop:
       the invariants are checked on entry and on every jump back to the start,
       and the measure must decrease from one jump back to the next. A block that
-      no backward `Goto` targets checks its invariants once, on entry.
-      `RestructureGotos` lowers these blocks to `while` loops. -/
+      no backward `Goto` targets checks its invariants once, on entry. -/
   | Block (statements : List (AstNode StmtExpr)) (label : Option String)
     (invariants : List (AstNode StmtExpr))
     (decreases : Option (AstNode StmtExpr))
@@ -586,8 +585,7 @@ inductive StmtExpr : Type where
       `continue` statements when the block encloses the jump. The block may also be
       any other labelled block in a statement position of the same procedure body,
       named by a label unique there, which models the control flow of a bytecode
-      method: see `LabelledJumps` for the rules and `RestructureGotos` for how the
-      blocks are nested into structured control flow. -/
+      method: see `LabelledJumps` for the rules. -/
   | Goto (target : String) (destination : GotoDestination)
   /-- Return from the enclosing procedure with one value per declared output; a bare
       `return` is `[]`. The arity is checked by `Check.return`. -/

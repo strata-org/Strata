@@ -525,7 +525,8 @@ run_elab do
       let _ ← expectExported dir []
       unless (← events.get).isEmpty do
         throw <| IO.userError s!"Satisfiability-only verification reported an export ({backend})"
-    -- Laurel passes the option on to Core.
+    -- Laurel passes the option on to Core. Laurel verifies with symbolic execution, whose
+    -- obligations the incremental backend walks as it walks those of the WP generator.
     for incremental in [false, true] do
       let (config, dir, _) ← newConfig root s!"laurel-{incremental}"
       let parsed ← StrataTest.Util.translateLaurel laurelProgram
@@ -534,9 +535,10 @@ run_elab do
           verifyOptions := { batch standIn.solver with
             incremental, leanExport, proceduresToVerify := some ["P"] } }
         let some results := results | throw <| IO.userError "Laurel translation failed"
-        unless diagnostics.isEmpty && (← standIn.answered) == 2 do
+        unless diagnostics.isEmpty &&
+            (← standIn.answered) == asked (if incremental then "walk" else "batch") 2 do
           throw <| IO.userError s!"Laurel (incremental={incremental}, \
-            export={leanExport.isSome}): diagnostics={repr diagnostics}, or not two checks"
+            export={leanExport.isSome}): diagnostics={repr diagnostics}, or not the checks expected"
         return results
       let results ← unchangedByExport (laurel none) (laurel (some config))
       unless bothUnknown results do

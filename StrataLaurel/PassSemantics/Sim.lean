@@ -79,6 +79,16 @@ theorem L2.withMem {R : α → β → Prop} {l : List α} {l' : List β} (h : L2
   | cons hab _ ih =>
     exact .cons ⟨hab, List.mem_cons_self ..⟩ (ih.imp (fun a b h => ⟨h.1, List.mem_cons_of_mem _ h.2⟩))
 
+/-- Related lists stay related once each element is paired with its position, and related
+elements get the same position. -/
+theorem L2.zipIdx_from {R : α → β → Prop} {l : List α} {l' : List β} (h : L2 R l l') (k : Nat) :
+    L2 (fun (p : α × Nat) (q : β × Nat) => R p.1 q.1 ∧ p.2 = q.2) (l.zipIdx k) (l'.zipIdx k) := by
+  induction h generalizing k with
+  | nil => exact .nil
+  | cons hab _ ih =>
+    simp only [List.zipIdx_cons]
+    exact .cons ⟨hab, rfl⟩ (ih (k + 1))
+
 structure SimRel where
   st : EvalState → EvalState → Prop
   ev : Event → Event → Prop

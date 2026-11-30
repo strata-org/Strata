@@ -168,9 +168,8 @@ procedure genericAliasPreservesOrder()
 #end
 
 -- SOUNDNESS twin: the substituted map is a real `TotalMap int bool`, so a false read fails.
--- The read is of a map literal, so the verifier evaluates the assert to `false` and reports it
--- as "does not hold", the wording both interpreters use for a concretely-failed assert.
-#eval testLaurelExecution {} <|
+-- Both interpreters evaluate the read of a map literal to `false` and report "does not hold".
+#eval testLaurelExecution { skipVerification := true } <|
 #strata
 program Laurel;
 type MyPair<A, B> = TotalMap A B
@@ -182,6 +181,22 @@ procedure genericAliasSubstitutesFalse()
   var m: MyPair<int, bool> := mapConst(false);
   assert select(m, 9) == true
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+};
+#end
+
+-- The same program for the verifier, which sends the read to the solver without evaluating it
+-- first: the solver does not decide it, so the failure is reported as "could not be proved".
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+type MyPair<A, B> = TotalMap A B
+
+procedure genericAliasSubstitutesFalse()
+  opaque
+{
+  var m: MyPair<int, bool> := mapConst(false);
+  assert select(m, 9) == true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 

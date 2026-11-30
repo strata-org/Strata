@@ -31,11 +31,9 @@ procedure isPrime(n: int) returns (r: bool)
     invariant 2 <= d
     invariant d <= n
     invariant found ==> n % d == 0
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant found ==> d < n
     invariant noDivisorBelow(n, d)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: verifies
   {
     if n % d == 0 then { found := true } else { d := d + 1 }
@@ -64,14 +62,12 @@ procedure isPrime(n: int) returns (r: bool)
   while (d < n && !found)
     invariant 2 <= d
     invariant d <= n
-//            ^^^^^^ error: assertion does not hold
+//            ^^^^^^ error: loop invariant 1 on entry does not hold
     invariant found ==> n % d == 0
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant found ==> d < n
     invariant noDivisorBelow(n, d)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 on entry does not hold
   {
     if n % d == 0 then { found := true } else { d := d + 1 }
   };

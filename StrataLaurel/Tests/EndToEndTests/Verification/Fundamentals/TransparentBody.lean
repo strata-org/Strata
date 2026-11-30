@@ -722,11 +722,8 @@ procedure testInnerDeclShadowsOuter()
 -- a procedural twin, so `functionalize` runs over the body, and a block holding a single
 -- statement keeps its wrapper so the inner `var x` stays in its own scope.
 --
--- Core still rejects it, for the separate limitation `rewriteQuantifierBodiesM` documents:
--- Laurel's resolution accepts shadowing by giving the declarations distinct `uniqueId`s,
--- but Core keys its context on the name, and only the functional copy is alpha-converted
--- (`alphaConvertLocals`) — which is why the assert-free cases above verify. When Laurel
--- gains end-to-end shadowing support this becomes a clean `== 0` and the annotation goes.
+-- The procedural twin's body becomes a control-flow graph with one scope, so the
+-- translation to Core renames the inner `x` apart from the outer one.
 #guard_msgs (drop info) in
 #eval testLaurelVerification <|
 #strata
@@ -736,7 +733,6 @@ procedure innerDeclShadowsOuterWithProofStep() returns (r: int)
   var x: int := 0;
   {
     var x: int := 1
-//  ^^^^^^^^^^^^^^^ error: Variable x of type int already in context
   };
   assert 1 == 1;
   return x

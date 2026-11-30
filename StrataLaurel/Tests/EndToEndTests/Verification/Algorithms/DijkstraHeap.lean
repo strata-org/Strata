@@ -140,7 +140,7 @@ procedure shortestPaths(w: Sequence<Sequence<int>>, n: int, src: int) returns (d
     invariant seqLength(rc) == n
     invariant seqLength(vert) == seqLength(key)
     invariant heapOrdered(key)
-//            ^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
   {
     var u: int := seqSelect(vert, 0);
@@ -216,9 +216,11 @@ procedure push(key: Sequence<int>, vert: Sequence<int>, k: int, v: int) returns 
   opaque
   ensures seqLength(key2) == seqLength(key) + 1
 //        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
   ensures seqLength(vert2) == seqLength(key2)
   ensures heapOrdered(key2)
 //        ^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
 {
   var ks: Sequence<int> := seqBuild(key, k);
   var vs: Sequence<int> := seqBuild(vert, v);
@@ -306,7 +308,7 @@ procedure shortestPaths(w: Sequence<Sequence<int>>, n: int, src: int) returns (d
     invariant seqLength(rc) == n
     invariant seqLength(vert) == seqLength(key)
     invariant heapOrdered(key)
-//            ^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
   {
     var u: int := seqSelect(vert, 0);
     var du: int := seqSelect(key, 0);

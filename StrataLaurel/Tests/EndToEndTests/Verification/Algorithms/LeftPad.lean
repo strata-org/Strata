@@ -87,7 +87,7 @@ procedure leftPad(s: Sequence<int>, c: int, n: int) returns (res: Sequence<int>)
   while (i <= pad)
     invariant 0 <= i
     invariant i <= pad
-//            ^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^ error: loop invariant 1 maintained could not be proved
 // desired: error: assertion does not hold
     invariant seqLength(out) == i
     invariant paddedBelow(out, c, i)

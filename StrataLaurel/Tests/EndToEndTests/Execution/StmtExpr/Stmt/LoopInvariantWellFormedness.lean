@@ -10,14 +10,13 @@ open Strata
 
 /-! # Loop invariant well-formedness: an ordinary loop is undisturbed
 
-The `LoopInvariantWellFormedness` pass emits, before each loop with invariants,
-`if * { havoc(loop targets); assume each invariant in order; assume false }`.
+The `LoopInvariantWellFormedness` pass puts, as the first statement of each loop header with
+invariants, `if * { assume each invariant in order; assume false }`.
 
 Two properties keep that block from affecting a loop whose invariants are already
-well-formed. The invariants are only *assumed* in the block, never asserted — the
-havoc'd state is arbitrary, so asserting one there would be unprovable. And
-`assume false` severs the branch, so the havoc does not reach the pre-state and
-the block does not make later obligations vacuous.
+well-formed. The invariants are only *assumed* in the block, never asserted — asserting one
+there would only repeat the loop's own entry and maintenance checks. And `assume false`
+severs the branch, so the block does not make later obligations vacuous.
 
 The loop below therefore verifies, and its post-loop assertion — which depends on
 the loop-carried `i` — still holds. Because both properties hold, the verifier and

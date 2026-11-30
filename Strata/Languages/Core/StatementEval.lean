@@ -993,10 +993,9 @@ def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
                 let config : Imperative.RunConfig Expression Command Env :=
                   .stmts ss callEnv
                 Imperative.runStmt ops fuel' config
-              | .cfg _ _ =>
+              | .cfg g _ =>
                 if mode.runsContract proc.body then runContract () else
-                .terminal (CmdEval.updateError callEnv
-                  (.Misc "CFG bodies not supported yet"))
+                Imperative.runCFG ops g.blocks fuel' g.entry callEnv
               | .abstract => runContract ()
             match configAfter with
             | .terminal callEnv' =>

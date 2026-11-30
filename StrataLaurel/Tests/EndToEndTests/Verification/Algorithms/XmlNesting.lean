@@ -108,7 +108,7 @@ procedure wellNested(ev: Sequence<int>) returns (ok: bool)
     invariant i <= seqLength(ev)
     invariant !bad ==> seqLength(st) == depth(ev, i)
     invariant !bad ==> matchedBelow(ev, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
     invariant !bad ==> stackModels(ev, st, i)
   {

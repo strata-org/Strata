@@ -2069,10 +2069,10 @@ procedure countUp() returns (i: int)
 };
 ```
 
-Because a `goto` can only target an enclosing block, the control flow stays reducible: the
-`RestructureGotos` pass lowers each block that some `goto` targets to a `while (true)` loop
-before translation to Core, so a front end that emits unstructured jumps — a bytecode front end,
-say — does not need to recover loops itself.
+The translation to Core makes each procedure body a control-flow graph whose loops are the
+blocks some `goto` jumps back to, so a front end that emits unstructured jumps — a bytecode front
+end, say — does not need to recover loops itself. A loop that can be entered other than through
+its first statement is rejected.
 
 ## Procedures, outputs, and calls
 

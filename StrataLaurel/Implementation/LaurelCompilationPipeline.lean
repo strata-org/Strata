@@ -10,7 +10,8 @@ public import StrataLaurel.Implementation.LaurelToCoreSchemaPass
 import StrataLaurel.Implementation.DesugarShortCircuit
 import StrataLaurel.Implementation.EliminateReturnStatements
 import StrataLaurel.Implementation.EliminateDoWhile
-import StrataLaurel.Implementation.RestructureGotos
+import StrataLaurel.Implementation.DropDeadCode
+import StrataLaurel.Implementation.EliminateWhileLoops
 -- The passes' `NodeKind` declarations, proven against the pass bodies. Imported
 -- here so the pipeline's build checks them: `orderingRespected` below derives the
 -- pass order from declarations that these proofs tie to what the passes do.
@@ -199,9 +200,13 @@ def laurelPipeline : Array LaurelPass := #[
   uniqueOverloadNamesPass,
   desugarShortCircuitPass,
   eliminateReturnStatementsPass,
-  -- Late, so every earlier pass works on the goto form; before
-  -- `loopInvariantWellFormednessPass`, which must see the loops it creates.
-  restructureGotosPass,
+  dropDeadCodePass,
+  assertBlockInvariantsPass,
+  -- Before `loopInvariantWellFormednessPass`, which must see the loops it creates, and
+  -- before `liftImperativeExpressionsPass`, so a loop's condition, now an `if` at the
+  -- head of the loop block, is lifted afresh on every iteration. The translation to Core
+  -- emits a control-flow graph whose loops are the blocks backward jumps restart.
+  eliminateWhileLoopsPass,
   loopInvariantWellFormednessPass,
   contractPass,
   transparencyPass,
@@ -709,6 +714,9 @@ def effectiveCoreVerifyOptions (options : LaurelVerifyOptions) : Core.VerifyOpti
   { options.verifyOptions with
     removeIrrelevantAxioms := .Precise
     exactPruning := true
+    vcgen := match options.verifyOptions.vcgen with
+      | .wp | .symbolic => .symexec .always
+      | v => v
     keepAllFilesPrefix := options.translateOptions.keepAllFilesPrefix }
 
 /-- Whether the expression `e` holds a labelled block with a jump to its own label. When the jump

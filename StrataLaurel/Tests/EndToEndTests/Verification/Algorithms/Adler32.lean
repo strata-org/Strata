@@ -87,7 +87,7 @@ procedure checksum(data: Sequence<int>) returns (r: int)
     invariant i <= seqLength(data)
     invariant a == sumA(data, i)
     invariant b == sumB(data, i)
-//            ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
   {
     a := (a + seqSelect(data, i)) % 65521;

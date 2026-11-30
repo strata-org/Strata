@@ -66,7 +66,7 @@ procedure insertionSort(a: Sequence<int>) returns (res: Sequence<int>)
       invariant sortedBetween(s, j, i + 1)
       invariant leqAcross(s, j, i)
       invariant permutation(s, a)
-//              ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^ error: loop invariant 7 maintained could not be proved
 // desired: verifies
     {
       var tmp: int := seqSelect(s, j - 1);
@@ -126,7 +126,7 @@ procedure insertionSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant i <= seqLength(s)
     invariant seqLength(s) == seqLength(a)
     invariant sortedBetween(s, 0, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
     invariant permutation(s, a)
   {
@@ -140,7 +140,7 @@ procedure insertionSort(a: Sequence<int>) returns (res: Sequence<int>)
       invariant sortedBetween(s, j, i + 1)
       invariant leqAcross(s, j, i)
       invariant permutation(s, a)
-//              ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^ error: loop invariant 7 maintained could not be proved
     {
       var tmp: int := seqSelect(s, j - 1);
       s := seqUpdate(s, j - 1, seqSelect(s, j));

@@ -11,9 +11,9 @@ open Strata
 /-! # Jumps to blocks that do not enclose them
 
 A `goto L` or `exit L` may name any labelled block in a statement position of
-the procedure body, not only an enclosing one. `RestructureGotos` nests the
-blocks so the verifier sees structured control flow; the interpreters run the
-jumps directly. Each program below is checked by the verifier and the
+the procedure body, not only an enclosing one. The translations to Core and to
+Cortex make each jump an edge of a control-flow graph; the Laurel interpreter runs
+the jumps directly. Each program below is checked by the verifier and the
 interpreters alike. -/
 
 #eval testLaurelExecution {} <|
@@ -78,7 +78,7 @@ procedure exitPastSibling()
 /-! A wrong assertion after the overlapping jumps fails on both paths: the
 interpreters reach it when the second jump skips `r := r + 100`. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 procedure overlappingRangesWrong(p: bool, q: bool)
@@ -135,7 +135,7 @@ procedure irreducible()
 
 /-! A jump out of a `try` runs its `finally` on the way out, on every path. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 procedure outOfTry()
@@ -148,6 +148,31 @@ procedure outOfTry()
         if (x == 0) then { goto after };
         x := 5
     } finally { cleanups := cleanups + 1 };
+    { assert false } skipped;
+    { assert x == 0 && cleanups == 1 } after
+};
+#end
+
+/-! A `finally` is translated once for each way out of its `try` — here the jump out of it,
+its end and an escaping exception — so the blocks it jumps between are emitted once per copy. -/
+
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+procedure jumpsInFinally()
+  entry
+  opaque
+{
+    var x: int := 0;
+    var cleanups: int := 0;
+    try {
+        if (x == 0) then { goto after };
+        x := 5
+    } finally {
+        { if (cleanups == 0) then { goto counted } } check;
+        { assert false } missed;
+        { cleanups := cleanups + 1 } counted
+    };
     { assert false } skipped;
     { assert x == 0 && cleanups == 1 } after
 };
@@ -291,7 +316,7 @@ procedure ambiguous()
 /-! A jump between blocks of a `finally` arm stays inside it: it does not leave the
 `try` around it, so the outer `finally` runs once, when that `try` ends. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 procedure jumpInsideNestedFinally()
@@ -314,7 +339,7 @@ procedure jumpInsideNestedFinally()
 the same name declared later inside an `if`, a loop or a block value, which is
 kept whole, is renamed rather than left in the moved local's scope. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 procedure hoistedClashesWithKeptIf()
@@ -358,7 +383,7 @@ procedure hoistedClashesWithBlockInitializer()
 /-! Locals declared by one assignment of several targets are moved and renamed like
 single ones. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 procedure pair(a: int) returns (x: int, y: int)
@@ -388,7 +413,7 @@ procedure multiTargetClash()
 
 /-! A block that no jump names is still kept when a jump targets a block inside it. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 procedure intoNested()
@@ -419,7 +444,7 @@ first assignment, so a jump target can rethrow a caught exception at the type th
 `catch` binding was inferred at, as javac's `finally` handler does through a local.
 When the `catch` can never fire, the blocks only it jumps to are dropped with it. -/
 
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
 #strata
 program Laurel;
 composite Failure {}
@@ -497,5 +522,22 @@ procedure intoTryInLoop()
     while (i < 3) {
         try { { i := i + 1 } inside } finally { }
     }
+};
+#end
+
+/-! A jump to a label nested in an unlabelled block that follows a jump reaches it: the block is
+kept when the jump is lifted out of its statement. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+procedure nestedInUnlabelled(x: int)
+  opaque
+{
+    if (x > 0) then { goto lbl };
+    goto done;
+    { { assert x > 100 } lbl };
+//      ^^^^^^^^^^^^^^ error: assertion does not hold
+    { } done
 };
 #end

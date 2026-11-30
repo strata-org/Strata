@@ -374,16 +374,20 @@ variable {cfg : ExternalBackendM PM} (hc : CfgB cfg)
   {h : Control → EvalM PM Unit} (hh : ∀ c, CtlOK Gl G c → h c = throw c)
 
 omit hc ihs hh in
+/-- One iteration of the lowered `while true` loop: running it with fuel `j + 3` runs the body
+once and then the invariant checks `ci'`, in that order, and continues with fuel `j + 2`. The
+entry check is not part of the iteration, so no assumption on `ci'` is needed. -/
 private theorem loop_step {c' body' : StmtExprMd} {src : FileRange} {L : String}
     {ci' : EvalM PM Unit} (j : Nat) :
     evalWhileIter cfg (trueE src) (loopBody c' body' src L) false ci' (pure ()) (j + 3) =
-      (ci' >>= fun _ => evalScopedStmt cfg (j + 2) (loopBody c' body' src L) >>= fun _ =>
+      (evalScopedStmt cfg (j + 2) (loopBody c' body' src L) >>= fun _ => ci' >>= fun _ =>
         evalWhileIter cfg (trueE src) (loopBody c' body' src L) false ci' (pure ()) (j + 2)) := by
   conv => lhs; rw [evalWhileIter]
   simp only [Bool.false_eq_true, ite_false]
   show (pure () >>= fun _ => pure () >>= fun _ => evalExprMd cfg (j + 2) (trueE src) >>= fun c =>
-    ci' >>= fun _ => liftM (Interpreter.isTrue cfg c) >>= fun b => if b = true then
+    liftM (Interpreter.isTrue cfg c) >>= fun b => if b = true then
       (pure () >>= fun _ => evalScopedStmt cfg (j + 2) (loopBody c' body' src L) >>= fun _ =>
+        ci' >>= fun _ =>
         evalWhileIter cfg (trueE src) (loopBody c' body' src L) false ci' (pure ()) (j + 2)) else pure ()) = _
   have h1 : evalExprMd cfg (j + 2) (trueE src) = pure (.bool ⟨true⟩) := rfl
   have h2 : (liftM (Interpreter.isTrue cfg (.bool ⟨true⟩)) : EvalM PM Bool) = pure true := rfl
@@ -591,8 +595,9 @@ include hc ihs hh in
 /-- The iterations of a source post-test loop are simulated by the iterations of the target's
 `while true` loop inside a `tryCatch` handler `h`. If the condition and body are related by `E`,
 both bodies are blocks, `h` rethrows every signal that may escape and turns `exit L` into a normal
-exit with related states, and the invariant checks `ci` and `ci'` simulate, then running `ci`, the
-body and the remaining loop with fuel `fb ≤ n` is simulated by the target loop with fuel `j + 1`
+exit with related states, and the invariant checks `ci` and `ci'` that follow a run of the body
+simulate, then running the body and the remaining loop with fuel `fb ≤ n` is simulated by the target
+loop with fuel `j + 1`
 for every `j ≥ 6 * fb + 2`. It needs `FundAt` for every fuel up to `n` and a backend satisfying
 `CfgB`. -/
 private theorem loop {c c' body body' : StmtExprMd} {src : FileRange} {L : String}
@@ -603,7 +608,7 @@ private theorem loop {c c' body body' : StmtExprMd} {src : FileRange} {L : Strin
     {ci ci' : EvalM PM Unit} (hci : FS (SmO E Gl G ol) Eq ci ci') (rest : Unit → EvalM PM Unit) (fb j : Nat)
     (hfb : fb ≤ n) (hj : 6 * fb + 2 ≤ j) :
     FS (SmO E Gl G ol) Eq
-      (ci >>= fun _ => evalScopedStmt cfg fb body >>= fun _ => evalWhileIter cfg c body true ci (pure ()) fb)
+      (evalScopedStmt cfg fb body >>= fun _ => evalWhileIter cfg c body true ci (pure ()) fb)
       (tryCatch (evalWhileIter cfg (trueE src) (loopBody c' body' src L) false ci' (pure ()) (j + 1) >>= rest)
         h) := by
   induction fb generalizing j with
@@ -611,12 +616,11 @@ private theorem loop {c c' body body' : StmtExprMd} {src : FileRange} {L : Strin
     obtain ⟨j, rfl⟩ : ∃ j', j = j' + 2 := ⟨j - 2, by omega⟩
     rw [loop_step]
     simp only [bind_assoc]
-    exact fsc_bind hh hci (fun _ => fs_vac rfl)
+    exact fs_vac rfl
   | succ fb ih =>
   obtain ⟨j, rfl⟩ : ∃ j', j = j' + 2 := ⟨j - 2, by omega⟩
   rw [loop_step]
   simp only [bind_assoc]
-  refine fsc_bind hh hci (fun _ => ?_)
   rw [scoped_block hB, scoped_block ⟨_, _, rfl⟩]
   simp only [loopBody, evalStmt]
   rw [wbs_nil (by rw [decl_block hB']; rfl)]
@@ -662,7 +666,7 @@ private theorem loop {c c' body body' : StmtExprMd} {src : FileRange} {L : Strin
     · simp only [Bool.not_false, ite_true, Bool.false_eq_true, ite_false]
       exact fsc_exit hL0 hexit
     · simp only [Bool.not_true, Bool.false_eq_true, ite_false, ite_true, pure_bind]
-      exact ih (j + 5) (by omega) (by omega)
+      exact fsc_bind hh hci (fun _ => ih (j + 5) (by omega) (by omega))
   · exact fsc_fail_both (X := Interpreter.isTrue cfg v) (Y := opCall cfg .Not [v])
       (fun τ τ' => isTrue_not_fails hv τ τ')
 
@@ -693,13 +697,21 @@ private theorem fsc_stmtList1 {X : EvalM PM Unit} (x : StmtExprMd) (m : Nat) (k 
   exact ⟨by strel hs.1, hs.2⟩
 
 omit hc ihs in
+/-- The lowered loop statement `loopW` with fuel `m + 1`, followed by `k` inside the handler `h`,
+is simulated by anything that simulates the entry invariant check, then the loop iterations
+with the "maintained" check, then `k`. It rewrites the statement into the form the loop
+lemma consumes, on a state with no coroutine and no pending seek. -/
 private theorem fsc_loopW {X : EvalM PM Unit} {c' : StmtExprMd} {invs' : List StmtExprMd}
     {dec' : Option StmtExprMd} {body' : StmtExprMd} {src : FileRange} {L : String} (m : Nat)
     (k : Unit → EvalM PM Unit)
-    (hf : FS (SmO E Gl G ol) Eq X (tryCatch (evalWhileIter cfg (trueE src) (loopBody c' body' src L) false
+    (hf : FS (SmO E Gl G ol) Eq X (tryCatch ((do
+        forIn invs'.zipIdx PUnit.unit fun r _ => do
+          evalStmt cfg m ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")), r.1.source⟩
+          pure (ForInStep.yield PUnit.unit)
+        pure PUnit.unit) >>= fun _ => evalWhileIter cfg (trueE src) (loopBody c' body' src L) false
       (do
-        forIn invs' PUnit.unit fun inv _ => do
-          evalStmt cfg m ⟨.Assert inv none, inv.source⟩
+        forIn invs'.zipIdx PUnit.unit fun r _ => do
+          evalStmt cfg m ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")), r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
         pure PUnit.unit) (pure ()) m >>= k) h)) :
     FS (SmO E Gl G ol) Eq X (tryCatch (evalStmt cfg (m + 1) (loopW c' invs' dec' body' src L) >>= k) h) := by
@@ -709,7 +721,10 @@ private theorem fsc_loopW {X : EvalM PM Unit} {c' : StmtExprMd} {invs' : List St
   rw [run_tryCatch_bind', run_get]
   simp only [hs'.coroSelf', hs'.seek', Option.isSome_none, Bool.false_eq_true, ite_false, Bool.false_and,
     pure_bind]
-  exact hf.sim σ σ' τ τ' hs ht hn
+  have hf' := hf
+  simp only [bind_assoc, pure_bind] at hf'
+  simp only [bind_assoc]
+  exact hf'.sim σ σ' τ τ' hs ht hn
 
 omit hc ihs hh in
 private theorem fs_get_rS {x : EvalM PM α} {f : EvalState → EvalM PM α} (hf : ∀ s, FS (Sm E Gl G) Eq x (f s)) :
@@ -753,23 +768,39 @@ private theorem dw_stmt {s t : StmtExprMd} (hrw : Rw s t) (M : Nat) (hM : 6 * (n
   refine fsc_stmtList1 _ _ _ (statementLabels_other _ _ (by intros; nofun) (by intros; nofun))
     (by simp [loopW, stackAnnotation?]) ?_
   refine fsc_loopW _ _ ?_
-  have hci : FS (SmO E Gl G ol) Eq
+  have hchk : ∀ ph : String, FS (Sm E Gl G) Eq
+      (forIn invs.zipIdx PUnit.unit fun r _ => do
+        evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+        pure (ForInStep.yield PUnit.unit))
+      (forIn invs'.zipIdx PUnit.unit fun r _ => do
+        evalStmt cfg (M + 1) ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+        pure (ForInStep.yield PUnit.unit)) := fun ph =>
+    fs_forIn (his.zipIdx_from 0) (fun ⟨a, i⟩ ⟨a', i'⟩ ha _ => by
+      obtain ⟨hr, hi⟩ := ha
+      simp only at hr hi
+      subst hi
+      exact fs_bind ((ihs n (Nat.le_refl n)).stmt _ _
+        (nr_triv (fun _ _ => trivial) (fun _ _ => trivial) (.assert hr) (fun _ _ h => by cases h)) (ovOK_none rfl _ _) _
+          (by omega)) (fun _ _ _ => fs_pure rfl))
+  have hciOf : ∀ ph : String, FS (SmO E Gl G ol) Eq
       (do
-        forIn invs PUnit.unit fun inv _ => do
-          evalStmt cfg n ⟨.Assert inv none, inv.source⟩
+        forIn invs.zipIdx PUnit.unit fun r _ => do
+          evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
         pure PUnit.unit)
       (do
-        forIn invs' PUnit.unit fun inv _ => do
-          evalStmt cfg (M + 1) ⟨.Assert inv none, inv.source⟩
+        forIn invs'.zipIdx PUnit.unit fun r _ => do
+          evalStmt cfg (M + 1) ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
-        pure PUnit.unit) :=
+        pure PUnit.unit) := fun ph =>
     FSH.toO (fun o => by have ih := keepsAt cfg (M + 1); keep_tac) ol
-      (fs_bind (fs_forIn his (fun a a' ha _ => fs_bind ((ihs n (Nat.le_refl n)).stmt _ _
-        (nr_triv (fun _ _ => trivial) (fun _ _ => trivial) (.assert ha) (fun _ _ h => by cases h)) (ovOK_none rfl _ _) _
-          (by omega)) (fun _ _ _ => fs_pure rfl)))
-        (fun _ _ _ => fs_pure rfl))
-  refine loop hc ihs (fun c hc => ?_) hcc hbb hB hB' hol (fun σ τ => ?_) hci _ n M (Nat.le_refl n) (by omega)
+      (fs_bind (hchk ph) (fun _ _ _ => fs_pure rfl))
+  refine fsc_bind (fun c hc => ?_) (hciOf "on entry") (fun _ =>
+    loop hc ihs (fun c hc => ?_) hcc hbb hB hB' hol (fun σ τ => ?_) (hciOf "maintained") _ n M (Nat.le_refl n) (by omega))
+  · cases c with
+    | exit_ l => simp only [hL' l hc, Bool.false_eq_true, ite_false]
+    | goto_ l => simp only [hL' l hc, Bool.false_eq_true, ite_false]
+    | _ => rfl
   · cases c with
     | exit_ l => simp only [hL' l hc, Bool.false_eq_true, ite_false]
     | goto_ l => simp only [hL' l hc, Bool.false_eq_true, ite_false]

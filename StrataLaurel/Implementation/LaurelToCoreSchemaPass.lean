@@ -19,6 +19,8 @@ import Std.Tactic.BVDecide.Normalize.Prop
 import Strata.Languages.Core.Factory
 import Strata.Languages.Core.ProgramType
 import StrataLaurel.Implementation.LaurelTypes
+import StrataLaurel.Implementation.LabelledJumps
+import Strata.Transform.InsertLoopInvariantAsserts
 
 open Core (VerifyOptions)
 open Core (intAddOp intSubOp intMulOp intDivOp intSafeDivOp intModOp intSafeModOp intDivTOp intSafeDivTOp intModTOp intSafeModTOp intNegOp intLtOp intLeOp intGtOp intGeOp boolAndOp boolOrOp boolNotOp boolImpliesOp strConcatOp strLtOp strLeOp strLengthOp strAtOp strToCodeOp strFromCodeOp strFromIntOp)
@@ -1139,7 +1141,7 @@ def translateStmt (stmt : StmtExprMd)
   | .Block stmts label invs dec =>
       unless invs.isEmpty && dec.isNone do
         emitCoreDiagnostic (diagnosticFromSource stmt.source
-          "block invariants should have been eliminated by the RestructureGotos pass"
+          "block invariants in structured code should have been asserted by AssertBlockInvariants"
           MessageKind.strataBug)
       let innerStmts ← stmts.flatMapM (fun s => translateStmt s)
       -- A Laurel block is a lexical scope. Core only pushes/pops a variable
@@ -1342,7 +1344,7 @@ def translateStmt (stmt : StmtExprMd)
       return [Imperative.Stmt.exit target md]
   | .Goto _ .blockStart =>
       emitCoreDiagnostic (diagnosticFromSource stmt.source
-        "a backward goto should have been eliminated by the RestructureGotos pass"
+        "a backward goto in structured code: a procedure body is translated to a control-flow graph"
         MessageKind.strataBug)
       return []
   | .Hole _ _ =>
@@ -1397,6 +1399,296 @@ def translateParameterToCore (param : Parameter) : TranslateM (Core.CoreIdent ×
   let ty ← translateType param.type
   return (ident, ty)
 
+/-! ## Procedure bodies as control-flow graphs
+
+A procedure body becomes a Core control-flow graph. A labelled block is a block that
+starts it and one that follows it; an `if` branches to one block per arm, which join
+after it; `exit L` jumps to the block after `L`, and `goto L` to the block starting
+it, whether or not `L` encloses the jump. A block that a backward `goto` restarts is a
+loop, and the block starting it is the loop header, which carries its invariants
+(`@[loopInvariant]`): Core cuts the loop there. A measure is checked by an iteration, which
+records its value and asserts it non-negative, and by every jump back, which asserts it
+smaller than the recorded value. An iteration of the loop that `while` lowers to is the arm
+of the last `if` of a block that `EliminateWhileLoops` made (the statements before it, which
+evaluate a condition that effects lifted, run on every visit), so the exiting visit, where the
+guard fails, checks nothing; the header of any other loop checks the measure on every visit.
+
+A graph has one scope, and a block in a loop may not declare a local, so every local
+is declared in the entry block and assigned where it is declared. Two locals with the
+same name, in nested or sibling scopes, are renamed apart first. -/
+
+private abbrev CfgBlock := Imperative.DetBlock String Core.Command Core.Expression
+
+/-- `e` with the local `old` renamed to `new`, except under a quantifier binding `old`. -/
+private def renameLocalText (old new : String) (e : StmtExprMd) : StmtExprMd :=
+  let target (v : VariableMd) : VariableMd := match v.val with
+    | .Local x => if x.text == old then ⟨.Local { x with text := new }, v.source⟩ else v
+    | .Declare p => if p.name.text == old then ⟨.Declare { p with name := { p.name with text := new } }, v.source⟩ else v
+    | _ => v
+  let pre (n : StmtExprMd) : Id (Option StmtExprMd) := match n.val with
+    | .Quantifier _ p _ _ => pure (if p.name.text == old then some n else none)
+    | _ => pure none
+  let post (n : StmtExprMd) : Id StmtExprMd := pure <| match n.val with
+    | .Var (.Local x) => if x.text == old then ⟨.Var (.Local { x with text := new }), n.source⟩ else n
+    | .Var (.Declare p) =>
+      if p.name.text == old then ⟨.Var (.Declare { p with name := { p.name with text := new } }), n.source⟩ else n
+    | .Assign targets v => ⟨.Assign (targets.map target) v, n.source⟩
+    | _ => n
+  Id.run (mapStmtExprPrePostM pre post e)
+
+/-- The declaration statement `s` with the local it declares as `old` renamed to `new`,
+    leaving the value it assigns alone. -/
+private def renameDeclared (old new : String) (s : StmtExprMd) : StmtExprMd :=
+  match s.val with
+  | .Var (.Declare p) =>
+    if p.name.text == old then ⟨.Var (.Declare { p with name := { p.name with text := new } }), s.source⟩ else s
+  | .Assign targets v => ⟨.Assign (targets.map fun t => match t.val with
+      | .Declare p =>
+        if p.name.text == old then ⟨.Declare { p with name := { p.name with text := new } }, t.source⟩ else t
+      | _ => t) v, s.source⟩
+  | _ => s
+
+mutual
+
+/-- Rename every declaration of a name already taken, with the statements in its scope. The new
+    name starts with `$shadow$`, which this pass reserves: no other pass generates a name with it,
+    and a source name has no `$`. -/
+private partial def uniquifyStmts : List StmtExprMd → StateM (Std.HashSet String × Nat) (List StmtExprMd)
+  | [] => pure []
+  | s :: rest => do
+    let mut stmt := s
+    let mut after := rest
+    for n in statementDecls s do
+      let (taken, k) ← get
+      if taken.contains n then
+        let n' := s!"$shadow${n}${k}"
+        set (taken.insert n', k + 1)
+        stmt := renameDeclared n n' stmt
+        after := after.map (renameLocalText n n')
+      else
+        set (taken.insert n, k)
+    let nested ← uniquifyNested stmt
+    pure (nested :: (← uniquifyStmts after))
+
+private partial def uniquifyNested (s : StmtExprMd) : StateM (Std.HashSet String × Nat) StmtExprMd :=
+  match s.val with
+  | .Block ss l invs dec => do pure ⟨.Block (← uniquifyStmts ss) l invs dec, s.source⟩
+  | .IfThenElse c t e => do pure ⟨.IfThenElse c (← uniquifyNested t) (← e.mapM uniquifyNested), s.source⟩
+  | _ => pure s
+
+end
+
+/-- An enclosing labelled block: its label, the graph blocks starting and following it,
+    and the commands a jump back to its start runs first. -/
+private structure CfgFrame where
+  label : String
+  start : String
+  stop : String
+  backEdge : List Core.Command := []
+
+private structure CfgState where
+  blocks : Array (String × CfgBlock) := #[]
+  current : String
+  currentMd : Imperative.MetaData Core.Expression := .empty
+  cmds : Array Core.Command := #[]
+  inits : Array Core.Command := #[]
+  initNames : Std.HashSet String := {}
+  next : Nat := 0
+  uniqueLabels : Std.HashSet String := {}
+  restarted : Std.HashSet String := {}
+  blockOf : Std.HashMap String (String × FileRange) := {}
+  backEdgeOf : Std.HashMap String (List Core.Command) := {}
+  armPrefix : List Core.Command := []
+
+private abbrev CfgM := StateT CfgState TranslateM
+
+private def cfgFresh (base : String) : CfgM String :=
+  modifyGet fun s => (s!"$cfg_{base}_{s.next}", { s with next := s.next + 1 })
+
+private def cfgEnd (t : Imperative.DetTransferCmd String Core.Expression) : CfgM Unit :=
+  modify fun s => { s with
+    blocks := s.blocks.push (s.current, { cmds := s.cmds.toList, transfer := t, md := s.currentMd })
+    cmds := #[], currentMd := .empty }
+
+private def cfgStart (l : String) (md : Imperative.MetaData Core.Expression := .empty) : CfgM Unit :=
+  modify fun s => { s with current := l, currentMd := md, cmds := #[] }
+
+private def cfgPush (c : Core.Command) : CfgM Unit :=
+  modify fun s => { s with cmds := s.cmds.push c }
+
+/-- Jump to `target`; the code after the jump starts a block no edge reaches. -/
+private def cfgJump (target : String) : CfgM Unit := do
+  cfgEnd (.jump target)
+  cfgStart (← cfgFresh "dead")
+
+private def cfgDeclare (x : Core.CoreIdent) (ty : LTy) (md : Imperative.MetaData Core.Expression) : CfgM Unit := do
+  unless (← get).initNames.contains x.name do
+    modify fun st => { st with
+      inits := st.inits.push (.cmd (.init x ty .nondet md))
+      initNames := st.initNames.insert x.name }
+
+private def cfgBug (source : FileRange) (msg : String) : CfgM Unit :=
+  liftM (m := TranslateM) (emitCoreDiagnostic (diagnosticFromSource source msg MessageKind.strataBug))
+
+/-- The commands of a statement translated by `translateStmt`, with each declaration
+    moved to the entry block and replaced by an assignment. -/
+private def cfgPushStmt (source : FileRange) (s : Core.Statement) : CfgM Unit := do
+  match s with
+  | .cmd (.cmd (.init x ty e md)) =>
+    cfgDeclare x ty md
+    cfgPush (.cmd (.set x e md))
+  | .cmd c => cfgPush c
+  | _ => cfgBug source "a statement of a control-flow graph body translated to structured Core"
+
+private partial def cfgEmit (frames : List CfgFrame) (stmt : StmtExprMd) : CfgM Unit := do
+  let md := astNodeToCoreMd stmt
+  match stmt.val with
+  | .Block stmts none invs dec =>
+    unless invs.isEmpty && dec.isNone do
+      cfgBug stmt.source "an unlabelled block with invariants should have asserted them in EliminateWhileLoops"
+    stmts.forM (cfgEmit frames)
+  | .Block stmts (some l) invs dec =>
+    let isLoop := (← get).restarted.contains l || isLoopBlock l stmts
+    unless isLoop || (invs.isEmpty && dec.isNone) do
+      cfgBug stmt.source "a block with invariants that is not a loop should have asserted them in EliminateWhileLoops"
+    let (start, stop) ← if (← get).uniqueLabels.contains l then pure (l, s!"{l}$end")
+      else pure (← cfgFresh l, ← cfgFresh s!"{l}_end")
+    let invExprs ← liftM (m := TranslateM) (invs.mapM fun i => translateExpr i)
+    let headerMd := (invExprs.zip invs).foldl (fun acc (e, i) =>
+      (acc.pushElem (.label Imperative.MetaData.loopInvariantKey) (.expr e)).pushInvariantProvenance
+        (fileRangeToProvenance i.source)) Imperative.MetaData.empty
+    let (headerCmds, backEdge) ← match dec with
+      | some d => do
+        let de ← liftM (m := TranslateM) (translateExpr d)
+        let n ← liftM (m := TranslateM) freshId
+        let dmd := astNodeToCoreMd d
+        let snap : Core.CoreIdent := ⟨s!"$measure_{n}", ()⟩
+        let snapExpr : Core.Expression.Expr := .read laurelLoc snap (some LMonoTy.int)
+        cfgDeclare snap (LTy.forAll [] LMonoTy.int) dmd
+        let lb : Core.Expression.Expr :=
+          Imperative.HasBoolOps.not (Imperative.HasIntOps.lt snapExpr (.const laurelLoc (.intConst 0)))
+        pure ([(Imperative.CmdExt.cmd (.set snap (.det de) dmd) : Core.Command),
+               .cmd (.assert s!"{Core.loopInvMeasureLbPrefix}{n}" lb dmd)],
+              [(Imperative.CmdExt.cmd (.assert s!"{Core.loopInvMeasureDecPrefix}{n}"
+                (Imperative.HasIntOps.lt de snapExpr) dmd) : Core.Command)])
+      | none => pure ([], [])
+    modify fun st => { st with blockOf := st.blockOf.insert start (l, stmt.source) }
+    cfgEnd (.jump start)
+    cfgStart start (if isLoop then headerMd else .empty)
+    let frames' := { label := l, start, stop, backEdge } :: frames
+    modify fun st => { st with backEdgeOf := st.backEdgeOf.insert l backEdge }
+    match stmts.getLast? with
+    | some last@⟨.IfThenElse _ _ none, _⟩ =>
+      if l.startsWith "$while_" then
+        stmts.dropLast.forM (cfgEmit frames')
+        modify fun st => { st with armPrefix := headerCmds }
+        cfgEmit frames' last
+      else
+        headerCmds.forM cfgPush
+        stmts.forM (cfgEmit frames')
+    | _ =>
+      headerCmds.forM cfgPush
+      stmts.forM (cfgEmit frames')
+    cfgEnd (.jump stop)
+    cfgStart stop
+  | .IfThenElse cond thenBranch elseBranch =>
+    let c ← liftM (m := TranslateM) (translateExpr cond)
+    let th ← cfgFresh "then"
+    let el ← cfgFresh "else"
+    let join ← cfgFresh "join"
+    cfgEnd (.condGoto c th el md)
+    cfgStart th
+    (← get).armPrefix.forM cfgPush
+    modify fun st => { st with armPrefix := [] }
+    cfgEmit frames thenBranch
+    cfgEnd (.jump join)
+    cfgStart el
+    if let some e := elseBranch then cfgEmit frames e
+    cfgEnd (.jump join)
+    cfgStart join
+  | .Goto target dest =>
+    match frames.find? (·.label == target), dest with
+    | some f, .blockEnd => cfgJump f.stop
+    | some f, .blockStart =>
+      f.backEdge.forM cfgPush
+      cfgJump f.start
+    | none, _ =>
+      if (← get).uniqueLabels.contains target then
+        if dest matches .blockStart then
+          ((← get).backEdgeOf.getD target []).forM cfgPush
+        cfgJump (match dest with
+          | .blockEnd => s!"{target}$end"
+          | .blockStart => target)
+      else cfgBug stmt.source s!"a jump to '{target}', which names no block of the procedure"
+  | .While .. => cfgBug stmt.source "a while loop should have been eliminated by EliminateWhileLoops"
+  | _ =>
+    let ss ← liftM (m := TranslateM) (translateStmt stmt)
+    ss.forM (cfgPushStmt stmt.source)
+
+private def cfgSuccessors (blocks : List (String × CfgBlock)) : Std.HashMap String (List String) :=
+  blocks.foldl (fun m (l, b) => m.insert l (match b.transfer with
+    | .condGoto _ lt lf _ | .nondetGoto lt lf _ => [lt, lf]
+    | .finish _ => [])) {}
+
+/-- The labels the blocks `from` reach, `from` included. -/
+private def reachedFrom (succ : Std.HashMap String (List String)) (fuel : Nat) (start : List String) :
+    Std.HashSet String :=
+  let rec go (fuel : Nat) (work : List String) (seen : Std.HashSet String) : Std.HashSet String :=
+    match fuel, work with
+    | 0, _ | _, [] => seen
+    | fuel + 1, l :: rest =>
+      if seen.contains l then go fuel rest seen
+      else go fuel ((succ.getD l []) ++ rest) (seen.insert l)
+  go fuel start {}
+
+/-- The blocks of `blocks` that `entry` reaches. A block carrying loop invariants that no
+    longer lies on a cycle, because the jumps back to it are unreachable, asserts them on
+    entry instead: it is not a loop header. -/
+private def reachableBlocks (entry : String) (blocks : List (String × CfgBlock)) : List (String × CfgBlock) :=
+  let fuel := blocks.length * 3 + 1
+  let seen := reachedFrom (cfgSuccessors blocks) fuel [entry]
+  let live := blocks.filter (seen.contains ·.1)
+  let liveCfg : Core.DetCFG := { entry := entry, blocks := live }
+  let headers := (Imperative.CFG.backEdges liveCfg.computeDominators liveCfg.reachableLabels liveCfg).map (·.1)
+  live.map fun (l, b) =>
+    let invs := b.md.loopInvariantValues
+    if invs.isEmpty || headers.contains l then (l, b) else
+    let asserts : List Core.Command := (invs.zipIdx).filterMap fun (v, i) => match v with
+      | .expr e => some (.cmd (.assert s!"assert_invariant_{l}_{i}" e (b.md.invariantMd i)))
+      | _ => none
+    (l, { b with cmds := asserts ++ b.cmds, md := .empty })
+
+/-- Translate a procedure body to a control-flow graph whose entry block declares every
+    local of the body. `taken` are the names the body may not declare: the procedure's
+    parameters. -/
+private def translateBodyToCfg (taken : Std.HashSet String) (body : StmtExprMd) : TranslateM Core.DetCFG := do
+  let body ← pure ((uniquifyNested body).run' (taken, 0))
+  let uniqueLabels := (labelCounts body).fold (fun s l n => if n == 1 then s.insert l else s) {}
+  let first := "$cfg_body"
+  let ((), st) ← (do cfgEmit [] body; cfgEnd (.finish (astNodeToCoreMd body))).run
+    { current := first, uniqueLabels, restarted := restartedTargets body }
+  let entry : CfgBlock := { cmds := st.inits.toList, transfer := .jump first }
+  let cfg : Core.DetCFG :=
+    { entry := "$cfg_entry", blocks := reachableBlocks "$cfg_entry" (("$cfg_entry", entry) :: st.blocks.toList) }
+  let dom := cfg.computeDominators
+  let backEdges := Imperative.CFG.backEdges dom cfg.reachableLabels cfg
+  let isBack (src tgt : String) : Bool :=
+    backEdges.any fun (h, srcs) => h == tgt && srcs.contains src
+  let forward : Std.HashMap String (List String) :=
+    cfg.blocks.foldl (fun m (l, b) => m.insert l (b.transfer.targets.filter fun t => !isBack l t)) {}
+  let cyclic := Imperative.CFG.cycleLabelsWith forward [cfg.entry]
+  unless cyclic.isEmpty do
+    let culprit? := cfg.blocks.reverse.findSome? fun (l, _) =>
+      if cyclic.contains l then st.blockOf[l]? else none
+    let (name, source) := culprit?.getD ("", body.source)
+    let place := if name.isEmpty then "" else s!" at '{name}'"
+    let d := diagnosticFromSource source
+      s!"the jumps in this block form a loop that is entered other than through its first statement{place}; irreducible control flow cannot be restructured"
+      MessageKind.userError
+    emitDiagnostic d
+    emitCoreDiagnostic d
+  pure cfg
+
 /--
 Translate Laurel Procedure to Core Procedure using `TranslateM`.
 Diagnostics from disallowed constructs in preconditions, postconditions, and body
@@ -1422,16 +1714,13 @@ def translateProcedure (proc : Procedure) : TranslateM Core.Procedure := do
   -- Translate preconditions
   let preconditions ← translateChecks proc.preconditions "requires"
 
-  let bodyStmts : Option (List Core.Statement) ←
+  let taken : Std.HashSet String :=
+    (proc.inputs ++ proc.outputs).foldl (fun s p => s.insert p.name.text) {}
+  let bodyCfg : Option Core.DetCFG ←
     match proc.body with
-    | .Transparent bodyExpr =>
-      let r ← translateStmt bodyExpr
-      pure $ some r
-    | .Opaque _postconds (some impl) _ =>
-      let r ← translateStmt impl
-      pure $ some r
-    | _ =>
-      pure none
+    | .Transparent bodyExpr => some <$> translateBodyToCfg taken bodyExpr
+    | .Opaque _postconds (some impl) _ => some <$> translateBodyToCfg taken impl
+    | _ => pure none
 
   -- Translate postconditions for Opaque and Abstract bodies. After the contract
   -- pass, the only postconditions still attached to a procedure are the free
@@ -1451,8 +1740,8 @@ def translateProcedure (proc : Procedure) : TranslateM Core.Procedure := do
     | .Opaque .. => true
     | _ => false
   let body : Core.Procedure.Body :=
-    match bodyStmts with
-    | some ss => .structured ss isOpaque
+    match bodyCfg with
+    | some g => .cfg g isOpaque
     | none => .abstract
   let spec : Core.Procedure.Spec := { preconditions, postconditions }
   return { header, spec, body }
@@ -1645,10 +1934,7 @@ public def laurelToCoreSchemaPass : LaurelPass where
       NodeKind.OrderedProgram.Core
     ]
   unsupported := [
-      NodeKind.StmtExpr.While.postTest.true,
-      NodeKind.StmtExpr.Goto.destination.blockStart,
-      NodeKind.StmtExpr.Block.invariants.cons,
-      NodeKind.StmtExpr.Block.decreases.some,
+      NodeKind.StmtExpr.While,
       NodeKind.StmtExpr.IncrDecr,
       NodeKind.StmtExpr.CompoundAssign,
       NodeKind.StmtExpr.Var.var.Field,

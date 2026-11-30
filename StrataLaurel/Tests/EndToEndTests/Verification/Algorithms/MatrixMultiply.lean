@@ -168,7 +168,7 @@ procedure multiply(a: Sequence<Sequence<int>>, b: Sequence<Sequence<int>>, n: in
         invariant 0 <= k
         invariant k <= n
         invariant s == dot(a, b, i, j, k)
-//                ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//                ^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: error: assertion does not hold
       {
         s := s + at(a, i, k) * at(b, j, k);

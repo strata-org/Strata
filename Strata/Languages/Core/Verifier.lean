@@ -10159,8 +10159,10 @@ def verifyPipeline (program : Program)
     else
       -- Symbolic evaluation lists the obligations it builds (`toCoreProofObligationProgram`);
       -- the obligations of any other VC generator are listed here, at `debug` verbosity, with
-      -- the definitions each reads, when the default back end discharges them.
-      if options.verbose >= .debug && solver.isNone && solverOf.isNone &&
+      -- the definitions each reads, when the default back end discharges them. Symbolic
+      -- execution lists them at `normal` verbosity, as symbolic evaluation does.
+      let listAt : VerboseMode := if options.vcgen matches .symexec _ then .normal else .debug
+      if options.verbose >= listAt && solver.isNone && solverOf.isNone &&
           !(externalPhases ++ phases).any (·.name == "symbolicEval") then
         if let .ok obligations := obligationsOf oblProgram factory then
           dbg_trace f!"{Std.Format.line}VCs:"

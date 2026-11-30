@@ -360,6 +360,175 @@ def inlineCallCmd (taken : Std.HashSet String)
 
       | _ => return .none
 
+/-- The commands of `s` when it is a command, or a block of commands, so that it can stand
+    in a block of a control-flow graph; `none` for any statement with control flow. -/
+private partial def statementCmds : Statement → Option (List Command)
+  | .cmd c => some [c]
+  | .block _ ss _ => (ss.mapM statementCmds).map List.flatten
+  | _ => none
+
+private abbrev CfgBlock := Imperative.DetBlock String Command Expression
+
+/-- A command as the declaration to hoist to the entry of a graph and the commands that take its
+    place: an `init` becomes a nondeterministic `init` at the entry and an assignment where it
+    was, since a block of a loop may not declare a local. -/
+private def hoistInitCmd : Command → List Command × List Command
+  | .cmd (.init x ty e md) => ([.cmd (.init x ty .nondet md)], [.cmd (.set x e md)])
+  | c => ([], [c])
+
+/-- What `inlineCfgCalls` has built so far: the blocks, the declarations hoisted to the entry,
+    and whether a call was inlined. -/
+private structure CfgInlineAcc where
+  done : Array (String × CfgBlock) := #[]
+  hoisted : Array Command := #[]
+  changed : Bool := false
+
+/-- The commands, in order, of the block `label`, with its transfer `transfer` and metadata `md`,
+    after each call that `doInline` selects is inlined: the contract of an opaque callee, as
+    commands, and the blocks of a callee with a CFG body, spliced between the commands before the
+    call and a new block that holds those after it. A callee's `finish` becomes a jump to that
+    block, and every variable and label of the copy is renamed apart (`inlineCallCmd`). The
+    declarations of the copy and of the callee's parameters are hoisted (`hoistInitCmd`). A call
+    in the blocks of the copy is inlined by the next iteration of the phase. -/
+private partial def inlineCfgCalls (taken : Std.HashSet String)
+    (doInline : Option String → String → Transform.CachedAnalyses → Bool)
+    (takenSites : Std.HashSet Nat) (vt : TypeSpec.TypeScopes)
+    (acc : CfgInlineAcc) (label : String) (md : Imperative.MetaData Expression)
+    (transfer : Imperative.TransferCmd String Expression) (pre : Array Command)
+    : List Command → CoreTransformM CfgInlineAcc
+  | [] =>
+    pure { acc with done := acc.done.push (label, { cmds := pre.toList, transfer, md }) }
+  | c :: rest => open Lambda in do
+    let keep : CoreTransformM CfgInlineAcc :=
+      inlineCfgCalls taken doInline takenSites vt acc label md transfer (pre.push c) rest
+    match c with
+    | .call procName tyArgs callArgs callMd =>
+      let st ← get
+      if ¬ doInline st.currentProcedureName procName st.cachedAnalyses then keep else
+      let some p := st.currentProgram
+        | throw (Strata.Message.fromString "currentProgram not set")
+      let some proc := Program.Procedure.find? p procName
+        | throw (wellFormedCallsBreach "Procedure inlining" callMd
+            (undeclaredProcedureMessage procName))
+      match proc.body.isOpaque, proc.body with
+      | false, .cfg cg _ =>
+        if let some msg := callArgsError? procName proc callArgs then
+          throw (wellFormedCallsBreach "Procedure inlining" callMd msg)
+        incrementStat s!"{Stats.visitedCalls}"
+        incrementStat s!"{Stats.inlinedCalls}"
+        let some currProcName := st.currentProcedureName
+          | throw (Strata.Message.fromString "currentProcedure not set")
+        let n ← inlineSiteNumber takenSites
+        let pfx := inlinePrefix n
+        let freshen (name : String) : Expression.Ident := ⟨s!"{pfx}_{name}", ()⟩
+        let tySubst ←
+          callTypeSubstOrBreach "Procedure inlining" callMd inlineTyPrefix
+            taken vt proc callArgs tyArgs
+        let inputs : @Lambda.LMonoTySignature Unit :=
+          proc.header.inputs.map (fun (id, ty) => (id, Lambda.LMonoTy.subst tySubst ty))
+        let outputs : @Lambda.LMonoTySignature Unit :=
+          proc.header.outputs.map (fun (id, ty) => (id, Lambda.LMonoTy.subst tySubst ty))
+        let args := typedInputExprs inputs callArgs
+        let lhs := CallArg.getLhs callArgs
+        let cblocks := cg.blocks.map (fun (l, b) => (l, Core.Statement.BasicBlock.subst tySubst b))
+        let stmtsOf (b : CfgBlock) : List Statement :=
+          b.cmds.map (fun c => (.cmd c : Statement)) ++ (match b.transfer with
+            | .condGoto cond _ _ m => [Statement.assume "$cond" cond m]
+            | .nondetGoto .. | .finish _ => [])
+        let allStmts := cblocks.flatMap (fun (_, b) => stmtsOf b)
+        let inoutParams : List (Expression.Ident × Expression.Ident × Expression.Ty) :=
+          (LMonoTySignature.toTrivialLTy (getInoutParams inputs outputs)).map
+            (fun (orig, ty) => (orig, freshen orig.name, ty))
+        let (oldInoutInits, oldSubst) := snapshotOldInout pfx inoutParams callMd
+        let renameIds : List Expression.Ident :=
+          cblocks.flatMap (fun (_, b) => b.cmds.flatMap Command.definedVars)
+          ++ inputs.unzip.fst ++ outputs.unzip.fst
+        let var_map : HMap Expression.Ident Expression.Ident :=
+          renameIds.foldl (fun m id => m.insert id (freshen id.name)) {}
+        let var_map := oldSubst.foldl (fun m (oldId, snapId) => m.insert oldId snapId) var_map
+        let label_map : HMap String String :=
+          (cblocks.map (·.1) ++ allStmts.flatMap Statement.labelsOfBlocksAndAssertAssumes).foldl
+            (fun m l => m.insert l s!"{pfx}_{l}") {}
+        let lbl (l : String) : String := (label_map.find? l).getD l
+        let renameId (id : Expression.Ident) : Expression.Ident := (var_map.find? id).getD id
+        let (renamedInputs, renamedOutputs, _) :=
+          renameAllLocalNames inputs outputs [] var_map label_map
+        let sigOutputs := LMonoTySignature.toTrivialLTy renamedOutputs
+        let sigInputs := LMonoTySignature.toTrivialLTy renamedInputs
+        let k := Strata.Name.freshName (Std.HashSet.ofList (cblocks.map fun (l, _) => lbl l)) s!"{pfx}_$return"
+        let copied : List (String × CfgBlock) := cblocks.map fun (l, b) =>
+          let (_, _, rs) := renameAllLocalNames [] [] (stmtsOf b) var_map label_map
+          let rs := rs.map (fun s => Statement.setCallSiteMetadata s callMd)
+          let cmds := (rs.take b.cmds.length).filterMap fun s => match s with
+            | .cmd c' => some c'
+            | _ => none
+          let transfer : Imperative.TransferCmd String Expression := match b.transfer with
+            | .condGoto cond lt lf m =>
+              let cond' := match rs.drop b.cmds.length with
+                | [.cmd (.cmd (.assume _ e _))] => e
+                | _ => cond.mapFvarNames renameId
+              .condGoto cond' (lbl lt) (lbl lf) m
+            | .nondetGoto lt lf m => .nondetGoto (lbl lt) (lbl lf) m
+            | .finish m => Imperative.TransferCmd.jump k m
+          (lbl l, { cmds, transfer, md := b.md.mapExprs (·.mapFvarNames renameId) })
+        let inputInits := createInits (sigInputs.zip args) callMd
+        let inputNames := sigInputs.unzip.fst.map (·.name)
+        let sigOutputOnly := sigOutputs.filter fun (id, _) => !inputNames.contains id.name
+        let outputInits := sigOutputOnly.map (fun (id, ty) => Statement.init id ty .nondet callMd)
+        let outputSets := (lhs.zip (createTypedFvars sigOutputs)).map
+          (fun (lhsVar, outVar) => Statement.set lhsVar outVar callMd)
+        let toCmds (ss : List Statement) : List Command :=
+          ((ss.mapM statementCmds).map List.flatten).getD []
+        let setupParts := (toCmds (inputInits ++ oldInoutInits ++ outputInits)).map hoistInitCmd
+        let calleeParts := copied.flatMap fun (_, b) => b.cmds.map hoistInitCmd
+        let copied := copied.map fun (l, b) =>
+          (l, { b with cmds := b.cmds.flatMap fun c' => (hoistInitCmd c').2 })
+        let entry := (copied.find? (·.1 == lbl cg.entry)).map (·.1) |>.getD (lbl cg.entry)
+        let σ ← get
+        match σ.cachedAnalyses.callGraph with
+        | .none => pure ()
+        | .some callGraph =>
+          let callGraph' ← updateCallGraph callGraph currProcName procName
+          set ({ σ with cachedAnalyses := { callGraph := .some callGraph' } } : CoreTransformState)
+        let first : String × CfgBlock :=
+          (label, { cmds := (pre.toList ++ setupParts.flatMap (·.2)), md,
+                    transfer := Imperative.TransferCmd.jump entry callMd })
+        let acc := { acc with
+          done := (acc.done.push first) ++ copied.toArray
+          hoisted := acc.hoisted ++ ((setupParts ++ calleeParts).flatMap (·.1)).toArray
+          changed := true }
+        inlineCfgCalls taken doInline takenSites vt acc k .empty transfer
+          (toCmds outputSets).toArray rest
+      | _, _ =>
+        match ← inlineCallCmd taken doInline takenSites vt (.cmd c) with
+        | none => keep
+        | some ss => match (ss.mapM statementCmds).map List.flatten with
+          | some cs =>
+            let parts := cs.map hoistInitCmd
+            inlineCfgCalls taken doInline takenSites vt
+              { acc with changed := true,
+                         hoisted := acc.hoisted ++ (parts.flatMap (·.1)).toArray }
+              label md transfer (pre ++ (parts.flatMap (·.2)).toArray) rest
+          | none => throw (Strata.Message.fromString
+              "cannot inline a call with control flow into a CFG body")
+    | _ => keep
+
+/-- Inline into the graph `g` of `proc` the calls that `doInline` selects (`inlineCfgCalls`),
+    block by block. The declarations the inlined copies hoist go at the start of the entry
+    (`Transform.declareAtEntry`), in a new entry block when the graph's own entry is a loop
+    header. -/
+private def inlineCfgBody (taken : Std.HashSet String)
+    (doInline : Option String → String → Transform.CachedAnalyses → Bool)
+    (takenSites : Std.HashSet Nat) (proc : Procedure) (g : DetCFG)
+    : CoreTransformM (Bool × DetCFG) := do
+  let vt := (TypeSpec.procBodyScopes [] proc).addCFGInits g
+  let mut acc : CfgInlineAcc := {}
+  for (l, b) in g.blocks do
+    acc ← inlineCfgCalls taken doInline takenSites vt acc l b.md b.transfer #[] b.cmds
+  if !acc.changed then return (false, g)
+  return (true, Transform.declareAtEntry { g with blocks := acc.done.toList } acc.hoisted.toList
+    "$inline_entry")
+
 end ProcedureInlining
 
 /-- A `doInline` predicate that refuses to inline procedures involved in
@@ -414,8 +583,9 @@ def procedureInliningPipelinePhase
     (opts : InlineTransformOptions := {})
     : PipelinePhase :=
   open Transform in
-  -- `runProgramUntilTyped` throws on a CFG body, and a callee with a CFG body
-  -- cannot be inlined into structured code. Which calls are inlined is up to
+  -- In a CFG body a call is inlined as the commands of an opaque callee's contract, or as a copy
+  -- of the blocks of a callee with a CFG body (`inlineCfgBody`); a callee with a structured body
+  -- cannot be, and is reported. Which calls are inlined is up to
   -- `doInline`, so the phase cannot claim `noCalls`, and the callee's `init`s
   -- are why it cannot claim `staticSingleAssignment` either. It requires
   -- `wellFormedCalls` because it pairs each argument with the callee's parameter at
@@ -424,7 +594,7 @@ def procedureInliningPipelinePhase
   -- it wraps the callee body in a fresh block and renames block labels and exit
   -- targets with the same map.
   let base := modelPreservingPipelinePhase "inlineProcedures" (maintainsIdentPrefixes := true)
-    (requires := factSet![.wellFormedCalls, .noCFGBodies, .typeAnnotated])
+    (requires := factSet![.wellFormedCalls, .typeAnnotated])
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards,
                          .noProcedureContracts,
@@ -454,7 +624,8 @@ def procedureInliningPipelinePhase
                 (runProgramUntilTyped
                   (ProcedureInlining.inlineCallCmd taken (doInline := opts.doInline)
                     (takenSites := takenSites))
-                  prog opts.maxIters))
+                  prog opts.maxIters
+                  (cfgBody := some (ProcedureInlining.inlineCfgBody taken opts.doInline takenSites))))
             (recorded := fun _ out =>
               if declaresWithPrefix out ProcedureInlining.inlineTyPrefix then
                 [ProcedureInlining.inlineTyPrefix] else []))

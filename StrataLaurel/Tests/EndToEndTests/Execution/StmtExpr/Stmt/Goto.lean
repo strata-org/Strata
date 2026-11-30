@@ -99,7 +99,7 @@ procedure brokenOnJumpBack()
         if (i < 4) then { goto again }
     } again
       invariant i <= 1
-//              ^^^^^^ error: assertion could not be proved
+//              ^^^^^^ error: loop invariant 0 maintained could not be proved
 };
 
 procedure runAll()
@@ -123,7 +123,7 @@ procedure brokenOnJumpBack()
         if (i < 4) then { goto again }
     } again
       invariant i <= 1
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 0 maintained does not hold
 };
 
 procedure runAll()
@@ -147,7 +147,7 @@ procedure checkedOnEntry()
         i := i + 1
     } once
       invariant i == 0
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 0 on entry does not hold
 };
 
 procedure runAll()
@@ -187,10 +187,8 @@ procedure throughFinally()
 };
 #end
 
-/-! `RestructureGotos` appends `exit L` after a trailing `if/else` whose arm
-holds the backward `goto`, so the `if` is in non-last position when the lowered
-program is re-resolved; a statement-position `if` must not join its arm types
-(`bool` and `int` here). -/
+/-! A trailing `if/else` whose arm holds the backward `goto` is a statement: it must
+not join its arm types (`bool` and `int` here). -/
 #eval testLaurelExecution {} <|
 #strata
 program Laurel;

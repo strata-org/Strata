@@ -41,6 +41,26 @@ private def parseLaurelAndLift (roots : List String) (program : StrataDDM.Progra
   | .ok p => pure p
   | .error e => throw (IO.userError s!"Lift error: {e}")
 
+/-- As `parseLaurelAndLift`, after `EliminateWhileLoops`, which runs before the lift in the
+    pipeline: a loop reaches it as a labelled block whose condition is an `if`. -/
+private def parseLaurelLowerAndLift (roots : List String) (program : StrataDDM.Program) :
+    IO LaurelProgram := do
+  let laurelProgram ← translateLaurel program
+  let resolved := resolve (withBuiltins laurelProgram)
+  let lowered := (eliminateWhileLoops (.Unordered resolved.program)).laurelProgram!
+  let result := resolve lowered
+  match liftExpressionAssignments result.program result.model roots with
+  | .ok p => pure p
+  | .error e => throw (IO.userError s!"Lift error: {e}")
+
+/-- `printLifted`, for a program with a `while`, after `EliminateWhileLoops`. -/
+private def printLoweredLifted (roots : List String) (program : StrataDDM.Program) : IO Unit := do
+  let lifted ← parseLaurelLowerAndLift roots program
+  let builtinNames := Laurel.coreDefinitionsForLaurel.staticProcedures.map (·.name.text)
+  for proc in lifted.staticProcedures do
+    unless builtinNames.contains proc.name.text do
+      IO.println (toString (Std.Format.pretty (Std.ToFormat.format proc)))
+
 private def printLifted (roots : List String) (program : StrataDDM.Program) : IO Unit := do
   let lifted ← parseLaurelAndLift roots program
   let builtinNames := Laurel.coreDefinitionsForLaurel.staticProcedures.map (·.name.text)
@@ -354,22 +374,26 @@ procedure whileCondLeaksToNextStmt()
   opaque
 {
   var x: int := 1;
-  var $x_0: int := x;
-  x := 5;
-  while($x_0 + {
-    x
-  } > 0) {
-    {
-      
-    };
-    $x_0 := x;
-    x := 5
-  };
+  {
+    var $x_0: int := x;
+    x := 5;
+    if $x_0 + {
+      x
+    } > 0
+      then {
+        {
+          {
+            
+          };
+          goto $while_0
+        }
+      }
+  }$while_0;
   consume(0, x)
 };
 -/
 #guard_msgs in
-#eval printLifted ["consume"] <|
+#eval printLoweredLifted ["consume"] <|
 #strata
 program Laurel;
 procedure consume(c: int, v: int)
@@ -425,22 +449,26 @@ procedure whileCondLeaksIntoBody()
   opaque
 {
   var x: int := 1;
-  var $x_0: int := x;
-  x := 5;
-  while($x_0 + {
-    x
-  } > 0) {
-    {
-      consume(0, x)
-    };
-    $x_0 := x;
-    x := 5
-  };
+  {
+    var $x_0: int := x;
+    x := 5;
+    if $x_0 + {
+      x
+    } > 0
+      then {
+        {
+          {
+            consume(0, x)
+          };
+          goto $while_0
+        }
+      }
+  }$while_0;
   consume(1, x)
 };
 -/
 #guard_msgs in
-#eval printLifted ["consume"] <|
+#eval printLoweredLifted ["consume"] <|
 #strata
 program Laurel;
 procedure consume(c: int, v: int)
@@ -469,23 +497,27 @@ procedure invariantReadsLiveVar()
   opaque
 {
   var x: int := 1;
-  var $x_0: int := x;
-  x := 5;
-  while($x_0 + {
-    x
-  } > 0)
-    invariant x >= 0 {
-    {
-      
-    };
-    $x_0 := x;
-    x := 5
-  };
+  {
+    var $x_0: int := x;
+    x := 5;
+    if $x_0 + {
+      x
+    } > 0
+      then {
+        {
+          {
+            
+          };
+          goto $while_0
+        }
+      }
+  }$while_0
+    invariant x >= 0;
   consume(0, x)
 };
 -/
 #guard_msgs in
-#eval printLifted ["consume"] <|
+#eval printLoweredLifted ["consume"] <|
 #strata
 program Laurel;
 procedure consume(c: int, v: int)
@@ -1082,12 +1114,18 @@ info: procedure loopInBranch(c: bool)
   var $cndtn_0: int;
   if c
     then {
-      while(i < 3) {
-        {
-          x := x + 1;
-          i := i + 1
-        }
-      };
+      {
+        if i < 3
+          then {
+            {
+              {
+                x := x + 1;
+                i := i + 1
+              };
+              goto $while_0
+            }
+          }
+      }$while_0;
       $cndtn_0 := {
         x
       }
@@ -1102,7 +1140,7 @@ info: procedure loopInBranch(c: bool)
 };
 -/
 #guard_msgs in
-#eval printLifted [] <|
+#eval printLoweredLifted [] <|
 #strata
 program Laurel;
 procedure loopInBranch(c: bool) returns (y: int)

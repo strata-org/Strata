@@ -176,10 +176,14 @@ private def takePrepends : LiftM (List StmtExprMd) := do
 
 /-- The statements `stmts` up to the first jump (`exit`, `goto` or `return`) among them: what
     follows the jump never runs, and is what is left of the statement or expression the jump was
-    lifted out of. -/
+    lifted out of. A statement that holds a labelled block, and what follows it, are kept, since
+    a jump from elsewhere may reach the block. -/
 private def untilJump (stmts : List StmtExprMd) : List StmtExprMd :=
   match stmts.findIdx? (·.val matches .Goto .. | .Return ..) with
-  | some i => stmts.take (i + 1)
+  | some i =>
+    stmts.take (i + 1) ++
+      (stmts.drop (i + 1)).dropWhile
+        (fun s => !(anyStmtExpr (fun e => e.val matches .Block _ (some _) _ _) s))
   | none => stmts
 
 /-- The statements `stmts`, lifted out of a loop condition to run before the loop, as statements
@@ -301,13 +305,13 @@ statement guarded by the condition.
 
 Recursion is delegated to the generic `anyStmtExpr` traversal; this predicate only
 classifies a single node. `imperativeCallees`/`liftsAssertsAssumes` are constant for a
-call, so the closure captures them. A `while` and a jump (`exit`, `goto` or `return`)
-always count: `transformExpr` lifts them out of expression position, so an if-then-else
-holding one must itself be lifted, or the loop or jump would be hoisted out of its guard. -/
+call, so the closure captures them. A jump always counts: a loop is a labelled block that
+a `goto` restarts, and an if-then-else holding one must itself be lifted, or the loop
+would be hoisted out of its guard. -/
 def containsAssignmentOrImperativeCall (imperativeCallees : List String) (expr : StmtExprMd)
     (liftsAssertsAssumes : Bool := false) : Bool :=
   anyStmtExpr (fun e => match e.val with
-    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .While .. | .Goto .. | .Return .. => true
+    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .Goto .. => true
     | .Call none name _ _ => imperativeCallees.contains name.text
     | .Assert .. | .Assume .. => liftsAssertsAssumes
     | _ => false) expr
@@ -503,12 +507,6 @@ def transformExpr (expr : StmtExprMd) (discard : Bool := false) : LiftM StmtExpr
       prepend expr
       return ⟨.Hole, source⟩
 
-  | .While .. =>
-      -- A loop only occurs as a statement of a block; lift it whole, as a statement.
-      -- Traversed as an expression, its body's statements would be hoisted out of it.
-      transformLiftedStmt expr
-      return ⟨.Hole, source⟩
-
   | .PureFieldUpdate target fieldName newValue =>
       let seqTarget ← transformExpr target
       let seqNewValue ← transformExpr newValue
@@ -681,56 +679,6 @@ def transformStmt (stmt : StmtExprMd) : LiftM (List StmtExprMd) := withStatement
         | none => pure none
       return condPrepends ++ [⟨.IfThenElse seqCond seqThen seqElse, source⟩]
 
-  | .While cond invs dec body postTest =>
-      let seqCond ← transformExpr cond
-      let condPrepends ← takePrepends
-      -- Invariants and `decreases` are *spec* positions, like a `requires` or an
-      -- `ensures`, and are deliberately left untransformed. They are re-evaluated at
-      -- the loop head on entry and after every iteration, so hoisting a statement out
-      -- of one would evaluate it exactly once, before the loop, freezing every
-      -- loop-varying operand at its pre-loop value — silently changing what the
-      -- invariant says rather than just making it harder to prove.
-      --
-      -- Anything the contract pass left inside an invariant (e.g. the `var $inputCopy… :=`
-      -- argument temporaries of a call to a `requires`-bearing procedure such as the
-      -- `$div` wrapper behind `/`) therefore stays in place, where it is evaluated per
-      -- iteration and still means what was written. `InlineLocalVariables` folds those
-      -- declarations back into the expression afterwards, since a Core invariant can no
-      -- more carry a declaration than a function body can.
-      --
-      -- This also means a nondeterministic hole in an invariant is no longer
-      -- havoc-lifted here. That lifting could never have been correct in a loop head:
-      -- it emits an uninitialized `var` before the loop, so the hole would take one
-      -- fixed (if arbitrary) value for every iteration instead of being re-havoced.
-      --
-      -- Leaving them alone also means an invariant cannot inherit a snapshot the
-      -- condition took, because no substitution is applied to it at all.
-      --
-      -- The condition is evaluated again before every iteration after the first, so what
-      -- it lifts runs before the loop and again at the end of the body
-      -- (`reevaluateLifted`); a jump the body takes to its end, as a `continue` does, still
-      -- reaches it. The loop is a pre-test one: `EliminateDoWhile` runs earlier.
-      --
-      -- A condition that lifts statements, all of them checks (`liftsOnlyChecks`), stays the
-      -- loop's condition without its assertions, which the lifted statements check at the
-      -- same points; its declarations are folded back in by `InlineLocalVariables`. So the
-      -- condition reads the current state where the loop's iterations are summarized by its
-      -- invariants, as a condition reading the lifted variables would not. At the end of the
-      -- body, when the lifted statements are only declarations with a value and assertions, only
-      -- the assertions run again, over the declared values (`checksAgain`); when they hold
-      -- anything else, such as the `if` into which a guarded operand of `&&` is lifted, they run
-      -- again whole (`reevaluateLifted`): the condition does not read the variables they assign.
-      let onlyChecks := !condPrepends.isEmpty && liftsOnlyChecks (← get).imperativeCallees cond
-      let again ← match onlyChecks, checksAgain condPrepends with
-        | true, some checks => pure checks
-        | _, _ => reevaluateLifted condPrepends
-      let seqCond := if onlyChecks then eraseAsserts cond else seqCond
-      let seqBody ← do
-        let stmts ← transformStmt body
-        pure ⟨.Block (untilJump (stmts ++ again)) none [] none, source⟩
-      return condPrepends ++
-        [⟨.While seqCond invs dec seqBody postTest, source⟩]
-
   | .Call none name args tyArgs =>
       -- Right-to-left, like the expression-position static `.Call` arm: a snapshot
       -- created for an assignment argument must be visible to the arguments to its
@@ -765,7 +713,7 @@ def transformStmt (stmt : StmtExprMd) : LiftM (List StmtExprMd) := withStatement
     all_goals (try simp_all only [AstNode.mk.sizeOf_spec, StmtExpr.Assert.sizeOf_spec, StmtExpr.Assume.sizeOf_spec,
     StmtExpr.Block.sizeOf_spec, List.contains_eq_mem, decide_eq_true_eq, StmtExpr.Assign.sizeOf_spec,
     StmtExpr.Call.sizeOf_spec, StmtExpr.IfThenElse.sizeOf_spec, Option.some.sizeOf_spec,
-    StmtExpr.While.sizeOf_spec, Bool.sizeOf_eq_one, StmtExpr.Return.sizeOf_spec]; try have := Condition.sizeOf_condition_lt ‹_›; try term_by_mem)
+    StmtExpr.Return.sizeOf_spec]; try have := Condition.sizeOf_condition_lt ‹_›; try term_by_mem)
     all_goals (try (apply Prod.Lex.left); try term_by_mem; try omega)
 end
 
@@ -822,7 +770,8 @@ public def liftImperativeExpressionsPass : LaurelPass := .onUnordered {
   -- Hoisting an imperative call out of a short-circuited operand would run it
   -- unconditionally, so `DesugarShortCircuit` must have guarded those first.
   unsupported := [NodeKind.Pseudo.imperativeShortCircuit,
-    NodeKind.StmtExpr.IncrDecr, NodeKind.StmtExpr.CompoundAssign
+    NodeKind.StmtExpr.IncrDecr, NodeKind.StmtExpr.CompoundAssign,
+    NodeKind.StmtExpr.While
     ]
   documentation := "Lifts assignments, assertions, assumptions and calls to a configurable list of procedures, that appear in expression contexts, to preceding statements. Lifting is necessary because Strata Core does not support assignments, assumes, asserts and calls to Core procedures within expressions. The pass introduces fresh temporary variables where needed. Lifting expressions that occur in conditional control flow that is also in an expression, can require duplicating some of that control flow. If we do not encode the heap before the lifting pass, we will need to lift any calls to heap mutating procedures, since they are implicitly mutating. The Laurel resolver should be able to tell us which procedures are heap mutating, so this is simple."
   needsResolves := true }

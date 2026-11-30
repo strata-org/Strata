@@ -65,7 +65,7 @@ procedure partition(a: Sequence<int>, p: int) returns (res: Sequence<int>)
     invariant seqLength(s) == seqLength(a)
     invariant regions(s, p, lt, i, gt)
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
   {
     if seqSelect(s, i) < p then {
@@ -140,15 +140,15 @@ procedure partition(a: Sequence<int>, p: int) returns (res: Sequence<int>)
     invariant 0 <= lt
     invariant lt <= i
     invariant i <= gt
-//            ^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: error: assertion does not hold
     invariant gt <= seqLength(s)
     invariant seqLength(s) == seqLength(a)
     invariant regions(s, p, lt, i, gt)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: error: assertion does not hold
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
   {
     if seqSelect(s, i) < p then {
       var tmp: int := seqSelect(s, lt);

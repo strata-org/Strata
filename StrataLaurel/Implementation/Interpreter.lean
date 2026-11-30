@@ -589,6 +589,10 @@ variable {m : Type → Type} [Monad m] [InterpHost m]
 
 def hostFail {α : Type} (msg : String) : EvalM m α := liftM (InterpHost.fail msg : m α)
 
+/-- How a failing loop invariant is worded: invariant `i`, checked at the loop head `phase`
+    (`"on entry"` the first time, `"maintained"` after), as the verifier words it. -/
+def invariantSummary (i : Nat) (phase : String) : String := s!"loop invariant {i} {phase}"
+
 /-- Spend one unit of the step budget, if there is one. The structural `fuel` argument
     of the evaluator bounds nesting depth, not total work: every statement of a block
     and every iteration of an inner loop starts with nearly the whole remaining fuel,
@@ -2447,8 +2451,8 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
   | fuel + 1, ⟨.Block stmts (some label) invariants _, _⟩ => do
       let base := (← get).cursor
       withOpenLabel label (do
-        for inv in invariants do
-          evalStmt cfg fuel ⟨.Assert inv none, inv.source⟩
+        for (inv, i) in invariants.zipIdx do
+          evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i "on entry")), inv.source⟩
         tryCatch (do let _ ← withBlockScope stmts (evalStmtList cfg fuel stmts (asExpr := false))) fun
           | .exit_ l =>
               if l == label then
@@ -2536,14 +2540,15 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
         modify fun s => { s with cursor := base, seek := none }
   | fuel + 1, ⟨.While cond invariants _ body postTest, _⟩ => do
       -- Each invariant is checked at the loop head and a false one is reported at
-      -- the invariant as a failing assertion, as the verifier reports one that
-      -- fails on entry. For a `while` the head follows the condition, which may
-      -- have effects, and is reached on the way out too; for a `do`/`while` it
-      -- precedes every run of the body. The
-      -- termination measure is a proof obligation only and is not run.
-      let checkInvariants : EvalM m Unit :=
-        for inv in invariants do
-          evalStmt cfg fuel ⟨.Assert inv none, inv.source⟩
+      -- the invariant, worded as the verifier words it: "loop invariant `i` on entry"
+      -- the first time the head is reached, "loop invariant `i` maintained" after. For a
+      -- `while` the head precedes the condition, which may have effects, and is reached
+      -- again after each run of the body; for a `do`/`while` it precedes every run of
+      -- the body. The termination measure is a proof obligation only and is not run.
+      let checkOn (phase : String) : EvalM m Unit :=
+        for (inv, i) in invariants.zipIdx do
+          evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i phase)), inv.source⟩
+      let checkInvariants : EvalM m Unit := checkOn "maintained"
       let st ← get
       -- The body is the loop's only child, so it shares the loop's own position
       -- and needs no index. It IS re-entered per iteration though, so its
@@ -2554,10 +2559,13 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
       -- resumed iteration runs without testing the condition: the body was
       -- already entered, in a step that has gone.
       if postTest && st.seek.isNone then do
-        checkInvariants
+        checkOn "on entry"
         evalScopedStmt cfg fuel body
       else if st.seek.isSome then do
         evalScopedStmt cfg fuel body
+        unless postTest do checkInvariants
+      else
+        checkOn "on entry"
       let enterBody : EvalM m Unit :=
         if st.coroSelf.isSome then modify fun s => { s with cursor := base } else pure ()
       evalWhileIter cfg cond body postTest checkInvariants enterBody fuel
@@ -2676,9 +2684,11 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
       let _ ← evalExprMd cfg fuel stmt
       pure ()
 
-/-- One iteration of a loop, and the rest of the loop after it. The invariant check
-    and the body entry are closure arguments rather than inlined, so that the
-    recursive call stays a tail call; otherwise a long-running loop overflows the
+/-- One iteration of a loop, and the rest of the loop after it. The condition is tested
+    after the invariants: those are checked on entry by the caller, and here after each
+    run of the body of a `while`, or before each later run of the body of a `do`/`while`.
+    The invariant check and the body entry are closure arguments rather than inlined, so
+    that the recursive call stays a tail call; otherwise a long-running loop overflows the
     stack. -/
 def evalWhileIter (cfg : ExternalBackendM m) (cond : StmtExprMd) (body : StmtExprMd)
     (postTest : Bool) (checkInvariants enterBody : EvalM m Unit) : Nat → EvalM m Unit
@@ -2687,10 +2697,10 @@ def evalWhileIter (cfg : ExternalBackendM m) (cond : StmtExprMd) (body : StmtExp
     chargeIteration body
     enterBody
     let c ← evalExprMd cfg n cond
-    unless postTest do checkInvariants
     if ← liftM (isTrue cfg c) then do
       if postTest then checkInvariants
       evalScopedStmt cfg n body
+      unless postTest do checkInvariants
       evalWhileIter cfg cond body postTest checkInvariants enterBody n
     else pure ()
 termination_by structural n => n
@@ -2700,8 +2710,8 @@ def evalBlockLoop (cfg : ExternalBackendM m) (fuel : Nat) (stmts : List StmtExpr
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 => do
-    for inv in invariants do
-      evalStmt cfg fuel ⟨.Assert inv none, inv.source⟩
+    for (inv, i) in invariants.zipIdx do
+      evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i "maintained")), inv.source⟩
     tryCatch (do let _ ← withBlockScope stmts (evalStmtList cfg fuel stmts (asExpr := false))) fun
       | .exit_ l =>
           if l == label then

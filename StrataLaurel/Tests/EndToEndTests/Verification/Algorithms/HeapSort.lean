@@ -89,7 +89,7 @@ procedure siftDown(a: Sequence<int>, start: int, stop: int) returns (res: Sequen
     invariant !done ==> heapExceptAt(s, start, stop, root)
     invariant sameOutside(s, a, start, stop)
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
   {
     var child: int := 2 * root + 1;
@@ -134,16 +134,26 @@ procedure heapSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant heapBetween(s, 0, stop + 1)
     invariant sortedBetween(s, stop + 1, n)
     invariant prefixBelowSuffix(s, stop + 1)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: verifies
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
   {
     var tmp: int := seqSelect(s, 0);
+//                  ^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
     s := seqUpdate(s, 0, seqSelect(s, stop));
+//                       ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
+// desired: verifies
     s := seqUpdate(s, stop, tmp);
+//       ^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
     s := siftDown(s, 0, stop);
+//       ^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
     stop := stop - 1
   };
   res := s
@@ -226,14 +236,14 @@ procedure siftDown(a: Sequence<int>, start: int, stop: int) returns (res: Sequen
     invariant root < stop
     invariant seqLength(s) == seqLength(a)
     invariant done ==> heapBetween(s, start, stop)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
     invariant !done ==> heapExceptAt(s, start, stop, root)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
     invariant sameOutside(s, a, start, stop)
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
   {
     var child: int := 2 * root;
     if child + 1 < stop && seqSelect(s, child) < seqSelect(s, child + 1) then { child := child + 1 };
@@ -277,14 +287,24 @@ procedure heapSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant heapBetween(s, 0, stop + 1)
     invariant sortedBetween(s, stop + 1, n)
     invariant prefixBelowSuffix(s, stop + 1)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
   {
     var tmp: int := seqSelect(s, 0);
+//                  ^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
     s := seqUpdate(s, 0, seqSelect(s, stop));
+//                       ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
+// desired: verifies
     s := seqUpdate(s, stop, tmp);
+//       ^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
     s := siftDown(s, 0, stop);
+//       ^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+// desired: verifies
     stop := stop - 1
   };
   res := s

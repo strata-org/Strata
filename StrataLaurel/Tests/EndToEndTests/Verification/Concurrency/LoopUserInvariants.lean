@@ -87,7 +87,7 @@ coroutine yieldThenWriteExits(s: Cell)
 {
   while (s#x < 1)
     invariant oldGuarantee(s#x) == s#x
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
   {
     yield;
     s#x := 1

@@ -69,7 +69,7 @@ procedure fibIter(n: int) returns (r: int)
       invariant i <= n
       invariant cur == fib(i)
       invariant prev == fib(i - 1)
-//              ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
     {
       i := i + 1;

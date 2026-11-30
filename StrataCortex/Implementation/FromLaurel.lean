@@ -15,6 +15,7 @@ public import Strata.Languages.Cortex.Liveness
 import StrataLaurel.Implementation.FilterPrelude
 public import StrataCortex.Implementation.FunctionalizeCortex
 public import Strata.Languages.Cortex.TypeCheck
+import StrataLaurel.Implementation.LabelledJumps
 
 namespace Cortex.FromLaurel
 
@@ -49,6 +50,9 @@ structure CState where
   cur : Blk
   fresh : Nat := 0
   frames : List Frame := []
+  /-- The blocks that a jump from outside them can reach, by label: those whose label no other
+      block of the body carries. -/
+  labelled : Std.HashMap String Frame := {}
   finals : List Final := []
   handlers : Array HInfo := #[]
   invariants : Array Cortex.LoopInvariants := #[]
@@ -110,6 +114,42 @@ def setRegion (r : Option Nat) : CM Unit := do
   let l ← freshLabel "$region"
   fallInto l
   modify fun s => { s with cur := { s.cur with region := r } }
+
+/-- The labelled blocks in statement position of `e`, each with the number of `finally` blocks
+    that enclose it: a jump to one of them from a block it does not enclose runs those of the
+    jump's `finally` blocks that do not enclose the target. A jump may leave a `while` body or a
+    `try` arm but not enter one, so the target lies in a region enclosing the jump. A `finally`
+    block is translated once for each way out of its `try`, so its blocks get their own starts
+    and ends each time (`withFinallyLabels`) and are not listed here. -/
+partial def statementBlockDepths (depth : Nat) (e : StmtExprMd) : List (String × Nat) :=
+  match e.val with
+  | .Block ss label _ _ => label.toList.map (·, depth) ++ ss.flatMap (statementBlockDepths depth)
+  | .IfThenElse _ t f => statementBlockDepths depth t ++ (f.toList.flatMap (statementBlockDepths depth))
+  | .While _ _ _ b _ => statementBlockDepths depth b
+  | .Try b cs f =>
+    let inner := if f.isSome then depth + 1 else depth
+    statementBlockDepths inner b ++ cs.flatMap (statementBlockDepths inner ·.body)
+  | _ => []
+
+/-- A fixed start and end for each block of `body` that a jump it does not enclose can reach:
+    the blocks in statement position whose label no other block carries. -/
+def labelledFrames (body : StmtExprMd) (depth : Nat := 0) : CM (Std.HashMap String Frame) := do
+  let counts := labelCounts body
+  let mut m : Std.HashMap String Frame := {}
+  for (l, depth) in statementBlockDepths depth body do
+    if counts.getD l 0 == 1 then
+      m := m.insert l { name := l, start := ← freshLabel s!"{l}$start", stop := ← freshLabel s!"{l}$end",
+                        finDepth := depth }
+  return m
+
+/-- Run `k`, which translates the `finally` block `f`, with fresh starts and ends for the blocks
+    of `f` that a jump they do not enclose can reach. -/
+def withFinallyLabels (f : StmtExprMd) (k : CM Unit) : CM Unit := do
+  let saved := (← get).labelled
+  let fresh ← labelledFrames f (← get).finals.length
+  modify fun s => { s with labelled := fresh.fold (fun m l fr => m.insert l fr) saved }
+  k
+  modify fun s => { s with labelled := saved }
 
 def isPrimName (n : String) : Bool :=
   n == "int" || n == "bool" || n == "string" || n == "real"
@@ -831,7 +871,7 @@ partial def runFinals (stop : Nat) : CM Unit := do
       if n ≤ stop then pure () else do
         modify fun s => { s with finals := rest }
         setRegion f.outer
-        stmt f.body
+        withFinallyLabels f.body (stmt f.body)
         go rest (n - 1)
   go saved saved.length
   modify fun s => { s with finals := saved }
@@ -847,17 +887,19 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     match label with
     | none => for s in ss do stmt s
     | some l =>
-      let start ← freshLabel s!"{l}$start"
-      let stop ← freshLabel s!"{l}$end"
+      let depth := (← get).finals.length
+      let (start, stop) ← match (← get).labelled.get? l with
+        | some f => pure (f.start, f.stop)
+        | none => pure (← freshLabel s!"{l}$start", ← freshLabel s!"{l}$end")
       recordInvariants start invs
       fallInto start
-      let depth := (← get).finals.length
       modify fun s => { s with frames := { name := l, start, stop, finDepth := depth } :: s.frames }
       for s in ss do stmt s
       modify fun s => { s with frames := s.frames.drop 1 }
       fallInto stop
   | .Goto target dest =>
-    match (← get).frames.find? (·.name == target) with
+    let st ← get
+    match st.frames.find? (·.name == target) |>.orElse fun _ => st.labelled.get? target with
     | none => unsupported src s!"a goto to the unknown label '{target}'"
     | some f =>
       runFinals f.finDepth
@@ -1053,12 +1095,12 @@ partial def tryStmt (body : StmtExprMd) (catches : List CatchClause) (finally? :
     modify fun s => { s with finals := s.finals.drop 1 }
     switchTo finHandler
     modify fun s => { s with cur := { s.cur with region := outer } }
-    stmt f
+    withFinallyLabels f (stmt f)
     emit (.throw (mkFvar fexcVar.text) md)
     deadEnd
     switchTo afterTry
     modify fun s => { s with cur := { s.cur with region := outer } }
-    stmt f
+    withFinallyLabels f (stmt f)
   else
     switchTo afterTry
     modify fun s => { s with cur := { s.cur with region := outer } }
@@ -1137,6 +1179,8 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) :
   modify fun s => { s with
     sealed := #[], cur := { label := "$start" }, frames := [], finals := [], handlers := #[], invariants := #[], invariantCount := 0,
     locals := #[], outputs := proc.outputs.map (·.name.text) }
+  let labelled ← labelledFrames body
+  modify fun s => { s with labelled }
   -- A local declared with the name of a global is renamed like a local that shadows a
   -- parameter. Without this, `LowerGlobals`, which matches variables by name, would take
   -- every use of that local for a use of the global.
@@ -1563,8 +1607,8 @@ binding that resolution leaves untyped, and to the largest set of locals declare
 such that each local of the set is assigned at least one value other than a hole of no type, and
 each such value yields only bindings and locals of the set: the stack slots a handler stores the
 binding in, which stack elimination declares at the binding's type, and their copies, including
-a copy assigned through itself. A hole of no type assigned to such a local, which
-`RestructureGotos` assigns at a declaration it hoists, takes the local's type. A local that is
+a copy assigned through itself. A hole of no type assigned to such a local takes the local's
+type. A local that is
 also assigned another value keeps `Unknown`, and the program is refused. -/
 private def typeRaisedCopies (model : SemanticModel) (program : LaurelProgram) :
     SemanticModel × LaurelProgram := Id.run do

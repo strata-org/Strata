@@ -270,7 +270,7 @@ private def containsYield (expr : StmtExprMd) : Bool :=
     the first component is true if some `goto label` (`.blockStart`) does,
     the second if some `exit label` (`.blockEnd`) does. Does not descend
     into a nested block that shadows the label (a jump under it targets the
-    nested block instead). Mirrors `RestructureGotos.redirectGotos`. -/
+    nested block instead). -/
 private def unshadowedJumpsTo (label : String) (stmts : List StmtExprMd) :
     Bool × Bool :=
   let pre (e : StmtExprMd) : StateM (Bool × Bool) (Option StmtExprMd) :=

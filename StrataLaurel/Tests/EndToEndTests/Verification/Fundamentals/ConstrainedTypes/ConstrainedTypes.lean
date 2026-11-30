@@ -113,7 +113,7 @@ procedure holeInInvariant()
   var i: int := 0;
   while (i < 1)
     invariant natToInt(<?>) >= 0
-//            ^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+//            ^^^^^^^^^^^^^^^^^^ error: loop invariant 0 on entry does not hold
   {
     i := i + 1
   }
@@ -170,7 +170,7 @@ procedure assignedHoleNegative()
   var i: int := 0;
   while (i < 1)
     invariant natToIntAssigned(<?>) < 1
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 on entry does not hold
   {
     i := i + 1
   }

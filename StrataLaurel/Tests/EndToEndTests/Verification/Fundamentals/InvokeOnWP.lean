@@ -9,12 +9,12 @@ import StrataLaurel.Tests.Util.TestLaurel
 open StrataTest.Util
 open Strata
 
--- `invokeOn` under `--vcgen wp`: a procedure is not checked against its own invokeOn
+-- `invokeOn` under `--vcgen uwp`: a procedure is not checked against its own invokeOn
 -- axiom, so `badPostcondition` stays unproved, as in the default mode (InvokeOn.lean).
 -- The diagnostics are those of the default mode.
 #eval testLaurelVerification
     (options := { verifyOptions :=
-      { Core.VerifyOptions.quiet with solver := "z3", vcgen := .wp } }) <|
+      { Core.VerifyOptions.quiet with solver := "z3", vcgen := .uwp } }) <|
 #strata
 program Laurel;
 procedure P(x: int): bool;

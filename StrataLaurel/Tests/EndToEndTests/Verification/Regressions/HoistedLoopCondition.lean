@@ -65,7 +65,7 @@ procedure divisorReachesZero() opaque {
   var x: int := 3;
   while (10 / x > 2) invariant x >= 0 { x := x - 1 }
 //       ^^^^^^ error: divisor is non-zero could not be proved
-//                             ^^^^^^ error: assertion could not be proved (maintenance)
+//                             ^^^^^^ error: loop invariant 0 maintained could not be proved
 };
 procedure guardedDivisorReachesZero() opaque {
   var x: int := 3;

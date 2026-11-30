@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Imperative.Stmt
+public import Strata.DL.Imperative.BasicBlock
 
 namespace Imperative
 
@@ -110,6 +111,28 @@ def runStmt [BEq P.Expr] [HasBool P]
     match fuel with
     | 0 => c
     | fuel + 1 => runStmt ops fuel (runStep ops c)
+
+/-- Run the deterministic control-flow graph `blocks` from the block labelled `label`,
+    one block per unit of fuel: each command of the block, then its transfer. Running
+    out of fuel leaves a configuration that is not terminal, as `runStmt` does. -/
+def runCFG [BEq P.Expr] [HasBool P] [BEq Label]
+    (ops : RunOps P CmdT S) (blocks : List (Label × DetBlock Label CmdT P))
+    (fuel : Nat) (label : Label) (ρ : S) : RunConfig P CmdT S :=
+  match fuel with
+  | 0 => .stmts [] ρ
+  | fuel + 1 =>
+    match blocks.lookup label with
+    | none => .terminal (ops.addError ρ "jump to a block the graph does not have")
+    | some b =>
+      let ρ := b.cmds.foldl (fun ρ c => if ops.hasError ρ then ρ else ops.evalCmd ρ c) ρ
+      if ops.hasError ρ then .terminal ρ else
+      match b.transfer with
+      | .finish _ => .terminal ρ
+      | .condGoto c lt lf _ =>
+        match ops.evalExpr ρ c with
+        | some v => runCFG ops blocks fuel (if v == HasBool.tt then lt else lf) ρ
+        | none => .terminal (ops.addError ρ "branch condition did not reduce to bool")
+      | .nondetGoto _ _ _ => .terminal (ops.addError ρ "nondeterministic jump cannot be run")
 
 end -- public section
 end Imperative

@@ -130,7 +130,7 @@ procedure main ()
 };
 "
 
-/-- info: runProgram: cannot apply statement-level transform to CFG body (procedure 'c') -/
+/-- info: cannot inline procedure with CFG body into structured code -/
 #guard_msgs in
 #eval do
   let p ← IO.ofExcept (← Strata.Test.CoreReparse.parseAndTranslate polyRecursionPgm)
@@ -140,9 +140,10 @@ procedure main ()
     | .ok () => IO.println "exported"
 
 
-/-- An opaque `c` whose body is a CFG, called from `main`: the export checks an opaque body
-    through a copy inlined into structured code, which a CFG body cannot be, so it fails and
-    names `c`, rather than leaving `c`'s postcondition unchecked. -/
+/-- An opaque `c` whose body is a CFG, called from `main`: inlining folds a callee only into
+    structured code, so the copy that checks `c`'s body is a GOTO function of its own,
+    `c$checked`, which `main` calls and which asserts `c`'s postcondition `cpost` where it
+    finishes. -/
 private def opaqueCfgPgm : String :=
 "program Core;
 
@@ -159,14 +160,26 @@ procedure main ()
 };
 "
 
-/-- info: GOTO export: procedure 'c' has a CFG body, which the export checks through a structured copy, so it cannot check that body -/
-#guard_msgs in
+#guard_msgs (drop info) in
 #eval do
   let p ← IO.ofExcept (← Strata.Test.CoreReparse.parseAndTranslate opaqueCfgPgm)
   IO.FS.withTempDir fun dir => do
-    match ← (Strata.inlineCoreToGotoFiles p (dir / "out").toString).toBaseIO with
-    | .error e => IO.println e
-    | .ok () => IO.println "exported"
+    let base := (dir / "out").toString
+    match ← (Strata.inlineCoreToGotoFiles p base).toBaseIO with
+    | .error e => throw (IO.userError e)
+    | .ok () =>
+      let g : Lean.Json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{base}.goto.json"))
+      let fns : List Lean.Json := match g.getObjValD "functions" with
+        | Lean.Json.arr fs => fs.toList
+        | _ => []
+      let named (n : String) : Option Lean.Json :=
+        fns.find? (·.getObjValD "name" == Lean.Json.str n)
+      let some copy := named "c$checked" | throw (IO.userError "no function c$checked")
+      unless ((toString copy).splitOn "cpost").length > 1 do
+        throw (IO.userError "c$checked does not assert cpost")
+      let some main := named "main" | throw (IO.userError "no function main")
+      unless ((toString main).splitOn "c$checked").length > 1 do
+        throw (IO.userError "main does not call c$checked")
 
 /-- A parameterless entry named `__main__` that reaches no opaque body is exported as it is, as a
     parameterless `main` is: the GOTO program holds no check copy (`$checked`). -/

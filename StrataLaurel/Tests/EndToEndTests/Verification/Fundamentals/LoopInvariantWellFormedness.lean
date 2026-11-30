@@ -16,11 +16,11 @@ loop-carried variables on an arbitrary iteration, so its well-formedness is
 established at that state rather than in the loop's pre-state — where more is
 known and the obligation can be vacuously discharged.
 
-The `LoopInvariantWellFormedness` pass emits, before each loop with invariants,
-`if * { havoc(loop targets); assume each invariant in order; assume false }`.
-Lowering those assumed invariants produces the well-formedness obligations
-(precondition asserts for calls, definedness asserts for partial operations) at
-the loop-head state.
+The `LoopInvariantWellFormedness` pass emits, as the first statement of each loop header with invariants,
+`if * { assume each invariant in order; assume false }`. The loop cut havocs the
+loop's modified variables before the header, so lowering those assumed invariants
+produces the well-formedness obligations (precondition asserts for calls,
+definedness asserts for partial operations) at the loop-head state.
 
 This happens in Laurel rather than Core: a Core loop invariant is a plain
 expression and cannot carry the `assert callee$pre_i(args)` a call's check
@@ -28,7 +28,7 @@ requires.
 
 These cases are **verifier-only**, so they live here rather than under
 `Execution/` and run through `testLaurelVerification` (verification only). Each obligation is about the *symbolic*
-loop-head state, where the loop-carried variables are havoc'd. The interpreter
+loop-head state, where the loop cut has havoc'd the loop-carried variables. The interpreter
 walks one concrete path on which those variables hold specific values (`d == 1`
 on the first iteration), so it never reaches the state that violates the
 precondition and cannot reproduce these diagnostics. See the wording and
@@ -65,8 +65,8 @@ procedure callInInvariantUnchecked() entry opaque {
   var i: int := 0;
   while (i < 10)
     invariant pureDiv(10, d) >= 0
-//            ^^^^^^^^^^^^^^ error: precondition does not hold
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^ error: precondition could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
   {
     d := d + 1;
     i := i + 1
@@ -124,8 +124,8 @@ procedure preStateIsNotEnough() entry opaque {
   var i: int := 0;
   while (i < 10)
     invariant pureDiv(10, d) >= 0
-//            ^^^^^^^^^^^^^^ error: precondition does not hold
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^ error: precondition could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
   {
     d := d - 1;
     i := i + 1
@@ -139,7 +139,7 @@ The contract pass injects `pureDiv`'s precondition assert inside the
 quantifier's body, and the transparency pass must strip it from the invariant
 — a proof block is a block expression with uninitialized declarations, which
 nothing lowers in a spec position. The obligation is not lost: the
-well-formedness block planted before the loop carries the same assert in
+well-formedness block planted in the loop header carries the same assert in
 statement position, so unguarded it fails at the loop head, and guarded by a
 preceding invariant it is discharged and the loop verifies. The quantifier's
 goal is reflexive on purpose -- the invariant itself is trivially provable, so
@@ -163,8 +163,8 @@ procedure quantifiedCallInInvariantUnchecked() entry opaque {
   var i: int := 0;
   while (i < 10)
     invariant forall(k: int) => 0 <= k ==> pureDiv(k, d) == pureDiv(k, d)
-//                                         ^^^^^^^^^^^^^ error: precondition does not hold
-//                                                          ^^^^^^^^^^^^^ error: precondition does not hold
+//                                         ^^^^^^^^^^^^^ error: precondition could not be proved
+//                                                          ^^^^^^^^^^^^^ error: precondition could not be proved
   {
     d := d - 1;
     i := i + 1
@@ -192,5 +192,184 @@ procedure quantifiedCallInInvariantChecked() entry opaque {
     d := d + 1;
     i := i + 1
   }
+};
+#end
+
+/-! ## A loop closed by a later sibling's `goto` checks well-formedness at the loop head
+
+The loop is the header block and the sibling statements up to the one that jumps back to it,
+so `d`, assigned in a sibling, is loop-carried state, arbitrary at the loop head like the `d` of
+the `while` above. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+
+procedure pureDiv(x: int, y: int): int
+  requires y != 0
+{
+  return x / y
+};
+
+procedure siblingGotoLoop() entry opaque {
+  var d: int := 1;
+  var i: int := 0;
+  { } head
+    invariant pureDiv(10, d) >= 0
+//            ^^^^^^^^^^^^^^ error: precondition could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
+  ;
+  {
+    d := d - 1;
+    i := i + 1;
+    if (i < 10) then { goto head }
+  } tail
+};
+#end
+
+/-! ## A header entered only by a jump keeps its well-formedness check
+
+The header follows a `goto` to itself, so a well-formedness block placed before it would be dead
+code. The block is the first statement of the header, so it is reachable and its obligations are
+checked. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+
+procedure pureDiv(x: int, y: int): int
+  requires y != 0
+{
+  return x / y
+};
+
+procedure jumpedHeader() opaque {
+  var d: int := 1;
+  var i: int := 0;
+  goto head;
+  { } head
+    invariant pureDiv(10, d) >= 0
+//            ^^^^^^^^^^^^^^ error: precondition could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
+  ;
+  {
+    d := d - 1;
+    i := i + 1;
+    if (i < 10) then { goto head }
+  } tail
+};
+#end
+
+/-! ## A header nested in a block is closed by a `goto` after the block
+
+The loop is the header, the statements that follow it inside its block, and the statements up to
+the one that jumps back, so `d`, assigned after the block, is loop-carried state. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+
+procedure pureDiv(x: int, y: int): int
+  requires y != 0
+{
+  return x / y
+};
+
+procedure nestedHeaderLoop() entry opaque {
+  var d: int := 1;
+  var i: int := 0;
+  {
+    { } head
+      invariant pureDiv(10, d) >= 0
+//              ^^^^^^^^^^^^^^ error: precondition could not be proved
+//              ^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
+    ;
+    i := i + 1
+  } outer;
+  d := d - 1;
+  if (i < 10) then { goto head }
+};
+#end
+
+/-! ## Loop labels are local to a procedure
+
+Two procedures close a loop labelled `head` with a later sibling's `goto`. Each loop is
+resolved within its own procedure: `d`, which only `first` declares, plays no part in the loop
+of `second`, and both loops verify. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+
+procedure first() entry opaque {
+  var d: int := 1;
+  var i: int := 0;
+  { } head
+    invariant i >= 0
+  ;
+  {
+    d := d + 1;
+    i := i + 1;
+    if (i < 10) then { goto head }
+  } tail
+};
+
+procedure second() entry opaque {
+  var k: int := 0;
+  { } head
+    invariant k >= 0
+  ;
+  {
+    k := k + 1;
+    if (k < 10) then { goto head }
+  } tail
+};
+#end
+
+/-! ## A variable assigned after the loop's last back jump is not loop-modified
+
+`z` is assigned only after the `goto bb1` that closes the loop, so it is not part of the loop
+and must not be treated as loop-modified: its `0` survives the loop and the assertion holds. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+
+procedure single() opaque {
+  var x: int := 0;
+  var z: int := 0;
+  { } bb1
+    invariant 0 <= x && x <= 10;
+  {
+    x := x + 1;
+    if (x < 10) then { goto bb1 };
+    if (x > 100) then { z := 1 };
+    assert z == 0
+  } bb2
+};
+#end
+
+/-! ## A nested loop's variable assigned after its last back jump is not loop-modified
+
+The inner loop at `bb6` is closed by `goto bb6`; `i` is assigned only after that jump, so it is
+not modified by the inner loop and must not be treated as such, and the program verifies. -/
+
+#eval testLaurelVerification <|
+#strata
+program Laurel;
+
+procedure flat() opaque {
+  var i: int := 0;
+  var j: int := 0;
+  { j := 0 } bb1 invariant 0 <= i && i <= 2;
+  { if (!(i == 2)) then { goto bb12 };
+    goto bb14 } bb6 invariant 0 <= j && j <= 5;
+  {
+    j := j + 1;
+    if (!(j >= 3)) then { goto bb6 };
+    i := i + 1;
+    if (!(i >= 100)) then { goto bb1 }
+  } bb12;
+  { assert i == 2 } bb14
 };
 #end

@@ -208,6 +208,11 @@ def inlineLocalVariablesInProcedureSpecs (proc : Procedure)
         let invs' ← invs.mapM inlineSpec
         let dec' ← dec.mapM inlineSpec
         return ⟨.While cond' invs' dec' whileBody postTest, e.source⟩
+      | .Block stmts label invs dec =>
+        if invs.isEmpty && dec.isNone then return e
+        let invs' ← invs.mapM inlineSpec
+        let dec' ← dec.mapM inlineSpec
+        return ⟨.Block stmts label invs' dec', e.source⟩
       -- The traversal is bottom-up, so a nested quantifier has already been
       -- inlined by the time its enclosing one is rewritten; `inlineSpec` on the
       -- outer body is then a no-op over the inner, already-clean subtree.

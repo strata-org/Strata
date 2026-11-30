@@ -272,21 +272,19 @@ procedure whileInBranch(b: bool)
 #end
 
 #guard_msgs (drop info) in
--- No interpreters: the annotated failure is "could not be proved", which a concrete run cannot produce.
+-- No interpreters: the annotated assertion fails under the verifier only; the interpreter cannot reach a parameterised non-entry procedure.
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata
 program Laurel;
 // Regression: a loop with no assignment in a guarded branch must stay under its
-// guard, so the `assert false` after it is reachable when `c` is false. The verdict is
-// "could not be proved" rather than "does not hold" because the uninvariant loop on the
-// `c` path blocks a counterexample; what matters is that the assert is reported.
+// guard, so the `assert false` after it is reachable when `c` is false and is reported.
 // Verifier-only: the interpreter cannot reach a parameterised non-entry procedure.
 procedure loopInGuardedBranchStaysGuarded(c: bool)
   opaque
 {
   var y: int := (if c then { while (true) { }; 0 } else { 1 });
   assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 #end

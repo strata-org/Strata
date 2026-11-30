@@ -49,7 +49,7 @@ procedure forBadInitialInvariant()
     var sum: int := -1;
     for(var i: int := 0; i < 10; i := i + 1)
       invariant sum >= 0
-//              ^^^^^^^^ error: assertion does not hold
+//              ^^^^^^^^ error: loop invariant 0 on entry does not hold
     {
         sum := sum + 1
     }
@@ -70,7 +70,7 @@ procedure forSecondInvFails()
     for(var i: int := 0; i < 10; i := i + 1)
       invariant i >= 0
       invariant j >= 0
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 1 on entry does not hold
     {
         j := j + 1
     }

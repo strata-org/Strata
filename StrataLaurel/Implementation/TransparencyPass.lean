@@ -386,6 +386,11 @@ private partial def rewriteQuantifierBodiesM (emitProofBlocks : Bool)
       let body ← rewriteQuantifierBodiesM emitProofBlocks nonExternalNames body
       let rewriteSpec := functionalize nonExternalNames
       pure (some ⟨.While cond (invs.map rewriteSpec) (dec.map rewriteSpec) body postTest, e.source⟩)
+    | .Block stmts label invs dec => do
+      if invs.isEmpty && dec.isNone then pure none else
+      let stmts ← stmts.mapM (rewriteQuantifierBodiesM emitProofBlocks nonExternalNames)
+      let rewriteSpec := functionalize nonExternalNames
+      pure (some ⟨.Block stmts label (invs.map rewriteSpec) (dec.map rewriteSpec), e.source⟩)
     | _ => pure none)
     (post := fun e => pure e) expr
 

@@ -400,7 +400,7 @@ procedure noHintBeforeLoop(x: int)
   var i: int := 0;
   while (i < 3)
     invariant x > 0
-//            ^^^^^ error: assertion does not hold
+//            ^^^^^ error: loop invariant 0 on entry does not hold
   {
     i := i + 1
   }
@@ -412,7 +412,7 @@ procedure hintInInvariant(x: int)
   var i: int := 0;
   while (i < 3)
     invariant { knowsPositive(x); x > 0 }
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 on entry does not hold
   {
     i := i + 1
   }
@@ -424,7 +424,7 @@ procedure obligationCheckedInInvariant(x: int)
   var i: int := 0;
   while (i < 3)
     invariant { needsPositive(x); i >= 0 }
-//              ^^^^^^^^^^^^^^^^ error: precondition does not hold
+//              ^^^^^^^^^^^^^^^^ error: precondition could not be proved
   {
     i := i + 1
   }

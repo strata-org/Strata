@@ -77,10 +77,10 @@ procedure tour(d: Sequence<Sequence<int>>, n: int) returns (res: Sequence<int>)
     invariant seqLength(visited) == n
     invariant seqSelect(t, 0) == 0
     invariant distinctValidBelow(t, n, step)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: verifies
     invariant visitedMatches(visited, t, step)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
   {
     var last: int := seqSelect(t, step - 1);
@@ -176,13 +176,13 @@ procedure tour(d: Sequence<Sequence<int>>, n: int) returns (res: Sequence<int>)
     invariant step <= n
     invariant seqLength(t) == step
     invariant seqLength(visited) == n
-//            ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 on entry could not be proved
 // desired: error: assertion does not hold
     invariant seqSelect(t, 0) == 0
     invariant distinctValidBelow(t, n, step)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
     invariant visitedMatches(visited, t, step)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
   {
     var last: int := seqSelect(t, step - 1);
     var best: int := -1;

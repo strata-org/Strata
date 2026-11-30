@@ -264,6 +264,7 @@ composite Counter {
 }
 
 procedure conditionStoresThroughItsReceiverOnce(c: Counter)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: modifies clause could not be proved
   opaque
   modifies c
 {
@@ -271,9 +272,11 @@ procedure conditionStoresThroughItsReceiverOnce(c: Counter)
   while (({ i := i + 1; c }#count := 1) > 5) {
   };
   assert i == 1;
+//^^^^^^^^^^^^^ error: assertion could not be proved
   while (({ i := i + 1; c }#count += 1) > 5) {
   };
   assert i == 2;
+//^^^^^^^^^^^^^ error: assertion could not be proved
   while (({ var u: Counter := c; u }#count := { var m: int := 3; m }) > 5) {
   };
   assert c#count == 3;
@@ -283,6 +286,7 @@ procedure conditionStoresThroughItsReceiverOnce(c: Counter)
 };
 
 procedure conditionIncrementsThroughItsReceiverOnce(c: Counter)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: modifies clause could not be proved
   opaque
   modifies c
 {
@@ -291,6 +295,7 @@ procedure conditionIncrementsThroughItsReceiverOnce(c: Counter)
   while (({ i := i + 1; c }#count++) > 5) {
   };
   assert i == 1 && c#count == 4;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   assert i != 1
 //^^^^^^^^^^^^^ error: assertion could not be proved
 };
@@ -304,6 +309,7 @@ procedure conditionEvaluatesAnIfReceiverOnce(c: Counter, b: bool)
   while ((if b then { i := i + 1; c } else { i := i + 1; c })#count > 5) {
   };
   assert i == 1;
+//^^^^^^^^^^^^^ error: assertion could not be proved
   assert i != 1
 //^^^^^^^^^^^^^ error: assertion could not be proved
 };
@@ -314,6 +320,7 @@ procedure pick(c: Counter) returns (r: Counter)
 };
 
 procedure conditionEvaluatesACallOrCastReceiverOnce(c: Counter)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: modifies clause could not be proved
   opaque
   modifies c
 {
@@ -322,12 +329,15 @@ procedure conditionEvaluatesACallOrCastReceiverOnce(c: Counter)
   while (pick({ i := i + 1; c })#count > 5) {
   };
   assert i == 1;
+//^^^^^^^^^^^^^ error: assertion could not be proved
   while (pick({ c#count := c#count + 1; c })#count > 5) {
   };
   assert c#count == 4;
+//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   while (({ i := i + 1; c } as Counter)#count > 5) {
   };
   assert i == 2;
+//^^^^^^^^^^^^^ error: assertion could not be proved
   while (pick({ var u: Counter := c; u })#count > 5) {
   };
   assert i != 2
@@ -369,7 +379,7 @@ procedure invariantsReadThroughACallOrACast(c: Counter)
     invariant pick(c)#count == 0 && (c as Counter)#count == 0 && 3 <= n && n <= 6;
   while (n < 9)
     invariant pick(c)#count == 1
-//            ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^ error: loop invariant 0 on entry could not be proved
   {
     n := n + 1
   }

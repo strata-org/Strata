@@ -240,13 +240,18 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
         else (seen.insert v.name, acc.push v))
       ((({} : Std.HashSet String)), (#[] : Array Expression.Ident))
     let modified := modified.toList
-    -- Invariant `i`'s check is labelled `<tag>_<i>`. An entry check points at the
-    -- invariant; a maintenance check at the back edge's source (`atMd`).
+    -- Invariant `i`'s check is labelled `<tag>_<i>`. When the header's metadata records
+    -- the source of invariant `i` (`MetaData.pushInvariantProvenance`), both of its checks
+    -- point there. Otherwise an entry check points at the invariant and a maintenance check
+    -- at the back edge's source (`atMd`).
+    let invSources := hblk.md.getInvariantProvenances
+    let checkMd (i : Nat) (fallback : MetaData Expression) : MetaData Expression :=
+      if (invSources[i]?).any (· matches .loc ..) then hblk.md.invariantMd i else fallback
     let asserts (tag : String) (atMd : Expression.Expr → MetaData Expression) :
         List Command :=
       invs.mapIdx fun i inv =>
         .cmd (.assert s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv
-          ((atMd inv).markGenerated generatedMark))
+          ((checkMd i (atMd inv)).markGenerated generatedMark))
     -- Per back edge from `b`: its block label, its key, and the metadata of its maintenance
     -- checks (the back edge's source).
     let pre := Strata.Name.freshName taken s!"{cfgLoopElimBlockPrefix}pre_{h}"
@@ -265,9 +270,9 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     -- check on every back edge (`MetaData.withAssumedChecks`).
     let invAssumeMd (i : Nat) (inv : Expression.Expr) : MetaData Expression :=
       md.withAssumedChecks
-        (AssumedCheck.of s!"{cfgLoopElimAssertPrefix}entry_{h}_{i}" (invariantMd md inv) ::
+        (AssumedCheck.of s!"{cfgLoopElimAssertPrefix}entry_{h}_{i}" (checkMd i (invariantMd md inv)) ::
           backs.toList.map fun (_, _, key, bmd) =>
-            AssumedCheck.of s!"{cfgLoopElimAssertPrefix}maintain_{key}_{i}" bmd)
+            AssumedCheck.of s!"{cfgLoopElimAssertPrefix}maintain_{key}_{i}" (checkMd i bmd))
     preBlock := preBlock.insert h
       { cmds := asserts s!"entry_{h}" (invariantMd md) ++ [havocMark h md] ++
                   Transform.createHavocCmds modified md ++

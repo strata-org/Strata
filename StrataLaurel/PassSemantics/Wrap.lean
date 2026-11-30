@@ -76,7 +76,7 @@ theorem body_wrap {cfg : ExternalBackendM PM} {M : Nat} {X : EvalM PM Unit} {ss'
   have hs' : StRel G (IxRel E) σ σ' := hs
   have hkeep : KeepsOL (withBlockScope ss' (evalStmtList cfg M ss' false)) :=
     fun o => OLKeep.withBlockScope ((keepsAt cfg M).list ss' false o)
-  simp only [runB, evalStmt, List.forIn_nil, pure_bind, run_tryCatch, run_bind, run_get, run_withOpenLabel] at hn ⊢
+  simp only [runB, evalStmt, List.zipIdx_nil, List.forIn_nil, pure_bind, run_tryCatch, run_bind, run_get, run_withOpenLabel] at hn ⊢
   have r0 := hin.sim σ { σ' with openLabels := L :: σ'.openLabels } τ τ' (hs'.pushOL hres) ht
   rcases r : run X σ τ with e | ⟨⟨c | a, σ1⟩, τ1⟩ <;> rw [r] at r0 hn <;>
     rcases r' : run (withBlockScope ss' (evalStmtList cfg M ss' false)) { σ' with openLabels := L :: σ'.openLabels } τ' with
@@ -446,7 +446,7 @@ theorem body_valued_gen {cfg : ExternalBackendM PM} {n M : Nat} {e e' a x : Stmt
     · exact hla
     · exact hlx
   have hxa : (stackAnnotation? (⟨.Goto L .blockEnd, xs⟩ : StmtExprMd)).isNone = true := by simp [stackAnnotation?]
-  simp only [runB, evalStmt, List.forIn_nil, pure_bind, List.mapM_cons, List.mapM_nil, withBlockScope_nil hd,
+  simp only [runB, evalStmt, List.zipIdx_nil, List.forIn_nil, pure_bind, List.mapM_cons, List.mapM_nil, withBlockScope_nil hd,
     evalStmtList_plain hl', bind_assoc, pure_bind, run_tryCatch, run_bind, run_get, hs'.coroSelf', Option.isNone_none,
     ite_true, List.forM_eq_forM, List.forM_cons, List.forM_nil, run_modify, ha,
     run_wow_nil, hs'.ops', run_withOpenLabel, hann, hxa] at hn ⊢
@@ -564,7 +564,7 @@ theorem body_valuedB_gen {cfg : ExternalBackendM PM} {n M : Nat} {e e' a x : Stm
   have hra : (stackAnnotation? (⟨.Return [e], s0⟩ : StmtExprMd)).isNone = true := by simp [stackAnnotation?]
   have hba : (stackAnnotation? (⟨.Block [a, ⟨.Goto L .blockEnd, xs⟩] none [] none, s4⟩ : StmtExprMd)).isNone = true := by
     simp [stackAnnotation?]
-  simp only [runB, evalStmt, List.forIn_nil, pure_bind, List.mapM_cons, List.mapM_nil, withBlockScope_nil hd,
+  simp only [runB, evalStmt, List.zipIdx_nil, List.forIn_nil, pure_bind, List.mapM_cons, List.mapM_nil, withBlockScope_nil hd,
     withBlockScope_nil hd0, withBlockScope_nil hd4, evalStmtList_plain hl', evalStmtList_plain hl0,
     evalStmtList_plain hl4, run_chargeStep, hs'.steps, hs'.steps', bind_assoc, pure_bind, run_tryCatch, run_bind,
     run_get, hs'.coroSelf, hs'.coroSelf', Option.isNone_none, ite_true, List.forM_eq_forM, List.forM_cons,

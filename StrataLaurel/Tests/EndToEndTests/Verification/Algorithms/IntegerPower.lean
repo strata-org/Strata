@@ -56,7 +56,7 @@ procedure power(base: int, exp: int) returns (r: int)
     invariant 0 <= i
     invariant i <= exp
     invariant acc == pw(base, i)
-//            ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^ error: loop invariant 2 on entry could not be proved
 // desired: error: assertion does not hold
   {
     acc := acc * base;

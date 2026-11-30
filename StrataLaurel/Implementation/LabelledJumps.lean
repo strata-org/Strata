@@ -16,8 +16,8 @@ A `Goto L d` either leaves or restarts an *enclosing* block labelled `L`, or
 jumps to a labelled block elsewhere in the same procedure body. The second kind,
 a *non-enclosing* jump, is what a front end translating a control-flow graph
 emits: one labelled block per jump target and one `if c then { goto T }` per
-branch. `RestructureGotos` nests the blocks so that every jump becomes an
-enclosing one.
+branch. The translations to Core and to Cortex emit a control-flow graph, where either
+kind is an edge.
 
 A non-enclosing jump is only meaningful between *statement positions*: the
 statements reachable from the procedure body through blocks and `if` arms. A
@@ -114,6 +114,13 @@ def nonEnclosingTargets (e : StmtExprMd) : Std.HashSet String :=
     | .Goto l _ => s.insert l
     | _ => s) {}
 
+/-- The labels of the blocks a non-enclosing `goto` jumps back to the start of. Such a
+    block is a loop as much as one an enclosed `goto` restarts (`isLoopBlock`). -/
+def restartedTargets (e : StmtExprMd) : Std.HashSet String :=
+  (nonEnclosingJumps e).foldl (fun s j => match j.val with
+    | .Goto l .blockStart => s.insert l
+    | _ => s) {}
+
 private inductive Region where
   | body
   | loop (id : Nat)
@@ -136,6 +143,20 @@ private structure JumpScan where
   annotatedBlocks : Array (String × StmtExprMd) := #[]
 
 private abbrev ScanM := StateM JumpScan
+
+/-- Whether a `goto label` in `stmts` jumps back to the start of the block labelled
+    `label` that encloses `stmts`, which makes that block a loop. A jump under a nested
+    block reusing the label targets the nested block instead. -/
+def isLoopBlock (label : String) (stmts : List StmtExprMd) : Bool :=
+  let pre (e : StmtExprMd) : StateM Bool (Option StmtExprMd) := match e.val with
+    | .Block _ (some l) _ _ => pure (if l == label then some e else none)
+    | _ => pure none
+  let post (e : StmtExprMd) : StateM Bool StmtExprMd := match e.val with
+    | .Goto l .blockStart => do
+      if l == label then set true
+      pure e
+    | _ => pure e
+  ((stmts.mapM (mapStmtExprPrePostM pre post)).run false).2
 
 /-- The labels some `exit` in `e` leaves: the blocks whose end a jump reaches. -/
 def exitedLabels (e : StmtExprMd) : Std.HashSet String :=

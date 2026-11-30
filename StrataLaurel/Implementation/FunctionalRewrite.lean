@@ -9,6 +9,7 @@ public import StrataLaurel.Implementation.LaurelPass
 public import StrataLaurel.Implementation.CoreWithLaurelTypes
 import StrataLaurel.Implementation.TransparencyPass
 import StrataLaurel.Implementation.LaurelTypes
+import StrataLaurel.Implementation.LabelledJumps
 import StrataLaurel.Implementation.LaurelNodeKindProps
 import StrataLaurel.Implementation.EliminateReturnStatements
 import Strata.Util.Tactics
@@ -857,8 +858,9 @@ private def functionalizeStmts (model : SemanticModel) (inputUids : List Nat)
       .ok ⟨.Block [decl, body] none [] none, s.source⟩
     match s with
     | ⟨.Goto _ .blockStart, _⟩ =>
-      -- `RestructureGotos` has turned every backward jump into a loop already.
-      unsupported s.source "a backward goto is not supported in a transparent body"
+      -- A jump back to a block's start is a loop, reported at the block when it is
+      -- translated; this is a jump to the start of a block that is not enclosing.
+      unsupported s.source "loops are not YET supported in transparent bodies or contracts"
     | ⟨.Goto label .blockEnd, _⟩ =>
       -- An exit discards `rest`: the statements after it are unreachable. Exiting
       -- the return block yields the output; exiting an enclosing labelled block
@@ -935,7 +937,10 @@ private def functionalizeStmts (model : SemanticModel) (inputUids : List Nat)
       --
       -- Like the if rule, this duplicates the continuation: it appears once per
       -- exit plus once for the fall-through path.
-      | some l => do
+      | some l =>
+      if isLoopBlock l stmts' then
+        unsupported s.source "loops are not YET supported in transparent bodies or contracts"
+      else do
         let inner : StmtExprMd := ⟨.Block stmts' none [] none, s.source⟩
         let src := s.source
         let ref (x : Identifier) : StmtExprMd := ⟨.Var (.Local x), src⟩
@@ -1008,6 +1013,93 @@ private def packagedOutputs (types : List TypeDefinition) (proc : Procedure)
     | _ => none
   | none => none
 
+/-- Whether `e` holds a jump to the block `target` of the given destination. A nested block
+    that carries the label `target` too is not entered: a jump inside it names that block. -/
+private def hasJumpTo (target : String) (dest : GotoDestination) (e : StmtExprMd) : Bool :=
+  let pre (n : StmtExprMd) : StateM Bool (Option StmtExprMd) := match n.val with
+    | .Block _ (some l) _ _ => pure (if l == target then some n else none)
+    | _ => pure none
+  let post (n : StmtExprMd) : StateM Bool StmtExprMd := do
+    match n.val, dest with
+    | .Goto l .blockStart, .blockStart => if l == target then set true
+    | .Goto l .blockEnd, .blockEnd => if l == target then set true
+    | _, _ => pure ()
+    pure n
+  ((mapStmtExprPrePostM pre post e).run false).2
+
+/-- `e` with every jump to the block `target` of the given destination turned into an `exit`
+    of `wrapper`. A nested block that carries the label `target` too is left as it is: a jump
+    inside it names that block. -/
+private def redirectJumpTo (target : String) (dest : GotoDestination) (wrapper : String)
+    (e : StmtExprMd) : StmtExprMd :=
+  let pre (n : StmtExprMd) : Id (Option StmtExprMd) := match n.val with
+    | .Block _ (some l) _ _ => pure (if l == target then some n else none)
+    | _ => pure none
+  let post (n : StmtExprMd) : Id StmtExprMd := pure (match n.val, dest with
+    | .Goto l .blockStart, .blockStart =>
+      if l == target then ⟨.Goto wrapper .blockEnd, n.source⟩ else n
+    | .Goto l .blockEnd, .blockEnd =>
+      if l == target then ⟨.Goto wrapper .blockEnd, n.source⟩ else n
+    | _, _ => n)
+  Id.run (mapStmtExprPrePostM pre post e)
+
+/-- `stmts` split into the declarations among them, each as a bare declaration, and the
+    statements with each declaration made an assignment. The declarations go before a block
+    that holds the statements, since what follows the block reads them. -/
+private def hoistPrefixDecls (stmts : List StmtExprMd) : List StmtExprMd × List StmtExprMd :=
+  stmts.foldr (fun s (decls, kept) => match s.val with
+    | .Assign [⟨.Declare p, ds⟩] v =>
+      (⟨.Var (.Declare p), ds⟩ :: decls, ⟨.Assign [⟨.Local p.name, ds⟩] v, s.source⟩ :: kept)
+    | .Var (.Declare _) => (s :: decls, kept)
+    | _ => (decls, s :: kept)) ([], [])
+
+/-- Nest a statement list so that every forward jump to a later sibling block becomes an
+    `exit` of an enclosing block. The sibling `L` picked is the last one that is jumped to.
+    The block holds the statements from the first that jumps to `L` up to `L`, widened until
+    no statement before it jumps to a sibling it holds, and the statements before it are
+    nested on their own. A chain of tests that each skip the next is then a sequence of
+    small blocks, not blocks nested as deep as the chain is long, which `functionalizeStmts`
+    would translate in time exponential in the depth. A declaration in the block moves out
+    of it (`hoistPrefixDecls`), since what follows the block reads it. A jump back to a
+    block's start is left alone: it is a loop, which the rewrite reports. -/
+private partial def nestSiblings (stmts : List StmtExprMd) : List StmtExprMd :=
+  let arr := stmts.toArray
+  let labelled := stmts.zipIdx.filterMap fun (s, j) => match s.val with
+    | .Block _ (some l) _ _ => if j ≥ 1 then some (s, l, j) else none
+    | _ => none
+  let firstJumper (l : String) (j : Nat) : Option Nat :=
+    (List.range j).find? fun p => hasJumpTo l .blockStart arr[p]! || hasJumpTo l .blockEnd arr[p]!
+  let jumped := labelled.reverse.find? fun (_, l, j) => (firstJumper l j).isSome
+  match jumped with
+  | none => stmts
+  | some (sib, l, j) =>
+    let widen := fun (i : Nat) => labelled.foldl (fun acc (_, l', q) =>
+      if acc ≤ q && q < j then
+        match firstJumper l' q with
+        | some p => min acc p
+        | none => acc
+      else acc) i
+    let start := (List.range stmts.length).foldl (fun acc _ => widen acc) ((firstJumper l j).getD 0)
+    let outside := stmts.take start
+    let wrapped := (stmts.take j).drop start
+    let after := stmts.drop (j + 1)
+    if wrapped.any (hasJumpTo l .blockEnd) then
+      let name := s!"$fwd_end_{l}"
+      let (decls, wrapped') := hoistPrefixDecls (wrapped.map (redirectJumpTo l .blockEnd name))
+      nestSiblings outside ++ decls ++
+        ⟨.Block (nestSiblings (wrapped' ++ [sib])) (some name) [] none, sib.source⟩ :: after
+    else
+      let name := s!"$fwd_start_{l}"
+      let (decls, wrapped') := hoistPrefixDecls (wrapped.map (redirectJumpTo l .blockStart name))
+      nestSiblings outside ++ decls ++
+        ⟨.Block (nestSiblings wrapped') (some name) [] none, sib.source⟩ :: sib :: after
+
+/-- `nestSiblings` on every statement list of a body, innermost first. -/
+private def nestForwardJumps (body : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Block ss l invs dec => ⟨.Block (nestSiblings ss) l invs dec, n.source⟩
+    | _ => n) body
+
 /-- Rewrite a single function body into a pure expression, reporting the reason
     if it has no functional form.
 
@@ -1022,7 +1114,7 @@ private def rewriteFunctionBody (model : SemanticModel)
     -- declaration's scope over the continuation cannot capture an outer variable of the
     -- same name. See `alphaConvertLocals`.
     let declaredUids := declaredLocalUids rawBody
-    let body := alphaConvertLocals rawBody
+    let body := nestForwardJumps (alphaConvertLocals rawBody)
     match proc.outputs with
     | [] =>
       -- A void procedure is legal (`valuelessEarlyReturn` is a transparent body with no
@@ -1132,6 +1224,17 @@ private def functionalizeLoopSpecs (model : SemanticModel) (body : StmtExprMd)
       let invs' ← invs.mapM convert
       let dec' ← dec.mapM convert
       pure ⟨.While cond invs' dec' loopBody postTest, n.source⟩
+    | .Block stmts label invs dec =>
+      if invs.isEmpty && dec.isNone then pure n else
+      let convert (spec : StmtExprMd) : StateM (List Message) StmtExprMd :=
+        match functionalizeSpec model spec with
+        | .ok spec' => pure spec'
+        | .error msg => do
+          modify (· ++ [msg])
+          pure spec
+      let invs' ← invs.mapM convert
+      let dec' ← dec.mapM convert
+      pure ⟨.Block stmts label invs' dec', n.source⟩
     | _ => pure n
   (mapStmtExprM rewrite body).run []
 

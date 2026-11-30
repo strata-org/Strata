@@ -74,13 +74,13 @@ procedure total(l: IntList) returns (s: int)
   while (it#cursor < seqLength(l#data))
     invariant 0 <= it#cursor
     invariant it#cursor <= seqLength(l#data)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
 // desired: verifies
     invariant it#list == l && it#expected == l#modCount
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: verifies
     invariant s == sumBelow(l#data, it#cursor)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
   {
     var v: int := next(it);
@@ -152,14 +152,14 @@ procedure total(l: IntList) returns (s: int)
   s := 0;
   while (it#cursor < seqLength(l#data))
     invariant 0 <= it#cursor
-//            ^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
     invariant it#cursor <= seqLength(l#data)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
     invariant it#list == l && it#expected == l#modCount
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: error: assertion could not be proved
     invariant s == sumBelow(l#data, it#cursor)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
   {
     var v: int := next(it);
     append(l, 0);

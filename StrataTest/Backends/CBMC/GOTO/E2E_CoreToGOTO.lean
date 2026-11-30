@@ -47,6 +47,12 @@ private def coreToGotoJson (p : StrataDDM.Program) :
     | _, _ => json.symtab
   return (symtab, json.goto)
 
+private def coreToGotoCtx (p : StrataDDM.Program) :
+    Except Std.Format CoreToGOTO.CProverGOTO.Context := do
+  let cprog := translateCore p
+  let procs := cprog.decls.filterMap fun d => d.getProc?
+  procedureToGotoCtx Lambda.TEnv.default procs[0]!
+
 -------------------------------------------------------------------------------
 
 -- Test: simple procedure with assert translates end-to-end
@@ -792,6 +798,82 @@ procedure test() {
   | _, _ => false
 #guard match typeCheckCore (translateCore E2E_Ascription) with
   | .ok (p, _) => Core.Program.allExprs Lambda.LExpr.noBetaRedex p
+  | .error _ => false
+
+-------------------------------------------------------------------------------
+
+-- Test: a CFG body exports, a loop's invariant lands on its backward jump
+def E2E_CfgLoop :=
+#strata
+program Core;
+procedure CountUp(n : int, out y : int)
+spec {
+  requires (int.ge(n, 0));
+}
+cfg entry {
+  entry: {
+    y := 0;
+    goto loop;
+  }
+  @[loopInvariant = (int.le(y, n))]
+  loop: {
+    branch (int.lt(y, n)) goto body else goto done;
+  }
+  body: {
+    y := int.add(y, 1);
+    goto loop;
+  }
+  done: {
+    return;
+  }
+};
+#end
+
+#guard match coreToGotoJson E2E_CfgLoop with
+  | .ok (_, goto) => ((toString goto).splitOn "#spec_loop_invariant").length == 2
+  | .error _ => false
+
+def E2E_CfgBranch :=
+#strata
+program Core;
+procedure Max(x : int, y : int, out m : int)
+cfg entry {
+  entry: {
+    branch (int.ge(x, y)) goto left else goto right;
+  }
+  left: {
+    m := x;
+    goto done;
+  }
+  right: {
+    m := y;
+    goto done;
+  }
+  done: {
+    return;
+  }
+};
+#end
+
+#guard match coreToGotoJson E2E_CfgBranch with
+  | .ok (symtab, goto) =>
+    symtab.getObjValD "Max" != Lean.Json.null && goto.getObjValD "functions" != Lean.Json.null
+  | .error _ => false
+
+-- Every jump of a CFG body lands on an instruction of the function, including the jumps of a
+-- `return`, which land on the function's end.
+#guard match coreToGotoCtx E2E_CfgBranch with
+  | .ok ctx =>
+    let insts := ctx.program.instructions.toList
+    insts.all fun i => match i.target with
+      | some t => insts.any (·.locationNum == t)
+      | none => true
+  | .error _ => false
+
+-- The condition of a branch is renamed to the procedure's own symbols, as the commands are.
+#guard match coreToGotoCtx E2E_CfgBranch with
+  | .ok ctx => ctx.program.instructions.toList.any fun i =>
+      i.type == .GOTO && (toString (repr i.guard)).contains "Max::"
   | .error _ => false
 
 end

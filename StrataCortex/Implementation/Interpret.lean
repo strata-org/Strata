@@ -6,7 +6,7 @@
 module
 
 public import StrataLaurel.Implementation.LaurelCompilationPipeline
-public import StrataLaurel.Implementation.RestructureGotos
+public import StrataLaurel.Implementation.DropDeadCode
 public import StrataLaurel.Implementation.CopyMutatedInputs
 public import StrataCortex.Implementation.Pipeline
 public import Strata.Languages.Cortex.Interpreter
@@ -288,10 +288,7 @@ def laurelToCortexForRun (program : LaurelProgram)
     if again.errors.any (·.kind != .warning) then
       throw s!"Laurel resolution failed: {again.errors.toList.map (·.message)}"
     pure (again.program, again.model)
-  let (resolved, st) :=
-    (mapLaurelProgramProceduresM (mapProcedureBodiesM RestructureGotos.structureBody) resolved).run {}
-  if st.diags.any (·.kind != .warning) then
-    throw s!"Laurel to Cortex translation failed: {st.diags.map (·.message)}"
+  let resolved := Id.run (mapLaurelProgramProceduresM (mapProcedureBodiesM (m := Id) (pure ∘ dropDeadCode)) resolved)
   let (mod?, diags) := FromLaurel.run model resolved options.overflowChecks (uncheck := false) (reachableOnly := reachableOnly)
   let some m := mod?
     | throw s!"Laurel to Cortex translation failed: {diags.map (·.message)}"

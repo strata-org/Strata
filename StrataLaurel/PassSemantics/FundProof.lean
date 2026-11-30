@@ -693,15 +693,14 @@ theorem fstep_iter {n : Nat} (ih : FundAt cfg E Rw K Gl n) :
   refine fs_bind (fs_chargeIteration b b') (fun _ _ _ => fs_bind heb (fun _ _ _ => ?_))
   refine fs_bind (exprMdE hp ih hc hcv hoc hM) (fun v v' hv => ?_)
   subst hv
-  refine fs_ite (fun _ => ?_) (fun _ => fs_bind hci (fun _ _ _ => ?_))
+  refine fs_bind (fs_liftM (isTrue_pconst _)) (fun x y hxy => ?_)
+  subst hxy
+  refine fs_ite (fun _ => ?_) (fun _ => fs_pure rfl)
+  refine fs_ite (fun _ => fs_bind hci (fun _ _ _ => ?_)) (fun _ => ?_)
   all_goals
-    refine fs_bind (fs_liftM (isTrue_pconst _)) (fun x y hxy => ?_)
-    subst hxy
-    refine fs_ite (fun _ => ?_) (fun _ => fs_pure rfl)
-    refine fs_ite (fun _ => fs_bind hci (fun _ _ _ => ?_)) (fun _ => ?_)
-    all_goals
-      exact fs_bind (ih.scoped_ _ _ (hp.closed _ _ hb) hob M hM)
-        (fun _ _ _ => ih.iter _ _ _ _ _ _ _ _ _ hc hcv hb hoc hob hci heb M hM)
+    refine fs_bind (ih.scoped_ _ _ (hp.closed _ _ hb) hob M hM) (fun _ _ _ => ?_)
+    refine fs_ite (fun _ => ?_) (fun _ => fs_bind hci (fun _ _ _ => ?_))
+    all_goals exact ih.iter _ _ _ _ _ _ _ _ _ hc hcv hb hoc hob hci heb M hM
 
 omit hp in
 theorem fs_forM_run {l l' : List StmtExprMd} (hl : L2 E l l')
@@ -1016,7 +1015,7 @@ theorem fstep_blockLoop {n : Nat} (ih : FundAt cfg E Rw K Gl n) :
       FS (Sm E Gl G) Eq (evalBlockLoop cfg (n + 1) ss lab [] base) (evalBlockLoop cfg M ss' lab [] base') := by
   intro ss ss' lab base base' hss hlab hos M' hM'
   obtain ⟨M, rfl, hM⟩ := fuel_split hp.K_pos hM'
-  simp only [evalBlockLoop, List.forIn_nil, pure_bind]
+  simp only [evalBlockLoop, List.zipIdx_nil, List.forIn_nil, pure_bind]
   refine fs_tryCatch (fs_blockBody hp ih hM hss hos) (fun c hc => fs_blockHandler ih hM hss hlab hos base base' c hc)
     ?_ (fun L hL hok => ?_) (fun w => fs_throwW w)
   · intro σ τ
@@ -2193,7 +2192,7 @@ theorem fstep_stmt {n : Nat} (ih : FundAt cfg E Rw K Gl n) (ihs : ∀ k ≤ n, F
             (fun _ _ h => h (fun e => absurd e (by decide)))))
             (fun _ _ _ => fs_pure rfl))
       | some lab =>
-        simp only [evalStmt, List.forIn_nil, pure_bind]
+        simp only [evalStmt, List.zipIdx_nil, List.forIn_nil, pure_bind]
         refine fs_bind fs_get (fun σ σ' hσ => ?_)
         have hσ : StRel G (IxRel E) σ σ' := hσ
         refine fs_withOpenLabel lab (fs_tryCatch (fs_blockBody hp ih hM hss hos)
@@ -2332,37 +2331,54 @@ theorem fstep_stmt {n : Nat} (ih : FundAt cfg E Rw K Gl n) (ihs : ∀ k ≤ n, F
       have hoc : OvOK G c := by ovk
       have hob : OvOK G b := by ovk
       simp only [ValKids, LV] at hvk
-      have hci : FS (Sm E Gl G) Eq
-          (forIn is PUnit.unit fun inv _ => do
-            evalStmt cfg n ⟨.Assert inv none, inv.source⟩
+      have hchk : ∀ ph : String, FS (Sm E Gl G) Eq
+          (forIn is.zipIdx PUnit.unit fun r _ => do
+            evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
             pure (ForInStep.yield PUnit.unit))
-          (forIn is' PUnit.unit fun inv _ => do
-            evalStmt cfg M ⟨.Assert inv none, inv.source⟩
-            pure (ForInStep.yield PUnit.unit)) :=
-        fs_forIn (his.and hvk.2).withMem (fun a a' ha _ => fs_bind (ih.stmt _ _ (.inl ⟨.assert ha.1.1, (fun _ _ h => by cases h), ha.1.2⟩)
-          (.node _ ⟨trivial, hov.here.1 a ha.2⟩ (fun x hx => by
-            simp only [stmtExprChildren, List.mem_singleton] at hx
-            subst hx
-            exact Hered.kid hov (by simp [stmtExprChildren, ha.2]))) M hM) (fun _ _ _ => fs_pure rfl))
-      have hci' : FS (Sm E Gl G) Eq
+          (forIn is'.zipIdx PUnit.unit fun r _ => do
+            evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+            pure (ForInStep.yield PUnit.unit)) := fun ph =>
+        fs_forIn (((his.and hvk.2).withMem).zipIdx_from 0)
+          (fun ⟨a, i⟩ ⟨a', i'⟩ ha _ => by
+            obtain ⟨⟨⟨hr, hl⟩, hm⟩, hi⟩ := ha
+            simp only at hr hl hm hi
+            subst hi
+            exact fs_bind (ih.stmt _ _ (.inl ⟨.assert hr, (fun _ _ h => by cases h), hl⟩)
+              (.node _ ⟨trivial, Reserved.nodeOK_summary _ _ _ _ _ (hov.here.1 a hm)⟩ (fun x hx => by
+                simp only [stmtExprChildren, List.mem_singleton] at hx
+                subst hx
+                exact Hered.kid hov (by simp [stmtExprChildren, hm]))) M hM) (fun _ _ _ => fs_pure rfl))
+      have hciM : FS (Sm E Gl G) Eq
           (do
-            forIn is PUnit.unit fun inv _ => do
-              evalStmt cfg n ⟨.Assert inv none, inv.source⟩
+            forIn is.zipIdx PUnit.unit fun r _ => do
+              evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")), r.1.source⟩
               pure (ForInStep.yield PUnit.unit)
             pure PUnit.unit)
           (do
-            forIn is' PUnit.unit fun inv _ => do
-              evalStmt cfg M ⟨.Assert inv none, inv.source⟩
+            forIn is'.zipIdx PUnit.unit fun r _ => do
+              evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")), r.1.source⟩
               pure (ForInStep.yield PUnit.unit)
             pure PUnit.unit) :=
-        fs_bind hci (fun _ _ _ => fs_pure rfl)
+        fs_bind (hchk "maintained") (fun _ _ _ => fs_pure rfl)
+      have hciE : FS (Sm E Gl G) Eq
+          (do
+            forIn is.zipIdx PUnit.unit fun r _ => do
+              evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")), r.1.source⟩
+              pure (ForInStep.yield PUnit.unit)
+            pure PUnit.unit)
+          (do
+            forIn is'.zipIdx PUnit.unit fun r _ => do
+              evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")), r.1.source⟩
+              pure (ForInStep.yield PUnit.unit)
+            pure PUnit.unit) :=
+        fs_bind (hchk "on entry") (fun _ _ _ => fs_pure rfl)
       cases pt
       · simp only [Bool.false_eq_true, ite_false]
-        exact 
-          ih.iter _ _ _ _ _ _ _ _ _ hc hvk.1 hb hoc hob hci' (fs_pure rfl) M hM
+        exact fs_bind hciE (fun _ _ _ =>
+          ih.iter _ _ _ _ _ _ _ _ _ hc hvk.1 hb hoc hob hciM (fs_pure rfl) M hM)
       · simp only [ite_true]
-        exact fs_bind hci' (fun _ _ _ => fs_bind (ih.scoped_ _ _ (hp.closed _ _ hb) hob M hM) (fun _ _ _ =>
-          ih.iter _ _ _ _ _ _ _ _ _ hc hvk.1 hb hoc hob hci' (fs_pure rfl) M hM))
+        exact fs_bind hciE (fun _ _ _ => fs_bind (ih.scoped_ _ _ (hp.closed _ _ hb) hob M hM) (fun _ _ _ =>
+          ih.iter _ _ _ _ _ _ _ _ _ hc hvk.1 hb hoc hob hciM (fs_pure rfl) M hM))
     | @try_ b b' cs cs' f f' _ _ hb hcs hf hfo =>
       simp only [evalStmt]
       refine fs_bind fs_get (fun σ σ' hσ => ?_)

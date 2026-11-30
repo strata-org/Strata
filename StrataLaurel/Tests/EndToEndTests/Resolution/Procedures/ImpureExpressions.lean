@@ -84,8 +84,7 @@ procedure functionWithWhile(x: int): int
 };
 #end
 
-/-! A loop built from `goto` is rejected exactly as a `while` is, although after
-`RestructureGotos` its `while (true)` is the last statement of the block. -/
+/-! A loop built from `goto` is rejected exactly as a `while` is. -/
 
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata

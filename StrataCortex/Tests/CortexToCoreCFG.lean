@@ -33,28 +33,28 @@ cfg $heap$entry {
     goto $start;
   }
   $start: {
-    branch (int.gt(n, 0)) goto $then$0 else goto $else$1;
+    branch (int.gt(n, 0)) goto $then$2 else goto $else$3;
   }
-  $then$0: {
+  $then$2: {
     s := 1;
-    goto $endif$2;
+    goto $endif$4;
   }
-  $else$1: {
+  $else$3: {
     s := 2;
-    goto $endif$2;
+    goto $endif$4;
   }
-  $endif$2: {
+  $endif$4: {
     i := 0;
-    goto loop$start$4;
+    goto loop$start$0;
   }
-  loop$start$4: {
+  loop$start$0: {
     branch (int.ge(i, n)) goto $then$6 else goto $else$7;
   }
   $then$6: {
     goto $region$9;
   }
   $region$9: {
-    goto loop$end$5;
+    goto loop$end$1;
   }
   $else$7: {
     goto $endif$8;
@@ -65,9 +65,9 @@ cfg $heap$entry {
     goto $region$12;
   }
   $region$12: {
-    goto loop$start$4;
+    goto loop$start$0;
   }
-  loop$end$5: {
+  loop$end$1: {
     r := s;
     goto $return;
   }

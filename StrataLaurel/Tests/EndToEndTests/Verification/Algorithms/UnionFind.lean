@@ -57,13 +57,13 @@ procedure find(parent: Sequence<int>, rank: Sequence<int>, x: int) returns (root
     invariant 0 <= cur
     invariant cur < seqLength(p)
     invariant ranked(p, rank)
-//            ^^^^^^^^^^^^^^^ error: assertion could not be proved (maintenance)
+//            ^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: verifies
     invariant sameRoots(p, parent)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved (maintenance)
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
     invariant rootOf(p, cur) == r
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: verifies
   {
     var next: int := seqSelect(p, cur);
@@ -125,9 +125,11 @@ procedure find(parent: Sequence<int>, rank: Sequence<int>, x: int) returns (root
     invariant cur < seqLength(p)
     invariant ranked(p, rank)
     invariant sameRoots(p, parent)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved (maintenance)
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
+// desired: verifies
+// desired: assertion could not be proved
     invariant rootOf(p, cur) == r
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
   {
     var next: int := seqSelect(p, cur);
     p := seqUpdate(p, cur, cur);

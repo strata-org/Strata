@@ -801,13 +801,14 @@ def runProgramUntilTyped
     (targetProcList : Option (List String) := .none)
     (cfgCmd : Option (TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command))) :=
       none)
+    (cfgBody : Option (Procedure → DetCFG → CoreTransformM (Bool × DetCFG)) := none)
   : CoreTransformM (Bool × Program) := do
   match maxIters with
   | some n =>
     let mut prog := p
     let mut anyChanged := false
     for _ in List.range n do
-      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd
+      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd cfgBody
       prog := prog'
       if changed then anyChanged := true
       if !changed then break
@@ -816,7 +817,7 @@ def runProgramUntilTyped
     let mut prog := p
     let mut anyChanged := false
     repeat
-      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd
+      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd cfgBody
       prog := prog'
       if changed then anyChanged := true
       if !changed then break

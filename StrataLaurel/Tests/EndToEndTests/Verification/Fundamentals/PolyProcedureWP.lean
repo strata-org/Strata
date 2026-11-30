@@ -9,13 +9,13 @@ import StrataLaurel.Tests.Util.TestLaurel
 open StrataTest.Util
 open Strata
 
--- The last block of `PolyProcedure.lean` under `--vcgen wp`. Each obligation's query defines
+-- The last block of `PolyProcedure.lean` under `--vcgen uwp`. Each obligation's query defines
 -- only the definitions it reads: the false assertion does not read `m`, so its query has neither
 -- `m`'s definition nor the quantified axiom of `mapConst` that `m`'s right-hand side drains, and
--- the solver finds the counterexample, as in the default mode.
+-- the solver does not prove it.
 #eval testLaurelVerification
     (options := { verifyOptions :=
-      { Core.VerifyOptions.quiet with solver := "z3", vcgen := .wp } }) <|
+      { Core.VerifyOptions.quiet with solver := "z3", vcgen := .uwp } }) <|
 #strata
 program Laurel;
 datatype Tree<T> { Leaf(), Node(l: Tree<T>, v: T) }
@@ -26,7 +26,7 @@ procedure w<U, V>(u: U, v: V) opaque {
   var s := Node(Leaf(), v);
   assert mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
   assert Tree..v!(t) != u
-//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure calleeTypeVariableInASlot()

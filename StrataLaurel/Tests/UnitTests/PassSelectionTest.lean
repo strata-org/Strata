@@ -49,7 +49,7 @@ private def coroutineProgram : LaurelProgram :=
     types := [] }
 
 /-- A block that a backward `goto` targets, carrying an invariant: the goto form
-    of a loop, which only `RestructureGotos` lowers to a `While`. -/
+    of a loop, which the translation to Core makes a loop of its control-flow graph. -/
 private def gotoLoopProgram : LaurelProgram :=
   { staticProcedures := [
       { name := mkId "test", inputs := [], outputs := [], preconditions := [], decreases := none,
@@ -79,8 +79,8 @@ private def translated (passes : Option (List String)) (p : LaurelProgram) : IO 
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 28 'Contracts' does not support Pseudo.overload, which is still present when it runs. 'UniqueOverloadNames' removes it; insert it before position 28.
-  Phase 29 'Transparency' does not support Pseudo.overload, which is still present when it runs. 'UniqueOverloadNames' removes it; insert it before position 29.
+  Phase 30 'Contracts' does not support Pseudo.overload, which is still present when it runs. 'UniqueOverloadNames' removes it; insert it before position 30.
+  Phase 31 'Transparency' does not support Pseudo.overload, which is still present when it runs. 'UniqueOverloadNames' removes it; insert it before position 31.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["UniqueOverloadNames"]))
@@ -94,9 +94,9 @@ private def requirements (names : List String) : Except String (List String) :=
 
 /--
 info: Except.ok ["StmtExpr.Resume <- 9 BindFieldReceivers", "StmtExpr.Hole.type.none <- 20 UniqueOverloadNames",
- "StmtExpr.Yield <- 32 LaurelToCoreSchema", "StmtExpr.HasNext <- 32 LaurelToCoreSchema",
- "StmtExpr.Hole.deterministic.true <- 32 LaurelToCoreSchema", "Procedure.contracts.Coroutine <- 32 LaurelToCoreSchema",
- "StmtExpr.OldGuarantee <- 32 LaurelToCoreSchema", "StmtExpr.OldRelies <- 32 LaurelToCoreSchema"]
+ "StmtExpr.Yield <- 34 LaurelToCoreSchema", "StmtExpr.HasNext <- 34 LaurelToCoreSchema",
+ "StmtExpr.Hole.deterministic.true <- 34 LaurelToCoreSchema", "Procedure.contracts.Coroutine <- 34 LaurelToCoreSchema",
+ "StmtExpr.OldGuarantee <- 34 LaurelToCoreSchema", "StmtExpr.OldRelies <- 34 LaurelToCoreSchema"]
 -/
 #guard_msgs in
 #eval requirements (dropping ["CoroutineElaboration", "YieldElim", "InferHoleTypes",
@@ -104,52 +104,32 @@ info: Except.ok ["StmtExpr.Resume <- 9 BindFieldReceivers", "StmtExpr.Hole.type.
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 28 'Contracts' does not support StmtExpr.Return, which is still present when it runs. 'EliminateReturnStatements' removes it; insert it before position 28.
+  Phase 30 'Contracts' does not support StmtExpr.Return, which is still present when it runs. 'EliminateReturnStatements' removes it; insert it before position 30.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["EliminateReturnStatements"]))
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 35 'LaurelToCoreSchema' does not support Pseudo.needsLoopInvariantChecks, which is still present when it runs. 'LoopInvariantWellFormedness' removes it; insert it before position 35.
+  Phase 37 'LaurelToCoreSchema' does not support Pseudo.needsLoopInvariantChecks, which is still present when it runs. 'LoopInvariantWellFormedness' removes it; insert it before position 37.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["LoopInvariantWellFormedness"]))
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 35 'LaurelToCoreSchema' does not support Pseudo.mutatedInput, which is still present when it runs. 'CopyMutatedInputs' removes it; insert it before position 35.
+  Phase 37 'LaurelToCoreSchema' does not support Pseudo.mutatedInput, which is still present when it runs. 'CopyMutatedInputs' removes it; insert it before position 37.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["CopyMutatedInputs"]))
-
-/-! `LoopInvariantWellFormedness` only matches `While`, so it must run after
-`RestructureGotos` has lowered the goto form of a loop — a block that a backward
-`goto` targets, carrying the loop's invariants and measure. With the two
-swapped, the goto-form shapes are still live when it runs, so the order demands
-they be absent from the input: a program carrying a goto-loop is rejected
-rather than translated with its invariant well-formedness obligation silently
-dropped. -/
-
-/--
-info: Except.ok ["StmtExpr.Goto.destination.blockStart <- 27 LoopInvariantWellFormedness",
- "StmtExpr.Block.invariants.cons <- 27 LoopInvariantWellFormedness",
- "StmtExpr.Block.decreases.some <- 27 LoopInvariantWellFormedness"]
--/
-#guard_msgs in
-#eval requirements (swapping "RestructureGotos" "LoopInvariantWellFormedness")
 
 /-- info: true [] -/
 #guard_msgs in
 #eval translated (some defaultPassNames) gotoLoopProgram
 
-/-- info: false [The program contains StmtExpr.Goto.destination.blockStart, which phase 27 'LoopInvariantWellFormedness' does not support. 'RestructureGotos' at position 28 removes it; move it before position 27., The program contains StmtExpr.Block.invariants.cons, which phase 27 'LoopInvariantWellFormedness' does not support. 'RestructureGotos' at position 28 removes it; move it before position 27.] -/
-#guard_msgs in
-#eval translated (some (swapping "RestructureGotos" "LoopInvariantWellFormedness")) gotoLoopProgram
-
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 32 'LiftImperativeExpressions' does not support Pseudo.imperativeShortCircuit, which is still present when it runs. 'DesugarShortCircuit' removes it; insert it before position 32.
+  Phase 34 'LiftImperativeExpressions' does not support Pseudo.imperativeShortCircuit, which is still present when it runs. 'DesugarShortCircuit' removes it; insert it before position 34.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["DesugarShortCircuit"]))
@@ -176,22 +156,22 @@ info: This phase order does not satisfy the phases' declarations:
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 35 'LaurelToCoreSchema' does not support Pseudo.imperativeFunction, which is still present when it runs. 'FunctionalRewritePass' removes it; insert it before position 35.
+  Phase 37 'LaurelToCoreSchema' does not support Pseudo.imperativeFunction, which is still present when it runs. 'FunctionalRewritePass' removes it; insert it before position 37.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["FunctionalRewritePass"]))
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 35 'LaurelToCoreSchema' does not support StmtExpr.OldGuarantee, which is still present when it runs. 'YieldElim' removes it; insert it before position 35.
-  Phase 35 'LaurelToCoreSchema' does not support StmtExpr.OldRelies, which is still present when it runs. 'YieldElim' removes it; insert it before position 35.
+  Phase 37 'LaurelToCoreSchema' does not support StmtExpr.OldGuarantee, which is still present when it runs. 'YieldElim' removes it; insert it before position 37.
+  Phase 37 'LaurelToCoreSchema' does not support StmtExpr.OldRelies, which is still present when it runs. 'YieldElim' removes it; insert it before position 37.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (dropping ["YieldElim"]))
 
 /--
 info: This phase order does not satisfy the phases' declarations:
-  Phase 28 'Contracts' does not support Pseudo.overload, which is still present when it runs. 'UniqueOverloadNames' at position 29 removes it; move it before position 28.
+  Phase 30 'Contracts' does not support Pseudo.overload, which is still present when it runs. 'UniqueOverloadNames' at position 31 removes it; move it before position 30.
 -/
 #guard_msgs in
 #eval report (checkPassSelection (movingAfter "UniqueOverloadNames" "Contracts"))
@@ -232,7 +212,7 @@ info: Phase 'Contracts' runs before Transparency, so it cannot follow 'InlineLoc
 #guard_msgs in
 #eval translated (some (swapping "PushOldInward" "InferHoleTypes")) aliasProgram
 
-/-- info: false [The program contains TypeDefinition.Alias, which phase 35 'LaurelToCoreSchema' does not support. 'TypeAliasElim' removes it; insert it before position 35.] -/
+/-- info: false [The program contains TypeDefinition.Alias, which phase 37 'LaurelToCoreSchema' does not support. 'TypeAliasElim' removes it; insert it before position 37.] -/
 #guard_msgs in
 #eval translated (some (dropping ["TypeAliasElim"])) aliasProgram
 
@@ -240,7 +220,7 @@ info: Phase 'Contracts' runs before Transparency, so it cannot follow 'InlineLoc
 #guard_msgs in
 #eval translated (some (dropping ["InferHoleTypes"])) (holeProgram false)
 
-/-- info: false [The program contains StmtExpr.Hole.deterministic.true, which phase 35 'LaurelToCoreSchema' does not support. 'EliminateDeterministicHoles' removes it; insert it before position 35.] -/
+/-- info: false [The program contains StmtExpr.Hole.deterministic.true, which phase 37 'LaurelToCoreSchema' does not support. 'EliminateDeterministicHoles' removes it; insert it before position 37.] -/
 #guard_msgs in
 #eval translated (some (dropping ["EliminateDeterministicHoles"])) (holeProgram true)
 
@@ -249,13 +229,13 @@ info: Phase 'Contracts' runs before Transparency, so it cannot follow 'InlineLoc
 #eval translated (some (dropping ["CoroutineElaboration", "YieldElim", "InferHoleTypes",
   "EliminateDeterministicHoles"])) aliasProgram
 
-/-- info: false [The program contains Procedure.contracts.Coroutine, which phase 34 'LaurelToCoreSchema' does not support. 'CoroutineElaboration' removes it; insert it before position 34.] -/
+/-- info: false [The program contains Procedure.contracts.Coroutine, which phase 36 'LaurelToCoreSchema' does not support. 'CoroutineElaboration' removes it; insert it before position 36.] -/
 #guard_msgs in
 #eval translated (some (dropping ["CoroutineElaboration", "YieldElim"])) coroutineProgram
 
 /--
 info: false [This phase order does not satisfy the phases' declarations:
-  Phase 35 'LaurelToCoreSchema' does not support Pseudo.needsLoopInvariantChecks, which is still present when it runs. 'LoopInvariantWellFormedness' removes it; insert it before position 35.]
+  Phase 37 'LaurelToCoreSchema' does not support Pseudo.needsLoopInvariantChecks, which is still present when it runs. 'LoopInvariantWellFormedness' removes it; insert it before position 37.]
 -/
 #guard_msgs in
 #eval translated (some (dropping ["LoopInvariantWellFormedness"])) aliasProgram

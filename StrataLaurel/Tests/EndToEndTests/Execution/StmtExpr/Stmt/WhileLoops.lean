@@ -56,7 +56,7 @@ procedure badInitialInvariant()
     var i: int := -1;
     while(i < 10)
       invariant i >= 0
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 0 on entry does not hold
     {
         i := i + 1
     }
@@ -82,7 +82,7 @@ procedure secondInvariantFails()
     while(i < 10)
       invariant i >= 0
       invariant j >= 0
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 1 on entry does not hold
     {
         i := i + 1;
         j := j + 1
@@ -97,50 +97,42 @@ procedure runAll()
 };
 #end
 
-/-! ## An invariant is checked against the live state when the condition assigns
+/-! ## An invariant is checked before the condition, which may assign
 
-The loop head is reached after the condition's assignment has been lifted out, so
-the invariant must be verified against the assigned value. Getting this wrong is
-silent in the dangerous direction: substituting the pre-assignment snapshot into
-the invariant made the false invariant below verify clean, dropping the proof
-obligation entirely. -/
+The loop head precedes the condition: an invariant is checked on entry and after each run of
+the body, and only then is the condition evaluated. So an assignment in the condition is not
+yet visible to the invariant, in the verifier and in the Laurel interpreter alike. -/
 
-#eval testLaurelExecution {} <|
+-- No Core interpreter: it does not check loop invariants, so the annotated invariant failure never fires.
+#eval testLaurelExecution { skipCoreInterpreter := true } <|
 #strata
 program Laurel;
-procedure invariantHoldsOnLiveValue()
+procedure invariantIsCheckedBeforeTheConditionAssigns()
   entry
   opaque
 {
     var x: int := 1;
     while({ x := 5; x } < 0)
       invariant x == 5
+//              ^^^^^^ error: loop invariant 0 on entry does not hold
     {
     };
     assert x == 5
 };
 #end
 
--- No Core interpreter: it does not check loop invariants, so the annotated invariant failure never fires.
-#eval testLaurelExecution { skipCoreInterpreter := true } <|
+#eval testLaurelExecution {} <|
 #strata
 program Laurel;
-procedure invariantFailsOnLiveValue()
+procedure invariantHoldsBeforeTheConditionAssigns()
+  entry
   opaque
 {
     var x: int := 1;
     while({ x := 5; x } < 0)
       invariant x == 1
-//              ^^^^^^ error: assertion does not hold
     {
     }
-};
-
-procedure runAll()
-  entry
-  opaque
-{
-  invariantFailsOnLiveValue()
 };
 #end
 

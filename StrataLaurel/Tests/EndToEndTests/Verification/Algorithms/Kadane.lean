@@ -47,12 +47,12 @@ procedure maxSubarray(a: Sequence<int>) returns (r: int)
     invariant 0 <= i
     invariant i <= seqLength(a)
     invariant isBestEndingAt(a, cur, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 on entry could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: verifies
     invariant isBestUpTo(a, best, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 on entry could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
   {
     cur := if cur + seqSelect(a, i) > 0 then cur + seqSelect(a, i) else 0;
@@ -102,11 +102,11 @@ procedure maxSubarray(a: Sequence<int>) returns (r: int)
     invariant 0 <= i
     invariant i <= seqLength(a)
     invariant isBestEndingAt(a, cur, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 on entry could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
     invariant isBestUpTo(a, best, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 on entry could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
   {
     cur := cur + seqSelect(a, i);
     best := if cur > best then cur else best;

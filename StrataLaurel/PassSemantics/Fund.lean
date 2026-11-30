@@ -225,6 +225,7 @@ class Reserved where
   nodeOK_bind : ∀ G n v e, res n → (nodeOK (bindCatch G n v) e ↔ nodeOK G e) := by intros; exact Iff.rfl
   nodeOK_vret : ∀ o, vret = some o → ∀ G G' e, nodeOK G e → nodeOK G' e := by intros; trivial
   nodeOK_src : ∀ G v s s', nodeOK G ⟨v, s⟩ → nodeOK G ⟨v, s'⟩ := by intros; trivial
+  nodeOK_summary : ∀ G c m m' s, nodeOK G ⟨.Assert c m, s⟩ → nodeOK G ⟨.Assert c m', s⟩ := by intros; trivial
   freeze : StackFrame → Std.HashMap String Value → StackFrame → StackFrame := fun _ _ b => b
   freeze_get : ∀ G gs b k, (res k ∨ ∃ o, vret = some o ∧ (k = o ∨ k = freeKey o ∨ k = noRetKey o)) →
     (freeze G gs b)[k]? = b[k]? := by intros; rfl
