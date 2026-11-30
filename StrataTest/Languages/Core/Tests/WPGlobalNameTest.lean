@@ -211,8 +211,8 @@ localAfter: refuted
 #eval printProved globalBeforeLocalPgm { Core.VerifyOptions.quiet with incremental := true }
 
 /-- An output parameter named like a constant, assigned twice, beside a variable already named
-    `c@1`: the versions symbolic evaluation gives the parameter avoid `c@1`, and neither is the
-    global `c`. The counterexample shows the parameter's last version under `c@…`. -/
+    `c@1`: the versions the SSA phase gives the variables avoid `c@1`, and none is the global
+    `c`. The counterexample names a version under `c@…`. -/
 def renamedBesideVersionsPgm :=
 #strata
 program Core;
@@ -233,29 +233,13 @@ procedure P(|c@1| : int, out c : int)
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: renamedNotGlobal
-Property: assert
-Assumptions:
-c0: c == 0
-Obligation:
-int.add(c@2, 1) == 1
-
-Label: versionsApart
-Property: assert
-Assumptions:
-c0: c == 0
-Obligation:
-true
-
 ---
 info:
 Obligation: renamedNotGlobal
 Property: assert
 Result: ❌ fail
 Model:
-(c@2, int.neg(1))
+(c@1@0, int.neg(1))
 
 Obligation: versionsApart
 Property: assert
@@ -420,7 +404,8 @@ info: Except.ok "phase #20 `commonSubexprElim` requires `noInits` but preceding 
 
 /-- info: Except.ok "accepted" -/
 #guard_msgs in
-#eval validation ((Core.corePipelinePhases Core.VerifyOptions.quiet).map Core.phaseName)
+#eval validation
+  ((Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen := .symbolic }).map Core.phaseName)
 
 /-! The rewrite loop reduces the redexes of procedure bodies only, so it does not establish
 `noBetaRedexes`, which the back end requires: the default order of `--vcgen wp`, which ends with

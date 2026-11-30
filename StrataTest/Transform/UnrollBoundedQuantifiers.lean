@@ -331,9 +331,9 @@ info: [statistics] UnrollBoundedQuantifiers.unrolled: 1
 program Core;
 
 function s () : Sequence int;
+axiom [len]: Sequence.length(s) == 2;
 procedure P ()
 {
-  assume [len]: Sequence.length(s) == 2;
   assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
@@ -383,7 +383,7 @@ program Core;
 function s () : Sequence int;
 procedure P ()
 {
-  assume [|<label_ite_cond_true: Sequence.length(s) == 2>|]: Sequence.length(s) == 2;
+  assume [wp$reach]: Sequence.length(s) == 2;
   assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
@@ -436,9 +436,7 @@ function s () : Sequence int;
 function b () : bool;
 procedure P ()
 {
-  assume [|<label_ite_cond_true: b>|]: if b then b else true;
   assume [len]: if b then Sequence.length(s) == 2 else true;
-  assume [|<label_ite_cond_false: !(b)>|]: if if b then false else true then if b then false else true else true;
   assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
 };
 -/
@@ -497,13 +495,13 @@ function n () : int;
 function m () : int;
 procedure P ()
 {
-  if * {
-    assume [ln]: n == 2;
-    assert [a]: true;
-  } else {
-    assume [lm]: m == 2;
-    assert [b]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, 2);
-  }
+  assume [ln]: n == 2;
+  assert [a]: true;
+};
+procedure Q ()
+{
+  assume [lm]: m == 2;
+  assert [b]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, 2);
 };
 -/
 #guard_msgs in
@@ -560,17 +558,11 @@ program Core;
 function s () : Sequence int;
 procedure P ()
 {
-  if * {
-    assume [len]: Sequence.length(s) == 2;
-    assume [e0]: Sequence.select!(s, 0) == 5;
-    assume [e1]: Sequence.select!(s, 1) == 5;
-    assert [a]: true;
-  } else {
-    assume [len]: Sequence.length(s) == 2;
-    assume [e0]: Sequence.select!(s, 0) == 5;
-    assume [e1]: Sequence.select!(s, 1) == 5;
-    assert [b]: true;
-  }
+  assume [len]: Sequence.length(s) == 2;
+  assume [e0]: Sequence.select!(s, 0) == 5;
+  assume [e1]: Sequence.select!(s, 1) == 5;
+  assert [a]: true;
+  assert [b]: true;
 };
 -/
 #guard_msgs in
@@ -685,9 +677,9 @@ info: [statistics] UnrollBoundedQuantifiers.unrolled: 1
 program Core;
 
 function s () : Sequence int;
+axiom [len]: Sequence.length(s) == 2;
 procedure P ()
 {
-  assume [len]: Sequence.length(s) == 2;
   assume [e0]: Sequence.select!(s, 0) == 5;
   assert [a]: int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1));
 };
@@ -844,9 +836,9 @@ program Core;
 
 function s () : Sequence int;
 function |$__mono#same#int| (x : int) : int;
+axiom [sameInt]: forall x : int :: |$__mono#same#int|(x) == x;
 procedure P ()
 {
-  assume [sameInt]: forall x : int :: |$__mono#same#int|(x) == x;
   assume [len]: Sequence.length(s) == 2;
   assert [a]: (int.lt(0, Sequence.length(s)) ==> |$__mono#same#int|(Sequence.select!(s, 0)) == Sequence.select!(s, 0)) && (int.lt(1, Sequence.length(s)) ==> |$__mono#same#int|(Sequence.select!(s, 1)) == Sequence.select!(s, 1));
 };
@@ -1056,24 +1048,12 @@ datatype Box {
 function s () : Sequence int;
 procedure P ()
 {
-  if * {
-    if * {
-      assume [len]: Sequence.length(s) == 2;
-      assume [e0]: Sequence.select!(s, 0) == 5;
-      assume [e1]: Sequence.select!(s, 1) == 7;
-      assert [assert_a_calls_Box..v_0]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
-    } else {
-      assume [len]: Sequence.length(s) == 2;
-      assume [e0]: Sequence.select!(s, 0) == 5;
-      assume [e1]: Sequence.select!(s, 1) == 7;
-      assert [assert_a_calls_Box..v_1]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
-    }
-  } else {
-    assume [len]: Sequence.length(s) == 2;
-    assume [e0]: Sequence.select!(s, 0) == 5;
-    assume [e1]: Sequence.select!(s, 1) == 7;
-    assert [a]: exists m : Box :: Box..isMkBox(m) && ((int.lt(0, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 5))) && (int.lt(1, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 7))));
-  }
+  assume [len]: Sequence.length(s) == 2;
+  assume [e0]: Sequence.select!(s, 0) == 5;
+  assume [e1]: Sequence.select!(s, 1) == 7;
+  assert [assert_a_calls_Box..v_0]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
+  assert [assert_a_calls_Box..v_1]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
+  assert [a]: exists m : Box :: Box..isMkBox(m) && ((int.lt(0, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 5))) && (int.lt(1, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 7))));
 };
 -/
 #guard_msgs in
@@ -2405,18 +2385,12 @@ program Core;
 function s () : Sequence int;
 procedure P ()
 {
+  assume [ls]: Sequence.length(s) == 2;
   if * {
-    if * {
-      assume [ls]: Sequence.length(s) == 2;
-      assert [assume_e0_calls_Sequence.select_0]: int.lt(0, Sequence.length(s));
-    } else {
-      assume [ls]: Sequence.length(s) == 2;
-      assume [e0]: Sequence.select!(s, 0) == 5;
-      assert [assert_a_calls_Sequence.select_0]: (int.lt(0, Sequence.length(s)) ==> int.lt(0, Sequence.length(s))) && (int.lt(1, Sequence.length(s)) ==> int.lt(1, Sequence.length(s)));
-    }
+    assert [assume_e0_calls_Sequence.select_0]: int.lt(0, Sequence.length(s));
   } else {
-    assume [ls]: Sequence.length(s) == 2;
     assume [e0]: Sequence.select!(s, 0) == 5;
+    assert [assert_a_calls_Sequence.select_0]: (int.lt(0, Sequence.length(s)) ==> int.lt(0, Sequence.length(s))) && (int.lt(1, Sequence.length(s)) ==> int.lt(1, Sequence.length(s)));
     assert [a]: int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1));
   }
 };
@@ -2488,11 +2462,10 @@ function s () : Sequence int;
 function idx () : Sequence int;
 procedure P ()
 {
+  assume [li]: Sequence.length(idx) == 1;
   if * {
-    assume [li]: Sequence.length(idx) == 1;
     assert [assume_i0_calls_Sequence.select_0]: int.lt(0, Sequence.length(idx));
   } else {
-    assume [li]: Sequence.length(idx) == 1;
     assume [i0]: Sequence.select!(idx, 0) == 2;
     assert [a]: int.le(0, Sequence.select!(s, 0)) && int.le(0, Sequence.select!(s, 1));
   }

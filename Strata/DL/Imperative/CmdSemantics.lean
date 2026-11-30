@@ -304,65 +304,156 @@ silent. -/
       [.cover { factory := f, store := σ, label, expr, metadata }]
   | _, _, _ => []
 
-/-- Event-producing command semantics.
+/-- Event-producing semantics of the base commands over an abstract state `S`.
 
-Assertions, assumptions, and covers are unconditional skips on the store that
-emit their unevaluated condition at the input snapshot. They do not ask the
-partial evaluator to reduce the condition to a Boolean.
+The relation reads and writes `S` only through its arguments: `store` reads the variable store a
+state holds, `eval` evaluates an expression in a state, and `Init`/`Update` initialize and update
+one variable. `EvalCmdE` is its instance at the store itself; a language whose state holds more
+than a store (a heap, say) instantiates `S` with that state and reuses these rules.
 
-This relation covers the monomorphic runtime semantics: every type carried by
-an `.init`, and every type witnessed for a `.set`, is assumed to have already
-been monomorphized by type checking. Polymorphic instantiation is outside
-`EvalCmdE`. -/
-inductive EvalCmdE [HasFvar P] [HasBool P] :
-    P.Factory → SemanticStore P → Cmd P → SemanticStore P → Trace P → Prop where
-  /-- Evaluate a deterministic initializer, update the store, and emit no
+Assertions, assumptions, and covers are unconditional skips on the state that emit their
+unevaluated condition at the input store. They do not ask the partial evaluator to reduce the
+condition to a Boolean.
+
+This relation covers the monomorphic runtime semantics: every type carried by an `.init`, and
+every type witnessed for a `.set`, is assumed to have already been monomorphized by type checking.
+Polymorphic instantiation is outside `EvalCmdStateE`. -/
+inductive EvalCmdStateE [HasFvar P] [HasBool P] {S : Type _} (store : S → SemanticStore P)
+    (eval : P.Factory → S → P.Expr → Option P.Val)
+    (Init Update : S → P.Ident → P.Val → S → Prop) :
+    P.Factory → S → Cmd P → S → Trace P → Prop where
+  /-- Evaluate a deterministic initializer, update the state, and emit no
   observation. The typed-value premise mirrors nondeterministic init, which
   makes deterministic-to-nondeterministic refinement direct. -/
   | eval_init :
-    P.eval f σ e = .some v →
-    InitState P σ x v σ' →
+    eval f σ e = .some v →
+    Init σ x v σ' →
     HasVal.valueOfTy f v ty →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdE f σ (.init x ty (.det e) md) σ' []
+    EvalCmdStateE store eval Init Update f σ (.init x ty (.det e) md) σ' []
 
   /-- Initialize a variable with an arbitrary value and emit no observation. -/
   | eval_init_unconstrained :
-    InitState P σ x v σ' →
+    Init σ x v σ' →
     HasVal.valueOfTy f v ty →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdE f σ (.init x ty .nondet md) σ' []
+    EvalCmdStateE store eval Init Update f σ (.init x ty .nondet md) σ' []
 
   /-- Evaluate a deterministic assignment and emit no observation. The
   stored-type premise mirrors nondeterministic set for refinement proofs. -/
   | eval_set :
+    eval f σ e = .some v →
+    Update σ x v σ' →
+    HasVal.valueOfStoredTy (P := P) f (store σ) x v →
+    WellFormedSemanticEvalVar (P := P) f →
+    EvalCmdStateE store eval Init Update f σ (.set x (.det e) md) σ' []
+
+  /-- Assign an arbitrary value and emit no observation. -/
+  | eval_set_nondet :
+    Update σ x v σ' →
+    HasVal.valueOfStoredTy (P := P) f (store σ) x v →
+    WellFormedSemanticEvalVar (P := P) f →
+    EvalCmdStateE store eval Init Update f σ (.set x .nondet md) σ' []
+
+  /-- Preserve the state and emit the captured assertion condition. -/
+  | eval_assert :
+    EvalCmdStateE store eval Init Update f σ (.assert label e md) σ
+      [.assert { factory := f, store := store σ, label := label, expr := e, metadata := md }]
+
+  /-- Preserve the state and emit the captured assumption condition. -/
+  | eval_assume :
+    EvalCmdStateE store eval Init Update f σ (.assume label e md) σ
+      [.assume { factory := f, store := store σ, label := label, expr := e, metadata := md }]
+
+  /-- Preserve the state and emit the captured coverage condition. -/
+  | eval_cover :
+    EvalCmdStateE store eval Init Update f σ (.cover label e md) σ
+      [.cover { factory := f, store := store σ, label := label, expr := e, metadata := md }]
+
+/-- Event-producing command semantics on a variable store: `EvalCmdStateE` at the store itself,
+which reads the store as it is, evaluates with `P.eval`, and initializes and updates a variable
+by `InitState` and `UpdateState`. -/
+abbrev EvalCmdE [HasFvar P] [HasBool P] :
+    P.Factory → SemanticStore P → Cmd P → SemanticStore P → Trace P → Prop :=
+  EvalCmdStateE P (fun σ => σ) P.eval (InitState P) (UpdateState P)
+
+/-! The rules of `EvalCmdE`: `EvalCmdStateE`'s rules with their premises stated on the store.
+
+`EvalCmdE` is an `abbrev`, so it has no constructors of its own, and `EvalCmdE.eval_init` and
+its siblings would not exist as names. Each rule below supplies one, with the binders and
+premises the rule has at the store instance. Each is an `abbrev` marked `@[match_pattern]`,
+not a `theorem`: a `match` or `cases` alternative written with the qualified name unfolds it to
+the `EvalCmdStateE` constructor, so the pattern binds the constructor's arguments. A theorem
+of the same type would be an opaque function, and the pattern would be rejected. -/
+
+/-- Evaluate a deterministic initializer, update the store, and emit no observation. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_init {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
+    {σ : P.Ident → Option P.Val} {e : P.Expr} {v : P.Val} {x : P.Ident} {σ' : SemanticStore P}
+    {ty : P.Ty} {md : MetaData P} :
+    P.eval f σ e = .some v →
+    InitState P σ x v σ' →
+    HasVal.valueOfTy f v ty →
+    WellFormedSemanticEvalVar (P := P) f →
+    EvalCmdE P f σ (.init x ty (.det e) md) σ' [] :=
+  EvalCmdStateE.eval_init
+
+/-- Initialize a variable with an arbitrary value and emit no observation. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_init_unconstrained {P : PureExpr} [HasFvar P] [HasBool P]
+    {σ : SemanticStore P} {x : P.Ident} {v : P.Val} {σ' : SemanticStore P} {f : P.Factory}
+    {ty : P.Ty} {md : MetaData P} :
+    InitState P σ x v σ' →
+    HasVal.valueOfTy f v ty →
+    WellFormedSemanticEvalVar (P := P) f →
+    EvalCmdE P f σ (.init x ty .nondet md) σ' [] :=
+  EvalCmdStateE.eval_init_unconstrained
+
+/-- Evaluate a deterministic assignment and emit no observation. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_set {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
+    {σ : P.Ident → Option P.Val} {e : P.Expr} {v : P.Val} {x : P.Ident} {σ' : SemanticStore P}
+    {md : MetaData P} :
     P.eval f σ e = .some v →
     UpdateState P σ x v σ' →
     HasVal.valueOfStoredTy (P := P) f σ x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdE f σ (.set x (.det e) md) σ' []
+    EvalCmdE P f σ (.set x (.det e) md) σ' [] :=
+  EvalCmdStateE.eval_set (store := fun σ => σ)
 
-  /-- Assign an arbitrary value and emit no observation. -/
-  | eval_set_nondet :
+/-- Assign an arbitrary value and emit no observation. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_set_nondet {P : PureExpr} [HasFvar P] [HasBool P] {σ : SemanticStore P}
+    {x : P.Ident} {v : P.Val} {σ' : SemanticStore P} {f : P.Factory} {md : MetaData P} :
     UpdateState P σ x v σ' →
     HasVal.valueOfStoredTy (P := P) f σ x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdE f σ (.set x .nondet md) σ' []
+    EvalCmdE P f σ (.set x .nondet md) σ' [] :=
+  EvalCmdStateE.eval_set_nondet (store := fun σ => σ)
 
-  /-- Preserve the store and emit the captured assertion condition. -/
-  | eval_assert :
-    EvalCmdE f σ (.assert label e md) σ
-      [.assert { factory := f, store := σ, label := label, expr := e, metadata := md }]
+/-- Preserve the store and emit the captured assertion condition. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_assert {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
+    {σ : SemanticStore P} {label : String} {e : P.Expr} {md : MetaData P} :
+    EvalCmdE P f σ (.assert label e md) σ
+      [.assert { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
+  EvalCmdStateE.eval_assert
 
-  /-- Preserve the store and emit the captured assumption condition. -/
-  | eval_assume :
-    EvalCmdE f σ (.assume label e md) σ
-      [.assume { factory := f, store := σ, label := label, expr := e, metadata := md }]
+/-- Preserve the store and emit the captured assumption condition. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_assume {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
+    {σ : SemanticStore P} {label : String} {e : P.Expr} {md : MetaData P} :
+    EvalCmdE P f σ (.assume label e md) σ
+      [.assume { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
+  EvalCmdStateE.eval_assume
 
-  /-- Preserve the store and emit the captured coverage condition. -/
-  | eval_cover :
-    EvalCmdE f σ (.cover label e md) σ
-      [.cover { factory := f, store := σ, label := label, expr := e, metadata := md }]
+/-- Preserve the store and emit the captured coverage condition. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_cover {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
+    {σ : SemanticStore P} {label : String} {e : P.Expr} {md : MetaData P} :
+    EvalCmdE P f σ (.cover label e md) σ
+      [.cover { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
+  EvalCmdStateE.eval_cover
 
 end section
 

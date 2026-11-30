@@ -52,6 +52,12 @@ open Core
 private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 open Strata.Pipeline (applyPhase)
 
+/-- The default order of `--vcgen symbolic`. The splicing, ordering and resolution tests below
+    name its phases (`symbolicEval`, `commonSubexprElim`) and fix their positions, so they use
+    this order rather than the default order of `--vcgen wp`. -/
+private def symPhases : List PipelinePhase :=
+  Core.corePipelinePhases { Core.VerifyOptions.default with vcgen := .symbolic }
+
 /-! ### Fact sets are canonical by construction -/
 
 /-- Extensionally equal fact sets are *equal*. Pipeline validation does not
@@ -519,9 +525,11 @@ genOpaqueTypeParams: all
 monomorphizeFunctions: all
 simplify: all
 nondetElim: all
-symbolicEval: all
+declObligations: all
+wp: all
+ssa: all
+wpLoop: all
 betaReduce: all
-commonSubexprElim: all
 lambdaLift: all
 separateVarNames: all
 inlineProcedures: all
@@ -530,16 +538,14 @@ functionInlining: all
 foldAxioms: all
 equalitySimplification: all
 contextualRewrite: all
-declObligations: all
-wp: all
-ssa: all
 guardFwd: all
 defInline: all
 deadDefElim: all
-wpLoop: all
 guardProp: all
 ctorFold: all
+symbolicEval: all
 symExec: all
+commonSubexprElim: all
 hoistNondetChoices: all
 cfgLoopElim: all
 passiveVC: all
@@ -803,18 +809,20 @@ phase                           CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
 10 monomorphizeFunctions        | | | | |     : :   |   :   : + V + :   |   :
 11 simplify                     | + | | |     :     +   : : : | | + : : |   :
 12 nondetElim                   | + | | |       :   |   V   : | | +     |   :
-13 symbolicEval                 + V + | |     V     |   - V V | | + V   |
-14 betaReduce                   | | | | |     | V   |   : | | | | + | : | : :
-15 commonSubexprElim            + + + | |     + |   +   : | | | | + -   |
-16 lambdaLift                   + | | | |     | + V |   : | | + + + : : | :
-17 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | : : V
+13 declObligations              | | | | |           |   |     | | +     |   :
+14 wp                           + + + | |           |   -   V | | +   V + V
+15 ssa                          + | | | |     V     |     V + | | +   - | +
+16 wpLoop                     : + + + | |     +     +   : + | | | + : : | |
+17 betaReduce                   | | | | |     | V   |   : | | | | + : : | | :
+18 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
+19 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
    the backend                  + + +         + + + +     + + + + +
 
 established and preserved, name it once: none
 required and established, that is a preserve: none
 required then dropped:
-  symbolicEval: noNondetGuards
-  commonSubexprElim: noInits
+  wp: noNondetGuards
+  ssa: treeForm
 -/
 #guard_msgs in
 #eval IO.println (contractTable corePipelinePhases)
@@ -869,12 +877,14 @@ phases:
   monomorphizeFunctions
   simplify
   nondetElim
-  symbolicEval
+  declObligations
+  wp
+  ssa
+  wpLoop
   betaReduce
-  commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
 -/
 #guard_msgs in
 #eval report coreValidatedPipeline
@@ -896,12 +906,14 @@ phases:
   monomorphizeFunctions
   simplify
   nondetElim
-  symbolicEval
+  declObligations
+  wp
+  ssa
+  wpLoop
   betaReduce
-  commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
 -/
 #guard_msgs in
 #eval report (coreValidatedPipeline
@@ -937,7 +949,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 #guard_msgs in
 #eval report (do
   let phases ← Strata.Core.splicePhasesAfter "assertNoCFGBodies"
-    [procedureInliningPipelinePhase] corePipelinePhases
+    [procedureInliningPipelinePhase] symPhases
   Strata.Core.validatePipeline phases)
 
 /-! An anchor that is not in the list is refused, rather than the phases landing
@@ -947,7 +959,7 @@ somewhere the caller did not ask for. -/
 #guard_msgs in
 #eval report (do
   let phases ← Strata.Core.splicePhasesAfter "noSuchPhase"
-    [procedureInliningPipelinePhase] corePipelinePhases
+    [procedureInliningPipelinePhase] symPhases
   Strata.Core.validatePipeline phases)
 
 /-! Anchoring on the last phase is the boundary where nothing follows it, so the
@@ -958,7 +970,7 @@ info: [typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotali
 -/
 #guard_msgs in
 #eval IO.println (match Strata.Core.splicePhasesAfter "commonSubexprElim"
-    [procedureInliningPipelinePhase] corePipelinePhases with
+    [procedureInliningPipelinePhase] symPhases with
   | .ok ps => toString (ps.map Strata.Core.phaseName)
   | .error e => e)
 
@@ -968,18 +980,18 @@ ahead of it, since its eligibility matchers read a guard syntactically. -/
 
 private def withInlining : List PipelinePhase :=
   (Strata.Core.splicePhasesAfter "symbolicEval" [Strata.Core.passFunctionInlining]
-    corePipelinePhases).toOption.getD corePipelinePhases
+    symPhases).toOption.getD symPhases
 
 private def withUnrolling : List PipelinePhase :=
   (Strata.Core.splicePhasesAfter "symbolicEval"
     [Strata.Core.passBetaReduce, Strata.Core.passUnrollBoundedQuantifiers]
-    corePipelinePhases).toOption.getD corePipelinePhases
+    symPhases).toOption.getD symPhases
 
 private def withInliningAndUnrolling : List PipelinePhase :=
   (Strata.Core.splicePhasesAfter "symbolicEval"
     [Strata.Core.passFunctionInlining, Strata.Core.passBetaReduce,
      Strata.Core.passUnrollBoundedQuantifiers]
-    corePipelinePhases).toOption.getD corePipelinePhases
+    symPhases).toOption.getD symPhases
 
 /--
 info: accepted
@@ -1040,7 +1052,7 @@ and leaves the facts at exit unchanged. -/
 
 private def withDeadDefElim : List PipelinePhase :=
   (Strata.Core.splicePhasesAfter "symbolicEval" [Strata.Core.passDeadDefElim]
-    corePipelinePhases).toOption.getD corePipelinePhases
+    symPhases).toOption.getD symPhases
 
 /--
 info: accepted
@@ -1081,7 +1093,7 @@ info: rejected: phase #1 `deadDefElim` requires:
   • `typeAnnotated`: no preceding phase guarantees it — phase #2 `typeCheck` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
-#eval report (Strata.Core.validatePipeline (Strata.Core.passDeadDefElim :: corePipelinePhases))
+#eval report (Strata.Core.validatePipeline (Strata.Core.passDeadDefElim :: symPhases))
 
 /-! A phase that can delete ill-typed code requires `typeAnnotated`, so it is
 rejected before `typeCheck`. -/
@@ -1091,7 +1103,7 @@ info: rejected: phase #1 `filterProcedures` requires `typeAnnotated` but no prec
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
-  (Core.filterProceduresPipelinePhase ["main"] :: corePipelinePhases))
+  (Core.filterProceduresPipelinePhase ["main"] :: symPhases))
 
 /-! After `callElim`, `noCalls` holds, but `noLoops` and `noPrecondsFromFuncs` do not yet. -/
 
@@ -1103,7 +1115,7 @@ info: rejected: phase #4 `deadDefElim` requires:
 #guard_msgs in
 #eval report (do
   let phases ← Strata.Core.splicePhasesAfter "callElim"
-    [Strata.Core.passDeadDefElim] corePipelinePhases
+    [Strata.Core.passDeadDefElim] symPhases
   Strata.Core.validatePipeline phases)
 
 /-! Placed right after `loopElim`, the phase is accepted: every fact it requires holds by then. -/
@@ -1134,7 +1146,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 #guard_msgs in
 #eval report (do
   let phases ← Strata.Core.splicePhasesAfter "loopElim"
-    [Strata.Core.passDeadDefElim] corePipelinePhases
+    [Strata.Core.passDeadDefElim] symPhases
   Strata.Core.validatePipeline phases)
 
 /-! `seqTotalize` requires `precondObligationsEmitted`, which only `precondElim` establishes. An
@@ -1180,7 +1192,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 #guard_msgs in
 #eval report (do
   let phases ← Strata.Core.splicePhasesAfter "genOpaqueTypeParams"
-    [Strata.Core.passDeadDefElim] corePipelinePhases
+    [Strata.Core.passDeadDefElim] symPhases
   Strata.Core.validatePipeline phases)
 
 /--
@@ -1233,8 +1245,8 @@ info: rejected: phase #15 `unrollBoundedQuantifiers` requires `hasObligationForm
 -/
 #guard_msgs in
 #eval report (match Strata.Core.resolvePhases
-    (corePipelinePhases ++ [Strata.Core.passUnrollBoundedQuantifiers])
-    ((corePipelinePhases.map Strata.Core.phaseName).takeWhile (· != "symbolicEval") ++
+    (symPhases ++ [Strata.Core.passUnrollBoundedQuantifiers])
+    ((symPhases.map Strata.Core.phaseName).takeWhile (· != "symbolicEval") ++
      ["assertStaticSingleAssignment", "betaReduce", "unrollBoundedQuantifiers",
       "symbolicEval", "betaReduce"]) with
   | .ok ps => ValidatedPipeline.ofList ps
@@ -1252,7 +1264,7 @@ info: rejected: phase #2 `functionInlining` requires `noPrecondsFromFuncs` but p
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
   (match Strata.Core.splicePhasesAfter "typeCheck" [functionInliningPipelinePhase]
-           corePipelinePhases with
+           symPhases with
    | .ok phases => phases
    | .error _ => []))
 
@@ -1286,7 +1298,7 @@ private def runPhases (phases : List PipelinePhase) (p : Program) : String :=
     { Core.VerifyOptions.quiet with proceduresToVerify := some ["structured"] }) namedMixedProgram)
 
 /--
-info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgHelper with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgHelper with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval IO.println (runPhases (transformPipelinePhases
@@ -1354,13 +1366,13 @@ knows the flags it offers, so this package adds only what the caller passes. -/
 
 /-- info: Unknown phase name 'noSuchPhase'. -/
 #guard_msgs in
-#eval IO.println (match Strata.Core.resolvePhases corePipelinePhases ["noSuchPhase"] with
+#eval IO.println (match Strata.Core.resolvePhases symPhases ["noSuchPhase"] with
   | .ok ps => toString (ps.map Strata.Core.phaseName)
   | .error e => e)
 
 /-- info: Unknown phase name 'noSuchPhase'. Use --display-phases to see the available phases. -/
 #guard_msgs in
-#eval IO.println (match Strata.Core.resolvePhases corePipelinePhases ["noSuchPhase"]
+#eval IO.println (match Strata.Core.resolvePhases symPhases ["noSuchPhase"]
     (hint := "Use --display-phases to see the available phases.") with
   | .ok ps => toString (ps.map Strata.Core.phaseName)
   | .error e => e)
@@ -1415,7 +1427,7 @@ exit: wellFormedCalls, noCFGBodies, noCalls, noLoops, staticSingleAssignment, no
 -/
 #guard_msgs in
 #eval report (match Strata.Core.resolvePhases
-                     (corePipelinePhases ++ [Strata.Core.passInlineAll])
+                     (symPhases ++ [Strata.Core.passInlineAll])
                      allAssertNames with
   | .ok ps => Strata.Core.validatePipeline ps
   | .error e => .error e)
@@ -1426,7 +1438,7 @@ rejects it, since it checks delivery to the back end as well. -/
 
 /-- info: resolves to [] -/
 #guard_msgs in
-#eval IO.println (match Strata.Core.resolvePhases corePipelinePhases [] with
+#eval IO.println (match Strata.Core.resolvePhases symPhases [] with
   | .ok ps => s!"resolves to {ps.map Strata.Core.phaseName}"
   | .error e => s!"unexpected: {e}")
 
@@ -1481,7 +1493,7 @@ exit: noCFGBodies, noCalls, noLoops, staticSingleAssignment, noBetaRedexes, noLa
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipelineFrom factSet![.noLoops]
-  (corePipelinePhases.filter fun p =>
+  (symPhases.filter fun p =>
     Strata.Core.phaseName p ∉ ["loopElim", "insertLoopInvariantAsserts"]))
 
 /-! Dropping those two phases without assuming the fact is rejected, naming the
@@ -1492,7 +1504,7 @@ info: rejected: phase #11 `symbolicEval` requires `noLoops` but preceding phases
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
-  (corePipelinePhases.filter fun p =>
+  (symPhases.filter fun p =>
     Strata.Core.phaseName p ∉ ["loopElim", "insertLoopInvariantAsserts"]))
 
 /-! The `--display-phases` text: the default order as a pasteable argument, then
@@ -1501,7 +1513,7 @@ the phases that exist but are not in it. -/
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,symbolicEval,betaReduce,commonSubexprElim,lambdaLift,separateVarNames
+  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,lambdaLift,separateVarNames
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.
@@ -1541,9 +1553,9 @@ default pipeline, which is the round-trip the two flags promise. -/
 /-- info: true -/
 #guard_msgs in
 #eval IO.println (toString (match Strata.Core.resolvePhases
-    (corePipelinePhases ++ [Strata.Core.passInlineAll])
-    (corePipelinePhases.map Strata.Core.phaseName) with
-  | .ok ps => ps.map Strata.Core.phaseName == corePipelinePhases.map Strata.Core.phaseName
+    (symPhases ++ [Strata.Core.passInlineAll])
+    (symPhases.map Strata.Core.phaseName) with
+  | .ok ps => ps.map Strata.Core.phaseName == symPhases.map Strata.Core.phaseName
   | .error _ => false))
 
 private def runAsserter (phase : PipelinePhase) (p : Program) : String :=
@@ -1552,7 +1564,7 @@ private def runAsserter (phase : PipelinePhase) (p : Program) : String :=
   | (.error e, _) => s!"rejected: {e.message}"
 
 /--
-info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval IO.println (runAsserter (ProgramFact.assertPhase .noCFGBodies) cfgBodiedProgram)
@@ -1563,7 +1575,7 @@ info: rejected: ❌ Expected every procedure body to be structured, but found pr
 
 -- The phase that `--phases assertNoCFGBodies` names reports the same message.
 /--
-info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: rejected: ❌ Expected every procedure body to be structured, but found procedure cfgProc with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval IO.println (match Strata.Core.assertPhaseFor "assertNoCFGBodies" with
@@ -1647,7 +1659,7 @@ procedure '_': [ERROR] cannot evaluate a `loop` statement: eliminate loops befor
 
 /--
 info: rejected: ❌ Symbolic evaluation error.
-toCoreProofObligationProgram: procedure 'cfgProc' has a CFG body; symbolic evaluation supports only structured bodies. Pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp) to verify it.
+toCoreProofObligationProgram: procedure 'cfgProc' has a CFG body; symbolic evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound).
 -/
 #guard_msgs in
 #eval IO.println (runAsserter (symbolicEvalPipelinePhase) cfgBodiedProgram)
@@ -1809,7 +1821,7 @@ private def mixedProgram : Program :=
 
 /--
 info: rejected: ❌ Symbolic evaluation error.
-toCoreProofObligationProgram: procedure '_' has a CFG body; symbolic evaluation supports only structured bodies. Pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp) to verify it.
+toCoreProofObligationProgram: procedure '_' has a CFG body; symbolic evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound).
 -/
 #guard_msgs in
 #eval IO.println (runAsserter (symbolicEvalPipelinePhase) mixedProgram)

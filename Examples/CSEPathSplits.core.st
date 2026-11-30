@@ -1,7 +1,7 @@
 program Core;
 
 // An example for common subexpression elimination (the
-// `commonSubexprElim` phase of the default pipeline).
+// `commonSubexprElim` phase of the `--vcgen symbolic` pipeline).
 //
 // `y` is built by four steps of `y := y * y + y`, so after symbolic
 // evaluation it is one large term shared by every statement that mentions

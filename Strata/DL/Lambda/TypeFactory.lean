@@ -323,16 +323,6 @@ def genRecTy (block : MutualDatatype IDMeta) (retTyVars : List TyIdentifier) (ty
     | .arrow t1 t2 => (genRecTy block retTyVars t2).map (fun r => .arrow t1 r)
     | _ => none
 
-/-- Like `genRecTy`, but with concrete return types instead of type variable names.
-    For example, given `ty = int → List α` and `retTys = [Bool]`, returns `int → Bool`. -/
-def genRecTyDirect (block : MutualDatatype IDMeta) (retTys : List LMonoTy) (ty : LMonoTy) : Option LMonoTy :=
-  match block.findIdx? (fun d => ty == dataDefault d) with
-  | some idx => retTys[idx]?
-  | none =>
-    match ty with
-    | .arrow t1 t2 => (genRecTyDirect block retTys t2).map (fun r => .arrow t1 r)
-    | _ => none
-
 /-- Find which datatype in a mutual block a recursive type refers to. -/
 def findRecTy (block : MutualDatatype IDMeta) (ty : LMonoTy) : Option (LDatatype IDMeta) :=
   match ty with
@@ -454,6 +444,38 @@ binders
 private def getBVars {T: LExprParams} (m: T.Metadata) (n: Nat) : List (LExpr T.mono) :=
   (List.range n).reverse.map (.bvar m)
 
+/-- The type variables of the results of the eliminators of `block`, one per datatype. -/
+def elimRetTyVars (block : MutualDatatype IDMeta) : List TyIdentifier :=
+  freshTypeArgs block.length ((block.head?.map (·.typeArgs)).getD [])
+
+/-- The constructors of `block` in order, each with the index of its datatype. -/
+def blockConstrs (block : MutualDatatype IDMeta) : List (Nat × LConstr IDMeta) :=
+  (block.mapIdx (fun dtIdx d => d.constrs.map (dtIdx, ·))).flatten
+
+/-- The types of the case functions of the eliminators of `block`, one per constructor. -/
+def elimCaseTypes (block : MutualDatatype IDMeta) : List LMonoTy :=
+  (blockConstrs block).map fun q => elimTy block (elimRetTyVars block) q.1 q.2
+
+/-- The type of the eliminator of `d`, the `dtIdx`th datatype of `block`, as `elimFuncs`
+declares it: from `d` and one case function per constructor of the block to the `dtIdx`th
+result type variable. -/
+def elimFuncTy (block : MutualDatatype IDMeta) (dtIdx : Nat) (d : LDatatype IDMeta) : LMonoTy :=
+  LMonoTy.mkArrow' (.ftvar ((elimRetTyVars block)[dtIdx]?.getD ""))
+    (dataDefault d :: elimCaseTypes block)
+
+/-- The type substitution that turns the type of the eliminator of the `dtIdx`th datatype of
+`block` into `opTy`, the annotation of a call of it. `none` when `opTy` is `none` or not an
+instance of that type. -/
+def elimCallSubst (block : MutualDatatype IDMeta) (opTy : Option LMonoTy) (dtIdx : Nat) :
+    Option Subst := do
+  (elimFuncTy block dtIdx (← block[dtIdx]?)).matchSubst (← opTy)
+
+/-- The type of the eliminator of the datatype `d` of `block` under the type substitution `S`. -/
+def elimInstTy (block : MutualDatatype IDMeta) (S : Subst) (d : LDatatype IDMeta) :
+    Option LMonoTy :=
+  (block.findIdx? (dataDefault d == dataDefault ·)).map fun j =>
+    LMonoTy.subst S (elimFuncTy block j d)
+
 /--
 Construct recursive call of eliminator. Specifically, `recs` are the recursive
 arguments, in order, while `elimArgs` are the eliminator cases (e.g. for a
@@ -463,17 +485,24 @@ binary tree with constructor `Node x l r`, where `l` and `r` are subtrees,
 Invariant: `recTy` must either have the form `d(typeArgs)` or `τ₁ → ... → τₙ → d
 (typeArgs)`. This is enforced by `dataTypeGetConstr`
 
+`S` is the type substitution of the eliminator call being evaluated (`elimCallSubst`). The
+recursive call is annotated with its eliminator's type under `S`, and the binders of a
+function-typed field with their types under `S`, so that the result has a type. With `S` =
+`none` the call is not annotated.
 -/
 def elimRecCall {T: LExprParams} [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (recArg : LExpr T.mono)
-    (recTy : LMonoTy) (elimArgs : List (LExpr T.mono)) (m : T.Metadata) :
+    (recTy : LMonoTy) (elimArgs : List (LExpr T.mono)) (S : Option Subst) (m : T.Metadata) :
     Option (LExpr T.mono) :=
     (findRecTy block recTy).map fun d =>
-      let elimName := elimFuncName d
+      let elimOp := LExpr.op m (elimFuncName d) (S.bind (elimInstTy block · d))
       match recTyStructure d recTy with
       | .inl _ => -- Generate eliminator call directly
-        (LExpr.op m elimName .none).mkApp m (recArg :: elimArgs)
+        elimOp.mkApp m (recArg :: elimArgs)
       | .inr funArgs =>
-        LExpr.absMulti m funArgs ((LExpr.op m elimName .none).mkApp m (recArg.mkApp m (getBVars m funArgs.length) :: elimArgs))
+        let binderTys := match S with
+          | some S => funArgs.map (LMonoTy.subst S)
+          | none => funArgs
+        LExpr.absMulti m binderTys (elimOp.mkApp m (recArg.mkApp m (getBVars m funArgs.length) :: elimArgs))
 
 /--
 Generate eliminator concrete evaluator. Idea: match on 1st argument (e.g.
@@ -495,11 +524,13 @@ the generated functions are:
 
 The evaluator returns `none` unless given a scrutinee and one case function per
 constructor of the block. `dtIdx` is the eliminator's datatype in the block; a
-scrutinee built by another datatype's constructor gives `none`.
+scrutinee built by another datatype's constructor gives `none`. The recursive calls are annotated
+with their eliminator's type at the instance of the evaluated call (see `elimRecCall`), so that
+the result has a type.
 -/
 def elimConcreteEval {T: LExprParams} [BEq T.Identifier] [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta)
     (dtIdx : Nat) (m : T.Metadata) : ConcreteEval T :=
-  fun _ _ args =>
+  fun _ opTy args =>
     if args.length != blockConstrCount block + 1 then none else
     match args with
     | x :: xs =>
@@ -507,8 +538,9 @@ def elimConcreteEval {T: LExprParams} [BEq T.Identifier] [Inhabited T.IDMeta] (b
       | some (xIdx, constrIdx, _, a, recs) =>
         if xIdx != dtIdx then none else
         let gIdx := blockConstrIdx block dtIdx constrIdx
+        let S := elimCallSubst block opTy dtIdx
         xs[gIdx]?.bind fun f =>
-          some (f.mkApp m (a ++ recs.filterMap (fun (r, rty) => elimRecCall block r rty xs m)))
+          some (f.mkApp m (a ++ recs.filterMap (fun (r, rty) => elimRecCall block r rty xs S m)))
       | none => none
     | _ => none
 
@@ -519,22 +551,17 @@ for all constructors across the block.
 For example,
 `RoseTree$Elim : RoseTree → (Forest → β → α) → β → (RoseTree → Forest → α → β → β) → α`
 `Forest$Elim : Forest → (Forest → β → α) → β → (RoseTree → Forest → α → β → β) → β`
+The eliminator of the `i`th datatype `d` has the type `elimFuncTy block i d`.
 -/
 def elimFuncs [Inhabited T.IDMeta] [BEq T.Identifier] (block : MutualDatatype T.IDMeta) (m : T.Metadata)
     : List (LFunc T) :=
-  if h:  block.isEmpty then [] else
-  have hlen : 0 < List.length block := by
-    have := @List.isEmpty_iff_length_eq_zero _ block; grind
-  let typeArgs := block[0].typeArgs -- OK because all must have same typevars
-  let retTyVars := freshTypeArgs block.length typeArgs
-  let allConstrs :=
-    block.mapIdx (fun dtIdx d => d.constrs.map (dtIdx, ·)) |>.flatten
-  let caseTypes := allConstrs.map fun (dtIdx, c) => elimTy block retTyVars dtIdx c
-  (block.zip retTyVars).mapIdx fun dtIdx (d, outputTyVar) =>
+  let retTyVars := elimRetTyVars block
+  let caseTypes := elimCaseTypes block
+  block.mapIdx fun dtIdx d =>
     { name := elimFuncName d
       typeArgs := retTyVars ++ d.typeArgs
-      inputs := List.zip (genArgNames (allConstrs.length + 1)) (dataDefault d :: caseTypes)
-      output := .ftvar outputTyVar
+      inputs := List.zip (genArgNames ((blockConstrs block).length + 1)) (dataDefault d :: caseTypes)
+      output := .ftvar (retTyVars[dtIdx]?.getD "")
       concreteEval := elimConcreteEval block dtIdx m
       attr := #[.evalIfConstr 0] }
 
@@ -542,26 +569,27 @@ def elimFuncs [Inhabited T.IDMeta] [BEq T.Identifier] (block : MutualDatatype T.
 
 -- Generating testers and destructors
 
+/-- The substitution sending every result type variable of the eliminators of `block` to
+`bool`: the instance of the eliminators' types at which the testers call them. -/
+def elimBoolSubst (block : MutualDatatype IDMeta) : Subst :=
+  Subst.ofZip (elimRetTyVars block) ((elimRetTyVars block).map fun _ => LMonoTy.bool)
+
 /--
-Generate tester body for mutual blocks. For mutual eliminators, we need case functions
-for ALL constructors across the block, not just the constructors of one datatype.
+Generate tester body for mutual blocks: the eliminator of `d`, annotated with its type under
+`elimBoolSubst` (all result types `bool`), applied to `input` and to one case function per
+constructor of the block (`blockConstrs`). The case function of `c1` is the constant function
+that is `true` exactly when `c1` is `c`, over the argument types of `c1`'s case type (`elimTy`)
+under `elimBoolSubst`.
 -/
 def testerFuncBody {T : LExprParams} [Inhabited T.IDMeta] (block: MutualDatatype T.IDMeta)
     (d: LDatatype T.IDMeta) (c: LConstr T.IDMeta) (input: LExpr T.mono) (m: T.Metadata) : LExpr T.mono :=
-  -- For the tester, all return types are .bool (one per datatype in the block)
-  let retTys := block.map (fun _ => LMonoTy.bool)
-  -- Argument types for each case function lambda
-  let caseArgTypes (c1: LConstr T.IDMeta) : List LMonoTy :=
-    let recTypes := c1.args.filterMap fun (_, ty) => genRecTyDirect block retTys ty
-    c1.args.map Prod.snd ++ recTypes
-  -- Build typed lambdas for each constructor's case
-  let args := block.flatMap (fun d' => d'.constrs.map (fun c1 =>
-    LExpr.absMulti m (caseArgTypes c1) (.boolConst m (c.name.name == c1.name.name))))
-  -- Compute the eliminator type at the tester instantiation (all return types = bool)
-  let allCaseTypes := block.flatMap (fun d' => d'.constrs.map (fun c1 =>
-    LMonoTy.mkArrow' .bool (caseArgTypes c1)))
-  let elimType := LMonoTy.mkArrow' .bool (dataDefault d :: allCaseTypes)
-  .mkApp m (.op m (elimFuncName d) (some elimType)) (input :: args)
+  let S := elimBoolSubst block
+  let cases := (blockConstrs block).map fun p =>
+    LExpr.absMulti m
+      ((p.2.args.map Prod.snd ++
+        p.2.args.filterMap fun a => genRecTy block (elimRetTyVars block) a.2).map (LMonoTy.subst S))
+      (.boolConst m (c.name.name == p.2.name.name))
+  .mkApp m (.op m (elimFuncName d) (elimInstTy block S d)) (input :: cases)
 
 /--
 Generate tester function for a constructor in a mutual block.

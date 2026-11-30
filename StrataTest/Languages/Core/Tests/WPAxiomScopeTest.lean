@@ -47,7 +47,7 @@ info: p_needs_later_axiom: refuted
 q_uses_earlier_axiom: proved
 -/
 #guard_msgs in
-#eval printProved axiomAfterPgm
+#eval printProved axiomAfterPgm symQuiet
 
 /--
 info: p_needs_later_axiom: refuted
@@ -83,7 +83,7 @@ l_uses_earlier_axiom: proved
 l_forall: proved
 -/
 #guard_msgs in
-#eval printProved lemmaPgm
+#eval printProved lemmaPgm symQuiet
 
 /--
 info: l_needs_later_axiom: refuted
@@ -132,7 +132,7 @@ q_uses_earlier_distinct: proved
 l_uses_earlier_distinct: proved
 -/
 #guard_msgs in
-#eval printProved distinctAfterPgm
+#eval printProved distinctAfterPgm symQuiet
 
 /--
 info: p_needs_later_distinct: refuted
@@ -150,7 +150,7 @@ l_uses_earlier_distinct: proved
 q_uses_earlier_distinct: proved
 -/
 #guard_msgs in
-#eval printProved distinctAfterPgm { Core.VerifyOptions.quiet with symExec := some .never }
+#eval printProved distinctAfterPgm { symQuiet with vcgen := .symexec .never }
 
 /-! Two `distinct` declarations interspersed among procedures and lemmas: each obligation
 assumes exactly those declared before its procedure or lemma. `P1` and `L1` see neither, `P2`
@@ -204,7 +204,7 @@ p3_bc: proved
 l3_ab_bc: proved
 -/
 #guard_msgs in
-#eval printProved twoDistinctsPgm
+#eval printProved twoDistinctsPgm symQuiet
 
 /--
 info: p1_ab: refuted
@@ -263,7 +263,7 @@ e2_cd: proved
 e2_ad: refuted
 -/
 #guard_msgs in
-#eval printProved distinctEdgesPgm
+#eval printProved distinctEdgesPgm symQuiet
 
 /--
 info: e1_ab: proved
@@ -316,7 +316,7 @@ p2_then: proved
 p2_after: proved
 -/
 #guard_msgs in
-#eval printProved exitReorderPgm
+#eval printProved exitReorderPgm symQuiet
 
 /-! The same with `--incremental`, which reads the obligation program through its own walk of
 the declarations. -/
@@ -328,7 +328,7 @@ p2_then: proved
 p2_after: proved
 -/
 #guard_msgs in
-#eval printProved exitReorderPgm { Core.VerifyOptions.quiet with incremental := true }
+#eval printProved exitReorderPgm { symQuiet with incremental := true }
 
 /--
 info: p1_needs_later_distinct: refuted
@@ -348,7 +348,7 @@ p2_after: proved
 p2_else: proved
 -/
 #guard_msgs in
-#eval printProved exitReorderPgm { Core.VerifyOptions.quiet with symExec := some .never }
+#eval printProved exitReorderPgm { symQuiet with vcgen := .symexec .never }
 
 /--
 info: p1_needs_later_distinct: refuted
@@ -357,7 +357,7 @@ p2_after: proved
 p2_else: proved
 -/
 #guard_msgs in
-#eval printProved exitReorderPgm { Core.VerifyOptions.quiet with symExec := some .always }
+#eval printProved exitReorderPgm { symQuiet with vcgen := .symexec .always }
 
 /-! A pipeline that lists the declaration, WP, SSA and rewrite-loop phases by name
 (`Core.nameablePhases`) in place of symbolic evaluation, and drops common-subexpression

@@ -14,7 +14,7 @@ public import Strata.Languages.Core.Logic.InterpreterHoareRelation
 public import Strata.Languages.Core.ProgramProps
 public import Strata.Languages.Core.ProcedureProps
 public import Strata.Languages.Core.InstWellFormedSemanticsEval
-public import Strata.Languages.Core.IntEvalProps
+public import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 public import Strata.DL.Imperative.CFGSemanticsProps
 public import Strata.DL.Imperative.StmtSemanticsProps
 public import Strata.DL.Imperative.StmtCFGCallSemanticsProps

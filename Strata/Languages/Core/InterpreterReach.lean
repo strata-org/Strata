@@ -374,15 +374,6 @@ private theorem isValue_call {F : Lambda.Factory CoreLParams} {e op : Expression
       simp [hc, hl]
     · rfl
 
-/-- Equal arrow chains with argument lists of equal lengths have equal results and arguments. -/
-private theorem mkArrow'_inj {a b : LMonoTy} : ∀ {xs ys : List LMonoTy},
-    LMonoTy.mkArrow' a xs = LMonoTy.mkArrow' b ys → xs.length = ys.length → a = b ∧ xs = ys
-  | [], [], h, _ => ⟨h, rfl⟩
-  | x :: xs, y :: ys, h, hl => by
-    simp only [LMonoTy.mkArrow', LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq] at h
-    obtain ⟨hab, hxy⟩ := mkArrow'_inj h.2.2.1 (by simpa using hl)
-    exact ⟨hab, by rw [h.2.1, hxy]⟩
-
 /-- The operator node and arguments of an application spine carry its `opsInstantiated` check
     and its free variables. -/
 private theorem getLFuncCall_go_ops_vars (F : Lambda.Factory CoreLParams) (e : Expression.Expr)
@@ -578,10 +569,11 @@ private theorem call_types {F : Lambda.Factory CoreLParams} {A : CoreIdent → O
   subst hn ht
   simp only [opsInstantiated, hget, LFunc.opTypeSubst, hmono, List.isEmpty_nil, ↓reduceIte,
     beq_iff_eq, LMonoTy.subst, Subst.hasEmptyScopes_empty] at hop
-  obtain ⟨h1, h2⟩ := mkArrow'_inj (htyOp.symm.trans hop) (by
+  obtain ⟨h1, h2⟩ := LMonoTy.mkArrow'_injective (by
     rw [← hrel.length_eq]
     exact hlen.trans
       (List.length_map (as := (fn.inputs : List (CoreIdent × LMonoTy))) Prod.snd).symm)
+    (htyOp.symm.trans hop)
   exact ⟨h1, List.Rel₂.of_map (h2 ▸ hrel)⟩
 
 

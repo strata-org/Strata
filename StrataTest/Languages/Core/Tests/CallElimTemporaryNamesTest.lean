@@ -147,8 +147,8 @@ procedure FnClash(out r : int)
 
 /-- Symbolic evaluation, and `--vcgen symexec` per path. -/
 private def modes : List (String × Core.VerifyOptions) :=
-  [("symbolic", .quiet),
-   ("symexec", { Core.VerifyOptions.quiet with symExec := some .never })]
+  [("symbolic", { Core.VerifyOptions.quiet with vcgen := .symbolic }),
+   ("symexec", { Core.VerifyOptions.quiet with vcgen := .symexec .never })]
 
 /-- For each of `modes`, one line `mode: ` followed by `label verdict` for every obligation
     of `p`. -/

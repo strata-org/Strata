@@ -33,9 +33,11 @@ refutations: it evaluates the chain, so pruning sees only what the taken arm nam
   abstraction or a quantifier does not count, since the bottom-up rewrite does not rewrite under
   a binder and so would copy `d` there without folding it.
 * `DefInline.defInlineWith (ctorNorm fac) (ctorCands fac ss)` substitutes these names,
-  normalizing by `ctorNorm fac`, which folds the tester (`DefInline.testCtor`) and then collapses
-  the conditional whose condition it so turned into a literal (`DefInline.iteLit`), discarding
-  the arms the chain does not take.  The erasure of unread definitions then drops the `init`s
+  normalizing by `ctorNorm fac`, which folds the tester (`DefInline.testCtor`), an equality of
+  two constructor applications that a tester or a destructor tells apart (`DefInline.ctorNe`),
+  and then collapses the conditional whose
+  condition it so turned into a literal (`DefInline.iteLit`), discarding the arms the chain does
+  not take.  The erasure of unread definitions then drops the `init`s
   left unread.
 
   What this buys is not that the condition becomes a literal — a selector applied to the

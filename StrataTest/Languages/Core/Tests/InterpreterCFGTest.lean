@@ -12,8 +12,9 @@ meta import Strata.Languages.Core.InterpreterEval
 
 A concrete executed run of a multi-block CFG under the faithful-legacy `EvalM`
 instance that fetches a block, runs a command, follows a conditional transfer,
-and reaches a terminal config; and an executed run of a CFG whose block contains a
-`.call`, confirming the driver dispatches the call through the procedure table. -/
+and reaches a terminal config; an executed run of a CFG whose block contains a
+`.call`, confirming the driver dispatches the call through the procedure table; and runs
+of a loop that end out of fuel. -/
 
 meta section
 
@@ -87,5 +88,28 @@ private def runCFGEvalCovers (fuel : Nat) (c : ICFGConfig String Command Express
 
 -- The conditional transfer takes the `true` branch: `b1`'s cover is the only cover emitted.
 #guard runCFGEvalCovers 100 (.atBlock cfg "b0" env0) == ["reached"]
+
+/-! ## Runs that run out of fuel
+
+`count` counts `x` up from 1 while `x < 1000000`, longer than the runs' fuel lasts. At every
+fuel from 1 to 60 its run ends out of fuel (`replayFuelExhausted`), also where the loop condition
+or the increment is reached with less fuel left than evaluating it takes. -/
+private def count : CFG String (DetBlock String Command Expression) :=
+  { entry := "b0",
+    blocks :=
+      [("b0", ⟨[], .condGoto (.app default (.app default intLtOp xVar) (int 1000000)) "b1" "b2"
+          md, .empty⟩),
+       ("b1", ⟨[.cmd (.set (id "x") (.det (.app default (.app default intAddOp xVar) (int 1))) md)],
+          .condGoto (.boolConst default true) "b0" "b0" md, .empty⟩),
+       ("b2", ⟨[], .finish md, .empty⟩)] }
+
+-- The fuels from 1 to 60 at which the run of `count` ends other than out of fuel.
+/-- info: [] -/
+#guard_msgs in
+#eval (List.range' 1 60).filter fun fuel =>
+  match (((runCoreInterpCFG (m := EvalM) π fuel (.atBlock count "b0" env0)).run
+      (EvalOpts.legacy fuel)).run).run {} with
+  | (.error (.stuck .replayFuelExhausted), _) => false
+  | _ => true
 
 end InterpreterCFGTest

@@ -63,64 +63,6 @@ procedure P ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: t_length
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)) == 3
-
-Label: assert_t_0_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(0, Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)))
-
-Label: t_0
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 0) == 10
-
-Label: assert_t_1_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(1, Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)))
-
-Label: t_1
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1) == 20
-
-Label: assert_t_2_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(2, Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)))
-
-Label: t_2
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 2) == 30
-
-Label: t_length_wrong
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)) == 0
-
 ---
 info:
 Obligation: t_length
@@ -212,148 +154,6 @@ procedure SeqOps()
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: append_length
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.length(Sequence.append(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), Sequence.build(Sequence.build(s, 40), 50))) == 5
-
-Label: assert_append_elem_0_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(0, Sequence.length(Sequence.append(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), Sequence.build(Sequence.build(s, 40), 50))))
-
-Label: append_elem_0
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.append(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), Sequence.build(Sequence.build(s, 40), 50)), 0) == 10
-
-Label: assert_append_elem_4_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(4, Sequence.length(Sequence.append(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), Sequence.build(Sequence.build(s, 40), 50))))
-
-Label: append_elem_4
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.append(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), Sequence.build(Sequence.build(s, 40), 50)), 4) == 50
-
-Label: set_u_calls_Sequence.update_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(1, Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)))
-
-Label: update_length
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.length(Sequence.update!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1, 99)) == 3
-
-Label: assert_update_same_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(1, Sequence.length(Sequence.update!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1, 99)))
-
-Label: update_same
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.update!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1, 99), 1) == 99
-
-Label: assert_update_other_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(0, Sequence.length(Sequence.update!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1, 99)))
-
-Label: update_other
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.update!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1, 99), 0) == 10
-
-Label: contains_yes
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.contains(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 20)
-
-Label: set_u_calls_Sequence.take_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.le(2, Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)))
-
-Label: take_length
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.length(Sequence.take!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 2)) == 2
-
-Label: assert_take_elem_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(0, Sequence.length(Sequence.take!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 2)))
-
-Label: take_elem
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.take!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 2), 0) == 10
-
-Label: set_u_calls_Sequence.drop_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.le(1, Sequence.length(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30)))
-
-Label: drop_length
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.length(Sequence.drop!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1)) == 2
-
-Label: assert_drop_elem_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-int.lt(0, Sequence.length(Sequence.drop!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1)))
-
-Label: drop_elem
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.drop!(Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30), 1), 0) == 20
 
 ---
 info:
@@ -489,28 +289,6 @@ procedure SeqEmpty ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: empty_length
-Property: assert
-Obligation:
-true
-
-Label: build_on_empty_length
-Property: assert
-Obligation:
-true
-
-Label: assert_build_on_empty_elem_calls_Sequence.select_0
-Property: out-of-bounds access check
-Obligation:
-true
-
-Label: build_on_empty_elem
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: empty_length
@@ -581,23 +359,6 @@ procedure SeqEmptyTypes ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: bool_len
-Property: assert
-Obligation:
-true
-
-Label: seq_seq_len
-Property: assert
-Obligation:
-true
-
-Label: seq_map_len
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: bool_len
@@ -659,26 +420,6 @@ procedure P ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: read_0
-Property: assert
-Assumptions:
-g_len: Sequence.length(g) == 2
-g_0: Sequence.select!(g, 0) == 10
-g_1: Sequence.select!(g, 1) == 20
-Obligation:
-Sequence.select!(g, 0) == 10
-
-Label: read_1
-Property: assert
-Assumptions:
-g_len: Sequence.length(g) == 2
-g_0: Sequence.select!(g, 0) == 10
-g_1: Sequence.select!(g, 1) == 20
-Obligation:
-Sequence.select!(g, 1) == 20
-
 ---
 info:
 Obligation: read_0
@@ -720,22 +461,6 @@ procedure P()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: reads_20
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.build(Sequence.build(s, 10), 20), 1) == 20
-
-Label: reads_10
-Property: assert
-Assumptions:
-s_empty: Sequence.length(s) == 0
-Obligation:
-Sequence.select!(Sequence.build(Sequence.build(s, 10), 20), 0) == 10
-
 ---
 info:
 Obligation: reads_20
@@ -767,32 +492,6 @@ lemma [select_agrees]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.leng
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: consistent
-Property: assert
-Assumptions:
-s_len: Sequence.length(s) == 1
-s_0: Sequence.select!(s, 0) == 1
-Obligation:
-false
-
-Label: select_agrees_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_len: Sequence.length(s) == 1
-s_0: Sequence.select!(s, 0) == 1
-Obligation:
-int.le(0, i@1) && int.lt(i@1, Sequence.length(s)) ==> int.le(0, i@1) && int.lt(i@1, Sequence.length(s))
-
-Label: select_agrees
-Property: assert
-Assumptions:
-s_len: Sequence.length(s) == 1
-s_0: Sequence.select!(s, 0) == 1
-Obligation:
-int.le(0, i@2) && int.lt(i@2, Sequence.length(s)) ==> Sequence.select!(s, i@2) == 1
 
 ---
 info:
@@ -827,24 +526,6 @@ lemma [select_no_transfer]: forall i : int :: int.le(0, i) && int.lt(i, Sequence
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: select_no_transfer_calls_Sequence.select_0
-Property: out-of-bounds access check
-Assumptions:
-s_len: Sequence.length(s) == 2
-s_5: Sequence.select!(s, 5) == 1
-Obligation:
-int.le(0, i@1) && int.lt(i@1, Sequence.length(s)) ==> int.le(0, i@1) && int.lt(i@1, Sequence.length(s))
-
-Label: select_no_transfer
-Property: assert
-Assumptions:
-s_len: Sequence.length(s) == 2
-s_5: Sequence.select!(s, 5) == 1
-Obligation:
-int.le(0, i@2) && int.lt(i@2, Sequence.length(s)) ==> Sequence.select!(s, i@2) == 1
 
 ---
 info:

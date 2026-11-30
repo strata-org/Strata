@@ -11,9 +11,9 @@ import StrataDDM.Integration.Lean.HashCommands
 
 /-! # Symbolic execution (`--vcgen symexec`) in the verification pipeline
 
-* End to end: `Strata.Core.verifyProgram` with `symExec` set, once per merge mode, on a program
-  with two branches, an assert that fails on one of them and a cover. The default order picks
-  `symExecPipelinePhase` in place of symbolic evaluation; under `per-path`, common
+* End to end: `Strata.Core.verifyProgram` with `vcgen := .symexec mode`, once per merge mode,
+  on a program with two branches, an assert that fails on one of them and a cover. The default
+  order picks `symExecPipelinePhase` in place of symbolic evaluation; under `per-path`, common
   subexpression elimination after it, on a program with a large expression; when paths can
   merge, no common subexpression elimination.
 * Checks no path reaches (an `exit` jumps past them) get a result each.
@@ -25,13 +25,13 @@ import StrataDDM.Integration.Lean.HashCommands
   with its label and metadata are grouped.
 * The facts `symExecPipelinePhase` and the common subexpression elimination after it (per path)
   claim:
-  the default order with `symExec` set, cut right after the phase, followed by the
+  the default order with `vcgen := .symexec mode`, cut right after the phase, followed by the
   `assert<Fact>` phase (`Core.assertPhaseFor`) for every fact the phase claims to establish,
   and for every fact it claims to preserve that held before it; each fact it requires is
   checked on its input. The program has two procedures, nested `if`s, an early `exit`, an
   axiom and a lemma.
-* The claims of every phase of the default order with `symExec` set, in each merge mode, on a
-  program with a CFG procedure that calls a procedure and uses a partial function, and a
+* The claims of every phase of the default order with `vcgen := .symexec mode`, in each merge
+  mode, on a program with a CFG procedure that calls a procedure and uses a partial function, and a
   structured procedure that calls it.
 -/
 
@@ -44,7 +44,7 @@ private def parse (p : StrataDDM.Program) : Core.Program :=
 
 /-- The options of a `--vcgen symexec` run under merge mode `mode`. -/
 private def symOpts (mode : Core.MergeMode) : Core.VerifyOptions :=
-  { Core.VerifyOptions.quiet with symExec := some mode }
+  { Core.VerifyOptions.quiet with vcgen := .symexec mode }
 
 /-- Run `phases` on `prog`: the output program and the statistics the phases recorded, or the
     error. -/

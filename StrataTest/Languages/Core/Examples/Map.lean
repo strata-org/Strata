@@ -48,22 +48,6 @@ procedure P ()
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: a_zero_true
-Property: assert
-Assumptions:
-a_zero_true_assumption: a[0] == true
-Obligation:
-a[0]
-
-Label: a_one_true
-Property: assert
-Assumptions:
-a_zero_true_assumption: a[0] == true
-Obligation:
-a[1]
-
 ---
 info:
 Obligation: a_zero_true

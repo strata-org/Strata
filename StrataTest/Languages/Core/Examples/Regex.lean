@@ -53,53 +53,6 @@ procedure main() {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: hello_dot_ends_with_period
-Property: assert
-Obligation:
-!(str.in.re("hello.", cannot_end_with_period))
-
-Label: dot_ends_with_period
-Property: assert
-Obligation:
-!(str.in.re(".", cannot_end_with_period))
-
-Label: bye_exclaim_no_end_with_period
-Property: assert
-Obligation:
-str.in.re("bye!", cannot_end_with_period)
-
-Label: ok_chars_str
-Property: assert
-Obligation:
-str.in.re("test-str-1", ok_chars_regex)
-
-Label: cannot_contain_exclaim
-Property: assert
-Obligation:
-!(str.in.re("test-str!", ok_chars_regex))
-
-Label: has_to_be_at_least_1_char
-Property: assert
-Obligation:
-!(str.in.re("", ok_chars_regex))
-
-Label: cannot_exceed_10_chars
-Property: assert
-Obligation:
-!(str.in.re("0123456789a", ok_chars_regex))
-
-Label: optionally_a_check1
-Property: assert
-Obligation:
-str.in.re("a", optionally_a)
-
-Label: optionally_a_check2
-Property: assert
-Obligation:
-!(str.in.re("b", optionally_a))
-
 ---
 info:
 Obligation: hello_dot_ends_with_period
@@ -169,18 +122,6 @@ procedure main(n : int) {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: assert_0
-Property: assert
-Obligation:
-!(str.in.re("0123456789a", bad_re_loop(n@1)))
-
-Label: assert_1
-Property: assert
-Obligation:
-str.in.re("a", bad_re_loop(1))
-
 ---
 info:
 Obligation: assert_0
@@ -216,13 +157,6 @@ procedure main(n : int) {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: assert_0
-Property: assert
-Obligation:
-!(str.in.re(s@1, re.none()))
 
 ---
 info:

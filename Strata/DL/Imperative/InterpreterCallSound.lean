@@ -1295,17 +1295,13 @@ private theorem cfg_run_err [InterpLangBool P] (obs : InterpObs P m)
         = (.error r, st') →
       ∃ revs : List (IEvent P), CFGInterrupted π (c.abs F) (revs.map (REvent.abs F))
         ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  intro n c cfgr st st' r hd hinv h
-  induction n generalizing c st with
-  | zero =>
-    unfold runInterpCFG at h
-    split at h <;>
-      simp only [obs.run_pure, obs.run_throw, Prod.mk.injEq, reduceCtorEq, false_and] at h
+  intro n c cfgr st st' r hd hinv
+  unfold runInterpCFG
+  fun_induction runInterpCFG.go generalizing st <;> intro h
+  · simp only [obs.run_pure, Prod.mk.injEq, reduceCtorEq, false_and] at h
+  · simp only [obs.run_throw, Prod.mk.injEq] at h
     exact ⟨[], .between (.refl _), by rw [h.2]; rfl⟩
-  | succ n ih =>
-    unfold runInterpCFG at h
-    split at h
-    any_goals simp only [obs.run_pure, Prod.mk.injEq, reduceCtorEq, false_and] at h
+  · rename_i c _ _ ih
     rw [obs.run_bind] at h
     split at h
     · rename_i next s hs

@@ -209,7 +209,7 @@ def MergePolicy.always : MergePolicy := fun _ => true
     (`ExploreCfg.maxPaths`) does. -/
 def MergePolicy.pathsAbove (n : Nat) : MergePolicy := fun v => v.pending + v.finished + 2 > n
 
-/-- The preset a `MergeMode` (`VerifyOptions.symExec`) names. -/
+/-- The preset a `MergeMode` (`VCGenMode.symexec`) names. -/
 def MergePolicy.ofMode : MergeMode → MergePolicy
   | .never => MergePolicy.never
   | .always => MergePolicy.always

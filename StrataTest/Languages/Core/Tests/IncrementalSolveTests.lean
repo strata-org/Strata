@@ -1954,6 +1954,266 @@ excl: proved
 #guard_msgs in
 #eval refusedReplacements twoGoals
 
+/-! ### A goal a session leaves unknown is asked again on a fresh solver
+
+The session answers its second check `unknown`, as in `secondCheckUnknown` above. Through
+`coreSMTSolver`, that goal, `excl`, is asked once more on a fresh solver that is not
+incremental, with the same time limit, and the answer of that solver is the one reported. -/
+
+private def unknownRetried (p : StrataDDM.Program) (options := VerifyOptions.quiet) :
+    IO Unit := do
+  let calls ← IO.mkRef (0 : Nat)
+  let factory : Core.IncrementalSolve.SessionFactory :=
+    { τ := Strata.SMT.Term, σ := Strata.SMT.TermType
+      spawn := fun options => do
+        let s ← localCvc5 options
+        pure { s with checkSatAssuming := fun lits => do
+          calls.modify (· + 1)
+          if (← calls.get) == 2 then pure .unknown else s.checkSatAssuming lits } }
+  let solver : Core.CoreSMTSolver :=
+    Core.IncrementalSolve.coreSMTSolver 1 options (session := some factory)
+  match ← (solver Core.Factory (parse p)).toIO' with
+  | .ok (results, stats) =>
+    for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
+    IO.println s!"asked again: {stats.get "incremental.freshRetries"}"
+  | .error e => IO.println s!"error: {e.format none}"
+
+/--
+info: fair: proved
+excl: proved
+asked again: 1
+-/
+#guard_msgs in
+#eval unknownRetried twoGoals
+
+/-! With `--no-fresh-retry` (`freshRetry := false`) no goal is asked again: `excl` keeps the
+session's `unknown`. -/
+
+/--
+info: fair: proved
+excl: unknown
+asked again: 0
+-/
+#guard_msgs in
+#eval unknownRetried twoGoals { VerifyOptions.quiet with freshRetry := false }
+
+/-! ### A goal a session timed out on is asked again only under `--fresh-retry-timeout`
+
+The session times out on its second check, `excl`. By default that goal is not asked again
+and keeps the timeout, while a goal answered `unknown` still is (above). Under
+`freshRetryTimeoutPct := some 10` the session's solvers get 90% of the 10 s limit, 9 s, and the
+fresh solver that asks `excl` again 10%, 1 s; its answer is the one reported. The time limits
+are those the factory starts its sessions with and those the retry's discharge is built with. -/
+
+private def timeoutRetried (p : StrataDDM.Program) (options := VerifyOptions.quiet) :
+    IO Unit := do
+  let calls ← IO.mkRef (0 : Nat)
+  let sessionLimits ← IO.mkRef (#[] : Array Nat)
+  let retryLimits ← IO.mkRef (#[] : Array Nat)
+  let factory : Core.IncrementalSolve.SessionFactory :=
+    { τ := Strata.SMT.Term, σ := Strata.SMT.TermType
+      spawn := fun options => do
+        sessionLimits.modify (·.push options.solverTimeout)
+        let s ← localCvc5 options
+        pure { s with checkSatAssuming := fun lits => do
+          calls.modify (· + 1)
+          if (← calls.get) == 2 then pure .timeout else s.checkSatAssuming lits } }
+  let mkDischarge : Core.MkDischargeFn := fun o c t v m l tc cf pc a g ctx sc vc ds dc => do
+    retryLimits.modify (·.push o.solverTimeout)
+    Core.mkDischargeFn o c t v m l tc cf pc a g ctx sc vc ds dc
+  let solver : Core.CoreSMTSolver := Core.IncrementalSolve.coreSMTSolver 1 options
+    (session := some factory) (mkDischarge := mkDischarge)
+  match ← (solver Core.Factory (parse p)).toIO' with
+  | .ok (results, stats) =>
+    for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
+    IO.println s!"asked again: {stats.get "incremental.freshRetries"}"
+    IO.println s!"session limits: {(← sessionLimits.get).toList.eraseDups}, \
+      retry limits: {← retryLimits.get}"
+  | .error e => IO.println s!"error: {e.format none}"
+
+/--
+info: fair: proved
+excl: timeout
+asked again: 0
+session limits: [10], retry limits: #[]
+-/
+#guard_msgs in
+#eval timeoutRetried twoGoals
+
+/--
+info: fair: proved
+excl: proved
+asked again: 1
+session limits: [9], retry limits: #[1]
+-/
+#guard_msgs in
+#eval timeoutRetried twoGoals { VerifyOptions.quiet with freshRetryTimeoutPct := some 10 }
+
+/-! Under `freshRetryTimeoutPct`, a goal the session answers `unknown` is still asked again, with
+the whole 10 s limit. -/
+
+/--
+info: fair: proved
+excl: proved
+asked again: 1
+-/
+#guard_msgs in
+#eval unknownRetried twoGoals { VerifyOptions.quiet with freshRetryTimeoutPct := some 10 }
+
+/-! `--no-fresh-retry` (`freshRetry := false`) turns the retry of a timed out goal off too, and
+the session keeps the whole limit. -/
+
+/--
+info: fair: proved
+excl: timeout
+asked again: 0
+session limits: [10], retry limits: #[]
+-/
+#guard_msgs in
+#eval timeoutRetried twoGoals
+  { VerifyOptions.quiet with freshRetry := false, freshRetryTimeoutPct := some 10 }
+
+/-! A goal sent alone, here every goal, since each is a session of its own, shares no session:
+under `freshRetryTimeoutPct := some 50` it keeps the whole 10 s limit and is not asked again. -/
+
+private def sentAloneLimits (p : StrataDDM.Program) (options : VerifyOptions) : IO Unit := do
+  let limits ← IO.mkRef (#[] : Array Nat)
+  let mkDischarge : Core.MkDischargeFn := fun o c t v m l tc cf pc a g ctx sc vc ds dc => do
+    limits.modify (·.push o.solverTimeout)
+    Core.mkDischargeFn o c t v m l tc cf pc a g ctx sc vc ds dc
+  let solver : Core.CoreSMTSolver := Core.IncrementalSolve.coreSMTSolver 2
+    { options with minSessions := some 12 } (mkDischarge := mkDischarge)
+  match ← (solver Core.Factory (parse p)).toIO' with
+  | .ok (_, stats) =>
+    IO.println s!"sent alone: {stats.get "incremental.sentAlone"}, \
+      asked again: {stats.get "incremental.freshRetries"}, limits: {← limits.get}"
+  | .error e => IO.println s!"error: {e.format none}"
+
+/-- info: sent alone: 2, asked again: 0, limits: #[10, 10] -/
+#guard_msgs in
+#eval sentAloneLimits twoGoals { VerifyOptions.quiet with freshRetryTimeoutPct := some 50 }
+
+/-! The split of a limit `(first run, retry)`: whole seconds that add up to the limit, each at
+least 1 s. A limit of 0 (none) or 1 s, or 0%, is not split: the first run keeps it and a timed
+out goal is not asked again (`retry = 0`). -/
+
+private def splitOf (t pct : Nat) : Nat × Nat :=
+  { VerifyOptions.default with solverTimeout := t }.freshRetrySplit pct
+
+#guard splitOf 10 10 == (9, 1)
+#guard splitOf 60 25 == (45, 15)
+#guard splitOf 2 10 == (1, 1)
+#guard splitOf 2 99 == (1, 1)
+#guard splitOf 10 95 == (1, 9)
+#guard splitOf 10 99 == (1, 9)
+#guard splitOf 10 100 == (1, 9)
+#guard splitOf 10 0 == (10, 0)
+#guard splitOf 1 50 == (1, 0)
+#guard splitOf 0 10 == (0, 0)
+#guard (List.range 101).all fun pct => (List.range 30).all fun t =>
+  let (f, r) := splitOf t pct; f + r == t
+
+/-! A retry that crashes settles nothing: the goal keeps the session's `unknown`, not the crash. -/
+
+private def crashedRetryKeepsUnknown (p : StrataDDM.Program) : IO Unit := do
+  let factory : Core.IncrementalSolve.SessionFactory :=
+    { τ := Strata.SMT.Term, σ := Strata.SMT.TermType
+      spawn := fun options => do
+        let s ← localCvc5 options
+        pure { s with checkSatAssuming := fun _ => pure .unknown } }
+  let crash (t : Core.IncrementalSolve.WorkItem) : IO Core.VCResult :=
+    pure { obligation := Core.IncrementalSolve.obligationOf t,
+           outcome := .error (.solverCrash "retry crashed") }
+  match ← Core.IncrementalSolve.verifyProgramWith factory (parse p) 1
+      (retryFresh := some crash) with
+  | .ok (results, stats, _) =>
+    for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
+    IO.println s!"asked again: {stats.get "incremental.freshRetries"}"
+  | .error e => IO.println s!"error: {e}"
+
+/--
+info: fair: unknown
+excl: unknown
+asked again: 2
+-/
+#guard_msgs in
+#eval crashedRetryKeepsUnknown twoGoals
+
+/-! ### A stopped run is not asked again
+
+Under `--stop-on-first-error`, the walk stops at the first goal its session leaves `unknown`,
+here `t1`, the first of six assertions of which three are false. That goal is not asked again
+on a fresh solver, so the run reports it `unknown`, not proved, and reports the goals it never
+reached as not checked. -/
+
+private def sixGoals :=
+#strata
+program Core;
+
+procedure P(x : int, y : int)
+{
+  assume [pos]: int.gt(x, 0);
+  assert [t1]: int.ge(x, 1);
+  assert [f1]: int.gt(y, 0);
+  assert [t2]: int.ge(int.add(x, y), y);
+  assert [f2]: int.lt(x, 0);
+  assert [t3]: int.gt(int.add(x, 1), 1);
+  assert [f3]: x == y;
+};
+#end
+
+private def stoppedNotRetried (p : StrataDDM.Program) : IO Unit := do
+  let factory : Core.IncrementalSolve.SessionFactory :=
+    { τ := Strata.SMT.Term, σ := Strata.SMT.TermType
+      spawn := fun options => do
+        let s ← localCvc5 options
+        pure { s with checkSatAssuming := fun _ => pure .unknown } }
+  let results ← Strata.Core.verify p
+    (options := { VerifyOptions.quiet with incremental := true, stopOnFirstError := true })
+    (mkSession := some factory)
+  for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
+  IO.println s!"not successful: {(results.filter (·.isNotSuccess)).size} of {results.size}"
+
+/--
+info: t1: unknown
+f1: not checked
+t2: not checked
+f2: not checked
+t3: not checked
+f3: not checked
+not successful: 6 of 6
+-/
+#guard_msgs in
+#eval stoppedNotRetried sixGoals
+
+/-! ### Several retry workers ask every goal again exactly once
+
+Every session check answers `unknown`, so all six goals of `sixGoals` are asked again; three
+workers share the retries, and the stand-in retry counts how often each goal reaches it. -/
+
+private def retriesOnce (p : StrataDDM.Program) (workers : Nat) : IO Unit := do
+  let factory : Core.IncrementalSolve.SessionFactory :=
+    { τ := Strata.SMT.Term, σ := Strata.SMT.TermType
+      spawn := fun options => do
+        let s ← localCvc5 options
+        pure { s with checkSatAssuming := fun _ => pure .unknown } }
+  let asked ← IO.mkRef (#[] : Array String)
+  let retry (t : Core.IncrementalSolve.WorkItem) : IO Core.VCResult := do
+    asked.modify (·.push t.goal.label)
+    pure { obligation := Core.IncrementalSolve.obligationOf t,
+           outcome := .error (.solverCrash "retry stand-in") }
+  match ← Core.IncrementalSolve.verifyProgramWith factory (parse p) workers
+      (retryFresh := some retry) with
+  | .ok (_, stats, _) =>
+    let labels := (← asked.get).toList
+    IO.println s!"asked again: {stats.get "incremental.freshRetries"}, retries run: \
+      {labels.length}, distinct: {labels.eraseDups.length}"
+  | .error e => IO.println s!"error: {e}"
+
+/-- info: asked again: 6, retries run: 6, distinct: 6 -/
+#guard_msgs in
+#eval retriesOnce sixGoals 3
+
 /-! ### Sessions of one goal go through the per-obligation discharge
 
 A session holding one goal shares nothing, so it is not walked on a solver of its own: with
@@ -2287,7 +2547,10 @@ afterBranch: agree on 3, 3 with a counterexample
     for (name, p) in [("refutable", refutable), ("withCover", withCover),
                       ("afterBranch", afterBranch)] do
       for walkAll in [false, true] do
-        bothWays name (parse p) { VerifyOptions.quiet with checkMode := mode } (walkAll := walkAll)
+        -- `bothWays` compares the counterexamples too. Under `--vcgen wp` the two back ends give
+        -- `withCover`'s `a1` different satisfying models, so this runs `--vcgen symbolic`.
+        bothWays name (parse p) { VerifyOptions.quiet with checkMode := mode, vcgen := .symbolic }
+          (walkAll := walkAll)
 
 /-! `deductiveAssumingSatisfiablePaths` reaches `evaluatorResults` through the incremental back
 end too, so the two back ends must agree under it as well. `foldedFalse` holds the goals the
@@ -2645,8 +2908,10 @@ run_elab do
             Strata.Core.verifyProgram (parse program)
               { options with incremental := true, minSessions := some 1 }
               (pipeline := withoutSymbolicEval) (mkSession := some factory)
-          -- The files of the first walk exist, so this one keeps them.
-          unless results.size == 2 && results.all (·.hasValidityUnknown) && (← checks.get) == 2 &&
+          -- The files of the first walk exist, so this one keeps them. The fixture answers
+          -- `unknown`, so each goal is asked again on a fresh solver, which settles it: the
+          -- verdicts are not the fixture's, and only the walk's checks and exports are counted.
+          unless results.size == 2 && (← checks.get) == 2 &&
               ((← events.get).filter (·.stage == .kept)).size == 2 do
             throw <| IO.userError "Core options did not reach the shared incremental tree"
       unless files.all (· == files[0]!) do
@@ -2742,17 +3007,19 @@ Whether a variable gets a value in a counterexample depends on whether its value
 how it is encoded. Through the pipeline without symbolic evaluation, `var x` stays a declaration
 of the passive program, and the counterexample to `x >= 11` still gives `x` a value, without
 `--incremental`, with it, and with every goal walked, while a variable defined from `x` is left
-out. Through the default pipeline, common-subexpression elimination hoists `f(x + 1)` into a
-variable of its own, which the counterexample leaves out, while it reports `x`. -/
+out. Through the default order of `--vcgen symbolic`, common-subexpression elimination hoists
+`f(x + 1)` into a variable of its own, which the counterexample leaves out, while it reports
+`x`. -/
 
 /-- The names each goal's counterexample reports, without `--incremental`, with it,
     and with every goal walked, and the generated names its path declares. -/
 private def modelNames (p : Core.Program)
-    (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none) :
+    (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none)
+    (base : VerifyOptions := VerifyOptions.quiet) :
     IO Unit := do
   for (mode, incremental, walkAll) in
       [("per-obligation", false, false), ("incremental", true, false), ("walked", true, true)] do
-    let options := { VerifyOptions.quiet with incremental }
+    let options := { base with incremental }
     let solver := if walkAll then
         some (Core.IncrementalSolve.coreSMTSolver options.parallelWorkers options
           (axiomProgram := some p) (sendAlone := false))
@@ -2900,7 +3167,62 @@ incremental big: [x@1], generated [$__cse.0]
 walked big: [x@1], generated [$__cse.0]
 -/
 #guard_msgs in
-#eval modelNames (parse hoistedTerm)
+#eval modelNames (parse hoistedTerm) (base := { VerifyOptions.quiet with vcgen := .symbolic })
+
+/-! ### The default order of `--vcgen symexec:per-path`, printed and given back, is the same run
+
+`--display-phases` under `--vcgen symexec:per-path` prints common subexpression elimination as
+`commonSubexprElim:minTreeSize=100000`, the bound that order gives it. That order, given back to
+`--phases` (resolved by `resolvePhases`), runs the same phases as `--vcgen symexec:per-path`:
+`hoistedTerm`, whose terms are small, gets no generated name either way. The same list with a
+bare `commonSubexprElim` is unbounded and names the repeated term `f(x + 1)`. -/
+
+private def perPath : VerifyOptions := { VerifyOptions.quiet with vcgen := .symexec .never }
+
+/-- The default order `--display-phases` prints for `o`, as names. -/
+private def printedOrder (o : VerifyOptions) : List String :=
+  let text := Strata.Core.displayPhasesText { select := "--phases", displayContracts := "" }
+    (Strata.Core.corePipelinePhases o)
+  match (text.splitOn "--phases ")[1]? with
+  | some rest => ((rest.splitOn "\n")[0]!).splitOn ","
+  | none => []
+
+/-- The pipeline `names` resolve to, as `--phases` resolves them under the default options. -/
+private def pipelineOf (names : List String) :
+    Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
+  match Strata.Core.resolvePhases (Strata.Core.nameablePhases VerifyOptions.quiet) names
+      (options := VerifyOptions.quiet) with
+  | .ok ps => (Core.ValidatedPipeline.ofList ps).toOption
+  | .error _ => none
+
+#guard (printedOrder perPath).contains "commonSubexprElim:minTreeSize=100000"
+#guard (printedOrder perPath).contains "symExec:per-path"
+#guard (pipelineOf (printedOrder perPath)).isSome
+
+/--
+info: per-obligation big: [$__sym0_x_0]
+incremental big: [$__sym0_x_0]
+walked big: [$__sym0_x_0]
+-/
+#guard_msgs in
+#eval modelNames (parse hoistedTerm) (base := perPath)
+
+/--
+info: per-obligation big: [$__sym0_x_0]
+incremental big: [$__sym0_x_0]
+walked big: [$__sym0_x_0]
+-/
+#guard_msgs in
+#eval modelNames (parse hoistedTerm) (pipeline := pipelineOf (printedOrder perPath))
+
+/--
+info: per-obligation big: [$__sym0_x_0], generated [$__cse.0]
+incremental big: [$__sym0_x_0], generated [$__cse.0]
+walked big: [$__sym0_x_0], generated [$__cse.0]
+-/
+#guard_msgs in
+#eval modelNames (parse hoistedTerm) (pipeline := pipelineOf ((printedOrder perPath).map
+  fun n => if n.startsWith "commonSubexprElim" then "commonSubexprElim" else n))
 
 /-! ### A goal the solver cannot be told fails alone, inside the walk
 

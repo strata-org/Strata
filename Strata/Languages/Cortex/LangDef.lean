@@ -157,8 +157,8 @@ values of the initial store as the frame's `old` store. -/
     ⟨ρ, entryHeap ρ.factory ρ.store⟩
   terminalCfg := .terminal
   exitingCfg _ := .terminal
-  terminal_no_step _ _ _ := nofun
-  exiting_no_step _ _ _ _ := nofun
+  terminal_no_step _ _ _ h := by cases h with | base h => cases h
+  exiting_no_step _ _ _ _ h := by cases h with | base h => cases h
   getEnv := CConfig.getEnv
   InitEnvWFParamsTy := Core.Logic.InitEnvWFParams
   initEnvWF := CortexInitEnvWF prog.ctx

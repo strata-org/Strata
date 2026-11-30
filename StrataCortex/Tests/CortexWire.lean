@@ -858,7 +858,7 @@ lowers to, verified by symbolic execution. -/
 meta def verifyWire (p : Wire.Program) : IO Unit := do
   let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
   let core ← IO.ofExcept ((toCoreProgram m).mapError (s!"Cortex lowering failed: {·}"))
-  let opts := { Core.VerifyOptions.quiet with symExec := some .default }
+  let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
   let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
   IO.println s!"obligations: {rs.toList.map (·.obligation.label)}"
   for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"

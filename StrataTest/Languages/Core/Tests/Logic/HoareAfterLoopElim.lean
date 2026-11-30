@@ -10,7 +10,7 @@ import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Transform.LoopElimCoreCorrect
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import StrataDDM.Integration.Lean.HashCommands
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 

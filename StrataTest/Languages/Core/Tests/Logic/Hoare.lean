@@ -20,7 +20,7 @@ import Strata.DL.Lambda.LState
 import Strata.DL.Lambda.LStateProps
 import Strata.DL.Imperative.StmtSemanticsProps
 import StrataDDM.Integration.Lean.HashCommands
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 
 /-! # Reading a Core procedure's contract as a Hoare triple
 

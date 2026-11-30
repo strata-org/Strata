@@ -57,11 +57,13 @@ Key definitions: `RootLaws`, `RelLaws`.
 `testCtor fac` keeps values by the model's consistency with the body of the function it
 applies (a tester's body applies the eliminator) and with the concrete evaluator of the function
 that body applies (the eliminator's), whose result `(λ τ₁ … λ τₙ. k) a₁ … aₙ` denotes `k`.
+`ctorNe fac` keeps values because a function of `fac` tells the two sides of the equality apart:
+a tester or a destructor whose applications to the two sides have different values.
 
 Key theorems: `betaNG_laws`, `decEq_laws`, `foldOp_laws`, `liftIte_laws`, `iteSame_laws`,
-`testCtor_laws`, `rwRoot_laws`, `ctorRoot_laws`, `rwBelowWith_rel`, `rwAllWith_normLawT`,
-`rwAllWith_freeVars`, `rwAllWith_ops`, `rwAllWith_typed`, `annGround_ground`,
-`annGround_of_ground`, `annGroundWith_eq`, `annGround_rwBelowWith`. -/
+`testCtor_laws`, `rwRoot_laws`, `ctorNe_laws`, `ctorRoot_laws`,
+`rwBelowWith_rel`, `rwAllWith_normLawT`, `rwAllWith_freeVars`, `rwAllWith_ops`, `rwAllWith_typed`,
+`annGround_ground`, `annGround_of_ground`, `annGroundWith_eq`, `annGround_rwBelowWith`. -/
 
 namespace Core
 namespace DefInline
@@ -1077,13 +1079,140 @@ theorem rwBelowWith_rel {fac : Lambda.Factory CoreLParams}
 
 `rwAll fac` is the bottom-up rewrite at `rwRoot fac`, and `rwAllC fac`, the normalization of the
 constructor fold, the bottom-up rewrite at `ctorRoot fac`, which is `rwRoot fac` followed by
-`iteLit` and so satisfies the root laws by `RootLaws.comp` (`ctorRoot_laws`).  The laws below
-hold for the bottom-up rewrite at any root rewrite satisfying the root laws. -/
+`ctorNe fac` and `iteLit` and so satisfies the root laws by `RootLaws.comp`
+(`ctorRoot_laws`).  The laws below hold for the bottom-up rewrite at any root rewrite satisfying
+the root laws. -/
 
-/-- **The root rewrite of the constructor fold satisfies the root laws**: those of `rwRoot fac`
-    and of `iteLit`, in turn. -/
+/-- An operator that `ctorApart fac a b` finds tells `a` and `b` apart. -/
+private theorem ctorApart_spec {fac : Lambda.Factory CoreLParams} {a b : Expression.Expr}
+    (h : ctorApart fac a b = true) : ∃ t p q, t.freeVars = [] ∧ annGround t = true ∧
+      bodyFold fac (.app valueLoc t a) = some (.boolConst p) ∧
+      bodyFold fac (.app valueLoc t b) = some (.boolConst q) ∧ p ≠ q := by
+  obtain ⟨i, hi, -, h⟩ := by simpa only [Bool.and_eq_true] using Array.any_eq_true.1 h
+  cases ht : testerOp fac.toArray[i] with
+  | none => simp [ht] at h
+  | some t =>
+    simp only [ht, Option.any_some, apartBy, Bool.and_eq_true] at h
+    obtain ⟨hg, h⟩ := h
+    split at h
+    · refine ⟨t, _, _, ?_, hg, ‹_›, ‹_›, by simpa using h⟩
+      unfold testerOp at ht
+      split at ht <;> (try split at ht) <;> cases ht <;> rfl
+    · simp at h
+
+/-- An operator that `fieldsApart fac a b` finds tells `a` and `b` apart. -/
+private theorem fieldsApart_spec {fac : Lambda.Factory CoreLParams} {a b : Expression.Expr}
+    (h : fieldsApart fac a b = true) : ∃ t p q, t.freeVars = [] ∧ annGround t = true ∧
+      closedFold fac (.app valueLoc t a) = some p ∧ closedFold fac (.app valueLoc t b) = some q ∧
+      p.ty = q.ty ∧ LConst.semEq? (max p.depth q.depth) p q = some false := by
+  obtain ⟨tf, -, h⟩ := List.any_eq_true.1 h
+  cases ht : evalOp tf with
+  | none => simp [ht] at h
+  | some t =>
+    simp only [ht, Option.any_some, apartByEval, Bool.and_eq_true] at h
+    obtain ⟨hg, h⟩ := h
+    split at h
+    · simp only [Bool.and_eq_true, beq_iff_eq] at h
+      refine ⟨t, _, _, ?_, hg, ‹_›, ‹_›, h.1, h.2⟩
+      unfold evalOp at ht
+      split at ht <;> (try split at ht) <;> cases ht <;> rfl
+    · simp at h
+
+/-- Two constructor applications that `ctorsApart fac` tells apart are told apart by a ground
+    operator: its applications to them have different values, in every typed store. -/
+private theorem ctorsApart_sep {fac : Lambda.Factory CoreLParams} {F : Expression.Factory}
+    {σ : SemanticStore Expression} {a b : Expression.Expr} (hF : F.factory = fac)
+    (hB : WellFormedSemanticEvalBool (P := Expression) F) (hC : WellFormedStore σ F)
+    (ha : a.AnnGround) (hb : b.AnnGround) (hσa : StoreTypes F σ a) (hσb : StoreTypes F σ b)
+    (h : ctorsApart fac a b = true) : ∃ t : Expression.Expr, t.AnnGround ∧
+      (LExpr.app valueLoc t a).denoteEval F σ ≠ (LExpr.app valueLoc t b).denoteEval F σ := by
+  simp only [ctorsApart, Bool.and_eq_true] at h
+  split at h
+  · obtain ⟨t, p, q, -, hgt, hp, hq, hty, hpq⟩ := fieldsApart_spec h.2
+    have tst : ∀ {c : Expression.Expr} {k : LConst},
+        closedFold fac (.app valueLoc t c) = some k →
+        (LExpr.app valueLoc t c).denoteEval F σ =
+          some (SemValue.ofConst F.model.tcInterp F.model.opInterp k) :=
+      fun hk => (closedFold_eval hF σ hk).trans (LExpr.denoteEval_const (closedFold_wt hk))
+    refine ⟨t, annGround_ground hgt, fun he => ?_⟩
+    rw [tst hp, tst hq] at he
+    letI := F.model.allInhabited
+    exact ofConst_ne_of_semEq (closedFold_wt hp) (closedFold_wt hq) hty hpq (Option.some.inj he)
+  · obtain ⟨t, p, q, htv, hgt, hp, hq, hpq⟩ := ctorApart_spec h.2
+    have hT := annGround_ground hgt
+    have tst : ∀ {c : Expression.Expr} {k : Bool}, c.AnnGround → StoreTypes F σ c →
+        bodyFold fac (.app valueLoc t c) = some (.boolConst k) →
+        (LExpr.app valueLoc t c).denoteEval F σ = some (SemValue.ofBool F.model.tcInterp k) :=
+      fun {c k} hc hcs hk => by
+        have h := (testCtor_laws fac).value (e := .app valueLoc t c) hF hB hC
+          (show LExpr.AnnGround (.app _ _ _) from ⟨hT, hc⟩)
+          (storeTypes_of_freeVars hcs fun p hp => by simpa [LExpr.freeVars, htv] using hp)
+        unfold testCtor at h
+        rw [hk] at h
+        exact h.symm.trans LExpr.denoteEval_boolConst
+    refine ⟨t, hT, fun he => hpq ?_⟩
+    rw [tst ha hσa hp, tst hb hσb hq] at he
+    exact SemValue.ofBool_injective (Option.some.inj he)
+
+/-- **An equality whose sides `apart` tells apart satisfies the root laws** when every pair of
+    sides that `apart` tells apart is told apart by a ground operator, whose applications to them
+    have different values in every typed store: two sides with one value would give its
+    applications to them one value, so the sides, self-typed at one type, have different values
+    of one sort. -/
+private theorem eqFalseWhen_laws {fac : Lambda.Factory CoreLParams}
+    {apart : Expression.Expr → Expression.Expr → Bool}
+    (hsep : ∀ {F : Expression.Factory} {σ : SemanticStore Expression} {a b : Expression.Expr},
+      F.factory = fac → WellFormedSemanticEvalBool (P := Expression) F →
+      WellFormedStore σ F → a.AnnGround → b.AnnGround → StoreTypes F σ a → StoreTypes F σ b →
+      apart a b = true → ∃ t : Expression.Expr, t.AnnGround ∧
+        (LExpr.app valueLoc t a).denoteEval F σ ≠ (LExpr.app valueLoc t b).denoteEval F σ) :
+    RootLaws fac (eqFalseWhen apart) where
+  value {F σ e} hF hB hC hgnd hσ := by
+    unfold eqFalseWhen
+    split
+    · rename_i m a b
+      split
+      · rename_i h
+        obtain ⟨heq, hsome, hap⟩ := h
+        obtain ⟨τ, ha⟩ := Option.isSome_iff_exists.1 hsome
+        have hσa : StoreTypes F σ a :=
+          storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]
+        have hσb : StoreTypes F σ b :=
+          storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]
+        obtain ⟨va, hva, -, hvat⟩ := selfTyped_eval ha hσa
+        obtain ⟨vb, hvb, -, hvbt⟩ := selfTyped_eval (heq ▸ ha) hσb
+        obtain ⟨t, hT, hne⟩ := hsep hF hB hC hgnd.1 hgnd.2 hσa hσb hap
+        have hv : va ≠ vb := by
+          rintro rfl
+          exact hne (app_congr (m := valueLoc) hT hT rfl (hvb.trans hva.symm)).symm
+        exact (LExpr.denoteEval_boolConst (T := CoreLParams)).trans
+          (LExpr.denoteEval_eq_false (T := CoreLParams) hva hvb
+          (Lambda.LSort.toMonoTy_injective (by simp_all)) hv).symm
+      · rfl
+    · rfl
+  ground {e} hg := by
+    unfold eqFalseWhen
+    (repeat' split) <;> first | exact hg | trivial
+  fvars {e p} hp := by
+    unfold eqFalseWhen at hp
+    (repeat' split at hp) <;> first | exact hp | simp [LExpr.freeVars] at hp
+  ops {e o} ho := by
+    unfold eqFalseWhen at ho
+    (repeat' split at ho) <;> first | exact ho | simp [LExpr.getOps] at ho
+  typed {e τ} _ _ hT := by
+    unfold eqFalseWhen
+    (repeat' split) <;> first | exact hT | (cases hT; exact .const rfl)
+
+/-- **An equality of two constructor applications that differ satisfies the root laws**: the
+    tester or destructor that tells the sides apart has applications to them with different
+    values, so the sides have different values. -/
+theorem ctorNe_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac (ctorNe fac) :=
+  eqFalseWhen_laws ctorsApart_sep
+
+/-- **The root rewrite of the constructor fold satisfies the root laws**: those of `rwRoot fac`,
+    of `ctorNe fac` and of `iteLit`, in turn. -/
 theorem ctorRoot_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac (ctorRoot fac) :=
-  (rwRoot_laws fac).comp (iteLit_laws fac)
+  ((rwRoot_laws fac).comp (ctorNe_laws fac)).comp (iteLit_laws fac)
 
 /-- The bottom-up rewrite, at a root rewrite satisfying the root laws, of an expression whose
     substituted form passes `annGround` passes `annGround`. -/

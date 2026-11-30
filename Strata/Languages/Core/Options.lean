@@ -158,24 +158,6 @@ def CheckLevel.ofString? (s : String) : Option CheckLevel :=
 def CheckLevel.options : String :=
   "'minimal' (simple messages), 'minimalVerbose' (detailed messages, one check), or 'full' (both checks, all outcomes)"
 
-/-- How verification conditions are generated: from the loop-free program, `symbolic`
-    (symbolic evaluation, `toCoreProofObligationProgram`, or symbolic execution with `symExec`)
-    or `wp` (the WP phase, the SSA phase, then beta reduction, guard forwarding, the inlining of
-    single-use definitions, dead-definition elimination, guard propagation and the constructor
-    fold repeated until they change nothing, `Core.wpVCGenPhases`); or, by passification of
-    each procedure's control-flow graph (`Imperative.PassiveVCGen`), `uwp` (then weakest
-    preconditions) or `usp` (then strongest postconditions). `uwp` and `usp` lower structured
-    bodies to CFGs, after eliminating their loops, and also accept CFG bodies, which the legacy
-    symbolic evaluator and `wp` reject. `uwp` and `usp` are not yet proved sound (see the
-    transforms documentation), so they run only when selected. Symbolic execution (`symExec`)
-    also handles an acyclic CFG body. -/
-inductive VCGenMode where
-  | symbolic
-  | wp
-  | uwp
-  | usp
-  deriving Repr, DecidableEq, Inhabited
-
 /-- When symbolic execution (`--vcgen symexec`) merges the two branches of an `if` where they meet
     (`SymExec.MergePolicy.ofMode`). -/
 inductive MergeMode where
@@ -202,6 +184,45 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       | some n => if n == 0 then none else some (.pathsAbove n)
       | none => none
     else none
+
+/-- How precondition elimination checks the well-formedness of a procedure's contract: that
+    the preconditions of the partial functions each clause calls hold under the clauses before
+    it. -/
+inductive ContractWFMode where
+  /-- One lemma per check, whose hypotheses are the clauses before it. -/
+  | lemmas
+  /-- One procedure per contract, whose body assumes the clauses in order and asserts each
+      check before the clause it belongs to, so that each clause is written once. It is used
+      only where it gives the verdicts of `lemmas` (`VerifyOptions.effectiveContractWF`). -/
+  | procedure
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The modes by name: `lemmas` and `procedure`. -/
+def ContractWFMode.ofString? : String → Option ContractWFMode
+  | "lemmas" => some .lemmas
+  | "procedure" => some .procedure
+  | _ => none
+
+/-- How verification conditions are generated from the loop-free program, one constructor per
+    prepared pipeline (`corePipelinePhases`): `wp` (the WP phase, the SSA phase, then beta
+    reduction, guard forwarding, the inlining of single-use definitions, dead-definition
+    elimination, guard propagation and the constructor fold repeated until they change nothing,
+    `Core.wpVCGenPhases`), `symbolic` (the legacy symbolic evaluator,
+    `toCoreProofObligationProgram`), or `symexec mode` (symbolic execution on the monadic
+    interpreter, `Core.SymExec`, merging paths as `mode` says); or, by passification of each
+    procedure's control-flow graph (`Imperative.PassiveVCGen`), `uwp` (then weakest
+    preconditions) or `usp` (then strongest postconditions). `uwp` and `usp` lower structured
+    bodies to CFGs, after eliminating their loops, and also accept CFG bodies, which the legacy
+    symbolic evaluator and `wp` reject. `uwp` and `usp` are not yet proved sound (see the
+    transforms documentation), so they run only when selected. Symbolic execution also handles
+    a CFG body, whose loops it cuts at their headers (`cfgLoopElim`). `wp` comes first, so it is the `Inhabited` default. -/
+inductive VCGenMode where
+  | wp
+  | symbolic
+  | symexec (mode : MergeMode)
+  | uwp
+  | usp
+  deriving Repr, DecidableEq, Inhabited
 
 /-- Options controlling the verification pipeline.
     When adding or removing fields, keep `verifyOptionsFlags` and
@@ -295,18 +316,14 @@ structure VerifyOptions where
       together. This bounds both the total path count and the
       evaluation work. Paths with active exit labels are left
       untouched — they skip remaining statements and accumulate at
-      most linearly. Symbolic execution (`symExec`) does not read it: its
+      most linearly. Symbolic execution (`vcgen := .symexec`) does not read it: its
       merging is set by its merge mode (`pathsAbove n`). -/
   pathCap : Option Nat := .none
-  /-- Verification-condition generation mode (`--vcgen`); see `VCGenMode`. -/
-  vcgen : VCGenMode := .symbolic
-  /-- Experimental: `some m` generates obligations by symbolic execution on the monadic
-      interpreter (`Core.SymExec`) instead of the legacy symbolic evaluator, with merge mode `m`:
-      when to merge the two branches of a fork where they meet (`never`, `always`, or above `n`
-      paths; see `MergeMode`). `none` runs the legacy
-      symbolic evaluator. Ignored unless `vcgen` is `.symbolic`; `pathCap` does not apply to
-      symbolic execution. -/
-  symExec : Option MergeMode := none
+  /-- Verification-condition generation mode (`--vcgen`), `wp` unless set; see `VCGenMode`. -/
+  vcgen : VCGenMode := .wp
+  /-- How precondition elimination checks the well-formedness of procedure contracts
+      (`--contract-wf`); see `ContractWFMode` and `effectiveContractWF`. -/
+  contractWF : ContractWFMode := .lemmas
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool
@@ -331,6 +348,19 @@ structure VerifyOptions where
       it holds, so every goal is asked the per-obligation question. Off by default: a solver
       then keeps the axioms earlier goals needed. Set by `--incremental-pruning exact`. -/
   exactPruning : Bool := false
+  /-- With `incremental`, ask a goal that a session answers `unknown` once more on a fresh,
+      non-incremental solver: one more full per-obligation discharge of the goal, each of its
+      solver checks under the same time limit. A goal the session timed out on is asked again
+      only under `freshRetryTimeoutPct`. On by default; `--no-fresh-retry` turns off every
+      retry, `freshRetryTimeoutPct` included. -/
+  freshRetry : Bool := true
+  /-- With `incremental` and `freshRetry`, `some PCT` also asks a goal that a session timed out
+      on once more on a fresh, non-incremental solver, within the goal's time limit
+      `solverTimeout`: every goal a session walks gets `(100 - PCT)%` of it on the session and
+      the retry of a timed out goal `PCT%` (`freshRetrySplit`). A goal sent alone, which no
+      session shares, and a retry of an `unknown` keep the whole limit. `none` by default: a
+      timed out goal is not asked again. Set by `--fresh-retry-timeout PCT`. -/
+  freshRetryTimeoutPct : Option Nat := none
   /-- Extra SMT solver options applied verbatim (as `(set-option :NAME VALUE)`)
       after the built-in solver prelude, so they override it. Populated by
       `--set-option NAME=VALUE` (repeatable). Option names are solver-specific
@@ -395,15 +425,31 @@ def VerifyOptions.default : VerifyOptions := {
 instance : Inhabited VerifyOptions where
   default := .default
 
-/-- The merge mode symbolic execution runs under: the one `symExec` names, `MergeMode.default`
-    when `symExec` is `none` (a pipeline can name the symbolic execution phase without
+/-- The merge mode symbolic execution runs under: the one `vcgen := .symexec mode` names, else
+    `MergeMode.default` (a pipeline can name the symbolic execution phase without
     `--vcgen symexec`). -/
-def VerifyOptions.symExecMode (o : VerifyOptions) : MergeMode := o.symExec.getD .default
+def VerifyOptions.symExecMode (o : VerifyOptions) : MergeMode :=
+  match o.vcgen with
+  | .symexec mode => mode
+  | _ => .default
 
 /-- Whether the default discharge function sends a check to the incremental backend (a live
     solver session) and not to the batch backend (one SMT-LIB file per check). -/
 def VerifyOptions.usesIncrementalBackend (o : VerifyOptions) : Bool :=
   o.incremental && !o.alwaysGenerateSMT
+
+/-- The time limits, in seconds, of a goal's first run and of the fresh retry of a goal that run
+    timed out on, under `freshRetryTimeoutPct := some pct`, as `(first, retry)`. They split
+    `solverTimeout` exactly, `first + retry = solverTimeout`, in whole seconds: `retry` is `pct%`
+    of it, rounded to the nearest second and kept between 1 s and `solverTimeout - 1` s, so that
+    each run has at least 1 s. A limit that cannot be split so, 0 (no limit) or 1 s, or `pct = 0`,
+    gives `(solverTimeout, 0)`: the first run keeps the whole limit and `retry = 0` means that a
+    timed out goal is not asked again. -/
+def VerifyOptions.freshRetrySplit (o : VerifyOptions) (pct : Nat) : Nat × Nat :=
+  let t := o.solverTimeout
+  if pct == 0 || t ≤ 1 then (t, 0) else
+  let retry := max 1 (min ((t * pct + 50) / 100) (t - 1))
+  (t - retry, retry)
 
 def VerifyOptions.quiet : VerifyOptions :=
   { VerifyOptions.default with verbose := .quiet }
@@ -413,6 +459,15 @@ def VerifyOptions.models : VerifyOptions :=
 
 def VerifyOptions.debug : VerifyOptions :=
   { VerifyOptions.default with verbose := .debug }
+
+/-- The way precondition elimination checks procedure contracts: `contractWF`, except that
+    `.procedure` is used only in deductive checking below the full check level, and `.lemmas`
+    everywhere else. The two give the same verdicts there. Elsewhere they differ on a contract
+    whose clauses contradict each other: the procedure assumes the clauses, so its later checks are
+    unreachable, which the bug-finding modes report as failures and the full check level reports
+    as unreachable, while each lemma, whose hypotheses are those clauses, is valid. -/
+def VerifyOptions.effectiveContractWF (o : VerifyOptions) : ContractWFMode :=
+  if o.checkMode == .deductive && o.checkLevel != .full then o.contractWF else .lemmas
 
 end Core
 end

@@ -6,7 +6,7 @@
 
 module
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 
 import Strata.Languages.Core
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
@@ -843,11 +843,11 @@ private theorem falseEns_run (model : Lambda.Interp Core.Factory) :
     ReflTransTrace (StepCFGE Core.Expression (Core.EvalCommandE falseEnsPgm.findProcByString?))
       (.atBlock falseEnsCFG falseEnsCFG.entry (ρ0N model)) []
       (.terminal { ρ0N model with store := σ2N model }) :=
-  .step _ [] _ _ _ ((StepCFGE.fetch falseEns_entry_lookup)) <|
-  .step _ [] _ _ _ (StepCFGE.step_cmd (EvalCmdExtE.cmd_sem
+  .step _ [] _ _ _ ((StepCFGStateE.fetch falseEns_entry_lookup)) <|
+  .step _ [] _ _ _ (StepCFGStateE.step_cmd (EvalCmdExtE.cmd_sem
     (Imperative.EvalCmdE.eval_init_unconstrained (hinitN model) (int0_valueOfTy _)
       (Core.coreEvaluator_WellFormedSemanticEvalVar _)))) <|
-  .step _ [] _ [] _ (StepCFGE.finish) (.refl _)
+  .step _ [] _ [] _ (StepCFGStateE.finish) (.refl _)
 
 /-- The captured `false` literal never holds under a runtime factory over `Core.Factory`:
     it evaluates to `false`. -/

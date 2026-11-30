@@ -218,9 +218,11 @@ by a caller, which is what makes adding one a deliberate act. -/
 def Core.passTermCheck : Core.PipelinePhase :=
   Core.termCheckPipelinePhase
 
-/-- Emit the obligations that a function's preconditions hold at each use. -/
-def Core.passPrecondElim : Core.PipelinePhase :=
-  Core.precondElimPipelinePhase
+/-- Emit the obligations that a function's preconditions hold at each use. A procedure's
+    contract is checked as `options` says (`VerifyOptions.effectiveContractWF`). -/
+def Core.passPrecondElim (options : Core.VerifyOptions := Core.VerifyOptions.default) :
+    Core.PipelinePhase :=
+  Core.precondElimPipelinePhase options.effectiveContractWF
 
 /-- Rewrite each checked sequence operation to its total twin, after `passPrecondElim` has
     emitted its bounds obligation. -/
@@ -394,7 +396,7 @@ def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
     from them, and resolution hands back the phase values this list holds, so a vocabulary
     built from the defaults would run those two under the defaults.
 
-    The same phases are nameable in every mode (`options.vcgen`, `options.symExec`): the
+    The same phases are nameable in every mode (`options.vcgen`): the
     default order, then each phase in `others` it leaves out, each name once. Among these are
     `assertNoCFGBodies`, which `--vcgen symexec` drops, the CFG loop phases
     (`hoistNondetChoices`, `cfgLoopElim`), which only `--vcgen symexec` and `--vcgen usp/uwp`
@@ -591,27 +593,101 @@ def Core.displayPhaseContractsText (phases : List Core.PipelinePhase) : String :
   Core.phaseTable phases
     (consumer := some ("the verification back end", Core.backEndRequiredFacts))
 
-/-- Resolve a list of phase names against the phases `available`, also accepting
-    `assert<Fact>` forms. A caller decides what is nameable: the option-derived
-    pipeline, plus any phase outside it that it is willing to run. An unknown name
-    is a user error. -/
+/-- The merge modes the symbolic execution phase takes in a phase list, as `symExec:MODE`: the
+    modes of `--vcgen symexec:MODE`. -/
+def Core.symExecModeNames : String := "per-path, merged or merge-above:N (N ≥ 1)"
+
+/-- The options common subexpression elimination takes in a phase list, as
+    `commonSubexprElim:minTreeSize=N`. -/
+def Core.cseOptionNames : String :=
+  "minTreeSize=N: run only on a program with an expression whose tree has more than N nodes"
+
+/-- The generators the passive VC phase takes in a phase list, as `passiveVC:GEN`. -/
+def Core.passiveVCGenNames : String := "usp (strongest postconditions) or uwp (weakest preconditions)"
+
+/-- The passive VC phase of `--vcgen usp` or `--vcgen uwp` (`vcgen`), as that order builds it
+    from `options`, with the validation prefixes of the phases before it. -/
+def Core.passPassiveVC (vcgen : Core.VCGenMode)
+    (options : Core.VerifyOptions := Core.VerifyOptions.default) : Option Core.PipelinePhase :=
+  (Core.passiveVCGenPhases { options with vcgen }).find? (·.phase.name == "passiveVC")
+
+/-- Resolve a list of phase spellings against the phases `available`: a phase is found by its
+    `spelling`, which is its name unless it was built with options. Also accepted are
+    `assert<Fact>` forms, and the three families of phases whose options live in the name, when
+    `available` holds a phase of the family: the passive VC phase, `passiveVC` (the one in
+    `available`) or `passiveVC:GEN` (of `--vcgen GEN`, `GEN` being `usp` or `uwp`,
+    `passPassiveVC`); symbolic execution, `symExec` (merging at every join)
+    or `symExec:MODE` (under merge mode `MODE`, `MergeMode.ofString?`, the modes of `--vcgen
+    symexec:MODE`), built from `options`; and common subexpression elimination,
+    `commonSubexprElim` (on every program) or `commonSubexprElim:minTreeSize=N`
+    (`commonSubexprElimPhase (minTreeSize := some N)`). A caller decides what is nameable: the
+    option-derived pipeline, plus any phase outside it that it is willing to run. An unknown name,
+    or options that name nothing, is a user error. -/
 def Core.resolvePhases (available : List Core.PipelinePhase) (requested : List String)
-    (hint : String := "") : Except String (List Core.PipelinePhase) :=
+    (hint : String := "") (options : Core.VerifyOptions := Core.VerifyOptions.default) :
+    Except String (List Core.PipelinePhase) :=
+  let symExecName := Core.phaseName (Core.passSymExec options)
+  let cseName := Core.phaseName Core.passCommonSubexprElim
+  -- A phase of the family named `base`, when `available` holds one: `bare` for `base`, and
+  -- `withOptions o` for `base:o`, an error naming `what` comes after `base:` when that is `none`.
+  let family (nm base : String) (bare : Core.PipelinePhase)
+      (withOptions : String → Option Core.PipelinePhase) (what expected : String) :
+      Option (Except String Core.PipelinePhase) :=
+    if !available.any (Core.phaseName · == base) then none
+    else if nm == base then some (.ok bare)
+    else (nm.dropPrefix? s!"{base}:").map fun o => match withOptions o.toString with
+      | some p => .ok p
+      | none => .error s!"Invalid {what} in '{nm}': after '{base}:' comes {expected}."
+  let passiveVC := available.find? (Core.phaseName · == "passiveVC")
   requested.mapM fun nm =>
-    match available.find? (fun p => Core.phaseName p == nm) with
+    match available.find? (·.spelling == nm) with
     | some p => .ok p
     | none =>
-      match Core.assertPhaseFor nm with
-      | some p => .ok p
-      | none => .error (Strata.Pipeline.unknownPhaseName nm hint)
+      let fromFamily :=
+        family nm cseName Core.passCommonSubexprElim
+          (fun o => ((o.dropPrefix? "minTreeSize=").bind (·.toString.toNat?)).map fun n =>
+            _root_.Core.commonSubexprElimPhase (minTreeSize := some n))
+          "option" Core.cseOptionNames
+        <|> family nm symExecName (Core.passSymExec { options with vcgen := .symexec .default })
+          (fun m => (_root_.Core.MergeMode.ofString? m).map fun mode =>
+            Core.passSymExec { options with vcgen := .symexec mode })
+          "merge mode" Core.symExecModeNames
+        <|> passiveVC.bind fun bare => family nm "passiveVC" bare
+          (fun g => match g with
+            | "usp" => Core.passPassiveVC .usp options
+            | "uwp" => Core.passPassiveVC .uwp options
+            | _ => none)
+          "generator" Core.passiveVCGenNames
+      match fromFamily with
+      | some r => r
+      | none =>
+        match Core.assertPhaseFor nm with
+        | some p => .ok p
+        | none => .error (Strata.Pipeline.unknownPhaseName nm hint)
 
 /-- The text describing the available phases: the default order as a pasteable
-    `--phases` argument, and the phases available but not in that order. -/
+    `--phases` argument, each phase in its `spelling`, so that the order given back to
+    `--phases` runs the same phases, and the phases available but not in that order. -/
 def Core.displayPhasesText (flags : Core.PhaseFlagNames)
     (defaultPhases : List Core.PipelinePhase)
     (extras : List Core.PipelinePhase := []) : String :=
+  let names := (defaultPhases ++ extras).map Core.phaseName
+  let symExecName := Core.phaseName (Core.passSymExec)
+  let cseName := Core.phaseName Core.passCommonSubexprElim
   Strata.Pipeline.displayPhasesText flags "phases" "requires and delivers"
-    (defaultPhases.map Core.phaseName) (extras.map Core.phaseName)
+    (defaultPhases.map (·.spelling)) (extras.map (·.spelling))
+    ++ (if names.contains symExecName then
+          s!"\n\n{symExecName} merges paths at every join; {symExecName}:MODE sets its merge mode, \
+            MODE being {Core.symExecModeNames}."
+        else "")
+    ++ (if names.contains cseName then
+          s!"\n\n{cseName} runs on every program; {cseName}:minTreeSize=N runs only on a program \
+            with an expression whose tree has more than N nodes."
+        else "")
+    ++ (if names.contains "passiveVC" then
+          "\n\npassiveVC:usp derives the verification conditions by strongest postconditions, \
+            passiveVC:uwp by weakest preconditions."
+        else "")
 
 /-- Front-end phase: any translation from a source language to Core may
     introduce over-approximations. Until front-ends can validate models or

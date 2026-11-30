@@ -55,10 +55,10 @@ def rewriteOrder (vcgen : String) : IO String := do
   return ",".intercalate ((names.splitOn ",").flatMap fun n =>
     if n == "betaReduce" then [n, "contextualRewrite"] else [n])
 
-/-- Verifies `src` three times under `--vcgen vcgen` with the phase after `betaReduce`
-    (`rewriteOrder`), returning the last run's verdict line,
-    its `ContextualRewrite.skippedLarge` statistic line, and the fastest `contextualRewrite`
-    time in milliseconds. -/
+/-- Verifies `src` three times with the default order of `--vcgen vcgen` and the phase after
+    `betaReduce` (`rewriteOrder`; `--vcgen` itself is refused with `--phases`), returning the
+    last run's verdict line, its `ContextualRewrite.skippedLarge` statistic line, and the fastest
+    `contextualRewrite` time in milliseconds. -/
 def timedPhase (src : String) (vcgen : String := "symexec") : IO (String × String × Nat) := do
   unless ← strataLaurelExe.pathExists do
     throw <| IO.userError s!"{strataLaurelExe} has not been built; run `lake build`."
@@ -72,8 +72,7 @@ def timedPhase (src : String) (vcgen : String := "symexec") : IO (String × Stri
   for i in [0:3] do
     let r ← IO.Process.output
       { cmd := strataLaurelExe.toString,
-        args := #["verify", "--vcgen", vcgen, "--phases", phases, "--profile",
-          file.toString] }
+        args := #["verify", "--phases", phases, "--profile", file.toString] }
     let some ms := phaseMillis r.stdout
       | IO.FS.removeDirAll dir
         throw <| IO.userError

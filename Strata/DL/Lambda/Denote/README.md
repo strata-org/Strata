@@ -30,6 +30,8 @@ and `callOfLFunc` more generally
 - `LExprDenoteConsts.lean` - typing facts about constants, and the equations
 and laws of their values (`constVal`) and denotations (`denoteConst`)
 - `LExprDenoteEq.lean` - proof of soundness of equality check `eql`
+- `LExprDenoteCongr.lean` - terms with the same types and denotations (`LExpr.TypesAs`,
+`LExpr.Same`): terms equal up to metadata, and terms rebuilt from such parts
 - `LExprDenoteCompute.lean` - forms of the `Denotes` rules that compute the
 value of a concrete expression, and the `denotes` tactic that applies them
 - `LExprResolveAnnotated.lean` - proof that `LExpr.resolve` produces

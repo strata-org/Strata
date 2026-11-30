@@ -55,6 +55,16 @@ inductive ModelValidation where
       passed through, never promoted. -/
   | markersOnPath (guards : List (List Expression.Expr))
 
+/-- **Where an assertion of a phase's output comes from**, by its label and metadata: the same
+    assertion of the input (`same`), another one (`of a`: a copy the phase made, such as an
+    inlined call site's, under a new label or metadata), or none (`generated a`: a check the
+    phase adds, such as a well-formedness lemma or a loop invariant's check, reported under `a`
+    and never on the line of an assertion of the input). -/
+inductive AssertOrigin where
+  | same
+  | of (a : Imperative.AssertId Expression)
+  | generated (a : Imperative.AssertId Expression)
+
 /-- A phase in the verification pipeline. Each phase determines per-obligation
     whether its models need validation, based on whether the obligation is
     in the path of something abstracted by this phase. -/
@@ -87,6 +97,33 @@ structure AbstractedPhase where
       diagnostics (e.g. "precondition 'nat'"). Returns `none` when the
       label does not belong to this phase. -/
   getAssertDescription : String → Option String := fun _ => none
+  /-- Where each assertion of this phase's output comes from (`AssertOrigin`). A phase that
+      keeps every assertion as it is leaves the default, `none`; one that copies, renames or
+      adds assertions says which input assertion each output assertion stands for, so that
+      results are reported under the assertion the user wrote. -/
+  origin : Option (Imperative.AssertId Expression → AssertOrigin) := none
+  /-- The assertions of the input program that this phase removes, given the input and output
+      programs, such as an assertion no execution reaches or one its path condition already
+      implies. A removed assertion has no result of its own and contributes a proved result:
+      the phase's correctness theorem states that the input's assertions hold whenever the
+      output's do, which covers the assertions it removes. The entry adds that result and
+      replaces none: when the output keeps another check under the same identifier (a copy
+      per path or per context, or two checks a program builds with the same label and
+      metadata), that check's own results still stand. -/
+  dropped : (input output : Program) → List (Imperative.AssertId Expression) := fun _ _ => []
+
+/-- **The phase's origin map keeps every assertion's id**: it maps each assertion to itself, as
+    the same one (`same`) or as a check the phase generated under its own id (`generated a`).
+    Such a map never ties a result to another assertion, so a reported line is named by its
+    results' own id. -/
+@[expose] def AbstractedPhase.KeepsIds (p : AbstractedPhase) : Prop :=
+  ∀ o, p.origin = some o → ∀ a, o a = .same ∨ o a = .generated a
+
+/-- **Whether the phase removes `a`**: `a` is among its `dropped` assertions, matched by
+    `AssertId.sameCheck`. -/
+@[expose] def AbstractedPhase.drops (p : AbstractedPhase) (input output : Program)
+    (a : Imperative.AssertId Expression) : Bool :=
+  (p.dropped input output).any (·.sameCheck a)
 
 /-- The phase, validating models against `input`, the program it was given, when it has
     such a validation (`getValidationOn`). -/
@@ -352,6 +389,11 @@ structure PipelinePhase where
       `unavailable`: lifting stops at this phase. -/
   buildBackLink : Program → Program → RuntimeBackLink :=
     fun _ _ => .unavailable phase.name
+  /-- How a phase list (`--phases`, `--display-phases`) spells this phase: its name, followed by
+      the options it was built with when the name alone selects another variant of the phase,
+      such as `commonSubexprElim:minTreeSize=N`. A phase list is resolved by matching its
+      entries against these spellings. -/
+  spelling : String := phase.name
   /-- Facts that must hold on the input program for this phase to run. -/
   requires    : ProgramFactSet := factSet![]
   /-- Facts guaranteed to hold on the output program. -/
@@ -400,10 +442,12 @@ structure PipelinePhase where
 def modelPreservingPipelinePhase (name : String)
     (t : Program → Transform.CoreTransformM (Bool × Program))
     («requires» establishes preserves : ProgramFactSet := factSet![])
-    (maintainsIdentPrefixes : Bool := false) : PipelinePhase where
+    (maintainsIdentPrefixes : Bool := false)
+    (origin : Option (Imperative.AssertId Expression → AssertOrigin) := none) : PipelinePhase where
   transform := t
   phase.name := name
   phase.getValidation _ := .modelPreserving
+  phase.origin := origin
   requires := requires
   establishes := establishes
   preserves := preserves
@@ -435,7 +479,9 @@ private def assertFailure (f : ProgramFact) (p : Program) : Strata.Message :=
     match cfgProc with
     | some (name, md) => md.toDiagnostic s!"❌ Expected every procedure body to be \
         structured, but found procedure {name} with a CFG body. To verify it, pass \
-        --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp)."
+        `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved \
+        sound). The whole program is refused unless `--procedures` names only procedures \
+        that neither have a CFG body nor call one, directly or indirectly."
     | none => generic
   | .noLambdas =>
     match p.firstLiveLambda? with

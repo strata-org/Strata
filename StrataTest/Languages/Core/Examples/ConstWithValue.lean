@@ -41,23 +41,6 @@ procedure P() {
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: x_value
-Property: assert
-Obligation:
-true
-
-Label: y_value
-Property: assert
-Obligation:
-true
-
-Label: b_value
-Property: assert
-Obligation:
-true
-
 ---
 info:
 Obligation: x_value
@@ -120,17 +103,6 @@ procedure bounded(n : int, out r : int)
 /--
 info: [Strata.Core] Type checking succeeded.
 
-
-VCs:
-Label: r_bounded
-Property: assert
-Assumptions:
-n_pos: int.ge(n@1, 0)
-<label_ite_cond_true: int.le(n, 10)>: if int.le(n@1, 10) then int.le(n@1, 10) else true
-<label_ite_cond_false: !(int.le(n, 10))>: if if int.le(n@1, 10) then false else true then if int.le(n@1, 10) then false else true else true
-Obligation:
-int.le(if int.le(n@1, 10) then n@1 else 10, 10)
-
 ---
 info:
 Obligation: r_bounded
@@ -158,13 +130,6 @@ procedure P() {
 
 /--
 info: [Strata.Core] Type checking succeeded.
-
-
-VCs:
-Label: x_value
-Property: assert
-Obligation:
-x == 5
 
 ---
 info:

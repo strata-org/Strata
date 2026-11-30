@@ -229,7 +229,7 @@ def interpretEntries (program : LaurelProgram) (fuel : Nat := 10000)
   if copyDiags.any (·.kind != .warning) then
     throw s!"Laurel to Cortex translation failed: {copyDiags.map (·.message)}"
   let (resolved, model) ← if !changed then pure (resolved, model) else
-    let again := resolveWithInferredThrows copied
+    let again := resolve copied (some model)
       (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
       (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
     if again.errors.any (·.kind != .warning) then

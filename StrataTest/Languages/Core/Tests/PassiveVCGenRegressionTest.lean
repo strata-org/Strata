@@ -318,7 +318,7 @@ Result: ✅ pass
 #eval verify mixed (mode := .symbolic) (procs := some ["S"])
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify mixed (mode := .symbolic) (procs := some ["Q"])
@@ -624,7 +624,7 @@ cfg entry {
     [Core.VerifyOptions.quiet, { Core.VerifyOptions.quiet with vcgen := .wp },
      { Core.VerifyOptions.quiet with vcgen := .uwp },
      { Core.VerifyOptions.quiet with vcgen := .usp },
-     { Core.VerifyOptions.quiet with symExec := some .default }]
+     { Core.VerifyOptions.quiet with vcgen := .symexec .default }]
   let all := (modes.flatMap names).eraseDups
   modes.filterMap fun o =>
     let ns := names o
@@ -939,16 +939,17 @@ Result: ✅ pass
 /-! ## The default generators refuse a CFG body
 
 `--vcgen symbolic` and `--vcgen wp` do not fall back to another generator on a CFG
-body: they report it, with the advice to pass `--vcgen symexec` or `--vcgen usp`. -/
+body: they report it, with the advice to pass `--vcgen symexec`, `--vcgen usp` or
+`--vcgen uwp`. -/
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify gotoPgm (mode := .symbolic)
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify gotoPgm (mode := .wp)
@@ -1333,7 +1334,7 @@ spec { ensures [s_post]: (int.ge(b, a)); }
 #end
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify callsCfg (mode := .symbolic) (procs := some ["S"])
@@ -1901,7 +1902,7 @@ info: [(c_bad, other), (d_bad, other), (e_ok, pass)]
 #guard_msgs in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
-    [{ Core.VerifyOptions.quiet with symExec := some .default },
+    [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
      { Core.VerifyOptions.quiet with vcgen := .usp }]
   for o in modes do
     let r ← Strata.Core.verify tempClash (options := o)
@@ -1944,7 +1945,7 @@ info: [(si_bad, other), (sc_bad, other)]
 #guard_msgs in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
-    [{ Core.VerifyOptions.quiet with symExec := some .default },
+    [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
      { Core.VerifyOptions.quiet with vcgen := .usp },
      { Core.VerifyOptions.quiet with vcgen := .uwp }]
   for o in modes do
@@ -2004,7 +2005,7 @@ info: [($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_p
 #guard_msgs in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
-    [{ Core.VerifyOptions.quiet with symExec := some .default },
+    [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
      { Core.VerifyOptions.quiet with vcgen := .usp },
      { Core.VerifyOptions.quiet with vcgen := .uwp }]
   for o in modes do

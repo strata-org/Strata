@@ -965,8 +965,8 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
             if/loop guard; run nondetElim before symbolic evaluation."
         | .cfg _ _ =>
           some s!"procedure '{proc.header.name.1}' has a CFG body; symbolic \
-            evaluation supports only structured bodies. Pass --vcgen symexec (for an \
-            acyclic one) or --vcgen usp (or uwp) to verify it."
+            evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, \
+            or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound)."
         | .abstract => none)
     | _ => none) with
   | some msg => throw (Message.fromString s!"toCoreProofObligationProgram: {msg}")
@@ -1038,7 +1038,7 @@ private def symExecMaxPaths : Nat := 10000
     metadata. The per-path results of a marked check are grouped together even without a source
     range (`vcResultGroupKey`); for an unmarked one, label and metadata name several checks, so
     each result is kept apart. -/
-private def onlyCheckField : MetaDataElem.Field Expression := .label "symExecOnlyCheck"
+private def onlyCheckField : MetaDataElem.Field Expression := MetaData.onlyCheck
 
 /-- Whether `md` carries the mark (`onlyCheckField`). -/
 private def isOnlyCheck (md : MetaData Expression) : Bool :=
@@ -2274,21 +2274,20 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
-  let cfgCheck := if options.symExec.isSome && options.vcgen == .symbolic then []
-    else [ProgramFact.assertPhase .noCFGBodies]
+  let symExecCFG := options.vcgen matches .symexec _
+  let cfgCheck := if symExecCFG then [] else [ProgramFact.assertPhase .noCFGBodies]
   -- The filter runs before `assertNoCFGBodies`, so a caller naming structured
   -- procedures to verify is not refused for an excluded CFG body.
   -- Under `--vcgen symexec` the loops of CFG bodies are cut at their headers before call
   -- elimination, so every later phase sees acyclic CFG bodies. The choices of
   -- nondeterministic `goto`s in CFG loops are declared at the entry before type checking,
   -- which rejects a declaration on a cycle.
-  let symExecCFG := options.symExec.isSome && options.vcgen == .symbolic
   let hoistChoices := if symExecCFG then [hoistNondetChoicesPipelinePhase] else []
   let cutCFGLoops := if symExecCFG then [cfgLoopElimPipelinePhase] else []
   hoistChoices ++ [typeCheckPipelinePhase options (moreFns := moreFns)] ++ filterPhases ++
     cfgCheck ++ cutCFGLoops ++
-    [callElimPipelinePhase, termCheckPipelinePhase, precondElimPipelinePhase,
-      seqTotalizePipelinePhase]
+    [callElimPipelinePhase, termCheckPipelinePhase,
+      precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase]
     ++ postFilterPhases ++ [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase]
 
 /-- Symbolic-evaluation pipeline phase: partially evaluates the program into
@@ -2366,7 +2365,13 @@ def symExecPipelinePhase
     (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
   -- Its output's only procedure is the obligation procedure, whose body is structured, so it
   -- establishes `noCFGBodies` for the CFG bodies it accepts.
-  modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
+  -- A phase list spells the phase with the merge mode it runs under, unless that is the
+  -- default (`merged`), which the bare name selects.
+  let spelling := match policy, options.vcgen with
+    | none, .symexec .never => "symExec:per-path"
+    | none, .symexec (.pathsAbove k) => s!"symExec:merge-above:{k}"
+    | _, _ => "symExec"
+  let p := modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
     (requires := ProgramFactSet.ofList SymExec.symExecRequires)
     (establishes := if policy.isNone && options.symExecMode == .never then
         factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
@@ -2384,6 +2389,7 @@ def symExecPipelinePhase
           fun err => { err with message := s!"❌ Symbolic execution error.\n{err.message}" })
       modify fun σ => { σ with statistics := σ.statistics.merge stats }
       return (true, prog')
+  { p with spelling }
 
 /-- The passive VC pipeline phase (`--vcgen uwp/usp`): each procedure that is not an
     obligation unit becomes an obligation procedure (`PassiveVC.passiveVCProgram`), whose
@@ -2410,6 +2416,9 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
         Strata.Message.fromString s!"❌ Passive VC generation error.\n{err}")
     return (true, prog')
   phase.name := "passiveVC"
+  -- A phase list spells the phase with its generator, so that the order `--display-phases`
+  -- prints under `--vcgen uwp`, given back to `--phases`, runs `uwp`.
+  spelling := if vcMode == .uwp then "passiveVC:uwp" else "passiveVC:usp"
   phase.validationPrefixes := [PassiveVCGen.joinResetLabel]
   -- A result resting on a reset at a join (a variable written different lambdas
   -- on different paths) is not about the program, so it is not reported as definite.
@@ -2446,7 +2455,7 @@ def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     -- CFG loop elimination comes before call elimination, so that the program its
     -- validation replays a model through still has its calls, whose callees replay runs.
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
-     precondElimPipelinePhase, seqTotalizePipelinePhase] ++ postFilterPhases ++
+     precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++ postFilterPhases ++
     [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
      genOpaqueTypeParamsPipelinePhase,
      monomorphizeFunctionsPipelinePhase,
@@ -2474,12 +2483,15 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
     copy. -/
 def symExecPerPathCSETreeSize : Nat := 100000
 
-/-- The full pipeline phases for program-to-program transforms, including
-    type checking, symbolic evaluation, and common subexpression elim.
-    CSE runs after symbolic evaluation to extract common
-    subexpressions introduced by partial evaluation inlining; it is
-    model-preserving (a pipeline that omits it is still sound,
-    though solver outcomes may differ on individual obligations). -/
+/-- The full pipeline phases for program-to-program transforms: type checking, the transforms
+    before VC generation, and the VC generation phases of `options.vcgen`. Under `--vcgen wp`,
+    the default, these are the declaration, WP and SSA phases, the rewrite loop and beta
+    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, then common
+    subexpression elimination when paths never merge. Under `--vcgen symbolic`, they are symbolic evaluation, beta
+    reduction and common subexpression elimination; CSE runs after symbolic evaluation to
+    extract common subexpressions introduced by partial evaluation inlining; it is
+    model-preserving (a pipeline that omits it is still sound, though solver outcomes may differ
+    on individual obligations). -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
@@ -2487,25 +2499,25 @@ def corePipelinePhases
   -- both in one namespace: the last phase renames such variables apart (`varsNotFunctions`).
   (match options.vcgen with
   | .usp | .uwp => passiveVCGenPhases options moreFns
-  | .symbolic | .wp =>
+  | .symbolic | .wp | .symexec _ =>
     transformPipelinePhases options moreFns
       ++ preSymbolicEvalPipelinePhases
       ++ (match options.vcgen with
+          -- Under `never`, CSE runs only on a program with an expression whose tree has more
+          -- than `symExecPerPathCSETreeSize` nodes (a value that copies itself, such as
+          -- `r := r + r` repeated). When paths can merge (`always`, `pathsAbove`) it does not
+          -- run: the explorer names each merged value at its join, and its output declares
+          -- those names, which CSE's `noInits` excludes.
+          | .symexec mode =>
+            if mode == .never then
+              [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+                commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
+                lambdaLiftPipelinePhase]
+            else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+              lambdaLiftPipelinePhase]
           | .symbolic =>
-            if options.symExec.isSome then
-              -- Under `never`, CSE runs only on a program with an expression whose tree has
-              -- more than `symExecPerPathCSETreeSize` nodes (a value that copies itself, such
-              -- as `r := r + r` repeated). When paths can merge (`always`, `pathsAbove`) it
-              -- does not run: the explorer names each merged value at its join, and its output
-              -- declares those names, which CSE's `noInits` excludes.
-              if options.symExecMode == .never then
-                [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-                  commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
-                  lambdaLiftPipelinePhase]
-              else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-                  lambdaLiftPipelinePhase]
-            else [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
-                  commonSubexprElimPhase, lambdaLiftPipelinePhase]
+            [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
+              commonSubexprElimPhase, lambdaLiftPipelinePhase]
           -- CSE requires `noInits`, which the SSA phase does not establish. The rewrite loop
           -- beta-reduces procedure bodies; `betaReducePipelinePhase` reduces the other
           -- declarations (function bodies, axioms).

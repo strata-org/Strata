@@ -86,6 +86,16 @@ structure TranslateState where
       `UserDefined` name matching one of these lowers to a Core free type
       variable rather than a nullary type constructor. -/
   typeParams : List String := []
+  /-- Whether a `UserDefined` composite or constrained type, or a type `$Any…` of the Cortex
+      translation, lowers to the nullary type of its name, and an array type to `Array` without
+      a diagnostic. The translation to Core supports none of them, so one that reaches it is an
+      error there; the Cortex translation keeps them and sets this. With it, a type that names a
+      coroutine is reported as a coroutine, which the Cortex translation does not support. -/
+  keepUserTypes : Bool := false
+  /-- The names of the composite and constrained types of the program, under `keepUserTypes`. A
+      `UserDefined` type that resolution synthesized without an id (the type argument of an
+      implicit cast it inserts) and that has one of these names is kept as that type. -/
+  keptTypeNames : Std.HashSet String := {}
   /-- Diagnostics that indicate the Core program should not be processed further.
       When non-empty, the produced Core program is suppressed. Each entry records
       why the program was deemed invalid so that if no other diagnostics explain
@@ -162,7 +172,7 @@ def translateType (ty : HighTypeMd) : TranslateM LMonoTy := do
   | .TSet elementType => return Core.mapTy (← translateType elementType) LMonoTy.bool
   | .TArray elementType =>
     let d := diagnosticFromSource ty.source "arrays are not yet supported by the translation to Core" MessageKind.notYetImplemented
-    unless (← get).coreDiagnostics.contains d do emitCoreDiagnostic d
+    unless (← get).keepUserTypes || (← get).coreDiagnostics.contains d do emitCoreDiagnostic d
     return .tcons "Array" [← translateType elementType]
   | .TMap keyType valueType => return Core.mapTy (← translateType keyType) (← translateType valueType)
   | .UserDefined name =>
@@ -196,7 +206,21 @@ def translateType (ty : HighTypeMd) : TranslateM LMonoTy := do
       | some (.opaqueType ot) =>
         let args ← ot.typeArgs.mapM (fun _ => freshTVar)
         return .tcons ot.name.text args
-      | _ => do
+      | entry => do
+        -- The Cortex translation keeps composite and constrained types, and the type `$Any…`
+        -- of every raised value.
+        let keptNames := (← get).keptTypeNames
+        let kept := match entry with
+          | some (.constrainedType _) | some (.compositeType _) => true
+          | none => name.text.startsWith "$Any" ||
+              (name.uniqueId.isNone && keptNames.contains name.text)
+          | _ => name.text.startsWith "$Any"
+        if (← get).keepUserTypes && kept then return .tcons name.text []
+        -- The Cortex translation does not translate coroutines, which also name types.
+        if let (true, some (.coroutineType _)) := ((← get).keepUserTypes, entry) then
+          let d := diagnosticFromSource ty.source s!"Cortex does not support the coroutine '{name}'" MessageKind.notYetImplemented
+          unless (← get).coreDiagnostics.contains d do emitCoreDiagnostic d
+          return .tcons name.text []
         -- Resolution should already have emitted a diagnostic, so surface the
         -- unresolved-composite error.
         emitCoreDiagnostic (diagnosticFromSource ty.source s!"UserDefined type {name} could not be resolved to a composite or datatype" MessageKind.strataBug)

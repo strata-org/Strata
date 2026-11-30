@@ -690,6 +690,7 @@ def Core.lambdaLiftIfNeededPipelinePhase : Core.PipelinePhase :=
       [Core.NameMangling.liftedLambdaPrefix, Core.spuriousModelsLabel] p
       (Core.LambdaLift.runIfNeeded p)
     phase := { Core.lambdaLiftPipelinePhase.phase with name := "lambdaLiftIfNeeded" }
+    spelling := "lambdaLiftIfNeeded"
     establishes_ok := by unproved_contract
     preserves_ok := by unproved_contract }
 

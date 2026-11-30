@@ -20,7 +20,7 @@ Unrolling must not prove them. -/
 meta section
 namespace Strata
 
-private def opts : Core.VerifyOptions := Core.VerifyOptions.quiet
+private def opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen := .symbolic }
 
 /-- The phases of a pipeline for programs whose checks are top-level lemmas, with or
     without unrolling. Type checking runs first, then the entry facts the later phases

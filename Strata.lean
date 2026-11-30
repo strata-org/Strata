@@ -29,8 +29,10 @@ import Strata.Util.Worklist
 import Strata.Util.WorklistProps
 
 /- Strata Languages -/
-import Strata.Languages.Core.BitVecEvalProps
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.SeqEvalProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.InstExprTyping
 import Strata.Languages.Core.FactoryWF
@@ -133,6 +135,7 @@ import Strata.Languages.Core.IncrementalSolveCorrect
 import Strata.Languages.Core.DeclFormulas
 import Strata.Languages.Core.ObligationExtractionProps
 import Strata.Languages.Core.ProgramFact
+import Strata.Languages.Core.ProgramChecks
 import Strata.Languages.Core.ProgramFactProps
 import Strata.Languages.Core.ProgramFactSet
 import Strata.Languages.Core.ProgramFactSetProps
@@ -255,8 +258,11 @@ import Strata.Transform.WP.WPCorePrefix
 import Strata.Transform.EqualitySimplificationCorrect
 import Strata.Transform.FoldAxiomsEntry
 
--- Contextual rewriting: rewrites each goal under the facts on its path.
+-- Contextual rewriting: rewrites each goal under the facts on its path; its engine is sound.
 import Strata.Transform.ContextualRewrite
+import Strata.Transform.ContextualRewrite.EngineCorrect
+import Strata.Transform.ContextualRewrite.RulesCorrect
+import Strata.DL.Lambda.Denote.LExprDenoteCongr
 
 /- The monadic interpreter: the monad-generic engine, its soundness and completeness against
    the reference event semantics, Core's instantiation, the `EvalM`
@@ -373,6 +379,8 @@ import Strata.DL.Lambda.LExprEvalSound
 import Strata.DL.Lambda.TypeFactoryWF
 import Strata.DL.Lambda.LExprTypeEnvProps
 import Strata.DL.Lambda.DatatypeFactoryWFProps
+import Strata.DL.Lambda.TypeFactoryElimProps
+import Strata.DL.Lambda.TypeFactoryTesterProps
 import Strata.DL.Lambda.KnownTypesProps
 import Strata.Util.HListProps
 import Strata.Util.HMapsProps
