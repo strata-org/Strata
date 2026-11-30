@@ -28,7 +28,7 @@ public section
     distinct values; a declaration without a value constrains nothing. -/
 @[expose] def PathConditionEntry.Holds {P : PureExpr} [HasBool P] (f : P.Factory)
     (σ : SemanticStore P) : PathConditionEntry P → Prop
-  | .assumption _ e => P.eval f σ e = some (HasBool.ttVal f)
+  | .assumption _ e _ => P.eval f σ e = some (HasBool.ttVal f)
   | .varDecl x _ (.det e) => ∃ v, P.eval f σ e = some v ∧ σ x = some v
   | .varDecl _ _ .nondet => True
   | .distinct _ es => ∃ vs, es.mapM (P.eval f σ) = some vs ∧ vs.Nodup

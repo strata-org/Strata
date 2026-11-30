@@ -207,7 +207,7 @@ def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams)
   | .set x (.det e) md => collectPrecondAssertCmds F e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
   | .assert l e md => collectPrecondAssertCmds F e s!"assert_{l}" md mark
-  | .assume l e md => collectPrecondAssertCmds F e s!"assume_{l}" md mark
+  | .assume l e md => collectPrecondAssertCmds F e s!"assume_{l}" md.eraseAssumedChecks mark
   | .cover l e md => collectPrecondAssertCmds F e s!"cover_{l}" md mark
 
 /-- The assertions of `collectCmdPrecondAssertCmds`, as statements. -/

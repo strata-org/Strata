@@ -294,7 +294,7 @@ private def yv (k : Nat) : Expression.Expr := .fvar default ⟨s!"y{k}", ()⟩ (
 /-- The obligation with the `n` assumptions `y_k == y_k` and the goal `y0 == 1`. -/
 private def manyReads (n : Nat) : ProofObligation Expression :=
   { label := "t", property := .assert,
-    assumptions := [(List.range n).map fun k => .assumption "a" (.eq default (yv k) (yv k))],
+    assumptions := [(List.range n).map fun k => .assumption "a" (.eq default (yv k) (yv k)) #[]],
     obligation := .eq default (yv 0) (.intConst default 1), metadata := {} }
 
 /-- The evaluation fuel of the VC check below, ample for the 3200 assumptions. -/

@@ -37,8 +37,8 @@ theorem PathConditionEntry.fastEq_eq
   cases a <;> cases b <;>
     simp only [PathConditionEntry.fastEq, Bool.and_eq_true, Bool.false_eq_true] at h
   case assumption.assumption =>
-    obtain ⟨h1, h2⟩ := h
-    rw [ptrFastEq_eq h1, ptrFastEq_eq h2]
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    rw [ptrFastEq_eq h1, ptrFastEq_eq h2, ptrFastEq_eq h3]
   case varDecl.varDecl =>
     obtain ⟨⟨h1, h2⟩, h3⟩ := h
     rw [ptrFastEq_eq h1, ptrFastEq_eq h2, ptrFastEq_eq h3]

@@ -789,7 +789,7 @@ def formatProofObligationWith (unread : Option (Std.HashSet String))
       if definitionFmt.isEmpty then f!""
       else f!"\nDefinitions:\n{Std.Format.joinSep definitionFmt "\n"}"
   let assumptionFmt := flatEntries.filterMap fun
-    | .assumption label expr => some f!"{label}: {Core.formatExprs [expr]}"
+    | .assumption label expr _ => some f!"{label}: {Core.formatExprs [expr]}"
     | _ => none
   let assumptionLine := if assumptionFmt.isEmpty then f!""
                         else f!"\nAssumptions:\n{Std.Format.joinSep assumptionFmt "\n"}"
@@ -921,8 +921,8 @@ def evalProgramDecls (options : VerifyOptions) (program : Program)
     first, then its `assert` or `cover`. -/
 private def deferredBlock (ob : Imperative.ProofObligation Expression) : List Statement :=
   let assumes := ob.assumptions.reverse.flatten.filterMap fun
-    | .assumption label e =>
-      some (Imperative.Stmt.cmd (CmdExt.cmd (Imperative.Cmd.assume label e ob.metadata)))
+    | .assumption label e md =>
+      some (Imperative.Stmt.cmd (CmdExt.cmd (Imperative.Cmd.assume label e md)))
     | _ => none
   assumes ++ [Imperative.Stmt.cmd (CmdExt.cmd ob.toCheckCmd)]
 
@@ -1195,11 +1195,11 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
   -- (`exitReorderPgm` checks it with paths kept apart and merged).
   let counts := checkCounts program
   let (_, _, _, procBlocks, stats) ← program.decls.foldlM
-    (fun (acc : Array (String × Expression.Expr) × Nat × Nat × Array (Nat × List Statement) ×
-        Statistics) d =>
+    (fun (acc : Array (String × Expression.Expr × MetaData Expression) × Nat × Nat ×
+        Array (Nat × List Statement) × Statistics) d =>
       let (axioms, nDistinct, idx, blocks, stats) := acc
       match d with
-      | .ax a _ => pure (axioms.push (toString a.name, a.e), nDistinct, idx, blocks, stats)
+      | .ax a md => pure (axioms.push (toString a.name, a.e, md), nDistinct, idx, blocks, stats)
       | .distinct .. => pure (axioms, nDistinct + 1, idx, blocks, stats)
       -- An abstract procedure has no body to check, and call elimination has removed every call
       -- to it, so it is skipped.
@@ -1238,13 +1238,14 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
             "SymExec.mergesRefused" r.mergesRefused
           -- One tree-shaped block per procedure (each assumption written once, on the tree
           -- edge that introduces it), plus one block per unreached check.
-          let axAssumes := axioms.toList.map fun (l, e) => Statement.assume l e #[]
+          let axAssumes := axioms.toList.map fun (l, e, md) => Statement.assume l e md
           let tree := if r.obligations.isEmpty then [] else [axAssumes ++ r.treeStmts]
           let procBlocks := tree ++ r.unreached.map (symExecBlock axAssumes)
           pure (axioms, nDistinct, idx + 1,
             blocks ++ (procBlocks.map (nDistinct, ·)).toArray, stats)
       | _ => pure (axioms, nDistinct, idx, blocks, stats))
-    ((#[] : Array (String × Expression.Expr)), 0, 0, (#[] : Array (Nat × List Statement)), stats)
+    ((#[] : Array (String × Expression.Expr × MetaData Expression)), 0, 0,
+      (#[] : Array (Nat × List Statement)), stats)
   let oblProgram ← scopedObligationProgram program decls distincts
     (lemmaBlocks ++ procBlocks.toList)
   -- Lemma blocks are few and small next to the procedures' trees, so collecting their prefixes
@@ -2406,7 +2407,7 @@ def seedExprs (assumptions : Imperative.PathConditions Expression)
   for pc in assumptions do
     for entry in pc do
       match entry with
-      | .assumption label e => if !axiomSet.contains label then acc := acc.push e
+      | .assumption label e _ => if !axiomSet.contains label then acc := acc.push e
       | .varDecl _ _ (.det e) => acc := acc.push e
       | .varDecl _ _ .nondet => pure ()
       | .distinct _ exprs => for e in exprs do acc := acc.push e
@@ -4541,7 +4542,7 @@ def obligationWorkLeft (F : @Lambda.Factory CoreLParams) (fuel budget : Nat)
       (Lambda.LExpr.evalCounted fuel b F store e).map fun (v, _, b) =>
         (fun x => if x == n then some v else store x, b)
     | .varDecl _ _ .nondet => some (store, b)
-    | .assumption _ e => (Lambda.LExpr.evalCounted fuel b F store e).map fun (_, _, b) => (store, b)
+    | .assumption _ e _ => (Lambda.LExpr.evalCounted fuel b F store e).map fun (_, _, b) => (store, b)
     | .distinct _ es => es.foldlM (init := (store, b)) fun (st, b) e =>
         (Lambda.LExpr.evalCounted fuel b F st e).map fun (_, _, b) => (st, b)
   let (store, b) ← ob.assumptions.flatten.foldlM step (σ, budget)
@@ -5409,7 +5410,7 @@ def collectModelVarsCached
   for pc in obligation.assumptions do
     for entry in pc do
       match entry with
-      | .assumption _ e =>
+      | .assumption _ e _ =>
         let vs := (← ExprFactsCache.facts e).vars.get
         rootRefs := insertNames rootRefs vs; vars := addVars vars vs
         constants := constants ++ (← constantsOf e none)
@@ -5481,7 +5482,7 @@ def neededCSEDefinitions (obligation : Imperative.ProofObligation Expression)
   let rootRefs := obligation.assumptions.foldl (fun refs pathCondition =>
     pathCondition.foldl (fun refs entry =>
       match entry with
-      | .assumption _ e => add refs e
+      | .assumption _ e _ => add refs e
       | .distinct _ es => es.foldl add refs
       | .varDecl name _ (.det rhs) =>
         if generated name.name then refs
@@ -5963,7 +5964,7 @@ def VCResult.anonFactory (result : VCResult) (F : @Lambda.Factory CoreLParams) :
 def _root_.Imperative.ProofObligation.factsIn (ob : ProofObligation Expression)
     (labels : Std.HashSet String) : Std.HashSet String :=
   ob.assumptions.flatten.foldl (init := {}) fun s e => match e with
-    | .assumption l _ => if labels.contains l then s.insert l else s
+    | .assumption l _ _ => if labels.contains l then s.insert l else s
     | .distinct l _ => s.insert l
     | .varDecl .. => s
 

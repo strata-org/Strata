@@ -184,6 +184,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
                   (ret_subst ++ arg_subst_filtered)
                   md
                   (if proc.body.isOpaque then callElimPostPrefix else callElimAssumePrefix)
+                  (namesCheck := proc.postconditionIsChecked)
   -- Update cached CallGraph
   let σ ← get
   match σ.cachedAnalyses.callGraph, σ.currentProcedureName with

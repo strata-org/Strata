@@ -186,8 +186,8 @@ private theorem extractGoLinked_cons (entry : Statements) (pc : RevPathCondition
       | .cmd (.cmd (.cover label e md)) =>
         extractGoLinked entry pc events rest
           (acc.push (⟨label, .cover, pc.consume, e, md⟩, ⟨entry, label, events⟩))
-      | .cmd (.cmd (.assume label e _)) =>
-        extractGoLinked entry (pc.prepend (.assumption label e)) events rest acc
+      | .cmd (.cmd (.assume label e md)) =>
+        extractGoLinked entry (pc.prepend (.assumption label e md)) events rest acc
       | .ite .nondet thenSs elseSs _ => do
         let thenObs ← extractGoLinked entry pc (events ++ [.branch true]) thenSs #[]
         let elseObs ← extractGoLinked entry pc (events ++ [.branch false]) elseSs #[]
@@ -245,7 +245,7 @@ theorem extractGoLinked_assume (entry : Statements) (pc : RevPathConditions Expr
     (events : List ExtractReplayEvent) (label : String) (e : Expression.Expr)
     (md : MetaData Expression) (rest : Statements) (acc : Array LinkedObligation) :
     extractGoLinked entry pc events (.cmd (.cmd (.assume label e md)) :: rest) acc =
-      extractGoLinked entry (pc.prepend (.assumption label e)) events rest acc :=
+      extractGoLinked entry (pc.prepend (.assumption label e md)) events rest acc :=
   extractGoLinked_cons ..
 
 /-- `extractGoLinked` on a nondeterministic `if` walks both branches from the current path
@@ -310,7 +310,7 @@ theorem extractGoLinked_induct (entry : Statements)
       motive pc events rest (acc.push (obligation, link)) →
       motive pc events (.cmd (.cmd (.cover label e md)) :: rest) acc)
     (case4 : ∀ pc events rest acc label e md,
-      motive (pc.prepend (.assumption label e)) events rest acc →
+      motive (pc.prepend (.assumption label e md)) events rest acc →
       motive pc events (.cmd (.cmd (.assume label e md)) :: rest) acc)
     (case5 : ∀ pc events rest acc thenSs elseSs md,
       motive pc (events ++ [.branch true]) thenSs #[] →

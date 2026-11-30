@@ -63,7 +63,7 @@ private def nonValBind (s : String) (e : LExpr CoreLParams.mono)
 private def mkOb (assumptions : List (LExpr CoreLParams.mono))
     (goal : LExpr CoreLParams.mono) : ProofObligation Expression :=
   { label := "t", property := .assert,
-    assumptions := [assumptions.map (fun e => .assumption "a" e)],
+    assumptions := [assumptions.map (fun e => .assumption "a" e #[])],
     obligation := goal, metadata := {} }
 
 /-- A `ProofObligation` with structured assumption entries (to test `.varDecl`

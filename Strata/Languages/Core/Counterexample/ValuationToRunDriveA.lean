@@ -454,7 +454,7 @@ def StoreAgreesThreaded (σRun threaded : RStore Expression) : Prop :=
 def AssumesHoldThreaded (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression) (threaded : RStore Expression) (fb : Nat) :
     Prop :=
-  ∀ l e, Imperative.PathConditionEntry.assumption l e ∈ obligation.assumptions.flatten →
+  ∀ l e md, Imperative.PathConditionEntry.assumption l e md ∈ obligation.assumptions.flatten →
     ∃ v, evalBounded fb factory threaded e = some v ∧
       InterpLang.eqModuloMeta v (HasBool.tt (P := Expression)) = true
 
@@ -466,7 +466,7 @@ theorem assumesHold_of_assumptionsHold (factory : @Lambda.Factory CoreLParams)
         (.runtime (evalBounded fb)) factory threaded
         obligation.assumptions = .isTrue) :
     AssumesHoldThreaded factory obligation threaded fb := by
-  exact fun _ _ he =>
+  exact fun _ _ _ he =>
     reduceBool_isTrue_eval_gen _ _ _ _ ((and_foldl_isTrue_forall _ _ _ hred).2 _ he)
 
 /-- A det `init`/`set` write preserves `StoreAgreesThreaded` when the written value

@@ -512,7 +512,7 @@ private theorem endPath_keys {R : Run scfg C σ} (hpol : R.pol = MergePolicy.nev
 /-- The key a continuing outcome `o` with path state `st` at node `i`, of a step from path
     condition `before`, is placed with: its configuration, its path state without the step's
     obligations, and `i`. A stopped or infeasible (`infeasibleStatus`) outcome has none. -/
-private def outKeys (before : List (String × Expression.Expr)) (o : Out C) (st : PathState)
+private def outKeys (before : List PCEntry) (o : Out C) (st : PathState)
     (i : Nat) : List (C × PathState × Nat) :=
   match o with
   | .ok c' =>
@@ -658,7 +658,7 @@ private theorem placeInTree_chain (nodes : Array Node) (e : Entry C σ) (outs : 
       let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
         (x : (Out C × PathState) × Nat) =>
           let i := acc.1.size
-          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
       nodes.size ≤ r.1.size ∧ (∀ k < nodes.size, po r.1 k = po nodes k) ∧ ParentLt r.1 ∧
@@ -671,7 +671,7 @@ private theorem placeInTree_chain (nodes : Array Node) (e : Entry C σ) (outs : 
     | cons x l ih =>
       intro ns ts h1 h2 h3 h4 h5
       simp only [List.foldl_cons]
-      let nd : Node := { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+      let nd : Node := { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                          startPc := x.1.2.pc, startDefs := x.1.2.defs }
       have hsz : (addObls (ns.push nd) ns.size x.1.2.segment).size = ns.size + 1 := by
         simp [size_addObls]
@@ -768,29 +768,29 @@ private theorem placeInTree_conds (nodes : Array Node) (e : Entry C σ) (outs : 
       ((outs.length = 1 ∧ ∀ t ∈ (placeInTree nodes e outs).2, t.2.2.1 = e.node) ∨
         (outs.length ≠ 1 ∧
           ∀ t ∈ (placeInTree nodes e outs).2, chainConds (placeInTree nodes e outs).1 t.2.2.1 =
-            chainConds nodes e.node ++ (t.2.1.pc.head?.map (·.2)).toList)) := by
+            chainConds nodes e.node ++ (t.2.1.pc.head?.map (·.2.1)).toList)) := by
   -- The fold over the indexed outcomes pushes one child of the entry's node per outcome.
   have hfold : ∀ (l : List ((Out C × PathState) × Nat)) (ns : Array Node)
       (ts : List (Out C × PathState × Nat × Bool)),
       nodes.size ≤ ns.size → (∀ k < nodes.size, pcd ns k = pcd nodes k) →
       (∀ t ∈ ts, nodes.size ≤ t.2.2.1 ∧ t.2.2.1 < ns.size ∧
-        pcd ns t.2.2.1 = some (some e.node, t.2.1.pc.head?.map (·.2))) →
+        pcd ns t.2.2.1 = some (some e.node, t.2.1.pc.head?.map (·.2.1))) →
       let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
         (x : (Out C × PathState) × Nat) =>
           let i := acc.1.size
-          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
       nodes.size ≤ r.1.size ∧ (∀ k < nodes.size, pcd r.1 k = pcd nodes k) ∧
         (∀ t ∈ r.2, nodes.size ≤ t.2.2.1 ∧ t.2.2.1 < r.1.size ∧
-          pcd r.1 t.2.2.1 = some (some e.node, t.2.1.pc.head?.map (·.2))) := by
+          pcd r.1 t.2.2.1 = some (some e.node, t.2.1.pc.head?.map (·.2.1))) := by
     intro l
     induction l with
     | nil => intro ns ts h1 h2 h3; exact ⟨h1, h2, h3⟩
     | cons x l ih =>
       intro ns ts h1 h2 h3
       simp only [List.foldl_cons]
-      let nd : Node := { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+      let nd : Node := { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                          startPc := x.1.2.pc, startDefs := x.1.2.defs }
       have hpc : ∀ k < ns.size, pcd (addObls (ns.push nd) ns.size x.1.2.segment) k = pcd ns k :=
         fun k hk => by rw [pcd_addObls, pcd_push_lt _ _ hk]
@@ -854,38 +854,39 @@ private theorem EndsObls.congr {sh : ProcBodyShape scfg C} {P : C → PathState 
     obligations `os` that start the way to node `i`: the entry `E` gives for `c` and `st0`, whose
     condition `a` fails under `H`; `pc` is that path condition with the entry and any later ones. -/
 private def TieData (sh : ProcBodyShape scfg C) (P : C → PathState → List Obl → Prop)
-    (H : Expression.Expr → Prop) (E : C → PathState → Option (String × Expression.Expr))
-    (nodes : Array Node) (i : Nat) (pc : List (String × Expression.Expr)) : Prop :=
-  ∃ c st0 os l a new, P c st0 os ∧ os <+: chainObls nodes i ∧ E c st0 = some (l, a) ∧ ¬ H a ∧
-    pc = new ++ (l, a) :: st0.pc ∧ ∃ fuel seed, st0.next ≤ seed ∧
-      ∃ x ∈ sh.step fuel c scfg (stepInput sh c st0 seed), x.2.pc = (l, a) :: st0.pc
+    (H : Expression.Expr → Prop) (E : C → PathState → Option PCEntry)
+    (nodes : Array Node) (i : Nat) (pc : List PCEntry) : Prop :=
+  ∃ c st0 os l a md new, P c st0 os ∧ os <+: chainObls nodes i ∧ E c st0 = some (l, a, md) ∧
+    ¬ H a ∧ pc = new ++ (l, a, md) :: st0.pc ∧ ∃ fuel seed, st0.next ≤ seed ∧
+      ∃ x ∈ sh.step fuel c scfg (stepInput sh c st0 seed), x.2.pc = (l, a, md) :: st0.pc
 
 /-- A path at node `i` with path state `st` that a run under the model `H` follows through the
     tree's forks (`ChainHolds`), with a path condition that ends with an entry that fails under
     `H`, added where `TieData` says. -/
 private def TiedAt (sh : ProcBodyShape scfg C) (P : C → PathState → List Obl → Prop)
-    (H : Expression.Expr → Prop) (E : C → PathState → Option (String × Expression.Expr))
+    (H : Expression.Expr → Prop) (E : C → PathState → Option PCEntry)
     (nodes : Array Node) (i : Nat) (st : PathState) : Prop :=
   ChainHolds H nodes i ∧ TieData sh P H E nodes i st.pc
 
 /-- `TieData` carries over to a tree in which the obligations on the way to the node start with
     those of the tree before. -/
 private theorem TieData.mono {sh : ProcBodyShape scfg C} {P : C → PathState → List Obl → Prop}
-    {H : Expression.Expr → Prop} {E : C → PathState → Option (String × Expression.Expr)}
-    {a b : Array Node} {i j : Nat} {pc : List (String × Expression.Expr)}
+    {H : Expression.Expr → Prop} {E : C → PathState → Option PCEntry}
+    {a b : Array Node} {i j : Nat} {pc : List PCEntry}
     (h : chainObls a i <+: chainObls b j) (ht : TieData sh P H E a i pc) :
     TieData sh P H E b j pc := by
-  obtain ⟨c, st0, os, l, x, new, hp, hos, rest⟩ := ht
-  exact ⟨c, st0, os, l, x, new, hp, hos.trans h, rest⟩
+  obtain ⟨c, st0, os, l, x, md, new, hp, hos, rest⟩ := ht
+  exact ⟨c, st0, os, l, x, md, new, hp, hos.trans h, rest⟩
 
 /-- `TieData` carries over to a path condition with more entries in front. -/
 private theorem TieData.ext {sh : ProcBodyShape scfg C} {P : C → PathState → List Obl → Prop}
-    {H : Expression.Expr → Prop} {E : C → PathState → Option (String × Expression.Expr)}
-    {nodes : Array Node} {i : Nat} {pc : List (String × Expression.Expr)}
-    (ht : TieData sh P H E nodes i pc) (new' : List (String × Expression.Expr)) :
+    {H : Expression.Expr → Prop} {E : C → PathState → Option PCEntry}
+    {nodes : Array Node} {i : Nat} {pc : List PCEntry}
+    (ht : TieData sh P H E nodes i pc) (new' : List PCEntry) :
     TieData sh P H E nodes i (new' ++ pc) := by
-  obtain ⟨c, st0, os, l, x, new, hp, hos, he, hx, hpc, rest⟩ := ht
-  exact ⟨c, st0, os, l, x, new' ++ new, hp, hos, he, hx, by rw [hpc, List.append_assoc], rest⟩
+  obtain ⟨c, st0, os, l, x, md, new, hp, hos, he, hx, hpc, rest⟩ := ht
+  exact ⟨c, st0, os, l, x, md, new' ++ new, hp, hos, he, hx, by rw [hpc, List.append_assoc],
+    rest⟩
 
 /-- The invariant, for a model `H`: a path still to run has `P` for the obligations on the way
     to its node, a counter at most the explorer's, and a node `H` follows (`ChainHolds`); or an
@@ -893,7 +894,7 @@ private theorem TieData.ext {sh : ProcBodyShape scfg C} {P : C → PathState →
     the way to some node of the tree; or a path still to run or an ended path is `TiedAt` its
     node. -/
 private def OWit (sh : ProcBodyShape scfg C) (P B : C → PathState → List Obl → Prop)
-    (H : Expression.Expr → Prop) (E : C → PathState → Option (String × Expression.Expr))
+    (H : Expression.Expr → Prop) (E : C → PathState → Option PCEntry)
     (s : DState C σ) : Prop :=
   (∃ y ∈ s.live, P y.cfg y.st (chainObls s.nodes y.node) ∧ y.st.next ≤ s.next ∧
       ChainHolds H s.nodes y.node) ∨
@@ -906,7 +907,7 @@ private def OWit (sh : ProcBodyShape scfg C) (P B : C → PathState → List Obl
     the ended paths, keeps the obligations and conditions on the way to their nodes, extends the
     tree, and does not lower the counter. -/
 private theorem OWit.transfer {sh : ProcBodyShape scfg C} {P B : C → PathState → List Obl → Prop}
-    {H : Expression.Expr → Prop} {E : C → PathState → Option (String × Expression.Expr)}
+    {H : Expression.Expr → Prop} {E : C → PathState → Option PCEntry}
     {s s' : DState C σ} (hl : ∀ x ∈ s.live, ∃ y ∈ s'.live, x.key = y.key)
     (he : ∀ x ∈ s.ended, x ∈ s'.ended)
     (hcl : ∀ x ∈ s.live, chainObls s'.nodes x.node = chainObls s.nodes x.node)
@@ -963,7 +964,7 @@ private theorem mem_liveNodes_keys {s : DState C σ} {i : Nat} (h : i ∈ s.live
   rw [liveNodes_eq_keys] at h; exact List.mem_map.1 h
 
 /-- The key of a continuing outcome is at the outcome's node. -/
-private theorem outKeys_node {before : List (String × Expression.Expr)} {o : Out C}
+private theorem outKeys_node {before : List PCEntry} {o : Out C}
     {st : PathState} {i : Nat} {k : C × PathState × Nat}
     (h : k ∈ outKeys before o st i) : k.2.2 = i := by
   cases o with
@@ -982,7 +983,7 @@ private theorem outKeys_node {before : List (String × Expression.Expr)} {o : Ou
     ends as `finished` only at a finished configuration, or if it is `TiedAt` its node. -/
 private theorem endPath_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
     (hcol : R.collect = true) {P B : C → PathState → List Obl → Prop}
-    {H : Expression.Expr → Prop} {E : C → PathState → Option (String × Expression.Expr)}
+    {H : Expression.Expr → Prop} {E : C → PathState → Option PCEntry}
     (s : DState C σ) (e : Entry C σ)
     (status : NodeStatus) (hs : s.WF) (hpl : ParentLt s.nodes)
     (hlf : ∀ i ∈ s.liveNodes, IsLeaf s.nodes i)
@@ -1028,7 +1029,7 @@ private theorem endPath_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.nev
 private theorem stepPath_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
     (hcol : R.collect = true)
     {P B : C → PathState → List Obl → Prop} {H : Expression.Expr → Prop} {A : C → Prop}
-    {E : C → PathState → Option (String × Expression.Expr)}
+    {E : C → PathState → Option PCEntry}
     (hPH : ∀ c st os, P c st os → PCHolds H st) (hext : (∃ a, ¬ H a) → StepExt R.sh)
     (hforks : StepForks R.sh H) (htot : StepTotal R.sh H A) (hadds : StepAssumeAdds R.sh A E)
     (hcl : StepClosedOblsUnder R.sh P B H)
@@ -1109,7 +1110,7 @@ private theorem stepPath_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.ne
       -- The node of each outcome is one `H` follows if the entry's node is and, at a fork, the
       -- outcome's newest path-condition entry holds.
       have hct : ∀ t ∈ targets, ChainHolds H s.nodes e.node →
-          (outs.length ≤ 1 ∨ ∀ p, t.2.1.pc.head? = some p → H p.2) →
+          (outs.length ≤ 1 ∨ ∀ p, t.2.1.pc.head? = some p → H p.2.1) →
           ChainHolds H u.nodes t.2.2.1 := by
         intro t ht hc hh g hg
         rw [f1.conds] at hg
@@ -1198,14 +1199,14 @@ private theorem stepPath_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.ne
             obtain ⟨x0, hx0⟩ := List.exists_mem_of_ne_nil outs (by simpa using hne)
             by_cases hA : A e.cfg
             · refine htied (fun x hx => ?_) hc
-              rcases hadds (b + 1) e.cfg e.st s.next hA x (houts ▸ hx) with hpc | ⟨⟨l, a⟩, hE, hpc⟩
+              rcases hadds (b + 1) e.cfg e.st s.next hA x (houts ▸ hx) with hpc | ⟨⟨l, a, md⟩, hE, hpc⟩
               · exact absurd (fun q hq => hpe q (hpc ▸ hq)) (hall' x hx)
               · have ha : ¬ H a := fun ha => hall' x hx fun q hq => by
                   rw [hpc] at hq
                   rcases List.mem_cons.1 hq with rfl | hq
                   · exact ha
                   · exact hpe q hq
-                exact ⟨e.cfg, e.st, _, l, a, [], hp, List.prefix_refl _, hE, ha, hpc,
+                exact ⟨e.cfg, e.st, _, l, a, md, [], hp, List.prefix_refl _, hE, ha, hpc,
                   b + 1, s.next, hlt, x, houts ▸ hx, hpc⟩
             · rcases htot (b + 1) e.cfg e.st s.next hA hpe with h0 | ⟨x, hx, hpx⟩
               · rw [houts] at h0; exact absurd h0 (by simpa using hne)
@@ -1243,7 +1244,7 @@ private theorem stepPath_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.ne
               obtain ⟨en, hen, -, -, hens⟩ := hpl5
               exact Or.inr (Or.inl ⟨en, hen, fun hf => (by rw [hens] at hf; cases hf),
                 fun _ hf => (by rw [hens] at hf; cases hf)⟩)
-        · obtain ⟨_, _, _, _, a, _, _, _, _, ha, _⟩ := id hnp
+        · obtain ⟨_, _, _, _, a, _, _, _, _, _, ha, _⟩ := id hnp
           refine htied (fun x hx => ?_) hc
           obtain ⟨new', hn'⟩ :=
             hext ⟨a, ha⟩ (b + 1) e.cfg (stepInput R.sh e.cfg e.st s.next) x (houts ▸ hx)
@@ -1273,7 +1274,7 @@ private theorem markUnfinished_tree (sh : ProcBodyShape scfg C) (s : DState C σ
     paths `ended`: an ended path is `EndsObls`; or `B` held at a configuration with `P` for
     obligations that start the way to some node; or an ended path is `TiedAt` its node. -/
 private def Covered (sh : ProcBodyShape scfg C) (P B : C → PathState → List Obl → Prop)
-    (H : Expression.Expr → Prop) (E : C → PathState → Option (String × Expression.Expr))
+    (H : Expression.Expr → Prop) (E : C → PathState → Option PCEntry)
     (nodes : Array Node) (ended : Array (Ended σ)) : Prop :=
   (∃ en ∈ ended, EndsObls sh P nodes en) ∨
     (∃ c st os, P c st os ∧ B c st os ∧ ∃ i < nodes.size, os <+: chainObls nodes i) ∨
@@ -1283,7 +1284,7 @@ private def Covered (sh : ProcBodyShape scfg C) (P B : C → PathState → List 
     neither `finished` nor `infeasible`, turns the invariant into `Covered`. -/
 private theorem markUnfinished_obls {sh : ProcBodyShape scfg C}
     {P B : C → PathState → List Obl → Prop} {H : Expression.Expr → Prop}
-    {E : C → PathState → Option (String × Expression.Expr)} {s : DState C σ}
+    {E : C → PathState → Option PCEntry} {s : DState C σ}
     {status : NodeStatus}
     (hd : status ≠ .finished) (hdi : ∀ l, status ≠ .infeasible l) (h : OWit sh P B H E s) :
     Covered sh P B H E (markUnfinished sh s status).nodes (markUnfinished sh s status).ended := by
@@ -1309,7 +1310,7 @@ private theorem markUnfinished_obls {sh : ProcBodyShape scfg C}
 private theorem go_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
     (hcol : R.collect = true) (hsh : EndsAllowed R.sh)
     {P B : C → PathState → List Obl → Prop} {H : Expression.Expr → Prop} {A : C → Prop}
-    {E : C → PathState → Option (String × Expression.Expr)}
+    {E : C → PathState → Option PCEntry}
     (hPH : ∀ c st os, P c st os → PCHolds H st) (hext : (∃ a, ¬ H a) → StepExt R.sh)
     (hforks : StepForks R.sh H) (htot : StepTotal R.sh H A) (hadds : StepAssumeAdds R.sh A E)
     (hcl : StepClosedOblsUnder R.sh P B H) :
@@ -1411,7 +1412,7 @@ private theorem exploreWith_covered {sh : ProcBodyShape scfg C} {maxSteps : Nat}
     {start : Entry C σ} {cl : ExplorerClient σ} {proc : String}
     (hsh : EndsAllowed sh) (hj : start.joins = [])
     (hn0 : start.node = 0) {P B : C → PathState → List Obl → Prop} {H : Expression.Expr → Prop}
-    {A : C → Prop} {E : C → PathState → Option (String × Expression.Expr)}
+    {A : C → Prop} {E : C → PathState → Option PCEntry}
     (hPH : ∀ c st os, P c st os → PCHolds H st) (hext : (∃ a, ¬ H a) → StepExt sh)
     (hforks : StepForks sh H) (htot : StepTotal sh H A) (hadds : StepAssumeAdds sh A E)
     (hcl : StepClosedOblsUnder sh P B H)
@@ -1491,7 +1492,7 @@ theorem exploreWith_covers_obls {sh : ProcBodyShape scfg C} {maxSteps : Nat}
       (H := fun _ => True) (E := fun _ _ => none) (fun _ _ _ _ _ _ => trivial)
       (fun ⟨_, h⟩ => absurd trivial h) hforks htot (fun _ _ _ _ h => h.elim)
       (fun c st os hp hend fuel seed hs => (hcl c st os hp hend fuel seed hs).imp_right Or.inr)
-      hstart with ⟨en, hen, hf⟩ | hb | ⟨_, _, _, _, _, _, _, _, _, _, _, ha, _⟩
+      hstart with ⟨en, hen, hf⟩ | hb | ⟨_, _, _, _, _, _, _, _, _, _, _, _, ha, _⟩
   · rcases hall en hen with hfin | ⟨l, hl⟩
     · exact Or.inl ⟨en, hen, hf.1 hfin⟩
     · exact Or.inr (Or.inl ⟨en, hen, l, hl, hf.2 l hl⟩)
@@ -1524,16 +1525,16 @@ theorem ObReach.symReach {sh : ProcBodyShape scfg C} {holds : Expression.Expr �
     (`ChainHolds`); some run the model follows from `c0` with path state `st0` (`ObReach`), whose
     obligations start those on the way to `en`'s node, reaches a configuration `c` and path state
     `st` whose path condition holds; for some step budget and fresh seed, the step there adds the
-    entry `E` gives for it, `(l, a)`; `a` fails under the model; and `en`'s path condition is
+    entry `E` gives for it, `(l, a, md)`; `a` fails under the model; and `en`'s path condition is
     `st`'s with that entry and later ones in front. -/
 def BlockedAt (sh : ProcBodyShape scfg C) (holds : Expression.Expr → Prop)
-    (E : C → PathState → Option (String × Expression.Expr)) (c0 : C) (st0 : PathState)
+    (E : C → PathState → Option PCEntry) (c0 : C) (st0 : PathState)
     (nodes : Array Node) (en : Ended σ) : Prop :=
   ChainHolds holds nodes en.node ∧
-    ∃ c st os l a new, ObReach sh holds c0 st0 c st os ∧ PCHolds holds st ∧
-      os <+: chainObls nodes en.node ∧ E c st = some (l, a) ∧ ¬ holds a ∧
-      en.st.pc = new ++ (l, a) :: st.pc ∧ ∃ fuel seed, st.next ≤ seed ∧
-        ∃ x ∈ sh.step fuel c scfg (stepInput sh c st seed), x.2.pc = (l, a) :: st.pc
+    ∃ c st os l a md new, ObReach sh holds c0 st0 c st os ∧ PCHolds holds st ∧
+      os <+: chainObls nodes en.node ∧ E c st = some (l, a, md) ∧ ¬ holds a ∧
+      en.st.pc = new ++ (l, a, md) :: st.pc ∧ ∃ fuel seed, st.next ≤ seed ∧
+        ∃ x ∈ sh.step fuel c scfg (stepInput sh c st seed), x.2.pc = (l, a, md) :: st.pc
 
 /-- **The obligations on a covering path under a model, under `per-path`.** For a model `holds`
     of the start's path condition: some ended path finished along a run the model follows
@@ -1559,7 +1560,7 @@ def BlockedAt (sh : ProcBodyShape scfg C) (holds : Expression.Expr → Prop)
     `cfg_stepKeeps_below` carry it). -/
 theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Nat}
     {start : Entry C σ} {cl : ExplorerClient σ} {proc : String} {holds : Expression.Expr → Prop}
-    {A : C → Prop} {E : C → PathState → Option (String × Expression.Expr)}
+    {A : C → Prop} {E : C → PathState → Option PCEntry}
     (hfalse : ∀ c : Expression.Expr, LExpr.isFalse _ c = true → ¬ holds c)
     (hsh : EndsAllowed sh) (hext : StepExt sh) (hforks : StepForks sh holds)
     (htot : StepTotal sh holds A) (hadds : StepAssumeAdds sh A E)
@@ -1587,7 +1588,7 @@ theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Na
   rcases exploreWith_covered (maxSteps := maxSteps) (cl := cl) (proc := proc) hsh hj hn0
       (fun _ _ _ h => h.1) (fun _ => hext) hforks htot hadds hcl ⟨hstart, .start⟩ with
     ⟨en, hen, hf⟩ | ⟨_, _, _, _, hb, _⟩ |
-      ⟨en, hen, hch, c, st0, os, l, a, new, ⟨hp0, hr0⟩, hos, hE, ha, hpc, rest⟩
+      ⟨en, hen, hch, c, st0, os, l, a, md, new, ⟨hp0, hr0⟩, hos, hE, ha, hpc, rest⟩
   · rcases hall en hen with hfin | ⟨l, hl⟩
     · obtain ⟨c, ⟨hp, hr⟩, henv, hend⟩ := hf.1 hfin
       exact Or.inl ⟨en, hen, hp, c, _, hr, rfl, henv, hend⟩
@@ -1596,7 +1597,7 @@ theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Na
       · exact absurd he (hsh.not_infeasible c l)
       · exact absurd hp (infeasibleStatus_sound hinf hfalse)
   · exact hb.elim
-  · exact Or.inr ⟨en, hen, hch, c, st0, os, l, a, new, hr0, hp0, hos, hE, ha, hpc, rest⟩
+  · exact Or.inr ⟨en, hen, hch, c, st0, os, l, a, md, new, hr0, hp0, hos, hE, ha, hpc, rest⟩
 
 /-- **The obligations on a covering path, in a structured body.** `exploreWith_covers_obls_model`
     for a structured body: its steps only add path-condition entries at the front
@@ -1750,7 +1751,7 @@ theorem structured_proc_covers_denote {σ : Type} (cfg : ExploreCfg) (maxSteps r
     let r := exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag (pol := .never)
       (procNamesFree := free)
     (∃ en ∈ r.ended,
-        PCHolds (Polarity M ρ) en.st ∧ ((∀ q ∈ en.st.pc, DenBool M ρ q.2) → PCTrue M ρ en.st.pc) ∧
+        PCHolds (Polarity M ρ) en.st ∧ ((∀ q ∈ en.st.pc, DenBool M ρ q.2.1) → PCTrue M ρ en.st.pc) ∧
         ∃ c, SymReach sh c0 st0 c en.st ∧ sh.ended c = some .finished) ∨
       ∃ en ∈ r.ended,
         BlockedAt sh (Polarity M ρ) stmtAssumeEntry c0 st0 r.result.nodes en := by
@@ -1779,7 +1780,7 @@ theorem cfg_proc_covers_denote {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel 
     let r := exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag (pol := .never)
       (procNamesFree := free)
     (∃ en ∈ r.ended,
-        PCHolds (Polarity M ρ) en.st ∧ ((∀ q ∈ en.st.pc, DenBool M ρ q.2) → PCTrue M ρ en.st.pc) ∧
+        PCHolds (Polarity M ρ) en.st ∧ ((∀ q ∈ en.st.pc, DenBool M ρ q.2.1) → PCTrue M ρ en.st.pc) ∧
         ∃ c, SymReach sh c0 st0 c en.st ∧ sh.ended c = some .finished) ∨
       ∃ en ∈ r.ended,
         BlockedAt sh (Polarity M ρ) blockAssumeEntry c0 st0 r.result.nodes en := by

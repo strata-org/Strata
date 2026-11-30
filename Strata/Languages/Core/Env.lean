@@ -53,7 +53,7 @@ instance : Inhabited (Lambda.LExpr ⟨⟨ExpressionMetadata, CoreIdent⟩, LMono
 ---------------------------------------------------------------------
 
 private def formatCoreEntry : PathConditionEntry Expression → Format
-  | .assumption label expr => f!"({label}, {expr.eraseTypes})"
+  | .assumption label expr _ => f!"({label}, {expr.eraseTypes})"
   | .varDecl name ty (.det e) => f!"(init {name} : {ty} := {e.eraseTypes})"
   | .varDecl name ty .nondet => f!"(init {name} : {ty})"
   | .distinct label exprs => f!"(distinct {label}: {exprs.map (·.eraseTypes)})"
@@ -74,7 +74,7 @@ def PathConditions.format (ps : PathConditions Expression) : Format :=
 /-- The expressions a path-condition entry reads: an assumption's body, a `.det` varDecl's
     right-hand side, the operands of a `distinct`; a `.nondet` varDecl reads none. -/
 @[expose] def entryExprs : PathConditionEntry Expression → List Expression.Expr
-  | .assumption _ e => [e]
+  | .assumption _ e _ => [e]
   | .varDecl _ _ (.det e) => [e]
   | .varDecl _ _ .nondet => []
   | .distinct _ exprs => exprs
@@ -97,7 +97,7 @@ def ProofObligation.eraseTypes (d : ProofObligation Expression) : ProofObligatio
   { label := d.label,
     property := d.property,
     assumptions := d.assumptions.map (fun m => m.map (fun
-      | .assumption label expr => .assumption label expr.eraseTypes
+      | .assumption label expr md => .assumption label expr.eraseTypes md
       | .varDecl name ty (.det e) => .varDecl name ty (.det e.eraseTypes)
       | .varDecl name ty .nondet => .varDecl name ty .nondet
       | .distinct label exprs => .distinct label (exprs.map (·.eraseTypes)))),
@@ -352,7 +352,7 @@ def Env.insertFreeVarsInOldestScope
 open Imperative Lambda in
 def PathCondition.merge (cond : Expression.Expr) (pc1 pc2 : PathCondition Expression) : PathCondition Expression :=
   let wrapAssumption (ant : Expression.Expr) : PathConditionEntry Expression → PathConditionEntry Expression
-    | .assumption label e => .assumption label (mkImplies ant e)
+    | .assumption label e md => .assumption label (mkImplies ant e) md
     | entry => entry
   let negCond := LExpr.ite envLoc cond (LExpr.false envLoc) (LExpr.true envLoc)
   let pc1' := pc1.map (wrapAssumption cond)

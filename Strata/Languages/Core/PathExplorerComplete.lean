@@ -422,7 +422,7 @@ private theorem placeInTree_tree (nodes : Array Node) (e : Entry C σ) (outs : O
       let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
         (x : (Out C × PathState) × Nat) =>
           let i := acc.1.size
-          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
       nodes.size ≤ r.1.size ∧

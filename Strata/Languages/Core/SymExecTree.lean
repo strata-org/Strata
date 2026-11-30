@@ -33,10 +33,10 @@ def defStmts (d : Def) : List Statement :=
     reads only inputs, havocs and older definitions, and the path condition defines nothing, so
     each declaration comes after the symbols it reads and before every entry that reads its
     symbol. -/
-def newEntries (pc : List (String × Expression.Expr)) (k : Nat) (defs : List Def)
+def newEntries (pc : List PCEntry) (k : Nat) (defs : List Def)
     (kd : Nat) : List Statement :=
   (defs.take (defs.length - kd)).reverse.flatMap defStmts ++
-    (pc.take (pc.length - k)).reverse.map fun (l, e) => Statement.assume l e #[]
+    (pc.take (pc.length - k)).reverse.map fun (l, e, md) => Statement.assume l e md
 
 /-- The `assert`/`cover` checking an obligation's condition. -/
 def checkStmt (o : Obl) : Statement :=

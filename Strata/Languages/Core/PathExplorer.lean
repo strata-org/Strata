@@ -87,7 +87,7 @@ structure Node where
   cond : Option Expression.Expr
   /-- The path condition when the node was created (for a fork child: including the fork's
       condition), newest first. -/
-  startPc : List (String × Expression.Expr) := []
+  startPc : List PCEntry := []
   /-- The path's definitions when the node was created (`PathState.defs`), newest first. -/
   startDefs : List Def := []
   obls : Array Obl := #[]
@@ -502,7 +502,7 @@ structure ProcBodyShape (scfg : ExploreCfg) (C : Type) where
       path condition, skips: a structured body's `if` at a decided guard (`deadBranchObls`). A
       CFG body has none. The other checks no path reached, in either kind of body, are added
       after the run (`Result.addUnreached`). -/
-  skippedObls : C → Outcomes C → List (String × Expression.Expr) → List Obl
+  skippedObls : C → Outcomes C → List PCEntry → List Obl
   /-- The variable the next step at this configuration declares, with its declared type, if
       that step runs an `init` with a monotype (`initDecl?`): the explorer records it in the
       path's `PathState.types` before the step (`stepPath`). -/
@@ -552,7 +552,7 @@ private def addCheck (cs : Std.HashMap String (Array (MetaData Expression)))
     evaluator's dead-branch obligations. -/
 private def unreachedObl (kind : OblKind) (pcLabel label : String)
     (md : MetaData Expression) : Obl :=
-  { kind, label, md, pc := [(pcLabel, Core.false)],
+  { kind, label, md, pc := [(pcLabel, Core.false, #[])],
     cond := if kind == .cover then Core.false else Core.true }
 
 /-- The obligations for the checks of the structured body `ss` when no path reaches them, in
@@ -598,7 +598,7 @@ def deepest {scfg : ExploreCfg} (c : StmtConfig scfg) : StmtConfig scfg :=
     that an `exit` inside an entered branch skips is not reported here (`Result.addUnreached`
     adds it). -/
 private def deadBranchObls {scfg : ExploreCfg} (c : StmtConfig scfg)
-    (outs : Outcomes (StmtConfig scfg)) (pc : List (String × Expression.Expr)) : List Obl :=
+    (outs : Outcomes (StmtConfig scfg)) (pc : List PCEntry) : List Obl :=
   letI := symLang scfg
   match deepest c with
   | .stmt (.ite (.det g) t e _) _ =>
@@ -609,7 +609,7 @@ private def deadBranchObls {scfg : ExploreCfg} (c : StmtConfig scfg)
     -- A taken branch's statements are normally the `if`'s own list, so `ptrFastEq` usually
     -- decides by pointer identity.
     let dead := [t, e].filter (fun branch => !taken.any (ptrFastEq · branch))
-    let pc := (toString f!"<dead_branch: {g.eraseTypes}>", Core.false) :: pc
+    let pc := (toString f!"<dead_branch: {g.eraseTypes}>", Core.false, #[]) :: pc
     dead.flatMap fun branch =>
       (Statement.Statements.collectCovers branch).map (fun (label, md) =>
           { kind := .cover, label, md, pc, cond := Core.false : Obl }) ++
@@ -1052,16 +1052,16 @@ private def isNegationOf (ng g : Expression.Expr) : Bool :=
 private def mergeShapeOk (j : Join) (sa sb : PathState) : Bool :=
   match sa.pc.drop (sa.pc.length - (j.basePcLen + 1)),
       sb.pc.drop (sb.pc.length - (j.basePcLen + 1)) with
-  | (_, ga) :: ba, (_, gb) :: bb =>
+  | (_, ga, _) :: ba, (_, gb, _) :: bb =>
     ba.length == j.basePcLen && ptrFastEq ga j.guard && isNegationOf gb j.guard &&
       ptrFastEq ba bb
   | _, _ => false
 
 /-- A branch's own path-condition entries `own` (newest first) as the merged path condition
-    holds them: each under the fork's guard (`wrap`), keeping its label. -/
+    holds them: each under the fork's guard (`wrap`), keeping its label and metadata. -/
 def guardEntries (wrap : Expression.Expr → Expression.Expr)
-    (own : List (String × Expression.Expr)) : List (String × Expression.Expr) :=
-  own.map fun p => (p.1, wrap p.2)
+    (own : List PCEntry) : List PCEntry :=
+  own.map fun p => (p.1, wrap p.2.1, p.2.2)
 
 /-- Merge the environments `ea` (then-branch, path state `sa`) and `eb` (else-branch, path
     state `sb`) of the two branches of fork `j` at its join: values that differ, ignoring source
@@ -1092,7 +1092,7 @@ def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang 
   | none => none
   | some diffs =>
     let store := diffs.foldl (fun σ (k, v) => σ.update k v) ea.store
-    let own (pc : List (String × Expression.Expr)) := (pc.take (pc.length - j.basePcLen)).dropLast
+    let own (pc : List PCEntry) := (pc.take (pc.length - j.basePcLen)).dropLast
     let base := sa.pc.drop (sa.pc.length - j.basePcLen)
     let pc := guardEntries (LExpr.ite symExecLoc j.guard Core.true ·) (own sb.pc) ++
       guardEntries (LExpr.ite symExecLoc j.guard · Core.true) (own sa.pc) ++ base
@@ -1404,12 +1404,12 @@ private def releaseWaiting {C σ : Type} (s : DState C σ) : DState C σ :=
     outcomes, each with the path condition `pc` plus one entry, the guard `g` on the first
     (the then-side) and `negate g` on the second. `none` for any other outcomes. Each tail is
     normally `pc` itself, so `ptrFastEq` usually decides it by pointer identity. -/
-private def forkGuard? {C : Type} (pc : List (String × Expression.Expr)) (outs : Outcomes C) :
+private def forkGuard? {C : Type} (pc : List PCEntry) (outs : Outcomes C) :
     Option Expression.Expr :=
   match outs with
   | [(_, sa), (_, sb)] =>
     match sa.pc, sb.pc with
-    | (_, g) :: ta, (_, ng) :: tb =>
+    | (_, g, _) :: ta, (_, ng, _) :: tb =>
       if ptrFastEq ta pc && ptrFastEq tb pc && isNegationOf ng g then some g
       else none
     | _, _ => none
@@ -1450,7 +1450,7 @@ private def placeInTree {C σ : Type} (nodes : Array Node) (e : Entry C σ) (out
     let nodes := setStatus nodes e.node .forked
     outs.zipIdx.foldl (fun (ns, ts) ((o, st), k) =>
       let i := ns.size
-      let ns := ns.push { parent := some e.node, cond := st.pc.head?.map (·.2), startPc := st.pc,
+      let ns := ns.push { parent := some e.node, cond := st.pc.head?.map (·.2.1), startPc := st.pc,
                           startDefs := st.defs }
       (addObls ns i st.segment, ts ++ [(o, st, i, k == 0)])) (nodes, [])
 
@@ -1460,10 +1460,10 @@ private def placeInTree {C σ : Type} (nodes : Array Node) (e : Entry C σ) (out
     time. A step adds at most one entry; an older `false` would have ended the path at the step
     that added it. A condition that contradicts others without being literal `false` is left to
     the solver. `_before`, the path condition the step started from, is not needed. -/
-def infeasibleStatus (_before : List (String × Expression.Expr))
+def infeasibleStatus (_before : List PCEntry)
     (st : PathState) : Option NodeStatus :=
   match st.pc with
-  | (label, c) :: _ => if LExpr.isFalse _ c then some (.infeasible label) else none
+  | (label, c, _) :: _ => if LExpr.isFalse _ c then some (.infeasible label) else none
   | [] => none
 
 /-- What the step at `e` tells a client about its branch, for the outcome that is the first of the

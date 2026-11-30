@@ -1080,13 +1080,13 @@ private def unknownResult : Result := .unknown (some [])
 /-- Obligation with call-elimination labels in path conditions. -/
 private def callElimObligation : Imperative.ProofObligation Core.Expression :=
   { label := "test_callElim", property := .assert,
-    assumptions := [[.assumption "$__callElimAssume_post" (.true testLoc)]],
+    assumptions := [[.assumption "$__callElimAssume_post" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
 /-- Obligation with no abstraction labels — models are sound. -/
 private def cleanObligation : Imperative.ProofObligation Core.Expression :=
   { label := "test_clean", property := .assert,
-    assumptions := [[.assumption "precond_x_positive" (.true testLoc)]],
+    assumptions := [[.assumption "precond_x_positive" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
 -- callElimPipelinePhase: rejects sat when obligation has call-elim labels

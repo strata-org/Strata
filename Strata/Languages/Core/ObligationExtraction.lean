@@ -74,8 +74,8 @@ def extractGo (pc : RevPathConditions Expression) : Statements →
     | .cmd (.cmd (.cover label e md)) =>
       extractGo pc rest (acc.push (ProofObligation.mk label .cover pc.consume e md))
 
-    | .cmd (.cmd (.assume label e _md)) =>
-      extractGo (pc.prepend (.assumption label e)) rest acc
+    | .cmd (.cmd (.assume label e md)) =>
+      extractGo (pc.prepend (.assumption label e md)) rest acc
 
     | .ite .nondet thenSs elseSs _md => do
       let thenObs ← extractFromStatements pc thenSs
@@ -190,8 +190,8 @@ private def extractDecl :
     Except String (PathCondition Expression × Array (ProofObligation Expression))
   | (globalPc, allObs), decl =>
     match decl with
-    | .ax a _ =>
-      .ok (.assumption a.name a.e :: globalPc, allObs)
+    | .ax a md =>
+      .ok (.assumption a.name a.e md :: globalPc, allObs)
     | .distinct name es _ =>
       .ok (.distinct (toString name) es :: globalPc, allObs)
     | .func func _ =>

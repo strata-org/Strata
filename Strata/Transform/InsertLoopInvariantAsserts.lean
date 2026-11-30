@@ -179,17 +179,30 @@ def entryAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr
   inv.mapIdx fun i (lbl, e) =>
     Stmt.cmd (HasPassiveCmds.assert (entryAssertLabel n i lbl) e (md.invariantMd i))
 
+/-- The metadata of an assumption of the invariant at index `i` with source label `lbl` of loop
+    `n`: the invariant's own (`MetaData.invariantMd`), naming the checks the assumption stands for
+    (`MetaData.withAssumedChecks`). Before the loop that is the entry check; at the start of an
+    iteration and after the loop, the entry and the maintenance checks, by induction on the
+    iterations. -/
+def assumeMd [BEq P.Ident] [HasIdent P] (n : String) (i : Nat) (lbl : String) (md : MetaData P)
+    (maintained : Bool) : MetaData P :=
+  let imd := md.invariantMd i
+  imd.withAssumedChecks (AssumedCheck.of (entryAssertLabel n i lbl) imd ::
+    if maintained then [AssumedCheck.of (maintainAssertLabel n i lbl) imd] else [])
+
 /-- The assumptions of the invariants `inv` of loop `n` before the loop. -/
-def entryAssumes [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
+def entryAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] (n : String)
+    (inv : List (String × P.Expr))
     (md : MetaData P) : List (Stmt P C) :=
   inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assume (entryAssumeLabel n i lbl) e (md.invariantMd i))
+    Stmt.cmd (HasPassiveCmds.assume (entryAssumeLabel n i lbl) e (assumeMd n i lbl md false))
 
 /-- The assumptions of the invariants `inv` of loop `n` at the start of an iteration. -/
-def midAssumes [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
+def midAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] (n : String)
+    (inv : List (String × P.Expr))
     (md : MetaData P) : List (Stmt P C) :=
   inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assume (midAssumeLabel n i lbl) e (md.invariantMd i))
+    Stmt.cmd (HasPassiveCmds.assume (midAssumeLabel n i lbl) e (assumeMd n i lbl md true))
 
 /-- The assertions of the invariants `inv` of loop `n` at the end of an iteration. -/
 def maintainAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
@@ -199,10 +212,11 @@ def maintainAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.E
 
 /-- The assumptions of the invariants `inv` and, for a deterministic guard, of the negation of
     the guard of loop `n` after the loop. -/
-def exitAssumes [HasPassiveCmds P C] [HasBoolOps P] (n : String) (guard : ExprOrNondet P)
-    (inv : List (String × P.Expr)) (md : MetaData P) : List (Stmt P C) :=
+def exitAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] [HasBoolOps P] (n : String)
+    (guard : ExprOrNondet P) (inv : List (String × P.Expr)) (md : MetaData P) :
+    List (Stmt P C) :=
   (inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assume (exitAssumeLabel n i lbl) e (md.invariantMd i))) ++
+    Stmt.cmd (HasPassiveCmds.assume (exitAssumeLabel n i lbl) e (assumeMd n i lbl md true))) ++
   match guard with
   | .det g => [Stmt.cmd (HasPassiveCmds.assume
       s!"{Core.insertLoopInvAssumePrefix}exit_not_guard_{n}" (HasBoolOps.not g) md)]

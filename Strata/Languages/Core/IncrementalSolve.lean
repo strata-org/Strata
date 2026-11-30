@@ -169,7 +169,7 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
                       expr := e, md }) rest
     | .cmd (.cmd (.cover label e md)) =>
       readStmts facts (goals.push { label, property := .cover, expr := e, md }) rest
-    | .cmd (.cmd (.assume label e _md)) => fact (.assumption label e)
+    | .cmd (.cmd (.assume label e md)) => fact (.assumption label e md)
     | .cmd (.cmd (.init name ty e _md)) => fact (.varDecl name ty e)
     | .ite .nondet thenSs elseSs _md => do
       let t ← readStmts #[] #[] thenSs
@@ -208,7 +208,7 @@ private def readDecls
       if kids.isEmpty && goals.isEmpty then readDecls facts goals kids rest
       else below #[] #[]
     match d with
-    | .ax a _ => global (.assumption a.name a.e)
+    | .ax a md => global (.assumption a.name a.e md)
     | .distinct name es _ => global (.distinct (toString name) es)
     -- Read from the statements `extractObligations` reads, so a procedure with a contract is
     -- refused here too.
@@ -1268,7 +1268,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     let dropped : Std.HashSet String := Std.HashSet.ofList pruned
     let keptMask := t.path.foldl (init := 0) fun acc run =>
       run.foldl (init := acc) fun acc entry => match entry with
-        | .assumption label _ =>
+        | .assumption label _ _ =>
           match bit.get? label with
           | some i => if dropped.contains label then acc else acc ||| (1 <<< i)
           | none => acc

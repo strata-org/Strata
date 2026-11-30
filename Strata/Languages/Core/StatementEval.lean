@@ -45,6 +45,15 @@ instance : ToString CondType where
 
 abbrev VarSubst := List ((Expression.Ident × Option Lambda.LMonoTy) × Expression.Expr)
 
+/-- The metadata of the assumption of postcondition `l` (with check `c`) of `proc` after a call:
+    the postcondition's own, naming it as the check the assumption stands for when it is checked
+    (`Procedure.postconditionIsChecked`, `MetaData.withAssumedChecks`). -/
+private def callPostconditionMd (proc : Procedure) (l : String) (c : Procedure.Check) :
+    Imperative.MetaData Expression :=
+  if proc.postconditionIsChecked c then
+    c.md.withAssumedChecks [Imperative.AssumedCheck.of l c.md]
+  else c.md
+
 /--
 Create proof obligations and path conditions originating from
 a `.call` statement.
@@ -200,8 +209,10 @@ def Command.inlineCallContract (E : Env)
 
       -- Add postconditions to path conditions.
       let postconditions :=
-        (postconditions.keys.zip (Procedure.Spec.getCheckExprs postconditions)).map
-        fun (label, e) => Imperative.PathConditionEntry.assumption label e
+        ((postconditions.keys.zip (Procedure.Spec.getCheckExprs postconditions)).zip
+          proc.spec.postconditions).map
+        fun ((label, e), (l, c)) => Imperative.PathConditionEntry.assumption label e
+          (callPostconditionMd proc l c)
       let E := { E with pathConditions := (E.pathConditions.addInNewest postconditions)}
 
       -- Update environment with post-call state.
@@ -375,7 +386,8 @@ private def collectDeadBranchDeferred
     Imperative.ProofObligations Expression :=
   if Statements.containsCovers ss_f || Statements.containsAsserts ss_f then
     let deadLabel := toString (f!"<dead_branch: {cond.eraseTypes}>")
-    let deadPathConds := pathConditions.push [.assumption deadLabel (Lambda.LExpr.false evalLoc)]
+    let deadPathConds :=
+      pathConditions.push [.assumption deadLabel (Lambda.LExpr.false evalLoc) #[]]
     createUnreachableCoverObligations deadPathConds (Statements.collectCovers ss_f) ++
     createUnreachableAssertObligations deadPathConds (Statements.collectAsserts ss_f)
   else
@@ -689,10 +701,10 @@ def processIteBranches (steps : Nat) (Ewn : EnvWithNext)
   let Ewn := { Ewn with env := Ewn.env.pushEmptyScope }
   let label_true := toString (f!"<label_ite_cond_true: {cond.eraseTypes}>")
   let label_false := toString (f!"<label_ite_cond_false: !({cond.eraseTypes})>")
-  let path_conds_true := Ewn.env.pathConditions.push [.assumption label_true cond']
+  let path_conds_true := Ewn.env.pathConditions.push [.assumption label_true cond' #[]]
   let path_conds_false := Ewn.env.pathConditions.push
                             [.assumption label_false (Lambda.LExpr.ite evalLoc cond'
-                                (Lambda.LExpr.false evalLoc) (Lambda.LExpr.true evalLoc))]
+                                (Lambda.LExpr.false evalLoc) (Lambda.LExpr.true evalLoc)) #[]]
   have : 1 <= Imperative.Block.sizeOf then_ss := by
    unfold Imperative.Block.sizeOf; split <;> omega
   have : 1 <= Imperative.Block.sizeOf else_ss := by

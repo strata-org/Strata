@@ -1797,7 +1797,7 @@ def encodePathConditionEntry (factory : @Lambda.Factory CoreLParams) (current : 
     (out : SMTEncodedPathCondition) (e : PathConditionEntry Expression) :
     Except Format (SMTCheckpoint × SMTEncodedPathCondition) := do
   match e with
-  | .assumption label expr =>
+  | .assumption label expr _ =>
     match SMT.encodeAssumptionItem factory expr current.ctx {} with
     | .ok (t, ctx, pending) =>
       let entry : EncodedEntry := { label, result := .ok (t, pending) }

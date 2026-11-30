@@ -483,7 +483,7 @@ private theorem placeInTree_targets (nodes : Array Node) (e : Entry C σ) (outs 
       let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
         (x : (Out C × PathState) × Nat) =>
           let i := acc.1.size
-          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
       (∀ t ∈ ts, t ∈ r.2) ∧ ∀ x ∈ l, ∃ i b, (x.1.1, x.1.2, i, b) ∈ r.2 := by
@@ -517,7 +517,7 @@ private theorem placeInTree_targets (nodes : Array Node) (e : Entry C σ) (outs 
     run, at its configuration with its path state without the step's obligations; an infeasible
     one is an ended path at `i` with that path state and the status `infeasibleStatus` gives; a
     stopped one is an ended path at `i` with that path state that stopped. -/
-private def Placed (before : List (String × Expression.Expr)) (o : Out C) (st : PathState)
+private def Placed (before : List (PCEntry)) (o : Out C) (st : PathState)
     (i : Nat) (s : DState C σ) : Prop :=
   match o with
   | .ok c' =>
@@ -529,7 +529,7 @@ private def Placed (before : List (String × Expression.Expr)) (o : Out C) (st :
       en.status = .stopped r
 
 /-- Where an outcome went stays so in any state that keeps the paths. -/
-private theorem Placed.kept {before : List (String × Expression.Expr)} {o : Out C}
+private theorem Placed.kept {before : List (PCEntry)} {o : Out C}
     {st : PathState} {i : Nat} {s s' : DState C σ}
     (h : Placed before o st i s) (hk : Kept s s') : Placed before o st i s' := by
   cases o with
@@ -546,7 +546,7 @@ private theorem Placed.kept {before : List (String × Expression.Expr)} {o : Out
     exact ⟨en, hk.2 en hen, h1⟩
 
 /-- `Placed.kept` for a step's target. -/
-private theorem placed_kept_target (before : List (String × Expression.Expr))
+private theorem placed_kept_target (before : List (PCEntry))
     (t : Out C × PathState × Nat × Bool) (s s' : DState C σ)
     (h : Placed before t.1 t.2.1 t.2.2.1 s) (hk : Kept s s') :
     Placed before t.1 t.2.1 t.2.2.1 s' :=
@@ -883,7 +883,7 @@ private theorem endsWith_stopped (sh : ProcBodyShape scfg C) (P : C → PathStat
 /-- An ended path that a step ended as infeasible (`infeasibleStatus`), with a path state that
     has `P` at some configuration, is `EndsWith` `P`. -/
 theorem endsWith_infeasible {sh : ProcBodyShape scfg C} {P : C → PathState → Prop}
-    {before : List (String × Expression.Expr)} {st : PathState} {status : NodeStatus}
+    {before : List (PCEntry)} {st : PathState} {status : NodeStatus}
     {en : Ended σ} {c : C} (hinf : infeasibleStatus before st = some status)
     (hst : en.st = { st with segment := [] }) (hs : en.status = status)
     (hp : P c { st with segment := [] }) : EndsWith sh P en := by
@@ -1161,7 +1161,7 @@ def StepExt (sh : ProcBodyShape scfg C) : Prop :=
     holds under `holds`. -/
 def StepForks (sh : ProcBodyShape scfg C) (holds : Expression.Expr → Prop) : Prop :=
   ∀ fuel c st, (sh.step fuel c scfg st).length ≤ 1 ∨
-    ∃ x ∈ sh.step fuel c scfg st, ∀ p, x.2.pc.head? = some p → holds p.2
+    ∃ x ∈ sh.step fuel c scfg st, ∀ p, x.2.pc.head? = some p → holds p.2.1
 
 /-- Whether a command is an `assume`. -/
 def isAssumeCmd : Command → Bool
@@ -1183,21 +1183,21 @@ def blockAtAssume {scfg : ExploreCfg} (c : BlockConfig scfg) : Bool :=
   | _ => false
 
 /-- The entry an `assume` command adds to the path condition of a path with path state `st`, in
-    environment `env`, under configuration `cfg`: its label and its condition evaluated
-    (`symEval`) over the path's named values (`Memo.rewrite`); `none` for any other command or a
-    condition that does not evaluate. -/
+    environment `env`, under configuration `cfg`: its label, its condition evaluated (`symEval`)
+    over the path's named values (`Memo.rewrite`), and its metadata; `none` for any other command
+    or a condition that does not evaluate. -/
 def cmdAssumeEntry (cfg : ExploreCfg) (env : @IEnv Expression (symLang cfg)) (st : PathState)
-    (cmd : Command) : Option (String × Expression.Expr) :=
+    (cmd : Command) : Option (PCEntry) :=
   letI := symLang cfg
   match cmd with
-  | .cmd (.assume l e _) =>
-    (symEval cfg env.factory env.store.get e).map fun v => (l, st.memo.rewrite v)
+  | .cmd (.assume l e md) =>
+    (symEval cfg env.factory env.store.get e).map fun v => (l, st.memo.rewrite v, md)
   | _ => none
 
 /-- The entry the step at a structured configuration adds if it runs an `assume`
     (`cmdAssumeEntry`). -/
 def stmtAssumeEntry {scfg : ExploreCfg} (c : StmtConfig scfg) (st : PathState) :
-    Option (String × Expression.Expr) :=
+    Option (PCEntry) :=
   letI := symLang scfg
   match deepest c with
   | .stmt (.cmd cmd) env => cmdAssumeEntry scfg env st cmd
@@ -1205,7 +1205,7 @@ def stmtAssumeEntry {scfg : ExploreCfg} (c : StmtConfig scfg) (st : PathState) :
 
 /-- The entry the step at a CFG configuration adds if it runs an `assume` (`cmdAssumeEntry`). -/
 def blockAssumeEntry {scfg : ExploreCfg} (c : BlockConfig scfg) (st : PathState) :
-    Option (String × Expression.Expr) :=
+    Option (PCEntry) :=
   letI := symLang scfg
   match c with
   | .inBlock _ _ (cmd :: _) _ ρ => cmdAssumeEntry scfg ρ st cmd
@@ -1222,7 +1222,7 @@ def StepTotal (sh : ProcBodyShape scfg C) (holds : Expression.Expr → Prop) (A 
 /-- A step at a configuration with `A` keeps the path condition, or adds exactly the entry `E`
     gives for it. -/
 def StepAssumeAdds (sh : ProcBodyShape scfg C) (A : C → Prop)
-    (E : C → PathState → Option (String × Expression.Expr)) : Prop :=
+    (E : C → PathState → Option (PCEntry)) : Prop :=
   ∀ fuel c st seed, A c → ∀ x ∈ sh.step fuel c scfg (stepInput sh c st seed),
     x.2.pc = st.pc ∨ ∃ en, E c st = some en ∧ x.2.pc = en :: st.pc
 
@@ -1244,7 +1244,7 @@ private def Keep {α : Type} (x : ForkM α) : Prop :=
 
 /-- One outcome, or an outcome whose newest path-condition entry, if any, holds. -/
 private def Forks {α : Type} (holds : Expression.Expr → Prop) (x : ForkM α) : Prop :=
-  ∀ cfg st, (x cfg st).length = 1 ∨ ∃ o ∈ x cfg st, ∀ p, o.2.pc.head? = some p → holds p.2
+  ∀ cfg st, (x cfg st).length = 1 ∨ ∃ o ∈ x cfg st, ∀ p, o.2.pc.head? = some p → holds p.2.1
 
 /-- An outcome that keeps the path condition adds no entry. -/
 private theorem ext_of_pc {α : Type} {x : ForkM α}
@@ -1308,13 +1308,13 @@ private theorem ext_emit (c : ExploreCfg) (name : String) (ev : @IEvent Expressi
   have hRec : ∀ k arg cnd, Ext (record k arg cnd) := fun k arg cnd =>
     ext_of_pc fun cfg st o ho => by
       simp only [record, List.mem_singleton] at ho; subst ho; rfl
-  have hAss : ∀ l cnd, Ext (assumeCond l cnd) := fun l cnd => fun cfg st o ho => by
+  have hAss : ∀ l cnd md, Ext (assumeCond l cnd md) := fun l cnd md => fun cfg st o ho => by
     unfold assumeCond at ho; simp only at ho
     split at ho <;> (simp only [List.mem_singleton] at ho; subst ho)
     · exact ⟨[], rfl⟩
     · exact ⟨[_], rfl⟩
   cases ev with
-  | assume arg => exact ext_bind (hEval arg) fun cnd => hAss _ cnd
+  | assume arg => exact ext_bind (hEval arg) fun cnd => hAss _ cnd _
   | assert arg => exact ext_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact ext_bind (hEval arg) fun cnd => hRec _ arg cnd
 
@@ -1495,10 +1495,10 @@ private theorem one_emit (c : ExploreCfg) (name : String) (ev : @IEvent Expressi
     one_single fun cfg st => by unfold evalCond; split <;> exact ⟨_, rfl⟩
   have hRec : ∀ k arg cnd, One (record k arg cnd) := fun k arg cnd =>
     one_single fun cfg st => ⟨_, rfl⟩
-  have hAss : ∀ l cnd, One (assumeCond l cnd) := fun l cnd =>
+  have hAss : ∀ l cnd md, One (assumeCond l cnd md) := fun l cnd md =>
     one_single fun cfg st => by unfold assumeCond; simp only; split <;> exact ⟨_, rfl⟩
   cases ev with
-  | assume arg => exact one_bind (hEval arg) fun cnd => hAss _ cnd
+  | assume arg => exact one_bind (hEval arg) fun cnd => hAss _ cnd _
   | assert arg => exact one_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact one_bind (hEval arg) fun cnd => hRec _ arg cnd
 
@@ -1985,13 +1985,13 @@ section Assume
 /-- From every path state `st`, every outcome keeps the path condition or adds exactly the entry
     `g st`. -/
 private def AddsOnly {α : Type} (cfg : ExploreCfg)
-    (g : PathState → Option (String × Expression.Expr)) (x : ForkM α) : Prop :=
+    (g : PathState → Option (PCEntry)) (x : ForkM α) : Prop :=
   ∀ st, ∀ o ∈ x cfg st, o.2.pc = st.pc ∨ ∃ en, g st = some en ∧ o.2.pc = en :: st.pc
 
 /-- A computation that adds at most `g`'s entry, followed by one that keeps the path state, adds
     at most that entry. -/
 private theorem addsOnly_bind_keep {α β : Type} {cfg : ExploreCfg}
-    {g : PathState → Option (String × Expression.Expr)} {x : ForkM α} {f : α → ForkM β}
+    {g : PathState → Option (PCEntry)} {x : ForkM α} {f : α → ForkM β}
     (hx : AddsOnly cfg g x) (hf : ∀ a, Keep (f a)) : AddsOnly cfg g (x >>= f) := by
   intro st o ho
   rw [forkM_bind_apply] at ho
@@ -2014,7 +2014,7 @@ private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expre
   letI := symLang c
   have hemit : AddsOnly c (fun st => cmdAssumeEntry c env st (.cmd (.assume l e md)))
       (evalCond { factory := env.factory, store := env.store.get, label := l, expr := e,
-                  metadata := md } >>= fun v => assumeCond l v) := by
+                  metadata := md } >>= fun v => assumeCond l v md) := by
     intro st o ho
     rw [forkM_bind_apply] at ho
     obtain ⟨⟨o1, s1⟩, h1, h2⟩ := List.mem_flatMap.1 ho
@@ -2042,7 +2042,7 @@ private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expre
   unfold stepBaseCmdStore
   dsimp only [Cmd.rEmittedEvents]
   refine addsOnly_bind_keep ?_ fun _ => keep_pure _
-  show AddsOnly c _ ((evalCond _ >>= fun v => assumeCond l v) >>= fun _ => List.forM [] _)
+  show AddsOnly c _ ((evalCond _ >>= fun v => assumeCond l v md) >>= fun _ => List.forM [] _)
   exact addsOnly_bind_keep hemit fun _ => keep_pure _
 
 /-- A structured step that runs an `assume` keeps the path condition or adds exactly its entry

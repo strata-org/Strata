@@ -44,7 +44,7 @@ abbrev ToyPureExpr : PureExpr :=
 /-- An `.assumption` entry with the given label; the expression is trivial
     (`ToyPureExpr.Expr = Unit`), so entries are distinguished by label. -/
 def mkAssumption (label : String) : PathConditionEntry ToyPureExpr :=
-  .assumption label ()
+  .assumption label () #[]
 
 /-- The toy backend: the checkpoint counts processed entries; the frame
     output records the labels processed into that frame. -/

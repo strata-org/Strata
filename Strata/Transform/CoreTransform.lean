@@ -481,6 +481,7 @@ def createAssumeCmds
     (subst : Map Expression.Ident Expression.Expr)
     (md : (Imperative.MetaData Expression))
     (labelPrefix : String := "assume_")
+    (namesCheck : Procedure.Check → Bool := fun _ => false)
     : CoreTransformM (List Command)
     :=
     conds.mapM (fun (l, check) => do
@@ -488,7 +489,12 @@ def createAssumeCmds
       -- Non-lifting: the replacement expressions must be closed (no dangling bvars).
       -- Use the call site as the primary file range, preserving the ensures
       -- clause location as a related file range for richer diagnostics.
+      -- When `namesCheck check` holds, the assumption stands for the check `l` with its own
+      -- metadata (`MetaData.withAssumedChecks`).
       let assumeMd := check.md.setCallSiteFileRange md
+      let assumeMd := if namesCheck check then
+          assumeMd.withAssumedChecks [Imperative.AssumedCheck.of l check.md]
+        else assumeMd
       return .cmd (.assume newLabel.toPretty (Lambda.LExpr.substFvars check.expr subst)
         assumeMd))
 

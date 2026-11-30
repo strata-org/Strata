@@ -149,7 +149,7 @@ def obligationHasLabelPrefix (obligation : ProofObligation Expression)
     (pfx : String) : Bool :=
   obligation.assumptions.any fun pc =>
     pc.any fun
-      | .assumption l _ => l.startsWith pfx
+      | .assumption l _ _ => l.startsWith pfx
       | _ => false
 
 /-- The reach condition under which `--vcgen wp` keeps a marker whose condition is `true`, when
@@ -172,7 +172,7 @@ def markerGuards : Expression.Expr → Option (List Expression.Expr)
 def markerValidation (obligation : ProofObligation Expression) (pfxs : List String)
     (guarded : List String := []) : ModelValidation :=
   let guards := obligation.assumptions.flatMap fun pc => pc.filterMap fun
-    | .assumption l e =>
+    | .assumption l e _ =>
       if !pfxs.any (l.startsWith ·) then none
       else if guarded.any (l.startsWith ·) then some ((markerGuards e).getD [])
       else some []

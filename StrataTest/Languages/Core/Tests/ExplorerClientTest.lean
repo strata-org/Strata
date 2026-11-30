@@ -283,7 +283,7 @@ private def extraAtFork : ProcBodyShape {} (StmtConfig {}) :=
     step := fun fuel c cfg st =>
       let outs := (structuredShape {}).step fuel c cfg st
       if outs.length == 2 then
-        outs.map fun (o, st') => (o, { st' with pc := ("extra", Core.true) :: st'.pc })
+        outs.map fun (o, st') => (o, { st' with pc := ("extra", Core.true, #[]) :: st'.pc })
       else outs }
 
 -- At such a fork no join opens: the branch is still logged as a fork, but the two paths do

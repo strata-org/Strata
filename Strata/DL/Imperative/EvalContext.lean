@@ -18,8 +18,10 @@ public section
 /-- An entry in a path condition list. Restricts what can appear as a path
     condition to assumptions and variable declarations. -/
 inductive PathConditionEntry (P : PureExpr) where
-  /-- An assumption with a label and a boolean expression. -/
-  | assumption (label : String) (expr : P.Expr)
+  /-- An assumption with a label, a boolean expression, and the metadata of the `assume` it
+      comes from. An assumption that stands for a check (a loop invariant, a callee's
+      postcondition) names that check in its metadata (`MetaData.assumedChecks`). -/
+  | assumption (label : String) (expr : P.Expr) (md : MetaData P)
   /-- A variable declaration with a name, type, and optional initializer. -/
   | varDecl (name : P.Ident) (ty : P.Ty) (value : ExprOrNondet P)
   /-- A distinctness fact: the given expressions are pairwise distinct.
@@ -28,19 +30,19 @@ inductive PathConditionEntry (P : PureExpr) where
 
 /-- The label or name identifying a path condition entry. -/
 def PathConditionEntry.name {P : PureExpr} [ToFormat P.Ident] : PathConditionEntry P → String
-  | .assumption label _ => label
+  | .assumption label _ _ => label
   | .varDecl name _ _ => toString (f!"{name}")
   | .distinct label _ => label
 
-@[grind] def PathConditionEntry.beq [BEq P.Ident] [BEq P.Ty] [BEq P.Expr]
+@[grind] def PathConditionEntry.beq [DecidableEq P.Ident] [BEq P.Ty] [DecidableEq P.Expr]
     (a b : PathConditionEntry P) : Bool :=
   match a, b with
-  | .assumption l1 e1, .assumption l2 e2 => l1 == l2 && e1 == e2
+  | .assumption l1 e1 md1, .assumption l2 e2 md2 => l1 == l2 && e1 == e2 && md1 == md2
   | .varDecl n1 t1 v1, .varDecl n2 t2 v2 => n1 == n2 && t1 == t2 && v1 == v2
   | .distinct l1 es1, .distinct l2 es2 => l1 == l2 && es1 == es2
   | _, _ => false
 
-instance [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] : BEq (PathConditionEntry P) where
+instance [DecidableEq P.Ident] [BEq P.Ty] [DecidableEq P.Expr] : BEq (PathConditionEntry P) where
   beq := PathConditionEntry.beq
 
 theorem PathConditionEntry.beq_eq {P : PureExpr}
@@ -67,8 +69,8 @@ def PathConditionEntry.fastEq {P : PureExpr}
     [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Expr]
     (a b : PathConditionEntry P) : Bool :=
   match a, b with
-  | .assumption l1 e1, .assumption l2 e2 =>
-    ptrFastEq l1 l2 && ptrFastEq e1 e2
+  | .assumption l1 e1 md1, .assumption l2 e2 md2 =>
+    ptrFastEq l1 l2 && ptrFastEq e1 e2 && ptrFastEq md1 md2
   | .varDecl n1 t1 v1, .varDecl n2 t2 v2 =>
     ptrFastEq n1 n2 && ptrFastEq t1 t2 && ptrFastEq v1 v2
   | .distinct l1 es1, .distinct l2 es2 =>
@@ -79,7 +81,7 @@ abbrev PathCondition (P : PureExpr)  := List (PathConditionEntry P)
 abbrev PathConditions (P : PureExpr) := List (PathCondition P)
 
 def PathConditionEntry.format' {P} [ToFormat P.Ident] [ToFormat P.Ty] [ToFormat P.Expr] : PathConditionEntry P → Format
-  | .assumption label expr => f!"({label}, {expr})"
+  | .assumption label expr _ => f!"({label}, {expr})"
   | .varDecl name ty (.det e) => f!"(init {name} : {ty} := {e})"
   | .varDecl name ty .nondet => f!"(init {name} : {ty})"
   | .distinct label exprs => f!"(distinct {label}: {exprs})"
@@ -225,7 +227,7 @@ structure ProofObligation (P : PureExpr) where
   obligation : P.Expr
   metadata : MetaData P
 
-instance [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)] : BEq (ProofObligation P) where
+instance [DecidableEq P.Ident] [BEq P.Ty] [DecidableEq P.Expr] : BEq (ProofObligation P) where
   beq a b :=
     a.label == b.label &&
     a.assumptions == b.assumptions &&

@@ -27,7 +27,7 @@ open Core Core.SymExec
 private def hideFork (scfg : ExploreCfg) (g : Expression.Expr) :
     ProcBodyShape scfg (StmtConfig scfg) :=
   { structuredShape scfg with
-    step := fun _ c _ st => [(.ok c, { st with pc := ("hidden", g) :: st.pc })] }
+    step := fun _ c _ st => [(.ok c, { st with pc := ("hidden", g, #[]) :: st.pc })] }
 
 /-- `hideFork`'s step adds its condition at the front of the path condition. -/
 example (scfg : ExploreCfg) (g : Expression.Expr) : StepExt (hideFork scfg g) := by
@@ -35,7 +35,7 @@ example (scfg : ExploreCfg) (g : Expression.Expr) : StepExt (hideFork scfg g) :=
   intro _ _ st x hx
   simp only [hideFork, List.mem_singleton] at hx
   subst hx
-  exact ⟨[("hidden", g)], rfl⟩
+  exact ⟨[("hidden", g, #[])], rfl⟩
 
 /-- `hideFork`'s step has one outcome. -/
 example (scfg : ExploreCfg) (g : Expression.Expr) (holds : Expression.Expr → Prop) :
@@ -53,6 +53,6 @@ example (scfg : ExploreCfg) (g : Expression.Expr) (holds : Expression.Expr → P
   · simp [hideFork] at h0
   · simp only [hideFork, List.mem_singleton] at hx
     subst hx
-    exact hg (hpx ("hidden", g) (List.mem_cons_self ..))
+    exact hg (hpx ("hidden", g, #[]) (List.mem_cons_self ..))
 
 end PathExplorerShapeTest

@@ -452,8 +452,8 @@ theorem mergeEnvs_store_denote {scfg : ExploreCfg} {j : Join}
 
 /-- The entries `guardEntries` returns are those of `own`, each under `wrap`. -/
 private theorem guardEntries_mem (wrap : Expression.Expr → Expression.Expr)
-    (own : List (String × Expression.Expr)) (q : String × Expression.Expr) :
-    q ∈ guardEntries wrap own ↔ ∃ p ∈ own, q = (p.1, wrap p.2) := by
+    (own : List PCEntry) (q : PCEntry) :
+    q ∈ guardEntries wrap own ↔ ∃ p ∈ own, q = (p.1, wrap p.2.1, p.2.2) := by
   simp only [guardEntries, List.mem_map]
   exact ⟨fun ⟨p, hp, h⟩ => ⟨p, hp, h.symm⟩, fun ⟨p, hp, h⟩ => ⟨p, hp, h.symm⟩⟩
 
@@ -463,24 +463,26 @@ private theorem mergeEnvs_pc_eq {scfg : ExploreCfg} {j : Join}
     {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
     {ds : List (CoreIdent × Expression.Expr)}
     (h : mergeEnvs j ea eb sa sb = some (em, st, ds))
-    {ownA ownB base : List (String × Expression.Expr)} {la lb : String}
-    (hpa : sa.pc = ownA ++ (la, j.guard) :: base)
-    (hpb : sb.pc = ownB ++ (lb, negate j.guard) :: base)
+    {ownA ownB base : List PCEntry} {la lb : String} {ma mb : MetaData Expression}
+    (hpa : sa.pc = ownA ++ (la, j.guard, ma) :: base)
+    (hpb : sb.pc = ownB ++ (lb, negate j.guard, mb) :: base)
     (hlen : base.length = j.basePcLen) :
     st.pc = guardEntries (LExpr.ite symExecLoc j.guard Core.true ·) ownB ++
       guardEntries (LExpr.ite symExecLoc j.guard · Core.true) ownA ++ base := by
   obtain ⟨_, _, _, rfl⟩ := mergeEnvs_some h
-  have own : ∀ (o : List (String × Expression.Expr)) (l : String) (g : Expression.Expr),
-      (List.take ((o ++ (l, g) :: base).length - j.basePcLen) (o ++ (l, g) :: base)).dropLast = o ∧
-      List.drop ((o ++ (l, g) :: base).length - j.basePcLen) (o ++ (l, g) :: base) = base := by
-    intro o l g
-    have e : o ++ (l, g) :: base = (o ++ [(l, g)]) ++ base := by simp
-    have hl : (o ++ [(l, g)]).length = (o ++ [(l, g)] ++ base).length - j.basePcLen := by
+  have own : ∀ (o : List PCEntry) (l : String) (g : Expression.Expr) (md : MetaData Expression),
+      (List.take ((o ++ (l, g, md) :: base).length - j.basePcLen)
+        (o ++ (l, g, md) :: base)).dropLast = o ∧
+      List.drop ((o ++ (l, g, md) :: base).length - j.basePcLen) (o ++ (l, g, md) :: base) =
+        base := by
+    intro o l g md
+    have e : o ++ (l, g, md) :: base = (o ++ [(l, g, md)]) ++ base := by simp
+    have hl : (o ++ [(l, g, md)]).length = (o ++ [(l, g, md)] ++ base).length - j.basePcLen := by
       simp only [List.length_append, List.length_singleton, ← hlen]; omega
     rw [e, List.take_left' hl, List.drop_left' hl, List.dropLast_concat]
     exact ⟨rfl, rfl⟩
-  obtain ⟨hoa, hba⟩ := own ownA la j.guard
-  obtain ⟨hob, -⟩ := own ownB lb (negate j.guard)
+  obtain ⟨hoa, hba⟩ := own ownA la j.guard ma
+  obtain ⟨hob, -⟩ := own ownB lb (negate j.guard) mb
   simp only [hpa, hpb, hoa, hba, hob]
 
 /-- If the merged path condition holds under a model, the guard holds and the then-branch's path
@@ -494,15 +496,15 @@ private theorem mergeEnvs_pc_of_shape {scfg : ExploreCfg} {j : Join}
     {holds : Expression.Expr → Prop} (hneg : NegSound holds)
     (hite : ∀ g t e,
       holds (LExpr.ite symExecLoc g t e) ↔ (holds g ∧ holds t) ∨ (¬ holds g ∧ holds e))
-    {ownA ownB base : List (String × Expression.Expr)} {la lb : String}
-    (hpa : sa.pc = ownA ++ (la, j.guard) :: base)
-    (hpb : sb.pc = ownB ++ (lb, negate j.guard) :: base)
+    {ownA ownB base : List PCEntry} {la lb : String} {ma mb : MetaData Expression}
+    (hpa : sa.pc = ownA ++ (la, j.guard, ma) :: base)
+    (hpb : sb.pc = ownB ++ (lb, negate j.guard, mb) :: base)
     (hlen : base.length = j.basePcLen) :
     PCHolds holds st →
       (holds j.guard ∧ PCHolds holds sa) ∨ (¬ holds j.guard ∧ PCHolds holds sb) := by
   have hst := mergeEnvs_pc_eq h hpa hpb hlen
   intro hm
-  have inSt : ∀ p, p ∈ st.pc → holds p.2 := hm
+  have inSt : ∀ p, p ∈ st.pc → holds p.2.1 := hm
   rw [hst] at inSt
   by_cases hg : holds j.guard
   · refine Or.inl ⟨hg, ?_⟩
@@ -510,7 +512,7 @@ private theorem mergeEnvs_pc_of_shape {scfg : ExploreCfg} {j : Join}
     rw [hpa] at hp
     rcases List.mem_append.1 hp with hp | hp
     · have hw := (guardEntries_mem (LExpr.ite symExecLoc j.guard · Core.true) ownA
-        (p.1, LExpr.ite symExecLoc j.guard p.2 Core.true)).2 ⟨p, hp, rfl⟩
+        (p.1, LExpr.ite symExecLoc j.guard p.2.1 Core.true, p.2.2)).2 ⟨p, hp, rfl⟩
       have := inSt _ (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inr hw))))
       rcases (hite _ _ _).1 this with ⟨_, h⟩ | ⟨h, _⟩
       · exact h
@@ -523,7 +525,7 @@ private theorem mergeEnvs_pc_of_shape {scfg : ExploreCfg} {j : Join}
     rw [hpb] at hp
     rcases List.mem_append.1 hp with hp | hp
     · have hw := (guardEntries_mem (LExpr.ite symExecLoc j.guard Core.true ·) ownB
-        (p.1, LExpr.ite symExecLoc j.guard Core.true p.2)).2 ⟨p, hp, rfl⟩
+        (p.1, LExpr.ite symExecLoc j.guard Core.true p.2.1, p.2.2)).2 ⟨p, hp, rfl⟩
       have := inSt _ (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inl hw))))
       rcases (hite _ _ _).1 this with ⟨h, _⟩ | ⟨_, h⟩
       · exact absurd h hg
@@ -542,9 +544,9 @@ private theorem mergeEnvs_pc_of_branch_of_shape {scfg : ExploreCfg} {j : Join}
     (hite : ∀ g t e,
       holds (LExpr.ite symExecLoc g t e) ↔ (holds g ∧ holds t) ∨ (¬ holds g ∧ holds e))
     (htrue : holds Core.true)
-    {ownA ownB base : List (String × Expression.Expr)} {la lb : String}
-    (hpa : sa.pc = ownA ++ (la, j.guard) :: base)
-    (hpb : sb.pc = ownB ++ (lb, negate j.guard) :: base)
+    {ownA ownB base : List PCEntry} {la lb : String} {ma mb : MetaData Expression}
+    (hpa : sa.pc = ownA ++ (la, j.guard, ma) :: base)
+    (hpb : sb.pc = ownB ++ (lb, negate j.guard, mb) :: base)
     (hlen : base.length = j.basePcLen) :
     (holds j.guard ∧ PCHolds holds sa) ∨ (¬ holds j.guard ∧ PCHolds holds sb) →
       PCHolds holds st := by
@@ -588,8 +590,8 @@ theorem mergeEnvs_shape {scfg : ExploreCfg} {j : Join}
     {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
     {ds : List (CoreIdent × Expression.Expr)}
     (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) :
-    ∃ (ownA ownB base : List (String × Expression.Expr)) (la lb : String),
-      sa.pc = ownA ++ (la, j.guard) :: base ∧ sb.pc = ownB ++ (lb, negate j.guard) :: base ∧
+    ∃ (ownA ownB base : List PCEntry) (la lb : String) (ma mb : MetaData Expression),
+      sa.pc = ownA ++ (la, j.guard, ma) :: base ∧ sb.pc = ownB ++ (lb, negate j.guard, mb) :: base ∧
       base.length = j.basePcLen := by
   unfold mergeEnvs at h
   split at h
@@ -603,11 +605,11 @@ theorem mergeEnvs_shape {scfg : ExploreCfg} {j : Join}
   generalize hda : sa.pc.drop (sa.pc.length - (j.basePcLen + 1)) = da at hok
   generalize hdb : sb.pc.drop (sb.pc.length - (j.basePcLen + 1)) = db at hok
   match da, db, hok with
-  | (la, ga) :: ba, (lb, gb) :: bb, hok =>
+  | (la, ga, ma) :: ba, (lb, gb, mb) :: bb, hok =>
     simp only [Bool.and_eq_true, beq_iff_eq] at hok
     obtain ⟨⟨⟨hlen, hga⟩, hgb⟩, hbb⟩ := hok
     refine ⟨sa.pc.take (sa.pc.length - (j.basePcLen + 1)),
-      sb.pc.take (sb.pc.length - (j.basePcLen + 1)), ba, la, lb, ?_, ?_, hlen⟩
+      sb.pc.take (sb.pc.length - (j.basePcLen + 1)), ba, la, lb, ma, mb, ?_, ?_, hlen⟩
     · rw [← ptrFastEq_eq hga, ← hda, List.take_append_drop]
     · rw [← isNegationOf_eq hgb, ptrFastEq_eq hbb, ← hdb, List.take_append_drop]
   | [], _, hok => simp at hok
@@ -626,7 +628,7 @@ theorem mergeEnvs_pc {scfg : ExploreCfg} {j : Join}
       holds (LExpr.ite symExecLoc g t e) ↔ (holds g ∧ holds t) ∨ (¬ holds g ∧ holds e)) :
     PCHolds holds st →
       (holds j.guard ∧ PCHolds holds sa) ∨ (¬ holds j.guard ∧ PCHolds holds sb) := by
-  obtain ⟨_, _, _, _, _, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  obtain ⟨_, _, _, _, _, _, _, hpa, hpb, hlen⟩ := mergeEnvs_shape h
   exact mergeEnvs_pc_of_shape h hneg hite hpa hpb hlen
 
 /-- The merged path condition holds under a model when the guard and the then-branch's path
@@ -642,7 +644,7 @@ theorem mergeEnvs_pc_of_branch {scfg : ExploreCfg} {j : Join}
     (htrue : holds Core.true) :
     (holds j.guard ∧ PCHolds holds sa) ∨ (¬ holds j.guard ∧ PCHolds holds sb) →
       PCHolds holds st := by
-  obtain ⟨_, _, _, _, _, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  obtain ⟨_, _, _, _, _, _, _, hpa, hpb, hlen⟩ := mergeEnvs_shape h
   exact mergeEnvs_pc_of_branch_of_shape h hite htrue hpa hpb hlen
 
 /-- One naming step either leaves the store, the definitions, the counter and the named values
@@ -873,8 +875,8 @@ theorem NoSymFrom.mono {pre : String} {n m : Nat} {e : Expression.Expr} (h : NoS
 /-- Every entry of the path condition `pc` denotes `true` under the model `M` and the valuation
     `σ` (`LExpr.denoteEval`). -/
 def PCTrue (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams)
-    (pc : List (String × Expression.Expr)) : Prop :=
-  ∀ p ∈ pc, p.2.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true)
+    (pc : List PCEntry) : Prop :=
+  ∀ p ∈ pc, p.2.1.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true)
 
 /-- Every definition of `defs` holds under the model `M` and the valuation `σ`: its value
     denotes, and its symbol denotes the same. -/
@@ -1033,7 +1035,7 @@ theorem nameJoinValues_meaning {scfg : ExploreCfg} (next : Nat)
     (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp) (ds : List (CoreIdent × Expression.Expr))
     (env : @IEnv Expression (symLang scfg)) (st : PathState) (M : ModeledFactory CoreLParams)
     (σ : ValStore CoreLParams)
-    (hpc : ∀ p ∈ st.pc, NoSymFrom scfg.pre next p.2)
+    (hpc : ∀ p ∈ st.pc, NoSymFrom scfg.pre next p.2.1)
     (hdefs : ∀ d ∈ st.defs, NoSymFrom scfg.pre next d.sym ∧ NoSymFrom scfg.pre next d.value)
     (hds : ∀ d ∈ ds, NoSymFrom scfg.pre next d.2)
     (hstore : ∀ y w, (letI := symLang scfg; env.store.get) y = some w →
@@ -1085,7 +1087,7 @@ theorem nameJoinValues_meaning {scfg : ExploreCfg} (next : Nat)
     * the memo records only definitions of the path (`hmemo`). -/
 theorem nameValue_meaning (cfg : ExploreCfg) (x : CoreIdent) (v : Expression.Expr)
     (st : PathState) (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams)
-    (hpc : ∀ p ∈ st.pc, NoSymFrom cfg.pre st.next p.2)
+    (hpc : ∀ p ∈ st.pc, NoSymFrom cfg.pre st.next p.2.1)
     (hdefs : ∀ d ∈ st.defs, NoSymFrom cfg.pre st.next d.sym ∧ NoSymFrom cfg.pre st.next d.value)
     (hv : NoSymFrom cfg.pre st.next v) (hden : ∃ w, v.denoteEval M σ = some w)
     (hmemo : MemoSound st.memo st.defs) (hσ : PCTrue M σ st.pc) (hσd : DefsTrue M σ st.defs) :
@@ -1130,9 +1132,9 @@ theorem nameValue_meaning (cfg : ExploreCfg) (x : CoreIdent) (v : Expression.Exp
 /-- A path condition with entries `defs` in front holds under a model iff the path condition
     without them does and so do the entries. -/
 theorem pcHolds_append {holds : Expression.Expr → Prop} {st : PathState}
-    {defs : List (String × Expression.Expr)} :
+    {defs : List PCEntry} :
     PCHolds holds { st with pc := defs ++ st.pc } ↔
-      PCHolds holds st ∧ ∀ d ∈ defs, holds d.2 := by
+      PCHolds holds st ∧ ∀ d ∈ defs, holds d.2.1 := by
   simp only [PCHolds, List.mem_append]
   exact ⟨fun h => ⟨fun p hp => h p (Or.inr hp), fun d hd => h d (Or.inl hd)⟩,
     fun ⟨h1, h2⟩ p hp => hp.elim (h2 p) (h1 p)⟩
@@ -1140,26 +1142,26 @@ theorem pcHolds_append {holds : Expression.Expr → Prop} {st : PathState}
 /-- Ending a path as infeasible is sound: if a step ends its path (`infeasibleStatus`), no model
     satisfies the path condition the step reached, for a model whose truth predicate holds of no
     literal `false`. So the path stands for no run, and dropping it loses no run's obligations. -/
-theorem infeasibleStatus_sound {before : List (String × Expression.Expr)} {st : PathState}
+theorem infeasibleStatus_sound {before : List PCEntry} {st : PathState}
     {s : NodeStatus} (h : infeasibleStatus before st = some s) {holds : Expression.Expr → Prop}
     (hfalse : ∀ c : Expression.Expr, LExpr.isFalse _ c = true → ¬ holds c) :
     ¬ PCHolds holds st := by
   intro hpc
   unfold infeasibleStatus at h
   split at h
-  · rename_i l c rest hst
-    have hcl : holds c := hpc (l, c) (by rw [hst]; exact List.mem_cons_self ..)
+  · rename_i l c md rest hst
+    have hcl : holds c := hpc (l, c, md) (by rw [hst]; exact List.mem_cons_self ..)
     by_cases hf : LExpr.isFalse _ c = true
     · exact hfalse c hf hcl
     · simp [hf] at h
   · cases h
 
 /-- A step's outcome that continues ends its path only as infeasible. -/
-theorem infeasibleStatus_infeasible {before : List (String × Expression.Expr)} {st : PathState}
+theorem infeasibleStatus_infeasible {before : List PCEntry} {st : PathState}
     {s : NodeStatus} (h : infeasibleStatus before st = some s) : ∃ l, s = .infeasible l := by
   unfold infeasibleStatus at h
   split at h
-  · rename_i l c _ _
+  · rename_i l c _ _ _
     refine ⟨l, ?_⟩
     split at h <;> simp_all
   · cases h
@@ -1409,11 +1411,11 @@ theorem polarity_iff_denTrue (M : ModeledFactory CoreLParams) (σ : ValStore Cor
     `PCTrue`: the per-body coverage theorems, stated for `Polarity`, speak of the denotational
     semantics there. -/
 theorem pcHolds_polarity_iff (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams)
-    (st : PathState) (h : ∀ p ∈ st.pc, DenBool M σ p.2) :
+    (st : PathState) (h : ∀ p ∈ st.pc, DenBool M σ p.2.1) :
     PCHolds (Polarity M σ) st ↔ PCTrue M σ st.pc := by
   constructor
-  · exact fun hp p hpc => (polarity_iff_denTrue M σ p.2 (h p hpc)).1 (hp p hpc)
-  · exact fun hp p hpc => (polarity_iff_denTrue M σ p.2 (h p hpc)).2 (hp p hpc)
+  · exact fun hp p hpc => (polarity_iff_denTrue M σ p.2.1 (h p hpc)).1 (hp p hpc)
+  · exact fun hp p hpc => (polarity_iff_denTrue M σ p.2.1 (h p hpc)).2 (hp p hpc)
 
 end -- public section
 

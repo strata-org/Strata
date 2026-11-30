@@ -239,16 +239,16 @@ private theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
       else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
       else
         [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g) :: st.pc }),
+          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
          (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g) :: st.pc })] := rfl
+            negate g, #[]) :: st.pc })] := rfl
 
 /-- The shape of one `branch` outcome: the path condition grows by `g` (then-branch) or by
     `negate g` (else-branch), or stays when it already decides `g`; nothing else changes. -/
 def BranchOutcome (st : PathState) (g : Expression.Expr) (o : Out Bool × PathState) : Prop :=
-  (∃ l, o = (.ok true, { st with pc := (l, g) :: st.pc })) ∨
+  (∃ l, o = (.ok true, { st with pc := (l, g, #[]) :: st.pc })) ∨
   (pcContains (pcExprs st.pc) g = true ∧ o = (.ok true, st)) ∨
-  (∃ l, o = (.ok false, { st with pc := (l, negate g) :: st.pc })) ∨
+  (∃ l, o = (.ok false, { st with pc := (l, negate g, #[]) :: st.pc })) ∨
   (pcRefutes (pcExprs st.pc) g = true ∧ o = (.ok false, st))
 
 /-- Every outcome of `branch` has the shape `BranchOutcome` for the guard it records
@@ -278,14 +278,14 @@ theorem forkBranch_fork (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : 
     (h1 : pcContains (pcExprs st.pc) (st.memo.rewrite g) = false)
     (h2 : pcRefutes (pcExprs st.pc) (st.memo.rewrite g) = false) :
     ∃ lt lf, forkBranch c F σ g cfg st =
-      [(.ok true, { st with pc := (lt, st.memo.rewrite g) :: st.pc }),
-       (.ok false, { st with pc := (lf, negate (st.memo.rewrite g)) :: st.pc })] := by
+      [(.ok true, { st with pc := (lt, st.memo.rewrite g, #[]) :: st.pc }),
+       (.ok false, { st with pc := (lf, negate (st.memo.rewrite g), #[]) :: st.pc })] := by
   rw [forkBranch_eq]; simp only [h1, h2, Bool.false_eq_true, ite_false]
   exact ⟨_, _, rfl⟩
 
 /-- The path condition holds under a model, given as a truth predicate `holds` on conditions. -/
 def PCHolds (holds : Expression.Expr → Prop) (st : PathState) : Prop :=
-  ∀ p ∈ st.pc, holds p.2
+  ∀ p ∈ st.pc, holds p.2.1
 
 /-- A model's truth predicate respects the syntactic negation `negate`. -/
 def NegSound (holds : Expression.Expr → Prop) : Prop :=
@@ -331,10 +331,10 @@ theorem forkBranch_model (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ :
   · intro o ho hpo
     rcases (forkBranch_outcomes c F σ g cfg st).1 o ho with
       ⟨l, he⟩ | ⟨h, he⟩ | ⟨l, he⟩ | ⟨h, he⟩ <;> subst he
-    · have : holds (st.memo.rewrite g) := hpo (l, _) (List.mem_cons_self ..)
+    · have : holds (st.memo.rewrite g) := hpo (l, _, #[]) (List.mem_cons_self ..)
       simp [this]
     · simp [holds_of_contains hloc hpc h]
-    · have : holds (negate (st.memo.rewrite g)) := hpo (l, _) (List.mem_cons_self ..)
+    · have : holds (negate (st.memo.rewrite g)) := hpo (l, _, #[]) (List.mem_cons_self ..)
       simp [(hn _).1 this]
     · simp [not_holds_of_refutes hloc hn hpc h]
   · by_cases h1 : pcContains (pcExprs st.pc) (st.memo.rewrite g) = true
@@ -633,9 +633,9 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
       else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
       else
         [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g) :: st.pc }),
+          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
          (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g) :: st.pc })] := fun _ _ => rfl
+            negate g, #[]) :: st.pc })] := fun _ _ => rfl
   constructor
   · intro cfg st o ho hp
     rw [he] at ho
@@ -706,13 +706,13 @@ private theorem extendsPcOneConsistent_emit (c : ExploreCfg) (name : String)
     unfold evalCond; split <;> exact ⟨_, rfl, id⟩
   have hRec : ∀ k arg cnd, ExtendsPcOneConsistent holds (record k arg cnd) := fun k arg cnd =>
     extendsPcOneConsistent_single fun cfg st => ⟨_, rfl, fun h p hp => h p hp⟩
-  have hAss : ∀ l cnd, ExtendsPcOneConsistent holds (assumeCond l cnd) := fun l cnd =>
+  have hAss : ∀ l cnd md, ExtendsPcOneConsistent holds (assumeCond l cnd md) := fun l cnd md =>
     extendsPcOneConsistent_single fun cfg st => by
     unfold assumeCond; simp only; split
     · exact ⟨_, rfl, id⟩
     · exact ⟨_, rfl, fun h p hp => h p (List.mem_cons_of_mem _ hp)⟩
   cases ev with
-  | assume arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hAss _ cnd
+  | assume arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hAss _ cnd _
   | assert arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hRec _ arg cnd
 

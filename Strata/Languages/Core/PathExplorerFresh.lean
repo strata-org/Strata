@@ -205,7 +205,7 @@ theorem symEval_symsBelow {cfg : ExploreCfg} {F : Lambda.Factory CoreLParams}
 
 /-- The obligation's path condition and condition mention only symbols below `n`. -/
 def OblBelow (pre : String) (n : Nat) (o : Obl) : Prop :=
-  (∀ p ∈ o.pc, SymsBelow pre n p.2) ∧ SymsBelow pre n o.cond
+  (∀ p ∈ o.pc, SymsBelow pre n p.2.1) ∧ SymsBelow pre n o.cond
 
 /-- Each definition of `defs` has a symbol and a value that mention only symbols below `n`. -/
 def DefsBelow (pre : String) (n : Nat) (defs : List Def) : Prop :=
@@ -215,7 +215,7 @@ def DefsBelow (pre : String) (n : Nat) (defs : List Def) : Prop :=
     symbols below `n`, and its memo records only definitions of the path (`MemoSound`), so a
     symbol the memo returns is below `n` too. -/
 structure PathBelow (pre : String) (n : Nat) (st : PathState) : Prop where
-  pc : ∀ p ∈ st.pc, SymsBelow pre n p.2
+  pc : ∀ p ∈ st.pc, SymsBelow pre n p.2.1
   segment : ∀ o ∈ st.segment, OblBelow pre n o
   defs : DefsBelow pre n st.defs
   memo : MemoSound st.memo st.defs
@@ -468,8 +468,9 @@ private theorem PathBelow.rewrite {pre : String} {n : Nat} {st : PathState}
   (Memo.rewrite_replaced hs.memo e).symsBelow hs.defs he
 
 /-- `assumeCond` of a condition below the counter keeps the path condition below it. -/
-private theorem fr_assumeCond {R : Nat → Prop} (l : String) (v : Expression.Expr) :
-    Fr c (fun n => SymsBelow c.pre n v ∧ R n) (assumeCond l v) (fun _ n => R n) := by
+private theorem fr_assumeCond {R : Nat → Prop} (l : String) (v : Expression.Expr)
+    (md : MetaData Expression) :
+    Fr c (fun n => SymsBelow c.pre n v ∧ R n) (assumeCond l v md) (fun _ n => R n) := by
   intro st hp hs o ho
   unfold assumeCond at ho
   dsimp only at ho
@@ -511,7 +512,7 @@ private theorem fr_emit {Pre : Nat → Prop} (name : String)
       (fun _ => Pre) := by
   cases ev with
   | assume arg =>
-    exact fr_bind (fr_evalCond arg harg) fun v => fr_assumeCond _ v
+    exact fr_bind (fr_evalCond arg harg) fun v => fr_assumeCond _ v _
   | assert arg =>
     exact fr_bind (fr_evalCond arg harg) fun v => fr_record _ arg v
   | cover arg =>
@@ -529,14 +530,14 @@ private theorem fr_branch {Pre : Nat → Prop} (F : Lambda.Factory CoreLParams)
       else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
       else
         [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g) :: st.pc }),
+          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
          (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g) :: st.pc })] := rfl
+            negate g, #[]) :: st.pc })] := rfl
   rw [he] at ho
   dsimp only at ho
   have hg' : SymsBelow c.pre st.next (st.memo.rewrite g) := hs.rewrite (hg _ hp)
   have hcons : ∀ (l : String) (e : Expression.Expr), SymsBelow c.pre st.next e →
-      PathBelow c.pre st.next { st with pc := (l, e) :: st.pc } := fun l e he' =>
+      PathBelow c.pre st.next { st with pc := (l, e, #[]) :: st.pc } := fun l e he' =>
     ⟨fun p hp' => by
       rcases List.mem_cons.1 hp' with rfl | hp'
       · exact he'
@@ -1031,7 +1032,7 @@ theorem cfg_step_fresh (g : Core.DetCFG) (fuel : Nat) (k : BlockConfig c) (st : 
     continues) its configuration mention only symbols below its counter, and the symbols it
     recorded are numbered from `seed` up to below its counter (`Created`). -/
 theorem structured_step_seed_fresh (fuel seed : Nat) (k : StmtConfig c) (st : PathState)
-    (hk : CfgBelow c seed k) (hpc : ∀ p ∈ st.pc, SymsBelow c.pre seed p.2)
+    (hk : CfgBelow c seed k) (hpc : ∀ p ∈ st.pc, SymsBelow c.pre seed p.2.1)
     (hdefs : DefsBelow c.pre seed st.defs) (hmemo : MemoSound st.memo st.defs) :
     ∀ o ∈ (structuredShape c).step fuel k c (stepInput (structuredShape c) k st seed),
       seed ≤ o.2.next ∧ PathBelow c.pre o.2.next o.2 ∧
@@ -1047,7 +1048,7 @@ theorem structured_step_seed_fresh (fuel seed : Nat) (k : StmtConfig c) (st : Pa
     obligations: as `structured_step_seed_fresh`, for `BlockCfgBelow`. -/
 theorem cfg_step_seed_fresh (g : Core.DetCFG) (fuel seed : Nat) (k : BlockConfig c)
     (st : PathState) (hk : BlockCfgBelow c seed k)
-    (hpc : ∀ p ∈ st.pc, SymsBelow c.pre seed p.2) (hdefs : DefsBelow c.pre seed st.defs)
+    (hpc : ∀ p ∈ st.pc, SymsBelow c.pre seed p.2.1) (hdefs : DefsBelow c.pre seed st.defs)
     (hmemo : MemoSound st.memo st.defs) :
     ∀ o ∈ (cfgShape c g).step fuel k c (stepInput (cfgShape c g) k st seed),
       seed ≤ o.2.next ∧ PathBelow c.pre o.2.next o.2 ∧
@@ -1090,11 +1091,11 @@ theorem cfg_stepKeeps_below (g : Core.DetCFG) :
   exact ⟨h3 k' hk', h2.pc, (fun _ h => by cases h), h2.defs, h2.memo⟩
 
 /-- Every condition of the path condition `pc` mentions only symbols below `n`. -/
-def PcBelow (pre : String) (n : Nat) (pc : List (String × Expression.Expr)) : Prop :=
-  ∀ p ∈ pc, SymsBelow pre n p.2
+def PcBelow (pre : String) (n : Nat) (pc : List PCEntry) : Prop :=
+  ∀ p ∈ pc, SymsBelow pre n p.2.1
 
 /-- `PcBelow` holds at every larger counter. -/
-theorem PcBelow.mono {pre : String} {n m : Nat} {pc : List (String × Expression.Expr)}
+theorem PcBelow.mono {pre : String} {n m : Nat} {pc : List PCEntry}
     (h : PcBelow pre n pc) (hnm : n ≤ m) : PcBelow pre m pc := fun p hp => (h p hp).mono hnm
 
 /-- What a path state brings to a step: its path condition and definitions mention only symbols
@@ -1210,7 +1211,7 @@ private theorem placeInTree_fresh {pre : String} {n : Nat} (nodes : Array Node) 
       let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
         (x : (Out C × PathState) × Nat) =>
           let i := acc.1.size
-          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2),
+          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
       NodesBelow pre n r.1 ∧ ∀ t ∈ r.2, (t.1, t.2.1) ∈ outs := by

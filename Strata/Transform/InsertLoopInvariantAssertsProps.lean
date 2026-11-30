@@ -138,9 +138,9 @@ private theorem passiveOver_mapIdx_assert (inv : List (String × P.Expr))
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- A list of assumptions of the invariants is passive over them. -/
 private theorem passiveOver_mapIdx_assume (inv : List (String × P.Expr))
-    (lab : Nat → String × P.Expr → String) (mdf : Nat → MetaData P) :
+    (lab : Nat → String × P.Expr → String) (mdf : Nat → String × P.Expr → MetaData P) :
     PassiveOver (InvExpr inv) (inv.mapIdx fun i a =>
-      Stmt.cmd (CmdExt.cmd (Cmd.assume (lab i a) a.2 (mdf i)))) := fun _ hs => by
+      Stmt.cmd (CmdExt.cmd (Cmd.assume (lab i a) a.2 (mdf i a)))) := fun _ hs => by
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 hs
   exact ⟨_, _, _, ⟨_, List.getElem_mem hi, rfl⟩, .inr rfl⟩
 
@@ -162,18 +162,20 @@ private theorem entryAsserts_passive (n : String) (inv : List (String × P.Expr)
     (md : MetaData P) : PassiveOver (InvExpr inv) (entryAsserts n inv md) :=
   passiveOver_mapIdx_assert inv (fun i a => entryAssertLabel n i a.1) md.invariantMd
 
-omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
+omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- The assumptions of the invariants before loop `n` are passive over them. -/
 private theorem entryAssumes_passive (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : PassiveOver (InvExpr inv) (entryAssumes n inv md) :=
-  passiveOver_mapIdx_assume inv (fun i a => entryAssumeLabel n i a.1) md.invariantMd
+  passiveOver_mapIdx_assume inv (fun i a => entryAssumeLabel n i a.1)
+    (fun i a => assumeMd n i a.1 md false)
 
-omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
+omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- The assumptions of the invariants at the start of an iteration of loop `n` are passive
     over them. -/
 private theorem midAssumes_passive (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : PassiveOver (InvExpr inv) (midAssumes n inv md) :=
-  passiveOver_mapIdx_assume inv (fun i a => midAssumeLabel n i a.1) md.invariantMd
+  passiveOver_mapIdx_assume inv (fun i a => midAssumeLabel n i a.1)
+    (fun i a => assumeMd n i a.1 md true)
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- The assertions of the invariants at the end of an iteration of loop `n` are passive over
@@ -182,7 +184,7 @@ private theorem maintainAsserts_passive (n : String) (inv : List (String × P.Ex
     (md : MetaData P) : PassiveOver (InvExpr inv) (maintainAsserts n inv md) :=
   passiveOver_mapIdx_assert inv (fun i a => maintainAssertLabel n i a.1) md.invariantMd
 
-omit [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] in
+omit [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] in
 /-- The checks after loop `n` are passive over its invariants and the negation of its
     guard. -/
 private theorem exitAssumes_passive (n : String) (g : ExprOrNondet P)
@@ -190,7 +192,8 @@ private theorem exitAssumes_passive (n : String) (g : ExprOrNondet P)
     PassiveOver (fun e => InvExpr inv e ∨ ∃ g', g = .det g' ∧ e = HasBoolOps.not g')
       (exitAssumes n g inv md) := by
   refine PassiveOver.append ((passiveOver_mapIdx_assume inv
-    (fun i a => exitAssumeLabel n i a.1) md.invariantMd).mono fun _ h => .inl h) ?_
+    (fun i a => exitAssumeLabel n i a.1) (fun i a => assumeMd n i a.1 md true)).mono
+    fun _ h => .inl h) ?_
   cases g with
   | det g =>
     intro s hs

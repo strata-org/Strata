@@ -582,7 +582,7 @@ private def viaTree (p : Option Procedure) (pol : MergePolicy := .never) :
     match ObligationExtraction.extractFromStatements ⟨[]⟩ r.treeStmts with
     | .ok obs => some (obs.toList.map fun o =>
         (o.label, o.assumptions.flatten.filterMap (fun
-          | .assumption _ e => some e
+          | .assumption _ e _ => some e
           | .varDecl x ty (.det v) => some (declEq x ty v)
           | _ => none),
          o.obligation))
@@ -939,7 +939,7 @@ private def declaredBeforeUse (p : Option Procedure) (pol : MergePolicy) : Bool 
       | .varDecl x _ _ => some x.name
       | _ => none
     let reads : Imperative.PathConditionEntry Expression → List String := fun
-      | .assumption _ e => (LExpr.freeVars e).map (·.1.name)
+      | .assumption _ e _ => (LExpr.freeVars e).map (·.1.name)
       | .varDecl _ _ (.det v) => (LExpr.freeVars v).map (·.1.name)
       | _ => []
     let ok := entries.foldl (fun (acc : Bool × List String) d =>
@@ -1435,8 +1435,8 @@ assume [b] int.gt($__symr_3, 0)
 -/
 #guard_msgs in
 #eval IO.println <| "\n".intercalate <| (newEntries
-  [("b", .app symExecLoc (.app symExecLoc intGtOp (symI 3 "r")) (.intConst symExecLoc 0)),
-   ("a", Core.true)] 1
+  [("b", .app symExecLoc (.app symExecLoc intGtOp (symI 3 "r")) (.intConst symExecLoc 0), #[]),
+   ("a", Core.true, #[])] 1
   [{ sym := symI 3 "r", value := .app symExecLoc (.app symExecLoc intAddOp (symI 2 "r"))
        (.intConst symExecLoc 1), idx := 3 },
    { sym := symI 2 "r", value := .app symExecLoc (.app symExecLoc intAddOp (symI 0 "x"))
@@ -1447,7 +1447,8 @@ assume [b] int.gt($__symr_3, 0)
 /-- info: [("a", "$__symg_9"), ("b", "$__symg_9")] -/
 #guard_msgs in
 #eval (guardEntries (fun _ => mkSym defaultSymPrefix 9 .bool "g")
-  [("a", Core.true), ("b", Core.false)]).map fun (l, e) => (l, toString (Std.format e))
+  [("a", Core.true, #[]), ("b", Core.false, #[])]).map fun (l, e, _) =>
+    (l, toString (Std.format e))
 
 -- A merge guard can mention a defined symbol. Replay reads a merge's guard when the merged
 -- branches made choices (here the havocs), to pick the branch the model's run takes; the second
@@ -1609,7 +1610,7 @@ private def extraAtFork : ProcBodyShape {} (StmtConfig {}) :=
     step := fun fuel c cfg st =>
       let outs := (structuredShape {}).step fuel c cfg st
       if outs.length == 2 then
-        outs.map fun (o, st') => (o, { st' with pc := ("extra", Core.true) :: st'.pc })
+        outs.map fun (o, st') => (o, { st' with pc := ("extra", Core.true, #[]) :: st'.pc })
       else outs }
 
 /-- The engine's step, except that at the fork both sides' oldest fact (the one the fork started
@@ -1620,7 +1621,8 @@ private def tailAtFork : ProcBodyShape {} (StmtConfig {}) :=
     step := fun fuel c cfg st =>
       let outs := (structuredShape {}).step fuel c cfg st
       if outs.length == 2 then
-        outs.map fun (o, st') => (o, { st' with pc := st'.pc.dropLast ++ [("pre", mkSym "$__s" 9 .bool "p")] })
+        outs.map fun (o, st') =>
+          (o, { st' with pc := st'.pc.dropLast ++ [("pre", mkSym "$__s" 9 .bool "p", #[])] })
       else outs }
 
 /-- The engine's step, except that after the fork, on the else-branch only, each step replaces
@@ -1634,7 +1636,8 @@ private def rewriteBaseOnElse : ProcBodyShape {} (StmtConfig {}) :=
       -- (`forkEffects`, SymExec.lean).
       let onElse := (st.pc.head?.map (·.1.startsWith "<label_ite_cond_false")).getD false
       if onElse then
-        outs.map fun (o, st') => (o, { st' with pc := st'.pc.dropLast ++ [("pre", mkSym "$__s" 9 .bool "p")] })
+        outs.map fun (o, st') =>
+          (o, { st' with pc := st'.pc.dropLast ++ [("pre", mkSym "$__s" 9 .bool "p", #[])] })
       else outs }
 
 /-- The engine's step, except that on the else-branch each outcome's store also binds `extra`:
@@ -1658,7 +1661,7 @@ private def extraVarOnElse : ProcBodyShape {} (StmtConfig {}) :=
 /-- `twoBranches`'s body run by `sh` under the policy `pol` from a store binding `x` and `r` to
     symbols and the path condition `pc`. -/
 private def runShapeResult (sh : ProcBodyShape {} (StmtConfig {}))
-    (pc : List (String × Expression.Expr) := []) (pol : MergePolicy := .always) : Option Result :=
+    (pc : List PCEntry := []) (pol : MergePolicy := .always) : Option Result :=
   letI := symLang {}
   twoBranches.bind fun p => match p.body with
     | .structured ss _ =>
@@ -1672,37 +1675,37 @@ private def runShapeResult (sh : ProcBodyShape {} (StmtConfig {}))
 
 /-- `runShapeResult`'s paths finished and merges. -/
 private def runShape (sh : ProcBodyShape {} (StmtConfig {}))
-    (pc : List (String × Expression.Expr) := []) (pol : MergePolicy := .always) :
+    (pc : List PCEntry := []) (pol : MergePolicy := .always) :
     Option (Nat × Nat) :=
   (runShapeResult sh pc pol).map fun r => (r.finished, r.merges)
 
 -- The engine's own step merges, starting from no facts and from one fact `pre: true`.
 #guard runShape (structuredShape {}) == some (1, 1)
-#guard runShape (structuredShape {}) [("pre", Core.true)] == some (1, 1)
+#guard runShape (structuredShape {}) [("pre", Core.true, #[])] == some (1, 1)
 -- Two new facts per side at the fork: the explorer opens no join, so no merge.
 #guard runShape extraAtFork == some (2, 0)
 -- Shared facts changed at the fork: no join opens (`openJoin`), so no merge.
-#guard runShape tailAtFork [("pre", Core.true)] == some (2, 0)
+#guard runShape tailAtFork [("pre", Core.true, #[])] == some (2, 0)
 -- Shared facts changed later on one branch: the join opens, the merge refuses
 -- (`mergeShapeOk`), so the branches stay apart.
-#guard runShape rewriteBaseOnElse [("pre", Core.true)] == some (2, 0)
+#guard runShape rewriteBaseOnElse [("pre", Core.true, #[])] == some (2, 0)
 
 -- The forks and joins the shape checks refused are counted: no join opened at the fork
 -- (`extraAtFork`, `tailAtFork`), or the merge refused at the join (`rewriteBaseOnElse`,
 -- `extraVarOnElse`).
 private def refusedCounts (sh : ProcBodyShape {} (StmtConfig {}))
-    (pc : List (String × Expression.Expr) := []) : Option (Nat × Nat) :=
+    (pc : List PCEntry := []) : Option (Nat × Nat) :=
   (runShapeResult sh pc).map fun r => (r.joinsNotOpened, r.mergesRefused)
 #guard refusedCounts (structuredShape {}) == some (0, 0)
 #guard refusedCounts extraAtFork == some (1, 0)
-#guard refusedCounts tailAtFork [("pre", Core.true)] == some (1, 0)
-#guard refusedCounts rewriteBaseOnElse [("pre", Core.true)] == some (0, 1)
+#guard refusedCounts tailAtFork [("pre", Core.true, #[])] == some (1, 0)
+#guard refusedCounts rewriteBaseOnElse [("pre", Core.true, #[])] == some (0, 1)
 -- The branches bind different variables at the join: the merge is refused (`mergeEnvs`).
 #guard refusedCounts extraVarOnElse == some (0, 1)
 #guard runShape extraVarOnElse == some (2, 0)
 -- A merge is refused only where the policy agreed to it; a join that does not open is counted
 -- whatever the policy.
-#guard (runShapeResult rewriteBaseOnElse [("pre", Core.true)] .never).map (·.mergesRefused)
+#guard (runShapeResult rewriteBaseOnElse [("pre", Core.true, #[])] .never).map (·.mergesRefused)
   == some 0
 #guard (runShapeResult extraAtFork [] .never).map (·.joinsNotOpened) == some 1
 
