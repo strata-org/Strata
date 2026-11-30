@@ -301,10 +301,11 @@ Core gives every operator a value at every argument: a safe operator equals its
 plain operator, and division by zero and overflow have SMT-LIB's values (the
 language reference, "Values outside a precondition"). The GOTO translation maps
 division and modulus to GOTO's `div` and `mod`, which follow C, where division
-by zero is undefined, and signed operations to C's signed operators, where
-signed overflow is undefined. So CBMC need not give these cases Core's values,
-and a Core assertion whose proof relies on one (for example
-`bv8.uDiv(x, 0) == 255`) can fail under CBMC.
+by zero is undefined, shifts to C's shifts, where a shift by the width or more
+is undefined, and signed operations to C's signed operators, where signed
+overflow is undefined. So CBMC need not give these cases Core's values, and a
+Core assertion whose proof relies on one (for example `bv8.uDiv(x, 0) == 255`
+or `bv8.shl(x, bv{8}(8)) == bv{8}(0)`) can fail under CBMC.
 
 #### DFCC with mathematical integers
 

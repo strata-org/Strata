@@ -6,6 +6,7 @@
 module
 
 meta import StrataTest.Languages.Core.Tests.EvalAgreementTestUtils
+meta import Strata.Languages.Core.FactoryInterp
 
 /-! # Core's evaluators of integers, bitvectors, datatypes, maps and sequences agree with cvc5
 
@@ -38,7 +39,7 @@ open Strata
 
 namespace Core.CoreEvalAgreementTest
 
-open Core.EvalAgreementTestUtils (Case agreementLine compareForms)
+open Core.EvalAgreementTestUtils (Case agreementLine compareForms verdicts)
 
 /-! ## Typed lemmas -/
 
@@ -53,6 +54,9 @@ private def int (n : Int) : Arg := ⟨"int", if n < 0 then s!"int.neg({-n})" els
 
 /-- The 8-bit bitvector `n` as an argument. -/
 private def bv8 (n : Nat) : Arg := ⟨"bv W8", s!"bv\{8}({n})"⟩
+
+/-- The 16-bit bitvector `n` as an argument. -/
+private def bv16 (n : Nat) : Arg := ⟨"bv W16", s!"bv\{16}({n})"⟩
 
 /-- A lemma over typed arguments: `$i` in `goal` stands for the `i`-th argument. -/
 private structure TypedCase where
@@ -228,6 +232,139 @@ safe_uadd: evaluator ✅ pass, cvc5 ✅ pass
   ⟨"of_int", "as_bv8($0) == $1", [int (-1), bv8 255]⟩,
   ⟨"safe_add", "bv8.safeAdd($0, $1) == $2", [bv8 100, bv8 27, bv8 127]⟩,
   ⟨"safe_uadd", "bv8.safeUAdd($0, $1) == $2", [bv8 200, bv8 55, bv8 255]⟩]
+
+/-! ## SMT-LIB's edge values, against cvc5 and z3
+
+`Core.DivShiftAsSMTLIB` states the values the solver gives the bit-vector division,
+remainder and shift operators at every argument, including those Core's evaluators decline:
+a zero divisor and a shift by the width or more. This section checks those values at each
+such input, for every operator of this kind at every width of the factory, and at
+`INT_MIN / -1`: the expected value is computed here from SMT-LIB's definitions (`bvudiv`,
+`bvurem`, `bvsdiv`, `bvsrem`, `bvshl`, `bvlshr`, `bvashr`); the Lean function the predicate
+names must give it; and cvc5 and z3 must prove it, on literals (where the evaluator declines
+the edge inputs, the solver decides) and on parameters. Concatenation and truncating
+division and remainder at every sign, and truncating remainder at a zero divisor, are listed
+by hand. -/
+
+/-- The `n`-bit bitvector `v` as an argument. -/
+private def bvN (n v : Nat) : Arg := ⟨s!"bv W{n}", s!"bv\{{n}}({v})"⟩
+
+/-- SMT-LIB's bit-vector division, remainder and shift operators on `n`-bit values read as
+    natural numbers, by Core operator name. -/
+private def smtlibBvOp (n : Nat) (op : String) (x y : Nat) : Nat :=
+  let m := 2 ^ n
+  let neg (v : Nat) := (m - v) % m
+  let msb (v : Nat) := decide (v ≥ 2 ^ (n - 1))
+  let udiv (a b : Nat) := if b = 0 then m - 1 else a / b
+  let urem (a b : Nat) := if b = 0 then a else a % b
+  match op with
+  | "uDiv" => udiv x y
+  | "uMod" => urem x y
+  | "sDiv" =>
+    match msb x, msb y with
+    | false, false => udiv x y
+    | true, false => neg (udiv (neg x) y)
+    | false, true => neg (udiv x (neg y))
+    | true, true => udiv (neg x) (neg y)
+  | "sMod" =>
+    match msb x, msb y with
+    | false, false => urem x y
+    | true, false => neg (urem (neg x) y)
+    | false, true => urem x (neg y)
+    | true, true => neg (urem (neg x) (neg y))
+  | "shl" => if y ≥ n then 0 else (x * 2 ^ y) % m
+  | "uShr" => if y ≥ n then 0 else x / 2 ^ y
+  | "sShr" =>
+    let xi : Int := if msb x then (x : Int) - m else x
+    ((xi.fdiv (2 ^ (min y n) : Nat)) % (m : Int)).toNat
+  | _ => 0
+
+/-- The widths of the factory's bit-vector operators. -/
+private def bvWidths : List Nat := Core.bvWidths
+
+/-- The Lean function `Core.DivShiftAsSMTLIB` gives the operator `op`, on `n`-bit values read
+    as natural numbers. -/
+private def predicateBvOp (n : Nat) (op : String) (x y : Nat) : Nat :=
+  let a := BitVec.ofNat n x
+  let b := BitVec.ofNat n y
+  (match op with
+    | "uDiv" => a.smtUDiv b
+    | "uMod" => a.umod b
+    | "sDiv" => a.smtSDiv b
+    | "sMod" => a.srem b
+    | "shl" => a <<< b.toNat
+    | "uShr" => a >>> b.toNat
+    | "sShr" => a.sshiftRight b.toNat
+    | _ => 0).toNat
+
+/-- The edge inputs of each operator at each width, as `(width, operator, x, y)`: each
+    division and remainder of `1`, `INT_MIN` and all ones by `0` and by all ones (`-1`), and
+    each shift of `1` and `INT_MIN` by the width, one more and the largest amount (those
+    that fit). -/
+private def bvEdgeInputs : List (Nat × String × Nat × Nat) :=
+  bvWidths.flatMap fun n =>
+    let m := 2 ^ n
+    let divs := ["uDiv", "uMod", "sDiv", "sMod"].flatMap fun op =>
+      ([1, 2 ^ (n - 1), m - 1].eraseDups.flatMap fun x =>
+        [0, m - 1].eraseDups.map fun y => (n, op, x, y))
+    let shifts := ["shl", "uShr", "sShr"].flatMap fun op =>
+      ([1, 2 ^ (n - 1)].eraseDups.flatMap fun x =>
+        ([n, n + 1, m - 1].filter (· < m)).eraseDups.map fun y => (n, op, x, y))
+    divs ++ shifts
+
+-- The predicate's functions give SMT-LIB's value at every edge input. A shift by the largest
+-- amount of a wide bit vector is too large for Lean to compute, so the shifts are checked at
+-- amounts below `2 ^ 16`; the solvers check every amount below.
+#guard bvEdgeInputs.all fun (n, op, x, y) =>
+  (op ∈ ["shl", "uShr", "sShr"] && y ≥ 2 ^ 16) || predicateBvOp n op x y == smtlibBvOp n op x y
+
+/-- One lemma per edge input: the operator's value there is SMT-LIB's. -/
+private def bvEdgeCases : List TypedCase :=
+  bvEdgeInputs.map fun (n, op, x, y) =>
+    ⟨s!"{op}_w{n}_{x}_{y}", s!"bv{n}.{op}($0, $1) == $2",
+      [bvN n x, bvN n y, bvN n (smtlibBvOp n op x y)]⟩
+
+/-- Concatenation, truncating division and remainder at every sign, and truncating
+    remainder at a zero divisor. -/
+private def handEdgeCases : List TypedCase := [
+  ⟨"concat", "bvconcat{8}{8}($0, $1) == $2", [bv8 1, bv8 2, bv16 258]⟩,
+  ⟨"concat_high", "bvconcat{8}{8}($0, $1) == $2", [bv8 255, bv8 0, bv16 65280]⟩,
+  ⟨"divT_pos_pos", "int.divT($0, $1) == $2", [int 7, int 2, int 3]⟩,
+  ⟨"divT_neg_pos", "int.divT($0, $1) == $2", [int (-7), int 2, int (-3)]⟩,
+  ⟨"divT_pos_neg", "int.divT($0, $1) == $2", [int 7, int (-2), int (-3)]⟩,
+  ⟨"divT_neg_neg", "int.divT($0, $1) == $2", [int (-7), int (-2), int 3]⟩,
+  ⟨"modT_pos_pos", "int.modT($0, $1) == $2", [int 7, int 2, int 1]⟩,
+  ⟨"modT_neg_pos", "int.modT($0, $1) == $2", [int (-7), int 2, int (-1)]⟩,
+  ⟨"modT_pos_neg", "int.modT($0, $1) == $2", [int 7, int (-2), int 1]⟩,
+  ⟨"modT_neg_neg", "int.modT($0, $1) == $2", [int (-7), int (-2), int (-1)]⟩,
+  ⟨"modT_pos_zero", "int.modT($0, $1) == $0", [int 7, int 0]⟩,
+  ⟨"modT_neg_zero", "int.modT($0, $1) == $0", [int (-7), int 0]⟩]
+
+/-- Verify each case on literals and on parameters with `solver`, and print how many are
+    proved on both sides, then each case that is not, or whose parameter lemma did not reach
+    the solver. -/
+private def checkAll (cases : List TypedCase) (solver : String) : IO Unit := do
+  let onLiterals ← verdicts (String.join (cases.map TypedCase.onLiterals)) solver
+  let onParameters ← verdicts (String.join (cases.map TypedCase.onParameters)) solver
+  let pass := "✅ pass"
+  let mut bad : Array String := #[]
+  for c in cases do
+    match onLiterals.lookup c.name, onParameters.lookup c.name with
+    | some (l, ls), some (p, ps) =>
+      unless ps && l.startsWith pass && p.startsWith pass do
+        let side (reached : Bool) := if reached then solver else "evaluator"
+        bad := bad.push s!"{c.name}: {side ls} {l}, {side ps} {p}"
+    | _, _ => bad := bad.push s!"{c.name}: missing obligation"
+  IO.println s!"{cases.length - bad.size} of {cases.length} cases: ✅ pass on both sides"
+  for b in bad do IO.println b
+
+/-- info: 233 of 233 cases: ✅ pass on both sides -/
+#guard_msgs in
+#eval checkAll (bvEdgeCases ++ handEdgeCases) "cvc5"
+
+/-- info: 233 of 233 cases: ✅ pass on both sides -/
+#guard_msgs in
+#eval checkAll (bvEdgeCases ++ handEdgeCases) "z3"
 
 /-! ## Datatypes
 

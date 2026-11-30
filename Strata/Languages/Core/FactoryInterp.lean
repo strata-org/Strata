@@ -36,6 +36,9 @@ The primary entry points are:
 - `Core.RealsAsReal`: an operator interpretation gives the real operations their SMT-LIB
   meaning on `Strata.Util.Real`, and `Core.factoryInterp_realsAsReal` shows the concrete
   interpretation does
+- `Core.FactoryInterpModel.smtlibValue`: where an evaluator declines an argument at which
+  SMT-LIB fixes a value, the model supplies that value; `Core.DivShiftAsSMTLIB`
+  (`Strata.Languages.Core.FactoryInterpSmtlib`) states it
 
 The model is built over an extension: the carriers of the type constructors Core does not
 interpret, such as a program's datatypes, inhabited wherever their arguments are
@@ -83,6 +86,20 @@ theorem not_mem_factory_of_names {name : String}
   have hne := List.all_eq_true.mp h wf (Array.mem_def.mp hwf)
   simp only [bne_iff_ne, ne_eq] at hne
   exact hne hname
+
+/-- The widths of `Core.Factory`'s bit-vector operators. -/
+@[expose] def bvWidths : List Nat := [1, 8, 16, 32, 64, 128]
+
+/-- The name `Bv{n}.op` of the bit-vector operator `op` at the width `n` of `bvWidths`. -/
+@[expose] def bvName (n : Nat) (op : String) : String :=
+  match n with
+  | 1 => "Bv1." ++ op
+  | 8 => "Bv8." ++ op
+  | 16 => "Bv16." ++ op
+  | 32 => "Bv32." ++ op
+  | 64 => "Bv64." ++ op
+  | 128 => "Bv128." ++ op
+  | _ => ""
 
 namespace FactoryInterpModel
 
@@ -408,8 +425,9 @@ theorem gatherEval_bitvec
 
 The functions of `Core.Factory` without a concrete evaluator are interpreted by
 `axiomOp`, which gives `Map`, `Set` and `Sequence` operations the meaning their
-axioms describe on the carriers above, and the real operations their meaning in
-the SMT-LIB theory of reals, on `Strata.Util.Real` (every other one is a default value).
+axioms describe on the carriers above, the real operations their meaning in
+the SMT-LIB theory of reals, on `Strata.Util.Real`, and bit-vector concatenation SMT-LIB's
+`concat` (every other one is a default value).
 Division by zero is `0` here; `Core.RealsAsReal` leaves it unconstrained, as
 SMT-LIB does. -/
 
@@ -548,6 +566,11 @@ by name (after `checkedName`) and sort. -/
     fun (x y : Strata.Util.Real) => decide (x > y)
   | "Real.Ge", realBinSort (.tcons "bool" []) =>
     fun (x y : Strata.Util.Real) => decide (x ≥ y)
+  | "Bv8.Concat", .tcons "arrow" [.bitvec a, .tcons "arrow" [.bitvec b, .bitvec c]]
+  | "Bv16.Concat", .tcons "arrow" [.bitvec a, .tcons "arrow" [.bitvec b, .bitvec c]]
+  | "Bv32.Concat", .tcons "arrow" [.bitvec a, .tcons "arrow" [.bitvec b, .bitvec c]] =>
+    fun (x : BitVec a) (y : BitVec b) =>
+      (if h : a + b = c then (x ++ y).cast h else default : BitVec c)
   | _, s => (SortDenote.instInhabited s).default
 
 /-- Interpretation of the operations of `Core.Factory` without a concrete evaluator. -/
@@ -567,10 +590,57 @@ instance (priority := low) ExtensionOp.none : ExtensionOp :=
 variable [ExtensionOp]
 variable {F : Lambda.Factory T}
 
+/-- A bit-vector literal of `f` applied to two literals of the same width, if the arguments
+are such literals. -/
+@[expose] def bvBinLit (f : ∀ {n : Nat}, BitVec n → BitVec n → BitVec n) :
+    List (LExpr T.mono) → Option (LExpr T.mono)
+  | [.const _ (.bitvecConst n x), .const _ (.bitvecConst n' y)] =>
+    if h : n' = n then some (.const default (.bitvecConst n (f x (h ▸ y)))) else none
+  | _ => none
+
+/-- An integer literal of `f` applied to two integer literals, if the arguments are such
+literals. -/
+@[expose] def intBinLit (f : Int → Int → Int) : List (LExpr T.mono) → Option (LExpr T.mono)
+  | [.const _ (.intConst a), .const _ (.intConst b)] => some (.const default (.intConst (f a b)))
+  | _ => none
+
+/-- The names `Bv{n}.op` of the bit-vector operator `op` at each width of `bvWidths`. -/
+@[expose] def bvNames (op : String) : List String := bvWidths.map (bvName · op)
+
+/-- SMT-LIB's value, as a literal, of the operator `name` of `Core.Factory` at the literal
+arguments `args`, for the operators whose evaluator declines some arguments where SMT-LIB
+fixes a value: each bit-vector division and remainder at a zero divisor (`bvudiv`,
+`bvsdiv`, `bvurem`, `bvsrem`; `SMod` is `bvsrem`), each shift by the width or more
+(`bvshl`, `bvlshr`, `bvashr`), and the truncating integer division and remainder at a zero
+divisor (`Int.tdiv`, `Int.tmod`, which give `0` and the dividend, as the SMT encoding of
+`Int.DivT` and `Int.ModT` does: `tdiv(a, 0)` is `div(|a|, 0)`, that is `Int.Div`'s value at
+`|a|` and `0`, which is `0` in this model). `none` for every other operator. -/
+@[expose] def smtlibValue (name : String) : List (LExpr T.mono) → Option (LExpr T.mono) :=
+  if name ∈ bvNames "UDiv" then bvBinLit BitVec.smtUDiv
+  else if name ∈ bvNames "SDiv" ++ bvNames "SafeSDiv" then bvBinLit BitVec.smtSDiv
+  else if name ∈ bvNames "UMod" then bvBinLit BitVec.umod
+  else if name ∈ bvNames "SMod" ++ bvNames "SafeSMod" then bvBinLit BitVec.srem
+  else if name ∈ bvNames "Shl" then bvBinLit fun x y => x <<< y.toNat
+  else if name ∈ bvNames "UShr" then bvBinLit fun x y => x >>> y.toNat
+  else if name ∈ bvNames "SShr" then bvBinLit fun x y => x.sshiftRight y.toNat
+  else if name ∈ ["Int.Div", "Int.SafeDiv"] then intBinLit (· / ·)
+  else if name ∈ ["Int.Mod", "Int.SafeMod"] then intBinLit (· % ·)
+  else if name ∈ ["Int.DivT", "Int.SafeDivT"] then intBinLit Int.tdiv
+  else if name ∈ ["Int.ModT", "Int.SafeModT"] then intBinLit Int.tmod
+  else fun _ => none
+
+/-- The concrete evaluator `ceval` of the operator `name`, completed by `smtlibValue` where
+it declines. -/
+@[expose] def withSmtlib (name : String) (ceval : ConcreteEval T) : ConcreteEval T :=
+  fun md ty args => match ceval md ty args with
+    | some r => some r
+    | none => smtlibValue name args
+
 /-- The operator interpretation: look up the factory function by name. If it has a
 `concreteEval` and is monomorphic (an operation on primitive values), build its
-denotation by reifying arguments, calling `concreteEval`, and decoding the result;
-otherwise interpret it by `axiomOp`. The polymorphic functions with a `concreteEval`
+denotation by reifying arguments, calling `concreteEval` completed by `smtlibValue`
+(`withSmtlib`), and decoding the result; otherwise interpret it by `axiomOp`. The
+polymorphic functions with a `concreteEval`
 are the `Map` and `Sequence` operations, which evaluate on literals (`polyLitOp`); their
 arguments can be maps, which are not all literals, so their meaning is `axiomOp`'s,
 which their evaluators agree with. A name `Core.Factory` does not declare has the extension's
@@ -582,7 +652,8 @@ meaning, or a default value. -/
     | some func =>
       match func.concreteEval with
       | none => axiomOp name s
-      | some ceval => if func.typeArgs.isEmpty then gatherEval ceval [] s else axiomOp name s
+      | some ceval =>
+        if func.typeArgs.isEmpty then gatherEval (withSmtlib name ceval) [] s else axiomOp name s
 
 /-- A name `Core.Factory` does not declare has the extension's meaning, or a default value. -/
 theorem opInterp_of_not_mem {name : String} (h : name ∉ Core.Factory) (s : LSort) :
@@ -718,9 +789,12 @@ private theorem unaryOp_consistent
         subst heval
         simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
         show LExpr.denote tcInterp opInterp fvarVal vt HList.nil (OutPrim.mkOut outTy md (f av)) outTy h_result
-            = gatherEval ceval [reifyAt (LMonoTy.substTyVars vt inTy)
-                (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy hx)] (LMonoTy.substTyVars vt outTy)
-        rw [OutPrim.gather_eq, hbeh default none, InPrim.reify_ceval fvarVal vt a hx av hca]
+            = gatherEval (withSmtlib func.name.name ceval)
+                [reifyAt (LMonoTy.substTyVars vt inTy)
+                  (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy hx)]
+                (LMonoTy.substTyVars vt outTy)
+        rw [OutPrim.gather_eq]; simp only [withSmtlib]
+        rw [hbeh default none, InPrim.reify_ceval fvarVal vt a hx av hca]
         rw [OutPrim.denote_decode fvarVal vt md default (f av) h_result]
         simp only [hg, ite_true]
       · simp at heval
@@ -777,13 +851,14 @@ private theorem binaryOp_consistent
             simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
             show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
                   (OutPrim.mkOut outTy md (g av bv)) outTy h_result
-                = gatherEval ceval
+                = gatherEval (withSmtlib func.name.name ceval)
                     [reifyAt (LMonoTy.substTyVars vt inTy)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy hx),
                      reifyAt (LMonoTy.substTyVars vt inTy)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 inTy hy)]
                     (LMonoTy.substTyVars vt outTy)
-            rw [OutPrim.gather_eq, hbeh default none,
+            rw [OutPrim.gather_eq]; simp only [withSmtlib]
+            rw [hbeh default none,
                 InPrim.reify_ceval fvarVal vt a hx av hca,
                 InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
                 OutPrim.denote_decode fvarVal vt md default (g av bv) h_result]
@@ -844,13 +919,14 @@ private theorem heteroBinaryOp_consistent
             simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
             show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
                   (OutPrim.mkOut outTy md (g av bv)) outTy h_result
-                = gatherEval ceval
+                = gatherEval (withSmtlib func.name.name ceval)
                     [reifyAt (LMonoTy.substTyVars vt inTy1)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy1 hx),
                      reifyAt (LMonoTy.substTyVars vt inTy2)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 inTy2 hy)]
                     (LMonoTy.substTyVars vt outTy)
-            rw [OutPrim.gather_eq, hbeh default none,
+            rw [OutPrim.gather_eq]; simp only [withSmtlib]
+            rw [hbeh default none,
                 InPrim.reify_ceval fvarVal vt a hx av hca,
                 InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
                 OutPrim.denote_decode fvarVal vt md default (g av bv) h_result]
@@ -916,7 +992,7 @@ private theorem ternaryOp_consistent
               simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
               show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
                     (OutPrim.mkOut outTy md (g av bv cv)) outTy h_result
-                  = gatherEval ceval
+                  = gatherEval (withSmtlib func.name.name ceval)
                       [reifyAt (LMonoTy.substTyVars vt inTy1)
                           (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy1 hx),
                        reifyAt (LMonoTy.substTyVars vt inTy2)
@@ -924,7 +1000,8 @@ private theorem ternaryOp_consistent
                        reifyAt (LMonoTy.substTyVars vt inTy3)
                           (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a3 inTy3 hz)]
                       (LMonoTy.substTyVars vt outTy)
-              rw [OutPrim.gather_eq, hbeh default none,
+              rw [OutPrim.gather_eq]; simp only [withSmtlib]
+              rw [hbeh default none,
                   InPrim.reify_ceval fvarVal vt a hx av hca,
                   InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
                   InPrim.reify_ceval fvarVal vt a3 hz cv hcc,
@@ -1011,14 +1088,14 @@ private theorem shortCircuit_consistent
         rw [hca] at heval
         simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
         show LExpr.denote tcInterp opInterp fvarVal vt HList.nil resultExpr LMonoTy.bool h_result
-            = gatherEval ceval
+            = gatherEval (withSmtlib func.name.name ceval)
                 [reifyAt (LMonoTy.substTyVars vt LMonoTy.bool)
                     (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a LMonoTy.bool hx),
                  reifyAt (LMonoTy.substTyVars vt LMonoTy.bool)
                     (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 LMonoTy.bool hy)]
                 (LMonoTy.substTyVars vt LMonoTy.bool)
-        rw [OutPrim.gather_eq (outTy := LMonoTy.bool), hbeh default none,
-            InPrim.reify_ceval fvarVal vt a hx av hca]
+        rw [OutPrim.gather_eq (outTy := LMonoTy.bool)]; simp only [withSmtlib]
+        rw [hbeh default none, InPrim.reify_ceval fvarVal vt a hx av hca]
         simp only at heval ⊢
         cases hg : (av == absorb)
         · simp only [hg, Bool.false_eq_true, ite_false, Option.some.injEq] at heval ⊢
@@ -3432,7 +3509,11 @@ structure RealsAsReal {tcInterp : TyConstrInterp} (op : OpInterp tcInterp) : Pro
   gt : op "Real.Gt" (realBinSort .bool) = fun (x y : Strata.Util.Real) => decide (x > y)
   ge : op "Real.Ge" (realBinSort .bool) = fun (x y : Strata.Util.Real) => decide (x ≥ y)
 
-/-- A sound, consistent interpretation of `Core.Factory`. -/
+/-- A sound, consistent interpretation of `Core.Factory`. For the bit-vector division,
+    remainder, shift and concatenation operators and the truncating integer division and
+    remainder, the meaning at every argument is stated by `DivShiftAsSMTLIB` and proved for
+    this interpretation by `factoryInterp_divShiftAsSMTLIB`
+    (`Strata.Languages.Core.FactoryInterpSmtlib`), not by the evaluators it is built from. -/
 noncomputable def factoryInterp : Lambda.Interp Core.Factory :=
   FactoryInterpModel.model
 
