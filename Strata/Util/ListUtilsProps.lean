@@ -2138,4 +2138,22 @@ theorem List.foldl_snd_forall {α β γ : Type} {P : γ → Prop} (g : α × Lis
   | [], _, h => h
   | n :: ns, init, h => List.foldl_snd_forall g hg ns _ (hg init n h)
 
+/-- A left fold whose every step keeps what the accumulator has (membership `Mem`) and gives it
+    a property `Q` of the folded element, which keeps under further growth: the result has what
+    the start has and has `Q` of every element. -/
+theorem List.foldl_grows {α β γ : Type} (Mem : γ → α → Prop) (Q : β → α → Prop)
+    (hQ : ∀ b x y, Q b x → (∀ c, Mem c x → Mem c y) → Q b y) (g : α → β → α) :
+    ∀ (l : List β), (∀ b ∈ l, ∀ a, (∀ c, Mem c a → Mem c (g a b)) ∧ Q b (g a b)) →
+      ∀ acc, (∀ c, Mem c acc → Mem c (l.foldl g acc)) ∧ ∀ b ∈ l, Q b (l.foldl g acc)
+  | [], _, acc => ⟨fun _ hc => hc, fun b hb => absurd hb List.not_mem_nil⟩
+  | b :: rest, h, acc => by
+    simp only [List.foldl_cons]
+    obtain ⟨hgrow, hQb⟩ := h b List.mem_cons_self acc
+    obtain ⟨ih1, ih2⟩ := List.foldl_grows Mem Q hQ g rest
+      (fun b' hb' => h b' (List.mem_cons_of_mem _ hb')) (g acc b)
+    refine ⟨fun c hc => ih1 c (hgrow c hc), fun b' hb' => ?_⟩
+    rcases List.mem_cons.mp hb' with rfl | hb'
+    · exact hQ _ _ _ hQb ih1
+    · exact ih2 b' hb'
+
 end

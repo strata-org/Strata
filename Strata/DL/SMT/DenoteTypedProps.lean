@@ -13,6 +13,10 @@
   `.quant` case, exposing the binder as a plain `∀`/`∃` over environment extensions.
 * `TermType.denoteTyped.inhabited` / `TermType.denoteTyped.instInhabited` — every denoted sort is
   inhabited, given inhabited carriers for the sort constructors.
+* `typeCheck_app_map` / `typeCheck_quant_map` — the typing of an operator application or a
+  quantifier depends on its operands only through their sorts.
+* `typeCheck_restrict` — a term keeps its typing against fewer functions and declared sorts when
+  every function it applies and every sort it uses is kept (`WFSort_restrict` for a sort).
 -/
 
 module
@@ -448,195 +452,368 @@ private theorem Term.denoteTyped_env_congr {ctx : TypedContext}
     Term.denoteTyped ufInterp env dz mz tm τ htc = Term.denoteTyped ufInterp env' dz mz tm τ htc := by
   rw [h]
 
-/-! ## `Term.typeCheck` monotonicity under UF-context extension
+/-! ## Typing depends on the arguments only through their sorts -/
 
-The UF-app arm gates on `uf ∈ ctx.ufs` (exact membership), which is monotone under a superset; every
-other arm ignores `ctx.ufs` (recurses / uses `uss`/`Γ` only). So a term well-typed at `ufs` stays
-well-typed (to the same type) at any `ufs' ⊇ ufs`.
--/
+/-- An argument list keeps its typing against the sorts `tys` when each argument, mapped by `f`,
+keeps its sort across the two typing contexts. -/
+theorem typeCheckArgs_map {ctx ctx' : TypedContext} (f : Term → Term) :
+    ∀ (ts : List Term) (tys : List TermType),
+      (∀ a ∈ ts, ∀ τ, Term.typeCheck ctx a = .ok τ → Term.typeCheck ctx' (f a) = .ok τ) →
+      Term.typeCheckArgs ctx ts tys = true → Term.typeCheckArgs ctx' (ts.map f) tys = true
+  | [], [], _, _ => rfl
+  | t :: ts, ty :: tys, hf, h => by
+    simp only [Term.typeCheckArgs, List.map_cons] at h ⊢
+    revert h
+    split <;> intro h <;> rename_i hty
+    · rename_i τ
+      rw [hf t List.mem_cons_self τ hty]
+      simp only [Bool.and_eq_true] at h ⊢
+      exact ⟨h.1, typeCheckArgs_map f ts tys (fun a ha => hf a (List.mem_cons_of_mem _ ha)) h.2⟩
+    · exact absurd h (by simp)
+  | [], _ :: _, _, h => by simp [Term.typeCheckArgs] at h
+  | _ :: _, [], _, h => by simp [Term.typeCheckArgs] at h
+
+/-- A trigger group stays typable when each of its terms, mapped by `f`, keeps its sort across the
+two typing contexts. -/
+theorem typeCheckAll_map {ctx ctx' : TypedContext} (f : Term → Term) :
+    ∀ (ts : List Term),
+      (∀ a ∈ ts, ∀ τ, Term.typeCheck ctx a = .ok τ → Term.typeCheck ctx' (f a) = .ok τ) →
+      Term.typeCheckAll ctx ts = true → Term.typeCheckAll ctx' (ts.map f) = true
+  | [], _, _ => rfl
+  | t :: ts, hf, h => by
+    simp only [Term.typeCheckAll, List.map_cons, Bool.and_eq_true] at h ⊢
+    refine ⟨?_, typeCheckAll_map f ts (fun a ha => hf a (List.mem_cons_of_mem _ ha)) h.2⟩
+    rcases hok : Term.typeCheck ctx t with _ | τ
+    · rw [hok] at h; simp [Except.toOption] at h
+    · rw [hf t List.mem_cons_self τ hok]; rfl
+
+/-- The triggers of a quantifier stay well formed when each trigger term, mapped by `f`, keeps its
+sort across the two typing contexts. -/
+theorem wfTriggers_map {ctx ctx' : TypedContext} (f : Term → Term) :
+    ∀ (trs : List (List Term)),
+      (∀ g ∈ trs, ∀ a ∈ g, ∀ τ, Term.typeCheck ctx a = .ok τ → Term.typeCheck ctx' (f a) = .ok τ) →
+      Term.wfTriggers ctx trs = true → Term.wfTriggers ctx' (trs.map (List.map f)) = true
+  | [], _, _ => rfl
+  | g :: rest, hf, h => by
+    simp only [Term.wfTriggers, List.map_cons, Bool.and_eq_true] at h ⊢
+    exact ⟨typeCheckAll_map f g (hf g List.mem_cons_self) h.1,
+      wfTriggers_map f rest (fun g' hg' => hf g' (List.mem_cons_of_mem _ hg')) h.2⟩
+
+/-- **The typing of an operator application depends on its arguments only through their sorts.**
+If `.app op args rty` type-checks to `τ` against the declared sorts `uss` and the functions `ufs`,
+then `.app op (args.map f) rty` type-checks to `τ` against `uss'` and `ufs'`, with the same bound
+variables, when `f` keeps the sort of every argument across the two contexts and, for an application
+of a function, the function is in `ufs'` and the sorts written in its application (the result sort
+`rty` and the function's argument sorts `uf.args`) that are well formed against `uss` are well
+formed against `uss'`. -/
+theorem typeCheck_app_map {uss uss' : USCtx} {ufs ufs' : UFCtx} {Γ : List TermVar}
+    (f : Term → Term) {op : Op} {args : List Term} {rty τ : TermType}
+    (hargs : ∀ a ∈ args, ∀ τa, Term.typeCheck ⟨uss, ufs, Γ⟩ a = .ok τa →
+      Term.typeCheck ⟨uss', ufs', Γ⟩ (f a) = .ok τa)
+    (huf : ∀ uf, op = .core (.uf uf) → uf ∈ ufs → uf ∈ ufs' ∧
+      ∀ ty ∈ rty :: uf.args, TermType.WFSort uss ty = true → TermType.WFSort uss' ty = true)
+    (h : Term.typeCheck ⟨uss, ufs, Γ⟩ (.app op args rty) = .ok τ) :
+    Term.typeCheck ⟨uss', ufs', Γ⟩ (.app op (args.map f) rty) = .ok τ := by
+  match op, args with
+  | .core (.uf uf), args =>
+    simp only [Term.typeCheck] at h ⊢
+    split at h
+    · rename_i hc
+      obtain ⟨hmem, hsorts⟩ := huf uf rfl hc.1
+      rw [ite_eq_left ⟨hmem, hc.2⟩]
+      split at h
+      · rename_i hchk
+        simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hchk
+        obtain ⟨⟨⟨hrty, hargs'⟩, hall⟩, hout⟩ := hchk
+        rw [ite_eq_left ?_]
+        · exact h
+        · simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq]
+          refine ⟨⟨⟨hrty, typeCheckArgs_map f args uf.args hargs hargs'⟩,
+            fun ty hty => hsorts ty (List.mem_cons_of_mem _ hty) (hall ty hty)⟩, ?_⟩
+          rw [← hrty] at hout ⊢
+          exact hsorts rty List.mem_cons_self hout
+      · exact absurd h (by simp)
+    · exact absurd h (by simp)
+  | .core .not, [t1] | .num .neg, [t1] =>
+    simp only [Term.typeCheck, List.map_cons, List.map_nil] at h ⊢
+    obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [hargs t1 List.mem_cons_self ty1 h1, bind, Except.bind]
+    exact h
+  | .core .and, [t1, t2] | .core .or, [t1, t2] | .core .implies, [t1, t2] | .core .eq, [t1, t2]
+  | .num .add, [t1, t2] | .num .sub, [t1, t2] | .num .mul, [t1, t2] | .num .div, [t1, t2]
+  | .num .mod, [t1, t2] | .num .le, [t1, t2] | .num .lt, [t1, t2] | .num .ge, [t1, t2]
+  | .num .gt, [t1, t2] =>
+    simp only [Term.typeCheck, List.map_cons, List.map_nil] at h ⊢
+    obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
+    obtain ⟨ty2, h2, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [hargs t1 (by simp) ty1 h1, hargs t2 (by simp) ty2 h2, bind, Except.bind]
+    exact h
+  | .core .ite, [c, t1, e] =>
+    simp only [Term.typeCheck, List.map_cons, List.map_nil] at h ⊢
+    obtain ⟨tyc, hc, h⟩ := Except.bind_eq_ok'.mp h
+    obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
+    obtain ⟨tye, he, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [hargs c (by simp) tyc hc, hargs t1 (by simp) ty1 h1, hargs e (by simp) tye he,
+      bind, Except.bind]
+    exact h
+  | .core .distinct, t1 :: t2 :: ts =>
+    simp only [Term.typeCheck, List.map_cons] at h ⊢
+    obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [hargs t1 List.mem_cons_self ty1 h1, bind, Except.bind]
+    revert h
+    split <;> intro h <;> rename_i hcond
+    · rw [ite_eq_left ?_]
+      · exact h
+      · simp only [Bool.and_eq_true] at hcond ⊢
+        have hrest := typeCheckArgs_map f (t2 :: ts) _
+          (fun a ha => hargs a (List.mem_cons_of_mem _ ha)) hcond.1
+        simp only [List.map_cons, List.length_cons, List.length_map] at hrest ⊢
+        exact ⟨hrest, hcond.2⟩
+    · exact absurd h (by simp)
+  | .select, [a, i] =>
+    simp only [Term.typeCheck, List.map_cons, List.map_nil] at h ⊢
+    obtain ⟨tya, ha, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [hargs a (by simp) tya ha, bind, Except.bind]
+    revert h
+    split <;> intro h
+    · obtain ⟨tyi, hi, h⟩ := Except.bind_eq_ok'.mp h
+      simp only [hargs i (by simp) tyi hi]
+      exact h
+    · exact absurd h (by simp)
+  | .store, [a, i, e] =>
+    simp only [Term.typeCheck, List.map_cons, List.map_nil] at h ⊢
+    obtain ⟨tya, ha, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [hargs a (by simp) tya ha, bind, Except.bind]
+    revert h
+    split <;> intro h
+    · obtain ⟨tyi, hi, h⟩ := Except.bind_eq_ok'.mp h
+      obtain ⟨tye, he, h⟩ := Except.bind_eq_ok'.mp h
+      simp only [hargs i (by simp) tyi hi, hargs e (by simp) tye he]
+      exact h
+    · exact absurd h (by simp)
+  -- The remaining shapes do not type-check: an operator outside the fragment, or one applied to a
+  -- number of operands it does not take.
+  | .core .not, [] | .core .not, _ :: _ :: _
+  | .core .and, [] | .core .and, [_] | .core .and, _ :: _ :: _ :: _
+  | .core .or, [] | .core .or, [_] | .core .or, _ :: _ :: _ :: _
+  | .core .implies, [] | .core .implies, [_] | .core .implies, _ :: _ :: _ :: _
+  | .core .eq, [] | .core .eq, [_] | .core .eq, _ :: _ :: _ :: _
+  | .core .ite, [] | .core .ite, [_] | .core .ite, [_, _] | .core .ite, _ :: _ :: _ :: _ :: _
+  | .core .distinct, [] | .core .distinct, [_]
+  | .num .neg, [] | .num .neg, _ :: _ :: _
+  | .num .add, [] | .num .add, [_] | .num .add, _ :: _ :: _ :: _
+  | .num .sub, [] | .num .sub, [_] | .num .sub, _ :: _ :: _ :: _
+  | .num .mul, [] | .num .mul, [_] | .num .mul, _ :: _ :: _ :: _
+  | .num .div, [] | .num .div, [_] | .num .div, _ :: _ :: _ :: _
+  | .num .mod, [] | .num .mod, [_] | .num .mod, _ :: _ :: _ :: _
+  | .num .le, [] | .num .le, [_] | .num .le, _ :: _ :: _ :: _
+  | .num .lt, [] | .num .lt, [_] | .num .lt, _ :: _ :: _ :: _
+  | .num .ge, [] | .num .ge, [_] | .num .ge, _ :: _ :: _ :: _
+  | .num .gt, [] | .num .gt, [_] | .num .gt, _ :: _ :: _ :: _
+  | .select, [] | .select, [_] | .select, _ :: _ :: _ :: _
+  | .store, [] | .store, [_] | .store, [_, _] | .store, _ :: _ :: _ :: _ :: _
+  | .num .rdiv, _ | .num .abs, _ | .bv _, _ | .str _, _ | .option_get, _ | .datatype_op _ _, _ =>
+    simp [Term.typeCheck] at h
+
+/-- A quantifier keeps its typing when its body and its trigger terms, mapped by `f`, keep their
+sorts under its bound variables across the two contexts, and its bound variables' sorts that are
+well formed against `uss` are well formed against `uss'`. -/
+theorem typeCheck_quant_map {uss uss' : USCtx} {ufs ufs' : UFCtx} {Γ : List TermVar}
+    (f : Term → Term) {k : QuantifierKind} {vs : List TermVar} {tr : List (List Term)} {b : Term}
+    {τ : TermType}
+    (hsub : ∀ a, (a = b ∨ ∃ g ∈ tr, a ∈ g) → ∀ τa,
+      Term.typeCheck ⟨uss, ufs, vs.reverse ++ Γ⟩ a = .ok τa →
+      Term.typeCheck ⟨uss', ufs', vs.reverse ++ Γ⟩ (f a) = .ok τa)
+    (hvs : ∀ v ∈ vs, TermType.WFSort uss v.ty = true → TermType.WFSort uss' v.ty = true)
+    (h : Term.typeCheck ⟨uss, ufs, Γ⟩ (.quant k vs tr b) = .ok τ) :
+    Term.typeCheck ⟨uss', ufs', Γ⟩ (.quant k vs (tr.map (List.map f)) (f b)) = .ok τ := by
+  simp only [Term.typeCheck] at h ⊢
+  obtain ⟨tyb, hb, h⟩ := Except.bind_eq_ok'.mp h
+  simp only [hsub b (.inl rfl) tyb hb, bind, Except.bind]
+  revert h
+  split <;> intro h <;> rename_i hcond
+  · rw [ite_eq_left ?_]
+    · exact h
+    · simp only [Bool.and_eq_true, List.all_eq_true] at hcond ⊢
+      exact ⟨⟨hcond.1.1, fun v hv => hvs v hv (hcond.1.2 v hv)⟩,
+        wfTriggers_map f tr (fun g hg a ha => hsub a (.inr ⟨g, hg, ha⟩)) hcond.2⟩
+  · exact absurd h (by simp)
+
+/-! ## Typing in a smaller context -/
+
+/-- `s` is `t` or a term below it: an argument of an application, the operand of `some`, the body
+or a trigger term of a quantifier, transitively. These are the terms `foldTerm` visits. -/
+inductive SubTerm : Term → Term → Prop
+  | refl (t : Term) : SubTerm t t
+  | app {s a : Term} {op : Op} {args : List Term} {ty : TermType} :
+      a ∈ args → SubTerm s a → SubTerm s (.app op args ty)
+  | some {s a : Term} : SubTerm s a → SubTerm s (.some a)
+  | body {s b : Term} {q : QuantifierKind} {vs : List TermVar} {tr : List (List Term)} :
+      SubTerm s b → SubTerm s (.quant q vs tr b)
+  | trigger {s a b : Term} {q : QuantifierKind} {vs : List TermVar} {tr : List (List Term)}
+      {g : List Term} : g ∈ tr → a ∈ g → SubTerm s a → SubTerm s (.quant q vs tr b)
+
+/-- The sorts that type checking checks at a term `s` itself, not below it: the sort written on
+`s`, the argument sorts of the function `s` applies, and the sorts of the variables `s` binds. -/
+def checkedSort (s : Term) (ty : TermType) : Prop :=
+  ty = s.typeOf ∨
+  (∃ uf args rty, s = .app (.core (.uf uf)) args rty ∧ ty ∈ uf.args) ∨
+  (∃ q vs tr b, s = .quant q vs tr b ∧ ∃ v ∈ vs, ty = v.ty)
+
+/-- **Typing in a smaller context.** A term that type-checks against the sorts `uss` and the
+functions `ufs` type-checks, to the same sort, against `uss'` and `ufs'`, when every function it
+applies that `ufs` has is in `ufs'` (`hf`) and every sort checked in it (`checkedSort`) that is well
+formed against `uss` is well formed against `uss'` (`hs`). -/
+theorem typeCheck_restrict {uss uss' : USCtx} {ufs ufs' : UFCtx}
+    (Γ : List TermVar) (t : Term) (τ : TermType)
+    (hf : ∀ s, SubTerm s t → ∀ uf args rty, s = .app (.core (.uf uf)) args rty →
+      uf ∈ ufs → uf ∈ ufs')
+    (hs : ∀ s, SubTerm s t → ∀ ty, checkedSort s ty →
+      TermType.WFSort uss ty = true → TermType.WFSort uss' ty = true)
+    (h : Term.typeCheck ⟨uss, ufs, Γ⟩ t = .ok τ) :
+    Term.typeCheck ⟨uss', ufs', Γ⟩ t = .ok τ := by
+  match t with
+  | .prim p => simpa only [Term.typeCheck] using h
+  | .var v =>
+    simp only [Term.typeCheck] at h ⊢
+    split at h
+    · rename_i hc
+      rw [ite_eq_left ⟨hc.1, hs _ (.refl _) v.ty (Or.inl rfl) hc.2⟩]
+      exact h
+    · exact absurd h (by simp)
+  | .none ty =>
+    simp only [Term.typeCheck] at h ⊢
+    split at h
+    · rename_i hc
+      have hopt := hs _ (.refl _) (.option ty) (Or.inl rfl) (by rw [TermType.WFSort]; exact hc)
+      rw [TermType.WFSort] at hopt
+      rw [ite_eq_left hopt]
+      exact h
+    · exact absurd h (by simp)
+  | .some t1 =>
+    simp only [Term.typeCheck] at h ⊢
+    obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
+    simp only [typeCheck_restrict Γ t1 ty1 (fun s hs' => hf s (.some hs'))
+      (fun s hs' => hs s (.some hs')) h1, bind, Except.bind]
+    exact h
+  | .quant k vs tr body =>
+    have hsub : ∀ a, (a = body ∨ ∃ g ∈ tr, a ∈ g) → ∀ s, SubTerm s a →
+        SubTerm s (.quant k vs tr body) := by
+      rintro a (rfl | ⟨g, hg, ha⟩) s hs'
+      · exact .body hs'
+      · exact .trigger hg ha hs'
+    have h' := typeCheck_quant_map (uss' := uss') (ufs' := ufs') id
+      (fun a ha τa hτa => typeCheck_restrict (vs.reverse ++ Γ) a τa
+        (fun s hs' => hf s (hsub a ha s hs')) (fun s hs' => hs s (hsub a ha s hs')) hτa)
+      (fun v hv => hs _ (.refl _) v.ty (Or.inr (Or.inr ⟨k, vs, tr, body, rfl, v, hv, rfl⟩))) h
+    simpa only [List.map_id_fun, List.map_id, id_eq] using h'
+  | .app op args rty =>
+    have h' := typeCheck_app_map (uss' := uss') (ufs' := ufs') id
+      (fun a ha τa hτa => typeCheck_restrict Γ a τa (fun s hs' => hf s (.app ha hs'))
+        (fun s hs' => hs s (.app ha hs')) hτa)
+      (fun uf hop hmem => by
+        subst hop
+        refine ⟨hf _ (.refl _) uf args rty rfl hmem, fun ty hty => ?_⟩
+        rcases List.mem_cons.mp hty with rfl | hty
+        · exact hs _ (.refl _) _ (Or.inl rfl)
+        · exact hs _ (.refl _) ty (Or.inr (Or.inl ⟨uf, args, rty, rfl, hty⟩))) h
+    simpa only [List.map_id] using h'
+termination_by sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals grind [→ List.sizeOf_lt_of_mem]
+
+/-! ## Sorts in a smaller context -/
+
+/-- `c` is `ty` or a sort that `ty` is built from: the sort under `Option`, or an argument of a
+sort constructor, transitively. -/
+inductive SortPart : TermType → TermType → Prop
+  | refl (ty : TermType) : SortPart ty ty
+  | option {c ty : TermType} : SortPart c ty → SortPart c (.option ty)
+  | constr {c a : TermType} {id : String} {args : List TermType} :
+      a ∈ args → SortPart c a → SortPart c (.constr id args)
 
 mutual
+/-- A sort that is well formed against the declared sorts `uss` is well formed against `uss'`
+when every declared sort it is built from (name and number of arguments) is in `uss'`. -/
+theorem WFSort_restrict {uss uss' : USCtx} (ty : TermType)
+    (hu : ∀ id args, SortPart (.constr id args) ty → ∀ s ∈ uss, s.name = id →
+      s.arity = args.length → s ∈ uss')
+    (h : TermType.WFSort uss ty = true) : TermType.WFSort uss' ty = true := by
+  match ty with
+  | .prim p => simpa only [TermType.WFSort] using h
+  | .option ty =>
+    rw [TermType.WFSort] at h ⊢
+    exact WFSort_restrict ty (fun id args hp => hu id args (.option hp)) h
+  | .constr id args =>
+    rw [TermType.WFSort] at h ⊢
+    simp only [Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true] at h ⊢
+    obtain ⟨hhead, hargs⟩ := h
+    refine ⟨?_, WFSorts_restrict args
+      (fun a ha id' args' hp => hu id' args' (.constr ha hp)) hargs⟩
+    rcases hhead with hA | ⟨s, hs, hname⟩
+    · exact Or.inl hA
+    · have hname' := hname
+      simp only [beq_iff_eq] at hname'
+      exact Or.inr ⟨s, hu id args (.refl _) s hs hname'.1 hname'.2, hname⟩
+
+/-- A list of sorts that is well formed against the declared sorts `uss` is well formed against
+`uss'` when every declared sort its elements are built from (name and number of arguments) is in
+`uss'`. -/
+theorem WFSorts_restrict {uss uss' : USCtx} (tys : List TermType)
+    (hu : ∀ a ∈ tys, ∀ id args, SortPart (.constr id args) a → ∀ s ∈ uss, s.name = id →
+      s.arity = args.length → s ∈ uss')
+    (h : TermType.WFSorts uss tys = true) : TermType.WFSorts uss' tys = true := by
+  match tys with
+  | [] => simp only [TermType.WFSorts]
+  | ty :: tys =>
+    rw [TermType.WFSorts] at h ⊢
+    simp only [Bool.and_eq_true] at h ⊢
+    exact ⟨WFSort_restrict ty (hu ty List.mem_cons_self) h.1,
+      WFSorts_restrict tys (fun a ha => hu a (List.mem_cons_of_mem _ ha)) h.2⟩
+end
+
+/-! ## `Term.typeCheck` monotonicity under UF-context extension
+
+A term well-typed at `ufs` stays well-typed, to the same sort, at any `ufs' ⊇ ufs`. These are the
+special cases of `typeCheck_restrict` and of `typeCheckArgs_map`, `typeCheckAll_map` and
+`wfTriggers_map` with the same declared sorts on both sides and every function of `ufs` kept.
+-/
+
+/-- A term that type-checks against the functions `ufs` type-checks, to the same sort, against any
+`ufs'` that has every function of `ufs`. -/
 theorem typeCheck_ufs_mono {uss : USCtx} {ufs ufs' : UFCtx}
     (hsub : ∀ u ∈ ufs, u ∈ ufs') (Γ : List TermVar) (t : Term) (τ : TermType)
     (h : Term.typeCheck ⟨uss, ufs, Γ⟩ t = .ok τ) :
-    Term.typeCheck ⟨uss, ufs', Γ⟩ t = .ok τ := by
-  match t with
-  | .prim p => simpa only [Term.typeCheck] using h
-  | .var v => simpa only [Term.typeCheck] using h
-  | .none ty => simpa only [Term.typeCheck] using h
-  | .some t1 =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ t1 ty1 h1, bind, Except.bind]
-      exact h
-  | .quant k vs tr body =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨tyb, hb, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub (vs.reverse ++ Γ) body tyb hb, bind, Except.bind]
-      revert h
-      split <;> intro h <;> rename_i hcond
-      · rw [ite_eq_left ?_]
-        · exact h
-        · simp only [Bool.and_eq_true] at hcond ⊢
-          exact ⟨hcond.1, wfTriggers_ufs_mono hsub (vs.reverse ++ Γ) tr hcond.2⟩
-      · exact absurd h (by simp)
-  | .app (.core (.uf uf)) args rty =>
-      simp only [Term.typeCheck] at h ⊢
-      split at h
-      · rename_i hc
-        rw [ite_eq_left ⟨hsub uf hc.1, hc.2⟩]
-        split at h
-        · rename_i hchk
-          simp only [Bool.and_eq_true] at hchk
-          obtain ⟨⟨⟨hrty, hargs⟩, hall⟩, hout⟩ := hchk
-          rw [ite_eq_left ?_]
-          · exact h
-          · simp only [Bool.and_eq_true]
-            exact ⟨⟨⟨hrty, typeCheckArgs_ufs_mono hsub Γ args uf.args hargs⟩, hall⟩, hout⟩
-        · exact absurd h (by simp)
-      · exact absurd h (by simp)
-  | .app (.core .not) [t1] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ t1 ty1 h1, bind, Except.bind]
-      exact h
-  | .app (.core .and) [t1, t2] rty | .app (.core .or) [t1, t2] rty
-  | .app (.core .implies) [t1, t2] rty | .app (.core .eq) [t1, t2] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      obtain ⟨ty2, h2, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ t1 ty1 h1, typeCheck_ufs_mono hsub Γ t2 ty2 h2,
-        bind, Except.bind]
-      exact h
-  | .app (.core .ite) [c, t1, e] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨tyc, hc, h⟩ := Except.bind_eq_ok'.mp h
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      obtain ⟨tye, he, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ c tyc hc, typeCheck_ufs_mono hsub Γ t1 ty1 h1,
-        typeCheck_ufs_mono hsub Γ e tye he, bind, Except.bind]
-      exact h
-  | .app (.num .neg) [t1] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ t1 ty1 h1, bind, Except.bind]
-      exact h
-  | .app (.num .add) [t1, t2] rty | .app (.num .sub) [t1, t2] rty
-  | .app (.num .mul) [t1, t2] rty | .app (.num .div) [t1, t2] rty
-  | .app (.num .mod) [t1, t2] rty
-  | .app (.num .le) [t1, t2] rty | .app (.num .lt) [t1, t2] rty
-  | .app (.num .ge) [t1, t2] rty | .app (.num .gt) [t1, t2] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      obtain ⟨ty2, h2, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ t1 ty1 h1, typeCheck_ufs_mono hsub Γ t2 ty2 h2,
-        bind, Except.bind]
-      exact h
-  | .app (.core .distinct) (t1 :: t2 :: ts) rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨ty1, h1, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ t1 ty1 h1, bind, Except.bind]
-      revert h
-      split <;> intro h <;> rename_i hcond
-      · rw [ite_eq_left ?_]
-        · exact h
-        · simp only [Bool.and_eq_true] at hcond ⊢
-          exact ⟨typeCheckArgs_ufs_mono hsub Γ (t2 :: ts) _ hcond.1, hcond.2⟩
-      · exact absurd h (by simp)
-  | .app .select [a, i] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨tya, ha, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ a tya ha, bind, Except.bind]
-      revert h
-      split <;> intro h
-      · obtain ⟨tyi, hi, h⟩ := Except.bind_eq_ok'.mp h
-        simp only [typeCheck_ufs_mono hsub Γ i tyi hi]
-        exact h
-      · exact absurd h (by simp)
-  | .app .store [a, i, e] rty =>
-      simp only [Term.typeCheck] at h ⊢
-      obtain ⟨tya, ha, h⟩ := Except.bind_eq_ok'.mp h
-      simp only [typeCheck_ufs_mono hsub Γ a tya ha, bind, Except.bind]
-      revert h
-      split <;> intro h
-      · obtain ⟨tyi, hi, h⟩ := Except.bind_eq_ok'.mp h
-        obtain ⟨tye, he, h⟩ := Except.bind_eq_ok'.mp h
-        simp only [typeCheck_ufs_mono hsub Γ i tyi hi, typeCheck_ufs_mono hsub Γ e tye he]
-        exact h
-      · exact absurd h (by simp)
-  -- All remaining `.app` shapes are malformed: an unhandled operator, or a handled operator applied at
-  -- the wrong arity. In every case `Term.typeCheck` falls through to its `.error` arm, contradicting a
-  -- `.ok` result. A `match` catch-all cannot see the earlier arms' negative constraints, so the concrete
-  -- residual shapes are enumerated to let `typeCheck` reduce.
-  | .app (.core .not) [] rty | .app (.core .not) (_ :: _ :: _) rty
-  | .app (.core .and) [] rty | .app (.core .and) [_] rty | .app (.core .and) (_ :: _ :: _ :: _) rty
-  | .app (.core .or) [] rty | .app (.core .or) [_] rty | .app (.core .or) (_ :: _ :: _ :: _) rty
-  | .app (.core .implies) [] rty | .app (.core .implies) [_] rty
-  | .app (.core .implies) (_ :: _ :: _ :: _) rty
-  | .app (.core .eq) [] rty | .app (.core .eq) [_] rty | .app (.core .eq) (_ :: _ :: _ :: _) rty
-  | .app (.core .ite) [] rty | .app (.core .ite) [_] rty | .app (.core .ite) [_, _] rty
-  | .app (.core .ite) (_ :: _ :: _ :: _ :: _) rty
-  | .app (.core .distinct) [] rty | .app (.core .distinct) [_] rty
-  | .app (.num .neg) [] rty | .app (.num .neg) (_ :: _ :: _) rty
-  | .app (.num .add) [] rty | .app (.num .add) [_] rty | .app (.num .add) (_ :: _ :: _ :: _) rty
-  | .app (.num .sub) [] rty | .app (.num .sub) [_] rty | .app (.num .sub) (_ :: _ :: _ :: _) rty
-  | .app (.num .mul) [] rty | .app (.num .mul) [_] rty | .app (.num .mul) (_ :: _ :: _ :: _) rty
-  | .app (.num .div) [] rty | .app (.num .div) [_] rty | .app (.num .div) (_ :: _ :: _ :: _) rty
-  | .app (.num .mod) [] rty | .app (.num .mod) [_] rty | .app (.num .mod) (_ :: _ :: _ :: _) rty
-  | .app (.num .le) [] rty | .app (.num .le) [_] rty | .app (.num .le) (_ :: _ :: _ :: _) rty
-  | .app (.num .lt) [] rty | .app (.num .lt) [_] rty | .app (.num .lt) (_ :: _ :: _ :: _) rty
-  | .app (.num .ge) [] rty | .app (.num .ge) [_] rty | .app (.num .ge) (_ :: _ :: _ :: _) rty
-  | .app (.num .gt) [] rty | .app (.num .gt) [_] rty | .app (.num .gt) (_ :: _ :: _ :: _) rty
-  | .app .select [] rty | .app .select [_] rty | .app .select (_ :: _ :: _ :: _) rty
-  | .app .store [] rty | .app .store [_] rty | .app .store [_, _] rty
-  | .app .store (_ :: _ :: _ :: _ :: _) rty
-  | .app (.num .rdiv) _ rty | .app (.num .abs) _ rty
-  | .app (.bv _) _ rty | .app (.str _) _ rty
-  | .app .option_get _ rty | .app (.datatype_op _ _) _ rty =>
-      simp [Term.typeCheck] at h
+    Term.typeCheck ⟨uss, ufs', Γ⟩ t = .ok τ :=
+  typeCheck_restrict Γ t τ (fun _ _ uf _ _ _ hu => hsub uf hu) (fun _ _ _ _ h => h) h
 
+/-- An argument list that type-checks against the sorts `tys` and the functions `ufs` does so
+against any `ufs'` that has every function of `ufs`. -/
 theorem typeCheckArgs_ufs_mono {uss : USCtx} {ufs ufs' : UFCtx}
     (hsub : ∀ u ∈ ufs, u ∈ ufs') (Γ : List TermVar) (ts : List Term) (tys : List TermType)
     (h : Term.typeCheckArgs ⟨uss, ufs, Γ⟩ ts tys = true) :
     Term.typeCheckArgs ⟨uss, ufs', Γ⟩ ts tys = true := by
-  match ts, tys with
-  | [], [] => simp only [Term.typeCheckArgs]
-  | t :: ts, ety :: rest =>
-      simp only [Term.typeCheckArgs] at h ⊢
-      revert h
-      split <;> intro h <;> rename_i hty
-      · rename_i ty
-        rw [typeCheck_ufs_mono hsub Γ t ty hty]
-        simp only [Bool.and_eq_true] at h ⊢
-        exact ⟨h.1, typeCheckArgs_ufs_mono hsub Γ ts rest h.2⟩
-      · exact absurd h (by simp)
-  | [], _ :: _ => simp [Term.typeCheckArgs] at h
-  | _ :: _, [] => simp [Term.typeCheckArgs] at h
+  simpa only [List.map_id] using
+    typeCheckArgs_map id ts tys (fun a _ τ ha => typeCheck_ufs_mono hsub Γ a τ ha) h
 
+/-- A trigger group that type-checks against the functions `ufs` does so against any `ufs'` that
+has every function of `ufs`. -/
 theorem typeCheckAll_ufs_mono {uss : USCtx} {ufs ufs' : UFCtx}
     (hsub : ∀ u ∈ ufs, u ∈ ufs') (Γ : List TermVar) (ts : List Term)
     (h : Term.typeCheckAll ⟨uss, ufs, Γ⟩ ts = true) :
     Term.typeCheckAll ⟨uss, ufs', Γ⟩ ts = true := by
-  match ts with
-  | [] => simp only [Term.typeCheckAll]
-  | t :: ts =>
-      simp only [Term.typeCheckAll, Bool.and_eq_true] at h ⊢
-      obtain ⟨hsome, hrest⟩ := h
-      refine ⟨?_, typeCheckAll_ufs_mono hsub Γ ts hrest⟩
-      rcases hok : Term.typeCheck ⟨uss, ufs, Γ⟩ t with _ | ty
-      · rw [hok] at hsome; simp [Except.toOption] at hsome
-      · rw [typeCheck_ufs_mono hsub Γ t ty hok]; simp [Except.toOption]
+  simpa only [List.map_id] using
+    typeCheckAll_map id ts (fun a _ τ ha => typeCheck_ufs_mono hsub Γ a τ ha) h
 
+/-- The triggers of a quantifier that are well formed against the functions `ufs` are well formed
+against any `ufs'` that has every function of `ufs`. -/
 theorem wfTriggers_ufs_mono {uss : USCtx} {ufs ufs' : UFCtx}
     (hsub : ∀ u ∈ ufs, u ∈ ufs') (Γ : List TermVar) (trs : List (List Term))
     (h : Term.wfTriggers ⟨uss, ufs, Γ⟩ trs = true) :
     Term.wfTriggers ⟨uss, ufs', Γ⟩ trs = true := by
-  match trs with
-  | [] => simp only [Term.wfTriggers]
-  | group :: rest =>
-      simp only [Term.wfTriggers, Bool.and_eq_true] at h ⊢
-      exact ⟨typeCheckAll_ufs_mono hsub Γ group h.1, wfTriggers_ufs_mono hsub Γ rest h.2⟩
-end
+  simpa only [List.map_id_fun, List.map_id] using
+    wfTriggers_map id trs (fun _ _ a _ τ ha => typeCheck_ufs_mono hsub Γ a τ ha) h
 
 /-- Membership-subset (the hypothesis of `typeCheck_ufs_mono`) for an append extension. -/
 theorem typeCheck_ufs_mono_append {uss : USCtx} {ufs tail : UFCtx}
