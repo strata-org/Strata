@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Analysis.ProcedureCorrectness
 public import Strata.Transform.CoreSpecificationProps
 public import Strata.DL.Imperative.Logic.TerminationProps
+public import Strata.Languages.Core.DeclFormulas
 import Strata.Languages.Core.StatementSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.DL.Imperative.StmtSemanticsProps
@@ -109,12 +110,14 @@ callee is declared no later than the caller, its axioms are among the caller's, 
 they read no variable they hold in every store over the same factory. A run keeps the
 factory, so the caller's entry assumption gives the callee's at every call. -/
 
-/-- **Closed axioms hold by the factory alone.** If the axioms and `distinct` declarations
-    before `entryProcName` read no variable, they hold in an environment once they hold in
-    one with the same factory. -/
+/-- **Closed axioms hold by the factory alone.** If every declaration formula of `p` reads
+    no variable (`Analysis.Program.formulasTypedB`), the axioms and `distinct` declarations
+    before `entryProcName` hold in an environment once they hold in one with the same
+    factory. Only `.fvar` nodes read the store; constants and functions are `.op` nodes,
+    which read the factory. -/
 theorem AxiomsBeforeProcedureDecl.of_closed {entryProcName : String} {p : Program}
     {ρ ρ' : Imperative.Env Expression}
-    (hclosed : p.axiomsClosedBeforeProcedure entryProcName = Bool.true)
+    (htyped : Analysis.Program.formulasTypedB p = Bool.true)
     (hfac : ρ.factory = ρ'.factory)
     (h : AxiomsBeforeProcedureDecl entryProcName p ρ) :
     AxiomsBeforeProcedureDecl entryProcName p ρ' := by
@@ -126,22 +129,25 @@ theorem AxiomsBeforeProcedureDecl.of_closed {entryProcName : String} {p : Progra
       Expression.eval f σ₁ e = Expression.eval f σ₂ e := fun {e} _ _ he =>
     Lambda.LExpr.denoteEval_congr e fun _ _ hx => by
       rw [List.isEmpty_iff.mp he] at hx; cases hx
+  have hclosed : ∀ d ∈ p.declsBeforeProcedure entryProcName,
+      Analysis.declFormulasTyped d = Bool.true := fun d hd =>
+    List.all_eq_true.mp htyped d ((List.takeWhile_prefix _).subset hd)
   unfold AxiomsBeforeProcedureDecl at h ⊢
-  unfold Program.axiomsClosedBeforeProcedure at hclosed
-  rw [List.all_eq_true] at hclosed
   generalize p.declsBeforeProcedure entryProcName = decls at h hclosed
   induction decls with
   | nil => trivial
   | cons d ds ih =>
-    have hd := hclosed d List.mem_cons_self
+    have hd := Bool.and_eq_true _ _ |>.mp (hclosed d List.mem_cons_self)
     have hds := fun h' => ih h' fun d hdm => hclosed d (List.mem_cons_of_mem _ hdm)
     cases d with
     | ax a md =>
       simp only [List.foldr_cons] at h ⊢
-      exact ⟨(heval σ' σ hd).trans h.1, hds h.2⟩
+      have ha : a.e.freeVars.isEmpty = Bool.true :=
+        (Bool.and_eq_true _ _ |>.mp (List.all_eq_true.mp hd.1 a.e List.mem_cons_self)).1
+      exact ⟨(heval σ' σ ha).trans h.1, hds h.2⟩
     | distinct name es md =>
       simp only [List.foldr_cons] at h ⊢
-      have hes := List.all_eq_true.mp hd
+      have hes := List.all_eq_true.mp hd.2
       exact ⟨h.1.imp_of_mem fun {e₁ e₂} h₁ h₂ hne heq => hne <|
         (heval σ σ' (hes e₁ h₁)).trans <| heq.trans (heval σ' σ (hes e₂ h₂)), hds h.2⟩
     | _ => simpa only [List.foldr_cons] using hds (by simpa only [List.foldr_cons] using h)
@@ -166,18 +172,19 @@ theorem AxiomsBeforeProcedureDecl.of_declaredBefore {caller callee : String} {p 
       first | exact ⟨h.1, ih h.2⟩ | exact ih h
 
 /-- **The callee's axioms at a call, from the caller's entry.** Let `callee` be declared no
-    later than `caller`, with axioms and `distinct` declarations that read no variable. An
+    later than `caller`, in a program whose declaration formulas read no variable
+    (`Analysis.Program.formulasTypedB`). An
     environment that satisfies the axioms before `caller` gives, for every store over its
     factory, an environment that satisfies the axioms before `callee`. This is the premise
     `haxioms` of `Hoare.Procedure.call_of_contract`, since a run keeps the factory. -/
 theorem AxiomsBeforeProcedureDecl.callee {caller callee : String} {p : Program}
     {ρ ρ' : Imperative.Env Expression}
     (hbefore : (p.declsBeforeProcedure callee).length ≤ (p.declsBeforeProcedure caller).length)
-    (hclosed : p.axiomsClosedBeforeProcedure callee = Bool.true)
+    (htyped : Analysis.Program.formulasTypedB p = Bool.true)
     (hfac : ρ.factory = ρ'.factory)
     (h : AxiomsBeforeProcedureDecl caller p ρ) :
     AxiomsBeforeProcedureDecl callee p ρ' :=
-  (h.of_declaredBefore hbefore).of_closed hclosed hfac
+  (h.of_declaredBefore hbefore).of_closed htyped hfac
 
 
 /-! ## Postconditions checked on the trace

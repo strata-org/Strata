@@ -39,12 +39,17 @@ open Core
 
 /-- **Every formula of declaration `d` is a closed Boolean expression**: it has no free
     variable and has type `bool` under its own annotations. For a `distinct` declaration this
-    says its expressions have one type, since `distinctPairExpr a b` compares `a` with `b`.
-    Such a formula has a value in every model, under every store
-    (`declFormulasTyped_eval_isSome`). -/
+    says its expressions have one type, since `distinctPairExpr a b` compares `a` with `b`,
+    and that each of its expressions has no free variable, which the pairs miss for a
+    single expression. Such a formula has a value in every model, under every store
+    (`declFormulasTyped_eval_isSome`), and the formulas read no variable, so they hold or
+    fail by the factory alone (`AxiomsBeforeProcedureDecl.of_closed`). -/
 @[expose] def declFormulasTyped (d : Decl) : Bool :=
-  (declFormulas d).all fun e =>
-    e.freeVars.isEmpty && Lambda.LExpr.typeCheck [] e == some .bool
+  ((declFormulas d).all fun e =>
+    e.freeVars.isEmpty && Lambda.LExpr.typeCheck [] e == some .bool) &&
+  match d with
+  | .distinct _ es _ => es.all (·.freeVars.isEmpty)
+  | _ => true
 
 /-- **Every formula of every declaration of `p` is a closed Boolean expression**
     (`declFormulasTyped`), as a check on the program. -/
