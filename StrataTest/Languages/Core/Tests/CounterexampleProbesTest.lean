@@ -327,21 +327,21 @@ private def probedQueryQuantified (pgm : StrataDDM.SourcedProgram) : IO Unit := 
     IO.println s!"{repr v}: probed queries quantified: {← seen.get}"
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
+info: Core.VCGenMode.symbolic: [aOne ✅ pass] probes: [0]
 Core.VCGenMode.wp: [aOne ✅ pass] probes: [0]
 -/
 #guard_msgs in
 #eval prunedVerdicts prunedAxiom
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
+info: Core.VCGenMode.symbolic: [aOne ✅ pass] probes: [0]
 Core.VCGenMode.wp: [aOne ✅ pass] probes: [0]
 -/
 #guard_msgs in
 #eval prunedVerdicts prunedBodiedAxiom
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
+info: Core.VCGenMode.symbolic: [aOne ✅ pass] probes: [0]
 Core.VCGenMode.wp: [aOne ✅ pass] probes: [0]
 -/
 #guard_msgs in

@@ -992,9 +992,24 @@ where
   go (acc : Array Nat) (v : Nat) : Array Nat :=
     (l.children.getD v #[]).foldl go (acc.push v)
 
+/-- True when, under aggressive or precise pruning with the fresh retry on, pruning turned a `sat`
+    of this outcome into `unknown` (`VCOutcome.withAxiomsDropped`). The fresh retry then asks the
+    goal again with every axiom (`Verifier.dischargeObligations`), so the run does not stop at the
+    goal before that retry, as on the per-obligation path. -/
+def awaitsSecondQuery (options : VerifyOptions) : Except VCError VCOutcome → Bool
+  | .ok o =>
+    options.freshRetry &&
+      (options.removeIrrelevantAxioms == .Aggressive ||
+        options.removeIrrelevantAxioms == .Precise) &&
+      -- Pruning turned a `sat` into this `unknown`; a solver's own `unknown` stops the run.
+      o.isPrunedSat &&
+      (o.validityProperty matches .unknown _ || o.satisfiabilityProperty matches .unknown _)
+  | .error _ => false
+
 /-- Record a goal's outcome, and the nanoseconds `ns` the session took to answer it (`none` for a
     goal no solver was asked). Under `--stop-on-first-error`, a result that does not pass
-    (`VCResult.passes`) stops the schedule, as it stops the per-obligation loop. -/
+    (`VCResult.passes`) stops the schedule, as it stops the per-obligation loop, unless its retry
+    asks it again with every axiom (`awaitsSecondQuery`). -/
 private def Schedule.finish (st : Schedule) (options : VerifyOptions) (item : WorkItem) (g : Nat)
     (by_ : Nat) (outcome : Except VCError VCOutcome) (model : LExprModel)
     (missing : ModelReport) (ns : Option Nat := none) : Schedule :=
@@ -1003,7 +1018,8 @@ private def Schedule.finish (st : Schedule) (options : VerifyOptions) (item : Wo
     !({ obligation := obligationOf item, outcome, verbose := options.verbose,
         checkLevel := options.checkLevel, checkMode := options.checkMode } : VCResult).passes
   { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing ns),
-            stopped := st.stopped || (options.stopOnFirstError && failed ()) }
+            stopped := st.stopped ||
+              (options.stopOnFirstError && !awaitsSecondQuery options outcome && failed ()) }
 
 /-- For `workLoop`, after a proved `assert false`: the goals of session `me` in the subtree of `u`
     that the contradiction decides, given that the facts on the path to `u` contradict each other,
@@ -1136,8 +1152,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
-          let o := o.map (·.afterPruning options.removeIrrelevantAxioms
-            item.pruned)
+          let o := o.map (·.afterPruning item.pruned)
           pure (.inl ((o, model, missing), s'))
         catch e =>
           -- A goal whose terms cannot be written gets that as its result, and the rest carry
@@ -1213,15 +1228,21 @@ def WorkerStats.of {τ σ : Type} (s : Session τ σ) : WorkerStats :=
 
 /-- Whether an outcome for `item` leaves its verdict open: a check ran out of time, or the check
     the verdict rests on came back `unknown` (the validity check when the goal asks for it, the
-    satisfiability check otherwise). -/
+    satisfiability check otherwise). Under aggressive or precise pruning, a satisfiability check
+    that pruning left `unknown` (`VCOutcome.withAxiomsDropped`) is open too, even when the verdict
+    rests on validity: the per-obligation path asks it again with every axiom, so that a goal
+    checked for both (`checkLevel := full`) reports the same reachability with `--incremental`. -/
 def inconclusive (options : VerifyOptions) (item : WorkItem) :
     Except VCError VCOutcome → Bool
   | .error (.solverTimeout _) => true
   | .error _ => false
   | .ok o =>
     let (satCheck, validCheck) := checksFor item.goal.property item.goal.md options
-    if validCheck then o.validityProperty matches .unknown _
-    else satCheck && o.satisfiabilityProperty matches .unknown _
+    let asksAgain := options.removeIrrelevantAxioms == .Aggressive ||
+      options.removeIrrelevantAxioms == .Precise
+    (validCheck && o.validityProperty matches .unknown _) ||
+      (satCheck && o.satisfiabilityProperty matches .unknown _ &&
+        (!validCheck || (asksAgain && o.axiomsDropped)))
 
 /-- Whether a retry's outcome for `item` settles its verdict: the solver answered, and the check
     the verdict rests on came back `sat` or `unsat`. An error, such as a crash, settles nothing. -/
@@ -1489,10 +1510,12 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     let sent := (st.claims.filter fun | .sent .. => true | _ => false).size
     -- The goals a session left inconclusive, each with its retry, asked again `n` at a time (see
     -- `run`).
-    let again : Array (WorkItem × Nat × (WorkItem → IO VCResult)) := if st.stopped then #[] else
+    -- A stopped run still retries the goals that wait for their second query.
+    let again : Array (WorkItem × Nat × (WorkItem → IO VCResult)) :=
       tasks.zipIdx.filterMap fun (t, i) => match st.claims.getD t.id default with
         | .done _ outcome _ _ _ =>
           if !inconclusive options t outcome then none
+          else if st.stopped && !awaitsSecondQuery options outcome then none
           else (if outcome matches .error (.solverTimeout _) then retryTimeout else retryFresh).map
             ((t, i, ·))
         | _ => none
@@ -1514,6 +1537,21 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         for (i, t, r) in rs do
           if settles options t r.outcome then
             results := results.set! i (r.withObligation (obligationOf t))
+    -- The run stopped at the first goal whose final result stops it, after the retries. Each goal
+    -- not checked says so; and when that goal waited for its second query, the goals after it are
+    -- not checked either, as on the per-obligation path.
+    if options.stopOnFirstError then
+      let waited (i : Nat) : Bool := match tasks[i]? with
+        | some t => match st.claims.getD t.id default with
+          | .done _ outcome _ _ _ => awaitsSecondQuery options outcome
+          | _ => false
+        | none => false
+      if let some k := results.findIdx? fun r => !r.isNotChecked && r.stopsRun then
+        let after := results[k]?.map (·.obligation.label)
+        results := results.mapIdx fun i r =>
+          if r.isNotChecked || (i > k && waited k) then
+            VCResult.ofNotChecked r.obligation options after
+          else r
     return (results, (stats.increment "incremental.sentAlone" sent).increment
       "incremental.freshRetries" again.size, trace)
 

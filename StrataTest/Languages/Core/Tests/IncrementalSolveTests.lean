@@ -1822,9 +1822,9 @@ b1: not checked
 
 `L` is asserted twice. The copy in the first arm shares its session with `usesF`, which keeps the
 false axiom `bad`, and lazy pruning leaves it to `L`, which the walk then proves. The copy in the
-second arm is a session of one, sent alone: it is asked its own obligation, which drops `bad`,
-and is refuted, whatever the other copy of `L` got. Under `--stop-on-first-error` that refutation
-stops the run, which so reports the failure. -/
+second arm is a session of one, sent alone: it is asked its own obligation, which drops `bad`.
+The solver refutes it, and since that counterexample may break `bad`, it is asked again with
+every axiom, which proves it. -/
 
 private def labelSharedWithWalked :=
 #strata
@@ -1848,7 +1848,7 @@ procedure P()
 /--
 info: usesF: proved
 L: proved
-L: REFUTED
+L: proved
 -/
 #guard_msgs in
 #eval do
@@ -2794,9 +2794,11 @@ refutable: agree on 1, 1 with a counterexample
 /-! ### The pruning mode can change a verdict
 
 `contra` contradicts itself, and `usesF`'s pruning keeps it while `other`'s drops it. Without
-`--incremental` each goal is asked its own question: `usesF` holds, `other` fails. Lazy pruning
-leaves `contra` on the solver for `other`, which is then proved. Exact pruning, set the way
-`--incremental-pruning exact` sets it, gives the per-obligation verdicts. -/
+`--incremental` each goal is asked its own question: `usesF` holds, and `other`'s
+counterexample may break the dropped `contra`, so `other` is asked again with every axiom,
+which proves it. Lazy pruning leaves `contra` on the solver for `other`, which is then
+proved. Exact pruning, set the way `--incremental-pruning exact` sets it, gives the
+per-obligation verdicts. -/
 
 private def contraAxiom :=
 #strata
@@ -2807,9 +2809,9 @@ procedure P (x : int) { assert [usesF]: f(0) == 1; assert [other]: x == 3; };
 #end
 
 /--
-info: per-obligation: usesF ✅ pass, other ❌ fail
+info: per-obligation: usesF ✅ pass, other ✅ pass
 lazy: usesF ✅ pass, other ✅ pass
-exact: usesF ✅ pass, other ❌ fail
+exact: usesF ✅ pass, other ✅ pass
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -2821,6 +2823,192 @@ exact: usesF ✅ pass, other ❌ fail
     | .ok rs => IO.println s!"{name}: {", ".intercalate (rs.toList.map fun r =>
         s!"{r.obligation.label} {r.formatOutcome}")}"
     | .error e => IO.println s!"{name}: error: {e}"
+
+/-- For each labelled run of `p`, `label: goal verdict, …` with the first `take label` results,
+    or the run's error. -/
+private def printRuns (p : StrataDDM.Program) (runs : List (String × VerifyOptions))
+    (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := withoutSymbolicEval)
+    (take : String → Nat := fun _ => 1000) : IO Unit := do
+  for (label, options) in runs do
+    match ← (Strata.Core.verifyProgram (parse p) options (pipeline := pipeline)).toBaseIO with
+    | .ok rs => IO.println s!"{label}: {", ".intercalate ((rs.toList.take (take label)).map fun r =>
+        s!"{r.obligation.label} {r.formatOutcome}")}"
+    | .error e => IO.println s!"{label}: error: {e}"
+
+/-- The four pruning modes on `base`, each per obligation and then under `--incremental` with
+    exact pruning (labelled `, exact`). -/
+private def everyMode (base : VerifyOptions := VerifyOptions.quiet) :
+    List (String × VerifyOptions) :=
+  [false, true].flatMap fun incremental =>
+    [("Off", Core.IrrelevantAxiomsMode.Off), ("Aggressive", .Aggressive), ("Precise", .Precise),
+      ("Directed", .Directed)].map fun (name, mode) =>
+      (if incremental then s!"{name}, exact" else name,
+       { base with removeIrrelevantAxioms := mode, incremental, exactPruning := incremental })
+
+/-! Aggressive and precise pruning drop `contra` for `other`, which does not mention `f`, and
+the solver refutes `other` without it. That counterexample may break `contra`, so `other` is
+asked again with every axiom, which proves it: in every mode `other` passes, as it does with
+pruning off. Directed pruning keeps `contra`, as it mentions no constant. Under
+`--incremental`, exact pruning asks each goal its own question, with the same verdicts. -/
+
+/--
+info: Off: usesF ✅ pass, other ✅ pass
+Aggressive: usesF ✅ pass, other ✅ pass
+Precise: usesF ✅ pass, other ✅ pass
+Directed: usesF ✅ pass, other ✅ pass
+Off, exact: usesF ✅ pass, other ✅ pass
+Aggressive, exact: usesF ✅ pass, other ✅ pass
+Precise, exact: usesF ✅ pass, other ✅ pass
+Directed, exact: usesF ✅ pass, other ✅ pass
+-/
+#guard_msgs in
+#eval printRuns contraAxiom everyMode
+
+/-! Lemmas that contradictory axioms prove. Aggressive and precise pruning drop the axioms, which
+`l` does not mention, and the solver refutes `l` without them; asked again with every axiom, `l`
+is proved, as it is with pruning off. Directed pruning keeps them. Both programs run through the
+default pipeline, with and without `--incremental` (exact pruning). -/
+
+private def contradictoryLemma :=
+#strata
+program Core;
+axiom [a]: int.gt(1, 2);
+lemma [l]: int.gt(1, 2);
+#end
+
+private def contradictoryConstant :=
+#strata
+program Core;
+const c : int;
+axiom [a1]: c == 1;
+axiom [a2]: c == 2;
+lemma [l]: int.gt(1, 2);
+#end
+
+/--
+info: contradictoryLemma, Off: l ✅ pass
+contradictoryLemma, Aggressive: l ✅ pass
+contradictoryLemma, Precise: l ✅ pass
+contradictoryLemma, Directed: l ✅ pass
+contradictoryLemma, Off, exact: l ✅ pass
+contradictoryLemma, Aggressive, exact: l ✅ pass
+contradictoryLemma, Precise, exact: l ✅ pass
+contradictoryLemma, Directed, exact: l ✅ pass
+contradictoryConstant, Off: l ✅ pass
+contradictoryConstant, Aggressive: l ✅ pass
+contradictoryConstant, Precise: l ✅ pass
+contradictoryConstant, Directed: l ✅ pass
+contradictoryConstant, Off, exact: l ✅ pass
+contradictoryConstant, Aggressive, exact: l ✅ pass
+contradictoryConstant, Precise, exact: l ✅ pass
+contradictoryConstant, Directed, exact: l ✅ pass
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (pname, p) in [("contradictoryLemma", contradictoryLemma),
+      ("contradictoryConstant", contradictoryConstant)] do
+    printRuns p (everyMode.map fun (l, o) => (s!"{pname}, {l}", o)) (pipeline := none)
+
+/-! Checked for both reachability and validity (`checkLevel := full`), a goal whose pruned
+reachability check comes back satisfiable gets the same answer with and without `--incremental`:
+the reachability check is asked again with every axiom on either back end. -/
+
+private def reachablePass :=
+#strata
+program Core;
+function f(x : int) : int;
+axiom [fPos]: int.gt(f(0), 0);
+procedure P (x : int) { assume [xPos]: int.gt(x, 0); assert [ok]: int.ge(x, 1); };
+#end
+
+/--
+info: Aggressive: ok ✅ always true and is reachable from declaration entry
+Aggressive, exact: ok ✅ always true and is reachable from declaration entry
+-/
+#guard_msgs in
+#eval printRuns reachablePass <| (everyMode { VerifyOptions.quiet with checkLevel := .full }).filter
+  (·.1.startsWith "Aggressive")
+
+/-! When the query with every axiom is satisfiable too, the failure is guaranteed and is
+reported, in every pruning mode and on both back ends: `fPos` is dropped for `other`, which it
+does not help. -/
+
+private def failsWithEveryAxiom :=
+#strata
+program Core;
+function f(x : int) : int;
+axiom [fPos]: int.gt(f(0), 0);
+procedure P (x : int) { assert [other]: x == 3; };
+#end
+
+/--
+info: Off: other ❌ fail
+Aggressive: other ❌ fail
+Precise: other ❌ fail
+Directed: other ❌ fail
+Off, exact: other ❌ fail
+Aggressive, exact: other ❌ fail
+Precise, exact: other ❌ fail
+Directed, exact: other ❌ fail
+-/
+#guard_msgs in
+#eval printRuns failsWithEveryAxiom everyMode
+
+/-! Under `--stop-on-first-error`, the pruned refutation of `other` does not stop the run: asked
+again with every axiom, `other` is proved, and the goal after it is checked too. -/
+
+private def contraFirst :=
+#strata
+program Core;
+function f(x : int) : int;
+axiom [contra]: f(0) == 1 && f(0) == 2;
+procedure P (x : int) { assert [other]: x == 3; assert [usesF]: f(0) == 1; };
+#end
+
+/--
+info: stop: other ✅ pass, usesF ✅ pass
+stop, incremental: other ✅ pass, usesF ✅ pass
+stop, incremental lazy: other ✅ pass, usesF ✅ pass
+-/
+#guard_msgs in
+#eval printRuns contraFirst
+  ([("stop", false, false), ("stop, incremental", true, true),
+    ("stop, incremental lazy", true, false)].map fun (label, incremental, exact) =>
+    (label, { VerifyOptions.quiet with removeIrrelevantAxioms := .Aggressive,
+                                       stopOnFirstError := true, incremental,
+                                       exactPruning := exact }))
+
+/-! Under `--stop-on-first-error` with aggressive pruning, the run goes on past a goal its second
+query proves and stops at the first goal it does not: `cOne` drops `dDef`, which proves it, and
+`cTwo` is refuted with every axiom, so `dZero` is not checked. Under `--incremental` too.
+With two workers the run stops at `cTwo` too, though `dZero` may already have been asked by
+then. -/
+
+private def stopAfterSecondQuery :=
+#strata
+program Core;
+function c() : int;
+function d() : int;
+axiom [cDef]: int.add(d, 1) == c;
+axiom [dDef]: d == 0;
+procedure P () { assert [cOne]: c == 1; assert [cTwo]: c == 2; assert [dZero]: d == 0; };
+#end
+
+/--
+info: 1: cOne ✅ pass, cTwo ❌ fail, dZero ❓ not checked: the run stopped after cTwo
+2: cOne ✅ pass, cTwo ❌ fail
+1, incremental: cOne ✅ pass, cTwo ❌ fail, dZero ❓ not checked: the run stopped after cTwo
+1, incremental lazy: cOne ✅ pass, cTwo ❌ fail, dZero ❓ not checked: the run stopped after cTwo
+-/
+#guard_msgs in
+#eval printRuns stopAfterSecondQuery
+  ([("1", 1, false, false), ("2", 2, false, false), ("1, incremental", 1, true, true),
+    ("1, incremental lazy", 1, true, false)].map fun (label, workers, incremental, exact) =>
+    (label,
+     { VerifyOptions.quiet with removeIrrelevantAxioms := .Aggressive, stopOnFirstError := true,
+                                parallelWorkers := workers, incremental, exactPruning := exact }))
+  -- With two workers, `dZero` may be asked before the run stops.
+  (take := fun label => if label == "2" then 2 else 3)
 
 /-! The Lean export states each goal's own query, whatever else its session holds. `usesF`
 brings a contradiction (an axiom, or an axiom over an interpreted function) that the pruning of

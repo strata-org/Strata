@@ -104,10 +104,13 @@ Control how aggressively irrelevant axioms are pruned from proof obligations.
 Axiom removal is **sound for assert obligations**: removing axioms can only
 weaken the proof context, so a valid goal remains valid and an invalid goal
 cannot become falsely provable. However, valid goals may become **unprovable**:
-a counterexample may violate a dropped axiom. `Aggressive` and `Precise`
-modes report the solver's answer as is, so such a goal fails. In `Directed`
-mode, when axioms were dropped for a goal, the solver's `sat` reports as
-`unknown`, so a goal that really fails also reports as `unknown`.
+a counterexample may violate a dropped axiom, and if the dropped axioms are
+contradictory the goal is in fact valid. So when axioms were dropped for a
+goal and the solver answers `sat`, the `sat` reports as `unknown` with its model
+attached. In `Aggressive` and `Precise` modes the goal is first asked again with
+every axiom, and reports that answer when it decides the goal; `Directed` mode
+asks no second query. A goal that really fails but that the solver cannot
+decide with every axiom also reports as `unknown`.
 
 Axiom removal is **unsound for cover obligations**: removing axioms weakens
 path conditions, potentially making unreachable paths appear satisfiable

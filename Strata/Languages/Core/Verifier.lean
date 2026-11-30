@@ -1467,9 +1467,12 @@ structure VCOutcome where
       Used by the rendering phase to compute per-path classification summaries
       without storing rendering-mode-dependent strings. -/
   mergedFrom : Array VCOutcome := #[]
-  /-- Set when `directed` pruning dropped axioms from the query; a `sat` then
+  /-- Set when pruning dropped axioms from the query; a `sat` then
       reports as `unknown`, see `VCOutcome.withAxiomsDropped`. -/
   axiomsDropped : Bool := false
+  /-- Set when `VCOutcome.withAxiomsDropped` turned a `sat` of this outcome into `unknown`: the
+      answer refutes only the pruned query. -/
+  prunedSat : Bool := false
   deriving Repr
 
 instance : Inhabited VCOutcome where
@@ -4535,16 +4538,27 @@ def VCOutcome.withAxiomsDropped (o : VCOutcome) : VCOutcome :=
   let demote : SMT.Result → SMT.Result
     | .sat m => .unknown (some m)
     | r => r
+  let isSat : SMT.Result → Bool
+    | .sat _ => true
+    | _ => false
   { o with satisfiabilityProperty := demote o.satisfiabilityProperty,
-           validityProperty := demote o.validityProperty }
+           validityProperty := demote o.validityProperty,
+           prunedSat := o.prunedSat || isSat o.satisfiabilityProperty ||
+             isSat o.validityProperty }
 
-/-- The outcome of a query from which pruning in `mode` dropped the axioms
-    `dropped`. In `directed` mode it is marked and reported as
-    `withAxiomsDropped` says; other modes keep the solver's answer. -/
-def VCOutcome.afterPruning (mode : IrrelevantAxiomsMode)
-    (dropped : List String) (o : VCOutcome) : VCOutcome :=
-  let dropsHere := mode == .Directed && !dropped.isEmpty
-  { o with axiomsDropped := o.axiomsDropped || dropsHere }.withAxiomsDropped
+/-- Whether the solver answered `sat` to a query pruning dropped axioms from: the answer refutes
+    only the pruned query. Read from `prunedSat`, which an incremental session's outcome carries,
+    and from the solver log, where a check that adjusted the answer before pruning's demotion
+    (the VC check) leaves the raw `sat`. -/
+def VCOutcome.isPrunedSat (o : VCOutcome) : Bool :=
+  o.axiomsDropped && (o.prunedSat || o.solverLog.any (·.any fun l =>
+    (l.phase == "solver.sat" || l.phase == "solver.val") && l.result matches .sat _))
+
+/-- The outcome of a query from which pruning dropped the axioms `dropped`.
+    When any were dropped, whatever the pruning mode, it is marked and
+    reported as `withAxiomsDropped` says. -/
+def VCOutcome.afterPruning (dropped : List String) (o : VCOutcome) : VCOutcome :=
+  { o with axiomsDropped := o.axiomsDropped || !dropped.isEmpty }.withAxiomsDropped
 
 /-- Pass a result's two verdicts back through the phases' model validation and record what each
     phase decided. Back ends return answers unvalidated; this is the one step that validates them
@@ -5115,7 +5129,7 @@ def inlinedEnvFallbackMessage (msg : String) : String :=
     `vcLog`; the phases' model validation comes later (`VCResult.validateModels`). -/
 def outcomeOfAnswers (satResult validityResult : SMT.Result)
     (satisfiabilityCheck validityCheck : Bool)
-    (pruning : IrrelevantAxiomsMode) (prunedAxiomLabels : List String)
+    (prunedAxiomLabels : List String)
     (checkedSat : SMT.Result := satResult) (checkedVal : SMT.Result := validityResult)
     (vcLog : Array SolverPhaseLog := #[]) : VCOutcome :=
   let smtLog := buildSolverLog satResult validityResult satisfiabilityCheck validityCheck ++ vcLog
@@ -5124,7 +5138,7 @@ def outcomeOfAnswers (satResult validityResult : SMT.Result)
     validityProperty := checkedVal,
     solverLog := #[smtLog] }
   maskOutcome rawOutcome satisfiabilityCheck validityCheck
-    |>.afterPruning pruning prunedAxiomLabels
+    |>.afterPruning prunedAxiomLabels
 
 /-- The solver's outcome with the evaluator's answers, where it has them, in place of the
     solver's. -/
@@ -5271,7 +5285,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
       (if satisfiabilityCheck then satVC.logEntry.toArray else #[]) ++
       (if validityCheck then valVC.logEntry.toArray else #[])
     let outcome := outcomeOfAnswers satResult validityResult
-      satisfiabilityCheck validityCheck options.removeIrrelevantAxioms prunedAxiomLabels
+      satisfiabilityCheck validityCheck prunedAxiomLabels
       satVC.adjusted valVC.adjusted vcLog
     let reading : ModelReading :=
       { constructorNames := constructorNames,
@@ -5298,7 +5312,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
       modelReading := some reading,
       answeredOutcome := if satVC.logEntry.isNone && valVC.logEntry.isNone then none else
         some (outcomeOfAnswers satResult validityResult satisfiabilityCheck validityCheck
-          options.removeIrrelevantAxioms prunedAxiomLabels),
+          prunedAxiomLabels),
       reconstruction :=
         .pending
           (if !options.liftsCounterexamples || (!gatedByEvaluator &&
@@ -5727,21 +5741,10 @@ def pruneUnusedDefinitions (obligation : Imperative.ProofObligation Expression) 
     Imperative.ProofObligation Expression :=
   pruneUnusedCSEDefinitions obligation isGeneratedDefinitionName
 
-/-- Discharge `obligations`, in order, against the environment `E` built for the program they
-    come from: each is asked of the solver `mkDischarge` gives, after the evaluator and the
-    pruning the options ask for. `verifySingleEnv` sends a whole program's obligations through
-    here; a back end that has already read the obligations sends one at a time. The VC check
-    evaluates under `vcCheckFactory` (by default `E`'s factory), and the `i`-th obligation's
-    counterexample is reconstructed through `extractionLinks[i]` when it is `some`: the
-    back-link and the extracted obligation it is paired with, which the `i`-th obligation is
-    without some of its definitions.
-
-    Under `stopOnFirstError`, the run stops at the first obligation the solver or the evaluator
-    does not prove, judged on the back end's answer before the VC check adjusts it
-    (`VCResult.stopsRun`; no phase has validated it yet), and every
-    obligation after it is reported as not checked (`VCResult.ofNotChecked`), so each obligation
-    has a result. -/
-def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
+/-- `dischargeObligations` without its second query for a pruned `sat`: the results, the
+    statistics, and the index of each result whose query pruning dropped axioms from, with its
+    obligation as it was before the pruning. -/
+private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations Expression)
     (options : VerifyOptions)
     (counter : IO.Ref Nat) (tempDir : System.FilePath)
     (axiomCache : Option IrrelevantAxioms.Cache := .none)
@@ -5752,7 +5755,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
     (extractionLinks : Thunk (Array (Option ObligationExtraction.LinkedObligation)) :=
       Thunk.pure #[])
     (pctx : PipelineContext) :
-    EIO Message (VCResults × Statistics) := do
+    EIO Message (VCResults × Statistics × Array (Nat × ProofObligation Expression)) := do
   let p := E.program
   let vcCheckFactory := vcCheckFactory.getD (Thunk.pure E.factory)
   -- Each obligation's back-link is read from `extractionLinks` only when its result carries
@@ -5769,6 +5772,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
   let mut results := (#[] : VCResults)
   let mut solverJobs : List SolverJob := []
   let mut solverJobIndices : List Nat := []
+  let mut pruned : Array (Nat × ProofObligation Expression) := #[]
   let useParallel := options.parallelWorkers > 1
   let datatypes := SMT.Datatypes.ofFactory E.datatypes
   -- Term→SMT-LIB string cache shared across this procedure's obligations, which
@@ -6093,6 +6097,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
     snapCache := snapCacheNext
     emState := emStateNext
     stats := stats.merge encStats
+    if !prunedAxiomLabels.isEmpty then pruned := pruned.push (results.size, origObligation)
     match disposition with
     | .resolved result =>
       results := results.push result
@@ -6140,7 +6145,132 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         results[i]?.bind fun r => if r.stopsRun then some r.obligation.label else none
       results := unasked.foldl (init := results) fun rs i =>
         rs.modify i fun r => VCResult.ofNotChecked r.obligation options after
-  return (results, stats)
+  return (results, stats, pruned)
+
+/-- Whether the solver answered `sat` to a query pruning dropped axioms from
+    (`VCOutcome.axiomsDropped`): its model may break a dropped axiom, so the answer refutes
+    only the pruned query. -/
+def VCResult.isPrunedSat (r : VCResult) : Bool :=
+  match r.outcome with
+  | .ok o => o.isPrunedSat
+  | .error _ => false
+
+/-- Whether `r` decides every check `options` asks of its obligation: each came back `sat` or
+    `unsat`. -/
+def VCResult.decides (options : VerifyOptions) (r : VCResult) : Bool :=
+  match r.outcome with
+  | .ok o =>
+    let (satCheck, validCheck) := checksFor r.obligation.property r.obligation.metadata options
+    let decided (x : SMT.Result) : Bool := x matches .sat _ || x matches .unsat
+    (!satCheck || decided o.satisfiabilityProperty) && (!validCheck || decided o.validityProperty)
+  | .error _ => false
+
+/-- Discharge `obligations`, in order, against the environment `E` built for the program they
+    come from: each is asked of the solver `mkDischarge` gives, after the evaluator and the
+    pruning the options ask for. `verifySingleEnv` sends a whole program's obligations through
+    here; a back end that has already read the obligations sends one at a time. The VC check
+    evaluates under `vcCheckFactory` (by default `E`'s factory), and the `i`-th obligation's
+    counterexample is reconstructed through `extractionLinks[i]` when it is `some`: the
+    back-link and the extracted obligation it is paired with, which the `i`-th obligation is
+    without some of its definitions.
+
+    Under aggressive or precise pruning, a goal whose pruned query the solver answers `sat`
+    (`VCResult.isPrunedSat`) is asked again with no axiom pruned. That query still leaves out
+    the definitions the goal does not read (`unreadDefinitions`), which cannot change its
+    answer, so it is the goal's query with every axiom rather than the whole program. When that
+    query decides the goal (`VCResult.decides`), the goal reports its answer, on the unpruned
+    obligation it asked, with the solver log of both queries, the pruned one's first: a `sat`
+    then refutes the goal itself, and an `unsat` proves it. Otherwise the pruned query's result
+    stands, which reports its `sat` as unknown (`VCOutcome.withAxiomsDropped`). Only such goals
+    pay for a second query. Directed pruning asks none, which keeps its cost: its pruned `sat`
+    reports unknown.
+
+    Under `stopOnFirstError`, the run stops at the first obligation the solver or the evaluator
+    does not prove, judged on the back end's answer before the VC check adjusts it
+    (`VCResult.stopsRun`; no phase has validated it yet), and every obligation after it is
+    reported as not checked (`VCResult.ofNotChecked`), so each obligation has a result. Under
+    aggressive or precise pruning, the goal the run would stop at is first asked its second
+    query; when that proves it, the run goes on with the goals after it, so it stops at the
+    first goal whose final result is not a proof. -/
+def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
+    (options : VerifyOptions)
+    (counter : IO.Ref Nat) (tempDir : System.FilePath)
+    (axiomCache : Option IrrelevantAxioms.Cache := .none)
+    (axiomNames : List String := [])
+    (axiomProgram : Option Program := .none)
+    (mkDischarge : MkDischargeFn := mkDischargeFn)
+    (vcCheckFactory : Option (Thunk (@Lambda.Factory CoreLParams)) := none)
+    (extractionLinks : Thunk (Array (Option ObligationExtraction.LinkedObligation)) :=
+      Thunk.pure #[])
+    (pctx : PipelineContext) :
+    EIO Message (VCResults × Statistics) := do
+  let asksAgain := (options.removeIrrelevantAxioms == .Aggressive ||
+    options.removeIrrelevantAxioms == .Precise) && axiomCache.isSome
+  if !asksAgain then
+    let (results, stats, _) ← dischargeObligationsOnce E obligations options counter tempDir
+      axiomCache axiomNames axiomProgram mkDischarge vcCheckFactory extractionLinks pctx
+    return (results, stats)
+  -- The obligations asked for, each with its back-link, so that a result's index is its
+  -- obligation's.
+  let kept := obligations.zipIdx.filter fun (ob, _) => match options.obligationsToVerify with
+    | some labels => labels.contains ob.label
+    | none => true
+  let obs := kept.map (·.1)
+  let links : Thunk (Array (Option ObligationExtraction.LinkedObligation)) :=
+    Thunk.mk fun _ => kept.map fun (_, i) => (extractionLinks.get[i]?).join
+  let options := { options with obligationsToVerify := none }
+  -- `results`, the results of the obligations from `start` on, with each pruned `sat` among them
+  -- asked again with every axiom; `pruned` gives their pre-pruning obligations.
+  let askAgain (start : Nat) (results : VCResults)
+      (pruned : Array (Nat × ProofObligation Expression)) :
+      EIO Message (VCResults × Nat) := do
+    let again := pruned.filter fun (i, _) => (results[i]?.map (·.isPrunedSat)).getD false
+    if again.isEmpty then return (results, 0)
+    -- Its statistics are left out: they would count these goals as obligations a second time.
+    let (unpruned, _, _) ← dischargeObligationsOnce E (again.map (·.2))
+      { options with removeIrrelevantAxioms := .Off, stopOnFirstError := false } counter tempDir
+      (mkDischarge := mkDischarge) (vcCheckFactory := vcCheckFactory)
+      (extractionLinks := Thunk.mk fun _ => again.map fun (i, _) => (links.get[start + i]?).join)
+      (pctx := pctx)
+    let results := (again.zip unpruned).foldl (init := results) fun rs ((i, _), r) =>
+      if !r.decides options then rs else
+      rs.modify i fun prunedResult => match prunedResult.outcome, r.outcome with
+        | .ok po, .ok o =>
+          { r with outcome := .ok { o with solverLog := po.solverLog ++ o.solverLog } }
+        | _, _ => r
+    return (results, again.size)
+  -- One segment per stop under `stopOnFirstError`; a single segment without it.
+  let mut results : VCResults := #[]
+  let mut stats : Statistics := {}
+  let mut asked := 0
+  let mut start := 0
+  repeat
+    let segment := obs.extract start obs.size
+    let segmentLinks := Thunk.mk fun _ => links.get.extract start obs.size
+    let (rs, st, pruned) ← dischargeObligationsOnce E segment options counter tempDir
+      axiomCache axiomNames axiomProgram mkDischarge vcCheckFactory segmentLinks pctx
+    stats := stats.merge st
+    let (rs, n) ← askAgain start rs pruned
+    asked := asked + n
+    -- The first goal the segment did not ask (`unasked`), and the first asked goal whose final
+    -- result stops the run (`stops`). With parallel workers, goals after the one the segment
+    -- stopped at may have been asked too.
+    let unasked := if options.stopOnFirstError then rs.findIdx? (·.isNotChecked) else none
+    let stops := rs.findIdx? fun r => !r.isNotChecked && r.stopsRun
+    match unasked, stops with
+    | some n, none => results := results ++ rs.extract 0 n; start := start + n
+    | some n, some f =>
+      -- A goal before the unasked ones stops the run: the run stops there.
+      if f < n then results := results ++ rs; break
+      -- The second query proved the goal the segment stopped at: go on from the unasked goals.
+      results := results ++ rs.extract 0 n; start := start + n
+    | none, _ => results := results ++ rs; break
+    if start ≥ obs.size then break
+  -- Each obligation counted once, however many segments asked it, and the ones
+  -- `obligationsToVerify` leaves out too, as without a second query.
+  let numKey := s!"{Evaluator.Stats.verify_numObligations}"
+  let counted : Statistics := { data := stats.data.insert numKey (obligations.size : Int) }
+  return (results, counted.increment "verify_prunedSatAskedAgain" asked)
 
 /-- The obligations of `p` as `extractObligations` extracts them, each with the back-link of
     its linked extraction (`extractLinkedObligations`) when the linked obligation is the same
