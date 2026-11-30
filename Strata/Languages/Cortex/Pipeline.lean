@@ -139,11 +139,20 @@ def runPasses (ps : List Pass) (prog : Program) : Except String Program :=
     | .ok prog' => .ok prog'
     | .error e => .error s!"{p.name}: {e}") prog
 
+/-- `prog` with the body of each external procedure removed. A call to an external procedure
+means its contract (`Procedure.external`); its body, where it has one, is for a consumer that
+runs the program. Without the body the passes take the procedure as any other that has none:
+one that may write the heap and every global. -/
+private def withoutExternalBodies (prog : UnorderedProgram) : UnorderedProgram :=
+  prog.mapProcedures fun p => if p.external then { p with body := none } else p
+
 /-- Lower a Cortex program and translate it to Core, with each procedure body
-emitted as a Core CFG body. With `cleanup := false` the cleanup passes are
-skipped, for comparing the two results. -/
+emitted as a Core CFG body, except that of an external procedure, which is
+abstract in Core (`withoutExternalBodies`). With `cleanup := false` the cleanup
+passes are skipped, for comparing the two results. -/
 def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true) : Except String Core.Program := do
-  ToCore.programToCore (← runPasses (if cleanup then passes else loweringPasses) (.unordered prog))
+  ToCore.programToCore
+    (← runPasses (if cleanup then passes else loweringPasses) (.unordered (withoutExternalBodies prog)))
 
 /-- Lower a Cortex program over the heap API (`heapApiLoweringPasses`), after the cleanup, and
 translate it to Core, with the heap API's declarations unencoded. -/
