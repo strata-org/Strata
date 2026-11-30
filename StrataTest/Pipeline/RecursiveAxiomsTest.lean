@@ -276,6 +276,38 @@ private def axiomCountTwice : Except String Nat :=
 #guard_msgs in
 #eval axiomCountTwice
 
+/-! Without a recursive function block the pass returns the program as it is, reporting no
+change, from any state. It builds no program factory: here building one would fail, since the
+state's factory already holds the functions `IntList`'s declaration generates
+(`A function of name IntList$Elim already exists!`). -/
+
+private def nonRecPgm : Core.Program :=
+  (Strata.Core.getProgram
+#strata
+program Core;
+datatype IntList () { Nil(), Cons(hd: int, tl: IntList) };
+function first (xs : IntList) : int { if IntList..isNil(xs) then 0 else IntList..hd(xs) }
+procedure P (xs : IntList)
+{
+  assert [p]: first(Nil()) == 0;
+};
+#end).1
+
+/-- Core's factory with the functions `p`'s datatype declarations generate. -/
+private def withDatatypeFuncs (p : Core.Program) : @Lambda.Factory Core.CoreLParams :=
+  (p.decls.filterMap fun | .type (.data b) _ => some b | _ => none).foldl (init := Core.Factory)
+    fun F b =>
+      match Lambda.genBlockFactory (T := Core.CoreLParams) b with
+      | .ok bf => (F.addFactory bf).toOption.getD F
+      | .error _ => F
+
+#guard (withDatatypeFuncs nonRecPgm)["IntList$Elim"]?.isSome
+
+#guard match Core.Transform.run nonRecPgm (Core.RecursiveAxioms.run Core.VerifyOptions.default)
+    { Core.Transform.CoreTransformState.emp with factory := withDatatypeFuncs nonRecPgm } with
+  | .ok (changed, p') => !changed && p' == nonRecPgm
+  | .error _ => false
+
 end Strata.RecursiveAxiomsTest
 
 end
