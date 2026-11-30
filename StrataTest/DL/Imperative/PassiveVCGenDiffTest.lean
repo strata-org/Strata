@@ -405,4 +405,35 @@ def inlineJoinUndeclared : PCFG BPure :=
   let inl := fun (_ : Unit) => true
   (checkAsserts .sp inlineJoinUndeclared inl, checkAsserts .wp inlineJoinUndeclared inl)
 
+/-! ## A branch target that labels no block
+
+The block that splits a critical edge gets a name that is no label and no branch target
+of the CFG. In `danglingTarget`, `d` branches to `$edge$a$b`, which labels no block; the
+block splitting the critical edge `a → b` must not take that name, or the split CFG would
+have the cycle `$edge$a$b → b → d → $edge$a$b` that the input does not have. -/
+
+/-- `a: goto b, f`, `f: x := true; goto b`, `b: assert [l] x; goto d`,
+    `d: goto $edge$a$b`, the last target labelling no block. -/
+def danglingTarget : PCFG BPure :=
+  { entry := "a",
+    blocks := [ ("a", blk [] ["b", "f"]), ("f", blk [setc "x" .tt] ["b"]),
+                ("b", blk [.assert "l" (.var "x") .empty] ["d"]),
+                ("d", blk [] ["$edge$a$b"]) ] }
+
+#guard reachableCycleLabels danglingTarget == []
+#guard reachableCycleLabels (splitCriticalEdges danglingTarget) == []
+
+/-- info: [("a", ["$edge$a$b_1", "f"]), ("$edge$a$b_1", ["b"]), ("f", ["b"]), ("b", ["d"]), ("d", ["$edge$a$b"])] -/
+#guard_msgs in
+#eval (splitCriticalEdges danglingTarget).blocks.map fun (l, b) => (l, b.succs)
+
+-- The passive CFG lists its blocks in topological order.
+/-- info: ["a", "f", "$edge$a$b_1", "b", "d"] -/
+#guard_msgs in #eval ((passify danglingTarget).toOption.map (·.blocks.map (·.1))).getD []
+
+-- `x` is its value on entry on the path `a → b`, so `assert x` fails.
+/-- info: ([("l", false)], [("l", false)]) -/
+#guard_msgs in
+#eval (checkAsserts .sp danglingTarget, checkAsserts .wp danglingTarget)
+
 end Imperative.PassiveVCGen.DiffTest

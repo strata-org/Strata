@@ -2537,6 +2537,45 @@ info: [(a, fail)]
     IO.println ((r.toList.filter (·.obligation.label.startsWith "$__callElimAssert_a")).map
       fun r => ("a", if r.isSuccess then "pass" else if r.isFailure then "fail" else "other"))
 
+/-! ## A renamed local does not take the name of a snapshot
+
+The phase renames apart the declarations of one name in sibling blocks: the second
+`old y` below becomes `old y$u`. That is also the name of the snapshot of the in-out
+parameter `y$u`, which `old(y$u)` in the postcondition reads, so the renamed local must
+take another name. The names have spaces, which the parser rejects, so the procedure is
+built as an AST. Each block sets `y$u` to an arbitrary value, so `post` fails; were the
+renamed local read as the snapshot, `post` would hold. -/
+
+private def snapInt (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+
+/-- `{ var old y : int; y$u := old y; }` under the label `l`. -/
+private def snapshotBlock (l : String) : Core.Statement :=
+  .block l [Core.Statement.init ⟨"old y", ()⟩ (.forAll [] .int) .nondet .empty,
+    Core.Statement.set ⟨"y$u", ()⟩ (snapInt "old y") .empty] .empty
+
+/-- `procedure P(inout y$u : int) spec { ensures [post]: old(y$u) == y$u; }` with two
+    `snapshotBlock`s as its body. -/
+private def snapshotProg : Core.Program := { decls := [
+  .proc { header := { name := "P", typeArgs := [], inputs := [("y$u", .int)],
+                      outputs := [("y$u", .int)] },
+          spec := { preconditions := [], postconditions := [("post",
+            { expr := .eq Core.coreLoc (snapInt "old y$u") (snapInt "y$u"), md := .empty })] },
+          body := .structured [snapshotBlock "b1", snapshotBlock "b2"] false }
+    .empty] }
+
+/--
+info: [(post, fail)]
+[(post, fail)]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for m in [Core.VCGenMode.usp, .uwp] do
+    match ← (Strata.Core.verifyProgram snapshotProg
+        { Core.VerifyOptions.quiet with vcgen := m }).toBaseIO with
+    | .error e => IO.println s!"error: {e}"
+    | .ok r => IO.println (r.toList.map fun r => (r.obligation.label,
+        if r.isSuccess then "pass" else if r.isFailure then "fail" else "other"))
+
 end Strata.Test.PassiveVCGenRegression
 
 end
