@@ -354,7 +354,9 @@ Result: ❓ unknown
 
 Classification uses `SolverError.encoding`, not diagnostic text. This fake
 backend deliberately throws an ordinary IO error whose text resembles an
-encoding error; it must remain a fatal pipeline error. -/
+encoding error; it must remain a fatal pipeline error. The run leaves out
+contextual rewriting (`pipelineWithoutContextualRewrite`), which would prove the
+goal before it reaches the backend. -/
 
 private def similarLookingIOFailure : Core.MkDischargeFn :=
   fun _options _counter _tempDir _vars _md _label _termCache _captured _pctx =>
@@ -366,9 +368,11 @@ private def similarLookingIOFailure : Core.MkDischargeFn :=
 error: SMT text encoding failed: this is an ordinary backend IO failure
 -/
 #guard_msgs in
-#eval Core.verify sameNonAsciiLiteralProves
-  (options := Core.VerifyOptions.quiet)
-  (mkDischarge := similarLookingIOFailure)
+#eval do
+  Core.verify sameNonAsciiLiteralProves
+    (options := Core.VerifyOptions.quiet)
+    (pipeline := some (← IO.ofExcept (Core.pipelineWithoutContextualRewrite .quiet)))
+    (mkDischarge := similarLookingIOFailure)
 
 /-! ### The alphabet check looks inside collection literals
 
@@ -381,13 +385,13 @@ open Core.Specification.Analysis
 /-- A code point outside SMT-LIB's string alphabet. -/
 private def outside : String := String.singleton (Char.ofNat 0x10FFFF)
 
-#guard !StrLitsInAlphabet (.const Core.valueLoc (.strConst outside))
-#guard !StrLitsInAlphabet (.const Core.valueLoc (.sequenceConst .string #[.strConst "a", .strConst outside]))
-#guard !StrLitsInAlphabet
-  (.const Core.valueLoc (.mapConst .string .int (.intConst 0) #[(.strConst outside, .intConst 1)]))
-#guard !StrLitsInAlphabet (.const Core.valueLoc (.mapConst .int .string (.strConst outside) #[]))
+-- No Core string holds such a code point, so no map or sequence literal does either: a literal
+-- with one is written `$Str.OutsideAlphabet` of its code points, which fails the check.
+#guard (Strata.SmtStr.ofString? outside).isNone
+#guard !StrLitsInAlphabet (Core.strLitExpr Core.valueLoc outside)
+#guard !StrLitsInAlphabet (Core.strLitExpr Core.valueLoc ("a" ++ outside))
 #guard StrLitsInAlphabet
-  (.const Core.valueLoc (.mapConst .string .string (.strConst "d") #[(.strConst "k", .strConst "v")]))
+  (.const Core.valueLoc (.mapConst .string .string (.strConst (Strata.SmtStr.ofString! "d")) #[(.strConst (Strata.SmtStr.ofString! "k"), .strConst (Strata.SmtStr.ofString! "v"))]))
 end
 
 end Strata

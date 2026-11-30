@@ -120,25 +120,27 @@ def Info.fieldOf (i : Info) (f : FieldRef) : Expr := intLit ((i.fields.idxOf f :
 def runtimeTy (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String LMonoTy :=
   TypeCheck.eraseTy prog t
 
+def noObjectTag : TypeName := "$NoObject"
+
+/-- What a reference holds until something is assigned to it: a field of a new object, an element of a new array, or
+a local declared without a value. It stands for the `Null` of Cortex's semantics (`Semantics.lean`): one value of
+every reference type, so that two such references are equal. -/
+def noObject : Expr := mkCall LowerComposites.compositeCtor [intLit (-1), LowerComposites.tagOf noObjectTag]
+
+def isRefElem (prog : UnorderedProgram) : LMonoTy → Bool
+  | .tcons n [] => n.startsWith "$Any" || n == LowerComposites.compositeTy || (prog.findComposite? n).isSome
+  | t => (arrayElem? t).isSome
+
 partial def defaultOf (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String Expr :=
+  if (LTy.toMonoType? t).any (isRefElem prog) then .ok noObject else
   match (t : LTy) with
-  | .forAll [] t@(.tcons "Array" [_]) =>
-    .ok (mkCall LowerComposites.compositeCtor [intLit (-1), LowerComposites.tagOf (LowerComposites.arrayTag t)])
   | .forAll [] (.tcons "int" []) => .ok (intLit 0)
   | .forAll [] (.tcons "bool" []) => .ok ff
-  | .forAll [] (.tcons "string" []) => .ok (.const Core.valueLoc (.strConst ""))
+  | .forAll [] (.tcons "string" []) => .ok (.const Core.valueLoc (.strConst Strata.SmtStr.empty))
   | .forAll [] (.tcons "real" []) => .ok (.const Core.valueLoc (.rationalConst 0))
   | .forAll [] (.bitvec n) => .ok (.const Core.valueLoc (.bitvecConst n 0))
   | .forAll [] (.tcons n []) =>
-    if (prog.findComposite? n).isSome then
-      .ok (mkCall LowerComposites.compositeCtor [intLit (-1), LowerComposites.tagOf n])
-    else if n == LowerComposites.compositeTy || n.startsWith "$Any" then
-      match prog.composites, prog.datatypes.find? (·.name == LowerComposites.typeTagTy) with
-      | c :: _, _ => .ok (mkCall LowerComposites.compositeCtor [intLit (-1), LowerComposites.tagOf c.name])
-      | [], some { constrs := tag :: _, .. } =>
-        .ok (mkCall LowerComposites.compositeCtor [intLit (-1), mkOp tag.name.name])
-      | [], _ => .error s!"no default value of type {n}"
-    else match prog.constrained.find? (·.name == n) with
+    match prog.constrained.find? (·.name == n) with
       | some c => match c.witness with
         | some w => .ok w
         | none => defaultOf prog c.base
@@ -187,14 +189,10 @@ def monoOf (t : Core.Expression.Ty) : Except String LMonoTy :=
   | some m => .ok m
   | none => .error s!"polymorphic type {Std.format (t : LTy)} in Cortex"
 
-def isRefElem (prog : UnorderedProgram) : LMonoTy → Bool
-  | .tcons n [] => n.startsWith "$Any" || n == LowerComposites.compositeTy || (prog.findComposite? n).isSome
-  | t => (arrayElem? t).isSome
-
 def stuckBool : Expr := mkCall "Int.Le" [stuckInt, intLit 0]
 
 /-- `r` refers to an object: `alloc` gives an object a non-negative address, and a reference to
-no object has address -1 (`defaultOf`). -/
+no object has address -1 (`noObject`). -/
 def live (r : Expr) : Expr := mkCall "Int.Le" [intLit 0, addr r]
 
 def inBounds (o idx : Expr) : Expr :=
@@ -289,7 +287,21 @@ def info (prog : UnorderedProgram) : Info :=
   { prog, arrays, tags := prog.composites.map (·.name) ++ arrays.map LowerComposites.arrayTag,
     fields := prog.composites.flatMap fun c => c.fields.map fun f => ⟨c.name, f.name⟩ }
 
-def run (prog : UnorderedProgram) : Except String UnorderedProgram := do
+/-- `LowerComposites`' type tags with `noObjectTag`, and its class constraints with `noObject` admitted, since the
+interpreter assumes a class's constraint of the class's values. -/
+def withNoObject (prog : UnorderedProgram) : UnorderedProgram :=
+  { prog with
+    datatypes := prog.datatypes.map fun d =>
+      if d.name == LowerComposites.typeTagTy then
+        { d with constrs := d.constrs ++ [{ name := ⟨LowerComposites.tagCtor noObjectTag, ()⟩, args := [] }],
+                 constrs_ne := by simp }
+      else d
+    constrained := prog.constrained.map fun c =>
+      if (prog.findComposite? c.name).isSome then
+        { c with constraint := mkCall "Bool.Or" [eq (mkFvar c.binder.name) noObject, c.constraint] }
+      else c }
+
+def run (prog : UnorderedProgram) : Except String UnorderedProgram := withNoObject <$> do
   let info := info prog
   if prog.composites.isEmpty && info.arrays.isEmpty then return prog
   let tys ← boxTypes prog info.arrays

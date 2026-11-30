@@ -70,9 +70,9 @@ private theorem denoteBVTermAux_extract {n : Nat} {t : Term} {b : BitVec n}
   · grind
 
 /-- Extract denoteTerm witness from denoteStringTermAux. -/
-private theorem denoteStringTermAux_extract {t : Term} {s : String}
+private theorem denoteStringTermAux_extract {t : Term} {s : Strata.SmtStr}
     (h : denoteStringTermAux t = some s) :
-    ∃ f : TermDenoteInput ({} : Context) → String,
+    ∃ f : TermDenoteInput ({} : Context) → Strata.SmtStr,
       denoteTerm ({} : Context) t = some ⟨.prim .string, rfl, f⟩ ∧ f tdi₀ = s := by
   simp only [denoteStringTermAux] at h
   split at h
@@ -180,7 +180,7 @@ private theorem denoteBVTermAux_literal_form {n : Nat} {t : Term} {b : BitVec n}
   | .var _ | .app _ _ _ | .quant _ _ _ _ => simp [Term.isLiteral] at hlit
 
 /-- If `denoteStringTermAux t = some s` and `t.isLiteral`, then `t = .prim (.string s)`. -/
-private theorem denoteStringTermAux_literal_form {t : Term} {s : String}
+private theorem denoteStringTermAux_literal_form {t : Term} {s : Strata.SmtStr}
     (h : denoteStringTermAux t = some s) (hlit : t.isLiteral = true) :
     t = .prim (.string s) := by
   match t with
@@ -882,7 +882,7 @@ theorem Factory.eq_correct_bv {n : Nat} {t₁ t₂ : Term} {x y : BitVec n}
         rfl
 
 /-- `Factory.eq` preserves `denoteBoolTermAux` semantics on string arguments. -/
-theorem Factory.eq_correct_string {t₁ t₂ : Term} {s₁ s₂ : String}
+theorem Factory.eq_correct_string {t₁ t₂ : Term} {s₁ s₂ : Strata.SmtStr}
     (h₁ : denoteStringTermAux t₁ = some s₁) (h₂ : denoteStringTermAux t₂ = some s₂) :
     denoteBoolTermAux (Factory.eq t₁ t₂) = some (s₁ = s₂) := by
   unfold Factory.eq
@@ -1035,7 +1035,7 @@ theorem Factory.ite_correct_bv {n : Nat} {t₁ t₂ t₃ : Term} {p₁ : Prop} {
 
 open Classical in
 /-- `Factory.ite` preserves `denoteStringTermAux` semantics for string branches. -/
-theorem Factory.ite_correct_string {t₁ t₂ t₃ : Term} {p₁ : Prop} {s₂ s₃ : String}
+theorem Factory.ite_correct_string {t₁ t₂ t₃ : Term} {p₁ : Prop} {s₂ s₃ : Strata.SmtStr}
     (h₁ : denoteBoolTermAux t₁ = some p₁)
     (h₂ : denoteStringTermAux t₂ = some s₂)
     (h₃ : denoteStringTermAux t₃ = some s₃) :

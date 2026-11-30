@@ -318,7 +318,7 @@ Result: ✅ pass
 #eval verify mixed (mode := .symbolic) (procs := some ["S"])
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify mixed (mode := .symbolic) (procs := some ["Q"])
@@ -939,16 +939,17 @@ Result: ✅ pass
 /-! ## The default generators refuse a CFG body
 
 `--vcgen symbolic` and `--vcgen wp` do not fall back to another generator on a CFG
-body: they report it, with the advice to pass `--vcgen symexec` or `--vcgen usp`. -/
+body: they report it, with the advice to pass `--vcgen symexec`, `--vcgen usp` or
+`--vcgen uwp`. -/
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify gotoPgm (mode := .symbolic)
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify gotoPgm (mode := .wp)
@@ -1333,7 +1334,7 @@ spec { ensures [s_post]: (int.ge(b, a)); }
 #end
 
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure Q with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs in
 #eval verify callsCfg (mode := .symbolic) (procs := some ["S"])

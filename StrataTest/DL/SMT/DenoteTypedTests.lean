@@ -64,7 +64,7 @@ private def ctxSort : TypedContext := { uss := [{ name := "Foo", arity := 0 }], 
 
 #guard (Term.typeCheck emptyCtx (.prim (.bool true))).toOption == some .bool
 #guard (Term.typeCheck emptyCtx (.prim (.int 5))).toOption == some .int
-#guard (Term.typeCheck emptyCtx (.prim (.string "hi"))).toOption == some .string
+#guard (Term.typeCheck emptyCtx (.prim (.string (Strata.SmtStr.ofString! "hi")))).toOption == some .string
 #guard (Term.typeCheck emptyCtx (.prim (.bitvec (0 : BitVec 8)))).toOption == some (.bitvec 8)
 -- `real` is not a denotable base sort (`isBase` rejects it).
 #guard (Term.typeCheck emptyCtx (.prim (.real ⟨1, 0⟩))).toOption == none

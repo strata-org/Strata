@@ -307,7 +307,7 @@ info: "; x\n(declare-const x String)\n(assert (= x \"{\\u{22}key\\u{22}:\\u{22}v
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-  (.eq testLoc (.fvar testLoc "x" (.some .string)) (.strConst testLoc "{\"key\":\"val\"}"))
+  (.eq testLoc (.fvar testLoc "x" (.some .string)) (.strConst! testLoc "{\"key\":\"val\"}"))
 
 -- Test that negative integer constants are lowered to (- N) form
 /-- info: Except.ok "(- 1)" -/
@@ -687,13 +687,13 @@ private def typeFactoryPreserved (blocks : List (List (Lambda.LDatatype Unit)))
 private def constLambdaRedex : LExpr CoreLParams.mono :=
   .app testLoc
     (.abs testLoc "ignored" (.some (.tcons "string" [])) (.boolConst testLoc true))
-    (.strConst testLoc "v1")
+    (.strConst! testLoc "v1")
 
 /-- A second constant-lambda redex reducing to `false`, for the distinctness test. -/
 private def constLambdaRedexFalse : LExpr CoreLParams.mono :=
   .app testLoc
     (.abs testLoc "ignored" (.some (.tcons "string" [])) (.boolConst testLoc false))
-    (.strConst testLoc "x")
+    (.strConst! testLoc "x")
 
 /-- A program carrying `constLambdaRedex` in each obligation-feeding position:
     an `assume` (the argument-precondition shape), a variable definition

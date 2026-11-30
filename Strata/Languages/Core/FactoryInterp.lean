@@ -61,7 +61,7 @@ predicate. Every other type constructor is `Unit`. -/
   | .tcons "bool" []      => Bool
   | .tcons "int" []       => Int
   | .tcons "real" []      => Strata.Util.Real
-  | .tcons "string" []    => String
+  | .tcons "string" []    => Strata.SmtStr
   | .bitvec n             => BitVec n
   | .tcons "arrow" [a, b] => Carrier a → Carrier b
   | .tcons "Map" [k, v]   => Carrier k → Carrier v
@@ -101,7 +101,7 @@ def Carrier.default (s : LSort) : Carrier s := by
     next => exact false
     next => exact (0 : Int)
     next => exact (0 : Strata.Util.Real)
-    next => exact ""
+    next => exact Strata.SmtStr.empty
     next n _ => exact (0 : BitVec n)
     next _ _ b heq => cases heq; exact fun _ => ih b (by simp)
     next _ _ v heq => cases heq; exact fun _ => ih v (by simp)
@@ -632,6 +632,79 @@ private theorem heteroBinaryOp_consistent
             simp only [hg, ite_true]
           · simp at heval
 
+/-- Generic `concreteEval` consistency for a ternary op over primitive types (`ternaryOp`). -/
+private theorem ternaryOp_consistent
+    {inTy1 inTy2 inTy3 outTy : LMonoTy} {InV1 InV2 InV3 OutV : Type}
+    (func : LFunc T)
+    (ceval : ConcreteEval T)
+    (hin : (List.map Prod.snd func.inputs) = [inTy1, inTy2, inTy3])
+    (hout : func.output = outTy)
+    (hce : func.concreteEval = some ceval)
+    (hlook : Core.Factory.get? func.name.name = some func)
+    [ip1 : InPrim inTy1 InV1] [ip2 : InPrim inTy2 InV2] [ip3 : InPrim inTy3 InV3]
+    [opr : OutPrim outTy OutV]
+    (g : InV1 → InV2 → InV3 → OutV) (hmono : func.typeArgs = [])
+    (hbeh : ∀ md opTy x y z, ceval md opTy [x, y, z] =
+      (match InPrim.cevalIn (inTy := inTy1) x, InPrim.cevalIn (inTy := inTy2) y,
+          InPrim.cevalIn (inTy := inTy3) z with
+       | some a, some b, some c => some (OutPrim.mkOut (outTy := outTy) md (g a b c))
+       | _, _, _ => none)) :
+    LFunc.InterpConsistentEval tcInterp opInterp func ceval := by
+  intro vt fvarVal md tySubst argExprs resultExpr
+  simp only []
+  intro heval h_args h_result
+  have hci1 : LMonoTy.subst tySubst inTy1 = inTy1 :=
+    LMonoTy.subst_no_relevant_keys _ _ (by rw [ip1.closed]; simp)
+  have hci2 : LMonoTy.subst tySubst inTy2 = inTy2 :=
+    LMonoTy.subst_no_relevant_keys _ _ (by rw [ip2.closed]; simp)
+  have hci3 : LMonoTy.subst tySubst inTy3 = inTy3 :=
+    LMonoTy.subst_no_relevant_keys _ _ (by rw [ip3.closed]; simp)
+  have hco : LMonoTy.subst tySubst outTy = outTy :=
+    LMonoTy.subst_no_relevant_keys _ _ (by rw [opr.closed]; simp)
+  have hIT : (List.map (LMonoTy.subst tySubst) (List.map Prod.snd func.inputs)) =
+      [inTy1, inTy2, inTy3] := by
+    rw [hin]; simp [hci1, hci2, hci3]
+  have hOT : LMonoTy.subst tySubst func.output = outTy := by rw [hout]; exact hco
+  revert h_args h_result
+  rw [hIT, hOT]
+  intro h_args h_result
+  cases h_args with
+  | @cons a b as bs hx htail =>
+    cases htail with
+    | @cons a2 b2 as2 bs2 hy htail2 =>
+      cases htail2 with
+      | @cons a3 b3 as3 bs3 hz htail3 =>
+        cases htail3
+        rw [hbeh md _ a a2 a3] at heval
+        cases hca : InPrim.cevalIn (inTy := inTy1) a with
+        | none => rw [hca] at heval; simp at heval
+        | some av =>
+          cases hcb : InPrim.cevalIn (inTy := inTy2) a2 with
+          | none => rw [hca, hcb] at heval; simp at heval
+          | some bv =>
+            cases hcc : InPrim.cevalIn (inTy := inTy3) a3 with
+            | none => rw [hca, hcb, hcc] at heval; simp at heval
+            | some cv =>
+              rw [hca, hcb, hcc] at heval
+              simp only [Option.some.injEq] at heval
+              subst heval
+              simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
+              show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
+                    (OutPrim.mkOut outTy md (g av bv cv)) outTy h_result
+                  = gatherEval ceval
+                      [reifyAt (LMonoTy.substTyVars vt inTy1)
+                          (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy1 hx),
+                       reifyAt (LMonoTy.substTyVars vt inTy2)
+                          (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 inTy2 hy),
+                       reifyAt (LMonoTy.substTyVars vt inTy3)
+                          (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a3 inTy3 hz)]
+                      (LMonoTy.substTyVars vt outTy)
+              rw [OutPrim.gather_eq, hbeh default none,
+                  InPrim.reify_ceval fvarVal vt a hx av hca,
+                  InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
+                  InPrim.reify_ceval fvarVal vt a3 hz cv hcc,
+                  OutPrim.denote_decode fvarVal vt md default (g av bv cv) h_result]
+
 /-! ### Primitive bridge instances -/
 
 /-- If `denoteBool` decodes an expression, it is the corresponding Boolean literal. -/
@@ -764,7 +837,7 @@ instance : OutPrim LMonoTy.int Int where
     rfl
 
 /-- If `denoteString` decodes an expression, it is the corresponding string literal. -/
-private theorem denoteString_some (x : LExpr T.mono) (a : String)
+private theorem denoteString_some (x : LExpr T.mono) (a : Strata.SmtStr)
     (h : LExpr.denoteString x = some a) : ∃ m, x = LExpr.const m (LConst.strConst a) := by
   cases x with
   | const m c => cases c <;> simp_all [LExpr.denoteString]
@@ -777,7 +850,7 @@ private theorem denoteString_some (x : LExpr T.mono) (a : String)
   | ite => simp [LExpr.denoteString] at h
   | eq => simp [LExpr.denoteString] at h
 
-instance : InPrim LMonoTy.string String where
+instance : InPrim LMonoTy.string Strata.SmtStr where
   cevalIn := LExpr.denoteString
   closed := by decide
   reify_ceval := by
@@ -786,7 +859,7 @@ instance : InPrim LMonoTy.string String where
     rw [Lambda.denote_strConst (T := T) tcInterp opInterp fvarVal vt .nil h]
     rfl
 
-instance : OutPrim LMonoTy.string String where
+instance : OutPrim LMonoTy.string Strata.SmtStr where
   mkOut := fun md w => .const md (.strConst w)
   closed := by decide
   gather_eq := by intro vt ceval acc; exact gatherEval_string ceval acc
@@ -905,6 +978,31 @@ private theorem heteroBinaryOp_func_consistent
     hlook g guard rfl ?_
   intro md opTy x y
   rw [hcin1, hcin2, hmk]
+  rfl
+
+/-- `concreteEval` consistency for any `ternaryOp`-built function. -/
+private theorem ternaryOp_func_consistent
+    {inTy1 inTy2 inTy3 outTy : LMonoTy} {InV1 InV2 InV3 OutV : Type} [ToString OutV]
+    [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2] [LambdaLeanType inTy3 InV3]
+    [LambdaLeanType outTy OutV]
+    [ip1 : InPrim inTy1 InV1] [ip2 : InPrim inTy2 InV2] [ip3 : InPrim inTy3 InV3]
+    [opr : OutPrim outTy OutV]
+    (hcin1 : ip1.cevalIn = LambdaLeanType.cevalTy T := by rfl)
+    (hcin2 : ip2.cevalIn = LambdaLeanType.cevalTy T := by rfl)
+    (hcin3 : ip3.cevalIn = LambdaLeanType.cevalTy T := by rfl)
+    (hmk : opr.mkOut = LambdaLeanType.mkConst T := by rfl)
+    {n : T.Identifier} {g : InV1 → InV2 → InV3 → OutV} {hI1 hI2 hI3 hO nm hnm}
+    {ceval : ConcreteEval T}
+    (hce : (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func.concreteEval = some ceval)
+    (hlook : Core.Factory.get? n.name = some (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func) :
+    LFunc.InterpConsistentEval tcInterp opInterp (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func
+      ceval := by
+  injection hce with hce
+  subst hce
+  refine ternaryOp_consistent (inTy1 := inTy1) (inTy2 := inTy2) (inTy3 := inTy3) (outTy := outTy)
+    _ _ rfl rfl rfl hlook g rfl ?_
+  intro md _ x y z
+  rw [hcin1, hcin2, hcin3, hmk]
   rfl
 
 /-- `concreteEval` consistency for any `shortCircuitOp`-built function.
@@ -1663,7 +1761,8 @@ private theorem select_consistent {ceval : ConcreteEval T}
 private theorem eval_consistent :
     ∀ (f : String), (hf : f ∈ Core.Factory) → ∀ ceval, (Core.Factory[f]).concreteEval = some ceval →
       LFunc.InterpConsistentEval tcInterp opInterp (Core.Factory[f]) ceval := by
-  -- Each entry is either evaluator-free or built by `unaryOp`/`binaryOp`/`heteroBinaryOp`.
+  -- Each entry is either evaluator-free or built by `unaryOp`/`binaryOp`/`heteroBinaryOp`/
+  -- `ternaryOp`.
   have hall : ∀ wf ∈ Core.WFFactoryArray.toList, ∀ ceval,
       wf.func.concreteEval = some ceval →
       Core.Factory.get? wf.func.name.name = some wf.func →
@@ -1680,6 +1779,7 @@ private theorem eval_consistent :
       | (injection hce; done)
       | exact binaryOp_func_consistent (hce := hce) (hlook := hlook)
       | exact heteroBinaryOp_func_consistent (hce := hce) (hlook := hlook)
+      | exact ternaryOp_func_consistent (hce := hce) (hlook := hlook)
       | exact unaryOp_func_consistent (hce := hce) (hlook := hlook)
       | exact shortCircuit_func_consistent (hce := hce) (hlook := hlook)
       | exact litOp_consistent sound_mapConst hce (funext (opInterp_lit hlook rfl))

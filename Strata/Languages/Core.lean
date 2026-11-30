@@ -249,8 +249,8 @@ def Core.passEqualitySimplification : Core.PipelinePhase :=
   _root_.Core.equalitySimplificationPhase
 
 /-- Rewrite each `assert` goal under the facts on its path, and replace it by `true` when it
-    rewrites to `true`. No default order lists it; a phase list runs it after `betaReduce` in
-    the order of `--vcgen symexec` or `--vcgen wp`. -/
+    rewrites to `true`. The default orders of `--vcgen symexec` and `--vcgen wp` run it after
+    `betaReduce`. -/
 def Core.passContextualRewrite : Core.PipelinePhase :=
   _root_.Core.contextualRewritePhase
 
@@ -556,6 +556,16 @@ def Core.splicePhasesAfter (after : String) (extra : List Core.PipelinePhase)
   | some i => .ok (phases.take (i + 1) ++ extra ++ phases.drop (i + 1))
   | none => .error s!"Cannot splice after phase '{after}': no phase of that name \
                       is in the list."
+
+/-- The default order of `options` without contextual rewriting (`passContextualRewrite`),
+    validated. A test of a later phase or of the solver back end runs in this order, so that each
+    goal reaches what it tests as the VC generator writes it. -/
+def Core.pipelineWithoutContextualRewrite
+    (options : Core.VerifyOptions := Core.VerifyOptions.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
+  Core.validatePipeline ((Core.corePipelinePhases options moreFns).filter
+    (Core.phaseName · != "contextualRewrite"))
 
 /-! ### Resolving a phase list from names
 

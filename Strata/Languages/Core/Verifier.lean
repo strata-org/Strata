@@ -31,6 +31,7 @@ import Strata.Transform.CallElim
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.PassiveVCGenCoreProgram
 import Strata.Transform.CommonSubexprElim
+import Strata.Transform.ContextualRewrite
 import Strata.Transform.FilterProcedures
 import Strata.Transform.FunctionInlining
 import Strata.Transform.InsertLoopInvariantAsserts
@@ -965,8 +966,8 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
             if/loop guard; run nondetElim before symbolic evaluation."
         | .cfg _ _ =>
           some s!"procedure '{proc.header.name.1}' has a CFG body; symbolic \
-            evaluation supports only structured bodies. Pass --vcgen symexec (for an \
-            acyclic one) or --vcgen usp (or uwp) to verify it."
+            evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, \
+            or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound)."
         | .abstract => none)
     | _ => none) with
   | some msg => throw (Message.fromString s!"toCoreProofObligationProgram: {msg}")
@@ -2491,7 +2492,9 @@ def symExecPerPathCSETreeSize : Nat := 100000
     reduction and common subexpression elimination; CSE runs after symbolic evaluation to
     extract common subexpressions introduced by partial evaluation inlining; it is
     model-preserving (a pipeline that omits it is still sound, though solver outcomes may differ
-    on individual obligations). -/
+    on individual obligations). Under `--vcgen symexec` and `--vcgen wp`, contextual rewriting
+    (`contextualRewritePhase`) follows `betaReduce`; `--vcgen symbolic`, `usp` and `uwp` do not
+    run it. -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
@@ -2511,10 +2514,11 @@ def corePipelinePhases
           | .symexec mode =>
             if mode == .never then
               [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+                contextualRewritePhase,
                 commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
                 lambdaLiftPipelinePhase]
             else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-              lambdaLiftPipelinePhase]
+              contextualRewritePhase, lambdaLiftPipelinePhase]
           | .symbolic =>
             [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
               commonSubexprElimPhase, lambdaLiftPipelinePhase]
@@ -2522,6 +2526,7 @@ def corePipelinePhases
           -- beta-reduces procedure bodies; `betaReducePipelinePhase` reduces the other
           -- declarations (function bodies, axioms).
           | .wp => wpVCGenPhases options moreFns ++ [betaReducePipelinePhase,
+                                                     contextualRewritePhase,
                                                      lambdaLiftPipelinePhase]
           | .usp | .uwp => []))
     ++ [separateVarNamesPipelinePhase]

@@ -2395,10 +2395,10 @@ spec {
   }
 };
 
-symbolic evaluation: toCoreProofObligationProgram: procedure 'Max' has a CFG body; symbolic evaluation supports only structured bodies. Pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp) to verify it.
+symbolic evaluation: toCoreProofObligationProgram: procedure 'Max' has a CFG body; symbolic evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound).
 [Strata.Core] Type checking succeeded.
 
-verify: ❌ Expected every procedure body to be structured, but found procedure Max with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+verify: ❌ Expected every procedure body to be structured, but found procedure Max with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 [Strata.Core] Type checking succeeded.
 
 verify --vcgen usp: 6 results
@@ -2437,10 +2437,10 @@ spec {
   }
 };
 
-symbolic evaluation: toCoreProofObligationProgram: procedure 'NondetChoice' has a CFG body; symbolic evaluation supports only structured bodies. Pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp) to verify it.
+symbolic evaluation: toCoreProofObligationProgram: procedure 'NondetChoice' has a CFG body; symbolic evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound).
 [Strata.Core] Type checking succeeded.
 
-verify: ❌ Expected every procedure body to be structured, but found procedure NondetChoice with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+verify: ❌ Expected every procedure body to be structured, but found procedure NondetChoice with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 [Strata.Core] Type checking succeeded.
 
 verify --vcgen usp: 1 results

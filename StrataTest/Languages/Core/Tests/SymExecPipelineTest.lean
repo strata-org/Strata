@@ -69,10 +69,12 @@ private def runPhases (prog : Core.Program) (phases : List Core.PipelinePhase) :
 private def vcPhases (mode : Core.MergeMode) : List String :=
   ((Core.corePipelinePhases (symOpts mode)).map Core.phaseName).dropWhile (· != "symExec")
 
-#guard vcPhases .never ==
-  ["symExec", "betaReduce", "commonSubexprElim", "lambdaLift", "separateVarNames"]
-#guard vcPhases (.pathsAbove 2) == ["symExec", "betaReduce", "lambdaLift", "separateVarNames"]
-#guard vcPhases .always == ["symExec", "betaReduce", "lambdaLift", "separateVarNames"]
+#guard vcPhases .never == ["symExec", "betaReduce", "contextualRewrite", "commonSubexprElim",
+  "lambdaLift", "separateVarNames"]
+#guard vcPhases (.pathsAbove 2) ==
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+#guard vcPhases .always ==
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
 
 /-- Two branches; `pos` fails on the else branch; `big` is reachable. -/
 private def branchPgm :=
@@ -867,6 +869,7 @@ simplify: all claims hold
 nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
+contextualRewrite: all claims hold
 commonSubexprElim: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
@@ -890,6 +893,7 @@ simplify: all claims hold
 nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
+contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
 -/
@@ -912,6 +916,7 @@ simplify: all claims hold
 nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
+contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
 -/

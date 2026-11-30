@@ -7,6 +7,8 @@ module
 
 public import Strata.DL.Imperative.BigStep.GoalRewrite
 import Strata.DL.Imperative.StmtProps
+import Strata.DL.Imperative.Logic.TraceInterpProps
+import Strata.Util.ListUtilsProps
 import all Strata.DL.Imperative.BigStep.GoalRewrite
 
 /-! # Rewriting goals under facts preserves failures: the proofs
@@ -19,8 +21,21 @@ of the same target (`Pass.fails_of_fails`), and conversely where the source's go
 values (`Pass.fails_of_fails_out`). The proofs read the big-step semantics (`BRun`,
 `BReach`) by recursion on the program.
 
+Traces that correspond event for event up to the first assumption that fails
+(`UpToFailedAssume`) keep what an assertion claims, since an assertion after a failed
+assumption claims nothing. Where the first trace's occurrences of an assertion have values,
+its validity and its satisfiability carry back from the second trace to the first
+(`upToFailedAssume_assertionValid`, `upToFailedAssume_assertionSatisfiable`), and so does the
+validity of every assertion where all the first trace's goals have values
+(`UpToFailedAssumeValued`, `upToFailedAssumeValued_assertionsValid`). A failure carries over
+from the first trace to the second (`upToFailedAssume_assertFails`), and back where the first
+trace's occurrences of the assertion have values (`upToFailedAssume_assertFails_rev`).
+
 Key theorems: `Pass.run_fwd`, `Pass.run_bwd`, `Pass.reach_fwd`, `Pass.reach_bwd`,
-`Pass.fails_of_fails`, `Pass.fails_of_fails_out`, `Pass.stmts_noLoops`. -/
+`Pass.fails_of_fails`, `Pass.fails_of_fails_out`, `Pass.stmts_noLoops`,
+`upToFailedAssume_assertionValid`, `upToFailedAssumeValued_assertionsValid`,
+`upToFailedAssume_assertionSatisfiable`, `upToFailedAssume_assertFails`,
+`upToFailedAssume_assertFails_rev`. -/
 
 namespace Imperative
 namespace BigStep
@@ -38,30 +53,6 @@ private theorem rel₂_append {a a' b b' : List (Event P)} (ha : List.Rel₂ EvR
   induction ha with
   | nil => exact hb
   | cons h _ ih => exact .cons h ih
-
-/-- The traces of a list split as the list does. -/
-private theorem rel₂_append_inv {a b : List (Event P)} {c' : List (Event P)}
-    (h : List.Rel₂ EvRel (a ++ b) c') :
-    ∃ a' b', c' = a' ++ b' ∧ List.Rel₂ EvRel a a' ∧ List.Rel₂ EvRel b b' := by
-  induction a generalizing c' with
-  | nil => exact ⟨[], c', rfl, .nil, h⟩
-  | cons x a ih =>
-    cases h with
-    | cons hx hr =>
-      obtain ⟨a', b', rfl, ha, hb⟩ := ih hr
-      exact ⟨_ :: a', b', rfl, .cons hx ha, hb⟩
-
-/-- The traces corresponding to an appended trace split as it does. -/
-private theorem rel₂_append_inv' {a' b' : List (Event P)} {c : List (Event P)}
-    (h : List.Rel₂ EvRel c (a' ++ b')) :
-    ∃ a b, c = a ++ b ∧ List.Rel₂ EvRel a a' ∧ List.Rel₂ EvRel b b' := by
-  induction a' generalizing c with
-  | nil => exact ⟨[], c, rfl, .nil, h⟩
-  | cons x a' ih =>
-    cases h with
-    | cons hx hr =>
-      obtain ⟨a, b, rfl, ha, hb⟩ := ih hr
-      exact ⟨_ :: a, b, rfl, .cons hx ha, hb⟩
 
 mutual
 
@@ -95,7 +86,7 @@ end
 variable [HasBool P] [HasFvar P]
 omit [HasFvar P] in
 /-- Corresponding traces have the same assumptions. -/
-private theorem assumeOk_of_rel₂ {evs evs' : List (Event P)} (h : List.Rel₂ EvRel evs evs')
+theorem assumeOk_of_rel₂ {evs evs' : List (Event P)} (h : List.Rel₂ EvRel evs evs')
     (hA : AssumeOk evs) : AssumeOk evs' := by
   intro c hc
   induction h with
@@ -125,7 +116,7 @@ private theorem assumeOk_of_rel₂_rev {evs evs' : List (Event P)}
 
 omit [HasFvar P] in
 /-- The assumptions of an appended trace hold in each part. -/
-private theorem assumeOk_append {a b : List (Event P)} (h : AssumeOk (a ++ b)) :
+theorem assumeOk_append {a b : List (Event P)} (h : AssumeOk (a ++ b)) :
     AssumeOk a ∧ AssumeOk b :=
   ⟨fun c hc => h c (List.mem_append_left _ hc), fun c hc => h c (List.mem_append_right _ hc)⟩
 
@@ -510,7 +501,7 @@ private theorem fails_rel {evs : List (Event P)} {ev : Event P} {t : AssertId P}
     {c : List (Event P)} (hr : List.Rel₂ EvRel (evs ++ [ev]) c) (hA : AssumeOk evs)
     (he : FailsAt t e ev) :
     ∃ evs' ev', c = evs' ++ [ev'] ∧ AssumeOk evs' ∧ FailsAt t ev'.condition.expr ev' := by
-  obtain ⟨evs', l, rfl, hr1, hr2⟩ := rel₂_append_inv hr
+  obtain ⟨evs', l, rfl, hr1, hr2⟩ := List.Rel₂.append_inv hr
   cases hr2 with
   | cons he' hn =>
     cases hn
@@ -559,8 +550,9 @@ theorem Pass.fails_of_fails_out (hS : Sound F π γ ok) {ss : PStmts P} {d : D}
     {e' : P.Expr} (h : Fails F (π.stmts d ss).1 σ t e') : ∃ e, Fails F ss σ t e := by
   obtain ⟨evs', ev', hb, hA, he⟩ := h
   obtain ⟨c, hb', hr⟩ := Pass.reach_bwd hS ss hγ hb (assumeOk_snoc hA he) hok hss
-  obtain ⟨evs, l, rfl, hr1, hr2⟩ := rel₂_append_inv' hr
-  cases hr2 with
+  obtain ⟨evs, l, rfl, hr1, hr2⟩ := List.Rel₂.append_inv hr.flip
+  replace hr1 := hr1.flip
+  cases hr2.flip with
   | cons hev hn =>
     cases hn
     rename_i ev
@@ -569,6 +561,246 @@ theorem Pass.fails_of_fails_out (hS : Sound F π γ ok) {ss : PStmts P} {d : D}
       cases ev' <;> simp only [EvRel, FailsAt] at hev he
     exact ⟨_, evs, ev, hb', assumeOk_of_rel₂_rev hr1 hA,
       failsAt_rel_rev he hev (hdef evs ev hb' hgoal)⟩
+
+/-! ## Traces up to a failed assumption -/
+
+omit [HasFvar P] in
+/-- Empty traces correspond. -/
+theorem upTo_nil {R : Event P → Event P → Prop} : UpToFailedAssume R [] [] :=
+  fun n _ => by simpa using List.Rel₂.nil
+
+omit [HasFvar P] in
+/-- Traces related event for event correspond up to a failed assumption. -/
+theorem upTo_of_rel₂ {R : Event P → Event P → Prop} {a b : List (Event P)}
+    (h : List.Rel₂ R a b) : UpToFailedAssume R a b :=
+  fun n _ => List.Rel₂.take h n
+
+omit [HasFvar P] in
+/-- Corresponding traces of the same length, followed by traces that correspond where the
+    first ones' assumptions hold, correspond. -/
+theorem upTo_append {R : Event P → Event P → Prop} {a a' b b' : List (Event P)}
+    (hl : a.length = a'.length) (ha : UpToFailedAssume R a a')
+    (hb : AssumeOk a → UpToFailedAssume R b b') : UpToFailedAssume R (a ++ b) (a' ++ b') := by
+  intro n hA
+  rw [List.take_append] at hA
+  rw [List.take_append, List.take_append, ← hl]
+  obtain ⟨h1, h2⟩ := assumeOk_append hA
+  refine List.Rel₂.append (ha n h1) ?_
+  by_cases hm : n - a.length = 0
+  · rw [hm]; simpa using List.Rel₂.nil
+  · rw [List.take_of_length_le (by omega)] at h1
+    exact hb h1 _ h2
+
+omit [HasFvar P] in
+/-- **An event reached with the assumptions before it holding has a counterpart** in a trace
+    corresponding to its trace up to a failed assumption: at the same place, related to it,
+    after events related to those before it. -/
+private theorem upTo_occurrence {R : Event P → Event P → Prop} {t t' : List (Event P)}
+    (hu : UpToFailedAssume R t t') {pre post : List (Event P)} {ev : Event P}
+    (ht : t = pre ++ ev :: post) (hA : AssumeOk (pre ++ [ev])) :
+    ∃ pre' ev', t' = pre' ++ ev' :: t'.drop (pre.length + 1) ∧ List.Rel₂ R pre pre' ∧
+      R ev ev' := by
+  have htake : t.take (pre.length + 1) = pre ++ [ev] := by
+    rw [ht, List.take_append, List.take_of_length_le (by omega)]
+    simp
+  have hr := hu (pre.length + 1) (htake ▸ hA)
+  rw [htake] at hr
+  obtain ⟨pre', l', hsplit, hrp, hrl⟩ := List.Rel₂.append_inv hr
+  cases hrl with
+  | cons he hn =>
+    cases hn
+    rename_i ev'
+    refine ⟨pre', ev', ?_, hrp, he⟩
+    calc t' = t'.take (pre.length + 1) ++ t'.drop (pre.length + 1) :=
+          (List.take_append_drop _ _).symm
+      _ = _ := by rw [hsplit]; simp
+
+omit [HasFvar P] in
+/-- An assertion adds no assumption to a trace. -/
+private theorem assumeOk_snoc_assert {pre : List (Event P)} {a : EventArg P}
+    (hA : AssumeOk pre) : AssumeOk (pre ++ [.assert a]) := fun c hc => by
+  rcases List.mem_append.mp hc with hc | hc
+  · exact hA c hc
+  · simp at hc
+
+omit [HasFvar P] in
+/-- **An assertion of the source reached with its assumptions holding has a counterpart** in
+    a trace corresponding to it by `EvRel` up to a failed assumption: an assertion at the same
+    place with the same label, metadata, factory and store, reached with its assumptions
+    holding, whose goal has the value of the source's wherever the source's has one. -/
+theorem upToFailedAssume_assert {t t' : List (Event P)} (hu : UpToFailedAssume EvRel t t')
+    {pre post : List (Event P)} {a : EventArg P} (ht : t = pre ++ .assert a :: post)
+    (hA : AssumeOk pre) :
+    ∃ pre' a', t' = pre' ++ .assert a' :: t'.drop (pre.length + 1) ∧ AssumeOk pre' ∧
+      ArgRel a a' := by
+  obtain ⟨pre', ev', ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_assert hA)
+  cases ev' with
+  | assume _ | cover _ => simp only [EvRel] at he
+  | assert a' => exact ⟨pre', a', ht', assumeOk_of_rel₂ hrp hA, he⟩
+
+omit [HasFvar P] in
+/-- **Validity of an assertion carries back along traces corresponding by `EvRel` up to a
+    failed assumption**, where the source's occurrences of it have values: if every occurrence
+    of `aid` in `t'` holds after assumptions that hold, so does every occurrence in `t`. The
+    corresponding occurrence keeps the source goal's value, which is then `true`. -/
+theorem upToFailedAssume_assertionValid {t t' : List (Event P)}
+    (hu : UpToFailedAssume EvRel t t') {aid : AssertId P} (hdef : AssertHasValues aid t)
+    (hv : Trace.AssertionValid P evalInterp aid t') :
+    Trace.AssertionValid P evalInterp aid t := by
+  rw [Trace.AssertionValid_iff_occurrences] at hv ⊢
+  intro pre a post ht hl hm w hA
+  obtain ⟨pre', a', ht', hA', hf, hs, hla, hmd, hval⟩ := upToFailedAssume_assert hu ht hA
+  obtain ⟨v, hv0⟩ := hdef pre a post ht hl hm hA
+  have hok := hv pre' a' _ ht' (hla ▸ hl) (hmd ▸ hm) w hA'
+  have hv1 := hval v hv0
+  change P.eval _ _ _ = some (HasBool.ttVal a'.factory) at hok
+  change P.eval _ _ _ = some (HasBool.ttVal a.factory)
+  rw [hf, hs, hok] at hv1
+  rw [hv0, ← hv1, hf]
+
+omit [HasFvar P] in
+/-- **`UpToFailedAssumeValued EvRel` carries the validity of every assertion back**: every
+    assertion of `t` holds after assumptions that hold when every assertion of `t'` does. -/
+theorem upToFailedAssumeValued_assertionsValid {t t' : List (Event P)}
+    (h : UpToFailedAssumeValued EvRel t t') (hv : Trace.AssertionsValid P evalInterp t') :
+    Trace.AssertionsValid P evalInterp t := by
+  rw [Trace.AssertionsValid_iff_occurrences] at hv ⊢
+  intro pre a post ht w hA
+  have hv' : Trace.AssertionValid P evalInterp ⟨a.label, a.metadata⟩ t' := by
+    rw [Trace.AssertionValid_iff_occurrences]
+    exact fun pre c post ht _ _ w hw => hv pre c post ht w hw
+  have hvalid := upToFailedAssume_assertionValid h.1 (h.2 ⟨a.label, a.metadata⟩) hv'
+  rw [Trace.AssertionValid_iff_occurrences] at hvalid
+  exact hvalid pre a post ht rfl rfl w hA
+
+/-! ## Satisfiability and failures along corresponding traces -/
+
+omit [HasBool P] [HasFvar P] in
+/-- Assumption satisfaction ignores an event that is no assumption. -/
+private theorem assumptionsHold_mid {I : ConditionInterp P} {w : I.World}
+    {acc pre : List (Event P)} {e : Event P} (he : ∀ c, e ≠ .assume c) :
+    Trace.AssumptionsHold P I w (acc ++ e :: pre) ↔ Trace.AssumptionsHold P I w (acc ++ pre) := by
+  cases e with
+  | assume c => exact absurd rfl (he c)
+  | assert c | cover c =>
+    simp only [Trace.AssumptionsHold_append, Trace.assumptionsHold_cons_assert,
+      Trace.assumptionsHold_cons_cover]
+
+omit [HasBool P] [HasFvar P] in
+/-- An assertion is satisfiable in a trace, after the assumptions `acc`, exactly when one of
+    its occurrences holds in a world where `acc` and the assumptions before it hold. -/
+private theorem assertionSatisfiableFrom_iff (I : ConditionInterp P) (aid : AssertId P) :
+    ∀ (acc t : List (Event P)), Trace.AssertionSatisfiableFrom P I aid acc t ↔
+      ∃ pre c post, t = pre ++ .assert c :: post ∧ c.label = aid.label ∧
+        c.metadata = aid.md ∧ ∃ w, Trace.AssumptionsHold P I w (acc ++ pre) ∧ I.holds w c
+  | _, [] => by simp [Trace.AssertionSatisfiableFrom]
+  | acc, .assume c :: rest => by
+    simp only [Trace.AssertionSatisfiableFrom]
+    rw [assertionSatisfiableFrom_iff I aid _ rest]
+    constructor
+    · rintro ⟨pre, c', post, rfl, hl, hm, w, hw, hc⟩
+      exact ⟨.assume c :: pre, c', post, rfl, hl, hm, w, by simpa using hw, hc⟩
+    · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
+      cases pre with
+      | nil => simp at ht
+      | cons e pre =>
+        obtain ⟨rfl, rfl⟩ := List.cons.inj ht
+        exact ⟨pre, c', post, rfl, hl, hm, w, by simpa using hw, hc⟩
+  | acc, .assert c :: rest => by
+    simp only [Trace.AssertionSatisfiableFrom]
+    rw [assertionSatisfiableFrom_iff I aid acc rest]
+    constructor
+    · rintro (⟨hl, hm, w, hw, hc⟩ | ⟨pre, c', post, rfl, hl, hm, w, hw, hc⟩)
+      · exact ⟨[], c, rest, rfl, hl, hm, w, by simpa using hw, hc⟩
+      · exact ⟨.assert c :: pre, c', post, rfl, hl, hm, w,
+          (assumptionsHold_mid (by simp)).2 hw, hc⟩
+    · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
+      cases pre with
+      | nil =>
+        obtain ⟨h1, rfl⟩ := List.cons.inj ht
+        cases h1
+        exact .inl ⟨hl, hm, w, by simpa using hw, hc⟩
+      | cons e pre =>
+        obtain ⟨rfl, rfl⟩ := List.cons.inj ht
+        exact .inr ⟨pre, c', post, rfl, hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
+  | acc, .cover c :: rest => by
+    simp only [Trace.AssertionSatisfiableFrom]
+    rw [assertionSatisfiableFrom_iff I aid acc rest]
+    constructor
+    · rintro ⟨pre, c', post, rfl, hl, hm, w, hw, hc⟩
+      exact ⟨.cover c :: pre, c', post, rfl, hl, hm, w, (assumptionsHold_mid (by simp)).2 hw, hc⟩
+    · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
+      cases pre with
+      | nil => cases List.cons.inj ht |>.1
+      | cons e pre =>
+        obtain ⟨rfl, rfl⟩ := List.cons.inj ht
+        exact ⟨pre, c', post, rfl, hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
+
+omit [HasFvar P] in
+/-- **An assertion of the rewrite reached with its assumptions holding has a counterpart in
+    the source**, along traces corresponding by `EvRel` from the source to the rewrite: an
+    assertion at the same place with the same label, metadata, factory and store, reached with
+    its assumptions holding, whose goal's value the rewrite's has. -/
+theorem upToFailedAssume_assert_rev {t t' : List (Event P)}
+    (hu : UpToFailedAssume (fun e' e => EvRel e e') t' t)
+    {pre' post' : List (Event P)} {a' : EventArg P} (ht : t' = pre' ++ .assert a' :: post')
+    (hA : AssumeOk pre') :
+    ∃ pre a, t = pre ++ .assert a :: t.drop (pre'.length + 1) ∧ AssumeOk pre ∧
+      ArgRel a a' := by
+  obtain ⟨pre, ev, ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_assert hA)
+  cases ev with
+  | assume _ | cover _ => simp only [EvRel] at he
+  | assert a => exact ⟨pre, a, ht', assumeOk_of_rel₂_rev (List.Rel₂.flip hrp) hA, he⟩
+
+omit [HasFvar P] in
+/-- **Satisfiability of an assertion carries back along traces corresponding by `EvRel` from
+    the source to the rewrite**, where the source's occurrences of it have values: an
+    occurrence of `aid` in the rewrite's trace `t'` that holds after assumptions that hold has
+    one in the source's trace `t` that does. -/
+theorem upToFailedAssume_assertionSatisfiable {t t' : List (Event P)}
+    (hu : UpToFailedAssume (fun e' e => EvRel e e') t' t) {aid : AssertId P}
+    (hdef : AssertHasValues aid t)
+    (hs : Trace.AssertionSatisfiable P evalInterp aid t') :
+    Trace.AssertionSatisfiable P evalInterp aid t := by
+  unfold Trace.AssertionSatisfiable at hs ⊢
+  rw [assertionSatisfiableFrom_iff] at hs ⊢
+  obtain ⟨pre', a', post', ht', hl, hm, ⟨⟩, hw, hc⟩ := hs
+  have hA : AssumeOk pre' := by simpa using hw
+  obtain ⟨pre, a, ht, hA', hf, hs, hla, hmd, hval⟩ := upToFailedAssume_assert_rev hu ht' hA
+  obtain ⟨v, hv⟩ := hdef pre a _ ht (hla ▸ hl) (hmd ▸ hm) hA'
+  have hv' := hval v hv
+  change P.eval _ _ _ = some (HasBool.ttVal a'.factory) at hc
+  rw [← hf, ← hs] at hc
+  rw [hc] at hv'
+  refine ⟨pre, a, _, ht, hla ▸ hl, hmd ▸ hm, (), by simpa using hA', ?_⟩
+  change P.eval _ _ _ = some (HasBool.ttVal a.factory)
+  rw [hv, hv']
+
+omit [HasFvar P] in
+/-- **A failure carries over along traces corresponding by `EvRel`**: an occurrence of `aid`
+    in `t` that fails after assumptions that hold has one in `t'` that does. -/
+theorem upToFailedAssume_assertFails {t t' : List (Event P)} (hu : UpToFailedAssume EvRel t t')
+    {aid : AssertId P} (h : AssertFails aid t) : AssertFails aid t' := by
+  obtain ⟨pre, a, post, ht, hl, hm, hA, hv⟩ := h
+  obtain ⟨pre', a', ht', hA', hf, hs, hla, hmd, hval⟩ := upToFailedAssume_assert hu ht hA
+  have hv' := hval _ hv
+  rw [hf, hs] at hv'
+  exact ⟨pre', a', _, ht', hla ▸ hl, hmd ▸ hm, hA', hf ▸ hv'⟩
+
+omit [HasFvar P] in
+/-- **A failure carries back along traces corresponding by `EvRel` from the source to the
+    rewrite**, where the source's occurrences of the assertion have values. -/
+theorem upToFailedAssume_assertFails_rev {t t' : List (Event P)}
+    (hu : UpToFailedAssume (fun e' e => EvRel e e') t' t) {aid : AssertId P}
+    (hdef : AssertHasValues aid t) (h : AssertFails aid t') : AssertFails aid t := by
+  obtain ⟨pre', a', post', ht', hl, hm, hA, hv⟩ := h
+  obtain ⟨pre, a, ht, hA', hf, hs, hla, hmd, hval⟩ := upToFailedAssume_assert_rev hu ht' hA
+  obtain ⟨w, hw⟩ := hdef pre a _ ht (hla ▸ hl) (hmd ▸ hm) hA'
+  have hw' := hval w hw
+  rw [← hf, ← hs] at hv
+  rw [hv] at hw'
+  refine ⟨pre, a, _, ht, hla ▸ hl, hmd ▸ hm, hA', ?_⟩
+  rw [hw, hw']
 
 end -- public section
 

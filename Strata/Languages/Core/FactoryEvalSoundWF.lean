@@ -135,6 +135,28 @@ private theorem heteroBinaryOp_shape {inTy1 inTy2 outTy : LMonoTy} {InV1 InV2 Ou
   · cases h
 
 open Lambda in
+/-- A `ternaryOp` evaluator returns a constant of its output type, provided the literal builder
+    of the output type builds constants of that type; it is not a short-circuit function. -/
+private theorem ternaryOp_shape {inTy1 inTy2 inTy3 outTy : LMonoTy} {InV1 InV2 InV3 OutV : Type}
+    [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
+    [LambdaLeanType inTy3 InV3] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV1 → InV2 → InV3 → OutV} {hI1 hI2 hI3 hO nm hnm}
+    (hmk : ∀ md (v : OutV), ∃ m c, LambdaLeanType.mkConst (ty := outTy) CoreLParams md v =
+      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩) :
+    EvalShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func ∧
+      SCShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func := by
+  refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => nomatch h⟩
+  cases hce
+  simp only at h
+  split at h
+  · split at h
+    · cases h
+      obtain ⟨m, c, h1, h2, h3⟩ := hmk md _
+      exact ⟨m, c, h1, h2, .inl h3⟩
+    · cases h
+  · cases h
+
+open Lambda in
 /-- A `shortCircuitOp` evaluator returns a Boolean constant or its second argument, and commutes
     with re-annotating the free variables of the arguments after the first. -/
 private theorem shortCircuitOp_shape {n : CoreLParams.Identifier} {absorb decided : Bool} :
@@ -219,6 +241,7 @@ private theorem all_shape :
     | exact unaryOp_shape
     | exact binaryOp_shape
     | exact heteroBinaryOp_shape
+    | exact ternaryOp_shape
     | exact shortCircuitOp_shape
     | exact polyLitOp_shape
     | exact mapSelect_shape

@@ -321,7 +321,7 @@ run_elab do
     (ctx := ({} : Core.SMT.Context).addUF realVar)
   -- A string, also as a literal: the solver's strings are not Lean's.
   expectRefused "unsupported sort 'String'"
-    (.app .eq [.prim (.string "a"), .prim (.string "a")] .bool)
+    (.app .eq [Term.string! "a", Term.string! "a"] .bool)
 
 -- A file that exists is not overwritten: it states the same theorem, and its proof may have
 -- been filled in. Here the proof is, and the file stays as the user left it.

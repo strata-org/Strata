@@ -479,7 +479,7 @@ private def selU (s i : Expression.Expr) : Expression.Expr :=
 #guard !proved (eq (g y) (g z))
 #guard proved (not (eq (int 1) (int 2)))
 #guard !proved (not (eq y (int 2)))
-#guard proved (not (eq (.strConst m "a") (.strConst m "b")))
+#guard proved (not (eq (.strConst! m "a") (.strConst! m "b")))
 
 /-! ## Evaluation
 
@@ -487,11 +487,11 @@ A function with a concrete evaluator applied to values is its result. -/
 
 private def concat (a b : Expression.Expr) : Expression.Expr :=
   app2 (op "Str.Concat" (.arrow .string (.arrow .string .string))) a b
-#guard proved (eq (concat (.strConst m "a") (.strConst m "b")) (.strConst m "ab"))
-#guard !proved (eq (concat (var "s" .string) (.strConst m "b")) (.strConst m "ab"))
+#guard proved (eq (concat (.strConst! m "a") (.strConst! m "b")) (.strConst! m "ab"))
+#guard !proved (eq (concat (var "s" .string) (.strConst! m "b")) (.strConst! m "ab"))
 -- The operator must be annotated with its signature.
 #guard !proved (eq (app2 (op "Str.Concat" (.arrow .int (.arrow .int .int)))
-  (.strConst m "a") (.strConst m "b")) (.strConst m "ab"))
+  (.strConst! m "a") (.strConst! m "b")) (.strConst! m "ab"))
 
 /-! ## The worked example
 

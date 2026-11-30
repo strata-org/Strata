@@ -48,13 +48,13 @@ public abbrev intGoal : Expression.Expr :=
 public abbrev strGoal : Expression.Expr :=
   .eq Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"Str.Length", ()⟩ (some (arr strTy intTy)))
       (.app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"Str.Concat", ()⟩ (some (arr strTy (arr strTy strTy)))) s)
-        (.strConst Core.valueLoc "c")))
+        (.strConst! Core.valueLoc "c")))
     (.intConst Core.valueLoc 3)
 
 /-- The body of `literalPgm`, for any labels and metadata. -/
 public abbrev body (l₁ l₂ l₃ l₄ : String) (m₁ m₂ m₃ m₄ : MetaData Expression) : Statements :=
   [.cmd (.cmd (.assume l₁ (.eq Core.coreLoc n (.intConst Core.valueLoc 3)) m₁)),
-   .cmd (.cmd (.assume l₂ (.eq Core.coreLoc s (.strConst Core.valueLoc "ab")) m₂)),
+   .cmd (.cmd (.assume l₂ (.eq Core.coreLoc s (.strConst! Core.valueLoc "ab")) m₂)),
    .cmd (.cmd (.assert l₃ intGoal m₃)),
    .cmd (.cmd (.assert l₄ strGoal m₄))]
 
@@ -88,7 +88,7 @@ theorem literal_goalsDefined {l₁ l₂ l₃ l₄ : String} {m₁ m₂ m₃ m₄
       exact .app (.app .op (.app (.app .op .fvar) (.const rfl))) (.const rfl)
   have hstr : ∃ v, Expression.eval Fs σ strGoal = some v := by
     refine has_value (fun x hx => ?_) ?_
-    · simp only [LExpr.LExpr.getVars, List.nil_append, List.append_nil,
+    · simp only [LExpr.strConst!, LExpr.LExpr.getVars, List.nil_append, List.append_nil,
       List.mem_cons, List.not_mem_nil, or_false] at hx
       subst hx; exact ⟨_, hs, hvs⟩
     · simp only [LExpr.annotateFvars, hann_s]
