@@ -52,9 +52,11 @@ holds its value), beyond the remaining
   `EvalCommandContractE.call_unique_of_outputs_nil` gives the corresponding
   full-result guarantee when contract abstraction has no outputs to havoc.
   `CoreBodyExecE.singleton_cmd` is the converse of the singleton inversion: a command that
-  runs without events makes a finished run of a one-command body.
+  runs makes a finished run of a one-command body, emitting the command's events.
 - `assertBodyE_preserves_store` and `setBodyE_frame`: one-command procedure
   bodies establish exact store preservation or an output write frame.
+- `evalCommandE_keeps_of_not_modified` and `stmts_run_keeps_of_not_modified`: a command, and a
+  finished run of statements, keep the value of a variable they do not modify.
 - Event-trace store-domain results:
   `evalCommandE_preserves_none_of_not_def`, `evalCommandE_preserves_isSome`,
   `evalCommandE_storeWellDefined`, `core_stmts_preserves_isSomeE`,
@@ -709,19 +711,23 @@ theorem CoreBodyExecE.singleton_cmd_invert
           · simp at hc
           · simp at hc
 
-/-- A command that runs from `σ` to `σ'` without events, as the one statement of a structured
-    procedure body, makes a finished run of the body that ends in `σ'` projected through `σ`. -/
+/-- A command that runs from `σ` to `σ'`, emitting `emitted`, as the one statement of a
+    structured procedure body, makes a finished run of the body that ends in `σ'` projected
+    through `σ`, emitting `emitted`. -/
 theorem CoreBodyExecE.singleton_cmd {π : String → Option Procedure}
     {fac : Expression.Factory} {σ σ' : CoreStore} {cmd : Command}
-    (h : EvalCommandE π fac σ cmd σ' []) :
-    CoreBodyExecE π (.structured [.cmd cmd] opq) ⟨σ, fac⟩ (projectStore σ σ') [] := by
-  refine CoreBodyExecE.structured (ρ' := ⟨projectStore σ σ', fac⟩) ?_
-  refine .step _ [] _ [] _ .step_block ?_
-  refine .step _ [] _ [] _ (.step_block_body .step_stmts_cons) ?_
-  refine .step _ [] _ [] _ (.step_block_body (.step_seq_inner (.step_cmd h))) ?_
-  refine .step _ [] _ [] _ (.step_block_body .step_seq_done) ?_
-  refine .step _ [] _ [] _ (.step_block_body .step_stmts_nil) ?_
-  exact .step _ [] _ [] _ .step_block_done (.refl _)
+    {emitted : Trace Expression} (h : EvalCommandE π fac σ cmd σ' emitted) :
+    CoreBodyExecE π (.structured [.cmd cmd] opq) ⟨σ, fac⟩ (projectStore σ σ') emitted := by
+  have hrun : CoreStepStarE π (.stmt (Stmt.block "" [.cmd cmd] #[]) ⟨σ, fac⟩)
+      ([] ++ ([] ++ (emitted ++ ([] ++ ([] ++ ([] ++ []))))))
+      (.terminal ⟨projectStore σ σ', fac⟩) :=
+    .step _ _ _ _ _ .step_block (.step _ _ _ _ _ (.step_block_body .step_stmts_cons)
+      (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd h)))
+      (.step _ _ _ _ _ (.step_block_body .step_seq_done)
+      (.step _ _ _ _ _ (.step_block_body .step_stmts_nil)
+      (.step _ _ _ _ _ .step_block_done (.refl _))))))
+  simp only [List.nil_append, List.append_nil] at hrun
+  exact CoreBodyExecE.structured hrun
 
 /-- An event-producing call to a procedure that is not abstract has a unique store and trace
 when every execution of its selected body has a unique store, factory, and trace. -/
@@ -1835,6 +1841,63 @@ theorem evalCommandE_preserves_none_of_not_def
     unfold Calls.CallExit at hexit
     obtain ⟨_, _, _, hupd, -⟩ := hexit
     exact UpdateStates_preserves_none hupd h_none
+
+/-- Writing back values to the variables `xs` keeps the value of a variable not among them. -/
+private theorem updateStates_keeps {σ σ' : SemanticStore Expression}
+    {xs : List Expression.Ident} {vs : List Expression.Val} {y : Expression.Ident}
+    {v : Expression.Val} (h : UpdateStates σ xs vs σ') (hy : y ∉ xs) (hv : σ y = some v) :
+    σ' y = some v := by
+  induction h with
+  | update_none => exact hv
+  | update_some hupd _ ih =>
+    cases hupd with
+    | update _ _ hoth =>
+      refine ih (fun h => hy (List.mem_cons_of_mem _ h)) ?_
+      rw [hoth y (fun hxy => hy (hxy ▸ List.mem_cons_self))]
+      exact hv
+
+/-- An `EvalCommandE` step keeps the value of a variable it does not modify: a declaration
+    needs an unbound target, and a call writes only its left-hand sides. -/
+theorem evalCommandE_keeps_of_not_modified
+    {f : Expression.Factory} {σ σ' : SemanticStore Expression} {c : Command}
+    {emitted : Imperative.Trace Expression} {y : Expression.Ident} {v : Expression.Val}
+    (h_eval : EvalCommandE π f σ c σ' emitted) (h_some : σ y = some v)
+    (h_not_mod : y ∉ HasVarsImp.modifiedVars (P := Expression) c) :
+    σ' y = some v := by
+  cases h_eval with
+  | cmd_sem h =>
+    cases h with
+    | eval_init _ hinit _ _ | eval_init_unconstrained hinit _ _ =>
+      cases hinit with
+      | init hnone _ hoth =>
+        rw [hoth y (fun hxy => by subst hxy; simp [hnone] at h_some)]
+        exact h_some
+    | eval_set _ hupd _ _ | eval_set_nondet hupd _ _ =>
+      cases hupd with
+      | update _ _ hoth =>
+        rw [hoth y (fun hxy => h_not_mod (by
+          subst hxy; simp [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars]))]
+        exact h_some
+    | eval_assert | eval_assume | eval_cover => exact h_some
+  | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
+    unfold Calls.CallExit at hexit
+    obtain ⟨_, _, _, hupd, -⟩ := hexit
+    exact updateStates_keeps hupd
+      (by simpa [HasVarsImp.modifiedVars, CmdExt.modifiedVars] using h_not_mod) h_some
+
+/-- **A finished run keeps a variable its statements do not modify.** -/
+theorem stmts_run_keeps_of_not_modified {ss : List Statement}
+    {ρ ρ' : Imperative.Env Expression} {tr : Imperative.Trace Expression}
+    {y : Expression.Ident} {v : Expression.Val}
+    (h_run : Imperative.StepStmtStarE Expression (EvalCommandE π) (.stmts ss ρ) tr (.terminal ρ') ∨
+      ∃ l, Imperative.StepStmtStarE Expression (EvalCommandE π) (.stmts ss ρ) tr (.exiting l ρ'))
+    (h_some : ρ.store y = some v) (h_not_mod : y ∉ Imperative.Block.modifiedVars ss) :
+    ρ'.store y = some v := by
+  have h_cmd := fun {f σ σ' c emitted} (h : EvalCommandE π f σ c σ' emitted) =>
+    evalCommandE_keeps_of_not_modified π (y := y) (v := v) h
+  rcases h_run with h | ⟨_, h⟩
+  · exact Imperative.Config.varKept_star_ofE h_cmd h ⟨h_some, h_not_mod⟩
+  · exact Imperative.Config.varKept_star_ofE h_cmd h ⟨h_some, h_not_mod⟩
 
 /-! ### Event-trace store-domain characterization
 

@@ -12,6 +12,7 @@ public import StrataDDM.Util.DecimalRat
 public import StrataDDM.Format
 public import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.NameMangling
+public import Strata.Languages.Core.SeparationSpec
 open StrataDDM
 
 public section
@@ -910,6 +911,19 @@ def lopToExpr {M} [Inhabited M]
     | [arg] => handleUnaryOps name arg
     | [arg1, arg2] => handleBinaryOps name arg1 arg2
     | [arg1, arg2, arg3] => handleTernaryOps name arg1 arg2 arg3
+    | [arg1, arg2, arg3, arg4] =>
+      match Core.CoreOp.ofString displayName with
+      | .map .Split =>
+        let ty := CoreType.tvar default unknownTypeVar
+        pure (.map_split default ty ty arg1 arg2 arg3 arg4)
+      | .map .SepConj =>
+        let ty := CoreType.tvar default unknownTypeVar
+        pure (.map_sepConj default ty ty arg1 arg2 arg3 arg4)
+      | .map .SepImp =>
+        let ty := CoreType.tvar default unknownTypeVar
+        pure (.map_sepImp default ty ty arg1 arg2 arg3 arg4)
+      | _ => if silent then renderAsGenericCall displayName args
+             else mkGenericCall "lopToExpr" displayName args
     | args => if silent then renderAsGenericCall displayName args
               else mkGenericCall "lopToExpr" displayName args
 
@@ -1520,11 +1534,29 @@ def procToCST {M} [Inhabited M] (proc : Core.Procedure)
     let ensSpec := SpecElt.ensures_spec default labelAnn freeAnn exprCST
     specElts := specElts.push ensSpec
   let specAnn : Ann (Array (SpecElt M)) M := ⟨default, specElts⟩
+  -- A contract generated from a `spec separation(h)` block prints back as that block, read off
+  -- its clauses (`Core.SeparationSpec.separationBlock?`), so that parsing the printed program
+  -- gives the same contract (`Core.SeparationSpec.separationSpec_separationBlock?`). A tagged
+  -- contract that no longer has the generated shape (edited in Lean, or with another clause)
+  -- prints as an ordinary `spec`, and the tag is lost on parsing it again.
+  let notFree : Ann (Option (Free M)) M := ⟨default, none⟩
+  let sepSpec? ← match SeparationSpec.separationBlock? proc.spec with
+    | some (h, (lp, P), (lq, Q)) => do
+      let reqSpec := SpecElt.requires_spec default
+        ⟨default, some (.label default ⟨default, lp⟩)⟩ notFree (← lexprToExpr P 0)
+      let ensSpec := SpecElt.ensures_spec default
+        ⟨default, some (.label default ⟨default, lq⟩)⟩ notFree (← lexprToExpr Q 0)
+      pure (some (Spec.spec_separation_mk default ⟨default, h.toPretty⟩
+        ⟨default, #[reqSpec, ensSpec]⟩))
+    | none => pure none
   let spec : Ann (Option (Spec M)) M :=
-    if specElts.isEmpty then
-      ⟨default, none⟩
-    else
-      ⟨default, some (Spec.spec_mk default specAnn)⟩
+    match sepSpec? with
+    | some sp => ⟨default, some sp⟩
+    | none =>
+      if specElts.isEmpty then
+        ⟨default, none⟩
+      else
+        ⟨default, some (Spec.spec_mk default specAnn)⟩
   -- The `opaque` mark of a flagged body; an abstract body is opaque without it.
   let opqAnn (opq : Bool) : Ann (Option (OpaqueMark M)) M :=
     if opq then ⟨default, some (.opaque_mark default)⟩ else ⟨default, none⟩

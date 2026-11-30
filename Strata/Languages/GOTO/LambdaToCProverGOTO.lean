@@ -285,6 +285,11 @@ def fnToGotoID (fn : String) : Except Format CProverGOTO.Expr.Identifier :=
   -- Everything else (strings, regex, sequences, user-defined, etc.)
   | _ =>
     if fn == Core.strOutsideAlphabetName then .error strOutsideAlphabetError
+    -- The separation-logic map functions are defined by axioms over `fun` arguments, which
+    -- CBMC would not receive: refused rather than sent as unconstrained functions.
+    else if fn == "Map.split" || fn == "Map.sepConj" || fn == "Map.sepImp" then
+      .error f!"[fnToGotoID] {fn} is not supported by the GOTO backend: separation-logic \
+        contracts are proved in Lean"
     else .ok (.functionApplication fn)
 
 /-- The GOTO encoding of the binary string operator `Str.At` as a function

@@ -8,6 +8,7 @@ module
 public import Strata.DL.Imperative.CFGSemantics
 public import Strata.DL.Imperative.StmtSemanticsProps
 import all Strata.DL.Imperative.Cmd
+import Strata.Util.ListUtilsProps
 
 public section
 
@@ -27,7 +28,9 @@ Key theorems:
   * `storeAgreement_through_projectStore'` — store agreement survives a
     block-exit projection.
   * `StepCFGE.semanticWF_evalCmdE` / `StepCFGStarE.semanticWF_evalCmdE` — CFG
-    runs from well-formed stores emit semantically well-formed event snapshots. -/
+    runs from well-formed stores emit semantically well-formed event snapshots.
+  * `cfg_run_keeps_of_not_modified` — a CFG run keeps the value of a variable no command of
+    the CFG modifies (`CFGKeeps`). -/
 
 /-- Monotonicity of `StepCFGStateE` in the command relation: a step for `EvalCmd` is a step for
 any `EvalCmd'` that holds whenever `EvalCmd` holds. Only the command rule reads the relation. -/
@@ -181,5 +184,37 @@ theorem StepCFGStarE.semanticWF_evalCmdE
         (ih (hfactory ▸ hval) (hfactory ▸ hcongr) hstore')
 
 end CFGEventSnapshots
+
+section CFGKeeps
+
+/-- **A run of a CFG keeps a variable no command of the CFG modifies**, when a command that does
+    not modify the variable keeps its value. -/
+theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] [LawfulBEq l]
+    {P : PureExpr} [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P] [HasVarsImp P CmdT]
+    {EvalCmd : EvalCmdParamE P CmdT EventT} {cfg : CFG l (DetBlock l CmdT P)} {y : P.Ident}
+    {v : P.Val}
+    (hkeep : ∀ {f σ c σ' evs}, EvalCmd f σ c σ' evs → σ y = some v →
+      y ∉ HasVarsImp.modifiedVars (P := P) c → σ' y = some v)
+    (hmod : ∀ t b, (t, b) ∈ cfg.blocks → ∀ c ∈ b.cmds, y ∉ HasVarsImp.modifiedVars (P := P) c)
+    {c c' : CFGConfig l CmdT P} {tr : List EventT}
+    (hrun : ReflTransTrace (StepCFGE P EvalCmd) c tr c')
+    (hc : CFGKeeps cfg y v c) : CFGKeeps cfg y v c' := by
+  induction hrun with
+  | refl => exact hc
+  | step _ _ _ _ _ hstep _ ih =>
+    refine ih ?_
+    cases hstep with
+    | @fetch g t ρ b hlk =>
+      obtain ⟨rfl, hy⟩ := hc
+      exact ⟨rfl, hmod t b (List.mem_of_lookup_eq_some hlk), hy⟩
+    | step_cmd hc' =>
+      obtain ⟨rfl, hcs, hy⟩ := hc
+      exact ⟨rfl, fun c hcm => hcs c (List.mem_cons_of_mem _ hcm),
+        hkeep hc' hy (hcs _ List.mem_cons_self)⟩
+    | goto_true => exact ⟨hc.1, hc.2.2⟩
+    | goto_false => exact ⟨hc.1, hc.2.2⟩
+    | finish => exact hc.2.2
+
+end CFGKeeps
 
 end Imperative

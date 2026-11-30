@@ -21,7 +21,8 @@ Key results:
 - `Core.intAdd_opInterp` and `Core.intMul_opInterp` identify built-in arithmetic;
 - `Core.intAdd_opInterp_of_lookup`, `Core.intSub_opInterp_of_lookup`,
   `Core.intMul_opInterp_of_lookup`, and `Core.intGt_opInterp_of_lookup` provide
-  the corresponding facts for factories extending `Core.Factory`;
+  the corresponding facts for factories extending `Core.Factory`, and
+  `Core.strLt_opInterp_of_lookup` the one for `Str.Lt`;
 - `Core.denote_intAdd_of_lookup`, `Core.denote_intSub_of_lookup`,
   `Core.denote_intMul_of_lookup`, and `Core.denote_intGt_of_lookup` lift them
   to the denotation of an operator applied to two integer-valued arguments;
@@ -33,7 +34,9 @@ Key results:
   `eval_boolConst`, `eval_fvar`, `eval_fvar_int` and `eval_fvar_of_wellFormedStore` for its
   leaves, and `eval_eq_true`/`eval_eq_false`/`eval_eq_tt_iff` for equalities.
 - `Core.eval_tt_or_ff_of_ofBool` reads a Boolean result as the factory's `true` or `false`, and
-  `Core.valueOfStoredTy_int` lets an integer be assigned to a variable holding one.
+  `Core.valueOfStoredTy_int` lets an integer be assigned to a variable holding one;
+  `Core.valueOfTy_ground` and `Core.valueOfStoredTy_ground` do the same for a value of any
+  ground type.
 -/
 
 public section
@@ -65,6 +68,19 @@ private theorem intCmp_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     (model.opInterp name (Lambda.LSort.mkArrow .bool [.int, .int]) a b : Bool) = op a b :=
   (opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
     (res := .boolConst coreLoc (op a b)) rfl (fun _ => .int) (fun _ s =>
+      @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+
+/-- `Str.Lt` is the order on strings in any factory that resolves it to Core's built-in
+    function. -/
+theorem strLt_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
+    (model : Lambda.Interp factory)
+    (hlookup : factory["Str.Lt"]? = some strLtFunc.func) (a b : Strata.SmtStr) :
+    (model.opInterp "Str.Lt" (Lambda.LSort.mkArrow .bool [.string, .string]) a b : Bool) =
+      decide (a < b) :=
+  (opInterp_of_concreteEval model hlookup rfl
+    (args := [.strConst coreLoc a, .strConst coreLoc b])
+    (res := .boolConst coreLoc (decide (a < b))) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
 
@@ -512,6 +528,25 @@ theorem valueOfStoredTy_int {f : Expression.Factory} {σ : CoreStore} {x : CoreI
     Imperative.HasVal.valueOfStoredTy (P := Expression) f σ x
       (SemValue.ofInt f.model.tcInterp j) :=
   ⟨_, .forAll [] .int, hx, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
+
+/-- A value of the sort a ground type `V` denotes has type `V`. -/
+theorem valueOfTy_ground {f : Expression.Factory} {V : LMonoTy} (hV : V.IsGround)
+    (y : SortDenote f.model.tcInterp (V.substTyVars f.tyVarVal)) :
+    Imperative.HasVal.valueOfTy (P := Expression) f
+      ⟨f.model.tcInterp, V.substTyVars f.tyVarVal, y⟩ (.forAll [] V) := by
+  refine ⟨rfl, ?_⟩
+  show some V = some (V.substTyVars f.tyVarVal).toMonoTy
+  rw [hV.substTyVars_eq f.tyVarVal refTyVarVal, hV]
+
+/-- A value of the sort a ground type `V` denotes has the type of the value of a variable
+    holding one, so it may be assigned to that variable. -/
+theorem valueOfStoredTy_ground {f : Expression.Factory} {σ : CoreStore} {x : CoreIdent}
+    {V : LMonoTy} (hV : V.IsGround) {y : SortDenote f.model.tcInterp (V.substTyVars f.tyVarVal)}
+    (hx : σ x = some ⟨f.model.tcInterp, V.substTyVars f.tyVarVal, y⟩)
+    (y' : SortDenote f.model.tcInterp (V.substTyVars f.tyVarVal)) :
+    Imperative.HasVal.valueOfStoredTy (P := Expression) f σ x
+      ⟨f.model.tcInterp, V.substTyVars f.tyVarVal, y'⟩ :=
+  ⟨_, .forAll [] V, hx, valueOfTy_ground hV y, valueOfTy_ground hV y'⟩
 
 end Core
 

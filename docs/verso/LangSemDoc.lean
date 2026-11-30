@@ -45,6 +45,9 @@ import Strata.Transform.InsertLoopInvariantAssertsCoreCorrect
 import Strata.Languages.Core.Logic.LangDef
 import Strata.DL.Imperative.Logic.HoareTotalTemplate
 import Strata.Languages.Core.Logic.ContractToHoareTriple
+import Strata.Languages.Core.Logic.Separation
+import Strata.Languages.Core.Logic.SeparationTotal
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapLogic
 
 open Lambda
 open Imperative
@@ -730,6 +733,86 @@ call of one of the loops.
 {docstring Core.Logic.HoareTotal.Triple}
 
 {docstring Core.Logic.Hoare.Procedure.contractTripleTotal}
+
+### Separation Logic for a Heap Variable
+
+`Core/Logic/SeparationUsingMapHeapLogic.lean`
+([source](https://github.com/strata-org/Strata/blob/main/Strata/Languages/Core/Logic/SeparationUsingMapHeapLogic.lean))
+reads a Core variable `h` of type `Map K V` as a heap, for a ground type `K` of addresses and a
+ground type `V` of cell values one of which means "unallocated" (a `HeapKind`): `0` in a
+`Map int int`, or `None()` in a `Map int (Option Cell)` for a datatype `Option`. An `AddrKind`
+reads the addresses as the values of a Lean type, `Int` for `int` (`AddrKind.int`). Its cells
+are what `select` reads off the map: a model of a factory need not interpret `select` as
+applying a map, and only the axioms of `update` say how reads after a write behave. Heaps form
+the partial commutative monoid `Strata.Util.Heap A` of partial maps from addresses of the Lean
+type `A` to values: two heaps are disjoint when no address is allocated in both, and their
+composition keeps the allocated cells of each. An
+assertion speaks of an environment and of the heap fragment it owns, and `star P Q` splits
+the owned fragment into disjoint parts owned by `P` and by `Q`.
+
+A separation triple is a Core triple that holds under every frame, so the frame rule follows
+from its definition. `Core.Logic.Separation` (`Strata/Languages/Core/Logic/Separation.lean`)
+defines the assertions and the partial-correctness triple, over a parameter saying how an
+environment holds its heap; `Core.Logic.SeparationTotal` (`SeparationTotal.lean`) the
+total-correctness one, over the same assertions; and `SeparationUsingMapHeapLogic.lean` the
+heap held in a map variable and its guarded commands.
+
+{docstring Core.Logic.Separation.Triple}
+
+{docstring Core.Logic.SeparationTotal.Triple}
+
+{docstring Core.Logic.SeparationTotal.Triple.frame}
+
+Core reads and writes of a map never fail, so a command that reaches a cell outside the
+fragment it owns still runs, and may break a frame. A statement list that changes only the
+cells of the fragment it owns, from any heap extending it, is a separation triple
+(`SeparationTotal.Triple.of_local`). Guarded commands are such local actions: a load
+`assert h[e] != u; x := h[e]` and a store `assert h[e] != u; h := h[e := v]`, where `u` is the
+unallocated value, from a precondition that owns the cell `e`.
+
+{docstring Core.Logic.SeparationTotal.Triple.of_local}
+
+{docstring Core.Logic.SeparationTotal.Triple.store}
+
+A contract states a separating conjunction with `Map.split(h, h1, h2, d)`, a polymorphic
+function of `Core.Factory` whose axiom compares the three maps cell by cell, with `d` the value
+of an unallocated cell: every cell is `d` in `h1` or in `h2`, and `h` holds the other one. With
+`u` unallocated, `P ∗ Q` of the heap `h` is
+`exists h1, h2 :: Map.split(h, h1, h2, u) && P(h1) && Q(h2)`. In every model it holds exactly
+when the heap held at `h` splits into those held at `h1` and `h2`.
+
+{docstring Core.Logic.Separation.mapSplit_opInterp}
+
+`Map.sepConj(h, P, Q, u)` states `P ∗ Q` directly, for predicates `P` and `Q` on maps written
+as `fun` terms: its axiom defines it as the existential above. Both functions are declared in
+`Strata/Languages/Core/Logic/SeparationUsingMapHeap.lean`, read in any model in
+`SeparationUsingMapHeapProps.lean`, and related to heap splits in
+`SeparationUsingMapHeapLogic.lean`. The SMT encoder rejects functions with function-typed
+parameters, so a program applying `Map.sepConj` is proved in Lean, not by a
+solver.
+
+{docstring Core.Logic.Separation.mapSepConj_opInterp}
+
+`StrataTest/Languages/Core/Tests/Logic/SeparationTotal.lean` keeps a
+`Map int (Option (Cell int string))`, for the prelude's datatypes `Cell` (an address or data)
+and `Option`, and proves that a procedure
+swapping two heap cells through calls to a `Load` and a `Store` procedure, whose contracts
+require the cell to be allocated (`h[a] != None()`), terminates and leaves the rest of the heap
+alone, by the frame rule: each call is a local action, proved with
+`HoareTotal.Procedure.call_of_contract`. The swapping procedure's own contract states the
+separating conjunctions with `Map.sepConj`, the rest of the heap named by an existential over
+the entry heap `old(h)` and the final one, and the test proves that contract under total
+correctness. A procedure's contract is read in the functions declared before it, the
+constructors, testers and destructors of its datatypes included
+(`Program.factoryBeforeProcedure`).
+
+`StrataTest/Languages/Core/Tests/Logic/SeparationWithControlFlow.lean` sorts two cells of a
+`Map int (Option (Cell int string))`: it reads them with calls to the prelude's `MapHeap.Load`
+and, when their data are out of order (`cellLt`), swaps them with two calls to `MapHeap.Store`
+inside an `if`; `SeparationTotal.Triple.ite` verifies both branches, and the frame rule keeps
+every other cell.
+
+{docstring Core.Logic.SeparationTotal.Triple.ite}
 
 ## Satisfiability and Validity of Assertions
 

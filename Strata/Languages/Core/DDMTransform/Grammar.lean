@@ -169,6 +169,24 @@ fn map_set (K : Type, V : Type, m : Map K V, k : K, v : V) : Map K V =>
 // inferred from the single value argument, so it is written `mapConst<K>(v)`.
 // The value type V is inferred from `v`.
 fn map_const (K : Type, V : Type, v : V) : Map K V => "mapConst" "<" K ">" "(" v ")";
+// The separation-logic functions Map.split, Map.sepConj and Map.sepImp are Core built-ins with
+// syntax of their own, as mapConst is: their names are tokens, so a program cannot declare a
+// function of the same name.
+// Map.split(h, h1, h2, d): the heap h splits into the disjoint heaps h1 and h2, the value d
+// meaning "unallocated".
+fn map_split (K : Type, V : Type, h : Map K V, h1 : Map K V, h2 : Map K V, d : V) : bool =>
+  "Map.split" "(" h ", " h1 ", " h2 ", " d ")";
+// Map.sepConj(h, P1, P2, d): the heap h splits into disjoint heaps satisfying the predicates P1
+// and P2, the value d meaning "unallocated".
+fn map_sepConj (K : Type, V : Type, h : Map K V, P1 : Map K V -> bool, P2 : Map K V -> bool,
+    d : V) : bool =>
+  "Map.sepConj" "(" h ", " P1 ", " P2 ", " d ")";
+// Map.sepImp(h, P1, P2, d): the separating implication (magic wand) P1 -* P2 at the heap h:
+// every heap that splits into h and a disjoint heap satisfying P1 satisfies P2, the value d
+// meaning "unallocated".
+fn map_sepImp (K : Type, V : Type, h : Map K V, P1 : Map K V -> bool, P2 : Map K V -> bool,
+    d : V) : bool =>
+  "Map.sepImp" "(" h ", " P1 ", " P2 ", " d ")";
 
 // ---- Sequences ----
 // seq_empty uses explicit type annotation syntax since there are no value
@@ -772,6 +790,13 @@ op requires_spec (label : Option Label, free? : Option Free, b : bool) : SpecElt
 
 category Spec;
 op spec_mk (elts : Seq SpecElt) : Spec => "spec " indent(2, "{\n" elts "} ");
+// A contract about the fragment of the heap `h` the procedure owns, written exactly
+// `spec separation(h)`: "spec separation(" is one token, so that `separation` stays an
+// ordinary identifier. See `Core.SeparationSpec.separationSpec` for the whole-heap contract it
+// stands for. The contract is proved in Lean: the SMT verifier refuses a program that has one,
+// as unsupported (see `Core.SeparationSpec`).
+op spec_separation_mk (h : Ident, elts : Seq SpecElt) : Spec =>
+  "spec separation(" h ") " indent(2, "{\n" elts "} ");
 
 // ---- Procedure parameter bindings ----
 category Binding;

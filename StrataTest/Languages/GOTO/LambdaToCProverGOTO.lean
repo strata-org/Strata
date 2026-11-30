@@ -42,6 +42,14 @@ info: ok: { id := CProverGOTO.Expr.Identifier.nullary (CProverGOTO.Expr.Identifi
   let .ok r := fnToGotoID "Int.ModT" | Lean.IO.throwServerError "failed"
   assert! r == CProverGOTO.Expr.Identifier.binary .Mod
 
+-- The separation-logic map functions are refused with this message, not sent as unconstrained
+-- functions
+#guard ["Map.split", "Map.sepConj", "Map.sepImp"].all fun fn =>
+  match fnToGotoID fn with
+  | .error e => toString e == s!"[fnToGotoID] {fn} is not supported by the GOTO backend: " ++
+      "separation-logic contracts are proved in Lean"
+  | .ok _ => false
+
 -- Test BV operators (representative sample across widths)
 #eval do
   -- Bv8

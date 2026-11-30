@@ -9,6 +9,7 @@ public meta import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.Languages.Core.Factory
+import all Strata.Languages.Core.Logic.SeparationUsingMapHeap
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
@@ -430,6 +431,38 @@ by name (after `checkedName`) and sort. -/
     fun (mm : MapC k v) (x : SortDenote tcInterp k1) (y : SortDenote tcInterp v1) =>
       (fun z => if coeS k2 k1 z = x then coeS v1 v2 y else coeS v v2 (mm (coeS k2 k z))
         : MapC k2 v2)
+  | "Map.split", .tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow" [.tcons "Map" [k1, v1],
+      .tcons "arrow" [.tcons "Map" [k2, v2], .tcons "arrow" [v3, .tcons "bool" []]]]] =>
+    fun (h : MapC k v) (h₁ : MapC k1 v1) (h₂ : MapC k2 v2) (d : SortDenote tcInterp v3) =>
+      decide (∀ x : SortDenote tcInterp k,
+        if coeS v1 v3 (h₁ (coeS k k1 x)) = d then coeS v v3 (h x) = coeS v2 v3 (h₂ (coeS k k2 x))
+        else if coeS v2 v3 (h₂ (coeS k k2 x)) = d then
+          coeS v v3 (h x) = coeS v1 v3 (h₁ (coeS k k1 x))
+        else False)
+  | "Map.sepConj", .tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow"
+      [.tcons "arrow" [.tcons "Map" [k1, v1], .tcons "bool" []], .tcons "arrow"
+        [.tcons "arrow" [.tcons "Map" [k2, v2], .tcons "bool" []],
+          .tcons "arrow" [v3, .tcons "bool" []]]]] =>
+    fun (h : MapC k v) (P₁ : MapC k1 v1 → Bool) (P₂ : MapC k2 v2 → Bool)
+        (d : SortDenote tcInterp v3) =>
+      decide (∃ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h₁ x = coeS v3 v d then h x = h₂ x
+          else if h₂ x = coeS v3 v d then h x = h₁ x else False) ∧
+        P₁ (fun y => coeS v v1 (h₁ (coeS k1 k y))) = true ∧
+        P₂ (fun y => coeS v v2 (h₂ (coeS k2 k y))) = true)
+  | "Map.sepImp", .tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow"
+      [.tcons "arrow" [.tcons "Map" [k1, v1], .tcons "bool" []], .tcons "arrow"
+        [.tcons "arrow" [.tcons "Map" [k2, v2], .tcons "bool" []],
+          .tcons "arrow" [v3, .tcons "bool" []]]]] =>
+    fun (h : MapC k v) (P₁ : MapC k1 v1 → Bool) (P₂ : MapC k2 v2 → Bool)
+        (d : SortDenote tcInterp v3) =>
+      decide (∀ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h x = coeS v3 v d then h₂ x = h₁ x
+          else if h₁ x = coeS v3 v d then h₂ x = h x else False) →
+        P₁ (fun y => coeS v v1 (h₁ (coeS k1 k y))) = true →
+        P₂ (fun y => coeS v v2 (h₂ (coeS k2 k y))) = true)
   | "Set.empty", .tcons "Set" [a] => (fun _ => false : SetC a)
   | "Set.contains", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a', .tcons "bool" []]] =>
     fun (st : SetC a) (x : SortDenote tcInterp a') => st (coe a' a (toC x))
@@ -2094,6 +2127,13 @@ private theorem opInterp_boolNot :
     get?_wf (wf := boolNotFunc) (by wf_mem)
   funext x; simp only [opInterp, hl]; cases x <;> rfl
 
+/-- The model interprets `Bool.Implies` as Boolean implication. -/
+private theorem opInterp_boolImplies :
+    opInterp "Bool.Implies" (arr .bool (arr .bool .bool)) = fun (x y : Bool) => !x || y := by
+  have hl : Core.Factory.get? "Bool.Implies" = some (boolImpliesFunc (T := CoreLParams)).func :=
+    get?_wf (wf := boolImpliesFunc) (by wf_mem)
+  funext x y; simp only [opInterp, hl]; cases x <;> cases y <;> rfl
+
 /-- The model interprets `mapConst` as the constant function returning its argument. -/
 private theorem opInterp_mapConst (d : SortDenote tcInterp v) (z : SortDenote tcInterp k) :
     opInterp "mapConst" (arr v (.tcons "Map" [k, v'])) d z = coeS v v' d := by
@@ -2107,6 +2147,54 @@ private theorem opInterp_select (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
       coeS v v' ((mm : MapC k v) (coeS k' k x)) := by
   rw [show opInterp "select" (arr (.tcons "Map" [k, v]) (arr k' v')) = axiomOp "select" _ from
     opInterp_poly (wf := mapSelectFunc) (by wf_mem) rfl _]; rfl
+
+open Classical in
+/-- The model interprets `Map.split` as the split of a heap into two disjoint heaps, cell by
+cell. -/
+private theorem opInterp_mapSplit (h h₁ h₂ : MapC k v) (d : SortDenote tcInterp v) :
+    opInterp "Map.split" (arr (.tcons "Map" [k, v]) (arr (.tcons "Map" [k, v])
+      (arr (.tcons "Map" [k, v]) (arr v .bool)))) h h₁ h₂ d =
+      decide (∀ x : SortDenote tcInterp k,
+        if h₁ x = d then h x = h₂ x else if h₂ x = d then h x = h₁ x else False) := by
+  rw [show opInterp "Map.split" (arr (.tcons "Map" [k, v]) (arr (.tcons "Map" [k, v])
+      (arr (.tcons "Map" [k, v]) (arr v .bool)))) = axiomOp "Map.split" _ from
+    opInterp_axiom (wf := mapSplitFunc) (by wf_mem) rfl _]
+  show decide _ = decide _
+  simp only [coeS_self]
+
+open Classical in
+/-- The model interprets `Map.sepConj` as the split of a heap into two disjoint heaps satisfying
+the two predicates. -/
+private theorem opInterp_mapSepConj (h : MapC k v) (P₁ P₂ : MapC k v → Bool)
+    (d : SortDenote tcInterp v) :
+    opInterp "Map.sepConj" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) h P₁ P₂ d =
+      decide (∃ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h₁ x = d then h x = h₂ x else if h₂ x = d then h x = h₁ x else False) ∧
+        P₁ h₁ = true ∧ P₂ h₂ = true) := by
+  rw [show opInterp "Map.sepConj" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) = axiomOp "Map.sepConj" _ from
+    opInterp_axiom (wf := mapSepConjFunc) (by wf_mem) rfl _]
+  show decide _ = decide _
+  simp only [coeS_self]
+
+open Classical in
+/-- The model interprets `Map.sepImp` as the separating implication of the two predicates: every
+heap that splits into the heap and a disjoint heap satisfying the first satisfies the second. -/
+private theorem opInterp_mapSepImp (h : MapC k v) (P₁ P₂ : MapC k v → Bool)
+    (d : SortDenote tcInterp v) :
+    opInterp "Map.sepImp" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) h P₁ P₂ d =
+      decide (∀ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h x = d then h₂ x = h₁ x else if h₁ x = d then h₂ x = h x else False) →
+        P₁ h₁ = true → P₂ h₂ = true) := by
+  rw [show opInterp "Map.sepImp" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) = axiomOp "Map.sepImp" _ from
+    opInterp_axiom (wf := mapSepImpFunc) (by wf_mem) rfl _]
+  show decide _ = decide _
+  simp only [coeS_self]
 
 open Classical in
 /-- The model interprets `update` as the function that returns the new value at the updated key
@@ -2667,6 +2755,132 @@ private theorem ax_mapUpdate : AxOK mapUpdateFunc.func.axioms := by
   simp only [mapUpdateFunc, polyLitOp, List.mem_cons, List.not_mem_nil, or_false] at hax
   ax_cases hax
 
+/-- In the model, a read `m[i]` of a map whose key and value types are the type variables `k`
+and `v` denotes the map's value at the key. -/
+private theorem denotes_selectKV {vt : TyVarVal} {fv : FreeVarVal T tcInterp}
+    {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ} {md : T.Metadata} {e₁ e₂ : LExpr T.mono}
+    {h₁ : LExpr.HasTypeA Δ e₁ (.tcons "Map" [.ftvar "k", .ftvar "v"])}
+    {h₂ : LExpr.HasTypeA Δ e₂ (.ftvar "k")}
+    {h : LExpr.HasTypeA Δ (.app md (.app md (.op md ⟨"select", ()⟩
+      (some (.arrow (.tcons "Map" [.ftvar "k", .ftvar "v"]) (.arrow (.ftvar "k") (.ftvar "v")))))
+      e₁) e₂) (.ftvar "v")}
+    {m : MapC (vt "k") (vt "v")} {i : SortDenote tcInterp (vt "k")}
+    (hd₁ : Denotes tcInterp opInterp fv vt bv e₁ _ h₁ m)
+    (hd₂ : Denotes tcInterp opInterp fv vt bv e₂ _ h₂ i) :
+    Denotes tcInterp opInterp fv vt bv (.app md (.app md (.op md ⟨"select", ()⟩
+      (some (.arrow (.tcons "Map" [.ftvar "k", .ftvar "v"]) (.arrow (.ftvar "k") (.ftvar "v")))))
+      e₁) e₂) (.ftvar "v") h (m i) := by
+  have hsel : opInterp "select" (.tcons "arrow" [.tcons "Map" [vt "k", vt "v"],
+      .tcons "arrow" [vt "k", vt "v"]]) m i = m i := by
+    rw [opInterp_select, coeS_self, coeS_self]
+  rw [← hsel]
+  exact Denotes.app (h_fn := .app .op h₁) (h_arg := h₂) bv
+    (Denotes.app (h_fn := .op) (h_arg := h₁) bv Denotes.op_ann hd₁) hd₂
+
+omit [Extension] [ExtensionOp] in
+open Classical in
+/-- A cell of `Map.split` as its axiom reads it. -/
+private theorem mapSplit_cell {α : Type} (a b c d : α) :
+    (if b = d then a = c else if c = d then a = b else False) ↔
+      (bif @decide (b = d) (Classical.propDecidable _) then
+          @decide (a = c) (Classical.propDecidable _)
+        else bif @decide (c = d) (Classical.propDecidable _) then
+          @decide (a = b) (Classical.propDecidable _)
+        else false) = true := by
+  by_cases hb : b = d
+  · rw [@decide_eq_true _ (Classical.propDecidable _) hb, Bool.cond_true,
+      classical_decide_eq_true]
+    simp only [hb, ↓reduceIte]
+  · rw [@decide_eq_false _ (Classical.propDecidable _) hb, Bool.cond_false]
+    by_cases hc : c = d
+    · rw [@decide_eq_true _ (Classical.propDecidable _) hc, Bool.cond_true,
+        classical_decide_eq_true]
+      simp only [hb, hc, ↓reduceIte]
+    · rw [@decide_eq_false _ (Classical.propDecidable _) hc, Bool.cond_false]
+      simp only [hb, hc, ↓reduceIte, Bool.false_eq_true]
+
+/-- The axiom of `Map.split` holds in the model: it reads the split cell by cell. -/
+private theorem ax_mapSplit : AxOK mapSplitFunc.func.axioms := by
+  intro ax hax
+  simp only [mapSplitFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  subst hax
+  refine ⟨LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+  intro vt fv h
+  repeat (apply denote_true_of_Denotes; denotes; rw [classical_decide_eq_true]; ax_sorts; intro _)
+  apply denote_true_of_Denotes
+  · denotes
+  rw [classical_decide_eq_true]
+  ax_sorts
+  rw [opInterp_mapSplit]
+  show @decide _ (Classical.propDecidable _) = @decide _ (Classical.propDecidable _)
+  congr 1
+  refine propext (forall_congr' fun i => ?_)
+  refine (mapSplit_cell _ _ _ _).trans (Iff.of_eq (denote_true_iff_of_Denotes ?_)).symm
+  repeat (any_goals (first
+    | exact LExpr.typeCheck_to_HasTypeA rfl
+    | apply denotes_selectKV
+    | apply Denotes.eq_decide (τ := .ftvar "v")
+    | denotes_step))
+
+/-- The axiom of `Map.sepConj` holds in the model: it is the split into heaps satisfying the two
+predicates. -/
+private theorem ax_mapSepConj : AxOK mapSepConjFunc.func.axioms := by
+  intro ax hax
+  simp only [mapSepConjFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  subst hax
+  refine ⟨LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+  intro vt fv h
+  repeat (apply denote_true_of_Denotes; denotes; rw [classical_decide_eq_true]; ax_sorts; intro _)
+  apply denote_true_of_Denotes
+  · denotes
+  rw [classical_decide_eq_true]
+  ax_sorts
+  rw [opInterp_mapSepConj]
+  show @decide _ (Classical.propDecidable _) = @decide _ (Classical.propDecidable _)
+  congr 1
+  refine propext (exists_congr fun h₁ => ?_)
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by denotes))).symm
+  rw [classical_decide_eq_true]
+  refine exists_congr fun h₂ => ?_
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by
+    repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl | denotes_step))))).symm
+  ax_sorts
+  rw [opInterp_boolAnd, opInterp_mapSplit]
+  simp only [Bool.and_eq_true, classical_decide_eq_true, and_assoc]
+
+omit [Extension] [ExtensionOp] in
+/-- An implication from a proposition and a Boolean to a Boolean, as `Bool.Implies` and
+`Bool.And` read it. -/
+private theorem imp_iff_boolImplies {S : Prop} (a c : Bool) :
+    (S → a = true → c = true) ↔ (!(@decide S (Classical.propDecidable _) && a) || c) = true := by
+  by_cases hS : S <;> cases a <;> cases c <;> simp [hS]
+
+/-- The axiom of `Map.sepImp` holds in the model: it is the separating implication of the two
+predicates. -/
+private theorem ax_mapSepImp : AxOK mapSepImpFunc.func.axioms := by
+  intro ax hax
+  simp only [mapSepImpFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  subst hax
+  refine ⟨LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+  intro vt fv h
+  repeat (apply denote_true_of_Denotes; denotes; rw [classical_decide_eq_true]; ax_sorts; intro _)
+  apply denote_true_of_Denotes
+  · denotes
+  rw [classical_decide_eq_true]
+  ax_sorts
+  rw [opInterp_mapSepImp]
+  show @decide _ (Classical.propDecidable _) = @decide _ (Classical.propDecidable _)
+  congr 1
+  refine propext (forall_congr' fun h₁ => ?_)
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by denotes))).symm
+  rw [classical_decide_eq_true]
+  refine forall_congr' fun h₂ => ?_
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by
+    repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl | denotes_step))))).symm
+  ax_sorts
+  rw [opInterp_boolImplies, opInterp_boolAnd, opInterp_mapSplit]
+  exact imp_iff_boolImplies _ _
+
 /-- Every axiom of `Set.empty` holds in the model. -/
 private theorem ax_setEmpty : AxOK setEmptyFunc.func.axioms := by
   intro ax hax
@@ -2920,6 +3134,9 @@ private theorem all_axOK : ∀ wf ∈ Core.WFFactoryArray.toList, AxOK wf.func.a
     | exact AxOK.of_eq_nil rfl
     | exact ax_mapConst
     | exact ax_mapUpdate
+    | exact ax_mapSplit
+    | exact ax_mapSepConj
+    | exact ax_mapSepImp
     | exact ax_setEmpty
     | exact ax_setInsert
     | exact ax_setRemove

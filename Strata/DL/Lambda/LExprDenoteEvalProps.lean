@@ -41,7 +41,8 @@ definitions it uses.
 - `LExpr.denoteEval_of_isValue` — a well-typed value (`isValue`) denotes one semantic
   value in every store
 - `LExpr.denoteEval_ite_iff`, `LExpr.denoteEval_app_op_bool_iff`, `LExpr.denoteEval_app2_op`,
-  `LExpr.denoteEval_app2_op_int_inv`, `LExpr.denoteEval_app1_op_val` — conditionals and
+  `LExpr.denoteEval_app2_op_int_inv`, `LExpr.denoteEval_op_val`, `LExpr.denoteEval_app1_op_val`,
+  `LExpr.denoteEval_app3_op_val`, `LExpr.denoteEval_app4_op_val` — conditionals, operators and
   operator applications
 - `LExpr.denoteEval_const`, `LExpr.denoteEval_eq_true`, `LExpr.denoteEval_eq_false` —
   literals and equality
@@ -457,6 +458,13 @@ private theorem ValStore.fvarVal_heq {tc : TyConstrInterp} [TyConstrInterp.AllIn
   simp only [ValStore.fvarVal, hx, Option.bind_some]
   simp only [SemValue.read, and_self, ↓reduceDIte, Option.getD_some]
   exact cast_heq _ _
+
+omit [DecidableEq T.IDMeta] in
+/-- Reading a stored value at its own sort and interpretation returns it. -/
+theorem ValStore.fvarVal_of_eq {tc : TyConstrInterp} [TyConstrInterp.AllInhabited tc]
+    {σ : ValStore T} {x : Identifier T.IDMeta} {s : LSort} {v : SortDenote tc s}
+    (hx : σ x = some ⟨tc, s, v⟩) : σ.fvarVal tc x s = v :=
+  eq_of_heq (ValStore.fvarVal_heq hx rfl)
 
 /-- A free variable evaluates to its stored value. -/
 theorem LExpr.denoteEval_fvar {M : ModeledFactory T} {σ : ValStore T}
@@ -1718,6 +1726,20 @@ theorem LExpr.denoteEval_eq_ofInt_iff {M : ModeledFactory T} {σ : ValStore T}
           M.tyVarVal .nil _ .int h : Int) = i :=
   LExpr.denoteEval_eq_mk_iff (τ := .int) rfl
 
+/-- **Constant operator law.**  An operator annotated with a ground type `a` evaluates to the
+operator's interpretation at `a`'s sort. -/
+theorem LExpr.denoteEval_op_val {M : ModeledFactory T} {σ : ValStore T}
+    {m : T.Metadata} {o : Identifier T.IDMeta} {a : LMonoTy} (ha : a.IsGround) :
+    (LExpr.op m o (some a) : LExpr T.mono).denoteEval M σ =
+      some ⟨M.model.tcInterp, a.substTyVars M.tyVarVal,
+        M.model.opInterp o.name (a.substTyVars M.tyVarVal)⟩ := by
+  letI := M.model.allInhabited
+  have h : ((LExpr.op m o (some a) : LExpr T.mono).annotateFvars σ.ann).HasTypeA [] a := .op
+  have hd : σ.Defines M.model.tcInterp (LExpr.op m o (some a) : LExpr T.mono) := fun y hy => by
+    simp [getVars_eq_freeVars_idents, LExpr.freeVars] at hy
+  rw [LExpr.denoteEval_of_hasTypeA hd h ha]
+  rfl
+
 /-- **Binary operator law.**  An operator annotated `a → b → c`, at ground types, applied
 to arguments with values of sorts `a` and `b` evaluates to the operator's interpretation
 at the two values. -/
@@ -1806,6 +1828,168 @@ theorem LExpr.denoteEval_app1_op_val {M : ModeledFactory T} {σ : ValStore T}
   show LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal
     .nil _ c h' = _
   rw [denote_app .nil hop' hτx h', denote_op, hax]
+
+/-- **Ternary operator law.**  An operator annotated `a → b → c → d`, at ground types,
+applied to arguments with values of sorts `a`, `b` and `c` evaluates to the operator's
+interpretation at the three values. -/
+theorem LExpr.denoteEval_app3_op_val {M : ModeledFactory T} {σ : ValStore T}
+    {m m₁ m₂ m₃ : T.Metadata} {o : Identifier T.IDMeta} {x y z : LExpr T.mono}
+    {a b c d : LMonoTy}
+    (ha : a.IsGround) (hb : b.IsGround) (hc : c.IsGround) (hd : d.IsGround)
+    {va : SortDenote M.model.tcInterp (a.substTyVars M.tyVarVal)}
+    {vb : SortDenote M.model.tcInterp (b.substTyVars M.tyVarVal)}
+    {vc : SortDenote M.model.tcInterp (c.substTyVars M.tyVarVal)}
+    (hx : x.denoteEval M σ = some ⟨M.model.tcInterp, a.substTyVars M.tyVarVal, va⟩)
+    (hy : y.denoteEval M σ = some ⟨M.model.tcInterp, b.substTyVars M.tyVarVal, vb⟩)
+    (hz : z.denoteEval M σ = some ⟨M.model.tcInterp, c.substTyVars M.tyVarVal, vc⟩) :
+    (LExpr.app m (.app m₁ (.app m₂ (.op m₃ o
+        (some (LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c d))))) x) y) z).denoteEval
+        M σ =
+      some ⟨M.model.tcInterp, d.substTyVars M.tyVarVal,
+        (M.model.opInterp o.name
+            ((LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c d))).substTyVars M.tyVarVal)
+          : SortDenote M.model.tcInterp (a.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (b.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (c.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (d.substTyVars M.tyVarVal)) va vb vc⟩ := by
+  letI := M.model.allInhabited
+  obtain ⟨hdx, τx, hτx, hgx, hvx⟩ := LExpr.denoteEval_eq_some_iff.mp hx
+  obtain ⟨hdy, τy, hτy, hgy, hvy⟩ := LExpr.denoteEval_eq_some_iff.mp hy
+  obtain ⟨hdz, τz, hτz, hgz, hvz⟩ := LExpr.denoteEval_eq_some_iff.mp hz
+  obtain rfl : τx = a := hgx.eq_of_substTyVars_eq ha (congrArg SemValue.sort hvx).symm
+  obtain rfl : τy = b := hgy.eq_of_substTyVars_eq hb (congrArg SemValue.sort hvy).symm
+  obtain rfl : τz = c := hgz.eq_of_substTyVars_eq hc (congrArg SemValue.sort hvz).symm
+  have hax : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (x.annotateFvars σ.ann) τx hτx = va := by
+    unfold LExpr.denoteEvalResult at hvx
+    exact (eq_of_heq (SemValue.mk.inj hvx).2.2).symm
+  have hby : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (y.annotateFvars σ.ann) τy hτy = vb := by
+    unfold LExpr.denoteEvalResult at hvy
+    exact (eq_of_heq (SemValue.mk.inj hvy).2.2).symm
+  have hcz : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (z.annotateFvars σ.ann) τz hτz = vc := by
+    unfold LExpr.denoteEvalResult at hvz
+    exact (eq_of_heq (SemValue.mk.inj hvz).2.2).symm
+  have hop' : LExpr.HasTypeA [] (LExpr.op m₃ o
+      (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz d)))) : LExpr T.mono)
+      (.arrow τx (.arrow τy (.arrow τz d))) := .op
+  have happ1 : LExpr.HasTypeA [] (LExpr.app m₂ (.op m₃ o
+      (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz d)))))
+      (x.annotateFvars σ.ann)) (.arrow τy (.arrow τz d)) := .app hop' hτx
+  have happ2 : LExpr.HasTypeA [] (LExpr.app m₁ (LExpr.app m₂ (.op m₃ o
+      (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz d)))))
+      (x.annotateFvars σ.ann)) (y.annotateFvars σ.ann)) (.arrow τz d) := .app happ1 hτy
+  have h' : LExpr.HasTypeA [] (LExpr.app m (LExpr.app m₁ (LExpr.app m₂ (.op m₃ o
+      (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz d)))))
+      (x.annotateFvars σ.ann)) (y.annotateFvars σ.ann)) (z.annotateFvars σ.ann)) d :=
+    .app happ2 hτz
+  have hdef : σ.Defines M.model.tcInterp
+      (LExpr.app m (.app m₁ (.app m₂ (.op m₃ o
+        (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz d))))) x) y) z) := by
+    intro w hw
+    simp only [getVars_eq_freeVars_idents, LExpr.freeVars, List.nil_append, List.map_append,
+      List.mem_append] at hw
+    rcases hw with (hw | hw) | hw
+    · exact hdx w (by rwa [getVars_eq_freeVars_idents])
+    · exact hdy w (by rwa [getVars_eq_freeVars_idents])
+    · exact hdz w (by rwa [getVars_eq_freeVars_idents])
+  rw [LExpr.denoteEval_of_hasTypeA hdef h' hd]
+  unfold LExpr.denoteEvalResult
+  refine congrArg (fun v => some (SemValue.mk M.model.tcInterp (d.substTyVars M.tyVarVal) v)) ?_
+  show LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal
+    .nil _ d h' = _
+  rw [denote_app .nil happ2 hτz h', denote_app .nil happ1 hτy happ2,
+    denote_app .nil hop' hτx happ1, denote_op, hax, hby, hcz]
+
+/-- **Quaternary operator law.**  An operator annotated `a → b → c → d → e`, at ground types,
+applied to arguments with values of sorts `a`, `b`, `c` and `d` evaluates to the operator's
+interpretation at the four values. -/
+theorem LExpr.denoteEval_app4_op_val {M : ModeledFactory T} {σ : ValStore T}
+    {m m₁ m₂ m₃ m₄ : T.Metadata} {o : Identifier T.IDMeta} {x y z w : LExpr T.mono}
+    {a b c d e : LMonoTy}
+    (ha : a.IsGround) (hb : b.IsGround) (hc : c.IsGround) (hd : d.IsGround) (he : e.IsGround)
+    {va : SortDenote M.model.tcInterp (a.substTyVars M.tyVarVal)}
+    {vb : SortDenote M.model.tcInterp (b.substTyVars M.tyVarVal)}
+    {vc : SortDenote M.model.tcInterp (c.substTyVars M.tyVarVal)}
+    {vd : SortDenote M.model.tcInterp (d.substTyVars M.tyVarVal)}
+    (hx : x.denoteEval M σ = some ⟨M.model.tcInterp, a.substTyVars M.tyVarVal, va⟩)
+    (hy : y.denoteEval M σ = some ⟨M.model.tcInterp, b.substTyVars M.tyVarVal, vb⟩)
+    (hz : z.denoteEval M σ = some ⟨M.model.tcInterp, c.substTyVars M.tyVarVal, vc⟩)
+    (hw : w.denoteEval M σ = some ⟨M.model.tcInterp, d.substTyVars M.tyVarVal, vd⟩) :
+    (LExpr.app m (.app m₁ (.app m₂ (.app m₃ (.op m₄ o
+        (some (LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c (LMonoTy.arrow d e))))))
+          x) y) z) w).denoteEval M σ =
+      some ⟨M.model.tcInterp, e.substTyVars M.tyVarVal,
+        (M.model.opInterp o.name
+            ((LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c (LMonoTy.arrow d e)))).substTyVars
+              M.tyVarVal)
+          : SortDenote M.model.tcInterp (a.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (b.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (c.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (d.substTyVars M.tyVarVal) →
+            SortDenote M.model.tcInterp (e.substTyVars M.tyVarVal)) va vb vc vd⟩ := by
+  letI := M.model.allInhabited
+  obtain ⟨hdx, τx, hτx, hgx, hvx⟩ := LExpr.denoteEval_eq_some_iff.mp hx
+  obtain ⟨hdy, τy, hτy, hgy, hvy⟩ := LExpr.denoteEval_eq_some_iff.mp hy
+  obtain ⟨hdz, τz, hτz, hgz, hvz⟩ := LExpr.denoteEval_eq_some_iff.mp hz
+  obtain ⟨hdw, τw, hτw, hgw, hvw⟩ := LExpr.denoteEval_eq_some_iff.mp hw
+  obtain rfl : τx = a := hgx.eq_of_substTyVars_eq ha (congrArg SemValue.sort hvx).symm
+  obtain rfl : τy = b := hgy.eq_of_substTyVars_eq hb (congrArg SemValue.sort hvy).symm
+  obtain rfl : τz = c := hgz.eq_of_substTyVars_eq hc (congrArg SemValue.sort hvz).symm
+  obtain rfl : τw = d := hgw.eq_of_substTyVars_eq hd (congrArg SemValue.sort hvw).symm
+  have hax : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (x.annotateFvars σ.ann) τx hτx = va := by
+    unfold LExpr.denoteEvalResult at hvx
+    exact (eq_of_heq (SemValue.mk.inj hvx).2.2).symm
+  have hby : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (y.annotateFvars σ.ann) τy hτy = vb := by
+    unfold LExpr.denoteEvalResult at hvy
+    exact (eq_of_heq (SemValue.mk.inj hvy).2.2).symm
+  have hcz : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (z.annotateFvars σ.ann) τz hτz = vc := by
+    unfold LExpr.denoteEvalResult at hvz
+    exact (eq_of_heq (SemValue.mk.inj hvz).2.2).symm
+  have hdw' : LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp)
+      M.tyVarVal .nil (w.annotateFvars σ.ann) τw hτw = vd := by
+    unfold LExpr.denoteEvalResult at hvw
+    exact (eq_of_heq (SemValue.mk.inj hvw).2.2).symm
+  have hop' : LExpr.HasTypeA [] (LExpr.op m₄ o (some (LMonoTy.arrow τx (LMonoTy.arrow τy
+      (LMonoTy.arrow τz (LMonoTy.arrow τw e))))) : LExpr T.mono)
+      (.arrow τx (.arrow τy (.arrow τz (.arrow τw e)))) := .op
+  have happ1 : LExpr.HasTypeA [] (LExpr.app m₃ (.op m₄ o (some (LMonoTy.arrow τx
+      (LMonoTy.arrow τy (LMonoTy.arrow τz (LMonoTy.arrow τw e)))))) (x.annotateFvars σ.ann))
+      (.arrow τy (.arrow τz (.arrow τw e))) := .app hop' hτx
+  have happ2 : LExpr.HasTypeA [] (LExpr.app m₂ (LExpr.app m₃ (.op m₄ o (some (LMonoTy.arrow τx
+      (LMonoTy.arrow τy (LMonoTy.arrow τz (LMonoTy.arrow τw e)))))) (x.annotateFvars σ.ann))
+      (y.annotateFvars σ.ann)) (.arrow τz (.arrow τw e)) := .app happ1 hτy
+  have happ3 : LExpr.HasTypeA [] (LExpr.app m₁ (LExpr.app m₂ (LExpr.app m₃ (.op m₄ o
+      (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz (LMonoTy.arrow τw e))))))
+      (x.annotateFvars σ.ann)) (y.annotateFvars σ.ann)) (z.annotateFvars σ.ann))
+      (.arrow τw e) := .app happ2 hτz
+  have h' : LExpr.HasTypeA [] (LExpr.app m (LExpr.app m₁ (LExpr.app m₂ (LExpr.app m₃ (.op m₄ o
+      (some (LMonoTy.arrow τx (LMonoTy.arrow τy (LMonoTy.arrow τz (LMonoTy.arrow τw e))))))
+      (x.annotateFvars σ.ann)) (y.annotateFvars σ.ann)) (z.annotateFvars σ.ann))
+      (w.annotateFvars σ.ann)) e := .app happ3 hτw
+  have hdef : σ.Defines M.model.tcInterp
+      (LExpr.app m (.app m₁ (.app m₂ (.app m₃ (.op m₄ o (some (LMonoTy.arrow τx
+        (LMonoTy.arrow τy (LMonoTy.arrow τz (LMonoTy.arrow τw e)))))) x) y) z) w) := by
+    intro v hv
+    simp only [getVars_eq_freeVars_idents, LExpr.freeVars, List.nil_append, List.map_append,
+      List.mem_append] at hv
+    rcases hv with ((hv | hv) | hv) | hv
+    · exact hdx v (by rwa [getVars_eq_freeVars_idents])
+    · exact hdy v (by rwa [getVars_eq_freeVars_idents])
+    · exact hdz v (by rwa [getVars_eq_freeVars_idents])
+    · exact hdw v (by rwa [getVars_eq_freeVars_idents])
+  rw [LExpr.denoteEval_of_hasTypeA hdef h' he]
+  unfold LExpr.denoteEvalResult
+  refine congrArg some (congrArg (SemValue.mk M.model.tcInterp (e.substTyVars M.tyVarVal)) ?_)
+  show LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal
+    .nil _ e h' = _
+  rw [denote_app .nil happ3 hτw h', denote_app .nil happ2 hτz happ3,
+    denote_app .nil happ1 hτy happ2, denote_app .nil hop' hτx happ1, denote_op, hax, hby, hcz,
+    hdw']
 
 /-- **Binary integer operator law.**  An operator annotated `int → int → c`, at a ground
 result type `c`, applied to two integer-valued arguments evaluates to the operator's

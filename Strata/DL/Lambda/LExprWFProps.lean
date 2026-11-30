@@ -194,6 +194,61 @@ theorem varOpen_varClose_when_lcAt [DecidableEq GenericTy] [BEq T.Metadata] [Law
     simp_all [@e1_ih k i x.fst, @e2_ih k i x.fst]
   done
 
+/-- The free variables of `e` with `x` closed: those of `e` but `x`. -/
+theorem mem_freeVars_varClose {k : Nat} {x : Identifier T.IDMeta} {τ : LMonoTy}
+    {e : LExpr T.mono} {y : Identifier T.IDMeta} {ty : Option LMonoTy} :
+    (y, ty) ∈ (varClose k (x, some τ) e).freeVars ↔
+      (y, ty) ∈ e.freeVars ∧ ¬(y = x ∧ ty = some τ) := by
+  induction e generalizing k with
+  | fvar m z zty =>
+    by_cases hz : z = x ∧ zty = some τ
+    · obtain ⟨rfl, rfl⟩ := hz; simp [varClose, LExpr.freeVars]
+    · have hb : ((x == z) && (zty == some τ)) = false := by
+        by_cases h1 : z = x
+        · subst h1; simpa using hz
+        · simp [Ne.symm h1]
+      simp only [varClose, hb, Bool.false_eq_true, ↓reduceIte, LExpr.freeVars,
+        List.mem_singleton, Prod.mk.injEq]
+      constructor
+      · rintro ⟨rfl, rfl⟩; exact ⟨⟨rfl, rfl⟩, hz⟩
+      · exact fun h => h.1
+  | _ => simp_all [varClose, LExpr.freeVars, or_and_right]
+
+/-- Annotating the free variables commutes with closing a variable `x` that every occurrence
+    annotates with the annotation `ann` gives it. -/
+theorem annotateFvars_varClose {ann : Identifier T.IDMeta → Option LMonoTy} {k : Nat}
+    {x : Identifier T.IDMeta} {τ : LMonoTy} {e : LExpr T.mono}
+    (hann : ∀ ty, (x, ty) ∈ e.freeVars → ty = some τ) (hx : ann x = some τ) :
+    (varClose k (x, some τ) e).annotateFvars ann =
+      varClose k (x, some τ) (e.annotateFvars ann) := by
+  induction e generalizing k with
+  | fvar m z zty =>
+    by_cases hz : z = x
+    · subst hz
+      obtain rfl := hann zty (by simp [LExpr.freeVars])
+      simp [varClose, annotateFvars, hx]
+    · have hb : ∀ t : Option LMonoTy, ((x == z) && (t == some τ)) = false := fun t => by
+        simp [Ne.symm hz]
+      simp [varClose, annotateFvars, hb]
+  | _ => simp_all [varClose, annotateFvars, LExpr.freeVars]
+
+omit [DecidableEq T.IDMeta] in
+/-- Annotating the free variables keeps local closedness. -/
+theorem lcAt_annotateFvars {ann : Identifier T.IDMeta → Option LMonoTy} {k : Nat}
+    {e : LExpr T.mono} : (e.annotateFvars ann).lcAt k = e.lcAt k := by
+  induction e generalizing k <;> simp_all [annotateFvars, lcAt]
+
+/-- Closing a variable into the bound variable `k` of an expression without loose bound
+    variables past `k` leaves none past `k + 1`. -/
+theorem lcAt_varClose {k : Nat} {x : Identifier T.IDMeta} {τ : LMonoTy} {e : LExpr T.mono}
+    (h : e.lcAt k = true) : (varClose k (x, some τ) e).lcAt (k + 1) = true := by
+  induction e generalizing k with
+  | fvar m z zty =>
+    simp only [varClose]
+    split <;> simp [lcAt]
+  | bvar m i => simp only [varClose, lcAt, decide_eq_true_eq] at h ⊢; omega
+  | _ => simp_all [varClose, lcAt]
+
 theorem lcAt_substK_inv (he: lcAt k (substK i s e)) (hik: k ≤ i) : lcAt (i + 1) e := by
   induction e generalizing i k s <;> simp_all[lcAt, substK] <;> try grind
   case bvar id j =>

@@ -26,6 +26,7 @@ public import Strata.Transform.GuardProp
 public import Strata.Transform.CtorFold
 public import Strata.Transform.WPRewriteLoop
 public import Strata.Languages.Core.InitErasureBackLink
+import Strata.Languages.Core.SeparationSpec
 import Strata.Transform.UnrollBoundedQuantifiers
 public import Strata.Languages.Core.Counterexample.BackLinkCallElim
 public import Strata.Languages.Core.Counterexample.BackLinkCallElimOrigin
@@ -4249,6 +4250,32 @@ def backEndRequiredFacts : ProgramFactSet :=
            .noPolymorphicProcedures, .noPolymorphicFunctions,
            .typeAnnotated]
 
+/-- The first procedure of `p` with a clause generated from a `spec separation(h)` block
+    (`Core.SeparationSpec.isSeparationSpecMd`), among the procedures `targets` names and their
+    transitive callees when `targets` is given (`proceduresToVerify`, read only with the default
+    phase list, whose filter keeps exactly those procedures, as `FilterProcedures` does). Such a
+    contract is proved in Lean: the SMT back end does not decide it, and a caller would assume
+    it unchecked. -/
+def separationSpecProc? (p : Program) (targets : Option (List String) := none) :
+    Option String :=
+  let selected : String → Bool := match targets with
+    | none => fun _ => true
+    | some ps =>
+      let kept := ps ++ p.toProcedureCG.getAllCalleesClosure ps
+      fun n => kept.contains n
+  p.decls.findSome? fun d => match d with
+    | .proc proc _ =>
+      let name := CoreIdent.toPretty proc.header.name
+      if selected name && (proc.spec.preconditions.toList ++ proc.spec.postconditions.toList).any
+          (SeparationSpec.isSeparationSpecMd ·.2.md) then some name else none
+    | _ => none
+
+/-- The refusal of a program whose procedure `proc` has a `spec separation(h)` contract. -/
+def separationUnsupported (proc : String) : String :=
+  s!"❌ Unsupported: procedure '{proc}' has a `spec separation(h)` contract. The SMT verifier \
+    does not support separation logic; prove such contracts in Lean \
+    (`Core.Logic.Separation`)."
+
 /-- The hint appended to a refusal that lists `varsNotFunctions` as missing: it says which
     phase to add to deliver the fact. -/
 def separateVarNamesHint : String :=
@@ -6654,6 +6681,15 @@ def verifyPipeline (program : Program)
   -- It carries the soundness obligation for an assumed-facts pipeline and has no
   -- runtime role, so it is not referenced below.
   let _ := entryFactsHold
+  -- `spec separation(h)` contracts are proved in Lean. The solver does not decide them, and a
+  -- caller would assume one unchecked, so a program that has one is refused. The default phase
+  -- list filters the program by `proceduresToVerify` (`procedureFilterPhases`), so then the
+  -- check is narrowed to the procedures it keeps. A pipeline the caller gives may filter by
+  -- another list, which its phases do not expose, or not at all, so then the whole program is
+  -- checked: this can refuse a targeted run that the pipeline's own filter would make safe.
+  if let some proc := separationSpecProc? program
+      (if pipeline.isSome then none else options.proceduresToVerify) then
+    throw (Message.fromString (separationUnsupported proc))
   let pctx ← match pipelineCtx with
     | some ctx => pure ctx
     | none =>

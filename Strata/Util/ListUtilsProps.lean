@@ -394,7 +394,8 @@ theorem replaceAll_mem {α : Type u} [BEq α] [LawfulBEq α] {h h' k : α} {t: L
       cases ih <;> simp_all
 
 
-theorem zip_self_eq :
+/-- A pair in the zip of a list with itself has equal components. -/
+public theorem zip_self_eq :
 (k1, k2) ∈ List.zip ks ks → k1 = k2 := by
   intros Hin
   induction ks <;> simp_all

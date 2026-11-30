@@ -53,8 +53,8 @@ execute, not that every run of the callee terminates.
 `Strata.Logic.HoareTotal.TripleWith`, its relation to the partial triple
 (`TripleWith.to_partial`, `TripleWith.of_partial_of_true`), the validity of every assertion on
 every finite execution (`TripleWith.allAssertsValidOnTracesWhen`), and the rules `false_pre`,
-`consequence`, `skip_block`, `cmd`, `seq_append`, `exit_cons`, `block`, `singleton`, `skip`,
-`ite` and `while_rule`.
+`consequence`, `ghost`, `skip_block`, `cmd`, `seq_append`, `exit_cons`, `block`, `singleton`,
+`skip`, `ite` and `while_rule`.
 
 The rules that choose a branch (`ite`, `while_rule`) additionally require the condition to
 evaluate to a Boolean, since a run whose condition does not evaluate is stuck. The loop rule
@@ -146,6 +146,8 @@ namespace Strata.Logic.HoareTotal
 
 open Imperative
 
+universe v
+
 variable (L : EventLang P (Event P))
 
 /-! ## Rules that do not inspect the statement -/
@@ -164,6 +166,18 @@ theorem consequence (params : L.InitEnvWFParamsTy)
   intro ρ₀ hpre' hinit
   obtain ⟨hterm, hruns⟩ := h ρ₀ (hpre ρ₀ hpre') hinit
   exact ⟨hterm, fun ρ' trace hrun hreach => hpost ρ' (hruns ρ' trace hrun hreach)⟩
+
+/-- **Ghost values.**  A triple for every ghost value `x` satisfying `C x`, from `Pre x` to
+    `Post x`, gives a triple from the environments that some such ghost value admits to those
+    that every one leads to. -/
+theorem ghost {α : Sort v} (params : L.InitEnvWFParamsTy) {s : L.StmtT} {C : α → Prop}
+    {A B : α → Env P → Prop} {Pre Post : Env P → Prop}
+    (h : ∀ x, C x → Triple L params (A x) s (B x))
+    (hpre : ∀ ρ, Pre ρ → ∃ x, C x ∧ A x ρ) (hpost : ∀ x ρ, C x → B x ρ → Post ρ) :
+    Triple L params Pre s Post := by
+  intro ρ₀ hp hinit
+  obtain ⟨x, hc, hpx⟩ := hpre ρ₀ hp
+  exact consequence L params (h x hc) (fun _ h => h) (fun ρ hq => hpost x ρ hc hq) ρ₀ hpx hinit
 
 end Strata.Logic.HoareTotal
 

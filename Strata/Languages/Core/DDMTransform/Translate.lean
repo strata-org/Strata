@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Env
+public import Strata.Languages.Core.SeparationSpec
 public import Strata.Languages.Core.DDMTransform.FracLit
 open StrataDDM
 
@@ -1421,6 +1422,27 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
      let fn : LExpr Core.CoreLParams.mono := (Core.coreOpExpr (.map .Const) (.some (LMonoTy.mkArrow vty [Core.mapTy kty vty])))
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [v]
+  | .fn m q`Core.map_split, [_ktp, _vtp, ha, h1a, h2a, da] =>
+     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Split)
+     let h ← translateExpr p bindings ha
+     let h1 ← translateExpr p bindings h1a
+     let h2 ← translateExpr p bindings h2a
+     let d ← translateExpr p bindings da
+     return locApp (loc m) fn [h, h1, h2, d]
+  | .fn m q`Core.map_sepConj, [_ktp, _vtp, ha, p1a, p2a, da] =>
+     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepConj)
+     let h ← translateExpr p bindings ha
+     let p1 ← translateExpr p bindings p1a
+     let p2 ← translateExpr p bindings p2a
+     let d ← translateExpr p bindings da
+     return locApp (loc m) fn [h, p1, p2, d]
+  | .fn m q`Core.map_sepImp, [_ktp, _vtp, ha, p1a, p2a, da] =>
+     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepImp)
+     let h ← translateExpr p bindings ha
+     let p1 ← translateExpr p bindings p1a
+     let p2 ← translateExpr p bindings p2a
+     let d ← translateExpr p bindings da
+     return locApp (loc m) fn [h, p1, p2, d]
   -- Seq operations. The type parameter is implicit in the surface syntax, so
   -- the type argument is left as a placeholder; Core's `resolve` recovers the
   -- element type from the sequence argument.
@@ -2005,11 +2027,13 @@ def translateSpecElem (p : Program) (name : Core.CoreIdent) (count : Nat) (bindi
   | _ =>
     TransM.error s!"translateSpecElem unimplemented for {repr arg}"
 
-partial def translateSpec (p : Program) (name : Core.CoreIdent) (bindings : TransBindings) (arg : Arg) :
-  TransM (ListMap Core.CoreLabel Core.Procedure.Check × ListMap Core.CoreLabel Core.Procedure.Check) := do
-  let sargs ← checkOpArg arg q`Core.spec_mk 1
-  let .seq _ .none args := sargs[0]!
-    | TransM.error s!"Invalid specs {repr sargs[0]!}"
+/-- Translate the clauses of a `spec` block. -/
+partial def translateSpecElts (p : Program) (name : Core.CoreIdent) (bindings : TransBindings)
+    (elts : Arg) :
+    TransM (ListMap Core.CoreLabel Core.Procedure.Check ×
+      ListMap Core.CoreLabel Core.Procedure.Check) := do
+  let .seq _ .none args := elts
+    | TransM.error s!"Invalid specs {repr elts}"
   go 0 args.size args
   where go (count max : Nat) (args : Array Arg) := do
   match (max - count) with
@@ -2019,6 +2043,75 @@ partial def translateSpec (p : Program) (name : Core.CoreIdent) (bindings : Tran
     let (reqs, ens) ← translateSpecElem p name count bindings arg
     let (restreqs, restens) ← go (count + 1) max args
     return (reqs ++ restreqs, ens ++ restens)
+
+/-- Translate a `spec` block. -/
+partial def translateSpec (p : Program) (name : Core.CoreIdent) (bindings : TransBindings)
+    (arg : Arg) :
+    TransM (ListMap Core.CoreLabel Core.Procedure.Check ×
+      ListMap Core.CoreLabel Core.Procedure.Check) := do
+  let sargs ← checkOpArg arg q`Core.spec_mk 1
+  translateSpecElts p name bindings sargs[0]!
+
+/-- Translate a procedure's `spec`. A `spec separation(h)` block, whose clauses read the inout
+    heap `h : Map K (Option C)` as the fragment the procedure owns, is elaborated into the
+    whole-heap contract `Core.SeparationSpec.separationSpec`. It is reported as a translation
+    error, and its clauses kept as an ordinary contract, when `h` is not an inout
+    `Map K (Option C)`, when the program declares no nullary `None()` into `Option`, when a
+    clause is `free`, when a `requires` mentions `old(h)`, or when a `requires` reads an output
+    that is not an input. The whole-heap postcondition reads the requires clauses again, with
+    each inout parameter other than `h` read as its `old` value. An empty block, which says
+    nothing about the heap, is translated to no clause. -/
+partial def translateProcSpec (p : Program) (name : Core.CoreIdent)
+    (sig ret : ListMap Core.CoreIdent LMonoTy) (bindings : TransBindings) (arg : Arg) :
+    TransM (ListMap Core.CoreLabel Core.Procedure.Check ×
+      ListMap Core.CoreLabel Core.Procedure.Check) := do
+  let .op op := arg
+    | TransM.error s!"translateProcSpec expects an op {repr arg}"
+  if op.name != q`Core.spec_separation_mk then
+    return ← translateSpec p name bindings arg
+  let sargs ← checkOpArg arg q`Core.spec_separation_mk 2
+  let h ← translateIdent Core.CoreIdent sargs[0]!
+  let (reqs, ens) ← translateSpecElts p name bindings sargs[1]!
+  -- Malformed user input is reported with `recordError`, and translation goes on with the
+  -- clauses as an ordinary contract, so no whole-heap contract is built from them.
+  let fail (msg : String) := TransM.recordError s!"spec separation({h.name}): {msg}" (reqs, ens)
+  let some hty := sig.find? h
+    | fail s!"`{h.name}` is not an input of {name.name}"
+  if (ret.find? h) != some hty then
+    return ← fail s!"`{h.name}` is not an inout parameter of {name.name}"
+  let .tcons "Map" [K, V@(.tcons "Option" [_])] := hty
+    | fail s!"`{h.name}` is not a `Map K (Option C)`"
+  -- An unallocated cell holds `None()`, so the program must declare it: a nullary constructor of
+  -- a datatype `Option`, or a nullary function into `Option`.
+  let declaresNone := bindings.freeVars.any fun d => match d with
+    | .type (.data block) _ => block.any fun dt => dt.name == "Option" &&
+        dt.constrs.any fun c => c.name.name == "None" && c.args.isEmpty
+    | .func f _ => f.name.name == "None" && f.inputs.isEmpty &&
+        match f.output with
+        | .tcons "Option" [_] => true
+        | _ => false
+    | _ => false
+  if !declaresNone then
+    return ← fail "the program declares no nullary `None()`"
+  if (reqs ++ ens).any (fun (_, c) => c.attr != .Default) then
+    return ← fail "free clauses are not supported"
+  let oldH := Core.CoreIdent.mkOld h.name
+  if reqs.any (fun (_, c) => (c.expr.freeVars.map (·.1)).contains oldH) then
+    return ← fail s!"a requires clause mentions old({h.name})"
+  -- The whole-heap postcondition reads the requires clauses again, with each inout parameter
+  -- other than `h` read as its `old` value. An output that is not an input has no entry value.
+  let olds := ret.filter fun (x, ty) => x != h && sig.find? x == some ty
+  let outs := (ListMap.keys ret).filter fun x => sig.find? x == none
+  if let some y := (reqs.flatMap fun (_, c) => c.expr.freeVars.map (·.1)).find?
+      outs.contains then
+    return ← fail s!"a requires clause reads the output `{y.name}` of {name.name}"
+  -- An empty block says nothing about the heap: its whole-heap contract would hold of every
+  -- run, so it is translated to no clause.
+  if reqs.isEmpty && ens.isEmpty then
+    return ([], [])
+  let d : Core.Expression.Expr := .op translateLoc ⟨"None", ()⟩ (some V)
+  let spec := Core.SeparationSpec.separationSpec translateLoc name.name h K V d reqs ens olds
+  return (spec.preconditions, spec.postconditions)
 
 /-- Translate a procedure's parameter bindings (the `mkBindings` arg `bop`) and
     push the body's variable scope.
@@ -2068,7 +2161,7 @@ def translateProcedure (p : Program) (bindings : TransBindings) (op : Operation)
   let .option _ speca := op.args[4]!
     | TransM.error s!"translateProcedure spec. expected here: {repr op.args[4]!}"
   let (requires, ensures) ←
-    if speca.isSome then translateSpec p pname bindings speca.get! else pure ([], [])
+    if speca.isSome then translateProcSpec p pname sig ret bindings speca.get! else pure ([], [])
   let opq ← translateOptionOpaque op.args[5]!
   let .option _ bodya := op.args[6]!
     | TransM.error s!"translateProcedure body expected here: {repr op.args[6]!}"
@@ -2231,7 +2324,7 @@ def translateCFGProcedure (p : Program) (bindings : TransBindings) (op : Operati
   let .option _ speca := op.args[4]!
     | TransM.error s!"translateCFGProcedure spec expected: {repr op.args[4]!}"
   let (requires, ensures) ←
-    if speca.isSome then translateSpec p pname bindings speca.get! else pure ([], [])
+    if speca.isSome then translateProcSpec p pname sig ret bindings speca.get! else pure ([], [])
   let opq ← translateOptionOpaque op.args[5]!
   let (cfg, bindings) ← translateCFGBody p bindings op.args[6]!
   let origBindings := { origBindings with gen := bindings.gen }

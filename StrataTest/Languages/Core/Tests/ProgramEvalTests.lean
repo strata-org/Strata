@@ -100,6 +100,10 @@ func Re.None :  () → regex;
 func mapConst : ∀[k, v]. ((d : v)) → (Map k v);
 func select : ∀[k, v]. ((m : (Map k v)) (i : k)) → v;
 func update : ∀[k, v]. ((m : (Map k v)) (i : k) (x : v)) → (Map k v);
+func Map.split : ∀[k, v]. ((h : (Map k v)) (h1 : (Map k v)) (h2 : (Map k v)) (d : v)) → bool;
+func Map.sepConj : ∀[k,
+ v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
+func Map.sepImp : ∀[k, v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Set.empty : ∀[a]. () → (Set a);
 func Set.contains : ∀[a]. ((s : (Set a)) (x : a)) → bool;
 func Set.insert : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);

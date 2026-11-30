@@ -19,6 +19,8 @@ Proves that bound-variable operations commute with denotation.
 - `subst_denote` / `varOpen_denote` — substitution and variable opening commute with `denote`
 - `liftBVars_denote` — lifting bound variable indices preserves denotation
 - `substFvarsLifting_denote` — free variable substitution with lifting commutes with `denote`
+- `denote_varClose` / `denote_varClose_of_agree` — closing a free variable into a bound one
+  commutes with `denote`, the bound variable holding the free variable's value
 - `IdentInterp.withArgs_cons_self` / `IdentInterp.withArgs_cons_of_ne` — reading a variable
   valuation that `withArgs` overrides
 -/
@@ -201,6 +203,72 @@ public theorem varOpen_denote
     (h_subst := h_open)
     (h_lc := fun _ => by simp [LExpr.lcAt])
     (h_denote_eq := fun m => by simp [LExpr.denote])
+
+/-! ### Closing a free variable -/
+
+/-- Closing the free variable `x` past the context `Δ₁` types the result in the extended
+    context as `e` types in `Δ₁`, when `e` has no loose bound variable there. -/
+theorem typeCheck_varClose [DecidableEq T.IDMeta] [BEq T.Metadata] [LawfulBEq T.Metadata]
+    {Δ₁ : List LMonoTy} {x : Identifier T.IDMeta} {τx : LMonoTy} {e : LExpr T.mono}
+    (hlc : e.lcAt Δ₁.length = true) :
+    LExpr.typeCheck (Δ₁ ++ [τx]) (LExpr.varClose Δ₁.length (x, some τx) e) =
+      LExpr.typeCheck Δ₁ e := by
+  have heq : LExpr.substK Δ₁.length (fun m => .fvar m x (some τx))
+      (LExpr.varClose Δ₁.length (x, some τx) e) = e :=
+    LExpr.varOpen_varClose_when_lcAt (x := (x, some τx)) hlc (Nat.le_refl _)
+  rw [← substK_typeCheck (s := fun m => .fvar m x (some τx))
+    (fun m => LExpr.typeCheck_to_HasTypeA (by simp [LExpr.typeCheck])), heq]
+
+/-- Denotations of equal expressions agree. -/
+theorem denote_congr_expr {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ}
+    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy} (h : e₁ = e₂)
+    (h₁ : LExpr.HasTypeA Δ e₁ τ) (h₂ : LExpr.HasTypeA Δ e₂ τ) :
+    LExpr.denote tcInterp opInterp fvarVal vt bv e₁ τ h₁ =
+      LExpr.denote tcInterp opInterp fvarVal vt bv e₂ τ h₂ := by
+  subst h; rfl
+
+/-- **Closing a free variable.**  Turning the free variable `x` of `e` into the bound variable
+    past the context `Δ₁` keeps the denotation, the new bound variable holding the value of
+    `x`. -/
+theorem denote_varClose [DecidableEq T.IDMeta] [BEq T.Metadata] [LawfulBEq T.Metadata]
+    {Δ₁ : List LMonoTy} (bv₁ : BVarVal tcInterp vt Δ₁) {e : LExpr T.mono} {τ τx : LMonoTy}
+    {x : Identifier T.IDMeta} (he : LExpr.HasTypeA Δ₁ e τ)
+    (hc : LExpr.HasTypeA (Δ₁ ++ [τx]) (LExpr.varClose Δ₁.length (x, some τx) e) τ) :
+    LExpr.denote tcInterp opInterp fvarVal vt bv₁ e τ he =
+      LExpr.denote tcInterp opInterp fvarVal vt
+        (bv₁.append (.cons (fvarVal x (τx.substTyVars vt)) .nil))
+        (LExpr.varClose Δ₁.length (x, some τx) e) τ hc := by
+  have heq : LExpr.substK Δ₁.length (fun m => .fvar m x (some τx))
+      (LExpr.varClose Δ₁.length (x, some τx) e) = e :=
+    LExpr.varOpen_varClose_when_lcAt (x := (x, some τx)) (HasTypeA_lcAt he) (Nat.le_refl _)
+  have he' : LExpr.HasTypeA Δ₁ (LExpr.substK Δ₁.length (fun m => .fvar m x (some τx))
+      (LExpr.varClose Δ₁.length (x, some τx) e)) τ := by rw [heq]; exact he
+  have hs := substK_denote tcInterp opInterp fvarVal vt (s := fun m => .fvar m x (some τx))
+    (val := fvarVal x (τx.substTyVars vt)) bv₁ hc
+    (fun m => LExpr.typeCheck_to_HasTypeA (by simp [LExpr.typeCheck]))
+    he' (fun _ => by simp [LExpr.lcAt]) (fun m => by simp [LExpr.denote])
+  exact (denote_congr_expr tcInterp opInterp fvarVal vt heq.symm he he').trans hs
+
+/-- **Closing a free variable, under another valuation.**  Turning the free variable `x` of
+    `e` into the bound variable past the context `Δ₁`, holding `val`, keeps the denotation
+    under `fvarVal'` reading `val` at `x`, when the denotation of the result is under a
+    valuation `fvarVal` that agrees with `fvarVal'` on the other free variables of `e`. -/
+theorem denote_varClose_of_agree [DecidableEq T.IDMeta] [BEq T.Metadata]
+    [LawfulBEq T.Metadata] {fvarVal' : FreeVarVal T tcInterp} {Δ₁ : List LMonoTy}
+    (bv₁ : BVarVal tcInterp vt Δ₁) {e : LExpr T.mono} {τ τx : LMonoTy}
+    {x : Identifier T.IDMeta} {val : TyDenote tcInterp vt τx} (he : LExpr.HasTypeA Δ₁ e τ)
+    (hc : LExpr.HasTypeA (Δ₁ ++ [τx]) (LExpr.varClose Δ₁.length (x, some τx) e) τ)
+    (hx : fvarVal' x (τx.substTyVars vt) = val)
+    (hfv : ∀ y ty, (y, some ty) ∈ e.freeVars → ¬(y = x ∧ ty = τx) →
+      fvarVal' y (ty.substTyVars vt) = fvarVal y (ty.substTyVars vt)) :
+    LExpr.denote tcInterp opInterp fvarVal' vt bv₁ e τ he =
+      LExpr.denote tcInterp opInterp fvarVal vt (bv₁.append (.cons val .nil))
+        (LExpr.varClose Δ₁.length (x, some τx) e) τ hc := by
+  rw [denote_varClose tcInterp opInterp fvarVal' vt bv₁ he hc, hx]
+  refine denote_ext tcInterp vt (fun _ _ _ => rfl) (fun y ty hy => ?_) (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ _ => rfl) hc hc
+  obtain ⟨hy, hne⟩ := LExpr.mem_freeVars_varClose.mp hy
+  exact hfv y ty hy (fun ⟨h1, h2⟩ => hne ⟨h1, by rw [h2]⟩)
 
 /-! ### liftBVars and denotation -/
 

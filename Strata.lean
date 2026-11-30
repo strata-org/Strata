@@ -24,6 +24,8 @@ import Strata.DL.Util.SmtStrProps
 import Strata.Util.NameProofs
 import Strata.Util.OrderedSetProps
 import Strata.Util.RealProps
+import Strata.Util.PCM
+import Strata.Util.PCMProps
 import Strata.Util.IonDeserializer
 import Strata.Util.Sarif
 import Strata.Util.Worklist
@@ -33,6 +35,7 @@ import Strata.Util.WorklistProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.MapEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.SeqEvalProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.InstExprTyping
@@ -118,12 +121,26 @@ import Strata.Transform.StructuredToUnstructuredPipelineCoreCorrect
 /- Program Logics -/
 import Strata.DL.Imperative.Logic.HoareTemplate
 import Strata.DL.Imperative.Logic.HoareTotalTemplate
+import Strata.DL.Imperative.Logic.HoareUnstructuredTemplate
+import Strata.DL.Imperative.Logic.SeparationTemplate
+import Strata.DL.Imperative.Logic.SeparationTotalTemplate
 import Strata.Languages.Core.Logic.LangDefProps
 import Strata.Languages.Core.Logic.TraceInterpUsingDenote
 import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 import Strata.Languages.Core.Logic.Hoare
 import Strata.Languages.Core.Logic.HoareTotal
 import Strata.Languages.Core.Logic.HoareCall
+import Strata.Languages.Core.Logic.HoareCallAssign
+import Strata.Languages.Core.Logic.Separation
+import Strata.Languages.Core.Logic.SeparationTotal
+import Strata.Languages.Core.Logic.SeparationUnstructured
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapProps
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapLogic
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapPrelude
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapPreludeProps
+import Strata.Languages.Core.Logic.ContractToSeparationTriple
+import Strata.Languages.Core.Logic.ContractToSeparationTripleProps
+import Strata.Languages.Core.SeparationSpecProps
 import Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import Strata.Languages.Core.Logic.InterpreterHoareRelation
