@@ -76,7 +76,8 @@ private theorem DetCFG.eraseAnnots_mapCmdsGuards (cfg : DetCFG) (fc : Command �
   refine List.map_congr_left fun lb _ => ?_
   rcases lb with ⟨l, ⟨cs, tr, bmd⟩⟩
   simp only [hc, Imperative.MetaData.mapExprs_mapExprs_of _ _ hg]
-  cases tr <;> simp only [hg]
+  cases tr <;> simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
+    Imperative.DetTransferCmd.mapGuard_finish, hg]
 
 /-- A condition the checker accepts is returned with the erasure of the written condition. -/
 private theorem Procedure.checkCondition_eraseTypes

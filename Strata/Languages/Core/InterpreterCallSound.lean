@@ -34,6 +34,7 @@ import all Strata.DL.Imperative.InterpreterCallSound
 import all Strata.DL.Imperative.InterpreterCall
 import Strata.Languages.Core.InterpreterReplayTactics
 import Strata.Languages.Core.ProcedureProps
+import Strata.Util.ListUtilsProps
 public import Strata.Languages.Core.InterpreterProps
 import Strata.Languages.Core.InterpreterDomainProps
 public import Strata.Languages.Core.InterpreterEvalSound
@@ -185,24 +186,6 @@ theorem cmdCallOk_mapCmdTys (π : String → Option Procedure) (f : Lambda.LMono
       all_getInputExprs_mapInput StrictActual _ (fun e => (actual_mapExprTys f e).1),
       all_getInputExprs_mapInput TypedActual _ (fun e => (actual_mapExprTys f e).2)]
 
-/-- A label of a list of labeled values each rewritten by `G` resolves to the rewrite of the value
-    it resolves to in the list. -/
-private theorem lookup_map_snd {β γ : Type} (G : String × β → γ) (t : String) :
-    ∀ (l : List (String × β)) (c : γ), (l.map fun x => (x.1, G x)).lookup t = some c →
-      ∃ b₀, l.lookup t = some b₀ ∧ c = G (t, b₀)
-  | [], c, h => by simp at h
-  | (k, b₀) :: l, c, h => by
-    rw [List.map_cons, List.lookup_cons] at h
-    rw [List.lookup_cons]
-    cases hk : t == k with
-    | true =>
-      rw [hk] at h
-      obtain rfl := eq_of_beq hk
-      exact ⟨b₀, rfl, (Option.some.inj h).symm⟩
-    | false =>
-      rw [hk] at h
-      exact lookup_map_snd G t l c h
-
 /-- **An instance of a procedure meets `ProcOk` when the procedure does.**  Instantiation
     rewrites only type annotations, which none of the checks reads: it keeps the formals' names,
     the labels and the shape of the body, and the variables and literals of each call. -/
@@ -250,7 +233,7 @@ theorem procOk_of_instantiateTypes {π : String → Option Procedure} {p inst : 
       obtain ⟨rfl, -⟩ := hg
       intro t b hlk
       simp only [DetCFG.mapCmdsGuards] at hlk
-      obtain ⟨b₀, hb₀, rfl⟩ := lookup_map_snd _ t _ _ hlk
+      obtain ⟨b₀, hb₀, rfl⟩ := List.lookup_map_snd_eq_some _ t _ _ hlk
       show (b₀.cmds.map (mapCmdTys f)).all (CmdCallOk π) = true
       rw [List.all_map, hcmd]
       exact hcfg g₀ _ hb t b₀ hb₀

@@ -308,7 +308,9 @@ private theorem procCollect_renameTypeArgs {β : Type} (fe : Expression.Expr →
     congr 2
     funext lb
     cases lb.2.transfer <;>
-      simp only [hfe, List.map_nil, Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
+      simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
+        Imperative.DetTransferCmd.mapGuard_finish, hfe, List.map_nil,
+        Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
 
 /-- Mapping over the type annotations of a statement list keeps the types it declares. -/
 private theorem mapStmtsTys_localTypeDecls (f : LMonoTy → LMonoTy) (ss : List Statement) :

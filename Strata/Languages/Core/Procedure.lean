@@ -407,9 +407,7 @@ def DetCFG.mapCmdsGuards (cfg : DetCFG) (fc : Command → Command)
       (lbl, { blk with
                 cmds := blk.cmds.map fc,
                 md := blk.md.mapExprs fe,
-                transfer := match blk.transfer with
-                  | .condGoto p lt lf md => .condGoto (fe p) lt lf md
-                  | .finish md => .finish md }) }
+                transfer := blk.transfer.mapGuard fe }) }
 
 def DetCFG.eraseTypes (cfg : DetCFG) : DetCFG :=
   DetCFG.mapCmdsGuards cfg Command.eraseTypes (·.eraseTypes)

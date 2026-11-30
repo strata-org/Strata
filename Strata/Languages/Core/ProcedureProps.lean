@@ -197,7 +197,7 @@ theorem DetCFG.mapCmdsGuards_eq_of_blocksRel {R : Command → Command → Prop}
     cases tr' with
     | condGoto p' lt' lf' md' =>
       obtain ⟨hguard, rfl, rfl, rfl⟩ := htr
-      simp only [hcmds, hG p p' hguard, hmdEq]
+      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto, hG p p' hguard, hmdEq]
     | finish md' => exact htr.elim
   | finish md =>
     cases tr' with
@@ -205,7 +205,7 @@ theorem DetCFG.mapCmdsGuards_eq_of_blocksRel {R : Command → Command → Prop}
     | finish md' =>
       simp only [DetTransferRel] at htr
       subst htr
-      simp only [hcmds, hmdEq]
+      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_finish, hmdEq]
 
 /-- Mapping the commands and branch guards of a control-flow graph relates each command to its
     image. -/
@@ -232,7 +232,8 @@ theorem DetCFG.mapCmdsGuards_id {fc : Command → Command}
   have hcmds : cmds.map fc = cmds := List.map_id'' hfc cmds
   have hmd : md.mapExprs fe = md := by
     rw [show fe = id from funext hfe]; exact Imperative.MetaData.mapExprs_id md
-  cases tr <;> simp only [hcmds, hfe, hmd]
+  cases tr <;> simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto,
+    Imperative.DetTransferCmd.mapGuard_finish, hfe, hmd]
 
 /-- A command relation that implies another lifts to control-flow graphs. -/
 theorem DetCFG.CmdsRel.imp {R S : Command → Command → Prop} (hRS : ∀ x y, R x y → S x y)
@@ -432,7 +433,10 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       simp only [DetCFG.mapCmdsGuards, hcmd, List.map_id_fun, id_eq]
       congr 1
       exact List.map_id'' (fun ⟨l, b⟩ => by cases b with
-        | mk cmds tr md => cases tr <;> rw [Imperative.MetaData.mapExprs_id]) blocks
+        | mk cmds tr md => cases tr <;>
+            simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
+              Imperative.DetTransferCmd.mapGuard_finish, id_eq] <;>
+            rw [Imperative.MetaData.mapExprs_id]) blocks
     simp only [Procedure.mapTys, id_eq, List.map_id_fun', Lambda.mapExprTys_id, hcfg,
       Imperative.Procedure.mk.injEq, and_true]
     exact ⟨rfl, rfl⟩
