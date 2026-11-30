@@ -153,9 +153,11 @@ def verifyOptionsFlags : List Flag := [
       ++ "definitions, dead-definition elimination, guard propagation and the constructor "
       ++ "fold), 'symbolic' (the legacy symbolic evaluator), 'usp' or 'uwp' (experimental: "
       ++ "passification of each procedure's control-flow graph, then strongest postconditions "
-      ++ "or weakest preconditions; these accept CFG bodies, and are not yet proved sound), or "
+      ++ "or weakest preconditions; these accept CFG bodies, and are not yet proved sound), "
       ++ "'symexec[:MODE]' (symbolic execution by the path explorer, in place of the legacy "
-      ++ "evaluator). MODE says when to merge the two branches of an if where they meet: "
+      ++ "evaluator), or 'lean-comp' or 'lean-step' (no VC generation phase: one kernel-checked "
+      ++ "Lean certificate per goal and entry procedure, over the compositional or the machine "
+      ++ "semantics; run through `lake env`). MODE says when to merge the two branches of an if where they meet: "
       ++ "'merged' (the default: merge at every join where the two paths can be merged; "
       ++ "elsewhere they stay separate), 'per-path' (no merging, up to "
       ++ "10,000 paths), or 'merge-above:N' (merge whenever more than N paths would exist; a "
@@ -164,7 +166,7 @@ def verifyOptionsFlags : List Flag := [
       ++ "paths, a path that stopped, or a loop in a CFG body), the run stops with an error "
       ++ "naming the procedure and the reason, and no results are reported. Given more than "
       ++ "once, the last --vcgen counts.",
-    takesArg := .arg "symbolic|wp|usp|uwp|symexec[:per-path|merged|merge-above:N]" },
+    takesArg := .arg "symbolic|wp|usp|uwp|symexec[:per-path|merged|merge-above:N]|lean-comp|lean-step" },
   { name := "cel-mode",
     help := s!"Counterexample-lifting verdict mode: {Core.CELMode.options}. "
       ++ "Default: 'off'. 'advisory' lifts only in a run that writes SARIF (--sarif, "
@@ -215,6 +217,32 @@ def verifyOptionsFlags : List Flag := [
       ++ "one bounded solver call per failure or reached cover the replay reaches but cannot "
       ++ "confirm against the axioms and distinct facts declared before its check.",
     takesArg := .arg "off|advisory|gating" },
+  { name := "lean-jobs",
+    help := "With --vcgen lean-comp|lean-step, how many certificates run at once (default: 1).",
+    takesArg := .arg "N" },
+  { name := "lean-timeout",
+    help := "With --vcgen lean-comp|lean-step, the wall-clock limit of one certificate, in "
+      ++ "seconds (default: none); 'none' sets no limit. Wall-clock time "
+      ++ "depends on the load of the machine and on --lean-jobs, so a tight limit can make a "
+      ++ "valid certificate 'unknown'; --lean-max-heartbeats is the deterministic limit.",
+    takesArg := .arg "seconds|none" },
+  { name := "lean-max-heartbeats",
+    help := "With --vcgen lean-comp|lean-step, the heartbeat limit of one certificate, in "
+      ++ s!"thousands, as Lean's maxHeartbeats (default: {Core.leanDefaultMaxHeartbeats}).",
+    takesArg := .arg "N" },
+  { name := "lean-report",
+    help := "With --vcgen lean-comp|lean-step, write the JSON certificate report to <file>.",
+    takesArg := .arg "file" },
+  { name := "lean-closer-report",
+    help := "With --vcgen lean-comp|lean-step, list in the JSON certificate report the closer "
+      ++ "of each leaf goal of an accepted certificate." },
+  { name := "lean-generator",
+    help := "With --vcgen lean-comp|lean-step, the VC generator of the certificates: 'wp' "
+      ++ "(default), Strata's weakest-precondition tactic; 'vcgen', Lean's built-in vcgen. Both "
+      ++ "prove the same statements. 'vcgen' reports an entry with a recursive callee "
+      ++ "(lean-comp), or with a loop, CFG cut points or a call read through a contract "
+      ++ "(lean-step), as unknown with the reason 'unsupported'.",
+    takesArg := .arg "wp|vcgen" },
   { name := "parallel",
     help := "Number of parallel solver workers (default: 1, sequential).",
     takesArg := .arg "N" },
@@ -267,6 +295,115 @@ def keepAllFilesBaseName : Option String → String
     else
       comps.headD name
 
+/-- The flags a run of a Lean mode (`--vcgen lean-comp|lean-step`) refuses, each with the
+    reason its message states. A Lean mode certifies the type-checked program in Lean: it runs no
+    pipeline phase, no symbolic evaluation and no solver, writes no SMT file, finds no bugs and
+    checks no satisfiability, so every flag that configures one of these is refused. A flag is
+    refused when its option differs from the default, since the options record the value and not
+    whether the flag was given (so `--solver` naming the default solver is accepted). -/
+def vcgenLeanFlagIssues (opts : Core.VerifyOptions)
+    (phases : Option (List Core.PipelinePhase) := none) : List String :=
+  let d := Core.VerifyOptions.default
+  let mode := s!"--vcgen {opts.vcgen.flagName}"
+  let noEffect (flag : String) (why : String) : String :=
+    s!"{flag} has no effect with {mode}: {why}."
+  (if opts.pathCap.isSome then
+    [noEffect "--path-cap" "it bounds the paths of symbolic evaluation, which this mode does \
+      not run"] else [])
+  ++ (if opts.incremental then
+    [noEffect "--incremental" "it selects the solver sessions, and this mode runs no solver"]
+    else [])
+  ++ (if phases.isSome then
+    [noEffect "A pipeline (--phases, --pipeline)" "this mode runs no pipeline phase; it \
+      certifies the type-checked program in Lean"] else [])
+  ++ (match opts.checkMode with
+    | .deductive => []
+    | _ => [s!"--check-mode other than deductive is not supported with {mode}: this mode reports \
+      a goal valid when its certificates prove it and unknown otherwise, and finds no bugs."])
+  ++ (match opts.checkLevel with
+    | .minimal => []
+    | _ => [s!"--check-level other than minimal is not supported with {mode}: this mode checks \
+      validity only, by certificates, and no satisfiability."])
+  ++ (if opts.checkOnly then
+    [s!"--check is not supported with {mode}: this mode has no step before solving to stop at; \
+      it decides each goal by checking its certificates. Omit --check, or use --type-check \
+      to stop after type checking."] else [])
+  ++ (if opts.contractWF != d.contractWF then
+    [s!"--contract-wf procedure is not supported with {mode}: this mode reports the \
+      well-formedness checks of a contract as lemmas, which it does not prove, and checks no \
+      procedure that precondition elimination generates. Omit --contract-wf."] else [])
+  ++ (if opts.stopOnFirstError then
+    [noEffect "--stop-on-first-error" "this mode certifies every goal and does not stop at the \
+      first goal that is not certified"] else [])
+  ++ (if opts.leanExport.isSome then
+    [noEffect "--lean-directory (and --lean-scope)" "it writes as Lean theorems the validity \
+      checks a solver leaves undecided, and this mode runs no solver; --lean-report writes the \
+      report of the certificates"] else [])
+  ++ (if opts.vcDirectory.isSome then
+    [noEffect "--vc-directory" "it stores the SMT-Lib files of the goals, and this mode writes \
+      none"] else [])
+  ++ (if opts.parallelWorkers != d.parallelWorkers then
+    [noEffect "--parallel" "it sets the number of solver workers, and this mode runs no solver; \
+      --lean-jobs sets how many certificates run at once"] else [])
+  ++ (if opts.solver != Core.defaultSolver then
+    [noEffect "--solver" "it selects the SMT solver, and this mode runs no solver"] else [])
+  ++ (if opts.keepAllFilesPrefix.isSome then
+    [noEffect "--keep-all-files" "it stores the program after each pipeline phase, and this \
+      mode runs no pipeline phase"] else [])
+  ++ (if !opts.solverOptions.isEmpty then
+    [noEffect "--set-option" "it sets options of the SMT solver, and this mode runs no solver"]
+    else [])
+  ++ (if opts.solverTimeout != d.solverTimeout then
+    [noEffect "--solver-timeout" "it limits each solver call, and this mode runs no solver; \
+      --lean-timeout and --lean-max-heartbeats limit each certificate"] else [])
+  ++ (if opts.minSessions.isSome || opts.splitByNode then
+    [noEffect "--min-sessions" "it splits the goals among solver sessions, and this mode runs \
+      no solver"] else [])
+  ++ (if opts.useArrayTheory then
+    [noEffect "--use-array-theory" "it selects the SMT encoding of maps, and this mode writes no \
+      SMT"] else [])
+  ++ (if opts.removeIrrelevantAxioms != d.removeIrrelevantAxioms then
+    [noEffect "--remove-irrelevant-axioms" "it prunes the axioms sent to the solver, and this \
+      mode runs no solver"] else [])
+  ++ (if opts.removeIrrelevantDatatypes then
+    [noEffect "--remove-irrelevant-datatypes" "it prunes the datatypes sent to the solver, and \
+      this mode runs no solver"] else [])
+  ++ (if opts.cvc5FullSaturateQuant then
+    [noEffect "--cvc5-full-saturate-quant" "it configures cvc5, and this mode runs no solver"]
+    else [])
+  ++ (if opts.cvc5RetryFullSaturateQuant then
+    [noEffect "--cvc5-retry-full-saturate-quant" "it configures cvc5's retries, and this mode \
+      runs no solver"] else [])
+  ++ (if opts.cvc5RetryTimeout != d.cvc5RetryTimeout then
+    [noEffect "--cvc5-retry-timeout" "it limits cvc5's retries, and this mode runs no solver"]
+    else [])
+  ++ (if opts.skipSolver then
+    [noEffect "--no-solve" "it writes the SMT-Lib files of the goals without solving them, and \
+      this mode writes none"] else [])
+
+/-- The `--lean-*` flags a run of a mode other than a Lean mode refuses, each with the reason:
+    they configure the Lean certificates (how many run at once, the wall-clock and heartbeat
+    limits of one, the JSON report of them and of their closers, and their VC generator), and only
+    a Lean mode
+    checks certificates. A flag is refused when its option differs from the default, since the
+    options do not record whether the flag was given. -/
+def vcgenNonLeanFlagIssues (opts : Core.VerifyOptions) : List String :=
+  let d := Core.VerifyOptions.default
+  let noEffect (flag : String) (what : String) (given : Bool) : List String :=
+    if given then [s!"{flag} has no effect with --vcgen {opts.vcgen.flagName}: it {what}, and \
+      only --vcgen lean-comp|lean-step checks certificates."] else []
+  noEffect "--lean-jobs" "sets how many Lean certificates run at once"
+      (opts.leanJobs != d.leanJobs)
+  ++ noEffect "--lean-timeout" "sets the wall-clock limit of one Lean certificate"
+      (opts.leanTimeout != d.leanTimeout)
+  ++ noEffect "--lean-max-heartbeats" "sets the heartbeat limit of one Lean certificate"
+      (opts.leanMaxHeartbeats != d.leanMaxHeartbeats)
+  ++ noEffect "--lean-report" "writes the report of the Lean certificates" opts.leanReport.isSome
+  ++ noEffect "--lean-closer-report" "lists the closers in the report of the Lean certificates"
+      opts.leanCloserReport
+  ++ noEffect "--lean-generator" "selects the VC generator of the Lean certificates"
+      (opts.leanGenerator != d.leanGenerator)
+
 /-- The options that only one VC generation phase reads, set for a pipeline that does not run
     it, each with the reason it is refused: a path cap (`--path-cap N`) bounds the paths the
     legacy symbolic evaluator keeps, so it is refused under symbolic execution, whose merging
@@ -275,6 +412,8 @@ def keepAllFilesBaseName : Option String → String
     selects how the symbolic execution phase merges, so an explicit pipeline without one never
     reads it; `--cel-mode gating` is refused for a pipeline that runs passive VC generation,
     which has no proved counterexample back-link (`Core.VerifyOptions.celGatingIssue?`).
+    Under a Lean mode the issues are `vcgenLeanFlagIssues`; under another mode they
+    also include the `--lean-*` flags (`vcgenNonLeanFlagIssues`).
     `--path-cap none` sets no cap, so it is accepted. `phases` is the pipeline the run executes,
     `none` for the default order of `opts`, which runs symbolic evaluation exactly when
     `opts.vcgen` is `.symbolic`, and symbolic execution exactly when `opts.vcgen` is
@@ -282,6 +421,7 @@ def keepAllFilesBaseName : Option String → String
     effect there, and `vcgenFlagWarnings` reports it. -/
 def vcgenFlagIssues (opts : Core.VerifyOptions)
     (phases : Option (List Core.PipelinePhase) := none) : List String :=
+  if opts.vcgen.isLean then vcgenLeanFlagIssues opts phases else
   let runs (name : String) (default : Bool) : Bool := match phases with
     | none => default
     | some ps => ps.any (·.phase.name == name)
@@ -316,7 +456,17 @@ def vcgenFlagIssues (opts : Core.VerifyOptions)
     ["--vcgen symexec applies only to a pipeline that runs symbolic execution, such as the \
       default order of --vcgen symexec: it selects how symbolic execution merges paths, and the \
       pipeline of this run has no symbolic execution phase."]
-  else [])
+  else []) ++ vcgenNonLeanFlagIssues opts
+
+/-- The `--lean-generator` flag's value, if given: `wp` or `vcgen`; `base` when the flag is absent;
+    `.error` for a value that names no generator. -/
+def parseLeanGeneratorFlag (value : Option String) (base : Core.LeanGenerator) :
+    Except String Core.LeanGenerator :=
+  match value with
+  | none => .ok base
+  | some "wp" => .ok .wp
+  | some "vcgen" => .ok .vcgen
+  | some v => .error s!"Invalid Lean generator: '{v}'. Must be 'wp' or 'vcgen'."
 
 /-- The warnings for options a run accepts but does not read: a path cap (`--path-cap N`) on the
     default order of `--vcgen wp`, which runs no symbolic evaluation, has no effect. `phases` is
@@ -351,6 +501,8 @@ def parseVCGenFlag (value : Option String) (base : Core.VCGenMode) :
   | some "wp" => .ok .wp
   | some "usp" => .ok .usp
   | some "uwp" => .ok .uwp
+  | some "lean-comp" => .ok .leanComp
+  | some "lean-step" => .ok .leanStep
   | some "symexec" => .ok (.symexec .default)
   | some v =>
     match v.dropPrefix? "symexec:" with
@@ -358,8 +510,8 @@ def parseVCGenFlag (value : Option String) (base : Core.VCGenMode) :
       | some mode => .ok (.symexec mode)
       | none => .error s!"Invalid vcgen: '{v}'. The merge mode after 'symexec:' must be \
         'per-path', 'merged' or 'merge-above:N' (N ≥ 1)."
-    | none => .error s!"Invalid vcgen: '{v}'. Must be 'symbolic', 'wp', 'usp', 'uwp' or \
-      'symexec[:per-path|merged|merge-above:N]'."
+    | none => .error s!"Invalid vcgen: '{v}'. Must be 'symbolic', 'wp', 'usp', 'uwp', \
+      'symexec[:per-path|merged|merge-above:N]', 'lean-comp' or 'lean-step'."
 
 /-- The value of `--cvc5-retry-timeout`: `base` when the flag is absent, else its value in
     seconds, or an error message when that value is not a natural number. -/
@@ -452,6 +604,20 @@ def parseVerifyOptions (pflags : ParsedFlags)
     | .some s => match Core.CELMode.ofString? s with
       | .some m => pure m
       | .none => exitFailure s!"Invalid cel-mode: '{s}'. Must be {Core.CELMode.options}."
+  let positiveNat (flag : String) (dflt : Nat) : IO Nat := match pflags.getString flag with
+    | .none => pure dflt
+    | .some s => match s.toNat? with
+      | .some n => if n == 0 then exitFailure s!"--{flag} must be at least 1." else pure n
+      | .none => exitFailure s!"Invalid {flag}: '{s}'. Must be a positive number."
+  let leanJobs ← positiveNat "lean-jobs" base.leanJobs
+  let leanTimeout ← match pflags.getString "lean-timeout" with
+    | .some "none" => pure 0
+    | _ => positiveNat "lean-timeout" base.leanTimeout
+  let leanMaxHeartbeats ← positiveNat "lean-max-heartbeats" base.leanMaxHeartbeats
+  let leanGenerator ← match parseLeanGeneratorFlag (pflags.getString "lean-generator")
+      base.leanGenerator with
+    | .ok g => pure g
+    | .error msg => exitFailure msg
   let parallelWorkers ← match pflags.getString "parallel" with
     | .none => pure base.parallelWorkers
     | .some s => match s.toNat? with
@@ -484,7 +650,8 @@ def parseVerifyOptions (pflags : ParsedFlags)
     | _ => exitFailure s!"Invalid --set-option '{s}'. Expected NAME=VALUE (e.g. --set-option smt.mbqi=true)."
   let vcDirectory := (pflags.getString "vc-directory" |>.map (⟨·⟩ : String → System.FilePath)).orElse (fun _ => base.vcDirectory)
   let skipSolver := noSolve || base.skipSolver
-  if skipSolver && vcDirectory.isNone then
+  -- Under a Lean mode, `vcgenLeanFlagIssues` refuses `--no-solve` itself.
+  if skipSolver && vcDirectory.isNone && !vcgen.isLean then
     exitFailure "--no-solve requires --vc-directory to specify where SMT files are stored."
   -- `--keep-all-files <dir>`: derive the internal prefix `<dir>/<baseName>` so
   -- every intermediate file lands inside the directory. Threaded to the
@@ -576,7 +743,12 @@ def parseVerifyOptions (pflags : ParsedFlags)
     minSessions,
     splitByNode,
     exactPruning,
-    keepAllFilesPrefix
+    keepAllFilesPrefix,
+    leanJobs, leanTimeout, leanMaxHeartbeats,
+    leanReport := (pflags.getString "lean-report").map (⟨·⟩ : String → System.FilePath)
+      |>.orElse fun _ => base.leanReport,
+    leanCloserReport := pflags.getBool "lean-closer-report" || base.leanCloserReport,
+    leanGenerator
   }
   pure options
 

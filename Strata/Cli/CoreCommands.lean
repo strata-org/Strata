@@ -8,6 +8,10 @@ module
 public import Lean.Parser.Extension
 public import Strata.Cli.Framework
 public import Strata.Cli.VerifyOptions
+-- Installs the verifier of `--vcgen lean-comp|lean-step` that `Core.verifyProgram` calls.
+import Strata.Cli.LeanVCGen
+-- `loadEnv`, the environment of the Lean modes.
+import Strata.Languages.Core.Monadic.LeanVCGen.Runtime
 public import Strata.Cli.DialectCommands
 public import Strata.Languages.Core.Verifier
 public import Strata.Languages.Core.IncrementalSolve
@@ -438,6 +442,11 @@ def verifyCommand (dialects : LoadedDialects)
         | .ok _ =>
           println! f!"Program typechecked."
           return
+      -- A Lean environment the Lean modes cannot load (no `LEAN_PATH`, no toolchain, an
+      -- executable that cannot run the interpreter, `.olean` files not built with this binary) is
+      -- a user error. `loadEnv` caches the environment for the verification.
+      if opts.vcgen.isLean then
+        try discard Strata.LeanVCGen.loadEnv catch e => exitUserError s!"{e}"
       -- Full verification
       let vcResults ← try
         if pgm.dialect == "Boole" then

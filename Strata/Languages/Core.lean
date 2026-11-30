@@ -420,7 +420,7 @@ def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
     run, the VC generation phases outside the mode's order, the passive one (`--vcgen usp/uwp`)
     included, and the components of `passWPLoop` other than beta reduction (`passGuardFwd`,
     `passDefInline`, `passDeadDefElim`, `passGuardProp`, `passCtorFold`), which are in no
-    default order. -/
+    default order. The Lean modes run no VC generation phase; they name the same phases. -/
 def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     List Core.PipelinePhase :=
   let defaults := Core.corePipelinePhases options
@@ -726,6 +726,17 @@ def frontEndPhase : Core.AbstractedPhase where
 
 /-! ### Analysis of Core programs -/
 
+/-- The verifier of the Lean modes (`--vcgen lean-comp`, `--vcgen lean-step`): verifies
+    `program` in the mode `options.vcgen` over the factory of the program, and reports a type
+    error with the file map. -/
+abbrev Core.LeanVerifier : Type :=
+  Core.Program → Core.VerifyOptions → Option Lean.FileMap → EIO String Core.VCResults
+
+/-- The verifier of the Lean modes that `Core.verifyProgram` calls, `none` until the module
+    `Strata.Cli.LeanVCGen` installs it when it is initialized. That module imports the Lean modes'
+    driver, which this module does not. -/
+initialize Core.leanVerifier : IO.Ref (Option Core.LeanVerifier) ← IO.mkRef none
+
 /--
 Verify a Core program, including any external solver invocation that is
 necessary.
@@ -738,6 +749,12 @@ which targets the procedures generated from those named. `options.proceduresToVe
 puts those phases into the phase list, so a caller supplying its own `pipeline`
 gets the same filtering by building that pipeline from the options it verifies
 with.
+
+In a Lean mode of `options.vcgen`, no pipeline phase and no solver runs: a non-default
+`moreFns`, `pipeline`, `externalPhases`, `entryFacts`, `mkDischarge`, `solver`, `mkSession` or
+`options.vcDirectory` is refused, as are the options this mode does not apply: a check mode
+other than deductive, a check level other than minimal, `checkOnly` and a path cap. The
+verification is timed as the phase `leanVerification` of `pipelineCtx`.
 -/
 def Core.verifyProgram
     (program : Core.Program)
@@ -757,6 +774,39 @@ def Core.verifyProgram
   -- `--vcgen` dispatch: `Core.corePipelinePhases` returns the phases of the
   -- chosen generator, and all generators reach the same back end.
 
+  if options.vcgen.isLean then
+    let ignored := (if moreFns.toArray.isEmpty then [] else ["moreFns"]) ++
+      (if pipeline.isSome then ["pipeline"] else []) ++
+      (if externalPhases.isEmpty then [] else ["externalPhases"]) ++
+      (if mkDischarge.isSome then ["mkDischarge"] else []) ++
+      (if solver.isSome then ["solver"] else []) ++
+      (if mkSession.isSome then ["mkSession"] else []) ++
+      (if (Strata.Pipeline.factsOf entryFacts).isEmpty then [] else ["entryFacts"]) ++
+      (if options.vcDirectory.isSome then ["options.vcDirectory"] else []) ++
+      (if options.leanExport.isSome then ["options.leanExport"] else [])
+    unless ignored.isEmpty do
+      throw s!"--vcgen {options.vcgen.flagName}: {", ".intercalate ignored} \
+        cannot be used with a Lean verification mode, which runs no pipeline phase and no solver \
+        and states its certificates over the factory of the program"
+    let unsupported :=
+      (if options.checkMode = .deductive then [] else ["options.checkMode other than deductive"])
+      ++ (if options.checkLevel = .minimal then [] else ["options.checkLevel other than minimal"])
+      ++ (if options.checkOnly then ["options.checkOnly"] else [])
+      ++ (if options.pathCap.isSome then ["options.pathCap other than none"] else [])
+      ++ (if options.contractWF = .lemmas then [] else ["options.contractWF other than lemmas"])
+      ++ (if options.stopOnFirstError then ["options.stopOnFirstError"] else [])
+    unless unsupported.isEmpty do
+      throw s!"--vcgen {options.vcgen.flagName}: {", ".intercalate unsupported} \
+        cannot be used with a Lean verification mode, which checks validity only, by \
+        certificates, finds no bugs, has no step before checking them to stop at, and runs no \
+        symbolic evaluation"
+    let some verifyInLean ← (Core.leanVerifier.get : BaseIO _) |
+      throw s!"--vcgen {options.vcgen.flagName} is not available: the module \
+        Strata.Cli.LeanVCGen, which installs it, is not imported"
+    let run := verifyInLean program options fileMap
+    return ← match pipelineCtx with
+      | some pctx => pctx.withPhase "leanVerification" run
+      | none => run
   let runVerification (tempDir : System.FilePath) : IO Core.VCResults :=
     EIO.toIO (fun dm => IO.Error.userError (toString (dm.format fileMap)))
       (_root_.Core.verify program tempDir options moreFns externalPhases

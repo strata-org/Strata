@@ -19,6 +19,7 @@ public import Strata.DL.Imperative.Monadic.StepComplete
 public import Strata.DL.Imperative.Monadic.Complete
 public import Strata.DL.Imperative.Monadic.Compositional
 public import Strata.DL.Imperative.Monadic.CompositionalEquiv
+public import Strata.DL.Imperative.Monadic.Padding
 
 /-! # Monadic semantics of Imperative programs
 

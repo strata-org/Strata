@@ -1,0 +1,7 @@
+Successfully parsed.
+LeanVCGenCFGInvariant.core.st(18, 21) [$__cfgLoopElimAssert_entry_loop_0]: ✅ pass
+LeanVCGenCFGInvariant.core.st(18, 21) [$__cfgLoopElimAssert_maintain_loop_body_0]: ✅ pass
+LeanVCGenCFGInvariant.core.st(11, 2) [eq]: ✅ pass
+LeanVCGenCFGInvariant.core.st(40, 21) [$__cfgLoopElimAssert_entry_loop_0]: ❓ unknown
+LeanVCGenCFGInvariant.core.st(40, 21) [$__cfgLoopElimAssert_maintain_loop_body_0]: ❓ unknown
+Finished with 3 goals passed, 2 failed.

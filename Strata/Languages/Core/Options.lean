@@ -274,14 +274,56 @@ def ContractWFMode.ofString? : String → Option ContractWFMode
     bodies to CFGs, after eliminating their loops, and also accept CFG bodies, which the legacy
     symbolic evaluator and `wp` reject. `uwp` and `usp` are not yet proved sound (see the
     transforms documentation), so they run only when selected. Symbolic execution also handles
-    a CFG body, whose loops it cuts at their headers (`cfgLoopElim`). `wp` comes first, so it is the `Inhabited` default. -/
+    a CFG body, whose loops it cuts at their headers (`cfgLoopElim`). With no VC generation
+    phase, from the type-checked program inside Lean, one kernel-checked certificate per goal (an
+    assertion or another obligation the SMT pipelines report) and entry procedure: `leanComp` (the
+    compositional semantics) or `leanStep` (the machine semantics, stepped symbolically). `wp`
+    comes first, so it is the `Inhabited` default. -/
 inductive VCGenMode where
   | wp
   | symbolic
   | symexec (mode : MergeMode)
   | uwp
   | usp
+  | leanComp
+  | leanStep
   deriving Repr, DecidableEq, Inhabited
+
+/-- Whether the mode verifies inside Lean (`leanComp`, `leanStep`), running no pipeline phase. -/
+def VCGenMode.isLean : VCGenMode → Bool
+  | .leanComp | .leanStep => true
+  | .wp | .symbolic | .symexec _ | .uwp | .usp => false
+
+/-- The `--vcgen` argument naming the mode, for `symexec` without its merge mode. -/
+def VCGenMode.flagName : VCGenMode → String
+  | .wp => "wp"
+  | .symbolic => "symbolic"
+  | .symexec _ => "symexec"
+  | .uwp => "uwp"
+  | .usp => "usp"
+  | .leanComp => "lean-comp"
+  | .leanStep => "lean-step"
+
+/-- The default heartbeat limit of one Lean certificate, in thousands, the unit of Lean's
+    `maxHeartbeats` (`--lean-max-heartbeats`). -/
+def leanDefaultMaxHeartbeats : Nat := 400000
+
+/-- The default wall-clock limit of one Lean certificate, in seconds (`--lean-timeout`): `0`,
+    none, so that a default run depends only on the deterministic heartbeat limit. -/
+def leanDefaultTimeout : Nat := 0
+
+/-- The VC generator of the Lean verification modes (`--lean-generator`): Strata's
+    weakest-precondition tactic `wp_vcgen` (`wp`), or Lean's built-in `vcgen` over `Std.WP`
+    (`vcgen`). Both prove the same certificate statements. -/
+inductive LeanGenerator where
+  | wp
+  | vcgen
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The `--lean-generator` value of a generator. -/
+def LeanGenerator.flagName : LeanGenerator → String
+  | .wp => "wp"
+  | .vcgen => "vcgen"
 
 /-- Options controlling the verification pipeline.
     When adding or removing fields, keep `verifyOptionsFlags` and
@@ -408,6 +450,23 @@ structure VerifyOptions where
   contractWF : ContractWFMode := .lemmas
   /-- How counterexample lifting affects verdicts (`--cel-mode`); see `CELMode`. -/
   celMode : CELMode := .off
+  /-- With a Lean mode of `vcgen`, how many certificates run at once (`--lean-jobs`). -/
+  leanJobs : Nat := 1
+  /-- With a Lean mode of `vcgen`, the wall-clock limit of one certificate, in seconds, `0` for
+      none (`--lean-timeout none`, the default). Wall-clock time depends on the load of the
+      machine and on `leanJobs`, so a tight limit can turn a valid certificate into `unknown`;
+      the heartbeat limit `leanMaxHeartbeats` is the deterministic one. -/
+  leanTimeout : Nat := leanDefaultTimeout
+  /-- With a Lean mode of `vcgen`, the heartbeat limit of one certificate, in thousands, the unit
+      of Lean's `maxHeartbeats` (`--lean-max-heartbeats`). -/
+  leanMaxHeartbeats : Nat := leanDefaultMaxHeartbeats
+  /-- With a Lean mode of `vcgen`, where to write the JSON certificate report (`--lean-report`). -/
+  leanReport : Option System.FilePath := none
+  /-- With a Lean mode of `vcgen`, whether the JSON certificate report lists the closer of each
+      leaf goal of an accepted certificate (`--lean-closer-report`). -/
+  leanCloserReport : Bool := false
+  /-- With a Lean mode of `vcgen`, the VC generator of the certificates (`--lean-generator`). -/
+  leanGenerator : LeanGenerator := .wp
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool

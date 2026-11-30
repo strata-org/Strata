@@ -4989,7 +4989,7 @@ def coreTypeCheckPhases
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   match options.vcgen with
   | .usp | .uwp => ((passiveVCGenPhases options moreFns).take 2).map noLiftCexLink
-  | .symbolic | .wp | .symexec _ => transformTypeCheckPhases options moreFns
+  | .symbolic | .wp | .symexec _ | .leanComp | .leanStep => transformTypeCheckPhases options moreFns
 
 /-- The pipeline phases that follow the leading phases up to type checking
     (`coreTypeCheckPhases`), with the statement back-links the lift composes, and no back-link
@@ -5016,7 +5016,8 @@ def coreStatementLinkedPhases
   | .usp | .uwp =>
     ((passiveVCGenPhases options moreFns).drop 2 ++ [separateVarNamesPipelinePhase]).map
       noLiftCexLink
-  | .symbolic | .wp | .symexec _ =>
+  -- The Lean modes run no VC generation phase (`Strata.Core.verifyProgram`).
+  | .symbolic | .wp | .symexec _ | .leanComp | .leanStep =>
     transformLinkedPhases options
       ++ preSymbolicEvalPipelinePhases.map (fun phase =>
           if phase.phase.name == NondetElim.nondetElimPipelinePhase.phase.name then
@@ -5048,7 +5049,7 @@ def coreStatementLinkedPhases
                      ++ [headOnlyCexLink betaReducePipelinePhase,
                          headOnlyCexLink contextualRewritePhase,
                          headOnlyCexLink (lambdaLiftPipelinePhase moreFns)]
-          | .usp | .uwp => [])
+          | .usp | .uwp | .leanComp | .leanStep => [])
       -- The renaming keeps every label: the certificate on a unit it leaves unchanged, the
       -- direct link on a unit it renamed.
       ++ [unchangedLabelCexLink separateVarNamesPipelinePhase]

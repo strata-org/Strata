@@ -19,6 +19,8 @@ import Strata.DL.Util.StringGenProps
 import Strata.Languages.Core.NameManglingProps
 import Strata.DL.Util.SmtStrProps
 import Strata.DL.Semantics.Monadic
+import Strata.DL.Semantics.Monadic.VCGen.Tactic
+import Strata.DL.Semantics.Monadic.VCGen.Stutter
 import Strata.DL.Imperative.Monadic
 
 /- Utilities -/
@@ -52,6 +54,25 @@ import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.StatementSemantics
 import Strata.Languages.Core.Monadic
+import Strata.Languages.Core.Monadic.LeanVCGen.EvalReading
+import Strata.Languages.Core.Monadic.LeanVCGen.Claims
+import Strata.Languages.Core.Monadic.LeanVCGen.Env
+import Strata.Languages.Core.Monadic.LeanVCGen.Runtime
+import Strata.Languages.Core.Monadic.LeanVCGen.Quote
+import Strata.Languages.Core.Monadic.LeanVCGen.EvalLemmas
+import Strata.Languages.Core.Monadic.LeanVCGen.EntryFacts
+import Strata.Languages.Core.Monadic.LeanVCGen.CheckLemmas
+import Strata.Languages.Core.Monadic.LeanVCGen.SimpAttr
+import Strata.Languages.Core.Monadic.LeanVCGen.Closers
+import Strata.Languages.Core.Monadic.LeanVCGen.OpaqueCalls
+import Strata.Languages.Core.Monadic.LeanVCGen.Instantiate
+import Strata.Languages.Core.Monadic.LeanVCGen.Annotations
+import Strata.Languages.Core.Monadic.LeanVCGen.StepLoops
+import Strata.Languages.Core.Monadic.LeanVCGen.StepCalls
+import Strata.Languages.Core.Monadic.LeanVCGen.CompWP
+import Strata.Languages.Core.Monadic.LeanVCGen.StepWP
+import Strata.Languages.Core.Monadic.LeanVCGen.Obligations
+import Strata.Languages.Core.Monadic.LeanVCGen.Driver
 import Strata.Languages.Core.SarifOutput
 import Strata.Languages.Core.ToExpr
 import Strata.Languages.Core.WFProps
@@ -233,6 +254,7 @@ import Strata.SimpleAPI
 import Strata.Cli.CoreCommands
 import Strata.Cli.DialectCommands
 import Strata.Cli.Framework
+import Strata.Cli.LeanVCGen
 import Strata.Cli.VerifyOptions
 
 -- Dead-definition elimination: its over-approximation proofs.
@@ -579,3 +601,4 @@ import Strata.Languages.Core.InterpreterReplayTactics
 -- noimport: Strata.Java.Gen (meta module, used by laurelJavaGen executable)
 -- noimport: Strata.Go.Gen (meta module, used by laurelGoGen executable)
 -- noimport: Strata.Go.GoIonRuntime (embedded Go support templates, used by Strata.Go.Gen)
+-- noimport: Strata.Languages.Core.Monadic.LeanVCGen.EnvClosure (non-module, for the fingerprint)

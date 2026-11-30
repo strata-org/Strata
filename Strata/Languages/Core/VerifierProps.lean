@@ -1438,6 +1438,82 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
         (.of h14 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
         (PhaseRecord.sourceUnit_nil_of h14 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
+  case leanComp.none | leanStep.none =>
+    obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
+    obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
+    obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, rfl⟩ := hmap
+    obtain ⟨hc0, hch⟩ := hch
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, -⟩ := hch
+    have hP3 := h3 ▸ (hprod r3 (by simp)).2
+    have hP11 := h11 ▸ (hprod r11 (by simp)).2
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?e0, ?_⟩
+    case e0 => level_any
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_3 =>
+      exact level_termCheck π r3 r4 h3 hP3 hc3
+        (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h4 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_11 =>
+      exact level_nondetElim π r11 r12 h11 hP11 hc11
+        (.of h12 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h12 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    all_goals level_any
+  case leanComp.some | leanStep.some =>
+    obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
+    obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
+    obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
+    obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, rfl⟩ := hmap
+    obtain ⟨hc0, hch⟩ := hch
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, -⟩ := hch
+    have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
+    have hu1 : r1.input.ProcNamesUnique :=
+      hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
+    have hP1 := h1 ▸ (hprod r1 (by simp)).2
+    have hP4 := h4 ▸ (hprod r4 (by simp)).2
+    have hP7 := h7 ▸ (hprod r7 (by simp)).2
+    have hP13 := h13 ▸ (hprod r13 (by simp)).2
+    have hu2 : r2.input.ProcNamesUnique :=
+      hc1 ▸ filterProceduresPhase_procNamesUnique hP1 hu1
+    have hu3 : r3.input.ProcNamesUnique := by
+      rw [← hc2, assertFactPhase_output (h2 ▸ (hprod r2 (by simp)).2 :)]
+      exact hu2
+    have hu4 : r4.input.ProcNamesUnique :=
+      hc3 ▸ callElimPhase_procNamesUnique (h3 ▸ (hprod r3 (by simp)).2 :) hu3
+    have hu5 : r5.input.ProcNamesUnique :=
+      hc4 ▸ termCheckPhase_procNamesUnique hP4 hu4
+    have hu6 : r6.input.ProcNamesUnique :=
+      hc5 ▸ precondElimPhase_procNamesUnique (h5 ▸ (hprod r5 (by simp)).2 :) hu5
+    have hu7 : r7.input.ProcNamesUnique :=
+      hc6 ▸ seqTotalizePhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
+    simp only [List.map_cons, List.map_nil]
+    refine ⟨?e0, ?_⟩
+    case e0 => level_any
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    case refine_1 =>
+      exact level_filter π r1 r2 _ true h1
+        (filterProceduresPhase_filter_unique hP1 hu1) hc1
+        (.of h2 fun _ _ =>
+          ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h2 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_4 =>
+      exact level_termCheck π r4 r5 h4 hP4 hc4
+        (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h5 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_7 =>
+      exact level_filter π r7 r8 _ false h7
+        (filterProceduresPhase_filter_unique hP7 hu7) hc7
+        (.of h8 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h8 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    case refine_13 =>
+      exact level_nondetElim π r13 r14 h13 hP13 hc13
+        (.of h14 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
+        (PhaseRecord.sourceUnit_nil_of h14 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+    all_goals level_any
 
 /-- **Every level of the production pipeline is valid for the lifted target**, as
     `coreStatementLinkedPhases_levelsOKT` states it, along a successful run of

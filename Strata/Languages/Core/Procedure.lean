@@ -435,7 +435,7 @@ def DetCFG.eraseAnnots (cfg : DetCFG) : DetCFG :=
 
 /-- `proc` with `f` applied to every type it mentions (its formals' types, the type annotations
     of its contract and its body) and its type parameters replaced by `typeArgs`. -/
-def Procedure.mapTys (proc : Procedure) (f : LMonoTy → LMonoTy)
+@[expose] def Procedure.mapTys (proc : Procedure) (f : LMonoTy → LMonoTy)
     (typeArgs : List TyIdentifier) : Procedure :=
   let mapChecks (cs : ListMap CoreLabel Procedure.Check) :=
     cs.map fun p => (p.1, { p.2 with expr := mapExprTys f p.2.expr })
