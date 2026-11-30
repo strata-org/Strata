@@ -101,9 +101,13 @@ theorem runInterp_embedIConfig
     (π : String → Option (Procedure P (CmdExt P) Hdr)) (d : Nat) :
     ∀ (fuel : Nat) (c : IConfig P (Cmd P)),
       runInterp (stepCmd (m := m) π .contract d) fuel (embedIConfig c)
-        = embedIConfig <$> runInterp (baseStepCmd (m := m)) fuel c := fun f c => by
-  fun_induction runInterp <;> (try first | rw [runInterp.eq_3] | rw [runInterp.eq_4]) <;>
-    simp_all only [embedIConfig, runInterp_terminal, map_pure, runInterp_exiting, imp_false,
+        = embedIConfig <$> runInterp (baseStepCmd (m := m)) fuel c := by
+  suffices ∀ (bound fuel : Nat) (c : IConfig P (Cmd P)),
+      runInterp.go (stepCmd (m := m) π .contract d) bound fuel (embedIConfig c)
+        = embedIConfig <$> runInterp.go (baseStepCmd (m := m)) bound fuel c from fun f => this f f
+  intro b f c
+  fun_induction runInterp.go <;> (try first | rw [runInterp.go.eq_3] | rw [runInterp.go.eq_4]) <;>
+    simp_all only [embedIConfig, runInterp.go_terminal, map_pure, runInterp.go_exiting, imp_false,
       stepInterp_embedIConfig, bind_map_left, map_bind] <;>
     cases ‹IConfig _ _› <;> simp_all only [reduceCtorEq, not_false_eq_true, implies_true,
         embedIConfig, IConfig.terminal.injEq, forall_eq', IConfig.exiting.injEq, not_and,

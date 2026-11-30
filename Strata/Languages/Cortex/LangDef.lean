@@ -103,10 +103,11 @@ are not checked. -/
 context `Γ`: the evaluator is well formed, the store holds only values, the factory is a
 lawful model of the references and of the heap API, every procedure body has distinct
 inputs, distinct outputs and a well-formed handler table, the entry body's handler table is
-well formed, every variable the entry body uses and does not declare is defined, the store
-binds each global and each parameter of a procedure whose body is the entry body only to a
+well formed, every variable the entry body uses and does not declare is defined, every
+variable it declares is undefined, the store binds each global and each parameter of a procedure whose body is the entry body only to a
 value of its declared type, the store binds the heap the run starts from, a well-tagged heap,
-under `$entryHeap`, and binds no other name with a reserved prefix. -/
+under `$entryHeap`, every reference input of the entry frame holds a reference, and the store
+binds no other name with a reserved prefix. -/
 structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWFParams)
     (fr : Frame) (ρ : Imperative.Env Core.Expression) : Prop
     extends WellFormedSemanticEval (P := Core.Expression) ρ.factory where
@@ -125,6 +126,9 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
   entryHandlers : fr.body.checkHandlers Γ = .ok ()
   /-- Every variable the entry body uses and does not declare is defined. -/
   entryReadsDefined : ∀ x ∈ fr.body.used, x ∉ fr.body.declared → (ρ.store x).isSome
+  /-- Every variable the entry body declares is undefined, as Core's `defsUndefined`
+  requires of a body's declarations. -/
+  entryDeclaredUndefined : ∀ x ∈ fr.body.declared, ρ.store x = none
   /-- The store binds each global only to a value of its declared type, read as the relation
   reads types (`eraseTy`). -/
   globalsTyped : ∀ xt ∈ Γ.globals, ∀ v, ρ.store xt.1 = some v →
@@ -138,6 +142,10 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
   tag of a composite. -/
   entryHeap : ∃ h, ρ.store entryHeapVar = some h ∧ IsOfTy ρ.factory h heapTy ∧
     WellTagged Γ ρ.factory h
+  /-- Every reference input of the entry frame, an input of a reference type of a procedure
+  whose body and inputs are the frame's, holds a reference. -/
+  entryRefsBound : ∀ p ∈ Γ.procedures, p.body = some fr.body → p.inputs.map Prod.fst = fr.inputs →
+    ∀ x ∈ refInputs Γ p, ∃ v, ρ.store x = some v ∧ IsOfTy ρ.factory v refTy
   /-- The store binds no name but `$entryHeap` with a reserved prefix. -/
   reservedFresh : ∀ n, n ≠ entryHeapVar → (ρ.store n).isSome →
     ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf n.name.toList
@@ -303,7 +311,7 @@ types erased. -/
     DetCFG Core.Expression (Cmd Core.Expression) :=
   { entry := g.entry
     blocks := g.blocks.map fun (l, b) =>
-      (l, eraseBlock Γ (constrainedVars Γ [] (some ⟨liftCFG g, []⟩)) b) }
+      (l, eraseBlock Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false⟩)) b) }
 
 end -- public section
 

@@ -38,6 +38,7 @@ def cortexStopMessage : StopReason → String
   | .procedureWithoutBody n => s!"entry procedure {n} has no body"
   | .callWithoutBody n => s!"a call to '{n}', which has no body to run"
   | .invalidDatatypes msg => s!"invalid datatypes: {msg}"
+  | .danglingReference => "dangling-reference: a reference to no object"
   | .at _ r => cortexStopMessage r
 
 /-- Where a run stopped (`StopReason.locate`), when that has a source location. -/
@@ -51,10 +52,10 @@ def isResourceLimit : StopReason → Bool
   | .at _ r => isResourceLimit r
   | _ => false
 
-/-- Whether `r` is a stop, a frontend's (`stopSummary?`) or a resource limit: a run that a stop ends has no verdict.
-Any other reason is an interpreter error. -/
+/-- Whether `r` is a stop, a frontend's (`stopSummary?`), a dereference of no object, past which the run has no model
+either, or a resource limit: a run that a stop ends has no verdict. Any other reason is an interpreter error. -/
 def isStop : StopReason → Bool
-  | .stop _ => true
+  | .stop _ | .danglingReference => true
   | .at _ r => isStop r
   | r => isResourceLimit r
 

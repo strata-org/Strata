@@ -13,7 +13,7 @@ import all Strata.Transform.DefInline
 import all Strata.Transform.GuardFwd
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.DL.Lambda.LExpr
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import all Strata.DL.Lambda.FactoryProps
 import all Strata.DL.Lambda.Factory
 

@@ -542,9 +542,9 @@ variable {m : Type → Type} [Monad m] [LawfulMonad m] [InterpEffects P m]
     abstraction of a tracked configuration `start` to `final` resolving its choices as `cs` and
     emitting events satisfying `Q`, from every state `st` with `Pending st cs` there are `k`, a
     tracked configuration `cy` standing for `final` and a state `st'` with `Pending st' []` whose
-    trace is the run's events prepended to the trace of `st`, such that at every large enough fuel
-    and call-depth limit `d` the run at fuel `fuel + k` from `start` is the run at fuel `fuel` from
-    `cy` from `st'`. -/
+    trace is the run's events prepended to the trace of `st`, such that at every large enough
+    bound and call-depth limit `d` the run at that bound and fuel `fuel + k` from `start` is the
+    run at that bound and fuel `fuel` from `cy` from `st'`. -/
 private theorem call_runCallInterp_follows_prefixG (obs : InterpObs P m)
     (π : String → Option (Procedure P (CmdExt P) Hdr)) (cfgr : obs.Cfg) {F : P.Factory}
     {R : ChoiceRecord P} {Q : Event P → Prop} (Pending : obs.St → List P.Val → Prop)
@@ -559,27 +559,28 @@ private theorem call_runCallInterp_follows_prefixG (obs : InterpObs P m)
     (hrun : RunChoices π (start.abs F) evs final cs)
     (hq : ∀ ev ∈ evs, Q ev) (st : obs.St) (hst : Pending st cs) :
     ∃ (k f0 : Nat) (cy : IConfig P (CmdExt P)) (st' : obs.St),
-      (∀ fuel d, f0 ≤ fuel → f0 ≤ d → obs.run (runCallInterp π .contract (fuel + k) start d) cfgr st
-        = obs.run (runCallInterp π .contract fuel cy d) cfgr st')
+      (∀ bound fuel d, f0 ≤ bound → f0 ≤ d →
+        obs.run (runInterp.go (stepCmd π .contract d) bound (fuel + k) start) cfgr st
+        = obs.run (runInterp.go (stepCmd π .contract d) bound fuel cy) cfgr st')
       ∧ cy.abs F = final ∧ cy.Denoting F ∧ cy.Tracked ∧ Pending st' [] ∧
       obs.TraceExt F st st' evs := by
   obtain ⟨n, hn⟩ := hrun
-  obtain ⟨k, f0, cy, st', h, hy, hdy, hty, hp, ht⟩ := runInterp_follows_prefix_fam obs
+  obtain ⟨k, f0, cy, st', h, hy, hdy, hty, hp, ht⟩ := runInterp.go_follows_prefix_fam obs
     (fun d _ => stepCmd π .contract d) cfgr Pending hf hMono
     (cmdFollowsFam_stepCmd obs cfgr Pending π (oracleCmdAt_followsG obs cfgr Pending π hemit hf
       hMono hlift hbool n)) (oracleCmdAt_defines π n)
     ((List.append_nil cs ▸ hn []).imp fun _ _ _ => OracleStepE.toParam hbool) hq st hst start
     rfl hds htr
-  exact ⟨k, f0, cy, st', fun fu d hfu hd => h d fu fu hd hfu hfu, hy, hdy, hty, hp, ht⟩
+  exact ⟨k, f0, cy, st', fun b fu d hb hd => h d b b fu hd hb hb, hy, hdy, hty, hp, ht⟩
 
 /-- **Following a choice sequence, up to a prefix.**  If a reference run of the call-aware
     semantics from the abstraction of a tracked configuration `start` to `final` resolves its
     choices as `cs` (`RunChoices`) and emits events satisfying `Q`, then from every state `st`
     with `Pending st cs` there are `k`, a tracked configuration `cy` standing for `final` and a
     state `st'` whose trace is the run's events prepended to the trace of `st`, such that for
-    every large enough `fuel` and call-depth limit `d` the run of `runCallInterp π` at fuel
-    `fuel + k` from `start` is the run at fuel `fuel` from `cy` from `st'`.  The run may stop
-    anywhere.
+    every large enough bound and call-depth limit `d` the run of
+    `runInterp.go (stepCmd π .contract d)` at that bound and fuel `fuel + k` from `start` is its
+    run at that bound and fuel `fuel` from `cy` from `st'`.  The run may stop anywhere.
 
     Hypotheses: `emit` succeeds on the events satisfying `Q` (`hemit`); `choose` follows the
     pending choices that `R` allows (`hf`); the bounded evaluator is fuel-monotone (`hMono`);
@@ -602,8 +603,9 @@ theorem call_runCallInterp_follows_prefix (obs : InterpObs P m)
     (hrun : RunChoices π (start.abs F) evs final cs)
     (hq : ∀ ev ∈ evs, Q ev) (st : obs.St) (hst : Pending st cs) :
     ∃ (k f0 : Nat) (cy : IConfig P (CmdExt P)) (st' : obs.St),
-      (∀ fuel d, f0 ≤ fuel → f0 ≤ d → obs.run (runCallInterp π .contract (fuel + k) start d) cfgr st
-        = obs.run (runCallInterp π .contract fuel cy d) cfgr st')
+      (∀ bound fuel d, f0 ≤ bound → f0 ≤ d →
+        obs.run (runInterp.go (stepCmd π .contract d) bound (fuel + k) start) cfgr st
+        = obs.run (runInterp.go (stepCmd π .contract d) bound fuel cy) cfgr st')
       ∧ cy.abs F = final ∧ cy.Denoting F ∧ cy.Tracked ∧ obs.TraceExt F st st' evs := by
   obtain ⟨k, f0, cy, st', h, hy, hdy, hty, -, ht⟩ := call_runCallInterp_follows_prefixG obs π cfgr
     Pending (fun ev st _ h => hemit F ev st h) hf hMono hlift hbool hds htr hrun hq st hst
@@ -863,13 +865,15 @@ private theorem gBridge_stepInterp {CmdT : Type} [CmdDefs P CmdT]
       (st : ReplayState P), GBridge (stepInterp stepCmd n c) cfg st := by bridge_ind gBridge
 
 omit [HasFvar P] [HasFvars P] [HasOldIdent P] in
-/-- `GBridge` holds for `runInterp` over a command stepper satisfying it. -/
-private theorem gBridge_runInterp {CmdT : Type} [CmdDefs P CmdT]
+/-- `GBridge` holds for `runInterp.go` over a command stepper satisfying it. -/
+private theorem gBridge_runInterp_go {CmdT : Type} [CmdDefs P CmdT]
     (stepCmd : StepCmdM P CmdT (ReplayM P))
     (hstep : ∀ (f : Nat) (e : IEnv P) (cmd : CmdT) (cfg : ReplayCfg P) (st : ReplayState P),
         GBridge (stepCmd f e cmd) cfg st) :
-    ∀ (fuel : Nat) (c : IConfig P CmdT) (cfg : ReplayCfg P)
-      (st : ReplayState P), GBridge (runInterp stepCmd fuel c) cfg st := by bridge_ind gBridge
+    ∀ (bound fuel : Nat) (c : IConfig P CmdT) (cfg : ReplayCfg P)
+      (st : ReplayState P), GBridge (runInterp.go stepCmd bound fuel c) cfg st := by
+  intro bound n
+  induction n <;> intro c _ _ <;> cases c <;> unfold runInterp.go <;> bridge_close gBridge
 
 omit [HasFvar P] [HasFvars P] [HasOldIdent P] in
 /-- `GBridge` holds for `stepInterpCFG` over a store stepper satisfying it. -/
@@ -898,7 +902,7 @@ private theorem gBridge_runCallee (step : StepCmdM P (CmdExt P) (ReplayM P))
     (σ : RStore P) (cfg : ReplayCfg P) (st : ReplayState P) :
     GBridge (runCallee step procName body fac n σ) cfg st := by
   cases body
-  · have hR := gBridge_runInterp step hstep
+  · have hR := gBridge_runInterp_go step hstep
     unfold runCallee
     bridge_close gBridge
   · unfold runCallee
@@ -911,15 +915,6 @@ omit [HasFvars P] in
 private theorem gBridge_stepCmd (π : String → Option (Procedure P (CmdExt P) Hdr)) :
     ∀ (k d : Nat) (env : IEnv P) (cmd : CmdExt P) (cfg : ReplayCfg P) (st : ReplayState P),
       GBridge (stepCmd π .contract d k env cmd) cfg st := by bridge_ind gBridge
-
-omit [HasFvars P] in
-/-- The trace of a run of `runCallInterp π` under any configuration extends the trace of its start
-    state. -/
-private theorem gBridge_runCallInterp (π : String → Option (Procedure P (CmdExt P) Hdr))
-    (fuel : Nat) (start : IConfig P (CmdExt P)) (d : Nat) (cfg : ReplayCfg P)
-    (st : ReplayState P) : GBridge (runCallInterp (m := ReplayM P) π .contract fuel start d) cfg st
-        :=
-  gBridge_runInterp _ (fun k => gBridge_stepCmd π k d) ..
 
 /-! ### Completeness of the replay verdict -/
 
@@ -998,8 +993,10 @@ theorem call_replayComplete
   refine (genuine_iff ..).2 ⟨rev, ?_, hn _ (by omega)⟩
   have hon := (dBridge_runCallInterp π (G + k) cex.cfg d (cfgGood F)
     { remaining := cex.oracle }).1.1
-  rw [hk G d (by omega) (by omega)] at hon
-  exact ((gBridge_runCallInterp π G cy d (cfgGood F) st').trans hon).subset hmem
+  unfold runCallInterp runInterp at hon
+  rw [hk (G + k) G d (by omega) (by omega)] at hon
+  exact ((gBridge_runInterp_go _ (fun k => gBridge_stepCmd π k d) (G + k) G cy (cfgGood F)
+    st').trans hon).subset hmem
 
 /-! ## Every reference run has a choice sequence -/
 

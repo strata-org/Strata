@@ -220,7 +220,10 @@ are classified.
    path to an assertion can be taken. An assertion whose goal is reduced by the
    evaluator to the literal `false` is reported failing without asking the
    solver whether its path condition is satisfiable, unless one of its
-   assumptions is literally `false`. Passes mean what they mean in `deductive`.
+   assumptions is literally `false`. With contextual rewriting, which the
+   default orders of `--vcgen symexec` and `--vcgen wp` run, a path whose
+   assumptions the rewriting engine finds contradictory is dead too, so its
+   goals pass. Passes mean what they mean in `deductive`.
 
 Each verification condition produces two queries: a satisfiability check
 (`P ∧ Q`) asking whether the property can be true given the path condition,
@@ -228,19 +231,52 @@ and a validity check (`P ∧ ¬Q`) asking whether it can be false. The
 combination determines the outcome and severity in each mode.
 
 # Verification-Condition Generation
+%%%
+tag := "vc_generation"
+%%%
 
-`strata verify` turns each procedure into proof obligations in one of three
-ways, all of which feed the same back end (obligation extraction, SMT encoding,
-solver, and the result classification of [Analysis Modes](#analysis_modes)):
 
-- *Symbolic evaluation* (default; `--vcgen symbolic`):
-  structured bodies are partially evaluated, path by path, into obligations.
-- *Weakest preconditions* (`--vcgen wp`): structured bodies are
+`strata verify` turns each procedure into proof obligations in one of five
+ways, chosen by `--vcgen`, all of which feed the same back end (obligation
+extraction, SMT encoding, solver, and the result classification of
+[Analysis Modes](#analysis_modes)):
+
+- *Weakest preconditions* (default; `--vcgen wp`): structured bodies are
   turned into guarded programs and then into obligation programs.
-- *Passive VC generation* (`--vcgen usp` or `--vcgen uwp`): structured and
-  unstructured bodies are lowered to control-flow graphs, passified, and given
-  verification conditions in the strongest-postcondition (`usp`) or
-  weakest-precondition (`uwp`) calculus. Described below.
+- *Symbolic evaluation* (`--vcgen symbolic`): structured bodies are partially
+  evaluated, path by path, into obligations.
+- *Symbolic execution* (`--vcgen symexec[:MODE]`): structured and unstructured
+  bodies are executed on the monadic interpreter, merging paths as `MODE` says
+  (`per-path`, `merged` or `merge-above:N`; `symexec` alone merges at every
+  join). The loops of an unstructured body are first cut at their headers by
+  [CFG Loop Elimination](#cfg_loop_elim).
+- *Passive VC generation* (`--vcgen usp` or `--vcgen uwp`; experimental, not yet
+  proved sound): structured and unstructured bodies are lowered to control-flow
+  graphs, passified, and given verification conditions in the
+  strongest-postcondition (`usp`) or weakest-precondition (`uwp`) calculus.
+  Described below.
+
+`--vcgen` selects the default order of a generator, which `--display-phases`
+prints. A run chooses its pipeline in exactly one way: either `--vcgen`, or
+`--phases` (and, in `stratainternal`, `--pipeline`), which names the phases
+itself, with a phase's options in its name (`symExec:MODE`,
+`commonSubexprElim:minTreeSize=N`, `passiveVC:usp`, `passiveVC:uwp`). A run
+given `--vcgen` together with `--phases` or `--pipeline` is refused.
+
+`--path-cap N` bounds the paths symbolic evaluation keeps. Under the default
+order of `--vcgen wp`, which runs no symbolic evaluation, it has no effect and
+only prints a warning. It applies under `--vcgen symbolic` and to a `--phases`
+list that names `symbolicEval`. It is refused under `--vcgen symexec` (whose
+paths `--vcgen symexec:merge-above:N` bounds), under `--vcgen usp` and
+`--vcgen uwp`, and for a `--phases` list without `symbolicEval`.
+
+`--vcgen wp` and `--vcgen symbolic` reject a procedure to be verified that has
+an unstructured (CFG) body, with an error that says to pass `--vcgen symexec`,
+or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). With
+`--procedures`, the check covers the procedures named and every procedure
+they call, directly or indirectly (callees are kept for their contracts, not
+verified); without it, every procedure of the program. So one CFG body refuses the whole program, unless `--procedures`
+names only procedures that neither have a CFG body nor call one.
 
 ## Passive VC Generation
 %%%
@@ -262,11 +298,10 @@ cut by CFG loop elimination (from `@[loopInvariant]` annotations).
 verdicts in principle (the solver's heuristics can differ on their formulas);
 `usp`, whose verification conditions are smaller, is the one to use unless you
 are comparing calculi. Passive VC generation runs only when selected, since these
-modes are not yet proved sound (see [Soundness](#passive_vc_soundness)). The default
-`--vcgen symbolic`, and `--vcgen wp`, reject a procedure to be verified that has a CFG
-body (with `--procedures`, one of those named or of their callees), with an error that
-says to pass `--vcgen symexec`, which handles an acyclic CFG body, or `--vcgen usp`. An
-explicit pipeline is run as given.
+modes are not yet proved sound (see [Soundness](#passive_vc_soundness)). How
+`--vcgen wp` and `--vcgen symbolic` treat a CFG body is described in
+[Verification-Condition Generation](#vc_generation). An explicit
+pipeline is run as given.
 
 ### Soundness
 %%%
@@ -460,8 +495,8 @@ Results are reported as for the other generators, one per assertion or cover,
 with its source location, label and property type (for instance a division by
 zero check). Generated checks are labelled after what they check:
 
-- `cfgLoopElimAssert_entry_<header>_<i>`: invariant `i` of the loop at `<header>`
-  holds on entry; `cfgLoopElimAssert_maintain_<header>_<block>_<i>`: it is
+- `$__cfgLoopElimAssert_entry_<header>_<i>`: invariant `i` of the loop at `<header>`
+  holds on entry; `$__cfgLoopElimAssert_maintain_<header>_<block>_<i>`: it is
   maintained along the back edge from `<block>` (`<header>_<block>` gets a
   numeric suffix if another header and block make the same text). Their location
   is the loop header's transfer: its `branch` or its `goto`.
@@ -469,7 +504,7 @@ zero check). Generated checks are labelled after what they check:
 - `<context>_calls_<function>_<n>`: a partial function's precondition, where
   `<context>` names the command (`set_y`, `assert_<label>`, `branch_cond`, ...).
   In the default order a loop invariant is checked as the command that
-  loop elimination made of it, so the context is `assert_cfgLoopElimAssert_entry_…`
+  loop elimination made of it, so the context is `assert_$__cfgLoopElimAssert_entry_…`
   or `assume_$__cfgLoopElimAssume_invariant_…`. Precondition elimination refuses a
   block that still carries a `loopInvariant`, so it always runs after the cut.
 - A postcondition is reported under its own label.
@@ -515,12 +550,11 @@ procedure never writes before the check is not listed.
 ### Options
 
 `--vc-directory`, `--sarif`, `--check-level`, `--check-mode`, `--solver`,
-`--solver-timeout`, `--procedures` and `--phases` apply as for the other
-generators. `cfgLoopElim` and the passive VC phase, as `passiveVC:usp` or
-`passiveVC:uwp`, can be named in `--phases` under every `--vcgen`, and `cfgLoopElim` is available as `strata transform --pass
-cfgLoopElim`. `--vcgen wp` and `--path-cap` select or bound the generators
-of `--vcgen symbolic`, and are refused under the default order of `uwp` and
-`usp`.
+`--solver-timeout` and `--procedures` apply as for the other generators.
+`cfgLoopElim` and the passive VC phase, as `passiveVC:usp` or `passiveVC:uwp`,
+can be named in a `--phases` list, which is given in place of `--vcgen`, and
+`cfgLoopElim` is available as `strata transform --pass cfgLoopElim`.
+`--path-cap` is refused under `--vcgen usp` and `--vcgen uwp`.
 
 ### Efficiency
 %%%

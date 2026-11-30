@@ -6,7 +6,7 @@
 module
 
 public import Strata.Transform.EqualitySimplificationCorrect
-public import Strata.Languages.Core.IntEvalProps
+public import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 public import Strata.Languages.Core.ProgramProps
 public import Strata.Transform.FoldAxiomsEntry
 import all Strata.DL.Lambda.LExpr

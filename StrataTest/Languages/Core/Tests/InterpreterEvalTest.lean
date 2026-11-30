@@ -9,7 +9,7 @@ meta import Strata.Languages.Core.InterpreterEval
 meta import Strata.Languages.Core.InterpreterReplay
 
 /-! # Behavioral tests of `EvalM` (`runCoreEval`, `runCoreEvalWith`) at each assert/assume policy,
-    and of the call-depth limit -/
+    of the call-depth limit, and of runs that run out of fuel -/
 
 meta section
 
@@ -136,6 +136,24 @@ private def πS : String → Option Procedure := fun n => if n == "S" then some 
 
 #guard replayWithM { cfg := .stmts [callS] env0, oracle := [] } { label := "none", md := md }
     1000000 πS == .cantValidate .callDepthExceeded
+
+/-! ## Runs that run out of fuel
+
+`countLoop` counts `x` up from 1 while `x < 1000000`, longer than the runs' fuel lasts. At every
+fuel from 2 to 60 its run ends out of fuel (`replayFuelExhausted`), also where the loop condition
+or the increment is reached with less fuel left than evaluating it takes. At fuel 1 the loop
+condition does not evaluate at all. -/
+private def countLoop : Statement :=
+  .loop (.det (.app default (.app default intLtOp xVar) (int 1000000))) none []
+    [.cmd (.cmd (.set (id "x") (.det (.app default (.app default intAddOp xVar) (int 1))) md))] md
+
+-- The fuels from 1 to 60 at which the run of `countLoop` ends other than out of fuel.
+/-- info: [1] -/
+#guard_msgs in
+#eval (List.range' 1 60).filter fun fuel =>
+  match (runCoreEval π fuel (.stmt countLoop env0)).1 with
+  | .error (.stuck .replayFuelExhausted) => false
+  | _ => true
 
 end InterpreterEvalTest
 

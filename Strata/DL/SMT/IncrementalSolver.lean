@@ -502,7 +502,14 @@ def mkIncrementalSolver (st : IncrementalSolverState) :
   getValue ts := do
     -- The raw reply as a single pair, which the verifier parses.
     let modelOutput ← getValueText st ts
-    return [(Term.string modelOutput, Term.string modelOutput)]
+    -- The reply text is carried as an SMT string, which cannot hold a code point at or above
+    -- U+30000. Solvers escape such code points in string values but echo them raw in quoted
+    -- symbols, so a reply naming such a symbol is refused here. A model is read with
+    -- `getModelText`, which returns the reply as text and has no such limit.
+    match Strata.SmtStr.ofString? modelOutput with
+    | some text => return [(Term.string text, Term.string text)]
+    | none => throwThe IO.Error (IO.userError
+        "getValue: the solver's reply has a code point outside SMT-LIB's string alphabet")
 
   termToSMTLibString t := return (← termToStr st t)
 

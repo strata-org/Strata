@@ -22,6 +22,8 @@ import Strata.Util.StringNodupProps
 import all Strata.Util.StringNodup
 -- Lets the kernel compute the names built with `s!"Bv{size}..."`.
 import all Init.Data.Repr
+public import Strata.DL.Str.Ops
+public import Strata.DL.Util.SmtStr
 public meta import Strata.DL.Lambda.IntBoolFactory
 ---------------------------------------------------------------------
 
@@ -311,15 +313,21 @@ def realGeFunc : WFLFunc CoreLParams :=
   binaryFuncUneval "Real.Ge" mty[real] mty[real] mty[bool]
 
 /- String Operations -/
+-- Core's strings are SMT-LIB 2.6 strings (`Strata.SmtStr`, the strings of `Str.Carrier.smt`).
+-- Each evaluator below is the matching total function of `Strata.Str`, written after the SMT-LIB
+-- 2.6 definition, including its results for out-of-range arguments. `str.len` and `str.++` are
+-- defined by the same functions in the SMT denotation; the others are checked against cvc5 by
+-- `StringEvalAgreementTest`, and no theorem relates them to the denotation.
 def strLengthFunc : WFLFunc CoreLParams :=
-  unaryOp "Str.Length" (fun (s : String) => Int.ofNat s.length)
+  unaryOp "Str.Length" (fun (s : Strata.SmtStr) => Int.ofNat s.length)
 
 def strConcatFunc : WFLFunc CoreLParams :=
-  binaryOp "Str.Concat" String.append
+  binaryOp "Str.Concat" Strata.SmtStr.append
 
+/-- `Str.Substr(x, i, n)`: SMT-LIB's `str.substr`, empty outside the string's range. -/
 def strSubstrFunc : WFLFunc CoreLParams :=
-  polyUneval "Str.Substr" []
-    [("x", mty[string]), ("i", mty[int]), ("n", mty[int])] mty[string]
+  ternaryOp (inTy1 := .string) (inTy2 := .int) (inTy3 := .int) (names := ("x", "i", "n"))
+    "Str.Substr" (Strata.Str.StrOf.substr (c := .smt))
 
 def strToRegexFunc : WFLFunc CoreLParams :=
   unaryFuncUneval "Str.ToRegEx" mty[string] mty[regex]
@@ -328,71 +336,79 @@ def strInRegexFunc : WFLFunc CoreLParams :=
   binaryFuncUneval "Str.InRegEx" mty[string] mty[regex] mty[bool]
 
 def strPrefixOfFunc : WFLFunc CoreLParams :=
-  binaryOp "Str.PrefixOf" String.isPrefixOf
+  binaryOp "Str.PrefixOf" (Strata.Str.StrOf.prefixOf (c := .smt))
 
 def strSuffixOfFunc : WFLFunc CoreLParams :=
-  binaryOp "Str.SuffixOf" (fun s t => String.endsWith t s)
+  binaryOp "Str.SuffixOf" (Strata.Str.StrOf.suffixOf (c := .smt))
 
--- The following string operations are left uninterpreted at the Core level
--- (like `Str.Substr`); the SMT backend interprets them via their SMT-LIB names.
 def strContainsFunc : WFLFunc CoreLParams :=
-  binaryFuncUneval "Str.Contains" mty[string] mty[string] mty[bool]
+  binaryOp "Str.Contains" (Strata.Str.StrOf.contains (c := .smt))
 
+/-- `Str.IndexOf(x, y, i)`: SMT-LIB's `str.indexof`. -/
 def strIndexOfFunc : WFLFunc CoreLParams :=
-  polyUneval "Str.IndexOf" []
-    [("x", mty[string]), ("y", mty[string]), ("i", mty[int])] mty[int]
+  ternaryOp (inTy1 := .string) (inTy2 := .string) (inTy3 := .int) (names := ("x", "y", "i"))
+    "Str.IndexOf" (Strata.Str.StrOf.indexOf (c := .smt))
 
+/-- `Str.Replace(x, y, z)`: SMT-LIB's `str.replace`, the first occurrence. -/
 def strReplaceFunc : WFLFunc CoreLParams :=
-  ternaryFuncUneval "Str.Replace" mty[string] mty[string] mty[string]
+  ternaryOp (inTy1 := .string) (inTy2 := .string) (inTy3 := .string) "Str.Replace"
+    (Strata.Str.StrOf.replace (c := .smt))
 
 /-- `Str.At(s, i)`: the one-character string at code-point index `i` of `s`, and `""` when `i`
-    is out of range, as SMT-LIB's `str.at`. Evaluated on literals so interpreters can read
-    characters; the two inputs have different types, hence `heteroBinaryOp`. -/
+    is out of range, as SMT-LIB's `str.at`. The two inputs have different types, hence
+    `heteroBinaryOp`. -/
 def strAtFunc : WFLFunc CoreLParams :=
-  heteroBinaryOp "Str.At" (fun (s : String) (i : Int) =>
-    if 0 ≤ i ∧ i < s.length then (s.toList[i.toNat]!).toString else "")
+  heteroBinaryOp "Str.At" (Strata.Str.StrOf.charAt (c := .smt))
 
--- `Str.Lt`/`Str.Le` carry concrete evaluators so the interpreter can reduce
--- string comparisons. The evaluators use code-point lexicographic order and
--- must agree with the SMT-LIB `str.<`/`str.<=` operators emitted by the encoder.
+-- `Str.Lt`/`Str.Le` use the code-point lexicographic order, SMT-LIB's `str.<`/`str.<=`.
 def strLtFunc : WFLFunc CoreLParams :=
-  binaryOp "Str.Lt" (fun (s t : String) => decide (s < t))
+  binaryOp "Str.Lt" (fun (s t : Strata.SmtStr) => decide (s < t))
 
 def strLeFunc : WFLFunc CoreLParams :=
-  binaryOp "Str.Le" (fun (s t : String) => decide (s ≤ t))
+  binaryOp "Str.Le" (fun (s t : Strata.SmtStr) => decide (s ≤ t))
 
 -- Conversions between one-character strings and code points, and between strings and
--- non-negative integers, as SMT-LIB's `str.to_code`, `str.from_code`, `str.from_int` and
--- `str.to_int`. All four evaluate on literals, with SMT-LIB's conventions for the cases
--- outside their domain, so the interpreter and the solver agree.
+-- non-negative integers: SMT-LIB's `str.to_code`, `str.from_code`, `str.from_int` and
+-- `str.to_int`, with SMT-LIB's values outside their domain.
 
 /-- `Str.ToCode(s)`: the code point of `s` when `s` has exactly one character, else `-1`. -/
 def strToCodeFunc : WFLFunc CoreLParams :=
-  unaryOp "Str.ToCode" (fun (s : String) =>
-    match s.toList with
-    | [c] => Int.ofNat c.toNat
-    | _ => -1)
+  unaryOp "Str.ToCode" (Strata.Str.StrOf.toCode (c := .smt))
 
 /-- `Str.FromCode(n)`: the one-character string with code point `n` when `0 ≤ n ≤ 0x2FFFF`,
-    else `""`. A Lean `Char` cannot hold a surrogate (`0xD800`-`0xDFFF`), which SMT-LIB's
-    alphabet contains, so the evaluator does not fold those: the guard leaves the term to the
-    solver, which gives it a one-character string. -/
+    surrogates included, else `""`. -/
 def strFromCodeFunc : WFLFunc CoreLParams :=
-  unaryOp "Str.FromCode" (fun (n : Int) =>
-    if 0 ≤ n ∧ n ≤ 0x2FFFF ∧ n.toNat.isValidChar then (Char.ofNat n.toNat).toString else "")
-    (guard := fun n => !(0xD800 ≤ n ∧ n ≤ 0xDFFF))
+  unaryOp "Str.FromCode" (Strata.Str.StrOf.fromCode .smt)
 
 /-- `Str.FromInt(n)`: the decimal digits of `n` when `n ≥ 0`, else `""`. -/
 def strFromIntFunc : WFLFunc CoreLParams :=
-  unaryOp "Str.FromInt" (fun (n : Int) => if 0 ≤ n then toString n else "")
+  unaryOp "Str.FromInt" (Strata.Str.StrOf.fromInt .smt)
 
-/-- `Str.ToInt(s)`: the value of `s` read as decimal digits (`0`-`9` only, leading zeros
-    allowed) when `s` is non-empty and all digits, else `-1`. Not `String.toNat?`, which
-    accepts `_` separators. -/
+/-- `Str.ToInt(s)`: the value of `s` read as ASCII decimal digits (leading zeros allowed) when
+    `s` is non-empty and all digits, else `-1`. -/
 def strToIntFunc : WFLFunc CoreLParams :=
-  unaryOp "Str.ToInt" (fun (s : String) =>
-    if s.isEmpty ∨ !s.all Char.isDigit then -1
-    else Int.ofNat (s.foldl (fun acc c => 10 * acc + (c.toNat - '0'.toNat)) 0))
+  unaryOp "Str.ToInt" (Strata.Str.StrOf.toInt (c := .smt))
+
+/-- The name of `strOutsideAlphabetFunc`; the `$` marks it as internal. -/
+@[expose] def strOutsideAlphabetName : String := "$Str.OutsideAlphabet"
+
+/-- **Internal, not a string operation.** `$Str.OutsideAlphabet(cps)` stands for a string
+    literal whose code points `cps` are not all in SMT-LIB's string alphabet (one is at or above
+    `0x30000`), which no `SmtStr` holds. The translations of Core, Laurel and Cortex write such a
+    literal as this function applied to its code points. It has no evaluator, body or axioms, so
+    nothing is concluded about it outside the solver, and the SMT encoder always refuses it:
+    every obligation whose query contains it gets an encoding error, as it would if the literal
+    reached the solver, and the program's other obligations get their verdicts. -/
+def strOutsideAlphabetFunc : WFLFunc CoreLParams :=
+  unaryFuncUneval strOutsideAlphabetName mty[Sequence int] mty[string]
+
+/-- The Core expression of the string literal `s`: a string constant when `s` is in SMT-LIB's
+    alphabet, `$Str.OutsideAlphabet` applied to its code points otherwise. -/
+def strLitExpr (m : ExpressionMetadata) (s : String) : Expression.Expr :=
+  match Strata.SmtStr.ofString? s with
+  | some v => .const m (.strConst v)
+  | none => .app m (.op m ⟨strOutsideAlphabetName, ()⟩ none)
+      (.const m (.sequenceConst .int (s.toList.map fun c => .intConst c.toNat).toArray))
 
 def reAllCharFunc : WFLFunc CoreLParams :=
   nullaryUneval "Re.AllChar" mty[regex]
@@ -593,6 +609,7 @@ def WFFactoryArray : Array (Lambda.WFLFunc CoreLParams) := #[
   strFromCodeFunc,
   strFromIntFunc,
   strToIntFunc,
+  strOutsideAlphabetFunc,
   reAllFunc,
   reAllCharFunc,
   reRangeFunc,

@@ -295,21 +295,24 @@ hd_of_nil: cvc5 ❌ fail, cvc5 ❌ fail
 
 Core's evaluator folds the operations of `Map` and `Sequence` on literals: `mapConst`, a
 read, an update (which drops an entry set to the map's default), and the sequence
-operations in bounds. It also decides the equality of two equal literals, but decides
-neither the equality nor the disequality of two different map literals, which may denote
-the same map.
+operations in bounds. It also decides the equality of two equal literals. Under the default
+`--vcgen wp` it also decides the equality and the disequality of two different map literals:
+its constant folding folds each map term to a literal and compares the maps two literals
+denote, not how they are written. Symbolic evaluation (`--vcgen symbolic`) decides neither,
+and sends both to the solver.
 
-Two lemmas print `DISAGREE`, both with `pass` for the evaluator and `unknown` for cvc5:
+Four lemmas print `DISAGREE`, all with `pass` for the evaluator and `unknown` for cvc5:
+`map_eq_reordered`, the equality of two map literals built in different orders;
 `map_eq_default_dropped`, where updating the one entry to the default gives back the empty
-map, and `seq_eq`, where appending two one-element sequences gives the two-element one.
-Both lemmas are true, as Core's semantics takes a map to be a function and a sequence a
-list, so the evaluator is right and the solver is incomplete: by default the SMT encoding
-axiomatizes maps and sequences without extensionality. With `useArrayTheory`, maps are SMT
-arrays, which are extensional; there is no such option for sequences. The disagreement
-makes such a lemma proved or unknown depending on whether the evaluator reaches it first;
-neither answer is wrong. Three more lemmas are unknown on both sides: the equality of two
-map literals built in different orders, the disequality of two different maps, which the
-evaluator leaves undecided, and a read out of bounds, which it does not fold. -/
+map; `map_neq`, the disequality of two maps that differ at one key; and `seq_eq`, where
+appending two one-element sequences gives the two-element one. All four lemmas are true, as
+Core's semantics takes a map to be a function and a sequence a list, so the evaluator is
+right and the solver is incomplete: by default the SMT encoding axiomatizes maps and sequences
+without extensionality. With `useArrayTheory`, maps are SMT arrays, which are extensional;
+there is no such option for sequences. The disagreement makes such a lemma proved or unknown
+depending on whether the evaluator reaches it first; neither answer is wrong. Only
+`seq_select_out`, a read out of bounds, which the evaluator does not fold, is unknown on both
+sides. -/
 
 /-- A map or sequence term as an argument; Core's evaluator folds it to a literal. -/
 private def intMap (lit : String) : Arg := ⟨"Map int int", lit⟩

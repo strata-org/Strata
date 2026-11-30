@@ -360,15 +360,17 @@ p2_else: proved
 #eval printProved exitReorderPgm { symQuiet with vcgen := .symexec .always }
 
 /-! A pipeline that lists the declaration, WP, SSA and rewrite-loop phases by name
-(`Core.nameablePhases`) in place of symbolic evaluation, and drops common-subexpression
-elimination, is the order `--vcgen wp` runs, and gives the same verdicts. -/
+(`Core.nameablePhases`) in place of symbolic evaluation in the order of `--vcgen symbolic`, and
+contextual rewriting in place of common-subexpression elimination, is the order `--vcgen wp`
+runs, and gives the same verdicts. -/
 
-/-- The default order's phase names with the declaration, WP, SSA and rewrite-loop phases in
-    place of symbolic evaluation and without common-subexpression elimination. -/
+/-- The phase names of the order of `--vcgen symbolic` with the declaration, WP, SSA and
+    rewrite-loop phases in place of symbolic evaluation, and contextual rewriting in place of
+    common-subexpression elimination. -/
 private def wpPhaseNames : List String :=
-  (Core.corePipelinePhases Core.VerifyOptions.quiet).map Core.phaseName |>.flatMap fun n =>
+  (Core.corePipelinePhases symQuiet).map Core.phaseName |>.flatMap fun n =>
     if n == "symbolicEval" then ["declObligations", "wp", "ssa", "wpLoop"]
-    else if n == "commonSubexprElim" then [] else [n]
+    else if n == "commonSubexprElim" then ["contextualRewrite"] else [n]
 
 /-- info: true -/
 #guard_msgs in

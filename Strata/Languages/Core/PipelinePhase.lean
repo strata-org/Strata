@@ -479,7 +479,9 @@ private def assertFailure (f : ProgramFact) (p : Program) : Strata.Message :=
     match cfgProc with
     | some (name, md) => md.toDiagnostic s!"❌ Expected every procedure body to be \
         structured, but found procedure {name} with a CFG body. To verify it, pass \
-        --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp)."
+        `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved \
+        sound). The whole program is refused unless `--procedures` names only procedures \
+        that neither have a CFG body nor call one, directly or indirectly."
     | none => generic
   | .noLambdas =>
     match p.firstLiveLambda? with

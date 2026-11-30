@@ -524,11 +524,10 @@ private def localsOutOfScope (dom : CFG.Dom.DomMap)
 /-- Where the branches of a fork to `t` and `e` first meet: with `R` the blocks both reach
     (each counting as reaching itself), the one block of `R` none of whose predecessors (`preds`)
     is in `R`; `none` if `R` has no such block or several. A path from `t` or `e` may bypass
-    it. `succs` and `preds` are the CFG's
-    successor and predecessor maps, `n` its number of blocks. -/
-private def firstCommonBlock (succs preds : Std.HashMap String (List String)) (n : Nat)
+    it. `succs` and `preds` are the CFG's successor and predecessor maps. -/
+private def firstCommonBlock (succs preds : Std.HashMap String (List String))
     (t e : String) : Option String :=
-  let reach (l : String) := (CFG.reachableSetFromSuccsWith succs n l).insert l
+  let reach (l : String) := CFG.reachableFrom succs l
   let rt := reach t
   let r := (reach e).toList.filter rt.contains
   let rs : Std.HashSet String := .ofList r
@@ -544,7 +543,7 @@ private def cfgAcyclic (g : Core.DetCFG) : Bool :=
     first use. -/
 private def cfgReachTo (g : Core.DetCFG) : Std.HashMap String (Thunk (Std.HashSet String)) :=
   g.blocks.foldl (fun m (j, _) => m.insert j
-    (Thunk.mk fun _ => (CFG.reachableSetFromSuccsWith g.predMap g.blocks.length j).insert j)) {}
+    (Thunk.mk fun _ => CFG.reachableFrom g.predMap j)) {}
 
 /-- Whether block `l` reaches block `j`, by the reach-to sets `reachTo` (`cfgReachTo`); if
     `reachTo` has no set for `j`, only `j` reaches it. -/
@@ -591,7 +590,6 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
     (fun m (j, _) => m.insert j (Thunk.mk fun _ => localsOutOfScope dom decls j)) {}
   let succs := g.succMap
   let preds := g.predMap
-  let n := g.blocks.length
   let acyclic := cfgAcyclic g
   let reaches := reachesIn (cfgReachTo g)
   -- Per forking block, the join its fork opens before nesting, computed at its first fork.
@@ -599,7 +597,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
     (fun m (b, blk) => match blk.transfer with
       | .condGoto _ t e _ => m.insert b (Thunk.mk fun _ =>
           if acyclic then
-            match firstCommonBlock succs preds n t e with
+            match firstCommonBlock succs preds t e with
             | some x => some x
             | none => (ipdoms.get? b).join
           else (ipdoms.get? b).join)

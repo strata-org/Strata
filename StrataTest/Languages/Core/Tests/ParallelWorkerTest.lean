@@ -48,6 +48,11 @@ procedure P7() { assume [h]: f(7) == 7; assert [same]: f(7) == 0; };
 private def parallelOptions (dir : System.FilePath) : Core.VerifyOptions :=
   { Core.VerifyOptions.quiet with parallelWorkers := 4, vcDirectory := some dir }
 
+/-- The default order of `parallelOptions` without contextual rewriting, so that every
+    obligation reaches a worker. -/
+private def workerPipeline : IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
+  IO.ofExcept (Core.pipelineWithoutContextualRewrite (parallelOptions "."))
+
 /-! ### Every obligation gets its own query file
 
 `vcDirectory` keeps the files (`verifyProgram` otherwise deletes its temp dir).
@@ -59,6 +64,7 @@ failing obligation can be reported as passing. -/
 #eval show IO Unit from do
   IO.FS.withTempDir fun dir => do
     let results ← Core.verify sameLabelProgram (options := parallelOptions dir)
+      (pipeline := some (← workerPipeline))
     let files := (← dir.readDir).filter (·.path.extension == some "smt2")
     let passed := (results.filter (·.isSuccess)).size
     let failed := (results.filter (·.isNotSuccess)).size
@@ -86,7 +92,8 @@ private def warnThenDischarge : Core.MkDischargeFn :=
     let pctx ← IO.FS.withFile metricsPath .write fun h => do
       let pctx ← PipelineContext.create (outputMode := .quiet) (metricsHandle := some h)
       let _ ← Core.verify sameLabelProgram (options := parallelOptions (dir / "vcs"))
-        (mkDischarge := warnThenDischarge) (pipelineCtx := some pctx)
+        (pipeline := some (← workerPipeline)) (mkDischarge := warnThenDischarge)
+        (pipelineCtx := some pctx)
       pure pctx
     let msgs := (← pctx.getMessages).filter (·.kind.category == "probe")
     let tagged := (msgs.filter (·.phase.display == "vcDischarge")).size

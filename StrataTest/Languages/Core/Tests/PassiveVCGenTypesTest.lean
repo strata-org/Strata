@@ -98,11 +98,11 @@ info: Obligation: i_ten
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 
@@ -114,27 +114,27 @@ Obligation: m0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_1
+Obligation: $__cfgLoopElimAssert_entry_loop_1
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_2
+Obligation: $__cfgLoopElimAssert_entry_loop_2
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_1
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_1
 Property: assert
 Result: ❓ unknown
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_2
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_2
 Property: assert
 Result: ✅ pass
 
@@ -172,12 +172,12 @@ counterexample (which the cut's assumptions may have made spurious) or gave up.
 The solver log keeps the raw answer: for the quantified invariant it is
 `unknown`, not `sat`, so no counterexample was found. -/
 
-/-- info: [(cfgLoopElimAssert_maintain_loop_body_1, [unknown])] -/
+/-- info: [($__cfgLoopElimAssert_maintain_loop_body_1, [unknown])] -/
 #guard_msgs in
 #eval show IO Unit from do
   let r ← Core.verify typesPgm (options := { Core.VerifyOptions.quiet with vcgen := .uwp })
   let rawAnswers := r.toList.filterMap fun r =>
-    if r.obligation.label != "cfgLoopElimAssert_maintain_loop_body_1" then none else
+    if r.obligation.label != "$__cfgLoopElimAssert_maintain_loop_body_1" then none else
     match r.outcome with
     | .ok o => some (r.obligation.label,
         -- The solver's own entries; the phases' decisions are logged after them, apart.
@@ -195,12 +195,12 @@ The solver log keeps the raw answer: for the quantified invariant it is
 /-! The phases' decisions on that result are logged too, as an entry after the solver's: each
 phase that read the model, with what it made of it. -/
 
-/-- info: [(cfgLoopElimAssert_maintain_loop_body_1, true)] -/
+/-- info: [($__cfgLoopElimAssert_maintain_loop_body_1, true)] -/
 #guard_msgs in
 #eval show IO Unit from do
   let r ← Core.verify typesPgm (options := { Core.VerifyOptions.quiet with vcgen := .uwp })
   let phaseLogged := r.toList.filterMap fun r =>
-    if r.obligation.label != "cfgLoopElimAssert_maintain_loop_body_1" then none else
+    if r.obligation.label != "$__cfgLoopElimAssert_maintain_loop_body_1" then none else
     match r.outcome with
     | .ok o => some (r.obligation.label,
         o.solverLog.toList.any fun (path : Array Core.SolverPhaseLog) =>

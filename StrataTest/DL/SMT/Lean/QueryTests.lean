@@ -368,8 +368,9 @@ private def provesByIntrosRfl (prop : Expr) : Elab.Term.TermElabM Unit :=
   -- an operation on literals, a literal compared with a literal, a declared string symbol and a
   -- quantified string variable.
   rejects "unsupported sort 'String'" (prepare {} []
-    (.app .str_contains [.string "hello", .string "e"] .bool) [] [])
-  rejects "unsupported sort 'String'" (prepare {} [] (equality (.string "a") (.string "a")) [] [])
+    (.app .str_contains [Term.string! "hello", Term.string! "e"] .bool) [] [])
+  rejects "unsupported sort 'String'"
+    (prepare {} [] (equality (Term.string! "a") (Term.string! "a")) [] [])
   let str : UF := { id := "s", args := [], out := .string }
   rejects "unsupported sort 'String'" (prepare
     { ufs := .ofArray #[str] } [] (equality (call str) (call str)) [] [])
@@ -708,9 +709,10 @@ private def unary : UF := { id := "f", args := [.int], out := .int }
 #eval show CommandElabM Unit from runTermElabM fun _ => do
   let v : TermVar := ⟨"v", .int⟩
   rejects "unsupported sort 'String'" (prepare {} []
-    (.quant .all [v] [[.app .eq [.string "a", .string "a"] .bool]] (equality (.var v) (.var v)))
+    (.quant .all [v] [[.app .eq [Term.string! "a", Term.string! "a"] .bool]]
+      (equality (.var v) (.var v)))
     [] [])
   rejects "unsupported sort 'String'" (prepare {} []
-    (.quant .all [v] [] (equality (.string "a") (.string "a"))) [] [])
+    (.quant .all [v] [] (equality (Term.string! "a") (Term.string! "a"))) [] [])
 
 end

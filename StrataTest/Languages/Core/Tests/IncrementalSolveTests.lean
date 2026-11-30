@@ -9,6 +9,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Languages.Core.IncrementalSolve
 meta import StrataTest.Util.LeanExport
+meta import StrataTest.Util.OutsideAlphabet
 meta import Strata.Languages.Core.ObligationExtraction
 meta import Strata.Transform.CommonSubexprElim
 meta import Strata.Examples.EmbeddedData
@@ -38,6 +39,10 @@ open Strata
 
 private def parse (p : StrataDDM.Program) : Core.Program :=
   (TransM.run Inhabited.default (translateProgram p)).fst
+
+/-- `parse p` with the string `a`, U+E0001, `b` in place of each literal `"ab"`. -/
+private def parseOutsideAlphabet (p : StrataDDM.Program) : Core.Program :=
+  Core.Tests.withOutsideAlphabet (parse p)
 
 /-- Report naming workers. Only used where the run has one worker or a scripted
     interleaving. -/
@@ -2966,9 +2971,10 @@ run_elab do
           throw <| IO.userError s!"scope {repr scope}: {event.label} is not exported with the \
             answer to its validity check"
 
-/-! A literal SMT-LIB cannot spell, which common-subexpression elimination hoists above the
-goals of an unrelated procedure, fails only the goal that uses it: the two goals of the
-other procedure leave the definition out and are proved, as on the per-obligation path. -/
+/-! A literal SMT-LIB cannot spell (`parseOutsideAlphabet` puts it in place of `"ab"`), which
+common-subexpression elimination hoists above the goals of an unrelated procedure, fails only the
+goal that uses it: the two goals of the other procedure leave the definition out and are proved,
+as on the per-obligation path. -/
 
 private def cseHoistedLiteral :=
 #strata
@@ -2976,8 +2982,8 @@ program Core;
 function f (s : string) : int;
 procedure Unsupported()
 {
-  assume [h1]: f("a󠀁b") == 1;
-  assume [h2]: f("a󠀁b") == 1;
+  assume [h1]: f("ab") == 1;
+  assume [h2]: f("ab") == 1;
   assert [cse_unsupported]: false;
 };
 procedure Unrelated()
@@ -2988,9 +2994,16 @@ procedure Unrelated()
 };
 #end
 
+/--
+info: Parse errors:
+  4:19: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+-/
+#guard_msgs in
+#eval do IO.print (← Core.Tests.outsideAlphabetParseErrors cseHoistedLiteral)
+
 /-- info: cseHoistedLiteral: agree on 3 -/
 #guard_msgs in
-#eval bothWays "cseHoistedLiteral" (parse cseHoistedLiteral) VerifyOptions.quiet
+#eval bothWays "cseHoistedLiteral" (parseOutsideAlphabet cseHoistedLiteral) VerifyOptions.quiet
 
 /-! With every goal walked, `cse_unrelated` and `cse_unrelated_too` are checked on a solver that
 walks the node the literal was hoisted to, so they agree with the per-obligation path only if they
@@ -2998,7 +3011,8 @@ leave the definition holding it out. -/
 
 /-- info: cseHoistedLiteral walked: agree on 3 -/
 #guard_msgs in
-#eval bothWays "cseHoistedLiteral walked" (parse cseHoistedLiteral) VerifyOptions.quiet
+#eval bothWays "cseHoistedLiteral walked" (parseOutsideAlphabet cseHoistedLiteral)
+  VerifyOptions.quiet
   (walkAll := true)
 
 /-! ### A counterexample reports the declared variables and no defined or generated name
@@ -3238,10 +3252,17 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [bad]: f("a󠀁b") == x;
+  assert [bad]: f("ab") == x;
   assert [good]: int.ge(x, 1);
 };
 #end
+
+/--
+info: Parse errors:
+  6:20: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+-/
+#guard_msgs in
+#eval do IO.print (← Core.Tests.outsideAlphabetParseErrors badNextToGood)
 
 /--
 info: bad: error
@@ -3249,7 +3270,7 @@ good: proved
 -/
 #guard_msgs in
 #eval show IO Unit from do
-  match ← Core.IncrementalSolve.verifyProgram (parse badNextToGood) 1 with
+  match ← Core.IncrementalSolve.verifyProgram (parseOutsideAlphabet badNextToGood) 1 with
   | .ok (results, _, _) =>
     for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
   | .error e => IO.println s!"error: {e}"

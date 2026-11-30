@@ -21,7 +21,7 @@ import Strata.DL.Lambda.LState
 import Strata.DL.Lambda.LStateProps
 import Strata.DL.Lambda.IntBoolFactory
 import Strata.DL.Imperative.StmtSemanticsProps
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 
 set_option linter.unusedVariables false
 

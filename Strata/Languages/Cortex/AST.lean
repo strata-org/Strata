@@ -106,6 +106,9 @@ abbrev ExnTable := List Handler
 structure Body where
   cfg : DetCFG Core.Expression IRCmd
   handlers : ExnTable
+  /-- An opaque body is not run by a call: a call of its procedure takes the procedure's
+  contract, as for a procedure without a body, as Core's opaque bodies. -/
+  isOpaque : Bool := false
 
 /-- A precondition over a procedure's inputs: checked at each call, with the
 call's location and this precondition's property summary, and assumed by the
@@ -113,6 +116,8 @@ body. -/
 structure Precondition where
   cond : Expr
   md : MD := .empty
+  /-- A free precondition is assumed at a call and not checked, as Core's `free requires`. -/
+  free : Bool := false
 
 /-- A postcondition, checked when its procedure returns normally, with this
 postcondition's location and property summary. Its condition reads the outputs and
@@ -122,6 +127,9 @@ structure Postcondition where
   label : String
   cond : Expr
   md : MD := .empty
+  /-- A free postcondition is assumed after a call that takes the contract, and not checked
+  at a return, as Core's `free ensures`. -/
+  free : Bool := false
 
 /-- The labels under which postconditions with the labels `labels` reach Core: the empty label
 of the postcondition at index `i` becomes `ensures_i`, as the precondition at index `i` is named
@@ -144,6 +152,9 @@ structure Procedure where
   contract, with or without a body. -/
   external : Bool := false
   ensures : List Postcondition := []
+  /-- The globals the procedure may write, as Core's `spec.modifies`: every global when absent,
+  none when empty. `LowerGlobals` checks that a body keeps it. -/
+  modifies : Option (List Core.Expression.Ident) := none
 
 structure UnorderedProgram where
   composites : List CompositeDecl
@@ -249,10 +260,11 @@ where
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
 
+@[expose] def Body.hasVirtualCall (b : Body) : Bool :=
+  b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall
+
 @[expose] def UnorderedProgram.hasVirtualCall (p : UnorderedProgram) : Bool :=
-  p.procedures.any fun pr => match pr.body with
-    | some b => b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall
-    | none => false
+  p.procedures.any (·.body.any Body.hasVirtualCall)
 
 /-- Whether `h` catches a thrown object of type `ty`. -/
 @[expose] def Handler.catches (p : UnorderedProgram) (h : Handler) (ty : Lambda.LMonoTy) : Bool :=

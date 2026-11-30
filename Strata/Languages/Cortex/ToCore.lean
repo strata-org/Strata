@@ -9,6 +9,7 @@ public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Core.Statement
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.MarkerLabels
+import Strata.Util.Name
 
 /-!
 # Cortex to Core
@@ -103,10 +104,13 @@ def procedureHeader (p : Procedure) : Except String Core.Procedure.Header := do
 postconditions as Core's, with their own labels. -/
 def procedureSpec (p : Procedure) : Core.Procedure.Spec :=
   let preconditions := (p.requires.zipIdx).map fun (pre, i) =>
-    ((s!"requires_{i}" : Core.CoreLabel), ({ expr := pre.cond, md := pre.md } : Core.Procedure.Check))
+    let attr : Core.Procedure.CheckAttr := if pre.free then .Free else .Default
+    ((s!"requires_{i}" : Core.CoreLabel),
+      ({ expr := pre.cond, md := pre.md, attr } : Core.Procedure.Check))
   let labels := postconditionLabels (p.ensures.map (·.label))
   let postconditions := (p.ensures.zip labels).map fun (post, l) =>
-    ((l : Core.CoreLabel), ({ expr := post.cond, md := post.md } : Core.Procedure.Check))
+    let attr : Core.Procedure.CheckAttr := if post.free then .Free else .Default
+    ((l : Core.CoreLabel), ({ expr := post.cond, md := post.md, attr } : Core.Procedure.Check))
   { preconditions, postconditions }
 
 /-- A Cortex CFG as a Core CFG with the same labels and transfers. -/
@@ -116,15 +120,16 @@ private def cfgToCore (sigs : Std.HashMap String Sig) (cfg : LCFG) : Except Stri
     return (l, ({ cmds, transfer := b.transfer } : DetBlock String Core.Command Core.Expression))
   return { entry := cfg.entry, blocks }
 
-/-- A Cortex procedure as a Core procedure with a CFG body. A procedure without a body is an
-abstract Core procedure (`.abstract`): a call to it means its contract. -/
+/-- A Cortex procedure as a Core procedure with a CFG body, opaque when the Cortex body is
+(`Body.isOpaque`). A procedure without a body is an abstract Core procedure (`.abstract`): a call
+to it means its contract, as a call to an opaque one does. -/
 def procedureToCore (sigs : Std.HashMap String Sig) (p : Procedure) : Except String Core.Procedure := do
   let header ← procedureHeader p
   let body ← match p.body with
     | none => pure .abstract
     | some b => do
       b.refuseHandlers "Core"
-      pure (.cfg (← cfgToCore sigs b.cfg) false)
+      pure (.cfg (← cfgToCore sigs b.cfg) b.isOpaque)
   return { header, spec := procedureSpec p, body }
 
 /-- `p` with every call to a procedure named in `externals` followed by the marker
@@ -158,11 +163,39 @@ def programToCore : Program → Except String Core.Program
     let sigs : Std.HashMap String Sig := prog.decls.foldl (fun s d => match d with
       | .procedure p => s.insert p.name { inputs := p.inputs.map (·.1.name), outputs := p.outputs.map (·.1.name) }
       | _ => s) {}
-    let decls ← prog.decls.mapM fun
-      | .datatypes ds => pure (Core.Decl.type (.data ds) .empty)
-      | .opaqueType tc => pure (Core.Decl.type (.con tc) .empty)
-      | .function f => pure (Core.Decl.recFuncBlock [f.toFunc] .empty)
-      | .procedure p => do return Core.Decl.proc (← procedureToCore sigs p) p.md
+    -- A function without a body and not recursive is a Core `function`, and its axioms
+    -- are axioms of their own, which every verification condition gets. They come right after
+    -- the program's last function, so that an axiom may mention any function. An axiom is named
+    -- `f_axiom_i`, made fresh against the program's names, with which it shares Core's
+    -- namespace of declarations.
+    let declNames : List String := prog.decls.flatMap fun
+      | .procedure p => [p.name]
+      | .function f => [f.name.name]
+      | .datatypes ds => ds.flatMap fun d =>
+          d.name :: d.constrs.flatMap fun c => [c.name.name, c.testerName]
+      | .opaqueType tc => [tc.name]
+    let mut taken : Std.HashSet String := Std.HashSet.ofList declNames
+    let lastFunc := (prog.decls.zipIdx.filterMap fun
+      | (.function _, i) => some i
+      | _ => none).getLast?
+    let mut decls : List Core.Decl := []
+    let mut axioms : List Core.Decl := []
+    for (d, i) in prog.decls.zipIdx do
+      match d with
+      | .datatypes ds => decls := decls ++ [Core.Decl.type (.data ds) .empty]
+      | .opaqueType tc => decls := decls ++ [Core.Decl.type (.con tc) .empty]
+      | .function f =>
+        if f.body.isNone && !f.isRecursive then
+          let (names, taken') := Strata.Name.freshNames taken
+            (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
+          taken := taken'
+          decls := decls ++ [Core.Decl.func { f with axioms := [] }.toFunc .empty]
+          axioms := axioms ++
+            (f.axioms.zip names).map fun (ax, n) => Core.Decl.ax { name := n, e := ax } .empty
+        else decls := decls ++ [Core.Decl.recFuncBlock [f.toFunc] .empty]
+      | .procedure p => decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) p.md]
+      if lastFunc == some i then
+        decls := decls ++ axioms
     let core : Core.Program := { decls }
     if let .error e := Core.Transform.run core
         (Core.rejectMarkerLabels "the lowering of Cortex to Core" Core.externalAssumePrefix) then

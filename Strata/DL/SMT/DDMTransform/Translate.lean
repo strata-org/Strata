@@ -123,11 +123,9 @@ private def translateFromTermPrim (t:SMT.TermPrim):
     return (.qual_identifier smtProv
       (.qi_ident smtProv (.iden_indexed smtProv bvty (smtAnn #[val]))))
   | .string s =>
-    -- Keep the AST value unchanged. The formatter owns the concrete SMT-LIB
-    -- spelling. Validation can fail, so unsupported strings remain on the
-    -- `Except` path instead of being sent to the solver.
-    SMT.StringLit.validate s
-    return .spec_constant_term smtProv (.sc_str smtProv s)
+    -- The formatter owns the concrete SMT-LIB spelling. The AST holds a Lean `String`, so a
+    -- surrogate travels as its stand-in (`StringLit.toCarrier`); every SmtStr has a spelling.
+    return .spec_constant_term smtProv (.sc_str smtProv (SMT.StringLit.toCarrier s))
 
 -- List of SMTSort to Array.
 private def translateFromSMTSortList (l: List (SMTSort Provenance)):
@@ -409,7 +407,10 @@ where
       | .sc_numeral_neg _ n => return .prim (.int (-(n : Int)))
       | .sc_decimal _ d     => return .prim (.real d)
       | .sc_decimal_neg _ d => return .prim (.real { d with mantissa := -d.mantissa })
-      | .sc_str _ s         => return .prim (.string s)
+      | .sc_str _ s         =>
+        let some s := SMT.StringLit.ofCarrier? s
+          | throw s!"string literal has a code point at or above U+30000"
+        return .prim (.string s)
     | .qual_identifier _ qi =>
       match resolveQI qi with
       | some ("true", _, _)  => return .prim (.bool true)

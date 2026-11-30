@@ -659,8 +659,8 @@ theorem StoreSafe.readValues {σ : Store} {xs vs} (hs : StoreSafe f h σ)
 
 /-- Copying the globals back from a store of safe references keeps a store of safe
 references. -/
-private theorem StoreSafe.globalsBack {Γ : UnorderedProgram} {σ σE σ' : Store}
-    (hs : StoreSafe f h σ) (hE : StoreSafe f h σE) (hg : GlobalsBack Γ f σ σE σ') :
+private theorem StoreSafe.globalsBack {Γ : UnorderedProgram} {p : Procedure} {σ σE σ' : Store}
+    (hs : StoreSafe f h σ) (hE : StoreSafe f h σE) (hg : GlobalsBack Γ f p σ σE σ') :
     StoreSafe f h σ' :=
   have ⟨_, hr, hu⟩ := hg
   hs.updateStates hu (hE.readValues hr)
@@ -787,7 +787,7 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (motive_4 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_5 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_6 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
   · rintro s c s' evs hev hw ⟨hf, hs, hc⟩
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
     refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, trivial⟩
@@ -799,27 +799,31 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     exact ⟨⟨rfl, (hs.mono hg).updateState hu fun _ => .inr hn.2.1,
       fun r d hd o w ho hr => (hc r d hd o w ho (read_newObj hm hn hd ho hr)).mono hg⟩, hg,
       trivial⟩
-  · rintro s x obj r md v d w σ' - ha hd hr hu ⟨rfl, hs, hc⟩
+  · rintro s x obj r md v d w σ' - ha hd hr - hu ⟨rfl, hs, hc⟩
     exact ⟨⟨rfl, hs.updateState hu (hc r d hd v w (allocated_typed ha).2 hr), hc⟩,
       AllocGrows.refl, trivial⟩
   · rintro s obj r rhs md v w d h' - ha - hsw hd hw hwr ⟨rfl, hs, hc⟩
     obtain ⟨hh, hv⟩ := allocated_typed ha
     have hg := allocGrows_write hm hd hh hv hw hwr
     exact ⟨⟨rfl, hs.mono hg, heapClosed_write hm hd hh hv hw hwr hsw hc⟩, hg, trivial⟩
-  · rintro s x obj ty md v t mty σ' - - - hu ⟨rfl, hs, hc⟩
+  · rintro s x obj ty md v t mty σ' - - - - hu ⟨rfl, hs, hc⟩
     exact ⟨⟨rfl, hs.updateState hu (safeRef_ofBool _), hc⟩, AllocGrows.refl, trivial⟩
   · rintro s e md v - hv ⟨rfl, hs, hc⟩
     exact ⟨⟨rfl, hs, hc⟩, AllocGrows.refl, hv⟩
   · exact fun _ ih => ih
   · exact fun _ _ _ ih => ih
-  · rintro s lhs n args md p σ₀ evs sE outs σL σ' - - hσ₀ - - hrd - hup hgb ih ⟨rfl, hs, hc⟩
+  · rintro s lhs n args md p σ₀ evs sE outs σL σ' - - - hσ₀ - - hrd - hup hgb ih ⟨rfl, hs, hc⟩
     obtain ⟨⟨-, hsE, hcE⟩, hg⟩ := ih ⟨rfl, hσ₀, hc⟩
     exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hsE.readValues hrd)).globalsBack hsE hgb, hcE⟩,
       hg, trivial⟩
-  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - hσ₀ - - hgb hrd - hup ih ⟨rfl, hs, hc⟩
+  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - - hσ₀ - - hgb hrd - hup ih ⟨rfl, hs, hc⟩
     obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀, hc⟩
     exact ⟨⟨rfl, ((hs.mono hg).globalsBack hsE hgb).updateStates hup (hsE.readValues hrd), hcE⟩,
       hg, hv⟩
+  · rintro s lhs n args md p σ₀ σ₁ outs σL σ' h' - - - - - - - hg hs₁ hcl - hrd - hup hgb
+      ⟨rfl, hs, -⟩
+    exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hs₁.readValues hrd)).globalsBack hs₁ hgb, hcl⟩,
+      hg, trivial⟩
   · rintro p b s₀ evs sE - - ih hs
     obtain ⟨hsE, hg⟩ := ih hs
     exact ⟨hsE, hg.1 _ rfl _ rfl⟩

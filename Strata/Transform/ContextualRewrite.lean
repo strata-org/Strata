@@ -50,6 +50,9 @@ A point that no state reaches has every fact, so its goals become `true`: after 
 assumption the engine finds contradictory with the facts before it, and after an `exit`.
 
 A procedure whose body is a control-flow graph, and an abstract one, are left as they are.
+The walk rewrites every goal and assumption of a body, so a body whose expressions have more
+than `maxBodySize` nodes in all, each tree counted in full, is walked with the engine off:
+nothing is learned, and only the goals no state reaches are replaced.
 
 The phase records these statistics:
 
@@ -60,12 +63,60 @@ The phase records these statistics:
 * `ContextualRewrite.budgetExhausted`: the number of goals not replaced whose rewriting ran
   out of steps;
 * `ContextualRewrite.skippedLarge`: the number of goals, assumptions, conditions and ground
-  axioms left alone because their trees have more than `maxTreeSize` nodes.
+  axioms left alone because their trees have more than `maxTreeSize` nodes, and of procedure
+  bodies walked with the engine off because their expressions have more than `maxBodySize`
+  nodes in all.
 
 ## Correctness
 
-The phase is model-preserving: a goal is replaced by `true` only where it is `true`
-(`Core.contextualRewritePhase`). -/
+The main theorems, in `ContextualRewriteCorrect`, are about one structured procedure body at
+a time, over Core's event semantics, for a body that makes no call. The phase requires
+`noCalls`, which justifies this: the walk handles calls, forgetting what a call writes back
+and assuming nothing about the callee, but the phase rewrites the callees' bodies too, so a
+theorem about bodies with calls would read runs under a table of procedures that relates
+each callee to its rewrite.
+
+* `contextualRewritePhase_overapproximates`: the rewritten body over-approximates the traces
+  of the original, and conversely, event for event up to the first assumption that fails, in
+  the form of `Specification.OverapproximatesTracesUptoWhen`;
+* `contextualRewritePhase_assertValid`: the phase preserves assertion validity
+  (`Specification.AssertValidityPreservedWhen`): an assertion valid on the traces of the
+  rewritten body, from the entries a predicate admits, is valid on those of the original from
+  the same entries, where its goals have values;
+* `contextualRewritePhase_validOnTracesVerifier`: where the original's goals have values,
+  the traces correspond by a relation that carries validity back, so the generic verifier
+  lemma of `Specification` applies, and the phase composes with the results of the other
+  phases stated that way;
+* `contextualRewrite_triple`: a Core Hoare triple proved on the rewritten body holds of the
+  original, where its goals have values;
+* `contextualRewritePhase_assertSatisfiable`: for bug finding, an assertion satisfiable on the
+  traces of the rewritten body is satisfiable on those of the original, where its goals have
+  values;
+* `contextualRewritePhase_decls`, `contextualRewritePhase_lemma`: the output keeps every
+  declaration, in order, but for procedure bodies and lemma goals, and the new goal of a lemma
+  has the old goal's value in every model of the function table where the ground axioms
+  declared before it hold.
+
+The hypotheses are assumed, with reasons the module doc of `ContextualRewriteCorrect` gives;
+none is proved from the rest of the repository:
+
+* facts about the program's function table (`FactoryFacts`), which depend on what type
+  checking and the earlier phases put in the transform state's factory;
+* well-formed, fully annotated expressions, which type checking and `typeAnnotated` give,
+  and a body that makes no call, which `noCalls` gives;
+* an entry whose model is one of the function table (`ModelOf`) where the ground axioms
+  hold. This is what the solver provides. It does not follow from the repository's
+  specification of procedure entries (`ProcEntryEnv`), whose function table is built from
+  the declarations before the procedure, datatype functions included, but not the functions
+  declared after it or the copies and functions earlier phases add, and which gives the
+  axioms only as evaluating to `true`, without their annotations. The datatype testers mean
+  what they say in every such model, by their generated evaluators;
+* the gate of Core's semantics at the entry;
+* for validity and bug finding, that the goals have values where runs reach them with their
+  assumptions holding (`GoalsHaveValues`): a statement about runs, not about the program text.
+
+The engine's theorems are listed in `ContextualRewrite.Engine`; that of the statement walk is
+`stepStmts_correspond` (`ContextualRewrite.WalkCorrect`). -/
 
 namespace Core.ContextualRewrite
 
@@ -85,7 +136,8 @@ inductive Stats where
   /-- Goals not replaced whose rewriting ran out of steps. -/
   | budgetExhausted
   /-- Goals, assumptions, conditions and ground axioms left alone because their trees are
-      larger than `maxTreeSize`. -/
+      larger than `maxTreeSize`, and bodies walked with the engine off because their
+      expressions are larger than `maxBodySize` in all. -/
   | skippedLarge
 
 #derive_prefixed_toString Stats "ContextualRewrite"
@@ -283,15 +335,46 @@ def bodyDeclaredVars : Imperative.Body Expression Command → List CoreIdent
   | .structured ss _ => Block.definedVars ss false
   | .cfg .. | .abstract => []
 
+/-- The most nodes the trees of the expressions of a procedure body may have in all for the
+    engine to work on the body. The walk rewrites each goal and assumption, so its work grows
+    with that number; a body with more is walked with the engine off (`Env.forExprs`). -/
+def maxBodySize : Nat := 20 * maxTreeSize
+
+/-- Whether the trees of `es` have more than `maxBodySize` nodes in all. It visits at most
+    `maxBodySize + 1` nodes, however much the terms share. -/
+def exprsTooLarge (es : List Expression.Expr) : Bool :=
+  es.foldl (fun n e => expandedLeft {} n e) (maxBodySize + 1) == 0
+
+/-- `env` for a body whose expressions are `es`: `env` with the engine off when their trees
+    are too large (`exprsTooLarge`). With the engine off nothing is learned and no goal is
+    rewritten, so only the goals no state reaches, such as those after an `exit`, are
+    replaced. -/
+def Env.forExprs (env : Env Theories) (es : List Expression.Expr) : Env Theories :=
+  if exprsTooLarge es then { env with enabled := false } else env
+
+/-- `Env.forExprs`, counting a body walked with the engine off in
+    `ContextualRewrite.skippedLarge`. -/
+def envForExprs (env : Env Theories) (es : List Expression.Expr) : WalkM (Env Theories) :=
+  if exprsTooLarge es then do
+    modify fun c => { c with skippedLarge := c.skippedLarge + 1 }
+    return { env with enabled := false }
+  else return env
+
+/-- The expressions of the statements `ss`, at any depth. -/
+def stmtsExprs (ss : List Statement) : List Expression.Expr :=
+  (Statements.collectExprsInto #[] ss).toList
+
 /-- Rewrite the goals of `proc`'s body under the facts `fs`. A parameter, or a variable the
     body declares (`bodyDeclaredVars`), may share its name with a variable an axiom
     constrains; the axiom says nothing about it, so the facts that mention it are dropped
-    first. A body that is a control-flow graph, and an abstract one, are left as they are. -/
+    first. A body whose expressions are too large (`exprsTooLarge`) is walked with the engine
+    off. A body that is a control-flow graph, and an abstract one, are left as they are. -/
 def rewriteProc (env : Env Theories) (fs : Facts) (proc : Procedure) : WalkM Procedure := do
   let fs := fs.forget
     (proc.header.inputs.keys ++ proc.header.outputs.keys ++ bodyDeclaredVars proc.body)
   match proc.body with
   | .structured ss opq =>
+    let env ← envForExprs env (stmtsExprs ss)
     let (ss', _, _) ← stepStmts env fs ss none false
     return { proc with body := .structured ss' opq }
   | .cfg .. | .abstract => return proc

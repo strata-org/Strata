@@ -215,7 +215,7 @@ def ContractWFMode.ofString? : String → Option ContractWFMode
     bodies to CFGs, after eliminating their loops, and also accept CFG bodies, which the legacy
     symbolic evaluator and `wp` reject. `uwp` and `usp` are not yet proved sound (see the
     transforms documentation), so they run only when selected. Symbolic execution also handles
-    an acyclic CFG body. `wp` comes first, so it is the `Inhabited` default. -/
+    a CFG body, whose loops it cuts at their headers (`cfgLoopElim`). `wp` comes first, so it is the `Inhabited` default. -/
 inductive VCGenMode where
   | wp
   | symbolic

@@ -372,9 +372,9 @@ private theorem stepEngE_replay {R : ChoiceRecord P} (cfg : ReplayCfg P) {F : P.
 /-- With the stop hook off, a fuel-monotone bounded evaluator, and a choice record
     whose values pass `choose`'s checks, an engine-realizable run out of the abstraction of a
     tracked denoting configuration `c`, ending at a configuration the driver stops at, is
-    performed by a `ReplayM` run of `runInterp baseStepCmd` at every sufficiently large fuel,
-    consuming exactly an oracle segment `os` and recording runtime events `revs` that stand for
-    the run's events, reaching a configuration that denotes the run's final one. -/
+    performed by a `ReplayM` run of `runInterp.go baseStepCmd` at every sufficiently large bound
+    and fuel, consuming exactly an oracle segment `os` and recording runtime events `revs` that
+    stand for the run's events, reaching a configuration that denotes the run's final one. -/
 private theorem runEngE_replay {R : ChoiceRecord P} (cfg : ReplayCfg P) {F : P.Factory}
     (hcfg : cfg.interruptOn = fun _ => none)
     (hMono : BoundedEvalMono P)
@@ -383,8 +383,8 @@ private theorem runEngE_replay {R : ChoiceRecord P} (cfg : ReplayCfg P) {F : P.F
       c.Tracked → c.Denoting F → StepEngStarE P R (c.abs F) evs final → Config.Done final →
       ∃ (f0 : Nat) (os : List P.Expr) (final' : IConfig P (Cmd P)) (revs : List (IEvent P)),
         final'.Denotes F final ∧ revs.map (REvent.abs F) = evs ∧
-        ∀ fuel, f0 ≤ fuel → ∀ (rest u : List P.Expr) (t : List (IEvent P)),
-          replayRun (runInterp (baseStepCmd (m := ReplayM P)) fuel c) cfg
+        ∀ bound fuel, f0 ≤ bound → f0 ≤ fuel → ∀ (rest u : List P.Expr) (t : List (IEvent P)),
+          replayRun (runInterp.go (baseStepCmd (m := ReplayM P)) bound fuel c) cfg
               { remaining := os ++ rest, usedRev := u, traceRev := t }
             = (.ok final', { remaining := rest, usedRev := os.reverse ++ u,
                              traceRev := revs.reverse ++ t }) := by
@@ -393,19 +393,19 @@ private theorem runEngE_replay {R : ChoiceRecord P} (cfg : ReplayCfg P) {F : P.F
   induction h generalizing c with
   | refl =>
     subst hx
-    exact ⟨0, [], c, [], ⟨hd, ht, rfl⟩, rfl, fun _ _ rest u t => by
-      simp [runInterp_of_abs_done _ _ hdone, replayRun_pure]⟩
+    exact ⟨0, [], c, [], ⟨hd, ht, rfl⟩, rfl, fun _ _ _ _ rest u t => by
+      simp [runInterp.go_of_abs_done _ _ _ hdone, replayRun_pure]⟩
   | step _ _ _ _ _ hs _ ih =>
     subst hx
     obtain ⟨a, os1, c1, r1, ha, hd1, ht1, hr1, h1⟩ :=
       stepEngE_replay cfg hcfg hMono hvalid _ _ _ ht hd hs
     obtain ⟨b, os2, cf, r2, hf, hr2, h2⟩ := ih c1 ht1 hd1 hdone ha
     refine ⟨a + b + 1, os1 ++ os2, cf, r1 ++ r2, hf, by simp [hr1, hr2],
-      fun | 0, _ => by omega | k + 1, _ => fun rest u t => ?_⟩
+      fun | _, 0, _, _ => by omega | bound, k + 1, _, _ => fun rest u t => ?_⟩
     have hnd := IConfig.not_done_of_abs hs.not_done'
-    rw [runInterp_succ_nonterminal _ _ _ hnd.1 hnd.2, replayRun_bind, List.append_assoc,
-      h1 (k + 1) (by omega)]
-    simp [h2 k (by omega)]
+    rw [runInterp.go_succ_nonterminal _ _ _ _ hnd.1 hnd.2, replayRun_bind, List.append_assoc,
+      h1 bound (by omega)]
+    simp [h2 bound k (by omega) (by omega)]
 
 /-- **`RunInterpComplete` for the replay observation**, nondeterministic programs included: given a
     fuel-monotone bounded evaluator, every engine-realizable run to a configuration the
@@ -420,7 +420,7 @@ theorem runInterp_complete_replay_spec :
   obtain ⟨f0, os, final', revs, hf, hr, H⟩ :=
     runEngE_replay {} rfl hMono hvalid _ _ _ ht hd hrun hdone
   exact ⟨f0, {}, { remaining := os ++ [], usedRev := [], traceRev := [] }, _, final', revs, rfl,
-    H f0 (Nat.le_refl _) [] [] [], hf, by simp [obsReplay], hr⟩
+    H f0 f0 (Nat.le_refl _) (Nat.le_refl _) [] [] [], hf, by simp [obsReplay], hr⟩
 
 end Instances
 
