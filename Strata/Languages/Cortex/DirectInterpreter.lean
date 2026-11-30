@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.Heap
 public import Strata.Languages.Cortex.Module
+public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Core.Factory
 public import Strata.Languages.Cortex.FloatFactory
 public import Strata.Languages.Core.Program
@@ -459,7 +460,8 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
   match (ty : LTy) with
   | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Core.Expression.Expr)
   | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr)
-  | .forAll [] (.tcons "string" []) => some (.const Core.valueLoc (.strConst "") : Core.Expression.Expr)
+  | .forAll [] (.tcons "string" []) =>
+    some (.const Core.valueLoc (.strConst Strata.SmtStr.empty) : Core.Expression.Expr)
   | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
   | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
   | t@(.forAll [] (.tcons n [])) =>
@@ -601,11 +603,14 @@ instance : Effects HostM where
   | .ok (c', (t, _)) => .ok (c', t)
   | .error e => .error e
 
+/-- The factory of the program's datatypes, registered by groups of mutually recursive ones
+(`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` registers them, over Core's functions
+and the floating-point ones. A datatype name declared twice is refused. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
   let F ← Lambda.Factory.addFactory Core.Factory FloatFactory.factory
-  prog.datatypes.foldlM (init := F) fun F d => do
-    let bf ← Lambda.genBlockFactory (T := Core.CoreLParams) [d]
-    Lambda.Factory.addFactory F bf
+  let gs ← (Ordering.checkedDatatypeGroups prog.datatypes).mapError Strata.Message.fromString
+  gs.foldlM (init := F) fun F g => do
+    Lambda.Factory.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
 
 
 def isEntry (p : Procedure) : Bool :=

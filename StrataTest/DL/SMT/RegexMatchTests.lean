@@ -17,7 +17,10 @@ namespace Strata.SMT.Regex.Tests
 
 open Re
 
-private def s (x : String) : Re := .str x.toList
+/-- Every string literal below is in SMT-LIB's alphabet, so `ofString!` is exact. -/
+local instance : Coe String SmtStr := ⟨SmtStr.ofString!⟩
+
+private def s (x : String) : Re := .str (x.toList.map Char.toNat)
 
 private def noFinalPeriod : Re := .comp (.cat .all (s "."))
 
@@ -66,7 +69,7 @@ private def okChars : Re :=
 #guard matches? (.inter (.star .allChar) (.comp (s "x"))) "x" == some false
 #guard matches? .allChar "é" == some true
 #guard matches? .allChar "" == some false
-#guard matches? (.range 'a' 'z') "" == some false
+#guard matches? (.range 'a'.toNat 'z'.toNat) "" == some false
 #guard matches? (s "a") "" == some false
 #guard matches? (.cat .all (s "a")) "" == some false
 #guard matches? (.cat .all .all) "" == some true
@@ -96,7 +99,7 @@ on strings of 5,000 characters without reaching `maxSize`. -/
 
 /-- The derivative of `r` by `str`, one character at a time. -/
 private def derivs (r : Re) (str : String) : Re :=
-  str.toList.foldl (fun r c => (r.derivNullable c).1) r
+  str.toList.foldl (fun r c => (r.derivNullable c.toNat).1) r
 
 private def run (n : Nat) (x : String) : String :=
   String.join (List.replicate n x)
@@ -139,7 +142,7 @@ private def fromLast (k : Nat) : Re :=
 The derivative of `stars 200` by `a` copies each suffix and exceeds
 `maxSize`. -/
 
-#guard (matches? .all (String.singleton (Char.ofNat 0x30000))).isNone
+#guard SmtStr.ofString? (String.singleton (Char.ofNat 0x30000)) == Option.none
 -- `0x2FFFF` itself is in the alphabet.
 #guard matches? .all (String.singleton (Char.ofNat 0x2FFFF)) == some true
 

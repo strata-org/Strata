@@ -41,7 +41,11 @@ it does without the export, and the log has no line for it:
 - a `cover`: it asks whether its condition can be reached, which a proof of
   validity does not show;
 - a check Strata decides without the solver (by evaluation, or because its path
-  is already known to be contradictory);
+  is already known to be contradictory), such as a goal contextual rewriting
+  replaced by `true`. In `--vc-directory` such a check gets no file without
+  `--no-solve`, and a file with no `check-sat` with it; a `--phases` order
+  without `contextualRewrite` gives a goal that phase would prove a full
+  query;
 - a check whose query Strata cannot encode for the solver and reports as an
   encoding error;
 - on the incremental walk (see "The incremental backend"), a check whose solver

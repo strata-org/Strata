@@ -203,7 +203,7 @@ partial def Expr.toCore : Expr → Cortex.Expr
   | .var n => mkFvar n
   | .int i => intLit i
   | .bool b => if b then tt else ff
-  | .str s => .const Core.valueLoc (.strConst s)
+  | .str s => Core.strLitExpr Core.valueLoc s
   | .bv w v => .const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v))
   | .op n [] => mkOp n
   | .op n args => mkCall n (args.map Expr.toCore)
@@ -368,6 +368,10 @@ def Program.checkCallArities (p : Program) : Except String Unit := do
 def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "composite" (p.composites.map (·.name))
   checkUnique "constrained type" (p.constrained.map (·.name))
+  -- Classes and constrained types share one namespace of types: the composite lowering turns each
+  -- class into a constrained type of its name.
+  if let some c := p.constrained.find? fun c => p.composites.any (·.name == c.name) then
+    throw s!"the constrained type '{c.name}' has the name of a composite"
   checkUnique "procedure" (p.procedures.map (·.name))
   checkUnique "global" (p.globals.map (·.name))
   let composites := p.composites.map fun c =>

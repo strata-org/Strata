@@ -85,6 +85,7 @@ func Str.ToCode :  ((x : string)) → int;
 func Str.FromCode :  ((x : int)) → string;
 func Str.FromInt :  ((x : int)) → string;
 func Str.ToInt :  ((x : string)) → int;
+func $Str.OutsideAlphabet :  ((x : (Sequence int))) → string;
 func Re.All :  () → regex;
 func Re.AllChar :  () → regex;
 func Re.Range :  ((x : string) (y : string)) → regex;

@@ -63,6 +63,8 @@ four-digit escape: 1 pair(s) [(s@1, "a\u{e9}b")]
 NUL              : 1 pair(s) [(s@1, "a\u{0}b")]
 newline escape   : 1 pair(s) [(s@1, "a\u{a}b")]
 two pairs        : 2 pair(s) [(s@1, "a\u{e9}b"), (t@1, "a\u{22}b")]
+surrogate        : 1 pair(s) [(s@1, "a\u{d800}b")]
+surrogate, 4-digit: 1 pair(s) [(s@1, "a\u{dfff}b")]
 -/
 #guard_msgs in
 #eval do
@@ -76,6 +78,8 @@ two pairs        : 2 pair(s) [(s@1, "a\u{e9}b"), (t@1, "a\u{22}b")]
   probe "NUL              " "((s@1 \"a\\u{0}b\"))"
   probe "newline escape   " "((s@1 \"a\\u{a}b\"))"
   probe "two pairs        " "((s@1 \"a\\u{e9}b\") (t@1 \"a\"\"b\"))"
+  probe "surrogate        " "((s@1 \"a\\u{d800}b\"))"
+  probe "surrogate, 4-digit" "((s@1 \"a\\udfffb\"))"
 
 /-! ### Raw backslashes in solver responses
 
@@ -128,8 +132,6 @@ short \u         : unreadable
 above the alphabet: unreadable
 raw above alphabet: unreadable
 above Unicode    : unreadable
-surrogate        : unreadable
-surrogate, 4-digit: unreadable
 z3 sign-extended : unreadable
 lone quote       : unreadable
 unterminated pipe: unreadable
@@ -149,8 +151,6 @@ unterminated pipe: unreadable
   probe "raw above alphabet" <|
     "((s@1 \"a" ++ String.ofList [Char.ofNat 0x30000] ++ "b\"))"
   probe "above Unicode    " "((s@1 \"a\\u{110000}b\"))"
-  probe "surrogate        " "((s@1 \"a\\u{d800}b\"))"
-  probe "surrogate, 4-digit" "((s@1 \"a\\udfffb\"))"
   probe "z3 sign-extended " "((s@1 \"h\\u{ffffffc3}\\u{ffffffa9}\"))"
   probe "lone quote       " "((s@1 \"))"
   probe "unterminated pipe" "((|s@1 \"ab\"))"

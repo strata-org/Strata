@@ -53,6 +53,13 @@ info: exist () "" (some (LMonoTy.tcons "int" []))
 #guard_msgs in
 #check esM[(∃ (int): %0 == #5)]
 
+-- A string literal must be in SMT-LIB's string alphabet, as with `smtstr!`.
+/--
+error: the string literal "«𰀀»" has a code point at or above 0x30000, outside SMT-LIB's string alphabet
+-/
+#guard_msgs in
+#check esM[#«𰀀»]
+
 /--
 info: fvar () { name := "x", metadata := () }
   (some (LMonoTy.tcons "bool" [])) : LExpr { Metadata := Unit, IDMeta := Unit }.mono

@@ -62,7 +62,7 @@ class InterpEffects (P : PureExpr) [InterpLang P] (m : Type → Type) where
   branch [MonadExcept StopReason m] (factory : InterpLang.RFactory P) (store : RStore P)
       (value : P.Expr) : m Bool := throw .expressionWasNotBoolean
 
-/-- A monadic per-command stepper: given the current fuel and `Env`, it produces the
+/-- A monadic per-command stepper: given a fuel and an `Env`, it produces the
     configuration the command *becomes*, emitting events and signalling "cannot
     continue" through the monad's error channel (no result `Option`).  Returning an
     `IConfig` rather than a store leaves room for a stepper that splices a callee body
@@ -235,25 +235,25 @@ def stepInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLan
       let inner' ← stepInterp stepCmd fuel inner
       return .block label (frame.record inner.levelCmd?) inner'
 
-/-- Fuel-bounded driver: iterate `stepInterp` until a terminal/exiting
-    configuration or out of fuel.  Out of fuel with a non-terminal configuration
-    throws `replayFuelExhausted`.
-
-    The single `fuel` argument is the decreasing measure *and* the bound each step
-    hands to `InterpLang.boundedEval`. -/
-def runInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
+/-- Fuel-bounded driver: iterate `stepInterp`, each step at `fuel`, until a terminal/exiting
+    configuration or `fuel` runs out.  Out of fuel with a non-terminal configuration
+    throws `replayFuelExhausted`. -/
+abbrev runInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     [CmdDefs P CmdT] [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    (stepCmd : StepCmdM P CmdT m) :
-    Nat → IConfig P CmdT → m (IConfig P CmdT)
-  | fuel, cfg =>
-    match cfg with
-    | .terminal _ | .exiting _ _ => pure cfg
-    | _ =>
-      match fuel with
-      | 0 => throw .replayFuelExhausted
-      | fuel + 1 => do
-        let next ← stepInterp stepCmd (fuel + 1) cfg
-        runInterp stepCmd fuel next
+    (stepCmd : StepCmdM P CmdT m) (fuel : Nat) (cfg : IConfig P CmdT) : m (IConfig P CmdT) :=
+  go fuel cfg
+where
+  /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
+  go : Nat → IConfig P CmdT → m (IConfig P CmdT)
+    | n, cfg =>
+      match cfg with
+      | .terminal _ | .exiting _ _ => pure cfg
+      | _ =>
+        match n with
+        | 0 => throw .replayFuelExhausted
+        | n + 1 => do
+          let next ← stepInterp stepCmd fuel cfg
+          go n next
 
 end -- public section
 

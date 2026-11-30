@@ -1013,4 +1013,84 @@ info: invalid Cortex program: 'dec': postcondition label 'ensures_0' is also the
   { q with body := q.body.map fun b => { b with blocks := b.blocks.map fun blk =>
     { blk with cmds := .assert "ensures_0" (.bool true) none default :: blk.cmds } } } }
 
+-- The lowering to Core runs the type checker after `LowerDynamic` (`typeCheckPass`), so it
+-- refuses a variable declared at two types, here `x` in two branches, as the interpreter does.
+meta def twoTypes : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [{ proc "main" (at_ 190) [] with
+      body := some { entry := "b0", handlers := [], blocks := [
+        blk "b0" [.init "c" .bool none (at_ 191)] (.condGoto (.var "c") "b1" "b2" (at_ 191)),
+        blk "b1" [.init "x" .int none (at_ 192),
+                  .assert "zero" (.eq (.var "x") (.int 0)) none (at_ 192)] (.finish (at_ 193)),
+        blk "b2" [.init "x" .bool none (at_ 194), .assert "set" (.var "x") none (at_ 194)]
+          (.finish (at_ 195))] } }] }
+
+/--
+info: Cortex lowering failed: TypeCheck: procedure main: variable x is declared with the types int and bool
+-/
+#guard_msgs in
+#eval typeCheck twoTypes
+
+/-- The operators of an expression, each with its type annotation. -/
+meta partial def annotatedOps :
+    Lambda.LExpr Core.CoreLParams.mono → List (String × Option Lambda.LMonoTy)
+  | .op _ o ty => [(o.name, ty)]
+  | .app _ a b | .eq _ a b => annotatedOps a ++ annotatedOps b
+  | .ite _ c t e => annotatedOps c ++ annotatedOps t ++ annotatedOps e
+  | .abs _ _ _ b => annotatedOps b
+  | .quant _ _ _ _ tr b => annotatedOps tr ++ annotatedOps b
+  | _ => []
+
+/-- Each operator of the body of the procedure `name` of the program that the route to Core
+lowers `p` to, with its type annotation. -/
+meta def routeOps (p : Wire.Program) (name : String) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex p)
+  let .ordered q ← IO.ofExcept (runPasses loweringPasses (.unordered m))
+    | throw (IO.userError "the lowering passes gave an unordered program")
+  for d in q.decls do
+    if let .procedure pr := d then
+      if pr.name == name then
+        for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
+          let exprs := blk.cmds.flatMap LowerGlobals.cmdExprs ++ LowerGlobals.transferExprs blk.transfer
+          for (o, ty) in exprs.flatMap annotatedOps do
+            let ty := match ty with | some t => toString (Std.format t) | none => "none"
+            IO.println s!"{o} : {ty}"
+
+-- The wire format builds every operator without an annotation; on the route to Core each one,
+-- also those of the checks of `int32` that `LowerCTE` adds, has its type.
+/--
+info: Bool.And : (arrow bool (arrow bool bool))
+Int.Le : (arrow int (arrow int bool))
+Int.Le : (arrow int (arrow int bool))
+Int.Lt : (arrow int (arrow int bool))
+Int.Add : (arrow int (arrow int int))
+Bool.And : (arrow bool (arrow bool bool))
+Int.Le : (arrow int (arrow int bool))
+Int.Le : (arrow int (arrow int bool))
+Int.Ge : (arrow int (arrow int bool))
+-/
+#guard_msgs in
+#eval routeOps program "loop"
+
+/-- Each operator of the postconditions of the procedure `name` of the program that the route
+to Core lowers `p` to, with its type annotation. -/
+meta def routePostOps (p : Wire.Program) (name : String) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex p)
+  let .ordered q ← IO.ofExcept (runPasses loweringPasses (.unordered m))
+    | throw (IO.userError "the lowering passes gave an unordered program")
+  for d in q.decls do
+    if let .procedure pr := d then
+      if pr.name == name then
+        for post in pr.ensures do
+          for (o, ty) in annotatedOps post.cond do
+            let ty := match ty with | some t => toString (Std.format t) | none => "none"
+            IO.println s!"{post.label}: {o} : {ty}"
+
+-- The checker annotates the postconditions too: the operators of `dec`'s `below` and `wrong`.
+/--
+info: below: Int.Lt : (arrow int (arrow int bool))
+-/
+#guard_msgs in
+#eval routePostOps ensuresProgram "dec"
+
 end Cortex.WireTest

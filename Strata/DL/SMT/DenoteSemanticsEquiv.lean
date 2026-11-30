@@ -62,9 +62,9 @@ private theorem dsget_int (sctx) (h) (sdi) :
     (denoteSort sctx (.prim .int)).get h sdi = Int := by
   rfl
 
-/-- `denoteSort` at the `string` primitive sort evaluates to `String`. -/
+/-- `denoteSort` at the `string` primitive sort evaluates to `SmtStr`. -/
 private theorem dsget_str (sctx) (h) (sdi) :
-    (denoteSort sctx (.prim .string)).get h sdi = String := by
+    (denoteSort sctx (.prim .string)).get h sdi = Strata.SmtStr := by
   rfl
 
 /-- `denoteSort` at the `bitvec n` primitive sort evaluates to `BitVec n`. -/
@@ -80,7 +80,7 @@ private theorem dsget_bv (sctx) {n : Nat} (h) (sdi) :
 def DenoteTValType : TermType → Type
   | .prim .bool        => Prop
   | .prim .int         => Int
-  | .prim .string      => String
+  | .prim .string      => Strata.SmtStr
   | .prim (.bitvec n)  => BitVec n
   | _                  => PUnit
 

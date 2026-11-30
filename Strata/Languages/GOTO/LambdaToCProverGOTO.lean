@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.GOTO.Expr
 import Strata.Languages.Core.CoreOp
+import Strata.Languages.Core.Factory
 public import Strata.DL.Lambda.LExprT
 
 public section
@@ -138,7 +139,13 @@ def fnToGotoID (fn : String) : Except Format CProverGOTO.Expr.Identifier :=
   | .map .Update => .ok (.ternary .«with»)
   | .map .Const => .ok (.unary .ArrayOf)
   -- Everything else (strings, regex, sequences, user-defined, etc.)
-  | _ => .ok (.functionApplication fn)
+  | _ =>
+    -- A string literal outside SMT-LIB's alphabet has no Core string, so it is refused here as
+    -- the SMT encoder refuses it, rather than sent to CBMC as an undefined function.
+    if fn == Core.strOutsideAlphabetName then
+      .error f!"[fnToGotoID] a string literal with a code point at or above 0x30000 is not \
+        supported: Core's strings are SMT-LIB strings"
+    else .ok (.functionApplication fn)
 
 /-- Parse the lower bit index from a BV Extract operator. -/
 def parseBvExtractLo (fn : String) : Option Nat :=

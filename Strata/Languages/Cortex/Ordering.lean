@@ -72,6 +72,15 @@ def datatypeGroups (dts : List (LDatatype Unit)) : List (List (LDatatype Unit)) 
     | [] => none
     | ds => some ds
 
+/-- `datatypeGroups dts`, refusing a datatype name declared twice in `dts`. `datatypeGroups` keeps
+one declaration per name, so this is the one place that refuses a repeated datatype name. -/
+def checkedDatatypeGroups (dts : List (LDatatype Unit)) :
+    Except String (List (List (LDatatype Unit))) := do
+  let _ ← dts.foldlM (init := (∅ : Std.HashSet String)) fun seen d =>
+    if seen.contains d.name then throw s!"datatype {d.name} is declared twice"
+    else pure (seen.insert d.name)
+  return datatypeGroups dts
+
 def order (prog : UnorderedProgram) : Except String OrderedProgram := do
   unless prog.composites.isEmpty do throw "composites must be lowered before Ordering"
   unless prog.constrained.isEmpty do throw "constrained types must be lowered before Ordering"

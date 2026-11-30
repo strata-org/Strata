@@ -189,11 +189,15 @@ spec { ensures [copyAtInt]: j == k || r == m[j]; }
 #eval runVerify realCopyPgm
 
 /-- Verify `p` with the array theory, keeping the SMT queries, then print each verdict and
-    whether a query names a copy of `select` or `update` rather than the theory operation. -/
+    whether a query names a copy of `select` or `update` rather than the theory operation. The
+    run leaves out contextual rewriting (`pipelineWithoutContextualRewrite`), so that every goal
+    gets a query. -/
 private def runArrayTheory (p : StrataDDM.Program) : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let options := { Core.VerifyOptions.quiet with useArrayTheory := true, vcDirectory := some dir }
-    match ← (Core.verifyProgram (toCore p) (options := options)).toBaseIO with
+    let pipeline ← IO.ofExcept (Core.pipelineWithoutContextualRewrite options)
+    match ← (Core.verifyProgram (toCore p) (options := options)
+        (pipeline := some pipeline)).toBaseIO with
     | .error e => IO.println s!"verify error: {e}"
     | .ok rs =>
       for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"

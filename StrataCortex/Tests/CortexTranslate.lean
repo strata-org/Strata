@@ -587,4 +587,155 @@ info: error: Laurel to Cortex translation failed: [cannot translate Unknown type
 #guard_msgs in
 #eval do interpretReport (raisedCopies "var u := t; u := if c then u else 3")
 
+/-- A Laurel program whose datatypes `A` and `B` refer to each other, and whose datatype `Wrap`
+refers to `Inner`, declared after it. -/
+private def datatypeRefs := "
+datatype A { MkA(b: B), NilA() }
+datatype B { MkB(a: A) }
+datatype Wrap { W(t: Inner) }
+datatype Inner { I(n: int) }
+
+procedure p()
+  opaque
+{
+    var x: A := NilA();
+    var y: B := MkB(x);
+    var w: Wrap := W(I(1));
+    assert B..isMkB(y)
+};
+"
+
+-- The type checker on the route to Core registers the datatypes by groups of mutually
+-- recursive ones, in dependency order, so it accepts both references.
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval show IO Unit from do
+  let (core?, ms) := Cortex.translate {} (← parse datatypeRefs)
+  printMessages ms
+  let some core := core? | IO.println "not translated"
+  match Core.typeCheck .quiet core with
+  | .error e => IO.println s!"Core type checking failed: {e}"
+  | .ok _ => IO.println "Core type checking succeeded."
+
+/-- Mutually recursive datatypes `A` and `B` and a forward reference from `Wrap` to `Inner`, in an
+entry procedure for the interpreter. Each datatype has a constructor the interpreter can build a
+default value from. -/
+private def datatypeRefsEntry := "
+datatype A { MkA(b: B), NilA() }
+datatype B { MkB(a: A), NilB() }
+datatype Wrap { W(t: Inner), NoW() }
+datatype Inner { I(n: int) }
+
+procedure p() entry
+  opaque
+{
+    var x: A := NilA();
+    var y: B := MkB(x);
+    var w: Wrap := W(I(1));
+    assert B..isMkB(y)
+};
+"
+
+-- The interpreter registers the datatypes by the same groups as its type checker, so it runs
+-- the program over mutually recursive datatypes and a forward reference, and the assertion
+-- holds.
+#guard_msgs in
+#eval show IO Unit from do
+  match Cortex.interpretEntries (← parse datatypeRefsEntry) with
+  | .error e => IO.println s!"error: {e}"
+  | .ok outcome =>
+    printMessages outcome.diagnostics.toList
+    for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
+
+-- A datatype declared twice is refused by the type checker, on the route to Core and on the
+-- interpreter route, and by the factories of the interpreter and of the direct interpreter:
+-- `A` of `datatypeRefsEntry`, declared a second time.
+/--
+info: route to Core: TypeCheck: datatype A is declared twice
+interpreter: datatype A is declared twice
+interpreter factory: datatype A is declared twice
+direct interpreter factory: datatype A is declared twice
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let (some m, _) := Cortex.toCortex {} (← parse datatypeRefsEntry) | IO.println "not translated"
+  let m := { m with datatypes := m.datatypes ++ m.datatypes.filter (·.name == "A") }
+  match Cortex.toCoreProgram m with
+  | .error e => IO.println s!"route to Core: {e}"
+  | .ok _ => IO.println "route to Core: accepted"
+  match Cortex.TypeCheck.run m with
+  | .error e => IO.println s!"interpreter: {e}"
+  | .ok _ => IO.println "interpreter: accepted"
+  match Cortex.Interp.programFactory m with
+  | .error e => IO.println s!"interpreter factory: {e.message}"
+  | .ok _ => IO.println "interpreter factory: accepted"
+  match Cortex.DirectInterp.programFactory m with
+  | .error e => IO.println s!"direct interpreter factory: {e.message}"
+  | .ok _ => IO.println "direct interpreter factory: accepted"
+
+/-- A generic procedure `q` that calls the generic `f` with an argument built from its own `x : T`;
+`f`'s type variable is also named `T`. -/
+private def genericCall := "
+datatype Option<T> { Nothing(), Some(value: T) }
+procedure f<T>(x: T) returns (r: T) opaque { r := x };
+procedure q<T>(x: T) returns (r: bool) opaque { var b: bool := f(Option..isSome(Some(x))); r := b };
+"
+
+/-- The operators of the body of the procedure `name` of `m` after the type checker, each with its
+annotation. -/
+private partial def annotatedOps : Lambda.LExpr Core.CoreLParams.mono → List String
+  | .op _ o ty => [s!"{o.name} : {(ty.map fun t => toString (Std.format t)).getD "none"}"]
+  | .app _ a b | .eq _ a b => annotatedOps a ++ annotatedOps b
+  | .ite _ c t e => annotatedOps c ++ annotatedOps t ++ annotatedOps e
+  | .abs _ _ _ b => annotatedOps b
+  | .quant _ _ _ _ tr b => annotatedOps tr ++ annotatedOps b
+  | _ => []
+
+-- The checker renames the callee's type variables before it unifies its inputs with the
+-- arguments, so `f`'s `T` does not capture `q`'s: `Some` is typed over `q`'s `T`.
+/--
+info: Option..isSome : (arrow (Option T) bool)
+Some : (arrow T (Option T))
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let (some m, _) := Cortex.toCortex {} (← parse genericCall) | IO.println "not translated"
+  let q ← IO.ofExcept (Cortex.TypeCheck.run m)
+  for pr in q.procedures do
+    if pr.name == "q" then
+      for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
+        for c in blk.cmds do
+          for e in Cortex.LowerGlobals.cmdExprs c do
+            for o in annotatedOps e do IO.println o
+
+/-- The operators of the body of `q` in `src` after the type checker, each with its annotation. -/
+private def qOps (src : String) : IO Unit := do
+  let (some m, _) := Cortex.toCortex {} (← parse src) | IO.println "not translated"
+  let p ← IO.ofExcept (Cortex.TypeCheck.run m)
+  for pr in p.procedures do
+    if pr.name == "q" then
+      for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
+        for c in blk.cmds do
+          for e in Cortex.LowerGlobals.cmdExprs c do
+            for o in annotatedOps e do IO.println o
+
+-- An argument of the type `Option<T>` of `q`'s `T`, passed to an input of the type `Option<T>` of
+-- `f`'s `T`: the callee's type variable is bound to the caller's `T`, not the reverse.
+/-- info: Some : (arrow T (Option T)) -/
+#guard_msgs in
+#eval qOps "
+datatype Option<T> { Nothing(), Some(value: T) }
+procedure f<T>(y: Option<T>) returns (r: bool) opaque { r := true };
+procedure q<T>(x: T) returns (r: bool) opaque { var b: bool := f(Some(x)); r := b };
+"
+
+-- An argument of the type `Option<T>` of `q`'s `T`, passed to an input of `f`'s bare `T`.
+/-- info: Some : (arrow T (Option T)) -/
+#guard_msgs in
+#eval qOps "
+datatype Option<T> { Nothing(), Some(value: T) }
+procedure f<T>(y: T) returns (r: bool) opaque { r := true };
+procedure q<T>(x: T) returns (r: bool) opaque { var b: bool := f(Some(x)); r := b };
+"
+
 end Cortex.TranslateTest

@@ -59,17 +59,21 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] [
 /-- `runInterp`, also returning the fuel left when it stops and the frame `fr` recorded with the
     level command of every step taken (`ScopeFrame.record`): the frame a block context around
     the configuration holds when the configuration stops. -/
-@[expose] def runInterpFrame (stepCmd : StepCmdM P CmdT m) :
-    Nat → IConfig P CmdT → ScopeFrame P → m (IConfig P CmdT × Nat × ScopeFrame P)
-  | fuel, cfg, fr =>
-    match cfg with
-    | .terminal _ | .exiting _ _ => pure (cfg, fuel, fr)
-    | _ =>
-      match fuel with
-      | 0 => throw .replayFuelExhausted
-      | fuel + 1 => do
-        let next ← stepInterp stepCmd (fuel + 1) cfg
-        runInterpFrame stepCmd fuel next (fr.record cfg.levelCmd?)
+@[expose] def runInterpFrame (stepCmd : StepCmdM P CmdT m) (fuel : Nat) (cfg : IConfig P CmdT)
+    (fr : ScopeFrame P) : m (IConfig P CmdT × Nat × ScopeFrame P) :=
+  go fuel cfg fr
+where
+  /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
+  go : Nat → IConfig P CmdT → ScopeFrame P → m (IConfig P CmdT × Nat × ScopeFrame P)
+    | n, cfg, fr =>
+      match cfg with
+      | .terminal _ | .exiting _ _ => pure (cfg, n, fr)
+      | _ =>
+        match n with
+        | 0 => throw .replayFuelExhausted
+        | n + 1 => do
+          let next ← stepInterp stepCmd fuel cfg
+          go n next (fr.record cfg.levelCmd?)
 
 /-- Is the configuration a context whose step is the step of one inner configuration `c` that
     has not stopped, rebuilt around the result whatever it is: a sequence context `.seq c rest`, a
@@ -88,38 +92,42 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] [
     configuration, or one context around a stopped configuration, under which each step walks a
     bounded number of contexts. The run from a configuration nested `d` contexts deep then takes
     time linear in the number of steps and in `d`, also when statements follow the contexts. -/
-@[expose] def runInterpNested (stepCmd : StepCmdM P CmdT m) :
-    Nat → IConfig P CmdT → ScopeFrame P → m (IConfig P CmdT × Nat × ScopeFrame P)
-  | fuel, cfg, fr =>
-    if hn : cfg.nestedInner then
-      match cfg, hn with
-      | .seq c rest, _ => do
-        let (c', r, fr') ← runInterpNested stepCmd fuel c fr
-        if r < fuel then runInterpNested stepCmd r (.seq c' rest) fr'
-        else throw .replayFuelExhausted
-      | .block l bfr c, _ => do
-        let (c', r, bfr') ← runInterpNested stepCmd fuel c bfr
-        if r < fuel then runInterpNested stepCmd r (.block l bfr' c') fr
-        else throw .replayFuelExhausted
-      | .seqs (.seq c rest) k, _ => do
-        let (c', r, fr') ← runInterpNested stepCmd fuel c fr
-        if r < fuel then runInterpNested stepCmd r (.seqs (.seq c' rest) k) fr'
-        else throw .replayFuelExhausted
-      | .seqs x k, _ => do
-        let (x', r, fr') ← runInterpNested stepCmd fuel x fr
-        if r < fuel then runInterpNested stepCmd r (.seqs x' k) fr'
-        else throw .replayFuelExhausted
-    else
-      match cfg with
-      | .terminal _ | .exiting _ _ => pure (cfg, fuel, fr)
-      | _ =>
-        match fuel with
-        | 0 => throw .replayFuelExhausted
-        | fuel + 1 => do
-          let next ← stepInterp stepCmd (fuel + 1) cfg
-          runInterpNested stepCmd fuel next (fr.record cfg.levelCmd?)
-termination_by fuel cfg => (fuel, sizeOf cfg)
-decreasing_by all_goals first | (apply Prod.Lex.right; simp; omega) | (apply Prod.Lex.left; omega)
+@[expose] def runInterpNested (stepCmd : StepCmdM P CmdT m) (fuel : Nat) (cfg : IConfig P CmdT)
+    (fr : ScopeFrame P) : m (IConfig P CmdT × Nat × ScopeFrame P) :=
+  go fuel cfg fr
+where
+  /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
+  go : Nat → IConfig P CmdT → ScopeFrame P → m (IConfig P CmdT × Nat × ScopeFrame P)
+    | n, cfg, fr =>
+      if hn : cfg.nestedInner then
+        match cfg, hn with
+        | .seq c rest, _ => do
+          let (c', r, fr') ← go n c fr
+          if r < n then go r (.seq c' rest) fr'
+          else throw .replayFuelExhausted
+        | .block l bfr c, _ => do
+          let (c', r, bfr') ← go n c bfr
+          if r < n then go r (.block l bfr' c') fr
+          else throw .replayFuelExhausted
+        | .seqs (.seq c rest) k, _ => do
+          let (c', r, fr') ← go n c fr
+          if r < n then go r (.seqs (.seq c' rest) k) fr'
+          else throw .replayFuelExhausted
+        | .seqs x k, _ => do
+          let (x', r, fr') ← go n x fr
+          if r < n then go r (.seqs x' k) fr'
+          else throw .replayFuelExhausted
+      else
+        match cfg with
+        | .terminal _ | .exiting _ _ => pure (cfg, n, fr)
+        | _ =>
+          match n with
+          | 0 => throw .replayFuelExhausted
+          | n + 1 => do
+            let next ← stepInterp stepCmd fuel cfg
+            go n next (fr.record cfg.levelCmd?)
+  termination_by n cfg => (n, sizeOf cfg)
+  decreasing_by all_goals first | (apply Prod.Lex.right; simp; omega) | (apply Prod.Lex.left; omega)
 
 omit [HasBool P] [DecidableEq P.Expr] in
 /-- A frame recorded with no level command is unchanged. -/
@@ -127,13 +135,14 @@ private theorem ScopeFrame.record_none (fr : ScopeFrame P) :
     fr.record (CmdT := CmdT) none = fr := by
   cases h : fr.defined <;> simp [ScopeFrame.record, h]
 
-/-- `runInterpFrame` at successor fuel from a configuration that has not stopped takes a step. -/
-private theorem runInterpFrame_succ (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+/-- `runInterpFrame.go` at successor fuel from a configuration that has not stopped takes a step
+    at the bound. -/
+private theorem runInterpFrame_succ (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
     (cfg : IConfig P CmdT) (fr : ScopeFrame P) (hc : ¬ cfg.Done) :
-    runInterpFrame stepCmd (fuel + 1) cfg fr = (do
-      let next ← stepInterp stepCmd (fuel + 1) cfg
-      runInterpFrame stepCmd fuel next (fr.record cfg.levelCmd?)) := by
-  cases cfg <;> simp_all [runInterpFrame, IConfig.Done]
+    runInterpFrame.go stepCmd bound (fuel + 1) cfg fr = (do
+      let next ← stepInterp stepCmd bound cfg
+      runInterpFrame.go stepCmd bound fuel next (fr.record cfg.levelCmd?)) := by
+  cases cfg <;> simp_all [runInterpFrame.go, IConfig.Done]
 
 variable [LawfulMonad m]
 
@@ -156,75 +165,80 @@ private theorem stepInterp_seqs_blockCtx (stepCmd : StepCmdM P CmdT m) (fuel : N
       pure (.seqs x' k)) := by
   cases c <;> simp only [stepInterp] <;> (try split) <;> simp
 
-/-- A continuation bound to `runInterpFrame` only reads results whose fuel is at most the fuel
-    the run started with. -/
+/-- A continuation bound to `runInterpFrame.go` only reads results whose fuel left is at most
+    `fuel`. -/
 private theorem runInterpFrame_bind_le {β : Type} (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (bound fuel : Nat) :
     ∀ (c : IConfig P CmdT) (fr : ScopeFrame P) (k k' : IConfig P CmdT × Nat × ScopeFrame P → m β),
     (∀ x, x.2.1 ≤ fuel → k x = k' x) →
-    runInterpFrame stepCmd fuel c fr >>= k = runInterpFrame stepCmd fuel c fr >>= k' := by
+    runInterpFrame.go stepCmd bound fuel c fr >>= k =
+      runInterpFrame.go stepCmd bound fuel c fr >>= k' := by
   induction fuel with
   | zero =>
     intro c fr k k' h
-    cases c <;> simp_all [runInterpFrame]
+    cases c <;> simp_all [runInterpFrame.go]
   | succ fuel ih =>
     intro c fr k k' h
     by_cases hc : c.Done
-    · cases c <;> simp_all [runInterpFrame, IConfig.Done]
-    · rw [runInterpFrame_succ _ _ _ _ hc, bind_assoc, bind_assoc]
+    · cases c <;> simp_all [runInterpFrame.go, IConfig.Done]
+    · rw [runInterpFrame_succ _ _ _ _ _ hc, bind_assoc, bind_assoc]
       exact bind_congr fun _ => ih _ _ _ _ fun x hx => h x (Nat.le_succ_of_le hx)
 
-/-- A continuation bound to `runInterpFrame` from a configuration that has not stopped only reads
-    results whose fuel is below the fuel the run started with. -/
+/-- A continuation bound to `runInterpFrame.go` from a configuration that has not stopped only
+    reads results whose fuel left is below `fuel`. -/
 private theorem runInterpFrame_bind_lt {β : Type} (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
     (c : IConfig P CmdT) (fr : ScopeFrame P) (hc : ¬ c.Done)
     (k k' : IConfig P CmdT × Nat × ScopeFrame P → m β) (h : ∀ x, x.2.1 < fuel → k x = k' x) :
-    runInterpFrame stepCmd fuel c fr >>= k = runInterpFrame stepCmd fuel c fr >>= k' := by
+    runInterpFrame.go stepCmd bound fuel c fr >>= k =
+      runInterpFrame.go stepCmd bound fuel c fr >>= k' := by
   cases fuel with
-  | zero => cases c <;> simp_all [runInterpFrame, IConfig.Done]
+  | zero => cases c <;> simp_all [runInterpFrame.go, IConfig.Done]
   | succ fuel =>
-    rw [runInterpFrame_succ _ _ _ _ hc, bind_assoc, bind_assoc]
+    rw [runInterpFrame_succ _ _ _ _ _ hc, bind_assoc, bind_assoc]
     exact bind_congr fun _ =>
-      runInterpFrame_bind_le hthrow _ _ _ _ _ _ fun x hx => h x (Nat.lt_succ_of_le hx)
+      runInterpFrame_bind_le hthrow _ _ _ _ _ _ _ fun x hx => h x (Nat.lt_succ_of_le hx)
 
 /-- The run from a sequence context is the run of its inner configuration, then the run from
     the context around the configuration it stops at. -/
 private theorem runInterpFrame_seq (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (bound fuel : Nat) :
     ∀ (c : IConfig P CmdT) (rest : List (Stmt P CmdT)) (fr : ScopeFrame P),
-    runInterpFrame stepCmd fuel (.seq c rest) fr = (do
-      let (c', r, fr') ← runInterpFrame stepCmd fuel c fr
-      runInterpFrame stepCmd r (.seq c' rest) fr') := by
+    runInterpFrame.go stepCmd bound fuel (.seq c rest) fr = (do
+      let (c', r, fr') ← runInterpFrame.go stepCmd bound fuel c fr
+      runInterpFrame.go stepCmd bound r (.seq c' rest) fr') := by
   induction fuel with
   | zero =>
     intro c rest fr
-    cases c <;> simp_all [runInterpFrame]
+    cases c <;> simp_all [runInterpFrame.go]
   | succ fuel ih =>
     intro c rest fr
     by_cases hc : c.Done
-    · cases c <;> simp_all [IConfig.Done, runInterpFrame]
-    · rw [runInterpFrame_succ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ hc,
+    · cases c <;> simp_all [IConfig.Done, runInterpFrame.go]
+    · rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ _ hc,
         stepInterp_seq_notDone stepCmd _ hc rest]
       simp [ih, IConfig.levelCmd?]
 
 /-- The run from sequence contexts around a sequence context is the run of its inner
     configuration, then the run from the contexts around the configuration it stops at. -/
 private theorem runInterpFrame_seqs_seq (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (bound fuel : Nat) :
     ∀ (c : IConfig P CmdT) (rest : List (Stmt P CmdT)) (k : Nat) (fr : ScopeFrame P),
-    runInterpFrame stepCmd fuel (.seqs (.seq c rest) k) fr = (do
-      let (c', r, fr') ← runInterpFrame stepCmd fuel c fr
-      runInterpFrame stepCmd r (.seqs (.seq c' rest) k) fr') := by
+    runInterpFrame.go stepCmd bound fuel (.seqs (.seq c rest) k) fr = (do
+      let (c', r, fr') ← runInterpFrame.go stepCmd bound fuel c fr
+      runInterpFrame.go stepCmd bound r (.seqs (.seq c' rest) k) fr') := by
   induction fuel with
   | zero =>
     intro c rest k fr
-    cases c <;> simp_all [runInterpFrame]
+    cases c <;> simp_all [runInterpFrame.go]
   | succ fuel ih =>
     intro c rest k fr
     by_cases hc : c.Done
-    · cases c <;> simp_all [IConfig.Done, runInterpFrame]
-    · rw [runInterpFrame_succ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ hc,
+    · cases c <;> simp_all [IConfig.Done, runInterpFrame.go]
+    · rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ _ hc,
         stepInterp_seqs_seq stepCmd _ c rest k hc]
       simp [ih, IConfig.levelCmd?]
 
@@ -232,57 +246,59 @@ private theorem runInterpFrame_seqs_seq (hthrow : ∀ {α β : Type} (e : StopRe
     then the run from the context around the configuration it stops at, with the frame it
     returns; the outer frame is not changed by the inner run. -/
 private theorem runInterpFrame_block (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (bound fuel : Nat) :
     ∀ (l : Option String) (bfr : ScopeFrame P) (c : IConfig P CmdT) (fr : ScopeFrame P),
-    runInterpFrame stepCmd fuel (.block l bfr c) fr = (do
-      let (c', r, bfr') ← runInterpFrame stepCmd fuel c bfr
-      runInterpFrame stepCmd r (.block l bfr' c') fr) := by
+    runInterpFrame.go stepCmd bound fuel (.block l bfr c) fr = (do
+      let (c', r, bfr') ← runInterpFrame.go stepCmd bound fuel c bfr
+      runInterpFrame.go stepCmd bound r (.block l bfr' c') fr) := by
   induction fuel with
   | zero =>
     intro l bfr c fr
-    cases c <;> simp_all [runInterpFrame]
+    cases c <;> simp_all [runInterpFrame.go]
   | succ fuel ih =>
     intro l bfr c fr
     by_cases hc : c.Done
-    · cases c <;> simp_all [IConfig.Done, runInterpFrame]
-    · rw [runInterpFrame_succ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ hc,
+    · cases c <;> simp_all [IConfig.Done, runInterpFrame.go]
+    · rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ _ hc,
         stepInterp_block_notDone stepCmd _ hc l bfr]
       simp [ih, IConfig.levelCmd?, ScopeFrame.record_none]
 
 /-- The run from sequence contexts around a block context is the run of the block context, then
     the run from the sequence contexts around the configuration it stops at. -/
 private theorem runInterpFrame_seqs_blockCtx (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (bound fuel : Nat) :
     ∀ (l : Option String) (bfr : ScopeFrame P) (c : IConfig P CmdT) (k : Nat) (fr : ScopeFrame P),
-    runInterpFrame stepCmd fuel (.seqs (.block l bfr c) k) fr = (do
-      let (x', r, fr') ← runInterpFrame stepCmd fuel (.block l bfr c) fr
-      runInterpFrame stepCmd r (.seqs x' k) fr') := by
+    runInterpFrame.go stepCmd bound fuel (.seqs (.block l bfr c) k) fr = (do
+      let (x', r, fr') ← runInterpFrame.go stepCmd bound fuel (.block l bfr c) fr
+      runInterpFrame.go stepCmd bound r (.seqs x' k) fr') := by
   induction fuel with
-  | zero => intro l bfr c k fr; simp [runInterpFrame, hthrow]
+  | zero => intro l bfr c k fr; simp [runInterpFrame.go, hthrow]
   | succ fuel ih =>
     intro l bfr c k fr
-    rw [runInterpFrame_succ _ _ _ _ (by simp [IConfig.Done]),
-      runInterpFrame_succ _ _ _ _ (by simp [IConfig.Done]), stepInterp_seqs_blockCtx]
+    rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]),
+      runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), stepInterp_seqs_blockCtx]
     by_cases hc : c.Done
-    · cases c <;> simp_all [IConfig.Done, runInterpFrame, stepInterp, IConfig.levelCmd?] <;>
-        split <;> simp [runInterpFrame]
+    · cases c <;> simp_all [IConfig.Done, runInterpFrame.go, stepInterp, IConfig.levelCmd?] <;>
+        split <;> simp [runInterpFrame.go]
     · simp [stepInterp_block_notDone _ _ hc, ih, IConfig.levelCmd?, ScopeFrame.record_none]
 
 /-- The nested run gives the same result as the frame-threaded run `runInterpFrame`, at every
-    fuel, configuration and frame. -/
+    bound, fuel, configuration and frame. -/
 private theorem runInterpNested_eq (hthrow : ∀ {α β : Type} (e : StopReason)
     (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
-    (fuel : Nat) (cfg : IConfig P CmdT) (fr : ScopeFrame P) :
-    runInterpNested stepCmd fuel cfg fr = runInterpFrame stepCmd fuel cfg fr := by
-  induction fuel, cfg, fr using runInterpNested.induct with
+    (bound fuel : Nat) (cfg : IConfig P CmdT) (fr : ScopeFrame P) :
+    runInterpNested.go stepCmd bound fuel cfg fr = runInterpFrame.go stepCmd bound fuel cfg fr := by
+  induction fuel, cfg, fr using runInterpNested.go.induct with
   | case1 _ _ _ _ hn ih ih' | case2 _ _ _ _ _ hn ih ih' | case3 _ _ _ _ _ hn ih ih' =>
-    rw [runInterpNested.eq_def]
+    rw [runInterpNested.go.eq_def]
     simp only [hn, ↓reduceDIte, ih]
     first
       | rw [runInterpFrame_seqs_seq hthrow]
       | rw [runInterpFrame_seq hthrow]
       | rw [runInterpFrame_block hthrow]
-    exact runInterpFrame_bind_lt hthrow _ _ _ _ (by simpa [IConfig.nestedInner] using hn) _ _
+    exact runInterpFrame_bind_lt hthrow _ _ _ _ _ (by simpa [IConfig.nestedInner] using hn) _ _
       fun ⟨c', r, fr'⟩ hx => by
         simp only at hx ⊢
         simp [hx, ih' c' r fr' hx]
@@ -290,33 +306,38 @@ private theorem runInterpNested_eq (hthrow : ∀ {α β : Type} (e : StopReason)
     cases x
     case seq c rest => exact (hx c rest hn rfl .rfl).elim
     case block l bfr c =>
-      rw [runInterpNested.eq_def]
+      rw [runInterpNested.go.eq_def]
       simp only [hn, ↓reduceDIte, ih]
       rw [runInterpFrame_seqs_blockCtx hthrow]
-      exact runInterpFrame_bind_lt hthrow _ _ _ _ (by simp [IConfig.Done]) _ _
+      exact runInterpFrame_bind_lt hthrow _ _ _ _ _ (by simp [IConfig.Done]) _ _
         fun ⟨x', r, fr'⟩ hx => by
           simp only at hx ⊢
           simp [hx, ih' x' r fr' hx]
     all_goals simp [IConfig.nestedInner] at hn
-  | case5 | case6 => rw [runInterpNested.eq_def]; simp_all [runInterpFrame, IConfig.nestedInner]
+  | case5 | case6 =>
+    rw [runInterpNested.go.eq_def]; simp_all [runInterpFrame.go, IConfig.nestedInner]
   | case7 cfg _ hn h1 h2 | case8 cfg _ _ hn h1 h2 _ =>
-    rw [runInterpNested.eq_def]
+    rw [runInterpNested.go.eq_def]
     simp only [hn, Bool.false_eq_true, ↓reduceDIte]
     cases cfg
     case terminal => exact (h1 _ hn rfl .rfl).elim
     case exiting => exact (h2 _ _ hn rfl .rfl).elim
-    all_goals simp_all [runInterpFrame]
+    all_goals simp_all [runInterpFrame.go]
 
 /-- `runInterp` is the configuration `runInterpFrame` stops at, from any frame. -/
 private theorem runInterp_eq_frame (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
+    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (bound fuel : Nat) :
     ∀ (cfg : IConfig P CmdT) (fr : ScopeFrame P),
-    runInterp stepCmd fuel cfg = (·.1) <$> runInterpFrame stepCmd fuel cfg fr := by
+    runInterp.go stepCmd bound fuel cfg =
+      (·.1) <$> runInterpFrame.go stepCmd bound fuel cfg fr := by
   induction fuel with
-  | zero => intro cfg fr; cases cfg <;> simp [runInterp, runInterpFrame, ← bind_pure_comp, hthrow]
+  | zero =>
+    intro cfg fr
+    cases cfg <;> simp [runInterp.go, runInterpFrame.go, ← bind_pure_comp, hthrow]
   | succ fuel ih =>
     intro cfg fr
-    cases cfg <;> simp only [runInterp, runInterpFrame, map_bind] <;>
+    cases cfg <;> simp only [runInterp.go, runInterpFrame.go, map_bind] <;>
       first | exact bind_congr fun _ => ih _ _ | simp
 
 /-- `runInterp` is the configuration `runInterpNested` stops at, from any frame, in a monad whose
@@ -325,6 +346,7 @@ theorem runInterp_eq_nested (hthrow : ∀ {α β : Type} (e : StopReason)
     (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
     (cfg : IConfig P CmdT) (fr : ScopeFrame P) :
     runInterp stepCmd fuel cfg = (·.1) <$> runInterpNested stepCmd fuel cfg fr := by
+  unfold runInterp runInterpNested
   rw [runInterpNested_eq hthrow, runInterp_eq_frame hthrow]
 
 end

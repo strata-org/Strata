@@ -33,12 +33,11 @@ private def parse (p : StrataDDM.Program) : Core.Program :=
 private def opts (mode : Core.MergeMode := .always) : Core.VerifyOptions :=
   { Core.VerifyOptions.quiet with vcgen := .symexec mode }
 
-/-- The default order of `o` with the phase after `betaReduce`, as `--phases` names it, checked
-    to compose. -/
-private def withPhase (o : Core.VerifyOptions) :
+/-- The default order of `o` without the phase, checked to compose. -/
+private def withoutPhase (o : Core.VerifyOptions) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  Core.splicePhasesAfter "betaReduce" [Core.passContextualRewrite] (Core.corePipelinePhases o)
-    >>= Core.validatePipeline
+  Core.validatePipeline
+    ((Core.corePipelinePhases o).filter (Core.phaseName · != "contextualRewrite"))
 
 /-- Run `phases` on `prog` from the state `σ0` (by default, one whose factory is Core's): the
     output program, the statistics the phases recorded, and the final state, or the error. -/
@@ -222,17 +221,15 @@ ContextualRewrite.skippedLarge: 0
 #guard_msgs in
 #eval check factPgm (stats := true)
 
-/-- Verify `p` under `opts`, running the phase after `betaReduce` (`withPhase`), with a
-    discharge that proves every query it receives, and print how many queries reached it. -/
+/-- Verify `p` under `opts` with a discharge that proves every query it receives, and print
+    how many queries reached it. -/
 private def dischargeCalls (p : StrataDDM.Program) : IO Unit := do
   let calls ← IO.mkRef (0 : Nat)
   let mk : Core.MkDischargeFn := fun _ _ _ _ _ _ _ _ _ =>
     fun _ _ _ _ _ _ _ => do
       calls.modify (· + 1)
       pure (.ok (.unsat, .unsat, Strata.SMT.EncoderState.init))
-  let .ok vp := withPhase opts | IO.println "error: the order does not compose"
-  match ← (Strata.Core.verifyProgram (parse p) (opts) (pipeline := some vp)
-      (mkDischarge := mk)).toBaseIO with
+  match ← (Strata.Core.verifyProgram (parse p) (opts) (mkDischarge := mk)).toBaseIO with
   | .ok results => IO.println s!"results: {results.size}, discharge calls: {← calls.get}"
   | .error e => IO.println s!"error: {e}"
 
@@ -618,6 +615,31 @@ shape: ok
 #guard_msgs in
 #eval checkWithAxiomOnX axiomLocalPgm
 
+/-! Type checking accepts a local named like a constant, and the local shadows it. The axiom
+about the constant proves a goal about the constant before the declaration, and says nothing
+about the local after it, whose goal stays as it is. -/
+
+private def constShadowPgm :=
+#strata
+program Core;
+const x : int;
+axiom [x3]: x == 3;
+procedure P()
+{
+  assert [const_proved]: x == 3;
+  var x : int := 5;
+  assert [shadow_kept]: x == 3;
+};
+#end
+
+/--
+info: const_proved: proved
+shadow_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect constShadowPgm (stats := false)
+
 /-! ## Terms larger than the size bound
 
 A goal or assumption whose tree has more nodes than `maxTreeSize` is left alone: the goal is
@@ -902,13 +924,13 @@ procedure P(b : bool, c : bool) { assume b && c; assume !b; assert [f]: false; }
 #end
 
 /-- Verify `p` under `--vcgen symexec` and `deductiveAssumingSatisfiablePaths` at the check
-    level `level`, in the default order or, with `phase`, in that order with the phase
-    (`withPhase`), and print each result. -/
+    level `level`, in the default order, which runs the phase, or, without `phase`, in that
+    order without it (`withoutPhase`), and print each result. -/
 private def verifyDeadMode (p : StrataDDM.Program) (phase : Bool)
     (level : Core.CheckLevel := .minimal) : IO Unit := do
   let o := { opts with checkMode := .deductiveAssumingSatisfiablePaths, checkLevel := level }
-  let .ok vp := withPhase o | IO.println "error: the order does not compose"
-  let pipeline := if phase then some vp else none
+  let .ok vp := withoutPhase o | IO.println "error: the order does not compose"
+  let pipeline := if phase then none else some vp
   match ← (Strata.Core.verifyProgram (parse p) o (pipeline := pipeline)).toBaseIO with
   | .ok results =>
     for r in results do

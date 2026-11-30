@@ -144,14 +144,16 @@ theorem relStepSim_unseqs {K : RelCtx} {sc' sc : StepCmdM Expression Command (Re
       RelDom.unseqs (stepInterp_unseqs sc' k c') (stepInterp_unseqs sc m c) hdom⟩
 
 /-- A run from a configuration whose abstraction is stopping returns it. -/
-private theorem runInterp_done {sc : StepCmdM Expression Command (ReplayM Expression)} (n : Nat)
-    {c : IConfig Expression Command} (h : IConfig.Done c) : runInterp sc n c = pure c := by
+private theorem runInterp.go_done {sc : StepCmdM Expression Command (ReplayM Expression)}
+    (b n : Nat) {c : IConfig Expression Command} (h : IConfig.Done c) :
+    runInterp.go sc b n c = pure c := by
   cases c <;> cases h <;> cases n <;> rfl
 
-/-- A fueled run from a configuration whose abstraction is not stopping steps once. -/
-private theorem runInterp_step {sc : StepCmdM Expression Command (ReplayM Expression)} (n : Nat)
-    {c : IConfig Expression Command} (h : ¬ IConfig.Done c) :
-    runInterp sc (n + 1) c = stepInterp sc (n + 1) c >>= runInterp sc n := by
+/-- A fueled run from a configuration whose abstraction is not stopping steps once, at the
+    bound. -/
+private theorem runInterp.go_step {sc : StepCmdM Expression Command (ReplayM Expression)}
+    (b n : Nat) {c : IConfig Expression Command} (h : ¬ IConfig.Done c) :
+    runInterp.go sc b (n + 1) c = stepInterp sc b c >>= runInterp.go sc b n := by
   cases c <;> first | rfl | exact absurd trivial h
 
 /-- **Whole-run relational simulation.**  From related configurations and states, a
@@ -164,28 +166,36 @@ theorem runInterp_relSim {K : RelCtx} (hK : K.Compat)
     ∀ (n m : Nat), n ≤ m → ∀ (c' c : IConfig Expression Command) (s' s : ReplayState Expression),
       R c' c → StRel K s' s →
       FiredD K (rrun (runInterp sc' n c') K.cfgD s').2 →
-      FiredU K (rrun (runInterp sc m c) K.cfgU s).2 := fun n => by
-  have hG := runInterp_grows hg
-  induction n <;> intro m hle c' c s' s hR hst hf <;> by_cases hd : IConfig.Done c'
+      FiredU K (rrun (runInterp sc m c) K.cfgU s).2 := by
+  suffices ∀ (b b' : Nat), b ≤ b' → ∀ (n m : Nat), n ≤ b → n ≤ m →
+      ∀ (c' c : IConfig Expression Command) (s' s : ReplayState Expression),
+      R c' c → StRel K s' s →
+      FiredD K (rrun (runInterp.go sc' b n c') K.cfgD s').2 →
+      FiredU K (rrun (runInterp.go sc b' m c) K.cfgU s).2 from
+    fun n m hle => this n m hle n m (Nat.le_refl n) hle
+  intro b b' hb n
+  have hG := runInterp.go_grows hg b'
+  induction n <;> intro m hnb hle c' c s' s hR hst hf <;> by_cases hd : IConfig.Done c'
   any_goals
     refine (hst.fired hK ?_).mono (hG m c s)
     first
-      | rwa [runInterp_done _ hd] at hf
+      | rwa [runInterp.go_done _ _ hd] at hf
       | cases c' <;> exact hf
   rename_i n ih
-  rw [runInterp_step _ hd, rrun_bind] at hf
+  rw [runInterp.go_step _ _ hd, rrun_bind] at hf
   obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
-  rcases hsim c' c hR hd (n + 1) (m + 1) (Nat.le_add_left 1 n) hle with hS | ⟨hcu, -, hdom⟩
+  rcases hsim c' c hR hd b b' (by omega) hb with hS | ⟨hcu, -, hdom⟩
   · have ⟨hok, herr⟩ := hS s' s hst
     split at hf
-    · exact ih (m + 1) (Nat.le_of_succ_le hle) _ _ _ _ (hok _ _ ‹_›).2 (hok _ _ ‹_›).1 hf
+    · exact ih (m + 1) (by omega) (Nat.le_of_succ_le hle) _ _ _ _ (hok _ _ ‹_›).2
+        (hok _ _ ‹_›).1 hf
     · exact (herr _ _ ‹_› hf).mono (hG _ c s)
   have ⟨hok, herr⟩ := hdom s' s hst
-  rw [runInterp_step _ hcu]
+  rw [runInterp.go_step _ _ hcu]
   split at hf
   · rcases hok _ _ ‹_› with ⟨_, _, hrun, hR', hs1⟩ | hfu
     · rw [rrun_bind, hrun]
-      exact ih m (Nat.le_of_succ_le_succ hle) _ _ _ _ hR' hs1 hf
+      exact ih m (by omega) (Nat.le_of_succ_le_succ hle) _ _ _ _ hR' hs1 hf
     · apply_rules [hfu.mono, rrun_bind_ext]
   · exact (herr _ _ ‹_› hf).mono (rrun_bind_ext _ (hG m) s)
 

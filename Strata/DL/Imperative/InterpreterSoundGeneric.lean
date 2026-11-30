@@ -99,7 +99,8 @@ theorem runInterp_sound_tracked (obs : InterpObs P m) {CmdT : Type} [CmdDefs P C
           (revs.map (REvent.abs F)) (final.abs F)
         ∧ final.Denoting F ∧ final.Tracked ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
   intro F fuel c _ _ s _ h hf hE hd hi ht
-  fun_induction runInterp stepCmd fuel c generalizing s <;>
+  unfold runInterp at h
+  fun_induction runInterp.go stepCmd fuel fuel c generalizing s <;>
     simp only [InterpObs.run_pure, InterpObs.run_throw, InterpObs.run_bind, Prod.mk.injEq,
       Except.ok.injEq, reduceCtorEq, false_and] at h
   iterate 2
@@ -190,7 +191,8 @@ theorem runInterp_traceSound_generic (obs : InterpObs P m) {CmdT : Type} [CmdDef
       ∃ revs : List (IEvent P), TraceSound F (start.abs F) (revs.map (REvent.abs F))
         ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
   intro F fuel c _ s _ _ h hf hE hd hi ht
-  fun_induction runInterp stepCmd fuel c generalizing s
+  unfold runInterp at h
+  fun_induction runInterp.go stepCmd fuel fuel c generalizing s
   iterate 3 exact ⟨[], hclean _ _ _ _ (.refl _), by grind⟩
   rename_i hterm hexit ih
   rw [obs.run_bind] at h

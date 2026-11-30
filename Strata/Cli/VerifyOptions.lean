@@ -60,8 +60,13 @@ def verifyOptionsFlags : List Flag := [
     help := "Solver timeout in seconds (default: 10).",
     takesArg := .arg "seconds" },
   { name := "vc-directory",
-    help := "Store VCs in SMT-Lib format in <dir>. Runs may share <dir>: each verdict is \
-      the answer to its own run's query, and a file both runs name holds the last writer's. \
+    help := "Store VCs in SMT-Lib format in <dir>. Without --no-solve, only the obligations \
+      sent to the solver are written, numbered in that order, so a goal settled before the \
+      solver (by evaluation, or by a phase such as contextual rewriting) gets no file; with \
+      --no-solve every obligation gets a file, and a settled one has no check-sat. A \
+      --phases order without contextualRewrite gives a goal that phase would prove a full \
+      query. Runs may share <dir>: each verdict is the answer to its own run's query, and a \
+      file both runs name holds the last writer's. \
       Hidden .strata-<hex>.smt2 files left by an interrupted run are safe to delete.",
     takesArg := .arg "dir" },
   { name := "no-solve",

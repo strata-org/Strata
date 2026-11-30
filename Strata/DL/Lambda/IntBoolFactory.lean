@@ -95,7 +95,7 @@ instance : LambdaLeanType .bool Bool where
     intro T md1 md2 v
     simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
 
-instance : LambdaLeanType .string String where
+instance : LambdaLeanType .string Strata.SmtStr where
   mkConst T := @LExpr.strConst T.mono
   cevalTy _ := LExpr.denoteString
   cevalTy_eraseMetadata := by
@@ -494,6 +494,96 @@ def heteroBinaryOp (n : T.Identifier)
             · simp at heval
     body_freevars := by intro b hb; simp at hb
     precond_freevars := h_precond
+  }⟩
+
+/-- Third parameter name for ternary operations. -/
+def ternaryParam3Name : String := "z"
+
+/-- Ternary operation whose inputs may have different types, with concrete evaluation: the
+    evaluator applies `op` to any three literals. -/
+@[inline]
+def ternaryOp (n : T.Identifier)
+    {inTy1 inTy2 inTy3 outTy InValTy1 InValTy2 InValTy3 OutValTy} [ToString OutValTy]
+    [hIn1 : LambdaLeanType inTy1 InValTy1] [hIn2 : LambdaLeanType inTy2 InValTy2]
+    [hIn3 : LambdaLeanType inTy3 InValTy3] [hOut : LambdaLeanType outTy OutValTy]
+    (op : InValTy1 → InValTy2 → InValTy3 → OutValTy)
+    (hInTy1 : inTy1.freeVars = [] := by decide)
+    (hInTy2 : inTy2.freeVars = [] := by decide)
+    (hInTy3 : inTy3.freeVars = [] := by decide)
+    (hOutTy : outTy.freeVars = [] := by decide)
+    (names : String × String × String := (binaryParam1Name, binaryParam2Name, ternaryParam3Name))
+    (hnames : [names.1, names.2.1, names.2.2].Nodup := by decide) : WFLFunc T :=
+  let mkConst := LambdaLeanType.mkConst (ValTy := OutValTy) T
+  let ceval1 := LambdaLeanType.cevalTy (ValTy := InValTy1) T
+  let ceval2 := LambdaLeanType.cevalTy (ValTy := InValTy2) T
+  let ceval3 := LambdaLeanType.cevalTy (ValTy := InValTy3) T
+  ⟨{ name := n,
+     inputs := [(names.1, inTy1), (names.2.1, inTy2), (names.2.2, inTy3)],
+     output := outTy,
+     concreteEval := some (fun md _ args => match args with
+       | [x, y, w] => match ceval1 x, ceval2 y, ceval3 w with
+         | some a, some b, some c => mkConst md (op a b c)
+         | _, _, _ => .none
+       | _ => none) }, {
+    arg_nodup := by simpa using hnames
+    concreteEval_argmatch := by
+      intro fn md _ args res hfn heval
+      simp only [Option.some.injEq] at hfn; subst hfn
+      match args with
+      | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp at heval
+      | [_, _, _] => rfl
+    body_or_concreteEval := by simp
+    typeArgs_nodup := by simp
+    inputs_typevars_in_typeArgs := by
+      intro ity hity; simp only [ListMap.values, List.mem_cons, List.not_mem_nil, or_false] at hity
+      rcases hity with rfl | rfl | rfl <;> simp [hInTy1, hInTy2, hInTy3]
+    output_typevars_in_typeArgs := by simp [hOutTy]
+    typeArgs_no_gen_prefix := by simp
+    constr_no_eval := by simp
+    concreteEval_freeVars := by
+      intro ceval h md _ args res heval z hz
+      simp only [Option.some.injEq] at h; subst h
+      match args, heval with
+      | [x, y, w], heval =>
+        simp only [] at heval
+        match hcx : ceval1 x, hcy : ceval2 y, hcw : ceval3 w with
+        | none, _, _ => simp [hcx] at heval
+        | some a, none, _ => simp [hcx, hcy] at heval
+        | some a, some b, none => simp [hcx, hcy, hcw] at heval
+        | some a, some b, some c =>
+          simp only [hcx, hcy, hcw, Option.some.injEq] at heval; subst heval
+          rw [hOut.mkConst_closed] at hz; simp at hz
+    concreteEval_eraseMetadata := by
+      intro ceval h md1 md2 _ args1 args2 res1 hmap heval
+      simp only [Option.some.injEq] at h; subst h
+      match args1, heval with
+      | [x1, y1, w1], heval =>
+        have hlen : args2.length = 3 := by
+          have := congrArg List.length hmap; simp at this; omega
+        match args2, hlen with
+        | [x2, y2, w2], _ =>
+          simp only [List.map, List.cons.injEq, and_true] at hmap
+          obtain ⟨hxeq, hyeq, hweq⟩ := hmap
+          have hcx := hIn1.cevalTy_eraseMetadata T x1 x2 hxeq
+          have hcy := hIn2.cevalTy_eraseMetadata T y1 y2 hyeq
+          have hcw := hIn3.cevalTy_eraseMetadata T w1 w2 hweq
+          simp only [] at heval ⊢
+          match hcx1 : ceval1 x1, hcy1 : ceval2 y1, hcw1 : ceval3 w1 with
+          | none, _, _ => simp [hcx1] at heval
+          | some _, none, _ => simp [hcy1] at heval
+          | some _, some _, none => simp [hcw1] at heval
+          | some a, some b, some c =>
+            have hcx2 : ceval1 x2 = some a := by
+              change LambdaLeanType.cevalTy T x2 = some a; rw [← hcx]; exact hcx1
+            have hcy2 : ceval2 y2 = some b := by
+              change LambdaLeanType.cevalTy T y2 = some b; rw [← hcy]; exact hcy1
+            have hcw2 : ceval3 w2 = some c := by
+              change LambdaLeanType.cevalTy T w2 = some c; rw [← hcw]; exact hcw1
+            simp only [hcx2, hcy2, hcw2]
+            simp only [hcx1, hcy1, hcw1, Option.some.injEq] at heval; subst heval
+            exact ⟨mkConst md2 (op a b c), rfl, hOut.mkConst_eraseMetadata T md1 md2 (op a b c)⟩
+    body_freevars := by intro b hb; simp at hb
+    precond_freevars := by intro p hp; simp at hp
   }⟩
 
 /-! ### Integer Arithmetic Operations -/

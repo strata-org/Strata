@@ -132,7 +132,8 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
   match (ty : LTy) with
   | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Core.Expression.Expr)
   | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr)
-  | .forAll [] (.tcons "string" []) => some (.const Core.valueLoc (.strConst "") : Core.Expression.Expr)
+  | .forAll [] (.tcons "string" []) =>
+    some (.const Core.valueLoc (.strConst Strata.SmtStr.empty) : Core.Expression.Expr)
   | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
   | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
   | t@(.forAll [] (.tcons n [])) =>
@@ -314,12 +315,15 @@ structure RunResult where
   trace : Trace
 
 /-- The functions an expression of `prog` may call: Core's, the floating-point ones, those of
-the program's datatypes and the program's own. -/
+the program's datatypes and the program's own. The datatypes are registered by groups of mutually
+recursive ones (`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` registers them, so that
+the eliminator of a datatype has the same type in the checker and in the evaluator, and a datatype
+name declared twice is refused. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
   let F ← Lambda.Factory.addFactory Core.Factory FloatFactory.factory
-  let F ← prog.datatypes.foldlM (init := F) fun F d => do
-    let bf ← Lambda.genBlockFactory (T := Core.CoreLParams) [d]
-    Lambda.Factory.addFactory F bf
+  let gs ← (Ordering.checkedDatatypeGroups prog.datatypes).mapError Strata.Message.fromString
+  let F ← gs.foldlM (init := F) fun F g => do
+    Lambda.Factory.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
   Lambda.Factory.addFactory F (Lambda.Factory.ofArray prog.functions.toArray)
 
 def isEntry (p : Procedure) : Bool :=

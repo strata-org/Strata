@@ -13,9 +13,8 @@ tree, so the `contextualRewrite` phase leaves a goal with more than
 `maxTreeSize` nodes alone, and counts it in `ContextualRewrite.skippedLarge`; the
 solver proves it.
 
-The test verifies the program with 24 copies under `--vcgen symexec:per-path`, with the phase
-after `betaReduce` in the default order (`--phases`), using the compiled `strataLaurel`
-executable (in that mode
+The test verifies the program with 24 copies under `--vcgen symexec:per-path`, whose
+default order runs the phase, using the compiled `strataLaurel` executable (in that mode
 common-subexpression elimination runs on so large a tree, and names its shared parts for the
 solver), and reads the time of the `contextualRewrite` phase from `--profile`, keeping the
 fastest of three runs. The phase takes milliseconds when it skips the goal and many seconds
@@ -43,26 +42,12 @@ def phaseMillis (out : String) : Option Nat := do
   let after ← (line.splitOn "total: ")[1]?
   (after.takeWhile Char.isDigit).toString.toNat?
 
-/-- The default order of `--vcgen vcgen`, which `--display-phases` prints, with the
-    `contextualRewrite` phase after `betaReduce`, as an argument of `--phases`. -/
-def rewriteOrder (vcgen : String) : IO String := do
-  let r ← IO.Process.output
-    { cmd := strataLaurelExe.toString, args := #["verify", "--vcgen", vcgen, "--display-phases"] }
-  let some line := (r.stdout.splitOn "\n").find? (·.trimAscii.startsWith "--phases ")
-    | throw <| IO.userError s!"no default order (exit {r.exitCode}):\n{r.stdout}\n{r.stderr}"
-  let some names := (line.trimAscii.toString.splitOn " ")[1]?
-    | throw <| IO.userError s!"no phase names in {line}"
-  return ",".intercalate ((names.splitOn ",").flatMap fun n =>
-    if n == "betaReduce" then [n, "contextualRewrite"] else [n])
-
-/-- Verifies `src` three times with the default order of `--vcgen vcgen` and the phase after
-    `betaReduce` (`rewriteOrder`; `--vcgen` itself is refused with `--phases`), returning the
-    last run's verdict line, its `ContextualRewrite.skippedLarge` statistic line, and the fastest
+/-- Verifies `src` three times under `--vcgen vcgen` with the phase on, returning the last
+    run's verdict line, its `ContextualRewrite.skippedLarge` statistic line, and the fastest
     `contextualRewrite` time in milliseconds. -/
 def timedPhase (src : String) (vcgen : String := "symexec") : IO (String × String × Nat) := do
   unless ← strataLaurelExe.pathExists do
     throw <| IO.userError s!"{strataLaurelExe} has not been built; run `lake build`."
-  let phases ← rewriteOrder vcgen
   let dir ← IO.FS.createTempDir
   let file := dir / "ContextualRewriteScaling.core.st"
   IO.FS.writeFile file src
@@ -72,7 +57,7 @@ def timedPhase (src : String) (vcgen : String := "symexec") : IO (String × Stri
   for i in [0:3] do
     let r ← IO.Process.output
       { cmd := strataLaurelExe.toString,
-        args := #["verify", "--phases", phases, "--profile", file.toString] }
+        args := #["verify", "--vcgen", vcgen, "--profile", file.toString] }
     let some ms := phaseMillis r.stdout
       | IO.FS.removeDirAll dir
         throw <| IO.userError
@@ -162,5 +147,62 @@ within the time bound: true
 #eval show IO Unit from do
   let (verdict, _, ms) ← timedPhase (straightProg 2000) (vcgen := "wp")
   IO.println s!"{verdict}\nwithin the time bound: {decide (ms < 1000)}"
+
+/-! ## Contextual rewriting of a long conjunction nested to the left
+
+`conjProg n` assumes `x != 0 && x != 1 && … && x != n-1`, which the parser nests to the left,
+and asserts `x != n / 2`. The engine rewrites each right operand under the literals of the
+left one, so it takes `i` literals at the `i`-th conjunction: its time grows with `n ^ 2`,
+about 0.7 s at `n = 2000`. The 3 s bound catches work that grows with `n ^ 3`, such as
+building the literals of each left operand by appending lists. The phase proves the goal. -/
+
+/-- An assumption of `n` disequalities joined by `&&`, and an assertion that follows from it. -/
+def conjProg (n : Nat) : String :=
+  let conj := " && ".intercalate ((List.range n).map fun i => s!"x != {i}")
+  "\n".intercalate ["program Core;", "procedure P(x : int) {", s!"  assume {conj};",
+    s!"  assert [g]: x != {n / 2};", "};"]
+
+/--
+info: All 1 goals passed.
+within the time bound: true
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let (verdict, _, ms) ← timedPhase (conjProg 2000) (vcgen := "wp")
+  IO.println s!"{verdict}\nwithin the time bound: {decide (ms < 3000)}"
+
+/-! ## Contextual rewriting of a large body
+
+`splitsProg n` is the program of `Examples/CSEPathSplits.core.st` with `n` branches. Under
+`--vcgen symexec`, which merges two paths where they meet, the obligation repeats after each
+branch the assumptions of the branches inside it, each as a chain of `ite`s, so the
+expressions of its body have about `n ^ 3 / 6` nodes in all, over 5 million at `n = 150`.
+The walk rewrites every assumption, so the phase walks a body whose expressions have more than
+`maxBodySize` nodes with the engine off, and counts it in `ContextualRewrite.skippedLarge`;
+rewriting them takes seconds. The 1 s bound catches a walk that rewrites them. Evaluation
+proves every goal. -/
+
+/-- The program of `Examples/CSEPathSplits.core.st`, with `n` branches. -/
+def splitsProg (n : Nat) : String := Id.run do
+  let mut lines := #["program Core;", "procedure Dispatch(x : int, out y : int, out r : int)",
+    "spec { ensures [r_is_y]: r == y; }", "{", "  y := x;"]
+  for _ in [0:4] do
+    lines := lines.push "  y := int.add(int.mul(y, y), y);"
+  lines := lines.push "  done: {"
+  for i in [0:n] do
+    lines := lines.push s!"    if (x == {i}) \{ assume [a{i}]: int.ge(int.add(y, {i}), 0); \
+      r := y; assert [b{i}]: r == y; exit done; }"
+  lines := lines ++ #["    r := y;", "  }", "};"]
+  return "\n".intercalate lines.toList
+
+/--
+info: All 151 goals passed.
+[statistics] ContextualRewrite.skippedLarge: 1
+within the time bound: true
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let (verdict, skipped, ms) ← timedPhase (splitsProg 150)
+  IO.println s!"{verdict}\n{skipped}\nwithin the time bound: {decide (ms < 1000)}"
 
 end Strata.ContextualRewriteScaling

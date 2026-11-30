@@ -1202,7 +1202,9 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
     return .bitvecConst (loc m) 128 n
   | .fn m q`Core.strLit, [xa] =>
     let x ← translateStr xa
-    return .strConst (loc m) x
+    -- A literal outside SMT-LIB's alphabet becomes `$Str.OutsideAlphabet` of its code points,
+    -- which the SMT encoder refuses in each obligation that contains it.
+    return Core.strLitExpr (loc m) x
   | .fn m q`Core.realLit, [xa] =>
     let x ← translateReal xa
     return .rationalConst (loc m) (StrataDDM.Decimal.toRat x)

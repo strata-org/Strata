@@ -156,7 +156,7 @@ mutual
   | .bitvec n => return fun _ => BitVec n
   -- We don't have access to `Real` in `Strata`, so we leave it as `none` for now.
   | .real => none -- fin _ => Real
-  | .string => return fun _ => String
+  | .string => return fun _ => Strata.SmtStr
   | .regex => none
 
 /--
@@ -933,7 +933,8 @@ and semantics when successful.
     return ⟨.prim .int, rfl, fun Γ => Int.ofNat (s Γ).length⟩
   | .app .str_concat as _ =>
     let as ← denoteTerms ctx as
-    leftAssoc ctx (.prim .string) rfl (fun _ => @HAppend.hAppend String String String _) as
+    leftAssoc ctx (.prim .string) rfl
+      (fun _ => @HAppend.hAppend Strata.SmtStr Strata.SmtStr Strata.SmtStr _) as
   -- Option datatype
   | .app .option_get [a] _ =>
     let ⟨.option ty, h, a⟩ ← denoteTerm ctx a | none
@@ -1103,9 +1104,10 @@ Interpret a ground bitvector term in the empty context.
 /--
 Interpret a ground string term in the empty context.
 -/
-@[expose, simp] noncomputable def denoteStringTermAux (t : Term) : Option String := do
+@[expose, simp] noncomputable def denoteStringTermAux (t : Term) : Option Strata.SmtStr := do
   let some ⟨.prim .string, _, fi⟩ := denoteTerm {} t | none
-  pure (α := String) <| fi ⟨[], { h := rfl, ha := fun _ hi => nomatch hi }, ⟨[], []⟩, ⟨{ h := rfl, ha := fun _ hi => nomatch hi }, { h := rfl, ha := fun _ hi => nomatch hi }⟩,
+  pure (α := Strata.SmtStr) <| fi ⟨[], { h := rfl, ha := fun _ hi => nomatch hi }, ⟨[], []⟩,
+    ⟨{ h := rfl, ha := fun _ hi => nomatch hi }, { h := rfl, ha := fun _ hi => nomatch hi }⟩,
     fun _ => 0, id⟩
 
 /--
