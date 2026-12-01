@@ -19,19 +19,24 @@ open Imperative Lambda
 
 @[expose] public section
 
-/-- The statements for the entries of the path condition `pc` (newest first) beyond its oldest
-    `k`, oldest first: for a join symbol's definition `s == v` (`joinDefSym?`, against the join
-    symbols the entries before it define), `s` annotated with its type `ty`, the declaration
-    `init s : ty := v`; an `assume` for every other entry. -/
-def newAssumes (pc : List (String × Expression.Expr)) (k : Nat) : List Statement :=
-  let defined := joinDefsOf (pc.drop (pc.length - k))
-  ((pc.take (pc.length - k)).reverse.foldl (fun (d, out) (l, e) =>
-    match joinDefSym? d l e, e with
-    | some s, .eq _ (.fvar _ x (some ty)) v =>
-      (d.insert s, out.push (Statement.init x (.forAll [] ty) (.det v) #[]))
-    | some s, _ => (d.insert s, out.push (Statement.assume l e #[]))
-    | none, _ => (d, out.push (Statement.assume l e #[])))
-    (defined, (#[] : Array Statement))).2.toList
+/-- The declaration `init t : ty := v` of a definition of `t` (annotated with `ty`) as `v`
+    (`Def`). A symbol is always an annotated free variable (`mkSym`); were it not, the definition
+    would be left out, which only weakens the obligations that read it. -/
+def defStmts (d : Def) : List Statement :=
+  match d.sym with
+  | .fvar _ x (some ty) => [Statement.init x (.forAll [] ty) (.det d.value) #[]]
+  | _ => []
+
+/-- The statements for the definitions `defs` (newest first) beyond their oldest `kd`, then for
+    the entries of the path condition `pc` (newest first) beyond its oldest `k`, each oldest
+    first: each definition's declaration (`defStmts`), then an `assume` per entry. A definition
+    reads only inputs, havocs and older definitions, and the path condition defines nothing, so
+    each declaration comes after the symbols it reads and before every entry that reads its
+    symbol. -/
+def newEntries (pc : List (String × Expression.Expr)) (k : Nat) (defs : List Def := [])
+    (kd : Nat := 0) : List Statement :=
+  (defs.take (defs.length - kd)).reverse.flatMap defStmts ++
+    (pc.take (pc.length - k)).reverse.map fun (l, e) => Statement.assume l e #[]
 
 /-- The `assert`/`cover` checking an obligation's condition. -/
 def checkStmt (o : Obl) : Statement :=
@@ -40,25 +45,27 @@ def checkStmt (o : Obl) : Statement :=
   | .cover => Statement.cover o.label o.cond o.md
 
 /-- The statements of node `i` and its subtree, given that the oldest `k` entries of its path
-    condition are already assumed on the way to it: each obligation preceded by the `assume`s
-    added since the previous one, then the children as `if *` branches, each starting with the
+    condition and the oldest `kd` of its definitions are already written on the way to it: each
+    obligation preceded by the `assume`s and `init`s added since the previous one (`newEntries`), then the children as `if *` branches, each starting with the
     `assume`s up to its own start (the fork's condition). An assumption is written once, on the
     tree edge where it is introduced; obligation extraction scopes each branch's assumptions
     to that branch, so it recovers each obligation with its own path condition. `fuel` bounds the
     depth of the recursion; at `0` the subtree becomes a failing check
     (`<symexec_tree_depth>`), so it is never reported verified. -/
-def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k : Nat) : List Statement :=
+def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k kd : Nat) : List Statement :=
   match fuel, r.nodes[i]? with
   | _, none => []
   | 0, some _ => [Statement.assert "<symexec_tree_depth>" Core.false #[]]
   | fuel + 1, some n =>
-    let (stmts, k) := n.obls.foldl (fun (acc, k) o =>
-      ((acc ++ newAssumes o.pc k).push (checkStmt o), o.pc.length)) ((#[] : Array Statement), k)
+    let (stmts, k, kd) := n.obls.foldl (fun (acc, k, kd) o =>
+      ((acc ++ newEntries o.pc k o.defs kd).push (checkStmt o), o.pc.length, o.defs.length))
+      ((#[] : Array Statement), k, kd)
     let stmts := stmts.toList
     let branch (j : Nat) : List Statement :=
       match r.nodes[j]? with
       | none => []
-      | some c => newAssumes c.startPc k ++ nodeStmts r children fuel j c.startPc.length
+      | some c => newEntries c.startPc k c.startDefs kd ++
+          nodeStmts r children fuel j c.startPc.length c.startDefs.length
     let forkStmts := match (children[i]?.getD []).reverse with
       | [] => []
       | j :: js => js.foldl (fun acc j' => [.ite .nondet (branch j') acc #[]]) (branch j)
@@ -66,7 +73,8 @@ def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k : Nat) : List
     -- plus the merged entries.
     let contStmts := match n.cont >>= (r.nodes[·]?) with
       | some c =>
-        newAssumes c.startPc k ++ nodeStmts r children fuel (n.cont.getD 0) c.startPc.length
+        newEntries c.startPc k c.startDefs kd ++
+          nodeStmts r children fuel (n.cont.getD 0) c.startPc.length c.startDefs.length
       | none => []
     stmts ++ forkStmts ++ contStmts
 
@@ -79,7 +87,7 @@ def Result.treeStmts (r : Result) : List Statement :=
     | none => cs) (Array.replicate r.nodes.size [])
   -- A node's children and continuation are created after it, so every chain of `nodeStmts`
   -- calls visits increasing node indices: `r.nodes.size` levels suffice.
-  nodeStmts r children r.nodes.size 0 0
+  nodeStmts r children r.nodes.size 0 0 0
 
 end -- public section
 

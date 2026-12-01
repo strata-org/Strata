@@ -38,11 +38,12 @@ def progOf (pgm : StrataDDM.Program) : Option Program :=
 def procOf (pgm : StrataDDM.Program) (name : String := "P") : Option Procedure :=
   (progOf pgm).bind (·.findProcByString? name)
 
-/-- One line per obligation: `[label] under [path condition, oldest first]  check: condition`,
-    in Core's text. -/
+/-- One line per obligation: `[label] under [definitions, then path condition, each oldest
+    first]  check: condition`, in Core's text; a definition reads `s := v`. -/
 def oblLines (os : List Obl) : String :=
   "\n".intercalate <| os.map fun o =>
-    s!"[{o.label}] under {(pcExprs o.pc).reverse.map (toString <| Std.format ·)}  " ++
+    let defs := o.defs.reverse.map fun d => s!"{Std.format d.sym} := {Std.format d.value}"
+    s!"[{o.label}] under {defs ++ (pcExprs o.pc).reverse.map (toString <| Std.format ·)}  " ++
       s!"check: {Std.format o.cond}"
 
 /-- A model giving each symbol listed in `bs` (by its name after the default prefix) its paired

@@ -270,10 +270,8 @@ structure WorkItem where
   keptAxioms : Nat := 0
   /-- CSE definitions on the path that this goal does not use, which the solver is not sent
       for this goal. The per-obligation discharge drops the same ones, see
-      `pruneUnusedCSEDefinitions`, and also the path explorer's join-symbol definitions a goal
-      does not use (`pruneUnusedDefinitions`); this set leaves those in, since a goal that
-      skips a definition runs on a fresh solver, and most goals after a join read only some of
-      its symbols. -/
+      `pruneUnusedCSEDefinitions`; the definitions a goal does not read at all, the path
+      explorer's included, are in `unreadDefs`. -/
   skippedDefs : Std.HashSet String := {}
   /-- Definitions on the path that neither this goal nor any assumption on its path reads. They
       are not sent to the solver for this goal and do not seed its axiom relevance, as the

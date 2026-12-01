@@ -72,6 +72,7 @@ public import Strata.DL.Imperative.InterpreterKleeneSound
 public import Strata.DL.Imperative.InterpreterKleeneComplete
 public import Strata.DL.Imperative.InterpreterCFGKleeneFollows
 public import Strata.DL.Imperative.CFGProps
+public import Strata.DL.Imperative.CFGDominatorsProps
 
 public import Strata.DL.Imperative.StmtExtendCallBridge
 public import Strata.DL.Imperative.StmtExtendCallBridgeProps

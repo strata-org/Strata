@@ -223,8 +223,8 @@ info: [pos] under [int.gt($__symx_0, 0)]  check: true
 #guard_msgs in
 #eval obls diamond
 /--
-info: [pos] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2)]  check:
-  int.gt($__joinr_0, 0)
+info: [pos] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2]  check:
+  int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls diamond .always
@@ -258,7 +258,7 @@ cfg entry {
 #guard_msgs in
 #eval summary nestedDiamond (.pathsAbove 2)
 /--
-info: [pos] under [$__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 2), $__joinr_1 == (if int.gt($__symx_0, 0) then $__joinr_0 else 3)]  check: int.gt($__joinr_1, 0)
+info: [pos] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, $__symr_3 := if int.gt($__symx_0, 0) then $__symr_2 else 3]  check: int.gt($__symr_3, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls nestedDiamond .always
@@ -284,7 +284,7 @@ cfg entry {
 #guard_msgs in
 #eval summary sharedJoin .always
 /--
-info: [nonneg] under [$__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 0), $__joinr_1 == (if int.gt($__symx_0, 0) then $__joinr_0 else 0)]  check: int.ge($__joinr_1, 0)
+info: [nonneg] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 0, $__symr_3 := if int.gt($__symx_0, 0) then $__symr_2 else 0]  check: int.ge($__symr_3, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls sharedJoin .always
@@ -319,7 +319,7 @@ cfg entry {
 #eval summary earlyFinish .always
 /--
 info: [two] under [if int.gt($__symx_0, 0) then false else true]  check: true
-[post] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2)]  check: int.gt($__joinr_0, 0)
+[post] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2]  check: int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls earlyFinish .always
@@ -365,8 +365,8 @@ cfg entry {
 -- `r` is named by its declared type; nothing is left unnamed.
 #guard ((run branchLocal .always).map (·.joinValuesUnnamed)) == some 0
 /--
-info: [pos] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 5 else 2)]  check:
-  int.gt($__joinr_0, 0)
+info: [pos] under [$__symr_2 := if int.gt($__symx_0, 0) then 5 else 2]  check:
+  int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls branchLocal .always
@@ -395,7 +395,7 @@ cfg entry {
 #guard_msgs in
 #eval summary twoDecls .always
 /--
-info: [tpos] under [int.gt($__symx_0, 0), $__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 2)] 
+info: [tpos] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, int.gt($__symx_0, 0)]
   check: true
 -/
 #guard_msgs (whitespace := lax) in
