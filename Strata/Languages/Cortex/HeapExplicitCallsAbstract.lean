@@ -262,7 +262,7 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
       · subst hxh
         rw [hh1] at hx
         cases hx
-        exact safeRef_of_isOfTy hh't (by decide)
+        exact safeRef_of_isOfTy hh't (by decide) (by decide)
       · rw [show σ₁' x = none from (hk1 x hxp hxh).trans (hentry.fresh x hxp hxh)] at hx
         cases hx
     · exact hss1 x v ((hσ₁ x hxp).symm.trans hx)

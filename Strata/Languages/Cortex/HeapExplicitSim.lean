@@ -198,7 +198,7 @@ theorem eval_entryAllocated {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel
     · exact ⟨false, LExpr.denoteEval_eq_false ho (hne _)
         (((isOfTy_iff rfl).1 hv).2.trans ((isOfTy_iff rfl).1 hn).2.symm) hvn⟩
   have hor := eval_orT hm ha hb
-  rcases hs hv with h1 | h2
+  rcases hs.self hv with h1 | h2
   · have h1' : apiEval f [("$h", h), ("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) =
         some (HasBool.ttVal (P := Core.Expression) f) := by
       refine (LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => ?_).trans h1

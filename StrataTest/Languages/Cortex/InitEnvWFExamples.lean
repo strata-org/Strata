@@ -375,7 +375,7 @@ private theorem heapApi {Γ : UnorderedProgram}
       obtain ⟨y, rfl⟩ := ofTy ho
       rw [hft] at hr
       cases (read_eval x y).symm.trans hr
-      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide)
+      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)
     · api_eval
       rfl
 

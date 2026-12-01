@@ -558,8 +558,8 @@ private theorem newCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
     repeat' split at hy
     all_goals first
       | (cases hy; exact hus)
-      | (cases hy; exact safeRef_of_isOfTy htvt (by decide))
-      | (cases hy; exact safeRef_of_isOfTy hht (by decide))
+      | (cases hy; exact safeRef_of_isOfTy htvt (by decide) (by decide))
+      | (cases hy; exact safeRef_of_isOfTy hht (by decide) (by decide))
       | cases hy
   case havoc =>
     obtain ⟨prev, ty, hp', hpt, hvt'⟩ := hxt
@@ -723,7 +723,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       exact LExpr.denoteEval_fvar hs.heap hh0.1) hu0 hu0t hh0
   obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := (Program.unordered Γ').ctx)
     (ρ := ⟨σ', s.env.factory⟩) (hp := hp) (vars := vars') (e := mkFvar heapVar) hE1
-    (bind_safe (safeRef_of_isOfTy hh0 (by decide)))
+    (bind_safe (safeRef_of_isOfTy hh0 (by decide) (by decide)))
   -- the call of `Heap.new`
   have hwt : WellTagged (Program.unordered Γ').ctx s.env.factory h' := by
     intro o ho ha
@@ -743,10 +743,10 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     simp only [newExit, newEntry, bind] at hy
     repeat' split at hy
     all_goals first
-      | (cases hy; exact fun _ => .inr halloc)
-      | (cases hy; exact safeRef_of_isOfTy hh't (by decide))
-      | (cases hy; exact safeRef_of_isOfTy htvt (by decide))
-      | (cases hy; exact safeRef_of_isOfTy hh0 (by decide))
+      | (cases hy; exact safeRef_of_ref hvt (.inr halloc))
+      | (cases hy; exact safeRef_of_isOfTy hh't (by decide) (by decide))
+      | (cases hy; exact safeRef_of_isOfTy htvt (by decide) (by decide))
+      | (cases hy; exact safeRef_of_isOfTy hh0 (by decide) (by decide))
       | (cases hy; exact (hsafe x _ hold).mono hg)
       | cases hy
   have hcl' : HeapClosed (Program.unordered Γ').ctx s.env.factory h' :=
@@ -778,7 +778,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       exact LExpr.denoteEval_fvar hσ₂n hh't.1) hσ₂h hh0 hh't
   obtain ⟨ev₃, r₃, t₃⟩ := set_checked_runs (Γ := (Program.unordered Γ').ctx)
     (ρ := ⟨σ₂, s.env.factory⟩) (hp := h') (vars := vars') (e := mkFvar newVar) hE3
-    (bind_safe (safeRef_of_isOfTy hh't (by decide)))
+    (bind_safe (safeRef_of_isOfTy hh't (by decide) (by decide)))
   have hpre : callPreChecks (Program.unordered Γ').ctx heapNewName [mkFvar newVar, tagConst c] md =
       [] := by
     simp [callPreChecks, procConstrained_heapNew hrun]

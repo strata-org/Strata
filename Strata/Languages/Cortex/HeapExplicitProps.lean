@@ -43,8 +43,7 @@ of the pass and of its lowered commands that its proof composes:
 
 - `heapTraceRel`, `heapRin`, `heapRinSafe`, `SafeEntry`, `lowerFrame`, `FrameFresh`, `FramePre`,
   `StateRel`: the relations of the correctness theorem and of its simulation.
-- `safeStart_of`: an entry frame of `FramePre` run from an environment of `heapRinSafe` starts
-  safe (`SafeStart`).
+- `safeStart_of`: a run from an environment of `heapRinSafe` starts safe (`SafeStart`).
 - `writeField_lowered`, `readField_lowered`: a lowered field write and read evaluate the
   relation's terms.
 - `evalCmdE_offHeap`: a base command runs the same way in stores that agree off the heap's
@@ -107,20 +106,20 @@ from (`entryHeap`) in `$heap`. -/
   ρ'.factory = ρ.factory ∧
     ρ'.store = ρ.store.update (ident heapVar) (entryHeap ρ.factory ρ.store)
 
-/-- The input's initial environment starts safe, as `SafeStart` requires of the store, the heap
-and the program: its store holds only safe references in the heap it starts from, but that
-heap, which is closed, and no procedure body of `Γ` builds a reference. The store's safety covers
-the globals; the output's global initialization assumes it of each reference global it gives an
-arbitrary value (`heapInit`). The pass does not refuse a program whose bodies apply a typed
-operator with a reference result, such as a datatype destructor that reads a reference out of a
-datatype: `noRefOps` fails for it, so the theorem gives no guarantee for such a program. Extending
-the reference invariant to references held in datatypes, so that `noRefOps` can go, is a
-follow-up. -/
+/-- The input's initial environment starts safe, as `SafeStart` requires of the store and the
+heap: its store holds only safe values in the heap it starts from, but that heap, which is
+closed. A value is safe when every reference it holds, nested ones in datatype values included,
+is `Null` or allocated (`SafeRef`). The store's safety covers the globals; the output's global
+initialization assumes it of each reference global it gives an arbitrary value (`heapInit`).
+No premise requires the program to pass the reference check `UnorderedProgram.safeOps`, so for a
+program that the check refuses, the guarantee of `heapExplicit_overapproximates` stops at the
+program's first unsafe write, because the relation has no step for that write: in
+`x := Obj(5, Box$Tag); assert false`, if `Obj(5, Box$Tag)` is not allocated, no run of the input
+reaches the `assert`. -/
 @[expose] def SafeEntry (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression) : Prop :=
   (∀ x v, x ≠ entryHeapVar → ρ.store x = some v →
     SafeRef ρ.factory (entryHeap ρ.factory ρ.store) v) ∧
-  HeapClosed (Program.unordered Γ).ctx ρ.factory (entryHeap ρ.factory ρ.store) ∧
-  (Program.unordered Γ).ctx.noRefOps = true
+  HeapClosed (Program.unordered Γ).ctx ρ.factory (entryHeap ρ.factory ρ.store)
 
 /-- The initial environments of the pass's theorem: related by `heapRin`, the input's starting
 safe (`SafeEntry`). -/
@@ -159,23 +158,16 @@ binders and its parameters, and its postconditions read neither such a variable 
     ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar
 
 /-- The entry frames of the pass's theorem: frames that name nothing with the prefix `$heap`
-(`FrameFresh`) and whose body is the body of a procedure of `Γ`, so that the program-level
-check of `SafeEntry` covers it. -/
+(`FrameFresh`) and whose body is the body of a procedure of `Γ`, so that the lowered frame
+assumes its reference parameters as the pass's lowering of that procedure does. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (fr : Frame) : Prop :=
   FrameFresh fr ∧ ∃ p ∈ Γ.procedures, p.body = some fr.body
 
-/-- A frame that names nothing with the prefix `$heap` and whose body is a procedure body of
-`Γ` (`FramePre`), run from an input environment whose store holds only safe references in a
-closed entry heap and whose program builds no reference (`heapRinSafe`), starts safe
-(`SafeStart`). -/
+/-- A run from an input environment whose store holds only safe values in a closed entry heap
+(`heapRinSafe`) starts safe (`SafeStart`). -/
 theorem safeStart_of {Γ : UnorderedProgram} {st : Frame} {ρ ρ' : Imperative.Env Core.Expression}
-    (hρ : heapRinSafe Γ ρ ρ') (hfr : FramePre Γ st) : SafeStart (.unordered Γ) st ρ := by
-  obtain ⟨-, hs, hc, hn⟩ := hρ
-  obtain ⟨-, p, hp, hb⟩ := hfr
-  refine ⟨hs, hc, hn, ?_⟩
-  have hpb := List.all_eq_true.1 hn p hp
-  rw [hb] at hpb
-  simpa using hpb
+    (hρ : heapRinSafe Γ ρ ρ') : SafeStart (.unordered Γ) st ρ :=
+  ⟨hρ.2.1, hρ.2.2⟩
 
 /-! ## The trace relation, event by event
 
@@ -1041,7 +1033,7 @@ theorem write_runs {f : Fac} {σ σ' : Store} {o e : Expr} {t : LMonoTy} {r : Fi
     set_runs hwf ((eval_writeT_api hht hvr hwt (LExpr.denoteEval_fvar h₁h hht.1)
       (LExpr.denoteEval_fvar (by simp [σ₁, bind, ident]) hvr.1) he₁).trans hh') h₁h hht
       (write_isHeap hh'), fun x hx => ?_, by simp [bind], by simp [σ₁, bind, hoh], bind_safe hsv,
-    bind_safe (safeRef_of_isOfTy (write_isHeap hh') (by simp [heapTy, refTy]))⟩
+    bind_safe (safeRef_of_isOfTy (write_isHeap hh') (by simp [heapTy, refTy]) (by decide))⟩
   simp [σ₁, bind, ne_heapVar hx, ne_objVar hx, hσ x hx]
 
 /-- The lowered field read `$heap$obj := o; x := Heap.read($heap, $heap$obj, C.f)` runs in a
@@ -1180,7 +1172,8 @@ theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
     (by rw [hm]; exact run_eraseMono_heapTy hrun)
     (by rw [hm]; exact run_eraseMono_refTy hrun) (by rw [hm]; exact run_eraseMono_field hrun hd)
   obtain ⟨σ₁, σ₂, h₁, h₂, hσ₂, hh₂, ho₂, hs₁, hs₂⟩ :=
-    write_runs (md := md) hwf hσ ho he hv hw hty ha hwr hh hobj (SafeRef.mono hg (fun _ => .inr ha))
+    write_runs (md := md) hwf hσ ho he hv hw hty ha hwr hh hobj
+      (SafeRef.mono hg (safeRef_of_ref (allocated_isRef ha).1 (.inr ha)))
   obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := Γ') (ρ := { s.env with store := σ' }) (hp := hp)
     (vars := vars) (e := o) (hx ▸ h₁) hs₁
   obtain ⟨ev₂, r₂, t₂⟩ := asserts_checked_run Γ' { s.env with store := σ₁ } hp vars _ checkOf_assert
@@ -1227,7 +1220,7 @@ theorem readField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     (by rw [hm]; exact run_eraseMono_field hrun hd)
   obtain ⟨σ₁, σ₂, h₁, h₂, hσ₂, hh₂, ho₂, hs₁, hs₂⟩ :=
     read_runs (md := md) hwf hσ ho hx hv ha hrd hst hup hh hobj
-      (SafeRef.mono hg (fun _ => .inr ha))
+      (SafeRef.mono hg (safeRef_of_ref (allocated_isRef ha).1 (.inr ha)))
       ((hcl r d hd v w (allocated_isRef ha).1 hrd).mono hg)
   have hσ₁ : σ₁ (ident heapVar) = some s.heap ∧ σ₁ (ident objVar) = some v := by
     cases h₁ with

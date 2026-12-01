@@ -650,7 +650,7 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdo
         (List.mem_append_left _ hx))
   have hinOff : NamesOff st.inputs := fun x hx => hfresh₀ x (List.mem_append_left _
     (List.mem_append_right _ hx))
-  obtain ⟨⟨hf', hσ'⟩, hsafe, -, -⟩ := hρ
+  obtain ⟨⟨hf', hσ'⟩, hsafe, -⟩ := hρ
   rcases ρ₀' with ⟨σ', f'⟩
   simp only at hf' hσ'
   subst hf' hσ'

@@ -14,12 +14,16 @@ import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Strata.Languages.Cortex.Module
+import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
+import all Strata.Util.ListMapProps
+import all Strata.Languages.Cortex.LowerDynamic
 
 /-! # Every reference of a Cortex run is `Null` or allocated
 
-The relation steps only with writes of references that are `Null` or allocated in the current
-heap (`SafeRef`): base commands, field writes and `throw` carry it as a premise, and a call
-gives the callee an entry store of such references. This file proves that, from an initial
+The relation steps only with writes of values whose references, nested ones in datatype values
+included, are `Null` or allocated in the current heap (`SafeRef`): base commands, field
+writes and `throw` carry it as a premise, and a call gives the callee an entry store of such
+values. This file proves that, from an initial
 environment satisfying `CortexInitEnvWF` in which the run starts with safe references
 (`SafeStart`), every configuration a run reaches has a store of safe references and a closed
 heap (`HeapClosed`), so that the program never holds a dangling reference. The proof is a
@@ -35,6 +39,12 @@ the proof moves between such terms by evaluating API operations argument by argu
 ## Key results
 
 - `cortex_reachable_safe`: every reachable configuration is safe (`CConfig.Safe`).
+- `eval_safe`: in a model whose destructors project (`DataModel`), an expression that passes
+  `exprSafeOps` evaluates, from a store of safe values none of which is a function, to a safe
+  value, so the premises of the relation's writes cut no such evaluation.
+- `SafeRef.self`, `safeRef_of_ref`, `safeRef_of_isOfTy`, `SafeRef.mono`: a safe reference is
+  `Null` or allocated, such a reference is safe, a value of no datatype sort that is no
+  reference is safe, and safety survives a heap that keeps the allocated references.
 - `allocGrows_newObj`, `read_newObj`: an allocation keeps the allocated references and every
   field.
 - `allocGrows_write`, `heapClosed_write`: a field write of a safe reference keeps the allocated
@@ -273,15 +283,20 @@ private theorem isGround_foldr {res : LMonoTy} (hres : res.IsGround) :
       LMonoTy.substTyVars.map, LSort.toMonoTy, LSort.toMonoTy.map] at ht hr ⊢
     rw [ht, hr]
 
-/-- An operator with a ground type evaluates, in every store, to one value of that type. -/
-private theorem eval_op {n : String} {ty : LMonoTy} (hg : ty.IsGround) :
-    ∃ v, IsOfTy M v ty ∧
-      ∀ σ : Store, (LExpr.op Core.coreLoc ⟨n, ()⟩ (some ty) : Expr).denoteEval M σ = some v := by
-  refine ⟨⟨M.model.tcInterp, ty.substTyVars M.tyVarVal,
-    M.model.opInterp n (ty.substTyVars M.tyVarVal)⟩, (isOfTy_iff hg).2 ⟨rfl, rfl⟩, fun σ => ?_⟩
+/-- An operator at a ground annotation evaluates to its interpretation at that sort. -/
+private theorem eval_op_val {n : String} {ty : LMonoTy} (hg : ty.IsGround) (σ : Store) :
+    (LExpr.op Core.coreLoc ⟨n, ()⟩ (some ty) : Expr).denoteEval M σ =
+      some ⟨M.model.tcInterp, ty.substTyVars M.tyVarVal,
+        M.model.opInterp n (ty.substTyVars M.tyVarVal)⟩ := by
   rw [LExpr.denoteEval_of_hasTypeA (T := Core.CoreLParams) (fun x hx => by
     simp [getVars_eq_freeVars_idents, LExpr.freeVars] at hx) .op hg]
   rfl
+
+/-- An operator with a ground type evaluates, in every store, to one value of that type. -/
+private theorem eval_op {n : String} {ty : LMonoTy} (hg : ty.IsGround) :
+    ∃ v, IsOfTy M v ty ∧
+      ∀ σ : Store, (LExpr.op Core.coreLoc ⟨n, ()⟩ (some ty) : Expr).denoteEval M σ = some v :=
+  ⟨_, (isOfTy_iff hg).2 ⟨rfl, rfl⟩, eval_op_val hg⟩
 
 /-- A variable of an API term evaluates to the value its binding gives it, when that value
 belongs to the model. -/
@@ -463,14 +478,53 @@ private theorem allocated_typed {h o b : SemValue}
     rel₂_two (apiCall_inv ha (by simp only [List.forall_mem_cons]; exact ⟨rfl, rfl, nofun⟩) rfl).1
   exact ⟨var_val rfl hh ▸ th, var_val rfl ho ▸ tho⟩
 
-/-- A value of another type than `Ref` is a safe reference. -/
-theorem safeRef_of_isOfTy {h v : SemValue} {t : LMonoTy} (hv : IsOfTy f v t) (ht : t ≠ refTy) :
-    SafeRef f h v := fun hr => absurd (isOfTy_unique hv hr) ht
+/-- The sort of a value of the type `t` is the sort `t` denotes. -/
+private theorem sort_eq_of_isOfTy {v : SemValue} {t : LMonoTy} (hv : IsOfTy f v t) :
+    v.sort = t.substTyVars refTyVarVal := by
+  have ht : t = v.sort.toMonoTy := by simpa [IsOfTy, HasVal.valueOfTy, LTy.toMonoType?] using hv.2
+  rw [ht, LSort.toMonoTy_substTyVars]
+
+/-- A value of a sort that is no datatype sort is no constructor application. -/
+private theorem not_constrOf {v : SemValue} (hd : IsDataSort v.sort = false)
+    (as : List SemValue) : ¬ ConstrOf f v as := by
+  rintro (hc | ⟨c, -, -, -, t, vt, x, -, rfl, -⟩)
+  · exact absurd (hd.symm.trans hc.1) Bool.false_ne_true
+  · exact absurd hd (by simp only; decide)
+
+/-- A reference is of no datatype sort. -/
+private theorem isDataSort_ref {v : SemValue} (hv : IsOfTy f v refTy) :
+    IsDataSort v.sort = false := by
+  rw [sort_eq_of_isOfTy hv]; decide
+
+/-- A safe reference is `Null` or allocated. -/
+theorem SafeRef.self {h v : SemValue} (hs : SafeRef f h v) (hv : IsOfTy f v refTy) :
+    apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
+      apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o")) := by
+  cases hs with
+  | atom _ hr => exact hr hv
+  | constr hc _ => exact absurd hc (not_constrOf (isDataSort_ref hv) _)
+
+/-- A reference that is `Null` or allocated is safe. -/
+theorem safeRef_of_ref {h v : SemValue} (hv : IsOfTy f v refTy)
+    (hs : apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
+      apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
+    SafeRef f h v :=
+  .atom (not_constrOf (isDataSort_ref hv)) fun _ => hs
+
+/-- A value of no datatype sort that is no reference is safe. -/
+private theorem safeRef_of_sort {h v : SemValue} (hd : IsDataSort v.sort = false)
+    (hr : v.sort ≠ refTy.substTyVars refTyVarVal) : SafeRef f h v :=
+  .atom (not_constrOf hd) fun hv => absurd (sort_eq_of_isOfTy hv) hr
+
+/-- A value of another type than `Ref` that denotes no datatype sort is safe. -/
+theorem safeRef_of_isOfTy {h v : SemValue} {t : LMonoTy} (hv : IsOfTy f v t) (ht : t ≠ refTy)
+    (hd : IsDataSort (t.substTyVars refTyVarVal) = false) : SafeRef f h v :=
+  .atom (not_constrOf (sort_eq_of_isOfTy hv ▸ hd)) fun hr => absurd (isOfTy_unique hv hr) ht
 
 /-- A Boolean is a safe reference. -/
 private theorem safeRef_ofBool {h : SemValue} (b : Bool) :
     SafeRef f h (SemValue.ofBool f.model.tcInterp b) :=
-  safeRef_of_isOfTy (t := .bool) ⟨rfl, rfl⟩ (by decide)
+  safeRef_of_isOfTy (t := .bool) ⟨rfl, rfl⟩ (by decide) (by decide)
 
 /-- The references allocated in `h` are allocated in `h'`. -/
 @[expose] def AllocGrows (f : Fac) (h h' : SemValue) : Prop :=
@@ -480,7 +534,10 @@ private theorem safeRef_ofBool {h : SemValue} (b : Bool) :
 
 /-- A safe reference stays safe in a heap that keeps the allocated references. -/
 theorem SafeRef.mono {h h' v : SemValue} (hg : AllocGrows f h h') (hs : SafeRef f h v) :
-    SafeRef f h' v := fun hr => (hs hr).imp id (hg v hr)
+    SafeRef f h' v := by
+  induction hs with
+  | atom hn hr => exact .atom hn fun hv => (hr hv).imp id (hg _ hv)
+  | constr hc _ ih => exact .constr hc ih
 
 /-- A store of safe references stays one in a heap that keeps the allocated references. -/
 theorem StoreSafe.mono {h h' : SemValue} {σ : Store} (hg : AllocGrows f h h')
@@ -796,7 +853,8 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     · exact hf ▸ hw x v hx hold
   · rintro s x ty md cd v h' σ' - hn - hu ⟨rfl, hs, hc⟩
     have hg := allocGrows_newObj hm hn
-    exact ⟨⟨rfl, (hs.mono hg).updateState hu fun _ => .inr hn.2.1,
+    exact ⟨⟨rfl,
+      (hs.mono hg).updateState hu (safeRef_of_ref (allocated_typed hn.2.1).2 (.inr hn.2.1)),
       fun r d hd o w ho hr => (hc r d hd o w ho (read_newObj hm hn hd ho hr)).mono hg⟩, hg,
       trivial⟩
   · rintro s x obj r md v d w σ' - ha hd hr - hu ⟨rfl, hs, hc⟩
@@ -870,10 +928,282 @@ theorem cortex_reachable_safe {prog : Program} {params : Core.Logic.InitEnvWFPar
   · subst hxe
     have hv : entryHeap ρ.factory ρ.store = v := by
       simp only [entryHeap, show ρ.store entryHeapVar = some v from hx, Option.getD_some]
-    exact safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide)
+    exact safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
   · exact hs.storeSafe x v hxe hx
 
 end Invariant
+
+/-! ## Evaluation keeps references safe
+
+A function value cannot be checked by `SafeRef`; the proof reads it through a logical relation
+over sorts (`SafeAt`): a function is safe when it maps safe arguments to safe results. -/
+
+section EvalSafe
+
+variable {f : Fac} {h : SemValue}
+
+/-- The value `x` of the sort `s` is safe in the heap `h`: a function maps safe arguments to
+safe results, and a value of another sort holds only safe references (`SafeRef`). -/
+private def SafeAt (f : Fac) (h : SemValue) : (s : LSort) → SortDenote f.model.tcInterp s → Prop
+  | .tcons "arrow" [a, b], g =>
+    ∀ y, SafeAt f h a y → SafeAt f h b ((g : SortDenote _ a → SortDenote _ b) y)
+  | s, x => SafeRef f h ⟨f.model.tcInterp, s, x⟩
+
+/-- A function is safe when it maps safe arguments to safe results. -/
+private theorem safeAt_arrow {a b : LSort}
+    {g : SortDenote f.model.tcInterp (.tcons "arrow" [a, b])} :
+    SafeAt f h (.tcons "arrow" [a, b]) g ↔
+      ∀ y, SafeAt f h a y → SafeAt f h b ((g : SortDenote _ a → SortDenote _ b) y) := by
+  rw [SafeAt]
+
+/-- A value of a sort that is no function sort is safe when it holds only safe references. -/
+private theorem safeAt_iff {s : LSort} {x : SortDenote f.model.tcInterp s}
+    (hs : ∀ a b, s ≠ .tcons "arrow" [a, b]) :
+    SafeAt f h s x ↔ SafeRef f h ⟨f.model.tcInterp, s, x⟩ := by
+  unfold SafeAt
+  split
+  · exact absurd rfl (hs _ _)
+  · rfl
+
+/-- A safe value holds only safe references. -/
+private theorem SafeAt.safeRef {s : LSort} {x : SortDenote f.model.tcInterp s}
+    (hl : SafeAt f h s x) : SafeRef f h ⟨f.model.tcInterp, s, x⟩ := by
+  by_cases hs : ∃ a b, s = .tcons "arrow" [a, b]
+  · obtain ⟨a, b, rfl⟩ := hs
+    exact safeRef_of_sort (by simp [IsDataSort, LSort.isDataSort])
+      (by simp [refTy, LMonoTy.substTyVars])
+  · exact (safeAt_iff fun a b he => hs ⟨a, b, he⟩).1 hl
+
+/-- Every value of a sort whose results hold no reference (`TrivSort`) is safe. -/
+private theorem safeAt_triv {s : LSort} (hs : TrivSort s = true)
+    (x : SortDenote f.model.tcInterp s) :
+    SafeAt f h s x := by
+  fun_induction TrivSort s with
+  | case1 a b ih => exact safeAt_arrow.2 fun y _ => ih hs _
+  | case2 s hna =>
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hs
+    exact (safeAt_iff hna).2
+      (safeRef_of_sort hs.1 fun he => hs.2 (by simp only at he; rw [he]; rfl))
+
+/-- A curried function is safe when its applications to safe arguments are. -/
+private theorem safeAt_mkArrow {out : LSort} :
+    ∀ {ins : List LSort} (g : SortDenote f.model.tcInterp (LSort.mkArrow out ins)),
+      (∀ args : HList (SortDenote f.model.tcInterp) ins, HList.All (SafeAt f h) args →
+        SafeAt f h out (SortDenote.applyArgs _ g args)) →
+      SafeAt f h (LSort.mkArrow out ins) g
+  | [], _, hg => hg .nil trivial
+  | _ :: _, g, hg => safeAt_arrow.2 fun y hy =>
+    safeAt_mkArrow (g y) fun args ha => hg (.cons y args) (show _ ∧ _ from ⟨hy, ha⟩)
+
+/-- The components of a list of safe values are safe. -/
+private theorem safe_semValues :
+    ∀ {ss : List LSort} (args : HList (SortDenote f.model.tcInterp) ss),
+    HList.All (SafeAt f h) args → ∀ a ∈ semValues _ args, SafeRef f h a
+  | [], .nil, _, _, ha => nomatch ha
+  | _ :: _, .cons _ xs, hall, a, ha => by
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact hall.1.safeRef
+    · exact safe_semValues xs hall.2 a ha
+
+/-- A component of a list whose components satisfy `P` satisfies `P`. -/
+private theorem all_get {α : Type} {F : α → Type} {P : (a : α) → F a → Prop} :
+    ∀ {as : List α} {τ : α} (bv : HList F as) (i : Nat) (hi : as[i]? = some τ),
+      HList.All P bv → P τ (bv.get i hi)
+  | [], _, .nil, _, hi, _ => by simp at hi
+  | _ :: _, _, .cons _ _, 0, hi, hall => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+    subst hi
+    simpa using hall.1
+  | _ :: _, _, .cons _ xs, n + 1, hi, hall => by
+    simpa using all_get xs n (by simpa using hi) hall.2
+
+/-- The result sort of a constructor of a datatype sort is a datatype sort at every instance. -/
+private theorem isDataSort_output {c : LFunc Core.CoreLParams} (vt : TyVarVal)
+    (hc : (match c.output with | .tcons n _ => IsDataSort (.tcons n []) | _ => false) = true) :
+    IsDataSort (c.output.substTyVars vt) = true := by
+  revert hc
+  cases c.output with
+  | tcons n args => simp [LMonoTy.substTyVars, IsDataSort, LSort.isDataSort]
+  | _ => simp
+
+/-- A datatype sort is no function sort. -/
+private theorem ne_arrow_of_isDataSort {s : LSort} (hs : IsDataSort s = true) (a b : LSort) :
+    s ≠ .tcons "arrow" [a, b] := by
+  rintro rfl
+  simp [IsDataSort, LSort.isDataSort] at hs
+
+/-- A constructor annotated at an instance of its type is safe: it maps safe arguments to a
+constructor application of them. -/
+private theorem safeAt_constr {c : LFunc Core.CoreLParams} {ty : LMonoTy}
+    (hm : c ∈ f.factory.toArray) (hc : constrAnn c ty = true) :
+    SafeAt f h (ty.substTyVars f.tyVarVal)
+      (f.model.opInterp c.name.name (ty.substTyVars f.tyVarVal)) := by
+  simp only [constrAnn, Bool.and_eq_true, decide_eq_true_eq] at hc
+  obtain ⟨⟨hcon, hout⟩, hty⟩ := hc
+  generalize Subst.ofZip _ _ = S at hty
+  subst hty
+  have hsort : (c.instTy S).substTyVars f.tyVarVal =
+      LSort.mkArrow (c.output.substTyVars (fun x => match S.find? x with
+        | some t => t.substTyVars f.tyVarVal | none => f.tyVarVal x))
+        (c.inputs.values.map (LMonoTy.substTyVars (fun x => match S.find? x with
+          | some t => t.substTyVars f.tyVarVal | none => f.tyVarVal x))) := by
+    rw [LFunc.instTy, substTyVars_mkArrow', substTyVars_subst, List.map_map,
+      ListMap.values_eq_map_snd]
+    congr 1
+    exact List.map_congr_left fun t _ => substTyVars_subst _ _ t
+  rw [hsort]
+  refine safeAt_mkArrow _ fun args ha => ?_
+  have hd := isDataSort_output (c := c) (fun x => match S.find? x with
+    | some t => t.substTyVars f.tyVarVal | none => f.tyVarVal x) hout
+  exact (safeAt_iff (ne_arrow_of_isDataSort hd)).2
+    (.constr (.inl ⟨hd, c, hm, hcon, _, args, rfl, rfl⟩) (safe_semValues args ha))
+
+/-- The field type of a destructor that `destrAnn` admits is no function type. -/
+private theorem destrAnn_field {F : Array (LFunc Core.CoreLParams)} {o : String} {tin t : LMonoTy}
+    (h : destrAnn F o (.tcons "arrow" [tin, t]) = true) : ∀ a, t ≠ .tcons "arrow" a := by
+  rintro a rfl
+  cases tin <;> simp only [destrAnn, reduceCtorEq] at h
+  split at h <;> simp at h
+
+/-- A destructor that `destrAnn` admits, in a model whose destructors project, is safe: it maps
+a safe value to one of its arguments. -/
+private theorem safeAt_destr (hdm : DataModel f) {o : String} {ty : LMonoTy}
+    (hg : ty.IsGround) (hc : destrAnn f.factory.toArray o ty = true) :
+    SafeAt f h (ty.substTyVars refTyVarVal) (f.model.opInterp o (ty.substTyVars refTyVarVal)) := by
+  have hc0 := hc
+  unfold destrAnn at hc
+  split at hc
+  · rename_i d args t
+    have hp := hdm.proj o (.tcons d args) t hc0 hg
+    have hnt := destrAnn_field hc0
+    have ht : ∀ a b, t.substTyVars refTyVarVal ≠ .tcons "arrow" [a, b] := by
+      intro a b he
+      cases t with
+      | tcons n ts =>
+        simp only [LMonoTy.substTyVars, LSort.tcons.injEq] at he
+        obtain ⟨rfl, -⟩ := he
+        exact hnt ts rfl
+      | ftvar => simp [LMonoTy.substTyVars, refTyVarVal] at he
+      | bitvec => simp [LMonoTy.substTyVars] at he
+    refine safeAt_arrow.2 fun y hy => (safeAt_iff ht).2 ?_
+    obtain ⟨⟨as, has⟩, hmem⟩ := hp y
+    have hna : ∀ a b, (LMonoTy.tcons d args).substTyVars refTyVarVal ≠ .tcons "arrow" [a, b] := by
+      rcases has with hd | ⟨c, -, -, -, t, vt, x, -, he, -⟩
+      · exact ne_arrow_of_isDataSort hd.1
+      · intro a b ha
+        have hs := congrArg SemValue.sort he
+        simp only at hs
+        rw [hs] at ha
+        simp [LowerDynamic.dynamicTy] at ha
+    have hs := (safeAt_iff hna).1 hy
+    cases hs with
+    | atom hn _ => exact absurd has (hn as)
+    | constr hcs hall => exact hall _ (hmem _ hcs)
+  · exact absurd hc Bool.false_ne_true
+
+/-- An operator that `safeOp` admits is safe. -/
+private theorem safeAt_op (hdm : DataModel f) {o : String} {ty : LMonoTy}
+    (hc : safeOp f.factory.toArray o ty = true) :
+    SafeAt f h (ty.substTyVars f.tyVarVal) (f.model.opInterp o (ty.substTyVars f.tyVarVal)) := by
+  simp only [safeOp, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+  rcases hc with (⟨rfl, rfl⟩ | hc) | ⟨hg, hc⟩
+  · refine (safeAt_iff (by simp [refTy, LMonoTy.substTyVars])).2
+      (safeRef_of_ref ((isOfTy_iff rfl).2 ⟨rfl, rfl⟩) (.inl ?_))
+    exact LExpr.denoteEval_eq_true (apiEval_var.2 ⟨rfl, rfl⟩) (eval_op_val rfl _)
+  · cases hf : f.factory.toArray.find? (·.name.name == o) with
+    | none => simp [hf] at hc
+    | some c =>
+      simp only [hf, Option.any_some] at hc
+      have hn : c.name.name = o := by simpa using Array.find?_some hf
+      subst hn
+      exact safeAt_constr (Array.mem_of_find?_eq_some hf) hc
+  · rw [hg.substTyVars_eq f.tyVarVal refTyVarVal]
+    rcases hc with hc | hc
+    · exact safeAt_destr hdm hg hc
+    · exact safeAt_triv hc _
+
+/-- Evaluation keeps the check: annotating the free variables changes no operator. -/
+private theorem exprSafeOps_annotateFvars (ann : Core.Expression.Ident → Option LMonoTy) :
+    ∀ e : Expr,
+      exprSafeOps f.factory.toArray (e.annotateFvars ann) = exprSafeOps f.factory.toArray e
+  | .const .. | .op _ _ none | .op _ _ (some _) | .bvar .. | .fvar .. => rfl
+  | .abs _ _ _ e => exprSafeOps_annotateFvars ann e
+  | .quant _ _ _ _ tr e => by
+    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann tr,
+      exprSafeOps_annotateFvars ann e]
+  | .app _ g a => by
+    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann g,
+      exprSafeOps_annotateFvars ann a]
+  | .ite _ c t e => by
+    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann c,
+      exprSafeOps_annotateFvars ann t, exprSafeOps_annotateFvars ann e]
+  | .eq _ a b => by
+    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann a,
+      exprSafeOps_annotateFvars ann b]
+
+/-- The denotation of an expression that passes `exprSafeOps`, under safe free and bound
+variables, is safe. -/
+private theorem denotes_safeAt (hdm : DataModel f)
+    {fv : FreeVarVal Core.CoreLParams f.model.tcInterp} {Δ : List LMonoTy}
+    {bv : BVarVal f.model.tcInterp f.tyVarVal Δ} {e : Expr} {τ : LMonoTy} {ht} {x}
+    (hd : Denotes f.model.tcInterp f.model.opInterp fv f.tyVarVal bv e τ ht x) :
+    exprSafeOps f.factory.toArray e = true →
+    (∀ y ty, (y, some ty) ∈ e.freeVars →
+      SafeAt f h (ty.substTyVars f.tyVarVal) (fv y (ty.substTyVars f.tyVarVal))) →
+    HList.All (fun τ y => SafeAt f h (τ.substTyVars f.tyVarVal) y) bv →
+    SafeAt f h (τ.substTyVars f.tyVarVal) x := by
+  induction hd with
+  | const =>
+    intro hc _ _
+    exact safeAt_triv
+      (by rw [(LConst.ty_isGround _).substTyVars_eq f.tyVarVal refTyVarVal]; exact hc) _
+  | op => exact fun hc _ _ => safeAt_op hdm hc
+  | fvar => exact fun _ hfv _ => hfv _ _ (List.mem_singleton_self _)
+  | bvar => exact fun _ _ hbv => all_get _ _ _ hbv
+  | abs _ _ ih =>
+    exact fun hc hfv hbv => safeAt_arrow.2 fun y hy => ih y hc hfv (show _ ∧ _ from ⟨hy, hbv⟩)
+  | app _ _ _ ihf iha =>
+    intro hc hfv hbv
+    simp only [exprSafeOps, Bool.and_eq_true] at hc
+    exact safeAt_arrow.1
+      (ihf hc.1 (fun y ty hy => hfv y ty (List.mem_append_left _ hy)) hbv) _
+      (iha hc.2 (fun y ty hy => hfv y ty (List.mem_append_right _ hy)) hbv)
+  | ite_true _ _ _ _ ih =>
+    intro hc hfv hbv
+    simp only [exprSafeOps, Bool.and_eq_true] at hc
+    exact ih hc.1.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) hbv
+  | ite_false _ _ _ _ ih =>
+    intro hc hfv hbv
+    simp only [exprSafeOps, Bool.and_eq_true] at hc
+    exact ih hc.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) hbv
+  | eq_true | eq_false | quant_all_true | quant_all_false | quant_exist_true
+    | quant_exist_false =>
+    exact fun _ _ _ => safeAt_triv (show TrivSort (.tcons "bool" []) = true by decide) _
+
+/-- Evaluation keeps references safe: in a model whose destructors project (`DataModel`), an
+expression whose operators keep references safe (`exprSafeOps`) evaluates, from a store of
+values that hold only safe references in the heap `h` and of which none is a function, to a
+value that holds only safe references in `h`. A function in the store could return a reference
+that no check reads. -/
+theorem eval_safe (hdm : DataModel f) {σ : Store} {e : Expr} {v : SemValue}
+    (hc : exprSafeOps f.factory.toArray e = true) (hσ : StoreSafe f h σ)
+    (hfn : ∀ x w a b, σ x = some w → w.sort ≠ .tcons "arrow" [a, b])
+    (he : Core.Expression.eval f σ e = some v) : SafeRef f h v := by
+  letI := f.model.allInhabited
+  obtain ⟨hdef, τ, hty, -, rfl⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).1 he
+  refine SafeAt.safeRef (denotes_safeAt hdm (denote_Denotes _ _ _ _ .nil _ τ hty)
+    (by rwa [exprSafeOps_annotateFvars]) (fun y ty hy => ?_) trivial)
+  obtain ⟨⟨ty', hy'⟩, hann⟩ := LExpr.mem_freeVars_annotateFvars hy
+  obtain ⟨⟨wtc, ws, wv⟩, hw, hwtc⟩ := hdef y (by
+    rw [getVars_eq_freeVars_idents]; exact List.mem_map_of_mem (f := Prod.fst) hy')
+  subst hwtc
+  have hty' : ty = ws.toMonoTy := Option.some.inj (hann _ (by simp [ValStore.ann, hw]))
+  subst hty'
+  rw [LSort.toMonoTy_substTyVars]
+  refine (safeAt_iff fun a b => hfn y _ a b hw).2 ?_
+  simpa [ValStore.fvarVal, hw, SemValue.read] using hσ y _ hw
+
+end EvalSafe
 
 end -- public section
 

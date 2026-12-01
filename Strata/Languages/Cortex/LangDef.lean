@@ -24,9 +24,10 @@ events lifted to `CEvent`.
 ## Key definitions
 
 - `Frame`, `EventLang.cortex`, `CortexInitEnvWF`.
-- `SafeStart`, `notRefTy`, `noRefOp`, `exprNoRefOps`, `Body.noRefOps`,
-  `UnorderedProgram.noRefOps`: a run that starts with safe references, and the check that
-  source expressions build no reference.
+- `SafeStart`: a run that starts with safe references.
+- `TrivSort`, `constrAnn`, `destrAnn`, `safeOp`, `exprSafeOps`, `Body.safeOps`,
+  `UnorderedProgram.safeOps`: the check that expressions keep references safe, and `DataModel`,
+  the law of destructors it relies on.
 - `CEvent.erase`, `CEvent.liftRel`, `EventLang.eraseEvents`, `EventLang.liftStd`.
 - `liftCFG`, `eraseCFG`: a CFG of base commands as a Cortex CFG, and as the relation runs
   it, with its constraint checks inserted and its types erased.
@@ -220,59 +221,108 @@ erasures. -/
 
 /-! ## Runs that start with safe references
 
-`cortex_reachable_safe` (`SafeRefsProps.lean`) proves that every reference of a run is `Null` or
-allocated, for a run that starts with such references (`SafeStart`). The invariant follows from
-the premises of the relation's writes, which step only with such references. A source expression
-could still compute another reference, with the constructor `Obj` or with a function that
-returns a reference, and a write of it has no step. `SafeStart` also refuses such programs
-(`SafeStart.noRefOps`). No proof uses that check. It is there so that the premises of the
-writes exclude no run of a program a front end produces; that they exclude none is not proved,
-because it would need a lemma about the denotation of expressions. The premise is separate from `CortexInitEnvWF`, which every pass must
-establish of its output: it is about programs whose heap is still implicit, and a pass that
-makes the heap explicit reads fields with operators that return references. -/
+`cortex_reachable_safe` (`SafeRefsProps.lean`) proves that every reference of a run, nested ones
+in datatype values included, is `Null` or allocated, for a run that starts with such references
+(`SafeStart`). The invariant follows from the premises of the relation's writes, which step only
+with such values. `eval_safe` (`SafeRefsProps.lean`) proves that those premises cut no
+evaluation of an expression that passes `exprSafeOps`, in a model whose destructors project
+(`DataModel`): such an expression evaluates, from a store of safe values, to a safe value. The
+check reads the factory's declarations, since evaluation types an operator by its annotation
+only. It refuses the operators that may build a reference out of nothing: `Obj`, every other
+function whose result sort is `Ref` or a datatype sort and that is no constructor or destructor
+it admits, the destructors of datatypes with several constructors, and the datatype literals.
+A destructor applied to a value built by another constructor has no value fixed by the
+model. -/
 
-/-- The type `r` is ground and does not erase to `Ref` in `Γ`, so no value of it is a
-reference. -/
-@[expose] def notRefTy (Γ : UnorderedProgram) (r : LMonoTy) : Bool :=
-  r.freeVars.isEmpty && eraseMono Γ r != refTy
+/-- The sort `s` holds no reference that `SafeRef` checks, nor do the results of a function of
+sort `s`: after its arrows, it is neither `Ref` nor a datatype sort (`IsDataSort`). -/
+@[expose] def TrivSort : LSort → Bool
+  | .tcons "arrow" [_, b] => TrivSort b
+  | s => !IsDataSort s && decide (s.toMonoTy ≠ refTy)
 
-/-- The operator `o`, with the annotation `ty`, builds no reference of `Γ`. It is not `Obj`,
-and it is `Null`, or it has no annotation, or the result type of its annotation is ground and
-does not erase to `Ref` (`notRefTy`). An expression's type is the result type of the annotation
-of its head operator (`LExpr.typeCheck`), and an expression has a value only at a ground type,
-so an operator without an annotation has no value, and one whose annotation is checked builds
-no reference, whatever its declaration. That the check makes the premises of the relation's
-writes cut no run is not proved (`SafeStart.noRefOps`). -/
-@[expose] def noRefOp (Γ : UnorderedProgram) (o : String) (ty : Option LMonoTy) : Bool :=
-  o != "Obj" && (o == "Null" || ty.all fun t => notRefTy Γ ((t.destructArrow).getLastD t))
+/-- The constructor `c` annotated `ty`: `c` is a constructor whose result is a datatype sort, and
+`ty` is `c`'s type at the instance that maps `c`'s type parameters to the arguments of the result
+type of `ty`. -/
+@[expose] def constrAnn (c : LFunc Core.CoreLParams) (ty : LMonoTy) : Bool :=
+  c.isConstr && (match c.output with | .tcons n _ => IsDataSort (.tcons n []) | _ => false) &&
+    decide (ty = c.instTy (Subst.ofZip c.typeArgs
+      (match (ty.destructArrow).getLastD ty with | .tcons _ as => as | _ => [])))
 
-/-- The expression `e` mentions no operator that builds a reference (`noRefOp`). -/
-@[expose] def exprNoRefOps (Γ : UnorderedProgram) : Expr → Bool
-  | .op _ o ty => noRefOp Γ o.name ty
-  | .abs _ _ _ e => exprNoRefOps Γ e
-  | .quant _ _ _ _ tr e => exprNoRefOps Γ tr && exprNoRefOps Γ e
-  | .app _ fn a => exprNoRefOps Γ fn && exprNoRefOps Γ a
-  | .ite _ c t e => exprNoRefOps Γ c && exprNoRefOps Γ t && exprNoRefOps Γ e
-  | .eq _ a b => exprNoRefOps Γ a && exprNoRefOps Γ b
-  | .const .. | .bvar .. | .fvar .. => true
+/-- The operator `o` annotated `ty` is the destructor `d..x` of a field `x` of the one constructor
+`c` of the datatype `d` among the declarations `F`, at an instance of `c`'s types: `ty` is
+`tin → t`, where `tin` is `c`'s result and `t` the type of `c`'s argument `x` under the instance
+that maps `c`'s type parameters to the arguments of `tin`, and `t` is no function type. -/
+@[expose] def destrAnn (F : Array (LFunc Core.CoreLParams)) (o : String) (ty : LMonoTy) : Bool :=
+  match ty with
+  | .tcons "arrow" [tin@(.tcons d as), t] =>
+    match o.splitOn destructorSeparator, (F.filter fun c => c.isConstr &&
+        match c.output with | .tcons n _ => n == d | _ => false).toList with
+    | [d', x], [c] =>
+      d' == d && decide (tin = c.output.subst (Subst.ofZip c.typeArgs as)) &&
+        ((List.find? (fun q : Core.Expression.Ident × LMonoTy => q.1.name == x) c.inputs).any
+          fun q => decide (t = q.2.subst (Subst.ofZip c.typeArgs as))) &&
+        match t with | .tcons "arrow" _ => false | _ => true
+    | _, _ => false
+  | _ => false
 
-/-- No expression that a command of the body `b` evaluates, nor a jump condition, mentions an
-operator that builds a reference. -/
-@[expose] def _root_.Cortex.Body.noRefOps (Γ : UnorderedProgram) (b : Body) : Bool :=
+/-- The operator `o` annotated `ty` keeps references safe, given the function declarations `F`:
+it is `Null` at `Ref`, a constructor of `F` (`constrAnn`), or, at a ground annotation, a
+destructor of a datatype with one constructor (`destrAnn`) or an operator whose results hold no
+reference (`TrivSort`). -/
+@[expose] def safeOp (F : Array (LFunc Core.CoreLParams)) (o : String) (ty : LMonoTy) : Bool :=
+  (o == "Null" && decide (ty = refTy)) ||
+    ((F.find? (·.name.name == o)).any fun c => constrAnn c ty) ||
+    (decide (ty.IsGround) && (destrAnn F o ty || TrivSort (ty.substTyVars refTyVarVal)))
+
+/-- Every operator of the expression `e` keeps references safe (`safeOp`), and every literal is
+of a sort that holds no reference (`TrivSort`). An operator without an annotation has no
+value. -/
+@[expose] def exprSafeOps (F : Array (LFunc Core.CoreLParams)) : Expr → Bool
+  | .op _ o (some ty) => safeOp F o.name ty
+  | .op _ _ none => true
+  | .const _ c => TrivSort (c.ty.substTyVars refTyVarVal)
+  | .abs _ _ _ e => exprSafeOps F e
+  | .quant _ _ _ _ tr e => exprSafeOps F tr && exprSafeOps F e
+  | .app _ fn a => exprSafeOps F fn && exprSafeOps F a
+  | .ite _ c t e => exprSafeOps F c && exprSafeOps F t && exprSafeOps F e
+  | .eq _ a b => exprSafeOps F a && exprSafeOps F b
+  | .bvar .. | .fvar .. => true
+
+/-- Every expression that a command of the body `b` evaluates, and every jump condition, as the
+relation reads it in `Γ` (`eraseExpr`), passes `exprSafeOps`. -/
+@[expose] def _root_.Cortex.Body.safeOps (F : Array (LFunc Core.CoreLParams))
+    (Γ : UnorderedProgram) (b : Body) : Bool :=
   b.cfg.blocks.all fun (_, blk) =>
-    blk.cmds.all (fun c => c.exprs.all (exprNoRefOps Γ)) &&
+    blk.cmds.all (fun c => c.exprs.all fun e => exprSafeOps F (eraseExpr Γ e)) &&
       match blk.transfer with
-      | .condGoto e _ _ _ => exprNoRefOps Γ e
+      | .condGoto e _ _ _ => exprSafeOps F (eraseExpr Γ e)
       | .finish _ => true
 
-/-- No procedure body of `Γ` mentions an operator that builds a reference. -/
-@[expose] def _root_.Cortex.UnorderedProgram.noRefOps (Γ : UnorderedProgram) : Bool :=
-  Γ.procedures.all fun p => p.body.all (Body.noRefOps Γ)
+/-- Every procedure body of `Γ` passes `Body.safeOps`. -/
+@[expose] def _root_.Cortex.UnorderedProgram.safeOps (F : Array (LFunc Core.CoreLParams))
+    (Γ : UnorderedProgram) : Bool :=
+  Γ.procedures.all fun p => p.body.all (Body.safeOps F Γ)
+
+/-- The model of the factory `f` lets the destructors that `safeOp` admits project: at a ground
+annotation `d → t` that `destrAnn` admits, every value of `d` is a constructor application
+(`ConstrOf`), and the destructor returns one of its arguments, whatever constructor application
+it is read as. For example, `dataModel_holder` (`StrataTest/Languages/Cortex/DataModelExamples`)
+proves it of a model of a datatype `Holder` with one constructor and its destructor. -/
+structure DataModel (f : Fac) : Prop where
+  /-- The law at the sorts of a ground annotation `tin → tout`. -/
+  proj : ∀ o tin tout, destrAnn f.factory.toArray o (.arrow tin tout) = true →
+    (LMonoTy.arrow tin tout).IsGround →
+    ∀ x : SortDenote f.model.tcInterp (tin.substTyVars refTyVarVal),
+      (∃ as, ConstrOf f ⟨f.model.tcInterp, _, x⟩ as) ∧
+      ∀ as, ConstrOf f ⟨f.model.tcInterp, _, x⟩ as →
+        (⟨f.model.tcInterp, tout.substTyVars refTyVarVal,
+          (f.model.opInterp o (.tcons "arrow" [tin.substTyVars refTyVarVal,
+            tout.substTyVars refTyVarVal]) : SortDenote _ _ → SortDenote _ _) x⟩ : SemValue) ∈ as
 
 /-- A run of the entry frame `st` of `prog` from `ρ` starts with safe references: every value
-the store binds, but the heap, is a reference that is `Null` or allocated in the heap the run
-starts from, or no reference; that heap is closed; and no procedure body and not the entry
-body mentions an operator that builds a reference. -/
+the store binds, but the heap, holds only references, nested ones in datatype values included,
+that are `Null` or allocated in the heap the run starts from (`SafeRef`); and that heap is
+closed. -/
 structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expression) :
     Prop where
   /-- The store holds only safe references in the heap the run starts from, but the heap. -/
@@ -280,9 +330,6 @@ structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expr
     SafeRef ρ.factory (entryHeap ρ.factory ρ.store) v
   /-- The heap the run starts from is closed. -/
   heapClosed : HeapClosed prog.ctx ρ.factory (entryHeap ρ.factory ρ.store)
-  /-- No procedure body and not the entry body mentions an operator that builds a
-  reference. -/
-  noRefOps : prog.ctx.noRefOps = true ∧ st.body.noRefOps prog.ctx = true
 
 /-! ## CFGs of base commands -/
 

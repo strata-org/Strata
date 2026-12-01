@@ -250,8 +250,8 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
         cases ho
         have hv' : ceval (Program.unordered Γ').ctx s'.env.factory s'.env.store e = some v := by
           rw [ceval_lowered hrun (hoff.1 e (by simp [IRCmd.exprs])) hs.rel.offHeap, hf]; exact hv
-        have hsv' : SafeRef s'.env.factory s'.heap v := fun hr =>
-          (hsv (hf ▸ hr)).imp (hf ▸ ·) fun ha => hf ▸ (hs.rel.outAlloc v (hf ▸ hr)).mpr ha
+        have hsv' : SafeRef s'.env.factory s'.heap v :=
+          hf ▸ hsv.mono fun o ho ha => (hs.rel.outAlloc o ho).mpr ha
         exact ⟨s', evp, rest₁', s', [], by simpa using hfl, hhp, .throw hv' hsv', .nil, hs,
           hsf ▸ hsv, hf.trans hsf⟩
 

@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.LowerExceptions
+public import Strata.Languages.Cortex.LowerDynamic
 public import Strata.DL.Imperative.StmtSemantics
 public import Strata.DL.Imperative.CFGSemantics
 public import Strata.DL.Imperative.StmtCFGCallSemantics
@@ -67,8 +68,10 @@ Cortex route is a follow-up.
   types.
 - `apiEval`, `RefTagModel`, `HeapApiModel`: the heap API's operations under the factory,
   and the laws a lawful model of references and of the heap API satisfies.
-- `SafeRef`, `StoreSafe`, `HeapClosed`: a reference that is `Null` or allocated, a store of
-  such references, and a heap whose fields hold only such references.
+- `SafeRef`, `StoreSafe`, `HeapClosed`: a value whose references, nested ones in datatype and
+  dynamic values included (`ConstrOf`), are `Null` or allocated, a store of such values, and a
+  heap whose fields hold only such values.
+- `SafeValues`: every ground type has a value that is safe in every heap.
 - `WellTagged`, `entryHeapVar`, `entryHeap`: the invariant of a run's heaps, and the heap a
   run starts from.
 - `CState`, `COutcome`, `CEvent`, `Fr`, `CConfig`: states, outcomes, events, frames and
@@ -379,20 +382,69 @@ allocated, over the variables `readHeapVar` and `readObjVar`. -/
   nullOrAllocatedT (mkFvar readHeapVar)
     (readT refTy (mkFvar readHeapVar) (mkFvar readObjVar) (fieldConst r refTy))
 
-/-- The value `v` is a safe reference in the heap `h`: if it is a reference, it is `Null` or
-allocated in `h`. A value of another sort is safe. -/
-@[expose] def SafeRef (f : Fac) (h v : SemValue) : Prop :=
-  IsOfTy f v refTy →
-    apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
-      apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o"))
+/-- The sort `s` is a datatype sort whose values may hold references: a sort the
+type-constructor interpretation gives meaning to (`LSort.isDataSort`) that is not a sort of the
+heap API. A reference, a heap or a set of locations is not taken apart: `SafeRef` checks a
+reference itself, and `HeapClosed` the references a heap holds. -/
+@[expose] def IsDataSort : LSort → Bool
+  | s@(.tcons n _) => s.isDataSort && !heapApiTypeNames.contains n
+  | .bitvec _ => false
+
+/-- The components of a heterogeneous list of values of the sorts `ss` under `tc`, as semantic
+values. -/
+@[expose] def semValues (tc : TyConstrInterp) : {ss : List LSort} → HList (SortDenote tc) ss →
+    List SemValue
+  | _, .nil => []
+  | s :: _, .cons x xs => ⟨tc, s, x⟩ :: semValues tc xs
+
+/-- The value `v` is a constructor application with the arguments `as`: a constructor of the
+factory `f` applied, under `f`'s model, at a datatype sort (`IsDataSort`), or a dynamic value
+`$toDynamic(x)` of the sort `$Dynamic`, whose one argument is `x`, at the input sort of a box
+constructor of `f` (a constructor with the prefix `$Box$` and one input). -/
+@[expose] def ConstrOf (f : Fac) (v : SemValue) (as : List SemValue) : Prop :=
+  (IsDataSort v.sort ∧ ∃ c ∈ f.factory.toArray, c.isConstr = true ∧ ∃ (vt : TyVarVal)
+    (args : HList (SortDenote f.model.tcInterp) (c.inputs.values.map (LMonoTy.substTyVars vt))),
+    v = ⟨f.model.tcInterp, c.output.substTyVars vt,
+      constrApp f.model.tcInterp f.model.opInterp c vt args⟩ ∧ as = semValues _ args) ∨
+  ∃ c ∈ f.factory.toArray, c.isConstr = true ∧ "$Box$".isPrefixOf c.name.name = true ∧
+    ∃ (t : LMonoTy) (vt : TyVarVal) (x : SortDenote f.model.tcInterp (t.substTyVars vt)),
+      c.inputs.values = [t] ∧
+      v = ⟨f.model.tcInterp, .tcons LowerDynamic.dynamicTy [],
+        (f.model.opInterp LowerDynamic.toDynamicOp
+          (.tcons "arrow" [t.substTyVars vt, .tcons LowerDynamic.dynamicTy []]) :
+          SortDenote _ (t.substTyVars vt) → SortDenote _ _) x⟩ ∧
+      as = [⟨f.model.tcInterp, t.substTyVars vt, x⟩]
+
+/-- The value `v` holds only safe references in the heap `h`: a reference among them is `Null`
+or allocated in `h`, and a constructor application (`ConstrOf`) holds only safe arguments. The
+references nested in datatype values are reached through the constructors, and those in dynamic
+values through `$toDynamic`, so `$toDynamic(r)` is safe only if `r` is; those inside maps,
+sequences and functions are not. -/
+inductive SafeRef (f : Fac) (h : SemValue) : SemValue → Prop where
+  /-- A value that is no constructor application is safe when, if it is a reference, it is
+  `Null` or allocated in `h`. -/
+  | atom {v : SemValue} : (∀ as, ¬ ConstrOf f v as) →
+      (IsOfTy f v refTy →
+        apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
+          apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o"))) →
+      SafeRef f h v
+  /-- A constructor application of safe arguments is safe. -/
+  | constr {v : SemValue} {as : List SemValue} : ConstrOf f v as → (∀ a ∈ as, SafeRef f h a) →
+      SafeRef f h v
+
+/-- Every ground type has, under the factory `f`, a value that holds only safe references in every
+heap. A run that declares a variable without giving it a value steps only if such a value
+exists. -/
+@[expose] def SafeValues (f : Fac) : Prop :=
+  ∀ τ : LMonoTy, τ.IsGround → ∃ v, IsOfTy f v τ ∧ ∀ h, SafeRef f h v
 
 /-- Every value the store `σ` binds is a safe reference in the heap `h`. -/
 @[expose] def StoreSafe (f : Fac) (h : SemValue) (σ : Store) : Prop :=
   ∀ x v, σ x = some v → SafeRef f h v
 
 /-- The heap `h` is closed: every field `r` of `Γ`, with the declaration `d` that a field
-access of `r` reads (`findField?`), at every reference, allocated or not, holds a safe
-reference in `h`. -/
+access of `r` reads (`findField?`), at every reference, allocated or not, holds a value whose
+references, nested ones included, are `Null` or allocated in `h` (`SafeRef`). -/
 @[expose] def HeapClosed (Γ : UnorderedProgram) (f : Fac) (h : SemValue) : Prop :=
   ∀ r d, Γ.findField? r = some d → ∀ o w, IsOfTy f o refTy →
     apiEval f [("$h", h), ("$o", o)]
