@@ -223,8 +223,8 @@ info: [pos] under [int.gt($__symx_0, 0)]  check: true
 #guard_msgs in
 #eval obls diamond
 /--
-info: [pos] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2)]  check:
-  int.gt($__joinr_0, 0)
+info: [pos] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2]  check:
+  int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls diamond .always
@@ -258,7 +258,7 @@ cfg entry {
 #guard_msgs in
 #eval summary nestedDiamond (.pathsAbove 2)
 /--
-info: [pos] under [$__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 2), $__joinr_1 == (if int.gt($__symx_0, 0) then $__joinr_0 else 3)]  check: int.gt($__joinr_1, 0)
+info: [pos] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, $__symr_3 := if int.gt($__symx_0, 0) then $__symr_2 else 3]  check: int.gt($__symr_3, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls nestedDiamond .always
@@ -284,7 +284,7 @@ cfg entry {
 #guard_msgs in
 #eval summary sharedJoin .always
 /--
-info: [nonneg] under [$__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 0), $__joinr_1 == (if int.gt($__symx_0, 0) then $__joinr_0 else 0)]  check: int.ge($__joinr_1, 0)
+info: [nonneg] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 0, $__symr_3 := if int.gt($__symx_0, 0) then $__symr_2 else 0]  check: int.ge($__symr_3, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls sharedJoin .always
@@ -319,7 +319,7 @@ cfg entry {
 #eval summary earlyFinish .always
 /--
 info: [two] under [if int.gt($__symx_0, 0) then false else true]  check: true
-[post] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2)]  check: int.gt($__joinr_0, 0)
+[post] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2]  check: int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls earlyFinish .always
@@ -365,8 +365,8 @@ cfg entry {
 -- `r` is named by its declared type; nothing is left unnamed.
 #guard ((run branchLocal .always).map (·.joinValuesUnnamed)) == some 0
 /--
-info: [pos] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 5 else 2)]  check:
-  int.gt($__joinr_0, 0)
+info: [pos] under [$__symr_2 := if int.gt($__symx_0, 0) then 5 else 2]  check:
+  int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval obls branchLocal .always
@@ -395,7 +395,7 @@ cfg entry {
 #guard_msgs in
 #eval summary twoDecls .always
 /--
-info: [tpos] under [int.gt($__symx_0, 0), $__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 2)] 
+info: [tpos] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, int.gt($__symx_0, 0)]
   check: true
 -/
 #guard_msgs (whitespace := lax) in
@@ -652,10 +652,12 @@ cfg entry {
 #guard_msgs in
 #eval verifyCFG pricePgm (.pathsAbove 2)
 
--- Without `--vcgen symexec`, the legacy symbolic evaluator cannot verify a CFG body, and the
--- verifier refuses it.
+-- Under the default `--vcgen wp`, which cannot verify a CFG body, the verifier refuses it.
 /--
-info: error: ❌ Expected every procedure body to be structured, but found procedure Price with a CFG body. To verify it, pass --vcgen symexec (for an acyclic one) or --vcgen usp (or uwp).
+info: error: ❌ Expected every procedure body to be structured, but found procedure Price with a
+  CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly.
 -/
 #guard_msgs (whitespace := lax) in
 #eval do
@@ -666,10 +668,101 @@ info: error: ❌ Expected every procedure body to be structured, but found proce
     IO.println "verified"
   catch e => IO.println s!"error: {withoutRange (toString e)}"
 
+/-- A loop in a CFG body, with invariants at its header. -/
+private def countUpPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure CountUp(n : int, out y : int)
+spec { requires (int.ge(n, 0)); ensures [y_eq_n]: (y == n); }
+cfg entry {
+  entry: { y := 0; goto loop; }
+  @[loopInvariant = (int.le(y, n)), loopInvariant = (int.ge(y, 0))]
+  loop: { branch (int.lt(y, n)) goto body else goto done; }
+  body: { y := int.add(y, 1); goto loop; }
+  done: { return; }
+};
+#end
+
+/-- The results of verifying `pgm` under `vcgen`, at quiet verbosity, restricted to `procs`
+    when given. -/
+private def verifyUnder (pgm : StrataDDM.Program) (vcgen : Core.VCGenMode)
+    (procs : Option (List String) := none) : IO String :=
+  verifyLines (Strata.Core.getProgram pgm).1
+    { Core.VerifyOptions.default with verbose := .quiet, vcgen, proceduresToVerify := procs }
+
+-- A CFG loop with invariants verifies under `symexec`, `usp` and `uwp`, and is refused under
+-- the default.
+/--
+info: "$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_entry_loop_1: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_1: ✅ pass\ny_eq_n: ✅ pass"
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm (.symexec .never)
+/--
+info: "y_eq_n: ✅ pass\n$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_entry_loop_1: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_1: ✅ pass"
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm .usp
+/--
+info: "y_eq_n: ✅ pass\n$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_entry_loop_1: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_1: ✅ pass"
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm .uwp
+/--
+info: "error: ❌ Expected every procedure body to be structured, but found procedure CountUp with
+  a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly."
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder countUpPgm .wp
+
+/-- `CountUp` next to a structured procedure `Free` that calls nothing and a structured
+    procedure `Caller` that calls `CountUp`. -/
+private def withSiblingsPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure CountUp(n : int, out y : int)
+spec { requires (int.ge(n, 0)); ensures [y_eq_n]: (y == n); }
+cfg entry {
+  entry: { y := 0; goto loop; }
+  @[loopInvariant = (int.le(y, n)), loopInvariant = (int.ge(y, 0))]
+  loop: { branch (int.lt(y, n)) goto body else goto done; }
+  body: { y := int.add(y, 1); goto loop; }
+  done: { return; }
+};
+procedure Free(x : int, out r : int)
+spec { ensures [r_pos]: int.gt(r, x); }
+{ r := int.add(x, 1); };
+procedure Caller(out r : int)
+spec { ensures [r_three]: r == 3; }
+{ call CountUp(3, out r); };
+#end
+
+-- Under the default the whole program is refused, unless `--procedures` names only procedures
+-- that neither have a CFG body nor call one.
+/--
+info: "error: ❌ Expected every procedure body to be structured, but found procedure CountUp with
+  a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly."
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder withSiblingsPgm .wp
+/-- info: "r_pos: ✅ pass" -/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder withSiblingsPgm .wp (some ["Free"])
+/--
+info: "error: ❌ Expected every procedure body to be structured, but found procedure CountUp with
+  a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp`
+  (experimental, not yet proved sound). The whole program is refused unless `--procedures` names
+  only procedures that neither have a CFG body nor call one, directly or indirectly."
+-/
+#guard_msgs (whitespace := lax) in
+#eval verifyUnder withSiblingsPgm .wp (some ["Caller"])
+
 -- A loop in a CFG body is cut at its header (`cfgLoopElim`), using the header's invariant.
 /--
-info: "cfgLoopElimAssert_entry_loop_0: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_0:
-  ✅ pass\neq: ✅ pass"
+info: "$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass\neq: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyCFG <|
@@ -689,7 +782,7 @@ cfg entry {
 -- A call in a block on a cycle: the loop is cut before call elimination, so the call's `init`s
 -- are in an acyclic body, and the invariant gives the callee's precondition.
 /--
-info: "cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__callElimAssert_inc_pre_2: ✅ pass\ncfgLoopElimAssert_maintain_loop_body_0: ✅ pass"
+info: "$__cfgLoopElimAssert_entry_loop_0: ✅ pass\n$__callElimAssert_inc_pre_2: ✅ pass\n$__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass"
 -/
 #guard_msgs (whitespace := lax) in
 #eval verifyCFG <|
@@ -1011,6 +1104,27 @@ private def clampG := graph "E"
 #guard joinOf clampG "A" == some "X"
 -- On a path whose innermost open join is at `H`, `A`'s fork joins at `H` instead.
 #guard joinOf clampG "A" (head := some "H") == some "H"
+
+/-- Both branches reach the first common block `J` only after two steps, and `J` is not the
+    immediate post-dominator `X` (`A` also jumps to `X` directly): a reach of one step would
+    find no common block and fall back to `X`. -/
+private def deepG := graph "E"
+  [("E", ["A", "B"]), ("A", ["A1", "X"]), ("A1", ["J"]), ("B", ["B1"]), ("B1", ["J"]),
+   ("J", ["X"]), ("X", [])]
+#guard joinOf deepG "E" == some "J"
+
+/-- Both branches reach the block `J` and the target `z`, which names no block: `z` is not in
+    the reachability sets, so the first common block is `J`. A reach that kept `z` would find
+    two first common blocks, `J` and `z`, and fall back to the immediate post-dominator `X`. -/
+private def strayDeepG := graph "E"
+  [("E", ["A", "B"]), ("A", ["A1", "X"]), ("A1", ["J", "z"]), ("B", ["B1"]),
+   ("B1", ["J", "z"]), ("J", ["X"]), ("X", [])]
+#guard joinOf strayDeepG "E" == some "J"
+
+/-- The branches share only the target `z`, which names no block: there is no common block,
+    and no join. A reach that kept `z` would join at `z`. -/
+private def strayOnlyG := graph "a" [("a", ["b", "c"]), ("b", ["z"]), ("c", ["z"])]
+#guard joinOf strayOnlyG "a" == none
 
 /-- Whether a path at block `l` of `g` has left the branches of a fork that joins at block `j`
     (`cfgShape`'s `passedJoin`). -/

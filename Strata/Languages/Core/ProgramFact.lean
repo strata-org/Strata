@@ -293,7 +293,7 @@ mutual
 /-- Is every character of every string literal in the constant `c`, including the strings
     inside map and sequence literals and datatype values, in SMT-LIB's string alphabet (see `StrLitsInAlphabet`)? -/
 @[expose] def ConstStrsInAlphabet : LConst → Bool
-  | .strConst str => str.toList.all (·.toNat ≤ 0x2FFFF)
+  | .strConst str => Strata.Str.StrOf.all (· ≤ 0x2FFFF) str
   | .mapConst _ _ d ⟨es⟩ => ConstStrsInAlphabet d && EntriesStrsInAlphabet es
   | .sequenceConst _ ⟨es⟩ => ElemsStrsInAlphabet es
   | .dataConst _ _ _ ⟨es⟩ => ElemsStrsInAlphabet es
@@ -312,7 +312,9 @@ end
     code points 0 to 0x2FFFF? Lean characters go up to 0x10FFFF. The bound is the SMT
     encoder's `Strata.SMT.StringLit.maxCodePoint`, written out here so that the check
     reduces in proofs: `maxCodePoint` is not exposed outside its module. The strings
-    inside map and sequence literals count (`ConstStrsInAlphabet`). -/
+    inside map and sequence literals count (`ConstStrsInAlphabet`). Every `SmtStr` literal is
+    in the alphabet by construction; a literal outside it is written `$Str.OutsideAlphabet` of its
+    code points, which fails the check. -/
 @[expose] def StrLitsInAlphabet : Expression.Expr → Bool
   | .const _ c => ConstStrsInAlphabet c
   | .app _ f a => StrLitsInAlphabet f && StrLitsInAlphabet a
@@ -320,7 +322,8 @@ end
   | .quant _ _ _ _ tr e => StrLitsInAlphabet tr && StrLitsInAlphabet e
   | .ite _ c t e => StrLitsInAlphabet c && StrLitsInAlphabet t && StrLitsInAlphabet e
   | .eq _ e1 e2 => StrLitsInAlphabet e1 && StrLitsInAlphabet e2
-  | .op _ _ _ | .bvar _ _ | .fvar _ _ _ => true
+  | .op _ o _ => o.name != strOutsideAlphabetName
+  | .bvar _ _ | .fvar _ _ _ => true
 
 end Specification.Analysis
 

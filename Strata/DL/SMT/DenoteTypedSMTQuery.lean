@@ -24,13 +24,17 @@ assumptions, goal). This file gives its typing (via `Term.typeCheck`), its order
 accumulated up to it (prior declarations + earlier definitions + its own params, no forward references)
 and every assertion placed after the declarations and definitions type-checks against the full symbol context.
 
-Scope: the well-formedness judgments type-check terms against an EMPTY sort context (`uss = []`), so
-they currently assume the query declares no uninterpreted sorts or datatypes — the `sorts` and
-`datatypes` fields are carried for structural fidelity but are not yet threaded into typing/denotation.
+Scope: the well-formedness judgments type-check terms against the query's declared sorts
+(`uss = q.sorts`), so a term may use an uninterpreted sort the query declares (with its name and
+arity). `WFSort` does not read `datatypes`: a datatype's sort is in `SMTQuery.WF` only when `sorts`
+declares a sort of that name and arity, and it is then read as an uninterpreted sort; a datatype
+named `Array` with two arguments needs no declaration and is read as the array sort. The denotation
+reads no sort declaration: `Array` with two arguments is the array theory's sort, and every other
+sort constructor is interpreted by `σ`.
 
 Key definitions: `SMTQuery.WF`, `SMTQuery.checkSat`, `SMTQuery.UnsatWithNegObl` / `UnsatWithObl`,
 `SMTQuery.EntailsObl` / `EntailsNegObl`. Key results: `SMTQuery.WF.fsTypeCheck`,
-`SMTQuery.WF.assertOrLitTypeCheck`.
+`SMTQuery.WF.assertOrLitTypeCheck`, `IFsWF_filter`.
 -/
 
 open Strata.SMT Std
@@ -95,42 +99,46 @@ def lookupUF (ufs : UFCtx) (name : String) : Option UF :=
 
 /-! ## Order-aware well-formedness (SMT-LIB emission faithfulness) -/
 
-/-- Well-formedness of a single `define-fun` at UF context `ufs`: its body type-checks to its declared
-    output `f.out` under `ufs` extended with its formal parameters `f.args`. -/
-def IF.WF (ufs : UFCtx) (f : IF) : Prop :=
-  Term.typeCheck ⟨[], ufs, f.args⟩ f.body = .ok f.out
+/-- Well-formedness of a single `define-fun` at sort context `uss` and UF context `ufs`: its body
+    type-checks to its declared output `f.out` under `ufs` extended with its formal parameters
+    `f.args`. -/
+def IF.WF (uss : USCtx) (ufs : UFCtx) (f : IF) : Prop :=
+  Term.typeCheck ⟨uss, ufs, f.args⟩ f.body = .ok f.out
 
 /-- Well-formedness of a `define-fun` preamble: each function is `IF.WF` against the context accumulated
     so far (prior declarations and earlier definitions) plus its own parameters, so there are no forward
     references. -/
-inductive IFsWF : UFCtx → List IF → Prop where
-  | nil {ufs} : IFsWF ufs []
+inductive IFsWF (uss : USCtx) : UFCtx → List IF → Prop where
+  | nil {ufs} : IFsWF uss ufs []
   | cons {ufs f rest} :
-      IF.WF ufs f →
-      IFsWF (ufs ++ [f.toUF]) rest →
-      IFsWF ufs (f :: rest)
+      IF.WF uss ufs f →
+      IFsWF uss (ufs ++ [f.toUF]) rest →
+      IFsWF uss ufs (f :: rest)
 
 /-- Well-formedness of an `SMTQuery`: a non-shadowing UF context (`ufsWF`), an order-well-typed
     `define-fun` preamble with no forward references (`fnDefsWF`, `varDefsWF`), and every assertion and
-    the goal type-checking to `bool` against the full context (`assertsWF`, `oblWF`). -/
+    the goal type-checking to `bool` against the full context (`assertsWF`, `oblWF`). Every judgment
+    type-checks against the query's declared sorts `q.sorts`. -/
 structure SMTQuery.WF (q : SMTQuery) : Prop where
   /-- All declared/defined names are distinct and avoid the reserved binder prefix. -/
   ufsWF : UFCtxWF q.ufs
   /-- Each `fnDef` body type-checks against `fnDecls` and strictly-earlier `fnDefs`. -/
-  fnDefsWF : IFsWF q.fnDecls q.fnDefs
+  fnDefsWF : IFsWF q.sorts q.fnDecls q.fnDefs
   /-- Each `varDef` body type-checks against `fnDecls`, all `fnDefs`, `varDecls`, and strictly-earlier
       `varDefs`. -/
-  varDefsWF : IFsWF (q.fnDecls ++ q.fnDefs.map IF.toUF ++ q.varDecls) q.varDefs
+  varDefsWF : IFsWF q.sorts (q.fnDecls ++ q.fnDefs.map IF.toUF ++ q.varDecls) q.varDefs
   /-- Every persistent assertion type-checks to `bool` against the full context `q.ufs`. -/
-  assertsWF : ∀ t ∈ q.asserts, Term.typeCheck ⟨[], q.ufs, []⟩ t = .ok .bool
+  assertsWF : ∀ t ∈ q.asserts, Term.typeCheck ⟨q.sorts, q.ufs, []⟩ t = .ok .bool
   /-- The goal type-checks to `bool` against the full context `q.ufs`. -/
-  oblWF : Term.typeCheck ⟨[], q.ufs, []⟩ q.obl = .ok .bool
+  oblWF : Term.typeCheck ⟨q.sorts, q.ufs, []⟩ q.obl = .ok .bool
 
 /-! ## Typing at the full context -/
 
-/-- Each function in an `IFsWF ufsBase fs` type-checks at the full context `ufsBase ++ fs.map IF.toUF`. -/
-private theorem IFsWF.mem_wf {ufsBase : UFCtx} {fs : List IF} (h : IFsWF ufsBase fs) :
-    ∀ f ∈ fs, IF.WF (ufsBase ++ fs.map IF.toUF) f := by
+/-- Each function in an `IFsWF uss ufsBase fs` type-checks at the full context
+    `ufsBase ++ fs.map IF.toUF`. -/
+private theorem IFsWF.mem_wf {uss : USCtx} {ufsBase : UFCtx} {fs : List IF}
+    (h : IFsWF uss ufsBase fs) :
+    ∀ f ∈ fs, IF.WF uss (ufsBase ++ fs.map IF.toUF) f := by
   induction h with
   | nil => intro f hf; simp at hf
   | @cons ufs f rest hf _ ih =>
@@ -142,9 +150,50 @@ private theorem IFsWF.mem_wf {ufsBase : UFCtx} {fs : List IF} (h : IFsWF ufsBase
         unfold IF.WF at hih ⊢
         simpa only [List.map_cons, List.append_assoc, List.cons_append, List.nil_append] using hih
 
+/-- Every function applied in `t` (in a subterm, `SubTerm`) is in `N`. -/
+def FunsIn (N : Std.HashSet UF) (t : Term) : Prop :=
+  ∀ s, SubTerm s t → ∀ uf args rty, s = .app (.core (.uf uf)) args rty → N.contains uf = true
+
+/-- When every function `t` applies is in `N`, every one is in each set that contains `N`. -/
+theorem FunsIn.mono {N N' : Std.HashSet UF} {t : Term}
+    (hsub : ∀ x, N.contains x = true → N'.contains x = true) (h : FunsIn N t) : FunsIn N' t :=
+  fun s hs uf args rty e => hsub uf (h s hs uf args rty e)
+
+/-- Keeping only the definitions whose signature is in `N` keeps a `define-fun` preamble well
+formed, against a base context `ufs'` that has every function of `ufs` in `N`, when every kept body
+applies only functions in `N` and the sorts checked in it stay well formed. -/
+theorem IFsWF_filter {uss uss' : USCtx} {N : Std.HashSet UF} {ufs : UFCtx} {fs : List IF}
+    (h : IFsWF uss ufs fs) :
+    ∀ (ufs' : UFCtx), (∀ u ∈ ufs, N.contains u = true → u ∈ ufs') →
+    (∀ f ∈ fs, N.contains f.toUF = true → FunsIn N f.body ∧
+      (∀ s, SubTerm s f.body → ∀ ty, checkedSort s ty →
+        TermType.WFSort uss ty = true → TermType.WFSort uss' ty = true)) →
+    IFsWF uss' ufs' (fs.filter fun f => N.contains f.toUF) := by
+  induction h with
+  | nil => intro _ _ _; exact IFsWF.nil
+  | @cons ufs f rest hf _ ih =>
+    intro ufs' hbase hbody
+    by_cases hN : N.contains f.toUF = true
+    · rw [List.filter_cons_of_pos (p := fun f : IF => N.contains f.toUF) hN]
+      obtain ⟨hfun, hsort⟩ := hbody f List.mem_cons_self hN
+      refine IFsWF.cons ?_ (ih (ufs' ++ [f.toUF]) ?_
+        (fun g hg => hbody g (List.mem_cons_of_mem _ hg)))
+      · exact typeCheck_restrict (ufs := ufs) f.args f.body f.out
+          (fun s hs uf args rty e hmem => hbase uf hmem (hfun s hs uf args rty e)) hsort hf
+      · intro u hu hNu
+        rcases List.mem_append.mp hu with hu | hu
+        · exact List.mem_append_left _ (hbase u hu hNu)
+        · exact List.mem_append_right _ hu
+    · rw [List.filter_cons_of_neg (p := fun f : IF => N.contains f.toUF) hN]
+      refine ih ufs' ?_ (fun g hg => hbody g (List.mem_cons_of_mem _ hg))
+      intro u hu hNu
+      rcases List.mem_append.mp hu with hu | hu
+      · exact hbase u hu hNu
+      · rw [List.mem_singleton] at hu; subst hu; exact absurd hNu hN
+
 /-- Every `define-fun` in `q.fs` type-checks at the full context `q.ufs`. -/
 theorem SMTQuery.WF.fsTypeCheck {q : SMTQuery} (hwf : SMTQuery.WF q) :
-    ∀ f ∈ q.fs, IF.WF q.ufs f := by
+    ∀ f ∈ q.fs, IF.WF q.sorts q.ufs f := by
   intro f hf
   rw [SMTQuery.fs, List.mem_append] at hf
   rcases hf with hf | hf
@@ -158,15 +207,16 @@ theorem SMTQuery.WF.fsTypeCheck {q : SMTQuery} (hwf : SMTQuery.WF q) :
 
 /-- Typing of any assertion OR trailing literal, at the full `q.ufs`. -/
 theorem SMTQuery.WF.assertOrLitTypeCheck {q : SMTQuery} (hwf : SMTQuery.WF q) {lits : List Term}
-    (hlits : ∀ t ∈ lits, Term.typeCheck ⟨[], q.ufs, []⟩ t = .ok .bool)
-    {t : Term} (ht : t ∈ q.asserts ++ lits) : Term.typeCheck ⟨[], q.ufs, []⟩ t = .ok .bool := by
+    (hlits : ∀ t ∈ lits, Term.typeCheck ⟨q.sorts, q.ufs, []⟩ t = .ok .bool)
+    {t : Term} (ht : t ∈ q.asserts ++ lits) :
+    Term.typeCheck ⟨q.sorts, q.ufs, []⟩ t = .ok .bool := by
   rcases List.mem_append.mp ht with h | h
   · exact hwf.assertsWF t h
   · exact hlits t h
 
 /-- The negated goal `¬obl` type-checks to `bool` at the full context `q.ufs`. -/
 theorem SMTQuery.WF.notOblTypeCheck {q : SMTQuery} (hwf : SMTQuery.WF q) :
-    Term.typeCheck ⟨[], q.ufs, []⟩ (Term.app (.core .not) [q.obl] .bool) = .ok .bool := by
+    Term.typeCheck ⟨q.sorts, q.ufs, []⟩ (Term.app (.core .not) [q.obl] .bool) = .ok .bool := by
   simp [Term.typeCheck, hwf.oblWF, bind, Except.bind]
 
 /-! ## Model-side satisfaction (denotation) -/
@@ -188,16 +238,16 @@ def hlToEnv : (bvs : TermVarCtx) → HList (TermType.denoteTyped σ 𝒜) (bvs.m
 /-- `ufInterp` is consistent with the interpreted function `f`: for every argument valuation, `ufInterp`
     applied to `f`'s UF signature equals the denotation of `f.body` under the environment binding `f`'s
     parameters to those arguments. -/
-def IF.UFConsistent {ufs : UFCtx} (f : IF)
-    (htc : IF.WF ufs f)
+def IF.UFConsistent {uss : USCtx} {ufs : UFCtx} (f : IF)
+    (htc : IF.WF uss ufs f)
     (ufInterp : UFInterp σ 𝒜) (divByZero modByZero : Int → Int) : Prop :=
   ∀ hl : HList (TermType.denoteTyped σ 𝒜) f.toUF.args,
     UF.applyDenoteTyped σ 𝒜 f.toUF (ufInterp f.toUF) hl
     = Term.denoteTyped ufInterp (hlToEnv f.args hl) divByZero modByZero f.body f.out htc
 
 /-- **`ufInterp` respects the whole `define-fun` preamble `fs`.** -/
-def IFs.UFConsistent {ufs : UFCtx} (fs : List IF)
-    (htc : ∀ f ∈ fs, IF.WF ufs f)
+def IFs.UFConsistent {uss : USCtx} {ufs : UFCtx} (fs : List IF)
+    (htc : ∀ f ∈ fs, IF.WF uss ufs f)
     (ufInterp : UFInterp σ 𝒜) (divByZero modByZero : Int → Int) : Prop :=
   ∀ (f : IF) (hmem : f ∈ fs),
     IF.UFConsistent f (htc f hmem) ufInterp divByZero modByZero
@@ -209,9 +259,9 @@ noncomputable def mkVarEnv : VarEnv defaultσ SmtArrayTheory :=
 /-- The query is satisfiable together with `lits`: there is a model — a sort interpretation, array
     theory, UF interpretation, and variable environment — that respects the `define-fun` preamble
     (`IFs.UFConsistent`) and makes every persistent assertion and every literal in `lits` denote `true`,
-    all typed against the full context `q.ufs`. -/
+    all typed against the declared sorts `q.sorts` and the full context `q.ufs`. -/
 def SMTQuery.checkSat (q : SMTQuery) (hwf : SMTQuery.WF q) (lits : List Term)
-    (hlits : ∀ t ∈ lits, Term.typeCheck ⟨[], q.ufs, []⟩ t = .ok .bool) : Prop :=
+    (hlits : ∀ t ∈ lits, Term.typeCheck ⟨q.sorts, q.ufs, []⟩ t = .ok .bool) : Prop :=
   ∃ (σ : SortInterp) (hσ : SortInterp.AllInhabited σ) (𝒜 : ArrayTheory)
     (ufInterp : UFInterp σ 𝒜) (smtEnv : VarEnv σ 𝒜) (divByZero modByZero : Int → Int),
     haveI := hσ

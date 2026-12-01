@@ -395,7 +395,11 @@ def lconstToExpr {M} [Inhabited M] (c : Lambda.LConst) :
         pure (.unaryArithReal default (CoreDDM.UnaryArithReal.real_neg default) fracExpr)
       else
         pure fracExpr
-  | .strConst s => pure (.strLit default ⟨default, s⟩)
+  -- Every Core string, surrogates included, has an unprefixed literal. The code points are
+  -- read from the packed bytes, without building their list.
+  | .strConst s =>
+    pure (.strLit default ⟨default, ⟨.smt,
+      Strata.Str.StrOf.foldl (fun a n => a.push n) (Array.mkEmpty (Strata.Str.StrOf.size s)) s⟩⟩)
   | .bitvecConst 1 n => pure (.bv1Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 8 n => pure (.bv8Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 16 n => pure (.bv16Lit default ⟨default, n.toNat⟩)
@@ -988,6 +992,15 @@ partial def lexprToExpr {M} [Inhabited M]
     | .seq .Empty => pure (.seq_empty default (← elemTy "Sequence"))
     | .set .Empty => pure (.set_empty default (← elemTy "Set"))
     | _ => lopToExpr name.name []
+  -- A string outside SMT-LIB's alphabet (`$Str.OutsideAlphabet` of its code points) has no
+  -- Core literal: it renders as the `cp"…"` literal of its code points, which Core's
+  -- translation rejects.
+  | .app _ (.op _ name _) (.const _ (.sequenceConst _ ⟨cps⟩)) =>
+    if name.name == Core.strOutsideAlphabetName then
+      pure (.strLit default ⟨default, ⟨.cp, cps.toArray.filterMap fun
+        | .intConst n => some n.toNat
+        | _ => none⟩⟩)
+    else lappToExpr e qLevel
   | .app _ _ _ => lappToExpr e qLevel
   | .abs _ prettyName ty body => labsToExpr prettyName ty body (qLevel + 1)
   | .quant _ qkind prettyName ty trigger body =>

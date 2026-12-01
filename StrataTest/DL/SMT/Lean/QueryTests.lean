@@ -207,11 +207,28 @@ private def provesByIntrosRfl (prop : Expr) : Elab.Term.TermElabM Unit :=
       throwError "the proof of {prop} by `intros; rfl` is not complete"
     Meta.check proof
 
+/-- The proposition that `stx` elaborates to, with no metavariable left. -/
+private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
+  let e ← Elab.Term.elabTerm stx (some (mkSort .zero))
+  Elab.Term.synthesizeSyntheticMVarsNoPostponing
+  instantiateMVars e
+
 -- The helper refuses a false proposition, so the cases that use it check what they prove.
 #eval show CommandElabM Unit from runTermElabM fun _ => do
   let wrong ← Elab.Term.elabTerm (← `(∀ x : Nat, x = x + 1)) none
   let refused ← try provesByIntrosRfl wrong; pure false catch _ => pure true
   unless refused do throwError "a false proposition was proved by `intros; rfl`"
+
+-- `sameUpToBinderNames` tells an instance binder from an explicit one, which `==` does not, and
+-- does not look at the names of binders.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let instanceBinder ← elabProp (← `(∀ (U : Type) [inst : Nonempty U], True))
+  let explicit ← elabProp (← `(∀ (U : Type) (inst : Nonempty U), True))
+  let renamed ← elabProp (← `(∀ (V : Type) [h : Nonempty V], True))
+  unless instanceBinder == explicit && !sameUpToBinderNames instanceBinder explicit do
+    throwError "an instance binder was taken for an explicit one"
+  unless sameUpToBinderNames instanceBinder renamed do
+    throwError "two propositions that differ in binder names only were told apart"
 
 -- A name both declared and defined is refused, since the solver's encoders do not send the
 -- definition then (or reject the query); a context symbol that the obligation defines, as a
@@ -321,8 +338,9 @@ private def provesByIntrosRfl (prop : Expr) : Elab.Term.TermElabM Unit :=
     throwError "the alias was resolved away instead of being left to the translator"
   provesByIntrosRfl q.validity
 
--- Datatypes, Option, uninterpreted sorts and arrays are not translated: a
--- query that reaches one is refused with a diagnostic, one that only declares them is not.
+-- Datatypes, Option and arrays are not translated: a query that reaches one is refused with a
+-- diagnostic, one that only declares them is not. A declared sort is translated: a query that
+-- reaches `U` binds it as a type, followed by an instance binder that it is not empty.
 #eval show CommandElabM Unit from runTermElabM fun _ => do
   let arrayTy : TermType := .constr "Array" [.int, .int]
   let a : UF := { id := "a", args := [], out := arrayTy }
@@ -338,16 +356,22 @@ private def provesByIntrosRfl (prop : Expr) : Elab.Term.TermElabM Unit :=
   let color : TermType := .constr "Color" []
   let red := .app (.datatype_op .constructor "red") [] color
   rejects "unsupported sort" (prepare {} [] (equality red red) [] [])
-  let u : UF := { id := "u", args := [], out := .constr "U" [] }
-  rejects "unsupported sort" (prepare
-    { sorts := .ofArray #[{ name := "U", arity := 0 }], ufs := .ofArray #[u] } []
-    (equality (call u) (call u)) [] [])
   rejects "unsupported sort" (prepare {} []
     (equality (.none .int) (.none .int)) [] [])
+  let u : UF := { id := "u", args := [], out := .constr "U" [] }
+  let q ← prepare
+    { sorts := .ofArray #[{ name := "U", arity := 0 }], ufs := .ofArray #[u] } []
+    (equality (call u) (call u)) [] []
+  unless q.context.sorts.toArray == #[{ name := "U", arity := 0 }] do
+    throwError "the declared sort the query reaches is not kept: {repr q.context.sorts.toArray}"
+  let expected ← elabProp (← `(∀ (U : Type) [inst : Nonempty U] (u : U), u = u))
+  unless sameUpToBinderNames q.validity expected do
+    throwError "a declared sort is not bound as a type with its instance: {q.validity}"
   let q ← prepare
     { sorts := .ofArray #[{ name := "U", arity := 0 }], ufs := .ofArray #[a, u] } []
     (.bool true) [] []
-  unless q.context.ufs.size == 0 do throwError "unreached unsupported declarations were retained"
+  unless q.context.ufs.size == 0 && q.context.sorts.size == 0 do
+    throwError "unreached declarations were retained"
   unless q.validity.isConstOf ``True do
     throwError "an unreached sort declaration changed the proposition: {q.validity}"
 
@@ -368,8 +392,9 @@ private def provesByIntrosRfl (prop : Expr) : Elab.Term.TermElabM Unit :=
   -- an operation on literals, a literal compared with a literal, a declared string symbol and a
   -- quantified string variable.
   rejects "unsupported sort 'String'" (prepare {} []
-    (.app .str_contains [.string "hello", .string "e"] .bool) [] [])
-  rejects "unsupported sort 'String'" (prepare {} [] (equality (.string "a") (.string "a")) [] [])
+    (.app .str_contains [Term.string! "hello", Term.string! "e"] .bool) [] [])
+  rejects "unsupported sort 'String'"
+    (prepare {} [] (equality (Term.string! "a") (Term.string! "a")) [] [])
   let str : UF := { id := "s", args := [], out := .string }
   rejects "unsupported sort 'String'" (prepare
     { ufs := .ofArray #[str] } [] (equality (call str) (call str)) [] [])
@@ -708,9 +733,179 @@ private def unary : UF := { id := "f", args := [.int], out := .int }
 #eval show CommandElabM Unit from runTermElabM fun _ => do
   let v : TermVar := ⟨"v", .int⟩
   rejects "unsupported sort 'String'" (prepare {} []
-    (.quant .all [v] [[.app .eq [.string "a", .string "a"] .bool]] (equality (.var v) (.var v)))
+    (.quant .all [v] [[.app .eq [Term.string! "a", Term.string! "a"] .bool]]
+      (equality (.var v) (.var v)))
     [] [])
   rejects "unsupported sort 'String'" (prepare {} []
-    (.quant .all [v] [] (equality (.string "a") (.string "a"))) [] [])
+    (.quant .all [v] [] (equality (Term.string! "a") (Term.string! "a"))) [] [])
+
+-- A String or an `Option` that occurs only in the body of a definition the goal applies is
+-- refused: the sort check visits the bodies of definitions.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let d : UF := { id := "d", args := [], out := .bool }
+  rejects "unsupported sort 'String'" (prepare {} [] (call d)
+    [{ name := "d", ty := .bool, body := equality (Term.string! "a") (Term.string! "a") }] [])
+  rejects "Option is not translated" (prepare {} [] (call d)
+    [{ name := "d", ty := .bool, body := equality (.none .int) (.none .int) }] [])
+
+-- Preparation keeps exactly the declared sorts that the pruned query reaches, in their order of
+-- declaration, whatever order the query reaches them in: through the sort of a term, a trigger,
+-- or the definition of a sort alias it reaches, also through another alias. A sort named only by
+-- a function the query does not apply or by an alias it does not reach is dropped, and so is an
+-- unreached sort that would be refused if it were reached (`Array`, or a name declared twice).
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let sortA : TermType := .constr "A" []
+  let sortC : TermType := .constr "C" []
+  let a := constant "a" sortA
+  let c := constant "c" sortC
+  let g : UF := { id := "g", args := [.constr "B" []], out := .int }
+  let q ← prepare
+    { sorts := .ofArray #[declaredSort "A", declaredSort "B", declaredSort "C", declaredSort "D"],
+      ufs := .ofArray #[a, c, g] } []
+    (.app .and [equality (call c) (call c), equality (call a) (call a)] .bool) [] []
+  unless q.context.sorts.toArray == #[declaredSort "A", declaredSort "C"] &&
+      q.context.ufs.toArray == #[a, c] do
+    throwError "the reached sorts are not kept in their order: {repr q.context.sorts.toArray}"
+  let expected ← elabProp (← `(∀ (A : Type) [inst : Nonempty A] (C : Type) [inst : Nonempty C]
+    (a : A) (c : C), c = c ∧ a = a))
+  unless sameUpToBinderNames q.validity expected do
+    throwError "the reached sorts are not bound in their order: {q.validity}"
+  -- A sort that only a function applied in a trigger names.
+  let v : TermVar := ⟨"v", .int⟩
+  let lift : UF := { id := "lift", args := [.int], out := .constr "T" [] }
+  let q ← prepare
+    { sorts := .ofArray #[declaredSort "Unused", declaredSort "T"], ufs := .ofArray #[lift] } []
+    (.quant .all [v] [[.app (.uf lift) [.var v] (.constr "T" [])]] (equality (.var v) (.var v)))
+    [] []
+  unless q.context.sorts.toArray == #[declaredSort "T"] && q.context.ufs.toArray == #[lift] do
+    throwError "a sort reached in a trigger is not kept: {repr q.context.sorts.toArray}"
+  let expected ← elabProp (← `(∀ (T : Type) [inst : Nonempty T] (lift : Int → T),
+    ∀ v : Int, v = v))
+  unless sameUpToBinderNames q.validity expected do
+    throwError "a sort reached in a trigger is not bound: {q.validity}"
+  -- A declared sort applied to another, `S T`: both are kept.
+  let s := constant "s" (.constr "S" [.constr "T" []])
+  let q ← prepare
+    { sorts := .ofArray #[declaredSort "S" 1, declaredSort "T"], ufs := .ofArray #[s] } []
+    (equality (call s) (call s)) [] []
+  unless q.context.sorts.toArray == #[declaredSort "S" 1, declaredSort "T"] do
+    throwError "a sort applied to another is not kept with it: {repr q.context.sorts.toArray}"
+  -- A sort that only the definition of an alias names, and that alias only through another.
+  let b := constant "b" (.constr "Outer" [])
+  let q ← prepare
+    { sorts := .ofArray #[declaredSort "T", declaredSort "Unused"], ufs := .ofArray #[b],
+      tySubst := [("Inner", .constr "T" []), ("Outer", .constr "Inner" []),
+        ("Other", .constr "Unused" [])] } []
+    (equality (call b) (call b)) [] []
+  unless q.context.sorts.toArray == #[declaredSort "T"] &&
+      q.context.tySubst.map (·.1) == ["Inner", "Outer"] do
+    throwError "a sort reached through aliases is not kept with them: \
+      {repr q.context.sorts.toArray}"
+  let expected ← elabProp (← `(∀ (T : Type) [inst : Nonempty T], let Inner : Type := T;
+    let Outer : Type := Inner; ∀ b : Outer, b = b))
+  unless sameUpToBinderNames q.validity expected do
+    throwError "a sort reached through aliases is not bound before them: {q.validity}"
+  -- An alias of a declared sort of two arguments applied to itself: `Map` is bound once.
+  let m := constant "m" (.constr "A" [])
+  let mapTy (k v : TermType) : TermType := .constr "Map" [k, v]
+  let q ← prepare
+    { sorts := .ofArray #[declaredSort "Map" 2], ufs := .ofArray #[m],
+      tySubst := [("A", mapTy .int (mapTy .int .int))] } []
+    (equality (call m) (call m)) [] []
+  unless q.context.sorts.toArray == #[declaredSort "Map" 2] do
+    throwError "the declared sort an alias names is not kept: {repr q.context.sorts.toArray}"
+  let expected ← elabProp (← `(∀ (Map : Type → Type → Type)
+    [inst : ∀ α β : Type, Nonempty (Map α β)], let A : Type := Map Int (Map Int Int);
+    ∀ m : A, m = m))
+  unless sameUpToBinderNames q.validity expected do
+    throwError "an alias of a declared sort is not stated over it: {q.validity}"
+  -- Declared sorts the query does not reach do not refuse it, whatever their names.
+  let w := constant "w" (.constr "W" [])
+  let unreached :=
+    #[declaredSort "Array" 1, declaredSort "U", declaredSort "U" 1, declaredSort "Int"]
+  let q ← prepare { sorts := .ofArray (unreached.push (declaredSort "W")), ufs := .ofArray #[w] } []
+    (equality (call w) (call w)) [] []
+  unless q.context.sorts.toArray == #[declaredSort "W"] do
+    throwError "unreached sorts are kept: {repr q.context.sorts.toArray}"
+  let q ← prepare { sorts := .ofArray unreached } [] (equality (.int 1) (.int 1)) [] []
+  unless q.context.sorts.size == 0 do
+    throwError "unreached sorts are kept: {repr q.context.sorts.toArray}"
+
+-- Core's default encoding of maps: the sort `Map` declared with two arguments, the functions
+-- `select` and `update`, and the two read-over-write axioms of `update`, with their triggers. The
+-- prepared query keeps the sort, the functions and both axioms, and the proposition starts with
+-- the sort, bound as a type of two arguments, and its instance binder.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let mapTy : TermType := .constr "Map" [.int, .int]
+  let select : UF := { id := "select", args := [mapTy, .int], out := .int }
+  let update : UF := { id := "update", args := [mapTy, .int, .int], out := mapTy }
+  let read (m k : SMT.Term) : SMT.Term := .app (.uf select) [m, k] .int
+  let write (m k v : SMT.Term) : SMT.Term := .app (.uf update) [m, k, v] mapTy
+  let m : TermVar := ⟨"m", mapTy⟩
+  let k : TermVar := ⟨"k", .int⟩
+  let kk : TermVar := ⟨"kk", .int⟩
+  let v : TermVar := ⟨"v", .int⟩
+  let readOwn := read (write (.var m) (.var k) (.var v)) (.var k)
+  let readOther := read (write (.var m) (.var kk) (.var v)) (.var k)
+  let axioms := #[
+    .quant .all [m, k, v] [[readOwn]] (equality readOwn (.var v)),
+    .quant .all [m, k, kk, v] [[readOther]] (.app .ite [equality (.var k) (.var kk), .bool true,
+      equality readOther (read (.var m) (.var k))] .bool)]
+  let m0 := constant "m0" mapTy
+  let stored := write (write (call m0) (.int 1) (.int 5)) (.int 2) (.int 7)
+  let q ← prepare
+    { sorts := .ofArray #[declaredSort "Map" 2], ufs := .ofArray #[select, update, m0],
+      axms := .ofArray axioms } [] (equality (read stored (.int 1)) (.int 5)) [] []
+  unless q.context.sorts.toArray == #[declaredSort "Map" 2] && q.context.axms.size == 2 &&
+      q.context.ufs.toArray == #[select, update, m0] do
+    throwError "the map query was not prepared whole: {repr q.context.sorts.toArray}"
+  -- The expected sort and instance, the instance under the binder of the sort.
+  let expected ← elabProp
+    (← `(∀ (Map : Type → Type → Type), (∀ α β : Type, Nonempty (Map α β)) → True))
+  let .forallE _ mapType (.forallE _ instanceType _ _) _ := expected
+    | throwError "unexpected shape of the expected binders: {expected}"
+  match q.validity with
+  | .forallE _ sortTy (.forallE _ instTy _ .instImplicit) .default =>
+    unless sortTy == mapType && instTy == instanceType do
+      throwError "the map sort or its instance is not bound as expected: {q.validity}"
+  | _ => throwError "the map proposition does not start with the sort and its instance binder"
+
+-- The size bound counts a declared sort of `k` arguments as `k + 2` binders, the sort, its
+-- instance binder and the `k` arguments the instance's type binds, before pruning, and the goal
+-- `true` as one node. Of sorts of no, one and two arguments, the fewest that pass the bound are too
+-- large, and one sort fewer is not.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  for arity in [0, 1, 2] do
+    let n := (maxPreparedNodes + arity + 1) / (arity + 2)
+    let many : Array DL.SMT.Sort := (Array.range n).map fun i => declaredSort s!"S{i}" arity
+    rejects "too large" (prepare { sorts := .ofArray many } [] (.bool true) [] [])
+    let q ← prepare { sorts := .ofArray many.pop } [] (.bool true) [] []
+    unless q.context.sorts.size == 0 do throwError "unreached sorts are kept"
+
+-- The sorts of the assumptions and of the axioms count, not only the goal's: an `Option` that only
+-- a variable quantified in an assumption or an axiom has is refused, and a declared sort that only
+-- such a variable has is kept.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let o : TermVar := ⟨"o", .option .int⟩
+  let aboutO := .quant .all [o] [] (equality (.var o) (.var o))
+  rejects "Option is not translated" (prepare {} [aboutO] (.bool true) [] [])
+  rejects "Option is not translated" (prepare { axms := .ofArray #[aboutO] } [] (.bool true) [] [])
+  let u : TermVar := ⟨"u", .constr "U" []⟩
+  let aboutU := .quant .all [u] [] (equality (.var u) (.var u))
+  for (assumptions, axioms) in [([aboutU], #[]), ([], #[aboutU])] do
+    let q ← prepare { sorts := .ofArray #[declaredSort "U"], axms := .ofArray axioms } assumptions
+      (.bool true) [] []
+    unless q.context.sorts.toArray == #[declaredSort "U"] do
+      throwError "a declared sort reached only outside the goal is not kept: \
+        {repr q.context.sorts.toArray}"
+
+/-! The public `admissible`, called alone, collects the sorts the query reaches itself: it refuses
+an equality of two string literals, as `prepareTerms` does. -/
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  match admissible {} [] (equality (Term.string! "a") (Term.string! "b")) with
+  | .error e =>
+    unless (e.splitOn "unsupported sort 'String'").length > 1 do
+      throwError "admissible refused an equality of string literals for another reason: {e}"
+  | .ok () => throwError "admissible accepted an equality of string literals"
 
 end

@@ -18,7 +18,7 @@ SMT-LIB's alphabet), `escOnly` (scalar values and the `U+DC80` to `U+DCFF` that
 Python's `surrogateescape` writes back as bytes), `ascii`, `latin1`, and
 `noAstralHigh` (no high surrogate of a code point at or above `0x30000`). Every
 operation of `Strata.DL.Str.Ops` that builds a string from its arguments keeps each
-of them (`substr_all` and its siblings).
+of them (`all_substr` and its siblings).
 
 *Structural* predicates constrain neighbors: `wfUtf16` (every high surrogate directly
 followed by a low one, and every low one directly preceded by a high one), and

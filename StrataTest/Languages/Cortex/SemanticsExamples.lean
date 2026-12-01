@@ -37,12 +37,12 @@ example {Γ fr t e md cs tr s v ty} {h : Handler}
 exception `v` makes the call raise `v`, and the caller's covering handler catches it after the
 callee's events. -/
 example {Γ fr t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty} {h : Handler}
-    (hp : Γ.findProcedure? n = some p)
-    (hcf : CallFrame Γ s.env.factory s.env.store p args σ₀)
+    (hp : Γ.findProcedure? n = some p) (hab : p.isAbstract = false)
+    (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (hσ₀ : StoreSafe s.env.factory s.heap σ₀)
     (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩ evs (.raised sE v))
     (hnd : lhs.Nodup)
-    (hback : GlobalsBack Γ s.env.factory s.env.store sE.env.store σG)
+    (hback : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
     (hread : ReadValues s.env.factory sE.env.store ((inoutResults p lhs).map Prod.snd) vals)
     (hvt : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
       ((inoutResults p lhs).map Prod.fst) vals)
@@ -54,7 +54,7 @@ example {Γ fr t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty} {h : Ha
         checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++ evs)
       (.atBlock fr h.target
         ⟨{ s.env with store := σ'.update h.binder v }, sE.heap⟩) :=
-  .cmd_caught (EvalIRCmd.call (.raised hp hcf hσ₀ hrun hnd hback hread hvt hup)) hty hh
+  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hrun hnd hback hread hvt hup)) hty hh
 
 /-- An uncaught throw of a safe reference in a procedure without `throws` emits one `uncaught`
 event and returns normally. -/
@@ -88,7 +88,7 @@ example {Γ lhs r rs md s v s' o evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$
   .virtualCall hr hty (hd ▸ hc)
 
 /-- In a lawful heap model, a field write followed by a read of the same field of the
-same reference reads the written value. -/
+same reference, into a variable of the field's type, reads the written value. -/
 example {Γ s x obj rhs r md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
     (hd : (r, d) ∈ programFields Γ) (hheap : IsOfTy s.env.factory s.heap heapTy)
     (hv : IsOfTy s.env.factory v refTy)
@@ -98,15 +98,16 @@ example {Γ s x obj rhs r md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.
     (hfd : Γ.findField? r = some d)
     (halloc : apiHolds s.env.factory [("$h", h'), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
+    (hxty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hx : UpdateState Core.Expression s.env.store x w σ') :
     EvalIRCmd Γ ⟨s.env, h'⟩ (.readField x obj r md₂) ⟨{ s.env with store := σ' }, h'⟩
-      .normal [] := by
+      .normal (readEvents Γ s.env.factory h' v r d md₂) := by
   cases hw with
   | writeField hobj' _ hrhs' _ hfd' hty hwr =>
     cases hobj.symm.trans hobj'
     cases hrhs.symm.trans hrhs'
     cases hfd.symm.trans hfd'
-    exact .readField hobj halloc hfd (hm.readWriteSame r d hd _ _ _ _ hheap hv hty hwr) hx
+    exact .readField hobj halloc hfd (hm.readWriteSame r d hd _ _ _ _ hheap hv hty hwr) hxty hx
 
 /-! ## An input that is also an output -/
 
@@ -118,7 +119,7 @@ def intTy : Core.Expression.Ty := .forAll [] .int
 
 /-- A body that returns at once. -/
 def returnBody : Body :=
-  ⟨{ entry := "l", blocks := [("l", { cmds := [], transfer := .finish .empty })] }, []⟩
+  ⟨{ entry := "l", blocks := [("l", { cmds := [], transfer := .finish .empty })] }, [], false⟩
 
 /-- `bump(g) returns (g)`, the shape `LowerGlobals` gives a procedure that writes the
 global `g`: `g` is both its input and its output. -/
@@ -129,6 +130,10 @@ def bump : Procedure :=
 /-- A program with `bump` and no globals. -/
 def bumpCtx : UnorderedProgram := { composites := [], procedures := [bump] }
 
+/-- `bumpCtx` has no globals, so a call of `bump` passes none. -/
+theorem bump_callGlobals : callGlobals bumpCtx bump = [] := by
+  unfold callGlobals; split <;> simp [contractGlobals, bumpCtx]
+
 /-- `bump`'s only output is also an input, so a call chooses no output value. -/
 theorem bump_chosenOutputs : chosenOutputs bump = [] := (rfl)
 
@@ -137,16 +142,17 @@ theorem bump_erase : eraseTy bumpCtx intTy = intTy := by
   simp [eraseTy, eraseMono, constrainedValueTy, constrainedBase, bumpCtx, eraseRefs,
     eraseRefsList, isRefName, intTy, UnorderedProgram.findComposite?, Lambda.LMonoTy.int]
 
-/-- The callee's entry store of a call of `bump` with an integer argument binds `g` to the
-argument: the output `g` is also an input, so it gets no value of its own. -/
+/-- The callee's entry store of a call of `bump` with an argument binds `g` to the argument: the
+output `g` is also an input, so it starts with no value of its target. -/
 theorem bump_callFrame {f σ args v}
-    (hargs : EvalExpressions f σ (args.map (eraseExpr bumpCtx)) [v]) (hv : IsOfTy f v .int) :
-    CallFrame bumpCtx f σ bump args (emptyStore.update gId v) := by
+    (hargs : EvalExpressions f σ (args.map (eraseExpr bumpCtx)) [v]) :
+    CallFrame bumpCtx f σ bump args [gId] (emptyStore.update gId v) := by
+  rw [CallFrame, bump_callGlobals]
   refine ⟨[], [v], [], emptyStore, emptyStore.update gId v, .read_none, .init_none, hargs,
-    .cons (by dsimp only; rw [bump_erase]; exact hv) .nil, .init_some (.init rfl ?_ fun y hy => ?_) .init_none, ?_, ?_⟩
+    .init_some (.init rfl ?_ fun y hy => ?_) .init_none, ?_, ?_⟩
   · simp [SemanticStore.update]
   · simp [SemanticStore.update, Ne.symm hy]
-  · rw [bump_chosenOutputs]; exact .nil
+  · rw [show outOnlyLhs bump [gId] = [] by simp [outOnlyLhs, bump]]; exact .read_none
   · rw [bump_chosenOutputs]; exact .init_none
 
 /-- A call `g := bump(…)` whose argument is an integer and a safe reference, with `g` holding
@@ -168,10 +174,11 @@ example {s args v w} (hargs : EvalExpressions s.env.factory s.env.store
   have hup : UpdateStates s.env.store [gId] [v] (s.env.store.update gId v) :=
     .update_some (.update hw (by simp [SemanticStore.update]) fun y hy => by
       simp [SemanticStore.update, Ne.symm hy]) .update_none
-  exact .normal (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩) rfl
-    (bump_callFrame hargs hv) (storeSafe_empty.update hsafe) hrun (by simp)
+  exact CallProc.normal (lhs := [gId]) (n := "bump") (md := .empty) (p := bump)
+    (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩) rfl rfl
+    (bump_callFrame hargs) (storeSafe_empty.update hsafe) hrun (by simp)
     (.read_some (by simp [SemanticStore.update]) hv.1 .read_none) (.cons ⟨w, _, hw, hwt, hv⟩ .nil)
-    hup ⟨[], .read_none, .update_none⟩
+    hup (by rw [GlobalsBack, bump_callGlobals]; exact ⟨[], .read_none, .update_none⟩)
 
 /-! ## A variable of a constrained type -/
 

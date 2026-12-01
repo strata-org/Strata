@@ -439,8 +439,8 @@ theorem runInterpReplay_complete_assert (cfg : (Imperative.obsReplay (P := Expre
   subst hcfg
   refine ⟨1, { st with traceRev := _ :: st.traceRev }, fun fuel hf => ?_, rfl⟩
   obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le' hf
-  simp only [obsReplay, runInterp, stepInterp, baseStepCmd, stepBaseCmdStore, List.forM_eq_forM,
-    bind_pure_comp, Functor.map_map, bind_map_left, runInterp_terminal]
+  simp only [obsReplay, runInterp, runInterp.go, stepInterp, baseStepCmd, stepBaseCmdStore,
+    List.forM_eq_forM, bind_pure_comp, Functor.map_map, bind_map_left, runInterp.go_terminal]
   rfl
 
 /-- The environment with the empty store and the default factory. -/

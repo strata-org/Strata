@@ -16,11 +16,10 @@ import all Strata.DL.Lambda.FactoryProps
 
 The operators of `Core.Factory` whose concrete evaluator computes every call on literals
 (`ComputableOp`): integer arithmetic without division, integer comparisons, the Boolean
-connectives, the string operations with concrete evaluators other than `Str.FromCode`, and the
-bit-vector operations without a guard at every width the factory defines, named by
-`isComputableBuiltin`. Division, remainder, shifts and `Str.FromCode` are excluded: their
-concrete evaluators leave a zero divisor, an out-of-range shift or a surrogate code point
-undecided, while the reference model gives such calls a value.
+connectives, the string operations with concrete evaluators, and the bit-vector operations
+without a guard at every width the factory defines, named by `isComputableBuiltin`. Division,
+remainder and shifts are excluded: their concrete evaluators leave a zero divisor or an
+out-of-range shift undecided, while the reference model gives such calls a value.
 
 Key definitions: `computableScalarOps`, `computableBVOps`, `isComputableBuiltin`,
 `isComputableBuiltinFn`. Key theorem: `computableOp_of_builtin`. -/
@@ -77,7 +76,7 @@ private theorem decodesLits_bool : DecodesLits (InV := Bool) .bool := by
     LMonoTy.bool] at hc
 
 /-- String literals decode. -/
-private theorem decodesLits_string : DecodesLits (InV := String) .string := by
+private theorem decodesLits_string : DecodesLits (InV := Strata.SmtStr) .string := by
   intro m c hw hc
   rw [LConst.ty_of_wt hw] at hc
   cases c
@@ -196,7 +195,7 @@ private theorem buildsLits_bool : BuildsLits (OutV := Bool) .bool :=
   fun md _ => ⟨md, _, rfl, rfl, rfl⟩
 
 /-- String literals build. -/
-private theorem buildsLits_string : BuildsLits (OutV := String) .string :=
+private theorem buildsLits_string : BuildsLits (OutV := Strata.SmtStr) .string :=
   fun md _ => ⟨md, _, rfl, rfl, rfl⟩
 
 /-- Bit-vector literals of width `n` build. -/
@@ -209,8 +208,8 @@ private instance : LitCodec .int Int := ⟨decodesLits_int, buildsLits_int⟩
 /-- Boolean literals are coded by `Bool`. -/
 private instance : LitCodec .bool Bool := ⟨decodesLits_bool, buildsLits_bool⟩
 
-/-- String literals are coded by `String`. -/
-private instance : LitCodec .string String := ⟨decodesLits_string, buildsLits_string⟩
+/-- String literals are coded by `Strata.SmtStr`. -/
+private instance : LitCodec .string Strata.SmtStr := ⟨decodesLits_string, buildsLits_string⟩
 
 /-- Bit-vector literals of width `n` are coded by `BitVec n`. -/
 private instance (n : Nat) : LitCodec (.bitvec n) (BitVec n) :=
@@ -218,13 +217,12 @@ private instance (n : Nat) : LitCodec (.bitvec n) (BitVec n) :=
 
 /-- The operators of `Core.Factory`, other than the bit-vector ones, its concrete evaluators
     compute on literals: integer arithmetic without division, integer comparisons, the Boolean
-    connectives, and the string operations with concrete evaluators that have no guard.
-    `Str.FromCode` is guarded: a surrogate code point is left to the solver. -/
+    connectives, and the string operations with concrete evaluators of one or two inputs. -/
 @[expose] def computableScalarOps : List String :=
   ["Int.Add", "Int.Sub", "Int.Mul", "Int.Neg", "Int.Lt", "Int.Le", "Int.Gt", "Int.Ge",
     "Bool.And", "Bool.Or", "Bool.Implies", "Bool.Equiv", "Bool.Not", "Str.Length", "Str.Concat",
-    "Str.PrefixOf", "Str.SuffixOf", "Str.At", "Str.Lt", "Str.Le", "Str.ToCode",
-    "Str.FromInt", "Str.ToInt"]
+    "Str.PrefixOf", "Str.SuffixOf", "Str.Contains", "Str.At", "Str.Lt", "Str.Le", "Str.ToCode",
+    "Str.FromCode", "Str.FromInt", "Str.ToInt"]
 
 /-- The bit-vector operators of `Core.Factory`, at every width it defines, its concrete evaluators
     compute on literals: arithmetic without division, bitwise operations, comparisons, overflow
@@ -265,7 +263,7 @@ private def scalarFns0 : List (WFLFunc CoreLParams) :=
    boolNotFunc (T := CoreLParams), strLengthFunc, strConcatFunc, strSubstrFunc,
    strToRegexFunc, strInRegexFunc, strPrefixOfFunc, strSuffixOfFunc, strContainsFunc,
    strIndexOfFunc, strReplaceFunc, strAtFunc, strLtFunc, strLeFunc, strToCodeFunc,
-   strFromCodeFunc, strFromIntFunc, strToIntFunc, reAllFunc, reAllCharFunc,
+   strFromCodeFunc, strFromIntFunc, strToIntFunc, strOutsideAlphabetFunc, reAllFunc, reAllCharFunc,
    reRangeFunc, reConcatFunc, reStarFunc, rePlusFunc, reLoopFunc, reUnionFunc, reInterFunc,
    reCompFunc, reNoneFunc, mapConstFunc]
 

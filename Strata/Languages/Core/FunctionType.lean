@@ -166,18 +166,19 @@ def checkFreeVars (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
     (σ : RigidNames) (src : Format) (eSk : Core.Expression.Expr) : Except Format Unit :=
   (Env.freeVarCheck eSk (fun _ => f!"[{src}]")).mapError (reformatError C.knownTypes σ)
 
-/-- Check that proposition `e` (shown in messages as `src`) has type `bool` and that every
+/-- Check that proposition `e` (shown in messages as `src ()`) has type `bool` and that every
     annotation type variable in it is in `rigid`, holding the type parameters of `σ` rigid;
     return it elaborated and deskolemized, with whether every stored annotation satisfies
-    `ok`. -/
+    `ok`. `src` is a thunk because it is forced only when a free-variable error is reported;
+    pretty-printing `e` on every check dominates type checking on large conditions. -/
 def checkBoolProp (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
-    (rigid : List TyIdentifier) (σ : RigidNames) (src : Format) (ok : LMonoTy → Bool)
+    (rigid : List TyIdentifier) (σ : RigidNames) (src : Unit → Format) (ok : LMonoTy → Bool)
     (e : Core.Expression.Expr) :
     Except Format (Core.Expression.Expr × Bool × Core.Expression.TyEnv) := do
   if let some msg := WrittenTyVarScope.unboundAnnotMsg? false rigid [] [e] then
     throw msg
   let eSk := if σ.isEmpty then e else skolemizeBody none σ e
-  let (et, EnvR) ← SourceExpr.orFreeVarError (fun _ => checkFreeVars C Env σ src eSk)
+  let (et, EnvR) ← SourceExpr.orFreeVarError (fun _ => checkFreeVars C Env σ (src ()) eSk)
     ((resolveWithType C Env eSk LMonoTy.bool).mapError
       (reformatResolveError C.knownTypes σ))
   let (out, stored) := finishStored σ EnvR.stateSubstInfo.subst ok et

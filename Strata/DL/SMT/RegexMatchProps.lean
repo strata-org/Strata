@@ -17,8 +17,8 @@ public section
 namespace Strata.SMT.Regex.Re
 
 /-- The flag `derivNullable c r` returns is `r.nullable`, for every
-    character `c`. -/
-theorem derivNullable_snd (c : Char) (r : Re) :
+    code point `c`. -/
+theorem derivNullable_snd (c : Nat) (r : Re) :
     (derivNullable c r).2 = r.nullable := by
   induction r with
   | str s => cases s <;> rfl

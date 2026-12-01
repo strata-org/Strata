@@ -5,7 +5,7 @@
 -/
 module
 meta import StrataCortex.Implementation.Pipeline
-meta import StrataCortex.Implementation.Interpret
+meta import StrataCortex.Tests.Util.TestCortex
 
 /-!
 # Floating point in Cortex
@@ -15,6 +15,7 @@ on the Cortex interpreter, and rejected by the route to Core.
 -/
 
 open Strata Cortex.Wire
+open Cortex.TestCortex (at_ blk bv32 interpret)
 
 namespace Cortex.FloatTest
 
@@ -218,11 +219,6 @@ meta def nan32 : BitVec 32 := 0x7FC00000#32
 
 /-! ## Wire programs -/
 
-meta def at_ (n : Nat) : FileRange := { file := .file "T.java", range := { start := ⟨n⟩, stop := ⟨n + 1⟩ } }
-
-meta def blk (label : String) (cmds : List Cmd) (t : Transfer) : Block := { label, cmds, transfer := t }
-
-meta def bv32 : Ty := .bv 32
 meta def bv64 : Ty := .bv 64
 
 meta def dbl (bits : BitVec 64) : Wire.Expr := .bv 64 bits.toNat
@@ -232,15 +228,6 @@ meta def program (procedures : List Wire.Procedure) : Wire.Program :=
     constrained := [],
     arrayParents := ["Object"],
     procedures }
-
-meta def interpret (p : Wire.Program) : IO Unit :=
-  match Cortex.interpretWire p 1000 with
-  | .error e => IO.println s!"error: {e}"
-  | .ok outcome => do
-    for m in outcome.diagnostics do
-      IO.println s!"{m.fileRange.range.start.byteIdx}: {m.message}"
-    for (name, reason) in outcome.errors do
-      IO.println s!"stopped: '{name}': {reason}"
 
 meta def isTrue (label : String) (cond : Wire.Expr) (n : Nat) : Cmd := .assert label cond none (at_ n)
 
@@ -324,7 +311,7 @@ meta def illTyped : Wire.Procedure :=
       blk "b0" [.init "s" bv64 (some (.op "Fp64.Add" [dbl one, .bv 32 1])) (at_ 1)] (.finish (at_ 2))] } }
 
 /--
-info: stopped: 'illTyped': type error: procedure illTyped: Impossible to unify (arrow bv64 bv64) with (arrow bv32 $__ty1).
+info: error: 'illTyped': type error: procedure illTyped: Impossible to unify (arrow bv64 bv64) with (arrow bv32 $__ty1).
 First mismatch: bv64 with bv32.
 -/
 #guard_msgs in

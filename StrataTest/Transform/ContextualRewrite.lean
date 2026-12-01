@@ -33,12 +33,11 @@ private def parse (p : StrataDDM.Program) : Core.Program :=
 private def opts (mode : Core.MergeMode := .always) : Core.VerifyOptions :=
   { Core.VerifyOptions.quiet with vcgen := .symexec mode }
 
-/-- The default order of `o` with the phase after `betaReduce`, as `--phases` names it, checked
-    to compose. -/
-private def withPhase (o : Core.VerifyOptions) :
+/-- The default order of `o` without the phase, checked to compose. -/
+private def withoutPhase (o : Core.VerifyOptions) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  Core.splicePhasesAfter "betaReduce" [Core.passContextualRewrite] (Core.corePipelinePhases o)
-    >>= Core.validatePipeline
+  Core.validatePipeline
+    ((Core.corePipelinePhases o).filter (Core.phaseName · != "contextualRewrite"))
 
 /-- Run `phases` on `prog` from the state `σ0` (by default, one whose factory is Core's): the
     output program, the statistics the phases recorded, and the final state, or the error. -/
@@ -144,11 +143,11 @@ private def printStats (st : _root_.Statistics) : IO Unit :=
   for k in ["proved", "deadPaths", "budgetExhausted", "skippedLarge"] do
     IO.println s!"ContextualRewrite.{k}: {st.get s!"ContextualRewrite.{k}"}"
 
-/-- Run the default order of `opts mode` on `p` up to `betaReduce`, then the phase, and
-    `report`. With `stats`, also print the phase's statistics. -/
-private def check (p : StrataDDM.Program) (mode : Core.MergeMode := .always)
+/-- Run the default order of `opts mode` on the Core program `p` up to `betaReduce`, then the
+    phase, and `report`. With `stats`, also print the phase's statistics. -/
+private def checkCore (p : Core.Program) (mode : Core.MergeMode := .always)
     (stats : Bool := false) : IO Unit := do
-  match runPhases (parse p) (upToBetaReduce (opts mode)) with
+  match runPhases p (upToBetaReduce (opts mode)) with
   | .error e => IO.println s!"error: {e}"
   | .ok (before, _, σ) =>
     -- The phase runs in the state the earlier phases leave, whose factory has the functions
@@ -158,6 +157,11 @@ private def check (p : StrataDDM.Program) (mode : Core.MergeMode := .always)
     | .ok (after, st, _) =>
       report before after
       if stats then printStats st
+
+/-- `checkCore` on the program `p` parses to. -/
+private def check (p : StrataDDM.Program) (mode : Core.MergeMode := .always)
+    (stats : Bool := false) : IO Unit :=
+  checkCore (parse p) mode stats
 
 /-- Type check `p`, run the phase alone on it, and `report`; with `stats`, also print the
     phase's statistics. -/
@@ -222,17 +226,15 @@ ContextualRewrite.skippedLarge: 0
 #guard_msgs in
 #eval check factPgm (stats := true)
 
-/-- Verify `p` under `opts`, running the phase after `betaReduce` (`withPhase`), with a
-    discharge that proves every query it receives, and print how many queries reached it. -/
+/-- Verify `p` under `opts` with a discharge that proves every query it receives, and print
+    how many queries reached it. -/
 private def dischargeCalls (p : StrataDDM.Program) : IO Unit := do
   let calls ← IO.mkRef (0 : Nat)
   let mk : Core.MkDischargeFn := fun _ _ _ _ _ _ _ _ _ =>
     fun _ _ _ _ _ _ _ => do
       calls.modify (· + 1)
       pure (.ok (.unsat, .unsat, Strata.SMT.EncoderState.init))
-  let .ok vp := withPhase opts | IO.println "error: the order does not compose"
-  match ← (Strata.Core.verifyProgram (parse p) (opts) (pipeline := some vp)
-      (mkDischarge := mk)).toBaseIO with
+  match ← (Strata.Core.verifyProgram (parse p) (opts) (mkDischarge := mk)).toBaseIO with
   | .ok results => IO.println s!"results: {results.size}, discharge calls: {← calls.get}"
   | .error e => IO.println s!"error: {e}"
 
@@ -618,38 +620,76 @@ shape: ok
 #guard_msgs in
 #eval checkWithAxiomOnX axiomLocalPgm
 
+/-! Type checking accepts a local named like a constant, and the local shadows it. The axiom
+about the constant proves a goal about the constant before the declaration, and says nothing
+about the local after it, whose goal stays as it is. -/
+
+private def constShadowPgm :=
+#strata
+program Core;
+const x : int;
+axiom [x3]: x == 3;
+procedure P()
+{
+  assert [const_proved]: x == 3;
+  var x : int := 5;
+  assert [shadow_kept]: x == 3;
+};
+#end
+
+/--
+info: const_proved: proved
+shadow_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect constShadowPgm (stats := false)
+
 /-! ## Terms larger than the size bound
 
 A goal or assumption whose tree has more nodes than `maxTreeSize` is left alone: the goal is
-kept and the assumption gives no fact. Each `r := int.add(r, r)` doubles the tree of `r`, whose
-subterms symbolic execution shares. After 12 copies the assumption `large` and the goal
-`largeGoal` are under the bound; after 15 copies both are over it, and each counts once. -/
+kept and the assumption gives no fact. The terms are `x` doubled `k` times (`doubled`), built
+with each copy shared, as symbolic execution shares stored values: their trees grow
+exponentially, their memory only linearly. They are written into the program directly
+(`withLarge`), not built by assignments, since symbolic execution names a large assigned value
+by a fresh symbol (`SymExec.nameValue`), which keeps it small. At 12 doublings the assumption
+`large` and the goal `largeGoal` are under the bound; at 15 both are over it, and each counts
+once. -/
 
-private def smallPgm :=
+/-- Location of the expressions these tests build. -/
+private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
+
+/-- `x` doubled `k` times: `x + x`, then that sum plus itself, and so on, each copy shared. -/
+private def doubled : Nat → Core.Expression.Expr
+  | 0 => .fvar testLoc ⟨"x", ()⟩ none
+  | k + 1 =>
+    let r := doubled k
+    .app testLoc (.app testLoc Core.intAddOp r) r
+
+/-- A program whose assumption `large` and goal `largeGoal` mention `big`. -/
+private def largeTemplate :=
 #strata
 program Core;
-procedure P(x : int, b : bool, out r : int)
+procedure P(x : int, b : bool, big : int, out r : int)
 {
   assume [small]: int.gt(x, 0);
-  r := x;
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  assume [large]: b && int.ge(int.add(r, r), 0);
+  assume [large]: b && int.ge(int.add(big, big), 0);
   assert [small_proved]: int.gt(x, 0);
   assert [fromLarge]: b;
-  assert [largeGoal]: int.ge(int.add(r, r), int.add(r, r));
+  assert [largeGoal]: int.ge(int.add(big, big), int.add(big, big));
 };
 #end
+
+/-- `largeTemplate` with `big` replaced by `x` doubled `k` times (`doubled`). -/
+private def withLarge (k : Nat) : Core.Program :=
+  let p := parse largeTemplate
+  { p with decls := p.decls.map fun
+    | .proc q md => match q.body with
+      | .structured ss isOpaque =>
+        .proc { q with
+          body := .structured (Core.Block.substFvar ss ⟨"big", ()⟩ (doubled k)) isOpaque } md
+      | _ => .proc q md
+    | d => d }
 
 /--
 info: small_proved: proved
@@ -662,36 +702,7 @@ ContextualRewrite.budgetExhausted: 0
 ContextualRewrite.skippedLarge: 0
 -/
 #guard_msgs in
-#eval check smallPgm (stats := true)
-
-private def largePgm :=
-#strata
-program Core;
-procedure P(x : int, b : bool, out r : int)
-{
-  assume [small]: int.gt(x, 0);
-  r := x;
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  assume [large]: b && int.ge(int.add(r, r), 0);
-  assert [small_proved]: int.gt(x, 0);
-  assert [fromLarge]: b;
-  assert [largeGoal]: int.ge(int.add(r, r), int.add(r, r));
-};
-#end
+#eval checkCore (withLarge 12) (stats := true)
 
 /--
 info: small_proved: proved
@@ -704,7 +715,7 @@ ContextualRewrite.budgetExhausted: 0
 ContextualRewrite.skippedLarge: 2
 -/
 #guard_msgs in
-#eval check largePgm (stats := true)
+#eval checkCore (withLarge 15) (stats := true)
 
 /-! ## Calls, conditions, loops, definitions and exits
 
@@ -889,6 +900,183 @@ shape: ok
 #guard_msgs in
 #eval checkDirect exitPgm (stats := false)
 
+/-! ### Control-flow graphs
+
+A block's facts are those on the edges from its predecessors, joined; a jump's condition holds
+on the edge to its first target and its negation on the edge to the second. At a loop header,
+the facts are those from outside the loop without those about the variables the loop
+writes. -/
+
+private def cfgPgm :=
+#strata
+program Core;
+procedure D(x : int, y : int, w : int, out r : int)
+cfg entry {
+  entry: { assume [hy]: int.gt(y, 0); branch (int.gt(x, 0)) goto a else goto b; }
+  a: {
+    assert [cfg_edge_then_proved]: int.gt(x, 0);
+    r := 1;
+    assume [ra]: int.gt(r, 0);
+    assume [wa]: int.gt(w, 0);
+    goto done;
+  }
+  b: {
+    assert [cfg_edge_else_proved]: !int.gt(x, 0);
+    r := 2;
+    assume [rb]: int.gt(r, 0);
+    goto done;
+  }
+  done: {
+    assert [cfg_before_proved]: int.gt(y, 0);
+    assert [cfg_join_both_proved]: int.gt(r, 0);
+    assert [cfg_join_one_kept]: int.gt(w, 0);
+    assert [cfg_cond_kept]: int.gt(x, 0);
+    return;
+  }
+};
+procedure L(n : int, k : int, out i : int)
+cfg entry {
+  entry: { assume [hk]: int.gt(k, 0); i := 0; assume [hi]: int.ge(i, 0); goto head; }
+  head: {
+    assert [cfg_header_unwritten_proved]: int.gt(k, 0);
+    assert [cfg_header_written_kept]: int.ge(i, 0);
+    branch (int.lt(i, n)) goto body else goto done;
+  }
+  body: { assert [cfg_guard_proved]: int.lt(i, n); i := int.add(i, 1); goto head; }
+  done: { assert [cfg_negGuard_proved]: !int.lt(i, n); return; }
+};
+#end
+
+/--
+info: cfg_edge_then_proved: proved
+cfg_edge_else_proved: proved
+cfg_before_proved: proved
+cfg_join_both_proved: proved
+cfg_join_one_kept: kept
+cfg_cond_kept: kept
+cfg_header_unwritten_proved: proved
+cfg_header_written_kept: kept
+cfg_guard_proved: proved
+cfg_negGuard_proved: proved
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect cfgPgm (stats := false)
+
+-- A graph that declares a variable named like one an axiom constrains starts without the
+-- axiom's facts about it, as a structured body does.
+private def cfgLocalPgm :=
+#strata
+program Core;
+procedure G(c : bool)
+cfg entry {
+  entry: { branch (c) goto a else goto done; }
+  a: { var x : int := 5; assert [cfg_local_kept]: x == 3; goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_local_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkWithAxiomOnX cfgLocalPgm
+
+-- A graph that declares a local named like a constant: the axiom about the constant proves a
+-- goal about the constant, and says nothing about the local.
+private def cfgConstShadowPgm :=
+#strata
+program Core;
+const x : int;
+axiom [x3]: x == 3;
+procedure G(c : bool)
+cfg entry {
+  entry: { assert [cfg_const_proved]: x == 3; branch (c) goto a else goto done; }
+  a: { var x : int := 5; assert [cfg_shadow_kept]: x == 3; goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_const_proved: proved
+cfg_shadow_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect cfgConstShadowPgm (stats := false)
+
+-- `h` and `a` jump to each other, and the graph enters the cycle at either: `h` is reached with
+-- `y == 1` from `q1`, and with `y == 2` from `q2` through `a`. Neither block dominates the
+-- other, so `h` starts from no facts.
+private def irreduciblePgm :=
+#strata
+program Core;
+procedure I(x : int, y : int)
+cfg entry {
+  entry: { branch (int.gt(x, 0)) goto q1 else goto q2; }
+  q1: { assume [y1]: y == 1; goto h; }
+  q2: { assume [y2]: y == 2; goto a; }
+  h: { assert [cfg_irreducible_kept]: y == 1; branch (int.gt(x, 5)) goto a else goto done; }
+  a: { branch (int.gt(x, 7)) goto h else goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_irreducible_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect irreduciblePgm (stats := false)
+
+-- The entry is a loop header: every path to `entry`'s jump back to itself starts at the
+-- entry. The facts the axioms give hold whenever the jump returns, except those about the
+-- variables the loop writes.
+private def entryLoopPgm :=
+#strata
+program Core;
+function c() : int;
+axiom [cPos]: int.gt(c(), 0);
+procedure E(n : int, out i : int)
+cfg entry {
+  entry: {
+    assert [cfg_entryHeader_unwritten_proved]: int.gt(c(), 0);
+    i := 0;
+    branch (int.lt(i, n)) goto entry else goto done;
+  }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_entryHeader_unwritten_proved: proved
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect entryLoopPgm (stats := false)
+
+-- No jump from the entry reaches `z`, so it is rewritten under `Facts.unreachable`, which has
+-- every fact: its goals become `true`.
+private def unreachablePgm :=
+#strata
+program Core;
+procedure U(x : int)
+cfg entry {
+  entry: { assume [hx]: int.gt(x, 0); goto done; }
+  z: { assert [cfg_unreachable_proved]: int.gt(x, 100); return; }
+  done: { assert [cfg_reached_kept]: int.gt(x, 100); return; }
+};
+#end
+
+/--
+info: cfg_unreachable_proved: proved
+cfg_reached_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect unreachablePgm (stats := false)
+
 /-! ## A dead path under `deductiveAssumingSatisfiablePaths`
 
 The assumptions contradict each other once `b && c` is split. That mode reports a goal that
@@ -902,13 +1090,13 @@ procedure P(b : bool, c : bool) { assume b && c; assume !b; assert [f]: false; }
 #end
 
 /-- Verify `p` under `--vcgen symexec` and `deductiveAssumingSatisfiablePaths` at the check
-    level `level`, in the default order or, with `phase`, in that order with the phase
-    (`withPhase`), and print each result. -/
+    level `level`, in the default order, which runs the phase, or, without `phase`, in that
+    order without it (`withoutPhase`), and print each result. -/
 private def verifyDeadMode (p : StrataDDM.Program) (phase : Bool)
     (level : Core.CheckLevel := .minimal) : IO Unit := do
   let o := { opts with checkMode := .deductiveAssumingSatisfiablePaths, checkLevel := level }
-  let .ok vp := withPhase o | IO.println "error: the order does not compose"
-  let pipeline := if phase then some vp else none
+  let .ok vp := withoutPhase o | IO.println "error: the order does not compose"
+  let pipeline := if phase then none else some vp
   match ← (Strata.Core.verifyProgram (parse p) o (pipeline := pipeline)).toBaseIO with
   | .ok results =>
     for r in results do

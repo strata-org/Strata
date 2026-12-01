@@ -61,7 +61,9 @@ def LExpr.const.toExpr (c : LConst) : MetaM Lean.Expr := do
   | .boolConst .true => return (mkConst ``Bool.true)
   | .boolConst .false => return (mkConst ``Bool.false)
   | .intConst i => return (mkIntLit i)
-  | .strConst s => return (mkStrLit s)
+  | .strConst s => match s.toString? with
+    | some str => return (mkStrLit str)
+    | none => throwError f!"Unexpected constant: a string with a surrogate code point"
   | _ => throwError f!"Unexpected constant: {c}"
 
 abbrev MonoString: LExprParamsT := ⟨⟨Unit, String⟩, LMonoTy⟩

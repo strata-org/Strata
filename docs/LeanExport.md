@@ -41,7 +41,11 @@ it does without the export, and the log has no line for it:
 - a `cover`: it asks whether its condition can be reached, which a proof of
   validity does not show;
 - a check Strata decides without the solver (by evaluation, or because its path
-  is already known to be contradictory);
+  is already known to be contradictory), such as a goal contextual rewriting
+  replaced by `true`. In `--vc-directory` such a check gets no file without
+  `--no-solve`, and a file with no `check-sat` with it; a `--phases` order
+  without `contextualRewrite` gives a goal that phase would prove a full
+  query;
 - a check whose query Strata cannot encode for the solver and reports as an
   encoding error;
 - on the incremental walk (see "The incremental backend"), a check whose solver
@@ -167,16 +171,53 @@ check's file do not.
 
 ## What is translated
 
-The export translates Bool, Int, BitVec, uninterpreted functions and
-`define-fun` definitions. A query that reaches a datatype (including `Option`),
-an uninterpreted sort, an array, a string, real arithmetic, a regular expression
-or a recursive function definition writes no file and reports a diagnostic.
+The export translates Bool, Int, BitVec, the sorts the query declares
+(`declare-sort`), uninterpreted functions and `define-fun` definitions. A query
+that reaches a datatype (including `Option`), an array, a string, real
+arithmetic, a regular expression or a recursive function definition writes no
+file and reports a diagnostic.
+
+A declared sort of `n` arguments is bound as a type constructor
+`S : Type → … → Type`. The hypothesis
+`[inst : ∀ (α₁ … αₙ : Type), Nonempty (S α₁ … αₙ)]` follows it, since an SMT
+sort is never empty. The functions over the sort are bound like the other
+declared functions, and its axioms are hypotheses. The file states what the
+query states and no more.
+
+Core's maps in the default encoding (without `--use-array-theory`) are such a
+sort, `Map`. Its functions `select` and `update` are declared, and the two
+read-over-write rules are axioms. So two maps that agree at every key need not
+be equal in the file, as they need not be for the solver. Core's sets in the
+default encoding are a declared sort too, sent as `$__Strata_Set` (see below),
+with their membership axioms. With `--use-array-theory`, maps and sets use the
+solver's array sort, and the query is refused. The theorem about preparation
+covers queries that reach a declared sort (see "Trust").
+
+A declared sort is bound as an opaque type, whatever its name. A solver may
+still read the name as one of its own sorts. It may then reject the query, and
+Strata reports a solver error as it does without the export: with
+`--lean-scope all` the per-obligation path writes the file, with the answer
+`error`, and the incremental walk writes none, since a failed session gives no
+answer. Or it may read the sort as its own; a proof of the file then holds for
+that reading too, since the file holds for every nonempty type.
+
+A sort that the query names `Array` is refused, whatever its number of
+arguments, since the translator reads `Array` with two arguments as the
+solver's array sort. Strata's encoder sends a Core type named like a sort of
+cvc5 or z3 as `$__Strata_<name>`. So a program's `type Array`, like Core's
+`Set`, is exported as a declared sort of that name. A declared sort is also
+refused when another declared sort, a sort alias or a datatype of the query has
+its name (for a datatype, the name the solver is sent).
+
 Strings are refused because SMT-LIB's strings and Lean's `String` are different
 sets of values, so a statement about Lean strings need not hold for the
-solver's. Declarations and sort aliases that no axiom, assumption or goal of the
-query reaches are pruned before that check, so a datatype the check does not
-reach is no reason to refuse it; a sort that occurs only in the trigger of a
-quantifier counts as reached.
+solver's. Declarations, declared sorts and sort aliases that no axiom,
+assumption or goal of the query reaches are pruned before that check, so a
+datatype the check does not reach is no reason to refuse it; a sort that occurs
+only in the trigger of a quantifier counts as reached. The exceptions are the
+name checks of a reached declared sort or alias (above): they count every
+declared sort of the query, reached or not, and the check of a declared sort
+also every sort alias and datatype.
 
 A query is also refused when a name would not mean in the file what it means in
 the solver's text:
@@ -204,14 +245,17 @@ the solver's text:
 
 Two limits bound the size. A query whose normalized form has more than one
 million term nodes and binders (bound variables, declared symbols, definitions
-with their parameters, sort aliases), counted before pruning, is not prepared,
-and a
+with their parameters, sort aliases, and `n + 2` for each declared sort of `n`
+arguments), counted before pruning, is not prepared, and a
 proposition whose text is longer than `ExportConfig.maxFileBytes` (8 MiB unless
 set) is not written; either is logged. Below both limits, a query
 with quantifiers nested tens of thousands deep can take much memory in the
 translator, as it does wherever the translator is used, and a file whose
 proposition has thousands of `let` bindings, as thousands of nested or chained
-divisions give, is slow for Lean to elaborate.
+divisions give, is slow for Lean to elaborate. Preparation checks a sort alias
+in its expanded form, so sort aliases that each use the one before twice take
+time exponential in their number; Strata's encoder emits no sort alias, so only
+a caller that builds the query itself can reach this.
 
 ## Trust
 
@@ -221,21 +265,41 @@ step is partly proved; the others are tested and reviewed. No verification
 result depends on an exported file, so none of this affects what Strata
 reports.
 
+The export does not check an existing file against the check's query (see
+"The files"), so a file's statement need not be the check's. A tool that takes
+a proof from these files as evidence for a check must not take the statement
+from the file. It must rebuild `vcProp` from the query, check with the kernel
+that the proof proves it, and check which axioms the proof depends on
+(`#print axioms`): every file is written with `sorry`, which the kernel accepts
+through the axiom `sorryAx`.
+
+A tool that also relies on `prepareTerms_sound` (below) must establish its
+hypothesis, that the assembled query is well formed (`SMTQuery.WF`): the export
+does not check it, though each of its conditions (type checks, distinct names,
+no name of the form `$__bv<n>`) can be computed for a given query. The assembled
+query keeps every definition of the check's context, so a single definition
+outside the typed fragment, even one that pruning drops, makes it ill formed,
+and the theorem then says nothing about the file.
+
 **Proved.** Before translating, the export prepares the query (`prepareTerms`):
 it assembles the query the solver was sent, prunes it and normalizes operator
 shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
 `StrataTest/DL/SMT/Lean/QueryCorrectTests.lean` pins to the axioms `propext`,
 `Classical.choice` and `Quot.sound`, says:
 
-> If the assembled query and the prepared query both lie in Strata's typed SMT
+> If the assembled query lies in Strata's typed SMT
 > fragment (`SMTQuery.WF`), and the prepared query entails its goal
 > (`SMTQuery.EntailsObl`: for every interpretation of sorts, functions and
 > variables and every value of a division and a modulo by zero), then the
 > assembled query entails the original goal.
 
 - It is one direction, the one a proof of an exported file relies on.
-- Both well-formedness conditions are hypotheses. Nothing checks them when a
-  file is written.
+- It covers queries that reach declared sorts: `SMTQuery.WF` type-checks
+  against the query's declared sorts.
+- Its one hypothesis is that the assembled query is well formed. Nothing checks
+  it when a file is written. That the prepared query is then well formed is
+  proved (`prepareTerms_WF`): pruning keeps every function and declared sort
+  that the kept terms use, and normalization keeps their types.
 - The typed fragment is not the set of queries that are exported: it has no
   `abs` and no bit-vector, string or real operation, and it takes `and`, `or`,
   `=>`, `+`, `-`, `*`, `div`, `mod` and the comparisons with exactly two
@@ -251,8 +315,7 @@ shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
   solver receives SMT-LIB text that Strata's encoder writes from the terms; the
   file is made from the terms.
 - Strata's typed SMT semantics as an account of what the solver implements.
-- Preparation of a query outside the typed fragment (tested), and that the
-  prepared query is well formed (reviewed only).
+- Preparation of a query outside the typed fragment (tested).
 - The translation from SMT terms to Lean expressions (`translateQuery`), the
   treatment of a division by zero included. Nothing checks its result here.
 - The printer. The tests elaborate exported texts and compare them with the

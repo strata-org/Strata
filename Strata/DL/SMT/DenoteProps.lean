@@ -587,7 +587,7 @@ theorem den_int_to_bv (ctx : Context) (a : Term) (rt : TermType) (n : Nat)
     denoteTerm ctx (.app (.int_to_bv n) [a] rt) = some ⟨(.prim (.bitvec n)), rfl, fun Γ => BitVec.ofInt n (fa Γ)⟩ := by
   simp [denoteTerm, ha]
 
-/-- String length denotes `Int.ofNat ∘ String.length`. -/
+/-- String length denotes `Int.ofNat ∘ Strata.SmtStr.length`. -/
 theorem den_str_length (ctx : Context) (a : Term) (rt : TermType)
     (h : (denoteSort ctx.sctx (.prim .string)).isSome) (fa : SemFun ctx (.prim .string) h)
     (ha : denoteTerm ctx a = some ⟨(.prim .string), h, fa⟩) :
@@ -820,14 +820,15 @@ theorem den_bitvec (ctx : Context) (n : Nat) (bv : BitVec n) :
   simp [denoteTerm]
 
 /-- A string literal denotes the constant function returning it. -/
-theorem den_string (ctx : Context) (s : String) :
+theorem den_string (ctx : Context) (s : Strata.SmtStr) :
     denoteTerm ctx (.prim (.string s)) = some ⟨.prim .string, rfl, fun _ => s⟩ := by
   simp [denoteTerm]
 
 /-- String concatenation denotes a left-fold of `++` over its operands. -/
 theorem den_str_concat_op (ctx : Context) (rt : TermType) (as : List Term) :
     denoteTerm ctx (.app .str_concat as rt) =
-      (denoteTerms ctx as).bind (leftAssoc ctx (.prim .string) rfl (fun _ => @HAppend.hAppend String String String _)) := by
+      (denoteTerms ctx as).bind (leftAssoc ctx (.prim .string) rfl
+        (fun _ => @HAppend.hAppend Strata.SmtStr Strata.SmtStr Strata.SmtStr _)) := by
   simp [denoteTerm]
 
 /-- Array `select` denotes `SmtArray.select` of the array and index denotations. -/

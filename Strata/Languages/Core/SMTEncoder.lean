@@ -1163,6 +1163,18 @@ def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn a
     appToSMTTerm factory bvs fn' e1 (e2t :: acc) ctx pending
 
   | .op _ fn fnty, e1 => do
+    -- A string literal outside SMT-LIB's alphabet has no SMT-LIB spelling, so the obligation
+    -- that contains it is refused, with the error the literal's serialization gives.
+    if fn.name == strOutsideAlphabetName then
+      let detail := match e1 with
+        | .const _ (.sequenceConst _ ⟨cps⟩) =>
+          match Strata.SMT.StringLit.validate (String.ofList (cps.filterMap fun
+              | .intConst n => some (Char.ofNat n.toNat)
+              | _ => none)) with
+          | .error d => d
+          | .ok () => "a string literal outside SMT-LIB's alphabet has no literal spelling"
+        | _ => "a string literal outside SMT-LIB's alphabet has no literal spelling"
+      return ← .error f!"{Strata.SMT.StringLit.EncodingError.termSerialization detail}"
     match fnty with
     | none => .error f!"Cannot encode unannotated operation {fn}. \n\
                         Appears in expression: {LExpr.app smtEncodingLoc (LExpr.op smtEncodingLoc

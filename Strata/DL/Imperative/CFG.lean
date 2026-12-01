@@ -90,35 +90,48 @@ at most once. -/
 def succMapSize (succs : Std.HashMap String (List String)) : Nat :=
   succs.fold (init := 0) fun acc _ ss => acc + 1 + 2 * ss.length
 
+/-- Given fuel, a work stack, a visited set and the result so far, runs the depth-first search of
+`reversePostorderFrom` for at most that many steps (one per pop) and returns the result, each node
+prepended as it finishes. The work stack holds `(label, finished?)`: a node's finish marker sits
+below its children. A node already visited when popped is skipped. -/
+def reversePostorderGo (succs : Std.HashMap String (List String)) :
+    Nat → List (String × Bool) → Std.HashSet String → List String → List String
+  | 0, _, _, rpo => rpo
+  | _ + 1, [], _, rpo => rpo
+  | fuel + 1, (l, true) :: rest, visited, rpo =>
+    reversePostorderGo succs fuel rest visited (l :: rpo)
+  | fuel + 1, (l, false) :: rest, visited, rpo =>
+    if visited.contains l then
+      reversePostorderGo succs fuel rest visited rpo
+    else
+      let visited := visited.insert l
+      let kids := (succs.getD l []).filter fun s => succs.contains s && !visited.contains s
+      reversePostorderGo succs fuel (kids.map (·, false) ++ (l, true) :: rest) visited rpo
+
 /-- A reverse postorder of the nodes of `succs` reachable from `roots`: an
-iterative depth-first search from each root in turn, prepending each node when it
-finishes. Only keys of `succs` are visited; a successor that is not a key is not
-a node. Each node is expanded once, so the result lists each visited node once,
-and every node appears after any node that reaches it along tree edges. -/
+iterative depth-first search from each root in turn (`reversePostorderGo`),
+prepending each node when it finishes. Only keys of `succs` are visited; a
+successor that is not a key is not a node. Each node is expanded once, so the
+result lists each key reachable from a root exactly once. Each step pops a root,
+an entry pushed along an edge, or a node's finish marker, so
+`roots.length + succMapSize succs + 1` steps drain the stack.
+The search also orders components: if `w` and `r` are both listed, `w` reaches
+`r`, and `r` does not reach `w`, then some node that reaches `w` and that `w`
+reaches comes before `r`; so on a graph without cycles every listed node comes
+before its successors.
+`Strata.DL.Imperative.CFGProps` proves the first two facts for a single root;
+the case of several roots and the order are not proved. -/
 def reversePostorderFrom (succs : Std.HashMap String (List String))
-    (roots : List String) : List String := Id.run do
-  -- Each pop is a root, an edge push, or a node's finish marker, so
-  -- `roots.length + succMapSize succs + 1` pops drain the stack.
-  let fuel := roots.length + succMapSize succs + 1
-  let mut visited : Std.HashSet String := {}
-  let mut rpo : List String := []
-  -- Work stack of `(label, finished?)`. A node's finish marker sits below its
-  -- children, so the node is prepended to `rpo` only after they all finish.
-  let mut stack : List (String × Bool) := (roots.filter succs.contains).map (·, false)
-  for _ in [0:fuel] do
-    match stack with
-    | [] => break
-    | (l, true) :: rest =>
-      rpo := l :: rpo
-      stack := rest
-    | (l, false) :: rest =>
-      if visited.contains l then
-        stack := rest
-      else
-        visited := visited.insert l
-        let kids := (succs.getD l []).filter fun s => succs.contains s && !visited.contains s
-        stack := kids.map (·, false) ++ (l, true) :: rest
-  return rpo
+    (roots : List String) : List String :=
+  reversePostorderGo succs (roots.length + succMapSize succs + 1)
+    ((roots.filter succs.contains).map (·, false)) {} []
+
+/-- The nodes that `start` reaches in the graph `succs`, `start` included: the nodes of the
+depth-first search from `start`. A successor that is not a key of `succs` is not a node, so it
+is not included; a `start` that is not a key gives `{start}`. -/
+def reachableFrom (succs : Std.HashMap String (List String)) (start : String) :
+    Std.HashSet String :=
+  (Std.HashSet.ofList (reversePostorderFrom succs [start])).insert start
 
 /-- The labels that lie on a cycle: those reachable from the roots `labels` that
 can leave and return to themselves. Computed for all labels at once, in time

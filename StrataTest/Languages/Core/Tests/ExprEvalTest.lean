@@ -124,11 +124,11 @@ private def mkRandConst (ty:LMonoTy): IO (Option (LExpr CoreLParams.mono))
     return (.some (.rationalConst testLoc (mkRat i n)))
   | .tcons "string" [] =>
     -- TODO: random string generator
-    return (.some (.strConst testLoc "a"))
+    return (.some (.strConst! testLoc "a"))
   | .tcons "regex" [] =>
     -- TODO: random regex generator
     return (.some (.app testLoc
-      (.op testLoc (⟨"Str.ToRegEx", ()⟩) .none) (.strConst testLoc ".*")))
+      (.op testLoc (⟨"Str.ToRegEx", ()⟩) .none) (.strConst! testLoc ".*")))
   | .bitvec n =>
     let specialvals :=
       [0, 1, -1, Int.ofNat n, (Int.pow 2 (n-1)) - 1, -(Int.pow 2 (n-1))]

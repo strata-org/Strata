@@ -20,7 +20,8 @@ points (`computeIdoms`, `dominatorsOfIdoms`, `computeDominators`, and the
 post-dominator analysis `computePostIdoms`) are in `Imperative.CFG`, so they
 read as `cfg.computeDominators`; so is `idomsFrom` (the algorithm on any
 successor and predecessor maps). The other helpers are in
-`Imperative.CFG.Dom`.
+`Imperative.CFG.Dom`. The loops of a header are `naturalLoop`, from its back edges
+(`backEdges`).
 The dominator map numbers the dominator tree, so `dominates` answers a query from
 the numbers in constant time; `computeIdomsDag` is the one-pass computation for
 acyclic graphs. `CFGDominatorsTest` compares them with the textbook fixpoint on
@@ -29,15 +30,24 @@ random graphs.
 `computeDominators` is not proved to compute true dominance; callers, including
 `WFCFGProp`, treat it as the definition of dominance.
 
-Proof debt. The direction the CFG type checker relies on is unproved: for a block
-`b` reachable from the entry, `dominates computeDominators a b = true` implies
-that every path from the entry to `b` passes through `a`. Until it is proved, the
-differential test `CFGDominatorsTest`, which compares `computeDominators` with
-the textbook set-dataflow fixpoint on many random graphs (irreducible ones, with
-self-loops, unreachable blocks and an entry that is a loop header, included), is
-the evidence that the two agree.
-Target: rung 4 (Lean proof). Budget: one follow-up CR. Fallback: the differential
-test against `computeDominatorsFullFuel`. -/
+Proof debt. The direction the CFG type checker relies on is unproved: for a
+block `b` reachable from the entry, `dominates computeDominators a b = true`
+implies that every path from the entry to `b` passes through `a`. The fixpoint
+`idomsFrom` seeds each update with the node's current immediate dominator, where
+Cooper, Harvey and Kennedy's update starts from its first processed predecessor;
+that the fixpoint converges within its pass limit (the length of the reverse
+postorder, plus one) is owed for this update too. Until it is proved, the
+evidence that `computeDominators` and the textbook set-dataflow fixpoint agree is
+the differential test `CFGDominatorsTest`, which compares them on many random
+graphs (irreducible ones, with self-loops, unreachable blocks and an entry that
+is a loop header, included), and the tests of `idomsFrom` in
+`CFGIdomsFromTest.lean`, which add an irreducible graph and a seeded
+differential test against dominance computed from its definition, on
+pseudo-random graphs and their reversals.
+Target: rung 4 (Lean proof): in a CFG with unique labels, for a block `b`
+reachable from the entry, `dominates computeDominators a b = true` exactly when
+every walk from the entry to `b` visits `a`; and `computePostIdoms` computes
+post-dominance. Budget: about ten CRs. Fallback: these differential tests. -/
 
 namespace Imperative
 namespace CFG
@@ -45,6 +55,25 @@ namespace Dom
 
 public section
 
+
+/-- Move `x` up its immediate-dominator chain, at most `fuel` steps, while its reverse-postorder
+number exceeds `bound`. -/
+def climb (idom : Std.HashMap String String) (rpoNum : Std.HashMap String Nat) :
+    Nat → String → Nat → String
+  | 0, x, _ => x
+  | fuel + 1, x, bound =>
+    if rpoNum.getD x 0 > bound then climb idom rpoNum fuel (idom.getD x x) bound else x
+
+/-- The finger walk of `idomIntersect`: at most `rounds` rounds, each climb at most `fuel` steps. -/
+def intersectGo (idom : Std.HashMap String String) (rpoNum : Std.HashMap String Nat)
+    (fuel : Nat) : Nat → String → String → String
+  | 0, f1, _ => f1
+  | rounds + 1, f1, f2 =>
+    if f1 == f2 then f1
+    else
+      let f1' := climb idom rpoNum fuel f1 (rpoNum.getD f2 0)
+      let f2' := climb idom rpoNum fuel f2 (rpoNum.getD f1' 0)
+      intersectGo idom rpoNum fuel rounds f1' f2'
 
 /-- Walk two nodes up their immediate-dominator chains to their common ancestor,
 using reverse-postorder numbers as the "finger" (a node with a larger RPO number
@@ -54,28 +83,7 @@ index in the reverse-postorder. Fuel-bounded by the node count on each inner
 walk, so it is total. This is the Cooper-Harvey-Kennedy intersection. -/
 def idomIntersect (idom : Std.HashMap String String)
     (rpoNum : Std.HashMap String Nat) (fuel : Nat) : String → String → String :=
-  fun b1 b2 => Id.run do
-    let mut f1 := b1
-    let mut f2 := b2
-    for _ in [0:fuel] do
-      if f1 == f2 then
-        break
-      -- advance the deeper finger (larger RPO number) up its idom chain.
-      let mut inner1 := f1
-      for _ in [0:fuel] do
-        if rpoNum.getD inner1 0 > rpoNum.getD f2 0 then
-          inner1 := idom.getD inner1 inner1
-        else
-          break
-      f1 := inner1
-      let mut inner2 := f2
-      for _ in [0:fuel] do
-        if rpoNum.getD inner2 0 > rpoNum.getD f1 0 then
-          inner2 := idom.getD inner2 inner2
-        else
-          break
-      f2 := inner2
-    return f1
+  intersectGo idom rpoNum fuel fuel
 
 /-- The dominators of every block, as the pre/post numbers of the dominator tree:
 a reachable block maps to an interval, and `a` dominates `b` exactly when `a`'s
@@ -100,54 +108,67 @@ public section
 
 variable {P : PureExpr} {CmdT : Type}
 
+/-- The common ancestor of an accumulated candidate (if any) and `p`. -/
+def Dom.meet (idom : Std.HashMap String String) (rpoNum : Std.HashMap String Nat) (fuel : Nat)
+    (acc : Option String) (p : String) : String :=
+  match acc with
+  | none => p
+  | some cur => Dom.idomIntersect idom rpoNum fuel cur p
+
+/-- The new immediate dominator of a node: the common ancestor, by `idomIntersect`, of its
+current one (`start`) and of its predecessors that already have one. -/
+def Dom.candidate (idom : Std.HashMap String String) (rpoNum : Std.HashMap String Nat)
+    (fuel : Nat) (start : Option String) (ps : List String) : Option String :=
+  ps.foldl (fun acc p =>
+    if idom.contains p then some (Dom.meet idom rpoNum fuel acc p) else acc) start
+
+/-- One step of a pass, at node `l`: unless `l` is `root`, it takes its candidate, and the flag
+records a change. -/
+def Dom.passStep (preds : Std.HashMap String (List String)) (root : String)
+    (rpoNum : Std.HashMap String Nat) (fuel : Nat)
+    (st : Std.HashMap String String × Bool) (l : String) : Std.HashMap String String × Bool :=
+  if l == root then st
+  else
+    match Dom.candidate st.1 rpoNum fuel st.1[l]? (preds.getD l []) with
+    | none => st -- no idom yet, and no predecessor has one
+    | some ni => if st.1[l]? == some ni then st else (st.1.insert l ni, true)
+
+/-- One pass of the fixpoint over `rpo`: each node other than `root` takes its candidate; the
+flag says whether anything changed. -/
+def Dom.pass (preds : Std.HashMap String (List String)) (root : String)
+    (rpoNum : Std.HashMap String Nat) (fuel : Nat) (rpo : List String)
+    (idom : Std.HashMap String String) : Std.HashMap String String × Bool :=
+  rpo.foldl (Dom.passStep preds root rpoNum fuel) (idom, false)
+
+/-- At most `n` passes, stopping after one that changes nothing. -/
+def Dom.passes (preds : Std.HashMap String (List String)) (root : String)
+    (rpoNum : Std.HashMap String Nat) (fuel : Nat) (rpo : List String) :
+    Nat → Std.HashMap String String → Std.HashMap String String
+  | 0, idom => idom
+  | n + 1, idom =>
+    let (idom', changed) := Dom.pass preds root rpoNum fuel rpo idom
+    if changed then Dom.passes preds root rpoNum fuel rpo n idom' else idom'
+
 /-- The immediate dominators of the nodes reachable from `root` in the graph whose successor
 map is `succs` and whose predecessor map is `preds` (the same edges reversed), via the
 Cooper-Harvey-Kennedy algorithm. Returns the reachable nodes in reverse postorder (`root`
 first) and a map from each to its immediate dominator (`root` maps to itself). Unreachable
 nodes are absent from both. Only keys of `succs` are nodes (`reversePostorderFrom`).
 
-    The idoms are computed by a reverse-postorder fixpoint (near-linear on
-    reducible graphs: a node's idom is the common idom-chain ancestor of its
-    already-processed predecessors). In reverse postorder every dominator of a
-    node precedes it, so walking the returned list visits each node after its
-    parent in the dominator tree. -/
+    The idoms are computed by a reverse-postorder fixpoint (`Dom.passes`): a node's
+    new idom is the common idom-chain ancestor of its current idom and of its
+    predecessors that already have one. (Cooper, Harvey and Kennedy seed from the
+    first such predecessor instead; starting from the current idom means that once a
+    node has an idom, each later update moves it to an ancestor or leaves it, which a
+    proof of correctness needs.)
+    In reverse postorder every dominator of a node precedes it, so walking the
+    returned list visits each node after its parent in the dominator tree. -/
 def idomsFrom (succs preds : Std.HashMap String (List String)) (root : String) :
-    List String × Std.HashMap String String := Id.run do
-  -- Every node is listed after its parent in the depth-first tree, which is
-  -- what the fixpoint below needs.
+    List String × Std.HashMap String String :=
   let rpo := reversePostorderFrom succs [root]
-  -- reverse-postorder numbers (root = 0); a reachable node's number is its
-  -- index in `rpo`, so a deeper node has a larger number.
-  let mut rpoNum : Std.HashMap String Nat := {}
-  for (l, i) in rpo.zipIdx do
-    rpoNum := rpoNum.insert l i
+  let rpoNum : Std.HashMap String Nat := rpo.zipIdx.foldl (fun m (l, i) => m.insert l i) {}
   let fuel := rpo.length + 1
-  -- CHK idom fixpoint. `idom[root] = root`; other reachable nodes start
-  -- undefined and are filled from their predecessors' idoms in RPO order.
-  let mut idom : Std.HashMap String String :=
-    Std.HashMap.emptyWithCapacity.insert root root
-  for _ in [0:fuel] do
-    let mut changed := false
-    for l in rpo do
-      if l != root then
-        let ps := preds.getD l []
-        -- new idom = intersection (over already-processed preds) of pred idoms.
-        -- Seed with the first predecessor that already has an idom, then fold the
-        -- rest through `idomIntersect`.
-        let mut newIdom : Option String := none
-        for p in ps do
-          if idom.contains p then
-            match newIdom with
-            | none => newIdom := some p
-            | some cur => newIdom := some (Dom.idomIntersect idom rpoNum fuel cur p)
-        match newIdom with
-        | none => pure ()
-        | some ni =>
-          if idom.getD l "" != ni || !idom.contains l then
-            idom := idom.insert l ni
-            changed := true
-    if !changed then break
-  return (rpo, idom)
+  (rpo, Dom.passes preds root rpoNum fuel rpo fuel (Std.HashMap.emptyWithCapacity.insert root root))
 
 /-- The immediate dominators of an acyclic graph, from its nodes in topological
     order (entry first, every node after all its predecessors) and its
@@ -331,6 +352,32 @@ def backEdges (dom : Dom.DomMap) (reachable : Std.HashSet String)
           if !srcs.contains t then headers := headers.push t
           srcs := srcs.insert t ((srcs.getD t #[]).push b)
   return headers.map fun h => (h, srcs.getD h #[])
+
+/-- One more than the number of edges of the predecessor map `preds`. Computed once per graph, it
+bounds the steps of each search of `naturalLoop` with the number of back-edge sources. -/
+def predEdges (preds : Std.HashMap String (List String)) : Nat :=
+  preds.fold (init := 1) fun n _ ps => n + ps.length
+
+/-- The natural loop of the header `h` whose back edges come from `srcs`: `h` and every block of
+`reachable` from which a block of `srcs` is reachable without passing through `h`, found by a
+backward search over the predecessor map `preds`. `edges` is `predEdges preds`, which the caller
+computes once for all the headers of a graph. `naturalLoop_closed` (in `Imperative.CFGDominatorsProps`)
+proves the closure. -/
+def naturalLoop (preds : Std.HashMap String (List String)) (reachable : Std.HashSet String)
+    (edges : Nat) (h : String) (srcs : List String) : Std.HashSet String := Id.run do
+  -- Each step pops a block of `srcs` or an edge pushed by a block added before.
+  let fuel := srcs.length + edges
+  let mut loop : Std.HashSet String := Std.HashSet.emptyWithCapacity.insert h
+  let mut work := srcs
+  for _ in [0:fuel] do
+    match work with
+    | [] => break
+    | b :: rest =>
+      work := rest
+      if !loop.contains b && reachable.contains b then
+        loop := loop.insert b
+        work := preds.getD b [] ++ work
+  return loop
 
 /-- The blocks in `reachable` that carry a `loopInvariant` but are not loop headers
 (`backEdges`), in block order. A loop invariant means something only on a header. -/

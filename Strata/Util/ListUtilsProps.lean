@@ -1550,6 +1550,34 @@ theorem List.Rel₂.append {R : α → β → Prop} {l₁ l₂ : List α} {l₁'
   | .nil, h => h
   | .cons hab h1, h2 => .cons hab (h1.append h2)
 
+/-- A list related to an appended list splits as it does. -/
+theorem List.Rel₂.append_inv {R : α → β → Prop} {a b : List α} {c' : List β}
+    (h : Rel₂ R (a ++ b) c') : ∃ a' b', c' = a' ++ b' ∧ Rel₂ R a a' ∧ Rel₂ R b b' := by
+  induction a generalizing c' with
+  | nil => exact ⟨[], c', rfl, .nil, h⟩
+  | cons x a ih =>
+    cases h with
+    | cons hx hr =>
+      obtain ⟨a', b', rfl, ha, hb⟩ := ih hr
+      exact ⟨_ :: a', b', rfl, .cons hx ha, hb⟩
+
+/-- Prefixes of related lists are related. -/
+theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) (n : Nat) :
+    Rel₂ R (a.take n) (b.take n) := by
+  induction h generalizing n with
+  | nil => simpa using List.Rel₂.nil
+  | cons h _ ih =>
+    cases n with
+    | zero => simpa using List.Rel₂.nil
+    | succ n => simpa using List.Rel₂.cons h (ih n)
+
+/-- A relation between lists, read from the other side. -/
+theorem List.Rel₂.flip {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) :
+    Rel₂ (fun x y => R y x) b a := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons h ih
+
 /-- Two relations that each hold between corresponding elements of two lists hold together. -/
 theorem List.Rel₂.and {R S : α → β → Prop} {l : List α} {l' : List β}
     (hR : Rel₂ R l l') (hS : Rel₂ S l l') : Rel₂ (fun a b => R a b ∧ S a b) l l' := by
@@ -2109,5 +2137,23 @@ theorem List.foldl_snd_forall {α β γ : Type} {P : γ → Prop} (g : α × Lis
       ∀ r ∈ (names.foldl g init).2, P r
   | [], _, h => h
   | n :: ns, init, h => List.foldl_snd_forall g hg ns _ (hg init n h)
+
+/-- A left fold whose every step keeps what the accumulator has (membership `Mem`) and gives it
+    a property `Q` of the folded element, which keeps under further growth: the result has what
+    the start has and has `Q` of every element. -/
+theorem List.foldl_grows {α β γ : Type} (Mem : γ → α → Prop) (Q : β → α → Prop)
+    (hQ : ∀ b x y, Q b x → (∀ c, Mem c x → Mem c y) → Q b y) (g : α → β → α) :
+    ∀ (l : List β), (∀ b ∈ l, ∀ a, (∀ c, Mem c a → Mem c (g a b)) ∧ Q b (g a b)) →
+      ∀ acc, (∀ c, Mem c acc → Mem c (l.foldl g acc)) ∧ ∀ b ∈ l, Q b (l.foldl g acc)
+  | [], _, acc => ⟨fun _ hc => hc, fun b hb => absurd hb List.not_mem_nil⟩
+  | b :: rest, h, acc => by
+    simp only [List.foldl_cons]
+    obtain ⟨hgrow, hQb⟩ := h b List.mem_cons_self acc
+    obtain ⟨ih1, ih2⟩ := List.foldl_grows Mem Q hQ g rest
+      (fun b' hb' => h b' (List.mem_cons_of_mem _ hb')) (g acc b)
+    refine ⟨fun c hc => ih1 c (hgrow c hc), fun b' hb' => ?_⟩
+    rcases List.mem_cons.mp hb' with rfl | hb'
+    · exact hQ _ _ _ hQb ih1
+    · exact ih2 b' hb'
 
 end

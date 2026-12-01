@@ -46,7 +46,7 @@ a declaration would run again on every iteration, which `init` cannot, and the
 CFG type checker rejects it too. Then:
 
 * every edge into `h` that is not a back edge goes to a fresh *pre-header* block
-  `loopElim_pre_h`:
+  `$__cfgLoopElim_pre_h`:
 
   ```
   assert I;       // the invariant holds on entry
@@ -66,7 +66,7 @@ CFG type checker rejects it too. Then:
   redirected to the pre-header (if `h` is the entry, the pre-header becomes the
   entry);
 
-* every back edge `b → h` is redirected to a fresh block `loopElim_back_b_h`:
+* every back edge `b → h` is redirected to a fresh block `$__cfgLoopElim_back_b_h`:
 
   ```
   assert I;     // the iteration maintains the invariant
@@ -111,13 +111,13 @@ public section
 
 
 /-- Label prefix of the invariant `assert`s this pass creates. -/
-def cfgLoopElimAssertPrefix : String := "cfgLoopElimAssert_"
+def cfgLoopElimAssertPrefix : String := cfgLoopElimPrefix ++ "Assert_"
 
 /-- The location of the expressions this pass builds. -/
 abbrev cfgLoopElimLoc : ExprSourceLoc := ExprSourceLoc.synthesized "cfgLoopElim"
 
 /-- Label prefix of the blocks this pass creates. -/
-def cfgLoopElimBlockPrefix : String := "loopElim_"
+def cfgLoopElimBlockPrefix : String := cfgLoopElimPrefix ++ "_"
 
 /-- A deterministic block of a Core CFG body. -/
 abbrev CBlock := Imperative.DetBlock String Command Expression
@@ -131,30 +131,6 @@ def loopInvariants (procName lbl : String) (blk : CBlock) :
     | .expr x => pure x
     | _ => throw s!"procedure '{procName}': the `{MetaData.loopInvariantKey}` metadata of \
                    block '{lbl}' must be an expression, `@[{MetaData.loopInvariantKey} = (e)]`"
-
-/-- The natural loop of header `h` with back-edge sources `srcs`: `h` and every
-    reachable block that reaches a source without passing through `h`, by a
-    backward search over the predecessors `preds`. Each block is pushed at most
-    once, so the search ends within `fuel` (the number of blocks plus one). -/
-private def naturalLoop (preds : Std.HashMap String (List String))
-    (reachable : Std.HashSet String) (fuel : Nat) (h : String) (srcs : List String) :
-    Std.HashSet String := Id.run do
-  let mut body : Std.HashSet String := Std.HashSet.ofList [h]
-  let mut work : List String := []
-  for s in srcs do
-    if !body.contains s && reachable.contains s then
-      body := body.insert s
-      work := s :: work
-  for _ in [0:fuel] do
-    match work with
-    | [] => break
-    | n :: rest =>
-      work := rest
-      for m in preds.getD n [] do
-        if !body.contains m && reachable.contains m then
-          body := body.insert m
-          work := m :: work
-  return body
 
 private def retarget (f : String → String) :
     DetTransferCmd String Expression → DetTransferCmd String Expression
@@ -240,6 +216,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
   let acyclic := (CFG.cycleLabelsWith cfg.succMap [cfg.entry]).isEmpty
   let dom := if acyclic then {} else cfg.computeDominators
   let preds := cfg.predMap
+  let predEdges := CFG.predEdges preds
   let blockOf : Std.HashMap String CBlock := Std.HashMap.ofList cfg.blocks
   let blockArr := cfg.blocks.toArray
   let blockIdx : Std.HashMap String Nat :=
@@ -252,7 +229,6 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
   -- `cutLoops` rejects.
   if headers.isEmpty then
     return (droppedDead, cfg)
-  let fuel := cfg.blocks.length + 1
   let mut taken : Std.HashSet String := Std.HashSet.ofList cfg.labels
   -- The keys `<header>_<source>` of the back-edge labels, made distinct.
   let mut usedKeys : Std.HashSet String := {}
@@ -267,7 +243,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     let md := hblk.transfer.md
     let invs ← loopInvariants procName h hblk
     let srcs := (backSrcs.getD h #[]).toList
-    let body := naturalLoop preds reachable fuel h srcs
+    let body := CFG.naturalLoop preds reachable predEdges h srcs
     -- The loop's blocks in block order, found through their indices: scanning
     -- every block per header would be quadratic in the number of headers.
     let bodyBlocks := ((body.toList.filterMap blockIdx.get?).toArray.qsort (· < ·)).toList.filterMap
@@ -386,7 +362,9 @@ public section
 /-- The phase that declares the nondeterministic choices of CFG loops at the entry of
     their bodies (`CFGLoopElim.hoistNondetChoicesInLoops`), so that type checking, which
     rejects a declaration on a cycle, accepts them. A choice is unconstrained wherever it
-    is declared, so the phase keeps every run, and every fact. -/
+    is declared, so the phase keeps every run, and every fact. When the entry block is a jump
+    target, the declarations go in a new entry block, `$__cfgLoopElim_entry`, so the phase
+    records `CFGLoopElim.cfgLoopElimPrefix`. -/
 def hoistNondetChoicesPipelinePhase : PipelinePhase :=
   modelPreservingPipelinePhase "hoistNondetChoices" (maintainsIdentPrefixes := true)
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
@@ -395,7 +373,8 @@ def hoistNondetChoicesPipelinePhase : PipelinePhase :=
                           .noProcedureContracts, .noPolymorphicProcedures,
                           .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                           .noCFGCycles])
-    CFGLoopElim.hoistNondetChoicesInLoops
+    fun p => Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimPrefix] p
+      (CFGLoopElim.hoistNondetChoicesInLoops p)
 
 /-- CFG loop-elimination pipeline phase: cuts the loops of CFG bodies using the
     invariants on their loop headers. The `assume`s it adds over-approximate the
@@ -407,9 +386,13 @@ def hoistNondetChoicesPipelinePhase : PipelinePhase :=
     failure is reported as unknown. -/
 def cfgLoopElimPipelinePhase : PipelinePhase where
   maintainsIdentPrefixes := true
-  -- A program with a marker label is rejected; the pass's other labels are outside the `$__`
-  -- namespace. So it only records the prefix of its markers.
-  transform p := Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimAssumePrefix] p do
+  -- All its labels start with `cfgLoopElimPrefix`, which it records. A program with a marker
+  -- label is rejected, and its blocks' labels avoid the program's (`Strata.Name.freshName`).
+  -- TODO: the labels of the invariant checks are formed from the headers' labels without
+  -- looking at the program's labels, so a program label of that form is duplicated. When the
+  -- program may use `cfgLoopElimPrefix` (`Program.identPrefixesFree`), they must be generated
+  -- freshly.
+  transform p := Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimPrefix] p do
     rejectMarkerLabels "CFG loop elimination" CFGLoopElim.cfgLoopElimAssumePrefix p
     CFGLoopElim.cfgLoopElim p
   phase.name := "cfgLoopElim"

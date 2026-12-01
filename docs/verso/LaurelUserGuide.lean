@@ -3979,7 +3979,11 @@ right — an SMT query derived from wrong Core is rarely informative.
    * Write every Laurel and Core pipeline stage under `DIR`.
  *
    * `--vc-directory DIR`
-   * Keep the generated SMT-LIB files in `DIR`.
+   * Keep the generated SMT-LIB files in `DIR`. Without `--no-solve`, only the obligations sent
+     to the solver are written, numbered in that order, so a goal settled before the solver (by
+     evaluation, or by a phase such as contextual rewriting) gets no file. With `--no-solve`
+     every obligation gets a file, and a settled one has no `check-sat`. A `--phases` order
+     without `contextualRewrite` gives a goal that phase would prove a full query.
  *
    * `--no-solve`
    * Generate SMT-LIB without invoking a solver. Requires `--vc-directory`.

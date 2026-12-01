@@ -88,26 +88,36 @@ private partial def unshare (e : Expr) : Expr :=
     | .letE _ _ value body false => some (unshare (body.instantiate1 (unshare value)))
     | _ => none
 
-/-- The exported text of a query elaborates to the expression it was printed from, identical
-up to binder names once the `let` bindings of shared subterms are unfolded: not merely an
-equivalent or definitionally equal one. Binder names are no part of the comparison, because
-the file does not keep them all: the printer renames a binder apart from an enclosing binder
-and from a constant, and Lean names the hypothesis of an arrow itself. A case that depends on
-a name asserts it on the text. The text is elaborated here, in this file's environment and
-with the namespaces it opens; that a file needs neither is what `compilesAlone` checks.
-Returns the proposition text and the text of the whole file. -/
+/-- The proposition that the text `proposition` elaborates to, in this file's environment and
+with the namespaces it opens. -/
+private def elabProposition (proposition : String) : Elab.TermElabM Expr := do
+  let stx ← ofExcept (Parser.runParserCategory (← getEnv) `term proposition)
+  withOptions (·.set `maxRecDepth (100000 : Nat)) do
+    let e ← Elab.Term.withoutErrToSorry <| Elab.Term.elabTerm stx (some (mkSort Level.zero))
+    Elab.Term.synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars e
+
+/-- Whether the text `proposition` elaborates to `expected`, identical up to binder names once
+the `let` bindings of shared subterms are unfolded: not merely to an equivalent or definitionally
+equal expression, and with every binder of the same kind, explicit or instance
+(`sameUpToBinderNames`; `==` does not compare kinds). -/
+private def elaboratesTo (proposition : String) (expected : Expr) : Elab.TermElabM Bool := do
+  return sameUpToBinderNames (unshare (← elabProposition proposition)) (unshare expected)
+
+/-- The exported text of a query elaborates to the expression it was printed from
+(`elaboratesTo`). Binder names are no part of the comparison, because the file does not keep
+them all: the printer renames a binder apart from an enclosing binder and from a constant, and
+Lean names the hypothesis of an arrow itself. A case that depends on a name asserts it on the
+text. The text is elaborated here, in this file's environment and with the namespaces it opens;
+that a file needs neither is what `compilesAlone` checks. Returns the proposition text and the
+text of the whole file. -/
 private def readsBackIdentical (name : String) (goal : Strata.SMT.Term)
     (definitions : List Core.VarDefinition := []) (ctx : Core.SMT.Context := {})
     (assumptions : List Strata.SMT.Term := []) : Elab.TermElabM (String × String) := do
   let query ← prepare ctx assumptions goal definitions []
   let text ← liftM (m := IO) <| exportOne goal definitions ctx assumptions
   let proposition ← ofExcept (propositionOf text)
-  let stx ← ofExcept (Parser.runParserCategory (← getEnv) `term proposition)
-  let elaborated ← withOptions (·.set `maxRecDepth (100000 : Nat)) do
-    let e ← Elab.Term.withoutErrToSorry <| Elab.Term.elabTerm stx (some (mkSort Level.zero))
-    Elab.Term.synthesizeSyntheticMVarsNoPostponing
-    instantiateMVars e
-  unless unshare elaborated == unshare query.validity do
+  unless ← elaboratesTo proposition query.validity do
     throwError "{name}: the exported text elaborates to a different expression"
   return (proposition, text)
 
@@ -321,7 +331,7 @@ run_elab do
     (ctx := ({} : Core.SMT.Context).addUF realVar)
   -- A string, also as a literal: the solver's strings are not Lean's.
   expectRefused "unsupported sort 'String'"
-    (.app .eq [.prim (.string "a"), .prim (.string "a")] .bool)
+    (.app .eq [Term.string! "a", Term.string! "a"] .bool)
 
 -- A file that exists is not overwritten: it states the same theorem, and its proof may have
 -- been filled in. Here the proof is, and the file stays as the user left it.
@@ -822,3 +832,348 @@ run_elab do
     (fun (t : Strata.SMT.Term) _ => .app .eq [t, call p, call p] .bool) (call p)
   let _ ← readsBackIdentical "chain nested through an end" (ctx := { ufs := .ofArray #[p] })
     throughEnd
+
+/-! ## Declared sorts
+
+A sort the query declares (`declare-sort`) is bound in front of the proposition: a sort of `n`
+arguments as a type `S : Type → … → Type` with `n` arrows, followed by an instance binder
+`[inst : ∀ (α₁ … αₙ : Type), Nonempty (S α₁ … αₙ)]`, since the solver's sorts are not empty. The
+file writes the instance binder as one, and `readsBackIdentical` tells it from an explicit
+binder. Sort names are a namespace of their own in SMT: a sort may have the name of a function,
+a variable or a definition of the query. -/
+
+/-- The sort `name` applied to `args`. -/
+private def sortOf (name : String) (args : List TermType := []) : TermType := .constr name args
+
+/-- `a = b`. -/
+private def equal (a b : Strata.SMT.Term) : Strata.SMT.Term := .app .eq [a, b] .bool
+
+/-- A context that declares `sorts` and the functions `ufs`. -/
+private def declaring (sorts : Array Strata.DL.SMT.Sort) (ufs : Array UF) : Core.SMT.Context :=
+  { sorts := .ofArray sorts, ufs := .ofArray ufs }
+
+/-- Export a query, check that its text reads back identical (`readsBackIdentical`) and that its
+file, with its text changed by `edit` (unchanged by default), compiles on its own
+(`compilesAlone`). Returns the proposition text. -/
+private def exportsFaithfully (name : String) (goal : Strata.SMT.Term)
+    (definitions : List Core.VarDefinition := []) (ctx : Core.SMT.Context := {})
+    (assumptions : List Strata.SMT.Term := []) (edit : String → String := id) :
+    Elab.TermElabM String := do
+  let (proposition, text) ← readsBackIdentical name goal definitions ctx assumptions
+  liftM (m := IO) <| IO.FS.withTempDir fun dir => do
+    let file := dir / "Export.lean"
+    IO.FS.writeFile file (edit text)
+    compilesAlone file
+  return proposition
+
+-- The checks fail where they should. A text that differs from the exported one only in that
+-- the instance binder is written as an explicit binder elaborates to an expression that `==`
+-- takes for the prepared one, and `elaboratesTo` does not. A file with a universe the sort is
+-- not in is rejected by Lean, and `exportsFaithfully` fails in `compilesAlone`. A query the
+-- export refuses fails `exportsFaithfully`.
+#guard_msgs in
+run_elab do
+  let c := constant "c" (sortOf "U")
+  let ctx := declaring #[declaredSort "U"] #[c]
+  let goal := equal (call c) (call c)
+  let query ← prepare ctx [] goal [] []
+  let (proposition, _) ← readsBackIdentical "one declared sort" goal (ctx := ctx)
+  let instanceBinder := "∀ [«inst» : (@Nonempty.{1} «U»)],"
+  unless has proposition instanceBinder do
+    throwError "the instance binder is not written as one: {proposition}"
+  let explicit := proposition.replace instanceBinder "∀ («inst» : (@Nonempty.{1} «U»)),"
+  unless unshare (← elabProposition explicit) == unshare query.validity &&
+      !(← elaboratesTo explicit query.validity) do
+    throwError "an explicit binder in place of the instance binder was not told apart"
+  let rejected ← try
+      let _ ← exportsFaithfully "a file Lean rejects" goal (ctx := ctx)
+        (edit := (·.replace "@Nonempty.{1}" "@Nonempty.{2}"))
+      pure false
+    catch e => pure (has (← e.toMessageData.toString) "does not compile on its own")
+  unless rejected do throwError "a file that Lean rejects passed `exportsFaithfully`"
+  let refused ← try
+      let _ ← exportsFaithfully "a declared sort of another arity"
+        (ctx := declaring #[declaredSort "U" 1] #[c]) goal
+      pure false
+    catch _ => pure true
+  unless refused do throwError "a query the export refuses passed `exportsFaithfully`"
+
+-- Declared sorts of no, one and two arguments, each with an instance binder of its own; sorts
+-- as arguments of a sort, `Bool` (written `Prop`) and a bit-vector among them; a function over
+-- them; and a universal and an existential quantifier over their values.
+#guard_msgs in
+run_elab do
+  let u := sortOf "U"
+  let box (t : TermType) := sortOf "Box" [t]
+  let map (k v : TermType) := sortOf "Map" [k, v]
+  let m := constant "m" (map .int (box .bool))
+  let f : UF := { id := "f", args := [u, box u], out := map u (box (.bitvec 8)) }
+  let a := constant "a" u
+  let b := constant "b" (box u)
+  let v : TermVar := ⟨"v", u⟩
+  let w : TermVar := ⟨"w", map .int (box .bool)⟩
+  let applied : Strata.SMT.Term := .app (.uf f) [.var v, call b] (map u (box (.bitvec 8)))
+  let goal : Strata.SMT.Term := .app .and [
+    .quant .all [v] [] (.quant .exist [w] []
+      (.app .and [equal (.var w) (call m), equal applied applied] .bool)),
+    equal (call a) (call a)] .bool
+  let text ← exportsFaithfully "arities" goal
+    (ctx := declaring #[declaredSort "U", declaredSort "Box" 1, declaredSort "Map" 2] #[m, f, a, b])
+  for expected in ["∀ («U» : (Sort 1)),\n∀ [«inst» : (@Nonempty.{1} «U»)],\n",
+      "∀ («Box» : ((Sort 1) →\n(Sort 1))),\n∀ [«inst_1» : (∀ («α» : (Sort 1)),\n\
+        (@Nonempty.{1} («Box» «α»)))],\n",
+      "∀ («Map» : ((Sort 1) →\n(Sort 1) →\n(Sort 1))),\n∀ [«inst_2» : (∀ («α» : (Sort 1)),\n\
+        ∀ («α_1» : (Sort 1)),\n(@Nonempty.{1} («Map» «α» «α_1»)))],\n",
+      "∀ («m» : («Map» @Int («Box» Prop))),", "(∀ («v» : «U»),",
+      "(fun («w» : («Map» @Int («Box» Prop))) =>"] do
+    unless has text expected do
+      throwError "`{expected}` is not in the exported proposition: {text}"
+  -- `boundSorts` finds each sort with its instance binder, and no sort bound with another type,
+  -- or whose instance binder is missing or explicit, or whose instance's type names another sort
+  -- or another argument.
+  unless boundSorts text 0 == ["U"] && boundSorts text 1 == ["Box"] &&
+      boundSorts text 2 == ["Map"] do
+    throwError "`boundSorts` does not find the sorts with their instances: {text}"
+  let uInstance := "∀ [«inst» : (@Nonempty.{1} «U»)],\n"
+  let boxInstance := "(@Nonempty.{1} («Box» «α»)))]"
+  for (arity, changed) in [(0, text.replace "∀ («U» : (Sort 1))," "∀ («U» : (Sort 2)),"),
+      (0, text.replace uInstance ""),
+      (0, text.replace uInstance "∀ («inst» : (@Nonempty.{1} «U»)),\n"),
+      (0, text.replace "(@Nonempty.{1} «U»)]" "(@Nonempty.{1} «V»)]"),
+      (1, text.replace boxInstance "(@Nonempty.{1} («Map» «α»)))]"),
+      (1, text.replace boxInstance "(@Nonempty.{1} («Box» «β»)))]")] do
+    unless changed != text && boundSorts changed arity == [] do
+      throwError "`boundSorts` finds a sort of {arity} arguments in: {changed}"
+
+-- A definition with parameters of declared sorts, an axiom that quantifies over a declared
+-- sort, and equality, `ite` and `distinct` over values of one.
+#guard_msgs in
+run_elab do
+  let u := sortOf "U"
+  let box := sortOf "Box" [u]
+  let p : TermVar := ⟨"p", .bool⟩
+  let x : TermVar := ⟨"x", u⟩
+  let y : TermVar := ⟨"y", box⟩
+  let z : TermVar := ⟨"z", u⟩
+  let wrap : UF := { id := "wrap", args := [u], out := box }
+  let wrapped (t : Strata.SMT.Term) : Strata.SMT.Term := .app (.uf wrap) [t] box
+  let pick : Strata.SMT.IF := {
+    id := "pick", args := [p, x, y], out := box
+    body := .app .ite [.var p, wrapped (.var x), .var y] box }
+  let (a, b, c) := (constant "a" u, constant "b" u, constant "c" u)
+  let injective : Strata.SMT.Term := .quant .all [x, z] []
+    (.app .implies [equal (wrapped (.var x)) (wrapped (.var z)), equal (.var x) (.var z)] .bool)
+  let ctx := { declaring #[declaredSort "U", declaredSort "Box" 1] #[wrap, a, b, c] with
+    ifs := .ofArray #[pick], axms := .ofArray #[injective] }
+  let goal : Strata.SMT.Term := .app .and [
+    equal (.app (.uf pick.toUF) [.bool true, call a, wrapped (call b)] box) (wrapped (call a)),
+    equal (.app .ite [equal (call a) (call b), call b, call c] u) (call c)] .bool
+  let text ← exportsFaithfully "definition, axiom, ite and distinct" goal (ctx := ctx)
+    (assumptions := [.app .distinct [call a, call b, call c] .bool])
+  for expected in ["have «pick» : (Prop →\n«U» →\n(«Box» «U») →\n(«Box» «U»)) := ",
+      "(fun («p» : Prop) =>\n(fun («x» : «U») =>\n(fun («y» : («Box» «U»)) =>",
+      "(∀ («x» : «U»),\n∀ («z» : «U»),", "(@ite.{1} «U» "] do
+    unless has text expected do
+      throwError "`{expected}` is not in the exported proposition: {text}"
+
+-- A sort named like a function, a quantified variable, a definition and a parameter of the
+-- query: SMT keeps the names of sorts apart from the others, and so does the file, where the
+-- later binder is renamed.
+#guard_msgs in
+run_elab do
+  let f := constant "f" (sortOf "f")
+  let text ← exportsFaithfully "a sort and a function of one name" (equal (call f) (call f))
+    (ctx := declaring #[declaredSort "f"] #[f])
+  unless has text "∀ («f» : (Sort 1)),\n∀ [«inst» : (@Nonempty.{1} «f»)],\n∀ («f_1» : «f»),\n\
+      (@Eq.{1} «f» «f_1» «f_1»)" do
+    throwError "a function named like its sort is not kept apart from it: {text}"
+  let v : TermVar := ⟨"v", sortOf "v"⟩
+  let text ← exportsFaithfully "a sort and a quantified variable of one name"
+    (.quant .all [v] [] (equal (.var v) (.var v))) (ctx := declaring #[declaredSort "v"] #[])
+  unless has text "∀ («v_1» : «v»),\n(@Eq.{1} «v» «v_1» «v_1»)" do
+    throwError "a variable named like its sort is not kept apart from it: {text}"
+  let d : TermVar := ⟨"d", sortOf "d"⟩
+  let same : Strata.SMT.IF := { id := "d", args := [d], out := sortOf "d", body := .var d }
+  let c := constant "c" (sortOf "d")
+  let text ← exportsFaithfully "a sort, a definition and its parameter of one name"
+    (equal (.app (.uf same.toUF) [call c] (sortOf "d")) (call c))
+    (ctx := { declaring #[declaredSort "d"] #[c] with ifs := .ofArray #[same] })
+  unless has text "have «d_1» : («d» →\n«d») := (fun («d_1» : «d») =>\n«d_1»);\n\
+      (@Eq.{1} «d» («d_1» «c») «c»)" do
+    throwError "a definition and its parameter named like their sort are not kept apart: {text}"
+
+/-- A query over a constant `c` of sort `ty` whose proposition uses the constants `Not`, `Eq`,
+`ite` with `Classical.propDecidable`, `True`, `Nat` and `OfNat` (the width of a bit-vector), a
+division (so the binder `divByZero`) and a long subterm used three times (so a `let «_s1»`). -/
+private def busyQuery (ty : TermType) : List UF × Strata.SMT.Term :=
+  let c := constant "c" ty
+  let n := constant "n" .int
+  let bits := constant "bits" (.bitvec 8)
+  let nested := (List.range 3).foldl (fun t _ => .app .abs [t] .int)
+    (.app .div [call n, .int 2] .int)
+  ([c, n, bits], .app .and [
+    .app .not [.app .not [
+      equal (.app .ite [.app .le [.int 0, nested] .bool, call c, call c] ty) (call c)] .bool] .bool,
+    equal (call bits) (call bits), .bool true] .bool)
+
+-- Sort names that are constants of the proposition or Lean keywords, the name of the
+-- translator's instance binder and of the arguments in its type, names with characters an
+-- identifier cannot have, the empty name, dotted names of constants in use, and names of the
+-- shapes the solver's encoder generates for functions and binders. Each sort is a type of its
+-- own in the file, renamed where a constant or an enclosing binder has its name, so that no
+-- constant or binder is captured. The same names declared together, `α` with an argument, each
+-- get an instance binder of their own.
+#guard_msgs in
+run_elab do
+  -- Each name, and how the file writes it.
+  let names : List (String × String) := [("Nat", "Nat_1"), ("OfNat", "OfNat_1"),
+    ("Not", "Not_1"), ("Eq", "Eq_1"), ("Nonempty", "Nonempty_1"), ("Classical", "Classical_1"),
+    ("True", "True_1"), ("Prop", "Prop"), ("Type", "Type"), ("Sort", "Sort"), ("inst", "inst"),
+    ("α", "α"), ("fun", "fun"), ("let", "let"), ("have", "have"), ("theorem", "theorem"),
+    ("nat_lit", "nat_lit"), ("vcProp", "vcProp"), ("a b", "a b"), ("»", "x"), ("a»b", "x"),
+    ("line\nbreak", "x"), ("$__opaque_x_0", "$__opaque_x_0"), ("x@1", "x@1"), ("f.0", "f.0"),
+    ("_s1", "_s1"), ("divByZero", "divByZero"), ("", "x"), ("_", "_"), ("@", "@"),
+    ("Int.decEq", "Int.decEq"), ("Classical.propDecidable", "Classical.propDecidable")]
+  for (name, written) in names do
+    let (ufs, goal) := busyQuery (sortOf name)
+    let text ← exportsFaithfully s!"sort {name}" goal
+      (ctx := declaring #[declaredSort name] ufs.toArray)
+    let instanceName := if name == "inst" then "inst_1" else "inst"
+    unless text.startsWith s!"∀ («{written}» : (Sort 1)),\n\
+        ∀ [«{instanceName}» : (@Nonempty.\{1} «{written}»)],\n" &&
+        has text s!"\n∀ («c» : «{written}»),\n" do
+      throwError "the sort `{name}` is not bound as `{written}` with its instance: {text}"
+    let renamedBinder := if name == "_s1" then "let «_s1_1» := " else "let «_s1» := "
+    let renamedDivision := if name == "divByZero" then "∀ («divByZero_1» : (@Int →" else
+      "∀ («divByZero» : (@Int →"
+    unless has text renamedBinder && has text renamedDivision do
+      throwError "a binder of the file took the name of the sort `{name}`: {text}"
+  let together := names.map fun (name, _) => if name == "α" then declaredSort name 1 else
+    declaredSort name
+  let constants := names.zipIdx.map fun ((name, _), i) =>
+    constant s!"c{i}" (sortOf name (if name == "α" then [.int] else []))
+  let (ufs, goal) := busyQuery .int
+  let text ← exportsFaithfully "the sorts together"
+    (.app .and (goal :: constants.map fun c => equal (call c) (call c)) .bool)
+    (ctx := declaring together.toArray (ufs ++ constants).toArray)
+  -- The instance binders of the sorts before it took the names `inst` to `inst_9`.
+  unless occurrences text "∀ [«inst" == names.length &&
+      has text "∀ («inst_10» : (Sort 1)),\n∀ [«inst_11» : (@Nonempty.{1} «inst_10»)],\n\
+        ∀ («α» : ((Sort 1) →\n(Sort 1))),\n∀ [«inst_12» : (∀ («α_1» : (Sort 1)),\n\
+        (@Nonempty.{1} («α» «α_1»)))],\n" do
+    throwError "the sorts declared together are not each bound with an instance: {text}"
+
+-- Sorts named like sorts of cvc5 or z3 are declared sorts like any other, `Int` too, a constant
+-- the proposition uses: each is exported, reads back identical, compiles on its own, and is bound
+-- once with its instance; the constant `c` of the sort is declared with the name it is bound under.
+#guard_msgs in
+run_elab do
+  for (name, arity) in [("Set", 1), ("Seq", 1), ("Int", 0), ("Bool", 0), ("Tuple", 2),
+      ("Unicode", 0), ("StringSequence", 1), ("bv", 0)] do
+    let (ufs, goal) := busyQuery (sortOf name (List.replicate arity .int))
+    let text ← exportsFaithfully s!"sort {name}" goal
+      (ctx := declaring #[declaredSort name arity] ufs.toArray)
+    let [written] := boundSorts text arity
+      | throwError "the sort `{name}` is not bound once with its instance: {text}"
+    let applied := if arity == 0 then s!"«{written}»" else
+      s!"(«{written}»{String.join (List.replicate arity " @Int")})"
+    unless has text s!"\n∀ («c» : {applied}),\n" do
+      throwError "the constant `c` is not declared with the sort `{name}`: {text}"
+
+-- A query that reaches a declared sort the file cannot state as the solver reads it writes no
+-- file and says why: `Array` of any number of arguments (see `checkSupportedSort`), a sort
+-- used with another number of arguments than declared, a sort that shares its name with another
+-- declaration, and a recursive definition over a declared sort.
+#guard_msgs in
+run_elab do
+  for arity in [0, 1, 2, 3] do
+    let c := constant "c" (sortOf "Array" (List.replicate arity .int))
+    expectRefused (if arity == 2 then "arrays are not translated" else
+        "a sort named `Array` is not translated, since the translator reads `Array` with two \
+        arguments as the array sort")
+      (equal (call c) (call c)) (ctx := declaring #[declaredSort "Array" arity] #[c])
+  for (declaredArity, used) in [(0, [TermType.int]), (1, []), (2, [.int]), (0, [.int, .int])] do
+    let c := constant "c" (sortOf "U" used)
+    let noun := if used.length == 1 then "argument" else "arguments"
+    expectRefused s!"the query declares no sort 'U' with {used.length} {noun}"
+      (equal (call c) (call c)) (ctx := declaring #[declaredSort "U" declaredArity] #[c])
+  -- One argument is said in the singular.
+  let c := constant "c" (sortOf "U" [.int])
+  let plural ← try
+      expectRefused "with 1 arguments" (equal (call c) (call c))
+        (ctx := declaring #[declaredSort "U"] #[c])
+      pure true
+    catch _ => pure false
+  if plural then throwError "a sort used with one argument is said to have 1 arguments"
+  let c := constant "c" (sortOf "U")
+  expectRefused "declared sort 'U': the context declares another sort of that name"
+    (equal (call c) (call c)) (ctx := declaring #[declaredSort "U", declaredSort "U" 1] #[c])
+  -- A sort alias of the name of a declared sort, of the same or another number of arguments.
+  for arity in [0, 1] do
+    let c := constant "c" (sortOf "A")
+    expectRefused "declared sort 'A': a sort alias of the query has that name"
+      (equal (call c) (call c))
+      (ctx := { declaring #[declaredSort "A" arity] #[c] with tySubst := [("A", .int)] })
+  -- The alias need not be reached: a sort `A` of one argument, used as `A Int`, beside an alias
+  -- `A` that the query does not use.
+  let c := constant "c" (sortOf "A" [.int])
+  expectRefused "declared sort 'A': a sort alias of the query has that name"
+    (equal (call c) (call c))
+    (ctx := { declaring #[declaredSort "A" 1] #[c] with tySubst := [("A", .int)] })
+  -- A datatype of the name, in use or only known.
+  let c := constant "c" (sortOf "D")
+  let datatype : Lambda.LDatatype Unit := {
+    name := "D", typeArgs := [], constrs := [{ name := "mk", args := [] }], constrs_ne := rfl }
+  let inUse : Std.HashSet String := ({} : Std.HashSet String).insert "D"
+  for ctx in [{ declaring #[declaredSort "D"] #[c] with seenDatatypes := inUse },
+      { declaring #[declaredSort "D"] #[c] with datatypes := .ofFactory #[[datatype]] }] do
+    expectRefused "declared sort 'D': a datatype of the context has that name"
+      (equal (call c) (call c)) (ctx := ctx)
+  -- Datatypes are known by their Core names and sorts by the names the solver is sent
+  -- (`Core.smtSortName`). The datatype `Tuple` is sent as `$__Strata_Tuple`: a declared sort of
+  -- that name clashes with it, and a declared sort named `Tuple` does not.
+  let renamed := Core.smtSortName "Tuple"
+  let c := constant "c" (sortOf renamed)
+  expectRefused s!"declared sort '{renamed}': a datatype of the context has that name"
+    (equal (call c) (call c))
+    (ctx := { declaring #[declaredSort renamed] #[c] with
+      seenDatatypes := ({} : Std.HashSet String).insert "Tuple" })
+  let c := constant "c" (sortOf "Tuple")
+  let _ ← exportsFaithfully "a sort named like a renamed datatype" (equal (call c) (call c))
+    (ctx := { declaring #[declaredSort "Tuple"] #[c] with
+      seenDatatypes := ({} : Std.HashSet String).insert "Tuple" })
+  let r : Strata.SMT.IF :=
+    { id := "r", args := [], out := sortOf "U", body := call c, isRec := true }
+  expectRefused "Recursive define-fun 'r' is unsupported" (equal (call r.toUF) (call c))
+    (ctx := { declaring #[declaredSort "U"] #[c] with ifs := .ofArray #[r] })
+
+-- The sorts that are not translated are refused alone, as an argument of a declared sort and
+-- inside the definition of an alias of a declared sort; a declared sort as an argument of an
+-- array is refused too. The same alias over translated sorts is exported, with the declared
+-- sort it names.
+#guard_msgs in
+run_elab do
+  let box (t : TermType) := sortOf "Box" [t]
+  let map (k v : TermType) := sortOf "Map" [k, v]
+  let unsupported : List (TermType × String) := [
+    (.option .int, "Option is not translated"),
+    (sortOf "Array" [.int, .int], "arrays are not translated"),
+    (.string, "unsupported sort 'String'"), (.real, "unsupported sort 'Real'"),
+    (.regex, "regexes are not supported"),
+    (sortOf "Color", "the query declares no sort 'Color' with 0 arguments")]
+  let sorts := #[declaredSort "Box" 1, declaredSort "Map" 2]
+  let aliased := sortOf "A"
+  for (ty, reason) in unsupported do
+    for (ty, tySubst) in [(ty, []), (box ty, []), (aliased, [("A", map .int ty)])] do
+      let c := constant "c" ty
+      expectRefused reason (equal (call c) (call c)) (ctx := { declaring sorts #[c] with tySubst })
+  let c := constant "c" (sortOf "Array" [sortOf "Box" [.int], .int])
+  expectRefused "arrays are not translated" (equal (call c) (call c)) (ctx := declaring sorts #[c])
+  let c := constant "c" aliased
+  let text ← exportsFaithfully "alias of a declared sort" (equal (call c) (call c))
+    (ctx := { declaring #[declaredSort "Map" 2, declaredSort "Unused"] #[c] with
+      tySubst := [("A", map .int (map .int .int))] })
+  unless has text "let «A» : (Sort 1) := («Map» @Int («Map» @Int @Int));" &&
+      !has text "Unused" do
+    throwError "the alias is not written with the declared sort it names, and that sort only: \
+      {text}"

@@ -1,0 +1,348 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Languages.Cortex.HeapExplicitCallsCmd
+import Strata.Util.StringProps
+import all Init.Data.String.TakeDrop
+import Init.Data.String.Lemmas.Pattern.TakeDrop.String
+import all Strata.Languages.Cortex.Semantics
+import all Strata.Languages.Cortex.SafeRefsProps
+import all Strata.Languages.Cortex.Module
+import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicitCallsRel
+import all Strata.Languages.Cortex.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicitCallsEvents
+import all Strata.Languages.Cortex.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicitCallsEntry
+import all Strata.Languages.Cortex.HeapExplicitCallsCallSim
+import all Strata.Languages.Cortex.HeapExplicitCallsAbstract
+import all Strata.Languages.Cortex.HeapExplicitCallsCmd
+
+/-! # The blocks of a lowered body
+
+A lowered body's entry label is new, so each block of the input's body is a block of its
+lowering, with its commands lowered and its transfer kept.
+
+## Key results
+
+- `freshLabel_not_mem`, `lowered_lookup`, `lowered_entry`.
+- `FrameOK`: the facts about a frame and its lowering the simulation of its steps reads.
+- `block_rest`: the commands of a block and of its lowering are related (`Rest`).
+-/
+
+namespace Cortex.HeapExplicit
+
+open Imperative Lambda Cortex.Sem
+
+public section
+
+/-- The search of `freshLabel` returns a label not in `used`, or every candidate it tries is in
+`used`. -/
+private theorem freshLabel_go (base : String) (used : List String) : ∀ fuel i,
+    freshLabel.go base used i fuel ∉ used ∨ ∀ j < fuel, s!"{base}{i + j}" ∈ used := by
+  intro fuel
+  induction fuel with
+  | zero => exact fun _ => .inr nofun
+  | succ k ih =>
+    intro i
+    simp only [freshLabel.go]
+    split
+    · rename_i hc
+      refine (ih (i + 1)).imp id fun h j hj => ?_
+      cases j with
+      | zero => simpa using hc
+      | succ j => rw [show i + (j + 1) = i + 1 + j by omega]; exact h j (by omega)
+    · rename_i hc; exact .inl (by simpa using hc)
+
+/-- `freshLabel` returns a label not in `used`. -/
+theorem freshLabel_not_mem (base : String) (used : List String) :
+    freshLabel base used ∉ used := by
+  unfold freshLabel
+  split
+  · rename_i hc; simpa using hc
+  · rcases freshLabel_go base used (used.length + 1) 1 with h | h
+    · exact h
+    exfalso
+    have hnd : ((List.range (used.length + 1)).map fun j => s!"{base}{1 + j}").Nodup := by
+      refine List.nodup_range.map _ fun a b hne hab => hne ?_
+      have hl := congrArg String.toList hab
+      simp only [String.toList_append] at hl
+      have hn := Nat.toString_injective (String.toList_injective (List.append_cancel_left hl))
+      omega
+    have hle := hnd.length_le_of_subset fun s hs => by
+      simp only [List.mem_map, List.mem_range] at hs
+      obtain ⟨j, hj, rfl⟩ := hs; exact h j hj
+    simp at hle; omega
+
+/-- A block's lowering: its commands lowered, its transfer kept. -/
+@[expose] def BlockLowered (Γ : UnorderedProgram) (rv : List String) (blk blk' : LBlock) : Prop :=
+  blk'.transfer = blk.transfer ∧ ∃ css, List.Rel₂ (fun c cs => lowerCmd Γ rv c = .ok cs)
+    blk.cmds css ∧ blk'.cmds = css.flatten
+
+/-- The commands of the entry block of the lowering of `b` with the reference inputs `refIns`:
+the assumptions that they are safe, and the declarations of the temporaries. -/
+@[expose] def entryDecls (Γ : UnorderedProgram) (refIns : List Core.Expression.Ident) (b : Body) :
+    List IRCmd :=
+  refIns.map (fun x => assumeSafe x .empty) ++
+    (bodyTemps Γ b).map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
+
+/-- The entry block of a lowered body, which its blocks do not label, assumes the reference
+inputs safe, declares the temporaries and jumps to the input's entry. -/
+theorem lowered_entry {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
+    {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') :
+    b'.cfg.entry ∉ b.cfg.labels ∧ b'.handlers = b.handlers ∧
+      List.lookup b'.cfg.entry b'.cfg.blocks = some { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry } := by
+  unfold lowerBody at h
+  obtain ⟨blocks, -, h⟩ := (Except.bind_is_ok _ _ _).mp h
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  refine ⟨freshLabel_not_mem _ _, rfl, ?_⟩
+  simp [List.lookup, bodyTemps, entryDecls]
+
+/-- A block of the input's body is a block of its lowering, lowered. -/
+theorem lowered_lookup {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
+    {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') {t : Label} {blk : LBlock}
+    (ht : List.lookup t b.cfg.blocks = some blk) :
+    ∃ blk', List.lookup t b'.cfg.blocks = some blk' ∧
+      BlockLowered Γ (bodyRefVars Γ refPars b) blk blk' := by
+  obtain ⟨hne, -⟩ := lowered_entry h
+  obtain ⟨blocks, hr, -, -, htl, -⟩ := lowerBody_ok h
+  have hmem : t ∈ b.cfg.labels := by
+    simp only [CFG.labels, List.mem_map]
+    exact ⟨(t, blk), List.mem_of_lookup_eq_some ht, rfl⟩
+  have hl : List.lookup t b'.cfg.blocks = List.lookup t blocks := by
+    unfold lowerBody at h
+    obtain ⟨bs, -, h⟩ := (Except.bind_is_ok _ _ _).mp h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    simp only [List.tail_cons] at htl
+    subst htl
+    have hq1 : (t == freshLabel s!"{pfx}$entry" b.cfg.labels) = false :=
+      beq_false_of_ne fun he => hne (he ▸ hmem)
+    simp [List.lookup, hq1]
+  rw [hl]
+  clear hl hmem htl h hne
+  generalize b.cfg.blocks = bs at ht hr
+  induction hr with
+  | nil => cases ht
+  | @cons lb lb' _ _ hh _ ih =>
+    obtain ⟨h1, h2, css, hcss, h3⟩ := hh
+    obtain ⟨l, bk⟩ := lb
+    obtain ⟨l', bk'⟩ := lb'
+    simp only at h1 h2 h3 hcss
+    subst h1
+    by_cases htl : t = l'
+    · subst htl
+      simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at ht ⊢
+      subst ht
+      exact ⟨_, rfl, h2, css, hcss, h3⟩
+    · simp only [List.lookup, beq_false_of_ne htl] at ht ⊢
+      exact ih ht
+
+/-! ## Checks -/
+
+/-- A guarded check names no variable with the prefix `$heap` when the check names none and the
+guard has no such prefix. -/
+theorem guardCheck_chk {Γ : UnorderedProgram} {v : String} (hv : ¬ pfx.isPrefixOf v)
+    {c : Cmd Core.Expression} (hc : ChkCmd Γ (.cmd c)) : ChkCmd Γ (.cmd (guardCheck v c)) := by
+  obtain ⟨l, e, md, he, hoff⟩ := hc
+  have hg : ExprOffHeap (eraseExpr Γ (mkCall "Bool.Or" [mkFvar v, e])) := by
+    intro y ty hy
+    simp only [eraseExpr, mkCall, mkApp, mkOp, mkFvar, List.foldl, LExpr.replaceUserProvidedType,
+      LExpr.freeVars, List.nil_append, List.mem_append, List.mem_singleton, Prod.mk.injEq] at hy
+    rcases hy with ⟨rfl, -⟩ | hy
+    · exact hv
+    · exact hoff y ty hy
+  rcases he with h | h <;> cases h
+  · exact ⟨_, _, _, .inl rfl, hg⟩
+  · exact ⟨_, _, _, .inr rfl, hg⟩
+
+/-- The checks before a call on arguments that name no variable with the prefix `$heap` name
+none. -/
+theorem callPreChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {q : ProcName} {args : List Expr}
+    {md : MD} (ha : ∀ e ∈ args, ExprOffHeap (eraseExpr Γ e)) :
+    ∀ c ∈ callPreChecks (Program.unordered Γ).ctx q args md, ChkCmd Γ (.cmd c) := by
+  intro c hc
+  simp only [callPreChecks, List.mem_flatMap] at hc
+  obtain ⟨⟨t?, a⟩, hm, hc⟩ := hc
+  cases t? with
+  | none => cases hc
+  | some t => exact checkOf_chk hp (ha a (List.of_mem_zip hm).2) c hc
+
+/-- The checks after a call into targets without the prefix `$heap` name no such variable. -/
+theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
+    {lhs : List Core.Expression.Ident} {q : ProcName} {md : MD} (hl : NamesOff lhs) :
+    ∀ c ∈ callPostChecks (Program.unordered Γ).ctx vars lhs q md, ChkCmd Γ (.cmd c) := by
+  have hpost : ∀ c ∈ ((procConstrained (Program.unordered Γ).ctx q).2.zip lhs).flatMap
+      (fun (t?, x) => (match t? with
+        | some t => checkOf (Program.unordered Γ).ctx false t (mkFvar x.name) md
+        | none => []) ++
+        (if vars.lookup x.name == t? then [] else
+          checkVar (Program.unordered Γ).ctx vars true x md)), ChkCmd Γ (.cmd c) := by
+    intro c hc
+    simp only [List.mem_flatMap, List.mem_append] at hc
+    obtain ⟨⟨t?, x⟩, hm, hc⟩ := hc
+    have hx := hl x (List.of_mem_zip hm).2
+    rcases hc with hc | hc
+    · cases t? with
+      | none => cases hc
+      | some t => exact checkOf_chk hp (fvar_off hx) c hc
+    · split at hc
+      · cases hc
+      · exact checkVar_chk hp hx c hc
+  intro c hc
+  simp only [callPostChecks] at hc
+  split at hc
+  · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+    refine guardCheck_chk ?_ (hpost c₀ hc₀)
+    unfold String.isPrefixOf
+    rw [String.startsWith_string_iff]
+    simp [pfx]
+  · exact hpost c hc
+
+/-! ## Frames -/
+
+/-- The facts about the running frame `fr` and its lowering `fr'` that the simulation of their
+steps reads, for the reference inputs `refIns`, reference parameters `refPars` and declared
+types `ann`: the frames are related (`FrameRel`), the temporaries of the body have the prefix
+`$heap` and are not `$heap`, the globals of a reference type are the body's variables of a
+reference type, `ann` gives each global its erased type, each call of the body is well typed,
+each `init` of the body declares its variable at the type `ann` gives it, and `ann` gives a
+handler's binder only the type `Ref`. -/
+structure FrameOK (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expression.Ident)
+    (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : Prop where
+  rel : FrameRel Γ Γ' refIns refPars fr fr'
+  temps : ∀ p ∈ bodyTemps Γ fr.body, pfx.isPrefixOf p.1 ∧ ident p.1 ≠ ident heapVar
+  gref : GlobalsRef Γ (bodyRefVars Γ refPars fr.body)
+  gann : GlobalsAnn Γ ann
+  typed : ∀ c ∈ bodyCmds fr.body, CallCmdTyped Γ ann c
+  inits : ∀ c ∈ bodyCmds fr.body, ∀ x t e md, c = .cmd (.init x t e md) → ∀ m, ann x = some m →
+    (eraseTy (Program.unordered Γ).ctx t).toMonoType? = some m
+  binders : ∀ h ∈ fr.body.handlers, ∀ m, ann h.binder = some m → m = refTy
+
+/-- Checks of the input that the output runs too relate the commands before others related. -/
+theorem Rest.checks {Γ Γ' : UnorderedProgram} {vars vars' : List (String × String)}
+    {ts : List (String × LMonoTy)} {rv : List String} {K : IRCmd → Prop} {rest rest' : List IRCmd}
+    (h : Rest Γ Γ' vars vars' ts rv K rest rest') :
+    ∀ cs : List IRCmd, (∀ c ∈ cs, ChkCmd Γ c) → Rest Γ Γ' vars vars' ts rv K (cs ++ rest) (cs ++ rest')
+  | [], _ => h
+  | c :: cs, hc => .check (hc c (.head _)) (Rest.checks h cs fun c' h' => hc c' (.tail _ h'))
+
+/-- A call that runs has a callee. -/
+theorem evalCall_found {Γ : UnorderedProgram} {s s₁ : CState} {lhs : List Core.Expression.Ident}
+    {q : ProcName} {args : List Expr} {md : MD} {o : COutcome} {evs : List CEvent}
+    (h : EvalIRCmd Γ s (.call lhs q args md) s₁ o evs) : ∃ p, Γ.findProcedure? q = some p := by
+  cases h with
+  | call h => cases h <;> exact ⟨_, ‹_›⟩
+
+/-- The commands of a block of the running frame, each with its checks, are related to those of
+its lowering, before commands related. -/
+theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns refPars : List Core.Expression.Ident}
+    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr}
+    (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {lb : Label × LBlock}
+    (hlb : lb ∈ fr.body.cfg.blocks) :
+    ∀ (cmds : List IRCmd) (css : List (List IRCmd)), (∀ c ∈ cmds, c ∈ lb.2.cmds) →
+      List.Rel₂ (fun c cs => lowerCmd Γ (bodyRefVars Γ refPars fr.body) c = .ok cs) cmds css →
+      ∀ {rest rest' : List IRCmd}, Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body)
+        (bodyRefVars Γ refPars fr.body) (· ∈ bodyCmds fr.body) rest rest' →
+      Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
+        (· ∈ bodyCmds fr.body) (cmds.flatMap (checkedCmd (Program.unordered Γ).ctx fr.vars) ++ rest)
+        (css.flatten.flatMap (checkedCmd (Program.unordered Γ').ctx fr'.vars) ++ rest')
+  | [], [], _, .nil, _, _, h => h
+  | c :: cmds, cs :: css, hsub, .cons hc hr, rest, rest', h => by
+    have ih := block_rest hrun hok hlb cmds css (fun c' h' => hsub c' (.tail _ h')) hr h
+    have hp := run_predOff hrun
+    have hK : c ∈ bodyCmds fr.body :=
+      List.mem_flatMap.mpr ⟨lb, hlb, hsub c (.head _)⟩
+    have hoff : CmdOff Γ c := hok.rel.cmdsOff lb hlb c (hsub c (.head _))
+    have hv := hok.rel.vars
+    simp only [List.flatMap_cons, List.flatten_cons, List.flatMap_append, List.append_assoc]
+    have htemps : ∀ p ∈ temps Γ c, p ∈ bodyTemps Γ fr.body := fun p hp =>
+      List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨lb, hlb,
+        List.mem_flatMap.mpr ⟨c, hsub c (.head _), hp⟩⟩)
+    have hlocal (hk : LocalCmd c) := Rest.lowered hK hk hoff htemps hc ih
+    cases c with
+    | call lhs q args md =>
+      simp only [lowerCmd, Except.ok.injEq] at hc
+      subst hc
+      obtain ⟨hl, ha⟩ := callOff hoff
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, checkedCmd,
+        callPreChecks_lowered hrun, List.append_assoc, List.cons_append]
+      refine Rest.checks (.call hK (.inl ⟨_, _, _, _, rfl⟩) hoff ?_ ?_ ih) _ ?_
+      · intro c hc
+        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+        exact callPostChecks_chk hp hl c₀ hc₀
+      · intro s s₁ o evs he
+        obtain ⟨p, hfp⟩ := evalCall_found he
+        have hq : q ≠ heapNewName := fun hq => run_no_heapNew hrun p
+          (List.mem_of_find?_eq_some hfp) (by
+            have hq2 := List.find?_some hfp; simpa [hq] using hq2)
+        rw [callPostChecks_lowered hrun hq hv hl]
+      · intro c hc
+        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+        exact callPreChecks_chk hp ha c₀ hc₀
+    | virtualCall lhs o m args md =>
+      simp only [lowerCmd, Except.ok.injEq] at hc
+      subst hc
+      obtain ⟨hl, ha⟩ := vcallOff hoff
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, checkedCmd,
+        callPreChecks_lowered hrun, List.append_assoc, List.cons_append,
+        callPostChecks_lowered hrun (implName_ne_heapNew o m) hv hl]
+      refine Rest.checks (.call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff ?_
+        (fun _ _ _ _ _ => rfl) ih) _ ?_
+      · intro c hc
+        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+        exact callPostChecks_chk hp hl c₀ hc₀
+      · intro c hc
+        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+        exact callPreChecks_chk hp ha c₀ hc₀
+    | new x k md =>
+      simp only [lowerCmd, Except.ok.injEq] at hc
+      subst hc
+      exact .new (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps])) ih
+    | throw e md =>
+      simp only [lowerCmd, Except.ok.injEq] at hc
+      subst hc
+      exact .throw hoff ih
+    | _ => exact hlocal trivial
+
+/-- The commands the relation runs for a block of the running frame are related to those it runs
+for the block's lowering. -/
+theorem fetch_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {refIns refPars : List Core.Expression.Ident} {ann : Core.Expression.Ident → Option LMonoTy}
+    {fr fr' : Fr} (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {t : Label} {blk blk' : LBlock}
+    (hl : List.lookup t fr.body.cfg.blocks = some blk)
+    (hbl : BlockLowered Γ (bodyRefVars Γ refPars fr.body) blk blk') :
+    Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
+      (· ∈ bodyCmds fr.body) (fr.blockCmds (Program.unordered Γ).ctx blk)
+      (fr'.blockCmds (Program.unordered Γ').ctx blk') := by
+  obtain ⟨htr, css, hcss, hcmds⟩ := hbl
+  have hlb := List.mem_of_lookup_eq_some hl
+  have htail : Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
+      (· ∈ bodyCmds fr.body)
+      (match blk.transfer with
+        | .finish _ => fr.exits.map .cmd
+        | .condGoto .. => [])
+      (match blk'.transfer with
+        | .finish _ => fr'.exits.map .cmd
+        | .condGoto .. => []) := by
+    rw [htr, hok.rel.exits]
+    split
+    · simpa using Rest.checks .nil (fr.exits.map .cmd) fun c hc => by
+        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+        exact hok.rel.exitsChk c₀ hc₀
+    · exact .nil
+  simp only [Fr.blockCmds, hcmds]
+  exact block_rest hrun hok hlb blk.cmds css (fun _ h => h) hcss htail
+
+end -- public section
+
+end Cortex.HeapExplicit

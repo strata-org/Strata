@@ -737,10 +737,6 @@ procedure main() entry
 reference to no object, such as a field nobody has written, stops the run at a type test: at the
 dispatch of a call and at an `is`. -/
 
-/--
-error: cortex-interpret: 'dispatchOnNoObject': an expression did not evaluate; 'isOnNoObject': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate, the interpreter fails here: an expression did not evaluate])
--/
-#guard_msgs in
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } <|
 #strata
 program Laurel;
@@ -771,6 +767,7 @@ procedure dispatchOnNoObject() entry
 {
     var h: Holder := new Holder;
     var x: int := h#a#m();
+//                ^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
     assert x == 1
 };
 
@@ -780,5 +777,70 @@ procedure isOnNoObject() entry
 {
     var h: Holder := new Holder;
     assert h#a is AnyB
+//         ^^^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
 };
 #end
+
+/-! A call of a method nothing overrides is direct, and still dereferences its receiver: on a field
+nobody has written, it stops the run. -/
+
+#eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+composite C {
+  procedure one(self: C) returns (r: int) opaque { r := 1 };
+}
+composite Holder { var c: C }
+
+procedure directOnNoObject() entry
+  opaque
+  modifies *
+{
+    var h: Holder := new Holder;
+    var x: int := h#c#one();
+//                ^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
+    assert x == 1
+};
+#end
+
+/-! A reference to no object is one value, whatever its type: two fields nobody has written, of the classes `A` and
+`B`, are equal, and neither is an object. -/
+
+meta def noObjects : StrataDDM.SourcedProgram :=
+#strata
+program Laurel;
+composite A {}
+composite B extends A {}
+composite Holder {
+  var a: A
+  var b: B
+}
+
+procedure noObjects() entry
+  opaque
+  modifies *
+{
+    var h: Holder := new Holder;
+    var a: A := new A;
+    assert h#a == h#b;
+    assert h#a != a
+};
+#end
+
+#guard_msgs in
+#eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } noObjects
+
+/-- How many of the assumptions of the Cortex run of `name` in `block` do not hold. -/
+meta def falseAssumptions (block : StrataDDM.SourcedProgram) (name : String) : IO (Option Nat) := do
+  let (some m, _) := Cortex.toCortex defaultLaurelTestOptions.translateOptions (← translateLaurel block.program)
+    | return none
+  let some m := (Cortex.Cleanup.run m).toOption | return none
+  let some r := (Cortex.Interp.prepare m >>= (Cortex.Interp.runPrepared · 1000 name)).toOption | return none
+  return (r.trace.filter fun | .assume a => Cortex.Interp.evalsTo a false | _ => false).length
+
+/-! A local starts as the reference to no object, and the interpreter assumes the constraint of the local's class of
+it: that holds, as every assumption of the run does. -/
+
+/-- info: some 0 -/
+#guard_msgs in
+#eval falseAssumptions noObjects "noObjects"

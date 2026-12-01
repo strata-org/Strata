@@ -5,7 +5,7 @@
 -/
 
 import Strata.Languages.Core
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils

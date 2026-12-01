@@ -95,10 +95,10 @@ Every per-step and whole-run statement below concludes
     ∃ f0 st', (∀ fuel, f0 ≤ fuel → obs.run … cfgr st = (.ok …, st')) ∧ obs.trace st' = …
 
 — "succeeds at every sufficiently large fuel", not merely "at some fuel".  The
-driver spends one fuel per step and passes the *remainder* to the next step, so a
-whole-run induction cannot compose per-step results that hold at one fuel only;
-carrying the upward-closure through the statement is what makes the induction
-compose, and it subsumes a separate whole-run fuel-monotonicity lemma.
+driver runs every step at the fuel the run starts with and counts the steps left,
+so a whole-run induction needs one fuel at which every step succeeds; carrying the
+upward-closure through the statement is what makes the induction compose, and it
+subsumes a separate whole-run fuel-monotonicity lemma.
 
 ## Key definitions and theorems
 
@@ -118,7 +118,7 @@ compose, and it subsumes a separate whole-run fuel-monotonicity lemma.
   discharged from the `InterpObs` laws;
 * `OracleStepParamE`, `RunChoicesParam`, `CmdFollowsFam`: oracle-reading reference steps and
   the choice sequence of a run over any command type, and the per-command law along it;
-  `runInterp_follows_prefix_fam`, `runInterp_complete_follows_fam`,
+  `runInterp.go_follows_prefix_fam`, `runInterp_complete_follows_fam`,
   `runInterp_complete_follows_param`: whole-run completeness along a choice sequence
   (`ChooseFollows`), for a stepper family and for one stepper;
 * `OracleCmdEngE`, `oracleCmdEngE_follows`, `runInterp_complete_follows`: the base-command
@@ -353,17 +353,17 @@ theorem InterpObs.TraceExt.append {obs : InterpObs P m} {F : P.Factory}
   exact ⟨r1 ++ r2, by simp, by simp [t1, t2]⟩
 
 omit [HasBoolOps P] [HasFvar P] [LawfulMonad m] in
-/-- `runInterp` returns a configuration standing for a terminal or exiting configuration
-    unchanged, at every fuel. -/
-private theorem runInterp_of_abs_done {CmdT : Type} [CmdDefs P CmdT]
-    (stepCmd : StepCmdM P CmdT m) (fuel : Nat) {F : P.Factory} {c : IConfig P CmdT}
+/-- `runInterp.go` returns a configuration standing for a terminal or exiting configuration
+    unchanged, at every bound and fuel. -/
+private theorem runInterp.go_of_abs_done {CmdT : Type} [CmdDefs P CmdT]
+    (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat) {F : P.Factory} {c : IConfig P CmdT}
     (h : (c.abs F).Done) :
-    runInterp stepCmd fuel c = pure c := by
+    runInterp.go stepCmd bound fuel c = pure c := by
   rcases h with ⟨_, h⟩ | ⟨_, _, h⟩
   · obtain ⟨_, rfl, -⟩ := (IConfig.abs_eq_terminal ..).1 h
-    exact runInterp_terminal ..
+    exact runInterp.go_terminal ..
   · obtain ⟨_, rfl, -⟩ := (IConfig.abs_eq_exiting ..).1 h
-    exact runInterp_exiting ..
+    exact runInterp.go_exiting ..
 
 omit [LawfulMonad m] [HasBoolOps P] in
 /-- Monad-generic whole-run completeness on a class of events: given the per-step obligation on the
@@ -388,23 +388,34 @@ private theorem runInterp_complete_on (obs : InterpObs P m) (cfgr : obs.Cfg) {F 
           obs.run (runInterp (baseStepCmd (m := m)) fuel start) cfgr st
             = (.ok final', st'))
         ∧ obs.TraceExt F st st' evs := by
+  suffices ∀ (start : IConfig P (Cmd P)) (final : Config P (Cmd P)) (evs : List (Event P)),
+      start.Tracked → start.Denoting F → StepEngStarE P R (start.abs F) evs final →
+      Config.Done final → (∀ ev ∈ evs, Q ev) → ∀ (st : obs.St),
+      ∃ (f0 : Nat) (final' : IConfig P (Cmd P)) (st' : obs.St), final'.Denotes F final ∧
+        (∀ bound fuel, f0 ≤ bound → f0 ≤ fuel →
+          obs.run (runInterp.go (baseStepCmd (m := m)) bound fuel start) cfgr st
+            = (.ok final', st'))
+        ∧ obs.TraceExt F st st' evs from fun start final evs ht hd h hdone hq st =>
+    (this start final evs ht hd h hdone hq st).imp fun _ ⟨c, s, hc, a, b⟩ =>
+      ⟨c, s, hc, fun f h => a f f h h, b⟩
   intro start _ _ ht hd h hdone
   generalize hx : start.abs F = x at h
   induction h generalizing start with
   | refl =>
     subst hx
     exact fun _ st => ⟨0, start, st, ⟨hd, ht, rfl⟩,
-      fun _ _ => by simp [runInterp_of_abs_done _ _ hdone], traceExt_nil ..⟩
+      fun _ _ _ _ => by simp [runInterp.go_of_abs_done _ _ _ hdone], traceExt_nil ..⟩
   | step _ _ _ _ _ hs _ ih =>
     subst hx
     intro hq st
     obtain ⟨hq1, hq2⟩ := List.forall_mem_append.1 hq
     obtain ⟨a, c1, s, h1, ha, hd1, ht1, t1⟩ := hstep _ _ _ st ht hd hs hq1
     obtain ⟨b, cf, s', hf, h2, t2⟩ := ih c1 ht1 hd1 hdone ha hq2 s
-    refine ⟨a + b + 1, cf, s', hf, fun | 0, _ => by omega | k + 1, _ => ?_, t1.append t2⟩
+    refine ⟨a + b + 1, cf, s', hf, fun | _, 0, _, _ => by omega | bound, k + 1, _, _ => ?_,
+      t1.append t2⟩
     have hnd := IConfig.not_done_of_abs hs.not_done'
-    rw [runInterp_succ_nonterminal _ _ _ hnd.1 hnd.2]
-    simp [h1 (k + 1) (by omega), h2 k (by omega)]
+    rw [runInterp.go_succ_nonterminal _ _ _ _ hnd.1 hnd.2]
+    simp [h1 bound (by omega), h2 bound k (by omega) (by omega)]
 
 omit [LawfulMonad m] [HasBoolOps P] in
 /-- **Monad-generic whole-run completeness, given the per-step obligation.** If every
@@ -504,24 +515,34 @@ theorem runInterp_complete_fam {CmdT : Type} [CmdDefs P CmdT] (obs : InterpObs P
         (∀ i j fuel, f0 ≤ i → f0 ≤ j → f0 ≤ fuel →
           obs.run (runInterp (stepOf i j) fuel start) cfgr st = (.ok final', st'))
         ∧ obs.TraceExt F st st' evs := by
+  suffices ∀ (start : IConfig P CmdT) (final : Config P CmdT) (evs : List (Event P)),
+      start.Tracked → start.Denoting F → StepEngParamStarE P R EvalCmd (start.abs F) evs final →
+      Config.Done final → ∀ (st : obs.St),
+      ∃ (f0 : Nat) (final' : IConfig P CmdT) (st' : obs.St), final'.Denotes F final ∧
+        (∀ i j bound fuel, f0 ≤ i → f0 ≤ j → f0 ≤ bound → f0 ≤ fuel →
+          obs.run (runInterp.go (stepOf i j) bound fuel start) cfgr st = (.ok final', st'))
+        ∧ obs.TraceExt F st st' evs from fun start final evs ht hd h hdone st =>
+    (this start final evs ht hd h hdone st).imp fun _ ⟨c, s, hc, a, b⟩ =>
+      ⟨c, s, hc, fun i j f hi hj h => a i j f f hi hj h h, b⟩
   intro start _ _ ht hd h hdone
   generalize hx : start.abs F = x at h
   induction h generalizing start with
   | refl =>
     subst hx
     exact fun st => ⟨0, start, st, ⟨hd, ht, rfl⟩,
-      fun _ _ _ _ _ _ => by simp [runInterp_of_abs_done _ _ hdone], traceExt_nil ..⟩
+      fun _ _ _ _ _ _ _ _ => by simp [runInterp.go_of_abs_done _ _ _ hdone], traceExt_nil ..⟩
   | step _ _ _ _ _ hs _ ih =>
     subst hx
     intro st
     obtain ⟨a, c1, s, h1, ha, hd1, ht1, t1⟩ := hstep _ _ _ st ht hd hs
     obtain ⟨b, cf, s', hf, h2, t2⟩ := ih c1 ht1 hd1 hdone ha s
     refine ⟨a + b + 1, cf, s', hf,
-      fun | _, _, 0, _, _, _ => by omega | i, j, k + 1, _, _, _ => ?_, t1.append t2⟩
+      fun | _, _, _, 0, _, _, _, _ => by omega | i, j, bound, k + 1, _, _, _, _ => ?_,
+      t1.append t2⟩
     have hnd := IConfig.not_done_of_abs hs.not_done'
-    rw [runInterp_succ_nonterminal _ _ _ hnd.1 hnd.2]
-    simp [h1 i j (k + 1) (by omega) (by omega) (by omega),
-      h2 i j k (by omega) (by omega) (by omega)]
+    rw [runInterp.go_succ_nonterminal _ _ _ _ hnd.1 hnd.2]
+    simp [h1 i j bound (by omega) (by omega) (by omega),
+      h2 i j bound k (by omega) (by omega) (by omega) (by omega)]
 
 /-- **The per-step completeness obligation, arm-parametrically.**  Every
 engine-realizable step out of `cfg` is performed by one `stepInterp stepCmd` step,
@@ -1070,13 +1091,14 @@ omit [HasFvar P] in
     and every state `st` with `Pending st x.2` there are `k`, a tracked configuration `cy` standing
     for `y.1` and a state `st'` with `Pending st' y.2`, whose trace is that of `st` with runtime
     events standing for the run's events prepended, such that at every large enough stepper
-    indices `i`, `j` and fuel, the run of `runInterp (stepOf i j)` at fuel `fuel + k` from `cx` is
-    its run at fuel `fuel` from `cy` from `st'`.  The run may stop anywhere.  Hypotheses:
+    indices `i`, `j` and bound, the run of `runInterp.go (stepOf i j)` at that bound and fuel
+    `fuel + k` from `cx` is its run at that bound and fuel `fuel` from `cy` from `st'`.  The run may
+    stop anywhere.  Hypotheses:
     `choose` follows the pending choices that `R` allows (`hf`); the bounded evaluator is
     fuel-monotone; every command evaluation of `E` whose events satisfy `Q` is performed by one
     step that consumes its oracle segment (`hcmd`) and defines only the names `CmdDefs` lists
     (`hdefs`). -/
-theorem runInterp_follows_prefix_fam {CmdT : Type} [CmdDefs P CmdT] (obs : InterpObs P m)
+theorem runInterp.go_follows_prefix_fam {CmdT : Type} [CmdDefs P CmdT] (obs : InterpObs P m)
     (stepOf : Nat → Nat → StepCmdM P CmdT m) (cfgr : obs.Cfg) {F : P.Factory} {R : ChoiceRecord P}
     {Q : Event P → Prop} {E : OracleCmdParamRel P CmdT} (Pending : obs.St → List P.Val → Prop)
     (hf : ChooseFollows obs cfgr F R Pending)
@@ -1089,9 +1111,9 @@ theorem runInterp_follows_prefix_fam {CmdT : Type} [CmdDefs P CmdT] (obs : Inter
     (cx : IConfig P CmdT) (hcx : cx.abs F = x.1) (hdx : cx.Denoting F)
     (htx : cx.Tracked) :
     ∃ (k f0 : Nat) (cy : IConfig P CmdT) (st' : obs.St),
-      (∀ i j fuel, f0 ≤ i → f0 ≤ j → f0 ≤ fuel →
-        obs.run (runInterp (stepOf i j) (fuel + k) cx) cfgr st
-        = obs.run (runInterp (stepOf i j) fuel cy) cfgr st')
+      (∀ i j bound fuel, f0 ≤ i → f0 ≤ j → f0 ≤ bound →
+        obs.run (runInterp.go (stepOf i j) bound (fuel + k) cx) cfgr st
+        = obs.run (runInterp.go (stepOf i j) bound fuel cy) cfgr st')
       ∧ cy.abs F = y.1 ∧ cy.Denoting F ∧ cy.Tracked ∧ Pending st' y.2
       ∧ obs.TraceExt F st st' evs := by
   have hstep : ∀ x evs y, OracleStepParamE R E x evs y →
@@ -1167,16 +1189,16 @@ theorem runInterp_follows_prefix_fam {CmdT : Type} [CmdDefs P CmdT] (obs : Inter
             InterpLang.absStore_isSome hd.2.lvl] using hl), ht'⟩, h2⟩
       simp [stepInterp_block_unfold_gen _ _ _ _ _ hnd.1 hnd.2, h1 i j k hi hj hk]
   induction hrun generalizing st cx with
-  | refl => exact ⟨0, 0, cx, st, fun _ _ _ _ _ _ => rfl, hcx, hdx, htx, hst, traceExt_nil ..⟩
+  | refl => exact ⟨0, 0, cx, st, fun _ _ _ _ _ _ _ => rfl, hcx, hdx, htx, hst, traceExt_nil ..⟩
   | step _ _ _ _ _ hs _ ih =>
     obtain ⟨hq1, hq2⟩ := List.forall_mem_append.1 hq
     obtain ⟨a, c1, s, h1, ha, hd1, ht1, r1, t1⟩ := hstep _ _ _ hs hq1 st hst cx hcx hdx htx
     obtain ⟨k, b, cy, s', h2, hy, hdy, hty, r2, t2⟩ := ih hq2 s r1 c1 ha hd1 ht1
-    refine ⟨k + 1, a + b, cy, s', fun i j F hi hj hF => ?_, hy, hdy, hty, r2, t1.append t2⟩
+    refine ⟨k + 1, a + b, cy, s', fun i j B F hi hj hB => ?_, hy, hdy, hty, r2, t1.append t2⟩
     have hnd := IConfig.not_done_of_abs (hcx ▸ hs.not_done)
-    rw [← Nat.add_assoc, ← h2 i j F (by omega) (by omega) (by omega),
-      runInterp_succ_nonterminal _ _ _ hnd.1 hnd.2]
-    simp [h1 i j (F + k + 1) (by omega) (by omega) (by omega)]
+    rw [← Nat.add_assoc, ← h2 i j B F (by omega) (by omega) (by omega),
+      runInterp.go_succ_nonterminal _ _ _ _ hnd.1 hnd.2]
+    simp [h1 i j B (by omega) (by omega) (by omega)]
 
 omit [HasFvar P] in
 /-- **Whole-run completeness along a choice sequence, for a family of steppers.** If an
@@ -1206,11 +1228,12 @@ theorem runInterp_complete_follows_fam {CmdT : Type} [CmdDefs P CmdT] (obs : Int
       (∀ i j fuel, f0 ≤ i → f0 ≤ j → f0 ≤ fuel →
         obs.run (runInterp (stepOf i j) fuel cx) cfgr st = (.ok cy, st'))
       ∧ Pending st' y.2 ∧ obs.TraceExt F st st' evs := by
-  obtain ⟨k, f0, cy, st', h, hy, hdy, hty, hp, ht⟩ := runInterp_follows_prefix_fam obs stepOf cfgr
-    Pending hf hMono hcmd hdefs hrun hq st hst cx hcx hdx htx
+  obtain ⟨k, f0, cy, st', h, hy, hdy, hty, hp, ht⟩ := runInterp.go_follows_prefix_fam obs stepOf
+    cfgr Pending hf hMono hcmd hdefs hrun hq st hst cx hcx hdx htx
   refine ⟨f0 + k, cy, st', ⟨hdy, hty, hy⟩, fun i j fuel hi hj hfuel => ?_, hp, ht⟩
-  rw [← Nat.sub_add_cancel (by omega : k ≤ fuel), h i j _ (by omega) (by omega) (by omega),
-    runInterp_of_abs_done _ _ (hy ▸ hdone)]
+  have h' := h i j fuel (fuel - k) (by omega) (by omega) (by omega)
+  rw [Nat.sub_add_cancel (by omega : k ≤ fuel)] at h'
+  rw [runInterp, h', runInterp.go_of_abs_done _ _ _ (hy ▸ hdone)]
   simp
 
 omit [HasFvar P] in

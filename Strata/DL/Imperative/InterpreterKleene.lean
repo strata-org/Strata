@@ -165,9 +165,9 @@ def stepInterpKleene
       pure (.block (frame.record inner.levelCmd?) inner')
   | .terminal ρ => pure (.terminal ρ)
 
-/-- The Kleene driver: step until a `.terminal` config or fuel runs out.  Mirrors
-    `runInterp` (structural fuel recursion); `0` fuel on a non-terminal config
-    throws `replayFuelExhausted`. -/
+/-- The Kleene driver: step until a `.terminal` config or fuel runs out, each step at the
+    fuel left, unlike `runInterp`; `0` fuel on a non-terminal config throws
+    `replayFuelExhausted`. -/
 def runInterpKleene
     (stepCmd : StepCmdStoreM P CmdT m) :
     Nat → IKleeneConfig P CmdT → m (IKleeneConfig P CmdT)

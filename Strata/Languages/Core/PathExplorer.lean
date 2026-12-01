@@ -25,7 +25,7 @@ That lets the explorer
 * stop paths where the branches of a fork first meet again, wait for both branches, and let a
   `MergePolicy` (any Lean function of a `JoinView`) decide whether to merge them (`placeF`,
   `joinBranchesF`, `mergeBranches`, `mergeEnvs`), naming each merged value by a fresh symbol
-  defined in the path condition (`nameJoinValues`). The branches meet at the end of an `if`, or,
+  defined in the path's definitions (`nameJoinValues`). The branches meet at the end of an `if`, or,
   when one branch always exits, at the end of the labelled block that catches its `exit`s; in a
   CFG with no cycle, at the block of those both successors of the forking block reach that has
   no predecessor among them (a path may bypass it); in a CFG with a cycle, at the forking block's
@@ -84,6 +84,8 @@ structure Node where
   /-- The path condition when the node was created (for a fork child: including the fork's
       condition), newest first. -/
   startPc : List (String × Expression.Expr) := []
+  /-- The path's definitions when the node was created (`PathState.defs`), newest first. -/
+  startDefs : List Def := []
   obls : Array Obl := #[]
   status : NodeStatus := .running
   /-- For a node that forked: the node where its branches' merged path continues, if they
@@ -241,6 +243,9 @@ structure Join where
   basePcLen : Nat
   /-- How many entries the path's record of choices (`PathState.choices`) had at the fork. -/
   baseChoices : Nat
+  /-- The path's counter (`PathState.next`) at the fork: the definitions it had then are
+      numbered below it (`Def.idx`), those its branches add from it on. -/
+  baseNext : Nat := 0
 
 /-- Worklist entry: configuration, path state, node, remaining step budget, and the open joins
     of the forks it descends from (innermost first). -/
@@ -524,11 +529,10 @@ private def localsOutOfScope (dom : CFG.Dom.DomMap)
 /-- Where the branches of a fork to `t` and `e` first meet: with `R` the blocks both reach
     (each counting as reaching itself), the one block of `R` none of whose predecessors (`preds`)
     is in `R`; `none` if `R` has no such block or several. A path from `t` or `e` may bypass
-    it. `succs` and `preds` are the CFG's
-    successor and predecessor maps, `n` its number of blocks. -/
-private def firstCommonBlock (succs preds : Std.HashMap String (List String)) (n : Nat)
+    it. `succs` and `preds` are the CFG's successor and predecessor maps. -/
+private def firstCommonBlock (succs preds : Std.HashMap String (List String))
     (t e : String) : Option String :=
-  let reach (l : String) := (CFG.reachableSetFromSuccsWith succs n l).insert l
+  let reach (l : String) := CFG.reachableFrom succs l
   let rt := reach t
   let r := (reach e).toList.filter rt.contains
   let rs : Std.HashSet String := .ofList r
@@ -544,7 +548,7 @@ private def cfgAcyclic (g : Core.DetCFG) : Bool :=
     first use. -/
 private def cfgReachTo (g : Core.DetCFG) : Std.HashMap String (Thunk (Std.HashSet String)) :=
   g.blocks.foldl (fun m (j, _) => m.insert j
-    (Thunk.mk fun _ => (CFG.reachableSetFromSuccsWith g.predMap g.blocks.length j).insert j)) {}
+    (Thunk.mk fun _ => CFG.reachableFrom g.predMap j)) {}
 
 /-- Whether block `l` reaches block `j`, by the reach-to sets `reachTo` (`cfgReachTo`); if
     `reachTo` has no set for `j`, only `j` reaches it. -/
@@ -591,7 +595,6 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
     (fun m (j, _) => m.insert j (Thunk.mk fun _ => localsOutOfScope dom decls j)) {}
   let succs := g.succMap
   let preds := g.predMap
-  let n := g.blocks.length
   let acyclic := cfgAcyclic g
   let reaches := reachesIn (cfgReachTo g)
   -- Per forking block, the join its fork opens before nesting, computed at its first fork.
@@ -599,7 +602,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
     (fun m (b, blk) => match blk.transfer with
       | .condGoto _ t e _ => m.insert b (Thunk.mk fun _ =>
           if acyclic then
-            match firstCommonBlock succs preds n t e with
+            match firstCommonBlock succs preds t e with
             | some x => some x
             | none => (ipdoms.get? b).join
           else (ipdoms.get? b).join)
@@ -652,6 +655,25 @@ def mergeChoices (j : Join) (ma mb : List Choice) : List Choice :=
   | [], [] => base
   | ta, tb => .merge j.guard ta tb :: base
 
+/-- The definitions (`PathState.defs`, newest first) of the path that merges the branches of
+    fork `j` (`da` the then-branch's, `db` the else-branch's): the definitions before the fork,
+    then the then-branch's added ones, then the else-branch's, each kept as it is and unguarded.
+    Its symbol is fresh, drawn from the one counter both branches share, so it constrains
+    nothing the other branch reads, and each value still mentions only older symbols. -/
+def mergeDefs (j : Join) (da db : List Def) : List Def :=
+  -- A branch's own definitions are the newest ones, numbered from the fork's counter on: reading
+  -- them costs their number, not the length of the path's definitions.
+  let own (d : Def) : Bool := d.idx ≥ j.baseNext
+  db.takeWhile own ++ da.takeWhile own ++ da.dropWhile own
+
+/-- The memo (`PathState.memo`) of the path that merges the branches of fork `j`: the
+    then-branch's (`ma`), which covers the definitions before the fork and its own, with the
+    else-branch's own definitions (`db`, numbered from the fork's counter on) added, so it
+    records only definitions `mergeDefs` keeps. A value both branches named keeps the
+    then-branch's symbol for reuse; both definitions stay. -/
+def mergeMemo (j : Join) (ma : Memo) (db : List Def) : Memo :=
+  (db.takeWhile (·.idx ≥ j.baseNext)).foldl Memo.insertDef ma
+
 /-- Whether `ng` is `negate g`, comparing `g` by pointer first (`ptrFastEq`) instead of
     building `negate g`. -/
 private def isNegationOf (ng g : Expression.Expr) : Bool :=
@@ -679,57 +701,22 @@ private def mergeShapeOk (j : Join) (sa sb : PathState) : Bool :=
       ptrFastEq ba bb
   | _, _ => false
 
-/-- The symbol the path-condition entry `(l, e)` defines when it is a join symbol's definition
-    (`nameJoinStep`): its label is a join definition's (`isJoinValueLabel`), its condition is
-    `s == v` for a join symbol `s` (`isJoinValueName`), and `s` is not in `defined`, the join
-    symbols the entries before it on the path define. An entry of that form for a symbol already
-    defined is an assumption about it. -/
-def joinDefSym? (defined : Std.HashSet String) (l : String) (e : Expression.Expr) :
-    Option String :=
-  if isJoinValueLabel l then
-    match e with
-    | .eq _ (.fvar _ s _) _ =>
-      if isJoinValueName s.name && !defined.contains s.name then some s.name else none
-    | _ => none
-  else none
-
-/-- `defined` and the join symbols the entries of `pc` (newest first) define (`joinDefSym?`),
-    oldest first. -/
-def joinDefsOf (pc : List (String × Expression.Expr)) (defined : Std.HashSet String := {}) :
-    Std.HashSet String :=
-  pc.foldr (fun (l, e) acc => match joinDefSym? acc l e with
-    | some s => acc.insert s
-    | none => acc) defined
-
 /-- A branch's own path-condition entries `own` (newest first) as the merged path condition
-    holds them: each under the fork's guard (`wrap`), except a join symbol's definition
-    (`joinDefSym?`, with `defined` the join symbols the entries before them define), which is
-    kept as it is. -/
--- TODO: prove that keeping a definition unguarded keeps the merged path condition's meaning:
--- its symbol is fresh in its branch, so every model of the other branch's path condition
--- extends, giving the symbol its definition's value, to one of the definition.
-def mergeOwn (wrap : Expression.Expr → Expression.Expr) (defined : Std.HashSet String)
+    holds them: each under the fork's guard (`wrap`), keeping its label. -/
+def guardEntries (wrap : Expression.Expr → Expression.Expr)
     (own : List (String × Expression.Expr)) : List (String × Expression.Expr) :=
-  (go own).2
-where
-  /-- `mergeOwn` on `own`, with the join symbols `own` and `defined` define. -/
-  go : List (String × Expression.Expr) → Std.HashSet String × List (String × Expression.Expr)
-    | [] => (defined, [])
-    | (l, e) :: older =>
-      let (d, out) := go older
-      match joinDefSym? d l e with
-      | some s => (d.insert s, (l, e) :: out)
-      | none => (d, (l, wrap e) :: out)
+  own.map fun p => (p.1, wrap p.2)
 
 /-- Merge the environments `ea` (then-branch, path state `sa`) and `eb` (else-branch, path
     state `sb`) of the two branches of fork `j` at its join: values that differ, ignoring source
     locations (`LExpr.beqIgnoringMetadata`), become `if g then va else vb`; the path condition
     is the shared prefix, then each branch's entries added after the fork's guard, keeping their
-    labels: a join symbol's definition as it is, any other entry guarded by `g` (then-branch
-    `if g then e else true`, else-branch `if g then true else e`; `mergeOwn`); the record of
-    choices keeps both branches' (`mergeChoices`). Returns the merged environment and path state, and the differing
-    variables with their merged values, in the store's key order. `none` if the branches bind
-    different variables, or if their path conditions do not have the form `mergeShapeOk` checks. -/
+    labels, each guarded by `g` (then-branch `if g then e else true`, else-branch
+    `if g then true else e`; `guardEntries`); the record of choices keeps both branches'
+    (`mergeChoices`), and so do the definitions, unguarded (`mergeDefs`). Returns the merged
+    environment and path state, and the differing variables with their merged values, in the
+    store's key order. `none` if the branches bind different variables, or if their path
+    conditions do not have the form `mergeShapeOk` checks. -/
 def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang scfg))
     (sa sb : PathState) :
     Option (@IEnv Expression (symLang scfg) × PathState × List (CoreIdent × Expression.Expr)) :=
@@ -751,27 +738,25 @@ def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang 
     let store := diffs.foldl (fun σ (k, v) => σ.update k v) ea.store
     let own (pc : List (String × Expression.Expr)) := (pc.take (pc.length - j.basePcLen)).dropLast
     let base := sa.pc.drop (sa.pc.length - j.basePcLen)
-    let defined := joinDefsOf base
-    let pc := mergeOwn (LExpr.ite symExecLoc j.guard Core.true ·) defined (own sb.pc) ++
-      mergeOwn (LExpr.ite symExecLoc j.guard · Core.true) defined (own sa.pc) ++ base
+    let pc := guardEntries (LExpr.ite symExecLoc j.guard Core.true ·) (own sb.pc) ++
+      guardEntries (LExpr.ite symExecLoc j.guard · Core.true) (own sa.pc) ++ base
     some ({ ea with store },
           { sa with pc := pc, segment := [], merged := true,
-                    choices := mergeChoices j sa.choices sb.choices, next := max sa.next sb.next },
+                    choices := mergeChoices j sa.choices sb.choices, next := max sa.next sb.next,
+                    defs := mergeDefs j sa.defs sb.defs,
+                    memo := mergeMemo j sa.memo sb.defs },
           diffs)
-
-/-- The label of the path-condition entry defining the symbol a join gives variable `x`. -/
-def joinValueLabel (x : CoreIdent) : String := s!"<join_value: {x.name}>"
 
 /-- The type annotation of a symbol, if `e` is an annotated free variable. -/
 def symType? : Expression.Expr → Option LMonoTy
   | .fvar _ _ ty => ty
   | _ => none
 
-/-- The state `nameJoinValues` threads through a join's merged values: the store, the path
-    condition, the symbol counter, the number of values left unnamed for want of a type, and
+/-- The state `nameJoinValues` threads through a join's merged values: the store, the
+    definitions, the symbol counter, the number of values left unnamed for want of a type, and
     the values named so far with their symbols. -/
 abbrev NameAcc (scfg : ExploreCfg) : Type :=
-  @IStore Expression (symLang scfg) × List (String × Expression.Expr) × Nat × Nat ×
+  @IStore Expression (symLang scfg) × List Def × Nat × Nat ×
     List (Expression.Expr × Expression.Expr)
 
 /-- One step of `nameJoinValues` for variable `x` with merged value `v`, where `ta` and `tb` are
@@ -783,14 +768,14 @@ abbrev NameAcc (scfg : ExploreCfg) : Type :=
       source locations, one named earlier at this join by a symbol of type `ty`, gets that
       symbol;
     * any other variable both branches recorded with the same type `ty` gets the symbol
-      `s := mkSym scfg.joinPre k ty x`, and the path condition the entry `s == v` (labelled
-      `joinValueLabel x`); the counter moves on;
+      `s := mkSym scfg.pre k ty x`, defined as `v` in the definitions (`Def`); the counter moves
+      on;
     * otherwise (no type recorded, or the branches disagree) `x` keeps `v`, and the step counts
       it as unnamed. -/
 def nameJoinStep {scfg : ExploreCfg} (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (acc : NameAcc scfg) (xv : CoreIdent × Expression.Expr) : NameAcc scfg :=
   letI := symLang scfg
-  let (σ, pc, k, unnamed, named) := acc
+  let (σ, defs, k, unnamed, named) := acc
   let (x, v) := xv
   let isFun (t? : Option LMonoTy) : Bool := (t?.map LMonoTy.containsArrow).getD false
   if isFun ta[x]? || isFun tb[x]? then acc else
@@ -798,48 +783,51 @@ def nameJoinStep {scfg : ExploreCfg} (ta tb : Std.TreeMap CoreIdent LMonoTy iden
   | some ty, some ty' =>
     if ty == ty' then
       match named.find? (fun p => p.1.beqIgnoringMetadata v && symType? p.2 == some ty) with
-      | some (_, s) => (σ.update x s, pc, k, unnamed, named)
+      | some (_, s) => (σ.update x s, defs, k, unnamed, named)
       | none =>
-        let s := mkSym scfg.joinPre k ty x.name
-        (σ.update x s, (joinValueLabel x, LExpr.eq symExecLoc s v) :: pc, k + 1, unnamed,
-          (v, s) :: named)
-    else (σ, pc, k, unnamed + 1, named)
-  | _, _ => (σ, pc, k, unnamed + 1, named)
+        let s := mkSym scfg.pre k ty x.name
+        (σ.update x s, { sym := s, value := v, idx := k } :: defs, k + 1, unnamed, (v, s) :: named)
+    else (σ, defs, k, unnamed + 1, named)
+  | _, _ => (σ, defs, k, unnamed + 1, named)
 
 /-- Name the merged values `diffs` of a join (`mergeEnvs`) by fresh symbols (`nameJoinStep`,
     counting from `next`, with the declared types `ta` and `tb` the then- and else-branch
     recorded): each variable `x` with merged value `v` and a recorded type gets a symbol `s`,
-    and the path condition gets the entry `s == v`. Later expressions mention `s`, so the
-    obligations write each merged value once, in its definition, and nested joins nest symbols.
-    Join symbols have their own prefix (`ExploreCfg.joinPre`) and their own counter
-    (`DState.joinNext`); `next` must be the explorer's join counter, so that no other join used
-    any number counted here. Also returns how many values
-    were left unnamed for want of a type, and the counter after the symbols used. -/
--- TODO: prove that naming preserves meaning: every model of the path condition before naming
--- extends, giving each join symbol its definition's value, to a model of the named one, under
--- which the named store denotes what the unnamed one does.
+    defined as `v` in the path's definitions (`PathState.defs`), as an assigned value is
+    (`nameValue`). Later expressions mention `s`, so the obligations write each merged value
+    once, in its definition, and nested joins nest symbols. `next` must be the explorer's
+    counter, so that no other symbol of the run has a number counted here; the path state's
+    counter becomes the one after the symbols used, and its memo (`PathState.memo`) records the
+    new definitions, so a later assignment of an equal value reads the join's symbol. Also
+    returns how many values were left unnamed for want of a type, and that counter. -/
+-- TODO: prove that naming preserves meaning: every model of the path condition extends, giving
+-- each new symbol its definition's value, to one under which the named store denotes what the
+-- unnamed one does.
 def nameJoinValues {scfg : ExploreCfg} (next : Nat) (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (diffs : List (CoreIdent × Expression.Expr))
     (env : @IEnv Expression (symLang scfg)) (st : PathState) :
     @IEnv Expression (symLang scfg) × PathState × Nat × Nat :=
   letI := symLang scfg
-  let r := diffs.foldl (nameJoinStep (scfg := scfg) ta tb) (env.store, st.pc, next, 0, [])
-  ({ env with store := r.1 }, { st with pc := r.2.1 }, r.2.2.2.1, r.2.2.1)
+  let r := diffs.foldl (nameJoinStep (scfg := scfg) ta tb) (env.store, st.defs, next, 0, [])
+  -- The join's definitions are the ones numbered from `next` on.
+  let memo := (r.2.1.takeWhile (·.idx ≥ next)).foldl Memo.insertDef st.memo
+  ({ env with store := r.1 }, { st with defs := r.2.1, next := r.2.2.1, memo },
+    r.2.2.2.1, r.2.2.1)
 
 /-- Merge the two branches of fork `j` at its join (`a` the then-branch, `b` the else-branch):
     the environments each brings to the merge (`ProcBodyShape.forMerge`) merged by `mergeEnvs`,
-    with the merged values named by fresh symbols counted from the join counter `joinNext`
+    with the merged values named by fresh symbols counted from the explorer's counter `next`
     (`nameJoinValues`), at the then-branch's configuration. Also returns the number of
-    differing variables, the number left unnamed, and the join counter after the merge. `none`
+    differing variables, the number left unnamed, and the counter after the merge. `none`
     if a branch is not at a join, or `mergeEnvs` refuses. -/
 def mergeBranches {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) (j : Join)
-    (joinNext : Nat) (a b : Entry C) :
+    (next : Nat) (a b : Entry C) :
     Option (Entry C × Nat × Nat × Nat) :=
   match sh.joinEnv a.cfg, sh.joinEnv b.cfg with
   | some ea, some eb =>
     match mergeEnvs j (sh.forMerge j.site ea) (sh.forMerge j.site eb) a.st b.st with
     | some (env, st, ds) =>
-      let named := nameJoinValues joinNext a.st.types b.st.types ds env st
+      let named := nameJoinValues next a.st.types b.st.types ds env st
       some ({ cfg := sh.setJoinEnv a.cfg named.1, st := named.2.1, node := a.node,
               budget := min a.budget b.budget, joins := a.joins.drop 1 },
             ds.length, named.2.2.1, named.2.2.2)
@@ -867,9 +855,6 @@ structure DState (C : Type) where
   merges : Nat := 0
   /-- Merged values left unnamed at joins (`Result.joinValuesUnnamed`). -/
   joinValuesUnnamed : Nat := 0
-  /-- The next number for a join symbol (`nameJoinValues`); a counter of its own, apart from
-      `next`. -/
-  joinNext : Nat := 0
   /-- The checks some path reached (`checkOf`): for each label, the metadata of the checks with
       that label. -/
   reached : Std.HashMap String (Array (MetaData Expression)) := {}
@@ -920,7 +905,7 @@ private def joinBranchesF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scf
     | some jp, some jq =>
       let (a, b) := if jp.side then (p, q) else (q, p)
       if jp.side == jq.side then release s else
-      let merged := Thunk.mk fun _ => mergeBranches sh jp s.joinNext a b
+      let merged := Thunk.mk fun _ => mergeBranches sh jp s.next a b
       -- `s.waitingCount` excludes `ps`: their fork's entry is cleared above.
       let view : JoinView := { proc, depth := a.joins.length - 1,
                                pending := s.work.length + s.waitingCount,
@@ -929,16 +914,17 @@ private def joinBranchesF {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scf
       if !pol view then release s else
       match merged.get with
       | none => release s
-      | some (m, _, unnamed, joinNext) =>
+      | some (m, _, unnamed, next) =>
         let i := s.nodes.size
-        let nodes := s.nodes.push { parent := none, cond := none, startPc := m.st.pc }
+        let nodes := s.nodes.push { parent := none, cond := none, startPc := m.st.pc,
+                                    startDefs := m.st.defs }
         let nodes := setStatus (setStatus nodes a.node .joined) b.node .joined
         let nodes := nodes.modify jp.node fun n => { n with cont := some i }
         -- The merged path counts once, not twice, inside every enclosing fork's branches.
         let inBranches := m.joins.foldl (fun l j => l.modify j.fork (· - 1)) s.inBranches
         placeF sh pol proc n { s with nodes, inBranches, merges := s.merges + 1,
                                       joinValuesUnnamed := s.joinValuesUnnamed + unnamed,
-                                      joinNext }
+                                      next }
           { m with node := i }
     | _, _ => release s
   | _ => release s
@@ -1038,7 +1024,7 @@ private def openJoin {scfg : ExploreCfg} {C : Type} (sh : ProcBodyShape scfg C) 
     ({ s with inBranches := s.inBranches.push 2, waiting := s.waiting.push [] }, fun side =>
       { fork := f, site, side, node := e.node,
         guard := thenGuard, basePcLen := e.st.pc.length,
-        baseChoices := e.st.choices.length } :: e.joins)
+        baseChoices := e.st.choices.length, baseNext := e.st.next } :: e.joins)
   | _, _ => (s, fun _ => e.joins)
 
 /-- Put a step's outcomes in the tree: one outcome stays in the entry's node, several become
@@ -1051,7 +1037,8 @@ private def placeInTree {C : Type} (nodes : Array Node) (e : Entry C) (outs : Ou
     let nodes := setStatus nodes e.node .forked
     outs.zipIdx.foldl (fun (ns, ts) ((o, st), k) =>
       let i := ns.size
-      let ns := ns.push { parent := some e.node, cond := st.pc.head?.map (·.2), startPc := st.pc }
+      let ns := ns.push { parent := some e.node, cond := st.pc.head?.map (·.2), startPc := st.pc,
+                          startDefs := st.defs }
       (addObls ns i st.segment, ts ++ [(o, st, i, k == 0)])) (nodes, [])
 
 /-- Whether a path that stepped to state `st` is infeasible: the newest entry of its path
@@ -1189,8 +1176,7 @@ def exploreProc (cfg : ExploreCfg) (maxSteps runFuel : Nat) (F : Lambda.Factory 
   -- symbols of different procedures apart; `extraNames` are further names to avoid (e.g. the
   -- factory's functions).
   let names := extraNames ++ procNames p
-  let cfg := { cfg with pre := choosePrefix names ++ tag,
-                        joinPre := choosePrefix names defaultJoinPrefix ++ tag }
+  let cfg := { cfg with pre := choosePrefix names ++ tag }
   letI := symLang cfg
   -- An in-out parameter is bound once (its input symbol).
   let formals := p.header.inputs.toList ++

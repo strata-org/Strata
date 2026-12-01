@@ -56,11 +56,18 @@ def descendants (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) : 
 
 def compositeBinder : String := "$composite"
 
-def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) : Expr :=
-  let tag := typeTagOf (mkFvar compositeBinder)
-  match (descendants p arrays c).map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagOf d) : Expr)) with
+/-- The test that the tag of the reference `$composite` is the tag of a subtype of the class
+`c`, given how a reference's tag is read (`tagOfRef`) and how a tag constant is named
+(`tagConst`). -/
+def tagTest (tagOfRef : Expr → Expr) (tagConst : TypeName → Expr) (p : UnorderedProgram)
+    (arrays : List LMonoTy) (c : TypeName) : Expr :=
+  let tag := tagOfRef (mkFvar compositeBinder)
+  match (descendants p arrays c).map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagConst d) : Expr)) with
   | [] => ff
   | e :: es => es.foldl (fun acc x => mkCall "Bool.Or" [acc, x]) e
+
+def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) : Expr :=
+  tagTest typeTagOf tagOf p arrays c
 
 def compositeConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : CompositeDecl) : ConstrainedDecl :=
   { name := c.name, base := mono (tcon compositeTy), binder := ⟨compositeBinder, ()⟩,
@@ -80,14 +87,15 @@ def compositeCtorDef : LConstr Unit :=
 def compositeDt : LDatatype Unit :=
   { name := compositeTy, typeArgs := [], constrs := [compositeCtorDef], constrs_ne := by simp }
 
+/-- The composite lowering in one pass. No route runs it: the routes run `LowerCompositesRef`
+then `ConcretizeRef`. It is kept as the test oracle that their composition is checked
+against. -/
 def run (p : UnorderedProgram) : Except String UnorderedProgram :=
   let q := p.mapTys fun n => if n.startsWith "$Any" then some (tcon compositeTy) else none
   let arrays := arrayTypes q
   .ok { q with
     constrained := p.composites.map (compositeConstraint p arrays) ++ q.constrained
     datatypes := [typeTagDt p arrays, compositeDt] ++ q.datatypes }
-
-def pass : Pass := Pass.onUnordered "LowerComposites" run
 
 end
 

@@ -9,7 +9,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import StrataDDM.Elab
 meta import StrataDDM.BuiltinDialects.Init
-meta import StrataDDM.Util.String
+meta import StrataDDM.Util.UStr
 
 meta section
 open Strata
@@ -17,7 +17,8 @@ open Strata
 /-! # Core's string evaluators agree with cvc5
 
 Core evaluates `Str.Length`, `Str.Concat`, `Str.PrefixOf`, `Str.SuffixOf`, `Str.At`, `Str.Lt`,
-`Str.Le`, `Str.ToCode`, `Str.FromCode`, `Str.FromInt` and `Str.ToInt` on literals itself,
+`Str.Le`, `Str.ToCode`, `Str.FromCode`, `Str.FromInt`, `Str.ToInt`, `Str.Substr`,
+`Str.IndexOf`, `Str.Contains` and `Str.Replace` on literals itself,
 while the solver gives them their SMT-LIB meaning.
 A lemma that Core's evaluator decides one way and the solver the other would be
 proved or refuted depending on whether evaluation reached it first.
@@ -37,8 +38,9 @@ escapes (control characters, `"`, `\`, text that spells an SMT-LIB escape), code
 points beyond the Basic Multilingual Plane up to `0x2FFFF`, the last code point of
 SMT-LIB's string alphabet, equal strings, strings that are prefixes of each other,
 and pairs whose order by code point differs from their order by UTF-16 code unit.
-Lean strings cannot hold a surrogate code point (`0xD800`-`0xDFFF`), so no Core
-literal contains one; the string cases use the code points on either side of that range, and
+The arguments are Lean strings, which cannot hold a surrogate code point
+(`0xD800`-`0xDFFF`), so no case's literal contains one; the string cases use the code points on
+either side of that range, and
 `str.from_code` is probed on the integers of the range itself.
 
 `CoreEvalAgreementTest.lean` reuses this file's private `Case`, `Case.render`, `verdicts`,
@@ -53,6 +55,10 @@ private def cp (n : Nat) : String :=
   if n.isValidChar then String.singleton (Char.ofNat n)
   else panic! s!"cp: {n} is not a Unicode scalar value"
 
+/-- The Core literal of the code points of `s`. -/
+private def coreLit (s : String) : String :=
+  (StrataDDM.UStrLit.mk .smt (s.toList.toArray.map Char.toNat)).format
+
 /-- A lemma over string arguments: `$i` in `goal` stands for the `i`-th argument. -/
 private structure Case where
   name : String
@@ -64,9 +70,9 @@ private def Case.render (c : Case) (arg : Nat → String) : String :=
   (List.range c.args.length).reverse.foldl
     (fun g i => g.replace s!"${i}" (arg i)) c.goal
 
-/-- A procedure that asserts `c` on literals. -/
-private def Case.onLiterals (c : Case) : String :=
-  let goal := c.render fun i => StrataDDM.escapeStringLit (c.args.getD i "")
+/-- A procedure that asserts `c` on literals; `lit` spells an argument as a literal. -/
+private def Case.onLiterals (c : Case) (lit : String → String := coreLit) : String :=
+  let goal := c.render fun i => lit (c.args.getD i "")
   s!"procedure {c.name}_literals()\n\{\n  assert [{c.name}]: {goal};\n};\n"
 
 /-- The parameter list `a0 : string, a1 : string, …` of `c`'s procedures. -/
@@ -74,9 +80,9 @@ private def Case.params (c : Case) : String :=
   ", ".intercalate ((List.range c.args.length).map (s!"a{·} : string"))
 
 /-- A procedure that asserts `c` on parameters assumed equal to its literals. -/
-private def Case.onParameters (c : Case) : String :=
+private def Case.onParameters (c : Case) (lit : String → String := coreLit) : String :=
   let assumes := String.join <| c.args.zipIdx.map fun (a, i) =>
-    s!"  assume a{i} == {StrataDDM.escapeStringLit a};\n"
+    s!"  assume a{i} == {lit a};\n"
   s!"procedure {c.name}_parameters({c.params})\n\{\n{assumes}  assert [{c.name}]: \
     {c.render (s!"a{·}")};\n};\n"
 
@@ -100,16 +106,19 @@ private def verdictKind (outcome : String) : String :=
   if (outcome.splitOn encodingError).length > 1 then encodingError else outcome
 
 /-- The verdict on each obligation of `text`, and whether a query for it reached the
-    solver, by label. -/
-private def verdicts (text : String) : IO (List (String × String × Bool)) := do
+    solver, by label. The run leaves out contextual rewriting
+    (`pipelineWithoutContextualRewrite`), so that every lemma reaches the solver. -/
+private def verdicts (text : String) (solver := "cvc5") :
+    IO (List (String × String × Bool)) := do
   let reached ← IO.mkRef ([] : List String)
   let mk : Core.MkDischargeFn := fun options counter dir vars md label cache captured pctx =>
     fun as goal ctx sat val defs decls => do
       reached.modify (label :: ·)
       Core.mkDischargeFn options counter dir vars md label cache captured pctx
         as goal ctx sat val defs decls
-  let options := { Core.VerifyOptions.quiet with solver := "cvc5" }
-  match ← (Strata.Core.verifyProgram (← parseText text) options
+  let options := { Core.VerifyOptions.quiet with solver }
+  let pipeline ← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)
+  match ← (Strata.Core.verifyProgram (← parseText text) options (pipeline := some pipeline)
       (mkDischarge := mk)).toBaseIO with
   | .error e => throw (IO.userError s!"verification failed: {e}")
   | .ok results =>
@@ -275,22 +284,16 @@ from_code_of_minus_one: evaluator ✅ pass, cvc5 ✅ pass
 
 /-! ### Surrogate code points
 
-A Lean `Char` cannot hold a surrogate (`0xD800`-`0xDFFF`), while SMT-LIB's alphabet contains
-them, so `Str.FromCode`'s evaluator is guarded there: it folds a code point on either side of
-the range (`evaluator` on the left), and leaves a surrogate to the solver (`cvc5` on the left
-too), which gives it a one-character string, as it does for every code point of the alphabet.
-Without the guard, the evaluator would fold it to `""` and refute what the solver proves. The
+Core's strings are SMT-LIB's (`Strata.SmtStr`), whose alphabet `0`-`0x2FFFF` contains the
+surrogates (`0xD800`-`0xDFFF`), so `Str.FromCode`'s evaluator folds every code point of the
+alphabet to its one-character string, the surrogates included, as the solver does. The
 code point is written `int.add(n, str.len($0))` with `$0 = ""` so that the parameter lemma keeps a
-parameter, and the literal lemma still folds `str.len` and the sum before `str.from_code`.
-
-The two surrogate rows record the solver's verdict, which is the verdict over SMT-LIB's alphabet
-(`0`-`0x2FFFF`). Whether Core's `string` sort means that alphabet or Lean's (which has no
-surrogate) is still open; these rows do not settle it, and would flip if it settles on Lean's. -/
+parameter, and the literal lemma still folds `str.len` and the sum before `str.from_code`. -/
 
 /--
 info: from_code_before_surrogates: evaluator ✅ pass, cvc5 ✅ pass
-from_code_low_surrogate: cvc5 ✅ pass, cvc5 ✅ pass
-from_code_high_surrogate: cvc5 ✅ pass, cvc5 ✅ pass
+from_code_low_surrogate: evaluator ✅ pass, cvc5 ✅ pass
+from_code_high_surrogate: evaluator ✅ pass, cvc5 ✅ pass
 from_code_after_surrogates: evaluator ✅ pass, cvc5 ✅ pass
 -/
 #guard_msgs in
@@ -333,67 +336,169 @@ from_int_of_minus_one: evaluator ✅ pass, cvc5 ✅ pass
   ⟨"from_int_drops_leading_zeros", "str.from_int(str.to_int($0)) == $1", ["007", "7"]⟩,
   ⟨"from_int_of_minus_one", "str.from_int(str.to_int($0)) == $1", ["x", ""]⟩]
 
-/-! ## Known divergence: characters outside SMT-LIB's alphabet
+/-! ### Substrings, search and replacement
 
-SMT-LIB strings hold code points `0x0`-`0x2FFFF`, while a Core string literal can
-hold any Lean `Char`, up to `0x10FFFF`. These cases use code points above `0x2FFFF`
-and are expected to print `fail-closed`: Core's evaluator decides
-them, and the SMT encoder rejects the literal, so no solver ever sees the lemma. That
-refuses the lemma rather than deciding it the wrong way. Only the kind of the
-encoder's error is printed, so rewording its message does not break this test.
--/
+`Str.Substr`, `Str.IndexOf`, `Str.Contains` and `Str.Replace` are evaluated as SMT-LIB 2.6
+defines them, at its conventions outside the range: `str.substr` is empty for a negative start
+or length and stops at the end of the string; `str.indexof` is `-1` from a start past the end and
+returns the start for the empty pattern; `str.replace` of the empty pattern prepends. -/
 
 /--
-info: len_beyond_alphabet: evaluator ✅ pass, cvc5 🚨 SMT Encoding Error! fail-closed
-concat_beyond_alphabet: evaluator ✅ pass, cvc5 🚨 SMT Encoding Error! fail-closed
-from_code_beyond_alphabet: evaluator ✅ pass, cvc5 🚨 SMT Encoding Error! fail-closed
+info: substr_inside: evaluator ✅ pass, cvc5 ✅ pass
+substr_overlong: evaluator ✅ pass, cvc5 ✅ pass
+substr_negative_length: evaluator ✅ pass, cvc5 ✅ pass
+substr_negative_start: evaluator ✅ pass, cvc5 ✅ pass
+substr_at_end: evaluator ✅ pass, cvc5 ✅ pass
+substr_astral: evaluator ✅ pass, cvc5 ✅ pass
+indexof_found: evaluator ✅ pass, cvc5 ✅ pass
+indexof_from_start: evaluator ✅ pass, cvc5 ✅ pass
+indexof_past_end: evaluator ✅ pass, cvc5 ✅ pass
+indexof_empty_at_end: evaluator ✅ pass, cvc5 ✅ pass
+indexof_negative_start: evaluator ✅ pass, cvc5 ✅ pass
+indexof_missing: evaluator ✅ pass, cvc5 ✅ pass
+contains_inside: evaluator ✅ pass, cvc5 ✅ pass
+contains_empty: evaluator ✅ pass, cvc5 ✅ pass
+contains_not: evaluator ✅ pass, cvc5 ✅ pass
+replace_first: evaluator ✅ pass, cvc5 ✅ pass
+replace_missing: evaluator ✅ pass, cvc5 ✅ pass
+replace_empty_pattern: evaluator ✅ pass, cvc5 ✅ pass
+replace_astral: evaluator ✅ pass, cvc5 ✅ pass
 -/
 #guard_msgs in
 #eval check [
+  ⟨"substr_inside", "str.substr($0, 1, 3) == $1", ["hello", "ell"]⟩,
+  ⟨"substr_overlong", "str.substr($0, 3, 10) == $1", ["hello", "lo"]⟩,
+  ⟨"substr_negative_length", "str.substr($0, 1, int.neg(2)) == $1", ["hello", ""]⟩,
+  ⟨"substr_negative_start", "str.substr($0, int.neg(1), 2) == $1", ["hello", ""]⟩,
+  ⟨"substr_at_end", "str.substr($0, 5, 1) == $1", ["hello", ""]⟩,
+  ⟨"substr_astral", "str.substr($0, 1, 1) == $1", [cp 0x1F600 ++ "x", "x"]⟩,
+  ⟨"indexof_found", "str.indexof($0, $1, 0) == 1", ["abcabc", "bc"]⟩,
+  ⟨"indexof_from_start", "str.indexof($0, $1, 2) == 4", ["abcabc", "bc"]⟩,
+  ⟨"indexof_past_end", "str.indexof($0, $1, 4) == int.neg(1)", ["abc", ""]⟩,
+  ⟨"indexof_empty_at_end", "str.indexof($0, $1, 3) == 3", ["abc", ""]⟩,
+  ⟨"indexof_negative_start", "str.indexof($0, $1, int.neg(1)) == int.neg(1)", ["abc", "a"]⟩,
+  ⟨"indexof_missing", "str.indexof($0, $1, 0) == int.neg(1)", ["abc", "x"]⟩,
+  ⟨"contains_inside", "str.contains($0, $1)", ["abcabc", "ca"]⟩,
+  ⟨"contains_empty", "str.contains($0, $1)", ["abc", ""]⟩,
+  ⟨"contains_not", "!str.contains($0, $1)", ["abc", "cb"]⟩,
+  ⟨"replace_first", "str.replace($0, $1, $2) == $3", ["abcabc", "bc", "X", "aXabc"]⟩,
+  ⟨"replace_missing", "str.replace($0, $1, $2) == $0", ["abc", "x", "Y"]⟩,
+  ⟨"replace_empty_pattern", "str.replace($0, $1, $2) == $3", ["abc", "", "Y", "Yabc"]⟩,
+  ⟨"replace_astral", "str.replace($0, $1, $2) == $3", [cp 0x1F600 ++ "a", "a", cp 0x2FFFF, cp 0x1F600 ++ cp 0x2FFFF]⟩]
+
+/-! ## Literals spelled with escapes
+
+The cases above print each argument with Core's printer. These write each literal by hand, in
+the escapes of Core's literal syntax: `\u{h}` with surrogates, `\x{h}`, the named escapes, and
+the fixed-width `\xHH`, `\uHHHH` and `\'` of Lean's string syntax. So they
+check that the value the parser gives a literal is the one the evaluator, cvc5 and z3 all give
+it. Surrogates can be written here, unlike in the Lean strings above. -/
+
+/-- Print, for each case whose arguments are literal spellings, the verdict on literals and the
+    verdicts of cvc5 and of z3 on parameters. Fails if a parameter lemma did not reach the
+    solver. -/
+private def checkSpelled (cases : List Case) : IO Unit := do
+  let onLiterals ← verdicts (String.join (cases.map (Case.onLiterals · id)))
+  let onParameters := String.join (cases.map (Case.onParameters · id))
+  let onCvc5 ← verdicts onParameters
+  let onZ3 ← verdicts onParameters "z3"
+  for c in cases do
+    match onLiterals.lookup c.name, onCvc5.lookup c.name, onZ3.lookup c.name with
+    | some (l, ls), some (p, ps), some (z, zs) =>
+      unless ps && zs do
+        throw (IO.userError s!"{c.name}: the parameter lemma did not reach the solver")
+      IO.println s!"{c.name}: {who ls} {l}, cvc5 {p}{comparison l p}, z3 {z}{comparison l z}"
+    | _, _, _ => IO.println s!"{c.name}: missing obligation"
+
+/--
+info: spelled_surrogate_len: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogate_concat: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogates_two_chars: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogates_not_astral: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_surrogate_code: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_from_code_surrogate: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_lt_below_surrogates: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_lt_above_surrogates: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_x_is_char: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_last_code: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_named_escapes: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_nul_code: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+spelled_old_style: evaluator ✅ pass, cvc5 ✅ pass, z3 ✅ pass
+-/
+#guard_msgs in
+#eval checkSpelled [
+  ⟨"spelled_surrogate_len", "str.len($0) == 1", ["\"\\u{d800}\""]⟩,
+  ⟨"spelled_surrogate_concat", "str.concat($0, $1) == $2",
+    ["\"a\\u{d800}\"", "\"\\u{dfff}b\"", "\"a\\u{d800}\\u{dfff}b\""]⟩,
+  ⟨"spelled_surrogates_two_chars", "str.len($0) == 2", ["\"\\u{d83d}\\u{de00}\""]⟩,
+  ⟨"spelled_surrogates_not_astral", "!($0 == $1)", ["\"\\u{d83d}\\u{de00}\"", "\"\\u{1f600}\""]⟩,
+  ⟨"spelled_surrogate_code", "str.to_code($0) == 55296", ["\"\\u{d800}\""]⟩,
+  ⟨"spelled_from_code_surrogate", "str.from_code(str.to_code($0)) == $1",
+    ["\"\\u{dc00}\"", "\"\\u{dc00}\""]⟩,
+  ⟨"spelled_lt_below_surrogates", "str.lt($0, $1)", ["\"\\u{d7ff}\"", "\"\\u{d800}\""]⟩,
+  ⟨"spelled_lt_above_surrogates", "str.lt($0, $1)", ["\"\\u{dfff}\"", "\"\\u{e000}\""]⟩,
+  ⟨"spelled_x_is_char", "$0 == $1", ["\"\\x{61}\\x{2ffff}\"", "\"a\\u{2ffff}\""]⟩,
+  ⟨"spelled_last_code", "str.to_code($0) == 196607", ["\"\\x{2ffff}\""]⟩,
+  ⟨"spelled_named_escapes", "str.len($0) == 6", ["\"\\\\\\\"\\n\\r\\t\\0\""]⟩,
+  ⟨"spelled_nul_code", "str.to_code($0) == 0", ["\"\\0\""]⟩,
+  ⟨"spelled_old_style", "$0 == $1", ["\"\\x41\\u00e9\\'\"", "\"A\\u{e9}'\""]⟩]
+
+/-! ## Characters outside SMT-LIB's alphabet
+
+SMT-LIB strings hold code points `0x0`-`0x2FFFF`, and so do Core's. These cases use code
+points above `0x2FFFF`. A Core string literal is an SMT-LIB string, and the parser refuses one
+with such a code point, so neither Core's evaluator nor the solver is asked about it: no verdict
+is given either way, on literals or on parameters assumed equal to them. -/
+
+/-- How the parser takes `text`: `parsed`, or `refused by the parser`. -/
+private def parseOutcome (text : String) : IO String := do
+  try
+    discard <| parseText text
+    pure "parsed"
+  catch _ => pure "refused by the parser"
+
+/-- Print, for each case, how the parser takes its procedures on literals and on parameters. -/
+private def checkRefused (cases : List Case) : IO Unit :=
+  for c in cases do
+    IO.println s!"{c.name}: on literals {← parseOutcome c.onLiterals}, \
+      on parameters {← parseOutcome c.onParameters}"
+
+/--
+info: len_beyond_alphabet: on literals refused by the parser, on parameters refused by the parser
+concat_beyond_alphabet: on literals refused by the parser, on parameters refused by the parser
+from_code_beyond_alphabet: on literals refused by the parser, on parameters refused by the parser
+-/
+#guard_msgs in
+#eval checkRefused [
   ⟨"len_beyond_alphabet", "str.len($0) == 1", [cp 0x30000]⟩,
   ⟨"concat_beyond_alphabet", "str.concat($0, $1) == $1", ["", cp 0x10FFFF]⟩,
   ⟨"from_code_beyond_alphabet", "str.from_code(str.to_code($0)) == $1", [cp 0x30000, ""]⟩]
 
-/-! ## Soundness gap: a lemma true in SMT-LIB and false in Core
+/-! ## A lemma true in SMT-LIB, and so in Core
 
-SMT-LIB has no character above `0x2FFFF`, and Core does. So a lemma claiming that
-no single-character string is above `"\u{2FFFF}"` is valid for cvc5, which proves it
-on an unconstrained parameter. Core's evaluator refutes it on the witness `0x30000`.
-Both verdicts are about the same lemma, and only one of them is right for Core.
+SMT-LIB has no character above `0x2FFFF`, and neither has Core. So a lemma claiming that no
+single-character string is above `"\u{2ffff}"` is valid, and cvc5 proves it on an
+unconstrained parameter. Its witness `0x30000` is no Core string: the parser refuses the
+literal instead of anything deciding the lemma on it, so Core's evaluator and cvc5 cannot reach
+opposite verdicts on it. -/
 
-The gap is in `Core.verify`'s default pipeline, which sends `Str.Le` on any string to
-the solver. No encoding of strings above `0x2FFFF` into SMT-LIB preserves their order,
-so a soundness result for the strings and operations SMT-LIB and Core agree on, which
-this repository does not yet contain, would have to leave `Str.Lt` and `Str.Le` out.
-The lemma has no quantifier, so a check on quantified string lemmas would not catch it.
-
-The expected output below records a soundness bug in `Core.verify`, not intended
-behavior: the cvc5 verdict `pass` is wrong for Core, where the lemma is false. The
-planned fix, not yet implemented, is for the SMT back end to check each obligation's
-use of strings and report as unknown, rather than proved, any obligation that is not
-equisatisfiable with SMT-LIB. `Str.Le` would not be among the operators such a check
-admits, so once it is in place the parameter verdict changes
-from `pass` to unknown, while the evaluator's verdict on the witness
-stays as it is. That change is the fix, not a regression. -/
-
-/-- Print, for each case, the evaluator's verdict on its witness literals and cvc5's
-    verdict on unconstrained parameters. -/
-private def checkGap (cases : List Case) : IO Unit :=
-  compare cases Case.onLiterals Case.onFreeParameters fun c (w, ws) (a, as) =>
-    pure s!"{c.name}: {who ws} on witness {w}, {who as} on all strings {a}{comparison w a}"
+/-- Print, for each case, how the parser takes its witness literals and cvc5's verdict on
+    unconstrained parameters. -/
+private def checkGap (cases : List Case) : IO Unit := do
+  let free ← verdicts (String.join (cases.map Case.onFreeParameters))
+  for c in cases do
+    let w ← parseOutcome c.onLiterals
+    match free.lookup c.name with
+    | some (a, as) => IO.println s!"{c.name}: witness {w}, {who as} on all strings {a}"
+    | none => IO.println s!"{c.name}: missing obligation"
 
 /--
-info:
-
-Obligation no_char_above_alphabet: failed!
-
-Result obtained during evaluation.
-no_char_above_alphabet: evaluator on witness ❌ fail, cvc5 on all strings ✅ pass DISAGREE
+info: no_char_above_alphabet: witness refused by the parser, cvc5 on all strings ✅ pass
 -/
 #guard_msgs in
 #eval checkGap [
   ⟨"no_char_above_alphabet",
-    s!"str.len($0) == 1 ==> str.le($0, {StrataDDM.escapeStringLit (cp 0x2FFFF)})",
+    s!"str.len($0) == 1 ==> str.le($0, {coreLit (cp 0x2FFFF)})",
     [cp 0x30000]⟩]
 
 end Core.StringEvalAgreementTest

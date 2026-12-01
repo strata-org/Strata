@@ -5,6 +5,7 @@
 -/
 import Strata.Languages.Core
 import StrataTest.Util.LeanExport
+import StrataTest.Util.OutsideAlphabet
 import Strata.Cli.VerifyOptions
 import StrataLaurel.Tests.Util.TestLaurel
 
@@ -25,6 +26,8 @@ The export adds files and changes nothing else. What each block compares:
   cvc5 decides, and compares standard error.
 - An export that repeats another one (two workers instead of one, the per-obligation path
   instead of the walk) has no baseline of its own: its files are compared with the other's.
+- The blocks over declared sorts (Core's maps, sets and sequences, and types declared without
+  a definition) also check which checks are refused and what the files bind.
 
 Wherever files are expected, the directory holds exactly those files and nothing else.
 -/
@@ -68,15 +71,16 @@ procedure P(x : int, y : int) {
 };
 #end
 
-/-- A cover, a check whose query has a string literal SMT-LIB cannot spell (U+E0001), so that
-its encoding fails, and an ordinary check. -/
+/-- A cover, a check whose query has a string SMT-LIB cannot spell (U+E0001), so that
+its encoding fails, and an ordinary check. No Core literal spells that string (the parser
+refuses it), so the program writes `"ab"` and `verifyCore` puts the string in its place. -/
 private def notExportedProgram :=
 #strata
 program Core;
 function f (s : string) : int;
 procedure P(x : int) {
   cover [reachable]: int.gt(x, 0);
-  assert [unencodable]: f("a󠀁b") == 1;
+  assert [unencodable]: f("ab") == 1;
   assert [plain]: int.gt(int.add(x, 1), x);
 };
 #end
@@ -87,6 +91,97 @@ private def decidedProgram :=
 program Core;
 procedure P(x : int) {
   assert [decided]: true;
+};
+#end
+
+/-- Checks over maps. Without array theory, the default, Core encodes a map as a declared sort
+`Map` with declared functions `select` and `update` and the two read-over-write rules as axioms.
+`readOverWrite` follows from the first rule and `readOther` from the second; `overwrite` and
+`extensional` hold only with extensionality, which the rules do not give; `wrong` is false. -/
+private def mapProgram :=
+#strata
+program Core;
+procedure P(a : Map int int, b : Map int int, k : int) {
+  assert [readOverWrite]: a[k := 5][k] == 5;
+  assert [readOther]: a[k := 5][int.add(k, 1)] == a[int.add(k, 1)];
+  assert [overwrite]: a[k := 1][k := 2] == a[k := 2];
+  assume [agree]: forall i : int :: a[i] == b[i];
+  assert [extensional]: a == b;
+  assert [wrong]: a[k] == int.add(b[k], 1);
+};
+#end
+
+/-- A check over sets, which Core encodes without array theory as a declared sort of one
+argument. -/
+private def setProgram :=
+#strata
+program Core;
+procedure P(s : Set int) {
+  assert [inserted]: Set.contains(Set.insert(s, 1), 1);
+};
+#end
+
+/-- Two checks labelled `first` and `second`, as those of `validProgram`, over a type the program
+declares. -/
+private def declaredSortProgram :=
+#strata
+program Core;
+type T;
+function f (x : T) : T;
+procedure P(x : T, y : T) {
+  assert [first]: f(x) == x;
+  assert [second]: f(y) == y;
+};
+#end
+
+/-- Checks over a type the program declares without a definition, a declared sort of no
+arguments: `fy` is valid, `same` is not. -/
+private def opaqueProgram :=
+#strata
+program Core;
+type T;
+function f (x : T) : T;
+procedure P(x : T, y : T) {
+  assume [fx]: f(x) == y;
+  assert [fy]: f(f(x)) == f(y);
+  assert [same]: x == y;
+};
+#end
+
+/-- A check over a type the program declares without a definition, of one argument, under the
+name of a sort of the solvers: `sameFirst` is valid. -/
+private def tupleProgram :=
+#strata
+program Core;
+type Tuple (a : Type);
+function first (t : Tuple int) : int;
+procedure P(t : Tuple int, u : Tuple int) {
+  assume [agree]: t == u;
+  assert [sameFirst]: first(t) == first(u);
+};
+#end
+
+/-- The check of `tupleProgram` over a type of two arguments named `Array`, which the array theory's
+sort has as well. -/
+private def arrayNamedProgram :=
+#strata
+program Core;
+type Array (a : Type, b : Type);
+function first (t : Array int int) : int;
+procedure P(t : Array int int, u : Array int int) {
+  assume [agree]: t == u;
+  assert [sameFirst]: first(t) == first(u);
+};
+#end
+
+/-- Checks over sequences, which Core encodes as a declared sort `Sequence` of one argument:
+`length` follows from the axiom on the length of `Sequence.build`, `empty` does not. -/
+private def sequenceProgram :=
+#strata
+program Core;
+procedure P(s : Sequence int) {
+  assert [length]: Sequence.length(Sequence.build(s, 1)) == int.add(Sequence.length(s), 1);
+  assert [empty]: Sequence.length(s) == 0;
 };
 #end
 
@@ -221,10 +316,32 @@ private def withSolver (action : StandIn → IO Unit) (name : String := "unknown
         IO.FS.writeFile log ""
         return occurrences answers "\n" }
 
-/-- Verifies `program` with `options`. Fails unless the stand-in answers `checks` checks. -/
+/-- The default order of `options` without contextual rewriting, checked to compose. With it,
+every check of `--vcgen wp` reaches the solver. -/
+private def withoutRewrite (options : Core.VerifyOptions) :
+    IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
+  IO.ofExcept (Strata.Core.validatePipeline ((Strata.Core.corePipelinePhases options).filter
+    (Strata.Core.phaseName · != "contextualRewrite")))
+
+/-- `Strata.Core.verify` through its parts, with the string `a`, U+E0001, `b` in place of each
+    literal `"ab"` (only `notExportedProgram` has one). -/
+private def verifyCore (program : StrataDDM.Program) (options : Core.VerifyOptions)
+    (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none) :
+    IO Core.VCResults := do
+  let core ← IO.ofExcept (Strata.strataProgramToCore program)
+  (Strata.Core.verifyProgram (Core.Tests.withOutsideAlphabet core) options
+    (pipeline := pipeline)).toIO (fun e => IO.userError e)
+
+/-- `verifyCore` on `program` with `options`, in the order `withoutRewrite options`. -/
+private def verifyAll (program : StrataDDM.Program) (options : Core.VerifyOptions) :
+    IO Core.VCResults := do
+  verifyCore program options (pipeline := some (← withoutRewrite options))
+
+/-- Verifies `program` with `options` (`verifyAll`). Fails unless the stand-in answers `checks`
+checks. -/
 private def StandIn.verify (standIn : StandIn) (checks : Nat) (options : Core.VerifyOptions)
     (program := validProgram) : IO Core.VCResults := do
-  let results ← Strata.Core.verify program (options := options)
+  let results ← verifyAll program options
   let answered ← standIn.answered
   unless answered == checks do
     throw <| IO.userError s!"The solver answered {answered} checks instead of {checks} \
@@ -258,22 +375,10 @@ private def alone (solver : String) : Core.VerifyOptions :=
   { batch solver with incremental := true }
 
 /-- The incremental backend after the WP generator: one worker walks the checks of a path on
-one session. -/
+one session. The tests run it without contextual rewriting (`verifyAll`), so that every check
+reaches the solver. -/
 private def walk (solver : String) : Core.VerifyOptions :=
   { batch solver with incremental := true, vcgen := .wp }
-
-/-- The phase names of the default order of `options` with contextual rewriting after
-`betaReduce`. -/
-private def withRewriteNames (options : Core.VerifyOptions) : List String :=
-  (Strata.Core.corePipelinePhases options).map Strata.Core.phaseName |>.flatMap fun n =>
-    if n == "betaReduce" then [n, "contextualRewrite"] else [n]
-
-/-- The default order of `options` with contextual rewriting after `betaReduce`
-(`withRewriteNames`), checked to compose. -/
-private def withRewrite (options : Core.VerifyOptions) :
-    IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  IO.ofExcept (Strata.Core.splicePhasesAfter "betaReduce" [Strata.Core.passContextualRewrite]
-    (Strata.Core.corePipelinePhases options) >>= Strata.Core.validatePipeline)
 
 /-- The checks the stand-in answers on `backend` when it leaves each of the `n` checks it is
     asked undecided: on the walk, a check its session answers `unknown` is asked once more on a
@@ -391,8 +496,9 @@ run_elab do
       -- One run; fails unless both checks are discharged.
       let run (leanExport : Option ExportConfig) : IO Core.VCResults := do
         calls.set 0
+        let options := { Core.VerifyOptions.quiet with checkLevel := .full, leanExport }
         let results ← Strata.Core.verify validProgram (mkDischarge := native)
-          (options := { Core.VerifyOptions.quiet with checkLevel := .full, leanExport })
+          (options := options) (pipeline := some (← withoutRewrite options))
         unless (← calls.get) == 2 do
           throw <| IO.userError s!"Expected two discharge calls ({name}): {← calls.get}"
         return results
@@ -411,8 +517,8 @@ run_elab do
   liftM (m := IO) <| IO.FS.withTempDir fun root => do
     for (backend, options) in backends Core.defaultSolver do
       let (config, dir, _) ← newConfig root s!"refuted-{backend}" .all
-      let results ← unchangedByExport (Strata.Core.verify refutedProgram (options := options))
-        (Strata.Core.verify refutedProgram (options := { options with leanExport := some config }))
+      let results ← unchangedByExport (verifyAll refutedProgram options)
+        (verifyAll refutedProgram { options with leanExport := some config })
       unless results.size == 2 && results.all (!·.lexprModel.isEmpty) do
         throw <| IO.userError s!"cvc5 did not refute both assertions with a counterexample \
           ({backend}): {results.map fingerprint}"
@@ -522,9 +628,8 @@ run_elab do
     for (backend, options) in backends "cvc5" do
       let (config, dir, events) ← newConfig root s!"not-exported-cvc5-{backend}" .all
       let options := { options with checkLevel := .full }
-      let _ ← unchangedByExport (Strata.Core.verify notExportedProgram (options := options))
-        (Strata.Core.verify notExportedProgram
-          (options := { options with leanExport := some config }))
+      let _ ← unchangedByExport (verifyAll notExportedProgram options)
+        (verifyAll notExportedProgram { options with leanExport := some config })
       let files ← expectExported dir [("plain", "unsat")]
       unless (← events.get).map (·.label) == #["plain"] do
         throw <| IO.userError s!"Expected one event, for `plain` (cvc5, {backend})"
@@ -535,14 +640,15 @@ run_elab do
       unless has (← IO.FS.readFile files.head!) s!"-- Solver's answer: unsat ({gloss})\n" do
         throw <| IO.userError s!"`plain` does not report its `unsat` as `{gloss}` ({backend})"
 
-/-! The walk with contextual rewriting after `betaReduce` (`withRewrite`). A check the phase
-proves from the assumptions on its path reaches no solver and is not exported; the others are
-walked as with the phase off. For each program, the first line gives the number of checks the
-stand-in answers with the phase on, each one twice since the walk asks it once more on a fresh
-solver (`asked`), and the checks exported; the second, each check's verdict
-with cvc5 with the phase off and on (`other` for a cover and for a check whose encoding fails).
-The phase proves both checks of `validProgram` and `plain`; every verdict is the same with the
-phase off and on. -/
+/-! The walk in the default order of `--vcgen wp`, which runs contextual rewriting. A check the
+phase proves from the assumptions on its path reaches no solver and is not exported; the others
+are walked as without the phase (`verifyAll`). For each program, the first line gives the number
+of checks the stand-in answers with the phase on, each one twice since the walk asks it once more
+on a fresh solver (`asked`), and the checks exported; the second, each check's verdict with cvc5
+with the phase off and on (`other` for a cover and for a check whose encoding fails;
+`notExportedProgram`'s `unencodable` is one, as `verifyCore` puts U+E0001 in its string). The phase
+proves both checks of `validProgram` and `plain`; every verdict is the same with the phase off
+and on. -/
 /--
 info: valid: stand-in answered 0, exported []
 valid: off [first pass, second pass], on [first pass, second pass]
@@ -563,10 +669,8 @@ run_elab do
     for (name, program) in [("valid", validProgram), ("refuted", refutedProgram),
         ("twoArm", twoArmProgram), ("notExported", notExportedProgram)] do
       let (config, dir, _) ← newConfig root s!"rewrite-{name}"
-      let options := { walk standIn.solver with leanExport := some config }
-      let pipeline ← withRewrite options
       let (_, results) ← IO.FS.withIsolatedStreams (isolateStderr := true) <|
-        Strata.Core.verify program (options := options) (pipeline := some pipeline)
+        verifyCore program { walk standIn.solver with leanExport := some config }
       let names ← entries dir
       let exported := (results.toList.map (·.obligation.label)).filter fun label =>
         names.any (isFileOf label)
@@ -574,9 +678,9 @@ run_elab do
       lines.modify (·.push s!"{name}: stand-in answered {answered}, exported {exported}")
       let mut verdicts : List String := []
       for phase in [false, true] do
-        let pipeline ← if phase then some <$> withRewrite (walk "cvc5") else pure none
         let (_, results) ← IO.FS.withIsolatedStreams (isolateStderr := true) <|
-          Strata.Core.verify program (options := walk "cvc5") (pipeline := pipeline)
+          if phase then verifyCore program (walk "cvc5")
+          else verifyAll program (walk "cvc5")
         let setting := if phase then "on" else "off"
         verdicts := verdicts ++ [s!"{setting} {results.toList.map verdict}"]
       lines.modify (·.push s!"{name}: {", ".intercalate verdicts}")
@@ -600,7 +704,7 @@ On the per-obligation path, which a check sent alone takes too, a crash is expor
 scope `all`, as an error, and a failure that reads as a timeout is a timeout of the check. On
 the walk a check whose session fails without an answer is not exported, also when the failure
 reads as a timeout: the walk does not ask a timed out check again. Either way the failures are
-reported as without the export. -/
+reported as without the export. The same holds for checks over a declared sort. -/
 #guard_msgs in
 run_elab do
   liftM (m := IO) <| IO.FS.withTempDir fun root => do
@@ -608,9 +712,12 @@ run_elab do
         [("crash-solver", "error", false), ("crash-timeout-solver", "timeout", true)] do
       withSolver (name := solver) fun standIn => do
         for (backend, options) in backends standIn.solver do
-          for scope in [Scope.undecided, .all] do
-            let (config, dir, events) ← newConfig root s!"{solver}-{backend}-{repr scope}" scope
-            let results ← standIn.unchanged 0 options config
+          for (scope, name, program) in [(Scope.undecided, "int", validProgram),
+              (.all, "int", validProgram), (.undecided, "sort", declaredSortProgram),
+              (.all, "sort", declaredSortProgram)] do
+            let (config, dir, events) ←
+              newConfig root s!"{solver}-{backend}-{repr scope}-{name}" scope
+            let results ← standIn.unchanged 0 options config program
             unless results.size == 2 && results.all (fun result => match result.outcome with
                 | .error (.solverTimeout _) => undecided
                 | .error (.solverCrash _) => !undecided
@@ -622,6 +729,118 @@ run_elab do
             unless exported || (← events.get).isEmpty do
               throw <| IO.userError s!"A check that is not exported reported an event \
                 ({solver}, {backend})"
+
+/-- Fails unless `events` are one refusal for each of `labels`, in that order, each with no file
+and a diagnostic that contains `reason`. -/
+private def expectRefused (events : Array Event) (labels : List String) (reason : String) :
+    IO Unit := do
+  unless events.map (·.label) == labels.toArray && events.all (fun event =>
+      event.stage == .preparationFailure && event.file.isNone && has event.diagnostic reason) do
+    throw <| IO.userError s!"Expected one refusal saying `{reason}` for each of {labels}: \
+      {events.map fun event => s!"{event.label}: {event.stage} {event.diagnostic}"}"
+
+/-- Fails unless `events` are one export for each of `labels`, in that order. -/
+private def expectExportEvents (events : Array Event) (labels : List String) : IO Unit := do
+  unless events.map (·.label) == labels.toArray && events.all (·.stage == .exported) do
+    throw <| IO.userError s!"Expected one export for each of {labels}: \
+      {events.map fun event => s!"{event.label}: {event.stage} {event.diagnostic}"}"
+
+/-! Core's maps without array theory: the queries reach the declared sort `Map` and are
+exported on the three backends, one file for each check in the scope `all`, and the results,
+with the answers cvc5 gives, are those without the export. Each file compiles on its own and
+binds the sort of two arguments, its `Nonempty` instance and the functions its check reaches. A
+file that reaches `update` carries the two rules as hypotheses.
+
+With array theory the queries use the solver's array sort: every check is refused and has no
+file. There cvc5 proves `overwrite` and `extensional` as well: they need
+extensionality, which the solver's arrays have and the declared sort does not. -/
+#guard_msgs in
+run_elab do
+  liftM (m := IO) <| IO.FS.withTempDir fun root => do
+    -- The checks, the answer of cvc5 without array theory, and whether the query reaches
+    -- `update` and with it the two rules.
+    let checks := [("readOverWrite", "unsat", true), ("readOther", "unsat", true),
+      ("overwrite", "unknown", true), ("extensional", "unknown", false),
+      ("wrong", "unknown", false)]
+    let labels := checks.map (·.1)
+    for (backend, options) in backends Core.defaultSolver do
+      let (config, dir, events) ← newConfig root s!"maps-{backend}" .all
+      let _ ← unchangedByExport (verifyAll mapProgram options)
+        (verifyAll mapProgram { options with leanExport := some config })
+      let files ← expectExported dir (checks.map fun (label, answer, _) => (label, answer))
+      -- On the walk, the fresh solver that asks a check again finds its file and keeps it. It
+      -- asks again exactly the checks that cvc5 leaves `unknown`.
+      let evs ← events.get
+      expectExportEvents (evs.filter (·.stage == .exported)) labels
+      let retried := if backend == "walk" then checks.filter (·.2.1 == "unknown") else []
+      unless evs.all (fun e => e.stage == .exported || e.stage == .kept) &&
+          (evs.filter (·.stage == .kept)).map (·.label) == (retried.map (·.1)).toArray do
+        throw <| IO.userError s!"Expected exports, and on the walk kept files for the checks \
+          left `unknown` ({backend}): {evs.map fun event => s!"{event.label}: {event.stage}"}"
+      if (← (expectRefused evs labels "arrays are not translated").toBaseIO) matches .ok _ then
+        throw <| IO.userError s!"Exported checks were taken for refusals ({backend})"
+      for file in files, (_, _, rules) in checks do
+        compilesAlone file
+        let text ← IO.FS.readFile file
+        unless has text "∀ («Map» : ((Sort 1) →" &&
+            has text "∀ [«inst» : (∀ («α» : (Sort 1))," &&
+            has text "(@Nonempty.{1} («Map» «α» «α_1»))" &&
+            has text "∀ («$__mono#select#int#int» : ((«Map» @Int @Int) →" &&
+            has text "∀ («$__mono#update#int#int» : ((«Map» @Int @Int) →" == rules &&
+            occurrences text "(∀ («$__bv0» : («Map» @Int @Int))," == (if rules then 2 else 0) do
+          throw <| IO.userError s!"{file} does not bind the map sort, its instance and the \
+            functions of its check, or does not carry the rules as hypotheses exactly when it \
+            reaches `update` ({backend}):\n{text}"
+      let arrays := { options with useArrayTheory := true }
+      let (config, dir, events) ← newConfig root s!"maps-arrays-{backend}" .all
+      let results ← unchangedByExport (verifyAll mapProgram arrays)
+        (verifyAll mapProgram { arrays with leanExport := some config })
+      let _ ← expectExported dir []
+      -- On the walk, the fresh solver that asks `wrong` again, which cvc5 leaves `unknown` here,
+      -- refuses it again.
+      expectRefused (← events.get) (if backend == "walk" then labels ++ ["wrong"] else labels)
+        "arrays are not translated"
+      if (← (expectExportEvents (← events.get) labels).toBaseIO) matches .ok _ then
+        throw <| IO.userError s!"Refused checks were taken for exports ({backend})"
+      unless results.map (·.isSuccess) == #[true, true, true, true, false] do
+        throw <| IO.userError s!"cvc5 does not prove exactly the four valid checks with array \
+          theory ({backend}): {results.map fingerprint}"
+
+/-! Other declared sorts: Core's sets without array theory and its sequences, of one argument; a
+type the program declares without a definition, of no argument; and types named like a sort of
+the solvers (`Tuple` of one argument, `Array` of two, which Core's encoder sends under other names).
+Their checks are exported, and each file compiles on its own and binds the sort, a type of its
+number of arguments, with its instance. The name the file gives the sort of sets, `Tuple` or
+`Array` is not pinned. On the three backends the results are those without the export. -/
+#guard_msgs in
+run_elab do
+  liftM (m := IO) <| IO.FS.withTempDir fun root => do
+    for (backend, options) in backends Core.defaultSolver do
+      -- No check is asked again on a fresh solver (`freshRetry`), so each check has one event.
+      let options := { options with freshRetry := false }
+      let verifyBoth (name : String) (program : type_of% setProgram) :
+          IO (Core.VCResults × System.FilePath × Array Event) := do
+        let (config, dir, events) ← newConfig root s!"{name}-{backend}" .all
+        let results ← unchangedByExport (verifyAll program options)
+          (verifyAll program { options with leanExport := some config })
+        return (results, dir, ← events.get)
+      for (name, program, checks, arity, binders) in [
+          ("set", setProgram, [("inserted", "unsat")], 1, []),
+          ("tuple", tupleProgram, [("sameFirst", "unsat")], 1, []),
+          ("array", arrayNamedProgram, [("sameFirst", "unsat")], 2, []),
+          ("opaque", opaqueProgram, [("fy", "unsat"), ("same", "sat")], 0,
+            ["∀ («T» : (Sort 1)),", "∀ [«inst» : (@Nonempty.{1} «T»)],"]),
+          ("sequence", sequenceProgram, [("length", "unsat"), ("empty", "unknown")], 1,
+            ["∀ («Sequence» : ((Sort 1) →", "(@Nonempty.{1} («Sequence» «α»))"])] do
+        let (_, dir, events) ← verifyBoth name program
+        let files ← expectExported dir checks
+        expectExportEvents events (checks.map (·.1))
+        for file in files do
+          compilesAlone file
+          let text ← IO.FS.readFile file
+          unless binders.all (has text) && (boundSorts text arity).length == 1 do
+            throw <| IO.userError s!"{file} does not bind the sort and its instance \
+              ({backend}):\n{text}"
 
 /-- The compiled executable. -/
 private def exe : System.FilePath := packageRoot / ".lake/build/bin/strataLaurel"
@@ -697,17 +916,19 @@ a function may be named like the first or the second. The back end renames such 
 apart before it extracts the checks (`separateVarNames`), so each check has one symbol for the
 function and another for the variable, and both checks are exported, whatever the function's
 name: on the per-obligation path, sent alone by the incremental backend, and walked by it
-(symbolic execution puts the two checks into one session). With contextual rewriting after
-`betaReduce` in that order (`rewrite`, through `--phases`), the phase proves `b` from the
-assumption `h`, so only `a` reaches the solver and is exported. -/
+(symbolic execution puts the two checks into one session). The walk names the default order of
+`--vcgen symexec` without contextual rewriting with `--phases`, so that both checks reach the
+solver as written. In the default order (`rewrite`), the phase proves `b` from the assumption
+`h`, so only `a` reaches the solver and is exported. -/
 #guard_msgs in
 run_elab do
   liftM (m := IO) <| withSolver fun standIn => IO.FS.withTempDir fun root => do
     for (name, backend) in [("batch", #["--vcgen", "symbolic"]),
         ("alone", #["--incremental", "--vcgen", "symbolic"]),
-        ("walk", #["--incremental", "--vcgen", "symexec"]),
-        ("rewrite", #["--incremental", "--phases", ",".intercalate
-          (withRewriteNames { Core.VerifyOptions.quiet with vcgen := .symexec .always })])] do
+        ("walk", #["--incremental", "--phases", ",".intercalate
+          (((Strata.Core.corePipelinePhases { Core.VerifyOptions.quiet with
+            vcgen := .symexec .always }).map Strata.Core.phaseName).erase "contextualRewrite")]),
+        ("rewrite", #["--incremental", "--vcgen", "symexec"])] do
       for function in ["$__cse.0", "$__cse.1", "c"] do
         let exported := if name == "rewrite" then ["a"] else ["a", "b"]
         let source := root / s!"shadow-{function}.core.st"
@@ -745,7 +966,8 @@ directory overwrites nothing. `--lean-directory` alone exports what the solver l
 undecided, and `--lean-scope all` every check, with `--no-solve` too.
 
 The baseline is pinned to what cvc5 decides: it proves the two checks of `SimpleProc` and
-refutes the eight of `SafeBvOps`. -/
+refutes the eight of `SafeBvOps`. Every run names the default order without contextual
+rewriting with `--phases`, so that every check reaches the solver. -/
 #guard_msgs in
 run_elab do
   liftM (m := IO) <| withSolver fun standIn => IO.FS.withTempDir fun root => do
@@ -761,8 +983,11 @@ run_elab do
       let checks := labels.length
       let source := (packageRoot / "Examples" / s!"{program}.core.st").toString
       -- The flags of `exportTo` export every check to `dir`.
+      let phases := ",".intercalate (((Strata.Core.corePipelinePhases).map
+        Strata.Core.phaseName).erase "contextualRewrite")
       let runExe (args : Array String) := outputWithin {
-        cmd := exe.toString, args := #["verify", source] ++ args, env := noLeanEnvironment }
+        cmd := exe.toString, args := #["verify", source, "--phases", phases] ++ args,
+        env := noLeanEnvironment }
       let exportTo (dir : System.FilePath) :=
         #["--lean-directory", dir.toString, "--lean-scope", "all"]
       let baseline ← runExe #[]

@@ -1,0 +1,529 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Languages.Cortex.LowerCompositesRef
+public import Strata.Languages.Cortex.LangDef
+public import Strata.Languages.Cortex.LowerGlobals
+
+/-! # The heap made explicit over the heap API
+
+A Cortex-to-Cortex pass, run after `LowerCompositesRef`: the implicit heap of the heap
+commands becomes the global `$heap` of the heap API's abstract sort `Heap`.
+
+- `x := o.f` becomes `$heap$obj := o; x := Heap.read($heap, $heap$obj, C.f)`, a cast to the
+  field's declared type `T` that assumes `T`'s constraint. For a field of a reference type, the
+  cast follows the assumption that the value read is `Null` or allocated in `$heap`. The default
+  route reads a field with the same assumptions;
+- `o.f := e` becomes `$heap$obj := o; assert T(e); $heap := Heap.write($heap, $heap$obj, C.f,
+  e)`, where `assert T(e)` asserts the constraint of the field's declared type `T` on `e`, as
+  the default route checks the value written, and is absent when `T` has no constraint to
+  check;
+- `x := new C` becomes `$heap$new := $heap; call $heap$new, x := Heap.new($heap$new, C$Tag);
+  $heap := $heap$new`, a call of the procedure `Heap.new` without a body, whose contract
+  is the heap API's.
+
+The temporaries are locals of each body, declared in a new entry block, which, in an entry
+procedure, also assumes each reference input `Null` or allocated in `$heap`; the operator terms
+are the relation's (`Cortex.Sem.readT`, `writeT`), over variables, so that a lowered command
+evaluates the term by which the relation states the step. A nondeterministic write of a
+variable of a reference type, a local, a parameter or a global, is followed by the assumption that its value is `Null` or
+allocated in `$heap`; so is a global of a reference type without an initial value, in the global
+initialization after `$heap` gets an arbitrary value (`heapInit`). Every procedure but an entry
+procedure gets a free contract
+(`addRefContract`): each reference input is `Null` or allocated in `$heap`, and each reference
+output and written global is, `$heap` grows `old $heap`, and `$heap` is closed
+(`Heap.closed`).
+
+The pass declares the heap API in the program, with the names and types of the heap API
+block of Core: the opaque types `Heap`, `Field T`, `FieldId` and `Locs`; the functions without
+bodies `Field.id`, `Heap.read`, `Heap.write`, `Heap.allocated`, `Heap.closed`, `Heap.grows`,
+`Heap.onlyModifies`, `Locs.mem`, `Locs.none`, `Locs.at` and `Locs.object`; a constant `C.f`
+of type `Field T` per field, with, for a field of a reference type, the axiom of `Heap.closed`
+at it; the axiom `Heap.nullNotAllocated`; and
+`Heap.new(inout h : Heap, t : Tag, out r : Ref)` with the block's six postconditions and an
+empty `modifies` clause, so that `LowerGlobals` passes it no global. It refuses a program that
+declares one of these names, that uses a name starting with `$heap` or the name `old $heap` (in a
+declaration, a procedure's parameters, body, handlers' binders, preconditions or
+postconditions, or a constraint), or whose erasure of
+types (`Cortex.Sem.eraseMono`) changes `Ref`, `Tag`, `bool` or the erased type of a field when
+applied again, so that the relation reads the lowered heap terms and the inserted assumptions at
+the types they state, or that
+declares a constrained type `Ref` or `Tag` or a global `old h` (`heapNewClean`), or that
+binds a variable of a body at two types or a call of a body that is not well typed
+(`refVarsTyped`, `namesTyped`, `callsTyped`), that names a parameter or a global with the prefix `old ` (`paramsOldClean`), with a procedure
+with two inputs or two outputs of the same name (`paramsDistinct`), with a field name containing
+`.` (`fieldsDotFree`), so that a field constant `C.f` names one field, or with a constraint that
+reads a variable other than its binder (`constraintsClosed`), so that the constraint checks the
+lowering of a field write inserts read only the value written.
+
+Globals elimination and the encoding of the heap are later phases.
+-/
+
+namespace Cortex.HeapExplicit
+
+open Imperative Lambda Cortex.Sem
+
+public section
+
+/-- The prefix of the names the pass generates. -/
+def pfx : String := "$heap"
+/-- The global that holds the heap. -/
+def heapVar : String := readHeapVar
+/-- The local that holds the receiver of a field access. -/
+def objVar : String := readObjVar
+/-- The local that holds the heap across a call of `Heap.new`. -/
+def newVar : String := s!"{pfx}$new"
+/-- The heap API's allocation procedure. -/
+def heapNewName : String := "Heap.new"
+
+def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
+
+/-- `x := e`. -/
+def setTo (x : String) (e : Expr) (md : MD) : IRCmd := .cmd (.set (ident x) (.det e) md)
+
+/-- The type `ty` erases to `Ref`. -/
+def isRefTy (Γ : UnorderedProgram) (ty : Core.Expression.Ty) : Bool :=
+  match eraseTy Γ ty with
+  | .forAll [] m => m == refTy
+  | _ => false
+
+/-- `assume [allocated]: x == Null || Heap.allocated($heap, x)`. -/
+def assumeSafe (x : Core.Expression.Ident) (md : MD) : IRCmd :=
+  .cmd (.assume "allocated" (entryAllocatedT x) md)
+
+/-- The assumption after a base command that a variable of a reference type it gives an
+arbitrary value is `Null` or allocated, as the relation restricts that choice: after an `init`
+of a type that erases to `Ref`, and after a `set` of a variable of `refVars`. -/
+def nondetAssume (Γ : UnorderedProgram) (refVars : List String) :
+    Cmd Core.Expression → List IRCmd
+  | .init x ty .nondet md => if isRefTy Γ ty then [assumeSafe x md] else []
+  | .set x .nondet md => if refVars.contains x.name then [assumeSafe x md] else []
+  | _ => []
+
+/-- One heap command onto the heap API; a base command is kept, followed by the assumption
+that a reference it chooses is `Null` or allocated, its variable a reference if it is in
+`refVars`; other commands are kept. -/
+def lowerCmd (Γ : UnorderedProgram) (refVars : List String) : IRCmd → Except String (List IRCmd)
+  | .readField x o r md => match Γ.findField? r with
+    | some d =>
+      let t := fieldMonoTy Γ d
+      let read := readT t (mkFvar heapVar) (mkFvar objVar) (fieldConst r t)
+      .ok ([setTo objVar o md] ++
+        (if t = refTy then [.cmd (.assume "allocated" (readAllocatedT r) md)] else []) ++
+        [.cast x (mangle (fieldDeclTy d)) read .assume md])
+    | none => .error s!"unknown field {r.owner}.{r.field}"
+  | .writeField o r e md => match Γ.findField? r with
+    | some d =>
+      let t := fieldMonoTy Γ d
+      .ok ([setTo objVar o md] ++ (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
+        [setTo heapVar (writeT t (mkFvar heapVar) (mkFvar objVar) (fieldConst r t) e) md])
+    | none => .error s!"unknown field {r.owner}.{r.field}"
+  | .new x c md =>
+    .ok [setTo newVar (mkFvar heapVar) md,
+         .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
+         setTo heapVar (mkFvar newVar) md]
+  | .newArray .. | .readElem .. | .writeElem .. | .arrayLength .. | .instanceOfComponent .. =>
+    .error "array commands are not lowered onto the heap API"
+  | .cmd c => .ok (.cmd c :: nondetAssume Γ refVars c)
+  | c => .ok [c]
+
+/-- The temporaries a lowered command uses, with their types. -/
+def temps (Γ : UnorderedProgram) : IRCmd → List (String × LMonoTy)
+  | .readField _ _ r _ => (Γ.findField? r).toList.map fun _ => (objVar, refTy)
+  | .writeField _ r _ _ => (Γ.findField? r).toList.map fun _ => (objVar, refTy)
+  | .new .. => [(newVar, heapTy)]
+  | _ => []
+
+/-- The variables that the `init`s of `b` declare at a type that erases to `Ref`. -/
+def refLocals (Γ : UnorderedProgram) (b : Body) : List String :=
+  b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun
+    | .cmd (.init x ty _ _) => if isRefTy Γ ty then some x.name else none
+    | _ => none
+
+/-- The variables of a reference type of the body `b` with the reference parameters `refPars`:
+those parameters, its `refLocals`, and the globals of `Γ` of a type that erases to `Ref`. -/
+def bodyRefVars (Γ : UnorderedProgram) (refPars : List Core.Expression.Ident) (b : Body) :
+    List String :=
+  refPars.map (·.name) ++ refLocals Γ b ++ (Γ.globals.filter (isRefTy Γ ·.2)).map (·.1.name)
+
+/-- A body with its heap commands lowered, entered at a new block that assumes each reference
+input of `refIns` null or allocated and declares the temporaries at their erased types. Its
+variables of a reference type are `bodyRefVars Γ refPars b`. -/
+def lowerBody (Γ : UnorderedProgram) (refIns refPars : List Core.Expression.Ident) (b : Body) :
+    Except String Body := do
+  let refVars := bodyRefVars Γ refPars b
+  let blocks ← b.cfg.blocks.mapM fun (l, blk) => do
+    let cmds ← blk.cmds.flatMapM (lowerCmd Γ refVars)
+    pure (l, { blk with cmds })
+  let ts := (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap (temps Γ)).eraseDups
+  let entry := freshLabel s!"{pfx}$entry" b.cfg.labels
+  let decls : List IRCmd := refIns.map (fun x => assumeSafe x .empty) ++
+    ts.map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
+  pure { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .goto b.cfg.entry })
+    :: blocks } }
+
+/-- The reference inputs the lowered body of `p` assumes null or allocated at its entry: those
+of an entry procedure (`LowerGlobals.isEntry`), which gets no free precondition
+(`addRefContract`), none for another procedure. -/
+def entryRefInputs (Γ : UnorderedProgram) (p : Procedure) : List Core.Expression.Ident :=
+  if LowerGlobals.isEntry p then refInputs Γ p else []
+
+/-- The parameters of `p` of a type that erases to `Ref`. -/
+def refParams (Γ : UnorderedProgram) (p : Procedure) : List Core.Expression.Ident :=
+  ((p.inputs ++ p.outputs).filter fun (_, t) => isRefTy Γ t).map Prod.fst
+
+/-- A function without a body. -/
+def opaqueFunc (name : String) (typeArgs : List String)
+    (inputs : List (String × LMonoTy)) (output : LMonoTy) : LFunc Core.CoreLParams :=
+  LFunc.mk ⟨name, ()⟩ (typeArgs := typeArgs) (inputs := inputs.map fun (x, t) => (ident x, t))
+    (output := output)
+
+/-- The heap API's opaque types. -/
+def apiTypes : List TypeConstructor :=
+  [{ name := "Heap", params := [] }, { name := "Field", params := ["T"] },
+   { name := "FieldId", params := [] }, { name := "Locs", params := [] }]
+
+/-- The heap API's axiom `Heap.nullNotAllocated`, an axiom of `Heap.allocated`:
+`forall h : Heap :: {Heap.allocated(h, Null)} !Heap.allocated(h, Null)`. -/
+def nullNotAllocated : Expr :=
+  let m := Core.coreLoc
+  let alloc := allocatedT (.bvar m 0) nullRef
+  let trigger : Expr := .app m (.app m Core.addTriggerGroupOp
+    (.app m (.app m Core.addTriggerOp alloc) Core.emptyTriggerGroupOp)) Core.emptyTriggersOp
+  .quant m .all "h" (some heapTy) trigger (notT alloc)
+
+/-- The axiom of `Heap.grows`, the half of its meaning a caller uses:
+`forall h0 : Heap, h1 : Heap, o : Ref :: Heap.grows(h0, h1) ==> Heap.allocated(h0, o) ==>
+Heap.allocated(h1, o)`. -/
+def growsKeepsAllocated : Expr :=
+  let m := Core.coreLoc
+  let (h0, h1, o) : Expr × Expr × Expr := (.bvar m 2, .bvar m 1, .bvar m 0)
+  .quant m .all "h0" (some heapTy) (LExpr.noTrigger m) <|
+    .quant m .all "h1" (some heapTy) (LExpr.noTrigger m) <|
+      .quant m .all "o" (some refTy) (LExpr.noTrigger m) <|
+        impliesT (growsT h0 h1) (impliesT (allocatedT h0 o) (allocatedT h1 o))
+
+/-- The axiom of `Heap.closed` at the field constant `fld : Field Ref`, the meaning of
+`Heap.closed` (`HeapApiModel.closed`, over `HeapClosed`) at that field: `forall h : Heap, o : Ref ::
+Heap.closed(h) ==> Heap.read(h, o, fld) == Null || Heap.allocated(h, Heap.read(h, o, fld))`. -/
+def closedAt (fld : Expr) : Expr :=
+  let m := Core.coreLoc
+  let h : Expr := .bvar m 1
+  let read := readT refTy h (.bvar m 0) fld
+  .quant m .all "h" (some heapTy) (LExpr.noTrigger m) <|
+    .quant m .all "o" (some refTy) (LExpr.noTrigger m) <|
+      impliesT (closedT h) (nullOrAllocatedT h read)
+
+/-- The heap API's functions, without bodies. -/
+def apiFuncs : List (LFunc Core.CoreLParams) :=
+  let T : LMonoTy := .ftvar "T"
+  [opaqueFunc "Field.id" ["T"] [("f", fieldTy T)] fieldIdTy,
+   opaqueFunc "Heap.read" ["T"] [("h", heapTy), ("o", refTy), ("f", fieldTy T)] T,
+   opaqueFunc "Heap.write" ["T"] [("h", heapTy), ("o", refTy), ("f", fieldTy T), ("v", T)] heapTy,
+   { opaqueFunc "Heap.allocated" [] [("h", heapTy), ("o", refTy)] .bool with
+     axioms := [nullNotAllocated] },
+   opaqueFunc "Heap.closed" [] [("h", heapTy)] .bool,
+   { opaqueFunc "Heap.grows" [] [("h0", heapTy), ("h1", heapTy)] .bool with
+     axioms := [growsKeepsAllocated] },
+   opaqueFunc "Heap.onlyModifies" [] [("h0", heapTy), ("h1", heapTy), ("L", locsTy)] .bool,
+   opaqueFunc "Locs.mem" [] [("L", locsTy), ("o", refTy), ("k", fieldIdTy)] .bool,
+   opaqueFunc "Locs.none" [] [] locsTy,
+   opaqueFunc "Locs.at" [] [("p", refTy), ("k", fieldIdTy)] locsTy,
+   opaqueFunc "Locs.object" [] [("p", refTy)] locsTy]
+
+/-- The field constants of `Γ`, `C.f : Field T`. A constant of a field of a reference type carries
+the axiom of `Heap.closed` at it (`closedAt`): the axioms quantify over the program's fields only,
+as the law of `Heap.closed` does. -/
+def fieldConsts (Γ : UnorderedProgram) : List (LFunc Core.CoreLParams) :=
+  (programFields Γ).map fun (r, d) =>
+    let t := fieldMonoTy Γ d
+    { opaqueFunc (fieldConstName r) [] [] (fieldTy t) with
+      axioms := if t == refTy then [closedAt (fieldConst r t)] else [] }
+
+/-- The postconditions of the heap API's `Heap.new`, over `h` and `old h` and the result `r`,
+free as in the heap API block: callers assume them, and nothing checks them. -/
+def heapNewEnsures : List Postcondition :=
+  let h := mkFvar "h"
+  let h0 := mkFvar (Core.CoreIdent.mkOld "h").name
+  let r := mkFvar "r"
+  let o : Expr := .bvar Core.coreLoc 0
+  [{ label := "Heap.new_fresh", cond := notT (allocatedT h0 r), free := true },
+   { label := "Heap.new_allocated", cond := allocatedT h r, free := true },
+   { label := "Heap.new_tag", cond := .eq Core.coreLoc (tagOfT r) (mkFvar "t"), free := true },
+   { label := "Heap.new_exactly", free := true,
+     cond := .quant Core.coreLoc .all "o" (some refTy) (LExpr.noTrigger Core.coreLoc)
+       (impliesT (allocatedT h o) (orT (allocatedT h0 o) (.eq Core.coreLoc o r))) },
+   { label := "Heap.new_grows", cond := growsT h0 h, free := true },
+   { label := "Heap.new_noField", cond := onlyModifiesT h0 h locsNoneT, free := true }]
+
+/-- The free preconditions the pass adds to a procedure `p` of `Γ`: each input of a type that
+erases to `Ref` is `Null` or allocated in `$heap`. -/
+def refRequires (Γ : UnorderedProgram) (p : Procedure) : List Precondition :=
+  (refInputs Γ p).map fun x => { cond := entryAllocatedT x, free := true }
+
+/-- The free postconditions the pass adds to a procedure `p` of `Γ`: each output and each
+global `p` may write of a type that erases to `Ref` (`refResults`) is `Null` or allocated in
+`$heap` (`Heap.safe_x`), `$heap` grows `old $heap`, and `$heap` is closed. Each label is one
+`p`'s postconditions do not use (`freshLabel`). -/
+def refEnsures (Γ : UnorderedProgram) (p : Procedure) : List Postcondition :=
+  let h := mkFvar heapVar
+  let conds := (refResults Γ p).map (fun x => (s!"Heap.safe_{x.name}", entryAllocatedT x)) ++
+    [("Heap.grows", growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) h),
+     ("Heap.closed", closedT h)]
+  (conds.foldl (fun (acc : List Postcondition) (l, c) =>
+    acc ++ [{ label := freshLabel l ((p.ensures ++ acc).map (·.label)), cond := c, free := true }])
+    [])
+
+/-- `p` with the free preconditions of `refRequires` and the free postconditions of
+`refEnsures`, unless it is an entry procedure, which no call reaches and whose contract reads no
+global. -/
+def addRefContract (Γ : UnorderedProgram) (p : Procedure) : Procedure :=
+  if LowerGlobals.isEntry p then p
+  else { p with requires := p.requires ++ refRequires Γ p, ensures := p.ensures ++ refEnsures Γ p }
+
+/-- The heap API's `Heap.new(inout h : Heap, t : Tag, out r : Ref)`, abstract (without a
+body), with an empty `modifies` clause: it writes no global, and changes only its in-out
+heap. -/
+def heapNew : Procedure :=
+  { name := heapNewName, inputs := [(ident "h", mono heapTy), (ident "t", mono tagTy)],
+    outputs := [(ident "h", mono heapTy), (ident "r", mono refTy)], throws := none,
+    body := none, ensures := heapNewEnsures,
+    modifies := some [] }
+
+/-- The names the pass declares. -/
+def declaredNames (Γ : UnorderedProgram) : List String :=
+  apiTypes.map (·.name) ++ (apiFuncs ++ fieldConsts Γ).map (·.name.name) ++ [heapNewName]
+
+/-- The names a program declares: its types, datatype constructors and testers, functions,
+procedures and globals. -/
+def programNames (Γ : UnorderedProgram) : List String :=
+  Γ.composites.map (·.name) ++ Γ.constrained.map (·.name) ++ Γ.datatypes.map (·.name) ++
+    Γ.datatypes.flatMap (fun d => d.constrs.flatMap fun c => [c.name.name, c.testerName]) ++
+    Γ.opaqueTypes.map (·.name) ++ Γ.functions.map (·.name.name) ++
+    Γ.procedures.map (·.name) ++ Γ.globals.map (·.1.name)
+
+/-- The variable names of a procedure: its parameters, those its body uses or declares or
+its handlers bind, and the free variables of its pre- and postconditions. -/
+def procVarNames (p : Procedure) : List String :=
+  (p.inputs ++ p.outputs).map (·.1.name) ++
+    ((p.body.map fun b => b.used ++ b.declared ++ b.handlers.map (·.binder)).getD []).map (·.name) ++
+    (p.requires.flatMap (HasFvars.getFvars (P := Core.Expression) ·.cond) ++
+      p.ensures.flatMap (HasFvars.getFvars (P := Core.Expression) ·.cond)).map (·.name)
+
+/-- The names the pass reserves: those with the prefix `$heap`, and `old $heap`, the entry value
+of `$heap` that a postcondition of the output reads. The refusal is a contract with the front ends,
+not a name the pass renames: no front end produces such a name, and a front end whose source
+language allows one mangles it. -/
+def reservedName (n : String) : Bool :=
+  pfx.isPrefixOf n || n == (Core.CoreIdent.mkOld heapVar).name
+
+/-- The variable names of the constraints of `Γ`'s constrained types: their binders and the
+free variables of their predicates. -/
+def constraintVarNames (Γ : UnorderedProgram) : List String :=
+  Γ.constrained.flatMap fun c =>
+    (c.binder :: HasFvars.getFvars (P := Core.Expression) c.constraint).map (·.name)
+
+/-- The relation's erasure keeps `Ref`, `Tag`, `bool` and the erased type of each field, the
+types of the lowered heap terms and of the assumptions the pass inserts: erasing them again
+changes nothing. -/
+def erasureStable (Γ : UnorderedProgram) : Bool :=
+  decide (eraseMono Γ refTy = refTy) && decide (eraseMono Γ tagTy = tagTy) &&
+    decide (eraseMono Γ .bool = .bool) &&
+    Γ.composites.all fun c => c.fields.all fun d => decide (eraseMono Γ (fieldMonoTy Γ d) = fieldMonoTy Γ d)
+
+/-- No constrained type is named `Ref` or `Tag`, the types of `Heap.new`'s reference and tag,
+and no global is named `old h`, which `Heap.new`'s postconditions read: a call of `Heap.new`
+then checks no constraint and passes no global. -/
+def heapNewClean (Γ : UnorderedProgram) : Bool :=
+  !(Γ.constrained.any fun c => c.name == "Ref" || c.name == "Tag") &&
+    !(Γ.globals.any fun g => g.1.name == (Core.CoreIdent.mkOld "h").name)
+
+/-- The variables of a reference type of the body `b` of `p` (`bodyRefVars`) are bound only at
+types that erase to `Ref`: no parameter of `p`, no `init` of `b` and no global of `Γ` with one of
+their names has a type that erases to something else, as Core's type checker refuses a local
+declared at two types (`initTypeConflict?`). A nondeterministic write of such a variable then
+chooses a reference. -/
+def refVarsTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Bool :=
+  let rv := bodyRefVars Γ (refParams Γ p) b
+  (p.inputs ++ p.outputs ++ Γ.globals).all (fun (x, t) => !rv.contains x.name || isRefTy Γ t) &&
+    b.cfg.blocks.all fun (_, blk) => blk.cmds.all fun
+      | .cmd (.init x t _ _) => !rv.contains x.name || isRefTy Γ t
+      | _ => true
+
+/-- The type the body `b` of `p` declares for the name `n`: that of a parameter of `p`, else of
+a global of `Γ`, else of an `init` of `b`. -/
+def declTyOf (Γ : UnorderedProgram) (p : Procedure) (b : Body) (n : String) : Option LTy :=
+  match ((p.inputs ++ p.outputs) ++ Γ.globals).find? (·.1.name == n) with
+  | some xt => some xt.2
+  | none => (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun
+      | .cmd (.init x t _ _) => if x.name == n then some t else none
+      | _ => none).head?
+
+/-- A declaration of `n` at the type `t` has, once erased, the erased type the body `b` of `p`
+declares for `n`. -/
+def declAgrees (Γ : UnorderedProgram) (p : Procedure) (b : Body) (n : String) (t : LTy) : Bool :=
+  (declTyOf Γ p b n).all fun t' => decide (eraseTy Γ t' = eraseTy Γ t)
+
+/-- Every name of the body `b` of `p` has one type once erased: each parameter, global and
+`init` of the name agrees with the declared type (`declTyOf`), as Core's type checker refuses a
+local declared at two types (`initTypeConflict?`); and a handler's binder that is declared has a
+type that erases to `Ref`, the type of an exception. -/
+def namesTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Bool :=
+  ((p.inputs ++ p.outputs) ++ Γ.globals).all (fun (x, t) => declAgrees Γ p b x.name t) &&
+  b.cfg.blocks.all (fun (_, blk) => blk.cmds.all fun
+    | .cmd (.init x t _ _) => declAgrees Γ p b x.name t
+    | _ => true) &&
+  b.handlers.all fun h => (declTyOf Γ p b h.binder.name).all (isRefTy Γ)
+
+/-- The erased type the body `b` of `p` declares for a variable. -/
+def declAnn (Γ : UnorderedProgram) (p : Procedure) (b : Body) (x : Core.Expression.Ident) :
+    Option LMonoTy :=
+  (declTyOf Γ p b x.name).bind fun t => (eraseTy Γ t).toMonoType?
+
+/-- The erasure of `e` names only variables the body `b` of `p` declares, and type-checks at the
+erased type of `t`, a ground monotype, with its variables at their declared types. -/
+def argTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) (e : Expr) (t : LTy) : Bool :=
+  (HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ e)).all (fun x =>
+    (declAnn Γ p b x).isSome) &&
+  match (eraseTy Γ t).toMonoType? with
+  | some τ => decide τ.IsGround &&
+    LExpr.typeCheck [] ((eraseExpr Γ e).annotateFvars (declAnn Γ p b)) == some τ
+  | none => false
+
+/-- A call of `q` into `lhs` with arguments `args` in the body `b` of `p` is well typed: each
+argument type-checks at the type of its input, and each target is declared at the type of its
+output, once erased, as Core's typing of a call (`CmdExtWellTyped.call`). -/
+def callTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) (lhs : List Core.Expression.Ident)
+    (q : ProcName) (args : List Expr) : Bool :=
+  match Γ.findProcedure? q with
+  | none => true
+  | some c => (args.zip c.inputs).all (fun (e, xt) => argTyped Γ p b e xt.2) &&
+      (lhs.zip c.outputs).all fun (x, xt) =>
+        (declTyOf Γ p b x.name).any fun t => decide (eraseTy Γ t = eraseTy Γ xt.2)
+
+/-- Every call of the body `b` of `p` is well typed (`callTyped`); a virtual call for every
+procedure it may dispatch to. -/
+def callsTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Bool :=
+  b.cfg.blocks.all fun (_, blk) => blk.cmds.all fun
+    | .call lhs q args _ => callTyped Γ p b lhs q args
+    | .virtualCall lhs o m args _ => (Γ.virtualTargets o m).all fun q => callTyped Γ p b lhs q args
+    | _ => true
+
+/-- A parameter of a procedure or a global with the prefix `old `, the offender of
+`paramsOldClean`. -/
+def oldParam? (Γ : UnorderedProgram) : Option (Core.Expression.Ident × LTy) :=
+  ((Γ.procedures.flatMap fun p => p.inputs ++ p.outputs) ++ Γ.globals).find? fun x =>
+    Core.CoreIdent.oldStr.isPrefixOf x.1.name
+
+/-- A procedure with two inputs or two outputs of the same name, the offender of
+`paramsDistinct`. -/
+def dupParams? (Γ : UnorderedProgram) : Option Procedure :=
+  Γ.procedures.find? fun p => (p.inputs.map Prod.fst).eraseDups.length != p.inputs.length ||
+    (p.outputs.map Prod.fst).eraseDups.length != p.outputs.length
+
+/-- A field whose name contains `.`, as `C.f`, the offender of `fieldsDotFree`. -/
+def dottedField? (Γ : UnorderedProgram) : Option String :=
+  Γ.composites.findSome? fun c =>
+    (c.fields.find? fun d => d.name.toList.contains '.').map fun d => s!"{c.name}.{d.name}"
+
+/-- A constrained type whose constraint reads a variable other than its binder, the offender of
+`constraintsClosed`. -/
+def openConstraint? (Γ : UnorderedProgram) : Option ConstrainedDecl :=
+  Γ.constrained.find? fun c =>
+    !(HasFvars.getFvars (P := Core.Expression) c.constraint).all (·.name == c.binder.name)
+
+/-- No parameter of a procedure and no global has the prefix `old `, the prefix of the names under
+which a postcondition reads entry values (`Core.CoreIdent.mkOld`): such a variable would be read as
+the entry value of another. Core refuses a local that shadows an `old` binding
+(`initsNotHeaderB`). The refusal is a contract with the front ends, as for `reservedName`. -/
+def paramsOldClean (Γ : UnorderedProgram) : Bool := (oldParam? Γ).isNone
+
+/-- Every procedure has distinct inputs and distinct outputs, as Core requires of a procedure's
+formals: the free postcondition that an output of a reference type holds a reference reads the
+output's value. -/
+def paramsDistinct (Γ : UnorderedProgram) : Bool := (dupParams? Γ).isNone
+
+/-- No field name contains `.`, so that the name `C.f` of a field constant determines the
+composite `C` and the field `f`, and the lowering of a body determines the body. The refusal is a
+contract with the front ends, as for `reservedName`. -/
+def fieldsDotFree (Γ : UnorderedProgram) : Bool := (dottedField? Γ).isNone
+
+/-- The constraint of each constrained type reads no variable but its binder, so that a check of
+the constraint on a value reads only the variables of the value, as the lowering of a field write
+puts such a check into the body. -/
+def constraintsClosed (Γ : UnorderedProgram) : Bool := (openConstraint? Γ).isNone
+
+/-- The refusal of a body that fails `refVarsTyped`, `namesTyped` or `callsTyped`: the first
+procedure whose body fails one, and the check it fails. -/
+def bodyCheckError (Γ : UnorderedProgram) : String :=
+  let err := Γ.procedures.findSome? fun p => p.body.bind fun b =>
+    if !refVarsTyped Γ p b then
+      some s!"'{p.name}': a variable that holds a reference is declared at a type that does not \
+        erase to `Ref`"
+    else if !namesTyped Γ p b then some s!"'{p.name}': a variable is bound at two types"
+    else if !callsTyped Γ p b then some s!"'{p.name}': a call is not well typed"
+    else none
+  err.getD "a body is not well typed"
+
+/-- The refusal of a program that fails `paramsOldClean`, `paramsDistinct`, `fieldsDotFree` or
+`constraintsClosed`: the first check it fails, with the offending declaration. -/
+def declCheckError (Γ : UnorderedProgram) : String :=
+  match oldParam? Γ, dupParams? Γ, dottedField? Γ, openConstraint? Γ with
+  | some (x, _), _, _, _ => s!"the parameter or global '{x.name}' has the prefix `old `"
+  | none, some p, _, _ => s!"'{p.name}': two inputs or two outputs have the same name"
+  | none, none, some f, _ => s!"the name of the field '{f}' contains `.`"
+  | none, none, none, some c =>
+    s!"the constraint of '{c.name}' reads a variable other than its binder"
+  | none, none, none, none => "a declaration is refused"
+
+/-- The commands the pass appends to the global initialization: `$heap` gets an arbitrary value,
+and then each global of a type that erases to `Ref` without an initial value is assumed `Null` or
+allocated in it, as the relation's initial stores are (`SafeEntry`), so the output justifies the
+free contracts of its procedures. -/
+def heapInit (Γ : UnorderedProgram) : List (Cmd Core.Expression) :=
+  .init (ident heapVar) (mono heapTy) .nondet .empty :: Γ.globalInit.filterMap fun
+    | .init x ty .nondet md =>
+      if isRefTy Γ ty then some (.assume "allocated" (entryAllocatedT x) md) else none
+    | _ => none
+
+def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
+  let names := programNames Γ
+  if let some n := (declaredNames Γ).find? names.contains then
+    throw s!"the program declares '{n}', a name of the heap API"
+  if let some n := (names ++ Γ.procedures.flatMap procVarNames ++ constraintVarNames Γ).find?
+      reservedName then
+    throw s!"the program uses '{n}', a name reserved for the heap"
+  if !erasureStable Γ then
+    throw "the erasure of the type of a field, of `Ref`, of `Tag` or of `bool` is \
+      not stable"
+  if !heapNewClean Γ then
+    throw "a constrained type `Ref` or `Tag`, or a global `old h`, clashes with \
+      `Heap.new`"
+  if !(Γ.procedures.all fun p => p.body.all fun b =>
+      refVarsTyped Γ p b && namesTyped Γ p b && callsTyped Γ p b) then
+    throw (bodyCheckError Γ)
+  if !(paramsOldClean Γ && paramsDistinct Γ && fieldsDotFree Γ && constraintsClosed Γ) then
+    throw (declCheckError Γ)
+  let procs ← Γ.procedures.mapM fun p => do
+    pure { p with body := ← p.body.mapM (lowerBody Γ (entryRefInputs Γ p) (refParams Γ p)) }
+  pure { Γ with
+    globals := Γ.globals ++ [(ident heapVar, mono heapTy)]
+    globalInit := Γ.globalInit ++ heapInit Γ
+    opaqueTypes := Γ.opaqueTypes ++ apiTypes
+    functions := Γ.functions ++ apiFuncs ++ fieldConsts Γ
+    procedures := procs.map (fun p => (addRefContract Γ p).addModifies [ident heapVar]) ++
+      [heapNew] }
+
+def pass : Pass := Pass.onUnordered "HeapExplicit" run
+
+/-- The program without its composites: after the heap is explicit, the later passes read
+the fields only through their constants, and the classes through their constrained types. -/
+def dropComposites : Pass := Pass.onUnordered "DropComposites" fun Γ => .ok { Γ with composites := [] }
+
+end
+
+end Cortex.HeapExplicit

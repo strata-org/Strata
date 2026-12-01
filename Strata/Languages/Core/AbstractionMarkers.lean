@@ -57,9 +57,13 @@ def insertLoopInvAssumePrefix : String := "$__insertLoopInvAssume_"
     of its negation around the arbitrary iteration. -/
 def loopElimAssumePrefix : String := "$__loopElimAssume_"
 
+/-- Common prefix of the labels CFG loop elimination generates: its invariant checks, its blocks
+    and its markers, in the `$__` namespace reserved for generated names. -/
+@[expose] def CFGLoopElim.cfgLoopElimPrefix : String := "$__cfgLoopElim"
+
 /-- Label prefix of the marker assumptions of CFG loop elimination: the assumptions of its cut of
     each loop, before and after the havoc of the loop's variables. -/
-def CFGLoopElim.cfgLoopElimAssumePrefix : String := "$__cfgLoopElimAssume_"
+def CFGLoopElim.cfgLoopElimAssumePrefix : String := CFGLoopElim.cfgLoopElimPrefix ++ "Assume_"
 
 /-- Label prefix of the marker assumptions of a front end's modelling of code that Strata does not
     see: the assumption `true` that a front end places right after a call to a procedure without a

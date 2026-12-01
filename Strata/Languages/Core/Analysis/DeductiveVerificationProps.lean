@@ -10,7 +10,7 @@ public import Strata.Languages.Core.Analysis.ProcedureCorrectnessProps
 public import Strata.DL.Imperative.Analysis.DeductiveVerificationProps
 public import Strata.DL.Imperative.Analysis.DefinitionsProps
 public import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
-import Strata.Languages.Core.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Lambda.LExprDenoteEvalProps
 import Strata.DL.Lambda.Denote.LExprAnnotated
 import Strata.DL.Lambda.LExprWFProps
@@ -166,7 +166,7 @@ theorem PhaseOverapproximatesFrom.preservesDeductiveVerification
 theorem declFormulasTyped_eval_isSome {d : Decl} (h : declFormulasTyped d = Bool.true)
     (f : Expression.Factory) (σ : CoreStore) {e : Expression.Expr} (he : e ∈ declFormulas d) :
     (Expression.eval f σ e).isSome := by
-  have he' := List.all_eq_true.mp h e he
+  have he' := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp h).1 e he
   simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at he'
   obtain ⟨hfv, hty⟩ := he'
   have hT : (e.annotateFvars (Lambda.ValStore.ann (T := CoreLParams) σ)).HasTypeA [] .bool := by

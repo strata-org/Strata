@@ -9,6 +9,7 @@ public import Strata.Languages.Core.SymExec
 public import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 public import Strata.DL.Lambda.Denote.Assumptions
 public import Strata.DL.Imperative.InterpreterCFG
+import Strata.DL.Lambda.LExprProps
 import all Strata.DL.Imperative.InterpreterCFG
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.Denote.Assumptions
@@ -17,15 +18,29 @@ import all Strata.DL.Imperative.Interpreter
 /-! # Properties of `Core.SymExec`
 
 * `choosePrefix_fresh`: symbols never collide with the procedure's own names.
+* `choosePrefix_startsWith`: the chosen prefix starts with the base it was chosen from.
 * `symEval_denote`: `symEval`'s result has the type and denotation of its input.
 * `symEval_agrees_concrete`: `symEval` and the concrete evaluator agree up to denotation.
-* `forkBranch_outcomes`: every outcome of `branch` extends the path condition by `g` or its
-  negation, or keeps it when it decides `g`; at most two outcomes.
+* `forkBranch_outcomes`: every outcome of `branch` extends the path condition by the guard it
+  records, `g` over the path's named values (`st.memo.rewrite g`), or its negation, or keeps it
+  when it decides that guard; at most two outcomes.
 * `forkBranch_fork`: an undecided guard gives exactly the two branches.
 * `forkBranch_model`: a model that satisfies the path condition agrees with some outcome of the
-  fork, and every outcome it agrees with is the branch its guard takes under that model.
+  fork, and every outcome it agrees with is the branch the recorded guard takes under that model.
 * `proj_stepInterp`: a `ForkM` step filtered by a model is a step of the deterministic run.
 * `proj_stepInterpCFG`: the same for a step of a CFG.
+* `nameValue_spec`: naming an assigned value keeps it, reuses the symbol the path's memo records
+  for an equal value, or returns the `next`-th symbol of the run's prefix and defines it as the
+  value in the path's definitions.
+* `nameValue_pc_next`: naming keeps the path condition and never moves the counter back.
+* `MemoSound`, `nameValue_memoSound`, `nameValue_defined`: the memo invariant (every memo entry
+  is a definition of the path) holds of the empty memo and is kept by naming; under it, the
+  symbol naming returns is defined on the path as a value equal to the assigned one up to
+  metadata.
+* `Memo.rewrite_replaced` (with `MemoSound.findValue?`, `Memo.rewriteAt_replaced`,
+  `Memo.rewriteGo_replaced`): under the memo invariant, recording a guard or assumption over the
+  path's named values only replaces subterms by symbols the path defines as those subterms up
+  to metadata (`Replaced`).
 -/
 
 namespace Core.SymExec
@@ -97,6 +112,30 @@ theorem choosePrefix_fresh (names : List String) (base : String := defaultSymPre
     ∀ n ∈ names, n.startsWith (choosePrefix names base) = false := by
   unfold choosePrefix
   exact choosePrefix_go_fresh names _ (length_le_foldl_max names 0) _ _ (by omega)
+
+/-- `choosePrefix.go` only lengthens its candidate, so the result starts with any prefix the
+    candidate started with. -/
+private theorem choosePrefix_go_startsWith (names : List String) (base : String) :
+    ∀ (k : Nat) (p : String), p.startsWith base = true →
+      (choosePrefix.go names k p).startsWith base = true
+  | 0, p, h => by simpa only [choosePrefix.go] using h
+  | k + 1, p, h => by
+    unfold choosePrefix.go
+    split
+    · refine choosePrefix_go_startsWith names base k _ ?_
+      rw [String.startsWith_string_iff] at h ⊢
+      rw [String.toList_append]
+      exact h.trans (List.prefix_append _ _)
+    · exact h
+
+/-- `choosePrefix names base` starts with `base`: a symbol's name starts with the default prefix
+    it was chosen from. -/
+theorem choosePrefix_startsWith (names : List String) (base : String := defaultSymPrefix) :
+    (choosePrefix names base).startsWith base = true := by
+  unfold choosePrefix
+  refine choosePrefix_go_startsWith names base _ base ?_
+  rw [String.startsWith_string_iff]
+  exact List.prefix_refl _
 
 /-! ## The symbolic evaluator -/
 
@@ -179,13 +218,15 @@ abbrev forkBranch (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore
     (g : Expression.Expr) : ForkM Bool :=
   @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) inferInstance F σ g
 
-/-- The three cases of `forkBranch`, spelled out: a path condition that already contains `g`
-    takes the then-branch alone, one that refutes `g` takes the else-branch alone, and
-    otherwise the path forks into both, the path condition growing by `g` or by `negate g`.
-    Rewriting with it turns a goal about one `branch` step into these cases. -/
+/-- The three cases of `forkBranch`, spelled out for the guard it records, `g` over the path's
+    named values (`st.memo.rewrite g`, written `g'` here): a path condition that already
+    contains `g'` takes the then-branch alone, one that refutes `g'` takes the else-branch
+    alone, and otherwise the path forks into both, the path condition growing by `g'` or by
+    `negate g'`. Rewriting with it turns a goal about one `branch` step into these cases. -/
 private theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
     (σ : RStore Expression) (g : Expression.Expr) (cfg : ExploreCfg) (st : PathState) :
     forkBranch c F σ g cfg st =
+      let g := st.memo.rewrite g
       if pcContains (pcExprs st.pc) g then [(.ok true, st)]
       else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
       else
@@ -202,12 +243,14 @@ def BranchOutcome (st : PathState) (g : Expression.Expr) (o : Out Bool × PathSt
   (∃ l, o = (.ok false, { st with pc := (l, negate g) :: st.pc })) ∨
   (pcRefutes (pcExprs st.pc) g = true ∧ o = (.ok false, st))
 
-/-- Every outcome of `branch` has the shape `BranchOutcome`, and there are at most two. -/
+/-- Every outcome of `branch` has the shape `BranchOutcome` for the guard it records
+    (`st.memo.rewrite g`), and there are at most two. -/
 theorem forkBranch_outcomes (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
     (σ : RStore Expression) (g : Expression.Expr) (cfg : ExploreCfg) (st : PathState) :
-    (∀ o ∈ forkBranch c F σ g cfg st, BranchOutcome st g o) ∧
+    (∀ o ∈ forkBranch c F σ g cfg st, BranchOutcome st (st.memo.rewrite g) o) ∧
       (forkBranch c F σ g cfg st).length ≤ 2 := by
   rw [forkBranch_eq]
+  generalize st.memo.rewrite g = g
   by_cases h1 : pcContains (pcExprs st.pc) g = true
   · simp only [h1, ite_true, List.mem_singleton, forall_eq, List.length_singleton]
     exact ⟨Or.inr (Or.inl ⟨h1, rfl⟩), by omega⟩
@@ -219,14 +262,16 @@ theorem forkBranch_outcomes (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
         forall_eq_or_imp, forall_eq, List.length_cons, List.length_nil]
       exact ⟨⟨Or.inl ⟨_, rfl⟩, Or.inr (Or.inr (Or.inl ⟨_, rfl⟩))⟩, by omega⟩
 
-/-- If the path condition neither contains nor refutes `g`, `branch` has exactly two outcomes:
-    the then-branch under `g` and the else-branch under `negate g`. -/
+/-- If the path condition neither contains nor refutes the guard `branch` records,
+    `g' := st.memo.rewrite g`, it has exactly two outcomes: the then-branch under `g'` and the
+    else-branch under `negate g'`. -/
 theorem forkBranch_fork (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
     (g : Expression.Expr) (cfg : ExploreCfg) (st : PathState)
-    (h1 : pcContains (pcExprs st.pc) g = false) (h2 : pcRefutes (pcExprs st.pc) g = false) :
+    (h1 : pcContains (pcExprs st.pc) (st.memo.rewrite g) = false)
+    (h2 : pcRefutes (pcExprs st.pc) (st.memo.rewrite g) = false) :
     ∃ lt lf, forkBranch c F σ g cfg st =
-      [(.ok true, { st with pc := (lt, g) :: st.pc }),
-       (.ok false, { st with pc := (lf, negate g) :: st.pc })] := by
+      [(.ok true, { st with pc := (lt, st.memo.rewrite g) :: st.pc }),
+       (.ok false, { st with pc := (lf, negate (st.memo.rewrite g)) :: st.pc })] := by
   rw [forkBranch_eq]; simp only [h1, h2, Bool.false_eq_true, ite_false]
   exact ⟨_, _, rfl⟩
 
@@ -263,33 +308,37 @@ private theorem not_holds_of_refutes {holds : Expression.Expr → Prop} {st : Pa
 
 /-- A model that satisfies the path condition, whose truth predicate respects `negate` and
     ignores source locations (`LocInsensitive`), agrees with some outcome of the fork, and
-    every outcome it agrees with takes the branch its guard takes under that model. -/
+    every outcome it agrees with takes the branch the recorded guard (`st.memo.rewrite g`, the
+    guard over the path's named values) takes under that model. That the recorded guard has the
+    truth of `g` under a model giving each named value's symbol its value is what a semantic
+    counterpart of `Memo.rewrite_replaced` would give; it is not proved. -/
 theorem forkBranch_model (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
     (g : Expression.Expr) (cfg : ExploreCfg) (st : PathState) (holds : Expression.Expr → Prop)
     [DecidablePred holds] (hloc : LocInsensitive holds) (hn : NegSound holds)
     (hpc : PCHolds holds st) :
-    (∀ o ∈ forkBranch c F σ g cfg st, PCHolds holds o.2 → o.1 = .ok (decide (holds g))) ∧
+    (∀ o ∈ forkBranch c F σ g cfg st, PCHolds holds o.2 →
+      o.1 = .ok (decide (holds (st.memo.rewrite g)))) ∧
     (∃ o ∈ forkBranch c F σ g cfg st, PCHolds holds o.2) := by
   constructor
   · intro o ho hpo
     rcases (forkBranch_outcomes c F σ g cfg st).1 o ho with
       ⟨l, he⟩ | ⟨h, he⟩ | ⟨l, he⟩ | ⟨h, he⟩ <;> subst he
-    · have : holds g := hpo (l, g) (List.mem_cons_self ..)
+    · have : holds (st.memo.rewrite g) := hpo (l, _) (List.mem_cons_self ..)
       simp [this]
     · simp [holds_of_contains hloc hpc h]
-    · have : holds (negate g) := hpo (l, negate g) (List.mem_cons_self ..)
-      simp [(hn g).1 this]
+    · have : holds (negate (st.memo.rewrite g)) := hpo (l, _) (List.mem_cons_self ..)
+      simp [(hn _).1 this]
     · simp [not_holds_of_refutes hloc hn hpc h]
-  · by_cases h1 : pcContains (pcExprs st.pc) g = true
+  · by_cases h1 : pcContains (pcExprs st.pc) (st.memo.rewrite g) = true
     · refine ⟨(.ok true, st), ?_, hpc⟩
       rw [forkBranch_eq]; simp [h1]
-    · by_cases h2 : pcRefutes (pcExprs st.pc) g = true
+    · by_cases h2 : pcRefutes (pcExprs st.pc) (st.memo.rewrite g) = true
       · refine ⟨(.ok false, st), ?_, hpc⟩
         rw [forkBranch_eq]; simp [h1, h2]
       · obtain ⟨lt, lf, he⟩ :=
           forkBranch_fork c F σ g cfg st (by simpa using h1) (by simpa using h2)
         rw [he]
-        by_cases hg : holds g
+        by_cases hg : holds (st.memo.rewrite g)
         · refine ⟨_, List.mem_cons_self .., ?_⟩
           intro p hp
           rcases List.mem_cons.1 hp with rfl | hp
@@ -298,7 +347,7 @@ theorem forkBranch_model (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ :
         · refine ⟨_, List.mem_cons_of_mem _ (List.mem_cons_self ..), ?_⟩
           intro p hp
           rcases List.mem_cons.1 hp with rfl | hp
-          · exact (hn g).2 hg
+          · exact (hn _).2 hg
           · exact hpc p hp
 
 /-! ## The run filtered by a model
@@ -571,6 +620,7 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
       (@InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g) := by
   have he : ∀ cfg st, @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g
       cfg st =
+      let g := st.memo.rewrite g
       if pcContains (pcExprs st.pc) g then [(.ok true, st)]
       else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
       else
@@ -581,6 +631,7 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
   constructor
   · intro cfg st o ho hp
     rw [he] at ho
+    simp only at ho
     split at ho
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho; subst ho; exact hp
     · split at ho
@@ -589,6 +640,7 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
         rcases ho with rfl | rfl <;> exact fun q hq => hp q (List.mem_cons_of_mem _ hq)
   · intro cfg st
     rw [he]
+    simp only
     split
     · simp
     · split
@@ -596,7 +648,7 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
       · simp only [List.pairwise_cons, List.mem_cons, or_false, forall_eq,
           List.not_mem_nil, false_imp_iff, implies_true, List.Pairwise.nil, and_true]
         rintro ⟨h1, h2⟩
-        exact hn g (h2 _ (List.mem_cons_self ..)) (h1 _ (List.mem_cons_self ..))
+        exact hn _ (h2 _ (List.mem_cons_self ..)) (h1 _ (List.mem_cons_self ..))
 
 /-- `choose` has one outcome and leaves the path condition. -/
 private theorem extendsPcOneConsistent_choose (c : ExploreCfg) (name : String)
@@ -648,7 +700,7 @@ private theorem extendsPcOneConsistent_emit (c : ExploreCfg) (name : String)
     extendsPcOneConsistent_single fun cfg st => ⟨_, rfl, fun h p hp => h p hp⟩
   have hAss : ∀ l cnd, ExtendsPcOneConsistent holds (assumeCond l cnd) := fun l cnd =>
     extendsPcOneConsistent_single fun cfg st => by
-    unfold assumeCond; split
+    unfold assumeCond; simp only; split
     · exact ⟨_, rfl, id⟩
     · exact ⟨_, rfl, fun h p hp => h p (List.mem_cons_of_mem _ hp)⟩
   cases ev with
@@ -664,6 +716,18 @@ private theorem extendsPcOneConsistent_forM {α : Type} (f : α → ForkM PUnit)
   | [] => extendsPcOneConsistent_pure _
   | a :: as => extendsPcOneConsistent_bind (hf a) fun _ => extendsPcOneConsistent_forM f hf as
 
+/-- Naming an assigned value (`nameValue`) has one outcome and leaves the path condition. -/
+private theorem extendsPcOneConsistent_nameValue (x : CoreIdent) (v : Expression.Expr) :
+    ExtendsPcOneConsistent holds (nameValue x v) :=
+  extendsPcOneConsistent_single fun cfg st => by
+    unfold nameValue; split
+    · split
+      · exact ⟨_, rfl, id⟩
+      · split
+        · exact ⟨_, rfl, id⟩
+        · exact ⟨_, rfl, id⟩
+    · exact ⟨_, rfl, id⟩
+
 /-- Every command step of `symStepCmd` only extends the path condition and has at most one
     consistent outcome. -/
 private theorem extendsPcOneConsistent_symStepCmd (c : ExploreCfg) (fuel : Nat)
@@ -676,7 +740,15 @@ private theorem extendsPcOneConsistent_symStepCmd (c : ExploreCfg) (fuel : Nat)
     show ExtendsPcOneConsistent holds (stepBase c fuel env base >>= fun store => pure _)
     refine extendsPcOneConsistent_bind ?_ fun _ => extendsPcOneConsistent_pure _
     letI := forkEffects c (havocName base)
-    unfold stepBase stepBaseCmdStore
+    unfold stepBase
+    refine extendsPcOneConsistent_bind ?_ fun store => ?_
+    case refine_2 =>
+      dsimp only
+      repeat' (first
+        | exact extendsPcOneConsistent_pure _
+        | refine extendsPcOneConsistent_bind (extendsPcOneConsistent_nameValue _ _) fun _ => ?_
+        | (split <;> try dsimp only))
+    unfold stepBaseCmdStore
     dsimp only
     repeat' (first
       | exact extendsPcOneConsistent_pure _
@@ -853,6 +925,215 @@ theorem proj_stepInterpCFG (c : ExploreCfg)
   (filtersTo_stepInterpCFG c hn fuel k).2
 
 end Filter
+
+/-! ## Naming assigned values -/
+
+/-- `nameValue` keeps the value and the state; or returns the symbol `t` of the variable's
+    recorded type `ty` that the path's memo records for a value equal to the value up to
+    metadata, keeping the state; or returns the symbol `mkSym cfg.pre st.next ty x` of that type,
+    counted from the path's counter `next` (which moves on by one) under the run's symbol prefix
+    `pre`, adds its definition and records it in the memo. The path condition and every other
+    field stay. So a definition's symbol is a symbol of the run, drawn from the same counter as
+    the inputs' and the havocs'. -/
+theorem nameValue_spec (x : CoreIdent) (v : Expression.Expr) (cfg : ExploreCfg)
+    (st : PathState) :
+    nameValue x v cfg st = [(.ok v, st)] ∨
+      (∃ ty t, st.types[x]? = some ty ∧ st.memo.find? ty v = some t ∧
+        nameValue x v cfg st = [(.ok t, st)]) ∨
+      ∃ ty, st.types[x]? = some ty ∧ st.memo.find? ty v = none ∧
+        nameValue x v cfg st = [(.ok (mkSym cfg.pre st.next ty x.name),
+          { st with next := st.next + 1,
+                    defs := { sym := mkSym cfg.pre st.next ty x.name, value := v,
+                              idx := st.next } :: st.defs,
+                    memo := st.memo.insert ty v (mkSym cfg.pre st.next ty x.name) })] := by
+  unfold nameValue
+  split
+  · rename_i ty hty
+    split
+    · exact .inl rfl
+    · split
+      · rename_i t ht
+        exact .inr (.inl ⟨ty, t, hty, ht, rfl⟩)
+      · rename_i ht
+        exact .inr (.inr ⟨ty, hty, ht, rfl⟩)
+  · exact .inl rfl
+
+/-- Every outcome of `nameValue` keeps the path condition and does not move the counter back. -/
+theorem nameValue_pc_next (x : CoreIdent) (v : Expression.Expr) (cfg : ExploreCfg)
+    (st : PathState) : ∀ o ∈ nameValue x v cfg st, o.2.pc = st.pc ∧ st.next ≤ o.2.next := by
+  intro o ho
+  rcases nameValue_spec x v cfg st with h | ⟨_, _, -, -, h⟩ | ⟨_, -, -, h⟩ <;> rw [h] at ho <;>
+    simp only [List.mem_singleton] at ho <;> subst ho <;> simp
+
+/-! ## The memo of named values -/
+
+/-- **The memo invariant**: every entry of the memo `m` is the type, value and symbol of a
+    definition in `defs`, so a symbol the memo returns is declared on the path. -/
+def MemoSound (m : Memo) (defs : List Def) : Prop :=
+  ∀ h ty v t, (ty, v, t) ∈ m.getD h [] → ∃ i, ({ sym := t, value := v, idx := i } : Def) ∈ defs
+
+/-- The empty memo satisfies the memo invariant. -/
+theorem MemoSound.empty (defs : List Def) : MemoSound {} defs := by
+  intro h ty v t hm
+  simp [Std.TreeMap.getD_emptyc] at hm
+
+/-- The memo invariant holds for more definitions. -/
+theorem MemoSound.mono {m : Memo} {ds ds' : List Def} (h : MemoSound m ds)
+    (hsub : ∀ d ∈ ds, d ∈ ds') : MemoSound m ds' := fun k ty v t hm =>
+  (h k ty v t hm).imp fun _ hd => hsub _ hd
+
+/-- Recording the symbol of a definition keeps the memo invariant. -/
+private theorem MemoSound.insert {m : Memo} {defs : List Def} {ty : LMonoTy} {v t : Expression.Expr}
+    (h : MemoSound m defs) (hd : ∃ i, ({ sym := t, value := v, idx := i } : Def) ∈ defs) :
+    MemoSound (m.insert ty v t) defs := by
+  intro k ty' v' t' hm
+  simp only [Memo.insert, Std.TreeMap.getD_insert] at hm
+  split at hm
+  · rcases List.mem_cons.mp hm with he | hm
+    · cases he; exact hd
+    · exact h _ _ _ _ hm
+  · exact h _ _ _ _ hm
+
+/-- Recording a definition of `defs` keeps the memo invariant. -/
+private theorem MemoSound.insertDef {m : Memo} {defs : List Def} {d : Def} (h : MemoSound m defs)
+    (hd : d ∈ defs) : MemoSound (m.insertDef d) defs := by
+  unfold Memo.insertDef
+  split
+  · rename_i _ _ _ hs
+    exact h.insert ⟨d.idx, by cases d; simp only at hs; subst hs; exact hd⟩
+  · exact h
+
+/-- Recording definitions of `defs` keeps the memo invariant. -/
+theorem MemoSound.foldl_insertDef {m : Memo} {defs : List Def} (h : MemoSound m defs) :
+    ∀ {l : List Def}, (∀ d ∈ l, d ∈ defs) → MemoSound (l.foldl Memo.insertDef m) defs
+  | [], _ => h
+  | d :: l, hl => by
+    simp only [List.foldl_cons]
+    exact (h.insertDef (hl d List.mem_cons_self)).foldl_insertDef
+      fun d' hd' => hl d' (List.mem_cons_of_mem _ hd')
+
+/-- Under the memo invariant, a symbol the memo returns for `v` is defined in `defs` as a value
+    equal to `v` up to metadata. -/
+private theorem MemoSound.find? {m : Memo} {defs : List Def} {ty : LMonoTy} {v t : Expression.Expr}
+    (h : MemoSound m defs) (hf : m.find? ty v = some t) :
+    ∃ v' i, ({ sym := t, value := v', idx := i } : Def) ∈ defs ∧
+      v'.beqIgnoringMetadataFast v = true := by
+  unfold Memo.find? at hf
+  obtain ⟨⟨ty', v', t'⟩, hfind, rfl⟩ := Option.map_eq_some_iff.mp hf
+  have hmem := List.mem_of_find?_eq_some hfind
+  have hp := List.find?_some hfind
+  simp only [Bool.and_eq_true] at hp
+  obtain ⟨i, hi⟩ := h _ _ _ _ hmem
+  exact ⟨v', i, hi, hp.2⟩
+
+/-- Under the memo invariant, a symbol the memo returns for `v` whatever its type
+    (`Memo.findValue?`) is defined in `defs` as a value equal to `v` up to metadata. -/
+theorem MemoSound.findValue? {m : Memo} {defs : List Def} {h : UInt64} {v t : Expression.Expr}
+    (hm : MemoSound m defs) (hf : m.findValue? h v = some t) :
+    ∃ v' i, ({ sym := t, value := v', idx := i } : Def) ∈ defs ∧
+      v'.beqIgnoringMetadataFast v = true := by
+  unfold Memo.findValue? at hf
+  obtain ⟨⟨ty', v', t'⟩, hfind, rfl⟩ := Option.map_eq_some_iff.mp hf
+  have hp := List.find?_some hfind
+  obtain ⟨i, hi⟩ := hm _ _ _ _ (List.mem_of_find?_eq_some hfind)
+  exact ⟨v', i, hi, hp⟩
+
+/-- `e'` is `e` with subterms replaced by symbols of `defs`, each defined as a value equal up to
+    metadata to the subterm it replaces, after its own subterms were replaced
+    (`Memo.rewrite_replaced`). Under a model giving each such symbol its definition's value, `e'`
+    would denote what `e` does; that is not proved, and would also need each symbol to be
+    annotated with its value's type. -/
+inductive Replaced (defs : List Def) : Expression.Expr → Expression.Expr → Prop
+  | refl (e : Expression.Expr) : Replaced defs e e
+  | sym {e e' t : Expression.Expr} : Replaced defs e e' →
+      (∃ v i, ({ sym := t, value := v, idx := i } : Def) ∈ defs ∧
+        v.beqIgnoringMetadataFast e' = true) → Replaced defs e t
+  | app {md f f' a a'} : Replaced defs f f' → Replaced defs a a' →
+      Replaced defs (.app md f a) (.app md f' a')
+  | ite {md c c' t t' f f'} : Replaced defs c c' → Replaced defs t t' → Replaced defs f f' →
+      Replaced defs (.ite md c t f) (.ite md c' t' f')
+  | eq {md x x' y y'} : Replaced defs x x' → Replaced defs y y' →
+      Replaced defs (.eq md x y) (.eq md x' y')
+
+/-- Under the memo invariant, one node of the rewrite (`Memo.rewriteAt`) yields the node with
+    subterms replaced by symbols the path defines as those subterms (`Replaced`), given that its
+    children were: a symbol the memo returns for the node is defined in `defs` as a value equal
+    to it up to metadata. -/
+theorem Memo.rewriteAt_replaced {m : Memo} {defs : List Def} (hm : MemoSound m defs)
+    {h h' : UInt64} {e e' : Expression.Expr} {changed : Bool} (hr : Replaced defs e e') :
+    Replaced defs e (m.rewriteAt h h' e e' changed).2.2.1 := by
+  unfold Memo.rewriteAt
+  split
+  · rename_i t ht
+    simp only [HOrElse.hOrElse, OrElse.orElse, Option.orElse] at ht
+    cases changed
+    · simp only [Bool.false_eq_true, ite_false] at ht
+      exact .sym (.refl e) (hm.findValue? ht)
+    · simp only [ite_true] at ht
+      cases hf' : m.findValue? h' e' with
+      | some t' =>
+        rw [hf'] at ht; cases ht
+        exact .sym hr (hm.findValue? hf')
+      | none =>
+        rw [hf'] at ht
+        exact .sym (.refl e) (hm.findValue? ht)
+  · cases changed
+    · exact .refl e
+    · exact hr
+
+/-- Under the memo invariant, rewriting a term bottom-up over the memo (`Memo.rewriteGo`) yields
+    the term with subterms replaced by symbols the path defines as those subterms, up to
+    metadata (`Replaced`). -/
+theorem Memo.rewriteGo_replaced {m : Memo} {defs : List Def} (hm : MemoSound m defs) :
+    ∀ e : Expression.Expr, Replaced defs e (m.rewriteGo e).2.2.1
+  | .app md f a => by
+    unfold Memo.rewriteGo
+    exact Memo.rewriteAt_replaced hm (.app (m.rewriteGo_replaced hm f) (m.rewriteGo_replaced hm a))
+  | .ite md c t f => by
+    unfold Memo.rewriteGo
+    exact Memo.rewriteAt_replaced hm (.ite (m.rewriteGo_replaced hm c)
+      (m.rewriteGo_replaced hm t) (m.rewriteGo_replaced hm f))
+  | .eq md x y => by
+    unfold Memo.rewriteGo
+    exact Memo.rewriteAt_replaced hm (.eq (m.rewriteGo_replaced hm x) (m.rewriteGo_replaced hm y))
+  | .const .. | .op .. | .bvar .. | .fvar .. | .abs .. | .quant .. => by
+    unfold Memo.rewriteGo; exact .refl _
+
+/-- Under the memo invariant, rewriting over the path's named values only replaces subterms by
+    symbols the path defines as those subterms (up to metadata). -/
+theorem Memo.rewrite_replaced {m : Memo} {defs : List Def} (hm : MemoSound m defs)
+    (e : Expression.Expr) : Replaced defs e (m.rewrite e) := by
+  unfold Memo.rewrite
+  split
+  · exact .refl e
+  · exact m.rewriteGo_replaced hm e
+
+/-- `nameValue` keeps the memo invariant. -/
+theorem nameValue_memoSound (x : CoreIdent) (v : Expression.Expr) (cfg : ExploreCfg)
+    (st : PathState) (h : MemoSound st.memo st.defs) :
+    ∀ o ∈ nameValue x v cfg st, MemoSound o.2.memo o.2.defs := by
+  intro o ho
+  rcases nameValue_spec x v cfg st with hn | ⟨_, _, -, -, hn⟩ | ⟨ty, -, -, hn⟩ <;>
+    rw [hn] at ho <;> simp only [List.mem_singleton] at ho <;> subst ho
+  · exact h
+  · exact h
+  · exact (h.mono fun d hd => List.mem_cons_of_mem _ hd).insert ⟨_, List.mem_cons_self⟩
+
+/-- Under the memo invariant, the symbol `nameValue` returns for a value it does not keep is
+    defined on the resulting path as a value equal to it up to metadata: a reused symbol by an
+    existing definition, a fresh one by the new one. -/
+theorem nameValue_defined (x : CoreIdent) (v : Expression.Expr) (cfg : ExploreCfg)
+    (st : PathState) (h : MemoSound st.memo st.defs) :
+    ∀ o ∈ nameValue x v cfg st, o.1 = .ok v ∨ ∃ t v' i, o.1 = .ok t ∧
+      ({ sym := t, value := v', idx := i } : Def) ∈ o.2.defs ∧
+      v'.beqIgnoringMetadataFast v = true := by
+  intro o ho
+  rcases nameValue_spec x v cfg st with hn | ⟨_, t, -, hf, hn⟩ | ⟨ty, -, -, hn⟩ <;>
+    rw [hn] at ho <;> simp only [List.mem_singleton] at ho <;> subst ho
+  · exact .inl rfl
+  · obtain ⟨v', i, hi, hb⟩ := h.find? hf
+    exact .inr ⟨t, v', i, rfl, hi, hb⟩
+  · exact .inr ⟨_, v, st.next, rfl, List.mem_cons_self, Lambda.LExpr.beqIgnoringMetadata_refl v⟩
 
 end -- public section
 

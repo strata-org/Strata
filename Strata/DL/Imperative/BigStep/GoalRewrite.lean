@@ -36,7 +36,13 @@ failure of the output is one of the source when the source's goals have values
 none, as folding `1 + 2` to `3` does when the operator `+` carries no type annotation,
 turning a stuck assertion into a failing one.
 
-Key definitions: `Pass`, `Pass.stmts`, `Sound`, `CmdsOk`, `EvRel`, `GoalsDefined`.
+Traces of a rewrite need correspond only up to the first assumption that fails
+(`UpToFailedAssume`), since an assertion after it claims nothing; where the source's goals have
+values (`AssertHasValues`), such a correspondence by `EvRel` carries validity back
+(`UpToFailedAssumeValued`).
+
+Key definitions: `Pass`, `Pass.stmts`, `Sound`, `CmdsOk`, `EvRel`, `GoalsDefined`,
+`UpToFailedAssume`, `AssertHasValues`, `UpToFailedAssumeValued`, `AssertFails`.
 The theorems are in `GoalRewriteProps`. -/
 
 namespace Imperative
@@ -109,6 +115,34 @@ variable [HasBool P] [HasFvar P]
 
 /-- Every assumption of the trace holds (evaluates to `true`). -/
 abbrev AssumeOk (evs : List (Event P)) : Prop := Trace.AssumptionsHold P evalInterp () evs
+
+/-- The trace `t₂` corresponds to `t₁` event for event by `R` up to the first assumption of
+    `t₁` that fails: each prefix of `t₁` whose assumptions hold corresponds to the prefix of
+    `t₂` of the same length. An assertion after an assumption that fails claims nothing, as
+    validity reads an assertion only where the assumptions before it hold, so `t₂` need not
+    follow `t₁` there. -/
+@[expose] def UpToFailedAssume (R : Event P → Event P → Prop) (t₁ t₂ : List (Event P)) : Prop :=
+  ∀ n, AssumeOk (t₁.take n) → List.Rel₂ R (t₁.take n) (t₂.take n)
+
+/-- Every occurrence of the assertion `aid` in the trace `t` that is reached with the
+    assumptions before it holding has a goal with a value. -/
+@[expose] def AssertHasValues (aid : AssertId P) (t : List (Event P)) : Prop :=
+  ∀ pre a post, t = pre ++ .assert a :: post → a.label = aid.label → a.metadata = aid.md →
+    AssumeOk pre → ∃ v, P.eval a.factory a.store a.expr = some v
+
+/-- The trace `t` shows the assertion `aid` failing: an occurrence of it, reached with the
+    assumptions before it holding, has a goal that evaluates to `false`. -/
+@[expose] def AssertFails (aid : AssertId P) (t : List (Event P)) : Prop :=
+  ∃ pre a post, t = pre ++ .assert a :: post ∧ a.label = aid.label ∧ a.metadata = aid.md ∧
+    AssumeOk pre ∧ P.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory)
+
+/-- `UpToFailedAssume R t₁ t₂`, where every assertion of `t₁` reached with the assumptions
+    before it holding has a goal with a value. With `EvRel`, it carries the validity of the
+    assertions of `t₂` back to `t₁` (`upToFailedAssumeValued_assertionsValid`), which
+    `UpToFailedAssume EvRel` alone does not: a goal with no value may correspond to `true`. -/
+@[expose] def UpToFailedAssumeValued (R : Event P → Event P → Prop) (t₁ t₂ : List (Event P)) :
+    Prop :=
+  UpToFailedAssume R t₁ t₂ ∧ ∀ aid, AssertHasValues aid t₁
 
 /-- Every assertion or cover that a reach of `ss` from `σ` ends with has a condition with a
     value. A well-typed program has this property: its goals are Boolean expressions over

@@ -28,27 +28,27 @@ spec {
   } cfg entry {
   entry: {
     y := 0;
-    goto loopElim_pre_loop;
+    goto $__cfgLoopElim_pre_loop;
   }
   loop: {
     branch (int.lt(y, n)) goto body else goto done;
   }
   body: {
     y := int.add(y, 1);
-    goto loopElim_back_body_loop;
+    goto $__cfgLoopElim_back_body_loop;
   }
   done: {
     return;
   }
-  loopElim_pre_loop: {
-    assert [cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
+  $__cfgLoopElim_pre_loop: {
+    assert [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     havoc y;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.le(y, n);
     goto loop;
   }
-  loopElim_back_body_loop: {
-    assert [cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
+  $__cfgLoopElim_back_body_loop: {
+    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }

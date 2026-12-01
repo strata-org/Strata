@@ -143,7 +143,7 @@ info: #3
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[tupTy]]  Factory.default (fst (prod (intConst () 3) (strConst () "a")))
+  typeCheckAndPartialEval #[[tupTy]]  Factory.default (fst (prod (intConst () 3) (strConst! () "a")))
 
 /--
 info: Annotated expression:
@@ -156,7 +156,7 @@ info: #a
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[tupTy]]  Factory.default (snd (prod (intConst () 3) (strConst () "a")))
+  typeCheckAndPartialEval #[[tupTy]]  Factory.default (snd (prod (intConst () 3) (strConst! () "a")))
 
 
 /--
@@ -174,7 +174,7 @@ info: #1
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[tupTy]]  Factory.default (fst (snd (prod (strConst () "a") (prod (intConst () 1) (strConst () "b")))))
+  typeCheckAndPartialEval #[[tupTy]]  Factory.default (fst (snd (prod (strConst! () "a") (prod (intConst () 1) (strConst! () "b")))))
 
 
 -- Test 3: Polymorphic Lists
@@ -407,7 +407,7 @@ info: #7
 #eval format $
   typeCheckAndPartialEval #[[listTy], [tupTy]]  (IntBoolFactory : @Factory TestParams)
     ((LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp ()
-      [listExpr [(prod (intConst () 3) (strConst () "a")), (prod (intConst () 4) (strConst () "b"))],
+      [listExpr [(prod (intConst () 3) (strConst! () "a")), (prod (intConst () 4) (strConst! () "b"))],
       intConst () 0,
       .abs () "" .none (.abs () "" .none (.abs () "" .none
         (addOp (fst (.bvar () 2))
@@ -437,7 +437,7 @@ info: #3
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (IntBoolFactory : @Factory TestParams) (length (listExpr [strConst () "a", strConst () "b", strConst () "c"]))
+  typeCheckAndPartialEval #[[listTy]]  (IntBoolFactory : @Factory TestParams) (length (listExpr [strConst! () "a", strConst! () "b", strConst! () "c"]))
 
 
 /--

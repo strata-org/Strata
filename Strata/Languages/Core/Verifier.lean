@@ -31,6 +31,7 @@ import Strata.Transform.CallElim
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.PassiveVCGenCoreProgram
 import Strata.Transform.CommonSubexprElim
+import Strata.Transform.ContextualRewrite
 import Strata.Transform.FilterProcedures
 import Strata.Transform.FunctionInlining
 import Strata.Transform.InsertLoopInvariantAsserts
@@ -965,8 +966,8 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
             if/loop guard; run nondetElim before symbolic evaluation."
         | .cfg _ _ =>
           some s!"procedure '{proc.header.name.1}' has a CFG body; symbolic \
-            evaluation supports only structured bodies. Pass --vcgen symexec (for an \
-            acyclic one) or --vcgen usp (or uwp) to verify it."
+            evaluation supports only structured bodies. To verify it, pass `--vcgen symexec`, \
+            or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound)."
         | .abstract => none)
     | _ => none) with
   | some msg => throw (Message.fromString s!"toCoreProofObligationProgram: {msg}")
@@ -1011,10 +1012,10 @@ def wpSSAProgram (options : VerifyOptions) (program : Program)
   return (out, stats)
 
 /-- The statements for one symbolic-execution obligation: `axAssumes` (an `assume` per axiom in
-    scope, oldest first), an `assume` per path-condition entry (oldest first), then the `assert`
-    or `cover`. -/
+    scope, oldest first), the path condition and the definitions, oldest first
+    (`SymExec.newEntries`), then the `assert` or `cover`. -/
 private def symExecBlock (axAssumes : List Statement) (o : SymExec.Obl) : List Statement :=
-  axAssumes ++ SymExec.newAssumes o.pc 0 ++ [SymExec.checkStmt o]
+  axAssumes ++ SymExec.newEntries o.pc 0 o.defs 0 ++ [SymExec.checkStmt o]
 
 /-- Why a run is incomplete (`SymExec.Result.completeness`), if a path neither finished nor
     joined (it stopped, ran out of work, exited to an unmatched label, or is still running):
@@ -1435,6 +1436,13 @@ def isReachable (o : VCOutcome) : Bool :=
 def bugFindingSuccess (o : VCOutcome) : Bool :=
   o.isSatisfiable || o.passReachabilityUnknown
 
+/-- Whether a cover's outcome is reported as passed: some path reaches the cover with its
+    condition true (`isSatisfiable`), or its validity is proven and no path is shown not to reach
+    it (`isPass`, not `unreachable`), whatever the satisfiability check answered. A cover no path
+    reaches does not pass. -/
+def coverPasses (o : VCOutcome) : Bool :=
+  o.isSatisfiable || (o.isPass && !o.unreachable)
+
 /-- Failure in bug-finding mode: the assertion is always false (a definite bug),
     or the path is unreachable (dead code). -/
 def bugFindingFailure (o : VCOutcome) : Bool :=
@@ -1797,13 +1805,21 @@ def VCResult.isTimeout (vr : VCResult) : Bool :=
 def VCResult.isNotSuccess (vcResult : Core.VCResult) :=
   !Core.VCResult.isSuccess vcResult
 
-/-- Whether a result stops a run under `stopOnFirstError`: it is not a success, unless it is a
-    cover a path satisfies, which the report shows as passing. -/
-def VCResult.stopsRun (vr : VCResult) : Bool :=
-  vr.isNotSuccess && !(vr.obligation.property == .cover &&
-    match vr.outcome with
-    | .ok o => o.isSatisfiable
-    | .error _ => false)
+/-- Whether `verify` reports the result as passed in deductive mode, in its summary, its exit
+    code and its stop under `--stop-on-first-error` (which stops at the first result that does
+    not pass). An assertion passes when its validity is proven (`isSuccess`), and a cover when
+    its outcome passes (`VCOutcome.coverPasses`). In deductive mode a cover gets only the
+    satisfiability check (`checksFor`), so a satisfied cover never has a proven validity. In
+    bug-finding mode an assertion that can be true does not pass by this predicate, though its
+    line, diagnostic and SARIF level read it as passing. This predicate is for reporting only:
+    the deductive-verification verdicts read `isSuccess`, since a satisfied cover proves no
+    property. -/
+def VCResult.passes (vr : VCResult) : Bool :=
+  match vr.outcome with
+  | .ok o =>
+    if vr.obligation.property == .cover then o.coverPasses
+    else o.isPass
+  | .error _ => false
 
 /-- An obligation a run stopped at its first error did not ask (`VCResult.notChecked`). -/
 def VCResult.isNotChecked (vr : VCResult) : Bool :=
@@ -2357,8 +2373,8 @@ def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     facts `SymExec.symExecRequires` lists (built from that list, so the two cannot drift). A
     `policy` (any Lean merge policy) replaces the preset `options.symExecMode` names.
 
-    Its output declares each symbol it names a merged value with (`SymExec.newAssumes`), so it
-    establishes `noInits` only when no paths merge: under `never` and no `policy`. -/
+    Its output declares by `init`s the symbols it names merged and assigned values with
+    (`SymExec.newEntries`), so it does not establish `noInits`. -/
 def symExecPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
@@ -2373,11 +2389,8 @@ def symExecPipelinePhase
     | _, _ => "symExec"
   let p := modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
     (requires := ProgramFactSet.ofList SymExec.symExecRequires)
-    (establishes := if policy.isNone && options.symExecMode == .never then
-        factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
-                 .noProcedureContracts, .noInits]
-      else factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
-                    .noProcedureContracts])
+    (establishes := factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
+                             .noProcedureContracts])
     (preserves := factSet![.noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures,
@@ -2474,24 +2487,17 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
    simplifyPhase,
    NondetElim.nondetElimPipelinePhase]
 
-/-- Under `--vcgen symexec:per-path`, the tree size above which an expression makes common
-    subexpression elimination run (`corePipelinePhases`). Programs whose expressions stay
-    smaller go to the solver unchanged. The bound sits well above ordinary programs: in
-    Strata's test programs the largest expression before this phase has 462 nodes, apart from
-    one common-subexpression stress test (114,667). A value that copies itself, such as
-    `r := r + r`, passes it after 14 copies; without sharing, its SMT text doubles with each
-    copy. -/
-def symExecPerPathCSETreeSize : Nat := 100000
-
 /-- The full pipeline phases for program-to-program transforms: type checking, the transforms
     before VC generation, and the VC generation phases of `options.vcgen`. Under `--vcgen wp`,
     the default, these are the declaration, WP and SSA phases, the rewrite loop and beta
-    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, then common
-    subexpression elimination when paths never merge. Under `--vcgen symbolic`, they are symbolic evaluation, beta
-    reduction and common subexpression elimination; CSE runs after symbolic evaluation to
-    extract common subexpressions introduced by partial evaluation inlining; it is
-    model-preserving (a pipeline that omits it is still sound, though solver outcomes may differ
-    on individual obligations). -/
+    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, with no
+    common subexpression elimination: the explorer names large and merged values itself. Under
+    `--vcgen symbolic`, they are symbolic evaluation, beta reduction and common subexpression
+    elimination; CSE runs after symbolic evaluation to extract common subexpressions introduced
+    by partial evaluation inlining; it is model-preserving (a pipeline that omits it is still
+    sound, though solver outcomes may differ on individual obligations). Under `--vcgen symexec`
+    and `--vcgen wp`, contextual rewriting (`contextualRewritePhase`) follows `betaReduce`;
+    `--vcgen symbolic`, `usp` and `uwp` do not run it. -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
@@ -2503,18 +2509,12 @@ def corePipelinePhases
     transformPipelinePhases options moreFns
       ++ preSymbolicEvalPipelinePhases
       ++ (match options.vcgen with
-          -- Under `never`, CSE runs only on a program with an expression whose tree has more
-          -- than `symExecPerPathCSETreeSize` nodes (a value that copies itself, such as
-          -- `r := r + r` repeated). When paths can merge (`always`, `pathsAbove`) it does not
-          -- run: the explorer names each merged value at its join, and its output declares
-          -- those names, which CSE's `noInits` excludes.
-          | .symexec mode =>
-            if mode == .never then
-              [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-                commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
-                lambdaLiftPipelinePhase]
-            else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-              lambdaLiftPipelinePhase]
+          -- No CSE: the path explorer names merged values at joins and large assigned values
+          -- at assignments (`SymExec.nameValue`), so its obligations share those values by
+          -- name, and its output declares the names, which CSE's `noInits` excludes.
+          | .symexec _ =>
+            [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+              contextualRewritePhase, lambdaLiftPipelinePhase]
           | .symbolic =>
             [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
               commonSubexprElimPhase, lambdaLiftPipelinePhase]
@@ -2522,6 +2522,7 @@ def corePipelinePhases
           -- beta-reduces procedure bodies; `betaReducePipelinePhase` reduces the other
           -- declarations (function bodies, axioms).
           | .wp => wpVCGenPhases options moreFns ++ [betaReducePipelinePhase,
+                                                     contextualRewritePhase,
                                                      lambdaLiftPipelinePhase]
           | .usp | .uwp => []))
     ++ [separateVarNamesPipelinePhase]
@@ -2976,7 +2977,7 @@ private def dispatchJobsParallel (jobs : List SolverJob) (p : Program)
         resultMap.modify (·.insert idx result)
         if options.stopOnFirstError then
           match result with
-          | .ok r => if r.stopsRun then shouldStop.set true
+          | .ok r => if !r.passes then shouldStop.set true
           | .error _ => shouldStop.set true
   let numWorkers := min workers jobs.length
   -- Fork on this thread, before any worker starts, so the forks see a stable
@@ -3151,8 +3152,7 @@ definitions' bodies, and retain only those definitions. The original entry order
 every retained dependency is still emitted before its users.
 
 `generated` names the variables whose definitions may be left out, by default
-the CSE-generated ones (`pruneUnusedDefinitions` adds the path explorer's join
-symbols). -/
+the CSE-generated ones. -/
 def pruneUnusedCSEDefinitions
     (obligation : Imperative.ProofObligation Expression)
     (generated : String → Bool := isCSEDefinitionName) :
@@ -3170,16 +3170,14 @@ def pruneUnusedCSEDefinitions
     { obligation with assumptions }
 
 /-- Whether `name` is a variable a phase invented and defined (`init x := e`) rather than one
-    the program declares: a CSE-generated name, or a symbol the path explorer named a merged
-    value with (`SymExec.isJoinValueName`). -/
+    the program declares: a CSE-generated name. The path explorer's definitions
+    (`SymExec.PathState.defs`) need no name test: the discharge leaves out of each obligation
+    every definition it does not read (`unreadDefinitions`), whatever its name. -/
 def isGeneratedDefinitionName (name : String) : Bool :=
-  isCSEGeneratedName name || SymExec.isJoinValueName name
+  isCSEGeneratedName name
 
 /-- `pruneUnusedCSEDefinitions` for the definitions of every generated variable
-    (`isGeneratedDefinitionName`): a join symbol's definition is on the path of every
-    obligation after its join, including those that never read the merged variable, and like
-    a shared CSE definition it can bring in the axioms of functions the obligation does not
-    mention (a `Map` update brings `Map`'s). -/
+    (`isGeneratedDefinitionName`). -/
 def pruneUnusedDefinitions (obligation : Imperative.ProofObligation Expression) :
     Imperative.ProofObligation Expression :=
   pruneUnusedCSEDefinitions obligation isGeneratedDefinitionName
@@ -3295,7 +3293,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         let result : VCResult := { obligation, outcome := .ok outcome, verbose := options.verbose,
                                     checkLevel := options.checkLevel, checkMode := options.checkMode, lexprModel := [] }
         results := results.push result
-        if result.isFailure || result.isImplementationError || result.isTimeout then
+        if !result.passes then
           if options.verbose >= .debug then
             let prog := f!"\n\n[DEBUG] Evaluated program:\n{Core.formatProgram p}"
             dbg_trace f!"\n\nResult: {result}\n{prog}"
@@ -3401,7 +3399,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
     match disposition with
     | .resolved result =>
       results := results.push result
-      if result.stopsRun then
+      if !result.passes then
         if options.verbose >= .debug then
           let prog := f!"\n\n[DEBUG] Evaluated program:\n{Core.formatProgram p}"
           dbg_trace f!"\n\nResult: {result}\n{prog}"
@@ -3442,7 +3440,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         if r?.isNone then some i else none
       -- The run stopped at the first dispatched job, in obligation order, that did not pass.
       let after := (solverJobIndices.reverse.filter (!unasked.contains ·)).findSome? fun i =>
-        results[i]?.bind fun r => if r.stopsRun then some r.obligation.label else none
+        results[i]?.bind fun r => if !r.passes then some r.obligation.label else none
       results := unasked.foldl (init := results) fun rs i =>
         rs.modify i fun r => VCResult.ofNotChecked r.obligation options after
   return (results, stats)
@@ -3653,9 +3651,8 @@ def toMessage (vcr : Core.VCResult)
     let message? : Option String :=
       if vcr.obligation.property == .cover then
         let description := vcr.obligation.metadata.getPropertySummary.getD "cover property"
-        if outcome.isSatisfiable || outcome.passReachabilityUnknown then none
+        if outcome.coverPasses then none
         else if outcome.unreachable then some s!"{description} is unreachable in this context"
-        else if outcome.isPass then none
         else some s!"{description} is not satisfiable"
       else
         let phaseDescription := phases.findSome? (·.getAssertDescription vcr.obligation.label)

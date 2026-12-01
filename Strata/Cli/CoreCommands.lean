@@ -284,6 +284,34 @@ def phasesReport (resolver : PipelineResolver) (pflags : ParsedFlags)
     | some vp => s!"This order composes: {", ".intercalate (vp.phases.map Strata.Core.phaseName)}"
   return choice.notes ++ [verdict]
 
+/-- The last line `verify` prints for the results of a run, and the code it exits with
+    (`none` for 0). A result counts as passed when `Core.VCResult.passes` holds. Goals a run
+    stopped at its first error did not check are counted on their own, and are not failures:
+    the goal the run stopped at decides the exit code. When every result passes, the run exits 0,
+    even if a check of a passing result returned an SMT error (such as the validity check of a
+    satisfied cover). Otherwise the code is `internalError` when a check hit an encoding failure,
+    a solver crash or an SMT error, else `failuresFound` when a checked result neither passed nor
+    timed out, such as an assertion that can be false or a cover that is not satisfied; a result
+    that timed out alone sets no code. With `checkOnly`, the run solved nothing. -/
+def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
+    String × Option UInt8 :=
+  if vcResults.all Core.VCResult.passes then
+    (if checkOnly then "Skipping verification." else s!"All {vcResults.size} goals passed.",
+      none)
+  else
+    let provedGoalCount := (vcResults.filter Core.VCResult.passes).size
+    let notCheckedCount := (vcResults.filter Core.VCResult.isNotChecked).size
+    let failedGoalCount := (vcResults.filter (!·.passes)).size - notCheckedCount
+    let hasImplError := vcResults.any (fun r => r.isImplementationError || r.hasSMTError)
+    let hasFailure := vcResults.any fun r =>
+      !r.passes && !r.isTimeout && !r.isImplementationError && !r.hasSMTError &&
+        !r.isNotChecked
+    let notChecked := if notCheckedCount == 0 then "" else s!", {notCheckedCount} not checked"
+    (s!"Finished with {provedGoalCount} goals passed, {failedGoalCount} failed{notChecked}.",
+      if hasImplError then some ExitCode.internalError
+      else if hasFailure then some ExitCode.failuresFound
+      else none)
+
 /-- The `verify` command. `backendOf` gives the discharge and the sessions of the solver
     backend an invocation selects, both `none` to use Core's own discharge and local solver
     processes; the discharge uses Core's own default when both are `none`. -/
@@ -414,30 +442,9 @@ def verifyCommand (dialects : LoadedDialects)
           else f!""
         println! f!"{posStr} [{vcResult.obligation.label}]: \
                       {vcResult.formatOutcome}{modelFmt}"
-      let success := vcResults.all Core.VCResult.isSuccess
-      if success && !opts.checkOnly then
-        println! f!"All {vcResults.size} goals passed."
-      else if success && opts.checkOnly then
-        println! f!"Skipping verification."
-      else
-        let provedGoalCount := (vcResults.filter Core.VCResult.isSuccess).size
-        -- Goals a run stopped at its first error did not check are counted on their own.
-        let notCheckedCount := (vcResults.filter Core.VCResult.isNotChecked).size
-        let failedGoalCount := (vcResults.filter Core.VCResult.isNotSuccess).size - notCheckedCount
-        -- Encoding failures, solver crashes, or per-check SMT errors (exit 3)
-        let hasImplError := vcResults.any (fun r => r.isImplementationError || r.hasSMTError)
-        -- Assertion violations that are not timeouts or internal errors (exit 2)
-        -- A goal not checked is not a failure: the goal the run stopped at decides the exit code.
-        let hasFailure := vcResults.any fun r =>
-          !r.isSuccess && !r.isTimeout && !r.isImplementationError && !r.hasSMTError &&
-            !r.isNotChecked
-        let notChecked := if notCheckedCount == 0 then "" else s!", {notCheckedCount} not checked"
-        println! f!"Finished with {provedGoalCount} goals passed, \
-          {failedGoalCount} failed{notChecked}."
-        if hasImplError then
-          IO.Process.exit ExitCode.internalError
-        else if hasFailure then
-          IO.Process.exit ExitCode.failuresFound
+      let (summary, exitCode?) := verifySummary vcResults opts.checkOnly
+      println! summary
+      if let some code := exitCode? then IO.Process.exit code
 
 /-- A named solver backend: the `--solver` value it answers to and the discharge
     factory that handles verification queries for that solver. -/

@@ -109,6 +109,24 @@ theorem obs_stepInterp_fuel_mono (obs : InterpObs P m) (hMono : BoundedEvalMono 
 /-! ## The whole run -/
 
 omit [HasBoolOps P] [HasFvar P] in
+/-- A run of the base-command engine that reaches `final` reaches the same `final` and the same
+    result state at a larger bound and a larger fuel, when the bounded evaluator is
+    fuel-monotone. -/
+private theorem obs_runInterp_go_fuel_mono (obs : InterpObs P m) (hMono : BoundedEvalMono P)
+    (cfgr : obs.Cfg) (k k' : Nat) :
+    ∀ (bound fuel : Nat) (start final : IConfig P (Cmd P)) (st st' : obs.St),
+      obs.run (runInterp.go (baseStepCmd (m := m)) bound fuel start) cfgr st = (.ok final, st') →
+      obs.run (runInterp.go (baseStepCmd (m := m)) (bound + k) (fuel + k') start) cfgr st
+        = (.ok final, st') := by
+  intro bound n
+  have hstep := obs_stepInterp_fuel_mono obs hMono bound (bound + k) (by simp)
+  induction n <;> intro c <;> cases c <;>
+    simp_all only [ne_eq, reduceCtorEq, not_false_eq_true, implies_true, obs_run_zero,
+      obs_run_succ, runInterp.go_terminal, runInterp.go_exiting, Prod.mk.injEq, false_and,
+      false_implies, Nat.zero_add, Nat.succ_add, Nat.succ_eq_add_one] <;>
+    grind
+
+omit [HasBoolOps P] [HasFvar P] in
 /-- **Whole-run fuel monotonicity, for any monad.**  When the language's bounded evaluator is
 fuel-monotone, a run of the base-command engine that reaches `final` under the observation `obs`
 reaches the *same* `final` and the *same* result state at any larger fuel, under any reader
@@ -117,14 +135,8 @@ theorem obs_runInterp_fuel_mono (obs : InterpObs P m) (hMono : BoundedEvalMono P
     (cfgr : obs.Cfg) :
     ∀ (fuel k : Nat) (start final : IConfig P (Cmd P)) (st st' : obs.St),
       obs.run (runInterp (baseStepCmd (m := m)) fuel start) cfgr st = (.ok final, st') →
-      obs.run (runInterp (baseStepCmd (m := m)) (fuel + k) start) cfgr st = (.ok final, st') := by
-  intro n k
-  have hstep := fun a => obs_stepInterp_fuel_mono obs hMono a (a + k) (by simp)
-  induction n <;> intro c <;> cases c <;>
-    simp_all only [ne_eq, reduceCtorEq, not_false_eq_true, implies_true, obs_run_zero,
-      obs_run_succ, runInterp_terminal, runInterp_exiting, Prod.mk.injEq, false_and, false_implies,
-      Nat.zero_add, Nat.succ_add, Nat.succ_eq_add_one] <;>
-    grind
+      obs.run (runInterp (baseStepCmd (m := m)) (fuel + k) start) cfgr st = (.ok final, st') :=
+  fun fuel k => obs_runInterp_go_fuel_mono obs hMono cfgr k k fuel fuel
 
 omit [HasBoolOps P] [HasFvar P] in
 /-- **Whole-run fuel monotonicity, `≤` form.**  When the language's bounded evaluator is

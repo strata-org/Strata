@@ -112,4 +112,31 @@ private def count : CFG String (DetBlock String Command Expression) :=
   | (.error (.stuck .replayFuelExhausted), _) => false
   | _ => true
 
+/-! `caller` calls `countS`, a structured procedure that counts `x` up from 1 while
+`x < 1000000`. The callee's body runs through the structured driver. At every fuel from 1 to 60
+the run of `caller` ends out of fuel, also where the callee's loop condition is reached with less
+fuel left than evaluating it takes. -/
+private def countS : Procedure :=
+  { header := { name := id "countS", typeArgs := [], inputs := [], outputs := [(id "x", .int)] }
+    spec := { preconditions := [], postconditions := [] }
+    body := .structured [.cmd (setX 1),
+      .loop (.det (.app default (.app default intLtOp xVar) (int 1000000))) none []
+        [.cmd (.cmd (.set (id "x") (.det (.app default (.app default intAddOp xVar) (int 1))) md))]
+        md] false }
+
+private def πS : String → Option Procedure := fun n => if n == "countS" then some countS else none
+
+private def caller : CFG String (DetBlock String Command Expression) :=
+  { entry := "b0",
+    blocks := [("b0", ⟨[CmdExt.call "countS" none [.outArg (id "x")] md], .finish md, .empty⟩)] }
+
+-- The fuels from 1 to 60 at which the run of `caller` ends other than out of fuel.
+/-- info: [] -/
+#guard_msgs in
+#eval (List.range' 1 60).filter fun fuel =>
+  match (((runCoreInterpCFG (m := EvalM) πS fuel (.atBlock caller "b0" env0)).run
+      (EvalOpts.legacy fuel)).run).run {} with
+  | (.error (.stuck .replayFuelExhausted), _) => false
+  | _ => true
+
 end InterpreterCFGTest

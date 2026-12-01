@@ -6,6 +6,7 @@
 module
 
 public import Strata.Util.String
+public import Strata.DL.Util.SmtStr
 
 public section
 
@@ -32,14 +33,43 @@ def emitAsSelf (c : Char) : Bool :=
 /-- Whether `c` belongs to the SMT-LIB `String` alphabet. -/
 def inAlphabet (c : Char) : Bool := c.toNat ≤ maxCodePoint
 
+/-! ### Surrogate stand-ins (internal to the SMT text layer)
+
+    An SMT-LIB string can hold a surrogate (`0xD800`-`0xDFFF`); a Lean `Char` cannot. The
+    printer and the reader pass an SMT string through the SMT dialect's `Str`, which is a Lean
+    `String`, so a surrogate travels there as a stand-in character: `0xD800 + k` as
+    `surrogateBase + k`, in Supplementary Private Use Area-B, above every code point an SMT
+    string holds. The escaper prints a stand-in as its surrogate's `\u{…}` escape, and the
+    decoder reads such an escape as the stand-in. A raw (unescaped) character at or above
+    `0x30000` in solver text is rejected, so a stand-in only ever comes from an escape.
+
+    Stand-ins exist only because `Str` is a Lean `String`; making the dialect's string literal
+    an `SmtStr` would remove them (a possible follow-up). Nothing outside this layer should see
+    one: error messages and Core's own printing use `SmtStr.toLiteral` or `SmtStr.toString?`,
+    never `toCarrier`. -/
+
+/-- The stand-in for `0xD800`. -/
+def surrogateBase : Nat := 0x10F800
+
+/-- Whether `c` stands for a surrogate. -/
+def isStandIn (c : Char) : Bool := surrogateBase ≤ c.toNat
+
+/-- The character carrying the code point `n` (a surrogate's stand-in when `n` is one). -/
+def ofCp (n : Nat) : Char :=
+  if 0xD800 ≤ n && n ≤ 0xDFFF then Char.ofNat (n - 0xD800 + surrogateBase) else Char.ofNat n
+
+/-- The code point a carried character stands for. -/
+def toCp (c : Char) : Nat :=
+  if isStandIn c then c.toNat - surrogateBase + 0xD800 else c.toNat
+
 /-- The shortest lowercase hexadecimal spelling of `n`. -/
 def hexDigits (n : Nat) : List Char :=
   let width := (Nat.toDigits 16 n).length
   (_root_.hexDigits width n).map Char.toLower
 
-/-- Escape one character as `\u{h…}`. -/
+/-- Escape one character as `\\u{h…}`, giving a stand-in its surrogate's code point. -/
 def esc (c : Char) : List Char :=
-  '\\' :: 'u' :: '{' :: (hexDigits c.toNat ++ ['}'])
+  '\\' :: 'u' :: '{' :: (hexDigits (toCp c) ++ ['}'])
 
 /-- Escape every character that cannot stand for itself. -/
 def escape (cs : List Char) : List Char :=
@@ -90,19 +120,17 @@ producer about both character values and literal boundaries. SMT-LIB differs
 from Lean here: `\n` denotes two characters, `""` denotes one quote, and `\"`
 is a backslash followed by the closing quote.
 
-The decoder accepts SMT-LIB's braced and four-digit Unicode escapes and rejects
-malformed escapes, surrogate code points, values above `maxCodePoint`, and
-unterminated literals. Rejecting ambiguous solver output is safer than accepting
-a counterexample containing a different string from the one the solver meant.
+The decoder accepts SMT-LIB's braced and four-digit Unicode escapes, a surrogate included
+(as its stand-in, `Chars.surrogateBase`), and rejects malformed escapes, values above
+`maxCodePoint`, and unterminated literals. Rejecting ambiguous solver output is safer than
+accepting a counterexample containing a different string from the one the solver meant.
 -/
 
-/-- The character a `\u` escape denotes, or an error naming why it has none. -/
+/-- The character a `\u` escape denotes (a surrogate's stand-in for a surrogate), or an error
+    naming why it has none. -/
 private def escapeChar (n : Nat) : Except String Char :=
-  if 0xD800 ≤ n && n ≤ 0xDFFF then
-    .error s!"string literal escapes the surrogate code point \
-      U+{String.ofList (Nat.toDigits 16 n)}, which no character can hold"
-  else if n ≤ maxCodePoint then
-    .ok (Char.ofNat n)
+  if n ≤ maxCodePoint then
+    .ok (Chars.ofCp n)
   else
     .error s!"string literal escapes the code point \
       U+{String.ofList (Nat.toDigits 16 n)}, which is outside the alphabet of SMT-LIB's \
@@ -213,5 +241,21 @@ instance : ToString EncodingError where
       s!"SMT text encoding failed: term serialization: {detail}"
     | .typeSerialization detail =>
       s!"SMT text encoding failed: type serialization: {detail}"
+
+/-- The `Str` text carrying an SMT string: each code point as `Chars.ofCp` gives it, read from
+    the packed bytes.
+    **Only for the SMT dialect's printer** (`SMTDDM.translateFromTerm`): the result may hold
+    surrogate stand-ins, so it is not a meaningful Lean string. Elsewhere use
+    `SmtStr.toLiteral` or `SmtStr.toString?`. (Not `private`: the printer is another module.) -/
+def toCarrier (s : SmtStr) : String :=
+  Str.StrOf.foldl (fun acc n => acc.push (Chars.ofCp n)) "" s
+
+/-- The SMT string a `Str` text carries, when every character is in the alphabet or a stand-in.
+    **Only for the SMT dialect's reader**, on text the decoder produced; the inverse of
+    `toCarrier`. -/
+def ofCarrier? (t : String) : Option SmtStr :=
+  if t.toList.all fun c => Chars.inAlphabet c || Chars.isStandIn c then
+    SmtStr.ofList? (t.toList.map Chars.toCp)
+  else none
 
 end Strata.SMT.StringLit

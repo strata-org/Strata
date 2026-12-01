@@ -17,13 +17,14 @@ element of the list". Each function takes SMT-LIB's value outside its usual doma
 
 Each function that builds a string from its arguments' elements keeps those
 elements: if every element of every argument satisfies a test `p`, so does every
-element of the result (`substr_all`, `replace_all`, …). Taking `p` to be a carrier's
-bound gives the string operations on `StrOf c`; taking it to be "below `0x30000`"
-says the operation keeps a code-point string in SMT-LIB's alphabet. Only
-`fromCode` and `fromInt` introduce new elements, and both are bounded.
+element of the result (`all_substr`, `all_replace`, …). Taking `p` to be a carrier's
+bound gives the string operations on `StrOf c` (`Strata.DL.Str.StrOf`); taking it to be
+"below `0x30000`" says the operation keeps a code-point string in SMT-LIB's alphabet.
+Only `fromCode` and `fromInt` introduce new elements, and both are bounded.
 
-These preservation lemmas stay beside the functions, rather than in a companion file,
-because the functions on `StrOf c` below are defined with them. -/
+These preservation lemmas, and the characterizations `lt_iff` and `le_iff` of the order,
+stay beside the functions, rather than in a companion file, because the functions and
+instances on `StrOf c` are defined with them. -/
 
 @[expose] public section
 
@@ -50,8 +51,8 @@ def prefixOf (t s : List Nat) : Bool := t.isPrefixOf s
 /-- `str.suffixof t s`: whether `t` is a suffix of `s`. -/
 def suffixOf (t s : List Nat) : Bool := t.reverse.isPrefixOf s.reverse
 
-/-- The first position `j + k`, with `s'` the suffix of `s` at position `j`, at which `t`
-    occurs in `s'` at offset `k`. -/
+/-- `findFrom t s j`: `j + k` for the least `k` at which `t` occurs in `s`, and `none` when `t`
+    does not occur. -/
 def findFrom (t : List Nat) : List Nat → Nat → Option Nat
   | s, j =>
     if t.isPrefixOf s then some j
@@ -143,62 +144,62 @@ section Keep
 variable (p : Nat → Bool)
 
 /-- Concatenation keeps a pointwise property `p` of its arguments. -/
-theorem concat_all {s t : List Nat} (hs : s.all p = true) (ht : t.all p = true) :
+theorem all_concat {s t : List Nat} (hs : s.all p = true) (ht : t.all p = true) :
     (concat s t).all p = true := by
   simp only [concat, List.all_append, hs, ht, Bool.and_self]
 
 /-- A prefix keeps a pointwise property `p` of the string. -/
-theorem take_all {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.take n).all p = true := by
+theorem all_take {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.take n).all p = true := by
   simp only [List.all_eq_true] at hs ⊢
   exact fun x hx => hs x (List.mem_of_mem_take hx)
 
 /-- A suffix keeps a pointwise property `p` of the string. -/
-theorem drop_all {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.drop n).all p = true := by
+theorem all_drop {s : List Nat} (n : Nat) (hs : s.all p = true) : (s.drop n).all p = true := by
   simp only [List.all_eq_true] at hs ⊢
   exact fun x hx => hs x (List.mem_of_mem_drop hx)
 
 /-- `substr` keeps a pointwise property `p` of the string. -/
-theorem substr_all {s : List Nat} (i n : Int) (hs : s.all p = true) :
+theorem all_substr {s : List Nat} (i n : Int) (hs : s.all p = true) :
     (substr s i n).all p = true := by
   unfold substr
   split
-  · exact take_all p _ (drop_all p _ hs)
+  · exact all_take p _ (all_drop p _ hs)
   · rfl
 
 /-- `charAt` keeps a pointwise property `p` of the string. -/
-theorem charAt_all {s : List Nat} (i : Int) (hs : s.all p = true) :
-    (charAt s i).all p = true := substr_all p i 1 hs
+theorem all_charAt {s : List Nat} (i : Int) (hs : s.all p = true) :
+    (charAt s i).all p = true := all_substr p i 1 hs
 
 /-- `replace s t u` keeps a pointwise property `p` that `s` and `u` have. -/
-theorem replace_all {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
+theorem all_replace {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
     (replace s t u).all p = true := by
   unfold replace
   split
   · simp only [List.all_append, hs, hu, Bool.and_self]
   · split
-    · simp only [List.all_append, take_all p _ hs, hu, drop_all p _ hs, Bool.and_self]
+    · simp only [List.all_append, all_take p _ hs, hu, all_drop p _ hs, Bool.and_self]
     · exact hs
 
 /-- `replaceAllGo` keeps a pointwise property `p` that the string and the replacement have. -/
-theorem replaceAllGo_all (t u : List Nat) (ht : 0 < t.length) (hu : u.all p = true) :
+theorem all_replaceAllGo (t u : List Nat) (ht : 0 < t.length) (hu : u.all p = true) :
     ∀ (s : List Nat), s.all p = true → (replaceAllGo t u ht s).all p = true
   | [] => fun _ => by rw [replaceAllGo]; rfl
   | c :: cs => fun hs => by
     rw [replaceAllGo]
     split
-    · rw [List.all_append, hu, replaceAllGo_all t u ht hu _ (drop_all p _ hs)]
+    · rw [List.all_append, hu, all_replaceAllGo t u ht hu _ (all_drop p _ hs)]
       rfl
     · simp only [List.all_cons, Bool.and_eq_true] at hs ⊢
-      exact ⟨hs.1, replaceAllGo_all t u ht hu cs hs.2⟩
+      exact ⟨hs.1, all_replaceAllGo t u ht hu cs hs.2⟩
 termination_by s => s.length
 decreasing_by all_goals (simp only [List.length_drop, List.length_cons]; omega)
 
 /-- `replaceAll s t u` keeps a pointwise property `p` that `s` and `u` have. -/
-theorem replaceAll_all {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
+theorem all_replaceAll {s t u : List Nat} (hs : s.all p = true) (hu : u.all p = true) :
     (replaceAll s t u).all p = true := by
   unfold replaceAll
   split
-  · exact replaceAllGo_all p t u _ hu s hs
+  · exact all_replaceAllGo p t u _ hu s hs
   · exact hs
 
 end Keep
@@ -238,77 +239,27 @@ theorem fromInt_wf (c : Carrier) (n : Int) : c.wf (fromInt n) = true := by
   have hbound := c.bound_ge_bytes
   omega
 
-/-! ## The functions on the strings of a carrier -/
+/-! ## The order
 
-namespace StrOf
+`lt` is the lexicographic order `<` of Lean's lists (`lt_iff`), and `le` its `≤`
+(`le_iff`); the decision procedures of the order on `StrOf c` (`Strata.DL.Str.StrOf`) are
+built with these two. -/
 
-variable {c : Carrier}
+/-- `lexLt` decides the lexicographic order `<` of lists. -/
+private theorem lexLt_iff : ∀ (s t : List Nat), lexLt s t = true ↔ s < t
+  | [], [] => by simp [lexLt, List.not_lt_nil]
+  | [], _ :: _ => by simp [lexLt, List.nil_lt_cons]
+  | _ :: _, [] => by simp [lexLt, List.not_lt_nil]
+  | a :: as, b :: bs => by
+    rw [lexLt, List.cons_lt_cons_iff, ← lexLt_iff as bs]
+    simp
 
-def len (s : StrOf c) : Int := Str.len s.val
+/-- `str.<` is the lexicographic order `<` of lists. -/
+theorem lt_iff (s t : List Nat) : lt s t = true ↔ s < t := lexLt_iff s t
 
-def concat (s t : StrOf c) : StrOf c := ⟨Str.concat s.val t.val, concat_all c.ok s.property t.property⟩
-
-def substr (s : StrOf c) (i n : Int) : StrOf c := ⟨Str.substr s.val i n, substr_all c.ok i n s.property⟩
-
-def charAt (s : StrOf c) (i : Int) : StrOf c := ⟨Str.charAt s.val i, charAt_all c.ok i s.property⟩
-
-def prefixOf (t s : StrOf c) : Bool := Str.prefixOf t.val s.val
-
-def suffixOf (t s : StrOf c) : Bool := Str.suffixOf t.val s.val
-
-def contains (s t : StrOf c) : Bool := Str.contains s.val t.val
-
-def indexOf (s t : StrOf c) (i : Int) : Int := Str.indexOf s.val t.val i
-
-def replace (s t u : StrOf c) : StrOf c :=
-  ⟨Str.replace s.val t.val u.val, replace_all c.ok s.property u.property⟩
-
-def replaceAll (s t u : StrOf c) : StrOf c :=
-  ⟨Str.replaceAll s.val t.val u.val, replaceAll_all c.ok s.property u.property⟩
-
-def lt (s t : StrOf c) : Bool := Str.lt s.val t.val
-
-def le (s t : StrOf c) : Bool := Str.le s.val t.val
-
-def toCode (s : StrOf c) : Int := Str.toCode s.val
-
-def fromCode (c : Carrier) (n : Int) : StrOf c := ⟨Str.fromCode c n, fromCode_wf c n⟩
-
-def isDigit (s : StrOf c) : Bool := Str.isDigit s.val
-
-def toInt (s : StrOf c) : Int := Str.toInt s.val
-
-def fromInt (c : Carrier) (n : Int) : StrOf c := ⟨Str.fromInt n, fromInt_wf c n⟩
-
-/-- `widen` commutes with `concat`, as with every operation: it is the identity on the list. -/
-theorem widen_concat {d : Carrier} (h : c.includes d = true) (s t : StrOf d) :
-    widen h (concat s t) = concat (widen h s) (widen h t) := rfl
-
-/-- `widen` commutes with `substr`. -/
-theorem widen_substr {d : Carrier} (h : c.includes d = true) (s : StrOf d) (i n : Int) :
-    widen h (substr s i n) = substr (widen h s) i n := rfl
-
-/-- `widen` commutes with `replace`. -/
-theorem widen_replace {d : Carrier} (h : c.includes d = true) (s t u : StrOf d) :
-    widen h (replace s t u) = replace (widen h s) (widen h t) (widen h u) := rfl
-
-/-- `widen` commutes with `replaceAll`. -/
-theorem widen_replaceAll {d : Carrier} (h : c.includes d = true) (s t u : StrOf d) :
-    widen h (replaceAll s t u) = replaceAll (widen h s) (widen h t) (widen h u) := rfl
-
-/-- Widening keeps the length. -/
-theorem len_widen {d : Carrier} (h : c.includes d = true) (s : StrOf d) :
-    len (widen h s) = len s := rfl
-
-/-- Widening both arguments keeps `contains`. -/
-theorem contains_widen {d : Carrier} (h : c.includes d = true) (s t : StrOf d) :
-    contains (widen h s) (widen h t) = contains s t := rfl
-
-/-- Widening both arguments keeps the order. -/
-theorem lt_widen {d : Carrier} (h : c.includes d = true) (s t : StrOf d) :
-    lt (widen h s) (widen h t) = lt s t := rfl
-
-end StrOf
+/-- `str.<=` is the lexicographic order `≤` of lists. -/
+theorem le_iff (s t : List Nat) : le s t = true ↔ s ≤ t := by
+  rw [le, Bool.or_eq_true, beq_iff_eq, lexLt_iff, List.le_iff_lt_or_eq, or_comm]
 
 end Strata.Str
 

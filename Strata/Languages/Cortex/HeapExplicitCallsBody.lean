@@ -1,0 +1,197 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Languages.Cortex.HeapExplicitCallsSteps
+import Strata.DL.Util.Nodup
+import all Strata.Languages.Cortex.Semantics
+import all Strata.Languages.Cortex.SafeRefsProps
+import all Strata.Languages.Cortex.Module
+import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicitCallsRel
+import all Strata.Languages.Cortex.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicitCallsEvents
+import all Strata.Languages.Cortex.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicitCallsEntry
+import all Strata.Languages.Cortex.HeapExplicitCallsCallSim
+import all Strata.Languages.Cortex.HeapExplicitCallsAbstract
+import all Strata.Languages.Cortex.HeapExplicitCallsCmd
+import all Strata.Languages.Cortex.HeapExplicitCallsFrame
+import all Strata.Languages.Cortex.HeapExplicitCallsSteps
+
+/-! # The entry block of a lowered body
+
+The entry block of a lowered body assumes the reference inputs safe, declares the temporaries
+and jumps to the input's entry: from a state that binds `$heap` to a heap and no temporary, it
+runs to that entry with true assumptions and the temporaries bound.
+
+## Key results
+
+- `entry_runs`.
+-/
+
+namespace Cortex.HeapExplicit
+
+open Imperative Lambda Cortex.Sem
+
+public section
+
+/-- `Null` is a reference, safe in every heap. -/
+theorem null_safe {f : Fac} : ∃ n, IsOfTy f n refTy ∧ ∀ h, SafeRef f h n := by
+  obtain ⟨n, hn, hne⟩ := apiEval_op (f := f) (n := "Null") (ty := refTy) rfl
+  refine ⟨n, hn, fun h _ => .inl ?_⟩
+  exact LExpr.denoteEval_eq_true (apiEval_var.2 ⟨rfl, hn.1⟩) (hne _)
+
+/-- A temporary is the receiver at `Ref` or the heap of an allocation at `Heap`. -/
+theorem bodyTemps_cases {Γ : UnorderedProgram} {b : Body} {p : String × LMonoTy}
+    (hp : p ∈ bodyTemps Γ b) : p = (objVar, refTy) ∨ p = (newVar, heapTy) := by
+  obtain ⟨lb, -, hp⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hp)
+  obtain ⟨c, -, hc⟩ := List.mem_flatMap.mp hp
+  cases c <;> simp only [temps, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
+    Option.mem_toList, exists_and_right] at hc
+  all_goals first
+    | exact .inr hc
+    | exact .inl hc.2.symm
+
+/-- The temporaries have distinct names. -/
+theorem bodyTemps_nodup (Γ : UnorderedProgram) (b : Body) : ((bodyTemps Γ b).map Prod.fst).Nodup := by
+  rw [List.Nodup, List.pairwise_map]
+  refine (eraseDups_Nodup _).imp_of_mem fun {p q} hp hq hne he => hne ?_
+  rcases bodyTemps_cases hp with rfl | rfl <;> rcases bodyTemps_cases hq with rfl | rfl
+  all_goals first
+    | rfl
+    | (simp only [objVar, newVar, readObjVar] at he
+       have hq1 := congrArg (fun s : String => s.toList.drop 5) he
+       simp [pfx, toString] at hq1)
+
+/-- The declarations of temporaries that no variable of `vars` names and that a store leaves
+unbound bind them, to `Null` and to the heap `h`, with no event. -/
+theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
+    (hwf : WellFormedSemanticEval (P := Core.Expression) f) {vars : List (String × String)}
+    {h hp : SemValue} (hht : IsOfTy f h heapTy) :
+    ∀ (ts : List (String × LMonoTy)) (σ : Store), (ts.map Prod.fst).Nodup →
+      (∀ p ∈ ts, p = (objVar, refTy) ∨ p = (newVar, heapTy)) →
+      (∀ p ∈ ts, σ (ident p.1) = none) → (∀ p ∈ ts, vars.lookup p.1 = none) →
+      ∃ σ₁, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩
+          ((ts.map fun (x, t) => IRCmd.cmd (.init (ident x) (mono t) .nondet .empty)).flatMap
+            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ₁, f⟩, hp⟩ [] ∧
+        (∀ p ∈ ts, ∃ u, σ₁ (ident p.1) = some u ∧ IsOfTy f u p.2) ∧
+        ∀ y, (∀ p ∈ ts, y ≠ ident p.1) → σ₁ y = σ y
+  | [], σ, _, _, _, _ => ⟨σ, .nil, nofun, fun _ _ => rfl⟩
+  | (x, t) :: ts, σ, hnd, hc, hf, hv => by
+    obtain ⟨hx, hnd⟩ := List.nodup_cons.mp hnd
+    obtain ⟨n, hn, hns⟩ := null_safe (f := f)
+    obtain ⟨u, hu, hus⟩ : ∃ u, IsOfTy f u t ∧ SafeRef f hp u := by
+      rcases hc _ (.head _) with he | he <;> cases he
+      · exact ⟨n, hn, hns hp⟩
+      · exact ⟨h, hht, safeRef_of_isOfTy hht (by decide)⟩
+    have hte : eraseMono (Program.unordered Γ').ctx t = t := by
+      obtain ⟨hem, -, -⟩ := ctx_erase hrun
+      rw [hem, ctx_eraseMono]
+      rcases hc _ (.head _) with he | he <;> cases he
+      · exact run_eraseMono_refTy hrun
+      · exact run_eraseMono_heapTy hrun
+    have hbx := hf _ (.head _)
+    obtain ⟨σ₁, hr, ht, hk⟩ := temps_init_runs hrun hwf hht ts (bind σ (ident x) u) hnd
+      (fun p hp => hc p (.tail _ hp))
+      (fun p hp => by
+        have hne : ident p.1 ≠ ident x := fun he => hx (by
+          have hq2 := congrArg (·.name) he; simp only [ident] at hq2
+          rw [← hq2]; exact List.mem_map_of_mem (f := Prod.fst) (a := p) hp)
+        simp only [bind, hne, ↓reduceIte]; exact hf p (.tail _ hp))
+      (fun p hp => hv p (.tail _ hp))
+    have hck : checkedCmd (Program.unordered Γ').ctx vars
+        (.cmd (.init (ident x) (mono t) .nondet .empty)) =
+        [.cmd (.init (ident x) (mono t) .nondet .empty)] := by
+      simp [checkedCmd, checkedBaseCmd, checkVar, ident, hv _ (.head _)]
+    have he : EvalIRCmd (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩
+        (.cmd (.init (ident x) (mono t) .nondet .empty)) ⟨⟨bind σ (ident x) u, f⟩, hp⟩ .normal [] :=
+      EvalIRCmd.base (Γ := (Program.unordered Γ').ctx) (s := ⟨⟨σ, f⟩, hp⟩)
+        (c := .init (ident x) (mono t) .nondet .empty) (σ' := bind σ (ident x) u) (evs := []) (by
+        simp only [eraseCmd, mapBaseCmd, mapExprOrNondet, eraseTy, mono, hte]
+        exact .eval_init_unconstrained (bind_init hbx) hu hwf.var)
+        fun y w hy hne => by
+          simp only [bind] at hy
+          split at hy
+          · cases hy; exact hus
+          · exact absurd hy hne
+    refine ⟨σ₁, ?_, ?_, fun y hy => ?_⟩
+    · simpa [hck] using RunsNormally.cons he hr
+    · intro p hp
+      rcases List.mem_cons.mp hp with rfl | hp
+      · refine ⟨u, ?_, hu⟩
+        rw [hk (ident x) fun q hq he => hx (by
+          have hq3 := congrArg (·.name) he; simp only [ident] at hq3
+          rw [hq3]; exact List.mem_map_of_mem (f := Prod.fst) (a := q) hq)]
+        simp [bind]
+      · exact ht p hp
+    · rw [hk y fun p hp => hy p (.tail _ hp)]
+      simp [bind, hy _ (.head _)]
+
+/-- The assumptions that safe references are safe run with true assumptions. -/
+theorem assumes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {vars : List (String × String)} {σ : Store}
+    {h hp : SemValue} (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy) :
+    ∀ xs : List Core.Expression.Ident,
+      (∀ x ∈ xs, ∃ v, σ x = some v ∧ IsOfTy f v refTy ∧ SafeRef f h v) →
+      ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩
+          ((xs.map fun x => assumeSafe x .empty).flatMap
+            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp⟩ evp ∧
+        HTrace [] (evp.flatMap CEvent.erase)
+  | [], _ => ⟨[], .nil, .nil⟩
+  | x :: xs, hx => by
+    obtain ⟨v, hv, hvt, hvs⟩ := hx x (.head _)
+    obtain ⟨e₁, h₁, t₁⟩ := assumeSafe_runs hrun (vars := vars) (md := .empty) hm (hp := hp) hh hv
+      hht hvt hvs
+    obtain ⟨e₂, h₂, t₂⟩ := assumes_run hrun hm hh hht xs fun y hy => hx y (.tail _ hy)
+    exact ⟨e₁ ++ e₂, by simpa using h₁.append h₂, by simpa [List.flatMap_append] using t₁.append t₂⟩
+
+/-- The entry block of a lowered body runs, from a store that binds `$heap` to a heap, the
+reference inputs to safe references and no temporary, to the input's entry with true
+assumptions, the temporaries bound to values of their types and the other names kept. -/
+theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
+    (hwf : WellFormedSemanticEval (P := Core.Expression) f)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {refIns refPars : List Core.Expression.Ident}
+    {b : Body} {fr' : Fr} (hl : lowerBody Γ refIns refPars b = .ok fr'.body)
+    (hvars : ∀ p ∈ bodyTemps Γ b, fr'.vars.lookup p.1 = none) {σ : Store} {h hp : SemValue}
+    (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy)
+    (hfresh : ∀ p ∈ bodyTemps Γ b, σ (ident p.1) = none)
+    (hrefs : ∀ x ∈ refIns, ∃ v, σ x = some v ∧ IsOfTy f v refTy ∧ SafeRef f h v) :
+    ∃ σ₁ evs,
+      ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
+        (.atBlock fr' fr'.body.cfg.entry ⟨⟨σ, f⟩, hp⟩) evs (.atBlock fr' b.cfg.entry ⟨⟨σ₁, f⟩, hp⟩) ∧
+      HTrace [] (evs.flatMap CEvent.erase) ∧
+      (∀ p ∈ bodyTemps Γ b, ∃ u, σ₁ (ident p.1) = some u ∧ IsOfTy f u p.2) ∧
+      ∀ y, (∀ p ∈ bodyTemps Γ b, y ≠ ident p.1) → σ₁ y = σ y := by
+  obtain ⟨-, -, hlk⟩ := lowered_entry hl
+  obtain ⟨e₁, h₁, t₁⟩ := assumes_run hrun hm (vars := fr'.vars) (hp := hp) hh hht refIns hrefs
+  obtain ⟨σ₁, h₂, ht, hk⟩ := temps_init_runs hrun hwf (vars := fr'.vars) (hp := hp) hht
+    (bodyTemps Γ b) σ (bodyTemps_nodup Γ b) (fun p hp => bodyTemps_cases hp) hfresh hvars
+  have htt : ceval (Program.unordered Γ').ctx f σ₁ HasBool.tt =
+      some (HasBool.ttVal (P := Core.Expression) f) := hwf.val.eval_tt σ₁
+  have hcmds : fr'.blockCmds (Program.unordered Γ').ctx
+      { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry } =
+      (refIns.map fun x => assumeSafe x .empty).flatMap (checkedCmd (Program.unordered Γ').ctx fr'.vars) ++
+        ((bodyTemps Γ b).map fun (x, t) => IRCmd.cmd (.init (ident x) (mono t) .nondet .empty)).flatMap
+          (checkedCmd (Program.unordered Γ').ctx fr'.vars) := by
+    simp [Fr.blockCmds, entryDecls, DetTransferCmd.goto]
+  have hr : ReflTransTrace (StepCortex (Program.unordered Γ').ctx
+      (EvalIRCmd (Program.unordered Γ').ctx))
+      (.inBlock fr' fr'.body.cfg.entry (fr'.blockCmds (Program.unordered Γ').ctx
+        { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry }) (.goto b.cfg.entry)
+        ⟨⟨σ, f⟩, hp⟩) (e₁ ++ [])
+      (.inBlock fr' fr'.body.cfg.entry [] (.goto b.cfg.entry) ⟨⟨σ₁, f⟩, hp⟩) := by
+    rw [hcmds]; simpa using (h₁.append h₂).steps fr' _ [] _
+  exact ⟨σ₁, [] ++ ((e₁ ++ []) ++ []), .step _ _ _ _ _ (StepCortex.base (.fetch hlk))
+    (.trans _ hr (step_one (StepCortex.base (.goto_true htt)))), by simpa using t₁, ht, hk⟩
+
+end -- public section
+
+end Cortex.HeapExplicit
