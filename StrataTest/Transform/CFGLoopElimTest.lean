@@ -110,30 +110,30 @@ spec {
   } cfg entry {
   entry: {
     y := 0;
-    goto loopElim_pre_loop;
+    goto $__cfgLoopElim_pre_loop;
   }
   loop: {
     branch (int.lt(y, n)) goto body else goto done;
   }
   body: {
     y := int.add(y, 1);
-    goto loopElim_back_body_loop;
+    goto $__cfgLoopElim_back_body_loop;
   }
   done: {
     return;
   }
-  loopElim_pre_loop: {
-    assert [cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
-    assert [cfgLoopElimAssert_entry_loop_1]: int.ge(y, 0);
+  $__cfgLoopElim_pre_loop: {
+    assert [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
+    assert [$__cfgLoopElimAssert_entry_loop_1]: int.ge(y, 0);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     havoc y;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.le(y, n);
     assume [$__cfgLoopElimAssume_invariant_loop_1]: int.ge(y, 0);
     goto loop;
   }
-  loopElim_back_body_loop: {
-    assert [cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
-    assert [cfgLoopElimAssert_maintain_loop_body_1]: int.ge(y, 0);
+  $__cfgLoopElim_back_body_loop: {
+    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
+    assert [$__cfgLoopElimAssert_maintain_loop_body_1]: int.ge(y, 0);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }
@@ -145,19 +145,19 @@ spec {
 -- The back-edge block is not an exit, so `y_eq_n` is checked once, at `done`.
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_1
+Obligation: $__cfgLoopElimAssert_entry_loop_1
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_1
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_1
 Property: assert
 Result: ✅ pass
 
@@ -308,11 +308,11 @@ cfg entry {
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ❓ unknown
 -/
@@ -322,11 +322,11 @@ Result: ❓ unknown
 -- The same under merge mode `never` (one path per way through the body).
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ❓ unknown
 -/
@@ -360,26 +360,26 @@ procedure P (inout x : int)
 spec {
   requires [P_requires_0]: int.ge(x, 0);
   ensures [x_zero]: x == 0;
-  } cfg loopElim_pre_entry {
+  } cfg $__cfgLoopElim_pre_entry {
   entry: {
     branch (int.gt(x, 0)) goto dec else goto done;
   }
   dec: {
     x := int.sub(x, 1);
-    goto loopElim_back_dec_entry;
+    goto $__cfgLoopElim_back_dec_entry;
   }
   done: {
     return;
   }
-  loopElim_pre_entry: {
-    assert [cfgLoopElimAssert_entry_entry_0]: int.ge(x, 0);
+  $__cfgLoopElim_pre_entry: {
+    assert [$__cfgLoopElimAssert_entry_entry_0]: int.ge(x, 0);
     assume [$__cfgLoopElimAssume_havoc_entry]: true;
     havoc x;
     assume [$__cfgLoopElimAssume_invariant_entry_0]: int.ge(x, 0);
     goto entry;
   }
-  loopElim_back_dec_entry: {
-    assert [cfgLoopElimAssert_maintain_entry_dec_0]: int.ge(x, 0);
+  $__cfgLoopElim_back_dec_entry: {
+    assert [$__cfgLoopElimAssert_maintain_entry_dec_0]: int.ge(x, 0);
     assume [$__cfgLoopElimAssume_cut_entry_dec]: false;
     return;
   }
@@ -390,11 +390,11 @@ spec {
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_entry_0
+Obligation: $__cfgLoopElimAssert_entry_entry_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_entry_dec_0
+Obligation: $__cfgLoopElimAssert_maintain_entry_dec_0
 Property: assert
 Result: ✅ pass
 
@@ -456,15 +456,15 @@ cfg entry {
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_mid_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_mid_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_tail_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_tail_0
 Property: assert
 Result: ✅ pass
 
@@ -514,17 +514,17 @@ private def checkLocations (p : StrataDDM.Program) : List String :=
   | .error e => [s!"error: {e}"]
 
 /--
-info: cfgLoopElimAssert_entry_loop_0: invariant 0
-cfgLoopElimAssert_maintain_loop_mid_0: the transfer of mid
-cfgLoopElimAssert_maintain_loop_tail_0: the transfer of tail
+info: $__cfgLoopElimAssert_entry_loop_0: invariant 0
+$__cfgLoopElimAssert_maintain_loop_mid_0: the transfer of mid
+$__cfgLoopElimAssert_maintain_loop_tail_0: the transfer of tail
 -/
 #guard_msgs (whitespace := lax) in
 #eval (checkLocations twoBackEdges.program).forM IO.println
 
 #guard Core.cfgLoopElimPipelinePhase.phase.getAssertDescription
-  "cfgLoopElimAssert_maintain_loop_mid_1" == some "loop invariant 1 maintained"
+  "$__cfgLoopElimAssert_maintain_loop_mid_1" == some "loop invariant 1 maintained"
 #guard Core.cfgLoopElimPipelinePhase.phase.getAssertDescription
-  "cfgLoopElimAssert_entry_loop_0" == some "loop invariant 0 on entry"
+  "$__cfgLoopElimAssert_entry_loop_0" == some "loop invariant 0 on entry"
 
 /-! ## A nondeterministic `goto` inside a loop
 
@@ -550,11 +550,11 @@ cfg entry {
 #end
 
 /--
-info: Obligation: cfgLoopElimAssert_entry_h_0
+info: Obligation: $__cfgLoopElimAssert_entry_h_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_h_body_0
+Obligation: $__cfgLoopElimAssert_maintain_h_body_0
 Property: assert
 Result: ✅ pass
 
@@ -571,11 +571,11 @@ Result: ❌ fail
 
 -- The same under merge mode `never` (one path per way through the body).
 /--
-info: Obligation: cfgLoopElimAssert_entry_h_0
+info: Obligation: $__cfgLoopElimAssert_entry_h_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_h_body_0
+Obligation: $__cfgLoopElimAssert_maintain_h_body_0
 Property: assert
 Result: ✅ pass
 
@@ -638,7 +638,7 @@ private def printReparse (phases : List (Core.Program → Core.Transform.CoreTra
 #guard_msgs in
 #eval printReparse [Core.CFGLoopElim.hoistNondetChoicesInLoops] entryListedLast.program
 
-/-- info: [entry, h, body, done, loopElim_pre_h, loopElim_back_body_h], re-parses: true -/
+/-- info: [entry, h, body, done, $__cfgLoopElim_pre_h, $__cfgLoopElim_back_body_h], re-parses: true -/
 #guard_msgs in
 #eval printReparse [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim]
   entryListedLast.program
@@ -660,12 +660,12 @@ private def nondetOf (p : Core.Program) (lbl : String) : List String × List Str
 -- header still chooses it afresh (`$__nondet_0 := *`), and the pre-header havocs it with the
 -- loop's other writes.
 /--
-info: entry: ([$__nondet_0], []), h: ([], [$__nondet_0]), loopElim_pre_h: ([], [$__nondet_0, y])
+info: entry: ([$__nondet_0], []), h: ([], [$__nondet_0]), $__cfgLoopElim_pre_h: ([], [$__nondet_0, y])
 -/
 #guard_msgs (whitespace := lax) in
 #eval match afterPhases [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim]
     nondetInLoop.program with
-  | .ok q => IO.println (", ".intercalate (["entry", "h", "loopElim_pre_h"].map
+  | .ok q => IO.println (", ".intercalate (["entry", "h", "$__cfgLoopElim_pre_h"].map
       fun l => s!"{l}: {nondetOf q l}"))
   | .error e => IO.println s!"error: {e}"
 
@@ -686,7 +686,7 @@ cfg entry {
 };
 #end
 
-/-- info: [entry, h, d, body, done, loopElim_pre_h, loopElim_back_body_h], re-parses: true -/
+/-- info: [entry, h, d, body, done, $__cfgLoopElim_pre_h, $__cfgLoopElim_back_body_h], re-parses: true -/
 #guard_msgs in
 #eval printReparse [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim]
   declListedAfterHeader.program
@@ -729,14 +729,14 @@ spec {
     var i : int := 0;
     var j : int := 0;
     s := 0;
-    goto loopElim_pre_outer;
+    goto $__cfgLoopElim_pre_outer;
   }
   outer: {
     branch (int.lt(i, n)) goto obody else goto done;
   }
   obody: {
     j := 0;
-    goto loopElim_pre_inner;
+    goto $__cfgLoopElim_pre_inner;
   }
   inner: {
     branch (int.lt(j, i)) goto ibody else goto onext;
@@ -744,18 +744,18 @@ spec {
   ibody: {
     s := int.add(s, 1);
     j := int.add(j, 1);
-    goto loopElim_back_ibody_inner;
+    goto $__cfgLoopElim_back_ibody_inner;
   }
   onext: {
     i := int.add(i, 1);
-    goto loopElim_back_onext_outer;
+    goto $__cfgLoopElim_back_onext_outer;
   }
   done: {
     return;
   }
-  loopElim_pre_outer: {
-    assert [cfgLoopElimAssert_entry_outer_0]: int.ge(s, 0);
-    assert [cfgLoopElimAssert_entry_outer_1]: int.le(i, n);
+  $__cfgLoopElim_pre_outer: {
+    assert [$__cfgLoopElimAssert_entry_outer_0]: int.ge(s, 0);
+    assert [$__cfgLoopElimAssert_entry_outer_1]: int.le(i, n);
     assume [$__cfgLoopElimAssume_havoc_outer]: true;
     havoc j;
     havoc s;
@@ -764,9 +764,9 @@ spec {
     assume [$__cfgLoopElimAssume_invariant_outer_1]: int.le(i, n);
     goto outer;
   }
-  loopElim_pre_inner: {
-    assert [cfgLoopElimAssert_entry_inner_0]: int.ge(s, 0);
-    assert [cfgLoopElimAssert_entry_inner_1]: int.lt(i, n);
+  $__cfgLoopElim_pre_inner: {
+    assert [$__cfgLoopElimAssert_entry_inner_0]: int.ge(s, 0);
+    assert [$__cfgLoopElimAssert_entry_inner_1]: int.lt(i, n);
     assume [$__cfgLoopElimAssume_havoc_inner]: true;
     havoc s;
     havoc j;
@@ -774,15 +774,15 @@ spec {
     assume [$__cfgLoopElimAssume_invariant_inner_1]: int.lt(i, n);
     goto inner;
   }
-  loopElim_back_ibody_inner: {
-    assert [cfgLoopElimAssert_maintain_inner_ibody_0]: int.ge(s, 0);
-    assert [cfgLoopElimAssert_maintain_inner_ibody_1]: int.lt(i, n);
+  $__cfgLoopElim_back_ibody_inner: {
+    assert [$__cfgLoopElimAssert_maintain_inner_ibody_0]: int.ge(s, 0);
+    assert [$__cfgLoopElimAssert_maintain_inner_ibody_1]: int.lt(i, n);
     assume [$__cfgLoopElimAssume_cut_inner_ibody]: false;
     return;
   }
-  loopElim_back_onext_outer: {
-    assert [cfgLoopElimAssert_maintain_outer_onext_0]: int.ge(s, 0);
-    assert [cfgLoopElimAssert_maintain_outer_onext_1]: int.le(i, n);
+  $__cfgLoopElim_back_onext_outer: {
+    assert [$__cfgLoopElimAssert_maintain_outer_onext_0]: int.ge(s, 0);
+    assert [$__cfgLoopElimAssert_maintain_outer_onext_1]: int.le(i, n);
     assume [$__cfgLoopElimAssume_cut_outer_onext]: false;
     return;
   }
@@ -793,35 +793,35 @@ spec {
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_outer_0
+Obligation: $__cfgLoopElimAssert_entry_outer_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_outer_1
+Obligation: $__cfgLoopElimAssert_entry_outer_1
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_inner_0
+Obligation: $__cfgLoopElimAssert_entry_inner_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_inner_1
+Obligation: $__cfgLoopElimAssert_entry_inner_1
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_inner_ibody_0
+Obligation: $__cfgLoopElimAssert_maintain_inner_ibody_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_inner_ibody_1
+Obligation: $__cfgLoopElimAssert_maintain_inner_ibody_1
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_outer_onext_0
+Obligation: $__cfgLoopElimAssert_maintain_outer_onext_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_outer_onext_1
+Obligation: $__cfgLoopElimAssert_maintain_outer_onext_1
 Property: assert
 Result: ✅ pass
 
@@ -909,7 +909,7 @@ cfg entry {
 #end
 
 /--
-info: error: Procedure 'P': Assertion cfgLoopElimAssert_entry_loop_0 expected to be of type boolean,
+info: error: Procedure 'P': Assertion $__cfgLoopElimAssert_entry_loop_0 expected to be of type boolean,
   but inferred type is int.
 -/
 #guard_msgs (whitespace := lax) in
@@ -962,11 +962,11 @@ Obligation: inc_post
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 
@@ -997,11 +997,11 @@ Obligation: inc_post
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 
@@ -1040,11 +1040,11 @@ Obligation: safeMod_body_calls_Int.SafeMod_0
 Property: division by zero check
 Result: ✅ pass
 
-Obligation: assert_cfgLoopElimAssert_entry_loop_0_calls_safeMod_0
+Obligation: assert_$__cfgLoopElimAssert_entry_loop_0_calls_safeMod_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
@@ -1052,11 +1052,11 @@ Obligation: assume_$__cfgLoopElimAssume_invariant_loop_0_calls_safeMod_0
 Property: assert
 Result: ✅ pass
 
-Obligation: assert_cfgLoopElimAssert_maintain_loop_body_0_calls_safeMod_0
+Obligation: assert_$__cfgLoopElimAssert_maintain_loop_body_0_calls_safeMod_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 -/
@@ -1181,11 +1181,11 @@ Result: ✅ pass
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_h_0
+Obligation: $__cfgLoopElimAssert_entry_h_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_h_body_0
+Obligation: $__cfgLoopElimAssert_maintain_h_body_0
 Property: assert
 Result: ✅ pass
 
@@ -1198,11 +1198,11 @@ Result: ✅ pass
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_h_0
+Obligation: $__cfgLoopElimAssert_entry_h_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_h_body_0
+Obligation: $__cfgLoopElimAssert_maintain_h_body_0
 Property: assert
 Result: ✅ pass
 
@@ -1275,8 +1275,8 @@ cfg entry {
 #guard_msgs in
 #eval
   let ls := generatedLabels collidingPgm.program
-  ls.length == ls.eraseDups.length && ls.contains "cfgLoopElimAssert_maintain_a_b_c_0" &&
-    ls.contains "cfgLoopElimAssert_maintain_a_b_c_1_0"
+  ls.length == ls.eraseDups.length && ls.contains "$__cfgLoopElimAssert_maintain_a_b_c_0" &&
+    ls.contains "$__cfgLoopElimAssert_maintain_a_b_c_1_0"
 
 /-! ## The havoc covers every write in the loop
 
@@ -1307,11 +1307,11 @@ Obligation: inc_post
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 
@@ -1341,11 +1341,11 @@ cfg entry {
 
 /--
 info:
-Obligation: cfgLoopElimAssert_entry_outer_0
+Obligation: $__cfgLoopElimAssert_entry_outer_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_outer_onext_0
+Obligation: $__cfgLoopElimAssert_maintain_outer_onext_0
 Property: assert
 Result: ✅ pass
 
@@ -1440,22 +1440,22 @@ private def passiveVerdicts (p : StrataDDM.SourcedProgram) (m : Core.VCGenMode) 
     if r.isSuccess then "pass" else if r.isFailure then "fail" else "other"))
 
 /--
-info: [(y_eq_n, pass), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_entry_loop_1, pass), (cfgLoopElimAssert_maintain_loop_body_0, pass), (cfgLoopElimAssert_maintain_loop_body_1, pass)]
-[(y_eq_n, pass), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_entry_loop_1, pass), (cfgLoopElimAssert_maintain_loop_body_0, pass), (cfgLoopElimAssert_maintain_loop_body_1, pass)]
+info: [(y_eq_n, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_entry_loop_1, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_1, pass)]
+[(y_eq_n, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_entry_loop_1, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_1, pass)]
 [(y_eq_n, other)]
 [(y_eq_n, other)]
-[(cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_body_0, other)]
-[(cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_body_0, other)]
-[(x_zero, pass), (cfgLoopElimAssert_entry_entry_0, pass), (cfgLoopElimAssert_maintain_entry_dec_0, pass)]
-[(x_zero, pass), (cfgLoopElimAssert_entry_entry_0, pass), (cfgLoopElimAssert_maintain_entry_dec_0, pass)]
-[(x_nonneg, pass), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_mid_0, pass), (cfgLoopElimAssert_maintain_loop_tail_0, pass)]
-[(x_nonneg, pass), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_mid_0, pass), (cfgLoopElimAssert_maintain_loop_tail_0, pass)]
-[(pos, pass), (bad, fail), (cfgLoopElimAssert_entry_h_0, pass), (cfgLoopElimAssert_maintain_h_body_0, pass)]
-[(pos, pass), (bad, fail), (cfgLoopElimAssert_entry_h_0, pass), (cfgLoopElimAssert_maintain_h_body_0, pass)]
-[(s_nonneg, pass), (cfgLoopElimAssert_entry_outer_0, pass), (cfgLoopElimAssert_entry_outer_1, pass), (cfgLoopElimAssert_entry_inner_0, pass), (cfgLoopElimAssert_entry_inner_1, pass), (cfgLoopElimAssert_maintain_inner_ibody_0, pass), (cfgLoopElimAssert_maintain_inner_ibody_1, pass), (cfgLoopElimAssert_maintain_outer_onext_0, pass), (cfgLoopElimAssert_maintain_outer_onext_1, pass)]
-[(s_nonneg, pass), (cfgLoopElimAssert_entry_outer_0, pass), (cfgLoopElimAssert_entry_outer_1, pass), (cfgLoopElimAssert_entry_inner_0, pass), (cfgLoopElimAssert_entry_inner_1, pass), (cfgLoopElimAssert_maintain_inner_ibody_0, pass), (cfgLoopElimAssert_maintain_inner_ibody_1, pass), (cfgLoopElimAssert_maintain_outer_onext_0, pass), (cfgLoopElimAssert_maintain_outer_onext_1, pass)]
-[(inc_post, pass), (y_eq_n, pass), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_body_0, pass)]
-[(inc_post, pass), (y_eq_n, pass), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_body_0, pass)]
+[($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, other)]
+[($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, other)]
+[(x_zero, pass), ($__cfgLoopElimAssert_entry_entry_0, pass), ($__cfgLoopElimAssert_maintain_entry_dec_0, pass)]
+[(x_zero, pass), ($__cfgLoopElimAssert_entry_entry_0, pass), ($__cfgLoopElimAssert_maintain_entry_dec_0, pass)]
+[(x_nonneg, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_mid_0, pass), ($__cfgLoopElimAssert_maintain_loop_tail_0, pass)]
+[(x_nonneg, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_mid_0, pass), ($__cfgLoopElimAssert_maintain_loop_tail_0, pass)]
+[(pos, pass), (bad, fail), ($__cfgLoopElimAssert_entry_h_0, pass), ($__cfgLoopElimAssert_maintain_h_body_0, pass)]
+[(pos, pass), (bad, fail), ($__cfgLoopElimAssert_entry_h_0, pass), ($__cfgLoopElimAssert_maintain_h_body_0, pass)]
+[(s_nonneg, pass), ($__cfgLoopElimAssert_entry_outer_0, pass), ($__cfgLoopElimAssert_entry_outer_1, pass), ($__cfgLoopElimAssert_entry_inner_0, pass), ($__cfgLoopElimAssert_entry_inner_1, pass), ($__cfgLoopElimAssert_maintain_inner_ibody_0, pass), ($__cfgLoopElimAssert_maintain_inner_ibody_1, pass), ($__cfgLoopElimAssert_maintain_outer_onext_0, pass), ($__cfgLoopElimAssert_maintain_outer_onext_1, pass)]
+[(s_nonneg, pass), ($__cfgLoopElimAssert_entry_outer_0, pass), ($__cfgLoopElimAssert_entry_outer_1, pass), ($__cfgLoopElimAssert_entry_inner_0, pass), ($__cfgLoopElimAssert_entry_inner_1, pass), ($__cfgLoopElimAssert_maintain_inner_ibody_0, pass), ($__cfgLoopElimAssert_maintain_inner_ibody_1, pass), ($__cfgLoopElimAssert_maintain_outer_onext_0, pass), ($__cfgLoopElimAssert_maintain_outer_onext_1, pass)]
+[(inc_post, pass), (y_eq_n, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, pass)]
+[(inc_post, pass), (y_eq_n, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, pass)]
 -/
 #guard_msgs in
 #eval show IO Unit from do

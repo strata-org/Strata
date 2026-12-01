@@ -24,6 +24,10 @@ that search's reverse postorder, and its correctness rests on these facts.
   keys.
 * `reversePostorderFrom_parent`: every node other than the root `r` has a predecessor earlier in
   the order.
+* `mem_reachableFrom`: `reachableFrom` is reachability by walks.
+* `reversePostorderFrom_of_not_contains`: from a root that is not a key, the order is empty.
+* `reachableFrom_of_not_contains`: from a start that is not a key, `reachableFrom` is the start
+  alone.
 -/
 
 namespace Imperative
@@ -509,6 +513,37 @@ theorem reversePostorderFrom_idxOf_root (hr : succs.contains r = true) :
       omega
 
 end result
+
+/-! ## Reachable nodes -/
+
+/-- **`reachableFrom` is reachability.** From a key `s` of `succs`, `reachableFrom succs s`
+contains exactly the keys of `succs` that some walk from `s` reaches. -/
+theorem mem_reachableFrom {succs : Std.HashMap String (List String)} {s : String}
+    (hs : succs.contains s = true) (x : String) :
+    (reachableFrom succs s).contains x = true ↔ succs.contains x = true ∧ Reaches succs s x := by
+  unfold reachableFrom
+  rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, Std.HashSet.contains_ofList,
+    List.contains_iff_mem, reversePostorderFrom_mem_iff hs]
+  constructor
+  · rintro (rfl | h)
+    · exact ⟨hs, _, .refl _⟩
+    · exact h
+  · exact .inr
+
+/-- From a root `r` that is not a key of `succs`, the reverse postorder is empty: the search drops
+roots that are not keys. -/
+theorem reversePostorderFrom_of_not_contains {succs : Std.HashMap String (List String)} {r : String}
+    (hr : succs.contains r = false) :
+    reversePostorderFrom succs [r] = [] := by
+  unfold reversePostorderFrom
+  simp [hr, reversePostorderGo]
+
+/-- From a start `s` that is not a key of `succs`, `reachableFrom succs s` is `{s}`. -/
+theorem reachableFrom_of_not_contains {succs : Std.HashMap String (List String)} {s : String}
+    (hs : succs.contains s = false) :
+    reachableFrom succs s = (∅ : Std.HashSet String).insert s := by
+  unfold reachableFrom reversePostorderFrom
+  simp [hs, reversePostorderGo]
 
 end -- public section
 

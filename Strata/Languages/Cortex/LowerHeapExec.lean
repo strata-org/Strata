@@ -118,7 +118,7 @@ def Info.tagOf (i : Info) (c : TypeName) : Expr := intLit ((i.tags.idxOf c : Nat
 def Info.fieldOf (i : Info) (f : FieldRef) : Expr := intLit ((i.fields.idxOf f : Nat) : Int)
 
 def runtimeTy (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String LMonoTy :=
-  TypeCheck.eraseTy prog t
+  TypeCheck.eraseTy .lowered prog t
 
 def noObjectTag : TypeName := "$NoObject"
 
@@ -206,6 +206,8 @@ def initialFields (i : Info) (ty : LMonoTy) : Except String Expr :=
       | .error _ => stuckBox
     return mkCall "$FCons" [i.fieldOf r, v, acc]
 
+/-- The commands that run a heap command on the explicit heap. Each succeeds only if every address it holds (`addr`)
+refers to an object, which `Interp.stepBase` relies on. -/
 def lowerCmd (i : Info) : IRCmd → Except String (List IRCmd)
   | .new x c md => do
     return alloc i x c (← initialFields i (tcon c)) (intLit (-1)) md
@@ -314,7 +316,7 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram := withNoObje
         return (l, { blk with cmds })
       return { p with body := some { b with cfg := { b.cfg with blocks } } }
   return { prog with
-    procedures
+    procedures := procedures.map (·.addModifies [ident heapVar, ident nextVar])
     datatypes := prog.datatypes ++ datatypes tys
     functions := prog.functions ++ functions
     globals := (ident heapVar, mono (tcon heapTy)) :: (ident nextVar, mono .int) :: prog.globals

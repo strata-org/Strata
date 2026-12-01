@@ -10,6 +10,7 @@ meta import Strata.Languages.GOTO.CoreToCProverGOTO
 import StrataDDM.Integration.Lean.HashCommands
 import Strata.Languages.Core.DDMTransform.Translate
 meta import Lean.Server.Utils
+meta import StrataTest.Util.OutsideAlphabet
 
 /-! ## End-to-end tests: Core program → GOTO JSON
 
@@ -450,19 +451,11 @@ spec {
 
 -------------------------------------------------------------------------------
 
--- Test: the GOTO translation refuses a string literal outside SMT-LIB's alphabet, as the SMT
--- encoder refuses it, rather than emitting an undefined function; a literal in the alphabet
--- still translates.
-def E2E_OutsideAlphabet :=
-#strata
-program Core;
-procedure test() {
-  var x : string;
-  x := "a𰀀b";
-  assert (x == x);
-};
-#end
-
+-- Test: the GOTO translation refuses a string outside SMT-LIB's alphabet, as the SMT encoder
+-- refuses it, rather than emitting an undefined function; a literal in the alphabet still
+-- translates. Core's parser refuses a literal at or above 0x30000, so the program writes "ab",
+-- and `withOutsideAlphabet` puts `a`, U+E0001, `b` in its place after translation, as other
+-- front ends build that string (`$Str.OutsideAlphabet`).
 def E2E_InAlphabet :=
 #strata
 program Core;
@@ -474,8 +467,24 @@ procedure test() {
 #end
 
 -- The type-inferred translation `transformToGoto`, which `getGotoJson` runs.
-#guard match CoreToGOTO.transformToGoto (translateCore E2E_OutsideAlphabet) with
+#guard match CoreToGOTO.transformToGoto
+    (Core.Tests.withOutsideAlphabet (translateCore E2E_InAlphabet)) with
   | .error e => (toString e).contains "0x30000"
+  | .ok _ => false
+-- A string with a lone surrogate, which a Core literal spells as `\u{d800}`, has no CBMC string
+-- constant, and is refused rather than sent as the spelling of its literal.
+def E2E_Surrogate :=
+#strata
+program Core;
+procedure test() {
+  var x : string;
+  x := "a\u{d800}b";
+  assert (x == x);
+};
+#end
+
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_Surrogate) with
+  | .error e => (toString e).contains "lone surrogate"
   | .ok _ => false
 -- The literal in the alphabet is assigned as the string constant "ab".
 #guard match CoreToGOTO.transformToGoto (translateCore E2E_InAlphabet) with

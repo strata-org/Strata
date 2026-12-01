@@ -263,11 +263,11 @@ Obligation: pos
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_loop_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_loop_0
 Property: assert
 Result: ✅ pass
 -/
@@ -925,11 +925,11 @@ Obligation: q_ok
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_loop_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_loop_0
 Property: assert
 Result: ✅ pass
 -/
@@ -1512,8 +1512,8 @@ cfg entry {
 #end
 
 /--
-info: [(s_pos, fail), (zero, fail), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_body_0, pass), (eq, other)]
-[(s_pos, fail), (zero, fail), (cfgLoopElimAssert_entry_loop_0, pass), (cfgLoopElimAssert_maintain_loop_body_0, pass), (eq, other)]
+info: [(s_pos, fail), (zero, fail), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, pass), (eq, other)]
+[(s_pos, fail), (zero, fail), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopElimAssert_maintain_loop_body_0, pass), (eq, other)]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1531,8 +1531,8 @@ not known to always be. -/
 /--
 info: s_pos: always false and is reachable from declaration entry
 zero: always false and is reachable from declaration entry
-cfgLoopElimAssert_entry_loop_0: always true and is reachable from declaration entry
-cfgLoopElimAssert_maintain_loop_body_0: always true if reached
+$__cfgLoopElimAssert_entry_loop_0: always true and is reachable from declaration entry
+$__cfgLoopElimAssert_maintain_loop_body_0: always true if reached
 eq: can be true and is reachable from declaration entry
 -/
 #guard_msgs in

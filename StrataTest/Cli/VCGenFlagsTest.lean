@@ -174,7 +174,7 @@ info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames]
 #eval afterBetaReduce [("vcgen", "symexec")]
 
 /--
-info: [betaReduce, contextualRewrite, commonSubexprElim, lambdaLift, separateVarNames]
+info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "symexec:per-path")]
@@ -423,7 +423,7 @@ private def withoutRewrite (o : Core.VerifyOptions) : String :=
     "contextualRewrite")
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, commonSubexprElim, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases",
@@ -438,8 +438,8 @@ info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, pr
 
 /-! A phase list sets the merge mode of symbolic execution in the phase's name,
 `symExec:MODE`, with the modes of `--vcgen symexec:MODE`; a bare `symExec` merges at every
-join. Each mode resolves to the phase under that mode: only `per-path`, which never merges,
-establishes `noInits`. -/
+join. Each mode resolves to the phase under that mode; none establishes `noInits`, since the
+path explorer declares the symbols it names values with. -/
 
 /-- Whether `name` resolves, and if so whether the phase establishes `noInits`. -/
 private def symExecNamed (name : String) : String :=
@@ -451,7 +451,7 @@ private def symExecNamed (name : String) : String :=
 
 /--
 info: symExec: noInits false
-symExec: noInits true
+symExec: noInits false
 symExec: noInits false
 symExec: noInits false
 refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-path, merged or merge-above:N (N ≥ 1).
@@ -461,7 +461,7 @@ refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-p
   "symExec:sometimes"].forM fun n => IO.println (symExecNamed n)
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, commonSubexprElim, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", ",".intercalate ((Core.corePipelinePhases
@@ -491,11 +491,11 @@ refused: Invalid option in 'commonSubexprElim:sometimes': after 'commonSubexprEl
   "commonSubexprElim:minTreeSize=big", "commonSubexprElim:sometimes"].forM fun n =>
     IO.println (cseNamed n)
 
-/-! `--display-phases` under `--vcgen symexec:per-path` prints the bound in the name, and only
-there. -/
+/-! `--display-phases` under `--vcgen symexec:per-path` prints no common subexpression
+elimination: the path explorer names values itself. -/
 
 #guard ((displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .symexec .never }).splitOn
-  ",commonSubexprElim:minTreeSize=100000").length == 2
+  ",commonSubexprElim").length == 1
 #guard ((displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .symbolic }).splitOn
   "commonSubexprElim:minTreeSize=").length == 2
 

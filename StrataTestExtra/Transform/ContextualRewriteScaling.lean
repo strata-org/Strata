@@ -6,21 +6,19 @@
 
 /-! ## Contextual rewriting on a value that copies itself
 
-`selfCopyProg k` repeats `r := int.add(r, r)` `k` times and asserts `int.ge(r, r)`.
-Symbolic execution inlines each assignment, so the goal is a term that shares its
-subterms: small in memory, but with a tree of about `2^(k+3)` nodes. Rewriting walks the
-tree, so the `contextualRewrite` phase leaves a goal with more than
-`maxTreeSize` nodes alone, and counts it in `ContextualRewrite.skippedLarge`; the
-solver proves it.
+`selfCopyProg k` repeats `r := int.add(r, r)` `k` times and asserts `int.ge(r, r)`. Inlining
+each assignment would make the goal a tree of about `2^(k+3)` nodes. The path explorer names
+an assigned value larger than `SymExec.defaultNameAbove` nodes (`SymExec.nameValue`), so the goal
+stays small, and the `contextualRewrite` phase rewrites it rather than leaving it alone as a goal
+with more than `maxTreeSize` nodes (counted in `ContextualRewrite.skippedLarge`).
 
-The test verifies the program with 24 copies under `--vcgen symexec:per-path`, whose
-default order runs the phase, using the compiled `strataLaurel` executable (in that mode
-common-subexpression elimination runs on so large a tree, and names its shared parts for the
-solver), and reads the time of the `contextualRewrite` phase from `--profile`, keeping the
-fastest of three runs. The phase takes milliseconds when it skips the goal and many seconds
-when it rewrites it, so the 1 s bound catches a rewrite of the goal without flaking on a
-loaded host. The test reads the clock, so it runs under `lake test` rather than `lake build`,
-where host load could fail the build. -/
+The test verifies the program with 24 copies under `--vcgen symexec:per-path`, whose default
+order runs the phase, using the compiled `strataLaurel` executable, and reads the time of the
+`contextualRewrite` phase from `--profile`, keeping the fastest of three runs. A goal left
+unnamed would have more than `maxTreeSize` nodes and be skipped, which the pinned count of
+skipped goals catches; the 1 s bound catches a rewrite that walks more than the named goal,
+without flaking on a loaded host. The test reads the clock, so it runs under `lake test` rather
+than `lake build`, where host load could fail the build. -/
 
 namespace Strata.ContextualRewriteScaling
 
@@ -43,7 +41,8 @@ def phaseMillis (out : String) : Option Nat := do
   (after.takeWhile Char.isDigit).toString.toNat?
 
 /-- Verifies `src` three times under `--vcgen vcgen` with the phase on, returning the last
-    run's verdict line, its `ContextualRewrite.skippedLarge` statistic line, and the fastest
+    run's verdict line, its `ContextualRewrite.skippedLarge` statistic line (empty when it
+    skips none), and the fastest
     `contextualRewrite` time in milliseconds. -/
 def timedPhase (src : String) (vcgen : String := "symexec") : IO (String × String × Nat) := do
   unless ← strataLaurelExe.pathExists do
@@ -71,13 +70,15 @@ def timedPhase (src : String) (vcgen : String := "symexec") : IO (String × Stri
 
 /--
 info: All 1 goals passed.
-[statistics] ContextualRewrite.skippedLarge: 1
+goals skipped as large: none
 within the time bound: true
 -/
 #guard_msgs in
 #eval show IO Unit from do
   let (verdict, skipped, ms) ← timedPhase (selfCopyProg 24) (vcgen := "symexec:per-path")
-  IO.println s!"{verdict}\n{skipped}\nwithin the time bound: {decide (ms < 1000)}"
+  let skipped := if skipped.isEmpty then "none" else skipped
+  IO.println s!"{verdict}\ngoals skipped as large: {skipped}\n\
+    within the time bound: {decide (ms < 1000)}"
 
 /-! ## Contextual rewriting on chained joins
 

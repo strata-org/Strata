@@ -141,6 +141,26 @@ def translateStr (arg : Arg) : TransM String := do
     | TransM.error s!"translateStr expects string lit"
   return s
 
+/-- The SMT-LIB string of a Core string literal: an `Init.UStr` literal without prefix, whose
+    elements the parser has already checked to be below `0x30000`. Core has no type for prefixed
+    literals (`cp"…"`, `u8"…"`, `u16"…"`, `u32"…"`), so one is an error. An `Init.Str` argument
+    (`strlit` in Ion) is read as the string of its code points. -/
+def translateSmtStr (arg : Arg) : TransM Strata.SmtStr := do
+  let outside := "string literal has a code point outside SMT-LIB's string alphabet (0x0-0x2FFFF)"
+  match arg with
+  | .ustrlit _ .smt elems =>
+    match Strata.SmtStr.ofList? elems.toList with
+    | some s => return s
+    | none => TransM.recordError outside Strata.SmtStr.empty
+  | .ustrlit _ kind _ =>
+    TransM.recordError s!"Core string literals take no prefix: {kind.litPrefix}\"…\" literals \
+      are not supported" Strata.SmtStr.empty
+  | .strlit _ s =>
+    match Strata.SmtStr.ofString? s with
+    | some v => return v
+    | none => TransM.recordError outside Strata.SmtStr.empty
+  | _ => TransM.error s!"translateSmtStr expects a string literal"
+
 def translateReal (arg : Arg) : TransM Decimal := do
   let .decimal _ d := arg
     | TransM.error s!"translateReal expects decimal lit"
@@ -1201,10 +1221,7 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
     let n ← translateBitVec 128 xa
     return .bitvecConst (loc m) 128 n
   | .fn m q`Core.strLit, [xa] =>
-    let x ← translateStr xa
-    -- A literal outside SMT-LIB's alphabet becomes `$Str.OutsideAlphabet` of its code points,
-    -- which the SMT encoder refuses in each obligation that contains it.
-    return Core.strLitExpr (loc m) x
+    return .const (loc m) (.strConst (← translateSmtStr xa))
   | .fn m q`Core.realLit, [xa] =>
     let x ← translateReal xa
     return .rationalConst (loc m) (StrataDDM.Decimal.toRat x)

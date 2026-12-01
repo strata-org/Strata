@@ -143,11 +143,11 @@ private def printStats (st : _root_.Statistics) : IO Unit :=
   for k in ["proved", "deadPaths", "budgetExhausted", "skippedLarge"] do
     IO.println s!"ContextualRewrite.{k}: {st.get s!"ContextualRewrite.{k}"}"
 
-/-- Run the default order of `opts mode` on `p` up to `betaReduce`, then the phase, and
-    `report`. With `stats`, also print the phase's statistics. -/
-private def check (p : StrataDDM.Program) (mode : Core.MergeMode := .always)
+/-- Run the default order of `opts mode` on the Core program `p` up to `betaReduce`, then the
+    phase, and `report`. With `stats`, also print the phase's statistics. -/
+private def checkCore (p : Core.Program) (mode : Core.MergeMode := .always)
     (stats : Bool := false) : IO Unit := do
-  match runPhases (parse p) (upToBetaReduce (opts mode)) with
+  match runPhases p (upToBetaReduce (opts mode)) with
   | .error e => IO.println s!"error: {e}"
   | .ok (before, _, σ) =>
     -- The phase runs in the state the earlier phases leave, whose factory has the functions
@@ -157,6 +157,11 @@ private def check (p : StrataDDM.Program) (mode : Core.MergeMode := .always)
     | .ok (after, st, _) =>
       report before after
       if stats then printStats st
+
+/-- `checkCore` on the program `p` parses to. -/
+private def check (p : StrataDDM.Program) (mode : Core.MergeMode := .always)
+    (stats : Bool := false) : IO Unit :=
+  checkCore (parse p) mode stats
 
 /-- Type check `p`, run the phase alone on it, and `report`; with `stats`, also print the
     phase's statistics. -/
@@ -643,35 +648,48 @@ shape: ok
 /-! ## Terms larger than the size bound
 
 A goal or assumption whose tree has more nodes than `maxTreeSize` is left alone: the goal is
-kept and the assumption gives no fact. Each `r := int.add(r, r)` doubles the tree of `r`, whose
-subterms symbolic execution shares. After 12 copies the assumption `large` and the goal
-`largeGoal` are under the bound; after 15 copies both are over it, and each counts once. -/
+kept and the assumption gives no fact. The terms are `x` doubled `k` times (`doubled`), built
+with each copy shared, as symbolic execution shares stored values: their trees grow
+exponentially, their memory only linearly. They are written into the program directly
+(`withLarge`), not built by assignments, since symbolic execution names a large assigned value
+by a fresh symbol (`SymExec.nameValue`), which keeps it small. At 12 doublings the assumption
+`large` and the goal `largeGoal` are under the bound; at 15 both are over it, and each counts
+once. -/
 
-private def smallPgm :=
+/-- Location of the expressions these tests build. -/
+private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
+
+/-- `x` doubled `k` times: `x + x`, then that sum plus itself, and so on, each copy shared. -/
+private def doubled : Nat → Core.Expression.Expr
+  | 0 => .fvar testLoc ⟨"x", ()⟩ none
+  | k + 1 =>
+    let r := doubled k
+    .app testLoc (.app testLoc Core.intAddOp r) r
+
+/-- A program whose assumption `large` and goal `largeGoal` mention `big`. -/
+private def largeTemplate :=
 #strata
 program Core;
-procedure P(x : int, b : bool, out r : int)
+procedure P(x : int, b : bool, big : int, out r : int)
 {
   assume [small]: int.gt(x, 0);
-  r := x;
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  assume [large]: b && int.ge(int.add(r, r), 0);
+  assume [large]: b && int.ge(int.add(big, big), 0);
   assert [small_proved]: int.gt(x, 0);
   assert [fromLarge]: b;
-  assert [largeGoal]: int.ge(int.add(r, r), int.add(r, r));
+  assert [largeGoal]: int.ge(int.add(big, big), int.add(big, big));
 };
 #end
+
+/-- `largeTemplate` with `big` replaced by `x` doubled `k` times (`doubled`). -/
+private def withLarge (k : Nat) : Core.Program :=
+  let p := parse largeTemplate
+  { p with decls := p.decls.map fun
+    | .proc q md => match q.body with
+      | .structured ss isOpaque =>
+        .proc { q with
+          body := .structured (Core.Block.substFvar ss ⟨"big", ()⟩ (doubled k)) isOpaque } md
+      | _ => .proc q md
+    | d => d }
 
 /--
 info: small_proved: proved
@@ -684,36 +702,7 @@ ContextualRewrite.budgetExhausted: 0
 ContextualRewrite.skippedLarge: 0
 -/
 #guard_msgs in
-#eval check smallPgm (stats := true)
-
-private def largePgm :=
-#strata
-program Core;
-procedure P(x : int, b : bool, out r : int)
-{
-  assume [small]: int.gt(x, 0);
-  r := x;
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  assume [large]: b && int.ge(int.add(r, r), 0);
-  assert [small_proved]: int.gt(x, 0);
-  assert [fromLarge]: b;
-  assert [largeGoal]: int.ge(int.add(r, r), int.add(r, r));
-};
-#end
+#eval checkCore (withLarge 12) (stats := true)
 
 /--
 info: small_proved: proved
@@ -726,7 +715,7 @@ ContextualRewrite.budgetExhausted: 0
 ContextualRewrite.skippedLarge: 2
 -/
 #guard_msgs in
-#eval check largePgm (stats := true)
+#eval checkCore (withLarge 15) (stats := true)
 
 /-! ## Calls, conditions, loops, definitions and exits
 

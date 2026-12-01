@@ -737,10 +737,6 @@ procedure main() entry
 reference to no object, such as a field nobody has written, stops the run at a type test: at the
 dispatch of a call and at an `is`. -/
 
-/--
-error: cortex-interpret: 'dispatchOnNoObject': an expression did not evaluate; 'isOnNoObject': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate, the interpreter fails here: an expression did not evaluate])
--/
-#guard_msgs in
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } <|
 #strata
 program Laurel;
@@ -771,6 +767,7 @@ procedure dispatchOnNoObject() entry
 {
     var h: Holder := new Holder;
     var x: int := h#a#m();
+//                ^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
     assert x == 1
 };
 
@@ -780,6 +777,29 @@ procedure isOnNoObject() entry
 {
     var h: Holder := new Holder;
     assert h#a is AnyB
+//         ^^^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
+};
+#end
+
+/-! A call of a method nothing overrides is direct, and still dereferences its receiver: on a field
+nobody has written, it stops the run. -/
+
+#eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+composite C {
+  procedure one(self: C) returns (r: int) opaque { r := 1 };
+}
+composite Holder { var c: C }
+
+procedure directOnNoObject() entry
+  opaque
+  modifies *
+{
+    var h: Holder := new Holder;
+    var x: int := h#c#one();
+//                ^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
+    assert x == 1
 };
 #end
 

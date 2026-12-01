@@ -46,7 +46,7 @@ a declaration would run again on every iteration, which `init` cannot, and the
 CFG type checker rejects it too. Then:
 
 * every edge into `h` that is not a back edge goes to a fresh *pre-header* block
-  `loopElim_pre_h`:
+  `$__cfgLoopElim_pre_h`:
 
   ```
   assert I;       // the invariant holds on entry
@@ -66,7 +66,7 @@ CFG type checker rejects it too. Then:
   redirected to the pre-header (if `h` is the entry, the pre-header becomes the
   entry);
 
-* every back edge `b → h` is redirected to a fresh block `loopElim_back_b_h`:
+* every back edge `b → h` is redirected to a fresh block `$__cfgLoopElim_back_b_h`:
 
   ```
   assert I;     // the iteration maintains the invariant
@@ -111,13 +111,13 @@ public section
 
 
 /-- Label prefix of the invariant `assert`s this pass creates. -/
-def cfgLoopElimAssertPrefix : String := "cfgLoopElimAssert_"
+def cfgLoopElimAssertPrefix : String := cfgLoopElimPrefix ++ "Assert_"
 
 /-- The location of the expressions this pass builds. -/
 abbrev cfgLoopElimLoc : ExprSourceLoc := ExprSourceLoc.synthesized "cfgLoopElim"
 
 /-- Label prefix of the blocks this pass creates. -/
-def cfgLoopElimBlockPrefix : String := "loopElim_"
+def cfgLoopElimBlockPrefix : String := cfgLoopElimPrefix ++ "_"
 
 /-- A deterministic block of a Core CFG body. -/
 abbrev CBlock := Imperative.DetBlock String Command Expression
@@ -386,7 +386,9 @@ public section
 /-- The phase that declares the nondeterministic choices of CFG loops at the entry of
     their bodies (`CFGLoopElim.hoistNondetChoicesInLoops`), so that type checking, which
     rejects a declaration on a cycle, accepts them. A choice is unconstrained wherever it
-    is declared, so the phase keeps every run, and every fact. -/
+    is declared, so the phase keeps every run, and every fact. When the entry block is a jump
+    target, the declarations go in a new entry block, `$__cfgLoopElim_entry`, so the phase
+    records `CFGLoopElim.cfgLoopElimPrefix`. -/
 def hoistNondetChoicesPipelinePhase : PipelinePhase :=
   modelPreservingPipelinePhase "hoistNondetChoices" (maintainsIdentPrefixes := true)
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
@@ -395,7 +397,8 @@ def hoistNondetChoicesPipelinePhase : PipelinePhase :=
                           .noProcedureContracts, .noPolymorphicProcedures,
                           .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                           .noCFGCycles])
-    CFGLoopElim.hoistNondetChoicesInLoops
+    fun p => Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimPrefix] p
+      (CFGLoopElim.hoistNondetChoicesInLoops p)
 
 /-- CFG loop-elimination pipeline phase: cuts the loops of CFG bodies using the
     invariants on their loop headers. The `assume`s it adds over-approximate the
@@ -407,9 +410,13 @@ def hoistNondetChoicesPipelinePhase : PipelinePhase :=
     failure is reported as unknown. -/
 def cfgLoopElimPipelinePhase : PipelinePhase where
   maintainsIdentPrefixes := true
-  -- A program with a marker label is rejected; the pass's other labels are outside the `$__`
-  -- namespace. So it only records the prefix of its markers.
-  transform p := Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimAssumePrefix] p do
+  -- All its labels start with `cfgLoopElimPrefix`, which it records. A program with a marker
+  -- label is rejected, and its blocks' labels avoid the program's (`Strata.Name.freshName`).
+  -- TODO: the labels of the invariant checks are formed from the headers' labels without
+  -- looking at the program's labels, so a program label of that form is duplicated. When the
+  -- program may use `cfgLoopElimPrefix` (`Program.identPrefixesFree`), they must be generated
+  -- freshly.
+  transform p := Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimPrefix] p do
     rejectMarkerLabels "CFG loop elimination" CFGLoopElim.cfgLoopElimAssumePrefix p
     CFGLoopElim.cfgLoopElim p
   phase.name := "cfgLoopElim"

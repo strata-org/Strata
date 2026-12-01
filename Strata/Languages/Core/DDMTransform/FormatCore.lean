@@ -366,24 +366,6 @@ def typeConArgsToCST {M} [Inhabited M] (tcons : TypeConstructor)
       Binding.mkBinding default paramNameAnn paramType
     ⟨default, some (.mkBindings default ⟨default, bindings.toArray⟩)⟩
 
-/-- The concrete syntax of a string with a surrogate, which no Lean string, and so no literal,
-    holds: the concatenation of a literal for each run of other code points and of
-    `str.from_code(n)` for each surrogate `n`. -/
-def surrogateStrToExpr {M} [Inhabited M] (cps : List Nat) : CoreDDM.Expr M :=
-  let lit : List Nat → CoreDDM.Expr M := fun run =>
-    .strLit default ⟨default, String.ofList (run.reverse.map Char.ofNat)⟩
-  -- `run` holds the current run of non-surrogates, reversed; `acc` the pieces so far, reversed.
-  let rec pieces : List Nat → List Nat → List (CoreDDM.Expr M) → List (CoreDDM.Expr M)
-    | [], run, acc => (if run.isEmpty then acc else lit run :: acc).reverse
-    | n :: rest, run, acc =>
-      if Strata.SmtStr.isScalar n then pieces rest (n :: run) acc
-      else
-        let acc := if run.isEmpty then acc else lit run :: acc
-        pieces rest [] (.str_from_code default (.natToInt default ⟨default, n⟩) :: acc)
-  match pieces cps [] [] with
-  | [] => lit []
-  | e :: es => es.foldl (.str_concat default) e
-
 def lconstToExpr {M} [Inhabited M] (c : Lambda.LConst) :
     ToCSTM M (CoreDDM.Expr M) :=
   match c with
@@ -413,9 +395,8 @@ def lconstToExpr {M} [Inhabited M] (c : Lambda.LConst) :
         pure (.unaryArithReal default (CoreDDM.UnaryArithReal.real_neg default) fracExpr)
       else
         pure fracExpr
-  | .strConst s => pure <| match s.toString? with
-    | some str => .strLit default ⟨default, str⟩
-    | none => surrogateStrToExpr s.cps
+  -- Every Core string, surrogates included, has an unprefixed literal.
+  | .strConst s => pure (.strLit default ⟨default, ⟨.smt, s.cps.toArray⟩⟩)
   | .bitvecConst 1 n => pure (.bv1Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 8 n => pure (.bv8Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 16 n => pure (.bv16Lit default ⟨default, n.toNat⟩)
@@ -1008,13 +989,14 @@ partial def lexprToExpr {M} [Inhabited M]
     | .seq .Empty => pure (.seq_empty default (← elemTy "Sequence"))
     | .set .Empty => pure (.set_empty default (← elemTy "Set"))
     | _ => lopToExpr name.name []
-  -- A string literal outside SMT-LIB's alphabet (`$Str.OutsideAlphabet` of its code points)
-  -- renders as the literal.
+  -- A string outside SMT-LIB's alphabet (`$Str.OutsideAlphabet` of its code points) has no
+  -- Core literal: it renders as the `cp"…"` literal of its code points, which Core's
+  -- translation rejects.
   | .app _ (.op _ name _) (.const _ (.sequenceConst _ ⟨cps⟩)) =>
     if name.name == Core.strOutsideAlphabetName then
-      pure (.strLit default ⟨default, String.ofList (cps.filterMap fun
-        | .intConst n => some (Char.ofNat n.toNat)
-        | _ => none)⟩)
+      pure (.strLit default ⟨default, ⟨.cp, cps.toArray.filterMap fun
+        | .intConst n => some n.toNat
+        | _ => none⟩⟩)
     else lappToExpr e qLevel
   | .app _ _ _ => lappToExpr e qLevel
   | .abs _ prettyName ty body => labsToExpr prettyName ty body (qLevel + 1)

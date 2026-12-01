@@ -244,6 +244,13 @@ info: 'Cortex.Interp.runPrepared_sound' depends on axioms: [propext, Classical.c
 #print axioms Cortex.Interp.runPrepared_sound
 
 /--
+info: 'Cortex.Interp.evalCmdViewE_cmd_iff' depends on axioms: [propext, Classical.choice,
+  Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Cortex.Interp.evalCmdViewE_cmd_iff
+
+/--
 info: 'Imperative.Calls.stepCmdWith_runInterp_sound' depends on axioms: [propext,
   Classical.choice, Quot.sound]
 -/

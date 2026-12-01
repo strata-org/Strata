@@ -109,7 +109,7 @@ partial def mapExprMonoTys (m : LMonoTy → LMonoTy) : Expr → Expr
   | .eq md a b => .eq md (mapExprMonoTys m a) (mapExprMonoTys m b)
   | e => e
 
-partial def mapExpr (f : Expr → Option Expr) (e : Expr) : Expr :=
+def mapExpr (f : Expr → Option Expr) (e : Expr) : Expr :=
   match f e with
   | some e' => e'
   | none =>
@@ -223,6 +223,17 @@ def UnorderedProgram.mapMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LM
     (p : UnorderedProgram) : UnorderedProgram :=
   { mapProgramMonoTys m elem p with datatypes := p.datatypes.map (mapDatatypeTys m) }
 
+/-- Applies `m` to every type of the functions of the program: their inputs, their outputs and
+the types in their bodies, axioms, preconditions and measures. -/
+def UnorderedProgram.mapFunctionMonoTys (m : LMonoTy → LMonoTy) (p : UnorderedProgram) :
+    UnorderedProgram :=
+  let g := mapExprMonoTys m
+  { p with functions := p.functions.map fun f =>
+      { f with inputs := f.inputs.map fun (x, t) => (x, m t), output := m f.output,
+               body := f.body.map g, axioms := f.axioms.map g,
+               preconditions := f.preconditions.map fun pre => { pre with expr := g pre.expr },
+               measure := f.measure.map g } }
+
 def UnorderedProgram.mapTys (f : String → Option LMonoTy) (p : UnorderedProgram) : UnorderedProgram :=
   p.mapMonoTys (mapMonoTy f)
 
@@ -250,6 +261,38 @@ def Body.assignedNames (b : Body) : List String :=
   b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap Cortex.assignedNames
 
 def Body.maxFresh (b : Body) : Nat := b.cfg.blocks.length
+
+/-- The procedure is abstract: it has no body, or an opaque one (`Body.isOpaque`). A call of an
+abstract procedure takes its contract, as Core's `call_abstract_sem`. -/
+@[expose] def Procedure.isAbstract (p : Procedure) : Bool :=
+  match p.body with
+  | none => true
+  | some b => b.isOpaque
+
+/-- The names among `gs` that the contract of `p` reads: those its preconditions and
+postconditions mention, `old g` included, but for a name of a parameter of `p`, which shadows
+the global. These are the globals a call of an abstract procedure with a `modifies` clause
+needs besides those of the clause. -/
+@[expose] def Procedure.contractReads (p : Procedure) (gs : List String) : List String :=
+  let conds := p.requires.map (·.cond) ++ p.ensures.map (·.cond)
+  let params := (p.inputs ++ p.outputs).map (·.1.name)
+  gs.filter fun g => !params.contains g && conds.any fun e =>
+    let vs := (HasFvars.getFvars (P := Core.Expression) e).map (·.name)
+    vs.contains g || vs.contains (Core.CoreIdent.mkOld g).name
+
+/-- The globals among `gs` that `p` may write by its `modifies` clause: all of them when it has
+none. -/
+@[expose] def Procedure.modifiesOf (p : Procedure) (gs : List String) : List String :=
+  match p.modifies with
+  | none => gs
+  | some ms => gs.filter fun g => ms.any (·.name == g)
+
+/-- `p` with the globals `gs` added to its `modifies` clause, if it has one. A pass that holds
+the heap in globals adds them: a clause frames the program's globals only, and the heap stays
+open. -/
+@[expose] def Procedure.addModifies (p : Procedure) (gs : List Core.Expression.Ident) :
+    Procedure :=
+  { p with modifies := p.modifies.map (· ++ gs) }
 
 end
 
