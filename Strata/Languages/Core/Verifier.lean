@@ -1790,6 +1790,13 @@ A collection of all information relevant to a verification condition's
 analysis.
 -/
 structure VCResult where
+  /-- The obligation the result answers: its label, metadata and goal are the obligation's. Its
+      assumptions depend on the back end: the per-obligation back end stores the obligation its
+      query was built from (without the definitions the goal does not read and the axioms pruning
+      left out), the incremental back end the goal's full obligation. Under `.Aggressive` or
+      `.Precise` axiom pruning a satisfiable answer stands, so the incremental back end's stored
+      obligation can include an axiom the reported model violates: a statement relating the model
+      to `obligation` holds only without pruning or under `.Directed`. -/
   obligation : Imperative.ProofObligation Expression
   outcome : Except VCError VCOutcome
   estate : EncoderState := EncoderState.init
@@ -2320,6 +2327,13 @@ def VCResult.withModelsRead (r : VCResult) (reading : ModelReading) : VCResult :
              checkModels :=
                (some (atCheck report.checkModels.1), some (atCheck report.checkModels.2)),
              modelReading := some reading }
+
+/-- `r` with its obligation set to `ob`, assumptions included. A back end that obtains a result
+    away from its obligation (a parallel job, a goal sent alone or retried) stores it this way, so
+    the result records the obligation it answers, as on the sequential path. -/
+@[expose] def VCResult.withObligation (r : VCResult)
+    (ob : Imperative.ProofObligation Expression) : VCResult :=
+  { r with obligation := ob }
 
 /-- Which of the two solver checks an obligation needs, shared by every back end so they agree on
     what a verdict means. It is asked per obligation: an obligation
@@ -5834,7 +5848,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
     for (jobResult?, jobIdx) in jobResults.zip solverJobIndices.reverse do
       match jobResult? with
       | some (.ok result) =>
-        results := results.setIfInBounds jobIdx result
+        results := results.modify jobIdx (result.withObligation ·.obligation)
       | some (.error diag) =>
         if firstError.isNone then firstError := some diag
       | none => pure ()

@@ -149,4 +149,21 @@ procedure Q3() { assume [h]: g(3) == 3; assert [same]: g(3) == 4; };
     IO.println s!"passing run: {passed} of 32 passed; failing run: {failed} of 32 failed; \
       leftover hidden files: {hidden.size}"
 
+/-! ### A worker's result is stored with the obligation it answers
+
+Each result of a parallel run carries the obligation of the slot it is stored in, assumptions
+included: the obligation the sequential run reports there. -/
+/-- info: results: 8, each with the sequential run's obligation: true -/
+#guard_msgs in
+#eval show IO Unit from do
+  IO.FS.withTempDir fun dir => do
+    let sequential ← Core.verify sameLabelProgram
+      (options := { parallelOptions dir with parallelWorkers := 1 })
+      (pipeline := some (← workerPipeline))
+    let parallel ← Core.verify sameLabelProgram (options := parallelOptions dir)
+      (pipeline := some (← workerPipeline))
+    let same := sequential.size == parallel.size &&
+      (sequential.zip parallel).all fun (s, p) => s.obligation == p.obligation
+    IO.println s!"results: {parallel.size}, each with the sequential run's obligation: {same}"
+
 end Strata

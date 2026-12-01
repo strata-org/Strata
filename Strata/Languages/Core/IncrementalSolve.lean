@@ -1427,7 +1427,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
       tasks.filter fun t => !(st.claims.getD t.id default).isUnclaimed else tasks
     let resultOf (t : WorkItem) : VCResult :=
       match st.claims.getD t.id default with
-      | .sent _ r => r
+      | .sent _ r => r.withObligation (obligationOf t)
       | .done _ outcome model missing =>
         -- Counterexamples are given in the program's variables (`atCheck`).
         let atCheck m := LExprModel.atCheck (obligationOf t).metadata m missing.constants
@@ -1495,7 +1495,8 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     for h in hs do
       if let .ok rs := h.get then
         for (i, t, r) in rs do
-          if settles options t r.outcome then results := results.set! i r
+          if settles options t r.outcome then
+            results := results.set! i (r.withObligation (obligationOf t))
     return (results, (stats.increment "incremental.sentAlone" sent).increment
       "incremental.freshRetries" again.size, trace)
 
