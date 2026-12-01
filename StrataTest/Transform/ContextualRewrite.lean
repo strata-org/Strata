@@ -900,6 +900,183 @@ shape: ok
 #guard_msgs in
 #eval checkDirect exitPgm (stats := false)
 
+/-! ### Control-flow graphs
+
+A block's facts are those on the edges from its predecessors, joined; a jump's condition holds
+on the edge to its first target and its negation on the edge to the second. At a loop header,
+the facts are those from outside the loop without those about the variables the loop
+writes. -/
+
+private def cfgPgm :=
+#strata
+program Core;
+procedure D(x : int, y : int, w : int, out r : int)
+cfg entry {
+  entry: { assume [hy]: int.gt(y, 0); branch (int.gt(x, 0)) goto a else goto b; }
+  a: {
+    assert [cfg_edge_then_proved]: int.gt(x, 0);
+    r := 1;
+    assume [ra]: int.gt(r, 0);
+    assume [wa]: int.gt(w, 0);
+    goto done;
+  }
+  b: {
+    assert [cfg_edge_else_proved]: !int.gt(x, 0);
+    r := 2;
+    assume [rb]: int.gt(r, 0);
+    goto done;
+  }
+  done: {
+    assert [cfg_before_proved]: int.gt(y, 0);
+    assert [cfg_join_both_proved]: int.gt(r, 0);
+    assert [cfg_join_one_kept]: int.gt(w, 0);
+    assert [cfg_cond_kept]: int.gt(x, 0);
+    return;
+  }
+};
+procedure L(n : int, k : int, out i : int)
+cfg entry {
+  entry: { assume [hk]: int.gt(k, 0); i := 0; assume [hi]: int.ge(i, 0); goto head; }
+  head: {
+    assert [cfg_header_unwritten_proved]: int.gt(k, 0);
+    assert [cfg_header_written_kept]: int.ge(i, 0);
+    branch (int.lt(i, n)) goto body else goto done;
+  }
+  body: { assert [cfg_guard_proved]: int.lt(i, n); i := int.add(i, 1); goto head; }
+  done: { assert [cfg_negGuard_proved]: !int.lt(i, n); return; }
+};
+#end
+
+/--
+info: cfg_edge_then_proved: proved
+cfg_edge_else_proved: proved
+cfg_before_proved: proved
+cfg_join_both_proved: proved
+cfg_join_one_kept: kept
+cfg_cond_kept: kept
+cfg_header_unwritten_proved: proved
+cfg_header_written_kept: kept
+cfg_guard_proved: proved
+cfg_negGuard_proved: proved
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect cfgPgm (stats := false)
+
+-- A graph that declares a variable named like one an axiom constrains starts without the
+-- axiom's facts about it, as a structured body does.
+private def cfgLocalPgm :=
+#strata
+program Core;
+procedure G(c : bool)
+cfg entry {
+  entry: { branch (c) goto a else goto done; }
+  a: { var x : int := 5; assert [cfg_local_kept]: x == 3; goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_local_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkWithAxiomOnX cfgLocalPgm
+
+-- A graph that declares a local named like a constant: the axiom about the constant proves a
+-- goal about the constant, and says nothing about the local.
+private def cfgConstShadowPgm :=
+#strata
+program Core;
+const x : int;
+axiom [x3]: x == 3;
+procedure G(c : bool)
+cfg entry {
+  entry: { assert [cfg_const_proved]: x == 3; branch (c) goto a else goto done; }
+  a: { var x : int := 5; assert [cfg_shadow_kept]: x == 3; goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_const_proved: proved
+cfg_shadow_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect cfgConstShadowPgm (stats := false)
+
+-- `h` and `a` jump to each other, and the graph enters the cycle at either: `h` is reached with
+-- `y == 1` from `q1`, and with `y == 2` from `q2` through `a`. Neither block dominates the
+-- other, so `h` starts from no facts.
+private def irreduciblePgm :=
+#strata
+program Core;
+procedure I(x : int, y : int)
+cfg entry {
+  entry: { branch (int.gt(x, 0)) goto q1 else goto q2; }
+  q1: { assume [y1]: y == 1; goto h; }
+  q2: { assume [y2]: y == 2; goto a; }
+  h: { assert [cfg_irreducible_kept]: y == 1; branch (int.gt(x, 5)) goto a else goto done; }
+  a: { branch (int.gt(x, 7)) goto h else goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_irreducible_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect irreduciblePgm (stats := false)
+
+-- The entry is a loop header: every path to `entry`'s jump back to itself starts at the
+-- entry. The facts the axioms give hold whenever the jump returns, except those about the
+-- variables the loop writes.
+private def entryLoopPgm :=
+#strata
+program Core;
+function c() : int;
+axiom [cPos]: int.gt(c(), 0);
+procedure E(n : int, out i : int)
+cfg entry {
+  entry: {
+    assert [cfg_entryHeader_unwritten_proved]: int.gt(c(), 0);
+    i := 0;
+    branch (int.lt(i, n)) goto entry else goto done;
+  }
+  done: { return; }
+};
+#end
+
+/--
+info: cfg_entryHeader_unwritten_proved: proved
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect entryLoopPgm (stats := false)
+
+-- No jump from the entry reaches `z`, so it is rewritten under `Facts.unreachable`, which has
+-- every fact: its goals become `true`.
+private def unreachablePgm :=
+#strata
+program Core;
+procedure U(x : int)
+cfg entry {
+  entry: { assume [hx]: int.gt(x, 0); goto done; }
+  z: { assert [cfg_unreachable_proved]: int.gt(x, 100); return; }
+  done: { assert [cfg_reached_kept]: int.gt(x, 100); return; }
+};
+#end
+
+/--
+info: cfg_unreachable_proved: proved
+cfg_reached_kept: kept
+shape: ok
+-/
+#guard_msgs in
+#eval checkDirect unreachablePgm (stats := false)
+
 /-! ## A dead path under `deductiveAssumingSatisfiablePaths`
 
 The assumptions contradict each other once `b && c` is split. That mode reports a goal that

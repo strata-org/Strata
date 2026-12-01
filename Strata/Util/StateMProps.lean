@@ -15,7 +15,8 @@ For loops whose steps yield and whose results do not depend on the state: `forIn
 `forIn_run_proj_of_eq`, `forIn_array_eq`, `forIn_list_eq`, `mapM_run_fst` and
 `optionMapM_run_fst` (the result is a fold or a map); `forIn_state_inv`, `foldlM_state_inv`,
 `forIn_state_inv_of_eq`, `foldlM_state_inv_of_eq`, `forIn_acc_inv` and `foldlM_acc_inv` (an
-invariant of the state or the accumulator every step keeps holds at the end). -/
+invariant of the state or the accumulator every step keeps holds at the end). For loops in `Id`:
+`forIn_measure` (a loop whose every step stops or raises a bounded measure stops). -/
 
 public section
 
@@ -360,3 +361,32 @@ theorem foldlM_acc_inv (P : β → Prop) :
     exact foldlM_acc_inv P l f (fun a ha => hf a (List.mem_cons_of_mem _ ha)) b' s' h1
 
 end StateRuns
+
+/-! ## Loops in `Id` that stop
+
+A loop whose every step either stops or raises a bounded measure stops when the list is long
+enough. -/
+
+/-- A loop in `Id` whose every step either stops in a state where `Done` holds or continues in a
+    state with a larger measure `μ`, which the invariant bounds by `B`: when the list has more
+    elements than the measure can still grow, the loop stops in a state where `Done` holds. -/
+theorem forIn_measure {α β : Type} (body : α → β → Id (ForInStep β))
+    (Inv Done : β → Prop) (μ : β → Nat) (B : Nat)
+    (hstep : ∀ a st, Inv st →
+      (∃ st', body a st = pure (.done st') ∧ Inv st' ∧ Done st') ∨
+      (∃ st', body a st = pure (.yield st') ∧ Inv st' ∧ μ st < μ st'))
+    (hbound : ∀ st, Inv st → μ st ≤ B) :
+    ∀ (l : List α) (st : β), Inv st → B < l.length + μ st →
+      Inv (forIn l st body).run ∧ Done (forIn l st body).run
+  | [], st, hinv, hlt => by
+    have hle := hbound st hinv
+    simp only [List.length_nil, Nat.zero_add] at hlt
+    omega
+  | a :: rest, st, hinv, hlt => by
+    rw [List.forIn_cons]
+    rcases hstep a st hinv with ⟨st', h, hi, hd⟩ | ⟨st', h, hi, hμ⟩
+    · rw [h]
+      exact ⟨hi, hd⟩
+    · rw [h]
+      simp only [List.length_cons] at hlt
+      exact forIn_measure body Inv Done μ B hstep hbound rest st' hi (by omega)

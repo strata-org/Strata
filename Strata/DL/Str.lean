@@ -13,3 +13,7 @@ public import Strata.DL.Str.Utf16
 public import Strata.DL.Str.Utf16Props
 public import Strata.DL.Str.LeanString
 public import Strata.DL.Str.LeanStringProps
+public import Strata.DL.Str.Packed
+public import Strata.DL.Str.PackedProps
+public import Strata.DL.Str.StrOf
+public import Strata.DL.Str.StrOfProps

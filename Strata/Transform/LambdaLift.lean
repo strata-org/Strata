@@ -77,8 +77,9 @@ as a failure: `spuriousVerdictPgm` in `LambdaHigherOrderTests` pins this, and
 is tested, not proved.
 
 The lifted functions' names carry the reserved prefix
-`Core.NameMangling.liftedLambdaPrefix` and are numbered by the
-`CoreTransformState` counter. -/
+`Core.NameMangling.liftedLambdaPrefix` and are numbered by the `CoreTransformState` counter,
+which skips the factory's functions with the prefix and, when the program may use the prefix,
+the names the program has (`liftTaken`). -/
 
 public section
 
@@ -215,7 +216,7 @@ def liftedFunc (name : Expression.Ident) (capTys : List LMonoTy) (argTy resTy : 
     lifted function applied to its captures, located at `m`, the abstraction's
     location. -/
 def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
-    (body : Expression.Expr) :
+    (body : Expression.Expr) (taken : Std.HashSet String) :
     LiftM Expression.Expr := do
   let all := captures 1 body
   let caps := all.foldl (fun acc (c, _) => if acc.contains c then acc else acc ++ [c]) []
@@ -238,7 +239,7 @@ def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
   let func ← match lifted.find? same with
     | some l => pure l.func
     | none => do
-      let fresh := CoreGenState.gen ⟨Core.NameMangling.liftedLambdaPrefix, ()⟩
+      let fresh := CoreGenState.genAvoiding taken ⟨Core.NameMangling.liftedLambdaPrefix, ()⟩
       let name ←
         (Transform.liftCoreGenM fresh : StateM Transform.CoreTransformState Expression.Ident)
       let func := liftedFunc name capTys argTy resTy bound
@@ -251,18 +252,21 @@ def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
   return LExpr.mkApp m (.op m func.name (some fnTy)) args
 
 /-- Lift every abstraction of `e`, innermost first, where the binders enclosing
-    `e` have the types `ctx`. -/
-def liftExpr (ctx : List LMonoTy) : Expression.Expr → LiftM Expression.Expr
-  | .abs m _ (some ty) body => do liftAbs m ctx ty (← liftExpr (ty :: ctx) body)
+    `e` have the types `ctx`, naming the lifted functions apart from the names in `taken`. -/
+def liftExpr (ctx : List LMonoTy) (taken : Std.HashSet String) :
+    Expression.Expr → LiftM Expression.Expr
+  | .abs m _ (some ty) body => do liftAbs m ctx ty (← liftExpr (ty :: ctx) taken body) taken
   | .abs _ _ none _ => throw (Strata.Message.fromFormat
       f!"❌ Lambda lifting: an abstraction has no type annotation.")
   | .quant m k n (some ty) tr body => do
-    return .quant m k n (some ty) (← liftExpr (ty :: ctx) tr) (← liftExpr (ty :: ctx) body)
+    return .quant m k n (some ty) (← liftExpr (ty :: ctx) taken tr)
+      (← liftExpr (ty :: ctx) taken body)
   | .quant _ _ _ none _ _ => throw (Strata.Message.fromFormat
       f!"❌ Lambda lifting: a quantifier has no type annotation.")
-  | .app m f a => do return .app m (← liftExpr ctx f) (← liftExpr ctx a)
-  | .ite m c t f => do return .ite m (← liftExpr ctx c) (← liftExpr ctx t) (← liftExpr ctx f)
-  | .eq m a b => do return .eq m (← liftExpr ctx a) (← liftExpr ctx b)
+  | .app m f a => do return .app m (← liftExpr ctx taken f) (← liftExpr ctx taken a)
+  | .ite m c t f => do
+    return .ite m (← liftExpr ctx taken c) (← liftExpr ctx taken t) (← liftExpr ctx taken f)
+  | .eq m a b => do return .eq m (← liftExpr ctx taken a) (← liftExpr ctx taken b)
   | e => pure e
 
 /-! ## Which obligations may have spurious models -/
@@ -548,45 +552,48 @@ def needsLift (arity : String → Option Nat) (e : Expression.Expr) : Bool :=
     indexed by an array, as an uninterpreted function and an opaque constant), so
     expanding it would only add a lifted function whose axiom quantifies over a function
     type. -/
-def transformExpr (arity : String → Option Nat) (e : Expression.Expr) :
-    LiftM Expression.Expr :=
-  liftExpr [] (etaExpand arity e)
+def transformExpr (arity : String → Option Nat) (e : Expression.Expr)
+    (taken : Std.HashSet String) : LiftM Expression.Expr :=
+  liftExpr [] taken (etaExpand arity e)
 
 /-- Transform every expression of a function. -/
-def transformFunc (arity : String → Option Nat) (f : Function) : LiftM Function := do
+def transformFunc (arity : String → Option Nat) (f : Function)
+    (taken : Std.HashSet String) : LiftM Function := do
   return { f with
-    body := ← f.body.mapM (transformExpr arity)
-    axioms := ← f.axioms.mapM (transformExpr arity)
+    body := ← f.body.mapM (transformExpr arity · taken)
+    axioms := ← f.axioms.mapM (transformExpr arity · taken)
     preconditions := ← f.preconditions.mapM fun pc => do
-      return { pc with expr := ← transformExpr arity pc.expr }
-    measure := ← f.measure.mapM (transformExpr arity) }
+      return { pc with expr := ← transformExpr arity pc.expr taken }
+    measure := ← f.measure.mapM (transformExpr arity · taken) }
 
 /-- Transform every expression of a declaration. -/
-def transformDecl (arity : String → Option Nat) : Decl → LiftM Decl
+def transformDecl (arity : String → Option Nat)
+    (taken : Std.HashSet String) : Decl → LiftM Decl
   | .proc q md => do
     let spec := { q.spec with
       preconditions := ← q.spec.preconditions.mapM fun (n, c) => do
-        return (n, { c with expr := ← transformExpr arity c.expr })
+        return (n, { c with expr := ← transformExpr arity c.expr taken })
       postconditions := ← q.spec.postconditions.mapM fun (n, c) => do
-        return (n, { c with expr := ← transformExpr arity c.expr }) }
+        return (n, { c with expr := ← transformExpr arity c.expr taken }) }
     let body ← match q.body with
       | .structured ss isOpaque =>
-        pure (.structured (← Statements.mapExprsM (transformExpr arity) ss) isOpaque)
+        pure (.structured (← Statements.mapExprsM (transformExpr arity · taken) ss) isOpaque)
       | b@(.abstract ..) => pure b
       | .cfg _ _ => throw (Strata.Message.fromFormat
           f!"❌ Lambda lifting: procedure {q.header.name.name} has a CFG body.")
     return .proc { q with spec, body } md
-  | .func f md => do return .func (← transformFunc arity f) md
-  | .recFuncBlock fs md => do return .recFuncBlock (← fs.mapM (transformFunc arity)) md
-  | .ax a md => do return .ax { a with e := ← transformExpr arity a.e } md
-  | .lemma l md => do return .lemma { l with e := ← transformExpr arity l.e } md
-  | .distinct n es md => do return .distinct n (← es.mapM (transformExpr arity)) md
+  | .func f md => do return .func (← transformFunc arity f taken) md
+  | .recFuncBlock fs md => do return .recFuncBlock (← fs.mapM (transformFunc arity · taken)) md
+  | .ax a md => do return .ax { a with e := ← transformExpr arity a.e taken } md
+  | .lemma l md => do return .lemma { l with e := ← transformExpr arity l.e taken } md
+  | .distinct n es md => do return .distinct n (← es.mapM (transformExpr arity · taken)) md
   | d => pure d
 
 /-- Lift every abstraction of `p`. The functions lifted from a declaration are
     declared just before it, in the order they were lifted, so each precedes
     the functions lifted after it that use it. -/
-def run (p : Program) : Transform.CoreTransformM (Bool × Program) := do
+def run (p : Program) (taken : Std.HashSet String := {}) :
+    Transform.CoreTransformM (Bool × Program) := do
   -- The table is built once here: a lookup closing over it reads it, where one
   -- built inside the closure would rebuild it on every call.
   let arities := p.declArities
@@ -602,7 +609,7 @@ def run (p : Program) : Transform.CoreTransformM (Bool × Program) := do
       decls := decls.push d
       continue
     let before := lifted.length
-    let (d', lifted') ← (transformDecl arity d).run lifted
+    let (d', lifted') ← (transformDecl arity taken d).run lifted
     let fresh := (lifted'.take (lifted'.length - before)).reverse
     decls := decls ++ (fresh.map fun l => Decl.func l.func .empty).toArray
     decls := decls.push d'
@@ -629,14 +636,38 @@ def needsRun (arity : String → Option Nat) (p : Program) : Bool :=
 /-- `run`, on a program it has work to do on (`needsRun`); any other program is returned
     unchanged. When only marking is needed, it marks without walking the program to
     lift. -/
-def runIfNeeded (p : Program) : Transform.CoreTransformM (Bool × Program) := do
+def runIfNeeded (p : Program) (taken : Std.HashSet String := {}) :
+    Transform.CoreTransformM (Bool × Program) := do
   let F ← Transform.getFactory
-  if liveNeedsLift (Program.arityIn p.declArities F) p then run p
+  if liveNeedsLift (Program.arityIn p.declArities F) p then run p taken
   else
     -- Nothing the back end reads needs lifting, so `run` would only mark: mark here,
     -- once.
     let marked := markSpuriousModels p
     pure (marked.2, if marked.2 then marked.1 else p)
+
+/-- The names the lifted functions must avoid: the functions of the factory `F` that start with
+    `liftedLambdaPrefix`, which the back end registers next to the lifted ones (such as functions
+    a caller supplies as `moreFns`), and, unless `liftedLambdaPrefix` is free in `p` (`free`), the
+    `$__` names of `p` that start with it. -/
+def liftTaken (free : Bool) (F : Lambda.Factory CoreLParams) (p : Program) :
+    Std.HashSet String :=
+  let pfx := Core.NameMangling.liftedLambdaPrefix
+  let fromFactory := F.toArray.foldl (init := {}) fun acc f =>
+    if f.name.name.startsWith pfx then acc.insert f.name.name else acc
+  if free then fromFactory
+  else fromFactory.insertMany (p.internalNames.filter (·.startsWith pfx))
+
+/-- The prefixes a run that turned `p` into `p'` records, `changed` being whether it changed
+    `p`: `liftedLambdaPrefix` when it lifted a lambda, which adds a declaration, and
+    `spuriousModelsLabel` when it changed `p`. A run that only marks adds no declaration, so it
+    does not record `liftedLambdaPrefix`, and a later run does not warn about names starting
+    with it. -/
+def liftRecorded (p : Program) (changed : Bool) (p' : Program) : List String :=
+  if !changed then []
+  else if p'.decls.length != p.decls.length then
+    [Core.NameMangling.liftedLambdaPrefix, Core.spuriousModelsLabel]
+  else [Core.spuriousModelsLabel]
 
 end Core.LambdaLift
 
@@ -659,11 +690,15 @@ end Core.LambdaLift
     when a capture has neither. These claims are not proved; `LambdaHigherOrderTests`
     checks each one that has an executable check on every program of that file. -/
 def Core.lambdaLiftPipelinePhase : Core.PipelinePhase where
-  -- TODO: the lifted functions are numbered without looking at the program's names, so a
-  -- program declaring one (`$__lam_0`) is refused as a redefinition. When the program may use
-  -- `liftedLambdaPrefix` (`Program.identPrefixesFree`), the names must be generated freshly.
-  transform p := Transform.recordIdentPrefixes
-    [Core.NameMangling.liftedLambdaPrefix, Core.spuriousModelsLabel] p (Core.LambdaLift.run p)
+  -- The lifted functions are named with `liftedLambdaPrefix`. The generator skips the factory's
+  -- functions with it and, when the program may use it, the program's names
+  -- (`LambdaLift.liftTaken`), so a lifted function never clashes with a function the program
+  -- declares or the back end registers.
+  transform p := Transform.withClaimedPrefixes "lambdaLift"
+    [Core.NameMangling.liftedLambdaPrefix] p
+    (fun free => do
+      Core.LambdaLift.run p (Core.LambdaLift.liftTaken free (← Transform.getFactory) p))
+    (recorded := Core.LambdaLift.liftRecorded p)
   maintainsIdentPrefixes := true
   phase.name := "lambdaLift"
   phase.getValidation := Core.spuriousModelsValidation
@@ -686,9 +721,11 @@ def Core.lambdaLiftPipelinePhase : Core.PipelinePhase where
     `noLambdas` it is the identity, which establishes and preserves the same facts. -/
 def Core.lambdaLiftIfNeededPipelinePhase : Core.PipelinePhase :=
   { Core.lambdaLiftPipelinePhase with
-    transform p := Transform.recordIdentPrefixes
-      [Core.NameMangling.liftedLambdaPrefix, Core.spuriousModelsLabel] p
-      (Core.LambdaLift.runIfNeeded p)
+    transform p := Transform.withClaimedPrefixes "lambdaLift"
+      [Core.NameMangling.liftedLambdaPrefix] p
+      (fun free => do
+        Core.LambdaLift.runIfNeeded p (Core.LambdaLift.liftTaken free (← Transform.getFactory) p))
+      (recorded := Core.LambdaLift.liftRecorded p)
     phase := { Core.lambdaLiftPipelinePhase.phase with name := "lambdaLiftIfNeeded" }
     spelling := "lambdaLiftIfNeeded"
     establishes_ok := by unproved_contract

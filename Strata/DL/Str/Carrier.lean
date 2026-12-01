@@ -26,8 +26,9 @@ A carrier bounds its elements and nothing more. A lone surrogate is a `units`,
 `codePoints` or `smt` value, and ill-formed UTF-8 a `bytes` value: validity is a
 predicate on a value (`Strata.DL.Str.Predicates`), never part of its carrier.
 
-Only the lemmas the definitions are built with stay here (`StrOf.widen` and the
-functions of `Strata.DL.Str.Ops` carry proofs made from them); the others are in
+The strings of a carrier, `StrOf c`, are in `Strata.DL.Str.StrOf`. Only the lemmas the
+definitions are built with stay here (the functions of `Strata.DL.Str.Ops` and
+`Strata.DL.Str.StrOf` carry proofs made from them); the others are in
 `Strata.DL.Str.CarrierProps`. -/
 
 @[expose] public section
@@ -93,32 +94,6 @@ theorem wf_nil (c : Carrier) : c.wf [] = true := rfl
     c.wf (u :: s) = (c.ok u && c.wf s) := rfl
 
 end Carrier
-
-/-- A string of carrier `c`: a list of naturals, each below `c`'s bound. -/
-abbrev StrOf (c : Carrier) := { s : List Nat // c.wf s = true }
-
-namespace StrOf
-
-/-- A string hashes as its list. -/
-instance (c : Carrier) : Hashable (StrOf c) := ⟨fun s => hash s.val⟩
-
-/-- The empty string of any carrier. -/
-def empty (c : Carrier) : StrOf c := ⟨[], rfl⟩
-
-/-- The string of carrier `c` holding `s`, if every element of `s` fits. -/
-def ofList? (c : Carrier) (s : List Nat) : Option (StrOf c) :=
-  if h : c.wf s = true then some ⟨s, h⟩ else none
-
-/-- A string of carrier `d`, read as one of a carrier `c` that holds all of `d`'s
-    elements. The list is unchanged. -/
-def widen {c d : Carrier} (h : c.includes d = true) (s : StrOf d) : StrOf c :=
-  ⟨s.val, Carrier.wf_of_includes h s.property⟩
-
-/-- A string of carrier `d`, read as one of carrier `c`, when every element fits.
-    The list is unchanged. -/
-def cast? (c : Carrier) {d : Carrier} (s : StrOf d) : Option (StrOf c) := ofList? c s.val
-
-end StrOf
 
 end Strata.Str
 

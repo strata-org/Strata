@@ -79,10 +79,37 @@ end
 
 /-- Fresh-name prefix (`$__inline<N>`) for variables and labels introduced by
     one inlining. The `$__` namespace is reserved for internal use, and each
-    inlining site gets a distinct `N`. -/
+    inlining site gets a distinct `N` (`inlineSiteNumber`). -/
 def inlinePrefix (n : Nat) : String := s!"{inlineNamesPrefix}{n}"
 
 def inlineCounterKey : String := "inlineProcedures"
+
+/-- The site numbers whose names a name of `names` starts with: a site `n` names its variables
+    and labels `$__inline<n>_…` and `$__inline<n>$…`, so a name rules out the number its digits
+    after `inlineNamesPrefix` spell when a `_` or `$` follows them. Each name rules out at most
+    one number. -/
+def takenSiteNumbers (names : List String) : Std.HashSet Nat :=
+  names.foldl (init := {}) fun taken name =>
+    if name.startsWith inlineNamesPrefix then
+      let rest := name.toList.drop inlineNamesPrefix.length
+      let digits := rest.takeWhile Char.isDigit
+      match rest.drop digits.length with
+      | c :: _ => if !digits.isEmpty && (c == '_' || c == '$') then
+          taken.insert (String.ofList digits).toNat! else taken
+      | [] => taken
+    else taken
+
+/-- The number of the next inlining site: the next value of the counter not in `taken`
+    (`takenSiteNumbers`). `taken.size + 1` draws suffice. -/
+def inlineSiteNumber (taken : Std.HashSet Nat) : CoreTransformM Nat :=
+  go taken.size
+where
+  /-- Draw a number, and draw again, at most `fuel` more times, while it is in `taken`. -/
+  go : Nat → CoreTransformM Nat
+    | 0 => bumpCounter inlineCounterKey
+    | fuel + 1 => do
+      let n ← bumpCounter inlineCounterKey
+      if taken.contains n then go fuel else pure n
 
 /-- Prefix of the type variables procedure inlining uses to instantiate a callee.
     Kept as a literal copy in `Lambda.reservedNamePrefixes`, so type checking still
@@ -213,6 +240,7 @@ the reachability query.
 -/
 def inlineCallCmd (taken : Std.HashSet String)
     (doInline: Option String -> String -> CachedAnalyses -> Bool := λ _caller _callee _analyses => true)
+    (takenSites : Std.HashSet Nat := {})
     (vt : TypeSpec.TypeScopes) (s: Statement)
   : CoreTransformM (Option (List Statement)) :=
     open Lambda in do
@@ -235,7 +263,7 @@ def inlineCallCmd (taken : Std.HashSet String)
         if let some msg := callArgsError? procName proc callArgs then
           throw (wellFormedCallsBreach "Procedure inlining" md msg)
 
-        let n ← bumpCounter inlineCounterKey
+        let n ← inlineSiteNumber takenSites
         let pfx := inlinePrefix n
         let freshen (name : String) : Expression.Ident := ⟨s!"{pfx}_{name}", ()⟩
 
@@ -377,26 +405,33 @@ def procedureInliningPipelinePhase
                          .noProcedureContracts,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
-    -- The opaque types avoid the program's type names with `inlineTyPrefix`, which need not be
-    -- collected when the program records no name with that prefix. The prefix is recorded only
-    -- when the output declares such a type (`declareGeneratedTypes` declares them at the top
-    -- level), so that inlining again does not find it recorded and warn.
-    -- TODO: the variables and labels of an inlining are named `$__inline<N>…` with a counter
-    -- that does not look at the program's names, so a program name of that form can be
-    -- captured. When the program may use `inlineNamesPrefix` (`Program.identPrefixesFree`),
-    -- they must be generated freshly.
-    fun prog => recordIdentPrefixes [ProcedureInlining.inlineNamesPrefix] prog <|
-      withClaimedPrefixes "inlineProcedures" [ProcedureInlining.inlineTyPrefix] prog
-        (fun free =>
-          let taken := if free then {}
-            else prog.typeNamesWithPrefix ProcedureInlining.inlineTyPrefix
-          declareGeneratedTypes ProcedureInlining.inlineTyPrefix taken
-            (runProgramUntilTyped
-              (ProcedureInlining.inlineCallCmd taken (doInline := opts.doInline))
-              prog opts.maxIters))
-        (recorded := fun _ out =>
-          if declaresWithPrefix out ProcedureInlining.inlineTyPrefix then
-            [ProcedureInlining.inlineTyPrefix] else [])
+    -- The opaque types avoid the program's type names with `inlineTyPrefix`, and the variables
+    -- and labels the program's names with `inlineNamesPrefix`; neither needs the program's names
+    -- collected when the program records no name with that prefix. Otherwise an inlining site
+    -- skips the numbers whose names a `$__inline…` name of the program starts with
+    -- (`inlineSiteNumber`). Each prefix is recorded only when the run generated a name with it:
+    -- the types when the output declares one (`declareGeneratedTypes` declares them at the top
+    -- level), the variables and labels when it inlined a call. So inlining again finds
+    -- `inlineNamesPrefix` recorded, and avoids the names the first run generated.
+    fun prog =>
+      withClaimedPrefixes "inlineProcedures" [ProcedureInlining.inlineNamesPrefix] prog
+        (fun namesFree =>
+          let takenSites := if namesFree then {}
+            else ProcedureInlining.takenSiteNumbers prog.internalNames
+          withClaimedPrefixes "inlineProcedures" [ProcedureInlining.inlineTyPrefix] prog
+            (fun free =>
+              let taken := if free then {}
+                else prog.typeNamesWithPrefix ProcedureInlining.inlineTyPrefix
+              declareGeneratedTypes ProcedureInlining.inlineTyPrefix taken
+                (runProgramUntilTyped
+                  (ProcedureInlining.inlineCallCmd taken (doInline := opts.doInline)
+                    (takenSites := takenSites))
+                  prog opts.maxIters))
+            (recorded := fun _ out =>
+              if declaresWithPrefix out ProcedureInlining.inlineTyPrefix then
+                [ProcedureInlining.inlineTyPrefix] else []))
+        (recorded := fun changed _ =>
+          if changed then [ProcedureInlining.inlineNamesPrefix] else [])
 
 end Core
 

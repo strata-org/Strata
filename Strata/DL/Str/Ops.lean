@@ -18,12 +18,13 @@ element of the list". Each function takes SMT-LIB's value outside its usual doma
 Each function that builds a string from its arguments' elements keeps those
 elements: if every element of every argument satisfies a test `p`, so does every
 element of the result (`all_substr`, `all_replace`, …). Taking `p` to be a carrier's
-bound gives the string operations on `StrOf c`; taking it to be "below `0x30000`"
-says the operation keeps a code-point string in SMT-LIB's alphabet. Only
-`fromCode` and `fromInt` introduce new elements, and both are bounded.
+bound gives the string operations on `StrOf c` (`Strata.DL.Str.StrOf`); taking it to be
+"below `0x30000`" says the operation keeps a code-point string in SMT-LIB's alphabet.
+Only `fromCode` and `fromInt` introduce new elements, and both are bounded.
 
-These preservation lemmas stay beside the functions, rather than in a companion file,
-because the functions on `StrOf c` below are defined with them. -/
+These preservation lemmas, and the characterizations `lt_iff` and `le_iff` of the order,
+stay beside the functions, rather than in a companion file, because the functions and
+instances on `StrOf c` are defined with them. -/
 
 @[expose] public section
 
@@ -238,79 +239,27 @@ theorem fromInt_wf (c : Carrier) (n : Int) : c.wf (fromInt n) = true := by
   have hbound := c.bound_ge_bytes
   omega
 
-/-! ## The functions on the strings of a carrier -/
+/-! ## The order
 
-namespace StrOf
+`lt` is the lexicographic order `<` of Lean's lists (`lt_iff`), and `le` its `≤`
+(`le_iff`); the decision procedures of the order on `StrOf c` (`Strata.DL.Str.StrOf`) are
+built with these two. -/
 
-variable {c : Carrier}
+/-- `lexLt` decides the lexicographic order `<` of lists. -/
+private theorem lexLt_iff : ∀ (s t : List Nat), lexLt s t = true ↔ s < t
+  | [], [] => by simp [lexLt, List.not_lt_nil]
+  | [], _ :: _ => by simp [lexLt, List.nil_lt_cons]
+  | _ :: _, [] => by simp [lexLt, List.not_lt_nil]
+  | a :: as, b :: bs => by
+    rw [lexLt, List.cons_lt_cons_iff, ← lexLt_iff as bs]
+    simp
 
-def len (s : StrOf c) : Int := Str.len s.val
+/-- `str.<` is the lexicographic order `<` of lists. -/
+theorem lt_iff (s t : List Nat) : lt s t = true ↔ s < t := lexLt_iff s t
 
-def concat (s t : StrOf c) : StrOf c :=
-  ⟨Str.concat s.val t.val, all_concat c.ok s.property t.property⟩
-
-def substr (s : StrOf c) (i n : Int) : StrOf c :=
-  ⟨Str.substr s.val i n, all_substr c.ok i n s.property⟩
-
-def charAt (s : StrOf c) (i : Int) : StrOf c := ⟨Str.charAt s.val i, all_charAt c.ok i s.property⟩
-
-def prefixOf (t s : StrOf c) : Bool := Str.prefixOf t.val s.val
-
-def suffixOf (t s : StrOf c) : Bool := Str.suffixOf t.val s.val
-
-def contains (s t : StrOf c) : Bool := Str.contains s.val t.val
-
-def indexOf (s t : StrOf c) (i : Int) : Int := Str.indexOf s.val t.val i
-
-def replace (s t u : StrOf c) : StrOf c :=
-  ⟨Str.replace s.val t.val u.val, all_replace c.ok s.property u.property⟩
-
-def replaceAll (s t u : StrOf c) : StrOf c :=
-  ⟨Str.replaceAll s.val t.val u.val, all_replaceAll c.ok s.property u.property⟩
-
-def lt (s t : StrOf c) : Bool := Str.lt s.val t.val
-
-def le (s t : StrOf c) : Bool := Str.le s.val t.val
-
-def toCode (s : StrOf c) : Int := Str.toCode s.val
-
-def fromCode (c : Carrier) (n : Int) : StrOf c := ⟨Str.fromCode c n, fromCode_wf c n⟩
-
-def isDigit (s : StrOf c) : Bool := Str.isDigit s.val
-
-def toInt (s : StrOf c) : Int := Str.toInt s.val
-
-def fromInt (c : Carrier) (n : Int) : StrOf c := ⟨Str.fromInt n, fromInt_wf c n⟩
-
-/-- `widen` commutes with `concat`, as with every operation: it is the identity on the list. -/
-theorem widen_concat {d : Carrier} (h : c.includes d = true) (s t : StrOf d) :
-    widen h (concat s t) = concat (widen h s) (widen h t) := rfl
-
-/-- `widen` commutes with `substr`. -/
-theorem widen_substr {d : Carrier} (h : c.includes d = true) (s : StrOf d) (i n : Int) :
-    widen h (substr s i n) = substr (widen h s) i n := rfl
-
-/-- `widen` commutes with `replace`. -/
-theorem widen_replace {d : Carrier} (h : c.includes d = true) (s t u : StrOf d) :
-    widen h (replace s t u) = replace (widen h s) (widen h t) (widen h u) := rfl
-
-/-- `widen` commutes with `replaceAll`. -/
-theorem widen_replaceAll {d : Carrier} (h : c.includes d = true) (s t u : StrOf d) :
-    widen h (replaceAll s t u) = replaceAll (widen h s) (widen h t) (widen h u) := rfl
-
-/-- Widening keeps the length. -/
-theorem len_widen {d : Carrier} (h : c.includes d = true) (s : StrOf d) :
-    len (widen h s) = len s := rfl
-
-/-- Widening both arguments keeps `contains`. -/
-theorem contains_widen {d : Carrier} (h : c.includes d = true) (s t : StrOf d) :
-    contains (widen h s) (widen h t) = contains s t := rfl
-
-/-- Widening both arguments keeps the order. -/
-theorem lt_widen {d : Carrier} (h : c.includes d = true) (s t : StrOf d) :
-    lt (widen h s) (widen h t) = lt s t := rfl
-
-end StrOf
+/-- `str.<=` is the lexicographic order `≤` of lists. -/
+theorem le_iff (s t : List Nat) : le s t = true ↔ s ≤ t := by
+  rw [le, Bool.or_eq_true, beq_iff_eq, lexLt_iff, List.le_iff_lt_or_eq, or_comm]
 
 end Strata.Str
 

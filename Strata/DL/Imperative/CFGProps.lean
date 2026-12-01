@@ -7,6 +7,7 @@ module
 
 public import Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.CFG
+import Strata.Util.ListUtilsProps
 
 /-! # Walks, and the traversals of a CFG
 
@@ -14,6 +15,7 @@ Walks along a relation (`Walk`), the edges and reachability of a successor map (
 and what the depth-first search from one root `r`, `reversePostorderFrom succs [r]` (in
 `Strata.DL.Imperative.CFG`), computes. The dominator analysis (`computeIdoms`) numbers nodes by
 that search's reverse postorder, and its correctness rests on these facts.
+Also: the successor and predecessor maps of a CFG have its edges.
 
 ## Main results
 
@@ -28,6 +30,15 @@ that search's reverse postorder, and its correctness rests on these facts.
 * `reversePostorderFrom_of_not_contains`: from a root that is not a key, the order is empty.
 * `reachableFrom_of_not_contains`: from a start that is not a key, `reachableFrom` is the start
   alone.
+* `succMap_getD`, `succMap_contains`: the successor map gives each block's targets when the
+  labels are distinct, and its keys are the labels of the blocks.
+* `predMap_complete'`: the predecessor map has every edge.
+
+A loop over a list ends with its invariant when each step keeps the invariant and lowers a
+measure that starts below the list's length (`forIn_fuel`). The measures weigh the entries of a
+map outside a visited set (`outLen`, `outLen_le`, `outLen_insert`), and a lookup in the entries
+of a map agrees with the map (`lookup_toList`). They bound the fuel of the search of
+`naturalLoop` in `Imperative.CFGDominatorsProps`.
 -/
 
 namespace Imperative
@@ -544,6 +555,209 @@ theorem reachableFrom_of_not_contains {succs : Std.HashMap String (List String)}
     reachableFrom succs s = (∅ : Std.HashSet String).insert s := by
   unfold reachableFrom reversePostorderFrom
   simp [hs, reversePostorderGo]
+
+/-! ## Measures for loops over lists -/
+
+/-- A loop over `l` with an invariant and a measure: when each step keeps the invariant and
+    either stops with `Done` or lowers the measure, and the measure starts below the length of
+    `l`, the loop ends with the invariant and `Done`. -/
+theorem forIn_fuel {α β : Type} (Inv Done : β → Prop) (Φ : β → Nat)
+    (f : α → β → Id (ForInStep β))
+    (hstep : ∀ a b, Inv b → (∀ b', f a b = .done b' → Inv b' ∧ Done b') ∧
+      (∀ b', f a b = .yield b' → Inv b' ∧ Φ b' < Φ b)) :
+    ∀ (l : List α) (init : β), Inv init → Φ init < l.length →
+      Inv (forIn l init f).run ∧ Done (forIn l init f).run := by
+  intro l
+  induction l with
+  | nil => intro _ _ h; simp at h
+  | cons a l ih =>
+    intro init hi hΦ
+    rw [List.forIn_cons]
+    rcases hf : f a init with b' | b'
+    · exact (hstep a init hi).1 b' hf
+    · obtain ⟨hi', hlt⟩ := (hstep a init hi).2 b' hf
+      exact ih b' hi' (by simp at hΦ; omega)
+
+/-- The sum of `w` over the entries of `L` whose key is not in `s`. -/
+def outLen (w : List String → Nat) (s : Std.HashSet String)
+    (L : List (String × List String)) : Nat :=
+  (L.map fun kv => if kv.1 ∈ s then 0 else w kv.2).sum
+
+/-- The fold of `g` over `L` is at least `outLen w s L` above its start, when each step adds at
+    least `w` of its entry. -/
+theorem outLen_le (w : List String → Nat) (g : Nat → String × List String → Nat)
+    (hg : ∀ n kv, n + w kv.2 ≤ g n kv) (s : Std.HashSet String) :
+    ∀ (L : List (String × List String)) (c : Nat), outLen w s L + c ≤ L.foldl g c := by
+  intro L
+  induction L with
+  | nil => simp [outLen]
+  | cons kv L ih =>
+    intro c
+    simp only [outLen, List.map_cons, List.sum_cons, List.foldl_cons] at ih ⊢
+    have hih := ih (g c kv)
+    have hgc := hg c kv
+    split <;> omega
+
+/-- Adding `b` to `s` lowers `outLen` by the weight of `b`'s entry, when the keys are distinct. -/
+theorem outLen_insert (w : List String → Nat) {s : Std.HashSet String} {b : String}
+    (hb : b ∉ s) : ∀ {L : List (String × List String)}, (L.map (·.1)).Nodup →
+    outLen w s L = outLen w (s.insert b) L + ((L.lookup b).map w).getD 0 := by
+  intro L hnd
+  induction L with
+  | nil => simp [outLen]
+  | cons kv L ih =>
+    obtain ⟨k, v⟩ := kv
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [outLen, List.map_cons, List.sum_cons, List.lookup_cons] at ih ⊢
+    rw [ih hnd.2]
+    by_cases hk : k = b
+    · subst hk
+      have : L.lookup k = none := by
+        rw [List.lookup_eq_none_iff]; intro p hp
+        simp only [bne_iff_ne, ne_eq]; intro hkp
+        exact hnd.1 (List.mem_map.2 ⟨p, hp, hkp.symm⟩)
+      simp [this, hb]; omega
+    · have h2 : (b == k) = false := beq_eq_false_iff_ne.2 (Ne.symm hk)
+      have : (k ∈ s.insert b) ↔ k ∈ s := by
+        rw [Std.HashSet.mem_insert]; simp [beq_eq_false_iff_ne.2 (Ne.symm hk)]
+      simp only [this, h2]
+      omega
+
+/-- Looking up a key in the entries of a map gives its value when the map has the key, and
+    nothing otherwise. -/
+theorem lookup_toList (m : Std.HashMap String (List String)) (b : String) :
+    m.toList.lookup b = if m.contains b then some (m.getD b []) else none := by
+  rw [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.contains_eq_isSome_getElem?]
+  rcases hb : m[b]? with _ | v
+  · show m.toList.lookup b = none
+    rw [List.lookup_eq_none_iff]; intro p hp
+    simp only [bne_iff_ne, ne_eq]; intro hpb
+    obtain ⟨k, w⟩ := p
+    simp only at hpb; subst hpb
+    rw [Std.HashMap.mem_toList_iff_getElem?_eq_some] at hp
+    simp [hp] at hb
+  · have hnd : (m.toList.map (·.1)).Nodup := by
+      rw [Std.HashMap.map_fst_toList_eq_keys]; exact Std.HashMap.nodup_keys
+    rw [List.lookup_of_mem_nodup _ hnd _ _ (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hb)]
+    rfl
+
+
+variable {P : PureExpr} {CmdT : Type}
+
+/-- After inserting the entries of `l`, a map has a key when it had it before or `l` has it. -/
+private theorem foldl_insert_contains {β γ : Type} (g : γ → β) :
+    ∀ (l : List (String × γ)) (m : Std.HashMap String β) (a : String),
+    (l.foldl (fun b x => b.insert x.1 (g x.2)) m).contains a = (m.contains a || l.any (·.1 == a)) := by
+  intro l; induction l with
+  | nil => simp
+  | cons x l ih => intro m a; simp only [List.foldl_cons, ih, Std.HashMap.contains_insert, List.any_cons]; cases (x.1 == a) <;> simp
+
+/-- After inserting the entries of `l`, whose keys are distinct, a key maps to its value in `l`,
+    or to its old value when `l` does not have it. -/
+private theorem foldl_insert_getD {β γ : Type} (g : γ → β) (d : β) :
+    ∀ (l : List (String × γ)), (l.map (·.1)).Nodup → ∀ (m : Std.HashMap String β) (a : String),
+    (l.foldl (fun b x => b.insert x.1 (g x.2)) m).getD a d = ((l.lookup a).map g).getD (m.getD a d) := by
+  intro l; induction l with
+  | nil => simp
+  | cons x l ih =>
+    intro hnd m a
+    obtain ⟨k, v⟩ := x
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [List.foldl_cons, ih hnd.2, Std.HashMap.getD_insert, List.lookup_cons]
+    by_cases hk : k = a
+    · subst hk
+      have : l.lookup k = none := by
+        rw [List.lookup_eq_none_iff]; intro p hp
+        simp only [bne_iff_ne, ne_eq]; intro hkp
+        exact hnd.1 (List.mem_map.2 ⟨p, hp, hkp.symm⟩)
+      simp only [beq_self_eq_true, ite_true, this, Option.map_none, Option.getD_none,
+        Option.map_some, Option.getD_some]
+    · have h1 : (k == a) = false := beq_eq_false_iff_ne.2 hk
+      have h2 : (a == k) = false := beq_eq_false_iff_ne.2 (Ne.symm hk)
+      simp [h1, h2]
+
+/-- The successor map gives the targets of the block of each label, when labels are
+    distinct. -/
+theorem succMap_getD {cfg : CFG String (DetBlock String CmdT P)}
+    (hnd : (cfg.blocks.map (·.1)).Nodup) (a : String) :
+    (CFG.succMap cfg).getD a [] = ((cfg.blocks.lookup a).map (·.transfer.targets)).getD [] := by
+  unfold CFG.succMap CFG.succMapWith
+  refine (foldl_insert_getD (fun blk : DetBlock String CmdT P => blk.transfer.targets) [] _ hnd
+    ∅ a).trans ?_
+  simp
+
+/-- The keys of the successor map are the labels of the blocks. -/
+theorem succMap_contains (cfg : CFG String (DetBlock String CmdT P)) (a : String) :
+    (CFG.succMap cfg).contains a = (cfg.blocks.lookup a).isSome := by
+  unfold CFG.succMap CFG.succMapWith
+  refine (foldl_insert_contains (fun blk : DetBlock String CmdT P => blk.transfer.targets)
+    _ ∅ a).trans ?_
+  simp only [Std.HashMap.contains_empty, Bool.false_or]
+  induction cfg.blocks with
+  | nil => simp
+  | cons x l ih =>
+    obtain ⟨k, v⟩ := x
+    simp only [List.any_cons, List.lookup_cons, ih]
+    by_cases hk : k = a
+    · subst hk; simp
+    · have h1 : (k == a) = false := beq_eq_false_iff_ne.2 hk
+      have h2 : (a == k) = false := beq_eq_false_iff_ne.2 (Ne.symm hk)
+      simp [h1, h2]
+
+/-- Adding the block `l` as a predecessor of the targets `ts` keeps every predecessor recorded
+    before. -/
+private theorem predStep_mono (l : String) (ts : List String) (m : Std.HashMap String (List String))
+    (a b : String) (h : a ∈ m.getD b []) :
+    a ∈ (ts.foldl (fun m t => m.insert t (l :: m.getD t [])) m).getD b [] := by
+  induction ts generalizing m with
+  | nil => exact h
+  | cons t ts ih =>
+    apply ih
+    rw [Std.HashMap.getD_insert]
+    split <;> simp_all
+
+/-- Adding the block `l` as a predecessor of the targets `ts` records it for each of them. -/
+private theorem predStep_new (l : String) (ts : List String) (m : Std.HashMap String (List String))
+    (b : String) (h : b ∈ ts) :
+    l ∈ (ts.foldl (fun m t => m.insert t (l :: m.getD t [])) m).getD b [] := by
+  induction ts generalizing m with
+  | nil => simp at h
+  | cons t ts ih =>
+    rcases List.mem_cons.1 h with rfl | h
+    · rw [List.foldl_cons]; apply predStep_mono; simp
+    · exact ih _ h
+
+/-- The predecessor loop over the blocks `bs` records `a` as a predecessor of each target of the
+    block `a`. -/
+private theorem predLoop_complete {γ : Type} (tg : γ → List String) :
+    ∀ (bs : List (String × γ)) (m : Std.HashMap String (List String)) {a b : String} {blk : γ},
+    (a, blk) ∈ bs → b ∈ tg blk →
+    a ∈ (bs.foldl (fun m x => (tg x.2).foldl (fun m t => m.insert t (x.1 :: m.getD t [])) m)
+      m).getD b [] := by
+  intro bs
+  have mono : ∀ (bs : List (String × γ)) (m : Std.HashMap String (List String)) {a b : String},
+      a ∈ m.getD b [] → a ∈ (bs.foldl (fun m x => (tg x.2).foldl
+        (fun m t => m.insert t (x.1 :: m.getD t [])) m) m).getD b [] := by
+    intro bs; induction bs with
+    | nil => intro _ _ _ h; exact h
+    | cons x bs ih => intro m a b h; exact ih _ (predStep_mono _ _ _ _ _ h)
+  induction bs with
+  | nil => intro _ _ _ _ h; simp at h
+  | cons x bs ih =>
+    intro m a b blk hmem hb
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.1 hmem with rfl | hmem
+    · exact mono _ _ (predStep_new _ _ _ _ hb)
+    · exact ih _ hmem hb
+
+/-- The predecessor map has every edge of the graph: a block is a predecessor of each target of
+    its jump. -/
+theorem predMap_complete' {cfg : CFG String (DetBlock String CmdT P)} {a b : String}
+    {blk : DetBlock String CmdT P} (hmem : (a, blk) ∈ cfg.blocks)
+    (hb : b ∈ blk.transfer.targets) : a ∈ (CFG.predMap cfg).getD b [] := by
+  unfold CFG.predMap CFG.predMapWith
+  simp only [Id.run, List.forIn_pure_yield_eq_foldl, pure_bind, bind_pure]
+  exact predLoop_complete (fun blk : DetBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
 
 end -- public section
 

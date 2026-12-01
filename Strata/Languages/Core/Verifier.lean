@@ -1436,6 +1436,13 @@ def isReachable (o : VCOutcome) : Bool :=
 def bugFindingSuccess (o : VCOutcome) : Bool :=
   o.isSatisfiable || o.passReachabilityUnknown
 
+/-- Whether a cover's outcome is reported as passed: some path reaches the cover with its
+    condition true (`isSatisfiable`), or its validity is proven and no path is shown not to reach
+    it (`isPass`, not `unreachable`), whatever the satisfiability check answered. A cover no path
+    reaches does not pass. -/
+def coverPasses (o : VCOutcome) : Bool :=
+  o.isSatisfiable || (o.isPass && !o.unreachable)
+
 /-- Failure in bug-finding mode: the assertion is always false (a definite bug),
     or the path is unreachable (dead code). -/
 def bugFindingFailure (o : VCOutcome) : Bool :=
@@ -1798,13 +1805,21 @@ def VCResult.isTimeout (vr : VCResult) : Bool :=
 def VCResult.isNotSuccess (vcResult : Core.VCResult) :=
   !Core.VCResult.isSuccess vcResult
 
-/-- Whether a result stops a run under `stopOnFirstError`: it is not a success, unless it is a
-    cover a path satisfies, which the report shows as passing. -/
-def VCResult.stopsRun (vr : VCResult) : Bool :=
-  vr.isNotSuccess && !(vr.obligation.property == .cover &&
-    match vr.outcome with
-    | .ok o => o.isSatisfiable
-    | .error _ => false)
+/-- Whether `verify` reports the result as passed in deductive mode, in its summary, its exit
+    code and its stop under `--stop-on-first-error` (which stops at the first result that does
+    not pass). An assertion passes when its validity is proven (`isSuccess`), and a cover when
+    its outcome passes (`VCOutcome.coverPasses`). In deductive mode a cover gets only the
+    satisfiability check (`checksFor`), so a satisfied cover never has a proven validity. In
+    bug-finding mode an assertion that can be true does not pass by this predicate, though its
+    line, diagnostic and SARIF level read it as passing. This predicate is for reporting only:
+    the deductive-verification verdicts read `isSuccess`, since a satisfied cover proves no
+    property. -/
+def VCResult.passes (vr : VCResult) : Bool :=
+  match vr.outcome with
+  | .ok o =>
+    if vr.obligation.property == .cover then o.coverPasses
+    else o.isPass
+  | .error _ => false
 
 /-- An obligation a run stopped at its first error did not ask (`VCResult.notChecked`). -/
 def VCResult.isNotChecked (vr : VCResult) : Bool :=
@@ -2962,7 +2977,7 @@ private def dispatchJobsParallel (jobs : List SolverJob) (p : Program)
         resultMap.modify (·.insert idx result)
         if options.stopOnFirstError then
           match result with
-          | .ok r => if r.stopsRun then shouldStop.set true
+          | .ok r => if !r.passes then shouldStop.set true
           | .error _ => shouldStop.set true
   let numWorkers := min workers jobs.length
   -- Fork on this thread, before any worker starts, so the forks see a stable
@@ -3278,7 +3293,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         let result : VCResult := { obligation, outcome := .ok outcome, verbose := options.verbose,
                                     checkLevel := options.checkLevel, checkMode := options.checkMode, lexprModel := [] }
         results := results.push result
-        if result.isFailure || result.isImplementationError || result.isTimeout then
+        if !result.passes then
           if options.verbose >= .debug then
             let prog := f!"\n\n[DEBUG] Evaluated program:\n{Core.formatProgram p}"
             dbg_trace f!"\n\nResult: {result}\n{prog}"
@@ -3384,7 +3399,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
     match disposition with
     | .resolved result =>
       results := results.push result
-      if result.stopsRun then
+      if !result.passes then
         if options.verbose >= .debug then
           let prog := f!"\n\n[DEBUG] Evaluated program:\n{Core.formatProgram p}"
           dbg_trace f!"\n\nResult: {result}\n{prog}"
@@ -3425,7 +3440,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         if r?.isNone then some i else none
       -- The run stopped at the first dispatched job, in obligation order, that did not pass.
       let after := (solverJobIndices.reverse.filter (!unasked.contains ·)).findSome? fun i =>
-        results[i]?.bind fun r => if r.stopsRun then some r.obligation.label else none
+        results[i]?.bind fun r => if !r.passes then some r.obligation.label else none
       results := unasked.foldl (init := results) fun rs i =>
         rs.modify i fun r => VCResult.ofNotChecked r.obligation options after
   return (results, stats)
@@ -3636,9 +3651,8 @@ def toMessage (vcr : Core.VCResult)
     let message? : Option String :=
       if vcr.obligation.property == .cover then
         let description := vcr.obligation.metadata.getPropertySummary.getD "cover property"
-        if outcome.isSatisfiable || outcome.passReachabilityUnknown then none
+        if outcome.coverPasses then none
         else if outcome.unreachable then some s!"{description} is unreachable in this context"
-        else if outcome.isPass then none
         else some s!"{description} is not satisfiable"
       else
         let phaseDescription := phases.findSome? (·.getAssertDescription vcr.obligation.label)

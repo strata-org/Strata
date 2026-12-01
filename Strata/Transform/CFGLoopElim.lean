@@ -132,30 +132,6 @@ def loopInvariants (procName lbl : String) (blk : CBlock) :
     | _ => throw s!"procedure '{procName}': the `{MetaData.loopInvariantKey}` metadata of \
                    block '{lbl}' must be an expression, `@[{MetaData.loopInvariantKey} = (e)]`"
 
-/-- The natural loop of header `h` with back-edge sources `srcs`: `h` and every
-    reachable block that reaches a source without passing through `h`, by a
-    backward search over the predecessors `preds`. Each block is pushed at most
-    once, so the search ends within `fuel` (the number of blocks plus one). -/
-private def naturalLoop (preds : Std.HashMap String (List String))
-    (reachable : Std.HashSet String) (fuel : Nat) (h : String) (srcs : List String) :
-    Std.HashSet String := Id.run do
-  let mut body : Std.HashSet String := Std.HashSet.ofList [h]
-  let mut work : List String := []
-  for s in srcs do
-    if !body.contains s && reachable.contains s then
-      body := body.insert s
-      work := s :: work
-  for _ in [0:fuel] do
-    match work with
-    | [] => break
-    | n :: rest =>
-      work := rest
-      for m in preds.getD n [] do
-        if !body.contains m && reachable.contains m then
-          body := body.insert m
-          work := m :: work
-  return body
-
 private def retarget (f : String → String) :
     DetTransferCmd String Expression → DetTransferCmd String Expression
   | .condGoto c lt lf md => .condGoto c (f lt) (f lf) md
@@ -240,6 +216,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
   let acyclic := (CFG.cycleLabelsWith cfg.succMap [cfg.entry]).isEmpty
   let dom := if acyclic then {} else cfg.computeDominators
   let preds := cfg.predMap
+  let predEdges := CFG.predEdges preds
   let blockOf : Std.HashMap String CBlock := Std.HashMap.ofList cfg.blocks
   let blockArr := cfg.blocks.toArray
   let blockIdx : Std.HashMap String Nat :=
@@ -252,7 +229,6 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
   -- `cutLoops` rejects.
   if headers.isEmpty then
     return (droppedDead, cfg)
-  let fuel := cfg.blocks.length + 1
   let mut taken : Std.HashSet String := Std.HashSet.ofList cfg.labels
   -- The keys `<header>_<source>` of the back-edge labels, made distinct.
   let mut usedKeys : Std.HashSet String := {}
@@ -267,7 +243,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     let md := hblk.transfer.md
     let invs ← loopInvariants procName h hblk
     let srcs := (backSrcs.getD h #[]).toList
-    let body := naturalLoop preds reachable fuel h srcs
+    let body := CFG.naturalLoop preds reachable predEdges h srcs
     -- The loop's blocks in block order, found through their indices: scanning
     -- every block per header would be quadratic in the number of headers.
     let bodyBlocks := ((body.toList.filterMap blockIdx.get?).toArray.qsort (· < ·)).toList.filterMap

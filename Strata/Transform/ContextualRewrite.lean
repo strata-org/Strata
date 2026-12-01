@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.Simplify
 public import Strata.Transform.ContextualRewrite.Rules
+public import Strata.DL.Imperative.CFGDominators
 
 /-! # Contextual rewriting
 
@@ -29,7 +30,9 @@ Facts are learned from:
 * `assume e`: `e`;
 * `init x := e`: `x == e`, when `e` does not mention `x` and has no bound variable;
 * the condition `c` of an `if`: `c` in the then branch, `¬c` in the else branch;
-* the guard `g` of a loop: `g` in the body, `¬g` after the loop.
+* the guard `g` of a loop: `g` in the body, `¬g` after the loop;
+* the condition `c` of a jump `condGoto c t f` of a control-flow graph: `c` on the edge to
+  `t`, `¬c` on the edge to `f`.
 
 Facts are forgotten:
 
@@ -41,18 +44,24 @@ Facts are forgotten:
 * a loop starts from the facts before it without those that mention a variable its body
   writes, since the others hold at the start of every iteration; its invariants are not
   assumed;
-* where paths meet, only the facts that hold on each of them are kept: after an `if`, and at
-  the end of a `block` that an `exit` can leave early;
+* likewise, a loop header of a control-flow graph (a block that dominates each block that
+  jumps back to it) starts from the facts on the edges from outside its loops without those
+  that mention a variable the loops write; a block that a later block jumps back to without
+  dominating it starts from no facts;
+* where paths meet, only the facts that hold on each of them are kept: after an `if`, at
+  the end of a `block` that an `exit` can leave early, and at a block of a control-flow
+  graph with several predecessors;
 * the end of a block, of a branch and of a loop body forgets the facts that mention a
   variable declared in it, since the variable is not defined after it.
 
 A point that no state reaches has every fact, so its goals become `true`: after an
-assumption the engine finds contradictory with the facts before it, and after an `exit`.
+assumption the engine finds contradictory with the facts before it, after an `exit`, and in a
+block of a control-flow graph that no jump from the entry reaches.
 
-A procedure whose body is a control-flow graph, and an abstract one, are left as they are.
-The walk rewrites every goal and assumption of a body, so a body whose expressions have more
-than `maxBodySize` nodes in all, each tree counted in full, is walked with the engine off:
-nothing is learned, and only the goals no state reaches are replaced.
+A procedure with an abstract body is left as it is. The walk rewrites every goal and
+assumption of a body, so a body whose expressions have more than `maxBodySize` nodes in all,
+each tree counted in full, is walked with the engine off: nothing is learned, and only the
+goals no state reaches are replaced.
 
 The phase records these statistics:
 
@@ -69,12 +78,13 @@ The phase records these statistics:
 
 ## Correctness
 
-The main theorems, in `ContextualRewriteCorrect`, are about one structured procedure body at
-a time, over Core's event semantics, for a body that makes no call. The phase requires
-`noCalls`, which justifies this: the walk handles calls, forgetting what a call writes back
-and assuming nothing about the callee, but the phase rewrites the callees' bodies too, so a
-theorem about bodies with calls would read runs under a table of procedures that relates
-each callee to its rewrite.
+The main theorems, in `ContextualRewriteCorrect`, are about one procedure body at a time,
+structured or a control-flow graph, over Core's event semantics. For a structured body they
+take the body to make no call; for a graph they fix one table of procedures for the calls of
+both bodies. The phase requires `noCalls`, which justifies this: the walk and the graph
+driver handle calls, forgetting what a call writes back and assuming nothing about the
+callee, but the phase rewrites the callees' bodies too, so a theorem about bodies with calls
+would read runs under a table of procedures that relates each callee to its rewrite.
 
 * `contextualRewritePhase_overapproximates`: the rewritten body over-approximates the traces
   of the original, and conversely, event for event up to the first assumption that fails, in
@@ -111,12 +121,15 @@ none is proved from the rest of the repository:
   declared after it or the copies and functions earlier phases add, and which gives the
   axioms only as evaluating to `true`, without their annotations. The datatype testers mean
   what they say in every such model, by their generated evaluators;
-* the gate of Core's semantics at the entry;
+* the gate of Core's semantics at the entry and, for a graph, that the entry store types the
+  graph's annotations (`CFGTyped`), as the gate of graphs, unlike that of statement lists, has
+  no typing field;
 * for validity and bug finding, that the goals have values where runs reach them with their
   assumptions holding (`GoalsHaveValues`): a statement about runs, not about the program text.
 
-The engine's theorems are listed in `ContextualRewrite.Engine`; that of the statement walk is
-`stepStmts_correspond` (`ContextualRewrite.WalkCorrect`). -/
+The engine's theorems are listed in `ContextualRewrite.Engine`; those of the statement walk
+and of the graph driver are `stepStmts_correspond` (`ContextualRewrite.WalkCorrect`) and
+`rewriteCFG_correspond` (`ContextualRewrite.CFGCorrect`). -/
 
 namespace Core.ContextualRewrite
 
@@ -206,6 +219,14 @@ def stepCmd (env : Env Theories) (fs : Facts) (c : Command) : WalkM (Command × 
   | .cmd (.init _ _ .nondet _) => pure (c, fs)
   | .cmd (.set x _ _) => pure (c, fs.forget [x])
   | .call _ _ args _ => pure (c, fs.forget (CallArg.getLhs args))
+
+/-- The commands `cs` with their goals rewritten, threading the facts. -/
+def stepCmds (env : Env Theories) (fs : Facts) (cs : List Command) :
+    WalkM (List Command × Facts) := do
+  let (cs', fs) ← cs.foldlM (init := ([], fs)) fun (acc, fs) c => do
+    let (c', fs') ← stepCmd env fs c
+    return (c' :: acc, fs')
+  return (cs'.reverse, fs)
 
 /-! ## Structured bodies -/
 
@@ -328,12 +349,148 @@ def stepStmts (env : Env Theories) (fs : Facts) (ss : List Statement)
 
 end
 
+/-! ## Control-flow graphs -/
+
+/-- The facts on the edges out of a block whose commands end with the facts `fs`: the
+    condition of `condGoto c t f` is assumed on the edge to `t` and its negation on the edge
+    to `f`. -/
+def edgeFacts (env : Env Theories) (fs : Facts) :
+    DetTransferCmd String Expression → WalkM (List (String × Facts))
+  | .condGoto c t f _ =>
+    if t == f then pure [(t, fs)]
+    else do return [(t, ← assumeFact env fs c), (f, ← assumeFact env fs (mkNot c))]
+  | .finish _ => pure []
+
+/-- The maps the driver reads of a graph, computed once: its entry, the reverse post-order of
+    the blocks reachable from the entry, the blocks by label, the predecessors of each label
+    and `CFG.predEdges` of them, the blocks of the order as a set, the position of each in the
+    order, and the variables each block writes or declares. -/
+structure CFGMaps where
+  entry : String
+  rpo : List String
+  blocks : Std.HashMap String (DetBlock String Command Expression)
+  preds : Std.HashMap String (List String)
+  edges : Nat
+  reachable : Std.HashSet String
+  order : Std.HashMap String Nat
+  writes : Std.HashMap String (List CoreIdent)
+
+/-- The maps the driver reads of `cfg`. -/
+def CFGMaps.of (cfg : DetCFG) : CFGMaps :=
+  let rpo := CFG.reversePostorderFrom cfg.succMap [cfg.entry]
+  let preds := cfg.predMap
+  { entry := cfg.entry, rpo, blocks := .ofList cfg.blocks, preds, edges := CFG.predEdges preds,
+    reachable := .ofList rpo, order := .ofList rpo.zipIdx,
+    writes := .ofList (cfg.blocks.map fun (l, b) =>
+      (l, b.cmds.flatMap Command.modifiedOrDefinedVars)) }
+
+/-- The predecessors of `l` visited after it, or at it. -/
+def laterPreds (m : CFGMaps) (l : String) : List String :=
+  (m.preds.getD l []).filter fun p => (m.order.get? p).any (· ≥ m.order.getD l 0)
+
+/-- The blocks of the loops whose header is `l`, whose later predecessors are `later`: those
+    from which a later predecessor of `l` is reachable without passing through `l`
+    (`CFG.naturalLoop`). -/
+def loopOf (m : CFGMaps) (l : String) (later : List String := laterPreds m l) :
+    Std.HashSet String :=
+  CFG.naturalLoop m.preds m.reachable m.edges l later
+
+/-- The variables the blocks of the loops `loop` of `l` write. -/
+def loopWrites (m : CFGMaps) (l : String) (loop : Std.HashSet String := loopOf m l) :
+    List CoreIdent :=
+  loop.toList.flatMap (m.writes.getD · [])
+
+/-- The join of the facts on the edges into `l` recorded in `inc`, and `fs` at the entry. -/
+def joinedFacts (fs : Facts) (m : CFGMaps) (inc : Std.HashMap String (List Facts))
+    (l : String) : Facts :=
+  ((if l == m.entry then [fs] else []) ++ inc.getD l []).foldl Facts.join Facts.unreachable
+
+/-- The driver treats `l`, whose loops are `loop`, as a loop header: it is the entry, or the
+    entry is not in its loops. -/
+def isHeader (m : CFGMaps) (l : String) (loop : Std.HashSet String := loopOf m l) : Bool :=
+  l == m.entry || !loop.contains m.entry
+
+/-- The facts the driver rewrites the commands of `l` under, from the facts `inc` on the
+    edges into it: their join when `l` has no later predecessor; the join without the facts
+    that mention a variable its loops write when it is a loop header; no facts otherwise. -/
+def entryFacts (fs : Facts) (m : CFGMaps) (inc : Std.HashMap String (List Facts))
+    (l : String) : Facts :=
+  let later := laterPreds m l
+  if later.isEmpty then joinedFacts fs m inc l
+  else
+    let loop := loopOf m l later
+    if isHeader m l loop then (joinedFacts fs m inc l).forget (loopWrites m l loop)
+    else Facts.empty
+
+/-- Record the facts `es` on the edges out of the block at position `n` that lead to blocks
+    visited after it. -/
+def addEdges (m : CFGMaps) (n : Nat) (inc : Std.HashMap String (List Facts))
+    (es : List (String × Facts)) : Std.HashMap String (List Facts) :=
+  es.foldl (fun inc e => if (m.order.get? e.1).any (· > n) then
+    inc.insert e.1 (e.2 :: inc.getD e.1 []) else inc) inc
+
+/-- The state of the driver's first pass: the facts on the edges recorded so far, and the
+    blocks rewritten so far. -/
+abbrev PassState := Std.HashMap String (List Facts) ×
+  Std.HashMap String (DetBlock String Command Expression)
+
+/-- Visit the block `l` in the first pass: rewrite its commands under its entry facts, and
+    record the facts on the edges out of it. -/
+def visit (env : Env Theories) (fs : Facts) (m : CFGMaps) (st : PassState) (l : String) :
+    WalkM PassState := do
+  match m.blocks.get? l with
+  | some blk =>
+    let (cmds, exit) ← stepCmds env (entryFacts fs m st.1 l) blk.cmds
+    let es ← edgeFacts env exit blk.transfer
+    return (addEdges m (m.order.getD l 0) st.1 es, st.2.insert l { blk with cmds })
+  | none => return st
+
+/-- One step of the second pass: a block the first pass does not visit, rewritten under
+    `Facts.unreachable`. -/
+def secondStep (env : Env Theories) (m : CFGMaps)
+    (out : Std.HashMap String (DetBlock String Command Expression))
+    (x : String × DetBlock String Command Expression) :
+    WalkM (Std.HashMap String (DetBlock String Command Expression)) := do
+  if !m.reachable.contains x.1 then
+    let (cmds, _) ← stepCmds env Facts.unreachable x.2.cmds
+    return out.insert x.1 { x.2 with cmds }
+  else return out
+
+/-- The labels of `cfg` are not distinct. -/
+def hasDupLabels (cfg : DetCFG) : Bool :=
+  let labels := cfg.blocks.map (·.1)
+  (Std.HashSet.ofList labels).size != labels.length
+
+/-- Rewrite the goals of the blocks of `cfg`, starting from the facts `fs` at its entry.
+
+    The blocks reachable from the entry are visited in reverse post-order, so each block
+    comes after its predecessors, except those that jump back to it (`visit`). A block's facts
+    are the join of the facts on the edges from the predecessors visited before it (and `fs`
+    at the entry). A block `l` with a predecessor visited after it (a later predecessor) has
+    loops: the blocks from which a later predecessor is reachable without passing through `l`
+    (`loopOf`). It is treated as a loop header when it is the entry or the entry is not in its
+    loops: then every path from the entry to a later predecessor passes through `l`, so a run
+    that jumps back to `l` entered it before and has since run only blocks of its loops. Its
+    facts are the join without the facts that mention a variable its loops write, since the
+    others still hold whenever a jump returns to it. Otherwise the graph is not reducible
+    there, and the block starts from no facts (`entryFacts`). A block that no jump from the
+    entry reaches is rewritten under `Facts.unreachable` (`secondStep`). A graph with two
+    blocks of the same label is left as it is. -/
+def rewriteCFG (env : Env Theories) (fs : Facts) (cfg : DetCFG) : WalkM DetCFG := do
+  if hasDupLabels cfg then return cfg
+  let m := CFGMaps.of cfg
+  let st ← m.rpo.foldlM (visit env fs m) (∅, ∅)
+  let out ← cfg.blocks.foldlM (secondStep env m) st.2
+  return { cfg with blocks := cfg.blocks.map fun (l, b) => (l, out.getD l b) }
+
 /-! ## Programs -/
 
-/-- The variables the body `b` declares, at any depth. -/
+/-- The variables the body `b` declares: at any depth in a structured body, in any block of a
+    control-flow graph. -/
 def bodyDeclaredVars : Imperative.Body Expression Command → List CoreIdent
   | .structured ss _ => Block.definedVars ss false
-  | .cfg .. | .abstract => []
+  | .cfg cfg _ => cfg.blocks.flatMap fun (_, b) => b.cmds.flatMap CmdExt.definedVars
+  | .abstract => []
 
 /-- The most nodes the trees of the expressions of a procedure body may have in all for the
     engine to work on the body. The walk rewrites each goal and assumption, so its work grows
@@ -364,11 +521,20 @@ def envForExprs (env : Env Theories) (es : List Expression.Expr) : WalkM (Env Th
 def stmtsExprs (ss : List Statement) : List Expression.Expr :=
   (Statements.collectExprsInto #[] ss).toList
 
+/-- The expressions of the blocks of `cfg`: those of their commands and the conditions of
+    their jumps. -/
+def cfgExprs (cfg : DetCFG) : List Expression.Expr :=
+  cfg.blocks.flatMap fun (_, b) =>
+    b.cmds.flatMap Statement.cmdExprs ++
+      match b.transfer with
+      | .condGoto c .. => [c]
+      | .finish .. => []
+
 /-- Rewrite the goals of `proc`'s body under the facts `fs`. A parameter, or a variable the
     body declares (`bodyDeclaredVars`), may share its name with a variable an axiom
     constrains; the axiom says nothing about it, so the facts that mention it are dropped
     first. A body whose expressions are too large (`exprsTooLarge`) is walked with the engine
-    off. A body that is a control-flow graph, and an abstract one, are left as they are. -/
+    off. An abstract body is left as it is. -/
 def rewriteProc (env : Env Theories) (fs : Facts) (proc : Procedure) : WalkM Procedure := do
   let fs := fs.forget
     (proc.header.inputs.keys ++ proc.header.outputs.keys ++ bodyDeclaredVars proc.body)
@@ -377,7 +543,10 @@ def rewriteProc (env : Env Theories) (fs : Facts) (proc : Procedure) : WalkM Pro
     let env ← envForExprs env (stmtsExprs ss)
     let (ss', _, _) ← stepStmts env fs ss none false
     return { proc with body := .structured ss' opq }
-  | .cfg .. | .abstract => return proc
+  | .cfg cfg opq =>
+    let env ← envForExprs env (cfgExprs cfg)
+    return { proc with body := .cfg (← rewriteCFG env fs cfg) opq }
+  | .abstract => return proc
 
 /-- The declaration `d` with its goals rewritten under the facts `fs`, and the facts after
     it: a ground axiom adds its facts. -/
@@ -449,8 +618,6 @@ public section
     declaration, statement or block is added, removed or reordered.
 
     It requires:
-    * `noCFGBodies`: the phase rewrites structured bodies, and leaves a control-flow graph as
-      it is;
     * `noCalls`: the correctness theorems fix one table of procedures for the original and
       the rewritten program, but the phase rewrites the callees' bodies too. A call-free
       program reads no procedure table. Both default positions of the phase follow call
@@ -486,7 +653,7 @@ def Core.contextualRewritePhase : Core.PipelinePhase :=
   -- It only rewrites goals and generates no names, so it keeps the recorded `$__` prefixes.
   Core.modelPreservingPipelinePhase "contextualRewrite" (maintainsIdentPrefixes := true)
     Core.ContextualRewrite.runContextualRewrite
-    (requires := factSet![.noCFGBodies, .noCalls, .noPrecondsFromFuncs, .typeAnnotated])
+    (requires := factSet![.noCalls, .noPrecondsFromFuncs, .typeAnnotated])
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                          .noLoopInvariants, .noLoopMeasures, .uniqueInits, .loopBodyNoInits,
                          .staticSingleAssignment, .noBetaRedexes, .noPrecondsFromFuncs,

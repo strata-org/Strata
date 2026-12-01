@@ -180,6 +180,46 @@ c: ❓ not checked: the run stopped after b
     | .ok rs => for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
     | .error e => IO.println s!"error: {e.message}"
 
+/-! A cover no path reaches, checked with both checks, does not pass and stops the run, whether
+the evaluator settles it (`assume false`, first program) or the solver does (two assumptions that
+contradict each other, second program). -/
+
+private def unreachableCoverThenAssert :=
+#strata
+program Core;
+procedure K(x : int) { assume false; @[reachCheck] cover [k]: true; };
+procedure B(y : int) { assert [b]: y == 5; };
+#end
+
+private def solverUnreachableCoverThenAssert :=
+#strata
+program Core;
+procedure K(x : int) { assume int.gt(x, 0); assume int.lt(x, 0); @[reachCheck] cover [k]: x == 5; };
+procedure B(y : int) { assert [b]: y == 5; };
+#end
+
+/-- Each result's label and outcome, as `Core.verify` reports it under `--stop-on-first-error`. -/
+private def runStopping (p : StrataDDM.Program) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    match ← (Core.verify (parse p) dir
+        { VerifyOptions.quiet with stopOnFirstError := true }).toBaseIO with
+    | .ok rs => for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+    | .error e => IO.println s!"error: {e.message}"
+
+/--
+info: k: ❌ fail (❗unreachable in this context)
+b: ❓ not checked: the run stopped after k
+-/
+#guard_msgs in
+#eval runStopping unreachableCoverThenAssert
+
+/--
+info: k: ❌ fail (❗unreachable in this context)
+b: ❓ not checked: the run stopped after k
+-/
+#guard_msgs in
+#eval runStopping solverUnreachableCoverThenAssert
+
 end StopOnFirstErrorValidationTests
 
 end
