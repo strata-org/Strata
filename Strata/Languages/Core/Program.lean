@@ -735,8 +735,8 @@ def Program.arityIn (arities : Std.HashMap String Nat) (F : @Lambda.Factory Core
   let lookup (n : String) := arities[n]? <|> (F[n]?).map (·.inputs.length)
   lookup name <|> lookup (Core.NameMangling.demangledBaseNameAnyPrefix name)
 
-/-- Does no function `p` declares carry a precondition, whether declared at
-    top level or inside a procedure body? -/
+/-- Does no function `p` declares, at top level or in a recursive block, carry a
+    precondition? -/
 @[expose] def Program.noFuncPreconditions (p : Program) : Bool :=
   p.decls.all fun d =>
     (match d with

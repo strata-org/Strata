@@ -133,13 +133,17 @@ inductive ProgramFact where
       nothing, so a possibly spurious model of an obligation that quantifies over a
       function type is reported as a counterexample. -/
   | noLambdas
-  /-- No function carries a precondition, at top level or declared inside a
-      procedure body. Established by `PrecondElim`, which turns each into an
-      `assert` at the call sites and a well-formedness check on the contracts.
-      Required by the SMT encoder rather than by a phase: a precondition that
-      survives is a proof obligation nothing downstream generates, and the
-      encoder relies on it having been checked when it encodes `SafeDiv`,
-      `SafeMod` and the safe bitvector operations as total. -/
+  /-- No function the program declares carries a precondition, at top level or in a
+      recursive block (`Program.noFuncPreconditions`). Established by `PrecondElim`, which
+      turns each into an `assert` at the call sites and a well-formedness check on the
+      contracts, and by `assertNoPrecondsFromFuncs`. Required by the back end, which does not
+      encode a precondition.
+
+      It reads only the functions the program declares. The built-in operations with a
+      precondition, such as `int.safeDiv`, `int.safeMod`, the safe bitvector operations and
+      sequence access, are the factory's, so the fact says nothing about them: a program that calls
+      `int.safeDiv` and declares no function has it. Whether their preconditions were
+      asserted is `precondObligationsEmitted`. -/
   | noPrecondsFromFuncs
   /-- In every procedure body, each call of a built-in operator that carries a
       precondition, such as `Sequence.select` or `Int.SafeDiv`, is preceded in its block
