@@ -536,7 +536,10 @@ theorem countUp_call_total :
     upCall .empty CallPre CallPost
     (Core.Logic.Hoare.Procedure.contractTriple_of_contractTripleTotal
       countUp_meets_contract_total)
-    ⟨_, up_callee⟩ up_body_frame up_body_outputs ?_
+    ⟨_, up_callee⟩
+    (fun q hq =>
+      Core.Logic.Hoare.Procedure.bodyFrameFrom_of_bodyFrame testParams (up_body_frame q hq))
+    up_body_outputs ?_
     (fun _ _ _ _ _ _ _ =>
       _root_.Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by native_decide) _)
     ?_ ?_ ?_ ?_
@@ -633,7 +636,7 @@ theorem countUpAbs_call_total :
   refine Core.Logic.HoareTotal.Procedure.call_of_contract absPgmAST testParams "CountUp"
     upCall .empty CallPre CallPost
     ⟨absProc, abs_find, fun tys proc hinst => ?_⟩ ⟨_, abs_callee⟩
-    (fun proc hlk _ _ _ _ hb => by
+    (fun proc hlk _ _ _ _ _ hb => by
       obtain rfl := Option.some.inj (hlk.symm.trans abs_callee)
       cases hb)
     (fun proc hlk _ _ _ _ _ _ hb => by

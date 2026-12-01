@@ -58,6 +58,14 @@ inductive CFGConfig (l CmdT : Type) (P : PureExpr.{u}) : Type u where
 @[expose] def CFGConfig.getStore {l CmdT : Type} {P : PureExpr}
     (c : CFGConfig l CmdT P) : SemanticStore P := c.getEnv.store
 
+/-- The configuration `c` with the factory of its environment replaced by `φ` of it
+(`Env.mapFactory`). -/
+@[expose] def CFGConfig.mapFactory {l CmdT : Type} {P : PureExpr}
+    (φ : P.Factory → P.Factory) : CFGConfig l CmdT P → CFGConfig l CmdT P
+  | .atBlock g t ρ => .atBlock g t (ρ.mapFactory φ)
+  | .inBlock g t cs tr ρ => .inBlock g t cs tr (ρ.mapFactory φ)
+  | .terminal ρ => .terminal (ρ.mapFactory φ)
+
 /-- One CFG step over an abstract state: fetch a block, run one command, jump on a condition,
 or `finish`. `StepCFGE` is this relation at `CFG`, `Env` and `CFGConfig`, and a language with a
 richer state or more control (Cortex's heap, handlers and returns) uses the same rules.

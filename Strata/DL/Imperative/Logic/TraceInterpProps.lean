@@ -55,7 +55,13 @@ together with basic assumption-prefix algebra.
   (`Trace.AssertionsHoldIn`).
 - `Trace.AssertionsHoldIn.append` — assertions holding in a world compose along a
   concatenation, the second part constrained only when the first part's assumptions hold;
-  `Trace.AssertionsHoldIn.right_of_append` reads the second part back.
+  `Trace.AssertionsHoldIn.right_of_append` reads the second part back, and
+  `Trace.AssertionsHoldIn.append_iff` states both directions.
+- `Trace.AssertionsHoldIn.iff_of_forall_assert` and `Trace.AssumptionsHold.of_forall_assert` —
+  traces made only of assertions.
+- `Trace.AssumptionsHold.mapFactory_iff` and `Trace.AssertionsHoldIn.mapFactory_iff` — mapping
+  the factories of a trace keeps its assumptions and assertions holding, when each condition
+  holds exactly when its image does.
 - `Trace.AssertionsValid.nil` — the empty trace has valid assertions.
 -/
 
@@ -781,6 +787,83 @@ theorem Trace.AssertionsHoldIn.right_of_append {P : PureExpr} {I : ConditionInte
   | Event.cover _ :: left, _, h, ha =>
     Trace.AssertionsHoldIn.right_of_append (left := left) h
       fun c' hc => ha c' (List.mem_cons_of_mem _ hc)
+
+/-- The assertions of `left ++ right` hold in `world` exactly when those of `left` do, and those
+    of `right` do whenever the assumptions of `left` hold in `world`. -/
+theorem Trace.AssertionsHoldIn.append_iff {P : PureExpr} {I : ConditionInterp P}
+    {world : I.World} :
+    ∀ {left : Trace P} {right : Trace P}, Trace.AssertionsHoldIn P I world (left ++ right) ↔
+      Trace.AssertionsHoldIn P I world left ∧
+        (Trace.AssumptionsHold P I world left → Trace.AssertionsHoldIn P I world right)
+  | [], _ => ⟨fun h => ⟨trivial, fun _ => h⟩, fun h => h.2 (fun _ h => nomatch h)⟩
+  | Event.assume c :: tail, right => by
+    simp only [List.cons_append, Trace.AssertionsHoldIn, Trace.assumptionsHold_cons_assume]
+    refine ⟨fun h => ⟨fun hc => (Trace.AssertionsHoldIn.append_iff.1 (h hc)).1,
+      fun ⟨hc, ha⟩ => (Trace.AssertionsHoldIn.append_iff.1 (h hc)).2 ha⟩,
+      fun ⟨hl, hr⟩ hc => Trace.AssertionsHoldIn.append_iff.2 ⟨hl hc, fun ha => hr ⟨hc, ha⟩⟩⟩
+  | Event.assert c :: tail, right => by
+    simp only [List.cons_append, Trace.AssertionsHoldIn, Trace.assumptionsHold_cons_assert]
+    rw [Trace.AssertionsHoldIn.append_iff (left := tail)]
+    exact ⟨fun ⟨hc, hl, hr⟩ => ⟨⟨hc, hl⟩, hr⟩, fun ⟨⟨hc, hl⟩, hr⟩ => ⟨hc, hl, hr⟩⟩
+  | Event.cover c :: tail, right => by
+    simp only [List.cons_append, Trace.AssertionsHoldIn, Trace.assumptionsHold_cons_cover]
+    exact Trace.AssertionsHoldIn.append_iff (left := tail)
+
+/-- The assertions of a trace of assertions hold in a world exactly when each of them does. -/
+theorem Trace.AssertionsHoldIn.iff_of_forall_assert {P : PureExpr} {I : ConditionInterp P}
+    {world : I.World} : ∀ {trace : Trace P}, (∀ e ∈ trace, ∃ c, e = .assert c) →
+      (Trace.AssertionsHoldIn P I world trace ↔ ∀ c, Event.assert c ∈ trace → I.holds world c)
+  | [], _ => by simp [Trace.AssertionsHoldIn]
+  | e :: rest, h => by
+    obtain ⟨c, rfl⟩ := h e (.head _)
+    simp only [Trace.AssertionsHoldIn, List.mem_cons, Event.assert.injEq]
+    rw [Trace.AssertionsHoldIn.iff_of_forall_assert fun e he => h e (.tail _ he)]
+    exact ⟨fun ⟨hc, hr⟩ c' hc' => hc'.elim (fun he => he ▸ hc) (hr c'),
+      fun hall => ⟨hall c (.inl rfl), fun c' hc' => hall c' (.inr hc')⟩⟩
+
+/-- A trace of assertions has its assumptions hold in every world. -/
+theorem Trace.AssumptionsHold.of_forall_assert {P : PureExpr} {I : ConditionInterp P}
+    {world : I.World} {trace : Trace P} (h : ∀ e ∈ trace, ∃ c, e = .assert c) :
+    Trace.AssumptionsHold P I world trace := fun c hc => by
+  obtain ⟨_, he⟩ := h _ hc
+  cases he
+
+/-- The assumptions of `trace` hold in `world` under `I` exactly when those of `trace` with
+    its factories mapped by `φ` hold in `world'` under `I'`, when each condition of `trace`
+    holds in the first exactly when its image does in the second. -/
+theorem Trace.AssumptionsHold.mapFactory_iff {P : PureExpr} {I I' : ConditionInterp P}
+    {world : I.World} {world' : I'.World} {φ : P.Factory → P.Factory} {trace : Trace P}
+    (h : ∀ e ∈ trace, I.holds world e.condition ↔
+      I'.holds world' (e.condition.mapFactory φ)) :
+    Trace.AssumptionsHold P I world trace ↔
+      Trace.AssumptionsHold P I' world' (trace.map (Event.mapFactory φ)) := by
+  simp only [Trace.AssumptionsHold, List.mem_map]
+  constructor
+  · rintro hA c ⟨e, he, hc⟩
+    cases e <;> simp only [Event.mapFactory, reduceCtorEq, Event.assume.injEq] at hc
+    subst hc
+    exact (h _ he).1 (hA _ he)
+  · intro hA c hc
+    exact (h _ hc).2 (hA _ ⟨_, hc, rfl⟩)
+
+/-- The assertions of `trace` hold in `world` under `I` exactly when those of `trace` with its
+    factories mapped by `φ` hold in `world'` under `I'`, as `AssumptionsHold.mapFactory_iff`. -/
+theorem Trace.AssertionsHoldIn.mapFactory_iff {P : PureExpr} {I I' : ConditionInterp P}
+    {world : I.World} {world' : I'.World} {φ : P.Factory → P.Factory} :
+    ∀ {trace : Trace P}, (∀ e ∈ trace, I.holds world e.condition ↔
+      I'.holds world' (e.condition.mapFactory φ)) →
+    (Trace.AssertionsHoldIn P I world trace ↔
+      Trace.AssertionsHoldIn P I' world' (trace.map (Event.mapFactory φ)))
+  | [], _ => Iff.rfl
+  | e :: rest, h => by
+    have ih := Trace.AssertionsHoldIn.mapFactory_iff (trace := rest)
+      fun e he => h e (.tail _ he)
+    have he := h e (.head _)
+    cases e <;>
+      simp only [List.map_cons, Event.mapFactory, Trace.AssertionsHoldIn, Event.condition] at he ⊢
+    · exact and_congr he ih
+    · exact imp_congr he ih
+    · exact ih
 
 end -- public section
 end Imperative

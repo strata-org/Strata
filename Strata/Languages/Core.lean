@@ -12,7 +12,7 @@ public import Strata.Languages.Core.PipelinePhase
 public import Strata.Languages.Core.PipelinePhasePrinter
 public import Strata.Transform.ProcedureInlining
 public import Strata.Languages.Core.IncrementalSolve
-import Strata.Transform.CallElim
+import Strata.Transform.CallElimPhase
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.LoopElim
 import Strata.Transform.InsertLoopInvariantAsserts

@@ -108,12 +108,30 @@ structure WFPreProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.C
       counterpart of `WFPostProp.oldOnlyInout`. -/
   noOldFvars : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
     ¬ CoreIdent.isOldIdent id
+  /-- Every free variable of a precondition is a formal of the procedure: an input or an output.
+      A precondition is checked at a call on the callee's entry frame, which binds the formals.
+      Call elimination asserts the precondition in the caller with each formal replaced by the
+      argument or result variable of the call; a precondition that read another name would read
+      that name in the caller's store instead of in the callee's frame. -/
+  fvarsFormals : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
+    id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs
 
 structure WFPostProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.Check)
   : Prop extends WFPrePostProp p d pp where
+  /-- An `old`-prefixed free variable of a postcondition is `old x` for an in-out formal `x`. -/
   oldOnlyInout : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
     CoreIdent.isOldIdent id → id ∈ ListMap.keys (d.header.getInoutParams.map
       (fun (x, ty) => (CoreIdent.mkOld x.name, ty)))
+  /-- Every free variable of a postcondition is a formal of the procedure, or `old x` for an
+      in-out formal `x`.  A postcondition is read on the callee's frame at the end of its body,
+      which binds the formals and the `old` values of the in-out formals.  Call elimination
+      assumes the postcondition in the caller with each formal replaced by the argument or
+      result variable of the call and each `old x` by a temporary holding the value of `x` at
+      the call; a postcondition that read another name would read that name in the caller's
+      store instead of in the callee's frame. -/
+  fvarsFormalsOrOld : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
+    id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs ∨
+      ∃ x ∈ ListMap.keys d.header.getInoutParams, id = CoreIdent.mkOld x.name
 
 @[simp]
 abbrev WFPresProp (p : Program) (d : Procedure) := Forall (WFPreProp p d)
@@ -228,6 +246,10 @@ structure WFProcedureProp (p : Program) (d : Procedure) : Prop where
   bodyExitsCovered : ∀ ss opq, d.body = .structured ss opq →
     Block.exitsCoveredByBlocks [] ss
   wfcfg : ∀ cfg opq, d.body = .cfg cfg opq → WFCFGProp p d cfg
+  /-- The body writes only the outputs and its own locals; type checking rejects any other
+      write. -/
+  writesAllowed : ∀ v ∈ HasVarsImp.modifiedVars (P := Expression) d.body,
+    v ∈ ListMap.keys d.header.outputs ∨ v ∈ HasVarsImp.definedVars (P := Expression) d.body false
 structure WFFunctionProp (p : Program) (f : Function) : Prop where
 
 structure WFRecFuncBlockProp (p : Program) (fs : List Function) : Prop where

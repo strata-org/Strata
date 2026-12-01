@@ -15,6 +15,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.PipelinePhase
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Transform.CallElim
+meta import Strata.Transform.CallElimPhase
 meta import Strata.Transform.LoopElim
 meta import Strata.Transform.InsertLoopInvariantAsserts
 meta import Strata.Transform.FilterProcedures
@@ -27,6 +28,7 @@ meta import Strata.Transform.FunctionInlining
 meta import Strata.Transform.UnrollBoundedQuantifiers
 import Strata.Languages.Core.Verifier
 import Strata.Transform.CallElim
+import Strata.Transform.CallElimPhase
 import Strata.Transform.LoopElim
 import Strata.Transform.InsertLoopInvariantAsserts
 import Strata.Transform.FilterProcedures

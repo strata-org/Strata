@@ -16,7 +16,8 @@ about every run of the callee's body. For a callee whose body is a single assign
 `y := e` to one of its outputs, a run evaluates `e` once and writes `y`
 (`Procedure.assignBody_run_inv`), which gives those facts:
 
-- `Procedure.bodyFrame_of_assign`: every run writes only the outputs;
+- `Procedure.bodyFrame_of_assign`: every run writes only the outputs, which gives the gated frame
+  the call rules take through `Procedure.bodyFrameFrom_of_bodyFrame`;
 - `Procedure.bodyOutputsTyped_of_assign`: every run leaves the output `y`, the only one, at its
   declared type, when `e` evaluates to a value of that type from inputs of their types;
 - `Procedure.assignBody_run`: the body runs when `e` evaluates to a value of the type of the

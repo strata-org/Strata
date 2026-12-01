@@ -581,6 +581,34 @@ theorem Procedure.renameReservedTypeArgs_cfg (avoid : Unit → List String) (pro
     simp only [Procedure.renameTypeArgs, Procedure.mapTys, hb]
     exact ⟨_, rfl, DetCFG.vars_mapCmdsGuards_mapCmdWith g _ (getFvars_mapExprTys _)⟩
 
+/-- The body of an instance of a procedure modifies and declares the variables the procedure's
+    body does. -/
+theorem Procedure.instantiateTypes_body_vars {proc q : Procedure} {tys : List Expression.Ty}
+    (h : proc.instantiateTypes tys = some q) :
+    HasVarsImp.modifiedVars (P := Expression) q.body =
+        HasVarsImp.modifiedVars (P := Expression) proc.body ∧
+      HasVarsImp.definedVars (P := Expression) q.body false =
+        HasVarsImp.definedVars (P := Expression) proc.body false := by
+  unfold Procedure.instantiateTypes at h
+  split at h
+  · split at h
+    · cases h; exact ⟨rfl, rfl⟩
+    · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
+  cases hb : proc.body with
+  | structured ss o =>
+    simp only [Procedure.mapTys, hb]
+    exact ⟨Block.modifiedVars_mapExpr_mapCmdWith _ _ ss,
+      Block.definedVars_mapExpr_mapCmdWith _ _ ss false⟩
+  | cfg g o =>
+    simp only [Procedure.mapTys, hb]
+    exact (DetCFG.vars_mapCmdsGuards_mapCmdWith g _ (getFvars_mapExprTys _)).2
+  | abstract => simp only [Procedure.mapTys, hb, and_self]
+
 end
 
 namespace CFG

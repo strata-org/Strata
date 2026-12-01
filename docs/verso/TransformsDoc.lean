@@ -338,9 +338,9 @@ elimination), then no run falsifies the assertion.
   (`Strata/Transform/CFGLoopElim.lean`; `CFGLoopElimProps.lean` proves only that
   the result is acyclic);
 - call elimination (`Strata/Transform/CallElim.lean`), on CFG bodies and on
-  structured ones: it has no correctness theorem for either body kind (the
-  statement-level theorem of `CallElimCorrect.lean` is commented out); its
-  temporaries' freshness is proved (`callElimTemps_spec`);
+  structured ones: its trace over-approximation and Hoare-triple transport are proved for
+  structured bodies of well-typed programs (`Strata/Transform/CallElimCorrect.lean`), under the
+  callees' contracts, but not for CFG bodies;
 - precondition elimination on CFG bodies (`transformCFG` in
   `Strata/Transform/PrecondElim.lean`);
 - `hoistNondetChoices` (`Strata/Transform/CFGLoopElim.lean`), which is declared

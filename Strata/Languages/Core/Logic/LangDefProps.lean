@@ -11,6 +11,8 @@ import all Strata.Languages.Core.Logic.LangDef
 import all Strata.Languages.Core.StatementSemanticsProps
 import all Strata.DL.Imperative.StmtProps
 import all Strata.DL.Imperative.StmtSemanticsProps
+import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.LExprDenoteEval
 
 /-! # Lowering and preservation of the Core initial-environment conditions
 
@@ -624,6 +626,43 @@ theorem BlockInitEnvWF.toImperative {params : InitEnvWFParams}
     Imperative.Logic.BlockInitEnvWF (P := Expression) (CmdT := Command)
       params bss ρ :=
   h.toBlockInitEnvWF
+
+/-- A runtime factory restricted to a factory `Fn` (`Lambda.ModeledFactory.restrictTo`) meets
+    the factory laws when the original does: it evaluates as the original does. -/
+theorem wellFormedSemanticEval_restrictTo (Fn : Lambda.Factory CoreLParams)
+    {fac : Expression.Factory} (hwf : WellFormedSemanticEval (P := Expression) fac) :
+    WellFormedSemanticEval (P := Expression) (fac.restrictTo Fn) := by
+  by_cases h : Fn.Extends fac.factory
+  · rw [Lambda.ModeledFactory.restrictTo_of_extends h]
+    exact { hwf with val := ⟨hwf.val.1, hwf.val.2, hwf.val.3⟩, int := ⟨hwf.int.1⟩ }
+  · unfold Lambda.ModeledFactory.restrictTo
+    rw [dite_eq_right h]
+    exact hwf
+
+/-- The block condition holds at the restriction of the entry's runtime factory to a factory
+    `Fn` it extends (`Lambda.ModeledFactory.restrictTo`): the restriction evaluates, types and
+    inhabits as the original does, and has fewer functions. -/
+theorem BlockInitEnvWF.restrictTo {params : InitEnvWFParams} {bss : Statements}
+    {σ : CoreStore} {fac : Expression.Factory} {Fn : Lambda.Factory CoreLParams}
+    (h : Fn.Extends fac.factory) (hwf : BlockInitEnvWF params bss ⟨σ, fac⟩) :
+    BlockInitEnvWF params bss ⟨σ, fac.restrictTo Fn⟩ := by
+  rw [Lambda.ModeledFactory.restrictTo_of_extends h]
+  exact { hwf with
+    val := ⟨hwf.val.1, hwf.val.2, hwf.val.3⟩
+    int := ⟨hwf.int.1⟩
+    runtimeFactoryDeclared := fun f hf => hwf.runtimeFactoryDeclared f (h.mem_name hf) }
+
+/-- The CFG condition holds at the restriction of the entry's runtime factory to a factory `Fn`
+    it extends, as `BlockInitEnvWF.restrictTo`. -/
+theorem CFGInitEnvWF.restrictTo {params : InitEnvWFParams} {cfg : Core.DetCFG}
+    {σ : CoreStore} {fac : Expression.Factory} {Fn : Lambda.Factory CoreLParams}
+    (h : Fn.Extends fac.factory) (hwf : CFGInitEnvWF params cfg ⟨σ, fac⟩) :
+    CFGInitEnvWF params cfg ⟨σ, fac.restrictTo Fn⟩ := by
+  rw [Lambda.ModeledFactory.restrictTo_of_extends h]
+  exact { hwf with
+    val := ⟨hwf.val.1, hwf.val.2, hwf.val.3⟩
+    int := ⟨hwf.int.1⟩
+    runtimeFactoryDeclared := fun f hf => hwf.runtimeFactoryDeclared f (h.mem_name hf) }
 
 end Core.Logic
 

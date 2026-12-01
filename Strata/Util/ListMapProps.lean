@@ -214,6 +214,64 @@ theorem ListMap.forall₂_pair_mapKeys {α α' β : Type _} (R : β → β → P
 
 ---------------------------------------------------------------------
 
+/-- A key a map finds is paired in it with the value found. -/
+theorem ListMap.mem_toList_of_find? {α β : Type _} [DecidableEq α] :
+    ∀ {m : ListMap α β} {a : α} {b : β}, m.find? a = some b → (a, b) ∈ m.toList
+  | [], _, _, h => by simp [ListMap.find?] at h
+  | (k, v) :: m, a, b, h => by
+    show (a, b) ∈ (k, v) :: (m : List (α × β))
+    simp only [ListMap.find?] at h
+    split at h
+    · rename_i hk
+      cases h
+      subst hk
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_toList_of_find? h)
+
+/-- The pair of a map at the position of a key. -/
+theorem ListMap.toList_getElem?_of_keys {α β : Type _} {m : ListMap α β} {i : Nat} {x : α}
+    (h : m.keys[i]? = some x) : ∃ t, m.toList[i]? = some (x, t) := by
+  have h' : (m.toList.map Prod.fst)[i]? = some x := by rw [← h, ListMap.keys_eq_map_fst]; rfl
+  rw [List.getElem?_map] at h'
+  obtain ⟨⟨x', t⟩, hp, hx⟩ := Option.map_eq_some_iff.1 h'
+  cases hx
+  exact ⟨t, hp⟩
+
+/-- The pair of a map at the position of a value. -/
+theorem ListMap.toList_getElem?_of_values {α β : Type _} {m : ListMap α β} {i : Nat} {t : β}
+    (h : m.values[i]? = some t) : ∃ x, m.toList[i]? = some (x, t) := by
+  have h' : (m.toList.map Prod.snd)[i]? = some t := by
+    rw [← h, ListMap.values_eq_map_snd]; rfl
+  rw [List.getElem?_map] at h'
+  obtain ⟨⟨x, t'⟩, hp, ht⟩ := Option.map_eq_some_iff.1 h'
+  cases ht
+  exact ⟨x, hp⟩
+
+/-- In a `ListMap` with distinct keys, the value at a position is the one found for its key. -/
+theorem ListMap.find?_of_toList_getElem? {α β : Type _} [DecidableEq α] {m : ListMap α β}
+    (hnd : (ListMap.keys m).Nodup) {i : Nat} {a : α} {b : β}
+    (h : m.toList[i]? = some (a, b)) : m.find? a = some b := by
+  induction m generalizing i with
+  | nil => simp [ListMap.toList] at h
+  | cons hd tl ih =>
+    obtain ⟨k, v⟩ := hd
+    simp only [ListMap.keys, List.nodup_cons] at hnd
+    simp only [ListMap.find?]
+    cases i with
+    | zero =>
+      simp only [ListMap.toList, List.getElem?_cons_zero, Option.some.injEq,
+        Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp
+    | succ i =>
+      have h' : (ListMap.toList tl)[i]? = some (a, b) := by
+        simpa [ListMap.toList] using h
+      have hak : k ≠ a := by
+        rintro rfl
+        exact hnd.1 (ListMap.mem_keys_of_mem_toList (List.mem_of_getElem? h'))
+      simp only [hak, ↓reduceIte]
+      exact ih hnd.2 h'
+
 theorem ListMap.find?_mem_keys [DecidableEq α] (m : ListMap α β)
   (h : ListMap.find? m k = some v) :
   k ∈ ListMap.keys m := by
@@ -828,6 +886,46 @@ theorem Map.find?_zip_mem [DecidableEq α] :
       split at h
       · cases h; exact List.mem_cons_self
       · exact List.mem_cons_of_mem _ (ih vs x r h)
+
+/-- A key not among the keys of a zip is not found. -/
+theorem Map.find?_zip_of_not_mem {α β : Type _} [DecidableEq α] :
+    ∀ (ks : List α) (vs : List β) {a : α}, a ∉ ks → Map.find? (ks.zip vs) a = none
+  | [], _, _, _ => rfl
+  | _ :: _, [], _, _ => rfl
+  | k :: ks, v :: vs, a, ha => by
+    show Map.find? ((k, v) :: ks.zip vs) a = none
+    simp only [List.mem_cons, not_or] at ha
+    simp only [Map.find?, Ne.symm ha.1, ↓reduceIte]
+    exact find?_zip_of_not_mem ks vs ha.2
+
+/-- In a zip of distinct keys with at least as many values, the value of the key at position `i`
+    is the value at position `i`. -/
+theorem Map.find?_zip_getElem? {α β : Type _} [DecidableEq α] :
+    ∀ (ks : List α) (vs : List β), ks.Nodup → ks.length ≤ vs.length →
+      ∀ {i : Nat} {a : α}, ks[i]? = some a → ∃ v, vs[i]? = some v ∧ Map.find? (ks.zip vs) a = some v
+  | [], _, _, _, _, _, h => by simp at h
+  | _ :: _, [], _, hl, _, _, _ => by simp at hl
+  | k :: ks, v :: vs, hnd, hl, i, a, h => by
+    rw [List.nodup_cons] at hnd
+    show ∃ w, (v :: vs)[i]? = some w ∧ Map.find? ((k, v) :: ks.zip vs) a = some w
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      subst h
+      exact ⟨v, rfl, by simp [Map.find?]⟩
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at h ⊢
+      have hka : k ≠ a := fun e => hnd.1 (e ▸ List.mem_of_getElem? h)
+      simp only [Map.find?, hka, ↓reduceIte]
+      exact find?_zip_getElem? ks vs hnd.2 (by simpa using hl) h
+
+/-- In a zip of distinct keys with at least as many values, a key is found at its position. -/
+theorem Map.find?_zip_of_mem {α β : Type _} [DecidableEq α] {ks : List α} {vs : List β}
+    (hnd : ks.Nodup) (hl : ks.length ≤ vs.length) {a : α} (ha : a ∈ ks) :
+    ∃ (i : Nat) (v : β), ks[i]? = some a ∧ vs[i]? = some v ∧ Map.find? (ks.zip vs) a = some v := by
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ha
+  obtain ⟨v, hv, hf⟩ := Map.find?_zip_getElem? ks vs hnd hl hi
+  exact ⟨i, v, hi, hv, hf⟩
 
 /-- A key of a binding in a list is found in it. -/
 theorem Map.find?_isSome_of_mem [DecidableEq α] {x : α} {r : β} :

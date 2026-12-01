@@ -24,6 +24,10 @@ the callee's signature, and its result variables are distinct.
 call does so through `callError?`, so they refuse the same calls with the same message.
 `callError?_eq_none_iff` and `illFormedCalls_eq_nil_iff`, in `CallWFProps`, state
 their agreement with `WF.WFcallProp`.
+
+`Procedure.ContractEmbeddable` says that a callee's contract can be written at a call
+site: it refers only to operators declared there, and the formal types are ground.
+Call elimination, which replaces a call by its callee's contract, needs it of the callees.
 -/
 
 namespace Core
@@ -187,6 +191,27 @@ def wellFormedCallsBreach (component : String) (md : MetaData Expression) (msg :
 def illFormedCalls (p : Program) : List Message :=
   p.callSites.filterMap fun c =>
     (callError? p c.procName c.args).map fun msg => c.md.toDiagnostic s!"❌ {illFormedCallText msg}"
+
+/-- **The contract of the procedure `q` can be written at a call site** whose declared operators
+    are `df`: its preconditions and postconditions refer only to operators `df` declares
+    (`preOps`, `postOps`), and the types of its formals are ground (`ground`).
+
+    Call elimination replaces a call by the commands of its callee's contract: `init`s of
+    temporaries at the formal types, assertions of the preconditions and assumptions of the
+    postconditions, with the formals substituted.  These commands sit in the caller's body, so
+    the caller's gate sees them: their operators must be declared there, and the types of the
+    temporaries must have values, as the gate asks of every type a body declares, which ground
+    types do.
+    Well-formedness of the callee (`WF.WFProcedureProp`) does not give this: it checks the
+    contract against the callee's own declarations, and an instance of a polymorphic callee has
+    ground formal types only at ground type arguments. -/
+structure Procedure.ContractEmbeddable (df : Expression.Ident → Bool) (q : Procedure) : Prop where
+  preOps : ∀ lc ∈ q.spec.preconditions.toList,
+    ∀ o ∈ HasOps.getOps (P := Expression) lc.2.expr, df o = Bool.true
+  postOps : ∀ lc ∈ q.spec.postconditions.toList,
+    ∀ o ∈ HasOps.getOps (P := Expression) lc.2.expr, df o = Bool.true
+  ground : ∀ T, T ∈ ListMap.values q.header.inputs ∨ T ∈ ListMap.values q.header.outputs →
+    T.IsGround
 
 end -- public section
 

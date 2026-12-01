@@ -117,6 +117,11 @@ theorem Expression.eval_eraseLocs (F : Lambda.ModeledFactory CoreLParams)
 @[expose] def Expression.annotationTyping (e : Expression.Expr) : VarTyping Expression :=
   fun x => ((Lambda.LExpr.freeVars e).lookup x).bind (·.map (Lambda.LTy.forAll [] ·))
 
+/-- The typing of type schemes a monotype typing `TyOf` gives. -/
+@[expose] def Expression.liftTy (TyOf : Expression.Ident → Option Lambda.LMonoTy) :
+    VarTyping Expression :=
+  fun x => (TyOf x).map (Lambda.LTy.forAll [])
+
 instance : HasFvars Expression where
   getFvars := Lambda.LExpr.LExpr.getVars
   getTypedFvars := Expression.typedFvars

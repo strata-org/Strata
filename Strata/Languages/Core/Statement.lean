@@ -483,18 +483,29 @@ end Collect
 
 mutual
 /-- The commands of a statement and of the statement lists nested in it, in order. -/
-def stmtCmds (s : Statement) : List Command :=
+@[expose] def stmtCmds (s : Statement) : List Command :=
   match s with
   | .cmd c => [c]
   | .block _ bss _ | .loop _ _ _ bss _ => stmtsCmds bss
   | .ite _ tss ess _ => stmtsCmds tss ++ stmtsCmds ess
   | .exit _ _ | .typeDecl _ _ => []
 /-- The commands of a list of statements, in order. -/
-def stmtsCmds (ss : List Statement) : List Command :=
+@[expose] def stmtsCmds (ss : List Statement) : List Command :=
   match ss with
   | [] => []
   | s :: rest => stmtCmds s ++ stmtsCmds rest
 end
+
+/-- An `init` declares its variable at its `TyOf` type. -/
+@[expose] def Command.InitUniform (TyOf : Expression.Ident → Option Lambda.LMonoTy) :
+    Command → Prop
+  | .cmd (.init x ty _ _) => ∃ T, ty = .forAll [] T ∧ TyOf x = some T
+  | _ => True
+
+/-- Every `init` of `ss`, at any depth, declares its variable at its `TyOf` type. -/
+@[expose] def Statements.InitsUniform (TyOf : Expression.Ident → Option Lambda.LMonoTy)
+    (ss : Statements) : Prop :=
+  ∀ c ∈ stmtsCmds ss, Command.InitUniform TyOf c
 
 end TypeAnnotations
 

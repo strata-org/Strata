@@ -7,6 +7,7 @@ module
 
 meta import Strata.Languages.Core
 meta import Strata.Transform.CallElim
+meta import Strata.Transform.CallElimPhase
 meta import Strata.Transform.ProcedureInlining
 meta import Strata.Transform.TerminationCheck
 meta import Strata.Transform.GenOpaqueTypeParams

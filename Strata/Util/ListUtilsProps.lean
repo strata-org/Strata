@@ -1310,6 +1310,20 @@ theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] {l : List (
   obtain ⟨l₁, l₂, rfl, -⟩ := List.lookup_eq_some_iff.mp h
   simp
 
+/-- A key of an association list has a first value in it. -/
+theorem exists_lookup_of_mem {α β : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List (α × β)} {x : α} {v : β}, (x, v) ∈ l → ∃ w, l.lookup x = some w ∧ (x, w) ∈ l
+  | [], _, _, h => absurd h List.not_mem_nil
+  | (k, b) :: l, x, v, h => by
+    by_cases hk : x = k
+    · subst hk
+      exact ⟨b, by simp [List.lookup], List.mem_cons_self⟩
+    · have hkx : (x == k) = Bool.false := beq_false_of_ne hk
+      rcases List.mem_cons.1 h with h | h
+      · exact absurd (Prod.mk.inj h).1 hk
+      · obtain ⟨w, hw, hm⟩ := exists_lookup_of_mem h
+        exact ⟨w, by simp [List.lookup, hkx, hw], List.mem_cons_of_mem _ hm⟩
+
 /-- The `nodupB` worker started from the set `seen` accepts `l` exactly when `l`
 has no duplicates and no element of `l` is in `seen`. -/
 private theorem nodupB_go_iff {α : Type} [BEq α] [Hashable α] [LawfulBEq α]
@@ -1684,6 +1698,77 @@ theorem List.Rel₂.imp {R S : α → β → Prop} (H : ∀ a b, R a b → S a b
   | .nil => .nil
   | .cons hab h => .cons (H _ _ hab) (h.imp H)
 
+/-- `List.Rel₂` is monotone in its relation on the members of its first list. -/
+theorem List.Rel₂.imp_mem {α β} {R S : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, (∀ a ∈ l, ∀ b, R a b → S a b) → List.Rel₂ R l l' →
+      List.Rel₂ S l l'
+  | _, _, _, .nil => .nil
+  | _, _, h, .cons hab hrest =>
+    .cons (h _ (List.mem_cons_self ..) _ hab)
+      (List.Rel₂.imp_mem (fun a ha => h a (List.mem_cons_of_mem _ ha)) hrest)
+
+/-- `List.Rel₂` of a mapped first list relates the original list by the composed relation. -/
+theorem List.Rel₂.of_map {α β γ} {R : β → γ → Prop} {f : α → β} :
+    ∀ {l : List α} {l' : List γ}, List.Rel₂ R (l.map f) l' → List.Rel₂ (fun a b => R (f a) b) l l'
+  | [], [], _ => .nil
+  | _ :: _, _ :: _, .cons h hr => .cons h (List.Rel₂.of_map hr)
+
+/-- Unzipping `(as.zip bs).zip cs` gives back `as.zip bs` when `cs` is at least as long as
+    `as`. -/
+theorem List.zip_zip_unzip_fst {α β γ : Type _} :
+    ∀ (as : List α) (bs : List β) (cs : List γ), as.length ≤ cs.length →
+      ((as.zip bs).zip cs).unzip.1 = as.zip bs
+  | [], _, _, _ => rfl
+  | _ :: _, [], _, _ => by simp
+  | _ :: _, _ :: _, [], h => by simp at h
+  | a :: as, b :: bs, c :: cs, h => by
+    simp only [List.zip_cons_cons, List.unzip_cons, List.cons.injEq, true_and]
+    exact zip_zip_unzip_fst as bs cs (by simpa using h)
+
+/-- Pairing each `c` of `(os.zip tys).zip lhs` with the `tys` member it is zipped with gives
+    `lhs.zip tys`, when `os` and `lhs` have the same length. -/
+theorem List.zip_zip_swap {α β γ : Type _} :
+    ∀ (os : List α) (tys : List β) (lhs : List γ), os.length = lhs.length →
+      ((os.zip tys).zip lhs).map (fun x => (x.2, x.1.2)) = lhs.zip tys
+  | [], _, [], _ => rfl
+  | [], _, _ :: _, h => by simp at h
+  | _ :: _, _, [], h => by simp at h
+  | _ :: _, [], _ :: _, _ => by simp
+  | o :: os, t :: tys, l :: lhs, h => by
+    simp only [List.zip_cons_cons, List.map_cons, List.cons.injEq, true_and]
+    exact zip_zip_swap os tys lhs (by simpa using h)
+
+/-- The first components of `(as.zip bs).zip cs` form a sublist of `as`. -/
+theorem List.map_fst_fst_sublist {α β γ : Type _} :
+    ∀ (as : List α) (bs : List β) (cs : List γ),
+      (((as.zip bs).zip cs).map (·.1.1)).Sublist as
+  | [], _, _ => by simp
+  | _ :: _, [], _ => by simp
+  | _ :: _, _ :: _, [] => by simp
+  | a :: as, b :: bs, c :: cs => by
+    simp only [List.zip_cons_cons, List.map_cons]
+    exact (map_fst_fst_sublist as bs cs).cons_cons a
+
+/-- The first components of `(as.zip bs).zip cs` are `as` when `bs` and `cs` are at least as
+    long as `as`. -/
+theorem List.map_fst_fst_eq {α β γ : Type _} :
+    ∀ (as : List α) (bs : List β) (cs : List γ), as.length ≤ bs.length →
+      as.length ≤ cs.length → (((as.zip bs).zip cs).map (·.1.1)) = as
+  | [], _, _, _, _ => by simp
+  | _ :: _, [], _, h, _ => by simp at h
+  | _ :: _, _ :: _, [], _, h => by simp at h
+  | a :: as, b :: bs, c :: cs, h₁, h₂ => by
+    simp only [List.zip_cons_cons, List.map_cons, List.cons.injEq, true_and]
+    exact map_fst_fst_eq as bs cs (by simpa using h₁) (by simpa using h₂)
+
+/-- `List.mapM` in a state monad returns a list as long as its input. -/
+theorem List.mapM_stateM_length {σ α β : Type} (f : α → StateM σ β) :
+    ∀ (xs : List α) (s : σ), (xs.mapM f s).1.length = xs.length
+  | [], _ => rfl
+  | x :: xs, s => by
+    simp only [List.mapM_cons, bind, StateT.bind, pure, StateT.pure, List.length_cons]
+    exact congrArg (· + 1) (mapM_stateM_length f xs _)
+
 
 /-- A pointwise relation that relates each element to at most one element relates a list to at
     most one list. -/
@@ -1716,6 +1801,72 @@ theorem List.Rel₂.self_map {α β : Type _} {R : α → β → Prop} (f : α �
   | [], _ => .nil
   | a :: l, h => .cons (h a List.mem_cons_self)
       (List.Rel₂.self_map f l fun b hb => h b (List.mem_cons_of_mem a hb))
+
+/-- A list each of whose members is related to something is related to some list. -/
+theorem List.exists_rel₂_of_forall_mem {α β : Type _} {R : α → β → Prop} :
+    ∀ (l : List α), (∀ a ∈ l, ∃ b, R a b) → ∃ l', List.Rel₂ R l l'
+  | [], _ => ⟨[], .nil⟩
+  | a :: l, h => by
+    obtain ⟨b, hb⟩ := h a List.mem_cons_self
+    obtain ⟨l', hl'⟩ := exists_rel₂_of_forall_mem l fun a ha => h a (List.mem_cons_of_mem _ ha)
+    exact ⟨b :: l', .cons hb hl'⟩
+
+/-- Members related positionally to a list satisfy a property of the pairs. -/
+theorem List.Rel₂.forall_mem {α β : Type _} {R : α → β → Prop} {Q : α → Prop}
+    (H : ∀ a b, R a b → Q a) : ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → ∀ a ∈ l, Q a
+  | _, _, .nil => fun _ h => nomatch h
+  | _, _, .cons h hs => fun a ha => (List.mem_cons.1 ha).elim (fun e => e ▸ H _ _ h)
+      (forall_mem H hs a)
+
+/-- A member of the second of two positionally related lists is related to a member of the
+    first. -/
+theorem List.Rel₂.mem_right {α β : Type _} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → ∀ {b : β}, b ∈ l' → ∃ a ∈ l, R a b
+  | _, _, .nil, _, h => by simp at h
+  | _, _, .cons h hs, b, hb => by
+    rcases List.mem_cons.1 hb with rfl | hb
+    · exact ⟨_, List.mem_cons_self .., h⟩
+    · obtain ⟨a, ha, hab⟩ := mem_right hs hb
+      exact ⟨a, List.mem_cons_of_mem _ ha, hab⟩
+
+/-- A `filterMap` whose function keeps every member of the list is, position by position, the
+    function applied to the member at that position. -/
+theorem List.filterMap_getElem?_of_isSome {α β : Type _} (g : α → Option β) :
+    ∀ (l : List α), (∀ a ∈ l, (g a).isSome) → ∀ (i : Nat), (l.filterMap g)[i]? = l[i]?.bind g
+  | [], _, _ => rfl
+  | a :: l, h, i => by
+    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 (h a List.mem_cons_self)
+    rw [List.filterMap_cons, hb]
+    cases i with
+    | zero => simp [hb]
+    | succ i =>
+      simpa using filterMap_getElem?_of_isSome g l (fun a ha => h a (List.mem_cons_of_mem _ ha)) i
+
+/-- A `filterMap` keeping every member keeps the length. -/
+theorem List.length_filterMap_of_isSome {α β : Type _} (g : α → Option β) :
+    ∀ (l : List α), (∀ a ∈ l, (g a).isSome) → (l.filterMap g).length = l.length
+  | [], _ => rfl
+  | a :: l, h => by
+    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 (h a List.mem_cons_self)
+    rw [List.filterMap_cons, hb]
+    simp [length_filterMap_of_isSome g l fun a ha => h a (List.mem_cons_of_mem _ ha)]
+
+/-- The position `idxOf?` finds in a list of distinct members is the position of the member. -/
+theorem List.idxOf?_of_nodup {α : Type _} [DecidableEq α] {l : List α} (hnd : l.Nodup) {k k' : Nat}
+    {z : α} (hz : l[k]? = some z) (h : l.idxOf? z = some k') : k' = k := by
+  obtain ⟨hk', hzk', -⟩ := List.idxOf?_eq_some_iff.1 h
+  obtain ⟨hk, hzk⟩ := List.getElem?_eq_some_iff.1 hz
+  have h1 := hnd.idxOf_getElem k' hk'
+  have h2 := hnd.idxOf_getElem k hk
+  rw [hzk'] at h1
+  rw [hzk] at h2
+  exact h1.symm.trans h2
+
+/-- Members of the two parts of a list without duplicates differ. -/
+theorem List.disjoint_of_nodup_append {α : Type _} {l₁ l₂ : List α} (h : (l₁ ++ l₂).Nodup) {x : α}
+    (h₁ : x ∈ l₁) (h₂ : x ∈ l₂) : False := by
+  rw [List.nodup_append] at h
+  exact h.2.2 x h₁ x h₂ rfl
 
 /-- `flatMap` preserves the sublist relation. -/
 theorem List.Sublist.flatMap_of_sublist {α β : Type _} (f : α → List β) {l1 l2 : List α}

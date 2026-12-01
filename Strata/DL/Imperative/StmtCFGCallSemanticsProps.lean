@@ -29,7 +29,12 @@ call to an opaque callee runs exactly as the contract call semantics `EvalCmdExt
 `Calls.defaultAssertEvents_label_metadata`: the assertion
 events emitted for a list of clauses carry the labels and metadata of its non-free clauses,
 whatever the factory and store. `Calls.mem_assertThenAssumeEvents`: an event of a call's
-precondition or postcondition events is a clause's assertion or assumption. -/
+precondition or postcondition events is a clause's assertion or assumption.
+
+A command step and a body run at `f`, calls included, are a step and a run at `φ f` for a
+factory map `φ` that preserves the semantics (`EvalCmdExtE.mapFactory`, `BigStepE.mapFactory`),
+and emit only events captured under the factory they run with (`EvalCmdExtE.events_factory`,
+`BigStepE.events_factory`). -/
 
 namespace Imperative
 
@@ -337,6 +342,41 @@ theorem mem_assertThenAssumeEvents {fac : P.Factory} {σ : SemanticStore P}
     · cases he
   · exact .inr he
 
+omit [DecidableEq P.Ident] in
+/-- The assumption of each clause of `checks`, with metadata `assumeMd check.md`, is an event of
+    `assertThenAssumeEvents fac σ assertMd assumeMd checks`. -/
+theorem assume_mem_assertThenAssumeEvents {fac : P.Factory} {σ : SemanticStore P}
+    {assertMd assumeMd : MetaData P → MetaData P} {checks : ListMap String (Check P)}
+    {label : String} {check : Check P} (h : (label, check) ∈ checks.toList) :
+    Event.assume
+        { factory := fac, store := σ, label := label, expr := check.expr,
+          metadata := assumeMd check.md } ∈
+      assertThenAssumeEvents fac σ assertMd assumeMd checks :=
+  List.mem_flatMap.2 ⟨(label, check), h, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+
+/-- The assumptions of the postconditions at the call site, which a contract call makes, are
+    events of the call's postcondition events. -/
+theorem mem_postconditionEvents_of_mem_assumeEvents {fac : P.Factory} {σ : SemanticStore P}
+    {callMd : MetaData P} {post : ListMap String (Check P)} {e : Event P}
+    (h : e ∈ assumeEvents fac σ (checksAtCall callMd post)) :
+    e ∈ postconditionEvents fac σ callMd post := by
+  simp only [assumeEvents, checksAtCall, ListMap.toList, List.mem_map] at h
+  obtain ⟨_, hmem', rfl⟩ := h
+  obtain ⟨⟨label, check⟩, hmem, rfl⟩ := List.mem_map.1 hmem'
+  exact assume_mem_assertThenAssumeEvents (checks := post) hmem
+
+/-- The assumptions a contract call makes are its callee's postconditions, in order, at the
+    call site. -/
+theorem assumeEvents_checksAtCall (fac : P.Factory) (σ : SemanticStore P) (md : MetaData P)
+    (posts : ListMap String (Check P)) :
+    assumeEvents fac σ (checksAtCall md posts) =
+      posts.toList.map fun lc =>
+        .assume ⟨fac, σ, lc.1, lc.2.expr, lc.2.md.setCallSiteFileRange md⟩ := by
+  unfold assumeEvents checksAtCall
+  induction posts.toList with
+  | nil => rfl
+  | cons lc rest ih => exact congrArg (_ :: ·) ih
+
 /-- Saving `old` copies of some variables leaves every slot that is not named like such a copy
     unchanged. -/
 theorem withOldSnapshots_eq [HasOldIdent P] {snap : List P.Ident} {σ : SemanticStore P}
@@ -352,5 +392,161 @@ theorem withOldSnapshots_eq [HasOldIdent P] {snap : List P.Ident} {σ : Semantic
 end
 
 end Calls
+
+/-! ## Replacing the factory of a run -/
+
+namespace Calls
+
+public section
+
+variable {P : PureExpr} {φ : P.Factory → P.Factory}
+
+/-- A havoc at `f` is a havoc at `φ f`. -/
+theorem HavocVars.mapFactory [HasBool P] (hφ : FactoryMapPreservesSemantics φ) {f : P.Factory}
+    {σ σ' : SemanticStore P} {xs : List P.Ident} (h : HavocVars f σ xs σ') :
+    HavocVars (φ f) σ xs σ' := by
+  induction h with
+  | update_none => exact .update_none
+  | update_some hu ht _ ih => exact .update_some hu (hφ.valueOfStoredTy ht) ih
+
+/-- The assertions and assumptions of contract clauses captured at `f`, with their factory
+    replaced by `φ f`, are those captured at `φ f`. -/
+theorem assertThenAssumeEvents_mapFactory (f : P.Factory) (σ : SemanticStore P)
+    (assertMd assumeMd : MetaData P → MetaData P) (checks : ListMap String (Check P)) :
+    (assertThenAssumeEvents f σ assertMd assumeMd checks).map (Event.mapFactory φ) =
+      assertThenAssumeEvents (φ f) σ assertMd assumeMd checks := by
+  unfold assertThenAssumeEvents
+  induction checks.toList with
+  | nil => rfl
+  | cons hd tl ih =>
+    obtain ⟨l, c⟩ := hd
+    by_cases h : c.attr = .Default <;>
+      simp [h, ih, Event.mapFactory, EventArg.mapFactory]
+
+/-- The assumptions captured at `f`, with their factory replaced by `φ f`, are those captured at
+    `φ f`. -/
+theorem assumeEvents_mapFactory (f : P.Factory) (σ : SemanticStore P)
+    (checks : ListMap String (Check P)) :
+    (assumeEvents f σ checks).map (Event.mapFactory φ) = assumeEvents (φ f) σ checks := by
+  simp [assumeEvents, Event.mapFactory, EventArg.mapFactory]
+
+variable [HasBool P] [HasFvar P] [HasFvars P] [DecidableEq P.Ident] [HasOldIdent P]
+  {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]
+
+/-- The entry into a callee at `f` is an entry at `φ f`. -/
+theorem CallEntry.mapFactory (hφ : FactoryMapPreservesSemantics φ) {f : P.Factory}
+    {σ : SemanticStore P} {C : Type} {p : Procedure P C Hdr} {args : List (CallArg P)}
+    {σAO : SemanticStore P} (h : CallEntry f σ p args σAO) : CallEntry (φ f) σ p args σAO :=
+  let ⟨ins, outs, he, hr, hi⟩ := h
+  ⟨ins, outs, he.mapFactory hφ, hr.mapFactory hφ, hi⟩
+
+omit [HasFvar P] [HasFvars P] [DecidableEq P.Ident] [HasOldIdent P] in
+/-- The exit from a callee at `f` is an exit at `φ f`. -/
+theorem CallExit.mapFactory (hφ : FactoryMapPreservesSemantics φ) {f : P.Factory}
+    {σ : SemanticStore P} {C : Type} {p : Procedure P C Hdr} {args : List (CallArg P)}
+    {σEnd σ' : SemanticStore P} (h : CallExit f σ p args σEnd σ') :
+    CallExit (φ f) σ p args σEnd σ' :=
+  let ⟨hnd, vs, hr, hu, hrel⟩ := h
+  ⟨hnd, vs, hr.mapFactory hφ, hu, hrel.imp fun _ _ h => hφ.valueOfStoredTy h⟩
+
+end
+
+end Calls
+
+public section
+
+section MapFactory
+
+variable {P : PureExpr}
+  [DecidableEq P.Ident] [HasOldIdent P]
+  {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]
+  [ProcedureTypeInstantiation P Hdr]
+  [HasBoolOps P] [HasFvar P] [HasFvars P]
+  {π : String → Option (Procedure P (CmdExt P) Hdr)}
+
+/-- **A command step at `f` is a step at `φ f`**, calls included, emitting its events captured
+    under `φ f`: a callee body runs at the factory of the call. -/
+theorem EvalCmdExtE.mapFactory {φ : P.Factory → P.Factory}
+    (hφ : FactoryMapPreservesSemantics φ) {f : P.Factory} {σ σ' : SemanticStore P}
+    {c : CmdExt P} {evs : Trace P} (h : EvalCmdExtE π f σ c σ' evs) :
+    EvalCmdExtE π (φ f) σ c σ' (evs.map (Event.mapFactory φ)) := by
+  induction h using EvalCmdExtE.induct with
+  | cmd_sem h => exact .cmd_sem (h.mapFactory hφ)
+  | @call_sem σ n tyArgs p callArgs σ' σFinal bodyEvents md fac σAO hπ hno hentry _ hexit ih =>
+    have hbody : BigStepE π p.body ⟨σAO, φ fac⟩ σFinal (bodyEvents.map (Event.mapFactory φ)) := by
+      rcases ih with ⟨ss, ρ', opq, hb, rfl, hrun⟩ | ⟨g, ρ', opq, hb, rfl, hrun⟩
+      · rw [hb]
+        exact BigStepE.structured (ρ' := ρ'.mapFactory φ)
+          (StepStmtStarE.mapFactory hφ (fun _ _ _ _ _ ⟨_, h⟩ => h) hrun)
+      · rw [hb]
+        exact BigStepE.cfg (ρ' := ρ'.mapFactory φ)
+          (StepCFGStarE.mapFactory hφ (fun _ _ _ _ _ ⟨_, h⟩ => h) hrun)
+    simp only [List.map_append, Calls.preconditionEvents, Calls.postconditionEvents,
+      Calls.assertThenAssumeEvents_mapFactory]
+    exact .call_sem hπ hno (hentry.mapFactory hφ) hbody (hexit.mapFactory hφ)
+  | call_abstract_sem hπ hb hentry hhavoc hexit =>
+    simp only [List.map_append, Calls.preconditionEvents,
+      Calls.assertThenAssumeEvents_mapFactory, Calls.assumeEvents_mapFactory]
+    exact .call_abstract_sem hπ hb (hentry.mapFactory hφ) (hhavoc.mapFactory hφ)
+      (hexit.mapFactory hφ)
+
+/-- **A body run at `f` is a run at `φ f`**, as `EvalCmdExtE.mapFactory`. -/
+theorem BigStepE.mapFactory {φ : P.Factory → P.Factory}
+    (hφ : FactoryMapPreservesSemantics φ) {b : Body P (CmdExt P)} {σ σ' : SemanticStore P}
+    {f : P.Factory} {evs : Trace P} (h : BigStepE π b ⟨σ, f⟩ σ' evs) :
+    BigStepE π b ⟨σ, φ f⟩ σ' (evs.map (Event.mapFactory φ)) := by
+  cases h with
+  | structured hrun =>
+    rename_i ρ'
+    exact BigStepE.structured (ρ' := ρ'.mapFactory φ) (StepStmtStarE.mapFactory hφ
+      (fun _ _ _ _ _ h => EvalCmdExtE.mapFactory hφ h) hrun)
+  | cfg hrun =>
+    rename_i ρ'
+    exact BigStepE.cfg (ρ' := ρ'.mapFactory φ) (StepCFGStarE.mapFactory hφ
+      (fun _ _ _ _ _ h => EvalCmdExtE.mapFactory hφ h) hrun)
+
+/-- **Every event of a command step is captured under the factory it runs with**, calls
+    included: a callee body runs at the factory of the call. -/
+theorem EvalCmdExtE.events_factory {f : P.Factory} {σ σ' : SemanticStore P} {c : CmdExt P}
+    {evs : Trace P} (h : EvalCmdExtE π f σ c σ' evs) :
+    ∀ ev ∈ evs, ev.condition.factory = f := by
+  induction h using EvalCmdExtE.induct with
+  | cmd_sem h => exact evalCmdE_events_factory h
+  | @call_sem σ n tyArgs p callArgs σ' σFinal bodyEvents md fac σAO hπ hno hentry _ hexit ih =>
+    have hbody : ∀ ev ∈ bodyEvents, ev.condition.factory = fac := by
+      rcases ih with ⟨ss, ρ', opq, -, -, hrun⟩ | ⟨g, ρ', opq, -, -, hrun⟩
+      · exact starE_events_factory (fac := fun ev : Event P => ev.condition.factory)
+          (fun ⟨_, h⟩ => h) hrun
+      · exact StepCFGStarE.events_factory (fac := fun ev : Event P => ev.condition.factory)
+          (fun ⟨_, h⟩ => h) hrun
+    intro ev hev
+    simp only [List.mem_append] at hev
+    rcases hev with (hev | hev) | hev
+    · obtain ⟨_, _, -, ⟨-, rfl⟩ | rfl⟩ := Calls.mem_assertThenAssumeEvents hev <;> rfl
+    · exact hbody ev hev
+    · obtain ⟨_, _, -, ⟨-, rfl⟩ | rfl⟩ := Calls.mem_assertThenAssumeEvents hev <;> rfl
+  | call_abstract_sem =>
+    intro ev hev
+    simp only [List.mem_append, Calls.assumeEvents, List.mem_map] at hev
+    rcases hev with hev | ⟨_, -, rfl⟩
+    · obtain ⟨_, _, -, ⟨-, rfl⟩ | rfl⟩ := Calls.mem_assertThenAssumeEvents hev <;> rfl
+    · rfl
+
+/-- **Every event of a body run is captured under the factory it runs with**, as
+    `EvalCmdExtE.events_factory`. -/
+theorem BigStepE.events_factory {b : Body P (CmdExt P)} {ρ : Env P} {σ' : SemanticStore P}
+    {evs : Trace P} (h : BigStepE π b ρ σ' evs) :
+    ∀ ev ∈ evs, ev.condition.factory = ρ.factory := by
+  cases h with
+  | structured hrun =>
+    exact starE_events_factory (fac := fun ev : Event P => ev.condition.factory)
+      (fun h => EvalCmdExtE.events_factory h) hrun
+  | cfg hrun =>
+    exact StepCFGStarE.events_factory (fac := fun ev : Event P => ev.condition.factory)
+      (fun h => EvalCmdExtE.events_factory h) hrun
+
+end MapFactory
+
+end -- public section
 
 end Imperative

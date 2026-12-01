@@ -79,6 +79,11 @@ Key theorem families:
   does their composition (`Trace.insertsAsserts_insertsCheckedAssumes_*`).
   `Trace.InsertsCheckedAssumes` is reflexive and closed under concatenation
   (`Trace.insertsCheckedAssumes_refl`, `Trace.insertsCheckedAssumes_append`).
+* **`Trace.ImpliesReachabilityAndAssertValidityPerWorld`** is reflexive, transitive and closed
+  under concatenation (`refl`, `trans`, `append`); it carries assertion validity from the target
+  back to the source (`impliesAssertValidity`), carries reachability forward when the target's
+  assertions are valid (`reachable`), and relates the empty trace to a trace of assumptions that
+  hold in every world (`nil_of_assumes`).
 -/
 
 namespace Imperative
@@ -1368,6 +1373,63 @@ theorem Trace.PreservesLastEvent.reflectsLastAssertion {I : ConditionInterp P}
     exact ⟨pre', extra, by simp [htgt], fun _ hw => hR h hw⟩
 
 end DropsAndInserts
+
+section ImpliesReachabilityAndAssertValidityPerWorld
+
+variable {P : PureExpr} {I : ConditionInterp P}
+
+/-- `Trace.ImpliesReachabilityAndAssertValidityPerWorld` is reflexive. -/
+theorem Trace.ImpliesReachabilityAndAssertValidityPerWorld.refl (t : Trace P) :
+    Trace.ImpliesReachabilityAndAssertValidityPerWorld I t t :=
+  fun _ => ⟨id, fun h _ => h⟩
+
+/-- `Trace.ImpliesReachabilityAndAssertValidityPerWorld` composes. -/
+theorem Trace.ImpliesReachabilityAndAssertValidityPerWorld.trans {a b c : Trace P}
+    (hab : Trace.ImpliesReachabilityAndAssertValidityPerWorld I a b)
+    (hbc : Trace.ImpliesReachabilityAndAssertValidityPerWorld I b c) :
+    Trace.ImpliesReachabilityAndAssertValidityPerWorld I a c := fun w =>
+  ⟨fun hc => (hab w).1 ((hbc w).1 hc),
+    fun ha hc => (hbc w).2 ((hab w).2 ha ((hbc w).1 hc)) hc⟩
+
+/-- `Trace.ImpliesReachabilityAndAssertValidityPerWorld` is closed under concatenation. -/
+theorem Trace.ImpliesReachabilityAndAssertValidityPerWorld.append {a a' b b' : Trace P}
+    (ha : Trace.ImpliesReachabilityAndAssertValidityPerWorld I a a')
+    (hb : Trace.ImpliesReachabilityAndAssertValidityPerWorld I b b') :
+    Trace.ImpliesReachabilityAndAssertValidityPerWorld I (a ++ b) (a' ++ b') := by
+  intro w
+  refine ⟨fun h => ?_, fun hs ht => ?_⟩
+  · obtain ⟨h₁, h₂⟩ := Trace.AssertionsHoldIn.append_iff.1 h
+    refine Trace.AssertionsHoldIn.append_iff.2 ⟨(ha w).1 h₁, fun has => (hb w).1 (h₂ ?_)⟩
+    exact (ha w).2 has h₁
+  · obtain ⟨h₁, h₂⟩ := Trace.AssertionsHoldIn.append_iff.1 ht
+    obtain ⟨hs₁, hs₂⟩ := (Trace.AssumptionsHold_append I w a b).1 hs
+    have ha' := (ha w).2 hs₁ h₁
+    exact (Trace.AssumptionsHold_append I w a' b').2 ⟨ha', (hb w).2 hs₂ (h₂ ha')⟩
+
+/-- A target whose assertions are valid has a source whose assertions are valid. -/
+theorem Trace.ImpliesReachabilityAndAssertValidityPerWorld.impliesAssertValidity {s t : Trace P}
+    (h : Trace.ImpliesReachabilityAndAssertValidityPerWorld I s t) :
+    Trace.ImpliesAssertValidity I s t := fun ht =>
+  (Trace.AssertionsValid_iff_assertionsHoldIn I s).2 fun w =>
+    (h w).1 ((Trace.AssertionsValid_iff_assertionsHoldIn I t).1 ht w)
+
+/-- A target whose assertions are valid is reachable when its source is. -/
+theorem Trace.ImpliesReachabilityAndAssertValidityPerWorld.reachable {s t : Trace P}
+    (h : Trace.ImpliesReachabilityAndAssertValidityPerWorld I s t)
+    (ht : Trace.AssertionsValid P I t) (hs : Trace.Reachable P I s) : Trace.Reachable P I t :=
+  have ⟨w, hw⟩ := hs
+  ⟨w, (h w).2 hw ((Trace.AssertionsValid_iff_assertionsHoldIn I t).1 ht w)⟩
+
+/-- The empty trace is related to a trace of assumptions that hold in every world. -/
+theorem Trace.ImpliesReachabilityAndAssertValidityPerWorld.nil_of_assumes {t : Trace P}
+    (ht : ∀ e ∈ t, ∃ c, e = .assume c ∧ ∀ w, I.holds w c) :
+    Trace.ImpliesReachabilityAndAssertValidityPerWorld I [] t :=
+  fun w => ⟨fun _ => trivial, fun _ _ c hc => by
+    obtain ⟨c', he, hh⟩ := ht _ hc
+    cases he
+    exact hh w⟩
+
+end ImpliesReachabilityAndAssertValidityPerWorld
 
 end -- public section
 end Imperative

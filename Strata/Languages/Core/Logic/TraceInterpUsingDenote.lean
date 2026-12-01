@@ -29,7 +29,7 @@ interpreted by an arbitrary predicate carried by the world. Quantifying over
 worlds then makes every such assertion invalid unless an earlier assumption is the
 same condition, so an entry over another factory must not be admitted.
 
-Key definitions: `DenoteValuation`, `DenoteBasedInterp`.
+Key definitions: `DenoteValuation`, `DenoteBasedInterp`, `Event.SameEval`.
 -/
 
 namespace Core.Logic
@@ -57,6 +57,17 @@ identical conditions. -/
       Core.Expression.eval condition.factory condition.store condition.expr =
         some (Imperative.HasBool.ttVal condition.factory)) ∨
     (condition.factory.factory ≠ F ∧ valuation.offFactoryHolds condition)
+
+/-- The events `e` and `e'` are of the same kind, captured under one runtime factory over `F`,
+    with conditions of the same value: their labels, metadata, stores and expressions may
+    differ. -/
+@[expose] def Event.SameEval (F : Lambda.Factory Core.CoreLParams) :
+    Imperative.Event Core.Expression → Imperative.Event Core.Expression → Prop
+  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+    a.factory.factory = F ∧ b.factory = a.factory ∧
+      Core.Expression.eval b.factory b.store b.expr =
+        Core.Expression.eval a.factory a.store a.expr
+  | _, _ => False
 
 end -- public section
 

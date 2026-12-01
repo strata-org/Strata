@@ -47,7 +47,7 @@ public import Strata.DL.Imperative.Counterexample.Valuation
 public import Strata.DL.Lambda.LExprEvalCounted
 import Strata.Transform.BetaReduce
 import Strata.Transform.LambdaLift
-import Strata.Transform.CallElim
+import Strata.Transform.CallElimPhase
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.PassiveVCGenCoreProgram
 import Strata.Transform.CommonSubexprElim

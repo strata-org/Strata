@@ -27,7 +27,8 @@ semantics:
   `StoreExtendsWith` equality-at-false / reflexivity / forgetful /
   monotonicity / composition / lookup / update laws (`eq_of_false`, `refl`,
   `toStoreAgreement`, `mono`, `trans_union`, `trans`,
-  `lookup_eq_of_not_extra`, `update_target`, `update_both`).
+  `lookup_eq_of_not_extra`, `update_target`, `update_both`), and `StoreExtendsWith.of_agree_off`
+  (a target agreeing with the source off `Extra`, over a source binding nothing in `Extra`).
 
 The statement-level `StoreExtendsWith.projectStore` and
 `StoreAgreement.of_projectStore` / `of_projectStore_parents` scope-projection laws
@@ -148,6 +149,21 @@ theorem lookup_eq_of_not_extra {P : PureExpr} {Extra : P.Ident → Prop}
           rcases h.2 ident (by simp [htarget]) with hsome | hextra
           · simp [hsource] at hsome
           · exact absurd hextra hnot
+
+/-- A target store that agrees with the source off `Extra`, from a source that binds nothing
+satisfying `Extra`, extends the source with `Extra`. -/
+theorem of_agree_off {P : PureExpr} {Extra : P.Ident → Prop}
+    {source target : SemanticStore P} (hagree : ∀ x, ¬ Extra x → target x = source x)
+    (hsource : ∀ x, Extra x → source x = none) :
+    StoreExtendsWith Extra source target := by
+  refine ⟨fun x hx => ?_, fun x hx => ?_⟩
+  · have hs : (source x).isSome = true := hx x (List.mem_singleton_self x)
+    by_cases hr : Extra x
+    · simp [hsource x hr] at hs
+    · exact (hagree x hr).symm
+  · by_cases hr : Extra x
+    · exact .inr hr
+    · exact .inl (by rw [← hagree x hr]; exact hx)
 
 /-- Every store extends itself without requiring an extra-register class. -/
 theorem refl {P : PureExpr} (Extra : P.Ident → Prop) (store : SemanticStore P) :

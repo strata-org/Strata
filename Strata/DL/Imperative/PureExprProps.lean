@@ -25,6 +25,14 @@ theorem HasFvar.eq_of_mem_getFvars_mkVar {P : PureExpr} [HasFvar P] [HasFvars P]
   cases ty <;> simp only [HasFvar.mkVar] at h <;>
     grind [LawfulHasFvars.mkFvar_getFvars, LawfulHasFvars.mkTypedFvar_getFvars]
 
+/-- Extending a typing keeps every typed name typed. -/
+theorem VarTyping.extend_isSome {P : PureExpr} [DecidableEq P.Ident] {Γ : VarTyping P}
+    (d : List (P.Ident × P.Ty)) {x : P.Ident} (h : (Γ x).isSome) : (Γ.extend d x).isSome := by
+  simp only [VarTyping.extend]
+  split
+  · rfl
+  · exact h
+
 end -- public section
 
 end Imperative

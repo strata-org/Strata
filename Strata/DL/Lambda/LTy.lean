@@ -7,6 +7,7 @@ module
 
 import Strata.Util.Tactics
 public import Strata.DL.Str.Carrier
+public import Strata.DL.Lambda.NamePrefixes
 public meta import Lean.Elab.Term.TermElabM
 import Std.Data.DTreeMap -- shake: keep
 import Std.Tactic.BVDecide -- shake: keep
@@ -521,6 +522,13 @@ def LTy.toMonoType? (ty : LTy) : Option LMonoTy :=
   match ty with
   | .forAll [] lty => .some lty
   | _ => .none
+
+/-- Whether some type in `tys` mentions a type variable of the type checker's (`genTyPrefix`) or
+    is not a monotype. -/
+@[expose] def LTys.undetermined (tys : LTys) : Bool :=
+  tys.any fun t => match t.toMonoType? with
+    | some m => m.freeVars.any (·.startsWith genTyPrefix)
+    | none => Bool.true
 
 /--
 Unsafe coerce from a type scheme to a mono-type.

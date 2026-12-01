@@ -342,4 +342,9 @@ theorem freeVars_mkArrow'_subset (τ : LMonoTy) (ms : LMonoTys) (S : List TyIden
   · exact hout v h
   · exact hms t ht v hvt
 
+/-- A type scheme that quantifies no type variables is the monotype of its body. -/
+public theorem LTy.toMonoType?_forAll_nil (T : LMonoTy) :
+    (LTy.forAll [] T).toMonoType? = some T := by
+  simp [LTy.toMonoType?]
+
 end Lambda

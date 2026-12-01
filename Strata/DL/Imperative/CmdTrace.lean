@@ -121,5 +121,17 @@ and their captured arguments correspond under `EventArg.ExtendsEnv`. -/
     Event P → Event P → Prop :=
   Event.Matches (EventArg.ExtendsEnv Extra)
 
+/-- The event argument `a` with its factory replaced by `φ` of it. -/
+@[expose] def EventArg.mapFactory {P : PureExpr} (φ : P.Factory → P.Factory)
+    (a : EventArg P) : EventArg P :=
+  { a with factory := φ a.factory }
+
+/-- The event `e` with the factory of its condition replaced by `φ` of it
+(`EventArg.mapFactory`). -/
+@[expose] def Event.mapFactory {P : PureExpr} (φ : P.Factory → P.Factory) : Event P → Event P
+  | .assert a => .assert (a.mapFactory φ)
+  | .assume a => .assume (a.mapFactory φ)
+  | .cover a => .cover (a.mapFactory φ)
+
 end -- public section
 end Imperative

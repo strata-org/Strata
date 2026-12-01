@@ -603,6 +603,14 @@ def typedInputExprs (inputs : @Lambda.LMonoTySignature Unit)
     | (.inoutArg x, ty) => some (createFvar x (some ty))
     | (.outArg _, _) => none
 
+/-- The expression `typedInputExprs` gives for the input argument `a` of a formal of type `ty`:
+    the expression of an `in` argument, and the variable of an `inout` argument annotated with
+    `ty`. -/
+@[expose] def typedInputArgExpr : CallArg Expression × Lambda.LMonoTy → Option Expression.Expr
+  | (.inArg e, _) => some e
+  | (.inoutArg x, ty) => some (createFvar x (some ty))
+  | (.outArg _, _) => none
+
 end Transform
 
 /-! ## The variables of a procedure

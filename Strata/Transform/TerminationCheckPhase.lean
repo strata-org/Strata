@@ -57,7 +57,7 @@ def termCheckPipelinePhase : PipelinePhase where
   preserves_ok := by
     intro f hf hu _ _ _ hp _ _ _ hrun
     obtain ⟨_, hrun₀, rfl⟩ := Transform.recordIdentPrefixes_run hrun
-    obtain ⟨_, _, _, _, hrun₁, rfl⟩ := Transform.withClaimedPrefixes_run hrun₀
+    obtain ⟨_, _, _, _, hrun₁, -, rfl⟩ := Transform.withClaimedPrefixes_run hrun₀
     refine ProgramFact.holds_of_decls_eq ?_ (termCheck_keeps ?_ hrun₁ hp)
     · rfl
     revert hf hu

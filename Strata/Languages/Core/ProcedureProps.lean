@@ -14,11 +14,15 @@ import all Strata.Languages.Core.StatementSemanticsProps
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LTyUnifyProps
 import Strata.Util.ListUtilsProps
+import Strata.Languages.Core.CallWFProps
+public import Strata.Languages.Core.CallWF
+import all Strata.Languages.Core.CallWF
 import Strata.Util.OrderedSetProps
 import Strata.DL.Imperative.MetaDataProps
 import Strata.Util.ListMapProps
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LExprWFProps
+import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Lambda.LTyUnifyProps
 
 /-! # Properties of Core procedures
@@ -64,6 +68,15 @@ Key results:
   `Procedure.instantiateTypes_spec` gives the formals and body of an instance as those of the
   procedure under a substitution of monotypes for its type parameters, and
   `Procedure.instantiateTypes_keys` says an instance keeps the names of the formals.
+  `Procedure.instantiateTypes_abstract_formalTypes`: the instance, with an abstract body, at
+  the images of the type parameters under a substitution exists and has the formal types under
+  it, when the type parameters are distinct and cover the formals' type variables.
+- The callee's entry frame of a call: `callEntry_frame` (its parts), `callEntry_input_slot` (an
+  input formal holds the value of the argument's expression, `Transform.typedInputArgExpr`) and
+  `Transform.typedInputExprs_getElem?`, `Transform.typedInputArgExpr_fvars`;
+  `callEntry_output_slot` (an output formal holds the value of the result variable at its
+  position) and `typedInputExprs_length` (one input expression per input formal).
+- `Procedure.Spec.updateCheckExprs_map` — replacing the expressions of checks by their images.
 -/
 
 public section
@@ -821,6 +834,375 @@ theorem Procedure.instantiateTypes_body_abstract {proc inst : Procedure} {tys : 
   · cases h
   obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
   simp only [Procedure.mapTys, hbody]
+
+/-- An instance of a procedure with a CFG body has a CFG body. -/
+theorem Procedure.instantiateTypes_body_cfg {proc inst : Procedure} {tys : List Expression.Ty}
+    {g : DetCFG} {opq : Bool} (h : proc.instantiateTypes tys = some inst)
+    (hbody : proc.body = .cfg g opq) : ∃ g', inst.body = .cfg g' opq := by
+  unfold Procedure.instantiateTypes at h
+  split at h
+  · split at h
+    · cases h
+      exact ⟨g, hbody⟩
+    · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
+  simp only [Procedure.mapTys, hbody]
+  exact ⟨_, rfl⟩
+
+/-- The CFG body of an instance of a procedure at type arguments `tys`, with monotypes `ms`, is
+    the procedure's graph with each type parameter replaced by its monotype, as
+    `Procedure.instantiateTypes_spec` says of a structured body. -/
+theorem Procedure.instantiateTypes_body_cfg_eq {proc inst : Procedure}
+    {tys : List Expression.Ty} {ms : List Lambda.LMonoTy} {g : DetCFG} {opq : Bool}
+    (h : proc.instantiateTypes tys = some inst)
+    (hms : tys.mapM Lambda.LTy.toMonoType? = some ms) (hbody : proc.body = .cfg g opq) :
+    inst.body = .cfg (DetCFG.mapCmdsGuards g
+      (mapCmdTys (Lambda.LMonoTy.subst (Strata.Util.HMaps.ofScopes
+        [proc.header.typeArgs.zip ms])))
+      (mapExprTys (Lambda.LMonoTy.subst (Strata.Util.HMaps.ofScopes
+        [proc.header.typeArgs.zip ms])))) opq := by
+  unfold Procedure.instantiateTypes at h
+  split at h
+  · rename_i hempty
+    split at h
+    · cases h
+      have hnil : proc.header.typeArgs = [] := List.isEmpty_iff.1 hempty
+      have hid : Lambda.LMonoTy.subst
+          (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms]) = id := by
+        funext m
+        refine Lambda.LMonoTy.subst_of_hasEmptyScopes ?_ m
+        simp [hnil, Lambda.Subst.hasEmptyScopes, Strata.Util.HMaps.ofScopes]
+      rw [hid, hbody, Lambda.mapExprTys_id,
+        DetCFG.mapCmdsGuards_id (fe := id) (fun c => mapCmdTys_id c) (fun _ => rfl)]
+    · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  obtain ⟨ms', hms', rfl⟩ := Option.map_eq_some_iff.1 h
+  obtain rfl : ms' = ms := Option.some.inj (hms'.symm.trans hms)
+  simp only [Procedure.mapTys, hbody]
+
+/-- Mapping the types of the commands of a graph maps the types it declares. -/
+theorem DetCFG.initTypes_mapCmdsGuards_mapCmdTys (g : DetCFG)
+    (f : Lambda.LMonoTy → Lambda.LMonoTy) (fe : Expression.Expr → Expression.Expr) :
+    Imperative.DetCFG.initTypes (DetCFG.mapCmdsGuards g (mapCmdTys f) fe) =
+      (Imperative.DetCFG.initTypes g).map (mapLTyTys f) := by
+  have hc : ∀ c : Command,
+      Imperative.HasInitTypesImp.initTypes (P := Expression) (mapCmdTys f c) =
+        (Imperative.HasInitTypesImp.initTypes (P := Expression) c).map (mapLTyTys f) := by
+    intro c
+    cases c with
+    | cmd cc =>
+      cases cc <;> simp [mapCmdTys, mapCmdWith, Imperative.HasInitTypesImp.initTypes,
+        Imperative.CmdExt.initTypes, Imperative.Cmd.initTypes]
+    | call => simp [mapCmdTys, mapCmdWith, Imperative.HasInitTypesImp.initTypes,
+        Imperative.CmdExt.initTypes]
+  simp only [Imperative.DetCFG.initTypes, DetCFG.mapCmdsGuards, List.flatMap_map,
+    List.map_flatMap, hc]
+
+/-- A free variable bound to a value of the factory's sorts evaluates to it, whatever its
+    annotation. -/
+theorem eval_createFvar {fac : Expression.Factory} {σ : Imperative.SemanticStore Expression}
+    {x : Expression.Ident}
+    {ty : Option Lambda.LMonoTy} {v : Expression.Val} (hx : σ x = some v)
+    (hv : Imperative.HasVal.value fac v) :
+    Expression.eval fac σ (Transform.createFvar x ty) = some v := by
+  unfold Transform.createFvar
+  exact Core.eval_fvar fac hx hv
+
+/-- A reference to a variable holding a value another store holds at another name evaluates to
+    that value. -/
+theorem eval_createFvar_of_eq {fac : Expression.Factory} {τ σ : Imperative.SemanticStore Expression}
+    (hσ : Imperative.WellFormedStore σ fac) {a x : Expression.Ident} (h : τ a = σ x)
+    (hs : (σ x).isSome)
+    (ty : Option Lambda.LMonoTy) : Expression.eval fac τ (Transform.createFvar a ty) = σ x := by
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hs
+  rw [hv]
+  exact eval_createFvar (h.trans hv) (hσ x v hv)
+
+/-- Instantiating a procedure and replacing its body by an abstract one commute. -/
+theorem Procedure.instantiateTypes_with_abstract {proc q : Procedure} {tys : List Expression.Ty}
+    (h : proc.instantiateTypes tys = some q) :
+    Procedure.instantiateTypes { proc with body := .abstract } tys =
+      some { q with body := .abstract } := by
+  unfold Procedure.instantiateTypes at h ⊢
+  have hm : Procedure.initTypesMono { proc with body := .abstract } = Bool.true := rfl
+  rw [hm]
+  dsimp only
+  by_cases h1 : proc.header.typeArgs.isEmpty = Bool.true
+  · simp only [h1, ite_true] at h ⊢
+    by_cases h2 : tys.isEmpty = Bool.true
+    · simp only [h2, ite_true, Option.some.injEq] at h ⊢
+      subst h; rfl
+    · simp [h2] at h
+  · simp only [h1, Bool.false_eq_true, ite_false] at h ⊢
+    by_cases h2 : tys.length ≠ proc.header.typeArgs.length
+    · simp [h2] at h
+    · simp only [h2, ite_false] at h ⊢
+      by_cases h3 : proc.initTypesMono = Bool.true
+      · simp only [h3, Bool.not_true, Bool.false_eq_true, ite_false] at h
+        obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+        simp only [Bool.not_true, Bool.false_eq_true, ite_false, hms, Option.map_some]
+        rfl
+      · simp [h3] at h
+
+section CallEntry
+
+open Imperative Transform
+
+/-! ## The callee's entry frame of a call -/
+
+/-- The parts of a call's entry: the values of its input expressions, and the frame they and the
+    caller's `out` variables build. -/
+theorem callEntry_frame {fac : Expression.Factory} {σ σAO : CoreStore} {q : Procedure}
+    {callArgs : List (CallArg Expression)} (hentry : CallEntry fac σ q callArgs σAO)
+    (hold : q.header.oldNamesFresh) :
+    ∃ (inputVals : List Expression.Val) (σA σIO : CoreStore),
+      EvalExpressions fac σ (Calls.getInputExprs callArgs) inputVals ∧
+      InitStates emptyStore q.header.inputs.keys inputVals σA ∧
+      (∀ z, z ∈ q.header.inputs.keys ++ q.header.outputs.keys → σAO z = σIO z) ∧
+      (∀ z, z ∉ Calls.outputOnlyParams (P := Expression) q.header → σIO z = σA z) ∧
+      (∀ g ∈ q.header.getInoutParams.keys, σAO (CoreIdent.mkOld g.name) = σIO g) := by
+  obtain ⟨inputVals, _, hev, -, σA, σIO, hinitA, hinitIO, hAO⟩ := hentry
+  refine ⟨inputVals, σA, σIO, hev, hinitA, fun z hz => ?_, fun z hz =>
+    InitStates.eq_of_not_mem hinitIO hz, fun g hg => ?_⟩
+  · rw [hAO]
+    exact Procedure.withOldSnapshots_inoutParams_eq hold hz
+  · rw [hAO, ← Procedure.Header.keys_getInoutParams]
+    exact withOldSnapshots_mkOld hg
+
+/-- The expressions `typedInputExprs` gives are those of the input arguments, position by
+    position, each `inout` variable annotated with its formal's type (`typedInputArgExpr`). -/
+theorem Transform.typedInputExprs_getElem? (inputs : @Lambda.LMonoTySignature Unit)
+    (args : List (CallArg Expression)) (i : Nat) :
+    (typedInputExprs inputs args)[i]? =
+      ((CallArg.inputArgs args).zip inputs.values)[i]?.bind typedInputArgExpr := by
+  have h : typedInputExprs inputs args =
+      ((CallArg.inputArgs args).zip inputs.values).filterMap typedInputArgExpr := by
+    simp only [typedInputExprs]
+    congr 1
+  rw [h]
+  refine List.filterMap_getElem?_of_isSome _ _ (fun x hx => ?_) i
+  obtain ⟨a, ty⟩ := x
+  cases a with
+  | inArg => rfl
+  | inoutArg => rfl
+  | outArg w => exact absurd rfl (CallArg.inputArgs_not_outArg args _ (List.of_mem_zip hx).1 w)
+
+/-- The expression `typedInputArgExpr` gives for an input argument reads the variables of the
+    argument's input expression. -/
+theorem Transform.typedInputArgExpr_fvars {a : CallArg Expression} {ty : Lambda.LMonoTy}
+    {e : Expression.Expr} (h : typedInputArgExpr (a, ty) = some e) :
+    ∃ ge, Calls.inputArgExpr a = some ge ∧
+      HasFvars.getFvars (P := Expression) e = HasFvars.getFvars (P := Expression) ge := by
+  cases a with
+  | inArg e' => cases h; exact ⟨_, rfl, rfl⟩
+  | inoutArg x => cases h; exact ⟨_, rfl, rfl⟩
+  | outArg => cases h
+
+/-- **The input formals in the callee's entry frame.**  The input formal `x` at position `i`, of
+    type `ty`, holds in the frame of a call the value that the expression `typedInputArgExpr`
+    gives for the argument at position `i` has in the caller's store. -/
+theorem callEntry_input_slot {fac : Expression.Factory} {σ σAO : CoreStore} {q : Procedure}
+    {callArgs : List (CallArg Expression)} (hentry : CallEntry fac σ q callArgs σAO)
+    (hold : q.header.oldNamesFresh) (hσ : WellFormedStore σ fac) {i : Nat} {x : Expression.Ident}
+    {ty : Lambda.LMonoTy} {a : CallArg Expression} (hx : q.header.inputs.toList[i]? = some (x, ty))
+    (ha : (CallArg.inputArgs callArgs)[i]? = some a) :
+    ∃ e v, typedInputArgExpr (a, ty) = some e ∧ σAO x = some v ∧
+      Expression.eval fac σ e = some v := by
+  obtain ⟨inputVals, σA, σIO, hev, hinitA, hAO, hIO, -⟩ := callEntry_frame hentry hold
+  obtain ⟨hkey, -⟩ := ListMap.keys_values_getElem?_of_toList hx
+  have hxin : x ∈ q.header.inputs.keys := List.mem_of_getElem? hkey
+  obtain ⟨ge, hge⟩ : ∃ ge, Calls.inputArgExpr a = some ge := by
+    cases a with
+    | inArg e => exact ⟨_, rfl⟩
+    | inoutArg y => exact ⟨_, rfl⟩
+    | outArg w =>
+      exact absurd rfl (CallArg.inputArgs_not_outArg callArgs _ (List.mem_of_getElem? ha) w)
+  have hgi : (Calls.getInputExprs callArgs)[i]? = some ge := by
+    rw [Calls.getInputExprs_getElem?, ha]
+    exact hge
+  obtain ⟨v, hv, hevv⟩ := EvalExpressions.getElem?_eval hev hgi
+  obtain ⟨v', hv', hσA⟩ := InitStates.getElem?_store hinitA hkey
+  obtain rfl : v' = v := Option.some.inj (hv'.symm.trans hv)
+  have hσAOx : σAO x = some v' := by
+    rw [hAO x (List.mem_append_left _ hxin), hIO x fun hm => ?_]
+    · exact hσA
+    · have hm' : x ∈ q.header.outputs.keys.filter (fun z => !q.header.inputs.keys.contains z) := hm
+      simp [List.mem_filter, hxin] at hm'
+  cases a with
+  | inArg e =>
+    cases hge
+    exact ⟨_, v', rfl, hσAOx, hevv⟩
+  | inoutArg y =>
+    cases hge
+    refine ⟨_, v', rfl, hσAOx, ?_⟩
+    have h1 : Expression.eval fac σ (HasFvar.mkFvar y) = σ y :=
+      Core.eval_fvar_of_wellFormedStore (x := y) (ty := none) hσ
+    unfold createFvar
+    rw [Core.eval_fvar_of_wellFormedStore hσ, ← h1]
+    exact hevv
+  | outArg w => cases hge
+
+/-- Replacing the expressions of the checks `conds` by their images under `F` maps each check to
+    itself with its expression replaced. -/
+theorem Procedure.Spec.updateCheckExprs_map (F : Procedure.Check → Expression.Expr) :
+    ∀ conds : ListMap CoreLabel Procedure.Check,
+      Procedure.Spec.updateCheckExprs (conds.values.map F) conds =
+        conds.map fun lc => (lc.1, { lc.2 with expr := F lc.2 })
+  | [] => rfl
+  | (l, c) :: conds => by
+    have hmap := Procedure.Spec.updateCheckExprs_map F conds
+    simp only [Procedure.Spec.updateCheckExprs] at hmap ⊢
+    simp only [ListMap.values, ListMap.keys, List.map_cons, Procedure.Spec.updateCheckExprs.go,
+      List.zip_cons_cons, hmap]
+    rfl
+
+/-- **The output formals in the callee's entry frame.**  The output formal `z` at position `k`
+    holds in the frame of a call the value the result variable at position `k` holds in the
+    caller's store. -/
+theorem callEntry_output_slot {fac : Expression.Factory} {σ σAO : CoreStore} {q : Procedure}
+    {callArgs : List (CallArg Expression)} (hentry : CallEntry fac σ q callArgs σAO)
+    (hold : q.header.oldNamesFresh) (hσ : WellFormedStore σ fac)
+    (hm : WF.ArgsMatchSignature q callArgs) (houtNd : q.header.outputs.keys.Nodup)
+    {k : Nat} {z y : Expression.Ident} (hz : q.header.outputs.keys[k]? = some z)
+    (hy : (CallArg.getLhs callArgs)[k]? = some y) : σAO z = σ y := by
+  have hklt : k < (CallArg.resultArgs callArgs).length := by
+    rw [CallArg.resultArgs_length_eq]; exact (List.getElem?_eq_some_iff.1 hy).1
+  obtain ⟨r, hr⟩ : ∃ r, (CallArg.resultArgs callArgs)[k]? = some r :=
+    ⟨_, List.getElem?_eq_getElem hklt⟩
+  have hmz := WF.outputArgMatches_of_zip hm.outputsMatch
+  have hmatchz := hmz k z r hz hr
+  have hzo : z ∈ q.header.outputs.keys := List.mem_of_getElem? hz
+  cases r with
+  | inArg ex => simp only [WF.outputArgMatches, Bool.false_eq_true] at hmatchz
+  | outArg w =>
+    obtain rfl : w = y := Option.some.inj
+      ((CallArg.getLhs_getElem?_of_resultArgs callArgs (Or.inr hr)).symm.trans hy)
+    obtain ⟨j, hj1, hj2⟩ := WF.outArg_aligned q.header.inputs.keys q.header.outputs.keys _
+      hmz k z w hz hr
+    rw [CallArg.getOutArgs_resultArgs] at hj2
+    obtain ⟨_, _, -, hreadOut, σA, σIO, -, hinitIO, hAO⟩ := hentry
+    obtain ⟨pc, hpcj, hσw, -⟩ := ReadValues.getElem?_store hreadOut hj2
+    obtain ⟨v1, hv1, hσIOz⟩ := InitStates.getElem?_store hinitIO hj1
+    obtain rfl : v1 = pc := Option.some.inj (hv1.symm.trans hpcj)
+    rw [hAO, Procedure.withOldSnapshots_inoutParams_eq hold (List.mem_append_right _ hzo),
+      hσIOz, hσw]
+  | inoutArg w =>
+    obtain rfl : w = y := Option.some.inj
+      ((CallArg.getLhs_getElem?_of_resultArgs callArgs (Or.inl hr)).symm.trans hy)
+    have hzi : z ∈ q.header.inputs.keys := by
+      simpa only [WF.outputArgMatches, List.contains_iff_mem] using hmatchz
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hzi
+    have hilt : i < (CallArg.inputArgs callArgs).length := by
+      rw [Calls.inputArgs_length_eq]
+      have : (CallArg.getInputExprs callArgs).length = q.header.inputs.keys.length := by
+        rw [hm.inputCount, ListMap.keys.length]
+      exact this ▸ (List.getElem?_eq_some_iff.1 hi).1
+    obtain ⟨a, ha⟩ : ∃ a, (CallArg.inputArgs callArgs)[i]? = some a :=
+      ⟨_, List.getElem?_eq_getElem hilt⟩
+    have hia := hm.inputsMatch (z, a)
+      (List.mem_iff_getElem?.2 ⟨i, List.getElem?_zip_eq_some.2 ⟨hi, ha⟩⟩)
+    obtain ⟨ty, hxty⟩ : ∃ ty, q.header.inputs.toList[i]? = some (z, ty) := by
+      have h1 : q.header.inputs.keys = q.header.inputs.toList.map Prod.fst :=
+        ListMap.keys_eq_map_fst _
+      rw [h1, List.getElem?_map] at hi
+      obtain ⟨⟨z', ty⟩, h2, h3⟩ := Option.map_eq_some_iff.1 hi
+      cases h3
+      exact ⟨ty, h2⟩
+    obtain ⟨e, v, he, hσAOz, hev⟩ := callEntry_input_slot hentry hold hσ hxty ha
+    rw [hσAOz]
+    have hidx : q.header.outputs.keys.idxOf? z = some k := by
+      cases h : q.header.outputs.keys.idxOf? z with
+      | none => exact absurd hzo (List.idxOf?_eq_none_iff.1 h)
+      | some k' => rw [List.idxOf?_of_nodup houtNd hz h]
+    simp only [WF.inputArgMatches, hidx] at hia
+    cases a with
+    | inArg _ => simp at hia
+    | outArg _ => simp at hia
+    | inoutArg v' =>
+      obtain rfl : w = v' := by
+        simp only [beq_iff_eq] at hia
+        exact Option.some.inj (hy.symm.trans hia)
+      cases he
+      unfold createFvar at hev
+      rw [Core.eval_fvar_of_wellFormedStore hσ] at hev
+      exact hev.symm
+
+/-- `typedInputExprs` gives one expression per input formal of a call matching the signature. -/
+theorem typedInputExprs_length {q : Procedure} {callArgs : List (CallArg Expression)}
+    (hm : WF.ArgsMatchSignature q callArgs) :
+    (typedInputExprs q.header.inputs callArgs).length = q.header.inputs.length := by
+  have h : typedInputExprs q.header.inputs callArgs =
+      ((CallArg.inputArgs callArgs).zip q.header.inputs.values).filterMap typedInputArgExpr := by
+    simp only [typedInputExprs]
+    congr 1
+  rw [h, List.length_filterMap_of_isSome _ _ (fun x hx => ?_), List.length_zip,
+    WF.ArgsMatchSignature.inputArgs_length hm,
+    ListMap.values_length]
+  · omega
+  obtain ⟨a, ty⟩ := x
+  cases a with
+  | inArg => rfl
+  | inoutArg => rfl
+  | outArg w => exact absurd rfl (CallArg.inputArgs_not_outArg callArgs _ (List.of_mem_zip hx).1 w)
+
+end CallEntry
+
+/-- The instance of `proc`, with an abstract body, at the type arguments its type parameters
+    take under `S` exists, and its formal types are those of `proc` under `S`, when its type
+    parameters are distinct and cover the type variables of its formals. -/
+theorem Procedure.instantiateTypes_abstract_formalTypes {proc : Procedure} {S : Subst}
+    (hnd : proc.header.typeArgs.Nodup)
+    (hfv : ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+      LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs) :
+    ∃ inst, Procedure.instantiateTypes { proc with body := .abstract }
+        (proc.header.typeArgs.map fun a => .forAll [] (LMonoTy.subst S (.ftvar a))) = some inst ∧
+      inst.header.inputs.values = proc.header.inputs.values.map (LMonoTy.subst S) ∧
+      inst.header.outputs.values = proc.header.outputs.values.map (LMonoTy.subst S) := by
+  have hfv' : ∀ t ∈ proc.header.inputs.values ++ proc.header.outputs.values,
+      ∀ v ∈ LMonoTy.freeVars t, v ∈ proc.header.typeArgs := by
+    intro t ht v hv
+    apply hfv
+    rcases List.mem_append.1 ht with ht | ht
+    · exact List.mem_append_left _ (LMonoTys.freeVars_mem_subset ht hv)
+    · exact List.mem_append_right _ (LMonoTys.freeVars_mem_subset ht hv)
+  by_cases he : proc.header.typeArgs = []
+  · have hfix : ∀ t ∈ proc.header.inputs.values ++ proc.header.outputs.values,
+        t = LMonoTy.subst S t := by
+      intro t ht
+      have hg : LMonoTy.subst S t = t := by
+        apply LMonoTy.subst_ground
+        apply List.eq_nil_iff_forall_not_mem.2
+        intro v hv
+        have hfvt := hfv' t ht v hv
+        simp [he] at hfvt
+      exact hg.symm
+    refine ⟨{ proc with body := .abstract }, ?_, ?_⟩
+    · simp only [Procedure.instantiateTypes, he, List.isEmpty_nil, List.map_nil, ↓reduceIte]
+    · constructor <;> refine (List.map_id _).symm.trans (List.map_congr_left fun t ht => ?_) <;>
+        exact hfix t (by simp [ht])
+  · have hms := mapM_toMonoType?_map_forAll (fun a => LMonoTy.subst S (.ftvar a))
+      proc.header.typeArgs
+    have hmono : Procedure.initTypesMono { proc with body := .abstract } = Bool.true := rfl
+    have hsub : ∀ t ∈ proc.header.inputs.values ++ proc.header.outputs.values,
+        LMonoTy.subst (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip
+          (proc.header.typeArgs.map fun a => LMonoTy.subst S (.ftvar a))]) t =
+          LMonoTy.subst S t := fun t ht =>
+      LMonoTy.subst_congr_vars _ _ t fun x hx =>
+        LMonoTy.subst_ofScopes_zip_map_ftvar _ hnd (hfv' t ht x hx)
+    refine ⟨Procedure.mapTys { proc with body := .abstract }
+      (LMonoTy.subst (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip
+        (proc.header.typeArgs.map fun a => LMonoTy.subst S (.ftvar a))])) [], ?_, ?_⟩
+    · simp only [Procedure.instantiateTypes, List.isEmpty_iff, he, ↓reduceIte, List.length_map,
+        ne_eq, not_true_eq_false, hmono, Bool.not_true, Bool.false_eq_true, hms, Option.map_some]
+    · simp only [Procedure.mapTys, ListMap.values_map_snd]
+      constructor <;> refine List.map_congr_left fun t ht => ?_ <;> exact hsub t (by simp [ht])
 
 end Core
 

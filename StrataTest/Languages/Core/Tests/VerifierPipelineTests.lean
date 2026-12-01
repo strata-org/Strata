@@ -9,6 +9,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.Typing.Soundness.Core
 meta import Strata.Transform.CallElim
+meta import Strata.Transform.CallElimPhase
 meta import Strata.Transform.ProcedureInlining
 meta import Strata.Transform.LoopElim
 
