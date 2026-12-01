@@ -434,8 +434,10 @@ def encodeDeclarationsAbstract [Monad m] [MonadExceptOf IO.Error m]
   let initState : AbstractEncoderState τ :=
     { base := EncoderState.initWithNames ctx.preDeclaredNames }
   let managedNames := managedNameSet varDefinitions varDeclarations
+  -- The axioms are asserted after the variables are declared and defined, since an axiom may
+  -- mention them (the instances of `Set` extensionality do).
   let ((), estate) ← (declareContextAbstract solver ctx ctx.sorts.toArray.toList ctx.seenDatatypes
-    ctx.ufs.toArray.toList ctx.ifs.toArray.toList ctx.axms.toArray.toList managedNames).run
+    ctx.ufs.toArray.toList ctx.ifs.toArray.toList [] managedNames).run
       initState
   -- Emit variable declarations as declareFun
   for decl in varDeclarations do
@@ -447,6 +449,10 @@ def encodeDeclarationsAbstract [Monad m] [MonadExceptOf IO.Error m]
     let sort ← AbstractEncoder.termTypeToSort solver def_.ty
     solver.defineFun def_.name [] sort bodyEnc
     pure estate
+  let (axmIds, estate) ← ctx.axms.toArray.toList.mapM (AbstractEncoder.encodeTerm solver)
+    |>.run estate
+  for id in axmIds do
+    solver.assert id
   let (assumptionIds, estate) ← assumptionTerms.mapM (AbstractEncoder.encodeTerm solver) |>.run estate
   for id in assumptionIds do
     solver.assert id
@@ -489,8 +495,6 @@ def encodeCore (ctx : Core.SMT.Context) (prelude : SolverM Unit)
     (Core.SMT.writeContextDeclarations ctx managedNames).run
       (EncoderState.initWithNames preDeclaredNames)
 
-  let (_, estate) ← phase "writeAxioms" do
-    (Strata.SMT.Encoder.encodeAxioms ctx.axms.toArray).run estate
   -- Emit variable declarations as declare-fun
   phase "writeVarDecls" do
     for decl in varDeclarations do
@@ -502,6 +506,10 @@ def encodeCore (ctx : Core.SMT.Context) (prelude : SolverM Unit)
       let (bodyEnc, estate) ← (encodeTerm def_.body) |>.run estate
       Solver.defineFunTerm def_.name [] def_.ty bodyEnc
       pure estate
+
+  -- The axioms come after the variables, as in `encodeDeclarationsAbstract`.
+  let (_, estate) ← phase "writeAxioms" do
+    (Strata.SMT.Encoder.encodeAxioms ctx.axms.toArray).run estate
 
   let (assumptionIds, estate) ← phase "buildAssumptions" do
     assumptionTerms.mapM (encodeTerm) |>.run estate

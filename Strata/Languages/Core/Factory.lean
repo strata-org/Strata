@@ -876,6 +876,7 @@ def WFFactoryArray : Array (Lambda.WFLFunc CoreLParams) := #[
 
   setEmptyFunc,
   setContainsFunc,
+  setDiffFunc,
   setInsertFunc,
   setRemoveFunc,
   setUnionFunc,

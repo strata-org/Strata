@@ -194,6 +194,19 @@ private def TermType.addSortNamesList (acc : Std.HashSet String) :
   | ty :: tys => TermType.addSortNamesList (TermType.addSortNames acc ty) tys
 end
 
+mutual
+/-- Does `ty`, or a type among its arguments, satisfy `p`? -/
+def TermType.any (p : TermType → Bool) : TermType → Bool
+  | .prim pty => p (.prim pty)
+  | .option ty => p (.option ty) || TermType.any p ty
+  | .constr id args => p (.constr id args) || TermType.anyList p args
+
+/-- `TermType.any` on some type of a list. -/
+def TermType.anyList (p : TermType → Bool) : List TermType → Bool
+  | [] => false
+  | ty :: tys => TermType.any p ty || TermType.anyList p tys
+end
+
 end Strata.SMT
 end
 

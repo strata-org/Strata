@@ -323,13 +323,16 @@ them under the Core name. -/
 #guard Core.coreValueName "@($__Strata_Set Int)_0" == "@(Set Int)_0"
 #guard Core.coreValueName "$__Strata_x" == "$__Strata_x"
 
+-- The sets occur only as arguments of `Set.contains`, so the query has no extensionality
+-- axiom, whose quantifier would leave the verdict `unknown` without a model.
 private def setEqPgm :=
 #strata
 program Core;
 
 procedure SetEq(s : Set int, t : Set int)
 {
-  assert [eq]: s == t;
+  assume [in_s]: Set.contains(s, 1);
+  assert [eq]: Set.contains(t, 1);
 };
 #end
 

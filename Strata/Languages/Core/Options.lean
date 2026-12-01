@@ -314,8 +314,19 @@ structure VerifyOptions where
 
       With it, `Map` and `Set` encode as SMT arrays, which are extensional: two maps
       equal at every key, or two sets with the same members, are equal. Without it,
-      they are declared sorts whose axioms speak only about `select` or membership,
-      so such an equality is not provable. `Core.verify` defaults to `false`;
+      they are declared sorts. The axioms of a `Map` speak only about `select`, so two
+      maps equal at every key are not provably equal. A `Set` has the extensionality
+      axiom of `Set.contains`, triggered on its witness `Set#diff`, and the encoder adds
+      its instance at each pair of sets a query compares outside a quantifier, so such a
+      comparison is proved at default solver settings. A comparison under a quantifier
+      needs instantiation beyond e-matching (z3's `smt.mbqi`, cvc5's
+      `--full-saturate-quant`). When the axiom is sent, which is decided once per query,
+      any false goal in that query reports `unknown` at default settings, whether or not
+      it involves sets (for example, a query with a datatype that has a set field, or an
+      `assume s == t`), and so does a reachable `cover`, since a reaching state found
+      without the axiom could hold two different sets with the same members. This option,
+      or z3's `smt.mbqi`, gives the counterexample or the reaching state.
+      `Core.verify` defaults to `false`;
       `MetaVerifier.Options` (for `gen_smt_vcs`) defaults to `true`. -/
   useArrayTheory : Bool
   /-- With cvc5, fall back to enumerative quantifier instantiation once E-matching saturates

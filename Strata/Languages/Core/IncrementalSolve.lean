@@ -784,8 +784,9 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let solveTime ← IO.mkRef (0 : Nat)
     let ((sat, valid), s) ← onSolver s fun solver => do
       -- The context this assertion turned out to need, beyond what this solver has.
+      -- Its axioms are asserted after the path's variables, as in `encodeDeclarationsAbstract`.
       declareContextAbstract solver ctx newSorts (Std.HashSet.ofList newDatatypes)
-        newUfs newIfs newAxms managed
+        newUfs newIfs [] managed
       -- The facts of this path, beyond what this solver has.
       for decl in r.varDecls.drop s.toldDecls do
         let sort ← liftM (AbstractEncoder.termTypeToSort solver decl.ty)
@@ -795,6 +796,9 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
         let body ← AbstractEncoder.encodeTerm solver def_.body
         let sort ← liftM (AbstractEncoder.termTypeToSort solver def_.ty)
         liftM (solver.defineFun def_.name [] sort body)
+      for ax in newAxms do
+        let t ← AbstractEncoder.encodeTerm solver ax
+        liftM (solver.assert t)
       for a in r.assumptions do
         if !s.toldAssums.contains a then
           let t ← AbstractEncoder.encodeTerm solver a

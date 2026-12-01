@@ -194,7 +194,8 @@ scoped syntax ident : lidentmono
 /-- Elaborator for Core identifiers -/
 meta def elabCoreIdent : Syntax → MetaM Expr
   | `(lidentmono| $s:ident) => do
-    let s := toString s.getId
+    -- Unescaped, so that `«Set#diff»` writes the name `Set#diff`, which no program can write.
+    let s := s.getId.toString (escape := false)
     return mkApp3 (mkConst ``Lambda.Identifier.mk) (mkConst ``Unit) (mkStrLit s) (mkConst ``Unit.unit)
   | _ => throwUnsupportedSyntax
 
