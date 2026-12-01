@@ -160,7 +160,8 @@ omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps 
 /-- The assertions of the invariants before loop `n` are passive over them. -/
 private theorem entryAsserts_passive (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : PassiveOver (InvExpr inv) (entryAsserts n inv md) :=
-  passiveOver_mapIdx_assert inv (fun i a => entryAssertLabel n i a.1) md.invariantMd
+  passiveOver_mapIdx_assert inv (fun i a => entryAssertLabel n i a.1)
+    fun i => (md.invariantMd i).markGenerated generatedMark
 
 omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- The assumptions of the invariants before loop `n` are passive over them. -/
@@ -182,7 +183,8 @@ omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps 
     them. -/
 private theorem maintainAsserts_passive (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : PassiveOver (InvExpr inv) (maintainAsserts n inv md) :=
-  passiveOver_mapIdx_assert inv (fun i a => maintainAssertLabel n i a.1) md.invariantMd
+  passiveOver_mapIdx_assert inv (fun i a => maintainAssertLabel n i a.1)
+    fun i => (md.invariantMd i).markGenerated generatedMark
 
 omit [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] in
 /-- The checks after loop `n` are passive over its invariants and the negation of its

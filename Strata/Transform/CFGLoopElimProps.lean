@@ -226,7 +226,8 @@ private def preCmds (h : String) (invs : List Expression.Expr) (md : MetaData Ex
     (M : List Expression.Ident) (amd : Nat → Expression.Expr → MetaData Expression) :
     List Command :=
   invs.mapIdx (fun i inv =>
-      .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv (invariantMd md inv))) ++
+      .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
+        ((invariantMd md inv).markGenerated generatedMark))) ++
     [havocMark h md] ++ Transform.createHavocCmds M md ++
     invs.mapIdx fun i inv =>
       .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (amd i inv))
@@ -1778,7 +1779,7 @@ private abbrev CStep (π : String → Option Procedure) :=
 private def evA (h : String) (invs : List Expression.Expr) (md : MetaData Expression)
     (fac : Expression.Factory) (σ : SemanticStore Expression) : Trace Expression :=
   invs.mapIdx fun i inv => .assert ⟨fac, σ, s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}",
-    inv, invariantMd md inv⟩
+    inv, (invariantMd md inv).markGenerated generatedMark⟩
 
 /-- The invariant assumptions of the pre-header of `h`, run in the store `σ`. -/
 private def evS (h : String) (invs : List Expression.Expr)
@@ -2105,7 +2106,8 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
   refine ⟨f, hf, ?_⟩
   -- The four parts of the pre-header: entry checks, mark, havocs, invariant assumptions.
   let As : List Command := (d.invs h).mapIdx fun i inv =>
-    .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv (invariantMd (d.hmd h) inv))
+    .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
+      ((invariantMd (d.hmd h) inv).markGenerated generatedMark))
   let Hs : List Command := Transform.createHavocCmds (d.M h) (d.hmd h)
   let Ss : List Command := (d.invs h).mapIdx fun i inv =>
     .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (d.amd h i inv))
@@ -2127,7 +2129,7 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
       (evA h (d.invs h) (d.hmd h) ρ₀.factory σe)
       (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr ⟨σe, ρ₀.factory⟩) :=
     run_asserts _ (d.invs h) (fun i _ => s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}")
-      (fun _ inv => invariantMd (d.hmd h) inv)
+      (fun _ inv => (invariantMd (d.hmd h) inv).markGenerated generatedMark)
   have h2 : CStep π (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr
       ⟨σe, ρ₀.factory⟩) [evMark h (d.hmd h) ρ₀.factory σe]
       (.inBlock g' (d.pre h) (Hs ++ Ss) tr ⟨σe, ρ₀.factory⟩) :=
@@ -2623,7 +2625,7 @@ private theorem pre_checks {π params g g' d ρ₀ h blk} (H : SimHyps π params
   obtain ⟨md', hpre⟩ := H.shape.preBlk h blk hh hb
   have e : preCmds h (d.invs h) (d.hmd h) (d.M h) (d.amd h) = (d.invs h).mapIdx (fun i inv =>
       .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
-        (invariantMd (d.hmd h) inv))) ++ (havocMark h (d.hmd h) ::
+        ((invariantMd (d.hmd h) inv).markGenerated generatedMark))) ++ (havocMark h (d.hmd h) ::
       (Transform.createHavocCmds (d.M h) (d.hmd h) ++ (d.invs h).mapIdx fun i inv =>
         .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (d.amd h i inv)))) := by
     unfold preCmds
@@ -2634,7 +2636,7 @@ private theorem pre_checks {π params g g' d ρ₀ h blk} (H : SimHyps π params
   rw [e] at h0
   exact ⟨_, .step _ _ _ _ _ h0 (run_asserts _ (d.invs h)
     (fun i _ => s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}")
-    (fun _ inv => invariantMd (d.hmd h) inv))⟩
+    (fun _ inv => (invariantMd (d.hmd h) inv).markGenerated generatedMark))⟩
 
 /-- The assertions `A` that end a trace `τ ++ A` hold in a world where the assumptions of `τ`
     hold, when every assertion occurrence of `τ ++ A` holds where the assumptions before it do. -/

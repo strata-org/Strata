@@ -261,12 +261,12 @@ procedure P(x : int, out r : int) {
 };
 #end
 
--- No path reaches either check: `--vcgen symexec` gives each a result, unreachable, which fails the
--- cover. The symbolic evaluator gives neither a result.
+-- No path reaches either check: `--vcgen symexec` and the default pipeline each give it a
+-- result, unreachable, which fails the cover.
 /-- info: "sk: ✅ pass\nskc: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines (parse exitSkipsPgm) (symOpts .never)
-/-- info: "" -/
+/-- info: "sk: ✅ pass\nskc: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines (parse exitSkipsPgm) Core.VerifyOptions.quiet
 
@@ -673,11 +673,12 @@ private def twoAsserts : Core.Program :=
   { decls := [rproc "P1" [Statement.assert "a" (rgt (rv "x") (rint 0)) #[]],
               rproc "P2" [Statement.assert "a" (rgt (rv "x") (rv "x")) #[]]] }
 
--- Both asserts fail, each with a result of its own.
-/-- info: "a: ❌ fail\na: ❌ fail" -/
+-- Both asserts fail. They are written with the same label and metadata, so one id names both:
+-- their results are one line, which fails when either fails.
+/-- info: "a: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines twoAsserts Core.VerifyOptions.quiet
-/-- info: "a: ❌ fail\na: ❌ fail" -/
+/-- info: "a: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines twoAsserts (symOpts .never)
 
@@ -698,6 +699,21 @@ private def oneRangelessCover : Core.Program :=
 /-- info: "c: ✅ pass" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines oneRangelessCover Core.VerifyOptions.quiet
+
+open _root_.Core Lambda Imperative in
+/-- `P(x) { r := x; while (r < 3) invariant r <= 3 { r := r + 1 } }`, built as a syntax tree, so
+    the invariant has no source range. Its entry and maintenance checks are one line. -/
+private def rangelessInvariant : Core.Program :=
+  { decls := [rproc "P" [Statement.set ⟨"r", ()⟩ (rint 0) #[],
+                         .loop (.det (rlt (rv "r") (rint 3))) none
+                           [("", .app testLoc (.app testLoc intLeOp (rv "r")) (rint 3))]
+                           [Statement.set ⟨"r", ()⟩
+                              (.app testLoc (.app testLoc intAddOp (rv "r")) (rint 1)) #[]] #[]]] }
+
+-- One line for the invariant, which holds on entry and is kept by each iteration.
+/-- info: "insertLoopInvAssert_invariant_loop_0_0: ✅ pass" -/
+#guard_msgs in
+#eval SymExecTestSupport.verifyLines rangelessInvariant Core.VerifyOptions.quiet
 
 /-! ## The facts the `symExec` phase and the common subexpression elimination after it claim -/
 

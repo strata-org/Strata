@@ -1399,27 +1399,15 @@ spec {
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_1
+Obligation: insertLoopInvAssert_invariant_loop_0_1
 Property: assert
 Result: ✅ pass
 
-Obligation: insertLoopInvAssert_measure_lb_loop_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_measure_decrease_loop_0
+Obligation: insertLoopInvAssert_measure_loop_0
 Property: assert
 Result: ✅ pass
 

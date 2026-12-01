@@ -29,7 +29,9 @@ Key results:
 * `composeRuntimeBackLinksLogged_outcome` — the logged composition of runtime back-links
   lifts to the outcome of `composeRuntimeBackLinks`;
 * `ProgramUnits.of_units_getElem?` — `(ProgramUnits.of p).units[n]?` is the unit of the first
-  structured procedure of `p` named `n`.
+  structured procedure of `p` named `n`;
+* `generatedByMark_keepsIds` — the origin map of a phase that marks the checks it
+  generates keeps ids.
 
 What the facts themselves mean on a program lives in
 `ProgramFactProps.lean` and `ProgramFactSetProps.lean`, which this module re-exports. -/
@@ -137,6 +139,15 @@ end RuntimeComposition
 theorem ProgramUnits.of_units_getElem? (p : Program) (n : String) :
     (ProgramUnits.of p).units[n]? = p.decls.findSome? (Decl.unitNamed n) := by
   simp [ProgramUnits.of, ProgramUnits.units_foldl]
+
+/-- `generatedByMark` keeps ids: it maps an assertion either to itself (`same`) or to a check
+    generated under that same id (`generated a`). -/
+theorem generatedByMark_keepsIds (phase : String) (a : Imperative.AssertId Expression) :
+    generatedByMark phase a = .same ∨ generatedByMark phase a = .generated a := by
+  unfold generatedByMark
+  split
+  · exact .inr rfl
+  · exact .inl rfl
 
 end -- public section
 

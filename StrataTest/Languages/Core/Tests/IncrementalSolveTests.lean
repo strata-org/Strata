@@ -336,6 +336,39 @@ session 0: 4 checks, 1 contexts
 #guard_msgs in
 #eval report lemmasAmongDecls 1
 
+/-! ### An assumption of one branch is not assumed by the other
+
+The first arm of `if *` assumes `x == 0` before its own assertion; the second asserts `x == 0`
+with nothing assumed. A solver that kept the first arm's assumption would prove the second arm's
+assertion. Each arm is a leaf, so a session of its own (`planSessions` starts one per leaf). With
+one worker, one solver walks both sessions, rebuilt between them, and the second arm's
+assertion is refuted. -/
+
+private def assumeInOtherArm :=
+#strata
+program Core;
+
+procedure P()
+{
+  var x : int;
+  if * {
+    assume [zero]: x == 0;
+    assert [first]: x == 0;
+  } else {
+    assert [second]: x == 0;
+  }
+};
+#end
+
+/--
+info: first: session 0 proved
+second: session 1 REFUTED
+session 0: 0 checks, 1 contexts
+session 1: 1 checks, 1 contexts
+-/
+#guard_msgs in
+#eval report assumeInOtherArm 1
+
 /-! ### The lemmas of a program share a context
 
 `l1` and `l2` follow one another, so they are goals of one node. The function after them opens a
@@ -2495,10 +2528,10 @@ private def bothWays (name : String) (p : Core.Program) (options : VerifyOptions
 info: DoubleTwice.core.st: agree on 2
 HeapReasoning.core.st: agree on 50
 IrrelevantAxioms.core.st: agree on 1
-LoopSimple.core.st: agree on 8
+LoopSimple.core.st: agree on 5
 SafeBvOps.core.st: agree on 8, 8 with a counterexample
 SimpleProc.core.st: agree on 2
-TwoLoops.core.st: agree on 4
+TwoLoops.core.st: agree on 2
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -2515,10 +2548,10 @@ compared with the per-obligation path rather than that path with itself. -/
 info: DoubleTwice.core.st: agree on 2
 HeapReasoning.core.st: agree on 50
 IrrelevantAxioms.core.st: agree on 1
-LoopSimple.core.st: agree on 8
+LoopSimple.core.st: agree on 5
 SafeBvOps.core.st: agree on 8, 8 with a counterexample
 SimpleProc.core.st: agree on 2
-TwoLoops.core.st: agree on 4
+TwoLoops.core.st: agree on 2
 -/
 #guard_msgs in
 #eval show IO Unit from do

@@ -278,23 +278,15 @@ Obligation: listLen_body_calls_IntList..tl_0
 Property: assert
 Result: ✅ pass
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_1
+Obligation: insertLoopInvAssert_invariant_loop_0_1
 Property: assert
 Result: ✅ pass
 
 Obligation: set_cur_calls_IntList..tl_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
 Property: assert
 Result: ✅ pass
 
@@ -593,7 +585,7 @@ rec function f<a> (xs : MyList a, n : int) : int
 };
 #end
 
-/-- info: error: (13556-13723) Rigid type variable 'a' was refined to '(MyList a)' -/
+/-- info: error: (13324-13491) Rigid type variable 'a' was refined to '(MyList a)' -/
 #guard_msgs in
 #eval Core.typeCheck .quiet (translateWithMetaData selfCallsBothReadingsFailPgm)
 

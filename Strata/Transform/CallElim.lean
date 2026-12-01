@@ -37,6 +37,15 @@ inductive Stats where
 /-- Label prefix for call-elimination assert statements. -/
 def callElimAssertPrefix : String := callElimPrefix ++ "Assert_"
 
+/-- The phase name the precondition checks call elimination adds are marked with
+    (`MetaData.markGenerated`): its origin map reports them on lines of their own. -/
+@[expose] def generatedMark : String := "callElim"
+
+/-- `c`, marked as a check call elimination generated when it is an assert. -/
+def markGeneratedAssert : Command → Command
+  | .cmd (.assert l e md) => .cmd (.assert l e (md.markGenerated generatedMark))
+  | c => c
+
 /--
 The call elimination kernel: replace the call `procName(callArgs)` (with call-site metadata `md`)
 by the callee's contract, as a flat sequence of commands: `init`s for the argument, output and
@@ -187,7 +196,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
           callElimAssertPrefix).flatMap fun c =>
         match c with
         | .cmd (.assert l e amd) =>
-          [c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
+          [markGeneratedAssert c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
             e (amd.withAssumedChecks [Imperative.AssumedCheck.of l amd]))]
         | _ => [c]
   -- For postconditions, filter out input substitutions for inout params
@@ -299,6 +308,9 @@ def callElimPipelinePhase : PipelinePhase where
   phase.validationPrefixes := [CallElim.callElimAssumePrefix]
   -- A call to a callee without postconditions becomes a bare `havoc` of its outputs.
   phase.leavesUnmarkedAbstractions := true
+  -- A callee precondition checked at a call site is not an assertion of the input: it is
+  -- reported on a line of its own, under its label and the call site's metadata.
+  phase.origin := some (generatedByMark CallElim.generatedMark)
   phase.getValidation obligation :=
     markerValidation obligation [CallElim.callElimAssumePrefix, CallElim.callElimHavocPrefix]
       (guarded := [CallElim.callElimHavocPrefix])

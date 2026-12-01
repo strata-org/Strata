@@ -63,7 +63,7 @@ procedure second() { assert [a]: true; };
 
 -- No cap: two separate `post` VCs, one per path.
 -- `second`'s obligation is checked once. `first`'s `post` is checked
--- on two paths but mergeByAssertion deduplicates the results.
+-- on two paths, and its results are reported on one line (`groupByOrigin`).
 
 /--
 info: [Strata.Core] Type checking succeeded.

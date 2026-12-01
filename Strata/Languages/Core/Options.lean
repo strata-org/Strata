@@ -353,6 +353,9 @@ structure VerifyOptions where
   /-- Exit after the first verification error instead of
       continuing. -/
   stopOnFirstError : Bool
+  /-- Fail the run when the verification back end returns no result for a check on a reachable
+      path, instead of reporting that check as not checked (which the CLI exits on with code 3). -/
+  strictCoverage : Bool := false
   /-- How aggressively to prune irrelevant axioms from proof
       obligations. See `IrrelevantAxiomsMode` for details. -/
   removeIrrelevantAxioms : IrrelevantAxiomsMode

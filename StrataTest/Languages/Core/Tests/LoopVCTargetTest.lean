@@ -183,16 +183,11 @@ info:
 Obligation insertLoopInvAssert_entry_invariant_loop_1_0: failed!
 
 Result obtained during evaluation.
-insertLoopInvAssert_entry_invariant_loop_0_0: no claim
-insertLoopInvAssert_measure_lb_loop_0: no claim
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: no claim
-insertLoopInvAssert_measure_decrease_loop_0: claim
-insertLoopInvAssert_entry_invariant_loop_1_0: claim
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0: no claim
-insertLoopInvAssert_entry_invariant_loop_2_0: no claim
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_2_0: claim
-insertLoopInvAssert_measure_lb_loop_3: claim
-insertLoopInvAssert_measure_decrease_loop_3: no claim
+insertLoopInvAssert_invariant_loop_0_0: no claim
+insertLoopInvAssert_measure_loop_0: claim
+insertLoopInvAssert_invariant_loop_1_0: claim
+insertLoopInvAssert_invariant_loop_2_0: claim
+insertLoopInvAssert_measure_loop_3: claim
 -/
 #guard_msgs in
 #eval claims { Core.VerifyOptions.quiet with vcgen := .wp }
@@ -265,8 +260,7 @@ private def gatedVerdicts : IO Unit := do
 -- Under gating, the solver's counterexample to the entry invariant is reported Fail.
 /--
 info: insertLoopInvAssert_entry_invariant_7_x: false
-insertLoopInvAssert_entry_invariant_loop_0_0: true
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: false
+insertLoopInvAssert_invariant_loop_0_0: true
 -/
 #guard_msgs in
 #eval gatedVerdicts

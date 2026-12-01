@@ -268,6 +268,10 @@ private def computeCallerMeasure (func : Function) (kind : DecreasesKind)
     | _, _ => .error s!"termination checking '{func.name.name}': decreasing parameter index {idx} is out of range"
   | .intValued m => .ok m
 
+/-- The phase name the lemmas `termCheck` adds are marked with (`MetaData.markGenerated`): its
+    origin map reports them on lines of their own (`generatedByMark`). -/
+@[expose] def generatedMark : String := "termCheck"
+
 /-- Generate the termination-checking lemmas for a single function: one per
     obligation, quantified over the function's inputs and generic in its type
     parameters. Returns `[]` if the function has no recursive calls or no
@@ -459,11 +463,13 @@ def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeF
           revNamed := { l with name } :: revNamed
         revTermLemmass := revNamed.reverse :: revTermLemmass
       let termLemmass := revTermLemmass.reverse
-      -- Each lemma is marked with its function, position and count (`terminationMark`), so
-      -- that a run can tell whether it proved the function's termination.
+      -- Each lemma is marked as this phase's (`generatedMark`) and with its function, position
+      -- and count (`terminationMark`), so that a run can tell whether it proved the function's
+      -- termination.
       let marked : List (Lemma × Imperative.MetaData Expression) :=
         (funcs.zip termLemmass).flatMap fun (func, ls) =>
-          ls.mapIdx fun i l => (l, md.push (terminationMark func.name.name i ls.length))
+          ls.mapIdx fun i l =>
+            (l, (md.markGenerated generatedMark).push (terminationMark func.name.name i ls.length))
       let termDecls := marked.map fun p => Decl.lemma p.1 p.2
       incrementStat s!"{Stats.termCheckLemmasGenerated}" termDecls.length
       let funcs' := (funcs.zip termLemmass).map fun (func, lemmas) =>

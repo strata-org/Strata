@@ -73,11 +73,7 @@ Obligation: L
 Property: assert
 Result: ❌ fail
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -95,11 +91,7 @@ Obligation: $__callElimAssert_gpre_1
 Property: assert
 Result: ❌ fail
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_4_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_4_0
+Obligation: insertLoopInvAssert_invariant_loop_4_0
 Property: assert
 Result: ✅ pass
 
@@ -117,11 +109,7 @@ Obligation: $__callElimAssert_gpre_1
 Property: assert
 Result: ❌ fail
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_4_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_4_0
+Obligation: insertLoopInvAssert_invariant_loop_4_0
 Property: assert
 Result: ✅ pass
 
@@ -171,11 +159,7 @@ Obligation: L
 Property: assert
 Result: ❌ fail
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -200,11 +184,7 @@ Obligation: L
 Property: assert
 Result: ❌ fail
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -343,17 +323,13 @@ procedure P(n : int)
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ✅ pass
+Result: ❌ fail: maintenance
 
 Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_7_x
 Property: assert
 Result: ❓ unknown
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabel
@@ -361,17 +337,13 @@ Result: ❌ fail
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ✅ pass
+Result: ❌ fail: maintenance
 
 Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_7_x
 Property: assert
 Result: ❓ unknown
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabel
@@ -450,11 +422,7 @@ Result: ❌ fail
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_4_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_4_0
+Obligation: insertLoopInvAssert_invariant_loop_4_0
 Property: assert
 Result: ✅ pass
 
@@ -472,11 +440,7 @@ Result: ❌ fail
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_4_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_4_0
+Obligation: insertLoopInvAssert_invariant_loop_4_0
 Property: assert
 Result: ✅ pass
 
@@ -522,25 +486,17 @@ procedure P() {
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ✅ pass
+Result: ❓ unknown: maintenance
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_1
+Obligation: insertLoopInvAssert_invariant_loop_0_1
 Property: assert
-Result: ✅ pass
+Result: ❌ fail: maintenance
 
 Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_u
 Property: assert
 Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ❓ unknown
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
-Property: assert
-Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabelBeside
@@ -548,25 +504,17 @@ Result: ❌ fail
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ✅ pass
+Result: ❓ unknown: maintenance
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_1
+Obligation: insertLoopInvAssert_invariant_loop_0_1
 Property: assert
-Result: ✅ pass
+Result: ❌ fail: maintenance
 
 Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_u
 Property: assert
 Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ❓ unknown
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1
-Property: assert
-Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabelBeside

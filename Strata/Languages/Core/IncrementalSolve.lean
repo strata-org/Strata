@@ -1108,6 +1108,10 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
     | none => return s
     | some item =>
       -- A goal off the path the solver holds is checked after starting again from the root.
+      -- Defensive: `planSessions` makes each session a chain of nodes down to one leaf, so no
+      -- goal of a session is off the path its earlier goals left. The sessions of two branches are
+      -- kept apart by the rebuild `walkAll` does between sessions, not by this reset; revisit this
+      -- if `planSessions` ever merges sessions.
       let s ← if s.heldLevels > 0 && !(s.heldPos.isPrefixOf item.pos) then fresh s else pure s
       let fits := fun (g : Nat) => match l.tasks[g]? with
         | some item => s.heldAxioms &&& item.keptAxioms == s.heldAxioms

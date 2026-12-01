@@ -234,8 +234,8 @@ procedure P(y : int) {
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run), insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ✅ pass]
-Core.VCGenMode.wp: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run), insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ✅ pass]
+info: Core.VCGenMode.symbolic: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_0_0 ❓ unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+Core.VCGenMode.wp: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_0_0 ❓ unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
 -/
 #guard_msgs in
 #eval gated generatedLabelBefore

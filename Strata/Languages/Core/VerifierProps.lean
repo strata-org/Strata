@@ -88,6 +88,10 @@ Key theorems:
   recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
 * `confirmByRecheck_reconstruction`, `confirmByRecheck_outcome` — confirming a counterexample
   after its fact recheck keeps the lift's reconstruction and gates the outcome as confirmed;
+* `VCResult.isSuccess_failedParts`, `VCResult.isSuccess_failedPartResults`,
+  `VCResult.isSuccess_callSites`, `VCResult.isSuccess_memberIds` and their `assertId_*`
+  counterparts — the fields a result lists only for its message leave whether it passes and the
+  assertion it is for unchanged;
 * `buildEnv_constrsNotBool` — building the evaluation environment of a program from a
   factory without Boolean constructors gives one without Boolean constructors, when no
   datatype of the program is named `bool`;
@@ -2052,6 +2056,50 @@ theorem VCResults.demoteUnprovedTermination_only_demotes (mode : CELMode) (p : P
   split
   · exact ⟨id, fun _ => .inl rfl, (Array.map_id rs).symm⟩
   exact ⟨_, fun r => by split <;> simp, rfl⟩
+
+/-! ## The message-only fields of a `VCResult`: `failedParts`, `failedPartResults`, `callSites` -/
+
+/-- The parts' results a line lists are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_failedPartResults (r : VCResult)
+    (ps : List (String × Except VCError VCOutcome × LExprModel)) :
+    { r with failedPartResults := ps }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The parts' results a line lists leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_failedPartResults (r : VCResult)
+    (ps : List (String × Except VCError VCOutcome × LExprModel)) :
+    { r with failedPartResults := ps }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
+
+/-- The parts a line names are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_failedParts (r : VCResult) (ps : List String) :
+    { r with failedParts := ps }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The parts a line names leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_failedParts (r : VCResult) (ps : List String) :
+    { r with failedParts := ps }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
+
+/-- The call sites a line lists are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_callSites (r : VCResult) (cs : List Strata.FileRange) :
+    { r with callSites := cs }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The call sites a line lists leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_callSites (r : VCResult) (cs : List Strata.FileRange) :
+    { r with callSites := cs }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
+
+/-- The checks a line stands for are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_memberIds (r : VCResult) (ms : List (Imperative.AssertId Expression)) :
+    { r with memberIds := ms }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The checks a line stands for leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_memberIds (r : VCResult) (ms : List (Imperative.AssertId Expression)) :
+    { r with memberIds := ms }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
 
 end -- public section
 

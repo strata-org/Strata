@@ -302,11 +302,7 @@ cfg entry {
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -909,11 +905,8 @@ cfg entry {
 #end
 
 /--
-info: Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+info:
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -1689,9 +1682,11 @@ cfg entry {
 private def sourceOf (r : Core.VCResult) : String :=
   (_root_.Core.PassiveVC.sourceProcOf r.obligation.metadata).getD "?"
 
+-- A reported line is named by the written check, which records no source procedure, so
+-- `sourceOf` reads `?`; one `post` fails and the other is not confirmed.
 /--
-info: [(Q, fail), (P, other)]
-[(Q, fail), (P, other)]
+info: [(?, fail), (?, other)]
+[(?, fail), (?, other)]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -2449,8 +2444,12 @@ cfg entry {
 };
 #end
 
-/-- info: [(P, other), (Q, fail)]
-[(P, other), (Q, fail)] -/
+-- A reported line is named by the written check, which records no source procedure, so
+-- `sourceOf` reads `?`; one `post` fails and the other is not confirmed.
+/--
+info: [(?, fail), (?, other)]
+[(?, fail), (?, other)]
+-/
 #guard_msgs in
 #eval show IO Unit from do
   let p := (TransM.run Inhabited.default (translateProgram calleeSameLabel.program)).fst

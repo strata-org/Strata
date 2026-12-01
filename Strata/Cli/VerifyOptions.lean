@@ -89,6 +89,8 @@ def verifyOptionsFlags : List Flag := [
     takesArg := .arg "scope" },
   { name := "stop-on-first-error",
     help := "Exit after the first verification error." },
+  { name := "strict-coverage",
+    help := "Fail the run when the verification back end returns no result for a check on a reachable path. Without it, such a check reads not checked and the run exits with code 3." },
   { name := "use-array-theory",
     help := "Use SMT-LIB Array theory instead of axiomatized maps." },
   { name := "cvc5-full-saturate-quant",
@@ -547,6 +549,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
     checkMode, checkLevel,
     stopOnFirstError := pflags.getBool "stop-on-first-error" || base.stopOnFirstError,
     useArrayTheory := pflags.getBool "use-array-theory" || base.useArrayTheory,
+    strictCoverage := pflags.getBool "strict-coverage" || base.strictCoverage,
     cvc5FullSaturateQuant := pflags.getBool "cvc5-full-saturate-quant" || base.cvc5FullSaturateQuant,
     cvc5RetryFullSaturateQuant :=
       pflags.getBool "cvc5-retry-full-saturate-quant" || base.cvc5RetryFullSaturateQuant,

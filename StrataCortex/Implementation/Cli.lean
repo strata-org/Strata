@@ -270,7 +270,7 @@ def cortexVerifyBinaryCommand : Command where
     for r in results do
       IO.println s!"{Imperative.MetaData.formatFileRangeD r.obligation.metadata none} [{r.obligation.label}]: {r.formatOutcome}"
     let phases := Core.coreAbstractedPhases (options := verifyOptions)
-    printDiagnostics (results.mergeByAssertion.toList.filterMap (toMessage · phases)).toArray
+    printDiagnostics (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
 
 def cortexWireInterpretBinaryCommand : Command where
   name := "cortexWireInterpretBinary"

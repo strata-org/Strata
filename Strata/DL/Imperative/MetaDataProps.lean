@@ -125,6 +125,7 @@ theorem MetaData.mapExprs_eq_of_rel {P : PureExpr} {G : P.Expr → P.Expr → Pr
     | msg m => cases hval
     | switch b => cases hval
     | provenance p => cases hval
+    | generatedBy g => cases hval
   · have hne : ∀ e, v ≠ .expr e := fun e he => hex ⟨e, he⟩
     have heq : v = v' := MetaDataElem.Value.Rel.eq_of_ne_expr hne hval
     subst heq
@@ -133,6 +134,7 @@ theorem MetaData.mapExprs_eq_of_rel {P : PureExpr} {G : P.Expr → P.Expr → Pr
     | msg m => rfl
     | switch b => rfl
     | provenance p => rfl
+    | generatedBy g => rfl
 
 /-- Mapping the expressions of the second of two related metadata arrays by a function that keeps
     `G`-related expressions related preserves the relation. -/
@@ -161,6 +163,7 @@ theorem MetaData.Rel.mapExprs_right {P : PureExpr} {G : P.Expr → P.Expr → Pr
     | msg m => cases hval
     | switch b => cases hval
     | provenance p => cases hval
+    | generatedBy g => cases hval
   · have hne : ∀ e, v' ≠ .expr e := fun e he => hex ⟨e, he⟩
     have heq : v = v' := MetaDataElem.Value.Rel.eq_of_ne_expr_right hne hval
     subst heq
@@ -169,6 +172,7 @@ theorem MetaData.Rel.mapExprs_right {P : PureExpr} {G : P.Expr → P.Expr → Pr
     | msg m => exact ⟨rfl, rfl⟩
     | switch b => exact ⟨rfl, rfl⟩
     | provenance p => exact ⟨rfl, rfl⟩
+    | generatedBy g => exact ⟨rfl, rfl⟩
 
 /-- The loop-invariant values of `md.mapExprs g` are those of `md`, with each expression mapped by
     `g`. -/

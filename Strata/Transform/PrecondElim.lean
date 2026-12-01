@@ -161,6 +161,10 @@ private def insertedCheckKey (p : Program) : Imperative.MetaDataElem.Field Expre
   let used := bodyVarKeys p
   .var ⟨Strata.Name.freshNameBy used.contains used.size "precondElim inserted check", ()⟩
 
+/-- The phase name the checks `precondElim` adds are marked with (`MetaData.markGenerated`):
+    their origin map reports them on lines of their own (`generatedByMark`). -/
+@[expose] def generatedMark : String := "precondElim"
+
 /--
 Given a Factory and an expression, collect all partial function call
 precondition obligations and return them as `assert` statements.
@@ -200,6 +204,7 @@ def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.Ha
       let md' := match classifyPrecondition ob.funcName precondIdx with
         | some pt => md.pushElem Imperative.MetaData.propertyType (.msg pt)
         | none => md
+      let md' := md'.markGenerated generatedMark
       let cmd := Imperative.CmdExt.cmd (.assert
         s!"{labelPrefix}_calls_{ob.funcName}_{globalIdx}" ob.obligation md')
       (ob.funcName, rawIdx, cmd :: acc)
@@ -835,6 +840,7 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles])
+    (origin := some (generatedByMark PrecondElim.generatedMark))
     -- The preconditions instantiated at calls name the callee's type parameters that a call
     -- does not determine with `Lambda.precondTyVarPrefix`, apart from the program's names when
     -- the program may use it. The prefix is recorded only when a check or lemma the run made

@@ -1012,7 +1012,7 @@ private def verified (source : String) : IO Unit := do
   for r in failed do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
 
 /--
-info: all 19 goals passed
+info: all 26 goals passed
 -/
 #guard_msgs in
 #eval verified integerSqrt
@@ -1030,7 +1030,7 @@ info: all 12 goals passed
 #eval verified evenOdd
 
 /--
-info: all 10 goals passed
+info: all 11 goals passed
 -/
 #guard_msgs in
 #eval verified recursiveMultiply
@@ -1049,7 +1049,7 @@ info: all 1 goals passed
 
 /--
 info: ensures_8: ❓ unknown
-$__cfgLoopElimAssert_maintain_bb5$start$11_$region$19_0: ❓ unknown (pass on 1 path, unknown on 1 path)
+$__cfgLoopElimAssert_maintain_bb5$start$11_$region$19_1: ❓ unknown
 -/
 #guard_msgs in
 #eval verified badInvariant
@@ -1316,7 +1316,7 @@ procedure main() entry
 
 /--
 info: ensures_8: ❓ unknown located
-$__cfgLoopElimAssert_maintain_bb5$start$11_$region$19_0: ❓ unknown (pass on 1 path, unknown on 1 path) located
+$__cfgLoopElimAssert_maintain_bb5$start$11_$region$19_1: ❓ unknown located
 -/
 #guard_msgs in
 #eval verifiedLocated badInvariant

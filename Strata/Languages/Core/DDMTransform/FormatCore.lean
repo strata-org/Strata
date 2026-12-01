@@ -1332,6 +1332,7 @@ def metadataElemToEntry {M} [Inhabited M] (filter : MetadataAnnFilter)
   | .switch false => return some (strVal "false")
   | .msg s => return some (strVal s)
   | .provenance p => return some (strVal (Std.format p).pretty)
+  | .generatedBy _ => return none
   | .expr e =>
     let eCst ← lexprToExpr e 0
     return some (.mdAnnKV default keyCst (.mdAnnValExpr default eCst))

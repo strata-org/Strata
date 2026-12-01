@@ -21,15 +21,17 @@ All Strata CLI executables use a common exit code scheme:
 
 | Code | Category           | Meaning                                                   |
 |------|--------------------|-----------------------------------------------------------|
-| 0    | Success            | Analysis passed, inconclusive, or `--no-solve` completed.  |
+| 0    | Success            | Analysis passed, or `--no-solve` completed.               |
 | 1    | User error         | Bad input: invalid arguments, malformed source, etc.      |
 | 2    | Failures found     | Analysis completed and found failures.                    |
-| 3    | Internal error     | SMT encoding failure, solver crash, or translation bug.   |
+| 3    | Internal error     | SMT encoding failure, solver crash, translation bug, or a check the back end returned no result for. |
 | 4    | Known limitation   | Intentionally unsupported language construct.             |
 
 Codes 1–2 are **user-actionable** (fix the input or the code under analysis).
 Codes 3–4 are **tool-side** (report as a bug or wait for support).
-Exit 0 covers success, inconclusive results, and solver timeouts. -/
+Exit 0 covers success and solver timeouts. Core's `verify` (`verifyExitCode`) counts an
+inconclusive (unknown) result as a failure (exit 2), so an unproved check never reads as green;
+an obligation a run stopped at its first error did not check does not decide the code. -/
 
 namespace ExitCode
   def userError        : UInt8 := 1

@@ -163,17 +163,13 @@ spec { requires [notB]: !b; }
 -- Symbolic mode does not lift this counterexample; `--vcgen wp` does.
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
 Obligation: inLoop
 Property: assert
 Result: ❓ unknown
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify loopBodyChoice
@@ -182,17 +178,13 @@ Result: ✅ pass
 -- Control: `--vcgen wp` confirms the failure.
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
 Obligation: inLoop
 Property: assert
 Result: ❌ fail
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify loopBodyChoice
@@ -351,13 +343,11 @@ inElse: ❌ fail
 elseBranchChoice Core.MergeMode.always:
 inElse: ❌ fail
 loopBodyChoice Core.MergeMode.never:
-insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
+insertLoopInvAssert_invariant_loop_0_0: ✅ pass
 inLoop: ❌ fail (fail on 1 path, pass on 1 path)
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
 loopBodyChoice Core.MergeMode.always:
-insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
+insertLoopInvAssert_invariant_loop_0_0: ✅ pass
 inLoop: ❌ fail
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
 unboundChoice Core.MergeMode.never:
 a2: ❌ fail
 unboundChoice Core.MergeMode.always:
@@ -560,28 +550,23 @@ cfgFailure, symexec incremental:
   pos: ❓ unknown (counterexample not confirmed)
 lemmaNamedCheck, wp:
   L: ❌ fail
-  insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
-  insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
+  insertLoopInvAssert_invariant_loop_0_0: ✅ pass
   L: ❓ unknown (counterexample not confirmed)
 lemmaNamedCheck, symexec per-path:
   L: ❌ fail
-  insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
-  insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
+  insertLoopInvAssert_invariant_loop_0_0: ✅ pass
   L: ❓ unknown (counterexample not confirmed)
 lemmaNamedCheck, symexec merged:
   L: ❌ fail
-  insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
-  insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
+  insertLoopInvAssert_invariant_loop_0_0: ✅ pass
   L: ❓ unknown (counterexample not confirmed)
 lemmaNamedCheck, symexec merge-above:1:
   L: ❌ fail
-  insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
-  insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
+  insertLoopInvAssert_invariant_loop_0_0: ✅ pass
   L: ❓ unknown (counterexample not confirmed)
 lemmaNamedCheck, symexec incremental:
   L: ❌ fail
-  insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass
-  insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass
+  insertLoopInvAssert_invariant_loop_0_0: ✅ pass
   L: ❓ unknown (counterexample not confirmed)
 lemmaLikeCFGCheck, wp:
   error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
@@ -757,7 +742,9 @@ and exactly its metadata is declared and one check of the explorer's output has 
 (`Core.symExecLemmaCheck?`). The same holds when the postconditions' metadata collide
 (`collidePosts`) and when a postcondition's metadata holds an entry the explorer strips
 (`oddPosts`); when the lemma's metadata collides with the postconditions' too, no target is
-taken for the lemma (`collideAll`). -/
+taken for the lemma (`collideAll`). A check is reported by its label and its metadata without the
+explorer's entries, so in `oddPosts` and `collideAll` the three checks are one line, and that line
+keeps the outcome of each: the lemma's failure, or the postconditions' unknowns. -/
 
 private def lemmaAndPosts :=
 #strata
@@ -852,20 +839,12 @@ collidePosts, merged:
   Q: ❓ unknown (counterexample not confirmed)
   Q: ❓ unknown (counterexample not confirmed)
 oddPosts, per-path:
-  Q: ❌ fail
-  Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
+  Q: ❌ fail (fail on 1 path, unknown on 2 paths)
 oddPosts, merged:
-  Q: ❌ fail
-  Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
+  Q: ❌ fail (fail on 1 path, unknown on 2 paths)
 collideAll, per-path:
   Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
 collideAll, merged:
-  Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
   Q: ❓ unknown (counterexample not confirmed)
 -/
 #guard_msgs in

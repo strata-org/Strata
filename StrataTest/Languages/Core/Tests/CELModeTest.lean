@@ -193,13 +193,9 @@ procedure L()
 -- In bug-finding mode `gating` reports `holds` as `off` does, not as satisfiable.
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ❓ satisfiable
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ❓ unknown
+Result: ❓ unknown: entry, maintenance
 
 Obligation: holds
 Property: assert
@@ -212,13 +208,9 @@ Result: ❓ unknown
 -- Control: `off`.
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ❓ satisfiable
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ❓ unknown
+Result: ❓ unknown: entry, maintenance
 
 Obligation: holds
 Property: assert

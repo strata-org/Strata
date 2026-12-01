@@ -65,15 +65,15 @@ private def verdicts (pgm : StrataDDM.Program) (mode : CELMode) : IO Unit := do
       if r.isFailure then "fail"
       else if r.isUnknown then "unknown"
       else if r.isSuccess then "pass" else "other"
-    IO.println s!"{r.obligation.label}: {verdict}"
+    let sites := if r.callSites.isEmpty then "" else s!" ({r.callSites.length} call site)"
+    IO.println s!"{r.obligation.label}: {verdict}{sites}"
 
-/-! The `$__inline1_inner` label is the inlined copy of `callee`'s own assertion, which is
-how these runs show that the phase ran; `inner` is that assertion checked in `callee`
-itself, which the run also verifies. -/
+/-! `inner` is reported on one line for `callee`'s own assertion: its check in `callee` itself
+and the inlined copy at the call in `__main__`, whose call site the line lists, which is how
+these runs show that the phase ran. -/
 
 /--
-info: inner: fail
-$__inline1_inner: fail
+info: inner: fail (1 call site)
 direct: fail
 -/
 #guard_msgs in
@@ -81,11 +81,10 @@ direct: fail
 
 /-! Under `gating` the never-inlined `direct` lifts and keeps its failing verdict. The
 inlined copy's own counterexample is not reproduced by the direct link at the inlined
-body, so it reports as unknown. -/
+body, so that copy reads unknown; `inner`'s line still fails, from its check in `callee`. -/
 
 /--
-info: inner: fail
-$__inline1_inner: unknown
+info: inner: fail (1 call site)
 direct: fail
 -/
 #guard_msgs in

@@ -1131,41 +1131,68 @@ private def symExecMaxPaths : Nat := 10000
 
 /-- The metadata field marking a check that is the only one in the program with its label and
     metadata. The per-path results of a marked check are grouped together even without a source
-    range (`vcResultGroupKey`); for an unmarked one, label and metadata name several checks, so
+    range (`reportedCheck`); for an unmarked one, label and metadata name several checks, so
     each result is kept apart. -/
-private def onlyCheckField : MetaDataElem.Field Expression := MetaData.onlyCheck
+@[expose] def onlyCheckField : MetaDataElem.Field Expression := MetaData.onlyCheck
 
 /-- Whether `md` carries the mark (`onlyCheckField`). -/
-private def isOnlyCheck (md : MetaData Expression) : Bool :=
+@[expose] def isOnlyCheck (md : MetaData Expression) : Bool :=
   (md.findElem onlyCheckField).isSome
 
-/-- The checks (`assert`s and `cover`s) of `program`, by label and metadata: each procedure
-    body's checks and the asserts its non-free postconditions become (an abstract procedure has
-    neither: its postconditions are not checked), with how many checks share that label and
-    metadata. -/
-private def checkCounts (program : Program) : Std.HashMap String Nat :=
-  let key (label : String) (md : MetaData Expression) := s!"{label}@{repr md}"
-  let bodyKeys (body : Procedure.Body) : List String := match body with
+/-- The checks (`assert`s and `cover`s) of `program`, by label and metadata, in program order:
+    each procedure body's checks, at every depth of a structured body and in every block of a
+    CFG body, and the asserts its non-free postconditions become (an abstract procedure has
+    neither: its postconditions are not checked). -/
+@[expose] def programCheckIds (program : Program) : List (Imperative.AssertId Expression) :=
+  let bodyIds (body : Procedure.Body) : List (Imperative.AssertId Expression) := match body with
     | .structured ss _ =>
       (Statement.Statements.collectAsserts ss ++
-        Statement.Statements.collectCovers ss).map fun (l, md) => key l md
+        Statement.Statements.collectCovers ss).map fun (l, md) => ⟨l, md⟩
     | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun
-        | .cmd (.assert label _ md) | .cmd (.cover label _ md) => some (key label md)
+        | .cmd (.assert label _ md) | .cmd (.cover label _ md) => some ⟨label, md⟩
         | _ => none
     | .abstract => []
-  let keys := program.decls.flatMap fun
-    | .proc p _ => bodyKeys p.body ++
+  program.decls.flatMap fun
+    | .proc p _ => bodyIds p.body ++
         if p.body.isAbstract then [] else
         p.spec.postconditions.toList.filterMap fun (label, c) => match c.attr with
           | .Free => none
-          | _ => some (key label c.md)
+          | _ => some ⟨label, c.md⟩
     | _ => []
-  keys.foldl (fun m k => m.insert k ((m.getD k 0) + 1)) {}
+
+/-- The covers of `program`'s bodies, by label and metadata: the checks of `programCheckIds` that
+    are covers rather than assertions. -/
+def programCoverIds (program : Program) : List (Imperative.AssertId Expression) :=
+  program.decls.flatMap fun
+    | .proc p _ => match p.body with
+      | .structured ss _ => (Statement.Statements.collectCovers ss).map fun (l, md) => ⟨l, md⟩
+      | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun
+          | .cmd (.cover label _ md) => some ⟨label, md⟩
+          | _ => none
+      | .abstract => []
+    | _ => []
+
+/-- The checks of `program`'s structured bodies that follow, in their list, a statement that never
+    ends normally (`Statements.afterExitIds`): no execution reaches them. -/
+def afterExitCheckIds (program : Program) :
+    List (Imperative.AssertId Expression × Imperative.PropertyType) :=
+  program.decls.flatMap fun
+    | .proc p _ => match p.body with
+      | .structured ss _ => Statement.Statements.afterExitIds ss
+      | .cfg _ _ | .abstract => []
+    | _ => []
+
+/-- The checks of `program` (`programCheckIds`), with how many share each label and
+    metadata. -/
+private def checkCounts (program : Program) : Std.HashMap String Nat :=
+  (programCheckIds program).foldl (init := {}) fun m a =>
+    let k := s!"{a.label}@{repr a.md}"
+    m.insert k ((m.getD k 0) + 1)
 
 /-- Mark the checks of `p` that are the only ones in the program with their label and metadata
     (`onlyCheckField`, `checkCounts`), in the body and in the non-free postconditions, so the
     verifier can group the per-path results of such a check without a source range
-    (`vcResultGroupKey`). -/
+    (`reportedCheck`). -/
 private def markOnlyChecks (counts : Std.HashMap String Nat) (p : Procedure) : Procedure :=
   let mark (label : String) (md : MetaData Expression) : MetaData Expression :=
     if counts.getD s!"{label}@{repr md}" 0 == 1 then md.pushElem onlyCheckField (.switch true)
@@ -1935,6 +1962,22 @@ structure VCResult where
       counterexample is shown).
       The contents must be consistent with the outcome, if the outcome was a failure. -/
   lexprModel : LExprModel := []
+  /-- For a reported line that does not pass, the parts of its check whose results did not
+      pass, the failing ones first. Message only: no verdict reads it. -/
+  failedParts : List String := []
+  /-- For a reported line that does not pass, each part of its check that did not pass, with that
+      part's own outcome and counterexample, the failing ones first. Message only, like
+      `failedParts`. -/
+  failedPartResults : List (String × Except VCError VCOutcome × LExprModel) := []
+  /-- For a reported line, the source ranges of its results that differ from the line's own: the
+      call sites of an inlined check, which the line names by the callee's assertion. Message
+      only, like `failedParts`. -/
+  callSites : List Strata.FileRange := []
+  /-- For a reported line, the checks its results are for, each once, in first-occurrence order:
+      the line's own and those it stands for (an invariant's entry and maintenance checks, an
+      inlined copy), so that a reader naming one of those checks finds the line it is
+      reported on. Message only, like `failedParts`. -/
+  memberIds : List (Imperative.AssertId Expression) := []
   /-- The variables the solver was asked for that a non-empty `lexprModel` has no value for:
       the model is partial exactly when this is not empty. -/
   modelMissing : List String := []
@@ -2157,6 +2200,10 @@ def maskOutcome (outcome : VCOutcome) (satisfiabilityCheck validityCheck : Bool)
   else
     { outcome with satisfiabilityProperty := .unknown, validityProperty := .unknown }
 
+/-- `": part, part"` for a line that names the parts of its check that did not pass, else `""`. -/
+def VCResult.failedPartsSuffix (r : VCResult) : String :=
+  if r.failedParts.isEmpty then "" else s!": {", ".intercalate r.failedParts}"
+
 /-- Compact single-line outcome string: emoji + label
     (e.g. "✅ pass", "❌ fail"). Uses the property, check level,
     and check mode stored in the result. A counterexample the reconstruction gate did not
@@ -2172,7 +2219,7 @@ def VCResult.formatOutcome (r : VCResult) : String :=
     let suffix := o.pathSummary prop r.checkLevel r.checkMode
     let unconfirmed := if r.counterexampleNotConfirmed then s!" ({r.notConfirmedText})" else ""
     s!"{o.emoji prop r.checkLevel r.checkMode} \
-       {o.label prop r.checkLevel r.checkMode}{suffix}{unconfirmed}"
+       {o.label prop r.checkLevel r.checkMode}{suffix}{r.failedPartsSuffix}{unconfirmed}"
   | .error e => s!"🚨 {toString e}"
 
 /-- The printed form of a result. A result not checked prints its `Result:` line with
@@ -2190,13 +2237,26 @@ instance : ToFormat VCResult where
     | .error e =>
       f!"Obligation: {r.obligation.label}\nProperty: {prop}\nResult: 🚨 {toString e}"
     | .ok outcome =>
+      -- With models shown, a line whose parts did not pass lists each such part with its own
+      -- outcome and counterexample, in place of the line's one model.
       let modelFmt :=
-        if r.verbose >= .models && !r.lexprModel.isEmpty then
+        if r.verbose >= .models && !r.failedPartResults.isEmpty then
+          r.failedPartResults.foldl (init := f!"") fun acc (part, o, m) =>
+            let oFmt := match o with
+              | .ok o => f!"{o.emoji prop r.checkLevel r.checkMode} {o.label prop r.checkLevel r.checkMode}"
+              | .error e => f!"🚨 {toString e}"
+            let mFmt := if m.isEmpty then f!"" else f!"\n  Model:\n  {m}"
+            acc ++ f!"\n  {part}: {oFmt}{mFmt}"
+        else if r.verbose >= .models && !r.lexprModel.isEmpty then
           f!"\n{r.modelHeading}\n{r.lexprModel}"
         else f!""
+      -- With models shown, the call sites of an inlined check follow.
+      let modelFmt := if r.verbose >= .models && !r.callSites.isEmpty then
+          modelFmt ++ f!"\n  Called at: {", ".intercalate (r.callSites.map (toString ∘ Std.format))}"
+        else modelFmt
       f!"Obligation: {r.obligation.label}\nProperty: {prop}{condFmt}\nResult: \
         {outcome.emoji prop r.checkLevel r.checkMode} \
-        {outcome.label prop r.checkLevel r.checkMode}{modelFmt}"
+        {outcome.label prop r.checkLevel r.checkMode}{r.failedPartsSuffix}{modelFmt}"
 
 /-- Deductive-mode success: the assertion's validity is proven (`isPass`).
     Includes unreachable paths (vacuously true). For bug-finding mode,
@@ -2270,6 +2330,15 @@ def VCResult.ofNotChecked (obligation : ProofObligation Expression) (options : V
     outcome := .ok { satisfiabilityProperty := .unknown none, validityProperty := .unknown none },
     verbose := options.verbose, checkLevel := options.checkLevel, checkMode := options.checkMode,
     notChecked := some why }
+
+/-- The reason a check of the program reads not checked when the back end returned no result
+    for it and the run did not stop (`VCResult.ofNoResult`). -/
+def VCResult.noResultReason : String := "the verification back end returned no result"
+
+/-- A check the back end returned no result for although the run did not stop: a gap of the back
+    end, unlike an obligation a stopped run did not ask. -/
+def VCResult.isMissingResult (vr : VCResult) : Bool :=
+  vr.notChecked == some VCResult.noResultReason
 
 def VCResult.isUnreachable (vr : VCResult) : Bool :=
   match vr.outcome with
@@ -2368,6 +2437,15 @@ def labelReadsGated (options : VerifyOptions) (property : PropertyType) : Bool :
     gated check is a solver error, which the merged check keeps (`SMT.Result.merge`); otherwise
     the model is that of a result with a sat check. -/
 def VCResult.merge (a b : VCResult) : VCResult :=
+  -- Two lines can share a call site, so the merged list drops repeats. Their member ids cannot
+  -- repeat: each check reaches exactly one line before the merge. These message fields combine
+  -- whichever outcome the line keeps.
+  { mergeOutcome a b with
+    callSites := (a.callSites ++ b.callSites).eraseDups
+    memberIds := a.memberIds ++ b.memberIds }
+where
+  /-- The merged line before its call sites and member ids are combined. -/
+  mergeOutcome (a b : VCResult) : VCResult :=
   match a.outcome, b.outcome with
   | .error _, _ => a  -- preserve errors
   | _, .error _ => b
@@ -2420,46 +2498,426 @@ def VCResult.merge (a b : VCResult) : VCResult :=
                else none
              probeTable := selected.probeTable }
 
-/-- The grouping key of a `VCResult` (`mergeByAssertion`). A result with a source range is keyed
-    by its display label (property summary, else label), its primary `FileRange` and the related
-    `FileRange`s (from inlining). A range-less result is keyed by its check's label and metadata
-    when the check is marked as the only one with them (`isOnlyCheck`), so its per-path results
-    are grouped, and otherwise by a key of its own (`uid`, then incremented), so it is merged
-    with no other result. -/
-private def vcResultGroupKey (r : VCResult) (uid : Nat) : String × Nat :=
-  let displayLabel := r.obligation.metadata.getPropertySummary.getD r.obligation.label
-  let md := r.obligation.metadata
-  let noRange : String × Nat :=
-    if isOnlyCheck md then (s!"{r.obligation.label}@{repr (MetaData.withoutVarsAt md)}", uid)
-    else (s!"{displayLabel}@__unique_{uid}", uid + 1)
-  match Imperative.getFileRange r.obligation.metadata with
-  | some fr =>
-    if fr.range.isNone then noRange
-    else
-      let related := Imperative.getRelatedFileRanges r.obligation.metadata
-      let relatedKey := related.foldl (fun acc r => s!"{acc}+{repr r}") ""
-      (s!"{displayLabel}@{repr fr}{relatedKey}", uid)
-  | none => noRange
+/-- **The assertions of `p` as written, each by its label and metadata**, the ones a reported
+    line can stand for (`reportedCheck`): the declared lemmas, then the assertions and loop
+    invariants of each procedure's structured body (`Statements.collectAssertIds`), in program
+    order. A CFG body gives none. -/
+@[expose] def writtenCheckIds (p : Program) : List (String × Imperative.MetaData Expression) :=
+  p.decls.flatMap fun
+    | .lemma l md => [(l.name, md)]
+    | .proc q _ => match q.body with
+      | .structured ss _ => (Statements.collectAssertIds ss).map fun a => (a.label, a.md)
+      | .cfg _ _ | .abstract => []
+    | _ => []
 
-/-- Merge the `VCResults` of the same check (same key, `vcResultGroupKey`): its source location
-    and related locations from inlining, or, for a range-less result of a check marked as the
-    only one with its label and metadata (`isOnlyCheck`), those. Any other range-less result
-    gets its own key and is merged with no other. Outcomes are merged at the `VCOutcome` level:
-    if a proposition is sat on any path, the merged result is sat. Preserves first-occurrence
-    order. -/
-def VCResults.mergeByAssertion (rs : VCResults) : VCResults :=
-  let (resultsByKey, order, _) := rs.foldl
-    (init := (Std.HashMap.emptyWithCapacity (α := String) (β := VCResult),
-              (#[] : Array String),
-              (0 : Nat)))
-    fun (resultsByKey, order, uid) r =>
-      let (k, uid) := vcResultGroupKey r uid
-      match resultsByKey.get? k with
-      | some existing =>
-        (resultsByKey.insert k (existing.merge r), order, uid)
-      | none =>
-        (resultsByKey.insert k r, order.push k, uid)
-  order.filterMap fun k => resultsByKey.get? k
+/-- **The assertion of the input program a result is for**: the obligation's assertion traced
+    back through the phases' `origin`s, last phase first (`.ok`), or, when a phase generated it,
+    the check it is reported under (`.error`). -/
+@[expose] def originalAssert (phases : List AbstractedPhase) (a : Imperative.AssertId Expression) :
+    Except (Imperative.AssertId Expression) (Imperative.AssertId Expression) :=
+  phases.foldr (init := .ok a) fun p acc =>
+    match acc, p.origin with
+    | .error c, _ => .error c
+    | .ok b, none => .ok b
+    | .ok b, some o =>
+      match o b with
+      | .same => .ok b
+      | .of c => .ok c
+      | .generated c => .error c
+
+instance : DecidableEq (Imperative.AssertId Expression) := fun a b =>
+  decidable_of_iff (a.label = b.label ∧ a.md = b.md) (by cases a; cases b; simp)
+
+/-- The assertion a result is for: its obligation's label and metadata, without the entries
+    that name model keys (`MetaData.withoutVarsAt`), which differ between one check's paths. -/
+@[expose] def VCResult.assertId (r : VCResult) : Imperative.AssertId Expression :=
+  ⟨r.obligation.label, MetaData.withoutVarsAt r.obligation.metadata⟩
+
+/-- **What a reported line stands for**, by label and metadata:
+    - `written a`: the assertion `a` of the input program, the only one there with that label and
+      metadata. Every result traced back to it shares its line.
+    - `generated a`: a check a phase generated (`AssertOrigin.generated`), under the label and
+      metadata `a` the phase gives it, whatever its source range. Its results share a line only
+      with results the phases generated under `a`, never with a check of the input. Two checks a
+      phase generates under one `a` would share a line, which passes only if both do; the shipped
+      maps give distinct checks distinct labels (a loop's number and an invariant's index, a call
+      site's fresh label).
+    - `own a`: a check with a source range, or marked as the only one with its label and metadata
+      (`isOnlyCheck`), whose traced-back origin is not an assertion of the input or names several
+      of its checks. Its results share a line with the other such results at that label and
+      metadata, never with an assertion of the input.
+    - `apart a i`: any other check, so its label and metadata need not name one check. The
+      `i`-th result has a line of its own. -/
+inductive ReportedCheck where
+  | written (a : Imperative.AssertId Expression)
+  | generated (a : Imperative.AssertId Expression)
+  | own (a : Imperative.AssertId Expression)
+  | apart (a : Imperative.AssertId Expression) (i : Nat)
+  deriving DecidableEq
+
+/-- Whether `md` carries a source range. -/
+@[expose] def hasSourceRange (md : Imperative.MetaData Expression) : Bool :=
+  match Imperative.getFileRange md with
+  | some fr => !fr.range.isNone
+  | none => false
+
+/-- The line the `i`-th result `r` is reported on, given, for a result's id, the assertion of
+    the input program it names (`written`, which `writtenMatch` defines).
+    A result a map calls generated but that is, by its own label and metadata, an assertion of
+    the input is reported on that assertion's line. -/
+@[expose] def reportedCheckWith (phases : List AbstractedPhase)
+    (written : Imperative.AssertId Expression → Option (Imperative.AssertId Expression))
+    (isWritten writtenTwice : Imperative.AssertId Expression → Bool)
+    (p : VCResult × Nat) : ReportedCheck :=
+  let a : Imperative.AssertId Expression := p.1.assertId
+  -- Here no written check matches the result alone. A check whose id is itself written (one
+  -- written twice, or sharing its check with a marked twin) keeps one line for all its results
+  -- (`own`), even without a source range, so a pass on one path never prints apart from a
+  -- failure on another. A cover written twice (`writtenTwice`) does not: merging covers passes
+  -- when any member is satisfied, so one copy could hide the other's failure. Each of its results
+  -- keeps a line of its own (`apart`), which can only report a failure too many. A cover written
+  -- once has only its own paths on its line, where passing when any path is satisfied is right.
+  let notWritten (c : Imperative.AssertId Expression) : ReportedCheck :=
+    if writtenTwice c && p.1.obligation.property == .cover then .apart c p.2
+    else if hasSourceRange c.md || isOnlyCheck c.md || isWritten c then .own c
+    else .apart c p.2
+  match originalAssert phases a with
+  | .ok b =>
+    -- A copy of a cover under another label (an inlined copy, traced back to the callee's cover)
+    -- keeps a line of its own, as a cover written twice does: merging covers passes when any
+    -- member is satisfied, so the callee's own result could hide a copy failing at its call site.
+    if p.1.obligation.property == .cover && b.label != a.label then
+      match written a with
+      | some w => .written w
+      | none => notWritten a
+    else match written b with
+    | some w => .written w
+    | none => notWritten b
+  | .error c => match written a with
+    | some w => .written w
+    | none => .generated c
+
+/-- **The written check an id names**: the one id of `ids` that names the same check
+    (`AssertId.sameCheck`: its message-only metadata erased), and `none` when no id or more than
+    one does. Two written ids with the same erasure (one carrying `MetaData.onlyCheck`, one not)
+    are told apart by no result, so neither names a result's line: each such result keeps a line
+    of its own, and no pass of one is filed on the other. -/
+@[expose] def writtenMatch (ids : List (Imperative.AssertId Expression))
+    (x : Imperative.AssertId Expression) : Option (Imperative.AssertId Expression) :=
+  match ids.filter (·.eraseMessageOnly == x.eraseMessageOnly) with
+  | [w] => some w
+  | _ => none
+
+/-- Whether another id of `ids` names the same check as `a` (`writtenMatch` is then `none`). -/
+@[expose] def sharesCheck (ids : List (Imperative.AssertId Expression))
+    (a : Imperative.AssertId Expression) : Bool :=
+  1 < (ids.filter (·.eraseMessageOnly == a.eraseMessageOnly)).length
+
+/-- A result under the id `a`, of kind `property`, with `outcome`, for a check the back end gave
+    no result of its own. -/
+@[expose] def resultFor (a : Imperative.AssertId Expression) (property : Imperative.PropertyType)
+    (outcome : VCOutcome) : VCResult :=
+  { obligation := { label := a.label, property, assumptions := [],
+                    obligation := .true (ExprSourceLoc.synthesized "verifier"), metadata := a.md }
+    outcome := .ok outcome }
+
+/-- An unknown result under the id `a`, of kind `property`: its line merges it with any other
+    result of the same check, so such a line is never a pass. -/
+@[expose] def unknownResultFor (a : Imperative.AssertId Expression)
+    (property : Imperative.PropertyType := .assert) : VCResult :=
+  resultFor a property { satisfiabilityProperty := .unknown none, validityProperty := .unknown none }
+
+/-- The result of a check of the program the back end returned none for, under the id `a`, of
+    kind `property`: not checked (`VCResult.ofNotChecked`), so neither a pass nor a failure. Under
+    `stopOnFirstError` the run stopped, after `stoppedAt` when it is known; otherwise the back end
+    gave it no result. -/
+@[expose] def VCResult.ofNoResult (a : Imperative.AssertId Expression)
+    (property : Imperative.PropertyType) (options : VerifyOptions) (stoppedAt : Option String) :
+    VCResult :=
+  let r := VCResult.ofNotChecked (unknownResultFor a property).obligation options stoppedAt
+  if options.stopOnFirstError then r
+  else { r with notChecked := some VCResult.noResultReason }
+
+/-- The result of a check no execution reaches (`afterExitCheckIds`), of kind `property`, the
+    way symbolic evaluation reports a dead branch: each check the run asks for
+    (`satisfiabilityCheck`, `validityCheck`, from `checksFor`) is unsatisfiable, and one it does
+    not ask for is unknown. So an assertion passes, and reads unreachable only when the run also
+    checks satisfiability; a cover fails. Deductive mode only: bug-finding mode reports no line
+    for such a check. -/
+@[expose] def unreachableResultFor (a : Imperative.AssertId Expression)
+    (property : Imperative.PropertyType) (satisfiabilityCheck validityCheck : Bool) : VCResult :=
+  resultFor a property
+    { satisfiabilityProperty := if satisfiabilityCheck then .unsat else .unknown none
+      validityProperty := if validityCheck then .unsat else .unknown none }
+
+/-- **The result of an assertion a phase removed** (`AbstractedPhase.dropped`), under its id:
+    proved. A phase's preservation theorem, where it has one, states that the input's assertions
+    hold whenever the output's do, at every id, so it covers the assertions the phase removes; for
+    a phase without one, the removal is trusted as its kept assertions are. No phase removes
+    assertions this way yet. Its reachability is not checked. -/
+@[expose] def droppedResult (a : Imperative.AssertId Expression) : VCResult :=
+  resultFor a .assert { satisfiabilityProperty := .unknown none, validityProperty := .unsat }
+
+/-- `reportedCheckWith` matching results to the written ids `ids` (`writtenMatch`). -/
+@[expose] def reportedCheck (phases : List AbstractedPhase) (ids : List (Imperative.AssertId Expression))
+    (p : VCResult × Nat) : ReportedCheck :=
+  reportedCheckWith phases (writtenMatch ids) (ids.contains ·) (1 < ids.count ·) p
+
+/-- The assertion a line names. -/
+@[expose] def ReportedCheck.assertId : ReportedCheck → Imperative.AssertId Expression
+  | .written a | .generated a | .own a | .apart a _ => a
+
+/-- A hash of metadata from each element's field and value: expressions by their structure
+    (`LExpr.hashExpr`, which leaves out their own metadata), synthesized origins alike. Equal
+    metadata hash alike. -/
+def metaDataHash (md : Imperative.MetaData Expression) : UInt64 :=
+  md.foldl (init := hash md.size) fun h e =>
+    let f : UInt64 := match e.fld with
+      | .label l => hash l
+      | .var v => hash v
+    let v : UInt64 := match e.value with
+      | .msg m => hash m
+      | .switch b => hash b
+      | .provenance (.loc uri range) => hash (Strata.FileRange.mk uri range)
+      | .provenance (.synthesized _) => 1
+      | .generatedBy p => hash p
+      | .expr e => Lambda.LExpr.hashExpr e
+    mixHash h (mixHash f v)
+
+/-- An id hashed by its label and metadata (`metaDataHash`): equal ids hash alike, and ids that
+    share a label but are written at different places land in different buckets. -/
+instance : Hashable (Imperative.AssertId Expression) :=
+  ⟨fun a => mixHash (hash a.label) (metaDataHash a.md)⟩
+
+/-- A line hashed by the id it names (`ReportedCheck.assertId`). -/
+instance : Hashable ReportedCheck := ⟨fun k => hash k.assertId⟩
+
+/-- Whether a line stands for a check of the input program or one a phase generated, as
+    opposed to one no origin map accounts for (`own`, `apart`). -/
+@[expose] def ReportedCheck.isAttributed : ReportedCheck → Bool
+  | .written _ | .generated _ => Bool.true
+  | .own _ | .apart _ _ => Bool.false
+
+/-- **The checks a coverage check asks a result of**: the input program's lemmas and its
+    procedures' checks (`programCheckIds`: asserts and covers at every depth, CFG blocks
+    included, and non-free postconditions), by label and metadata. Loop invariants are not
+    listed: their checks are generated (`InsertLoopInvariantAsserts`' origin map). -/
+@[expose] def reportedCheckIds (p : Program) : List (Imperative.AssertId Expression) :=
+  p.decls.filterMap (fun
+    | .lemma l md => some ⟨l.name, md⟩
+    | _ => none) ++ programCheckIds p
+
+/-- **Every check of the program has a result, and every result is accounted for**, on the
+    results before they are grouped: each id of `ids` has a result reported on its line
+    (`reportedCheck` gives `written a`), and every result traces back to a check of the input
+    or to one a phase generated (`ReportedCheck.isAttributed`).
+    When two ids of `ids` name the same check (`sharesCheck`), `repeatsCovered` applies: an id
+    the program writes twice exactly cannot be told apart from its copy, so it asks none of its
+    results; an id written once but sharing its check with another (one carrying
+    `MetaData.onlyCheck`) needs a result under its own id, on a line of its own. Every result is
+    still reported, and a line merges only results of one id, so a pass of one never hides a
+    failure of the other. -/
+@[expose] def VCResults.coversOrigins (phases : List AbstractedPhase)
+    (ids : List (Imperative.AssertId Expression)) (rs : VCResults) : Bool :=
+  let keys := rs.toList.zipIdx.map (reportedCheck phases ids)
+  if (ids.map (·.eraseMessageOnly)).Nodup then
+    ids.all (fun a => keys.contains (.written a)) && keys.all (·.isAttributed)
+  else repeatsCovered ids keys
+where
+  /-- Coverage when two ids of `ids` name the same check. -/
+  repeatsCovered (ids : List (Imperative.AssertId Expression)) (keys : List ReportedCheck) :
+      Bool :=
+    ids.all (fun a => 1 < ids.count a || keys.contains (.written a) ||
+        (sharesCheck ids a && keys.any (·.assertId == a))) &&
+      keys.all (fun k => k.isAttributed || sharesCheck ids k.assertId)
+
+/-- The written ids `ids`, indexed once for lookups in hash maps keyed by the ids themselves:
+    `byCheck` maps each id with its message-only metadata erased to how many ids of `ids` name
+    that check and the first of them, and `byExact` maps each id to how many times `ids` lists it.
+    The lookups agree with `writtenMatch`, `sharesCheck`, `List.contains` and `List.count` on
+    `ids`. -/
+structure WrittenIndex where
+  byCheck : Std.HashMap (Imperative.AssertId Expression) (Nat × Imperative.AssertId Expression)
+  byExact : Std.HashMap (Imperative.AssertId Expression) Nat
+
+/-- The index of `ids` (`WrittenIndex`). -/
+def WrittenIndex.of (ids : List (Imperative.AssertId Expression)) : WrittenIndex where
+  byCheck := ids.foldl (init := {}) fun m a =>
+    let e := a.eraseMessageOnly
+    m.insert e (match m.get? e with | some (n, w) => (n + 1, w) | none => (1, a))
+  byExact := ids.foldl (fun m a => m.insert a (m.getD a 0 + 1)) {}
+
+/-- `writtenMatch ids`, by one lookup. -/
+def WrittenIndex.written (ix : WrittenIndex) (x : Imperative.AssertId Expression) :
+    Option (Imperative.AssertId Expression) :=
+  match ix.byCheck.get? x.eraseMessageOnly with
+  | some (1, w) => some w
+  | _ => none
+
+/-- How many times `ids` lists `a` (`List.count`). -/
+def WrittenIndex.count (ix : WrittenIndex) (a : Imperative.AssertId Expression) : Nat :=
+  ix.byExact.getD a 0
+
+/-- `sharesCheck ids a`, by one lookup. -/
+def WrittenIndex.sharesCheck (ix : WrittenIndex) (a : Imperative.AssertId Expression) : Bool :=
+  1 < ((ix.byCheck.get? a.eraseMessageOnly).map (·.1)).getD 0
+
+/-- `reportedCheck phases ids`, with the lookups of the index of `ids`. -/
+def WrittenIndex.reportedCheck (ix : WrittenIndex) (phases : List AbstractedPhase)
+    (p : VCResult × Nat) : ReportedCheck :=
+  reportedCheckWith phases ix.written (ix.byExact.contains ·) (1 < ix.count ·) p
+
+/-- **The checks of the program with no result traced back to them**: each id `ids` names once
+    (an id written twice exactly is not checked, `coversOrigins`) with no result on its line, or,
+    for an id that shares its check with another (`sharesCheck`), none under its own id. The ids
+    and the results' lines are looked up in hash sets, so this is linear in the program's checks
+    and the results. -/
+@[expose] def VCResults.missingChecks (phases : List AbstractedPhase)
+    (ids : List (Imperative.AssertId Expression)) (rs : VCResults) :
+    List (Imperative.AssertId Expression) :=
+  let ix := WrittenIndex.of ids
+  let keys := rs.toList.zipIdx.map (ix.reportedCheck phases)
+  let onLines : Std.HashSet (Imperative.AssertId Expression) :=
+    keys.foldl (init := {}) fun s k => match k with
+      | .written a => s.insert a
+      | _ => s
+  let underOwnId : Std.HashSet (Imperative.AssertId Expression) :=
+    keys.foldl (init := {}) fun s k => s.insert k.assertId
+  ids.filter fun a => ix.count a ≤ 1 && !onLines.contains a &&
+    !(ix.sharesCheck a && underOwnId.contains a)
+
+/-- What `coversOrigins` finds missing, for its failure message: the checks of the program with
+    no result traced back to them, and the results no check of the input or of a phase accounts
+    for, each by label. -/
+def VCResults.originGaps (phases : List AbstractedPhase)
+    (ids : List (Imperative.AssertId Expression)) (rs : VCResults) : List String :=
+  let keys := rs.toList.zipIdx.map (reportedCheck phases ids)
+  let copies (a : Imperative.AssertId Expression) := ids.count a
+  (VCResults.missingChecks phases ids rs).map (s!"no result for {·.label}") ++
+    (keys.filter (fun k => !k.isAttributed && copies k.assertId ≤ 1 && !sharesCheck ids k.assertId)).map
+      (s!"unattributed result {·.assertId.label}")
+
+/-- Whether the phases filter procedures: one is named as `filterProceduresPipelinePhase`'s
+    (`filterProcedures`), the phase `Core.verify` adds for `proceduresToVerify` when it builds its
+    own pipeline. -/
+@[expose] def filtersProcedures (phases : List AbstractedPhase) : Bool :=
+  phases.any (·.name == "filterProcedures")
+
+/-- The parts (`AbstractedPhase.partOf`) of the members of a line that did not pass, the failing
+    ones first, each once. -/
+def failedPartsOf (phases : List AbstractedPhase) (members : List VCResult) : List String :=
+  let part (r : VCResult) := phases.findSome? (·.partOf r.obligation.label)
+  let notPassing := members.filter (!·.isSuccess)
+  ((notPassing.filter (·.isFailure)).filterMap part ++
+    (notPassing.filter (!·.isFailure)).filterMap part).eraseDups
+
+/-- The parts of the members of a line that did not pass, each with its own outcome and model,
+    the failing ones first. -/
+def failedPartResultsOf (phases : List AbstractedPhase) (members : List VCResult) :
+    List (String × Except VCError VCOutcome × LExprModel) :=
+  let part (r : VCResult) := phases.findSome? (·.partOf r.obligation.label)
+  let notPassing := members.filter (!·.isSuccess)
+  ((notPassing.filter (·.isFailure)) ++ (notPassing.filter (!·.isFailure))).filterMap fun r =>
+    (part r).map fun p => (p, r.outcome, r.lexprModel)
+
+/-- `v`, the merge of the results `members` of distinct checks reported on one line, keeping in
+    bug-finding mode a member that does not succeed. In deductive mode the merge already fails
+    when a member fails (validity `sat` dominates). In bug-finding mode it succeeds when some
+    member is satisfiable (`bugFindingSuccess`), so a member that is always false
+    (`bugFindingFailure`), or one that is inconclusive, would be hidden by a satisfiable one: the
+    line then reports that member's outcome and model instead, the first definite failure's, else
+    the first other member's that does not succeed. -/
+def VCResult.keepBugFindingFailure (v : VCResult) (members : List VCResult) : VCResult :=
+  if v.checkMode matches .deductive | .deductiveAssumingSatisfiablePaths then v
+  else if v.isBugFindingFailure then v
+  else
+    let kept := (members.find? (·.isBugFindingFailure)).orElse fun _ =>
+      if v.isBugFindingSuccess then members.find? (!·.isBugFindingSuccess) else none
+    match kept with
+    | some m => { v with outcome := m.outcome, lexprModel := m.lexprModel,
+                         modelMissing := m.modelMissing, checkModelMissing := m.checkModelMissing,
+                         checkModels := m.checkModels, reconstruction := m.reconstruction }
+    | none => v
+
+/-- The results with the same displayed message (property summary, else label), the same kind
+    (assert or cover) and the same place in the source (range and related ranges) merged into
+    one, in first-occurrence order (`VCResult.merge`, which passes only if each does, and
+    `keepBugFindingFailure`, so that in bug-finding mode a definite failure of one is kept). A
+    front end's translation can emit one source check as several Core assertions, each with a
+    label of its own, at the same place. That step runs before Core's pipeline, so no phase's
+    origin map ties those assertions together, and the verifier reports each on its own line
+    (`VCResults.groupByOrigin`); this reports them once, as their one diagnostic. Results with
+    different messages, kinds or places stay apart, so a failing check never joins another's
+    passing diagnostic, and a cover never joins an assertion; so do results with no source
+    range. The results are indexed by message, kind and place in a hash map, so this is linear in
+    the results. -/
+def VCResults.mergeSameDisplay (rs : VCResults) : VCResults :=
+  let key (r : VCResult) := (r.obligation.metadata.getPropertySummary.getD r.obligation.label,
+    r.obligation.property == .cover)
+  -- Where a result is in the source: its range and the related ranges inlining adds. Other
+  -- metadata (the mark of a generated check, a property type) does not name another check.
+  let place (r : VCResult) : Option Strata.FileRange × Array Strata.FileRange :=
+    (Imperative.getFileRange r.obligation.metadata,
+      Imperative.getRelatedFileRanges r.obligation.metadata)
+  let (_, groups) := rs.foldl (init := (({} : Std.HashMap
+        ((String × Bool) × (Option Strata.FileRange × Array Strata.FileRange)) Nat),
+        (#[] : Array (Array VCResult))))
+    fun (index, groups) r =>
+      -- A result with no source range names no place in the source, so two of them are not
+      -- known to be one source check: each keeps a line of its own.
+      if !hasSourceRange r.obligation.metadata then (index, groups.push #[r]) else
+      let k := (key r, place r)
+      match index.get? k with
+      | some i => (index, groups.modify i (·.push r))
+      | none => (index.insert k groups.size, groups.push #[r])
+  groups.filterMap fun ms => match ms.toList with
+    | [] => none
+    | r :: more => some ((more.foldl VCResult.merge r).keepBugFindingFailure (r :: more))
+
+/-- The source ranges of the members of a line that differ from the line's own range (`md`'s),
+    each once, in first-occurrence order: where an inlined copy of the line's check was called. -/
+def callSitesOf (md : Imperative.MetaData Expression) (members : List VCResult) :
+    List Strata.FileRange :=
+  let own := Imperative.getFileRange md
+  (members.filterMap fun r => Imperative.getFileRange r.obligation.metadata).eraseDups.filter
+    (some · != own)
+
+/-- **Results grouped by the line they are reported on** (`reportedCheck`), in first-occurrence
+    order: each line is its members merged (`VCResult.merge`, which passes only if every member
+    does), named by the line's assertion. -/
+@[expose] def VCResults.groupByOrigin (phases : List AbstractedPhase)
+    (ids : List (Imperative.AssertId Expression)) (rs : VCResults) : VCResults :=
+  -- The ids are counted once (`WrittenIndex`) and the results are grouped in one pass. Both are
+  -- keyed by the ids and lines themselves, so two different ones never share an entry.
+  let ix := WrittenIndex.of ids
+  let (_, groups) := rs.toList.zipIdx.foldl
+    (init := ((({} : Std.HashMap ReportedCheck Nat)), (#[] : Array (ReportedCheck × Array VCResult))))
+    fun (index, groups) p =>
+      let k := ix.reportedCheck phases p
+      match index.get? k with
+      | some i => (index, groups.modify i fun (k, ms) => (k, ms.push p.1))
+      | none => (index.insert k groups.size, groups.push (k, #[p.1]))
+  (groups.toList.filterMap fun (k, ms) =>
+    match ms.toList with
+    | [] => none
+    | r :: more =>
+      -- Members reported under another id than the line's (an invariant's parts, inlined
+      -- copies), and the members of an id the program writes more than once (two assertions with
+      -- the same label and metadata), are distinct checks, so a definite failure of one is kept
+      -- in bug-finding mode. The paths of one check written once are merged together.
+      let distinct := (r :: more).filter fun m =>
+        m.assertId != k.assertId || 1 < ix.count k.assertId
+      let v := (more.foldl VCResult.merge r).keepBugFindingFailure distinct
+      some { v with
+        obligation := { v.obligation with label := k.assertId.label, metadata := k.assertId.md }
+        -- Only a member reported under another id than its own is a part of the line's check:
+        -- an assertion reported on its own line is not named as a part of it.
+        failedParts := if v.isSuccess then [] else
+          failedPartsOf phases ((r :: more).filter (·.assertId != k.assertId))
+        failedPartResults := if v.isSuccess then [] else
+          failedPartResultsOf phases ((r :: more).filter (·.assertId != k.assertId))
+        callSites := callSitesOf k.assertId.md (r :: more)
+        memberIds := ((r :: more).map (·.assertId)).eraseDups }).toArray
 
 /-- The counterexample a pair of check results carries: the satisfiability check's model first,
     then the validity check's, a candidate model from `unknown` counting too. -/
@@ -4407,6 +4865,14 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
   -- prints under `--vcgen uwp`, given back to `--phases`, runs `uwp`.
   spelling := if vcMode == .uwp then "passiveVC:uwp" else "passiveVC:usp"
   phase.validationPrefixes := [PassiveVCGen.joinResetLabel]
+  -- Each check of its output is a check of its input with entries added for counterexamples
+  -- (the incarnation of each variable, `PassiveVCGen.varAtPrefix`, and the source procedure,
+  -- `PassiveVC.sourceProcKey`): with those erased, it is the check of the input.
+  phase.origin := some fun a =>
+    let added : Imperative.MetaDataElem Expression → Bool := fun e => match e.fld with
+      | .label l => l.startsWith PassiveVCGen.varAtPrefix || l == PassiveVC.sourceProcKey
+      | .var _ => false
+    if a.md.any added then .of ⟨a.label, a.md.filter (!added ·)⟩ else .same
   -- A result resting on a reset at a join (a variable written different lambdas
   -- on different paths) is not about the program, so it is not reported as definite.
   phase.getValidation obligation :=
@@ -7524,6 +7990,23 @@ def VCResults.flagUnprovedTermination (mode : CELMode) (p : Program) (rs : VCRes
       { r with liftDemotion := some recTerminationDemotion }
     else r
 
+/-- The labels of the obligations among `obligations` that `labels` asks for, as the back end
+    filters them (`VerifyOptions.obligationsToVerify`): every obligation reported on a line
+    (`groupByOrigin`) that `labels` names, by the line's label or by the label of one of its
+    obligations. A line is reported only with all its obligations, so a line that stands for an
+    invariant's entry and maintenance checks, or for a callee's inlined copies, is not reported
+    from one of them. -/
+def reportedLabelFilter (phases : List AbstractedPhase)
+    (ids : List (String × Imperative.MetaData Expression)) (options : VerifyOptions)
+    (labels : List String) (obligations : ProofObligations Expression) : List String :=
+  let ix := WrittenIndex.of (ids.map fun (l, md) => ⟨l, md⟩)
+  let lines := obligations.toList.zipIdx.map fun (ob, i) =>
+    (ob.label, (ix.reportedCheck phases (VCResult.ofNotChecked ob options none, i)).assertId)
+  let asked : Std.HashSet (Imperative.AssertId Expression) := lines.foldl (init := {})
+    fun s (l, line) => if labels.contains l || labels.contains line.label then s.insert line else s
+  labels ++ (lines.filterMap fun (l, line) =>
+    if asked.contains line && !labels.contains l then some l else none)
+
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
 `solver` when given and otherwise one obligation at a time. `Core.verify` chooses
@@ -7615,14 +8098,14 @@ def verifyPipeline (program : Program)
   -- The phases up to type checking run without carriers, so the lift's chain ends at the
   -- program type checking returns (`tcProgram`), on which a counterexample is confirmed.
   let (tcPhases, linkedPhases) := splitAfterTypeCheck pipelinePhases
-  let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, tcState) ←
+  let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, tcState, dropped) ←
       pctx.withPhase "programTransformations" do
-    let (tcProg, tcState, _, tcInputs) ←
+    let (tcProg, tcState, _, tcInputs, tcDropped) ←
       runTransformsRecording false program tcPhases
         (initState := { Transform.CoreTransformState.emp with factory := initFactory })
         (pipelineCtx := some pctx)
         (keepAllFilesPrefix := options.keepAllFilesPrefix)
-    let (prog, state, links, inputs) ←
+    let (prog, state, links, inputs, dropped) ←
       runTransformsRecording options.liftsCounterexamples tcProg linkedPhases
         (initState := tcState)
         (pipelineCtx := some pctx)
@@ -7636,7 +8119,8 @@ def verifyPipeline (program : Program)
     if options.verbose >= .normal then
       for w in state.warnings do
         IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.eprintln s!"[warning] {w.message}")
-    pure (prog, state.factory, state.statistics, links, tcInputs ++ inputs, tcProg, tcState)
+    pure (prog, state.factory, state.statistics, links, tcInputs ++ inputs, tcProg, tcState,
+      tcDropped ++ dropped)
   -- A phase that validates models against its input gets the input it was given.
   let phases := pipelinePhases.zipIdx.map fun (p, i) =>
     match inputs.lookup i with
@@ -7667,6 +8151,14 @@ def verifyPipeline (program : Program)
       -- `unknown`; under `gating` by none here (the phases' validation is applied after the
       -- lift, below: `VCResult.applyGatingPhases`).
       let validating := options.effectiveCELMode != .gating
+      -- `obligationsToVerify` names lines as they are reported: an obligation is discharged when
+      -- the filter lists its own label or the label of the line it is reported on.
+      let options := match options.obligationsToVerify with
+        | none => options
+        | some labels =>
+          { options with obligationsToVerify := some (reportedLabelFilter
+              (externalPhases ++ phases) (writtenCheckIds program) options labels
+              ((obligationsOf oblProgram factory).toOption.getD #[])) }
       let coreSMTSolver := solver.getD (mkDefaultCoreSMTSolver options counter tempDir
         axiomCache? axiomNames (axiomProgram := program) (mkDischarge := mkDischarge) pctx)
       let (results, stats) ← coreSMTSolver factory oblProgram
@@ -7678,7 +8170,78 @@ def verifyPipeline (program : Program)
   let allStats := VCss.foldl (fun acc (_, s) => acc.merge s) allStats
   if profile then
     let _ ← (IO.println allStats.format |>.toBaseIO)
-  let results : VCResults := (VCss.map (·.fst)).toArray.flatten
+  -- An assertion a phase removed has no result of its own: it is reported from the phase's
+  -- entry (`AbstractedPhase.dropped`, `droppedResult`).
+  -- A result the verifier makes for a check is read in the run's mode and level, as the back
+  -- end's are.
+  let ofRun (r : VCResult) : VCResult :=
+    { r with verbose := options.verbose, checkLevel := options.checkLevel,
+             checkMode := options.checkMode }
+  -- A check after a statement that never ends normally is reached by no execution
+  -- (`afterExitCheckIds`). Bug-finding mode reports no line for it, in every VC generator: it
+  -- flags no bug, and no run reaches it. Deductive mode reports it as passing (below).
+  let unreached := afterExitCheckIds program
+  let reportsDead := options.checkMode.isDeductive
+  let results : VCResults :=
+    (VCss.map (·.fst)).toArray.flatten ++ (dropped.map (ofRun ∘ droppedResult)).toArray
+  -- Symbolic evaluation gives a check after an `exit` a result on a path assuming
+  -- `Statement.deadAfterExitLabel`, generated checks (an invariant's maintenance at the end of a
+  -- body that always exits) included; those are the results bug-finding mode drops.
+  -- A back end that is given such a check (one written once, after a statement that never ends
+  -- normally) answers on a path no execution takes; that result is dropped too.
+  let deadIds := let counts := (programCheckIds program).foldl (init := ({} : Std.HashMap
+      (Imperative.AssertId Expression) Nat)) fun m a => m.insert a (m.getD a 0 + 1)
+    unreached.filter fun (a, _) => counts.getD a 0 ≤ 1
+  let results := if reportsDead then results
+    else results.filter fun r =>
+      -- A result's id is traced back through the Core phases' origin maps, which undo what a
+      -- phase adds to a check's metadata (the passive VC phase's counterexample entries), and
+      -- matched up to its message-only fields (`AssertId.sameCheck`: symbolic execution's
+      -- `MetaData.onlyCheck`). The front end's phases are not traced through: `program` is their
+      -- output, so its dead checks are named as they ran (an inlined copy, not its callee's
+      -- live check).
+      let traced := match originalAssert phases r.assertId with
+        | .ok b => b
+        | .error _ => r.assertId
+      !deadIds.any (·.1.sameCheck traced) && !r.obligation.assumptions.any (·.any fun
+        | .assumption l _ _ => l == Statement.deadAfterExitLabel
+        | _ => false)
+  -- Every check of the input program gets a result, so `coversOrigins` holds of what is
+  -- reported. This is skipped where some checks are expected to have none: `checkOnly` and
+  -- filtered obligations or procedures. A run stopped at its first error reports the checks it
+  -- did not ask as not checked, so it is covered too.
+  let results ←
+    if !options.checkOnly && options.obligationsToVerify.isNone &&
+        !filtersProcedures (externalPhases ++ phases) then
+      -- A check a front end's phase copied from another (an inlined copy) is reported on the
+      -- line of the check it comes from, so it asks no line of its own.
+      let ids := (reportedCheckIds program).filter fun a =>
+        match originalAssert externalPhases a with
+        | .ok b => b == a
+        | .error _ => true
+      let missing := VCResults.missingChecks (externalPhases ++ phases) ids results
+      -- A check no execution reaches gets no result under `--vcgen wp`; it is not a gap of the
+      -- back end.
+      let gaps := missing.filter fun a => !unreached.any (·.1 == a)
+      -- Under `strictCoverage`, a check with no result that some execution reaches fails the run.
+      if options.strictCoverage && !gaps.isEmpty then
+        throw (Message.fromFormat f!"❌ The verification back end did not return a result for \
+          each check of the program: \
+          {"; ".intercalate ((gaps.take 5).map (s!"no result for {·.label}"))}")
+      -- Otherwise each such check gets a result after the back end's, which keep their own: a
+      -- check no execution reaches reads as symbolic evaluation reports a dead branch, and any
+      -- other is not checked (`VCResult.ofNoResult`), so no written check reads as a pass without
+      -- a result.
+      let covers := programCoverIds program
+      let stoppedAt := results.toList.find? (!·.passes) |>.map (·.obligation.label)
+      pure (results ++ (missing.filterMap fun a => match unreached.find? (·.1 == a) with
+        | some (_, property) =>
+          if !reportsDead then none else
+          let (satisfiabilityCheck, validityCheck) := checksFor property a.md options
+          some (ofRun (unreachableResultFor a property satisfiabilityCheck validityCheck))
+        | none => some (VCResult.ofNoResult a (if covers.contains a then .cover else .assert)
+            options stoppedAt)).toArray)
+    else pure results
   -- `π` resolves callees for `.call` replay from the type-checked program, the one the lift's
   -- chain ends at, whose procedures survive `callElim` and whose bodies are annotated.
   let π : String → Option Procedure := tcProgram.findProcByString?
@@ -7892,9 +8455,13 @@ def verifyPipeline (program : Program)
           pctx).toBaseIO
       pure out
   -- No result keeps a second check, nor what it captures.
-  return (VCResults.mergeByAssertion (reported.map ({ · with probeRequery := none })))
-    |>.demoteUnprovedTermination options.effectiveCELMode program
-    |>.flagUnprovedTermination options.effectiveCELMode program
+  -- One line per assertion of the input program, traced back through the phases' origin maps
+  -- (`groupByOrigin`).
+  let grouped := VCResults.groupByOrigin (externalPhases ++ phases)
+    ((writtenCheckIds program).map fun (l, md) => ⟨l, md⟩)
+    (reported.map ({ · with probeRequery := none }))
+  return (grouped.demoteUnprovedTermination options.effectiveCELMode program).flagUnprovedTermination
+    options.effectiveCELMode program
 
 /-- Quality point of a reconstructed imperative counterexample entry. -/
 def counterexampleQuality (cex : CexA Expression Command) : String :=
@@ -8044,6 +8611,17 @@ def toMessage (vcr : Core.VCResult)
         message := message ++
           (if vcr.celMode == .gating then vcr.sourceCounterexampleSuffix else ""),
         kind := MessageKind.userError }
+
+/-- The messages for a reported line: one for each part of its check that did not pass, with that
+    part's own outcome and its name after the message (an invariant's entry and maintenance each
+    say whether they hold), or the line's own message when it names no parts. -/
+def toMessages (vcr : Core.VCResult)
+    (phases : List Core.AbstractedPhase := []) : List Message :=
+  match vcr.failedPartResults with
+  | [] => (toMessage vcr phases).toList
+  | ps => ps.filterMap fun (part, outcome, lexprModel) =>
+    (toMessage { vcr with outcome, lexprModel, failedParts := [], failedPartResults := [] }
+      phases).map fun m => { m with message := s!"{m.message} ({part})" }
 
 structure Diagnostic where
   start : Lean.Position

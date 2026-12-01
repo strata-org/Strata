@@ -53,6 +53,7 @@ def termCheckPipelinePhase : PipelinePhase where
   -- they build, `TermCheckContractTests` checks it on the programs it runs, and a rank whose
   -- instance is unknown is annotated at the callee's declared type.
   unproved := factSet![.typeAnnotated]
+  phase.origin := some (generatedByMark TermCheck.generatedMark)
   preserves_ok := by
     intro f hf hu _ _ _ hp _ _ _ hrun
     obtain ⟨_, hrun₀, rfl⟩ := Transform.recordIdentPrefixes_run hrun

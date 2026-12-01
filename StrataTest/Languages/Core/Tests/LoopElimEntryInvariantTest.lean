@@ -46,13 +46,10 @@ Obligation insertLoopInvAssert_entry_invariant_loop_0_0: failed!
 Result obtained during evaluation.
 ---
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
-Result: ❌ always false and is reachable from declaration entry
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
-Result: ✅ pass (❗unreachable in this context)
+Result: ❌ always false and is reachable from declaration entry: entry
+  entry: ❌ always false and is reachable from declaration entry
 -/
 #guard_msgs in
 #eval Core.verify falseInvariantNeverExecuted
