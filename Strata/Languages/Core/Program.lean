@@ -460,16 +460,6 @@ def Program.procNameOfBodyPtr? (p : Program) (ss : List (Stmt Expression Command
       | .cfg _ _ | .abstract => none
     | _ => none
 
-/-- The metadata field of `generatedFact`. -/
-def generatedFactField : MetaDataElem.Field Expression := .label "generatedFact"
-
-/-- Marks a program-level fact (an axiom or a `distinct` declaration) that comes from fixed text
-    independent of the user's program, such as a front end's prelude. No caller is trusted: the
-    counterexample lift does not read the mark, and counts a marked fact like a user fact
-    (`Program.factLabels`). Only Lean code sets it (`Program.markGeneratedFacts`): the Core parser
-    refuses it as an annotation (`reservedMetaDataKeys`). -/
-def generatedFact : MetaDataElem Expression := { fld := generatedFactField, value := .switch true }
-
 /-- The metadata field of `terminationMark`. -/
 def terminationObligationField : MetaDataElem.Field Expression := .label "terminationObligation"
 
@@ -489,22 +479,11 @@ def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression)
   pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
 
 /-- The annotation keys the Core parser refuses: the marks only Lean code sets
-    (`generatedFact`, `terminationMark`). -/
-def reservedMetaDataKeys : List String := ["generatedFact", "terminationObligation"]
-
-/-- `p` with every axiom and `distinct` declaration marked `generatedFact`: for a program that is
-    fixed text independent of the user's program, such as a front end's prelude. No caller is
-    trusted: the counterexample lift does not read the mark, and counts a marked fact like a user
-    fact (`Program.factLabels`). -/
-def Program.markGeneratedFacts (p : Program) : Program :=
-  { p with decls := p.decls.map fun
-    | .ax a md => .ax a (md.push generatedFact)
-    | .distinct n es md => .distinct n es (md.push generatedFact)
-    | d => d }
+    (`terminationMark`). -/
+def reservedMetaDataKeys : List String := ["terminationObligation"]
 
 /-- The names of the program-level facts a program declares, which every obligation extracted
-    from it assumes under these labels: its axioms and its `distinct` declarations, those marked
-    `generatedFact` included. -/
+    from it assumes under these labels: its axioms and its `distinct` declarations. -/
 def Program.factLabels (p : Program) : Std.HashSet String :=
   Std.HashSet.ofList <| p.decls.filterMap fun
     | .ax a _ => some a.name

@@ -66,7 +66,7 @@ Core.VCGenMode.wp: [g_gt_10_internal ✅ pass, g_eq_15_internal ❓ unknown (cou
 #eval show IO Unit from do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify freeReqEnsPgm
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 

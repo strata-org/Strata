@@ -457,7 +457,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify encodableCSEDefinitionsArePruned
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
   (mkDischarge := reportCSEDefinitionCount)
 
 /-! ### Similar-looking IO errors are not encoding results

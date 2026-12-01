@@ -86,7 +86,7 @@ private def customOrder : IO Unit := do
     | throw (IO.userError "pipeline rejected")
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify failing (pipeline := some pipeline)
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
     let got := rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label} {r.formatOutcome}"
     unless got == ["qy ✅ pass", "pos ❌ fail"] do
       throw (IO.userError s!"{repr v}: {got}")

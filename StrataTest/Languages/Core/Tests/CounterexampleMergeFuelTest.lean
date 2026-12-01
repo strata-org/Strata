@@ -139,7 +139,7 @@ def fuelRoute (f : Nat) : String :=
 /-- The `bad` obligation's verdict and the route its claim came by. -/
 def report (tag : String) (p : Program) : IO Unit := do
   let rs ← Core.verify p
-    (options := { VerifyOptions.quiet with vcgen := .wp, solver := "z3", celMode := some .gating })
+    (options := { VerifyOptions.quiet with vcgen := .wp, solver := "z3", celMode := .gating })
   for r in rs.toList do
     if r.obligation.label == "bad" then
       let route := match r.reconstruction with

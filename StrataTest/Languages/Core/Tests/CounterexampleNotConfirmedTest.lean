@@ -22,7 +22,10 @@ lift's reason when it gives one (`VCResult.notConfirmedText`), and so does its S
   the counterexample;
 * `fib26`: a lift over the work budget (`VCResult.overWorkBudget`), whose reason is the budget;
 * `noLink`: a phase order with a phase that has no counterexample link (`foldAxioms`), whose
-  reason names that phase. -/
+  reason names that phase;
+* `noLink` under `emptiedOrder`: the same `foldAxioms` order with `contextualRewrite`, which runs
+  after `foldAxioms`, lifting every outcome to the empty one. The lift empties the outcome at
+  `contextualRewrite`, before it reaches `foldAxioms`, so the reason names no phase. -/
 
 namespace Strata.CounterexampleNotConfirmedTest
 
@@ -59,7 +62,7 @@ private def run (pgm : StrataDDM.Program) (label : String) : IO Unit := do
   for cel in [Core.CELMode.off, .gating] do
     for vcgen in [Core.VCGenMode.symbolic, .wp] do
       let opts : Core.VerifyOptions :=
-        { Core.VerifyOptions.quiet with vcgen, celMode := some cel, solver := "z3" }
+        { Core.VerifyOptions.quiet with vcgen, celMode := cel, solver := "z3" }
       let text ← Core.verify pgm (options := opts)
       let sarif ← Core.verify pgm (options := { opts with outputSarif := true })
       for (r, s) in text.toList.zip sarif.toList do
@@ -117,7 +120,7 @@ private def runNoLink : IO Unit := do
   let p := (Strata.strataProgramToCore noLink).toOption.getD default
   for cel in [Core.CELMode.off, .gating] do
     let opts : Core.VerifyOptions :=
-      { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some cel, solver := "z3" }
+      { Core.VerifyOptions.quiet with vcgen := .wp, celMode := cel, solver := "z3" }
     let verify (o : Core.VerifyOptions) : IO Core.VCResults := do
       match ← (Strata.Core.verifyProgram p o (pipeline := some (← foldAxiomsOrder))).toBaseIO with
       | .ok rs => pure rs
@@ -137,5 +140,32 @@ Core.CELMode.gating c: ❓ unknown (counterexample not confirmed: the phase fold
 -/
 #guard_msgs in
 #eval runNoLink
+
+/-- `foldAxiomsOrder` with `contextualRewrite` lifting every outcome to the empty one
+    (`noLiftCexLink`). -/
+private def emptiedOrder : IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) := do
+  let base := Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen := .wp }
+  let base := base.map fun q =>
+    if Core.phaseName q == "contextualRewrite" then Core.noLiftCexLink q else q
+  let i := base.findIdx (Core.phaseName · == "betaReduce")
+  match Strata.Core.validatePipeline (base.take i ++ Strata.Core.passFoldAxioms :: base.drop i) with
+  | .ok vp => pure vp
+  | .error e => throw (IO.userError e)
+
+/-- Under `--cel-mode gating`, `--vcgen wp` with z3 and the phase order `emptiedOrder`, the
+    verdict line of the assertion `a`. -/
+private def runEmptied : IO Unit := do
+  let p := (Strata.strataProgramToCore noLink).toOption.getD default
+  let opts : Core.VerifyOptions :=
+    { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating, solver := "z3" }
+  match ← (Strata.Core.verifyProgram p opts (pipeline := some (← emptiedOrder))).toBaseIO with
+  | .ok rs =>
+    for r in rs.toList do
+      if r.obligation.label == "a" then IO.println s!"a: {r.formatOutcome}"
+  | .error e => throw (IO.userError e)
+
+/-- info: a: ❓ unknown (counterexample not confirmed) -/
+#guard_msgs in
+#eval runEmptied
 
 end Strata.CounterexampleNotConfirmedTest

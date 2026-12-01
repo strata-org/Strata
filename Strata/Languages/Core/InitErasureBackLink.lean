@@ -35,7 +35,7 @@ A counterexample of the `--vcgen wp` tail is confirmed by the tail's one replay
 (`vcTailBuild`), so a wrong choice here makes that replay fail and confirms nothing; the maps
 need no property beyond keeping the configuration well formed.
 
-Key definitions: `keptOracleWalk`, `erasedGuess`, `keptOracle`, `fillDefaults`. -/
+Key definitions: `keptWalk`, `erasedGuess`, `keptOracle`, `fillDefaults`. -/
 
 namespace Core
 namespace InitErasure
@@ -45,80 +45,48 @@ open Imperative
 public section
 
 mutual
-/-- The walk of `keptOracle` over a statement list: the input choices produced, the output
-    choices left, and whether the walk stopped (at a statement whose choices it does not
-    follow, or at an exhausted oracle). -/
-@[expose] def keptOracleWalk (F : @Lambda.Factory CoreLParams) (kept : Std.HashSet CoreIdent)
-    (guess : CoreIdent → Option Expression.Expr) :
-    Statements → List Expression.Expr → List Expression.Expr × List Expression.Expr × Bool
+/-- The walk of the output's oracle `o` over a statement list that `keptOracle` and
+    `erasedGuess` read, emitting values as it goes: `onKept x v` at a nondeterministic `init x`
+    of a name in `kept`, which takes the next choice `v` of `o`; `onErased x ty` at one of any
+    other name `x : ty`, which takes no choice; `onChoice b` at a nondeterministic `ite`, which
+    takes the next choice `b` and walks the branch it selects (read up to metadata,
+    `InterpLang.boolLit?`).  It walks the body of a block, makes no choice at any other command,
+    and stops at any other statement or at an exhausted oracle.  The result is the emitted
+    values, the choices of `o` left, and whether the walk stopped. -/
+@[expose] def keptWalk {α : Type} (kept : Std.HashSet CoreIdent)
+    (onKept : CoreIdent → Expression.Expr → List α)
+    (onErased : CoreIdent → Expression.Ty → List α) (onChoice : Expression.Expr → List α) :
+    Statements → List Expression.Expr → List α × List Expression.Expr × Bool
   | [], o => ([], o, false)
   | s :: rest, o =>
-    let r1 := keptOracleWalkS F kept guess s o
+    let r1 := keptWalkS kept onKept onErased onChoice s o
     if r1.2.2 then r1
     else
-      let r2 := keptOracleWalk F kept guess rest r1.2.1
+      let r2 := keptWalk kept onKept onErased onChoice rest r1.2.1
       (r1.1 ++ r2.1, r2.2.1, r2.2.2)
-/-- The walk of `keptOracle` over a statement: a nondeterministic `init` of a kept name copies
-    one choice and one of an erased name gets its value by `guess` or its type's default, a
-    nondeterministic `ite` copies its choice and walks the branch it selects (read up to
-    metadata, `InterpLang.boolLit?`), a block is walked as its body, any other command makes no
-    choice; the walk stops at any other statement. -/
-@[expose] def keptOracleWalkS (F : @Lambda.Factory CoreLParams) (kept : Std.HashSet CoreIdent)
-    (guess : CoreIdent → Option Expression.Expr) :
-    Statement → List Expression.Expr → List Expression.Expr × List Expression.Expr × Bool
+/-- `keptWalk` over a statement. -/
+@[expose] def keptWalkS {α : Type} (kept : Std.HashSet CoreIdent)
+    (onKept : CoreIdent → Expression.Expr → List α)
+    (onErased : CoreIdent → Expression.Ty → List α) (onChoice : Expression.Expr → List α) :
+    Statement → List Expression.Expr → List α × List Expression.Expr × Bool
   | .cmd (.cmd (.init x ty .nondet _)), o =>
     if kept.contains x then
       match o with
-      | v :: o => ([v], o, false)
+      | v :: o => (onKept x v, o, false)
       | [] => ([], [], true)
-    else (((guess x).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList,
-      o, false)
+    else (onErased x ty, o, false)
   | .cmd _, o => ([], o, false)
   | .ite .nondet tss ess _, o =>
     match o with
     | b :: o =>
-      let r := if InterpLang.boolLit? b == some true then keptOracleWalk F kept guess tss o
-        else if InterpLang.boolLit? b == some false then keptOracleWalk F kept guess ess o
+      let r := if InterpLang.boolLit? b == some true then
+          keptWalk kept onKept onErased onChoice tss o
+        else if InterpLang.boolLit? b == some false then
+          keptWalk kept onKept onErased onChoice ess o
         else ([], o, true)
-      (b :: r.1, r.2.1, r.2.2)
+      (onChoice b ++ r.1, r.2.1, r.2.2)
     | [] => ([], [], true)
-  | .block _ ss _, o => keptOracleWalk F kept guess ss o
-  | _, o => ([], o, true)
-end
-
-mutual
-/-- The choices the output's oracle `o` gives the kept nondeterministic `init`s of a statement
-    list, by name, in the order of `keptOracleWalk` (which these walks follow), with the output
-    choices left and whether the walk stopped. -/
-@[expose] def keptChoicesWalk (kept : Std.HashSet CoreIdent) :
-    Statements → List Expression.Expr →
-      List (CoreIdent × Expression.Expr) × List Expression.Expr × Bool
-  | [], o => ([], o, false)
-  | s :: rest, o =>
-    let r1 := keptChoicesWalkS kept s o
-    if r1.2.2 then r1
-    else
-      let r2 := keptChoicesWalk kept rest r1.2.1
-      (r1.1 ++ r2.1, r2.2.1, r2.2.2)
-/-- `keptChoicesWalk` over a statement. -/
-@[expose] def keptChoicesWalkS (kept : Std.HashSet CoreIdent) :
-    Statement → List Expression.Expr →
-      List (CoreIdent × Expression.Expr) × List Expression.Expr × Bool
-  | .cmd (.cmd (.init x _ .nondet _)), o =>
-    if kept.contains x then
-      match o with
-      | v :: o => ([(x, v)], o, false)
-      | [] => ([], [], true)
-    else ([], o, false)
-  | .cmd _, o => ([], o, false)
-  | .ite .nondet tss ess _, o =>
-    match o with
-    | b :: o =>
-      if InterpLang.boolLit? b == some true then keptChoicesWalk kept tss o
-      else if InterpLang.boolLit? b == some false then keptChoicesWalk kept ess o
-      else ([], o, true)
-    | [] => ([], [], true)
-  | .block _ ss _, o => keptChoicesWalk kept ss o
+  | .block _ ss _, o => keptWalk kept onKept onErased onChoice ss o
   | _, o => ([], o, true)
 end
 
@@ -151,7 +119,7 @@ end
     counterexample of the output with store `σ` and oracle `o`, the output's `init`s defining the
     names `kept`: in order, the value of `x` in `σ`; the value under `σ` of the right-hand side of
     an assumption of `ss` that defines `x` (`assumedDefs`); the value, in the output's choices
-    (`keptChoicesWalk`) or in `σ`, of another SSA version of the same source variable
+    of the kept `init`s (`keptWalk`) or in `σ`, of another SSA version of the same source variable
     (`ssaBase`), of which an erasure keeps one when the versions are joined by a call that returns
     its input or by a merge. A wrong guess makes the tail's one replay fail, so a guess needs no
     property. -/
@@ -160,7 +128,8 @@ end
     CoreIdent → Option Expression.Expr :=
   let defs : Std.HashMap CoreIdent Expression.Expr := Std.HashMap.ofList (assumedDefs ss).reverse
   let keptVals : Std.HashMap CoreIdent Expression.Expr :=
-    Std.HashMap.ofList (keptChoicesWalk kept ss o).1
+    Std.HashMap.ofList
+      (keptWalk kept (fun x v => [(x, v)]) (fun _ _ => []) (fun _ => []) ss o).1
   let sibs : Std.HashMap String (List CoreIdent) :=
     (Imperative.Block.definedVars ss false).foldl (init := {}) fun m y =>
       m.insert (ssaBase y) (y :: m.getD (ssaBase y) [])
@@ -171,12 +140,16 @@ end
 
 /-- **The oracle of the input** `ss` of a phase that erases `init`s, for a counterexample of
     its output with oracle `o`, store `σ` and factory `F`, the output's `init`s defining the
-    names `kept`: the choices `keptOracleWalk` produces, with each erased choice guessed by
-    `erasedGuess`, followed by the output choices it leaves. -/
+    names `kept`: the choices `keptWalk` takes, with a value at each erased `init` (its guess,
+    `erasedGuess`, else its type's default), followed by the output choices it leaves. -/
 @[expose] def keptOracle (F : @Lambda.Factory CoreLParams) (kept : Std.HashSet CoreIdent)
     (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
     List Expression.Expr :=
-  let r := keptOracleWalk F kept (erasedGuess F kept σ ss o) ss o
+  let guess := erasedGuess F kept σ ss o
+  let r := keptWalk kept (fun _ v => [v])
+    (fun x ty =>
+      ((guess x).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList)
+    (fun b => [b]) ss o
   r.1 ++ r.2.1
 
 /-- **The environment of the input** `ss` of a phase that erases `init`s: `env` with each

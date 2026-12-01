@@ -83,7 +83,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify sequentialSpurious
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /--
 info:
@@ -101,7 +101,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify callSpurious
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -119,7 +119,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify callSpurious
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## Assertion reused across procedures
 
@@ -169,7 +169,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify spuriousCross
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: the same verdicts under `--vcgen wp`.
 /--
@@ -194,7 +194,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify spuriousCross
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## Real failure under a reused label
 
@@ -230,7 +230,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify reusedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: the same verdicts under `--vcgen wp`.
 /--
@@ -245,7 +245,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify reusedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## A source label of the shape `precondElim` gives its checks
 
@@ -280,7 +280,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify precondShapedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -290,7 +290,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify precondShapedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## A source label of the shape `insertLoopInvariantAsserts` gives its checks
 
@@ -333,7 +333,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -347,7 +347,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## A source label of the shape call elimination gives its checks
 
@@ -404,7 +404,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify callElimShapedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -418,7 +418,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify callElimShapedLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /--
 info:
@@ -436,7 +436,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify callElimShapedLabelInv
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -454,7 +454,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify callElimShapedLabelInv
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## A maintained-invariant-shaped source label beside the inserted checks
 
@@ -500,7 +500,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabelBeside
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -518,7 +518,7 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify loopInvShapedLabelBeside
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## A procedure check that shares a false lemma's label
 
@@ -554,7 +554,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify lemmaLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- The same under `--vcgen wp`.
 /--
@@ -575,7 +575,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify lemmaLabel
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 end Strata.CounterexampleAssertionIdentityTest
 

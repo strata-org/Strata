@@ -142,7 +142,7 @@ procedure P() { var x : int; havoc x; assert [must_be_42]: (x == 42); };
 def incrementalByPath : IO Unit := do
   let out ← IO.Process.output { cmd := "which", args := #["cvc5"] }
   let solver := out.stdout.trimAscii.toString
-  let opts := { VerifyOptions.quiet with solver, incremental := true, celMode := some .gating }
+  let opts := { VerifyOptions.quiet with solver, incremental := true, celMode := .gating }
   for r in ← Strata.Core.verify havocPgm (options := opts) do
     let n := match r.outcome with
       | .ok { validityProperty := .sat m, .. } => some m.keys.length

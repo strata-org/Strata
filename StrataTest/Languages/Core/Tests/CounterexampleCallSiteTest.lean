@@ -41,7 +41,7 @@ procedure f(x : int)
     source program to a failure of `gpre` at the obligation's metadata. -/
 private def attribution (pgm : StrataDDM.Program) (vcgen : VCGenMode) : IO Unit := do
   let p ← IO.ofExcept (strataProgramToCore pgm)
-  let opts := { VerifyOptions.quiet with vcgen := vcgen, celMode := some .gating }
+  let opts := { VerifyOptions.quiet with vcgen := vcgen, celMode := .gating }
   let rs ← EIO.toIO (fun e => IO.userError e) (Strata.Core.verifyProgram p opts)
   for r in rs do
     if r.obligation.label.startsWith "$__callElimAssert_" then

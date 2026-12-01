@@ -58,7 +58,7 @@ procedure P(x : int, c : bool) {
 private def report (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for m in [Core.CELMode.advisory, .gating] do
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := .symbolic, celMode := some m, outputSarif := true, solverTimeout := 60 })
+      vcgen := .symbolic, celMode := m, outputSarif := true, solverTimeout := 60 })
     for r in rs do
       if r.obligation.label == "a" then
         let s := (_root_.Core.Sarif.vcResultToSarifResult .deductive {} r).properties

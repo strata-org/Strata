@@ -448,7 +448,6 @@ import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
 import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
 import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
 import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
-import Strata.Languages.Core.Counterexample.BackLinkExactTyArgs
 import Strata.Languages.Core.Counterexample.BackLinkLoopElimProps
 import Strata.Languages.Core.Counterexample.BackLinkTargetLinksProps
 import Strata.Languages.Core.ProcedureUnitProps

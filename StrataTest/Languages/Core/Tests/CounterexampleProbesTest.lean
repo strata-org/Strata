@@ -103,7 +103,7 @@ private def verdicts (pgm : StrataDDM.SourcedProgram) (mode : Core.CELMode := .g
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify pgm
       (options := { Core.VerifyOptions.quiet with
-        vcgen := v, celMode := some mode, solverTimeout := 60 })
+        vcgen := v, celMode := mode, solverTimeout := 60 })
     let probed := rs.toList.any fun (r : Core.VCResult) =>
       r.lexprModel.any (Core.isProbeName ·.1.name) || !r.probeTable.isEmpty
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
@@ -172,7 +172,7 @@ procedure P(y: int, out a: int)
 private def cvc5Verdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := v, celMode := some .gating, solver := "cvc5", solverTimeout := 60 })
+      vcgen := v, celMode := .gating, solver := "cvc5", solverTimeout := 60 })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -293,7 +293,7 @@ procedure Q(out a: int)
 private def prunedVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := v, celMode := some .gating, removeIrrelevantAxioms := .Aggressive,
+      vcgen := v, celMode := .gating, removeIrrelevantAxioms := .Aggressive,
       solverTimeout := 60 })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"} probes: {rs.toList.map (·.probeTable.length)}"
@@ -321,7 +321,7 @@ private def probedQueryQuantified (pgm : StrataDDM.SourcedProgram) : IO Unit := 
     let record := dischargeAfter fun _ _ _ assumptions ctx _ _ => do
       if isProbed ctx then seen.modify (· ++ [assumptions.any (· matches .quant ..)])
     let _ ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := v, celMode := some .gating, removeIrrelevantAxioms := .Aggressive,
+      vcgen := v, celMode := .gating, removeIrrelevantAxioms := .Aggressive,
       solverTimeout := 60 })
       (mkDischarge := record)
     IO.println s!"{repr v}: probed queries quantified: {← seen.get}"
@@ -525,7 +525,7 @@ private def refutedProbedRecheck (pgm : StrataDDM.SourcedProgram) : IO Unit := d
         | e => return e
     let rs ← Core.verify pgm (mkDischarge := refuteFirst)
       (options := { Core.VerifyOptions.quiet with
-        vcgen := v, celMode := some .gating, solverTimeout := 60 })
+        vcgen := v, celMode := .gating, solverTimeout := 60 })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"} rechecks: {← rechecks.get}"
 
@@ -577,7 +577,7 @@ private def undecidedProbedRechecks (pgm : StrataDDM.SourcedProgram) : IO Unit :
     let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
     let rs ← Core.verify pgm (mkDischarge := undecide) (pipelineCtx := some pctx)
       (options := { Core.VerifyOptions.quiet with
-        vcgen := v, celMode := some .gating, solverTimeout := 60 })
+        vcgen := v, celMode := .gating, solverTimeout := 60 })
     let warnings := (← pctx.getMessages).filter (·.kind.category == "counterexampleLift")
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"} rechecks: {← rechecks.get} \
@@ -690,7 +690,7 @@ info: [l_gpoly ❓ unknown (counterexample not confirmed) 0, l_gmono ❌ fail 1]
 #guard_msgs in
 #eval do
   let rs ← Core.verify probedLemmas (options := { Core.VerifyOptions.quiet with
-    vcgen := .wp, celMode := some .gating, solverTimeout := 60 })
+    vcgen := .wp, celMode := .gating, solverTimeout := 60 })
   IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
     s!"{r.obligation.label} {r.formatOutcome} {r.probeTable.length}"}"
 
@@ -711,7 +711,7 @@ procedure P(|$__probe.0|: int, out a: int)
 private def modelNames (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for m in [Core.CELMode.advisory, .gating] do
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := .symbolic, celMode := some m, solverTimeout := 60 })
+      vcgen := .symbolic, celMode := m, solverTimeout := 60 })
     IO.println s!"{repr m}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome} {r.lexprModel.map (·.1.name)}"}"
 
@@ -741,7 +741,7 @@ procedure P(x: int, out a: int, out b: int)
     run on two workers too. -/
 private def parallelVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-    vcgen := .symbolic, celMode := some .gating, parallelWorkers := 2, solverTimeout := 60 })
+    vcgen := .symbolic, celMode := .gating, parallelWorkers := 2, solverTimeout := 60 })
   IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
     s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -757,7 +757,7 @@ info: [aOne ❌ fail, bOne ❌ fail]
     chooses. A goal checked in a shared session is checked once more on its probed query too. -/
 private def incrementalVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   let options := { Core.VerifyOptions.quiet with
-    vcgen := .symbolic, celMode := some .gating, incremental := true, solverTimeout := 60 }
+    vcgen := .symbolic, celMode := .gating, incremental := true, solverTimeout := 60 }
   for solver in [some (Core.IncrementalSolve.coreSMTSolver 1 options (sendAlone := false)), none] do
     let rs ← Core.verify pgm (options := options) (solver := solver)
     IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
@@ -782,7 +782,7 @@ private def failedRequeryVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := 
   for w in [1, 2] do
     let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      celMode := some .gating, parallelWorkers := w, solverTimeout := 60 })
+      celMode := .gating, parallelWorkers := w, solverTimeout := 60 })
       (mkDischarge := failProbed)
       (pipelineCtx := some pctx)
     let warnings := (← pctx.getMessages).filter fun m =>
@@ -820,7 +820,7 @@ procedure P(x: int, out a: int)
 private def printedChecks (pgm : StrataDDM.SourcedProgram) (mode : Core.VerificationMode) :
     IO Unit := do
   let _ ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-    celMode := some .gating, checkMode := mode, checkLevel := .full, solverTimeout := 60 })
+    celMode := .gating, checkMode := mode, checkLevel := .full, solverTimeout := 60 })
     (mkDischarge := printChecks)
 
 /--
@@ -841,7 +841,7 @@ info: aOne probed: false checks: (true, true)
 #guard_msgs in
 #eval do
   let _ ← Core.verify ufBranch (options := { Core.VerifyOptions.quiet with
-    celMode := some .gating, checkMode := .bugFindingAssumingCompleteSpec, solverTimeout := 60 })
+    celMode := .gating, checkMode := .bugFindingAssumingCompleteSpec, solverTimeout := 60 })
     (mkDischarge := printChecks)
 
 /-! The second check's time limit: a fifth of the solver's, at least 2 s and at most the
@@ -897,7 +897,7 @@ aOne probed: true timeout over 12: true
 #guard_msgs in
 #eval do
   let rs ← Core.verify ufBranchNonlinear (options := { Core.VerifyOptions.quiet with
-    vcgen := .symbolic, celMode := some .gating, solver := "z3", solverTimeout := 60 })
+    vcgen := .symbolic, celMode := .gating, solver := "z3", solverTimeout := 60 })
     (mkDischarge := printTimeoutsOver 12)
   IO.println (rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label} {r.formatOutcome}")
 
@@ -929,7 +929,7 @@ info: [aOne ❌ fail]
 #guard_msgs in
 #eval do
   let options := { Core.VerifyOptions.quiet with
-    vcgen := .symbolic, celMode := some .gating, solver := "z3", solverTimeout := 60 }
+    vcgen := .symbolic, celMode := .gating, solver := "z3", solverTimeout := 60 }
   let incr := { options with incremental := true }
   for (o, solver) in [(options, none),
       (incr, some (Core.IncrementalSolve.coreSMTSolver 1 incr (sendAlone := false)))] do
@@ -950,7 +950,7 @@ info: [aOne ❌ fail, bOne ❌ fail]
 #guard_msgs in
 #eval do
   let options := { Core.VerifyOptions.quiet with
-    vcgen := .symbolic, celMode := some .gating, incremental := true, solverTimeout := 60 }
+    vcgen := .symbolic, celMode := .gating, incremental := true, solverTimeout := 60 }
   let rs ← Core.verify twoProbed (options := options) (solver := some
     (Core.IncrementalSolve.coreSMTSolver 1 options (sendAlone := false)
       (mkDischarge := writeOnProbed)))
@@ -974,7 +974,7 @@ private def printAllTimeoutsOver (n : Nat) : Core.MkDischargeFn :=
 private def incrementalQueries (pgm : StrataDDM.SourcedProgram) (mode : Core.VerificationMode) :
     IO Unit := do
   let options := { Core.VerifyOptions.quiet with
-    celMode := some .gating, incremental := true, checkMode := mode }
+    celMode := .gating, incremental := true, checkMode := mode }
   let _ ← Core.verify pgm (options := options) (solver := some
     (Core.IncrementalSolve.coreSMTSolver 1 options (sendAlone := false)
       (mkDischarge := printAllTimeoutsOver 2)))
@@ -1008,7 +1008,7 @@ aOne probed: true timeout over 12: true
 -/
 #guard_msgs in
 #eval do
-  let options := { Core.VerifyOptions.quiet with celMode := some .gating, solverTimeout := 60 }
+  let options := { Core.VerifyOptions.quiet with celMode := .gating, solverTimeout := 60 }
   let _ ← Core.verify ufBranch (options := options) (mkDischarge := printTimeoutsOver 12)
   let incr := { options with incremental := true }
   let _ ← Core.verify ufBranch (options := incr) (solver := some
@@ -1035,7 +1035,7 @@ aOne probed: false timeout: 10
 #guard_msgs in
 #eval do
   let _ ← Core.verify decided (options := { Core.VerifyOptions.quiet with
-    celMode := some .gating }) (mkDischarge := printTimeouts)
+    celMode := .gating }) (mkDischarge := printTimeouts)
 
 /-! Without a solver time limit, the probed query runs under the default solver limit, 10 s: with
 the time the first check left over of it, over the second check's least limit there, 2 s. -/
@@ -1047,7 +1047,7 @@ aOne probed: true timeout over 2: true
 #guard_msgs in
 #eval do
   let _ ← Core.verify ufBranch (options := { Core.VerifyOptions.quiet with
-    celMode := some .gating, solverTimeout := 0 }) (mkDischarge := printTimeoutsOver 2)
+    celMode := .gating, solverTimeout := 0 }) (mkDischarge := printTimeoutsOver 2)
 
 /-! Under `--vcgen wp`, the default, `aOne` is `❌ fail` and `bOne` stays `❓ unknown`: once `aOne`
     holds, the definition of `a` is dead for `bOne`, so its extracted obligation no longer reads
@@ -1061,7 +1061,7 @@ info: [aOne ❌ fail, bOne ❓ unknown (counterexample not confirmed)]
 #guard_msgs in
 #eval do
   let rs ← Core.verify twoProbed (options := { Core.VerifyOptions.quiet with
-    vcgen := .wp, celMode := some .gating, solverTimeout := 60 })
+    vcgen := .wp, celMode := .gating, solverTimeout := 60 })
   IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
     s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -1099,7 +1099,7 @@ Core.VCGenMode.wp: [aOne ❌ fail] probed: false
 private def printedModel : IO Unit := do
   let rs ← Core.verify ufBranch
     (options := { Core.VerifyOptions.quiet with
-      vcgen := .symbolic, celMode := some .gating, solverTimeout := 60 })
+      vcgen := .symbolic, celMode := .gating, solverTimeout := 60 })
   for r in rs do
     IO.println (r.lexprModel.map (·.1.name))
 

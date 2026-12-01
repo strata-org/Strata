@@ -44,10 +44,11 @@ def setS (x : String) (e : Expression.Expr) (m : MetaData Expression := md) : St
 def plus1 (x : String) : Expression.Expr :=
   .app default (.app default intAddOp (v x)) (int 1)
 
-/-- `opts` with SARIF output on and the mode `opts` names (`advisory` when it names none), so
+/-- `opts` with SARIF output on and the mode `opts` names (`advisory` when it names `off`), so
     that a run lifts as it reports and records the reconstruction. -/
 def recordingReconstruction (opts : VerifyOptions) : VerifyOptions :=
-  { opts with outputSarif := true, celMode := some (opts.celMode.getD .advisory) }
+  { opts with outputSarif := true,
+              celMode := if opts.celMode == .off then .advisory else opts.celMode }
 
 /-- The statements of a `.stmts` configuration. -/
 def stmtsOf : IConfig Expression Command → Option (List Statement)

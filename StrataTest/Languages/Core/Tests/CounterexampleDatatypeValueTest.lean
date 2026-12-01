@@ -55,7 +55,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify ctorOutput
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /--
 info:
@@ -65,7 +65,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify ctorOutput
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: with an `int` output, the failure is confirmed.
 /--
@@ -76,7 +76,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify intOutput
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## Datatype-typed input of a removed definition
 
@@ -114,7 +114,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify deadBoxDef
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 -- Control: with an `int` input, the failure is confirmed.
 /--
@@ -125,7 +125,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify deadIntDef
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 end Strata.CounterexampleDatatypeValueTest
 

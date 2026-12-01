@@ -50,7 +50,7 @@ private def symbolicOrder (o : _root_.Core.VerifyOptions) : List _root_.Core.Pip
     generator. -/
 private def report : IO Unit := do
   for v in [_root_.Core.VCGenMode.symbolic, .wp] do
-    let o := { _root_.Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating }
+    let o := { _root_.Core.VerifyOptions.quiet with vcgen := v, celMode := .gating }
     let phases := if v == .wp then wpOrder o else symbolicOrder o
     match _root_.Core.ValidatedPipeline.ofList phases with
     | .error e => IO.println s!"{repr v}: invalid order: {e}"
@@ -76,7 +76,7 @@ private def unlinked (ps : List _root_.Core.PipelinePhase) : List String :=
     `--vcgen`, as `--phases` is resolved); then `bad`'s verdict under `--cel-mode gating`
     through the resolved order of `--vcgen symexec`. -/
 private def resolvedReport : IO Unit := do
-  let base := { _root_.Core.VerifyOptions.quiet with celMode := some .gating }
+  let base := { _root_.Core.VerifyOptions.quiet with celMode := .gating }
   for v in [_root_.Core.VCGenMode.symbolic, .wp, .symexec .never, .symexec .always] do
     let dflt := _root_.Core.corePipelinePhases { base with vcgen := v }
     match Core.resolvePhases (Core.nameablePhases base) (dflt.map (·.spelling))

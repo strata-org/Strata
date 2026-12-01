@@ -23,9 +23,7 @@ counterexample the VC check cannot validate (the goal is quantified, so the
 * `gating` demotes the unvalidated `sat` to `❓ unknown`.
 
 `advisory` records the reconstruction on the result only when SARIF output is requested
-(`outputSarif`), which reports it; otherwise it defers it to the result's first consumer
-(`VCResult.deferredLift`), and the SARIF document built from the results is the same.
-`off` never runs it.
+(`outputSarif`), which reports it; otherwise it does not run it, as `off` never does.
 -/
 
 namespace Strata.CELModeTest
@@ -35,11 +33,10 @@ open _root_.Core (CELMode VerifyOptions)
 #guard CELMode.ofString? "advisory" == some .advisory
 #guard CELMode.ofString? "gating" == some .gating
 #guard CELMode.ofString? "Gating" == none
-#guard VerifyOptions.default.effectiveCELMode == .advisory
--- A library run that writes SARIF and names no mode lifts nothing (`CELMode.sarifDefault`).
-#guard { VerifyOptions.default with outputSarif := true }.effectiveCELMode == .off
-#guard { VerifyOptions.default with
-    outputSarif := true, celMode := some .advisory }.effectiveCELMode == .advisory
+#guard VerifyOptions.default.celMode == .off
+#guard !{ VerifyOptions.default with outputSarif := true }.liftsCounterexamples
+#guard !{ VerifyOptions.default with celMode := .advisory }.liftsCounterexamples
+#guard { VerifyOptions.default with outputSarif := true, celMode := .advisory }.liftsCounterexamples
 
 /-- A procedure whose postcondition `bad` quantifies over `q`. -/
 def quantPgm : Program :=
@@ -60,7 +57,7 @@ Property: assert
 Result: ❌ fail
 -/
 #guard_msgs in
-#eval Core.verify quantPgm (options := { VerifyOptions.quiet with celMode := some .off })
+#eval Core.verify quantPgm (options := { VerifyOptions.quiet with celMode := .off })
 
 /--
 info:
@@ -69,7 +66,7 @@ Property: assert
 Result: ❌ fail
 -/
 #guard_msgs in
-#eval Core.verify quantPgm (options := { VerifyOptions.quiet with celMode := some .advisory })
+#eval Core.verify quantPgm (options := { VerifyOptions.quiet with celMode := .advisory })
 
 /--
 info:
@@ -78,7 +75,7 @@ Property: assert
 Result: ❓ unknown
 -/
 #guard_msgs in
-#eval Core.verify quantPgm (options := { VerifyOptions.quiet with celMode := some .gating })
+#eval Core.verify quantPgm (options := { VerifyOptions.quiet with celMode := .gating })
 
 /-- The reconstruction state each mode leaves on the result. -/
 def reconstructionState (mode : CELMode) (sarif : Bool := false) : IO (List String) := do
@@ -99,23 +96,26 @@ def reconstructionState (mode : CELMode) (sarif : Bool := false) : IO (List Stri
 /-- The SARIF `counterexample*` properties of each result under `advisory`. -/
 def sarifCexProperties (sarif : Bool) (incremental : Bool := false) : IO (List String) := do
   let results ← Core.verify quantPgm (options := { VerifyOptions.quiet with
-    celMode := some .advisory, outputSarif := sarif, incremental })
+    celMode := .advisory, outputSarif := sarif, incremental })
   pure <| (Core.Sarif.vcResultsToSarif .deductive Map.empty results).runs.toList.flatMap
     fun run => run.results.toList.map fun r =>
       let p := r.properties
       s!"{p.counterexampleStatus} {p.counterexampleQuality} \
         {p.counterexampleChain.map (·.size)}"
 
+-- Without `outputSarif` the run does not lift, so a SARIF document built from its results
+-- reports no counterexample.
 /--
 info: (["(some unknown) (some whole-verification-unit) (some 1)"],
-  true, true, true)
+  ["none none none"], true, true)
 -/
 #guard_msgs (whitespace := lax) in
 #eval do
   let withSarif ← sarifCexProperties true
-  return (withSarif, withSarif == (← sarifCexProperties false),
+  let without ← sarifCexProperties false
+  return (withSarif, without,
     withSarif == (← sarifCexProperties true (incremental := true)),
-    withSarif == (← sarifCexProperties false (incremental := true)))
+    without == (← sarifCexProperties false (incremental := true)))
 
 /-- A procedure with a passing and a failing assertion, the latter after a `havoc`. -/
 def mixedPgm : Program :=
@@ -135,21 +135,20 @@ procedure M(out x : int)
 def mixedSarif (sarif : Bool) (vcgen : Core.VCGenMode := .symbolic) :
     IO (String × List String) := do
   let results ← Core.verify mixedPgm (options := { VerifyOptions.quiet with
-    celMode := some .advisory, outputSarif := sarif, vcgen })
+    celMode := .advisory, outputSarif := sarif, vcgen })
   pure (Strata.Sarif.toPrettyJsonString (Core.Sarif.vcResultsToSarif .deductive Map.empty results),
     results.toList.map fun r =>
       s!"{r.obligation.label} {r.sourceCounterexampleProperties.map (·.1)}")
 
--- The deferred and eager paths give the same SARIF document, passing result included, and
--- the same properties read directly; the failure after the `havoc` is confirmed.
-/-- info: (["ok none", "hv (some genuine)"], true, true) -/
-#guard_msgs in
+-- With SARIF output the failure after the `havoc` is confirmed under both VC generators;
+-- without it the run does not lift, so no result carries a counterexample status.
+/--
+info: (["ok none", "hv (some genuine)"], ["ok none", "hv (some genuine)"],
+  ["ok none", "hv none"])
+-/
+#guard_msgs (whitespace := lax) in
 #eval do
-  let (doc, direct) ← mixedSarif true
-  let (doc', direct') ← mixedSarif false
-  let (docWP, _) ← mixedSarif true (vcgen := .wp)
-  let (docWP', _) ← mixedSarif false (vcgen := .wp)
-  return (direct, doc == doc' && direct == direct', docWP == docWP')
+  return ((← mixedSarif true).2, (← mixedSarif true (vcgen := .wp)).2, (← mixedSarif false).2)
 
 -- Under `--vcgen symbolic` and `gating` the failure after the `havoc` is confirmed: the
 -- replay reads the value the model gives the `havoc`'s name.
@@ -165,7 +164,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify mixedPgm
-  (options := { VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /-! ## The check the reconstruction gate does not decide
 
@@ -203,7 +202,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify noExitPgm
-  (options := { VerifyOptions.quiet with checkMode := .bugFinding, celMode := some .gating })
+  (options := { VerifyOptions.quiet with checkMode := .bugFinding, celMode := .gating })
 
 -- Control: `off`.
 /--
@@ -218,7 +217,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify noExitPgm
-  (options := { VerifyOptions.quiet with checkMode := .bugFinding, celMode := some .off })
+  (options := { VerifyOptions.quiet with checkMode := .bugFinding, celMode := .off })
 
 /-! The VC check runs on the check the gate decides only. The satisfiability check of `holds`
 below is not VC-checked under `gating`: its model reads the uninterpreted `f`, which the check
@@ -253,7 +252,7 @@ procedure P(x : int)
     reaches the solver: contextual rewriting proves it from the sequence's length. -/
 private def fullLevel (pgm : StrataDDM.SourcedProgram) (options : VerifyOptions) : IO Unit := do
   for m in [CELMode.off, .gating] do
-    let o := { options with checkLevel := .full, celMode := some m }
+    let o := { options with checkLevel := .full, celMode := m }
     let rs ← Core.verify pgm (options := o)
       (pipeline := some (← IO.ofExcept (Core.pipelineWithoutContextualRewrite o)))
     IO.println s!"{repr m}: {rs.toList.map fun (r : Core.VCResult) =>
@@ -273,9 +272,9 @@ Core.CELMode.gating: [holds ✔️ always true if reached]
 #guard_msgs in
 #eval fullLevel badAxiomPgm { VerifyOptions.quiet with removeIrrelevantAxioms := .Precise }
 
-/-! A run that lifts counterexamples asks the model for the variables a definition on the path
-reads, here `x` of `y := x + 1`: the VC check needs it to evaluate `y`, so `t`, which fails only
-at `x == 5`, is confirmed on both back ends. -/
+/-! The model gives the variables a definition on the path reads, here `x` of `y := x + 1`,
+which the VC check needs to evaluate `y`, so `t`, which fails only at `x == 5`, is confirmed on
+both back ends. -/
 
 /-- An assertion that fails at one value of an input, read through a definition. -/
 private def defReadPgm :=
@@ -292,9 +291,36 @@ incremental: [t ❌ fail]
 #eval do
   for incremental in [false, true] do
     let rs ← Core.verify defReadPgm
-      (options := { VerifyOptions.quiet with celMode := some .gating, incremental })
+      (options := { VerifyOptions.quiet with celMode := .gating, incremental })
     IO.println s!"{if incremental then "incremental" else "per-obligation"}: \
       {rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label} {r.formatOutcome}"}"
+
+/-- No call, no loop: `bad` fails for `x = 4`. -/
+def plain : Program :=
+#strata
+program Core;
+procedure p(x : int)
+spec { requires [pos]: int.le(0, x); }
+{
+  var y : int;
+  y := int.add(x, 1);
+  assert [bad]: y != 5;
+};
+#end
+
+/-- The verdict of `bad` in `plain` under `--cel-mode gating`, with each VC generator. -/
+def plainGating : IO Unit := do
+  for vcgen in [Core.VCGenMode.symbolic, .wp] do
+    let options := { VerifyOptions.quiet with vcgen, solver := "z3", celMode := .gating }
+    for r in ← Core.verify plain (options := options) do
+      if r.obligation.label == "bad" then
+        IO.println s!"{repr vcgen}: {r.formatOutcome}"
+
+/-- info: Core.VCGenMode.symbolic: ❌ fail
+Core.VCGenMode.wp: ❌ fail
+-/
+#guard_msgs in
+#eval plainGating
 
 end Strata.CELModeTest
 

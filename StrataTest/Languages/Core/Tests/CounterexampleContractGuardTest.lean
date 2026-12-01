@@ -208,7 +208,7 @@ procedure f(x : int)
 private def a1 (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify pgm
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
     for r in rs do
       if r.obligation.label == "a1" then IO.println s!"{repr v}: {r.formatOutcome}"
 
@@ -296,7 +296,7 @@ Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed: its replay stops a
 private def calls : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify secondCall
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) => r.formatOutcome}"
 
 /--
@@ -368,7 +368,7 @@ procedure P(x : int) {
 private def notPassing (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify pgm
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
     for r in rs do
       if r.formatOutcome != "✅ pass" then
         IO.println s!"{repr v}: {r.obligation.label}: {r.formatOutcome}"
@@ -491,7 +491,7 @@ private def viaFilterOrder (o : Core.VerifyOptions) : List Core.PipelinePhase :=
 private def viaFilter (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let o := { Core.VerifyOptions.quiet with
-      vcgen := v, celMode := some .gating, proceduresToVerify := some ["P"] }
+      vcgen := v, celMode := .gating, proceduresToVerify := some ["P"] }
     let rs ← Core.verify pgm (options := o)
       (pipeline := (Core.ValidatedPipeline.ofList (viaFilterOrder o)).toOption)
     for r in rs do

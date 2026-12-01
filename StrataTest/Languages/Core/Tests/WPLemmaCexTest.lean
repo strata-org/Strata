@@ -33,6 +33,6 @@ private def report (opts : Core.VerifyOptions) : IO Unit := do
 
 /-- info: l_false: [source counterexample: genuine; quality=whole-verification-unit] -/
 #guard_msgs in
-#eval report { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating }
+#eval report { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating }
 
 end Strata.WPLemmaCexTest

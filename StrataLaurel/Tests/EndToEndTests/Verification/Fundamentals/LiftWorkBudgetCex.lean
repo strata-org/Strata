@@ -43,7 +43,7 @@ private def liftReasons (p : StrataDDM.Program) : IO Unit := do
     for v in [Core.VCGenMode.symbolic, .wp] do
       let options := { defaultLaurelTestOptions with
         verifyOptions := { defaultLaurelTestOptions.verifyOptions with
-          vcgen := v, celMode := some .gating } }
+          vcgen := v, celMode := .gating } }
       let (results, _) ← Laurel.verifyToVcResults program options
       for r in results.getD #[] do
         if !(r.formatOutcome.startsWith "✅") then
