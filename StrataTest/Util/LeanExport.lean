@@ -26,10 +26,72 @@ def prepare (context : Core.SMT.Context)
   unless ← Meta.isProp query.validity do throwError "Prepared query is not a proposition"
   return query
 
+open Lean in
+/-- `e` with the name of every binder erased; the kind of each binder stays. -/
+private partial def eraseBinderNames (e : Expr) : Expr :=
+  e.replace fun
+    | .forallE _ t b kind =>
+      some (.forallE .anonymous (eraseBinderNames t) (eraseBinderNames b) kind)
+    | .lam _ t b kind => some (.lam .anonymous (eraseBinderNames t) (eraseBinderNames b) kind)
+    | .letE _ t v b nondep =>
+      some (.letE .anonymous (eraseBinderNames t) (eraseBinderNames v) (eraseBinderNames b) nondep)
+    | _ => none
+
+open Lean in
+/-- Whether `a` and `b` are the same expression up to the names of binders. `==` on expressions
+ignores the kinds of binders as well; here the kind of every binder counts, so that an instance
+binder is not taken for an explicit one. -/
+def sameUpToBinderNames (a b : Expr) : Bool :=
+  (eraseBinderNames a).equal (eraseBinderNames b)
+
 def has (text pattern : String) : Bool := (text.splitOn pattern).length > 1
 
 /-- The number of occurrences of `pattern` in `text`. -/
 def occurrences (text pattern : String) : Nat := (text.splitOn pattern).length - 1
+
+/-- The declared sort `name` of `arity` arguments. -/
+def declaredSort (name : String) (arity : Nat := 0) : Strata.DL.SMT.Sort := { name, arity }
+
+/-- A constant `name` of sort `ty`. -/
+def constant (name : String) (ty : Strata.SMT.TermType) : Strata.SMT.UF :=
+  { id := name, args := [], out := ty }
+
+/-- The names of the declared sorts of `arity` arguments that the exported text `text` binds, each
+followed at once by its instance binder, whatever the names. For one argument the two binders are
+written `∀ («S» : ((Sort 1) →\n(Sort 1))),\n` and
+`∀ [«inst» : (∀ («α» : (Sort 1)),\n(@Nonempty.{1} («S» «α»)))],\n`, for none
+`∀ («S» : (Sort 1)),\n` and `∀ [«inst» : (@Nonempty.{1} «S»)],\n`, with the same name `S` in the
+sort's binder and in the instance's type. The instance binder may have any name that starts with
+`inst`, and the arguments of its type any names. -/
+def boundSorts (text : String) (arity : Nat) : List String :=
+  -- `s` without its prefix `pre`, when it has it.
+  let after (s pre : String) : Option String := (s.dropPrefix? pre).map (·.toString)
+  -- The name that `s` starts with, up to the `»` that closes it.
+  let nameAt (s : String) : String := (s.splitOn "»").headD ""
+  let sortType := if arity == 0 then "(Sort 1)" else
+    s!"({" →\n".intercalate (List.replicate (arity + 1) "(Sort 1)")})"
+  let pieces := text.splitOn "∀ («"
+  pieces.zipIdx.filterMap fun (piece, i) => do
+    let name := nameAt piece
+    let header := s!"{name}» : {sortType}),\n∀ [«inst"
+    -- A piece ends at the next `∀ («`, which the type of an instance binds its arguments with:
+    -- the text from the binder on is taken for a binder of the sort's form only.
+    guard (i > 0 && piece.startsWith header)
+    let tail ← after ("∀ («".intercalate (pieces.drop i)) header
+    -- The type of the instance binder, after its name.
+    let mut rest ← match tail.splitOn "» : " with
+      | _ :: type :: more => some ("» : ".intercalate (type :: more))
+      | _ => none
+    let mut arguments := #[]
+    for k in List.range arity do
+      let opening := if k == 0 then "(∀ («" else "∀ («"
+      let argument := nameAt ((after rest opening).getD "")
+      rest ← after rest s!"{opening}{argument}» : (Sort 1)),\n"
+      arguments := arguments.push s!"«{argument}»"
+    let applied := if arity == 0 then s!"«{name}»)]" else
+      s!"(«{name}» {" ".intercalate arguments.toList})))]"
+    let _ ← after rest s!"(@Nonempty.\{1} {applied},\n"
+    return name
 
 /-- A configuration that writes to `directory`, and the events it reports, in order. -/
 def recording (directory : System.FilePath) (scope : Scope := .undecided) :

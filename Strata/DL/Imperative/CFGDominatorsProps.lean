@@ -46,6 +46,10 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
 ## Main results
 
 * `idomIntersect_spec`: the finger walk returns the nearest common ancestor.
+* `naturalLoop_closed`: the natural loop of a header has the header and the sources, and every
+  reachable predecessor of each of its blocks other than the header, since its fuel suffices.
+  The search's fuel is bounded with the measures of `Imperative.CFGProps` (`forIn_fuel`,
+  `outLen`, `outLen_le`, `outLen_insert`, `lookup_toList`).
 -/
 
 namespace Imperative
@@ -240,6 +244,106 @@ theorem idomIntersect_spec (h : TreeOK idom root num) (hnum : ∀ x, rpoNum.getD
       exact ⟨hc, fun y => (hspec y).trans (hca y)⟩
 
 end tree
+
+/-! ## Natural loops -/
+
+/-- **`naturalLoop` is closed under reachable predecessors**: it has the header, each source in
+    `reachable`, and each predecessor in `reachable` of each of its blocks other than the
+    header. -/
+theorem naturalLoop_closed (preds : Std.HashMap String (List String))
+    (reachable : Std.HashSet String) (h : String) (srcs : List String) :
+    h ∈ naturalLoop preds reachable (predEdges preds) h srcs ∧
+    (∀ p ∈ srcs, p ∈ reachable → p ∈ naturalLoop preds reachable (predEdges preds) h srcs) ∧
+    (∀ y ∈ naturalLoop preds reachable (predEdges preds) h srcs, y ≠ h →
+      ∀ x ∈ preds.getD y [], x ∈ reachable →
+        x ∈ naturalLoop preds reachable (predEdges preds) h srcs) := by
+  unfold naturalLoop predEdges
+  simp only [Id.run, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+    Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
+  refine (fun H => ?_) (forIn_fuel
+    (fun st : Std.HashSet String × List String => h ∈ st.1 ∧
+      (∀ p ∈ srcs, p ∈ reachable → p ∈ st.1 ∨ p ∈ st.2) ∧
+      (∀ y ∈ st.1, y ≠ h → ∀ x ∈ preds.getD y [], x ∈ reachable → x ∈ st.1 ∨ x ∈ st.2))
+    (fun st => st.2 = []) (fun st => st.2.length + outLen List.length st.1 preds.toList)
+    (fun (_ : Nat) (st : Std.HashSet String × List String) =>
+      match st.2 with
+      | [] => pure (ForInStep.done (st.1, st.2))
+      | b :: rest =>
+        if (!st.1.contains b && reachable.contains b) = true then
+          pure (ForInStep.yield (st.1.insert b, preds.getD b [] ++ rest))
+        else pure (ForInStep.yield (st.1, rest))) ?_
+    (List.range' 0 (srcs.length + Std.HashMap.fold (fun n _ ps => n + ps.length) 1 preds))
+    (Std.HashSet.emptyWithCapacity.insert h, srcs) ?_ ?_)
+  · obtain ⟨⟨h1, h2, h3⟩, hd⟩ := H
+    rw [hd] at h2 h3
+    refine ⟨h1, fun p hp hr => ?_, fun y hy hyh x hx hr => ?_⟩
+    · exact (h2 p hp hr).resolve_right List.not_mem_nil
+    · exact (h3 y hy hyh x hx hr).resolve_right List.not_mem_nil
+  · rintro _ ⟨loop, work⟩ ⟨i1, i2, i3⟩
+    cases work with
+    | nil =>
+      refine ⟨fun b' hb => ?_, fun b' hb => ?_⟩
+      · cases hb; exact ⟨⟨i1, i2, i3⟩, rfl⟩
+      · cases hb
+    | cons b rest =>
+      refine ⟨fun b' hb => ?_, fun b' hb => ?_⟩
+      · simp only at hb; split at hb <;> cases hb
+      simp only at hb
+      split at hb
+      · rename_i hc
+        simp only [Bool.and_eq_true, Bool.not_eq_true', ← Std.HashSet.mem_iff_contains,
+          Std.HashSet.contains_eq_false_iff_not_mem] at hc
+        cases hb
+        have hloop : ∀ z, z ∈ loop → z ∈ loop.insert b := fun z hz =>
+          Std.HashSet.mem_insert.2 (.inr hz)
+        have hb' : b ∈ loop.insert b := Std.HashSet.mem_insert.2 (.inl (by simp))
+        have hmv : ∀ z, z ∈ loop ∨ z ∈ b :: rest →
+            z ∈ loop.insert b ∨ z ∈ preds.getD b [] ++ rest := by
+          intro z hz
+          rcases hz with hz | hz
+          · exact .inl (hloop z hz)
+          rcases List.mem_cons.1 hz with rfl | hz
+          · exact .inl hb'
+          · exact .inr (List.mem_append_right _ hz)
+        refine ⟨⟨hloop h i1, fun p hp hr => hmv p (i2 p hp hr), fun y hy hyh x hx hr => ?_⟩, ?_⟩
+        · rcases Std.HashSet.mem_insert.1 hy with hy | hy
+          · have : b = y := by simpa using hy
+            subst this
+            exact .inr (List.mem_append_left _ hx)
+          · exact hmv x (i3 y hy hyh x hx hr)
+        · simp only [List.length_append, List.length_cons]
+          have hlen := outLen_insert List.length hc.1 (L := preds.toList) (by
+            rw [Std.HashMap.map_fst_toList_eq_keys]; exact Std.HashMap.nodup_keys)
+          rw [lookup_toList] at hlen
+          split at hlen
+          · simp only [Option.map_some, Option.getD_some] at hlen; omega
+          · rename_i hnk
+            simp only [Bool.not_eq_true] at hnk
+            rw [Std.HashMap.getD_eq_fallback (by simpa using hnk)]
+            simp only [Option.map_none, Option.getD_none] at hlen; simp; omega
+      · rename_i hc
+        cases hb
+        have hmv : ∀ z, z ∈ reachable → z ∈ loop ∨ z ∈ b :: rest → z ∈ loop ∨ z ∈ rest := by
+          intro z hr hz
+          rcases hz with hz | hz
+          · exact .inl hz
+          rcases List.mem_cons.1 hz with rfl | hz
+          · left
+            rw [Std.HashSet.mem_iff_contains] at hr ⊢
+            cases hcb : loop.contains z <;> simp_all
+          · exact .inr hz
+        refine ⟨⟨i1, fun p hp hr => hmv p hr (i2 p hp hr),
+          fun y hy hyh x hx hr => hmv x hr (i3 y hy hyh x hx hr)⟩, ?_⟩
+        simp only [List.length_cons]; omega
+  · refine ⟨Std.HashSet.mem_insert.2 (.inl (by simp)), fun p hp _ => .inr hp, ?_⟩
+    intro y hy hyh
+    rcases Std.HashSet.mem_insert.1 hy with hy | hy
+    · exact absurd (by simpa using hy) (Ne.symm hyh)
+    · simp at hy
+  · simp only [List.length_range', Std.HashMap.fold_eq_foldl_toList]
+    have hle := outLen_le List.length (fun n kv => n + kv.2.length) (fun _ _ => Nat.le_refl _)
+      (Std.HashSet.emptyWithCapacity.insert h) preds.toList 1
+    omega
 
 end -- public section
 

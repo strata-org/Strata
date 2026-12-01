@@ -66,12 +66,13 @@ private theorem pow_iff {A : Lang} {B : List Nat → Prop} (hAB : ∀ s : SmtStr
     simp only [Lang.pow, Lang.cat, lpow]
     constructor
     · rintro ⟨u, v, rfl, hu, hv⟩
-      exact ⟨u.cps, v.cps, rfl, (hAB u).mp hu, (pow_iff hAB k v).mp hv⟩
+      exact ⟨u.cps, v.cps, SmtStr.append_cps u v, (hAB u).mp hu, (pow_iff hAB k v).mp hv⟩
     · rintro ⟨u, v, he, hu, hv⟩
       have hw := s.wf
       rw [he] at hw
-      refine ⟨⟨u, wf_left hw⟩, ⟨v, wf_right hw⟩, SmtStr.ext he, (hAB _).mpr hu,
-        (pow_iff hAB k ⟨v, wf_right hw⟩).mpr hv⟩
+      refine ⟨SmtStr.ofCps u (wf_left hw), SmtStr.ofCps v (wf_right hw),
+        SmtStr.ext (by simp [he]), (hAB _).mpr (by rwa [SmtStr.cps_ofCps]),
+        (pow_iff hAB k (SmtStr.ofCps v (wf_right hw))).mpr (by rwa [SmtStr.cps_ofCps])⟩
 
 /-- `Lang.Star A` is the union of the powers of `A`. -/
 private theorem star_iff_pow {A : Lang} (s : SmtStr) : Lang.Star A s ↔ ∃ k, Lang.pow A k s := by
@@ -85,7 +86,7 @@ private theorem star_iff_pow {A : Lang} (s : SmtStr) : Lang.Star A s ↔ ∃ k, 
   · rintro ⟨k, hk⟩
     induction k generalizing s with
     | zero =>
-      have : s = SmtStr.empty := SmtStr.ext hk
+      have : s = SmtStr.empty := SmtStr.ext (by rw [hk, SmtStr.cps_empty])
       subst this; exact .nil
     | succ k ih =>
       obtain ⟨u, v, rfl, hu, hv⟩ := hk
@@ -95,7 +96,7 @@ private theorem star_iff_pow {A : Lang} (s : SmtStr) : Lang.Star A s ↔ ∃ k, 
 theorem den_iff_L : ∀ (r : Re) (s : SmtStr), r.den s ↔ L r s.cps
   | .none, _ | .all, _ => Iff.rfl
   | .allChar, s => by
-    simp only [den, Lang.allChar, L, SmtStr.length]
+    simp only [den, Lang.allChar, L, SmtStr.length_eq]
     constructor
     · intro h
       match hs : s.cps, h with
@@ -106,12 +107,13 @@ theorem den_iff_L : ∀ (r : Re) (s : SmtStr), r.den s ↔ L r s.cps
     simp only [den, Lang.cat, L]
     constructor
     · rintro ⟨u, v, rfl, hu, hv⟩
-      exact ⟨u.cps, v.cps, rfl, (den_iff_L a u).mp hu, (den_iff_L b v).mp hv⟩
+      exact ⟨u.cps, v.cps, SmtStr.append_cps u v, (den_iff_L a u).mp hu, (den_iff_L b v).mp hv⟩
     · rintro ⟨u, v, he, hu, hv⟩
       have hw := s.wf
       rw [he] at hw
-      exact ⟨⟨u, wf_left hw⟩, ⟨v, wf_right hw⟩, SmtStr.ext he, (den_iff_L a _).mpr hu,
-        (den_iff_L b ⟨v, wf_right hw⟩).mpr hv⟩
+      exact ⟨SmtStr.ofCps u (wf_left hw), SmtStr.ofCps v (wf_right hw),
+        SmtStr.ext (by simp [he]), (den_iff_L a _).mpr (by rwa [SmtStr.cps_ofCps]),
+        (den_iff_L b (SmtStr.ofCps v (wf_right hw))).mpr (by rwa [SmtStr.cps_ofCps])⟩
   | .union a b, s => by
     simp only [den, Lang.union, L]; rw [den_iff_L a s, den_iff_L b s]
   | .inter a b, s => by
@@ -441,6 +443,7 @@ private theorem fold_some (step : Option Re → Nat → Option Re)
 theorem matches?_sound {r : Re} {s : SmtStr} {b : Bool} (h : matches? r s = some b) :
     b = true ↔ r.den s := by
   unfold matches? at h
+  simp only [Str.StrOf.foldl_eq] at h
   split at h
   · cases h
   · rw [den_iff_L]

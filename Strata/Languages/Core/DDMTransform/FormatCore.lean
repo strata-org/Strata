@@ -395,8 +395,11 @@ def lconstToExpr {M} [Inhabited M] (c : Lambda.LConst) :
         pure (.unaryArithReal default (CoreDDM.UnaryArithReal.real_neg default) fracExpr)
       else
         pure fracExpr
-  -- Every Core string, surrogates included, has an unprefixed literal.
-  | .strConst s => pure (.strLit default ⟨default, ⟨.smt, s.cps.toArray⟩⟩)
+  -- Every Core string, surrogates included, has an unprefixed literal. The code points are
+  -- read from the packed bytes, without building their list.
+  | .strConst s =>
+    pure (.strLit default ⟨default, ⟨.smt,
+      Strata.Str.StrOf.foldl (fun a n => a.push n) (Array.mkEmpty (Strata.Str.StrOf.size s)) s⟩⟩)
   | .bitvecConst 1 n => pure (.bv1Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 8 n => pure (.bv8Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 16 n => pure (.bv16Lit default ⟨default, n.toNat⟩)

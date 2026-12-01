@@ -165,6 +165,7 @@ import Strata.DL.SMT.DenoteTypedProps
 import Strata.DL.SMT.DenoteSemanticsEquiv
 import Strata.DL.SMT.DenoteTypedSMTQuery
 import Strata.DL.SMT.Lean.QueryCorrect
+import Strata.DL.SMT.Lean.QueryProps
 import Strata.DL.SMT.SymbolProps
 import Strata.DL.SMT.VerdictReaderProps
 import Strata.DL.SMT.RegexMatchCorrect
@@ -269,6 +270,8 @@ import Strata.DL.Lambda.Denote.LExprDenoteCongr
 import Strata.DL.Imperative.BigStep.Paired
 import Strata.DL.Imperative.BigStep.PairedProps
 import Strata.Transform.ContextualRewrite.WalkCorrect
+import Strata.Transform.ContextualRewrite.CFGPass
+import Strata.Transform.ContextualRewrite.CFGCorrect
 import Strata.Transform.ContextualRewrite.GatesCorrect
 import Strata.Transform.ContextualRewriteCorrect
 

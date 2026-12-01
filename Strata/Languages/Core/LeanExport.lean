@@ -30,7 +30,8 @@ namespace Core.LeanExport
 /-! ## Printing
 
 The proposition is written out in full: every constant by its full name with `@`, every
-argument, universe level, instance and literal explicit, every binder with its type. Nothing
+argument, universe level, instance and literal explicit, every binder with its type, and an
+instance binder (the `Nonempty` hypothesis the translator gives a declared sort) as one. Nothing
 is left for Lean to infer, so the text elaborates to the expression it was printed from, up
 to the names of binders (a binder is renamed when an enclosing binder or a constant has its
 name, and Lean names the hypothesis of an implication itself), and printing needs no Lean
@@ -336,10 +337,16 @@ private partial def bodyText (heads : Std.HashSet String) (limit : Nat) (scope :
   for i in [0:links.size] do
     let mut line : Text := default
     match links[i]! with
-    | .forallE n t _ _ =>
+    | .forallE n t _ binderInfo =>
       let (t, d) ← termText heads limit scope t
       depth := max depth d
-      if used[i]! then
+      if binderInfo.isInstImplicit then
+        -- An instance binder, the translator's `Nonempty` hypothesis of a declared sort, is
+        -- written as one, so that it elaborates to the binder it was printed from.
+        let (x, inner) := scope.bind heads n
+        line := .join #[.leaf s!"∀ [{x} : ", t, .leaf "],"]
+        scope := inner
+      else if used[i]! then
         let (x, inner) := scope.bind heads n
         line := .join #[.leaf s!"∀ ({x} : ", t, .leaf "),"]
         scope := inner

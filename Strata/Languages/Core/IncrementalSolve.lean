@@ -948,15 +948,15 @@ where
   go (acc : Array Nat) (v : Nat) : Array Nat :=
     (l.children.getD v #[]).foldl go (acc.push v)
 
-/-- Record a goal's outcome. Under `--stop-on-first-error`, a result that stops a run
-    (`VCResult.stopsRun`) stops the schedule, as it stops the per-obligation loop. -/
+/-- Record a goal's outcome. Under `--stop-on-first-error`, a result that does not pass
+    (`VCResult.passes`) stops the schedule, as it stops the per-obligation loop. -/
 private def Schedule.finish (st : Schedule) (options : VerifyOptions) (item : WorkItem) (g : Nat)
     (by_ : Nat) (outcome : Except VCError VCOutcome) (model : LExprModel)
     (missing : ModelReport) : Schedule :=
   -- The result is built only under `--stop-on-first-error`, since this runs under the lock.
   let failed := fun (_ : Unit) =>
-    ({ obligation := obligationOf item, outcome, verbose := options.verbose,
-       checkLevel := options.checkLevel, checkMode := options.checkMode } : VCResult).stopsRun
+    !({ obligation := obligationOf item, outcome, verbose := options.verbose,
+        checkLevel := options.checkLevel, checkMode := options.checkMode } : VCResult).passes
   { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing),
             stopped := st.stopped || (options.stopOnFirstError && failed ()) }
 
@@ -1307,7 +1307,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         let r ← try send item catch e => pure (crashed e)
         Schedule.update shared fun st =>
           ((), { st with claims := st.claims.setIfInBounds g (Claim.sent j r),
-                         stopped := st.stopped || (options.stopOnFirstError && r.stopsRun) })
+                         stopped := st.stopped || (options.stopOnFirstError && !r.passes) })
     | _, _ => pure ()
   -- The next session sent alone nobody has taken yet, if the run goes on.
   let takeAlone : IO (Option Nat) := Schedule.update shared fun st =>
@@ -1414,7 +1414,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         { obligation := obligationOf t, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
           checkMode := options.checkMode }
-    let stoppedAt := (reached.map resultOf).find? (·.stopsRun) |>.map (·.obligation.label)
+    let stoppedAt := (reached.map resultOf).find? (!·.passes) |>.map (·.obligation.label)
     let results : VCResults := tasks.map fun t =>
       if stopped && (st.claims.getD t.id default).isUnclaimed then
         VCResult.ofNotChecked (obligationOf t) options stoppedAt

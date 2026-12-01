@@ -814,7 +814,7 @@ phase                           CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
 15 ssa                          + | | | |     V     |     V + | | +   - | +
 16 wpLoop                     : + + + | |     +     +   : + | | | + : : | |
 17 betaReduce                   | | | | |     | V   |   : | | | | + : : | | :
-18 contextualRewrite          : + + | | | : : | |   +   : | | | | + : : | | :
+18 contextualRewrite          : | + | | | : : | |   +   : | | | | + : : | | :
 19 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
 20 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
    the backend                  + + +         + + + +     + + + + +

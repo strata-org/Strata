@@ -11,8 +11,9 @@ public import Strata.DL.Str.CarrierProps
 /-! # Properties of the conversions between SMT-LIB strings and Lean strings
 
 Key theorems: `SmtStr.toString?_ofString?` and `SmtStr.ofString?_toString?` (the conversions are
-inverse where both are defined), and `SmtStr.ofString?_none_iff` (`ofString?` fails exactly on a
-code point outside the alphabet).
+inverse where both are defined), `SmtStr.ofString?_none_iff` (`ofString?` fails exactly on a
+code point outside the alphabet), and `SmtStr.cps_ofString!` (the code points of an `ofString!`
+literal, for proofs about long closed literals).
 -/
 
 public section
@@ -22,16 +23,29 @@ namespace Strata
 namespace SmtStr
 
 /-- When `ofList? l` gives a string, its code points are `l`. -/
-private theorem ofList?_cps {l : List Nat} {s : SmtStr} (h : ofList? l = some s) : s.cps = l := by
-  unfold ofList? Str.StrOf.ofList? at h
-  split at h
-  · cases h; rfl
-  · cases h
+private theorem ofList?_cps {l : List Nat} {s : SmtStr} (h : ofList? l = some s) : s.cps = l :=
+  Str.StrOf.val_of_ofList? h
 
 /-- When `ofString? s` gives a string, its code points are those of `s`. -/
 private theorem ofString?_cps {s : String} {t : SmtStr} (h : ofString? s = some t) :
     t.cps = s.toList.map Char.toNat :=
   ofList?_cps h
+
+/-- The code points of `ofString! s`, when all of them are in the alphabet, are those of `s`.
+    Rewriting with it (and `ext_iff`) turns a goal about closed `ofString!` literals into one
+    about lists of numbers, which `decide +kernel` settles at the cost of the lists. -/
+theorem cps_ofString! {s : String} (h : (s.toList.map Char.toNat).all (· < bound) = true) :
+    (ofString! s).cps = s.toList.map Char.toNat := by
+  unfold ofString!
+  split
+  · rename_i v hv
+    exact ofString?_cps hv
+  · rename_i hv
+    unfold ofString? ofList? Str.StrOf.ofList? at hv
+    split at hv
+    · cases hv
+    · rename_i hn
+      exact absurd h hn
 
 /-- **A Lean string's SMT-LIB string reads back as the Lean string.** -/
 theorem toString?_ofString? {s : String} {t : SmtStr} (h : ofString? s = some t) :
