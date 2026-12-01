@@ -19,7 +19,9 @@ Runs `Imperative.stepInterp` symbolically. In reading order:
 * `PathExplorer`: the path explorer (`explore`) with its path tree and merge policies, and
   the entry points for a procedure and a program (`exploreProc`, `symExecProgram`);
 * `SymExecTree`: the path tree as an obligation program (`Result.treeStmts`);
-* `SymExecReplay`: checking a per-path counterexample by replay (`replayObl`).
+* `SymExecReplay`: the path a counterexample describes and the start of its replay
+  (`PcTrie.pick?`, `CompletedModel.seed`), which the explorer's counterexample back-link reads
+  (`Core.symExecCexLink`), and a replay of one obligation (`replayObl`).
 
 The proofs are in `SymExecProps` (this file: symbols, the evaluator, the forking monad and the
 stepper) and `PathExplorerProps` (the explorer's merge).
@@ -63,6 +65,9 @@ structure ExploreCfg where
   /-- An assigned value whose tree has more than this many nodes is named by a fresh symbol
       (`nameValue`); by default `defaultNameAbove`. -/
   nameAbove : Nat := defaultNameAbove
+  /-- Whether an obligation records each variable whose value at its check is a symbol
+      (`Obl.varsAt`), which only the display of a counterexample reads. -/
+  recordVarsAt : Bool := true
 
 /-- Whether `x` is a symbol: its name starts with `pre`. Decided from the name alone, since the
     evaluator does not see the path state; `exploreProc` chooses `pre` so that no name the
@@ -246,6 +251,11 @@ structure Obl where
   choices : List Choice := []
   /-- Whether the path went through a merge (then it stands for several runs). -/
   merged : Bool := false
+  /-- Each declared variable (`PathState.types`) whose value at the check is a symbol of the
+      run's prefix, paired with that symbol. A model gives the value of such a variable unless
+      the symbol is a defined one (`defs`), which the solver is not asked for. Empty unless the
+      run records it (`ExploreCfg.recordVarsAt`). -/
+  varsAt : List (CoreIdent × CoreIdent) := []
 
 /-- The per-path state. -/
 structure PathState where
@@ -344,10 +354,15 @@ def evalCond (arg : REventArg Expression (Lambda.Factory CoreLParams)) : ForkM E
 /-- Record an obligation on the current path. -/
 def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLParams))
     (c : Expression.Expr) : ForkM Unit :=
-  fun _ st =>
+  fun cfg st =>
+    let varsAt := if !cfg.recordVarsAt then [] else
+      st.types.keys.filterMap fun x => match arg.store x with
+        | some (.fvar _ s _) => if isSymName cfg.pre s then some (x, s) else none
+        | _ => none
     [(.ok (), { st with segment := { kind, label := arg.label, pc := st.pc, cond := c,
                                      md := arg.metadata, choices := st.choices,
-                                     merged := st.merged, defs := st.defs } :: st.segment })]
+                                     merged := st.merged, defs := st.defs,
+                                     varsAt } :: st.segment })]
 
 /-- `ForkM`'s effects, for the symbolic language data of configuration `c` (the effects interface
     is indexed by the language data). `choose` names its symbol after `name`, the variable it

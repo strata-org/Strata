@@ -29,6 +29,7 @@ public import Strata.Transform.CtorFold
 public import Strata.Transform.WPRewriteLoop
 public import Strata.Languages.Core.InitErasureBackLink
 import Strata.Languages.Core.SeparationSpec
+public import Strata.Languages.Core.SymExecReplay
 import Strata.Transform.UnrollBoundedQuantifiers
 public import Strata.Languages.Core.Counterexample.BackLinkCallElim
 public import Strata.Languages.Core.Counterexample.BackLinkCallElimOrigin
@@ -1186,6 +1187,59 @@ private def markOnlyChecks (counts : Std.HashMap String Nat) (p : Procedure) : P
     | _ => (label, { c with md := mark label c.md })
   { p with body, spec := { p.spec with postconditions := post } }
 
+/-- `program` without its procedures: the declarations the path explorer evaluates before it
+    runs the procedures. -/
+private def symExecDeclProgram (program : Program) : Program :=
+  { program with decls := program.decls.filter fun | .proc _ _ => false | _ => true }
+
+/-- The path explorer's run of `p`, the `idx`-th procedure of a program, as
+    `toSymExecObligationProgram` runs it: under the factory `F` and the evaluator's fuel `fuel`,
+    avoiding the names `fnNames`, with each check that is the only one with its label and
+    metadata in the program (`counts`) marked as such (`markOnlyChecks`), merging where `policy`
+    says (default: the preset `options.symExecMode` names), with `procNamesFree` as
+    `exploreProc` takes it. Each variable's symbol at a check (`Obl.varsAt`) is recorded when
+    `recordVarsAt` holds, by default when a counterexample is shown (`options.verbose` includes
+    models, or SARIF is written). -/
+private def symExecRunProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Factory CoreLParams)
+    (fnNames : List String) (counts : Std.HashMap String Nat)
+    (policy : Option SymExec.MergePolicy) (idx : Nat) (p : Procedure)
+    (procNamesFree : Bool := false)
+    (recordVarsAt : Bool := options.verbose >= .models || options.outputSarif) :
+    SymExec.Result :=
+  let pol := policy.getD (SymExec.MergePolicy.ofMode options.symExecMode)
+  SymExec.exploreProc { simpFuel := fuel, maxPaths := some symExecMaxPaths,
+                         recordVarsAt }
+    symExecMaxSteps symExecRunFuel F (markOnlyChecks counts p) fnNames s!"{idx}_" pol
+    procNamesFree
+
+/-- The path explorer's run of each procedure of `program`, by name, as
+    `toSymExecObligationProgram` runs them (abstract procedures skipped, the others indexed in
+    declaration order), each computed when first read, with the factory they run under (the
+    program's functions and `moreFns`), merging where `policy` says. Declarations are evaluated
+    once. A name of several procedures maps to the first. Checks no facts and refuses no
+    incomplete run. It records no variable's symbol at a check (`Obl.varsAt`), which only the
+    display reads. Each procedure's symbols avoid its own names (`procNamesFree` off), which
+    gives the symbols VC generation gives them whenever its claim that no program name starts
+    with the explorer's prefix holds. -/
+def symExecRuns (options : VerifyOptions) (program : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (policy : Option SymExec.MergePolicy := none) :
+    Except Message (Lambda.Factory CoreLParams × Std.HashMap String (Thunk SymExec.Result)) := do
+  let declProgram := symExecDeclProgram program
+  let (_, _, _, _, postEvalEnv) ← evalProgramDeclsWithEnv options declProgram moreFns
+  let F := postEvalEnv.exprEnv.config.factory
+  let fnNames := F.toArray.toList.map (·.name.name)
+  let counts := checkCounts program
+  -- Abstract procedures are skipped, and take no index, as `toSymExecObligationProgram` does.
+  let procs := program.decls.filterMap fun
+    | .proc p _ => if p.body.isAbstract then none else some p
+    | _ => none
+  let fuel := postEvalEnv.exprEnv.config.fuel
+  return (F, (procs.mapIdx fun idx p => (idx, p)).foldl (init := {}) fun m (idx, p) =>
+    m.insertIfNew p.header.name.name
+      (Thunk.mk fun _ =>
+        symExecRunProc options fuel F fnNames counts policy idx p (recordVarsAt := false)))
+
 /-- The proof obligation program by symbolic execution on the monadic interpreter
     (`--vcgen symexec`). Declarations (functions, axioms, lemmas, `distinct`) are processed as
     the symbolic evaluator processes them (`evalProgramDeclsWithEnv` on the program without its
@@ -1223,8 +1277,7 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
   | fs => throw (Message.fromString
       s!"symExec: the program does not satisfy {fs.map (·.name)}; run the pipeline phases \
         that establish them first.")
-  let declProgram : Program :=
-    { program with decls := program.decls.filter fun | .proc _ _ => false | _ => true }
+  let declProgram := symExecDeclProgram program
   let (decls, distincts, deferred, stats, postEvalEnv) ←
     evalProgramDeclsWithEnv options declProgram moreFns
   let F := postEvalEnv.exprEnv.config.factory
@@ -1249,11 +1302,8 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
       -- An abstract procedure has no body to check, and call elimination has removed every call
       -- to it, so it is skipped.
       | .proc p _ => if p.body.isAbstract then pure acc else
-        let p := markOnlyChecks counts p
-        let pol := policy.getD (SymExec.MergePolicy.ofMode options.symExecMode)
-        let r := SymExec.exploreProc { simpFuel := postEvalEnv.exprEnv.config.fuel,
-                                       maxPaths := some symExecMaxPaths }
-          symExecMaxSteps symExecRunFuel F p fnNames s!"{idx}_" pol procNamesFree
+        let r := symExecRunProc options postEvalEnv.exprEnv.config.fuel F fnNames counts policy
+          idx p procNamesFree
         match symExecIncomplete r with
         | some why =>
           -- The hint names the merge modes that merge more paths than the one in use.
@@ -1755,24 +1805,34 @@ instance : ToFormat LExprModel where
 /-- A model in the program's variables at the check whose metadata is `md`. The passive
     VC phase names, at each check, the incarnation each variable is at
     (`PassiveVCGen.varAtPrefix`); the model then gives each such variable the value of
-    that incarnation, in place of the incarnations, followed by the values of the program's
-    `constants`, which are never incarnated. A model of any other check is kept. -/
-def LExprModel.atCheck (md : Imperative.MetaData Expression) (model : LExprModel)
-    (constants : Std.HashSet String := {}) : LExprModel :=
+    that incarnation, in place of the incarnations, followed by the model's entries for keys
+    that are no variable's incarnation at the check (the program's constants, which are never
+    incarnated, a value a variable held earlier on the path, or an incarnation of a branch the
+    run did not take), under their own names. A model of any other check is kept. -/
+def LExprModel.atCheck (md : Imperative.MetaData Expression) (model : LExprModel) :
+    LExprModel :=
   let pfx := Imperative.PassiveVCGen.varAtPrefix
   let at_ : List (String × String) := md.toList.filterMap fun e =>
     match e.fld, e.value with
     | .label l, .msg inc => (l.dropPrefix? pfx).map fun x => (x.toString, inc)
     | _, _ => none
-  if at_.isEmpty then model else
-  at_.filterMap (fun (x, inc) =>
-    (model.find? (·.1.name == inc)).map fun (_, v) => (⟨x, ()⟩, v)) ++
-  model.filter fun (c, _) => constants.contains c.name
+  let mapped := at_.filterMap fun (x, inc) =>
+    (model.find? (·.1.name == inc)).map fun (_, v) => ((⟨x, ()⟩ : CoreIdent), v)
+  mapped ++ model.filter fun (k, _) => !at_.any (·.2 == k.name)
+
+/-- `md` without the entries that name, at a check, the model key of each variable
+    (`PassiveVCGen.varAtPrefix`): they say how to read a counterexample, not which check it
+    is, and one check's obligations on different paths name different keys. -/
+def MetaData.withoutVarsAt (md : Imperative.MetaData Expression) : Imperative.MetaData Expression :=
+  md.filter fun e => match e.fld with
+    | .label l => !l.startsWith Imperative.PassiveVCGen.varAtPrefix
+    | _ => true
 
 /-- `names`, the missing variables of a model, in the program's variables as `atCheck`
     gives the model: each variable whose incarnation at the check (`md`'s `varAtPrefix`
-    entries) is among `names`. Without such entries, `names` itself. A constant is never
-    missing (`ModelReading.constants`), so `names` holds none. -/
+    entries) is among `names`, followed by the names that are no variable's incarnation at
+    the check. Without such entries, `names` itself. A constant is never missing
+    (`ModelReading.constants`), so `names` holds none. -/
 def LExprModel.missingAtCheck (md : Imperative.MetaData Expression) (names : List String) :
     List String :=
   let pfx := Imperative.PassiveVCGen.varAtPrefix
@@ -1781,7 +1841,8 @@ def LExprModel.missingAtCheck (md : Imperative.MetaData Expression) (names : Lis
     | .label l, .msg inc => (l.dropPrefix? pfx).map fun x => (x.toString, inc)
     | _, _ => none
   if at_.isEmpty then names else
-  at_.filterMap fun (x, inc) => if names.contains inc then some x else none
+  at_.filterMap (fun (x, inc) => if names.contains inc then some x else none) ++
+    names.filter fun n => !at_.any (·.2 == n)
 
 /-- Classifies errors that prevent a verification condition from being resolved. -/
 inductive VCError where
@@ -1869,7 +1930,9 @@ structure VCResult where
   verbose : VerboseMode := .normal
   checkLevel : CheckLevel := .minimal
   checkMode : VerificationMode := .deductive
-  /-- model with values converted from `SMT.Term` to Core `LExpr`.
+  /-- model with values converted from `SMT.Term` to Core `LExpr`, in the program's variables
+      where the check names them (`LExprModel.atCheck`; under `--vcgen symexec`, only when a
+      counterexample is shown).
       The contents must be consistent with the outcome, if the outcome was a failure. -/
   lexprModel : LExprModel := []
   /-- The variables the solver was asked for that a non-empty `lexprModel` has no value for:
@@ -2367,7 +2430,7 @@ private def vcResultGroupKey (r : VCResult) (uid : Nat) : String × Nat :=
   let displayLabel := r.obligation.metadata.getPropertySummary.getD r.obligation.label
   let md := r.obligation.metadata
   let noRange : String × Nat :=
-    if isOnlyCheck md then (s!"{r.obligation.label}@{repr md}", uid)
+    if isOnlyCheck md then (s!"{r.obligation.label}@{repr (MetaData.withoutVarsAt md)}", uid)
     else (s!"{displayLabel}@__unique_{uid}", uid + 1)
   match Imperative.getFileRange r.obligation.metadata with
   | some fr =>
@@ -2463,7 +2526,7 @@ def VCResult.withModelsRead (r : VCResult) (reading : ModelReading) : VCResult :
       o.validityProperty
       (reading.requested.filter fun v => isReported v && !reading.constants.contains v)
       isReported
-    let atCheck m := LExprModel.atCheck r.obligation.metadata m reading.constants
+    let atCheck m := LExprModel.atCheck r.obligation.metadata m
     let missingAt := LExprModel.missingAtCheck r.obligation.metadata
     { r with lexprModel := atCheck model, modelMissing := missingAt report.missing,
              checkModelMissing :=
@@ -3436,6 +3499,98 @@ where
       | [] => none
     | _ => none
 
+/-- The metadata of a check of the path explorer's input, read off the metadata of its check in
+    the explorer's output: without the entries that name model keys (`MetaData.withoutVarsAt`)
+    and the mark of a check that is the only one with its label and metadata
+    (`markOnlyChecks`). -/
+def symExecInputMd (md : Imperative.MetaData Expression) : Imperative.MetaData Expression :=
+  (MetaData.withoutVarsAt md).eraseElem onlyCheckField
+
+/-- The id in the path explorer's input of the assertion target `t` of its output
+    (`symExecInputMd` of its metadata); every other target is kept. -/
+def symExecUpstream : Target → Target
+  | .assert a => .assert { a with md := symExecInputMd a.md }
+  | t => t
+
+/-- `σ` with only its closed values (`StoreClosed`). -/
+def closedPart (σ : RStore Expression) : RStore Expression := fun y =>
+  (σ y).filter fun v => (Lambda.LExpr.LExpr.getVars v).isEmpty
+
+/-- The path explorer's seed, the first phase of its VC-generation tail (`vcTailBuild` with
+    replay), at an assertion target `a` of its input. In a unit `st` of a procedure of the input
+    (looked up in `units`, `unitEntriesByLabels`) whose run `runs` holds (the explorer rerun on
+    the input as VC generation runs it, `symExecRuns`, with its obligations by check,
+    `SymExec.checkIndex`), the obligations of the check `a` (label, and metadata as
+    `symExecInputMd` reads it) are the run's paths to it. The seed takes one whose path
+    condition holds under the incoming head's store, completed by its definitions
+    (`PcTrie.pick?`, `CompletedModel.pathHolds`): the paths to one check have disjoint path
+    conditions, so a model of one of them picks that one (or one of another check with the
+    same label and metadata). If none holds (a condition does not evaluate under the model),
+    the outcome is empty and nothing is confirmed. The seed maps the head to the start of the
+    unit: each formal (and `old` name) takes the value of its entry symbol and the oracle is the
+    choices of the path (`CompletedModel.seed`, under the same completed store); the unit's
+    other variables are unbound, any other name is read from the head's store
+    (`symEvalSeedStore`), and the store keeps only its closed values (`closedPart`). Elsewhere
+    the outcome is kept. -/
+def symExecSeedWith (runs : Thunk (Std.HashMap String
+      (Thunk (SymExec.Result × Std.HashMap String
+        (Array (Imperative.MetaData Expression × SymExec.PcTrie))))))
+    (units : Thunk (Std.HashMap (List String) (Array (Statements × Procedure × Thunk Unit))))
+    (a : AssertId Expression) (st : Statements) (o : BackLinkOutcome Expression Command) :
+    BackLinkOutcome Expression Command :=
+  match unitEntryIn? units st with
+  | some (proc, _) =>
+    match runs.get[proc.header.name.name]? with
+    | some r =>
+      match o.chain.head? with
+      | none => o
+      | some h =>
+        let env := h.cfg.getEnv
+        let pick := ((r.get.2.getD a.label #[]).find? (fun g => decide (g.1 = a.md))).bind
+          fun g => g.2.pick? env.factory env.store.get
+        match pick with
+        | some (ob, cm) =>
+          seedHead (fun env =>
+            let s := cm.seed env.factory r.get.1 ob
+            (closedPart (symEvalSeedStore s.1 (Imperative.Block.definedVars st false)
+              env.store.get), s.2.getD [])) o
+        | none => .empty
+    | none => o
+  | none => o
+
+/-- The metadata of each lemma of `p`, by the lemma's name. -/
+def lemmaIdsByName (p : Program) : Std.HashMap String (Array (Imperative.MetaData Expression)) :=
+  p.decls.foldl (init := {}) fun m d =>
+    match d with
+    | .lemma l md => m.insert l.name ((m.getD l.name #[]).push md)
+    | _ => m
+
+/-- The declaration check of the lemma whose obligation is the assertion target `t` of the path
+    explorer's output. The explorer states a lemma's obligation with the lemma's name and the
+    metadata of its declaration, as the symbolic evaluator does, so `t` is a lemma's obligation
+    when the input declares a lemma with `t`'s label and exactly `t`'s metadata (`lemmaIds`),
+    no unit of the input holds `t`'s id in the input (`symExecUpstream`, `holders`), and the
+    output has exactly one check with `t`'s id (`checks`), which is the lemma's. Any other
+    target, a procedure's check (structured or CFG) included, is none. -/
+def symExecLemmaCheck?
+    (lemmaIds : Thunk (Std.HashMap String (Array (Imperative.MetaData Expression))))
+    (holders : Thunk (Std.HashMap String (Array (Nat × String × AssertId Expression))))
+    (checks : Thunk (Std.HashMap String (Array (Imperative.Cmd Expression)))) (t : Target) :
+    Option DeclCheckId :=
+  match t with
+  | .assert a =>
+    let declared := (lemmaIds.get.getD a.label #[]).any fun m => decide (m = a.md)
+    let up : AssertId Expression := { a with md := symExecInputMd a.md }
+    let held := (holders.get.getD a.label #[]).any fun (_, _, i) => ObligationIds.sameId up i
+    let same := (checks.get.getD a.label #[]).filter fun c => match c with
+      | .assert l _ md | .cover l _ md => ObligationIds.sameId a { label := l, md := md }
+      | _ => false
+    match declared, held, same.toList with
+    | true, false, [c] =>
+      some { decl := a.label, kind := .lemma, unit := [.cmd (.cmd c)], check := a }
+    | _, _, _ => none
+  | _ => none
+
 /-- The obligation id in a phase's input of the assertion id `a` in its output, for a phase
     that keeps every obligation's label and metadata but may rewrite its expression: the
     `assert`/`cover` with that id in the body of the obligation's procedure `n` in the input,
@@ -3488,9 +3643,7 @@ def unchangedLabelBuild (unch : String → Bool) (name : String) :
 
 /-- The wiring of a phase whose counterexamples are not lifted: its link lifts every outcome to
     the empty outcome and passes the target and its procedure up unchanged, so no phase before
-    it receives a counterexample. It wires the phases with no back-link: the CFG phases of
-    `--vcgen symexec` (`hoistNondetChoicesPipelinePhase`, `cfgLoopElimPipelinePhase`), symbolic
-    execution and every phase after it, and every phase of `--vcgen usp` and `--vcgen uwp`. -/
+    it receives a counterexample. It wires the phases with no back-link. -/
 def noLiftCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun _ _ =>
@@ -4051,10 +4204,11 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default)
   -- nondeterministic `goto`s in CFG loops are declared at the entry before type checking,
   -- which rejects a declaration on a cycle; type checking then does not come first, so it is
   -- linked here (`transformTypeCheckPhases`).
+  -- Both rewrite only CFG bodies, so a structured procedure's unit passes them unchanged.
   let hoistChoices := if symExecCFG then
-    [noLiftCexLink hoistNondetChoicesPipelinePhase,
+    [unchangedLabelCexLink hoistNondetChoicesPipelinePhase,
       labelRewriteCexLink (typeCheckPipelinePhase options (moreFns := moreFns))] else []
-  let cutCFGLoops := if symExecCFG then [noLiftCexLink cfgLoopElimPipelinePhase] else []
+  let cutCFGLoops := if symExecCFG then [unchangedLabelCexLink cfgLoopElimPipelinePhase] else []
   hoistChoices ++ filterPhases ++
     cfgCheck.map unchangedLabelCexLink ++ cutCFGLoops ++
     [callElimCexLink callElimPipelinePhase,
@@ -4180,6 +4334,44 @@ def symExecPipelinePhase
         return (true, prog'.addIdentPrefixes (Lambda.callTyVarPrefix :: lemmaPrefixes))
   { p with spelling }
 
+/-- The path explorer's phase (`symExecPipelinePhase` at `options`, `moreFns` and `policy`)
+    with its back-link: the replaying link of its VC-generation tail with
+    `symExecSeedWith`, built at the obligation's id in the explorer's input
+    (`symExecUpstream`). The explorer's output gathers every procedure's obligations in the
+    obligation procedures, so, as for symbolic evaluation (`symbolicEvalCexLink`), the carrier
+    (`RuntimeBackLink.linkedRenaming`) passes up the procedure of the input whose unit holds the
+    target's id, when only one does, and the link lifts at that procedure's unit. The explorer
+    states a lemma's obligation as the symbolic evaluator does, so the obligation of a lemma of
+    the input is mapped to the lemma's declaration check (`symExecLemmaCheck?`), at which the
+    link is the direct link, as under `--vcgen symbolic`. The input's units (grouped by
+    their labels), the obligation ids of each unit, the input's lemmas (`lemmaIdsByName`), and
+    the output's `assert`s and `cover`s are computed once per phase, and the explorer's run of a procedure
+    (`symExecRuns`, under the phase's `options`, `moreFns` and `policy`) only when a lift
+    reads it. The rerun evaluates the same declarations of the same input as the phase, so it
+    succeeds whenever the phase does. -/
+def symExecCexLink (options : VerifyOptions := VerifyOptions.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
+  let phase := symExecPipelinePhase options moreFns policy
+  { phase with
+    buildBackLink := fun input output =>
+      let units := unitEntries input fun _ _ => ()
+      let byLabels := unitEntriesByLabels units
+      let holders := Thunk.mk fun _ => symbolicEvalCexLink.holdersByLabel
+        (symbolicEvalCexLink.unitObligationIds input)
+      let runs := Thunk.mk fun _ => match symExecRuns options input moreFns policy with
+        | .ok (_, rs) => rs.map fun _ r =>
+            Thunk.mk fun _ => (r.get, SymExec.checkIndex (symExecInputMd ·.md) r.get)
+        | .error _ => {}
+      let lemmaIds := Thunk.mk fun _ => lemmaIdsByName input
+      let checks := Thunk.mk fun _ => checkCmdsByLabel output
+      let lemmaCheck := symExecLemmaCheck? lemmaIds holders checks
+      .linkedRenaming
+        (fun t _ => vcTailBuild phase.phase.name true (symExecSeedWith runs byLabels) t)
+        (fun t _ => match lemmaCheck t with | some id => id.unit | none => [])
+        (fun t _ => match lemmaCheck t with | some id => .declCheck id | none => symExecUpstream t)
+        (fun t _ => symbolicEvalCexLink.sourceProcIn holders (symExecUpstream t)) }
+
 /-- The passive VC pipeline phase (`--vcgen uwp/usp`): each procedure that is not an
     obligation unit becomes an obligation procedure (`PassiveVC.passiveVCProgram`), whose
     body declares the variables and definitions of its verification conditions and has one
@@ -4236,7 +4428,7 @@ def VerifyOptions.celGatingIssue? (o : VerifyOptions) (phases : Option (List Pip
   let runs (name : String) (default : Bool) : Bool := match phases with
     | none => default
     | some ps => ps.any (·.phase.name == name)
-  if o.celGatingNoBackLink (runs (symExecPipelinePhase o).phase.name o.defaultRunsSymExec)
+  if o.celGatingNoBackLink
       (runs (passiveVCPipelinePhase o.vcgen []).phase.name o.defaultRunsPassiveVC)
   then some celModeGatingNoBackLinkMessage else none
 
@@ -4351,17 +4543,14 @@ def coreLinkedPhases
           else if phase.phase.name == simplifyPhase.phase.name then segmentInnerCexLink phase
           else withDirectCexLink phase)
       ++ (match options.vcgen with
-          -- Under `--vcgen symexec` the CFG phases before symbolic execution lift nothing
-          -- (`noLiftCexLink`), so neither do symbolic execution and the phases after it: a
-          -- replay there would build a counterexample those phases then drop.
           -- No CSE: the path explorer names merged values at joins and large assigned values
           -- at assignments (`SymExec.nameValue`), so its obligations share those values by
           -- name, and its output declares the names, which CSE's `noInits` excludes.
           | .symexec _ =>
-            [noLiftCexLink (symExecPipelinePhase options moreFns),
-              noLiftCexLink betaReducePipelinePhase,
-              noLiftCexLink contextualRewritePhase,
-              noLiftCexLink lambdaLiftPipelinePhase]
+            [symExecCexLink options moreFns,
+              headOnlyCexLink betaReducePipelinePhase,
+              headOnlyCexLink contextualRewritePhase,
+              headOnlyCexLink lambdaLiftPipelinePhase]
           | .symbolic =>
             [symbolicEvalCexLink (symbolicEvalPipelinePhase options moreFns),
               headOnlyCexLink betaReducePipelinePhase,
@@ -4376,9 +4565,8 @@ def coreLinkedPhases
                          headOnlyCexLink lambdaLiftPipelinePhase]
           | .usp | .uwp => [])
       -- The renaming keeps every label: the certificate on a unit it leaves unchanged, the
-      -- direct link on a unit it renamed; under `--vcgen symexec` it lifts nothing.
-      ++ [if options.vcgen matches .symexec _ then noLiftCexLink separateVarNamesPipelinePhase
-          else labelRewriteCexLink separateVarNamesPipelinePhase]
+      -- direct link on a unit it renamed.
+      ++ [labelRewriteCexLink separateVarNamesPipelinePhase]
 
 /-- The full pipeline phases for program-to-program transforms, including
     type checking, symbolic evaluation, and common subexpression elim: the type-checking phase
@@ -5298,7 +5486,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
       (satShown.shownModel? constructorNames) (valShown.shownModel? constructorNames)
       satShown valShown varDefinitions requestedVars requestedConstants
       (probes.foldl (fun acc p => p.vars.foldl (·.insert ·.1.name) acc) {})
-    let atCheck m := LExprModel.atCheck obligation.metadata m requestedConstants
+    let atCheck m := LExprModel.atCheck obligation.metadata m
     let missingAt := LExprModel.missingAtCheck obligation.metadata
     { obligation,
       outcome := .ok outcome,
@@ -7524,10 +7712,12 @@ def verifyPipeline (program : Program)
   -- A lemma counterexample is confirmed only against the lemma as first declared
   -- (`VCResult.liftDemotion?`): the versions it is compared with are computed on first use, and
   -- the lemma as declared is evaluated only when the pipeline rewrote it. The lemma's
-  -- obligation is stated by the declaration phase, or by symbolic evaluation in a pipeline
-  -- without the declaration phase.
+  -- obligation is stated by the declaration phase, or, in a pipeline without it, by symbolic
+  -- execution or symbolic evaluation.
   let declPhase := (declObligationsPipelinePhase options moreFns).phase.name
+  let symExecPhase := (symExecPipelinePhase options moreFns).phase.name
   let declPhase := if pipelinePhases.any (·.phase.name == declPhase) then declPhase
+    else if pipelinePhases.any (·.phase.name == symExecPhase) then symExecPhase
     else (symbolicEvalPipelinePhase options moreFns).phase.name
   let lemmas : LemmaCheck :=
     { versions := Thunk.mk fun _ =>

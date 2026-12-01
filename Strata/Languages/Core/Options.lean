@@ -207,9 +207,8 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       end-to-end theorems cover the replay, and that those facts hold for the replayed values
       is checked by the solver, not proved, and
       relies on the facts being encoded exactly.  A run that combines
-      it with symbolic execution (`--vcgen symexec`) or passive VC generation (`--vcgen usp`,
-      `--vcgen uwp`), which have no proved back-link, is refused
-      (`celModeGatingNoBackLinkMessage`). -/
+      it with passive VC generation (`--vcgen usp`, `--vcgen uwp`), which has no proved
+      back-link, is refused (`celModeGatingNoBackLinkMessage`). -/
 inductive CELMode where
   | off
   | advisory
@@ -540,19 +539,14 @@ def VerifyOptions.freshRetrySplit (o : VerifyOptions) (pct : Nat) : Nat × Nat :
   (t - retry, retry)
 
 /-- The error a run reports when it combines `CELMode.gating` with a pipeline that runs a VC
-    generation phase without a proved counterexample back-link: symbolic execution
-    (`--vcgen symexec`) or passive VC generation (`--vcgen usp`, `--vcgen uwp`). -/
+    generation phase without a proved counterexample back-link: passive VC generation
+    (`--vcgen usp`, `--vcgen uwp`). -/
 def celModeGatingNoBackLinkMessage : String :=
-  "--cel-mode gating cannot be used with --vcgen symexec, usp or uwp: gating reports a failure \
-    only for a counterexample lifted back to the source program, and symbolic execution and \
-    passive VC generation have no proved counterexample back-link, so every result would be \
-    reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode \
-    gating with --vcgen symbolic or wp."
-
-/-- Whether the default phase order of `o`'s VC generator runs symbolic execution
-    (`--vcgen symexec`). -/
-def VerifyOptions.defaultRunsSymExec (o : VerifyOptions) : Bool :=
-  o.vcgen matches .symexec _
+  "--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure \
+    only for a counterexample lifted back to the source program, and passive VC generation \
+    has no proved counterexample back-link, so every result would be reported unknown. Use \
+    --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen \
+    symbolic, symexec or wp."
 
 /-- Whether the default phase order of `o`'s VC generator runs passive VC generation
     (`--vcgen usp`, `--vcgen uwp`). -/
@@ -560,16 +554,14 @@ def VerifyOptions.defaultRunsPassiveVC (o : VerifyOptions) : Bool :=
   o.vcgen == .usp || o.vcgen == .uwp
 
 /-- Whether `o` asks for `CELMode.gating` on a pipeline that runs a VC generation phase without
-    a proved counterexample back-link, given whether the pipeline runs symbolic execution
-    (`runsSymExec`) and passive VC generation (`runsPassiveVC`); such a run is refused with
-    `celModeGatingNoBackLinkMessage`. -/
-def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsSymExec runsPassiveVC : Bool) :
-    Bool :=
-  o.effectiveCELMode == .gating && (runsSymExec || runsPassiveVC)
+    a proved counterexample back-link, given whether the pipeline runs passive VC generation
+    (`runsPassiveVC`); such a run is refused with `celModeGatingNoBackLinkMessage`. -/
+def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsPassiveVC : Bool) : Bool :=
+  o.effectiveCELMode == .gating && runsPassiveVC
 
 /-- `VerifyOptions.celGatingNoBackLink` for the default phase order of `o`'s VC generator. -/
 def VerifyOptions.celGatingUnsupported (o : VerifyOptions) : Bool :=
-  o.celGatingNoBackLink o.defaultRunsSymExec o.defaultRunsPassiveVC
+  o.celGatingNoBackLink o.defaultRunsPassiveVC
 
 def VerifyOptions.quiet : VerifyOptions :=
   { VerifyOptions.default with verbose := .quiet }

@@ -1548,8 +1548,9 @@ eq: can be true and is reachable from declaration entry
 
 The passive VC phase records, at each check, the incarnation each variable is at
 (`PassiveVCGen.varAtPrefix`), and a counterexample gives each variable the value of
-that incarnation: the variables' values at the failing check, not the incarnations.
-Here, at `r_small`, after the loop ran `n` times. -/
+that incarnation: the variables' values at the failing check. The model's other
+incarnations (values a variable held earlier, such as `r@5`) follow under their own
+names. Here, at `r_small`, after the loop ran `n` times. -/
 
 def namedCex :=
 #strata
@@ -1565,8 +1566,8 @@ cfg entry {
 #end
 
 /--
-info: r_small: fail (n, 3) (r, 3) (s, 0) 
-r_small: fail (n, 3) (r, 3) (s, 0)
+info: r_small: fail (n, 3) (r, 3) (s, 0) (r@5, 0) 
+r_small: fail (n, 3) (r, 3) (s, 0) (r@5, 0)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1577,8 +1578,9 @@ r_small: fail (n, 3) (r, 3) (s, 0)
         {Std.format v.lexprModel}"
 
 -- A partial counterexample's missing variables are named as its model is: by the program's
--- variable whose incarnation at the check is missing (`x@3` is `x`'s; `z` is no variable's).
-/-- info: [x] -/
+-- variable whose incarnation at the check is missing (`x@3` is `x`'s), then the missing names
+-- that are no variable's incarnation at the check, as they are (`z`).
+/-- info: [x, z] -/
 #guard_msgs in
 #eval
   let pfx := Imperative.PassiveVCGen.varAtPrefix
@@ -1770,7 +1772,8 @@ reached: always true if reached
 `tp` fails on every run, after the loop has run `n == 3` times and made `t == 6`. The
 cut leaves `t` unconstrained after the loop, so the solver's model may give it any
 value; the replay that confirms the failure runs the loop, and the counterexample
-shows its values at the check. -/
+shows its values at the check, then the earlier incarnations it gives (`r@4`, `t@5`, the
+values before the loop). -/
 
 def runValues :=
 #strata
@@ -1786,8 +1789,8 @@ cfg entry {
 #end
 
 /--
-info: tp: fail (n, 3) (r, 3) (t, 6) 
-tp: fail (n, 3) (r, 3) (t, 6)
+info: tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0) 
+tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1801,8 +1804,8 @@ tp: fail (n, 3) (r, 3) (t, 6)
 whose reading of the counterexample the replay's refined model is read with again. -/
 
 /--
-info: tp: fail (n, 3) (r, 3) (t, 6) 
-tp: fail (n, 3) (r, 3) (t, 6)
+info: tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0) 
+tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0)
 -/
 #guard_msgs in
 #eval show IO Unit from do

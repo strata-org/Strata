@@ -167,7 +167,7 @@ def verifyOptionsFlags : List Flag := [
     help := s!"Counterexample-lifting verdict mode: {Core.CELMode.options}. "
       ++ "Default: 'advisory', except that a run writing SARIF (--sarif, --output-format sarif) "
       ++ "lifts only when this flag is given, and is otherwise 'off'. "
-      ++ "'gating' cannot be used with --vcgen symexec, usp or uwp, and cannot report a Python "
+      ++ "'gating' cannot be used with --vcgen usp or uwp, and cannot report a Python "
       ++ "failure as a failure: the Python front end over-approximates and rejects every model, "
       ++ "so its results stay unknown in every mode. 'gating' also reports as unknown every "
       ++ "failure of a Laurel program that has a deterministic hole (<?>), a loop condition with "
@@ -266,9 +266,8 @@ def keepAllFilesBaseName : Option String → String
     `--vcgen symexec:merge-above:N` sets, and for a pipeline with neither phase (such as the
     default order of `--vcgen wp`, whose WP and SSA phases keep no paths); `--vcgen symexec`
     selects how the symbolic execution phase merges, so an explicit pipeline without one never
-    reads it; `--cel-mode gating` is refused for a pipeline that runs symbolic execution or
-    passive VC generation, which have no proved counterexample back-link
-    (`Core.VerifyOptions.celGatingIssue?`).
+    reads it; `--cel-mode gating` is refused for a pipeline that runs passive VC generation,
+    which has no proved counterexample back-link (`Core.VerifyOptions.celGatingIssue?`).
     `--path-cap none` sets no cap, so it is accepted. `phases` is the pipeline the run executes,
     `none` for the default order of `opts`, which runs symbolic evaluation exactly when
     `opts.vcgen` is `.symbolic`, and symbolic execution exactly when `opts.vcgen` is

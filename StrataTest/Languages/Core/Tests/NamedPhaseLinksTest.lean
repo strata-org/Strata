@@ -13,7 +13,9 @@ import Strata.MetaVerifier
 The named phases of `Strata/Languages/Core.lean` carry the back-links `corePipelinePhases` gives
 the same phases. `wpOrder` and `symbolicOrder` spell the default orders of `--vcgen wp` and
 `--vcgen symbolic` with them, and `bad`'s failure is `❌ fail` under `--cel-mode gating` through
-each, as through the default order. -/
+each, as through the default order. The default order of `--vcgen symexec`, spelled as
+`--phases` takes it (resolved from the named phases, as the command line resolves it), gives
+each phase the link the default order gives it, and `bad` is `❌ fail` through it too. -/
 
 namespace Strata.NamedPhaseLinksTest
 
@@ -62,5 +64,42 @@ Core.VCGenMode.wp: bad ❌ fail
 -/
 #guard_msgs in
 #eval report
+
+/-- The spellings of the phases of `ps` that have no counterexample link. -/
+private def unlinked (ps : List _root_.Core.PipelinePhase) : List String :=
+  ps.filterMap fun p => match p.buildBackLink default default with
+    | .unavailable _ => some p.spelling
+    | _ => none
+
+/-- For each VC generator, the phases of its default order with no link, and the same for that
+    order resolved from the named phases (`Core.resolvePhases`, at the options of a run without
+    `--vcgen`, as `--phases` is resolved); then `bad`'s verdict under `--cel-mode gating`
+    through the resolved order of `--vcgen symexec`. -/
+private def resolvedReport : IO Unit := do
+  let base := { _root_.Core.VerifyOptions.quiet with celMode := some .gating }
+  for v in [_root_.Core.VCGenMode.symbolic, .wp, .symexec .never, .symexec .always] do
+    let dflt := _root_.Core.corePipelinePhases { base with vcgen := v }
+    match Core.resolvePhases (Core.nameablePhases base) (dflt.map (·.spelling))
+        (options := base) with
+    | .error e => IO.println s!"{repr v}: {e}"
+    | .ok rs =>
+      IO.println s!"{repr v}: default {unlinked dflt}, resolved {unlinked rs}"
+      if v matches .symexec _ then
+        match Core.validatePipelineRepairing rs with
+        | .error e => IO.println s!"  invalid order: {e}"
+        | .ok (vp, _) =>
+          let rs ← Core.verify pgm (options := base) (pipeline := some vp)
+          for r in rs do IO.println s!"  {r.obligation.label} {r.formatOutcome}"
+
+/--
+info: Core.VCGenMode.symbolic: default [], resolved []
+Core.VCGenMode.wp: default [], resolved []
+Core.VCGenMode.symexec (Core.MergeMode.never): default [], resolved []
+  bad ❌ fail
+Core.VCGenMode.symexec (Core.MergeMode.always): default [], resolved []
+  bad ❌ fail
+-/
+#guard_msgs in
+#eval resolvedReport
 
 end Strata.NamedPhaseLinksTest

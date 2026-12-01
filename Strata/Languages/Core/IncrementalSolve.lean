@@ -1467,7 +1467,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
       | .sent _ r => r.withObligation (obligationOf t)
       | .done _ outcome model missing ns =>
         -- Counterexamples are given in the program's variables (`atCheck`).
-        let atCheck m := LExprModel.atCheck (obligationOf t).metadata m missing.constants
+        let atCheck m := LExprModel.atCheck (obligationOf t).metadata m
         let missingAt := LExprModel.missingAtCheck (obligationOf t).metadata
         { obligation := obligationOf t, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
