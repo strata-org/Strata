@@ -109,7 +109,7 @@ partial def mapExprMonoTys (m : LMonoTy → LMonoTy) : Expr → Expr
   | .eq md a b => .eq md (mapExprMonoTys m a) (mapExprMonoTys m b)
   | e => e
 
-partial def mapExpr (f : Expr → Option Expr) (e : Expr) : Expr :=
+def mapExpr (f : Expr → Option Expr) (e : Expr) : Expr :=
   match f e with
   | some e' => e'
   | none =>
@@ -223,6 +223,17 @@ def UnorderedProgram.mapMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LM
     (p : UnorderedProgram) : UnorderedProgram :=
   { mapProgramMonoTys m elem p with datatypes := p.datatypes.map (mapDatatypeTys m) }
 
+/-- Applies `m` to every type of the functions of the program: their inputs, their outputs and
+the types in their bodies, axioms, preconditions and measures. -/
+def UnorderedProgram.mapFunctionMonoTys (m : LMonoTy → LMonoTy) (p : UnorderedProgram) :
+    UnorderedProgram :=
+  let g := mapExprMonoTys m
+  { p with functions := p.functions.map fun f =>
+      { f with inputs := f.inputs.map fun (x, t) => (x, m t), output := m f.output,
+               body := f.body.map g, axioms := f.axioms.map g,
+               preconditions := f.preconditions.map fun pre => { pre with expr := g pre.expr },
+               measure := f.measure.map g } }
+
 def UnorderedProgram.mapTys (f : String → Option LMonoTy) (p : UnorderedProgram) : UnorderedProgram :=
   p.mapMonoTys (mapMonoTy f)
 
@@ -251,6 +262,148 @@ def Body.assignedNames (b : Body) : List String :=
 
 def Body.maxFresh (b : Body) : Nat := b.cfg.blocks.length
 
+/-- The procedure is abstract: it has no body, or an opaque one (`Body.isOpaque`). A call of an
+abstract procedure takes its contract, as Core's `call_abstract_sem`. -/
+@[expose] def Procedure.isAbstract (p : Procedure) : Bool :=
+  match p.body with
+  | none => true
+  | some b => b.isOpaque
+
+/-- The names among `gs` that the contract of `p` reads: those its preconditions and
+postconditions mention, `old g` included, but for a name of a parameter of `p`, which shadows
+the global. These are the globals a call of an abstract procedure with a `modifies` clause
+needs besides those of the clause. -/
+@[expose] def Procedure.contractReads (p : Procedure) (gs : List String) : List String :=
+  let conds := p.requires.map (·.cond) ++ p.ensures.map (·.cond)
+  let params := (p.inputs ++ p.outputs).map (·.1.name)
+  gs.filter fun g => !params.contains g && conds.any fun e =>
+    let vs := (HasFvars.getFvars (P := Core.Expression) e).map (·.name)
+    vs.contains g || vs.contains (Core.CoreIdent.mkOld g).name
+
+/-- The globals among `gs` that `p` may write by its `modifies` clause: all of them when it has
+none. -/
+@[expose] def Procedure.modifiesOf (p : Procedure) (gs : List String) : List String :=
+  match p.modifies with
+  | none => gs
+  | some ms => gs.filter fun g => ms.any (·.name == g)
+
+/-- `p` with the globals `gs` added to its `modifies` clause, if it has one. A pass that holds
+the heap in globals adds them: a clause frames the program's globals only, and the heap stays
+open. -/
+@[expose] def Procedure.addModifies (p : Procedure) (gs : List Core.Expression.Ident) :
+    Procedure :=
+  { p with modifies := p.modifies.map (· ++ gs) }
+
 end
 
 end Cortex
+
+/-! ## The names of a program
+
+The names a program declares, and the operator and type names it uses, for the passes that
+reserve names. -/
+
+namespace Cortex.ProgramNames
+
+open Imperative Lambda
+
+public section
+
+/-- The names a program declares: its types, datatype constructors and testers, functions,
+procedures and globals. -/
+def declared (p : UnorderedProgram) : List String :=
+  p.composites.map (·.name) ++ p.constrained.map (·.name) ++ p.datatypes.map (·.name) ++
+    p.datatypes.flatMap (fun d => d.constrs.flatMap fun c => [c.name.name, c.testerName]) ++
+    p.opaqueTypes.map (·.name) ++ p.functions.map (·.name.name) ++
+    p.procedures.map (·.name) ++ p.globals.map (·.1.name)
+
+/-- The type names of a type. -/
+partial def ofMono : LMonoTy → List String
+  | .tcons n args => n :: args.flatMap ofMono
+  | _ => []
+
+/-- The type names of a type scheme. -/
+def ofTy : LTy → List String
+  | .forAll _ m => ofMono m
+
+/-- The operator names of an expression and the type names of its annotations. -/
+partial def ofExpr : Expr → List String
+  | .op _ o ty => o.name :: (ty.map ofMono).getD []
+  | .fvar _ _ ty => (ty.map ofMono).getD []
+  | .abs _ _ ty b => (ty.map ofMono).getD [] ++ ofExpr b
+  | .quant _ _ _ ty tr b => (ty.map ofMono).getD [] ++ ofExpr tr ++ ofExpr b
+  | .app _ a b | .eq _ a b => ofExpr a ++ ofExpr b
+  | .ite _ c t e => ofExpr c ++ ofExpr t ++ ofExpr e
+  | _ => []
+
+/-- The expressions of a command. -/
+def cmdExprs : IRCmd → List Expr
+  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
+  | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => []
+  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cast _ _ e _ _ | .readField _ e _ _ | .instanceOf _ e _ _ | .newArray _ _ e _
+  | .arrayLength _ e _ | .throw e _ => [e]
+  | .writeField a _ b _ | .readElem _ a b _ _ | .instanceOfComponent _ a b _ => [a, b]
+  | .writeElem a i v _ _ => [a, i, v]
+  | .call _ _ args _ | .virtualCall _ _ _ args _ => args
+  | .new _ _ _ => []
+
+/-- The operator and type names a command uses. -/
+def ofCmd (c : IRCmd) : List String :=
+  (cmdExprs c).flatMap ofExpr ++ match c with
+    | .cmd (.init _ ty _ _) | .instanceOf _ _ ty _ | .newArray _ ty _ _ | .readElem _ _ _ ty _
+    | .writeElem _ _ _ ty _ => ofTy ty
+    | .cast _ t _ _ _ | .new _ t _ | .virtualCall _ t _ _ _ => [t]
+    | .readField _ _ r _ | .writeField _ r _ _ => [r.owner]
+    | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)
+    | .arrayLength _ _ _ | .instanceOfComponent _ _ _ _ | .call _ _ _ _ | .throw _ _ => []
+
+/-- The operator and type names a program uses: in its declarations, its contracts and its
+bodies, the expressions of the blocks' metadata included. -/
+def used (p : UnorderedProgram) : List String :=
+  p.composites.flatMap (fun c => c.extending ++ c.fields.flatMap (ofTy ·.ty)) ++
+    p.constrained.flatMap (fun c => ofTy c.base ++ ofExpr c.constraint ++
+      (c.witness.map ofExpr).getD []) ++
+    p.globals.flatMap (ofTy ·.2) ++ p.globalInit.flatMap (ofCmd ∘ .cmd) ++
+    p.datatypes.flatMap (fun d => d.constrs.flatMap fun k => k.args.flatMap (ofMono ·.2)) ++
+    p.functions.flatMap (fun f => f.inputs.flatMap (ofMono ·.2) ++ ofMono f.output ++
+      f.toFunc.exprs.flatMap ofExpr) ++
+    p.procedures.flatMap fun pr =>
+      (pr.inputs ++ pr.outputs).flatMap (ofTy ·.2) ++ pr.throws.toList ++
+        pr.requires.flatMap (ofExpr ·.cond) ++ pr.ensures.flatMap (ofExpr ·.cond) ++
+        ((pr.body.map fun b => b.cfg.blocks.flatMap (fun (_, blk) => blk.cmds.flatMap ofCmd ++
+          blk.md.exprs.flatMap ofExpr ++ match blk.transfer with
+          | .condGoto c _ _ _ => ofExpr c
+          | .finish _ => []) ++ b.handlers.flatMap (·.catchType.toList)).getD [])
+
+/-- The operator names a program declares: its datatype constructors and testers and its
+functions. -/
+def declaredOps (p : UnorderedProgram) : List String :=
+  p.datatypes.flatMap (fun d => d.constrs.flatMap fun c => [c.name.name, c.testerName]) ++
+    p.functions.map (·.name.name)
+
+/-- The operator names of an expression. -/
+partial def opsOfExpr : Expr → List String
+  | .op _ o _ => [o.name]
+  | .abs _ _ _ b => opsOfExpr b
+  | .quant _ _ _ _ tr b => opsOfExpr tr ++ opsOfExpr b
+  | .app _ a b | .eq _ a b => opsOfExpr a ++ opsOfExpr b
+  | .ite _ c t e => opsOfExpr c ++ opsOfExpr t ++ opsOfExpr e
+  | _ => []
+
+/-- The operator names a program uses: those of the expressions `used` reads. -/
+def usedOps (p : UnorderedProgram) : List String :=
+  let ofCmd (c : IRCmd) := (cmdExprs c).flatMap opsOfExpr
+  p.constrained.flatMap (fun c => opsOfExpr c.constraint ++ (c.witness.map opsOfExpr).getD []) ++
+    p.globalInit.flatMap (ofCmd ∘ .cmd) ++
+    p.functions.flatMap (fun f => f.toFunc.exprs.flatMap opsOfExpr) ++
+    p.procedures.flatMap fun pr =>
+      pr.requires.flatMap (opsOfExpr ·.cond) ++ pr.ensures.flatMap (opsOfExpr ·.cond) ++
+        ((pr.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap ofCmd ++
+          blk.md.exprs.flatMap opsOfExpr ++ match blk.transfer with
+          | .condGoto c _ _ _ => opsOfExpr c
+          | .finish _ => []).getD [])
+
+end
+
+end Cortex.ProgramNames

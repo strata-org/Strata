@@ -220,7 +220,10 @@ are classified.
    path to an assertion can be taken. An assertion whose goal is reduced by the
    evaluator to the literal `false` is reported failing without asking the
    solver whether its path condition is satisfiable, unless one of its
-   assumptions is literally `false`. Passes mean what they mean in `deductive`.
+   assumptions is literally `false`. With contextual rewriting, which the
+   default orders of `--vcgen symexec` and `--vcgen wp` run, a path whose
+   assumptions the rewriting engine finds contradictory is dead too, so its
+   goals pass. Passes mean what they mean in `deductive`.
 
 Each verification condition produces two queries: a satisfiability check
 (`P ∧ Q`) asking whether the property can be true given the path condition,
@@ -492,8 +495,8 @@ Results are reported as for the other generators, one per assertion or cover,
 with its source location, label and property type (for instance a division by
 zero check). Generated checks are labelled after what they check:
 
-- `cfgLoopElimAssert_entry_<header>_<i>`: invariant `i` of the loop at `<header>`
-  holds on entry; `cfgLoopElimAssert_maintain_<header>_<block>_<i>`: it is
+- `$__cfgLoopElimAssert_entry_<header>_<i>`: invariant `i` of the loop at `<header>`
+  holds on entry; `$__cfgLoopElimAssert_maintain_<header>_<block>_<i>`: it is
   maintained along the back edge from `<block>` (`<header>_<block>` gets a
   numeric suffix if another header and block make the same text). Their location
   is the loop header's transfer: its `branch` or its `goto`.
@@ -501,7 +504,7 @@ zero check). Generated checks are labelled after what they check:
 - `<context>_calls_<function>_<n>`: a partial function's precondition, where
   `<context>` names the command (`set_y`, `assert_<label>`, `branch_cond`, ...).
   In the default order a loop invariant is checked as the command that
-  loop elimination made of it, so the context is `assert_cfgLoopElimAssert_entry_…`
+  loop elimination made of it, so the context is `assert_$__cfgLoopElimAssert_entry_…`
   or `assume_$__cfgLoopElimAssume_invariant_…`. Precondition elimination refuses a
   block that still carries a `loopInvariant`, so it always runs after the cut.
 - A postcondition is reported under its own label.

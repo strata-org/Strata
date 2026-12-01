@@ -106,7 +106,7 @@ public theorem constVal_rationalConst (r : Rat) :
   · exact absurd rfl ‹_›
 
 /-- The value of a string literal at the string sort is the string itself. -/
-public theorem constVal_strConst (x : String) :
+public theorem constVal_strConst (x : Strata.SmtStr) :
     constVal tcInterp opInterp .string (.strConst x) = some x := by
   unfold constVal; split
   · rfl

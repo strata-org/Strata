@@ -6,6 +6,7 @@
 module-- shake: keep-all
 
 public import Strata.DL.Str.Carrier
+public import Strata.DL.Str.CarrierProps
 public import Strata.DL.Str.Ops
 public import Strata.DL.Str.Predicates
 public import Strata.DL.Str.Utf16

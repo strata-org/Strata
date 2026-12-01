@@ -692,14 +692,13 @@ def dischargeObligationIncremental {P : PureExpr} [ToFormat P.Ident] [BEq P.Iden
       -- monad's encoding error, and a solver that fails to answer raises an `IO.Error`. Either
       -- leaves the model empty, and the verdict stands.
       let fetch : Strata.SMT.IncrementalEncodingM (Model P.Ident) := do
-        let pairs ← solver.getValue userVarTerms
-        match pairs with
-        | [(.prim (.string rawOutput), _)] =>
-          let rawModel ← parseModelDDM rawOutput estate.usedNames
-          match processModel typedVarToSMTFn vars rawModel estate with
-          | .ok model => return model
-          | .error _ => return []
-        | _ => return []
+        -- The reply as text: a quoted symbol may hold any code point, which an SMT string
+        -- cannot carry.
+        let rawOutput ← solver.getModelText userVarTerms
+        let rawModel ← parseModelDDM rawOutput estate.usedNames
+        match processModel typedVarToSMTFn vars rawModel estate with
+        | .ok model => return model
+        | .error _ => return []
       tryCatchThe IO.Error (tryCatchThe Strata.SMT.StringLit.EncodingError fetch fun _ => return [])
         fun _ => return []
     let decisionToResult (decision : Strata.SMT.Decision) :

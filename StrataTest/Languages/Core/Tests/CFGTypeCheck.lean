@@ -2406,8 +2406,8 @@ verify --vcgen usp: 6 results
   Max_ensures_1: pass
   Max_ensures_2: pass
   CountUp_ensures_1: pass
-  cfgLoopElimAssert_entry_loop_0: pass
-  cfgLoopElimAssert_maintain_loop_body_0: pass
+  $__cfgLoopElimAssert_entry_loop_0: pass
+  $__cfgLoopElimAssert_maintain_loop_body_0: pass
 -/
 #guard_msgs in
 #eval runExample "CFGSimple.core.st"

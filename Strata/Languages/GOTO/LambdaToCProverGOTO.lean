@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.GOTO.Expr
 import Strata.Languages.Core.CoreOp
+import Strata.Languages.Core.Factory
 public import Strata.DL.Lambda.LExprT
 
 public section
@@ -138,7 +139,13 @@ def fnToGotoID (fn : String) : Except Format CProverGOTO.Expr.Identifier :=
   | .map .Update => .ok (.ternary .«with»)
   | .map .Const => .ok (.unary .ArrayOf)
   -- Everything else (strings, regex, sequences, user-defined, etc.)
-  | _ => .ok (.functionApplication fn)
+  | _ =>
+    -- A string literal outside SMT-LIB's alphabet has no Core string, so it is refused here as
+    -- the SMT encoder refuses it, rather than sent to CBMC as an undefined function.
+    if fn == Core.strOutsideAlphabetName then
+      .error f!"[fnToGotoID] a string literal with a code point at or above 0x30000 is not \
+        supported: Core's strings are SMT-LIB strings"
+    else .ok (.functionApplication fn)
 
 /-- Parse the lower bit index from a BV Extract operator. -/
 def parseBvExtractLo (fn : String) : Option Nat :=
@@ -210,6 +217,17 @@ def oldAwareSymbol (name : String) (gty : CProverGOTO.Ty) : CProverGOTO.Expr :=
   else
     CProverGOTO.Expr.symbol name gty
 
+/-- The GOTO constant of `c` at type `gty`. A CBMC string constant is text, which cannot hold a
+lone surrogate, so a string with one is refused rather than sent as the spelling of its literal. -/
+def constantToGoto (c : LConst) (gty : CProverGOTO.Ty) : Except Format CProverGOTO.Expr :=
+  match c with
+  | .strConst str =>
+    if str.toString?.isNone then
+      .error f!"[toGotoExpr] a string with a lone surrogate (U+D800-U+DFFF) is not supported: \
+        CBMC's strings are text"
+    else .ok (.constant (toString c) gty)
+  | _ => .ok (.constant (toString c) gty)
+
 def LExprT.toGotoExpr {TBase: LExprParamsT} [ToString TBase.base.IDMeta] (e : LExprT TBase) :
     Except Format CProverGOTO.Expr :=
   open CProverGOTO in
@@ -217,7 +235,7 @@ def LExprT.toGotoExpr {TBase: LExprParamsT} [ToString TBase.base.IDMeta] (e : LE
   -- Constants
   | .const m c =>
     let gty ← m.type.toGotoType
-    return (Expr.constant (toString c) gty)
+    constantToGoto c gty
   -- Variables
   | .fvar m v _ =>
     let gty ← m.type.toGotoType
@@ -314,7 +332,7 @@ def LExpr.toGotoExprCtx {TBase: LExprParams} [ToString $ LExpr TBase.mono]
   -- Constants
   | .const _ c  =>
     let gty ← c.ty.toGotoType
-    return (Expr.constant (toString c) gty)
+    constantToGoto c gty
   -- Variables
   | .fvar _ v (some ty) =>
     let gty ← ty.toGotoType

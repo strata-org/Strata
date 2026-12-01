@@ -934,11 +934,11 @@ Obligation: dead
 Property: cover
 Result: ❌ fail
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ✅ pass
 -/
@@ -1014,11 +1014,11 @@ Obligation: set_r_calls_Int.SafeDiv_0
 Property: division by zero check
 Result: ❌ fail
 
-Obligation: assert_cfgLoopElimAssert_entry_loop_0_calls_Int.SafeDiv_0
+Obligation: assert_$__cfgLoopElimAssert_entry_loop_0_calls_Int.SafeDiv_0
 Property: division by zero check
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_entry_loop_0
+Obligation: $__cfgLoopElimAssert_entry_loop_0
 Property: assert
 Result: ✅ pass
 
@@ -1026,11 +1026,11 @@ Obligation: assume_$__cfgLoopElimAssume_invariant_loop_0_calls_Int.SafeDiv_0
 Property: division by zero check
 Result: ❓ unknown
 
-Obligation: assert_cfgLoopElimAssert_maintain_loop_body_0_calls_Int.SafeDiv_0
+Obligation: assert_$__cfgLoopElimAssert_maintain_loop_body_0_calls_Int.SafeDiv_0
 Property: division by zero check
 Result: ✅ pass
 
-Obligation: cfgLoopElimAssert_maintain_loop_body_0
+Obligation: $__cfgLoopElimAssert_maintain_loop_body_0
 Property: assert
 Result: ❓ unknown
 -/

@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Str.Utf16
+public import Strata.DL.Str.CarrierProps
 
 /-! # Properties of UTF-16 encoding and decoding
 

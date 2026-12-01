@@ -1550,6 +1550,34 @@ theorem List.Rel₂.append {R : α → β → Prop} {l₁ l₂ : List α} {l₁'
   | .nil, h => h
   | .cons hab h1, h2 => .cons hab (h1.append h2)
 
+/-- A list related to an appended list splits as it does. -/
+theorem List.Rel₂.append_inv {R : α → β → Prop} {a b : List α} {c' : List β}
+    (h : Rel₂ R (a ++ b) c') : ∃ a' b', c' = a' ++ b' ∧ Rel₂ R a a' ∧ Rel₂ R b b' := by
+  induction a generalizing c' with
+  | nil => exact ⟨[], c', rfl, .nil, h⟩
+  | cons x a ih =>
+    cases h with
+    | cons hx hr =>
+      obtain ⟨a', b', rfl, ha, hb⟩ := ih hr
+      exact ⟨_ :: a', b', rfl, .cons hx ha, hb⟩
+
+/-- Prefixes of related lists are related. -/
+theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) (n : Nat) :
+    Rel₂ R (a.take n) (b.take n) := by
+  induction h generalizing n with
+  | nil => simpa using List.Rel₂.nil
+  | cons h _ ih =>
+    cases n with
+    | zero => simpa using List.Rel₂.nil
+    | succ n => simpa using List.Rel₂.cons h (ih n)
+
+/-- A relation between lists, read from the other side. -/
+theorem List.Rel₂.flip {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) :
+    Rel₂ (fun x y => R y x) b a := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons h ih
+
 /-- Two relations that each hold between corresponding elements of two lists hold together. -/
 theorem List.Rel₂.and {R S : α → β → Prop} {l : List α} {l' : List β}
     (hR : Rel₂ R l l') (hS : Rel₂ S l l') : Rel₂ (fun a b => R a b ∧ S a b) l l' := by

@@ -20,10 +20,11 @@ private def noUnrolling : Core.VerifyOptions :=
   Core.VerifyOptions.quiet
 
 /-- `noUnrolling`'s phases followed by this pass, which is in no default order and so is
-    named after a reduction: the eligibility matchers read a guard syntactically. -/
+    named after a reduction: the eligibility matchers read a guard syntactically. Contextual
+    rewriting is left out, so that the pass sees each goal as the VC generator writes it. -/
 private def unrollingPhases : List Core.PipelinePhase :=
   ((Core.corePipelinePhases (options := noUnrolling)).filter
-      fun p => p.phase.name != "commonSubexprElim")
+      fun p => p.phase.name != "commonSubexprElim" && p.phase.name != "contextualRewrite")
     ++ [Core.passFunctionInlining, Core.passBetaReduce, Core.passUnrollBoundedQuantifiers,
         Core.passLambdaLift]
 

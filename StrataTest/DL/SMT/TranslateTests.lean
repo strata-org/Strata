@@ -81,36 +81,47 @@ info: ∀ (α : Type → Type → Type) [inst : ∀ (α_1 α_2 : Type), Nonempty
 -- SMT-Lib theory of strings: literals and the operations supported by
 -- `Denote.lean` (`str_length`, `str_concat`).
 
-/-- info: "hi" = "hi" -/
+/-- info: SmtStr.ofString! "hi" = SmtStr.ofString! "hi" -/
 #guard_msgs in
 #eval
-  elabQuery {} [] (.app .eq [(.prim (.string "hi")), (.prim (.string "hi"))] (.prim .bool))
+  elabQuery {} [] (.app .eq [(.prim (.string (Strata.SmtStr.ofString! "hi"))), (.prim (.string (Strata.SmtStr.ofString! "hi")))] (.prim .bool))
 
-/-- info: Int.ofNat "hello".length = 5 -/
-#guard_msgs in
-#eval
-  elabQuery {} []
-    (.app .eq [(.app .str_length [(.prim (.string "hello"))] (.prim .int)), (.prim (.int 5))]
-      (.prim .bool))
-
-/-- info: "hi" ++ " there" = "hi there" -/
+/-- info: Int.ofNat (SmtStr.ofString! "hello").length = 5 -/
 #guard_msgs in
 #eval
   elabQuery {} []
-    (.app .eq [(.app .str_concat [(.prim (.string "hi")), (.prim (.string " there"))] (.prim .string)),
-               (.prim (.string "hi there"))]
+    (.app .eq [(.app .str_length [(.prim (.string (Strata.SmtStr.ofString! "hello")))] (.prim .int)), (.prim (.int 5))]
       (.prim .bool))
 
-/-- info: "a" ++ "b" ++ "c" = "abc" -/
+/-- info: SmtStr.ofString! "hi" ++ SmtStr.ofString! " there" = SmtStr.ofString! "hi there" -/
+#guard_msgs in
+#eval
+  elabQuery {} []
+    (.app .eq [(.app .str_concat [(.prim (.string (Strata.SmtStr.ofString! "hi"))), (.prim (.string (Strata.SmtStr.ofString! " there")))] (.prim .string)),
+               (.prim (.string (Strata.SmtStr.ofString! "hi there")))]
+      (.prim .bool))
+
+/-- info: SmtStr.ofString! "a" ++ SmtStr.ofString! "b" ++ SmtStr.ofString! "c" = SmtStr.ofString! "abc" -/
 #guard_msgs in
 #eval
   elabQuery {} []
     (.app .eq
       [(.app .str_concat
-         [(.prim (.string "a")), (.prim (.string "b")), (.prim (.string "c"))]
+         [(.prim (.string (Strata.SmtStr.ofString! "a"))), (.prim (.string (Strata.SmtStr.ofString! "b"))), (.prim (.string (Strata.SmtStr.ofString! "c")))]
          (.prim .string)),
-       (.prim (.string "abc"))]
+       (.prim (.string (Strata.SmtStr.ofString! "abc")))]
       (.prim .bool))
+
+/-! A string holding a surrogate has no Lean `String`; it translates to `SmtStr.ofCps cps rfl`. -/
+
+private def surr : Strata.SmtStr := (Strata.SmtStr.ofList? [0x61, 0xD800]).get!
+
+#guard surr.cps == [0x61, 0xD800]
+
+/-- info: SmtStr.ofCps [97, 55296] ⋯ = SmtStr.ofCps [97, 55296] ⋯ -/
+#guard_msgs in
+#eval
+  elabQuery {} [] (.app .eq [(.prim (.string surr)), (.prim (.string surr))] (.prim .bool))
 
 -- Malformed string terms are rejected up front, matching `Denote.denoteTerm`.
 -- Using `.prim (.bool _)` (which translates to type `Prop`) for the
@@ -131,8 +142,8 @@ info: ∀ (α : Type → Type → Type) [inst : ∀ (α_1 α_2 : Type), Nonempty
 #eval
   elabQuery {} []
     (.app .eq
-      [(.app .str_concat [(.prim (.string "hi"))] (.prim .string)),
-       (.prim (.string "hi"))]
+      [(.app .str_concat [(.prim (.string (Strata.SmtStr.ofString! "hi")))] (.prim .string)),
+       (.prim (.string (Strata.SmtStr.ofString! "hi")))]
       (.prim .bool))
 
 /-- error: Error: expected String type, got 'Prop' -/
@@ -140,8 +151,8 @@ info: ∀ (α : Type → Type → Type) [inst : ∀ (α_1 α_2 : Type), Nonempty
 #eval
   elabQuery {} []
     (.app .eq
-      [(.app .str_concat [(.prim (.bool true)), (.prim (.string "hi"))] (.prim .string)),
-       (.prim (.string "hi"))]
+      [(.app .str_concat [(.prim (.bool true)), (.prim (.string (Strata.SmtStr.ofString! "hi")))] (.prim .string)),
+       (.prim (.string (Strata.SmtStr.ofString! "hi")))]
       (.prim .bool))
 
 -- `leftAssocOp` and `leftAssocOpBitVec` require at least two operands,

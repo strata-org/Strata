@@ -530,6 +530,7 @@ wp: all
 ssa: all
 wpLoop: all
 betaReduce: all
+contextualRewrite: all
 lambdaLift: all
 separateVarNames: all
 inlineProcedures: all
@@ -537,7 +538,6 @@ unrollBoundedQuantifiers: all
 functionInlining: all
 foldAxioms: all
 equalitySimplification: all
-contextualRewrite: all
 guardFwd: all
 defInline: all
 deadDefElim: all
@@ -814,8 +814,9 @@ phase                           CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
 15 ssa                          + | | | |     V     |     V + | | +   - | +
 16 wpLoop                     : + + + | |     +     +   : + | | | + : : | |
 17 betaReduce                   | | | | |     | V   |   : | | | | + : : | | :
-18 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
-19 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
+18 contextualRewrite          : + + | | | : : | |   +   : | | | | + : : | | :
+19 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
+20 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
    the backend                  + + +         + + + +     + + + + +
 
 established and preserved, name it once: none
@@ -882,6 +883,7 @@ phases:
   ssa
   wpLoop
   betaReduce
+  contextualRewrite
   lambdaLift
   separateVarNames
 exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
@@ -911,6 +913,7 @@ phases:
   ssa
   wpLoop
   betaReduce
+  contextualRewrite
   lambdaLift
   separateVarNames
 exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
@@ -1513,7 +1516,7 @@ the phases that exist but are not in it. -/
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,lambdaLift,separateVarNames
+  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.

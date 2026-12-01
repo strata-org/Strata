@@ -44,15 +44,18 @@ open Imperative Lambda
 @[expose] public section
 
 /-- The model's value for a symbol, else its type's default; `none` if `sym` is not a
-    type-annotated free variable or the type has no default. A join symbol
-    (`isJoinValueName`), which names a merged value, gets no default: its value is fixed by its
-    definition, so a model without it cannot decide a guard that mentions it, and replay then
-    cannot validate the model. -/
+    type-annotated free variable or the type has no default. A symbol in `defined`, which names
+    an assigned or merged value (`Def`), gets no default: its value is fixed by its definition,
+    so a model without it cannot decide a guard that mentions it, and replay then cannot
+    validate the model. -/
+-- TODO: compute a defined symbol's value from its definition, in path order (the
+-- counterexample work, C2), instead of refusing.
 def modelValue (F : Lambda.Factory CoreLParams) (model : CoreIdent → Option Expression.Expr)
-    (sym : Expression.Expr) : Option Expression.Expr :=
+    (sym : Expression.Expr) (defined : Std.HashSet String := {}) : Option Expression.Expr :=
   match sym with
   | .fvar _ x (some ty) =>
-    (model x).orElse fun _ => if isJoinValueName x.name then none else defaultValueIn F ty
+    (model x).orElse fun _ =>
+      if defined.contains x.name then none else defaultValueIn F ty
   | _ => none
 
 /-- The oracle of the run that a record of choices (`ms`, oldest first) stands for: each
@@ -69,13 +72,15 @@ def oracleFor (pick : Expression.Expr → Option Bool)
     return vs ++ (← oracleFor pick val rest)
 
 /-- The value of a merge guard `g` under a model: `g`'s symbols get their model values
-    (`modelValue`) and the concrete evaluator (`evalBounded`, at `fuel`) evaluates it; `none`
-    unless the result is a Boolean literal. -/
+    (`modelValue`, with `defined` the symbols that name assigned values) and the concrete
+    evaluator (`evalBounded`, at `fuel`) evaluates it; `none` unless the result is a Boolean
+    literal. -/
 def guardUnder (F : Lambda.Factory CoreLParams) (model : CoreIdent → Option Expression.Expr)
-    (fuel : Nat) (g : Expression.Expr) : Option Bool :=
+    (fuel : Nat) (g : Expression.Expr) (defined : Std.HashSet String := {}) : Option Bool :=
   let vars := LExpr.freeVars g
   let σ : RStore Expression := fun y =>
-    (vars.find? (·.1 == y)).bind fun (y, ty) => modelValue F model (.fvar symExecLoc y ty)
+    (vars.find? (·.1 == y)).bind fun (y, ty) =>
+      modelValue F model (.fvar symExecLoc y ty) defined
   match evalBounded fuel F σ g with
   | some (.boolConst _ b) => some b
   | _ => none
@@ -86,17 +91,21 @@ def guardUnder (F : Lambda.Factory CoreLParams) (model : CoreIdent → Option Ex
     or a merge guard on the path does not evaluate to a Boolean under the model
     (`guardUnder`). The check is identified by its label and metadata.
 
-    A merge guard can mention a join symbol (`isJoinValueName`), the name of a value merged at
-    an earlier join, and `model` must give it: a model without it gets `none`. A solver's model
-    gives every join symbol a value, but the verifier's output program declares join symbols by
-    `init`s, whose values it does not ask the solver for (`Core.SMT.isReportedName`), so a caller
-    replaying a solver's model must ask for them as well. -/
+    A merge guard can mention a symbol of `o.defs`, the name of a value assigned or merged
+    earlier, and `model` must give it: a model without it gets `none`. A solver's model gives
+    every such symbol a value, but the verifier's output program declares them by `init`s, whose
+    values it does not ask the solver for (`Core.SMT.isReportedName`), so a caller replaying a
+    solver's model must ask for them as well. -/
 def replayObl (F : Lambda.Factory CoreLParams) (r : Result) (o : Obl)
     (model : CoreIdent → Option Expression.Expr) (fuel : Nat := 10000) :
     Option (CEValidationVerdict StopReason) := do
   let vals ← r.entry.mapM fun (x, sym) => (modelValue F model sym).map (x, ·)
   let σ : RStore Expression := fun y => (vals.find? (·.1 == y)).map (·.2)
-  let oracle ← oracleFor (guardUnder F model fuel) (modelValue F model) o.choices.reverse
+  let defined : Std.HashSet String := .ofList <| o.defs.filterMap fun d =>
+    match d.sym with
+    | .fvar _ x _ => some x.name
+    | _ => none
+  let oracle ← oracleFor (guardUnder F model fuel · defined) (modelValue F model) o.choices.reverse
   let env : IEnv Expression := { store := .ofStore σ, factory := F }
   let target : AssertId Expression := { label := o.label, md := o.md }
   let config : ReplayCfg Expression :=

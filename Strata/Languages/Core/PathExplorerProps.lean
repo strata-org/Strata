@@ -29,11 +29,15 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
   denotes where the guard is true, and the else-branch's where it is false.
 * `mergeEnvs_pc`, `mergeEnvs_pc_of_branch`: if the merged path condition holds under a model,
   the guard holds and the then-branch's path condition does, or the guard fails and the
-  else-branch's does; conversely when, besides, the join definitions the other branch keeps
-  unguarded (`mergeOwn`) hold.
-* `nameJoinValues_spec`, `pcHolds_append`: naming the merged values adds their definitions
-  `s == v`, with fresh symbols `s`, in front of the path condition, and binds each named variable
-  to its symbol; the path condition then holds iff the old one and the definitions do.
+  else-branch's does; and conversely. Every entry a branch added is under the guard
+  (`guardEntries`); definitions are kept apart, unguarded (`mergeDefs`).
+* `nameJoinValues_spec`: naming the merged values adds their definitions `s := v`, with fresh
+  symbols `s` from the run's prefix and counter, to the path's definitions, binds each named
+  variable to its symbol, and leaves the path condition as it is.
+* `mergeEnvs_memoSound`, `nameJoinValues_memoSound`: a merge and a join's naming keep the memo
+  invariant (`MemoSound`): every symbol the memo records is defined on the path.
+* `pcHolds_append`: a path condition with entries in front holds iff the old one and the
+  entries do.
 * `mergeEnvs_shape`: a merge succeeds only on branches whose path conditions end in the guard
   (then-branch) or its negation (else-branch) above one shared prefix of the fork's length.
 * `mergeChoices_nil`: a merge of branches that made no choices keeps the record of choices.
@@ -74,16 +78,16 @@ private theorem mergeEnvs_some {scfg : ExploreCfg} {j : Join}
         [] (ea.store.writes.keys ++ eb.store.writes.keys).eraseDups = some diffs ∧
       em = { ea with store := diffs.foldl (fun σ x => σ.update x.fst x.snd) ea.store } ∧
       st = { sa with
-              pc := mergeOwn (LExpr.ite symExecLoc j.guard Core.true ·)
-                      (joinDefsOf (List.drop (sa.pc.length - j.basePcLen) sa.pc))
+              pc := guardEntries (LExpr.ite symExecLoc j.guard Core.true ·)
                       (List.take (sb.pc.length - j.basePcLen) sb.pc).dropLast ++
-                    mergeOwn (LExpr.ite symExecLoc j.guard · Core.true)
-                      (joinDefsOf (List.drop (sa.pc.length - j.basePcLen) sa.pc))
+                    guardEntries (LExpr.ite symExecLoc j.guard · Core.true)
                       (List.take (sa.pc.length - j.basePcLen) sa.pc).dropLast ++
                     List.drop (sa.pc.length - j.basePcLen) sa.pc,
               segment := [], merged := true,
               choices := mergeChoices j sa.choices sb.choices,
-              next := max sa.next sb.next } := by
+              next := max sa.next sb.next,
+              defs := mergeDefs j sa.defs sb.defs,
+              memo := mergeMemo j sa.memo sb.defs } := by
   letI := symLang scfg
   unfold mergeEnvs at h
   split at h
@@ -97,18 +101,18 @@ private theorem mergeEnvs_some {scfg : ExploreCfg} {j : Join}
 
 /-- `mergeBranches` waits for both branches at the join, takes what each brings to the merge
     (`ProcBodyShape.forMerge`), merges them with `mergeEnvs`, names the merged values
-    (`nameJoinValues`, counting from the join counter `joinNext`, with the types each branch
+    (`nameJoinValues`, counting from the explorer's counter `next`, with the types each branch
     recorded), and continues at the then-branch's configuration. -/
 theorem mergeBranches_eq {scfg : ExploreCfg} {C : Type} {sh : ProcBodyShape scfg C} {j : Join}
-    {joinNext : Nat} {a b m : Entry C} {n u k : Nat}
-    (h : mergeBranches sh j joinNext a b = some (m, n, u, k)) :
+    {next : Nat} {a b m : Entry C} {n u k : Nat}
+    (h : mergeBranches sh j next a b = some (m, n, u, k)) :
     ∃ ea eb em st ds, sh.joinEnv a.cfg = some ea ∧ sh.joinEnv b.cfg = some eb ∧
       mergeEnvs j (sh.forMerge j.site ea) (sh.forMerge j.site eb) a.st b.st =
         some (em, st, ds) ∧ n = ds.length ∧
-      m.cfg = sh.setJoinEnv a.cfg (nameJoinValues joinNext a.st.types b.st.types ds em st).1 ∧
-      m.st = (nameJoinValues joinNext a.st.types b.st.types ds em st).2.1 ∧
-      u = (nameJoinValues joinNext a.st.types b.st.types ds em st).2.2.1 ∧
-      k = (nameJoinValues joinNext a.st.types b.st.types ds em st).2.2.2 := by
+      m.cfg = sh.setJoinEnv a.cfg (nameJoinValues next a.st.types b.st.types ds em st).1 ∧
+      m.st = (nameJoinValues next a.st.types b.st.types ds em st).2.1 ∧
+      u = (nameJoinValues next a.st.types b.st.types ds em st).2.2.1 ∧
+      k = (nameJoinValues next a.st.types b.st.types ds em st).2.2.2 := by
   unfold mergeBranches at h
   split at h
   · rename_i ea eb hea heb
@@ -435,50 +439,15 @@ theorem mergeEnvs_store_denote {scfg : ExploreCfg} {j : Join}
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hab)]
     exact ⟨.ite hg ha hb, denote_ite .nil hg ha hb _⟩
 
-/-- Each entry `mergeOwn` returns is an entry of `own`, as it is or under `wrap`, and each entry
-    of `own` is returned in one of those two forms. -/
-private theorem mergeOwn_mem (wrap : Expression.Expr → Expression.Expr)
-    (defined : Std.HashSet String) (own : List (String × Expression.Expr)) :
-    (∀ q ∈ mergeOwn wrap defined own, ∃ p ∈ own, q = p ∨ q = (p.1, wrap p.2)) ∧
-    (∀ p ∈ own, p ∈ mergeOwn wrap defined own ∨ (p.1, wrap p.2) ∈ mergeOwn wrap defined own) := by
-  unfold mergeOwn
-  induction own with
-  | nil => simp [mergeOwn.go]
-  | cons a rest ih =>
-    obtain ⟨ih1, ih2⟩ := ih
-    obtain ⟨l, e⟩ := a
-    simp only [mergeOwn.go]
-    generalize hr : mergeOwn.go wrap defined rest = r at ih1 ih2 ⊢
-    obtain ⟨d, out⟩ := r
-    simp only at ih1 ih2 ⊢
-    split
-    · refine ⟨?_, ?_⟩
-      · intro q hq
-        rcases List.mem_cons.1 hq with rfl | hq
-        · exact ⟨(l, e), List.mem_cons_self .., Or.inl rfl⟩
-        · obtain ⟨p, hp, h⟩ := ih1 q hq
-          exact ⟨p, List.mem_cons_of_mem _ hp, h⟩
-      · intro p hp
-        rcases List.mem_cons.1 hp with rfl | hp
-        · exact Or.inl (List.mem_cons_self ..)
-        · rcases ih2 p hp with h | h
-          · exact Or.inl (List.mem_cons_of_mem _ h)
-          · exact Or.inr (List.mem_cons_of_mem _ h)
-    · refine ⟨?_, ?_⟩
-      · intro q hq
-        rcases List.mem_cons.1 hq with rfl | hq
-        · exact ⟨(l, e), List.mem_cons_self .., Or.inr rfl⟩
-        · obtain ⟨p, hp, h⟩ := ih1 q hq
-          exact ⟨p, List.mem_cons_of_mem _ hp, h⟩
-      · intro p hp
-        rcases List.mem_cons.1 hp with rfl | hp
-        · exact Or.inr (List.mem_cons_self ..)
-        · rcases ih2 p hp with h | h
-          · exact Or.inl (List.mem_cons_of_mem _ h)
-          · exact Or.inr (List.mem_cons_of_mem _ h)
+/-- The entries `guardEntries` returns are those of `own`, each under `wrap`. -/
+private theorem guardEntries_mem (wrap : Expression.Expr → Expression.Expr)
+    (own : List (String × Expression.Expr)) (q : String × Expression.Expr) :
+    q ∈ guardEntries wrap own ↔ ∃ p ∈ own, q = (p.1, wrap p.2) := by
+  simp only [guardEntries, List.mem_map]
+  exact ⟨fun ⟨p, hp, h⟩ => ⟨p, hp, h.symm⟩, fun ⟨p, hp, h⟩ => ⟨p, hp, h.symm⟩⟩
 
 /-- The merged path condition, for branches whose path conditions have the shape merging relies
-    on: each branch's own entries as `mergeOwn` keeps them, then the shared prefix. -/
+    on: each branch's own entries under the guard (`guardEntries`), then the shared prefix. -/
 private theorem mergeEnvs_pc_eq {scfg : ExploreCfg} {j : Join}
     {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
     {ds : List (CoreIdent × Expression.Expr)}
@@ -487,8 +456,8 @@ private theorem mergeEnvs_pc_eq {scfg : ExploreCfg} {j : Join}
     (hpa : sa.pc = ownA ++ (la, j.guard) :: base)
     (hpb : sb.pc = ownB ++ (lb, negate j.guard) :: base)
     (hlen : base.length = j.basePcLen) :
-    st.pc = mergeOwn (LExpr.ite symExecLoc j.guard Core.true ·) (joinDefsOf base) ownB ++
-      mergeOwn (LExpr.ite symExecLoc j.guard · Core.true) (joinDefsOf base) ownA ++ base := by
+    st.pc = guardEntries (LExpr.ite symExecLoc j.guard Core.true ·) ownB ++
+      guardEntries (LExpr.ite symExecLoc j.guard · Core.true) ownA ++ base := by
   obtain ⟨_, _, _, rfl⟩ := mergeEnvs_some h
   have own : ∀ (o : List (String × Expression.Expr)) (l : String) (g : Expression.Expr),
       (List.take ((o ++ (l, g) :: base).length - j.basePcLen) (o ++ (l, g) :: base)).dropLast = o ∧
@@ -529,12 +498,12 @@ private theorem mergeEnvs_pc_of_shape {scfg : ExploreCfg} {j : Join}
     intro p hp
     rw [hpa] at hp
     rcases List.mem_append.1 hp with hp | hp
-    · rcases (mergeOwn_mem _ (joinDefsOf base) ownA).2 p hp with hk | hw
-      · exact inSt p (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inr hk))))
-      · have := inSt _ (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inr hw))))
-        rcases (hite _ _ _).1 this with ⟨_, h⟩ | ⟨h, _⟩
-        · exact h
-        · exact absurd hg h
+    · have hw := (guardEntries_mem (LExpr.ite symExecLoc j.guard · Core.true) ownA
+        (p.1, LExpr.ite symExecLoc j.guard p.2 Core.true)).2 ⟨p, hp, rfl⟩
+      have := inSt _ (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inr hw))))
+      rcases (hite _ _ _).1 this with ⟨_, h⟩ | ⟨h, _⟩
+      · exact h
+      · exact absurd hg h
     · rcases List.mem_cons.1 hp with rfl | hp
       · exact hg
       · exact inSt p (List.mem_append.2 (Or.inr hp))
@@ -542,20 +511,18 @@ private theorem mergeEnvs_pc_of_shape {scfg : ExploreCfg} {j : Join}
     intro p hp
     rw [hpb] at hp
     rcases List.mem_append.1 hp with hp | hp
-    · rcases (mergeOwn_mem _ (joinDefsOf base) ownB).2 p hp with hk | hw
-      · exact inSt p (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inl hk))))
-      · have := inSt _ (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inl hw))))
-        rcases (hite _ _ _).1 this with ⟨h, _⟩ | ⟨_, h⟩
-        · exact absurd h hg
-        · exact h
+    · have hw := (guardEntries_mem (LExpr.ite symExecLoc j.guard Core.true ·) ownB
+        (p.1, LExpr.ite symExecLoc j.guard Core.true p.2)).2 ⟨p, hp, rfl⟩
+      have := inSt _ (List.mem_append.2 (Or.inl (List.mem_append.2 (Or.inl hw))))
+      rcases (hite _ _ _).1 this with ⟨h, _⟩ | ⟨_, h⟩
+      · exact absurd h hg
+      · exact h
     · rcases List.mem_cons.1 hp with rfl | hp
       · exact (hneg _).2 hg
       · exact inSt p (List.mem_append.2 (Or.inr hp))
 
 /-- The merged path condition holds under a model when the guard and the then-branch's path
-    condition hold, or the guard fails and the else-branch's holds, and the entries of the other
-    branch that the merged path condition holds unguarded (its join definitions, `mergeOwn`) hold
-    too. -/
+    condition hold, or the guard fails and the else-branch's holds. -/
 private theorem mergeEnvs_pc_of_branch_of_shape {scfg : ExploreCfg} {j : Join}
     {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
     {ds : List (CoreIdent × Expression.Expr)}
@@ -568,39 +535,28 @@ private theorem mergeEnvs_pc_of_branch_of_shape {scfg : ExploreCfg} {j : Join}
     (hpa : sa.pc = ownA ++ (la, j.guard) :: base)
     (hpb : sb.pc = ownB ++ (lb, negate j.guard) :: base)
     (hlen : base.length = j.basePcLen) :
-    (holds j.guard ∧ PCHolds holds sa ∧ ∀ p ∈ ownB, p ∈ st.pc → holds p.2) ∨
-      (¬ holds j.guard ∧ PCHolds holds sb ∧ ∀ p ∈ ownA, p ∈ st.pc → holds p.2) →
+    (holds j.guard ∧ PCHolds holds sa) ∨ (¬ holds j.guard ∧ PCHolds holds sb) →
       PCHolds holds st := by
   have hst := mergeEnvs_pc_eq h hpa hpb hlen
-  rintro (⟨hg, ha, hB⟩ | ⟨hg, hb, hA⟩) p hp
-  · have hp' := hp
-    rw [hst] at hp'
-    rcases List.mem_append.1 hp' with hp' | hp'
-    · rcases List.mem_append.1 hp' with hq | hq
-      · obtain ⟨q, hq', h⟩ := (mergeOwn_mem _ (joinDefsOf base) ownB).1 p hq
-        rcases h with h | h
-        · subst h; exact hB p hq' hp
-        · subst h; exact (hite _ _ _).2 (Or.inl ⟨hg, htrue⟩)
-      · obtain ⟨q, hq', h⟩ := (mergeOwn_mem _ (joinDefsOf base) ownA).1 p hq
-        have hqa : holds q.2 := ha q (by rw [hpa]; exact List.mem_append.2 (Or.inl hq'))
-        rcases h with h | h
-        · subst h; exact hqa
-        · subst h; exact (hite _ _ _).2 (Or.inl ⟨hg, hqa⟩)
-    · exact ha p (by rw [hpa]; exact List.mem_append.2 (Or.inr (List.mem_cons_of_mem _ hp')))
-  · have hp' := hp
-    rw [hst] at hp'
-    rcases List.mem_append.1 hp' with hp' | hp'
-    · rcases List.mem_append.1 hp' with hq | hq
-      · obtain ⟨q, hq', h⟩ := (mergeOwn_mem _ (joinDefsOf base) ownB).1 p hq
-        have hqb : holds q.2 := hb q (by rw [hpb]; exact List.mem_append.2 (Or.inl hq'))
-        rcases h with h | h
-        · subst h; exact hqb
-        · subst h; exact (hite _ _ _).2 (Or.inr ⟨hg, hqb⟩)
-      · obtain ⟨q, hq', h⟩ := (mergeOwn_mem _ (joinDefsOf base) ownA).1 p hq
-        rcases h with h | h
-        · subst h; exact hA p hq' hp
-        · subst h; exact (hite _ _ _).2 (Or.inr ⟨hg, htrue⟩)
-    · exact hb p (by rw [hpb]; exact List.mem_append.2 (Or.inr (List.mem_cons_of_mem _ hp')))
+  rintro (⟨hg, ha⟩ | ⟨hg, hb⟩) p hp
+  · rw [hst] at hp
+    rcases List.mem_append.1 hp with hp | hp
+    · rcases List.mem_append.1 hp with hq | hq
+      · obtain ⟨q, -, rfl⟩ := (guardEntries_mem _ ownB p).1 hq
+        exact (hite _ _ _).2 (Or.inl ⟨hg, htrue⟩)
+      · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownA p).1 hq
+        exact (hite _ _ _).2
+          (Or.inl ⟨hg, ha q (by rw [hpa]; exact List.mem_append.2 (Or.inl hq'))⟩)
+    · exact ha p (by rw [hpa]; exact List.mem_append.2 (Or.inr (List.mem_cons_of_mem _ hp)))
+  · rw [hst] at hp
+    rcases List.mem_append.1 hp with hp | hp
+    · rcases List.mem_append.1 hp with hq | hq
+      · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownB p).1 hq
+        exact (hite _ _ _).2
+          (Or.inr ⟨hg, hb q (by rw [hpb]; exact List.mem_append.2 (Or.inl hq'))⟩)
+      · obtain ⟨q, -, rfl⟩ := (guardEntries_mem _ ownA p).1 hq
+        exact (hite _ _ _).2 (Or.inr ⟨hg, htrue⟩)
+    · exact hb p (by rw [hpb]; exact List.mem_append.2 (Or.inr (List.mem_cons_of_mem _ hp)))
 
 /-- `isNegationOf ng g` holds only when `ng` is `negate g`. -/
 private theorem isNegationOf_eq {ng g : Expression.Expr} (h : isNegationOf ng g = true) :
@@ -662,10 +618,8 @@ theorem mergeEnvs_pc {scfg : ExploreCfg} {j : Join}
   obtain ⟨_, _, _, _, _, hpa, hpb, hlen⟩ := mergeEnvs_shape h
   exact mergeEnvs_pc_of_shape h hneg hite hpa hpb hlen
 
-/-- With the branches' own entries `ownA` and `ownB` (`mergeEnvs_shape`): the merged path
-    condition holds under a model when the guard and the then-branch's path condition hold,
-    or the guard fails and the else-branch's holds, and the other branch's entries that the
-    merged path condition holds unguarded (its join definitions, `mergeOwn`) hold too. This
+/-- The merged path condition holds under a model when the guard and the then-branch's path
+    condition hold, or the guard fails and the else-branch's holds. This
     needs the model's truth predicate to respect `if` and `true`. -/
 theorem mergeEnvs_pc_of_branch {scfg : ExploreCfg} {j : Join}
     {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
@@ -675,32 +629,28 @@ theorem mergeEnvs_pc_of_branch {scfg : ExploreCfg} {j : Join}
     (hite : ∀ g t e,
       holds (LExpr.ite symExecLoc g t e) ↔ (holds g ∧ holds t) ∨ (¬ holds g ∧ holds e))
     (htrue : holds Core.true) :
-    ∃ (ownA ownB base : List (String × Expression.Expr)) (la lb : String),
-      sa.pc = ownA ++ (la, j.guard) :: base ∧ sb.pc = ownB ++ (lb, negate j.guard) :: base ∧
-      ((holds j.guard ∧ PCHolds holds sa ∧ ∀ p ∈ ownB, p ∈ st.pc → holds p.2) ∨
-        (¬ holds j.guard ∧ PCHolds holds sb ∧ ∀ p ∈ ownA, p ∈ st.pc → holds p.2) →
-        PCHolds holds st) := by
-  obtain ⟨ownA, ownB, base, la, lb, hpa, hpb, hlen⟩ := mergeEnvs_shape h
-  exact ⟨ownA, ownB, base, la, lb, hpa, hpb,
-    mergeEnvs_pc_of_branch_of_shape h hite htrue hpa hpb hlen⟩
+    (holds j.guard ∧ PCHolds holds sa) ∨ (¬ holds j.guard ∧ PCHolds holds sb) →
+      PCHolds holds st := by
+  obtain ⟨_, _, _, _, _, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  exact mergeEnvs_pc_of_branch_of_shape h hite htrue hpa hpb hlen
 
-/-- One naming step either leaves the store, the path condition, the counter and the named
-    values alone (a function-typed or untyped value; only the unnamed count may change), binds
-    the variable to the symbol of a value named earlier at the join that equals its value up to
+/-- One naming step either leaves the store, the definitions, the counter and the named values
+    alone (a function-typed or untyped value; only the unnamed count may change), binds the
+    variable to the symbol of a value named earlier at the join that equals its value up to
     source locations, or binds it to a fresh symbol numbered `k0` and defines that symbol. -/
 private theorem nameJoinStep_cases {scfg : ExploreCfg}
     (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
-    (σ0 : @IStore Expression (symLang scfg)) (pc0 : List (String × Expression.Expr))
+    (σ0 : @IStore Expression (symLang scfg)) (d0 : List Def)
     (k0 u0 : Nat) (n0 : List (Expression.Expr × Expression.Expr)) (x : CoreIdent)
     (v : Expression.Expr) :
     letI := symLang scfg
-    let r := nameJoinStep (scfg := scfg) ta tb (σ0, pc0, k0, u0, n0) (x, v)
-    (r.1 = σ0 ∧ r.2.1 = pc0 ∧ r.2.2.1 = k0 ∧ r.2.2.2.2 = n0) ∨
+    let r := nameJoinStep (scfg := scfg) ta tb (σ0, d0, k0, u0, n0) (x, v)
+    (r.1 = σ0 ∧ r.2.1 = d0 ∧ r.2.2.1 = k0 ∧ r.2.2.2.2 = n0) ∨
     (∃ v' s, (v', s) ∈ n0 ∧ v'.beqIgnoringMetadata v = true ∧
-      r = (σ0.update x s, pc0, k0, u0, n0)) ∨
-    (∃ ty, r = (σ0.update x (mkSym scfg.joinPre k0 ty x.name),
-      (joinValueLabel x, LExpr.eq symExecLoc (mkSym scfg.joinPre k0 ty x.name) v) :: pc0, k0 + 1,
-      u0, (v, mkSym scfg.joinPre k0 ty x.name) :: n0)) := by
+      r = (σ0.update x s, d0, k0, u0, n0)) ∨
+    (∃ ty, r = (σ0.update x (mkSym scfg.pre k0 ty x.name),
+      { sym := mkSym scfg.pre k0 ty x.name, value := v, idx := k0 } :: d0, k0 + 1,
+      u0, (v, mkSym scfg.pre k0 ty x.name) :: n0)) := by
   letI := symLang scfg
   simp only [nameJoinStep]
   repeat' split
@@ -712,82 +662,81 @@ private theorem nameJoinStep_cases {scfg : ExploreCfg}
            simp only [Bool.and_eq_true] at h
            exact h.1, rfl⟩)
 
-/-- What naming a join's merged values does, from store `σ0`, path condition `pc0`, counter `k0`
-    and values `n0` named so far (each defined in `pc0`): it adds definitions `defs` in front of
-    `pc0`, each `s == v` for the merged value `v` of some variable of `ds` and a symbol `s`
+/-- What naming a join's merged values does, from store `σ0`, definitions `d0`, counter `k0`
+    and values `n0` named so far (each defined in `d0`): it adds definitions `new` in front of
+    `d0`, each `s := v` for the merged value `v` of some variable of `ds` and a symbol `s`
     numbered from `k0` up to below the final count; and each variable keeps its value or is bound
-    to a symbol defined in the final path condition as a value equal to its merged value up to
-    source locations. -/
+    to a symbol the final definitions define as a value equal to its merged value up to source
+    locations. -/
 private theorem nameJoinStep_fold {scfg : ExploreCfg}
     (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (ds : List (CoreIdent × Expression.Expr)) :
     letI := symLang scfg
-    ∀ (σ0 : IStore Expression) (pc0 : List (String × Expression.Expr)) (k0 u0 : Nat)
+    ∀ (σ0 : IStore Expression) (d0 : List Def) (k0 u0 : Nat)
       (n0 : List (Expression.Expr × Expression.Expr)),
-    (∀ p ∈ n0, ∃ l, (l, LExpr.eq symExecLoc p.2 p.1) ∈ pc0) →
-    let r := ds.foldl (nameJoinStep (scfg := scfg) ta tb) (σ0, pc0, k0, u0, n0)
-    ∃ defs : List (String × Expression.Expr),
-      r.2.1 = defs ++ pc0 ∧ k0 ≤ r.2.2.1 ∧
-      (∀ d ∈ defs, ∃ x v ty k, (x, v) ∈ ds ∧ k0 ≤ k ∧ k < r.2.2.1 ∧
-        d = (joinValueLabel x, LExpr.eq symExecLoc (mkSym scfg.joinPre k ty x.name) v)) ∧
+    (∀ p ∈ n0, ∃ i, ({ sym := p.2, value := p.1, idx := i } : Def) ∈ d0) →
+    let r := ds.foldl (nameJoinStep (scfg := scfg) ta tb) (σ0, d0, k0, u0, n0)
+    ∃ new : List Def,
+      r.2.1 = new ++ d0 ∧ k0 ≤ r.2.2.1 ∧
+      (∀ d ∈ new, ∃ x v ty k, (x, v) ∈ ds ∧ k0 ≤ k ∧ k < r.2.2.1 ∧
+        d = { sym := mkSym scfg.pre k ty x.name, value := v, idx := k }) ∧
       (∀ y, r.1.get y = σ0.get y ∨
-        ∃ s v v' l, r.1.get y = some s ∧ (y, v) ∈ ds ∧ v'.beqIgnoringMetadata v = true ∧
-          (l, LExpr.eq symExecLoc s v') ∈ r.2.1) := by
+        ∃ s v v' i, r.1.get y = some s ∧ (y, v) ∈ ds ∧ v'.beqIgnoringMetadata v = true ∧
+          ({ sym := s, value := v', idx := i } : Def) ∈ r.2.1) := by
   letI := symLang scfg
   induction ds with
-  | nil => intro σ0 pc0 k0 u0 n0 _; exact ⟨[], rfl, Nat.le_refl _, by simp, fun _ => Or.inl rfl⟩
+  | nil => intro σ0 d0 k0 u0 n0 _; exact ⟨[], rfl, Nat.le_refl _, by simp, fun _ => Or.inl rfl⟩
   | cons p ds ih =>
-    intro σ0 pc0 k0 u0 n0 hn
+    intro σ0 d0 k0 u0 n0 hn
     obtain ⟨x, v⟩ := p
     simp only [List.foldl_cons]
-    generalize hr0 : nameJoinStep (scfg := scfg) ta tb (σ0, pc0, k0, u0, n0) (x, v) = r0
-    have hc := nameJoinStep_cases (scfg := scfg) ta tb σ0 pc0 k0 u0 n0 x v
+    generalize hr0 : nameJoinStep (scfg := scfg) ta tb (σ0, d0, k0, u0, n0) (x, v) = r0
+    have hc := nameJoinStep_cases (scfg := scfg) ta tb σ0 d0 k0 u0 n0 x v
     simp only [hr0] at hc
     rcases hc with ⟨h1, h2, h3, h4⟩ | ⟨v', s, hm, hb, hr⟩ | ⟨ty, hr⟩
-    · have hr : r0 = (σ0, pc0, k0, r0.2.2.2.1, n0) := by
+    · have hr : r0 = (σ0, d0, k0, r0.2.2.2.1, n0) := by
         obtain ⟨a, b, c, d, e⟩ := r0
         simp only at h1 h2 h3 h4 ⊢
         rw [h1, h2, h3, h4]
       rw [hr]
-      obtain ⟨defs, e1, e2, e3, e4⟩ := ih σ0 pc0 k0 _ n0 hn
-      refine ⟨defs, e1, e2, ?_, ?_⟩
+      obtain ⟨new, e1, e2, e3, e4⟩ := ih σ0 d0 k0 _ n0 hn
+      refine ⟨new, e1, e2, ?_, ?_⟩
       · intro d hd
         obtain ⟨x', v'', ty, k, hm', hk1, hk2, he⟩ := e3 d hd
         exact ⟨x', v'', ty, k, List.mem_cons_of_mem _ hm', hk1, hk2, he⟩
       · intro y
-        rcases e4 y with h | ⟨s', w, w', l, hs, hm', hb', hd⟩
+        rcases e4 y with h | ⟨s', w, w', i', hs, hm', hb', hd⟩
         · exact Or.inl h
-        · exact Or.inr ⟨s', w, w', l, hs, List.mem_cons_of_mem _ hm', hb', hd⟩
+        · exact Or.inr ⟨s', w, w', i', hs, List.mem_cons_of_mem _ hm', hb', hd⟩
     · rw [hr]
-      obtain ⟨defs, e1, e2, e3, e4⟩ := ih (σ0.update x s) pc0 k0 u0 n0 hn
-      refine ⟨defs, e1, e2, ?_, ?_⟩
+      obtain ⟨new, e1, e2, e3, e4⟩ := ih (σ0.update x s) d0 k0 u0 n0 hn
+      refine ⟨new, e1, e2, ?_, ?_⟩
       · intro d hd
         obtain ⟨x', v'', ty, k, hm', hk1, hk2, he⟩ := e3 d hd
         exact ⟨x', v'', ty, k, List.mem_cons_of_mem _ hm', hk1, hk2, he⟩
       · intro y
-        rcases e4 y with h | ⟨s', w, w', l, hs, hm', hb', hd⟩
+        rcases e4 y with h | ⟨s', w, w', i', hs, hm', hb', hd⟩
         · rw [IStore.get_update] at h
           by_cases hy : y = x
           · subst hy
-            obtain ⟨l, hl⟩ := hn _ hm
-            refine Or.inr ⟨s, v, v', l, ?_, List.mem_cons_self, hb, ?_⟩
+            obtain ⟨i, hi⟩ := hn _ hm
+            refine Or.inr ⟨s, v, v', i, ?_, List.mem_cons_self, hb, ?_⟩
             · rw [h]; simp [RStore.update]
-            · rw [e1]; exact List.mem_append_right _ hl
+            · rw [e1]; exact List.mem_append_right _ hi
           · left; rw [h]; simp [RStore.update, hy]
-        · exact Or.inr ⟨s', w, w', l, hs, List.mem_cons_of_mem _ hm', hb', hd⟩
+        · exact Or.inr ⟨s', w, w', i', hs, List.mem_cons_of_mem _ hm', hb', hd⟩
     · rw [hr]
-      generalize hsym : mkSym scfg.joinPre k0 ty x.name = sym
-      have hn' : ∀ p ∈ (v, sym) :: n0,
-          ∃ l, (l, LExpr.eq symExecLoc p.2 p.1) ∈
-            (joinValueLabel x, LExpr.eq symExecLoc sym v) :: pc0 := by
+      generalize hsym : mkSym scfg.pre k0 ty x.name = sym
+      have hn' : ∀ p ∈ (v, sym) :: n0, ∃ i,
+          ({ sym := p.2, value := p.1, idx := i } : Def) ∈
+            ({ sym := sym, value := v, idx := k0 } : Def) :: d0 := by
         intro p hp
         rcases List.mem_cons.1 hp with rfl | hp
-        · exact ⟨_, List.mem_cons_self⟩
-        · obtain ⟨l, hl⟩ := hn p hp; exact ⟨l, List.mem_cons_of_mem _ hl⟩
-      obtain ⟨defs, e1, e2, e3, e4⟩ := ih (σ0.update x sym)
-        ((joinValueLabel x, LExpr.eq symExecLoc sym v) :: pc0) (k0 + 1) u0 ((v, sym) :: n0) hn'
-      refine ⟨defs ++ [(joinValueLabel x, LExpr.eq symExecLoc sym v)], by simp [e1], by omega,
-        ?_, ?_⟩
+        · exact ⟨k0, List.mem_cons_self⟩
+        · obtain ⟨i, hi⟩ := hn p hp; exact ⟨i, List.mem_cons_of_mem _ hi⟩
+      obtain ⟨new, e1, e2, e3, e4⟩ := ih (σ0.update x sym)
+        ({ sym := sym, value := v, idx := k0 } :: d0) (k0 + 1) u0 ((v, sym) :: n0) hn'
+      refine ⟨new ++ [{ sym := sym, value := v, idx := k0 }], by simp [e1], by omega, ?_, ?_⟩
       · intro d hd
         rcases List.mem_append.1 hd with hd | hd
         · obtain ⟨x', v'', ty', k, hm', hk1, hk2, he⟩ := e3 d hd
@@ -795,48 +744,50 @@ private theorem nameJoinStep_fold {scfg : ExploreCfg}
         · rw [List.mem_singleton] at hd
           exact ⟨x, v, ty, k0, List.mem_cons_self, Nat.le_refl _, by omega, by rw [hd, hsym]⟩
       · intro y
-        rcases e4 y with h | ⟨s', w, w', l, hs, hm', hb', hd⟩
+        rcases e4 y with h | ⟨s', w, w', i', hs, hm', hb', hd⟩
         · rw [IStore.get_update] at h
           by_cases hy : y = x
           · subst hy
-            refine Or.inr ⟨sym, v, v, joinValueLabel y, ?_, List.mem_cons_self,
+            refine Or.inr ⟨sym, v, v, k0, ?_, List.mem_cons_self,
               LExpr.beqIgnoringMetadata_refl v, ?_⟩
             · rw [h]; simp [RStore.update]
             · rw [e1]; exact List.mem_append_right _ List.mem_cons_self
           · left; rw [h]; simp [RStore.update, hy]
-        · exact Or.inr ⟨s', w, w', l, hs, List.mem_cons_of_mem _ hm', hb', hd⟩
+        · exact Or.inr ⟨s', w, w', i', hs, List.mem_cons_of_mem _ hm', hb', hd⟩
 
-/-- Naming a join's merged values (`nameJoinValues`) adds definitions `defs` in front of the path
-    condition and keeps the rest of the path state; the join counter only grows: each
-    definition is `s == v` for the merged value `v` of a variable of `ds` and a fresh symbol
-    `s` (`ExploreCfg.joinPre`, numbered from `next` up to below the new counter); each variable
-    keeps its value, or is bound to a symbol the new path condition defines as a value equal to
-    its merged value up to source locations. So the named path condition holds under a model
-    iff the unnamed one and the definitions do (`pcHolds_append`). -/
+/-- Naming a join's merged values (`nameJoinValues`) adds definitions `new` in front of the
+    path's definitions, sets the path's counter to the new one, and keeps the rest of the path
+    state but its memo, the path condition included; the counter only grows: each definition is
+    `s := v` for the merged value `v` of a variable of `ds` and a fresh symbol `s`
+    (`ExploreCfg.pre`, numbered from `next` up to below the new counter); each variable keeps
+    its value, or is bound to a symbol the new definitions define as a value equal to its merged
+    value up to source locations. -/
 theorem nameJoinValues_spec {scfg : ExploreCfg} (next : Nat)
     (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (ds : List (CoreIdent × Expression.Expr)) (env : @IEnv Expression (symLang scfg))
     (st : PathState) :
     letI := symLang scfg
     let r := nameJoinValues next ta tb ds env st
-    ∃ defs : List (String × Expression.Expr),
-      r.2.1 = { st with pc := defs ++ st.pc } ∧ next ≤ r.2.2.2 ∧
+    ∃ new : List Def,
+      r.2.1 = { st with defs := new ++ st.defs, next := r.2.2.2, memo := r.2.1.memo } ∧
+        next ≤ r.2.2.2 ∧
       r.1 = { env with store := r.1.store } ∧
-      (∀ d ∈ defs, ∃ x v ty k, (x, v) ∈ ds ∧ next ≤ k ∧ k < r.2.2.2 ∧
-        d = (joinValueLabel x, LExpr.eq symExecLoc (mkSym scfg.joinPre k ty x.name) v)) ∧
+      (∀ d ∈ new, ∃ x v ty k, (x, v) ∈ ds ∧ next ≤ k ∧ k < r.2.2.2 ∧
+        d = { sym := mkSym scfg.pre k ty x.name, value := v, idx := k }) ∧
       (∀ y, r.1.store.get y = env.store.get y ∨
-        ∃ s v v' l, r.1.store.get y = some s ∧ (y, v) ∈ ds ∧
-          v'.beqIgnoringMetadata v = true ∧ (l, LExpr.eq symExecLoc s v') ∈ r.2.1.pc) := by
+        ∃ s v v' i, r.1.store.get y = some s ∧ (y, v) ∈ ds ∧
+          v'.beqIgnoringMetadata v = true ∧
+          ({ sym := s, value := v', idx := i } : Def) ∈ r.2.1.defs) := by
   letI := symLang scfg
-  obtain ⟨defs, h1, h2, h3, h4⟩ :=
-    nameJoinStep_fold (scfg := scfg) ta tb ds env.store st.pc next 0 [] (by simp)
-  refine ⟨defs, ?_, h2, rfl, h3, h4⟩
-  simp only [nameJoinValues]
-  rw [h1]
+  obtain ⟨new, h1, h2, h3, h4⟩ :=
+    nameJoinStep_fold (scfg := scfg) ta tb ds env.store st.defs next 0 [] (by simp)
+  refine ⟨new, ?_, h2, rfl, h3, ?_⟩
+  · simp only [nameJoinValues]
+    rw [h1]
+  · simpa only [nameJoinValues] using h4
 
 /-- A path condition with entries `defs` in front holds under a model iff the path condition
-    without them does and so do the entries: for naming a join's merged values, the named path
-    condition holds iff the unnamed one and the definitions do (`nameJoinValues_spec`). -/
+    without them does and so do the entries. -/
 theorem pcHolds_append {holds : Expression.Expr → Prop} {st : PathState}
     {defs : List (String × Expression.Expr)} :
     PCHolds holds { st with pc := defs ++ st.pc } ↔
@@ -883,6 +834,52 @@ theorem mergeChoices_nil (j : Join) (ma mb : List Choice)
     (ha : ma.length = j.baseChoices) (hb : mb.length = j.baseChoices) :
     mergeChoices j ma mb = ma := by
   simp [mergeChoices, ha, hb]
+
+/-- A merge keeps the memo invariant: the then-branch's memo records definitions of its path,
+    all of which the merged path keeps (`mergeDefs`), and the else-branch's own definitions it
+    adds are kept too. -/
+theorem mergeEnvs_memoSound {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)}
+    (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) (ha : MemoSound sa.memo sa.defs) :
+    MemoSound st.memo st.defs := by
+  obtain ⟨_, _, _, rfl⟩ := mergeEnvs_some h
+  simp only [mergeMemo, mergeDefs]
+  refine (ha.mono ?_).foldl_insertDef ?_
+  · intro d hd
+    rw [← List.takeWhile_append_dropWhile (p := fun d : Def => decide (d.idx ≥ j.baseNext))
+      (l := sa.defs)] at hd
+    simp only [List.mem_append] at hd ⊢
+    rcases hd with hd | hd
+    · exact .inl (.inr hd)
+    · exact .inr hd
+  · intro d hd
+    simp only [List.mem_append]
+    exact .inl (.inl hd)
+
+/-- Naming a join's merged values keeps the memo invariant: the memo records the join's
+    definitions, which the path keeps, over the path's memo. -/
+theorem nameJoinValues_memoSound {scfg : ExploreCfg} (next : Nat)
+    (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
+    (ds : List (CoreIdent × Expression.Expr)) (env : @IEnv Expression (symLang scfg))
+    (st : PathState) (h : MemoSound st.memo st.defs) :
+    MemoSound (nameJoinValues next ta tb ds env st).2.1.memo
+      (nameJoinValues next ta tb ds env st).2.1.defs := by
+  obtain ⟨new, h1, -⟩ := nameJoinValues_spec next ta tb ds env st
+  have hdefs := congrArg PathState.defs h1
+  simp only at hdefs
+  have hmemo : (nameJoinValues next ta tb ds env st).2.1.memo =
+      ((nameJoinValues next ta tb ds env st).2.1.defs.takeWhile (·.idx ≥ next)).foldl
+        Memo.insertDef st.memo := rfl
+  rw [hmemo]
+  refine (h.mono ?_).foldl_insertDef ?_
+  · intro d hd
+    rw [hdefs]
+    exact List.mem_append_right _ hd
+  · intro d hd
+    rw [← List.takeWhile_append_dropWhile (p := fun d : Def => decide (d.idx ≥ next))
+      (l := (nameJoinValues next ta tb ds env st).2.1.defs)]
+    exact List.mem_append_left _ hd
 
 end -- public section
 

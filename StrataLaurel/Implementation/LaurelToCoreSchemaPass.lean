@@ -660,7 +660,7 @@ def translateExpr (expr : StmtExprMd)
   match h: expr.val with
   | .LiteralBool b => return .const loc (.boolConst b)
   | .LiteralInt i => return .const loc (.intConst i)
-  | .LiteralString s => return .const loc (.strConst s)
+  | .LiteralString s => return Core.strLitExpr loc s
   | .LiteralDecimal d => return .const loc (.rationalConst (StrataDDM.Decimal.toRat d))
   | .LiteralBv value width => return .const loc (.bitvecConst width (BitVec.ofNat width value))
   | .Var (.Local name) =>
@@ -1035,7 +1035,7 @@ def defaultExprForType (ty : HighTypeMd) : TranslateM Core.Expression.Expr := do
   match ty.val with
   | .TInt => return .const laurelLoc (.intConst 0)
   | .TBool => return .const laurelLoc (.boolConst false)
-  | .TString => return .const laurelLoc (.strConst "")
+  | .TString => return .const laurelLoc (.strConst Strata.SmtStr.empty)
   | _ =>
     -- For types without a natural default (arrays, composites, etc.),
     -- use a fresh free variable. This is only used when the value is

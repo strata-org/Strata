@@ -82,6 +82,8 @@ inductive StopReason where
   | invalidDatatypes (msg : String)
   /-- A stop that a frontend placed where it has no model (`stopSummary?`). -/
   | stop (summary : String)
+  /-- A command used a reference to no object, such as a field nobody has written (`stepBase`). -/
+  | danglingReference
   | at (md : MD) (r : StopReason)
   deriving Repr, Inhabited
 
@@ -118,8 +120,27 @@ variable {m : Type → Type} [Monad m] [InterpEffects CortexExpression m]
 @[expose] def chooseTyped (f : LFactory) (σ : Store) (ty : Core.Expression.Ty) : m Expr :=
   InterpEffects.choose (P := CortexExpression) f σ.get ty
 
+/-- The addresses in `e` (`LowerComposites.refAccessor` applications), in every branch of an `ite` too. -/
+@[expose] def addresses : Expr → List Expr
+  | e@(.app _ (.op _ f _) a) => (if f.name == LowerComposites.refAccessor then [e] else []) ++ addresses a
+  | .app _ f a => addresses f ++ addresses a
+  | .ite _ c t e => addresses c ++ addresses t ++ addresses e
+  | .eq _ a b => addresses a ++ addresses b
+  | _ => []
+
+/-- The step of base command `c` at `σ`, in which a stuck expression stops the run (`danglingReference`) when an address
+in `c` refers to no object. This relies on the commands `LowerHeapExec` emits, each of which succeeds only if every
+address it holds refers to an object: whichever part of such a command got stuck, it could not have succeeded. A
+reference that nothing has written, or that the oracle chose (`defaultValue`), refers to no object too. -/
 @[expose] def stepBase (fuel : Nat) (f : LFactory) (σ : Store) (c : Cmd Core.Expression) : m Store :=
-  stepBaseCmdStore (P := CortexExpression) fuel f σ c
+  tryCatch (stepBaseCmdStore (P := CortexExpression) fuel f σ c) fun e =>
+    let noObject := (c.readExprs.flatMap addresses).any fun a =>
+      match InterpLang.boundedEval (P := CortexExpression) fuel f σ.get a with
+      | some (.const _ (.intConst n)) => n < 0
+      | _ => false
+    match e with
+    | .expressionDidNotEvaluate => if noObject then throwThe StopReason .danglingReference else throw e
+    | e => throw e
 
 def datatypeDefault (prog : UnorderedProgram) (n : String) (args : List LMonoTy := []) : Option Expr :=
   if n == LowerComposites.compositeTy && args.isEmpty then (LowerHeapExec.defaultOf prog (.forAll [] (.tcons n []))).toOption else
@@ -132,7 +153,8 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
   match (ty : LTy) with
   | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Core.Expression.Expr)
   | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr)
-  | .forAll [] (.tcons "string" []) => some (.const Core.valueLoc (.strConst "") : Core.Expression.Expr)
+  | .forAll [] (.tcons "string" []) =>
+    some (.const Core.valueLoc (.strConst Strata.SmtStr.empty) : Core.Expression.Expr)
   | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
   | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
   | t@(.forAll [] (.tcons n [])) =>
@@ -189,7 +211,8 @@ where
     | .assert _ e md => match stopSummary? e md with
       | some s => .ext fun _ _ => throwThe StopReason (.stop s)
       | none => .base c
-    | _ => .base c
+    | _ => .ext fun fuel env => do
+      pure (.done (← stepBase fuel env.factory env.store c))
   | .call lhs n args md =>
     match prog.findProcedure? n with
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
@@ -203,6 +226,11 @@ where
   | .throw _ _ => .ext fun _ _ => throwThe StopReason .exceptionsUnsupported
   | c => .ext fun fuel env => do
     pure (.done (← extCmd fuel env.factory env.store c))
+
+/-- A free precondition becomes a `Free` check, assumed at a call and not checked; any other
+precondition a `Default` one. -/
+@[expose] def preAttr (pre : Precondition) : Imperative.CheckAttr :=
+  if pre.free then .Free else .Default
 
 @[expose] def calleeTable (prog : UnorderedProgram) (n : String) : Option IProcedure :=
   (prog.findProcedure? n).map fun p =>
@@ -220,7 +248,8 @@ where
                   outputs := p.outputs.map Prod.fst }
       spec := { preconditions := ListMap.ofList ((p.requires.zipIdx.filter fun (pre, _) =>
                     (stopSummary? pre.cond pre.md).isNone).map fun (pre, i) =>
-                  (s!"requires_{i}", ({ expr := pre.cond, md := pre.md } : Imperative.Check CortexExpression)))
+                  (s!"requires_{i}", ({ expr := pre.cond, md := pre.md, attr := preAttr pre }
+                    : Imperative.Check CortexExpression)))
                 postconditions := ListMap.ofList [] }
       body := .cfg body false }
 
@@ -314,12 +343,15 @@ structure RunResult where
   trace : Trace
 
 /-- The functions an expression of `prog` may call: Core's, the floating-point ones, those of
-the program's datatypes and the program's own. -/
+the program's datatypes and the program's own. The datatypes are registered by groups of mutually
+recursive ones (`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` registers them, so that
+the eliminator of a datatype has the same type in the checker and in the evaluator, and a datatype
+name declared twice is refused. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
   let F ← Lambda.Factory.addFactory Core.Factory FloatFactory.factory
-  let F ← prog.datatypes.foldlM (init := F) fun F d => do
-    let bf ← Lambda.genBlockFactory (T := Core.CoreLParams) [d]
-    Lambda.Factory.addFactory F bf
+  let gs ← (Ordering.checkedDatatypeGroups prog.datatypes).mapError Strata.Message.fromString
+  let F ← gs.foldlM (init := F) fun F g => do
+    Lambda.Factory.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
   Lambda.Factory.addFactory F (Lambda.Factory.ofArray prog.functions.toArray)
 
 def isEntry (p : Procedure) : Bool :=
@@ -356,9 +388,39 @@ def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
   let prog ← (LowerCTE.runWith true typed).mapError (s!"LowerCTE: {·}")
   return LowerHeapExec.eraseArrays prog
 
+/-- The functions of `prog` that a run may evaluate: those whose names the program uses outside
+its functions (`ProgramNames.usedOps`), and those that the body, an axiom, a precondition or the
+measure of such a function names, transitively. A worklist over the names: each name enters the
+set once and is expanded once, so the time is linear in the size of `prog`. -/
+def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
+  let callees : Std.HashMap String (List String) := prog.functions.foldl (init := {}) fun m f =>
+    m.insert f.name.name (f.toFunc.exprs.flatMap ProgramNames.opsOfExpr ++ m.getD f.name.name [])
+  let push (ns : List String) (acc : List String × Std.HashSet String) :=
+    ns.foldl (init := acc) fun (w, s) n => if s.contains n then (w, s) else (n :: w, s.insert n)
+  let roots := ProgramNames.usedOps { prog with functions := [] }
+  -- Every name is pushed at most once, so the number of pushes bounds the iterations.
+  let rec go : Nat → List String × Std.HashSet String → Std.HashSet String
+    | fuel + 1, (n :: work, seen) => go fuel (push (callees.getD n []) (work, seen))
+    | _, (_, seen) => seen
+  go (callees.fold (fun k _ l => k + l.length) roots.length) (push roots ([], {}))
+
+/-- The refusal of a function that a run may evaluate (`usedFunctions`) whose input or output has
+a reference type (a class, a `$Any…` type or an array type, `TypeCheck.eraseMono`): the
+executable heap passes a reference as an `int` address, which such a function's signature does
+not take. A function that no run evaluates is not refused. -/
+def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
+  let used := usedFunctions prog
+  (prog.functions.filter (used.contains ·.name.name)).forM fun f =>
+    (f.inputs.map (·.2) ++ [f.output]).forM fun t =>
+      if (TypeCheck.eraseMono .lowered prog t).getTyConstructors.contains TypeCheck.Form.lowered.ref
+      then throw s!"function {f.name.name}: the interpreter does not run a function over the \
+        reference type {Std.format t}"
+      else pure ()
+
 def prepare (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do
+  (refuseRefFunctions prog).mapError StopReason.typeError
   let prog ← (lower prog).mapError StopReason.lowering
-  (TypeCheck.run prog).mapError StopReason.typeError
+  (TypeCheck.run .lowered prog).mapError StopReason.typeError
 
 /-- Run `name` of a prepared program as its entry: how the run ended, and the trace up to there, also when a stop
 ended it. -/
@@ -370,9 +432,9 @@ def runPreparedTraced (prog : UnorderedProgram) (fuel : Nat) (name : ProcName) :
     match programFactory prog with
     | .error e => (.error (.invalidDatatypes e.message), [])
     | .ok lf =>
-      let oracle : Oracle := match TypeCheck.context prog with
+      let oracle : Oracle := match TypeCheck.context .lowered prog with
         | .ok C => fun lf ty n => (defaultValue prog lf ty n).map fun v =>
-            (TypeCheck.annotate prog C [] v (LTy.toMonoType? (ty : LTy))).toOption.getD v
+            (TypeCheck.annotate .lowered prog C [] v (LTy.toMonoType? (ty : LTy))).toOption.getD v
         | .error _ => defaultValue prog
       let (r, st) := (((startProc prog lf fuel p).run oracle).run).run {}
       (r, st.trace.toList)

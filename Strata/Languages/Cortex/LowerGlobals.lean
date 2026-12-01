@@ -57,21 +57,40 @@ structure Eff where
 
 def addUniq (xs ys : List String) : List String := ys.foldl (fun acc y => if acc.contains y then acc else acc ++ [y]) xs
 
+/-- The globals that the procedure without a body `p` reads and writes: every global without a
+`modifies` clause; with one, the globals its contract reads, and those of the clause, which it
+writes. -/
+def abstractEff (gs : List String) (p : Procedure) : Eff :=
+  match p.modifies with
+  | none => { reads := gs, writes := gs }
+  | some _ => { reads := p.contractReads gs, writes := p.modifiesOf gs }
+
+/-- The globals that the body `b` of `p` reads and writes. -/
+def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
+  let cmds := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
+  -- A precondition is checked at each call and assumed on entry, so the globals it mentions
+  -- must reach the procedure like the ones its body reads.
+  let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => transferExprs blk.transfer)
+    ++ p.requires.map (·.cond)
+  let ensures := p.ensures.map (·.cond)
+  let reads := gs.filter fun g => exprs.any (fvarsOf · |>.contains g) ||
+    ensures.any fun e =>
+      (fvarsOf e).contains g || (fvarsOf e).contains (Core.CoreIdent.mkOld g).name
+  let writes := gs.filter fun g => cmds.any fun c => (cmdWrites c).contains g
+  { reads, writes }
+
+/-- The globals that `p` itself reads and writes. A caller of an opaque body relies on its
+contract, not on its body, so the procedure also reads and writes what its contract allows
+(`abstractEff`), besides what its body uses. -/
 def directEff (gs : List String) (p : Procedure) : Eff :=
   match p.body with
-  | none => { reads := gs, writes := gs }
   | some b =>
-    let cmds := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
-    -- A precondition is checked at each call and assumed on entry, so the globals it mentions
-    -- must reach the procedure like the ones its body reads.
-    let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => transferExprs blk.transfer)
-      ++ p.requires.map (·.cond)
-    let ensures := p.ensures.map (·.cond)
-    let reads := gs.filter fun g => exprs.any (fvarsOf · |>.contains g) ||
-      ensures.any fun e =>
-        (fvarsOf e).contains g || (fvarsOf e).contains (Core.CoreIdent.mkOld g).name
-    let writes := gs.filter fun g => cmds.any fun c => (cmdWrites c).contains g
-    { reads, writes }
+    let e := bodyEff gs p b
+    if b.isOpaque then
+      let a := abstractEff gs p
+      { reads := addUniq e.reads a.reads, writes := addUniq e.writes a.writes }
+    else e
+  | none => abstractEff gs p
 
 def calleesOf (prog : UnorderedProgram) (p : Procedure) : List String :=
   match p.body with
@@ -116,6 +135,11 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
   if prog.globals.isEmpty then .ok prog else do
   prog.refuseVirtualCalls "LowerGlobals"
   let eff := effects prog
+  -- A body, opaque or not, keeps its `modifies` clause: it and its callees write no other
+  -- global.
+  if let some p := prog.procedures.find? fun p =>
+      p.body.isSome && ((eff.getD p.name {}).writes.any fun g => !(p.modifiesOf [g]).contains g) then
+    throw s!"'{p.name}' writes a global outside its modifies clause"
   let gty := fun (g : String) => ((prog.globals.find? (·.1.name == g)).map (·.2)).getD (mono .int)
   let order := prog.globals.map (·.1.name)
   let insOf := fun (n : String) => let e := eff.getD n {}; order.filter fun g => e.reads.contains g || e.writes.contains g

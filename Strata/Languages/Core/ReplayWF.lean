@@ -253,7 +253,8 @@ theorem runInterp_storesClosed {sc : StepCmdM Expression Command (ReplayM Expres
     (hsc : StepStoresClosed sc) :
     ∀ (n : Nat) (c : IConfig Expression Command), CfgStoresClosed c →
       OkPost (runInterp sc n c) (CfgStoresClosed ·) := fun _ _ hc => by
-  fun_induction runInterp <;> first
+  unfold runInterp
+  fun_induction runInterp.go <;> first
     | exact .pure hc
     | exact .bind (stepInterp_storesClosed hsc _ _ hc) ‹_›
     | nofun

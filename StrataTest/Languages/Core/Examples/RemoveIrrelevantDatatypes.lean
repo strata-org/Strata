@@ -23,16 +23,19 @@ drops it from the query for the goal, which does not mention `Other`. -/
 namespace Core.RemoveIrrelevantDatatypes.Tests
 
 /-- Print the datatype declarations in the query written for obligation
-    `label` of `pgm`, one per line. -/
+    `label` of `pgm`, one per line. The run leaves out contextual rewriting
+    (`pipelineWithoutContextualRewrite`), so that every goal gets a query. -/
 private def datatypeDecls (pgm : StrataDDM.Program)
     (options : Core.VerifyOptions) (label : String) : IO Unit := do
   let vcDir : System.FilePath := "_test_vcs_irrelevant_datatypes"
   if ← vcDir.pathExists then
     IO.FS.removeDirAll vcDir
   IO.FS.createDirAll vcDir
-  let _ ← Strata.Core.verify pgm (options := { options with
+  let options := { options with
     skipSolver := true, vcDirectory := vcDir,
-    obligationsToVerify := some [label] })
+    obligationsToVerify := some [label] }
+  let _ ← Strata.Core.verify pgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
   let mut decls := []
   for e in ← vcDir.readDir do
     if e.fileName.endsWith ".smt2" then

@@ -21,7 +21,7 @@ of SMT-LIB:
   comparisons `le`/`lt`/`ge`/`gt`.
 * Arrays (`select`/`store`), option literals (`none`/`some`), and quantifiers
   (`forall`/`exist`).
-* Denotable base sorts: `Bool`, `Int`, `String`, `BitVec n` — usable through the
+* Denotable base sorts: `Bool`, `Int`, `SmtStr`, `BitVec n` — usable through the
   generic operators above.
 
 ## Outside this typed fragment (rejected by `Term.typeCheck`)
@@ -256,7 +256,7 @@ noncomputable def SmtArrayTheory : ArrayTheory where
   | .prim .bool => Bool
   | .prim .int => Int
   | .prim (.bitvec n) => BitVec n
-  | .prim .string => String
+  | .prim .string => SmtStr
   | .option ty => Option (TermType.denoteTyped σ 𝒜 ty)
   | .constr "Array" [k, v] => 𝒜.Arr (TermType.denoteTyped σ 𝒜 k) (TermType.denoteTyped σ 𝒜 v)
   | .constr id args => σ id args

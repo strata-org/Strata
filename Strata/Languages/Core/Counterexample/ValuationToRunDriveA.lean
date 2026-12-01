@@ -41,33 +41,33 @@ public section
 
 variable {d : Nat}
 
-/-! ## `runInterp` one-step unfolds for the non-`.stmt` configs
+/-! ## `runInterp.go` one-step unfolds for the non-`.stmt` configs
 
-The toolkit gives `runInterp_succ_stmt` for `.stmt` configs; the drive also steps
-`.seq`/`.stmts`/`.block` configs, which fall into `runInterp`'s general `_` arm.
+The toolkit gives `runInterp.go_succ_stmt` for `.stmt` configs; the drive also steps
+`.seq`/`.stmts`/`.block` configs, which fall into `runInterp.go`'s general `_` arm.
 These local unfolds cover them. -/
 
-/-- `runInterp` on a `.stmts` config at successor fuel: step once, then recurse. -/
-theorem runInterp_succ_stmts {m : Type → Type} [Monad m] [InterpEffects Expression m]
-    [MonadExcept StopReason m] (stepCmd : StepCmdM Expression Command m) (fuel : Nat)
+/-- `runInterp.go` on a `.stmts` config at successor fuel: step once at the bound, then recurse. -/
+theorem runInterp.go_succ_stmts {m : Type → Type} [Monad m] [InterpEffects Expression m]
+    [MonadExcept StopReason m] (stepCmd : StepCmdM Expression Command m) (bound fuel : Nat)
     (stmts : List (Stmt Expression Command)) (env : IEnv Expression) :
-    runInterp stepCmd (fuel + 1) (.stmts stmts env)
-      = stepInterp stepCmd (fuel + 1) (.stmts stmts env) >>= runInterp stepCmd fuel := (rfl)
+    runInterp.go stepCmd bound (fuel + 1) (.stmts stmts env)
+      = stepInterp stepCmd bound (.stmts stmts env) >>= runInterp.go stepCmd bound fuel := (rfl)
 
-/-- `runInterp` on a `.seq` config at successor fuel: step once, then recurse. -/
-theorem runInterp_succ_seq {m : Type → Type} [Monad m] [InterpEffects Expression m]
-    [MonadExcept StopReason m] (stepCmd : StepCmdM Expression Command m) (fuel : Nat)
+/-- `runInterp.go` on a `.seq` config at successor fuel: step once at the bound, then recurse. -/
+theorem runInterp.go_succ_seq {m : Type → Type} [Monad m] [InterpEffects Expression m]
+    [MonadExcept StopReason m] (stepCmd : StepCmdM Expression Command m) (bound fuel : Nat)
     (inner : IConfig Expression Command) (rest : List (Stmt Expression Command)) :
-    runInterp stepCmd (fuel + 1) (.seq inner rest)
-      = stepInterp stepCmd (fuel + 1) (.seq inner rest) >>= runInterp stepCmd fuel := (rfl)
+    runInterp.go stepCmd bound (fuel + 1) (.seq inner rest)
+      = stepInterp stepCmd bound (.seq inner rest) >>= runInterp.go stepCmd bound fuel := (rfl)
 
-/-- `runInterp` on a `.block` config at successor fuel: step once, then recurse. -/
-theorem runInterp_succ_block {m : Type → Type} [Monad m] [InterpEffects Expression m]
-    [MonadExcept StopReason m] (stepCmd : StepCmdM Expression Command m) (fuel : Nat)
+/-- `runInterp.go` on a `.block` config at successor fuel: step once at the bound, then recurse. -/
+theorem runInterp.go_succ_block {m : Type → Type} [Monad m] [InterpEffects Expression m]
+    [MonadExcept StopReason m] (stepCmd : StepCmdM Expression Command m) (bound fuel : Nat)
     (label : Option String) (frame : ScopeFrame Expression)
     (inner : IConfig Expression Command) :
-    runInterp stepCmd (fuel + 1) (.block label frame inner)
-      = stepInterp stepCmd (fuel + 1) (.block label frame inner) >>= runInterp stepCmd fuel :=
+    runInterp.go stepCmd bound (fuel + 1) (.block label frame inner)
+      = stepInterp stepCmd bound (.block label frame inner) >>= runInterp.go stepCmd bound fuel :=
   (rfl)
 
 /-! ## Single-step run-projections for each passive/atomic head
@@ -226,24 +226,25 @@ theorem rrun_bind_ok {α β : Type} (x : ReplayM Expression α) (g : α → Repl
 /-- **passive-head peel.**  A head statement `s` whose single step runs to a
     non-failing `.terminal env'` (threading `st → st'`) is consumed by the `.stmts`
     run in three engine steps (`.stmts → .seq`, step head, `.seq .terminal → .stmts`),
-    reducing the run of `s :: rest` at fuel `n+3` to the run of `rest` at fuel `n`. -/
-theorem run_stmts_passive_head (π : String → Option Procedure) (n : Nat)
+    reducing the run of `s :: rest` at fuel `n+3` to the run of `rest` at fuel `n`, every step at
+    the bound. -/
+theorem run_stmts_passive_head (π : String → Option Procedure) (bound n : Nat)
     (cfg : ReplayCfg Expression) (st st' : ReplayState Expression)
     (s : Stmt Expression Command) (rest : List (Stmt Expression Command))
     (env env' : IEnv Expression)
-    (hstep : rrun (stepInterp (replayStepCmd π d) (n + 2) (.stmt s env)) cfg st
+    (hstep : rrun (stepInterp (replayStepCmd π d) bound (.stmt s env)) cfg st
               = (.ok (.terminal env'), st')) :
-    rrun (runInterp (replayStepCmd π d) (n + 3) (.stmts (s :: rest) env)) cfg st
-      = rrun (runInterp (replayStepCmd π d) n (.stmts rest env')) cfg st' := by
+    rrun (runInterp.go (replayStepCmd π d) bound (n + 3) (.stmts (s :: rest) env)) cfg st
+      = rrun (runInterp.go (replayStepCmd π d) bound n (.stmts rest env')) cfg st' := by
   rcases rest with _ | ⟨s', rest⟩
-  · rw [runInterp_succ_stmts, stepInterp_stmts_single (P := Expression), pure_bind]
-    change rrun (stepInterp (replayStepCmd π d) (n + 2) ((IConfig.stmt s env).seqs 0) >>=
-      runInterp (replayStepCmd π d) (n + 1)) cfg st = _
+  · rw [runInterp.go_succ_stmts, stepInterp_stmts_single (P := Expression), pure_bind]
+    change rrun (stepInterp (replayStepCmd π d) bound ((IConfig.stmt s env).seqs 0) >>=
+      runInterp.go (replayStepCmd π d) bound (n + 1)) cfg st = _
     rw [stepInterp.eq_def (P := Expression)]
     dsimp only
     rw [bind_assoc, rrun_bind_ok _ _ _ _ _ _ hstep]
     rfl
-  · simp_all [runInterp_succ_stmts, runInterp_succ_seq, replayM_run_bind]
+  · simp_all [runInterp.go_succ_stmts, runInterp.go_succ_seq, replayM_run_bind]
 
 /-! ## `traceRev`-monotonicity — the run only ever prepends events
 
@@ -258,15 +259,15 @@ fuel-alignment argument. -/
 theorem mem_of_mem_suffix {α} {a : α} {l l' : List α} (hm : a ∈ l) (hs : l <:+ l') :
     a ∈ l' := hs.subset hm
 
-/-- **`runInterp` only ever prepends events** (whole run): the initial `traceRev` is
-    a suffix of the final one, at any fuel. -/
-theorem runInterp_traceRev_suffix :
-    ∀ (n : Nat) (c : IConfig Expression Command) (cfg : ReplayCfg Expression)
+/-- **`runInterp.go` only ever prepends events** (whole run): the initial `traceRev` is
+    a suffix of the final one, at any bound and fuel. -/
+theorem runInterp.go_traceRev_suffix :
+    ∀ (bound n : Nat) (c : IConfig Expression Command) (cfg : ReplayCfg Expression)
       (st : ReplayState Expression),
       st.traceRev <:+
-        (rrun (runInterp (replayStepCmd (fun _ => none) d) n c) cfg st).2.traceRev := by
+        (rrun (runInterp.go (replayStepCmd (fun _ => none) d) bound n c) cfg st).2.traceRev := by
   intros
-  solve_by_elim [runInterp_grows, replayStepCmd_grows]
+  solve_by_elim [runInterp.go_grows, replayStepCmd_grows]
 
 /-! ## The goal on agreeing stores -/
 

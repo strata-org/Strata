@@ -78,7 +78,7 @@ A budget that runs out leaves the rest of a term as it is.
 * `maxTreeSize`: the largest tree of a goal or an assumption the engine works on;
 * `maxSteps`: how many steps one goal or assumption may take;
 * `Definition.expandedSize`: what reading through a definition costs, out of an allowance of
-  `maxTreeSize` nodes per goal or assumption;
+  `maxTreeSize` nodes per goal and `maxLearnRead` per assumption;
 * `maxBackchain`: how deep backchaining goes;
 * `defDepth`: how many definitions are read through in a row.
 
@@ -124,6 +124,11 @@ def maxTreeSize : Nat := 100000
 /-- How many steps one goal or one assumption may take: a step is a visit of a node or an
     attempt of a rule. -/
 def maxSteps : Nat := 10 * maxTreeSize
+
+/-- How many nodes of expanded definitions (`Definition.expandedSize`) learning one assumption
+    may read, where a goal may read `maxTreeSize`. Learning reads definitions only for the
+    literals an assumption gives, and a program has many more assumptions than goals. -/
+def maxLearnRead : Nat := maxTreeSize / 10
 
 /-- How many rules may be applied in a row to discharge hypotheses: a hypothesis of a rule
     applied while discharging another rule's hypothesis is one level deeper. -/
@@ -412,7 +417,8 @@ structure Definition where
   /-- The number of nodes of the tree of `written` with each variable that has a definition
       replaced by its own expanded definition, up to `maxTreeSize + 1`. Reading through the
       definition charges this against the allowance of a goal or assumption, which starts at
-      `maxTreeSize`; a definition larger than what is left is not read. -/
+      `maxTreeSize` for a goal and `maxLearnRead` for an assumption; a definition larger than
+      what is left is not read. -/
   expandedSize : Nat
 
 /-- `n` minus the number of nodes of the tree of `e` with each variable that has a definition
@@ -636,6 +642,63 @@ decreasing_by
   all_goals first
     | (apply Conn.of?_lt _h; simp [Conn.operands])
     | (simp only [LExpr.ite.sizeOf_spec]; omega)
+
+/-- `literals env e polarity ++ acc`, built without copying a list: on a conjunction nested to
+    the left, the literals of the left operand are put in front of `acc` rather than appended
+    to, so the work is linear in the number of literals. It is what compiled code runs for
+    `literals` (`literals_eq_literalsOnto`). -/
+def literalsOnto (env : Env σ) (e : Expression.Expr) (polarity : Bool)
+    (acc : List (Expression.Expr × Expression.Expr)) : List (Expression.Expr × Expression.Expr) :=
+  match e with
+  | .const .. | .abs .. | .bvar .. => acc
+  | .ite _ a b f =>
+    if polarity && f.isFalse then
+      (e, boolLit true) :: literalsOnto env a true (literalsOnto env b true acc)
+    else if b.isFalse && f.isTrue then literalsOnto env a (!polarity) acc
+    else (e, boolLit polarity) :: acc
+  | .eq _ l r =>
+    if polarity then
+      match EqualitySimplification.orient env.functions l r l r with
+      | some (lhs, _, rhs) => (lhs, rhs) :: (e, boolLit true) :: acc
+      | none => (e, boolLit true) :: acc
+    else (e, boolLit false) :: acc
+  | e' =>
+    match _h : env.conn? e', polarity with
+    | some (.not a), _ => literalsOnto env a (!polarity) acc
+    | some (.bin .and a b), true => literalsOnto env a true (literalsOnto env b true acc)
+    | some (.bin .or a b), false => literalsOnto env a false (literalsOnto env b false acc)
+    | some (.bin .implies a b), false => literalsOnto env a true (literalsOnto env b false acc)
+    | _, _ => (e, boolLit polarity) :: acc
+termination_by sizeOf e
+decreasing_by
+  all_goals first
+    | (apply Conn.of?_lt _h; simp [Conn.operands])
+    | (simp only [LExpr.ite.sizeOf_spec]; omega)
+
+/-- `literalsOnto` puts the literals `literals` gives in front of the accumulator. -/
+theorem literalsOnto_eq (env : Env σ) (e : Expression.Expr) (polarity : Bool)
+    (acc : List (Expression.Expr × Expression.Expr)) :
+    literalsOnto env e polarity acc = literals env e polarity ++ acc := by
+  fun_induction literalsOnto env e polarity acc <;> rw [literals.eq_def] <;> (repeat' split) <;>
+    (try simp_all only [Bool.and_eq_true, Bool.false_and, Bool.false_eq_true,
+      Bool.not_eq_true, Bool.not_false, Bool.not_true, Bool.true_and, Bool.true_eq_false,
+      Conn.bin.injEq, Conn.not.injEq, LExpr.abs.injEq, LExpr.bvar.injEq, LExpr.const.injEq,
+      LExpr.eq.injEq, LExpr.ite.injEq, List.append_assoc, List.cons.injEq, List.cons_append,
+      List.cons_ne_self, List.ne_cons_self, List.nil_append, Option.some.injEq, Prod.mk.injEq,
+      and_self, and_true, false_and, forall_apply_eq_imp_iff, forall_apply_eq_imp_iff₂,
+      forall_eq', imp_false, imp_self, implies_true, not_and, not_false_eq_true,
+      not_true_eq_false, reduceCtorEq, true_and]) <;>
+    (exfalso; apply_assumption <;> rfl)
+
+/-- `literals` as compiled code runs it. -/
+def literalsFast (env : Env σ) (e : Expression.Expr) (polarity : Bool) :
+    List (Expression.Expr × Expression.Expr) :=
+  literalsOnto env e polarity []
+
+/-- Compiled code runs `literalsOnto` for `literals`. -/
+@[csimp] theorem literals_eq_literalsOnto : @literals = @literalsFast := by
+  funext σ env e polarity
+  simp [literalsFast, literalsOnto_eq]
 
 /-- The variable of a literal `x ↦ true` or `x ↦ false`, with the value. -/
 def boolVarLit? : Expression.Expr × Expression.Expr → Option (CoreIdent × Bool)
@@ -1019,7 +1082,7 @@ def Facts.assumeWith (env : Env σ) : Nat → Facts → Expression.Expr → Fact
   | 0, fs, _ => fs
   | n + 1, fs, e =>
     if fs.dead then fs else
-    match (learn env fs e).run' {} with
+    match (learn env fs e).run' { allowance := maxLearnRead } with
     | none => Facts.unreachable
     | some (fs1, ls) =>
       -- Read before the literals are added, so that `fs1` is not shared when they are.

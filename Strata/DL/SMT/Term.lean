@@ -8,6 +8,7 @@ module
 import all Strata.DL.Util.BitVec
 public import Strata.DL.SMT.Op
 public import StrataDDM.Util.Decimal
+public import Strata.DL.Util.SmtStr
 import StrataDDM.Util.DecimalRat
 
 open StrataDDM (Decimal)
@@ -39,7 +40,8 @@ inductive TermPrim : Type where
   | int    : Int → TermPrim
   | real   : Decimal → TermPrim
   | bitvec : ∀ {n}, BitVec n → TermPrim
-  | string : String → TermPrim
+  /-- An SMT-LIB string: a sequence of code points below `0x30000` (`Strata.SmtStr`). -/
+  | string : SmtStr → TermPrim
 deriving instance Repr, Inhabited, DecidableEq, Hashable for TermPrim
 
 def TermPrim.mkName : TermPrim → String
@@ -55,7 +57,7 @@ def TermPrim.lt : TermPrim → TermPrim → Bool
   | .real r₁, .real r₂         => r₁.toRat < r₂.toRat
   | @TermPrim.bitvec n₁ bv₁,
     @TermPrim.bitvec n₂ bv₂    => n₁ < n₂ || (n₁ = n₂ && bv₁.toNat < bv₂.toNat)
-  | .string s₁, .string s₂     => s₁ < s₂
+  | .string s₁, .string s₂     => decide (s₁ < s₂)
   | p₁, p₂                     => p₁.mkName < p₂.mkName
 
 instance : LT TermPrim where
@@ -201,7 +203,9 @@ abbrev Term.bool (b : Bool) : Term := .prim (.bool b)
 abbrev Term.int  (i : Int) : Term := .prim (.int i)
 abbrev Term.real  (r : Decimal) : Term := .prim (.real r)
 abbrev Term.bitvec {n : Nat} (bv : BitVec n) : Term := .prim (.bitvec bv)
-abbrev Term.string (s : String) : Term := .prim (.string s)
+abbrev Term.string (s : SmtStr) : Term := .prim (.string s)
+/-- The SMT string of a Lean string known to be in SMT-LIB's alphabet (`SmtStr.ofString!`). -/
+abbrev Term.string! (s : String) : Term := .prim (.string (SmtStr.ofString! s))
 
 @[expose] def TermPrim.typeOf : TermPrim → TermType
   | .bool _              => .bool
@@ -237,7 +241,7 @@ instance : Coe Int64 Term where
 instance : CoeOut (BitVec n) Term where
   coe b := .prim (.bitvec b)
 
-instance : Coe String Term where
+instance : Coe SmtStr Term where
   coe s := .prim (.string s)
 
 instance : Coe TermVar Term where

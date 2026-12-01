@@ -143,7 +143,10 @@ fn as_bv32  (e : int) : bv W32  => "as_bv32"  "(" e ")";
 fn as_bv64  (e : int) : bv W64  => "as_bv64"  "(" e ")";
 fn as_bv128 (e : int) : bv W128 => "as_bv128" "(" e ")";
 // ---- String and real literals ----
-fn strLit (s : Str) : string => s;
+// A string literal is an SMT-LIB string: unprefixed, with the escapes `\u{h}`, `\x{h}`,
+// `\\`, `\"`, `\n`, `\r`, `\t` and `\0` (`Init.UStr`). The prefixed carriers (`cp`, `u8`, `u16`,
+// `u32`) parse but are rejected by translation, as Core has no type for prefixed literals.
+fn strLit (s : UStr) : string => s;
 fn realLit (d : Decimal) : real => d;
 // Exact rational literal `frac{num, den}`, used to print reals whose value has
 // no terminating decimal representation (e.g. `1/3`). The leading token is

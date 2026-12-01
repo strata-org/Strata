@@ -69,10 +69,12 @@ private def runPhases (prog : Core.Program) (phases : List Core.PipelinePhase) :
 private def vcPhases (mode : Core.MergeMode) : List String :=
   ((Core.corePipelinePhases (symOpts mode)).map Core.phaseName).dropWhile (· != "symExec")
 
-#guard vcPhases .never ==
-  ["symExec", "betaReduce", "commonSubexprElim", "lambdaLift", "separateVarNames"]
-#guard vcPhases (.pathsAbove 2) == ["symExec", "betaReduce", "lambdaLift", "separateVarNames"]
-#guard vcPhases .always == ["symExec", "betaReduce", "lambdaLift", "separateVarNames"]
+#guard vcPhases .never == ["symExec", "betaReduce", "contextualRewrite",
+  "lambdaLift", "separateVarNames"]
+#guard vcPhases (.pathsAbove 2) ==
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+#guard vcPhases .always ==
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
 
 /-- Two branches; `pos` fails on the else branch; `big` is reachable. -/
 private def branchPgm :=
@@ -404,13 +406,13 @@ Result: ✅ pass
 #guard_msgs in
 #eval verifyPgmIn exitTwoBlocksPgm .always
 
-/-! ## Common subexpression elimination under `per-path`
+/-! ## Naming assigned values instead of common subexpression elimination
 
-Under `per-path` common subexpression elimination runs only on a program with an expression
-whose tree has more than `Core.symExecPerPathCSETreeSize` nodes, and leaves any other program
-as it is. -/
+No mode runs common subexpression elimination: the path explorer names each assigned value
+with more than `SymExec.ExploreCfg.nameAbove` nodes (`SymExec.nameValue`), so a value that copies
+itself stays small, and the program it hands the back end declares the names by `init`s. -/
 
-/-- `r := r + r` 17 times: one path, and a value whose tree has more than 2^17 nodes. -/
+/-- `r := r + r` 17 times: one path; unnamed, a value whose tree has more than 2^17 nodes. -/
 private def selfCopyPgm :=
 #strata
 program Core;
@@ -446,66 +448,30 @@ Result: ✅ pass
 #guard_msgs in
 #eval verifyPgmIn selfCopyPgm .never
 
-/-- The number of common-subexpression definitions in the program the default `per-path` order
-    hands the back end. -/
-private def cseDefsPerPath (pgm : StrataDDM.Program) : Except String Nat :=
-  (runPhases (parse pgm) (Core.corePipelinePhases (symOpts .never))).map fun p =>
-    ((toString (Std.format p)).splitOn "var $__cse.").length - 1
+/--
+info: paths 1, obligations 1, merges 0
+Obligation: ok
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval verifyPgmIn selfCopyPgm .always
 
-#guard (cseDefsPerPath selfCopyPgm).toOption == some 17
+/-- The numbers of common-subexpression definitions and of declared symbols (`init`s of names
+    starting with `SymExec.defaultSymPrefix`) in the program the default order of `mode` hands
+    the back end. -/
+private def namedDefs (pgm : StrataDDM.Program) (mode : Core.MergeMode) : Except String (Nat × Nat) :=
+  (runPhases (parse pgm) (Core.corePipelinePhases (symOpts mode))).map fun p =>
+    let s := toString (Std.format p)
+    ((s.splitOn "var $__cse.").length - 1, (s.splitOn "var $__sym").length - 1)
 
--- At the bound: after 13 doublings the largest expression has 65,533 nodes, below
--- `Core.symExecPerPathCSETreeSize`; after 14 it has 131,069, above it.
-/-- `r := r + r` 13 times. -/
-private def selfCopy13Pgm :=
-#strata
-program Core;
-procedure P(x : int, out r : int) {
-  r := x;
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  assert [ok]: int.ge(r, r);
-};
-#end
-
-#guard (cseDefsPerPath selfCopy13Pgm).toOption == some 0
-
-/-- `r := r + r` 14 times. -/
-private def selfCopy14Pgm :=
-#strata
-program Core;
-procedure P(x : int, out r : int) {
-  r := x;
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  r := int.add(r, r);
-  assert [ok]: int.ge(r, r);
-};
-#end
-
-#guard (cseDefsPerPath selfCopy14Pgm).toOption == some 14
+-- Every third doubling passes the threshold (5 and 13 nodes stay, 29 are named): 5 of 17.
+/-- info: Except.ok (0, 5) -/
+#guard_msgs in
+#eval namedDefs selfCopyPgm .never
+/-- info: Except.ok (0, 5) -/
+#guard_msgs in
+#eval namedDefs selfCopyPgm .always
 
 /-- A duplicate subexpression in an ordinary program: `x + 1` twice. -/
 private def smallDupPgm :=
@@ -517,12 +483,8 @@ procedure P(x : int) {
 };
 #end
 
--- No expression is large, so the program after the gated phase is the program before it.
-#guard (cseDefsPerPath smallDupPgm).toOption == some 0
-#guard
-  let phases := Core.corePipelinePhases (symOpts .never)
-  ((runPhases (parse smallDupPgm) phases).map (toString ∘ Std.format)).toOption ==
-    ((runPhases (parse smallDupPgm) phases.dropLast).map (toString ∘ Std.format)).toOption
+-- No value is assigned, so nothing is named.
+#guard (namedDefs smallDupPgm .never).toOption == some (0, 0)
 
 /-! ## Checks without source ranges
 
@@ -705,7 +667,6 @@ noCFGBodies established: holds
 staticSingleAssignment established: holds
 hasObligationForm established: holds
 noProcedureContracts established: holds
-noInits established: holds
 noCalls preserved: holds -> holds
 noLoops preserved: holds -> holds
 noLoopInvariants preserved: holds -> holds
@@ -772,32 +733,8 @@ all claims hold
 #guard_msgs in
 #eval claimedFacts (parse factsPgm) (.pathsAbove 2)
 
--- Common subexpression elimination after symbolic execution, under each mode that merges.
-/--
-info: noCFGBodies required: holds
-noCalls required: holds
-noLoops required: holds
-staticSingleAssignment required: holds
-noPrecondsFromFuncs required: holds
-typeAnnotated required: no check
-noInits required: holds
-noCFGBodies preserved: holds -> holds
-noCalls preserved: holds -> holds
-noLoops preserved: holds -> holds
-noLoopInvariants preserved: holds -> holds
-noLoopMeasures preserved: holds -> holds
-staticSingleAssignment preserved: holds -> holds
-noBetaRedexes preserved: holds -> holds
-noPrecondsFromFuncs preserved: holds -> holds
-noNondetGuards preserved: fails -> fails
-hasObligationForm preserved: holds -> holds
-noProcedureContracts preserved: holds -> holds
-noPolymorphicProcedures preserved: holds -> holds
-noPolymorphicFunctions preserved: holds -> holds
-typeAnnotated preserved: no check -> no check
-exitsCovered preserved: holds -> holds
-all claims hold
--/
+-- No mode runs common subexpression elimination after symbolic execution.
+/-- info: no commonSubexprElim phase -/
 #guard_msgs in
 #eval claimedFacts (parse factsPgm) .never "commonSubexprElim"
 
@@ -867,7 +804,7 @@ simplify: all claims hold
 nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
-commonSubexprElim: all claims hold
+contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
 -/
@@ -890,6 +827,7 @@ simplify: all claims hold
 nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
+contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
 -/
@@ -912,19 +850,20 @@ simplify: all claims hold
 nondetElim: all claims hold
 symExec: all claims hold
 betaReduce: all claims hold
+contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) (.pathsAbove 2)
 
-/-! ## Join definitions an obligation does not read
+/-! ## Definitions an obligation does not read
 
-A merged `Map` variable's join definition mentions `Map` updates, whose axioms are quantified
+A merged `Map` variable's definition mentions `Map` updates, whose axioms are quantified
 (without `useArrayTheory`). The discharge leaves it out of the obligations that do not read
 the variable (`Core.pruneUnusedDefinitions`), so `r_bad` fails with a counterexample, as under
 `never`; `m_ok` reads `m`, so its obligation keeps the definition. The inner join's
-definitions stay on the path after the outer join without its guard (`SymExec.mergeOwn`). -/
+definitions stay on the path after the outer join without its guard (`SymExec.mergeDefs`). -/
 
 private def mapJoinPgm :=
 #strata
@@ -949,15 +888,61 @@ procedure P(x : int, y : int, out r : int) {
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines (parse mapJoinPgm) { symOpts .always with incremental := true }
 
-/-- Assumptions about a program variable named like a join symbol are not definitions: both
-    are kept, so the cover after them stays unreachable and the assert passes. -/
+/-- A large `Map` value named at its assignment (`SymExec.nameValue`) under `per-path`: its
+    definition is on the path of `x_bad`, which does not read it, and the discharge leaves it out
+    there (`unreadDefinitions`), with and without `--incremental`, so `Map`'s axioms do not keep
+    the solver from refuting `x_bad`. -/
+private def mapAssignPgm :=
+#strata
+program Core;
+procedure P(x : int, m0 : Map int int, out r : int) {
+  var m : Map int int := m0[0 := 1][1 := 2][2 := 3][3 := 4];
+  r := 1;
+  assert [x_bad]: x == 2;
+  assert [m_ok]: int.gt(m[0], 0);
+};
+#end
+
+/-- info: "x_bad: ❌ fail\nm_ok: ✅ pass" -/
+#guard_msgs in
+#eval SymExecTestSupport.verifyLines (parse mapAssignPgm) (symOpts .never)
+
+/-- info: "x_bad: ❌ fail\nm_ok: ✅ pass" -/
+#guard_msgs in
+#eval SymExecTestSupport.verifyLines (parse mapAssignPgm) { symOpts .never with incremental := true }
+
+/-- An assumption about a merged value in one branch of a later `if` stays an assumption of that
+    branch: the merge after it guards every path-condition entry the branch added, and only
+    definitions (`SymExec.PathState.defs`) stay unguarded. So `r == 5`, assumed only where
+    `y > 0`, does not hold where `y ≤ 0`, and `five` fails there. -/
+private def assumeOnJoinPgm :=
+#strata
+program Core;
+procedure P(x : int, y : int, out r : int) {
+  if (int.gt(x, 0)) { r := 1; } else { r := 2; }
+  if (int.gt(y, 0)) { assume [a]: r == 5; } else { }
+  assert [five]: r == 5;
+};
+#end
+
+/-- info: "five: ❌ fail" -/
+#guard_msgs in
+#eval SymExecTestSupport.verifyLines (parse assumeOnJoinPgm) (symOpts .always)
+
+/-- info: "five: ❌ fail" -/
+#guard_msgs in
+#eval SymExecTestSupport.verifyLines (parse assumeOnJoinPgm) (symOpts .never)
+
+/-- Assumptions about a program variable named like a symbol of the explorer are not
+    definitions: both are kept, so the cover after them stays unreachable and the assert
+    passes. -/
 private def joinNamedVarPgm :=
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  var |$__joinq| : int;
-  assume [a]: |$__joinq| == 5;
-  assume [b]: |$__joinq| == 6;
+  var |$__symq| : int;
+  assume [a]: |$__symq| == 5;
+  assume [b]: |$__symq| == 6;
   cover [c]: int.gt(x, 0);
   assert [d]: x == 7;
 };

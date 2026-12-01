@@ -18,6 +18,7 @@ import Strata.DL.Imperative
 import Strata.DL.Str
 import Strata.DL.Util.StringGenProps
 import Strata.Languages.Core.NameManglingProps
+import Strata.DL.Util.SmtStrProps
 
 /- Utilities -/
 import Strata.Util.NameProofs
@@ -166,6 +167,7 @@ import Strata.DL.SMT.DenoteTypedSMTQuery
 import Strata.DL.SMT.Lean.QueryCorrect
 import Strata.DL.SMT.SymbolProps
 import Strata.DL.SMT.VerdictReaderProps
+import Strata.DL.SMT.RegexMatchCorrect
 import Strata.DL.SMT.RegexMatchProps
 
 /- Other -/
@@ -258,11 +260,17 @@ import Strata.Transform.WP.WPCorePrefix
 import Strata.Transform.EqualitySimplificationCorrect
 import Strata.Transform.FoldAxiomsEntry
 
--- Contextual rewriting: rewrites each goal under the facts on its path; its engine is sound.
+-- Contextual rewriting: rewrites each goal under the facts on its path; it keeps assertions
+-- valid, and its engine is sound.
 import Strata.Transform.ContextualRewrite
 import Strata.Transform.ContextualRewrite.EngineCorrect
 import Strata.Transform.ContextualRewrite.RulesCorrect
 import Strata.DL.Lambda.Denote.LExprDenoteCongr
+import Strata.DL.Imperative.BigStep.Paired
+import Strata.DL.Imperative.BigStep.PairedProps
+import Strata.Transform.ContextualRewrite.WalkCorrect
+import Strata.Transform.ContextualRewrite.GatesCorrect
+import Strata.Transform.ContextualRewriteCorrect
 
 /- The monadic interpreter: the monad-generic engine, its soundness and completeness against
    the reference event semantics, Core's instantiation, the `EvalM`
@@ -312,7 +320,6 @@ import Strata.Languages.Core.InterpreterReachProps
 import Strata.Languages.Core.InterpreterObs
 import Strata.Languages.Core.InterpreterObsProps
 import Strata.Languages.Core.InterpreterSound
-import Strata.Languages.Core.JoinValueNames
 import Strata.Languages.Core.SymExec
 import Strata.Languages.Core.PathExplorer
 import Strata.Languages.Core.PathExplorerProps

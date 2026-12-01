@@ -425,14 +425,20 @@ theorem stepInterp_grows {cfg : ReplayCfg Expression}
     | (with_reducible refine .bind ?_ fun _ => ?_) | (with_reducible apply_assumption; done))
   grows_tac
 
+/-- A run, each step at any bound, over a growing stepper grows the trace. -/
+theorem runInterp.go_grows {cfg : ReplayCfg Expression}
+    {sc : StepCmdM Expression Command (ReplayM Expression)} (h : StepGrows cfg sc) :
+    ∀ (bound n : Nat) (c : IConfig Expression Command), Grows cfg (runInterp.go sc bound n c) := by
+  intro bound n
+  induction n <;> intro c <;> cases c <;> simp only [runInterp.go] <;> first
+    | with_reducible exact .pure _ _ | with_reducible exact .throw _ _
+    | with_reducible exact .bind (stepInterp_grows h _ _) ‹_›
+
 /-- A run over a growing stepper grows the trace. -/
 theorem runInterp_grows {cfg : ReplayCfg Expression}
     {sc : StepCmdM Expression Command (ReplayM Expression)} (h : StepGrows cfg sc) :
-    ∀ (n : Nat) (c : IConfig Expression Command), Grows cfg (runInterp sc n c) := by
-  intro n
-  induction n <;> intro c <;> cases c <;> simp only [runInterp] <;> first
-    | with_reducible exact .pure _ _ | with_reducible exact .throw _ _
-    | with_reducible exact .bind (stepInterp_grows h _ _) ‹_›
+    ∀ (n : Nat) (c : IConfig Expression Command), Grows cfg (runInterp sc n c) :=
+  fun n => runInterp.go_grows h n n
 
 /-- **Single-step domination**: a per-command obligation lifts to one `stepInterp`
     step at every configuration, downstream fuel `k ≤ k'` upstream fuel. -/
@@ -452,13 +458,17 @@ theorem runInterp_dom {K : RelCtx} (hK : K.EqCompat)
     {sc' sc : StepCmdM Expression Command (ReplayM Expression)} (h : StepDom K sc' sc) :
     ∀ (n n' : Nat), n ≤ n' → ∀ (c : IConfig Expression Command),
       RelDom K (runInterp sc' n c) (runInterp sc n' c) Eq := by
+  suffices ∀ (b b' : Nat), b ≤ b' → ∀ (n n' : Nat), n ≤ n' →
+      ∀ (c : IConfig Expression Command),
+      RelDom K (runInterp.go sc' b n c) (runInterp.go sc b' n' c) Eq from
+    fun n n' hle => this n n' hle n n' hle
   have hg := h.grows
-  have hU := fun k n c => Grows.bind (stepInterp_grows hg c k) (runInterp_grows hg n)
-  intro n
-  induction n <;> intro n' hle c <;> cases n' <;> cases c <;> simp only [runInterp] <;> first
+  have hU := fun k b n c => Grows.bind (stepInterp_grows hg c k) (runInterp.go_grows hg b n)
+  intro b b' hb n
+  induction n <;> intro n' hle c <;> cases n' <;> cases c <;> simp only [runInterp.go] <;> first
     | omega | with_reducible exact .pure rfl | with_reducible exact .throw hK.compat _ _
-    | with_reducible exact .throw_left hK.compat _ (hU _ _ _)
-    | exact .bind_eq (stepInterp_dom hK h _ _ _ (by omega)) fun _ => by apply_assumption; omega
+    | with_reducible exact .throw_left hK.compat _ (hU _ _ _ _)
+    | exact .bind_eq (stepInterp_dom hK h _ _ _ hb) fun _ => by apply_assumption; omega
 
 /-! ## CFG callee bodies -/
 

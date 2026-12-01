@@ -81,7 +81,8 @@ theorem Term.typeOf_of_typeCheck {ctx : TypedContext} {tm : Term} {τ : TermType
 def TermType.denoteTyped.inhabited (h : ∀ id args, Inhabited (σ id args)) :
     (τ : TermType) → Inhabited (TermType.denoteTyped σ 𝒜 τ)
   | .prim p => by cases p <;> first
-      | exact ⟨false⟩ | exact ⟨(0 : Int)⟩ | exact ⟨(0 : BitVec _)⟩ | exact ⟨""⟩ | exact ⟨()⟩
+      | exact ⟨false⟩ | exact ⟨(0 : Int)⟩ | exact ⟨(0 : BitVec _)⟩ | exact ⟨Strata.SmtStr.empty⟩
+      | exact ⟨()⟩
   | .option _ => ⟨none⟩
   | .constr id args => by
     match args with

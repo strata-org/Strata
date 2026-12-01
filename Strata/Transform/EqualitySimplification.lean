@@ -145,18 +145,14 @@ def regexOf? : Expression.Expr → Option Strata.SMT.Regex.Re
     | _ => none
   | .app _ (.op _ o _) a =>
     match CoreOp.ofString o.name, a with
-    | .str .ToRegEx, .const _ (.strConst s) =>
-      if StringLit.isValid s then some (.str s.toList) else none
+    | .str .ToRegEx, .const _ (.strConst s) => some (.str s.cps)
     | .re .Star, _ => (regexOf? a).map .star
     | .re .Plus, _ => (regexOf? a).map .plus
     | .re .Comp, _ => (regexOf? a).map .comp
     | _, _ => none
   | .app _ (.app _ (.op _ o _) a) b =>
     match CoreOp.ofString o.name, a, b with
-    | .re .Range, .const _ (.strConst lo), .const _ (.strConst hi) =>
-      if StringLit.isValid lo && StringLit.isValid hi then
-        some (.ofRange lo hi)
-      else none
+    | .re .Range, .const _ (.strConst lo), .const _ (.strConst hi) => some (.ofRange lo hi)
     | .re .Concat, _, _ => do pure (.cat (← regexOf? a) (← regexOf? b))
     | .re .Union, _, _ => do pure (.union (← regexOf? a) (← regexOf? b))
     | .re .Inter, _, _ => do pure (.inter (← regexOf? a) (← regexOf? b))

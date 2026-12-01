@@ -31,6 +31,7 @@ import Strata.Transform.CallElim
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.PassiveVCGenCoreProgram
 import Strata.Transform.CommonSubexprElim
+import Strata.Transform.ContextualRewrite
 import Strata.Transform.FilterProcedures
 import Strata.Transform.FunctionInlining
 import Strata.Transform.InsertLoopInvariantAsserts
@@ -1011,10 +1012,10 @@ def wpSSAProgram (options : VerifyOptions) (program : Program)
   return (out, stats)
 
 /-- The statements for one symbolic-execution obligation: `axAssumes` (an `assume` per axiom in
-    scope, oldest first), an `assume` per path-condition entry (oldest first), then the `assert`
-    or `cover`. -/
+    scope, oldest first), the path condition and the definitions, oldest first
+    (`SymExec.newEntries`), then the `assert` or `cover`. -/
 private def symExecBlock (axAssumes : List Statement) (o : SymExec.Obl) : List Statement :=
-  axAssumes ++ SymExec.newAssumes o.pc 0 ++ [SymExec.checkStmt o]
+  axAssumes ++ SymExec.newEntries o.pc 0 o.defs 0 ++ [SymExec.checkStmt o]
 
 /-- Why a run is incomplete (`SymExec.Result.completeness`), if a path neither finished nor
     joined (it stopped, ran out of work, exited to an unmatched label, or is still running):
@@ -2357,8 +2358,8 @@ def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     facts `SymExec.symExecRequires` lists (built from that list, so the two cannot drift). A
     `policy` (any Lean merge policy) replaces the preset `options.symExecMode` names.
 
-    Its output declares each symbol it names a merged value with (`SymExec.newAssumes`), so it
-    establishes `noInits` only when no paths merge: under `never` and no `policy`. -/
+    Its output declares by `init`s the symbols it names merged and assigned values with
+    (`SymExec.newEntries`), so it does not establish `noInits`. -/
 def symExecPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
@@ -2373,11 +2374,8 @@ def symExecPipelinePhase
     | _, _ => "symExec"
   let p := modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
     (requires := ProgramFactSet.ofList SymExec.symExecRequires)
-    (establishes := if policy.isNone && options.symExecMode == .never then
-        factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
-                 .noProcedureContracts, .noInits]
-      else factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
-                    .noProcedureContracts])
+    (establishes := factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
+                             .noProcedureContracts])
     (preserves := factSet![.noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures,
@@ -2474,24 +2472,17 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
    simplifyPhase,
    NondetElim.nondetElimPipelinePhase]
 
-/-- Under `--vcgen symexec:per-path`, the tree size above which an expression makes common
-    subexpression elimination run (`corePipelinePhases`). Programs whose expressions stay
-    smaller go to the solver unchanged. The bound sits well above ordinary programs: in
-    Strata's test programs the largest expression before this phase has 462 nodes, apart from
-    one common-subexpression stress test (114,667). A value that copies itself, such as
-    `r := r + r`, passes it after 14 copies; without sharing, its SMT text doubles with each
-    copy. -/
-def symExecPerPathCSETreeSize : Nat := 100000
-
 /-- The full pipeline phases for program-to-program transforms: type checking, the transforms
     before VC generation, and the VC generation phases of `options.vcgen`. Under `--vcgen wp`,
     the default, these are the declaration, WP and SSA phases, the rewrite loop and beta
-    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, then common
-    subexpression elimination when paths never merge. Under `--vcgen symbolic`, they are symbolic evaluation, beta
-    reduction and common subexpression elimination; CSE runs after symbolic evaluation to
-    extract common subexpressions introduced by partial evaluation inlining; it is
-    model-preserving (a pipeline that omits it is still sound, though solver outcomes may differ
-    on individual obligations). -/
+    reduction. Under `--vcgen symexec`, they are symbolic execution and beta reduction, with no
+    common subexpression elimination: the explorer names large and merged values itself. Under
+    `--vcgen symbolic`, they are symbolic evaluation, beta reduction and common subexpression
+    elimination; CSE runs after symbolic evaluation to extract common subexpressions introduced
+    by partial evaluation inlining; it is model-preserving (a pipeline that omits it is still
+    sound, though solver outcomes may differ on individual obligations). Under `--vcgen symexec`
+    and `--vcgen wp`, contextual rewriting (`contextualRewritePhase`) follows `betaReduce`;
+    `--vcgen symbolic`, `usp` and `uwp` do not run it. -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
@@ -2503,18 +2494,12 @@ def corePipelinePhases
     transformPipelinePhases options moreFns
       ++ preSymbolicEvalPipelinePhases
       ++ (match options.vcgen with
-          -- Under `never`, CSE runs only on a program with an expression whose tree has more
-          -- than `symExecPerPathCSETreeSize` nodes (a value that copies itself, such as
-          -- `r := r + r` repeated). When paths can merge (`always`, `pathsAbove`) it does not
-          -- run: the explorer names each merged value at its join, and its output declares
-          -- those names, which CSE's `noInits` excludes.
-          | .symexec mode =>
-            if mode == .never then
-              [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-                commonSubexprElimPhase (minTreeSize := some symExecPerPathCSETreeSize),
-                lambdaLiftPipelinePhase]
-            else [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
-              lambdaLiftPipelinePhase]
+          -- No CSE: the path explorer names merged values at joins and large assigned values
+          -- at assignments (`SymExec.nameValue`), so its obligations share those values by
+          -- name, and its output declares the names, which CSE's `noInits` excludes.
+          | .symexec _ =>
+            [symExecPipelinePhase options moreFns, betaReducePipelinePhase,
+              contextualRewritePhase, lambdaLiftPipelinePhase]
           | .symbolic =>
             [symbolicEvalPipelinePhase options moreFns, betaReducePipelinePhase,
               commonSubexprElimPhase, lambdaLiftPipelinePhase]
@@ -2522,6 +2507,7 @@ def corePipelinePhases
           -- beta-reduces procedure bodies; `betaReducePipelinePhase` reduces the other
           -- declarations (function bodies, axioms).
           | .wp => wpVCGenPhases options moreFns ++ [betaReducePipelinePhase,
+                                                     contextualRewritePhase,
                                                      lambdaLiftPipelinePhase]
           | .usp | .uwp => []))
     ++ [separateVarNamesPipelinePhase]
@@ -3151,8 +3137,7 @@ definitions' bodies, and retain only those definitions. The original entry order
 every retained dependency is still emitted before its users.
 
 `generated` names the variables whose definitions may be left out, by default
-the CSE-generated ones (`pruneUnusedDefinitions` adds the path explorer's join
-symbols). -/
+the CSE-generated ones. -/
 def pruneUnusedCSEDefinitions
     (obligation : Imperative.ProofObligation Expression)
     (generated : String → Bool := isCSEDefinitionName) :
@@ -3170,16 +3155,14 @@ def pruneUnusedCSEDefinitions
     { obligation with assumptions }
 
 /-- Whether `name` is a variable a phase invented and defined (`init x := e`) rather than one
-    the program declares: a CSE-generated name, or a symbol the path explorer named a merged
-    value with (`SymExec.isJoinValueName`). -/
+    the program declares: a CSE-generated name. The path explorer's definitions
+    (`SymExec.PathState.defs`) need no name test: the discharge leaves out of each obligation
+    every definition it does not read (`unreadDefinitions`), whatever its name. -/
 def isGeneratedDefinitionName (name : String) : Bool :=
-  isCSEGeneratedName name || SymExec.isJoinValueName name
+  isCSEGeneratedName name
 
 /-- `pruneUnusedCSEDefinitions` for the definitions of every generated variable
-    (`isGeneratedDefinitionName`): a join symbol's definition is on the path of every
-    obligation after its join, including those that never read the merged variable, and like
-    a shared CSE definition it can bring in the axioms of functions the obligation does not
-    mention (a `Map` update brings `Map`'s). -/
+    (`isGeneratedDefinitionName`). -/
 def pruneUnusedDefinitions (obligation : Imperative.ProofObligation Expression) :
     Imperative.ProofObligation Expression :=
   pruneUnusedCSEDefinitions obligation isGeneratedDefinitionName

@@ -568,8 +568,8 @@ procedure P(x : int, out r : int) {
   | some (.error fs) => fs == [.noLoops] | _ => false)
 
 -- Obligation extraction from `treeStmts` yields the per-path obligations (same set and count),
--- each with its own path condition, a join symbol's declaration standing for its definition
--- (`newAssumes`).
+-- each with its own path condition, a declaration of a join symbol or of a named assigned value
+-- standing for its definition (`newEntries`).
 /-- The equation `x == v` a declaration `init x : ty := v` stands for. -/
 private def declEq (x : CoreIdent) (ty : Expression.Ty) (v : Expression.Expr) : Expression.Expr :=
   match ty with
@@ -588,19 +588,26 @@ private def viaTree (p : Option Procedure) (pol : MergePolicy := .never) :
          o.obligation))
     | .error _ => none
 /-- (label, assumptions, goal) per obligation, from the recorded paths, under merge policy
-    `pol`; a join symbol's definition counts as the equation of its declaration (`newAssumes`,
-    `declEq`). -/
+    `pol`; a definition counts as the equation of its declaration (`newEntries`, `declEq`). -/
 private def viaPaths (p : Option Procedure) (pol : MergePolicy := .never) :
     Option (List (String × List Expression.Expr × Expression.Expr)) :=
   (run p pol).map fun r => r.obligations.map fun o =>
-    (o.label, (newAssumes o.pc 0).filterMap (fun
+    (o.label, (newEntries o.pc 0 o.defs 0).filterMap (fun
         | .cmd (.cmd (.assume _ e _)) => some e
         | .cmd (.cmd (.init x ty (.det v) _)) => some (declEq x ty v)
         | _ => none),
       o.cond)
-/-- `viaTree` and `viaPaths` agree as sets with equal counts, under merge policy `pol`. -/
+/-- An obligation with its assumptions in a fixed order (sorted by their text): the tree writes
+    a segment's definitions before its entries, segment by segment, where the recorded path
+    lists every definition first, and the order of assumptions does not change an obligation's
+    meaning (`declaredBeforeUse` checks the order that matters). -/
+private def normalized (o : String × List Expression.Expr × Expression.Expr) :
+    String × List String × String :=
+  (o.1, (o.2.1.map (toString ∘ Std.format)).mergeSort (· ≤ ·), toString (Std.format o.2.2))
+/-- `viaTree` and `viaPaths` agree as sets with equal counts, under merge policy `pol`, each
+    obligation's assumptions compared in a fixed order (`normalized`). -/
 private def sameAsPaths (p : Option Procedure) (pol : MergePolicy := .never) : Bool :=
-  match viaTree p pol, viaPaths p pol with
+  match (viaTree p pol).map (·.map normalized), (viaPaths p pol).map (·.map normalized) with
   | some a, some b => a.length == b.length && a.all (b.contains ·) && b.all (a.contains ·)
   | _, _ => false
 #guard [straight, twoBranches, nested, before, early, failing, contra, cov, siblings, inout,
@@ -663,13 +670,12 @@ info: some { finished := 1, stopped := 0, unmatchedExits := 0, obligations := 2,
 -/
 #guard_msgs in
 #eval mergeSummary .always twoSeq
--- After the first merge `r` is the join symbol `$__joinr_0`, defined as `if x > 0 then 1 else 2`;
--- the second merge's value mentions `$__joinr_0`, not a copy of that term.
+-- After the first merge `r` is the symbol `$__symr_2`, defined as `if x > 0 then 1 else 2`;
+-- the second merge's value mentions `$__symr_2`, not a copy of that term.
 /--
-info: [a1] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2)]  check: int.gt($__joinr_0,
-  0)
-[a2] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2), $__joinr_1 == (if
-  int.gt($__symx_0, 5) then int.add($__joinr_0, 1) else $__joinr_0)]  check: int.gt($__joinr_1, 0)
+info: [a1] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2]  check: int.gt($__symr_2, 0)
+[a2] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2, $__symr_3 := if
+  int.gt($__symx_0, 5) then int.add($__symr_2, 1) else $__symr_2]  check: int.gt($__symr_3, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval printObls (run twoSeq .always)
@@ -683,13 +689,13 @@ procedure P(x : int, out r : int) {
 };
 #end
 /--
-info: [a] under [if int.gt($__symx_0, 0) then int.gt($__symx_0, 3) else true, $__joinr_0 == (if
-  int.gt($__symx_0, 0) then 1 else 2)]  check: int.gt($__joinr_0, 0)
+info: [a] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2, if int.gt($__symx_0, 0) then
+  int.gt($__symx_0, 3) else true]  check: int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval printObls (run branchAssume .always)
 #guard ((run branchAssume .always).map (·.obligations.map fun o => o.pc.map (·.1))) ==
-  some [["<join_value: r>", "callElimAssume_q"]]
+  some [["callElimAssume_q"]]
 -- A fork under a non-empty path condition (the precondition) still merges: the merged path
 -- condition keeps the precondition as its shared prefix.
 private def mergeUnderPre := procOf <|
@@ -708,8 +714,8 @@ info: some { finished := 1, stopped := 0, unmatchedExits := 0, obligations := 1,
 #guard_msgs in
 #eval mergeSummary .always mergeUnderPre
 /--
-info: [a] under [int.gt($__symx_0, 0), if int.gt($__symx_0, 5) then int.gt($__symx_0, 7) else true,
-  $__joinr_0 == (if int.gt($__symx_0, 5) then 1 else 2)]  check: int.gt($__joinr_0, 0)
+info: [a] under [$__symr_2 := if int.gt($__symx_0, 5) then 1 else 2, int.gt($__symx_0, 0), if
+  int.gt($__symx_0, 5) then int.gt($__symx_0, 7) else true]  check: int.gt($__symr_2, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval printObls (run mergeUnderPre .always)
@@ -896,6 +902,280 @@ private def phaseRun (pgm : StrataDDM.Program) (mode : MergeMode)
 #guard [twoSeq, threeSeq, branchAssume, early, nested, failing, nestedExit].all
   (sameAsPaths · .always)
 
+/-! ## Naming assigned values
+
+A deterministic assignment whose value has more than `ExploreCfg.nameAbove` nodes binds its
+variable to a fresh symbol, defined in the path's definitions (`nameValue`); the tree program
+declares it by an `init` before the first entry that reads it and after the join symbols it
+reads (`newEntries`). -/
+
+/-- Large values in both branches, a join, then a value built from the join symbol, with checks
+    in the branches and after. -/
+private def namedJoin := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+  if (int.gt(x, 0)) {
+    r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
+    assert [inThen]: int.ge(r, r);
+  } else {
+    r := int.add(int.add(int.add(r, x), int.add(r, x)), int.add(int.add(r, x), int.add(r, x)));
+  }
+  r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
+  assume [big]: int.gt(r, 0);
+  assert [after]: int.gt(r, 0);
+};
+#end
+
+/-- Whether, in every obligation extracted from the tree under `pol`, each assumption mentions
+    only variables declared by an earlier assumption of that obligation or never declared in
+    it (inputs and havocs): declarations come before their uses. -/
+private def declaredBeforeUse (p : Option Procedure) (pol : MergePolicy) : Bool :=
+  match (run p pol).map fun r => ObligationExtraction.extractFromStatements ⟨[]⟩ r.treeStmts with
+  | some (.ok obs) => obs.all fun o =>
+    let entries := o.assumptions.flatten
+    let declared : List String := entries.filterMap fun
+      | .varDecl x _ _ => some x.name
+      | _ => none
+    let reads : Imperative.PathConditionEntry Expression → List String := fun
+      | .assumption _ e => (LExpr.freeVars e).map (·.1.name)
+      | .varDecl _ _ (.det v) => (LExpr.freeVars v).map (·.1.name)
+      | _ => []
+    let ok := entries.foldl (fun (acc : Bool × List String) d =>
+      let (ok, seen) := acc
+      let ok := ok && (reads d).all fun y => seen.contains y || !declared.contains y
+      (ok, match d with | .varDecl x _ _ => x.name :: seen | _ => seen)) (true, [])
+    ok.1 && ((LExpr.freeVars o.obligation).map (·.1.name)).all fun y =>
+      ok.2.contains y || !declared.contains y
+  | _ => false
+
+-- Each large assignment is named, and so is the merged value: the check in the then-branch sees
+-- two definitions, the one after the merge five (before the fork, each branch's, the join's,
+-- after the join).
+/-- info: some [2, 5] -/
+#guard_msgs in
+#eval (run namedJoin .always).map fun r => r.obligations.map (·.defs.length)
+/-- info: some [2, 3, 3] -/
+#guard_msgs in
+#eval (run namedJoin .never).map fun r => r.obligations.map (·.defs.length)
+#guard sameAsPaths namedJoin .never && sameAsPaths namedJoin .always
+#guard declaredBeforeUse namedJoin .never && declaredBeforeUse namedJoin .always
+-- With the threshold above every value, only the merged value is named.
+#guard (run namedJoin .always { nameAbove := 1000 }).map
+  (fun r => r.obligations.map (·.defs.length)) == some [0, 1]
+
+/-- Two variables given the same large value, then a comparison of them. -/
+private def equalValues := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int, out s : int) {
+  r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+  s := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+  if (r == s) { assert [same]: r == s; } else { assert [never]: false; }
+};
+#end
+
+-- The second assignment reuses the first one's symbol (`PathState.memo`), so `r == s` folds to
+-- `true`, the else-branch is not explored, and one definition serves both variables.
+/-- info: some (["same"], [1]) -/
+#guard_msgs in
+#eval (run equalValues .never).map fun r =>
+  (r.obligations.map (·.label), r.obligations.map (·.defs.length))
+/-- info: some (["same"], [1]) -/
+#guard_msgs in
+#eval (run equalValues .always).map fun r =>
+  (r.obligations.map (·.label), r.obligations.map (·.defs.length))
+#guard sameAsPaths equalValues .never && sameAsPaths equalValues .always
+#guard declaredBeforeUse equalValues .never && declaredBeforeUse equalValues .always
+
+/-- The same large value assigned in each branch, with a check in each. -/
+private def equalInBranches := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  if (int.gt(x, 0)) {
+    r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+    assert [a]: r == r;
+  } else {
+    r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+    assert [b]: r == r;
+  }
+};
+#end
+
+-- Per path, each branch names the value itself: a branch's memo holds only its own definitions,
+-- so the paths' obligations define different symbols (numbers).
+/-- info: some [[2], [3]] -/
+#guard_msgs in
+#eval (run equalInBranches .never).map fun r => r.obligations.map (·.defs.map (·.idx))
+
+/-- A large value named in the else-branch only, then assigned again after the join. -/
+private def reuseAfterMerge := procOf <|
+#strata
+program Core;
+procedure P(x : int, b : bool, out r : int, out s : int) {
+  if (b) {
+    s := 0;
+  } else {
+    s := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+  }
+  r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
+  assert [after]: r == r;
+};
+#end
+
+-- Merged, the else-branch's definition stays in the memo, so the assignment after the join
+-- reuses its symbol: the check sees that definition and the join's, and no third.
+/-- info: some [2] -/
+#guard_msgs in
+#eval (run reuseAfterMerge .always).map fun r => r.obligations.map (·.defs.length)
+#guard declaredBeforeUse reuseAfterMerge .always
+
+/-- A join's merged value, then the same value written as an `if` expression, compared. -/
+private def reuseJoinSymbol := procOf <|
+#strata
+program Core;
+procedure P(x : int, b : bool, out r : int, out s : int) {
+  if (b) {
+    r := int.add(int.add(x, x), int.add(x, x));
+  } else {
+    r := int.mul(int.mul(x, x), int.mul(x, x));
+  }
+  s := if (b) then int.add(int.add(x, x), int.add(x, x))
+       else int.mul(int.mul(x, x), int.mul(x, x));
+  if (r == s) { assert [same]: r == s; } else { assert [never]: false; }
+};
+#end
+
+-- The join names `r`'s merged value and records it in the memo; `s`'s value equals it, so `s`
+-- reads the join's symbol and `r == s` folds.
+/-- info: some ["same"] -/
+#guard_msgs in
+#eval (run reuseJoinSymbol .always).map fun r => r.obligations.map (·.label)
+
+/-- Large values assumed written out, then branched on through their variables. -/
+private def assumeRepeat := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r0 : int, out r1 : int, out r2 : int) {
+  r0 := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
+  assume [a0]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 0);
+  r1 := int.add(x, int.add(x, int.add(x, int.add(x, 1))));
+  assume [a1]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 1)))), 0);
+  r2 := int.add(x, int.add(x, int.add(x, int.add(x, 2))));
+  assume [a2]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 2)))), 0);
+  if (int.gt(r0, 0)) { assert [p0]: int.gt(r0, 0); } else { assert [never0]: false; }
+  if (int.gt(r1, 0)) { assert [p1]: int.gt(r1, 0); } else { assert [never1]: false; }
+  if (int.gt(r2, 0)) { assert [p2]: int.gt(r2, 0); } else { assert [never2]: false; }
+};
+#end
+
+-- An assumption is recorded over the path's named values (`Memo.rewrite`), so each guard over a
+-- named variable is decided by it: one path, and the `never` checks are not reached.
+/-- info: some ["p0", "p1", "p2"] -/
+#guard_msgs in
+#eval (run assumeRepeat .never).map fun r => r.obligations.map (·.label)
+/-- info: some ["p0", "p1", "p2"] -/
+#guard_msgs in
+#eval (run assumeRepeat .always).map fun r => r.obligations.map (·.label)
+
+/-- A guard written out over a value named earlier, after an assumption through the variable. -/
+private def guardWrittenOut := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
+  assume [pos]: int.gt(r, 0);
+  if (int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 0)) {
+    assert [p]: true;
+  } else {
+    assert [never]: false;
+  }
+};
+#end
+
+-- The guard reads the symbol of `r`'s value, so the assumption decides it.
+/-- info: some ["p"] -/
+#guard_msgs in
+#eval (run guardWrittenOut .never).map fun r => r.obligations.map (·.label)
+
+/-- A small merged value, then a guard written out over it. -/
+private def guardOverJoin := procOf <|
+#strata
+program Core;
+procedure P(x : int, b : bool, out r : int) {
+  if (b) { r := 1; } else { r := 2; }
+  assume [pos]: int.gt(r, 1);
+  if (int.gt(if (b) then 1 else 2, 1)) { assert [p]: true; } else { assert [never]: false; }
+};
+#end
+
+-- Merged, the join names `r`'s value however small (`nameJoinValues`); the written-out `if`
+-- reads the join's symbol, so the assumption decides the guard.
+/-- info: some ["p"] -/
+#guard_msgs in
+#eval (run guardOverJoin .always).map fun r => r.obligations.map (·.label)
+
+/-- A fork whose guard is written out over a named value, with a check after the join. -/
+private def mergeRewrittenGuard := procOf <|
+#strata
+program Core;
+procedure P(x : int, y : int, out r : int, out s : int) {
+  r := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
+  if (int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), y)) {
+    s := 1;
+  } else {
+    s := 2;
+  }
+  assert [after]: int.gt(s, 0);
+};
+#end
+
+-- Its branches still merge: one obligation after the join.
+/-- info: some ["after"] -/
+#guard_msgs in
+#eval (run mergeRewrittenGuard .always).map fun r => r.obligations.map (·.label)
+
+/-- A value that holds another large value written out, then a guard written out over it. -/
+private def guardOverOuterValue := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int, out s : int) {
+  r := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
+  s := int.add(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 1);
+  assume [pos]: int.gt(s, 0);
+  if (int.gt(int.add(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 1), 0)) {
+    assert [p]: true;
+  } else {
+    assert [never]: false;
+  }
+};
+#end
+
+-- `s`'s value keeps the inner value written out, as assigned; the guard's inner value is
+-- rewritten to `r`'s symbol, so the outer one is looked up as written too, and reads `s`'s symbol.
+/-- info: some ["p"] -/
+#guard_msgs in
+#eval (run guardOverOuterValue .never).map fun r => r.obligations.map (·.label)
+
+/-- An assumption written out before the value is assigned and named. -/
+private def assumeBeforeAssign := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  assume [pos]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 0);
+  r := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
+  if (int.gt(r, 0)) { assert [p]: true; } else { assert [never]: false; }
+};
+#end
+
+-- Not decided: the assumption was recorded before the value was named, so it stays written out,
+-- and the guard reads the symbol.
+/-- info: some ["p", "never"] -/
+#guard_msgs in
+#eval (run assumeBeforeAssign .never).map fun r => r.obligations.map (·.label)
+
 /-! ## Replaying per-path counterexamples -/
 
 
@@ -954,8 +1234,8 @@ procedure P(x : int, out r : int) {
 };
 #end
 /--
-info: [a] under [$__joinr_0 == (if int.gt($__symx_0, 0) then $__symr_2 else int.neg($__symr_3))] 
-  check: int.gt($__joinr_0, 0)
+info: [a] under [$__symr_4 := if int.gt($__symx_0, 0) then $__symr_2 else int.neg($__symr_3)]
+  check: int.gt($__symr_4, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval printObls (run havocBoth .always)
@@ -975,15 +1255,16 @@ procedure P(x : int, out r : int) {
 };
 #end
 /--
-info: [a] under [$__joinr_0 == (if int.gt($__symx_0, 5) then $__symr_2 else 0), $__joinr_1 == (if int.gt($__symx_0, 0) then $__joinr_0 else $__symr_3)]  check: int.gt($__joinr_1, 0)
+info: [a] under [$__symr_3 := if int.gt($__symx_0, 5) then $__symr_2 else 0, $__symr_5 := if
+  int.gt($__symx_0, 0) then $__symr_3 else $__symr_4]  check: int.gt($__symr_5, 0)
 -/
 #guard_msgs (whitespace := lax) in
 #eval printObls (run havocNested .always)
 #guard ((run havocNested .always).map (·.merges)) == some 2
-#guard replayAt havocNested .always 0 [("x_0", 7), ("r_2", -2), ("r_3", 9)] == some .genuine
-#guard replayAt havocNested .always 0 [("x_0", 7), ("r_2", 4), ("r_3", -9)] == some .spurious
-#guard replayAt havocNested .always 0 [("x_0", 3), ("r_2", 4), ("r_3", 9)] == some .genuine
-#guard replayAt havocNested .always 0 [("x_0", -1), ("r_2", -2), ("r_3", 9)] == some .spurious
+#guard replayAt havocNested .always 0 [("x_0", 7), ("r_2", -2), ("r_4", 9)] == some .genuine
+#guard replayAt havocNested .always 0 [("x_0", 7), ("r_2", 4), ("r_4", -9)] == some .spurious
+#guard replayAt havocNested .always 0 [("x_0", 3), ("r_2", 4), ("r_4", 9)] == some .genuine
+#guard replayAt havocNested .always 0 [("x_0", -1), ("r_2", -2), ("r_4", 9)] == some .spurious
 -- A guard that does not evaluate to a Boolean under the model (here the model gives the
 -- Boolean input an integer): no replay.
 private def havocOnBool := procOf <|
@@ -1031,17 +1312,15 @@ info: some (Core.SymExec.Completeness.notAnalyzed ["a path exited to unmatched l
 
 /-! ## Naming merged values at joins (`nameJoinValues`) -/
 
-/-- The join symbols the first obligation of `r` defines, each with its type, oldest first. -/
+/-- The symbols the first obligation of `r` has definitions of (`Obl.defs`), each with its
+    type, oldest first. -/
 private def joinDefs (r : Option Result) : Option (List String) :=
   r.bind fun r => r.obligations.head?.map fun o =>
-    (o.pc.reverse.filterMap fun (l, e) =>
-      if l.startsWith "<join_value:" then
-        match e with
-        | .eq _ (.fvar _ s (some ty)) _ => some s!"{s.name} : {Std.format ty}"
-        | _ => some s!"unexpected: {Std.format e}"
-      else none)
+    o.defs.reverse.map fun d => match d.sym with
+      | .fvar _ s (some ty) => s!"{s.name} : {Std.format ty}"
+      | e => s!"unexpected: {Std.format e}"
 
--- Merged values of every kind of type get a join symbol of their variable's declared type: a
+-- Merged values of every kind of type get a symbol of their variable's declared type: a
 -- primitive, a map through a type synonym, a datatype, an opaque type, and a polymorphic
 -- function's result. None is left unnamed.
 private def joinTypes := procOf <|
@@ -1065,15 +1344,15 @@ procedure P(x : int, t1 : T, t2 : T, out r : int) {
 };
 #end
 /--
-info: some ["$__joinb_0 : bool", "$__joinl_1 : IntList", "$__joinm_2 : (Map int int)",
-  "$__joinr_3 : int", "$__joint_4 : T"]
+info: some ["$__symb_8 : bool", "$__syml_9 : IntList", "$__symm_10 : (Map int int)",
+  "$__symr_11 : int", "$__symt_12 : T"]
 -/
 #guard_msgs (whitespace := lax) in
 #eval joinDefs (run joinTypes .always)
 #guard ((run joinTypes .always).map (·.joinValuesUnnamed)) == some 0
 #guard ((run joinTypes .always).map (·.merges)) == some 1
 
--- Two variables merged to the same value share one join symbol, so `r == y` folds to `true`.
+-- Two variables merged to the same value share one symbol, so `r == y` folds to `true`.
 private def sharedValue := procOf <|
 #strata
 program Core;
@@ -1083,10 +1362,10 @@ procedure P(x : int, out r : int) {
   assert [same]: r == y;
 };
 #end
-/-- info: some ["$__joinr_0 : int"] -/
+/-- info: some ["$__symr_3 : int"] -/
 #guard_msgs in
 #eval joinDefs (run sharedValue .always)
-/-- info: [same] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2)]  check: true -/
+/-- info: [same] under [$__symr_3 := if int.gt($__symx_0, 0) then 1 else 2]  check: true -/
 #guard_msgs in
 #eval printObls (run sharedValue .always)
 
@@ -1105,7 +1384,7 @@ private def tyMap (ty : Option LMonoTy) : Std.TreeMap CoreIdent LMonoTy identCmp
   match ty with
   | some ty => ({} : Std.TreeMap CoreIdent LMonoTy identCmp).insert ⟨"f", ()⟩ ty
   | none => {}
--- (definitions added, join counter, values left unnamed)
+-- (definitions added, counter, values left unnamed)
 #guard stepOn (tyMap (some (.arrow .int .int))) (tyMap (some (.arrow .int .int))) == (0, 0, 0)
 #guard stepOn (tyMap none) (tyMap none) == (0, 0, 1)
 #guard stepOn (tyMap (some .int)) (tyMap (some .bool)) == (0, 0, 1)
@@ -1113,77 +1392,67 @@ private def tyMap (ty : Option LMonoTy) : Std.TreeMap CoreIdent LMonoTy identCmp
 -- A type with a function inside, such as a map to functions, is not named either.
 #guard stepOn (tyMap (some (.tcons "Map" [.int, .arrow .int .int])))
   (tyMap (some (.tcons "Map" [.int, .arrow .int .int]))) == (0, 0, 0)
-/-- The definitions one naming step adds, as (label, defined symbol). -/
-private def stepDefs (ty : LMonoTy) : List (String × String) :=
+/-- The symbols one naming step defines. -/
+private def stepDefs (ty : LMonoTy) : List String :=
   letI := symLang ({} : ExploreCfg)
   let x : CoreIdent := ⟨"f", ()⟩
   let v := LExpr.ite symExecLoc (mkSym defaultSymPrefix 0 .bool "c")
     (mkSym defaultSymPrefix 1 ty "g") (mkSym defaultSymPrefix 2 ty "h")
   let r := nameJoinStep (scfg := {}) (tyMap (some ty)) (tyMap (some ty))
     (IStore.ofStore (fun _ => none), [], 0, 0, []) (x, v)
-  r.2.1.map fun (l, e) => match e with
-    | .eq _ (.fvar _ s _) _ => (l, s.name)
-    | _ => (l, "unexpected")
-#guard stepDefs .int == [("<join_value: f>", "$__joinf_0")]
+  r.2.1.map fun d => match d.sym with
+    | .fvar _ s _ => s.name
+    | _ => "unexpected"
+#guard stepDefs .int == ["$__symf_0"]
 -- A value already named at this join by a symbol of another type gets a fresh symbol of its own
--- type (`$__joinf_1`, from counter 1), not the earlier one.
+-- type (`$__symf_1`, from counter 1), not the earlier one.
 #guard
   letI := symLang ({} : ExploreCfg)
   let x : CoreIdent := ⟨"f", ()⟩
   let v := LExpr.ite symExecLoc (mkSym defaultSymPrefix 0 .bool "c")
     (mkSym defaultSymPrefix 1 .int "g") (mkSym defaultSymPrefix 2 .int "h")
   let r := nameJoinStep (scfg := {}) (tyMap (some .int)) (tyMap (some .int))
-    (IStore.ofStore (fun _ => none), [], 1, 0, [(v, mkSym defaultJoinPrefix 0 .bool "y")]) (x, v)
-  (r.2.1.map fun (l, e) => match e with
-    | .eq _ (.fvar _ s _) _ => (l, s.name)
-    | _ => (l, "unexpected")) == [("<join_value: f>", "$__joinf_1")]
+    (IStore.ofStore (fun _ => none), [], 1, 0, [(v, mkSym defaultSymPrefix 0 .bool "y")]) (x, v)
+  (r.2.1.map fun d => match d.sym with
+    | .fvar _ s _ => s.name
+    | _ => "unexpected") == ["$__symf_1"]
 
--- The tree program declares a join symbol by an `init` at its first definition on the path
--- (`newAssumes`); an entry with another label, one whose left side is not a join symbol, and a
--- later entry of the same form for a symbol already defined stay `assume`s.
-private def joinDefFor (s : Expression.Expr) (n : Nat := 1) : Expression.Expr :=
-  LExpr.eq symExecLoc s (mkSym defaultSymPrefix n .int "x")
-
+-- The tree program writes the new definitions, oldest first, each as an `init`, then the new
+-- path-condition entries as `assume`s (`newEntries`); the oldest `k` entries and `kd`
+-- definitions are already written.
 private def stmtShape : Statement → String
   | .cmd (.cmd (.init x (.forAll _ ty) (.det v) _)) =>
     s!"init {x.name} : {Std.format ty} := {Std.format v}"
   | .cmd (.cmd (.assume l e _)) => s!"assume [{l}] {Std.format e}"
   | _ => "another statement"
 
-private def rJoin : Expression.Expr := mkSym "$__join0_" 0 .int "r"
+private def symI (k : Nat) (n : String) : Expression.Expr := mkSym defaultSymPrefix k .int n
 
 /--
-info: init $__join0_r_0 : int := $__symx_1
-assume [<join_value: r>] $__join0_r_0 == $__symx_2
-assume [a] $__join0_r_0 == $__symx_1
-assume [<join_value: r>] $__symr_0 == $__symx_1
+info: init $__symr_2 : int := int.add($__symx_0, 1)
+init $__symr_3 : int := int.add($__symr_2, 1)
+assume [b] int.gt($__symr_3, 0)
 -/
 #guard_msgs in
-#eval IO.println <| "\n".intercalate <| (newAssumes
-  [((joinValueLabel ⟨"r", ()⟩), joinDefFor (mkSym defaultSymPrefix 0 .int "r")),
-   ("a", joinDefFor rJoin),
-   ((joinValueLabel ⟨"r", ()⟩), joinDefFor rJoin 2),
-   ((joinValueLabel ⟨"r", ()⟩), joinDefFor rJoin)] 0).map stmtShape
+#eval IO.println <| "\n".intercalate <| (newEntries
+  [("b", .app symExecLoc (.app symExecLoc intGtOp (symI 3 "r")) (.intConst symExecLoc 0)),
+   ("a", Core.true)] 1
+  [{ sym := symI 3 "r", value := .app symExecLoc (.app symExecLoc intAddOp (symI 2 "r"))
+       (.intConst symExecLoc 1), idx := 3 },
+   { sym := symI 2 "r", value := .app symExecLoc (.app symExecLoc intAddOp (symI 0 "x"))
+       (.intConst symExecLoc 1), idx := 2 },
+   { sym := symI 1 "r", value := Core.true, idx := 1 }] 1).map stmtShape
 
--- At a merge, a branch's join definition is kept as it is and its other entries go under the
--- guard (`mergeOwn`), so the definition of a symbol named before the fork, given here as
--- `defined`, goes under the guard too.
-/-- info: [("<join_value: r>", "$__join0_r_0 == $__symx_1"), ("a", "$__symg_9")] -/
+-- At a merge every entry a branch added goes under the guard (`guardEntries`).
+/-- info: [("a", "$__symg_9"), ("b", "$__symg_9")] -/
 #guard_msgs in
-#eval (mergeOwn (fun _ => mkSym defaultSymPrefix 9 .bool "g") {}
-  [((joinValueLabel ⟨"r", ()⟩), joinDefFor rJoin), ("a", Core.true)]).map
-    fun (l, e) => (l, toString (Std.format e))
+#eval (guardEntries (fun _ => mkSym defaultSymPrefix 9 .bool "g")
+  [("a", Core.true), ("b", Core.false)]).map fun (l, e) => (l, toString (Std.format e))
 
-/-- info: [("<join_value: r>", "$__symg_9"), ("a", "$__symg_9")] -/
-#guard_msgs in
-#eval (mergeOwn (fun _ => mkSym defaultSymPrefix 9 .bool "g") (Std.HashSet.ofList ["$__join0_r_0"])
-  [((joinValueLabel ⟨"r", ()⟩), joinDefFor rJoin), ("a", Core.true)]).map
-    fun (l, e) => (l, toString (Std.format e))
-
--- A merge guard can mention a join symbol. Replay reads a merge's guard when the merged branches
--- made choices (here the havocs), to pick the branch the model's run takes; the second fork's
--- guard is `$__joinr_0 > 1`, so the model must give `$__joinr_0`. Without it, replay cannot
--- validate the model: it does not guess a default.
+-- A merge guard can mention a defined symbol. Replay reads a merge's guard when the merged
+-- branches made choices (here the havocs), to pick the branch the model's run takes; the second
+-- fork's guard is `$__symr_2 > 1` (`r`'s symbol after the first join), so the model must give
+-- `$__symr_2`. Without it, replay cannot validate the model: it does not guess a default.
 private def guardOnJoin := procOf <|
 #strata
 program Core;
@@ -1201,17 +1470,17 @@ private def replayFull (p : Option Procedure) (bs : List (String × Int)) :
   (run p .always).bind fun r => r.obligations[0]? >>= fun o =>
     replayObl Core.Factory r o (fullModel bs)
 /--
-info: [a] under [$__joinr_0 == (if int.gt($__symx_0, 0) then 1 else 2), $__joinr_1 == (if
-  int.gt($__joinr_0, 1) then $__symr_2 else $__symr_3)]  check: int.gt($__joinr_1, 5)
+info: [a] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2, $__symr_5 := if
+  int.gt($__symr_2, 1) then $__symr_3 else $__symr_4]  check: int.gt($__symr_5, 5)
 -/
 #guard_msgs (whitespace := lax) in
 #eval printObls (run guardOnJoin .always)
--- `x = -1`: `r` is 2 after the first join, so the run takes the first havoc (`r_2`).
+-- `x = -1`: `r` is 2 after the first join, so the run takes the first havoc (`r_3`).
 #guard replayFull guardOnJoin
-  [("$__symx_0", -1), ("$__joinr_0", 2), ("$__symr_2", 9), ("$__symr_3", 0)] == some .spurious
+  [("$__symx_0", -1), ("$__symr_2", 2), ("$__symr_3", 9), ("$__symr_4", 0)] == some .spurious
 #guard replayFull guardOnJoin
-  [("$__symx_0", -1), ("$__joinr_0", 2), ("$__symr_2", 0), ("$__symr_3", 9)] == some .genuine
-#guard replayFull guardOnJoin [("$__symx_0", -1), ("$__symr_2", 9), ("$__symr_3", 0)] == none
+  [("$__symx_0", -1), ("$__symr_2", 2), ("$__symr_3", 0), ("$__symr_4", 9)] == some .genuine
+#guard replayFull guardOnJoin [("$__symx_0", -1), ("$__symr_3", 9), ("$__symr_4", 0)] == none
 
 /-! ## Ending infeasible paths -/
 

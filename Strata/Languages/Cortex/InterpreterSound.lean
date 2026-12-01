@@ -105,6 +105,39 @@ private theorem hostRun_throwE {α : Type} (e : Imperative.StopReason) (o : Orac
 private theorem hostRun_throwCortex {α : Type} (e : StopReason) (o : Oracle) (st : HostState) :
     hostRun (throwThe StopReason e : HostM α) o st = (.error (toEngine e), st) := rfl
 
+/-- A successful run of `tryCatchThe StopReason x h`, whose handler never succeeds, is a successful
+    run of `x`, with the same result and final state. -/
+private theorem hostRun_tryCatchThe_ok {α : Type} {x : HostM α} {h : StopReason → HostM α}
+    (hh : ∀ e o s a s', hostRun (h e) o s ≠ (.ok a, s')) {o : Oracle} {st st' : HostState} {a : α}
+    (hr : hostRun (tryCatchThe StopReason x h) o st = (.ok a, st')) :
+    hostRun x o st = (.ok a, st') := by
+  revert hr
+  unfold hostRun
+  have hrun : ((tryCatchThe StopReason x h).run o).run.run st =
+      match (x.run o).run.run st with
+      | (.ok a, s) => (.ok a, s)
+      | (.error e, s) => ((h e).run o).run.run s := by
+    simp only [tryCatchThe, MonadExceptOf.tryCatch, ReaderT.run, ExceptT.run, ExceptT.tryCatch,
+      ExceptT.mk, StateT.run]
+    show StateT.bind (x o) _ st = _
+    simp only [StateT.bind]
+    cases hx : x o st with
+    | mk res s => cases res <;> rfl
+  rw [hrun]
+  rcases (x.run o).run.run st with ⟨res, s⟩
+  cases res with
+  | ok => simp
+  | error e => exact fun hcontra => absurd hcontra (hh e o s a st')
+
+/-- A successful run of `tryCatch x h`, the catch of engine stops, whose handler never succeeds, is
+    a successful run of `x`, with the same result and final state. -/
+private theorem hostRun_tryCatch_ok {α : Type} {x : HostM α} {h : Imperative.StopReason → HostM α}
+    (hh : ∀ e o s a s', hostRun (h e) o s ≠ (.ok a, s')) {o : Oracle} {st st' : HostState} {a : α}
+    (hr : hostRun (tryCatch x h) o st = (.ok a, st')) : hostRun x o st = (.ok a, st') :=
+  hostRun_tryCatchThe_ok
+    (h := fun e => match e with | .engine r => h r | e => throwThe StopReason e)
+    (fun e o s a s' => by cases e <;> first | exact hh _ o s a s' | simp [hostRun_throwCortex]) hr
+
 /-- A successful choice of `HostM` passes the value checks for its type and emits no event. -/
 theorem hostRun_choose (rf : InterpLang.RFactory CortexExpression)
     (store : RStore CortexExpression) (ty : CortexExpression.Ty) (o : Oracle) (st : HostState)
@@ -149,10 +182,13 @@ theorem hostRun_choose (rf : InterpLang.RFactory CortexExpression)
     already defined `x`, emitting no event; it ignores `ty` and `mode`. These semantics do not
     take constrained types into account: a cast to a constrained type gets its unchecked meaning
     here, as `extCmd` gives it. Its checked meaning is the one `LowerCTE` gives it (a `set` and
-    the constraint's check), which `prepare` runs; that lowering is tested, not proved. Every
-    other extension command has no rule and is stuck: `new`, the field, array and `instanceOf`
-    commands, `virtualCall`, `throw`, an assertion that stops the run (`stopSummary?`), and a call
-    whose arguments do not match the callee's formals. No extension command resolves to a call. -/
+    the constraint's check), which `prepare` runs; that lowering is tested, not proved. A base
+    command other than an assertion steps as `EvalCmdE` relates it: `view` runs it as an extension
+    command only to stop the run at a dereference of no object (`stepBase`). Every other extension
+    command has no rule and is stuck: `new`, the field, array and `instanceOf` commands,
+    `virtualCall`, `throw`, an assertion that stops the run (`stopSummary?`), a call that fails at
+    once (`callsWithoutBody`), and a call whose arguments do not match the callee's formals. No
+    extension command resolves to a call. -/
 inductive ExtE : CortexExpression.Factory → SemanticStore CortexExpression → IRCmd →
     ExtOutcome CortexExpression IRCmd Hdr → Imperative.Trace CortexExpression → Prop where
   /-- A cast assigns the value of its expression to its already defined target. -/
@@ -160,18 +196,24 @@ inductive ExtE : CortexExpression.Factory → SemanticStore CortexExpression →
       CortexExpression.eval f σ e = some v →
       (σ x).isSome →
       ExtE f σ (.cast x ty e mode md) (.done (SemanticStore.update σ x v)) []
+  /-- A base command other than an assertion steps as `EvalCmdE` relates it. -/
+  | base {f σ c σ' evs} :
+      (∀ l e md, c ≠ .assert l e md) →
+      EvalCmdE CortexExpression f σ c σ' evs →
+      ExtE f σ (.cmd c) (.done σ') evs
 
-/-- What each Cortex command is, with the case split of `view prog`: a `.cmd` is a base command,
-    except an assertion that stops the run (`stopSummary?`), a call whose arguments match the
-    callee's formals (`callArgs`), or of an unknown callee, is a call with the identity
-    instantiation, and every other command is an extension command. -/
+/-- What each Cortex command is, with the case split of `view prog`: an assertion is a base
+    command unless it stops the run (`stopSummary?`); a call of an unknown callee, or one that
+    does not fail at once (`callsWithoutBody`) whose arguments match the callee's formals
+    (`callArgs`), is a call with the identity instantiation; every other command is an extension
+    command. -/
 @[expose] def kind (prog : UnorderedProgram) : IRCmd → CmdKind CortexExpression IRCmd Hdr
   | .cmd c =>
     match c with
     | .assert _ e md => match stopSummary? e md with
       | some _ => .ext
       | none => .base c
-    | _ => .base c
+    | _ => .ext
   | .call lhs n args md =>
     match prog.findProcedure? n with
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
@@ -187,6 +229,26 @@ inductive ExtE : CortexExpression.Factory → SemanticStore CortexExpression →
 @[expose] def sem (prog : UnorderedProgram) : CmdSem CortexExpression IRCmd Hdr where
   kind := kind prog
   ExtE := ExtE
+
+/-- A base command other than an assertion steps under `sem prog` exactly as `EvalCmdE` relates
+    it, as it would as a base command. -/
+theorem evalCmdViewE_cmd_iff (prog : UnorderedProgram)
+    (π : String → Option IProcedure) {c : Cmd Core.Expression}
+    (hc : ∀ l e md, c ≠ .assert l e md) {f : CortexExpression.Factory}
+    {σ σ' : SemanticStore CortexExpression} {evs : Imperative.Trace CortexExpression} :
+    EvalCmdViewE (sem prog) π f σ (.cmd c) σ' evs ↔ EvalCmdE CortexExpression f σ c σ' evs := by
+  have hk : kind prog (.cmd c) = .ext := by
+    cases c <;> first | exact absurd rfl (hc _ _ _) | rfl
+  constructor
+  · intro h
+    cases h with
+    | base_sem hk' => simp [sem, hk] at hk'
+    | call_sem hk' => simp [sem, hk] at hk'
+    | call_contract_sem hk' => simp [sem, hk] at hk'
+    | ext_sem _ hE => cases hE with | base _ hstep => exact hstep
+    | ext_call_sem _ hE => cases hE
+    | ext_call_contract_sem _ hE => cases hE
+  · exact fun h => .ext_sem hk (.base hc h)
 
 
 /-- `view prog` and `kind prog` classify every command alike: base command, call (with the same
@@ -265,6 +327,55 @@ private theorem cast_ok {F : CortexExpression.Factory}
         · exact .inl (by simpa [SemanticStore.update, hyx] using hy)
     · simp [hostRun_throwE]
 
+/-- A successful run of `stepBase` is a successful run of the base step it wraps, with the same
+    result and final state: its handler only turns one stop into another. -/
+private theorem hostRun_stepBase {fuel : Nat} {f : LFactory} {σ σ' : Store}
+    {c : Cmd Core.Expression} {o : Oracle} {st st' : HostState}
+    (h : hostRun (stepBase (m := HostM) fuel f σ c) o st = (.ok σ', st')) :
+    hostRun (stepBaseCmdStore (P := CortexExpression) (m := HostM) fuel f σ c) o st =
+      (.ok σ', st') := by
+  unfold stepBase at h
+  refine hostRun_tryCatch_ok (fun e o s a s' => ?_) h
+  dsimp only
+  split
+  · split <;> simp [hostRun_throwE, hostRun_throwCortex]
+  · simp [hostRun_throwE]
+
+/-- A successful run of a base command other than an assertion meets `ExtStepOk`: `stepBase`
+    succeeds only as the base step it wraps, which `EvalCmdE` relates, so `ExtE.base` does. -/
+private theorem base_ok {F : CortexExpression.Factory}
+    (hEval : BoundedEvalSoundAt CortexExpression F) (hfac : FactoryWF (P := CortexExpression) F)
+    {env : Env} (hden : RStore.Denoting F env.store.get)
+    (hrf : env.factory = InterpLang.rfactory F)
+    (henv : Calls.CallEnvOk F (InterpLang.absStore F env.store.get))
+    {fuel : Nat} {c : Cmd Core.Expression} (hc : ∀ l e md, c ≠ .assert l e md)
+    {r : ExtStep CortexExpression IRCmd Hdr} {o : Oracle} {st st' : HostState}
+    (h : hostRun (do pure (.done (← stepBase (m := HostM) fuel env.factory env.store c))) o st =
+      (.ok r, st')) :
+    ∃ revs : List Event, obsHost.trace st' = revs.reverse ++ obsHost.trace st ∧
+      Calls.ExtStepOk (sem prog) F env (.cmd c) r (revs.map (REvent.abs F)) := by
+  rw [hostRun_bind] at h
+  obtain ⟨σ', hs, rfl⟩ : ∃ σ', hostRun (stepBase (m := HostM) fuel env.factory env.store c) o st =
+      (.ok σ', st') ∧ r = .done σ' := by
+    revert h
+    rcases hostRun (stepBase (m := HostM) fuel env.factory env.store c) o st with ⟨_ | σ', s⟩
+    · simp
+    · simp only [hostRun_pure, Prod.mk.injEq, Except.ok.injEq]
+      rintro ⟨rfl, rfl⟩
+      exact ⟨σ', ⟨rfl, rfl⟩, rfl⟩
+  have hb := hostRun_stepBase hs
+  rw [hrf] at hb
+  obtain ⟨revs, hstep, hd', htr⟩ :=
+    obs_stepBaseCmdStore_sound obsHost fuel F hEval env.store c o st st' σ' hfac.2.1 hden henv.2 hb
+  have hdefs : CmdDefs.defs (P := CortexExpression) (IRCmd.cmd c) =
+      CmdDefs.defs (P := CortexExpression) c := by
+    cases c <;> rfl
+  refine ⟨revs, htr, .base hc hstep,
+    ⟨evalCmdE_storeWellDefined (Calls.CallLangWF.evalVal _) hstep henv.1,
+      evalCmdE_storeTyped hstep henv.2⟩, hd', ?_⟩
+  rw [hdefs]
+  exact evalCmdE_cmdDefsSound _ _ _ _ _ hstep
+
 /-- The Cortex view `view prog` agrees with `sem prog`, observed through `obsHost`. -/
 theorem viewSound (prog : UnorderedProgram) :
     Calls.ViewSound obsHost (view (m := HostM) prog) (sem prog) where
@@ -279,10 +390,7 @@ theorem viewSound (prog : UnorderedProgram) :
           reduceCtorEq] at h
         rw [← h]
         rfl
-      all_goals
-        simp only [Calls.CmdView.base.injEq] at h
-        rw [← h]
-        rfl
+      all_goals simp at h
     all_goals (simp only [view] at h <;> (repeat' split at h) <;> simp at h)
   call c n args md inst h := (kind_of_view c).2.1 n args md inst h
   ext_kind c run h := (kind_of_view c).2.2 run h
@@ -302,7 +410,10 @@ theorem viewSound (prog : UnorderedProgram) :
           reduceCtorEq] at hvc
         subst hvc
         exact absurd hr (hthrow _ _)
-      all_goals simp at hvc
+      all_goals
+        simp only [Calls.CmdView.ext.injEq] at hvc
+        subst hvc
+        exact base_ok hEval hfac hden hrf henv (fun _ _ _ h => by cases h) hr
     case call lhs n args md =>
       simp only [view] at hvc
       revert hvc
@@ -346,23 +457,8 @@ theorem viewSound (prog : UnorderedProgram) :
     final state. -/
 private theorem hostRun_locatedAt {α : Type} (md : MD) (x : HostM α) (o : Oracle)
     (st st' : HostState)
-    (r : α) (h : hostRun (locatedAt md x) o st = (.ok r, st')) : hostRun x o st = (.ok r, st') := by
-  revert h
-  unfold hostRun locatedAt
-  have hrun : ((tryCatchThe StopReason x fun e => throwThe StopReason (e.locate md) :
-      HostM α).run o).run.run st =
-      match (x.run o).run.run st with
-      | (.ok a, s) => (.ok a, s)
-      | (.error e, s) => (.error (e.locate md), s) := by
-    simp only [tryCatchThe, MonadExceptOf.tryCatch, ReaderT.run, ExceptT.run, ExceptT.tryCatch,
-      ExceptT.mk, StateT.run]
-    show StateT.bind (x o) _ st = _
-    simp only [StateT.bind]
-    cases h : x o st with
-    | mk res s => cases res <;> rfl
-  rw [hrun]
-  rcases (x.run o).run.run st with ⟨res, s⟩
-  cases res <;> simp
+    (r : α) (h : hostRun (locatedAt md x) o st = (.ok r, st')) : hostRun x o st = (.ok r, st') :=
+  hostRun_tryCatchThe_ok (fun _ _ _ _ _ => by simp [hostRun_throwCortex]) h
 
 /-- `locatedAt` keeps successful runs. -/
 private theorem aroundOk_locatedAt {α : Type} :
@@ -623,7 +719,7 @@ private theorem allCmds_of_cons {q : IRCmd → Bool} {g : Cortex.LCFG} {e fr : L
   · exact hb
 
 /-- The entry CFG passes the call-site check when the body does: the block of `globalInit`
-    commands in front of it holds only base commands. -/
+    commands in front of it holds no call. -/
 private theorem entryCfg_allCmds (prog : UnorderedProgram) (body : Body)
     (h : body.cfg.allCmds (Calls.CmdOk (sem prog))) :
     (entryCfg prog body).allCmds (Calls.CmdOk (sem prog)) := by
