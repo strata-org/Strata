@@ -184,7 +184,7 @@ theorem subst_denote
 /-- `varOpen` commutes with denotation: opening a bound variable with a free
 variable `x` and then denoting under `fvarVal` is the same as denoting the
 original body under `bvarVal` extended with `fvarVal x`. -/
-theorem varOpen_denote
+public theorem varOpen_denote
     {body : LExpr T.mono} {x : Identifier T.IDMeta}
     {aty τ : LMonoTy}
     (h_body : LExpr.HasTypeA [aty] body τ)
