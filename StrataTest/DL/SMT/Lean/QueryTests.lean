@@ -6,9 +6,10 @@
 module
 
 meta import Strata.DL.SMT.Lean.Query
-meta import StrataTest.Util.LeanExport
+meta import all StrataTest.Util.LeanExport
 meta import Lean
 meta import Strata.DL.Imperative.SMTUtils
+import all Strata.DL.SMT.DenoteTyped
 
 meta section
 
@@ -16,12 +17,6 @@ open Lean Strata SMT LeanExport Elab Command Core.LeanExport.Tests
 
 private def intConst (name : String) : UF :=
   { id := name, args := [], out := .int }
-
-/-- The term that applies `uf` to no arguments: a constant. -/
-private def call (uf : UF) : SMT.Term := .app (.uf uf) [] uf.out
-
-private def equality (a b : SMT.Term) : SMT.Term :=
-  .app .eq [a, b] .bool
 
 -- These fixtures exercise preparation through the same API as the export.
 #eval show CommandElabM Unit from runTermElabM fun _ => do
@@ -338,21 +333,32 @@ private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
     throwError "the alias was resolved away instead of being left to the translator"
   provesByIntrosRfl q.validity
 
--- Datatypes, Option and arrays are not translated: a query that reaches one is refused with a
--- diagnostic, one that only declares them is not. A declared sort is translated: a query that
--- reaches `U` binds it as a type, followed by an instance binder that it is not empty.
+-- Arrays are translated for every implementation of the laws of `ArraysEx` with the instance of
+-- `Translate.arrayTheoryBinders`: a query that reaches `Array Int Int`,
+-- through a declared symbol, a quantified variable or a sort alias, binds the array theory in
+-- front of its proposition, which `intros; rfl` proves, and the kernel checks its bridge to
+-- `SmtArray` (`checkBridge`). Datatypes and Option are not translated:
+-- a query that reaches one is refused with a diagnostic, one that only declares them is not. A
+-- declared sort is translated: a query that reaches `U` binds it as a type, followed by an instance
+-- binder that it is not empty.
 #eval show CommandElabM Unit from runTermElabM fun _ => do
   let arrayTy : TermType := .constr "Array" [.int, .int]
   let a : UF := { id := "a", args := [], out := arrayTy }
   let index : TermVar := { id := "i", ty := .int }
   let select := .app .select [call a, .var index] .int
-  rejects "unsupported sort" (prepare { ufs := .ofArray #[a] } []
-    (.quant .all [index] [] (equality select select)) [] [])
-  rejects "unsupported sort" (prepare {} []
-    (.quant .all [{ id := "a", ty := arrayTy }] [] (.bool true)) [] [])
-  rejects "unsupported sort" (prepare
-    { tySubst := [("Alias", arrayTy)] } []
-    (.quant .all [{ id := "a", ty := .constr "Alias" [] }] [] (.bool true)) [] [])
+  let reflexive (ty : TermType) : SMT.Term :=
+    let v : TermVar := { id := "a", ty }
+    .quant .all [v] [] (equality (.var v) (.var v))
+  for (name, q) in [
+      ("declaredArray", ← prepare { ufs := .ofArray #[a] } []
+        (.quant .all [index] [] (equality select select)) [] []),
+      ("quantifiedArray", ← prepare {} [] (reflexive arrayTy) [] []),
+      ("aliasOfArray", ← prepare { tySubst := [("Alias", arrayTy)] } []
+        (reflexive (.constr "Alias" [])) [] [])] do
+    unless _root_.Translate.bindsArrayTheory q.validity do
+      throwError "{name}: the proposition does not bind the array theory: {q.validity}"
+    provesByIntrosRfl q.validity
+    checkBridge name q
   let color : TermType := .constr "Color" []
   let red := .app (.datatype_op .constructor "red") [] color
   rejects "unsupported sort" (prepare {} [] (equality red red) [] [])
@@ -401,16 +407,77 @@ private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
   let sv : TermVar := ⟨"t", .string⟩
   rejects "unsupported sort 'String'" (prepare {} []
     (.quant .all [sv] [] (equality (.var sv) (.var sv))) [] [])
-  -- The diagnostic of an unsupported sort is one line.
-  let arr : UF :=
-    { id := "a", args := [], out := .constr "Array" [.int, .constr "Array" [.int, .int]] }
+  -- The diagnostic of an unsupported sort is one line, also when the sort is printed on several.
+  let long : TermType := .constr "Pair"
+    [.constr "Array" [.int, .constr "Array" [.int, .int]], .constr "Array" [.int, .int]]
+  unless (reprStr long).contains '\n' do
+    throwError "the sort of the case is printed on one line: {reprStr long}"
+  let pair : UF := { id := "a", args := [], out := long }
   try
-    let _ ← prepare { ufs := .ofArray #[arr] } [] (equality (call arr) (call arr)) [] []
-    throwError "an array query was accepted"
+    let _ ← prepare { ufs := .ofArray #[pair] } [] (equality (call pair) (call pair)) [] []
+    throwError "a query over an undeclared sort was accepted"
   catch e =>
     let message ← e.toMessageData.toString
     unless (message.splitOn "unsupported sort").length > 1 && !message.contains '\n' do
       throwError "the unsupported-sort diagnostic is not one line: {message}"
+
+-- `bindsArrayTheory` tells binder kinds apart: the array theory's binders with the first type
+-- argument of `select` explicit, as `==` would take them, are not the array theory; the binders
+-- as they are are.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let explicitFirst : Expr → Expr
+    | .forallE n t b _ => .forallE n t b .default
+    | t => t
+  let close (binders : Array (Name × Expr × BinderInfo)) : Expr :=
+    binders.foldr (fun (n, t, bi) b => .forallE n t b bi) (mkConst ``True)
+  let binders := _root_.Translate.arrayTheoryBinders
+  let changed := binders.modify 1 fun (n, t, bi) => (n, explicitFirst t, bi)
+  unless _root_.Translate.bindsArrayTheory (close binders) do
+    throwError "the array theory's binders are not taken for it"
+  unless (close changed) == (close binders) do
+    throwError "the changed binders differ in more than a binder kind"
+  if _root_.Translate.bindsArrayTheory (close changed) then
+    throwError "binders with an explicit type argument of `select` are taken for the array theory"
+
+-- `prepareTerms` admits the array query of `arrayContext_wf` (QueryCorrectTests), so that the
+-- hypothesis `prepareTerms … = .ok p` of `prepareTerms_sound` holds for it: a constant
+-- `a : Array Int Int`, a function `first` over arrays, a definition `get0 b = select b 0`, an axiom
+-- with `store` under a quantifier, and the goal `select (store a k 5) k = 5 ∧ get0 a = select a 0`.
+-- The prepared query keeps all of them, and its proposition binds the array theory and bridges to
+-- `SmtArray`. `completeContext` gives the context back with the same declarations, definitions,
+-- axioms and sorts, as the pin of `prepareTerms_sound` there takes as its hypothesis.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let arrayTy : TermType := .constr "Array" [.int, .int]
+  let a : UF := { id := "a", args := [], out := arrayTy }
+  let k := intConst "k"
+  let first : UF := { id := "first", args := [arrayTy], out := .int }
+  let b : TermVar := { id := "b", ty := arrayTy }
+  let select (x i : SMT.Term) : SMT.Term := .app .select [x, i] .int
+  let store (x i v : SMT.Term) : SMT.Term := .app .store [x, i, v] arrayTy
+  let get0 : SMT.IF := { id := "get0", args := [b], out := .int, body := select (.var b) (.int 0) }
+  let axm := .quant .all [b] []
+    (equality (.app (.uf first) [.var b] .int) (select (store (.var b) (.int 0) (.int 1)) (.int 0)))
+  let goal := .app .and [equality (select (store (call a) (call k) (.int 5)) (call k)) (.int 5),
+    equality (.app (.uf get0.toUF) [call a] .int) (select (call a) (.int 0))] .bool
+  let context : Core.SMT.Context :=
+    { ufs := .ofArray #[a, k, first], ifs := .ofArray #[get0], axms := .ofArray #[axm] }
+  match prepareTerms context [] goal [] [] with
+  | .error e => throwError "the array query of `arrayContext_wf` was refused: {e}"
+  | .ok p =>
+    unless p.context.ufs.toArray == #[a, k, first] && p.context.ifs.toArray == #[get0] &&
+        p.context.axms.toArray == #[axm] && p.goal == goal do
+      throwError "preparation changed the array query: {repr p.context.ufs.toArray}"
+  match completeContext context [] [] with
+  | .error e => throwError "the assembly of the array query failed: {e}"
+  | .ok c =>
+    unless c.ufs.toArray == context.ufs.toArray && c.ifs.toArray == context.ifs.toArray &&
+        c.axms.toArray == context.axms.toArray && c.sorts.toArray == context.sorts.toArray &&
+        c.tySubst == context.tySubst do
+      throwError "the assembly changed the array context: {repr c.ufs.toArray}"
+  let q ← prepare context [] goal [] []
+  unless _root_.Translate.bindsArrayTheory q.validity do
+    throwError "the proposition of the array query does not bind the array theory"
+  checkBridge "arrayContext" q
 
 -- A binder shaped like a name the solver's encoder generates (`<name>@<n>`, `f.<n>`) is refused:
 -- in the solver's text it could capture the renamed symbol, here it would not. Other names with
@@ -442,6 +509,125 @@ private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
   let declared : Core.SMT.Context := { ufs := .ofArrayUnchecked many.toArray }
   unless (withinPreparedNodes declared [] (.bool true) [] []).toBool == false do
     throwError "a query declaring more symbols than the bound was not refused"
+
+-- A query with an array sort counts the 40 binders of the array theory too (the 7 binders and
+-- the 33 binders inside their types). A query of `maxPreparedNodes` nodes otherwise is refused
+-- when a quantified variable has an array sort, and is not when it has none. With an array sort,
+-- a query of `maxPreparedNodes - 40` nodes otherwise is accepted and one of
+-- `maxPreparedNodes - 39` refused.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let arrayTy : TermType := .constr "Array" [.int, .int]
+  let goal (ty : TermType) : SMT.Term :=
+    let v : TermVar := ⟨"a", ty⟩
+    .quant .all [v] [] (equality (.var v) (.var v))
+  let some (size, _) := normalizedNodes maxPreparedNodes (goal .int)
+    | throwError "the goal is counted as too large"
+  -- A declared sort of `n` arguments counts `n + 2` nodes: `withNodes n` has `n` nodes with the
+  -- goal.
+  let withNodes (n : Nat) : Core.SMT.Context :=
+    { sorts := .ofArray #[{ name := "S", arity := n - size - 2 }] }
+  let accepts (ctx : Core.SMT.Context) (ty : TermType) : Bool :=
+    (withinPreparedNodes ctx [] (goal ty) [] []).toBool
+  unless accepts (withNodes maxPreparedNodes) .int do
+    throwError "a query at the bound without an array sort was refused"
+  if accepts (withNodes maxPreparedNodes) arrayTy then
+    throwError "a query at the bound with an array sort was not refused"
+  unless accepts (withNodes (maxPreparedNodes - 40)) arrayTy &&
+      !accepts (withNodes (maxPreparedNodes - 39)) arrayTy do
+    throwError "the binders of the array theory do not count 40 nodes"
+
+/-- A place where a query can have an array sort, for the size bound's test: the query's context,
+assumptions, definitions, declarations and goal, given the sort `ty` to put in that place, and
+`extra`, the nodes the place counts besides its terms (the binders of its functions, definitions,
+declarations, aliases and declared sorts, and the parameters of its functions). -/
+private structure SortPlace where
+  name : String
+  context : TermType → Core.SMT.Context := fun _ => {}
+  assumptions : TermType → List SMT.Term := fun _ => []
+  definitions : TermType → List Core.VarDefinition := fun _ => []
+  declarations : TermType → List Core.VarDeclaration := fun _ => []
+  goal : TermType → SMT.Term := fun _ => .bool true
+  extra : Nat := 0
+
+/-- A constant of sort `ty` that no declaration lists, so that it is declared on first use. -/
+private def firstUse (ty : TermType) : SMT.Term := call { id := "c", args := [], out := ty }
+
+/-- A function from `ty` to `Int` that no declaration lists, applied to `firstUse ty`. -/
+private def appliedTo (ty : TermType) : SMT.Term :=
+  .app (.uf { id := "s", args := [ty], out := .int }) [firstUse ty] .int
+
+/-- The places of an array sort that the size bound (`withinPreparedNodes`) looks at. The last three
+follow `collectTermSorts` and `collectSort`: the argument sort of an applied function, a `some` term
+and an `Option` sort. On a query that is well typed and has no `Option` sort, each of them is
+reached only together with another place (an argument has the argument sort, and `Option` is refused
+later), so these three are pinned by an ill-typed query and by queries with `Option`. -/
+private def sortPlaces : List SortPlace :=
+  let declaredT (ty : TermType) : UF := { id := "t", args := [], out := .constr "T" [ty] }
+  [{ name := "a function's signature", extra := 1,
+     context := fun ty => { ufs := .ofArray #[{ id := "f", args := [ty], out := .int }] } },
+   { name := "a definition's parameter", extra := 2,
+     context := fun ty =>
+       { ifs := .ofArray #[{ id := "g", args := [⟨"x", ty⟩], out := .int, body := .int 0 }] } },
+   { name := "a declaration", extra := 1, declarations := fun ty => [{ name := "d", ty }] },
+   { name := "a definition", extra := 1,
+     definitions := fun ty => [{ name := "e", ty, body := .bool true }] },
+   { name := "a sort alias's definition", extra := 1,
+     context := fun ty => { tySubst := [("A", ty)] } },
+   { name := "a quantified variable the goal does not use",
+     goal := fun ty => .quant .all [⟨"x", ty⟩] [] (.bool true) },
+   { name := "an argument of a declared sort", extra := 4,
+     context := fun ty =>
+       { sorts := .ofArray #[{ name := "T", arity := 1 }], ufs := .ofArray #[declaredT ty] },
+     goal := fun ty => equality (call (declaredT ty)) (call (declaredT ty)) },
+   { name := "a constant declared on first use, in the goal",
+     goal := fun ty => equality (firstUse ty) (firstUse ty) },
+   { name := "the body of a quantifier",
+     goal := fun ty => .quant .all [⟨"y", .int⟩] [] (equality (firstUse ty) (firstUse ty)) },
+   { name := "a trigger",
+     goal := fun ty => .quant .all [⟨"y", .int⟩] [[firstUse ty]] (.bool true) },
+   { name := "an assumption", assumptions := fun ty => [equality (firstUse ty) (firstUse ty)] },
+   { name := "a definition's body", extra := 1,
+     definitions := fun ty =>
+       [{ name := "e", ty := .bool, body := equality (firstUse ty) (firstUse ty) }] },
+   { name := "an axiom",
+     context := fun ty => { axms := .ofArray #[equality (firstUse ty) (firstUse ty)] } },
+   { name := "a define-fun body", extra := 2,
+     context := fun ty =>
+       let g : SMT.IF := { id := "g", args := [⟨"y", .int⟩], out := .int, body := appliedTo ty }
+       { ifs := .ofArray #[g] } },
+   { name := "the argument sort of an applied function, alone (an ill-typed query)",
+     goal := fun ty =>
+       equality (.app (.uf { id := "f", args := [ty], out := .int }) [.int 0] .int) (.int 0) },
+   { name := "a `some` term",
+     goal := fun ty => equality (.some (appliedTo ty)) (.some (appliedTo ty)) },
+   { name := "an `Option` sort in a signature", extra := 1,
+     context := fun ty => { ufs := .ofArray #[{ id := "u", args := [], out := .option ty }] } }]
+
+-- An array sort in each place of `sortPlaces` counts the 40 nodes of the array theory. A
+-- declared sort `S` pads each query: with `Int` in the place, a query of `maxPreparedNodes`
+-- nodes is accepted and one of `maxPreparedNodes + 1` refused, which checks the place's count;
+-- with `Array Int Int`, one of `maxPreparedNodes - 40` nodes is accepted and one of `- 39` refused.
+-- The size bound is called directly, since preparation refuses `Option` afterwards.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let arrayTy : TermType := .constr "Array" [.int, .int]
+  for p in sortPlaces do
+    let terms := p.goal arrayTy :: p.assumptions arrayTy ++
+      (p.definitions arrayTy).map (·.body) ++ (p.context arrayTy).axms.toList ++
+      (p.context arrayTy).ifs.toList.map (·.body)
+    let mut size := 0
+    for t in terms do
+      let some (n, _) := normalizedNodes maxPreparedNodes t
+        | throwError "a term of {p.name} is counted as too large"
+      size := size + n
+    let fits (ty : TermType) (n : Nat) : Bool :=
+      let ctx := p.context ty
+      (withinPreparedNodes { ctx with sorts := .ofArray (ctx.sorts.toArray.push
+          { name := "S", arity := n - size - 2 - p.extra }) } (p.assumptions ty) (p.goal ty)
+        (p.definitions ty) (p.declarations ty)).toBool
+    unless fits .int maxPreparedNodes && !fits .int (maxPreparedNodes + 1) do
+      throwError "the query of {p.name} does not count the nodes the test expects"
+    unless fits arrayTy (maxPreparedNodes - 40) && !fits arrayTy (maxPreparedNodes - 39) do
+      throwError "an array sort in {p.name} does not count the 40 nodes of the array theory"
 
 -- `distinct` expands into its pairs, conjoined as a balanced tree: forty operands give 780
 -- pairs, a conjunction ten levels deep, and the proposition still elaborates. Seven hundred

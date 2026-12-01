@@ -7,6 +7,9 @@ module
 
 public import Strata.Languages.Core.LeanExport
 public import Lean.Meta.Check
+public import Lean.Elab.SyntheticMVars
+public import Lean.Parser.Extension
+import all Strata.DL.SMT.DenoteTyped
 
 /-! # Shared helpers of the Lean export tests -/
 
@@ -46,6 +49,33 @@ def sameUpToBinderNames (a b : Expr) : Bool :=
 
 def has (text pattern : String) : Bool := (text.splitOn pattern).length > 1
 
+/-- The proposition text of an exported file: from the line after `def vcProp` to the first
+blank line. -/
+def propositionOf (text : String) : Except String String :=
+  match text.splitOn "def vcProp : Prop :=\n" with
+  | [_, rest] => match rest.splitOn "\n\n" with
+    | proposition :: _ :: _ => pure proposition
+    | _ => throw "no blank line ends the proposition of the exported file"
+  | _ => throw "the exported file does not define `vcProp` exactly once"
+
+open Lean in
+/-- Unfold the `let` bindings in an expression. The printer binds a subterm that occurs
+several times by a `let`; the translator's own definitions are `have` bindings and stay. -/
+partial def unshare (e : Expr) : Expr :=
+  e.replace fun
+    | .letE _ _ value body false => some (unshare (body.instantiate1 (unshare value)))
+    | _ => none
+
+open Lean in
+/-- The proposition that the text `proposition` elaborates to, in the environment of the caller
+and with the namespaces it opens. -/
+def elabProposition (proposition : String) : Elab.TermElabM Expr := do
+  let stx ← ofExcept (Parser.runParserCategory (← getEnv) `term proposition)
+  withOptions (·.set `maxRecDepth (100000 : Nat)) do
+    let e ← Elab.Term.withoutErrToSorry <| Elab.Term.elabTerm stx (some (mkSort Level.zero))
+    Elab.Term.synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars e
+
 /-- The number of occurrences of `pattern` in `text`. -/
 def occurrences (text pattern : String) : Nat := (text.splitOn pattern).length - 1
 
@@ -55,6 +85,20 @@ def declaredSort (name : String) (arity : Nat := 0) : Strata.DL.SMT.Sort := { na
 /-- A constant `name` of sort `ty`. -/
 def constant (name : String) (ty : Strata.SMT.TermType) : Strata.SMT.UF :=
   { id := name, args := [], out := ty }
+
+/-- The term that applies `uf` to no arguments: a constant. -/
+def call (uf : Strata.SMT.UF) : Strata.SMT.Term := .app (.uf uf) [] uf.out
+
+/-- `a = b`. -/
+def equality (a b : Strata.SMT.Term) : Strata.SMT.Term := .app .eq [a, b] .bool
+
+/-- The instance binder of the array theory (`Translate.arrayTheoryBinders`) as an exported file
+writes it, with its binder kinds: the instance binder, its two type arguments and the two instance
+binders that guard it. -/
+def arrayInstanceText : String :=
+  "\n∀ [«inst» : (∀ («α» : (Sort 1)),\n∀ («β» : (Sort 1)),\n\
+    ∀ [«h» : (@Nonempty.{1} «α»)],\n∀ [«h_1» : (@Nonempty.{1} «β»)],\n\
+    (@Nonempty.{1} («Arr» «α» «β»)))],\n"
 
 /-- The names of the declared sorts of `arity` arguments that the exported text `text` binds, each
 followed at once by its instance binder, whatever the names. For one argument the two binders are
@@ -109,6 +153,11 @@ def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
     throw <| IO.userError s!"{dir} holds `{stray.fileName}`, which is no exported file"
   return (entries.map (·.path)).qsort (·.toString < ·.toString)
 
+/-- The label part of an exported file's name: the name without the hash of the proposition.
+Compared with the labels exported, it tells that each check has one file and no other. -/
+def stem (file : System.FilePath) : String :=
+  ((file.fileName.getD "").dropEnd "_0123456789abcdef.lean".length).toString
+
 /-- Unsets the module search paths and the sysroot that `lake` sets for the processes it
 starts, so that a process given this environment finds no module of this build. -/
 def noLeanEnvironment : Array (String × Option String) :=
@@ -149,5 +198,59 @@ def compilesAlone (file : System.FilePath) : IO Unit := do
       message.endsWith ": warning: declaration uses `sorry`") do
     throw <| IO.userError s!"{file} does not compile on its own with the open proof as the \
       only message: {messages.take 20}"
+
+/-- Export one undecided check, labelled `one`, and return the text of the single file written;
+with `alone`, also require that the file compiles alone (`compilesAlone`). -/
+def exportOne (goal : Strata.SMT.Term) (definitions : List Core.VarDefinition := [])
+    (ctx : Core.SMT.Context := {}) (assumptions : List Strata.SMT.Term := [])
+    (alone : Bool := false) : IO String :=
+  IO.FS.withTempDir fun dir => do
+    let (config, events) ← recording dir
+    config.exportValidity .unknown ctx assumptions goal definitions [] "one"
+    let files ← leanFiles dir
+    unless files.map stem == #["one"] do
+      let diagnostics := (← events.get).map fun e => s!"{e.stage}: {e.diagnostic}"
+      throw <| IO.userError s!"expected one exported file, got {files.size}; {diagnostics}"
+    if alone then compilesAlone files[0]!
+    IO.FS.readFile files[0]!
+
+/-- Strata's function arrays meet the guarded hypothesis of the array theory's binders
+(`Translate.arrayTheoryBinders`), that an array type has an element when its index and value types
+have one: an `SmtArray` exists whenever the value type has an element `b`, the constant array
+`SmtArray.const b`. (`SmtArrayTheory.Arr α β` is `SmtArray α β` by definition.) -/
+private theorem smtArrayTheory_nonempty : ∀ (α β : Type) [Nonempty α] [Nonempty β],
+    Nonempty (SmtArray α β) :=
+  fun _ _ _ hβ => hβ.elim fun b => ⟨SmtArray.const b⟩
+
+open Lean in
+/-- The arguments that instantiate the array theory's binders (`Translate.arrayTheoryBinders`) at
+Strata's function arrays: the fields `Arr`, `select`, `store`, `select_store_self`,
+`select_store_of_ne` and `ext` of `SmtArrayTheory`, and `smtArrayTheory_nonempty`. -/
+def smtArrayFields : Array Expr :=
+  #[``Strata.SMT.DenoteTyped.ArrayTheory.Arr, ``Strata.SMT.DenoteTyped.ArrayTheory.select,
+    ``Strata.SMT.DenoteTyped.ArrayTheory.store,
+    ``Strata.SMT.DenoteTyped.ArrayTheory.select_store_self,
+    ``Strata.SMT.DenoteTyped.ArrayTheory.select_store_of_ne,
+    ``Strata.SMT.DenoteTyped.ArrayTheory.ext].map
+    (fun field => .app (.const field []) (.const ``Strata.SMT.DenoteTyped.SmtArrayTheory [])) ++
+  #[.const ``Core.LeanExport.Tests.smtArrayTheory_nonempty []]
+
+open Lean in
+/-- Have the kernel check `value : type` as the theorem `name`. -/
+def kernelChecks (name : Name) (type value : Expr) : MetaM Unit :=
+  addDecl (.thmDecl { name, levelParams := [], type, value })
+
+open Lean Strata.SMT.LeanExport in
+/-- The bridge of an array query: the kernel checks, as the theorem `bridge_<name>`, that the
+proposition `proposition` (the query's, or the one read back from its file), instantiated at
+Strata's function arrays (`SmtArrayTheory`), implies the translation of the prepared query at
+`SmtArray` (`translateQuery` with its option `arrays` off). The check is definitional: the
+instantiated binders unfold to `SmtArray`'s operations. The calling file must see the body of
+`SmtArrayTheory` (`import all Strata.DL.SMT.DenoteTyped`). -/
+def checkBridge (name : String) (query : PreparedQuery) (proposition : Expr := query.validity) :
+    MetaM Unit := do
+  let atSmtArray ← ofExcept (_root_.translateQuery query.context query.assumptions query.goal)
+  kernelChecks (.mkSimple s!"bridge_{name}") (mkForall `h .default proposition atSmtArray)
+    (mkLambda `h .default proposition (mkAppN (.bvar 0) smtArrayFields))
 
 end Core.LeanExport.Tests

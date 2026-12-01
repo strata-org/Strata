@@ -30,17 +30,19 @@ namespace Core.LeanExport
 /-! ## Printing
 
 The proposition is written out in full: every constant by its full name with `@`, every
-argument, universe level, instance and literal explicit, every binder with its type, and an
-instance binder (the `Nonempty` hypothesis the translator gives a declared sort) as one. Nothing
-is left for Lean to infer, so the text elaborates to the expression it was printed from, up
-to the names of binders (a binder is renamed when an enclosing binder or a constant has its
-name, and Lean names the hypothesis of an implication itself), and printing needs no Lean
-environment. A subterm that occurs more than once in a term and whose text is at least
-`shareThreshold` bytes long is written once and bound by a `let` without a type, as the
-solver's own format binds a shared term; unfolding those bindings gives the expression the
-text was printed from. Only identical subterms are bound together: two that differ in a
-binder's name are written separately. After `unfold vcProp`, Lean displays the goal in the
-usual notation.
+argument, universe level, instance and literal explicit, every binder with its type, an
+instance binder (a `Nonempty` hypothesis the translator gives a declared sort or the array theory)
+and an implicit binder (a type argument in the array theory's binders) as one, and a variable
+whose type starts with an implicit binder (`select` and `store`) with `@`, so that all its
+arguments are explicit. Nothing is left for Lean to infer, so the text elaborates to the
+expression it was printed from, up to the names of binders (a binder is renamed when an
+enclosing binder or a constant has its name, and Lean names the hypothesis of an implication
+itself), and printing needs no Lean environment. A subterm that occurs more than once in a
+term and whose text is at least `shareThreshold` bytes long is written once and bound by a
+`let` without a type, as the solver's own format binds a shared term; unfolding those bindings
+gives the expression the text was printed from. Only identical subterms are bound together: two
+that differ in a binder's name are written separately. After `unfold vcProp`, Lean displays the
+goal in the usual notation.
 
 Nothing here type-checks the proposition, which would need an environment as well. The
 translator builds a well-typed expression from a well-sorted query; an ill-sorted one gives a
@@ -63,6 +65,9 @@ private structure Binders where
   names : Lean.PersistentHashSet String := {}
   /-- The last suffix tried for a name that was already taken. -/
   suffixes : Lean.PersistentHashMap String Nat := {}
+  /-- The binders written with `@`: those whose type starts with an implicit binder
+  (`markExplicit`). -/
+  explicit : Lean.PersistentHashSet String := {}
 
 /-- The scope under one more binder. A premise binds nothing a body can name; it is entered
 with `none` and still counts as a binder. -/
@@ -98,6 +103,13 @@ private def Binders.bind (heads : Std.HashSet String) (scope : Binders) (n : Nam
   let name := s!"«{candidate}»"
   let scope := if renamed then { scope with suffixes := scope.suffixes.insert base i } else scope
   return (name, scope.enter name)
+
+/-- `scope`, in which the binder `name` of type `t` is written with `@` when `t` takes an implicit
+argument first. -/
+private def Binders.markExplicit (scope : Binders) (name : String) (t : Expr) : Binders :=
+  if t.consumeMData.binderInfo.isImplicit then
+    { scope with explicit := scope.explicit.insert name }
+  else scope
 
 private unsafe def addressImpl (e : Expr) : UInt64 :=
   let mixed := (ptrAddrUnsafe e).toUInt64 * 0x9E3779B97F4A7C15
@@ -230,7 +242,7 @@ private partial def argText (heads : Std.HashSet String) (limit : Nat) (scope : 
     (e : Expr) : StateT Sharing (Except String) (Text × Nat) :=
   match e with
   | .bvar i => match scope.binder? i with
-    | some name => pure (.leaf name, 1)
+    | some name => pure (.leaf (if scope.explicit.contains name then "@" ++ name else name), 1)
     | none => throw "Loose bound variable"
   | .const n ls => do
     let ls ← (ls.mapM levelText : Except String (List String))
@@ -266,10 +278,10 @@ private partial def argText (heads : Std.HashSet String) (limit : Nat) (scope : 
 private partial def compoundText (heads : Std.HashSet String) (limit : Nat) (scope : Binders)
     (e : Expr) : StateT Sharing (Except String) (Text × Nat) :=
   match e with
-  | .lam n t b _ => do
+  | .lam n type b _ => do
     let (x, inner) := scope.bind heads n
-    let (t, dt) ← argText heads limit scope t
-    let (b, db) ← bodyText heads limit inner b
+    let (t, dt) ← argText heads limit scope type
+    let (b, db) ← bodyText heads limit (inner.markExplicit x type) b
     fitting limit (.join #[.leaf s!"(fun ({x} : ", t, .leaf ") =>\n", b, .leaf ")"]) (max dt db + 1)
   | .forallE .. | .letE .. => do
     let (text, depth) ← bodyText heads limit scope e
@@ -337,30 +349,35 @@ private partial def bodyText (heads : Std.HashSet String) (limit : Nat) (scope :
   for i in [0:links.size] do
     let mut line : Text := default
     match links[i]! with
-    | .forallE n t _ binderInfo =>
-      let (t, d) ← termText heads limit scope t
+    | .forallE n type _ binderInfo =>
+      let (t, d) ← termText heads limit scope type
       depth := max depth d
       if binderInfo.isInstImplicit then
-        -- An instance binder, the translator's `Nonempty` hypothesis of a declared sort, is
-        -- written as one, so that it elaborates to the binder it was printed from.
+        -- An instance binder (the translator's `Nonempty` hypothesis of a declared sort, or the
+        -- array theory's `inst` and its two premises) is written as one, so that it elaborates
+        -- to the binder it was printed from.
         let (x, inner) := scope.bind heads n
         line := .join #[.leaf s!"∀ [{x} : ", t, .leaf "],"]
-        scope := inner
+        scope := inner.markExplicit x type
+      else if binderInfo.isImplicit then
+        let (x, inner) := scope.bind heads n
+        line := .join #[.leaf s!"∀ \{{x} : ", t, .leaf "},"]
+        scope := inner.markExplicit x type
       else if used[i]! then
         let (x, inner) := scope.bind heads n
         line := .join #[.leaf s!"∀ ({x} : ", t, .leaf "),"]
-        scope := inner
+        scope := inner.markExplicit x type
       else
         line := .join #[t, .leaf " →"]
         scope := scope.enter none
-    | .letE n t v _ nondep =>
+    | .letE n type v _ nondep =>
       let (x, inner) := scope.bind heads n
-      let (t, dt) ← termText heads limit scope t
+      let (t, dt) ← termText heads limit scope type
       let (v, dv) ← termText heads limit scope v
       depth := max depth (max dt dv)
       line := .join #[
         .leaf s!"{if nondep then "have" else "let"} {x} : ", t, .leaf " := ", v, .leaf ";"]
-      scope := inner
+      scope := inner.markExplicit x type
     | _ => continue
     lines := lines.push line
     bytes ← addBytes limit bytes line.bytes
@@ -424,8 +441,10 @@ private def largeProposition : Nat := 65536
 /-- The exported file: the proposition as a definition, and a theorem whose proof is left
 open. A proposition that nests deeper than Lean's default recursion limit allows gets a
 higher limit, for the whole file. The header's answer is that of the run that writes the
-file. -/
-private def fileText (label answer proposition : String) (depth : Nat) : String :=
+file. When the proposition binds the array theory (`arrays`), five more lines of the header say
+what it quantifies over, and that the solver's `unsat` does not mean that it holds. -/
+private def fileText (label answer proposition : String) (depth : Nat) (arrays : Bool) :
+    String :=
   let label := label.map fun c => if c == '\n' || c == '\r' then ' ' else c
   let limit := 8 * depth + 256
   let recursion := if limit ≤ defaultRecursionLimit then ""
@@ -434,6 +453,12 @@ private def fileText (label answer proposition : String) (depth : Nat) : String 
   -- as a definition and as the statement of the theorem.
   let patience := if proposition.utf8ByteSize ≤ largeProposition then ""
     else "set_option maxHeartbeats 0 in\n"
+  let arrayLines := if !arrays then "" else
+    "-- The query has SMT arrays: `vcProp` quantifies over every `Arr`, `select` and `store` that\n\
+     -- satisfy the laws of SMT-LIB's ArraysEx (read over write at the same index and at another\n\
+     -- index, extensionality), with an array type that is not empty when its index and value\n\
+     -- types are not. A solver can have arrays that these laws do not give (z3 has constant\n\
+     -- arrays), so its answer `unsat` does not mean that `vcProp` holds.\n"
   s!"-- Strata verification condition: {label}\n\
      -- Solver's answer: {answer}\n\
      -- `vcProp` is Strata's translation to Lean of the query it builds for the solver for this\n\
@@ -446,6 +471,7 @@ private def fileText (label answer proposition : String) (depth : Nat) : String 
      -- `unfold vcProp` the goal is displayed in the usual notation. Definitions are `have`\n\
      -- bindings, and a long subterm that occurs several times in a term is bound once by a\n\
      -- `let`; `dsimp only` unfolds both into the goal, which some tactics (`omega`) need.\n\
+     {arrayLines}\
      {recursion}\
      {patience}\
      set_option linter.unusedVariables false in\n\
@@ -504,9 +530,12 @@ def ExportConfig.exportValidity (config : ExportConfig) (answer : Answer)
   let report (event : Event) : IO Unit := try config.observe event catch _ => pure ()
   let rendered ← (do
     match prepareClosed context assumptions goal definitions declarations with
-    | .ok query => IO.ofExcept (render config.maxFileBytes query.validity)
-    | .error message => throw <| .userError (← message.toString) : IO (String × Nat)).toBaseIO
-  let .ok (proposition, depth) := rendered
+    | .ok query =>
+      let (proposition, depth) ← IO.ofExcept (render config.maxFileBytes query.validity)
+      pure (proposition, depth, _root_.Translate.bindsArrayTheory query.validity)
+    | .error message => throw <| .userError (← message.toString) :
+      IO (String × Nat × Bool)).toBaseIO
+  let .ok (proposition, depth, arrays) := rendered
     | if let .error error := rendered then
         report { label, stage := .preparationFailure, diagnostic := toString error }
   let outcome ← (do
@@ -520,7 +549,7 @@ def ExportConfig.exportValidity (config : ExportConfig) (answer : Answer)
     let serial ← stagedFiles.modifyGet fun n => (n, n + 1)
     let staged := config.directory /
       s!".{name}.{← IO.Process.getPID}_{serial}_{← IO.monoNanosNow}.tmp"
-    let text := fileText label answer.text proposition depth
+    let text := fileText label answer.text proposition depth arrays
     let discardStaged : IO Unit := try IO.FS.removeFile staged catch _ => pure ()
     -- A file of that name that exists is another writer's, and stays.
     unless ← writeNew staged text do
