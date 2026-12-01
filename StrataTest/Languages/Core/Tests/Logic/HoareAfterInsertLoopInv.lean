@@ -188,7 +188,7 @@ private def tgtLoop : Core.Statements :=
 
 /-- The run of the Core pass on the program, from the empty transformation state. -/
 private def countRun :=
-  Core.insertLoopInvariantAsserts countPgmAST Core.Transform.CoreTransformState.emp
+  Core.insertLoopInvariantAsserts countPgmAST {} Core.Transform.CoreTransformState.emp
 
 /-- The program the Core pass returns. -/
 private def countOut : Core.Program := match countRun.1 with

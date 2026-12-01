@@ -656,4 +656,181 @@ covered: true
 #eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
   (Core.getProgram symClashPgm).fst
 
+/-- The warnings, the recorded prefixes (sorted) and the program after the phases `phases`. -/
+def runPhasesShow (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  match ← (Core.runTransforms p phases).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
+    IO.println (toString (Std.format p'))
+
+/-- A parameter named like the first variable common subexpression elimination generates. -/
+def cseClashPgm :=
+#strata
+program Core;
+procedure P(x : int, $__cse.0 : int, out r : int) {
+  assert [a]: int.add(int.add(x, 1), int.add(x, 1)) == $__cse.0;
+};
+#end
+
+-- Common subexpression elimination warns and numbers its variables past the program's
+-- `$__cse.0`, so `int.add(x, 1)` becomes `$__cse.1` and the parameter is not captured.
+/--
+info: [warning] commonSubexprElim: the program uses names starting with '$__cse', which overlaps the prefixes '$__cse.' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__cse, $__cse.])
+program Core;
+
+procedure P (x : int, $__cse.0 : int, out r : int)
+{
+  var $__cse.1 : int := int.add(x, 1);
+  assert [a]: int.add($__cse.1, $__cse.1) == $__cse.0;
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.commonSubexprElimPhase]
+  (Core.getProgram cseClashPgm).fst
+
+/-- A variable named like the first guard nondeterminism elimination generates. -/
+def nondetClashPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  var $__ndelim_ite$_0 : bool := true;
+  if * { r := 1; } else { r := 2; }
+  assert [kept]: $__ndelim_ite$_0;
+};
+#end
+
+-- Nondeterminism elimination warns and numbers its guards past the program's
+-- `$__ndelim_ite$_0`, so the guard is `$__ndelim_ite$_1` and the variable keeps its value.
+/--
+info: [warning] nondetElim: the program uses names starting with '$__ndelim', which overlaps the prefixes '$__ndelim_ite$', '$__ndelim_loop$' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__ndelim, $__ndelim_ite$, $__ndelim_loop$])
+program Core;
+
+procedure P (n : int, out r : int)
+{
+  var $__ndelim_ite$_0 : bool := true;
+  var $__ndelim_ite$_1 : bool;
+  if ($__ndelim_ite$_1) {
+    r := 1;
+  } else {
+    r := 2;
+  }
+  assert [kept]: $__ndelim_ite$_0;
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.NondetElim.nondetElimPipelinePhase]
+  (Core.getProgram nondetClashPgm).fst
+
+/-- `nondetClashPgm` with an assertion that fails on one branch of the choice. -/
+def nondetClashFailPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  var $__ndelim_ite$_0 : bool := true;
+  if * { r := 1; } else { r := 2; }
+  assert [one]: r == 1;
+};
+#end
+
+-- Counterexample lifting confirms the failure through nondeterminism elimination, which numbered
+-- the guard from 1 here: its back-link reads the number the phase numbered from
+-- (`nondetLinkStart`).
+/--
+info:
+Obligation: one
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify nondetClashFailPgm
+  (options := { Core.VerifyOptions.quiet with celMode := some .gating })
+
+/-- A variable named like the measure snapshot of the first loop the insertion of loop
+    invariant checks numbers. -/
+def measureClashPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  var $__loop_measure_loop_0 : int := 7;
+  r := n;
+  while (int.gt(r, 0))
+    decreases r
+  { r := int.sub(r, 1); }
+  assert [kept]: $__loop_measure_loop_0 == 7;
+};
+#end
+
+-- The insertion of loop invariant checks warns and numbers the loop `loop_1`, skipping the
+-- program's `$__loop_measure_loop_0`, so the snapshot does not capture the variable.
+/--
+info: [warning] insertLoopInvariantAsserts: the program uses names starting with '$__loop', which overlaps the prefixes '$__loop_measure_' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__insertLoopInvAssume_, $__loop, $__loop_measure_])
+program Core;
+
+procedure P (n : int, out r : int)
+{
+  var $__loop_measure_loop_0 : int := 7;
+  r := n;
+  while (int.gt(r, 0))
+  {
+    var $__loop_measure_loop_1 : int := r;
+    assert [insertLoopInvAssert_measure_lb_loop_1]: !(int.lt($__loop_measure_loop_1, 0));
+    r := int.sub(r, 1);
+    assert [insertLoopInvAssert_measure_decrease_loop_1]: int.lt(r, $__loop_measure_loop_1);
+  }
+  assume [$__insertLoopInvAssume_exit_not_guard_loop_1]: !(int.gt(r, 0));
+  assert [kept]: $__loop_measure_loop_0 == 7;
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet,
+  Core.insertLoopInvariantAssertsPipelinePhase] (Core.getProgram measureClashPgm).fst
+
+/-- A block labeled like a block loop elimination generates for the first loop it numbers. -/
+def loopElimClashPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  r := n;
+  $__loopElim_havoc_loop_0: { r := r; }
+  while (int.gt(r, 0)) { r := int.sub(r, 1); }
+};
+#end
+
+-- Loop elimination warns and numbers the loop `loop_1`, so its blocks do not duplicate the
+-- program's label `$__loopElim_havoc_loop_0`.
+/--
+info: [warning] loopElim: the program uses names starting with '$__loopElim', which overlaps the prefixes '$__loopElim' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__loopElim, $__loopElimAssume_])
+program Core;
+
+procedure P (n : int, out r : int)
+{
+  r := n;
+  $__loopElim_havoc_loop_0: {
+    r := r;
+  }
+  if (int.gt(r, 0)) {
+    $__loopElim_arbitrary_iter_facts_loop_1: {
+      $__loopElim_havoc_loop_1: {
+        havoc r;
+      }
+      assume [$__loopElimAssume_guard_loop_1]: int.gt(r, 0);
+      r := int.sub(r, 1);
+    }
+    $__loopElim_havoc_loop_1: {
+      havoc r;
+    }
+    assume [$__loopElimAssume_not_guard_loop_1]: !(int.gt(r, 0));
+  }
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.loopElimPipelinePhase]
+  (Core.getProgram loopElimClashPgm).fst
+
 end Strata.UsedIdentPrefixesTests

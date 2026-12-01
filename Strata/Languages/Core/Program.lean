@@ -280,6 +280,22 @@ def Program.procSigTyNames (P : Program) : List String :=
 def namesWithPrefix (names : List String) (pfx : String) : Std.HashSet String :=
   Std.HashSet.ofList (names.filter (·.startsWith pfx))
 
+/-- What follows `pfx` in each name of `names` that starts with one of `pfxs`: the suffixes a
+    pass that names things `pfx ++ suffix` must not draw. -/
+def suffixesAfter (names pfxs : List String) : Std.HashSet String :=
+  names.foldl (init := {}) fun acc n =>
+    pfxs.foldl (init := acc) fun acc pfx =>
+      if n.startsWith pfx then acc.insert (n.drop pfx.length).toString else acc
+
+/-- One past the largest number `k` such that some `pfx ++ toString k` with `pfx` in `pfxs` is a
+    name of `names`, or 0: the first number from which a pass naming things `pfx ++ toString k`
+    draws no name of `names`. -/
+def numberAfter (names pfxs : List String) : Nat :=
+  (suffixesAfter names pfxs).fold (init := 0) fun n s =>
+    match s.toNat? with
+    | some k => max n (k + 1)
+    | none => n
+
 /-- The names of the types the program declares, at the top level or inside a procedure body,
     that start with `pfx`: the names a pass that names types with `pfx` must avoid. -/
 def Program.typeNamesWithPrefix (p : Program) (pfx : String) : Std.HashSet String :=

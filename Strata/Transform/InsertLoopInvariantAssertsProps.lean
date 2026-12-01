@@ -1419,7 +1419,10 @@ over its unchanged body (`Stmt.invChecked`), numbered by the name it draws from 
 and nothing else; the generator never draws a name twice.  So a pass of
 `runStmtsRec insertInvariantAsserts` inserts the checks of some loops, numbered by names not
 drawn before (`BlockRelStep`), and the iteration `insertLoopInvariantAsserts` the checks of all
-loops of every procedure body (`insertLoopInvariantAsserts_blockRel`). -/
+loops of every procedure body (`insertLoopInvariantAsserts_blockRel`). Each holds whichever loop
+numbers `taken` the pass avoids. -/
+
+variable {taken : Std.HashSet String}
 
 /-- The snapshot variable `x` is that of a name the generator state `γ` has drawn. -/
 private def Drawn (γ : CoreGenState) (x : Expression.Ident) : Prop :=
@@ -1442,30 +1445,25 @@ private theorem GenLe.drawn {γ γ' : CoreGenState} (h : GenLe γ γ') {x : Expr
     (hx : Drawn γ x) : Drawn γ' x :=
   have ⟨n, hn, he⟩ := hx; ⟨n, h.2 _ hn, he⟩
 
-/-- Drawing a name from a well-formed generator state draws one it has not drawn before, and
-    extends it. -/
+/-- Drawing a name avoiding `taken` extends the generator state, and from a well-formed state
+    draws one it has not drawn before. -/
 private theorem gen_fresh {γ γ' : CoreGenState} {n : String}
-    (h : CoreGenState.gen ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ')) :
-    GenLe γ γ' ∧ (⟨n, ()⟩ : CoreIdent) ∈ γ'.generated ∧
-      (γ.WF → (⟨n, ()⟩ : CoreIdent) ∉ γ.generated) := by
-  have hg : γ'.generated = ⟨n, ()⟩ :: γ.generated := by
-    simp only [CoreGenState.gen, Prod.mk.injEq] at h
-    rw [← h.2, ← h.1]
-  refine ⟨⟨fun hwf => CoreGenState.WFMono' hwf h, fun x hx => by rw [hg]; exact .tail _ hx⟩,
-    by rw [hg]; exact .head _, fun hwf => ?_⟩
-  have hwf' := CoreGenState.WFMono' hwf h
-  unfold CoreGenState.WF at hwf'
-  rw [hg] at hwf'
-  exact (List.nodup_cons.1 hwf'.2.2).1
+    (h : CoreGenState.genAvoiding taken ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ')) :
+    GenLe γ γ' ∧ (γ.WF → (⟨n, ()⟩ : CoreIdent) ∈ γ'.generated) ∧
+      (γ.WF → (⟨n, ()⟩ : CoreIdent) ∉ γ.generated) :=
+  ⟨⟨fun hwf => (CoreGenState.genAvoiding_spec taken _ hwf h).1,
+      fun _ hx => CoreGenState.genAvoiding_generated taken _ h hx⟩,
+    fun hwf => (CoreGenState.genAvoiding_spec taken _ hwf h).2.1,
+    fun hwf => (CoreGenState.genAvoiding_spec taken _ hwf h).2.2.1⟩
 
 /-- What `insertInvariantAsserts` returns on a statement `s`: for a loop carrying invariants or
     a measure, its checked form over its unchanged body, numbered by the name it draws; nothing
     when `s` is not such a loop, the generator state unchanged. -/
 private theorem insertInvariantAsserts_post (s : Statement) (γ : CoreGenState) :
-    Transform.PostGen (· = γ) (insertInvariantAsserts s) fun o γ' => match o with
+    Transform.PostGen (· = γ) (insertInvariantAsserts taken s) fun o γ' => match o with
       | some ss => ∃ g m inv bss md n, s = .loop g m inv bss md ∧ ¬ (inv = [] ∧ m = none) ∧
           ss = Stmt.invChecked n g m inv bss md ∧
-          CoreGenState.gen ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ')
+          CoreGenState.genAvoiding taken ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ')
       | none => (∀ g m inv bss md, s = .loop g m inv bss md → inv = [] ∧ m = none) ∧
           γ' = γ := by
   unfold insertInvariantAsserts
@@ -1479,13 +1477,13 @@ private theorem insertInvariantAsserts_post (s : Statement) (γ : CoreGenState) 
         cases he; exact hb, h⟩
     · rename_i hb
       refine Transform.PostGen.bind (Q₁ := fun n γ' =>
-        CoreGenState.gen ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ'))
+        CoreGenState.genAvoiding taken ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ'))
         (fun σ a σ' hσ hr => by
           obtain ⟨rfl, rfl⟩ := Transform.ok_pair_inj (show (Except.ok _, _) = _ from hr)
           subst hσ
           rfl) fun n => ?_
       refine Transform.PostGen.bind (Q₁ := fun _ γ' =>
-          CoreGenState.gen ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ'))
+          CoreGenState.genAvoiding taken ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ'))
         (Transform.PostGen.modify (by intro; rfl) fun _ h => h) fun _ =>
         Transform.PostGen.pure fun _ h => ⟨g, m, inv, bss, md, n, rfl, fun ⟨h₁, h₂⟩ => hb (by
           simp [h₁, h₂]), rfl, h⟩
@@ -1516,7 +1514,7 @@ private theorem PassPost.widen {ss : List Statement} {γ₀ γ γ' γ₁ : CoreG
     checks of some of its loops, numbered by names it draws (`PassPost`). -/
 private theorem runStmtsRec_insert_aux : ∀ (fuel : Nat) (ss : List Statement) (γ : CoreGenState),
     sizeOf ss < fuel →
-    Transform.PostGen (· = γ) (Transform.runStmtsRec insertInvariantAsserts ss) fun r γ' =>
+    Transform.PostGen (· = γ) (Transform.runStmtsRec (insertInvariantAsserts taken) ss) fun r γ' =>
       GenLe γ γ' ∧ PassPost ss γ r γ'
   | 0, _, _, h => absurd h (Nat.not_lt_zero _)
   | _ + 1, [], γ, _ => by
@@ -1545,7 +1543,7 @@ private theorem runStmtsRec_insert_aux : ∀ (fuel : Nat) (ss : List Statement) 
           | some _ =>
             simp only [measureVars, List.mem_singleton] at hx
             subst hx
-            exact ⟨fun ⟨k, hk, he⟩ => hfresh hwf (measureIdent_inj _ _ he ▸ hk), n, hmem, rfl⟩
+            exact ⟨fun ⟨k, hk, he⟩ => hfresh hwf (measureIdent_inj _ _ he ▸ hk), n, hmem hwf, rfl⟩
         all_goals
           have hcl : ¬ (inv.isEmpty && m.isNone) = Bool.true := fun h => hc (by
             simpa [Bool.and_eq_true, List.isEmpty_iff, Option.isNone_iff_eq_none] using h)
@@ -1612,7 +1610,7 @@ private theorem runStmtsRec_insert_aux : ∀ (fuel : Nat) (ss : List Statement) 
 /-- One pass of `runStmtsRec insertInvariantAsserts` inserts the checks of some loops of a list,
     numbered by names it draws (`PassPost`). -/
 private theorem runStmtsRec_insert (ss : List Statement) (γ : CoreGenState) :
-    Transform.PostGen (· = γ) (Transform.runStmtsRec insertInvariantAsserts ss) fun r γ' =>
+    Transform.PostGen (· = γ) (Transform.runStmtsRec (insertInvariantAsserts taken) ss) fun r γ' =>
       GenLe γ γ' ∧ PassPost ss γ r γ' :=
   runStmtsRec_insert_aux _ ss γ (Nat.lt_succ_self _)
 
@@ -1762,7 +1760,7 @@ private theorem rel₂_declStep_iter {γ γ' : CoreGenState} (hwf : γ.WF) (hle 
     none when it reports none. -/
 private theorem runProgram_insert (p q : Program) :
     Transform.PostGen (IterInv p q)
-      (Transform.runProgram insertInvariantAsserts q (cfgCmd := some fun _ => pure none))
+      (Transform.runProgram (insertInvariantAsserts taken) q (cfgCmd := some fun _ => pure none))
       fun r γ' => IterInv p r.2 γ' ∧ (r.1 = Bool.true → numChecked r.2 < numChecked q) ∧
         (r.1 = Bool.false → numChecked r.2 = 0) := by
   refine Transform.PostGen.of_forall fun γ ⟨hwf, hrel⟩ => ?_
@@ -1810,7 +1808,7 @@ private theorem declBodyRel_blockRel {D : Expression.Ident → Prop} {p p' : Pro
     bound the Core pass iterates to, no loop carrying invariants or a measure is left. -/
 theorem insertLoopInvariantAsserts_blockRel {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p σ = (.ok (c, p'), σ')) :
+    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ')) :
     List.Rel₂ (fun d d' => match d with
       | .proc proc md => match proc.body with
         | .structured ss o =>
@@ -1842,7 +1840,7 @@ theorem insertLoopInvariantAsserts_blockRel {p p' : Program} {c : Bool}
     `p'`, a body `ss'` that is `ss` with the checks of its loops inserted. -/
 theorem insertLoopInvariantAsserts_body_blockRel {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p σ = (.ok (c, p'), σ'))
+    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧

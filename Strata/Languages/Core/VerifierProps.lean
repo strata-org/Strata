@@ -102,10 +102,14 @@ private theorem tyArgsExactBackLink_preserves (π : String → Option Procedure)
     BackLinkPreserves π target T (exactBackLink name (ExactCert.ofCallTyArgs π T)) :=
   exactBackLink_backLinkPreserves π target name _ rfl
 
-/-- The `nondetElim` back-link is the exact link of `nondetElimCert`. -/
-private theorem nondetElimCexLink_eq (phase : PipelinePhase) :
-    nondetElimCexLink phase = exactCexLink phase "nondetElim" fun π => nondetElimCert π π := by
-  simp only [nondetElimCexLink, exactCexLink, nondetElimCertWith_eq]
+/-- The `nondetElim` back-link between `input` and `output` is the exact link of `nondetElimCert`
+    at the number the guards were numbered from (`nondetLinkStart`). -/
+private theorem nondetElimCexLink_build (phase : PipelinePhase) (input output : Program) :
+    (nondetElimCexLink phase).buildBackLink input output =
+      .linked fun t _ π => exactTargetBackLink π "nondetElim"
+        (nondetElimCert (nondetLinkStart input output) π π) t := by
+  simp only [nondetElimCexLink, nondetElimCertWith_eq]
+  rfl
 
 /-- `insBuildWith` is `insBuild`, whatever the facts. -/
 private theorem insBuildWith_eq (name : String) (ext : String → Bool) (facts : Option
@@ -852,10 +856,10 @@ private theorem termCheckCexLink_linkPreservesAt (phase : PipelinePhase)
     mapped by `Block.nondetElim`. -/
 private theorem nondetElimCexLink_linkPreservesAt (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) {a b : List Statement}
-    (hab : a ≠ [] → b = Block.nondetElim a) :
+    (hab : a ≠ [] → b = Block.nondetElim a (nondetLinkStart input output)) :
     LinkPreservesAt π (((nondetElimCexLink phase).buildBackLink input output).withPrograms
-      input output) a b := nondetElimCexLink_eq phase ▸
-  cel_lpRw fun t _ => cel_exT π _ _ (nondetElimExactBackLink_preserves π)
+      input output) a b := nondetElimCexLink_build phase input output ▸
+  cel_lpRw fun t _ => cel_exT π _ _ (fun tgt => nondetElimExactBackLink_preserves π tgt _)
     (by grind [unitStep_eq_some, nondetElimUnit]) t
 
 end LinkValidity
@@ -893,7 +897,8 @@ theorem termCheckCexLink_linkPreservesAtT (phase : PipelinePhase)
 theorem nondetElimCexLink_linkPreservesAtT (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
     {a b : List Statement}
-    (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] → b = Block.nondetElim a) :
+    (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] →
+      b = Block.nondetElim a (nondetLinkStart input output)) :
     LinkPreservesAtT π (((nondetElimCexLink phase).buildBackLink input output).withPrograms
       input output) t n a b := by
   rcases t with _ | _ | _ | id
@@ -977,6 +982,48 @@ private theorem level_termCheck (π : String → Option Procedure) (r next : Pha
   · simp only [PhaseRecord.link, hr]
     exact termCheckCexLink_linkPreservesAtT _ π _ _ t n hab
 
+/-- The number the `nondetElim` back-link numbers the guards from (`nondetLinkStart`) gives every
+    unit of a run's output from the unit of its input: the phase numbers from 0 or from
+    `NondetElim.startAvoiding`, and the link takes 0 exactly when 0 gives every output unit. -/
+private theorem nondetElimPhase_unitNamed_linkStart {p p' : Program}
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') (m : String) :
+    p'.decls.findSome? (Decl.unitNamed m) =
+      (p.decls.findSome? (Decl.unitNamed m)).map
+        (Block.nondetElim · (nondetLinkStart p p')) := by
+  obtain ⟨start, hs, hunit⟩ := nondetElimPhase_unitNamed hp
+  -- Every input unit, read from `ProgramUnits.of`, is mapped to its output unit at `start`.
+  have hpair : ∀ n sIn, (n, sIn) ∈ (ProgramUnits.of p).units.toList →
+      (ProgramUnits.of p').units.getD n [] = Block.nondetElim sIn start := by
+    intro n sIn hmem
+    rw [Std.HashMap.mem_toList_iff_getElem?_eq_some, ProgramUnits.of_units_getElem?] at hmem
+    rw [Std.HashMap.getD_eq_getD_getElem?, ProgramUnits.of_units_getElem?, hunit n, hmem]
+    rfl
+  have hk : nondetLinkStart p p' =
+      if (ProgramUnits.of p).units.toList.all (fun (n, sIn) =>
+        (ProgramUnits.of p').units.getD n [] == Block.nondetElim sIn 0) then 0
+      else NondetElim.startAvoiding p := rfl
+  rw [hk]
+  split
+  · rename_i hall
+    -- The link takes 0: 0 gives every output unit.
+    rw [hunit m]
+    cases hin : p.decls.findSome? (Decl.unitNamed m) with
+    | none => rfl
+    | some sIn =>
+      have hmem : (m, sIn) ∈ (ProgramUnits.of p).units.toList := by
+        rw [Std.HashMap.mem_toList_iff_getElem?_eq_some, ProgramUnits.of_units_getElem?, hin]
+      have h0 := List.all_eq_true.1 hall _ hmem
+      simp only [beq_iff_eq] at h0
+      simp only [Option.map_some, Option.some.injEq]
+      rw [← h0, hpair m sIn hmem]
+  · rename_i hall
+    -- The link does not take 0, so 0 does not give every output unit, and the phase numbered
+    -- from `NondetElim.startAvoiding`.
+    rcases hs with rfl | rfl
+    · exact absurd (List.all_eq_true.2 fun ⟨n, sIn⟩ hmem => by
+        simpa using hpair n sIn hmem) hall
+    · exact hunit m
+
 /-- The `nondetElim` level is valid for the lifted target. -/
 private theorem level_nondetElim (π : String → Option Procedure) (r next : PhaseRecord)
     (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
@@ -991,7 +1038,8 @@ private theorem level_nondetElim (π : String → Option Procedure) (r next : Ph
       ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
       ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
   obtain ⟨build, su, up, hnext, hup⟩ := hn
-  refine levelOKT_of_stable π r next Block.nondetElim (fun m _ _ => nondetElimPhase_unitNamed hP m)
+  refine levelOKT_of_stable π r next (Block.nondetElim · (nondetLinkStart r.input r.output))
+    (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
     (fun m hI hO => ?_) (fun _ _ _ _ h => by rw [hr] at h; cases h)
     (PhaseRecord.sourceUnit_nil_of hr fun _ _ => ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain
     build su up hnext (hsu _ _ _ hnext) hup rest target procName0 last
@@ -1030,7 +1078,8 @@ private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
     exact hnd id rfl
   simp only [← hchain] at hnd hne ⊢
   rw [sourceUnitFor_fst _ _ _ hd1, sourceUnitFor_snd _ _ hd1]
-  exact sourceUnitFor_stable Block.nondetElim (fun m _ _ => nondetElimPhase_unitNamed hP m)
+  exact sourceUnitFor_stable (Block.nondetElim · (nondetLinkStart r.input r.output))
+    (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
     (fun m hI hO => by simp [nondetElimPhase_hasProc hP, hI] at hO) _ hnd _ hne
 
 /-- Close a level whose wiring is valid at every pair for every target. -/

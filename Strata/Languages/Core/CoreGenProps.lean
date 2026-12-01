@@ -17,7 +17,8 @@ open Core Lambda
 
   Well-formedness of `CoreGenState` is preserved by `CoreGenState.gen` and holds of
   `CoreGenState.emp`, which makes `CoreGenState` a `LabelGen.WFLabelGen`. `genAvoiding_spec`
-  states that a name from `genAvoiding` is new and not in `taken`, and the state stays well formed.
+  states that a name from `genAvoiding` is new and not in `taken`, and the state stays well formed;
+  `genAvoiding_generated` that it keeps the names generated before.
 -/
 
 namespace Core
@@ -186,6 +187,30 @@ theorem CoreGenState.genAvoiding_spec (taken : Std.HashSet String) (pf : CoreIde
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
       obtain ⟨hwf', hmem, hfresh, hsub, hform⟩ := CoreGenState.gen_draw hwf hg
       exact ⟨hwf', hmem, hfresh, hsub, hnotTaken, hform⟩
+
+/-- `genAvoiding` keeps every name generated before, whether or not the state is well formed. -/
+theorem CoreGenState.genAvoiding_generated (taken : Std.HashSet String) (pf : CoreIdent)
+    {γ γ' : CoreGenState} {n : CoreIdent}
+    (h : CoreGenState.genAvoiding taken pf γ = (n, γ')) : γ.generated ⊆ γ'.generated := by
+  unfold CoreGenState.genAvoiding at h
+  generalize taken.size = fuel at h
+  induction fuel generalizing γ with
+  | zero =>
+    simp only [CoreGenState.genAvoiding.go, CoreGenState.gen] at h
+    cases h
+    exact fun x hx => List.mem_cons_of_mem _ hx
+  | succ fuel ih =>
+    simp only [CoreGenState.genAvoiding.go, bind, StateT.bind, pure] at h
+    generalize hg : CoreGenState.gen pf γ = r at h
+    obtain ⟨n1, γ1⟩ := r
+    have hsub1 : γ.generated ⊆ γ1.generated := by
+      simp only [CoreGenState.gen] at hg
+      cases hg
+      exact fun x hx => List.mem_cons_of_mem _ hx
+    split at h
+    · exact fun x hx => ih h (hsub1 hx)
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+      exact hsub1
 
 end
 end Core

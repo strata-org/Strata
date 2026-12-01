@@ -65,6 +65,10 @@ public section
 
 variable (π : String → Option Procedure)
 
+/-! The results below hold whichever loop numbers `taken` the pass avoids. -/
+
+variable {taken : Std.HashSet String}
+
 /-- Evaluation to `true` gives the same truth value to conditions with the same value. -/
 theorem evalInterp_stableUnder (allowed : Expression.Factory → Prop) :
     (evalInterp : ConditionInterp Expression).StableUnder (EventArg.SameValue allowed) := by
@@ -84,7 +88,7 @@ theorem overapproximatesTraces_coreProgram (base : InitEnvWFParams)
       ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
     {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hgen : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p σ = (.ok (c, p'), σ'))
+    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
@@ -115,7 +119,7 @@ theorem assertValid_coreProgram (base : InitEnvWFParams)
       ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
     {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hgen : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p σ = (.ok (c, p'), σ'))
+    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
@@ -144,7 +148,7 @@ theorem triple_coreProgram (base : InitEnvWFParams)
       ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
     {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hgen : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p σ = (.ok (c, p'), σ'))
+    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
     (hnc : Statements.noCalls ss = Bool.true) :
@@ -171,7 +175,7 @@ theorem validOnTracesVerifier_coreProgram (base : InitEnvWFParams)
       ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
     {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hgen : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p σ = (.ok (c, p'), σ'))
+    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
     (hnc : Statements.noCalls ss = Bool.true) :

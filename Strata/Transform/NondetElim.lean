@@ -47,6 +47,14 @@ elimination. -/
   ∃ pfx ∈ prefixesReserved,
     ∃ state, name = (StringGenState.gen pfx state).1
 
+/-- The generator state that numbers the guards from `start`: the empty state for `start = 0`,
+    and otherwise one that has generated nothing yet, with its counter at `start`. The `0` case
+    is `StringGenState.emp` itself, so that `Block.nondetElim ss` with the default `start = 0` is
+    definitionally the pass from the empty state. -/
+@[expose] def startState : Nat → StringGenState
+  | 0 => StringGenState.emp
+  | n + 1 => { cs := { counter := n + 1 }, generated := [] }
+
 /-! Although this pass is generic over the command type, its correctness proofs
 (`NondetElimCorrect.lean`) are specialized to the base command `Cmd P`. -/
 
@@ -106,12 +114,13 @@ and concatenating the resulting lists. -/
   termination_by sizeOf ss
 end
 
-/-- Pure top-level wrapper: run the monadic pass from the empty `StringGenState`
-and discard the final state. -/
+/-- Pure top-level wrapper: run the monadic pass numbering the guards from `start`
+(`NondetElim.startState`; by default from the empty `StringGenState`) and discard the final
+state. -/
 @[expose] def Block.nondetElim {P : PureExpr} {CmdT : Type}
     [HasIdent P] [HasFvar P] [HasBool P] [HasInit P CmdT] [HasHavoc P CmdT]
-    (ss : List (Stmt P CmdT)) : List (Stmt P CmdT) :=
-  (Block.nondetElimM ss StringGenState.emp).1
+    (ss : List (Stmt P CmdT)) (start : Nat := 0) : List (Stmt P CmdT) :=
+  (Block.nondetElimM ss (NondetElim.startState start)).1
 
 end Imperative
 
@@ -127,21 +136,27 @@ open Imperative Lambda
 /-- Rewrite one declaration for nondeterminism elimination. Non-procedure
 declarations, CFG procedure bodies and abstract procedures pass through unchanged: a CFG branch
 condition is deterministic, and an abstract procedure has no body. -/
-def nondetElimDecl (d : Decl) : Except Strata.Message (Decl × Bool) :=
+def nondetElimDecl (start : Nat) (d : Decl) : Except Strata.Message (Decl × Bool) :=
   match d with
   | .proc proc md =>
     match proc.body with
     | .structured ss o =>
-      let ss' := Block.nondetElim ss
+      let ss' := Block.nondetElim ss start
       pure (Decl.proc { proc with body := .structured ss' o } md, ss' != ss)
     | .cfg _ _ | .abstract => pure (d, false)
   | _ => pure (d, false)
 
-/-- Nondet-elimination pass for Core: `nondetElimDecl` on every declaration. The returned flag
-is true exactly when at least one body changes. -/
-def nondetElim (p : Program) : Transform.CoreTransformM (Bool × Program) := do
-  let results ← liftExcept (p.decls.mapM nondetElimDecl)
+/-- Nondet-elimination pass for Core: `nondetElimDecl` on every declaration, numbering the
+guards of each body from `start`. The returned flag is true exactly when at least one body
+changes. -/
+def nondetElim (p : Program) (start : Nat := 0) : Transform.CoreTransformM (Bool × Program) := do
+  let results ← liftExcept (p.decls.mapM (nondetElimDecl start))
   return (results.any (·.2), { decls := results.map (·.1) })
+
+/-- The number the phase numbers the guards from when the program may use the guard prefixes:
+past the program's own guard numbers. -/
+def startAvoiding (p : Program) : Nat :=
+  numberAfter p.internalNames (Imperative.NondetElim.prefixesReserved.map (· ++ "_"))
 
 /-- Nondet-elimination pipeline phase. Model-preserving: havoc'ing a fresh
     boolean and branching on it realizes exactly the nondeterministic choice it
@@ -152,13 +167,15 @@ def nondetElim (p : Program) : Transform.CoreTransformM (Bool × Program) := do
 def nondetElimPipelinePhase : PipelinePhase :=
   -- `staticSingleAssignment` is not claimed because the loop case `havoc`s the
   -- fresh boolean at the end of the body.
-  -- TODO: the guards are numbered from 0 without looking at the program's names, so a program
-  -- variable named like a guard (`Imperative.NondetElim.prefixesReserved`) is captured. When the
-  -- program may use the guard prefixes (`Program.identPrefixesFree`), the guards must be
-  -- generated freshly.
+  -- The guards are numbered from 0 when no name of the program may start with a guard prefix
+  -- (`Imperative.NondetElim.prefixesReserved`), and otherwise past the program's own guard
+  -- numbers (`startAvoiding`), so a guard never captures a variable of the program. The
+  -- prefixes are recorded when the run changed a body.
   modelPreservingPipelinePhase "nondetElim" (maintainsIdentPrefixes := true)
-    (fun p => Transform.recordIdentPrefixes Imperative.NondetElim.prefixesReserved p
-      (nondetElim p))
+    (fun p => Transform.withClaimedPrefixes "nondetElim" Imperative.NondetElim.prefixesReserved p
+      (fun free => nondetElim p (if free then 0 else startAvoiding p))
+      (recorded := fun changed _ =>
+        if changed then Imperative.NondetElim.prefixesReserved else []))
     (requires := factSet![.noCalls, .typeAnnotated])
     (establishes := factSet![.noNondetGuards])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,

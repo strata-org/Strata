@@ -27,7 +27,9 @@ Key results:
 * `composeRuntimeBackLinks_eq_foldl` — `composeRuntimeBackLinks` is its fold, the form a proof
   about the composition rewrites with;
 * `composeRuntimeBackLinksLogged_outcome` — the logged composition of runtime back-links
-  lifts to the outcome of `composeRuntimeBackLinks`.
+  lifts to the outcome of `composeRuntimeBackLinks`;
+* `ProgramUnits.of_units_getElem?` — `(ProgramUnits.of p).units[n]?` is the unit of the first
+  structured procedure of `p` named `n`.
 
 What the facts themselves mean on a program lives in
 `ProgramFactProps.lean` and `ProgramFactSetProps.lean`, which this module re-exports. -/
@@ -129,6 +131,12 @@ theorem composeRuntimeBackLinksLogged_outcome (target : Target) (π : String →
   simp only [composeRuntimeBackLinksLogged, composeRuntimeBackLinks_eq_foldl, h]
 
 end RuntimeComposition
+
+/-- `(ProgramUnits.of p).units[n]?` is the unit (`Decl.unitNamed`) of the first structured
+    procedure of `p` named `n`, and `none` when `p` has none. -/
+theorem ProgramUnits.of_units_getElem? (p : Program) (n : String) :
+    (ProgramUnits.of p).units[n]? = p.decls.findSome? (Decl.unitNamed n) := by
+  simp [ProgramUnits.of, ProgramUnits.units_foldl]
 
 end -- public section
 

@@ -150,11 +150,11 @@ private theorem mapM_ok_listRel {α β ε : Type} {f : α → Except ε (α × �
 
 /-- A successful run of `nondetElim` returns the first components of a successful
     `nondetElimDecl` over the declarations. -/
-private theorem nondetElim_ok {p : Program} {Q : Program → Prop}
-    (h : ∀ ys, p.decls.mapM NondetElim.nondetElimDecl = .ok ys →
+private theorem nondetElim_ok {p : Program} {start : Nat} {Q : Program → Prop}
+    (h : ∀ ys, p.decls.mapM (NondetElim.nondetElimDecl start) = .ok ys →
       Q { decls := ys.map Prod.fst }) :
-    Post (NondetElim.nondetElim p) (fun r => Q r.2) := fun s r s' hrun => by
-  cases hmap : p.decls.mapM NondetElim.nondetElimDecl with
+    Post (NondetElim.nondetElim p start) (fun r => Q r.2) := fun s r s' hrun => by
+  cases hmap : p.decls.mapM (NondetElim.nondetElimDecl start) with
   | error => simp only [NondetElim.nondetElim, hmap, liftExcept] at hrun; cases hrun
   | ok ys =>
     simp only [NondetElim.nondetElim, hmap, liftExcept] at hrun
@@ -163,13 +163,13 @@ private theorem nondetElim_ok {p : Program} {Q : Program → Prop}
 
 /-- **`nondetElim` maps every body by `Block.nondetElim`**: after a successful run, the body
     of every procedure name is `Block.nondetElim` of its body before. -/
-private theorem nondetElim_bodyOf_ok (p : Program) :
-    Post (NondetElim.nondetElim p)
-      (fun r => ∀ n, r.2.bodyOf n = Block.nondetElim (p.bodyOf n)) := by
-  refine nondetElim_ok (Q := fun q => ∀ n, q.bodyOf n = Block.nondetElim (p.bodyOf n))
+private theorem nondetElim_bodyOf_ok (p : Program) (start : Nat) :
+    Post (NondetElim.nondetElim p start)
+      (fun r => ∀ n, r.2.bodyOf n = Block.nondetElim (p.bodyOf n) start) := by
+  refine nondetElim_ok (Q := fun q => ∀ n, q.bodyOf n = Block.nondetElim (p.bodyOf n) start)
     fun ys hys n => ?_
   have hrel := mapM_ok_listRel (R := fun d a => ∀ n, Decl.bodyNamed n a =
-    (Decl.bodyNamed n d).map Block.nondetElim) (fun d y hy => ?_) hys
+    (Decl.bodyNamed n d).map (Block.nondetElim · start)) (fun d y hy => ?_) hys
   · simp only [Program.bodyOf]
     rw [findSome?_forall₂_map _ _ (fun x y h => h n) hrel]
     cases (p.decls.findSome? _) <;> simp [Block.nondetElim, Block.nondetElimM]
@@ -209,20 +209,22 @@ private theorem nondetElimM_append_cmds (cs : List Statement) (hcs : ∀ s ∈ c
 
 /-- **`nondetElim` commutes with the contract wrapping**: the assumed preconditions and
     the asserted postconditions are commands, which it leaves in place. -/
-private theorem nondetElim_procPassive (q : Procedure) (ss : List Statement) :
-    Block.nondetElim (WPObl.procPassive q ss) = WPObl.procPassive q (Block.nondetElim ss) := by
+private theorem nondetElim_procPassive (q : Procedure) (ss : List Statement) (start : Nat) :
+    Block.nondetElim (WPObl.procPassive q ss) start =
+      WPObl.procPassive q (Block.nondetElim ss start) := by
   grind [Block.nondetElim, WPObl.procPassive, nondetElimM_cmds_append, nondetElimM_append_cmds]
 
 /-- **`nondetElim` maps every unit by `Block.nondetElim`**: after a successful run, the unit
     (contract-wrapped body) of every procedure name is `Block.nondetElim` of its unit
     before. -/
-private theorem nondetElim_unitBodyOf_ok (p : Program) :
-    Post (NondetElim.nondetElim p)
-      (fun r => ∀ n, r.2.unitBodyOf n = Block.nondetElim (p.unitBodyOf n)) := by
+private theorem nondetElim_unitBodyOf_ok (p : Program) (start : Nat) :
+    Post (NondetElim.nondetElim p start)
+      (fun r => ∀ n, r.2.unitBodyOf n = Block.nondetElim (p.unitBodyOf n) start) := by
   refine nondetElim_ok
-    (Q := fun q => ∀ n, q.unitBodyOf n = Block.nondetElim (p.unitBodyOf n)) fun ys hys n => ?_
+    (Q := fun q => ∀ n, q.unitBodyOf n = Block.nondetElim (p.unitBodyOf n) start)
+    fun ys hys n => ?_
   have hrel := mapM_ok_listRel (R := fun d a => ∀ n, Decl.unitNamed n a =
-    (Decl.unitNamed n d).map Block.nondetElim) (fun d y hy => ?_) hys
+    (Decl.unitNamed n d).map (Block.nondetElim · start)) (fun d y hy => ?_) hys
   · simp only [Program.unitBodyOf]
     rw [findSome?_forall₂_map _ _ (fun x y h => h n) hrel]
     cases (p.decls.findSome? _) <;> simp [Block.nondetElim, Block.nondetElimM]
@@ -295,15 +297,19 @@ theorem termCheckPhase_bodyOf {p p' : Program} (hp : termCheckPipelinePhase.Prod
         fun _ _ h => h) fun _ _ h => h)
 
 /-- If `nondetElim` produces `p'` from `p` (`PipelinePhase.Produces`), it maps the body of
-    every procedure by `Block.nondetElim`. -/
+    every procedure by `Block.nondetElim`, numbering the guards from one number `start`. -/
 theorem nondetElimPhase_bodyOf {p p' : Program}
-    (hp : NondetElim.nondetElimPipelinePhase.Produces p p')
-    (n : String) : p'.bodyOf n = Block.nondetElim (p.bodyOf n) :=
-  hp.of_post (Q := (·.bodyOf n = _)) (by
-    show Post (Transform.recordIdentPrefixes Imperative.NondetElim.prefixesReserved p
-      (NondetElim.nondetElim p)) _
-    exact Post.recordIdentPrefixes (Q := (·.bodyOf n = _))
-      ((nondetElim_bodyOf_ok p).mono fun _ h => h n) fun _ _ h => h)
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') :
+    ∃ start, ∀ n, p'.bodyOf n = Block.nondetElim (p.bodyOf n) start :=
+  hp.of_post (Q := fun q => ∃ start, ∀ n, q.bodyOf n = Block.nondetElim (p.bodyOf n) start)
+    (by
+    show Post (Transform.withClaimedPrefixes "nondetElim" Imperative.NondetElim.prefixesReserved p
+      (fun free => NondetElim.nondetElim p (if free then 0 else NondetElim.startAvoiding p))
+      (recorded := fun changed _ =>
+        if changed then Imperative.NondetElim.prefixesReserved else [])) _
+    exact Post.withClaimedPrefixes
+      (Q := fun q => ∃ start, ∀ n, q.bodyOf n = Block.nondetElim (p.bodyOf n) start)
+      (fun _ => (nondetElim_bodyOf_ok p _).mono fun _ h => ⟨_, h⟩) fun _ _ h => h)
 
 /-- If `filterProcedures` produces `p'` from `p` (`PipelinePhase.Produces`), the
     declarations of `p'` are a filter of those of `p`. -/
@@ -337,15 +343,21 @@ theorem termCheckPhase_unitBodyOf {p p' : Program} (hp : termCheckPipelinePhase.
         fun _ _ h => h) fun _ _ h => h)
 
 /-- If `nondetElim` produces `p'` from `p` (`PipelinePhase.Produces`), it maps the unit
-    (contract-wrapped body) of every procedure by `Block.nondetElim`. -/
+    (contract-wrapped body) of every procedure by `Block.nondetElim`, numbering the guards from
+    one number `start`. -/
 theorem nondetElimPhase_unitBodyOf {p p' : Program}
-    (hp : NondetElim.nondetElimPipelinePhase.Produces p p')
-    (n : String) : p'.unitBodyOf n = Block.nondetElim (p.unitBodyOf n) :=
-  hp.of_post (Q := (·.unitBodyOf n = _)) (by
-    show Post (Transform.recordIdentPrefixes Imperative.NondetElim.prefixesReserved p
-      (NondetElim.nondetElim p)) _
-    exact Post.recordIdentPrefixes (Q := (·.unitBodyOf n = _))
-      ((nondetElim_unitBodyOf_ok p).mono fun _ h => h n) fun _ _ h => h)
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') :
+    ∃ start, ∀ n, p'.unitBodyOf n = Block.nondetElim (p.unitBodyOf n) start :=
+  hp.of_post
+    (Q := fun q => ∃ start, ∀ n, q.unitBodyOf n = Block.nondetElim (p.unitBodyOf n) start)
+    (by
+    show Post (Transform.withClaimedPrefixes "nondetElim" Imperative.NondetElim.prefixesReserved p
+      (fun free => NondetElim.nondetElim p (if free then 0 else NondetElim.startAvoiding p))
+      (recorded := fun changed _ =>
+        if changed then Imperative.NondetElim.prefixesReserved else [])) _
+    exact Post.withClaimedPrefixes
+      (Q := fun q => ∃ start, ∀ n, q.unitBodyOf n = Block.nondetElim (p.unitBodyOf n) start)
+      (fun _ => (nondetElim_unitBodyOf_ok p _).mono fun _ h => ⟨_, h⟩) fun _ _ h => h)
 
 /-- If `filterProcedures` produces `p'` from `p` (`PipelinePhase.Produces`), it keeps the
     unit (contract-wrapped body) of a procedure it keeps, when `p` has at most one procedure
@@ -449,11 +461,12 @@ theorem termCheckPhase_procNamesUnique {p p' : Program}
   exact hu n
 
 /-- `nondetElim` keeps every declaration's procedure name and maps its unit by
-    `Block.nondetElim`. -/
-private theorem nondetElim_decls_ok (p : Program) :
-    Post (Core.NondetElim.nondetElim p) (fun r => List.Rel₂ (fun d d' => ∀ n,
+    `Block.nondetElim`, numbering the guards from `start`. -/
+private theorem nondetElim_decls_ok (p : Program) (start : Nat) :
+    Post (Core.NondetElim.nondetElim p start) (fun r => List.Rel₂ (fun d d' => ∀ n,
       Decl.isProcNamed n d' = Decl.isProcNamed n d ∧
-      Decl.unitNamed n d' = (Decl.unitNamed n d).map Block.nondetElim) p.decls r.2.decls) := by
+      Decl.unitNamed n d' = (Decl.unitNamed n d).map (Block.nondetElim · start))
+      p.decls r.2.decls) := by
   refine nondetElim_ok (Q := fun q => List.Rel₂ _ p.decls q.decls)
     fun ys hys => mapM_ok_listRel (fun d y hy n => ?_) hys
   rcases d with _ | _ | _ | _ | ⟨⟨_, _, _ | _⟩⟩ | _ <;>
@@ -468,29 +481,42 @@ private theorem any_isProcNamed_of_rel {R : Decl → Decl → Prop}
   | _, _, .nil => rfl
   | _, _, .cons h hs => by simp [hR _ _ h n, any_isProcNamed_of_rel hR n hs]
 
+/-- What a run of the `nondetElim` phase relates: for the number `start` its guards are numbered
+    from, 0 or `NondetElim.startAvoiding p`, every declaration keeps its procedure name and has
+    its unit mapped by `Block.nondetElim` (`nondetElim_decls_ok`). -/
+private theorem nondetElimPhase_decls {p p' : Program}
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') :
+    ∃ start, (start = 0 ∨ start = NondetElim.startAvoiding p) ∧ List.Rel₂ (fun d d' => ∀ n,
+      Decl.isProcNamed n d' = Decl.isProcNamed n d ∧
+      Decl.unitNamed n d' = (Decl.unitNamed n d).map (Block.nondetElim · start))
+      p.decls p'.decls :=
+  hp.of_post (Q := fun q => ∃ start, (start = 0 ∨ start = NondetElim.startAvoiding p) ∧
+      List.Rel₂ (fun d d' => ∀ n,
+      Decl.isProcNamed n d' = Decl.isProcNamed n d ∧
+      Decl.unitNamed n d' = (Decl.unitNamed n d).map (Block.nondetElim · start))
+      p.decls q.decls) fun _ ⟨_, _⟩ _ hr => by
+    simp only [NondetElim.nondetElimPipelinePhase, modelPreservingPipelinePhase] at hr
+    obtain ⟨_, _, _, ht, rfl⟩ := Transform.withClaimedPrefixes_run hr
+    have h := nondetElim_decls_ok p _ _ _ _ ht
+    exact ⟨_, by split <;> simp, h⟩
+
 /-- `nondetElim` keeps the procedure names. -/
 theorem nondetElimPhase_hasProc {p p' : Program}
     (hp : NondetElim.nondetElimPipelinePhase.Produces p p') (n : String) :
     p'.hasProc n = p.hasProc n := by
-  have h := hp.of_post (Q := fun q => List.Rel₂ _ p.decls q.decls) fun _ ⟨_, _⟩ _ hr => by
-    simp only [NondetElim.nondetElimPipelinePhase, modelPreservingPipelinePhase] at hr
-    obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-    have h := nondetElim_decls_ok p _ _ _ ht
-    exact h
+  obtain ⟨_, -, h⟩ := nondetElimPhase_decls hp
   rw [Program.hasProc_eq_any, Program.hasProc_eq_any]
   exact any_isProcNamed_of_rel (fun _ _ h n => (h n).1) n h
 
-/-- `nondetElim` maps the unit of every procedure by `Block.nondetElim`. -/
+/-- `nondetElim` maps the unit of every procedure by `Block.nondetElim`, numbering the guards
+    from one number `start`, 0 or `NondetElim.startAvoiding p`. -/
 theorem nondetElimPhase_unitNamed {p p' : Program}
-    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') (n : String) :
-    p'.decls.findSome? (Decl.unitNamed n) =
-      (p.decls.findSome? (Decl.unitNamed n)).map Block.nondetElim := by
-  have h := hp.of_post (Q := fun q => List.Rel₂ _ p.decls q.decls) fun _ ⟨_, _⟩ _ hr => by
-    simp only [NondetElim.nondetElimPipelinePhase, modelPreservingPipelinePhase] at hr
-    obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-    have h := nondetElim_decls_ok p _ _ _ ht
-    exact h
-  exact findSome?_forall₂_map _ _ (fun _ _ h => (h n).2) h
+    (hp : NondetElim.nondetElimPipelinePhase.Produces p p') :
+    ∃ start, (start = 0 ∨ start = NondetElim.startAvoiding p) ∧
+      ∀ n, p'.decls.findSome? (Decl.unitNamed n) =
+        (p.decls.findSome? (Decl.unitNamed n)).map (Block.nondetElim · start) := by
+  obtain ⟨start, hs, h⟩ := nondetElimPhase_decls hp
+  exact ⟨start, hs, fun n => findSome?_forall₂_map _ _ (fun _ _ h => (h n).2) h⟩
 
 /-! ## `typeCheck` -/
 

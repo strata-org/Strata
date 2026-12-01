@@ -21,14 +21,14 @@ open Imperative
 public section
 
 /-- The `nondetElim` back-link preserves outcome validity (`BackLinkPreserves`): with one
-    procedure table `π` on both sides, whenever `nondetElimUnit` maps the unit `st` to
+    procedure table `π` on both sides, whenever `nondetElimUnit start` maps the unit `st` to
     `st'`, it lifts every outcome valid at `st'` to one valid at `st`.  A valid outcome is
     a chain of well-formed counterexamples starting at the top of the unit whose claim,
     if any, is genuine and feasible for `target`. -/
 theorem nondetElimExactBackLink_preserves (π : String → Option Procedure)
-    (target : AssertId Expression) :
-    BackLinkPreserves π target nondetElimUnit
-      (exactBackLink "nondetElim" (nondetElimCert π
+    (target : AssertId Expression) (start : Nat) :
+    BackLinkPreserves π target (nondetElimUnit start)
+      (exactBackLink "nondetElim" (nondetElimCert start π
           π)) := exactBackLink_backLinkPreserves _ _ _ _ rfl
 
 end -- public section

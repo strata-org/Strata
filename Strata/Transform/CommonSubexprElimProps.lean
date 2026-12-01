@@ -2915,9 +2915,8 @@ open Lambda Imperative
 public section
 
 /-- No expression of `body` mentions a generated name with index `idx` or more. Nothing
-    reserves the `$__cse.` prefix in source programs; in the default pipelines the symbolic
-    evaluators rename every program variable before this phase runs, which makes the
-    generated names fresh. -/
+    reserves the `$__cse.` prefix in source programs; when a program may use it, the phase
+    numbers its variables past the program's own (`numberAfter`), which makes them fresh. -/
 def FreshCSENames (body : Statements) (idx : Nat) : Prop :=
   ∀ k, idx ≤ k → ⟨s!"{cseVarPrefix}{k}", ()⟩ ∉
     (Statements.collectExprs body).flatMap (fun e => LExpr.LExpr.getVars e)

@@ -152,7 +152,8 @@ private theorem walk_decl : walkPgmAST.decls[0]? = some (.proc walkProc walkDecl
   native_decide
 
 /-- A run of the Core pass on the program. -/
-private def walkRun := Core.NondetElim.nondetElim walkPgmAST Core.Transform.CoreTransformState.emp
+private def walkRun := Core.NondetElim.nondetElim walkPgmAST 0
+  Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def walkOut : Core.Program := match walkRun.1 with
@@ -175,12 +176,9 @@ theorem walk_out : (∃ c σ', walkRun = (.ok (c, walkOut), σ')) ∧
     · intro _; exact ⟨c, σ', rfl⟩
   refine ⟨hrun, ?_⟩
   obtain ⟨c, σ', hr⟩ := hrun
-  have hphase := (Core.NondetElim.nondetElimPipelinePhase_over.{0} (π := π)
-    (s := Core.Transform.CoreTransformState.emp) (s' := σ') (changed := c)
-    (Core.NondetElim.nondetElimPipelinePhase_ok_of_run hr)
-    (show Core.Program.allStatements Core.Statements.noCalls walkPgmAST = true by native_decide)
-    (List.mem_of_getElem? walk_decl) walk_body_eq).1
-  rwa [walk_nondetElim] at hphase
+  have hmem := Core.NondetElim.nondetElim_proc_mem hr (List.mem_of_getElem? walk_decl)
+    walk_body_eq
+  rwa [walk_nondetElim] at hmem
 
 /-! ## Evaluating the conditions -/
 

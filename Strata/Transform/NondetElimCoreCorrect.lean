@@ -34,8 +34,10 @@ triple back from the transformed block to its source, for postconditions that su
 dropping the generated guard bindings.
 
 `Core.NondetElim.nondetElimPipelinePhase_ok` identifies the phase transform,
-and `nondetElimPipelinePhase_over` connects a successful phase run and its
-`noCalls` requirement to the rewritten procedure and body-level validity result.
+`nondetElim_proc_mem` places each rewritten procedure in the output of the Core pass, and
+`nondetElimPipelinePhase_over` connects a successful phase run and its `noCalls` requirement to
+the rewritten procedure and body-level validity result. The results hold whichever number
+`start` the guards are numbered from.
 `Core.NondetElim.preserves_noCalls` states that the pass keeps a call-free
 block call-free, for downstream pipeline clients.
 -/
@@ -49,36 +51,27 @@ open Imperative.Specification Imperative.Specification.Transform
 
 variable (π : String → Option Procedure)
 
-/-- Running the NondetElim pipeline phase runs its program transform, recording the prefixes of
-    its guards. -/
+/-- Running the NondetElim pipeline phase runs its program transform, claiming the prefixes of
+    its guards: from 0 when they are free, and otherwise past the program's guard numbers. -/
 theorem nondetElimPipelinePhase_ok (program : Program)
     (s : Transform.CoreTransformState) :
     (nondetElimPipelinePhase.transform program).run s =
-      (Transform.recordIdentPrefixes Imperative.NondetElim.prefixesReserved program
-        (nondetElim program)).run s := by
+      (Transform.withClaimedPrefixes "nondetElim" Imperative.NondetElim.prefixesReserved program
+        (fun free => nondetElim program (if free then 0 else startAvoiding program))
+        (fun changed _ => if changed then Imperative.NondetElim.prefixesReserved else [])).run
+        s := by
   unfold nondetElimPipelinePhase modelPreservingPipelinePhase
   rfl
 
-/-- A successful run of the program transform is a successful run of the NondetElim pipeline
-    phase, whose output also records the prefixes of the guards. -/
-theorem nondetElimPipelinePhase_ok_of_run {program out : Program}
-    {s s' : Transform.CoreTransformState} {changed : Bool}
-    (h : (nondetElim program).run s = (.ok (changed, out), s')) :
-    (nondetElimPipelinePhase.transform program).run s =
-      (.ok (changed, out.addIdentPrefixes
-        (program.knownIdentPrefixes ++ Imperative.NondetElim.prefixesReserved)), s') := by
-  rw [nondetElimPipelinePhase_ok]
-  exact Transform.recordIdentPrefixes_run_of_run h
-
 /-- A successful declaration-list rewrite contains the transformed declaration
 and change flag for every structured procedure in the source list. -/
-private theorem nondetElimDecls_proc_mem
+private theorem nondetElimDecls_proc_mem {start : Nat}
     {decls : List Decl} {results : List (Decl × Bool)}
     {q : Procedure} {md : MetaData Expression} {ss : Statements}
-    (h : decls.mapM nondetElimDecl = .ok results)
+    (h : decls.mapM (nondetElimDecl start) = .ok results)
     (hq : Decl.proc q md ∈ decls) (hb : q.body = .structured ss opq) :
-    (Decl.proc { q with body := .structured (Imperative.Block.nondetElim ss) opq } md,
-      Imperative.Block.nondetElim ss != ss) ∈ results := by
+    (Decl.proc { q with body := .structured (Imperative.Block.nondetElim ss start) opq } md,
+      Imperative.Block.nondetElim ss start != ss) ∈ results := by
   induction decls generalizing results with
   | nil => simp at hq
   | cons d rest ih =>
@@ -100,14 +93,14 @@ private theorem nondetElimDecls_proc_mem
 
 /-- A successful NondetElim run places each rewritten structured procedure in
 the output program. -/
-private theorem nondetElim_proc_mem
+theorem nondetElim_proc_mem {start : Nat}
     {program out : Program} {s s' : Transform.CoreTransformState} {changed : Bool}
     {q : Procedure} {md : MetaData Expression} {ss : Statements}
-    (h : (nondetElim program).run s = (.ok (changed, out), s'))
+    (h : (nondetElim program start).run s = (.ok (changed, out), s'))
     (hq : Decl.proc q md ∈ program.decls) (hb : q.body = .structured ss opq) :
-    Decl.proc { q with body := .structured (Imperative.Block.nondetElim ss) opq } md ∈
+    Decl.proc { q with body := .structured (Imperative.Block.nondetElim ss start) opq } md ∈
       out.decls := by
-  cases hmap : program.decls.mapM nondetElimDecl with
+  cases hmap : program.decls.mapM (nondetElimDecl start) with
   | error error =>
       simp only [nondetElim, hmap, liftExcept, pure] at h
       cases h
@@ -124,9 +117,9 @@ private theorem nondetElim_proc_mem
 `Block.nondetElim` wrapper. This keeps downstream phase clients independent of
 the underlying state-threaded implementation theorem. -/
 theorem preserves_noCalls {ss : Statements}
-    (h : Statements.noCalls ss = Bool.true) :
-    Statements.noCalls (Imperative.Block.nondetElim ss) = Bool.true :=
-  Core.Block.nondetElimM_isNotCall ss StringGenState.emp h
+    (h : Statements.noCalls ss = Bool.true) (start : Nat := 0) :
+    Statements.noCalls (Imperative.Block.nondetElim ss start) = Bool.true :=
+  Core.Block.nondetElimM_isNotCall ss (Imperative.NondetElim.startState start) h
 
 /-- Nondeterminism elimination overapproximates Core event traces. Every source
 trace prefix has a target prefix related by
@@ -134,7 +127,7 @@ trace prefix has a target prefix related by
 theorem overapproximatesTraces (base : InitEnvWFParams)
     -- Generated NondetElim names must be orthogonal to other transforms' prefixes.
     (hprefixes : prefixesDisjoint base.prefixIdents
-      Imperative.NondetElim.isGeneratedName) :
+      Imperative.NondetElim.isGeneratedName) {start : Nat} :
     OverapproximatesTracesUptoWhen
       -- Source and target events match with free-variable store agreement.
       (Trace.WithWF (P := Expression) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))
@@ -146,7 +139,7 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
       -- Source and target both use Core block event semantics.
       (EventLang.coreBlock π) (EventLang.coreBlock π)
       -- Transform nondeterministic guards in a structured block.
-      (fun ss => some (Imperative.Block.nondetElim ss))
+      (fun ss => some (Imperative.Block.nondetElim ss start))
       -- The bridge to base commands requires a call-free source block.  The source gate
       -- reserves the generated prefixes, so the source defines and modifies no generated name.
       (fun ss => Statements.noCalls ss = Bool.true)
@@ -154,7 +147,7 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
       (base.extend Imperative.NondetElim.prefixesReserved) base := by
   intro ss out ht hnc ρ₀ ρ₀' hEq hwf
   subst hEq
-  have htransform : Imperative.Block.nondetElim ss = out := Option.some.inj ht
+  have htransform : Imperative.Block.nondetElim ss start = out := Option.some.inj ht
   subst out
   obtain ⟨bs, hproj, hemb⟩ := Core.noCalls_projectStmts hnc
   change Core.Logic.BlockInitEnvWF
@@ -194,16 +187,16 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
             (StringGenState.gen_hasGenPrefix Imperative.NondetElim.prefixLoop state))
   obtain ⟨h_prefix, h_term, h_exit, hbaseOut⟩ :=
     Imperative.NondetElim.Internal.overapproximates_upto_base
-      (P := Expression) base hprefixes bs
-      (Imperative.Block.nondetElim bs) rfl ⟨hnogen, hread⟩
+      (P := Expression) base hprefixes (start := start) bs
+      (Imperative.Block.nondetElim bs start) rfl ⟨hnogen, hread⟩
       ρ₀ ρ₀ rfl hbaseWF
   have hsrc : (EventLang.coreBlock π).stmtCfg ss ρ₀ =
       embedConfig (.stmts bs ρ₀) := by
     simp only [EventLang.coreBlock, EventLang.imperativeBlockE, embedConfig, hemb]
-  have htgt : (EventLang.coreBlock π).stmtCfg (Imperative.Block.nondetElim ss) ρ₀ =
-      embedConfig (.stmts (Imperative.Block.nondetElim bs) ρ₀) := by
+  have htgt : (EventLang.coreBlock π).stmtCfg (Imperative.Block.nondetElim ss start) ρ₀ =
+      embedConfig (.stmts (Imperative.Block.nondetElim bs start) ρ₀) := by
     simp only [EventLang.coreBlock, EventLang.imperativeBlockE, embedConfig,
-      ← hemb, embedStmts_nondetElim]
+      ← hemb, embedStmts_nondetElim bs start]
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro cfg trace hrun
     rw [hsrc] at hrun
@@ -261,26 +254,27 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
     have hkindFalse : ∀ name, Imperative.NondetElim.isGeneratedName name →
         (ρ₀.store (HasIdent.ident (P := Expression) name)).isSome = Bool.false :=
       fun name hname => by simpa using hkindNone name hname
-    have hout : Imperative.Block.nondetElim ss =
-        embedStmts (Imperative.Block.nondetElim bs) := by
-      rw [← hemb, embedStmts_nondetElim]
+    have hout : Imperative.Block.nondetElim ss start =
+        embedStmts (Imperative.Block.nondetElim bs start) := by
+      rw [← hemb, embedStmts_nondetElim bs start]
     rw [hout]
     have hinits := Imperative.Block.nondetElim_initsUndefinedAndInhabited bs ρ₀
       (fun ident hident => Option.isNone_iff_eq_none.mp (hdefs ident hident))
       (fun ident hident => by
         obtain ⟨name, hname, heq⟩ := hident
         subst ident
-        exact Option.isNone_iff_eq_none.mp (hkindNone name hname)) htypes
+        exact Option.isNone_iff_eq_none.mp (hkindNone name hname)) htypes start
     refine Core.Logic.BlockInitEnvWF.ofBaseEmbed hsem hstore ?_ ?_ ?_
-      (by rw [Imperative.Block.nondetElim_labels]; exact hlab) ?_ ?_ ?_ hinits.2
-      hbaseOut.fvarTypesOk (by rw [Imperative.Block.nondetElim_measures]; exact hmeas)
+      (by rw [Imperative.Block.nondetElim_labels bs start]; exact hlab) ?_ ?_ ?_ hinits.2
+      hbaseOut.fvarTypesOk (by rw [Imperative.Block.nondetElim_measures bs start]; exact hmeas)
     · intro ident hident
       exact Option.isNone_iff_eq_none.mpr (hinits.1 ident hident)
     · intro ident hident pfx hp
       have hpbase : pfx ∈ base.prefixIdents := by
         exact hp
       rcases Imperative.Block.nondetElimM_initVars_classified
-          bs StringGenState.emp ident hident with hsource | ⟨name, rfl, hname⟩
+          bs (Imperative.NondetElim.startState start) ident hident with
+          hsource | ⟨name, rfl, hname⟩
       · exact hdefinedReserved ident hsource pfx (by simp [InitEnvWFParams.extend, hpbase])
       · exact hprefixes pfx hpbase name hname
     · intro ident hdefined pfx hp
@@ -289,7 +283,7 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
       exact hfresh ident hdefined pfx (by simp [InitEnvWFParams.extend, hpbase])
     · exact Imperative.Block.nondetElim_defUseWellFormed bs
         (fun ident => (ρ₀.store ident).isSome) base.declaredFuncs base.declaredFuncs
-        hkindFalse (fun _ h => h) hdu hnogen
+        hkindFalse (fun _ h => h) hdu hnogen start
     · intro name hname
       exact hfactory name hname
     · intro f hf
@@ -314,16 +308,17 @@ theorem assertValid (base : InitEnvWFParams)
     {I : ConditionInterp Expression}
     -- Generated bindings must not change the truth of captured conditions.
     (hstable : I.StableUnder
-      (EventArg.WithWF (P := Expression) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))) :
+      (EventArg.WithWF (P := Expression) (EventArg.ExtendsEnv NondetElimTrace.NdExtra)))
+    {start : Nat} :
     AssertValidityPreservedWhen I (EventLang.coreBlock π) (EventLang.coreBlock π)
-      (fun block => some (Imperative.Block.nondetElim block))
+      (fun block => some (Imperative.Block.nondetElim block start))
       -- Syntactic assumption on the source block.
       (fun block => Statements.noCalls block = Bool.true)
       (base.extend Imperative.NondetElim.prefixesReserved) base :=
   overapproximatesTraces2UptoWhen_assertValidityPreservedWhen I
     (fun _ _ htrace aid =>
       Trace.WithWF.assertionValidFrom_reflect hstable htrace aid)
-    (overapproximatesTraces π base hprefixes)
+    (overapproximatesTraces π base hprefixes (start := start))
 
 /-- **A Hoare triple transported back through nondeterminism elimination.**  For a call-free
     Core statement list `ss` and a precondition admitting only entry environments over `F`: a
@@ -361,8 +356,8 @@ theorem nondetElimPipelinePhase_over
     (hnoCallsProgram : ProgramFact.noCalls.holds program)
     {q : Procedure} {md : MetaData Expression} {ss : Statements}
     (hq : Decl.proc q md ∈ program.decls) (hb : q.body = .structured ss opq) :
-    Decl.proc { q with body := .structured (Imperative.Block.nondetElim ss) opq } md ∈
-        out.decls
+    ∃ start, Decl.proc { q with body := .structured (Imperative.Block.nondetElim ss start) opq }
+        md ∈ out.decls
     ∧ ∀ (base : InitEnvWFParams),
       prefixesDisjoint base.prefixIdents Imperative.NondetElim.isGeneratedName →
       ∀ {I : ConditionInterp Expression},
@@ -370,12 +365,12 @@ theorem nondetElimPipelinePhase_over
           (EventArg.ExtendsEnv NondetElimTrace.NdExtra)) →
         AssertValidityPreservedWhen I (EventLang.coreBlock π) (EventLang.coreBlock π)
           (fun (st : Statements) =>
-            if st = ss then some (Imperative.Block.nondetElim ss) else none)
+            if st = ss then some (Imperative.Block.nondetElim ss start) else none)
           (fun _ => True) (base.extend Imperative.NondetElim.prefixesReserved) base := by
   rw [nondetElimPipelinePhase_ok program s] at hrun
-  obtain ⟨out₀, htransform, rfl⟩ := Transform.recordIdentPrefixes_run hrun
+  obtain ⟨_, _, out₀, htransform, rfl⟩ := Transform.withClaimedPrefixes_run hrun
   have hmem := nondetElim_proc_mem htransform hq hb
-  refine ⟨hmem, ?_⟩
+  refine ⟨_, hmem, ?_⟩
   exact fun base hprefixes _ hstable => assertValidityPreservedWhen_single _ fun _ aid hvalid =>
     assertValid π base hprefixes hstable _ _ aid rfl
       (ProgramFact.noCalls_of_program hnoCallsProgram hq hb) hvalid
