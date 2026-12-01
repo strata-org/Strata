@@ -199,7 +199,7 @@ private theorem Function.CoreRun.insResolved
     `ok`. -/
 theorem Function.checkBoolProp_ok_inv
     {C : Expression.TyContext} {Env EnvR : Expression.TyEnv} {rigid : List TyIdentifier}
-    {σ : RigidNames} {src : Std.Format} {ok : LMonoTy → Bool} {e e' : Expression.Expr}
+    {σ : RigidNames} {src : Unit → Std.Format} {ok : LMonoTy → Bool} {e e' : Expression.Expr}
     {stored : Bool}
     (h : Function.checkBoolProp C Env rigid σ src ok e = .ok (e', stored, EnvR)) :
     ∃ et,

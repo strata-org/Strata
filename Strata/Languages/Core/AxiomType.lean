@@ -28,8 +28,8 @@ def typeCheckProp (scope : Thunk (Std.HashSet String)) (kind : String)
     Except Format (Expression.Expr × Expression.TyEnv) := do
   let σ := rigidNamesAvoiding C scope (Thunk.pure ∅) name tyNames typeArgs
   let (out, stored, EnvR) ←
-    (Function.checkBoolProp (addSkolemTypes C σ) Env typeArgs σ (format e) (tyVarsIn typeArgs)
-      e).mapError (fun m => f!"Error in {kind} {name}: {m}")
+    (Function.checkBoolProp (addSkolemTypes C σ) Env typeArgs σ (fun _ => format e)
+      (tyVarsIn typeArgs) e).mapError (fun m => f!"Error in {kind} {name}: {m}")
   if !stored then
     throw (format <| Function.undeterminedTypeMsg s!"{kind.capitalize} '{name}'"
       (if typeArgs.isEmpty then "an unresolved type variable"
