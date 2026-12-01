@@ -869,6 +869,11 @@ def dischargeObligationIncremental
   (varDefinitions : List VarDefinition := [])
   (varDeclarations : List VarDeclaration := [])
   : IO (Except Imperative.SMT.SolverError (SMT.Result × SMT.Result × EncoderState)) := do
+  -- A datatype no solver can be told is this obligation's encoding error, checked before the
+  -- solver starts, so it is not read as the solver's failure.
+  if let .error msg := validateDatatypesForSMT ctx.datatypes.factory ctx.seenDatatypes
+      ctx.useArrayTheory then
+    return .error (.encoding (.datatypeDeclaration (toString msg)))
   let launch := incrementalLaunch options
   let encodeDecl (solver : Strata.SMT.AbstractSolver Term TermType
                             Strata.SMT.IncrementalEncodingM) :

@@ -768,6 +768,12 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let newIfs := ctx.ifs.toArray.toList.filter fun fn => !s.declIfs.contains fn.id
     let newAxms := ctx.axms.toArray.toList.filter fun ax => !s.declAxms.contains ax
     let toldDefNames := r.varDefs.foldl (fun acc d => acc.insert d.name) s.toldDefNames
+    -- A datatype no solver can be told is this goal's encoding error, checked before anything is
+    -- sent, so the other goals keep their verdicts.
+    if let .error msg := validateDatatypesForSMT ctx.datatypes.factory
+        (Std.HashSet.ofList newDatatypes) ctx.useArrayTheory then
+      s.encodingFailure.set (some s!"{msg}")
+      throw (IO.userError s!"encoding failed: {msg}")
     -- The variables a counterexample reports: the ones the goal and its sliced path reach, chosen
     -- and ordered as the per-obligation path chooses them, from the obligation without its unused
     -- CSE definitions and without its unread definitions, followed by the program constants

@@ -1270,6 +1270,51 @@ Result: ✅ pass
 #guard_msgs in
 #eval Strata.Core.verify treeThroughFunctionPgm (options := .quiet)
 
+-- Under `--incremental` a goal whose query needs the datatype gets that as its encoding error,
+-- both when the program's one goal is sent alone and when goals share a session, and the other
+-- goals keep their verdicts. Contextual rewriting is left out, as above, so the goal reaches the
+-- encoder.
+/--
+info:
+Obligation: node
+Property: assert
+Result: 🚨 SMT Encoding Error! Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type.
+-/
+#guard_msgs in
+#eval do
+  let options := { Core.VerifyOptions.quiet with incremental := true }
+  Strata.Core.verify treeThroughFunctionPgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
+
+def treeThroughFunctionTwoGoalsPgm :=
+#strata
+program Core;
+
+datatype Tree { Leaf(), Node(kids: int -> Tree) };
+
+procedure Test(t : Tree, y : int)
+{
+  assert [other]: int.lt(y, int.add(y, 1));
+  assert [node]: Tree..isNode(t) || Tree..isLeaf(t);
+};
+#end
+
+/--
+info:
+Obligation: other
+Property: assert
+Result: ✅ pass
+
+Obligation: node
+Property: assert
+Result: 🚨 SMT Encoding Error! Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type.
+-/
+#guard_msgs in
+#eval do
+  let options := { Core.VerifyOptions.quiet with incremental := true }
+  Strata.Core.verify treeThroughFunctionTwoGoalsPgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
+
 -- A datatype in the argument of a function type recurses through it as well. The type
 -- checker already refuses it as a non-strictly positive occurrence, before the encoder's
 -- own check, which covers it too.
