@@ -368,7 +368,7 @@ theorem nondetElimPipelinePhase_over
             if st = ss then some (Imperative.Block.nondetElim ss start) else none)
           (fun _ => True) (base.extend Imperative.NondetElim.prefixesReserved) base := by
   rw [nondetElimPipelinePhase_ok program s] at hrun
-  obtain ⟨_, _, out₀, htransform, rfl⟩ := Transform.withClaimedPrefixes_run hrun
+  obtain ⟨_, _, _, out₀, htransform, rfl⟩ := Transform.withClaimedPrefixes_run hrun
   have hmem := nondetElim_proc_mem htransform hq hb
   refine ⟨_, hmem, ?_⟩
   exact fun base hprefixes _ hstable => assertValidityPreservedWhen_single _ fun _ aid hvalid =>

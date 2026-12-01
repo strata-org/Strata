@@ -833,4 +833,58 @@ procedure P (n : int, out r : int)
 #eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.loopElimPipelinePhase]
   (Core.getProgram loopElimClashPgm).fst
 
+/-- Program variables whose recorded prefix `$__s` (`Strata.Name.internalPrefixOf` keeps the
+    letters after `$__`) is comparable with the explorer's `$__sym`, though neither starts with
+    it. -/
+private def symCoarsePgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var $__s1 : int := x;
+  var $__s_x : int := x;
+  if (int.gt(x, 0)) { r := $__s1; } else { r := $__s_x; }
+  assert [pos]: int.ge(r, x);
+};
+#end
+
+-- After type checking the record is trusted, so the path explorer decides from it: it warns and
+-- checks its symbols against the procedure's names.
+/--
+info: [warning] symExec: the program uses names starting with '$__s', which overlaps the prefixes '$__sym' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__callty, $__s, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
+  (Core.getProgram symCoarsePgm).fst
+
+/-- A loop with a measure, so the insertion of loop invariant checks names its snapshot
+    `$__loop_measure_loop_0`. -/
+private def measureLoopPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  r := n;
+  while (int.gt(r, 0))
+    decreases r
+  { r := int.sub(r, 1); }
+};
+#end
+
+-- Run apart from the pass that made it, loop elimination does not trust the record, so it walks
+-- the program's names: `$__loop_measure_loop_0` collects as `$__loop`, comparable with the
+-- `$__loopElim` it claims, but no name starts with `$__loopElim`, so it does not warn.
+/--
+info: recorded: (some [$__insertLoopInvAssume, $__insertLoopInvAssume_, $__loop, $__loopElim, $__loopElimAssume_, $__loop_measure_])
+covered: true
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms (Core.getProgram measureLoopPgm).fst
+      [Core.typeCheckPipelinePhase .quiet,
+        Core.insertLoopInvariantAssertsPipelinePhase]).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', _) =>
+    runPhasesCovered [Core.loopElimPipelinePhase] p'
+
 end Strata.UsedIdentPrefixesTests
