@@ -71,10 +71,11 @@ theorem getVars_liftBVars (k : Nat) (e : LExpr Tbase.mono) (c : Nat) :
   | eq _ _ _ ih1 ih2 => simp only [LExpr.liftBVars, LExpr.LExpr.getVars]; rw [ih1 c, ih2 c]
 
 omit [DecidableEq Tbase.IDMeta] in
-/-- `replaceUserProvidedType` does not change the free variables. -/
-theorem getVars_replaceUserProvidedType (e : LExpr Tbase.mono)
-    (f : LMonoTy → LMonoTy) :
-    LExpr.LExpr.getVars (LExpr.replaceUserProvidedType e f) = LExpr.LExpr.getVars e := by
+/-- `replaceUserProvidedType` does not change the free variables, whatever it does to operator
+    annotations. -/
+theorem getVars_replaceUserProvidedType_opAnnot (e : LExpr Tbase.mono)
+    (f : LMonoTy → LMonoTy) (opAnnot : Identifier Tbase.IDMeta → Option LMonoTy → Option LMonoTy) :
+    LExpr.LExpr.getVars (LExpr.replaceUserProvidedType e f opAnnot) = LExpr.LExpr.getVars e := by
   induction e with
   | const | op | bvar | fvar => rfl
   | abs _ _ _ _ ih => simp only [LExpr.replaceUserProvidedType, LExpr.LExpr.getVars]; exact ih
@@ -84,6 +85,12 @@ theorem getVars_replaceUserProvidedType (e : LExpr Tbase.mono)
   | ite _ _ _ _ ih1 ih2 ih3 =>
     simp only [LExpr.replaceUserProvidedType, LExpr.LExpr.getVars]; rw [ih1, ih2, ih3]
   | eq _ _ _ ih1 ih2 => simp only [LExpr.replaceUserProvidedType, LExpr.LExpr.getVars]; rw [ih1, ih2]
+
+omit [DecidableEq Tbase.IDMeta] in
+/-- `replaceUserProvidedType` does not change the free variables. -/
+theorem getVars_replaceUserProvidedType (e : LExpr Tbase.mono) (f : LMonoTy → LMonoTy) :
+    LExpr.LExpr.getVars (LExpr.replaceUserProvidedType e f) = LExpr.LExpr.getVars e :=
+  getVars_replaceUserProvidedType_opAnnot e f _
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- `applyTypeSubst` does not change the free variables (only type annotations). -/

@@ -93,6 +93,26 @@ theorem Procedure.Header.mem_keys_getInoutParams (h : Procedure.Header) (g : Cor
   rw [listMap_keys_filter _ h.inputs]
   simp only [List.mem_filter, List.contains_iff_mem]
 
+/-- A procedure's entry scope lists its inputs, its outputs, then `old x` for each in-out
+    parameter `x`. -/
+theorem Procedure.entryScope_eq (p : Procedure) :
+    p.entryScope = p.header.inputs.keys ++ p.header.outputs.keys ++
+      p.header.getInoutParams.keys.map (fun y => CoreIdent.mkOld y.name) := by
+  simp only [Procedure.entryScope, Procedure.paramTys, List.map_append, ListMap.keys_eq_map_fst]
+  congr 1
+  · exact List.map_map.trans List.map_append
+  · exact List.map_map.trans
+      (List.map_map (g := fun y : CoreIdent => CoreIdent.mkOld y.name) (f := Prod.fst)).symm
+
+/-- A name is in a procedure's entry scope exactly when it is a parameter, or `old x` for an
+    in-out parameter `x`. -/
+theorem Procedure.mem_entryScope (proc : Procedure) (x : CoreIdent) :
+    x ∈ proc.entryScope ↔ (x ∈ proc.header.inputs.keys ∨ x ∈ proc.header.outputs.keys) ∨
+      ∃ y, (y ∈ proc.header.inputs.keys ∧ y ∈ proc.header.outputs.keys) ∧
+        x = CoreIdent.mkOld y.name := by
+  rw [Procedure.entryScope_eq, List.mem_append, List.mem_append, List.mem_map]
+  simp only [Procedure.Header.mem_keys_getInoutParams, eq_comm (a := x)]
+
 /-- The keys of Core's output-only formals are the generic `Calls.outputOnlyParams`. -/
 theorem Procedure.Header.keys_getOutputOnlyParams (h : Procedure.Header) :
     ListMap.keys h.getOutputOnlyParams = Imperative.Calls.outputOnlyParams (P := Expression) h :=
