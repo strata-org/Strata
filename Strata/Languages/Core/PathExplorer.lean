@@ -669,8 +669,9 @@ def mergeDefs (j : Join) (da db : List Def) : List Def :=
 /-- The memo (`PathState.memo`) of the path that merges the branches of fork `j`: the
     then-branch's (`ma`), which covers the definitions before the fork and its own, with the
     else-branch's own definitions (`db`, numbered from the fork's counter on) added, so it
-    records only definitions `mergeDefs` keeps. A value both branches named keeps the
-    then-branch's symbol for reuse; both definitions stay. -/
+    records only definitions `mergeDefs` keeps. A value both branches named is reused by the
+    else-branch's symbol (`Memo.insert` puts it first in its bucket, and `Memo.find?` takes the
+    first match); both definitions stay. -/
 def mergeMemo (j : Join) (ma : Memo) (db : List Def) : Memo :=
   (db.takeWhile (·.idx ≥ j.baseNext)).foldl Memo.insertDef ma
 

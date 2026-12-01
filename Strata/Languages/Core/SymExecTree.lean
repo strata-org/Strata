@@ -33,8 +33,8 @@ def defStmts (d : Def) : List Statement :=
     reads only inputs, havocs and older definitions, and the path condition defines nothing, so
     each declaration comes after the symbols it reads and before every entry that reads its
     symbol. -/
-def newEntries (pc : List (String × Expression.Expr)) (k : Nat) (defs : List Def := [])
-    (kd : Nat := 0) : List Statement :=
+def newEntries (pc : List (String × Expression.Expr)) (k : Nat) (defs : List Def)
+    (kd : Nat) : List Statement :=
   (defs.take (defs.length - kd)).reverse.flatMap defStmts ++
     (pc.take (pc.length - k)).reverse.map fun (l, e) => Statement.assume l e #[]
 
