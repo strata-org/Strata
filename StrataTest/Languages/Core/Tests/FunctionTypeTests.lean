@@ -998,30 +998,35 @@ info: ACCEPTED
 #guard_msgs in
 #eval recBlockResult [recMember "f" "f"]
 
--- A constructor with a body is rejected.
+-- A function declaration marked as a constructor is rejected, with or without a body:
+-- constructors come only from datatype declarations.
 private def constrWithBodyFunc : Core.Function :=
   { name := ⟨"mkThing", ()⟩, typeArgs := [], isConstr := true,
     inputs := [(⟨"x", ()⟩, .bool)], output := .bool,
     body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
 
 /--
-info: REJECTED: Function 'mkThing': a constructor must not have a body
+info: REJECTED: Function 'mkThing': a function declaration cannot be a constructor; constructors come only from datatype declarations
 -/
 #guard_msgs in
 #eval functionVerdict constrWithBodyFunc C Env
 
--- A constructor without a body is accepted.
 private def constrNoBodyFunc : Core.Function :=
   { name := ⟨"mkThing", ()⟩, typeArgs := [], isConstr := true,
     inputs := [(⟨"x", ()⟩, .bool)], output := .bool, body := none }
 
 /--
-info: ok: isConstr: true, body: none
+info: REJECTED: Function 'mkThing': a function declaration cannot be a constructor; constructors come only from datatype declarations
 -/
 #guard_msgs in
-#eval match Function.typeCheck C Env constrNoBodyFunc with
-  | .ok (func', _) => f!"ok: isConstr: {func'.isConstr}, body: {func'.body}"
-  | .error e => f!"error: {e}"
+#eval functionVerdict constrNoBodyFunc C Env
+
+-- A program declaring a bodiless function marked as a constructor is rejected.
+/--
+info: REJECTED: Function 'mkThing': a function declaration cannot be a constructor; constructors come only from datatype declarations
+-/
+#guard_msgs in
+#eval firstLineOf <| programVerdict { decls := [.func constrNoBodyFunc .empty] }
 
 -- An ordinary function with a body is accepted.
 private def nonConstrWithBodyFunc : Core.Function :=
@@ -1356,7 +1361,7 @@ def duplicateFormals : Core.Function :=
 #guard_msgs in
 #eval runCheck duplicateFormals
 
-/-- A constructor cannot carry a body. -/
+/-- A function declaration cannot be a constructor, even with a body. -/
 def constructorWithBody : Core.Function :=
   { name := ⟨"constructorWithBody", ()⟩,
     typeArgs := [],
@@ -1365,7 +1370,9 @@ def constructorWithBody : Core.Function :=
     output := .int,
     body := some xOcc }
 
-/-- info: REJECTED: Function 'constructorWithBody': a constructor must not have a body -/
+/--
+info: REJECTED: Function 'constructorWithBody': a function declaration cannot be a constructor; constructors come only from datatype declarations
+-/
 #guard_msgs in
 #eval runCheck constructorWithBody
 

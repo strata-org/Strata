@@ -436,8 +436,9 @@ def checkDefinitionWith (self : Option String) (scope : Thunk (Std.HashSet Strin
     (outR : LMonoTy) (insR : LMonoTys)
     (tyNames : Unit → List String) : Except Format (Function × Core.Expression.TyEnv) := do
   let name := func.name.name
-  if func.isConstr && func.body.isSome then
-    throw f!"Function '{name}': a constructor must not have a body"
+  if func.isConstr then
+    throw f!"Function '{name}': a function declaration cannot be a constructor; constructors \
+      come only from datatype declarations"
   if !func.isRecursive && func.measure.isSome then
     throw f!"Function '{name}': a decreases expression is only allowed on a recursive function"
   if let some msg := WrittenTyVarScope.unboundAnnotMsg? false func.typeArgs [] func.exprs then
