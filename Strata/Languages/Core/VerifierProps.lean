@@ -1785,7 +1785,8 @@ theorem buildEnv_constrsNotBool {options : VerifyOptions} {program : Program}
     (hF : factory.ConstrsNotBool)
     (hname : ∀ b md, Decl.type (.data b) md ∈ program.decls → ∀ d ∈ b, d.name ≠ "bool")
     (h : buildEnv options program factory = .ok (E, stats)) : E.factory.ConstrsNotBool := by
-  simp only [buildEnv, Lambda.LState.addFactory, bind, Except.bind, pure, Except.pure] at h
+  simp only [buildEnv, Lambda.LState.addFactory, Lambda.LState.updateFactoryM, bind, Except.bind,
+    pure, Except.pure] at h
   split at h
   · cases h
   · rename_i F0 hF0

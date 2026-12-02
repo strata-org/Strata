@@ -31,7 +31,8 @@ private theorem Env.addMutualDatatype_constrsNotBool {E E' : Env}
     {block : Lambda.MutualDatatype Unit}
     (hE : E.factory.ConstrsNotBool) (hname : ∀ d ∈ block, d.name ≠ "bool")
     (h : E.addMutualDatatype block = .ok E') : E'.factory.ConstrsNotBool := by
-  simp only [Env.addMutualDatatype, Env.addFactory, Lambda.LState.addFactory, bind,
+  simp only [Env.addMutualDatatype, Env.addFactory, Env.updateExprEnvM, Lambda.LState.addFactory,
+    Lambda.LState.updateFactoryM, bind,
     Except.bind, pure, Except.pure] at h
   cases hG : Lambda.genBlockFactory (T := CoreLParams) block with
   | error => simp [hG] at h
@@ -67,7 +68,8 @@ theorem Env.addFactoryFunc_constrsNotBool {E E' : Env} {func : Lambda.LFunc Core
     (hE : E.factory.ConstrsNotBool)
     (hfn : func.isConstr = true → ∀ S, Lambda.LMonoTy.subst S func.output ≠ .bool)
     (h : E.addFactoryFunc func = .ok E') : E'.factory.ConstrsNotBool := by
-  simp only [Env.addFactoryFunc, Lambda.LState.addFactoryFunc, bind, Except.bind] at h
+  simp only [Env.addFactoryFunc, Env.updateExprEnvM, Lambda.LState.addFactoryFunc,
+    Lambda.LState.updateFactoryM, bind, Except.bind] at h
   repeat (split at h <;> try cases h)
   rename_i hv
   split at hv <;> cases hv

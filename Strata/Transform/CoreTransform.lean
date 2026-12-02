@@ -259,6 +259,13 @@ def callTypeSubstOrBreach (pass : String) (md : Imperative.MetaData Expression)
 def getFactory : CoreTransformM (@Lambda.Factory CoreLParams) := do
   return (← get).factory
 
+/-- The factory in state, leaving the empty factory in its place, so that the caller
+    holds the only reference and can extend it in place. Put the result back with
+    `setFactory`. Extending a factory read with `getFactory` instead copies all of it,
+    since the state still holds it. -/
+def takeFactory : CoreTransformM (@Lambda.Factory CoreLParams) :=
+  modifyGet fun σ => (σ.factory, { σ with factory := default })
+
 /-- Update the factory in state. -/
 def setFactory (F : @Lambda.Factory CoreLParams) : CoreTransformM Unit :=
   modify fun σ => { σ with factory := F }

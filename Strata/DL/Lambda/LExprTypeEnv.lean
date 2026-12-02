@@ -546,6 +546,37 @@ def TEnv.eraseFromContext (Env : TEnv T.IDMeta) (x : T.Identifier) : TEnv T.IDMe
   let ctx' := { ctx with types := ctx.types.remove x }
   Env.updateContext ctx'
 
+/-! The two functions above read `Env.context` while `Env` still holds it, so the newest
+scope's map is shared when `addInNewest`/`remove` update it, and every update copies the
+whole scope. -/
+
+def TEnv.addInNewestContextImpl (Env : TEnv T.IDMeta) (map : HMap T.Identifier LTy) :
+    TEnv T.IDMeta :=
+  let ctx := Env.context
+  let Env := Env.updateContext { ctx with types := [] }
+  Env.updateContext { ctx with types := ctx.types.addInNewest map }
+
+/-- `addInNewestContextImpl`, which takes the scopes out of `Env` before updating them,
+    computes the same environment as `addInNewestContext`. Through `@[csimp]` the compiler
+    runs the in-place version, while proofs keep the original definition. Public because
+    `@[csimp]` requires it. -/
+@[csimp] theorem TEnv.addInNewestContext_eq_impl :
+    @TEnv.addInNewestContext = @TEnv.addInNewestContextImpl := by
+  funext; simp only [TEnv.addInNewestContext, TEnv.addInNewestContextImpl, TEnv.updateContext]
+
+def TEnv.eraseFromContextImpl (Env : TEnv T.IDMeta) (x : T.Identifier) : TEnv T.IDMeta :=
+  let ctx := Env.context
+  let Env := Env.updateContext { ctx with types := [] }
+  Env.updateContext { ctx with types := ctx.types.remove x }
+
+/-- `eraseFromContextImpl`, which takes the scopes out of `Env` before erasing from them,
+    computes the same environment as `eraseFromContext`. Through `@[csimp]` the compiler runs
+    the in-place version, while proofs keep the original definition. Public because
+    `@[csimp]` requires it. -/
+@[csimp] theorem TEnv.eraseFromContext_eq_impl :
+    @TEnv.eraseFromContext = @TEnv.eraseFromContextImpl := by
+  funext; simp only [TEnv.eraseFromContext, TEnv.eraseFromContextImpl, TEnv.updateContext]
+
 /-- Reject `e` if it has a free variable `Env` does not bind; `msg` is the error-message prefix,
     built only on failure. -/
 def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExpr T.mono)

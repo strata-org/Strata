@@ -693,6 +693,9 @@ where
     -- The names of the checks of the WF procedures.
     let mut wfLabels : Array String := #[]
     let mut remaining := decls
+    -- The declarations that extend the factory take it out of the state first
+    -- (`takeFactory`), so that it is extended in place. A thrown error leaves the
+    -- empty factory in the state, and `precondElim` restores `savedF`.
     while h : remaining ≠ [] do
       let d := remaining.head h
       let rest := remaining.tail
@@ -740,7 +743,7 @@ where
             lemmas := proc'.header.lemmas ++ wfDecls.flatMap fun d => d.names.map (·.name) }
           acc := acc.push (Decl.proc { proc' with header } md)
       | .func func md => do
-        let F ← getFactory
+        let F ← takeFactory
         let .isFalse notMem := Strata.decideProp (func.name.name ∈ F)
           | throw (md.toDiagnosticF f!"{func.name.name} already in factory.")
         let F' := F.push func.toLFunc notMem
@@ -758,7 +761,7 @@ where
         acc := acc ++ wfDecls.toArray
         acc := acc.push (Decl.func { func' with lemmas := func'.lemmas ++ wfDecls.map (·.name.name) } md)
       | .recFuncBlock funcs md => do
-        let F ← getFactory
+        let F ← takeFactory
         let F' ← funcs.foldlM (init := F) fun F func =>  do
           let .isFalse notMem := Strata.decideProp (func.name.name ∈ F)
             | throw (md.toDiagnosticF f!"{func.name.name} already in factory.")
@@ -801,7 +804,7 @@ where
         acc := acc ++ wfDecls.toArray
         acc := acc.push d
       | .type (.data block) _ => do
-        let F ← getFactory
+        let F ← takeFactory
         let bf ← liftDiag (Lambda.genBlockFactory (T := CoreLParams) block)
         let F' ← liftDiag (F.addFactory bf)
         setFactory F'

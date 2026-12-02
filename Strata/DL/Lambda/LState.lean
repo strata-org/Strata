@@ -96,21 +96,29 @@ instance : ToFormat (LState T) where
               {Format.line}"
 
 /--
+Update the factory of `σ` with `f`, taking it out of `σ` first, so that `f` holds the only
+reference and extends it in place. While `σ` still holds it, every update would copy it.
+-/
+@[inline] def LState.updateFactoryM (σ : LState T) (f : Factory T → Except Message (Factory T)) :
+    Except Message (LState T) := do
+  let oldF := σ.config.factory
+  let σ := { σ with config := { σ.config with factory := default } }
+  let F ← f oldF
+  .ok { σ with config := { σ.config with factory := F } }
+
+/--
 Add function `func` to the existing factory of functions in `σ`. Redefinitions
 are not allowed.
 -/
-def LState.addFactoryFunc (σ : LState T) (func : (LFunc T)) : Except Message (LState T) := do
-  let F ← σ.config.factory.tryPush func
-  .ok { σ with config := { σ.config with factory := F }}
+def LState.addFactoryFunc (σ : LState T) (func : (LFunc T)) : Except Message (LState T) :=
+  σ.updateFactoryM (·.tryPush func)
 
 /--
 Append `Factory f` to the existing factory of functions in `σ`, checking for
 redefinitions.
 -/
-def LState.addFactory (σ : (LState T)) (F : @Factory T) : Except Message (LState T) := do
-  let oldF := σ.config.factory
-  let newF ← oldF.addFactory F
-  .ok { σ with config := { σ.config with factory := newF } }
+def LState.addFactory (σ : (LState T)) (F : @Factory T) : Except Message (LState T) :=
+  σ.updateFactoryM (·.addFactory F)
 
 /--
 Replace the `factory` field of σ with F.
