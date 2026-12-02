@@ -287,6 +287,7 @@ private theorem Procedure.typeCheckCore_ok_inv
   obtain ⟨hEB, hOutsRes, hOuts⟩ := resolveKnownTys_ok_inv C _
     proc.header.outputs.values Env EnvB outsR (Except.mapError_ok_h' hOutMap)
   subst EnvB
+  elim_err h
   elim_err h with hmod
   elim_err h with preconds' hPre
   elim_err h with postconds' hPost
@@ -626,6 +627,50 @@ private theorem Procedure.typeCheckCore_inputsKeys_eq
     proc'.header.inputs.keys = proc.header.inputs.keys := by
   obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv h
   exact run.signature.1
+
+/-- A header that passes `Procedure.checkInoutTypes` gives each in-out parameter one type: its
+    output type is its input type. -/
+private theorem Procedure.checkInoutTypes_ok {hd : Procedure.Header} {md : MetaData Expression}
+    (h : Procedure.checkInoutTypes hd md = .ok ()) :
+    ∀ x ty ty', (x, ty) ∈ hd.inputs.toList → hd.outputs.find? x = some ty' → ty' = ty := by
+  unfold Procedure.checkInoutTypes at h
+  split at h
+  · cases h
+  · rename_i hnone
+    intro x ty ty' hmem hfind
+    have hx := List.findSome?_eq_none_iff.mp hnone _ hmem
+    simp only [hfind, Option.bind_some] at hx
+    simpa using hx
+
+/-- An in-out parameter of the procedure `Procedure.typeCheckCore` returns has one type: its
+    output type is its input type. -/
+private theorem Procedure.typeCheckCore_inoutTypes
+    {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
+    {proc proc' : Procedure} {md : MetaData Expression}
+    (h : Procedure.typeCheckCore sc ps C Env p proc md tn = .ok (proc', Env')) :
+    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
+      ty' = ty := by
+  obtain ⟨-, insR, outsR, run⟩ := Procedure.typeCheckCore_ok_inv h
+  rw [run.header]
+  unfold Procedure.typeCheckCore at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  elim_err h
+  elim_err h
+  elim_err h
+  elim_err h with vIn hInMap
+  obtain ⟨insR', EnvA⟩ := vIn
+  obtain ⟨hEA, hInsRes, -⟩ := resolveKnownTys_ok_inv C _
+    proc.header.inputs.values Env EnvA insR' (Except.mapError_ok_h' hInMap)
+  subst EnvA
+  elim_err h with vOut hOutMap
+  obtain ⟨outsR', EnvB⟩ := vOut
+  obtain ⟨hEB, hOutsRes, -⟩ := resolveKnownTys_ok_inv C _
+    proc.header.outputs.values Env EnvB outsR' (Except.mapError_ok_h' hOutMap)
+  subst EnvB
+  elim_err h with hinout
+  cases hInsRes.symm.trans run.insResolve
+  cases hOutsRes.symm.trans run.outsResolve
+  exact Procedure.checkInoutTypes_ok hinout
 
 /-- `Procedure.typeCheckCore` preserves the procedure's declared type parameters. -/
 private theorem Procedure.typeCheckCore_typeArgs_eq
@@ -2766,6 +2811,16 @@ theorem Procedure.typeCheckIn_paramTypes_knownInstance
       LMonoTy.knownInstance mty C.knownTypes = true :=
   Procedure.typeCheckCore_paramTypes_knownInstance C Env Env' p _ proc' md
     (Procedure.typeCheckIn_core_ok h)
+
+/-- An in-out parameter of the procedure `Procedure.typeCheckIn` returns has one type: its
+    output type is its input type. -/
+theorem Procedure.typeCheckIn_inoutTypes (scope progSigs : Thunk (Std.HashSet String))
+    (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
+    (proc proc' : Procedure) (md : MetaData Expression)
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok (proc', Env')) :
+    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
+      ty' = ty :=
+  Procedure.typeCheckCore_inoutTypes (Procedure.typeCheckIn_core_ok h)
 
 /-- A procedure check keeps the environment well formed. -/
 theorem Procedure.typeCheckIn_preserves_TEnvWF (scope progSigs : Thunk (Std.HashSet String))
