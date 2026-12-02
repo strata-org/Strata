@@ -239,7 +239,7 @@ private theorem Subst.RangeKnown_apply (ks : KnownTypes) (new : SubstOne)
     (hnew : Subst.RangeKnown [new] ks) (hS : Subst.RangeKnown S ks) :
     Subst.RangeKnown (Subst.apply new S) ks := by
   intro mty hmty
-  rw [Subst.apply, HMaps.mem_values_mapValues] at hmty
+  rw [Subst.apply_eq_mapValues, HMaps.mem_values_mapValues] at hmty
   obtain ⟨v, hv, rfl⟩ := hmty
   exact knownInstance_subst ks [new] v hnew (hS v hv)
 

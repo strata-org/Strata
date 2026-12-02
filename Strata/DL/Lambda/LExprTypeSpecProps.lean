@@ -1115,6 +1115,7 @@ theorem TailClear.push {S : Subst} (h : SubstClear S) (m : SubstOne) :
 private theorem TailClear.apply {S : Subst} (h : TailClear S) (m : SubstOne) :
     TailClear (Subst.apply m S) := by
   have hpop : HMaps.pop (Subst.apply m S) = HMaps.mapValues (LMonoTy.subst [m]) (HMaps.pop S) := by
+    rw [Subst.apply_eq_mapValues]
     cases S <;> rfl
   unfold TailClear
   rw [hpop]

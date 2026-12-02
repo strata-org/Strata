@@ -247,6 +247,12 @@ public theorem mem_keys_iff_find? [LawfulBEq α] [LawfulHashable α]
   simp only [keys, find?, Std.HashMap.mem_keys, Std.HashMap.get?_eq_getElem?,
     Std.HashMap.mem_iff_isSome_getElem?, Option.isSome_iff_exists]
 
+/-- `contains` decides key membership. -/
+public theorem contains_iff_mem_keys [LawfulBEq α] [LawfulHashable α]
+    (m : HMap α β) (k : α) :
+    m.contains k = true ↔ k ∈ m.keys := by
+  simp only [contains, keys, Std.HashMap.mem_keys, Std.HashMap.mem_iff_contains]
+
 /-- If `find?` returns `some v`, the key is in `keys`. -/
 public theorem find?_mem_keys [LawfulBEq α] [LawfulHashable α]
     (m : HMap α β) (h : m.find? k = some v) : k ∈ m.keys :=

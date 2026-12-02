@@ -382,6 +382,22 @@ theorem LMonoTys.freeVars_of_cons :
   LMonoTys.freeVars (x :: xs) = LMonoTy.freeVars x ++ LMonoTys.freeVars xs := by
   simp_all [LMonoTys.freeVars]
 
+mutual
+/-- Whether a free type variable of `mty` satisfies `p`: `(LMonoTy.freeVars mty).any p`, without
+    building the list. Specialised at each call, so `p` is not a closure there. -/
+@[specialize] def LMonoTy.anyFreeVar (p : TyIdentifier → Bool) (mty : @& LMonoTy) : Bool :=
+  match mty with
+  | .ftvar x => p x
+  | .bitvec _ => false
+  | .tcons _ ltys => LMonoTys.anyFreeVar p ltys
+
+/-- Whether a free type variable of `mtys` satisfies `p`. -/
+@[specialize] def LMonoTys.anyFreeVar (p : TyIdentifier → Bool) (mtys : @& LMonoTys) : Bool :=
+  match mtys with
+  | [] => false
+  | ty :: rest => LMonoTy.anyFreeVar p ty || LMonoTys.anyFreeVar p rest
+end
+
 
 /--
 Check if two monotypes are alpha-equivalent (equal up to consistent renaming of
@@ -472,6 +488,11 @@ def LTy.freeVars (ty : LTy) : List TyIdentifier :=
   match ty with
   | .forAll xs lty => let lfv := LMonoTy.freeVars lty
                       lfv.removeAll xs
+
+/-- Whether `x` is a free type variable of the scheme `ty`, without building `LTy.freeVars`. -/
+def LTy.hasFreeVar (x : TyIdentifier) (ty : @& LTy) : Bool :=
+  match ty with
+  | .forAll xs lty => lty.anyFreeVar (· == x) && !xs.contains x
 
 /--
 Get the bound type variables in a type scheme.

@@ -163,8 +163,9 @@ theorem agree_on_freeVars_implies_subst_eq_list
 /-- `find?` after `apply` maps the value through `subst [new]`. -/
 theorem Subst.find?_apply
     (new : SubstOne) (S : Subst) (x : TyIdentifier) :
-    HMaps.find? (Subst.apply new S) x = (HMaps.find? S x).map (LMonoTy.subst [new]) :=
-  HMaps.find?_mapValues _ S x
+    HMaps.find? (Subst.apply new S) x = (HMaps.find? S x).map (LMonoTy.subst [new]) := by
+  rw [Subst.apply_eq_mapValues]
+  exact HMaps.find?_mapValues _ S x
 
 /-- Substitution on `LMonoTy.bool` is the identity (ground type). -/
 theorem LMonoTy.subst_bool (S : Subst) :
@@ -188,23 +189,6 @@ theorem LMonoTy.subst_single_empty (ann : LMonoTy) :
 theorem LMonoTy.subst_tcons_pair (S : Subst) (name : String) (a b : LMonoTy) :
     LMonoTy.subst S (.tcons name [a, b]) = .tcons name [LMonoTy.subst S a, LMonoTy.subst S b] := by
   rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map]; simp
-
-/-- If no key of `S` appears in `freeVars mty`, then `subst S mty = mty`. -/
-theorem LMonoTy.subst_no_relevant_keys (S : Subst) (mty : LMonoTy)
-    (h : ∀ x, x ∈ LMonoTy.freeVars mty → x ∉ HMaps.keys S) :
-    LMonoTy.subst S mty = mty := by
-  induction mty with
-  | ftvar x =>
-    rw [LMonoTy.subst_unfold]
-    simp only [HMaps.not_mem_keys_find?_none S x (h x (by simp [LMonoTy.freeVars]))]
-  | bitvec n => rw [LMonoTy.subst_bitvec]
-  | tcons name args ih =>
-    rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map]
-    congr 1
-    have h_map : args.map (LMonoTy.subst S) = args.map id :=
-      List.map_congr_left (fun a ha => ih a ha (fun x hx =>
-        h x (by simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ha hx)))
-    rw [h_map, List.map_id]
 
 /-- A substitution that takes every type variable it binds to itself leaves every type
     unchanged. -/
