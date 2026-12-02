@@ -35,8 +35,8 @@ namespace Cortex.ConcretizeRef
 
 open Imperative Lambda
 open Cortex.LowerComposites (arrayTypes arrayTag compositeTy tagAccessor tagCtor
-  compositeBinder typeTagDt compositeDt)
-open Cortex.LowerCompositesRef (refTy tagTy nullName refTagName tagName)
+  compositeBinder typeTagTy typeTagDt compositeDt)
+open Cortex.LowerCompositesRef (refTy tagTy nullName refTagName tagName typedOp)
 
 public section
 
@@ -54,8 +54,10 @@ def dropNullCase : Expr → Option Expr
 /-- An operator of the reference vocabulary other than `$Null` in its concrete
 representation, given the concrete names of the tag constants. -/
 def concreteOp (tags : List (String × String)) (n : String) : Option Expr :=
-  if n == refTagName then some (mkOp tagAccessor)
-  else (tags.lookup n).map mkOp
+  if n == refTagName then
+    some (typedOp tagAccessor (.arrow (tcon compositeTy) (tcon typeTagTy)))
+  else
+    (tags.lookup n).map fun name => typedOp name (tcon typeTagTy)
 
 /-- `e` with the reference vocabulary other than `$Null` in its concrete representation. -/
 def concreteExpr (tags : List (String × String)) (e : Expr) : Expr :=

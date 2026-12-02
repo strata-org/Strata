@@ -20,9 +20,12 @@ def refAccessor : String := "$Composite..ref!"
 def tagAccessor : String := "$Composite..typeTag!"
 def tagCtor (c : TypeName) : String := s!"{c}$TypeTag"
 
-def tagOf (c : TypeName) : Expr := mkOp (tagCtor c)
+def tagOf (c : TypeName) : Expr :=
+  .op Core.coreLoc ⟨tagCtor c, ()⟩ (some (tcon typeTagTy))
 def refOf (e : Expr) : Expr := mkCall refAccessor [e]
-def typeTagOf (e : Expr) : Expr := mkCall tagAccessor [e]
+def typeTagOf (e : Expr) : Expr :=
+  mkApp (.op Core.coreLoc ⟨tagAccessor, ()⟩
+    (some (.arrow (tcon compositeTy) (tcon typeTagTy)))) [e]
 
 partial def arrayTysIn (t : LMonoTy) : List LMonoTy :=
   match t with
@@ -64,7 +67,8 @@ def tagTest (tagOfRef : Expr → Expr) (tagConst : TypeName → Expr) (p : Unord
   let tag := tagOfRef (mkFvar compositeBinder)
   match (descendants p arrays c).map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagConst d) : Expr)) with
   | [] => ff
-  | e :: es => es.foldl (fun acc x => mkCall "Bool.Or" [acc, x]) e
+  | e :: es => es.foldl (fun acc x =>
+      mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr [acc, x]) e
 
 def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) : Expr :=
   tagTest typeTagOf tagOf p arrays c

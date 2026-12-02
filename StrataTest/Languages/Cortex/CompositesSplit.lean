@@ -21,11 +21,14 @@ namespace Cortex.CompositesSplitTest
 
 open Imperative Lambda Strata Cortex Cortex.CleanupHelpers
 
-/-- Everything `LowerComposites` can change in a program, printed. -/
-meta def fingerprint (p : UnorderedProgram) : String :=
+/-- Everything `LowerComposites` can change in a program, printed. When `includeTypes` is
+true, expressions use `repr` so operator annotations take part in the comparison. -/
+meta def fingerprint (p : UnorderedProgram) (includeTypes := false) : String :=
+  let showExpr (e : Expr) : String :=
+    if includeTypes then toString (repr e) else toString (Std.format e)
   let showConstrained (c : ConstrainedDecl) : String :=
-    s!"{c.name} : {repr c.base} | {c.binder.name} | {Std.format c.constraint} | {c.free} | \
-      {(c.witness.map fun w => toString (Std.format w)).getD "-"}"
+    s!"{c.name} : {repr c.base} | {c.binder.name} | {showExpr c.constraint} | {c.free} | \
+      {(c.witness.map showExpr).getD "-"}"
   let showRhs : ExprOrNondet Core.Expression → String
     | .det e => toString (repr e)
     | .nondet => "*"
@@ -50,8 +53,8 @@ meta def compareSplit (p : Except String UnorderedProgram) : String :=
   | .ok p =>
     match LowerComposites.run p, LowerCompositesRef.run p >>= ConcretizeRef.run with
     | .ok a, .ok b =>
-      if fingerprint a == fingerprint b then "ok"
-      else s!"differ:\n{fingerprint a}\n---\n{fingerprint b}"
+      if fingerprint a true == fingerprint b true then "ok"
+      else s!"differ:\n{fingerprint a true}\n---\n{fingerprint b true}"
     | .error e, _ => s!"old fails: {e}"
     | _, .error e => s!"new fails: {e}"
 
