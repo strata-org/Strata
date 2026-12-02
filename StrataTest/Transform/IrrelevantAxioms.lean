@@ -558,7 +558,7 @@ Obligation: c_x
 Property: assert
 Result: ❓ unknown
 Model:
-(x@0, 1)
+(x@0, 1) (c, 0)
 -/
 #guard_msgs in
 #eval Strata.Core.verify droppedNeededModelPgm

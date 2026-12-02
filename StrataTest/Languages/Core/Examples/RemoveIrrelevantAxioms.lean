@@ -120,6 +120,8 @@ Result: ✅ pass
 Obligation: a1
 Property: assert
 Result: ❌ fail
+Model:
+(a, false) (b, false) (c, false) 
 
 Obligation: a2
 Property: assert
@@ -194,6 +196,8 @@ Result: ✅ pass
 Obligation: a1
 Property: assert
 Result: ❓ unknown
+Model:
+(a, false) (b, false) (c, false) 
 
 Obligation: a2
 Property: assert

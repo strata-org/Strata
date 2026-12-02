@@ -463,7 +463,9 @@ def encodeCore (ctx : Core.SMT.Context) (prelude : SolverM Unit)
     (label : String)
     (varDefinitions : List Core.VarDefinition := [])
     (varDeclarations : List Core.VarDeclaration := [])
-    (pctx : PipelineContext) :
+    (pctx : PipelineContext)
+    -- Leave constants of sort `RegLan` out of the `get-value` request (`writeCheckSatBlock`).
+    (omitRegex : Bool := false) :
     SolverEncodingM (List String × EncoderState) := do
   -- Phase naming convention: `build*` is the Term-to-Term rewrite pass (no SMT
   -- text produced), `write*` renders terms to SMT-LIB text and writes them.
@@ -511,7 +513,7 @@ def encodeCore (ctx : Core.SMT.Context) (prelude : SolverM Unit)
 
   let ids ← phase "writeObligation" do
     Core.SMT.writeCheckSatBlock obligationId obligationTerm md satisfiabilityCheck validityCheck
-      label (definedNameSet varDefinitions) |>.run' estate
+      label (definedNameSet varDefinitions) omitRegex |>.run' estate
 
   return (ids, estate)
 
@@ -714,6 +716,7 @@ def dischargeObligation
         assumptionTerms obligationTerm md satisfiabilityCheck validityCheck
         (label := label) (varDefinitions := varDefinitions) (varDeclarations := varDeclarations)
         (pctx := pctx)
+        (omitRegex := options.solver == "cvc5" || solverIsCvc5Path options.solver)
   Imperative.SMT.dischargeObligationWithRetry
     (P := Core.Expression)
     encodeAct
@@ -1703,21 +1706,24 @@ instance : ToFormat LExprModel where
 /-- A model in the program's variables at the check whose metadata is `md`. The passive
     VC phase names, at each check, the incarnation each variable is at
     (`PassiveVCGen.varAtPrefix`); the model then gives each such variable the value of
-    that incarnation, in place of the incarnations. A model of any other check is kept. -/
-def LExprModel.atCheck (md : Imperative.MetaData Expression) (model : LExprModel) :
-    LExprModel :=
+    that incarnation, in place of the incarnations, followed by the values of the program's
+    `constants`, which are never incarnated. A model of any other check is kept. -/
+def LExprModel.atCheck (md : Imperative.MetaData Expression) (model : LExprModel)
+    (constants : Std.HashSet String := {}) : LExprModel :=
   let pfx := Imperative.PassiveVCGen.varAtPrefix
   let at_ : List (String × String) := md.toList.filterMap fun e =>
     match e.fld, e.value with
     | .label l, .msg inc => (l.dropPrefix? pfx).map fun x => (x.toString, inc)
     | _, _ => none
   if at_.isEmpty then model else
-  at_.filterMap fun (x, inc) =>
-    (model.find? (·.1.name == inc)).map fun (_, v) => (⟨x, ()⟩, v)
+  at_.filterMap (fun (x, inc) =>
+    (model.find? (·.1.name == inc)).map fun (_, v) => (⟨x, ()⟩, v)) ++
+  model.filter fun (c, _) => constants.contains c.name
 
 /-- `names`, the missing variables of a model, in the program's variables as `atCheck`
     gives the model: each variable whose incarnation at the check (`md`'s `varAtPrefix`
-    entries) is among `names`. Without such entries, `names` itself. -/
+    entries) is among `names`. Without such entries, `names` itself. A constant is never
+    missing (`ModelReading.constants`), so `names` holds none. -/
 def LExprModel.missingAtCheck (md : Imperative.MetaData Expression) (names : List String) :
     List String :=
   let pfx := Imperative.PassiveVCGen.varAtPrefix
@@ -1743,12 +1749,15 @@ instance : ToString VCError where
 
 /-- What a per-obligation back end needs to read a counterexample in Core's terms: the solver's
     constructor names (to read datatype values), the names its definitions bind (left out of a
-    counterexample), and the variables the solver was asked for. Kept on a result, so that a model
+    counterexample), the variables the solver was asked for, and the program constants among
+    them (`LExprModel.atCheck`), which are reported when they have a readable value and never
+    count as missing. Kept on a result, so that a model
     a phase's validation refines after the back end returns is read the same way. -/
 structure ModelReading where
   constructorNames : Std.HashSet String := {}
   definedNames : Std.HashSet String := {}
   requested : List String := []
+  constants : Std.HashSet String := {}
 
 /-- The reconstruction state carried by a `VCResult`, as a single field with two
     cases capturing the reconstruction lifecycle:
@@ -2252,12 +2261,14 @@ def modelOfResults (ctx : SMT.Context) (satResult validityResult : SMT.Result) :
 
 /-- What a check reports about its counterexample beside the model reported: the variables
     asked for that the model reported has no value for (`VCResult.modelMissing`), the same for
-    each check's own model (`VCResult.checkModelMissing`), and each check's own model
-    (`VCResult.checkModels`). -/
+    each check's own model (`VCResult.checkModelMissing`), each check's own model
+    (`VCResult.checkModels`), and the program constants among the variables asked for, which
+    `LExprModel.atCheck` keeps as they are. -/
 structure ModelReport where
   missing : List String := []
   checkMissing : List String × List String := ([], [])
   checkModels : LExprModel × LExprModel := ([], [])
+  constants : Std.HashSet String := {}
 
 /-- The counterexample `model` and the two checks' own models `checkModels` (satisfiability
     first), keeping in every model only the variables `keep` accepts: the kept `model` and its
@@ -2270,7 +2281,8 @@ def ModelReport.of (requested : List String) (keep : String → Bool) (model : L
     requested.filter fun v => !m.any (·.1.name == v)
   let model := kept model
   let checkModels := (kept checkModels.1, kept checkModels.2)
-  (model, ⟨missingOf model, (missingOf checkModels.1, missingOf checkModels.2), checkModels⟩)
+  (model, { missing := missingOf model,
+            checkMissing := (missingOf checkModels.1, missingOf checkModels.2), checkModels })
 
 /-- The counterexample of the check results `satResult` and `validityResult`, reading datatype
     values by `constructorNames` and keeping in every model only the variables `keep` accepts: the
@@ -2296,8 +2308,10 @@ def VCResult.withModelsRead (r : VCResult) (reading : ModelReading) : VCResult :
   | .ok o =>
     let isReported := Core.SMT.isReportedName reading.definedNames
     let (model, report) := reportModelsWith reading.constructorNames o.satisfiabilityProperty
-      o.validityProperty (reading.requested.filter isReported) isReported
-    let atCheck := LExprModel.atCheck r.obligation.metadata
+      o.validityProperty
+      (reading.requested.filter fun v => isReported v && !reading.constants.contains v)
+      isReported
+    let atCheck m := LExprModel.atCheck r.obligation.metadata m reading.constants
     let missingAt := LExprModel.missingAtCheck r.obligation.metadata
     { r with lexprModel := atCheck model, modelMissing := missingAt report.missing,
              checkModelMissing :=
@@ -5020,10 +5034,12 @@ def traceSolverError
     e.g. cvc5 with quantified bridge axioms; the VC check, the phases or the reconstruction gate
     may promote it to `sat`, and the model stays available for display), restricted to the
     variables `Core.SMT.isReportedName` names, with the requested variables each model misses
-    (`ModelReport.of`, with each check's own model, which a SARIF message prints). -/
+    (`ModelReport.of`, with each check's own model, which a SARIF message prints), leaving out of
+    those the program's `constants`. -/
 def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     (satResult validityResult : SMT.Result)
-    (varDefinitions : List VarDefinition) (requestedVars : List Expression.TypedIdent) :
+    (varDefinitions : List VarDefinition) (requestedVars : List Expression.TypedIdent)
+    (constants : Std.HashSet String := {}) :
     LExprModel × ModelReport :=
   let shown : FlaggedLExprModel := match satResult, validityResult with
     | .sat _, _            => satLifted.getD []
@@ -5033,7 +5049,9 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     | _, _                 => []
   let unflag (m : FlaggedLExprModel) : LExprModel := m.map fun (id, e, _) => (id, e)
   let isReported := Core.SMT.isReportedName (definedNameSet varDefinitions)
-  ModelReport.of ((requestedVars.map (·.1.name)).filter isReported) isReported (unflag shown)
+  -- A constant is never missing: the model is partial only for want of a variable's value.
+  ModelReport.of ((requestedVars.map (·.1.name)).filter fun v =>
+      isReported v && !constants.contains v) isReported (unflag shown)
     (unflag (satLifted.getD []), unflag (valLifted.getD []))
 
 /-- The result `getObligationResult` reports for the backend's answer `ans`: an error for a
@@ -5047,7 +5065,8 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     (prunedAxiomLabels : List String) (requestedVars : List Expression.TypedIdent)
     (factory : Thunk (@Lambda.Factory CoreLParams))
     (extractionLink? : Thunk (Option ObligationExtraction.LinkedObligation))
-    (gatedByEvaluator : Bool) : VCResult :=
+    (gatedByEvaluator : Bool)
+    (requestedConstants : Std.HashSet String := {}) : VCResult :=
   match ans with
   | .error solverError =>
     { obligation := obligation,
@@ -5089,13 +5108,14 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     let reading : ModelReading :=
       { constructorNames := constructorNames,
         definedNames := varDefinitions.foldl (fun s d => s.insert d.name) ∅,
-        requested := requestedVars.map (·.1.name) }
+        requested := requestedVars.map (·.1.name),
+        constants := requestedConstants }
     let satShown := outcome.satisfiabilityProperty
     let valShown := outcome.validityProperty
     let (model, report) := reportedModels
       (satShown.shownModel? constructorNames) (valShown.shownModel? constructorNames)
-      satShown valShown varDefinitions requestedVars
-    let atCheck := LExprModel.atCheck obligation.metadata
+      satShown valShown varDefinitions requestedVars requestedConstants
+    let atCheck m := LExprModel.atCheck obligation.metadata m requestedConstants
     let missingAt := LExprModel.missingAtCheck obligation.metadata
     { obligation,
       outcome := .ok outcome,
@@ -5158,6 +5178,8 @@ given proof obligation. The result depends only on the backend's answer and the 
     -- that the result's gated property is the evaluator's, which the caller merges in
     -- afterwards, and carries a model.
     (gatedByEvaluator : Bool := false)
+    -- The program constants among `requestedVars` (`collectModelVarsCached`).
+    (requestedConstants : Std.HashSet String := {})
     : EIO Message VCResult := do
   let ans ← IO.toEIO
       (fun e => Message.fromFormat f!"{e}")
@@ -5168,6 +5190,7 @@ given proof obligation. The result depends only on the backend's answer and the 
   traceSolverError ans obligation p options
   return obligationResultOf ans ctx obligation options satisfiabilityCheck validityCheck
     varDefinitions prunedAxiomLabels requestedVars factory extractionLink? gatedByEvaluator
+    requestedConstants
 
 /-- Data needed to dispatch a single obligation to the solver. Produced by the
     sequential preprocessing phase and consumed by the (potentially parallel)
@@ -5185,6 +5208,8 @@ private structure SolverJob where
   /-- The program's expression factory, under which a solver model is checked: the
       obligation's assumptions and goal are evaluated at the model. Built on first use. -/
   factory : Thunk (@Lambda.Factory CoreLParams)
+  /-- The program constants among `typedVarsInObligation`. -/
+  constantsInObligation : Std.HashSet String := {}
   varDefs : List VarDefinition := []
   varDecls : List VarDeclaration := []
   /-- Labels of the axioms irrelevant-axiom removal dropped from this query. -/
@@ -5220,7 +5245,8 @@ private def dispatchSolverJob (job : SolverJob) (p : Program)
     (requestedVars := job.typedVarsInObligation)
     (extractionLink? := job.extractionLink?)
     (gatedByEvaluator := ((if job.obligation.property == .cover then job.peSatResult?
-      else job.peValResult?).bind Imperative.SMT.Result.model?).isSome)).toBaseIO
+      else job.peValResult?).bind Imperative.SMT.Result.model?).isSome)
+    (requestedConstants := job.constantsInObligation)).toBaseIO
   match resultOrErr with
   | .error diag => return .error diag
   | .ok result =>
@@ -5341,11 +5367,19 @@ where
     caller's obligations share are walked once. The variables come in the order of
     `ProofObligation.getVars` (each one's first occurrence: the goal's, then each
     expression's in order); its `eraseDups` of the concatenation is unchanged when each
-    expression's variables come deduplicated (`ExprFacts`). -/
+    expression's variables come deduplicated (`ExprFacts`).
+
+    With `constantTy?`, the counterexample also reports the program's constants those
+    expressions reach, each with the type `constantTy?` gives it (see
+    `Core.SMT.uninterpretedConstantTy`): a constant is no free variable, but its value is as
+    much part of a counterexample as a variable's. The constants come after every variable.
+    A caller leaves out, through `constantTy?`, a constant a variable of the program shares a
+    name with (`modelConstantTy`), so a name in the model never stands for both. -/
 def collectModelVarsCached
     (obligation : Imperative.ProofObligation Expression)
     (varDefinitions : List VarDefinition)
-    (varDeclarations : List VarDeclaration) :
+    (varDeclarations : List VarDeclaration)
+    (constantTy? : Option (String → Option LMonoTy) := none) :
     StateM ExprFactsCache (List (Lambda.IdentT Lambda.LMonoTy Unit)) := do
   let managedNames := managedNameSet varDefinitions varDeclarations
   let insertNames := fun (refs : Std.HashSet String)
@@ -5358,40 +5392,73 @@ def collectModelVarsCached
       (vs : List (Lambda.IdentT Lambda.LMonoTy Unit)) =>
     vs.foldl (fun (seen, out) v => if seen.contains v then (seen, out)
       else (seen.insert v, out.push v)) acc
+  -- The constants of an expression, in order, each with the definition whose body it is in
+  -- (`none` for an expression the goal depends on directly). Read only when asked for.
+  let constantsOf (e : Expression.Expr) (owner : Option String) :
+      StateM ExprFactsCache (Array (Option String × String × LMonoTy)) := do
+    match constantTy? with
+    | none => return #[]
+    | some tyOf =>
+      return ((← ExprFactsCache.facts e).ops.get.filterMap fun n =>
+        (tyOf n).map fun ty => (owner, n, ty)).toArray
   let goalVars := Lambda.LExpr.freeVars obligation.obligation
   let mut rootRefs : Std.HashSet String := insertNames {} goalVars
   let mut definitions : Array (String × List String) := #[]
   let mut vars := addVars ({}, #[]) goalVars
+  let mut constants ← constantsOf obligation.obligation none
   for pc in obligation.assumptions do
     for entry in pc do
       match entry with
       | .assumption _ e =>
         let vs := (← ExprFactsCache.facts e).vars.get
         rootRefs := insertNames rootRefs vs; vars := addVars vars vs
+        constants := constants ++ (← constantsOf e none)
       | .distinct _ es =>
         for e in es do
           let vs := (← ExprFactsCache.facts e).vars.get
           rootRefs := insertNames rootRefs vs; vars := addVars vars vs
+          constants := constants ++ (← constantsOf e none)
       | .varDecl name _ (.det rhs) =>
         let vs := (← ExprFactsCache.facts rhs).vars.get
         vars := addVars vars vs
         if managedNames.contains name.name then
           definitions := definitions.push (name.name, vs.map (·.1.name))
-        else rootRefs := insertNames rootRefs vs
+          constants := constants ++ (← constantsOf rhs (some name.name))
+        else
+          rootRefs := insertNames rootRefs vs
+          constants := constants ++ (← constantsOf rhs none)
       | .varDecl _ _ .nondet => pure ()
   let relevantNames := defClosure id definitions.toList rootRefs
   let definedNames := definedNameSet varDefinitions
-  return vars.2.toList.filter fun (v, ty) =>
+  let reportedVars := vars.2.toList.filter fun (v, ty) =>
     relevantNames.contains v.name && Core.SMT.isReportedName definedNames v.name &&
       (ty.bind LMonoTy.isArrow).isNone
+  -- Each relevant constant once, at its first occurrence, unless a variable has its name.
+  let varNames := insertNames {} reportedVars
+  let (_, reportedConstants) := constants.foldl (init := (varNames, #[]))
+    fun (seen, out) (owner, n, ty) =>
+      if seen.contains n || !(owner.all relevantNames.contains) then (seen, out)
+      else (seen.insert n, out.push ((⟨n, ()⟩ : Expression.Ident), some ty))
+  return reportedVars ++ reportedConstants.toList
+
+/-- The type of the constant `name` a counterexample reports (`Core.SMT.uninterpretedConstantTy`
+    over `declared`, the names the query declares as constants), unless a variable of the
+    program has its name (`shadowed`, `Program.varNames`): the model names a variable by its
+    version or not at all, so the bare name would read as the variable. -/
+def modelConstantTy (factory : @Lambda.Factory CoreLParams)
+    (declared shadowed : Std.HashSet String) (name : String) : Option LMonoTy :=
+  if shadowed.contains name then none
+  else Core.SMT.uninterpretedConstantTy factory declared name
 
 /-- `collectModelVarsCached` with a cache of its own, for a caller with one obligation. -/
 def collectModelVars
     (obligation : Imperative.ProofObligation Expression)
     (varDefinitions : List VarDefinition)
-    (varDeclarations : List VarDeclaration) :
+    (varDeclarations : List VarDeclaration)
+    (constantTy? : Option (String → Option LMonoTy) := none) :
     List (Lambda.IdentT Lambda.LMonoTy Unit) :=
-  (collectModelVarsCached obligation varDefinitions varDeclarations).run' ExprFactsCache.empty
+  (collectModelVarsCached obligation varDefinitions varDeclarations constantTy?).run'
+    ExprFactsCache.empty
 
 /-- The definitions on the path of `obligation` of the variables `generated` names, by
     default the CSE-generated ones, in order. -/
@@ -5508,6 +5575,8 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
   let linkedObligations := obligations.mapIdx fun i ob =>
     (ob, (Thunk.mk fun _ => (extractionLinks.get[i]?).join :
       Thunk (Option ObligationExtraction.LinkedObligation)))
+  -- A constant a variable of the program shares a name with is left out of counterexamples.
+  let shadowed := Program.varNames (axiomProgram.getD p)
   -- Note: the encoder below reuses shared path-condition prefixes only between
   -- consecutive obligations.
   let mut stats : Statistics := ({} : Statistics)
@@ -5658,6 +5727,8 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         let ctx := if unreadNow.isEmpty then ctx else
           let ufs := ctx.ufs.toArray.filter fun uf => !(uf.args.isEmpty && unreadNow.contains uf.id)
           { ctx with ufs := Strata.Util.OrderedSet.ofArray ufs }
+        let declared := Core.SMT.nullaryUFNames ctx
+        let constantTy := modelConstantTy E.factory declared shadowed
         -- Shared managed definitions can mention variables from unrelated
         -- obligations. Follow only the definitions reachable from this
         -- obligation before deciding which user variables to request in a
@@ -5668,7 +5739,9 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
         -- variables.
         let varsInObligation ← pctx.withRepeatedPhase (m := BaseIO) "collectVars" <|
           ExprFactsCache.runIn exprCache (collectModelVarsCached obligation varDefs
-            (if options.liftsCounterexamples then [] else varDecls))
+            (if options.liftsCounterexamples then [] else varDecls) (some constantTy))
+        let constantsInObligation := varsInObligation.foldl (init := {}) fun s (v, _) =>
+          if (constantTy v.name).isSome then s.insert v.name else s
         let typedVarsInObligation ← varsInObligation.mapM
           (fun (v,ty) => do
             match ty with
@@ -5679,8 +5752,8 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
           let job : SolverJob := {
             obligation, assumptionTerms, obligationTerm, ctx,
             needSatCheck, needValCheck, peSatResult?, peValResult?,
-            typedVarsInObligation, factory := vcCheckFactory, varDefs, varDecls,
-            prunedAxiomLabels, extractionLink? }
+            typedVarsInObligation, constantsInObligation, factory := vcCheckFactory, varDefs,
+            varDecls, prunedAxiomLabels, extractionLink? }
           -- Capture is sequential-path only; `emState0` is left untouched.
           pure (ObligationDisposition.deferred job, encStats, encState', snapCache', emState0)
         else
@@ -5694,6 +5767,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
                 (managedNameSet varDefs varDecls)
                 (unreadNow.fold (·.insert ·) (definedNameSet varDefs)) needSatCheck
                 needValCheck (sliced := unreadNow)
+                (omitRegex := options.solver == "cvc5" || Core.SMT.solverIsCvc5Path options.solver)
               pure (some es, cf)
           let discharge := mkDischarge options counter tempDir
             typedVarsInObligation obligation.metadata obligation.label (some termCache)
@@ -5707,6 +5781,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
                         (extractionLink? := extractionLink?)
                         (gatedByEvaluator := ((if obligation.property == .cover then peSatResult?
                           else peValResult?).bind Imperative.SMT.Result.model?).isSome)
+                        (requestedConstants := constantsInObligation)
           -- Merge evaluator results with solver results
           let result := match result.outcome with
             | .ok solverOutcome =>

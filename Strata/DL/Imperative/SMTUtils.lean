@@ -654,6 +654,15 @@ structure EncodedObligation where
   assumptionIds : List String
   estate : Strata.SMT.EncoderState
 
+/-- Whether `reply`, a solver's answer to `get-value`, is an `(error ...)` response, such as
+    cvc5 gives for a term of a sort it cannot report a value of: the request failed. A value
+    response is a list of pairs, so it opens with two parentheses and is never one. -/
+def isErrorReply (reply : String) : Bool :=
+  match (reply.trimAscii.toString.drop 1).trimAsciiStart.toString.toList with
+  | 'e' :: 'r' :: 'r' :: 'o' :: 'r' :: c :: _ =>
+    reply.trimAscii.toString.startsWith "(" && (c == ' ' || c == '"' || c == ')')
+  | _ => false
+
 /-- SMT terms for the given program variables, as `get-value` asks for them. The encoder
     state holds the declaration each variable received, and the variable's Core type is what
     names it there. Variables the encoder never declared are skipped. -/
@@ -699,16 +708,27 @@ def dischargeObligationIncremental {P : PureExpr} [ToFormat P.Ident] [BEq P.Iden
       -- A model is best effort: a term that cannot be written for the solver raises this
       -- monad's encoding error, and a solver that fails to answer raises an `IO.Error`. Either
       -- leaves the model empty, and the verdict stands.
-      let fetch : Strata.SMT.IncrementalEncodingM (Model P.Ident) := do
+      -- The values of `terms`, or `none` when the request fails.
+      let pairsOf (terms : List Strata.SMT.Term) :
+          Strata.SMT.IncrementalEncodingM (Option (List (String × Strata.SMT.Term))) := do
         -- The reply as text: a quoted symbol may hold any code point, which an SMT string
         -- cannot carry.
-        let rawOutput ← solver.getModelText userVarTerms
-        let rawModel ← parseModelDDM rawOutput estate.usedNames
-        match processModel typedVarToSMTFn vars rawModel estate with
-        | .ok model => return model
-        | .error _ => return []
-      tryCatchThe IO.Error (tryCatchThe Strata.SMT.StringLit.EncodingError fetch fun _ => return [])
-        fun _ => return []
+        let ask : Strata.SMT.IncrementalEncodingM (Option (List (String × Strata.SMT.Term))) := do
+          let reply ← solver.getModelText terms
+          if isErrorReply reply then return none
+          return some (← parseModelDDM reply estate.usedNames)
+        tryCatchThe IO.Error (tryCatchThe Strata.SMT.StringLit.EncodingError ask
+          fun _ => return none) fun _ => return none
+      -- A solver that refuses one term refuses the whole request, so the terms are then asked
+      -- for one at a time, and the model keeps the values of the others.
+      let rawModel ← match ← pairsOf userVarTerms with
+        | some pairs => pure pairs
+        | none =>
+          if userVarTerms.length ≤ 1 then pure [] else
+          pure (← userVarTerms.mapM fun t => do return (← pairsOf [t]).getD []).flatten
+      match processModel typedVarToSMTFn vars rawModel estate with
+      | .ok model => return model
+      | .error _ => return []
     let decisionToResult (decision : Strata.SMT.Decision) :
         Strata.SMT.IncrementalEncodingM (Except SolverError (Result P.Ident)) := do
       match decision with

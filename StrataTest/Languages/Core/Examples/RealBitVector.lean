@@ -63,6 +63,8 @@ Result: ✅ pass
 Obligation: real_add_ge_bad
 Property: assert
 Result: ❌ fail
+Model:
+(x, 1.0) (y, 2.0)
 -/
 #guard_msgs in
 #eval Core.verify realPgm

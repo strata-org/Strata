@@ -1687,6 +1687,30 @@ def convertModel (model : Imperative.SMT.Model Expression.Ident)
     : List (Expression.Ident × LExpr CoreLParams.mono) :=
   model.map fun (id, t) => (id, smtTermToLExpr t constructorNames)
 
+/-- The names the SMT context `ctx` declares as uninterpreted constants (functions with no
+    argument). -/
+def SMT.nullaryUFNames (ctx : SMT.Context) : Std.HashSet String :=
+  ctx.ufs.toArray.foldl (fun s uf => if uf.args.isEmpty then s.insert uf.id else s) {}
+
+/-- The type of the program constant `name` a counterexample reports: a function of `factory`
+    with no argument, no type argument and no body, that is no datatype constructor, whose
+    type is not a function type, and that
+    is among `declared`, the names the solver query declares as uninterpreted constants
+    (`SMT.nullaryUFNames`), so that the solver can be asked for its value. A built-in constant
+    such as the empty sequence is encoded as a term of a theory, and is not one. A constant of
+    a function type is left out, like a variable of a function type: SMT-LIB's `get-value`
+    takes only terms of a value sort. -/
+def SMT.uninterpretedConstantTy (factory : @Lambda.Factory CoreLParams)
+    (declared : Std.HashSet String) (name : String) : Option LMonoTy :=
+  if !declared.contains name then none else
+  match factory[name]? with
+  | some f =>
+    if f.inputs.isEmpty && f.typeArgs.isEmpty && f.body.isNone && !f.isConstr &&
+        (LMonoTy.isArrow f.output).isNone then
+      some f.output
+    else none
+  | none => none
+
 /-- Backward-compatible alias. -/
 @[deprecated convertModel (since := "2026-04-03")] abbrev convertCounterEx := @convertModel
 

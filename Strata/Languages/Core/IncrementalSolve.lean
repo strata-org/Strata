@@ -288,6 +288,9 @@ structure Layout where
   goalIds : Array (Array Nat)
   /-- The children of each node, by node number. -/
   children : Array (Array Nat)
+  /-- The names the program's variables have, whose constants a counterexample leaves out
+      (`Program.varNames`). -/
+  shadowed : Std.HashSet String := {}
 
 private structure Build where
   tasks : Array WorkItem := #[]
@@ -721,7 +724,9 @@ def obligationOf (item : WorkItem) : Imperative.ProofObligation Expression :=
     VC check can evaluate a definition of a declared name. -/
 def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory CoreLParams)
     (item : WorkItem) (satCheck validCheck removeDatatypes : Bool)
-    (leanExport : Option LeanExport.ExportConfig) (lifts : Bool := false) :
+    (leanExport : Option LeanExport.ExportConfig) (lifts : Bool := false)
+    -- The names of the program's variables, whose constants the counterexample leaves out.
+    (shadowed : Std.HashSet String := {}) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
   -- Append the runs of facts this session has not walked yet. `appendEntry` takes
   -- one entry at a time, so nothing is compared: a session knows what it holds
@@ -766,11 +771,14 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let toldDefNames := r.varDefs.foldl (fun acc d => acc.insert d.name) s.toldDefNames
     -- The variables a counterexample reports: the ones the goal and its sliced path reach, chosen
     -- and ordered as the per-obligation path chooses them, from the obligation without its unused
-    -- CSE definitions and without its unread definitions.
+    -- CSE definitions and without its unread definitions, followed by the program constants
+    -- they reach.
+    let declared := Core.SMT.nullaryUFNames ctx
+    let constantTy := modelConstantTy factory declared shadowed
     let vars := (collectModelVars
         (ProofObligation.withoutDefinitions (pruneUnusedCSEDefinitions (obligationOf item))
           item.unreadDefs)
-        r.varDefs (if lifts then [] else r.varDecls)).filterMap fun
+        r.varDefs (if lifts then [] else r.varDecls) (some constantTy)).filterMap fun
       | (v, some ty) => some (v, Lambda.LTy.forAll [] ty)
       | (_, none) => none
     let solveTime ← IO.mkRef (0 : Nat)
@@ -806,6 +814,11 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
       -- above just made.
       let varTerms ← (Imperative.SMT.varTermsFor (Core.SMT.typedVarToSMTFn ctx)
         vars (← get).base).mapM (AbstractEncoder.encodeTerm solver)
+      -- The same without the program's constants, asked for when the solver refuses the whole
+      -- request, so that a constant it cannot report costs only the constants' values.
+      let varOnlyTerms ← (Imperative.SMT.varTermsFor (Core.SMT.typedVarToSMTFn ctx)
+        (vars.filter fun (v, _) => (constantTy v.name).isNone) (← get).base).mapM
+        (AbstractEncoder.encodeTerm solver)
       let ask (lit : τ) : AbstractEncoderM τ IO (Decision × String) := do
         let t0 ← liftM (IO.monoNanosNow : IO Nat)
         let d ← liftM (solver.checkSatAssuming [lit])
@@ -816,10 +829,20 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
         -- `(get-value ())` is not valid SMT-LIB, so a goal with no variable to report asks for
         -- nothing, as the per-obligation path does. The refusal is no encoding failure either, so
         -- what it recorded is cleared, and a later failure of the solver reads as one.
-        let model ← if varTerms.isEmpty then pure "" else match d with
-          | .sat | .unknown => tryCatch (liftM (solver.getModelText varTerms)) fun _ => do
-              liftM (s.encodingFailure.set none : IO Unit)
-              pure ""
+        let modelOf (terms : List τ) : AbstractEncoderM τ IO (Option String) :=
+          if terms.isEmpty then pure (some "") else
+          -- An `(error ...)` reply is a refused request, as a raised error is.
+          tryCatch ((fun m => if Imperative.SMT.isErrorReply m then none else some m) <$>
+              liftM (solver.getModelText terms)) fun _ => do
+            liftM (s.encodingFailure.set none : IO Unit)
+            pure none
+        -- The whole request, then, if the solver refuses it, the variables alone.
+        let fetchModel : AbstractEncoderM τ IO String := do
+          if let some m ← modelOf varTerms then return m
+          if varOnlyTerms.length == varTerms.length then return ""
+          return (← modelOf varOnlyTerms).getD ""
+        let model ← match d with
+          | .sat | .unknown => fetchModel
           | _ => pure ""
         pure (d, model)
       -- A check that was not requested reports `unknown`, which is what the
@@ -847,8 +870,13 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
       else do
         let satResult ← resultOfDecision ctx vars s.enc.base sat
         let validResult ← resultOfDecision ctx vars s.enc.base valid
-        let (model, missing) :=
-          reportModels ctx satResult validResult (vars.map (·.1.name)) fun _ => true
+        -- A constant is reported when the solver gives it a value the model reader can read,
+        -- and is never missing: the model is partial only for want of a variable's value.
+        let constants : Std.HashSet String := vars.foldl (init := {}) fun s (v, _) =>
+          if (constantTy v.name).isSome then s.insert v.name else s
+        let (model, missing) := reportModels ctx satResult validResult
+          ((vars.map (·.1.name)).filter (!constants.contains ·)) fun _ => true
+        let missing := { missing with constants }
         pure (Except.ok
           { satisfiabilityProperty := satResult, validityProperty := validResult }, model, missing)
     return (outcome,
@@ -1091,6 +1119,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
         try
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
             options.removeIrrelevantDatatypes options.leanExport options.liftsCounterexamples
+            l.shadowed
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1216,10 +1245,11 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (prune : WorkItem → IO (List String) := fun _ => pure [])
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
-    (retryTimeout : Option (WorkItem → IO VCResult) := none) :
+    (retryTimeout : Option (WorkItem → IO VCResult) := none)
+    (shadowed : Std.HashSet String := {}) :
     IO (VCResults × Statistics × Trace) := do
   let exactPruning := options.exactPruning
-  let l0 := layoutOf tree
+  let l0 := { layoutOf tree with shadowed }
   let bit : Std.HashMap String Nat :=
     (axiomNames.zip (List.range axiomNames.length)).foldl (fun m (n, i) => m.insert n i) {}
   -- Each goal's unread definitions and pruning, decided once from the goal and its path alone.
@@ -1400,7 +1430,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
       | .sent _ r => r
       | .done _ outcome model missing =>
         -- Counterexamples are given in the program's variables (`atCheck`).
-        let atCheck := LExprModel.atCheck (obligationOf t).metadata
+        let atCheck m := LExprModel.atCheck (obligationOf t).metadata m missing.constants
         let missingAt := LExprModel.missingAtCheck (obligationOf t).metadata
         { obligation := obligationOf t, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
@@ -1560,6 +1590,7 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
       let r ← run E.factory (fun _ => session.spawn options) session.prelude smtCtx options tree
         sessions noHook false (axiomNamesOf (axiomProgram.getD program))
         (← pruneFor options program axiomProgram) sendAlone retryFresh retryTimeout
+        (shadowed := Program.varNames (axiomProgram.getD program))
       return .ok r
 
 /-- Verify a program by walking its obligation tree with `sessions` solvers.
@@ -1608,7 +1639,7 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
       let r ← run E.factory spawn launch.prelude
         smtCtx options tree sessions hook resetPerGoal
         (axiomNamesOf (axiomProgram.getD program)) (← pruneFor options program axiomProgram)
-        sendAlone retryFresh retryTimeout
+        sendAlone retryFresh retryTimeout (shadowed := Program.varNames (axiomProgram.getD program))
       return .ok r
 
 /-- The validity verdict, which is the one every `assert` gets in deductive mode. A goal
