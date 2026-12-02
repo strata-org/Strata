@@ -113,8 +113,9 @@ def genTyVarNames (prefixStr : String) (taken : Std.HashSet String) (n : Nat) :
 
 /-- Build a one-scope type substitution mapping each declared type variable of a
     polymorphic callee to a fresh nullary type constant named at `prefixStr`
-    (the caller supplies its reserved prefix, e.g. `callElimTyPrefix`) and not in
-    `taken` (the program's type names with that prefix), for per-call-site contract
+    (the caller supplies its prefix, e.g. `callElimTyPrefix`) and not in
+    `taken` (the program's internal names with that prefix, type parameters and type variables
+    included, `Program.takenWithPrefix`), for per-call-site contract
     instantiation. Returns the empty substitution (a verified
     identity for `LMonoTy.subst`/`LExpr.applyTypeSubst`, which short-circuit on
     `Subst.hasEmptyScopes`) when `typeArgs` is empty — so the transform is an
@@ -373,8 +374,9 @@ def bumpCounter (key : String) : CoreTransformM Nat := do
 /-- Runs `t`, then declares at the start of its output a nullary type for
     each name the generator drew at `prefixStr` during the run (the opaque
     types of `callTypeSubst`), except the names in `taken`, which the generator drew and
-    skipped. `taken` is the input program's type names with `prefixStr`; `t` must keep the
-    program's type names. -/
+    skipped. `taken` holds the input program's internal names with `prefixStr`, type parameters
+    and type variables included (`Program.takenWithPrefix`), or none when no name of the program
+    starts with it; `t` must keep the program's type names. -/
 def declareGeneratedTypes (prefixStr : String) (taken : Std.HashSet String)
     (t : CoreTransformM (Bool × Program)) :
     CoreTransformM (Bool × Program) := do

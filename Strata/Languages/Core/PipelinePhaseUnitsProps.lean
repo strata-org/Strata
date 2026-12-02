@@ -290,7 +290,7 @@ theorem termCheckPhase_bodyOf {p p' : Program} (hp : termCheckPipelinePhase.Prod
   hp.of_post (Q := (·.bodyOf n = _)) (by
     show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
       (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
-        (fun free => termCheck p (TermCheck.tyVarsTakenFor free p))
+        (fun free => termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
         (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
     exact Post.recordIdentPrefixes (Q := (·.bodyOf n = _))
       (Post.withClaimedPrefixes (Q := (·.bodyOf n = _)) (fun _ => termCheck_bodyOf_ok p)
@@ -336,7 +336,7 @@ theorem termCheckPhase_unitBodyOf {p p' : Program} (hp : termCheckPipelinePhase.
   hp.of_post (Q := (·.unitBodyOf n = _)) (by
     show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
       (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
-        (fun free => termCheck p (TermCheck.tyVarsTakenFor free p))
+        (fun free => termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
         (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
     exact Post.recordIdentPrefixes (Q := (·.unitBodyOf n = _))
       (Post.withClaimedPrefixes (Q := (·.unitBodyOf n = _)) (fun _ => termCheck_unitBodyOf_ok p)
@@ -746,12 +746,12 @@ private theorem declareGeneratedTypes_procNames (pre : String) (taken : Std.Hash
 private theorem callElimPhase_names {p p' : Program} (hp : callElimPipelinePhase.Produces p p') :
     p'.decls.filterMap Decl.procName? = p.decls.filterMap Decl.procName? := by
   have hok (avoid : Bool) := declareGeneratedTypes_procNames CallElim.callElimTyPrefix
-    (if avoid then p.typeNamesWithPrefix CallElim.callElimTyPrefix else {}) _ p
+    (p.takenWithPrefix avoid CallElim.callElimTyPrefix) _ p
     (runProgramTyped_procNames (CallElim.callElimCmd
-        (if avoid then p.typeNamesWithPrefix CallElim.callElimTyPrefix else {})
+        (p.takenWithPrefix avoid CallElim.callElimTyPrefix)
         (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {})) p none
       (some (CallElim.callElimCommand
-        (if avoid then p.typeNamesWithPrefix CallElim.callElimTyPrefix else {})
+        (p.takenWithPrefix avoid CallElim.callElimTyPrefix)
         (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}))) none)
   rw [procNameOf_eq]
   exact hp.of_post (Q := fun q => q.decls.filterMap (fun d => match d with
@@ -819,9 +819,18 @@ theorem precondElimPhase_procNamesUnique {mode : ContractWFMode} {p p' : Program
   hp.of_post (Q := Program.ProcNamesUnique) fun _ ⟨_, _⟩ _ hr => by
     simp only [precondElimPipelinePhase, modelPreservingPipelinePhase] at hr
     obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-    intro n
-    rw [Program.addIdentPrefixes_decls]
-    exact PrecondElim.precondElim_procNamesUnique p mode hu _ _ _ ht n
+    obtain ⟨_, _, _, _, ht', rfl⟩ := Transform.withClaimedPrefixes_run ht
+    simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure, StateT.bind,
+      ExceptT.bindCont, get, getThe, MonadStateOf.get, StateT.get, ExceptT.lift, liftM,
+      monadLift, MonadLift.monadLift, Functor.map, StateT.map] at ht'
+    generalize hpe : PrecondElim.precondElim p mode _ _ = r at ht'
+    obtain ⟨_ | ⟨c, o⟩, σ⟩ := r
+    · cases ht'
+    · obtain ⟨⟨-, rfl⟩, -⟩ := ht'
+      intro n
+      rw [Program.addIdentPrefixes_decls, Program.addIdentPrefixes_decls]
+      have h := PrecondElim.precondElim_procNamesUnique p mode _ hu _ _ _ hpe n
+      split <;> simpa using h
 
 end -- public section
 

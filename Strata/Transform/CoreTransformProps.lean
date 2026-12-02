@@ -81,8 +81,8 @@ The theorems are generic in the prefix string; call elimination and procedure
 inlining instantiate it with `Core.CallElim.callElimTyPrefix` and
 `Core.ProcedureInlining.inlineTyPrefix`.
 The counter does not ingest existing program identifiers, so both passes give the
-generator the program's type names that start with the prefix, and a drawn name
-among them is drawn again.
+generator the program's internal names that start with the prefix, type parameters and type
+variables included (`Program.takenWithPrefix`), and a drawn name among them is drawn again.
 -/
 
 

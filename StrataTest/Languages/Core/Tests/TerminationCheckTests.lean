@@ -1628,7 +1628,7 @@ private def termObligationsOfPhase (p : Core.Program) : IO Unit := do
 
 -- `f`'s own type parameter is named `$__termty1`, the name the lemmas would give `g`'s
 -- undetermined type parameter. The phase sees the prefix in use, warns, and names that type
--- variable `$__termty1_1`, apart from the program's names (`TermCheck.tyVarsTakenFor`), so `f`'s
+-- variable `$__termty1_1`, apart from the program's names (`Program.takenWithPrefix`), so `f`'s
 -- parameter does not capture it.
 /--
 info: [warning] termCheck: the program uses names starting with '$__termty', which overlaps the prefixes '$__termty' this pass generates; it checks its generated names against the program's (slower).

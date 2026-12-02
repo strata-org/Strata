@@ -296,11 +296,6 @@ def numberAfter (names pfxs : List String) : Nat :=
     | some k => max n (k + 1)
     | none => n
 
-/-- The names of the types the program declares, at the top level or inside a procedure body,
-    that start with `pfx`: the names a pass that names types with `pfx` must avoid. -/
-def Program.typeNamesWithPrefix (p : Program) (pfx : String) : Std.HashSet String :=
-  namesWithPrefix p.typeNames pfx
-
 /-- Declarations that appear strictly before the first procedure named
     `procName`. If no such procedure exists, this is every declaration. -/
 @[expose] def Program.declsBeforeProcedure (p : Program) (procName : String) : List Decl :=

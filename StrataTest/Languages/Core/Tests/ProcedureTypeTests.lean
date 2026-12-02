@@ -1053,8 +1053,9 @@ procedure P<a> (x : a)
 #guard_msgs in
 #eval Std.format (Core.typeCheck .default procReservedTypeArgPgm)
 
--- A procedure type parameter with the precondition-instance prefix `$__precond_` is renamed,
--- so the procedure is accepted.
+-- A procedure type parameter with the precondition-instance prefix `$__precond_` is kept:
+-- the prefix is not reserved, since precondition elimination names its type variables apart
+-- from the program's names.
 private def procPrecondTypeArgPgm : Program :=
   { decls := [
       .proc { header := { name := "P", typeArgs := ["$__precond_b"],
@@ -1069,7 +1070,7 @@ info: [Strata.Core] Type checking succeeded.
 ---
 info: ok: program Core;
 
-procedure P<a> (x : a)
+procedure P<$__precond_b> (x : $__precond_b)
 {
   
 };

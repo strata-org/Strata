@@ -65,9 +65,9 @@ and random programs through each pipeline and checks this after every phase).
 
 A transform that already generates names avoiding the program's, such as call elimination,
 procedure inlining, `genOpaqueTypeParams`, lambda lifting, termination checking (for the type
-variables of its lemmas), nondeterminism elimination, common subexpression elimination, loop
-elimination and the insertion of loop invariant checks, compares its prefixes with the recorded
-ones first:
+variables of its lemmas), precondition elimination (for the type variables of its instantiated
+preconditions), nondeterminism elimination, common subexpression elimination, loop elimination
+and the insertion of loop invariant checks, compares its prefixes with the recorded ones first:
 
 * When no recorded prefix is a prefix of one of the transform's prefixes, or the other way
   round, the program has no name starting with the transform's prefix, and the transform skips
@@ -90,7 +90,11 @@ names are misreported there.
 The other transforms that generate `$__` names only record their prefixes. They are protected
 another way: a reserved type-variable prefix (`Lambda.reservedNamePrefixes`), which type
 checking renames away from the program's type parameters, a check that rejects a program using
-the prefix, or names chosen apart from every name of the program.
+the prefix, or names chosen apart from every name of the program. The reserved type-variable
+prefixes are those of the type checker (`$__ty`, `$__rigid_`, `$__elimty`, `$__callty`) and the
+prefix `$__abs_` of the type variables of abstracted calls; the types and type variables call
+elimination, procedure inlining, `genOpaqueTypeParams`, termination checking and precondition
+elimination generate are named apart from the program's names instead.
 
 The reserved prefix is a performance device, not a restriction on the input. A program that
 already uses names starting with a transform's prefix must still be transformed correctly, only

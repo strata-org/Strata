@@ -552,7 +552,7 @@ private def fxJ : Core.Expression.Expr := .fvar Core.coreLoc ⟨"j", ()⟩ (some
     obligations from `expr`, each tagged with `outOfBoundsAccess`. -/
 private def assertOutOfBoundsObligations
     (expr : Core.Expression.Expr) (expectedCount : Nat) : IO Unit := do
-  let stmts := collectPrecondAsserts Core.Factory expr "test" #[]
+  let stmts := collectPrecondAsserts Core.Factory {} expr "test" #[]
   assert! stmts.length == expectedCount
   for s in stmts do
     let md : MetaData Core.Expression := match s with
@@ -572,7 +572,7 @@ private def assertOutOfBoundsObligations
 
 -- Sequence.length is total: no precondition obligations generated.
 #eval do
-  let stmts := collectPrecondAsserts Core.Factory
+  let stmts := collectPrecondAsserts Core.Factory {}
     (LExpr.mkApp Core.coreLoc Core.seqLengthOp [fxS]) "test" #[]
   assert! stmts.isEmpty
 
@@ -584,7 +584,7 @@ the bound variable name, or swapping the lower/upper bound inside
 `mkSeqBoundsPrecond`). -/
 
 private def printFirstObligation (expr : Core.Expression.Expr) : IO Unit := do
-  let stmts := collectPrecondAsserts Core.Factory expr "test" #[]
+  let stmts := collectPrecondAsserts Core.Factory {} expr "test" #[]
   match stmts.head? with
   | some (Statement.assert _ e _) => IO.println s!"{Std.format e}"
   | _ => IO.println "<unexpected>"
@@ -911,9 +911,9 @@ procedure P (x : $__opaque_P_b_0)
 #guard_msgs in
 #eval precondElimThenCheck (forallHPgm "b")
 
--- The same program with the caller's type parameter named `$__precond_1`, which has a reserved
--- prefix: type checking, which runs before this pass, renames it, so no type variable the pass
--- generates captures it.
+-- The same program with the caller's type parameter named `$__precond_1`, the name the pass
+-- would give an undetermined type parameter of `h`: type checking keeps it, and here every type
+-- parameter of `h` is determined, so the pass generates no type variable.
 /--
 info: [Strata.Core] Type checking succeeded.
 
@@ -922,8 +922,8 @@ info: program Core;
 
 function k<c> (z : c) : bool;
 function h<a, b> (x : a, y : b) : bool;
-type $__opaque_P_a_0;
-procedure P (x : $__opaque_P_a_0)
+type $__opaque_P_$__precond_1_0;
+procedure P (x : $__opaque_P_$__precond_1_0)
 {
   assert [assert_forallH_calls_h_0]: forall y : int :: k(y);
   assert [forallH]: forall y : int :: h(x, y);
@@ -933,6 +933,75 @@ procedure P (x : $__opaque_P_a_0)
 #eval match Core.typeCheck .quiet (forallHPgm "$__precond_1") with
   | .ok p => precondElimThenCheck p
   | .error e => f!"type error: {Std.format e}"
+
+/-- `ph<a, b>(x : a) : bool`, uninterpreted, requires `forall y : b :: k(y)`: a call determines
+    `a` from its argument but never `b`. -/
+private def phFunc : Core.Function :=
+  { name := ⟨"ph", ()⟩
+    typeArgs := ["a", "b"]
+    inputs := [(⟨"x", ()⟩, .ftvar "a")]
+    output := .bool
+    preconditions :=
+      [⟨LExpr.all Core.coreLoc "y" (some (.ftvar "b"))
+          (.app Core.coreLoc (.op Core.coreLoc ⟨"k", ()⟩ (some (.arrow (.ftvar "b") .bool)))
+            (.bvar Core.coreLoc 0)), Core.coreLoc⟩] }
+
+/-- `k`, `ph` and `procedure P<$__precond_1>(x : $__precond_1)` asserting `ph(x)`. Its type
+    parameter is named like the type variable precondition elimination gives `ph`'s `b`, the
+    callee's second type parameter. -/
+private def phantomPrecondPgm : Core.Program :=
+  let tv := "$__precond_1"
+  let callPh := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"ph", ()⟩ none)
+    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
+  { decls := [
+    .func kFunc .empty,
+    .func phFunc .empty,
+    .proc { header := { name := ⟨"P", ()⟩
+                        typeArgs := [tv]
+                        inputs := [(⟨"x", ()⟩, .ftvar tv)]
+                        outputs := [] }
+            spec := { preconditions := [], postconditions := [] }
+            body := .structured [Core.Statement.assert "callPh" callPh .empty] false }
+      .empty] }
+
+-- The phase warns and names `ph`'s undetermined `b` `$__precond_1_1`, apart from `P`'s type
+-- parameter `$__precond_1`, which it would otherwise capture.
+/--
+info: [warning] precondElim: the program uses names starting with '$__precond', which overlaps the prefixes '$__precond_' this pass generates; it checks its generated names against the program's (slower).
+program Core;
+
+function k<c> (z : c) : bool;
+function ph<a, b> (x : a) : bool;
+procedure P<$__precond_1> (x : $__precond_1)
+{
+  assert [assert_callPh_calls_ph_0]: forall y : $__precond_1_1 :: k(y);
+  assert [callPh]: ph(x);
+};
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms phantomPrecondPgm [Core.precondElimPipelinePhase]
+      (initState := coreFactoryState)).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println (Std.format ({ decls := p'.decls } : Core.Program).stripMetaData)
+
+-- A run that checks only a monomorphic call (`int.safeDiv`) names no type variable, so it does
+-- not record `$__precond_`, and a second run, trusting the record, does not warn.
+/--
+info: warnings: 0
+recorded: []
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms (translate divInBodyPgm)
+      [Core.precondElimPipelinePhase, Core.precondElimPipelinePhase]
+      (initState := { coreFactoryState with identPrefixesTrusted := true })).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    IO.println s!"warnings: {st.warnings.size}"
+    IO.println s!"recorded: {(p'.usedIdentPrefixes.getD []).filter (·.startsWith "$__precond")}"
 
 /-- `f<a>(x : int) : a`, uninterpreted, requires `forall y : a :: k(y)`. -/
 private def fResFunc : Core.Function :=
@@ -1999,6 +2068,63 @@ cfg entry {
   | .error e => IO.println s!"precondElim failed: {e}"
   | .ok (_, q) =>
     IO.println s!"before: {p.builtinPrecondsAsserted}, after: {q.builtinPrecondsAsserted}"
+
+/-! The fact compares obligations up to a one-to-one renaming of the type variables
+`precondElim` generated (`Expression.canonPrecondTyVars`). `P<$__precond_0>` calls
+`Sequence.select` with no type annotations, so the call does not determine the element type; the
+phase names it apart from the program's names, `$__precond_0_1`, and the fact, which recomputes
+it apart from `P`'s type parameters, accepts it. -/
+
+/-- `procedure P<$__precond_0>(s : Sequence $__precond_0, out r : $__precond_0)` with body
+    `r := Sequence.select(s, 0)`, the call and `s` unannotated. -/
+private def unannotatedSelectPgm : Core.Program :=
+  let tv := "$__precond_0"
+  { decls := [
+    .proc { header := { name := ⟨"P", ()⟩
+                        typeArgs := [tv]
+                        inputs := [(⟨"s", ()⟩, Core.seqTy (.ftvar tv))]
+                        outputs := [(⟨"r", ()⟩, .ftvar tv)] }
+            spec := { preconditions := [], postconditions := [] }
+            body := .structured
+              [Core.Statement.set ⟨"r", ()⟩
+                (Lambda.LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
+                  [.fvar Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
+      .empty] }
+
+/-- info: names $__precond_0_1: true, asserted: true -/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms unannotatedSelectPgm [Core.precondElimPipelinePhase]
+      (initState := coreFactoryState)).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (q, _) =>
+    IO.println s!"names $__precond_0_1: {q.internalNames.contains "$__precond_0_1"}, \
+      asserted: {q.builtinPrecondsAsserted}"
+
+/-! A type parameter of the procedure keeps its name: the obligation asserted for a call over
+`Sequence a` does not stand for one over `Sequence b`, also when `a` and `b` are named with the
+prefix of the type variables `precondElim` generates. -/
+
+/-- `Sequence.select(g, 5)` with `g : Sequence tv`, the call annotated. -/
+private def selOn (tv : String) : Core.Expression.Expr :=
+  Lambda.LExpr.mkApp Core.coreLoc
+    (.op Core.coreLoc ⟨"Sequence.select", ()⟩
+      (some (Lambda.LMonoTy.mkArrow' (.ftvar tv) [Core.seqTy (.ftvar tv), .int])))
+    [.fvar Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
+
+/-- The asserts of the obligations of `selOn a`, then `r := selOn b`, in a procedure with the
+    type parameters `a` and `b`: does the fact hold? -/
+private def assertedFor (a b : String) : Bool :=
+  let asserts := (Core.Expression.builtinPrecondObligations [a, b] (selOn a)).map fun o =>
+    Core.Statement.assert "pre" o .empty
+  Core.Statements.builtinPrecondsAsserted [a, b] {}
+    (asserts ++ [Core.Statement.set ⟨"r", ()⟩ (selOn b) .empty])
+
+/-- info: same: true, different: false, different with the prefix: false -/
+#guard_msgs in
+#eval IO.println s!"same: {assertedFor "$__precond_a" "$__precond_a"}, \
+  different: {assertedFor "a" "b"}, \
+  different with the prefix: {assertedFor "$__precond_a" "$__precond_b"}"
 
 /-! Dropping any inserted assertion breaks it again: here the first check of each body. -/
 

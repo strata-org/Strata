@@ -52,9 +52,9 @@ private theorem procNames_mkWFLemmas (taken : Std.HashSet String) (fns : List Fu
 
 /-- The function well-formedness lemmas `mkFuncWFLemmas` builds contain no procedure. -/
 private theorem procNames_mkFuncWFLemmas (F : @Lambda.Factory CoreLParams)
-    (taken : Std.HashSet String) (block : List Function) (func : Function)
+    (tyTaken taken : Std.HashSet String) (block : List Function) (func : Function)
     (md : Imperative.MetaData Expression) :
-    procNames (mkFuncWFLemmas F taken block func md) = [] := by
+    procNames (mkFuncWFLemmas F tyTaken taken block func md) = [] := by
   unfold mkFuncWFLemmas
   split
   · exact procNames_mkWFLemmas ..
@@ -64,11 +64,12 @@ private theorem procNames_mkFuncWFLemmas (F : @Lambda.Factory CoreLParams)
 private def Inv (taken : Std.HashSet String) (ds : List Decl) : Prop :=
   (procNames ds).Nodup ∧ ∀ x ∈ procNames ds, x ∈ taken
 
-/-- Precondition elimination keeps procedure names unique: when no two procedures of `p` share
-    a name, no two procedures of the program it returns share a name. -/
+/-- Precondition elimination keeps procedure names unique, whichever type-variable names
+    `tyTaken` it avoids: when no two procedures of `p` share a name, no two procedures of the
+    program it returns share a name. -/
 theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
-    (hu : p.ProcNamesUnique) :
-    Post (PrecondElim.precondElim p mode) (fun r => r.2.ProcNamesUnique) := by
+    (tyTaken : Std.HashSet String) (hu : p.ProcNamesUnique) :
+    Post (PrecondElim.precondElim p mode tyTaken) (fun r => r.2.ProcNamesUnique) := by
   have hI : Inv (Std.HashSet.ofList p.takenNames) p.decls := by
     refine ⟨(Program.procNamesUnique_iff p).1 hu, fun x hx => ?_⟩
     obtain ⟨d, hd, hx⟩ := List.mem_filterMap.1 hx
@@ -85,9 +86,10 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
     rcases hxs : x σ with ⟨_ | b, s⟩ <;> rw [hxs] at hr
     · exact hH _ _ _ _ hr
     · exact (ok_pair_inj hr).1 ▸ hx _ _ _ hxs
-  have hfresh : ∀ {F taken proc wfProc labels},
-      mkContractWFProc F taken proc = some (wfProc, labels) → wfProc.header.name.name ∉ taken := by
-    intro F taken proc wfProc labels h
+  have hfresh : ∀ {F tyTaken taken proc wfProc labels},
+      mkContractWFProc F tyTaken taken proc = some (wfProc, labels) →
+        wfProc.header.name.name ∉ taken := by
+    intro F tyTaken taken proc wfProc labels h
     unfold mkContractWFProc at h
     dsimp only at h
     split at h
@@ -140,7 +142,7 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
               fun ⟨dss, t⟩ ⟨h1, h2⟩ func _ => ⟨by simp [procNames_append, h1,
                 procNames_mkFuncWFLemmas], fun y hy => Std.HashSet.mem_insertMany_of_mem (h2 y hy)⟩
           exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?, hr.1]) hr.2
-        | have hn := hfresh ‹mkContractWFProc _ _ _ = _›
+        | have hn := hfresh ‹mkContractWFProc _ _ _ _ = _›
           simp only [Inv, procNames_append, procNames_cons, Decl.procName?, Array.toList_push,
             Array.toList_append, Option.toList_some, List.append_assoc,
             List.singleton_append] at hI ⊢

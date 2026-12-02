@@ -29,9 +29,9 @@ inductive Stats where
 
 #derive_prefixed_toString Stats "CallElim"
 
-/-- Prefix of the type variables call elimination uses to instantiate a callee's contract.
-    Kept as a literal copy in `Lambda.reservedNamePrefixes`, so type checking still
-    rejects or renames program names that use it. -/
+/-- Prefix of the opaque types call elimination uses to instantiate a callee's contract. It is
+    not reserved: when the program may use it, the types are named apart from the program's
+    names with it, type parameters included. -/
 @[expose] def callElimTyPrefix : String := "$__cety"
 
 /-- Label prefix for call-elimination assert statements. -/
@@ -235,11 +235,12 @@ def callElimCmd (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes
 
 /-- Call Elimination for an entire program by walking through all procedure
 bodies, structured ones and the blocks of CFG ones. When `avoid` is set, the temporaries avoid
-the program's variable and declaration names, and the opaque types its type names with
-`callElimTyPrefix`; a caller that knows the program has no name with call elimination's prefixes
+the program's variable and declaration names, and the opaque types its names with
+`callElimTyPrefix`, type parameters and type variables included (`Program.internalNames`); a
+caller that knows the program has no name with call elimination's prefixes
 (`Transform.withClaimedPrefixes`) clears it, and no names are collected. -/
 def callElim' (p : Program) (avoid : Bool := true) : CoreTransformM (Bool × Program) :=
-  let taken := if avoid then p.typeNamesWithPrefix callElimTyPrefix else {}
+  let taken := p.takenWithPrefix avoid callElimTyPrefix
   let takenVars := if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}
   declareGeneratedTypes callElimTyPrefix taken
     (runProgramTyped (targetProcList := .none) (callElimCmd taken takenVars) p

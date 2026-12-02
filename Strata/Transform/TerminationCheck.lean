@@ -44,7 +44,7 @@ open Core.Transform
 
 /-- Prefix of the type variables standing for a callee's type parameters that a call does not
     determine, in a Core termination lemma. A program may use it: the pass then names them apart
-    from the program's names (`tyVarsTakenFor`). -/
+    from the program's names (`Program.takenWithPrefix`). -/
 @[expose] def termTyVarPrefix : String := "$__termty"
 
 /-- Statistics keys tracked by the termination checking transformation. -/
@@ -485,13 +485,6 @@ def termCheck (p : Program) (tyTaken : Std.HashSet String := {}) :
   let taken := Std.HashSet.ofList p.takenNames
   let (changed, newDecls) ← termCheckDecls taken p.decls TypeFactory.default {} tyTaken
   return (changed, { decls := newDecls })
-
-/-- The names `termCheck`'s type variables must avoid: none when `termTyVarPrefix` is free in `p`
-    (`free`), since no name of `p` then starts with it; otherwise the `$__` names of `p` that start
-    with it, so no type variable of a lemma is a type parameter of the program. -/
-def tyVarsTakenFor (free : Bool) (p : Program) : Std.HashSet String :=
-  if free then {}
-  else namesWithPrefix p.internalNames termTyVarPrefix
 
 end TermCheck
 

@@ -81,7 +81,7 @@ example := Core.bv32SafeUNegOp
 -- Verify SafeSDiv precondition classification: precond 0 = divisionByZero, precond 1 = arithmeticOverflow
 open Strata Core Lambda Core.PrecondElim Imperative in
 private def sdivStmts :=
-  collectPrecondAsserts Core.Factory
+  collectPrecondAsserts Core.Factory {}
     (LExpr.mkApp testLoc Core.bv32SafeSDivOp [
       .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
       .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 32))]) "test" #[]
@@ -98,7 +98,7 @@ open Strata Core Lambda Imperative in
 -- Verify nested SafeSDiv: both inner and outer calls get correct classification
 open Strata Core Lambda Core.PrecondElim Imperative in
 private def nestedStmts :=
-  collectPrecondAsserts Core.Factory
+  collectPrecondAsserts Core.Factory {}
     (LExpr.mkApp testLoc Core.bv32SafeSDivOp [
       LExpr.mkApp testLoc Core.bv32SafeSDivOp [
         .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),

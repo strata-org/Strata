@@ -126,7 +126,7 @@ def conflictProg (idp : Decl) : Program := { decls := [idp,
 /-- `p` with every call inlined, or the error that inlining raises. The type names the inlining
     generates avoid the names already in `p`. -/
 def tryInlineCall (p : Program) : Except Strata.Message Program :=
-  let taken := p.typeNamesWithPrefix ProcedureInlining.inlineTyPrefix
+  let taken := p.takenWithPrefix true ProcedureInlining.inlineTyPrefix
   match (declareGeneratedTypes ProcedureInlining.inlineTyPrefix taken
       (runProgramTyped (targetProcList := .none) (inlineCallCmd taken) p) .emp) with
   | ⟨.ok (_, res), _⟩ => .ok res

@@ -25,9 +25,9 @@ namespace GenOpaqueTypeParams
 open Lambda Imperative
 
 /-- Prefix of the opaque types that replace a type-checked lemma's remaining type
-    variables.
-    Kept as a literal copy in `Lambda.reservedNamePrefixes`, so type checking still
-    rejects or renames program names that use it. -/
+    variables. It is not reserved: the types are named apart from the names given to
+    `closeLemmaTypeVarsAvoiding`, which `genOpaqueTypeParams` gives every name of the program with
+    it, type parameters included. -/
 @[expose] def freeTyPrefix : String := "$__free_"
 
 /-- One nullary opaque type declaration per pair `(tv, n)` of `names`, named
