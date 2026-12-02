@@ -38,18 +38,21 @@ procedure L2 (xs : IntList)
 
 /-- The pipeline a front end uses when every body is already in obligation form:
     `simplify` where the default order runs symbolic evaluation, optionally followed by
-    `recursiveAxioms`. -/
+    `recursiveAxioms`. With `beforeMono`, `recursiveAxioms` runs before
+    `monomorphizeFunctions` instead, so it sees polymorphic functions. -/
 private def withoutSymbolicEval (axioms : Bool)
-    (axiomOptions : Core.VerifyOptions := Core.VerifyOptions.default) :
+    (axiomOptions : Core.VerifyOptions := Core.VerifyOptions.default)
+    (beforeMono : Bool := false) :
     Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := do
   let ho ← Core.assertPhaseFor (Core.assertPhaseName .hasObligationForm)
   let pc ← Core.assertPhaseFor (Core.assertPhaseName .noProcedureContracts)
   let entry ← [.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment, .noNondetGuards].mapM
     (fun f => Core.assertPhaseFor (Core.assertPhaseName f))
+  let ax := if axioms then [Core.passRecursiveAxioms axiomOptions] else []
   (Core.validatePipeline
     (entry ++ [Core.passTypeCheck .quiet, Core.passTermCheck, Core.passPrecondElim,
-      Core.passGenOpaqueTypeParams, Core.passMonomorphizeFunctions, Core.passSimplify] ++
-     (if axioms then [Core.passRecursiveAxioms axiomOptions] else []) ++
+      Core.passGenOpaqueTypeParams] ++ (if beforeMono then ax else []) ++
+     [Core.passMonomorphizeFunctions, Core.passSimplify] ++ (if beforeMono then [] else ax) ++
      [ho, pc, Core.passFunctionInlining, Core.passBetaReduce, Core.passLambdaLift])).toOption
 
 /-- The phase names of `withoutSymbolicEval axioms`, or why it does not compose. -/
@@ -114,6 +117,87 @@ Result: ✅ pass
 #guard_msgs in
 #eval Core.verify recPgm (options := Core.VerifyOptions.quiet)
   (pipeline := withoutSymbolicEval true)
+
+/-! The phase gives a function over an instance of a parametric datatype axioms at that
+instance, so the encoder accepts them and the assertion passes. -/
+
+private def instRecPgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function listLen (@[cases] xs : MyList int) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, listLen(MyList..tl(xs)))
+};
+procedure L2 (xs : MyList int)
+{
+  assume MyList..isCons(xs);
+  assert [l2]: listLen(xs) == int.add(1, listLen(MyList..tl(xs)));
+};
+#end
+
+/--
+info:
+Obligation: listLen_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: listLen_body_calls_MyList..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assert_l2_calls_MyList..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: l2
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify instRecPgm (options := Core.VerifyOptions.quiet)
+  (pipeline := withoutSymbolicEval true)
+
+/-! Before monomorphization, a polymorphic function's axioms are at the datatype applied to
+the function's own type variable, `MyList b`, which monomorphization then instantiates with
+the function at `MyList int`. -/
+
+private def polyRecPgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function len<b> (@[cases] xs : MyList b) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, len(MyList..tl(xs)))
+};
+procedure L2 (xs : MyList int)
+{
+  assume MyList..isCons(xs);
+  assert [l2]: len(xs) == int.add(1, len(MyList..tl(xs)));
+};
+#end
+
+/--
+info:
+Obligation: len_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: len_body_calls_MyList..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assert_l2_calls_MyList..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: l2
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify polyRecPgm (options := Core.VerifyOptions.quiet)
+  (pipeline := withoutSymbolicEval true (beforeMono := true))
 
 /-! The phase reads the options `Core.verify` runs with, not those it was built with. Built
 for `recursiveFnsAsDefineFunRec` but run without it, it still generates the axioms, so the

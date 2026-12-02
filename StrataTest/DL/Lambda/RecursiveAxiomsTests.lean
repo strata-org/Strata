@@ -256,5 +256,82 @@ info: (∀ (bvar:int) (∀ (bvar:int) (∀ (bvar:int) (∀ (bvar:IntList) (((~re
   | .error e => return format e
   | .ok axs => return format axs[1]!
 
+/-! ### sumList: recursion on an instance of a parametric datatype -/
+
+private def polyListTy : LDatatype Unit :=
+  { name := "PList", typeArgs := ["a"],
+    constrs := [
+      { name := "PNil", args := [], testerName := "isPNil" },
+      { name := "PCons",
+        args := [("phd", .ftvar "a"), ("ptl", .tcons "PList" [.ftvar "a"])],
+        testerName := "isPCons" }
+    ], constrs_ne := rfl }
+
+-- sumList(xs: PList int) : int
+--   if isPNil(xs) then 0 else phd(xs) + sumList(ptl(xs))
+private def sumListBody : LExpr TP.mono :=
+  let intPListTy := LMonoTy.tcons "PList" [.int]
+  let xs : LExpr TP.mono := .fvar () ("xs" : TP.Identifier) (.some intPListTy)
+  let isNil_xs := LExpr.app () (.op () ("isPNil" : TP.Identifier) (.some (LMonoTy.arrow intPListTy .bool))) xs
+  let hd_xs := LExpr.app () (.op () ("PList..phd" : TP.Identifier) (.some (LMonoTy.arrow intPListTy .int))) xs
+  let tl_xs := LExpr.app () (.op () ("PList..ptl" : TP.Identifier) (.some (LMonoTy.arrow intPListTy intPListTy))) xs
+  let rec_call := LExpr.app () (.op () ("sumList" : TP.Identifier) (.some (LMonoTy.arrow intPListTy .int))) tl_xs
+  let add := LExpr.app () (LExpr.app () (.op () ("Int.Add" : TP.Identifier) (.some (LMonoTy.arrow .int (LMonoTy.arrow .int .int)))) hd_xs) rec_call
+  .ite () isNil_xs (LExpr.intConst () 0) add
+
+private def sumListFunc : LFunc TP :=
+  { name := "sumList",
+    isRecursive := true,
+    inputs := [("xs", .tcons "PList" [.int])],
+    output := mty[int],
+    body := some sumListBody,
+    attr := #[.inlineIfConstr 0] }
+
+private def tf4 : @TypeFactory Unit := #[[polyListTy]]
+
+private def peState4 : LState TP :=
+  let C := LContext.default (functions := (@IntBoolFactory TP _ _) |>.pushIfNew sumListFunc)
+  match C.addTypeFactory tf4 with
+  | .error _ => panic "failed to add type factory"
+  | .ok C =>
+    match LState.addFactory LState.init C.functions with
+    | .error _ => panic "failed to add factory"
+    | .ok s => s
+private def pe4 (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState4 e).fst
+
+private def sumListAxioms := genRecursiveAxioms sumListFunc tf4 pe4 ()
+
+-- PNil axiom: the constructor is annotated at the instance `PList int`
+/-- info: (((~sumList : (arrow (PList int) int)) (~PNil : (PList int))) == #0) -/
+#guard_msgs in
+#eval do
+  match sumListAxioms with
+  | .error e => return format e
+  | .ok axs => return format axs[0]!
+
+-- PCons axiom: the constructor, and the quantified fields, are at the instance
+/--
+info: (∀ (bvar:int) (∀ (bvar:(PList int)) (((~sumList : (arrow (PList int) int))
+    ((~PCons : (arrow int (arrow (PList int) (PList int))))
+     %1
+     %0)) == ((~Int.Add : (arrow int (arrow int int))) %1 ((~sumList : (arrow (PList int) int)) %0)))))
+-/
+#guard_msgs in
+#eval do
+  match sumListAxioms with
+  | .error e => return format e
+  | .ok axs => return format axs[1]!
+
+-- A cases parameter applying the datatype to the wrong number of type arguments is reported
+-- as an internal error: type checking rejects such a type, so only a direct caller reaches it
+/--
+info: Recursive function sumList: internal error: cases parameter type PList applies PList to 0 type arguments, but it takes 1
+-/
+#guard_msgs in
+#eval do
+  match genRecursiveAxioms { sumListFunc with inputs := [("xs", .tcons "PList" [])] } tf4 pe4 () with
+  | .error e => return format e
+  | .ok axs => return format axs
+
 end Lambda
 end
