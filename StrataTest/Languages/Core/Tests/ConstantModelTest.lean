@@ -218,6 +218,52 @@ info: rx: [s@1, x@0]
 #guard_msgs in
 #eval reportNames regexConstPgm { Core.VerifyOptions.quiet with parallelWorkers := 2 }
 
+/-! A refused request loses only the `RegLan` values. The program has a regex constant `r`, an
+integer constant `c` and a map of regexes `rs`, all read by a failing assertion. cvc5 refuses a
+request holding `r`, but gives `rs` a value. Every back end reports `rs` and `c`: the incremental
+ones ask again without `r`, and the batch one never asks for `r`. The session walk runs with every
+goal walked, so that its own retry is the one tested. -/
+
+private def regexAndIntConstPgm :=
+#strata
+program Core;
+
+function r () : regex;
+function rs () : Map int regex;
+const c : int;
+
+procedure p (x : int, s : string) {
+  assume x == 1;
+  assert [rxc]: str.in.re(s, r) && str.in.re(s, rs()[x]) && x == 2 && int.gt(c, 0);
+};
+#end
+
+/-- The names of each obligation's model on the batch back end, with `--incremental`, and with
+    every goal walked in a session. -/
+private def reportNamesEveryBackEnd (p : StrataDDM.Program) : IO Unit := do
+  let prog := (TransM.run Inhabited.default (translateProgram p)).fst
+  for (mode, incremental, walkAll) in
+      [("batch", false, false), ("incremental", true, false), ("walked", true, true)] do
+    let options := { Core.VerifyOptions.quiet with incremental }
+    let solver := if walkAll then
+        some (Core.IncrementalSolve.coreSMTSolver options.parallelWorkers options
+          (axiomProgram := some prog) (sendAlone := false))
+      else none
+    match ← (Strata.Core.verifyProgram prog options (solver := solver)).toBaseIO with
+    | .ok rs =>
+      for r in rs do
+        IO.println s!"{mode} {r.obligation.label}: {r.lexprModel.map (·.1.name)}\
+          {r.partialModelMarker}"
+    | .error e => IO.println s!"{mode}: error {e}"
+
+/--
+info: batch rxc: [s@1, x@0, rs, c]
+incremental rxc: [s@1, x@0, rs, c]
+walked rxc: [s@1, x@0, rs, c]
+-/
+#guard_msgs in
+#eval reportNamesEveryBackEnd regexAndIntConstPgm
+
 #guard Imperative.SMT.isErrorReply "(error \"Regular expression variables are not supported.\")"
 #guard !Imperative.SMT.isErrorReply "((x 1) (s \"\"))"
 #guard !Imperative.SMT.isErrorReply "((errorCount 1))"

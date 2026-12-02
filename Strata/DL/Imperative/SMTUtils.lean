@@ -687,6 +687,15 @@ def varTermsFor {P : PureExpr}
       | none => none
       | some encodedId => some (Strata.SMT.Term.var ⟨encodedId, termType⟩)
 
+/-- Whether a `get-value` request for a counterexample may hold `t`. cvc5 answers a request
+    holding a term of sort `RegLan`, which is not first class, with an error for the whole
+    request (a term whose sort only contains `RegLan`, such as an `(Array Int RegLan)`, gets a
+    value). A refused request is asked again with only the terms this accepts. The rule
+    is applied whatever the solver: one that reports `RegLan` values never refuses the first
+    request, so the second is never asked. -/
+def modelRequestable (t : Strata.SMT.Term) : Bool :=
+  t.typeOf != .regex
+
 /-- Discharge a proof obligation using a live (incremental) SMT solver.
     The encoder callback runs against the spawned solver to emit declarations
     and assertions; this helper orchestrates check-sat calls and model parsing. -/
@@ -728,13 +737,20 @@ def dischargeObligationIncremental {P : PureExpr} [ToFormat P.Ident] [BEq P.Iden
           return some (← parseModelDDM reply estate.usedNames)
         tryCatchThe IO.Error (tryCatchThe Strata.SMT.StringLit.EncodingError ask
           fun _ => return none) fun _ => return none
-      -- A solver that refuses one term refuses the whole request, so the terms are then asked
-      -- for one at a time, and the model keeps the values of the others.
+      -- A solver that refuses one term refuses the whole request. The request is then asked
+      -- again with only the `modelRequestable` terms; if that fails too, the terms are asked for
+      -- one at a time, and the model keeps the values of the others.
+      let requestable := userVarTerms.filter modelRequestable
       let rawModel ← match ← pairsOf userVarTerms with
         | some pairs => pure pairs
         | none =>
-          if userVarTerms.length ≤ 1 then pure [] else
-          pure (← userVarTerms.mapM fun t => do return (← pairsOf [t]).getD []).flatten
+          let retried ← if requestable.isEmpty || requestable.length == userVarTerms.length
+            then pure none else pairsOf requestable
+          match retried with
+          | some pairs => pure pairs
+          | none =>
+            if userVarTerms.length ≤ 1 then pure [] else
+            pure (← userVarTerms.mapM fun t => do return (← pairsOf [t]).getD []).flatten
       match processModel typedVarToSMTFn vars rawModel estate with
       | .ok model => return model
       | .error _ => return []

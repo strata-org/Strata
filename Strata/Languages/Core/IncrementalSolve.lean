@@ -812,13 +812,15 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
       -- The program variables in scope, as terms this solver can be asked about. The lookup
       -- runs against the state as it now stands, so it sees the declarations the assumptions
       -- above just made.
-      let varTerms ← (Imperative.SMT.varTermsFor (Core.SMT.typedVarToSMTFn ctx)
-        vars (← get).base).mapM (AbstractEncoder.encodeTerm solver)
-      -- The same without the program's constants, asked for when the solver refuses the whole
-      -- request, so that a constant it cannot report costs only the constants' values.
-      let varOnlyTerms ← (Imperative.SMT.varTermsFor (Core.SMT.typedVarToSMTFn ctx)
-        (vars.filter fun (v, _) => (constantTy v.name).isNone) (← get).base).mapM
+      let smtTerms := Imperative.SMT.varTermsFor (Core.SMT.typedVarToSMTFn ctx) vars (← get).base
+      let varTerms ← smtTerms.mapM (AbstractEncoder.encodeTerm solver)
+      -- The retries, asked for when the solver refuses the whole request: the request with only
+      -- its `modelRequestable` terms, then the variables among those, without the constants.
+      let requestableTerms ← (smtTerms.filter Imperative.SMT.modelRequestable).mapM
         (AbstractEncoder.encodeTerm solver)
+      let varOnlyTerms ← ((Imperative.SMT.varTermsFor (Core.SMT.typedVarToSMTFn ctx)
+        (vars.filter fun (v, _) => (constantTy v.name).isNone) (← get).base).filter
+        Imperative.SMT.modelRequestable).mapM (AbstractEncoder.encodeTerm solver)
       let ask (lit : τ) : AbstractEncoderM τ IO (Decision × String) := do
         let t0 ← liftM (IO.monoNanosNow : IO Nat)
         let d ← liftM (solver.checkSatAssuming [lit])
@@ -836,11 +838,15 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
               liftM (solver.getModelText terms)) fun _ => do
             liftM (s.encodingFailure.set none : IO Unit)
             pure none
-        -- The whole request, then, if the solver refuses it, the variables alone.
+        -- The whole request, then each retry that asks for fewer terms than the last request.
         let fetchModel : AbstractEncoderM τ IO String := do
           if let some m ← modelOf varTerms then return m
-          if varOnlyTerms.length == varTerms.length then return ""
-          return (← modelOf varOnlyTerms).getD ""
+          let mut asked := varTerms.length
+          for terms in [requestableTerms, varOnlyTerms] do
+            if terms.isEmpty || terms.length == asked then continue
+            if let some m ← modelOf terms then return m
+            asked := terms.length
+          return ""
         let model ← match d with
           | .sat | .unknown => fetchModel
           | _ => pure ""
