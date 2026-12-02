@@ -199,6 +199,12 @@ def validityCheckOnly (text : String) : Option String :=
     | _ => none
   | _ => none
 
+/-- The query `text` without its `(set-option :tlimit-per …)` lines, so that the per-check limit
+    on a rerun's command line is the one in effect: a `set-option` in the query overrides it. -/
+def withoutTlimitPer (text : String) : String :=
+  "\n".intercalate ((text.splitOn "\n").filter fun l =>
+    !l.trimAscii.toString.startsWith "(set-option :tlimit-per ")
+
 /-- Whether the solver's last answer on the query `text` written for `filename` (its validity
     check) was `unknown` for `incomplete`: the query is rerun with `(get-info :reason-unknown)`
     appended. Only cvc5 is asked; any other solver gives `false`. -/
@@ -800,6 +806,25 @@ def dischargeObligationIncremental {P : PureExpr} [ToFormat P.Ident] [BEq P.Iden
   -- Serialization failed: the typed error is this obligation's result.
   | .ok (.error error) => return .error (.encoding error)
 
+/-- True when the run reached the per-check limit (`Strata.SMT.reachedLimit`) and the last check
+    it asked answered `unknown`. The last check is the validity check if asked, otherwise the
+    satisfiability check. A check not asked reads as `unknown` (`solverResult`), so it is never
+    taken for one that gave up.
+
+    The run's time is the time of all its checks, so with both checks asked, a validity `unknown`
+    that came quickly after a satisfiability check that ran long also reads as a timeout. A
+    satisfiability `unknown` followed by a validity verdict is never read as a timeout: the
+    validity verdict decides the obligation. -/
+def ranToLimit {Ident : Type} (timeLimitMs elapsedMs : Nat) (validityCheck : Bool)
+    (parsed : Except SolverError (Result Ident × Result Ident)) : Bool :=
+  let isUnknown : Result Ident → Bool
+    | .unknown _ => true
+    | _ => false
+  let lastUnknown := match parsed with
+    | Except.ok (satR, valR) => isUnknown (if validityCheck then valR else satR)
+    | Except.error _ => false
+  Strata.SMT.reachedLimit timeLimitMs elapsedMs && lastUnknown
+
 /--
 Writes the proof obligation to file, discharge the obligation using SMT solver,
 and parse the output of the SMT solver.
@@ -815,6 +840,11 @@ and the return value includes both decisions.
 
 A validity verdict `unknown` that cvc5 gives for incompleteness is rerun once with
 `retryOnIncomplete` added, when it is not empty (see `retryVerdict`).
+
+With `timeLimitMs` positive, the limit the solver was started with for each of its checks, an
+`unknown` on the last check of a run that lasted that long is a timeout (`ranToLimit`), as on a
+live solver. A timeout is not retried, as a run stopped by a whole-run limit was not: only an
+`unknown` that came before the limit is probed for incompleteness.
 -/
 def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
   (encodeSMT : Strata.SMT.SolverEncodingM (List String × Strata.SMT.EncoderState))
@@ -830,7 +860,9 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
   -- Flags of a rerun after an `unknown` for incompleteness; empty for no rerun.
   (retryOnIncomplete : Array String := #[])
   -- The wall-clock limit of each solver run, in milliseconds (`runSolver`); 0 for none.
-  (wallClockMs : Nat := 0) :
+  (wallClockMs : Nat := 0)
+  -- The solver's per-check time limit in milliseconds; 0 for none.
+  (timeLimitMs : Nat := 0) :
   IO (Except SolverError (Result P.Ident × Result P.Ident × Strata.SMT.EncoderState)) := do
   -- Seed the solver's term-string cache from the shared ref (if any).
   let initState : Strata.SMT.SolverState ←
@@ -863,7 +895,8 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
       if ← created.get then try IO.FS.removeFile query catch _ => pure ()
       return filename
   let writeAndSolve :
-      IO (Except SolverError (Option (IO.Process.Output × Option String) × Strata.SMT.EncoderState)) := do
+      IO (Except SolverError
+        (Option (IO.Process.Output × Option String × Nat) × Strata.SMT.EncoderState)) := do
     let (encoded, solverState) ← pctx.withPhase "writeSMTLib" do
       Strata.SMT.Solver.withFileWriter query.toString (state := initState) (mode := .writeNew) do
         created.set true
@@ -880,16 +913,18 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
     | none => pure ()
     if skipSolver then return .ok (none, estate)
     -- The solver names the file it read in its messages; they name the file the user keeps.
+    let startMs ← IO.monoMsNow
     let output ← pctx.withPhase "runSolver" do
       let out ← runSolver smtsolver (#[query.toString] ++ solver_options) wallClockMs
       pure { out with stdout := out.stdout.replace query.toString filename,
                       stderr := out.stderr.replace query.toString filename }
+    let elapsedMs := (← IO.monoMsNow) - startMs
     -- A retry reruns this call's own query, so its text is read before the file takes the
     -- public name, which another run may write meanwhile. The retry is best effort, so a text
     -- that cannot be read only skips it.
     let text ← if retryOnIncomplete.isEmpty || !validityCheck then pure none
       else try some <$> IO.FS.readFile query catch _ => pure none
-    return .ok (some (output, text), estate)
+    return .ok (some (output, text, elapsedMs), estate)
   let solved ← try writeAndSolve catch e => do discard finish; throw e
   let kept ← finish
   let (solver_output, estate) ← match solved with
@@ -898,11 +933,13 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
 
   if printFilename then IO.println s!"Wrote problem to {kept}."
 
-  let some (solver_output, queryText) := solver_output
+  let some (solver_output, queryText, elapsedMs) := solver_output
     | return .ok (.unknown, .unknown, estate)
   let parsed ← pctx.withPhase "parseResult" do
     solverResult typedVarToSMTFn vars solver_output estate smtsolver
       satisfiabilityCheck validityCheck
+  if ranToLimit timeLimitMs elapsedMs validityCheck parsed then
+    return .error (.timeout s!"the solver reached its time limit of {timeLimitMs} ms on a check")
   -- Only an `unknown` whose `:reason-unknown` is `incomplete` is retried: a timeout or a
   -- resource limit is not. The retry is best effort: if the probe or the retry fails (a file
   -- cannot be read, a solver cannot be run), the first verdict stands.
@@ -911,10 +948,12 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
       let some queryText := queryText | return parsed
       if !(← reasonIsIncomplete smtsolver filename queryText solver_options) then return parsed
       -- The retry asks only the validity check: its satisfiability check, if any, is dropped,
-      -- since only the validity verdict of the retry is used.
+      -- since only the validity verdict of the retry is used. Its per-check limit is the one its
+      -- flags give (`retryOnIncomplete`), so the query's own `tlimit-per` is dropped too.
       let validityOnly := if satisfiabilityCheck then validityCheckOnly queryText else none
       let out2 ← pctx.withPhase "runSolverRetry" do
-        runSolverOnText smtsolver (filename ++ ".retry.smt2") (validityOnly.getD queryText)
+        runSolverOnText smtsolver (filename ++ ".retry.smt2")
+          (withoutTlimitPer (validityOnly.getD queryText))
           (solver_options ++ retryOnIncomplete) wallClockMs
       let parsed2 ← solverResult typedVarToSMTFn vars out2 estate smtsolver
         (satisfiabilityCheck && validityOnly.isNone) validityCheck

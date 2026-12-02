@@ -593,13 +593,16 @@ def cvc5FullSaturateFlags (options : VerifyOptions) : Array String :=
     so a run's verdicts do not depend on whether its SMT files are kept. The retry always has a
     finite limit: `cvc5RetryTimeout`, else the query's own `solverTimeout`, else (when the query
     has none) the default solver timeout, since enumerative instantiation may never stop on a
-    false goal that the first run left `unknown` quickly. -/
+    false goal that the first run left `unknown` quickly. The limit is cvc5's per-check
+    `--tlimit-per`, as in `getSolverFlags`. The retry reruns the query text without its
+    `tlimit-per` `set-option` (`Imperative.SMT.withoutTlimitPer`), which would otherwise override
+    this limit, so `cvc5RetryTimeout` is the retry's limit whatever `tlimit-per` the user sets. -/
 def cvc5RetryFlags (options : VerifyOptions) : Array String :=
   if options.cvc5RetryFullSaturateQuant && options.solver == "cvc5" && !options.incremental then
     #["--full-saturate-quant"] ++
-      (if options.cvc5RetryTimeout > 0 then #[s!"--tlimit={options.cvc5RetryTimeout * 1000}"]
+      (if options.cvc5RetryTimeout > 0 then #[s!"--tlimit-per={options.cvc5RetryTimeout * 1000}"]
        else if options.solverTimeout > 0 then #[]
-       else #[s!"--tlimit={VerifyOptions.default.solverTimeout * 1000}"])
+       else #[s!"--tlimit-per={VerifyOptions.default.solverTimeout * 1000}"])
   else #[]
 
 /-- Whether `solver` names cvc5 by a path (`/usr/bin/cvc5`), not by the bare name `cvc5`. -/
@@ -608,7 +611,14 @@ def solverIsCvc5Path (solver : String) : Bool :=
 
 /-- The solver's command-line flags. A cvc5 given by path gets `--produce-models` only, so that
     its `sat` results carry the model the counterexample lift reads; it gets none of the bare
-    name's time limit or retry flags, as on mainline. -/
+    name's time limit or retry flags.
+
+    cvc5's limit is per check (`--tlimit-per`), as on a live solver (`incrementalLaunch`). Its
+    whole-run `--tlimit` is checked only at points of the search that nonlinear arithmetic can go
+    long without reaching, so a query could run three times its limit before cvc5 stopped. A check
+    stopped by `--tlimit-per` answers `unknown`, which `cvc5TimeLimitMs` lets the caller read as a
+    timeout. An obligation that asks both checks so gets up to twice `solverTimeout`. z3's `-T` is
+    a wall-clock limit on the whole run, which z3 enforces from a timer, so it stays. -/
 def getSolverFlags (options : VerifyOptions) : Array String :=
   let produceModels :=
     match options.solver with
@@ -618,10 +628,50 @@ def getSolverFlags (options : VerifyOptions) : Array String :=
     | s => if solverIsCvc5Path s then #["--produce-models"] else #[]
   let setTimeout :=
     match options.solver with
-    | "cvc5" => #[s!"--tlimit={options.solverTimeout*1000}"]
+    | "cvc5" => #[s!"--tlimit-per={options.solverTimeout*1000}"]
     | "z3" => #[s!"-T:{options.solverTimeout}"]
     | _ => #[]
   produceModels ++ setTimeout
+
+/-- The user's solver options under a per-check limit of `solverTimeout` seconds set by the
+    option `timeKey` (`tlimit-per` for cvc5, `timeout` for z3; `none` for a solver without one),
+    and the limit, in milliseconds, at which a check's `unknown` reads as a timeout (0 for
+    none). The user's own `timeKey` option replaces the limit, so only its last value is kept,
+    and only when it is a positive number below the limit: then the solver gives up first, its
+    `unknown` stands, and the returned limit is 0. Any other value of it is replaced by the
+    limit. Without a limit (`solverTimeout` 0) the user's options are kept as given. -/
+def perCheckTimeOptions (options : VerifyOptions) (timeKey : Option String) :
+    Array (String × String) × Nat :=
+  let limitMs := options.solverTimeout * 1000
+  let (userOptions, ownLimit) := match timeKey with
+    | some key =>
+      if limitMs == 0 then (options.solverOptions, true) else
+      let opts : Array (String × String) := options.solverOptions
+      let given : Option (Option Nat) :=
+        (opts.filter (fun (p : String × String) => p.1 == key)).back?.map
+          fun (p : String × String) => p.2.trimAscii.toString.toNat?
+      let mine : Option Nat := given.bind fun v => v.filter fun n => 0 < n && n < limitMs
+      let rest := opts.filter (fun (p : String × String) => p.1 != key)
+      match given, mine with
+      | none, _ => (rest, false)
+      | some _, some n => (rest.push (key, toString n), true)
+      | some _, none => (rest.push (key, toString limitMs), false)
+    | none => (options.solverOptions, true)
+  (userOptions, if ownLimit then 0 else limitMs)
+
+/-- The solver options the path that writes the query to a file sets in the query: for cvc5,
+    those of `perCheckTimeOptions` under its `--tlimit-per`, so that a `tlimit-per` the user
+    sets cannot raise the limit `getSolverFlags` gives, as under `--incremental`; for any other
+    solver, the user's options as given. -/
+def fileSolverOptions (options : VerifyOptions) : Array (String × String) :=
+  if options.solver == "cvc5" then (perCheckTimeOptions options (some "tlimit-per")).1
+  else options.solverOptions
+
+/-- The per-check limit, in milliseconds, at which a cvc5 check's `unknown` on the path that
+    writes the query to a file reads as a timeout (`perCheckTimeOptions`); 0 for another solver,
+    a cvc5 given by path, `solverTimeout` 0, or a smaller `tlimit-per` the user set. -/
+def cvc5TimeLimitMs (options : VerifyOptions) : Nat :=
+  if options.solver == "cvc5" then (perCheckTimeOptions options (some "tlimit-per")).2 else 0
 
 /-- How a live solver is started for `--incremental`, and what it is told once started. The tree
     walk and the one-shot incremental discharge both start their solvers from this, so a goal
@@ -645,15 +695,12 @@ structure IncrementalLaunch where
     The timeout is per check: cvc5's `--tlimit` and z3's `-T` bound a whole run, which for a
     session shared by many checks would make a later check fail for having been preceded by others,
     so the verdict would depend on how many goals its worker happened to take. An obligation that
-    asks both checks, satisfiability and validity, so gets up to twice `--solver-timeout` here,
-    where the path that writes the query to a file gives both together one limit.
+    asks both checks, satisfiability and validity, so gets up to twice `--solver-timeout` here, as
+    it does under cvc5 on the path that writes the query to a file (`getSolverFlags`); under z3
+    that path gives both checks one limit.
 
-    A solver started with a per-check limit (cvc5 and z3) keeps that limit as a bound. The user's
-    own time option for that solver replaces it, so only the last such value is sent, and only when
-    it is a positive number below the limit; the limit is sent in its place otherwise. A smaller
-    user limit makes the solver give up first, so its `unknown` stands as on the per-obligation
-    path; otherwise an `unknown` at the limit is a timeout. Without a limit (`--solver-timeout 0`)
-    the user's options are sent as given. -/
+    A solver started with a per-check limit (cvc5 and z3) keeps that limit as a bound against the
+    user's own time option for that solver (`perCheckTimeOptions`). -/
 def incrementalLaunch (options : VerifyOptions) : IncrementalLaunch :=
   let limitMs := options.solverTimeout * 1000
   let flags := match options.solver with
@@ -665,22 +712,8 @@ def incrementalLaunch (options : VerifyOptions) : IncrementalLaunch :=
         "--produce-models"] else #[]
   let timeKey : Option String := match options.solver with
     | "z3" => some "timeout" | "cvc5" => some "tlimit-per" | _ => none
-  let (userOptions, ownLimit) := match timeKey with
-    | some key =>
-      if limitMs == 0 then (options.solverOptions, true) else
-      let opts : Array (String × String) := options.solverOptions
-      let given : Option (Option Nat) :=
-        (opts.filter (fun (p : String × String) => p.1 == key)).back?.map
-          fun (p : String × String) => p.2.trimAscii.toString.toNat?
-      let mine : Option Nat := given.bind fun v => v.filter fun n => 0 < n && n < limitMs
-      let rest := opts.filter (fun (p : String × String) => p.1 != key)
-      match given, mine with
-      | none, _ => (rest, false)
-      | some _, some n => (rest.push (key, toString n), true)
-      | some _, none => (rest.push (key, toString limitMs), false)
-    | none => (options.solverOptions, true)
-  { flags, prelude := solverPreludeOptions options.solver userOptions,
-    timeLimitMs := if ownLimit then 0 else limitMs }
+  let (userOptions, timeLimitMs) := perCheckTimeOptions options timeKey
+  { flags, prelude := solverPreludeOptions options.solver userOptions, timeLimitMs }
 
 def dischargeObligation
   (options : VerifyOptions)
@@ -714,7 +747,7 @@ def dischargeObligation
       Core.SMT.Emitter.emitPrerendered cf.pieces
       pure (cf.ids, cf.estate)
     | none =>
-      Strata.SMT.Encoder.encodeCore ctx (setSolverPrelude options.solver options.solverOptions)
+      Strata.SMT.Encoder.encodeCore ctx (setSolverPrelude options.solver (fileSolverOptions options))
         assumptionTerms obligationTerm md satisfiabilityCheck validityCheck
         (label := label) (varDefinitions := varDefinitions) (varDeclarations := varDeclarations)
         (pctx := pctx)
@@ -733,6 +766,7 @@ def dischargeObligation
     (pctx := pctx)
     (retryOnIncomplete := cvc5RetryFlags options)
     (wallClockMs := options.solverWallClockLimit)
+    (timeLimitMs := cvc5TimeLimitMs options)
 
 /-- Discharge a proof obligation using the incremental solver backend.
     Spawns a live solver process, sends commands via stdin/stdout, and
@@ -5777,7 +5811,7 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
     if useCapture then
       IO.toEIO (fun e => Message.fromFormat f!"{e}")
         (some <$> Core.SMT.Emitter.EmitterState.init smtCtx
-          (SMT.setSolverPrelude options.solver options.solverOptions))
+          (SMT.setSolverPrelude options.solver (SMT.fileSolverOptions options)))
     else pure none
   let mut emState := emStateInit
   -- What the path conditions read (`readFold`), threaded like `encState`, advanced only for

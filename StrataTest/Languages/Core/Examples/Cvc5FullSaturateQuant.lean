@@ -217,7 +217,7 @@ Result: ❓ unknown
   #["--full-saturate-quant"]
 #guard _root_.Core.SMT.cvc5RetryFlags
   { Core.VerifyOptions.default with cvc5RetryFullSaturateQuant := true, cvc5RetryTimeout := 2 } ==
-  #["--full-saturate-quant", "--tlimit=2000"]
+  #["--full-saturate-quant", "--tlimit-per=2000"]
 #guard _root_.Core.SMT.cvc5RetryFlags
   { Core.VerifyOptions.default with solver := "z3", cvc5RetryFullSaturateQuant := true } == #[]
 #guard _root_.Core.SMT.cvc5RetryFlags
@@ -225,11 +225,11 @@ Result: ❓ unknown
 -- With no query limit (`solverTimeout := 0`) the retry still gets a finite one.
 #guard _root_.Core.SMT.cvc5RetryFlags
   { Core.VerifyOptions.default with cvc5RetryFullSaturateQuant := true, solverTimeout := 0 } ==
-  #["--full-saturate-quant", s!"--tlimit={Core.VerifyOptions.default.solverTimeout * 1000}"]
+  #["--full-saturate-quant", s!"--tlimit-per={Core.VerifyOptions.default.solverTimeout * 1000}"]
 #guard _root_.Core.SMT.cvc5RetryFlags
   { Core.VerifyOptions.default with cvc5RetryFullSaturateQuant := true, solverTimeout := 0,
                                     cvc5RetryTimeout := 3 } ==
-  #["--full-saturate-quant", "--tlimit=3000"]
+  #["--full-saturate-quant", "--tlimit-per=3000"]
 
 /-! ## The retry takes only `unsat`
 
