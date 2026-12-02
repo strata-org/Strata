@@ -15,8 +15,11 @@ For loops whose steps yield and whose results do not depend on the state: `forIn
 `forIn_run_proj_of_eq`, `forIn_array_eq`, `forIn_list_eq`, `mapM_run_fst` and
 `optionMapM_run_fst` (the result is a fold or a map); `forIn_state_inv`, `foldlM_state_inv`,
 `forIn_state_inv_of_eq`, `foldlM_state_inv_of_eq`, `forIn_acc_inv` and `foldlM_acc_inv` (an
-invariant of the state or the accumulator every step keeps holds at the end). For loops in `Id`:
-`forIn_measure` (a loop whose every step stops or raises a bounded measure stops). -/
+invariant of the state or the accumulator every step keeps holds at the end).
+
+For loops in `Id`: `forIn_measure` (a loop whose every step stops or raises a bounded measure
+stops) and `forIn_id_inv` (an invariant, indexed by the elements already processed, that every
+step keeps and that always continues holds at the end). -/
 
 public section
 
@@ -390,3 +393,17 @@ theorem forIn_measure {α β : Type} (body : α → β → Id (ForInStep β))
     · rw [h]
       simp only [List.length_cons] at hlt
       exact forIn_measure body Inv Done μ B hstep hbound rest st' hi (by omega)
+/-- An invariant of a `for` loop in `Id` whose body always continues, indexed by the elements
+    already processed. -/
+theorem forIn_id_inv {α β : Type} (P : List α → β → Prop) (f : α → β → Id (ForInStep β)) :
+    ∀ (l pre : List α) (b : β), P pre b →
+      (∀ pre' a b, a ∈ l → P pre' b → ∃ b', f a b = pure (.yield b') ∧ P (pre' ++ [a]) b') →
+      P (pre ++ l) (Id.run (forIn l b f))
+  | [], pre, b, hb, _ => by simpa using hb
+  | a :: l, pre, b, hb, hf => by
+    obtain ⟨b', hfa, hb'⟩ := hf pre a b List.mem_cons_self hb
+    rw [List.forIn_cons, hfa]
+    have := forIn_id_inv P f l (pre ++ [a]) b' hb'
+      fun pre' a' b hm => hf pre' a' b (List.mem_cons_of_mem _ hm)
+    simpa using this
+

@@ -100,6 +100,30 @@ theorem foldlM_inv {σ α ε : Type} (F : σ → α → Except ε σ) (I : σ �
 
 end Except
 
+/-- An invariant of a successful `for` loop in `Except` whose body never stops early. -/
+theorem forIn_except_inv {α β ε : Type} (P : List α → β → Prop)
+    (f : α → β → Except ε (ForInStep β)) :
+    ∀ (l pre : List α) (b r : β), P pre b →
+      (∀ pre' a b b', a ∈ l → P pre' b → f a b = .ok (.yield b') → P (pre' ++ [a]) b') →
+      (∀ a b b', a ∈ l → f a b ≠ .ok (.done b')) →
+      forIn l b f = .ok r → P (pre ++ l) r
+  | [], pre, b, r, hb, _, _, h => by
+    simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+    subst h; simpa using hb
+  | a :: l, pre, b, r, hb, hf, hd, h => by
+    rw [List.forIn_cons] at h
+    cases hfa : f a b with
+    | error e => rw [hfa] at h; cases h
+    | ok st =>
+      rw [hfa] at h
+      cases st with
+      | done b' => exact absurd hfa (hd a b b' List.mem_cons_self)
+      | yield b' =>
+        have := forIn_except_inv P f l (pre ++ [a]) b' r (hf pre a b b' List.mem_cons_self hb hfa)
+          (fun pre' a' b b' hm => hf pre' a' b b' (List.mem_cons_of_mem _ hm))
+          (fun a' b b' hm => hd a' b b' (List.mem_cons_of_mem _ hm)) h
+        simpa using this
+
 /-- If a `for` loop whose body never returns `done` succeeds, the body yields on every
     element. -/
 theorem List.forIn_yield_ok_mem {α ε} (l : List α)

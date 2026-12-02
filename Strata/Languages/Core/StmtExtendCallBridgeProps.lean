@@ -11,6 +11,8 @@ public import Strata.DL.Imperative.StmtExtendCallBridgeProps
 public import Strata.DL.Imperative.Logic.Termination
 import Strata.DL.Imperative.StmtSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
+import Strata.DL.Imperative.CFGSemanticsProps
+import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 
 /-! # Core-specific residue of the call-free bridge
 
@@ -34,6 +36,11 @@ stated at the generic layer:
   (`Core.Logic.coreBlock_events_factory`, `coreBlock_terminatesAt_events_factory`) and a
   completed run keeps the entry's factory and its defined bindings
   (`Core.Logic.coreBlock_terminatesAt_env`).
+
+It also proves the same for one command with calls: every event an `EvalCommandE` step emits
+is captured under the factory it runs with (`Core.Logic.evalCommandE_events_factory`), and every
+event a run of a Core CFG emits under the factory the run starts with
+(`Core.Logic.cfgRun_events_factory`).
 
 Everything else (inversion, round trips, injectivity, analysis commutation, and
 the native event-step/star correspondence) is reused from the generic module. -/
@@ -357,6 +364,72 @@ theorem coreBlock_terminatesAt_env {π : String → Option Procedure} {ss : Stat
     fun x hx => Config.varsDefined_star_ofE evalCmdE_preserves_isSome hrun fun _ hy => hy ▸ hx
   rcases hc with rfl | ⟨_, rfl⟩ <;>
     exact ⟨(starE_preserves_factory hrun).symm, fun x hx => hdef x hx x rfl⟩
+
+/-- A command emits only events captured under the factory it runs with. -/
+theorem evalCommandE_events_factory {π : String → Option Procedure}
+    {f : Expression.Factory} {σ σ' : SemanticStore Expression} {c : Command}
+    {e : Trace Expression} (h : EvalCommandE π f σ c σ' e) :
+    ∀ ev ∈ e, ev.condition.factory = f := by
+  have hcfg : ∀ {EvalCmd : EvalCmdParamE Expression Command (Event Expression)},
+      (∀ {f σ c σ' emitted}, EvalCmd f σ c σ' emitted → ∀ ev ∈ emitted, ev.condition.factory = f) →
+      ∀ {c c' : CFGConfig String Command Expression} {tr : Trace Expression},
+      StepCFGStarE Expression EvalCmd c tr c' → ∀ ev ∈ tr,
+          ev.condition.factory = c.getEnv.factory := by
+    intro EvalCmd hcmd c c' tr hrun
+    induction hrun with
+    | refl => simp
+    | step _ _ _ _ _ hstep _ ih =>
+      intro ev hev
+      rcases List.mem_append.mp hev with h | h
+      · cases hstep with
+        | step_cmd he => exact hcmd he ev h
+        | _ => simp at h
+      · exact (ih ev h).trans (StepCFGE.preserves_factory hstep).symm
+  have hdef : ∀ {f σ a b checks}, ∀ ev ∈ Calls.assertThenAssumeEvents (P := Expression) f σ a b
+      checks, ev.condition.factory = f := by
+    intro f σ a b checks ev hev
+    simp only [Calls.assertThenAssumeEvents, List.mem_flatMap] at hev
+    obtain ⟨_, _, hx⟩ := hev
+    split at hx <;>
+      simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+        or_false] at hx <;>
+      rcases hx with rfl | rfl <;> rfl
+  induction h using EvalCmdExtE.induct with
+  | cmd_sem h => exact evalCmdE_events_factory h
+  | call_sem _ _ _ _ _ ih =>
+    intro ev hev
+    simp only [List.mem_append] at hev
+    rcases hev with (hev | hev) | hev
+    · exact hdef ev (by simpa only [Calls.preconditionEvents, Calls.postconditionEvents] using hev)
+    · rcases ih with ⟨_, _, _, _, _, hrun⟩ | ⟨_, _, _, _, _, hrun⟩
+      · exact starE_events_factory (fac := fun ev => ev.condition.factory)
+          (fun ⟨_, hm⟩ => hm) hrun ev hev
+      · exact hcfg (fun ⟨_, hm⟩ => hm) hrun ev hev
+    · exact hdef ev (by simpa only [Calls.preconditionEvents, Calls.postconditionEvents] using hev)
+  | call_abstract_sem =>
+    intro ev hev
+    simp only [List.mem_append] at hev
+    rcases hev with hev | hev
+    · exact hdef ev (by simpa only [Calls.preconditionEvents, Calls.postconditionEvents] using hev)
+    · simp only [Calls.assumeEvents, List.mem_map] at hev
+      obtain ⟨_, _, rfl⟩ := hev
+      rfl
+
+/-- Every event a run of a Core CFG emits captures its condition under the factory the run
+    starts with. -/
+theorem cfgRun_events_factory {c c' : CFGConfig String Command Expression}
+    {tr : Trace Expression} (h : ReflTransTrace (StepCFGE (l := String) Expression
+      (EvalCommandE π)) c tr c') :
+    ∀ ev ∈ tr, ev.condition.factory = c.getEnv.factory := by
+  induction h with
+  | refl => simp
+  | step _ e _ _ _ hstep _ ih =>
+    intro ev hev
+    rcases List.mem_append.mp hev with h | h
+    · cases hstep with
+      | step_cmd he => exact evalCommandE_events_factory he ev h
+      | _ => simp at h
+    · exact (ih ev h).trans (StepCFGE.preserves_factory hstep).symm
 
 end Core.Logic
 

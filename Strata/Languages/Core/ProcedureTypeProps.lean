@@ -9,6 +9,7 @@ public import Strata.Languages.Core.WF
 public import Strata.Languages.Core.ProcedureType
 public import Strata.Util.ExceptProps
 import Strata.Util.ListUtilsProps
+import Strata.DL.Imperative.MetaDataProps
 import Strata.Util.HMapsProps
 import Strata.Util.ListMapProps
 import all Strata.DL.Imperative.CFG
@@ -550,7 +551,12 @@ theorem DetCFG.vars_mapCmdsGuards_mapCmdWith (c : DetCFG) {fe : Expression.Expr 
       HasVarsImp.definedVars (P := Expression) x false := Command.definedVars_mapCmdWith fe ft
   refine ⟨?_, ?_, ?_⟩ <;> congr 1 <;> funext lb <;> obtain ⟨l, ⟨cmds, tr, md⟩⟩ := lb
   · simp only [HasVarsImp.readVars] at hr
-    cases tr <;> simp [hr, hfe]
+    cases tr <;> simp only [hr, DetTransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
+      List.append_cancel_left_eq, DetTransferCmd.mapGuard_finish, List.append_nil] <;>
+    · rw [MetaData.loopInvariantValues_mapExprs, List.flatMap_map]
+      congr 1
+      funext v
+      cases v <;> simp [hfe]
   · simp only [HasVarsImp.modifiedVars] at hm
     simp [hm]
   · simp only [HasVarsImp.definedVars] at hd
@@ -1133,10 +1139,16 @@ theorem typeCheck_readVars {C : Core.Expression.TyContext} {Env : Core.Expressio
   intro x hx
   simp only [Imperative.HasVarsImp.readVars, List.mem_flatMap, List.mem_append] at hx
   obtain ⟨⟨lbl, blk⟩, hb, hx⟩ := hx
-  obtain ⟨lb', -, -, hcmds, htr, -⟩ := hrel.2.exists_of_mem_left hb
-  rcases hx with ⟨c, hc, hx⟩ | hx
+  obtain ⟨lb', -, -, hcmds, htr, hmd⟩ := hrel.2.exists_of_mem_left hb
+  rcases hx with (⟨c, hc, hx⟩ | hx) | ⟨v, hv, hx⟩
   · obtain ⟨c', -, hq⟩ := hcmds.exists_of_mem_left hc
     exact hq x hx
+  rotate_left
+  · cases v with
+    | expr e =>
+      obtain ⟨e', hG⟩ := hmd.exists_of_loopInvariant hv
+      exact hG x hx
+    | _ => cases hx
   · dsimp only at hx htr
     cases htrb : blk.transfer with
     | condGoto p lt lf md =>

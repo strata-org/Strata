@@ -77,6 +77,8 @@ Key theorem families:
   (`reflect`, `assertionsValidFromP_reflect`) and carry reachability forward
   (`reachable_transfer`, for the second when the inserted checks of the target are valid); so
   does their composition (`Trace.insertsAsserts_insertsCheckedAssumes_*`).
+  `Trace.InsertsCheckedAssumes` is reflexive and closed under concatenation
+  (`Trace.insertsCheckedAssumes_refl`, `Trace.insertsCheckedAssumes_append`).
 -/
 
 namespace Imperative
@@ -1316,6 +1318,26 @@ theorem Trace.insertsAsserts_insertsCheckedAssumes_reachable_transfer {I : Condi
     Trace.Reachable P I t' :=
   have ⟨_, h₁, h₂⟩ := h
   h₂.reachable_transfer hstable htrue hv (h₁.reachable_transfer hstable hr)
+
+/-- Inserting checked assumptions is closed under concatenation, the second part following the
+    target events of the first. -/
+theorem Trace.insertsCheckedAssumes_append {before x m y n : Trace P}
+    (h : Trace.InsertsCheckedAssumes allowed Checks before x m)
+    (hy : Trace.InsertsCheckedAssumes allowed Checks
+      (before ++ m) y n) :
+    Trace.InsertsCheckedAssumes allowed Checks before
+      (x ++ y) (m ++ n) := by
+  induction h with
+  | nil => simpa using hy
+  | keep _ ih => exact .keep (ih (by simpa using hy))
+  | assumeTrue hf hv _ ih => exact .assumeTrue hf hv (ih (by simpa using hy))
+  | assumeChecked hc hC hsv _ ih => exact .assumeChecked hc hC hsv (ih (by simpa using hy))
+
+/-- Every trace is itself with no checked assumption inserted. -/
+theorem Trace.insertsCheckedAssumes_refl : ∀ (e before : Trace P), Trace.InsertsCheckedAssumes
+    allowed Checks before e e
+  | [], _ => .nil
+  | _ :: e, _ => .keep (Trace.insertsCheckedAssumes_refl e _)
 
 end InsertsCheckedAssumes
 

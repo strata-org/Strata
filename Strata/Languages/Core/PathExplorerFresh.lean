@@ -1951,8 +1951,8 @@ theorem procNoSym (p : Procedure) (extraNames : List String) (tag : String)
       · rcases List.mem_append.1 hx with hx | hx
         · exact hread x (List.mem_append_right _ (by
             rw [hb]; simp only [Imperative.Body.readVars, HasVarsImp.readVars]
-            exact List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _
-              (List.mem_flatMap.2 ⟨c, hc, hx⟩)⟩))
+            exact List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _ (List.mem_append_left _
+              (List.mem_flatMap.2 ⟨c, hc, hx⟩))⟩))
         · exact hdef x (by
             rw [hb]
             exact List.mem_flatMap.2 ⟨lb, hlb, List.mem_flatMap.2 ⟨c, hc, hx⟩⟩)
@@ -1960,7 +1960,8 @@ theorem procNoSym (p : Procedure) (extraNames : List String) (tag : String)
         | condGoto gd t e md =>
           exact exprNoSym_of fun x hx => hread x (List.mem_append_right _ (by
             rw [hb]; simp only [Imperative.Body.readVars, HasVarsImp.readVars]
-            exact List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_right _ (by rw [ht]; exact hx)⟩))
+            exact List.mem_flatMap.2 ⟨lb, hlb,
+              List.mem_append_left _ (List.mem_append_right _ (by rw [ht]; exact hx))⟩))
         | finish md => rfl
     | abstract => trivial
 

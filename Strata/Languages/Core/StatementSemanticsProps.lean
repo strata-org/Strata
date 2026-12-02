@@ -63,6 +63,8 @@ holds its value), beyond the remaining
   `core_stmt_run_terminal_preserves_none_of_not_definedVars_trueE`, and
   `core_stmt_run_terminal_store_isSome_eqE` provide the corresponding
   guarantees for `EvalCommandE` / `StepStmtStarE` runs.
+- `evalCommandE_frame`: an `EvalCommandE` step leaves every variable the command neither
+  modifies nor declares.
 - Event-trace typed-slot results: `evalCommandE_preserves_typedAt` (a `call`
   writes back values of the types the caller variables held),
   `core_stmt_preserves_typedAtE` / `core_stmts_preserves_typedAtE` (a run keeps a
@@ -2228,6 +2230,39 @@ theorem singleton_run_to_stmt_runE {s : Statement} {ρ : Imperative.Env Expressi
     · exact ⟨_, hi⟩
 
 end SingletonRuns
+
+/-- Updating a list of variables leaves every other variable. -/
+private theorem updateStates_get_of_not_mem {σ σ' : SemanticStore Expression}
+    {xs : List Expression.Ident}
+    {vs : List Expression.Val} (h : UpdateStates σ xs vs σ') {y : Expression.Ident}
+    (hy : y ∉ xs) : σ' y = σ y := by
+  induction h with
+  | update_none => rfl
+  | update_some hu _ ih =>
+    obtain ⟨_, _, hoth⟩ := hu
+    rw [ih (fun h => hy (List.mem_cons_of_mem _ h)), hoth _ (fun h => hy (h ▸ List.mem_cons_self))]
+
+/-- A command leaves every variable it neither modifies nor declares. -/
+theorem evalCommandE_frame {π : String → Option Procedure} {f : Expression.Factory}
+    {σ σ' : SemanticStore Expression} {c : Command} {e : Trace Expression}
+    (h : EvalCommandE π f σ c σ' e) {y : Expression.Ident} (hm : y ∉ Command.modifiedVars c)
+    (hd : y ∉ Command.definedVars c) : σ' y = σ y := by
+  cases h with
+  | cmd_sem h =>
+    cases h with
+    | eval_init _ hi | eval_init_unconstrained hi =>
+      obtain ⟨_, _, hoth⟩ := hi
+      exact hoth _ fun he => hd (he ▸ by simp [Command.definedVars, CmdExt.definedVars,
+        Cmd.definedVars])
+    | eval_set _ hu | eval_set_nondet hu =>
+      obtain ⟨_, _, hoth⟩ := hu
+      exact hoth _ fun he => hm (he ▸ by simp [Command.modifiedVars, CmdExt.modifiedVars,
+        Cmd.modifiedVars])
+    | eval_assert | eval_assume | eval_cover => rfl
+  | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
+    obtain ⟨_, _, _, hupd, -⟩ := hexit
+    exact updateStates_get_of_not_mem hupd
+      (by simpa [Command.modifiedVars, CmdExt.modifiedVars] using hm)
 
 end Core
 

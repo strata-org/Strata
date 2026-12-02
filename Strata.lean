@@ -22,6 +22,8 @@ import Strata.DL.Util.SmtStrProps
 
 /- Utilities -/
 import Strata.Util.NameProofs
+import Strata.Util.ArrayProps
+import Strata.Util.HashMapProps
 import Strata.Util.OrderedSetProps
 import Strata.Util.RealProps
 import Strata.Util.PCM
@@ -53,6 +55,7 @@ import Strata.Languages.Core.StmtExtendCallBridgeProps
 /- Code Transforms -/
 import Strata.Transform.CallElimCorrect
 import Strata.Transform.CFGLoopElimProps
+import Strata.Transform.CFGLoopElimCorrect
 import Strata.Transform.CommonSubexprElimCorrect
 import Strata.Transform.CommonSubexprElimProps
 import Strata.Transform.PrecondElimProps

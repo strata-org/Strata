@@ -225,9 +225,10 @@ theorem cfgInitEnvWF_of_goalsReplaced {params : InitEnvWFParams} {cfg cfg' : Det
   have hcmds : ∀ {γ : Type} (f : Command → List γ),
       (∀ c c', CmdGoalReplaced c c' → f c = f c') →
       ∀ lb lb' : String × DetBlock String Command Expression, (lb'.1 = lb.1 ∧
-        lb'.2.transfer = lb.2.transfer ∧ List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds) →
+        lb'.2.transfer = lb.2.transfer ∧ List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds ∧
+        lb'.2.md = lb.2.md) →
       lb.2.cmds.flatMap f = lb'.2.cmds.flatMap f :=
-    fun f hf _ _ hl => hl.2.2.flatMap_eq hf
+    fun f hf _ _ hl => hl.2.2.1.flatMap_eq hf
   have hdef : HasVarsImp.definedVars (P := Expression) cfg' false =
       HasVarsImp.definedVars (P := Expression) cfg false :=
     (hb.flatMap_eq (hcmds _ fun _ _ hc => (hc.cmdSame.definedVars false).symm)).symm
@@ -239,11 +240,13 @@ theorem cfgInitEnvWF_of_goalsReplaced {params : InitEnvWFParams} {cfg cfg' : Det
   have hread : ∀ x ∈ HasVarsImp.readVars (P := Expression) cfg',
       x ∈ HasVarsImp.readVars (P := Expression) cfg := by
     refine rel₂_flatMap_sub hb fun lb lb' hl x hx => ?_
-    change x ∈ lb'.2.cmds.flatMap _ ++ _ at hx
-    change x ∈ lb.2.cmds.flatMap _ ++ _
-    rw [hl.2.1] at hx
+    obtain ⟨_, blk'⟩ := lb'
+    obtain ⟨_, blk⟩ := lb
+    obtain ⟨-, ht, hc, hmd⟩ := hl
+    simp only at ht hc hmd hx ⊢
+    rw [ht, hmd] at hx
     simp only [List.mem_append] at hx ⊢
-    exact hx.imp_left (rel₂_flatMap_sub hl.2.2 (fun _ _ hc => hc.cmdSame.readVars) x)
+    exact hx.imp_left (Or.imp_left (rel₂_flatMap_sub hc (fun _ _ hc => hc.cmdSame.readVars) x))
   refine { h with
     readWritesDefined := fun x hx hnd => ?_
     defsUndefined := fun x hx => h.defsUndefined x (by rwa [hdef] at hx)
