@@ -322,7 +322,7 @@ def mkWFLemmasStep (fns : List Function) (typeArgs : List TyIdentifier)
       | .assert label q md =>
         let e := hyps.foldl (init := q) fun body p => LExpr.mkApp coreLoc boolImpliesOp [p, body]
         let name := Strata.Name.freshName names label
-        let e := Lemma.forallAbstractingCalls fns binders e
+        let e := Lemma.forallAbstractingCalls fns typeArgs binders e
         (hyps, names.insert name,
           .lemma { name, typeArgs, e } md :: lemmas)
       | _ => (hyps, names, lemmas)
@@ -841,9 +841,8 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
     -- mentions a name with it (`Stats.precondTyVarChecks`, counted on what the run added, not
     -- on the program), so a run that only checks monomorphic calls (`int.safeDiv`) claims
     -- nothing a later run would find recorded and warn about. Its lemmas bind the type
-    -- variables of abstracted calls with `abstractTyPrefix`, a reserved type-variable prefix
-    -- (`Lambda.reservedNamePrefixes`), which type checking renames away from the program's
-    -- type parameters, so the pass only records it.
+    -- variables of abstracted calls with `abstractTyPrefix`, apart from the type variables in
+    -- scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records it.
     fun prog => Transform.recordIdentPrefixes [abstractTyPrefix] prog <|
       Transform.withClaimedPrefixes "precondElim" [Lambda.precondTyVarPrefix] prog
         (fun free => do

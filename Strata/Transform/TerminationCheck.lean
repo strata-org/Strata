@@ -343,7 +343,7 @@ private def mkTermCheckLemmas
   return obligations.mapIdx fun i ob =>
     let e := hyps.foldr (init := ob) fun p body => LExpr.mkApp coreLoc boolImpliesOp [p, body]
     { name := s!"{func.name.name}_terminates_{i}", typeArgs := func.typeArgs,
-      e := Lemma.forallAbstractingCalls block func.inputs.toList e }
+      e := Lemma.forallAbstractingCalls block func.typeArgs func.inputs.toList e }
 
 /-- Result of generating adtRank declarations for a mutual datatype block. -/
 private structure AdtRankDecls where

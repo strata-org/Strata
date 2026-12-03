@@ -28,9 +28,9 @@ def termCheckPipelinePhase : PipelinePhase where
   -- Its lemmas name the type parameters of a callee that a call does not determine with
   -- `termTyVarPrefix`, apart from the program's names when the program may use it
   -- (`Program.takenWithPrefix`); the prefix is recorded when the run added a lemma. They bind
-  -- the type variables of abstracted calls with `abstractTyPrefix`, a reserved type-variable
-  -- prefix (`Lambda.reservedNamePrefixes`), which type checking renames away from the program's
-  -- type parameters, so the pass only records it.
+  -- the type variables of abstracted calls with `abstractTyPrefix`, apart from the type
+  -- variables in scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records
+  -- it.
   transform p := Transform.recordIdentPrefixes [abstractTyPrefix] p <|
     Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
       (fun free => TermCheck.termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))

@@ -44,26 +44,20 @@ def exprPrefix : String := "$__tvar"
 @[expose] def skolemPrefix : String := "$__rigid_"
 
 /-- The prefixes of the type variables and types the type checker itself generates (`$__ty`,
-    `$__rigid_`, `$__elimty`, `$__callty`), plus `$__abs_` until abstracted calls name their type
-    variables apart from the program's names. Type checking renames a type parameter of a
-    function, procedure or lemma that has one of these prefixes, and the type checker and the
-    proofs about generated type variables (`not_genTyPrefix_of_isAllowedName`) assume that no
-    type parameter left after the renaming has one.
-
-    The entry `$__abs_` is a copy of `Core.abstractTyPrefix`, defined by a Core pass that
-    Lambda does not import. Every other pass names its types and type variables apart from the
-    program's names, type parameters included, when the program may use its prefix.
+    `$__rigid_`, `$__elimty`, `$__callty`). Type checking renames a type parameter of a function,
+    procedure or lemma that has one of these prefixes, and the type checker and the proofs about
+    generated type variables (`not_genTyPrefix_of_isAllowedName`) assume that no type parameter
+    left after the renaming has one. Every other pass names its types and type variables apart
+    from the program's names, type parameters included, when the program may use its prefix, or,
+    for the type variables of abstracted calls (`$__abs_`), apart from the type variables in scope
+    in their lemma.
 
     Generated identifiers do not rely on this list: a Core pass records the prefixes of the
     `$__` names it generates in `Core.Program.usedIdentPrefixes`, and a pass that avoids the
-    program's names skips collecting them when its prefix is free there.
-
-    TODO: have `Core.Lemma.forallAbstractingCalls` name the type variables of abstracted calls
-    apart from the program's names, as precondition elimination names its type variables, and
-    drop `$__abs_` from this list. -/
+    program's names skips collecting them when its prefix is free there. -/
 @[expose]
 def reservedNamePrefixes : List String :=
-  [genTyPrefix, skolemPrefix, elimTyPrefix, callTyVarPrefix, "$__abs_"]
+  [genTyPrefix, skolemPrefix, elimTyPrefix, callTyVarPrefix]
 
 /-- A name is allowed when it starts with no reserved prefix. -/
 @[expose]
