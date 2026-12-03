@@ -233,7 +233,9 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
-                         .noCFGCycles])
+                         .noCFGCycles, .opsResolved, .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     -- Its opaque types avoid the program's names with their prefixes only when the program may
     -- use them. They are top-level declarations, and a prefix is recorded only when
     -- one is declared with it, so that running the phase again does not warn.

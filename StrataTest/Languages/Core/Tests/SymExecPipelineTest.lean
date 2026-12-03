@@ -180,11 +180,11 @@ private def vcPhases (mode : Core.MergeMode) : List String :=
   ((Core.corePipelinePhases (symOpts mode)).map Core.phaseName).dropWhile (· != "symExec")
 
 #guard vcPhases .never == ["symExec", "betaReduce", "contextualRewrite",
-  "lambdaLift", "separateVarNames"]
+  "lambdaLift", "separateVarNames", "stringsToSmt"]
 #guard vcPhases (.pathsAbove 2) ==
-  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames", "stringsToSmt"]
 #guard vcPhases .always ==
-  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames", "stringsToSmt"]
 
 /-- Two branches; `pos` fails on the else branch; `big` is reachable. -/
 private def branchPgm :=
@@ -804,6 +804,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -832,6 +838,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -860,6 +872,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -940,6 +958,7 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .never
@@ -964,6 +983,7 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .always
@@ -988,6 +1008,7 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) (.pathsAbove 2)

@@ -899,7 +899,9 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
                          .noLoopMeasures, .staticSingleAssignment, .noNondetGuards,
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
-                         .noCFGCycles])
+                         .noCFGCycles, .opsResolved, .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     (origin := some (generatedByMark PrecondElim.generatedMark))
     -- The preconditions instantiated at calls name the callee's type parameters that a call
     -- does not determine with `Lambda.precondTyVarPrefix`, apart from the program's names when

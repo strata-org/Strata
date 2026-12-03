@@ -733,12 +733,21 @@ def Core.lambdaLiftPipelinePhase
   requires := factSet![.noCFGBodies, .noBetaRedexes, .noPolymorphicProcedures,
                        .noPolymorphicFunctions, .typeAnnotated]
   establishes := factSet![.noLambdas]
+  -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+  -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are declared, not proved,
+  -- like every fact of this phase (`unproved` is all of them). Believed true: a lifted
+  -- function has no body, and its one axiom quantifies its captures and its argument at their
+  -- annotated types, which the lambda's are, so its free variables are annotated and its types
+  -- ground and well kinded; its name is fresh and used at one type; the trigger of its axiom is
+  -- in trigger position, and a lambda in a function body becomes a call of that function.
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                        .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                       .exitsCovered, .armsHaveObligations]
+                       .exitsCovered, .armsHaveObligations, .closedFunctionBodies,
+                       .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                       .triggerOpsInTriggers]
 
 /-- `lambdaLift`, run only on a program it has work to do on: a lambda or a partial
     application the back end would read, or an obligation whose models may be spurious

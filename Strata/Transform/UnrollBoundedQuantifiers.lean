@@ -728,7 +728,16 @@ def Core.unrollBoundedQuantifiersPipelinePhase : Core.PipelinePhase :=
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .noInits, .noCFGCycles])
+                         .noPolymorphicFunctions, .typeAnnotated, .noInits,
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                         .triggerOpsInTriggers])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
+    -- are declared, not proved, like every fact of this phase. Believed true: an instance is the
+    -- quantifier's body with an integer constant for its bound variable, and the fold applies
+    -- the Boolean connectives, so the types and operators are those of the body; a quantifier
+    -- unrolled takes its trigger with it, and one kept keeps it in place.
     fun prog => do
       let F ← Core.Transform.getFactory
       let (prog', counts) := Core.UnrollBoundedQuantifiers.unrollBoundedQuantifiersProgram F prog

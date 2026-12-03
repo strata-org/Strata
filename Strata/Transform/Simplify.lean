@@ -608,9 +608,17 @@ def Core.simplifyPhase : Core.PipelinePhase :=
   Core.modelPreservingPipelinePhase "simplify" (maintainsIdentPrefixes := true)
       Core.Simplify.runSimplify
     (requires := factSet![.noCalls, .noPrecondsFromFuncs, .typeAnnotated])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+    -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are declared, not proved,
+    -- like every fact of this phase (`unproved` is all of them). Believed true: what it writes
+    -- are subterms of its input, a function body substituted for a call at the instance the
+    -- call has and constants it folds, so a body keeps its variables among its inputs and its
+    -- annotations ground, and no type, operator instance or trigger operator is new.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
-                         .typeAnnotated, .noInits, .treeForm, .exitsCovered, .noCFGCycles])
+                         .typeAnnotated, .noInits, .treeForm, .exitsCovered,
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers])

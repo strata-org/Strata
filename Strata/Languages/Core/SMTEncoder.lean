@@ -14,6 +14,7 @@ public import Strata.Util.Name
 public import Strata.Util.OrderedSet
 public import Strata.Util.Statistics
 public import Strata.Languages.Core.NameMangling
+public import Strata.Languages.Core.OnlySmtStrings
 public import Strata.Languages.SMT.DDMTransform.Translate -- shake: keep
 public import Strata.Util.PtrCache
 import Strata.Util.Worklist
@@ -818,6 +819,13 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
   (pending : SMT.PendingFnQueue) :
   Except Format ((List Term → TermType → Term) × TermType × SMT.Context × SMT.PendingFnQueue) :=
   open LTy.Syntax in do
+  -- `stringsToSmt` keeps what it cannot translate exactly under this marker, so that the
+  -- obligations holding it fail closed here. The name is reserved: it is refused whether or not
+  -- a function of that name is declared, and the phase refuses a program that declares one.
+  if fn.name == Core.stringsToSmtFailClosed then
+    throw f!"SMT encoding: this obligation holds an expression stringsToSmt could not translate \
+      exactly into SMT-LIB strings (it is kept under {Core.stringsToSmtFailClosed}); the \
+      obligation fails closed"
   -- Encode the type to ensure any datatypes are registered in the context
   let tys := LMonoTy.destructArrow fnty
   let outty := tys.getLast (by exact @LMonoTy.destructArrow_non_empty fnty)

@@ -476,7 +476,8 @@ public section
     that contains a redex is discarded, and `armsHaveObligations`, because
     every `assert` and `cover` stays where it is. It requires a type-checked
     program, since the existential rule reads a witness's type from a
-    function's type annotation.
+    function's type annotation. Those annotations and the program's terms are
+    all the types it writes, so it preserves `typesWellKinded`.
 
     Loop bodies are rewritten from the facts before the loop about variables
     the body does not write. The correctness proof
@@ -504,12 +505,20 @@ def Core.equalitySimplificationPhase : Core.PipelinePhase :=
     Core.EqualitySimplification.runEqualitySimplification
     (requires := factSet![.noCFGBodies, .noCalls, .noPrecondsFromFuncs,
                         .typeAnnotated])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
+    -- are declared, not proved, like every fact of this phase. Believed true: it rewrites the
+    -- expressions of procedure bodies only, substituting a term for one equal to it under the
+    -- path's equalities, which has its type and annotations; functions and their bodies are
+    -- unchanged, and it builds no trigger.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
-                         .armsHaveObligations, .noCFGCycles])
+                         .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
 
 end

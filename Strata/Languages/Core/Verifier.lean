@@ -18,6 +18,7 @@ public import Strata.Transform.SeparateVarNames
 public import Strata.Languages.Core.Counterexample.DivZero
 public import Strata.Languages.Core.Counterexample.ProbeEncode
 public import Strata.Languages.Core.Counterexample.FactRecheck
+public import Strata.Transform.StringsToSmt
 public import Strata.Transform.WP.WPCoreProgram
 public import Strata.Transform.SSA.SSACoreProgram
 public import Strata.Transform.DeadDefElim
@@ -47,6 +48,7 @@ public import Strata.DL.Imperative.Counterexample.Valuation
 public import Strata.DL.Lambda.LExprEvalCounted
 import Strata.Transform.BetaReduce
 import Strata.Transform.LambdaLift
+import Strata.Transform.StringsToSmt
 import Strata.Transform.CallElimPhase
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.PassiveVCGenCoreProgram
@@ -1579,7 +1581,10 @@ def modelFalsifies (m : Imperative.SMT.Model Expression.Ident)
     semantics). This means phases are not cascading — each validating
     phase makes its own decision based on the model. A phase with `markersOnPath` demotes
     `.sat m` when `m` can reach one of its markers, that is when `m` falsifies
-    (`modelFalsifies`) none of that marker's guards; it passes every other result through. -/
+    (`modelFalsifies`) none of that marker's guards; it passes every other result through. A
+    phase with `unknownFinal` makes the result unknown, and the phases outside it pass that
+    through without reading the model. After a phase with `demoteOnly`, which passes the result
+    through, a phase outside it may demote the result but not promote it. -/
 def AbstractedPhase.validateModel (phases : List AbstractedPhase)
     (result : SMT.Result)
     (obligation : ProofObligation Expression)
@@ -1589,21 +1594,29 @@ def AbstractedPhase.validateModel (phases : List AbstractedPhase)
   -- A phase's validation (`getValidation`) is built only for a result that carries a model;
   -- any other result passes through unchanged.
   let check (p : AbstractedPhase) (m : Imperative.SMT.Model Expression.Ident) (r : SMT.Result) :
-      SMT.Result :=
+      SMT.Result × Bool :=
     match p.getValidation obligation, r with
     | .modelToValidate f, _ => match f holds m with
-      | some m' => .sat m'
-      | none => .unknown (some m)
+      | some m' => (.sat m', false)
+      | none => (.unknown (some m), false)
     | .markersOnPath guards, .sat _ =>
-      if guards.any (fun gs => !gs.any (modelFalsifies m obligation)) then .unknown (some m)
-      else .sat m
-    | .markersOnPath _, _ | .modelPreserving, _ => r
-  let (finalResult, revLog) := phases.reverse.foldl (init := (result, [])) fun (r, log) p =>
-    let r' := match r with
-      | .sat m => check p m r
-      | .unknown (some m) => check p m r
-      | _ => r
-    (r', { phase := p.name, result := r' } :: log)
+      if guards.any (fun gs => !gs.any (modelFalsifies m obligation)) then
+        (.unknown (some m), false)
+      else (.sat m, false)
+    | .unknownFinal, _ => (.unknown (some m), true)
+    | .markersOnPath _, _ | .modelPreserving, _ | .demoteOnly, _ => (r, false)
+  -- `final`: a phase made the result final (`unknownFinal`); `noPromote`: a phase forbade the
+  -- phases outside it to promote (`demoteOnly`).
+  let (finalResult, revLog, _, _) := phases.reverse.foldl (init := (result, [], false, false))
+    fun (r, log, final, noPromote) p =>
+      let noPromote := noPromote || (p.getValidation obligation matches .demoteOnly)
+      let (r', final') := if final then (r, true) else match r with
+        | .sat m => check p m r
+        | .unknown (some m) =>
+          let (r', f) := check p m r
+          (if noPromote && (r' matches .sat _) then r else r', f)
+        | _ => (r, false)
+      (r', { phase := p.name, result := r' } :: log, final', noPromote)
   -- Reverse log so outermost is first, deepest is last
   (finalResult, revLog.reverse)
 
@@ -4661,10 +4674,21 @@ def symbolicEvalPipelinePhase
                           .typeAnnotated])
     (establishes := factSet![.noCalls, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts, .noInits])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
+    -- are declared, not proved, like every fact of this phase (`unproved` is all of them).
+    -- Believed true: the functions it emits are the program's, with the per-constructor axioms
+    -- of recursive functions (`generateRecursiveAxioms`), whose free variables are their
+    -- quantified formals and whose constructors are annotated at the `@[cases]` parameter's
+    -- datatype instance, so their types are ground and at the declared arities and each
+    -- constructor resolves at its annotation; it builds no trigger outside a trigger. Not
+    -- `typesWellKinded`: the output keeps the variables of a type a procedure declared locally,
+    -- but not the declaration.
     (preserves := factSet![.noCFGBodies, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
     -- Its output carries names it does not choose, so the prefixes are collected again.
     fun prog => Transform.recollectIdentPrefixes prog do
       let (prog', stats) ← Transform.liftDiag (Core.toCoreProofObligationProgram options prog moreFns |>.mapError
@@ -4687,10 +4711,16 @@ def declObligationsPipelinePhase
   modelPreservingPipelinePhase "declObligations" (maintainsIdentPrefixes := true)
     (requires := factSet![.noPrecondsFromFuncs, .typeAnnotated])
     (establishes := factSet![])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers` are declared for the reason given at
+    -- `symbolicEvalPipelinePhase`, whose functions this phase emits the same way; not
+    -- `typesWellKinded`, for the same reason.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs, .noNondetGuards,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles])
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
     -- The output keeps the input's record and adds the prefixes of the lemmas' obligation
     -- units and `Lambda.callTyVarPrefix`, the type variables evaluation gives a type parameter a
     -- call does not determine when it unfolds a function's body (`LFunc.instanceSubst`), as in
@@ -4737,10 +4767,15 @@ def symExecPipelinePhase
     (requires := ProgramFactSet.ofList (.noPrecondsFromFuncs :: SymExec.symExecRequires))
     (establishes := factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers` are declared for the reason given at
+    -- `symbolicEvalPipelinePhase`, whose functions this phase emits the same way; not
+    -- `typesWellKinded`, for the same reason.
     (preserves := factSet![.noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
     -- It claims `SymExec.defaultSymPrefix`: when the program has no name with it, the explorer
     -- skips collecting each procedure's names. The output records the input's prefixes, that one,
     -- `Lambda.callTyVarPrefix` and the lemma blocks' (`symExecObligationProgramWithPrefixes` says
@@ -4889,9 +4924,20 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
   requires := factSet![.noCalls, .noLoops, .typeAnnotated, .noCFGCycles]
   establishes := factSet![.noCFGBodies, .noLoops, .staticSingleAssignment,
                           .hasObligationForm, .noProcedureContracts]
+  -- The obligation procedures declare variables at the types of the program's variables and
+  -- state the program's expressions, with Boolean definitions and `assume true`: they write no
+  -- string of another carrier, so `onlySmtStrings` is kept.
+  -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+  -- `opsCoreOrMonotyped`, `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are
+  -- declared, not proved, like every fact of this phase (`unproved` is all of them). Believed
+  -- true: it leaves functions as they are, and its obligation procedures write the types of the
+  -- program's variables and `bool`, and its expressions, with no trigger operator outside a
+  -- trigger. It does not keep `typesWellKinded`: an obligation procedure keeps the variables of
+  -- a type its procedure declared locally, but not the declaration.
   preserves := factSet![.wellFormedCalls, .noCalls, .noPrecondsFromFuncs,
-                        .noPolymorphicProcedures, .noPolymorphicLemmas,
-                        .noPolymorphicFunctions, .typeAnnotated]
+                        .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions, .typeAnnotated,
+                        .onlySmtStrings, .closedFunctionBodies, .groundFunctionBodies,
+                        .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers]
 
 /-- `celModeGatingNoBackLinkMessage` when `o` asks for `CELMode.gating` on a pipeline that runs a
     VC generation phase without a proved counterexample back-link
@@ -4962,6 +5008,42 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
    simplifyPhase,
    NondetElim.nondetElimPipelinePhase]
 
+/-- The runtime link of `stringsToSmtCexLink` on a program the phase rewrote, at a target of the
+    procedure `n`: the unchanged-unit certificates where `unch` reports the unit of `n` unchanged,
+    and otherwise the empty outcome. -/
+def stringsToSmtBuild (unch : String → Bool) (name : String) :
+    Target → Option String → (String → Option Procedure) → BackLink Expression Command Command
+  | t, n, π =>
+    if n.any unch then unchangedUnitTargetLink π name t
+    else { name, lift := fun _ _ => .empty }
+
+/-- The wiring of `stringsToSmt`. On a program with no string of another carrier
+    (`Program.onlySmtStrings`) the phase returns its input, so the unchanged-unit certificates
+    transfer every claim (`unchangedUnitTargetLink`). On any other program they transfer the
+    claims of a procedure whose unit the phase left unchanged (one with no non-SMT string and no
+    check flagged possibly unconstrained, which the phase keeps as it is), and the link lifts
+    nothing elsewhere: there the model is over the output, where a string of another carrier is
+    an SMT-LIB string, and the store would have to be decoded (each value mapped back through
+    the encoding, a value outside its image refused) before a replay of the input were a run of
+    the source. The link implements no such decoding, so a counterexample of a rewritten unit
+    stops here and its obligation reads unknown under gating, never a wrong fail, in every
+    `--vcgen` mode. Which units the phase changed is computed once (`changedUnitNames`).
+
+    A unit is a procedure's body only, so a replay of an unchanged unit still reads the values
+    of bodiless functions and constants from the model, which satisfies the translated axioms.
+    The link rests on the phase changing no axiom's models except where it flags every check of
+    the program possibly unconstrained (an axiom that reaches a value the range constraints do
+    not, `Core.StringsToSmt.programUnconstrained`): then no procedure is kept as it is, and no
+    claim is confirmed. -/
+def stringsToSmtCexLink (phase : PipelinePhase) : PipelinePhase :=
+  { phase with
+    buildBackLink := fun input output =>
+      if input.onlySmtStrings then
+        .linked fun t _ π => unchangedUnitTargetLink π phase.phase.name t
+      else
+        let changed := Thunk.mk fun _ => changedUnitNames input output
+        .linked (stringsToSmtBuild (unchangedIn changed) phase.phase.name) }
+
 /-- A phase list split after its type-checking phase (`typeCheckPipelinePhase`, by name) when
     that phase comes first, or second after `hoistNondetChoices` (which declares the choices of
     nondeterministic `goto`s in CFG loops at the entry, so that type checking accepts them):
@@ -5003,7 +5085,8 @@ def coreTypeCheckPhases
     subexpressions introduced by partial evaluation inlining; it is model-preserving (a pipeline
     that omits it is still sound, though solver outcomes may differ on individual obligations).
     Under `--vcgen symexec` and `--vcgen wp`, contextual rewriting (`contextualRewritePhase`)
-    follows `betaReduce`; `--vcgen symbolic`, `usp` and `uwp` do not run it. -/
+    follows `betaReduce`; `--vcgen symbolic`, `usp` and `uwp` do not run it. Every order ends with
+    `stringsToSmt`, after `separateVarNames`. -/
 def coreStatementLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
@@ -5014,8 +5097,8 @@ def coreStatementLinkedPhases
   -- The passive phases carry no proved back-link: they lift nothing (`noLiftCexLink`), and
   -- `--cel-mode gating` is refused under `--vcgen usp` and `--vcgen uwp`.
   | .usp | .uwp =>
-    ((passiveVCGenPhases options moreFns).drop 2 ++ [separateVarNamesPipelinePhase]).map
-      noLiftCexLink
+    ((passiveVCGenPhases options moreFns).drop 2 ++ [separateVarNamesPipelinePhase,
+      stringsToSmtPipelinePhase]).map noLiftCexLink
   -- The Lean modes run no VC generation phase (`Strata.Core.verifyProgram`).
   | .symbolic | .wp | .symexec _ | .leanComp | .leanStep =>
     transformLinkedPhases options
@@ -5052,7 +5135,11 @@ def coreStatementLinkedPhases
           | .usp | .uwp | .leanComp | .leanStep => [])
       -- The renaming keeps every label: the certificate on a unit it leaves unchanged, the
       -- direct link on a unit it renamed.
-      ++ [unchangedLabelCexLink separateVarNamesPipelinePhase]
+      ++ [unchangedLabelCexLink separateVarNamesPipelinePhase,
+          -- Every string of a carrier other than SMT-LIB's written as an SMT-LIB string, last, so
+          -- that no phase rewrites the strings it writes or reads the terms it keeps under its
+          -- fail-closed marker. On a program with no such string it changes nothing.
+          stringsToSmtCexLink stringsToSmtPipelinePhase]
 
 /-- The factory a CFG rerun uses for the incoming head's factory `F`: `F` extended by the
     functions `fns` (`extendReplayFactory`) and by Core's built-in functions it does not name,
@@ -5086,7 +5173,7 @@ def cfgInputReplayFactory (input : Program) :
 def symExecCFGLinkOf (name : String) : Program → Program → CFGBackLink :=
   let after := [(symExecPipelinePhase).phase.name, betaReducePipelinePhase.phase.name,
     contextualRewritePhase.phase.name, (lambdaLiftPipelinePhase).phase.name,
-    separateVarNamesPipelinePhase.phase.name]
+    separateVarNamesPipelinePhase.phase.name, stringsToSmtPipelinePhase.phase.name]
   let unchanged := [(filterProceduresPipelinePhase []).phase.name,
     loopElimPipelinePhase.phase.name, insertLoopInvariantAssertsPipelinePhase.phase.name,
     NondetElim.nondetElimPipelinePhase.phase.name, termCheckPipelinePhase.phase.name]
@@ -5104,7 +5191,7 @@ def symExecCFGFactoryExtOf (name : String) (input _output : Program) :
     @Lambda.Factory CoreLParams → @Lambda.Factory CoreLParams :=
   let own := [(symExecPipelinePhase).phase.name, betaReducePipelinePhase.phase.name,
     contextualRewritePhase.phase.name, (lambdaLiftPipelinePhase).phase.name,
-    separateVarNamesPipelinePhase.phase.name,
+    separateVarNamesPipelinePhase.phase.name, stringsToSmtPipelinePhase.phase.name,
     (filterProceduresPipelinePhase []).phase.name,
     loopElimPipelinePhase.phase.name, insertLoopInvariantAssertsPipelinePhase.phase.name,
     NondetElim.nondetElimPipelinePhase.phase.name, termCheckPipelinePhase.phase.name,
@@ -5169,7 +5256,15 @@ def corePipelinePhases
     the run's factory, before it extracts (`ObligationExtraction.separated`), so a pipeline
     that does not end with `separateVarNames` gets the same verdicts. The default orders end
     with it all the same. Requiring the fact here would refuse every pipeline built outside
-    this package until it adds the phase; that requirement is added once they have. -/
+    this package until it adds the phase; that requirement is added once they have.
+
+    `onlySmtStrings` is absent although the SMT encoder encodes only SMT-LIB's strings: every
+    default order ends with `stringsToSmt`, which writes the strings of the other carriers as
+    SMT-LIB strings (`corePipelinePhases`), and on a pipeline that does not run it the encoder
+    refuses each obligation over another carrier's string (`noStrEncoding`), or holding an
+    expression the phase keeps under its marker, so such an obligation gets an encoding error,
+    never a verdict. Requiring the fact would refuse every pipeline that does not end with the
+    phase, those built outside this package included. -/
 def backEndRequiredFacts : ProgramFactSet :=
   factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
            .noBetaRedexes, .noLambdas, .noPrecondsFromFuncs, .hasObligationForm,

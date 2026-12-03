@@ -23,7 +23,8 @@ public section
     adtRank functions and their axioms. It keeps every procedure as it is, whatever its
     body.
 
-    Its contract is proved, but for `typeAnnotated` (`termCheck_keeps`). -/
+    Its contract is proved, but for `typeAnnotated` and the facts `stringsToSmt` requires
+    (`termCheck_keeps`). -/
 def termCheckPipelinePhase : PipelinePhase where
   -- Its lemmas name the type parameters of a callee that a call does not determine with
   -- `termTyVarPrefix`, apart from the program's names when the program may use it
@@ -46,13 +47,19 @@ def termCheckPipelinePhase : PipelinePhase where
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment,
                        .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
-                       .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles]
+                       .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles,
+                       .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared, .triggerOpsInTriggers]
   -- `typeAnnotated`: every generated rank function, axiom and lemma has to be shown fully
   -- annotated, through the measures, the specialized rank axioms and the abstraction of
   -- the block's calls in each lemma. Believed true: the generators annotate every operator
   -- they build, `TermCheckContractTests` checks it on the programs it runs, and a rank whose
   -- instance is unknown is annotated at the callee's declared type.
-  unproved := factSet![.typeAnnotated]
+  -- `closedFunctionBodies`, `typesWellKinded`, `triggerOpsInTriggers`, which `stringsToSmt`
+  -- requires after it: they read functions and types, which `termCheck_keeps` does not cover.
+  -- Believed true: the rank functions it adds have no body and no axiom, their types are a
+  -- datatype applied to its parameters and `int`, and no generated expression builds a trigger.
+  unproved := factSet![.typeAnnotated, .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
+                       .triggerOpsInTriggers]
   phase.origin := some (generatedByMark TermCheck.generatedMark)
   preserves_ok := by
     intro f hf hu _ _ _ hp _ _ _ hrun

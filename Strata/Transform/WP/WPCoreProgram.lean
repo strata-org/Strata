@@ -8,6 +8,7 @@ module
 public import Strata.Transform.Passive.CoreProgram
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.WP.WP
+public import Strata.Transform.FuncsUnchanged
 
 /-! # The WP phase on Core procedures and programs
 
@@ -111,6 +112,41 @@ public section
     | d => pure (some d)
   pure { program with decls := decls.filterMap id }
 
+-- The theorems that the phase keeps the program's functions stay beside the phase rather than
+-- in a properties file: its contract (`preserves_ok`) is proved with them, in this file.
+/-- `wpProc` gives a procedure, which declares no function. -/
+private theorem wpProc_funcs {G : IdSet Expression} {p : Procedure} {md : Imperative.MetaData Expression}
+    {d : Decl} (h : wpProc G p md = .ok (some d)) : d.funcs = [] := by
+  unfold wpProc at h
+  split at h
+  · cases h
+  · simp only [bind, Except.bind, pure, Except.pure] at h
+    split at h
+    · cases h
+    · simp only [Except.ok.injEq, Option.some.injEq] at h
+      subst h; rfl
+  · simp [pure, Except.pure] at h
+
+/-- `wpProcsProgram` keeps the program's functions: it rewrites or drops procedures only. -/
+private theorem wpProcsProgram_funcs {reserved : List Expression.Ident} {program p' : Program}
+    (h : wpProcsProgram reserved program = .ok p') :
+    ∀ d' ∈ p'.decls, ∃ d ∈ program.decls, d'.funcs = d.funcs := by
+  unfold wpProcsProgram at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  · rename_i rs hrs
+    simp only [Except.ok.injEq] at h
+    subst h
+    refine funcs_of_mapM_option (fun d d' hd => ?_) hrs
+    split at hd
+    · split at hd
+      · simp only [Except.ok.injEq, Option.some.injEq] at hd
+        subst hd; rfl
+      · rw [wpProc_funcs hd]; rfl
+    · simp only [Except.ok.injEq, Option.some.injEq] at hd
+      subst hd; rfl
+
 /-- The declaration phase of a program (`declObligationsProgramWith`), then its WP phase
     (`wpProcsProgram`). -/
 @[expose] def wpProgramWith (reserved : List Expression.Ident) (declProgram : Program)
@@ -139,6 +175,27 @@ def wpProgram (program : Program)
   | .ok p => return p
   | .error e => throw (Message.fromString e)
 
+/-- `wpProgram` keeps the program's functions. -/
+private theorem wpProgram_funcs {program p' : Program} {moreFns : Lambda.Factory CoreLParams}
+    (h : wpProgram program moreFns = .ok p') :
+    ∀ d' ∈ p'.decls, ∃ d ∈ program.decls, d'.funcs = d.funcs := by
+  unfold wpProgram at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i q hq
+      simp only [Except.ok.injEq] at h
+      subst h
+      exact WP.wpProcsProgram_funcs hq
+    · cases h
+
+/-- The transform of the WP pipeline phase. -/
+@[expose] def wpTransform (moreFns : @Lambda.Factory CoreLParams) :
+    Program → Transform.CoreTransformM (Bool × Program) :=
+  liftDiagTransform (wpProgram · moreFns) fun err =>
+    { err with message := s!"❌ WP error.\n{err.message}" }
+
 /-- The WP pipeline phase: each procedure that is not an obligation unit becomes a guarded
     procedure, every other declaration is kept (`--vcgen wp` runs it after
     `declObligationsPipelinePhase`, then `ssaPipelinePhase`). It requires a program without
@@ -150,19 +207,38 @@ def wpProgram (program : Program)
     annotated variables, literals and `ite`s. -/
 def wpPipelinePhase
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
-  modelPreservingPipelinePhase "wp" (maintainsIdentPrefixes := true)
+  { modelPreservingPipelinePhase "wp" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCFGBodies, .noCalls, .noLoops, .noNondetGuards, .typeAnnotated,
       .exitsCovered])
     (establishes := factSet![.noProcedureContracts, .treeForm, .armsHaveObligations])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
-    fun prog => do
-      let prog' ← Transform.liftDiag
-        (Core.wpProgram prog moreFns |>.mapError fun err =>
-          { err with message := s!"❌ WP error.\n{err.message}" })
-      return (true, prog')
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
+    (wpTransform moreFns)
+    with
+    transform := wpTransform moreFns
+    establishes := factSet![.noProcedureContracts, .treeForm, .armsHaveObligations]
+    -- `closedFunctionBodies`, `groundFunctionBodies`: proved, since it touches no function
+    -- (`wpProgram_funcs`). `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+    -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are not proved, like the
+    -- phase's other facts. Believed true: the guarded bodies it builds write the types of the
+    -- variables and expressions of the procedure, `bool`, and no operator or trigger it did not
+    -- read. It does not keep `typesWellKinded`: a guarded body keeps the variables of a type its
+    -- procedure declared locally, but not the declaration.
+    unproved := funcsOnlyProved
+    establishes_ok := by
+      intro _ _ _ _ _ _ _ f hf hu
+      have hr := readsOnlyFunctions_of_not_mem_funcsOnlyProved hu
+      exfalso
+      revert hf hr
+      cases f <;> decide
+    preserves_ok := by
+      intro f _ hu p s _ hp b p' s' hrun
+      exact ProgramFact.holds_of_funcs_subset (readsOnlyFunctions_of_not_mem_funcsOnlyProved hu)
+        (liftDiagTransform_funcs (fun _ _ h => wpProgram_funcs h) hrun) hp }
 
 end -- public section
 

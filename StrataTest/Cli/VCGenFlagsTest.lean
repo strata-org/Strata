@@ -46,7 +46,7 @@ open Strata.Cli
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,eraseAscriptions,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
+  --phases typeCheck,eraseAscriptions,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames,stringsToSmt
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.
@@ -185,37 +185,37 @@ private def afterBetaReduce (flags : List (String × String)) : IO Unit := do
   IO.println (((Core.corePipelinePhases o).map Strata.Core.phaseName).dropWhile (· != "betaReduce"))
 
 /--
-info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames]
+info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "symexec")]
 
 /--
-info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames]
+info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "symexec:per-path")]
 
 /--
-info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames]
+info: [betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "wp")]
 
 /--
-info: [betaReduce, lambdaLift, separateVarNames]
+info: [betaReduce, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "usp")]
 
 /--
-info: [betaReduce, lambdaLift, separateVarNames]
+info: [betaReduce, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "uwp")]
 
 /--
-info: [betaReduce, commonSubexprElim, lambdaLift, separateVarNames]
+info: [betaReduce, commonSubexprElim, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in
 #eval afterBetaReduce [("vcgen", "symbolic")]
@@ -415,7 +415,7 @@ info: refused: --path-cap applies only to a pipeline that runs symbolic evaluati
 #eval reportOf [("path-cap", "3"), ("phases", wpOrder)]
 
 /--
-info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames
+info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt
 -/
 #guard_msgs in
 #eval reportOf [("phases", wpOrder)]
@@ -440,7 +440,7 @@ private def withoutRewrite (o : Core.VerifyOptions) : String :=
     "contextualRewrite")
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames, stringsToSmt
 -/
 #guard_msgs in
 #eval reportOf [("phases",
@@ -448,7 +448,7 @@ info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgL
     ",symExec:per-path,")]
 
 /--
-info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames
+info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames, stringsToSmt
 -/
 #guard_msgs in
 #eval reportOf [("phases", withoutRewrite { Core.VerifyOptions.quiet with vcgen := .wp })]
@@ -478,7 +478,7 @@ refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-p
   "symExec:sometimes"].forM fun n => IO.println (symExecNamed n)
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt
 -/
 #guard_msgs in
 #eval reportOf [("phases", ",".intercalate ((Core.corePipelinePhases
@@ -735,13 +735,13 @@ default. -/
   ("lean-report", "r.json"), ("lean-closer-report", "")])
 
 -- The default order of the Lean modes is the phases before VC generation, then the renaming of
--- variables apart from functions that every default order ends with.
+-- variables apart from functions and `stringsToSmt`, which every default order ends with.
 #guard (Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen := .leanComp }).map
     Strata.Core.phaseName ==
   (Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen := .leanStep }).map
     Strata.Core.phaseName
 #guard ((Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen := .leanComp }).map
-    Strata.Core.phaseName).reverse.take 2 == ["separateVarNames", "nondetElim"]
+    Strata.Core.phaseName).reverse.take 3 == ["stringsToSmt", "separateVarNames", "nondetElim"]
 
 /-- info: [] -/
 #guard_msgs in

@@ -11,6 +11,9 @@ import Strata.Languages.Core.ProgramProps
 import all Strata.Languages.Core.Program
 import all Strata.Languages.Core.Statement
 import all Strata.DL.Imperative.Stmt
+import all Strata.Languages.Core.FactoryProps
+import all Strata.Languages.Core.Factory
+import all Strata.DL.Lambda.LExprTypeEnv
 
 /-! # Properties of program facts
 
@@ -41,12 +44,26 @@ Key results:
   same order, whatever its other declarations: the lemma a phase that leaves procedures alone
   proves its contract with.
 * `ProgramFact.holds_iff_decls_all`, `ProgramFact.holds_of_decls_subset`,
-  `ProgramFact.holds_of_procs_eq_of_subset` — every fact but `wellFormedCalls` and `noLambdas`
-  checks each declaration on its own, so it holds of a program whose declarations are among
-  those of one it holds of; with the same procedures, `wellFormedCalls` does too.
+  `ProgramFact.holds_of_procs_eq_of_subset` — every fact but `wellFormedCalls`, `noLambdas`
+  and those `stringsToSmt` requires checks each declaration on its own, so it holds of a
+  program whose declarations are among those of one it holds of; with the same procedures,
+  `wellFormedCalls` does too.
 * `ProgramFact.holds_of_decls_eq` — every fact reads only the declarations, so it holds of a
   program with the same declarations, such as one that differs only in its recorded identifier
-  prefixes. -/
+  prefixes.
+* `Program.ArityRegisters.builtin` — arities that agree with those `typeCheck`
+  registers (the arities of `typesWellKinded`) give `arrow` and `Map` two
+  arguments, `Sequence` one, and the string types none.
+* `opResolves_of_opResolvesB`, `Program.opsCoreOrMonotyped_of_violations_nil` — a program with
+  no violation of `opsCoreOrMonotyped` (`Program.opsCoreOrMonotypedViolations`) has the fact.
+* `Program.triggerOpsInTriggers_iff` — `Program.triggerOpsInTriggersB` decides
+  `triggerOpsInTriggers`.
+* `ProgramFact.holds_of_funcs_subset` — a fact that reads only functions
+  (`ProgramFact.readsOnlyFunctions`: `closedFunctionBodies`, `groundFunctionBodies`) holds of a
+  program each of whose functions is one of a program it holds of: the lemma a phase that
+  leaves functions alone proves those facts with.
+* `Program.TypesWellKindedAtDeclared.of` — `typesWellKinded` implies
+  `typesWellKindedAtDeclared`. -/
 
 namespace Core
 
@@ -189,25 +206,28 @@ theorem Statements.hasObligationForm_eq (ss : Statements) :
 
 /-! ### Facts and the declarations they read -/
 
-/-- Every fact but `wellFormedCalls`, `noLambdas` and `varsNotFunctions` asks the same check of
-    each declaration on its own. `wellFormedCalls` also reads, for each call, which procedure its
+/-- Every fact but `wellFormedCalls`, `noLambdas`, `varsNotFunctions` and those `stringsToSmt`
+    requires (`ProgramFact.isStringsToSmtFact`) asks the same check of each declaration on its
+    own. `wellFormedCalls` also reads, for each call, which procedure its
     callee names, `noLambdas` which functions the other declarations reach, and
     `varsNotFunctions` the program's function names. -/
 theorem ProgramFact.holds_iff_decls_all {f : ProgramFact} (hf : f ≠ .wellFormedCalls)
-    (hl : f ≠ .noLambdas) (hv : f ≠ .varsNotFunctions) :
+    (hl : f ≠ .noLambdas) (hv : f ≠ .varsNotFunctions) (hs : f.isStringsToSmtFact = false) :
     ∃ g : Decl → Bool, ∀ p : Program, f.holds p ↔ p.decls.all g = true := by
   cases f <;> first
     | exact absurd rfl hf
     | exact absurd rfl hl
     | exact absurd rfl hv
+    | exact absurd hs (by decide)
     | exact ⟨_, fun _ => Iff.rfl⟩
 
-/-- A fact other than `wellFormedCalls`, `noLambdas` and `varsNotFunctions` that holds of a
-    program holds of any program whose declarations are among its own. -/
+/-- A fact other than `wellFormedCalls`, `noLambdas`, `varsNotFunctions` and those
+    `stringsToSmt` requires that holds of a program holds of any program whose declarations are
+    among its own. -/
 theorem ProgramFact.holds_of_decls_subset {f : ProgramFact} (hf : f ≠ .wellFormedCalls)
-    (hl : f ≠ .noLambdas) (hv : f ≠ .varsNotFunctions) {p p' : Program}
-    (hsub : ∀ d ∈ p'.decls, d ∈ p.decls) (h : f.holds p) : f.holds p' := by
-  obtain ⟨g, hg⟩ := ProgramFact.holds_iff_decls_all hf hl hv
+    (hl : f ≠ .noLambdas) (hv : f ≠ .varsNotFunctions) (hs : f.isStringsToSmtFact = false)
+    {p p' : Program} (hsub : ∀ d ∈ p'.decls, d ∈ p.decls) (h : f.holds p) : f.holds p' := by
+  obtain ⟨g, hg⟩ := ProgramFact.holds_iff_decls_all hf hl hv hs
   rw [hg] at h ⊢
   simp only [List.all_eq_true] at h ⊢
   exact fun d hd => h d (hsub d hd)
@@ -291,16 +311,74 @@ private theorem Program.varsNotFunctions_of_subset {p p' : Program}
   | _ => trivial
 
 /-- A program whose declarations are among those of a program a fact holds of, with the same
-    procedures in the same order, has the fact too, unless it is `noLambdas`: what a phase that
-    only deletes declarations other than procedures keeps. -/
+    procedures in the same order, has the fact too, unless it is `noLambdas` or one `stringsToSmt`
+    requires: what a phase that only deletes declarations other than procedures keeps. -/
 theorem ProgramFact.holds_of_procs_eq_of_subset {f : ProgramFact} (hl : f ≠ .noLambdas)
-    {p p' : Program} (hprocs : p'.decls.filter Decl.isProc = p.decls.filter Decl.isProc)
+    (hs : f.isStringsToSmtFact = false) {p p' : Program} (hprocs : p'.decls.filter Decl.isProc = p.decls.filter Decl.isProc)
     (hsub : ∀ d ∈ p'.decls, d ∈ p.decls) (h : f.holds p) : f.holds p' := by
   by_cases hf : f = .wellFormedCalls
   · subst hf; exact Program.callsWellFormed_of_procs_eq hprocs h
   by_cases hv : f = .varsNotFunctions
   · subst hv; exact Program.varsNotFunctions_of_subset hsub h
-  · exact ProgramFact.holds_of_decls_subset hf hl hv hsub h
+  · exact ProgramFact.holds_of_decls_subset hf hl hv hs hsub h
+
+/-- **Arities that agree with those `typeCheck` registers give the built-in types theirs**
+    (`Program.ArityRegisters`, the arities of `typesWellKinded`): `arrow` and `Map` take two
+    arguments, `Sequence` one, and the string types none. -/
+theorem Program.ArityRegisters.builtin {p : Program} {ar : String → Option Nat}
+    (h : p.ArityRegisters ar) :
+    ar "arrow" = some 2 ∧ ar "Map" = some 2 ∧ ar "Sequence" = some 1 ∧
+      ∀ n, isNonSmtStrTyName n = true → ar n = some 0 := by
+  have k := h.1
+  refine ⟨k _ _ ?_, k _ _ ?_, k _ _ ?_, fun n hn => k _ _ ?_⟩
+  · rw [knownTypes_getElem?]; decide +kernel
+  · rw [knownTypes_getElem?]; decide +kernel
+  · rw [knownTypes_getElem?]; decide +kernel
+  · simp only [isNonSmtStrTyName, Bool.or_eq_true, beq_iff_eq] at hn
+    rcases hn with ((rfl | rfl) | rfl) | rfl <;> rw [knownTypes_getElem?] <;> decide +kernel
+
+/-- An operator that `opResolvesB` accepts resolves: the substitution one-way matching returns
+    instantiates the signature of the operator's function to the annotation. -/
+theorem opResolves_of_opResolvesB {F : Lambda.Factory CoreLParams} {o : String}
+    {ty : Lambda.LMonoTy} (h : opResolvesB F o ty = true) : OpResolves F o ty := by
+  unfold opResolvesB at h
+  split at h
+  · rename_i f hf
+    obtain ⟨S, hS⟩ := Option.isSome_iff_exists.mp h
+    exact ⟨f, hf, S, by rw [Lambda.LFunc.instTy_eq]; exact (Lambda.LMonoTy.matchSubst_sound hS).symm⟩
+  · cases h
+
+/-- **A program with no violation of `opsCoreOrMonotyped` has the fact**: an occurrence that
+    `opResolvesB` refuses is not a violation only when its name is not one of the factory and
+    every occurrence of its name is at its annotation. -/
+theorem Program.opsCoreOrMonotyped_of_violations_nil {p : Program}
+    (h : p.opsCoreOrMonotypedViolations = []) : p.OpsCoreOrMonotyped := by
+  intro o ty hmem
+  by_cases hr : opResolvesB p.datatypeFactory o ty = true
+  · exact .inl (opResolves_of_opResolvesB hr)
+  · have viol : ((p.datatypeFactory.get? o).isSome ||
+        p.opOccurrences.any fun (o', ty') => o' == o && ty' != ty) = true →
+        (o, ty) ∈ p.opsCoreOrMonotypedViolations := fun hc => by
+      simp only [Program.opsCoreOrMonotypedViolations, List.mem_filter, hr, Bool.not_false,
+        Bool.true_and]
+      exact ⟨hmem, hc⟩
+    refine .inr ⟨?_, fun ty' hmem' => Classical.byContradiction fun hne => ?_⟩
+    · cases hg : p.datatypeFactory.get? o with
+      | none => rfl
+      | some _ => simpa [h] using viol (by simp [hg])
+    · have := viol (by
+        simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne,
+          ne_eq]
+        exact .inr ⟨(o, ty'), hmem', rfl, hne⟩)
+      simp [h] at this
+
+/-- `Program.triggerOpsInTriggersB` decides `Program.TriggerOpsInTriggers`: whether the operators
+    that build a quantifier's triggers (`Triggers.empty`, `Triggers.addGroup`,
+    `TriggerGroup.empty`, `TriggerGroup.addTrigger`) occur only in the trigger argument of a
+    quantifier. -/
+theorem Program.triggerOpsInTriggers_iff (p : Program) :
+    p.TriggerOpsInTriggers ↔ p.triggerOpsInTriggersB = true := by
+  simp [Program.TriggerOpsInTriggers, Program.triggerOpsInTriggersB]
 
 /-- A fact reads only the declarations, so it holds of a program with the same ones (one that
     differs only in its recorded identifier prefixes, for instance). -/
@@ -313,6 +391,71 @@ theorem ProgramFact.holds_of_decls_eq {f : ProgramFact} {p p' : Program}
   simp only at hd
   subst hd
   cases f <;> first | exact absurd rfl hw | exact h
+
+/-- The facts that read only the functions a program declares: their bodies, axioms and
+    signatures. -/
+@[expose] def ProgramFact.readsOnlyFunctions : ProgramFact → Bool
+  | .closedFunctionBodies | .groundFunctionBodies => true
+  | _ => false
+
+/-- **A fact that reads only functions holds of a program whose functions are among those of a
+    program it holds of**: what a phase that leaves function declarations alone keeps, however it
+    rewrites procedures and other declarations. -/
+theorem ProgramFact.holds_of_funcs_subset {f : ProgramFact} (hf : f.readsOnlyFunctions = true)
+    {p p' : Program} (hsub : ∀ d' ∈ p'.decls, ∀ g ∈ d'.funcs, ∃ d ∈ p.decls, g ∈ d.funcs)
+    (h : f.holds p) : f.holds p' := by
+  cases f <;> simp [ProgramFact.readsOnlyFunctions] at hf
+  all_goals
+    intro d' hd' g hg
+    obtain ⟨d, hd, hgd⟩ := hsub d' hd' g hg
+    exact h d hd g hgd
+
+/-- The functions of declarations each of which has the functions of one of `ds` are among the
+    functions of `ds`. -/
+theorem funcs_subset_of_funcs_eq {ds ds' : List Decl}
+    (h : ∀ d' ∈ ds', ∃ d ∈ ds, d'.funcs = d.funcs) :
+    ∀ d' ∈ ds', ∀ g ∈ d'.funcs, ∃ d ∈ ds, g ∈ d.funcs := by
+  intro d' hd' g hg
+  obtain ⟨d, hd, heq⟩ := h d' hd'
+  exact ⟨d, hd, heq ▸ hg⟩
+
+/-- The declarations a successful `mapM` of `f` over `ds` keeps (`filterMap id`) each have the
+    functions of one of `ds`, when `f` keeps the functions of each declaration it keeps. -/
+theorem funcs_of_mapM_option {ε : Type} {f : Decl → Except ε (Option Decl)} {ds : List Decl}
+    {rs : List (Option Decl)} (hf : ∀ d d', f d = .ok (some d') → d'.funcs = d.funcs)
+    (h : ds.mapM f = .ok rs) : ∀ d' ∈ rs.filterMap id, ∃ d ∈ ds, d'.funcs = d.funcs := by
+  induction ds generalizing rs with
+  | nil =>
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+    subst h; simp
+  | cons d ds ih =>
+    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
+    split at h
+    · cases h
+    · rename_i r hr
+      split at h
+      · cases h
+      · rename_i rs' hrs
+        simp only [Except.ok.injEq] at h
+        subst h
+        intro x hx
+        cases r with
+        | none =>
+          obtain ⟨e, he, heq⟩ := ih hrs x (by simpa using hx)
+          exact ⟨e, List.mem_cons_of_mem _ he, heq⟩
+        | some y =>
+          have hx' : x = y ∨ some x ∈ rs' := by simpa using hx
+          rcases hx' with rfl | htail
+          · exact ⟨d, List.mem_cons_self .., hf d x hr⟩
+          · obtain ⟨e, he, heq⟩ := ih hrs x (by simpa using htail)
+            exact ⟨e, List.mem_cons_of_mem _ he, heq⟩
+
+/-- **`typesWellKinded` implies `typesWellKindedAtDeclared`**: the arities `typesWellKinded`
+    gives are among those `typesWellKindedAtDeclared` allows. -/
+theorem Program.TypesWellKindedAtDeclared.of {p : Program} (h : p.TypesWellKinded) :
+    p.TypesWellKindedAtDeclared := by
+  obtain ⟨ar, ⟨hb, hd, -⟩, hw⟩ := h
+  exact ⟨ar, hb, hd, hw⟩
 
 end -- public section
 

@@ -935,12 +935,22 @@ def monomorphizeFunctionsPipelinePhase : PipelinePhase :=
     -- that declaration's type parameter, which is not a concrete type to specialize at,
     -- so the procedures and lemmas must be monomorphic first.
     (requires := factSet![.noPolymorphicProcedures, .noPolymorphicLemmas, .typeAnnotated])
-    (establishes := factSet![.noPolymorphicFunctions])
+    -- Each copy is the function under one ground substitution of its type parameters, applied
+    -- to its inputs, output, body and axioms alike, so the bodies stay closed and become ground.
+    -- Type checking gives each user function one declared type, and monomorphization gives each
+    -- instance its own name, so every operator occurrence is then an instance of a
+    -- `Core.Factory` signature, or of a function a datatype generates, or its name occurs at
+    -- one annotation (`opsCoreOrMonotyped`, declared).
+    (establishes := factSet![.noPolymorphicFunctions, .groundFunctionBodies,
+                             .opsCoreOrMonotyped])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles])
+                         .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles,
+                         .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     -- The copies' prefix extends `monoPrefix` away from every name the copies could meet
     -- (`avoidNames`), including the display names of binders, which the recorded prefixes do
     -- not cover, so the pass cannot skip collecting them; it only records the prefix.

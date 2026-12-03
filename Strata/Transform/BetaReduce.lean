@@ -132,7 +132,14 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
   -- Contracting every redex is the phase's whole purpose, hence
   -- `noBetaRedexes`. `betaReduceRedexesWith` is fuel-bounded, so a term no budget
   -- normalizes, such as an ill-typed self-application, comes back with a
-  -- redex intact: that is the one way the claim can fail.
+  -- redex intact: that is the one way the claim can fail. Contracting `(λx. b) a` to `b[a/x]`
+  -- leaves every free-variable occurrence of the redex as it is, and adds none: a function's
+  -- body stays closed and its axioms annotated (`closedFunctionBodies`). Its annotations are
+  -- among the redex's, so the types it writes stay well kinded (`typesWellKinded`,
+  -- `typesWellKindedAtDeclared`) and ground
+  -- (`groundFunctionBodies`), and its operators are the redex's at their annotations
+  -- (`opsCoreOrMonotyped`). These, which `stringsToSmt` requires after it, are declared, not
+  -- proved, like every fact of this phase (`unproved` is all of them).
   Core.modelPreservingPipelinePhase "betaReduce" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
     (establishes := factSet![.noBetaRedexes])
@@ -141,7 +148,9 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
                          .hasObligationForm, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                         .exitsCovered, .armsHaveObligations, .noCFGCycles])
+                         .exitsCovered, .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
     fun prog => do
       return (true, Core.BetaReduce.betaReduceProgram prog)
 

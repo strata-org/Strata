@@ -429,7 +429,10 @@ def procedureInliningPipelinePhase
                          .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
+                         .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     -- The opaque types avoid the program's names with `inlineTyPrefix`, type parameters and type
     -- variables included, and the variables
     -- and labels the program's names with `inlineNamesPrefix`; neither needs the program's names

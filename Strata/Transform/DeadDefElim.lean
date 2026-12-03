@@ -201,7 +201,9 @@ end DeadDefElim
       `init` takes its unchecked preconditions with it;
     - that is type-checked (`typeAnnotated`, which only `typeCheck` establishes): an erased
       `init` takes its type errors with it.
-    It only deletes `init`s, so it keeps every fact of its input.  No default pipeline runs
+    It only deletes `init`s, so it keeps every fact of its input: `opsCoreOrMonotyped` too, since
+    deleting an operator occurrence leaves the others resolving where they did, and leaves no
+    name with more annotations than it had. Its contract is declared, not proved.  No default pipeline runs
     it; a pipeline names it (`Core.nameablePhases`). -/
 def deadDefElimPipelinePhase : PipelinePhase :=
   modelPreservingPipelinePhase "deadDefElim" (maintainsIdentPrefixes := true)
@@ -213,7 +215,9 @@ def deadDefElimPipelinePhase : PipelinePhase :=
                          .hasObligationForm, .noProcedureContracts, .noPolymorphicProcedures,
                          .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                         .exitsCovered, .armsHaveObligations])
+                         .exitsCovered, .armsHaveObligations, .onlySmtStrings, .opsResolved,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
 
 end -- public section
 

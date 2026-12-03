@@ -63,6 +63,15 @@ inductive ModelValidation where
       model can reach one of the markers is not sound. A model that reaches none of them is
       passed through, never promoted. -/
   | markersOnPath (guards : List (List Expression.Expr))
+  /-- The model is not in the vocabulary of the phases before this one (`stringsToSmt`, whose
+      models hold the strings of other carriers as SMT-LIB strings and are not decoded), and it
+      may be spurious: the result becomes unknown, and the phases before this one, which would
+      read the model as their own, leave it so (no demotion, no promotion). -/
+  | unknownFinal
+  /-- The model is not in the vocabulary of the phases before this one, as for `unknownFinal`,
+      but nothing marks it spurious: the result passes through, and the phases before this one
+      may still demote it (which only costs completeness) but not promote it. -/
+  | demoteOnly
 
 /-- **Where an assertion of a phase's output comes from**, by its label and metadata: the same
     assertion of the input (`same`), another one (`of a`: a copy the phase made, such as an

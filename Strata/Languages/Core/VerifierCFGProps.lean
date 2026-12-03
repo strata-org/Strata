@@ -476,7 +476,7 @@ theorem splitAtCross_records (pre post : List PhaseRecord) (s : PhaseRecord) (x 
 def symExecAfterNames : List String :=
   [(symExecPipelinePhase).phase.name, betaReducePipelinePhase.phase.name,
     contextualRewritePhase.phase.name, (lambdaLiftPipelinePhase).phase.name,
-    separateVarNamesPipelinePhase.phase.name]
+    separateVarNamesPipelinePhase.phase.name, stringsToSmtPipelinePhase.phase.name]
 
 /-- The CFG back-link of a phase not named as one after symbolic execution is one of a phase
     before it (`CFGLinks.AboveSymExec`). -/
@@ -568,7 +568,8 @@ theorem coreLinkedPhases_symExec_split (options : VerifyOptions)
         withSymExecCFGLink (symExecCexLink options moreFns) ::
           ([headOnlyCexLink betaReducePipelinePhase, headOnlyCexLink contextualRewritePhase,
             headOnlyCexLink (lambdaLiftPipelinePhase moreFns),
-            unchangedLabelCexLink separateVarNamesPipelinePhase].map withSymExecCFGLink) := by
+            unchangedLabelCexLink separateVarNamesPipelinePhase,
+            stringsToSmtCexLink stringsToSmtPipelinePhase].map withSymExecCFGLink) := by
     simp [coreLinkedPhases, coreStatementLinkedPhases, hv]
   have hfacts := beforeSymExec_facts options m hv
   rw [hdec] at hmap

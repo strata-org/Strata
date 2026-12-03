@@ -200,7 +200,7 @@ private def acceptingPhase : AbstractedPhase :=
 private def needsValidation (phases : List AbstractedPhase)
     (obligation : Imperative.ProofObligation Core.Expression) : Bool :=
   phases.any fun p => match p.getValidation obligation with
-    | .modelToValidate _ | .markersOnPath _ => true
+    | .modelToValidate _ | .markersOnPath _ | .unknownFinal | .demoteOnly => true
     | .modelPreserving => false
 
 private def satResult : Result := .sat []
@@ -237,6 +237,24 @@ private def dummyObligation : Imperative.ProofObligation Core.Expression :=
 #guard (satResult.adjustForPhases [preservingPhase, rejectingPhase] dummyObligation).1 == unknownResult
 #guard (satResult.adjustForPhases [preservingPhase, rejectingPhase] dummyObligation).2 ==
   [{ phase := "Rejecting", result := unknownResult }, { phase := "Preserving", result := unknownResult }]
+
+private def finalPhase : AbstractedPhase :=
+  { name := "Final", getValidation := fun _ => .unknownFinal }
+
+private def demoteOnlyPhase : AbstractedPhase :=
+  { name := "DemoteOnly", getValidation := fun _ => .demoteOnly }
+
+-- adjustForPhases: an `unknownFinal` phase makes the result unknown, and an accepting phase
+-- before it (outside it) does not promote it back.
+#guard (satResult.adjustForPhases [acceptingPhase, finalPhase] dummyObligation).1 == unknownResult
+
+-- adjustForPhases: after a `demoteOnly` phase, an accepting phase outside it does not promote an
+-- unknown result, and a rejecting one still demotes a sat result.
+#guard (unknownResult.adjustForPhases [acceptingPhase, demoteOnlyPhase] dummyObligation).1 ==
+  unknownResult
+#guard (satResult.adjustForPhases [rejectingPhase, demoteOnlyPhase] dummyObligation).1 ==
+  unknownResult
+#guard (satResult.adjustForPhases [acceptingPhase, demoteOnlyPhase] dummyObligation).1 == satResult
 
 -- adjustForPhases: unsat is unchanged regardless of phases
 #guard (unsatResult.adjustForPhases [rejectingPhase] dummyObligation).1 == unsatResult

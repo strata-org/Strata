@@ -12,6 +12,10 @@ public import Strata.DL.Util.LabelGen
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.CoreTransform
 public import Strata.Util.String
+public import Strata.Transform.FuncsUnchanged
+import Strata.Transform.CoreTransformProps
+import Strata.Languages.Core.NameSetsProps
+import all Strata.Transform.CoreTransform
 
 public section
 
@@ -157,6 +161,84 @@ past the program's own guard numbers. -/
 def startAvoiding (p : Program) : Nat :=
   numberAfter p.internalNames (Imperative.NondetElim.prefixesReserved.map (· ++ "_"))
 
+-- The theorems that the phase keeps the program's functions stay beside the phase rather than
+-- in a properties file: its contract (`preserves_ok`) is proved with them, in this file.
+/-- A declaration `nondetElimDecl` rewrites has the functions it had: only a procedure's body
+    changes. -/
+private theorem nondetElimDecl_funcs {start : Nat} {d d' : Decl} {b : Bool}
+    (h : nondetElimDecl start d = .ok (d', b)) :
+    d'.funcs = d.funcs := by
+  unfold nondetElimDecl at h
+  repeat' split at h
+  all_goals
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    rfl
+
+/-- Every declaration of a successful `nondetElimDecl` run over `ds` is the image of one of
+    `ds`, with its functions. -/
+private theorem nondetElimDecls_funcs {start : Nat} {ds : List Decl} {rs : List (Decl × Bool)}
+    (h : ds.mapM (nondetElimDecl start) = .ok rs) : ∀ r ∈ rs, ∃ d ∈ ds, r.1.funcs = d.funcs := by
+  induction ds generalizing rs with
+  | nil =>
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+    subst h; simp
+  | cons d ds ih =>
+    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
+    split at h
+    · cases h
+    · rename_i r hr
+      split at h
+      · cases h
+      · rename_i rs' hrs
+        simp only [Except.ok.injEq] at h
+        subst h
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | htail
+        · exact ⟨d, List.mem_cons_self .., nondetElimDecl_funcs (b := x.2) hr⟩
+        · obtain ⟨d₀, hd₀, he⟩ := ih hrs x htail
+          exact ⟨d₀, List.mem_cons_of_mem _ hd₀, he⟩
+
+/-- A successful run of `nondetElim` keeps the program's functions: every function of its
+    output is one of the input's. -/
+private theorem nondetElim_funcs {p p' : Program} {start : Nat} {s s' : Transform.CoreTransformState}
+    {b : Bool} (ht : (nondetElim p start).run s = (.ok (b, p'), s')) :
+    ∀ d' ∈ p'.decls, ∀ g ∈ d'.funcs, ∃ d ∈ p.decls, g ∈ d.funcs := by
+  cases hmap : p.decls.mapM (nondetElimDecl start) with
+  | error e =>
+    simp only [nondetElim, hmap, liftExcept, bind, ExceptT.run, ExceptT.bind, ExceptT.mk,
+      pure, StateT.bind, ExceptT.bindCont, throw, throwThe, MonadExceptOf.throw,
+      StateT.pure] at ht
+    cases ht
+  | ok rs =>
+    simp only [nondetElim, hmap, liftExcept, bind, ExceptT.run, ExceptT.bind, ExceptT.mk,
+      pure, ExceptT.pure, StateT.bind, ExceptT.bindCont, StateT.pure] at ht
+    injection ht with hres _
+    injection hres with hp
+    injection hp with _ hout
+    subst hout
+    refine funcs_subset_of_funcs_eq fun d' hd' => ?_
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hd'
+    exact nondetElimDecls_funcs hmap r hr
+
+/-- The phase's transform. The guards are numbered from 0 when no name of the program may start
+    with a guard prefix (`Imperative.NondetElim.prefixesReserved`), and otherwise past the
+    program's own guard numbers (`startAvoiding`), so a guard never captures a variable of the
+    program. The prefixes are recorded when the run changed a body. -/
+def nondetElimTransform (p : Program) : Transform.CoreTransformM (Bool × Program) :=
+  Transform.withClaimedPrefixes "nondetElim" Imperative.NondetElim.prefixesReserved p
+    (fun free => nondetElim p (if free then 0 else startAvoiding p))
+    (recorded := fun changed _ =>
+      if changed then Imperative.NondetElim.prefixesReserved else [])
+
+/-- A successful run of the phase's transform keeps the program's functions: every function of
+    its output is one of the input's. -/
+private theorem nondetElimPhase_funcs {p p' : Program} {s s' : Transform.CoreTransformState} {b : Bool}
+    (h : (nondetElimTransform p).run s = (.ok (b, p'), s')) :
+    ∀ d' ∈ p'.decls, ∀ g ∈ d'.funcs, ∃ d ∈ p.decls, g ∈ d.funcs := by
+  obtain ⟨_, _, _, out₀, ht, -, rfl⟩ := Transform.withClaimedPrefixes_run (by exact h)
+  simpa only [Program.addIdentPrefixes_decls] using nondetElim_funcs ht
+
 /-- Nondet-elimination pipeline phase. Model-preserving: havoc'ing a fresh
     boolean and branching on it realizes exactly the nondeterministic choice it
     replaces, introducing no over-approximation. Requires call-free bodies, which the
@@ -166,15 +248,8 @@ def startAvoiding (p : Program) : Nat :=
 def nondetElimPipelinePhase : PipelinePhase :=
   -- `staticSingleAssignment` is not claimed because the loop case `havoc`s the
   -- fresh boolean at the end of the body.
-  -- The guards are numbered from 0 when no name of the program may start with a guard prefix
-  -- (`Imperative.NondetElim.prefixesReserved`), and otherwise past the program's own guard
-  -- numbers (`startAvoiding`), so a guard never captures a variable of the program. The
-  -- prefixes are recorded when the run changed a body.
-  modelPreservingPipelinePhase "nondetElim" (maintainsIdentPrefixes := true)
-    (fun p => Transform.withClaimedPrefixes "nondetElim" Imperative.NondetElim.prefixesReserved p
-      (fun free => nondetElim p (if free then 0 else startAvoiding p))
-      (recorded := fun changed _ =>
-        if changed then Imperative.NondetElim.prefixesReserved else []))
+  { modelPreservingPipelinePhase "nondetElim" (maintainsIdentPrefixes := true)
+    nondetElimTransform
     (requires := factSet![.noCalls, .typeAnnotated])
     (establishes := factSet![.noNondetGuards])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
@@ -182,7 +257,30 @@ def nondetElimPipelinePhase : PipelinePhase :=
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
-                         .noCFGCycles])
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                         .triggerOpsInTriggers])
+  with
+  -- `closedFunctionBodies`, `groundFunctionBodies`: proved, since the phase rewrites only
+  -- procedure bodies (`nondetElimPhase_funcs`). `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+  -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are not proved, like the
+  -- phase's other facts. Believed true: the guards it introduces are `bool` variables, and it
+  -- writes no operator.
+  -- Restated so that the proofs below see the transform (`modelPreservingPipelinePhase` does
+  -- not expose its body).
+  transform := nondetElimTransform
+  establishes := factSet![.noNondetGuards]
+  unproved := funcsOnlyProved
+  establishes_ok := by
+    intro _ _ _ _ _ _ _ f hf hu
+    have hr := readsOnlyFunctions_of_not_mem_funcsOnlyProved hu
+    exfalso
+    revert hf hr
+    cases f <;> decide
+  preserves_ok := by
+    intro f _ hu p s _ hp b p' s' hrun
+    exact ProgramFact.holds_of_funcs_subset (readsOnlyFunctions_of_not_mem_funcsOnlyProved hu)
+      (nondetElimPhase_funcs hrun) hp }
 
 end NondetElim
 end Core

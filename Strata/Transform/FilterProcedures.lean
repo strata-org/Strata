@@ -127,7 +127,9 @@ def filterProceduresPipelinePhase (procs : List String)
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
-                         .noCFGCycles])
+                         .noCFGCycles, .opsResolved, .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     fun prog => do
       let (changed, filtered) ← FilterProcedures.run prog procs (keepUnlistedLemmas := keepUnlistedLemmas)
       return (changed, filtered)

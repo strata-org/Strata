@@ -497,6 +497,36 @@ private theorem noLiftCexLink_linkPreservesAt (phase : PipelinePhase)
       input output) a b :=
   fun _ t st _ _ _ _ => validOutcomeT_empty π t st
 
+/-- `stringsToSmtBuild` lifts an outcome valid for a target to one valid for the same target,
+    for any forward map, whichever units `unch` reports unchanged: the unchanged-unit
+    certificate where it reports the unit unchanged, and the empty outcome elsewhere. -/
+private theorem stringsToSmtBuild_preserves (unch : String → Bool) (name : String)
+    (π : String → Option Procedure) (t : Target) (n : Option String)
+    (T : List Statement → Option (List Statement)) :
+    BackLinkPreservesT π t t T (stringsToSmtBuild unch name t n π) := by
+  unfold stringsToSmtBuild
+  cases h : n.any unch
+  · simp only [h, Bool.false_eq_true, ↓reduceIte]
+    intro u _ _ _ _
+    exact validOutcomeT_empty π t u
+  · simp only [h, ↓reduceIte]
+    exact cel_unchAny _ _ _ _
+
+/-- The wiring of `stringsToSmt` is valid at every unit pair: the unchanged-unit link where its
+    input has only SMT-LIB strings, and otherwise, at each target, the unchanged-unit link or the
+    empty outcome, which is valid at every unit. -/
+private theorem stringsToSmtCexLink_linkPreservesAt
+    (phase : PipelinePhase) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((stringsToSmtCexLink phase).buildBackLink input output).withPrograms
+      input output) a b := by
+  unfold stringsToSmtCexLink
+  by_cases h : input.onlySmtStrings = true
+  · simp only [h, ↓reduceIte]
+    exact cel_lpId fun t _ => cel_unchAny π _ t _
+  · simp only [h, Bool.false_eq_true, ↓reduceIte]
+    exact cel_lpId fun t n => stringsToSmtBuild_preserves _ _ π t n _
+
 /-- Every level of a run whose phases all lift nothing (`noLiftCexLink`) is valid for every
     target. -/
 private theorem levelsOKT_noLift (π : String → Option Procedure) (last : List Statement)
@@ -1107,6 +1137,10 @@ private theorem level_nondetElim_symExec (π : String → Option Procedure)
 
 /-- Close a level whose wiring is valid at every pair for every target. -/
 macro "level_any" : tactic => `(tactic| first
+  | (refine levelOKT_of_any (pp := stringsToSmtCexLink ?_) ?_
+       (stringsToSmtCexLink_linkPreservesAt _ _) _ _ _ _
+     rotate_left
+     assumption)
   | (refine levelOKT_of_any (pp := noLiftCexLink ?_) ?_
        (noLiftCexLink_linkPreservesAt _ _) _ _ _ _
      rotate_left
@@ -1219,13 +1253,13 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
-    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, rfl⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, r18, _, rfl, h18, rfl⟩ := hmap
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10,
-      hc11, hc12, hc13, hc14, hc15, hc16, -⟩ := hch
+      hc11, hc12, hc13, hc14, hc15, hc16, hc17, -⟩ := hch
     have hP4 := h4 ▸ (hprod r4 (by simp)).2
     have hP12 := h12 ▸ (hprod r12 (by simp)).2
     simp only [List.map_cons, List.map_nil]
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_4 =>
       exact level_termCheck π r4 r5 h4 hP4 hc4
         (.of h5 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
@@ -1240,9 +1274,9 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, hmap⟩ := hmap
     obtain ⟨r9, _, rfl, h9, r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, hmap⟩ := hmap
     obtain ⟨r13, _, rfl, h13, r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, hmap⟩ := hmap
-    obtain ⟨r17, _, rfl, h17, r18, _, rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
+    obtain ⟨r17, _, rfl, h17, r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10,
-      hc11, hc12, hc13, hc14, hc15, hc16, hc17, hc18, -⟩ := hch
+      hc11, hc12, hc13, hc14, hc15, hc16, hc17, hc18, hc19, -⟩ := hch
     have hu1 : r1.input.ProcNamesUnique := hhead r1 rfl ▸ huniq (by simp [hp])
     have hu2 : r2.input.ProcNamesUnique := hc1 ▸ eraseAscriptionsPhase_procNamesUnique
       (h1 ▸ (hprod r1 (by simp)).2 :) hu1
@@ -1263,7 +1297,7 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
       hc7 ▸ seqTotalizePhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
     simp only [List.map_cons, List.map_nil]
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_2 =>
       exact level_filter π r2 r3 _ true h2
         (filterProceduresPhase_filter_unique hP2 hu2) hc2
@@ -1289,16 +1323,16 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
-    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, rfl⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, rfl⟩ := hmap
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15,
-      -⟩ := hch
+      hc16, -⟩ := hch
     have hP3 := h3 ▸ (hprod r3 (by simp)).2
     have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
     refine ⟨?e0, ?_⟩
     case e0 => level_any
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_3 =>
       exact level_termCheck π r3 r4 h3 hP3 hc3
         (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
@@ -1312,17 +1346,17 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
-    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
-      hc17, -⟩ := hch
+      hc17, hc18, -⟩ := hch
     have hP3 := h3 ▸ (hprod r3 (by simp)).2
     have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_3 =>
       exact level_termCheck π r3 r4 h3 hP3 hc3
         (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
@@ -1339,10 +1373,10 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, r18, _,
-      rfl, h18, rfl⟩ := hmap
+      rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
-      hc17, -⟩ := hch
+      hc17, hc18, -⟩ := hch
     have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
     have hu1 : r1.input.ProcNamesUnique :=
       hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
@@ -1366,7 +1400,7 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     simp only [List.map_cons, List.map_nil]
     refine ⟨?e0, ?_⟩
     case e0 => level_any
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_1 =>
       exact level_filter π r1 r2 _ true h1
         (filterProceduresPhase_filter_unique hP1 hu1) hc1
@@ -1391,10 +1425,10 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
-    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, r21, _, rfl, h21, rfl⟩ := hmap
+    obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, r21, _, rfl, h21, r22, _, rfl, h22, rfl⟩ := hmap
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
-      hc17, hc18, hc19, -⟩ := hch
+      hc17, hc18, hc19, hc20, -⟩ := hch
     have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
     have hu1 : r1.input.ProcNamesUnique :=
       hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
@@ -1419,7 +1453,7 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_1 =>
       exact level_filter π r1 r2 _ true h1
         (filterProceduresPhase_filter_unique hP1 hu1) hc1
@@ -1445,15 +1479,15 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
-    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, rfl⟩ := hmap
+    obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, rfl⟩ := hmap
     obtain ⟨hc0, hch⟩ := hch
-    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, -⟩ := hch
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, -⟩ := hch
     have hP3 := h3 ▸ (hprod r3 (by simp)).2
     have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
     refine ⟨?e0, ?_⟩
     case e0 => level_any
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_3 =>
       exact level_termCheck π r3 r4 h3 hP3 hc3
         (.of h4 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
@@ -1469,9 +1503,9 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
     obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
-    obtain ⟨r14, _, rfl, h14, rfl⟩ := hmap
+    obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, rfl⟩ := hmap
     obtain ⟨hc0, hch⟩ := hch
-    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, -⟩ := hch
+    obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, -⟩ := hch
     have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
     have hu1 : r1.input.ProcNamesUnique :=
       hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
@@ -1495,7 +1529,7 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     simp only [List.map_cons, List.map_nil]
     refine ⟨?e0, ?_⟩
     case e0 => level_any
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_1 =>
       exact level_filter π r1 r2 _ true h1
         (filterProceduresPhase_filter_unique hP1 hu1) hc1

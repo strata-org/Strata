@@ -514,17 +514,16 @@ First mismatch: cpString with u16String.
 
 -- `evaluated` is decided by evaluating the functions on their literals, and `overCp`, equal to
 -- the assumption `h` before it on its path, without a solver. `lenSum` (over the parameters
--- `s : cpString` and `t : u16String`) has values of those types in its obligation, which the
--- SMT encoder refuses until it encodes those carriers (stage 3): it gets an encoding error, and
--- `plain` still reaches the solver. In `Conversions`, each call
+-- `s : cpString` and `t : u16String`) has values of those types in its obligation, which
+-- `stringsToSmt` writes as SMT-LIB strings: it passes, and so does `plain`. In `Conversions`, each call
 -- of a conversion with a precondition (`cpstr.encode_utf8` needs `scalar`, `cpstr.cast_smt`
 -- needs `in_smt`, `u8str.decode_utf8_pass` needs `wf_utf8_pass`) gets the obligation
 -- `…_calls_…`: those of `utf8Len`, `roundTrip` and `passSurrogate` (the bytes of U+D800, which
 -- `surrogatepass` reads) hold and the assertions are evaluated. U+30000 is not in SMT-LIB's
 -- alphabet, and `0xFF` starts no UTF-8 sequence, where CPython's `surrogatepass` raises, so the
 -- preconditions of `outside` and `passBad` fail, and each call, which the evaluator does not
--- fold outside its precondition, leaves the conversion in the assertion, which the encoder
--- refuses.
+-- fold outside its precondition, leaves the conversion in the assertion. Neither does
+-- `stringsToSmt`, which keeps the call under its fail-closed marker: both get an encoding error.
 /--
 info:
 
@@ -540,7 +539,7 @@ Result obtained during evaluation.
 info:
 Obligation: lenSum
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type u16String has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ✅ pass
 
 Obligation: evaluated
 Property: assert
@@ -572,7 +571,7 @@ Result: ❌ fail
 
 Obligation: outside
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string function CpStr.CastSmt has no SMT encoding yet
+Result: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
 
 Obligation: assert_passSurrogate_calls_U8Str.DecodeUtf8Pass_0
 Property: assert
@@ -588,7 +587,7 @@ Result: ❌ fail
 
 Obligation: passBad
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
 
 Obligation: plain
 Property: assert

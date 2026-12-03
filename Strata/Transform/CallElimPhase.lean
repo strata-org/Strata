@@ -84,7 +84,10 @@ def callElimPipelinePhase : PipelinePhase where
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noLoops, .noLoopInvariants,
                       .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles]
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles,
+                         .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers]
 
 end -- public section
 

@@ -1381,7 +1381,7 @@ one it validates, and the phases that declare prefixes are the ones listed. -/
       obligation := Lambda.LExpr.boolConst default true, metadata := {} }
   let validates (ph : _root_.Core.PipelinePhase) (l : String) : Bool :=
     match ph.phase.getValidation (obligationWith l) with
-    | .modelToValidate _ | .markersOnPath _ => true
+    | .modelToValidate _ | .markersOnPath _ | .unknownFinal | .demoteOnly => true
     | .modelPreserving => false
   IO.println ((Strata.Core.nameablePhases).filterMap fun ph =>
     if ph.phase.validationPrefixes.isEmpty then none

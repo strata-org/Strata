@@ -1,0 +1,650 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+meta import Strata.Languages.Core
+meta import Strata.Cli.CoreCommands
+import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Transform.StringsToSmtTestUtil
+
+meta section
+
+/-!
+# `stringsToSmt` runs last in every default order, and what it requires
+
+Every default order ends with the phase, and the back end does not require `onlySmtStrings`:
+an obligation the phase cannot translate keeps its string of another carrier and gets an
+encoding error, as before the phase existed. `Strata.Core.withStringsToSmt` puts the phase
+last, right before the back end, where the order validates; an order with a phase after it is
+repaired, with a warning, by moving it last. From the other facts the phase requires, the phase
+alone is refused, and the
+diagnostic names the missing one.
+-/
+
+namespace Strata.Test.StringsToSmtRequired
+
+open Strata Lambda Strata.Test.StringsToSmtUtil
+
+private def names (ps : List Core.PipelinePhase) : List String := ps.map Strata.Core.phaseName
+
+private def dflt : List Core.PipelinePhase := Core.corePipelinePhases .quiet
+
+/-! ## On by default, last
+
+Every order derived from the default one runs the phase last: `wp` (the default), symbolic
+evaluation, symbolic execution, `usp` and `uwp`. -/
+
+#guard [Core.VerifyOptions.quiet, { Core.VerifyOptions.quiet with vcgen := .symbolic },
+    { Core.VerifyOptions.quiet with vcgen := .symexec .never },
+    { Core.VerifyOptions.quiet with vcgen := .usp },
+    { Core.VerifyOptions.quiet with vcgen := .uwp }].all fun o =>
+  (names (Core.corePipelinePhases o)).getLast? == some "stringsToSmt"
+
+/-! `withStringsToSmt` puts it last, and each order derived from the default one, with it,
+validates as given. -/
+
+/-- `ps` with the phase (`withStringsToSmt`), which has `monomorphizeFunctions` here. -/
+private def ins (ps : List Core.PipelinePhase) : List Core.PipelinePhase :=
+  match Strata.Core.withStringsToSmt ps with
+  | .ok ps' => ps'
+  | .error e => panic! e
+
+private def dflt' : List Core.PipelinePhase := ins dflt
+
+/--
+info: [true, true, true, true, true]
+-/
+#guard_msgs in
+#eval IO.println ([Core.VerifyOptions.quiet, { Core.VerifyOptions.quiet with vcgen := .symbolic },
+    { Core.VerifyOptions.quiet with vcgen := .symexec .never },
+    { Core.VerifyOptions.quiet with vcgen := .usp },
+    { Core.VerifyOptions.quiet with vcgen := .uwp }].map fun o =>
+  let ps := ins (Core.corePipelinePhases o)
+  match Strata.Core.validatePipeline ps with
+  | .ok vp => names vp.phases == names ps && (names vp.phases).getLast? == some "stringsToSmt"
+  | .error _ => false)
+
+/-! An order with phases after `stringsToSmt` is repaired: the phase is moved last, with a
+warning, and the repaired order validates. -/
+
+/--
+info: Warning: moved phase `stringsToSmt` to the end of the order, after `separateVarNames`: it runs right before the verification back end, so that no phase rewrites the SMT-LIB strings it writes.
+true
+-/
+#guard_msgs in
+#eval do
+  let early := dflt.flatMap fun ph =>
+    if Strata.Core.phaseName ph == "monomorphizeFunctions" then [ph, Core.passStringsToSmt] else [ph]
+  match Strata.Core.validatePipelineRepairing early with
+  | .ok (vp, ws) =>
+    ws.forM IO.println
+    IO.println (names vp.phases == names dflt' )
+  | .error e => IO.println e
+
+/-! A list of phases without `monomorphizeFunctions` is refused. -/
+
+/-- info: withStringsToSmt: the phases have no monomorphizeFunctions, whose facts stringsToSmt requires -/
+#guard_msgs in
+#eval IO.println (match Strata.Core.withStringsToSmt (dflt.filter
+    (Strata.Core.phaseName · != "monomorphizeFunctions")) with
+  | .ok _ => "inserted"
+  | .error e => e)
+
+/-! ## What the phase requires
+
+`typesWellKindedAtDeclared` and `triggerOpsInTriggers`, which `typeCheck` establishes,
+`opsCoreOrMonotyped`, which `monomorphizeFunctions` establishes, and `noCFGBodies`, which every VC
+generator establishes before it. -/
+
+private def smtReqsBut (f : Core.ProgramFact) : Core.ProgramFactSet :=
+  Core.ProgramFactSet.ofList ([.noCFGBodies, .noPolymorphicFunctions, .typeAnnotated,
+    .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+    .triggerOpsInTriggers].filter (· != f))
+
+/-- info: rejected: phase #1 `stringsToSmt` requires `opsCoreOrMonotyped` but preceding phases only guarantee `noCFGBodies, noPolymorphicFunctions, typeAnnotated, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, triggerOpsInTriggers` -/
+#guard_msgs in
+#eval IO.println (match Strata.Core.validatePipelineFrom (smtReqsBut .opsCoreOrMonotyped)
+    [Strata.Core.passStringsToSmt] with
+  | .ok _ => "accepted" | .error e => s!"rejected: {e}")
+
+/-- info: rejected: phase #1 `stringsToSmt` requires `typesWellKindedAtDeclared` but preceding phases only guarantee `noCFGBodies, noPolymorphicFunctions, typeAnnotated, closedFunctionBodies, groundFunctionBodies, opsCoreOrMonotyped, triggerOpsInTriggers` -/
+#guard_msgs in
+#eval IO.println (match Strata.Core.validatePipelineFrom (smtReqsBut .typesWellKindedAtDeclared)
+    [Strata.Core.passStringsToSmt] with
+  | .ok _ => "accepted" | .error e => s!"rejected: {e}")
+
+/-- info: rejected: phase #1 `stringsToSmt` requires `triggerOpsInTriggers` but preceding phases only guarantee `noCFGBodies, noPolymorphicFunctions, typeAnnotated, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, opsCoreOrMonotyped` -/
+#guard_msgs in
+#eval IO.println (match Strata.Core.validatePipelineFrom (smtReqsBut .triggerOpsInTriggers)
+    [Strata.Core.passStringsToSmt] with
+  | .ok _ => "accepted" | .error e => s!"rejected: {e}")
+
+/-- info: rejected: phase #1 `stringsToSmt` requires `noCFGBodies` but preceding phases only guarantee `noPolymorphicFunctions, typeAnnotated, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, opsCoreOrMonotyped, triggerOpsInTriggers` -/
+#guard_msgs in
+#eval IO.println (match Strata.Core.validatePipelineFrom (smtReqsBut .noCFGBodies)
+    [Strata.Core.passStringsToSmt] with
+  | .ok _ => "accepted" | .error e => s!"rejected: {e}")
+
+/-! ## Verdicts
+
+The default order gives a `cpString` obligation an encoding error, as before the phase existed;
+with the phase it gets a verdict. On a program whose strings are all `smtString`s, both orders
+give the same verdicts. -/
+
+private def cpPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure C(s : cpString)
+{
+  assert [nonneg]: int.le(0, cpstr.len(s));
+};
+#end
+
+private def smtStringsPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure S(x : string, y : string)
+spec {
+  requires [pre]: str.len(x) == 2;
+}
+{
+  var z : string := str.concat(x, y);
+  assert [len]: str.len(z) == int.add(2, str.len(y));
+  assert [prefix]: str.prefixof(x, z);
+  assert [wrong]: x == y;
+};
+#end
+
+/--
+info: nonneg: ✅ pass
+nonneg: ✅ pass
+len: ✅ pass
+prefix: ✅ pass
+wrong: ❌ fail
+len: ✅ pass
+prefix: ✅ pass
+wrong: ❌ fail
+-/
+#guard_msgs in
+#eval do
+  for p in [cpPgm, smtStringsPgm] do
+    (← verdictLines (parse p) (phases := some dflt)).forM IO.println
+    (← verdictLines (parse p) (phases := some dflt')).forM
+      IO.println
+
+/-! ## Counterexamples
+
+On a program with only SMT-LIB strings the phase returns its input, and a counterexample lifts
+through it: under `--cel-mode gating` the failure of `smtStringsPgm` stays a failure. On a
+program it rewrote, its link lifts nothing from a unit it rewrote (`Core.stringsToSmtCexLink`:
+the model's store holds SMT-LIB strings, which it does not decode), so under `--cel-mode gating`
+a failure there reads unknown, never a failure no source run confirmed; without gating it is
+reported as the solver found it. -/
+
+private def cpWrongPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure W(s : cpString)
+{
+  assert [cpWrong]: cpstr.len(s) == 3;
+};
+#end
+
+/--
+info: wrong: ❌ fail
+cpWrong: ❓ unknown (counterexample not confirmed)
+-/
+#guard_msgs in
+#eval do
+  let gating := { Core.VerifyOptions.quiet with celMode := .gating }
+  ((← verdictLines (parse smtStringsPgm) gating).filter fun (l : String) => l.startsWith "wrong").forM IO.println
+  (← verdictLines (parse cpWrongPgm) gating).forM IO.println
+
+/--
+info: cpWrong: ❌ fail
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse cpWrongPgm)).forM IO.println
+
+/-! A procedure with no non-SMT string, in a program the phase rewrote, is kept as it is, so its
+unit is unchanged and its counterexamples lift as on a program with only SMT-LIB strings: under
+`--cel-mode gating` the failure of `Q`, beside an unused `cpString` function, is confirmed. In
+`S`, the counterexample the solver finds exists only in the encoding (an odd-length SMT-LIB
+string, whose length reads 0 and which is not the encoding of `cp""`), so it is not confirmed:
+`spurious` reads unknown, with gating and without. -/
+
+private def unusedCpPgm : StrataDDM.Program :=
+#strata
+program Core;
+function lib(x : cpString) : bool;
+function g(n : int) : cpString;
+procedure Q(y : int)
+{
+  assert [Qfail]: y == 1;
+  assert [Qpass]: y == y;
+};
+procedure S()
+{
+  assert [spurious]: cpstr.len(g(0)) == 0 ==> g(0) == cp"";
+};
+#end
+
+/--
+info: Qfail: ❌ fail
+Qpass: ✅ pass
+spurious: ❓ unknown (counterexample not confirmed)
+Qfail: ❌ fail
+Qpass: ✅ pass
+spurious: ❓ unknown
+-/
+#guard_msgs in
+#eval do
+  (← verdictLines (parse unusedCpPgm) { Core.VerifyOptions.quiet with celMode := .gating }).forM
+    IO.println
+  (← verdictLines (parse unusedCpPgm)).forM IO.println
+
+/-! An unchanged procedure reads `g`, bodiless, from the model, and an axiom ties `g` to a
+`cpString` value the encoding can make one the source does not allow: an odd-length SMT-LIB
+string, whose length reads 0 and which is not the encoding of `cp""`. In the source `g(0)` is 0,
+so `gZero` holds; the solver can refute it in the encoding. The axiom reaches the unconstrained
+result of `mk`, so the phase flags every check possibly unconstrained and keeps no procedure as
+it is, and `gZero` is not confirmed. -/
+
+private def axiomCpPgm : StrataDDM.Program :=
+#strata
+program Core;
+function mk(n : int) : cpString;
+function g(n : int) : int;
+axiom [lenZero]: cpstr.len(mk(0)) == 0;
+axiom [isEmpty]: mk(0) == cp"" ==> g(0) == 0;
+axiom [notEmpty]: !(mk(0) == cp"") ==> g(0) == 1;
+procedure Q()
+{
+  assert [gZero]: g(0) == 0;
+};
+#end
+
+/--
+info: gZero: ❓ unknown (counterexample not confirmed)
+gZero: ❓ unknown
+-/
+#guard_msgs in
+#eval do
+  (← verdictLines (parse axiomCpPgm) { Core.VerifyOptions.quiet with celMode := .gating }).forM
+    IO.println
+  (← verdictLines (parse axiomCpPgm)).forM IO.println
+
+/-! ## A kept declaration over a translated function
+
+The datatype `Named` has a `cpString` field, so the phase keeps it and the axiom over it as they
+are, while it translates `g` and the procedure. The kept axiom refers to `g` at its source type,
+`cpString -> int`, and the translated goal to `g` at `string -> int`: were the two read as one
+symbol, the axiom could make the goal's facts inconsistent and the goal pass vacuously. The
+encoder refuses every type holding a string of another carrier (`LMonoTy.toSMTType`), so an
+obligation the kept axiom is sent with gets an encoding error, and one it is pruned from is
+decided without it. `vac` fails in the source (the axiom makes `g` zero on every name, so on
+`s`): it must not pass. -/
+
+private def keptOverTranslatedPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype Named () { MkNamed(name: cpString) };
+function g (s : cpString) : int;
+axiom [kept]: forall n : Named :: g(Named..name(n)) == 0;
+procedure P(s : cpString)
+{
+  assert [vac]: g(s) == 7;
+};
+#end
+
+/--
+info: vac: 🚨 SMT Encoding Error! SMT encoding: the type Named holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse keptOverTranslatedPgm)).forM IO.println
+
+/-! ## Triggers
+
+A trigger over a carrier string is kept when its translation keeps its terms' shape, and dropped
+otherwise: `cpstr.len(s)` becomes arithmetic over `str.len`, which is not a pattern, and a term the
+phase cannot translate exactly would put the fail-closed marker in the trigger, which would make
+the encoder refuse every obligation the axiom is an assumption of. Without a trigger the solver
+chooses its own, and both obligations pass. -/
+
+private def lenTriggerPgm : StrataDDM.Program :=
+#strata
+program Core;
+function f (n : int) : bool;
+axiom [ax]: forall s : cpString :: { f(cpstr.len(s)) } f(cpstr.len(s));
+procedure T(x : cpString)
+{
+  assert [useAx]: f(cpstr.len(x));
+};
+#end
+
+private def markerTriggerPgm : StrataDDM.Program :=
+#strata
+program Core;
+function h (s : cpString) : bool;
+axiom [ax]: forall s : cpString :: { cpstr.to_int(s) } h(s);
+procedure T(x : cpString)
+{
+  assert [useH]: h(x);
+  assert [unrelated]: int.le(0, cpstr.len(x));
+};
+#end
+
+/--
+info: useAx: ✅ pass
+useH: ✅ pass
+unrelated: ✅ pass
+-/
+#guard_msgs in
+#eval do
+  for p in [lenTriggerPgm, markerTriggerPgm] do
+    (← verdictLines (parse p)).forM IO.println
+
+/-! A dropped trigger may read a variable the assertion's body does not: here `x`, declared and
+not set. The phase requires `noCFGBodies`, so the body is structured: `x` is an `init` (of an
+arbitrary value) before the assertion, so `x` is defined where the assertion's condition is
+evaluated, in the source as in the target. The checks pin that the body starts with that `init`,
+that the program reaching the phase has no CFG body, and that the assertion passes. -/
+
+private def unsetTriggerPgm : StrataDDM.Program :=
+#strata
+program Core;
+function f (n : int, m : int) : bool;
+procedure T()
+{
+  var x : int;
+  assert [trig]: forall s : cpString :: { f(x, cpstr.len(s)) } true;
+};
+#end
+
+/--
+info: trig: ✅ pass
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse unsetTriggerPgm)).forM IO.println
+
+#guard match (parse unsetTriggerPgm).findProcByString? "T" with
+  | some q => q.body.allStatements fun (ss : Core.Statements) =>
+    match ss with
+    | .cmd (.cmd (.init x _ _ _)) :: _ => x.name == "x"
+    | _ => false
+  | none => false
+
+/-- Whether the phases of `ps` before `stringsToSmt` leave `p` with no CFG body. -/
+private def structuredAtPhase (ps : List Core.PipelinePhase) (p : StrataDDM.Program) : Bool :=
+  match runUpTo ps "separateVarNames" (parse p) with
+  | .ok q => q.allStructured
+  | .error _ => false
+
+#guard structuredAtPhase withPhase unsetTriggerPgm
+
+/-! Under `--vcgen symexec` the early `noCFGBodies` check is skipped, and `symExec` consumes the
+CFG bodies, so the program reaching the phase has none, and a strings program with a CFG body is
+not refused. -/
+
+private def symexecOpts : Core.VerifyOptions :=
+  { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+
+private def cfgStrPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(s : cpString)
+cfg entry {
+  entry: {
+    assert [cfgLen]: int.le(0, cpstr.len(s));
+    return;
+  }
+};
+#end
+
+#guard !(parse cfgStrPgm).allStructured
+#guard structuredAtPhase (withPhase symexecOpts) cfgStrPgm
+
+/--
+info: cfgLen: ✅ pass
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse cfgStrPgm) symexecOpts).forM IO.println
+
+/-! A trigger over a copy `monomorphizeFunctions` made (`Sequence.contains` at `cpString`) is
+kept: the phase renames the copy at its translated instance, and the trigger names the same
+function. -/
+
+private def copyTriggerPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure T(s : Sequence cpString)
+{
+  assume [all]: forall t : cpString :: { Sequence.contains(s, t) } Sequence.contains(s, t);
+  assert [trig]: Sequence.contains(s, cp"a");
+};
+#end
+
+/--
+info: program Core;
+
+procedure T ()
+{
+  assume [all]: forall t : smtString ::  { Sequence.contains(s@0, t) }
+    str.in.re(t, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(t), 2) == 0 ==> Sequence.contains(s@0, t);
+  assert [trig]: Sequence.contains(s@0, "\0𐁡");
+};
+-/
+#guard_msgs in
+#eval showTranslatedProc copyTriggerPgm "T"
+
+/-! ## Counterexamples are validated per procedure
+
+An obligation whose query applies an uninterpreted function returning a `cpString` gets its
+counterexamples validated (they may give that result a value outside the encodings). One that
+does not keeps its definite failure: an obligation of an int-only procedure, one in the same
+procedure as such an application (an earlier `assert` is not assumed), and one in a program
+whose functions have a parameter of a type holding a `cpString` (its values are the
+arguments). -/
+
+private def flagPgm : StrataDDM.Program :=
+#strata
+program Core;
+function f (i : int) : cpString;
+procedure IntOnly(n : int)
+{
+  assert [intFail]: n == 1;
+};
+procedure UsesF()
+{
+  assert [usesF]: cpstr.len(f(0)) == 3;
+};
+procedure Same(n : int)
+{
+  assert [usesF2]: int.le(0, cpstr.len(f(0)));
+  assert [intFailSame]: n == 1;
+};
+function g (s : Sequence cpString) : int { Sequence.length(s) }
+procedure IntOnlyG(n : int)
+{
+  assert [intFailG]: n == 1;
+};
+#end
+
+/--
+info: intFail: ❌ fail
+usesF: ❓ unknown
+usesF2: ✅ pass
+intFailSame: ❌ fail
+intFailG: ❌ fail
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse flagPgm)).forM IO.println
+
+/-! The same per obligation under symbolic evaluation, where common-subexpression elimination
+hoists `f(0)` into an `init` above every obligation, and under `uwp`, where each obligation's
+definitions sit in its own branch of a nondeterministic choice: a definition marks only the
+obligations that read its variable, and a branch's path does not continue into the statements
+after the choice. -/
+
+private def flagModesPgm : StrataDDM.Program :=
+#strata
+program Core;
+function f (i : int) : cpString;
+procedure IntOnly(n : int)
+{
+  assert [intFail]: n == 1;
+};
+procedure Same(n : int)
+{
+  assert [usesF2]: int.le(0, cpstr.len(f(0)));
+  assert [intFailSame]: n == 1;
+};
+procedure AssertVac(n : int)
+{
+  assert [vacA]: int.ge(cpstr.to_code(cpstr.at(f(0), 0)), 1114112);
+  assert [vacB]: n == 1;
+};
+procedure SeqParam(s : Sequence cpString, n : int)
+{
+  assert [intFailSeq]: n == 1;
+};
+#end
+
+/--
+info: intFail: ❌ fail
+usesF2: ✅ pass
+intFailSame: ❌ fail
+vacA: ❓ unknown
+vacB: ❌ fail
+intFailSeq: ❌ fail
+intFail: ❌ fail
+usesF2: ✅ pass
+intFailSame: ❌ fail
+vacA: ❓ unknown
+vacB: ❌ fail
+intFailSeq: ❌ fail
+-/
+#guard_msgs in
+#eval do
+  for v in [Core.VCGenMode.symbolic, .uwp] do
+    (← verdictLines (parse flagModesPgm) { Core.VerifyOptions.quiet with vcgen := v }
+      (phases := some (withPhase { Core.VerifyOptions.quiet with vcgen := v }))).forM IO.println
+
+/-! A lambda the phase cannot translate, holding another, is kept whole under the fail-closed
+marker. The phase runs after `lambdaLift`, so no phase lifts the inner lambda out of the
+marker's argument: `usesH` fails closed and `other` passes. -/
+
+private def lamHPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure L(s : Sequence (cpString -> int))
+{
+  var h : int -> bool := fun k : int => Sequence.contains(s, fun y : cpString => k);
+  assert [other]: true;
+  assert [usesH]: h(0);
+};
+#end
+
+/--
+info: other: ✅ pass
+usesH: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse lamHPgm)).forM IO.println
+
+/-! `Map.sepImp` quantifies over every heap that splits off from its heap, so at a type holding a
+`cpString` the phase keeps it under the fail-closed marker: the translated quantification would
+range over maps whose cells are not encodings (`sep`). `Map.sepConj` at `Map int cpString` is
+translated, since its value type is `eqSafe` and a split of an encoded heap has encoded cells,
+but a predicate over such heaps written as a lambda
+is a function of a type holding a `cpString` inside, which the phase keeps under the marker too,
+so `sepFact` and `sepWrong` fail closed rather than pass and fail. These pins are a tripwire: when
+they stop failing closed (a change lets the phase state predicates over such heaps), replace them
+with the check they stand for, `sepFact` passing and `sepWrong` failing; likewise when `sep`
+stops failing closed, `Map.sepImp` at carrier types needs its own argument. -/
+
+private def sepPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure S(h : Map int cpString, p : Map int cpString -> bool, q : Map int cpString -> bool)
+{
+  assert [sep]: Map.sepImp(h, p, q, cp"");
+  assert [plain]: int.le(0, 1);
+};
+procedure C(h : Map int cpString)
+{
+  assume [conj]: Map.sepConj(h, fun m : Map int cpString => m[0] == cp"a",
+    fun m : Map int cpString => true, cp"");
+  assert [sepFact]: h[0] == cp"a";
+  assert [sepWrong]: h[0] == cp"b";
+};
+#end
+
+/--
+info: sep: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+plain: ✅ pass
+sepFact: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+sepWrong: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse sepPgm)).forM IO.println
+
+/-! `Map.split` and `Map.sepConj` compare each cell of a heap with the default, an equality at the
+heap's value type, and a target heap has cells at keys that encode no source key. They are
+translated only at an `eqSafe` heap type, keys and values: at `Map int (cpString -> int)` the
+cell equality is not decided on the encodings (two encodings of the same function can differ off
+the image), so the phase keeps both under the fail-closed marker; at `Map cpString int` the keys
+hold a non-SMT string, a map type the phase refuses outright, as it does every such map. The surface syntax always applies them, so these cases are built as Core
+expressions: the operator is read off its own annotation, so applied to fewer arguments, passed
+as a value, or with no annotation at all, it fails closed; at `Map int cpString` it is kept. -/
+
+private def fnHeapTy : LMonoTy := .tcons "Map" [.int, .arrow (.tcons "cpString" []) .int]
+private def cpHeapTy : LMonoTy := .tcons "Map" [.int, .tcons "cpString" []]
+private def cpKeyHeapTy : LMonoTy := .tcons "Map" [.tcons "cpString" [], .int]
+
+/-- The type of `Map.split` on heaps of type `h`, with default of type `v`. -/
+private def splitTy (h v : LMonoTy) : LMonoTy := .arrow h (.arrow h (.arrow h (.arrow v .bool)))
+
+/-- The type of `Map.sepConj` on heaps of type `h`, with default of type `v`. -/
+private def sepConjTy (h v : LMonoTy) : LMonoTy :=
+  .arrow h (.arrow (.arrow h .bool) (.arrow (.arrow h .bool) (.arrow v .bool)))
+
+private def opE (name : String) (ty : Option LMonoTy) : Core.Expression.Expr :=
+  .op default ⟨name, ()⟩ ty
+
+/-- Whether translating `e` puts some part of it under the fail-closed marker. -/
+private def keptUnderMarker (e : Core.Expression.Expr) : Bool :=
+  match Core.StringsToSmt.trExpr e with
+  | .ok e' => e'.getOps.any (·.name == Core.stringsToSmtFailClosed)
+  | .error _ => false
+
+-- Unapplied, at a value type that is not `eqSafe`: fails closed.
+#guard keptUnderMarker
+  (opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))))
+#guard keptUnderMarker
+  (opE "Map.split" (some (splitTy fnHeapTy (.arrow (.tcons "cpString" []) .int))))
+-- Passed as a value, the argument of a function `g`: fails closed.
+#guard keptUnderMarker
+  (.app default (opE "g" (some (.arrow (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))
+      .bool)))
+    (opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int)))))
+-- With no annotation: fails closed.
+#guard keptUnderMarker (opE "Map.sepConj" none)
+#guard keptUnderMarker (opE "Map.split" none)
+/-- Whether the phase refuses to translate `e`. -/
+private def refused (e : Core.Expression.Expr) : Bool :=
+  match Core.StringsToSmt.trExpr e with
+  | .ok _ => false
+  | .error _ => true
+
+-- At a heap type whose keys hold a `cpString`: refused, as every such map is.
+#guard refused (opE "Map.sepConj" (some (sepConjTy cpKeyHeapTy .int)))
+#guard refused (opE "Map.split" (some (splitTy cpKeyHeapTy .int)))
+-- At an `eqSafe` heap type: translated.
+#guard !keptUnderMarker (opE "Map.sepConj" (some (sepConjTy cpHeapTy (.tcons "cpString" []))))
+#guard !keptUnderMarker (opE "Map.split" (some (splitTy cpHeapTy (.tcons "cpString" []))))
+
+end Strata.Test.StringsToSmtRequired

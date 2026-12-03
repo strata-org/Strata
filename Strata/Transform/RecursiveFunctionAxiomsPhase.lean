@@ -41,13 +41,22 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                        .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                       .exitsCovered, .armsHaveObligations]
+                       .exitsCovered, .armsHaveObligations, .closedFunctionBodies,
+                       .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                       .triggerOpsInTriggers]
   -- `typeAnnotated`: each generated axiom is a function's body applied to a constructor and
   -- folded by the partial evaluator, so its proof needs the evaluator to keep annotations,
   -- which nothing proves yet. Believed true: the axioms are built from annotated bodies and
   -- from constructors annotated at the `@[cases]` parameter's datatype instance, and the
   -- encoder, which rejects an unannotated operator, accepts them on every program the tests run.
-  unproved := factSet![.typeAnnotated]
+  -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+  -- `opsCoreOrMonotyped`, `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are
+  -- declared, not proved. Believed true: it adds axioms only, each a function's body applied to
+  -- a constructor annotated at the `@[cases]` parameter's datatype instance and folded, with the
+  -- constructor's fields quantified at their types at that instance; it builds no trigger.
+  unproved := factSet![.typeAnnotated, .closedFunctionBodies, .groundFunctionBodies,
+                       .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                       .triggerOpsInTriggers]
   preserves_ok := by
     intro f hf hu _ _ _ hp _ _ _ hrun
     refine Core.recursiveAxioms_keeps ?_ hrun hp

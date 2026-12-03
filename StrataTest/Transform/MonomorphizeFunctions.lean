@@ -1748,7 +1748,7 @@ establishes: a pipeline that runs it before `genOpaqueTypeParams` does not compo
 `noPolymorphicProcedures` is asserted. -/
 
 /--
-info: phase #3 `monomorphizeFunctions` requires `noPolymorphicLemmas` but preceding phases only guarantee `wellFormedCalls, noPolymorphicProcedures, typeAnnotated, exitsCovered` — phase #4 `genOpaqueTypeParams` later in this pipeline establishes it, so it may be ordered too late
+info: phase #3 `monomorphizeFunctions` requires `noPolymorphicLemmas` but preceding phases only guarantee `wellFormedCalls, noPolymorphicProcedures, typeAnnotated, exitsCovered, opsResolved, closedFunctionBodies, typesWellKinded, typesWellKindedAtDeclared, triggerOpsInTriggers` — phase #4 `genOpaqueTypeParams` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval match Core.assertPhaseFor (Core.assertPhaseName .noPolymorphicProcedures) with

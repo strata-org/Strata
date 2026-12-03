@@ -776,12 +776,20 @@ def Core.commonSubexprElimPhase (minTreeSize : Option Nat := none) : Core.Pipeli
     -- must already have been checked where they were: `noPrecondsFromFuncs`.
     (requires := factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
                         .noPrecondsFromFuncs, .typeAnnotated, .noInits])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+    -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are declared, not proved,
+    -- like every fact of this phase (`unproved` is all of them). Believed true: it rewrites
+    -- structured procedure bodies only, leaving functions as they are, and the variables it
+    -- introduces take the annotated types of the subexpressions they name, which keep their
+    -- operators; it builds no trigger.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
                          .hasObligationForm, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
   { phase with spelling := match minTreeSize with
       | none => "commonSubexprElim"
       | some n => s!"commonSubexprElim:minTreeSize={n}" }

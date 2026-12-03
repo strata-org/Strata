@@ -26,6 +26,7 @@ import Strata.Transform.PrecondElim
 import Strata.Transform.SeqTotalize
 import Strata.Transform.GenOpaqueTypeParams
 import Strata.Transform.MonomorphizeFunctions
+import Strata.Transform.StringsToSmt
 import Strata.Transform.NondetElim
 import Strata.Transform.BetaReduce
 import Strata.Transform.LambdaLift
@@ -243,6 +244,23 @@ def Core.passGenOpaqueTypeParams : Core.PipelinePhase :=
 /-- Replace polymorphic functions with instances at the types used. -/
 def Core.passMonomorphizeFunctions : Core.PipelinePhase :=
   Core.segmentInnerCexLink _root_.Core.monomorphizeFunctionsPipelinePhase
+
+/-- Write every string of a carrier other than SMT-LIB's as an SMT-LIB string
+    (`Core.stringsToSmtPipelinePhase`), the last phase of every default order. Its soundness
+    theorem, that a pass with the phase implies the source obligation holds, is not proved yet,
+    and the facts it requires are declared, not checked, by the phases before it. -/
+def Core.passStringsToSmt : Core.PipelinePhase :=
+  Core.stringsToSmtCexLink Core.stringsToSmtPipelinePhase
+
+/-- `phases` with `passStringsToSmt` appended: it runs last, right before the verification back
+    end, so that no phase rewrites the SMT-LIB strings it writes or reads the terms it keeps
+    under its fail-closed marker (`validatePipelineFromRepairing` moves it last in any order).
+    Refused when `phases` has no `monomorphizeFunctions`, whose facts the phase requires. -/
+def Core.withStringsToSmt (phases : List Core.PipelinePhase) :
+    Except String (List Core.PipelinePhase) :=
+  if phases.any (·.phase.name == Core.passMonomorphizeFunctions.phase.name) then
+    .ok (phases.filter (·.phase.name != Core.passStringsToSmt.phase.name) ++ [Core.passStringsToSmt])
+  else .error "withStringsToSmt: the phases have no monomorphizeFunctions, whose facts stringsToSmt requires"
 
 /-- Partially evaluate the program: fold constants, substitute known values, expand calls
     whose expansion cannot compound, and drop definitions nothing reads. -/
@@ -510,13 +528,30 @@ def Core.remonomorphizeAfterTermCheck (entryFacts : Core.ProgramFactSet)
         (names[j - 1]!, phases.take j ++ Core.passMonomorphizeFunctions :: phases.drop j)
     else []
 
-/-- Like `validatePipelineFromExact`, but where `phases` does not validate because
-    `noPolymorphicFunctions` holds before `termCheck` and nothing establishes it again after,
+/-- `phases` with `stringsToSmt` moved last when a phase follows it, and a warning saying so.
+    The phase runs right before the verification back end: a later phase could rewrite the
+    SMT-LIB strings it writes, or the terms it keeps under its fail-closed marker (simplification
+    folding two markers into one equality, say). The order is repaired rather than refused. -/
+def Core.stringsToSmtLast (phases : List Core.PipelinePhase) :
+    List Core.PipelinePhase × List String :=
+  let isS (p : Core.PipelinePhase) := p.phase.name == Core.passStringsToSmt.phase.name
+  match phases.find? isS with
+  | some s =>
+    if (phases.getLast?.map isS) == some true && phases.countP isS == 1 then (phases, [])
+    else
+      let rest := phases.filter (!isS ·)
+      (rest ++ [s], [s!"Warning: moved phase `{Core.phaseName s}` to the end of the order, after \
+        `{(rest.getLast?.map Core.phaseName).getD ""}`: it runs right before the verification back end, \
+        so that no phase rewrites the SMT-LIB strings it writes."])
+  | none => (phases, [])
+
+/-- `validatePipelineFromExact`, repairing an order that does not validate because
+    `noPolymorphicFunctions` holds before `termCheck` and nothing establishes it again after:
     validate it with `monomorphizeFunctions` run at the earliest position after `termCheck`
     where it validates (`remonomorphizeAfterTermCheck`), and return a warning saying so. The
     order is repaired rather than refused because it relied only on `termCheck` keeping
     `noPolymorphicFunctions`, which `monomorphizeFunctions` restores. -/
-def Core.validatePipelineFromRepairing (entryFacts : Core.ProgramFactSet)
+def Core.validatePipelineFromRepairingMono (entryFacts : Core.ProgramFactSet)
     (phases : List Core.PipelinePhase) :
     Except String (Core.ValidatedPipeline entryFacts × List String) :=
   match Core.validatePipelineFromExact entryFacts phases with
@@ -535,6 +570,30 @@ def Core.validatePipelineFromRepairing (entryFacts : Core.ProgramFactSet)
         `{Core.phaseName Core.passTermCheck}` declares polymorphic rank functions, which a \
         later phase needs specialized."])
 
+/-- Like `validatePipelineFromExact`, but repairing three kinds of order it refuses, with a
+    warning for each repair: `stringsToSmt` is moved last when a phase follows it
+    (`stringsToSmtLast`), `monomorphizeFunctions` is inserted after `termCheck` when a later phase
+    needs it (`validatePipelineFromRepairingMono`), and `stringsToSmt` is removed when the other
+    phases do not keep what it requires (the order then validates as without it). -/
+def Core.validatePipelineFromRepairing (entryFacts : Core.ProgramFactSet)
+    (phases : List Core.PipelinePhase) :
+    Except String (Core.ValidatedPipeline entryFacts × List String) := do
+  let (phases, moved) := Core.stringsToSmtLast phases
+  match Core.validatePipelineFromRepairingMono entryFacts phases with
+  | .ok (vp, ws) => return (vp, moved ++ ws)
+  | .error e =>
+    -- An order whose other phases do not keep what `stringsToSmt` requires runs without it, with
+    -- a warning: the SMT encoder then refuses each obligation over a string of another carrier,
+    -- as when no order ran the phase, and every other obligation keeps its verdict.
+    let isS (p : Core.PipelinePhase) := p.phase.name == Core.passStringsToSmt.phase.name
+    if !phases.any isS then throw e
+    let rest := phases.filter (!isS ·)
+    match Core.validatePipelineFromRepairingMono entryFacts rest with
+    | .ok (vp, ws) =>
+      return (vp, moved ++ ws ++ [s!"Warning: removed phase `{Core.phaseName Core.passStringsToSmt}`: \
+        {e}. Obligations over a string type other than SMT-LIB's get an SMT encoding error."])
+    | .error _ => throw e
+
 /-- `validatePipelineFromRepairing` for a phase list that assumes nothing about its input. -/
 def Core.validatePipelineRepairing (phases : List Core.PipelinePhase) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty × List String) :=
@@ -543,8 +602,8 @@ def Core.validatePipelineRepairing (phases : List Core.PipelinePhase) :
 /-- Validate a phase list against facts `entryFacts` assumed to hold on the input program,
     both that its phases compose and that what they establish covers what the verification
     back end requires of the program they produce. It may insert `monomorphizeFunctions` after
-    `termCheck`, as `validatePipelineFromRepairing` does, without a warning; the pipeline's
-    `phases` show the phase inserted. Use `validatePipelineFromExact` to validate the order
+    `termCheck` and move `stringsToSmt` last, as `validatePipelineFromRepairing` does, without a
+    warning; the pipeline's `phases` show the order run. Use `validatePipelineFromExact` to validate the order
     exactly as given, or `validatePipelineFromRepairing` to get the warning. The
     result is indexed by `entryFacts`, so `verifyProgram` will require a proof that they hold
     of the program verified. This is the API-only path a Lean front end uses to skip phases

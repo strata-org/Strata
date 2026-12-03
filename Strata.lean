@@ -141,6 +141,9 @@ import Strata.Transform.Simplify.OutputGate
 import Strata.Transform.Simplify.EvalSoundFold
 import Strata.Transform.SimplifyCorrect
 import Strata.Transform.RecursiveFunctionAxioms
+import Strata.Transform.StringsToSmt
+import Strata.Transform.StringsToSmtNames
+import Strata.Transform.StringsToSmtProps
 import Strata.Transform.SpecHoareConnection
 import Strata.Transform.CoreSpecHoareConnection
 import Strata.Transform.StructuredToUnstructured

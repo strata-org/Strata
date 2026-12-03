@@ -9,6 +9,8 @@ public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.Simplify
 public import Strata.Transform.ContextualRewrite.Rules
 public import Strata.DL.Imperative.CFGDominators
+public import Strata.Transform.FuncsUnchanged
+import all Strata.Transform.CoreTransform
 
 /-! # Contextual rewriting
 
@@ -566,6 +568,41 @@ def rewriteProgram (env : Env Theories) (p : Program) : WalkM Program := do
     return (d' :: acc, fs')
   return { p with decls := ds.reverse }
 
+-- The theorems that the phase keeps the program's functions stay beside the phase rather than
+-- in a properties file: its contract (`preserves_ok`) is proved with them, in this file.
+/-- `rewriteDecl` keeps a declaration's functions: it rewrites procedures and lemmas only. -/
+private theorem rewriteDecl_funcs (env : Env Theories) (fs : Facts) (d : Decl) (c : Counts) :
+    (((rewriteDecl env fs d).run c).1.1).funcs = d.funcs := by
+  cases d <;> first | rfl | (simp only [rewriteDecl]; split <;> rfl)
+
+/-- The declarations `rewriteProgram`'s fold accumulates are those it started with and the
+    rewritten ones, each with the functions of a declaration of the list it folds over. -/
+private theorem rewriteFold_funcs (env : Env Theories) (ds : List Decl) (acc : List Decl) (fs : Facts)
+    (c : Counts) :
+    ∀ d' ∈ ((ds.foldlM (init := (acc, fs)) fun (acc, fs) d => do
+        let (d', fs') ← rewriteDecl env fs d
+        return (d' :: acc, fs')).run c).1.1,
+      d' ∈ acc ∨ ∃ d ∈ ds, d'.funcs = d.funcs := by
+  induction ds generalizing acc fs c with
+  | nil => intro d' hd'; exact .inl hd'
+  | cons d ds ih =>
+    intro d' hd'
+    simp only [List.foldlM_cons, StateT.run, bind, StateT.bind, pure, StateT.pure] at hd'
+    rcases ih _ _ _ d' hd' with hacc | ⟨e, he, heq⟩
+    · rcases List.mem_cons.mp hacc with rfl | hacc
+      · exact .inr ⟨d, List.mem_cons_self .., rewriteDecl_funcs env fs d c⟩
+      · exact .inl hacc
+    · exact .inr ⟨e, List.mem_cons_of_mem _ he, heq⟩
+
+/-- `rewriteProgram` keeps the program's functions. -/
+private theorem rewriteProgram_funcs (env : Env Theories) (p : Program) (c : Counts) :
+    ∀ d' ∈ ((rewriteProgram env p).run c).1.decls, ∃ d ∈ p.decls, d'.funcs = d.funcs := by
+  intro d' hd'
+  simp only [rewriteProgram, StateT.run, bind, StateT.bind, pure, StateT.pure] at hd'
+  rcases rewriteFold_funcs env p.decls [] Facts.empty c d' (List.mem_reverse.mp hd') with h | h
+  · simp at h
+  · exact h
+
 /-- The datatypes `p` declares. -/
 def programDatatypes (p : Program) : List (LDatatype Unit) :=
   p.decls.flatMap fun | .type (.data block) _ => block | _ => []
@@ -600,6 +637,21 @@ def runContextualRewrite (p : Program) : Transform.CoreTransformM (Bool × Progr
   let (p', n) := (rewriteProgram env p).run {}
   recordCounts n
   return (n.proved != 0, p')
+
+/-- A successful run of the phase keeps the program's functions. -/
+private theorem runContextualRewrite_funcs {p p' : Program} {s s' : Transform.CoreTransformState}
+    {b : Bool} (h : (runContextualRewrite p).run s = (.ok (b, p'), s')) :
+    ∀ d' ∈ p'.decls, ∀ g ∈ d'.funcs, ∃ d ∈ p.decls, g ∈ d.funcs := by
+  refine funcs_subset_of_funcs_eq ?_
+  unfold runContextualRewrite at h
+  rcases he : (Env.ofProgram p).run s with ⟨_ | env, σ⟩ <;>
+    simp_all only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure,
+      StateT.bind, ExceptT.bindCont, StateT.pure]
+  · cases h
+  · rcases hr : (recordCounts ((rewriteProgram env p).run {}).2).run σ with ⟨_ | u, σ'⟩ <;>
+      simp_all only [ExceptT.run]
+    all_goals (try obtain ⟨⟨-, rfl⟩, -⟩ := h)
+    all_goals exact rewriteProgram_funcs env p {}
 
 end -- public section
 
@@ -640,6 +692,7 @@ public section
       unchanged;
     * `hasObligationForm`, `treeForm`, `exitsCovered`, `armsHaveObligations`: each statement
       keeps its kind and place, and an `assert` stays an `assert`.
+    * `onlySmtStrings`: the constant `true` writes no string type, constant or operator.
 
     On a path whose assumptions the engine finds contradictory, every goal becomes `true`. In
     deductive mode the solver finds such a goal valid too, so the reported result is the same.
@@ -650,7 +703,7 @@ public section
     reaches. -/
 def Core.contextualRewritePhase : Core.PipelinePhase :=
   -- It only rewrites goals and generates no names, so it keeps the recorded `$__` prefixes.
-  Core.modelPreservingPipelinePhase "contextualRewrite" (maintainsIdentPrefixes := true)
+  { Core.modelPreservingPipelinePhase "contextualRewrite" (maintainsIdentPrefixes := true)
     Core.ContextualRewrite.runContextualRewrite
     (requires := factSet![.noCalls, .noPrecondsFromFuncs, .typeAnnotated])
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
@@ -660,6 +713,25 @@ def Core.contextualRewritePhase : Core.PipelinePhase :=
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated,
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
-                         .noCFGCycles])
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                         .triggerOpsInTriggers])
+    with
+    transform := Core.ContextualRewrite.runContextualRewrite
+    -- `closedFunctionBodies`, `groundFunctionBodies`: proved, since functions are unchanged
+    -- (`runContextualRewrite_funcs`). `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+    -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are not proved, like the
+    -- phase's other facts. Believed true: it replaces goals by the constant `true`, which writes
+    -- no type, operator or trigger, and keeps every other expression.
+    establishes := factSet![]
+    unproved := Core.funcsOnlyProved
+    establishes_ok := by
+      intro _ _ _ _ _ _ _ f hf
+      exact absurd hf (by cases f <;> decide)
+    preserves_ok := by
+      intro f _ hu p s _ hp b p' s' hrun
+      exact Core.ProgramFact.holds_of_funcs_subset
+        (Core.readsOnlyFunctions_of_not_mem_funcsOnlyProved hu)
+        (Core.ContextualRewrite.runContextualRewrite_funcs hrun) hp }
 
 end

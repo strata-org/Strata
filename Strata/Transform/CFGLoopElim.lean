@@ -460,7 +460,10 @@ def cfgLoopElimPipelinePhase : PipelinePhase where
                         .noLoopInvariants, .noLoopMeasures, .uniqueInits,
                         .loopBodyNoInits, .noPrecondsFromFuncs, .noNondetGuards,
                         .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
-                        .noPolymorphicFunctions, .typeAnnotated, .exitsCovered]
+                        .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
+                        .opsResolved, .closedFunctionBodies,
+                        .typesWellKinded, .typesWellKindedAtDeclared,
+                        .triggerOpsInTriggers]
 
 end -- public section
 

@@ -170,7 +170,7 @@ private def defaultNames := phaseNames
   "genOpaqueTypeParams", "monomorphizeFunctions", "simplify",
   "nondetElim",
   "declObligations", "wp", "ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift",
-  "separateVarNames"]
+  "separateVarNames", "stringsToSmt"]
 
 -- Targeted verification contributes both procedure-filter executions.
 #guard (phaseNames { VerifyOptions.default with proceduresToVerify := some ["p"] }).count
@@ -238,10 +238,12 @@ private def endToEndCex (F : @Lambda.Factory CoreLParams) : CexA Expression Comm
     store := .ofStore fun _ => none, factory := F }
   oracle := [] }
 
--- Running the default pipeline on `endToEndProgram` records a link for each of the 20
+-- Running the default pipeline on `endToEndProgram` records a link for each of the 22
 -- phases; composing them for the target `t`, which the destination statement does not
 -- fail, gives the empty outcome.
-/-- info: (21, true) -/
+/--
+info: (22, true)
+-/
 #guard_msgs in
 #eval do
   let (_, F, links) ← runEndToEnd

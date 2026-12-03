@@ -107,7 +107,8 @@ end Core.SeqTotalize
     only `PrecondElim` establishes, so the bounds obligations are in place before the
     checked forms disappear; `noPrecondsFromFuncs` alone would let an order that asserts
     it and runs `PrecondElim` later drop them. It preserves every other fact, since
-    renaming an operator changes no statement, binder or redex. -/
+    renaming an operator changes no statement, binder or redex, and no free variable, type or
+    trigger. -/
 def Core.seqTotalizePipelinePhase : Core.PipelinePhase :=
   -- Renaming an operator introduces no `$__` name, so the recorded prefixes stay accurate.
   Core.modelPreservingPipelinePhase "seqTotalize" (maintainsIdentPrefixes := true)
@@ -120,7 +121,8 @@ def Core.seqTotalizePipelinePhase : Core.PipelinePhase :=
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated,
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
-                         .noCFGCycles])
+                         .noCFGCycles, .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     Core.SeqTotalize.totalizeProgram
 
 end -- public section

@@ -39,8 +39,25 @@ def typeCheckPipelinePhase
   -- constructor an expression is, so a redex-free program stays redex-free.
   -- It rejects an `exit` whose label names no enclosing block, so every body of
   -- its output has its exits covered.
+  -- It checks a function's body in the context of its inputs, annotating every free variable
+  -- with its input's type, and annotates every free variable of an axiom, so the bodies are
+  -- closed (`closedFunctionBodies`). It checks each declaration in the context of the factory
+  -- and the declarations before it, annotating every operator with an instance of its
+  -- signature, so the operators resolve (`opsResolved`) when that factory is `Core.Factory`
+  -- and the program's own declarations: when it is given no factory and no extra functions.
+  -- It resolves every type against the types it registers, which refuses a constructor applied
+  -- at another arity, so the types the program writes are well kinded (`typesWellKinded`,
+  -- declared). The operators that build triggers come only from a quantifier's trigger syntax,
+  -- so they occur only in triggers (`triggerOpsInTriggers`, declared).
   modelPreservingPipelinePhase "typeCheck" (maintainsIdentPrefixes := true)
-    (establishes := factSet![.wellFormedCalls, .typeAnnotated, .exitsCovered])
+    (establishes :=
+      if factory.isNone && moreFns.toArray.isEmpty then
+        factSet![.wellFormedCalls, .typeAnnotated, .exitsCovered, .opsResolved,
+                 .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
+                 .triggerOpsInTriggers]
+      else factSet![.wellFormedCalls, .typeAnnotated, .exitsCovered, .closedFunctionBodies,
+                    .typesWellKinded, .typesWellKindedAtDeclared,
+                    .triggerOpsInTriggers])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,

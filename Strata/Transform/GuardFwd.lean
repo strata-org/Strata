@@ -373,13 +373,22 @@ end GuardFwd
 /-- The facts every pass of the rewrite loop of `--vcgen wp` keeps, and so the loop: those of an
     obligation program other than `noBetaRedexes`, which the inlining at the loop's
     normalization and the constructor fold can break by turning an applied conditional whose
-    arms are functions into an applied arm.  A pass that also keeps `noBetaRedexes` adds it. -/
+    arms are functions into an applied arm.  A pass that also keeps `noBetaRedexes` adds it.
+
+    `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped` and
+    `triggerOpsInTriggers`, which `stringsToSmt` requires after the loop, are declared, not
+    proved, like every fact of these passes (`unproved` is all of them). Believed true: the
+    passes rewrite the obligation procedures' expressions with subterms of their input,
+    constants they fold and constructor applications at the instances the program uses, and
+    the inlining of single-use definitions and erasure of unread ones keep each function as it
+    is; no pass builds a trigger. -/
 @[expose] def obligationRewritePreserves : ProgramFactSet :=
   factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
     .staticSingleAssignment, .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
-    .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
-    .noPolymorphicFunctions, .typeAnnotated,
-    .noInits, .treeForm, .exitsCovered, .armsHaveObligations]
+    .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions, .typeAnnotated,
+    .noInits, .treeForm, .exitsCovered, .armsHaveObligations, .onlySmtStrings,
+    .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+    .triggerOpsInTriggers]
 
 /-- The guard-forwarding pipeline phase: rewrites the `init` right-hand sides and the `assume`
     conditions of each procedure body under the guards known at each position, and the

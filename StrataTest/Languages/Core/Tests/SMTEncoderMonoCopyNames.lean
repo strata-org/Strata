@@ -236,11 +236,12 @@ procedure P()
 };
 #end
 
-/-- The default order without monomorphization, then unrolling, as the unrolling tests run it. -/
+/-- The default order without monomorphization, then unrolling, as the unrolling tests run it:
+    `stringsToSmt`, which runs last, is left out, as no phase may follow it. -/
 private def unrollingWithoutMono : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
   (Core.ValidatedPipeline.ofList
     (replaceMono ((Core.corePipelinePhases Core.VerifyOptions.quiet).filter
-        fun p => p.phase.name != "commonSubexprElim") assertNoPoly
+        fun p => p.phase.name != "commonSubexprElim" && p.phase.name != "stringsToSmt") assertNoPoly
       ++ [Core.passFunctionInlining, Core.passBetaReduce, Core.passUnrollBoundedQuantifiers,
           Core.passLambdaLift])
     ).toOption

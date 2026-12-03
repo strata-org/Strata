@@ -14,6 +14,7 @@ import all Strata.DL.Imperative.Stmt
 public import Strata.Pipeline.FactSet
 public import Strata.Languages.Core.NameMangling
 public import Strata.Languages.Core.ShadowingBinders
+public import Strata.Languages.Core.OnlySmtStrings
 
 /-! # Program facts
 
@@ -255,6 +256,200 @@ inductive ProgramFact where
       Functions registered only in the pipeline's factory are outside the program, so the fact
       does not cover them; the phase renames variables named like those too. -/
   | varsNotFunctions
+  /-- Every string of the program is an SMT-LIB string (`Program.onlySmtStrings`): no type,
+      constant or operator mentions the code-point, UTF-16, byte or 32-bit unit strings, outside
+      the arguments of the marker `StringsToSmt.FailClosed`, which the SMT encoder refuses.
+      `stringsToSmt` writes those strings as SMT-LIB strings but does not establish the fact: it
+      keeps a declaration it cannot translate as it is. The back end does not require it, as it
+      does not require `varsNotFunctions`: the SMT encoder refuses the other strings per
+      obligation. -/
+  | onlySmtStrings
+  /-- Every annotated operator of a procedure or a function resolves
+      (`Program.OpsResolved`): an occurrence `.op o (some ty)` in a procedure (its body and its
+      contract) names a function of the factory before the procedure
+      (`Program.factoryBeforeProcedure`), and one in a function's body, measure or axioms a
+      function of `Core.Factory` extended with the declarations before the function and with its
+      own declaration (its recursive block included); `ty` is an instance of that function's
+      signature. No executable check (`check?` is `none`). Established by `typeCheck` when it is
+      given no factory and no extra functions: it checks each declaration in the context of
+      `Core.Factory` and the declarations before it (a function's recursive block included), and
+      annotates each operator with an instance of its signature.
+
+      The phases that preserve it are those that leave the program's functions as they are and put
+      into procedures only operators that resolve there: `filterProcedures` (it removes procedures
+      and lemmas), `cfgLoopElim`, `insertLoopInvariantAsserts` and `loopElim` (their own operators
+      are Core's Boolean ones, at their signatures), `precondElim` (it inserts into a procedure the
+      precondition, at the call's instance, of a function the procedure calls, so declared before
+      it, and adds lemmas) and `genOpaqueTypeParams` (it writes an opaque type for a procedure's
+      type parameter, which keeps each annotation an instance, and adds type declarations), and
+      `deadDefElim`, which a test order runs before `stringsToSmt` (it only deletes `init`s).
+      `callElim` and `inlineProcedures` do not: they copy a callee's contract or body into its
+      caller, and the callee may use a function declared after the caller. Nor does `termCheck`,
+      which adds the bodiless functions `D..adtRank` before a recursive block without checking that
+      the program declares no function of that name. Nor does `monomorphizeFunctions`: its copies of
+      `Core.Factory`'s polymorphic functions (`$__mono#Sequence.select#cpString`) go into the
+      runtime factory, not into the program, so they are in no `Program.factoryBeforeProcedure`.
+      Since `monomorphizeFunctions` runs before `stringsToSmt` (`Strata.Core.withStringsToSmt`
+      puts it last), and a front
+      end may give `typeCheck` extra functions, `stringsToSmt` does not require it. -/
+  | opsResolved
+  /-- Every function's body and axioms are closed (`Program.ClosedFunctionBodies`): every
+      free-variable occurrence of a function's body is `(x, some ty)` for an input `(x, ty)` of
+      the function, at that type, and every free variable of a function's axiom is annotated. No
+      executable check (`check?` is `none`). Established by `typeCheck`, which checks a function's
+      body in the context of its inputs only (a Core program declares no global variable) and
+      annotates every free variable, with its input's type in a body. Required by `stringsToSmt`,
+      which reads a function's body as a function of its inputs.
+
+      The phases between `typeCheck` and `stringsToSmt` in the default orders preserve it by
+      construction. Those that add functions: `termCheck` adds the `D..adtRank` functions, without a
+      body or axioms, and only adds lemma names to the functions it checks; `monomorphizeFunctions`
+      replaces a polymorphic function by copies, each the function under one type substitution
+      applied to its inputs, its body and its axioms alike (`LFuncDefined.applyTypeSubst`), and
+      renames operators, which are not free variables. `precondElim` clears the functions'
+      preconditions and adds lemmas. `filterProcedures`, `cfgLoopElim`, `callElim`,
+      `inlineProcedures`, `insertLoopInvariantAsserts`, `loopElim` and `genOpaqueTypeParams` change
+      procedures and lemmas only, and add none but type declarations; so do `deadDefElim`,
+      `equalitySimplification` and `foldAxioms`, which test orders run before `stringsToSmt`
+      (they rewrite procedure bodies, lemmas and top-level axioms). The phases that check a fact
+      change nothing.
+
+      `stringsToSmt` runs last (`Strata.Core.withStringsToSmt`), so the phases after
+      `monomorphizeFunctions` keep the fact too: `nondetElim`, `wp`, `ssa` and
+      `contextualRewrite` prove it, since they leave function declarations as they are
+      (`ProgramFact.holds_of_funcs_subset`); the others declare it, each with its reason
+      beside its contract. -/
+  | closedFunctionBodies
+  /-- No function's signature, and no annotation in its body or axioms, has a type variable
+      (`Program.GroundFunctionBodies`). No executable check (`check?` is `none`). Established by
+      `monomorphizeFunctions`, as `noPolymorphicFunctions` is: it replaces each polymorphic
+      function by its copies at ground instantiations, each the function under the substitution
+      of those types for its type parameters, which are the only type variables `typeCheck` lets
+      a function's signature and annotations mention (it refuses a function typed at a type
+      variable it does not declare). Required by `stringsToSmt`, which writes the types of a
+      function's body as its signature's. `deadDefElim`, `equalitySimplification` and
+      `foldAxioms` preserve it, as they do not change functions.
+
+      The later phases keep it as they keep `closedFunctionBodies` (above). -/
+  | groundFunctionBodies
+  /-- Every type the program writes applies each type constructor at its arity
+      (`Program.TypesWellKinded`): there are arities `ar` that agree with those `typeCheck`
+      registers (`Program.ArityRegisters`: Core's built-in types at theirs, `Core.KnownTypes`,
+      which gives `arrow` and `Map` 2, `Sequence` 1 and the string types 0, each type the
+      program declares at top level at its declared arity, and no name the program does not
+      declare, at top level or in a body, `Program.typeNames`) under which every type of every
+      declaration (`Decl.writtenTypes`) is `LMonoTy.WellKinded`. The written types are a
+      function's signature and the annotations of its body, axioms, preconditions and measure; a
+      procedure's signature, the types of its `init`s and of its calls' type arguments, and the
+      annotations of its contract and body expressions (binders included); the annotations of
+      axioms, lemmas and `distinct` declarations; a synonym's definition and a datatype's field
+      types. A `havoc` writes no type. One `ar` serves the whole program, so every type is
+      used at one arity throughout. No executable check
+      (`check?` is `none`). `stringsToSmt` requires the weaker `typesWellKindedAtDeclared`,
+      which this implies (`Program.TypesWellKindedAtDeclared.of`).
+
+      Established by `typeCheck`, which resolves every type it reads against the types it
+      registers, refusing a constructor applied at another arity or not declared, and builds
+      every annotation it writes from those types. This is declared, not proved: the typing
+      theorems record that the types `typeCheck` resolves are well kinded in the context of their
+      declaration (`signatureWellKinded` of functions and procedures, the types of `init`s and of
+      calls' type arguments, a datatype's `argsWellKinded`; `Lambda.ResolvedTyWF.wellKinded`), but
+      none states `Program.TypesWellKinded` of the program `typeCheck` returns, with one `ar` for
+      all its declarations and the annotations of its expressions included. A program that
+      declares one name, in two bodies or two sibling blocks, as two local types at two arities is
+      accepted by `typeCheck` and does not have the fact.
+
+      Preserved by construction by the phases between `typeCheck` and `stringsToSmt` in the
+      default orders (the default, `wp` and `symexec` orders, the `uwp`/`usp` order, and the order
+      of a Python front end that splices `inlineProcedures` after `assertNoCFGBodies`), with the
+      same `ar` unless said otherwise. Those that write
+      types: `termCheck` adds the functions `D..adtRank : D a₁ … aₖ -> int`, for a datatype `D`
+      declared with the `k` parameters `aᵢ`, with axioms over `D`'s constructors at their types,
+      and applies them at instances of `D` it reads off annotations; `callElim` declares the
+      temporaries of a call at the callee's parameter types under the call's type instance, and
+      copies the callee's contract under the same instance (a well-kinded type with well-kinded
+      types substituted for its type variables is well kinded); `insertLoopInvariantAsserts`
+      declares a measure's snapshot at `int`; `monomorphizeFunctions` replaces a polymorphic
+      function by copies under substitutions of types it reads off annotations, and renames
+      operators; `precondElim` writes expressions the program has, at a call's type instance,
+      into procedures and lemmas. `callElim` (for a type parameter a call does not fix),
+      `genOpaqueTypeParams` (for each type parameter of a procedure or lemma, and each type
+      variable left in a lemma) and `inlineProcedures` declare, at top level, types without
+      parameters and write them in place of type variables: their names avoid every type name
+      the program declares (`Program.typeNames`, the types bodies declare included), so no type
+      the program writes mentions them, and `ar` extended with them at `0` agrees with the
+      registrations of the output. The others write no type: `filterProcedures` removes
+      procedures and lemmas, `cfgLoopElim` and `loopElim` add `havoc`s and the program's
+      invariants as `assert`s and `assume`s, and `assertNoCFGBodies` changes nothing. Outside
+      the registered orders, `betaReduce`, which a test runs after `callElim` in the `usp`
+      order, only contracts lambda applications, whose annotations are among the redex's; and
+      `deadDefElim`, `equalitySimplification` and `foldAxioms` write the program's terms and
+      annotations, or a function body's at an instance an axiom's annotations give.
+
+      The phases after `monomorphizeFunctions` do not claim it: `stringsToSmt`, which runs after
+      them, requires the weaker `typesWellKindedAtDeclared`, which they declare. -/
+  | typesWellKinded
+  /-- Every type the program writes is well kinded at the arities of the built-in types and of
+      the types the program declares at top level (`Program.TypesWellKindedAtDeclared`): there
+      are arities `ar` that give Core's built-in types (`Core.KnownTypes`) and each type the
+      program declares at top level their arities, under which every type of every declaration
+      (`Decl.writtenTypes`) is `LMonoTy.WellKinded`. Any other name, a type a body declares, is
+      at one arity throughout, since `ar` is one function, but need not be declared anywhere.
+      It is `typesWellKinded` without that requirement (`Program.TypesWellKindedAtDeclared.of`),
+      which is what `stringsToSmt`'s translation reads: the arities of `Map`, `Sequence`,
+      `arrow` and the string types, and of the program's datatypes. No executable check
+      (`check?` is `none`). Required by `stringsToSmt` in place of `typesWellKinded`.
+
+      The weaker form exists because the VC generators (`wp`, `symbolicEval`, `symExec`,
+      `passiveVC`) drop a procedure's local type declaration (`type T;`) while keeping its
+      variables of type `T`: their output names a type it does not declare, so it no longer has
+      `typesWellKinded`, but it keeps this fact, `T` being at the one arity the body used it at.
+      Every phase from `typeCheck` to `monomorphizeFunctions` that keeps `typesWellKinded`
+      declares this fact beside it; `stringsToSmt` runs last (`Strata.Core.withStringsToSmt`),
+      and the phases after `monomorphizeFunctions` declare only this one, each with its reason
+      beside its contract. -/
+  | typesWellKindedAtDeclared
+  /-- Every operator is a `Core.Factory` function, or a function a datatype of the program
+      generates, at an instance of its signature, or is used at one type
+      (`Program.OpsCoreOrMonotyped`): each annotated operator occurrence `.op o (some ty)` of the
+      program (`Program.opOccurrences`: in a procedure's contract and body, a function's body,
+      axioms, preconditions and measure, an axiom, a lemma and a `distinct` declaration) either
+      resolves in `Core.Factory` extended with the constructors, testers, destructors and
+      eliminators of the program's datatypes (`OpResolves p.datatypeFactory o ty`), or `o` names
+      no function of that factory and every occurrence of `o` in the program carries `ty`. The
+      datatype functions are included because
+      `monomorphizeFunctions` leaves a polymorphic datatype polymorphic: `Option`'s `Some` is
+      used at many instances. No executable check (`check?` is `none`). Required by
+      `stringsToSmt`, which writes an operator at the translation of its annotation: an instance
+      of a signature stays an instance of the translated signature, and an operator of one type
+      gets one translated type (the program's functions, those a front end gives `typeCheck`,
+      `moreFns`, and the copies `monomorphizeFunctions` made).
+
+      Established by `monomorphizeFunctions`, declared, not proved: type checking gives each
+      user function one declared type, and monomorphization gives each instance its own name, so
+      after monomorphization every operator occurrence is an instance of a `Core.Factory`
+      signature, or of the signature of a function a datatype generates, or its name occurs at
+      one annotation. `stringsToSmt` runs last (`Strata.Core.withStringsToSmt`), so the phases
+      after `monomorphizeFunctions` keep the fact too, each declaring it with its reason beside
+      its contract. -/
+  | opsCoreOrMonotyped
+  /-- The operators that build a quantifier's triggers occur only in triggers
+      (`Program.TriggerOpsInTriggers`): `Triggers.empty`, `Triggers.addGroup`,
+      `TriggerGroup.empty` and `TriggerGroup.addTrigger` (`triggerOpNames`) occur in no expression
+      of the program (`Decl.allExprs`) outside the trigger argument of a quantifier. No executable
+      check (`check?` is `none`). Required by `stringsToSmt`: triggers denote nothing, so the phase
+      need not relate a trigger to its translation, but `TriggerGroup.addTrigger : a ->
+      TriggerGroup -> TriggerGroup` is polymorphic, and its instances at `cpString` and at
+      `u8String`, which a model of the source may read differently, become one function at
+      `string` in the target.
+
+      Established by `typeCheck`, declared, not proved: the only syntax that produces these
+      operators is a quantifier's trigger, and no front end writes them elsewhere
+      (`Program.triggerOpsInTriggersB` decides it, for measurements). Preserved,
+      declared, by the phases between `typeCheck` and `stringsToSmt`, which runs last
+      (`Strata.Core.withStringsToSmt`), none of which builds a trigger operator outside a
+      trigger. -/
+  | triggerOpsInTriggers
   deriving DecidableEq, Repr
 
 /-! ### Adding a fact
@@ -383,6 +578,220 @@ open Lambda
 
 end MonomorphizeFunctions
 
+/-! ### Operators, free variables and types of functions -/
+
+/-- The factory a declaration at position `k` of `p` is checked in, before its own functions are
+    added: `Core.Factory` extended with the declarations before it (`Decl.addToRuntimeFactory`). -/
+@[expose] def Program.factoryBeforeDecl (p : Program) (k : Nat) : Lambda.Factory CoreLParams :=
+  (p.decls.take k).foldl Decl.addToRuntimeFactory Core.Factory
+
+/-- The operator `o`, at the annotation `ty`, resolves in `F`: it names a function of `F`, and
+    `ty` is an instance of that function's signature. -/
+@[expose] def OpResolves (F : Lambda.Factory CoreLParams) (o : String) (ty : Lambda.LMonoTy) :
+    Prop :=
+  ∃ f, F.get? o = some f ∧ ∃ S, ty = f.instTy S
+
+/-- **Every annotated operator resolves** (`ProgramFact.opsResolved`): an operator of a
+    procedure, in its body or its contract, in the factory before the procedure; one of a
+    function's body, axioms, preconditions or measure (`LFunc.exprs`) in `Core.Factory` with the
+    declarations before the function and its own declaration (its recursive block included). -/
+@[expose] def Program.OpsResolved (p : Program) : Prop :=
+  ∀ (k : Nat) (d : Decl), p.decls[k]? = some d →
+    (∀ (q : Procedure) (md : Imperative.MetaData Expression), d = .proc q md →
+      ∀ e ∈ Statements.allExprs d.statements ++ d.ownExprs, ∀ a ∈ e.opAnnots,
+        OpResolves (p.factoryBeforeProcedure q.header.name.name) a.1.name a.2) ∧
+    (∀ f ∈ d.funcs, ∀ e ∈ f.exprs, ∀ a ∈ e.opAnnots,
+      OpResolves (d.addToRuntimeFactory (p.factoryBeforeDecl k)) a.1.name a.2)
+
+/-- `f`'s body is closed and its axioms annotated: every free-variable occurrence of the body is
+    `(x, some ty)` for an input `(x, ty)` of `f`, and every free variable of an axiom carries a
+    type. -/
+@[expose] def Function.BodyClosed (f : Function) : Prop :=
+  (∀ e ∈ f.body.toList, ∀ (x : Expression.Ident) (ty? : Option Lambda.LMonoTy),
+    (x, ty?) ∈ Lambda.LExpr.freeVars e → ∃ ty, ty? = some ty ∧ (x, ty) ∈ f.inputs.toList) ∧
+  (∀ ax ∈ f.axioms, ∀ (x : Expression.Ident) (ty? : Option Lambda.LMonoTy),
+    (x, ty?) ∈ Lambda.LExpr.freeVars ax → ty?.isSome)
+
+/-- **Every function's body is closed** (`ProgramFact.closedFunctionBodies`). -/
+@[expose] def Program.ClosedFunctionBodies (p : Program) : Prop :=
+  ∀ d ∈ p.decls, ∀ f ∈ d.funcs, f.BodyClosed
+
+/-- Every annotation of `e` (of an operator, a free variable, a lambda or a quantifier) has no
+    type variable. -/
+@[expose] def annotsGround : Expression.Expr → Bool
+  | .const _ _ | .bvar _ _ => true
+  | .op _ _ ty | .fvar _ _ ty => ty.all (·.freeVars.isEmpty)
+  | .abs _ _ ty e => ty.all (·.freeVars.isEmpty) && annotsGround e
+  | .quant _ _ _ ty tr e => ty.all (·.freeVars.isEmpty) && annotsGround tr && annotsGround e
+  | .app _ f a => annotsGround f && annotsGround a
+  | .ite _ c t e => annotsGround c && annotsGround t && annotsGround e
+  | .eq _ a b => annotsGround a && annotsGround b
+
+/-- `f`'s input and output types, and the annotations of its body and axioms, have no type
+    variable. -/
+@[expose] def Function.Ground (f : Function) : Prop :=
+  (f.output :: f.inputs.toList.map Prod.snd).all (·.freeVars.isEmpty) = true ∧
+    ∀ e ∈ f.body.toList ++ f.axioms, annotsGround e = true
+
+/-- **Every function is ground** (`ProgramFact.groundFunctionBodies`). -/
+@[expose] def Program.GroundFunctionBodies (p : Program) : Prop :=
+  ∀ d ∈ p.decls, ∀ f ∈ d.funcs, f.Ground
+
+/-! ### Kinds of the types a program writes -/
+
+/-- The type constructors a type declaration declares, with their arities: an abstract type and
+    a synonym with their number of parameters, each datatype of a block with its number of type
+    parameters. -/
+@[expose] def TypeDecl.arities : TypeDecl → List (String × Nat)
+  | .con tc => [(tc.name, tc.params.length)]
+  | .syn ts => [(ts.name, ts.typeArgs.length)]
+  | .data block => block.map fun d => (d.name, d.typeArgs.length)
+
+/-- The type constructors `p` declares at top level, with their arities. -/
+@[expose] def Program.declaredTypeArities (p : Program) : List (String × Nat) :=
+  p.decls.flatMap fun
+    | .type t _ => t.arities
+    | _ => []
+
+/-- **The arities `ar` agree with those `typeCheck` registers**: Core's built-in types at their
+    arities (`Core.KnownTypes`), every type `p` declares at top level at its declared arity, and
+    no other name than a built-in type or a type `p` declares, at top level or in a body
+    (`Program.typeNames`). -/
+@[expose] def Program.ArityRegisters (p : Program) (ar : String → Option Nat) : Prop :=
+  (∀ (n : String) (k : Nat), (Core.KnownTypes : Lambda.KnownTypes)[n]? = some k → ar n = some k) ∧
+    (∀ q ∈ p.declaredTypeArities, ar q.1 = some q.2) ∧
+    ∀ (n : String) (k : Nat), ar n = some k →
+      (Core.KnownTypes : Lambda.KnownTypes)[n]? = some k ∨ n ∈ p.typeNames
+
+/-- The types a function writes: its input and output types, and the annotations of its body,
+    axioms, preconditions and measure (`Lambda.exprAnnotTys`). -/
+@[expose] def Function.writtenTypes (f : Function) : List Lambda.LMonoTy :=
+  f.output :: f.inputs.map Prod.snd ++ f.exprs.flatMap Lambda.exprAnnotTys
+
+/-- The types a procedure writes: its input and output types, and the types of its contract and
+    body (`procCollect`): the annotations of their expressions, the types of `init`s and the type
+    arguments of calls. -/
+@[expose] def Procedure.writtenTypes (q : Procedure) : List Lambda.LMonoTy :=
+  q.header.inputs.map Prod.snd ++ q.header.outputs.map Prod.snd ++
+    procCollect Lambda.exprAnnotTys ([·]) q
+
+/-- The types a declaration writes. -/
+@[expose] def Decl.writtenTypes : Decl → List Lambda.LMonoTy
+  | .func f _ => f.writtenTypes
+  | .recFuncBlock fs _ => fs.flatMap Function.writtenTypes
+  | .proc q _ => q.writtenTypes
+  | .ax a _ => Lambda.exprAnnotTys a.e
+  | .lemma l _ => Lambda.exprAnnotTys l.e
+  | .distinct _ es _ => es.flatMap Lambda.exprAnnotTys
+  | .type (.syn ts) _ => [ts.type]
+  | .type (.data block) _ => block.flatMap fun d => d.constrs.flatMap fun c => c.args.map Prod.snd
+  | .type (.con _) _ => []
+
+/-- **Every type the program writes is well kinded** (`ProgramFact.typesWellKinded`): under
+    arities that agree with those `typeCheck` registers. -/
+@[expose] def Program.TypesWellKinded (p : Program) : Prop :=
+  ∃ ar, p.ArityRegisters ar ∧ ∀ d ∈ p.decls, ∀ ty ∈ d.writtenTypes, Lambda.LMonoTy.WellKinded ar ty
+
+/-- **Every type the program writes is well kinded at the arities of the built-in and declared
+    types** (`ProgramFact.typesWellKindedAtDeclared`): `Program.TypesWellKinded` without the
+    requirement that every name the arities give be a built-in type or one the program
+    declares. -/
+@[expose] def Program.TypesWellKindedAtDeclared (p : Program) : Prop :=
+  ∃ ar : String → Option Nat,
+    (∀ (n : String) (k : Nat), (Core.KnownTypes : Lambda.KnownTypes)[n]? = some k → ar n = some k) ∧
+    (∀ q ∈ p.declaredTypeArities, ar q.1 = some q.2) ∧
+    ∀ d ∈ p.decls, ∀ ty ∈ d.writtenTypes, Lambda.LMonoTy.WellKinded ar ty
+
+/-! ### Operators used at one type -/
+
+/-- The annotated operator occurrences of an expression, by name. -/
+@[expose] def opNameAnnots (e : Expression.Expr) : List (String × Lambda.LMonoTy) :=
+  e.opAnnots.map fun a => (a.1.name, a.2)
+
+/-- The annotated operator occurrences of a declaration, by name: those of a procedure's
+    contract and body, structured or a control flow graph (`procCollect`), and those of the
+    expressions any other declaration carries (`Decl.ownExprs`): a function's body, axioms,
+    preconditions and measure, an axiom, a lemma and a `distinct` declaration. -/
+@[expose] def Decl.opOccurrences : Decl → List (String × Lambda.LMonoTy)
+  | .proc q _ => procCollect opNameAnnots (fun _ => []) q
+  | d => d.ownExprs.flatMap opNameAnnots
+
+/-- The annotated operator occurrences of `p`, by name (`Decl.opOccurrences`). -/
+@[expose] def Program.opOccurrences (p : Program) : List (String × Lambda.LMonoTy) :=
+  p.decls.flatMap Decl.opOccurrences
+
+/-- `Core.Factory` extended with the functions the datatypes of `p` generate (their
+    constructors, testers, destructors and eliminators, `Decl.addToRuntimeFactory`), at the
+    signatures they have for every instance of the datatype's parameters. -/
+@[expose] def Program.datatypeFactory (p : Program) : Lambda.Factory CoreLParams :=
+  (p.decls.filter fun d => d matches .type (.data _) _).foldl Decl.addToRuntimeFactory
+    Core.Factory
+
+/-- **Every operator is an instance of a `Core.Factory` or datatype function, or is used at one
+    type** (`ProgramFact.opsCoreOrMonotyped`): an operator occurrence of `p` at the annotation
+    `ty` resolves at `ty` in `Core.Factory` extended with the functions `p`'s datatypes generate
+    (`Program.datatypeFactory`), or its name is not one of that factory and every occurrence of
+    its name in `p` is at `ty`. -/
+@[expose] def Program.OpsCoreOrMonotyped (p : Program) : Prop :=
+  ∀ (o : String) (ty : Lambda.LMonoTy), (o, ty) ∈ p.opOccurrences →
+    OpResolves p.datatypeFactory o ty ∨
+      (p.datatypeFactory.get? o = none ∧ ∀ ty', (o, ty') ∈ p.opOccurrences → ty' = ty)
+
+/-- Whether the operator `o` at the annotation `ty` resolves in `F`, decided by one-way matching
+    of the signature of `o`'s function against `ty` (`LMonoTy.matchSubst`). `true` implies
+    `OpResolves F o ty` (`opResolves_of_opResolvesB`). -/
+@[expose] def opResolvesB (F : Lambda.Factory CoreLParams) (o : String) (ty : Lambda.LMonoTy) :
+    Bool :=
+  match F.get? o with
+  | some f =>
+    (Lambda.LMonoTy.matchSubst (Lambda.LMonoTy.mkArrow' f.output (f.inputs.map Prod.snd)) ty).isSome
+  | none => false
+
+/-- The operator occurrences of `p` that break `Program.OpsCoreOrMonotyped` as `opResolvesB`
+    decides resolution: an occurrence that does not resolve in `Program.datatypeFactory` and
+    whose name is one of that factory or occurs at another annotation. No violation implies the fact
+    (`Program.opsCoreOrMonotyped_of_violations_nil`). No phase checks the fact; this is what a
+    measurement of it counts. -/
+@[expose] def Program.opsCoreOrMonotypedViolations (p : Program) :
+    List (String × Lambda.LMonoTy) :=
+  let occ := p.opOccurrences
+  occ.filter fun (o, ty) =>
+    !opResolvesB p.datatypeFactory o ty &&
+      ((p.datatypeFactory.get? o).isSome || occ.any fun (o', ty') => o' == o && ty' != ty)
+
+/-! ### Trigger operators only in triggers -/
+
+/-- Every expression of a declaration: those of a procedure body's statements (a control flow
+    graph's are its blocks' commands, `Body.statements`), the contract, a function's body, axioms,
+    preconditions and measure, and a control flow graph's guards and block metadata
+    (`Decl.ownExprs`). -/
+@[expose] def Decl.allExprs (d : Decl) : List Expression.Expr :=
+  Statements.allExprs d.statements ++ d.ownExprs
+
+/-- The operators that build a quantifier's triggers. -/
+@[expose] def triggerOpNames : List String :=
+  ["Triggers.empty", "Triggers.addGroup", "TriggerGroup.empty", "TriggerGroup.addTrigger"]
+
+/-- Whether an operator that builds triggers (`triggerOpNames`) occurs in `e` outside the trigger
+    argument of a quantifier. -/
+@[expose] def triggerOpOutside : Expression.Expr → Bool
+  | .op _ o _ => triggerOpNames.contains o.name
+  | .quant _ _ _ _ _ e => triggerOpOutside e
+  | .abs _ _ _ e => triggerOpOutside e
+  | .app _ f a | .eq _ f a => triggerOpOutside f || triggerOpOutside a
+  | .ite _ c t e => triggerOpOutside c || triggerOpOutside t || triggerOpOutside e
+  | .const .. | .bvar .. | .fvar .. => false
+
+/-- **The operators that build triggers occur only in triggers**
+    (`ProgramFact.triggerOpsInTriggers`). -/
+@[expose] def Program.TriggerOpsInTriggers (p : Program) : Prop :=
+  ∀ d ∈ p.decls, ∀ e ∈ d.allExprs, triggerOpOutside e = false
+
+/-- `Program.TriggerOpsInTriggers`, decided (`Program.triggerOpsInTriggers_iff`). No phase checks
+    the fact; this is what a measurement of it counts. -/
+@[expose] def Program.triggerOpsInTriggersB (p : Program) : Bool :=
+  p.decls.all fun d => d.allExprs.all fun e => !triggerOpOutside e
+
 /-- Short, human-readable name for each fact. Used in diagnostic
     messages produced by the pipeline-composition check and by
     `canon_fact_set`. -/
@@ -413,6 +822,14 @@ def ProgramFact.name : ProgramFact → String
   | .armsHaveObligations => "armsHaveObligations"
   | .noCFGCycles => "noCFGCycles"
   | .varsNotFunctions => "varsNotFunctions"
+  | .onlySmtStrings => "onlySmtStrings"
+  | .opsResolved => "opsResolved"
+  | .closedFunctionBodies => "closedFunctionBodies"
+  | .groundFunctionBodies => "groundFunctionBodies"
+  | .typesWellKinded => "typesWellKinded"
+  | .typesWellKindedAtDeclared => "typesWellKindedAtDeclared"
+  | .opsCoreOrMonotyped => "opsCoreOrMonotyped"
+  | .triggerOpsInTriggers => "triggerOpsInTriggers"
 
 /-- All known facts, in the order that defines canonical form. Verified
     complete by `ProgramFact.all_complete` and duplicate-free by
@@ -426,10 +843,11 @@ def ProgramFact.name : ProgramFact → String
    .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .staticSingleAssignment,
    .noBetaRedexes, .noLambdas, .noPrecondsFromFuncs, .precondObligationsEmitted,
    .noNondetGuards, .hasObligationForm,
-   .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
-   .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm, .exitsCovered,
-   .armsHaveObligations,
-   .noCFGCycles, .varsNotFunctions]
+   .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
+   .typeAnnotated, .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
+   .noCFGCycles, .varsNotFunctions, .onlySmtStrings, .opsResolved, .closedFunctionBodies,
+   .groundFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+   .triggerOpsInTriggers]
 
 /-- `ProgramFact` is a fact vocabulary: a closed enumeration with names, which
     is all the language-neutral pipeline machinery needs of it. Completeness and
@@ -493,13 +911,25 @@ def ProgramFact.noLambdasOffender (p : Program) : Option String :=
       | none => ""
     s!"the lambda `{Program.showLambda e}`{at_}"
 
+/-- The facts the requirements of `stringsToSmt` added. The lemmas that a fact survives dropping
+    declarations (`ProgramFact.holds_of_decls_subset`) do not cover them: `typesWellKinded`,
+    `opsResolved` and `opsCoreOrMonotyped` read the whole program, and no phase that only drops
+    declarations claims the others. -/
+@[expose] def ProgramFact.isStringsToSmtFact : ProgramFact → Bool
+  | .onlySmtStrings | .opsResolved | .closedFunctionBodies | .groundFunctionBodies
+  | .typesWellKinded | .typesWellKindedAtDeclared | .opsCoreOrMonotyped
+  | .triggerOpsInTriggers => true
+  | _ => false
+
 /-- Does `f` read only the program's procedures? Every fact does but those that also read
     functions, axioms or other expressions. Each fact is listed, so a new one has to be
     classified here. -/
 @[expose] def ProgramFact.readsOnlyProcedures : ProgramFact → Bool
   | .noBetaRedexes | .noLambdas | .noPrecondsFromFuncs | .noPolymorphicLemmas
   | .noPolymorphicFunctions
-  | .typeAnnotated | .varsNotFunctions => false
+  | .typeAnnotated | .varsNotFunctions | .onlySmtStrings | .opsResolved
+  | .closedFunctionBodies | .groundFunctionBodies | .typesWellKinded | .typesWellKindedAtDeclared
+  | .opsCoreOrMonotyped | .triggerOpsInTriggers => false
   | .wellFormedCalls | .noCFGBodies | .noCalls | .noLoops | .noLoopInvariants | .noLoopMeasures
   | .uniqueInits | .loopBodyNoInits | .staticSingleAssignment | .noNondetGuards
   | .hasObligationForm | .noProcedureContracts | .noPolymorphicProcedures | .noInits
@@ -703,6 +1133,14 @@ end
   | .armsHaveObligations => some (Program.allStatements Imperative.Block.armsHaveChecks)
   | .noCFGCycles => some Program.noCFGCycles
   | .varsNotFunctions => some Program.varsNotFunctions
+  | .onlySmtStrings => some Program.onlySmtStrings
+  | .opsResolved => none
+  | .closedFunctionBodies => none
+  | .groundFunctionBodies => none
+  | .typesWellKinded => none
+  | .typesWellKindedAtDeclared => none
+  | .opsCoreOrMonotyped => none
+  | .triggerOpsInTriggers => none
 
 /-- What a fact asserts about a program: the `Prop` that a phase claiming
     the fact will have to prove of its output. -/
@@ -746,6 +1184,14 @@ end
     fun p => Program.allStatements Imperative.Block.armsHaveChecks p = true
   | .noCFGCycles => fun p => Program.noCFGCycles p = true
   | .varsNotFunctions => fun p => Program.varsNotFunctions p = true
+  | .onlySmtStrings => fun p => Program.onlySmtStrings p = true
+  | .opsResolved => Program.OpsResolved
+  | .closedFunctionBodies => Program.ClosedFunctionBodies
+  | .groundFunctionBodies => Program.GroundFunctionBodies
+  | .typesWellKinded => Program.TypesWellKinded
+  | .typesWellKindedAtDeclared => Program.TypesWellKindedAtDeclared
+  | .opsCoreOrMonotyped => Program.OpsCoreOrMonotyped
+  | .triggerOpsInTriggers => Program.TriggerOpsInTriggers
 
 end -- public section
 
