@@ -145,11 +145,17 @@ namespace ToCSTContext
 
 def empty {M} : ToCSTContext M := { scopes := #[{}] }
 
+/-- Whether `name` is a program function (`progFnNames`). Its own definition so that the
+    compiler specialises the scan to `String`: inline in `lopToExpr`, it calls the generic
+    `Array.contains`, through the `BEq` instance for each element. -/
+private def isProgFn {M} (ctx : ToCSTContext M) (name : String) : Bool :=
+  ctx.progFnNames.contains name
+
 /-- The name to display for `name`: its base when `name` is a copy's name, and `name` itself
     otherwise. A program function (`progFnNames`) is displayed as written, even when its name
     looks like a copy's. -/
 def displayBaseName {M} (ctx : ToCSTContext M) (name : String) : String :=
-  if ctx.progFnNames.contains name then name
+  if ctx.isProgFn name then name
   else Core.NameMangling.demangledBaseNameAnyPrefix name
 
 -- Format context for error messages
@@ -175,10 +181,28 @@ def logError {M} [Inhabited M] (ctx : ToCSTContext M)
 def allBoundVars {M} (ctx : ToCSTContext M) : Array String :=
   ctx.scopes.foldl (fun acc s => acc ++ s.boundVars) #[]
 
+/-- The index of `name` in the concatenation of `vars` over the scopes, found without building
+    the concatenation. -/
+private def scopesIdx? {M} (ctx : ToCSTContext M) (vars : Scope → Array String)
+    (name : String) : Option Nat := Id.run do
+  let mut offset := 0
+  for scope in ctx.scopes do
+    if let some i := (vars scope).findIdx? (· == name) then return some (offset + i)
+    offset := offset + (vars scope).size
+  return none
+
+/-- The number of bound variables across all scopes, counted without concatenating them. -/
+private def boundVarCount {M} (ctx : ToCSTContext M) : Nat :=
+  ctx.scopes.foldl (· + ·.boundVars.size) 0
+
+/-- The number of free variables across all scopes, counted without concatenating them. -/
+private def freeVarCount {M} (ctx : ToCSTContext M) : Nat :=
+  ctx.scopes.foldl (· + ·.freeVars.size) 0
+
 /-- Find index of bound variable in context -/
 def findBoundVarIndex? {M} (ctx : ToCSTContext M) (name : String)
     : Option Nat :=
-  ctx.allBoundVars.findIdx? (· == name)
+  ctx.scopesIdx? (·.boundVars) name
 
 /-- Get all free variables across all scopes -/
 def allFreeVars {M} (ctx : ToCSTContext M) : Array String :=
@@ -186,7 +210,7 @@ def allFreeVars {M} (ctx : ToCSTContext M) : Array String :=
 
 /-- Find index of free variable across all scopes -/
 def freeVarIndex? {M} (ctx : ToCSTContext M) (name : String) : Option Nat :=
-  ctx.allFreeVars.findIdx? (· == name)
+  ctx.scopesIdx? (·.freeVars) name
 
 /-- Add bound variables to the current scope -/
 def addScopedBoundVars {M} (ctx : ToCSTContext M) (names : Array String)
@@ -282,7 +306,7 @@ def renderAsGenericCall {M} [Inhabited M] (name : String)
   let idx ← match ctx.freeVarIndex? name with
     | some idx => pure idx
     | none =>
-      let idx := ctx.allFreeVars.size
+      let idx := ctx.freeVarCount
       modify (·.addGlobalFreeVars #[name])
       pure idx
   let fnExpr := CoreDDM.Expr.fvar default idx
@@ -1009,10 +1033,10 @@ def lopToExpr {M} [Inhabited M]
   let ctx ← get
   match ctx.findBoundVarIndex? name with
   | some idx =>
-    let fnExpr := CoreDDM.Expr.bvar default (ctx.allBoundVars.size - (idx + 1))
+    let fnExpr := CoreDDM.Expr.bvar default (ctx.boundVarCount - (idx + 1))
     pure <| args.foldl (fun acc arg => .app default acc arg) fnExpr
   | none =>
-  if ctx.progFnNames.contains name then
+  if ctx.isProgFn name then
     match ctx.freeVarIndex? name with
     | some idx =>
       let fnExpr := CoreDDM.Expr.fvar default idx
@@ -1061,7 +1085,7 @@ partial def lexprToExpr {M} [Inhabited M]
     | .mapConst .. | .sequenceConst .. | .dataConst .. => lexprToExpr (Core.litToOpExpr c) qLevel
     | _ => lconstToExpr c
   | .bvar _ idx =>
-    if idx < ctx.allBoundVars.size then
+    if idx < ctx.boundVarCount then
       pure (.bvar default idx)
     else
       ToCSTM.logError "lexprToExpr" "bvar index out of bounds" (toString idx)
@@ -1091,7 +1115,7 @@ partial def lexprToExpr {M} [Inhabited M]
         | some t => lmonoTyToCoreType t
         | none => pure (CoreType.tvar default unknownTypeVar)
       let baseExpr ← match ctx.findBoundVarIndex? baseName with
-        | some idx => pure (CoreDDM.Expr.bvar default (ctx.allBoundVars.size - (idx + 1)))
+        | some idx => pure (CoreDDM.Expr.bvar default (ctx.boundVarCount - (idx + 1)))
         | none => do
           -- Unreachable: `xIsLastInout` is true only when `baseName` is a bound
           -- variable (the `none, _ => false` arm above rules out an unbound base).
@@ -1100,7 +1124,7 @@ partial def lexprToExpr {M} [Inhabited M]
       pure (.old default tyCST baseExpr)
     else
     match ctx.findBoundVarIndex? id.name with
-    | some idx => pure (.bvar default (ctx.allBoundVars.size - (idx + 1)))
+    | some idx => pure (.bvar default (ctx.boundVarCount - (idx + 1)))
     | none =>
       match ctx.freeVarIndex? id.name with
       | some idx => pure (.fvar default idx)
@@ -1108,7 +1132,7 @@ partial def lexprToExpr {M} [Inhabited M]
         -- Likely this .fvar is generated in an evaluated Core program (i.e.,
         -- after analysis). Add to the context.
         modify (·.addGlobalFreeVars #[id.name])
-        pure (.fvar default (ctx.allFreeVars.size))
+        pure (.fvar default ctx.freeVarCount)
   | .ite _ c t f => liteToExpr c t f qLevel
   | .eq _ e1 e2 => leqToExpr e1 e2 qLevel
   | .op _ name ty => do
