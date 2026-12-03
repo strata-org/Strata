@@ -33,7 +33,10 @@ open Imperative Lambda
 inductive Ty where
   | int
   | bool
+  /-- Core's `string`, an SMT-LIB string. -/
   | string
+  /-- Core's `u16String`, a string of UTF-16 code units (`Strata.Str.Carrier.units`). -/
+  | u16String
   | real
   | bv (width : Nat)
   | named (name : String)
@@ -46,6 +49,9 @@ inductive Expr where
   | int (value : Int)
   | bool (value : Bool)
   | str (value : String)
+  /-- A `u16String` of the UTF-16 code units `units`, each below `0x10000`. A lone surrogate is
+  a unit like any other, so the literal holds any Java string. -/
+  | u16str (units : List Nat)
   | bv (width : Nat) (value : Int)
   | op (name : String) (args : List Expr)
   | ite (cond thenExpr elseExpr : Expr)
@@ -238,6 +244,7 @@ def Ty.toMono : Ty → LMonoTy
   | .int => .int
   | .bool => .bool
   | .string => .string
+  | .u16String => .u16String
   | .real => .real
   | .bv w => .bitvec w
   | .named n => .tcons n []
@@ -251,11 +258,12 @@ partial def Expr.vars : Expr → List String
   | .op _ args => args.flatMap Expr.vars
   | .ite c t e => c.vars ++ t.vars ++ e.vars
   | .eq a b => a.vars ++ b.vars
-  | .int _ | .bool _ | .str _ | .bv .. => []
+  | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
 
-/-- The Core expression of a wire expression. A string is an SMT-LIB string, Core's `string`:
-the decoder reads a string value as a Lean `String`, which cannot hold a lone surrogate, and
-`Ty` has no other string type, so a string with a code point at or above U+30000 is an error. -/
+/-- The Core expression of a wire expression. A `str` is an SMT-LIB string, Core's `string`:
+the decoder reads a string value as a Lean `String`, which cannot hold a lone surrogate, so a
+`str` with a code point at or above U+30000 is an error. A `u16str` is a `u16String` of its
+units, a lone surrogate included; a unit at or above `0x10000` is an error. -/
 partial def Expr.toCore : Expr → Except String Cortex.Expr
   | .var n => pure (mkFvar n)
   | .int i => pure (intLit i)
@@ -264,6 +272,10 @@ partial def Expr.toCore : Expr → Except String Cortex.Expr
     | some v => pure (.const Core.valueLoc (.strConst .smt v))
     | none => throw s!"the string literal {s.quote} has a code point at or above U+30000, \
         which Core's strings (SMT-LIB strings) do not hold"
+  | .u16str us => match Strata.Str.StrOf.ofList? .units us with
+    | some v => pure (.const Core.valueLoc (.strConst .units v))
+    | none => throw s!"the u16String literal {us} has a unit at or above 0x10000, \
+        which is not a UTF-16 code unit"
   | .bv w v => pure (.const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v)))
   | .op n [] => pure (mkOp n)
   | .op n args => return mkCall n (← args.mapM Expr.toCore)
