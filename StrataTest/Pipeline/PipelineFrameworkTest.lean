@@ -811,7 +811,7 @@ phase                           CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
 10 monomorphizeFunctions        | | | | |     : :   |   :   : + V + :   |   :
 11 simplify                     | + | | |     :     +   : : : | | + : : |   :
 12 nondetElim                   | + | | |       :   |   V   : | | +     |   :
-13 declObligations              | | | | |           |   |     | | +     |   :
+13 declObligations              | | | | |           +   |     | | +     |   :
 14 wp                           + + + | |           |   -   V | | +   V + V
 15 ssa                          + | | | |     V     |     V + | | +   - | +
 16 wpLoop                     : + + + | |     +     +   : + | | | + : : | |

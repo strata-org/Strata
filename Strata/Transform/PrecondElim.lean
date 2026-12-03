@@ -35,7 +35,21 @@ procedure (`mkContractWFProc`), with the same checks, which the procedure lists
 in place of its lemmas.
 3. For function declarations, well-formedness lemmas also state the
 preconditions of any partial functions called within the body.
-4. The returned program consists only of total functions (no preconditions).
+4. For a recursive function `f` with preconditions `pre`, it declares a fresh
+function `f$unguarded` without a body and guards `f`'s body:
+`if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`).
+5. The returned program consists only of total functions (no preconditions).
+
+A recursive function with preconditions means: its defining equation
+`f(x̄) = body` holds wherever `pre(x̄)` holds, and `f`'s value is unspecified
+elsewhere. Its termination and the calls of its body are checked under `pre`
+only, so the equation for every `x̄` could be inconsistent (`f(x) = f(x) + 1`
+under `pre = false`). The guarded body states exactly this meaning, and every
+definition later derived from the body (per-constructor axioms, `define-fun-rec`)
+inherits it. The denotational semantics reads a body as the equation at every
+argument, whatever the preconditions (`Lambda.LFunc.InterpConsistentBody`); on
+this pass's output, whose functions have no preconditions and whose recursive
+bodies are guarded, that reading is this meaning.
 
 See StrataTest/Transform/PrecondElim.lean for examples.
 
@@ -500,6 +514,31 @@ def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet Stri
   | some stmts => mkWFLemmas taken block func.typeArgs func.inputs.toList stmts
   | none => []
 
+/-- The definition of a recursive function `f` with preconditions `pre`, once they are
+    stripped: `f`'s body becomes `if pre(x̄) then body else u(x̄)`, where `u`, named `name`,
+    is a fresh bodiless function with `f`'s signature. Termination and the calls of `f`'s
+    body are checked under `pre` only, so an unguarded definition could be inconsistent
+    (`f(x) = f(x) + 1` under `pre = false`); the guarded one leaves `f` unspecified, as `u`,
+    outside `pre`. Returns `u` and the guarded `f`, or `none` when `f` has no precondition
+    or no body.
+
+    The guarded `f` keeps `f.axioms`, which are empty here: Core's surface syntax gives a
+    function no axioms, and the phases that derive per-constructor axioms from a body
+    (`recursiveAxioms`, `symbolicEval`, `declObligations`, `symExec`) require
+    `noPrecondsFromFuncs`, so they run only after the preconditions are stripped. -/
+def guardRecBody (name : String) (func : Function) : Option (Function × Function) :=
+  match func.preconditions.map (·.expr), func.body with
+  | q :: qs, some body =>
+    let uName : CoreIdent := { func.name with name := name }
+    let u : Function :=
+      { func with name := uName, isRecursive := false, body := none, attr := #[],
+                  axioms := [], preconditions := [], measure := none, lemmas := [] }
+    let pre := qs.foldl (fun acc q => Imperative.HasBoolOps.and (P := Expression) acc q) q
+    let args := func.inputs.toList.map fun (x, ty) => LExpr.fvar default x (some ty)
+    let body' : Expression.Expr := .ite default pre body (LExpr.mkApp default u.opExpr args)
+    some (u, { func with body := some body' })
+  | _, _ => none
+
 /-! ## Statement transformation -/
 
 mutual
@@ -640,7 +679,8 @@ private def freshenCheckLabels (mark : Imperative.MetaDataElem.Field Expression)
 Transform an entire program:
 1. For each procedure, transform its body and if needed generate WF lemmas, or
    with `contractWF := .procedure` a WF procedure (`mkContractWFProc`)
-2. For each function, strip preconditions and if needed generate a WF lemma
+2. For each function, strip preconditions and if needed generate a WF lemma; a recursive
+   function's body is guarded by its preconditions (`guardRecBody`)
 3. For each function call, assert that the preconditions hold
 
 A WF procedure that an earlier run generated is left as it is: its checks already
@@ -782,7 +822,20 @@ where
             (wfDecls :: revDeclss, taken.insertMany (wfDecls.map (·.name.name)))
         let wfDeclss := revWfDeclss.reverse
         taken := taken'
-        let funcs' := (funcs.zip wfDeclss).map fun (func, wfDecls) =>
+        -- Each function with preconditions gets its guarded body and a fresh function
+        -- for outside them (`guardRecBody`), named apart from the program, the factory
+        -- and the names chosen so far.
+        let (revGuarded, taken'') := funcs.foldl (init := (([] : List (Option Function ×
+            Function)), taken)) fun (gs, t) func =>
+          let name := Strata.Name.freshNameBy (fun n => t.contains n || F'[n]?.isSome)
+            (t.size + F'.toArray.size) s!"{func.name.name}$unguarded"
+          match guardRecBody name func with
+          | some (u, func') => ((some u, func') :: gs, t.insert name)
+          | none => ((none, func) :: gs, t)
+        taken := taken''
+        let unguarded := revGuarded.reverse.filterMap (·.1) |>.map (Decl.func · md)
+        let guarded := revGuarded.reverse.map (·.2)
+        let funcs' := (guarded.zip wfDeclss).map fun (func, wfDecls) =>
           { func with preconditions := [],
                       lemmas := func.lemmas ++ wfDecls.map (·.name.name) }
         let wfDecls := wfDeclss.flatten
@@ -792,7 +845,7 @@ where
         -- The lemmas precede the block, whose functions they do not mention,
         -- so that the block's definitions are not in scope when they are
         -- checked.
-        acc := acc ++ wfDecls.toArray
+        acc := acc ++ wfDecls.toArray ++ unguarded.toArray
         acc := acc.push (Decl.recFuncBlock funcs' md)
       | .lemma l md => do
         -- A lemma's partial calls are checked like an assertion's, by
@@ -822,8 +875,17 @@ where
 end PrecondElim
 
 /-- PrecondElim pipeline phase: generates well-formedness checks for
-    partial-function preconditions. Model-preserving because it only adds
-    new assertions and procedures without abstracting existing ones. -/
+    partial-function preconditions, and guards the body of each recursive function
+    with preconditions by them (`PrecondElim.guardRecBody`).
+
+    Model-preserving: a model of the output, restricted to the input's names, is a model
+    of the input. The assertions, lemmas and procedures it adds abstract nothing. A
+    recursive function `f` with preconditions `pre` means that `f(x̄) = body` holds where
+    `pre(x̄)` holds (the module docstring), and the guarded body implies exactly that,
+    whatever value the model gives `f$unguarded`, and so `f`, outside `pre`. A call of `f`
+    outside `pre` in a procedure, a contract, a function body or a lemma fails the
+    well-formedness check this pass emits for it; an axiom's calls are not checked, so an
+    axiom may constrain `f` outside `pre`, as it may constrain any unspecified value. -/
 def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : PipelinePhase :=
   -- A CFG body gets its checks in its blocks (`PrecondElim.transformCFG`).
   -- The pass only inserts assertion commands ahead of existing statements and

@@ -784,6 +784,7 @@ procedure Q(y : int, out s : int) {
 /--
 info: noCalls required: holds
 noLoops required: holds
+noPrecondsFromFuncs required: holds
 noNondetGuards required: holds
 noPolymorphicProcedures required: holds
 typeAnnotated required: no check
@@ -810,6 +811,7 @@ all claims hold
 /--
 info: noCalls required: holds
 noLoops required: holds
+noPrecondsFromFuncs required: holds
 noNondetGuards required: holds
 noPolymorphicProcedures required: holds
 typeAnnotated required: no check
@@ -836,6 +838,7 @@ all claims hold
 /--
 info: noCalls required: holds
 noLoops required: holds
+noPrecondsFromFuncs required: holds
 noNondetGuards required: holds
 noPolymorphicProcedures required: holds
 typeAnnotated required: no check

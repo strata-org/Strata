@@ -4530,7 +4530,10 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     the passive proof-obligation form consumed by obligation extraction.
 
     Requires `noNondetGuards`, which `NondetElim.nondetElimPipelinePhase` establishes:
-    `Core.Statement.eval` rejects a surviving nondeterministic guard. -/
+    `Core.Statement.eval` rejects a surviving nondeterministic guard. Requires
+    `noPrecondsFromFuncs`, so it runs after `precondElim`: it derives the per-constructor axioms
+    of recursive functions from their bodies (`generateRecursiveAxioms`), which only
+    `precondElim` guards by the functions' preconditions (`PrecondElim.guardRecBody`). -/
 def symbolicEvalPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
@@ -4540,7 +4543,8 @@ def symbolicEvalPipelinePhase
   -- re-establishes them. `noNondetGuards` is not preserved: the output separates
   -- obligations with `ite *`.
   modelPreservingPipelinePhase "symbolicEval" (maintainsIdentPrefixes := true)
-    (requires := factSet![.noCFGBodies, .noLoops, .noNondetGuards, .typeAnnotated])
+    (requires := factSet![.noCFGBodies, .noLoops, .noPrecondsFromFuncs, .noNondetGuards,
+                          .typeAnnotated])
     (establishes := factSet![.noCalls, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts, .noInits])
     (preserves := factSet![.noCFGBodies, .noLoops, .noLoopInvariants, .noLoopMeasures,
@@ -4561,12 +4565,13 @@ def symbolicEvalPipelinePhase
     asserting its obligation). It evaluates no procedure, so it requires of them only the
     annotations the back end reads; it keeps every procedure, emits obligation units without
     loops, calls, contracts, type parameters or nondeterministic guards, and its functions are
-    those symbolic evaluation emits. -/
+    those symbolic evaluation emits. Like `symbolicEvalPipelinePhase`, it derives recursive
+    functions' axioms from their bodies, so it requires `noPrecondsFromFuncs`. -/
 def declObligationsPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
   modelPreservingPipelinePhase "declObligations" (maintainsIdentPrefixes := true)
-    (requires := factSet![.typeAnnotated])
+    (requires := factSet![.noPrecondsFromFuncs, .typeAnnotated])
     (establishes := factSet![])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs, .noNondetGuards,
@@ -4595,8 +4600,10 @@ def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
 
 /-- Experimental alternative to `symbolicEvalPipelinePhase` (`--vcgen symexec`): obligations by
     symbolic execution on the monadic interpreter (`toSymExecObligationProgram`). Requires the
-    facts `SymExec.symExecRequires` lists (built from that list, so the two cannot drift). A
-    `policy` (any Lean merge policy) replaces the preset `options.symExecMode` names.
+    facts `SymExec.symExecRequires` lists (built from that list, so the two cannot drift) and,
+    as `symbolicEvalPipelinePhase` does, `noPrecondsFromFuncs`, since it derives recursive
+    functions' axioms from their bodies (`symExecRuns`).
+    A `policy` (any Lean merge policy) replaces the preset `options.symExecMode` names.
 
     Its output declares by `init`s the symbols it names merged and assigned values with
     (`SymExec.newEntries`), so it does not establish `noInits`. -/
@@ -4613,7 +4620,7 @@ def symExecPipelinePhase
     | none, .symexec (.pathsAbove k) => s!"symExec:merge-above:{k}"
     | _, _ => "symExec"
   let p := modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
-    (requires := ProgramFactSet.ofList SymExec.symExecRequires)
+    (requires := ProgramFactSet.ofList (.noPrecondsFromFuncs :: SymExec.symExecRequires))
     (establishes := factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts])
     (preserves := factSet![.noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,

@@ -1166,6 +1166,58 @@ function g<b> (@[cases] ys : MyList b) : MyList b
 #guard_msgs in
 #eval checkThenPrecondElim (translate polymorphicCallsAtTwoTypesPgm)
 
+/-! ### A recursive block where one function has a precondition
+
+`g<b>` has the precondition `0 <= k` and `f` has none. Only `g` is guarded: its body becomes
+`if 0 <= k then body else g$unguarded(ys, k)`, with `g$unguarded<b>` declared after the
+well-formedness lemmas and before the block. `f` keeps its body. The output type checks, so
+`g$unguarded` is called at `g`'s own type variable `b`. -/
+
+def guardedRecBlockPgm :=
+#strata
+program Core;
+
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+
+rec function f (@[cases] xs : MyList int) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(g(xs, 0), f(MyList..tl(xs)))
+}
+function g<b> (@[cases] ys : MyList b, k : int) : int
+  requires [g_pre]: int.le(0, k);
+{
+  if MyList..isNil(ys) then k else g(MyList..tl(ys), int.add(k, 1))
+};
+
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype MyList (a : Type) {
+  Nil(),
+  Cons(hd : a, tl : MyList a)
+};
+lemma [f_body_calls_g_0] (xs : (MyList int)): !(MyList..isNil(xs)) ==> int.le(0, 0);
+lemma [f_body_calls_MyList..tl_1] (xs : (MyList int)): !(MyList..isNil(xs)) ==> MyList..isCons(xs);
+lemma [g_body_calls_MyList..tl_0] <b>(ys : (MyList b), k : int): int.le(0, k) ==> !(MyList..isNil(ys)) ==> MyList..isCons(ys);
+lemma [g_body_calls_g_1] <b>(ys : (MyList b), k : int): int.le(0, k) ==> !(MyList..isNil(ys)) ==> int.le(0, int.add(k, 1));
+function g$unguarded<b> (ys : MyList b, k : int) : int;
+rec function f (@[cases] xs : MyList int) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(g(xs, 0), f(MyList..tl(xs)))
+}
+function g<b> (@[cases] ys : MyList b, k : int) : int
+{
+  if int.le(0, k) then if MyList..isNil(ys) then k else g(MyList..tl(ys), int.add(k, 1)) else g$unguarded(ys, k)
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram guardedRecBlockPgm))
+
 /-! ### Partial functions in a CFG body
 
 A call in a block command gets its precondition check right before the command; a call in a

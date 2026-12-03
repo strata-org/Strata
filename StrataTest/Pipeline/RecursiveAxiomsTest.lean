@@ -69,6 +69,32 @@ private def phaseNames (axioms : Bool) : String :=
 #guard_msgs in
 #eval phaseNames false
 
+/-- `withoutSymbolicEval true` with `recursiveAxioms` moved before `precondElim`, or why it
+    does not compose. -/
+private def axiomsBeforePrecondElim : String :=
+  let phases : Option (List Core.PipelinePhase) := do
+    let ho ← Core.assertPhaseFor (Core.assertPhaseName .hasObligationForm)
+    let pc ← Core.assertPhaseFor (Core.assertPhaseName .noProcedureContracts)
+    let entry ← [.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
+      .noNondetGuards].mapM (fun f => Core.assertPhaseFor (Core.assertPhaseName f))
+    return entry ++ [Core.passTypeCheck .quiet, Core.passTermCheck, Core.passRecursiveAxioms,
+      Core.passPrecondElim, Core.passGenOpaqueTypeParams, Core.passMonomorphizeFunctions,
+      Core.passSimplify, ho, pc, Core.passFunctionInlining, Core.passBetaReduce,
+      Core.passLambdaLift]
+  match phases with
+  | none => "an assertion phase is missing"
+  | some ps =>
+    match Core.validatePipeline ps with
+    | .ok _ => "composes"
+    | .error e => e
+
+/-! `recursiveAxioms` requires `noPrecondsFromFuncs`, so it cannot run before `precondElim`,
+which guards each recursive body by its function's preconditions: axioms derived from an
+unguarded body could be inconsistent. -/
+/-- info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, staticSingleAssignment, noNondetGuards, typeAnnotated, exitsCovered` — phase #9 `precondElim` later in this pipeline establishes it, so it may be ordered too late" -/
+#guard_msgs in
+#eval axiomsBeforePrecondElim
+
 /-! Without the axioms, the solver sees `listLen` as an uninterpreted function and finds a
 counterexample. -/
 

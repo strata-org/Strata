@@ -142,7 +142,18 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
               procNames b.1.reverse.flatten = [] ∧ ∀ y ∈ taken, y ∈ b.2) _ _ ⟨rfl, fun _ h => h⟩
               fun ⟨dss, t⟩ ⟨h1, h2⟩ func _ => ⟨by simp [procNames_append, h1,
                 procNames_mkFuncWFLemmas], fun y hy => Std.HashSet.mem_insertMany_of_mem (h2 y hy)⟩
-          exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?, hr.1]) hr.2
+          generalize hg : List.foldl _ (([] : List (Option Function × Function)), r.2) _ = g
+          have hgt : ∀ y ∈ r.2, y ∈ g.2 := hg ▸ List.foldlRecOn (motive := fun (b : List
+            (Option Function × Function) × Std.HashSet String) => ∀ y ∈ r.2, y ∈ b.2) _ _
+            (fun _ h => h) fun ⟨gs, t⟩ h func _ => by
+              dsimp only
+              split
+              · exact fun y hy => Std.HashSet.mem_insert.2 (.inr (h y hy))
+              · exact h
+          have hu : ∀ (l : List Function) md, procNames (l.map (Decl.func · md)).reverse = [] := by
+            simp [procNames, List.filterMap_map, Function.comp_def, Decl.procName?]
+          exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?, hr.1, hu])
+            fun y hy => hgt y (hr.2 y hy)
         | have hn := hfresh ‹mkContractWFProc _ _ _ _ = _›
           simp only [Inv, procNames_append, procNames_cons, Decl.procName?, Array.toList_push,
             Array.toList_append, Option.toList_some, List.append_assoc,

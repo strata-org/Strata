@@ -302,10 +302,8 @@ private theorem transformDecls_post (cWF : ContractWFMode) (mark : MetaDataElem.
           fun _ _ h => by simp at h
       | exact procsOK_push (procsOK_app ha (mkWFLemmas_procsOK _ _ _ _ _))
           fun _ _ h => by simp at h
-      | exact procsOK_push (procsOK_app ha (procsOK_foldl_flatten _ _ _ _ _ _))
-          fun _ _ h => by simp at h
-      | exact procsOK_push (procsOK_app ha fun _ _ h => absurd h List.not_mem_nil)
-          fun _ _ h => by simp at h
+      | exact procsOK_push (procsOK_app (procsOK_app ha (procsOK_foldl_flatten _ _ _ _ _ _))
+          fun _ _ h => by simp at h) fun _ _ h => by simp at h
   · exact .pure ha
 
 /-- **Precondition elimination keeps `BracketPre` of every procedure.** -/
