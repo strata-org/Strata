@@ -24,6 +24,12 @@ example : routeLoweringPasses .monolithic =
         CopyAssignedInputs.pass] := by
   rfl
 
+example : routeLoweringPasses .perField =
+    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: sharedCompositePasses ++
+      [LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
+        HeapExplicit.dropComposites, Ordering.pass, CopyAssignedInputs.pass] := by
+  rfl
+
 example : routeLoweringPasses .heapApi =
     sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: [LowerCompositesRef.pass,
       ExposeRef.pass, HeapExplicit.pass, HeapExplicit.dropComposites, LowerGlobals.pass,

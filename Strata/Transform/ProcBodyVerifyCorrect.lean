@@ -840,6 +840,6 @@ theorem procBodyVerify_procedureCorrectOnTraces
       ((Trace.InsertsTrueAssumes.refl (tP ++ tr)).append hins) (by
         simpa [List.append_assoc] using h_correct ρ_i _ _ trivial hfull)
     exact Trace.AssertionsValid.suffix _ tP _ hheld
-      (by simpa [List.append_assoc, Specification.postconditionEvents] using hv)
+      (by simpa [List.append_assoc, Specification.postconditionAsserts] using hv)
 
 end ProcBodyVerifyCorrect

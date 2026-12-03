@@ -10,7 +10,6 @@ meta import Strata.Languages.GOTO.CoreToCProverGOTO
 import StrataDDM.Integration.Lean.HashCommands
 import Strata.Languages.Core.DDMTransform.Translate
 meta import Lean.Server.Utils
-meta import StrataTest.Util.OutsideAlphabet
 
 /-! ## End-to-end tests: Core program → GOTO JSON
 
@@ -504,11 +503,10 @@ spec {
 
 -------------------------------------------------------------------------------
 
--- Test: the GOTO translation refuses a string outside SMT-LIB's alphabet, as the SMT encoder
--- refuses it, rather than emitting an undefined function; a literal in the alphabet still
--- translates. Core's parser refuses a literal at or above 0x30000, so the program writes "ab",
--- and `withOutsideAlphabet` puts `a`, U+E0001, `b` in its place after translation, as other
--- front ends build that string (`$Str.OutsideAlphabet`).
+-- Test: the GOTO translation refuses a string of another carrier, such as the `cpString` of a
+-- string outside SMT-LIB's alphabet, and the validity predicates of strings, as the SMT encoder
+-- refuses them, rather than emitting an opaque struct or an undefined function; a literal in
+-- the alphabet still translates.
 def E2E_InAlphabet :=
 #strata
 program Core;
@@ -519,10 +517,31 @@ procedure test() {
 };
 #end
 
+def E2E_CpString :=
+#strata
+program Core;
+procedure test() {
+  var x : cpString;
+  x := cp"a\u{e0001}b";
+  assert (x == x);
+};
+#end
+
+def E2E_Predicate :=
+#strata
+program Core;
+procedure test(s : string) {
+  assume (str.ascii(s));
+  assert (str.latin1(s));
+};
+#end
+
 -- The type-inferred translation `transformToGoto`, which `getGotoJson` runs.
-#guard match CoreToGOTO.transformToGoto
-    (Core.Tests.withOutsideAlphabet (translateCore E2E_InAlphabet)) with
-  | .error e => (toString e).contains "0x30000"
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_CpString) with
+  | .error e => (toString e).contains "cpString"
+  | .ok _ => false
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_Predicate) with
+  | .error e => (toString e).contains "Str.Ascii"
   | .ok _ => false
 -- A string with a lone surrogate, which a Core literal spells as `\u{d800}`, has no CBMC string
 -- constant, and is refused rather than sent as the spelling of its literal.

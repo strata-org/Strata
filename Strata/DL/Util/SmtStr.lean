@@ -30,7 +30,8 @@ literal, from `Strata.DL.Util.SmtStrProps`, then decide on the lists:
 
 proves `ofString! s ≠ ofString! t` for 300-character literals in about 19 s and 3.2 GB. A goal
 about one literal's length, as `gen_smt_vcs` produces, takes
-`rw [h, SmtStr.length_eq, SmtStr.cps_ofString! (by decide +kernel)]; decide +kernel`.
+`intro s h; rw [h, SmtStr.length_eq, SmtStr.cps_ofString! (by decide +kernel)]; decide +kernel`
+(`Strata.MetaVerifier` imports `SmtStrProps`).
 `s.length = s.cps.length` and `(s ++ t).cps = s.cps ++ t.cps` are the lemmas `length_eq` and
 `append_cps` (both `@[simp]`).
 

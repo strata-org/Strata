@@ -101,11 +101,13 @@ def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
       (none, if all.isEmpty then [Message.fromString "Laurel to Cortex translation failed" MessageKind.strataBug] else all)
     | (some m, d) => (some m, ds ++ d)
 
-/-- Translate a Laurel program to Core through Cortex. Procedure bodies are
+/-- Translate a Laurel program to Core through Cortex, choosing `route` for references and the
+heap (`monolithic` by default). Procedure bodies are
 Core CFG bodies, which Core can type-check and print. The verifier
 (`Core.verify`) and the evaluator behind `Core.Program.interpretEntries` accept
 only structured bodies, so they do not run the result. -/
-def translate (options : LaurelTranslateOptions) (program : LaurelProgram) :
+def translate (options : LaurelTranslateOptions) (program : LaurelProgram)
+    (route : HeapRoute := .monolithic) :
     Option Core.Program × List Message :=
   if options.passes.isSome then
     (none, [Message.fromString "--phases and --skip-phases select Laurel phases, which the Cortex pipeline does not run"
@@ -114,7 +116,7 @@ def translate (options : LaurelTranslateOptions) (program : LaurelProgram) :
   match toCortex options program with
   | (none, ds) => (none, ds)
   | (some m, ds) =>
-    match toCoreProgram m with
+    match toCoreProgram m (route := route) with
     | .ok core => (some core, ds)
     | .error e => (none, ds ++ [Message.fromString s!"Cortex lowering failed: {e}" MessageKind.strataBug])
 

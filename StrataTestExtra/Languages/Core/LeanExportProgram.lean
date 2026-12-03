@@ -5,7 +5,6 @@
 -/
 import Strata.Languages.Core
 import StrataTest.Util.LeanExport
-import StrataTest.Util.OutsideAlphabet
 import Strata.Cli.VerifyOptions
 import StrataLaurel.Tests.Util.TestLaurel
 
@@ -71,16 +70,15 @@ procedure P(x : int, y : int) {
 };
 #end
 
-/-- A cover, a check whose query has a string SMT-LIB cannot spell (U+E0001), so that
-its encoding fails, and an ordinary check. No Core literal spells that string (the parser
-refuses it), so the program writes `"ab"` and `verifyCore` puts the string in its place. -/
+/-- A cover, a check whose query has a term SMT-LIB cannot encode (a `re.loop` whose bound is
+the variable `x`, as SMT-LIB takes its bounds as indices), so that its encoding fails, and an
+ordinary check. -/
 private def notExportedProgram :=
 #strata
 program Core;
-function f (s : string) : int;
 procedure P(x : int) {
   cover [reachable]: int.gt(x, 0);
-  assert [unencodable]: f("ab") == 1;
+  assert [unencodable]: str.in.re("ab", re.loop(re.allchar(), x, 2));
   assert [plain]: int.gt(int.add(x, 1), x);
 };
 #end
@@ -352,14 +350,12 @@ private def withoutRewrite (options : Core.VerifyOptions) :
   IO.ofExcept (Strata.Core.validatePipeline ((Strata.Core.corePipelinePhases options).filter
     (Strata.Core.phaseName · != "contextualRewrite")))
 
-/-- `Strata.Core.verify` through its parts, with the string `a`, U+E0001, `b` in place of each
-    literal `"ab"` (only `notExportedProgram` has one). -/
+/-- `Strata.Core.verify` through its parts. -/
 private def verifyCore (program : StrataDDM.Program) (options : Core.VerifyOptions)
     (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none) :
     IO Core.VCResults := do
   let core ← IO.ofExcept (Strata.strataProgramToCore program)
-  (Strata.Core.verifyProgram (Core.Tests.withOutsideAlphabet core) options
-    (pipeline := pipeline)).toIO (fun e => IO.userError e)
+  (Strata.Core.verifyProgram core options (pipeline := pipeline)).toIO (fun e => IO.userError e)
 
 /-- `verifyCore` on `program` with `options`, in the order `withoutRewrite options`. -/
 private def verifyAll (program : StrataDDM.Program) (options : Core.VerifyOptions) :
@@ -675,7 +671,7 @@ are walked as without the phase (`verifyAll`). For each program, the first line 
 of checks the stand-in answers with the phase on, each one twice since the walk asks it once more
 on a fresh solver (`asked`), and the checks exported; the second, each check's verdict with cvc5
 with the phase off and on (`other` for a cover and for a check whose encoding fails;
-`notExportedProgram`'s `unencodable` is one, as `verifyCore` puts U+E0001 in its string). The phase
+`notExportedProgram`'s `unencodable` is one, as its `re.loop` bound is a variable). The phase
 proves both checks of `validProgram` and `plain`; every verdict is the same with the phase off
 and on. -/
 /--

@@ -26,7 +26,8 @@ Two checks have one label and expression: a repeated `assert`, or the
 precondition check of two calls to `g`. The first fails at `x = 0`. The second
 is guarded by `if (i != 10)` after a loop that leaves `i = 10`, so it cannot
 fail; the weak invariant `0 <= i` only makes its obligation spuriously
-satisfiable, and the first check's failure must not confirm it.
+satisfiable, and the first check's failure must not confirm it. The second call's check
+passes outright: the first call assumes `gpre` after checking it.
 -/
 
 /-- `assert [L]: x != 0` twice; the second is unreachable with `x = 0`. -/
@@ -104,7 +105,7 @@ Result: ✅ pass
 
 Obligation: $__callElimAssert_gpre_3
 Property: assert
-Result: ❓ unknown
+Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify callSpurious
@@ -126,7 +127,7 @@ Result: ✅ pass
 
 Obligation: $__callElimAssert_gpre_3
 Property: assert
-Result: ❓ unknown
+Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify callSpurious

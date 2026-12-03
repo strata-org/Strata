@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Imperative.CFG
+public import Strata.DL.Imperative.CFGProps
 public import Strata.Util.Name
 import Std.Data.HashSet
 
@@ -389,6 +390,13 @@ def misplacedInvariants (dom : Dom.DomMap)
     if reachable.contains l && !headers.contains l && !blk.md.loopInvariantValues.isEmpty then
       some l
     else none
+
+/-- The dominators `computeDominators` computes for `cfg` are sound: when they say that `h`
+dominates `b`, every walk from the entry to `b` passes through `h`. This is the direction of
+dominance that the analysis is to be proved to compute. -/
+@[expose] def DomSound (cfg : CFG String (DetBlock String CmdT P)) : Prop :=
+  ∀ h b ls, Walk (Edge cfg.succMap) cfg.entry b ls →
+    Dom.dominates cfg.computeDominators h b = true → h ∈ ls
 
 end -- public section
 

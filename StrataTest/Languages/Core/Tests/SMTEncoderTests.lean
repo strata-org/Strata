@@ -775,7 +775,7 @@ goal: assumptions [(distinct true false), true], 1 def(s), 0 decl(s), goal true
 -- expectation should be revisited together with the phase).
 /--
 info: 1 obligation(s)
-goal: ERROR: Cannot encode .app expression (fun ignored : string => true)("v1")
+goal: ERROR: Cannot encode .app expression (fun ignored : smtString => true)("v1")
 -/
 #guard_msgs in
 #eval printRedexObligations redexTestPgm

@@ -185,12 +185,12 @@ theorem Procedure.call_of_contract (p : Core.Program) (params : InitEnvWFParams)
     -- The precondition assertions are valid once, independent of the body kind.
     have hvalidA :
         Trace.AssertionsValid Expression I
-          (defaultAssertEvents ρ₀.factory σAO (Calls.checksAtCall md cproc.spec.preconditions)) :=
-      assertionsValid_defaultAssertEvents I ρ₀.factory σAO _
-        (fun label check hmem _ => by
-          obtain ⟨c₀, hmem₀, hexpr, -⟩ := Calls.mem_checksAtCall hmem
-          exact Procedure.checkAsPredicate_of_exprEq label check hcontractPre.2.1 hexpr.symm
-            (hcontractPre.1 label c₀ hmem₀))
+          (Calls.preconditionEvents ρ₀.factory σAO md cproc.spec.preconditions) :=
+      assertionsValid_preconditionEvents I ρ₀.factory σAO md _
+        (fun label check hmem _ =>
+          Procedure.checkAsPredicate_of_exprEq (check' := check) label
+            { check with md := check.md.setCallSiteFileRange md } hcontractPre.2.1 rfl
+            (hcontractPre.1 label check hmem))
     -- Shared proof tail: given the body triple's conclusion about a post-env
     -- `ρpost` whose store is the callee's final store, discharge the call's
     -- obligation.  Both body kinds instantiate it, differing only in `ρpost`.
@@ -203,21 +203,20 @@ theorem Procedure.call_of_contract (p : Core.Program) (params : InitEnvWFParams)
           (Trace.Reachable Expression I bodyEvents →
             Procedure.contractPost (p.factoryBeforeProcedure procName) cproc ρpost)) →
         Trace.AssertionsValid Expression I
-            (defaultAssertEvents ρ₀.factory σAO (Calls.checksAtCall md cproc.spec.preconditions) ++
+            (Calls.preconditionEvents ρ₀.factory σAO md cproc.spec.preconditions ++
               bodyEvents ++
-              defaultAssertEvents ρ₀.factory ρpost.store cproc.spec.postconditions) ∧
+              Calls.postconditionEvents ρ₀.factory ρpost.store md cproc.spec.postconditions) ∧
           (Trace.Reachable Expression I
-              (defaultAssertEvents ρ₀.factory σAO
-                  (Calls.checksAtCall md cproc.spec.preconditions) ++
+              (Calls.preconditionEvents ρ₀.factory σAO md cproc.spec.preconditions ++
                 bodyEvents ++
-                defaultAssertEvents ρ₀.factory ρpost.store cproc.spec.postconditions) →
+                Calls.postconditionEvents ρ₀.factory ρpost.store md cproc.spec.postconditions) →
             Post { ρ₀ with store := σ' }) := by
       intro ρpost bodyEvents hρpostfac houtputsρ hframeρ hcallexitρ htb
       have hvalidB : Procedure.postAsPredicate (p.factoryBeforeProcedure procName) cproc ρpost →
           Trace.AssertionsValid Expression I
-            (defaultAssertEvents ρ₀.factory ρpost.store cproc.spec.postconditions) := by
+            (Calls.postconditionEvents ρ₀.factory ρpost.store md cproc.spec.postconditions) := by
         intro hpostC
-        refine assertionsValid_defaultAssertEvents I ρ₀.factory ρpost.store
+        refine assertionsValid_postconditionEvents I ρ₀.factory ρpost.store md
           cproc.spec.postconditions (fun label check hmem hattr world => ?_)
         have h := hpostC label check hmem hattr world
         rw [hρpostfac] at h
@@ -268,12 +267,12 @@ theorem Procedure.call_of_contract (p : Core.Program) (params : InitEnvWFParams)
       fun id ty hmem => sortAt_of_havocVars hhavoc id ty (hcontractPre.2.2.2.2 id ty hmem)
     have hvalidA :
         Trace.AssertionsValid Expression I
-          (defaultAssertEvents ρ₀.factory σAO (Calls.checksAtCall md cproc.spec.preconditions)) :=
-      assertionsValid_defaultAssertEvents I ρ₀.factory σAO _
-        (fun label check hmem _ => by
-          obtain ⟨c₀, hmem₀, hexpr, -⟩ := Calls.mem_checksAtCall hmem
-          exact Procedure.checkAsPredicate_of_exprEq label check hcontractPre.2.1 hexpr.symm
-            (hcontractPre.1 label c₀ hmem₀))
+          (Calls.preconditionEvents ρ₀.factory σAO md cproc.spec.preconditions) :=
+      assertionsValid_preconditionEvents I ρ₀.factory σAO md _
+        (fun label check hmem _ =>
+          Procedure.checkAsPredicate_of_exprEq (check' := check) label
+            { check with md := check.md.setCallSiteFileRange md } hcontractPre.2.1 rfl
+            (hcontractPre.1 label check hmem))
     refine ⟨Trace.AssertionsValid.append_of_reachable_left I hvalidA
       (fun _ => Trace.AssertionsValidFrom.of_forall_assume I fun _ he => by
         simp only [Calls.assumeEvents, List.mem_map] at he
@@ -282,10 +281,11 @@ theorem Procedure.call_of_contract (p : Core.Program) (params : InitEnvWFParams)
     refine hexit ρ₀ cproc { store := σO, factory := ρ₀.factory } σ' σAO hpre hwf hcproc
       (fun label check hmem _ world => ?_) hout rfl hcallentry
       (invStoresExceptComm (InvStoresExceptHavocVars InvStoresExceptEmpty hhavoc)) hcallexit
-    have hmem' : Event.assume ⟨ρ₀.factory, σO, label, check.expr, check.md⟩ ∈
-        assumeEvents ρ₀.factory σO cproc.spec.postconditions := by
-      simp only [assumeEvents, Calls.assumeEvents]
-      exact List.mem_map.2 ⟨_, hmem, rfl⟩
+    have hmem' : Event.assume ⟨ρ₀.factory, σO, label, check.expr,
+          check.md.setCallSiteFileRange md⟩ ∈
+        assumeEvents ρ₀.factory σO (Calls.checksAtCall md cproc.spec.postconditions) := by
+      simp only [assumeEvents, Calls.assumeEvents, Calls.checksAtCall]
+      exact List.mem_map.2 ⟨_, List.mem_map.2 ⟨_, hmem, rfl⟩, rfl⟩
     rcases hw _ (List.mem_append_right _ hmem') with h | ⟨hne, -⟩
     · exact .inl h
     · exact absurd hcontractPre.2.1 hne

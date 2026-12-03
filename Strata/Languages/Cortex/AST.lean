@@ -59,7 +59,7 @@ structure ConstrainedDecl where
 structure FieldRef where
   owner : TypeName
   field : FieldName
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited, Hashable
 
 inductive CastMode where
   | check

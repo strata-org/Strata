@@ -5,7 +5,6 @@
 -/
 import Strata.Backends.CBMC.GOTO.CoreToGOTOPipeline
 import Strata.Languages.Core.Verifier
-import StrataTest.Util.OutsideAlphabet
 import StrataDDM.Util.IO
 import Strata.Cli.Framework
 
@@ -46,11 +45,6 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"{file}: {errors}"
         rc := 1
       else
-        -- Core source cannot spell a code point outside SMT-LIB's alphabet.
-        -- This fixture models one produced by another front end after parsing.
-        let program := if name == "axiom_outside_unreached" then
-          Core.Tests.withOutsideAlphabet program
-        else program
         let emitted ← (inlineCoreToGotoFiles program s!"{outDir}/{name}"
           (sourceText := some text)).toBaseIO
         match emitted with

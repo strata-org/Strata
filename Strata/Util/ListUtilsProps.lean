@@ -1498,6 +1498,56 @@ theorem flatMap_index {α β : Type} (L : List α) (U : α → List β) {i : Nat
   simp only [List.head?_cons, Option.some.injEq] at hb
   simp [hb]
 
+/-- Lists related position by position with the same keys find related values. -/
+theorem lookup_rel₂ {A B : Type} {S : String → A → B → Prop} {L : List (String × A)}
+    {L' : List (String × B)} (h : List.Rel₂ (fun x y => y.1 = x.1 ∧
+        S x.1 x.2 y.2) L L') {l : String}
+    {a : A} (hl : L.lookup l = some a) : ∃ b, L'.lookup l = some b ∧ S l a b := by
+  induction h with
+  | nil => cases hl
+  | @cons x y L L' hxy _ ih =>
+    obtain ⟨hk, hs⟩ := hxy
+    obtain ⟨k, v⟩ := x
+    obtain ⟨k', w⟩ := y
+    dsimp only at hk hs
+    simp only [List.lookup_cons, hk] at hl ⊢
+    by_cases hlk : l = k
+    · subst hlk
+      simp only [beq_self_eq_true] at hl ⊢
+      cases hl
+      exact ⟨w, rfl, hs⟩
+    · have : (l == k) = Bool.false := by simpa using hlk
+      simp only [this] at hl ⊢
+      exact ih hl
+
+/-- Lists related position by position with the same keys have the same keys. -/
+theorem rel₂_keys {A B : Type} {R : String × A → String × B → Prop} {L : List (String × A)}
+    {L' : List (String × B)} (h : List.Rel₂ R L L') (hR : ∀ x y, R x y → y.1 = x.1) :
+    L'.map Prod.fst = L.map Prod.fst := by
+  induction h with
+  | nil => rfl
+  | cons hxy _ ih => simp [hR _ _ hxy, ih]
+
+/-- A key every entry of which has the value `v` is looked up to `v`. -/
+theorem lookup_of_all {B : Type} {L : List (String × B)} {k : String} {v : B}
+    (hall : ∀ y ∈ L, y.1 = k → y.2 = v) (hex : ∃ y ∈ L, y.1 = k) : L.lookup k = some v := by
+  induction L with
+  | nil => obtain ⟨_, h, _⟩ := hex; cases h
+  | cons y L ih =>
+    obtain ⟨k', w⟩ := y
+    simp only [List.lookup_cons]
+    by_cases hk : k = k'
+    · subst hk
+      simp only [beq_self_eq_true]
+      exact congrArg some (hall (k, w) List.mem_cons_self rfl)
+    · have : (k == k') = Bool.false := by simpa using hk
+      simp only [this]
+      refine ih (fun y hy => hall y (List.mem_cons_of_mem _ hy)) ?_
+      obtain ⟨y, hy, hyk⟩ := hex
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact absurd hyk.symm hk
+      · exact ⟨y, hy, hyk⟩
+
 end List
 
 theorem List.Rel₂.head {R : α → β → Prop} (h : Rel₂ R (a :: as) (b :: bs)) : R a b := by

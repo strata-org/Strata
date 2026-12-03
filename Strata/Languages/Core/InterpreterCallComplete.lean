@@ -122,8 +122,8 @@ abbrev CoreBodyRel :=
       ∧ B p.body ⟨σAO, fac⟩ σ_final bodyEvents
       ∧ CallExit fac σ p callArgs σ_final σ'
       ∧ emitted =
-          defaultAssertEvents fac σAO (Imperative.Calls.checksAtCall md p.spec.preconditions) ++
-          bodyEvents ++ defaultAssertEvents fac σ_final p.spec.postconditions
+          Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          bodyEvents ++ Calls.postconditionEvents fac σ_final md p.spec.postconditions
       ∧ Calls.CallArgsReach fac σ callArgs ∧ Calls.WriteBackOK fac σ p callArgs σ_final
 
 /-- The abstract-call arm of the engine-realizable Core command relation: the reference
@@ -140,8 +140,8 @@ abbrev CoreBodyRel :=
       ∧ Calls.HavocEng R fac σAO (ProcedureHeader.outputParams (P := Expression) p.header) σO
       ∧ CallExit fac σ p callArgs σO σ'
       ∧ emitted =
-          defaultAssertEvents fac σAO (Imperative.Calls.checksAtCall md p.spec.preconditions) ++
-          assumeEvents fac σO p.spec.postconditions
+          Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          assumeEvents fac σO (Imperative.Calls.checksAtCall md p.spec.postconditions)
       ∧ Calls.CallArgsReach fac σ callArgs ∧ Calls.WriteBackOK fac σ p callArgs σO
 
 /-- Engine-realizable Core command semantics at call-nesting height `n`: base

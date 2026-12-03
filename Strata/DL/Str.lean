@@ -17,3 +17,7 @@ public import Strata.DL.Str.Packed
 public import Strata.DL.Str.PackedProps
 public import Strata.DL.Str.StrOf
 public import Strata.DL.Str.StrOfProps
+public import Strata.DL.Str.Utf8
+public import Strata.DL.Str.Utf8Props
+public import Strata.DL.Str.Convert
+public import Strata.DL.Str.ConvertProps

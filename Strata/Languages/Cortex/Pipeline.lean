@@ -12,6 +12,7 @@ public import Strata.Languages.Cortex.PruneUnreachable
 public import Strata.Languages.Cortex.LowerCTE
 public import Strata.Languages.Cortex.LowerHeapExec
 public import Strata.Languages.Cortex.LowerHeap
+public import Strata.Languages.Cortex.LowerHeapPerField
 public import Strata.Languages.Cortex.LowerDynamic
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.ConcretizeRef
@@ -119,11 +120,14 @@ composites to references over its internal vocabulary. -/
 inductive HeapRoute where
   /-- Concretize references, then lower the implicit heap to one concrete global. -/
   | monolithic
+  /-- Concretize references, then lower the implicit heap to one typed map per field. -/
+  | perField
   /-- Expose the reference vocabulary under the heap API's names, then make the heap explicit while
   leaving its representation abstract. -/
   | heapApi
+  deriving Repr
 
-/-- The passes both routes to Core run before choosing how to lower the heap. The type checker runs
+/-- The passes all routes to Core run before choosing how to lower the heap. The type checker runs
 after `PruneUnreachable`, so that a block no run reaches, which the route drops, does not make it
 refuse the program. -/
 private def loweringFrontPasses : List Pass :=
@@ -132,18 +136,26 @@ private def loweringFrontPasses : List Pass :=
 /-- The route-specific passes for references and the heap, through constrained-type lowering. -/
 private def heapRoutePasses : HeapRoute → List Pass
   | .monolithic => [ConcretizeRef.pass, LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass]
+  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
+      HeapExplicit.dropComposites]
   | .heapApi => [ExposeRef.pass, HeapExplicit.pass, HeapExplicit.dropComposites,
       LowerGlobals.pass, LowerCTE.pass]
 
-/-- The passes both routes to Core run after their route-specific constrained-type lowering. -/
-private def loweringBackPasses : List Pass :=
-  [LowerDynamic.pass, Ordering.pass, CopyAssignedInputs.pass]
+/-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
+field types, so that route introduces no dynamic values to lower. -/
+private def dynamicLoweringPasses : HeapRoute → List Pass
+  | .perField => []
+  | .monolithic | .heapApi => [LowerDynamic.pass]
+
+/-- The passes all routes to Core run after their route-specific constrained-type lowering. -/
+private def loweringBackPasses (route : HeapRoute) : List Pass :=
+  dynamicLoweringPasses route ++ [Ordering.pass, CopyAssignedInputs.pass]
 
 /-- Lower a Cortex program to the form `ToCore` translates, choosing the pass list for the heap.
 The public entry points may preprocess their input differently: `toCoreProgram` removes external
 procedure bodies, while `toCoreProgramHeapApi` keeps them. -/
 def routeLoweringPasses (route : HeapRoute) : List Pass :=
-  loweringFrontPasses ++ heapRoutePasses route ++ loweringBackPasses
+  loweringFrontPasses ++ heapRoutePasses route ++ loweringBackPasses route
 
 /-- The default route to Core, with references and the monolithic heap concretized in Cortex. -/
 def loweringPasses : List Pass := routeLoweringPasses .monolithic
@@ -167,13 +179,15 @@ one that may write the heap and every global. -/
 private def withoutExternalBodies (prog : UnorderedProgram) : UnorderedProgram :=
   prog.mapProcedures fun p => if p.external then { p with body := none } else p
 
-/-- Lower a Cortex program and translate it to Core, with each procedure body
-emitted as a Core CFG body, except that of an external procedure, which is
-abstract in Core (`withoutExternalBodies`). With `cleanup := false` the cleanup
-passes are skipped, for comparing the two results. -/
-def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true) : Except String Core.Program := do
+/-- Lower a Cortex program and translate it to Core, with each non-external procedure body emitted
+as a Core CFG body and the heap lowered by `route` (`monolithic` by default). External procedures
+are abstract in Core (`withoutExternalBodies`). With `cleanup := false` the cleanup passes are
+skipped, for comparing the results. -/
+def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true)
+    (route : HeapRoute := .monolithic) : Except String Core.Program := do
+  let ps := routeLoweringPasses route
   ToCore.programToCore
-    (← runPasses (if cleanup then passes else loweringPasses) (.unordered (withoutExternalBodies prog)))
+    (← runPasses (if cleanup then Cleanup.pass :: ps else ps) (.unordered (withoutExternalBodies prog)))
 
 /-- Lower a Cortex program over the heap API (`heapApiLoweringPasses`), after the cleanup, and
 translate it to Core, with the heap API's declarations unencoded. Unlike `toCoreProgram`, this

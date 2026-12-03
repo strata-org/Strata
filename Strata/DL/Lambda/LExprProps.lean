@@ -387,7 +387,7 @@ theorem LConst.ty_freeVars (c : LConst) : LMonoTy.freeVars c.ty = [] := by
     simp only [LConst.ty]
     cases (LConst.dataConst n as s es).wt <;>
       simp [LMonoTy.freeVars, LMonoTys.freeVars, LSort.toMonoTy_freeVars]
-  all_goals simp [LConst.ty, LMonoTy.int, LMonoTy.bool, LMonoTy.real, LMonoTy.string,
+  all_goals simp [LConst.ty, LMonoTy.int, LMonoTy.bool, LMonoTy.real, LMonoTy.strOf,
     LMonoTy.freeVars, LMonoTys.freeVars]
 
 

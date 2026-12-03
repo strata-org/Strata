@@ -145,14 +145,14 @@ def regexOf? : Expression.Expr → Option Strata.SMT.Regex.Re
     | _ => none
   | .app _ (.op _ o _) a =>
     match CoreOp.ofString o.name, a with
-    | .str .ToRegEx, .const _ (.strConst s) => some (.str s.cps)
+    | .str .ToRegEx, .const _ (.strConst .smt s) => some (.str (Strata.SmtStr.cps s))
     | .re .Star, _ => (regexOf? a).map .star
     | .re .Plus, _ => (regexOf? a).map .plus
     | .re .Comp, _ => (regexOf? a).map .comp
     | _, _ => none
   | .app _ (.app _ (.op _ o _) a) b =>
     match CoreOp.ofString o.name, a, b with
-    | .re .Range, .const _ (.strConst lo), .const _ (.strConst hi) => some (.ofRange lo hi)
+    | .re .Range, .const _ (.strConst .smt lo), .const _ (.strConst .smt hi) => some (.ofRange lo hi)
     | .re .Concat, _, _ => do pure (.cat (← regexOf? a) (← regexOf? b))
     | .re .Union, _, _ => do pure (.union (← regexOf? a) (← regexOf? b))
     | .re .Inter, _, _ => do pure (.inter (← regexOf? a) (← regexOf? b))
@@ -168,7 +168,7 @@ def regexOf? : Expression.Expr → Option Strata.SMT.Regex.Re
     reads, with SMT-LIB's meaning, the one the solver gives the encoded term;
     no answer when `matches?` gives none. -/
 def inRegexRule : Simplify.NodeRule
-  | .app m (.app _ (.op _ o _) (.const _ (.strConst s))) r =>
+  | .app m (.app _ (.op _ o _) (.const _ (.strConst .smt s))) r =>
     if CoreOp.ofString o.name != .str .InRegEx then none
     else do
       let b ← Strata.SMT.Regex.matches? (← regexOf? r) s

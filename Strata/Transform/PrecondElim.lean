@@ -14,6 +14,7 @@ import Strata.DL.Lambda.Preconditions
 import Strata.Languages.Core.Factory
 import Strata.Transform.TerminationCheck
 import Strata.Languages.Core.AbstractCalls
+import Strata.Languages.Core.AbstractionMarkers
 import Strata.Util.Tactics
 import Strata.Util.Name
 import Strata.Languages.Core.NameSets
@@ -223,7 +224,11 @@ def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std
   | .set x (.det e) md => collectPrecondAssertCmds F tyTaken e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
   | .assert l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
-  | .assume l e md => collectPrecondAssertCmds F tyTaken e s!"assume_{l}" md.eraseAssumedChecks mark
+  | .assume l e md =>
+    -- A precondition's assumption at a call: its assertion just before has these checks, and a
+    -- free precondition is not checked at a call.
+    if l.startsWith CallElim.callElimPrePrefix then []
+    else collectPrecondAssertCmds F tyTaken e s!"assume_{l}" md.eraseAssumedChecks mark
   | .cover l e md => collectPrecondAssertCmds F tyTaken e s!"cover_{l}" md mark
 
 /-- The assertions of `collectCmdPrecondAssertCmds`, as statements. -/
@@ -305,6 +310,23 @@ private def hasAssert (stmts : List Statement) : Bool :=
 
 /-! ## Well-formedness lemmas -/
 
+/-- One step of `mkWFLemmas`: an `assume` adds a hypothesis, and an `assert` adds a lemma, under
+    the hypotheses so far, named apart from the names taken so far. -/
+def mkWFLemmasStep (fns : List Function) (typeArgs : List TyIdentifier)
+    (binders : List (Expression.Ident × Lambda.LMonoTy)) :
+    List Expression.Expr × Std.HashSet String × List Decl → Statement →
+      List Expression.Expr × Std.HashSet String × List Decl
+  | (hyps, names, lemmas), s =>
+      match s with
+      | .assume _ p _ => (p :: hyps, names, lemmas)
+      | .assert label q md =>
+        let e := hyps.foldl (init := q) fun body p => LExpr.mkApp coreLoc boolImpliesOp [p, body]
+        let name := Strata.Name.freshName names label
+        let e := Lemma.forallAbstractingCalls fns binders e
+        (hyps, names.insert name,
+          .lemma { name, typeArgs, e } md :: lemmas)
+      | _ => (hyps, names, lemmas)
+
 /--
 The well-formedness lemmas for the checks `stmts`, quantified over `binders` and
 generic in `typeArgs`: one lemma per `assert q`, named and annotated like it,
@@ -325,18 +347,8 @@ whose body states each clause once.
 def mkWFLemmas (taken : Std.HashSet String) (fns : List Function) (typeArgs : List TyIdentifier)
     (binders : List (Expression.Ident × Lambda.LMonoTy)) (stmts : List Statement) :
     List Decl :=
-  let (_, _, lemmas) := stmts.foldl
-    (init := (([] : List Expression.Expr), taken, ([] : List Decl)))
-    fun (hyps, names, lemmas) s =>
-      match s with
-      | .assume _ p _ => (p :: hyps, names, lemmas)
-      | .assert label q md =>
-        let e := hyps.foldl (init := q) fun body p => LExpr.mkApp coreLoc boolImpliesOp [p, body]
-        let name := Strata.Name.freshName names label
-        let e := Lemma.forallAbstractingCalls fns binders e
-        (hyps, names.insert name,
-          .lemma { name, typeArgs, e } md :: lemmas)
-      | _ => (hyps, names, lemmas)
+  let (_, _, lemmas) := stmts.foldl (mkWFLemmasStep fns typeArgs binders)
+    (([] : List Expression.Expr), taken, ([] : List Decl))
   lemmas.reverse
 
 /--

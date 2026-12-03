@@ -15,6 +15,9 @@ public import Strata.Util.ListUtilsProps
   metadata.
 - `MetaData.mapExprs_id`: mapping the expressions of metadata by the identity changes nothing.
 - `MetaData.exprs_mapExprs`: the expressions of mapped metadata are the mapped expressions.
+- `MetaData.loopInvariantValues_mapExprs`: so are its loop-invariant values.
+- `MetaData.Rel.exists_of_loopInvariant`: a loop invariant of related metadata has a related
+  expression.
 - `MetaData.mapExprs_mapExprs_of`: a second expression map absorbs a first one that it does not
   distinguish from the identity.
 - `MetaData.mapExprs_eq_of_rel`: related metadata arrays agree after mapping their expressions
@@ -166,6 +169,40 @@ theorem MetaData.Rel.mapExprs_right {P : PureExpr} {G : P.Expr → P.Expr → Pr
     | msg m => exact ⟨rfl, rfl⟩
     | switch b => exact ⟨rfl, rfl⟩
     | provenance p => exact ⟨rfl, rfl⟩
+
+/-- The loop-invariant values of `md.mapExprs g` are those of `md`, with each expression mapped by
+    `g`. -/
+theorem MetaData.loopInvariantValues_mapExprs {P : PureExpr} (g : P.Expr → P.Expr)
+    (md : MetaData P) :
+    (md.mapExprs g).loopInvariantValues = md.loopInvariantValues.map fun v => match v with
+      | .expr x => .expr (g x)
+      | v => v := by
+  rcases md with ⟨l⟩
+  simp only [MetaData.mapExprs, MetaData.mapExprsM, MetaData.loopInvariantValues]
+  simp only [bind_pure_comp, map_pure, List.mapM_toArray, Id.run_map, List.idRun_mapM]
+  induction l with
+  | nil => rfl
+  | cons e l ih =>
+    rcases e with ⟨fld, value⟩
+    cases value <;> cases h : (fld == MetaDataElem.Field.label MetaData.loopInvariantKey) <;>
+      simp_all
+
+/-- An expression among the loop-invariant values of `md` is related, by the `G` of a
+    `MetaData.Rel G md md'`, to an expression of `md'`. -/
+theorem MetaData.Rel.exists_of_loopInvariant {P : PureExpr} {G : P.Expr → P.Expr → Prop}
+    {md md' : MetaData P} (h : MetaData.Rel G md md') {e : P.Expr}
+    (he : MetaDataElem.Value.expr e ∈ md.loopInvariantValues) : ∃ e', G e e' := by
+  simp only [MetaData.loopInvariantValues, List.mem_filterMap] at he
+  obtain ⟨⟨fld, value⟩, hmem, hv⟩ := he
+  obtain ⟨⟨fld', value'⟩, -, -, hrel⟩ := h.exists_of_mem_left hmem
+  have hval : value = .expr e := by
+    split at hv
+    · exact Option.some.inj hv
+    · cases hv
+  subst hval
+  cases value' with
+  | expr e' => exact ⟨e', hrel⟩
+  | _ => cases hrel
 
 end -- public section
 

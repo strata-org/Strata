@@ -151,10 +151,12 @@ Attribute controlling whether a specification clause is checked or free.
 - `Default`: The clause is checked (asserted at call sites for preconditions,
   checked on exit for postconditions).
 - `Free`: The clause is assumed but not checked. A free precondition is assumed
-  by the implementation but not asserted at call sites. A free postcondition is
-  assumed upon return from calls but not checked on exit from implementations.
+  by the implementation and at call sites, but not asserted at call sites. A free
+  postcondition is assumed upon return from calls but not checked on exit from
+  implementations.
 
-This is similar to Boogie IVL's assume/check axis (Section 8.1 of "This is Boogie 2").
+This is similar to Boogie IVL's assume/check axis (Section 8.1 of "This is Boogie 2"),
+except that a call also assumes a free precondition, where Boogie's caller does not.
 -/
 inductive CheckAttr where
   /-- The clause is free: assumed but not checked. -/
@@ -245,12 +247,17 @@ instance [HasFvars P] [HasVarsImp P C] : HasVarsImp P (DetCFG P C) where
     blk.cmds.flatMap (fun c => HasVarsImp.definedVars c false)
   modifiedVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.modifiedVars
-  -- Conditional transfers read their guard; `finish` reads nothing.
+  -- Conditional transfers read their guard; `finish` reads nothing. The loop invariants of a
+  -- block (its `loopInvariant` metadata) read their free variables, as a structured loop's
+  -- invariants do (`Stmt.getVars`).
   readVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.readVars ++
-      match blk.transfer with
-      | .condGoto guard _ _ _ => HasFvars.getFvars guard
-      | .finish _ => []
+      (match blk.transfer with
+       | .condGoto guard _ _ _ => HasFvars.getFvars guard
+       | .finish _ => []) ++
+      blk.md.loopInvariantValues.flatMap fun v => match v with
+        | .expr e => HasFvars.getFvars e
+        | _ => []
 
 /-- The declared types of every `init` command across all blocks of a CFG.  The
     CFG analog of `Block.initTypes`. -/

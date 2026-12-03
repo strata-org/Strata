@@ -70,7 +70,7 @@ structure CallOrigin where
       generated from a non-`free` callee precondition (`createAsserts` with
       `callElimAssertPrefix`), its generated label paired with the upstream
       obligation id a replay of the original `.call` emits for that precondition
-      (`defaultAssertEvents` of `Imperative.Calls.checksAtCall`: the callee's precondition
+      (an assertion of `Imperative.Calls.preconditionEvents`: the callee's precondition
       label and the clause's site metadata at the call).
       Recorded from the real pass's output, in precondition order; empty when the number of
       generated asserts differs from the number of non-`free` preconditions, so that no
@@ -82,7 +82,8 @@ structure CallOrigin where
       `argInit ++ outInit ++ oldInit ++ asserts ++ havocs ++ assumes`. -/
   expansion : List Statement := []
   /-- The number of statements of `expansion` before its havocs
-      (`|argInit ++ outInit ++ oldInit ++ asserts|`): the inits and asserts. -/
+      (`|argInit ++ outInit ++ oldInit ++ asserts|`): the inits, and the precondition asserts
+      with the assumes that follow them (`callElimPrePrefix`). -/
   havocStart : Nat := 0
   /-- The statements following the call in its source statement list, verbatim (the
       source continuation of the call site). -/
@@ -144,6 +145,7 @@ def recordCallOrigin (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeS
       havocStart := ((flat.getD []).takeWhile fun st =>
         match st with
         | .cmd (.cmd (.init _ _ _ _)) | .cmd (.cmd (.assert _ _ _)) => true
+        | .cmd (.cmd (.assume l _ _)) => l.startsWith callElimPrePrefix
         | _ => false).length }
   | _ => return .none
 

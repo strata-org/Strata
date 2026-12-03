@@ -63,6 +63,8 @@ holds its value), beyond the remaining
   `core_stmt_run_terminal_preserves_none_of_not_definedVars_trueE`, and
   `core_stmt_run_terminal_store_isSome_eqE` provide the corresponding
   guarantees for `EvalCommandE` / `StepStmtStarE` runs.
+- `evalCommandE_frame`: an `EvalCommandE` step leaves every variable the command neither
+  modifies nor declares.
 - Event-trace typed-slot results: `evalCommandE_preserves_typedAt` (a `call`
   writes back values of the types the caller variables held),
   `core_stmt_preserves_typedAtE` / `core_stmts_preserves_typedAtE` (a run keeps a
@@ -121,8 +123,11 @@ theorem EvalCommandE.cmd_sem
     (h : Imperative.EvalCmdE (P := Expression) fac σ c σ' emitted) :
     EvalCommandE π fac σ (.cmd c) σ' emitted := EvalCmdExtE.cmd_sem h
 
-/-- Call step of Core's event command relation, stated with Core's `CallEntry` /
-    `CallExit` / `defaultAssertEvents`. -/
+/-- Call step of Core's event command relation, stated with Core's `CallEntry` and `CallExit`:
+    a call to a callee whose body runs emits its precondition events at the entry frame (each
+    non-free precondition asserted at the call site, then every precondition assumed), the
+    body's events, then its postcondition events at the final frame (each non-free
+    postcondition asserted, then every postcondition assumed at the call site). -/
 theorem EvalCommandE.call_sem
     {π : String → Option Procedure}
     {σ : CoreStore} {n : String} {p : Procedure} {callArgs : List (CallArg Expression)}
@@ -135,9 +140,9 @@ theorem EvalCommandE.call_sem
     (hbody : CoreBodyExecE π p.body ⟨σAO, fac⟩ σ_final bodyEvents)
     (hexit : CallExit fac σ p callArgs σ_final σ') :
     EvalCommandE π fac σ (.call n tyArgs callArgs md) σ'
-      (defaultAssertEvents fac σAO (Imperative.Calls.checksAtCall md p.spec.preconditions) ++
+      (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
         bodyEvents ++
-        defaultAssertEvents fac σ_final p.spec.postconditions) :=
+        Calls.postconditionEvents fac σ_final md p.spec.postconditions) :=
   EvalCmdExtE.call_sem hπ hno hentry hbody hexit
 
 /-- Structured-body run of Core's event body relation. -/
@@ -169,8 +174,11 @@ theorem EvalCommandContractE.cmd_sem {π : String → Option Procedure}
     (h : EvalCmdE (P := Expression) fac σ c σ' emitted) :
     EvalCommandContractE π fac σ (.cmd c) σ' emitted := EvalCmdExtContractE.cmd_sem h
 
-/-- Call step of Core's event contract relation, stated with Core's `CallEntry` /
-`HavocVars` / `CallExit` / `defaultAssertEvents` / `assumeEvents`. -/
+/-- Call step of Core's event contract relation, stated with Core's `CallEntry`, `HavocVars`
+and `CallExit`: a call emits its precondition events at the entry frame (each non-free
+precondition asserted at the call site, then every precondition assumed), havocs the output
+formals, and assumes every postcondition, with the call site as its provenance, at the
+post-havoc frame. -/
 theorem EvalCommandContractE.call_sem {π : String → Option Procedure}
     {σ σO : CoreStore} {n : String} {p : Procedure} {callArgs : List (CallArg Expression)}
     {tyArgs : Option (List Expression.Ty)}
@@ -180,8 +188,8 @@ theorem EvalCommandContractE.call_sem {π : String → Option Procedure}
     (hhavoc : HavocVars fac σAO (ListMap.keys p.header.outputs) σO)
     (hexit : CallExit fac σ p callArgs σO σ') :
     EvalCommandContractE π fac σ (.call n tyArgs callArgs md) σ'
-      (defaultAssertEvents fac σAO (Imperative.Calls.checksAtCall md p.spec.preconditions) ++
-        assumeEvents fac σO p.spec.postconditions) :=
+      (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+        assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions)) :=
   EvalCmdExtContractE.call_sem hπ hentry hhavoc hexit
 
 /-- The saved starting value of an in-out parameter, in a store extended with `old` snapshots,
@@ -2222,6 +2230,39 @@ theorem singleton_run_to_stmt_runE {s : Statement} {ρ : Imperative.Env Expressi
     · exact ⟨_, hi⟩
 
 end SingletonRuns
+
+/-- Updating a list of variables leaves every other variable. -/
+private theorem updateStates_get_of_not_mem {σ σ' : SemanticStore Expression}
+    {xs : List Expression.Ident}
+    {vs : List Expression.Val} (h : UpdateStates σ xs vs σ') {y : Expression.Ident}
+    (hy : y ∉ xs) : σ' y = σ y := by
+  induction h with
+  | update_none => rfl
+  | update_some hu _ ih =>
+    obtain ⟨_, _, hoth⟩ := hu
+    rw [ih (fun h => hy (List.mem_cons_of_mem _ h)), hoth _ (fun h => hy (h ▸ List.mem_cons_self))]
+
+/-- A command leaves every variable it neither modifies nor declares. -/
+theorem evalCommandE_frame {π : String → Option Procedure} {f : Expression.Factory}
+    {σ σ' : SemanticStore Expression} {c : Command} {e : Trace Expression}
+    (h : EvalCommandE π f σ c σ' e) {y : Expression.Ident} (hm : y ∉ Command.modifiedVars c)
+    (hd : y ∉ Command.definedVars c) : σ' y = σ y := by
+  cases h with
+  | cmd_sem h =>
+    cases h with
+    | eval_init _ hi | eval_init_unconstrained hi =>
+      obtain ⟨_, _, hoth⟩ := hi
+      exact hoth _ fun he => hd (he ▸ by simp [Command.definedVars, CmdExt.definedVars,
+        Cmd.definedVars])
+    | eval_set _ hu | eval_set_nondet hu =>
+      obtain ⟨_, _, hoth⟩ := hu
+      exact hoth _ fun he => hm (he ▸ by simp [Command.modifiedVars, CmdExt.modifiedVars,
+        Cmd.modifiedVars])
+    | eval_assert | eval_assume | eval_cover => rfl
+  | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
+    obtain ⟨_, _, _, hupd, -⟩ := hexit
+    exact updateStates_get_of_not_mem hupd
+      (by simpa [Command.modifiedVars, CmdExt.modifiedVars] using hm)
 
 end Core
 

@@ -1563,4 +1563,30 @@ info: invalid Cortex program: 'caller': call to 'add' passes 1 arguments, but it
 #guard_msgs in
 #eval cortexTypeCheck (arityCaller ["z"] [.int 1])
 
+/-- A program asserting that the string literal `s` is not empty. -/
+meta def stringLiteral (s : String) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "str", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 300,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "s" .string (some (.str s)) (at_ 301),
+                    .assert "nonEmpty" (.op "Bool.Not" [.eq (.var "s") (.str "")]) none (at_ 302)]
+            (.finish (at_ 303))] } }] }
+
+/-! A wire string is a Core string, an SMT-LIB string: one with a code point at or above
+U+30000 is refused, while one below it, U+2FFFF included, is translated. -/
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (stringLiteral ("a" ++ String.singleton (Char.ofNat 0x2FFFF)))
+
+/--
+info: invalid Cortex program: the string literal "a𰀀" has a code point at or above U+30000, which Core's strings (SMT-LIB strings) do not hold
+-/
+#guard_msgs in
+#eval typeCheck (stringLiteral ("a" ++ String.singleton (Char.ofNat 0x30000)))
+
 end Cortex.WireTest

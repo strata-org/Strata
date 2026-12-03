@@ -377,8 +377,11 @@ private theorem constEq_den {tc : TyConstrInterp} {op : OpInterp tc} {x y : LCon
       subst h <;> simp only [Bool.false_eq_true, iff_false]
     · obtain rfl : τ = .int := hτx
       rw [den_int bv hx, den_int bv hy]; exact fun e => hne (congrArg LConst.intConst e)
-    · obtain rfl : τ = .string := hτx
-      rw [den_str bv hx, den_str bv hy]; exact fun e => hne (congrArg LConst.strConst e)
+    · rename_i c a d b hcd
+      obtain rfl := beq_iff_eq.mp hcd
+      obtain rfl : τ = .strOf c := hτx
+      rw [den_str bv hx, den_str bv hy]
+      exact fun e => hne (congrArg (LConst.strConst c) (ofStrOf_injective e))
     · obtain rfl : τ = .real := hτx
       rw [den_real bv hx, den_real bv hy]
       intro e; exact hne (by rw [Strata.Util.Real.ofRat_inj.mp e])

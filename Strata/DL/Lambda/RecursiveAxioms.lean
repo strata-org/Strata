@@ -28,12 +28,14 @@ open Std (Format format)
 open Strata.DL.Util (FuncAttr)
 
 /-- Check well-formedness of a recursive function and extract the components
-    needed for axiom generation: recParam index and datatype.
+    needed for axiom generation: recParam index, datatype, and the type
+    arguments at which the recParam instantiates the datatype (e.g. `[int]`
+    for a parameter of type `List int`).
     The `inlineIfConstr` attribute must have been previously set
     to an index containing a datatype-valued argument. -/
 def checkRecursiveFunc [DecidableEq T.IDMeta]
     (func : LFunc T) (tf : @TypeFactory T.IDMeta)
-    : Except Format (Nat × LDatatype T.IDMeta) := do
+    : Except Format (Nat × LDatatype T.IDMeta × List LMonoTy) := do
   if func.inputs.isEmpty then
     .error f!"Recursive function {func.name} must have at least one parameter"
   let recIdx ← FuncAttr.findInlineIfConstr func.attr |>.elim
@@ -41,24 +43,33 @@ def checkRecursiveFunc [DecidableEq T.IDMeta]
   let inputTys := func.inputs.values
   let recTy ← inputTys[recIdx]? |>.elim
     (.error f!"Recursive function {func.name}: recParam index {recIdx} out of bounds") .ok
-  let dtName ← match recTy with
-    | LMonoTy.tcons n _ => .ok n
+  let (dtName, dtArgs) ← match recTy with
+    | LMonoTy.tcons n args => .ok (n, args)
     | _ => .error f!"Recursive function {func.name}: cases parameter type is not a datatype"
   let dt ← tf.getType dtName |>.elim
     (.error f!"Recursive function {func.name}: datatype {dtName} not found") .ok
-  return (recIdx, dt)
+  -- Type checking rejects a type that applies a datatype to the wrong number of
+  -- arguments, so a checked program never fails this; it guards the substitution below.
+  if dtArgs.length != dt.typeArgs.length then
+    .error f!"Recursive function {func.name}: internal error: cases parameter type {recTy} \
+             applies {dtName} to {dtArgs.length} type arguments, but it takes \
+             {dt.typeArgs.length}"
+  return (recIdx, dt, dtArgs)
 
 /-- Generate per-constructor axiom LExprs for a recursive function.
     Assumes the function is well-formed (use `checkRecursiveFunc` first).
+    `dtArgs` are the type arguments at which the recParam instantiates `dt`:
+    constructors and their fields are annotated at that instance.
     The PE must have the function in its factory with `inlineIfConstr`. -/
 def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [DecidableEq T.IDMeta]
-    (func : LFunc T) (recIdx : Nat) (dt : LDatatype T.IDMeta)
+    (func : LFunc T) (recIdx : Nat) (dt : LDatatype T.IDMeta) (dtArgs : List LMonoTy)
     (pe : LExpr T.mono → LExpr T.mono) (m : T.Metadata)
     : Except Format (List (LExpr T.mono)) :=
   let formals := func.inputs.keys
   let inputTys := func.inputs.values
   dt.constrs.mapM fun c => do
-    let numFields := c.args.length
+    let fieldTys := c.instFieldTys dt dtArgs
+    let numFields := fieldTys.length
     let totalBvs := numFields + formals.length - 1
     /-
     De Bruijn indices (bvar 0 = innermost binder).
@@ -70,9 +81,8 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
     E.g. f(a:int, xs:IntList, b:bool), recIdx=1, Cons(hd, tl):
       ∀ a. ∀ b. ∀ hd. ∀ tl. f(a=%3, Cons(hd=%1, tl=%0), b=%2) = ...
     -/
-    let dtTy : LMonoTy := .tcons dt.name []
-    let constrTy := c.args.foldr (fun (_, argTy) acc => .arrow argTy acc) dtTy
-    let constrApp := c.args.foldlIdxVal (fun acc i _ =>
+    let constrTy := c.instTy dt dtArgs
+    let constrApp := fieldTys.foldlIdxVal (fun acc i _ =>
       .app m acc (.bvar m (numFields - 1 - i))
     ) (.op m c.name (.some constrTy) : LExpr T.mono)
     let otherIdx (idx : Nat) : Nat := if idx < recIdx then idx else idx - 1
@@ -97,7 +107,7 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
     The innermost quantifier carries the LHS as a trigger pattern for SMT;
     the rest use noTrigger.
     -/
-    let allTys := (c.args.map (·.snd)).reverse ++ (inputTys.eraseIdx recIdx).reverse
+    let allTys := fieldTys.reverse ++ (inputTys.eraseIdx recIdx).reverse
     match allTys with
     | [] => .ok eq
     | ty :: rest =>
@@ -112,8 +122,8 @@ def genRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidabl
     (func : LFunc T) (tf : @TypeFactory T.IDMeta)
     (pe : LExpr T.mono → LExpr T.mono) (m : T.Metadata)
     : Except Format (List (LExpr T.mono)) := do
-  let (recIdx, dt) ← checkRecursiveFunc func tf
-  mkRecursiveAxioms func recIdx dt pe m
+  let (recIdx, dt, dtArgs) ← checkRecursiveFunc func tf
+  mkRecursiveAxioms func recIdx dt dtArgs pe m
 
 end
 

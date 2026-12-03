@@ -314,11 +314,12 @@ theorem CFGTyped.of_uniform {M : Expression.Factory} {σ : SemanticStore Express
     exact hx
 
 /-- The graph `cfg'` is `cfg` with the goals of some `assert`s replaced by `true`: the same
-    entry, and the same blocks in the same order, with the same jumps and related commands. -/
+    entry, and the same blocks in the same order, with the same jumps, related commands and the
+    same metadata (so the same loop invariants). -/
 @[expose] def CFGGoalsReplaced (cfg cfg' : DetCFG) : Prop :=
   cfg'.entry = cfg.entry ∧
   List.Rel₂ (fun lb lb' => lb'.1 = lb.1 ∧ lb'.2.transfer = lb.2.transfer ∧
-    List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds) cfg.blocks cfg'.blocks
+    List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds ∧ lb'.2.md = lb.2.md) cfg.blocks cfg'.blocks
 
 /-- The goal `replaceGoal` writes is the original goal or `true`. -/
 private theorem replaceGoal_value (env : Env Theories) (fs : Facts) (e : Expression.Expr) (c : Counts) :
@@ -362,9 +363,9 @@ theorem rewriteCFG_goalsReplaced (env : Env Theories) (fs : Facts) (cfg : DetCFG
   rw [rewriteCFG_run_fst_eq]
   cases hd : hasDupLabels cfg
   · rw [driverOut_eq (reversePostorder_nodup cfg) (labels_nodup_of_not_dup hd)]
-    refine ⟨rfl, List.Rel₂.self_map _ _ fun x _ => ⟨rfl, rfl, walkCmds_goalsReplaced ..⟩⟩
+    refine ⟨rfl, List.Rel₂.self_map _ _ fun x _ => ⟨rfl, rfl, walkCmds_goalsReplaced .., rfl⟩⟩
   · simp only [driverOut, hd, ↓reduceIte]
-    exact ⟨rfl, List.Rel₂.refl (fun _ => ⟨rfl, rfl, List.Rel₂.refl (fun _ => .same) _⟩) _⟩
+    exact ⟨rfl, List.Rel₂.refl (fun _ => ⟨rfl, rfl, List.Rel₂.refl (fun _ => .same) _, rfl⟩) _⟩
 
 /-- The graph the phase writes for the body `cfg` from the facts `fs`: the driver's, with the
     engine off when the expressions of `cfg` are too large (`Env.forExprs`). -/

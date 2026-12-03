@@ -1274,12 +1274,15 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
       (deskolemizeTy_subst_nullary hpfx "real" (isAllowedName_eq_toList ▸ rfl) _)
       (LExpr.HasType.treal_const (T := CoreLParams) Γp m r
         (containsName_of_addSkolemTypes C hpfx "real" (isAllowedName_eq_toList ▸ rfl) hk))
-  | tstr_const Γ' m st hk =>
+  | tstr_const Γ' m c st hk =>
     intro Γp S ρ _ _ _ _ _ _ _ _
-    exact skolemTransfer_const Γp m (LConst.strConst st) _ (ρ ++ S)
-      (deskolemizeTy_subst_nullary hpfx "string" (isAllowedName_eq_toList ▸ rfl) _)
-      (LExpr.HasType.tstr_const (T := CoreLParams) Γp m st
-        (containsName_of_addSkolemTypes C hpfx "string" (isAllowedName_eq_toList ▸ rfl) hk))
+    -- The type of a string constant is named after its carrier (`strTyName`).
+    have hallowed : isAllowedName (strTyName c) = true := by
+      cases c <;> exact isAllowedName_eq_toList ▸ rfl
+    exact skolemTransfer_const Γp m (LConst.strConst c st) _ (ρ ++ S)
+      (deskolemizeTy_subst_nullary hpfx (strTyName c) hallowed _)
+      (LExpr.HasType.tstr_const (T := CoreLParams) Γp m c st
+        (containsName_of_addSkolemTypes C hpfx (strTyName c) hallowed hk))
   | tbitvec_const Γ' m n b hk =>
     intro Γp S ρ _ _ _ _ _ _ _ _
     have hty : deskolemizeTy σ (LMonoTy.subst (ρ ++ S)

@@ -2274,9 +2274,9 @@ procedure P(out y : int) { y := 3; assert [bad]: (y == 4); };
 
 `P` calls itself with `0`, outside its precondition `n == 1`. In that call the loop
 does not run, so `a` (`k >= 1`) fails there; in `P`'s own run, with `n == 1`, it holds.
-A run that passes a failed precondition of a callee is not one `a`'s verdict is about,
-so replay stops at it, and `a` (resting on the cut, which has no invariant) is
-`unknown`, not a failure. With an invariant that keeps `k == j`, `a` passes. -/
+A run that breaks a callee's precondition stops at the call: the call assumes the
+precondition after checking it. The only path to `a` goes through that call (`n == 1`), so
+`a` passes. With an invariant that keeps `k == j`, `a` passes too. -/
 
 def nestedActivation :=
 #strata
@@ -2292,8 +2292,10 @@ cfg entry {
 };
 #end
 
-/-- info: [(a, other)]
-[(a, other)] -/
+/--
+info: [(a, pass)]
+[(a, pass)]
+-/
 #guard_msgs in
 #eval show IO Unit from do
   for m in [Core.VCGenMode.usp, .uwp] do
@@ -2371,7 +2373,11 @@ fails only in that call. Here the interpreter emits no assertion of the precondi
 it is free in `freeRequiresActivation`, and in `undecidedRequiresActivation` it does
 not evaluate for `n == 0` (a quantifier the bounded evaluator does not decide). Replay
 assumes every precondition, free ones included, at a callee's entry, and an assumption
-that is false or does not evaluate stops the run, so `a` is `unknown` in both. -/
+that is false or does not evaluate stops the run. Call elimination assumes the precondition
+at the call too, the free one in `freeRequiresActivation` with no assertion and the non-free one
+in `undecidedRequiresActivation` after its assertion, so the path through the call is closed
+and `a` passes in both. In `freeRequiresActivation` the pass is vacuous: it rests on the free
+precondition, which nothing checks, and no run that keeps it reaches `a`. -/
 
 def freeRequiresActivation :=
 #strata
@@ -2402,10 +2408,12 @@ cfg entry {
 };
 #end
 
-/-- info: [(a, other)]
-[(a, other)]
-[(a, other)]
-[(a, other)] -/
+/--
+info: [(a, pass)]
+[(a, pass)]
+[(a, pass)]
+[(a, pass)]
+-/
 #guard_msgs in
 #eval show IO Unit from do
   for prog in [freeRequiresActivation, undecidedRequiresActivation] do
@@ -2465,7 +2473,7 @@ Every run of `P` calls `f(0)`, outside `f`'s precondition `x > 0`. Call eliminat
 turns the precondition into an assertion of `P`, `$__callElimAssert_f_pre_…`, which rests
 on the cut of the loop. Replay finds the call it comes from, and the run's call of `f`
 fails the precondition, so the assertion fails. `p_post` comes after the failed check,
-and stays `unknown`. -/
+which the call then assumes, so it passes. -/
 
 def preAfterLoop :=
 #strata
@@ -2482,8 +2490,8 @@ cfg entry {
 #end
 
 /--
-info: [(f_pre, fail), (p_post, other)]
-[(f_pre, fail), (p_post, other)]
+info: [(f_pre, fail), (p_post, pass)]
+[(f_pre, fail), (p_post, pass)]
 -/
 #guard_msgs in
 #eval show IO Unit from do

@@ -41,8 +41,8 @@ datatype Option (a : Type) {
   Some(unwrap : a),
   None()
 };
-function somefunc (s : string) : int;
-function OptString_len (o : Option string) : int {
+function somefunc (s : smtString) : int;
+function OptString_len (o : Option smtString) : int {
   somefunc(Option..unwrap(o))
 }-/
 #guard_msgs in
@@ -67,7 +67,7 @@ function BadFunc (o: Option(int)) : int {
 #end
 
 /--
-info: error: (1382-1455) Impossible to unify (arrow string int) with (arrow int _).
+info: error: (1388-1461) Impossible to unify (arrow string int) with (arrow int _).
 First mismatch: string with int.
 -/
 #guard_msgs in

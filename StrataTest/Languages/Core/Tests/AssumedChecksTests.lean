@@ -555,7 +555,8 @@ info: #0 $__cfgLoopElimAssert_entry_a_0
 
 /-- A callee's checked postcondition with a partial operation: precondition elimination derives a
     well-formedness check from the assumption after the call, and that check names nothing, while
-    the assertion after the call still names `post`. -/
+    the assertion after the call still names `post`. Both rest on the call's precondition check,
+    which the call assumes after asserting it (`$__callElimPre_…`). -/
 private def partialPost :=
 #strata
 program Core;
@@ -574,7 +575,11 @@ info: #0 q_post_post_calls_Int.SafeDiv_0
 #1 post
 #2 $__callElimAssert_q_requires_0_2
 #3 assume_$__callElimAssume_post_3_calls_Int.SafeDiv_0
+  $__callElimPre_q_requires_0_2
+    $__callElimAssert_q_requires_0_2 = #2
 #4 use
+  $__callElimPre_q_requires_0_2
+    $__callElimAssert_q_requires_0_2 = #2
   $__callElimAssume_post_3
     post = #1
 -/

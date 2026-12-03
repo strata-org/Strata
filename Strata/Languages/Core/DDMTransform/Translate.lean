@@ -142,25 +142,33 @@ def translateStr (arg : Arg) : TransM String := do
     | TransM.error s!"translateStr expects string lit"
   return s
 
-/-- The SMT-LIB string of a Core string literal: an `Init.UStr` literal without prefix, whose
-    elements the parser has already checked to be below `0x30000`. Core has no type for prefixed
-    literals (`cp"…"`, `u8"…"`, `u16"…"`, `u32"…"`), so one is an error. An `Init.Str` argument
-    (`strlit` in Ion) is read as the string of its code points. -/
-def translateSmtStr (arg : Arg) : TransM Strata.SmtStr := do
+/-- The string constant of a Core string literal: an `Init.UStr` literal, unprefixed for an SMT-LIB
+    string (whose elements the parser has already checked to be below `0x30000`) and prefixed with
+    `cp`, `u16`, `u8` or `u32` for the strings of the other carriers. An `Init.Str` argument, the
+    form of Ion files written before `Init.UStr`, is read as the SMT-LIB string of its code
+    points. An element outside its carrier, which only an Ion file can give, is an error. -/
+def translateStrLit (arg : Arg) : TransM LConst := do
   let outside := "string literal has a code point outside SMT-LIB's string alphabet (0x0-0x2FFFF)"
+  let ofList (c : Strata.Str.Carrier) (elems : Array Nat) : TransM LConst :=
+    match Strata.Str.StrOf.ofList? c elems.toList with
+    | some s => return .strConst c s
+    | none =>
+      if c = .smt then TransM.recordError outside (.strConst .smt Strata.SmtStr.empty)
+      else TransM.recordError s!"string literal has an element outside its carrier \
+        ({Lambda.strTyName c})" (.strConst c (Strata.Str.StrOf.empty c))
   match arg with
-  | .ustrlit _ .smt elems =>
-    match Strata.SmtStr.ofList? elems.toList with
-    | some s => return s
-    | none => TransM.recordError outside Strata.SmtStr.empty
-  | .ustrlit _ kind _ =>
-    TransM.recordError s!"Core string literals take no prefix: {kind.litPrefix}\"…\" literals \
-      are not supported" Strata.SmtStr.empty
+  | .ustrlit _ .smt elems => ofList .smt elems
+  | .ustrlit _ .cp elems => ofList .codePoints elems
+  | .ustrlit _ .u16 elems => ofList .units elems
+  | .ustrlit _ .u8 elems => ofList .bytes elems
+  | .ustrlit _ .u32 elems => ofList .units32 elems
   | .strlit _ s =>
     match Strata.SmtStr.ofString? s with
-    | some v => return v
-    | none => TransM.recordError outside Strata.SmtStr.empty
-  | _ => TransM.error s!"translateSmtStr expects a string literal"
+    | some v => return .strConst .smt v
+    | none => TransM.recordError outside (.strConst .smt Strata.SmtStr.empty)
+  | _ =>
+    haveI : Inhabited LConst := ⟨.strConst .smt Strata.SmtStr.empty⟩
+    TransM.error s!"translateStrLit expects a string literal"
 
 def translateReal (arg : Arg) : TransM Decimal := do
   let .decimal _ d := arg
@@ -459,6 +467,8 @@ partial def translateLMonoTy (bindings : TransBindings) (arg : Arg) :
       TransM.recordError s!"bitvector width marker used outside `bv`: {repr tp}" (.bitvec 8)
   | .ident _ q`Core.bv argst =>
       TransM.recordError s!"`bv` expects a width marker `W1 … W128`, got {repr argst}" (.bitvec 8)
+  -- `smtString` is SMT-LIB's string type, which Core calls `string`.
+  | .ident _ q`Core.smtString #[] => pure .string
   | .ident _ i argst =>
       let argst' ← translateLMonoTys bindings (argst.map ArgF.type)
       pure <| (.tcons i.name argst'.toList.reverse)
@@ -1030,6 +1040,109 @@ private def translateFnTable : Std.HashMap QualifiedIdent Core.Expression.Expr :
   (q`Core.str_from_code, Core.strFromCodeOp),
   (q`Core.str_from_int, Core.strFromIntOp),
   (q`Core.str_to_int, Core.strToIntOp),
+  -- the string operations of the other carriers (`StrOpSpecs` in `Factory.lean`)
+  (q`Core.cpstr_len, Core.cpStrLengthOp),
+  (q`Core.cpstr_concat, Core.cpStrConcatOp),
+  (q`Core.cpstr_substr, Core.cpStrSubstrOp),
+  (q`Core.cpstr_at, Core.cpStrAtOp),
+  (q`Core.cpstr_indexof, Core.cpStrIndexOfOp),
+  (q`Core.cpstr_contains, Core.cpStrContainsOp),
+  (q`Core.cpstr_prefixof, Core.cpStrPrefixOfOp),
+  (q`Core.cpstr_suffixof, Core.cpStrSuffixOfOp),
+  (q`Core.cpstr_replace, Core.cpStrReplaceOp),
+  (q`Core.cpstr_lt, Core.cpStrLtOp),
+  (q`Core.cpstr_le, Core.cpStrLeOp),
+  (q`Core.cpstr_to_code, Core.cpStrToCodeOp),
+  (q`Core.cpstr_from_code, Core.cpStrFromCodeOp),
+  (q`Core.cpstr_to_int, Core.cpStrToIntOp),
+  (q`Core.cpstr_from_int, Core.cpStrFromIntOp),
+  (q`Core.u16str_len, Core.u16StrLengthOp),
+  (q`Core.u16str_concat, Core.u16StrConcatOp),
+  (q`Core.u16str_substr, Core.u16StrSubstrOp),
+  (q`Core.u16str_at, Core.u16StrAtOp),
+  (q`Core.u16str_indexof, Core.u16StrIndexOfOp),
+  (q`Core.u16str_contains, Core.u16StrContainsOp),
+  (q`Core.u16str_prefixof, Core.u16StrPrefixOfOp),
+  (q`Core.u16str_suffixof, Core.u16StrSuffixOfOp),
+  (q`Core.u16str_replace, Core.u16StrReplaceOp),
+  (q`Core.u16str_lt, Core.u16StrLtOp),
+  (q`Core.u16str_le, Core.u16StrLeOp),
+  (q`Core.u16str_to_code, Core.u16StrToCodeOp),
+  (q`Core.u16str_from_code, Core.u16StrFromCodeOp),
+  (q`Core.u16str_to_int, Core.u16StrToIntOp),
+  (q`Core.u16str_from_int, Core.u16StrFromIntOp),
+  (q`Core.u8str_len, Core.u8StrLengthOp),
+  (q`Core.u8str_concat, Core.u8StrConcatOp),
+  (q`Core.u8str_substr, Core.u8StrSubstrOp),
+  (q`Core.u8str_at, Core.u8StrAtOp),
+  (q`Core.u8str_indexof, Core.u8StrIndexOfOp),
+  (q`Core.u8str_contains, Core.u8StrContainsOp),
+  (q`Core.u8str_prefixof, Core.u8StrPrefixOfOp),
+  (q`Core.u8str_suffixof, Core.u8StrSuffixOfOp),
+  (q`Core.u8str_replace, Core.u8StrReplaceOp),
+  (q`Core.u8str_lt, Core.u8StrLtOp),
+  (q`Core.u8str_le, Core.u8StrLeOp),
+  (q`Core.u8str_to_code, Core.u8StrToCodeOp),
+  (q`Core.u8str_from_code, Core.u8StrFromCodeOp),
+  (q`Core.u8str_to_int, Core.u8StrToIntOp),
+  (q`Core.u8str_from_int, Core.u8StrFromIntOp),
+  (q`Core.u32str_len, Core.u32StrLengthOp),
+  (q`Core.u32str_concat, Core.u32StrConcatOp),
+  (q`Core.u32str_substr, Core.u32StrSubstrOp),
+  (q`Core.u32str_at, Core.u32StrAtOp),
+  (q`Core.u32str_indexof, Core.u32StrIndexOfOp),
+  (q`Core.u32str_contains, Core.u32StrContainsOp),
+  (q`Core.u32str_prefixof, Core.u32StrPrefixOfOp),
+  (q`Core.u32str_suffixof, Core.u32StrSuffixOfOp),
+  (q`Core.u32str_replace, Core.u32StrReplaceOp),
+  (q`Core.u32str_lt, Core.u32StrLtOp),
+  (q`Core.u32str_le, Core.u32StrLeOp),
+  (q`Core.u32str_to_code, Core.u32StrToCodeOp),
+  (q`Core.u32str_from_code, Core.u32StrFromCodeOp),
+  (q`Core.u32str_to_int, Core.u32StrToIntOp),
+  (q`Core.u32str_from_int, Core.u32StrFromIntOp),
+  -- the validity predicates and the conversions (`StrExtraSpecs` in `Factory.lean`)
+  (q`Core.str_scalar, Core.strScalarOp),
+  (q`Core.cpstr_scalar, Core.cpStrScalarOp),
+  (q`Core.u32str_scalar, Core.u32StrScalarOp),
+  (q`Core.cpstr_in_smt, Core.cpStrInSmtOp),
+  (q`Core.u32str_in_smt, Core.u32StrInSmtOp),
+  (q`Core.cpstr_esc_only, Core.cpStrEscOnlyOp),
+  (q`Core.str_ascii, Core.strAsciiOp),
+  (q`Core.cpstr_ascii, Core.cpStrAsciiOp),
+  (q`Core.u16str_ascii, Core.u16StrAsciiOp),
+  (q`Core.u8str_ascii, Core.u8StrAsciiOp),
+  (q`Core.u32str_ascii, Core.u32StrAsciiOp),
+  (q`Core.str_latin1, Core.strLatin1Op),
+  (q`Core.cpstr_latin1, Core.cpStrLatin1Op),
+  (q`Core.u16str_latin1, Core.u16StrLatin1Op),
+  (q`Core.u32str_latin1, Core.u32StrLatin1Op),
+  (q`Core.str_no_astral_high, Core.strNoAstralHighOp),
+  (q`Core.cpstr_no_astral_high, Core.cpStrNoAstralHighOp),
+  (q`Core.u16str_no_astral_high, Core.u16StrNoAstralHighOp),
+  (q`Core.str_no_pairing, Core.strNoPairingOp),
+  (q`Core.cpstr_no_pairing, Core.cpStrNoPairingOp),
+  (q`Core.u16str_wf_utf16, Core.u16StrWfUtf16Op),
+  (q`Core.u8str_wf_utf8, Core.u8StrWfUtf8Op),
+  (q`Core.u8str_wf_utf8_pass, Core.u8StrWfUtf8PassOp),
+  (q`Core.u32str_fits_u16, Core.u32StrFitsU16Op),
+  (q`Core.u32str_fits_cp, Core.u32StrFitsCpOp),
+  (q`Core.str_widen_cp, Core.strWidenCpOp),
+  (q`Core.u8str_widen_u16, Core.u8StrWidenU16Op),
+  (q`Core.u16str_widen_u32, Core.u16StrWidenU32Op),
+  (q`Core.cpstr_widen_u32, Core.cpStrWidenU32Op),
+  (q`Core.cpstr_cast_smt, Core.cpStrCastSmtOp),
+  (q`Core.u16str_cast_u8, Core.u16StrCastU8Op),
+  (q`Core.u32str_cast_u16, Core.u32StrCastU16Op),
+  (q`Core.u32str_cast_cp, Core.u32StrCastCpOp),
+  (q`Core.cpstr_encode_utf16, Core.cpStrEncodeUtf16Op),
+  (q`Core.u16str_decode_utf16, Core.u16StrDecodeUtf16Op),
+  (q`Core.cpstr_encode_utf8, Core.cpStrEncodeUtf8Op),
+  (q`Core.cpstr_encode_utf8_pass, Core.cpStrEncodeUtf8PassOp),
+  (q`Core.cpstr_encode_utf8_esc, Core.cpStrEncodeUtf8EscOp),
+  (q`Core.u8str_decode_utf8, Core.u8StrDecodeUtf8Op),
+  (q`Core.u8str_decode_utf8_pass, Core.u8StrDecodeUtf8PassOp),
+  (q`Core.u8str_decode_utf8_esc, Core.u8StrDecodeUtf8EscOp),
   (q`Core.re_all, Core.reAllOp),
   (q`Core.re_allchar, Core.reAllCharOp),
   (q`Core.re_range, Core.reRangeOp),
@@ -1230,7 +1343,7 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
     let n ← translateBitVec 128 xa
     return .bitvecConst (loc m) 128 n
   | .fn m q`Core.strLit, [xa] =>
-    return .const (loc m) (.strConst (← translateSmtStr xa))
+    return .const (loc m) (← translateStrLit xa)
   | .fn m q`Core.realLit, [xa] =>
     let x ← translateReal xa
     return .rationalConst (loc m) (StrataDDM.Decimal.toRat x)
@@ -1316,6 +1429,30 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
     | q`Core.str_from_code
     | q`Core.str_from_int
     | q`Core.str_to_int
+    | q`Core.cpstr_from_code
+    | q`Core.cpstr_from_int
+    | q`Core.u16str_from_code
+    | q`Core.u16str_from_int
+    | q`Core.u8str_from_code
+    | q`Core.u8str_from_int
+    | q`Core.u32str_from_code
+    | q`Core.u32str_from_int
+    | q`Core.str_widen_cp
+    | q`Core.u8str_widen_u16
+    | q`Core.u16str_widen_u32
+    | q`Core.cpstr_widen_u32
+    | q`Core.cpstr_cast_smt
+    | q`Core.u16str_cast_u8
+    | q`Core.u32str_cast_u16
+    | q`Core.u32str_cast_cp
+    | q`Core.cpstr_encode_utf16
+    | q`Core.u16str_decode_utf16
+    | q`Core.cpstr_encode_utf8
+    | q`Core.cpstr_encode_utf8_pass
+    | q`Core.cpstr_encode_utf8_esc
+    | q`Core.u8str_decode_utf8
+    | q`Core.u8str_decode_utf8_pass
+    | q`Core.u8str_decode_utf8_esc
     | q`Core.re_star
     | q`Core.re_plus
     | q`Core.re_comp => do
@@ -1335,7 +1472,10 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn m q`Core.unaryArithBv, [_, fa, xa]
   | .fn m q`Core.unarySafeBv, [_, fa, xa]
   | .fn m q`Core.unaryOverflowBv, [_, fa, xa]
-  | .fn m q`Core.castBv, [_, fa, xa] =>
+  | .fn m q`Core.castBv, [_, fa, xa]
+  -- The string wrappers of the other carriers ignore their string-type slot likewise.
+  | .fn m q`Core.ustrToInt, [_, fa, xa]
+  | .fn m q`Core.ustrPred, [_, fa, xa] =>
     let fn ← translateFn .none (← translateOpGroupName fa)
     let x ← translateExpr p bindings xa
     return locApp (loc m) fn [x]
@@ -1365,12 +1505,18 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn m q`Core.seqSelectOp, [_, fa, xa, ya]
   | .fn m q`Core.seqSliceOp, [_, fa, xa, ya]
   | .fn m q`Core.setElemOp, [_, fa, xa, ya]
-  | .fn m q`Core.setBinOp, [_, fa, xa, ya] =>
+  | .fn m q`Core.setBinOp, [_, fa, xa, ya]
+  | .fn m q`Core.ustrBin, [_, fa, xa, ya]
+  | .fn m q`Core.ustrAt, [_, fa, xa, ya]
+  | .fn m q`Core.ustrBinBool, [_, fa, xa, ya] =>
     let fn ← translateFn .none (← translateOpGroupName fa)
     let x ← translateExpr p bindings xa
     let y ← translateExpr p bindings ya
     return locApp (loc m) fn [x, y]
-  | .fn m q`Core.seqUpdateOp, [_, fa, xa, ya, za] =>
+  | .fn m q`Core.seqUpdateOp, [_, fa, xa, ya, za]
+  | .fn m q`Core.ustrSubstr, [_, fa, xa, ya, za]
+  | .fn m q`Core.ustrIndexOf, [_, fa, xa, ya, za]
+  | .fn m q`Core.ustrTern, [_, fa, xa, ya, za] =>
     let fn ← translateFn .none (← translateOpGroupName fa)
     let x ← translateExpr p bindings xa
     let y ← translateExpr p bindings ya

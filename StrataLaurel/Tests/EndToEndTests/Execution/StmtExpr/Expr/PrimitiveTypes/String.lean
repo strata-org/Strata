@@ -219,3 +219,20 @@ procedure testStringFromCodeSurrogate()
   assert($strLength($strFromCode(c)) == 1)
 };
 #end
+
+/-! ### A literal outside SMT-LIB's alphabet
+
+A Laurel string is a Core string, an SMT-LIB string, which has no code point at or above U+30000
+(here U+30000 itself, a CJK ideograph), so translation to Core refuses such a literal. -/
+
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#strata
+program Laurel;
+procedure outsideAlphabet()
+  opaque
+{
+  var s: string := "a𰀀b";
+//                 ^^^^^ not-yet-implemented: string literals with a code point at or above U+30000 are not supported: Core's strings are SMT-LIB strings
+  assert(s == s)
+};
+#end

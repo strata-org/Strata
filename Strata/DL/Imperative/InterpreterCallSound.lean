@@ -770,8 +770,7 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
         (.stmt (.block "" bodyStmts #[]) (⟨σAO, env.factory⟩ : Env P))
         calleeEvs →
       InterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (checksAtCall md p.spec.preconditions) ++ calleeEvs)
+        (outerEvs ++ preconditionEvents env.factory σAO md p.spec.preconditions ++ calleeEvs)
   /-- A CFG callee body that stops between two of its steps: the trace carries the events of a
       CFG run from the entry block. -/
   | inCallCfg {start : Config P (CmdExt P)} {outerEvs : Trace P} {C : Config P (CmdExt P)}
@@ -786,8 +785,7 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
       CallEntry env.factory env.store p args σAO →
       StepCFGStarE P (EvalCmdExtE π) (.atBlock g g.entry ⟨σAO, env.factory⟩) cfgEvs mid →
       InterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (checksAtCall md p.spec.preconditions) ++ cfgEvs)
+        (outerEvs ++ preconditionEvents env.factory σAO md p.spec.preconditions ++ cfgEvs)
   /-- A CFG callee body that stops inside its command `c`: the trace carries the events of a
       CFG run from the entry block to `c`, then events certified from `c`'s configuration. -/
   | inCallCfgCmd {start : Config P (CmdExt P)} {outerEvs : Trace P} {C : Config P (CmdExt P)}
@@ -805,8 +803,7 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
         (.inBlock g' t (c :: cs) tr ρ) →
       InterruptedSound π (.stmt (.cmd c) (⟨ρ.store, env.factory⟩ : Env P)) cmdEvs →
       InterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (checksAtCall md p.spec.preconditions) ++ cfgEvs
+        (outerEvs ++ preconditionEvents env.factory σAO md p.spec.preconditions ++ cfgEvs
           ++ cmdEvs)
   /-- A **completed** callee body whose write-back throws
       (`programCallOutputUndefinedOnReturn`): the body ran to its final store and both the
@@ -823,8 +820,8 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
       CallEntry env.factory env.store p args σAO →
       BigStepE π p.body ⟨σAO, env.factory⟩ σf bodyEvs →
       InterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO (checksAtCall md p.spec.preconditions)
-          ++ bodyEvs ++ defaultAssertEvents env.factory σf p.spec.postconditions)
+        (outerEvs ++ preconditionEvents env.factory σAO md p.spec.preconditions
+          ++ bodyEvs ++ postconditionEvents env.factory σf md p.spec.postconditions)
   /-- The interrupt fires **mid-precondition** emit (the target id matches a callee
       precondition clause): the trace carries a *prefix* of the precondition events.
       Reachable only when `emit` throws on the target. -/
@@ -837,7 +834,7 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
       CallActive C pn tyArgs args md env →
       typeInstantiatedCallee π pn tyArgs = some p →
       CallEntry env.factory env.store p args σAO →
-      preEvs <+: defaultAssertEvents env.factory σAO (checksAtCall md p.spec.preconditions) →
+      preEvs <+: preconditionEvents env.factory σAO md p.spec.preconditions →
       InterruptedSound π start (outerEvs ++ preEvs)
   /-- The interrupt fires **mid-postcondition** emit, after the body completed: the trace
       carries the full pre-events, the full body events, and a *prefix* of the post-events.
@@ -853,9 +850,9 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
       p.body.isOpaque = false →
       CallEntry env.factory env.store p args σAO →
       BigStepE π p.body ⟨σAO, env.factory⟩ σf bodyEvs →
-      postEvs <+: defaultAssertEvents env.factory σf p.spec.postconditions →
+      postEvs <+: postconditionEvents env.factory σf md p.spec.postconditions →
       InterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO (checksAtCall md p.spec.preconditions)
+        (outerEvs ++ preconditionEvents env.factory σAO md p.spec.preconditions
           ++ bodyEvs ++ postEvs)
   /-- A call to an opaque callee that stops after havocking its output formals: the trace
       carries the full pre-events and a *prefix* of the postcondition assumption events at the
@@ -870,10 +867,9 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
       p.body.isOpaque = true →
       CallEntry env.factory env.store p args σAO →
       HavocVars env.factory σAO (ProcedureHeader.outputParams (P := P) p.header) σO →
-      postEvs <+: assumeEvents env.factory σO p.spec.postconditions →
+      postEvs <+: assumeEvents env.factory σO (checksAtCall md p.spec.postconditions) →
       InterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO (checksAtCall md p.spec.preconditions)
-          ++ postEvs)
+        (outerEvs ++ preconditionEvents env.factory σAO md p.spec.preconditions ++ postEvs)
 
 /-- Certificate that `evs` is the event trace of a CFG reference run over `EvalCmdExtE π` from
     `c`, possibly stopped inside one of its commands: the events of a run (`between`), or the
@@ -1455,15 +1451,15 @@ private theorem callErr_pre (obs : InterpObs P m)
     (hπ : typeInstantiatedCallee π n tyArgs = some p)
     (hE : CallEntry F (InterpLang.absStore F env.store.get) p args (callEntryStore p vi vo))
     (habs : InterpLang.absStore F (callEntryStore p i o) = callEntryStore p vi vo)
-    (hpre : obs.run ((rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions)).forM (InterpEffects.emit (P := P))) cfgr st
+    (hpre : obs.run ((rPreconditionEvents (InterpLang.rfactory F)
+        (callEntryStore p i o) md p.spec.preconditions).forM (InterpEffects.emit (P := P))) cfgr st
         = (.error r, st')) :
     ∃ revs : List (IEvent P),
         InterruptedSound π (.stmt (.cmd (.call n tyArgs args md)) (env.abs F))
         (revs.map (REvent.abs F)) ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
   obtain ⟨pref, hq, u⟩ := obs_forM_emit_err obs hemitStep cfgr _ _ _ _ hpre
   have hq' := hq.map (REvent.abs F)
-  rw [rDefaultAssertEvents_abs, habs] at hq'
+  rw [rPreconditionEvents_abs, habs] at hq'
   refine ⟨pref, ?_, u⟩
   simpa using
     InterruptedSound.preThrow (outerEvs := []) (env := env.abs F) (.refl _) .here hπ hE hq'
@@ -1480,8 +1476,8 @@ private theorem callErr_body (obs : InterpObs P m)
     (hπ : typeInstantiatedCallee π n tyArgs = some p)
     (hE : CallEntry F (InterpLang.absStore F env.store.get) p args (callEntryStore p vi vo))
     (habs : InterpLang.absStore F (callEntryStore p i o) = callEntryStore p vi vo)
-    (hpre : obs.run ((rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions)).forM (InterpEffects.emit (P := P))) cfgr st
+    (hpre : obs.run ((rPreconditionEvents (InterpLang.rfactory F)
+        (callEntryStore p i o) md p.spec.preconditions).forM (InterpEffects.emit (P := P))) cfgr st
         = (.ok u, s))
     (hc : (∃ ss, p.body = .structured ss false ∧
           InterruptedSound π
@@ -1494,11 +1490,11 @@ private theorem callErr_body (obs : InterpObs P m)
     ∃ revs : List (IEvent P),
         InterruptedSound π (.stmt (.cmd (.call n tyArgs args md)) (env.abs F))
         (revs.map (REvent.abs F)) ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-    (checksAtCall md p.spec.preconditions) ++ crevs, ?_,
+  refine ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p i o) md
+      p.spec.preconditions ++ crevs, ?_,
     by simp [u', obs_forM_emit obs _ _ _ _ _ hpre]⟩
   rw [habs] at hc
-  rw [List.map_append, rDefaultAssertEvents_abs, habs, ← List.nil_append (defaultAssertEvents ..)]
+  rw [List.map_append, rPreconditionEvents_abs, habs, ← List.nil_append (preconditionEvents ..)]
   rcases hc with ⟨_, hb, hc⟩ | ⟨_, hb, hc⟩
   · exact .inCall (env := env.abs F) (.refl _) .here hπ hb hE hc
   generalize crevs.map (REvent.abs F) = e at hc ⊢
@@ -1523,35 +1519,34 @@ private theorem callErr_post (obs : InterpObs P m)
     (hπ : typeInstantiatedCallee π n tyArgs = some p) (hno : p.body.isOpaque = false)
     (hE : CallEntry F (InterpLang.absStore F env.store.get) p args (callEntryStore p vi vo))
     (habs : InterpLang.absStore F (callEntryStore p i o) = callEntryStore p vi vo)
-    (hpre : obs.run ((rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions)).forM (InterpEffects.emit (P := P))) cfgr st
+    (hpre : obs.run ((rPreconditionEvents (InterpLang.rfactory F)
+        (callEntryStore p i o) md p.spec.preconditions).forM (InterpEffects.emit (P := P))) cfgr st
         = (.ok u, s))
     (B : BigStepE π p.body ⟨callEntryStore p vi vo, F⟩ (InterpLang.absStore F σf)
         (bevs.map (REvent.abs F)))
     (t : obs.trace s2 = bevs.reverse ++ obs.trace s)
-    (hpost : obs.run ((rDefaultAssertEvents (InterpLang.rfactory F) σf
+    (hpost : obs.run ((rPostconditionEvents (InterpLang.rfactory F) σf md
         p.spec.postconditions).forM (InterpEffects.emit (P := P))) cfgr s2 = (res, st')) :
     ∃ revs : List (IEvent P),
         InterruptedSound π (.stmt (.cmd (.call n tyArgs args md)) (env.abs F))
         (revs.map (REvent.abs F)) ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  have hpa :=
-    rDefaultAssertEvents_abs F (callEntryStore p i o) (checksAtCall md p.spec.preconditions)
+  have hpa := rPreconditionEvents_abs F (callEntryStore p i o) md p.spec.preconditions
   rw [habs] at hpa
-  have hq := rDefaultAssertEvents_abs F σf p.spec.postconditions
+  have hq := rPostconditionEvents_abs F σf md p.spec.postconditions
   rcases res with r | u2
   · obtain ⟨pref, hpref, u3⟩ := obs_forM_emit_err obs hemitStep cfgr _ _ _ _ hpost
     have hpref' := hpref.map (REvent.abs F)
     rw [hq] at hpref'
-    refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-      (checksAtCall md p.spec.preconditions) ++ bevs ++ pref, ?_,
+    refine ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p i o) md
+      p.spec.preconditions ++ bevs ++ pref, ?_,
       by simp [u3, t, obs_forM_emit obs _ _ _ _ _ hpre]⟩
-    rw [List.map_append, List.map_append, hpa, ← List.nil_append (defaultAssertEvents ..)]
+    rw [List.map_append, List.map_append, hpa, ← List.nil_append (preconditionEvents ..)]
     exact .postThrow (env := env.abs F) (.refl _) .here hπ hno hE B hpref'
-  · refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-      (checksAtCall md p.spec.preconditions) ++ bevs ++
-      rDefaultAssertEvents (InterpLang.rfactory F) σf p.spec.postconditions, ?_,
+  · refine ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p i o) md
+      p.spec.preconditions ++ bevs ++
+      rPostconditionEvents (InterpLang.rfactory F) σf md p.spec.postconditions, ?_,
       by simp [obs_forM_emit obs _ _ _ _ _ hpost, t, obs_forM_emit obs _ _ _ _ _ hpre]⟩
-    rw [List.map_append, List.map_append, hpa, hq, ← List.nil_append (defaultAssertEvents ..)]
+    rw [List.map_append, List.map_append, hpa, hq, ← List.nil_append (preconditionEvents ..)]
     exact .inCallExit (env := env.abs F) (.refl _) .here hπ hno hE B
 
 omit [CallLangWF P] [LawfulMonad m] [HasOldIdent P] in
@@ -1604,24 +1599,24 @@ private theorem callErr_abstract (obs : InterpObs P m)
     (hπ : typeInstantiatedCallee π n tyArgs = some p) (hab : p.body.isOpaque = true)
     (hE : CallEntry F (InterpLang.absStore F env.store.get) p args (callEntryStore p vi vo))
     (habs : InterpLang.absStore F (callEntryStore p i o) = callEntryStore p vi vo)
-    (hpre : obs.run ((rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions)).forM (InterpEffects.emit (P := P))) cfgr st
+    (hpre : obs.run ((rPreconditionEvents (InterpLang.rfactory F)
+        (callEntryStore p i o) md p.spec.preconditions).forM (InterpEffects.emit (P := P))) cfgr st
         = (.ok u, s))
     (H : HavocVars F (callEntryStore p vi vo) (ProcedureHeader.outputParams (P := P) p.header)
         (InterpLang.absStore F σf))
-    (hpref : pref <+: rAssumeEvents (InterpLang.rfactory F) σf p.spec.postconditions)
+    (hpref : pref <+: rAssumeEvents (InterpLang.rfactory F) σf
+      (checksAtCall md p.spec.postconditions))
     (t : obs.trace st' = pref.reverse ++ obs.trace s) :
     ∃ revs : List (IEvent P), InterruptedSound π (.stmt (.cmd (.call n tyArgs args md)) (env.abs F))
         (revs.map (REvent.abs F)) ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  have hpa :=
-    rDefaultAssertEvents_abs F (callEntryStore p i o) (checksAtCall md p.spec.preconditions)
+  have hpa := rPreconditionEvents_abs F (callEntryStore p i o) md p.spec.preconditions
   rw [habs] at hpa
   have hpref' := hpref.map (REvent.abs F)
   rw [rAssumeEvents_abs] at hpref'
-  refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-    (checksAtCall md p.spec.preconditions) ++ pref, ?_,
+  refine ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p i o) md
+      p.spec.preconditions ++ pref, ?_,
     by simp [t, obs_forM_emit obs _ _ _ _ _ hpre]⟩
-  rw [List.map_append, hpa, ← List.nil_append (defaultAssertEvents ..)]
+  rw [List.map_append, hpa, ← List.nil_append (preconditionEvents ..)]
   exact .inAbstractCall (env := env.abs F) (.refl _) .here hπ
     (by cases hb : p.body <;> simp_all) hE H hpref'
 
@@ -1637,15 +1632,15 @@ private theorem callErr_havoc (obs : InterpObs P m)
     (hπ : typeInstantiatedCallee π n tyArgs = some p)
     (hE : CallEntry F (InterpLang.absStore F env.store.get) p args (callEntryStore p vi vo))
     (habs : InterpLang.absStore F (callEntryStore p i o) = callEntryStore p vi vo)
-    (hpre : obs.run ((rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions)).forM (InterpEffects.emit (P := P))) cfgr st
+    (hpre : obs.run ((rPreconditionEvents (InterpLang.rfactory F)
+        (callEntryStore p i o) md p.spec.preconditions).forM (InterpEffects.emit (P := P))) cfgr st
         = (.ok u, s))
     (t : obs.trace st' = obs.trace s) :
     ∃ revs : List (IEvent P), InterruptedSound π (.stmt (.cmd (.call n tyArgs args md)) (env.abs F))
         (revs.map (REvent.abs F)) ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-    (checksAtCall md p.spec.preconditions), ?_, by simp [t, obs_forM_emit obs _ _ _ _ _ hpre]⟩
-  rw [rDefaultAssertEvents_abs, habs]
+  refine ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p i o) md
+      p.spec.preconditions, ?_, by simp [t, obs_forM_emit obs _ _ _ _ _ hpre]⟩
+  rw [rPreconditionEvents_abs, habs]
   simpa [IEnv.abs] using InterruptedSound.preThrow (outerEvs := []) (env := env.abs F) (.refl _)
     .here hπ hE List.prefix_rfl
 
@@ -1905,19 +1900,47 @@ theorem targetNotInProcs_none (target : AssertId P) :
     TargetNotInProcs (Hdr := Hdr) (fun _ => none) target := nofun
 
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] [InterpLang P] in
-/-- The assertion events of spec clauses that avoid `target` do not reach `target`. -/
-private theorem defaultAssertEvents_avoid (target : AssertId P)
-    (fac : P.Factory) (σ : SemanticStore P) (checks : ListMap String (Check P))
-    (h : ChecksAvoidTarget target checks) :
-    ∀ e ∈ defaultAssertEvents fac σ checks, targetReachedE target e = false := by
-  grind [defaultAssertEvents, targetReachedE, ChecksAvoidTarget]
-
-omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] [InterpLang P] in
 /-- Assumption events never reach a target. -/
 private theorem assumeEvents_avoid (target : AssertId P)
     (fac : P.Factory) (σ : SemanticStore P) (checks : ListMap String (Check P)) :
     ∀ e ∈ assumeEvents fac σ checks, targetReachedE target e = false := by
   grind [assumeEvents, targetReachedE]
+
+omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] [InterpLang P] in
+/-- The assert-then-assume events of clauses whose assertions avoid `target` (with their
+    metadata `assertMd check.md`) do not reach `target`: the assumptions reach no target. -/
+private theorem assertThenAssumeEvents_avoid (target : AssertId P)
+    (fac : P.Factory) (σ : SemanticStore P) (assertMd assumeMd : MetaData P → MetaData P)
+    (checks : ListMap String (Check P))
+    (h : ∀ label check, (label, check) ∈ checks.toList →
+      ¬ (target.label = label ∧ target.md = assertMd check.md)) :
+    ∀ e ∈ assertThenAssumeEvents fac σ assertMd assumeMd checks,
+      targetReachedE target e = false := by
+  intro e he
+  obtain ⟨label, check, hmem, ⟨-, rfl⟩ | rfl⟩ := mem_assertThenAssumeEvents he
+  · have := h label check hmem
+    simp_all [targetReachedE]
+  · rfl
+
+omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] [InterpLang P] in
+/-- The precondition events of a call whose clauses, checked at any call site, avoid `target`
+    do not reach `target`. -/
+private theorem preconditionEvents_avoid (target : AssertId P)
+    (fac : P.Factory) (σ : SemanticStore P) (callMd : MetaData P)
+    (pre : ListMap String (Check P))
+    (h : ∀ callMd', ChecksAvoidTarget target (checksAtCall callMd' pre)) :
+    ∀ e ∈ preconditionEvents fac σ callMd pre, targetReachedE target e = false :=
+  assertThenAssumeEvents_avoid target fac σ _ _ pre fun label check hmem =>
+    h callMd (label, { check with md := check.md.setCallSiteFileRange callMd })
+      (List.mem_map.2 ⟨_, hmem, rfl⟩)
+
+omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] [InterpLang P] in
+/-- The postcondition events of a call whose clauses avoid `target` do not reach `target`. -/
+private theorem postconditionEvents_avoid (target : AssertId P)
+    (fac : P.Factory) (σ : SemanticStore P) (callMd : MetaData P)
+    (post : ListMap String (Check P)) (h : ChecksAvoidTarget target post) :
+    ∀ e ∈ postconditionEvents fac σ callMd post, targetReachedE target e = false :=
+  assertThenAssumeEvents_avoid target fac σ _ _ post fun label check hmem => h (label, check) hmem
 
 omit [HasFvars P] [CallLangWF P] [HasOldIdent P] [InterpLang P] in
 /-- A base command that avoids `target` emits no event reaching `target`. -/
@@ -1962,8 +1985,8 @@ private theorem evalCommandE_avoid
     <;>
   (try (obtain rfl :=
             Calls.CmdExt.sem_kind_base ‹(Calls.CmdExt.sem (Hdr := Hdr)).kind _ = .base _›)) <;>
-  grind [Config.allCmds, Stmt.allCmds, evalCmdE_avoid, defaultAssertEvents_avoid,
-    assumeEvents_avoid, Calls.CmdExt.sem_kind_ne_ext,
+  grind [Config.allCmds, Stmt.allCmds, evalCmdE_avoid, preconditionEvents_avoid,
+    postconditionEvents_avoid, assumeEvents_avoid, Calls.CmdExt.sem_kind_ne_ext,
     stepStmtE_preserves_allCmds, TargetNotInProcs, CFGConfig.allCmds, CFG.allCmds]
 
 omit [CallLangWF P] [InterpLang P] in
@@ -2038,19 +2061,24 @@ private theorem interruptedSound_avoid
   induction h with
   | inCallCfg R _ hp hb _ hc =>
     have hC := (stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)).1
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
   | inCallCfgCmd R _ hp hb _ hc _ ih =>
     obtain ⟨hC, hr⟩ := stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)
     simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
     have hI := ih (by simpa [Config.allCmds, Stmt.allCmds] using hr.2.1)
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
   | inCallExit R _ hp _ _ hB =>
     have hC := bigStepE_avoid π target hπ hp hB
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
   | postThrow R _ hp _ _ hB _ =>
     have hC := bigStepE_avoid π target hπ hp hB
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
-  | _ => grind [stepStarE_avoid, defaultAssertEvents_avoid, assumeEvents_avoid, TargetNotInProcs,
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
+  | _ => grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, assumeEvents_avoid, TargetNotInProcs,
       Config.allCmds, Stmt.allCmds, List.IsPrefix.subset]
 
 omit [CallLangWF P] [InterpLang P] in
@@ -2071,19 +2099,24 @@ theorem interruptedSound_flatPrefix_of_targetReached
   cases h with
   | inCallCfg R _ hp hb _ hc =>
     have hC := (stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)).1
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
   | inCallCfgCmd R _ hp hb _ hc hcert =>
     obtain ⟨hC, hr⟩ := stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)
     simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
     have hD := hI _ _ hcert (by simpa [Config.allCmds, Stmt.allCmds] using hr.2.1)
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
   | inCallExit R _ hp _ _ hB =>
     have hC := bigStepE_avoid π target hπ hp hB
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
   | postThrow R _ hp _ _ hB _ =>
     have hC := bigStepE_avoid π target hπ hp hB
-    grind [stepStarE_avoid, defaultAssertEvents_avoid, TargetNotInProcs]
-  | _ => grind [stepStarE_avoid, defaultAssertEvents_avoid, assumeEvents_avoid, TargetNotInProcs,
+    grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, TargetNotInProcs]
+  | _ => grind [stepStarE_avoid, preconditionEvents_avoid,
+      postconditionEvents_avoid, assumeEvents_avoid, TargetNotInProcs,
       Config.allCmds, Stmt.allCmds, List.IsPrefix.subset]
 
 omit [CallLangWF P] [InterpLang P] in
@@ -2118,33 +2151,40 @@ private theorem interruptedSound_split
   | inCall R _ hp hb _ hc =>
     have hC := hI _ _ hc (by simpa [Config.allCmds, Stmt.allCmds] using (hπ _ _ _ hp).2.2.1 _ _ hb)
     refine ⟨_, _, _, R, List.append_assoc .., ?_⟩
-    grind [defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [preconditionEvents_avoid, postconditionEvents_avoid,
+      TargetNotInProcs]
   | inCallCfg R _ hp hb _ hc =>
     have hC := (stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)).1
     refine ⟨_, _, _, R, List.append_assoc .., ?_⟩
-    grind [defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [preconditionEvents_avoid, postconditionEvents_avoid,
+      TargetNotInProcs]
   | inCallCfgCmd R _ hp hb _ hc hcert =>
     obtain ⟨hC, hr⟩ := stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)
     simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
     have hD := hI _ _ hcert (by simpa [Config.allCmds, Stmt.allCmds] using hr.2.1)
     refine ⟨_, _, _, R, by simp only [List.append_assoc]; rfl, ?_⟩
-    grind [defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [preconditionEvents_avoid, postconditionEvents_avoid,
+      TargetNotInProcs]
   | inCallExit R _ hp _ _ hB =>
     have hC := bigStepE_avoid π target hπ hp hB
     refine ⟨_, _, _, R, by simp only [List.append_assoc]; rfl, ?_⟩
-    grind [defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [preconditionEvents_avoid, postconditionEvents_avoid,
+      TargetNotInProcs]
   | preThrow R _ hp _ hpre =>
     refine ⟨_, _, _, R, rfl, fun e he => ?_⟩
-    exact defaultAssertEvents_avoid _ _ _ _ ((hπ _ _ _ hp).1 _) e (hpre.subset he)
+    exact preconditionEvents_avoid _ _ _ _ _ (hπ _ _ _ hp).1 e (hpre.subset he)
   | postThrow R _ hp _ _ hB hpost =>
     have hC := bigStepE_avoid π target hπ hp hB
-    have hQ := fun e he => defaultAssertEvents_avoid _ _ _ _ (hπ _ _ _ hp).2.1 e (hpost.subset he)
+    have hQ := fun e he =>
+      postconditionEvents_avoid _ _ _ _ _ (hπ _ _ _ hp).2.1 e (hpost.subset he)
     refine ⟨_, _, _, R, by simp only [List.append_assoc]; rfl, ?_⟩
-    grind [defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [preconditionEvents_avoid, postconditionEvents_avoid,
+      TargetNotInProcs]
   | inAbstractCall R _ hp _ _ _ hpost =>
     have hQ := fun e he => assumeEvents_avoid target _ _ _ e (hpost.subset he)
     refine ⟨_, _, _, R, List.append_assoc .., ?_⟩
-    grind [defaultAssertEvents_avoid, TargetNotInProcs]
+    grind [preconditionEvents_avoid, postconditionEvents_avoid,
+      TargetNotInProcs]
 
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] in
 /-- The semantic image of a runtime event reaches the target exactly when the event does. -/

@@ -211,18 +211,35 @@ private theorem denotes_const {c : Lambda.LConst} {v : Expression.Val}
   Option.some.inj ((denotes_iff.1 h).2.2.symm.trans
     (Lambda.LExpr.denoteEval_const (Lambda.LExpr.denoteEval_const_wt (denotes_iff.1 h).2.2)))
 
+/-- Two string literals with the same value are the same literal: the sort of the value names
+    the carrier. -/
+private theorem ofConst_strConst_injective {tc : Lambda.TyConstrInterp} {op : Lambda.OpInterp tc}
+    {k₁ k₂ : Strata.Str.Carrier} {s₁ : Strata.Str.StrOf k₁} {s₂ : Strata.Str.StrOf k₂}
+    (h : Lambda.SemValue.ofConst tc op (.strConst k₁ s₁) =
+      Lambda.SemValue.ofConst tc op (.strConst k₂ s₂)) :
+    Lambda.LConst.strConst k₁ s₁ = .strConst k₂ s₂ := by
+  cases k₁ <;> cases k₂ <;>
+    simp only [Lambda.SemValue.ofConst, Lambda.LConst.ty, Lambda.LMonoTy.strOf, Lambda.strTyName,
+      Lambda.LMonoTy.substTyVars, Lambda.LMonoTy.substTyVars.map] at h <;>
+    first
+    | (cases h; rfl)
+    | (have hs := congrArg Lambda.SemValue.sort h; simp at hs)
+
 /-- Two primitive literals with the same value are the same literal. -/
 private theorem ofConst_injective {tc : Lambda.TyConstrInterp} {op : Lambda.OpInterp tc}
     {c₁ c₂ : Lambda.LConst} (hp₁ : c₁.isPrimitive = true) (hp₂ : c₂.isPrimitive = true)
     (h : Lambda.SemValue.ofConst tc op c₁ = Lambda.SemValue.ofConst tc op c₂) : c₁ = c₂ := by
   cases c₁ <;> cases c₂ <;> try cases hp₁ <;> try cases hp₂
-  all_goals simp only [Lambda.SemValue.ofConst, Lambda.LConst.ty,
-    Lambda.LMonoTy.substTyVars, Lambda.LMonoTy.substTyVars.map] at h <;>
-    first
-    | (cases h; rfl)
-    | (injection h with _ _ h; simp only [Lambda.denoteConst] at h
-       exact congrArg _ (Strata.Util.Real.ofRat_inj.mp h))
-    | (have hs := congrArg Lambda.SemValue.sort h; simp at hs)
+  all_goals first
+    | exact ofConst_strConst_injective h
+    | (simp only [Lambda.SemValue.ofConst, Lambda.LConst.ty,
+        Lambda.LMonoTy.substTyVars, Lambda.LMonoTy.substTyVars.map] at h <;>
+      first
+      | (cases h; rfl)
+      | (injection h with _ _ h; simp only [Lambda.denoteConst] at h
+         exact congrArg _ (Strata.Util.Real.ofRat_inj.mp h))
+      | (have hs := congrArg Lambda.SemValue.sort h
+         simp [Lambda.LMonoTy.strOf, Lambda.LMonoTy.substTyVars] at hs))
 
 /-- A value the bounded evaluator commits on a runtime store denoting `σ` denotes the value of
     the specification evaluator on `σ`. -/

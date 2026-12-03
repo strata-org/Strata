@@ -109,7 +109,7 @@ theorem contract_of_contractTriple {params : InitEnvWFParams} {entryProcName : S
       [Stmt.block "" ss #[]] ρ₀ trace ρ') :
     Trace.AssertionsValid Expression
       (DenoteBasedInterp (p.factoryBeforeProcedure entryProcName))
-      (trace ++ postconditionEvents proc ρ') := by
+      (trace ++ postconditionAsserts proc ρ') := by
   obtain ⟨hvalid, hpost⟩ := Strata.Logic.Hoare.TripleWith.run
     (triple_of_contractTriple h hproc hbody hinits) ρ₀ ρ' trace hentry.contractPre
     (hentry.1.structuredBodyWF ss _ hbody) hrun

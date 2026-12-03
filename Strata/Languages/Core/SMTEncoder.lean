@@ -454,6 +454,31 @@ partial def SMT.Context.addType (id: String) (args: List LMonoTy) (ctx: SMT.Cont
   | none =>
     ctx.addSort { name := smtSortName id, arity := args.length }
 
+/-- The encoding error of a value of the string type `ty`, a type other than SMT-LIB's strings:
+    the strings of the carriers other than `smt` have no SMT encoding yet. -/
+def noStrEncoding (ty : LMonoTy) : Format :=
+  f!"SMT encoding: the string type {ty} has no SMT encoding yet; only SMT-LIB's strings \
+    (smtString) are encoded"
+
+/-- Whether a value of type `ty` holds a string of a carrier other than `smt`: `ty` is one of
+    those string types, or has one among its arguments, or is a datatype of `ctx` with one in a
+    constructor field, directly or through another datatype. Each datatype is explored once: one
+    already explored cannot change the answer, so a datatype graph with shared parts is walked in
+    time linear in its size. -/
+partial def LMonoTy.holdsNonSmtString (ctx : SMT.Context) (ty : LMonoTy) : Bool :=
+  (go ty).run' {}
+where
+  go : LMonoTy → StateM (Std.HashSet String) Bool
+  | .cpString | .u16String | .u8String | .u32String => pure true
+  | .tcons id args => do
+    if ← args.anyM go then return true
+    if (← get).contains id then return false
+    modify (·.insert id)
+    match ctx.datatypes.getType id with
+    | some d => d.constrs.anyM fun c => c.args.anyM fun (_, t) => go t
+    | none => pure false
+  | _ => pure false
+
 mutual
 /-- The error for a type whose SMT sort is an array indexed by an array. With
     `arrayTheory`, the array comes from array theory and the message says to run without
@@ -466,6 +491,9 @@ def arrayIndexedByArrayError (ty : LMonoTy) (arrayTheory : Bool := false) : Form
 def LMonoTy.toSMTType (ty : LMonoTy) (ctx : SMT.Context) :
   Except Format (TermType × SMT.Context) := do
   match ty with
+  -- Only SMT-LIB's strings have an SMT encoding so far, so an obligation with a value of another
+  -- string type is refused rather than given an uninterpreted sort.
+  | .cpString | .u16String | .u8String | .u32String => .error (noStrEncoding ty)
   | .bitvec n => .ok (.bitvec n, ctx)
   | .tcons "bool" [] => .ok (.bool, ctx)
   | .tcons "int"  [] => .ok (.int, ctx)
@@ -504,6 +532,11 @@ def LMonoTy.toSMTType (ty : LMonoTy) (ctx : SMT.Context) :
     let (cod', ctx) ← LMonoTy.toSMTType cod ctx
     .ok (.constr "Array" [dom', cod'], ctx)
   | .tcons id args =>
+    -- A datatype with a field of another string type (`MkBox(v : cpString)`) is refused as the
+    -- string type itself is, rather than declaring that field's type as an uninterpreted sort.
+    if LMonoTy.holdsNonSmtString ctx ty then
+      .error f!"SMT encoding: the type {ty} holds strings of a type with no SMT encoding yet; \
+        only SMT-LIB's strings (smtString) are encoded"
     let ctx := SMT.Context.addType id args ctx
     let (args', ctx) ← LMonoTys.toSMTType args ctx
     .ok ((.constr (smtSortName id) args'), ctx)
@@ -809,6 +842,12 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
       else if (baseName == "Set.insert" || baseName == "Set.remove") && ctx.useArrayTheory then
         let stored := Term.bool (baseName == "Set.insert")
         .ok ((fun args ty => .app Op.store (args ++ [stored]) ty), smt_outty, ctx, pending)
+      -- A validity predicate or a conversion has no SMT encoding yet. Its arguments may all be
+      -- SMT-LIB strings (`str.ascii(s)`), so the type check above does not catch it, and
+      -- declaring it as an uninterpreted function without axioms would let the solver give it
+      -- any meaning: refuse it.
+      else if strExtraFuncNames.contains baseName then
+        .error f!"SMT encoding: the string function {baseName} has no SMT encoding yet"
       else
         let formals := func.inputs.keys
         let formalStrs := formals.map (toString ∘ format)
@@ -953,7 +992,8 @@ def litToSMTTerm (factory : @Lambda.Factory CoreLParams) (c : LConst) (ctx : SMT
       let den := Term.real (StrataDDM.Decimal.ofInt (Int.ofNat r.den))
       .ok (.app Op.rdiv [num, den] .real, ctx, pending)
   | .bitvecConst _ b => .ok (Term.bitvec b, ctx, pending)
-  | .strConst s => .ok (Term.string s, ctx, pending)
+  | .strConst .smt s => .ok (Term.string s, ctx, pending)
+  | .strConst c _ => .error (noStrEncoding (.strOf c))
   | .mapConst k v d ⟨xs⟩ => do
     let kt := k.toMonoTy
     let vt := v.toMonoTy
@@ -1150,18 +1190,6 @@ def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn a
     appToSMTTerm factory bvs fn' e1 (e2t :: acc) ctx pending
 
   | .op _ fn fnty, e1 => do
-    -- A string literal outside SMT-LIB's alphabet has no SMT-LIB spelling, so the obligation
-    -- that contains it is refused, with the error the literal's serialization gives.
-    if fn.name == strOutsideAlphabetName then
-      let detail := match e1 with
-        | .const _ (.sequenceConst _ ⟨cps⟩) =>
-          match Strata.SMT.StringLit.validate (String.ofList (cps.filterMap fun
-              | .intConst n => some (Char.ofNat n.toNat)
-              | _ => none)) with
-          | .error d => d
-          | .ok () => "a string literal outside SMT-LIB's alphabet has no literal spelling"
-        | _ => "a string literal outside SMT-LIB's alphabet has no literal spelling"
-      return ← .error f!"{Strata.SMT.StringLit.EncodingError.termSerialization detail}"
     match fnty with
     | none => .error f!"Cannot encode unannotated operation {fn}. \n\
                         Appears in expression: {LExpr.app smtEncodingLoc (LExpr.op smtEncodingLoc

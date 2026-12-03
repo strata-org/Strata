@@ -60,8 +60,9 @@ A string constant containing a lone surrogate, a non-ASCII code point or a
 backslash followed by `u` is a translation error. CBMC 6.11's text
 representation cannot hold a lone surrogate, and its SMT2 printer changes the meaning of the
 other forms by printing each non-ASCII UTF-8 byte as one SMT-LIB code point
-and reading a raw `\u` prefix as an escape. Core's `$Str.OutsideAlphabet`
-sentinel is also a translation error.
+and reading a raw `\u` prefix as an escape. The string types other than
+SMT-LIB's (`cpString`, `u16String`, `u8String`, `u32String`), their constants,
+and the string validity predicates and conversions are also translation errors.
 
 ### Operand restrictions
 `Re.Loop(r, lo, hi)` translates only when `lo` and `hi` are natural-number
@@ -76,6 +77,10 @@ def LMonoTy.toGotoType (ty : LMonoTy) : Except Format CProverGOTO.Ty :=
   | .int => .ok .Integer
   | .bool => .ok .Boolean
   | .string => .ok .String
+  -- Only SMT-LIB's strings have a GOTO type so far; a value of another string type is refused, as
+  -- the SMT encoder refuses it, rather than sent to CBMC as an opaque struct.
+  | .cpString | .u16String | .u8String | .u32String =>
+    .error f!"[toGotoType] the string type {ty} is not supported; only SMT-LIB's strings are"
   | .real => .ok .Real
   | .tcons "regex" [] => .ok .Regex
   | .tcons "Map" [_, vty] => do
@@ -166,10 +171,14 @@ def strIndexOfError : Format :=
   simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding \
   in the other built-ins is known"
 
-/-- The error for Core's sentinel for a literal outside SMT-LIB's string alphabet. -/
-def strOutsideAlphabetError : Format :=
-  "[fnToGotoID] a string literal with a code point at or above 0x30000 is not supported: \
-  Core's strings are SMT-LIB strings"
+/-- The error for a validity predicate or a conversion of strings, which has no GOTO meaning
+yet, over SMT-LIB's strings too. -/
+def strExtraError (fn : String) : Format :=
+  f!"[fnToGotoID] the string function {fn} is not supported"
+
+/-- The error for a string of a carrier other than SMT-LIB's, which has no GOTO type. -/
+def strCarrierError (c : Strata.Str.Carrier) : Format :=
+  f!"[toGotoExpr] the string type {strTyName c} is not supported; only SMT-LIB's strings are"
 
 /-- The error for a string constant that CBMC's text representation cannot hold. -/
 def strLoneSurrogateError : Format :=
@@ -284,7 +293,10 @@ def fnToGotoID (fn : String) : Except Format CProverGOTO.Expr.Identifier :=
   | .map .Const => .ok (.unary .ArrayOf)
   -- Everything else (strings, regex, sequences, user-defined, etc.)
   | _ =>
-    if fn == Core.strOutsideAlphabetName then .error strOutsideAlphabetError
+    -- A validity predicate or a conversion of strings has no GOTO meaning yet, over SMT-LIB's
+    -- strings too (`str.ascii(s)`), so it is refused, as the SMT encoder refuses it, rather than
+    -- sent to CBMC as an undefined function.
+    if Core.strExtraFuncNames.contains fn then .error (strExtraError fn)
     -- The separation-logic map functions are defined by axioms over `fun` arguments, which
     -- CBMC would not receive: refused rather than sent as unconstrained functions.
     else if fn == "Map.split" || fn == "Map.sepConj" || fn == "Map.sepImp" then
@@ -376,7 +388,7 @@ private def LExpr.findCbmcRejectedAux? {TBase : LExprParams}
     (allowUnsupportedUniversal : Bool) :
     LExpr TBase.mono → Option (LExpr TBase.mono × Format)
   | e@(.app _ (.app _ (.op _ fn _) lhs) rhs) =>
-    if fn.name == Core.strOutsideAlphabetName then some (e, strOutsideAlphabetError)
+    if Core.strExtraFuncNames.contains fn.name then some (e, strExtraError fn.name)
     else if isStrContains fn.name then some (e, strContainsError)
     else if fn.name == "old" then
       findCbmcRejectedAux? allowUnsupportedUniversal rhs <|>
@@ -389,15 +401,14 @@ private def LExpr.findCbmcRejectedAux? {TBase : LExprParams}
     else findCbmcRejectedAux? allowUnsupportedUniversal lhs <|>
       findCbmcRejectedAux? allowUnsupportedUniversal rhs
   | e@(.app _ (.app _ (.app _ (.op _ fn _) r) lo) hi) =>
-    if fn.name == Core.strOutsideAlphabetName then some (e, strOutsideAlphabetError)
-    else if isStrIndexOf fn.name then some (e, strIndexOfError)
+    if isStrIndexOf fn.name then some (e, strIndexOfError)
     else if reLoopBoundsOk fn.name lo hi then
       findCbmcRejectedAux? allowUnsupportedUniversal r <|>
         findCbmcRejectedAux? allowUnsupportedUniversal lo <|>
         findCbmcRejectedAux? allowUnsupportedUniversal hi
     else some (e, reLoopBoundsError e)
   | e@(.op _ fn _) =>
-    if fn.name == Core.strOutsideAlphabetName then some (e, strOutsideAlphabetError)
+    if Core.strExtraFuncNames.contains fn.name then some (e, strExtraError fn.name)
     else if isStrContains fn.name then some (e, strContainsError)
     else if isStrIndexOf fn.name then some (e, strIndexOfError)
     else none
@@ -422,9 +433,10 @@ private def LExpr.findCbmcRejectedAux? {TBase : LExprParams}
   | .eq _ a b =>
     findCbmcRejectedAux? allowUnsupportedUniversal a <|>
       findCbmcRejectedAux? allowUnsupportedUniversal b
-  | e@(.const _ (.strConst s)) =>
-    if s.toString?.isNone then some (e, strLoneSurrogateError)
+  | e@(.const _ (.strConst .smt s)) =>
+    if (Strata.SmtStr.toString? s).isNone then some (e, strLoneSurrogateError)
     else (cbmcStringConstantError? s).map fun err => (e, err)
+  | e@(.const _ (.strConst c _)) => some (e, strCarrierError c)
   | .const .. | .bvar .. | .fvar .. => none
 
 /-- The first subexpression of `e` that the expression translations reject
@@ -509,12 +521,14 @@ def oldAwareSymbol (name : String) (gty : CProverGOTO.Ty) : CProverGOTO.Expr :=
 changes, including lone surrogates that CBMC's text representation cannot hold. -/
 def constantToGoto (c : LConst) (gty : CProverGOTO.Ty) : Except Format CProverGOTO.Expr :=
   match c with
-  | .strConst str =>
-    if str.toString?.isNone then
+  | .strConst .smt str =>
+    if (Strata.SmtStr.toString? str).isNone then
       .error strLoneSurrogateError
     else if let some err := cbmcStringConstantError? str then
       .error err
     else .ok (.constant (toString c) gty)
+  -- Only SMT-LIB's strings have a GOTO type (`LMonoTy.toGotoType`).
+  | .strConst k _ => .error (strCarrierError k)
   | _ => .ok (.constant (toString c) gty)
 
 def LExprT.toGotoExpr {TBase: LExprParamsT} [ToString TBase.base.IDMeta] (e : LExprT TBase) :

@@ -25,11 +25,11 @@ induction hypothesis re-states the callee run over the command relation
 exactly `EvalCmdE`, with no call event behavior, so the `EvalCmdE.*_inv` inversions of
 `CmdSemanticsProps` apply to it. `EvalCmdExtE.assumeRun_inv` and `EvalCmdExtE.assertRun_inv`
 invert completed runs of an `assume` or `assert` statement. `EvalCmdExtE.call_iff_contract`: a
-call to an opaque callee runs exactly as the contract call semantics `EvalCmdExtContractE`. `Calls.mem_checksAtCall`: a clause
-checked at a call site (`Calls.checksAtCall`) is a clause of the callee's specification with
-the same label, expression and attribute. `Calls.defaultAssertEvents_label_metadata`: the assertion
+call to an opaque callee runs exactly as the contract call semantics `EvalCmdExtContractE`.
+`Calls.defaultAssertEvents_label_metadata`: the assertion
 events emitted for a list of clauses carry the labels and metadata of its non-free clauses,
-whatever the factory and store. -/
+whatever the factory and store. `Calls.mem_assertThenAssumeEvents`: an event of a call's
+precondition or postcondition events is a clause's assertion or assumption. -/
 
 namespace Imperative
 
@@ -74,9 +74,9 @@ theorem EvalCmdViewE.induct
       BodyRunE (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) p.body ⟨σAO, fac⟩ σFinal
         bodyEvents →
       motive fac σ c σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σFinal p.spec.postconditions)
+          Calls.postconditionEvents fac σFinal md p.spec.postconditions)
         (.call_sem hk hπ hinst hno hentry hbody hexit))
     (call_contract_sem : ∀ {σ σO c n inst p₀ p callArgs σ' md fac σAO}
       (hk : S.kind c = .call n callArgs md inst) (hπ : π n = .some p₀) (hinst : inst p₀ = .some p)
@@ -85,8 +85,8 @@ theorem EvalCmdViewE.induct
       (hhavoc : Calls.HavocVars fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO)
       (hexit : Calls.CallExit fac σ p callArgs σO σ'),
       motive fac σ c σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (.call_contract_sem hk hπ hinst ho hentry hhavoc hexit))
     (ext_sem : ∀ {fac σ c σ' emitted} (hk : S.kind c = .ext)
       (h : S.ExtE fac σ c (.done σ') emitted),
@@ -101,9 +101,9 @@ theorem EvalCmdViewE.induct
         bodyEvents →
       motive fac σ c σ'
         (extEvents ++
-          Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+          Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σFinal p.spec.postconditions)
+          Calls.postconditionEvents fac σFinal md p.spec.postconditions)
         (.ext_call_sem hk hx hπ hinst hno hentry hbody hexit))
     (ext_call_contract_sem : ∀ {σ σ₁ σO c n inst p₀ p callArgs σ' extEvents md fac σAO}
       (hk : S.kind c = .ext) (hx : S.ExtE fac σ c (.call σ₁ n callArgs md inst) extEvents)
@@ -113,8 +113,8 @@ theorem EvalCmdViewE.induct
       (hexit : Calls.CallExit fac σ₁ p callArgs σO σ'),
       motive fac σ c σ'
         (extEvents ++
-          Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+          Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (.ext_call_contract_sem hk hx hπ hinst ho hentry hhavoc hexit)) :
     motive fac σ c σ' evs h :=
   EvalCmdViewE.rec (motive_2 := motive)
@@ -195,9 +195,9 @@ theorem EvalCmdExtE.induct
         StepCFGStarE P (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h)
           (.atBlock g g.entry ⟨σAO, fac⟩) bodyEvents (.terminal ρ'))) →
       motive fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σFinal p.spec.postconditions)
+          Calls.postconditionEvents fac σFinal md p.spec.postconditions)
         (.call_sem hπ hno hentry hbody hexit))
     (call_abstract_sem : ∀ {σ σO n tyArgs p callArgs σ' md fac σAO}
       (hπ : Calls.typeInstantiatedCallee π n tyArgs = .some p) (hb : p.body.isOpaque = true)
@@ -205,8 +205,8 @@ theorem EvalCmdExtE.induct
       (hhavoc : Calls.HavocVars fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO)
       (hexit : Calls.CallExit fac σ p callArgs σO σ'),
       motive fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (.call_abstract_sem hπ hb hentry hhavoc hexit)) :
     motive fac σ c σ' evs h := by
   induction h using EvalCmdViewE.induct with
@@ -296,17 +296,6 @@ public section
 
 variable {P : PureExpr} [DecidableEq P.Ident]
 
-/-- A clause of `checksAtCall callMd checks` is a clause of `checks` with the same label,
-    expression and attribute. -/
-theorem mem_checksAtCall {callMd : MetaData P}
-    {checks : ListMap String (Check P)} {label : String} {check : Check P}
-    (h : (label, check) ∈ (checksAtCall callMd checks).toList) :
-    ∃ check₀, (label, check₀) ∈ checks.toList ∧ check.expr = check₀.expr ∧
-      check.attr = check₀.attr := by
-  obtain ⟨⟨l, c⟩, hmem, he⟩ := List.mem_map.mp h
-  cases he
-  exact ⟨c, hmem, rfl, rfl⟩
-
 omit [DecidableEq P.Ident] in
 /-- The assertion events `defaultAssertEvents fac σ checks` emits carry, in order, the labels
     and metadata of the non-free clauses of `checks`, whatever the factory and store. -/
@@ -323,6 +312,30 @@ theorem defaultAssertEvents_label_metadata (fac : P.Factory) (σ : SemanticStore
   | cons hd tl ih =>
     obtain ⟨l, c⟩ := hd
     by_cases h : c.attr = .Default <;> simp [h, ih]
+
+omit [DecidableEq P.Ident] in
+/-- An event of `assertThenAssumeEvents fac σ assertMd assumeMd checks` comes from a clause of
+    `checks`: it is the clause's assertion, with metadata `assertMd check.md`, for a non-free
+    clause, or its assumption, with metadata `assumeMd check.md`. -/
+theorem mem_assertThenAssumeEvents {fac : P.Factory} {σ : SemanticStore P}
+    {assertMd assumeMd : MetaData P → MetaData P} {checks : ListMap String (Check P)}
+    {e : Event P} (h : e ∈ assertThenAssumeEvents fac σ assertMd assumeMd checks) :
+    ∃ label check, (label, check) ∈ checks.toList ∧
+      ((check.attr = .Default ∧
+          e = .assert
+            { factory := fac, store := σ, label := label, expr := check.expr,
+              metadata := assertMd check.md }) ∨
+        e = .assume
+          { factory := fac, store := σ, label := label, expr := check.expr,
+            metadata := assumeMd check.md }) := by
+  obtain ⟨⟨label, check⟩, hmem, he⟩ := List.mem_flatMap.mp h
+  refine ⟨label, check, hmem, ?_⟩
+  simp only [List.mem_append, List.mem_singleton] at he
+  rcases he with he | he
+  · split at he
+    · exact .inl ⟨‹_›, List.mem_singleton.mp he⟩
+    · cases he
+  · exact .inr he
 
 /-- Saving `old` copies of some variables leaves every slot that is not named like such a copy
     unchanged. -/

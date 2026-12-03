@@ -541,7 +541,7 @@ theorem LExpr.isValue_bool_eq_boolConst {T : LExprParams} {F : Factory T} (hF : 
       simp only [LConst.wt, Bool.and_eq_true] at ht
       exact absurd (LSort.isDataSort_toMonoTy ht.1.1 ht.2) (by decide)
     all_goals simp_all [LExpr.typeCheck, LConst.ty, LExpr.boolConst, LMonoTy.bool,
-      LMonoTy.int, LMonoTy.real, LMonoTy.string]
+      LMonoTy.int, LMonoTy.real, LMonoTy.strOf]
   · cases ‹Option LMonoTy› <;>
       simp_all [LExpr.typeCheck, LMonoTy.arrow, LMonoTy.bool, Option.bind_eq_some_iff]
   · cases hc

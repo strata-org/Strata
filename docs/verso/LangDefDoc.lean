@@ -833,8 +833,9 @@ pairing a boolean expression with an optional `Free` attribute and metadata.
 
 The {name Procedure.CheckAttr}`Procedure.CheckAttr` type controls whether a
 clause is checked or free. A free precondition is assumed by the implementation
-but not asserted at call sites; a free postcondition is assumed upon return from
-calls but not checked on exit from implementations.
+and at every call site, but not asserted at call sites; a free postcondition is
+assumed upon return from calls but not checked on exit from implementations. Unlike
+Boogie, where a caller does not assume a free precondition, a call trusts it.
 
 {docstring Core.Procedure.CheckAttr}
 

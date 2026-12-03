@@ -121,7 +121,8 @@ private def mK (es : List (LConst × LConst)) : LConst :=
 private def pairs : List (LConst × LConst) :=
   [(iL 1, iL 1), (iL 1, iL 2), (.rationalConst (1/2), .rationalConst (2/4)),
    (.bitvecConst 8 3, .bitvecConst 8 3), (.bitvecConst 8 3, .bitvecConst 8 4),
-   (.boolConst true, .boolConst false), (.strConst (Strata.SmtStr.ofString! "a"), .strConst (Strata.SmtStr.ofString! "a")),
+   (.boolConst true, .boolConst false),
+   (.strConst .smt (Strata.SmtStr.ofString! "a"), .strConst .smt (Strata.SmtStr.ofString! "a")),
    (.sequenceConst .int #[iL 1], .sequenceConst .int #[iL 1]),
    (.sequenceConst .int #[iL 1], .sequenceConst .int #[iL 2]),
    (.sequenceConst .int #[.boolConst true], .sequenceConst .int #[.boolConst true]),

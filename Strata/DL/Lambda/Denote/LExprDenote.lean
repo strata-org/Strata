@@ -101,7 +101,8 @@ public class TyConstrInterp.AllInhabited (tcInterp : TyConstrInterp) : Type wher
   inhabited : ∀ name args, Inhabited (tcInterp name args)
 
 /-- Interpret a sort into a Lean `Type`. Built-in sorts (bool, int, real,
-string, bitvec, arrow) are mapped to their Lean counterparts, a `Map k v` to
+the five string sorts, bitvec, arrow) are mapped to their Lean counterparts (the strings of a
+carrier `c`, `LSort.strOf c`, to `Strata.Str.StrOf c`), a `Map k v` to
 the functions from `k` to `v` and a `Sequence a` to the lists of `a`; all
 others are delegated to `tcInterp`.
 
@@ -109,7 +110,8 @@ others are delegated to `tcInterp`.
 (`LConst.mapConst`, `LConst.sequenceConst`), which must denote values whatever
 `tcInterp` is. Maps are total and extensional, and sequences finite, as in the
 SMT-LIB theories of arrays and sequences. So `Map` with two arguments and `Sequence`
-with one are reserved type-constructor names for every Lambda language: a client
+with one, like the string sorts' names without arguments, are reserved type-constructor names
+for every Lambda language: a client
 type constructor registered under one of them has the built-in meaning, whatever
 `tcInterp` says.
 
@@ -120,11 +122,25 @@ field. A rational literal `r` denotes `Real.ofRat r`. -/
   | .tcons "int" []       => Int
   | .tcons "real" []      => Strata.Util.Real
   | .tcons "string" []    => Strata.SmtStr
+  | .tcons "cpString" []  => Strata.Str.StrOf .codePoints
+  | .tcons "u16String" [] => Strata.Str.StrOf .units
+  | .tcons "u8String" []  => Strata.Str.StrOf .bytes
+  | .tcons "u32String" [] => Strata.Str.StrOf .units32
   | .bitvec n             => BitVec n
   | .tcons "arrow" [a, b] => SortDenote tcInterp a → SortDenote tcInterp b
   | .tcons "Map" [k, v]   => SortDenote tcInterp k → SortDenote tcInterp v
   | .tcons "Sequence" [a] => List (SortDenote tcInterp a)
   | .tcons name args      => tcInterp name args
+
+/-- A string of carrier `c` as a value of the sort of the strings of `c`, which it is by
+    definition for each carrier. -/
+@[expose] public def SortDenote.ofStrOf (tcInterp : TyConstrInterp) :
+    (c : Strata.Str.Carrier) → Strata.Str.StrOf c → SortDenote tcInterp (.strOf c)
+  | .smt, x => x
+  | .codePoints, x => x
+  | .units, x => x
+  | .bytes, x => x
+  | .units32, x => x
 
 /--
 Every sort denotes an inhabited type, given that the type constructor
@@ -142,6 +158,10 @@ public def SortDenote.inhabited (tcInterp : TyConstrInterp)
     · exact ⟨(0 : Int)⟩
     · exact ⟨(0 : Strata.Util.Real)⟩
     · exact ⟨Strata.SmtStr.empty⟩
+    · exact ⟨Strata.Str.StrOf.empty _⟩
+    · exact ⟨Strata.Str.StrOf.empty _⟩
+    · exact ⟨Strata.Str.StrOf.empty _⟩
+    · exact ⟨Strata.Str.StrOf.empty _⟩
     . rename_i n _; exact ⟨(0 : BitVec n)⟩
     · exact ⟨fun _ => (ih _ (by simp_all)).default⟩
     · exact ⟨fun _ => (ih _ (by simp_all)).default⟩
@@ -254,8 +274,8 @@ expression applying that operator to them does. -/
     if h : LSort.real = s then
       some (h ▸ (show SortDenote tcInterp .real from Strata.Util.Real.ofRat r))
     else none
-  | .strConst x =>
-    if h : LSort.string = s then some (h ▸ (show SortDenote tcInterp .string from x)) else none
+  | .strConst c x =>
+    if h : LSort.strOf c = s then some (h ▸ SortDenote.ofStrOf tcInterp c x) else none
   | .bitvecConst n b =>
     if h : LSort.bitvec n = s then some (h ▸ (show SortDenote tcInterp (.bitvec n) from b))
     else none
@@ -312,7 +332,7 @@ mutual
 /-- A well-typed constant has a value at the sort it declares. -/
 public theorem constVal_isSome (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp) :
     ∀ (c : LConst), c.wt = true → (constVal tcInterp opInterp c.sort c).isSome
-  | .boolConst _, _ | .intConst _, _ | .rationalConst _, _ | .strConst _, _
+  | .boolConst _, _ | .intConst _, _ | .rationalConst _, _ | .strConst _ _, _
   | .bitvecConst _ _, _ => by
     unfold constVal
     split
@@ -417,7 +437,7 @@ public noncomputable def denoteConst (tcInterp : TyConstrInterp) (opInterp : OpI
     | .boolConst b     => b
     | .intConst i      => i
     | .rationalConst r => Strata.Util.Real.ofRat r
-    | .strConst s      => s
+    | .strConst c s    => SortDenote.ofStrOf tcInterp c s
     | .bitvecConst _ b => b
     | .mapConst k v d es => denoteCollection tcInterp opInterp vt (.mapConst k v d es)
     | .sequenceConst a es => denoteCollection tcInterp opInterp vt (.sequenceConst a es)
@@ -429,7 +449,7 @@ datatype values (`LConst.dataOps`). -/
 private theorem constVal_congr_opInterp {tcInterp : TyConstrInterp} {op₁ op₂ : OpInterp tcInterp} :
     ∀ (s : LSort) (c : LConst), (∀ p ∈ c.dataOps, op₁ p.1 p.2 = op₂ p.1 p.2) →
       constVal tcInterp op₁ s c = constVal tcInterp op₂ s c
-  | _, .boolConst _, _ | _, .intConst _, _ | _, .rationalConst _, _ | _, .strConst _, _
+  | _, .boolConst _, _ | _, .intConst _, _ | _, .rationalConst _, _ | _, .strConst _ _, _
   | _, .bitvecConst _ _, _ => by unfold constVal; rfl
   | _, .mapConst k v d ⟨es⟩, h => by
     simp only [LConst.dataOps, List.mem_append] at h
@@ -884,9 +904,23 @@ public theorem denote_strConst
     (vt : TyVarVal)
     {m : T.Metadata} {s : Strata.SmtStr} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m (.strConst s)) .string) :
+    (h : LExpr.HasTypeA Δ (.const m (.strConst .smt s)) .string) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal
-      (.const m (.strConst s)) .string h = s := by
+      (.const m (.strConst .smt s)) .string h = s := by
+  rw [denote_const]; rfl
+
+/-- A string literal of carrier `c` denotes its string, as a value of the sort `LSort.strOf c`. -/
+public theorem denote_strConstOf
+    {T : LExprParams}
+    (tcInterp : TyConstrInterp)
+    (opInterp : OpInterp tcInterp)
+    (fvarVal : FreeVarVal T tcInterp)
+    (vt : TyVarVal)
+    {m : T.Metadata} {c : Strata.Str.Carrier} {s : Strata.Str.StrOf c} {Δ : List LMonoTy}
+    (bvarVal : BVarVal tcInterp vt Δ)
+    (h : LExpr.HasTypeA Δ (.const m (.strConst c s)) (.strOf c)) :
+    LExpr.denote tcInterp opInterp fvarVal vt bvarVal
+      (.const m (.strConst c s)) (.strOf c) h = SortDenote.ofStrOf tcInterp c s := by
   rw [denote_const]; rfl
 
 /-- A bitvector literal denotes to its bitvector value. -/

@@ -39,8 +39,8 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
   -- `typeAnnotated`: each generated axiom is a function's body applied to a constructor and
   -- folded by the partial evaluator, so its proof needs the evaluator to keep annotations,
   -- which nothing proves yet. Believed true: the axioms are built from annotated bodies and
-  -- constructors, and the encoder, which rejects an unannotated operator, accepts them on
-  -- every program the tests run.
+  -- from constructors annotated at the `@[cases]` parameter's datatype instance, and the
+  -- encoder, which rejects an unannotated operator, accepts them on every program the tests run.
   unproved := factSet![.typeAnnotated]
   preserves_ok := by
     intro f hf hu _ _ _ hp _ _ _ hrun

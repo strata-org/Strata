@@ -449,19 +449,26 @@ are those of this instance.
 2. Initialize a fresh callee frame: bind input and inout formals to the evaluated
    argument values, copy the `out` values into output-only formals, and snapshot
    each inout formal as `old g`.
-3. Assert each non-free precondition unchanged in the initialized callee frame.
+3. In the initialized callee frame, for each precondition in order: assert it, if it is
+   non-free, with the call site as its primary provenance; then assume it, free or not, with
+   the clause's own metadata. A later precondition, and the body, may rely on an earlier one.
 4. Run the callee body in that frame. The `old g` snapshots continue to hold the
    values that the inout formals had immediately before the call.
-5. Assert each non-free postcondition unchanged in the final callee frame.
+5. In the final callee frame, for each postcondition in order: assert it, if it is non-free,
+   with the clause's own metadata; then assume it, free or not, with the call site as its
+   primary provenance, which the code after the call relies on.
 6. Update the caller's state with the final values of the callee output formals.
 
-Concrete execution of the body of procedure is necessary to make the procedure
-inlining transform exactly semantics-preserving.
+Concrete execution of the body of procedure is what makes procedure inlining keep every run
+of the source: the inlined program runs the same body. Inlining drops the callee's contract,
+though, so the inlined program also has runs that the source does not, where a contract
+clause the call assumes in steps 3 and 5 is false.
 A contract version of call semantics is also defined at
 {name Imperative.EvalCmdExtContractE.call_sem}`EvalCmdExtContractE.call_sem`. It does not
-execute the body: after checking preconditions, it havocs all initialized callee
-output formals, including inouts, and assumes the postconditions, of the same instance of the
-callee. In this semantics, procedure
+execute the body: after asserting and then assuming the preconditions as in step 3, it
+havocs all initialized callee output formals, including inouts, and assumes the postconditions,
+of the same instance of the callee, with the call site as their primary provenance. A call to
+an opaque callee has this meaning in the executable semantics too. In this semantics, procedure
 inlining becomes an underapproximating transform because it replaces the values
 of havoc'ed output variables with concrete values.
 

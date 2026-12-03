@@ -146,7 +146,8 @@ private theorem callCmd_sem (fac : Expression.Factory) :
       .update_some (updateState_bind (v' := (ffV fac)) (by simp [σ0, bind])) .update_none,
       .cons ⟨(ffV fac), HasBool.boolTy, (by simp [σ0, bind]), (HasBool.boolIsValOfTy fac).2,
         (HasBool.boolIsValOfTy fac).1⟩ .nil⟩
-  simpa [Calls.defaultAssertEvents, Calls.checksAtCall, callee, callCmd] using h
+  simpa [Calls.preconditionEvents, Calls.postconditionEvents, Calls.assertThenAssumeEvents,
+    callee, callCmd] using h
 
 /-- The call's callee body ends with the body-local `t` dropped and `y ↦ true`. -/
 example (fac : Expression.Factory) :

@@ -522,14 +522,18 @@ theorem computableEval_of_inFragment {F : Expression.Factory} (hF : FragmentFact
 
 /-! ## The static criterion on programs -/
 
-/-- Whether a monomorphic type is a type of literals: `bool`, `int`, `string`, or a bit-vector
-    type. `real` is excluded, for the reason given at the start of this section, for instance
+/-- Whether a monomorphic type is a type of literals: `bool`, `int`, a string type, or a
+    bit-vector type. `real` is excluded, for the reason given at the start of this section, for instance
     `var x : real; havoc x`. Deterministic real code (literals, copies, conditionals) could be
     readmitted under the invariant that every stored real is the value of a rational literal. -/
 @[expose] def isLitMonoTy : LMonoTy → Bool
   | .tcons "bool" [] => true
   | .tcons "int" [] => true
   | .tcons "string" [] => true
+  | .tcons "cpString" [] => true
+  | .tcons "u16String" [] => true
+  | .tcons "u8String" [] => true
+  | .tcons "u32String" [] => true
   | .bitvec _ => true
   | _ => false
 
@@ -557,7 +561,11 @@ theorem eq_ofConst_of_isLitMonoTy {v : SemValue} {op : OpInterp v.tc}
            first
            | exact ⟨.boolConst val, rfl, rfl, rfl⟩
            | exact ⟨.intConst val, rfl, rfl, rfl⟩
-           | exact ⟨.strConst val, rfl, rfl, rfl⟩)
+           | exact ⟨.strConst .smt val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .codePoints val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .units val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .bytes val, rfl, rfl, rfl⟩
+           | exact ⟨.strConst .units32 val, rfl, rfl, rfl⟩)
       | cases heq
       | cases h
 
@@ -805,6 +813,7 @@ theorem reifyAt_ofConst {c : LConst} (hc : c.isPrimitive = true) :
   | mapConst => cases hc
   | sequenceConst => cases hc
   | dataConst => cases hc
+  | strConst k _ => cases k <;> rfl
   | _ => rfl
 
 /-- The value of a computable expression on a store of literals, none of whose literals and
@@ -897,7 +906,9 @@ private theorem LitStore.evals {F : Expression.Factory} {σ : CoreStore}
 /-- The type of a primitive literal whose type is not `real` is a type of literals. -/
 private theorem isLitMonoTy_ty {c : LConst} (hc : c.isPrimitive = true)
     (h : notRealResult c.ty = true) : isLitMonoTy c.ty = true := by
-  cases c <;> first | rfl | cases h | cases hc
+  cases c with
+  | strConst k _ => cases k <;> rfl
+  | _ => first | rfl | cases h | cases hc
 
 /-- A value of a type of literals is the value of a literal. -/
 private theorem litVal_of_valueOfTy {F : Expression.Factory} {v : Expression.Val}
@@ -1043,19 +1054,18 @@ private theorem cfgStar_inFragment {F : Expression.Factory} {E : CoreCmdRel}
     obtain ⟨h3, h4⟩ := ih h1
     exact ⟨h3, fun ev hev => (List.mem_append.1 hev).elim (h2 ev) (h4 ev)⟩
 
-/-- The assertion events a list of specification clauses in the fragment emits at a store of
-    literals are covered by the fragment. -/
-private theorem defaultAssertEvents_inFragment {F : Expression.Factory} {σ : CoreStore}
+/-- The assert-then-assume events a list of specification clauses in the fragment emits at a
+    store of literals, such as a call's precondition or postcondition events, are covered by the
+    fragment. -/
+private theorem assertThenAssumeEvents_inFragment {F : Expression.Factory} {σ : CoreStore}
+    {assertMd assumeMd : Imperative.MetaData Expression → Imperative.MetaData Expression}
     {checks : ListMap String (Imperative.Check Expression)} (hσ : LitStore F σ)
     (hc : ∀ lc ∈ checks.toList, InFragment F.factory lc.2.expr) :
-    ∀ ev ∈ Calls.defaultAssertEvents F σ checks, EventInFragment F ev := by
+    ∀ ev ∈ Calls.assertThenAssumeEvents F σ assertMd assumeMd checks, EventInFragment F ev := by
   intro ev hev
-  simp only [Calls.defaultAssertEvents, List.mem_filterMap] at hev
-  obtain ⟨lc, hlc, hev⟩ := hev
-  split at hev
-  · cases hev
-    exact ⟨rfl, hσ, hc lc hlc⟩
-  · cases hev
+  obtain ⟨label, check, hmem, ⟨-, rfl⟩ | rfl⟩ := Calls.mem_assertThenAssumeEvents hev
+  · exact ⟨rfl, hσ, hc _ hmem⟩
+  · trivial
 
 /-- A havoc of a store of literals is a store of literals: each havocked value has the type of a
     literal (`HasVal.valueOfStoredTy`). -/
@@ -1123,11 +1133,9 @@ private theorem evalCommandE_inFragment {F : Expression.Factory} (hF : FragmentF
     refine ⟨hσ.sets (hfin.read hread) hupd, fun ev hev => ?_⟩
     rcases List.mem_append.1 hev with hev | hev
     · rcases List.mem_append.1 hev with hev | hev
-      · refine defaultAssertEvents_inFragment hAO (fun lc hlc => ?_) ev hev
-        obtain ⟨lc', hlc', rfl⟩ := List.mem_map.1 hlc
-        exact hpre lc' hlc'
+      · exact assertThenAssumeEvents_inFragment hAO hpre ev hev
       · exact hbev ev hev
-    · exact defaultAssertEvents_inFragment hfin hpost ev hev
+    · exact assertThenAssumeEvents_inFragment hfin hpost ev hev
   | call_abstract_sem hπ _ he hH hx =>
     intro hf hσ hc
     subst hf
@@ -1136,9 +1144,7 @@ private theorem evalCommandE_inFragment {F : Expression.Factory} (hF : FragmentF
     obtain ⟨-, outs, hread, hupd, -⟩ := hx
     refine ⟨hσ.sets ((hAO.havoc hH).read hread) hupd, fun ev hev => ?_⟩
     rcases List.mem_append.1 hev with hev | hev
-    · refine defaultAssertEvents_inFragment hAO (fun lc hlc => ?_) ev hev
-      obtain ⟨lc', hlc', rfl⟩ := List.mem_map.1 hlc
-      exact hpre lc' hlc'
+    · exact assertThenAssumeEvents_inFragment hAO hpre ev hev
     · simp only [Calls.assumeEvents, List.mem_map] at hev
       obtain ⟨_, -, rfl⟩ := hev
       trivial

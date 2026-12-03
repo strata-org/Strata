@@ -1723,7 +1723,7 @@ procedure P (p : bool)
   assert [reAll]: true;
   assert [decidedFalse]: false;
   assert [underQuant]: true;
-  assert [boundString]: forall x : string :: str.in.re(x, re.all());
+  assert [boundString]: forall x : smtString :: str.in.re(x, re.all());
   assert [inCondition]: p;
   assert [inEquality]: true == p;
   assert [inLambda]: (fun y : int => true) == (fun y : int => p);
@@ -1775,7 +1775,7 @@ procedure P(t : string, n : int)
 /--
 info: program Core;
 
-function name () : string;
+function name () : smtString;
 axiom [rotation]: name == "rate(30 days)";
 function bodilessRe () : regex;
 function bodyRe () : regex {
@@ -1784,13 +1784,13 @@ function bodyRe () : regex {
 inline function inlineRe () : regex {
   re.*(str.to.re("a"))
 }
-procedure P (t : string, n : int)
+procedure P (t : smtString, n : int)
 {
   assert [bodiless]: str.in.re("a", bodilessRe);
   assert [withBody]: str.in.re("a", bodyRe);
   assert [inlineBody]: true;
   assert [fromAxiom]: true;
-  var s : string := "rate(2 hours)";
+  var s : smtString := "rate(2 hours)";
   assert [fromDefinition]: true;
   var r : regex := re.*(str.to.re("a"));
   assert [regexVariable]: str.in.re("a", r);
@@ -1877,11 +1877,11 @@ private def outsideAlphabet : String := String.singleton (Char.ofNat 0x30000)
 private def inRe (s : String) (r : Core.Expression.Expr) :
     Core.Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨toString (Core.CoreOp.str .InRegEx), ()⟩ none)
-    (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! s)))) r
+    (.const Core.coreLoc (.strConst .smt (Strata.SmtStr.ofString! s)))) r
 
 private def toRe (s : String) : Core.Expression.Expr :=
   .app Core.coreLoc (.op Core.coreLoc ⟨toString (Core.CoreOp.str .ToRegEx), ()⟩ none)
-    (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! s)))
+    (.const Core.coreLoc (.strConst .smt (Strata.SmtStr.ofString! s)))
 
 private def reAll : Core.Expression.Expr :=
   .op Core.coreLoc ⟨toString (Core.CoreOp.re .All), ()⟩ none
@@ -1898,7 +1898,7 @@ private def reLoop (a : Core.Expression.Expr) (lo hi : Int) :
 
 private def reRange (lo hi : String) : Core.Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨toString (Core.CoreOp.re .Range), ()⟩ none)
-    (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! lo)))) (.const Core.coreLoc (.strConst (Strata.SmtStr.ofString! hi)))
+    (.const Core.coreLoc (.strConst .smt (Strata.SmtStr.ofString! lo)))) (.const Core.coreLoc (.strConst .smt (Strata.SmtStr.ofString! hi)))
 
 #guard (Core.EqualitySimplification.regexOf? (reLoop (toRe "a") (-1) 2)).isNone
 #guard (Core.EqualitySimplification.regexOf? (reLoop (toRe "a") 0 (-1))).isNone

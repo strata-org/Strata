@@ -761,7 +761,7 @@ private theorem callElimPhase_names {p p' : Program} (hp : callElimPipelinePhase
       simp only [callElimPipelinePhase] at hr
       obtain ⟨_, free, _, _, ht, rfl⟩ := Transform.withClaimedPrefixes_run hr
       have h := (Post.bind (Post.true _) fun _ _ => .bind (Post.true _) fun _ _ =>
-        hok (!free)) _ _ _ ht
+        .bind (Post.true _) fun _ _ => hok (!free)) _ _ _ ht
       exact h)
 
 /-- `callElim` keeps unique procedure names unique. -/

@@ -78,7 +78,7 @@ private theorem LConst.subst_ty (S : Subst) (c : LConst) : LMonoTy.subst S c.ty 
     exact LMonoTy.subst_no_relevant_keys _ _ (fun x hx => by
       rw [LConst.ty_freeVars] at hx; cases hx)
   all_goals
-    simp only [ty, LMonoTy.int, LMonoTy.string, LMonoTy.real, LMonoTy.bool] <;>
+    simp only [ty, LMonoTy.int, LMonoTy.strOf, LMonoTy.real, LMonoTy.bool] <;>
     try rw [LMonoTy.subst_tcons, LMonoTys.subst_nil] <;> rfl
   apply LMonoTy.subst_bitvec
 

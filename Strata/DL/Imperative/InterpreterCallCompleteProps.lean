@@ -86,19 +86,7 @@ private def EmitGoodOn {m : Type → Type} [Monad m] [InterpEffects P m] [MonadE
 
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
   [HasOldIdent P] in
-/-- The specification-check events of a call at the runtime factory of `F` from a denoting store
-    are well formed. -/
-private theorem evGood_rDefault {F : P.Factory} {σ : RStore P} (hd : RStore.Denoting F σ)
-    (checks : ListMap String (Check P)) :
-    ∀ ev ∈ rDefaultAssertEvents (InterpLang.rfactory F) σ checks, EvGood F ev := by
-  simp only [rDefaultAssertEvents, List.mem_filterMap]
-  rintro _ ⟨_, -, h⟩
-  split at h <;> cases h
-  exact ⟨rfl, hd⟩
-
-omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
-  [HasOldIdent P] in
-/-- The assumption events of a call's postconditions at the runtime factory of `F` from a
+/-- The assumption events of specification clauses at the runtime factory of `F` from a
     denoting store are well formed. -/
 private theorem evGood_rAssume {F : P.Factory} {σ : RStore P} (hd : RStore.Denoting F σ)
     (checks : ListMap String (Check P)) :
@@ -106,6 +94,24 @@ private theorem evGood_rAssume {F : P.Factory} {σ : RStore P} (hd : RStore.Deno
   simp only [rAssumeEvents, List.mem_map]
   rintro _ ⟨_, -, rfl⟩
   exact ⟨rfl, hd⟩
+
+omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
+  [HasOldIdent P] in
+/-- The runtime assert-then-assume events of specification clauses, such as a call's precondition
+    and postcondition events, at the runtime factory of `F` from a denoting store are well
+    formed. -/
+private theorem evGood_rAssertThenAssume {F : P.Factory} {σ : RStore P}
+    (hd : RStore.Denoting F σ) (assertMd assumeMd : MetaData P → MetaData P)
+    (checks : ListMap String (Check P)) :
+    ∀ ev ∈ rAssertThenAssumeEvents (InterpLang.rfactory F) σ assertMd assumeMd checks,
+      EvGood F ev := by
+  simp only [rAssertThenAssumeEvents, List.mem_flatMap, List.mem_append, List.mem_singleton]
+  rintro ev ⟨_, -, h | rfl⟩
+  · split at h
+    · cases List.mem_singleton.mp h
+      exact ⟨rfl, hd⟩
+    · cases h
+  · exact ⟨rfl, hd⟩
 
 /-! ## Following the choice sequence of a run, over any observation -/
 
@@ -234,16 +240,16 @@ private theorem stepCmd_call_completeG
             p.body
           (InterpLang.rfactory F) j er) cfgr st = (.ok sf, st')) ∧
         Pend st' o' ∧ obs.TraceExt F st st' evB)
-    (hq : ∀ ev ∈ defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++ evB ++
-      defaultAssertEvents F σf p.spec.postconditions, Q ev)
+    (hq : ∀ ev ∈ preconditionEvents F σAO md p.spec.preconditions ++ evB ++
+      postconditionEvents F σf md p.spec.postconditions, Q ev)
     (st : obs.St) (hst : Pend st o) :
     ∃ (f0 : Nat) (σi : IStore P) (st' : obs.St), InterpLang.absStore F σi.get = σ' ∧
       RStore.Denoting F σi.get ∧
       (∀ i j, f0 ≤ i → f0 ≤ j → obs.run (stepCmd π .contract i j ρ (.call nm tyArgs args md)) cfgr
           st
         = (.ok (.terminal { ρ with store := σi }), st')) ∧ Pend st' o' ∧
-      obs.TraceExt F st st' (defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-        evB ++ defaultAssertEvents F σf p.spec.postconditions) := by
+      obs.TraceExt F st st' (preconditionEvents F σAO md p.spec.preconditions ++
+        evB ++ postconditionEvents F σf md p.spec.postconditions) := by
   obtain ⟨p₀, hπ₀, hinst⟩ : ∃ p₀, π nm = some p₀ ∧
       ProcedureTypeInstantiation.instantiate p₀ (tyArgs.getD []) = some p :=
     Option.bind_eq_some_iff.1 hπ
@@ -253,24 +259,33 @@ private theorem stepCmd_call_completeG
   obtain ⟨ro, hro, hrorel⟩ := readVarList_absStore _ _ (readVarList_of_readValues _ _ _ _ hout)
   obtain ⟨hlin, hlout, rfl⟩ := callEntryStore_of_initCallFrame _ _ _ _ hinit
   obtain ⟨habs, hden⟩ := callEntryStore_abs p hri hrorel
-  have hQ : ∀ σr checks, RStore.Denoting F σr →
-      (∀ ev ∈ defaultAssertEvents F (InterpLang.absStore F σr) checks, Q ev) →
-      ∀ ev ∈ rDefaultAssertEvents (InterpLang.rfactory F) σr checks, EvGood F ev ∧ Q (ev.abs F) :=
-    fun σr checks hσ h ev hev => ⟨evGood_rDefault hσ checks ev hev,
-      h _ (rDefaultAssertEvents_abs F σr checks ▸ List.mem_map_of_mem hev)⟩
+  have hQpre : ∀ σr, RStore.Denoting F σr →
+      (∀ ev ∈ preconditionEvents F (InterpLang.absStore F σr) md p.spec.preconditions,
+        Q ev) →
+      ∀ ev ∈ rPreconditionEvents (InterpLang.rfactory F) σr md p.spec.preconditions,
+        EvGood F ev ∧ Q (ev.abs F) :=
+    fun σr hσ h ev hev => ⟨evGood_rAssertThenAssume hσ _ _ _ ev hev,
+      h _ (rPreconditionEvents_abs F σr md _ ▸ List.mem_map_of_mem hev)⟩
+  have hQpost : ∀ σr, RStore.Denoting F σr →
+      (∀ ev ∈ postconditionEvents F (InterpLang.absStore F σr) md p.spec.postconditions,
+        Q ev) →
+      ∀ ev ∈ rPostconditionEvents (InterpLang.rfactory F) σr md p.spec.postconditions,
+        EvGood F ev ∧ Q (ev.abs F) :=
+    fun σr hσ h ev hev => ⟨evGood_rAssertThenAssume hσ _ _ _ ev hev,
+      h _ (rPostconditionEvents_abs F σr md _ ▸ List.mem_map_of_mem hev)⟩
   simp only [List.forall_mem_append] at hq
   obtain ⟨⟨hq1, hq2⟩, hq3⟩ := hq
-  obtain ⟨s1, e1, p1, t1⟩ := hemit _ o st (hQ _ _ hden (habs ▸ hq1)) hst
+  obtain ⟨s1, e1, p1, t1⟩ := hemit _ o st (hQpre _ hden (habs ▸ hq1)) hst
   obtain ⟨fb, sf, s2, rfl, hdsf, hrun, p2, rb, hrb, t2⟩ := hbody _ habs hden s1 p1
-  obtain ⟨s3, e3, p3, t3⟩ := hemit _ o' s2 (hQ _ p.spec.postconditions hdsf hq3) p2
+  obtain ⟨s3, e3, p3, t3⟩ := hemit _ o' s2 (hQpost _ hdsf hq3) p2
   obtain ⟨ms, hms, hmsrel⟩ := readVarList_absStore sf _ (readVarList_of_readValues _ _ _ _ hrd)
   obtain ⟨olds, hold⟩ := readVarList_of_storedTy hrel
   have hwb := hwb _ _ _ _ (storeDenotes_absStore hd) (storeDenotes_absStore hdsf) hold hms
   have hbind := bindPositional_of_updateStates _ _ _ _ hup
   refine ⟨N + fb + 1, ρ.store.bindPositional (CallArg.getLhs args) ms, s3, ?_, ?_,
-    fun i j hi hj => ?_, p3, ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
-      (checksAtCall md p.spec.preconditions) ++ rb ++
-      rDefaultAssertEvents (InterpLang.rfactory F) sf p.spec.postconditions, ?_, ?_⟩⟩
+    fun i j hi hj => ?_, p3, ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
+      md p.spec.preconditions ++ rb ++
+      rPostconditionEvents (InterpLang.rfactory F) sf md p.spec.postconditions, ?_, ?_⟩⟩
   · rw [IStore.get_bindPositional, absStore_bindPositional _ _ hmsrel, hbind.2]
   · rw [IStore.get_bindPositional]
     exact denoting_bindPositional _ hd hmsrel
@@ -281,7 +296,7 @@ private theorem stepCmd_call_completeG
       CallMode.runsContract, -Body.isOpaque, hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1, hrun i j, e3, hms, hold, hwb, ReadValuesLength hrd, hbind.1,
       -List.forM_eq_forM]
-  · simp only [List.map_append, rDefaultAssertEvents_abs, habs, hrb]
+  · simp only [List.map_append, rPreconditionEvents_abs, rPostconditionEvents_abs, habs, hrb]
   · simp [t1, t2, t3]
 
 omit [LawfulMonad m] in
@@ -319,16 +334,16 @@ private theorem stepCmd_abstractCall_completeG
         (∀ j, fb ≤ j → obs.run (havocVarList j (InterpLang.rfactory F)
           (ProcedureHeader.outputParams (P := P) p.header) (.ofStore er)) cfgr st = (.ok sf, st')) ∧
         Pend st' o' ∧ obs.trace st' = obs.trace st)
-    (hq : ∀ ev ∈ defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-      assumeEvents F σO p.spec.postconditions, Q ev)
+    (hq : ∀ ev ∈ preconditionEvents F σAO md p.spec.preconditions ++
+      assumeEvents F σO (checksAtCall md p.spec.postconditions), Q ev)
     (st : obs.St) (hst : Pend st o) :
     ∃ (f0 : Nat) (σi : IStore P) (st' : obs.St), InterpLang.absStore F σi.get = σ' ∧
       RStore.Denoting F σi.get ∧
       (∀ i j, f0 ≤ i → f0 ≤ j → obs.run (stepCmd π .contract i j ρ (.call nm tyArgs args md)) cfgr
           st
         = (.ok (.terminal { ρ with store := σi }), st')) ∧ Pend st' o' ∧
-      obs.TraceExt F st st' (defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-        assumeEvents F σO p.spec.postconditions) := by
+      obs.TraceExt F st st' (preconditionEvents F σAO md p.spec.preconditions ++
+        assumeEvents F σO (checksAtCall md p.spec.postconditions)) := by
   obtain ⟨p₀, hπ₀, hinst⟩ : ∃ p₀, π nm = some p₀ ∧
       ProcedureTypeInstantiation.instantiate p₀ (tyArgs.getD []) = some p :=
     Option.bind_eq_some_iff.1 hπ
@@ -340,13 +355,14 @@ private theorem stepCmd_abstractCall_completeG
   obtain ⟨habs, hden⟩ := callEntryStore_abs p hri hrorel
   simp only [List.forall_mem_append] at hq
   obtain ⟨hq1, hq3⟩ := hq
-  obtain ⟨s1, e1, p1, t1⟩ := hemit (rDefaultAssertEvents (InterpLang.rfactory F)
-    (callEntryStore p ri ro) (checksAtCall md p.spec.preconditions)) o st (fun ev hev =>
-      ⟨evGood_rDefault hden _ ev hev,
-        hq1 _ (habs ▸ rDefaultAssertEvents_abs F _ _ ▸ List.mem_map_of_mem hev)⟩) hst
+  obtain ⟨s1, e1, p1, t1⟩ := hemit (rPreconditionEvents (InterpLang.rfactory F)
+      (callEntryStore p ri ro) md p.spec.preconditions) o st (fun ev hev =>
+      ⟨evGood_rAssertThenAssume hden _ _ _ ev hev,
+        hq1 _ (habs ▸ rPreconditionEvents_abs F _ _ _ ▸ List.mem_map_of_mem hev)⟩) hst
   obtain ⟨fb, sf, s2, rfl, hdsf, hhv, p2, t2⟩ := hhavoc _ habs hden s1 p1
   obtain ⟨s3, e3, p3, t3⟩ := hemit (rAssumeEvents (InterpLang.rfactory F) sf.get
-    p.spec.postconditions) o' s2 (fun ev hev => ⟨evGood_rAssume hdsf _ ev hev,
+    (checksAtCall md p.spec.postconditions)) o' s2 (fun ev hev =>
+      ⟨evGood_rAssume hdsf _ ev hev,
       hq3 _ (rAssumeEvents_abs F _ _ ▸ List.mem_map_of_mem hev)⟩) p2
   obtain ⟨ms, hms, hmsrel⟩ :=
     readVarList_absStore sf.get _ (readVarList_of_readValues _ _ _ _ hrd)
@@ -354,9 +370,10 @@ private theorem stepCmd_abstractCall_completeG
   have hwb := hwb _ _ _ _ (storeDenotes_absStore hd) (storeDenotes_absStore hdsf) hold hms
   have hbind := bindPositional_of_updateStates _ _ _ _ hup
   refine ⟨N + fb + 1, ρ.store.bindPositional (CallArg.getLhs args) ms, s3, ?_, ?_,
-    fun i j hi hj => ?_, p3, ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
-      (checksAtCall md p.spec.preconditions) ++
-      rAssumeEvents (InterpLang.rfactory F) sf.get p.spec.postconditions, ?_, ?_⟩⟩
+    fun i j hi hj => ?_, p3, ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
+      md p.spec.preconditions ++
+      rAssumeEvents (InterpLang.rfactory F) sf.get (checksAtCall md p.spec.postconditions),
+      ?_, ?_⟩⟩
   · rw [IStore.get_bindPositional, absStore_bindPositional _ _ hmsrel, hbind.2]
   · rw [IStore.get_bindPositional]
     exact denoting_bindPositional _ hd hmsrel
@@ -368,7 +385,7 @@ private theorem stepCmd_abstractCall_completeG
       hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1, runAbstractCallee, hhv j, e3, hms, hold, hwb, ReadValuesLength hrd,
       hbind.1, -List.forM_eq_forM]
-  · simp only [List.map_append, rDefaultAssertEvents_abs, rAssumeEvents_abs, habs]
+  · simp only [List.map_append, rPreconditionEvents_abs, rAssumeEvents_abs, habs]
   · simp [t1, t2, t3]
 
 omit [HasFvars P] [HasOldIdent P] in

@@ -130,7 +130,8 @@ public theorem LSort.litCanonical_of_isDataSort {s : LSort} (h : s.isDataSort = 
     built-in ones. -/
 public theorem LSort.isDataSort_toMonoTy {s : LSort} (h : s.isDataSort = true) {n : String}
     {args : List LMonoTy} (he : s.toMonoTy = .tcons n args) :
-    n ∉ ["bool", "int", "real", "string", "arrow", "Map", "Sequence"] := by
+    n ∉ ["bool", "int", "real", "string", "cpString", "u16String", "u8String", "u32String",
+      "arrow", "Map", "Sequence"] := by
   cases s with
   | tcons n' _ =>
     simp only [LSort.toMonoTy, LMonoTy.tcons.injEq] at he

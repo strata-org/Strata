@@ -97,9 +97,11 @@ below).
   backslash followed by `u` are translation errors. CBMC 6.11's text
   representation cannot hold a lone surrogate, and its SMT2 printer changes the meaning of the other forms by
   treating each non-ASCII UTF-8 byte as one code point or a raw `\u` prefix as
-  an escape. Core's `$Str.OutsideAlphabet` sentinel is rejected by the same
-  pre-translation checks, so irrelevant axioms can omit it consistently and a
-  reached function cannot be left uninterpreted behind it. These checks apply
+  an escape. The string types other than SMT-LIB's (`cpString`, `u16String`,
+  `u8String`, `u32String`), their constants, and the string validity predicates
+  and conversions are rejected by the same pre-translation checks, so irrelevant
+  axioms can omit them consistently and a reached function cannot be left
+  uninterpreted behind them. These checks apply
   syntactically to every translated statement, including an initializer whose
   local is never read, and to every kept axiom.
 - Assignments from `concat`, `substring` or `replace`: while simplification is
@@ -161,7 +163,8 @@ the translation.
 - **Operations and values CBMC cannot take abort.** A `Re.Loop` bound that is not a
   natural-number literal accepted by the configured solver, `Str.Contains`,
   `Str.IndexOf`, a string constant containing a lone surrogate, a non-ASCII code
-  point or a raw `\u` prefix, Core's `$Str.OutsideAlphabet` sentinel, and an
+  point or a raw `\u` prefix, the string types other than SMT-LIB's with their
+  constants, the string validity predicates and conversions, and an
   unsupported quantifier binder are translation errors at the statement's
   source position,
   or at the operation in an axiom or in the body of any function the procedure

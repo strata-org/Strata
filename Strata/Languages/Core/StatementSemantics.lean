@@ -164,8 +164,10 @@ abbrev CoreBodyExecE
 
 /-- Event-producing Core command semantics: the generic `EvalCmdExtE` at
     `Expression`.  Base commands delegate to `EvalCmdE`; a procedure call emits
-    its non-free preconditions as assertions, runs its body run-to-completion,
-    and emits its non-free postconditions as assertions. -/
+    its precondition events (`Calls.preconditionEvents`: clause by clause, a non-free
+    precondition as an assertion, then every precondition as an assumption), runs its body
+    run-to-completion, and emits its postcondition events (`Calls.postconditionEvents`, in the
+    same way). -/
 abbrev EvalCommandE
     (π : String → Option Procedure) :
     Expression.Factory → CoreStore → Command → CoreStore → Trace Expression → Prop :=
@@ -186,9 +188,9 @@ theorem EvalCommandE.casesOn' {π : String → Option Procedure}
       (hbody : CoreBodyExecE π p.body ⟨σAO, fac⟩ σ_final bodyEvents)
       (hexit : Calls.CallExit fac σ p callArgs σ_final σ'),
       motive fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σ_final p.spec.postconditions)
+          Calls.postconditionEvents fac σ_final md p.spec.postconditions)
         (EvalCmdExtE.call_sem hπ hno hentry hbody hexit))
     (call_abstract_sem : ∀ {σ σO n tyArgs p callArgs σ' md fac σAO}
       (hπ : Calls.typeInstantiatedCallee π n tyArgs = .some p)
@@ -198,8 +200,8 @@ theorem EvalCommandE.casesOn' {π : String → Option Procedure}
         σO)
       (hexit : Calls.CallExit fac σ p callArgs σO σ'),
       motive fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (EvalCmdExtE.call_abstract_sem hπ ho hentry hhavoc hexit)) :
     motive fac σ c σ' evs h :=
   EvalCmdExtE.casesOn' (motive := motive) h cmd_sem call_sem call_abstract_sem

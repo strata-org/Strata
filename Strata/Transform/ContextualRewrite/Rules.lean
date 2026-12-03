@@ -316,12 +316,13 @@ def booleanRules : List (CondRule BoolEnv) :=
 /-! ## Equality -/
 
 /-- Whether two constants are equal, when comparing them settles it: equal constants are
-    equal, and different integer, string, real, Boolean, or same-width bitvector literals are
-    different. -/
+    equal, and different integer, real, Boolean, same-carrier string, or same-width bitvector
+    literals are different. -/
 def constEq? (a b : LConst) : Option Bool :=
   if a == b then some true
   else match a, b with
-    | .intConst _, .intConst _ | .strConst _, .strConst _
+    | .intConst _, .intConst _ => some false
+    | .strConst c _, .strConst d _ => if c == d then some false else none
     | .rationalConst _, .rationalConst _ | .boolConst _, .boolConst _ => some false
     | .bitvecConst n _, .bitvecConst m _ => if n == m then some false else none
     | _, _ => none

@@ -537,7 +537,7 @@ private theorem eraseMetadata_toLExpr (m₁ m₂ : CoreExprMetadata) :
     ∀ c : LConst, (c.toLExpr m₁ : LExpr CoreLParams.mono).eraseMetadata =
       (c.toLExpr m₂ : LExpr CoreLParams.mono).eraseMetadata
   | .dataConst _ _ _ ⟨es⟩ => eraseMetadata_toLExprApp m₁ m₂ es _ _ rfl
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _
   | .mapConst .. | .sequenceConst .. => rfl
 /-- `LConst.toLExprApp` keeps the equality of expressions up to metadata. -/
 private theorem eraseMetadata_toLExprApp (m₁ m₂ : CoreExprMetadata) :
@@ -555,7 +555,7 @@ mutual
 private theorem getVars_toLExpr (m : CoreExprMetadata) :
     ∀ c : LConst, LExpr.LExpr.getVars (c.toLExpr m : LExpr CoreLParams.mono) = []
   | .dataConst _ _ _ ⟨es⟩ => getVars_toLExprApp m es _ rfl
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _
   | .mapConst .. | .sequenceConst .. => rfl
 /-- `LConst.toLExprApp` adds no free variables. -/
 private theorem getVars_toLExprApp (m : CoreExprMetadata) :
@@ -874,7 +874,7 @@ private theorem opsConsistent_toLExpr {tf : @TypeFactory CoreLParams.IDMeta}
     · simp [LFunc.opTypeSubst, hta]
     · rw [hout, hin]
       rfl
-  | .intConst _, _ | .strConst _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
   | .boolConst _, _ | .mapConst .., _ | .sequenceConst .., _ => OpsConsistent.const
 /-- `LConst.toLExprApp` keeps operator annotations consistent with `F`. -/
 private theorem opsConsistent_toLExprApp {tf : @TypeFactory CoreLParams.IDMeta}

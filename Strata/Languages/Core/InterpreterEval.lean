@@ -32,6 +32,10 @@ def defaultCanonicalValue : Lambda.LMonoTy → Option Expression.Expr
   | .tcons "int" [] => some (.intConst default 0)
   | .tcons "bool" [] => some (.boolConst default false)
   | .tcons "string" [] => some (.strConst default Strata.SmtStr.empty)
+  | .tcons "cpString" [] => some (.strConstOf default .codePoints (Strata.Str.StrOf.empty _))
+  | .tcons "u16String" [] => some (.strConstOf default .units (Strata.Str.StrOf.empty _))
+  | .tcons "u8String" [] => some (.strConstOf default .bytes (Strata.Str.StrOf.empty _))
+  | .tcons "u32String" [] => some (.strConstOf default .units32 (Strata.Str.StrOf.empty _))
   | .tcons "real" [] => some (.rationalConst default 0)
   | .bitvec n => some (.bitvecConst default n 0)
   | _ => none

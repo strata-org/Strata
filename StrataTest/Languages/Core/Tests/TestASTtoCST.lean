@@ -932,7 +932,7 @@ spec {
 /--
 info: program Core;
 
-procedure TestPrefixSuffix (s1 : string, s2 : string)
+procedure TestPrefixSuffix (s1 : smtString, s2 : smtString)
 spec {
   requires [TestPrefixSuffix_requires_0]: str.prefixof(s1, s2);
   ensures [TestPrefixSuffix_ensures_1]: str.suffixof(s1, s2) || str.prefixof(s1, s2);

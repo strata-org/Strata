@@ -48,17 +48,27 @@ def refTagName : String := "$Ref.tag"
 /-- The name of the tag constant of the class or array type named `c`. -/
 def tagName (c : TypeName) : String := s!"$Tag.{c}"
 
+/-- A typed operator of the internal reference vocabulary. -/
+def typedOp (name : String) (ty : LMonoTy) : Expr :=
+  .op Core.coreLoc ⟨name, ()⟩ (some ty)
+
+/-- A typed application of an operator of the internal reference vocabulary. -/
+def typedCall (name : String) (ty : LMonoTy) (args : List Expr) : Expr :=
+  mkApp (typedOp name ty) args
+
 /-- The tag constant of `c`. -/
-def tagOf (c : TypeName) : Expr := mkOp (tagName c)
+def tagOf (c : TypeName) : Expr := typedOp (tagName c) (tcon tagTy)
 
 /-- `$Ref.tag(e)`. -/
-def refTagOf (e : Expr) : Expr := mkCall refTagName [e]
+def refTagOf (e : Expr) : Expr :=
+  typedCall refTagName (.arrow (tcon refTy) (tcon tagTy)) [e]
 
 /-- The constraint of the class `c` on the reference `$composite`: it is `$Null`, or its tag is
 the tag of a subtype of `c`. -/
 def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) : Expr :=
-  mkCall "Bool.Or" [Lambda.LExpr.eq Core.coreLoc (mkFvar compositeBinder) (mkOp nullName),
-    LowerComposites.tagTest refTagOf tagOf p arrays c]
+  mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr
+    [Lambda.LExpr.eq Core.coreLoc (mkFvar compositeBinder) (typedOp nullName (tcon refTy)),
+     LowerComposites.tagTest refTagOf tagOf p arrays c]
 
 /-- The constrained type of the class `c`: a reference that `tagConstraint` admits. -/
 def compositeConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : CompositeDecl) :
@@ -75,8 +85,9 @@ def opaqueFunc (name : String) (inputs : List (Core.Expression.Ident × LMonoTy)
 def distinctTags (tags : List TypeName) : List Expr :=
   let rec go : List TypeName → List Expr
     | [] => []
-    | a :: rest => rest.map (fun b => mkCall "Bool.Not"
-        [Lambda.LExpr.eq Core.coreLoc (tagOf a) (tagOf b)]) ++ go rest
+    | a :: rest => rest.map (fun b =>
+        mkApp (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr
+          [Lambda.LExpr.eq Core.coreLoc (tagOf a) (tagOf b)]) ++ go rest
   go tags
 
 /-- The declarations of the internal reference vocabulary, and the tag constants of `tags`,

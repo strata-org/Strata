@@ -110,7 +110,7 @@ private theorem wRun (F : Expression.Factory) :
         fun _ _ _ _ _ _ h _ => by cases h; rfl⟩))))
     (.refl _))⟩, .assert ⟨F,
       Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE, md⟩,
-    by simp [Calls.defaultAssertEvents, wProc, IEnv.abs], rfl, rfl, ffE_denote F _,
+    by simp [wProc, IEnv.abs], rfl, rfl, ffE_denote F _,
     fun σr v _ hv => ⟨0, ffE, evalBounded_eq_some_iff.2 ⟨evalTypedDomain_const _ _ _ rfl,
       ffE_eval .., typeCheckWith_const _ _ _ rfl, rfl⟩, denotes_literal ((ffE_denote F _).trans
         ((ffE_denote F _).symm.trans hv))⟩,
@@ -247,7 +247,7 @@ private theorem hRun (F : Expression.Factory) (hF : F.factory = Core.Factory) :
         ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩, rfl, nofun,
         fun _ _ _ _ _ _ h _ => by cases h; rfl⟩))))))
     (.refl _))))⟩, .assert ⟨F, hStore F, "neg", bE, md⟩,
-    by simp [Calls.defaultAssertEvents, hProc, IEnv.abs, hStore, hFrame], rfl, rfl,
+    by simp [hProc, IEnv.abs, hStore, hFrame], rfl, rfl,
     hAssert_denote F,
     ⟨fun σr v hS hv => ⟨1, Option.some.inj ((hAssert_denote F).symm.trans hv) ▸
       hAssert_eval F hF σr hS⟩,

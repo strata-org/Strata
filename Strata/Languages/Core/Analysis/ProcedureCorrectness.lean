@@ -90,8 +90,9 @@ program. -/
 The definitions below state procedure correctness over the event-trace semantics
 `EventLang.core`. A run's trace records each assertion and assumption it
 executes, including those of its callees: a call emits the callee's
-non-free preconditions, the callee body's events, and its non-free
-postconditions. Validity is therefore checked at every assertion a run reaches,
+non-free preconditions as assertions and all of them as assumptions, the callee
+body's events, and its non-free postconditions as assertions and all of them as
+assumptions. Validity is therefore checked at every assertion a run reaches,
 transitively, under the assumptions that precede it, and conditions are read
 through a `ConditionInterp` rather than fixed to the evaluator.
 
@@ -112,9 +113,10 @@ nonterminating callee does only through that callee's own correctness. -/
 
 variable (I : ConditionInterp Expression)
 
-/-- The events the body's caller observes after the body terminates in `ρ'`:
-    the procedure's non-free postconditions, as the call rule emits them. -/
-@[expose] def postconditionEvents (proc : Procedure) (ρ' : Imperative.Env Expression) :
+/-- The assertions of the procedure's non-free postconditions after its body terminates in
+    `ρ'`: the obligations the call rule checks at the callee's final frame
+    (`Imperative.Calls.postconditionEvents` also assumes each clause after these assertions). -/
+@[expose] def postconditionAsserts (proc : Procedure) (ρ' : Imperative.Env Expression) :
     Trace Expression :=
   defaultAssertEvents ρ'.factory ρ'.store proc.spec.postconditions
 
@@ -153,7 +155,7 @@ variable (I : ConditionInterp Expression)
     section comment above). The second is the contract: from an entry
     environment satisfying `ProcEntryEnv`, every run that finishes, normally or
     by an exit, is followed by the non-free postconditions as its caller observes
-    them (`postconditionEvents`), and the whole trace is assertion-valid. So each
+    them (`postconditionAsserts`), and the whole trace is assertion-valid. So each
     postcondition holds in every world that satisfies the run's assumptions.
 
     The contract reads postconditions through `I`, as the body's own assertions
@@ -172,7 +174,7 @@ structure ProcedureAssertsValidOnTraces (params : InitEnvWFParams)
       ProcEntryEnv params entryProcName p proc ρ₀ →
       (Core.Logic.EventLang.coreBlock p.findProcByString?).TerminatesAt
         [Stmt.block "" ss #[]] ρ₀ trace ρ' →
-      Trace.AssertionsValid Expression I (trace ++ postconditionEvents proc ρ')
+      Trace.AssertionsValid Expression I (trace ++ postconditionAsserts proc ρ')
 
 /-- The existential dual of `ProcedureAssertsValidOnTraces`, for bug finding:
     each assertion in the body holds on some trace, and some terminating run
@@ -190,7 +192,7 @@ structure ProcedureAssertsSatisfiableOnTraces (params : InitEnvWFParams)
       CoreStepStarE p.findProcByString? (.stmt (Stmt.block "" ss #[]) ρ₀) trace
         (.terminal ρ') ∧
       Trace.AssumptionsHold Expression I world trace ∧
-      ∀ condition, Event.assert condition ∈ trace ++ postconditionEvents proc ρ' →
+      ∀ condition, Event.assert condition ∈ trace ++ postconditionAsserts proc ρ' →
         I.holds world condition
 
 /-! ## Procedure correctness read by denotation

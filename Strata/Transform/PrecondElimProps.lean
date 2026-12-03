@@ -48,6 +48,7 @@ private theorem procNames_mkWFLemmas (taken : Std.HashSet String) (fns : List Fu
   refine List.foldlRecOn (motive := fun (b : List Expression.Expr × Std.HashSet String ×
     List Decl) => b.2.2.filterMap Decl.procName? = []) _ _ rfl
     fun ⟨hyps, names, lemmas⟩ hb s _ => ?_
+  simp only [mkWFLemmasStep]
   split <;> simp_all [Decl.procName?]
 
 /-- The function well-formedness lemmas `mkFuncWFLemmas` builds contain no procedure. -/

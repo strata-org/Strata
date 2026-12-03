@@ -118,6 +118,10 @@ monotypes with variables, so Core's clauses are stated once. -/
   | "int", []       => Int
   | "real", []      => Strata.Util.Real
   | "string", []    => Strata.SmtStr
+  | "cpString", []  => Strata.Str.StrOf .codePoints
+  | "u16String", [] => Strata.Str.StrOf .units
+  | "u8String", []  => Strata.Str.StrOf .bytes
+  | "u32String", [] => Strata.Str.StrOf .units32
   | "arrow", [A, B] => A → B
   | "Map", [K, V]   => K → V
   | "Set", [A]      => A → Bool
@@ -135,6 +139,10 @@ private noncomputable def Carrier.head.default (ext : String → List Type → T
   next => exact (0 : Int)
   next => exact (0 : Strata.Util.Real)
   next => exact Strata.SmtStr.empty
+  next => exact Strata.Str.StrOf.empty _
+  next => exact Strata.Str.StrOf.empty _
+  next => exact Strata.Str.StrOf.empty _
+  next => exact Strata.Str.StrOf.empty _
   next => exact fun _ => Classical.choice (hXs _ (by simp))
   next => exact fun _ => Classical.choice (hXs _ (by simp))
   next => exact fun _ => false
@@ -320,7 +328,11 @@ rational has no literal and is reified as `0`. -/
   | .tcons "int" [],    v => .const default (.intConst v)
   | .tcons "real" [],   v => .const default (.rationalConst
       (if h : ∃ r, Strata.Util.Real.ofRat r = v then Classical.choose h else 0))
-  | .tcons "string" [], v => .const default (.strConst v)
+  | .tcons "string" [], v => .const default (.strConst .smt v)
+  | .tcons "cpString" [], v => .const default (.strConst .codePoints v)
+  | .tcons "u16String" [], v => .const default (.strConst .units v)
+  | .tcons "u8String" [], v => .const default (.strConst .bytes v)
+  | .tcons "u32String" [], v => .const default (.strConst .units32 v)
   | .bitvec n,          v => .const default (.bitvecConst n v)
   | .tcons "arrow" [_, _], _ => .const default (.boolConst false)
   | .tcons _ _, _ => .const default (.boolConst false)
@@ -342,7 +354,11 @@ theorem reifyAt_ofRat (r : Rat) :
   | .tcons "bool" [],   some (.const _ (.boolConst b)) => b
   | .tcons "int" [],    some (.const _ (.intConst i))  => i
   | .tcons "real" [],   some (.const _ (.rationalConst r)) => Strata.Util.Real.ofRat r
-  | .tcons "string" [], some (.const _ (.strConst s)) => s
+  | .tcons "string" [], some (.const _ (.strConst .smt s)) => s
+  | .tcons "cpString" [], some (.const _ (.strConst .codePoints s)) => s
+  | .tcons "u16String" [], some (.const _ (.strConst .units s)) => s
+  | .tcons "u8String" [], some (.const _ (.strConst .bytes s)) => s
+  | .tcons "u32String" [], some (.const _ (.strConst .units32 s)) => s
   | .bitvec n,          some (.const _ (.bitvecConst n' b)) =>
       if h : n = n' then h ▸ b else default
   | s, _ => (SortDenote.instInhabited s).default
@@ -1045,9 +1061,12 @@ instance : OutPrim LMonoTy.int Int where
 omit [Extension] [ExtensionOp] in
 /-- If `denoteString` decodes an expression, it is the corresponding string literal. -/
 private theorem denoteString_some (x : LExpr T.mono) (a : Strata.SmtStr)
-    (h : LExpr.denoteString x = some a) : ∃ m, x = LExpr.const m (LConst.strConst a) := by
+    (h : LExpr.denoteString x = some a) : ∃ m, x = LExpr.const m (LConst.strConst .smt a) := by
   cases x with
-  | const m c => cases c <;> simp_all [LExpr.denoteString]
+  | const m c =>
+    cases c with
+    | strConst k _ => cases k <;> simp_all [LExpr.denoteString]
+    | _ => simp_all [LExpr.denoteString]
   | op => simp [LExpr.denoteString] at h
   | bvar => simp [LExpr.denoteString] at h
   | fvar => simp [LExpr.denoteString] at h
@@ -1067,13 +1086,83 @@ instance : InPrim LMonoTy.string Strata.SmtStr where
     rfl
 
 instance : OutPrim LMonoTy.string Strata.SmtStr where
-  mkOut := fun md w => .const md (.strConst w)
+  mkOut := fun md w => .const md (.strConst .smt w)
   closed := by decide
   gather_eq := by intro vt ceval acc; exact gatherEval_string ceval acc
   denote_decode := by
     intro fvarVal vt md md' w h
     rw [Lambda.denote_strConst (T := T) tcInterp opInterp fvarVal vt .nil h]
     rfl
+
+omit [Extension] [ExtensionOp] in
+/-- If `denoteStrOf c` decodes an expression, it is the corresponding string literal of `c`. -/
+private theorem denoteStrOf_some (c : Strata.Str.Carrier) (x : LExpr T.mono) (a : Strata.Str.StrOf c)
+    (h : LExpr.denoteStrOf c x = some a) : ∃ m, x = LExpr.const m (LConst.strConst c a) := by
+  cases x with
+  | const m k =>
+    cases k with
+    | strConst d s =>
+      simp only [LExpr.denoteStrOf] at h
+      split at h
+      · rename_i hd; subst hd; simp only [Option.some.injEq] at h; subst h; exact ⟨m, rfl⟩
+      · cases h
+    | _ => simp [LExpr.denoteStrOf] at h
+  | op => simp [LExpr.denoteStrOf] at h
+  | bvar => simp [LExpr.denoteStrOf] at h
+  | fvar => simp [LExpr.denoteStrOf] at h
+  | abs => simp [LExpr.denoteStrOf] at h
+  | quant => simp [LExpr.denoteStrOf] at h
+  | app => simp [LExpr.denoteStrOf] at h
+  | ite => simp [LExpr.denoteStrOf] at h
+  | eq => simp [LExpr.denoteStrOf] at h
+
+/-- The input bridge of the strings of a carrier `c` other than `smt`, at their type `ty`. -/
+abbrev strInPrim (c : Strata.Str.Carrier) (ty : LMonoTy) (hty : ty = .strOf c)
+    (hreify : ∀ v : Strata.Str.StrOf c,
+      reifyAt (.strOf c) (SortDenote.ofStrOf tcInterp c v) = .const default (.strConst c v)) :
+    InPrim ty (Strata.Str.StrOf c) where
+  cevalIn := LExpr.denoteStrOf c
+  closed := by subst hty; rfl
+  reify_ceval := by
+    intro fvarVal vt x h a hx
+    subst hty
+    obtain ⟨m, rfl⟩ := denoteStrOf_some c x a hx
+    rw [Lambda.denote_strConstOf (T := T) tcInterp opInterp fvarVal vt .nil h]
+    show LExpr.denoteStrOf c (reifyAt (.strOf c) (SortDenote.ofStrOf tcInterp c a)) = some a
+    rw [hreify]
+    simp [LExpr.denoteStrOf]
+
+/-- The output bridge of the strings of a carrier `c` other than `smt`, at their type `ty`. -/
+abbrev strOutPrim (c : Strata.Str.Carrier) (ty : LMonoTy) (hty : ty = .strOf c)
+    (hgather : ∀ ceval acc, gatherEval ceval acc (.strOf c) = decodeAt (.strOf c) (ceval default none acc))
+    (hdecode : ∀ (md : T.Metadata) (w : Strata.Str.StrOf c),
+      decodeAt (.strOf c) (some (.const md (.strConst c w))) = SortDenote.ofStrOf tcInterp c w) :
+    OutPrim ty (Strata.Str.StrOf c) where
+  mkOut := fun md w => .const md (.strConst c w)
+  closed := by subst hty; rfl
+  gather_eq := by intro vt ceval acc; subst hty; exact hgather ceval acc
+  denote_decode := by
+    intro fvarVal vt md md' w h
+    subst hty
+    rw [Lambda.denote_strConstOf (T := T) tcInterp opInterp fvarVal vt .nil h]
+    exact (hdecode md' w).symm
+
+instance : InPrim LMonoTy.cpString (Strata.Str.StrOf .codePoints) :=
+  strInPrim .codePoints _ rfl (fun _ => rfl)
+instance : InPrim LMonoTy.u16String (Strata.Str.StrOf .units) :=
+  strInPrim .units _ rfl (fun _ => rfl)
+instance : InPrim LMonoTy.u8String (Strata.Str.StrOf .bytes) :=
+  strInPrim .bytes _ rfl (fun _ => rfl)
+instance : InPrim LMonoTy.u32String (Strata.Str.StrOf .units32) :=
+  strInPrim .units32 _ rfl (fun _ => rfl)
+instance : OutPrim LMonoTy.cpString (Strata.Str.StrOf .codePoints) :=
+  strOutPrim .codePoints _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
+instance : OutPrim LMonoTy.u16String (Strata.Str.StrOf .units) :=
+  strOutPrim .units _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
+instance : OutPrim LMonoTy.u8String (Strata.Str.StrOf .bytes) :=
+  strOutPrim .bytes _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
+instance : OutPrim LMonoTy.u32String (Strata.Str.StrOf .units32) :=
+  strOutPrim .units32 _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
 
 omit [Extension] [ExtensionOp] in
 /-- If `denoteBitVec n` decodes an expression, it is a width-`n` bitvector literal
@@ -1964,6 +2053,55 @@ private theorem select_consistent {ceval : ConcreteEval T}
     rw [hop]
     exact eq_of_heq (sound_selectChain S vt _ _ _ rfl rfl hx rfl h_res)
 
+/-- Every string function of a carrier other than `smt` (`ExpandStrOpFuncDefs`) agrees with
+    its concrete evaluator, one carrier at a time: each is built by `unaryOp`, `binaryOp`,
+    `heteroBinaryOp` or `ternaryOp`. -/
+local macro "str_ops_consistent" : tactic => `(tactic| (
+  repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+  · exact List.forall_mem_nil _
+  all_goals
+    intro ceval hce hlook
+    first
+    | exact binaryOp_func_consistent (hce := hce) (hlook := hlook)
+    | exact heteroBinaryOp_func_consistent (hce := hce) (hlook := hlook)
+    | exact ternaryOp_func_consistent (hce := hce) (hlook := hlook)
+    | exact unaryOp_func_consistent (hce := hce) (hlook := hlook)))
+
+/-- The `cpString` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_cpStr :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt cpStr : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The `u16String` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_u16Str :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt u16Str : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The `u8String` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_u8Str :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt u8Str : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The `u32String` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_u32Str :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt u32Str : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The validity predicates and the conversions agree with their concrete evaluators. -/
+private theorem eval_consistent_strExtra :
+    ∀ wf ∈ (ExpandStrExtraFuncNames : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
 /-- For every `Core.Factory` function with a concrete evaluator, `opInterp` agrees
     with that evaluator. -/
 private theorem eval_consistent :
@@ -1977,6 +2115,8 @@ private theorem eval_consistent :
       LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
     unfold Core.WFFactoryArray
     simp only [Array.toList_appendList, List.forall_mem_append]
+    refine ⟨?_, ⟨⟨⟨⟨eval_consistent_cpStr, eval_consistent_u16Str⟩, eval_consistent_u8Str⟩,
+      eval_consistent_u32Str⟩, eval_consistent_strExtra⟩⟩
     repeat' apply And.intro
     all_goals
       repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)

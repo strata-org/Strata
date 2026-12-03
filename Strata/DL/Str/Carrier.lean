@@ -47,7 +47,7 @@ inductive Carrier where
   | codePoints
   /-- SMT-LIB characters: code points below `0x30000`, surrogates included. -/
   | smt
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited, Hashable
 
 namespace Carrier
 

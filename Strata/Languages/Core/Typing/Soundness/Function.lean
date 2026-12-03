@@ -2857,8 +2857,8 @@ private theorem HasType_ambient_congr {C C' : LContext CoreLParams}
     exact .tint_const Δ m n (containsName_of_getElem?_agree hk "int" hknown)
   | treal_const Δ m r hknown =>
     exact .treal_const Δ m r (containsName_of_getElem?_agree hk "real" hknown)
-  | tstr_const Δ m s hknown =>
-    exact .tstr_const Δ m s (containsName_of_getElem?_agree hk "string" hknown)
+  | tstr_const Δ m c s hknown =>
+    exact .tstr_const Δ m c s (containsName_of_getElem?_agree hk (strTyName c) hknown)
   | tbitvec_const Δ m n b hknown =>
     exact .tbitvec_const Δ m n b (containsName_of_getElem?_agree hk "bitvec" hknown)
   | tmap_const Δ m k v d es hknown hw =>

@@ -5,7 +5,6 @@
 -/
 import Strata.Backends.CBMC.GOTO.CoreToGOTOPipeline
 import Strata.Languages.Core.Verifier
-import StrataTest.Util.OutsideAlphabet
 
 /-! # String operations through `inlineCoreToGotoFiles`
 
@@ -16,7 +15,8 @@ in that text, translated by `procedureToGotoCtx` and `emitProc` as
 - the operations and values the translation rejects for CBMC (`Re.Loop` with a bound
   that is not a solver-accepted natural-number literal, `Str.Contains`,
   `Str.IndexOf`, a string constant with a non-ASCII code point or raw `\u`
-  prefix, Core's `$Str.OutsideAlphabet` sentinel, and an unsupported quantifier
+  prefix, a string of a carrier other than SMT-LIB's or a string validity predicate or
+  conversion, and an unsupported quantifier
   binder) are errors at the rejected expression's position in statements and
   reached function bodies, including ones applied only from an unread local, a
   loop invariant or a quantified expression; a rejected axiom is omitted with a
@@ -41,22 +41,21 @@ open StrataDDM.Elab (LoadedDialects)
 
 /-- Parse `text` as the Core file `strings.core.st` and type-check it: the typed
 program and its type environment, or `"parse error"` or `"type error"`. -/
-def typedProgram (text : String) (outsideAlphabet : Bool := false) :
+def typedProgram (text : String) :
     IO (Except String (Core.Program × Core.Expression.TyEnv)) := do
   let inputCtx := Lean.Parser.mkInputContext text "strings.core.st"
   let dctx := LoadedDialects.builtin.addDialect! Core
   let .ok pgm := StrataDDM.Elab.elabProgram dctx (← Lean.mkEmptyEnvironment 0) inputCtx
     | return .error "parse error"
   let (program, _) := Core.getProgram pgm inputCtx
-  let program := if outsideAlphabet then Core.Tests.withOutsideAlphabet program else program
   return (typeCheckCore program).mapError fun _ => "type error"
 
 /-- Parse `text` as the Core file `strings.core.st` and translate its procedure
 `main` as `coreToGotoFiles` does, without writing files; the error, or the GOTO
 functions' instructions as `name: TYPE TYPE ...` lines and the names of the
 symbols containing `$strtmp`. -/
-def translate (text : String) (outsideAlphabet : Bool := false) : IO String := do
-  let (tcPgm, Env) ← match ← typedProgram text outsideAlphabet with
+def translate (text : String) : IO String := do
+  let (tcPgm, Env) ← match ← typedProgram text with
     | .ok r => pure r
     | .error e => return e
   let some p := tcPgm.decls.findSome? (·.getProc?) | return "no procedure"
@@ -258,35 +257,35 @@ procedure main() {
   cover [c]: b;
 };")
 
--- Core's outside-alphabet sentinel is rejected in a reached function body rather than leaving
--- the function uninterpreted.
+-- A string of another carrier (here the `cpString` of a string outside SMT-LIB's alphabet) is
+-- rejected where a reached function returns it, rather than leaving the function uninterpreted.
 /--
-info: strings.core.st(2, 31): function f: [fnToGotoID] a string literal with a code point at or above 0x30000 is not supported: Core's strings are SMT-LIB strings
+info: strings.core.st(4, 2): [toGotoType] the string type cpString is not supported; only SMT-LIB's strings are
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
-function f(n : int) : string { \"ab\" }
+function f(n : int) : cpString { cp\"a\\u{e0001}b\" }
 procedure main() {
-  assert [bad]: (str.len(f(1)) == 3);
-};" true)
+  assert [bad]: (cpstr.len(f(1)) == 3);
+};")
 
--- The same sentinel in an irrelevant axiom is omitted with a warning, consistently with the
+-- The same string in an irrelevant axiom is omitted with a warning, consistently with the
 -- other rejected string forms.
 /--
-info: warning: strings.core.st(3, 44): axiom outside: [fnToGotoID] a string literal with a code point at or above 0x30000 is not supported: Core's strings are SMT-LIB strings; omitted because Core's irrelevant-axiom analysis does not reach it from procedure main
+info: warning: strings.core.st(3, 44): axiom outside: [toGotoExpr] the string type cpString is not supported; only SMT-LIB's strings are; omitted because Core's irrelevant-axiom analysis does not reach it from procedure main
 main: DECL ASSIGN ASSUME ASSERT ASSERT END_FUNCTION
 temporaries: []
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
-function g(n : int) : string;
-axiom [outside]: (forall n : int :: g(n) == \"ab\");
+function g(n : int) : cpString;
+axiom [outside]: (forall n : int :: g(n) == cp\"a\\u{e0001}b\");
 procedure main() {
   var x : int;
   assume (x == 1);
   assert [int_bad]: (x == 2);
   assert [int_ok]: (x == 1);
-};" true)
+};")
 
 -- A function referenced only by a quantifier trigger is not emitted or checked.
 /--
