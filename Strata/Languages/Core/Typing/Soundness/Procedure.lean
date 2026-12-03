@@ -1421,13 +1421,13 @@ private theorem formalsEnv_AmbientTypesKnown (C : Expression.TyContext) (Env : E
 @[expose] def Procedure.CFGAnalysesCorrect (proc : Procedure) : Prop :=
   ∀ c o, proc.body = .cfg c o → Core.CFG.AnalysesCorrectFor c
 
-/-- If each analysis is correct for every input, every procedure meets
-    `Procedure.CFGAnalysesCorrect`. -/
+/-- If the cycle search and the same-local reachability search are correct for every input, every
+    procedure meets `Procedure.CFGAnalysesCorrect` (`computeIdoms` is correct for every input:
+    `Imperative.CFG.computeIdomsCorrect_holds`). -/
 theorem Procedure.CFGAnalysesCorrect.of_correct
-    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command)
     (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
     (proc : Procedure) : proc.CFGAnalysesCorrect :=
-  fun c _ _ => Core.CFG.AnalysesCorrectFor.of_correct hidom hcyc hinit c
+  fun c _ _ => Core.CFG.AnalysesCorrectFor.of_correct hcyc hinit c
 
 /-- A procedure whose body is not a control-flow graph meets `Procedure.CFGAnalysesCorrect`. -/
 theorem Procedure.CFGAnalysesCorrect.of_not_cfg {proc : Procedure}

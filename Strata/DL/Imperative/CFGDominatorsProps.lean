@@ -11,6 +11,7 @@ import all Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.CFGProps
 import all Strata.DL.Imperative.CFGDominators
 import Strata.Util.HashMapProps
+import Strata.DL.Imperative.CFGReachProps
 
 /-! # Correctness of the dominator analysis
 
@@ -60,7 +61,8 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
   numbered no higher than their source.
 * `rpoNum_getD`: the number map that `idomsFrom` builds gives each node its position in the
   reverse postorder.
-* `WalkDominates`, `ComputeIdomsCorrectFor`, `ComputeIdomsCorrect` (definitions, unproved here):
+* `WalkDominates`, `ComputeIdomsCorrectFor`, `ComputeIdomsCorrect` (definitions, proved by
+  `computeIdomsCorrect_holds`):
   dominance by walks; `computeIdoms` returns the reachable labels in reverse postorder with their
   immediate dominators, for one CFG and for all CFGs.
 * `ComputeIdomsCorrectFor.of_targets`: the statement depends only on the entry and on each block's
@@ -74,6 +76,11 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
   `j` retreating edges; after as many passes as nodes they are exact.
 * `idomsFrom_correct`: the order lists exactly the reachable keys, the map is a tree over them,
   and each node's chain is exactly its dominators.
+* `computeIdoms_correct`: the same for a CFG's `computeIdoms`, with each label's parent earlier
+  in the order; `computeIdomsCorrect_holds`: so `ComputeIdomsCorrect` holds;
+  `computeIdoms_mem_iff_labels_reachableLabels`,
+  `computeIdoms_mem_iff_reachableLabels`: the order holds exactly the labels `reachableLabels`
+  holds, so, when every target is a label, the two hold the same strings.
 -/
 
 namespace Imperative
@@ -526,7 +533,7 @@ end chains
 Its first component is the reverse postorder from the entry: exactly the labels the entry reaches.
 Its second maps each of those labels to its immediate dominator: the chain of `b` (`Anc`) lists
 exactly the labels that dominate `b`, and every label other than the entry maps to one listed
-before it. Unproved; theorems that need it take it as a hypothesis. -/
+before it. Proved by `computeIdomsCorrect_holds`. -/
 @[expose] def ComputeIdomsCorrectFor {P : PureExpr} {CmdT : Type}
     (cfg : CFG String (BasicBlock String CmdT P)) : Prop :=
   cfg.labels.Nodup → cfg.entry ∈ cfg.labels →
@@ -1359,6 +1366,95 @@ theorem idomsFrom_correct (hroot : succs.contains root = true)
     fun v hv a => he ▸ stateAt_exact hroot hpreds hm' v hv a⟩
 
 end main
+
+/-! ## A CFG's immediate dominators
+
+`computeIdoms` runs `idomsFrom` on the CFG's successor and predecessor maps from its entry.
+For a CFG whose labels are unique and include the entry (the type checker checks both before it
+calls `computeIdoms`), `idomsFrom_correct` then speaks of `computeIdoms` itself. -/
+
+section computeIdoms
+variable {P : PureExpr} {CmdT : Type}
+
+/-- **`computeIdoms` is correct.** In a CFG whose labels are unique and include the entry,
+`cfg.computeIdoms` returns `(rpo, idom)` where `rpo` is the reverse postorder from the entry,
+listing exactly the labels reachable from the entry; `idom` maps exactly those labels; for every
+`b` in `rpo`, `b`'s idom chain is exactly `b`'s dominators; the entry maps to itself; and every
+other `x` in `rpo` has its idom in `rpo`, earlier than `x`. -/
+theorem computeIdoms_correct (cfg : CFG String (BasicBlock String CmdT P))
+    (hnd : cfg.labels.Nodup) (hentry : cfg.entry ∈ cfg.labels) :
+    cfg.computeIdoms.1 = reversePostorderFrom cfg.succMap [cfg.entry] ∧
+    (∀ b, b ∈ cfg.computeIdoms.1 ↔ b ∈ cfg.labels ∧ Reaches cfg.succMap cfg.entry b) ∧
+    (∀ x, cfg.computeIdoms.2.contains x = true ↔ x ∈ cfg.computeIdoms.1) ∧
+    (∀ b ∈ cfg.computeIdoms.1, ∀ a,
+      Anc cfg.computeIdoms.2 cfg.entry b a ↔ Dominates cfg.succMap cfg.entry a b) ∧
+    cfg.computeIdoms.2[cfg.entry]? = some cfg.entry ∧
+    (∀ x ∈ cfg.computeIdoms.1, x ≠ cfg.entry →
+      cfg.computeIdoms.2.getD x cfg.entry ∈ cfg.computeIdoms.1 ∧
+      cfg.computeIdoms.1.idxOf (cfg.computeIdoms.2.getD x cfg.entry) <
+        cfg.computeIdoms.1.idxOf x) := by
+  have hroot := (succMap_contains_iff cfg cfg.entry).mpr hentry
+  obtain ⟨h1, ht, hcon, hexact⟩ :=
+    idomsFrom_correct hroot (predMap_iff cfg hnd) (preds := cfg.predMap)
+  have hci : cfg.computeIdoms = idomsFrom cfg.succMap cfg.predMap cfg.entry := rfl
+  rw [hci]
+  generalize idomsFrom cfg.succMap cfg.predMap cfg.entry = R at h1 ht hcon hexact
+  obtain ⟨rpo, idom⟩ := R
+  simp only at h1 ht hcon hexact ⊢
+  subst h1
+  -- For a mapped label, the default of `getD` does not matter.
+  have hgetD : ∀ x, idom.contains x = true → idom.getD x cfg.entry = idom.getD x x := by
+    intro x hx
+    rw [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getD_eq_getD_getElem?,
+      (Std.HashMap.getElem?_eq_some_getD_of_contains hx : idom[x]? = some (idom.getD x x))]
+    simp
+  refine ⟨rfl, fun b => ?_, hcon, hexact, ht.root_self, fun x hx hne => ?_⟩
+  · rw [reversePostorderFrom_mem_iff hroot, succMap_contains_iff]
+  · have hxc := (hcon x).mpr hx
+    obtain ⟨hp, hlt⟩ := ht.parent x hxc hne
+    rw [hgetD x hxc]
+    exact ⟨(hcon _).mp hp, hlt⟩
+
+/-- `computeIdoms_correct` as `ComputeIdomsCorrect`: `computeIdoms` is correct for every CFG. -/
+theorem computeIdomsCorrect_holds (P : PureExpr) (CmdT : Type) : ComputeIdomsCorrect P CmdT :=
+  fun cfg hnd hentry =>
+    have ⟨h1, h2, h3, h4, _, h6⟩ := computeIdoms_correct cfg hnd hentry
+    ⟨h1, h2, h3, h4, h6⟩
+
+/-- With unique labels and the entry a label, a string is in `cfg.computeIdoms.1` exactly when it
+is a label and `cfg.reachableLabels` holds it. -/
+theorem computeIdoms_mem_iff_labels_reachableLabels (cfg : CFG String (BasicBlock String CmdT P))
+    (hnd : cfg.labels.Nodup) (hentry : cfg.entry ∈ cfg.labels) (b : String) :
+    b ∈ cfg.computeIdoms.1 ↔ b ∈ cfg.labels ∧ cfg.reachableLabels.contains b = true := by
+  rw [(computeIdoms_correct cfg hnd hentry).2.1 b]
+  constructor
+  · rintro ⟨hb, ls, hw⟩
+    exact ⟨hb, reachableLabels_contains_of_reflTrans hnd (Walk.reflTrans hw)⟩
+  · rintro ⟨hb, h⟩
+    obtain ⟨w, hw⟩ := Walk.of_reflTrans (reflTrans_of_reachableLabels_contains hnd h) _
+      (Walk.refl cfg.entry)
+    exact ⟨hb, w, hw⟩
+
+/-- With unique labels, the entry a label and every target a label, `cfg.computeIdoms.1` and
+`cfg.reachableLabels` hold the same strings. Without the last hypothesis it fails: if the entry
+`e` jumps to a missing label `z`, then `reachableLabels` holds `z` but the order does not. -/
+theorem computeIdoms_mem_iff_reachableLabels (cfg : CFG String (BasicBlock String CmdT P))
+    (hnd : cfg.labels.Nodup) (hentry : cfg.entry ∈ cfg.labels)
+    (htgt : ∀ l blk, (l, blk) ∈ cfg.blocks → ∀ t ∈ blk.transfer.targets, t ∈ cfg.labels)
+    (b : String) :
+    b ∈ cfg.computeIdoms.1 ↔ cfg.reachableLabels.contains b = true := by
+  rw [computeIdoms_mem_iff_labels_reachableLabels cfg hnd hentry b]
+  refine ⟨And.right, fun h => ⟨?_, h⟩⟩
+  -- A string the search reaches is the entry or the target of an edge, so it is a label.
+  obtain ⟨w, hw⟩ := Walk.of_reflTrans (reflTrans_of_reachableLabels_contains hnd h) _
+    (Walk.refl cfg.entry)
+  cases hw with
+  | refl => exact hentry
+  | step _ he =>
+    obtain ⟨blk, hlk, ht⟩ := Edge.block hnd he
+    exact htgt _ blk (List.mem_of_lookup_eq_some hlk) b ht
+
+end computeIdoms
 
 end -- public section
 

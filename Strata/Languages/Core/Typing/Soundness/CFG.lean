@@ -756,29 +756,27 @@ private theorem typeCheck_initTys {C : Expression.TyContext} {Env : Expression.T
 
 /-- The graph analyses `CFG.typeCheck` relies on are correct for `cfg`: `computeIdoms`
 (`ComputeIdomsCorrectFor`), the cycle search `cycleLabelsWith` (`CycleLabelsComplete`) and the
-same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Theorems that
-need it take it as a hypothesis; `Imperative.CFG.cycleLabelsComplete` proves the second
-conjunct and `Procedure.initsNotReachableSound_holds` the third, so `of_idoms` needs only the
-first. -/
+same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Each is
+proved: the first by `Imperative.CFG.computeIdomsCorrect_holds`, the second by
+`Imperative.CFG.cycleLabelsComplete` and the third by `Procedure.initsNotReachableSound_holds`,
+so `of_idoms` gives it for every `cfg`. -/
 @[expose] def AnalysesCorrectFor (cfg : DetCFG) : Prop :=
   Imperative.CFG.ComputeIdomsCorrectFor cfg ∧
     Imperative.CFG.CycleLabelsComplete cfg.succMap cfg.labels ∧
     Procedure.InitsNotReachableSound (Procedure.cfgInitDeclBlocks cfg) cfg.reachableLabels
       cfg.succMap
 
-/-- The analyses are correct for `cfg` when each is correct for every input. -/
+/-- The analyses are correct for `cfg` when the cycle search and the same-local reachability
+search are correct for every input; `computeIdoms` is
+(`Imperative.CFG.computeIdomsCorrect_holds`). -/
 theorem AnalysesCorrectFor.of_correct
-    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command)
     (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
     (cfg : DetCFG) : AnalysesCorrectFor cfg :=
-  ⟨hidom cfg, hcyc _ _, hinit _ _ _⟩
+  ⟨Imperative.CFG.computeIdomsCorrect_holds Expression Command cfg, hcyc _ _, hinit _ _ _⟩
 
-/-- The analyses are correct for `cfg` once `computeIdoms` is: the other two are proved. -/
-theorem AnalysesCorrectFor.of_idoms
-    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command) (cfg : DetCFG) :
-    AnalysesCorrectFor cfg :=
-  of_correct hidom Imperative.CFG.cycleLabelsCorrect_holds
-    Procedure.initsNotReachableCorrect_holds cfg
+/-- The analyses are correct for every `cfg`: all three are proved. -/
+theorem AnalysesCorrectFor.of_idoms (cfg : DetCFG) : AnalysesCorrectFor cfg :=
+  of_correct Imperative.CFG.cycleLabelsCorrect_holds Procedure.initsNotReachableCorrect_holds cfg
 
 /-- `AnalysesCorrectFor` carries over between two graphs with the same entry, the same block
     labels and branch targets, and the same declared locals in each block. -/

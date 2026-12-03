@@ -215,11 +215,11 @@ private def wideJoin (k len : Nat) : List String × Std.HashMap String (List Str
 
 /-! ## The cycle and same-local reachability searches
 
-Of the three facts the CFG checker's output typing relies on, these tests check the two that are
-proved: `cycleLabelsWith` finds every label on a cycle (`cycleLabelsComplete`), and
+Of the three facts the CFG checker's output typing relies on, all proved, these tests check two:
+`cycleLabelsWith` finds every label on a cycle (`cycleLabelsComplete`), and
 `initsNotReachableB` accepts only when no reachable declarer of a local reaches another declarer
-of it (`initsNotReachableSound_holds`). The remaining fact, `ComputeIdomsCorrect` (the first
-conjunct of `AnalysesCorrectFor`), is neither proved nor tested here; the dominator tests above
+of it (`initsNotReachableSound_holds`). The third, `ComputeIdomsCorrect` (the first conjunct of
+`AnalysesCorrectFor`), is proved by `computeIdomsCorrect_holds`; the dominator tests above
 compare `dominates` with the textbook fixpoint, which is related evidence, not that statement.
 The tests below compare both analyses, on many random graphs, with per-label searches by
 `reachableSetFromSuccsWith` (the labels reached in one or more steps). -/

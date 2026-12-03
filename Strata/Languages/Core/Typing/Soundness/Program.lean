@@ -4249,13 +4249,13 @@ private theorem Program.typeCheck.goWith_procSigsDeclared {program : Program}
 @[expose] def Program.CFGAnalysesCorrect (p : Program) : Prop :=
   ∀ proc md, Decl.proc proc md ∈ p.decls → proc.CFGAnalysesCorrect
 
-/-- If each analysis is correct for every input, every program meets
-    `Program.CFGAnalysesCorrect`. -/
+/-- If the cycle search and the same-local reachability search are correct for every input, every
+    program meets `Program.CFGAnalysesCorrect` (`computeIdoms` is correct for every input:
+    `Imperative.CFG.computeIdomsCorrect_holds`). -/
 theorem Program.CFGAnalysesCorrect.of_correct
-    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command)
     (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
     (p : Program) : p.CFGAnalysesCorrect :=
-  fun proc _ _ => Procedure.CFGAnalysesCorrect.of_correct hidom hcyc hinit proc
+  fun proc _ _ => Procedure.CFGAnalysesCorrect.of_correct hcyc hinit proc
 
 /-- A program with no control-flow graph bodies meets `Program.CFGAnalysesCorrect`. -/
 theorem Program.CFGAnalysesCorrect.of_no_cfg {p : Program}
