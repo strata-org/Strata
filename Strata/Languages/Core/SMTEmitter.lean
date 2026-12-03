@@ -120,11 +120,14 @@ def isReportedName (definedNames : Std.HashSet String) (name : String) : Bool :=
     that every symbol it mentions is already declared. The `get-value` ids are
     the constants a counterexample reports (`isReportedName`). With `omitRegex`, the constants
     of sort `RegLan` are left out: cvc5 answers a request holding one with an error for the
-    whole request, and the counterexample would lose every value. -/
+    whole request, and the counterexample would lose every value. With `askReason`, each check
+    is followed by `(get-info :reason-unknown)` (`Solver.askReasonUnknown`), whose reply says why
+    an `unknown` came: cvc5 answers it, and the verdict reader skips the reply. -/
 def writeCheckSatBlock (obligationId obligationTerm : Term)
     (md : Imperative.MetaData Expression)
     (satisfiabilityCheck validityCheck : Bool)
-    (label : String) (definedNames : Std.HashSet String) (omitRegex : Bool := false) :
+    (label : String) (definedNames : Std.HashSet String) (omitRegex : Bool := false)
+    (askReason : Bool := false) :
     EncoderM (List String) := do
   let estate ← get
   let ids := estate.functions.toList.filterMap fun (uf, id) =>
@@ -139,12 +142,14 @@ def writeCheckSatBlock (obligationId obligationTerm : Term)
       (message := ("sat-message", "Property can be satisfied"))
     let obligationStr ← Solver.termToSMTString obligationId
     let _ ← Solver.checkSatAssuming [obligationStr] ids
+    if askReason then Solver.askReasonUnknown
 
     Solver.comment "Validity"
     Imperative.SMT.addLocationInfo (P := Expression) (md := md)
       (message := ("unsat-message", "Property is always true"))
     let negObligationStr := s!"(not {obligationStr})"
     let _ ← Solver.checkSatAssuming [negObligationStr] ids
+    if askReason then Solver.askReasonUnknown
   else
     if satisfiabilityCheck then
       Solver.comment "Satisfiability"
@@ -152,12 +157,14 @@ def writeCheckSatBlock (obligationId obligationTerm : Term)
         (message := ("sat-message", "Property can be satisfied"))
       Solver.assert obligationId
       let _ ← Solver.checkSat ids
+      if askReason then Solver.askReasonUnknown
     else if validityCheck then
       Solver.comment "Validity"
       Imperative.SMT.addLocationInfo (P := Expression) (md := md)
         (message := ("unsat-message", "Property is always true"))
       Solver.assert (← Encoder.encodeTerm (Strata.SMT.Factory.not obligationTerm))
       let _ ← Solver.checkSat ids
+      if askReason then Solver.askReasonUnknown
 
   let rawMsg := md.getPropertySummary.getD label
   Solver.setInfoString "final-message" rawMsg
@@ -714,7 +721,8 @@ def EmitterState.emitObligation
     (md : Imperative.MetaData Core.Expression) (label : String)
     (managedNames definedNames : Std.HashSet String)
     (satisfiabilityCheck validityCheck : Bool)
-    (sliced : Std.HashSet String := {}) (omitRegex : Bool := false) :
+    (sliced : Std.HashSet String := {}) (omitRegex : Bool := false)
+    (askReason : Bool := false) :
     EmitterEncodingM CapturedFile := do
   let declPieces := if sliced.isEmpty then es.declPieces else es.declPiecesWithout sliced
   let assertPieces := es.assertPieces
@@ -730,7 +738,7 @@ def EmitterState.emitObligation
     -- The goal, then the shared check-sat block.
     let goalEnc ← Encoder.encodeTerm goalTerm
     writeCheckSatBlock goalEnc goalTerm md
-      satisfiabilityCheck validityCheck label definedNames omitRegex
+      satisfiabilityCheck validityCheck label definedNames omitRegex askReason
   -- The fork: never written back to `es`.
   let ((ids, forkEstate), tailText, _) ←
     recordEncodingToString (tailAct.run es.estate) es.sstate
@@ -763,13 +771,14 @@ def EmitterState.syncAndEmit (es : EmitterState)
     (md : Imperative.MetaData Core.Expression) (label : String)
     (managedNames definedNames : Std.HashSet String)
     (satisfiabilityCheck validityCheck : Bool)
-    (sliced : Std.HashSet String := {}) (omitRegex : Bool := false) :
+    (sliced : Std.HashSet String := {}) (omitRegex : Bool := false)
+    (askReason : Bool := false) :
     IO (EmitterState × Option CapturedFile) := do
   let es ← es.sync factory foldFrames currentCtx
   let ctx := if sliced.isEmpty then ctx else es.withCapturedSorts ctx
   if !pruned && es.usableFor ctx then
     match ← (es.emitObligation ctx goalTerm md label managedNames definedNames
-        satisfiabilityCheck validityCheck sliced omitRegex).run with
+        satisfiabilityCheck validityCheck sliced omitRegex askReason).run with
     | .ok cf => return (es, some cf)
     | .error _ =>
       -- Re-run through the normal per-obligation encoder. Its discharge result
