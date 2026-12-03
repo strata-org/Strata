@@ -283,14 +283,18 @@ def Core.passNondetElim : Core.PipelinePhase :=
 def Core.passBetaReduce : Core.PipelinePhase :=
   Core.headOnlyCexLink _root_.Core.betaReducePipelinePhase
 
-/-- Replace every abstraction by a function applied to what it captures. -/
-def Core.passLambdaLift : Core.PipelinePhase :=
-  Core.headOnlyCexLink Core.lambdaLiftPipelinePhase
+/-- Replace every abstraction by a function applied to what it captures, the lifted functions
+    named apart from the functions of `moreFns`, the caller's factory extension. -/
+def Core.passLambdaLift (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Core.PipelinePhase :=
+  Core.headOnlyCexLink (Core.lambdaLiftPipelinePhase moreFns)
 
 /-- `passLambdaLift`, run only on a program it has work to do on; every other program is
     returned unchanged. -/
-def Core.passLambdaLiftIfNeeded : Core.PipelinePhase :=
-  Core.headOnlyCexLink Core.lambdaLiftIfNeededPipelinePhase
+def Core.passLambdaLiftIfNeeded
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Core.PipelinePhase :=
+  Core.headOnlyCexLink (Core.lambdaLiftIfNeededPipelinePhase moreFns)
 
 /-- Rename apart each variable named like a function or constant, establishing
     `varsNotFunctions`, which obligation extraction reads. -/

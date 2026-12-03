@@ -4463,7 +4463,7 @@ def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
      declObligationsPipelinePhase options moreFns]
   before ++
     [passiveVCPipelinePhase options.vcgen (before.flatMap (·.phase.validationPrefixes)),
-     betaReducePipelinePhase, lambdaLiftPipelinePhase]
+     betaReducePipelinePhase, lambdaLiftPipelinePhase moreFns]
 
 /-- The back-link wiring of a phase of `wpVCGenPhases` under the factory extension `moreFns`, by
     its name: `declObligationsCexLink` for the declaration phase, `wpCexLink` for the WP phase,
@@ -4550,19 +4550,19 @@ def coreLinkedPhases
             [symExecCexLink options moreFns,
               headOnlyCexLink betaReducePipelinePhase,
               headOnlyCexLink contextualRewritePhase,
-              headOnlyCexLink lambdaLiftPipelinePhase]
+              headOnlyCexLink (lambdaLiftPipelinePhase moreFns)]
           | .symbolic =>
             [symbolicEvalCexLink (symbolicEvalPipelinePhase options moreFns),
               headOnlyCexLink betaReducePipelinePhase,
               headOnlyCexLink commonSubexprElimPhase,
-              headOnlyCexLink lambdaLiftPipelinePhase]
+              headOnlyCexLink (lambdaLiftPipelinePhase moreFns)]
           -- CSE requires `noInits`, which the SSA phase does not establish. The rewrite loop
           -- beta-reduces procedure bodies; `betaReducePipelinePhase` reduces the other
           -- declarations (function bodies, axioms).
           | .wp => (wpVCGenPhases options moreFns).map (wpVCGenLink moreFns)
                      ++ [headOnlyCexLink betaReducePipelinePhase,
                          headOnlyCexLink contextualRewritePhase,
-                         headOnlyCexLink lambdaLiftPipelinePhase]
+                         headOnlyCexLink (lambdaLiftPipelinePhase moreFns)]
           | .usp | .uwp => [])
       -- The renaming keeps every label: the certificate on a unit it leaves unchanged, the
       -- direct link on a unit it renamed.
