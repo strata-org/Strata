@@ -216,6 +216,14 @@ def mkArray (elemTy : Ty) (size : Option Identifier.ArraySize)
 def Pointer (pointee : Ty) : Ty :=
   { id := .pointer, subtypes := [pointee] }
 
+/-- Whether CBMC's SMT2 backend cannot encode a quantifier whose bound
+variable has `ty`. -/
+def isUnsupportedQuantifierBinder (ty : Ty) : Bool :=
+  match ty.id with
+  | .structTag _ | .primitive .regex | .primitive .empty
+  | .primitive .string => true
+  | _ => false
+
 /-- The type of a function with parameter types `paramTypes` and return type
     `returnType`, equal (up to parameter names) to the type in the function's
     symbol table entry written by `createFunctionSymbol`; the type of a

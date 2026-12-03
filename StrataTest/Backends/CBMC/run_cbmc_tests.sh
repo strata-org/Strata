@@ -50,6 +50,7 @@ SUITES=(
   "StrataTest/Backends/CBMC/GOTO/test_property_summary_e2e.sh"
   "StrataTest/Backends/CBMC/GOTO/test_structs_globals_e2e.sh"
   "StrataTest/Backends/CBMC/contracts/test_contracts_e2e.sh"
+  "StrataTest/Backends/CBMC/strings/test_string_ops_e2e.sh"
 )
 
 failed=0

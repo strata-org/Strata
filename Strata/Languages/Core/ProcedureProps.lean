@@ -42,13 +42,16 @@ Key results:
 - `Procedure.oldAliases_mem` — every alias `(old x, x)` has `x` among the parameters.
 - `Procedure.instantiateTypes_of_typeArgs_nil` — a monomorphic procedure's only instance is
   itself, at `[]`, and `Procedure.instantiateTypes_of_typeArgs_singleton` (with
-  `_singleton_inv`) gives the instances of a procedure with one type parameter;
+  `_singleton_inv`) gives the instances of a procedure with one type parameter, and
+  `Procedure.instantiateTypes_of_typeArgs_pair` (with `_pair_inv`) those of a procedure with
+  two;
   `Procedure.instantiateTypes_own_typeArgs` gives a
   procedure's instance at its own type parameters, the procedure without them
-  (`Procedure.mapTys_id`); `Procedure.forall_instance_of_typeArgs_nil` and
-  `Procedure.forall_instance_of_typeArgs_singleton` turn a property of the procedure
-  into one of all its instances, `Procedure.typeInstantiatedCallee_of_typeArgs_nil` and
-  `Procedure.typeInstantiatedCallee_of_typeArgs_singleton` give the procedure a call to it runs,
+  (`Procedure.mapTys_id`); `Procedure.forall_instance_of_typeArgs_nil`,
+  `Procedure.forall_instance_of_typeArgs_singleton` and `_pair` turn a property of the procedure
+  into one of all its instances, `Procedure.typeInstantiatedCallee_of_typeArgs_nil`,
+  `Procedure.typeInstantiatedCallee_of_typeArgs_singleton` and `_pair` give the procedure a call
+  to it runs,
   and `Procedure.forall_typeInstantiatedCallee_of_typeArgs_nil` does
   the same for every procedure of a table without polymorphic procedures.
   `Procedure.typeInstantiatedCallee_eq_some_iff` says a call runs an instance of the procedure,
@@ -92,6 +95,26 @@ theorem Procedure.Header.mem_keys_getInoutParams (h : Procedure.Header) (g : Cor
   unfold Procedure.Header.getInoutParams Core.getInoutParams
   rw [listMap_keys_filter _ h.inputs]
   simp only [List.mem_filter, List.contains_iff_mem]
+
+/-- A procedure's entry scope lists its inputs, its outputs, then `old x` for each in-out
+    parameter `x`. -/
+theorem Procedure.entryScope_eq (p : Procedure) :
+    p.entryScope = p.header.inputs.keys ++ p.header.outputs.keys ++
+      p.header.getInoutParams.keys.map (fun y => CoreIdent.mkOld y.name) := by
+  simp only [Procedure.entryScope, Procedure.paramTys, List.map_append, ListMap.keys_eq_map_fst]
+  congr 1
+  · exact List.map_map.trans List.map_append
+  · exact List.map_map.trans
+      (List.map_map (g := fun y : CoreIdent => CoreIdent.mkOld y.name) (f := Prod.fst)).symm
+
+/-- A name is in a procedure's entry scope exactly when it is a parameter, or `old x` for an
+    in-out parameter `x`. -/
+theorem Procedure.mem_entryScope (proc : Procedure) (x : CoreIdent) :
+    x ∈ proc.entryScope ↔ (x ∈ proc.header.inputs.keys ∨ x ∈ proc.header.outputs.keys) ∨
+      ∃ y, (y ∈ proc.header.inputs.keys ∧ y ∈ proc.header.outputs.keys) ∧
+        x = CoreIdent.mkOld y.name := by
+  rw [Procedure.entryScope_eq, List.mem_append, List.mem_append, List.mem_map]
+  simp only [Procedure.Header.mem_keys_getInoutParams, eq_comm (a := x)]
 
 /-- The keys of Core's output-only formals are the generic `Calls.outputOnlyParams`. -/
 theorem Procedure.Header.keys_getOutputOnlyParams (h : Procedure.Header) :
@@ -197,7 +220,7 @@ theorem DetCFG.mapCmdsGuards_eq_of_blocksRel {R : Command → Command → Prop}
     cases tr' with
     | condGoto p' lt' lf' md' =>
       obtain ⟨hguard, rfl, rfl, rfl⟩ := htr
-      simp only [hcmds, hG p p' hguard, hmdEq]
+      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto, hG p p' hguard, hmdEq]
     | finish md' => exact htr.elim
   | finish md =>
     cases tr' with
@@ -205,7 +228,7 @@ theorem DetCFG.mapCmdsGuards_eq_of_blocksRel {R : Command → Command → Prop}
     | finish md' =>
       simp only [DetTransferRel] at htr
       subst htr
-      simp only [hcmds, hmdEq]
+      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_finish, hmdEq]
 
 /-- Mapping the commands and branch guards of a control-flow graph relates each command to its
     image. -/
@@ -232,7 +255,8 @@ theorem DetCFG.mapCmdsGuards_id {fc : Command → Command}
   have hcmds : cmds.map fc = cmds := List.map_id'' hfc cmds
   have hmd : md.mapExprs fe = md := by
     rw [show fe = id from funext hfe]; exact Imperative.MetaData.mapExprs_id md
-  cases tr <;> simp only [hcmds, hfe, hmd]
+  cases tr <;> simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto,
+    Imperative.DetTransferCmd.mapGuard_finish, hfe, hmd]
 
 /-- A command relation that implies another lifts to control-flow graphs. -/
 theorem DetCFG.CmdsRel.imp {R S : Command → Command → Prop} (hRS : ∀ x y, R x y → S x y)
@@ -323,6 +347,46 @@ theorem Procedure.instantiateTypes_of_typeArgs_singleton {proc inst : Procedure}
   refine ⟨Procedure.instantiateTypes_of_typeArgs_singleton_inv h, ?_⟩
   rintro ⟨T, rfl, rfl⟩
   simp [Procedure.instantiateTypes, h, hm, Lambda.LTy.toMonoType?, hS]
+
+/-- Every instance of a procedure with two type parameters `a` and `b` is the procedure with
+    some monotypes `T₁` and `T₂` substituted for them throughout and no type parameters, at
+    `[T₁, T₂]`. -/
+theorem Procedure.instantiateTypes_of_typeArgs_pair_inv {proc inst : Procedure}
+    {a b : Lambda.TyIdentifier} {tys : List Expression.Ty} (h : proc.header.typeArgs = [a, b])
+    (hi : proc.instantiateTypes tys = some inst) :
+    ∃ T₁ T₂, tys = [.forAll [] T₁, .forAll [] T₂] ∧
+      inst = proc.mapTys
+        (Lambda.LMonoTy.subst (Strata.Util.HMaps.ofScopes [[(a, T₁), (b, T₂)]])) [] := by
+  match tys, hi with
+  | [], hi => simp [Procedure.instantiateTypes, h] at hi
+  | [_], hi => simp [Procedure.instantiateTypes, h] at hi
+  | [.forAll [] T₁, .forAll [] T₂], hi =>
+    simp only [Procedure.instantiateTypes, h, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+      List.length_cons, List.length_nil, ne_eq, not_true_eq_false, List.mapM_cons,
+      Lambda.LTy.toMonoType?, List.mapM_nil, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some, Option.map_some, List.zip_cons_cons, List.zip_nil_right,
+      Option.ite_none_left_eq_some, Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false,
+      Option.some.injEq] at hi
+    exact ⟨T₁, T₂, rfl, hi.2.symm⟩
+  | [.forAll (_ :: _) _, _], hi =>
+    simp [Procedure.instantiateTypes, h, Lambda.LTy.toMonoType?] at hi
+  | [.forAll [] _, .forAll (_ :: _) _], hi =>
+    simp [Procedure.instantiateTypes, h, Lambda.LTy.toMonoType?] at hi
+  | _ :: _ :: _ :: _, hi => simp [Procedure.instantiateTypes, h] at hi
+
+/-- A procedure with two type parameters `a` and `b`, whose body declares variables only at
+    monotypes, has an instance at each pair of monotypes `T₁` and `T₂` and no other: the
+    procedure with them substituted for `a` and `b` throughout and no type parameters. -/
+theorem Procedure.instantiateTypes_of_typeArgs_pair {proc inst : Procedure}
+    {a b : Lambda.TyIdentifier} {tys : List Expression.Ty} (h : proc.header.typeArgs = [a, b])
+    (hm : proc.initTypesMono = true) :
+    proc.instantiateTypes tys = some inst ↔
+      ∃ T₁ T₂, tys = [.forAll [] T₁, .forAll [] T₂] ∧
+        inst = proc.mapTys
+          (Lambda.LMonoTy.subst (Strata.Util.HMaps.ofScopes [[(a, T₁), (b, T₂)]])) [] := by
+  refine ⟨Procedure.instantiateTypes_of_typeArgs_pair_inv h, ?_⟩
+  rintro ⟨T₁, T₂, rfl, rfl⟩
+  simp [Procedure.instantiateTypes, h, hm, Lambda.LTy.toMonoType?]
 
 /-- The keys of the inputs and outputs of an instance of a procedure are those of the
     procedure. -/
@@ -432,7 +496,10 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       simp only [DetCFG.mapCmdsGuards, hcmd, List.map_id_fun, id_eq]
       congr 1
       exact List.map_id'' (fun ⟨l, b⟩ => by cases b with
-        | mk cmds tr md => cases tr <;> rw [Imperative.MetaData.mapExprs_id]) blocks
+        | mk cmds tr md => cases tr <;>
+            simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
+              Imperative.DetTransferCmd.mapGuard_finish, id_eq] <;>
+            rw [Imperative.MetaData.mapExprs_id]) blocks
     simp only [Procedure.mapTys, id_eq, List.map_id_fun', Lambda.mapExprTys_id, hcfg,
       Imperative.Procedure.mk.injEq, and_true]
     exact ⟨rfl, rfl⟩
@@ -481,6 +548,20 @@ theorem Procedure.forall_instance_of_typeArgs_singleton {proc : Procedure}
   obtain ⟨T, -, rfl⟩ := Procedure.instantiateTypes_of_typeArgs_singleton_inv h hinst
   exact hmk T ▸ hq T
 
+/-- A property of a procedure with two type parameters `a` and `b` holds of every instance of
+    it when it holds of `mk T₁ T₂` for all monotypes `T₁` and `T₂`, where `mk T₁ T₂` is the
+    procedure with `T₁` and `T₂` substituted for `a` and `b`. -/
+theorem Procedure.forall_instance_of_typeArgs_pair {proc : Procedure}
+    {a b : Lambda.TyIdentifier} {mk : Lambda.LMonoTy → Lambda.LMonoTy → Procedure}
+    {Q : Procedure → Prop} (h : proc.header.typeArgs = [a, b])
+    (hmk : ∀ T₁ T₂, proc.mapTys
+      (Lambda.LMonoTy.subst (Strata.Util.HMaps.ofScopes [[(a, T₁), (b, T₂)]])) [] = mk T₁ T₂)
+    (hq : ∀ T₁ T₂, Q (mk T₁ T₂)) :
+    ∀ tys inst, proc.instantiateTypes tys = some inst → Q inst := by
+  intro tys inst hinst
+  obtain ⟨T₁, T₂, -, rfl⟩ := Procedure.instantiateTypes_of_typeArgs_pair_inv h hinst
+  exact hmk T₁ T₂ ▸ hq T₁ T₂
+
 /-- A call at type arguments `tyArgs` to the procedure that the table holds under `n` runs `inst`
     exactly when `inst` is that procedure's instance at `tyArgs`. -/
 theorem Procedure.typeInstantiatedCallee_eq_some_iff {π : String → Option Procedure}
@@ -502,6 +583,21 @@ theorem Procedure.typeInstantiatedCallee_of_typeArgs_singleton {π : String → 
     Imperative.Calls.typeInstantiatedCallee π n (some [.forAll [] T]) = some (mk T) := by
   simp only [Imperative.Calls.typeInstantiatedCallee, hπ, Option.bind_some, Option.getD_some]
   exact (Procedure.instantiateTypes_of_typeArgs_singleton h hm).2 ⟨T, rfl, (hmk T).symm⟩
+
+/-- A call at the type arguments `T₁` and `T₂` to a procedure with two type parameters `a` and
+    `b`, whose body declares variables only at monotypes, runs `mk T₁ T₂`, the procedure with
+    them substituted for `a` and `b`. -/
+theorem Procedure.typeInstantiatedCallee_of_typeArgs_pair {π : String → Option Procedure}
+    {n : String} {proc : Procedure} {a b : Lambda.TyIdentifier}
+    {mk : Lambda.LMonoTy → Lambda.LMonoTy → Procedure}
+    (hπ : π n = some proc) (h : proc.header.typeArgs = [a, b]) (hm : proc.initTypesMono = true)
+    (hmk : ∀ T₁ T₂, proc.mapTys
+      (Lambda.LMonoTy.subst (Strata.Util.HMaps.ofScopes [[(a, T₁), (b, T₂)]])) [] = mk T₁ T₂)
+    (T₁ T₂ : Lambda.LMonoTy) :
+    Imperative.Calls.typeInstantiatedCallee π n (some [.forAll [] T₁, .forAll [] T₂]) =
+      some (mk T₁ T₂) := by
+  simp only [Imperative.Calls.typeInstantiatedCallee, hπ, Option.bind_some, Option.getD_some]
+  exact (Procedure.instantiateTypes_of_typeArgs_pair h hm).2 ⟨T₁, T₂, rfl, (hmk T₁ T₂).symm⟩
 
 /-- A call to a procedure without type parameters runs that procedure exactly when the call has
     no type arguments (`none` or `some []`). -/

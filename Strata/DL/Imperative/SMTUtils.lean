@@ -9,6 +9,7 @@ import Strata.DL.SMT.DDMTransform.Translate
 import Strata.DL.SMT.StringLit
 import Strata.DL.SMT.Symbol
 import StrataDDM.Elab
+import Strata.Util.Process
 public import Strata.Pipeline.Context
 public import Strata.DL.Imperative.EvalContext
 public import Strata.DL.SMT.Encoder
@@ -64,6 +65,14 @@ inductive Result (Ident : Type) where
 def Result.isSat {T} (r : Result T) : Bool :=
   match r with | .sat _ => true | _ => false
 
+/-- The model carried by a result, if any: `.sat m` or `.unknown (some m)`.
+    `.unsat`, `.unknown none`, and `.err` carry none. -/
+def Result.model? {Ident} (r : Result Ident) : Option (Model Ident) :=
+  match r with
+  | .sat m => some m
+  | .unknown (some m) => some m
+  | _ => none
+
 def Result.formatWithVerbose {Ident} [ToFormat Ident]
   (r : Result Ident) (verbose : Bool) : Format :=
   match r with
@@ -111,15 +120,22 @@ def getSMTId {Ident Ty} [ToFormat Ident]
     | some id => .ok id
     | none => .error f!"Variable {var} (SMT name: {var'}) not found in encoder state"
 
-def runSolver (solver : String) (args : Array String) : IO IO.Process.Output := do
-  let output ← IO.Process.output {
-    cmd := solver
-    args := args
-  }
-  -- dbg_trace f!"runSolver: exitcode: {repr output.exitCode}\n\
-  --                         stderr: {repr output.stderr}\n\
-  --                         stdout: {repr output.stdout}"
-  return output
+/-- The line `runSolver` adds to the error output of a solver it stopped at its wall-clock limit
+    `ms`; its word `timeout` makes a run without a verdict read as a timeout
+    (`isTimeoutOutput`). -/
+def wallClockTimeoutLine (ms : Nat) : String :=
+  s!"\nstopped at the wall-clock limit of {ms} ms: timeout\n"
+
+/-- Runs `solver` with `args` to completion. With a wall-clock limit `wallClockMs` (in
+    milliseconds, `0` for none), a solver still running at the limit is stopped with every
+    process it started (`Strata.outputWithin`), whatever its name and flags, and its error output
+    ends with `wallClockTimeoutLine`. -/
+def runSolver (solver : String) (args : Array String) (wallClockMs : Nat := 0) :
+    IO IO.Process.Output := do
+  if wallClockMs == 0 then return ← IO.Process.output { cmd := solver, args := args }
+  let (out, stopped) ← Strata.outputWithin { cmd := solver, args := args } wallClockMs
+  return if stopped then { out with stderr := out.stderr ++ wallClockTimeoutLine wallClockMs }
+    else out
 
 /-- The validity verdict after a retry: the retry's when it is `unsat`, the first otherwise. A
     retried `sat` keeps the first `unknown` (and its candidate model), so a retry can turn an
@@ -153,8 +169,9 @@ private def privateQueryPath (filename : String) : IO System.FilePath := do
 
 /-- Runs `solver` on `text`, written to a file private to this call beside `name` (see
     `privateQueryPath`), which is removed afterwards. A file this call did not create, because
-    its name was taken, is someone else's and is left alone. -/
-def runSolverOnText (solver name text : String) (args : Array String) :
+    its name was taken, is someone else's and is left alone. The solver runs under the wall-clock
+    limit `wallClockMs` (`runSolver`). -/
+def runSolverOnText (solver name text : String) (args : Array String) (wallClockMs : Nat := 0) :
     IO IO.Process.Output := do
   let path ← privateQueryPath name
   let created ← IO.mkRef false
@@ -162,7 +179,7 @@ def runSolverOnText (solver name text : String) (args : Array String) :
     IO.FS.withFile path .writeNew fun h => do
       created.set true
       h.putStr text
-    runSolver solver (#[path.toString] ++ args)
+    runSolver solver (#[path.toString] ++ args) wallClockMs
   finally
     if ← created.get then try IO.FS.removeFile path catch _ => pure ()
 
@@ -646,6 +663,15 @@ structure EncodedObligation where
   assumptionIds : List String
   estate : Strata.SMT.EncoderState
 
+/-- Whether `reply`, a solver's answer to `get-value`, is an `(error ...)` response, such as
+    cvc5 gives for a term of a sort it cannot report a value of: the request failed. A value
+    response is a list of pairs, so it opens with two parentheses and is never one. -/
+def isErrorReply (reply : String) : Bool :=
+  match (reply.trimAscii.toString.drop 1).trimAsciiStart.toString.toList with
+  | 'e' :: 'r' :: 'r' :: 'o' :: 'r' :: c :: _ =>
+    reply.trimAscii.toString.startsWith "(" && (c == ' ' || c == '"' || c == ')')
+  | _ => false
+
 /-- SMT terms for the given program variables, as `get-value` asks for them. The encoder
     state holds the declaration each variable received, and the variable's Core type is what
     names it there. Variables the encoder never declared are skipped. -/
@@ -691,16 +717,27 @@ def dischargeObligationIncremental {P : PureExpr} [ToFormat P.Ident] [BEq P.Iden
       -- A model is best effort: a term that cannot be written for the solver raises this
       -- monad's encoding error, and a solver that fails to answer raises an `IO.Error`. Either
       -- leaves the model empty, and the verdict stands.
-      let fetch : Strata.SMT.IncrementalEncodingM (Model P.Ident) := do
+      -- The values of `terms`, or `none` when the request fails.
+      let pairsOf (terms : List Strata.SMT.Term) :
+          Strata.SMT.IncrementalEncodingM (Option (List (String × Strata.SMT.Term))) := do
         -- The reply as text: a quoted symbol may hold any code point, which an SMT string
         -- cannot carry.
-        let rawOutput ← solver.getModelText userVarTerms
-        let rawModel ← parseModelDDM rawOutput estate.usedNames
-        match processModel typedVarToSMTFn vars rawModel estate with
-        | .ok model => return model
-        | .error _ => return []
-      tryCatchThe IO.Error (tryCatchThe Strata.SMT.StringLit.EncodingError fetch fun _ => return [])
-        fun _ => return []
+        let ask : Strata.SMT.IncrementalEncodingM (Option (List (String × Strata.SMT.Term))) := do
+          let reply ← solver.getModelText terms
+          if isErrorReply reply then return none
+          return some (← parseModelDDM reply estate.usedNames)
+        tryCatchThe IO.Error (tryCatchThe Strata.SMT.StringLit.EncodingError ask
+          fun _ => return none) fun _ => return none
+      -- A solver that refuses one term refuses the whole request, so the terms are then asked
+      -- for one at a time, and the model keeps the values of the others.
+      let rawModel ← match ← pairsOf userVarTerms with
+        | some pairs => pure pairs
+        | none =>
+          if userVarTerms.length ≤ 1 then pure [] else
+          pure (← userVarTerms.mapM fun t => do return (← pairsOf [t]).getD []).flatten
+      match processModel typedVarToSMTFn vars rawModel estate with
+      | .ok model => return model
+      | .error _ => return []
     let decisionToResult (decision : Strata.SMT.Decision) :
         Strata.SMT.IncrementalEncodingM (Except SolverError (Result P.Ident)) := do
       match decision with
@@ -775,7 +812,9 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
   (termCache : Option (IO.Ref (Std.HashMap Strata.SMT.Term String)) := none)
   (pctx : Strata.Pipeline.PipelineContext)
   -- Flags of a rerun after an `unknown` for incompleteness; empty for no rerun.
-  (retryOnIncomplete : Array String := #[]) :
+  (retryOnIncomplete : Array String := #[])
+  -- The wall-clock limit of each solver run, in milliseconds (`runSolver`); 0 for none.
+  (wallClockMs : Nat := 0) :
   IO (Except SolverError (Result P.Ident × Result P.Ident × Strata.SMT.EncoderState)) := do
   -- Seed the solver's term-string cache from the shared ref (if any).
   let initState : Strata.SMT.SolverState ←
@@ -826,7 +865,7 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
     if skipSolver then return .ok (none, estate)
     -- The solver names the file it read in its messages; they name the file the user keeps.
     let output ← pctx.withPhase "runSolver" do
-      let out ← runSolver smtsolver (#[query.toString] ++ solver_options)
+      let out ← runSolver smtsolver (#[query.toString] ++ solver_options) wallClockMs
       pure { out with stdout := out.stdout.replace query.toString filename,
                       stderr := out.stderr.replace query.toString filename }
     -- A retry reruns this call's own query, so its text is read before the file takes the
@@ -860,7 +899,7 @@ def dischargeObligationWithRetry {P : PureExpr} [ToFormat P.Ident] [BEq P.Ident]
       let validityOnly := if satisfiabilityCheck then validityCheckOnly queryText else none
       let out2 ← pctx.withPhase "runSolverRetry" do
         runSolverOnText smtsolver (filename ++ ".retry.smt2") (validityOnly.getD queryText)
-          (solver_options ++ retryOnIncomplete)
+          (solver_options ++ retryOnIncomplete) wallClockMs
       let parsed2 ← solverResult typedVarToSMTFn vars out2 estate smtsolver
         (satisfiabilityCheck && validityOnly.isNone) validityCheck
       match parsed2 with

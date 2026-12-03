@@ -17,6 +17,8 @@ import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.FactoryWF
 public import Strata.Languages.Core.AggregateTypesFactory
 import all Strata.Languages.Core.AggregateTypesFactory
+public import Strata.Languages.Core.Logic.SeparationUsingMapHeap
+import all Strata.Languages.Core.Logic.SeparationUsingMapHeap
 import Strata.DL.Util.BitVec
 import Strata.Util.StringNodupProps
 import all Strata.Util.StringNodup
@@ -625,6 +627,9 @@ def WFFactoryArray : Array (Lambda.WFLFunc CoreLParams) := #[
   mapConstFunc,
   mapSelectFunc,
   mapUpdateFunc,
+  mapSplitFunc,
+  mapSepConjFunc,
+  mapSepImpFunc,
 
   setEmptyFunc,
   setContainsFunc,
@@ -883,6 +888,9 @@ def reNoneOp : Expression.Expr := reNoneFunc.opExpr
 def mapConstOp : Expression.Expr := mapConstFunc.opExpr
 def mapSelectOp : Expression.Expr := mapSelectFunc.opExpr
 def mapUpdateOp : Expression.Expr := mapUpdateFunc.opExpr
+def mapSplitOp : Expression.Expr := mapSplitFunc.opExpr
+def mapSepConjOp : Expression.Expr := mapSepConjFunc.opExpr
+def mapSepImpOp : Expression.Expr := mapSepImpFunc.opExpr
 /-- `Set.empty` takes no value arguments, so its element type cannot be inferred from a
     call site. Pass `elemTy` to annotate the op with the concrete `Set τ`; without it the
     type variable reaches the SMT encoder unresolved. Mirrors `seqEmptyOp`. -/

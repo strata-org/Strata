@@ -10,9 +10,10 @@ public import Strata.Languages.Core.StatementSemantics
 
 /-! ## Typing of small-step configurations
 
-`ConfigWellTyped` types the configurations of Core's small-step semantics, `CalleesStructured` is
-the condition on the program's procedures that the progress results assume, and
-`CalleesTyVarsScoped` is one that a well-typed program satisfies. -/
+`ConfigWellTyped` types the configurations of Core's small-step semantics, and
+`CFGConfigWellTyped` those of a control-flow graph run. `CalleesStructured` is the condition on
+the program's procedures that the progress results assume, and `CalleesTyVarsScoped` is one that
+a well-typed program satisfies. -/
 
 namespace Core
 namespace TypeSpec
@@ -102,6 +103,67 @@ inductive ConfigWellTyped (P : Program) (F : Expression.Factory) (S : Subst) :
       Statements.Ground ss →
       StatementsWellTyped P C1 ts1 L ss0 C2 ts2 →
       ConfigWellTyped P F S L (.seq inner ss) C2 ts2 tsf
+
+/-- The control-flow graph `g` with the type substitution `S` applied to the type annotations in
+    its commands, branch guards and block metadata, as `Procedure.mapTys` maps a CFG body. -/
+@[expose] def cfgInstTys (S : Subst) (g : DetCFG) : DetCFG :=
+  DetCFG.mapCmdsGuards g (mapCmdTys (LMonoTy.subst S)) (mapExprTys (LMonoTy.subst S))
+
+/-- The block transfer `tr` with the type substitution `S` applied to the type annotations in its
+    guard, as `cfgInstTys` applies it. -/
+@[expose] def transferInstTys (S : Subst) :
+    DetTransferCmd String Expression → DetTransferCmd String Expression :=
+  DetTransferCmd.mapGuard (mapExprTys (LMonoTy.subst S))
+
+/-- Every command of each block in `R` is ground (`Statement.Ground`): the types its
+    declarations and call type arguments mention have no type variables. A run fetches only
+    blocks in `R` (see `CFGWellTypedWith`), so nothing is required of the other blocks. -/
+@[expose] def CFGGround (R : String → Prop) (g : DetCFG) : Prop :=
+  ∀ t b, R t → g.blocks.lookup t = some b → ∀ c ∈ b.cmds, Statement.Ground (.cmd c)
+
+/-- Typing of a configuration of a control-flow graph run under program `P` and factory `F`.
+
+    The graph `g0` is typed by `CFGWellTypedWith P C ts g0 R Γ`: `ts` are the body scopes, `R`
+    the labels a run can reach, and `Γ t` the scopes on entering block `t`. The graph that runs is
+    `g0` with the type substitution `S` applied to its annotations (`cfgInstTys S g0`), for
+    example a polymorphic procedure's body at the types of one call. With `S` empty it is `g0`.
+
+    In every configuration the store matches the scopes of the code still to run: each variable
+    those scopes declare is bound to a value of its declared type, with `S` applied
+    (`StoreHasTyping`). The store may bind other variables too: a run can pass through a block
+    that declares a local the blocks after it do not have in scope. Every environment carries the
+    factory `F`. -/
+inductive CFGConfigWellTyped (P : Program) (F : Expression.Factory) (S : Subst)
+    (C : LContext CoreLParams) (ts : TypeScopes) (g0 : DetCFG) (R : String → Prop)
+    (Γ : String → TypeScopes) : CFGConfig String Command Expression → Prop where
+  /-- About to enter block `t`, which is in `R`: the store matches `t`'s scopes. -/
+  | atBlock {g t ρ} :
+      ρ.factory = F →
+      g = cfgInstTys S g0 →
+      R t →
+      StoreHasTyping F ρ.store ((Γ t).instVarTyping S) →
+      CFGConfigWellTyped P F S C ts g0 R Γ (.atBlock g t ρ)
+  /-- Inside a block, with commands `cs` and then transfer `tr` left to run. They are `cs0` and
+      `tr0` with `S` applied, where `cs0` types from scopes `tsc` to `ts'` and `tr0` types in
+      `ts'`; the commands are ground. The store matches `tsc`, and `tsc` still has the body
+      variables in scope. -/
+  | inBlock {g t cs cs0 tr tr0 ρ tsc ts'} :
+      ρ.factory = F →
+      g = cfgInstTys S g0 →
+      cs = cs0.map (mapCmdTys (LMonoTy.subst S)) →
+      tr = transferInstTys S tr0 →
+      (∀ c ∈ cs, Statement.Ground (.cmd c)) →
+      StoreHasTyping F ρ.store (tsc.instVarTyping S) →
+      ScopeExtends ts tsc →
+      CmdExtsWellTyped C P tsc cs0 ts' →
+      TransferWellTyped C R Γ ts' tr0 →
+      CFGConfigWellTyped P F S C ts g0 R Γ (.inBlock g t cs tr ρ)
+  /-- The run has finished: the store matches the body scopes, so every input, output and `old`
+      value is bound at its type. -/
+  | terminal {ρ} :
+      ρ.factory = F →
+      StoreHasTyping F ρ.store (ts.instVarTyping S) →
+      CFGConfigWellTyped P F S C ts g0 R Γ (.terminal ρ)
 
 /-- Every procedure of the program has a structured body or no body: a call to it runs its
     structured body, or, for an opaque procedure (`Body.isOpaque`), its contract. -/

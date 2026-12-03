@@ -416,7 +416,7 @@ private theorem CmdWellTyped.scopeExtends {C : LContext CoreLParams} {ts ts' : T
 
 /-- A well-typed extended command ends in scopes that keep every declaration it started
     with. -/
-private theorem CmdExtWellTyped.scopeExtends {C : LContext CoreLParams} {P : Program}
+theorem CmdExtWellTyped.scopeExtends {C : LContext CoreLParams} {P : Program}
     {ts ts' : TypeScopes} {c : Command} (h : CmdExtWellTyped C P ts c ts') :
     ScopeExtends ts ts' := by
   cases h with

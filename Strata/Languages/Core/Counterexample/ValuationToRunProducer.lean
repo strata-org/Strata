@@ -21,7 +21,7 @@ counts statement steps, not the goal's evaluation depth.  The module also holds 
 engine-independent predicates that drive needs beyond bounded level-`(b)` validity.
 
 Key definitions: `reconstructAssertionFromCexValuation`, `ExtractBackLink.liftCexValuation`,
-`resolveCexValuationFuel`, `ModelBinds`, `WellScopedObl`. -/
+`resolveCexValuationFuel`, `ModelBinds`, `modelBindsReplayAdequateB`, `WellScopedObl`. -/
 
 namespace Core
 
@@ -70,6 +70,14 @@ def ModelBindsReplayAdequate
     (store : RStore Expression) : Prop :=
   ∀ nameTy, nameTy ∈ (Lambda.LExpr.freeVars obligation.obligation) →
     store nameTy.fst ≠ none
+
+/-- Whether every free variable of the goal is bound by the valuation: the decidable form of
+    `ModelBindsReplayAdequate` (`modelBindsReplayAdequateB_iff`), which the runtime checks
+    before reporting a claim made without replay. -/
+@[expose] def modelBindsReplayAdequateB
+    (obligation : ProofObligation Expression)
+    (store : RStore Expression) : Bool :=
+  (Lambda.LExpr.freeVars obligation.obligation).all fun nameTy => (store nameTy.fst).isSome
 
 /-- The model is adequate for replaying the obligation: it binds each input and nondeterministic
     write target with a well-typed value (or the target's type has a default), and it binds every

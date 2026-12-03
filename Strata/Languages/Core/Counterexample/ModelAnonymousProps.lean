@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Counterexample.ModelAnonymous
 public import Strata.DL.Lambda.FactoryWF
 import Strata.DL.Lambda.FactoryProps
+import Strata.DL.Lambda.LTyUnifyProps
 public import Strata.DL.Lambda.LExprEval
 public import Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.Languages.Core.Counterexample.ModelAnonymous
@@ -25,6 +26,8 @@ with.
 Key theorems:
 - `extendAnon_wf`: adding anonymous-value constructors keeps a well-formed factory
   well-formed.
+- `extendAnon_constrsNotBool`: adding anonymous-value constructors of non-Boolean sorts keeps a
+  factory without Boolean constructors.
 - `eql_anon`: the evaluator's equality `LExpr.eql` decides two anonymous values of the
   same sort by identity of their names.
 - `eql_anon_denote`: that decision agrees with the denotation under any interpretation
@@ -63,6 +66,18 @@ private theorem foldl_pushAnon_mem (xs : List (String × LMonoTy)) :
 theorem extendAnon_wf {F : @Lambda.Factory CoreLParams} (h : FactoryWF F)
     (vals : List (LExpr CoreLParams.mono)) : FactoryWF (extendAnon F vals) :=
   ⟨by grind [foldl_pushAnon_mem, anonConstr_wf, h.lfuncs_wf, extendAnon]⟩
+
+/-- Extending a factory none of whose constructors produces a Boolean with anonymous values,
+    none of whose sorts is `bool`, keeps it without a constructor producing a Boolean: an
+    anonymous value's constructor has its closed sort as output. -/
+theorem extendAnon_constrsNotBool {F : @Lambda.Factory CoreLParams} (h : F.ConstrsNotBool)
+    {vals : List (LExpr CoreLParams.mono)} (hb : ∀ x ∈ vals.flatMap anonElems, x.2 ≠ .bool) :
+    (extendAnon F vals).ConstrsNotBool := by
+  intro fn hfn hc S
+  rcases foldl_pushAnon_mem _ F fn hfn with hF | ⟨x, hx, rfl, hcl⟩
+  · exact h fn hF hc S
+  · rw [anonConstr, LMonoTy.subst_ground _ _ hcl]
+    exact hb x hx
 
 /-- The evaluator's equality decides two anonymous values by identity: the same name
     is equal, two different names are distinct. -/

@@ -87,11 +87,52 @@ instance : FromJson Level where
     | "error" => pure .error
     | _ => throw s!"Invalid SARIF level: {s}"
 
+/-- One element of a reconstructed counterexample chain, in execution order. -/
+structure CounterexampleSlice where
+  /-- Entry quality of the slice's start configuration. -/
+  quality : String
+  /-- The slice's oracle choices (rendered), in consumption order. -/
+  oracle : Array String := #[]
+  /-- The replay fuel of the genuineness claim; present only on the claimed slice,
+      which is the last element of the chain. -/
+  claimFuel : Option Nat := none
+  deriving Repr, FromJson, DecidableEq
+
+instance : ToJson CounterexampleSlice where
+  toJson s :=
+    let fields := [("quality", Json.str s.quality), ("oracle", Lean.toJson s.oracle)]
+    let fields := match s.claimFuel with
+      | some f => fields ++ [("claimFuel", Lean.toJson f)]
+      | none => fields
+    Json.mkObj fields
+
 /-- SARIF property bag for tool-specific properties -/
 structure PropertyBag where
   /-- Strata-specific classification of the property being checked -/
   propertyType : String := "assert"
-  deriving Repr, ToJson, FromJson, DecidableEq
+  /-- Source-counterexample reconstruction verdict, when attempted. -/
+  counterexampleStatus : Option String := none
+  /-- Entry quality of a genuine reconstructed counterexample. -/
+  counterexampleQuality : Option String := none
+  /-- The reconstructed counterexample chain (`BackLinkOutcome.chain`): every
+      unconfirmed slice, then the claimed slice (carrying `claimFuel`) if any.
+      Present exactly when reconstruction ran; empty for the empty outcome. -/
+  counterexampleChain : Option (Array CounterexampleSlice) := none
+  deriving Repr, FromJson, DecidableEq
+
+instance : ToJson PropertyBag where
+  toJson properties :=
+    let fields := [("propertyType", Json.str properties.propertyType)]
+    let fields := match properties.counterexampleStatus with
+      | some status => fields ++ [("counterexampleStatus", Json.str status)]
+      | none => fields
+    let fields := match properties.counterexampleQuality with
+      | some quality => fields ++ [("counterexampleQuality", Json.str quality)]
+      | none => fields
+    let fields := match properties.counterexampleChain with
+      | some chain => fields ++ [("counterexampleChain", Lean.toJson chain)]
+      | none => fields
+    Json.mkObj fields
 
 /-- SARIF related location with message -/
 structure RelatedLocation where

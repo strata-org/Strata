@@ -60,9 +60,17 @@ test_operators.lr.st
   [main.6] line 13 assert: SUCCESS
   [main.7] line 18 assert: SUCCESS
 
-# test_strings.lr.st: listed without expectations so the runner skips it.
-# CBMC 6.11 does not know the string operation names Strata emits
-# (Str.Concat, ...). Needs Strata to emit CBMC's cprover_string_* names and
-# CBMC to include https://github.com/diffblue/cbmc/pull/9138. Expectations to
-# restore: [main.1] line 7 assert: SUCCESS; [main.2] line 11 assert: SUCCESS.
 test_strings.lr.st
+  [main.1] line 7 assert: SUCCESS
+  [main.2] line 11 assert: SUCCESS
+
+test_strings_mixed.lr.st
+  [main.1] line 5 assert: FAILURE
+  [main.2] line 10 assert: SUCCESS
+  [main.3] line 11 assert: FAILURE
+
+test_strings_loop.lr.st
+  [main.1] line 12 assert: SUCCESS
+  [main.2] line 13 assert: FAILURE
+  [main.3] line 14 assert: SUCCESS
+  [main.4] line 15 assert: FAILURE

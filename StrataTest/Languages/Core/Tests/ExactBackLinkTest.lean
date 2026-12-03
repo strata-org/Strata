@@ -191,7 +191,7 @@ private def ndUnit' : List Statement := Block.nondetElim ndUnit
 private def envX : IEnv Expression :=
   .ofStore (fun n => if n == id "x" then some (int 2) else none) Core.Factory
 
-private def ndLink := exactBackLink "nondetElim" (nondetElimCert piUp piUp)
+private def ndLink := exactBackLink "nondetElim" (nondetElimCert 0 piUp piUp)
 
 /-- `enforcedGenuineAt` for the target `tgt2`. -/
 private def enforcedGenuine2 := enforcedGenuineAt tgt2

@@ -34,15 +34,15 @@ def addBlock (l : Label) (b : LBlock) : M Unit :=
   modify fun s => { s with blocks := s.blocks.push (l, b) }
 
 def chain (origin : Label) (lhs : List Core.Expression.Ident) (owner : TypeName) (meth : String)
-    (args : List Expr) (md : MD) (join : Label) : List TypeName → M Label
+    (args : List Expr) (md : MD) (join : Label) : List (TypeName × ProcName) → M Label
   | [] => do
     let l ← freshLabel origin "$dispatch_default"
     addBlock l { cmds := [.call lhs (implName owner meth) args md], transfer := .goto join }
     return l
-  | d :: ds => do
+  | (d, target) :: ds => do
     let next ← chain origin lhs owner meth args md join ds
     let yes ← freshLabel origin "$dispatch"
-    addBlock yes { cmds := [.call lhs (implName d meth) args md], transfer := .goto join }
+    addBlock yes { cmds := [.call lhs target args md], transfer := .goto join }
     let test ← freshLabel origin "$dispatch_test"
     addBlock test { cmds := [.instanceOf (ident testVar) (args.headD (mkFvar "")) (mono (tcon d)) md],
                     transfer := .condGoto (mkFvar testVar) yes next md }
@@ -54,7 +54,8 @@ partial def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : A
   | c :: cs, tr =>
     match c with
     | .virtualCall lhs owner meth args md =>
-      match prog.overriders owner meth with
+      -- The last targets that are the owner's procedure need no test: the default runs it.
+      match ((prog.dispatchTargets owner meth).reverse.dropWhile (·.2 == implName owner meth)).reverse with
       | [] =>
         -- The direct call never reads its receiver: the unused `instanceOf` keeps the virtual call's dereference.
         let pre := pre.push (.instanceOf (ident testVar) (args.headD (mkFvar "")) (mono (tcon owner)) md)

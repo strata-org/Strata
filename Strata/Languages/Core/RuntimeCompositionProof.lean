@@ -55,15 +55,15 @@ def emptyBackLink (name : String) : BackLink Expression Command Command where
     output). -/
 def RuntimeBackLink.toTargeted (π : String → Option Procedure) (procName : Option String) :
     RuntimeBackLink → TargetedBackLink Expression Command Target
-  | .linked build _ upstreamTarget =>
+  | .linked build _ upstreamTarget | .linkedRenaming build _ upstreamTarget _ =>
     { build := fun t => build t procName π, upstream := fun t => upstreamTarget t procName }
   | .unavailable phase => { build := fun _ => emptyBackLink phase, upstream := id }
 
 /-- The target id and procedure name the runtime fold holds when it reaches the link
     just upstream of `links` (forward order), starting from `(target, procName0)` after
     the last link (`procName0`: the procedure the producer's unit belongs to, if known).
-    A linked phase passes the name up unchanged when its unit is not empty, and no name
-    when it is. -/
+    A `linked` phase passes the name up unchanged when its unit is not empty, and no name
+    when it is; a `linkedRenaming` phase passes up the name its `rename` gives. -/
 def runtimeState (target : Target) (procName0 : Option String := none) :
     List RuntimeBackLink → Target × Option String
   | [] => (target, procName0)
@@ -73,6 +73,8 @@ def runtimeState (target : Target) (procName0 : Option String := none) :
     | .unavailable _ => (tgt, procName)
     | .linked _ sourceUnit upstreamTarget =>
       (upstreamTarget tgt procName, if (sourceUnit tgt procName).isEmpty then none else procName)
+    | .linkedRenaming _ _ upstreamTarget rename =>
+      (upstreamTarget tgt procName, rename tgt procName)
 
 /-- The targeted readings of `links` (forward order), each at the procedure name the runtime
     fold holds at the link's output (the second component of `runtimeState`). -/
@@ -92,7 +94,8 @@ def runtimeUnits (target : Target) (procName0 : Option String := none) :
     let (tgt, procName) := runtimeState target procName0 ls
     (match l with
      | .unavailable _ => []
-     | .linked _ sourceUnit _ => sourceUnit tgt procName) :: runtimeUnits target procName0 ls
+     | .linked _ sourceUnit _ | .linkedRenaming _ sourceUnit _ _ => sourceUnit tgt procName) ::
+      runtimeUnits target procName0 ls
 
 /-- Rewriting `target` along the targeted readings of `links` (`targetIn` over
     `runtimeTargeted`: each link's `upstream` map, from the last link to the first) gives
@@ -127,6 +130,10 @@ private theorem runtimeFold_eq (target : Target) (π : String → Option Procedu
             let unit := sourceUnit tgt procName
             ((build tgt' procName π).lift unit outcome, tgt',
               if unit.isEmpty then none else procName)
+          | .linkedRenaming build sourceUnit upstreamTarget rename =>
+            let tgt' := upstreamTarget tgt procName
+            ((build tgt' procName π).lift (sourceUnit tgt procName) outcome, tgt',
+              rename tgt procName)
     r.1 = composeTargeted (runtimeTargeted π target procName0 links)
         (runtimeUnits target procName0 links) target initial ∧
       (r.1 = ⟨[], none⟩ ∨ r.2 = runtimeState target procName0 links) := by
@@ -138,7 +145,7 @@ private theorem runtimeFold_eq (target : Target) (π : String → Option Procedu
     obtain ⟨o, t, n⟩ := r
     obtain ⟨rfl, hstate⟩ := ih
     simp only [List.foldl_cons, List.foldl_nil, runtimeTargeted, runtimeUnits, composeTargeted]
-    split <;> rcases l with _ | _ <;> grind [composeStep, runtimeState, targetIn, emptyBackLink,
+    split <;> rcases l with _ | _ | _ <;> grind [composeStep, runtimeState, targetIn, emptyBackLink,
       RuntimeBackLink.toTargeted, targetIn_toTargeted, BackLinkOutcome.empty]
 
 /-- The runtime fold `composeRuntimeBackLinks` equals `composeTargeted` over the links'

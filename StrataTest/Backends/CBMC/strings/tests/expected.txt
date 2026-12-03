@@ -1,0 +1,114 @@
+# Expected CBMC verdicts for the Core string tests.
+# Format: a file name, then one "<label>: <SUCCESS|FAILURE>" line per property.
+# Every listed property must appear with that status, and CBMC must report
+# exactly as many properties as are listed. A `cover` is checked as an
+# assertion of its negation: FAILURE means CBMC found a witness.
+# Each file runs through the route named after "route:" (default: inline).
+
+ops_assert.core.st
+  int_bad: FAILURE
+  len_t: SUCCESS
+  len_f: FAILURE
+  concat_t: SUCCESS
+  concat_f: FAILURE
+  substr_t: SUCCESS
+  substr_f: FAILURE
+  prefix_t: SUCCESS
+  prefix_f: FAILURE
+  suffix_t: SUCCESS
+  suffix_f: FAILURE
+  at_t: SUCCESS
+  at_oob_t: SUCCESS
+  at_f: FAILURE
+  replace_t: SUCCESS
+  replace_f: FAILURE
+  to_re_t: SUCCESS
+  to_re_f: FAILURE
+  range_t: SUCCESS
+  range_f: FAILURE
+  re_concat_t: SUCCESS
+  re_concat_f: FAILURE
+  star_t: SUCCESS
+  plus_f: FAILURE
+  union_t: SUCCESS
+  inter_f: FAILURE
+  comp_t: SUCCESS
+  all_t: SUCCESS
+  allchar_f: FAILURE
+  none_f: FAILURE
+  loop_t: SUCCESS
+  loop_f: FAILURE
+  loop_rev_t: SUCCESS
+  loop_rev_f: FAILURE
+
+ops_symbolic.core.st
+  int_bad: FAILURE
+  len_t: SUCCESS
+  len_f: FAILURE
+  at_t: SUCCESS
+  at_f: FAILURE
+  substr_t: SUCCESS
+  substr_f: FAILURE
+
+ops_at_symbolic.core.st
+  int_bad: FAILURE
+  at_len_t: SUCCESS
+  at_substr_t: SUCCESS
+  at_empty_f: FAILURE
+
+ops_assign.core.st
+  int_bad: FAILURE
+  concat_t: SUCCESS
+  concat_f: FAILURE
+  substr_t: SUCCESS
+  substr_f: FAILURE
+  replace_t: SUCCESS
+  replace_f: FAILURE
+  at_t: SUCCESS
+  at_f: FAILURE
+  len_t: SUCCESS
+  len_f: FAILURE
+  reassign_t: SUCCESS
+  reassign_f: FAILURE
+
+ops_assume_branch.core.st
+  int_bad: FAILURE
+  assume_concat_t: SUCCESS
+  branch_at_t: SUCCESS
+  branch_concat_f: FAILURE
+
+string_loop.core.st
+  int_bad: FAILURE
+  loop_i_t: SUCCESS
+  loop_i_f: FAILURE
+  loop_s_t: SUCCESS
+  loop_s_f: FAILURE
+
+string_function.core.st
+  int_bad: FAILURE
+  fn_concat_t: SUCCESS
+  fn_concat_f: FAILURE
+  fn_at_t: SUCCESS
+  fn_at_f: FAILURE
+
+string_tmp_collision.core.st
+  int_bad: FAILURE
+  c_t: SUCCESS
+  d_t: SUCCESS
+  d_f: FAILURE
+  tmp_t: SUCCESS
+  tmp_f: FAILURE
+
+coretogoto_assign.core.st
+  route: coreToGoto
+  int_bad: FAILURE
+  concat_t: SUCCESS
+  concat_f: FAILURE
+
+axiom_unreached.core.st
+  int_bad: FAILURE
+  int_ok: SUCCESS
+
+axiom_outside_unreached.core.st
+  int_bad: FAILURE
+  int_ok: SUCCESS

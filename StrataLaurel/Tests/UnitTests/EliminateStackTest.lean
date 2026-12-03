@@ -2995,4 +2995,127 @@ procedure f(n: NullableRef<D>) returns (r: int) opaque {
 #guard_msgs in
 #eval verify diamondNullable
 
+private def tempBeforeTarget := r"
+procedure f(x: int) returns (r: int)
+  opaque
+  ensures r == x + 1
+{
+  return x + 1
+};
+
+procedure clamp(v: int) returns (r: int)
+  opaque
+  ensures r == (if v < 0 then 2 * (v + 1) else v)
+{
+  r := v;
+  if (!(v < 0)) then { goto done };
+  stk := f(v);
+  assign stk, stk := permute_0_0(stk);
+  r := stk;
+  r := r + stk;
+  { r := r } done
+};
+procedure main()
+  opaque
+{
+  var a: int := clamp(-3);
+  assert a == -4;
+  var c: int := clamp(4);
+  assert c == 4
+};
+"
+
+/--
+info: procedure f(x: int)
+  returns (r: int)
+  opaque
+  ensures r == x + 1
+{
+  return x + 1
+};
+procedure clamp(v: int)
+  returns (r: int)
+  opaque
+  ensures r == (if v < 0
+  then 2 * (v + 1)
+  else v)
+{
+  r := v;
+  if !(v < 0)
+    then goto done;
+  {
+    var $stack_0 := f(v);
+    r := $stack_0;
+    r := r + $stack_0
+  };
+  {
+    r := r
+  }done
+};
+procedure main()
+  opaque
+{
+  var a: int := clamp(-3);
+  assert a == -4;
+  var c: int := clamp(4);
+  assert c == 4
+};
+-/
+#guard_msgs in
+#eval showEliminated tempBeforeTarget
+
+/-- info: verified -/
+#guard_msgs in
+#eval verify tempBeforeTarget
+
+/--
+info: failures: #[]
+completed
+-/
+#guard_msgs in
+#eval interpret tempBeforeTarget
+
+private def liveTempAfterTarget := r"
+procedure keep(v: int) returns (r: int)
+  opaque
+{
+  r := v;
+  stki := 5;
+  if (v < 0) then { goto done };
+  r := r + 1;
+  { r := r } done;
+  r := r + stk
+};
+"
+
+/--
+info: procedure keep(v: int)
+  returns (r: int)
+  opaque
+{
+  var $stack_1: int := 0;
+  var $stack_2: int := 0;
+  r := v;
+  var $stack_0: int := 5;
+  if v < 0
+    then {
+      $stack_1 := $stack_0;
+      goto done
+    };
+  r := r + 1;
+  $stack_1 := $stack_0;
+  {
+    r := r;
+    $stack_2 := $stack_1
+  }done;
+  r := r + $stack_2
+};
+-/
+#guard_msgs in
+#eval showEliminated liveTempAfterTarget
+
+/-- info: verified -/
+#guard_msgs in
+#eval verify liveTempAfterTarget
+
 end Strata.Laurel

@@ -54,17 +54,16 @@ open BackLinkOutcome
 
 public section
 
-/-- Completing a store for a unit (`completeStore`) keeps it closed (`StoreClosed`: every
-    value has no free variables). -/
-private theorem completeStore_closed (st : List (Stmt Expression Command))
-    {σ : RStore Expression}
-    (h : StoreClosed σ) : StoreClosed (completeStore st σ) := fun x v hx => by
+/-- Completing a store over typed variables (`completeStore`) keeps it closed (`StoreClosed`:
+    every value has no free variables). -/
+theorem completeStore_closed (F : @Lambda.Factory CoreLParams)
+    (xs : List (Expression.Ident × Lambda.LMonoTy)) {σ : RStore Expression}
+    (h : StoreClosed σ) : StoreClosed (completeStore F xs σ) := fun x v hx => by
   simp only [completeStore] at hx
   split at hx
   · cases hx; exact h _ _ ‹_›
   obtain ⟨ty, -, hdef⟩ := Option.bind_eq_some_iff.1 hx
-  exact Lambda.isValue_getVars_nil .default _
-    (defaultCanonicalValue_isCanonical _ _ _ hdef)
+  exact Lambda.isValue_getVars_nil F _ (defaultValueIn_isCanonical _ _ _ hdef)
 
 /-! ## Executable properties of the candidate search
 

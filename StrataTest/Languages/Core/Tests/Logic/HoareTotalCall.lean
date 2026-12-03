@@ -170,17 +170,6 @@ private theorem upLoopBody_yInt {f : Core.Expression.Factory} :
     exact upStmt_yInt h1 (.inr (List.cons.inj hl).1) hy
 end
 
-/-- A pair in the zip of a list with itself has equal components. -/
-private theorem eq_of_mem_zip_self {ks : List Core.Expression.Ident}
-    {a b : Core.Expression.Ident} (h : (a, b) ∈ ks.zip ks) : a = b := by
-  induction ks with
-  | nil => simp at h
-  | cons k ks ih =>
-    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · rfl
-    · exact ih h
-
 /-- `y := 0` leaves `y` holding an integer, and runs only from a store where `y` is bound. -/
 private theorem yInt_of_set0 {f : Core.Expression.Factory} {σ σ' : Core.CoreStore}
     {md : Imperative.MetaData Core.Expression} {evs : List (Event Core.Expression)}
@@ -247,7 +236,7 @@ private theorem up_body_frame :
   show Imperative.invStoresExcept σe σx (ListMap.keys upProc.header.outputs)
   rw [up_outKeys]
   intro vs hdisj k1 k2 hmem
-  obtain rfl := eq_of_mem_zip_self hmem
+  obtain rfl := zip_self_eq hmem
   have hne : k1 ∉ [yId] := hdisj (List.of_mem_zip hmem).1
   show σe k1 = σx k1
   by_cases hs : (σe k1).isSome

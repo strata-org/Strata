@@ -68,6 +68,63 @@ open Imperative Imperative.Specification Imperative.Specification.Transform Core
 
 public section
 
+/-- The entry gates of the WP pipeline's input `mid` for the factory of the pipeline on `mid`
+    (`wpFactory moreFns mid`), at the gate parameters `params`: every procedure of `mid` with a
+    structured body `lay` has `lay` in tree form, an assertion or a cover in every `ite` arm, each
+    of its free variables among the procedure's parameters (`Procedure.entryParams`) and their
+    aliases (`Procedure.oldAliases`) or neither assigned nor defined in `lay` (as the free
+    variables of an obligation unit, which keep their own names through the SSA phase), and an
+    entry environment `ρ₀` satisfying the initial-environment gate of `lay` related by the SSA
+    phase's entry renaming to an environment `ρ₀'` (`WP.SSAEntryRel`, for the names the SSA phase
+    avoids in `mid`). -/
+@[expose] def WPPipelineEntryGates (params : Core.Logic.InitEnvWFParams)
+    (moreFns : Lambda.Factory CoreLParams) (mid : Program) : Prop :=
+  ∀ fac, wpFactory moreFns mid = .ok fac →
+    ∀ q md lay opq, Decl.proc q md ∈ mid.decls → q.body = .structured lay opq →
+      Block.treeForm lay = true ∧ Block.armsHaveChecks lay = true ∧
+      (∀ x ∈ Block.freeVars lay, x ∈ q.entryParams ∨ x ∈ q.oldAliases.map (·.1) ∨
+        x ∉ Block.modifiedOrDefinedVars lay false) ∧
+      ∃ ρ₀ ρ₀', WP.SSAEntryRel fac
+          (Imperative.WP.IdSet.ofList
+            (WP.avoidOf [] (fac.toArray.toList.map (·.name) ++ WP.declNames mid)))
+          q.paramTys q.entryParams q.oldAliases lay ρ₀ ρ₀' ∧
+        Core.Logic.BlockInitEnvWF params lay ρ₀
+
+/-- The SSA phase keeps the datatypes a program declares, so the factory of the WP pipeline on
+    its output is the one on its input. -/
+private theorem wpFactory_ssaProgram {fac moreFns : Lambda.Factory CoreLParams}
+    {R : List Expression.Ident} {mid p₁ : Program} (h : WP.ssaProgram fac R mid = .ok p₁) :
+    wpFactory moreFns p₁ = wpFactory moreFns mid := by
+  obtain ⟨decls, hdecls, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  cases h
+  suffices hd : ∀ (ds : List Decl) (decls : List (Option Decl)), ds.mapM (fun d => match d with
+      | .proc q _ => WP.ssaProc fac (Imperative.WP.IdSet.ofList
+          (WP.avoidOf [] (R ++ WP.declNames mid))) q
+      | d => pure (some d)) = Except.ok decls →
+      (decls.filterMap id).filterMap (fun | .type (.data b) _ => some b | _ => none) =
+        ds.filterMap (fun | .type (.data b) _ => some b | _ => none) by
+    have hpd : programDatatypes { mid with decls := decls.filterMap id } = programDatatypes mid :=
+      hd _ _ hdecls
+    simp only [wpFactory, hpd]
+  intro ds
+  induction ds with
+  | nil => exact fun _ h => Except.ok.inj h ▸ rfl
+  | cons d rest ih =>
+    intro decls h
+    rw [List.mapM_cons] at h
+    obtain ⟨d', hd', h⟩ := (Except.bind_is_ok _ _ _).1 h
+    obtain ⟨ds', hds', h⟩ := (Except.bind_is_ok _ _ _).1 h
+    cases h
+    rcases d with _ | _ | _ | _ | ⟨q, md⟩ | _
+    all_goals first
+      | (cases hd'; simp only [List.filterMap_cons, id, ih _ hds']) | skip
+    simp only [WP.ssaProc, bind, Except.bind] at hd'
+    split at hd' <;> try cases hd'
+    · split at hd' <;> cases hd'
+      simp [Decl.obligationProc, ih _ hds']
+    · simp [ih _ hds']
+
+
 /-- A relation `R` between programs, such as the runs of a phase (`PhaseRuns`), *keeps the body
     facts* when every procedure of a program `R` relates `p` to comes from a procedure of `p` with
     the same header and metadata, and its structured body has the facts of

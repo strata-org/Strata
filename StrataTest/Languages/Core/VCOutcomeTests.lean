@@ -313,18 +313,29 @@ private def validityAfterValidation (phases : List AbstractedPhase)
 -- validateModels: an accepted model becomes sat when none were dropped
 #guard validityAfterValidation [acceptingPhase] false == some satResult
 
+-- A result without a model passes every phase unchanged, a rejecting one included (its
+-- validation is not built), and each phase still records it in the log.
+#guard (AbstractedPhase.validateModel [rejectingPhase, preservingPhase] (.unknown none)
+    dummyObligation).1 == .unknown none
+#guard ((AbstractedPhase.validateModel [rejectingPhase, preservingPhase] (.unknown none)
+    dummyObligation).2.map (·.phase)) == ["Preserving", "Rejecting"]
+#guard (AbstractedPhase.validateModel [rejectingPhase] unsatResult dummyObligation).1 == unsatResult
+-- A model is still validated by every phase.
+#guard (AbstractedPhase.validateModel [rejectingPhase] satResult dummyObligation).1 == unknownResult
+#guard (AbstractedPhase.validateModel [acceptingPhase] unknownResult dummyObligation).1 == satResult
+
 /-! ### Combined and front-end phase validation tests -/
 
 /-- Obligation with call-elimination labels in path conditions. -/
 private def callElimObligation : Imperative.ProofObligation Core.Expression :=
   { label := "test_callElim", property := .assert,
-    assumptions := [[.assumption "$__callElimAssume_post" (.true testLoc)]],
+    assumptions := [[.assumption "$__callElimAssume_post" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
 /-- Obligation with no abstraction labels — models are sound. -/
 private def cleanObligation : Imperative.ProofObligation Core.Expression :=
   { label := "test_clean", property := .assert,
-    assumptions := [[.assumption "precond_x_positive" (.true testLoc)]],
+    assumptions := [[.assumption "precond_x_positive" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
 -- Combined Core phases: clean obligation preserves sat

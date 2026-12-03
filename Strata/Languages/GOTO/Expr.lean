@@ -176,6 +176,8 @@ inductive Multiary where
   | Array
   /-- `struct_exprt`: a struct value with the operands as its components, in order. -/
   | Struct
+  /-- `tuple_exprt`: an ordered tuple of operands, used by CBMC annotations. -/
+  | Tuple
   deriving Repr, Inhabited, DecidableEq
 
 instance : ToFormat Multiary where
@@ -186,6 +188,7 @@ instance : ToFormat Multiary where
     | .Plus => "+"
     | .Array => "array"
     | .Struct => "struct"
+    | .Tuple => "tuple"
 
 inductive SideEffect where
   /-- `side_effect_expr_nondett` -/
@@ -275,7 +278,7 @@ def formatExpr (e : Expr) : Format :=
   | .unary u, [op] => f!"(({u}{formatExpr op}) : {e.type})"
   | .binary b, [left, right] => f!"(({formatExpr left} {b} {formatExpr right}) : {e.type})"
   | .ternary .ite, [cond, then_expr, else_expr] => f!"(({formatExpr cond} ? {formatExpr then_expr} : {formatExpr else_expr}) : {e.type})"
-  | .multiary .Array, ops | .multiary .Struct, ops =>
+  | .multiary .Array, ops | .multiary .Struct, ops | .multiary .Tuple, ops =>
     let formatted := ops.map formatExpr
     f!"({e.id}\{{Format.joinSep formatted ", "}} : {e.type})"
   | .multiary m, ops =>
@@ -376,6 +379,11 @@ def array (elems : List Expr) (ty : Ty) : Expr :=
 def struct (comps : List Expr) (ty : Ty) : Expr :=
   { id := .multiary .Struct, type := ty, operands := comps }
 
+/-- CBMC represents a loop's lexicographic decreases measure as the operands of
+    a `tuple` annotation. A scalar measure is therefore a one-component tuple. -/
+def decreasesAnnotation (measure : Expr) : Expr :=
+  { id := .multiary .Tuple, type := .Empty, operands := [measure] }
+
 /-- The element `i` of the array `arr`, of type `ty` (`index_exprt`). -/
 def index (arr i : Expr) (ty : Ty) : Expr :=
   { id := .binary .Index, type := ty, operands := [arr, i] }
@@ -448,19 +456,34 @@ def ite (cond then_expr else_expr : Expr) : Expr :=
 def side_effect_nondet (namedFields : List (String × Expr)) : Expr :=
   { id := .side_effect .Nondet, type := .Empty, namedFields := namedFields }
 
-/-- Check whether an expression contains quantifiers over types that CBMC's
-SMT2 backend cannot encode (e.g., struct_tag, regex). -/
-partial def hasUnsupportedQuantifierTypes (e : Expr) : Bool :=
+/-- Find a universal quantifier whose bound variable type CBMC's SMT2
+backend cannot encode. -/
+partial def findUnsupportedUniversalQuantifierBinder? (e : Expr) : Option Ty :=
   match e.id with
   | .binary .Forall =>
     match e.operands with
     | boundVar :: _ =>
-      match boundVar.type.id with
-      | .structTag _ | .primitive .regex | .primitive .empty
-      | .primitive .string => Bool.true
-      | _ => e.operands.any hasUnsupportedQuantifierTypes
-    | _ => false
-  | _ => e.operands.any hasUnsupportedQuantifierTypes
+      if boundVar.type.isUnsupportedQuantifierBinder then some boundVar.type
+      else e.operands.findSome? findUnsupportedUniversalQuantifierBinder?
+    | _ => none
+  | _ => e.operands.findSome? findUnsupportedUniversalQuantifierBinder?
+
+/-- Check whether an expression contains universal quantifiers over types that
+CBMC's SMT2 backend cannot encode (e.g., struct_tag, regex). -/
+def hasUnsupportedQuantifierTypes (e : Expr) : Bool :=
+  e.findUnsupportedUniversalQuantifierBinder?.isSome
+
+/-- Find an existential quantifier whose bound variable type CBMC's SMT2
+backend cannot encode. -/
+partial def findUnsupportedExistentialQuantifierBinder? (e : Expr) : Option Ty :=
+  match e.id with
+  | .binary .Exists =>
+    match e.operands with
+    | boundVar :: _ =>
+      if boundVar.type.isUnsupportedQuantifierBinder then some boundVar.type
+      else e.operands.findSome? findUnsupportedExistentialQuantifierBinder?
+    | _ => none
+  | _ => e.operands.findSome? findUnsupportedExistentialQuantifierBinder?
 
 end Expr
 

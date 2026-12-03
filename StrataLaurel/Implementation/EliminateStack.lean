@@ -951,6 +951,40 @@ private def annotatePoints (targets : Std.HashSet String) (e : StmtExprMd) : Sta
     if !((← get).points.any (·.1 == (l, true))) then
       let _ ← allocatePoint l true (tys.reverse.map some) source
 
+private def containsTarget (targets : Std.HashSet String) (s : StmtExprMd) : Bool :=
+  anyStmtExpr (fun n => match n.val with
+    | .Block _ (some l) _ _ => targets.contains l
+    | _ => false) s
+
+private def isTempDecl (s : StmtExprMd) : Bool :=
+  match declOf s with
+  | some (p, _) => isStackTemp p.name
+  | none => false
+
+private def scopeSegment (seg rest : List StmtExprMd) (source : FileRange) : List StmtExprMd :=
+  match seg.findIdx? isTempDecl with
+  | none => seg
+  | some k =>
+    let tail := seg.drop k
+    let later := rest.flatMap localNames
+    let ok := tail.all fun s => match declOf s with
+      | some (p, _) => isStackTemp p.name && !later.contains p.name.text
+      | none => true
+    if ok then seg.take k ++ [⟨.Block tail none [] none, source⟩] else seg
+
+private def scopeTempsList (targets : Std.HashSet String) (source : FileRange) :
+    List StmtExprMd → List StmtExprMd → List StmtExprMd
+  | seg, [] => seg
+  | seg, s :: rest =>
+    if containsTarget targets s then scopeSegment seg (s :: rest) source ++ s :: scopeTempsList targets source [] rest
+    else scopeTempsList targets source (seg ++ [s]) rest
+
+private def scopeTempsBeforeTargets (targets : Std.HashSet String) (e : StmtExprMd) : StmtExprMd :=
+  if targets.isEmpty then e else
+  mapStmtExpr (fun n => match n.val with
+    | .Block ss label invs dec => ⟨.Block (scopeTempsList targets n.source [] ss) label invs dec, n.source⟩
+    | _ => n) e
+
 def eliminateStack (program : LaurelProgram) (wrapOld : StmtExprMd → Bool := fun _ => true)
     (heapWriters : Option (Std.HashSet Nat) := none) : LaurelProgram × List Message :=
   let run (proc : Procedure) : StateM StackState Procedure :=
@@ -969,7 +1003,7 @@ def eliminateStack (program : LaurelProgram) (wrapOld : StmtExprMd → Bool := f
         let hoisted := (← get).hoisted
         modify fun st => { st with hoisted := [] }
         let e'' ← retypeShared (prependStmts hoisted e') >>= oldifyPushes >>= inlinePushes
-        inlinePushes (structureExits targets isPure e'')) proc
+        pure (scopeTempsBeforeTargets targets (← inlinePushes (structureExits targets isPure e'')))) proc
     else pure proc
   let witnesses := program.types.filterMap fun
     | .Constrained ct => some (ct.name.text, ct.witness)

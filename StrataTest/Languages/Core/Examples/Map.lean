@@ -57,6 +57,8 @@ Result: ✅ pass
 Obligation: a_one_true
 Property: assert
 Result: ❌ fail
+Model:
+(a, |@(Map Int Bool)_0|)
 -/
 #guard_msgs in
 #eval Strata.Core.verify mapPgm

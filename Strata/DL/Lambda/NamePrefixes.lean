@@ -43,32 +43,27 @@ def exprPrefix : String := "$__tvar"
     parameters. -/
 @[expose] def skolemPrefix : String := "$__rigid_"
 
-/-- Name prefixes reserved for generated type names. A program may declare a type whose name
-    has one of these prefixes: type checking, `GenOpaqueTypeParams`, call elimination and
-    procedure inlining avoid the program's type names, including those a body declares, for the
-    types they generate (`$__free_`, `$__rigid_`, `$__opaque`, `$__cety`, `$__inlty`), and
-    type checking renames a type parameter of a function, procedure or lemma that has a
-    reserved prefix.
+/-- The prefixes of the type variables and types the type checker itself generates (`$__ty`,
+    `$__rigid_`, `$__elimty`, `$__callty`), plus `$__abs_` until abstracted calls name their type
+    variables apart from the program's names. Type checking renames a type parameter of a
+    function, procedure or lemma that has one of these prefixes, and the type checker and the
+    proofs about generated type variables (`not_genTyPrefix_of_isAllowedName`) assume that no
+    type parameter left after the renaming has one.
 
-    The last five entries are copies of prefixes defined by the Core passes that generate
-    them, which Lambda does not import: `Core.CallElim.callElimTyPrefix` (`$__cety`),
-    `Core.ProcedureInlining.inlineTyPrefix` (`$__inlty`),
-    `Core.TermCheck.termTyVarPrefix` (`$__termty`), `Core.abstractTyPrefix`
-    (`$__abs_`) and `Core.GenOpaqueTypeParams.freeTyPrefix` (`$__free_`).
+    The entry `$__abs_` is a copy of `Core.abstractTyPrefix`, defined by a Core pass that
+    Lambda does not import. Every other pass names its types and type variables apart from the
+    program's names, type parameters included, when the program may use its prefix.
 
     Generated identifiers do not rely on this list: a Core pass records the prefixes of the
     `$__` names it generates in `Core.Program.usedIdentPrefixes`, and a pass that avoids the
-    program's names skips collecting them when its prefix is free there. Type parameters still
-    rely on it: the type checker and the proofs about generated type variables
-    (`not_genTyPrefix_of_isAllowedName`) assume that no type parameter left after the renaming
-    has one of these prefixes.
+    program's names skips collecting them when its prefix is free there.
 
-    TODO: rename type parameters against the recorded prefixes as well, so this list no longer
-    needs copies of the passes' prefixes. -/
+    TODO: have `Core.Lemma.forallAbstractingCalls` name the type variables of abstracted calls
+    apart from the program's names, as precondition elimination names its type variables, and
+    drop `$__abs_` from this list. -/
 @[expose]
 def reservedNamePrefixes : List String :=
-  [genTyPrefix, skolemPrefix, elimTyPrefix, precondTyVarPrefix, callTyVarPrefix,
-    "$__cety", "$__inlty", "$__termty", "$__abs_", "$__free_"]
+  [genTyPrefix, skolemPrefix, elimTyPrefix, callTyVarPrefix, "$__abs_"]
 
 /-- A name is allowed when it starts with no reserved prefix. -/
 @[expose]

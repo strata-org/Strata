@@ -89,22 +89,24 @@ def nondetElimDefaults (_ : @Lambda.Factory CoreLParams) (_ : RStore Expression)
         (Lambda.LExpr.freeVars e).filterMap fun (x, ty?) => ty?.map (x, ·)
       | _ => []
 
-/-- A store completed for the unit `st`: a variable the store leaves unbound that the
-    unit's preconditions read gets the canonical default value of its type.  A model
-    need not bind an input the obligation does not constrain, but the unit assumes the
-    preconditions before anything else, so its replay reads every input they mention; a
-    default that violates a precondition only makes the replay infeasible. -/
-@[expose] def completeStore (st : List (Stmt Expression Command)) (σ : RStore Expression) :
+/-- The store `σ` completed over the typed variables `xs`: a variable of `xs` that `σ` leaves
+    unbound gets the default value of its type in the factory `F` (`defaultValueIn`: the
+    canonical literal of a primitive type, else a constructor value of a datatype). -/
+@[expose] def completeStore (F : @Lambda.Factory CoreLParams)
+    (xs : List (Expression.Ident × Lambda.LMonoTy)) (σ : RStore Expression) :
     RStore Expression := fun x =>
   match σ x with
   | some v => some v
-  | none => ((preconditionVars st).lookup x).bind defaultCanonicalValue
+  | none => (xs.lookup x).bind (defaultValueIn F)
 
-/-- The environment the direct link replays the unit `st` from: the head's, with its
-    store completed for `st` (`completeStore`). -/
+/-- The environment the direct link replays the unit `st` from: the head's, with its store
+    completed (`completeStore`) over the variables the unit's preconditions
+    read.  A model need not bind an input the obligation does not constrain, but the unit
+    assumes the preconditions before anything else, so its replay reads every input they
+    mention; a default that violates a precondition only makes the replay infeasible. -/
 @[expose] def directSourceEnv (st : List (Stmt Expression Command))
     (ρ : IEnv Expression) : IEnv Expression :=
-  { ρ with store := .ofStore (completeStore st ρ.store.get) }
+  { ρ with store := .ofStore (completeStore ρ.factory (preconditionVars st) ρ.store.get) }
 
 /-- Generic replay-based back-link, used for a phase with no back-link of its own.
     It rebuilds a top-level configuration of the phase's input unit `st` (the unit the

@@ -1384,7 +1384,7 @@ one it validates, and the phases that declare prefixes are the ones listed. -/
 #eval
   let obligationWith (l : String) : Imperative.ProofObligation _root_.Core.Expression :=
     { label := "t", property := .assert,
-      assumptions := [[.assumption l (Lambda.LExpr.boolConst default true)]],
+      assumptions := [[.assumption l (Lambda.LExpr.boolConst default true) #[]]],
       obligation := Lambda.LExpr.boolConst default true, metadata := {} }
   let validates (ph : _root_.Core.PipelinePhase) (l : String) : Bool :=
     match ph.phase.getValidation (obligationWith l) with

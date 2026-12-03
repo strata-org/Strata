@@ -266,17 +266,24 @@ theorem Block.nondetElimM_noMeasureLoops {P : PureExpr} [HasIdent P] [HasFvar P]
   termination_by sizeOf ss
 end
 
+/-- The generator state numbering the guards from `start` is well formed. -/
+theorem NondetElim.startState_wf (start : Nat) :
+    StringGenState.WF (NondetElim.startState start) := by
+  cases start with
+  | zero => exact StringGenState.wf_emp
+  | succ n => simp [NondetElim.startState, StringGenState.WF, Counter.WF]
+
 /-- Top-level preservation: `Block.nondetElim` preserves `loopHasNoInvariants`. -/
 theorem nondetElim_loopHasNoInvariants {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (ss : List (Stmt P (Cmd P))) (h : Block.loopHasNoInvariants ss = true) :
-    Block.loopHasNoInvariants (Block.nondetElim ss) = true :=
-  Block.nondetElimM_loopHasNoInvariants ss StringGenState.emp h
+    (ss : List (Stmt P (Cmd P))) (h : Block.loopHasNoInvariants ss = true) (start : Nat := 0) :
+    Block.loopHasNoInvariants (Block.nondetElim ss start) = true :=
+  Block.nondetElimM_loopHasNoInvariants ss (NondetElim.startState start) h
 
 /-- Top-level preservation: `Block.nondetElim` preserves `noMeasureLoops`. -/
 theorem nondetElim_noMeasureLoops {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (ss : List (Stmt P (Cmd P))) (h : Block.noMeasureLoops ss = true) :
-    Block.noMeasureLoops (Block.nondetElim ss) = true :=
-  Block.nondetElimM_noMeasureLoops ss StringGenState.emp h
+    (ss : List (Stmt P (Cmd P))) (h : Block.noMeasureLoops ss = true) (start : Nat := 0) :
+    Block.noMeasureLoops (Block.nondetElim ss start) = true :=
+  Block.nondetElimM_noMeasureLoops ss (NondetElim.startState start) h
 
 mutual
 /-- The pass advances the generator state by a `GenStep`: it only ever calls
@@ -424,9 +431,9 @@ end
 guards, at any command type. -/
 theorem nondetElim_noNondetGuards {P : PureExpr} {CmdT : Type}
     [HasIdent P] [HasFvar P] [HasBool P] [HasInit P CmdT] [HasHavoc P CmdT]
-    (ss : List (Stmt P CmdT)) :
-    Block.noNondetGuards (Block.nondetElim ss) = true :=
-  Block.nondetElimM_noNondetGuards ss StringGenState.emp
+    (ss : List (Stmt P CmdT)) (start : Nat := 0) :
+    Block.noNondetGuards (Block.nondetElim ss start) = true :=
+  Block.nondetElimM_noNondetGuards ss (NondetElim.startState start)
 
 end Imperative
 
@@ -1164,16 +1171,16 @@ theorem Block.nondetElim_defUseWellFormed {P : PureExpr}
       defined (HasIdent.ident (P := P) s) = false)
     (hdecl : ∀ x, declaredSource x = true → declaredTarget x = true)
     (hdu : Block.defUseWellFormed defined declaredSource ss = true)
-    (hnogen : SrcNoGenWrites NondetElim.isGeneratedName ss) :
-    Block.defUseWellFormed defined declaredTarget (Block.nondetElim ss) = true := by
-  have hrel : NondetElimDefinedRel StringGenState.emp defined defined := by
+    (hnogen : SrcNoGenWrites NondetElim.isGeneratedName ss) (start : Nat := 0) :
+    Block.defUseWellFormed defined declaredTarget (Block.nondetElim ss start) = true := by
+  have hrel : NondetElimDefinedRel (NondetElim.startState start) defined defined := by
     refine ⟨hkind, ?_, ?_⟩
     · intro s hs _
       exact hkind s hs
     · intro x _
       rfl
-  exact (Block.nondetElimM_defUseWellFormed ss StringGenState.emp
-    defined defined declaredSource declaredTarget hrel StringGenState.wf_emp
+  exact (Block.nondetElimM_defUseWellFormed ss (NondetElim.startState start)
+    defined defined declaredSource declaredTarget hrel (NondetElim.startState_wf start)
     hdecl hdu hnogen).1
 
 end Imperative
@@ -1318,11 +1325,12 @@ end
 
 /-- `Block.nondetElim` commutes with the embedding: running it on an embedded
 base block equals embedding its base output. -/
-theorem embedStmts_nondetElim (bs : List (Imperative.Stmt Expression (Cmd Expression))) :
-    Imperative.Block.nondetElim (embedStmts bs)
-      = embedStmts (Imperative.Block.nondetElim bs) := by
+theorem embedStmts_nondetElim (bs : List (Imperative.Stmt Expression (Cmd Expression)))
+    (start : Nat := 0) :
+    Imperative.Block.nondetElim (embedStmts bs) start
+      = embedStmts (Imperative.Block.nondetElim bs start) := by
   simp only [Imperative.Block.nondetElim]
-  rw [embedStmts_nondetElimM bs StringGenState.emp]
+  rw [embedStmts_nondetElimM bs (Imperative.NondetElim.startState start)]
 
 end Core
 

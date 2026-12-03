@@ -216,6 +216,64 @@ inductive StatementsWellTyped (P : Program) :
 
 end
 
+/-- Well-typedness of a list of extended commands (base commands and calls) from variable scopes
+    `ts` to `ts'`: each command types from the scopes the one before it ends in, so a variable a
+    command declares is in scope for the commands after it. -/
+inductive CmdExtsWellTyped (C : LContext CoreLParams) (P : Program) :
+    TypeScopes → List Command → TypeScopes → Prop where
+  /-- The empty list ends in the scopes it starts in. -/
+  | nil : ∀ ts ts',
+      HMaps.Equiv ts' ts →
+      CmdExtsWellTyped C P ts [] ts'
+  /-- The first command types from `ts` to `ts'`, then the rest from `ts'`. -/
+  | cons : ∀ ts ts' ts'' c cs,
+      CmdExtWellTyped C P ts c ts' →
+      CmdExtsWellTyped C P ts' cs ts'' →
+      CmdExtsWellTyped C P ts (c :: cs) ts''
+
+/-- Well-typedness of the transfer at the end of a control-flow graph block. `ts` are the scopes
+    the block's commands end in, `R` is the set of labels a run can reach, and `Γ t` are the scopes
+    a run is in when it enters the block labeled `t`. -/
+inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
+    (Γ : String → TypeScopes) (ts : TypeScopes) : DetTransferCmd String Expression → Prop where
+  /-- A conditional jump has a boolean guard, and both targets are in `R`. Every variable in
+      scope at a target is in scope at the jump, at the same type (`ScopeExtends (Γ lt) ts`), so
+      the store, which matches the scopes at the jump, also matches the target's scopes. -/
+  | condGoto : ∀ p lt lf md,
+      ExprWellTyped C ts p .bool →
+      R lt → R lf →
+      ScopeExtends (Γ lt) ts → ScopeExtends (Γ lf) ts →
+      TransferWellTyped C R Γ ts (.condGoto p lt lf md)
+  /-- `finish` ends the run, so nothing about it needs typing. -/
+  | finish : ∀ md, TransferWellTyped C R Γ ts (.finish md)
+
+/-- Well-typedness of a control-flow graph `g` under program `P` and context `C`. `ts` are the
+    procedure's body scopes (its inputs, outputs and `old` values), `R` is a set of labels, and
+    `Γ t` are the scopes a run is in when it enters the block labeled `t`.
+
+    `R` contains the entry, and every jump from a block in `R` targets a label in `R`
+    (`TransferWellTyped`). A run starts at the entry and moves only by these jumps, so it never
+    leaves `R`. Each condition below is therefore stated only for blocks in `R`: a block outside
+    `R` is never run, so its commands need not type and its scopes can be anything.
+
+    Each condition is about one block or one jump. Dominance is not mentioned: a type checker that
+    scopes locals by dominance meets the jump condition when every variable in scope at a jump's
+    target is also in scope where the jump is made. -/
+structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeScopes)
+    (g : DetCFG) (R : String → Prop) (Γ : String → TypeScopes) : Prop where
+  /-- A run starts at the entry, so the entry is in `R`. -/
+  entryReachable : R g.entry
+  /-- Every variable in scope at the entry is a body variable, at its body type: the run starts
+      from a store that matches the body scopes. -/
+  entryScope : ScopeExtends (Γ g.entry) ts
+  /-- Every block in `R` has the body variables in scope at their body types, so that the store
+      still matches the body scopes when the run finishes. -/
+  scopesKeepBody : ∀ t, R t → ScopeExtends ts (Γ t)
+  /-- The commands of each block in `R` type from the block's scopes, and its transfer types in
+      the scopes those commands end in. -/
+  blocksTyped : ∀ t b, R t → g.blocks.lookup t = some b →
+    ∃ ts', CmdExtsWellTyped C P (Γ t) b.cmds ts' ∧ TransferWellTyped C R Γ ts' b.transfer
+
 /-- Well-typedness of a procedure body from context `C` and variable scopes `ts`; a CFG
     body carries no obligation. -/
 inductive ProcBodyWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScopes) :

@@ -122,7 +122,14 @@ inductive AttemptResult where
     resolved by `defaults`.  Every value drawn — from the oracle or synthesized — is
     recorded in the replay state's `usedRev` at its draw position, so `used` is exactly
     the oracle a strict replay needs to reproduce this run.  The replay starts from `cex`'s
-    configuration. -/
+    configuration.
+
+    Each step runs under the stop hook `targetInterrupt target fuel`, so a failing target
+    occurrence throws in the step that emits it and the walk reads the firing off that one
+    step's outcome.  The walk therefore never rescans the trace it has already seen: a
+    rescan before every step costs one bounded evaluation of the target's condition per
+    recorded occurrence of the target's id, which for a target inside a loop is one per
+    iteration, and makes the walk quadratic in the iterations the replay runs. -/
 def attemptSlice (π : String → Option Procedure) (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty →
       Option Expression.Expr) (fuel : Nat)
@@ -133,22 +140,20 @@ where
   /-- `budget` steps left; `started` records whether a step has been taken. -/
   go (budget : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
       (started : Bool) : AttemptResult :=
-    if st.traceRev.any (assertFailureHalt target fuel) then
-      .fired st.usedRev.reverse
-    else
-      match (if started then stops.findIdx? (configMatches c) else none) with
-      | some i => .hit i st.usedRev.reverse
-      | none =>
-        match budget with
-        | 0 => .stuck
-        | budget + 1 =>
-          match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-              { oracleConfig := .withDefaults defaults } st with
-          | (.error _, st') =>
-            if st'.traceRev.any (assertFailureHalt target fuel) then
-              .fired st'.usedRev.reverse
-            else .stuck
-          | (.ok c', st') => go budget c' st' true
+    match (if started then stops.findIdx? (configMatches c) else none) with
+    | some i => .hit i st.usedRev.reverse
+    | none =>
+      match budget with
+      | 0 => .stuck
+      | budget + 1 =>
+        match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
+            { oracleConfig := .withDefaults defaults,
+              interruptOn := targetInterrupt target fuel } st with
+        | (.error _, st') =>
+          if st'.traceRev.any (assertFailureHalt target fuel) then
+            .fired st'.usedRev.reverse
+          else .stuck
+        | (.ok c', st') => go budget c' st' true
 
 /-! ## The slicing replay (shared run loop)
 
@@ -212,7 +217,15 @@ def targetFired (target : AssertId Expression) (fuel : Nat) (st : ReplayState Ex
     * the handler moves — the run continues from the handler's configuration and state;
     * anything else stops the run (fuel or oracle exhausted, an engine refusal, the end
       of the program, or the handler) — the current slice is closed with no claim and keeps the
-      whole oracle it was opened with. -/
+      whole oracle it was opened with.
+
+    Each step of the run itself takes the stop hook `targetInterrupt target fuel`, so a
+    failing target occurrence throws in the step that emits it and is read off that step's
+    outcome; the run never rescans the trace it has already seen (which, the target's
+    condition being evaluated once per recorded occurrence of its id, is quadratic in the
+    iterations a target inside a loop runs).  A handler that takes steps of its own
+    (`loopElimCutHandler`, `callElimCutHandler`) takes the same hook and reports a firing
+    as `.fire`; the firing check on `.moved` covers a handler that does not. -/
 def sliceRun {H : Type} (π : String → Option Procedure) (target : AssertId Expression)
     (fuel : Nat) (handler : CutHandler H) (h₀ : H) (start : CexA Expression Command) :
     SliceResult :=
@@ -227,8 +240,7 @@ where
     let claimAt (st' : ReplayState Expression) : SliceResult :=
       { slices := acc.reverse,
         claim := some ({ cfg := sliceStart, oracle := st'.usedRev.reverse }, fuel) }
-    if targetFired target fuel st then claimAt st
-    else if c.Done then stopped
+    if c.Done then stopped
     else
       match budget with
       | 0 => stopped
@@ -236,13 +248,15 @@ where
         match handler h fuel c st with
         | .fire st' => claimAt st'
         | .stop => stopped
-        | .moved next st' h' => go budget h' next st' sliceStart sliceOracle acc
+        | .moved next st' h' =>
+          if targetFired target fuel st' then claimAt st'
+          else go budget h' next st' sliceStart sliceOracle acc
         | .cut next closed remaining h' =>
           go budget h' next { remaining := remaining } next remaining
             ({ cfg := sliceStart, oracle := closed } :: acc)
         | .step =>
           match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-              { oracleConfig := .strict } st with
+              { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
           | (.error _, st') => if targetFired target fuel st' then claimAt st' else stopped
           | (.ok c', st') => go budget h c' st' sliceStart sliceOracle acc
 

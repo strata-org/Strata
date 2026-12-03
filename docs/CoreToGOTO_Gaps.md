@@ -39,11 +39,16 @@ below).
 - `exit` statement → unconditional GOTO to end of enclosing labeled block
 - Loop invariants → `#spec_loop_invariant` on backward GOTO edge (multiple
   invariants supported)
-- Loop measure (decreases clause) → `#spec_decreases` on backward GOTO edge
-- `old(expr)` → GOTO unary `Old` expression when `old` appears as a function
-  application; in pipelines where the Core verifier resolves `old` to plain
-  variables (e.g., after contract inlining), `old` variables appear as regular
-  symbols in GOTO
+- Loop measure (decreases clause) → a one-component `tuple` in the
+  `#spec_decreases` annotation on the backward GOTO edge. CBMC reads the
+  annotation's operands as lexicographic components; a bare scalar expression
+  would be split into its own operands or silently treated as an empty measure.
+- `old(x)` → GOTO unary `Old` expression when `old` appears as a function
+  application over a variable. Compound operands are rejected: current source
+  front ends push `old` to variables, and the restriction prevents later
+  contract instrumentation from introducing an unreviewed assignment shape.
+  In pipelines where the Core verifier resolves `old` to plain variables (e.g.,
+  after contract inlining), `old` variables appear as regular symbols in GOTO
 - All arithmetic, comparison, boolean, bitvector, and real operators
 - Integer Euclidean division/modulo (`Int.Div`, `Int.SafeDiv`, `Int.Mod`,
   `Int.SafeMod`) → expanded into compound GOTO expressions using truncating
@@ -61,18 +66,63 @@ below).
 - Pure functions with bodies → GOTO functions with SET_RETURN_VALUE
 - Procedure calls → FUNCTION_CALL instructions (including inside if-then-else
   and loops)
-- Axioms (`Decl.ax`) → ASSUME instructions at procedure start (axioms with
-  quantifiers over types unsupported by CBMC's SMT2 backend — `string`,
-  `struct_tag`, `regex`, `empty` — are silently skipped; see Known Limitations)
+- Axioms (`Decl.ax`) → ASSUME instructions at procedure start. If an axiom
+  contains an operation the CBMC translation rejects, Core's existing
+  irrelevant-axiom analysis may omit it with a warning when no assertion in
+  the procedure needs it. A procedure with a `cover` keeps every axiom, matching
+  Core verification's rule that axiom pruning is unsound for cover witnesses;
+  an axiom that cannot be encoded is therefore a translation error on that
+  route. Universal or existential quantifiers over types unsupported by CBMC's
+  SMT2 backend — `string`, `struct_tag`, `regex`, `empty` — are omitted with a
+  warning for procedures without a `cover`: dropping an assumption is a sound
+  over-approximation for assertion checking. A procedure with a `cover` rejects
+  either quantifier kind because dropping an axiom could create a false witness.
 - Distinct declarations (`Decl.distinct`) → pairwise `!=` ASSUME instructions
 - `Map.const` → GOTO `array_of` expression (constant-valued map/array)
 - Regex type → GOTO primitive type `regex`, which CBMC's SMT2 backend maps to
   SMT-LIB `RegLan`
-- String/regex operations → `function_application` in GOTO under Strata's
-  operator names (`Str.Length`, `Re.Star`, ...). CBMC's SMT2 backend lowers
-  only its own `cprover_string_*`/`cprover_regex_*` built-ins to the SMT-LIB
-  string theory, so these applications currently remain uninterpreted
-  functions (see "Skipped checks" in `StrataTest/Backends/CBMC/README.md`)
+- String/regex operations → `function_application` of CBMC 6.11's
+  `cprover_string_*`/`cprover_regex_*` built-ins, which CBMC's SMT2 back-end
+  lowers to SMT-LIB (`Str.Length` → `cprover_string_length_func` → `str.len`,
+  `Re.Star` → `cprover_regex_star_func` → `re.*`, etc.). `Str.Contains` and
+  `Str.IndexOf` are currently unsupported and are translation errors.
+  `Str.At(s, i)` remains `substring(s, i, 1)`. `Str.Lt`, `Str.Le`,
+  `Str.ToCode`, `Str.FromCode`, `Str.FromInt` and `Str.ToInt` have no built-in
+  and stay uninterpreted; `emitProc` and `coreToGoto` print a warning when a
+  program applies one, and a `cover` is a translation error when its procedure,
+  any function or procedure it calls, or any caller that can reach it applies
+  one. Caller context matters because an uninterpreted result can determine a
+  covered procedure's argument or reachability.
+- String constants containing a lone surrogate, a non-ASCII code point, or a
+  backslash followed by `u` are translation errors. CBMC 6.11's text
+  representation cannot hold a lone surrogate, and its SMT2 printer changes the meaning of the other forms by
+  treating each non-ASCII UTF-8 byte as one code point or a raw `\u` prefix as
+  an escape. Core's `$Str.OutsideAlphabet` sentinel is rejected by the same
+  pre-translation checks, so irrelevant axioms can omit it consistently and a
+  reached function cannot be left uninterpreted behind it. These checks apply
+  syntactically to every translated statement, including an initializer whose
+  local is never read, and to every kept axiom.
+- Assignments from `concat`, `substring` or `replace`: while simplification is
+  on, CBMC 6.11.0 aborts on an assignment or function result computed by one of
+  them (https://github.com/diffblue/cbmc/pull/9138). `Context.toJson` emits such
+  an assignment `x := e` as `tmp := nondet; ASSUME tmp == e; x := tmp`, and a
+  function result likewise (`CProverGOTO.lowerStringAssigns`), on every route,
+  so `cbmc` needs no extra option and loops keep being unwound by
+  simplification. `CBMC9138Probe.lean` bypasses the rewrite in test-only output
+  and pins stock 6.11's invariant failure. If the configured CBMC accepts that
+  probe, the test fails and the follow-up is to remove `lowerStringAssigns` and
+  make the probe positive. Contract instrumentation adds only Boolean checks,
+  integer decreases values, nondeterministic havocs, and snapshots of variables.
+  Scalar decreases measures are wrapped as one-component tuples so
+  goto-instrument does not split a function application into malformed generated
+  assignments.
+- `Re.Loop(r, lo, hi)` is emitted only when `lo` and `hi` are natural-number
+  literals no greater than `2^32 - 1` in the translated expression. CBMC's
+  SMT2 back-end aborts on a bound that symbolic execution has not reduced to a
+  constant, and Z3 4.12.6 rejects indexed `re.loop` parameters above that
+  limit. Core's SMT encoder also accepts a bound that partial evaluation reduces
+  to a literal, such as the argument of an `inline` function; the GOTO
+  translation does no partial evaluation and rejects it.
 - Multi-procedure programs: symbol table deduplication preserves proper code types
 - Output parameter types emitted in GOTO symbol table (not empty)
 - Source locations reconstructed from byte offsets in the source text and
@@ -96,19 +146,55 @@ the translation.
   fall through to `functionApplication`, which CBMC encodes as uninterpreted
   functions in SMT. This is sound: the SMT solver considers all possible
   return values, which is an over-approximation (may produce false positives /
-  spurious counterexamples, but never false negatives). String and regex
-  operations use `functionApplication` under Strata's operator names, which
-  CBMC does not lower to the SMT-LIB string theory, so they are uninterpreted
-  and over-approximate.
+  spurious counterexamples, but never false negatives). This holds for
+  assertions. A `cover` is emitted as an assertion of its negation, so a
+  `cover` over an uninterpreted application can report a witness that the real
+  operation never produces, also when the application decides the cover's
+  reachability through an assignment, an assumption or a function result. The
+  translation conservatively rejects every `cover` when its procedure, a body
+  it reaches, or a caller that can reach it applies one of the uninterpreted
+  string operators, but not a `cover` that depends on other uninterpreted
+  functions. This rule may reject a cover that is unrelated to an operator used
+  only by another assertion in the same calling context; it fails closed and is
+  a precision limitation, not a soundness gap.
 
-- **Unresolved `exit` statements abort.** If an `exit` targets a label with no
-  matching enclosing block, `Stmts.toGotoTransform` returns an error rather than
-  producing a GOTO instruction with no target.
+- **Operations and values CBMC cannot take abort.** A `Re.Loop` bound that is not a
+  natural-number literal accepted by the configured solver, `Str.Contains`,
+  `Str.IndexOf`, a string constant containing a lone surrogate, a non-ASCII code
+  point or a raw `\u` prefix, Core's `$Str.OutsideAlphabet` sentinel, and an
+  unsupported quantifier binder are translation errors at the statement's
+  source position,
+  or at the operation in an axiom or in the body of any function the procedure
+  reaches, including one applied only from a loop invariant, a contract or a
+  quantified expression. The check is syntactic: a rejected value in a
+  translated initializer remains an error even when its local is never read.
+  Proving such an initializer dead requires a complete cone-of-influence
+  analysis across contracts, invariants, calls and `old` expressions; guessing
+  would turn a fail-closed rejection into a possible semantic change. A reached
+  function whose only unsupported construct is a universal binder may instead
+  remain uninterpreted, with a warning, when the procedure has no `cover`.
+  Arbitrary function results over-approximate assertion checking; a procedure
+  with a `cover` keeps the rejection because an arbitrary interpretation could
+  create a false witness.
 
-- **Skipped axioms are sound.** Axioms with quantifiers over types unsupported
-  by CBMC's SMT2 backend are silently skipped. Dropping an axiom (which is an
-  ASSUME instruction) means the verifier considers more states, which is an
-  over-approximation (may produce false positives, never false negatives).
+- **Exit codes distinguish input, limitations and bugs.** Malformed or ill-typed
+  source is a user error (code 1). `coreToGoto` and `laurelAnalyzeToGoto`
+  report intentional CBMC and route restrictions with the framework's
+  known-limitation code 4. Unexpected translation or serialization failures use
+  internal-error code 3.
+
+- **Unresolved `exit` statements abort.** The Core type checker rejects an
+  `exit` whose label has no matching enclosing block. The lower-level GOTO
+  transformation also fails closed if a programmatic caller bypasses that check.
+
+- **Skipped axioms are sound only for assertion checking.** For a procedure
+  without a `cover`, an axiom with an unsupported universal or existential
+  binder is omitted with a warning, and a rejected axiom that Core's
+  irrelevant-axiom analysis does not reach from any assertion is omitted with a
+  warning. Dropping an ASSUME makes the verifier consider more states, so
+  assertions can fail spuriously but cannot pass falsely. A procedure containing
+  a `cover` keeps every axiom: dropping one could create a witness that Core
+  rules out, so any axiom the route cannot encode is a located translation error.
 
 - **Dropped free specs are sound.** Free specification clauses (assumed but not
   checked) are silently omitted from the GOTO output:
@@ -222,15 +308,12 @@ the Python pipeline.
 The CBMC version the tests run against, and any source patches on top of it,
 are recorded in `StrataTest/Backends/CBMC/patches/` (see
 `StrataTest/Backends/CBMC/README.md`). The checks currently enabled in the
-suites pass on unpatched CBMC 6.11.0; the string test and the contracts
-suite's verdict checks are skipped (README, "Skipped checks").
+suites pass on unpatched CBMC 6.11.0; the contracts suite's verdict checks are
+skipped (README, "Skipped checks").
 
 Known gaps on CBMC 6.11.0 that no suite covers (also listed under "Skipped
 checks" in the README):
 
-- String and regex operations: CBMC lowers only its `cprover_string_*` and
-  `cprover_regex_*` built-ins to the SMT-LIB string theory, and Strata emits
-  its own operator names (see "Implemented Features").
 - Quantified assertions: CBMC 6.11.0 reports `FAILURE` for a true quantified
   assertion such as `assert forall(x: int) => x + 1 > x`. A false quantified
   assertion also reports `FAILURE`, so the gap is spurious failures, not
@@ -244,16 +327,22 @@ expects `op0()` to be a tuple containing the variable list.
 
 ## Known Issues
 
-### Axioms with quantifiers over non-primitive types are skipped
+### Quantifiers over types unsupported by CBMC's SMT2 backend
 
 CBMC's SMT2 backend cannot encode quantifier bound variables of `string`,
 `struct_tag`, `regex`, or `empty` type. String-typed quantifier variables cause
 Z3 to hang; struct/regex/empty types have no SMT2 sort mapping for quantifier
 variable declarations.
 
-The `hasUnsupportedQuantifierTypes` filter in `Expr.lean` detects axioms
-containing quantifiers over these types. Such axioms are silently skipped
-during GOTO emission (see Soundness section for why this is safe).
+For procedures without a `cover`, an axiom with an unsupported universal or
+existential binder is omitted with a warning, which is a sound
+over-approximation for assertion checking. A procedure with a `cover` cannot
+drop either quantifier kind without risking a false witness, so an unsupported
+binder in any kept axiom is a translation error. Unsupported binders in
+statements, contracts and reached function bodies are also rejected before CBMC
+runs, except that a function whose only unsupported construct is a universal
+binder may remain uninterpreted for a no-cover assertion route as described
+above.
 
 ### Z3 timeout on complex quantified axioms
 

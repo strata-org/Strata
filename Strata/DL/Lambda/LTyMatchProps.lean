@@ -129,8 +129,9 @@ theorem LMonoTy.matchTy?_subst_complete (params : List TyIdentifier)
     has. -/
 theorem SubstOne.completeParams_find?_of_find? (params : List TyIdentifier)
     (pfx : String)
-    (σ : SubstOne) (a : TyIdentifier) (t : LMonoTy) (h : σ.find? a = some t) :
-    (SubstOne.completeParams params pfx σ).find? a = some t := by
+    (σ : SubstOne) (a : TyIdentifier) (t : LMonoTy) (h : σ.find? a = some t)
+    (taken : Std.HashSet String := {}) :
+    (SubstOne.completeParams params pfx σ taken).find? a = some t := by
   unfold SubstOne.completeParams
   generalize params.zipIdx = l
   induction l generalizing σ with

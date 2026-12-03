@@ -8,7 +8,7 @@ meta import StrataLaurel.Tests.Util.TestLaurel
 meta import Strata.Languages.Core
 
 /-!
-# Calls to Cortex procedures without a body
+# Calls to Cortex procedures that are abstract in Core
 
 A Cortex procedure without a body lowers to an abstract Core procedure: a call to it means its
 contract, and call elimination replaces the call exactly. Neither `ext` nor `prim` below has a
@@ -89,6 +89,45 @@ assert_2: ❌ fail
 #guard_msgs in
 #eval verifyThroughCortex [] .deductive callsPgm
 
+/-! ## An external procedure with a body
+
+The body of an external procedure is a model of the code, for a consumer that runs the program.
+The lowering to Core leaves it out (`Cortex.toCoreProgram`): the procedure is abstract in
+Core, so the body has no obligation and a call still means the contract. -/
+
+private def bodiesPgm : StrataDDM.SourcedProgram :=
+#strata
+program Laurel;
+procedure ext(x: int) returns (r: int)
+  opaque
+{
+    assert x >= 0 summary "extBody";
+    r := 1
+};
+procedure callsExt(x: int) returns (y: int)
+  opaque
+{
+    y := ext(x);
+    assert y >= 0 summary "extNonneg"
+};
+#end
+
+-- `ext` is external: `extBody` (`assert_0`) is not an obligation, and `extNonneg` (`assert_2`) is
+-- unknown, as after a call to an external procedure without a body.
+/--
+info: assert_2: ❓ unknown
+-/
+#guard_msgs in
+#eval verifyThroughCortex ["ext"] .deductive bodiesPgm
+
+-- With `ext` not external, its body is part of the Core program: `extBody` is an obligation, and
+-- it fails.
+/--
+info: assert_0: ❌ fail
+assert_2: ❓ unknown
+-/
+#guard_msgs in
+#eval verifyThroughCortex [] .deductive bodiesPgm
 
 /-- The error of lowering `block` to Core after relabelling its assertions with a label that has
     the external-call marker prefix, which the lowering reserves. -/

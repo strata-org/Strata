@@ -273,4 +273,89 @@ private def incoming3 (a y : Int) : BackLinkOutcome Expression Command :=
 
 end CallElimSlicingTest
 
+namespace Strata.CallElimSlicingTest
+
+/-- `pick` returns a value it chooses (`x`, declared without a value); `caller` asserts
+    that the value is not `7`. -/
+def pickPgm :=
+#strata
+program Core;
+procedure pick(out r : int)
+{
+  var x : int;
+  r := x;
+};
+procedure caller()
+{
+  var y : int;
+  call pick(out y);
+  assert [notSeven]: y != 7;
+};
+#end
+
+-- Under gating, the solver's `y = 7` is confirmed: `pick` chooses `x = 7` and returns it.
+/--
+info:
+Obligation: notSeven
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify pickPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+
+/--
+info:
+Obligation: notSeven
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify pickPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+
+/-- `two` has no body, so it is opaque: a call to it means its contract, two outputs that
+    differ. `callerTwo` asserts that they are equal. -/
+def twoPgm :=
+#strata
+program Core;
+procedure two(out a : int, out b : int)
+spec {
+  ensures (a != b);
+};
+procedure callerTwo()
+{
+  var x : int;
+  var y : int;
+  call two(out x, out y);
+  assert [sameOut]: x == y;
+};
+#end
+
+-- Under gating, the solver's distinct outputs are confirmed: the replay steps through the call to
+-- the opaque `two` as its contract, havocking `a` and `b` with the model's two values, without a
+-- cut. A real call aimed at the outputs could give both the same value, which its postcondition
+-- forbids.
+/--
+info:
+Obligation: sameOut
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+
+/--
+info:
+Obligation: sameOut
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+
+end Strata.CallElimSlicingTest
+
 end -- meta section

@@ -27,6 +27,12 @@ through `old` in a postcondition, and calls in both branches of an `if`):
   * `extractorFreshNames p`: the concatenation of every `CallOrigin.freshNames` the
     extractor records, in traversal order.
 
+The phase itself (`callElimPipelinePhase`) runs the pass without name avoidance when call
+elimination's prefixes are free; its generated temporaries carry those prefixes, so avoiding the
+program's names changes none of them when no program name has the prefixes. The tests also
+compare the phase's names with the extractor's with the prefixes free and with them recorded as
+used.
+
 The axioms of the extractor are checked in `CounterexampleCallElimOriginAxioms.lean`,
 since `#print axioms` cannot appear in a `module` file.
 -/
@@ -163,6 +169,33 @@ def CallInIte  : Core.Program := translate CallInIteSrc
 #guard extractorFreshNames MultiCall == passGeneratedNames MultiCall
 #guard extractorFreshNames InoutOld == passGeneratedNames InoutOld
 #guard extractorFreshNames CallInIte == passGeneratedNames CallInIte
+
+/-- The names the call-elimination phase generates (`callElimPipelinePhase`, which runs the pass
+    with name avoidance only when call elimination's prefixes are not free,
+    `Transform.withClaimedPrefixes`), from the empty state with the program's recorded prefixes
+    trusted as `trusted` says. -/
+def phaseGeneratedNames (p : Core.Program) (trusted : Bool) : List String :=
+  let (_, finalState) := runWith p callElimPipelinePhase.transform
+    { CoreTransformState.emp with identPrefixesTrusted := trusted }
+  finalState.genState.generated.reverse.map (·.name)
+
+/-- `p` recording the prefixes `pfxs` as the ones its internal names use. -/
+def withPrefixes (p : Core.Program) (pfxs : List String) : Core.Program :=
+  { p with usedIdentPrefixes := some pfxs }
+
+-- The phase's names are the extractor's whether the phase avoids the program's names or not:
+-- call elimination's prefixes free (no name avoidance), recorded as used (avoidance), and
+-- collected from a program that does not use them.
+#guard phaseGeneratedNames (withPrefixes MultiCall []) true == extractorFreshNames MultiCall
+#guard phaseGeneratedNames (withPrefixes MultiCall [CallElim.callElimPrefix]) true ==
+  extractorFreshNames MultiCall
+#guard phaseGeneratedNames MultiCall false == extractorFreshNames MultiCall
+#guard phaseGeneratedNames (withPrefixes InoutOld []) true == extractorFreshNames InoutOld
+#guard phaseGeneratedNames (withPrefixes InoutOld [CallElim.callElimPrefix]) true ==
+  extractorFreshNames InoutOld
+#guard phaseGeneratedNames (withPrefixes CallInIte []) true == extractorFreshNames CallInIte
+#guard phaseGeneratedNames (withPrefixes CallInIte [CallElim.callElimPrefix]) true ==
+  extractorFreshNames CallInIte
 
 /-- The precondition targets the extractor records: each generated `$__callElimAssert_*`
     label paired with the label of the callee precondition it checks (`[]` on an

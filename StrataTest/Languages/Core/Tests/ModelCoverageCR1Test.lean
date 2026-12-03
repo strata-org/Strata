@@ -54,13 +54,13 @@ open Lambda Imperative Imperative.SMT Core Strata.SMT.ModelTestHarness
     `assume`. -/
 private def entryStmt : PathConditionEntry Expression → Except String Statement
   | .varDecl n ty e => .ok (Statement.init n ty e #[])
-  | .assumption l e => .ok (Statement.assume l e #[])
+  | .assumption l e md => .ok (Statement.assume l e md)
   | .distinct l _ => .error s!"distinct entry {l}"
 
 /-- The path-condition entry of an `init` or `assume` statement. -/
 private def stmtEntry : Statement → Except String (PathConditionEntry Expression)
   | Statement.init n ty e _ => .ok (.varDecl n ty e)
-  | Statement.assume l e _ => .ok (.assumption l e)
+  | Statement.assume l e md => .ok (.assumption l e md)
   | _ => .error "not a path-condition statement"
 
 /-- `obligation` type checked by `Core.typeCheck` against the built-in functions with the
@@ -78,7 +78,7 @@ private def typeCheckObligation (F : @Lambda.Factory CoreLParams)
     else Statement.assert obligation.label obligation.obligation #[]
   let defined := entries.filterMap fun | .varDecl n _ _ => some n | _ => none
   let exprs := obligation.obligation :: entries.flatMap fun
-    | .assumption _ e | .varDecl _ _ (.det e) => [e]
+    | .assumption _ e _ | .varDecl _ _ (.det e) => [e]
     | _ => []
   let inputs ← (exprs.flatMap LExpr.freeVars).eraseDups.filter (!defined.contains ·.1)
     |>.mapM fun | (x, some ty) => .ok (x, ty) | (x, none) => .error s!"unannotated {x.name}"
@@ -257,7 +257,7 @@ c@48887: genuine (before: can't-validate: path condition did not reduce to a boo
 #guard_msgs in
 #eval show IO Unit from do
   for (label, pc, goal, answer, cover) in ubqChecks do
-    let o := obl label [.assumption "pc" pc] goal (if cover then .cover else .assert)
+    let o := obl label [.assumption "pc" pc #[]] goal (if cover then .cover else .assert)
     IO.println s!"{label}: {← verdict nF o [] answer (cover := cover)} \
       (before: {← verdict nF o [] answer (interpret := false) (cover := cover)})"
 
@@ -275,7 +275,7 @@ private def realAddGeBad : IO String :=
       [define "$__cse.0" .real (op2 "Real.Add" (cst "x") (cst "y")),
        define "$__cse.1" .bool (op2 "Real.Ge" (cst "y") (r 2)),
        define "$__cse.2" .bool (op2 "Real.Ge" (cst "x") (r 1)),
-       .assumption "x" (fv "$__cse.2" .bool), .assumption "y" (fv "$__cse.1" .bool)]
+       .assumption "x" (fv "$__cse.2" .bool) #[], .assumption "y" (fv "$__cse.1" .bool) #[]]
       (op2 "Real.Ge" (fv "$__cse.0" .real) (r 4)))
     [] "sat\n((x 1.0) (y 2.0))\n"
 
@@ -328,9 +328,9 @@ info: "can't-validate: goal did not reduce to a boolean"
 #eval show IO Unit from do
   let c5 := op2 "Int.Gt" (cst "c") (int 5)
   IO.println (repr (← guarded [c5] []))
-  IO.println (repr (← guarded [] [.assumption "c5" c5]))
+  IO.println (repr (← guarded [] [.assumption "c5" c5 #[]]))
   IO.println (repr (← guarded [] []))
-  IO.println (repr (← guarded [] [.assumption "d5" (op2 "Int.Gt" (cst "d") (int 5))]))
+  IO.println (repr (← guarded [] [.assumption "d5" (op2 "Int.Gt" (cst "d") (int 5)) #[]]))
 
 /-! ## The type gate
 

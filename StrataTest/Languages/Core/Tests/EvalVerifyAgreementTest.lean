@@ -33,9 +33,10 @@ Core.
 A program with a problem is shrunk (`RandomPrograms.shrinks`) as long as it still has a
 problem of the same kind on the same inputs, and printed with its seed. Program `n` is
 `generate n`, and the inputs of its procedures depend only on `n`, the procedure's name and
-the run's number, so `checkSeeds n 1` reproduces it. The tests at the end check 40 seeds and
-two fixed programs; for a longer run, evaluate, for example,
-`checkSeeds 1000 1000 (verbose := true)` in a file that imports this one. -/
+the run's number, so `checkSeeds .wp n 1` reproduces it under `--vcgen wp`. The tests at the
+end check 40 seeds, verified with `--vcgen wp` and with symbolic evaluation (`--vcgen
+symbolic`), and two fixed programs; for a longer run, evaluate, for example,
+`checkSeeds .wp 1000 1000 (verbose := true)` in a file that imports this one. -/
 
 meta section
 open Strata
@@ -48,7 +49,7 @@ open Lambda (LMonoTy)
 /-! ## The verifier's side -/
 
 /-- What `Core.verify` concludes about an assertion. -/
-inductive Verdict where
+public inductive Verdict where
   | proved
   | refuted
   | unknown
@@ -62,7 +63,7 @@ inductive Verdict where
     crash, or a solver error in one of its checks makes it an error, as for the command line's
     exit code. A solver timeout is not an error (it happens on a loaded machine); it makes the
     verdict unknown, which the check never reports. -/
-def Verdict.ofResults (rs : List Core.VCResult) : Verdict :=
+public def Verdict.ofResults (rs : List Core.VCResult) : Verdict :=
   match rs.find? (fun r => r.isImplementationError || r.hasSMTError) with
   | some r => .error r.formatOutcome
   | none =>
@@ -87,10 +88,14 @@ def answered (outcome : Core.VCOutcome) : Core.VCResult :=
 #guard Verdict.ofResults [answered { satisfiabilityProperty := .unknown,
                                      validityProperty := .err "" }] matches .error _
 
-/-- The verdict of `Core.verify` on each assertion label of `program`. The verifier's own
-    output is dropped. -/
-def verdicts (program : Core.Program) : IO (Except String (Std.HashMap String Verdict)) := do
-  let options := { Core.VerifyOptions.quiet with solver := "cvc5" }
+/-- The verdict of `Core.verify`, with the VC generator `vcgen`, on each assertion label of
+    `program`. The verifier's own output is dropped. Each check names its generator, rather than
+    take the default of `Core.VerifyOptions.vcgen`, so that it keeps its generator if that default
+    changes: this file's test compares `EvalM` with `--vcgen wp` and with symbolic evaluation,
+    and `VCGenAgreementTest.lean` compares symbolic evaluation with `--vcgen wp`. -/
+public def verdicts (program : Core.Program) (vcgen : Core.VCGenMode) :
+    IO (Except String (Std.HashMap String Verdict)) := do
+  let options := { Core.VerifyOptions.quiet with solver := "cvc5", vcgen }
   let (_, results) ← IO.FS.withIsolatedStreams (isolateStderr := true)
     (Strata.Core.verifyProgram program options).toBaseIO
   match results with
@@ -149,7 +154,7 @@ def showInputs (inputs : List (String × Expression.Expr)) : String :=
 /-! ## The check -/
 
 /-- What the check found wrong with a program. -/
-structure Problem where
+public structure Problem where
   /-- What went wrong, the same for a program and its shrunk versions. -/
   kind : String
   /-- The procedure, inputs and assertion involved, or an error message. -/
@@ -169,14 +174,16 @@ public structure Stats where
   blocked : Nat := 0
   problems : Nat := 0
 
-/-- Check `program`, of seed `seed`: verify it, then run each procedure on `runs` random
-    inputs, and return the first problem, if any, with the counts. The check stops at that
-    problem, so for a program with a problem the counts cover only what came before it. -/
-def check (seed : Nat) (program : Program) (runs : Nat) : IO (Stats × Option Problem) := do
+/-- Check `program`, of seed `seed`: verify it with the VC generator `vcgen`, then run each
+    procedure on `runs` random inputs, and return the first problem, if any, with the counts.
+    The check stops at that problem, so for a program with a problem the counts cover only what
+    came before it. -/
+def check (vcgen : Core.VCGenMode) (seed : Nat) (program : Program) (runs : Nat) :
+    IO (Stats × Option Problem) := do
   let stats : Stats := { programs := 1 }
   if let .error e := Core.typeCheck .quiet program then
     return (stats, some ⟨"does not type-check", e.message⟩)
-  match ← verdicts program with
+  match ← verdicts program vcgen with
   | .error e => return (stats, some ⟨"verification throws", e⟩)
   | .ok vs =>
   let number (v : Verdict) : Nat := vs.fold (fun n _ w => if w == v then n + 1 else n) 0
@@ -210,16 +217,26 @@ def check (seed : Nat) (program : Program) (runs : Nat) : IO (Stats × Option Pr
   return (stats, none)
 
 /-- Shrink `prog`, which has `problem`, greedily: replace it by the first program one step
-    smaller that has a problem of the same kind, at most `fuel` times. Return the smallest
-    program and its problem. -/
-def shrink (seed runs : Nat) (prog : Program) (problem : Problem) :
+    smaller on which `check` finds a problem of the same kind, at most `fuel` times. Return
+    the smallest program and its problem. -/
+def shrink (check : Program → IO (Option Problem)) (prog : Program) (problem : Problem) :
     (fuel : Nat) → IO (Program × Problem)
   | 0 => return (prog, problem)
   | fuel + 1 => do
     for q in shrinks prog do
-      if let (_, some p) ← check seed q runs then
-        if p.kind == problem.kind then return ← shrink seed runs q p fuel
+      if let some p ← check q then
+        if p.kind == problem.kind then return ← shrink check q p fuel
     return (prog, problem)
+
+/-- Shrink `prog`, of seed `seed`, on which `check` found `problem`, and print it with its
+    seed and the problem. Each step makes the printed program shorter, so its length bounds
+    the steps. The output is flushed, so that a long run cut short keeps what it found. -/
+public def reportProblem (check : Program → IO (Option Problem)) (seed : Nat) (prog : Program)
+    (problem : Problem) : IO Unit := do
+  let (small, p) ← shrink check prog problem (toString (Strata.Core.formatProgram prog)).length
+  IO.println s!"seed {seed}: {p.kind}: {p.detail}"
+  IO.println (Strata.Core.formatProgram small)
+  (← IO.getStdout).flush
 
 /-- The sums of the counts of `s` and `t`. -/
 def Stats.add (s t : Stats) : Stats where
@@ -233,23 +250,20 @@ def Stats.add (s t : Stats) : Stats where
   blocked := s.blocked + t.blocked
   problems := s.problems + t.problems
 
-/-- Check the programs of seeds `first`, …, `first + count - 1`, each procedure on `runs`
-    random inputs. Print a line and the shrunk program for each problem, then the number
-    of programs with a problem, or, with `verbose`, all the counts. -/
-public def checkSeeds (first count : Nat) (runs : Nat := 10) (verbose : Bool := false) :
-    IO Stats := do
+/-- Check the programs of seeds `first`, …, `first + count - 1`, verified with the VC generator
+    `vcgen`, each procedure on `runs` random inputs. Print a line and the shrunk program for
+    each problem, then the number of programs with a problem, or, with `verbose`, all the
+    counts. -/
+public def checkSeeds (vcgen : Core.VCGenMode) (first count : Nat) (runs : Nat := 10)
+    (verbose : Bool := false) : IO Stats := do
   let mut total : Stats := {}
   for seed in [first:first + count] do
     let prog := generate seed
-    let (s, problem) ← check seed prog runs
+    let (s, problem) ← check vcgen seed prog runs
     total := total.add s
     if let some p := problem then
       total := { total with problems := total.problems + 1 }
-      -- Each step makes the printed program shorter, so its length bounds the steps.
-      let (small, p) ← shrink seed runs prog p (toString (Strata.Core.formatProgram prog)).length
-      IO.println s!"seed {seed}: {p.kind}: {p.detail}"
-      IO.println (Strata.Core.formatProgram small)
-      (← IO.getStdout).flush
+      reportProblem (fun q => return (← check vcgen seed q runs).2) seed prog p
   if verbose then
     IO.println s!"programs {total.programs}, assertions {total.assertions} (proved \
       {total.proved}, refuted {total.refuted}, unknown {total.unknown}), runs {total.runs} \
@@ -260,24 +274,29 @@ public def checkSeeds (first count : Nat) (runs : Nat := 10) (verbose : Bool := 
 
 /-! ## The test
 
-Seeds 0 to 39: 40 programs, 269 assertions (144 proved, 125 refuted), 700 runs, of which 291
-find an assertion false. The test also fails when the check is vacuous: when it checks no
-assertion or makes no run, or when fewer than a quarter of the assertions are proved, or
-refuted, or fewer than a quarter of the runs find an assertion false. -/
+Seeds 0 to 39, with each of two VC generators: 40 programs, 700 runs, of which 291 find an
+assertion false; with `--vcgen wp`, 266 assertions (141 proved, 125 refuted), and with symbolic
+evaluation, 269 (144 proved, 125 refuted). The test also fails when the check is vacuous: when
+it checks no assertion or makes no run, or when fewer than a quarter of the assertions are
+proved, or refuted, or fewer than a quarter of the runs find an assertion false. -/
 
-/-- info: 40 programs, 0 with a problem -/
+/-- info: --vcgen wp: 40 programs, 0 with a problem
+--vcgen symbolic: 40 programs, 0 with a problem -/
 #guard_msgs in
 #eval do
-  let s ← checkSeeds 0 40
-  unless 0 < s.assertions && 0 < s.runs && 4 * s.proved ≥ s.assertions &&
-      4 * s.refuted ≥ s.assertions && 4 * s.failing ≥ s.runs do
-    throw (IO.userError s!"vacuous: {s.proved} proved and {s.refuted} refuted of \
-      {s.assertions} assertions, {s.failing} of {s.runs} runs find one false")
+  for (name, vcgen) in [("wp", Core.VCGenMode.wp), ("symbolic", .symbolic)] do
+    IO.print s!"--vcgen {name}: "
+    let s ← checkSeeds vcgen 0 40
+    unless 0 < s.assertions && 0 < s.runs && 4 * s.proved ≥ s.assertions &&
+        4 * s.refuted ≥ s.assertions && 4 * s.failing ≥ s.runs do
+      throw (IO.userError s!"vacuous: {s.proved} proved and {s.refuted} refuted of \
+        {s.assertions} assertions, {s.failing} of {s.runs} runs find one false")
 
-/-- Check `program`, each procedure on 10 inputs drawn from `seed`, and print its problem,
-    unshrunk, or that it has none, with the counts that show what was checked. -/
+/-- Check `program`, verified with `--vcgen wp`, each procedure on 10 inputs drawn from
+    `seed`, and print its problem, unshrunk, or that it has none, with the counts that show what
+    was checked. -/
 def checkProgram (seed : Nat) (program : Program) : IO Unit := do
-  match ← check seed program 10 with
+  match ← check .wp seed program 10 with
   | (_, some p) => IO.println s!"{p.kind}: {p.detail}"
   | (s, none) => IO.println s!"no problem; assertions: {s.assertions} ({s.proved} proved), \
       runs: {s.runs} ({s.failing} finding an assertion false)"

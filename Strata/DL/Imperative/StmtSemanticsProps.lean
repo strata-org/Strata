@@ -72,6 +72,8 @@ Key results for `StepStmtE` / `StepStmtStarE`:
   evaluator value law at the run's unchanged factory.
 - `Config.typedAt_star_ofE`: a traced run keeps a slot defined in every store of the
   starting configuration at its type, when commands do.
+- `Config.varKept_star_ofE`: a traced run keeps the value of a variable its statements do not
+  modify, when commands do.
 - Single traced steps preserve `Config.allCmds Q` (`stepStmtE_preserves_allCmds`),
   `Config.exitsCoveredByBlocks` (`stepStmtE_preserves_exitsCoveredByBlocks`), and
   `Config.storeWellDefined` (`Config.storeWellDefined_stepE_of`).
@@ -1007,6 +1009,53 @@ theorem Config.varsUndefinedScoped_star_ofE [HasBoolOps P]
   | refl => exact h_inv
   | step _ _ _ _ _ h_step _ ih =>
     exact ih (Config.varsUndefinedScoped_stepE_of h_cmd h_step h_inv)
+
+/-- Single-step preservation of `Config.varKept`, given that a command keeps the value of every
+    variable it does not modify (`h_cmd`). -/
+private theorem Config.varKept_stepE_of [HasFvar P] [HasVarsImp P CmdT]
+    {y : P.Ident} {v : P.Val}
+    (h_cmd : ∀ {f : P.Factory} {σ σ' : SemanticStore P} {c : CmdT} {emitted : List EventT},
+      EvalCmd f σ c σ' emitted → σ y = some v →
+      y ∉ HasVarsImp.modifiedVars (P := P) c → σ' y = some v)
+    {cfg cfg' : Config P CmdT} {tr : List EventT}
+    (h_step : StepStmtE P EvalCmd cfg tr cfg')
+    (h_inv : Config.varKept y v cfg) :
+    Config.varKept y v cfg' := by
+  induction h_step with
+  | step_cmd h_eval => exact h_cmd h_eval h_inv.1 (by simpa using h_inv.2)
+  | step_block => exact ⟨h_inv.1, h_inv.1, by simpa using h_inv.2⟩
+  | step_ite_true _ | step_ite_nondet_true =>
+    exact ⟨h_inv.1, h_inv.1, fun h => h_inv.2 (by simp [h])⟩
+  | step_ite_false _ | step_ite_nondet_false =>
+    exact ⟨h_inv.1, h_inv.1, fun h => h_inv.2 (by simp [h])⟩
+  | step_loop_enter _ | step_loop_nondet_enter =>
+    exact ⟨⟨h_inv.1, h_inv.1, by simpa using h_inv.2⟩, by simpa using h_inv.2⟩
+  | step_stmts_cons =>
+    exact ⟨⟨h_inv.1, fun h => h_inv.2 (by simp [h])⟩, fun h => h_inv.2 (by simp [h])⟩
+  | step_seq_inner _ ih => exact ⟨ih h_inv.1, h_inv.2⟩
+  | step_seq_done => exact ⟨h_inv.1, h_inv.2⟩
+  | step_seq_exit => exact h_inv.1
+  | step_block_body _ ih => exact ⟨h_inv.1, ih h_inv.2⟩
+  | step_block_done | step_block_exit_match _ | step_block_exit_mismatch _ =>
+    show projectStore _ _ y = some v
+    have h2 : _ = some v := h_inv.2
+    simp [projectStore, h_inv.1, h2]
+  | _ => exact h_inv.1
+
+/-- **A run keeps a variable no statement modifies.**  `Config.varKept` is preserved across a
+    traced run when each command keeps the value of every variable it does not modify. -/
+theorem Config.varKept_star_ofE [HasFvar P] [HasVarsImp P CmdT]
+    {y : P.Ident} {v : P.Val}
+    (h_cmd : ∀ {f : P.Factory} {σ σ' : SemanticStore P} {c : CmdT} {emitted : List EventT},
+      EvalCmd f σ c σ' emitted → σ y = some v →
+      y ∉ HasVarsImp.modifiedVars (P := P) c → σ' y = some v)
+    {cfg cfg' : Config P CmdT} {tr : List EventT}
+    (h_run : StepStmtStarE P EvalCmd cfg tr cfg')
+    (h_inv : Config.varKept y v cfg) :
+    Config.varKept y v cfg' := by
+  induction h_run with
+  | refl => exact h_inv
+  | step _ _ _ _ _ h_step _ ih => exact ih (Config.varKept_stepE_of h_cmd h_step h_inv)
 
 /-- Single-step preservation of `Config.varsUndefined false` under a traced
 event step, given the command evaluator only defines what the command declares

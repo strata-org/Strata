@@ -3474,5 +3474,44 @@ private def nameOf : Strata.SMT.Term → String
   let y ← s.declareNew "y" .int
   return s!"inside the quantifier: {← inner.get}, after it: {nameOf y}"
 
+/-! ### A goal sent alone is reported with its own obligation
+
+A session of one goal is sent through the per-obligation discharge, which sends the obligation
+without the definitions the goal does not read (`z` below, for `a`). The result is stored with
+the goal's obligation all the same, assumptions included: the one a walked session reports for
+it. -/
+
+private def unusedDefinition :=
+#strata
+program Core;
+function f (x : int) : int;
+procedure P(x : int) {
+  var y : int := f(x);
+  var z : int := f(0);
+  assert [a]: y == f(x);
+};
+procedure Q(x : int) {
+  var y : int := f(x);
+  assert [b]: f(x) == y;
+};
+#end
+
+/-- info: a: same obligation as walked
+b: same obligation as walked
+one-shot goals: 2 -/
+#guard_msgs in
+#eval show IO Unit from do
+  let run (sendAlone : Bool) := do
+    match ← ((Core.IncrementalSolve.coreSMTSolver 2 (sendAlone := sendAlone))
+        Core.Factory (parse unusedDefinition)).toIO' with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"{e.format none}")
+  let (alone, stats) ← run true
+  let (walked, _) ← run false
+  for (a, w) in alone.zip walked do
+    let same := if a.obligation == w.obligation then "same obligation as walked" else "differs"
+    IO.println s!"{a.obligation.label}: {same}"
+  IO.println s!"one-shot goals: {stats.get "incremental.sentAlone"}"
+
 end Core.IncrementalSolve.Tests
 end

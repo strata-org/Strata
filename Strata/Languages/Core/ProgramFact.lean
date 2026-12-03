@@ -133,13 +133,17 @@ inductive ProgramFact where
       nothing, so a possibly spurious model of an obligation that quantifies over a
       function type is reported as a counterexample. -/
   | noLambdas
-  /-- No function carries a precondition, at top level or declared inside a
-      procedure body. Established by `PrecondElim`, which turns each into an
-      `assert` at the call sites and a well-formedness check on the contracts.
-      Required by the SMT encoder rather than by a phase: a precondition that
-      survives is a proof obligation nothing downstream generates, and the
-      encoder relies on it having been checked when it encodes `SafeDiv`,
-      `SafeMod` and the safe bitvector operations as total. -/
+  /-- No function the program declares carries a precondition, at top level or in a
+      recursive block (`Program.noFuncPreconditions`). Established by `PrecondElim`, which
+      turns each into an `assert` at the call sites and a well-formedness check on the
+      contracts, and by `assertNoPrecondsFromFuncs`. Required by the back end, which does not
+      encode a precondition.
+
+      It reads only the functions the program declares. The built-in operations with a
+      precondition, such as `int.safeDiv`, `int.safeMod`, the safe bitvector operations and
+      sequence access, are the factory's, so the fact says nothing about them: a program that calls
+      `int.safeDiv` and declares no function has it. Whether their preconditions were
+      asserted is `precondObligationsEmitted`. -/
   | noPrecondsFromFuncs
   /-- In every procedure body, each call of a built-in operator that carries a
       precondition, such as `Sequence.select` or `Int.SafeDiv`, is preceded in its block
@@ -497,25 +501,99 @@ def ProgramFact.noLambdasOffender (p : Program) : Option String :=
 
 What `precondObligationsEmitted` states: each call of a built-in operator with a
 precondition, in a procedure body, comes after an `assert` of the precondition at its
-arguments, the assertion `PrecondElim` inserts ahead of the statement. -/
+arguments, the assertion `PrecondElim` inserts ahead of the statement.
 
-/-- The preconditions, at their arguments, of the calls of built-in operators in `e`. -/
-@[expose] def Expression.builtinPrecondObligations (e : Expression.Expr) :
-    List Expression.Expr :=
-  (Lambda.collectWFObligations Core.Factory e).map (·.obligation)
+A call that does not determine a callee's type parameter gets a fresh type variable named with
+`Lambda.precondTyVarPrefix`, apart from the names of `PrecondElim`'s input with that prefix
+(`Lambda.collectWFObligations`). The output does not tell those names apart from the ones the
+pass generated, so the obligations are recomputed apart from the procedure's type parameters
+(`tyParams`), the only type variables of a type-annotated body, and are compared up to a
+one-to-one renaming of the other type variables with that prefix, the ones the pass generated
+(`Expression.canonPrecondTyVars`), per expression. A type parameter of the procedure keeps its
+name, so obligations over two different type parameters never compare equal.
 
-/-- Is the obligation `o` among `prior`, or an implication `p ==> q` whose conclusion is? A
+The renaming is per expression, since the pass and this check pick the generated names against
+different taken sets. That is sound because `PrecondElim` asserts every obligation it emits as
+it is, so an assertion over one generated variable stands for the obligation over that variable,
+and a generated variable is unconstrained. It assumes that no built-in's precondition quantifies
+over a type parameter that no argument determines: then an assertion over one generated variable
+would count for an obligation over another. -/
+
+/-- The preconditions, at their arguments, of the calls of built-in operators in `e`, in a
+    procedure with the type parameters `tyParams`, which the fresh type variables avoid. -/
+@[expose] def Expression.builtinPrecondObligations (tyParams : List String)
+    (e : Expression.Expr) : List Expression.Expr :=
+  (Lambda.collectWFObligations Core.Factory e (Std.HashSet.ofList tyParams)).map (·.obligation)
+
+/-- The type annotations of `e`, in a fixed order: each node's own annotation, then those of its
+    subterms from left to right. -/
+@[expose] def Expression.annotTys : Expression.Expr → List Lambda.LMonoTy
+  | .const _ _ | .bvar _ _ => []
+  | .op _ _ t | .fvar _ _ t => t.toList
+  | .abs _ _ t e => t.toList ++ Expression.annotTys e
+  | .quant _ _ _ t tr e => t.toList ++ Expression.annotTys tr ++ Expression.annotTys e
+  | .app _ f a => Expression.annotTys f ++ Expression.annotTys a
+  | .ite _ c t e => Expression.annotTys c ++ Expression.annotTys t ++ Expression.annotTys e
+  | .eq _ a b => Expression.annotTys a ++ Expression.annotTys b
+
+/-- `e` with its type variables whose names start with `Lambda.precondTyVarPrefix`, other than
+    the procedure's type parameters `tyParams`, renamed in order of first occurrence in its
+    annotations (`Expression.annotTys`) to that prefix followed by `#0`, `#1`, …, each made
+    fresh against `tyParams` (`Strata.Name.freshName`). Every such type variable is renamed and
+    no new name is a type parameter, so no new name clashes with a kept one. Two expressions have
+    the same canonical form exactly when one is the other with these type variables renamed
+    one-to-one. -/
+@[expose] def Expression.canonPrecondTyVars (tyParams : List String) (e : Expression.Expr) :
+    Expression.Expr :=
+  let vs := (Expression.annotTys e).flatMap Lambda.LMonoTy.freeVars |>.foldl (init := [])
+    fun vs v =>
+      if v.startsWith Lambda.precondTyVarPrefix && !tyParams.contains v && !vs.contains v then
+        vs ++ [v]
+      else vs
+  if vs.isEmpty then e else
+  let kept := Std.HashSet.ofList tyParams
+  let S := vs.zipIdx.foldl (init := Strata.Util.HMap.empty) fun S (v, i) =>
+    S.insert v (.ftvar (Strata.Name.freshName kept s!"{Lambda.precondTyVarPrefix}#{i}"))
+  Lambda.LExpr.replaceUserProvidedType e (Lambda.LMonoTy.subst [S])
+
+/-- The canonical forms (`Expression.canonPrecondTyVars`) of the expressions asserted so far,
+    kept by structural hash (`Lambda.LExpr.hashExpr`), so that looking one up costs a bucket, not
+    a scan of every assertion before it. -/
+structure AssertedExprs where
+  /-- The canonical forms, by their structural hash. -/
+  buckets : Std.HashMap UInt64 (List Expression.Expr) := {}
+
+/-- `prior` with the canonical form of the asserted `e`, in a procedure with the type parameters
+    `tyParams`. Each assertion is put in canonical form once, here. -/
+@[expose] def AssertedExprs.add (tyParams : List String) (prior : AssertedExprs)
+    (e : Expression.Expr) : AssertedExprs :=
+  let c := Expression.canonPrecondTyVars tyParams e
+  { buckets := prior.buckets.alter (Lambda.LExpr.hashExpr c) fun l => some (c :: l.getD []) }
+
+/-- Is the canonical form `c` among `prior`? -/
+@[expose] def AssertedExprs.contains (prior : AssertedExprs) (c : Expression.Expr) : Bool :=
+  (prior.buckets.getD (Lambda.LExpr.hashExpr c) []).contains c
+
+/-- Is the obligation `o` among `prior`, or an implication `p ==> q` whose conclusion is, up to a
+    one-to-one renaming of the type variables `PrecondElim` generated? `prior` holds the
+    canonical forms of the asserted expressions (`Expression.canonPrecondTyVars tyParams`). A
     call on the right of a `&&` or a `==>` gets its precondition under the left side
     (`Lambda.collectWFObligations`); an `assert` of the precondition itself discharges it. -/
-@[expose] def Expression.obligationAmong (prior : List Expression.Expr) :
+@[expose] def Expression.obligationAmong (tyParams : List String) (prior : AssertedExprs) :
     Expression.Expr → Bool
   | o@(.app _ (.app _ (.op _ f _) _) q) =>
-    prior.contains o || (f.name == "Bool.Implies" && Expression.obligationAmong prior q)
-  | o => prior.contains o
+    prior.contains (Expression.canonPrecondTyVars tyParams o) ||
+      (f.name == "Bool.Implies" && Expression.obligationAmong tyParams prior q)
+  | o => prior.contains (Expression.canonPrecondTyVars tyParams o)
 
-/-- Is the precondition of every built-in call in `es` among the asserted `prior`? -/
-@[expose] def Expression.precondsAmong (prior es : List Expression.Expr) : Bool :=
-  es.all fun e => (Expression.builtinPrecondObligations e).all (Expression.obligationAmong prior)
+/-- Is the precondition of every built-in call in `es` among the asserted `prior`, in a procedure
+    with the type parameters `tyParams`, up to a one-to-one renaming of the type variables
+    `PrecondElim` generated? `prior` holds the canonical forms of the asserted expressions
+    (`Expression.canonPrecondTyVars tyParams`), each computed once, when it is asserted. -/
+@[expose] def Expression.precondsAmong (tyParams : List String) (prior : AssertedExprs)
+    (es : List Expression.Expr) : Bool :=
+  es.all fun e => (Expression.builtinPrecondObligations tyParams e).all
+    (Expression.obligationAmong tyParams prior)
 
 /-- The expressions of a command that `PrecondElim` checks the calls of. -/
 @[expose] def Command.precondExprs : Command → List Expression.Expr
@@ -531,53 +609,67 @@ arguments, the assertion `PrecondElim` inserts ahead of the statement. -/
 
 mutual
 /-- Is the precondition of every built-in call in `s`, outside its nested blocks, among
-    `prior`, and does the same hold within each nested block, which also sees `prior`? -/
-@[expose] def Statement.builtinPrecondsAsserted (prior : List Expression.Expr) :
-    Statement → Bool
-  | .cmd c => Expression.precondsAmong prior c.precondExprs
-  | .block _ b _ => Statements.builtinPrecondsAsserted prior b
+    `prior`, and does the same hold within each nested block, which also sees `prior`? The
+    procedure has the type parameters `tyParams`, and `prior` holds the canonical forms of the
+    assertions before `s` (`Expression.canonPrecondTyVars`). -/
+@[expose] def Statement.builtinPrecondsAsserted (tyParams : List String)
+    (prior : AssertedExprs) : Statement → Bool
+  | .cmd c => Expression.precondsAmong tyParams prior c.precondExprs
+  | .block _ b _ => Statements.builtinPrecondsAsserted tyParams prior b
   | .ite c t e _ =>
-    Expression.precondsAmong prior (match c with | .det g => [g] | .nondet => []) &&
-      Statements.builtinPrecondsAsserted prior t && Statements.builtinPrecondsAsserted prior e
+    Expression.precondsAmong tyParams prior (match c with | .det g => [g] | .nondet => []) &&
+      Statements.builtinPrecondsAsserted tyParams prior t &&
+      Statements.builtinPrecondsAsserted tyParams prior e
   | .loop g m inv body _ =>
-    Expression.precondsAmong prior
+    Expression.precondsAmong tyParams prior
         ((match g with | .det g => [g] | .nondet => []) ++ m.toList ++ inv.map (·.2)) &&
-      Statements.builtinPrecondsAsserted prior body
+      Statements.builtinPrecondsAsserted tyParams prior body
   | .exit .. | .typeDecl .. => true
   termination_by s => s.sizeOf
   decreasing_by all_goals term_by_mem
 
 /-- `Statement.builtinPrecondsAsserted` for each statement of `ss`, where a statement also
     sees the assertions before it in `ss`. -/
-@[expose] def Statements.builtinPrecondsAsserted (prior : List Expression.Expr) :
-    List Statement → Bool
+@[expose] def Statements.builtinPrecondsAsserted (tyParams : List String)
+    (prior : AssertedExprs) : List Statement → Bool
   | [] => true
   | s :: rest =>
-    Statement.builtinPrecondsAsserted prior s &&
-      Statements.builtinPrecondsAsserted (prior ++ Statement.assertedExprs s) rest
+    Statement.builtinPrecondsAsserted tyParams prior s &&
+      Statements.builtinPrecondsAsserted tyParams
+        ((Statement.assertedExprs s).foldl (AssertedExprs.add tyParams) prior) rest
   termination_by ss => Imperative.Block.sizeOf ss
   decreasing_by all_goals term_by_mem
 end
 
 /-- `Statements.builtinPrecondsAsserted` for a CFG block: each command sees the assertions
-    before it in the block, and the branch condition sees all of the block's. -/
-@[expose] def DetBlock.builtinPrecondsAsserted
+    before it in the block, and the branch condition sees all of the block's. The procedure has
+    the type parameters `tyParams`. -/
+@[expose] def DetBlock.builtinPrecondsAsserted (tyParams : List String)
     (b : Imperative.DetBlock String Command Expression) : Bool :=
-  let (ok, prior) := b.cmds.foldl (init := (true, ([] : List Expression.Expr)))
+  let (ok, prior) := b.cmds.foldl (init := (true, ({} : AssertedExprs)))
     fun (ok, prior) c =>
-      (ok && Expression.precondsAmong prior c.precondExprs,
-       prior ++ match c with | .cmd (.assert _ e _) => [e] | _ => [])
+      (ok && Expression.precondsAmong tyParams prior c.precondExprs,
+       match c with
+       | .cmd (.assert _ e _) => prior.add tyParams e
+       | _ => prior)
   ok && match b.transfer with
-    | .condGoto e _ _ _ => Expression.precondsAmong prior [e]
+    | .condGoto e _ _ _ => Expression.precondsAmong tyParams prior [e]
     | .finish _ => true
 
 /-- In every procedure body of `p`, structured or CFG, is each call of a built-in
-    operator with a precondition preceded by an assertion of that precondition? -/
+    operator with a precondition preceded by an assertion of that precondition? The
+    precondition is compared with the assertions up to a one-to-one renaming of the
+    `$__precond_` type variables `PrecondElim` generated, per expression
+    (`Expression.canonPrecondTyVars`): the pass and this check pick those names against
+    different taken sets, and a generated type variable is unconstrained. The procedure's type
+    parameters keep their names. This relies on `PrecondElim` asserting each obligation as it
+    is, and on no built-in's precondition quantifying over a type parameter that no argument
+    determines (see the section docstring). -/
 @[expose] def Program.builtinPrecondsAsserted (p : Program) : Bool :=
   p.decls.all fun d => match d with
     | .proc q _ => match q.body with
-      | .structured ss _ => Statements.builtinPrecondsAsserted [] ss
-      | .cfg g _ => g.blocks.all fun (_, b) => DetBlock.builtinPrecondsAsserted b
+      | .structured ss _ => Statements.builtinPrecondsAsserted q.header.typeArgs {} ss
+      | .cfg g _ => g.blocks.all fun (_, b) => DetBlock.builtinPrecondsAsserted q.header.typeArgs b
       | .abstract => true
     | _ => true
 

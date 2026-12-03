@@ -286,10 +286,10 @@ private theorem computableOp_scalar0 :
 /-- The second half of the functions of `Core.Factory`'s underlying array listed by
     hand. -/
 private def scalarFns1 : List (WFLFunc CoreLParams) :=
-  [mapSelectFunc, mapUpdateFunc, setEmptyFunc, setContainsFunc, setInsertFunc, setRemoveFunc,
-   setUnionFunc, setIntersectFunc, setDifferenceFunc, seqLengthFunc, seqEmptyFunc,
-   seqAppendFunc, seqSelectFunc, seqSelectUnsafeFunc, seqBuildFunc, seqUpdateFunc,
-   seqUpdateUnsafeFunc, seqContainsFunc, seqTakeFunc, seqTakeUnsafeFunc, seqDropFunc,
+  [mapSelectFunc, mapUpdateFunc, mapSplitFunc, mapSepConjFunc, mapSepImpFunc, setEmptyFunc,
+   setContainsFunc, setInsertFunc, setRemoveFunc, setUnionFunc, setIntersectFunc, setDifferenceFunc,
+   seqLengthFunc, seqEmptyFunc, seqAppendFunc, seqSelectFunc, seqSelectUnsafeFunc, seqBuildFunc,
+   seqUpdateFunc, seqUpdateUnsafeFunc, seqContainsFunc, seqTakeFunc, seqTakeUnsafeFunc, seqDropFunc,
    seqDropUnsafeFunc, emptyTriggersFunc, addTriggerGroupFunc, emptyTriggerGroupFunc,
    addTriggerFunc, bv8ConcatFunc, bv16ConcatFunc, bv32ConcatFunc, bv1ToUIntFunc,
    bv8ToUIntFunc, bv16ToUIntFunc, bv32ToUIntFunc, bv64ToUIntFunc, bv128ToUIntFunc,

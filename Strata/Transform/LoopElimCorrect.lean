@@ -11,6 +11,7 @@ public import Strata.DL.Imperative.Logic.TraceRelations
 import Strata.DL.Imperative.Logic.TraceRelationsProps
 import Strata.DL.Imperative.StmtSemanticsProps
 import Strata.Util.ListUtilsProps
+import Strata.Util.StringProps
 import all Strata.Transform.LoopElim
 import all Strata.Languages.Core.AbstractionMarkers
 import all Strata.DL.Imperative.Cmd
@@ -90,10 +91,10 @@ private theorem Outcome.proj_of_dom {σp : SemanticStore P} {o : Outcome P}
 private theorem arbitraryIterLabel_startsWith (n : String) :
     (s!"{Core.loopElimBlockPrefix}arbitrary_iter_facts_{n}").startsWith Core.loopElimPrefix =
       Bool.true := by
-  rw [String.startsWith_string_iff]
-  show _ <+: (Core.loopElimBlockPrefix ++ ("arbitrary_iter_facts_" ++ n)).toList
-  simp only [String.toList_append]
-  exact List.prefix_append_of_prefix (by decide)
+  show (Core.loopElimBlockPrefix ++ ("arbitrary_iter_facts_" ++ n)).startsWith
+    Core.loopElimPrefix = Bool.true
+  exact String.startsWith_append_of_startsWith _
+    (by rw [String.startsWith_string_iff]; decide)
 
 variable {F : P.Factory} {allowed : P.Factory → Prop} {df : P.Ident → Bool}
 

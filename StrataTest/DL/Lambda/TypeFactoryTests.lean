@@ -1435,7 +1435,8 @@ end DerivedNameScoping
 
 section TypeParamValidation
 
-/- Block validation rejects a type parameter that has a reserved prefix or is repeated. -/
+/- Block validation rejects a type parameter that has a reserved prefix (`reservedNamePrefixes`)
+   or is repeated. -/
 
 /-- The error text of `validateMutualBlock` on `block`, or `"accepted"`. -/
 def validateMsg (block : MutualDatatype Unit) : String :=
@@ -1462,15 +1463,17 @@ def paramTy (tyArgs : List TyIdentifier) (fieldTy : LMonoTy) : LDatatype Unit :=
 #guard_msgs in
 #eval IO.println (validateMsg [paramTy ["$__rigid_a"] (.ftvar "$__rigid_a")])
 
-/-- info: Datatype 'Pa': type parameter '$__cety_0' is a reserved name -/
+-- The prefixes of the types and type variables call elimination, procedure inlining and
+-- precondition elimination generate are not reserved: those passes avoid the program's names.
+/-- info: accepted -/
 #guard_msgs in
 #eval IO.println (validateMsg [paramTy ["$__cety_0"] (.ftvar "$__cety_0")])
 
-/-- info: Datatype 'Pa': type parameter '$__inlty_0' is a reserved name -/
+/-- info: accepted -/
 #guard_msgs in
 #eval IO.println (validateMsg [paramTy ["$__inlty_0"] (.ftvar "$__inlty_0")])
 
-/-- info: Datatype 'Pa': type parameter '$__precond_b' is a reserved name -/
+/-- info: accepted -/
 #guard_msgs in
 #eval IO.println (validateMsg [paramTy ["$__precond_b"] (.ftvar "$__precond_b")])
 

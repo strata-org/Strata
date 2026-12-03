@@ -184,7 +184,7 @@ def recordStmtsRec (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeSco
     (via `recordStmtsRec`) instead of rebuilding the program. Returns the origins in
     traversal order. -/
 def callElimOrigin' (p : Program) : CoreTransformM (List CallOrigin) := do
-  let taken := p.typeNamesWithPrefix callElimTyPrefix
+  let taken := namesWithPrefix p.internalNames callElimTyPrefix
   let takenVars := p.varNames.insertMany (p.declaredNames ++ p.funcNames)
   modify (fun σ => { σ with currentProgram := .some p })
   let mut origins : List CallOrigin := []

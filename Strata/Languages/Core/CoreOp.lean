@@ -202,11 +202,12 @@ def ReOpKind.ofString? (s : String) : Option ReOpKind := lookupKind names s
 /-! ### Map Operations -/
 
 inductive MapOpKind where
-  | Const | Select | Update
+  | Const | Select | Update | Split | SepConj | SepImp
   deriving Repr, DecidableEq, Inhabited, BEq, Hashable
 
 def MapOpKind.names : List (MapOpKind × String) :=
-  [(.Const, "mapConst"), (.Select, "select"), (.Update, "update")]
+  [(.Const, "mapConst"), (.Select, "select"), (.Update, "update"), (.Split, "Map.split"),
+   (.SepConj, "Map.sepConj"), (.SepImp, "Map.sepImp")]
 
 def MapOpKind.toString (k : MapOpKind) : String := lookupName names k
 instance : ToString MapOpKind := ⟨MapOpKind.toString⟩

@@ -334,6 +334,12 @@ abbrev Procedure := Imperative.Procedure Expression Command Procedure.Header
       | .cfg c o => .cfg c o
       | .abstract => .abstract }
 
+/-- Whether `p`'s postcondition `c` is checked: on `p`'s body, unless it is free or `p` has none.
+    An assumption of a checked postcondition after a call stands for it
+    (`MetaData.withAssumedChecks`); one of an unchecked postcondition stands for no check. -/
+@[expose] def Procedure.postconditionIsChecked (p : Procedure) (c : Procedure.Check) : Bool :=
+  !(p.body matches .abstract) && c.attr != .Free
+
 /-- The assertions of the procedure's non-free preconditions, which a caller checks. -/
 @[expose] def Procedure.preconditionAsserts (p : Procedure) : List Statement :=
   p.spec.preconditions.toList.filterMap fun (label, check) =>
@@ -407,9 +413,7 @@ def DetCFG.mapCmdsGuards (cfg : DetCFG) (fc : Command → Command)
       (lbl, { blk with
                 cmds := blk.cmds.map fc,
                 md := blk.md.mapExprs fe,
-                transfer := match blk.transfer with
-                  | .condGoto p lt lf md => .condGoto (fe p) lt lf md
-                  | .finish md => .finish md }) }
+                transfer := blk.transfer.mapGuard fe }) }
 
 def DetCFG.eraseTypes (cfg : DetCFG) : DetCFG :=
   DetCFG.mapCmdsGuards cfg Command.eraseTypes (·.eraseTypes)

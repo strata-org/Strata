@@ -25,6 +25,22 @@ fails, or prints `SKIP` and exits 0 when `CBMC_TESTS_SKIP_IF_MISSING=1`.
   `patches/*.patch` provide the inputs needed to build CBMC from source without
   duplicating the version or patch list in the workflow.
 
+## What the suites prove
+
+- `StrataLaurel/Tests/CBMC/run_laurel_cbmc_tests.sh` uses the inlining route,
+  runs `symtab2gb`, `goto-cc`, `goto-instrument` and CBMC, and checks every
+  listed property verdict. Its passing cases are solver results.
+- `GOTO/test_property_summary_e2e.sh`, `GOTO/test_structs_globals_e2e.sh` and
+  the ordinary string cases also require concrete CBMC verdicts.
+- `contracts/test_contracts_e2e.sh` exercises the all-procedures
+  `laurelAnalyzeToGoto` route. By default it is a structural GOTO test only;
+  its DFCC and CBMC checks are explicitly skipped because CBMC 6.11 aborts on
+  the generated mathematical-function symbols.
+- The `frame_*_writer.lr.st` cases in the string suite are translation-policy
+  tests only. They require the unsupported-`Field` warning and GOTO JSON, but
+  they do not claim a CBMC verdict. The full all-procedures façade is blocked
+  independently of that quantifier by the mathematical-function-symbol abort.
+
 ## CBMC version and patches
 
 `patches/` describes the CBMC version and source changes required by the tests:
@@ -53,6 +69,45 @@ tests must move to the new version in the same change, since the version check
 fails them otherwise; environments that run them as optional tests skip until
 they are updated.
 
+## Upstream compatibility probes
+
+`strings/CBMC9138Probe.lean` deliberately serializes direct assignments headed
+by the value-returning string concat, substring and replace built-ins, bypassing
+Strata's production `lowerStringAssigns` pass. `test_string_ops_e2e.sh` runs
+stock CBMC 6.11 on that program with `--program-only` and requires the known
+invariant failure from [diffblue/cbmc#9138](https://github.com/diffblue/cbmc/pull/9138).
+This is a capability check, not a verification verdict.
+
+If the probe starts succeeding, the suite fails intentionally. That means the
+configured CBMC includes the upstream fix, and the follow-up is to remove
+`LowerStringAssigns.lean` and its `Context.toJson` call, update the lowering
+shape guards, and turn the capability probe into an ordinary positive test.
+The `Str.Contains` and `Str.IndexOf` rejections, string-constant checks,
+quantifier policy and contract metadata checks are independent of #9138.
+
+## Rejected inputs
+
+The files under `strings/tests/reject/` check that unsupported operations and
+string values fail with the known-limitation exit code 4 before CBMC runs.
+Malformed or ill-typed source remains a user error (code 1), while unexpected
+translation or serialization failures use the internal-error code 3. The suite
+pins the user-error distinction with an unresolved `exit` target. The
+rejected-input fixtures cover literal and symbolic `Str.Contains`, non-ASCII
+constants including one in
+an unread local initializer, raw `\u` sequences, covers that reach uninterpreted
+string operators, `Re.Loop` bounds outside the configured solver's range,
+lone-surrogate constants, and the direct `coreToGoto` route's structured-loop
+limitation.
+Direct Lean guards also cover `Str.IndexOf`, Core's outside-alphabet sentinel,
+unsupported universal and existential quantifier binders, cover procedures that
+must keep every axiom, and the same constant checks on both expression-translation
+routes. Rejection is deliberately syntactic and fail-closed: an unread local or
+an axiom retained for a cover is still translated and therefore still checked.
+The suite also checks that generated Laurel frame helpers with an unsupported
+universal `Field` binder stay uninterpreted with a warning on assertion-only
+routes, and that `--apply-loop-contracts` receives a scalar string decreases
+measure as one tuple component and produces the expected verdicts.
+
 ## Skipped checks
 
 Known gaps on CBMC 6.11.0 that no suite covers:
@@ -63,15 +118,12 @@ Known gaps on CBMC 6.11.0 that no suite covers:
   spurious successes. No suite asserts a quantified property.
 - Bounds checks on integer-indexed arrays: no suite exercises array indexing,
   so CBMC 6.11.0's behaviour there is untested.
-- `test_strings.lr.st` has no expectations in
-  `StrataLaurel/Tests/CBMC/tests/cbmc_expected.txt`, so the runner skips it.
-  CBMC 6.11 does not know the string operation names Strata emits
-  (`Str.Concat`, ...). Requires Strata to emit CBMC's `cprover_string_*` names
-  and CBMC to include https://github.com/diffblue/cbmc/pull/9138.
-- `contracts/test_contracts_e2e.sh` runs its `goto-instrument --dfcc` and
-  `cbmc` checks only with `CBMC_CONTRACTS_RUN_DFCC=1`; by default it checks
-  GOTO structure, not verification verdicts. `laurelAnalyzeToGoto` emits GOTO
-  bodies for the generated `$pre`/`$post` functions while typing their symbols
-  `mathematical_function`; `cbmc` and `goto-instrument --dfcc` abort on them
-  with `to_code_type` during function-pointer removal. The fix belongs in
+- `contracts/test_contracts_e2e.sh` runs its general `goto-instrument --dfcc`
+  and `cbmc` checks only with `CBMC_CONTRACTS_RUN_DFCC=1`; by default it checks
+  GOTO structure, not verification verdicts. The string suite separately runs
+  one `--apply-loop-contracts` decreases probe on every invocation.
+  `laurelAnalyzeToGoto` emits GOTO bodies for the generated `$pre`/`$post`
+  functions while typing their symbols `mathematical_function`; `cbmc` and
+  `goto-instrument --dfcc` abort on them with `to_code_type` during
+  function-pointer removal. The fix belongs in
   `Strata/Backends/CBMC/GOTO/CoreToGOTOPipeline.lean`.

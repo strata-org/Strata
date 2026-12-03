@@ -514,17 +514,29 @@ private def ExampleLoopMeasure : List (Imperative.Stmt LExprTP (Imperative.Cmd L
      []
      {}]
 
-/-- info: ok: () -/
-#guard_msgs in
-#eval do
-  let ans ← Imperative.Stmts.toGotoTransform Lambda.TEnv.default "testMeas" ExampleLoopMeasure
-  let backGotos := ans.instructions.toList.filter (fun (i : CProverGOTO.Instruction) =>
-    i.type == CProverGOTO.InstructionType.GOTO && i.target == some 2)
-  assert! backGotos.length == 1
-  let inv := backGotos[0]!.guard.getNamedField "#spec_loop_invariant"
-  assert! inv.isSome
-  let dec := backGotos[0]!.guard.getNamedField "#spec_decreases"
-  assert! dec.isSome
+#guard
+  match Imperative.Stmts.toGotoTransform Lambda.TEnv.default "testMeas" ExampleLoopMeasure with
+  | .error _ => false
+  | .ok ans =>
+    let backGotos := ans.instructions.toList.filter (fun (i : CProverGOTO.Instruction) =>
+      i.type == CProverGOTO.InstructionType.GOTO && i.target == some 2)
+    match backGotos with
+    | backGoto :: [] =>
+      let invariant := backGoto.guard.getNamedField "#spec_loop_invariant"
+      let decreases := backGoto.guard.getNamedField "#spec_decreases"
+      let measureShape := match decreases with
+        | some dec =>
+          dec.id == CProverGOTO.Expr.Identifier.multiary .Tuple &&
+            dec.type == .Empty &&
+            match dec.operands with
+            | operand :: [] =>
+              operand.id == CProverGOTO.Expr.Identifier.nullary
+                (.symbol "i") &&
+                operand.type == .Integer && operand.operands.isEmpty
+            | _ => false
+        | none => false
+      invariant.isSome && measureShape
+    | _ => false
 
 -------------------------------------------------------------------------------
 

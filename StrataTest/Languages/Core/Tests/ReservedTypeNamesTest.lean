@@ -48,14 +48,18 @@ namespace Strata.ReservedTypeNamesTest
 open Core.ReservedTypeNamesTest (funcSig printChecked)
 open Core.TestUtil (coreVerdict firstLineOf)
 
-/-! The prefixes the Core passes generate are copied into `Lambda.reservedNamePrefixes`,
-which cannot import those passes; these checks keep the copies in sync. -/
+/-! `Core.abstractTyPrefix` is copied into `Lambda.reservedNamePrefixes`, which cannot import
+the pass that defines it; this check keeps the copy in sync. -/
 
-#guard Lambda.reservedNamePrefixes.contains Core.CallElim.callElimTyPrefix
-#guard Lambda.reservedNamePrefixes.contains Core.ProcedureInlining.inlineTyPrefix
-#guard Lambda.reservedNamePrefixes.contains Core.TermCheck.termTyVarPrefix
-#guard Lambda.reservedNamePrefixes.contains Core.GenOpaqueTypeParams.freeTyPrefix
 #guard Lambda.reservedNamePrefixes.contains Core.abstractTyPrefix
+
+-- These prefixes are not reserved: the passes that generate them name their types and type
+-- variables apart from the program's names, type parameters included.
+#guard !Lambda.reservedNamePrefixes.contains Core.CallElim.callElimTyPrefix
+#guard !Lambda.reservedNamePrefixes.contains Core.ProcedureInlining.inlineTyPrefix
+#guard !Lambda.reservedNamePrefixes.contains Core.GenOpaqueTypeParams.freeTyPrefix
+#guard !Lambda.reservedNamePrefixes.contains Core.TermCheck.termTyVarPrefix
+#guard !Lambda.reservedNamePrefixes.contains Lambda.precondTyVarPrefix
 
 /-! A declared type named like the opaque type that closes a lemma's free type
 variable must not be taken for it: the axiom makes that type a singleton, under
@@ -906,6 +910,52 @@ def rigidNamesOfP (C : Core.Expression.TyContext) (typeArgs : List String)
 #eval rigidNamesOfP Core.initTyContext ["a"]
   (Lambda.TEnv.default.updateContext { Lambda.TEnv.default.context with
     aliases := [{ name := "S", typeArgs := [], type := rigidPA }] })
+
+/-! A call that does not determine a callee type parameter gets a fresh opaque type in a program
+that was not type-checked (type checking rejects such a call). The opaque types of call
+elimination and procedure inlining skip the caller's type parameter named like the first of
+them: the prefixes are not reserved, and the passes name their types apart from every name of
+the program, type parameters included. -/
+
+/-- `Q<t>` called from `P<$__cety_0>`; the call determines no `t`. -/
+def undeterminedCallCety :=
+#strata
+program Core;
+procedure Q<t>(out y : int) { y := 1; };
+procedure P<$__cety_0>(x : $__cety_0, out r : int) { call Q(out r); };
+#end
+
+/-- `Q<t>` called from `P<$__inlty_0>`; the call determines no `t`. -/
+def undeterminedCallInlty :=
+#strata
+program Core;
+procedure Q<t>(out y : int) { y := 1; };
+procedure P<$__inlty_0>(x : $__inlty_0, out r : int) { call Q(out r); };
+#end
+
+/-- The warnings and the type declarations after the phases `phases` on `p`. -/
+def printTypeDecls (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  match ← (Core.runTransforms p phases).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"types: {p'.decls.filterMap fun d => match d with
+      | .type t _ => some (t.names.map (·.name)) | _ => none}"
+
+/--
+info: [warning] callElim: the program uses names starting with '$__cety', which overlaps the prefixes '$__cety' this pass generates; it checks its generated names against the program's (slower).
+types: [[$__cety_1]]
+-/
+#guard_msgs in
+#eval printTypeDecls [Core.callElimPipelinePhase] (Core.getProgram undeterminedCallCety).fst
+
+/--
+info: [warning] inlineProcedures: the program uses names starting with '$__inlty', which overlaps the prefixes '$__inlty' this pass generates; it checks its generated names against the program's (slower).
+types: [[$__inlty_1]]
+-/
+#guard_msgs in
+#eval printTypeDecls [Core.procedureInliningPipelinePhase {}]
+  (Core.getProgram undeterminedCallInlty).fst
 
 end Strata.ReservedTypeNamesTest
 

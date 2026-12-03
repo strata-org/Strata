@@ -1538,4 +1538,29 @@ heap API: [call op(c, inout $heap);]
 #guard_msgs in
 #eval opCalls heapOpenProgram
 
+/-- Type-check `p` as a Cortex program, without lowering it to Core. Print which step rejected
+`p`, or that the type check passed. -/
+meta def cortexTypeCheck (p : Wire.Program) : IO Unit :=
+  match Cortex.typeCheckWire p with
+  | .error e => IO.println e
+  | .ok () => IO.println "Cortex type checking succeeded."
+
+/--
+info: Cortex type checking succeeded.
+-/
+#guard_msgs in
+#eval cortexTypeCheck program
+
+/--
+info: Cortex type checking failed: procedure branchOnInt: expression 1 has type int, expected bool: Impossible to unify int with bool.
+-/
+#guard_msgs in
+#eval cortexTypeCheck branchesOnInt
+
+/--
+info: invalid Cortex program: 'caller': call to 'add' passes 1 arguments, but it takes 2
+-/
+#guard_msgs in
+#eval cortexTypeCheck (arityCaller ["z"] [.int 1])
+
 end Cortex.WireTest

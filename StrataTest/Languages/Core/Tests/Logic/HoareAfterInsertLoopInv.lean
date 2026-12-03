@@ -158,6 +158,17 @@ private abbrev mId : Core.Expression.Ident :=
 /-- The metadata of the invariant's checks. -/
 private abbrev imd : MetaData Core.Expression := parts.md1.invariantMd 0
 
+/-- The metadata of the invariant's assumption before the loop: the invariant's, naming its entry
+    check. -/
+private abbrev entryAmd : MetaData Core.Expression :=
+  imd.withAssumedChecks [AssumedCheck.of "insertLoopInvAssert_entry_invariant_loop_0_0" imd]
+
+/-- The metadata of the invariant's assumptions at the start of an iteration and after the loop:
+    the invariant's, naming its entry and maintenance checks. -/
+private abbrev iterAmd : MetaData Core.Expression :=
+  imd.withAssumedChecks [AssumedCheck.of "insertLoopInvAssert_entry_invariant_loop_0_0" imd,
+    AssumedCheck.of "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0" imd]
+
 /-- The non-negativity check of the measure snapshot. -/
 private abbrev lbExpr : Core.Expression.Expr :=
   InsertLoopInvAsserts.lbExpr (P := Core.Expression) "loop_0"
@@ -168,7 +179,7 @@ private abbrev decExpr : Core.Expression.Expr :=
 
 /-- The body of the checked loop. -/
 private def tgtBody : Core.Statements :=
-  [.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_invariant_loop_0_0" parts.inv imd)] ++
+  [.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_invariant_loop_0_0" parts.inv iterAmd)] ++
   ([.cmd (HasInit.init mId HasInt.intTy (.det parts.measure) parts.md1)] ++
   ([.cmd (HasPassiveCmds.assert "insertLoopInvAssert_measure_lb_loop_0" lbExpr parts.md1)] ++
   ([countSet] ++
@@ -180,15 +191,17 @@ private def tgtBody : Core.Statements :=
 /-- The statements after `y := 0` of the checked body. -/
 private def tgtLoop : Core.Statements :=
   [.cmd (HasPassiveCmds.assert "insertLoopInvAssert_entry_invariant_loop_0_0" parts.inv imd)] ++
-  ([.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_entry_invariant_loop_0_0" parts.inv imd)] ++
+  ([.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_entry_invariant_loop_0_0" parts.inv
+      entryAmd)] ++
   ([.loop (.det parts.guard) none [] tgtBody parts.md1] ++
-  ([.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_exit_invariant_loop_0_0" parts.inv imd)] ++
+  ([.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_exit_invariant_loop_0_0" parts.inv
+      iterAmd)] ++
   [.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_exit_not_guard_loop_0"
       (HasBoolOps.not parts.guard) parts.md1)])))
 
 /-- The run of the Core pass on the program, from the empty transformation state. -/
 private def countRun :=
-  Core.insertLoopInvariantAsserts countPgmAST Core.Transform.CoreTransformState.emp
+  Core.insertLoopInvariantAsserts countPgmAST {} Core.Transform.CoreTransformState.emp
 
 /-- The program the Core pass returns. -/
 private def countOut : Core.Program := match countRun.1 with

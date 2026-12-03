@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.PipelinePhase
+import Strata.Languages.Core.Verifier
 import Strata.Transform.ProcedureInlining
 
 public section
@@ -78,7 +79,13 @@ private def determineProceduresToVerify
   entries ++ (opaqueUserProcsWithBody coreProgram userProcNames).filter (!entrySet.contains ·)
 
 /-- Choose the entry procedures to verify and build the corresponding inline
-    phases for bug-finding mode. Returns `(proceduresToVerify, inlinePhases)`. -/
+    phases for bug-finding mode. Returns `(proceduresToVerify, inlinePhases)`.
+
+    The inline phase carries the direct counterexample back-link
+    (`withDirectCexLink`), as `passInlineAll` and `passInlineMatching` do, so a
+    pipeline containing it lifts the counterexamples of the obligations it
+    leaves in place instead of reporting them as unknown under
+    `CELMode.gating`. -/
 def chooseEntryProceduresAndBuildInlinePhases
     (coreProgram : Program) (userProcNames : List String)
     (entryPoint : EntryPoint)
@@ -86,11 +93,11 @@ def chooseEntryProceduresAndBuildInlinePhases
   let proceduresToVerify := determineProceduresToVerify coreProgram userProcNames entryPoint
   let entrySet := Std.HashSet.ofList proceduresToVerify
   let inlinePhases : PipelinePhase :=
-    procedureInliningPipelinePhase
+    withDirectCexLink (procedureInliningPipelinePhase
       { doInline := fun caller callee a =>
           (match caller with | some c => entrySet.contains c | none => false)
           && doInlineNonRecursive callee a
-        maxIters := some 10 }
+        maxIters := some 10 })
   (proceduresToVerify, inlinePhases)
 
 end Core

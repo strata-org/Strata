@@ -131,6 +131,29 @@ private def decodeTerm (s : String) : IO (Except String Strata.SMT.Term) := do
 /-- info: Except.ok (Strata.SMT.Term.prim (Strata.SMT.TermPrim.bitvec 0x0000000000000000#64)) -/
 #guard_msgs in #eval decodeTerm "(_ bv0 64)"
 
+/-! ## Tests for folding the solver's unary `-` into a literal -/
+
+-- A negative integer arrives as an application of `-`; it decodes to a literal.
+/-- info: Except.ok (Strata.SMT.Term.prim (Strata.SMT.TermPrim.int (-5))) -/
+#guard_msgs in #eval decodeTerm "(- 5)"
+
+/-- info: Except.ok (Strata.SMT.Term.prim (Strata.SMT.TermPrim.int 0)) -/
+#guard_msgs in #eval decodeTerm "(- 0)"
+
+-- A `-` over a non-literal keeps the application form.
+/--
+info: Except.ok (Strata.SMT.Term.app
+  (Strata.SMT.Op.core
+    (Strata.SMT.Op.Core.uf { id := "-", args := [], out := Strata.SMT.TermType.constr "_placeholder" [] }))
+  [Strata.SMT.Term.app
+     (Strata.SMT.Op.core
+       (Strata.SMT.Op.Core.uf { id := "f", args := [], out := Strata.SMT.TermType.constr "_placeholder" [] }))
+     [Strata.SMT.Term.prim (Strata.SMT.TermPrim.int 1)]
+     (Strata.SMT.TermType.constr "_placeholder" [])]
+  (Strata.SMT.TermType.constr "_placeholder" []))
+-/
+#guard_msgs in #eval decodeTerm "(- (f 1))"
+
 end Strata.SMTResponseDDM
 
 end

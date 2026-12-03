@@ -425,7 +425,7 @@ def callElimCutHandler (π : String → Option Procedure) (target : AssertId Exp
       | some p =>
         if p.body.isOpaque then .step else
         match replayRun (callElimEntry procName p fuel env args md)
-            { oracleConfig := .strict } st with
+            { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
         | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
         | (.ok (), st') =>
           if targetFired target fuel st' then .fire st'

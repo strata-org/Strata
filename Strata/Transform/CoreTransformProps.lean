@@ -24,7 +24,9 @@ proof.
 `Core.Transform.recordIdentPrefixes_run` and `Core.Transform.withClaimedPrefixes_run` reduce a
 successful run of a pass that records or claims name prefixes to a run of the pass itself, with
 the same declarations; `Core.Transform.recordIdentPrefixes_run_of_run` goes the other way.
-Pipeline-phase correctness proofs use them. -/
+`Core.Transform.Post.recordIdentPrefixes` and `Core.Transform.Post.withClaimedPrefixes` carry a
+property of the output program through recording, when recording keeps it. Pipeline-phase
+correctness proofs use them. -/
 
 
 namespace Imperative
@@ -79,8 +81,8 @@ The theorems are generic in the prefix string; call elimination and procedure
 inlining instantiate it with `Core.CallElim.callElimTyPrefix` and
 `Core.ProcedureInlining.inlineTyPrefix`.
 The counter does not ingest existing program identifiers, so both passes give the
-generator the program's type names that start with the prefix, and a drawn name
-among them is drawn again.
+generator the program's internal names that start with the prefix, type parameters and type
+variables included (`Program.takenWithPrefix`), and a drawn name among them is drawn again.
 -/
 
 
@@ -1039,16 +1041,15 @@ theorem recordIdentPrefixes_run_of_run {pfxs : List String} {p : Program}
   simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure, StateT.bind,
     ExceptT.bindCont, StateT.pure, h]
 
-/-- A successful run of `withClaimedPrefixes` is a run of `t` at whether the prefixes `pfxs` are
-    free among the prefixes `known` it read (the recorded ones of `p` when the state trusts them,
-    `Program.knownIdentPrefixes`, or those collected from `p`), from a state that may hold one
-    more warning, with the same declarations. -/
+/-- A successful run of `withClaimedPrefixes` is a run of `t` at its answer to whether the
+    prefixes `pfxs` are free, recording the prefixes `known` it read (the recorded ones of `p`
+    when the state trusts them, `Program.knownIdentPrefixes`, or those collected from `p`), from
+    a state that may hold one more warning, with the same declarations. -/
 theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Program}
     {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
     {s s' : CoreTransformState} {changed : Bool} {out : Program}
     (h : (withClaimedPrefixes pass pfxs p t recorded).run s = (.ok (changed, out), s')) :
-    ∃ known s₀ out₀,
-      (t (Strata.Name.prefixesFree known pfxs)).run s₀ = (.ok (changed, out₀), s') ∧
+    ∃ known free s₀ out₀, (t free).run s₀ = (.ok (changed, out₀), s') ∧
       out = out₀.addIdentPrefixes (known ++ recorded changed out₀) := by
   unfold withClaimedPrefixes at h
   simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure,
@@ -1056,12 +1057,12 @@ theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Progra
       MonadStateOf.get, StateT.get, ExceptT.lift, liftM, monadLift,
       modify, modifyGet, MonadStateOf.modifyGet,
       MonadLift.monadLift, Functor.map, StateT.map] at h
-  generalize (if s.identPrefixesTrusted = true then p.knownIdentPrefixes
-    else p.collectIdentPrefixes) = known at h
-  refine ⟨known, ?_⟩
-  cases hfree : Strata.Name.prefixesFree known pfxs <;>
-    simp only [hfree, ↓reduceIte, Bool.false_eq_true, StateT.bind, StateT.map, StateT.modifyGet,
-      ExceptT.bindCont, pure_bind] at h
+  generalize claimedPrefixesCheck s.identPrefixesTrusted p pfxs = kf at h
+  obtain ⟨known, free⟩ := kf
+  refine ⟨known, free, ?_⟩
+  cases free <;>
+    simp only [↓reduceIte, Bool.false_eq_true, StateT.bind,
+      StateT.map, StateT.modifyGet, ExceptT.bindCont, pure_bind] at h
   · generalize hr : t false _ = r at h
     obtain ⟨_ | ⟨c, o⟩, σ⟩ := r
     · cases h
@@ -1072,6 +1073,18 @@ theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Progra
     · cases h
     · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
       exact ⟨_, o, hr, rfl⟩
+
+/-- A property of the output program that holds after every run of `t`, whichever way it is told
+    the prefixes are, holds after every run of `withClaimedPrefixes`, when recording prefixes
+    keeps it. -/
+theorem Post.withClaimedPrefixes {pass : String} {pfxs : List String} {p : Program}
+    {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
+    {Q : Program → Prop} (h : ∀ b, Post (t b) fun r => Q r.2)
+    (hQ : ∀ q pfxs, Q q → Q (q.addIdentPrefixes pfxs)) :
+    Post (Transform.withClaimedPrefixes pass pfxs p t recorded) fun r => Q r.2 :=
+  fun _ _ _ hr => by
+    obtain ⟨_, _, _, _, ht, hout⟩ := withClaimedPrefixes_run (s := _) (s' := _) hr
+    exact hout ▸ hQ _ _ (h _ _ _ _ ht)
 
 end Transform
 

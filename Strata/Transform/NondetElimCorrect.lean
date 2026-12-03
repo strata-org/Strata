@@ -59,9 +59,9 @@ type) in `NondetElimProps`; the corollary below specialises them. -/
 /-- `nondetElim` removes nondeterministic loops, so its output satisfies
 `containsNondetLoop = false` (via the `noNondetGuards` postcondition). -/
 theorem nondetElim_containsNondetLoop {P : PureExpr} [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
-    (ss : List (Stmt P (Cmd P))) :
-    Block.containsNondetLoop (Block.nondetElim ss) = false :=
-  Block.not_containsNondetLoop_of_noNondetGuards _ (nondetElim_noNondetGuards ss)
+    (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
+    Block.containsNondetLoop (Block.nondetElim ss start) = false :=
+  Block.not_containsNondetLoop_of_noNondetGuards _ (nondetElim_noNondetGuards ss start)
 
 /-! ### `initVars` classification of the `nondetElim` output
 
@@ -432,17 +432,17 @@ theorem Block.nondetElim_initsUndefinedAndInhabited
     (ss : List (Stmt P (Cmd P))) (ρ : Env P)
     (hdefs : ∀ x ∈ Block.initVars ss, ρ.store x = none)
     (hgens : Env.varsUndefined (P := P) NondetElim.isGeneratedName ρ)
-    (hinhab : Block.InitTypesInhabited (P := P) ρ.factory ss) :
-    (∀ x ∈ Block.initVars (Block.nondetElim ss), ρ.store x = none)
-    ∧ Block.InitTypesInhabited (P := P) ρ.factory (Block.nondetElim ss) := by
+    (hinhab : Block.InitTypesInhabited (P := P) ρ.factory ss) (start : Nat := 0) :
+    (∀ x ∈ Block.initVars (Block.nondetElim ss start), ρ.store x = none)
+    ∧ Block.InitTypesInhabited (P := P) ρ.factory (Block.nondetElim ss start) := by
   constructor
   · intro x hx
-    rcases Block.nondetElimM_initVars_classified ss StringGenState.emp x hx with
+    rcases Block.nondetElimM_initVars_classified ss (NondetElim.startState start) x hx with
       hsource | ⟨name, rfl, hname⟩
     · exact hdefs x hsource
     · exact Env.varsUndefined_apply hgens name hname
   · intro ty hty
-    rcases Block.nondetElimM_initTypes_classified ss StringGenState.emp ty hty with
+    rcases Block.nondetElimM_initTypes_classified ss (NondetElim.startState start) ty hty with
       hsource | rfl
     · exact hinhab ty hsource
     · exact ⟨HasBool.ttVal ρ.factory, (HasBool.boolIsValOfTy ρ.factory).1⟩
@@ -521,9 +521,9 @@ end
 /-- `Block.nondetElim` preserves exit coverage (top-level wrapper). -/
 theorem Block.nondetElim_exitsCoveredByBlocks
     (ss : List (Stmt P (Cmd P)))
-    (h : Block.exitsCoveredByBlocks [] ss) :
-    Block.exitsCoveredByBlocks [] (Block.nondetElim ss) :=
-  Block.nondetElimM_exitsCoveredByBlocks [] ss StringGenState.emp h
+    (h : Block.exitsCoveredByBlocks [] ss) (start : Nat := 0) :
+    Block.exitsCoveredByBlocks [] (Block.nondetElim ss start) :=
+  Block.nondetElimM_exitsCoveredByBlocks [] ss (NondetElim.startState start) h
 
 end NondetElimCoverage
 
@@ -616,8 +616,8 @@ end
 
 /-- Pure-wrapper corollary: `Block.nondetElim` preserves `getBlockLabels`. -/
 theorem Block.nondetElim_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (ss : List (Stmt P (Cmd P))) :
-    Block.getBlockLabels (Block.nondetElim ss) = Block.getBlockLabels ss := by
+    (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
+    Block.getBlockLabels (Block.nondetElim ss start) = Block.getBlockLabels ss := by
   rw [Block.nondetElim, Block.nondetElimM_getBlockLabels]
 
 mutual
@@ -660,8 +660,8 @@ end
 
 /-- Pure-wrapper corollary: `Block.nondetElim` keeps the `exit` targets. -/
 theorem Block.nondetElim_labels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (ss : List (Stmt P (Cmd P))) :
-    Block.labels (Block.nondetElim ss) = Block.labels ss := by
+    (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
+    Block.labels (Block.nondetElim ss start) = Block.labels ss := by
   rw [Block.nondetElim, Block.nondetElimM_labels]
 
 mutual
@@ -704,8 +704,8 @@ end
 
 /-- Pure-wrapper corollary: `Block.nondetElim` keeps the loop measures. -/
 theorem Block.nondetElim_measures {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (ss : List (Stmt P (Cmd P))) :
-    Block.measures (Block.nondetElim ss) = Block.measures ss := by
+    (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
+    Block.measures (Block.nondetElim ss start) = Block.measures ss := by
   rw [Block.nondetElim, Block.nondetElimM_measures]
 
 /-! ## `nondetElim` per-pass event-trace overapproximation instance
@@ -2290,7 +2290,7 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
     [HasSubstFvar P]
     (params : InitEnvWFParams P)
     (hprefixes : prefixesDisjoint params.prefixIdents
-      NondetElim.isGeneratedName) :
+      NondetElim.isGeneratedName) {start : Nat} :
     Specification.Transform.OverapproximatesTracesUptoWhen
       (Trace.WithWF (P := P) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))
       (fun x y => x = y)
@@ -2299,7 +2299,7 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
         BlockInitEnvWF)
       (EventLang.imperativeBlockE P (Cmd P) (EvalCmdE P)
         BlockInitEnvWF)
-      (fun ss => some (Block.nondetElim ss))
+      (fun ss => some (Block.nondetElim ss start))
       (fun ss => SrcNoGenWrites NondetElim.isGeneratedName ss
         ∧ Block.exprsShapeFree NondetElim.isGeneratedName ss)
       (params.extend NondetElim.prefixesReserved) params := by
@@ -2326,12 +2326,13 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
         simp [InitEnvWFParams.extend, NondetElim.prefixesReserved],
         String.HasGenPrefix.bare_isPrefixOf
           (StringGenState.gen_hasGenPrefix NondetElim.prefixLoop state)⟩
-  have hleaf : NdLeaf StringGenState.emp ρ₀ ρ₀ :=
+  have hleaf : NdLeaf (NondetElim.startState start) ρ₀ ρ₀ :=
     ⟨Env.ExtendsWith.refl _ _, hsrc,
       fun s hs _ => hsrc (HasIdent.ident (P := P) s) ⟨s, hs, rfl⟩,
       fun x v hx hv => by rw [hsrc x hx] at hv; cases hv⟩
-  obtain ⟨σe, hsim₀⟩ : ∃ σe, NdSim none σe (.stmts ss ρ₀) (.stmts (Block.nondetElim ss) ρ₀) :=
-    ⟨_, NdSim.stmts_none StringGenState.wf_emp hleaf hng hread⟩
+  obtain ⟨σe, hsim₀⟩ :
+      ∃ σe, NdSim none σe (.stmts ss ρ₀) (.stmts (Block.nondetElim ss start) ρ₀) :=
+    ⟨_, NdSim.stmts_none (NondetElim.startState_wf start) hleaf hng hread⟩
   have hvar : WellFormedSemanticEvalVar (Config.stmts ss ρ₀).getEnv.factory := hwf.var
   have hmono : WellFormedSemanticEvalMono (Config.stmts ss ρ₀).getEnv.factory := hwf.mono
   have hcongr : WellFormedSemanticEvalExprCongr (Config.stmts ss ρ₀).getEnv.factory :=
@@ -2352,16 +2353,16 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
       hstoreWF hwf.val hwf.val hvar hmono hrun
     cases hsim with
     | exiting hl => exact ⟨_, tr', hrun', hl.ext, htr⟩
-  · change BlockInitEnvWF params (Block.nondetElim ss) ρ₀
+  · change BlockInitEnvWF params (Block.nondetElim ss start) ρ₀
     have hinits := Block.nondetElim_initsUndefinedAndInhabited ss ρ₀
       (fun ident hident =>
         Option.isNone_iff_eq_none.mp (hwf.defsUndefined ident hident))
-      hsrc hwf.initTypesInhabited
+      hsrc hwf.initTypesInhabited start
     have hdu := Block.nondetElim_defUseWellFormed ss
       (fun ident => (ρ₀.store ident).isSome)
       params.declaredFuncs params.declaredFuncs
       (fun name hname => by rw [hsrc _ ⟨name, hname, rfl⟩]; rfl)
-      (fun _ h => h) hwf.defUseOk hng
+      (fun _ h => h) hwf.defUseOk hng start
     exact
       { toWellFormedSemanticEval := hwf.toWellFormedSemanticEval
         storeWellDefined := hwf.storeWellDefined
@@ -2373,7 +2374,7 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
         definedVarsNotReserved := by
           intro ident hident name heq pfx hpfx
           rcases Block.nondetElimM_initVars_classified
-              ss StringGenState.emp ident hident with
+              ss (NondetElim.startState start) ident hident with
             hsource | ⟨generated, hgeneratedIdent, hgenerated⟩
           · exact hwf.definedVarsNotReserved ident hsource name heq pfx
               (by simp [InitEnvWFParams.extend, hpfx])
@@ -2385,12 +2386,12 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
           exact hwf.reservedFresh ident hdefined name heq pfx
             (by simp [InitEnvWFParams.extend, hpfx])
         exitsNotReserved := fun l hl =>
-          hwf.exitsNotReserved l (by rwa [Block.nondetElim_labels] at hl)
+          hwf.exitsNotReserved l (by rwa [Block.nondetElim_labels ss start] at hl)
         defUseOk := hdu
         initTypesInhabited := hinits.2
         fvarTypesOk := by
           obtain ⟨Γ, hσ, hw⟩ := hwf.fvarTypesOk
-          have hout := Block.nondetElimM_fvarTypes ss StringGenState.emp Γ Γ
+          have hout := Block.nondetElimM_fvarTypes ss (NondetElim.startState start) Γ Γ
             (fun _ _ => rfl) (fun y hy ⟨name, hname, heq⟩ => hread name hname (heq ▸ hy))
             hw [] fun _ => trivial
           rw [List.append_nil] at hout

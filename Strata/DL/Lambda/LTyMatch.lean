@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Lambda.LTyUnify
+import Strata.Util.Name
 
 /-! ## One-way type matching
 
@@ -55,11 +56,14 @@ def LMonoTys.matchKnown? (params : List TyIdentifier) (pairs : List (LMonoTy × 
     | none => some S
 
 /-- `σ` extended to map each unbound `i`-th type variable of `params` to the type variable
-    `pfx ++ toString i`. -/
-def SubstOne.completeParams (params : List TyIdentifier) (pfx : String) (σ : SubstOne) :
-    SubstOne :=
+    `pfx ++ toString i`, or, if that is in `taken`, to the first `pfx ++ toString i ++ "_k"` that is
+    not (`Strata.Name.freshName`). The names for different `i` differ, since the character after
+    the number is not a digit. -/
+def SubstOne.completeParams (params : List TyIdentifier) (pfx : String) (σ : SubstOne)
+    (taken : Std.HashSet String := {}) : SubstOne :=
   params.zipIdx.foldl (init := σ) fun S (p, i) =>
-    if (S.find? p).isSome then S else S.insert p (.ftvar (pfx ++ toString i))
+    if (S.find? p).isSome then S
+    else S.insert p (.ftvar (Strata.Name.freshName taken (pfx ++ toString i)))
 
 end -- public section
 

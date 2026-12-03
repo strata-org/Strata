@@ -96,7 +96,7 @@ def addPathCondition (E : Env) (p : PathCondition Expression) : Env :=
   | entry :: prest =>
     let uniqueLabel := generateUniqueLabel E.pathConditions entry.name
     let entry' := match entry with
-      | .assumption _ e => .assumption uniqueLabel e
+      | .assumption _ e md => .assumption uniqueLabel e md
       | other => other
     let new_path_conditions := E.pathConditions.prepend entry'
     let E := { E with pathConditions := new_path_conditions }

@@ -64,24 +64,37 @@ list keeps covering the program's names through the pipeline (a test runs the sh
 and random programs through each pipeline and checks this after every phase).
 
 A transform that already generates names avoiding the program's, such as call elimination,
-procedure inlining, `genOpaqueTypeParams` and lambda lifting, compares its prefixes with the
-recorded ones first:
+procedure inlining, `genOpaqueTypeParams`, lambda lifting, termination checking (for the type
+variables of its lemmas), precondition elimination (for the type variables of its instantiated
+preconditions), nondeterminism elimination, common subexpression elimination, loop elimination
+and the insertion of loop invariant checks, compares its prefixes with the recorded ones first:
 
 * When no recorded prefix is a prefix of one of the transform's prefixes, or the other way
   round, the program has no name starting with the transform's prefix, and the transform skips
   collecting the program's names. This is the fast path.
 * Otherwise the transform prints one warning per run naming the conflicting prefixes and avoids
-  the program's names. Procedure inlining and lambda lifting skip the numbers whose names the
+  the program's names. The transforms that number their names skip the numbers whose names the
   program has: with `$__inline1_x` in the program, the first inlined call's variables are named
-  `$__inline2_…`.
+  `$__inline2_…`; with `$__cse.0`, common subexpression elimination starts at `$__cse.1`.
 
-The other transforms that generate `$__` names only record their prefixes. Some are protected
+The correctness proofs of nondeterminism elimination, common subexpression elimination, loop
+elimination and the insertion of loop invariant checks hold whichever numbers the pass starts
+from or avoids, but they still assume a source that uses none of the pass's prefixes: their
+source gates reserve the whole prefix, and the theorem for common subexpression elimination
+assumes that the body mentions no `$__cse.` variable. So they cover the fast path, not yet a
+program that uses a prefix. Counterexamples also still leave out every name with the prefix of
+the variables common subexpression elimination generates, and the back-link of loop elimination
+treats every block labelled with its prefix as one the pass generated, so a program's own such
+names are misreported there.
+
+The other transforms that generate `$__` names only record their prefixes. They are protected
 another way: a reserved type-variable prefix (`Lambda.reservedNamePrefixes`), which type
-checking renames away from the program's type parameters, or a check that rejects a program
-using the prefix. The others (nondeterminism elimination, common subexpression elimination,
-loop elimination and the insertion of loop invariant checks) still number their names without
-looking at the program, and carry a TODO: when the program may use their prefix, they must
-generate their names freshly.
+checking renames away from the program's type parameters, a check that rejects a program using
+the prefix, or names chosen apart from every name of the program. The reserved type-variable
+prefixes are those of the type checker (`$__ty`, `$__rigid_`, `$__elimty`, `$__callty`) and the
+prefix `$__abs_` of the type variables of abstracted calls; the types and type variables call
+elimination, procedure inlining, `genOpaqueTypeParams`, termination checking and precondition
+elimination generate are named apart from the program's names instead.
 
 The reserved prefix is a performance device, not a restriction on the input. A program that
 already uses names starting with a transform's prefix must still be transformed correctly, only

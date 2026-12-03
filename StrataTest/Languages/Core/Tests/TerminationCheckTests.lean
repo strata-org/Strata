@@ -7,6 +7,7 @@ module
 
 meta import Strata.Languages.Core
 meta import Strata.Transform.TerminationCheck
+meta import Strata.Transform.TerminationCheckPhase
 import StrataDDM.Integration.Lean.HashCommands
 
 meta section
@@ -1611,6 +1612,104 @@ g_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
 -/
 #guard_msgs in
 #eval termObligations (fgPhantomPgm "b" "d")
+
+/-- The termination lemmas of `p` the termination-checking pipeline phase generates, with its
+    warnings: unlike `termObligations`, the phase chooses the type-variable prefix against the
+    program's names. -/
+private def termObligationsOfPhase (p : Core.Program) : IO Unit := do
+  let init := { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
+  let fmt := (LExpr.instToFormatLExpr Core.CoreLParams.mono).format
+  match ← (_root_.Core.runTransforms p [_root_.Core.termCheckPipelinePhase] init).toBaseIO with
+  | .error e => IO.println s!"transform failed: {e}"
+  | .ok (p, st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    for d in p.decls do
+      if let .lemma l _ := d then IO.println f!"{l.name}: {fmt (conclusion l.e)}"
+
+-- `f`'s own type parameter is named `$__termty1`, the name the lemmas would give `g`'s
+-- undetermined type parameter. The phase sees the prefix in use, warns, and names that type
+-- variable `$__termty1_1`, apart from the program's names (`Program.takenWithPrefix`), so `f`'s
+-- parameter does not capture it.
+/--
+info: [warning] termCheck: the program uses names starting with '$__termty', which overlaps the prefixes '$__termty' this pass generates; it checks its generated names against the program's (slower).
+f_terminates_0: ((~Int.Le : (arrow int (arrow int bool)))
+ #0
+ (if (∀ (bvar:$__termty1_1) #true) then ((~len : (arrow (List $__termty1) int))
+   ((~List..tl : (arrow (List $__termty1) (List $__termty1)))
+    %0)) else ((~len : (arrow (List $__termty1) int)) ((~List..tl : (arrow (List $__termty1) (List $__termty1))) %0))))
+f_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
+ (if (∀ (bvar:$__termty1_1) #true) then ((~len : (arrow (List $__termty1) int))
+   ((~List..tl : (arrow (List $__termty1) (List $__termty1)))
+    %0)) else ((~len : (arrow (List $__termty1) int)) ((~List..tl : (arrow (List $__termty1) (List $__termty1))) %0)))
+ ((~len : (arrow (List $__termty1) int)) %0))
+g_terminates_0: ((~Int.Le : (arrow int (arrow int bool)))
+ #0
+ ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0)))
+g_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
+ ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0))
+ (if (∀ (bvar:b) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int)) %0)))
+-/
+#guard_msgs in
+#eval termObligationsOfPhase (fgPhantomPgm "$__termty1" "b")
+
+-- The same run with the prefix record trusted: a phase that maintains the record (the `noCalls`
+-- check, which returns its input) runs first on the program with its prefixes recorded, so
+-- termination checking reads `$__termty` from the record rather than collecting it, and names
+-- the type variable `$__termty1_1` again.
+/--
+info: [warning] termCheck: the program uses names starting with '$__termty', which overlaps the prefixes '$__termty' this pass generates; it checks its generated names against the program's (slower).
+binders: [$__termty1_1, $__termty1_1]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let p := (fgPhantomPgm "$__termty1" "b").withCollectedIdentPrefixes
+  let init := { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
+  match ← (_root_.Core.runTransforms p
+      [_root_.Core.ProgramFact.assertPhase .noCalls, _root_.Core.termCheckPipelinePhase]
+      init).toBaseIO with
+  | .error e => IO.println s!"transform failed: {e}"
+  | .ok (q, st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    let binders := q.decls.flatMap fun d => match d with
+      | .lemma l _ =>
+        if l.name.startsWith "f_" then
+          (Core.Program.InternalNames.expr {} l.e).toList.filter
+            (·.startsWith s!"{_root_.Core.TermCheck.termTyVarPrefix}1_")
+        else []
+      | _ => []
+    IO.println s!"binders: {binders}"
+
+/-- `plen` with its type parameter named `$__termty0`. -/
+def termtyParamPgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function plen<$__termty0> (@[cases] xs : MyList $__termty0) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, plen(MyList..tl(xs)))
+};
+#end
+
+-- Type checking keeps a type parameter named with `termTyVarPrefix` and records the prefix, so
+-- termination checking, after it, warns. No call leaves a type parameter of `plen` undetermined,
+-- so its lemma only uses `plen`'s own `$__termty0`.
+/--
+info: [warning] termCheck: the program uses names starting with '$__termty', which overlaps the prefixes '$__termty' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__abs_, $__termty])
+plen type parameters: [$__termty0]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let p := (TransM.run Inhabited.default (translateProgram termtyParamPgm)).fst
+  match ← (_root_.Core.runTransforms p [_root_.Core.typeCheckPipelinePhase .quiet,
+      _root_.Core.termCheckPipelinePhase]).toBaseIO with
+  | .error e => IO.println s!"transform failed: {e}"
+  | .ok (q, st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"recorded: {q.usedIdentPrefixes.map (·.mergeSort)}"
+    for d in q.decls do
+      if let .recFuncBlock fs _ := d then
+        for f in fs do IO.println s!"{f.name.name} type parameters: {f.typeArgs}"
 
 /-- `IntList` with constructors `Nil()` and `Cons(hd : int, tl : IntList)`. -/
 private def intListDt : LDatatype Unit :=

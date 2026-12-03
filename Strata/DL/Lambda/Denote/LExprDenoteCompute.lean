@@ -127,6 +127,16 @@ theorem Denotes.exist_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt 
         = true) (Classical.propDecidable _)) :=
   Denotes.exist_decide fun _ => denote_Denotes tcInterp opInterp fvarVal vt _ body _ h_body
 
+/-- An abstraction denotes the function from a value to its body's denotation under it. The
+body's value is left as a `denote`, to be computed under the binder. -/
+theorem Denotes.abs_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
+    {m : T.Metadata} {name : String} {aty rty : LMonoTy} {body : LExpr T.mono}
+    {h : LExpr.HasTypeA Δ (.abs m name (some aty) body) (.arrow aty rty)}
+    (h_body : LExpr.HasTypeA (aty :: Δ) body rty) :
+    Denotes tcInterp opInterp fvarVal vt bvarVal (.abs m name (some aty) body) (.arrow aty rty) h
+      (fun x => LExpr.denote tcInterp opInterp fvarVal vt (.cons x bvarVal) body rty h_body) :=
+  Denotes.abs bvarVal fun _ => denote_Denotes tcInterp opInterp fvarVal vt _ body _ h_body
+
 /-- An application denotes the value of its function at the value of its argument,
 with the argument's type the one `typeCheck` computes. -/
 theorem Denotes.app_tc {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}

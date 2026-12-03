@@ -58,8 +58,22 @@ inductive Stats where
   | wfLemmasGenerated
   | wfProceduresGenerated
   | numFuncsRemovedAfterPrecondStripped
+  /-- The checks and lemmas a run made that mention a name with `Lambda.precondTyVarPrefix`,
+      such as a type variable the run named for a callee's type parameter that a call does not
+      determine. -/
+  | precondTyVarChecks
 
 #derive_prefixed_toString Stats "PrecondElim"
+
+/-- Count in `Stats.precondTyVarChecks` the items of `xs`, checks or lemmas this run made, whose
+    internal names (`walk`, a walk of `Program.InternalNames`) include one that starts with
+    `Lambda.precondTyVarPrefix`. It walks only what the run made, not the program, so the phase
+    learns whether to record the prefix at the cost of what the run added. -/
+private def countPrecondTyVarChecks {α : Type}
+    (walk : Program.InternalNames.Acc → α → Program.InternalNames.Acc) (xs : List α) :
+    Core.Transform.CoreTransformM Unit :=
+  Core.Transform.incrementStat s!"{Stats.precondTyVarChecks}" <| xs.countP fun x =>
+    (walk {} x).toList.any (·.startsWith Lambda.precondTyVarPrefix)
 
 /-! ## Collecting assertions from expressions -/
 
@@ -157,11 +171,12 @@ the enclosing statement's `md` (with `propertySummary` stripped to prevent
 user-facing messages from leaking into generated checks). Given a `mark`, each
 assertion also carries that field, which tells the pass the checks it inserted.
 -/
-def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (e : Expression.Expr)
+def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (e : Expression.Expr)
 (labelPrefix : String) (md : Imperative.MetaData Expression)
 (mark : Option (Imperative.MetaDataElem.Field Expression) := none)
 : List Command :=
-  let wfObs := Lambda.collectWFObligations F e
+  let wfObs := Lambda.collectWFObligations F e tyTaken
   -- Strip propertySummary: the enclosing statement's user-facing message
   -- (e.g., a Python assert message) should not propagate to generated
   -- precondition checks for called functions.
@@ -190,46 +205,49 @@ def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (e : Expression.E
   result.reverse
 
 /-- The assertions of `collectPrecondAssertCmds`, as statements. -/
-def collectPrecondAsserts (F : @Lambda.Factory CoreLParams) (e : Expression.Expr)
+def collectPrecondAsserts (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (e : Expression.Expr)
     (labelPrefix : String) (md : Imperative.MetaData Expression)
     (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Statement :=
-  (collectPrecondAssertCmds F e labelPrefix md mark).map .cmd
+  (collectPrecondAssertCmds F tyTaken e labelPrefix md mark).map .cmd
 
 /--
 Collect assertions for all expressions in a command.
 -/
-def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams)
+def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
   (cmd : Imperative.Cmd Expression)
   (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Command :=
   match cmd with
-  | .init _ _ (.det e) md => collectPrecondAssertCmds F e "init" md mark
+  | .init _ _ (.det e) md => collectPrecondAssertCmds F tyTaken e "init" md mark
   | .init _ _ .nondet _ => []
-  | .set x (.det e) md => collectPrecondAssertCmds F e s!"set_{x.name}" md mark
+  | .set x (.det e) md => collectPrecondAssertCmds F tyTaken e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
-  | .assert l e md => collectPrecondAssertCmds F e s!"assert_{l}" md mark
-  | .assume l e md => collectPrecondAssertCmds F e s!"assume_{l}" md mark
-  | .cover l e md => collectPrecondAssertCmds F e s!"cover_{l}" md mark
+  | .assert l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
+  | .assume l e md => collectPrecondAssertCmds F tyTaken e s!"assume_{l}" md.eraseAssumedChecks mark
+  | .cover l e md => collectPrecondAssertCmds F tyTaken e s!"cover_{l}" md mark
 
 /-- The assertions of `collectCmdPrecondAssertCmds`, as statements. -/
-def collectCmdPrecondAsserts (F : @Lambda.Factory CoreLParams)
+def collectCmdPrecondAsserts (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
     (cmd : Imperative.Cmd Expression)
     (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Statement :=
-  (collectCmdPrecondAssertCmds F cmd mark).map .cmd
+  (collectCmdPrecondAssertCmds F tyTaken cmd mark).map .cmd
 
 /--
 Collect assertions for call arguments.
 -/
-def collectCallPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (pname : String)
+def collectCallPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (pname : String)
   (args : List Expression.Expr) (md : Imperative.MetaData Expression)
   (mark : Option (Imperative.MetaDataElem.Field Expression) := none)
   : List Command :=
-  args.flatMap fun arg => collectPrecondAssertCmds F arg s!"call_{pname}_arg" md mark
+  args.flatMap fun arg => collectPrecondAssertCmds F tyTaken arg s!"call_{pname}_arg" md mark
 
 /-- The assertions of `collectCallPrecondAssertCmds`, as statements. -/
-def collectCallPrecondAsserts (F : @Lambda.Factory CoreLParams) (pname : String)
+def collectCallPrecondAsserts (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (pname : String)
     (args : List Expression.Expr) (md : Imperative.MetaData Expression)
     (mark : Option (Imperative.MetaDataElem.Field Expression) := none) : List Statement :=
-  (collectCallPrecondAssertCmds F pname args md mark).map .cmd
+  (collectCallPrecondAssertCmds F tyTaken pname args md mark).map .cmd
 
 /--
 The precondition assertions a CFG body owes, put in its blocks: each command is preceded by
@@ -242,7 +260,8 @@ A block that still carries a `loopInvariant` is refused: CFG loop elimination ru
 turns each invariant into `assert`s and `assume`s, whose preconditions are then checked here
 like those of any other command.
 -/
-private def transformCFG (mark : Imperative.MetaDataElem.Field Expression) (procName : String)
+private def transformCFG (mark : Imperative.MetaDataElem.Field Expression)
+    (tyTaken : Std.HashSet String) (procName : String)
     (g : DetCFG) : CoreTransformM (Bool × DetCFG) := do
   if let some (l, _) := g.blocks.find? (fun (_, b) => !b.md.loopInvariantValues.isEmpty) then
     throw (Strata.Message.fromString
@@ -251,16 +270,18 @@ private def transformCFG (mark : Imperative.MetaDataElem.Field Expression) (proc
   let F ← getFactory
   let (changed, g') ← runCFGCmds (g := g) fun cmd => do
     let asserts := match cmd with
-      | .cmd c => collectCmdPrecondAssertCmds F c (some mark)
+      | .cmd c => collectCmdPrecondAssertCmds F tyTaken c (some mark)
       | .call pname _ callArgs md =>
-        collectCallPrecondAssertCmds F pname (CallArg.getInputExprs callArgs) md (some mark)
+        collectCallPrecondAssertCmds F tyTaken pname (CallArg.getInputExprs callArgs) md (some mark)
     incrementStat s!"{Stats.callSiteAssertsEmitted}" asserts.length
+    countPrecondTyVarChecks Program.InternalNames.command asserts
     return if asserts.isEmpty then none else some (asserts ++ [cmd])
   let condAsserts := g'.blocks.map fun (_, b) => match b.transfer with
-    | .condGoto e _ _ md => collectPrecondAssertCmds F e "branch_cond" md (some mark)
+    | .condGoto e _ _ md => collectPrecondAssertCmds F tyTaken e "branch_cond" md (some mark)
     | .finish _ => []
   let numCondAsserts := (condAsserts.map List.length).sum
   incrementStat s!"{Stats.callSiteAssertsEmitted}" numCondAsserts
+  countPrecondTyVarChecks Program.InternalNames.command condAsserts.flatten
   let blocks := (g'.blocks.zip condAsserts).map fun ((l, b), as) =>
     (l, { b with cmds := b.cmds ++ as })
   return (changed || numCondAsserts != 0, { g' with blocks })
@@ -271,10 +292,10 @@ private def transformCFG (mark : Imperative.MetaDataElem.Field Expression) (proc
 Process a single contract condition: assert WF of partial function calls,
 then assume the condition. Returns the generated statements.
 -/
-def processCondition (F : @Lambda.Factory CoreLParams)
+def processCondition (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
     (expr : Expression.Expr) (assertLabel : String) (assumeLabel : String)
     (md : Imperative.MetaData Expression) : List Statement :=
-  let asserts := collectPrecondAsserts F expr assertLabel md
+  let asserts := collectPrecondAsserts F tyTaken expr assertLabel md
   let assume := Statement.assume assumeLabel expr md
   asserts ++ [assume]
 
@@ -325,13 +346,14 @@ for each clause, the checks of the partial functions it calls, then the clause a
 parameter's value on entry. `mkContractWFLemmas` and `mkContractWFProc` both build their checks
 here, so the two forms check the same calls under the same clauses.
 -/
-private def contractCondStmts (F : @Lambda.Factory CoreLParams) (proc : Procedure)
+private def contractCondStmts (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (proc : Procedure)
     (pre post : Expression.Expr → Expression.Expr) : List Statement :=
   let name := proc.header.name.name
   (proc.spec.preconditions.flatMap fun (label, check) =>
-      processCondition F (pre check.expr) s!"{name}_pre_{label}" label check.md) ++
+      processCondition F tyTaken (pre check.expr) s!"{name}_pre_{label}" label check.md) ++
     proc.spec.postconditions.flatMap fun (label, check) =>
-      processCondition F (post check.expr) s!"{name}_post_{label}" label check.md
+      processCondition F tyTaken (post check.expr) s!"{name}_post_{label}" label check.md
 
 /--
 Generate the well-formedness lemmas for a procedure's contract.
@@ -344,7 +366,8 @@ The lemmas quantify over the procedure's parameters and the `old` values of
 its in-out parameters. Preconditions describe the entry state, so in them an
 in-out parameter stands for its `old` value.
 -/
-def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String)
+def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (taken : Std.HashSet String)
     (proc : Procedure) : List Decl :=
   let inouts := proc.header.getInoutParams.toList
   let atEntry (e : Expression.Expr) : Expression.Expr :=
@@ -352,7 +375,7 @@ def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet St
       LExpr.substFvar e x (.fvar coreLoc (CoreIdent.mkOld x.name) (some ty))
   let binders := proc.header.inputs.toList ++ proc.header.getOutputOnlyParams.toList ++
     inouts.map fun (x, ty) => (CoreIdent.mkOld x.name, ty)
-  mkWFLemmas taken [] proc.header.typeArgs binders (contractCondStmts F proc atEntry id)
+  mkWFLemmas taken [] proc.header.typeArgs binders (contractCondStmts F tyTaken proc atEntry id)
 
 private def isAssume : Statement → Bool
   | .assume _ _ _ => true
@@ -374,7 +397,8 @@ postconditions read `old x` as `x_old`. The procedure has no contract and keeps 
 parameters of `proc`. It is named `P$$wf` for the procedure `P`, with a `_k` suffix if that name
 is taken (`Procedure.isWFProcName`). There is none when the contract calls no partial function.
 -/
-def mkContractWFProc (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String)
+def mkContractWFProc (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (taken : Std.HashSet String)
     (proc : Procedure) : Option (Procedure × List String) :=
   let inouts := proc.header.getInoutParams.toList
   -- The inputs standing for `old x` avoid the program's names, the procedure's parameters and
@@ -389,7 +413,7 @@ def mkContractWFProc (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet Stri
   let subst (from_ : Expression.Ident → Expression.Ident) (e : Expression.Expr) :=
     entry.foldl (init := e) fun e (x, ty, x₀) =>
       LExpr.substFvar e (from_ x) (.fvar coreLoc x₀ (some ty))
-  let stmts := contractCondStmts F proc (subst id) (subst fun x => CoreIdent.mkOld x.name)
+  let stmts := contractCondStmts F tyTaken proc (subst id) (subst fun x => CoreIdent.mkOld x.name)
   if !hasAssert stmts then none else
   -- Each check is named as `mkWFLemmas` names its lemma, and is not marked as inserted, so
   -- `freshenCheckLabels` keeps the name.
@@ -428,17 +452,18 @@ For the body (if present):
 
 Returns `none` if no assertions are generated, otherwise `some stmts`.
 -/
-def mkFuncWFStmts (F : @Lambda.Factory CoreLParams) (funcName : String)
+def mkFuncWFStmts (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (funcName : String)
     (preconditions : List (Strata.DL.Util.FuncPrecondition Expression.Expr Expression.ExprMetadata))
     (body : Option Expression.Expr)
     (md : Imperative.MetaData Expression) : Option (List Statement) :=
   let (precondStmts, _) := preconditions.foldl (fun (stmts, idx) precond =>
-    let stmts' := processCondition F precond.expr
+    let stmts' := processCondition F tyTaken precond.expr
       s!"{funcName}_precond" s!"precond_{funcName}_{idx}" md
     (stmts ++ stmts', idx + 1)) ([], 0)
   let bodyStmts := match body with
     | none => []
-    | some b => collectPrecondAsserts F b s!"{funcName}_body" md
+    | some b => collectPrecondAsserts F tyTaken b s!"{funcName}_body" md
   let allStmts := precondStmts ++ bodyStmts
   if hasAssert allStmts then
     some allStmts
@@ -450,10 +475,11 @@ Generate the well-formedness lemmas for a top-level function declaration of the
 block `block`, quantified over the function's inputs. Calls to the block's
 functions are abstracted, so the lemmas do not depend on their definitions.
 -/
-def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String)
+def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet String)
+    (taken : Std.HashSet String)
     (block : List Function) (func : Function) (md : Imperative.MetaData Expression) :
     List Decl :=
-  match mkFuncWFStmts F func.name.name func.preconditions func.body md with
+  match mkFuncWFStmts F tyTaken func.name.name func.preconditions func.body md with
   | some stmts => mkWFLemmas taken block func.typeArgs func.inputs.toList stmts
   | none => []
 
@@ -462,13 +488,14 @@ def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (taken : Std.HashSet String
 mutual
 /-- Eliminate function preconditions from blocks, marking each assertion added
   with `mark`. -/
-def transformStmts (mark : Imperative.MetaDataElem.Field Expression) (ss : List Statement)
+def transformStmts (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : Std.HashSet String)
+    (ss : List Statement)
     : CoreTransformM (Bool × List Statement) :=
   match ss with
   | [] => return (false, [])
   | s :: rest => do
-    let (changed, s') ← transformStmt mark s
-    let (changed', rest') ← transformStmts mark rest
+    let (changed, s') ← transformStmt mark tyTaken s
+    let (changed', rest') ← transformStmts mark tyTaken rest
     return (changed || changed', s' ++ rest')
   termination_by Imperative.Block.sizeOf ss
   decreasing_by all_goals term_by_mem
@@ -476,66 +503,76 @@ def transformStmts (mark : Imperative.MetaDataElem.Field Expression) (ss : List 
 /-- Eliminate function preconditions from statement, adding assertions
   at call sites (including in existing assertions and loop invariants), each
   marked with `mark`. -/
-def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (s : Statement)
+def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : Std.HashSet String)
+    (s : Statement)
     : CoreTransformM (Bool × List Statement) := do
   let F ← getFactory
   match s with
   | .cmd (.cmd c) =>
-    let asserts := collectCmdPrecondAsserts F c (some mark)
+    let asserts := collectCmdPrecondAsserts F tyTaken c (some mark)
     incrementStat s!"{Stats.callSiteAssertsEmitted}" asserts.length
+    countPrecondTyVarChecks Program.InternalNames.stmt asserts
     return (!asserts.isEmpty, asserts ++ [.cmd (.cmd c)])
   | .cmd (.call pname tyArgs callArgs md) =>
     let asserts :=
-      collectCallPrecondAsserts F pname (CallArg.getInputExprs callArgs) md (some mark)
+      collectCallPrecondAsserts F tyTaken pname (CallArg.getInputExprs callArgs) md (some mark)
     incrementStat s!"{Stats.callSiteAssertsEmitted}" asserts.length
+    countPrecondTyVarChecks Program.InternalNames.stmt asserts
     return (!asserts.isEmpty, asserts ++ [.call pname tyArgs callArgs md])
   | .block lbl b md => do
     let savedF ← getFactory
-    let (changed, b') ← transformStmts mark b
+    let (changed, b') ← transformStmts mark tyTaken b
     setFactory savedF
     return (changed, [.block lbl b' md])
   | .ite c thenb elseb md => do
     let condAsserts := match c with
-      | .det e => collectPrecondAsserts F e "ite_cond" md (some mark)
+      | .det e => collectPrecondAsserts F tyTaken e "ite_cond" md (some mark)
       | .nondet => []
     incrementStat s!"{Stats.callSiteAssertsEmitted}" condAsserts.length
+    countPrecondTyVarChecks Program.InternalNames.stmt condAsserts
 
     let savedF ← getFactory
-    let (changed, thenb') ← transformStmts mark thenb
+    let (changed, thenb') ← transformStmts mark tyTaken thenb
     setFactory savedF
-    let (changed', elseb') ← transformStmts mark elseb
+    let (changed', elseb') ← transformStmts mark tyTaken elseb
     setFactory savedF
     return (changed || changed' || !condAsserts.isEmpty,
       condAsserts ++ [.ite c thenb' elseb' md])
   | .loop guard measure invariant body md => do
-    let measureAsserts := match measure with
-      | none => []
-      | some m => collectPrecondAsserts F m "loop_measure" md (some mark)
-    let measureAssertsEnd := match measure with
-      | none => []
-      | some m => collectPrecondAsserts F m "loop_measure_end" md (some mark)
-    -- Preserve the per-invariant label in the generated preconditions' prefix.
-    -- For unlabeled invariants, fall back to the plain "loop_invariant" prefix.
-    let invAsserts := invariant.flatMap (fun (lbl, inv) =>
-      let prefix' := if lbl.isEmpty then "loop_invariant" else s!"loop_invariant_{lbl}"
-      collectPrecondAsserts F inv prefix' md (some mark))
-    let guardAsserts := match guard with
-      | .det g => collectPrecondAsserts F g "loop_guard" md (some mark)
-      | .nondet => []
-    let guardAssertsEnd := match guard with
-      | .det g => collectPrecondAsserts F g "loop_guard_end" md (some mark)
-      | .nondet => []
+    -- The guard, the measure and each invariant are evaluated on entry and again
+    -- at the end of each iteration, so their calls' preconditions are checked at
+    -- both places: before the loop under `role`, and at the end of the body under
+    -- `role_end`.
+    let atEntryAndEnd (role : String) (e : Expression.Expr) :
+        List Statement × List Statement :=
+      (collectPrecondAsserts F tyTaken e role md (some mark),
+       collectPrecondAsserts F tyTaken e s!"{role}_end" md (some mark))
+    let (measureAsserts, measureAssertsEnd) := match measure with
+      | none => ([], [])
+      | some m => atEntryAndEnd "loop_measure" m
+    -- The per-invariant label is kept in the generated preconditions' prefix; an
+    -- unlabeled invariant gets the plain "loop_invariant" prefix.
+    let invChecks := invariant.map fun (lbl, inv) =>
+      atEntryAndEnd (if lbl.isEmpty then "loop_invariant" else s!"loop_invariant_{lbl}") inv
+    let invAsserts := invChecks.flatMap (·.1)
+    let invAssertsEnd := invChecks.flatMap (·.2)
+    let (guardAsserts, guardAssertsEnd) := match guard with
+      | .det g => atEntryAndEnd "loop_guard" g
+      | .nondet => ([], [])
 
     incrementStat s!"{Stats.callSiteAssertsEmitted}"
-      (measureAsserts.length + measureAssertsEnd.length +
-       invAsserts.length + guardAsserts.length + guardAssertsEnd.length)
+      (measureAsserts.length + measureAssertsEnd.length + invAsserts.length +
+       invAssertsEnd.length + guardAsserts.length + guardAssertsEnd.length)
+    countPrecondTyVarChecks Program.InternalNames.stmt (measureAsserts ++ measureAssertsEnd ++
+      invAsserts ++ invAssertsEnd ++ guardAsserts ++ guardAssertsEnd)
 
     let savedF ← getFactory
-    let (changed, body') ← transformStmts mark body
+    let (changed, body') ← transformStmts mark tyTaken body
     setFactory savedF
     return (changed || !invAsserts.isEmpty || !guardAsserts.isEmpty || !measureAsserts.isEmpty,
       guardAsserts ++ invAsserts ++ measureAsserts ++
-      [.loop guard measure invariant (body' ++ measureAssertsEnd ++ guardAssertsEnd) md])
+      [.loop guard measure invariant
+        (body' ++ invAssertsEnd ++ measureAssertsEnd ++ guardAssertsEnd) md])
   | .exit lbl md =>
     return (false, [.exit lbl md])
   | .typeDecl _ _ =>
@@ -603,7 +640,7 @@ check whether each check is reachable, which a lemma does not ask.
 Returns (changed, transformed program).
 -/
 def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
-    : CoreTransformM (Bool × Program) := do
+    (tyTaken : Std.HashSet String := {}) : CoreTransformM (Bool × Program) := do
   -- The factory is accumulated across declarations *within* this pass so that
   -- WF-obligation collection can resolve calls to earlier declarations. This
   -- accumulation is an internal detail of the pass: restore the factory
@@ -621,7 +658,8 @@ def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
     let generatedWF := Std.HashSet.ofList <| p.decls.flatMap fun
       | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)
       | _ => []
-    let (changed, newDecls, wfLabels) ← transformDecls mark taken listed generatedWF p.decls
+    let (changed, newDecls, wfLabels) ←
+      transformDecls mark tyTaken taken listed generatedWF p.decls
     -- The checks inserted in procedure bodies avoid the names of the WF procedures'
     -- checks too, as they avoid the names of the lemmas.
     let declNames := (Std.HashSet.ofList (newDecls.flatMap fun d => d.names.map (·.name)))
@@ -632,7 +670,7 @@ def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
     setFactory savedF
     throw e
 where
-  transformDecls (mark : Imperative.MetaDataElem.Field Expression)
+  transformDecls (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : Std.HashSet String)
       (taken listed generatedWF : Std.HashSet String) (decls : List Decl)
       : CoreTransformM (Bool × List Decl × List String) := do
     -- Each generated name is reserved as soon as it is chosen, so that the
@@ -655,10 +693,10 @@ where
           let F ← getFactory
           let (bodyChanged, proc') ← match proc.body with
             | .structured ss o =>
-              let (c, body') ← transformStmts mark ss
+              let (c, body') ← transformStmts mark tyTaken ss
               pure (c, { proc with body := .structured body' o })
             | .cfg g o =>
-              let (c, g') ← transformCFG mark proc.header.name.1 g
+              let (c, g') ← transformCFG mark tyTaken proc.header.name.1 g
               pure (c, { proc with body := .cfg g' o })
             | .abstract => pure (false, proc)
           setFactory F -- reset factory
@@ -671,17 +709,18 @@ where
               proc.spec.postconditions.any (fun (_, c) => c.md.hasFullCheck)
           match (if fullCheckClause then .lemmas else contractWF : ContractWFMode) with
           | .lemmas =>
-            wfDecls := mkContractWFLemmas F taken proc
+            wfDecls := mkContractWFLemmas F tyTaken taken proc
             taken := taken.insertMany (wfDecls.map (·.name.name))
             incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
           | .procedure =>
-            if let some (wfProc, labels) := mkContractWFProc F taken proc then
+            if let some (wfProc, labels) := mkContractWFProc F tyTaken taken proc then
               wfDecls := [Decl.proc wfProc (md.pushElem Procedure.wfProcField (.switch true))]
               taken := (taken.insert wfProc.header.name.name).insertMany labels
               wfLabels := labels.foldl (·.push ·) wfLabels
               incrementStat s!"{Stats.wfProceduresGenerated}"
               incrementStat s!"{Stats.wfProcedureBodyStmtsEmitted}"
                 (match wfProc.body with | .structured ss _ => ss.length | _ => 0)
+          countPrecondTyVarChecks Program.InternalNames.decl wfDecls
           changed := changed || bodyChanged || !wfDecls.isEmpty
           -- The lemmas or the WF procedure precede the procedure, which lists them.
           acc := acc ++ wfDecls.toArray
@@ -697,9 +736,10 @@ where
         let func' := { func with preconditions := [] }
         let hasPreconds := !func.preconditions.isEmpty
         if hasPreconds then incrementStat s!"{Stats.numFuncsRemovedAfterPrecondStripped}"
-        let wfDecls := mkFuncWFLemmas F' taken [func] func md
+        let wfDecls := mkFuncWFLemmas F' tyTaken taken [func] func md
         taken := taken.insertMany (wfDecls.map (·.name.name))
         incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
+        countPrecondTyVarChecks Program.InternalNames.decl wfDecls
         changed := changed || hasPreconds || !wfDecls.isEmpty
         -- The lemmas precede the function, which they do not mention, so that
         -- its definition is not in scope when they are checked.
@@ -718,7 +758,7 @@ where
         incrementStat s!"{Stats.numFuncsRemovedAfterPrecondStripped}" numStripped
         let (revWfDeclss, taken') := funcs.foldl (init := ([], taken))
           fun (revDeclss, taken) func =>
-            let wfDecls := mkFuncWFLemmas F' taken funcs func md
+            let wfDecls := mkFuncWFLemmas F' tyTaken taken funcs func md
             (wfDecls :: revDeclss, taken.insertMany (wfDecls.map (·.name.name)))
         let wfDeclss := revWfDeclss.reverse
         taken := taken'
@@ -727,6 +767,7 @@ where
                       lemmas := func.lemmas ++ wfDecls.map (·.name.name) }
         let wfDecls := wfDeclss.flatten
         incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
+        countPrecondTyVarChecks Program.InternalNames.decl wfDecls
         changed := changed || hasPreconds || !wfDecls.isEmpty
         -- The lemmas precede the block, whose functions they do not mention,
         -- so that the block's definitions are not in scope when they are
@@ -740,9 +781,10 @@ where
         -- its owner's own well-formedness lemmas already cover its calls.
         let F ← getFactory
         let wfDecls := if listed.contains l.name then [] else
-          mkWFLemmas taken [] l.typeArgs [] (collectPrecondAsserts F l.e l.name md)
+          mkWFLemmas taken [] l.typeArgs [] (collectPrecondAsserts F tyTaken l.e l.name md)
         taken := taken.insertMany (wfDecls.map (·.name.name))
         incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
+        countPrecondTyVarChecks Program.InternalNames.decl wfDecls
         changed := changed || !wfDecls.isEmpty
         acc := acc ++ wfDecls.toArray
         acc := acc.push d
@@ -779,12 +821,26 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles])
     -- The preconditions instantiated at calls name the callee's type parameters that a call
-    -- does not determine with `Lambda.precondTyVarPrefix`, and its lemmas bind the type
-    -- variables of abstracted calls with `abstractTyPrefix`. Both are reserved type-variable
-    -- prefixes (`Lambda.reservedNamePrefixes`), which type checking renames away from the
-    -- program's type parameters, so the pass only records them.
-    fun prog => Transform.recordIdentPrefixes [Lambda.precondTyVarPrefix, abstractTyPrefix] prog
-      (PrecondElim.precondElim prog contractWF)
+    -- does not determine with `Lambda.precondTyVarPrefix`, apart from the program's names when
+    -- the program may use it. The prefix is recorded only when a check or lemma the run made
+    -- mentions a name with it (`Stats.precondTyVarChecks`, counted on what the run added, not
+    -- on the program), so a run that only checks monomorphic calls (`int.safeDiv`) claims
+    -- nothing a later run would find recorded and warn about. Its lemmas bind the type
+    -- variables of abstracted calls with `abstractTyPrefix`, a reserved type-variable prefix
+    -- (`Lambda.reservedNamePrefixes`), which type checking renames away from the program's
+    -- type parameters, so the pass only records it.
+    fun prog => Transform.recordIdentPrefixes [abstractTyPrefix] prog <|
+      Transform.withClaimedPrefixes "precondElim" [Lambda.precondTyVarPrefix] prog
+        (fun free => do
+          let tyVarChecks (σ : Transform.CoreTransformState) :=
+            σ.statistics.get s!"{PrecondElim.Stats.precondTyVarChecks}"
+          let before := tyVarChecks (← get)
+          let (changed, out) ← PrecondElim.precondElim prog contractWF
+            (prog.takenWithPrefix (!free) Lambda.precondTyVarPrefix)
+          let named := before < tyVarChecks (← get)
+          return (changed, if named then out.addIdentPrefixes [Lambda.precondTyVarPrefix] else out))
+        -- The run's output already records the prefix when it named a type variable with it.
+        (recorded := fun _ _ => [])
 
 end Core
 

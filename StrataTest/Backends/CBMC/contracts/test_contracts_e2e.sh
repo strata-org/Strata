@@ -85,7 +85,8 @@ build_goto() {
     bash -c "ulimit -t 10; '$GOTO_CC' --function main -o '$WORK_DIR/${bn}_cc.gb' '$WORK_DIR/$bn.gb'"
 }
 
-echo "=== Strata → GOTO → CBMC Contract E2E Tests ==="
+echo "=== Strata → GOTO Contract Structure Tests ==="
+echo "=== No CBMC verdicts run unless CBMC_CONTRACTS_RUN_DFCC=1 ==="
 echo ""
 
 # ---- Test 1: Full DFCC pipeline with requires/ensures ----
@@ -393,7 +394,7 @@ print(f'OK: FUNCTION_CALL and {goto_count} GOTOs found in main')
 echo ""
 
 # ---- Summary ----
-echo "=== Results: $pass passed, $skipped skipped, $fail failed ==="
+echo "=== Structural results: $pass passed, $fail failed; CBMC verdict checks: $skipped skipped ==="
 if [ "$fail" -gt 0 ]; then
   exit 1
 fi

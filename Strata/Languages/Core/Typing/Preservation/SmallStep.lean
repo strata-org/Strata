@@ -31,6 +31,8 @@ Key results:
 * `ConfigWellTyped`: the typing of configurations.
 * `coreStep_preserves_configWellTyped`, `coreStepStar_preserves_configWellTyped`: one step and
   every run preserve it.
+* `CmdExtWellTyped.preserves_storeHasTyping`: a well-typed command keeps a store conforming to
+  its scopes, whatever else the store binds.
 * `reachable_configs_wellTyped`: every configuration reachable from the start of a well-typed
   structured procedure body, other than the start itself, is well typed, when the body starts in
   a store conforming to its scopes. `reachable_configs_wellTyped_of_typed` states it for the
@@ -46,18 +48,16 @@ open Strata.Util (HMaps)
 
 public section
 
-/-- A declaration `init x : T`, whose type `T` is the monotype `m` with `S` applied, that ends in
-    scopes equivalent to the starting scopes with `x` inserted at `m`, takes a store conforming
-    to the starting scopes with `S` applied, and binding nothing outside them, to one doing the
-    same for the ending scopes. -/
-private theorem init_preserves_store {F : Expression.Factory} {S : Subst} {σ σ' : CoreStore}
+/-- A declaration `init x : T` that ends in scopes equivalent to the starting scopes with `x`
+    inserted takes a store binding nothing outside the starting scopes to one binding nothing
+    outside the ending scopes. -/
+private theorem init_preserves_storeFresh {F : Expression.Factory} {σ σ' : CoreStore}
     {ts ts' : TypeScopes} {x : Expression.Ident} {xty : LTy} {mty : LMonoTy}
     {e : ExprOrNondet Expression} {md : MetaData Expression} {evs : Trace Expression}
-    (hxty : xty = .forAll [] mty)
     (hequiv : HMaps.Equiv ts' (ts.insert x (.forAll [] mty)))
-    (hs : StoreHasTyping F σ (ts.instVarTyping S)) (hfresh : StoreFresh σ ts.find?)
-    (he : EvalCmdE Expression F σ (.init x (mapLTyTys (LMonoTy.subst S) xty) e md) σ' evs) :
-    StoreHasTyping F σ' (ts'.instVarTyping S) ∧ StoreFresh σ' ts'.find? := by
+    (hfresh : StoreFresh σ ts.find?)
+    (he : EvalCmdE Expression F σ (.init x xty e md) σ' evs) :
+    StoreFresh σ' ts'.find? := by
   have hΓ : ∀ y, ts'.find? y = none → y ≠ x ∧ ts.find? y = none := by
     intro y hy
     have hfind := HMaps.Equiv.find? hequiv y
@@ -72,71 +72,97 @@ private theorem init_preserves_store {F : Expression.Factory} {S : Subst} {σ σ
     show ts.find? y = none
     rw [← hfind]
     exact hy'
-  refine ⟨?_, EvalCmdE.init_storeFresh hΓ hfresh he⟩
-  rw [TypeScopes.instVarTyping_insert hequiv]
-  subst hxty
-  exact EvalCmdE.init_storeHasTyping he hs
+  exact EvalCmdE.init_storeFresh hΓ hfresh he
 
 /-- A base command that is not an `init`, well typed to scopes equivalent to its starting scopes,
-    takes a store that conforms to the starting scopes with `S` applied and binds nothing outside
-    them to one that conforms to the ending scopes with `S` applied and binds nothing outside
-    them. -/
-private theorem preserves_store_of_not_init {F : Expression.Factory} {S : Subst}
+    takes a store binding nothing outside the starting scopes to one binding nothing outside the
+    ending scopes. -/
+private theorem preserves_storeFresh_of_not_init {F : Expression.Factory}
     {σ σ' : CoreStore} {ts ts' : TypeScopes} {c : Cmd Expression} {evs : Trace Expression}
     (hequiv : HMaps.Equiv ts' ts) (he : EvalCmdE Expression F σ c σ' evs)
-    (hnoinit : ∀ x ty e md, c ≠ .init x ty e md)
-    (hs : StoreHasTyping F σ (ts.instVarTyping S)) (hfresh : StoreFresh σ ts.find?) :
-    StoreHasTyping F σ' (ts'.instVarTyping S) ∧ StoreFresh σ' ts'.find? := by
-  refine ⟨storeHasTyping_of_equiv hequiv (EvalCmdE.preserves_storeHasTyping he hnoinit hs),
-    storeFresh_of_equiv hequiv fun y hy => ?_⟩
+    (hnoinit : ∀ x ty e md, c ≠ .init x ty e md) (hfresh : StoreFresh σ ts.find?) :
+    StoreFresh σ' ts'.find? := by
+  refine storeFresh_of_equiv hequiv fun y hy => ?_
   have hdef : y ∉ Cmd.definedVars c := by
     cases c with
     | init x ty e md => exact absurd rfl (hnoinit x ty e md)
     | _ => simp only [Cmd.definedVars, List.not_mem_nil, not_false_eq_true]
   exact evalCmdE_preserves_none_of_not_def he (hfresh y hy) hdef
 
-/-- A base command, well typed from scopes `ts` to `ts'`, and then mapped by the substitution
-    `S`, takes a store conforming to `ts` with `S` applied that binds nothing outside `ts` to a
-    store conforming to `ts'` with `S` applied that binds nothing outside `ts'`: the semantics
-    checks the type of each value `init` and `set` write. -/
-private theorem CmdWellTyped.preserves_store {F : Expression.Factory}
+/-- A base command, well typed from scopes `ts` to `ts'` and then mapped by the substitution `S`,
+    takes a store binding nothing outside `ts` to one binding nothing outside `ts'`. -/
+private theorem CmdWellTyped.preserves_storeFresh {F : Expression.Factory}
     {C : LContext CoreLParams} {S : Subst}
     {ts ts' : TypeScopes} {c0 c : Cmd Expression} {σ σ' : CoreStore} {evs : Trace Expression}
     (hc : CmdWellTyped C ts c0 ts')
     (hmap : (.cmd c : Command) = mapCmdTys (LMonoTy.subst S) (.cmd c0))
-    (hs : StoreHasTyping F σ (ts.instVarTyping S)) (hfresh : StoreFresh σ ts.find?)
+    (hfresh : StoreFresh σ ts.find?)
     (he : EvalCmdE Expression F σ c σ' evs) :
-    StoreHasTyping F σ' (ts'.instVarTyping S) ∧ StoreFresh σ' ts'.find? := by
+    StoreFresh σ' ts'.find? := by
   cases hc with
   | init_det =>
-    rename_i _ _ hxty _ _ hequiv
+    rename_i _ _ _ _ _ hequiv
     simp only [mapCmdTys_init, ExprOrNondet.map] at hmap
     cases hmap
-    exact init_preserves_store hxty hequiv hs hfresh he
+    exact init_preserves_storeFresh hequiv hfresh he
   | init_nondet =>
-    rename_i _ hxty _ hequiv
+    rename_i _ _ _ hequiv
     simp only [mapCmdTys_init, ExprOrNondet.map] at hmap
     cases hmap
-    exact init_preserves_store hxty hequiv hs hfresh he
+    exact init_preserves_storeFresh hequiv hfresh he
   | set_det | set_nondet | assert | assume | cover =>
     rename_i hequiv
     simp only [mapCmdTys_set, mapCmdTys_assert, mapCmdTys_assume, mapCmdTys_cover,
       ExprOrNondet.map] at hmap
     cases hmap
-    exact preserves_store_of_not_init hequiv he (fun _ _ _ _ hne => nomatch hne) hs hfresh
+    exact preserves_storeFresh_of_not_init hequiv he (fun _ _ _ _ hne => nomatch hne) hfresh
+
+/-- A base command, well typed from scopes `ts` to `ts'` and then mapped by the substitution `S`,
+    takes a store conforming to `ts` with `S` applied to one conforming to `ts'` with `S`
+    applied. The store may bind variables that `ts` does not declare. -/
+private theorem CmdWellTyped.preserves_storeHasTyping {F : Expression.Factory}
+    {C : LContext CoreLParams} {S : Subst}
+    {ts ts' : TypeScopes} {c0 c : Cmd Expression} {σ σ' : CoreStore} {evs : Trace Expression}
+    (hc : CmdWellTyped C ts c0 ts')
+    (hmap : (.cmd c : Command) = mapCmdTys (LMonoTy.subst S) (.cmd c0))
+    (hs : StoreHasTyping F σ (ts.instVarTyping S))
+    (he : EvalCmdE Expression F σ c σ' evs) :
+    StoreHasTyping F σ' (ts'.instVarTyping S) := by
+  cases hc with
+  | init_det =>
+    rename_i _ _ hxty _ _ hequiv
+    simp only [mapCmdTys_init, ExprOrNondet.map] at hmap
+    cases hmap
+    rw [TypeScopes.instVarTyping_insert hequiv]
+    subst hxty
+    exact EvalCmdE.init_storeHasTyping he hs
+  | init_nondet =>
+    rename_i _ hxty _ hequiv
+    simp only [mapCmdTys_init, ExprOrNondet.map] at hmap
+    cases hmap
+    rw [TypeScopes.instVarTyping_insert hequiv]
+    subst hxty
+    exact EvalCmdE.init_storeHasTyping he hs
+  | set_det | set_nondet | assert | assume | cover =>
+    rename_i hequiv
+    simp only [mapCmdTys_set, mapCmdTys_assert, mapCmdTys_assume, mapCmdTys_cover,
+      ExprOrNondet.map] at hmap
+    cases hmap
+    exact storeHasTyping_of_equiv hequiv
+      (EvalCmdE.preserves_storeHasTyping he (fun _ _ _ _ hne => nomatch hne) hs)
 
 /-- A well-typed extended command, mapped by the substitution `S` and run against any procedure
-    table, takes a store conforming to its starting scopes with `S` applied that binds nothing
-    outside them to a store conforming to its ending scopes with `S` applied that binds nothing
-    outside them. A call writes back each output at the type of the value the caller variable
+    table, takes a store conforming to its starting scopes with `S` applied to one conforming to
+    its ending scopes with `S` applied. The store may bind variables that the starting scopes do
+    not declare. A call writes back each output at the type of the value the caller variable
     held. -/
-private theorem CmdExtWellTyped.preserves_store {π : String → Option Procedure}
+theorem CmdExtWellTyped.preserves_storeHasTyping {π : String → Option Procedure}
     {F : Expression.Factory} {C : LContext CoreLParams} {P : Program} {S : Subst}
     {ts ts' : TypeScopes} {c0 c : Command} {σ σ' : CoreStore} {evs : Trace Expression}
     (hc : CmdExtWellTyped C P ts c0 ts') (hmap : c = mapCmdTys (LMonoTy.subst S) c0)
-    (hs : StoreHasTyping F σ (ts.instVarTyping S)) (hfresh : StoreFresh σ ts.find?)
+    (hs : StoreHasTyping F σ (ts.instVarTyping S))
     (he : EvalCommandE π F σ c σ' evs) :
-    StoreHasTyping F σ' (ts'.instVarTyping S) ∧ StoreFresh σ' ts'.find? := by
+    StoreHasTyping F σ' (ts'.instVarTyping S) := by
   cases hc with
   | cmd =>
     rename_i c1 hcmd
@@ -144,7 +170,7 @@ private theorem CmdExtWellTyped.preserves_store {π : String → Option Procedur
     rw [hc2] at hmap
     subst hmap
     cases he with
-    | cmd_sem hsem => exact CmdWellTyped.preserves_store hcmd hc2.symm hs hfresh hsem
+    | cmd_sem hsem => exact CmdWellTyped.preserves_storeHasTyping hcmd hc2.symm hs hsem
   | call =>
     rename_i hequiv
     rw [mapCmdTys_call] at hmap
@@ -152,13 +178,52 @@ private theorem CmdExtWellTyped.preserves_store {π : String → Option Procedur
     cases he with
     | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
       obtain ⟨_, outputVals, _, hupd, hrel⟩ := hexit
-      refine ⟨fun y ty hy => ?_,
-        storeFresh_of_equiv hequiv fun y hy => UpdateStates_preserves_none hupd (hfresh y hy)⟩
+      intro y ty hy
       have hy' : ts.instVarTyping S y = some ty := by
         rw [TypeScopes.instVarTyping_of_equiv hequiv] at hy
         exact hy
       have hslot := hs y ty hy'
       exact UpdateStates_typedAt hupd hrel hslot hslot
+
+/-- A well-typed extended command, mapped by the substitution `S` and run against any procedure
+    table, takes a store binding nothing outside its starting scopes to one binding nothing
+    outside its ending scopes. -/
+private theorem CmdExtWellTyped.preserves_storeFresh {π : String → Option Procedure}
+    {F : Expression.Factory} {C : LContext CoreLParams} {P : Program} {S : Subst}
+    {ts ts' : TypeScopes} {c0 c : Command} {σ σ' : CoreStore} {evs : Trace Expression}
+    (hc : CmdExtWellTyped C P ts c0 ts') (hmap : c = mapCmdTys (LMonoTy.subst S) c0)
+    (hfresh : StoreFresh σ ts.find?) (he : EvalCommandE π F σ c σ' evs) :
+    StoreFresh σ' ts'.find? := by
+  cases hc with
+  | cmd =>
+    rename_i c1 hcmd
+    obtain ⟨c2, hc2⟩ := mapCmdTys_cmd_exists (LMonoTy.subst S) c1
+    rw [hc2] at hmap
+    subst hmap
+    cases he with
+    | cmd_sem hsem => exact CmdWellTyped.preserves_storeFresh hcmd hc2.symm hfresh hsem
+  | call =>
+    rename_i hequiv
+    rw [mapCmdTys_call] at hmap
+    subst hmap
+    cases he with
+    | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
+      obtain ⟨_, _, _, hupd, _⟩ := hexit
+      exact storeFresh_of_equiv hequiv fun y hy => UpdateStates_preserves_none hupd (hfresh y hy)
+
+/-- A well-typed extended command, mapped by the substitution `S` and run against any procedure
+    table, takes a store conforming to its starting scopes with `S` applied that binds nothing
+    outside them to a store conforming to its ending scopes with `S` applied that binds nothing
+    outside them. -/
+private theorem CmdExtWellTyped.preserves_store {π : String → Option Procedure}
+    {F : Expression.Factory} {C : LContext CoreLParams} {P : Program} {S : Subst}
+    {ts ts' : TypeScopes} {c0 c : Command} {σ σ' : CoreStore} {evs : Trace Expression}
+    (hc : CmdExtWellTyped C P ts c0 ts') (hmap : c = mapCmdTys (LMonoTy.subst S) c0)
+    (hs : StoreHasTyping F σ (ts.instVarTyping S)) (hfresh : StoreFresh σ ts.find?)
+    (he : EvalCommandE π F σ c σ' evs) :
+    StoreHasTyping F σ' (ts'.instVarTyping S) ∧ StoreFresh σ' ts'.find? :=
+  ⟨CmdExtWellTyped.preserves_storeHasTyping hc hmap hs he,
+    CmdExtWellTyped.preserves_storeFresh hc hmap hfresh he⟩
 
 /-- A configuration that runs a statement list in a block, from the store the block keeps as its
     parent store, is well typed when the list is the image under `S` of a typed list. The block

@@ -215,12 +215,24 @@ def cortexWireCheckBinaryCommand : Command where
     | .ok () => IO.println "Core type checking succeeded."
     | .error e => exitFailure e
 
+def cortexWireTypeCheckBinaryCommand : Command where
+  name := "cortexWireTypeCheckBinary"
+  args := []
+  help := "Check a Cortex program in the Cortex wire format, read as Ion from stdin, without \
+           running it or translating it to Core: lower it as the Cortex interpreter does and \
+           type-check the Cortex program. Exit with an error naming the step that rejected it."
+  callback := fun _ _ => do
+    let program ← readWireProgram (← (← IO.getStdin).readBinToEnd)
+    match Cortex.typeCheckWire program with
+    | .ok () => IO.println "Cortex type checking succeeded."
+    | .error e => exitFailure e
+
 def cortexFrontend : CliFrontend where
   dialects := []
   group := fun _ =>
     { name := "Cortex"
       commands := [cortexInterpretBinaryCommand, cortexToCoreCommand, cortexWireInterpretBinaryCommand,
-                   cortexWireCheckBinaryCommand] }
+                   cortexWireCheckBinaryCommand, cortexWireTypeCheckBinaryCommand] }
 
 end
 

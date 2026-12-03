@@ -44,6 +44,13 @@ def genLoopNum : Transform.CoreTransformM String := do
   let id ← genLoopIdent
   return id.name
 
+/-- `genLoopNum`, drawing again while the number is in `taken`
+    (`CoreGenState.genAvoiding`). -/
+def genLoopNumAvoiding (taken : Std.HashSet String) : Transform.CoreTransformM String := do
+  let genLoopIdent : CoreGenM CoreIdent := CoreGenState.genAvoiding taken ("loop" : CoreIdent)
+  let id ← genLoopIdent
+  return id.name
+
 /-! ## Loop elimination
 
 This pass converts a loop into an acyclic passive statement suitable for
@@ -212,7 +219,7 @@ public section
     assumptions — and `none` for every other statement. Throws if the loop still
     carries invariants or a measure, i.e. `InsertLoopInvariantAsserts` has not
     run first. -/
-def removeLoop (s : Statement)
+def removeLoop (taken : Std.HashSet String) (s : Statement)
     : Transform.CoreTransformM (Option (List Statement)) := do
   match s with
   | .loop guard measure invariants bss md => do
@@ -220,7 +227,7 @@ def removeLoop (s : Statement)
       throw (Strata.Message.fromFormat
         f!"LoopElim invoked on a loop that still carries invariants/measure; \
 run InsertLoopInvariantAsserts first (or use the built-in verify pipeline)")
-    let loop_num ← genLoopNum
+    let loop_num ← genLoopNumAvoiding taken
     -- Reject loop bodies with an exit to a label of the reserved prefix, which the blocks we
     -- are about to mint would otherwise capture, silently redirecting control flow.
     if (Block.labels bss).any (·.startsWith loopElimPrefix) then
@@ -249,23 +256,33 @@ def numLoops (p : Program) : Nat :=
     bounded by `numLoops p + 1`, more than the loop nesting depth. A CFG procedure body is
     kept as it is (a block holds no loop). Returns whether
     any loop was eliminated and the transformed program. Throws if an `exit` in a loop body
-    targets a label starting with `loopElimPrefix`, which generated blocks use. -/
-def loopElim (p : Program) : Transform.CoreTransformM (Bool × Program) :=
-  Transform.runProgramUntil removeLoop p (maxIters := some (numLoops p + 1))
+    targets a label starting with `loopElimPrefix`, which generated blocks use. The loops are
+    numbered avoiding `taken` (`LoopElim.takenLoopNums`). -/
+def loopElim (p : Program) (taken : Std.HashSet String := {}) :
+    Transform.CoreTransformM (Bool × Program) :=
+  Transform.runProgramUntil (removeLoop taken) p (maxIters := some (numLoops p + 1))
     (cfgCmd := some fun _ => pure none)
+
+/-- The loop numbers whose labels (`$__loopElim_havoc_<n>`, `$__loopElim_arbitrary_iter_facts_<n>`)
+    are names of `p`: the numbers loop elimination must not draw. -/
+def LoopElim.takenLoopNums (p : Program) : Std.HashSet String :=
+  suffixesAfter p.internalNames
+    [s!"{loopElimBlockPrefix}havoc_", s!"{loopElimBlockPrefix}arbitrary_iter_facts_"]
 
 /-- Loop-elimination pipeline phase: replaces each loop with an acyclic
     encoding (`loopElim`). -/
 def loopElimPipelinePhase : PipelinePhase where
   maintainsIdentPrefixes := true
   -- A marker label of the program is rejected, and so is an exit in a loop body to a label with
-  -- `loopElimPrefix`.
-  -- TODO: the generated labels are numbered by the shared generator without looking at the
-  -- program's other labels, so a program label with `loopElimPrefix` can be duplicated. When the
-  -- program may use the prefix (`Program.identPrefixesFree`), they must be generated freshly.
-  transform p := Transform.recordIdentPrefixes [loopElimPrefix, loopElimAssumePrefix] p do
-    rejectMarkerLabels "loop elimination" loopElimAssumePrefix p
-    loopElim p
+  -- `loopElimPrefix`. When the program may use `loopElimPrefix`, the loops are numbered apart
+  -- from the program's labels (`LoopElim.takenLoopNums`), so a generated block label never
+  -- duplicates one of them. The prefixes are recorded when the run eliminated a loop.
+  transform p := Transform.withClaimedPrefixes "loopElim" [loopElimPrefix] p
+    (fun free => do
+      rejectMarkerLabels "loop elimination" loopElimAssumePrefix p
+      loopElim p (if free then {} else LoopElim.takenLoopNums p))
+    (recorded := fun changed _ =>
+      if changed then [loopElimPrefix, loopElimAssumePrefix] else [])
   phase.name := "loopElim"
   phase.validationPrefixes := [loopElimAssumePrefix]
   phase.getValidation obligation :=

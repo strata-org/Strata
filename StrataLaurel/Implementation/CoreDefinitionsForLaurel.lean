@@ -693,6 +693,11 @@ procedure $neq<T>(x: T, y: T) : bool external;
 
 // String
 procedure $strConcat(x: string, y: string) : string external;
+procedure $strLength(x: string) : int external;
+procedure $strAt(x: string, i: int) : string external;
+procedure $strToCode(x: string) : int external;
+procedure $strFromCode(n: int) : string external;
+procedure $strFromInt(n: int) : string external;
 
 // Havoc the entire heap: a bodiless `opaque modifies *` procedure whose
 // `modifies *` lets the heap change arbitrarily while its monotonic-counter

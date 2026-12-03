@@ -434,7 +434,7 @@ def test := do
   let p := translate TestRecursiveCall
   let _ ← setCallGraph p
   let (changed, _p) ← runProgramTyped (targetProcList := .some ["f"])
-    (inlineCallCmd (p.typeNamesWithPrefix inlineTyPrefix)
+    (inlineCallCmd (p.takenWithPrefix true inlineTyPrefix)
       (doInline := fun _caller callee _ => callee = "f")) p
   let cg := (← get).cachedAnalyses.callGraph
   return (changed, cg)
@@ -476,7 +476,7 @@ def testThreeChainCG := do
   let p := translate TestThreeChain
   let _ ← setCallGraph p
   let (_, p') ← runProgramUntilTyped
-    (inlineCallCmd (p.typeNamesWithPrefix inlineTyPrefix)) p
+    (inlineCallCmd (p.takenWithPrefix true inlineTyPrefix)) p
   let cachedCG := (← get).cachedAnalyses.callGraph
   let freshCG := p'.toProcedureCG
   return (cachedCG.map (· == freshCG))
@@ -538,7 +538,7 @@ procedure Caller ()
 /-- Inline the calls of the procedures `procs` of `p`, formatting the result or the error. -/
 private def inlineShown (p : Core.Program) (procs : List String) : String :=
   match (runProgramTyped (targetProcList := some procs)
-      (inlineCallCmd (p.typeNamesWithPrefix inlineTyPrefix)) p) .emp with
+      (inlineCallCmd (p.takenWithPrefix true inlineTyPrefix)) p) .emp with
   | ⟨.ok (_, res), _⟩ => toString res.eraseTypes
   | ⟨.error e, _⟩ => s!"error: {e}"
 
