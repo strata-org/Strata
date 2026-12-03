@@ -14,6 +14,7 @@ import Strata.DL.Lambda.Preconditions
 import Strata.Languages.Core.Factory
 import Strata.Transform.TerminationCheck
 import Strata.Languages.Core.AbstractCalls
+import Strata.Languages.Core.AbstractionMarkers
 import Strata.Util.Tactics
 import Strata.Util.Name
 import Strata.Languages.Core.NameSets
@@ -223,7 +224,11 @@ def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std
   | .set x (.det e) md => collectPrecondAssertCmds F tyTaken e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
   | .assert l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
-  | .assume l e md => collectPrecondAssertCmds F tyTaken e s!"assume_{l}" md.eraseAssumedChecks mark
+  | .assume l e md =>
+    -- A precondition's assumption at a call: its assertion just before has these checks, and a
+    -- free precondition is not checked at a call.
+    if l.startsWith CallElim.callElimPrePrefix then []
+    else collectPrecondAssertCmds F tyTaken e s!"assume_{l}" md.eraseAssumedChecks mark
   | .cover l e md => collectPrecondAssertCmds F tyTaken e s!"cover_{l}" md mark
 
 /-- The assertions of `collectCmdPrecondAssertCmds`, as statements. -/

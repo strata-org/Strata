@@ -213,17 +213,31 @@ theorem Trace.AssertionsValid.of_all_assertionValid
     Trace.AssertionsValid P I trace :=
   Trace.AssertionsValidFrom.of_all_assertionValidFrom I hvalid
 
+/-- A trace each of whose assertions holds in every world has valid assertions after any
+accumulated assumptions. -/
+theorem Trace.AssertionsValidFrom.of_forall_assert_holds
+    {P : PureExpr} (I : ConditionInterp P) {assumptions trace : Trace P}
+    (h : ∀ c, Event.assert c ∈ trace → ∀ world, I.holds world c) :
+    Trace.AssertionsValidFrom P I assumptions trace := by
+  induction trace generalizing assumptions with
+  | nil => trivial
+  | cons e rest ih =>
+    have hrest : ∀ c, Event.assert c ∈ rest → ∀ world, I.holds world c :=
+      fun c hc => h c (.tail _ hc)
+    cases e with
+    | assume => exact ih hrest
+    | assert c => exact ⟨fun _ world _ => h c (.head _) world, ih hrest⟩
+    | cover => exact ih hrest
+
 /-- A trace whose events are all assumptions has valid assertions after any accumulated
 assumptions: it has no assertion. -/
 theorem Trace.AssertionsValidFrom.of_forall_assume
     {P : PureExpr} (I : ConditionInterp P) {assumptions trace : Trace P}
     (h : ∀ e ∈ trace, ∃ c, e = .assume c) :
-    Trace.AssertionsValidFrom P I assumptions trace := by
-  induction trace generalizing assumptions with
-  | nil => trivial
-  | cons e rest ih =>
-    obtain ⟨c, rfl⟩ := h e (.head _)
-    exact ih fun e he => h e (.tail _ he)
+    Trace.AssertionsValidFrom P I assumptions trace :=
+  Trace.AssertionsValidFrom.of_forall_assert_holds I fun c hc => by
+    obtain ⟨_, he⟩ := h _ hc
+    cases he
 
 /-! ## Assumption-prefix algebra -/
 

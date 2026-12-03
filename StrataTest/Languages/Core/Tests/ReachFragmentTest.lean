@@ -162,7 +162,7 @@ private theorem wRefRun :
       ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩)))
     (.refl _)),
     .assert ⟨M0, Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE,
-      md⟩, by simp [Calls.defaultAssertEvents, wProc, Calls.checksAtCall, IEnv.abs],
+      md⟩, by simp [wProc, IEnv.abs],
     rfl, rfl, LExpr.denoteEval_boolConst⟩
 
 /-- **Replay completeness for `wCex` from the static criterion**: replaying `wCex` with its own
@@ -250,7 +250,7 @@ private theorem wcRefRun :
       ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩)))
     (.refl _)),
     .assert ⟨M0, Calls.withOldSnapshots (Calls.inoutParams wcProc.header) emptyStore, "fail", ffE,
-      md⟩, by simp [Calls.defaultAssertEvents, wcProc, Calls.checksAtCall, IEnv.abs],
+      md⟩, by simp [wcProc, IEnv.abs],
     rfl, rfl, LExpr.denoteEval_boolConst⟩
 
 /-- **Replay completeness for `wcCex` from the static criterion**: replaying `wcCex` with its own

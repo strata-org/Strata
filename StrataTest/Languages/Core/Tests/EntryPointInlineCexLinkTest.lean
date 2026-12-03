@@ -91,6 +91,37 @@ direct: fail
 #guard_msgs in
 #eval verdicts callerAndCallee .gating
 
+/-! A callee with a precondition. Inlining drops the callee's contract, so the inlined program's
+model may break `pre`; the source call assumes `pre` after checking it, so a run with `pre`
+false stops at the call. `direct` fails only when `pre` is false (`y ≤ 0`): no run of the source
+program reaches that failure, and under `gating` it is not confirmed. -/
+
+private def callerAndCalleeReq :=
+#strata
+program Core;
+procedure callee(x : int)
+spec { requires [pre]: int.lt(0, x); }
+{
+};
+procedure __main__(y : int)
+{
+  call callee(y);
+  assert [direct]: int.lt(0, y);
+};
+#end
+
+/--
+info: direct: fail
+-/
+#guard_msgs in
+#eval verdicts callerAndCalleeReq .off
+
+/--
+info: direct: unknown
+-/
+#guard_msgs in
+#eval verdicts callerAndCalleeReq .gating
+
 end Strata.EntryPointInlineCexLinkTest
 
 end

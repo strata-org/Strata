@@ -65,7 +65,7 @@ Result: ❌ fail
 
 Obligation: $__callElimAssert_n_positive_6
 Property: assert
-Result: ❓ unknown
+Result: ✅ pass
 
 Obligation: output_property
 Property: assert
@@ -89,7 +89,7 @@ Result: ❌ fail
 
 Obligation: $__callElimAssert_n_positive_6
 Property: assert
-Result: ❓ unknown
+Result: ✅ pass
 
 Obligation: output_property
 Property: assert

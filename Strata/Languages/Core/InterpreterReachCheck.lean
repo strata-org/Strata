@@ -1054,19 +1054,18 @@ private theorem cfgStar_inFragment {F : Expression.Factory} {E : CoreCmdRel}
     obtain ⟨h3, h4⟩ := ih h1
     exact ⟨h3, fun ev hev => (List.mem_append.1 hev).elim (h2 ev) (h4 ev)⟩
 
-/-- The assertion events a list of specification clauses in the fragment emits at a store of
-    literals are covered by the fragment. -/
-private theorem defaultAssertEvents_inFragment {F : Expression.Factory} {σ : CoreStore}
+/-- The assert-then-assume events a list of specification clauses in the fragment emits at a
+    store of literals, such as a call's precondition or postcondition events, are covered by the
+    fragment. -/
+private theorem assertThenAssumeEvents_inFragment {F : Expression.Factory} {σ : CoreStore}
+    {assertMd assumeMd : Imperative.MetaData Expression → Imperative.MetaData Expression}
     {checks : ListMap String (Imperative.Check Expression)} (hσ : LitStore F σ)
     (hc : ∀ lc ∈ checks.toList, InFragment F.factory lc.2.expr) :
-    ∀ ev ∈ Calls.defaultAssertEvents F σ checks, EventInFragment F ev := by
+    ∀ ev ∈ Calls.assertThenAssumeEvents F σ assertMd assumeMd checks, EventInFragment F ev := by
   intro ev hev
-  simp only [Calls.defaultAssertEvents, List.mem_filterMap] at hev
-  obtain ⟨lc, hlc, hev⟩ := hev
-  split at hev
-  · cases hev
-    exact ⟨rfl, hσ, hc lc hlc⟩
-  · cases hev
+  obtain ⟨label, check, hmem, ⟨-, rfl⟩ | rfl⟩ := Calls.mem_assertThenAssumeEvents hev
+  · exact ⟨rfl, hσ, hc _ hmem⟩
+  · trivial
 
 /-- A havoc of a store of literals is a store of literals: each havocked value has the type of a
     literal (`HasVal.valueOfStoredTy`). -/
@@ -1134,11 +1133,9 @@ private theorem evalCommandE_inFragment {F : Expression.Factory} (hF : FragmentF
     refine ⟨hσ.sets (hfin.read hread) hupd, fun ev hev => ?_⟩
     rcases List.mem_append.1 hev with hev | hev
     · rcases List.mem_append.1 hev with hev | hev
-      · refine defaultAssertEvents_inFragment hAO (fun lc hlc => ?_) ev hev
-        obtain ⟨lc', hlc', rfl⟩ := List.mem_map.1 hlc
-        exact hpre lc' hlc'
+      · exact assertThenAssumeEvents_inFragment hAO hpre ev hev
       · exact hbev ev hev
-    · exact defaultAssertEvents_inFragment hfin hpost ev hev
+    · exact assertThenAssumeEvents_inFragment hfin hpost ev hev
   | call_abstract_sem hπ _ he hH hx =>
     intro hf hσ hc
     subst hf
@@ -1147,9 +1144,7 @@ private theorem evalCommandE_inFragment {F : Expression.Factory} (hF : FragmentF
     obtain ⟨-, outs, hread, hupd, -⟩ := hx
     refine ⟨hσ.sets ((hAO.havoc hH).read hread) hupd, fun ev hev => ?_⟩
     rcases List.mem_append.1 hev with hev | hev
-    · refine defaultAssertEvents_inFragment hAO (fun lc hlc => ?_) ev hev
-      obtain ⟨lc', hlc', rfl⟩ := List.mem_map.1 hlc
-      exact hpre lc' hlc'
+    · exact assertThenAssumeEvents_inFragment hAO hpre ev hev
     · simp only [Calls.assumeEvents, List.mem_map] at hev
       obtain ⟨_, -, rfl⟩ := hev
       trivial

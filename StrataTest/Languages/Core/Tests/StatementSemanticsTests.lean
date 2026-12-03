@@ -452,14 +452,16 @@ example
         (.call "callee" none [.inArg (intVal 2)] .empty)) σ [] := by
   refine ⟨?_, ?_⟩
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) emptyBodyExecEUnique
-    simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, oneInputProc] using
       EvalCommandE.call_sem (calleeEnv_callee _) rfl
         ⟨_, _, evalExpressions_intVal fac σ 2, .read_none, initCallFrame_oneInput .int (intV fac 2)⟩
         (emptyBodyExecE _ _ _)
             ⟨(by simp [Imperative.CallArg.getLhs]), _, .read_none, .update_none, .nil⟩
   · apply uniqueEvalCommandContractE (calleeEnv_callee _) (by rfl)
-    simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, assumeEvents,
       Calls.assumeEvents, oneInputProc] using
       EvalCommandContractE.call_sem (calleeEnv_callee _)
@@ -497,7 +499,8 @@ example
       (EvalCommandE (calleeEnv oneInoutOldProc) fac (calleeFrame (intV fac 7))
         (.call "callee" none [.inoutArg calleeY] .empty))
       (calleeFrame (intV fac 7))
-      [assertEvent fac (inoutFrame (intV fac 7)) "old" oldYIs7] ∧
+      [assertEvent fac (inoutFrame (intV fac 7)) "old" oldYIs7,
+       assumeEvent fac (inoutFrame (intV fac 7)) "old" oldYIs7] ∧
     EvalCommandContractE (calleeEnv oneInoutOldProc) fac
       (calleeFrame (intV fac 7))
       (.call "callee" none [.inoutArg calleeY] .empty)
@@ -553,16 +556,18 @@ example
     simpa [oneInoutOldProc, oneInoutProc, ProcedureHeader.outputParams, ListMap.keys] using hreadO
   refine ⟨?_, ?_⟩
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) emptyBodyExecEUnique
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, oneInoutOldProc] using
-      EvalCommandE.call_sem (calleeEnv_callee _) rfl hentry
+      assertEvent, assumeEvent, oneInoutOldProc] using
+      EvalCommandE.call_sem (md := .empty) (calleeEnv_callee _) rfl hentry
         (emptyBodyExecE _ _ _) hexit
-  · simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+  · simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
       assumeEvents, Calls.assumeEvents, assumeEvent,
       oneInoutOldProc, σO] using
-      EvalCommandContractE.call_sem (calleeEnv_callee _) hentry hhavoc hexitO
+      EvalCommandContractE.call_sem (md := .empty) (calleeEnv_callee _) hentry hhavoc hexitO
 
 /-! ## Example 3.
     Executable calls copy caller `out` values into output-only formals without
@@ -647,11 +652,13 @@ example
     .update_some (updatedStateUpdate hcaller) .update_none
   refine ⟨?_, ?_⟩
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) emptyBodyExecEUnique
-    simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, oneOutputProc] using
       EvalCommandE.call_sem (calleeEnv_callee _) rfl hentry
         (emptyBodyExecE _ _ _) hexit
-  · simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+  · simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, assumeEvents,
       Calls.assumeEvents, oneOutputProc] using
       EvalCommandContractE.call_sem (calleeEnv_callee _)
@@ -690,12 +697,15 @@ example
       (EvalCommandE (calleeEnv passingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assertEvent fac (calleeFrame (intV fac 0)) "body" HasBool.tt,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
+       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
     UniqueResult
       (EvalCommandContractE (calleeEnv passingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] := by
 
   have hframe : InitCallFrame (passingBodyProc)
@@ -706,16 +716,18 @@ example
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) (fun h₁ h₂ => by
       simpa [passingBodyProc, oneInputContractBodyProc] using
         assertBodyExecEUnique h₁ h₂)
-    simpa [MetaData.empty, passingBodyProc, defaultAssertEvents, Calls.defaultAssertEvents,
+    simpa [MetaData.empty, passingBodyProc, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents,
       Calls.checksAtCall, MetaData.setCallSiteFileRange_empty,
-      ListMap.toList, assertEvent,
+      ListMap.toList, assertEvent, assumeEvent,
       oneInputContractBodyProc, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
         hbodyE ⟨(by simp [Imperative.CallArg.getLhs]), _, .read_none, .update_none, .nil⟩
   · apply uniqueEvalCommandContractE (calleeEnv_callee _) (by rfl)
-    simpa [MetaData.empty, passingBodyProc, defaultAssertEvents, Calls.defaultAssertEvents,
+    simpa [MetaData.empty, passingBodyProc, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents,
       Calls.checksAtCall, MetaData.setCallSiteFileRange_empty,
       ListMap.toList, assumeEvents, Calls.assumeEvents,
       assertEvent, assumeEvent, oneInputContractBodyProc, oneInputContractProc] using
@@ -726,7 +738,8 @@ example
 
 /-- ## Example 5.
     Executable call, FAIL path: a false (`ff`) Default postcondition is emitted as
-    an assertion event after the successful body. Specialized to the literals
+    an assertion event, then an assumption event, after the successful body. Specialized to the
+    literals
     `pre = true`, `post = false`. Contract semantics emits the same postcondition
     as an assumption event instead.
 
@@ -751,28 +764,33 @@ example
         (calleeEnv (oneInputContractProc calleeY .int HasBool.tt HasBool.ff))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff] ∧
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff,
+       assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff] ∧
     UniqueResult
       (EvalCommandContractE
         (calleeEnv (oneInputContractProc calleeY .int HasBool.tt HasBool.ff))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff] := by
 
   have hframe : InitCallFrame (oneInputContractProc calleeY .int HasBool.tt HasBool.ff)
       [intV fac 0] [] (calleeFrame (intV fac 0)) := initCallFrame_oneInput (ty := .int) (intV fac 0)
   refine ⟨?_, ?_⟩
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) emptyBodyExecEUnique
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, oneInputContractProc] using
+      assertEvent, assumeEvent, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
         (emptyBodyExecE _ _ _)
             ⟨(by simp [Imperative.CallArg.getLhs]), _, .read_none, .update_none, .nil⟩
   · apply uniqueEvalCommandContractE (calleeEnv_callee _) (by rfl)
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
       assumeEvents, Calls.assumeEvents, assertEvent, assumeEvent,
       oneInputContractProc] using
@@ -810,12 +828,15 @@ example
       (EvalCommandE (calleeEnv failingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assertEvent fac (calleeFrame (intV fac 0)) "body" HasBool.ff,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
+       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
     UniqueResult
       (EvalCommandContractE (calleeEnv failingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] := by
 
   have hframe : InitCallFrame (failingBodyProc)
@@ -826,16 +847,18 @@ example
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) (fun h₁ h₂ => by
       simpa [failingBodyProc, oneInputContractBodyProc] using
         assertBodyExecEUnique h₁ h₂)
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, failingBodyProc,
+      assertEvent, assumeEvent, failingBodyProc,
       oneInputContractBodyProc, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
         hbodyE ⟨(by simp [Imperative.CallArg.getLhs]), _, .read_none, .update_none, .nil⟩
   · apply uniqueEvalCommandContractE (calleeEnv_callee _) (by rfl)
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
       assumeEvents, Calls.assumeEvents, assertEvent, assumeEvent,
       failingBodyProc, oneInputContractBodyProc, oneInputContractProc] using
@@ -846,7 +869,7 @@ example
 
 /-- ## Example 7.
     Contract call, FAIL path: a false (`ff`) Default precondition is emitted as an
-    assertion event by both relations. The contract relation emits the
+    assertion event, then assumed, by both relations. The contract relation emits the
     postcondition as an assumption rather than an assertion.
 
 Core-style pseudocode:
@@ -871,28 +894,33 @@ example
         (calleeEnv (oneInputContractProc calleeY .int HasBool.ff HasBool.tt))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
+       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
+       assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
     UniqueResult
       (EvalCommandContractE
         (calleeEnv (oneInputContractProc calleeY .int HasBool.ff HasBool.tt))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
       [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
+       assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] := by
 
   have hframe : InitCallFrame (oneInputContractProc calleeY .int HasBool.ff HasBool.tt)
       [intV fac 0] [] (calleeFrame (intV fac 0)) := initCallFrame_oneInput (ty := .int) (intV fac 0)
   refine ⟨?_, ?_⟩
   · apply uniqueEvalCommandE (calleeEnv_callee _) (by decide) emptyBodyExecEUnique
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, oneInputContractProc] using
+      assertEvent, assumeEvent, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
         (emptyBodyExecE _ _ _)
             ⟨(by simp [Imperative.CallArg.getLhs]), _, .read_none, .update_none, .nil⟩
   · apply uniqueEvalCommandContractE (calleeEnv_callee _) (by rfl)
-    simpa [MetaData.empty, defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [MetaData.empty, Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
       assumeEvents, Calls.assumeEvents, assertEvent, assumeEvent,
       oneInputContractProc] using
@@ -969,7 +997,8 @@ example
   -- Leaf has no contract clauses and an empty body, so its call emits no events.
   have hleafE : EvalCommandE nestedProcEnv fac emptyStore
       (.call "leaf" none [] .empty) emptyStore [] := by
-    simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, leafProc,
       noArgProc] using
       EvalCommandE.call_sem (π := nestedProcEnv) nestedProcEnv_leaf rfl
@@ -1018,7 +1047,8 @@ example
         nestedProcEnv_leaf nofun emptyBodyExecEUnique hcmd₂) h₂
   refine ⟨?_, ?_⟩
   · apply uniqueEvalCommandE (p := middleProc) nestedProcEnv_middle nofun hmiddleBodyEUnique
-    simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, middleProc,
       noArgProc] using
       EvalCommandE.call_sem nestedProcEnv_middle rfl
@@ -1026,7 +1056,8 @@ example
         hmiddleBodyE ⟨(by simp [Imperative.CallArg.getLhs]), _, .read_none, .update_none, .nil⟩
   · apply uniqueEvalCommandContractE (p := middleProc)
       nestedProcEnv_middle (by rfl)
-    simpa [defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+    simpa [Calls.preconditionEvents,
+      Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList, assumeEvents,
       Calls.assumeEvents, middleProc, noArgProc] using
       EvalCommandContractE.call_sem nestedProcEnv_middle

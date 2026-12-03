@@ -40,7 +40,8 @@ def callElimAssertPrefix : String := callElimPrefix ++ "Assert_"
 /--
 The call elimination kernel: replace the call `procName(callArgs)` (with call-site metadata `md`)
 by the callee's contract, as a flat sequence of commands: `init`s for the argument, output and
-`old` temporaries, `assert`s of the (non-free) preconditions, `havoc`s of the call's outputs, and
+`old` temporaries, `assert`s of the non-free preconditions, each followed by its `assume`
+(`callElimPrePrefix`), and `assume`s of the free ones, in order, `havoc`s of the call's outputs, and
 `assume`s of the postconditions. It introduces no control flow, so the result can replace the
 call in a structured body or in a CFG block alike. `vt` gives the declared types of the
 variables in scope at the call, `taken` the type names the callee's opaque types must avoid,
@@ -168,13 +169,27 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
   -- construct assumes and asserts in place of pre/post conditions.
   -- Instantiate type variables in the precondition expressions with the same
   -- per-call-site substitution (no-op for monomorphic callees).
-  let instantiatedPreconditions :=
-    (proc.spec.preconditions.filter (fun (_, check) => check.attr != .Free)).map
+  let instantiatedPreconditions : ListMap CoreLabel Procedure.Check :=
+    proc.spec.preconditions.map
       (fun (l, check) => (l, { check with expr := instantiatedExpr check.expr }))
-  let asserts ← createAssertCmds instantiatedPreconditions
-                  (arg_subst ++ ret_subst)
-                  md
-                  callElimAssertPrefix
+  -- The preconditions as the call semantics emits them (`Imperative.Calls.preconditionEvents`),
+  -- clause by clause: a non-free one is asserted, then assumed; the assumption's label is the
+  -- assertion's with `callElimPrePrefix`, so it draws no generated name of its own, and it stands
+  -- for that assertion (`MetaData.withAssumedChecks`). A free one, trusted at every call, is
+  -- only assumed.
+  let asserts ← instantiatedPreconditions.toList.flatMapM fun (l, check) => do
+    if check.attr == .Free then
+      let newLabel ← genIdent l (fun s => s!"{callElimPrePrefix}{s}")
+      pure [.cmd (.assume newLabel.toPretty
+        (Lambda.LExpr.substFvars check.expr (arg_subst ++ ret_subst)) check.md)]
+    else
+      return (← createAssertCmds [(l, check)] (arg_subst ++ ret_subst) md
+          callElimAssertPrefix).flatMap fun c =>
+        match c with
+        | .cmd (.assert l e amd) =>
+          [c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
+            e (amd.withAssumedChecks [Imperative.AssumedCheck.of l amd]))]
+        | _ => [c]
   -- For postconditions, filter out input substitutions for inout params
   -- (already covered by ret_subst with post-call values).
   let arg_subst_filtered := arg_subst.filter fun (id, _) =>
@@ -263,7 +278,8 @@ end CallElim
     and its opaque types the program's type names. It records `callElimPrefix` only when it
     eliminated a call, and `callElimTyPrefix` only when it declared an opaque type, so that
     running it again on its output does not find its own prefixes recorded and warn. A program
-    with a label that has the prefix of a marker is rejected in any case. -/
+    with a label that has the prefix of a marker, or of a precondition assumption
+    (`callElimPrePrefix`), is rejected in any case. -/
 def callElimPipelinePhase : PipelinePhase where
   maintainsIdentPrefixes := true
   transform p :=
@@ -272,6 +288,8 @@ def callElimPipelinePhase : PipelinePhase where
       (fun free => do
         rejectMarkerLabels "call elimination" CallElim.callElimAssumePrefix p
         rejectMarkerLabels "call elimination" CallElim.callElimHavocPrefix p
+        rejectMarkerLabels "call elimination" CallElim.callElimPrePrefix p
+          (what := "precondition assumptions")
         CallElim.callElim' p (avoid := !free))
       (recorded := fun changed out =>
         (if changed then [CallElim.callElimPrefix] else []) ++

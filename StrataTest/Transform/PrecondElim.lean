@@ -3127,11 +3127,11 @@ Result: ❌ fail
 
 Obligation: assert_h_calls_Int.SafeDiv_0
 Property: division by zero check
-Result: ❌ fail
+Result: ✅ pass
 
 Obligation: assert_h_calls_Int.SafeDiv_1
 Property: division by zero check
-Result: ❌ fail
+Result: ✅ pass
 
 Obligation: h
 Property: assert

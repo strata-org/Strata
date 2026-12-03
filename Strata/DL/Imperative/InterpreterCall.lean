@@ -19,13 +19,16 @@ body in the same effect monad, at strictly smaller fuel: a structured body throu
 Imperative driver `runInterp`, a CFG body through the CFG driver `runInterpCFG`.  It follows the
 reference rule `Calls.EvalCmdExtE.call_sem`: `callEntryStore` is its `InitCallFrame`, the
 argument evaluation and `out` read its other `CallEntry` premises, the trailing
-`readVarList`/`bindPositional` pair its `CallExit`, and the callee's non-`free` pre- and
-postconditions are **emitted** as assertion events (never adjudicated) around the body run.
+`readVarList`/`bindPositional` pair its `CallExit`, and the callee's pre- and postconditions
+are **emitted** around the body run (never adjudicated), clause by clause: a non-`free` one as
+an assertion event, then every one as an assumption event (`rPreconditionEvents`,
+`rPostconditionEvents`).
 A call whose callee runs as its contract in the stepper's `CallMode` (an opaque callee under
 `CallMode.contract`, an abstract one under either mode) follows
-`Calls.EvalCmdExtE.call_abstract_sem`: its output formals are havocked through `choose`, and its
-postconditions are emitted as assumption events (`runAbstractCallee`). The replay theorems are
-stated at `CallMode.contract`, the mode that matches the reference semantics.
+`Calls.EvalCmdExtE.call_abstract_sem`: its preconditions are emitted as for a body run, its
+output formals are havocked through `choose`, and its postconditions are emitted as assumption
+events with their site metadata (`runAbstractCallee`). The replay theorems are stated at
+`CallMode.contract`, the mode that matches the reference semantics.
 
 An unresolved callee and a positional arity mismatch are refused.
 
@@ -108,17 +111,6 @@ variable [DecidableEq P.Ident] [HasOldIdent P]
 theorem withOldSnapshotsV_eq (snapshot : List P.Ident) (σ : SemanticStore P) :
     withOldSnapshotsV snapshot σ = withOldSnapshots snapshot σ := rfl
 
-/-- The runtime counterpart of `defaultAssertEvents`: the non-free clauses of `checks` as
-    runtime assert events at the runtime snapshot `(rf, σ)`. -/
-@[expose] def rDefaultAssertEvents {RF : Type} (rf : RF) (σ : RStore P)
-    (checks : ListMap String (Check P)) : List (REvent P RF) :=
-  checks.toList.filterMap fun (label, check) =>
-    if check.attr = .Default then
-      some (.assert { factory := rf, store := σ, label := label, expr := check.expr,
-                      metadata := check.md })
-    else
-      none
-
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The runtime counterpart of `assumeEvents`: every clause of `checks`, free clauses included,
     as a runtime assume event at the runtime snapshot `(rf, σ)`. -/
@@ -127,6 +119,32 @@ omit [ProcedureTypeInstantiation P Hdr] in
   checks.toList.map fun (label, check) =>
     .assume { factory := rf, store := σ, label := label, expr := check.expr,
               metadata := check.md }
+
+omit [ProcedureTypeInstantiation P Hdr] in
+/-- The runtime counterpart of `assertThenAssumeEvents`: each clause of `checks` at the runtime
+    snapshot `(rf, σ)`, a non-free one as a runtime assert event with metadata
+    `assertMd check.md`, then every one as a runtime assume event with metadata
+    `assumeMd check.md`. -/
+@[expose] def rAssertThenAssumeEvents {RF : Type} (rf : RF) (σ : RStore P)
+    (assertMd assumeMd : MetaData P → MetaData P) (checks : ListMap String (Check P)) :
+    List (REvent P RF) :=
+  checks.toList.flatMap fun (label, check) =>
+    (if check.attr = .Default then
+      [.assert { factory := rf, store := σ, label := label, expr := check.expr,
+                 metadata := assertMd check.md }]
+    else []) ++
+    [.assume { factory := rf, store := σ, label := label, expr := check.expr,
+               metadata := assumeMd check.md }]
+
+/-- The runtime counterpart of `preconditionEvents` at the runtime snapshot `(rf, σ)`. -/
+@[expose] def rPreconditionEvents {RF : Type} (rf : RF) (σ : RStore P) (callMd : MetaData P)
+    (pre : ListMap String (Check P)) : List (REvent P RF) :=
+  rAssertThenAssumeEvents rf σ (·.setCallSiteFileRange callMd) id pre
+
+/-- The runtime counterpart of `postconditionEvents` at the runtime snapshot `(rf, σ)`. -/
+@[expose] def rPostconditionEvents {RF : Type} (rf : RF) (σ : RStore P) (callMd : MetaData P)
+    (post : ListMap String (Check P)) : List (REvent P RF) :=
+  rAssertThenAssumeEvents rf σ id (·.setCallSiteFileRange callMd) post
 
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The callee's entry frame `σAO`: a fresh, empty store in which the input formals
@@ -225,10 +243,12 @@ inductive CmdView (P : PureExpr) [InterpLang P] (CmdT : Type) (Hdr : Type) [Deci
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The call protocol of a call of `procName` to `p` from `env` in mode `mode`, once its fuel and
     call-depth budget are spent: evaluate the input arguments at fuel `fuel`, read the `out`
-    arguments, build the callee frame (`callEntryStore`), emit the non-free preconditions with the
-    call's site metadata (`checksAtCall md`), run the body (`runCallee`) over `step` at driver fuel
-    `fuel'`, emit the non-free postconditions at the callee's final store, check that each output
-    has the type of the value its target held (`writeBackTyped`), and write the outputs back.  A
+    arguments, build the callee frame (`callEntryStore`), emit the precondition events
+    (`rPreconditionEvents`: clause by clause, a non-free precondition with the call's site
+    metadata, then every precondition as an assumption), run the body (`runCallee`) over `step`
+    at driver fuel `fuel'`, emit the postcondition events at the callee's final store
+    (`rPostconditionEvents`), check that each output has the type of the value its target held
+    (`writeBackTyped`), and write the outputs back.  A
     callee that `mode` runs as its contract (`CallMode.runsContract`) follows
     `EvalCmdExtE.call_abstract_sem` instead of running a body: `runAbstractCallee` havocs the
     output formals of the entry frame and emits every postcondition as an assumption at the
@@ -252,13 +272,14 @@ omit [ProcedureTypeInstantiation P Hdr] in
   if outOnlyVals.length ≠ outOnlyNames.length then
     throw (.programCallOutputArityMismatch procName)
   let entryStore := callEntryStore p inputVals outOnlyVals
-  (rDefaultAssertEvents env.factory entryStore
-      (checksAtCall md p.spec.preconditions)).forM (InterpEffects.emit (P := P))
+  (rPreconditionEvents env.factory entryStore md
+      p.spec.preconditions).forM (InterpEffects.emit (P := P))
   let finalStore ← if mode.runsContract p.body then
-      runAbstractCallee fuel' env.factory outputNames p.spec.postconditions entryStore
+      runAbstractCallee fuel' env.factory outputNames (checksAtCall md p.spec.postconditions)
+        entryStore
     else do
       let finalStore ← runCallee step procName p.body env.factory fuel' entryStore
-      (rDefaultAssertEvents env.factory finalStore p.spec.postconditions).forM
+      (rPostconditionEvents env.factory finalStore md p.spec.postconditions).forM
         (InterpEffects.emit (P := P))
       pure finalStore
   let some modvals := readVarList finalStore outputNames

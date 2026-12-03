@@ -121,8 +121,11 @@ theorem EvalCommandE.cmd_sem
     (h : Imperative.EvalCmdE (P := Expression) fac σ c σ' emitted) :
     EvalCommandE π fac σ (.cmd c) σ' emitted := EvalCmdExtE.cmd_sem h
 
-/-- Call step of Core's event command relation, stated with Core's `CallEntry` /
-    `CallExit` / `defaultAssertEvents`. -/
+/-- Call step of Core's event command relation, stated with Core's `CallEntry` and `CallExit`:
+    a call to a callee whose body runs emits its precondition events at the entry frame (each
+    non-free precondition asserted at the call site, then every precondition assumed), the
+    body's events, then its postcondition events at the final frame (each non-free
+    postcondition asserted, then every postcondition assumed at the call site). -/
 theorem EvalCommandE.call_sem
     {π : String → Option Procedure}
     {σ : CoreStore} {n : String} {p : Procedure} {callArgs : List (CallArg Expression)}
@@ -135,9 +138,9 @@ theorem EvalCommandE.call_sem
     (hbody : CoreBodyExecE π p.body ⟨σAO, fac⟩ σ_final bodyEvents)
     (hexit : CallExit fac σ p callArgs σ_final σ') :
     EvalCommandE π fac σ (.call n tyArgs callArgs md) σ'
-      (defaultAssertEvents fac σAO (Imperative.Calls.checksAtCall md p.spec.preconditions) ++
+      (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
         bodyEvents ++
-        defaultAssertEvents fac σ_final p.spec.postconditions) :=
+        Calls.postconditionEvents fac σ_final md p.spec.postconditions) :=
   EvalCmdExtE.call_sem hπ hno hentry hbody hexit
 
 /-- Structured-body run of Core's event body relation. -/
@@ -169,8 +172,11 @@ theorem EvalCommandContractE.cmd_sem {π : String → Option Procedure}
     (h : EvalCmdE (P := Expression) fac σ c σ' emitted) :
     EvalCommandContractE π fac σ (.cmd c) σ' emitted := EvalCmdExtContractE.cmd_sem h
 
-/-- Call step of Core's event contract relation, stated with Core's `CallEntry` /
-`HavocVars` / `CallExit` / `defaultAssertEvents` / `assumeEvents`. -/
+/-- Call step of Core's event contract relation, stated with Core's `CallEntry`, `HavocVars`
+and `CallExit`: a call emits its precondition events at the entry frame (each non-free
+precondition asserted at the call site, then every precondition assumed), havocs the output
+formals, and assumes every postcondition, with the call site as its provenance, at the
+post-havoc frame. -/
 theorem EvalCommandContractE.call_sem {π : String → Option Procedure}
     {σ σO : CoreStore} {n : String} {p : Procedure} {callArgs : List (CallArg Expression)}
     {tyArgs : Option (List Expression.Ty)}
@@ -180,8 +186,8 @@ theorem EvalCommandContractE.call_sem {π : String → Option Procedure}
     (hhavoc : HavocVars fac σAO (ListMap.keys p.header.outputs) σO)
     (hexit : CallExit fac σ p callArgs σO σ') :
     EvalCommandContractE π fac σ (.call n tyArgs callArgs md) σ'
-      (defaultAssertEvents fac σAO (Imperative.Calls.checksAtCall md p.spec.preconditions) ++
-        assumeEvents fac σO p.spec.postconditions) :=
+      (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+        assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions)) :=
   EvalCmdExtContractE.call_sem hπ hentry hhavoc hexit
 
 /-- The saved starting value of an in-out parameter, in a store extended with `old` snapshots,

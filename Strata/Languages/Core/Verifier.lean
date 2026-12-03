@@ -6304,6 +6304,32 @@ def VCResult.liftConfirmsFail (r : VCResult) : Bool :=
     | .ok o => (gatedProperty r.obligation.property o).isSat
     | .error _ => false)
 
+/-- Why the enforcing replay of the counterexample `c` (its oracle, callees resolved by `π`, at
+    fuel `fuel`) stops at an assumption: one the counterexample breaks, such as a callee's
+    precondition the call assumes after checking it, or one whose condition does not evaluate to
+    a Boolean literal; `none` when the replay does not stop at an assumption.  It explains a
+    lift that gives no claim, and decides nothing. -/
+def replayAssumptionStop? (π : String → Option Procedure) (fuel : Nat)
+    (c : CexA Expression Command) : Option String :=
+  -- The enforcing replay's own stop hook, with a target no assertion has (a written or generated
+  -- assertion always has a label); it records an event before stopping at it, so the last event
+  -- is the assumption it stopped at when that assumption does not hold.
+  let none' : Imperative.AssertId Expression := { label := "", md := #[] }
+  let (res, st) := Imperative.runReplayRun
+    (Imperative.Calls.runCallInterp (m := Imperative.ReplayM Expression) π .contract fuel c.cfg)
+    { oracleConfig := .strict, interruptOn := Imperative.Calls.enforceInterrupt none' fuel }
+    c.oracle
+  match res, st.traceRev with
+  | .error r, ev@(.assume a) :: _ =>
+    if Imperative.Calls.PathFeasibleB fuel [ev] then none
+    else match r with
+      | .assumptionFalseUnderReplay _ =>
+        some s!"its replay stops at the assumption '{a.label}', which the counterexample breaks"
+      | .expressionWasNotBoolean =>
+        some s!"its replay evaluates the assumption '{a.label}' to a non-Boolean value"
+      | _ => some s!"its replay cannot evaluate the assumption '{a.label}'"
+  | _, _ => none
+
 /-- Reconstruct one assertion result through the back-link path: form the target
     assertion id from the failed obligation, mint the `(b) → (a)` outcome from the extracted
     obligation the pending inputs carry (the failed one with all its definitions), then thread it
@@ -6362,7 +6388,10 @@ def VCResult.liftCounterexample (result : VCResult)
         reconstruction := .reconstructed outcome
         liftPhaseLog := logged.2
         liftDemotion := result.liftDemotion <|>
-          noLink.map fun p => s!"the phase {p} has no counterexample link"
+          noLink.map (fun p => s!"the phase {p} has no counterexample link") <|>
+          (if outcome.claim.isNone then
+            outcome.slices.head?.bind (replayAssumptionStop? π replayFuelGuess)
+          else none)
         liftConfirms := confirms
         outcome := result.outcome.map
           (applyReconstructionVerdict result.obligation.property outcome confirms) }

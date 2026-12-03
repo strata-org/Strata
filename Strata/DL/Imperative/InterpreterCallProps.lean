@@ -35,8 +35,9 @@ Lemmas about the definitions of `InterpreterCall.lean`:
   `storeTyped_callEntryStore`);
 * the runtime call marshalling against its semantic image (`readVarList_absStore`,
   `readVarList_absStore_of_denoting`, `absStore_bindPositional`, `denoting_bindPositional`,
-  `absStore_withOldSnapshotsV`, `callEntryStore_abs`, `rDefaultAssertEvents_abs`,
-  `rAssumeEvents_abs`);
+  `absStore_withOldSnapshotsV`, `callEntryStore_abs`, `rAssumeEvents_abs`, and for a call's
+  contract events `rAssertThenAssumeEvents_abs`,
+  `rPreconditionEvents_abs`, `rPostconditionEvents_abs`);
 * `targetReached_of_assertFailureHalt`: the halting predicate fires only on target-id matches. -/
 
 /-! ## Stepper reductions -/
@@ -519,24 +520,13 @@ end Imperative
 /-! ## Runtime call marshalling against its semantic image
 
 The engine's `.call` step marshals runtime values (`readVarList`, `bindPositional`,
-`callEntryStore`, `rDefaultAssertEvents`); on denoting stores each of these stands for the
+`callEntryStore`, `rAssertThenAssumeEvents`); on denoting stores each of these stands for the
 semantic operation the reference call rule uses. -/
 
 namespace Imperative
 public section
 namespace Calls
 variable {P : PureExpr} [InterpLang P]
-
-/-- The runtime assert events of the non-free clauses of `checks` at a runtime snapshot stand
-    for the semantic ones at its image. -/
-theorem rDefaultAssertEvents_abs (F : P.Factory) (σ : RStore P)
-    (checks : ListMap String (Check P)) :
-    (rDefaultAssertEvents (InterpLang.rfactory F) σ checks).map (REvent.abs F) =
-      defaultAssertEvents F (InterpLang.absStore F σ) checks := by
-  simp only [rDefaultAssertEvents, defaultAssertEvents, List.map_filterMap]
-  congr
-  funext ⟨_, _⟩
-  split <;> rfl
 
 /-- The runtime assume events of `checks` at a runtime store abstract to the assumption events of
     `checks` at the store's image. -/
@@ -546,6 +536,35 @@ theorem rAssumeEvents_abs (F : P.Factory) (σ : RStore P)
       assumeEvents F (InterpLang.absStore F σ) checks := by
   simp only [rAssumeEvents, assumeEvents, List.map_map]
   rfl
+
+/-- The runtime assert-then-assume events of `checks` at a runtime snapshot stand for the
+    semantic ones at its image. -/
+theorem rAssertThenAssumeEvents_abs (F : P.Factory) (σ : RStore P)
+    (assertMd assumeMd : MetaData P → MetaData P) (checks : ListMap String (Check P)) :
+    (rAssertThenAssumeEvents (InterpLang.rfactory F) σ assertMd assumeMd checks).map
+        (REvent.abs F) =
+      assertThenAssumeEvents F (InterpLang.absStore F σ) assertMd assumeMd checks := by
+  simp only [rAssertThenAssumeEvents, assertThenAssumeEvents, List.map_flatMap]
+  congr
+  funext ⟨_, _⟩
+  simp only [List.map_append, List.map_cons, List.map_nil]
+  split <;> rfl
+
+/-- The runtime precondition events of a call at a runtime snapshot stand for the semantic ones
+    at its image. -/
+theorem rPreconditionEvents_abs [DecidableEq P.Ident] (F : P.Factory) (σ : RStore P)
+    (callMd : MetaData P) (pre : ListMap String (Check P)) :
+    (rPreconditionEvents (InterpLang.rfactory F) σ callMd pre).map (REvent.abs F) =
+      preconditionEvents F (InterpLang.absStore F σ) callMd pre :=
+  rAssertThenAssumeEvents_abs F σ _ _ pre
+
+/-- The runtime postcondition events of a call at a runtime snapshot stand for the semantic ones
+    at its image. -/
+theorem rPostconditionEvents_abs [DecidableEq P.Ident] (F : P.Factory) (σ : RStore P)
+    (callMd : MetaData P) (post : ListMap String (Check P)) :
+    (rPostconditionEvents (InterpLang.rfactory F) σ callMd post).map (REvent.abs F) =
+      postconditionEvents F (InterpLang.absStore F σ) callMd post :=
+  rAssertThenAssumeEvents_abs F σ _ _ post
 
 /-- A successful read of names in the image of a runtime store reads runtime values that denote
     the values read. -/
