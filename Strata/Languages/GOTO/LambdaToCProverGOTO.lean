@@ -48,10 +48,11 @@ handle these correctly.
 **Map**: `Map.const`
 **Regex**: (none — all regular-expression operators map to CBMC 6.11 built-ins)
 
-### Unsupported string operators
-`Str.Contains` and `Str.IndexOf` are currently unsupported by the CBMC
-translation. Their native built-ins abort stock CBMC 6.11.0's simplifier on
-native string operands. `Str.At(s, i)` remains supported as
+### Temporarily rejected string operators
+`Str.Contains` and `Str.IndexOf` are rejected by the CBMC 6.11 translation
+because their native built-ins abort stock CBMC 6.11.0's simplifier on native
+string operands. The rejection is tracked by the capability probe for
+https://github.com/diffblue/cbmc/pull/9133. `Str.At(s, i)` remains supported as
 `substring(s, i, 1)`, which is SMT-LIB's definition of `str.at` and agrees with
 Core's evaluator out of range.
 
@@ -71,6 +72,11 @@ bound is a translation error (see `reLoopBoundsOk`).
 -/
 open Std (ToFormat Format format)
 -------------------------------------------------------------------------------
+
+/-- The error for a string type whose carrier has no GOTO representation. -/
+def strCarrierTypeError (carrier : Strata.Str.Carrier) : Format :=
+  f!"[toGotoType] the string type {strTyName carrier} is not supported; only SMT-LIB's strings are"
+
 def LMonoTy.toGotoType (ty : LMonoTy) : Except Format CProverGOTO.Ty :=
   match ty with
   | .bitvec n => .ok (CProverGOTO.Ty.UnsignedBV n)
@@ -79,8 +85,10 @@ def LMonoTy.toGotoType (ty : LMonoTy) : Except Format CProverGOTO.Ty :=
   | .string => .ok .String
   -- Only SMT-LIB's strings have a GOTO type so far; a value of another string type is refused, as
   -- the SMT encoder refuses it, rather than sent to CBMC as an opaque struct.
-  | .cpString | .u16String | .u8String | .u32String =>
-    .error f!"[toGotoType] the string type {ty} is not supported; only SMT-LIB's strings are"
+  | .cpString => .error (strCarrierTypeError .codePoints)
+  | .u16String => .error (strCarrierTypeError .units)
+  | .u8String => .error (strCarrierTypeError .bytes)
+  | .u32String => .error (strCarrierTypeError .units32)
   | .real => .ok .Real
   | .tcons "regex" [] => .ok .Regex
   | .tcons "Map" [_, vty] => do
@@ -89,6 +97,36 @@ def LMonoTy.toGotoType (ty : LMonoTy) : Except Format CProverGOTO.Ty :=
   | .tcons "arrow" _ => .error f!"[toGotoType] Function types not supported in GOTO translation"
   | .tcons name _ => .ok (CProverGOTO.Ty.StructTag name)
   | _ => .error f!"[toGotoType] Not yet implemented: {ty}"
+
+/-- Whether `error` is the `toGotoType` refusal of a string carrier type. -/
+def isStrCarrierTypeError (error : Format) : Bool :=
+  let message := toString error
+  [Strata.Str.Carrier.codePoints, .units, .bytes, .units32].any fun carrier =>
+    message == toString (strCarrierTypeError carrier)
+
+/-- Whether `error` is exactly the string-carrier refusal from translating one
+of `types`, optionally preceded by one of the wrappers in `prefixes`. Other
+`toGotoType` failures never match. Re-running `toGotoType` mirrors nested
+translation order, such as `Map` translating its value type before reporting
+that type's error. -/
+def gotoTypeErrorMatches (types : List LMonoTy) (prefixes : List String)
+    (error : Format) : Bool :=
+  let message := toString error
+  types.any fun ty =>
+    match ty.toGotoType with
+    | .ok _ => false
+    | .error expected =>
+      isStrCarrierTypeError expected &&
+        prefixes.any fun wrapper => message == wrapper ++ toString expected
+
+/-- The types `LExpr.toGotoExprCtx` translates with `toGotoType` in `e`:
+constant types, variable annotations, quantifier binders, and operator
+annotations, whose result type is the one translated when the operator is
+applied. -/
+def gotoExprTypes {T : LExprParams} (e : LExpr T.mono) : List LMonoTy :=
+  let annotations := exprAnnotTys e
+  annotations ++ annotations.map (·.destructArrow.getLast!) ++
+    (LExpr.getConsts e).map (·.ty)
 
 /-- Whether CBMC's SMT2 backend cannot encode a quantifier over `ty`. -/
 def LMonoTy.isUnsupportedQuantifierBinder (ty : LMonoTy) : Bool :=
@@ -161,15 +199,15 @@ def LExprT.getGotoType {T : LExprParamsT} (e : LExprT T) :
   ty.toGotoType
 
 
-/-- The error for `Str.Contains` on the current CBMC translation. -/
+/-- The error for `Str.Contains`, whose CBMC 6.11.0 built-in aborts during simplification. -/
 def strContainsError : Format :=
-  "Str.Contains is currently unsupported by the CBMC translation"
+  "Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's \
+  simplifier (https://github.com/diffblue/cbmc/pull/9133)"
 
-/-- The error for `Str.IndexOf`, which has no CBMC 6.11.0 encoding. -/
+/-- The error for `Str.IndexOf`, whose CBMC 6.11.0 built-in aborts during simplification. -/
 def strIndexOfError : Format :=
   "Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's \
-  simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding \
-  in the other built-ins is known"
+  simplifier (https://github.com/diffblue/cbmc/pull/9133)"
 
 /-- The error for a validity predicate or a conversion of strings, which has no GOTO meaning
 yet, over SMT-LIB's strings too. -/
@@ -373,14 +411,17 @@ generated assignments for arbitrary compound operands. -/
 def oldOperandError : Format :=
   "old: expected a variable"
 
-/-- The error for a `Re.Loop` application `e` whose bounds are not
-natural-number literals accepted by the configured solver. -/
+/-- The stable part of the error for a `Re.Loop` application whose bounds
+are not natural-number literals accepted by the configured solver. -/
+private def reLoopBoundsErrorPrefix : String :=
+  s!"Re.Loop bounds must be natural-number literals no greater than {maxReLoopBound} to translate to CBMC"
+
+/-- The error for `e` after `reLoopBoundsErrorPrefix`, including its bounds. -/
 def reLoopBoundsError {T : LExprParamsT} (e : LExpr T) : Format :=
-  let msg := s!"Re.Loop bounds must be natural-number literals no greater than \
-    {maxReLoopBound} to translate to CBMC"
   match e with
-  | .app _ (.app _ (.app _ _ _) lo) hi => f!"{msg}, got {boundText lo} and {boundText hi}"
-  | _ => msg
+  | .app _ (.app _ (.app _ _ _) lo) hi =>
+    f!"{reLoopBoundsErrorPrefix}, got {boundText lo} and {boundText hi}"
+  | _ => reLoopBoundsErrorPrefix
 
 /-- Implementation of `LExpr.findCbmcRejected?`; keep the policy argument
 first internally so recursive calls cannot silently fall back to the default. -/

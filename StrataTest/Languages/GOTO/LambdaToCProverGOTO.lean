@@ -143,13 +143,16 @@ private def mapsTo (coreName gotoName : String) : Bool :=
 #guard ["Str.Lt", "Str.Le", "Str.ToCode", "Str.FromCode", "Str.FromInt", "Str.ToInt"].all
   fun c => mapsTo c c
 
--- `Str.Contains` and `Str.IndexOf` are currently unsupported; `Str.At` is
--- encoded only as a binary application.
+-- `Str.Contains` and `Str.IndexOf` are temporarily rejected because their
+-- native built-ins abort CBMC 6.11's simplifier; `Str.At` is encoded only as
+-- a binary application.
 #guard ["Str.Contains", "Str.IndexOf", "Str.At"].all fun c =>
   fnToGotoID c matches .error _
 
 #guard match fnToGotoID "Str.Contains" with
-  | .error e => toString e == "Str.Contains is currently unsupported by the CBMC translation"
+  | .error e => toString e ==
+      "Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's \
+      simplifier (https://github.com/diffblue/cbmc/pull/9133)"
   | .ok _ => false
 
 open LTy.Syntax in
@@ -240,7 +243,8 @@ open LTy.Syntax in
       [.nullary (.symbol "s"), .nullary (.constant "2"), .nullary (.constant "1")]
   | .error _ => false
 
--- `Str.Contains` is currently unsupported.
+-- `Str.Contains` is temporarily rejected: its native built-in aborts
+-- CBMC 6.11's simplifier.
 open LTy.Syntax in
 #guard match toGoto (.app () (.app () (strOp "Str.Contains" mty[string → string → bool])
     (strVar "s")) (strVar "t")) with

@@ -85,7 +85,12 @@ below).
   `cprover_string_*`/`cprover_regex_*` built-ins, which CBMC's SMT2 back-end
   lowers to SMT-LIB (`Str.Length` → `cprover_string_length_func` → `str.len`,
   `Re.Star` → `cprover_regex_star_func` → `re.*`, etc.). `Str.Contains` and
-  `Str.IndexOf` are currently unsupported and are translation errors.
+  `Str.IndexOf` are temporary translation errors because their CBMC 6.11
+  simplifiers abort on these native-string operands
+  (https://github.com/diffblue/cbmc/pull/9133). `CBMC9133Probe.lean` bypasses
+  both rejections in test-only output and makes the suite fail when the configured
+  CBMC accepts native Contains and IndexOf, at which point both rejections should
+  be removed.
   `Str.At(s, i)` remains `substring(s, i, 1)`. `Str.Lt`, `Str.Le`,
   `Str.ToCode`, `Str.FromCode`, `Str.FromInt` and `Str.ToInt` have no built-in
   and stay uninterpreted; `emitProc` and `coreToGoto` print a warning when a
@@ -103,7 +108,10 @@ below).
   axioms can omit them consistently and a reached function cannot be left
   uninterpreted behind them. These checks apply
   syntactically to every translated statement, including an initializer whose
-  local is never read, and to every kept axiom.
+  local is never read, and to every kept axiom. Such a string type in a
+  procedure or function header or a declared local type is rejected when the
+  GOTO type translation reaches it, which includes `Map` value types but not
+  `Map` key types, since a `Map` becomes an array indexed without its key type.
 - Assignments from `concat`, `substring` or `replace`: while simplification is
   on, CBMC 6.11.0 aborts on an assignment or function result computed by one of
   them (https://github.com/diffblue/cbmc/pull/9138). `Context.toJson` emits such
@@ -113,11 +121,14 @@ below).
   simplification. `CBMC9138Probe.lean` bypasses the rewrite in test-only output
   and pins stock 6.11's invariant failure. If the configured CBMC accepts that
   probe, the test fails and the follow-up is to remove `lowerStringAssigns` and
-  make the probe positive. Contract instrumentation adds only Boolean checks,
-  integer decreases values, nondeterministic havocs, and snapshots of variables.
-  Scalar decreases measures are wrapped as one-component tuples so
-  goto-instrument does not split a function application into malformed generated
-  assignments.
+  make the probe positive. `lowerStringAssigns` runs before goto-instrument, so
+  it cannot rewrite assignments that instrumentation adds later. Those generated
+  assignments are Boolean checks, integer decreases values, nondeterministic
+  havocs, and snapshots of variables. Compound `old` operands are rejected, and
+  scalar decreases measures are wrapped as one-component tuples so generated
+  assignments are not headed by `concat`, `substring` or `replace`. The
+  `loop_decreases_string.core.st` probe runs `--apply-loop-contracts` over an
+  integer measure containing string built-ins and checks the resulting verdicts.
 - `Re.Loop(r, lo, hi)` is emitted only when `lo` and `hi` are natural-number
   literals no greater than `2^32 - 1` in the translated expression. CBMC's
   SMT2 back-end aborts on a bound that symbolic execution has not reduced to a
@@ -158,7 +169,10 @@ the translation.
   string operators, but not a `cover` that depends on other uninterpreted
   functions. This rule may reject a cover that is unrelated to an operator used
   only by another assertion in the same calling context; it fails closed and is
-  a precision limitation, not a soundness gap.
+  a precision limitation, not a soundness gap. Rejecting only an affected cover
+  would require a cone-of-influence analysis through assignments, assumptions,
+  path conditions, contracts, function results and procedure calls. Strata does
+  not perform that analysis; an approximate relation could admit a spurious witness.
 
 - **Operations and values CBMC cannot take abort.** A `Re.Loop` bound that is not a
   natural-number literal accepted by the configured solver, `Str.Contains`,
@@ -166,11 +180,14 @@ the translation.
   point or a raw `\u` prefix, the string types other than SMT-LIB's with their
   constants, the string validity predicates and conversions, and an
   unsupported quantifier binder are translation errors at the statement's
-  source position,
-  or at the operation in an axiom or in the body of any function the procedure
-  reaches, including one applied only from a loop invariant, a contract or a
-  quantified expression. The check is syntactic: a rejected value in a
-  translated initializer remains an error even when its local is never read.
+  source position, or at the operation in an axiom or in the body of any
+  function the procedure reaches, including one applied only from a loop
+  invariant, a contract or a quantified expression. The all-procedures
+  `laurelAnalyzeToGoto` route currently translates every monomorphic top-level
+  function with a body except `Int.DivT` and `Int.ModT`, reached or not. Removing
+  that limitation requires a reachability-aware all-procedures emitter. The
+  check is syntactic: a rejected value in a translated initializer remains an
+  error even when its local is never read.
   Proving such an initializer dead requires a complete cone-of-influence
   analysis across contracts, invariants, calls and `old` expressions; guessing
   would turn a fail-closed rejection into a possible semantic change. A reached
@@ -335,7 +352,9 @@ expects `op0()` to be a tuple containing the variable list.
 CBMC's SMT2 backend cannot encode quantifier bound variables of `string`,
 `struct_tag`, `regex`, or `empty` type. String-typed quantifier variables cause
 Z3 to hang; struct/regex/empty types have no SMT2 sort mapping for quantifier
-variable declarations.
+variable declarations. Laurel's generated frame postconditions quantify over
+`Field`, which maps to `struct_tag`, so heap-writing procedures exercise this
+restriction.
 
 For procedures without a `cover`, an axiom with an unsupported universal or
 existential binder is omitted with a warning, which is a sound
@@ -345,7 +364,9 @@ binder in any kept axiom is a translation error. Unsupported binders in
 statements, contracts and reached function bodies are also rejected before CBMC
 runs, except that a function whose only unsupported construct is a universal
 binder may remain uninterpreted for a no-cover assertion route as described
-above.
+above. On the all-procedures `laurelAnalyzeToGoto` route, the no-cover decision
+is program-wide: one `cover` in any emitted procedure, or no procedure at all,
+makes every unsupported generated helper a translation error.
 
 ### Z3 timeout on complex quantified axioms
 

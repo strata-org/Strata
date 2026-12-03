@@ -185,34 +185,48 @@ inductive CbmcTranslationFailure where
   | internalError (message : String)
   deriving Repr, Inhabited
 
-/-- Whether `error` is an explicit source-level rejection in `expressions`.
-Lower-level translation APIs still return `Format`, so command entry points use
-this check to preserve the distinction between a known limitation and an
-unexpected failure. -/
-def cbmcErrorMatchesKnownRejection (error : Std.Format)
-    (expressions : List Core.Expression.Expr) : Bool :=
-  let message := toString error
-  expressions.any fun e =>
-    match Lambda.LExpr.findCbmcRejected? e with
-    | some (_, rejection) => message.endsWith (toString rejection)
+/-- Whether a direct-route error is exactly the refusal `transformToGoto`
+reports for a rejected operation in the procedure's commands
+(`directCbmcRejection?`). -/
+private def directErrorMatchesKnownRejection (program : Core.Program)
+    (error : Std.Format) : Bool :=
+  program.decls.any fun declaration =>
+    match declaration.getProc? with
+    | some procedure =>
+      let cmds := procedure.body.getStructuredOrEmpty.toOption.bind fun statements =>
+        statements.mapM fun
+          | .cmd (.cmd c) => some c
+          | _ => none
+      match cmds.bind directCbmcRejection? with
+      | some refusal => toString refusal == toString error
+      | none => false
     | none => false
 
-/-- Whether `error` names a route limitation reported before expression
-translation. -/
-def cbmcErrorIsKnownRouteLimitation (error : Std.Format) : Bool :=
-  let message := toString error
-  message.startsWith "[transformToGoto]" ||
-    message.startsWith "[procedureToGotoCtx]" ||
-    message.startsWith "[functionToGotoCtx]"
+/-- Whether a direct-route type error is exactly the failure from one
+of the procedure types that the route translates. -/
+def directTypeErrorMatchesKnownRejection (program : Core.Program)
+    (error : Std.Format) : Bool :=
+  program.decls.any fun declaration =>
+    match declaration.getProc? with
+    | some procedure =>
+      let types := procedure.header.inputs.values ++ procedure.header.outputs.values ++
+        Core.bodyCollect Lambda.gotoExprTypes ([·]) procedure.body
+      let prefixes := "" :: coreStatementGotoSourcePrefixes none procedure.body.statements
+      Lambda.gotoTypeErrorMatches types prefixes error
+    | none => false
+
+/-- Whether `error` names a route limitation `transformToGoto` reports before
+expression translation. -/
+private def directErrorIsKnownRouteLimitation (error : Std.Format) : Bool :=
+  (toString error).startsWith "[transformToGoto]"
 
 private def classifyTransformFailure (program : Core.Program)
     (error : Std.Format) : CbmcTranslationFailure :=
   let rawMessage := toString error
   let message := s!"GOTO translation error: {rawMessage}"
-  let expressions := program.decls.flatMap fun d =>
-    Core.Statements.allExprs d.statements ++ d.ownExprs
-  if cbmcErrorIsKnownRouteLimitation error ||
-      cbmcErrorMatchesKnownRejection error expressions then
+  if directErrorIsKnownRouteLimitation error ||
+      directErrorMatchesKnownRejection program error ||
+      directTypeErrorMatchesKnownRejection program error then
     .knownLimitation message
   else
     .internalError message

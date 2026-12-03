@@ -381,7 +381,7 @@ def laurelAnalyzeToGotoCommand : Command where
           match procedureToGotoCtx Env p (sourceText := sourceText) (axioms := axioms)
                 (distincts := distincts) with
           | .error e =>
-            if procedureErrorIsCbmcKnownLimitation p axioms distincts e then
+            if procedureErrorIsCbmcKnownLimitation p axioms distincts sourceText e then
               exitKnownLimitation s!"{e}"
             else
               exitInternalError s!"{e}"
@@ -407,9 +407,7 @@ def laurelAnalyzeToGotoCommand : Command where
               if procs.isEmpty || hasAnyCover then exitKnownLimitation s!"{e}"
               IO.eprintln f!"warning: {e}; its body is not emitted and its applications remain uninterpreted"
             | none =>
-              if CoreToGOTO.cbmcErrorIsKnownRouteLimitation e ||
-                  f.body.toList.any (fun body =>
-                    CoreToGOTO.cbmcErrorMatchesKnownRejection e [body]) then
+              if functionErrorIsCbmcKnownLimitation f sourceText e then
                 exitKnownLimitation s!"{e}"
               else
                 exitInternalError s!"{e}"

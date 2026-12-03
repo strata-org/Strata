@@ -262,17 +262,120 @@ def cbmcRejection? (sourceText : Option String) (fname : String)
   (Lambda.LExpr.findCbmcRejected? body).map fun (e, msg) =>
     f!"{exprSourcePos sourceText e.metadata}function {fname}: {msg}"
 
+/-- Source and function context for an error translating `body`. -/
+private def functionBodySourcePrefix (sourceText : Option String) (fname : String)
+    (body : Core.Expression.Expr) : String :=
+  s!"{exprSourcePos sourceText body.metadata}function {fname}: "
+
+/-- The exact context and message for the first CBMC rejection in
+`expression`, without a source position. -/
+private def contextualCbmcRejection? (context : String)
+    (expression : Core.Expression.Expr) : Option String :=
+  (Lambda.LExpr.findCbmcRejected? expression).map fun (_, rejection) =>
+    s!"{context}{rejection}"
+
+/-- The CBMC rejection in `ax` with its axiom context. -/
+private def contextualAxiomRejection? (ax : Core.Axiom) : Option String :=
+  (Lambda.LExpr.findCbmcRejected? ax.e).map fun (_, rejection) =>
+    s!"axiom {ax.name}: {rejection}"
+
+/-- The first error `procedureToGotoCtx` reports while preparing an axiom,
+without its source position. Binder checks precede expression translation. -/
+private def contextualAxiomError? (ax : Core.Axiom) : Option String :=
+  let context := s!"axiom {ax.name}: "
+  match ax.e.findUnsupportedUniversalQuantifierBinder? with
+  | some ty => some s!"{context}{Lambda.unsupportedQuantifierBinderError .all (toString (Std.format ty))}"
+  | none =>
+    match ax.e.findUnsupportedExistentialQuantifierBinder? with
+    | some ty => some s!"{context}{Lambda.unsupportedQuantifierBinderError .exist (toString (Std.format ty))}"
+    | none => contextualAxiomRejection? ax
+
+/-- Add source and axiom context to an expression-translation error. The
+classifier separately requires exact equality with the expected rejection, so
+an unrelated translator failure remains internal. -/
+private def contextualizeAxiomTranslationError (sourceText : Option String)
+    (ax : Core.Axiom) (error : Std.Format) : Std.Format :=
+  f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {error}"
+
+/-- The diagnostics shared by route-limitation classifiers and their
+translation error sites. -/
+private def procedurePolymorphicError : String :=
+  "[procedureToGotoCtx] Polymorphic procedures unsupported."
+
+private def functionPolymorphicError : String :=
+  "[functionToGotoCtx] Polymorphic functions unsupported."
+
+private def functionNoBodyError (fname : String) : String :=
+  s!"[functionToGotoCtx] Function {fname} has no body."
+
+/-- The refusal `procedureToGotoCtx` reports for `p`, whose structured body is
+`body`, before renaming: the first operation that the CBMC translation rejects
+in the checked preconditions, the checked postconditions and then `body`
+(`CoreToGOTO.coreStatementsCbmcRejection?`), with its message on source names
+and the source position of its contract clause or statement; `none` when there
+is no such operation. Free contract clauses are not translated, so they are not
+searched. -/
+def procedureCbmcRejection? (sourceText : Option String) (p : Core.Procedure)
+    (body : Core.Statements) : Option Std.Format :=
+  let checks := (p.spec.preconditions.values ++ p.spec.postconditions.values).filter
+    (·.attr == .Default)
+  checks.findSome? (fun check =>
+      (Lambda.LExpr.findCbmcRejected? check.expr).map fun (_, rejection) =>
+        f!"{Imperative.sourcePosPrefix check.md sourceText}{rejection}") <|>
+    CoreToGOTO.coreStatementsCbmcRejection? sourceText body
+
 /-- Whether a failed procedure translation is one of the CBMC route's explicit
-source-level rejections. -/
+source-level or type-level rejections. -/
 def procedureErrorIsCbmcKnownLimitation (p : Core.Procedure)
     (axioms : List Core.Axiom)
     (distincts : List (Core.Expression.Ident × List Core.Expression.Expr))
-    (error : Std.Format) : Bool :=
-  let specs := (p.spec.preconditions.values ++ p.spec.postconditions.values).map (·.expr)
-  let expressions := Core.Statements.allExprs p.body.statements ++ specs ++
-    axioms.map (·.e) ++ distincts.flatMap (·.2)
-  CoreToGOTO.cbmcErrorIsKnownRouteLimitation error ||
-    CoreToGOTO.cbmcErrorMatchesKnownRejection error expressions
+    (sourceText : Option String) (error : Std.Format) : Bool :=
+  let message := toString error
+  let routeLimitation :=
+    message == procedurePolymorphicError
+  let checks := p.spec.preconditions.values ++ p.spec.postconditions.values
+  let prefixes := (CoreToGOTO.coreStatementGotoSourcePrefixes sourceText p.body.statements ++
+    checks.map fun check => Imperative.sourcePosPrefix check.md sourceText).eraseDups
+  let types := p.header.inputs.values ++ p.header.outputs.values ++
+    Core.procCollect Lambda.gotoExprTypes ([·]) p
+  let typeMatch := Lambda.gotoTypeErrorMatches types ("" :: prefixes) error
+  let ownedMatch := match p.body.getStructuredOrEmpty with
+    | .ok body => (procedureCbmcRejection? sourceText p body).map toString == some message
+    | .error _ => false
+  let axiomMatch := axioms.any fun ax =>
+    (match contextualAxiomError? ax with
+      | some expected => message == exprSourcePos sourceText ax.e.metadata ++ expected
+      | none => false) ||
+    Lambda.gotoTypeErrorMatches (Lambda.gotoExprTypes ax.e)
+      [s!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: "] error
+  let distinctMatch := distincts.any fun (name, expressions) =>
+    let context := s!"distinct {Core.CoreIdent.toPretty name}: "
+    expressions.any fun expression =>
+      (match contextualCbmcRejection? context expression with
+        | some expected => message == exprSourcePos sourceText expression.metadata ++ expected
+        | none => false) ||
+      Lambda.gotoTypeErrorMatches (Lambda.gotoExprTypes expression)
+        [exprSourcePos sourceText expression.metadata ++ context] error
+  routeLimitation || typeMatch || ownedMatch || axiomMatch || distinctMatch
+
+/-- Whether a failed function translation is an explicit CBMC route limitation
+or the exact source-level or type-level rejection that `functionToGotoCtx`
+reports. -/
+def functionErrorIsCbmcKnownLimitation (f : Core.Function)
+    (sourceText : Option String) (error : Std.Format) : Bool :=
+  let fname := Core.CoreIdent.toPretty f.name
+  let message := toString error
+  let routeLimitation :=
+    message == functionPolymorphicError ||
+      message == functionNoBodyError fname
+  let bodyTypes := f.body.toList.flatMap Lambda.gotoExprTypes
+  let typePrefixes := "" :: f.body.toList.map fun body =>
+    functionBodySourcePrefix sourceText fname body
+  let typeMatch := Lambda.gotoTypeErrorMatches
+    (f.output :: (f.inputs.values ++ bodyTypes)) typePrefixes error
+  routeLimitation || typeMatch ||
+    f.body.toList.any fun body =>
+      (cbmcRejection? sourceText fname body).map toString == some message
 
 /-- The unsupported universal binder in `body` when that is its only CBMC
 rejection. Leaving this function body uninterpreted over-approximates its result,
@@ -372,10 +475,13 @@ def procedureToGotoCtx
   let procedureHasCover := hasCover body
   let pname := Core.CoreIdent.toPretty p.header.name
   if !p.header.typeArgs.isEmpty then
-    .error f!"[procedureToGotoCtx] Polymorphic procedures unsupported."
+    .error f!"{procedurePolymorphicError}"
   let ret_ty := CProverGOTO.Ty.Empty
   let formals := p.header.inputs.keys.map Core.CoreIdent.toPretty
   let formals_tys ← p.header.inputs.values.mapM Lambda.LMonoTy.toGotoType
+  -- Report a rejected operation of the contracts or body on source names,
+  -- before renaming, and before any other error those translations meet.
+  if let some refusal := procedureCbmcRejection? sourceText p body then throw refusal
   let new_formals := formals.map (CProverGOTO.mkFormalSymbol pname ·)
   let formals_tys : Map String CProverGOTO.Ty := formals.zip formals_tys
   -- Inout params are in both `inputs` and `outputs`; drop them from `outputs`
@@ -426,7 +532,7 @@ def procedureToGotoCtx
       else continue
     let gotoExpr ← Lambda.LExpr.toGotoExprCtx
       (TBase := ⟨Core.ExpressionMetadata, Unit⟩) [] ax.e
-      |>.mapError fun e => f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {e}"
+      |>.mapError (contextualizeAxiomTranslationError sourceText ax)
     -- Keep the GOTO-level checks as a backstop for translated expressions.
     if let some ty := gotoExpr.findUnsupportedUniversalQuantifierBinder? then
       if procedureHasCover then
@@ -513,19 +619,21 @@ def functionToGotoCtx
     : Except Std.Format CoreToGOTO.CProverGOTO.Context := do
   let fname := Core.CoreIdent.toPretty f.name
   if !f.typeArgs.isEmpty then
-    .error f!"[functionToGotoCtx] Polymorphic functions unsupported."
+    .error f!"{functionPolymorphicError}"
   let some body := f.body
-    | .error f!"[functionToGotoCtx] Function {fname} has no body."
+    | .error f!"{functionNoBodyError fname}"
   let ret_ty ← Lambda.LMonoTy.toGotoType f.output
   let formals := f.inputs.keys.map Core.CoreIdent.toPretty
   let formals_tys ← f.inputs.values.mapM Lambda.LMonoTy.toGotoType
+  -- Report a rejected operation on source names before translating the body.
+  if let some refusal := cbmcRejection? sourceText fname body then throw refusal
   let new_formals := formals.map (CProverGOTO.mkFormalSymbol fname ·)
   let formals_tys : Map String CProverGOTO.Ty := formals.zip formals_tys
   let rn : Std.HashMap String String :=
     (formals.zip new_formals).foldl (init := {}) fun m (k, v) => m.insert k v
   let bodyExpr := renameExpr rn body
-  let gotoBody ← Lambda.LExpr.toGotoExpr bodyExpr |>.mapError fun e =>
-    (cbmcRejection? sourceText fname body).getD e
+  let gotoBody ← Lambda.LExpr.toGotoExpr bodyExpr |>.mapError fun error =>
+    f!"{functionBodySourcePrefix sourceText fname body}{error}"
   let retInst : CProverGOTO.Instruction :=
     { type := .SET_RETURN_VALUE, code := .set_return_value gotoBody, locationNum := 0 }
   let endInst : CProverGOTO.Instruction :=
