@@ -120,7 +120,7 @@ theorem Block.initTypes_mapExpr (g : Expression.Expr → Expression.Expr) (mc : 
 private theorem Block.initTypes_map_subst (S : Subst) (ss : List Statement) :
     Block.initTypes (P := Expression) (C := Command) (ss.map (Statement.Statement.subst S)) =
       (Block.initTypes (P := Expression) (C := Command) ss).map (LTy.subst S) := by
-  rw [map_subst_eq_mapExpr]
+  rw [Statements.map_subst_eq_mapExpr]
   exact Block.initTypes_mapExpr _ _ _ (Command.initTypes_subst S) ss
 
 /-- Renaming the written type variables of a command replaces each declared type by an instance

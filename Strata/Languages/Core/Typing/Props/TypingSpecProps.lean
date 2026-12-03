@@ -28,6 +28,10 @@ import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.Denote.LExprAnnotatedProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.LTyUnifyProps
+import all Strata.Languages.Core.Expressions
+import all Strata.DL.Imperative.MetaData
+import all Strata.DL.Imperative.Cmd
+import all Strata.DL.Imperative.CmdCallFormals
 import Strata.DL.Lambda.FactoryProps
 import Strata.Languages.Core.ExpressionsProps
 
@@ -45,6 +49,16 @@ Further key results:
 * The `scopeExtends` theorems (for base and extended commands, statements and statement lists)
   say well-typed code ends in scopes that keep every declaration it started with.
 * `ProgramWellTyped.procWellTyped`: a procedure declared in a well-typed program is well typed.
+* `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
+  keep the typing of its commands and guards.
+* `CmdExtsWellTyped.find?_eq`: a well-typed command list ends in scopes that give each variable
+  the type of its declaration in the list (`cmdsInitTy`), and otherwise its type at the start.
+* `CmdExtsWellTyped.cmdsInitTy_none`: a well-typed command list declares no variable already in
+  scope at its start.
+* `CmdExtWellTyped.vars`, `CmdExtsWellTyped.vars`, `CFGWellTypedWith.vars_in_scope`: a typed
+  command, command list or graph reads and writes only variables in scope or declared by it, and
+  declares only variables out of scope. `CFGWellTypedWith.readWritesDefined` and
+  `CFGWellTypedWith.defsUndefined` give the corresponding fields of `CFGInitEnvWF`.
 * The `allDeclTys_mono` theorems say well-typed code declares variables, and instantiates calls,
   only at monotypes; `StatementsWellTyped.initTypes_mono` says every variable it declares has a
   monotype, and `ProcWellTyped.initTypesMono` says the same for a well-typed procedure with a
@@ -230,6 +244,48 @@ theorem StatementsWellTyped.withRigid {P : Program}
 
 end
 
+/-- A command list typed from `ts` to `ts'` is typed in any context and program that keep the
+    typing of each of its commands. -/
+private theorem CmdExtsWellTyped.map {P P' : Program} {C C' : LContext CoreLParams}
+    {ts ts' : TypeScopes} {cs : List Command}
+    (hcmd : ∀ c ∈ cs, ∀ ts ts', CmdExtWellTyped C P ts c ts' → CmdExtWellTyped C' P' ts c ts')
+    (h : CmdExtsWellTyped C P ts cs ts') : CmdExtsWellTyped C' P' ts cs ts' := by
+  induction h with
+  | nil _ _ hEqv => exact .nil _ _ hEqv
+  | cons _ _ _ c cs hc _ ih =>
+    exact .cons _ _ _ _ _ (hcmd c List.mem_cons_self _ _ hc)
+      (ih fun c' hc' => hcmd c' (List.mem_cons_of_mem _ hc'))
+
+/-- A typed control-flow graph stays typed in any context and program that keep the typing of
+    its blocks' commands and of boolean expressions. -/
+theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts : TypeScopes}
+    {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (hcmd : ∀ t b, g.blocks.lookup t = some b →
+      ∀ c ∈ b.cmds, ∀ ts ts', CmdExtWellTyped C P ts c ts' → CmdExtWellTyped C' P' ts c ts')
+    (hexpr : ∀ ts e, ExprWellTyped C ts e .bool → ExprWellTyped C' ts e .bool)
+    (h : CFGWellTypedWith P C ts g R Γ) : CFGWellTypedWith P' C' ts g R Γ where
+  entryReachable := h.entryReachable
+  entryScope := h.entryScope
+  scopesKeepBody := h.scopesKeepBody
+  blocksTyped t b ht hb := by
+    obtain ⟨ts', hcs, htr⟩ := h.blocksTyped t b ht hb
+    refine ⟨ts', hcs.map (hcmd t b hb), ?_⟩
+    cases hbt : b.transfer with
+    | finish md => exact .finish md
+    | condGoto p lt lf md =>
+      rw [hbt] at htr
+      cases htr with
+      | condGoto _ _ _ _ hp hlt hlf hextT hextF =>
+        exact .condGoto p lt lf md (hexpr _ _ hp) hlt hlf hextT hextF
+  labelsNodup := h.labelsNodup
+  scopesBounded := h.scopesBounded
+  othersTyped t b ht hb := by
+    obtain ⟨ts', hcs, hg⟩ := h.othersTyped t b ht hb
+    exact ⟨ts', hcs.map (hcmd t b hb), fun p lt lf md htr => hexpr _ _ (hg p lt lf md htr)⟩
+  invariantsTyped t b hb e he :=
+    ⟨fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).1 ht),
+      fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).2 ht)⟩
+
 /-- Procedure body typing does not read the rigid type variables of the
     context. -/
 theorem ProcBodyWellTyped.withRigid {P : Program} {C : LContext CoreLParams}
@@ -239,7 +295,9 @@ theorem ProcBodyWellTyped.withRigid {P : Program} {C : LContext CoreLParams}
   match h with
   | .structured _ _ _ _ hss =>
     .structured _ _ _ _ (StatementsWellTyped.withRigid r hss)
-  | .cfg c o => .cfg c o
+  | .cfg c R Γ o hg =>
+    .cfg c R Γ o (hg.map (fun _ _ _ _ _ _ _ hc => hc.withRigid r)
+      (fun _ _ he => exprWellTyped_withRigid C r ▸ he))
   | .abstract => .abstract
 
 /-! ### Well-typed programs have well-formed calls -/
@@ -992,6 +1050,390 @@ theorem eval_bool_progress_inst {C : LContext CoreLParams} {ts : TypeScopes}
   obtain ⟨v, hv, hvty⟩ := exprWellTyped_eval_progress_inst S he hground hs
   rw [hb] at hvty
   exact ⟨v, hv, valueOfTy_bool f v hvty⟩
+
+/-! ### The scopes a command list ends in -/
+
+/-- A well-typed command list does not declare a variable already in its starting scopes. -/
+theorem CmdExtsWellTyped.cmdsInitTy_none {C : LContext CoreLParams} {P : Program}
+    {ts ts' : TypeScopes} {cs : List Command} (h : CmdExtsWellTyped C P ts cs ts')
+    {x : Expression.Ident} (hx : (ts.find? x).isSome = true) : cmdsInitTy x cs = none := by
+  induction h with
+  | nil => rfl
+  | cons ts ts1 ts2 c cs hc _ ih =>
+    have hx1 : (ts1.find? x).isSome = true := by
+      obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.mp hx
+      rw [CmdExtWellTyped.scopeExtends hc x ty hty]
+      rfl
+    cases hc with
+    | cmd _ _ hcmd =>
+      cases hcmd with
+      | init_det y _ _ _ _ _ hnone _ _ _ _ _ =>
+        simp only [cmdsInitTy]
+        split
+        · rename_i hyx
+          subst hyx
+          rw [hnone] at hx
+          cases hx
+        · exact ih hx1
+      | init_nondet y _ _ _ _ hnone _ _ _ =>
+        simp only [cmdsInitTy]
+        split
+        · rename_i hyx
+          subst hyx
+          rw [hnone] at hx
+          cases hx
+        · exact ih hx1
+      | set_det | set_nondet | assert | assume | cover => exact ih hx1
+    | call => exact ih hx1
+
+/-- A well-typed command list ends in scopes that give each variable the type of its declaration
+    in the list, and otherwise its type in the starting scopes. -/
+theorem CmdExtsWellTyped.find?_eq {C : LContext CoreLParams} {P : Program}
+    {ts ts' : TypeScopes} {cs : List Command} (h : CmdExtsWellTyped C P ts cs ts')
+    (x : Expression.Ident) : ts'.find? x = (cmdsInitTy x cs).or (ts.find? x) := by
+  induction h with
+  | nil _ _ hEqv => simp only [cmdsInitTy, Option.none_or]; exact hEqv.find? x
+  | cons ts ts1 ts2 c cs hc hcs ih =>
+    rw [ih]
+    cases hc with
+    | cmd _ _ hcmd =>
+      cases hcmd with
+      | init_det y xty _ mty _ _ hnone _ hxty _ _ hEqv =>
+        rw [hEqv.find? x]
+        simp only [cmdsInitTy]
+        by_cases hyx : y = x
+        · subst hyx
+          have hsome : (ts1.find? y).isSome = true := by
+            rw [hEqv.find? y, HMaps.find?_insert_self]
+            rfl
+          rw [HMaps.find?_insert_self, hcs.cmdsInitTy_none hsome, hxty]
+          simp
+        · rw [HMaps.find?_insert_ne ts x y _ (Ne.symm hyx)]
+          simp only [hyx, ↓reduceIte]
+      | init_nondet y xty mty _ _ hnone hxty _ hEqv =>
+        rw [hEqv.find? x]
+        simp only [cmdsInitTy]
+        by_cases hyx : y = x
+        · subst hyx
+          have hsome : (ts1.find? y).isSome = true := by
+            rw [hEqv.find? y, HMaps.find?_insert_self]
+            rfl
+          rw [HMaps.find?_insert_self, hcs.cmdsInitTy_none hsome, hxty]
+          simp
+        · rw [HMaps.find?_insert_ne ts x y _ (Ne.symm hyx)]
+          simp only [hyx, ↓reduceIte]
+      | set_det | set_nondet | assert | assume | cover =>
+        rename_i hEqv
+        simp only [cmdsInitTy]
+        rw [hEqv.find? x]
+    | call =>
+      rename_i hEqv
+      simp only [cmdsInitTy]
+      rw [hEqv.find? x]
+
+/-! ### The variables of a typed control-flow graph -/
+
+/-- Every free variable of a well-typed expression is in scope. -/
+private theorem ExprWellTyped.getFvars_inScope {C : LContext CoreLParams} {ts : TypeScopes}
+    {e : Expression.Expr} {mty : LMonoTy} (he : ExprWellTyped C ts e mty) :
+    ∀ x ∈ HasFvars.getFvars (P := Expression) e, (ts.find? x).isSome = true := by
+  intro x hx
+  have hmem : x ∈ LExpr.LExpr.getVars e := hx
+  rw [Lambda.getVars_eq_freeVars_idents, List.mem_map] at hmem
+  obtain ⟨⟨x', ty⟩, hfree, rfl⟩ := hmem
+  have hsome := LExpr.HasTypeA.freeVars_annotated he.1 x' ty hfree
+  obtain ⟨τ, rfl⟩ := Option.isSome_iff_exists.mp hsome
+  rw [he.2.2.fvarsDeclared x' τ hfree]
+  rfl
+
+/-- A well-typed command reads and writes only variables in scope and declares only variables out
+    of scope; its end scopes hold exactly the variables of its start scopes and those it
+    declares. -/
+theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : TypeScopes}
+    {c : Command} (h : CmdExtWellTyped C P ts c ts') :
+    (∀ x ∈ HasVarsImp.readVars (P := Expression) c ++ HasVarsImp.modifiedVars (P := Expression) c,
+      (ts.find? x).isSome = true) ∧
+    (∀ x ∈ HasVarsImp.definedVars (P := Expression) c false, ts.find? x = none) ∧
+    (∀ x, (ts'.find? x).isSome = true ↔
+      (ts.find? x).isSome = true ∨ x ∈ HasVarsImp.definedVars (P := Expression) c false) := by
+  cases h with
+  | cmd c _ hc =>
+    cases hc with
+    | init_det x _ e mty md _ hnone _ _ _ he hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
+          List.append_nil] at hy
+        exact he.getFvars_inScope y hy
+      · simp only [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars,
+          List.mem_singleton] at hy
+        subst hy
+        exact hnone
+      · simp only [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars,
+          List.mem_singleton]
+        rw [hEqv.find? y]
+        by_cases hyx : y = x
+        · subst hyx
+          simp [Strata.Util.HMaps.find?_insert_self]
+        · rw [Strata.Util.HMaps.find?_insert_ne _ _ _ _ hyx]
+          simp [hyx]
+    | init_nondet x _ mty md _ hnone _ _ hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars] at hy
+      · simp only [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars,
+          List.mem_singleton] at hy
+        subst hy
+        exact hnone
+      · simp only [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars,
+          List.mem_singleton]
+        rw [hEqv.find? y]
+        by_cases hyx : y = x
+        · subst hyx
+          simp [Strata.Util.HMaps.find?_insert_self]
+        · rw [Strata.Util.HMaps.find?_insert_ne _ _ _ _ hyx]
+          simp [hyx]
+    | set_det x mty e md _ hx he hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
+          List.mem_append, List.mem_singleton] at hy
+        rcases hy with hy | rfl
+        · exact he.getFvars_inScope y hy
+        · rw [hx]; rfl
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
+    | set_nondet x mty md _ hx hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
+          List.nil_append, List.mem_singleton] at hy
+        subst hy
+        rw [hx]; rfl
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
+    | assert l e md _ he hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, List.append_nil] at hy
+        exact he.getFvars_inScope y hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
+    | assume l e md _ he hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, List.append_nil] at hy
+        exact he.getFvars_inScope y hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
+    | cover l e md _ he hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, List.append_nil] at hy
+        exact he.getFvars_inScope y hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
+  | call pname tyArgs callArgs proc md σ _ hfind hwf hlhs hins _ _ _ hEqv =>
+    refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+    · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+        CmdExt.modifiedVars, List.mem_append, List.mem_flatMap] at hy
+      rcases hy with ⟨e, he, hye⟩ | hy
+      · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem he
+        have hcount := (hwf.argsMatch hfind).inputCount
+        have hj : i < proc.header.inputs.values.length := by
+          rw [ListMap.values_length, ← hcount]
+          exact hi
+        have hin := hins i hi hj
+        split at hin
+        · rename_i m z heq
+          rw [heq] at hye
+          simp only [HasFvars.getFvars, LExpr.LExpr.getVars, List.mem_singleton] at hye
+          subst hye
+          rw [hin]; rfl
+        · exact hin.getFvars_inScope y hye
+      · exact hlhs y hy
+    · simp [HasVarsImp.definedVars, CmdExt.definedVars] at hy
+    · simp [HasVarsImp.definedVars, CmdExt.definedVars, hEqv.find? y]
+
+/-- A well-typed command list reads and writes only variables in scope or declared by the list,
+    and declares only variables out of scope; its end scopes hold exactly the variables of its
+    start scopes and those it declares. -/
+theorem CmdExtsWellTyped.vars {C : LContext CoreLParams} {P : Program} :
+    ∀ {ts ts' : TypeScopes} {cs : List Command}, CmdExtsWellTyped C P ts cs ts' →
+      (∀ c ∈ cs, ∀ x ∈ HasVarsImp.readVars (P := Expression) c ++
+          HasVarsImp.modifiedVars (P := Expression) c,
+        (ts.find? x).isSome = true ∨
+          x ∈ cs.flatMap fun c => HasVarsImp.definedVars (P := Expression) c false) ∧
+      (∀ x ∈ cs.flatMap (fun c => HasVarsImp.definedVars (P := Expression) c false),
+        ts.find? x = none) ∧
+      (∀ x, (ts'.find? x).isSome = true ↔ (ts.find? x).isSome = true ∨
+        x ∈ cs.flatMap fun c => HasVarsImp.definedVars (P := Expression) c false)
+  | _, _, _, .nil _ _ hEqv =>
+    ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
+      fun x => by simp [hEqv.find? x]⟩
+  | ts, _, _, .cons _ _ _ c cs hc hcs => by
+    obtain ⟨c1, c2, c3⟩ := hc.vars
+    obtain ⟨r1, r2, r3⟩ := CmdExtsWellTyped.vars hcs
+    refine ⟨fun c' hc' x hx => ?_, fun x hx => ?_, fun x => ?_⟩
+    · rcases List.mem_cons.mp hc' with rfl | hc'
+      · exact .inl (c1 x hx)
+      · rcases r1 c' hc' x hx with h1 | h1
+        · rcases (c3 x).mp h1 with h2 | h2
+          · exact .inl h2
+          · exact .inr (List.mem_append_left _ h2)
+        · exact .inr (List.mem_append_right _ h1)
+    · rcases List.mem_append.mp hx with hx | hx
+      · exact c2 x hx
+      · have h1 := r2 x hx
+        cases hts : ts.find? x with
+        | none => rfl
+        | some ty =>
+          have : (ts.find? x).isSome = true := by rw [hts]; rfl
+          have h2 := (c3 x).mpr (.inl this)
+          rw [h1] at h2
+          cases h2
+    · rw [r3 x, c3 x]
+      simp only [List.flatMap_cons, List.mem_append, or_assoc]
+
+/-- A labeled block of a graph with distinct labels is the block its label looks up. -/
+private theorem lookup_of_mem {g : DetCFG} (hnd : (g.blocks.map (·.1)).Nodup)
+    {lb : String × DetBlock String Command Expression} (hlb : lb ∈ g.blocks) :
+    g.blocks.lookup lb.1 = some lb.2 :=
+  List.lookup_of_mem_nodup _ hnd _ _ hlb
+
+/-- **The variables of a typed graph are in scope.** Every variable that a graph typed by
+    `CFGWellTypedWith` reads (in a command, guard or loop invariant) or writes, and that no block
+    declares, is a body variable; no variable a block declares is one. -/
+theorem CFGWellTypedWith.vars_in_scope {P : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (h : CFGWellTypedWith P C ts g R Γ) :
+    (∀ x ∈ HasVarsImp.modifiedVars (P := Expression) g ++
+        HasVarsImp.definedVars (P := Expression) g false ++
+        HasVarsImp.readVars (P := Expression) g,
+      x ∉ HasVarsImp.definedVars (P := Expression) g false → (ts.find? x).isSome = true) ∧
+    (∀ x ∈ HasVarsImp.definedVars (P := Expression) g false, ts.find? x = none) := by
+  classical
+  -- The locals of one block are locals of the graph.
+  have hdefs : ∀ lb ∈ g.blocks, ∀ x ∈ lb.2.cmds.flatMap
+      (fun c => HasVarsImp.definedVars (P := Expression) c false),
+      x ∈ HasVarsImp.definedVars (P := Expression) g false := by
+    intro lb hlb x hx
+    simp only [HasVarsImp.definedVars, List.mem_flatMap] at hx ⊢
+    obtain ⟨c, hc, hxc⟩ := hx
+    exact ⟨lb, hlb, c, hc, hxc⟩
+  -- A variable in the start scopes of a block, other than a local of the graph, is a body
+  -- variable.
+  have hstart : ∀ lb ∈ g.blocks, ∀ x,
+      x ∉ HasVarsImp.definedVars (P := Expression) g false →
+      ((R lb.1 → ((Γ lb.1).find? x).isSome = true) ∧ (¬ R lb.1 → (ts.find? x).isSome = true)) →
+      (ts.find? x).isSome = true := by
+    intro lb _ x hx ⟨hR, hnR⟩
+    by_cases hr : R lb.1
+    · obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.mp (hR hr)
+      rcases h.scopesBounded lb.1 hr x ty hty with hb | hb
+      · rw [hb]; rfl
+      · exact absurd hb hx
+    · exact hnR hr
+  -- Each block's commands, with the scopes they start and end in.
+  have hblk : ∀ lb ∈ g.blocks, ∃ s0 s1 : TypeScopes,
+      CmdExtsWellTyped C P s0 lb.2.cmds s1 ∧
+      (R lb.1 → s0 = Γ lb.1) ∧ (¬ R lb.1 → s0 = ts) ∧
+      ∀ p lt lf md, lb.2.transfer = .condGoto p lt lf md → ExprWellTyped C s1 p .bool := by
+    intro lb hlb
+    have hlk := lookup_of_mem h.labelsNodup hlb
+    by_cases hr : R lb.1
+    · obtain ⟨s1, hcs, htr⟩ := h.blocksTyped lb.1 lb.2 hr hlk
+      refine ⟨Γ lb.1, s1, hcs, fun _ => rfl, fun hn => absurd hr hn, ?_⟩
+      intro p lt lf md htr'
+      rw [htr'] at htr
+      cases htr with
+      | condGoto _ _ _ _ hp _ _ _ _ => exact hp
+    · obtain ⟨s1, hcs, hg⟩ := h.othersTyped lb.1 lb.2 hr hlk
+      exact ⟨ts, s1, hcs, fun hr' => absurd hr' hr, fun _ => rfl, hg⟩
+  -- A variable in a block's start scopes, other than a local of the graph, is a body variable.
+  have hfromStart : ∀ lb ∈ g.blocks, ∀ s0 : TypeScopes, (R lb.1 → s0 = Γ lb.1) →
+      (¬ R lb.1 → s0 = ts) → ∀ x, (s0.find? x).isSome = true →
+      x ∉ HasVarsImp.definedVars (P := Expression) g false → (ts.find? x).isSome = true := by
+    intro lb hlb s0 hR hnR x hx hnd
+    refine hstart lb hlb x hnd ⟨fun hr => ?_, fun hr => ?_⟩
+    · rw [← hR hr]; exact hx
+    · rw [← hnR hr]; exact hx
+  refine ⟨fun x hx hnd => ?_, fun x hx => ?_⟩
+  · simp only [HasVarsImp.modifiedVars, HasVarsImp.definedVars, HasVarsImp.readVars,
+      List.mem_append, List.mem_flatMap] at hx
+    rcases hx with (⟨lb, hlb, c, hc, hxc⟩ | hdef) | ⟨lb, hlb, hread⟩
+    · -- A variable a command writes.
+      obtain ⟨s0, s1, hcs, hR, hnR, -⟩ := hblk lb hlb
+      rcases (hcs.vars).1 c hc x (List.mem_append_right _ hxc) with h0 | h0
+      · exact hfromStart lb hlb s0 hR hnR x h0 hnd
+      · exact absurd (hdefs lb hlb x h0) hnd
+    · exact absurd (by simpa only [HasVarsImp.definedVars, List.mem_flatMap] using hdef) hnd
+    · obtain ⟨s0, s1, hcs, hR, hnR, hguard⟩ := hblk lb hlb
+      obtain ⟨v1, -, v3⟩ := hcs.vars
+      -- A variable in the scopes the block's commands end in.
+      have hend : ∀ x, (s1.find? x).isSome = true →
+          x ∉ HasVarsImp.definedVars (P := Expression) g false → (ts.find? x).isSome = true := by
+        intro y hy hyn
+        rcases (v3 y).mp hy with h0 | h0
+        · exact hfromStart lb hlb s0 hR hnR y h0 hyn
+        · exact absurd (hdefs lb hlb y h0) hyn
+      rcases hread with (⟨c, hc, hxc⟩ | hguardx) | hinvx
+      · -- A variable a command reads.
+        rcases v1 c hc x (List.mem_append_left _ hxc) with h0 | h0
+        · exact hfromStart lb hlb s0 hR hnR x h0 hnd
+        · exact absurd (hdefs lb hlb x h0) hnd
+      · -- A variable the guard reads.
+        cases htr : lb.2.transfer with
+        | finish md => rw [htr] at hguardx; simp at hguardx
+        | condGoto p lt lf md =>
+          rw [htr] at hguardx
+          exact hend x ((hguard p lt lf md htr).getFvars_inScope x hguardx) hnd
+      · -- A variable a loop invariant reads.
+        obtain ⟨v, hv, hxv⟩ := hinvx
+        cases v with
+        | expr e =>
+          have hlk := lookup_of_mem h.labelsNodup hlb
+          obtain ⟨hinR, hinN⟩ := h.invariantsTyped lb.1 lb.2 hlk e hv
+          refine hstart lb hlb x hnd ⟨fun hr => ?_, fun hr => ?_⟩
+          · exact (hinR hr).getFvars_inScope x hxv
+          · exact (hinN hr).getFvars_inScope x hxv
+        | _ => simp at hxv
+  · -- A local of the graph is not a body variable.
+    simp only [HasVarsImp.definedVars, List.mem_flatMap] at hx
+    obtain ⟨lb, hlb, c, hc, hxc⟩ := hx
+    obtain ⟨s0, s1, hcs, hR, hnR, -⟩ := hblk lb hlb
+    have hnone := (hcs.vars).2.1 x (List.mem_flatMap.mpr ⟨c, hc, hxc⟩)
+    by_cases hr : R lb.1
+    · cases hts : ts.find? x with
+      | none => rfl
+      | some ty =>
+        have := h.scopesKeepBody lb.1 hr x ty hts
+        rw [← hR hr, hnone] at this
+        cases this
+    · rw [← hnR hr]; exact hnone
+
+/-- The `readWritesDefined` field of `CFGInitEnvWF` for a typed graph: every variable it reads or
+    writes, other than its own locals, is bound by a store that binds the body variables. -/
+theorem CFGWellTypedWith.readWritesDefined {P : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (h : CFGWellTypedWith P C ts g R Γ) {σ : Expression.Ident → Option Expression.Val}
+    (hbound : ∀ x, (ts.find? x).isSome = true → (σ x).isSome = true) :
+    ∀ x ∈ HasVarsImp.modifiedVars (P := Expression) g ++
+        HasVarsImp.definedVars (P := Expression) g false ++
+        HasVarsImp.readVars (P := Expression) g,
+      x ∉ HasVarsImp.definedVars (P := Expression) g false → (σ x).isSome = true :=
+  fun x hx hnd => hbound x (h.vars_in_scope.1 x hx hnd)
+
+/-- The `defsUndefined` field of `CFGInitEnvWF` for a typed graph: no local it declares is bound
+    by a store that binds only body variables (`StoreFresh`). -/
+theorem CFGWellTypedWith.defsUndefined {P : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (h : CFGWellTypedWith P C ts g R Γ) {σ : Expression.Ident → Option Expression.Val}
+    (hfresh : StoreFresh σ ts.find?) :
+    ∀ x ∈ HasVarsImp.definedVars (P := Expression) g false, (σ x).isNone = true := by
+  intro x hx
+  rw [hfresh x (h.vars_in_scope.2 x hx)]
+  rfl
 
 end -- public section
 

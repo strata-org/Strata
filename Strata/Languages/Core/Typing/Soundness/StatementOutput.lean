@@ -155,8 +155,8 @@ private theorem imperativeCmd_initNondet_output
     (hpost : CmdType.postprocess C E1 ty1 = .ok (ty2, E2))
     (h_aliasNames : ∀ al ∈ Env.context.aliases,
       C.knownTypes.containsName al.name = false)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S (CmdExt.cmd (.init x ty2 .nondet md))) = true) :
+    (hS : CmdStoredTysKnown C
+      (Statement.Command.subst S (CmdExt.cmd (.init x ty2 .nondet md)))) :
     CmdOutputSound C Env (CmdType.update E2 x ty2) S (.init x ty2 .nondet md) := by
   obtain ⟨mtyP, rfl, hE1, -⟩ := preprocess_inv C Env E1 xty ty1 hpre
   subst E1
@@ -200,9 +200,8 @@ private theorem imperativeCmd_initDet_output
     (h_aliasNames : ∀ al ∈ Env.context.aliases,
       C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S (CmdExt.cmd (.init x ty3 (.det (CmdType.substExpr C E4 e1)) md)))
-          = true)
+    (hS : CmdStoredTysKnown C
+      (Statement.Command.subst S (CmdExt.cmd (.init x ty3 (.det (CmdType.substExpr C E4 e1)) md))))
     (habs : Subst.absorbs S (CmdType.update E4 x ty3).stateSubstInfo.subst) :
     CmdOutputSound C Env (CmdType.update E4 x ty3) S (.init x ty3 (.det (CmdType.substExpr C E4
         e1)) md) := by
@@ -330,8 +329,7 @@ private theorem imperativeCmd_setDet_output
     (h_ne : Env.context.types ≠ [])
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S (CmdExt.cmd (.set x (.det e1) md))) = true)
+    (hS : CmdStoredTysKnown C (Statement.Command.subst S (CmdExt.cmd (.set x (.det e1) md))))
     (habs : Subst.absorbs S Env'.stateSubstInfo.subst) :
     CmdOutputSound C Env Env' S (.set x (.det e1) md) := by
   obtain ⟨ea, hres, rfl, rfl⟩ :=
@@ -383,8 +381,7 @@ private theorem imperativeCmd_sound_output_subst
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S (CmdExt.cmd c')) = true)
+    (hS : CmdStoredTysKnown C (Statement.Command.subst S (CmdExt.cmd c')))
     (habs : Subst.absorbs S Env'.stateSubstInfo.subst) :
     CmdOutputSound C Env Env' S c' := by
   cases run with
@@ -422,8 +419,7 @@ private theorem typeCheckCmd_cmd_sound_output_subst
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S c') = true)
+    (hS : CmdStoredTysKnown C (Statement.Command.subst S c'))
     (habs : Subst.absorbs S Env'.stateSubstInfo.subst) :
     (∃ ts', CmdExtWellTyped C (P.resolveSigs Env.context.aliases)
         (TContext.subst Env.context.dealias S).types (Statement.Command.subst S c') ts' ∧
@@ -479,7 +475,7 @@ private theorem getInputExprs_replaceInArgs_length (args : List (CallArg Express
 /-! ### Output soundness of the `call` branch -/
 
 /-- Output soundness for a checked procedure call under any substitution absorbing the checker's
-    solution, when the substituted argument annotations are registered types: the call is well
+    solution, when the substituted call stores only registered types: the call is well
     typed in the substituted resolved scope against the program with resolved signatures. -/
 private theorem typeCheckCmd_call_sound_output_subst
     (C : LContext CoreLParams) (Env Env' : TEnv Unit) (P : Program)
@@ -493,8 +489,7 @@ private theorem typeCheckCmd_call_sound_output_subst
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
     (h_absorbs : Subst.absorbs S Env'.stateSubstInfo.subst)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S c') = true) :
+    (hS : CmdStoredTysKnown C (Statement.Command.subst S c')) :
     ∃ ts', CmdExtWellTyped C (P.resolveSigs Env.context.aliases)
         (TContext.subst Env.context.dealias S).types (Statement.Command.subst S c') ts' ∧
       ∀ x, ts'.find? x = (TContext.subst Env'.context.dealias S).types.find? x := by
@@ -788,7 +783,7 @@ private theorem typeCheckCmd_call_sound_output_subst
         rfl
       · intro tys htys ty hty
         exact LMonoTy.knownInstance_wellKinded _ C.knownTypes
-          (Statement.allCmdTys_call_tyArgs hS tys htys ty hty)
+          (hS.1 tys htys ty hty)
     · have hresCtx : TContext.Equiv (T := CoreLParams) Env_res.context Env.context := by
         rw [← hsigCtx]; exact hresEq
       exact (TContext.FindEq.symm (hresCtx.dealias.subst S).toFindEq).1
@@ -804,7 +799,7 @@ end CallOutput
     fully resolved (`h_resolved`); the scope is a nonempty stack of monotypes (`h_types_ne`,
     `h_mono`); no alias is named after a registered type (`h_aliasNames`); the factory
     signatures are unchanged by alias resolution (`h_sigsFixed`); and the emitted command, after
-    applying `S`, uses only registered types (`hS`). -/
+    applying `S`, stores only registered types (`hS`). -/
 theorem Statement.typeCheckCmd_sound_output
     (C : LContext CoreLParams) (Env Env' : TEnv Unit) (P : Program) (c c' : Command) (S : Subst)
     (h : Statement.typeCheckCmd C Env P c = .ok (c', Env'))
@@ -814,8 +809,7 @@ theorem Statement.typeCheckCmd_sound_output
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
-    (hS : allCmdTys (fun mty => LMonoTy.knownInstance mty C.knownTypes)
-      (Statement.Command.subst S c') = true)
+    (hS : CmdStoredTysKnown C (Statement.Command.subst S c'))
     (h_absorbs : Subst.absorbs S Env'.stateSubstInfo.subst) :
     (∃ ts', CmdExtWellTyped (C.resolveTable Env.context.aliases)
         (P.resolveSigs Env.context.aliases)
@@ -993,7 +987,8 @@ private theorem go_output_cmd {P : Program} {op : Option Procedure} {S : Subst}
   have hsigs : FactorySigsFixed Env.context.aliases Cx.functions := hAN.1 ▸ hAN.2.2
   obtain ⟨⟨tsc, hcmd', hfe⟩, hnames⟩ :=
     Statement.typeCheckCmd_sound_output Cx Env Envm P _ c' S htc he hf hr h_ne h_mono
-      (fun al hal => hAN.2.1 al (hAN.1 ▸ hal)) hsigs (hpeel tp0 htp0).1 habsm
+      (fun al hal => hAN.2.1 al (hAN.1 ▸ hal)) hsigs
+      (cmdStoredTysKnown_of_allCmdTys Cx _ (hpeel tp0 htp0).1) habsm
   rw [LContext.resolveTable_eq_self hsigs, hAN.1] at hcmd'
   have hmonoIn : MonoScope (IDMeta := Unit) (TContext.subst Env.context.dealias S) :=
     (MonoScope_subst_iff _ S).mpr ((MonoScope_dealias_iff Env.context).mpr h_mono)

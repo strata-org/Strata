@@ -50,7 +50,9 @@ def StatementsNamesWF (P : Program) : List Statement → Prop
 
 end
 
-/-- The names in a procedure are valid: the names in a structured body are valid. -/
+/-- The names in a procedure are valid: the names in a structured body are valid. Only local
+    type declarations constrain names, and a control-flow graph body has none (its blocks hold
+    commands, which `StatementNamesWF` accepts as they are). -/
 def ProcNamesWF (P : Program) (p : Procedure) : Prop :=
   match p.body with
   | .structured ss _ => StatementsNamesWF P ss

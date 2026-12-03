@@ -986,6 +986,11 @@ theorem Command.definedVars_mapCmdTys (f : LMonoTy → LMonoTy) (c : Command) :
     Command.definedVars (mapCmdTys f c) = Command.definedVars c :=
   Command.definedVars_mapCmdWith _ _ c
 
+/-- Rewriting command type annotations preserves the procedure names the command calls. -/
+theorem CmdExt.calledProcedureNames_mapCmdTys (f : LMonoTy → LMonoTy) (c : Command) :
+    CmdExt.calledProcedureNames (mapCmdTys f c) = CmdExt.calledProcedureNames c :=
+  CmdExt.calledProcedureNames_mapCmdWith _ _ c
+
 /-- Rewriting statement-list type annotations preserves the called procedure names. -/
 theorem mapStmtsTys_calledProcedureNames (f : LMonoTy → LMonoTy) (ss : List Statement) :
     Statements.calledProcedureNames (mapStmtsTys f ss) = Statements.calledProcedureNames ss :=

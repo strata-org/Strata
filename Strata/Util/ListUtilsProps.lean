@@ -1254,6 +1254,12 @@ theorem partition_length (l : List α) (p : α → Bool) :
   simp [partition_eq_filter_filter, filter_compl_length]
 
 
+/-- `lookup` finds every key of a list of pairs. -/
+theorem lookup_isSome_of_mem_map_fst {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)}
+    {a : α} (h : a ∈ l.map Prod.fst) : (l.lookup a).isSome = true := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h
+  exact List.lookup_isSome_iff.mpr ⟨p, hp, beq_self_eq_true _⟩
+
 /-- If a list of pairs has unique keys (Nodup), then membership implies
 the key can be looked up to find the corresponding value. -/
 theorem lookup_of_mem_nodup

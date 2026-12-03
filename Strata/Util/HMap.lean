@@ -453,6 +453,19 @@ public theorem find?_ofList_of_not_mem [LawfulBEq α] [LawfulHashable α]
     {l : List (α × β)} {k : α} (h : k ∉ l.map Prod.fst) : HMap.find? (HMap.ofList l) k = none :=
   not_mem_keys_find?_none _ k fun hk => h (mem_keys_ofList l k hk)
 
+/-- A key of an `ofList` map is paired with its value in the list. -/
+public theorem mem_of_find?_ofList [LawfulBEq α] [LawfulHashable α] {l : List (α × β)} {k : α}
+    {v : β} (h : HMap.find? (HMap.ofList l) k = some v) : (k, v) ∈ l := by
+  rw [find?_ofList_findSome?] at h
+  obtain ⟨p, hp, hpx⟩ := List.exists_of_findSome?_eq_some h
+  split at hpx
+  · rename_i heq
+    simp only [Option.some.injEq] at hpx
+    have : p.1 = k := by simpa using heq
+    rw [← this, ← hpx]
+    exact List.mem_reverse.mp hp
+  · cases hpx
+
 /-- Erasing a different key preserves key membership. -/
 public theorem keys_erase_mem_of_ne [LawfulBEq α] [LawfulHashable α]
     (m : HMap α β) {a x : α} (h_mem : a ∈ m.keys) (h_ne : a ≠ x) :

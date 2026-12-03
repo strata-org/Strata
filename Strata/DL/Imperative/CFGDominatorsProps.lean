@@ -56,6 +56,11 @@ Number the nodes by their position in the reverse postorder; the chain of `v` is
   numbered no higher than their source.
 * `rpoNum_getD`: the number map that `idomsFrom` builds gives each node its position in the
   reverse postorder.
+* `WalkDominates`, `ComputeIdomsCorrectFor`, `ComputeIdomsCorrect` (definitions, unproved here):
+  dominance by walks; `computeIdoms` returns the reachable labels in reverse postorder with their
+  immediate dominators, for one CFG and for all CFGs.
+* `ComputeIdomsCorrectFor.of_targets`: the statement depends only on the entry and on each block's
+  label and branch targets (`succMapWith_map_targets`, `predMapWith_map_targets`).
 -/
 
 namespace Imperative
@@ -497,6 +502,66 @@ theorem rpoNum_getD : ∀ (L : List String) (k : Nat), L.Nodup → ∀ (m : Std.
       omega
 
 end chains
+
+/-! ## The correctness statement of `computeIdoms` -/
+
+/-- `a` dominates `b` from `root` in the graph `succs`: every walk from `root` to `b` visits
+`a`. -/
+@[expose] def WalkDominates (succs : Std.HashMap String (List String)) (root a b : String) :
+    Prop :=
+  ∀ ls, Walk (Edge succs) root b ls → a ∈ ls
+
+/-- `computeIdoms` is correct for `cfg`, if its labels are unique and its entry is a label.
+Its first component is the reverse postorder from the entry: exactly the labels the entry reaches.
+Its second maps each of those labels to its immediate dominator: the chain of `b` (`Anc`) lists
+exactly the labels that dominate `b`; the entry maps to itself; every other label maps to one
+listed before it. Unproved; theorems that need it take it as a hypothesis. -/
+@[expose] def ComputeIdomsCorrectFor {P : PureExpr} {CmdT : Type}
+    (cfg : CFG String (DetBlock String CmdT P)) : Prop :=
+  cfg.labels.Nodup → cfg.entry ∈ cfg.labels →
+    cfg.computeIdoms.1 = reversePostorderFrom cfg.succMap [cfg.entry] ∧
+    (∀ b, b ∈ cfg.computeIdoms.1 ↔ b ∈ cfg.labels ∧ Reaches cfg.succMap cfg.entry b) ∧
+    (∀ x, cfg.computeIdoms.2.contains x = true ↔ x ∈ cfg.computeIdoms.1) ∧
+    (∀ b ∈ cfg.computeIdoms.1, ∀ a,
+      Anc cfg.computeIdoms.2 cfg.entry b a ↔ WalkDominates cfg.succMap cfg.entry a b) ∧
+    cfg.computeIdoms.2[cfg.entry]? = some cfg.entry ∧
+    (∀ x ∈ cfg.computeIdoms.1, x ≠ cfg.entry →
+      cfg.computeIdoms.2.getD x cfg.entry ∈ cfg.computeIdoms.1 ∧
+      cfg.computeIdoms.1.idxOf (cfg.computeIdoms.2.getD x cfg.entry) <
+        cfg.computeIdoms.1.idxOf x)
+
+/-- `computeIdoms` is correct (`ComputeIdomsCorrectFor`) for every CFG whose blocks have
+expressions `P` and commands `CmdT`. -/
+@[expose] def ComputeIdomsCorrect (P : PureExpr) (CmdT : Type) : Prop :=
+  ∀ cfg : CFG String (DetBlock String CmdT P), ComputeIdomsCorrectFor cfg
+
+/-- A successor map built from blocks depends only on each block's label and successors. -/
+theorem succMapWith_map_targets {B : Type} (s : B → List String) (bs : List (String × B)) :
+    succMapWith s bs = succMapWith id (bs.map fun p => (p.1, s p.2)) := by
+  simp only [succMapWith, List.foldl_map, id]
+
+/-- A predecessor map built from blocks depends only on each block's label and successors. -/
+theorem predMapWith_map_targets {B : Type} (s : B → List String) (bs : List (String × B)) :
+    predMapWith s bs = predMapWith id (bs.map fun p => (p.1, s p.2)) := by
+  simp only [predMapWith, List.forIn_map, id]
+
+/-- `ComputeIdomsCorrectFor` carries over between two CFGs with the same entry and the same
+block labels and branch targets, whatever their commands and expressions. -/
+theorem ComputeIdomsCorrectFor.of_targets {P P' : PureExpr} {CmdT CmdT' : Type}
+    {c : CFG String (DetBlock String CmdT P)} {c' : CFG String (DetBlock String CmdT' P')}
+    (h : ComputeIdomsCorrectFor c) (he : c.entry = c'.entry)
+    (hb : c.blocks.map (fun p => (p.1, p.2.transfer.targets)) =
+      c'.blocks.map (fun p => (p.1, p.2.transfer.targets))) : ComputeIdomsCorrectFor c' := by
+  have hl : c.labels = c'.labels := by
+    simpa [List.map_map, Function.comp_def, CFG.labels] using congrArg (List.map Prod.fst) hb
+  have hs : c.succMap = c'.succMap := by
+    rw [succMap, succMap, succMapWith_map_targets, succMapWith_map_targets (bs := c'.blocks), hb]
+  have hp : c.predMap = c'.predMap := by
+    rw [predMap, predMap, predMapWith_map_targets, predMapWith_map_targets (bs := c'.blocks), hb]
+  have hi : c.computeIdoms = c'.computeIdoms := by rw [computeIdoms, computeIdoms, hs, hp, he]
+  unfold ComputeIdomsCorrectFor at h ⊢
+  rw [← hl, ← hs, ← hi, ← he]
+  exact h
 
 end -- public section
 

@@ -387,6 +387,13 @@ theorem Walk.head_eq {R : String → String → Prop} {e a : String} {w : List S
     (hw : CFG.Walk R e a w) : w.head? = some a := by
   cases hw <;> rfl
 
+/-- A walk from `e` to `x` extends along `ReflTrans R x z` to a walk to `z`. -/
+theorem Walk.of_reflTrans {R : String → String → Prop} {e x z : String}
+    (h : ReflTrans R x z) : ∀ w, CFG.Walk R e x w → ∃ w', CFG.Walk R e z w' := by
+  induction h with
+  | refl => exact fun w hw => ⟨w, hw⟩
+  | step _ y _ hxy _ ih => exact fun w hw => ih (y :: w) (.step hw hxy)
+
 /-- The end of a walk is reached from its start. -/
 theorem Walk.reflTrans {R : String → String → Prop} {e a : String} {w : List String}
     (hw : CFG.Walk R e a w) : ReflTrans R e a := by

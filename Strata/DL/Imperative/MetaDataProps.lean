@@ -16,8 +16,9 @@ public import Strata.Util.ListUtilsProps
 - `MetaData.mapExprs_id`: mapping the expressions of metadata by the identity changes nothing.
 - `MetaData.exprs_mapExprs`: the expressions of mapped metadata are the mapped expressions.
 - `MetaData.loopInvariantValues_mapExprs`: so are its loop-invariant values.
-- `MetaData.Rel.exists_of_loopInvariant`: a loop invariant of related metadata has a related
-  expression.
+- `MetaData.mem_exprs_of_loopInvariant`: a loop invariant is one of the expressions.
+- `MetaData.Rel.exists_of_loopInvariant`, `MetaData.Rel.exists_of_loopInvariant_right`: a loop
+  invariant of either of two related metadata arrays has a related one in the other.
 - `MetaData.mapExprs_mapExprs_of`: a second expression map absorbs a first one that it does not
   distinguish from the identity.
 - `MetaData.mapExprs_eq_of_rel`: related metadata arrays agree after mapping their expressions
@@ -207,6 +208,35 @@ theorem MetaData.Rel.exists_of_loopInvariant {P : PureExpr} {G : P.Expr → P.Ex
   cases value' with
   | expr e' => exact ⟨e', hrel⟩
   | _ => cases hrel
+
+/-- A loop-invariant expression of `md` is one of its expressions. -/
+theorem MetaData.mem_exprs_of_loopInvariant {P : PureExpr} {md : MetaData P} {e : P.Expr}
+    (he : MetaDataElem.Value.expr e ∈ md.loopInvariantValues) : e ∈ md.exprs := by
+  simp only [MetaData.loopInvariantValues, MetaData.exprs, List.mem_filterMap] at he ⊢
+  obtain ⟨y, hy, hv⟩ := he
+  refine ⟨y, hy, ?_⟩
+  split at hv
+  · rw [Option.some.inj hv]
+  · cases hv
+
+/-- Under `MetaData.Rel G md md'`, each loop-invariant expression of `md'` is related by `G` to
+    one of `md`. -/
+theorem MetaData.Rel.exists_of_loopInvariant_right {P : PureExpr} {G : P.Expr → P.Expr → Prop}
+    {md md' : MetaData P} (h : MetaData.Rel G md md') {e' : P.Expr}
+    (he : MetaDataElem.Value.expr e' ∈ md'.loopInvariantValues) :
+    ∃ e, MetaDataElem.Value.expr e ∈ md.loopInvariantValues ∧ G e e' := by
+  simp only [MetaData.loopInvariantValues, List.mem_filterMap] at he ⊢
+  obtain ⟨⟨fld', value'⟩, hmem, hv⟩ := he
+  obtain ⟨⟨fld, value⟩, hmem0, hfld, hrel⟩ := h.exists_of_mem_right hmem
+  simp only at hfld hrel hv
+  subst hfld
+  split at hv
+  · rename_i hk
+    cases Option.some.inj hv
+    cases value with
+    | expr e => exact ⟨e, ⟨⟨fld, .expr e⟩, hmem0, by simp [hk]⟩, hrel⟩
+    | _ => cases hrel
+  · cases hv
 
 end -- public section
 

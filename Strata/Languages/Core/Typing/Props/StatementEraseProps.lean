@@ -23,7 +23,8 @@ import all Strata.DL.Imperative.Cmd
 Key theorems: `Statements.eraseAnnots_mapExpr` (a statement-list map that only changes type
 annotations keeps the erasure `Statements.eraseAnnots`), and its instances for the checker's
 type-only maps: `Statements.eraseAnnots_map_subst`, `Statements.eraseAnnots_mapStmtsTys`,
-`Statements.eraseAnnots_skolemizeStmts` and `Command.eraseAnnots_renameCmd`. -/
+`Statements.eraseAnnots_skolemizeStmts` and `Command.eraseAnnots_renameCmd`.
+`Statements.map_subst_eq_mapExpr` writes the checker's final substitution as such a map. -/
 
 namespace Core
 
@@ -264,7 +265,7 @@ theorem Statements.eraseAnnots_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List 
 
 /-- Applying a type substitution to each statement of a list is the statement-list map of the
     substitution on expressions and commands. -/
-private theorem map_subst_eq_mapExpr (S : Subst) (ss : List Statement) :
+theorem Statements.map_subst_eq_mapExpr (S : Subst) (ss : List Statement) :
     ss.map (Statement.Statement.subst S) =
       Block.mapExpr (fun e => LExpr.applyTypeSubst e S) (Statement.Command.subst S) ss := by
   induction ss using Block.mapExpr.induct (motive1 := fun s =>
@@ -276,7 +277,7 @@ private theorem map_subst_eq_mapExpr (S : Subst) (ss : List Statement) :
 /-- Applying a type substitution to each statement of a list keeps the list's erasure. -/
 theorem Statements.eraseAnnots_map_subst (S : Subst) (ss : List Statement) :
     Statements.eraseAnnots (ss.map (Statement.Statement.subst S)) = Statements.eraseAnnots ss := by
-  rw [map_subst_eq_mapExpr]
+  rw [Statements.map_subst_eq_mapExpr]
   exact Statements.eraseAnnots_mapExpr _ _ (fun e => LExpr.eraseTypes_applyTypeSubst e S)
     (Command.eraseAnnots_subst S) ss
 

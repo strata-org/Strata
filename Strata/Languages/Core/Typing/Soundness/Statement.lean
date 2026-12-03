@@ -25,6 +25,7 @@ public import Strata.Util.ListMapProps
 public import Strata.Util.ListUtilsProps
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.Typing.Props.StatementEraseProps
+import Strata.Languages.Core.CallWFProps
 import Strata.Languages.Core.Typing.Props.ExprEraseProps
 import all Strata.Languages.Core.WrittenTyVarScope
 import Strata.Languages.Core.Typing.Soundness.TypeDecl
@@ -52,7 +53,8 @@ import Strata.DL.Lambda.LTyProps
 import Strata.Languages.Core.Typing.Spec.NamesWF
 
 /-! # Soundness of the executable statement typechecker
-Key result: `Statement.typeCheckAux_sound_visible_withSource` (input soundness). -/
+Key results: `Statement.typeCheckAux_sound_visible_withSource` (input soundness) and
+`Statement.typeCheck_callsWellFormed` (every call of the returned statements is well formed). -/
 
 namespace Core
 
@@ -2578,6 +2580,97 @@ theorem Statement.typeCheck_eraseAnnots_eq
   rw [Statement_subst_go_eq, List.reverse_nil, List.nil_append,
     Statements.eraseAnnots_map_subst, hn]
 
+/-! ### Well-formed calls of a checked statement list -/
+
+/-- Reversing a statement list keeps its calls. -/
+private theorem mem_callSites_reverse {cs : CallSite} {ss : List Statement} :
+    cs ∈ Statements.callSites ss.reverse ↔ cs ∈ Statements.callSites ss := by
+  have h : ∀ l : List Statement, Statements.callSites l = l.flatMap Statement.callSites := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons s rest ih => simp only [Statements.callSites, List.flatMap_cons, ih]
+  simp only [h, List.mem_flatMap, List.mem_reverse]
+
+/-- If the accumulator's calls are well formed in the program, so are those of the statements
+    a successful walk emits: each emitted call comes from a checked command. -/
+private theorem go_callsWF
+    (C C' : LContext CoreLParams) (Env Env' : TEnv Unit) (P : Program)
+    (op : Option Procedure) (ss acc ss' : List Statement) (labels : List String)
+    {m : ScopeMap} {st st' : ScopeState}
+    (h : @Core.Statement.typeCheckAux.go P op C Env ss acc labels m st
+      = .ok (ss', Env', C', st')) :
+    (∀ cs ∈ Statements.callSites acc, WF.WFcallProp P cs.procName cs.args) →
+    ∀ cs ∈ Statements.callSites ss', WF.WFcallProp P cs.procName cs.args := by
+  refine go_ok_induct (motive := fun _ _ _ acc _ _ _ ss' _ _ _ =>
+      (∀ cs ∈ Statements.callSites acc, WF.WFcallProp P cs.procName cs.args) →
+      ∀ cs ∈ Statements.callSites ss', WF.WFcallProp P cs.procName cs.args)
+    (motiveB := fun _ _ _ acc _ _ _ ss' _ _ _ =>
+      (∀ cs ∈ Statements.callSites acc, WF.WFcallProp P cs.procName cs.args) →
+      ∀ cs ∈ Statements.callSites ss', WF.WFcallProp P cs.procName cs.args)
+    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    Env' C' h
+  case nil =>
+    intro _ _ _ _ _ _ hacc cs hcs
+    exact hacc cs (mem_callSites_reverse.mp hcs)
+  case cmd =>
+    intro C Env _ _ _ _ _ _ c' Env1 _ _ _ _ htc _ _ ih hacc
+    refine ih fun cs hcs => ?_
+    simp only [Statements.callSites, Statement.callSites, List.mem_append] at hcs
+    rcases hcs with hcs | hcs
+    · exact Statement.typeCheckCmd_callsWellFormed C Env Env1 P _ c' htc cs hcs
+    · exact hacc cs hcs
+  case block =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihb _ ih hacc
+    refine ih fun cs hcs => ?_
+    simp only [Statements.callSites, Statement.callSites, List.mem_append] at hcs
+    rcases hcs with hcs | hcs
+    · exact ihb (fun _ h => absurd h List.not_mem_nil) cs hcs
+    · exact hacc cs hcs
+  case ite =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ iht _ ihe _ ih hacc
+    refine ih fun cs hcs => ?_
+    simp only [Statements.callSites, Statement.callSites, List.mem_append] at hcs
+    rcases hcs with (hcs | hcs) | hcs
+    · exact iht (fun _ h => absurd h List.not_mem_nil) cs hcs
+    · exact ihe (fun _ h => absurd h List.not_mem_nil) cs hcs
+    · exact hacc cs hcs
+  case loop =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihb _ ih hacc
+    refine ih fun cs hcs => ?_
+    simp only [Statements.callSites, Statement.callSites, List.mem_append] at hcs
+    rcases hcs with hcs | hcs
+    · exact ihb (fun _ h => absurd h List.not_mem_nil) cs hcs
+    · exact hacc cs hcs
+  case exit =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hacc
+    refine ih fun cs hcs => ?_
+    simp only [Statements.callSites, Statement.callSites, List.nil_append] at hcs
+    exact hacc cs hcs
+  case typeDecl =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hacc
+    refine ih fun cs hcs => ?_
+    simp only [Statements.callSites, Statement.callSites, List.nil_append] at hcs
+    exact hacc cs hcs
+  case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
+  case blockScope => exact fun _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
+
+/-- Every call of a statement list `Statement.typeCheck` returns is well formed in the program
+    it checks against: it names a declared procedure, matches its signature, and has distinct
+    result variables. -/
+theorem Statement.typeCheck_callsWellFormed
+    (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (P : Program)
+    (op : Option Procedure) (ss ss' : List Statement)
+    (h : Statement.typeCheck C Env P op ss = .ok (ss', Env')) :
+    ∀ cs ∈ Statements.callSites ss', WF.WFcallProp P cs.procName cs.args := by
+  obtain ⟨ssA, E1, C1, hr, rfl, -, -⟩ :=
+    Statement.typeCheck_ok_inv C Env Env' P op ss ss' h
+  obtain ⟨_, hr⟩ := typeCheckAux_ok_inv hr
+  have hA := go_callsWF C C1 Env E1 P op ss [] ssA [] hr (fun _ h => absurd h List.not_mem_nil)
+  rw [Statement_subst_go_eq, List.reverse_nil, List.nil_append, Statements.map_subst_eq_mapExpr]
+  exact Block.callsWF_mapExpr _ _
+    (fun c hc => Command.callsWellFormed_mapInput _ _ (Command.callSites_subst _ c) hc) ssA hA
+
 /-! ## Statement derivations carry `DeskolAmbientScope` -/
 
 /-- `DeskolAmbientScope` carries over to an equivalent scope and to any ambient context whose
@@ -3762,21 +3855,6 @@ private theorem getLhs_map_subst (S : Subst) (args : List (CallArg Expression)) 
   congr 1
   funext a
   cases a <;> rfl
-
-/-- Substituting call arguments maps substitution over their input expressions. -/
-private theorem getInputExprs_map_subst (S : Subst) (args : List (CallArg Expression)) :
-    CallArg.getInputExprs (args.map (Statement.CallArg.subst S))
-      = (CallArg.getInputExprs args).map (fun e => LExpr.applyTypeSubst e S) := by
-  simp only [CallArg.getInputExprs, Calls.getInputExprs, List.filterMap_map, List.map_filterMap]
-  congr 1
-  funext a
-  cases a with
-  | inArg e => rfl
-  | inoutArg id =>
-    show (some (LExpr.fvar Core.coreLoc id none) : Option Expression.Expr)
-      = Option.map (fun e => LExpr.applyTypeSubst e S) (some (LExpr.fvar Core.coreLoc id none))
-    rw [Option.map_some, LExpr.applyTypeSubst_fvar_none]
-  | outArg id => rfl
 
 /-- The `call` rule's per-input premise survives substitution when the substituted binder
     annotations are registered and agree with the substituted scope: a bare unannotated variable

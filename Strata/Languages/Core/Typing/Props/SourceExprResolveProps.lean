@@ -35,6 +35,7 @@ import all Strata.DL.Lambda.Denote.LExprResolveAnnotated
 import Strata.DL.Lambda.LExprAliasFree
 import Strata.DL.Lambda.LExprAnnotRel
 import Strata.DL.Lambda.LExprWFProps
+import Strata.DL.Lambda.LExprProps
 import Strata.Languages.Core.Statement
 import Strata.DL.Imperative.Cmd
 import Strata.DL.Imperative.Stmt
@@ -671,7 +672,7 @@ theorem resolve_fvarAnnotsWF
 
 /-- Core source resolution preserves a registered substitution range and reports a registered
     result type. -/
-private theorem resolve_RangeKnown
+theorem resolve_RangeKnown
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
     (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
     (h : resolve C Env source = .ok (typed, Env'))
@@ -1241,7 +1242,7 @@ theorem resolves_tailClear (C : Expression.TyContext) :
 
 /-- Resolving a list of expressions keeps the substitution's range registered and gives each a
     registered type, when function arrows, Booleans and literal types are registered. -/
-private theorem resolves_TEnvWF_RangeKnown_tys_known
+theorem resolves_TEnvWF_RangeKnown_tys_known
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
     (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
     (h : resolves C Env es = .ok (typed, Env'))
@@ -1692,6 +1693,27 @@ theorem resolveWithType_binderAnnotations_known_absorbing
     Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hunify) h_abs
   exact resolve_binderAnnotations_known C Env EnvDirect e et hres h_envwf h_fwf S
     (Subst.absorbs_trans _ _ _ hlinkAbs h_outer) h_range
+
+/-- After source resolution, every binder annotation of the elaborated expression is registered
+    under any substitution absorbing the final one whose range is registered. -/
+theorem SourceExpr.resolve_binderAnnotsKnown
+    (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
+    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono)
+    (h : SourceExpr.resolve C Env e = .ok (et, Env'))
+    (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env) (h_fwf : FactorySigWF C.functions)
+    (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst)
+    (h_range : Subst.RangeKnown S C.knownTypes) :
+    TypeSpec.BinderAnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved et) S) := by
+  obtain ⟨EnvR, hres, hlinkAbs⟩ := SourceExpr.resolve_link_absorbs C Env Env' e et h
+  have hk := resolve_binderAnnotations_known C Env EnvR e et hres h_envwf h_fwf S
+    (Subst.absorbs_trans _ _ _ hlinkAbs h_abs) h_range
+  intro t ht
+  rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+    binderAnnotations_replaceUserProvidedType] at ht
+  apply hk
+  rw [binderAnnotations_unresolved_applySubstT _ _
+    (resolve_absArrows C Env EnvR e et hres h_envwf h_fwf)]
+  exact ht
 
 /-- After expected-type resolution against a registered type, every binder annotation of the
     elaborated expression is registered under the final substitution, when arrows, Booleans,

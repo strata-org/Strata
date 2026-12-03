@@ -768,6 +768,51 @@ private theorem filterMap_get_rel₂ {β γ} (m : Std.HashMap String γ) (R : β
     simp only [Std.HashMap.get?_eq_getElem?, hg, Option.map_some]
     exact List.Rel₂.cons ⟨rfl, hR⟩ (ih fun x hx => h x (List.mem_cons_of_mem _ hx))
 
+/-- A label's entry in the labeled list of a map's lookups is the map's entry at the label. -/
+private theorem lookup_filterMap_get {β γ : Type} (m : Std.HashMap String γ) (k : String)
+    (b : γ) : ∀ (L : List (String × β)),
+      (L.filterMap fun x => Option.map (fun g => (x.1, g)) (m.get? x.1)).lookup k = some b →
+      m.get? k = some b
+  | [], h => by simp at h
+  | x :: L, h => by
+    rw [List.filterMap_cons] at h
+    cases hx : m.get? x.1 with
+    | none =>
+      rw [hx] at h
+      exact lookup_filterMap_get m k b L h
+    | some g =>
+      rw [hx] at h
+      simp only [Option.map_some, List.lookup_cons] at h
+      split at h
+      · rename_i heq
+        have hk : k = x.1 := by simpa using heq
+        subst hk
+        simp only [Option.some.injEq] at h
+        rw [hx, h]
+      · exact lookup_filterMap_get m k b L h
+
+/-- A key of a map rebuilt by inserting the image of each entry is a key of the original map,
+    mapped to the image of its entry. -/
+private theorem fold_insert_get_inv {γ} (m : Std.HashMap String γ) (F : String → γ → γ)
+    (k : String) (b : γ)
+    (h : (m.fold (fun (acc : Std.HashMap String γ) l g => acc.insert l (F l g)) ∅)[k]? = some b) :
+    ∃ g, m[k]? = some g ∧ b = F k g := by
+  cases hm : m[k]? with
+  | some g =>
+    rw [fold_insert_get m F k g hm] at h
+    exact ⟨g, rfl, (Option.some.inj h).symm⟩
+  | none =>
+    exfalso
+    rw [Std.HashMap.fold_eq_foldl_toList, foldl_insert_get_other F k m.toList ∅ ?_] at h
+    · simp at h
+    · intro hmem
+      obtain ⟨⟨k', g'⟩, hp, hpk⟩ := List.mem_map.mp hmem
+      simp only at hpk
+      subst hpk
+      have := Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hp
+      rw [hm] at this
+      cases this
+
 /-- A successful loop whose body maps one element to a result and prepends it to the second
     component of the state ends with that component extended by results related by `Q` to the
     elements, in reverse order, when each step on an element of the list preserves an invariant
@@ -845,19 +890,26 @@ private theorem forIn_yield_inv {α σ ε : Type} (I : σ → Prop)
     · cases hb
       exact ih (fun x hx => hf x (List.mem_cons_of_mem _ hx)) _ res hI' hrest
 
+/-- An entry of `cfgInitDeclTypes` comes from an `init` of its block. -/
+private theorem mem_initDeclTypes {cfg : DetCFG} {x : Expression.Ident} {ty : Expression.Ty}
+    {lbl : String} (h : (x, ty, lbl) ∈ cfgInitDeclTypes cfg) :
+    ∃ blkIn e md, (lbl, blkIn) ∈ cfg.blocks ∧
+      Imperative.CmdExt.cmd (Imperative.Cmd.init x ty e md) ∈ blkIn.cmds := by
+  simp only [cfgInitDeclTypes, List.mem_flatMap, List.mem_filterMap] at h
+  obtain ⟨⟨l, blk⟩, hb, c, hc, hx⟩ := h
+  rcases c with ⟨⟨x', ty', e', md'⟩ | _ | _ | _ | _⟩ | _
+  · obtain ⟨rfl, rfl, rfl⟩ : x' = x ∧ ty' = ty ∧ l = lbl := by simpa using hx
+    exact ⟨blk, e', md', hb, hc⟩
+  all_goals simp at hx
+
 /-- The variable of a block-level declaration the CFG checker resolves is one of the CFG's
     locals. -/
 private theorem mem_cfgInitVars_of_initDeclTypes {cfg : DetCFG} {x : Expression.Ident}
     {ty : Expression.Ty} {lbl : String} (h : (x, ty, lbl) ∈ cfgInitDeclTypes cfg) :
     x ∈ WF.cfgInitVars cfg := by
-  simp only [cfgInitDeclTypes, List.mem_flatMap, List.mem_filterMap] at h
-  obtain ⟨⟨l, blk⟩, hb, c, hc, hx⟩ := h
+  obtain ⟨blk, e, md, hb, hc⟩ := mem_initDeclTypes h
   simp only [WF.cfgInitVars, WF.blockInitVars, List.mem_flatMap]
-  refine ⟨(l, blk), hb, c, hc, ?_⟩
-  split at hx
-  · cases hx
-    simp [Imperative.CmdExt.definedVars, Imperative.Cmd.definedVars]
-  · cases hx
+  exact ⟨(lbl, blk), hb, _, hc, by simp [Imperative.CmdExt.definedVars, Imperative.Cmd.definedVars]⟩
 
 /-- The CFG returned by a successful `CFG.typeCheck` run has the input's entry and blocks, with
     the same labels in the same order. Each of its commands is related by `Q` to the input command

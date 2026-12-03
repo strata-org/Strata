@@ -36,6 +36,12 @@ Key results:
   procedure's name and parameter names.
 - `DetCFG.CmdsRel.flatMap_eq` — control-flow graphs whose commands correspond one to one agree
   on every per-command list, such as the variables the commands modify or define.
+- `DetCFG.BlocksRel.lookup` — graphs with related blocks have, at each label, related commands,
+  transfers and metadata.
+- `DetCFG.mapCmdsGuards_targets` — mapping a control-flow graph's commands and guards keeps
+  each block's label and branch targets.
+- `DetCFG.mapCmdsGuards_calledProcedureNames` — mapping its commands by a map that keeps each
+  command's callees keeps the procedures the graph calls.
 - `DetCFG.mapCmdsGuards_eq_of_blocksRel` — control-flow graphs with related blocks agree after
   mapping their commands, guards and block metadata expressions by functions that identify
   related ones.
@@ -156,10 +162,33 @@ theorem Procedure.mapExprs_id (p : Procedure) : Procedure.mapExprs id p = p := b
       = Statements.calledProcedureNames ss := by
   rw [Procedure.Body.calledProcedureNames]
 
-/-- A control-flow-graph body has no called procedure names. -/
+/-- A control-flow-graph body calls the procedures its blocks' commands call. -/
 @[simp] theorem Procedure.Body.calledProcedureNames_cfg (g : DetCFG) :
-    Procedure.Body.calledProcedureNames (.cfg g opq) = [] := by
+    Procedure.Body.calledProcedureNames (.cfg g opq) =
+      g.blocks.flatMap fun lb => lb.2.cmds.flatMap CmdExt.calledProcedureNames := by
   rw [Procedure.Body.calledProcedureNames]
+
+/-- Mapping a control-flow graph's commands by a map that keeps each command's callees keeps
+    the procedures the graph calls. -/
+theorem DetCFG.mapCmdsGuards_calledProcedureNames (g : DetCFG) (fc : Command → Command)
+    (fe : Expression.Expr → Expression.Expr)
+    (hfc : ∀ c, CmdExt.calledProcedureNames (fc c) = CmdExt.calledProcedureNames c) :
+    (DetCFG.mapCmdsGuards g fc fe).blocks.flatMap
+        (fun lb => lb.2.cmds.flatMap CmdExt.calledProcedureNames) =
+      g.blocks.flatMap fun lb => lb.2.cmds.flatMap CmdExt.calledProcedureNames := by
+  simp only [DetCFG.mapCmdsGuards, List.flatMap_map, hfc]
+
+/-- Mapping the commands, guards and block metadata of a control-flow graph keeps each block's
+    label and branch targets. -/
+theorem DetCFG.mapCmdsGuards_targets (g : DetCFG) (fc : Command → Command)
+    (fe : Expression.Expr → Expression.Expr) :
+    (DetCFG.mapCmdsGuards g fc fe).blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
+      g.blocks.map fun lb => (lb.1, lb.2.transfer.targets) := by
+  simp only [DetCFG.mapCmdsGuards, List.map_map]
+  refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
+  cases h : b.transfer <;>
+    simp [h, Imperative.DetTransferCmd.mapGuard_condGoto, Imperative.DetTransferCmd.mapGuard_finish,
+      Imperative.DetTransferCmd.targets]
 
 /-- A procedure's callees are exactly the callees of its body. -/
 @[simp] theorem Procedure.calledProcedureNames_eq_body (p : Procedure) :
@@ -278,6 +307,46 @@ theorem DetCFG.CmdsRel.flatMap_eq {α : Type} {R : Command → Command → Prop}
       = c.blocks.flatMap (fun lb => lb.2.cmds.flatMap f) :=
   (List.Rel₂.flatMap_eq (fun _ _ hlb => (List.Rel₂.flatMap_eq
     (fun x y hxy => (hf x y hxy).symm) hlb.2)) h).symm
+
+/-- Two block lists related entry by entry have, at each label of the second, a block of the first
+    with related commands, transfer and metadata; and every label of the first is one of the
+    second. -/
+private theorem blocksRel_lookup_aux {Q : Command → Command → Prop}
+    {G : Expression.Expr → Expression.Expr → Prop} :
+    ∀ {bs bs' : List (String × Imperative.DetBlock String Command Expression)},
+      List.Rel₂ (fun lb lb' => lb.1 = lb'.1 ∧ List.Rel₂ Q lb.2.cmds lb'.2.cmds ∧
+        DetTransferRel G lb.2.transfer lb'.2.transfer ∧
+          Imperative.MetaData.Rel G lb.2.md lb'.2.md) bs bs' →
+      ∀ t, ((∀ b', bs'.lookup t = some b' →
+          ∃ b, bs.lookup t = some b ∧ List.Rel₂ Q b.cmds b'.cmds ∧
+            DetTransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
+        ((bs.lookup t).isSome = true → (bs'.lookup t).isSome = true))
+  | _, _, .nil, _ => ⟨fun _ h => by simp at h, fun h => by simp at h⟩
+  | (l, b) :: bs, (l', b') :: bs', .cons ⟨hl, hcs, htr, hmd⟩ hrest, t => by
+    simp only at hl
+    subst hl
+    obtain ⟨ih1, ih2⟩ := blocksRel_lookup_aux hrest t
+    by_cases htl : t = l
+    · subst htl
+      simp only [List.lookup_cons_self, Option.some.injEq, Option.isSome_some, imp_self, and_true]
+      intro b'' hb''
+      subst hb''
+      exact ⟨b, rfl, hcs, htr, hmd⟩
+    · have hne : (t == l) = false := beq_false_of_ne htl
+      simp only [List.lookup_cons, hne]
+      exact ⟨ih1, ih2⟩
+
+/-- Under `BlocksRel`, each block of the second graph has a block at the same label in the first
+    with related commands, transfers and metadata, and each label of the first graph has a block
+    in the second. -/
+theorem DetCFG.BlocksRel.lookup {Q : Command → Command → Prop}
+    {G : Expression.Expr → Expression.Expr → Prop} {c c' : DetCFG} (h : DetCFG.BlocksRel Q G c c')
+    (t : String) :
+    (∀ b', c'.blocks.lookup t = some b' →
+        ∃ b, c.blocks.lookup t = some b ∧ List.Rel₂ Q b.cmds b'.cmds ∧
+          DetTransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
+      ((c.blocks.lookup t).isSome = true → (c'.blocks.lookup t).isSome = true) :=
+  blocksRel_lookup_aux h.2 t
 
 /-- Every command of the second of two control-flow graphs with corresponding commands
     corresponds to a command of the first. -/

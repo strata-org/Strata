@@ -305,10 +305,12 @@ abbrev Procedure.Body := Imperative.Body Expression Command
 @[match_pattern] abbrev Procedure.Body.cfg := @Imperative.Body.cfg Expression Command
 @[match_pattern] abbrev Procedure.Body.abstract := @Imperative.Body.abstract Expression Command
 
-/-- The procedure names a structured body calls; empty for a CFG body. -/
+/-- The procedure names a body calls: those of its statements, or of its control-flow graph's
+    commands. -/
 @[simp] def Procedure.Body.calledProcedureNames : Procedure.Body → List String
   | .structured ss _ => Statements.calledProcedureNames ss
-  | .cfg _ _ | .abstract => []
+  | .cfg g _ => g.blocks.flatMap fun lb => lb.2.cmds.flatMap CmdExt.calledProcedureNames
+  | .abstract => []
 
 /-- A Strata Core procedure: the main verification unit. A procedure is a header
     (name, type parameters, input/output signatures), a specification (contract),

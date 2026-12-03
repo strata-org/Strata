@@ -10,6 +10,8 @@ import all Strata.Languages.Core.CallWF
 import all Strata.Languages.Core.Program
 import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core.StatementProps
+import all Strata.DL.Imperative.Stmt
+import all Strata.Languages.Core.Statement
 
 /-! # Properties of well-formed calls
 
@@ -20,6 +22,8 @@ match the procedure's signature with distinct result variables.
 when every call of the program is well-formed (`Program.callsWellFormed`).
 `WF.WFcallProp.of_argsMatch`: a call to a declared procedure is well-formed
 when its arguments match the signature and its result variables are distinct.
+`Block.callsWF_mapExpr`: mapping a statement list keeps its calls well formed when mapping each
+command does.
 -/
 
 namespace Core
@@ -249,6 +253,22 @@ theorem Command.callsWellFormed_mapInput {P : Program} (g : Expression.Expr → 
   intro cs hcs
   obtain ⟨cs₀, hmem, rfl⟩ := List.mem_map.mp hcs
   exact WF.WFcallProp.map_mapInput g (h cs₀ hmem)
+
+/-- Mapping the expressions and commands of a statement list keeps its calls well formed when
+    mapping each command does. -/
+theorem Block.callsWF_mapExpr {P : Program} (fe : Expression.Expr → Expression.Expr)
+    (fc : Command → Command)
+    (hfc : ∀ c, (∀ cs ∈ Command.callSites c, WF.WFcallProp P cs.procName cs.args) →
+      ∀ cs ∈ Command.callSites (fc c), WF.WFcallProp P cs.procName cs.args)
+    (ss : List Statement) :
+    (∀ cs ∈ Statements.callSites ss, WF.WFcallProp P cs.procName cs.args) →
+    ∀ cs ∈ Statements.callSites (Block.mapExpr fe fc ss), WF.WFcallProp P cs.procName cs.args := by
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      (∀ cs ∈ Statement.callSites s, WF.WFcallProp P cs.procName cs.args) →
+      ∀ cs ∈ Statement.callSites (Stmt.mapExpr fe fc s), WF.WFcallProp P cs.procName cs.args)
+  all_goals simp only [Stmt.mapExpr, Block.mapExpr, Statement.callSites, Statements.callSites,
+      List.mem_append, List.not_mem_nil] at *
+  all_goals grind
 
 /-- A well-formed call stays well formed in a program that looks its callee up the same way. -/
 private theorem WF.WFcallProp.of_find?_eq {P1 P2 : Program} {nm : String}

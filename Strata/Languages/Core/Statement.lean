@@ -340,6 +340,12 @@ def mapStmtTys (f : LMonoTy → LMonoTy) (s : Statement) : Statement :=
 def mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) : List Statement :=
   Block.mapExpr (mapExprTys f) (mapCmdTys f) ss
 
+/-- The type the first declaration `init x : ty` of `x` in a command list gives `x`, if any. -/
+@[expose] def cmdsInitTy (x : Expression.Ident) : List Command → Option LTy
+  | [] => none
+  | .cmd (.init y ty _ _) :: cs => if y = x then some ty else cmdsInitTy x cs
+  | _ :: cs => cmdsInitTy x cs
+
 /-- Does every type annotation in an expression-or-nondeterministic-value
     satisfy `p`? -/
 def allExprOrNondetTys (p : LMonoTy → Bool) (e : ExprOrNondet Expression) : Bool :=

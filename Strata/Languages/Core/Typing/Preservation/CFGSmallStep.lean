@@ -35,7 +35,8 @@ Key results:
   next command, and the guard once no command is left, are typed in scopes the store matches.
 * `cfg_reachable_configs_wellTyped_of_typed`: every configuration a run reaches from the entry is
   well typed, when the run starts in a store that matches the body scopes.
-  `cfg_reachable_configs_wellTyped_of_typed_empty` states it with the empty substitution.
+  `cfg_reachable_configs_wellTyped_of_typed_empty` states it with the empty substitution, and
+  `cfg_reachable_configs_wellTyped` for a procedure's CFG body in a well-typed program.
 -/
 
 namespace Core
@@ -230,6 +231,29 @@ theorem cfg_reachable_configs_wellTyped_of_typed_empty {π : String → Option P
     simp only [cfgInstTys, hid, mapExprTys_id]
     exact (DetCFG.mapCmdsGuards_id mapCmdTys_id (fun _ => rfl) g).symm
   exact cfg_reachable_configs_wellTyped_of_typed Subst.empty hg hmap hground hρ'
+
+/-- In a well-typed program, every configuration reachable from the entry of a procedure's
+    control-flow graph body, the start included, is well typed with the empty substitution. It
+    assumes ground blocks and a start store that matches the body scopes (inputs, outputs and
+    `old` values); the procedure table is arbitrary. Unlike the structured
+    `reachable_configs_wellTyped`, it needs no start-store freshness, which matters only for
+    progress. -/
+theorem cfg_reachable_configs_wellTyped {C0 : LContext CoreLParams} {ts0 : TypeScopes}
+    {P : Program} {proc : Procedure} {md : MetaData Expression} {g : DetCFG}
+    {π : String → Option Procedure} {ρ : Env Expression}
+    (hP : ProgramWellTyped C0 ts0 P) (hmem : Decl.proc proc md ∈ P.decls)
+    {opq : Bool} (hbody : proc.body = .cfg g opq) (hground : CFGGround (fun _ => True) g)
+    (hρ : StoreHasTyping ρ.factory ρ.store (procBodyScopes ts0 proc).find?) :
+    ∃ C R Γ, ∀ evs cfg,
+      StepCFGStarE Expression (EvalCommandE π) (.atBlock g g.entry ρ) evs cfg →
+      CFGConfigWellTyped P ρ.factory Subst.empty C (procBodyScopes ts0 proc) g R Γ cfg := by
+  obtain ⟨C, hproc⟩ := hP.procWellTyped hmem
+  have hbt := hproc.bodyTyped
+  rw [hbody] at hbt
+  cases hbt with
+  | cfg _ R Γ _ hg =>
+    exact ⟨C, R, Γ, cfg_reachable_configs_wellTyped_of_typed_empty hg
+      (fun t b _ hb => hground t b trivial hb) hρ⟩
 
 end -- public section
 

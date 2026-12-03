@@ -36,7 +36,9 @@ Key theorems:
 * `StatementsHasType_transport`: typing moves to a scope with the same lookups and aliases.
 * `checkTysKnown_toOption`: the registered-type check succeeds exactly on registered instances.
 * `StatementsWellTyped.of_findEq`, `StatementsWellTyped.withIdents`: well-typedness moves to a
-  scope with the same lookups, and does not depend on the identifier table. -/
+  scope with the same lookups, and does not depend on the identifier table.
+* `CmdExtsWellTyped.of_findEq`, `CFGWellTypedWith.of_find?`: so do typed command lists and typed
+  control-flow graphs (from body scopes with the same lookups). -/
 
 public section
 
@@ -117,7 +119,7 @@ private theorem Statement_subst_go_definedVars (S : Subst) (ss : List Statement)
       implies_true]
 
 /-- Substituting command types preserves the names of procedures it may call. -/
-private theorem CmdExt.calledProcedureNames_subst (S : Subst) (c : Command) :
+theorem CmdExt.calledProcedureNames_subst (S : Subst) (c : Command) :
     CmdExt.calledProcedureNames (Statement.Command.subst S c)
       = CmdExt.calledProcedureNames c := by
   cases c with
@@ -750,6 +752,39 @@ private theorem TypeSpec.CmdExtWellTyped.of_findEq {C : LContext CoreLParams} {P
     · intro i hi hj
       exact (hfind _).trans (hlhsTy i hi hj)
 
+/-- A command list typed from scopes `ts` is typed from any scopes with the same lookups, ending
+    in scopes with the same lookups as its original output. -/
+theorem TypeSpec.CmdExtsWellTyped.of_findEq {C : LContext CoreLParams} {P : Program} :
+    ∀ {ts tsIn ts' : TypeScopes} {cs : List Command}, CmdExtsWellTyped C P ts cs ts' →
+      (∀ x, tsIn.find? x = ts.find? x) →
+      ∃ tsOut, CmdExtsWellTyped C P tsIn cs tsOut ∧ ∀ x, tsOut.find? x = ts'.find? x
+  | _, tsIn, _, _, .nil _ _ hEqv, hfind =>
+    ⟨tsIn, .nil _ _ (Strata.Util.HMaps.Equiv.refl _),
+      fun y => (hfind y).trans (hEqv.find? y).symm⟩
+  | _, _, _, _, .cons _ _ _ _ _ hc hcs, hfind => by
+    obtain ⟨ts1, hc', hf1⟩ := hc.of_findEq hfind
+    obtain ⟨tsOut, hcs', hfo⟩ := TypeSpec.CmdExtsWellTyped.of_findEq hcs hf1
+    exact ⟨tsOut, .cons _ _ _ _ _ hc' hcs', hfo⟩
+
+/-- A typed control-flow graph stays typed from body scopes with the same lookups. -/
+theorem TypeSpec.CFGWellTypedWith.of_find? {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (hfind : ∀ y, ts'.find? y = ts.find? y) (h : CFGWellTypedWith P C ts g R Γ) :
+    CFGWellTypedWith P C ts' g R Γ where
+  entryReachable := h.entryReachable
+  entryScope x ty hx := by rw [hfind x]; exact h.entryScope x ty hx
+  scopesKeepBody t ht x ty hx := h.scopesKeepBody t ht x ty (by rw [← hfind x]; exact hx)
+  blocksTyped := h.blocksTyped
+  labelsNodup := h.labelsNodup
+  scopesBounded t ht x ty hx := by rw [hfind x]; exact h.scopesBounded t ht x ty hx
+  othersTyped t b ht hb := by
+    obtain ⟨ts1, hcs, hg⟩ := h.othersTyped t b ht hb
+    obtain ⟨ts2, hcs2, hfind2⟩ := hcs.of_findEq hfind
+    exact ⟨ts2, hcs2, fun p lt lf md htr => (hg p lt lf md htr).of_find? hfind2⟩
+  invariantsTyped t b hb e he :=
+    ⟨(h.invariantsTyped t b hb e he).1,
+      fun ht => ((h.invariantsTyped t b hb e he).2 ht).of_find? hfind⟩
+
 mutual
 
 /-- A statement typed from variable scopes `ts` is typed from any scopes with the same lookups,
@@ -808,7 +843,7 @@ end
 
 /-- A well-typed extended command stays well typed against a program giving every procedure it
     calls a signature with the same parameter names and every instantiation of the original. -/
-private theorem TypeSpec.CmdExtWellTyped.program_congr_calls {C : LContext CoreLParams}
+theorem TypeSpec.CmdExtWellTyped.program_congr_calls {C : LContext CoreLParams}
     {P1 P2 : Program}
     {ts ts' : TypeScopes} {c : Command}
     (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (CmdExt.calledProcedureNames c))
@@ -901,7 +936,7 @@ theorem TypeSpec.StatementsWellTyped.program_congr_calls {P1 P2 : Program}
 end
 
 /-- Extended command well-typedness does not depend on the context's `idents` field. -/
-private theorem TypeSpec.CmdExtWellTyped.withIdents {C : Expression.TyContext}
+theorem TypeSpec.CmdExtWellTyped.withIdents {C : Expression.TyContext}
     {j : Identifiers Unit}
     {P : Program} {ts ts' : TypeScopes} {c : Command}
     (h : CmdExtWellTyped { C with idents := j } P ts c ts') : CmdExtWellTyped C P ts c ts' := by

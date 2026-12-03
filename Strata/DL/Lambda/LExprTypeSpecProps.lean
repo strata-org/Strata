@@ -589,6 +589,37 @@ theorem pushEmptyContext_preserves_TEnvWF {T : LExprParams}
 
 /-! ### Environment operations that preserve `TEnvWF` -/
 
+/-- Advancing the generator of a well-formed environment keeps it well formed. -/
+theorem LExpr.TEnvWF.genBump {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    {E : TEnv T.IDMeta} {g : TState}
+    (he : LExpr.TEnvWF (T := T) E) (hg : E.genEnv.genState.tyGen ≤ g.tyGen) :
+    LExpr.TEnvWF (T := T)
+      ({ genEnv := { context := E.genEnv.context, genState := g },
+         stateSubstInfo := E.stateSubstInfo } : TEnv T.IDMeta) := by
+  refine ⟨he.aliasesWF, ?_, ?_, he.boundVarsNodup, ?_⟩
+  · intro v hv n hn
+    exact he.substFreshForGen v hv n (Nat.le_trans hg hn)
+  · intro v hv n hn
+    exact he.ctxFreshForGen v hv n (Nat.le_trans hg hn)
+  · intro y ty hy v hv n hn
+    exact he.boundVarsFresh y ty hy v hv n (Nat.le_trans hg hn)
+
+/-- An environment with the base environment's context and substitution, and a generator at or
+    past the base environment's, is well formed. -/
+theorem LExpr.TEnvWF.baseRestart {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    {Env E : TEnv T.IDMeta}
+    (heEnv : LExpr.TEnvWF (T := T) Env)
+    (hgen : Env.genEnv.genState.tyGen ≤ E.genEnv.genState.tyGen) :
+    LExpr.TEnvWF (T := T)
+        ((E.updateContext Env.context).updateSubst Env.stateSubstInfo) := by
+  refine ⟨heEnv.aliasesWF, ?_, ?_, heEnv.boundVarsNodup, ?_⟩
+  · intro v hv n hn
+    exact heEnv.substFreshForGen v hv n (Nat.le_trans hgen hn)
+  · intro v hv n hn
+    exact heEnv.ctxFreshForGen v hv n (Nat.le_trans hgen hn)
+  · intro y ty hy v hv n hn
+    exact heEnv.boundVarsFresh y ty hy v hv n (Nat.le_trans hgen hn)
+
 /-- Replacing the type scopes with one empty scope preserves `TEnvWF`. -/
 theorem LExpr.TEnvWF.updateContext_emptyScope {T : LExprParams}
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] (Env : TEnv T.IDMeta)
