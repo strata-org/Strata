@@ -53,18 +53,27 @@ def transferExprs : DetTransferCmd Label Core.Expression → List Expr
   | .finish _ => []
 
 structure Eff where
-  reads : List String := []
-  writes : List String := []
+  reads : Std.HashSet String := {}
+  writes : Std.HashSet String := {}
 
-def addUniq (xs ys : List String) : List String := ys.foldl (fun acc y => if acc.contains y then acc else acc ++ [y]) xs
+@[expose] def fvarsInto (s : Std.HashSet String) (e : Expr) : Std.HashSet String :=
+  match e with
+  | .fvar _ n _ => s.insert n.name
+  | .app _ a b | .eq _ a b => fvarsInto (fvarsInto s a) b
+  | .ite _ c t f => fvarsInto (fvarsInto (fvarsInto s c) t) f
+  | .abs _ _ _ b => fvarsInto s b
+  | .quant _ _ _ _ tr b => fvarsInto (fvarsInto s tr) b
+  | _ => s
 
 /-- The globals that the procedure without a body `p` reads and writes: every global without a
 `modifies` clause; with one, the globals its contract reads, and those of the clause, which it
 writes. -/
 def abstractEff (gs : List String) (p : Procedure) : Eff :=
   match p.modifies with
-  | none => { reads := gs, writes := gs }
-  | some _ => { reads := p.contractReads gs, writes := p.modifiesOf gs }
+  | none => { reads := Std.HashSet.ofList gs, writes := Std.HashSet.ofList gs }
+  | some _ =>
+    { reads := Std.HashSet.ofList (p.contractReads gs)
+      writes := Std.HashSet.ofList (p.modifiesOf gs) }
 
 /-- The globals that the body `b` of `p` reads and writes. -/
 def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
@@ -74,11 +83,13 @@ def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
   let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => transferExprs blk.transfer)
     ++ p.requires.map (·.cond)
     ++ b.invariants.flatMap fun inv => inv.invariants.map (·.2)
-  let ensures := p.ensures.map (·.cond)
-  let reads := gs.filter fun g => exprs.any (fvarsOf · |>.contains g) ||
-    ensures.any fun e =>
-      (fvarsOf e).contains g || (fvarsOf e).contains (Core.CoreIdent.mkOld g).name
-  let writes := gs.filter fun g => cmds.any fun c => (cmdWrites c).contains g
+  let directReads := exprs.foldl fvarsInto {}
+  let postReads := p.ensures.foldl (fun s post => fvarsInto s post.cond) {}
+  let assigned := Std.HashSet.ofList (cmds.flatMap cmdWrites)
+  let reads := gs.foldl (init := {}) fun s g =>
+    if directReads.contains g || postReads.contains g ||
+        postReads.contains (Core.CoreIdent.mkOld g).name then s.insert g else s
+  let writes := gs.foldl (init := {}) fun s g => if assigned.contains g then s.insert g else s
   { reads, writes }
 
 /-- The globals that `p` itself reads and writes. A caller of an opaque body relies on its
@@ -90,7 +101,7 @@ def directEff (gs : List String) (p : Procedure) : Eff :=
     let e := bodyEff gs p b
     if b.isOpaque then
       let a := abstractEff gs p
-      { reads := addUniq e.reads a.reads, writes := addUniq e.writes a.writes }
+      { reads := e.reads.insertMany a.reads, writes := e.writes.insertMany a.writes }
     else e
   | none => abstractEff gs p
 
@@ -113,9 +124,9 @@ def effects (prog : UnorderedProgram) : Std.HashMap String Eff := Id.run do
       let mut w := e.writes
       for q in calleesOf prog p do
         let qe := eff.getD q {}
-        r := addUniq r (qe.reads ++ qe.writes)
-        w := addUniq w qe.writes
-      if r.length != e.reads.length || w.length != e.writes.length then
+        r := (r.insertMany qe.reads).insertMany qe.writes
+        w := w.insertMany qe.writes
+      if r.size != e.reads.size || w.size != e.writes.size then
         eff := eff.insert p.name { reads := r, writes := w }
         changed := true
   return eff
