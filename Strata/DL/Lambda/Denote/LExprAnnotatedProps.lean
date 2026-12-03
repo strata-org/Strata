@@ -380,7 +380,7 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
         hs.consts c (List.mem_singleton_self c)
       cases c with
       | intConst i => exact .tint_const Γ m i hk
-      | strConst t => exact .tstr_const Γ m t hk
+      | strConst k t => exact .tstr_const Γ m k t hk
       | rationalConst r => exact .treal_const Γ m r hk
       | bitvecConst w b => exact .tbitvec_const Γ m w b hk
       | boolConst b => exact .tbool_const Γ m b hk

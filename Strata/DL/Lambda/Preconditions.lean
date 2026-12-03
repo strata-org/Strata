@@ -55,24 +55,25 @@ def substitutePrecondition
   LExpr.substFvarsLifting precond substitution
 
 /-- The callee's type arguments at a call, given by `LFuncDefined.callInstance?`; an unbound
-    `i`-th type argument is `precondTyVarPrefix ++ toString i`, and so is every argument when
-    the matching fails. On a type-checked program the matching cannot fail; the fallback
-    serves callers that pass a program that was not type-checked. -/
-private def callInstance (fn : LFunc T) (callee : LExpr T.mono)
+    `i`-th type argument is `precondTyVarPrefix ++ toString i`, or the first `… ++ "_k"` not in
+    `tyTaken`, and so is every argument when the matching fails. On a type-checked program the
+    matching cannot fail; the fallback serves callers that pass a program that was not
+    type-checked. -/
+private def callInstance (tyTaken : Std.HashSet String) (fn : LFunc T) (callee : LExpr T.mono)
     (args : List (LExpr T.mono)) : SubstOne :=
   -- TODO: prove that the transformations preserve typing; then this branch is provably
   -- unreachable on pipeline input.
   SubstOne.completeParams fn.typeArgs precondTyVarPrefix
-    ((LFuncDefined.callInstance? fn.toFunc callee args).getD HMap.empty)
+    ((LFuncDefined.callInstance? fn.toFunc callee args).getD HMap.empty) tyTaken
 
 /--
 Type substitution instantiating a polymorphic precondition at a call site.
 Returns `Subst.empty` for monomorphic functions.
 -/
-private def callSiteTypeSubst (fn : LFunc T) (callee : LExpr T.mono)
-    (args : List (LExpr T.mono)) : Subst :=
+private def callSiteTypeSubst (tyTaken : Std.HashSet String) (fn : LFunc T)
+    (callee : LExpr T.mono) (args : List (LExpr T.mono)) : Subst :=
   if fn.typeArgs.isEmpty then Subst.empty
-  else [callInstance fn callee args]
+  else [callInstance tyTaken fn callee args]
 
 /--
 Collect all WF obligations from an expression by traversing it and finding
@@ -83,8 +84,12 @@ For each call to a function with preconditions:
 2. Substitute actual arguments for formal parameters
 3. Create a WFObligation with the call-site metadata
 4. Wrap in enclosing quantifiers and implications
+
+A type parameter of a callee that a call does not determine is named with
+`precondTyVarPrefix`, apart from the names in `tyTaken` (`callInstance`).
 -/
-def collectWFObligations [Coe String (T.Identifier)]  [Inhabited T.Metadata] (F : Factory T) (e : LExpr T.mono) : List (WFObligation T) :=
+def collectWFObligations [Coe String (T.Identifier)] [Inhabited T.Metadata] (F : Factory T)
+    (e : LExpr T.mono) (tyTaken : Std.HashSet String := {}) : List (WFObligation T) :=
   go F e []
 where
   go (F : Factory T) (e : LExpr T.mono)
@@ -97,7 +102,7 @@ where
         else
           let md := e.metadata
           -- Instantiate the precondition's type variables at this call site
-          let tySubst := callSiteTypeSubst func op args
+          let tySubst := callSiteTypeSubst tyTaken func op args
           func.preconditions.map fun precond =>
             let substedPrecond :=
               substitutePrecondition (precond.expr.applyTypeSubst tySubst)

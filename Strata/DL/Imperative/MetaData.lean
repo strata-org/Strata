@@ -399,6 +399,104 @@ def MetaData.invariantMd {P : PureExpr} (md : MetaData P) (i : Nat) : MetaData P
   | some (p@(.loc ..)) => MetaData.ofProvenance p
   | _ => md
 
+/-! ### The checks an assumption stands for
+
+A phase that assumes what a check establishes (a loop invariant assumed after its entry check,
+a callee's postcondition assumed after a call) records that check in the assumption's metadata,
+so that a reader of the obligation tells which check a pass rests on without reading labels. -/
+
+/-- **A check an assumption stands for**: the check's label and the primary provenance of its
+    metadata (`none` when the check has none). A label alone is not unique (a caller's and a
+    callee's `post`), so a check is identified by its label together with its source position. -/
+structure AssumedCheck where
+  label : String
+  provenance : Option Provenance
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The metadata fields naming a check an assumption stands for: a pair of entries, the check's
+    label under `MetaData.assumedCheckLabel` (a `.msg`), then its provenance under
+    `MetaData.assumedCheckAt` (a `.provenance`, or `.switch true` when it has none; such a check
+    is never identified, `AssumedCheck.isCheck`, but its label can still be shown). The fields
+    are variable-keyed, which no source annotation can write (annotations write label keys), so
+    a program cannot make an assumption claim to stand for a check; their names start with `$__`,
+    so they are not those of the program's variables whose values other entries record. -/
+@[expose] def MetaData.assumedCheckLabel {P : PureExpr} [HasIdent P] : MetaDataElem.Field P :=
+  .var (HasIdent.ident "$__assumedCheckLabel")
+
+@[inherit_doc MetaData.assumedCheckLabel, expose]
+def MetaData.assumedCheckAt {P : PureExpr} [HasIdent P] : MetaDataElem.Field P :=
+  .var (HasIdent.ident "$__assumedCheckAt")
+
+/-- The metadata entries naming the check `c` (`MetaData.assumedCheckLabel`). -/
+@[expose] def MetaData.assumedCheckElems {P : PureExpr} [HasIdent P] (c : AssumedCheck) :
+    Array (MetaDataElem P) :=
+  #[{ fld := MetaData.assumedCheckLabel, value := .msg c.label },
+    { fld := MetaData.assumedCheckAt,
+      value := match c.provenance with
+        | some p => .provenance p
+        | none => .switch true }]
+
+/-- Whether `e` is one of the entries naming a check (`MetaData.assumedCheckLabel`). -/
+@[expose] def MetaDataElem.namesAssumedCheck {P : PureExpr} [HasIdent P]
+    (e : MetaDataElem P) : Bool :=
+  e.fld == MetaData.assumedCheckLabel || e.fld == MetaData.assumedCheckAt
+
+/-- The check with label `label` whose metadata is `md`. -/
+@[expose] def AssumedCheck.of {P : PureExpr} [BEq P.Ident] (label : String) (md : MetaData P) :
+    AssumedCheck :=
+  { label, provenance := getProvenance md }
+
+/-- The metadata `md` of an assumption that also stands for the checks `cs`. -/
+@[expose] def MetaData.withAssumedChecks {P : PureExpr} [HasIdent P] (md : MetaData P)
+    (cs : List AssumedCheck) : MetaData P :=
+  cs.foldl (fun md c => md ++ MetaData.assumedCheckElems c) md
+
+/-- The checks named by the entries `es`, in order: each label entry followed by a provenance
+    entry (`MetaData.assumedCheckElems`); any other entry, and an unpaired one, names none. -/
+@[expose] def MetaData.assumedChecksOf {P : PureExpr} [HasIdent P] :
+    List (MetaDataElem P) → List AssumedCheck
+  | l :: a :: rest =>
+    match (l.fld == MetaData.assumedCheckLabel, l.value),
+        (a.fld == MetaData.assumedCheckAt, a.value) with
+    | (true, .msg label), (true, .provenance p) =>
+      { label, provenance := some p } :: MetaData.assumedChecksOf rest
+    | (true, .msg label), (true, .switch true) =>
+      { label, provenance := none } :: MetaData.assumedChecksOf rest
+    | _, _ => MetaData.assumedChecksOf (a :: rest)
+  | _ => []
+
+/-- The checks an assumption with metadata `md` stands for, in the order they were added. The
+    assumption holds in every run where all of these checks pass. The list can contain the check
+    whose obligation the assumption is in: a loop's maintenance check rests on the invariant
+    assumed at the start of the iteration, and a recursive procedure's postcondition on itself
+    assumed at its recursive calls, which is the induction step, not a cycle to reject.
+
+    An assumption that names no check may still stand for one whose phase recorded nothing (a
+    procedure's `requires`, which its call sites check): the absence of a name means "unknown".
+    An assumption that nothing checks (a `free ensures`, an abstract callee's postcondition)
+    names no check either. -/
+@[expose] def MetaData.assumedChecks {P : PureExpr} [HasIdent P] (md : MetaData P) :
+    List AssumedCheck :=
+  MetaData.assumedChecksOf md.toList
+
+/-- `md` without the entries naming the checks an assumption stands for. A phase that derives a
+    check from an assumption (the well-formedness of its expression, say) gives it this metadata,
+    so the derived check does not carry what only the assumption stands for. -/
+@[expose] def MetaData.eraseAssumedChecks {P : PureExpr} [HasIdent P] (md : MetaData P) :
+    MetaData P :=
+  md.filter fun e => !e.namesAssumedCheck
+
+/-- Whether the check with label `label` and metadata `md` is the check `c`: same label and same
+    primary provenance. A check without provenance is never identified, since two checks with one
+    label (a callee's postcondition and its caller's) are told apart only by their positions.
+    Copies of one check that keep its label and provenance are all `c`, so a reader looking for
+    the obligations of `c` can find several. It can also find none: a check of a procedure the
+    run does not verify (one `proceduresToVerify` leaves out) has no obligation in that run, so
+    the assumption is assumed but its check is not checked there. -/
+@[expose] def AssumedCheck.isCheck {P : PureExpr} [BEq P.Ident] (c : AssumedCheck)
+    (label : String) (md : MetaData P) : Bool :=
+  c.provenance.isSome && c.label == label && c.provenance == getProvenance md
+
 /-- Replace the primary provenance with a new one, shifting existing related
     provenances and prepending the old primary provenance. -/
 def MetaData.setCallSiteFileRange {P : PureExpr} [BEq P.Ident]

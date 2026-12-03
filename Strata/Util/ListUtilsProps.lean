@@ -394,7 +394,8 @@ theorem replaceAll_mem {α : Type u} [BEq α] [LawfulBEq α] {h h' k : α} {t: L
       cases ih <;> simp_all
 
 
-theorem zip_self_eq :
+/-- A pair in the zip of a list with itself has equal components. -/
+public theorem zip_self_eq :
 (k1, k2) ∈ List.zip ks ks → k1 = k2 := by
   intros Hin
   induction ks <;> simp_all
@@ -1278,6 +1279,24 @@ theorem lookup_of_mem_nodup
         exact h_not_in v h_tl
       simp only [lookup, h_neq]
       exact ih h_nodup_tl h_tl
+
+/-- In a list whose entries are each rewritten by `G`, keeping their keys, a key `lookup` finds
+    is paired with the rewrite of the entry it finds in the original list. -/
+theorem lookup_map_snd_eq_some {α β γ : Type} [BEq α] [LawfulBEq α] (G : α × β → γ) (k : α) :
+    ∀ (l : List (α × β)) (c : γ), (l.map fun x => (x.1, G x)).lookup k = some c →
+      ∃ b, l.lookup k = some b ∧ c = G (k, b)
+  | [], c, h => by simp at h
+  | (k', b) :: l, c, h => by
+    rw [List.map_cons, List.lookup_cons] at h
+    rw [List.lookup_cons]
+    cases hk : k == k' with
+    | true =>
+      rw [hk] at h
+      obtain rfl := eq_of_beq hk
+      exact ⟨b, rfl, (Option.some.inj h).symm⟩
+    | false =>
+      rw [hk] at h
+      exact lookup_map_snd_eq_some G k l c h
 
 /-- A key `lookup` finds is paired with the value it returns by an entry of the list. -/
 theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α}

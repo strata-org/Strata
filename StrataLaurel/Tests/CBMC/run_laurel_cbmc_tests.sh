@@ -11,6 +11,7 @@
 #   CBMC              - path to cbmc binary (default: cbmc)
 #   GOTO_CC           - path to goto-cc binary (default: goto-cc)
 #   GOTO_INSTRUMENT   - path to goto-instrument binary (default: goto-instrument)
+#   TEST_TIMEOUT      - seconds allowed for each test's pipeline (default: 300)
 
 set -o pipefail
 
@@ -43,8 +44,15 @@ for lr_file in "$TESTS_DIR"/*.lr.st; do
   fi
 
   # Run the pipeline
-  output=$(lake -d "$PROJECT_ROOT" env lean --run "$PROJECT_ROOT/StrataLaurel/Scripts/LaurelToCBMC.lean" "$lr_file" 2>&1)
-  if [ $? -ne 0 ] && ! grep -q "VERIFICATION" <<<"$output"; then
+  output=$(timeout --kill-after=5 "${TEST_TIMEOUT:-300}" \
+    lake -d "$PROJECT_ROOT" env lean --run "$PROJECT_ROOT/StrataLaurel/Scripts/LaurelToCBMC.lean" "$lr_file" 2>&1)
+  rc=$?
+  if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+    echo "ERR:  $bn (timed out after ${TEST_TIMEOUT:-300} s)"
+    failed=$((failed + 1))
+    continue
+  fi
+  if [ $rc -ne 0 ] && ! grep -q "VERIFICATION" <<<"$output"; then
     echo "ERR:  $bn (pipeline error)"
     echo "$output" | tail -3
     failed=$((failed + 1))

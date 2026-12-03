@@ -130,7 +130,7 @@ theorem LConst.denote_toLExpr [Inhabited T.IDMeta] (tc : TyConstrInterp) (op : O
     rw [hdef]
     refine ⟨hty ▸ h, eq_of_heq ((denote_heq_of_ty hty _ h).trans
       (hd.trans (heq_denoteConst vt hw hcv).symm))⟩
-  | .intConst _, hw | .strConst _, hw | .rationalConst _, hw | .bitvecConst _ _, hw
+  | .intConst _, hw | .strConst _ _, hw | .rationalConst _, hw | .bitvecConst _ _, hw
   | .boolConst _, hw | .mapConst .., hw | .sequenceConst .., hw => ⟨.const hw, rfl⟩
 /-- The expression of `f` applied to the constants `es`, whose values at the argument sorts `as`
     are `vs`, denotes the denotation of `f` applied to `vs`. -/
@@ -465,14 +465,14 @@ theorem LConst.eqlIn_sound {tc : TyConstrInterp} {op : OpInterp tc} {F : Factory
           exact ⟨fun he => absurd he (constr_disjoint_ground hF hg.1 hg.2 hn vs ws), nofun⟩
       · cases h
   | .dataConst .., .intConst _, _, _, _, _, hx, hy, h
-  | .dataConst .., .strConst _, _, _, _, _, hx, hy, h
+  | .dataConst .., .strConst .., _, _, _, _, hx, hy, h
   | .dataConst .., .rationalConst _, _, _, _, _, hx, hy, h
   | .dataConst .., .bitvecConst .., _, _, _, _, hx, hy, h
   | .dataConst .., .boolConst _, _, _, _, _, hx, hy, h
   | .dataConst .., .mapConst .., _, _, _, _, hx, hy, h
   | .dataConst .., .sequenceConst .., _, _, _, _, hx, hy, h
   | .intConst _, _, _, _, _, _, hx, hy, h
-  | .strConst _, _, _, _, _, _, hx, hy, h
+  | .strConst _ _, _, _, _, _, _, hx, hy, h
   | .rationalConst _, _, _, _, _, _, hx, hy, h
   | .bitvecConst .., _, _, _, _, _, hx, hy, h
   | .boolConst _, _, _, _, _, _, hx, hy, h

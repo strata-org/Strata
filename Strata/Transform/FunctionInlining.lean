@@ -115,6 +115,45 @@ def inlineFuncDefsBounded
   | 0 => e
   | depth + 1 => inlineFuncDefs.go factory postProcess depth e
 
+/-- `inlineFuncDefs.go` with the identity hook, returning also whether it inlined a call.
+    The flag is computed with the result, so no second traversal compares the result with
+    the input. `inlineFuncDefs` keeps its own traversal, since the proofs about inlining
+    unfold it. -/
+def inlineFuncDefsC (factory : Lambda.Factory Core.CoreLParams) (fuel : Nat)
+    (e : Lambda.LExpr Core.CoreLParams.mono) : Lambda.LExpr Core.CoreLParams.mono × Bool :=
+  let r : Lambda.LExpr Core.CoreLParams.mono × Bool := match e with
+    | .app m f a =>
+      let rf := inlineFuncDefsC factory fuel f
+      let ra := inlineFuncDefsC factory fuel a
+      (.app m rf.1 ra.1, rf.2 || ra.2)
+    | .ite m c t el =>
+      let rc := inlineFuncDefsC factory fuel c
+      let rt := inlineFuncDefsC factory fuel t
+      let re := inlineFuncDefsC factory fuel el
+      (.ite m rc.1 rt.1 re.1, rc.2 || rt.2 || re.2)
+    | .abs m n ty b =>
+      let rb := inlineFuncDefsC factory fuel b
+      (.abs m n ty rb.1, rb.2)
+    | .quant m k n ty tr b =>
+      let rtr := inlineFuncDefsC factory fuel tr
+      let rb := inlineFuncDefsC factory fuel b
+      (.quant m k n ty rtr.1 rb.1, rtr.2 || rb.2)
+    | .eq m l r =>
+      let rl := inlineFuncDefsC factory fuel l
+      let rr := inlineFuncDefsC factory fuel r
+      (.eq m rl.1 rr.1, rl.2 || rr.2)
+    | other => (other, false)
+  match tryInlineCall factory r.1 with
+  | some inlined =>
+    match fuel with
+    | 0 => (inlined, true)
+    | fuel + 1 => ((inlineFuncDefsC factory fuel inlined).1, true)
+  | none => r
+  termination_by (fuel, sizeOf e)
+  decreasing_by
+    all_goals simp_wf
+    all_goals omega
+
 end -- public section
 
 end Strata
@@ -143,21 +182,47 @@ open Strata (inlineFuncDefs inlineFuncDefsBounded)
     | .proc p md => .proc (p.mapExprs f) md
     | other => other }
 
-/-- Add the program's own non-recursive `.func` definitions to `base`, which by
-    default holds only built-ins, so their calls become inlinable. Recursive
-    functions are skipped: inlining one only unfolds it until the budget runs out.
-    A parsed program cannot reach that case, since `rec function` arrives as its own
-    declaration kind; the guard is for a program built directly. -/
-def withProgramFuncs (base : @Lambda.Factory Core.CoreLParams) (prog : Program) :
+/-- `mapProgramExprs` with a transform that also says whether it changed its input: the
+    flag is whether some expression changed. -/
+@[expose] def mapProgramExprsC
+    (f : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono × Bool)
+    (pgm : Core.Program) : Core.Program × Bool :=
+  let r := pgm.decls.foldr (fun d (acc : List Decl × Bool) =>
+    match d with
+    | .ax ax md => let fe := f ax.e; (.ax { ax with e := fe.1 } md :: acc.1, acc.2 || fe.2)
+    | .lemma l md => let fe := f l.e; (.lemma { l with e := fe.1 } md :: acc.1, acc.2 || fe.2)
+    | .proc p md =>
+      -- `Procedure.mapExprs` has no variant that returns a flag, so a procedure's change is
+      -- found by comparing it; the axioms and lemmas use the flag.
+      let p' := p.mapExprs (fun e => (f e).1)
+      (.proc p' md :: acc.1, acc.2 || decide (p' ≠ p))
+    | other => (other :: acc.1, acc.2)) ([], false)
+  ({ pgm with decls := r.1 }, r.2)
+
+/-- Push `lf`, or keep the factory if it already holds a function of that name. -/
+@[expose] def pushOrKeep (F : @Lambda.Factory Core.CoreLParams) (lf : Lambda.LFunc Core.CoreLParams) :
     @Lambda.Factory Core.CoreLParams :=
-  prog.decls.foldl (fun F decl =>
-    match decl with
-    | .func f _ =>
-      let lf := f.toLFunc
-      -- The push cannot fail here: `precondElim` pushes the same functions and
-      -- rejects a program whose function names collide with the factory's.
-      if lf.isRecursive then F else (F.tryPush lf).toOption.getD F
-    | _ => F) base
+  match F.tryPush lf with
+  | .ok F' => F'
+  | .error _ => F
+
+/-- One step of `withProgramFuncs`. A function declaration is added unless it is recursive
+    (inlining one only unfolds it until the budget runs out; a parsed program cannot reach
+    that case, since `rec function` arrives as its own declaration kind), or the factory
+    already holds a function of its name. -/
+@[expose] def withFuncStep (F : @Lambda.Factory Core.CoreLParams) (decl : Decl) :
+    @Lambda.Factory Core.CoreLParams :=
+  match decl with
+  | .func f _ =>
+    let lf := f.toLFunc
+    if lf.isRecursive then F else pushOrKeep F lf
+  | _ => F
+
+/-- Add the program's own non-recursive `.func` definitions to `base`, which by
+    default holds only built-ins, so their calls become inlinable (`withFuncStep`). -/
+@[expose] def withProgramFuncs (base : @Lambda.Factory Core.CoreLParams) (prog : Program) :
+    @Lambda.Factory Core.CoreLParams :=
+  prog.decls.foldl withFuncStep base
 
 /-- Program-level function inlining, with the factory taken from the
     transform state: `maxDepth = none` inlines non-recursive definitions to a
@@ -167,12 +232,13 @@ def withProgramFuncs (base : @Lambda.Factory Core.CoreLParams) (prog : Program) 
 def run (prog : Program) (maxDepth : Option Nat := none) :
     Transform.CoreTransformM (Bool × Program) := do
   let factory ← Transform.getFactory
-  let inline : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono :=
+  let inline : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono × Bool :=
     match maxDepth with
-    | none => fun e => inlineFuncDefs factory id e
-    | some d => fun e => inlineFuncDefsBounded factory d e
-  let prog' := mapProgramExprs inline prog
-  return (decide (prog' ≠ prog), prog')
+    | none => fun e => Strata.inlineFuncDefsC factory 1000000 e
+    | some 0 => fun e => (e, false)
+    | some (d + 1) => fun e => Strata.inlineFuncDefsC factory d e
+  let r := mapProgramExprsC inline prog
+  return (r.2, r.1)
 
 end FunctionInlining
 

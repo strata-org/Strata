@@ -127,7 +127,9 @@ structure Postcondition where
   /-- The source's name for this postcondition, reported when it fails; empty when the source
   gave none, in which case Core names it `ensures_i`, `i` its index among the procedure's
   postconditions (`Cortex.postconditionLabels`). The labels of a procedure's postconditions,
-  after that naming, are distinct, and none is the label of an `assert` of its body. -/
+  after that naming, are distinct, and none is the label of an `assert` of its body in the wire
+  input. Lowering adds asserts of its own (`uncaught_exception`, `constraint_…`), whose labels
+  are not checked against them. -/
   label : String
   cond : Expr
   summary : Option String
@@ -158,10 +160,18 @@ structure Field where
   ty : Ty
   deriving Repr, Inhabited
 
+/-- An entry of a composite's dispatch table (`Cortex.CompositeDecl.selects`): a virtual call that names procedure
+`called` runs `target` on an object of the composite, or of a subtype without a nearer entry for the call. -/
+structure Select where
+  called : String
+  target : String
+  deriving Repr, Inhabited
+
 structure Composite where
   name : String
   extending : List String
   fields : List Field
+  selects : List Select := []
   deriving Repr, Inhabited
 
 structure Constrained where
@@ -206,16 +216,22 @@ partial def Expr.vars : Expr → List String
   | .eq a b => a.vars ++ b.vars
   | .int _ | .bool _ | .str _ | .bv .. => []
 
-partial def Expr.toCore : Expr → Cortex.Expr
-  | .var n => mkFvar n
-  | .int i => intLit i
-  | .bool b => if b then tt else ff
-  | .str s => Core.strLitExpr Core.valueLoc s
-  | .bv w v => .const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v))
-  | .op n [] => mkOp n
-  | .op n args => mkCall n (args.map Expr.toCore)
-  | .ite c t e => .ite Core.coreLoc c.toCore t.toCore e.toCore
-  | .eq a b => .eq Core.coreLoc a.toCore b.toCore
+/-- The Core expression of a wire expression. A string is an SMT-LIB string, Core's `string`:
+the decoder reads a string value as a Lean `String`, which cannot hold a lone surrogate, and
+`Ty` has no other string type, so a string with a code point at or above U+30000 is an error. -/
+partial def Expr.toCore : Expr → Except String Cortex.Expr
+  | .var n => pure (mkFvar n)
+  | .int i => pure (intLit i)
+  | .bool b => pure (if b then tt else ff)
+  | .str s => match Strata.SmtStr.ofString? s with
+    | some v => pure (.const Core.valueLoc (.strConst .smt v))
+    | none => throw s!"the string literal {s.quote} has a code point at or above U+30000, \
+        which Core's strings (SMT-LIB strings) do not hold"
+  | .bv w v => pure (.const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v)))
+  | .op n [] => pure (mkOp n)
+  | .op n args => return mkCall n (← args.mapM Expr.toCore)
+  | .ite c t e => return .ite Core.coreLoc (← c.toCore) (← t.toCore) (← e.toCore)
+  | .eq a b => return .eq Core.coreLoc (← a.toCore) (← b.toCore)
 
 /-- A range whose file path is empty stands for no location. -/
 def mdOf (source : Strata.FileRange) : Cortex.MD :=
@@ -225,37 +241,48 @@ def mdOf (source : Strata.FileRange) : Cortex.MD :=
 
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
-def Cmd.toCortex : Cmd → IRCmd
-  | .init x ty v src => .cmd (.init (ident x) ty.toLTy (v.elim .nondet (.det ·.toCore)) (mdOf src))
-  | .set x v src => .cmd (.set (ident x) (v.elim .nondet (.det ·.toCore)) (mdOf src))
-  | .assert l c summary src =>
+/-- The Core expression of an optional initializer or right-hand side. -/
+def exprOrNondet : Option Expr → Except String (ExprOrNondet Core.Expression)
+  | some e => return .det (← e.toCore)
+  | none => pure .nondet
+
+def Cmd.toCortex : Cmd → Except String IRCmd
+  | .init x ty v src => return .cmd (.init (ident x) ty.toLTy (← exprOrNondet v) (mdOf src))
+  | .set x v src => return .cmd (.set (ident x) (← exprOrNondet v) (mdOf src))
+  | .assert l c summary src => do
     let md := mdOf src
     let md := match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md
-    .cmd (.assert l c.toCore md)
-  | .assume l c src => .cmd (.assume l c.toCore (mdOf src))
-  | .new x ty src => .new (ident x) ty (mdOf src)
-  | .readField x o owner f src => .readField (ident x) o.toCore { owner, field := f } (mdOf src)
-  | .writeField o owner f v src => .writeField o.toCore { owner, field := f } v.toCore (mdOf src)
-  | .instanceOf x o ty src => .instanceOf (ident x) o.toCore ty.toLTy (mdOf src)
-  | .newArray x ty len src => .newArray (ident x) ty.toLTy len.toCore (mdOf src)
-  | .readElem x a i ty src => .readElem (ident x) a.toCore i.toCore ty.toLTy (mdOf src)
-  | .writeElem a i v ty src => .writeElem a.toCore i.toCore v.toCore ty.toLTy (mdOf src)
-  | .arrayLength x a src => .arrayLength (ident x) a.toCore (mdOf src)
-  | .instanceOfComponent x o a src => .instanceOfComponent (ident x) o.toCore a.toCore (mdOf src)
-  | .call lhs p args src => .call (lhs.map ident) p (args.map Expr.toCore) (mdOf src)
-  | .virtualCall lhs o m args src => .virtualCall (lhs.map ident) o m (args.map Expr.toCore) (mdOf src)
-  | .throw e summary src =>
+    return .cmd (.assert l (← c.toCore) md)
+  | .assume l c src => return .cmd (.assume l (← c.toCore) (mdOf src))
+  | .new x ty src => pure (.new (ident x) ty (mdOf src))
+  | .readField x o owner f src =>
+    return .readField (ident x) (← o.toCore) { owner, field := f } (mdOf src)
+  | .writeField o owner f v src =>
+    return .writeField (← o.toCore) { owner, field := f } (← v.toCore) (mdOf src)
+  | .instanceOf x o ty src => return .instanceOf (ident x) (← o.toCore) ty.toLTy (mdOf src)
+  | .newArray x ty len src => return .newArray (ident x) ty.toLTy (← len.toCore) (mdOf src)
+  | .readElem x a i ty src =>
+    return .readElem (ident x) (← a.toCore) (← i.toCore) ty.toLTy (mdOf src)
+  | .writeElem a i v ty src =>
+    return .writeElem (← a.toCore) (← i.toCore) (← v.toCore) ty.toLTy (mdOf src)
+  | .arrayLength x a src => return .arrayLength (ident x) (← a.toCore) (mdOf src)
+  | .instanceOfComponent x o a src =>
+    return .instanceOfComponent (ident x) (← o.toCore) (← a.toCore) (mdOf src)
+  | .call lhs p args src => return .call (lhs.map ident) p (← args.mapM Expr.toCore) (mdOf src)
+  | .virtualCall lhs o m args src =>
+    return .virtualCall (lhs.map ident) o m (← args.mapM Expr.toCore) (mdOf src)
+  | .throw e summary src => do
     let md := mdOf src
-    .throw e.toCore (match summary with
+    return .throw (← e.toCore) (match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md)
 
-def Transfer.toCortex : Transfer → DetTransferCmd Cortex.Label Core.Expression
-  | .goto l src => .goto l (mdOf src)
-  | .condGoto c lt lf src => .condGoto c.toCore lt lf (mdOf src)
-  | .finish src => .finish (mdOf src)
+def Transfer.toCortex : Transfer → Except String (DetTransferCmd Cortex.Label Core.Expression)
+  | .goto l src => pure (.goto l (mdOf src))
+  | .condGoto c lt lf src => return .condGoto (← c.toCore) lt lf (mdOf src)
+  | .finish src => pure (.finish (mdOf src))
 
 def Transfer.targets : Transfer → List String
   | .goto l _ => [l]
@@ -275,8 +302,9 @@ def Body.toCortex (proc : String) (b : Body) : Except String Cortex.Body := do
   for blk in b.blocks do
     for t in blk.transfer.targets do
       unless labels.contains t do throw s!"'{proc}': block '{blk.label}' jumps to unknown block '{t}'"
-  let blocks := b.blocks.map fun blk =>
-    (blk.label, ({ cmds := blk.cmds.map Cmd.toCortex, transfer := blk.transfer.toCortex } : LBlock))
+  let blocks ← b.blocks.mapM fun blk => do
+    return (blk.label,
+      ({ cmds := (← blk.cmds.mapM Cmd.toCortex), transfer := (← blk.transfer.toCortex) } : LBlock))
   let handlers := b.handlers.map fun h =>
     ({ covered := h.covered, catchType := h.catchType, binder := ident h.binder, target := h.target,
        md := mdOf h.source } : Cortex.Handler)
@@ -345,11 +373,12 @@ of global '{g}', which is a local of its body there"
   let withSummary := fun (md : Cortex.MD) => fun
     | some s => md.pushElem MetaData.propertySummary (.msg s)
     | none => md
-  let requires := p.requires.map fun pre =>
-    ({ cond := pre.cond.toCore, md := withSummary .empty pre.summary } : Cortex.Precondition)
-  let ensures := p.ensures.map fun post =>
-    ({ label := post.label, cond := post.cond.toCore, free := post.free,
-       md := withSummary (mdOf post.source) post.summary } : Cortex.Postcondition)
+  let requires ← p.requires.mapM fun pre =>
+    return ({ cond := ← pre.cond.toCore, md := withSummary .empty pre.summary } :
+      Cortex.Precondition)
+  let ensures ← p.ensures.mapM fun post =>
+    return ({ label := post.label, cond := ← post.cond.toCore, free := post.free,
+              md := withSummary (mdOf post.source) post.summary } : Cortex.Postcondition)
   return { name := p.name, inputs := params p.inputs, outputs := params p.outputs, throws := p.throws,
            body, md, requires, ensures, external := p.external,
            modifies := p.modifies.map (·.map ident) }
@@ -374,6 +403,14 @@ def Program.checkCallArities (p : Program) : Except String Unit := do
           | .virtualCall lhs owner method args _ =>
             check q.name (Cortex.implName owner method) args.length lhs.length
           | _ => pure ()
+  for c in p.composites do
+    for e in c.selects do
+      let some a := arities[e.called]?
+        | throw s!"composite '{c.name}': dispatch table entry for unknown procedure '{e.called}'"
+      let some a' := arities[e.target]?
+        | throw s!"composite '{c.name}': dispatch table entry for '{e.called}' runs unknown procedure '{e.target}'"
+      unless a' == a do
+        throw s!"composite '{c.name}': '{e.target}' takes or returns another number of values than '{e.called}'"
 
 def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "composite" (p.composites.map (·.name))
@@ -384,9 +421,12 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
     throw s!"the constrained type '{c.name}' has the name of a composite"
   checkUnique "procedure" (p.procedures.map (·.name))
   checkUnique "global" (p.globals.map (·.name))
+  for c in p.composites do
+    checkUnique s!"dispatch table entry of composite '{c.name}' for" (c.selects.map (·.called))
   let composites := p.composites.map fun c =>
     ({ name := c.name, extending := c.extending,
-       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy } } : Cortex.CompositeDecl)
+       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
+       selects := c.selects.map fun e => (e.called, e.target) } : Cortex.CompositeDecl)
   for c in composites do
     for parent in c.extending do
       unless composites.any (·.name == parent) do
@@ -394,9 +434,11 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   for parent in p.arrayParents do
     unless composites.any (·.name == parent) do
       throw s!"array parent '{parent}' is not a composite"
-  let constrained := p.constrained.map fun c =>
-    ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint := c.constraint.toCore,
-       witness := c.witness.map Expr.toCore } : Cortex.ConstrainedDecl)
+  let constrained ← p.constrained.mapM fun c => do
+    let constraint ← c.constraint.toCore
+    let witness ← c.witness.mapM Expr.toCore
+    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness }
+      : Cortex.ConstrainedDecl)
   let procedures ← p.procedures.mapM (Procedure.toCortex (p.globals.map (·.name)))
   p.checkCallArities
   -- The initializers run in declaration order, each able to read the globals before it.
@@ -407,8 +449,8 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
         throw s!"global '{g.name}': initializer refers to '{v}', which is not a global declared before it"
     earlier := earlier ++ [g.name]
   let globals := p.globals.map fun g => (ident g.name, g.ty.toLTy)
-  let globalInit : List (Imperative.Cmd Core.Expression) := p.globals.map fun g =>
-    .init (ident g.name) g.ty.toLTy (g.init.elim .nondet (.det ·.toCore)) (mdOf g.source)
+  let globalInit : List (Imperative.Cmd Core.Expression) ← p.globals.mapM fun g => do
+    return .init (ident g.name) g.ty.toLTy (← exprOrNondet g.init) (mdOf g.source)
   let program : Cortex.UnorderedProgram :=
     { composites, covariantArrays := p.covariantArrays, arrayParents := p.arrayParents, constrained, procedures,
       globals, globalInit }

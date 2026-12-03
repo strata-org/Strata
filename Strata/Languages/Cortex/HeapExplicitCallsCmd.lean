@@ -62,9 +62,8 @@ theorem dispatch_mem (Γ : UnorderedProgram) (o m : String) (ty : LMonoTy) :
     Γ.dispatch o m ty ∈ Γ.virtualTargets o m := by
   simp only [UnorderedProgram.dispatch, UnorderedProgram.virtualTargets]
   split
-  · rename_i d hd
-    exact List.mem_cons_of_mem _ (List.mem_map.mpr ⟨d, List.mem_of_find?_eq_some hd, rfl⟩)
-  · exact .head _
+  next _ _ hd => exact List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, List.mem_of_find?_eq_some hd, rfl⟩)
+  next => exact .head _
 
 /-- The names a call assigns and the expressions it evaluates name no variable with the prefix
 `$heap`. -/

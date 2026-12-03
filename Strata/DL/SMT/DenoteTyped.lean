@@ -224,8 +224,9 @@ def SortInterp := String → List TermType → Type
 class SortInterp.AllInhabited (σ : SortInterp) : Type where
   inhabited : ∀ id args, Inhabited (σ id args)
 
-/-- An interpretation of the SMT `Array` sort: a carrier `Arr` with `select`/`store`/`const` satisfying
-    the SMT-LIB `ArraysEx` axioms, including extensionality. `TermType.denoteTyped`/`Term.denoteTyped`
+/-- An interpretation of the SMT `Array` sort: a carrier `Arr` with `select`/`store` satisfying the
+    SMT-LIB `ArraysEx` axioms, including extensionality, and with constant arrays (`const`,
+    `select_const`), which `ArraysEx` does not have. `TermType.denoteTyped`/`Term.denoteTyped`
     are parameterized over it, so the same semantics can be instantiated at different array carriers. -/
 structure ArrayTheory where
   Arr : Type → Type → Type

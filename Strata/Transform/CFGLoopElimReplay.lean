@@ -102,7 +102,7 @@ def annotateOps (F : Lambda.Factory CoreLParams) : Expression.Expr → Expressio
 def termOfValue? : Expression.Expr → Option Strata.SMT.Term
   | .const _ (.intConst i) => some (.prim (.int i))
   | .const _ (.boolConst b) => some (.prim (.bool b))
-  | .const _ (.strConst s) => some (.prim (.string s))
+  | .const _ (.strConst .smt s) => some (.prim (.string s))
   | _ => none
 
 /-- `model` with each variable's incarnation at the check (`md`'s

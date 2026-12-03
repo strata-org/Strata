@@ -23,7 +23,8 @@ import all Strata.Languages.Core.Counterexample.ValuationToRun
 import all Strata.Languages.Core.InterpreterEval
 import all Strata.Languages.Core.Interpreter
 import all Strata.Languages.Core.ObligationExtraction
-import Strata.Languages.Core.ObligationExtractionProps
+public import Strata.Languages.Core.ObligationExtractionProps
+import all Strata.Languages.Core.ObligationExtractionProps
 import all Strata.DL.Imperative.Counterexample.Run
 import all Strata.DL.Imperative.Counterexample.BackLink
 import all Strata.DL.Imperative.Counterexample.Valuation
@@ -56,36 +57,6 @@ open _root_.Lambda Imperative
 open ObligationExtraction
 
 public section
-
-/-- A root path condition for extraction: at most one scope, and no variable
-    declaration (every entry is an assumption or a distinctness fact).  The empty path
-    condition and the verifier's global scope of axioms and `distinct` declarations
-    are root path conditions. -/
-@[expose] def RootPc (pc0 : Imperative.RevPathConditions Expression) : Prop :=
-  pc0.scopes.length ≤ 1 ∧ ∀ e ∈ pc0.consume.flatten, ∀ n ty v, e ≠ .varDecl n ty v
-
-/-- Invariant: every linked pair in an accumulator has `link.entryStatements`
-    equal to the fixed extraction `entry`. -/
-def LinkEntryOK (entry : Statements)
-    (acc : Array ObligationExtraction.LinkedObligation) : Prop :=
-  ∀ (ob : ProofObligation Expression) (lnk : ObligationExtraction.ExtractBackLink),
-    (ob, lnk) ∈ acc.toList → lnk.entryStatements = entry
-
-/-- The empty accumulator satisfies `LinkEntryOK`. -/
-theorem LinkEntryOK_empty (entry : Statements) : LinkEntryOK entry #[] := nofun
-
-/-- `LinkEntryOK` is preserved by appending accumulators. -/
-theorem LinkEntryOK_append {entry : Statements}
-    {a b : Array ObligationExtraction.LinkedObligation}
-    (ha : LinkEntryOK entry a) (hb : LinkEntryOK entry b) : LinkEntryOK entry (a ++ b) := by
-  grind [LinkEntryOK]
-
-/-- `LinkEntryOK` is preserved by pushing a pair whose link has entry statements `entry`. -/
-theorem LinkEntryOK_push_some {entry : Statements}
-    {a : Array ObligationExtraction.LinkedObligation}
-    (ha : LinkEntryOK entry a) (ob : ProofObligation Expression)
-    (lnk : ObligationExtraction.ExtractBackLink) (hent : lnk.entryStatements = entry) :
-    LinkEntryOK entry (a.push (ob, lnk)) := by grind [LinkEntryOK]
 
 /-- A successful `extractGoLinked` run from accumulator `acc` returns `acc` followed by the
     result of the same run from the empty accumulator. -/

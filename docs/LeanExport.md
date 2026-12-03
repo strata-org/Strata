@@ -123,6 +123,10 @@ some tactics (`omega`) need. A proposition that nests deeper than Lean's
 default recursion limit allows sets a higher `maxRecDepth` at the top of its
 file, and one longer than 64 KB lifts Lean's time limit (`maxHeartbeats`).
 
+A file whose query has an SMT array has five more lines in its header: they
+say so, and that the solver's `unsat` does not mean that the statement holds
+(see "Arrays").
+
 SMT-LIB leaves the value of an integer division or modulo by zero open, and
 Lean fixes it (`x / 0 = 0`, `x % 0 = x`). Strata's translator keeps it open in
 the file: a proposition whose query has an integer `div` or `mod` binds two
@@ -142,6 +146,12 @@ that Strata lowers to unknown, because of axiom pruning or a model it cannot
 validate, stays `sat`, and the default scope does not take it. A file that is
 kept is left as it is, header included, so its answer is that of the run that
 wrote it.
+
+For a file whose query has an SMT array, `unsat` does not mean that the file's
+statement holds. The file assumes the laws of `ArraysEx` and that an array type
+is not empty when its index and value types are not, and no array beyond
+those; a solver whose arrays include more, as z3's include constant arrays, can
+find a query valid whose file states something false (see "Arrays").
 
 ### The incremental backend
 
@@ -171,11 +181,11 @@ check's file do not.
 
 ## What is translated
 
-The export translates Bool, Int, BitVec, the sorts the query declares
-(`declare-sort`), uninterpreted functions and `define-fun` definitions. A query
-that reaches a datatype (including `Option`), an array, a string, real
-arithmetic, a regular expression or a recursive function definition writes no
-file and reports a diagnostic.
+The export translates Bool, Int, BitVec, SMT arrays (see "Arrays"), the sorts
+the query declares (`declare-sort`), uninterpreted functions and `define-fun`
+definitions. A query that reaches a datatype (including `Option`), a string,
+real arithmetic, a regular expression or a recursive function definition
+writes no file and reports a diagnostic.
 
 A declared sort of `n` arguments is bound as a type constructor
 `S : Type → … → Type`. The hypothesis
@@ -190,8 +200,9 @@ read-over-write rules are axioms. So two maps that agree at every key need not
 be equal in the file, as they need not be for the solver. Core's sets in the
 default encoding are a declared sort too, sent as `$__Strata_Set` (see below),
 with their membership axioms. With `--use-array-theory`, maps and sets use the
-solver's array sort, and the query is refused. The theorem about preparation
-covers queries that reach a declared sort (see "Trust").
+solver's array sort, and the file reads them as arrays (see "Arrays"), with
+extensionality. The theorem about preparation covers queries that reach a
+declared sort (see "Trust").
 
 A declared sort is bound as an opaque type, whatever its name. A solver may
 still read the name as one of its own sorts. It may then reject the query, and
@@ -201,9 +212,11 @@ Strata reports a solver error as it does without the export: with
 answer. Or it may read the sort as its own; a proof of the file then holds for
 that reading too, since the file holds for every nonempty type.
 
-A sort that the query names `Array` is refused, whatever its number of
-arguments, since the translator reads `Array` with two arguments as the
-solver's array sort. Strata's encoder sends a Core type named like a sort of
+A sort named `Array` is the solver's array sort when it has two arguments
+(see "Arrays"). A query that reaches a sort named `Array` with another number
+of arguments is refused, and so is a query that reaches an array sort and
+declares a sort `Array` of two arguments, since the translator reads that name
+as the array sort. Strata's encoder sends a Core type named like a sort of
 cvc5 or z3 as `$__Strata_<name>`. So a program's `type Array`, like Core's
 `Set`, is exported as a declared sort of that name. A declared sort is also
 refused when another declared sort, a sort alias or a datatype of the query has
@@ -218,6 +231,82 @@ only in the trigger of a quantifier counts as reached. The exceptions are the
 name checks of a reached declared sort or alias (above): they count every
 declared sort of the query, reached or not, and the check of a declared sort
 also every sort alias and datatype.
+
+### Arrays
+
+A query with an SMT array sort, `Array κ ν` of two translated sorts, is
+exported for every implementation of the laws of SMT-LIB's theory of arrays,
+`ArraysEx`, in which an array type is not empty when its index and value types
+are not. Its proposition starts with seven binders:
+
+```
+∀ (Arr : Type → Type → Type)
+  (select : ∀ {α β : Type}, Arr α β → α → β)
+  (store : ∀ {α β : Type}, Arr α β → α → β → Arr α β),
+  (∀ {α β} (a : Arr α β) (i : α) (v : β), select (store a i v) i = v) →
+  (∀ {α β} (a : Arr α β) (i j : α) (v : β),
+    j ≠ i → select (store a i v) j = select a j) →
+  (∀ {α β} (a b : Arr α β), (∀ i, select a i = select b i) → a = b) →
+  ∀ [inst : ∀ (α β : Type) [Nonempty α] [Nonempty β], Nonempty (Arr α β)], …
+```
+
+followed by the query: `Array κ ν` is `Arr κ ν`, and the query's `select` and
+`store` are those bound here. So the file states the check for every `Arr`,
+`select` and `store` that satisfy the laws of `ArraysEx` (read over write at
+the same index and at another index, extensionality), with an array type that
+is not empty when its index and value types are not. Two arrays that agree at
+every index are equal, as for the solver. The binders stand before those of
+the query's own sorts and symbols, and only in a file whose query has an array
+sort; a symbol or sort of the query named `Arr`, `select`, `store` or `inst` is
+written with a suffix.
+
+The laws alone give no array, while a proof may need an array of a given type,
+and an SMT sort is never empty. So the file assumes, as the instance `inst`,
+that `Arr α β` has an element whenever `α` and `β` have one; with it and
+`store`, an array with given values at finitely many indices exists, and a
+check such as "some array of `Int` has 1 at index `k`" has a provable file. The
+premise on the value type keeps the instance satisfiable: without it, it would
+be false of `Arr Unit Empty`, which has an element `a` only if
+`select a () : Empty` exists, and every file would be provable. The premise on
+the index type only narrows it to what SMT gives, whose sorts are never empty.
+
+Strata's semantics (`ArrayTheory` in `Strata/DL/SMT/DenoteTyped.lean`) and z3
+have constant arrays too, which `ArraysEx` does not (cvc5 1.3.4 refuses them in
+a query in its default mode). So the file states more than their reading, and a
+proof of it gives theirs: a constant array is an element of `Arr α β` whenever
+`β` has one. In particular, instantiated at Strata's function arrays
+(`SmtArrayTheory`), the proposition is the one Strata's translator gives with
+its own arrays, `SmtArray` (the reading of the tactic `gen_smt_vcs`; for a query
+that reads an array through a sort alias, of the query with its aliases
+expanded), so a proof of the file gives a proof of that one. The converse does
+not hold. A check that holds with constant arrays, such as "some array of `Int`
+is 0 everywhere", which is valid in Strata's semantics, has a file whose
+statement is false: the arrays that are injective outside finitely many indices,
+where the types have such arrays, satisfy the laws and the instance, and no
+array of `Int` among them is 0 everywhere. Likewise a check that needs an array
+that the laws do not give, such as an array of `Int` that maps every index to
+itself, has a file whose statement is false: the arrays that differ from a
+constant at finitely many indices satisfy the laws and the instance and contain
+no such array. So the solver's `unsat` in the header of an array file does not
+mean that the file's statement holds. On the first of these checks, as plain
+SMT-LIB text, z3 4.8.17 answers `unsat` (z3 4.12.6, z3 4.15.3 and cvc5 1.3.4
+answer `unknown`). Strata's own query turns z3's `smt.mbqi` off, and z3 4.8.17
+then answers `unknown`; with `--solver z3 --set-option smt.mbqi=true` it
+answers `unsat`, and with `--lean-scope all` the file is written with that
+answer.
+
+An SMT Bool is a Lean `Prop`, also as an array value, so a set of integers is
+`Arr Int Prop`. Core's maps and sets are arrays with `--use-array-theory`
+(otherwise a declared sort, above). Core's function values are arrays on every
+route, except one whose array sort would be indexed by an array, because its
+type contains a function of a function (or, with `--use-array-theory`, a
+function of a map or a set). A variable of such a type is a constant of an
+opaque sort (`$__FunctionValue`), exported as a declared sort, so that its file
+has no extensionality for it; an operator of such a type, used as a value, is an
+encoding error. With `--use-array-theory`, a type that contains a map keyed by a
+function or a set of functions is an encoding error, as that map or set is on
+its own. An array is refused when its index or value sort is not translated, as
+anywhere else.
 
 A query is also refused when a name would not mean in the file what it means in
 the solver's text:
@@ -245,8 +334,9 @@ the solver's text:
 
 Two limits bound the size. A query whose normalized form has more than one
 million term nodes and binders (bound variables, declared symbols, definitions
-with their parameters, sort aliases, and `n + 2` for each declared sort of `n`
-arguments), counted before pruning, is not prepared, and a
+with their parameters, sort aliases, `n + 2` for each declared sort of `n`
+arguments, and 40 for the binders of the array theory when the query has an
+array sort), counted before pruning, is not prepared, and a
 proposition whose text is longer than `ExportConfig.maxFileBytes` (8 MiB unless
 set) is not written; either is logged. Below both limits, a query
 with quantifiers nested tens of thousands deep can take much memory in the
@@ -296,6 +386,13 @@ shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
 - It is one direction, the one a proof of an exported file relies on.
 - It covers queries that reach declared sorts: `SMTQuery.WF` type-checks
   against the query's declared sorts.
+- It covers queries with arrays: `SMTQuery.WF` admits `select` and `store` on
+  `Array`, and the semantics reads an array in every array theory
+  (`ArrayTheory`), each with constant arrays, which the file's binders do not
+  assume: the file states more (see "Arrays"). `QueryCorrectTests` proves a
+  query with an array constant, a function and a definition over arrays and an
+  axiom with `store` well formed (`arrayContext_wf`), and `QueryTests` checks
+  that `prepareTerms` admits it.
 - Its one hypothesis is that the assembled query is well formed. Nothing checks
   it when a file is written. That the prepared query is then well formed is
   proved (`prepareTerms_WF`): pruning keeps every function and declared sort
@@ -317,7 +414,15 @@ shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
 - Strata's typed SMT semantics as an account of what the solver implements.
 - Preparation of a query outside the typed fragment (tested).
 - The translation from SMT terms to Lean expressions (`translateQuery`), the
-  treatment of a division by zero included. Nothing checks its result here.
+  treatment of a division by zero and the binders of the array theory
+  included. Nothing checks its result here. For arrays, the tests
+  `LeanExportArrays`, `QueryTests` and `LeanExport` have the kernel check, for
+  each of their array queries, that the proposition, instantiated at
+  `SmtArrayTheory`, implies the translation at `SmtArray` (for a query whose
+  arrays are read through sort aliases, of the query with its aliases
+  expanded: at `SmtArray` the translator reads no array through an alias); the
+  array files of the programs of `LeanExportProgram` are compiled alone, not
+  checked so.
 - The printer. The tests elaborate exported texts and compare them with the
   expressions they were printed from. The export does not type-check what it
   prints, which would need a Lean environment: an ill-sorted query gives a file

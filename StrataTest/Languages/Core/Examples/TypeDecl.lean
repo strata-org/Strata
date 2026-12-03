@@ -122,7 +122,22 @@ error: ❌ Type checking error.
 This type declaration's name is reserved!
 int := bool
 KnownTypes' names:
-[arrow, Sequence, TriggerGroup, real, Set, string, bitvec, Triggers, int, bool, Map, regex]
+[arrow,
+ Sequence,
+ real,
+ string,
+ u32String,
+ u8String,
+ bitvec,
+ int,
+ regex,
+ u16String,
+ TriggerGroup,
+ Set,
+ Triggers,
+ cpString,
+ bool,
+ Map]
 -/
 #guard_msgs in
 #eval Core.verify typeDeclPgm4

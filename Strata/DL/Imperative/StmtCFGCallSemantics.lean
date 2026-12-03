@@ -29,22 +29,30 @@ written `p` below, to completion in one command step:
   frame binding the input formals and the output-only formals.  Every inout
   formal `g` is also bound under `HasOldIdent.mkOld g` to its entry value (its
   *old snapshot*), so that postconditions can refer to it.
-- *Precondition events*: each non-free precondition is emitted as an assertion
-  event, evaluated in the entry frame, with its *site metadata*: the clause's
-  metadata with the call statement's provenance as primary provenance
-  (`Calls.checksAtCall`), so that the checks of two calls at different source
-  positions are different assertions.
+- *Precondition events* (`Calls.preconditionEvents`), evaluated in the entry frame, clause
+  by clause: a non-free precondition is emitted as an assertion event with its *site
+  metadata*: the clause's metadata with the call statement's provenance as primary provenance
+  (`Calls.checksAtCall`), so that the checks of two calls at different source positions are
+  different assertions; then every precondition, free ones included, is emitted as an
+  assumption event with the clause's own metadata, so that the body's assertions, and the
+  later preconditions, hold under it.
 - *Body*: the body runs from the entry frame until it terminates, emitting its own
   events.  An opaque callee (`Body.isOpaque`: an abstract body, or a body marked opaque) is
-  not run: its call havocs the output formals instead and emits every postcondition as an
-  assumption event, as `EvalCmdExtContractE` does (`EvalCmdExtE.call_abstract_sem`).
-- *Postcondition events*: each non-free postcondition is emitted as an assertion
-  event, evaluated in the callee's final frame.
+  not run: after the precondition events, its call havocs the output formals and emits every
+  postcondition as an assumption event with its site metadata, as `EvalCmdExtContractE` does
+  (`EvalCmdExtE.call_abstract_sem`).
+- *Postcondition events* (`Calls.postconditionEvents`), evaluated in the callee's final
+  frame, clause by clause: a non-free postcondition is emitted as an assertion event with its
+  own metadata, then every postcondition, free ones included, as an assumption event with its
+  site metadata, so that the caller's later assertions hold under it.
 - *Exit* (`Calls.CallExit`): read the output formals in the final frame and write
   them back to the caller's `out`/`inout` variables.
 The call's trace is the precondition events, then the body events, then the
 postcondition events; for an opaque callee it is the precondition events, then the
-postcondition assumption events.
+postcondition assumption events.  A requires clause thus acts at every call as an assertion
+followed by an assumption, and an ensures clause of a callee whose body runs does too, as call
+elimination and the procedure's own verification together check and use them; call elimination
+also assumes a free requires at the call, with no assertion.
 
 `EvalCmdViewE` (one command) and `BigStepViewE` (one procedure body) are mutually
 inductive: a call's derivation contains a `BigStepViewE` derivation of the callee body. A
@@ -55,8 +63,8 @@ with `EvalCmdViewE` itself. Nested calls therefore nest derivations.
 
 `EvalCmdExtContractE` is the modular alternative for a call: it uses the same
 entry and exit, but replaces the body by havocking the output formals
-(`Calls.HavocVars`) and emitting every postcondition as an assumption event
-(`Calls.assumeEvents`).
+(`Calls.HavocVars`) and emitting every postcondition as an assumption event with its
+site metadata (`Calls.assumeEvents` of `Calls.checksAtCall`).
 
 The CFG and Kleene event relations (`StepCFGE`, `StepKleeneE`) are parameterized
 by a command relation.  `CallAwareSemantics.lean` instantiates them with
@@ -148,6 +156,42 @@ variable [DecidableEq P.Ident] [HasOldIdent P]
   checks.toList.map fun (label, check) =>
     .assume { factory := fac, store := σ, label := label, expr := check.expr,
               metadata := check.md }
+
+/-- Each clause of `checks` at the semantic snapshot `(fac, σ)`, in order: a non-free clause as an
+    assertion with metadata `assertMd check.md`, then every clause, free ones included, as an
+    assumption with metadata `assumeMd check.md`.  A clause that is checked is thus relied on
+    by the events after it, as by the clauses after it. -/
+@[expose] def assertThenAssumeEvents (fac : P.Factory) (σ : SemanticStore P)
+    (assertMd assumeMd : MetaData P → MetaData P) (checks : ListMap String (Check P)) :
+    Trace P :=
+  checks.toList.flatMap fun (label, check) =>
+    (if check.attr = .Default then
+      [.assert { factory := fac, store := σ, label := label, expr := check.expr,
+                 metadata := assertMd check.md }]
+    else []) ++
+    [.assume { factory := fac, store := σ, label := label, expr := check.expr,
+               metadata := assumeMd check.md }]
+
+/-- The events of the preconditions `pre` of a call whose statement has metadata `callMd`, at
+    the callee's entry snapshot `(fac, σ)`
+    (`assertThenAssumeEvents`): each non-free precondition as an assertion with its site
+    metadata at the call (the call site as primary provenance, the clause as secondary, as
+    `checksAtCall callMd` gives it), the caller's obligation, then as an assumption with the
+    clause's own metadata, which the callee's body, or the contract of an opaque callee, relies
+    on.  A free precondition is only
+    assumed: it is trusted at every call, never checked. -/
+@[expose] def preconditionEvents (fac : P.Factory) (σ : SemanticStore P) (callMd : MetaData P)
+    (pre : ListMap String (Check P)) : Trace P :=
+  assertThenAssumeEvents fac σ (·.setCallSiteFileRange callMd) id pre
+
+/-- The events of the postconditions `post` of a call whose statement has metadata `callMd` and
+    whose callee's body runs, at the callee's final snapshot `(fac, σ)`
+    (`assertThenAssumeEvents`): each non-free postcondition as an assertion with the clause's own
+    metadata, the callee's obligation, then as an assumption with its site metadata at the call,
+    which the code after the call relies on.  A free postcondition is only assumed. -/
+@[expose] def postconditionEvents (fac : P.Factory) (σ : SemanticStore P) (callMd : MetaData P)
+    (post : ListMap String (Check P)) : Trace P :=
+  assertThenAssumeEvents fac σ id (·.setCallSiteFileRange callMd) post
 
 section Entry
 
@@ -325,8 +369,8 @@ inductive EvalCmdViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
       ----
       EvalCmdViewE S π fac σ c σ' emitted
   /-- A call of `n` runs the callee `p₀` of `π`, instantiated by `inst` to a `p` that is not
-      opaque: entry frame, precondition events with the call's site metadata, body,
-      postcondition events, write-back. -/
+      opaque: entry frame, precondition events (`Calls.preconditionEvents`), body,
+      postcondition events (`Calls.postconditionEvents`), write-back. -/
   | call_sem {σ c n inst p₀ p callArgs σ' σ_final bodyEvents md fac σAO} :
       S.kind c = .call n callArgs md inst →
       π n = .some p₀ →
@@ -337,12 +381,13 @@ inductive EvalCmdViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
       Calls.CallExit fac σ p callArgs σ_final σ' →
       ----
       EvalCmdViewE S π fac σ c σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σ_final p.spec.postconditions)
+          Calls.postconditionEvents fac σ_final md p.spec.postconditions)
   /-- A call of `n` whose callee `p₀` of `π`, instantiated by `inst` to `p`, is opaque runs as its
-      contract: entry frame, precondition events with the call's site metadata, havoc of the
-      output formals, every postcondition as an assumption at the post-havoc frame, write-back. -/
+      contract: entry frame, precondition events (`Calls.preconditionEvents`), havoc of the
+      output formals, every postcondition as an assumption with its site metadata at the
+      post-havoc frame, write-back. -/
   | call_contract_sem {σ σO c n inst p₀ p callArgs σ' md fac σAO} :
       S.kind c = .call n callArgs md inst →
       π n = .some p₀ →
@@ -353,8 +398,8 @@ inductive EvalCmdViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
       Calls.CallExit fac σ p callArgs σO σ' →
       ----
       EvalCmdViewE S π fac σ c σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
   /-- An extension command that ends in the store `σ'` steps to `σ'` with its own events. -/
   | ext_sem {fac σ c σ' emitted} :
       S.kind c = .ext →
@@ -376,9 +421,9 @@ inductive EvalCmdViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
       ----
       EvalCmdViewE S π fac σ c σ'
         (extEvents ++
-          Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+          Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σ_final p.spec.postconditions)
+          Calls.postconditionEvents fac σ_final md p.spec.postconditions)
   /-- An extension command that resolves to a call of `n` from the store `σ₁` it reached, whose
       callee is opaque, runs that call as its contract, as `call_contract_sem` does, from `σ₁`. Its
       events are its own, then the call's. -/
@@ -394,8 +439,8 @@ inductive EvalCmdViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
       ----
       EvalCmdViewE S π fac σ c σ'
         (extEvents ++
-          Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+          Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
 
 end
 
@@ -416,11 +461,10 @@ variable {P : PureExpr}
   BigStepViewE (Calls.CmdExt.sem (Hdr := Hdr)) π
 
 /-- Event-producing command semantics of `CmdExt P`: `EvalCmdViewE` at `Calls.CmdExt.sem`.
-    Base commands delegate to `EvalCmdE`.  A call emits its non-free preconditions as
-    assertions at the callee entry frame, each with its site metadata at the call
-    (`Calls.checksAtCall md`), executes its body from that frame, and emits its non-free
-    postconditions, with their own metadata, as assertions at the callee's final frame. The
-    call runs its body and interprets each contract clause with the active factory `fac`. A call
+    Base commands delegate to `EvalCmdE`.  A call emits the precondition events at the callee
+    entry frame (`Calls.preconditionEvents`), executes its body from that frame, and emits the
+    postcondition events at the callee's final frame (`Calls.postconditionEvents`). The call
+    runs its body and interprets each contract clause with the active factory `fac`. A call
     to an opaque procedure uses its contract instead (`call_abstract_sem`). -/
 @[expose] def EvalCmdExtE (π : String → Option (Procedure P (CmdExt P) Hdr)) :
     P.Factory → SemanticStore P → CmdExt P → SemanticStore P → Trace P → Prop :=
@@ -469,16 +513,17 @@ theorem EvalCmdExtE.call_sem {π : String → Option (Procedure P (CmdExt P) Hdr
     (hbody : BigStepE π p.body ⟨σAO, fac⟩ σ_final bodyEvents)
     (hexit : Calls.CallExit fac σ p callArgs σ_final σ') :
     EvalCmdExtE π fac σ (.call n tyArgs callArgs md) σ'
-      (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+      (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
         bodyEvents ++
-        Calls.defaultAssertEvents fac σ_final p.spec.postconditions) := by
+        Calls.postconditionEvents fac σ_final md p.spec.postconditions) := by
   obtain ⟨p₀, hp₀, hinst⟩ := Option.bind_eq_some_iff.1 hπ
   exact EvalCmdViewE.call_sem rfl hp₀ hinst hno hentry hbody hexit
 
 /-- A call to an opaque procedure (`Body.isOpaque`) has the meaning of its contract, as in
-    `EvalCmdExtContractE.call_sem`: it emits the non-free preconditions as assertions at the
-    callee entry frame, havocs the output formals, emits every postcondition as an assumption at
-    the post-havoc frame, and writes the outputs back to the caller.  Arguments are matched
+    `EvalCmdExtContractE.call_sem`: it emits the precondition events at the callee entry frame
+    (`Calls.preconditionEvents`), havocs the output formals,
+    emits every postcondition as an assumption with its site metadata at the post-havoc frame,
+    and writes the outputs back to the caller.  Arguments are matched
     positionally, and the callee is instantiated at the call's type arguments, as in
     `call_sem`. -/
 theorem EvalCmdExtE.call_abstract_sem {π : String → Option (Procedure P (CmdExt P) Hdr)}
@@ -491,8 +536,8 @@ theorem EvalCmdExtE.call_abstract_sem {π : String → Option (Procedure P (CmdE
     (hhavoc : Calls.HavocVars fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO)
     (hexit : Calls.CallExit fac σ p callArgs σO σ') :
     EvalCmdExtE π fac σ (.call n tyArgs callArgs md) σ'
-      (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-        Calls.assumeEvents fac σO p.spec.postconditions) := by
+      (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+        Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions)) := by
   obtain ⟨p₀, hp₀, hinst⟩ := Option.bind_eq_some_iff.1 hπ
   exact EvalCmdViewE.call_contract_sem rfl hp₀ hinst ho hentry hhavoc hexit
 
@@ -513,9 +558,9 @@ theorem EvalCmdExtE.casesOn' {π : String → Option (Procedure P (CmdExt P) Hdr
       (hbody : BigStepE π p.body ⟨σAO, fac⟩ σ_final bodyEvents)
       (hexit : Calls.CallExit fac σ p callArgs σ_final σ'),
       motive fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
-          Calls.defaultAssertEvents fac σ_final p.spec.postconditions)
+          Calls.postconditionEvents fac σ_final md p.spec.postconditions)
         (EvalCmdExtE.call_sem hπ hno hentry hbody hexit))
     (call_abstract_sem : ∀ {σ σO n tyArgs p callArgs σ' md fac σAO}
       (hπ : Calls.typeInstantiatedCallee π n tyArgs = .some p)
@@ -524,8 +569,8 @@ theorem EvalCmdExtE.casesOn' {π : String → Option (Procedure P (CmdExt P) Hdr
       (hhavoc : Calls.HavocVars fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO)
       (hexit : Calls.CallExit fac σ p callArgs σO σ'),
       motive fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (EvalCmdExtE.call_abstract_sem hπ ho hentry hhavoc hexit)) :
     motive fac σ c σ' evs h := by
   cases h with
@@ -565,10 +610,10 @@ theorem BigStepE.casesOn' {π : String → Option (Procedure P (CmdExt P) Hdr)}
 
 /-- Event-producing contract abstraction of `CmdExt P`: a call is replaced by its
     specification instead of running its body.  Base commands delegate to
-    `EvalCmdE`.  A call emits its non-free preconditions as assertions at the callee
-    entry frame, each with its site metadata at the call (`Calls.checksAtCall md`),
-    havocs the output formals, emits every postcondition as an assumption at the
-    post-havoc frame, and writes the outputs back to the caller.
+    `EvalCmdE`.  A call emits the precondition events at the callee entry frame
+    (`Calls.preconditionEvents`), havocs the output formals, emits every postcondition as an
+    assumption with its site metadata at the post-havoc frame, and writes the outputs back to
+    the caller.
     No procedure body is executed. -/
 inductive EvalCmdExtContractE [HasVal P]
     (π : String → Option (Procedure P (CmdExt P) Hdr)) :
@@ -587,8 +632,8 @@ inductive EvalCmdExtContractE [HasVal P]
       Calls.CallExit fac σ p callArgs σO σ' →
       ----
       EvalCmdExtContractE π fac σ (.call n tyArgs callArgs md) σ'
-        (Calls.defaultAssertEvents fac σAO (Calls.checksAtCall md p.spec.preconditions) ++
-          Calls.assumeEvents fac σO p.spec.postconditions)
+        (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
+          Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
 
 /-- Reflexive-transitive statement execution over the call-aware command relation,
     with chronological events. -/

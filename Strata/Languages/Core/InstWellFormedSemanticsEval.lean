@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Lambda.LExprDenoteEval
 public import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.LExprDenoteEvalCall
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LExprWF
@@ -20,6 +21,9 @@ import all Strata.DL.Lambda.FactoryProps
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Util.FuncAttr
+import all Strata.Languages.Core.AggregateTypesFactory
+import all Strata.Languages.Core.Factory
+import all Strata.Languages.Core.Logic.SeparationUsingMapHeap
 public import Strata.Languages.Core.FactoryWF
 
 /-!
@@ -34,15 +38,23 @@ interpretation interprets it as `!`.
 
 It also provides the factory-membership facts `coreFactory_boolNot`, `coreFactory_intLt`,
 `coreFactory_intLe`, `coreFactory_intGe`, `coreFactory_intGt`, `coreFactory_intAdd`,
-`coreFactory_intSub`, `coreFactory_intMul`, `coreFactory_boolAnd`, `coreFactory_boolOr`
-and `coreFactory_boolImplies`, sharing the generic `coreFactory_get?_of_mem`,
-and the operator expressions `coreIntLeOpExpr` / `coreIntAddOpExpr`.
+`coreFactory_intSub`, `coreFactory_intMul`, `coreFactory_intDiv`, `coreFactory_intMod`,
+`coreFactory_boolAnd`, `coreFactory_boolOr`, `coreFactory_boolImplies`, `coreFactory_strLt`,
+`coreFactory_update`, `coreFactory_mapConst`, `coreFactory_mapSplit`, `coreFactory_mapSepConj`
+and `coreFactory_mapSepImp`, sharing the generic `coreFactory_get?_of_mem`, and the operator
+expressions `coreIntLeOpExpr` / `coreIntAddOpExpr`.
 
 For operators with a concrete evaluator, `opInterp_of_concreteEval_subst` says that every
 consistent model interprets the operator, at any instance of its type, as its concrete evaluator
-computes (`opInterp_of_concreteEval` at the declared type), and `eval_app1_op` and
-`eval_app2_op` evaluate an operator applied to one or two values to its interpretation at them; `eval_app2_op_of_sort` says
-that any operator of type `s → s → s` applied to two values of sort `s` evaluates to one.
+computes (`opInterp_of_concreteEval` at the declared type), and `eval_op`, `eval_app1_op`,
+`eval_app2_op`, `eval_app3_op` and `eval_app4_op` evaluate an operator applied to zero to four
+values to its interpretation at them; `eval_app2_op_of_sort` says that any operator of type
+`s → s → s` applied to two values of sort `s` evaluates to one.
+
+For a function defined by a body whose formals and output have ground types,
+`eval_call_of_interpConsistentBody` evaluates a saturated call to what the body evaluates to with
+each formal bound to its actual's value; for a factory member and its stored body,
+`Lambda.Factory.InterpConsistent.interpConsistentBody` supplies its consistency premise.
 -/
 
 ---------------------------------------------------------------------
@@ -262,7 +274,7 @@ theorem coreEvaluator_WellFormedSemanticEvalBool (f : Expression.Factory)
                 fun h => absurd (hevTm.symm.trans h) hTF⟩,
                ⟨fun _ => hevTm, fun _ => hevFm⟩⟩
     | intConst i => exact hApp _
-    | strConst s => exact hApp _
+    | strConst c s => exact hApp _
     | rationalConst r => exact hApp _
     | bitvecConst n bv => exact hApp _
     | mapConst k v d es => exact hApp _
@@ -389,6 +401,56 @@ theorem coreFactory_intSub :
     simp only [Array.toList_appendList]
     repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
 
+/-- `update` resolves in the concrete `Core.Factory` to `mapUpdateFunc`. -/
+theorem coreFactory_update : (Core.Factory)["update"]? = some mapUpdateFunc.func :=
+  (show mapUpdateFunc.func.name.name = "update" from rfl) ▸
+  coreFactory_get?_of_mem (wf := mapUpdateFunc) (by
+    refine Array.mem_map.mpr ⟨mapUpdateFunc, ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
+/-- `mapConst` resolves in the concrete `Core.Factory` to `mapConstFunc`. -/
+theorem coreFactory_mapConst : (Core.Factory)["mapConst"]? = some mapConstFunc.func :=
+  (show mapConstFunc.func.name.name = "mapConst" from rfl) ▸
+  coreFactory_get?_of_mem (wf := mapConstFunc) (by
+    refine Array.mem_map.mpr ⟨mapConstFunc, ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
+/-- `Map.split` resolves in the concrete `Core.Factory` to `mapSplitFunc`. -/
+theorem coreFactory_mapSplit : (Core.Factory)["Map.split"]? = some mapSplitFunc.func :=
+  (show mapSplitFunc.func.name.name = "Map.split" from rfl) ▸
+  coreFactory_get?_of_mem (wf := mapSplitFunc) (by
+    refine Array.mem_map.mpr ⟨mapSplitFunc, ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
+/-- `Map.sepConj` resolves in the concrete `Core.Factory` to `mapSepConjFunc`. -/
+theorem coreFactory_mapSepConj : (Core.Factory)["Map.sepConj"]? = some mapSepConjFunc.func :=
+  (show mapSepConjFunc.func.name.name = "Map.sepConj" from rfl) ▸
+  coreFactory_get?_of_mem (wf := mapSepConjFunc) (by
+    refine Array.mem_map.mpr ⟨mapSepConjFunc, ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
+/-- `Map.sepImp` resolves in the concrete `Core.Factory` to `mapSepImpFunc`. -/
+theorem coreFactory_mapSepImp : (Core.Factory)["Map.sepImp"]? = some mapSepImpFunc.func :=
+  (show mapSepImpFunc.func.name.name = "Map.sepImp" from rfl) ▸
+  coreFactory_get?_of_mem (wf := mapSepImpFunc) (by
+    refine Array.mem_map.mpr ⟨mapSepImpFunc, ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
 /-- `Int.Ge` resolves in the concrete `Core.Factory` to `intGeFunc`. -/
 theorem coreFactory_intGe :
     (Core.Factory)["Int.Ge"]? = some (Lambda.intGeFunc (T := CoreLParams)).func :=
@@ -409,11 +471,41 @@ theorem coreFactory_intGt :
     simp only [Array.toList_appendList]
     repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
 
+/-- `Str.Lt` resolves in the concrete `Core.Factory` to `strLtFunc`. -/
+theorem coreFactory_strLt : (Core.Factory)["Str.Lt"]? = some strLtFunc.func :=
+  (show strLtFunc.func.name.name = "Str.Lt" from rfl) ▸
+  coreFactory_get?_of_mem (wf := strLtFunc) (by
+    refine Array.mem_map.mpr ⟨strLtFunc, ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
 /-- `Int.Mul` resolves in the concrete `Core.Factory` to `intMulFunc`. -/
 theorem coreFactory_intMul :
     (Core.Factory)["Int.Mul"]? = some (Lambda.intMulFunc (T := CoreLParams)).func :=
   coreFactory_get?_of_mem (wf := Lambda.intMulFunc (T := CoreLParams)) (by
     refine Array.mem_map.mpr ⟨Lambda.intMulFunc (T := CoreLParams), ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
+/-- `Int.Div` resolves in the concrete `Core.Factory` to `intDivFunc`. -/
+theorem coreFactory_intDiv :
+    (Core.Factory)["Int.Div"]? = some (Lambda.intDivFunc (T := CoreLParams)).func :=
+  coreFactory_get?_of_mem (wf := Lambda.intDivFunc (T := CoreLParams)) (by
+    refine Array.mem_map.mpr ⟨Lambda.intDivFunc (T := CoreLParams), ?_, rfl⟩
+    rw [Array.mem_def]
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList]
+    repeat (first | exact List.Mem.head _ | apply List.Mem.tail))
+
+/-- `Int.Mod` resolves in the concrete `Core.Factory` to `intModFunc`. -/
+theorem coreFactory_intMod :
+    (Core.Factory)["Int.Mod"]? = some (Lambda.intModFunc (T := CoreLParams)).func :=
+  coreFactory_get?_of_mem (wf := Lambda.intModFunc (T := CoreLParams)) (by
+    refine Array.mem_map.mpr ⟨Lambda.intModFunc (T := CoreLParams), ?_, rfl⟩
     rw [Array.mem_def]
     unfold WFFactoryArray
     simp only [Array.toList_appendList]
@@ -558,6 +650,15 @@ theorem eval_app1_op {f : Expression.Factory} (name : String) {m m' : Expression
   rw [← hop]
   exact LExpr.denoteEval_app1_op_val (T := CoreLParams) ha hc hx
 
+/-- **Constant operator evaluation.**  An operator annotated with a ground type `a`
+    evaluates to the model's interpretation of the operator at `a`. -/
+theorem eval_op {f : Expression.Factory} (name : String) {m : ExpressionMetadata}
+    {a : LMonoTy} (ha : a.IsGround) (σ : CoreStore) :
+    Expression.eval f σ (.op m ⟨name, ()⟩ (some a)) =
+      some ⟨f.model.tcInterp, a.substTyVars f.tyVarVal,
+        f.model.opInterp name (a.substTyVars f.tyVarVal)⟩ :=
+  LExpr.denoteEval_op_val (T := CoreLParams) ha
+
 /-- **Binary operator evaluation.**  An operator annotated `a → b → c`, at ground types,
     applied to arguments with values `va` and `vb` evaluates to `w` when the model interprets
     the operator at `va` and `vb` as `w`. -/
@@ -580,6 +681,33 @@ theorem eval_app2_op {f : Expression.Factory} (name : String) {m m' m'' : Expres
       some ⟨f.model.tcInterp, c.substTyVars f.tyVarVal, w⟩ := by
   rw [← hop]
   exact LExpr.denoteEval_app2_op_val (T := CoreLParams) ha hb hc hx hy
+
+/-- **Evaluation of a call of a defined function.**  Where the model interprets the function
+    `g` as its body `body` (`LFunc.InterpConsistentBody`), `g`'s formals and output have ground
+    types (its output no free type variable), the body is typed at `g`'s output, its free
+    variables are formals of `g`, each named once and annotated at its type, and the actuals `us`
+    evaluate to values of the formals' types: the saturated application of `g`, annotated at its
+    type, evaluates to what the body evaluates to with each formal bound to its actual's
+    value. -/
+theorem eval_call_of_interpConsistentBody (F : Expression.Factory) (σ : CoreStore)
+    (g : LFunc CoreLParams) (body : Expression.Expr) (us : List Expression.Expr)
+    (m m' : ExpressionMetadata) (w : Expression.Val)
+    (hc : LFunc.InterpConsistentBody F.model.tcInterp F.model.opInterp g body)
+    (ht : LExpr.HasTypeA [] body g.output) (ground : g.output.freeVars = [])
+    (hn : (g.inputs.map (·.1)).Nodup)
+    (hb : ∀ x ty, (x, ty) ∈ body.freeVars → ∃ τ, (x, τ) ∈ g.inputs.toList ∧ ty = some τ)
+    (ha : List.Rel₂ (fun u (p : CoreIdent × LMonoTy) =>
+      ∃ v, Expression.eval F σ u = some v ∧ HasVal.valueOfTy F v (.forAll [] p.2)) us g.inputs)
+    (he : Expression.eval F
+      (fun z => ((Map.find? ((g.inputs.map (·.1)).zip us) z).bind (Expression.eval F σ))) body =
+        some w) :
+    Expression.eval F σ (us.foldl (.app m · ·)
+      (.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2)))))) = some w := by
+  rw [← LExpr.mkApp_eq_foldl]
+  refine LExpr.denoteEval_call_of_interpConsistentBody hc ht
+    (LMonoTy.IsGround.of_freeVars_eq_nil ground) hn hb ?_ he
+  refine List.Rel₂.imp (fun u p ⟨v, hv, htc, hty⟩ => ⟨v, hv, htc, ?_⟩) ha
+  exact (Option.some.inj hty).symm
 
 /-- A semantic value of a sort `t` equal to `s` is the value of sort `s` it is cast from. -/
 private theorem SemValue.mk_cast {tc : TyConstrInterp} {s t : LSort} (h : t = s)
@@ -612,6 +740,65 @@ theorem eval_app2_op_of_sort {f : Expression.Factory} (name : String)
       cast (congrArg (SortDenote f.model.tcInterp) hg.symm) valy⟩ := by rw [hy, SemValue.mk_cast hg]
   exact ⟨_, eval_app2_op (m := m) (m' := m') (m'' := m'') name (LSort.toMonoTy_isGround sx)
     (LSort.toMonoTy_isGround sx) (LSort.toMonoTy_isGround sx) hx' hy' rfl, rfl, hg⟩
+
+/-- **Ternary operator evaluation.**  An operator annotated `a → b → c → d`, at ground types,
+    applied to arguments with values `va`, `vb` and `vc` evaluates to `w` when the model
+    interprets the operator at `va`, `vb` and `vc` as `w`. -/
+theorem eval_app3_op {f : Expression.Factory} (name : String)
+    {m m₁ m₂ m₃ : ExpressionMetadata} {a b c d : LMonoTy}
+    (ha : a.IsGround) (hb : b.IsGround) (hc : c.IsGround) (hd : d.IsGround)
+    {σ : CoreStore} {x y z : Expression.Expr}
+    {va : SortDenote f.model.tcInterp (a.substTyVars f.tyVarVal)}
+    {vb : SortDenote f.model.tcInterp (b.substTyVars f.tyVarVal)}
+    {vc : SortDenote f.model.tcInterp (c.substTyVars f.tyVarVal)}
+    {w : SortDenote f.model.tcInterp (d.substTyVars f.tyVarVal)}
+    (hx : Expression.eval f σ x = some ⟨f.model.tcInterp, a.substTyVars f.tyVarVal, va⟩)
+    (hy : Expression.eval f σ y = some ⟨f.model.tcInterp, b.substTyVars f.tyVarVal, vb⟩)
+    (hz : Expression.eval f σ z = some ⟨f.model.tcInterp, c.substTyVars f.tyVarVal, vc⟩)
+    (hop : (f.model.opInterp name
+        ((LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c d))).substTyVars f.tyVarVal)
+      : SortDenote f.model.tcInterp (a.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (b.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (c.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (d.substTyVars f.tyVarVal)) va vb vc = w) :
+    Expression.eval f σ
+        (.app m (.app m₁ (.app m₂ (.op m₃ ⟨name, ()⟩
+          (some (LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c d))))) x) y) z) =
+      some ⟨f.model.tcInterp, d.substTyVars f.tyVarVal, w⟩ := by
+  rw [← hop]
+  exact LExpr.denoteEval_app3_op_val (T := CoreLParams) ha hb hc hd hx hy hz
+
+/-- **Quaternary operator evaluation.**  An operator annotated `a → b → c → d → e`, at ground
+    types, applied to arguments with values `va`, `vb`, `vc` and `vd` evaluates to `w` when the
+    model interprets the operator at them as `w`. -/
+theorem eval_app4_op {f : Expression.Factory} (name : String)
+    {m m₁ m₂ m₃ m₄ : ExpressionMetadata} {a b c d e : LMonoTy}
+    (ha : a.IsGround) (hb : b.IsGround) (hc : c.IsGround) (hd : d.IsGround) (he : e.IsGround)
+    {σ : CoreStore} {x y z u : Expression.Expr}
+    {va : SortDenote f.model.tcInterp (a.substTyVars f.tyVarVal)}
+    {vb : SortDenote f.model.tcInterp (b.substTyVars f.tyVarVal)}
+    {vc : SortDenote f.model.tcInterp (c.substTyVars f.tyVarVal)}
+    {vd : SortDenote f.model.tcInterp (d.substTyVars f.tyVarVal)}
+    {w : SortDenote f.model.tcInterp (e.substTyVars f.tyVarVal)}
+    (hx : Expression.eval f σ x = some ⟨f.model.tcInterp, a.substTyVars f.tyVarVal, va⟩)
+    (hy : Expression.eval f σ y = some ⟨f.model.tcInterp, b.substTyVars f.tyVarVal, vb⟩)
+    (hz : Expression.eval f σ z = some ⟨f.model.tcInterp, c.substTyVars f.tyVarVal, vc⟩)
+    (hu : Expression.eval f σ u = some ⟨f.model.tcInterp, d.substTyVars f.tyVarVal, vd⟩)
+    (hop : (f.model.opInterp name
+        ((LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c (LMonoTy.arrow d e)))).substTyVars
+          f.tyVarVal)
+      : SortDenote f.model.tcInterp (a.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (b.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (c.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (d.substTyVars f.tyVarVal) →
+        SortDenote f.model.tcInterp (e.substTyVars f.tyVarVal)) va vb vc vd = w) :
+    Expression.eval f σ
+        (.app m (.app m₁ (.app m₂ (.app m₃ (.op m₄ ⟨name, ()⟩
+          (some (LMonoTy.arrow a (LMonoTy.arrow b (LMonoTy.arrow c (LMonoTy.arrow d e))))))
+            x) y) z) u) =
+      some ⟨f.model.tcInterp, e.substTyVars f.tyVarVal, w⟩ := by
+  rw [← hop]
+  exact LExpr.denoteEval_app4_op_val (T := CoreLParams) ha hb hc hd he hx hy hz hu
 
 end Core
 

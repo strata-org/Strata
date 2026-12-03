@@ -6,7 +6,7 @@
 
 module
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
-import Strata.Transform.ContextualRewriteCorrect
+public import Strata.Transform.ContextualRewriteCorrect
 import Strata.Languages.Core.FactoryProps
 import Strata.DL.Lambda.DatatypeFactoryWFProps
 import Strata.DL.Lambda.LTyUnifyProps
@@ -167,7 +167,7 @@ private theorem coreFactory_builtin :
   exact Lambda.Factory.get?_ofArray_of_mem hgl Core.WFFactoryArray_func_name_nodup
 
 /-- **`Core.Factory` keeps Core's connectives and integer operations.** -/
-private theorem builtinsKept_coreFactory : BuiltinsKept Core.Factory := by
+public theorem builtinsKept_coreFactory : BuiltinsKept Core.Factory := by
   refine builtinsKept_of coreFactory_builtin fun f hf g hg => ?_
   -- Each Core function a name of the table denotes has that name. The kernel cannot parse
   -- the names of the bit-vector operations (`String.toNat?`).
@@ -182,7 +182,7 @@ private theorem builtinsKept_coreFactory : BuiltinsKept Core.Factory := by
   simpa using hall
 
 /-- **`Core.Factory` has no datatype function**: no block, and no constructor. -/
-private theorem datatypeFuncs_coreFactory : DatatypeFuncs Core.Factory [] := by
+public theorem datatypeFuncs_coreFactory : DatatypeFuncs Core.Factory [] := by
   have hnc : (Core.WFFactoryArray.toList.all fun wf => !wf.func.isConstr) = true := by
     simp only [Core.WFFactoryArray, Array.toList_appendList]
     decide +kernel
@@ -200,7 +200,7 @@ private theorem factoryFacts : FactoryFacts Core.Factory crPgmAST :=
   ⟨builtinsKept_coreFactory, crPgm_blocks ▸ datatypeFuncs_coreFactory⟩
 
 /-- `Core.Factory` resolves `Int.Gt` at its annotation with the empty substitution. -/
-private theorem intGtOp_consistent : Lambda.OpsConsistentR Core.Factory Core.intGtOp :=
+public theorem intGtOp_consistent : Lambda.OpsConsistentR Core.Factory Core.intGtOp :=
   .op_in (tySubst := Lambda.Subst.empty) Core.coreFactory_intGt
     (by simp [Lambda.intGtFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
@@ -278,7 +278,7 @@ private theorem testOut_triple : Core.Logic.Hoare.Triple π testParams Entry tes
 /-- An entry over the table `F` that the procedure `q` of `p`, named `n`, sees, where the
     axioms before it hold, is a verifier's entry; when the phase's table is `F` too, the
     entry's model has no function beyond it to interpret. -/
-private theorem fromEntry_of {p : Core.Program} {q : Core.Procedure} {n : String}
+public theorem fromEntry_of {p : Core.Program} {q : Core.Procedure} {n : String}
     {F : Lambda.Factory Core.CoreLParams} (hn : q.header.name.name = n)
     (hF : p.factoryBeforeProcedure n = F) {ρ : Env Core.Expression} (hp : ρ.factory.factory = F)
     (hax : Core.Specification.AxiomsBeforeProcedureDecl n p ρ) :
@@ -375,19 +375,19 @@ integer operation, no function is marked as a copy, and the generated functions 
 constructors are not constructors. -/
 
 /-- The functions `genBlockFactory` generates for `block`, or none. -/
-private def genBlock (block : List (Lambda.LDatatype Unit)) : Lambda.Factory Core.CoreLParams :=
+public def genBlock (block : List (Lambda.LDatatype Unit)) : Lambda.Factory Core.CoreLParams :=
   match Lambda.genBlockFactory (T := Core.CoreLParams) block with
   | .ok G => G
   | .error _ => default
 
 /-- The result `e` is not an error. -/
-private def isOk {ε α : Type} (e : Except ε α) : Bool :=
+public def isOk {ε α : Type} (e : Except ε α) : Bool :=
   match e with
   | .ok _ => true
   | .error _ => false
 
 /-- The checks on the table `F` built from the functions `G` generated for `block`. -/
-private structure OneBlockChecks (F : Lambda.Factory Core.CoreLParams)
+public structure OneBlockChecks (F : Lambda.Factory Core.CoreLParams)
     (block : List (Lambda.LDatatype Unit)) (G : Lambda.Factory Core.CoreLParams) : Prop where
   ok : isOk (Lambda.genBlockFactory (T := Core.CoreLParams) block) = true
   fresh : (G.toArray.toList.all fun g => (Core.Factory[g.name.name]?).isNone) = true
@@ -408,7 +408,7 @@ private structure OneBlockChecks (F : Lambda.Factory Core.CoreLParams)
   noArrow : (block.all fun d => d.name != "arrow") = true
 
 /-- A generated block's functions are `genBlock`'s. -/
-private theorem genBlock_ok {block : List (Lambda.LDatatype Unit)}
+public theorem genBlock_ok {block : List (Lambda.LDatatype Unit)}
     (h : isOk (Lambda.genBlockFactory (T := Core.CoreLParams) block) = true) :
     Lambda.genBlockFactory (T := Core.CoreLParams) block = .ok (genBlock block) := by
   unfold genBlock
@@ -424,7 +424,7 @@ private theorem except_ok {ε : Type} {e : Except ε Unit} (h : isOk e = true) :
   | error => cases h
 
 /-- The table of a procedure declared after one datatype block. -/
-private theorem oneBlock_table {p : Core.Program} {n : String}
+public theorem oneBlock_table {p : Core.Program} {n : String}
     {block : List (Lambda.LDatatype Unit)} {md : MetaData Core.Expression}
     {G : Lambda.Factory Core.CoreLParams}
     (hpre : p.declsBeforeProcedure n = [.type (.data block) md])
@@ -470,7 +470,7 @@ private theorem oneBlock_generated
 
 /-- **The facts about the function table** hold for a table built from one datatype block,
     given the checks. -/
-private theorem oneBlock_factoryFacts {p : Core.Program}
+public theorem oneBlock_factoryFacts {p : Core.Program}
     (hF : F = G.toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory)
     (hG : Lambda.genBlockFactory (T := Core.CoreLParams) block = .ok G)
     (hblocks : programBlocks p = [block]) (hC : OneBlockChecks F block G) :

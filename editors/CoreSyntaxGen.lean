@@ -62,12 +62,14 @@ def extractSyntaxInfo (d : Dialect) : SyntaxInfo :=
   -- them as builtin functions alongside `Sequence.length` etc. Require an
   -- alphanumeric on both sides of a dot so bare-punctuation tokens (e.g. the
   -- `dialect "." name` separator) are not misclassified as operators.
-  -- A dotted name may end in `!` (`Sequence.select!`).
+  -- A dotted name may end in `!` (`Sequence.select!`), and its parts may hold `_`
+  -- (`cpstr.in_smt`, `u8str.wf_utf8`).
   let isDottedName (s : String) : Bool :=
     let base := if s.endsWith "!" then String.ofList s.toList.dropLast else s
     match base.splitOn "." with
     | [] => false
-    | parts => parts.length ≥ 2 && parts.all (fun p => p.length > 0 && p.all Char.isAlphanum)
+    | parts => parts.length ≥ 2 && parts.all (fun p =>
+        p.length > 0 && p.all (fun c => c.isAlphanum || c == '_'))
   let dottedOpTokens := d.declarations.flatMap fun
     | Decl.op od => (extractStrLiterals od.syntaxDef).map strip |>.filter isDottedName |>.toArray
     | _ => #[]

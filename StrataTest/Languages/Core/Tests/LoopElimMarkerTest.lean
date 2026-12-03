@@ -754,6 +754,22 @@ procedure P (x : int)
 #guard_msgs in
 #eval printMarkerVerdicts userCallElimLabelPgm
 
+/-- A written `assume` labelled with the prefix of call elimination's precondition assumptions,
+    whose conditions precondition elimination does not check. -/
+def userCallElimPreLabelPgm :=
+#strata
+program Core;
+procedure P (x : int)
+{
+  assume [$__callElimPre_user]: true;
+  assert [x_pos]: int.gt(x, 0);
+};
+#end
+
+/-- error: ❌ The label "$__callElimPre_user" starts with "$__callElimPre_", which call elimination reserves for its precondition assumptions. -/
+#guard_msgs in
+#eval printMarkerVerdicts userCallElimPreLabelPgm
+
 /-- A precondition labelled with the prefix of the insertion of loop invariant checks. -/
 def userInvPrefixRequiresPgm :=
 #strata

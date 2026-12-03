@@ -30,7 +30,12 @@ The import of `Core.Interpreter` is public because the types of
 `InterpLang Expression` instance the interpreter provides, so that instance has to be
 reachable wherever `RuntimeBackLink` is used. It therefore puts `Core.Env` in scope: a
 consumer inside `namespace Core` writes `Imperative.Env` for the imperative execution
-environment, since a bare `Env` there is `Core.Env`. -/
+environment, since a bare `Env` there is `Core.Env`.
+
+The `@[csimp]` lemma `RuntimeBackLink.withPrograms_eq_indexed`, and the two private lemmas its
+proof uses, stay in this module rather than in `PipelinePhaseProps.lean`: a `@[csimp]` lemma
+replaces a definition in the code of the modules that import it, so here it applies to every
+module that uses `RuntimeBackLink.withPrograms`. -/
 
 namespace Core
 open Imperative Lambda
@@ -74,8 +79,6 @@ structure AbstractedPhase where
       the `transform` command's `--pass` flag. By convention camelCase,
       e.g. `loopElim`. -/
   name : String
-  /-- Given an obligation, determine the model validation for this phase. -/
-  getValidation : ProofObligation Expression → ModelValidation := fun _ => .modelPreserving
   /-- A validation that also reads the program the phase was given, for a phase that
       checks a model against that program (by replaying it, say). When the pipeline
       records the phase's input (`runTransformsRecording`), the verifier uses it in place
@@ -111,6 +114,12 @@ structure AbstractedPhase where
       per path or per context, or two checks a program builds with the same label and
       metadata), that check's own results still stand. -/
   dropped : (input output : Program) → List (Imperative.AssertId Expression) := fun _ _ => []
+  /-- How the solver's models are to be validated for an obligation.  `verify` applies
+      it for every phase (external front ends, passed as `externalPhases`, and Core's own
+      phases) under `CELMode.off` and `CELMode.advisory`; under `CELMode.gating` only for
+      the external phases, Core's phases' verdicts coming from counterexample
+      reconstruction. -/
+  getValidation : ProofObligation Expression → ModelValidation := fun _ => .modelPreserving
 
 /-- **The phase's origin map keeps every assertion's id**: it maps each assertion to itself, as
     the same one (`same`) or as a check the phase generated under its own id (`generated a`).
@@ -140,7 +149,7 @@ def obligationHasLabelPrefix (obligation : ProofObligation Expression)
     (pfx : String) : Bool :=
   obligation.assumptions.any fun pc =>
     pc.any fun
-      | .assumption l _ => l.startsWith pfx
+      | .assumption l _ _ => l.startsWith pfx
       | _ => false
 
 /-- The reach condition under which `--vcgen wp` keeps a marker whose condition is `true`, when
@@ -163,7 +172,7 @@ def markerGuards : Expression.Expr → Option (List Expression.Expr)
 def markerValidation (obligation : ProofObligation Expression) (pfxs : List String)
     (guarded : List String := []) : ModelValidation :=
   let guards := obligation.assumptions.flatMap fun pc => pc.filterMap fun
-    | .assumption l e =>
+    | .assumption l e _ =>
       if !pfxs.any (l.startsWith ·) then none
       else if guarded.any (l.startsWith ·) then some ((markerGuards e).getD [])
       else some []
@@ -269,6 +278,16 @@ inductive RuntimeBackLink where
       BackLink Expression Command Command)
       (sourceUnit : Target → Option String → List (Stmt Expression Command) := fun _ _ => [])
       (upstreamTarget : Target → Option String → Target := fun target _ => target)
+  /-- The link of a phase that maps the name of the obligation's procedure: symbolic
+      evaluation, which merges the procedures into one obligation procedure.  `build`,
+      `sourceUnit` and `upstreamTarget` are as for `linked`; `rename downstreamTarget
+      procBelow` is the name of the obligation's procedure in the phase's input, passed up
+      in place of `procBelow`. -/
+  | linkedRenaming (build : Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command)
+      (sourceUnit : Target → Option String → List (Stmt Expression Command))
+      (upstreamTarget : Target → Option String → Target)
+      (rename : Target → Option String → Option String)
   | unavailable (phase : String)
 
 /-- The structured body of the procedure named `n`, if the declaration is that procedure
@@ -327,35 +346,156 @@ def Program.sourceUnitFor (input output : Program) (target : Target)
     | none => ([], none)
     | some name => (input.unitOf output name, some name)
 
-/-- Record a phase's input/output programs in its carrier: a linked carrier keeps a
-    non-empty unit the phase supplies, and lifts at the unit
-    `Program.sourceUnitFor input output` picks where the supplied unit is empty. -/
+/-- Record a phase's input/output programs in its carrier.  A linked carrier keeps a
+    non-empty unit the phase supplies; where the supplied unit is empty, it lifts at the
+    unit `Program.sourceUnitFor input output` picks: for a `linked` carrier at the name
+    from below, passed as no name when `output` does not declare it (the name then names no
+    procedure of this phase: a phase downstream generated it); for a `linkedRenaming`
+    carrier at the name its `rename` gives. -/
 def RuntimeBackLink.withPrograms (link : RuntimeBackLink) (input output : Program) :
     RuntimeBackLink :=
   match link with
   | .linked build su upstreamTarget =>
     .linked build (fun t below =>
       let u := su t below
-      if u.isEmpty then (input.sourceUnitFor output t below).1 else u) upstreamTarget
+      if u.isEmpty then (input.sourceUnitFor output t (below.filter output.hasProc)).1 else u)
+      upstreamTarget
+  | .linkedRenaming build su upstreamTarget rename =>
+    .linkedRenaming build (fun t below =>
+      let u := su t below
+      if u.isEmpty then (input.sourceUnitFor output t (rename t below)).1 else u)
+      upstreamTarget rename
   | .unavailable phase => .unavailable phase
 
-/-- Lift the outcome `initial`, produced at the last phase's output, back through the
-    phases' carriers `links` (in execution order): instantiate each deferred builder at the
-    concrete `target`/`π` (from the failed obligation) and compose in reverse; once the
-    outcome is empty, or a phase is unavailable, the result is the empty outcome.  The fold
-    threads the target id: each linked phase is built at its upstream id
-    `upstreamTarget t procName` and at `procName` (where `t` is the id at its output and
-    `procName` the name of the obligation's procedure there) and lifts at its input unit
-    `sourceUnit t procName`, as `composeBackLinks` gives each link its own input unit.  The
-    fold passes `procName` up unchanged while the phases find a unit for it; above a phase
-    with the empty unit it passes no name, since the name then names no procedure the
-    phases above transform. -/
-def composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
-    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
-    (procName : Option String := none) :
-    BackLinkOutcome Expression Command :=
-  (links.reverse.foldl (init := (initial, target, procName))
-      fun (outcome, tgt, procName) runtimeLink =>
+/-- A program indexed for `Program.hasProc` and `Program.unitOf` by lookup (`Decl.unitNamed`). -/
+structure ProgramUnits where
+  /-- The names of the procedures. -/
+  procs : Std.HashSet String
+  /-- The unit of the first structured procedure of each name. -/
+  units : Std.HashMap String (List (Stmt Expression Command))
+
+/-- `acc` with the declaration `d`: its name if it is a procedure, and its unit if it is the
+    first structured procedure of its name. -/
+def ProgramUnits.step (acc : ProgramUnits) : Decl → ProgramUnits
+  | .proc q _ =>
+    { procs := acc.procs.insert q.header.name.1
+      units := match q.body with
+        | .structured b _ =>
+          if acc.units.contains q.header.name.1 then acc.units
+          else acc.units.insert q.header.name.1 (WPObl.procPassive q b)
+        | .cfg _ _ | .abstract => acc.units }
+  | _ => acc
+
+/-- The `ProgramUnits` of a program. -/
+def ProgramUnits.of (p : Program) : ProgramUnits :=
+  p.decls.foldl ProgramUnits.step ⟨{}, {}⟩
+
+/-- The names `ProgramUnits.of` collects over declarations, from an accumulator, are its names
+    and the procedure names of the declarations. -/
+private theorem ProgramUnits.procs_foldl (ds : List Decl) (acc : ProgramUnits) (n : String) :
+    (ds.foldl ProgramUnits.step acc).procs.contains n =
+      (acc.procs.contains n || ({ decls := ds } : Program).hasProc n) := by
+  induction ds generalizing acc with
+  | nil => simp [Program.hasProc]
+  | cons d ds ih =>
+    rw [List.foldl_cons, ih]
+    simp only [Program.hasProc, List.any_cons] at *
+    cases d <;> simp [ProgramUnits.step, Std.HashSet.contains_insert, Bool.or_assoc]
+    grind
+
+/-- The units `ProgramUnits.of` collects over declarations, from an accumulator, are its units,
+    then the unit of the first structured procedure of each name among the declarations. -/
+private theorem ProgramUnits.units_foldl (ds : List Decl) (acc : ProgramUnits) (n : String) :
+    (ds.foldl ProgramUnits.step acc).units[n]? =
+      (acc.units[n]?).or (ds.findSome? (Decl.unitNamed n)) := by
+  induction ds generalizing acc with
+  | nil => simp
+  | cons d ds ih =>
+    rw [List.foldl_cons, ih]
+    cases d <;> simp only [ProgramUnits.step, List.findSome?_cons, Decl.unitNamed]
+    all_goals try rfl
+    rename_i q _
+    split
+    · by_cases hc : q.header.name.name = n
+      · subst hc
+        by_cases hm : acc.units.contains q.header.name.name
+        · obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1
+            (Std.HashMap.isSome_getElem?_iff_mem.2 (Std.HashMap.contains_iff_mem.1 hm))
+          simp [hm, hv]
+        · simp [hm, Std.HashMap.getElem?_eq_none (by simpa using hm)]
+      · by_cases hm : acc.units.contains q.header.name.name <;>
+          simp [hm, hc, Std.HashMap.getElem?_insert]
+    all_goals simp
+
+/-- `Program.sourceUnitFor`'s unit read from the `ProgramUnits` `ins` and `outs` of its input and
+    output programs. -/
+def ProgramUnits.sourceUnit (ins outs : ProgramUnits) (t : Target) (below : Option String) :
+    List (Stmt Expression Command) :=
+  match t with
+  | .declCheck id => id.unit
+  | _ =>
+    match below with
+    | none => []
+    | some name =>
+      if ins.procs.contains name then ins.units.getD name [] else outs.units.getD name []
+
+/-- `RuntimeBackLink.withPrograms` with `Program.hasProc` and `Program.unitOf` read from the
+    `ProgramUnits` of the two programs, computed once for the carrier. -/
+def RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output : Program) :
+    RuntimeBackLink :=
+  let ins := Thunk.mk fun _ => ProgramUnits.of input
+  let outs := Thunk.mk fun _ => ProgramUnits.of output
+  match link with
+  | .linked build su upstreamTarget =>
+    .linked build (fun t below =>
+      let u := su t below
+      if u.isEmpty then
+        ProgramUnits.sourceUnit ins.get outs.get t (below.filter outs.get.procs.contains)
+      else u)
+      upstreamTarget
+  | .linkedRenaming build su upstreamTarget rename =>
+    .linkedRenaming build (fun t below =>
+      let u := su t below
+      if u.isEmpty then ProgramUnits.sourceUnit ins.get outs.get t (rename t below) else u)
+      upstreamTarget rename
+  | .unavailable phase => .unavailable phase
+
+/-- `RuntimeBackLink.withPrograms` is `RuntimeBackLink.withProgramsIndexed`, which the compiler
+    runs in its place. -/
+@[csimp] theorem RuntimeBackLink.withPrograms_eq_indexed :
+    @RuntimeBackLink.withPrograms = @RuntimeBackLink.withProgramsIndexed := by
+  have hp : ∀ p : Program, p.hasProc = (ProgramUnits.of p).procs.contains := fun p =>
+    funext fun n => by simp [ProgramUnits.of, ProgramUnits.procs_foldl, Program.hasProc]
+  have hu : ∀ p n, (ProgramUnits.of p).units.getD n [] =
+      (p.decls.findSome? (Decl.unitNamed n)).getD [] := fun p n => by
+    simp [ProgramUnits.of, Std.HashMap.getD_eq_getD_getElem?, ProgramUnits.units_foldl]
+  funext link input output
+  have hs : ∀ t below, (input.sourceUnitFor output t below).1 =
+      ProgramUnits.sourceUnit (ProgramUnits.of input) (ProgramUnits.of output) t below := by
+    intro t below
+    cases t <;> cases below <;>
+      simp [Program.sourceUnitFor, Program.unitOf, ProgramUnits.sourceUnit, hp, hu]
+  cases link <;> simp only [RuntimeBackLink.withPrograms, RuntimeBackLink.withProgramsIndexed, hs,
+    hp]
+  all_goals rfl
+
+/-- **One step of the reverse composition**, consuming one phase's carrier: the state is the
+    outcome lifted so far, the target id at that level, and the name of the obligation's
+    procedure.  `composeRuntimeBackLinks` is the fold of this step over the carriers in lift
+    order, and `composeRuntimeBackLinksLogged` is the same fold keeping a record per carrier.
+
+    An outcome that is already empty stays empty and the carrier is not consulted; a carrier
+    with no back-link empties it.  A `linked` carrier's link is built at its upstream target
+    `upstreamTarget tgt procName` and lifts at its input unit `sourceUnit tgt procName`, and
+    the procedure name is passed up unchanged unless that unit is empty, in which case the
+    name identifies no procedure above and is dropped.  A `linkedRenaming` carrier passes up
+    the name its `rename` gives. -/
+@[expose] def runtimeComposeStep (π : String → Option Procedure)
+    (st : BackLinkOutcome Expression Command × Target × Option String)
+    (runtimeLink : RuntimeBackLink) :
+    BackLinkOutcome Expression Command × Target × Option String :=
+  match st with
+  | (outcome, tgt, procName) =>
     match outcome with
     | ⟨[], none⟩ => (.empty, tgt, procName)
     | _ =>
@@ -365,7 +505,94 @@ def composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
         let tgt' := upstreamTarget tgt procName
         let unit := sourceUnit tgt procName
         ((build tgt' procName π).lift unit outcome, tgt',
-          if unit.isEmpty then none else procName)).1
+          if unit.isEmpty then none else procName)
+      | .linkedRenaming build sourceUnit upstreamTarget rename =>
+        let tgt' := upstreamTarget tgt procName
+        ((build tgt' procName π).lift (sourceUnit tgt procName) outcome, tgt',
+          rename tgt procName)
+
+/-- Lift the outcome `initial`, produced at the last phase's output, back through the phases'
+    carriers `links` (given in execution order): the fold of `runtimeComposeStep` over them in
+    reverse, which instantiates each deferred builder at the concrete `target`/`π` of the
+    failed obligation, threads the target id and the obligation's procedure name up the
+    pipeline, and lifts each link at its own input unit, as `composeBackLinks` does.  See
+    `runtimeComposeStep` for what one carrier does, the empty-outcome and unavailable-phase
+    cases included. -/
+@[expose] def composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
+    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
+    (procName : Option String := none) :
+    BackLinkOutcome Expression Command :=
+  (links.reverse.foldl (runtimeComposeStep π) (initial, target, procName)).1
+
+/-! ### Per-phase record of what the lift did
+
+`composeRuntimeBackLinks` returns the lifted outcome alone, so a reader cannot tell which
+carrier emptied the chain or which one produced the claim.  `composeRuntimeBackLinksLogged`
+runs the same fold and keeps one `BackLinkPhaseLog` per carrier that lifted.  Its outcome is
+`composeRuntimeBackLinks`'s (`composeRuntimeBackLinksLogged_outcome`), so every soundness
+result stated about that function covers this one's outcome; the log is diagnostic only and
+verification reads none of it. -/
+
+/-- **What the lift did at one carrier.**  The carrier's phase name is recovered from
+    `index` by indexing the caller's own phase list, which the composition does not carry. -/
+structure BackLinkPhaseLog where
+  /-- The carrier's position in lift order: `0` is the carrier of the pipeline's last phase,
+      the first one the lift runs. -/
+  index : Nat
+  /-- The phase of a carrier with no back-link (`RuntimeBackLink.unavailable`), the one case in
+      which the carrier itself holds a name. -/
+  unavailable : Option String
+  /-- Unconfirmed slices of the outcome this carrier received. -/
+  inSlices : Nat
+  /-- Fuel of the claim this carrier received; `none` when it received no claim. -/
+  inClaimFuel : Option Nat
+  /-- Unconfirmed slices of the outcome this carrier produced. -/
+  outSlices : Nat
+  /-- Fuel of the claim this carrier produced; `none` when it produced no claim. -/
+  outClaimFuel : Option Nat
+  /-- The name of the back-link the carrier built (`BackLink.name`), which a link sets to say
+      how it lifted, e.g. that its seed could not apply; `none` for a carrier with no
+      back-link. -/
+  linkName : Option String := none
+  deriving Repr, Inhabited
+
+/-- One logged composition step: the state advances by `runtimeComposeStep`, and a record is
+    kept unless the outcome was already empty, in which case this carrier does nothing.  The
+    records accumulate most recent first, and the index counts the carriers consumed.  The
+    record's link name is that of the back-link the step builds, at the same target and
+    procedure name. -/
+@[expose] def runtimeComposeStepLogged (π : String → Option Procedure)
+    (acc : (BackLinkOutcome Expression Command × Target × Option String) ×
+      Nat × List BackLinkPhaseLog)
+    (runtimeLink : RuntimeBackLink) :
+    (BackLinkOutcome Expression Command × Target × Option String) ×
+      Nat × List BackLinkPhaseLog :=
+  let st' := runtimeComposeStep π acc.1 runtimeLink
+  (st', acc.2.1 + 1,
+    match acc.1.1 with
+    | ⟨[], none⟩ => acc.2.2
+    | incoming =>
+      { index := acc.2.1
+        unavailable := match runtimeLink with | .unavailable p => some p | _ => none
+        inSlices := incoming.slices.length
+        inClaimFuel := incoming.claim.map (·.2)
+        outSlices := st'.1.slices.length
+        outClaimFuel := st'.1.claim.map (·.2)
+        linkName := match runtimeLink with
+          | .linked build _ upstreamTarget | .linkedRenaming build _ upstreamTarget _ =>
+            some (build (upstreamTarget acc.1.2.1 acc.1.2.2) acc.1.2.2 π).name
+          | .unavailable _ => none } :: acc.2.2)
+
+/-- `composeRuntimeBackLinks` with one `BackLinkPhaseLog` per carrier that lifted, in lift
+    order: the records stop at the carrier that produced the empty outcome, since every
+    carrier above it does nothing. -/
+@[expose] def composeRuntimeBackLinksLogged (target : Target) (π : String → Option Procedure)
+    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
+    (procName : Option String := none) :
+    BackLinkOutcome Expression Command × List BackLinkPhaseLog :=
+  let r := links.reverse.foldl (runtimeComposeStepLogged π)
+    ((initial, target, procName), 0, [])
+  (r.1.1, r.2.2.reverse)
 
 /-- A verification pipeline phase: a program transformation, its model
     validation, and its phase contract (empty by default).
@@ -437,8 +664,8 @@ structure PipelinePhase where
         (transform p).run s = (.ok (b, p'), s') →
         f.holds p' := by unproved_contract
 
-/-- A model-preserving pipeline phase: the transform is applied but it
-    cannot introduce spurious models (e.g. it only removes information). -/
+/-- A pipeline phase given by its name, transform and fact contract, with no
+    assertion descriptions. -/
 def modelPreservingPipelinePhase (name : String)
     (t : Program → Transform.CoreTransformM (Bool × Program))
     («requires» establishes preserves : ProgramFactSet := factSet![])
@@ -446,7 +673,6 @@ def modelPreservingPipelinePhase (name : String)
     (origin : Option (Imperative.AssertId Expression → AssertOrigin) := none) : PipelinePhase where
   transform := t
   phase.name := name
-  phase.getValidation _ := .modelPreserving
   phase.origin := origin
   requires := requires
   establishes := establishes
@@ -635,7 +861,8 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
     * `pipelineCtx` — when provided, each phase is wrapped in
       `withRepeatedPhasePure` for telemetry.
     * `keepAllFilesPrefix` — when provided, the program after each phase is
-      written to `{prefix}.{n}.{phaseName}.core.st` (1-indexed). Creates the
+      written to `{prefix}.{n}.{phaseName}.core.st` (numbered from `firstStep + 1`, so a run
+      that continues an earlier one continues its numbering). Creates the
       parent directory if needed.
 
     Also returns the input of each phase that validates models against its input
@@ -660,7 +887,7 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
 def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
-    (keepAllFilesPrefix : Option String := none)
+    (keepAllFilesPrefix : Option String := none) (firstStep : Nat := 0)
     : EIO Transform.Err
         (Program × Transform.CoreTransformState × List RuntimeBackLink × List (Nat × Program)) := do
   -- The input's recorded prefixes may be stale: the caller may have changed the program since
@@ -673,7 +900,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
   let mut current := p
   let mut state := initState
   let mut links : List RuntimeBackLink := []
-  let mut step := 0
+  let mut step := firstStep
   let mut inputs : Array (Nat × Program) := #[]
   let mut unmarked := false
   have : Inhabited (Except Transform.Err (Bool × Program) × Transform.CoreTransformState) :=
@@ -718,16 +945,70 @@ def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
     keepAllFilesPrefix
   pure (program, state, links)
 
-/-- `runTransformsRecording` building no counterexample back-link carrier, without the recorded
-    inputs. -/
+/-- The output program of a run of `phases` on `p` from `initState` and the counterexample
+    back-link carrier of every executed phase, one per phase in order, as
+    `runTransformsWithBackLinks` records them, without its telemetry and files: a pure
+    function, so that a lift computed on first use can run it. It sets whether each phase trusts
+    its input's recorded `$__` prefixes as `runTransformsRecording` does. -/
+def backLinksOf (p : Program) (phases : List PipelinePhase)
+    (initState : Transform.CoreTransformState := .emp) :
+    Except Transform.Err (Program × List RuntimeBackLink) :=
+  (fun (q, _, links) => (q, links.toList)) <$>
+    phases.foldlM (init := (p,
+        { initState with currentProgram := .some p, identPrefixesTrusted := false },
+        (#[] : Array RuntimeBackLink)))
+      fun (current, state, links) pp =>
+        match Transform.runWith current (fun prog => do
+            let (_, next) ← pp.transform prog
+            return next) state with
+        | (.ok next, newState) =>
+          let trusted := pp.maintainsIdentPrefixes &&
+            (state.identPrefixesTrusted || next.identPrefixesCovered)
+          .ok (next, { newState with identPrefixesTrusted := trusted },
+            links.push ((pp.buildBackLink current next).withPrograms current next))
+        | (.error e, _) => .error e
+
+/-- Run a chain of pipeline phases as `runTransformsRecording` does, building no
+    counterexample back-link carrier, and setting whether each phase trusts its input's recorded
+    `$__` prefixes in the same way. It holds no phase's input once the phase has run, so a phase
+    may update its input in place. -/
 def runTransforms (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
-    (keepAllFilesPrefix : Option String := none) :
-    EIO Transform.Err (Program × Transform.CoreTransformState) := do
-  let (program, state, _, _) ← runTransformsRecording false p phases initState pipelineCtx
-    keepAllFilesPrefix
-  pure (program, state)
+    (keepAllFilesPrefix : Option String := none)
+    : EIO Transform.Err (Program × Transform.CoreTransformState) := do
+  let initState := { initState with currentProgram := .some p, identPrefixesTrusted := false }
+  if let some pfx := keepAllFilesPrefix then
+    if let some parent := (System.FilePath.mk pfx).parent then
+      IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
+        (IO.FS.createDirAll parent)
+  let mut current := p
+  let mut state := initState
+  let mut step := 0
+  have : Inhabited (Except Transform.Err Program × Transform.CoreTransformState) :=
+    ⟨(.error default, Transform.CoreTransformState.emp)⟩
+  for pp in phases do
+    let runPhase : Unit → Except Transform.Err Program × Transform.CoreTransformState :=
+      fun () =>
+        Transform.runWith current (fun prog => do
+          let (_, next) ← pp.transform prog
+          return next) state
+    let (result, newState) ← match pipelineCtx with
+      | some pctx => pctx.withRepeatedPhasePure pp.phase.name runPhase
+      | none => pure (runPhase ())
+    match result with
+    | .ok next =>
+      let trusted := pp.maintainsIdentPrefixes &&
+        (state.identPrefixesTrusted || next.identPrefixesCovered)
+      current := next
+      state := { newState with identPrefixesTrusted := trusted }
+      step := step + 1
+      if let some pfx := keepAllFilesPrefix then
+        let path := s!"{pfx}.{step}.{pp.phase.name}.core.st"
+        IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
+          (IO.FS.writeFile path (toString current ++ "\n"))
+    | .error e => throw e
+  pure (current, state)
 
 /-- `phase` turns `p` into `p'`, from transform state `s` to state `s'`. -/
 @[expose] def PipelinePhase.Runs (phase : PipelinePhase)

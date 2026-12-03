@@ -77,11 +77,11 @@ private theorem foldl_addEntry (pc : List (Imperative.PathConditionEntry Express
     ∀ (idx : AssumptionIndex) (k : MetaFreeExpr),
       ((pc.foldl AssumptionIndex.addEntry idx).pos.contains k = true ↔
         idx.pos.contains k = true ∨
-          ∃ label a, Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+          ∃ label a md, Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
             MetaFreeExpr.of a = k) ∧
       ((pc.foldl AssumptionIndex.addEntry idx).neg.contains k = true ↔
         idx.neg.contains k = true ∨
-          ∃ label a, Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+          ∃ label a md, Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
             negArg? (MetaFreeExpr.of a).expr = some k.expr) := by
   induction pc with
   | nil => intro idx k; simp
@@ -89,7 +89,7 @@ private theorem foldl_addEntry (pc : List (Imperative.PathConditionEntry Express
     intro idx ⟨k⟩
     simp only [List.foldl_cons, ih, List.mem_cons]
     cases e with
-    | assumption l a =>
+    | assumption l a md =>
       cases hn : negArg? (MetaFreeExpr.of a).expr <;>
         simp [AssumptionIndex.addEntry, AssumptionIndex.add, hn, or_and_right, exists_or,
           and_assoc, exists_and_left, exists_eq_left, or_assoc, or_left_comm]
@@ -100,20 +100,20 @@ private theorem foldl_addEntry (pc : List (Imperative.PathConditionEntry Express
 theorem assumptionIndex_contains (obligation : Imperative.ProofObligation Expression)
     (k : MetaFreeExpr) :
     ((assumptionIndex obligation).pos.contains k = true ↔
-      ∃ pc ∈ obligation.assumptions, ∃ label a,
-        Imperative.PathConditionEntry.assumption label a ∈ pc ∧ MetaFreeExpr.of a = k) ∧
+      ∃ pc ∈ obligation.assumptions, ∃ label a md,
+        Imperative.PathConditionEntry.assumption label a md ∈ pc ∧ MetaFreeExpr.of a = k) ∧
     ((assumptionIndex obligation).neg.contains k = true ↔
-      ∃ pc ∈ obligation.assumptions, ∃ label a,
-        Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+      ∃ pc ∈ obligation.assumptions, ∃ label a md,
+        Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
           negArg? (MetaFreeExpr.of a).expr = some k.expr) := by
   unfold assumptionIndex
   suffices ∀ (pcs : Imperative.PathConditions Expression) (idx : AssumptionIndex),
       ((pcs.foldl (fun idx pc => pc.foldl AssumptionIndex.addEntry idx) idx).pos.contains k =
-          true ↔ idx.pos.contains k = true ∨ ∃ pc ∈ pcs, ∃ label a,
-            Imperative.PathConditionEntry.assumption label a ∈ pc ∧ MetaFreeExpr.of a = k) ∧
+          true ↔ idx.pos.contains k = true ∨ ∃ pc ∈ pcs, ∃ label a md,
+            Imperative.PathConditionEntry.assumption label a md ∈ pc ∧ MetaFreeExpr.of a = k) ∧
       ((pcs.foldl (fun idx pc => pc.foldl AssumptionIndex.addEntry idx) idx).neg.contains k =
-          true ↔ idx.neg.contains k = true ∨ ∃ pc ∈ pcs, ∃ label a,
-            Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+          true ↔ idx.neg.contains k = true ∨ ∃ pc ∈ pcs, ∃ label a md,
+            Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
               negArg? (MetaFreeExpr.of a).expr = some k.expr) by
     simpa using this obligation.assumptions {}
   intro pcs
@@ -128,8 +128,8 @@ theorem assumptionIndex_contains (obligation : Imperative.ProofObligation Expres
     goal is, up to metadata, one of its assumptions. -/
 theorem goalIsAssumed_iff (obligation : Imperative.ProofObligation Expression) :
     goalIsAssumed (assumptionIndex obligation) obligation = true ↔
-      ∃ pc ∈ obligation.assumptions, ∃ label a,
-        Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+      ∃ pc ∈ obligation.assumptions, ∃ label a md,
+        Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
           Lambda.LExpr.eqModuloMeta obligation.obligation a = true := by
   simp only [goalIsAssumed, (assumptionIndex_contains obligation _).1,
     Lambda.LExpr.eqModuloMeta_iff (T := CoreLParams), MetaFreeExpr.of, MetaFreeExpr.mk.injEq]
@@ -140,8 +140,8 @@ theorem goalIsAssumed_iff (obligation : Imperative.ProofObligation Expression) :
     the negation of the goal. -/
 theorem goalIsRefuted_iff (obligation : Imperative.ProofObligation Expression) :
     goalIsRefuted (assumptionIndex obligation) obligation = true ↔
-      ∃ pc ∈ obligation.assumptions, ∃ label a,
-        Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+      ∃ pc ∈ obligation.assumptions, ∃ label a md,
+        Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
           (isNegationOf a obligation.obligation = true ∨
             isNegationOf obligation.obligation a = true) := by
   have hc := assumptionIndex_contains obligation
@@ -150,10 +150,10 @@ theorem goalIsRefuted_iff (obligation : Imperative.ProofObligation Expression) :
   · rename_i x hx
     rw [(hc _).2, (hc _).1]
     simp only [isNegationOf, decide_eq_true_eq, MetaFreeExpr.of, MetaFreeExpr.mk.injEq] at hx ⊢
-    refine ⟨fun h => h.elim (fun ⟨pc, hpc, l, a, he, h⟩ => ⟨pc, hpc, l, a, he, .inl h⟩)
-      fun ⟨pc, hpc, l, a, he, h⟩ => ⟨pc, hpc, l, a, he, .inr (h ▸ hx)⟩, ?_⟩
-    exact fun ⟨pc, hpc, l, a, he, h⟩ => h.imp (fun h => ⟨pc, hpc, l, a, he, h⟩)
-      fun h => ⟨pc, hpc, l, a, he, (Option.some.inj (hx.symm.trans h)).symm⟩
+    refine ⟨fun h => h.elim (fun ⟨pc, hpc, l, a, md, he, h⟩ => ⟨pc, hpc, l, a, md, he, .inl h⟩)
+      fun ⟨pc, hpc, l, a, md, he, h⟩ => ⟨pc, hpc, l, a, md, he, .inr (h ▸ hx)⟩, ?_⟩
+    exact fun ⟨pc, hpc, l, a, md, he, h⟩ => h.imp (fun h => ⟨pc, hpc, l, a, md, he, h⟩)
+      fun h => ⟨pc, hpc, l, a, md, he, (Option.some.inj (hx.symm.trans h)).symm⟩
   · rename_i hx
     rw [(hc _).2]
     simp only [isNegationOf, decide_eq_true_eq, MetaFreeExpr.of] at hx ⊢
@@ -167,8 +167,8 @@ theorem evaluatorResults_valid_unsat {obligation : Imperative.ProofObligation Ex
     (h : (evaluatorResults obligation checkMode satisfiabilityCheck validityCheck).2 =
       some .unsat) :
     validityCheck = true ∧ (obligation.obligation.isTrue = true ∨
-      ∃ pc ∈ obligation.assumptions, ∃ label a,
-        Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+      ∃ pc ∈ obligation.assumptions, ∃ label a md,
+        Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
           Lambda.LExpr.eqModuloMeta obligation.obligation a = true) := by
   have hr : validityCheck = true ∧ (obligation.obligation.isTrue = true ∨
       goalIsAssumed (assumptionIndex obligation) obligation = true) := by
@@ -185,8 +185,8 @@ theorem evaluatorResults_sat_unsat {obligation : Imperative.ProofObligation Expr
       some .unsat) :
     satisfiabilityCheck = true ∧ (obligation.obligation.isFalse = true ∨
       pathConditionShape obligation = .hasFalseAssumption ∨
-      (obligation.property = .cover ∧ ∃ pc ∈ obligation.assumptions, ∃ label a,
-        Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+      (obligation.property = .cover ∧ ∃ pc ∈ obligation.assumptions, ∃ label a md,
+        Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
           (isNegationOf a obligation.obligation = true ∨
             isNegationOf obligation.obligation a = true))) := by
   have hr : satisfiabilityCheck = true ∧ (obligation.obligation.isFalse = true ∨
@@ -231,11 +231,11 @@ in every store where that path condition holds. -/
 theorem goal_eval_true_of_assumed {F : Expression.Factory}
     {σ : Imperative.SemanticStore Expression} {obligation : Imperative.ProofObligation Expression}
     (hpc : Imperative.PathConditions.Holds F σ obligation.assumptions)
-    (h : ∃ pc ∈ obligation.assumptions, ∃ label a,
-      Imperative.PathConditionEntry.assumption label a ∈ pc ∧
+    (h : ∃ pc ∈ obligation.assumptions, ∃ label a md,
+      Imperative.PathConditionEntry.assumption label a md ∈ pc ∧
         Lambda.LExpr.eqModuloMeta obligation.obligation a = true) :
     Expression.eval F σ obligation.obligation = some (Imperative.HasBool.ttVal F) := by
-  obtain ⟨pc, hpc', label, a, he, hm⟩ := h
+  obtain ⟨pc, hpc', label, a, md, he, hm⟩ := h
   exact (Lambda.LExpr.denoteEval_eqModuloMeta (T := CoreLParams) hm).trans (hpc pc hpc' _ he)
 
 /-- When the evaluator reports a validity check proved (`unsat`), the goal evaluates to `true`
@@ -302,7 +302,7 @@ private theorem eval_not_true {F : Expression.Factory} {σ : SemanticStore Expre
 private def shapeStep : PathConditionShape → PathConditionEntry Expression → PathConditionShape :=
   fun shape entry => match shape, entry with
       | .hasFalseAssumption, _ => .hasFalseAssumption
-      | _, .assumption _ e => if e.isFalse then .hasFalseAssumption else .other
+      | _, .assumption _ e _ => if e.isFalse then .hasFalseAssumption else .other
       | _, .distinct .. => .other
       | shape, .varDecl .. => shape
 
@@ -311,7 +311,7 @@ private def shapeStep : PathConditionShape → PathConditionEntry Expression →
 private theorem shapeStep_fold (pc : List (PathConditionEntry Expression)) : ∀ s,
     pc.foldl shapeStep s = .hasFalseAssumption →
       s = .hasFalseAssumption ∨
-        ∃ l e, PathConditionEntry.assumption l e ∈ pc ∧ e.isFalse = true := by
+        ∃ l e md, PathConditionEntry.assumption l e md ∈ pc ∧ e.isFalse = true := by
   induction pc with
   | nil => intro s h; exact .inl h
   | cons e es ih =>
@@ -321,20 +321,21 @@ private theorem shapeStep_fold (pc : List (PathConditionEntry Expression)) : ∀
 /-- A path condition of shape `hasFalseAssumption` has a literally `false` assumption. -/
 private theorem exists_false_of_shape {obligation : ProofObligation Expression}
     (h : pathConditionShape obligation = .hasFalseAssumption) :
-    ∃ pc ∈ obligation.assumptions, ∃ label e,
-      PathConditionEntry.assumption label e ∈ pc ∧ e.isFalse = true := by
+    ∃ pc ∈ obligation.assumptions, ∃ label e md,
+      PathConditionEntry.assumption label e md ∈ pc ∧ e.isFalse = true := by
   suffices ∀ (pcs : PathConditions Expression) s, pcs.foldl (fun s pc => pc.foldl shapeStep s) s =
-      .hasFalseAssumption → s = .hasFalseAssumption ∨ ∃ pc ∈ pcs, ∃ label e,
-        PathConditionEntry.assumption label e ∈ pc ∧ e.isFalse = true by
+      .hasFalseAssumption → s = .hasFalseAssumption ∨ ∃ pc ∈ pcs, ∃ label e md,
+        PathConditionEntry.assumption label e md ∈ pc ∧ e.isFalse = true by
     simpa using this obligation.assumptions .onlyDefinitions h
   intro pcs
   induction pcs with
   | nil => intro s h; exact .inl h
   | cons pc rest ih =>
     intro s h
-    rcases ih _ h with h' | ⟨pc', hpc', l, e, he, hf⟩
-    · exact (shapeStep_fold pc s h').imp_right fun ⟨l, e, he, hf⟩ => ⟨pc, .head _, l, e, he, hf⟩
-    · exact .inr ⟨pc', .tail _ hpc', l, e, he, hf⟩
+    rcases ih _ h with h' | ⟨pc', hpc', l, e, md, he, hf⟩
+    · exact (shapeStep_fold pc s h').imp_right fun ⟨l, e, md, he, hf⟩ =>
+        ⟨pc, .head _, l, e, md, he, hf⟩
+    · exact .inr ⟨pc', .tail _ hpc', l, e, md, he, hf⟩
 
 /-- A literally `false` Core expression evaluates to `false` in every store. -/
 private theorem eval_of_isFalse {F : Expression.Factory} {σ : SemanticStore Expression}
@@ -356,9 +357,9 @@ theorem evaluatorResults_sat_unsat_sound {obligation : ProofObligation Expressio
     Expression.eval F σ obligation.obligation ≠ some (HasBool.ttVal F) := by
   intro hg
   have htf : (HasBool.ttVal F : Expression.Val) ≠ HasBool.ffVal F := HasBool.ttVal_ne_ffVal F
-  rcases (evaluatorResults_sat_unsat h).2 with hf | hs | ⟨-, pc, hpc', l, a, he, hn | hn⟩
+  rcases (evaluatorResults_sat_unsat h).2 with hf | hs | ⟨-, pc, hpc', l, a, md, he, hn | hn⟩
   · exact htf (Option.some.inj (hg.symm.trans (eval_of_isFalse hf)))
-  · obtain ⟨pc, hpc', l, e, he, hf⟩ := exists_false_of_shape hs
+  · obtain ⟨pc, hpc', l, e, md, he, hf⟩ := exists_false_of_shape hs
     exact htf (Option.some.inj ((hpc pc hpc' _ he).symm.trans (eval_of_isFalse hf)))
   · obtain ⟨m, m', o, x, rfl, ho, hx⟩ := isNegationOf_inv hn
     exact htf (Option.some.inj (hg.symm.trans
@@ -441,14 +442,14 @@ private theorem EvalTrail.goal_facts {t : EvalTrail} (ht : t.Inv)
         List.mem_flatten, List.mem_reverse, beq_iff_eq] <;> constructor
     · rintro ⟨e, ⟨pc, hpc, he⟩, hk⟩
       cases e <;> simp only [entryKeys, reduceCtorEq, Option.some.injEq] at hk
-      exact ⟨pc, hpc, _, _, he, hk⟩
-    · rintro ⟨pc, hpc, l, a, he, rfl⟩
+      exact ⟨pc, hpc, _, _, _, he, hk⟩
+    · rintro ⟨pc, hpc, l, a, md, he, rfl⟩
       exact ⟨_, ⟨pc, hpc, he⟩, by simp [entryKeys]⟩
     · rintro ⟨e, ⟨pc, hpc, he⟩, hk⟩
       cases e <;> simp only [entryKeys, reduceCtorEq, Option.map_eq_some_iff] at hk
       obtain ⟨x, hx, rfl⟩ := hk
-      exact ⟨pc, hpc, _, _, he, hx⟩
-    · rintro ⟨pc, hpc, l, a, he, hn⟩
+      exact ⟨pc, hpc, _, _, _, he, hx⟩
+    · rintro ⟨pc, hpc, l, a, md, he, hn⟩
       exact ⟨_, ⟨pc, hpc, he⟩, by simp [entryKeys, hn]⟩
   refine ⟨(hc _).1, ?_⟩
   simp only [EvalTrail.goalRefuted, goalIsRefuted, (hc _).1, (hc _).2]

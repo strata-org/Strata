@@ -13,6 +13,8 @@ import Strata.DL.Imperative.StmtSemanticsProps
 import Strata.Util.RelationsProps
 import all Strata.Languages.Core.Procedure
 import all Strata.Util.ListMap
+import Strata.Languages.Core.ProcedureProps
+import Strata.Util.ListMapProps
 
 /-! # Core specification properties
 
@@ -22,7 +24,8 @@ procedure-entry environment.
 ## Key results
 
 - `mem_procVerifyInitIdents_of_input`, `mem_procVerifyInitIdents_of_output`, and
-  `mem_procVerifyInitIdents_of_oldInout` identify required procedure-entry slots.
+  `mem_procVerifyInitIdents_of_oldInout` identify required procedure-entry slots, and
+  `procVerifyInitIdents_names` says their names are the procedure's entry scope.
 - `ProcEnvWF.storeDefined`, `ProcEnvWF.inputTyped`, `ProcEnvWF.outputTyped`, and
   `ProcEnvWF.oldInoutTyped` project definedness and typed values from `ProcEnvWF`.
 - `ProcEnvWF.of_sameSignature` — an entry environment carries over to a
@@ -64,6 +67,17 @@ theorem mem_procVerifyInitIdents_of_oldInout {proc : Procedure}
     (CoreIdent.mkOld id.name, ty) ∈ procVerifyInitIdents proc := by
   unfold procVerifyInitIdents
   exact List.mem_append_right _ (List.mem_map_of_mem h)
+
+/-- The names of the variables that must be initialized before the body runs are the
+    procedure's entry scope. -/
+theorem procVerifyInitIdents_names (proc : Procedure) :
+    (procVerifyInitIdents proc).map (·.1) = proc.entryScope := by
+  rw [Procedure.entryScope_eq]
+  simp only [procVerifyInitIdents, List.map_append, ListMap.keys_eq_map_fst, ListMap.toList]
+  congr 1
+  · exact List.map_append
+  · exact List.map_map.trans
+      (List.map_map (g := fun y : CoreIdent => CoreIdent.mkOld y.name) (f := Prod.fst)).symm
 
 /-- Definedness projection: every variable that must be initialized holds
     *some* value. -/

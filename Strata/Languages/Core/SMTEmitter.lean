@@ -118,15 +118,18 @@ def isReportedName (definedNames : Std.HashSet String) (name : String) : Bool :=
     `check-sat`(-assuming) commands for whichever checks are requested, and the
     final-message info string. Assumes `obligationId` is the encoded goal and
     that every symbol it mentions is already declared. The `get-value` ids are
-    the constants a counterexample reports (`isReportedName`). -/
+    the constants a counterexample reports (`isReportedName`). With `omitRegex`, the constants
+    of sort `RegLan` are left out: cvc5 answers a request holding one with an error for the
+    whole request, and the counterexample would lose every value. -/
 def writeCheckSatBlock (obligationId obligationTerm : Term)
     (md : Imperative.MetaData Expression)
     (satisfiabilityCheck validityCheck : Bool)
-    (label : String) (definedNames : Std.HashSet String) :
+    (label : String) (definedNames : Std.HashSet String) (omitRegex : Bool := false) :
     EncoderM (List String) := do
   let estate ← get
   let ids := estate.functions.toList.filterMap fun (uf, id) =>
-    if uf.args.isEmpty && isReportedName definedNames uf.id then some id else none
+    if uf.args.isEmpty && isReportedName definedNames uf.id &&
+        !(omitRegex && uf.out == .regex) then some id else none
 
   let bothChecks := satisfiabilityCheck && validityCheck
 
@@ -711,7 +714,8 @@ def EmitterState.emitObligation
     (md : Imperative.MetaData Core.Expression) (label : String)
     (managedNames definedNames : Std.HashSet String)
     (satisfiabilityCheck validityCheck : Bool)
-    (sliced : Std.HashSet String := {}) : EmitterEncodingM CapturedFile := do
+    (sliced : Std.HashSet String := {}) (omitRegex : Bool := false) :
+    EmitterEncodingM CapturedFile := do
   let declPieces := if sliced.isEmpty then es.declPieces else es.declPiecesWithout sliced
   let assertPieces := es.assertPieces
   -- Prologue: this obligation's sorts and datatypes. They are name-neutral,
@@ -726,7 +730,7 @@ def EmitterState.emitObligation
     -- The goal, then the shared check-sat block.
     let goalEnc ← Encoder.encodeTerm goalTerm
     writeCheckSatBlock goalEnc goalTerm md
-      satisfiabilityCheck validityCheck label definedNames
+      satisfiabilityCheck validityCheck label definedNames omitRegex
   -- The fork: never written back to `es`.
   let ((ids, forkEstate), tailText, _) ←
     recordEncodingToString (tailAct.run es.estate) es.sstate
@@ -759,13 +763,13 @@ def EmitterState.syncAndEmit (es : EmitterState)
     (md : Imperative.MetaData Core.Expression) (label : String)
     (managedNames definedNames : Std.HashSet String)
     (satisfiabilityCheck validityCheck : Bool)
-    (sliced : Std.HashSet String := {}) :
+    (sliced : Std.HashSet String := {}) (omitRegex : Bool := false) :
     IO (EmitterState × Option CapturedFile) := do
   let es ← es.sync factory foldFrames currentCtx
   let ctx := if sliced.isEmpty then ctx else es.withCapturedSorts ctx
   if !pruned && es.usableFor ctx then
     match ← (es.emitObligation ctx goalTerm md label managedNames definedNames
-        satisfiabilityCheck validityCheck sliced).run with
+        satisfiabilityCheck validityCheck sliced omitRegex).run with
     | .ok cf => return (es, some cf)
     | .error _ =>
       -- Re-run through the normal per-obligation encoder. Its discharge result

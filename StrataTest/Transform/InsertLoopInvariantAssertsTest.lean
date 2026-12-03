@@ -418,13 +418,13 @@ private def unknownResult : Result := .unknown (some [])
     was over-approximated, so a sat model must be demoted to unknown. -/
 private def insertObligation : Imperative.ProofObligation Core.Expression :=
   { label := "test_insert", property := .assert,
-    assumptions := [[.assumption "$__insertLoopInvAssume_invariant_loop_0_0" (.true testLoc)]],
+    assumptions := [[.assumption "$__insertLoopInvAssume_invariant_loop_0_0" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
 /-- Obligation with no abstraction labels — models are sound. -/
 private def cleanObligation : Imperative.ProofObligation Core.Expression :=
   { label := "test_clean", property := .assert,
-    assumptions := [[.assumption "precond_x_positive" (.true testLoc)]],
+    assumptions := [[.assumption "precond_x_positive" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
 -- rejects sat when obligation has an inserted invariant assumption

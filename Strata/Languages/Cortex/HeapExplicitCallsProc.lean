@@ -836,7 +836,11 @@ theorem dispatch_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     simp only [UnorderedProgram.overriders, hanc,
       findProcedure_isSome_lowered hrun (implName_ne_heapNew _ m),
       show (Program.unordered Γ').ctx.composites = (Program.unordered Γ).ctx.composites from hc]
-  simp only [UnorderedProgram.dispatch, hov, hst]
+  have hdt : (Program.unordered Γ').ctx.dispatchTargets o m = (Program.unordered Γ).ctx.dispatchTargets o m := by
+    simp only [UnorderedProgram.dispatchTargets, hov, hanc,
+      isSubtype_congr (p := (Program.unordered Γ').ctx) (q := (Program.unordered Γ).ctx) hc,
+      show (Program.unordered Γ').ctx.composites = (Program.unordered Γ).ctx.composites from hc]
+  simp only [UnorderedProgram.dispatch, hdt, hst]
 
 end -- public section
 

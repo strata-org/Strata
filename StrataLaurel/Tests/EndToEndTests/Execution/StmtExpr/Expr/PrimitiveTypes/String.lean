@@ -176,3 +176,63 @@ procedure testStringOrderingNonAsciiInterpretOnly()
   assert(!(b < a))
 };
 #end
+
+
+#eval testLaurelExecution { skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+procedure testStringPrimitivesOK()
+  entry
+  opaque
+{
+  var s: string := "hello";
+  assert($strLength(s) == 5);
+  assert($strAt(s, 1) == "e");
+  assert($strAt(s, 5) == "");
+  assert($strToCode($strAt(s, 0)) == 104);
+  assert($strToCode(s) == -1);
+  assert($strFromCode(104) ^ $strAt(s, 4) == "ho");
+  assert($strFromInt(42) == "42");
+  assert($strFromInt(-1) == "")
+};
+
+procedure testStringLengthKO()
+  entry
+  opaque
+{
+  var s: string := "hello";
+  assert($strLength(s) == 4)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+};
+#end
+
+/-- error: No ExternalBackend support for calling external procedure '$strFromCode' -/
+#guard_msgs in
+#eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipCortexInterpreter := true } <|
+#strata
+program Laurel;
+procedure testStringFromCodeSurrogate()
+  entry
+  opaque
+{
+  var c: int := 55296;
+  assert($strLength($strFromCode(c)) == 1)
+};
+#end
+
+/-! ### A literal outside SMT-LIB's alphabet
+
+A Laurel string is a Core string, an SMT-LIB string, which has no code point at or above U+30000
+(here U+30000 itself, a CJK ideograph), so translation to Core refuses such a literal. -/
+
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#strata
+program Laurel;
+procedure outsideAlphabet()
+  opaque
+{
+  var s: string := "a𰀀b";
+//                 ^^^^^ not-yet-implemented: string literals with a code point at or above U+30000 are not supported: Core's strings are SMT-LIB strings
+  assert(s == s)
+};
+#end

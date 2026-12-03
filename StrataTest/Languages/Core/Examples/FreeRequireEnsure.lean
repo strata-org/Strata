@@ -29,7 +29,8 @@ spec {
 
 procedure ProcCaller (inout g : int, out x : int) {
   call Proc(inout g);
-  // Fails; `g_eq_15` requires of Proc ignored here.
+  // Not proved: the call assumes `g_eq_15` at entry, but `g` is modified, and only the free
+  // postcondition `g_lt_10` constrains it after the call.
   assert [g_eq_15_internal]: (g == 15);
 };
 #end
@@ -47,10 +48,27 @@ Obligation: g_eq_15_internal
 Property: assert
 Result: ❓ unknown
 Model:
-(g@3, 0)
+(g@3, 0) (g@1, 15)
 -/
 #guard_msgs in
 #eval Core.verify freeReqEnsPgm
+
+-- Call elimination assumes `Proc`'s free precondition `g_eq_15` at the call, so the model keeps
+-- `g == 15` at entry. Under `--cel-mode gating`, the replay of `g_eq_15_internal`'s
+-- counterexample does not confirm the failure: the body returns `g == 16`, which breaks the free
+-- postcondition `g_lt_10` that the call assumes, so no run reaches the assertion with the
+-- model's `g`.
+/--
+info: Core.VCGenMode.symbolic: [g_gt_10_internal ✅ pass, g_eq_15_internal ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'g_lt_10', which the counterexample breaks)]
+Core.VCGenMode.wp: [g_gt_10_internal ✅ pass, g_eq_15_internal ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'g_lt_10', which the counterexample breaks)]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for v in [Core.VCGenMode.symbolic, .wp] do
+    let rs ← Core.verify freeReqEnsPgm
+      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating })
+    IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
+      s!"{r.obligation.label} {r.formatOutcome}"}"
 
 end Strata
 end

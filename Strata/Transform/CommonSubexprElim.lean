@@ -45,8 +45,9 @@ open Lambda Imperative
 /-- Prefix used for CSE-generated variable names. -/
 def cseVarPrefix : String := "$__cse."
 
-/-- Whether `name` is a variable this pass invented rather than one the program declares.
-    Counterexamples leave such names out. -/
+/-- Whether `name` starts with the prefix of the variables this pass invents. A program may
+    declare such a name too (the pass then numbers its own past it); counterexamples leave every
+    such name out. -/
 def isCSEGeneratedName (name : String) : Bool :=
   name.startsWith cseVarPrefix
 
@@ -708,9 +709,9 @@ def singlePassFallsBack (body : Statements) : Bool :=
     (Array.replicate g.nodes.size false)
   markedFunction g marked
 
-/-- Deduplicate all procedures in a program. Returns the modified program
-    and whether any changes were made. -/
-def runCSE (p : Program) : Transform.CoreTransformM (Bool × Program) := do
+/-- Deduplicate all procedures in a program, numbering the variables from `startIdx`. Returns
+    the modified program and whether any changes were made. -/
+def runCSE (p : Program) (startIdx : Nat := 0) : Transform.CoreTransformM (Bool × Program) := do
   let (revDecls, _, changed) ← p.decls.foldlM (fun (acc, idx, changed) decl =>
     match decl with
     | .proc proc md =>
@@ -726,15 +727,15 @@ def runCSE (p : Program) : Transform.CoreTransformM (Bool × Program) := do
              common subexpressions can only be eliminated from structured bodies.")
       | .abstract => pure (decl :: acc, idx, changed)
     | other => pure (other :: acc, idx, changed)
-  ) ([], 0, false)
+  ) ([], startIdx, false)
   return (changed, { decls := revDecls.reverse })
 
 /-- `runCSE` on `p` if some expression of `p` has a tree of more than `minTreeSize` nodes
     (`LExpr.sizeCached`, which visits each shared subterm once); otherwise `p` unchanged. -/
-def runCSEAbove (minTreeSize : Nat) (p : Program) :
+def runCSEAbove (minTreeSize : Nat) (p : Program) (startIdx : Nat := 0) :
     Transform.CoreTransformM (Bool × Program) :=
   if p.allExprs (fun e => LExpr.sizeCached e ≤ minTreeSize) then pure (false, p)
-  else runCSE p
+  else runCSE p startIdx
 
 end Core.CSE
 
@@ -751,15 +752,19 @@ def Core.commonSubexprElimPhase (minTreeSize : Option Nat := none) : Core.Pipeli
   -- Naming a shared subexpression replaces it with a variable, which puts no
   -- abstraction in a function position, so `noBetaRedexes` survives the last
   -- phase before the encoder.
-  -- TODO: the variables are numbered from 0 without looking at the program's names, so a
-  -- program name with `cseVarPrefix` can be captured. When the program may use the prefix
-  -- (`Program.identPrefixesFree`), the variables must be generated freshly.
+  -- The variables are numbered from 0 when no name of the program may start with
+  -- `cseVarPrefix`, and otherwise past the program's own (`numberAfter`), so a
+  -- variable never captures a name of the program. The prefix is recorded when the run named a
+  -- subexpression.
   let phase := Core.modelPreservingPipelinePhase "commonSubexprElim"
     (maintainsIdentPrefixes := true)
-    (fun p => Core.Transform.recordIdentPrefixes [Core.CSE.cseVarPrefix] p
-      (match minTreeSize with
-       | none => Core.CSE.runCSE p
-       | some n => Core.CSE.runCSEAbove n p))
+    (fun p => Core.Transform.withClaimedPrefixes "commonSubexprElim" [Core.CSE.cseVarPrefix] p
+      (fun free =>
+        let startIdx := if free then 0 else numberAfter p.internalNames [Core.CSE.cseVarPrefix]
+        match minTreeSize with
+        | none => Core.CSE.runCSE p startIdx
+        | some n => Core.CSE.runCSEAbove n p startIdx)
+      (recorded := fun changed _ => if changed then [Core.CSE.cseVarPrefix] else []))
     -- Abbreviating an expression is only sound if its value cannot change
     -- between the definition and the uses, which is what
     -- `staticSingleAssignment` gives. The abbreviations are prepended to the

@@ -17,12 +17,15 @@ import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.FactoryWF
 public import Strata.Languages.Core.AggregateTypesFactory
 import all Strata.Languages.Core.AggregateTypesFactory
+public import Strata.Languages.Core.Logic.SeparationUsingMapHeap
+import all Strata.Languages.Core.Logic.SeparationUsingMapHeap
 import Strata.DL.Util.BitVec
 import Strata.Util.StringNodupProps
 import all Strata.Util.StringNodup
 -- Lets the kernel compute the names built with `s!"Bv{size}..."`.
 import all Init.Data.Repr
 public import Strata.DL.Str.Ops
+public import Strata.DL.Str.Convert
 public import Strata.DL.Util.SmtStr
 public meta import Strata.DL.Lambda.IntBoolFactory
 ---------------------------------------------------------------------
@@ -36,6 +39,10 @@ def KnownLTys : LTys :=
   [t[bool],
    t[int],
    t[string],
+   .forAll [] .cpString,
+   .forAll [] .u16String,
+   .forAll [] .u8String,
+   .forAll [] .u32String,
    t[regex],
    t[real],
    t[Triggers],
@@ -275,6 +282,238 @@ elab "ExpandBVSafeDivOpFuncDefs" "[" sizes:num,* "]" : command => do
               | inl h => subst h; cbv; grind
               | inr h => subst h; cbv; grind)))
 
+/-! ### The string operations of every carrier other than `smt`
+
+Each carrier `c` other than `Strata.Str.Carrier.smt` has its own Core type (`cpString`,
+`u16String`, `u8String`, `u32String`) and its own copy of SMT-LIB's string operations, each
+evaluated by the shared function of `Strata.Str.StrOf` at `c`, which computes on the packed
+bytes. `StrOpSpecs` lists the operations and `StrCarrierSpecs` the carriers; every definition,
+name list and operator expression below is generated from the two, as the bit-vector operations
+are generated per width. SMT-LIB's own strings keep their hand-written functions (`Str.Length`,
+…). -/
+
+/-- How a string operation's arguments are read and its evaluator applied. -/
+inductive StrEvalKind
+  /-- One string: `unaryOp fn`. -/
+  | unary (fn : Lean.Name)
+  /-- Two strings: `binaryOp fn`. -/
+  | binary (fn : Lean.Name)
+  /-- A string and an integer: `heteroBinaryOp fn`. -/
+  | strInt (fn : Lean.Name)
+  /-- A string and two integers, named `x`, `i` and `n`: `ternaryOp fn`. -/
+  | strIntInt (fn : Lean.Name)
+  /-- Two strings and an integer, named `x`, `y` and `i`: `ternaryOp fn`. -/
+  | strStrInt (fn : Lean.Name)
+  /-- Three strings: `ternaryOp fn`. -/
+  | strStrStr (fn : Lean.Name)
+  /-- An integer, with the carrier as `fn`'s first argument: `unaryOp (fn c)`. -/
+  | ofInt (fn : Lean.Name)
+
+/-- A string operation: its name in the factory (`Length` in `CpStr.Length`), its name in Core's
+    surface syntax (`len` in `cpstr.len`) and its evaluator. -/
+structure StrOpSpec where
+  opName : String
+  surface : String
+  evalKind : StrEvalKind
+
+/-- The string operations of every carrier other than `smt`, in canonical order: the one table
+    their factory functions, their names and their operator expressions are generated from. -/
+def StrOpSpecs : Array StrOpSpec := #[
+  ⟨"Length", "len", .unary ``Strata.Str.StrOf.len⟩,
+  ⟨"Concat", "concat", .binary ``Strata.Str.StrOf.concat⟩,
+  ⟨"Substr", "substr", .strIntInt ``Strata.Str.StrOf.substr⟩,
+  ⟨"At", "at", .strInt ``Strata.Str.StrOf.charAt⟩,
+  ⟨"IndexOf", "indexof", .strStrInt ``Strata.Str.StrOf.indexOf⟩,
+  ⟨"Contains", "contains", .binary ``Strata.Str.StrOf.contains⟩,
+  ⟨"PrefixOf", "prefixof", .binary ``Strata.Str.StrOf.prefixOf⟩,
+  ⟨"SuffixOf", "suffixof", .binary ``Strata.Str.StrOf.suffixOf⟩,
+  ⟨"Replace", "replace", .strStrStr ``Strata.Str.StrOf.replace⟩,
+  ⟨"Lt", "lt", .binary ``Strata.Str.StrOf.lt⟩,
+  ⟨"Le", "le", .binary ``Strata.Str.StrOf.le⟩,
+  ⟨"ToCode", "to_code", .unary ``Strata.Str.StrOf.toCode⟩,
+  ⟨"FromCode", "from_code", .ofInt ``Strata.Str.StrOf.fromCode⟩,
+  ⟨"ToInt", "to_int", .unary ``Strata.Str.StrOf.toInt⟩,
+  ⟨"FromInt", "from_int", .ofInt ``Strata.Str.StrOf.fromInt⟩
+]
+
+/-- A carrier other than `smt`: the carrier, the `LMonoTy` of its strings, the prefix of its
+    factory names (`CpStr`), of its Lean names (`cpStr`) and of its surface names (`cpstr`). -/
+structure StrCarrierSpec where
+  carrier : Lean.Name
+  ty : Lean.Name
+  factoryPrefix : String
+  leanPrefix : String
+  surfacePrefix : String
+
+/-- The carriers other than `smt`, each with its own string type and operations. -/
+def StrCarrierSpecs : Array StrCarrierSpec := #[
+  ⟨``Strata.Str.Carrier.codePoints, ``Lambda.LMonoTy.cpString, "CpStr", "cpStr", "cpstr"⟩,
+  ⟨``Strata.Str.Carrier.units, ``Lambda.LMonoTy.u16String, "U16Str", "u16Str", "u16str"⟩,
+  ⟨``Strata.Str.Carrier.bytes, ``Lambda.LMonoTy.u8String, "U8Str", "u8Str", "u8str"⟩,
+  ⟨``Strata.Str.Carrier.units32, ``Lambda.LMonoTy.u32String, "U32Str", "u32Str", "u32str"⟩
+]
+
+/-- The Lean name of the factory function of operation `op` at carrier `cs`. -/
+def StrCarrierSpec.funcName (cs : StrCarrierSpec) (op : StrOpSpec) : String :=
+  s!"{cs.leanPrefix}{op.opName}Func"
+
+open Lean Elab Command in
+/-- The definition of the factory function of operation `op` at carrier `cs`. -/
+def StrEvalKind.toDefRHS (opName : TSyntax `str) (cs : StrCarrierSpec) :
+    StrEvalKind → CommandElabM (TSyntax `term)
+  | .unary fn =>
+    `(Lambda.unaryOp (InValTy := Strata.Str.StrOf $(mkIdent cs.carrier)) $opName
+        ($(mkIdent fn) (c := $(mkIdent cs.carrier))))
+  | .binary fn =>
+    `(Lambda.binaryOp (InValTy := Strata.Str.StrOf $(mkIdent cs.carrier)) $opName
+        ($(mkIdent fn) (c := $(mkIdent cs.carrier))))
+  | .strInt fn =>
+    `(Lambda.heteroBinaryOp (InValTy1 := Strata.Str.StrOf $(mkIdent cs.carrier)) (InValTy2 := Int)
+        $opName ($(mkIdent fn) (c := $(mkIdent cs.carrier))))
+  | .strIntInt fn =>
+    `(Lambda.ternaryOp (inTy1 := $(mkIdent cs.ty)) (inTy2 := .int) (inTy3 := .int)
+        (names := ("x", "i", "n")) $opName ($(mkIdent fn) (c := $(mkIdent cs.carrier))))
+  | .strStrInt fn =>
+    `(Lambda.ternaryOp (inTy1 := $(mkIdent cs.ty)) (inTy2 := $(mkIdent cs.ty)) (inTy3 := .int)
+        (names := ("x", "y", "i")) $opName ($(mkIdent fn) (c := $(mkIdent cs.carrier))))
+  | .strStrStr fn =>
+    `(Lambda.ternaryOp (inTy1 := $(mkIdent cs.ty)) (inTy2 := $(mkIdent cs.ty))
+        (inTy3 := $(mkIdent cs.ty)) $opName ($(mkIdent fn) (c := $(mkIdent cs.carrier))))
+  | .ofInt fn =>
+    `(Lambda.unaryOp (InValTy := Int) (OutValTy := Strata.Str.StrOf $(mkIdent cs.carrier)) $opName
+        ($(mkIdent fn) $(mkIdent cs.carrier)))
+
+/-! ### Validity predicates and conversions
+
+The validity predicates of `Strata.DL.Str.Predicates` (and the two tests of `Strata.DL.Str.Convert`
+that the checked restrictions of 32-bit units need) are prelude functions at the carriers where
+they say something, SMT-LIB's own included, and the conversions of `Strata.DL.Str.Convert` are
+prelude functions from one carrier to another. `StrExtraSpecs` lists both; `ExpandStrExtraFuncDefs`,
+`ExpandStrExtraFuncNames` and `DefStrOpFuncExprs` are generated from it. A conversion with a
+precondition (a checked restriction, strict UTF-8, `surrogateescape` encoding) states it as the
+predicate of its argument, and its evaluator folds only on arguments that satisfy it. -/
+
+/-- SMT-LIB's strings, as a carrier of the predicates. -/
+def StrSmtSpec : StrCarrierSpec :=
+  ⟨``Strata.Str.Carrier.smt, ``Lambda.LMonoTy.string, "Str", "str", "str"⟩
+
+/-- The carrier spec whose Lean prefix is `p`. -/
+def strCarrierSpec! (p : String) : StrCarrierSpec :=
+  ((#[StrSmtSpec] ++ StrCarrierSpecs).find? (·.leanPrefix == p)).getD StrSmtSpec
+
+/-- What an extra string function is: a predicate (a list function to `Bool`), or a conversion
+    (a function from the strings of its carrier to those of `dst`, with the predicate of its
+    precondition, as the `opName` of a `.pred` at the same carrier, if it has one). -/
+inductive StrExtraKind
+  | pred (fn : Lean.Name)
+  | conv (fn : Lean.Name) (dst : String) (pre : Option (String × Lean.Name))
+
+/-- An extra string function: its carrier's Lean prefix, its name in the factory (`Scalar` in
+    `CpStr.Scalar`), its surface name (`scalar` in `cpstr.scalar`) and its kind. -/
+structure StrExtraSpec where
+  carrier : String
+  opName : String
+  surface : String
+  kind : StrExtraKind
+
+/-- The validity predicates at each carrier where they say something, then the conversions. -/
+def StrExtraSpecs : Array StrExtraSpec :=
+  let preds : List (String × String × Lean.Name × List String) := [
+    ("Scalar", "scalar", ``Strata.Str.scalar, ["str", "cpStr", "u32Str"]),
+    ("InSmt", "in_smt", ``Strata.Str.inSmt, ["cpStr", "u32Str"]),
+    ("EscOnly", "esc_only", ``Strata.Str.escOnly, ["cpStr"]),
+    ("Ascii", "ascii", ``Strata.Str.ascii, ["str", "cpStr", "u16Str", "u8Str", "u32Str"]),
+    ("Latin1", "latin1", ``Strata.Str.latin1, ["str", "cpStr", "u16Str", "u32Str"]),
+    ("NoAstralHigh", "no_astral_high", ``Strata.Str.noAstralHigh, ["str", "cpStr", "u16Str"]),
+    ("NoPairing", "no_pairing", ``Strata.Str.noPairing, ["str", "cpStr"]),
+    ("WfUtf16", "wf_utf16", ``Strata.Str.wfUtf16, ["u16Str"]),
+    ("WfUtf8", "wf_utf8", ``Strata.Str.wfUtf8, ["u8Str"]),
+    ("WfUtf8Pass", "wf_utf8_pass", ``Strata.Str.wfUtf8Pass, ["u8Str"]),
+    ("FitsU16", "fits_u16", ``Strata.Str.fitsUnits, ["u32Str"]),
+    ("FitsCp", "fits_cp", ``Strata.Str.fitsCodePoints, ["u32Str"])]
+  let predSpecs := preds.flatMap fun (op, surf, fn, cs) => cs.map fun c => ⟨c, op, surf, .pred fn⟩
+  let convs : List StrExtraSpec := [
+    ⟨"str", "WidenCp", "widen_cp", .conv ``Strata.Str.StrOf.smtToCp "cpStr" none⟩,
+    ⟨"u8Str", "WidenU16", "widen_u16", .conv ``Strata.Str.StrOf.bytesToUnits "u16Str" none⟩,
+    ⟨"u16Str", "WidenU32", "widen_u32", .conv ``Strata.Str.StrOf.unitsToUnits32 "u32Str" none⟩,
+    ⟨"cpStr", "WidenU32", "widen_u32", .conv ``Strata.Str.StrOf.cpToUnits32 "u32Str" none⟩,
+    ⟨"cpStr", "CastSmt", "cast_smt",
+      .conv ``Strata.Str.StrOf.cpToSmt "str" (some ("InSmt", ``Strata.Str.inSmt))⟩,
+    ⟨"u16Str", "CastU8", "cast_u8",
+      .conv ``Strata.Str.StrOf.unitsToBytes "u8Str" (some ("Latin1", ``Strata.Str.latin1))⟩,
+    ⟨"u32Str", "CastU16", "cast_u16",
+      .conv ``Strata.Str.StrOf.units32ToUnits "u16Str" (some ("FitsU16", ``Strata.Str.fitsUnits))⟩,
+    ⟨"u32Str", "CastCp", "cast_cp",
+      .conv ``Strata.Str.StrOf.units32ToCp "cpStr" (some ("FitsCp", ``Strata.Str.fitsCodePoints))⟩,
+    ⟨"cpStr", "EncodeUtf16", "encode_utf16", .conv ``Strata.Str.StrOf.encodeUtf16 "u16Str" none⟩,
+    ⟨"u16Str", "DecodeUtf16", "decode_utf16", .conv ``Strata.Str.StrOf.decodeUtf16 "cpStr" none⟩,
+    ⟨"cpStr", "EncodeUtf8", "encode_utf8",
+      .conv ``Strata.Str.StrOf.encodeUtf8 "u8Str" (some ("Scalar", ``Strata.Str.scalar))⟩,
+    ⟨"cpStr", "EncodeUtf8Pass", "encode_utf8_pass",
+      .conv ``Strata.Str.StrOf.encodeUtf8 "u8Str" none⟩,
+    ⟨"cpStr", "EncodeUtf8Esc", "encode_utf8_esc",
+      .conv ``Strata.Str.StrOf.encodeUtf8Esc "u8Str" (some ("EscOnly", ``Strata.Str.escOnly))⟩,
+    ⟨"u8Str", "DecodeUtf8", "decode_utf8",
+      .conv ``Strata.Str.StrOf.decodeUtf8 "cpStr" (some ("WfUtf8", ``Strata.Str.wfUtf8))⟩,
+    ⟨"u8Str", "DecodeUtf8Pass", "decode_utf8_pass",
+      .conv ``Strata.Str.StrOf.decodeUtf8Pass "cpStr"
+        (some ("WfUtf8Pass", ``Strata.Str.wfUtf8Pass))⟩,
+    ⟨"u8Str", "DecodeUtf8Esc", "decode_utf8_esc",
+      .conv ``Strata.Str.StrOf.decodeUtf8Esc "cpStr" none⟩]
+  (predSpecs ++ convs).toArray
+
+/-- The Lean name of the factory function of `spec`. -/
+def StrExtraSpec.funcName (spec : StrExtraSpec) : String := s!"{spec.carrier}{spec.opName}Func"
+
+/-- The factory name of `spec`. -/
+def StrExtraSpec.factoryName (spec : StrExtraSpec) : String :=
+  s!"{(strCarrierSpec! spec.carrier).factoryPrefix}.{spec.opName}"
+
+open Lean Elab Command in
+/-- Define the factory function of every predicate and conversion of `StrExtraSpecs`:
+    `cpStrScalarFunc` is `CpStr.Scalar`, `cpStrEncodeUtf8Func` is `CpStr.EncodeUtf8`, and so
+    on. -/
+elab "ExpandStrExtraFuncDefs" : command => do
+  for spec in StrExtraSpecs do
+    let cs := strCarrierSpec! spec.carrier
+    let funcName := mkIdent (.str .anonymous spec.funcName)
+    let opName := Syntax.mkStrLit spec.factoryName
+    let src := mkIdent cs.carrier
+    match spec.kind with
+    | .pred fn =>
+      elabCommand (← `(def $funcName : Lambda.WFLFunc CoreLParams :=
+        Lambda.unaryOp (InValTy := Strata.Str.StrOf $src) $opName
+          (fun s => $(mkIdent fn) (Strata.Str.StrOf.val s))))
+    | .conv fn dst none =>
+      let dst := mkIdent (strCarrierSpec! dst).carrier
+      elabCommand (← `(def $funcName : Lambda.WFLFunc CoreLParams :=
+        Lambda.unaryOp (InValTy := Strata.Str.StrOf $src) (OutValTy := Strata.Str.StrOf $dst)
+          $opName $(mkIdent fn)))
+    | .conv fn dst (some (preOp, preFn)) =>
+      let dst := mkIdent (strCarrierSpec! dst).carrier
+      let preFunc := mkIdent (.str .anonymous s!"{spec.carrier}{preOp}Func")
+      let xParam := Syntax.mkStrLit Lambda.unaryParamName
+      elabCommand (← `(def $funcName : Lambda.WFLFunc CoreLParams :=
+        Lambda.unaryOp (InValTy := Strata.Str.StrOf $src) (OutValTy := Strata.Str.StrOf $dst)
+          $opName $(mkIdent fn)
+          (guard := fun s => $(mkIdent preFn) (Strata.Str.StrOf.val s))
+          (preconditions := [⟨.app default ($preFunc).func.opExpr
+            (.fvar default $xParam (some $(mkIdent cs.ty))), default⟩])
+          (h_precond := by
+            intro p hp; simp at hp; subst hp
+            cbv; grind)))
+
+open Lean Elab Command in
+/-- Define the factory function of every operation of `StrOpSpecs` at every carrier of
+    `StrCarrierSpecs`: `cpStrLengthFunc` is `CpStr.Length`, and so on. -/
+elab "ExpandStrOpFuncDefs" : command => do
+  for cs in StrCarrierSpecs do
+    for spec in StrOpSpecs do
+      let funcName := mkIdent (.str .anonymous (cs.funcName spec))
+      let opName := Syntax.mkStrLit s!"{cs.factoryPrefix}.{spec.opName}"
+      let rhs ← spec.evalKind.toDefRHS opName cs
+      elabCommand (← `(def $funcName : Lambda.WFLFunc CoreLParams := $rhs))
+
 end -- public meta section
 
 public section
@@ -389,26 +628,11 @@ def strFromIntFunc : WFLFunc CoreLParams :=
 def strToIntFunc : WFLFunc CoreLParams :=
   unaryOp "Str.ToInt" (Strata.Str.StrOf.toInt (c := .smt))
 
-/-- The name of `strOutsideAlphabetFunc`; the `$` marks it as internal. -/
-@[expose] def strOutsideAlphabetName : String := "$Str.OutsideAlphabet"
+-- The operations of the other carriers: `CpStr.Length`, …, `U32Str.FromInt` (`StrOpSpecs`).
+ExpandStrOpFuncDefs
 
-/-- **Internal, not a string operation.** `$Str.OutsideAlphabet(cps)` stands for a string
-    literal whose code points `cps` are not all in SMT-LIB's string alphabet (one is at or above
-    `0x30000`), which no `SmtStr` holds. The translations of Core, Laurel and Cortex write such a
-    literal as this function applied to its code points. It has no evaluator, body or axioms, so
-    nothing is concluded about it outside the solver, and the SMT encoder always refuses it:
-    every obligation whose query contains it gets an encoding error, as it would if the literal
-    reached the solver, and the program's other obligations get their verdicts. -/
-def strOutsideAlphabetFunc : WFLFunc CoreLParams :=
-  unaryFuncUneval strOutsideAlphabetName mty[Sequence int] mty[string]
-
-/-- The Core expression of the string literal `s`: a string constant when `s` is in SMT-LIB's
-    alphabet, `$Str.OutsideAlphabet` applied to its code points otherwise. -/
-def strLitExpr (m : ExpressionMetadata) (s : String) : Expression.Expr :=
-  match Strata.SmtStr.ofString? s with
-  | some v => .const m (.strConst v)
-  | none => .app m (.op m ⟨strOutsideAlphabetName, ()⟩ none)
-      (.const m (.sequenceConst .int (s.toList.map fun c => .intConst c.toNat).toArray))
+-- The validity predicates and the conversions (`StrExtraSpecs`).
+ExpandStrExtraFuncDefs
 
 def reAllCharFunc : WFLFunc CoreLParams :=
   nullaryUneval "Re.AllChar" mty[regex]
@@ -486,6 +710,28 @@ macro "ExpandBVSafeOpFuncNames" "[" sizes:num,* "]" : term => do
       let name := s!"bv{s}" ++ spec.opName ++ "Func"
       allOps := allOps.push (mkIdent (.str (.str .anonymous "Core") name))
   `([$(allOps),*])
+
+open Lean in
+/-- The factory functions `ExpandStrOpFuncDefs` defines at the carrier whose Lean prefix is `p`
+    (`cpStr`, `u16Str`, `u8Str` or `u32Str`). -/
+macro "ExpandStrOpFuncNamesAt" p:ident : term => do
+  let some cs := StrCarrierSpecs.find? (·.leanPrefix == p.getId.eraseMacroScopes.toString)
+    | Macro.throwError s!"no string carrier has the prefix {p.getId}"
+  let ops := StrOpSpecs.map fun spec => mkIdent (.str (.str .anonymous "Core") (cs.funcName spec))
+  `([$(ops),*])
+
+open Lean in
+/-- The factory functions `ExpandStrExtraFuncDefs` defines. -/
+macro "ExpandStrExtraFuncNames" : term => do
+  let ops := StrExtraSpecs.map fun spec => mkIdent (.str (.str .anonymous "Core") spec.funcName)
+  `([$(ops),*])
+
+open Lean in
+/-- The factory functions `ExpandStrOpFuncDefs` defines, carrier by carrier, then those
+    `ExpandStrExtraFuncDefs` defines. -/
+macro "ExpandStrOpFuncNames" : term =>
+  `(ExpandStrOpFuncNamesAt cpStr ++ ExpandStrOpFuncNamesAt u16Str ++ ExpandStrOpFuncNamesAt u8Str ++
+      ExpandStrOpFuncNamesAt u32Str ++ ExpandStrExtraFuncNames)
 
 open Lean in
 macro "ExpandBVSafeDivOpFuncNames" "[" sizes:num,* "]" : term => do
@@ -609,7 +855,6 @@ def WFFactoryArray : Array (Lambda.WFLFunc CoreLParams) := #[
   strFromCodeFunc,
   strFromIntFunc,
   strToIntFunc,
-  strOutsideAlphabetFunc,
   reAllFunc,
   reAllCharFunc,
   reRangeFunc,
@@ -625,6 +870,9 @@ def WFFactoryArray : Array (Lambda.WFLFunc CoreLParams) := #[
   mapConstFunc,
   mapSelectFunc,
   mapUpdateFunc,
+  mapSplitFunc,
+  mapSepConjFunc,
+  mapSepImpFunc,
 
   setEmptyFunc,
   setContainsFunc,
@@ -686,6 +934,7 @@ def WFFactoryArray : Array (Lambda.WFLFunc CoreLParams) := #[
 ] ++ (ExpandBVOpFuncNames [1,8,16,32,64,128])
   ++ (ExpandBVSafeOpFuncNames [1,8,16,32,64,128])
   ++ (ExpandBVSafeDivOpFuncNames [1,8,16,32,64,128])
+  ++ ExpandStrOpFuncNames
 
 /-- The function names in the mapped factory array are pairwise distinct. The
     array is first rewritten into plain lists, so the kernel does not evaluate
@@ -717,6 +966,12 @@ def FactoryFuncNames : List String :=
 /-- Decidable predicate: is `s` the name of a built-in factory function? -/
 def isNameInFactory (s : String) : Bool := s ∈ FactoryFuncNames
 
+/-- The names of the validity predicates and the conversions (`StrExtraSpecs`: `Str.Scalar`,
+    `CpStr.CastSmt`, …). None has an SMT encoding yet, including those over SMT-LIB's own strings
+    (`Str.Scalar`, `Str.Ascii`, …), so the SMT encoder refuses them. -/
+def strExtraFuncNames : List String :=
+  (ExpandStrExtraFuncNames : List (WFLFunc CoreLParams)).map (·.func.name.name)
+
 /-! ### Membership lemmas for specific built-in ops
 
 Used by transforms (e.g. `LoopElim`) that synthesize references to standard
@@ -733,7 +988,7 @@ private theorem isNameInFactory_of_mem (f : WFLFunc CoreLParams)
 local macro "factory_mem" : tactic => `(tactic| (
   simp only [WFFactoryArray, ← Array.mem_toList_iff, Array.toList_appendList]
   refine List.mem_append_left _ (List.mem_append_left _
-    (List.mem_append_left _ ?_))
+    (List.mem_append_left _ (List.mem_append_left _ ?_)))
   simp only [List.mem_cons, true_or, or_true]))
 
 /-- `Bool.Not` is the name of a built-in factory function. -/
@@ -769,6 +1024,20 @@ elab "DefBVSafeOpFuncExprs" "[" sizes:num,* "]" : command => do
       elabCommand (← `(def $opName : Expression.Expr := ($funcName).opExpr))
 
 open Lean Elab Command in
+/-- Define the operator expression of every function `ExpandStrOpFuncDefs` and
+    `ExpandStrExtraFuncDefs` define: `cpStrLengthOp` is `cpStrLengthFunc.opExpr`, and so on. -/
+elab "DefStrOpFuncExprs" : command => do
+  for cs in StrCarrierSpecs do
+    for spec in StrOpSpecs do
+      let opName := mkIdent (.str .anonymous s!"{cs.leanPrefix}{spec.opName}Op")
+      let funcName := mkIdent (.str (.str .anonymous "Core") (cs.funcName spec))
+      elabCommand (← `(def $opName : Expression.Expr := ($funcName).opExpr))
+  for spec in StrExtraSpecs do
+    let opName := mkIdent (.str .anonymous s!"{spec.carrier}{spec.opName}Op")
+    let funcName := mkIdent (.str (.str .anonymous "Core") spec.funcName)
+    elabCommand (← `(def $opName : Expression.Expr := ($funcName).opExpr))
+
+open Lean Elab Command in
 elab "DefBVSafeDivOpFuncExprs" "[" sizes:num,* "]" : command => do
   for size in sizes.getElems do
     let s := size.getNat.repr
@@ -787,6 +1056,7 @@ instance : Inhabited CoreLParams.Metadata where
 DefBVOpFuncExprs [1, 8, 16, 32, 64, 128]
 DefBVSafeOpFuncExprs [1, 8, 16, 32, 64, 128]
 DefBVSafeDivOpFuncExprs [1, 8, 16, 32, 64, 128]
+DefStrOpFuncExprs
 
 /-- The three Bv↔Int cast operators, as width-parameterized `opExpr`s.
 
@@ -883,6 +1153,9 @@ def reNoneOp : Expression.Expr := reNoneFunc.opExpr
 def mapConstOp : Expression.Expr := mapConstFunc.opExpr
 def mapSelectOp : Expression.Expr := mapSelectFunc.opExpr
 def mapUpdateOp : Expression.Expr := mapUpdateFunc.opExpr
+def mapSplitOp : Expression.Expr := mapSplitFunc.opExpr
+def mapSepConjOp : Expression.Expr := mapSepConjFunc.opExpr
+def mapSepImpOp : Expression.Expr := mapSepImpFunc.opExpr
 /-- `Set.empty` takes no value arguments, so its element type cannot be inferred from a
     call site. Pass `elemTy` to annotate the op with the concrete `Set τ`; without it the
     type variable reaches the SMT encoder unresolved. Mirrors `seqEmptyOp`. -/

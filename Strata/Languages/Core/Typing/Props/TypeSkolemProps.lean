@@ -308,7 +308,9 @@ private theorem procCollect_renameTypeArgs {β : Type} (fe : Expression.Expr →
     congr 2
     funext lb
     cases lb.2.transfer <;>
-      simp only [hfe, List.map_nil, Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
+      simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
+        Imperative.DetTransferCmd.mapGuard_finish, hfe, List.map_nil,
+        Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
 
 /-- Mapping over the type annotations of a statement list keeps the types it declares. -/
 private theorem mapStmtsTys_localTypeDecls (f : LMonoTy → LMonoTy) (ss : List Statement) :
@@ -432,8 +434,8 @@ private theorem isAllowedName_of_prefix_a {n : String} (h : "a".toList <+: n.toL
   obtain ⟨rest, hrest⟩ := h
   rw [isAllowedName_eq_toList]
   simp only [← hrest]
-  simp [reservedNamePrefixes, genTyPrefix, skolemPrefix, elimTyPrefix, precondTyVarPrefix,
-    callTyVarPrefix, List.isPrefixOf]
+  simp [reservedNamePrefixes, genTyPrefix, skolemPrefix, elimTyPrefix, callTyVarPrefix,
+    List.isPrefixOf]
 
 /-- `List.lookup` finds every first component of the list. -/
 private theorem lookup_isSome_of_mem {ren : List (String × String)} {a : String}

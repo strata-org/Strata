@@ -1,0 +1,42 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+import all Strata.Languages.Cortex.Pipeline
+
+/-!
+# The Cortex routes to Core
+
+These checks pin the exact pass sequence of each `HeapRoute`, including pass order and the
+shared prefix and suffix.
+-/
+
+namespace Cortex.HeapRoutesTest
+
+open Cortex
+
+example : routeLoweringPasses .monolithic =
+    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: sharedCompositePasses ++
+      [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, LowerDynamic.pass, Ordering.pass,
+        CopyAssignedInputs.pass] := by
+  rfl
+
+example : routeLoweringPasses .perField =
+    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: sharedCompositePasses ++
+      [LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
+        HeapExplicit.dropComposites, Ordering.pass, CopyAssignedInputs.pass] := by
+  rfl
+
+example : routeLoweringPasses .heapApi =
+    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: [LowerCompositesRef.pass,
+      ExposeRef.pass, HeapExplicit.pass, HeapExplicit.dropComposites, LowerGlobals.pass,
+      LowerCTE.pass, LowerDynamic.pass, Ordering.pass, CopyAssignedInputs.pass] := by
+  rfl
+
+example : passes = Cleanup.pass :: routeLoweringPasses .monolithic := by
+  rfl
+
+end Cortex.HeapRoutesTest

@@ -32,6 +32,10 @@ structure CompositeDecl where
   name : TypeName
   extending : List TypeName
   fields : List FieldDecl
+  /-- The composite's dispatch table: an entry `(called, target)` makes a virtual call that names procedure `called`
+  run `target` on an object of the composite, or of a subtype without a nearer entry for the call
+  (`UnorderedProgram.dispatchTargets`). -/
+  selects : List (ProcName × ProcName) := []
 
 /-- The type `Array elem` of the arrays whose elements have type `elem`. It is built in: a
 program uses it for any element type, an array type included, without declaring it. The
@@ -55,7 +59,7 @@ structure ConstrainedDecl where
 structure FieldRef where
   owner : TypeName
   field : FieldName
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited, Hashable
 
 inductive CastMode where
   | check
@@ -148,8 +152,9 @@ structure Procedure where
   /-- Whether the procedure models code that Strata does not see, such as a library method:
   its contract is a model of that code. The lowering to Core marks every call to it
   (`Core.externalAssumePrefix`), so a counterexample through the call is not reported as a
-  failure. A procedure that is not external, such as a primitive of the API, means exactly its
-  contract, with or without a body. -/
+  failure, and leaves out its body, which is a model too: only a consumer that runs the program,
+  such as the interpreter, uses it. A procedure that is not external, such as a primitive of the
+  API, means exactly its contract, with or without a body. -/
   external : Bool := false
   ensures : List Postcondition := []
   /-- The globals the procedure may write, as Core's `spec.modifies`: every global when absent,
@@ -233,15 +238,28 @@ where
       (p.findProcedure? (implName c.name method)).isSome
   (ds.map (·.name)).mergeSort fun a b => (p.ancestors a).length ≥ (p.ancestors b).length
 
+/-- The procedures a virtual call of `owner`'s `method` may run, each with the composite whose objects run it, in the
+order dispatch tries them: the call's entries in the composites' dispatch tables, those of composites with more
+ancestors first, in declaration order among equals; then those of the overriders (`overriders`) that are not one of a
+tabled composite, whose entry takes their objects. -/
+@[expose] def UnorderedProgram.dispatchTargets (p : UnorderedProgram) (owner : TypeName) (method : String) :
+    List (TypeName × ProcName) :=
+  let tabled := (p.composites.filterMap fun c => (c.selects.lookup (implName owner method)).map (c.name, ·)).mergeSort
+    fun a b => (p.ancestors a.1).length ≥ (p.ancestors b.1).length
+  let named := (p.overriders owner method).filter fun d => !tabled.any fun (t, _) => p.isSubtype d t
+  tabled ++ named.map fun d => (d, implName d method)
+
+/-- The procedure a virtual call of `owner`'s `method` runs on an object of type `dyn`: the first of `dispatchTargets`
+whose composite `dyn` is one of, else `owner`'s. -/
 @[expose] def UnorderedProgram.dispatch (p : UnorderedProgram) (owner : TypeName) (method : String)
     (dyn : Lambda.LMonoTy) : ProcName :=
-  match (p.overriders owner method).find? fun d => p.isSubtypeTy dyn (.tcons d []) with
-  | some d => implName d method
+  match (p.dispatchTargets owner method).find? fun (d, _) => p.isSubtypeTy dyn (.tcons d []) with
+  | some (_, target) => target
   | none => implName owner method
 
 @[expose] def UnorderedProgram.virtualTargets (p : UnorderedProgram) (owner : TypeName) (method : String) :
     List ProcName :=
-  implName owner method :: (p.overriders owner method).map (implName · method)
+  implName owner method :: (p.dispatchTargets owner method).map (·.2)
 
 @[expose] def IRCmd.callees (p : UnorderedProgram) : IRCmd → List ProcName
   | .call _ q _ _ => [q]

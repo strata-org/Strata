@@ -113,8 +113,10 @@ wrapped value of its plain operator. -/
 Each preconditioned function of `Core.Factory` is classified. A safe operator is encoded as
 its plain operator, which is a fixed-value SMT-LIB operator exactly where Core gives it that
 value. A `Sequence` operation is not a fixed-value operator: it is encoded as a declared
-function, which its axioms constrain only inside its precondition. A new preconditioned
-function fails the first check until it is classified here. -/
+function, which its axioms constrain only inside its precondition. A conversion of strings with a
+precondition (`CpStr.CastSmt`, `CpStr.EncodeUtf8`, …) has a string type the encoder refuses until
+it encodes the carriers other than SMT-LIB's (stage 3), so it is no built-in operator either. A
+new preconditioned function fails the first check until it is classified here. -/
 
 /-- How the encoder treats a preconditioned function. -/
 private inductive PrecondEncoding where
@@ -122,6 +124,8 @@ private inductive PrecondEncoding where
   | plain (name : String)
   /-- As a declared function, not a fixed-value operator. -/
   | declared
+  /-- Not at all: a string type of its argument or result has no SMT encoding yet. -/
+  | refusedString
 
 private def bvSafePlain : List (String × String) :=
   [("SafeAdd", "Add"), ("SafeSub", "Sub"), ("SafeMul", "Mul"), ("SafeNeg", "Neg"),
@@ -140,6 +144,7 @@ private def classify (name : String) : Option PrecondEncoding :=
   | ["Int", op] => (intSafePlain.lookup op).map fun p => .plain s!"Int.{p}"
   | [w, op] =>
     if w.startsWith "Bv" then (bvSafePlain.lookup op).map fun p => .plain s!"{w}.{p}"
+    else if ["CpStr", "U16Str", "U8Str", "U32Str"].contains w then some .refusedString
     else none
   | _ => none
 
@@ -176,14 +181,14 @@ private def encodesAsClassified (f : LFunc CoreLParams) : Bool :=
     match encodeApp f.name.name args ty, encodeApp p args ty with
     | some t, some t' => t == t'
     | _, _ => false
-  | some .declared => (encodeApp f.name.name args ty).isNone
+  | some .declared | some .refusedString => (encodeApp f.name.name args ty).isNone
   | none => false
 
 /-- info: [] -/
 #guard_msgs in
 #eval (precondFuncs.filter (!encodesAsClassified ·)).map (·.name.name)
 
-#guard precondFuncs.length == 68
+#guard precondFuncs.length == 76
 
 end Core.SafeOpSemanticsTests
 

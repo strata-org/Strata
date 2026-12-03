@@ -27,6 +27,10 @@ query, for the proof of `prepareTerms_WF` in `Strata.DL.SMT.Lean.QueryCorrect`:
 - `neededFunctions_closed`: the functions the search of `neededFunctions` finds include every one
   that a root, an axiom or the body of a found definition applies.
 
+One fact is about the size bound (`withinPreparedNodes`) instead: `anySort_eq_collectSort`, the
+check with which the bound looks into a sort for an array sort sees the sorts that `collectSort`
+collects for it.
+
 The typing lemmas they serve are in `Strata.DL.SMT.DenoteTypedProps` (`typeCheck_restrict`: a term
 keeps its typing against fewer functions and declared sorts when every function it applies and
 every sort it uses is kept) and `Strata.DL.SMT.DenoteTypedSMTQuery` (`IFsWF_filter`: a
@@ -163,6 +167,70 @@ private theorem foldl_collectSort_spec {β : Type} (f : β → TermType) (l : Li
     (fun _ _ _ hx hxy c hc => hxy c (hx c hc)) (fun acc v => collectSort acc (f v)) l
     (fun v _ acc' => collectSort_spec acc' (f v)) a
 
+/-- Whether some sort of `acc`, with `ty` added unless `acc` has it, satisfies `p`: some sort of
+`acc` does, or `ty` does. -/
+private theorem any_pushNew (p : TermType → Bool) (acc : Array TermType) (ty : TermType) :
+    (if acc.contains ty then acc else acc.push ty).any p = (acc.any p || p ty) := by
+  split
+  · rename_i hc
+    have hm : ty ∈ acc := Array.contains_iff_mem.mp hc
+    cases hp : p ty with
+    | false => simp
+    | true =>
+      rw [Bool.or_true]
+      exact Array.any_eq_true'.mpr ⟨ty, hm, hp⟩
+  · simp
+
+/-- Whether some sort of `collectSort acc ty` satisfies `p`: some sort of `acc` does, or
+`anySort p ty` holds. -/
+private theorem any_collectSort (p : TermType → Bool) (acc : Array TermType) (ty : TermType) :
+    (collectSort acc ty).any p = (acc.any p || anySort p ty) := by
+  match ty with
+  | .prim pty =>
+    rw [collectSort.eq_def, anySort.eq_def]
+    simp only [any_pushNew, Bool.or_false]
+  | .option t =>
+    rw [collectSort.eq_def, anySort.eq_def]
+    simp only []
+    rw [any_collectSort p _ t, any_pushNew, Bool.or_assoc]
+  | .constr id args =>
+    rw [collectSort.eq_def, anySort.eq_def]
+    simp only []
+    have hl : ∀ (l : List TermType), (∀ a ∈ l, a ∈ args) → ∀ acc' : Array TermType,
+        (l.foldl collectSort acc').any p = (acc'.any p || l.any (anySort p)) := by
+      intro l
+      induction l with
+      | nil => intro _ acc'; simp
+      | cons a l ih =>
+        intro hsub acc'
+        have ha : a ∈ args := hsub a List.mem_cons_self
+        rw [List.foldl_cons, ih (fun b hb => hsub b (List.mem_cons_of_mem _ hb)),
+          any_collectSort p acc' a]
+        simp [Bool.or_assoc]
+    rw [hl args (fun _ h => h), any_pushNew]
+    simp only [Bool.or_assoc, List.any_subtype, List.unattach_attach]
+termination_by sizeOf ty
+decreasing_by
+  all_goals simp_wf
+  all_goals grind [→ List.sizeOf_lt_of_mem]
+
+/-- **The early-exit check of a sort agrees with the collection.** `anySort p ty`, with which the
+size bound looks into a sort for an array sort, is whether some sort that `collectSort` gives for
+`ty` alone satisfies `p`: the two look at the same sorts, `ty` itself and those it is built from. -/
+private theorem anySort_eq_collectSort (p : TermType → Bool) (ty : TermType) :
+    anySort p ty = (collectSort #[] ty).any p := by
+  rw [any_collectSort]
+  simp
+
+/-- A sort that type checking checks at the term `s` (`checkedSort`) is one `s` names
+(`nodeSorts`). -/
+private theorem mem_nodeSorts_of_checkedSort {s : Term} {ty : TermType} (h : checkedSort s ty) :
+    ty ∈ nodeSorts s := by
+  rcases h with rfl | ⟨uf, args, rty, rfl, hmem⟩ | ⟨q, vs, tr, b, rfl, v, hv, rfl⟩
+  · exact List.mem_cons_self
+  · exact List.mem_cons_of_mem _ hmem
+  · exact List.mem_cons_of_mem _ (List.mem_map_of_mem hv)
+
 /-- `collectTermSorts acc t` has what `acc` has, and every sort that type checking checks in `t`
 (`checkedSort` of a subterm), with the sorts it is built from. -/
 private theorem collectTermSorts_spec (acc : Array TermType) (t : Term) :
@@ -173,37 +241,9 @@ private theorem collectTermSorts_spec (acc : Array TermType) (t : Term) :
   refine foldTerm_collect _ (fun (x : TermType) (a : Array TermType) => x ∈ a)
     (fun s c => ∃ ty, checkedSort s ty ∧ SortPart c ty) ?_ ?_ t acc
   · intro a s x hx
-    have h0 := (collectSort_spec a s.typeOf).1 x hx
-    dsimp only
-    split
-    · exact (foldl_collectSort_spec id _ _).1 x h0
-    · exact (foldl_collectSort_spec (fun v : TermVar => v.ty) _ _).1 x h0
-    · exact h0
+    exact (foldl_collectSort_spec id (nodeSorts s) a).1 x hx
   · intro a s c ⟨ty, hty, hc⟩
-    have h0 := collectSort_spec a s.typeOf
-    dsimp only
-    split
-    · rename_i uf args rty
-      have hl := foldl_collectSort_spec id uf.args
-        (collectSort a (Term.app (.core (.uf uf)) args rty).typeOf)
-      rcases hty with rfl | ⟨uf', args', rty', e, hmem⟩ | ⟨_, _, _, _, e, _⟩
-      · exact hl.1 c (h0.2 c hc)
-      · cases e
-        exact hl.2 ty hmem c hc
-      · cases e
-    · rename_i q vs tr b
-      have hl := foldl_collectSort_spec (fun v : TermVar => v.ty) vs
-        (collectSort a (Term.quant q vs tr b).typeOf)
-      rcases hty with rfl | ⟨_, _, _, e, _⟩ | ⟨q', vs', tr', b', e, v, hv, rfl⟩
-      · exact hl.1 c (h0.2 c hc)
-      · cases e
-      · cases e
-        exact hl.2 v hv c hc
-    · rename_i hnotuf hnotq
-      rcases hty with rfl | ⟨uf', args', rty', rfl, _⟩ | ⟨q', vs', tr', b', rfl, _⟩
-      · exact h0.2 c hc
-      · exact absurd rfl (hnotuf uf' args' rty')
-      · exact absurd rfl (hnotq q' vs' tr' b')
+    exact (foldl_collectSort_spec id (nodeSorts s) a).2 ty (mem_nodeSorts_of_checkedSort hty) c hc
 
 /-- `requiredSorts ctx roots` has every sort that type checking checks in a term of `roots`, with
 the sorts it is built from. -/
@@ -212,14 +252,8 @@ private theorem requiredSorts_spec (ctx : Core.SMT.Context) (roots : List Term) 
       c ∈ requiredSorts ctx roots := by
   intro t ht s hs ty hty c hc
   unfold requiredSorts
-  rw [← Array.foldl_toList]
   -- The fold over the signatures keeps what the fold over the roots collected.
-  have hsig := List.foldl_grows (fun (x : TermType) (a : Array TermType) => x ∈ a)
-    (fun (_ : UF) (_ : Array TermType) => True) (fun _ _ _ _ _ => trivial)
-    (fun sorts uf => (uf.out :: uf.args).foldl collectSort sorts)
-    (ctx.ufs.toArray ++ ctx.ifs.toArray.map IF.toUF).toList
-    (fun uf _ a => ⟨(foldl_collectSort_spec id (uf.out :: uf.args) a).1, trivial⟩)
-  apply (hsig _).1
+  apply (foldl_collectSort_spec id (signatureSorts ctx) _).1
   have hroots := List.foldl_grows (fun (x : TermType) (a : Array TermType) => x ∈ a)
     (fun (t : Term) (x : Array TermType) => ∀ s, SubTerm s t → ∀ c,
       (∃ ty, checkedSort s ty ∧ SortPart c ty) → c ∈ x)

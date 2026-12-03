@@ -77,7 +77,7 @@ def eval (E : Env) : Except Strata.Message (List Env × Statistics) :=
     | .type _ _ =>
       go rest declsE stats
 
-    | .ax a _ =>
+    | .ax a md =>
       -- All axioms go into the top-level path condition before anything is executed.
       -- There should be exactly one entry in the path condition stack at this point.
       if declsE.pathConditions.scopes.length != 1 then
@@ -85,7 +85,7 @@ def eval (E : Env) : Except Strata.Message (List Env × Statistics) :=
             "Internal error: path condition stack misaligned when adding axiom")
       else
         let declsE := { declsE with pathConditions :=
-                      declsE.pathConditions.prepend (.assumption (toString a.name) a.e) }
+                      declsE.pathConditions.prepend (.assumption (toString a.name) a.e md) }
         go rest declsE stats
 
     | .lemma l md =>
@@ -159,9 +159,10 @@ def Decl.run (d : Decl) (E : Env) : Except Message Env :=
     E.addFactoryFunc f.toLFunc
   | .recFuncBlock fs _md =>
     fs.foldlM (fun E f => E.addFactoryFunc f.toLFunc) E
-  | .ax a _md =>
+  | .ax a md =>
     -- Not strictly necessary for concrete execution
-    .ok { E with pathConditions := E.pathConditions.addInNewest [.assumption (toString a.name) a.e] }
+    .ok { E with pathConditions :=
+      E.pathConditions.addInNewest [.assumption (toString a.name) a.e md] }
   | _ => .ok E
 
 /--
@@ -233,6 +234,11 @@ def inlineBodiedFunctions (prog : Program) : Program :=
       | .func f md => .func (addInline f) md
       | .recFuncBlock fs md => .recFuncBlock (fs.map addInline) md
       | other => other }
+
+/-- The functions of `p` as replay evaluates them: unfolded as the lift factory unfolds the
+    obligation program's (`inlineBodiedFunctions`). -/
+@[expose] def replayFunctions (p : Program) : List (Lambda.LFunc CoreLParams) :=
+  (inlineBodiedFunctions p).decls.flatMap fun d => d.funcs.map (·.toLFunc)
 
 /-! ### Interpreting `Map` operations
 

@@ -597,6 +597,118 @@ rec function f<a> (xs : MyList a, n : int) : int
 #guard_msgs in
 #eval Core.typeCheck .quiet (translateWithMetaData selfCallsBothReadingsFailPgm)
 
+---------------------------------------------------------------------
+-- A recursive function over an instance of a parametric datatype
+---------------------------------------------------------------------
+
+/-! `intListLen` takes a `MyList int`. Its per-constructor axioms annotate `Nil`, `Cons` and
+the `Cons` fields at that instance, so the SMT encoder accepts the obligations that need them.
+`lenOne` is valid and passes. `lenTwo` is invalid, so it must not pass: the solver may report
+it as failing or, on a satisfiable query with the quantified `Cons` axiom, as unknown (cvc5
+1.3.4 reports unknown, as it does for the same program over a non-parametric `IntList`). -/
+
+def instRecPgm : Program :=
+#strata
+program Core;
+
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+
+rec function intListLen (@[cases] xs : MyList int) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, intListLen(MyList..tl(xs)))
+};
+
+procedure P(l : MyList int, x : int)
+{
+  assume [single]: l == Cons(x, Nil());
+  assert [lenOne]: intListLen(l) == 1;
+  assert [lenTwo]: intListLen(l) == 2;
+};
+#end
+
+/-- info: true -/
+#guard_msgs in
+#eval TransM.run Inhabited.default (translateProgram instRecPgm) |>.snd |>.isEmpty
+
+/-- Each obligation's label with `pass`, `not pass` (fails or unknown), or its outcome
+    otherwise (an encoding error, for one). -/
+private def passOrNot (r : Core.VCResult) : String :=
+  let v := if r.isSuccess then "pass"
+    else if r.isFailure || r.isUnknown then "not pass"
+    else r.formatOutcome
+  s!"{r.obligation.label}: {v}"
+
+/--
+info: #["intListLen_terminates_0: pass", "intListLen_body_calls_MyList..tl_0: pass", "lenOne: pass",
+  "lenTwo: not pass"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval do
+  let results ← Core.verify instRecPgm (options := .quiet)
+  return results.map passOrNot
+
+/-! The same at the instance of a polymorphic recursive function: `len<b>` is called at
+`MyList int`, and monomorphization gives the axioms that instance. -/
+
+def polyInstRecPgm : Program :=
+#strata
+program Core;
+
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+
+rec function len<b> (@[cases] xs : MyList b) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, len(MyList..tl(xs)))
+};
+
+procedure P(l : MyList int, x : int)
+{
+  assume [single]: l == Cons(x, Nil());
+  assert [lenOne]: len(l) == 1;
+  assert [lenTwo]: len(l) == 2;
+};
+#end
+
+/--
+info: #["len_terminates_0: pass", "len_body_calls_MyList..tl_0: pass", "lenOne: pass",
+  "lenTwo: not pass"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval do
+  let results ← Core.verify polyInstRecPgm (options := .quiet)
+  return results.map passOrNot
+
+/-! The same at a nested instance, `MyList (MyList int)`: the substitution reaches the field
+types inside type arguments, `hd : MyList int` and `tl : MyList (MyList int)`. -/
+
+def nestedInstRecPgm : Program :=
+#strata
+program Core;
+
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+
+rec function outerLen (@[cases] xs : MyList (MyList int)) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, outerLen(MyList..tl(xs)))
+};
+
+procedure P(l : MyList (MyList int), x : MyList int)
+{
+  assume [single]: l == Cons(x, Nil());
+  assert [lenOne]: outerLen(l) == 1;
+  assert [lenTwo]: outerLen(l) == 2;
+};
+#end
+
+/--
+info: #["outerLen_terminates_0: pass", "outerLen_body_calls_MyList..tl_0: pass", "lenOne: pass",
+  "lenTwo: not pass"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval do
+  let results ← Core.verify nestedInstRecPgm (options := .quiet)
+  return results.map passOrNot
+
 end Strata.RecursiveFunctionTest
 
 /-! ## Recursive function block type checking -/

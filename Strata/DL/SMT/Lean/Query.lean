@@ -23,16 +23,20 @@ division or modulo by zero its own meaning (below).
 `prepareClosed` runs the steps in this order: `withinPreparedNodes` refuses a query that is too
 large; `declareApplied` declares the functions the terms apply that no declaration lists, as the
 solver's encoder does; `prepareTerms` assembles from that context and prepares; and the result
-goes to the shallow translator (`translateQuery`). The assembled query
+goes to the shallow translator (`translateQuery`, with its option `arrays`). The assembled query
 of `prepareTerms_sound` is the one `prepareTerms` builds, so `declareApplied` belongs to the
 tested assembly, not to what is proved.
 
-The sorts translated are Bool, Int, BitVec and the uninterpreted sorts the context declares
-(`declare-sort`, of any arity, applied to translated sorts); uninterpreted functions and
-`define-fun` definitions are. A query that reaches a String, Real or RegLan value, a datatype
-(including `Option`) or an array is refused with a diagnostic and writes no file, and so is a
-query that reaches a sort it names `Array`, or a declared sort whose name another declared sort,
-a sort alias or a datatype of the query has (`admissible`).
+The sorts translated are Bool, Int, BitVec, SMT arrays (`Array` of two translated sorts) and the
+uninterpreted sorts the context declares (`declare-sort`, of any arity, applied to translated
+sorts); uninterpreted functions and `define-fun` definitions are. A query with an array sort is
+translated for every implementation of the laws of SMT-LIB's `ArraysEx` (read over write at the
+same index and at another index, extensionality) in which an array type has an element when its
+index and value types have one; the proposition binds that implementation in front.
+A query that reaches a String, Real or RegLan value or a datatype (including `Option`) is refused
+with a diagnostic and writes no file, and so is a query that reaches a sort `Array` of another
+number of arguments or one the context declares, or a declared sort whose name another declared
+sort, a sort alias or a datatype of the query has (`admissible`).
 Sort aliases are left to the translator's own `define-sort` handling.
 
 What is proved, and what is not (`Strata.DL.SMT.Lean.QueryCorrect`, `prepareTerms_sound`):
@@ -52,7 +56,8 @@ What is proved, and what is not (`Strata.DL.SMT.Lean.QueryCorrect`, `prepareTerm
 - That semantics reads an SMT string as a Lean `String`, which is not the solver's string; the
   export refuses strings, so no exported query relies on that reading.
 - The theorem says nothing about the translation to Lean, `translateQuery`, or the printing of
-  the proposition: that the proposition of a file means the prepared query is not proved.
+  the proposition: that the proposition of a file means the prepared query is not proved. That
+  covers the translator's reading of arrays, under the binders of `Translate.arrayTheoryBinders`.
 - Integer division and modulo by zero: Strata's semantics leaves their values unspecified (an
   interpretation chooses them), and the translator does the same in Lean. When the query uses
   integer `div` or `mod`, it quantifies over two functions `divByZero` and `modByZero` and writes
@@ -239,26 +244,32 @@ private def collectSort (acc : Array TermType) (ty : TermType) : Array TermType 
   | .constr _ args => args.foldl collectSort acc
   | _ => acc
 
+/-- The sorts the term `t` names itself, not below it: its own sort, the argument sorts of the
+function it applies, and the sorts of the variables it binds when it is a quantifier. -/
+private def nodeSorts (t : Term) : List TermType :=
+  t.typeOf :: match t with
+    | .app (.uf uf) _ _ => uf.args
+    | .quant _ vars _ _ => vars.map (·.ty)
+    | _ => []
+
 /-- Add to `acc`, with their component sorts (`collectSort`), the sort of every subterm of `t`,
 the sort of every variable a quantifier of `t` binds, and the argument sorts of every function
-`t` applies. Triggers are included, although the translator drops them: a sort that occurs only
-in a trigger is checked like any other, so such a query is refused rather than exported (fail
-closed). (`collectFunctions` walks triggers too, so a function applied only there is retained.) -/
+`t` applies (`nodeSorts` of every subterm). Triggers are included, although the translator drops
+them: a sort that occurs only in a trigger is checked like any other, so such a query is refused
+rather than exported (fail closed). (`collectFunctions` walks triggers too, so a function applied
+only there is retained.) -/
 private def collectTermSorts (acc : Array TermType) (t : Term) : Array TermType :=
-  foldTerm (fun acc t =>
-    let acc := collectSort acc t.typeOf
-    match t with
-    | .app (.uf uf) _ _ => uf.args.foldl collectSort acc
-    | .quant _ vars _ _ => vars.foldl (fun acc v => collectSort acc v.ty) acc
-    | _ => acc) acc t
+  foldTerm (fun acc t => (nodeSorts t).foldl collectSort acc) acc t
+
+/-- The result and argument sorts of the declared and the defined functions of `ctx`. -/
+private def signatureSorts (ctx : Core.SMT.Context) : List TermType :=
+  (ctx.ufs.toList ++ ctx.ifs.toList.map IF.toUF).flatMap fun uf => uf.out :: uf.args
 
 /-- Every sort the pruned query reaches: in its terms, its quantified variables and the
 signatures of its retained functions. The sorts are taken as written, aliases unresolved, so
 that the alias names the query uses can be read from them. Resolve a sort before checking it. -/
 private def requiredSorts (ctx : Core.SMT.Context) (roots : List Term) : Array TermType :=
-  let sorts := roots.foldl collectTermSorts #[]
-  (ctx.ufs.toArray ++ ctx.ifs.toArray.map IF.toUF).foldl
-    (fun sorts uf => (uf.out :: uf.args).foldl collectSort sorts) sorts
+  (signatureSorts ctx).foldl collectSort (roots.foldl collectTermSorts #[])
 
 /-- The sort aliases the pruned query reaches: those its sorts name (`required`, the query's
 `requiredSorts`), and those the definitions of reached aliases name. The translator introduces every
@@ -324,24 +335,31 @@ private def checkDeclaredSort (ctx : Core.SMT.Context) (declaredTwice : Std.Hash
       ((ctx.datatypes.getType datatype).isSome || ctx.seenDatatypes.contains datatype) then
     throw s!"declared sort '{s.name}': a datatype of the context has that name"
 
-/-- The sorts that are translated: Bool, Int, bit-vectors, and a sort the context declares
-(`declared`), with the name and the number of arguments of its declaration, applied to sorts that
-are translated. A declared sort is also checked by `checkDeclaredSort` (with `declaredTwice`). A
-sort named `Array` is never a declared sort here: with two arguments the translator reads it as its
-array sort, whatever the context declares. A query that reaches another sort is refused. Strings are
-refused because the solver's strings are sequences of code points 0..0x2FFFF while Lean's `String`
-is another set of values, so a proof about Lean strings need not hold for the solver's; the sort
-check sees every term, so a string literal is refused too. -/
+/-- The sorts that are translated: Bool, Int, bit-vectors, SMT arrays (`Array` of two arguments)
+over sorts that are translated, and a sort the context declares (`declared`), with the name and
+the number of arguments of its declaration, applied to sorts that are translated. A declared sort
+is also checked by `checkDeclaredSort` (with `declaredTwice`). A sort named `Array` is never a
+declared sort here: with two arguments the translator reads it as its array sort, whatever the
+context declares, so `Array` of two arguments is refused when the context declares a sort of that
+name and number of arguments, and `Array` of another number of arguments is refused always. A
+query that reaches another sort is refused. Strings are refused because the solver's strings are
+sequences of code points 0..0x2FFFF while Lean's `String` is another set of values, so a proof
+about Lean strings need not hold for the solver's; the sort check sees every term, so a string
+literal is refused too. -/
 private def checkSupportedSort (ctx : Core.SMT.Context) (declared : Std.HashSet Strata.DL.SMT.Sort)
     (declaredTwice : Std.HashSet String) (ty : TermType) : Except String Unit :=
   match ty with
   | .prim .bool | .prim .int | .prim (.bitvec _) => pure ()
   | .constr name args => do
     if name == "Array" then
-      if args.length == 2 then
-        throw s!"unsupported sort '{oneLine ty}': arrays are not translated"
-      throw s!"unsupported sort '{oneLine ty}': a sort named `Array` is not translated, since the \
-        translator reads `Array` with two arguments as the array sort"
+      unless args.length == 2 do
+        throw s!"unsupported sort '{oneLine ty}': a sort named `Array` is not translated, since \
+          the translator reads `Array` with two arguments as the array sort"
+      if declared.contains { name, arity := 2 } then
+        throw s!"unsupported sort '{oneLine ty}': the query declares a sort `Array` of two \
+          arguments, which the translator reads as the array sort"
+      args.attach.forM fun ⟨arg, _⟩ => checkSupportedSort ctx declared declaredTwice arg
+      return
     unless declared.contains { name, arity := args.length } do
       let arguments := if args.length == 1 then "argument" else "arguments"
       throw s!"unsupported sort '{oneLine ty}': datatypes and Option are not translated, and the \
@@ -505,9 +523,58 @@ translator would panic). Each binder of the proposition is counted: a declared s
 or a parameter directly, an assumption or axiom (a premise) by its term, and a function declared on
 first use by the application that declares it. A declared sort of `n` arguments counts as `n + 2`
 nodes: the translator binds the sort and its `Nonempty` hypothesis, whose type binds the `n`
-arguments. Preparation adds no binder, and the translator at most two that are not counted
-(`divByZero` and `modByZero`), so 1,000,000 keeps the proposition well below that limit. -/
+arguments. A query with an array sort counts `arrayTheoryNodes` more, for the binders of the
+array theory that the translator puts in front of it. Preparation adds no binder, and the
+translator at most two that are not counted (`divByZero` and `modByZero`), so 1,000,000 keeps
+the proposition well below that limit. -/
 def maxPreparedNodes : Nat := 1000000
+
+/-- What the binders of the array theory (`Translate.arrayTheoryBinders`) count for in the size
+bound: one node for each binder they bind, theirs and those inside their types. -/
+private def arrayTheoryNodes : Nat :=
+  _root_.Translate.arrayTheoryBinders.foldl (fun n (_, t, _) => n + 1 + binders t) 0
+where
+  /-- The number of `∀` binders in `e`, in binder types and bodies. -/
+  binders : Expr → Nat
+    | .forallE _ t b _ => 1 + binders t + binders b
+    | _ => 0
+
+/-- Whether `p` holds of `ty` or of a sort it is built from, the sorts `collectSort` gives for `ty`
+(`anySort_eq_collectSort` in `QueryProps.lean`). It stops at the first and collects none, so it
+takes time linear in the size of `ty`. -/
+private def anySort (p : TermType → Bool) (ty : TermType) : Bool :=
+  p ty ||
+  match ty with
+  | .option ty => anySort p ty
+  | .constr _ args => args.attach.any fun ty => anySort p ty.1
+  | _ => false
+termination_by sizeOf ty
+decreasing_by all_goals simp_wf; all_goals first | omega | grind [→ List.sizeOf_lt_of_mem]
+
+/-- Whether `ty` is an SMT array sort or is built from one. -/
+private def isOrHasArraySort (ty : TermType) : Bool :=
+  anySort (fun
+    | .constr "Array" [_, _] => true
+    | _ => false) ty
+
+/-- Whether a sort that a subterm of `t` names (`nodeSorts`) is an SMT array or is built from one.
+The subterms are those `foldTerm` visits, triggers included, so the sorts looked at are those
+`collectTermSorts` collects; none is collected here. -/
+private def termHasArraySort (t : Term) : Bool :=
+  foldTerm (fun found t => found || (nodeSorts t).any isOrHasArraySort) false t
+
+/-- Whether a sort of the query of `context`, `definitions` and `declarations` whose terms are
+`terms`, as it is given before pruning, is an SMT array or is built from one: a sort in the
+signature of a function (`signatureSorts`), the sort of a definition or of a declaration, the
+definition of a sort alias, or a sort that a subterm names (`termHasArraySort`). Pruning keeps a
+subset of these, so a query whose proposition binds the array theory has one. No part of a sort
+is collected and nothing across the terms, and the terms after the first that has one are not
+walked, so that it costs at most one walk of the query. -/
+private def hasArraySort (context : Core.SMT.Context) (terms : List Term)
+    (definitions : List Core.VarDefinition) (declarations : List Core.VarDeclaration) : Bool :=
+  (signatureSorts context ++ definitions.map (·.ty) ++ declarations.map (·.ty) ++
+      context.tySubst.map (·.2)).any isOrHasArraySort ||
+    terms.any termHasArraySort
 
 /-- The number of nodes `normalizeTerm t` has as a tree, counting each quantified variable as a
 node, or `none` once the count passes `limit`. Normalization writes a middle operand of a chain
@@ -562,10 +629,11 @@ partial def normalizedNodes (limit : Nat) (t : Term) (visited : Nat := 0) :
   return (size, visited)
 
 /-- Refuse a query whose terms, normalized, have more than `maxPreparedNodes` nodes as trees,
-together with its binders. Every pass of preparation and the translator walk a term as a tree,
-so a term whose subterms are shared in memory, or multiplied by normalization, would cost them
-its size written out. This check comes before all of them and visits at most
-`maxPreparedNodes` nodes itself. -/
+together with its binders, the array theory's among them for a query with an array sort. Every
+pass of preparation and the translator walk a term as a tree, so a term whose subterms are
+shared in memory, or multiplied by normalization, would cost them its size written out. This
+check comes before all of them and visits at most `maxPreparedNodes` nodes itself; it looks for
+an array sort only when the query is within `arrayTheoryNodes` of the bound. -/
 def withinPreparedNodes (context : Core.SMT.Context) (assumptions : List Term) (goal : Term)
     (definitions : List Core.VarDefinition) (declarations : List Core.VarDeclaration) :
     Except String Unit := do
@@ -577,11 +645,15 @@ def withinPreparedNodes (context : Core.SMT.Context) (assumptions : List Term) (
     context.tySubst.length + context.sorts.toArray.foldl (fun n s => n + 2 + s.arity) 0 +
     context.ifs.toList.foldl (fun n f => n + 1 + f.args.length) 0
   if nodes > maxPreparedNodes then throw tooLarge
-  for t in goal :: assumptions ++ definitions.map (·.body) ++ context.axms.toList ++
-      context.ifs.toList.map (·.body) do
+  let terms := goal :: assumptions ++ definitions.map (·.body) ++ context.axms.toList ++
+    context.ifs.toList.map (·.body)
+  for t in terms do
     match normalizedNodes (maxPreparedNodes - nodes) t with
     | some (size, _) => nodes := nodes + size
     | none => throw tooLarge
+  if nodes + arrayTheoryNodes > maxPreparedNodes &&
+      hasArraySort context terms definitions declarations then
+    throw tooLarge
 
 /-- The terms of a query: its goal, its assumptions, the axioms and the definition bodies. -/
 def queryTerms (ctx : Core.SMT.Context) (assumptions : List Term) (goal : Term) : List Term :=
@@ -606,8 +678,8 @@ private def admissibleWith (ctx : Core.SMT.Context) (assumptions : List Term) (g
   -- The query's own lookup takes an alias's first definition, the translator its last.
   unless (ctx.tySubst.map (·.1)).nodupB do
     throw "Duplicate sort alias"
-  -- Only the sorts the pruned query reaches matter: a datatype or an array declared for
-  -- another obligation is no reason to refuse this one. Aliases are resolved for the check.
+  -- Only the sorts the pruned query reaches matter: a datatype declared for another
+  -- obligation is no reason to refuse this one. Aliases are resolved for the check.
   -- One resolution state for all the sorts, so that each alias is resolved once.
   let definitions := aliasDefinitions ctx
   let declared : Std.HashSet Strata.DL.SMT.Sort := ctx.sorts.toArray.foldl (·.insert ·) {}
@@ -685,7 +757,9 @@ def declareApplied (ctx : Core.SMT.Context) (roots : List Term)
 
 /-- Prepare a closed validity proposition over the supported sorts: the size check
 (`withinPreparedNodes`), the functions declared on first use, the pure preparation, then the
-shallow translation (`translateQuery`). Needs no Lean environment. -/
+shallow translation (`translateQuery`), with arrays read for every implementation of the laws
+of `ArraysEx` (`Translate.arrayTheoryBinders`).
+Needs no Lean environment. -/
 def prepareClosed (context : Core.SMT.Context)
     (assumptions : List Term) (goal : Term)
     (definitions : List Core.VarDefinition)
@@ -697,7 +771,7 @@ def prepareClosed (context : Core.SMT.Context)
   let p ← match prepareTerms context assumptions goal definitions declarations with
     | .ok p => pure p
     | .error message => throw m!"{message}"
-  let validity ← _root_.translateQuery p.context p.assumptions p.goal
+  let validity ← _root_.translateQuery p.context p.assumptions p.goal (arrays := true)
   if validity.hasFVar || validity.hasMVar || validity.hasLooseBVars then
     throw m!"Prepared query is not closed"
   return { p with validity }

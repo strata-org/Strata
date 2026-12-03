@@ -12,6 +12,7 @@ public import Strata.Languages.Cortex.PruneUnreachable
 public import Strata.Languages.Cortex.LowerCTE
 public import Strata.Languages.Cortex.LowerHeapExec
 public import Strata.Languages.Cortex.LowerHeap
+public import Strata.Languages.Cortex.LowerHeapPerField
 public import Strata.Languages.Cortex.LowerDynamic
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.ConcretizeRef
@@ -88,11 +89,13 @@ def sharedFrontPasses (inferThrows : Bool) : List Pass :=
   [entriesNotCalled, LowerDispatch.pass] ++ (if inferThrows then [inferThrowsPass] else []) ++
   [InoutArgs.pass, entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass]
 
-/-- The composite lowering, the last of the passes that both routes run. -/
+/-- The composite lowering that the Cortex interpreter runs (`sharedPasses`), and that the
+monolithic route to Core runs split across `loweringFrontPasses` and
+`heapRoutePasses .monolithic`. -/
 def sharedCompositePasses : List Pass := [LowerCompositesRef.pass, ConcretizeRef.pass]
 
-/-- The passes that both the route to Core and the Cortex interpreter run first: they lower
-the Cortex features that Core does not have to Core commands and calls. -/
+/-- The passes that both the monolithic route to Core and the Cortex interpreter run first: they
+lower the Cortex features that Core does not have to Core commands and calls. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   sharedFrontPasses inferThrows ++ sharedCompositePasses
 
@@ -112,24 +115,54 @@ a program that uses such a name is refused with that refusal's message. -/
 def internalNamesPass : Pass := Pass.onUnordered "LowerCompositesRef" fun p =>
   (LowerCompositesRef.refuseInternalNames p).map fun _ => p
 
-/-- The passes that lower a Cortex program to the form `ToCore` translates. The type checker
-runs after `PruneUnreachable`, so that a block no run reaches, which the route drops, does not
-make it refuse the program. -/
-def loweringPasses : List Pass :=
-  sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: sharedCompositePasses ++
-    [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, LowerDynamic.pass, Ordering.pass,
-      CopyAssignedInputs.pass]
+/-- How the route to Core lowers references and the heap, after `LowerCompositesRef` has lowered
+composites to references over its internal vocabulary. -/
+inductive HeapRoute where
+  /-- Concretize references, then lower the implicit heap to one concrete global. -/
+  | monolithic
+  /-- Concretize references, then lower the implicit heap to one typed map per field. -/
+  | perField
+  /-- Expose the reference vocabulary under the heap API's names, then make the heap explicit while
+  leaving its representation abstract. -/
+  | heapApi
+  deriving Repr
 
-/-- The passes of the route to Core over the heap API: the shared passes before the composite
-lowering, the Cortex type checker (`typeCheckPass`), the composite lowering up to references over
-the heap API's reference vocabulary, under its names (`ExposeRef`), the heap made explicit over the
-heap API (`HeapExplicit`), and the lowering passes after the heap. `Ref`, `Tag`, `Heap` and the
-rest of the heap API stay abstract: an encoding of the heap API gives them a representation. -/
-def heapApiLoweringPasses : List Pass :=
-  sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: [LowerCompositesRef.pass,
-    ExposeRef.pass,
-    HeapExplicit.pass, HeapExplicit.dropComposites, LowerGlobals.pass, LowerCTE.pass,
-    LowerDynamic.pass, Ordering.pass, CopyAssignedInputs.pass]
+/-- The passes all routes to Core run before choosing how to lower the heap. The type checker runs
+after `PruneUnreachable`, so that a block no run reaches, which the route drops, does not make it
+refuse the program. -/
+private def loweringFrontPasses : List Pass :=
+  sharedFrontPasses false ++ [internalNamesPass, typeCheckPass, LowerCompositesRef.pass]
+
+/-- The route-specific passes for references and the heap, through constrained-type lowering. -/
+private def heapRoutePasses : HeapRoute → List Pass
+  | .monolithic => [ConcretizeRef.pass, LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass]
+  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
+      HeapExplicit.dropComposites]
+  | .heapApi => [ExposeRef.pass, HeapExplicit.pass, HeapExplicit.dropComposites,
+      LowerGlobals.pass, LowerCTE.pass]
+
+/-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
+field types, so that route introduces no dynamic values to lower. -/
+private def dynamicLoweringPasses : HeapRoute → List Pass
+  | .perField => []
+  | .monolithic | .heapApi => [LowerDynamic.pass]
+
+/-- The passes all routes to Core run after their route-specific constrained-type lowering. -/
+private def loweringBackPasses (route : HeapRoute) : List Pass :=
+  dynamicLoweringPasses route ++ [Ordering.pass, CopyAssignedInputs.pass]
+
+/-- Lower a Cortex program to the form `ToCore` translates, choosing the pass list for the heap.
+The public entry points may preprocess their input differently: `toCoreProgram` removes external
+procedure bodies, while `toCoreProgramHeapApi` keeps them. -/
+def routeLoweringPasses (route : HeapRoute) : List Pass :=
+  loweringFrontPasses ++ heapRoutePasses route ++ loweringBackPasses route
+
+/-- The default route to Core, with references and the monolithic heap concretized in Cortex. -/
+def loweringPasses : List Pass := routeLoweringPasses .monolithic
+
+/-- The route to Core over the abstract heap API. `Ref`, `Tag`, `Heap` and the rest of the heap API
+stay abstract: an encoding of the heap API gives them a representation. -/
+def heapApiLoweringPasses : List Pass := routeLoweringPasses .heapApi
 
 /-- The passes of the route to Core: the cleanup, then the lowering passes. -/
 def passes : List Pass := Cleanup.pass :: loweringPasses
@@ -139,14 +172,26 @@ def runPasses (ps : List Pass) (prog : Program) : Except String Program :=
     | .ok prog' => .ok prog'
     | .error e => .error s!"{p.name}: {e}") prog
 
-/-- Lower a Cortex program and translate it to Core, with each procedure body
-emitted as a Core CFG body. With `cleanup := false` the cleanup passes are
-skipped, for comparing the two results. -/
-def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true) : Except String Core.Program := do
-  ToCore.programToCore (← runPasses (if cleanup then passes else loweringPasses) (.unordered prog))
+/-- `prog` with the body of each external procedure removed. A call to an external procedure
+means its contract (`Procedure.external`); its body, where it has one, is for a consumer that
+runs the program. Without the body the passes take the procedure as any other that has none:
+one that may write the heap and every global. -/
+private def withoutExternalBodies (prog : UnorderedProgram) : UnorderedProgram :=
+  prog.mapProcedures fun p => if p.external then { p with body := none } else p
+
+/-- Lower a Cortex program and translate it to Core, with each non-external procedure body emitted
+as a Core CFG body and the heap lowered by `route` (`monolithic` by default). External procedures
+are abstract in Core (`withoutExternalBodies`). With `cleanup := false` the cleanup passes are
+skipped, for comparing the results. -/
+def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true)
+    (route : HeapRoute := .monolithic) : Except String Core.Program := do
+  let ps := routeLoweringPasses route
+  ToCore.programToCore
+    (← runPasses (if cleanup then Cleanup.pass :: ps else ps) (.unordered (withoutExternalBodies prog)))
 
 /-- Lower a Cortex program over the heap API (`heapApiLoweringPasses`), after the cleanup, and
-translate it to Core, with the heap API's declarations unencoded. -/
+translate it to Core, with the heap API's declarations unencoded. Unlike `toCoreProgram`, this
+entry point keeps the body of an external procedure. -/
 def toCoreProgramHeapApi (prog : UnorderedProgram) : Except String Core.Program := do
   ToCore.programToCore (← runPasses (Cleanup.pass :: heapApiLoweringPasses) (.unordered prog))
 

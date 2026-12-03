@@ -1,0 +1,141 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+
+import Strata.Languages.Core.Verifier
+import Strata.Languages.Core.SarifOutput
+import Strata.Languages.Core
+import Strata.MetaVerifier
+
+/-! # A counterexample `gating` does not confirm
+
+Under `--cel-mode gating` a solver counterexample that the reconstruction gate does not confirm is
+reported `unknown` (`VCResult.counterexampleNotConfirmed`). Its verdict line says so, with the
+lift's reason when it gives one (`VCResult.notConfirmedText`), and so does its SARIF message, with
+`counterexampleStatus` `unknown`, so that it does not read as a solver timeout. The cases:
+* `uninterp`: an assertion over an uninterpreted function, whose value the replay cannot
+  evaluate from the first check's model; under `gating` the probed second check gives it
+  (`Core.Counterexample.ProbeEncode`), so the failure is confirmed: `❌ fail`, `genuine`;
+* `mapRead`: a failing assertion after a read of a map input, which the replay does not read from
+  the counterexample;
+* `fib26`: a lift over the work budget (`VCResult.overWorkBudget`), whose reason is the budget;
+* `noLink`: a phase order with a phase that has no counterexample link (`foldAxioms`), whose
+  reason names that phase. -/
+
+namespace Strata.CounterexampleNotConfirmedTest
+
+private def uninterp :=
+#strata
+program Core;
+function f(x : int) : int;
+procedure P(x : int) { assert [a]: f(x) == 1; };
+#end
+
+private def mapRead :=
+#strata
+program Core;
+procedure P(m : Map int int, x : int) { var y : int := m[0]; assert [t]: x != 7; };
+#end
+
+private def fib26 :=
+#strata
+program Core;
+rec function fib (k : int) : int
+decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+procedure F(x : int, j : int) {
+  assume [jj]: j == 26;
+  var r : int := fib(j);
+  assert [t]: int.gt(x, 0);
+};
+#end
+
+/-- For `--cel-mode off` and `gating` and each VC generator, with z3, the verdict line of the
+    obligation labelled `label` and, from the run with SARIF output, its SARIF
+    `counterexampleStatus` (`-` when it reports none) and message. -/
+private def run (pgm : StrataDDM.Program) (label : String) : IO Unit := do
+  for cel in [Core.CELMode.off, .gating] do
+    for vcgen in [Core.VCGenMode.symbolic, .wp] do
+      let opts : Core.VerifyOptions :=
+        { Core.VerifyOptions.quiet with vcgen, celMode := some cel, solver := "z3" }
+      let text ← Core.verify pgm (options := opts)
+      let sarif ← Core.verify pgm (options := { opts with outputSarif := true })
+      for (r, s) in text.toList.zip sarif.toList do
+        if r.obligation.label != label then continue
+        let sr := Core.Sarif.vcResultToSarifResult .deductive {} s
+        IO.println s!"{repr cel} {repr vcgen} {r.obligation.label}: {r.formatOutcome} | \
+          {sr.properties.counterexampleStatus.getD "-"} | {sr.message.text}"
+
+/--
+info: Core.CELMode.off Core.VCGenMode.symbolic a: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 2)
+Core.CELMode.off Core.VCGenMode.wp a: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@0, 2)
+Core.CELMode.gating Core.VCGenMode.symbolic a: ❌ fail | genuine | Can be false and is reachable, unknown if always false with counterexample: (x@1, 2)
+Core.CELMode.gating Core.VCGenMode.wp a: ❌ fail | genuine | Can be false and is reachable, unknown if always false with counterexample: (x@0, 2)
+-/
+#guard_msgs in
+#eval run uninterp "a"
+
+/--
+info: Core.CELMode.off Core.VCGenMode.symbolic t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 7)
+Core.CELMode.off Core.VCGenMode.wp t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 7)
+Core.CELMode.gating Core.VCGenMode.symbolic t: ❓ unknown (counterexample not confirmed) | unknown | Unknown (counterexample not confirmed)
+Core.CELMode.gating Core.VCGenMode.wp t: ❓ unknown (counterexample not confirmed) | unknown | Unknown (counterexample not confirmed)
+-/
+#guard_msgs in
+#eval run mapRead "t"
+
+/--
+info: Core.CELMode.off Core.VCGenMode.symbolic t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 0) (j@1, 26)
+Core.CELMode.off Core.VCGenMode.wp t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@0, 0) (j@1, 26)
+Core.CELMode.gating Core.VCGenMode.symbolic t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) | unknown | Unknown (counterexample not confirmed: the lift needs more than 1000000 steps)
+Core.CELMode.gating Core.VCGenMode.wp t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) | unknown | Unknown (counterexample not confirmed: the lift needs more than 1000000 steps)
+-/
+#guard_msgs in
+#eval run fib26 "t"
+
+private def noLink :=
+#strata
+program Core;
+procedure P(x : int) { assert [a]: x != 5; cover [c]: x == 7; };
+#end
+
+/-- The default `--vcgen wp` order with `foldAxioms`, which has no counterexample link, before
+    `betaReduce`. -/
+private def foldAxiomsOrder : IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) := do
+  let base := Core.corePipelinePhases { Core.VerifyOptions.quiet with vcgen := .wp }
+  let i := base.findIdx (Core.phaseName · == "betaReduce")
+  match Strata.Core.validatePipeline (base.take i ++ Strata.Core.passFoldAxioms :: base.drop i) with
+  | .ok vp => pure vp
+  | .error e => throw (IO.userError e)
+
+/-- For `--cel-mode off` and `gating`, under `--vcgen wp` with z3 and the phase order
+    `foldAxiomsOrder`, each verdict line and, from the run with SARIF output, its SARIF
+    `counterexampleStatus` (`-` when it reports none). -/
+private def runNoLink : IO Unit := do
+  let p := (Strata.strataProgramToCore noLink).toOption.getD default
+  for cel in [Core.CELMode.off, .gating] do
+    let opts : Core.VerifyOptions :=
+      { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some cel, solver := "z3" }
+    let verify (o : Core.VerifyOptions) : IO Core.VCResults := do
+      match ← (Strata.Core.verifyProgram p o (pipeline := some (← foldAxiomsOrder))).toBaseIO with
+      | .ok rs => pure rs
+      | .error e => throw (IO.userError e)
+    let text ← verify opts
+    let sarif ← verify { opts with outputSarif := true }
+    for (r, s) in text.toList.zip sarif.toList do
+      let sr := Core.Sarif.vcResultToSarifResult .deductive {} s
+      IO.println s!"{repr cel} {r.obligation.label}: {r.formatOutcome} | \
+        {sr.properties.counterexampleStatus.getD "-"}"
+
+/--
+info: Core.CELMode.off a: ❌ fail | -
+Core.CELMode.off c: ✅ pass | -
+Core.CELMode.gating a: ❓ unknown (counterexample not confirmed: the phase foldAxioms has no counterexample link) | unknown
+Core.CELMode.gating c: ❓ unknown (counterexample not confirmed: the phase foldAxioms has no counterexample link) | unknown
+-/
+#guard_msgs in
+#eval runNoLink
+
+end Strata.CounterexampleNotConfirmedTest

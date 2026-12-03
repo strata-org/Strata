@@ -55,6 +55,14 @@ structure IncrementalSolverState where
 as structured values while ordinary process IO errors remain exceptions. -/
 abbrev IncrementalEncodingM := ExceptT StringLit.EncodingError IO
 
+/-- Whether a solver run that lasted `elapsedMs` reached the per-check limit `timeLimitMs`
+    (positive; 0 is no limit). cvc5 (`--tlimit-per`) and z3 report reaching a per-check limit
+    only as `unknown`, so an `unknown` from a run this long reads as a timeout; the 5% margin
+    allows for the solver's clock and this one disagreeing slightly. Both the live solver and
+    the per-obligation path (`Imperative.SMT.ranToLimit`) read their answers by this rule. -/
+def reachedLimit (timeLimitMs elapsedMs : Nat) : Bool :=
+  timeLimitMs > 0 && elapsedMs * 100 ≥ timeLimitMs * 95
+
 namespace IncrementalSolver
 
 /-- Write `str` followed by a newline to the solver input stream. -/
@@ -236,12 +244,9 @@ private def mkVarArith (op : Op) (opName : String) (ts : List Term) :
     | t :: rest => return (rest.foldl (fun acc x => Term.app op [acc, x] acc.typeOf) t)
 
 /-- For `checkSat` and `checkSatAssuming` in `mkIncrementalSolver`: an `unknown` on a check that
-    ran to the time limit the solver was started with is a timeout. Both cvc5 and z3 report
-    reaching a per-check limit only as `unknown`; the margin allows for
-    their clock and this one disagreeing slightly. -/
+    ran to the time limit the solver was started with is a timeout (`reachedLimit`). -/
 private def refineUnknown (st : IncrementalSolverState) (elapsedMs : Nat) : Decision → Decision
-  | .unknown =>
-    if st.timeLimitMs > 0 && elapsedMs * 100 ≥ st.timeLimitMs * 95 then .timeout else .unknown
+  | .unknown => if reachedLimit st.timeLimitMs elapsedMs then .timeout else .unknown
   | d => d
 
 /-- Parse a solver check-sat response into a `Decision`, matching the whole

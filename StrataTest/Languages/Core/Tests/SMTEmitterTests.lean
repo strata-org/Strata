@@ -23,7 +23,7 @@ private def boolTy : LMonoTy := .tcons "bool" []
 
 /-- An `.assumption` entry asserting the boolean variable `v`. -/
 private def assm (label v : String) : PathConditionEntry Expression :=
-  .assumption label (.fvar testLoc v (.some boolTy))
+  .assumption label (.fvar testLoc v (.some boolTy)) #[]
 
 private def mkCaptured (entries : List (PathConditionEntry Expression))
     (declText : String := "") (assertText : String := "") : CapturedFrame :=

@@ -9,10 +9,10 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Languages.Core.IncrementalSolve
 meta import StrataTest.Util.LeanExport
-meta import StrataTest.Util.OutsideAlphabet
 meta import Strata.Languages.Core.ObligationExtraction
 meta import Strata.Transform.CommonSubexprElim
 meta import Strata.Examples.EmbeddedData
+meta import StrataTest.Util.OutsideAlphabet
 meta import StrataDDM.Elab
 meta import StrataDDM.BuiltinDialects.Init
 import StrataDDM.Integration.Lean.HashCommands
@@ -39,10 +39,6 @@ open Strata
 
 private def parse (p : StrataDDM.Program) : Core.Program :=
   (TransM.run Inhabited.default (translateProgram p)).fst
-
-/-- `parse p` with the string `a`, U+E0001, `b` in place of each literal `"ab"`. -/
-private def parseOutsideAlphabet (p : StrataDDM.Program) : Core.Program :=
-  Core.Tests.withOutsideAlphabet (parse p)
 
 /-- Report naming workers. Only used where the run has one worker or a scripted
     interleaving. -/
@@ -2971,10 +2967,10 @@ run_elab do
           throw <| IO.userError s!"scope {repr scope}: {event.label} is not exported with the \
             answer to its validity check"
 
-/-! A literal SMT-LIB cannot spell (`parseOutsideAlphabet` puts it in place of `"ab"`), which
-common-subexpression elimination hoists above the goals of an unrelated procedure, fails only the
-goal that uses it: the two goals of the other procedure leave the definition out and are proved,
-as on the per-obligation path. -/
+/-! A term SMT-LIB cannot encode (a `re.loop` whose bound is the variable `k`, as SMT-LIB takes
+its bounds as indices), which common-subexpression elimination hoists above the goals of an
+unrelated procedure, fails only the goal that uses it: the two goals of the other procedure leave
+the definition out and are proved, as on the per-obligation path. -/
 
 private def cseHoistedLiteral :=
 #strata
@@ -2982,8 +2978,9 @@ program Core;
 function f (s : string) : int;
 procedure Unsupported()
 {
-  assume [h1]: f("ab") == 1;
-  assume [h2]: f("ab") == 1;
+  var k : int;
+  assume [h1]: str.in.re("ab", re.loop(re.allchar(), k, 2));
+  assume [h2]: str.in.re("ab", re.loop(re.allchar(), k, 2));
   assert [cse_unsupported]: false;
 };
 procedure Unrelated()
@@ -2996,14 +2993,14 @@ procedure Unrelated()
 
 /--
 info: Parse errors:
-  4:19: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+  5:27: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
 -/
 #guard_msgs in
 #eval do IO.print (← Core.Tests.outsideAlphabetParseErrors cseHoistedLiteral)
 
 /-- info: cseHoistedLiteral: agree on 3 -/
 #guard_msgs in
-#eval bothWays "cseHoistedLiteral" (parseOutsideAlphabet cseHoistedLiteral) VerifyOptions.quiet
+#eval bothWays "cseHoistedLiteral" (parse cseHoistedLiteral) VerifyOptions.quiet
 
 /-! With every goal walked, `cse_unrelated` and `cse_unrelated_too` are checked on a solver that
 walks the node the literal was hoisted to, so they agree with the per-obligation path only if they
@@ -3011,7 +3008,7 @@ leave the definition holding it out. -/
 
 /-- info: cseHoistedLiteral walked: agree on 3 -/
 #guard_msgs in
-#eval bothWays "cseHoistedLiteral walked" (parseOutsideAlphabet cseHoistedLiteral)
+#eval bothWays "cseHoistedLiteral walked" (parse cseHoistedLiteral)
   VerifyOptions.quiet
   (walkAll := true)
 
@@ -3235,26 +3232,26 @@ walked big: [$__sym0_x_0]
 
 /-! ### A goal the solver cannot be told fails alone, inside the walk
 
-`bad` and `good` sit on one node of one session, so the walk itself meets the literal SMT-LIB
-cannot spell, not the per-obligation discharge a session of one would go to. `bad` reports the
+`bad` and `good` sit on one node of one session, so the walk itself meets the term SMT-LIB
+cannot encode (a `re.loop` whose bound is the variable `x`), not the per-obligation discharge a
+session of one would go to. `bad` reports the
 encoding error, and `good`, checked after it on the same session, is still proved. -/
 
 private def badNextToGood :=
 #strata
 program Core;
-function f (s : string) : int;
 procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [bad]: f("ab") == x;
+  assert [bad]: str.in.re("ab", re.loop(re.allchar(), x, 2));
   assert [good]: int.ge(x, 1);
 };
 #end
 
 /--
 info: Parse errors:
-  6:20: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+  5:28: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
 -/
 #guard_msgs in
 #eval do IO.print (← Core.Tests.outsideAlphabetParseErrors badNextToGood)
@@ -3265,7 +3262,7 @@ good: proved
 -/
 #guard_msgs in
 #eval show IO Unit from do
-  match ← Core.IncrementalSolve.verifyProgram (parseOutsideAlphabet badNextToGood) 1 with
+  match ← Core.IncrementalSolve.verifyProgram (parse badNextToGood) 1 with
   | .ok (results, _, _) =>
     for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
   | .error e => IO.println s!"error: {e}"
@@ -3473,6 +3470,45 @@ private def nameOf : Strata.SMT.Term → String
     return (Strata.SMT.Term.bool true, [])
   let y ← s.declareNew "y" .int
   return s!"inside the quantifier: {← inner.get}, after it: {nameOf y}"
+
+/-! ### A goal sent alone is reported with its own obligation
+
+A session of one goal is sent through the per-obligation discharge, which sends the obligation
+without the definitions the goal does not read (`z` below, for `a`). The result is stored with
+the goal's obligation all the same, assumptions included: the one a walked session reports for
+it. -/
+
+private def unusedDefinition :=
+#strata
+program Core;
+function f (x : int) : int;
+procedure P(x : int) {
+  var y : int := f(x);
+  var z : int := f(0);
+  assert [a]: y == f(x);
+};
+procedure Q(x : int) {
+  var y : int := f(x);
+  assert [b]: f(x) == y;
+};
+#end
+
+/-- info: a: same obligation as walked
+b: same obligation as walked
+one-shot goals: 2 -/
+#guard_msgs in
+#eval show IO Unit from do
+  let run (sendAlone : Bool) := do
+    match ← ((Core.IncrementalSolve.coreSMTSolver 2 (sendAlone := sendAlone))
+        Core.Factory (parse unusedDefinition)).toIO' with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"{e.format none}")
+  let (alone, stats) ← run true
+  let (walked, _) ← run false
+  for (a, w) in alone.zip walked do
+    let same := if a.obligation == w.obligation then "same obligation as walked" else "differs"
+    IO.println s!"{a.obligation.label}: {same}"
+  IO.println s!"one-shot goals: {stats.get "incremental.sentAlone"}"
 
 end Core.IncrementalSolve.Tests
 end

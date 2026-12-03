@@ -42,6 +42,16 @@ def CallElim.callElimAssumePrefix : String := CallElim.callElimPrefix ++ "Assume
     the postcondition's, such a marker's condition is always `true`. -/
 def CallElim.callElimHavocPrefix : String := CallElim.callElimPrefix ++ "Havoc_"
 
+/-- Label prefix for the assumption of a precondition right after its assertion at the call:
+    `callElimPrePrefix ++ s` assumes what `callElimAssertPrefix ++ s` asserts. It is not a marker
+    (`abstractionMarkerPrefixes`): a call relies on each precondition it checks, which is the
+    call semantics (`Imperative.Calls.preconditionEvents`), so a path through it is a path of the
+    program. A free precondition, trusted at every call, is assumed under this prefix with no
+    assertion. Precondition elimination checks no precondition of the condition of such an
+    assumption: the assertion it follows has those checks, in the same state, and a free
+    precondition is not checked at a call. -/
+def CallElim.callElimPrePrefix : String := CallElim.callElimPrefix ++ "Pre_"
+
 /-- Label prefix of the postcondition assumptions of a call to an opaque procedure. They are not
     markers, so this prefix is not one of `abstractionMarkerPrefixes`: the contract of an opaque
     procedure is its call semantics, so a path through the call's replacement is a path of the

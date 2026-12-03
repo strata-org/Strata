@@ -132,7 +132,7 @@ def extendWithVarDecls' [DecidableEq P.Ident] (L : ObligationEvaluator P F V)
 def entryHolds' [DecidableEq V] (L : ObligationEvaluator P F V)
     (factory : F) (store : P.Ident → Option V) :
     PathConditionEntry P → BReduction
-  | .assumption _ e => reduceBool' L factory store e
+  | .assumption _ e _ => reduceBool' L factory store e
   | .varDecl _ _ _ => .isTrue
   | .distinct _ es =>
     match es.mapM (fun e => L.ev factory store e) with

@@ -53,8 +53,11 @@ when nothing else in it draws, so the claim transports for any upstream oracle. 
 iteration start of a measured loop maps to the related upstream one, its first oracle value
 dropped for a nondeterministic snapshot (`insBackOracle`).
 
-Key definition: `insCert`, built on the per-step obligations `ins_step` and `m_relStepSim`
-(with measure snapshots). -/
+`insCertWith` is the same certificate (`insCertWith_eq`), whose configuration map reads facts of
+the pair of units computed once (`InsUnitFacts`) instead of walking them at the chain's head.
+
+Key definitions: `insCert`, built on the per-step obligations `ins_step` and `m_relStepSim`
+(with measure snapshots), and `insCertWith`. Key theorem: `insCertWith_eq`. -/
 
 namespace Core
 
@@ -1185,6 +1188,90 @@ private theorem insBackCfg_spec {ext : String → Bool} {st : List Statement} {h
             exact (cfgWF_unseqs _).2 hw,
           (cfgWF_unseqs _).2 (hW hw)⟩
         _ hgf
+
+/-- What the configuration map of the insertion certificate reads of one pair of units, the
+    phase's input unit `sIn` and its output unit `sOut`, computed once for all the chains
+    translated at that pair: whether the two are related through `InsL` (`insListB`) and through
+    `MeasL` (`measListB`). -/
+structure InsUnitFacts (ext : String → Bool) where
+  /-- The phase's input unit. -/
+  sIn : List Statement
+  /-- The phase's output unit. -/
+  sOut : List Statement
+  /-- Whether `sOut` and `sIn` are related through `InsL`. -/
+  ins : Bool
+  ins_eq : ins = insListB ext sOut sIn
+  /-- Whether `sOut` and `sIn` are related through `MeasL`. -/
+  meas : Bool
+  meas_eq : meas = measListB ext sOut sIn
+
+/-- The `InsUnitFacts` of the input unit `sIn` and the output unit `sOut`. -/
+@[expose] def InsUnitFacts.of (ext : String → Bool) (sIn sOut : List Statement) :
+    InsUnitFacts ext :=
+  ⟨sIn, sOut, _, rfl, _, rfl⟩
+
+/-- `insBackCfg` reading the facts `facts` of a pair of units: the chain's head at the output
+    unit `facts.sOut`, translated at the input unit `facts.sIn`, both recognized by pointer
+    (`ptrFastEq`), is mapped from the facts without walking the units; any other slice start as
+    by `insBackCfg`. -/
+@[expose] def insBackCfgWith (ext : String → Bool) (facts : Option (InsUnitFacts ext))
+    (st : List Statement) (head : Bool) (c : IConfig Expression Command) :
+    Option (IConfig Expression Command) :=
+  match facts, head, c with
+  | some f, true, .stmts ss env =>
+    if ptrFastEq st f.sIn && ptrFastEq ss f.sOut then
+      if f.ins then some (.stmts st env)
+      else if f.meas then some (.stmts st (measDropEnv env))
+      else none
+    else insBackCfg ext st true c
+  | _, _, _ => insBackCfg ext st head c
+
+/-- `insBackCfgWith` is `insBackCfg`, whatever the facts. -/
+private theorem insBackCfgWith_eq (ext : String → Bool) (facts : Option (InsUnitFacts ext))
+    (st : List Statement) (head : Bool) (c : IConfig Expression Command) :
+    insBackCfgWith ext facts st head c = insBackCfg ext st head c := by
+  unfold insBackCfgWith
+  split
+  · rename_i f ss env
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨h1, h2⟩ := h
+      cases ptrFastEq_eq h1
+      cases ptrFastEq_eq h2
+      simp [insBackCfg, ← f.ins_eq, ← f.meas_eq]
+    · rfl
+  · rfl
+
+/-- `insCert` with its configuration map reading the facts `facts` of the pair of units it
+    translates at (`insBackCfgWith`). -/
+@[expose] def insCertWith (ext : String → Bool) (facts : Option (InsUnitFacts ext))
+    (π' π : String → Option Procedure) (T : List Statement → Option (List Statement)) :
+    ExactCert T (insValid π' ext) (genuineFeasible π) where
+  backCfg := insBackCfgWith ext facts
+  backOracle := fun _ c o => insBackOracle ext c o
+  backTarget := id
+  backFuel := fun _ => id
+  top_back := by
+    simp only [insBackCfgWith_eq]
+    exact (insCert ext π' π T).top_back
+  nontop_back := by
+    simp only [insBackCfgWith_eq]
+    exact (insCert ext π' π T).nontop_back
+  wf_back := by
+    simp only [insBackCfgWith_eq]
+    exact (insCert ext π' π T).wf_back
+  claim_back := by
+    simp only [insBackCfgWith_eq]
+    exact (insCert ext π' π T).claim_back
+
+/-- `insCertWith` is `insCert`, whatever the facts. -/
+theorem insCertWith_eq (ext : String → Bool) (facts : Option (InsUnitFacts ext))
+    (π' π : String → Option Procedure) (T : List Statement → Option (List Statement)) :
+    insCertWith ext facts π' π T = insCert ext π' π T := by
+  have h : insBackCfgWith ext facts = insBackCfg ext :=
+    funext fun st => funext fun head => funext (insBackCfgWith_eq ext facts st head)
+  simp only [insCertWith, insCert, h]
 
 /-! ## The two insertion phases -/
 

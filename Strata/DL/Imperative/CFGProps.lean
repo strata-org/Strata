@@ -19,6 +19,7 @@ Also: the successor and predecessor maps of a CFG have its edges.
 
 ## Main results
 
+* `Walk.exists_nodup`: every walk contains a walk with the same ends that repeats no node.
 * `DFSInv.init`, `DFSInv.finish`, `DFSInv.skip`, `DFSInv.expand`: the invariant of the
   depth-first search holds at its start, and each step keeps it.
 * `reversePostorderFrom_idxOf_root`: the root comes first.
@@ -60,6 +61,50 @@ inductive Walk (R : String → String → Prop) : String → String → List Str
 /-- Some walk along `succs` goes from `a` to `b` (possibly with no steps, if `a = b`). -/
 @[expose] def Reaches (succs : Std.HashMap String (List String)) (a b : String) : Prop :=
   ∃ ls, Walk (Edge succs) a b ls
+
+/-- A walk lists its last node first. -/
+theorem Walk.head {R : String → String → Prop} {a b : String} {ls : List String}
+    (h : Walk R a b ls) : ∃ rest, ls = b :: rest := by
+  cases h with
+  | refl => exact ⟨[], rfl⟩
+  | step _ _ => exact ⟨_, rfl⟩
+
+/-- A walk visits its first node. -/
+theorem Walk.start_mem {R : String → String → Prop} {a b : String} {ls : List String}
+    (h : Walk R a b ls) : a ∈ ls := by
+  induction h with
+  | refl => exact List.mem_singleton.mpr rfl
+  | step _ _ ih => exact List.mem_cons_of_mem _ ih
+
+/-- A walk from `a` can be cut at any node `v` it visits: its part from `a` to `v` is a walk, whose
+node list is a suffix of the original's (lists are last first). -/
+theorem Walk.cut {R : String → String → Prop} {a b : String} {ls : List String}
+    (h : Walk R a b ls) {v : String} (hv : v ∈ ls) :
+    ∃ ls', Walk R a v ls' ∧ ∃ pre, ls = pre ++ ls' := by
+  induction h with
+  | refl => exact ⟨_, by rw [List.mem_singleton.mp hv]; exact .refl _, [], rfl⟩
+  | @step u w ls hw hr ih =>
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact ⟨_, .step hw hr, [], rfl⟩
+    · obtain ⟨ls', h', pre, e⟩ := ih hv
+      exact ⟨ls', h', w :: pre, by rw [e]; rfl⟩
+
+/-- Every walk contains a walk with the same ends that repeats no node. -/
+theorem Walk.exists_nodup {R : String → String → Prop} {a b : String} {ls : List String}
+    (h : Walk R a b ls) : ∃ ls', Walk R a b ls' ∧ ls'.Nodup ∧ ∀ x ∈ ls', x ∈ ls := by
+  induction h with
+  | refl => exact ⟨_, .refl _, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, fun x hx => hx⟩
+  | @step u w ls hw hr ih =>
+    obtain ⟨ls', h', hnd, hsub⟩ := ih
+    by_cases hwl : w ∈ ls'
+    · obtain ⟨ls'', h'', pre, e⟩ := h'.cut hwl
+      refine ⟨ls'', h'', ?_, fun x hx => List.mem_cons_of_mem _ (hsub x (e ▸ by simp [hx]))⟩
+      rw [e] at hnd
+      exact (List.nodup_append.mp hnd).2.1
+    · exact ⟨w :: ls', .step h' hr, List.nodup_cons.mpr ⟨hwl, hnd⟩, fun x hx => by
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (hsub x hx)⟩
 
 /-- In the graph `succs`, a node with an outgoing edge is a key of `succs`. -/
 private theorem contains_of_edge {succs : Std.HashMap String (List String)} {u v : String}
@@ -140,7 +185,7 @@ private theorem AllBelow.of_forall {α : Type} {P : α → List α → Prop} :
       h x (List.mem_cons_of_mem _ hx) t⟩
 
 /-- For `x ≠ v`, the index of `x` in `v :: l` is one more than its index in `l`. -/
-private theorem idxOf_cons_ne {α : Type} [BEq α] [LawfulBEq α] {v x : α} {l : List α}
+theorem idxOf_cons_ne {α : Type} [BEq α] [LawfulBEq α] {v x : α} {l : List α}
     (h : x ≠ v) :
     (v :: l).idxOf x = l.idxOf x + 1 := by
   simp [List.idxOf_cons, beq_iff_eq, Ne.symm h]

@@ -73,7 +73,7 @@ def pathConditionShape (obligation : ProofObligation Expression) : PathCondition
     pc.foldl (init := shape) fun shape entry =>
       match shape, entry with
       | .hasFalseAssumption, _ => .hasFalseAssumption
-      | _, .assumption _ e => if e.isFalse then .hasFalseAssumption else .other
+      | _, .assumption _ e _ => if e.isFalse then .hasFalseAssumption else .other
       | _, .distinct .. => .other
       | shape, .varDecl .. => shape
 
@@ -138,7 +138,7 @@ structure AssumptionIndex where
 /-- Add the assumption of one path-condition entry, if it is one. -/
 @[expose] def AssumptionIndex.addEntry (idx : AssumptionIndex) :
     PathConditionEntry Expression → AssumptionIndex
-  | .assumption _ a => idx.add a
+  | .assumption _ a _ => idx.add a
   | _ => idx
 
 /-- The assumption index of `obligation`'s path condition, built in one pass over its entries. -/
@@ -218,7 +218,7 @@ the counts in place. -/
 /-- The keys an entry adds to the assumption index: its metadata-erased assumption and, for a
     negation, the metadata-erased argument (`AssumptionIndex.add`). -/
 @[expose] def entryKeys : PathConditionEntry Expression → Option MetaFreeExpr × Option MetaFreeExpr
-  | .assumption _ a =>
+  | .assumption _ a _ =>
     let k := MetaFreeExpr.of a
     (some k, (negArg? k.expr).map (⟨·⟩))
   | _ => (none, none)

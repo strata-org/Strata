@@ -318,7 +318,7 @@ def loopElimLoopEntry (π : String → Option Procedure) (target : AssertId Expr
     (env : IEnv Expression) (carried : List Expression.Ident) :
     CutStep ActiveLoops :=
   match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-      { oracleConfig := .strict } st with
+      { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
   | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
   | (.ok c', st') =>
     match configDescend (configNextDepth c) c' with
@@ -380,7 +380,7 @@ def loopElimCutHandler (π : String → Option Procedure) (target : AssertId Exp
     -- the replay's own step, taken here to keep the popped stack
     else
       match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-          { oracleConfig := .strict } st with
+          { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
       | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
       | (.ok c', st') => .moved c' st' active'
 

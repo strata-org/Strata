@@ -390,6 +390,10 @@ private def optCarrier : LSort → Type
   | .tcons "int" []       => Int
   | .tcons "real" []      => Strata.Util.Real
   | .tcons "string" []    => Strata.SmtStr
+  | .tcons "cpString" []  => Strata.Str.StrOf .codePoints
+  | .tcons "u16String" [] => Strata.Str.StrOf .units
+  | .tcons "u8String" []  => Strata.Str.StrOf .bytes
+  | .tcons "u32String" [] => Strata.Str.StrOf .units32
   | .bitvec n             => BitVec n
   | .tcons "arrow" [a, b] => optCarrier a → optCarrier b
   | .tcons "Map" [k, v]   => optCarrier k → optCarrier v

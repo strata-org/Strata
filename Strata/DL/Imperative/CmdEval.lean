@@ -83,13 +83,13 @@ def Cmd.eval [BEq P.Ident] [EC : EvalContext P S] (σ : S) (c : Cmd P) : Cmd P �
       let c' := .assume label e md
       match EC.denoteBool e with
       | some true => -- Satisified via evaluation.
-        if EC.keepsTrueAssume label then (c', EC.addPathCondition σ [.assumption label e])
+        if EC.keepsTrueAssume label then (c', EC.addPathCondition σ [.assumption label e md])
         else (c', σ)
       | some false =>
         let σ := EC.addWarning σ (.AssumeFail label e)
-        (c', EC.addPathCondition σ [.assumption label e])
+        (c', EC.addPathCondition σ [.assumption label e md])
       | none =>
-        (c', EC.addPathCondition σ [.assumption label e])
+        (c', EC.addPathCondition σ [.assumption label e md])
 
     | .cover label e md =>
       let (e, σ) := EC.preprocess σ c e

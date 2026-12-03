@@ -866,12 +866,12 @@ private theorem writeBack_okV {F : P.Factory} {env : IEnv P} {C : Type} {p : Pro
     (md : MetaData P) (σ' : SemanticStore P) (evs : Trace P) : Prop :=
   ∃ σAO σf, CallEntry F σ p args σAO ∧ CallExit F σ p args σf σ' ∧
     ((p.body.isOpaque = false ∧ ∃ bodyEvs, BigStepViewE S π p.body ⟨σAO, F⟩ σf bodyEvs ∧
-        evs = defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++ bodyEvs ++
-          defaultAssertEvents F σf p.spec.postconditions) ∨
+        evs = preconditionEvents F σAO md p.spec.preconditions ++ bodyEvs ++
+          postconditionEvents F σf md p.spec.postconditions) ∨
       (p.body.isOpaque = true ∧
         HavocVars F σAO (ProcedureHeader.outputParams (P := P) p.header) σf ∧
-        evs = defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-          assumeEvents F σf p.spec.postconditions))
+        evs = preconditionEvents F σAO md p.spec.preconditions ++
+          assumeEvents F σf (checksAtCall md p.spec.postconditions)))
 
 /-- A successful run of the call protocol `callBody` in mode `mode` of a call whose arguments pass
     `ArgsOk`, to a procedure passing `ProcOkV` that `mode` runs as its contract exactly when it is
@@ -916,12 +916,12 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSe
     rw [habsEntry] at H
     obtain ⟨_, rfl, hdS, hcall, hdefs, hexit⟩ := writeBack_okV hden henv
       (getLhs_defined args hargsE hro) hlhs hlen holds (by simpa using hwb) hEf hdf hw
-    refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions) ++
-        rAssumeEvents (InterpLang.rfactory F) σf p.spec.postconditions,
+    refine ⟨rPreconditionEvents (InterpLang.rfactory F)
+          (callEntryStore p i o) md p.spec.preconditions ++
+        rAssumeEvents (InterpLang.rfactory F) σf (checksAtCall md p.spec.postconditions),
       by simp [t, obs_forM_emit obs _ _ _ _ _ hpre], _, rfl, hdS, hcall, hdefs,
       _, _, ⟨_, _, hargsE, hread, hinit⟩, hexit, .inr ⟨hmode.symm.trans hab, H, ?_⟩⟩
-    simp only [List.map_append, rDefaultAssertEvents_abs, rAssumeEvents_abs, habsEntry]
+    simp only [List.map_append, rPreconditionEvents_abs, rAssumeEvents_abs, habsEntry]
   · rename_i i hi hil _ o ho hol hab hlen _ olds holds _ _ _ hpre _ σf _ hbody _ _ _ hpost _ w
       hw hwb
     rw [hrf] at hbody hpre hpost hwb
@@ -934,13 +934,14 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSe
     rw [habsEntry] at B
     obtain ⟨_, rfl, hdS, hcall, hdefs, hexit⟩ := writeBack_okV hden henv
       (getLhs_defined args hargsE hro) hlhs hlen holds (by simpa using hwb) hEf hdf hw
-    refine ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p i o)
-        (checksAtCall md p.spec.preconditions) ++ bevs ++
-        rDefaultAssertEvents (InterpLang.rfactory F) σf p.spec.postconditions,
+    refine ⟨rPreconditionEvents (InterpLang.rfactory F)
+          (callEntryStore p i o) md
+          p.spec.preconditions ++ bevs ++
+        rPostconditionEvents (InterpLang.rfactory F) σf md p.spec.postconditions,
       by simp [obs_forM_emit obs _ _ _ _ _ hpost, t, obs_forM_emit obs _ _ _ _ _ hpre], _, rfl,
       hdS, hcall, hdefs, _, _, ⟨_, _, hargsE, hread, hinit⟩, hexit,
       .inl ⟨hmode.symm.trans (Bool.of_not_eq_true hab), _, B, ?_⟩⟩
-    simp only [List.map_append, rDefaultAssertEvents_abs, habsEntry]
+    simp only [List.map_append, rPreconditionEvents_abs, rPostconditionEvents_abs, habsEntry]
 
 /-- The wrapper `w` keeps successful runs: a successful run of `w c x` is a successful run of `x`,
     with the same result and final state. The `around` wrapper of `stepCmdWith` and Cortex's

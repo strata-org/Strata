@@ -20,9 +20,9 @@ Concrete derivations of `StepCFGExtStarE` and `StepKleeneExtStarE` at Core's
 no formals, one non-free precondition `pre`, one non-free postcondition `post`
 (both the literal `true`), and a body consisting of the single statement
 `assert body: true`.  The call steps through `EvalCmdExtE.call_sem`; its trace is
-the `pre` assertion event, then the body's `body` assertion event, then the `post`
-assertion event, each captured at the callee's (empty) frame.  One CFG derivation
-builds the call step through Core's abbreviations `EvalCommandE` /
+the `pre` assertion and assumption events, then the body's `body` assertion event, then the
+`post` assertion and assumption events, each captured at the callee's (empty) frame.  One CFG
+derivation builds the call step through Core's abbreviations `EvalCommandE` /
 `CoreBodyExecE` and their Core-premise constructors. -/
 
 namespace CallAwareStepTest
@@ -53,9 +53,17 @@ private def trueEvent (fac : Expression.Factory) (label : String) : Event Expres
   .assert { factory := fac, store := emptyStore, label := label, expr := HasBool.tt,
             metadata := .empty }
 
-/-- The trace of `callCmd`: precondition, body, postcondition. -/
+/-- The assumption event of label `label` and condition `true`, captured at the
+    empty store and factory `fac`. -/
+private def trueAssume (fac : Expression.Factory) (label : String) : Event Expression :=
+  .assume { factory := fac, store := emptyStore, label := label, expr := HasBool.tt,
+            metadata := .empty }
+
+/-- The trace of `callCmd`: the precondition asserted then assumed, the body, the
+    postcondition asserted then assumed. -/
 private def callTrace (fac : Expression.Factory) : Trace Expression :=
-  [trueEvent fac "pre", trueEvent fac "body", trueEvent fac "post"]
+  [trueEvent fac "pre", trueAssume fac "pre", trueEvent fac "body", trueEvent fac "post",
+   trueAssume fac "post"]
 
 /-- The callee body, wrapped as `BigStepE` wraps it, runs from the empty frame to
     termination, emitting the `body` assertion event. -/
@@ -85,9 +93,9 @@ private theorem callCmd_sem (fac : Expression.Factory)
       Procedure.instantiateTypes, callee])
     rfl ⟨[], [], .eval_none, .read_none, ⟨emptyStore, emptyStore, .init_none, .init_none, rfl⟩⟩
     hbody ⟨(by simp [Imperative.CallArg.getLhs]), [], .read_none, .update_none, .nil⟩
-  simpa [Calls.defaultAssertEvents, Calls.checksAtCall, MetaData.setCallSiteFileRange_empty,
-    ListMap.toList, callee, callCmd, callTrace, trueEvent,
-    MetaData.empty]
+  simpa [Calls.preconditionEvents, Calls.postconditionEvents, Calls.assertThenAssumeEvents,
+    MetaData.setCallSiteFileRange_empty, ListMap.toList, callee, callCmd, callTrace, trueEvent,
+    trueAssume, MetaData.empty]
     using h
 
 /-- The same call step, derived through Core's abbreviations: `CoreBodyExecE.structured`
@@ -104,9 +112,9 @@ private theorem callCmd_semCore
       Procedure.instantiateTypes, callee])
     rfl ⟨[], [], .eval_none, .read_none, ⟨emptyStore, emptyStore, .init_none, .init_none, rfl⟩⟩
     hbody ⟨(by simp [Imperative.CallArg.getLhs]), [], .read_none, .update_none, .nil⟩
-  simpa [Core.defaultAssertEvents, Calls.defaultAssertEvents, Calls.checksAtCall,
+  simpa [Calls.preconditionEvents, Calls.postconditionEvents, Calls.assertThenAssumeEvents,
     MetaData.setCallSiteFileRange_empty, ListMap.toList, callee, callCmd,
-    callTrace, trueEvent, MetaData.empty]
+    callTrace, trueEvent, trueAssume, MetaData.empty]
     using h
 
 /-- A one-block CFG whose block `"entry"` runs `callCmd` and then finishes. -/

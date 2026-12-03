@@ -24,6 +24,13 @@ inductive Translate.Var where
   | divByZero
   /-- The model's value of integer `mod` at a zero divisor (`Int → Int`). -/
   | modByZero
+  /-- With `arrays`: the sort constructor of an implementation of the laws of SMT-LIB's
+  `ArraysEx`. -/
+  | arr
+  /-- With `arrays`: that implementation's `select`. -/
+  | select
+  /-- With `arrays`: that implementation's `store`. -/
+  | store
 deriving BEq, Hashable, Repr
 
 structure Translate.State where
@@ -38,6 +45,13 @@ structure Translate.State where
       To convert the type to use de Bruijn indices at the current level, we need
       to "sanitize" it by calling `sanitizeExpr` with the current level. -/
   bvars : Std.HashMap Var (Expr × Nat) := {}
+  /-- Whether the SMT `Array` sort, `select` and `store` are translated to the array theory that
+      `withArrayTheory` binds (`Var.arr`, `Var.select`, `Var.store`), rather than to `SmtArray`. -/
+  arrays : Bool := false
+  /-- The definitions of the sort aliases that `withTypeDefs` binds, by de Bruijn level, each with
+      de Bruijn indices computed at its level, as the types in `bvars`; recorded only in arrays
+      mode (`arrays`). -/
+  sortDefinitions : Std.HashMap Nat Expr := {}
 deriving Repr
 
 abbrev TranslateM := StateT Translate.State (Except MessageData)
@@ -108,7 +122,24 @@ private def getBitVecWidth (α : Expr) : TranslateM Nat :=
     | none => throw m!"Error: expected natural number for BitVec width, got '{w}'"
   | _ => throw m!"Error: expected BitVec type, got '{α}'"
 
-private def getArrayTypes (α : Expr) : TranslateM (Expr × Expr) :=
+/-- The index and value types of the array type `α`, or an error when `α` is not one. With
+`arrays`, an array type is read through the definitions of sort aliases. -/
+private def getArrayTypes (α : Expr) : TranslateM (Expr × Expr) := do
+  let state ← get
+  if state.arrays then
+    let (_, arr) ← findVar .arr
+    -- A sort alias is a `let` variable (`withTypeDefs`): read the array sort through its
+    -- definition, and through the definition of an alias that defines it. Each step goes to an
+    -- alias bound before, so there are at most as many steps as aliases.
+    let mut τ := α
+    for _ in [0:state.sortDefinitions.size] do
+      let .bvar i := τ | break
+      let some definition := state.sortDefinitions[state.level - i - 1]? | break
+      τ := sanitizeExpr definition (i + 1)
+    match τ with
+    | .app (.app f αTy) βTy => if f == arr then return (αTy, βTy)
+    | _ => pure ()
+    throw m!"Error: expected Array type, got '{α}'"
   match α with
   | mkApp2 (.const ``SmtArray [0, 0]) αTy βTy => return (αTy, βTy)
   | _ => throw m!"Error: expected Array type, got '{α}'"
@@ -311,6 +342,9 @@ def translateSort (ty : TermType) : TranslateM Expr := do
   | .constr "Array" [α, β] => do
     let α ← translateSort α
     let β ← translateSort β
+    if (← get).arrays then
+      let (_, arr) ← findVar .arr
+      return mkApp2 arr α β
     return mkApp2 (.const ``SmtArray [0, 0]) α β
   | .constr n as =>
     let (_, t) ← findVar (.us { name := n, arity := as.length })
@@ -576,12 +610,18 @@ def translateTerm (t : SMT.Term) : TranslateM (Expr × Expr) := do
     let (τ, x) ← translateTerm x
     let (_, i) ← translateTerm i
     let (α, β) ← getArrayTypes τ
+    if (← get).arrays then
+      let (_, select) ← findVar .select
+      return (β, mkApp4 select α β x i)
     return (β, mkApp4 (.const ``SmtArray.select [0, 0]) α β x i)
   | .app .store [x, i, v] _ =>
     let (τ, x) ← translateTerm x
     let (_, i) ← translateTerm i
     let (_, v) ← translateTerm v
     let (α, β) ← getArrayTypes τ
+    if (← get).arrays then
+      let (_, store) ← findVar .store
+      return (τ, mkApp5 store α β x i v)
     return (τ, mkApp6 (.const ``SmtArray.store [0, 0]) α β (.app (.const ``Classical.typeDecidableEq [1]) α) x i v)
   -- SMT-Lib theory of strings
   | .prim (.string s) =>
@@ -686,6 +726,8 @@ where
     let n := symbolToName is.fst
     let t := .sort 1
     let v ← translateSort is.snd
+    modify fun s =>
+      if s.arrays then { s with sortDefinitions := s.sortDefinitions.insert s.level v } else s
     modify fun s => { s with level := s.level + 1, bvars := s.bvars.insert (.us { name := is.fst, arity := 0 }) (t, s.level) }
     return (n, t, v)
 
@@ -758,6 +800,101 @@ where
     modify fun s => { s with level := s.level + 1, bvars := s.bvars.insert (.bv v) (t, s.level) }
     return (n, t)
 
+/-- `∀ x₁ … xₙ, body`, where each `xᵢ` is a free variable that the binder types after it and
+`body` refer to. -/
+private def forallOver : List (Expr × Name × Expr × BinderInfo) → Expr → Expr
+  | [], body => body
+  | (x, n, t, bi) :: rest, body => .forallE n t ((forallOver rest body).abstract #[x]) bi
+
+/-- The binders `withArrayTheory` puts in front of the proposition of a query with an array sort,
+outermost first, each type under the binders before it: an implementation of the laws of SMT-LIB's
+`ArraysEx` (read over write at the same index and at another index, extensionality), with `select`
+and `store`, in which an array type is not empty when its index and value types are not.
+```
+∀ (Arr : Type → Type → Type)
+  (select : ∀ {α β : Type}, Arr α β → α → β)
+  (store : ∀ {α β : Type}, Arr α β → α → β → Arr α β),
+  (∀ {α β : Type} (a : Arr α β) (i : α) (v : β), select (store a i v) i = v) →
+  (∀ {α β : Type} (a : Arr α β) (i j : α) (v : β), j ≠ i → select (store a i v) j = select a j) →
+  (∀ {α β : Type} (a b : Arr α β), (∀ i, select a i = select b i) → a = b) →
+  ∀ [inst : ∀ (α β : Type) [Nonempty α] [Nonempty β], Nonempty (Arr α β)], …
+```
+The hypothesis that arrays exist is guarded. The premise on the value type keeps it satisfiable:
+without it, it would be false of `Arr Unit Empty`, which has an element `a` only if
+`select a () : Empty` exists, and would make every proposition provable. The premise on the index
+type narrows it to what SMT gives, whose sorts are never empty. -/
+def arrayTheoryBinders : Array (Name × Expr × BinderInfo) :=
+  let fv (n : Name) : Expr := .fvar ⟨n⟩
+  let (A, S, T, I) := (fv `_arrays.Arr, fv `_arrays.select, fv `_arrays.store, fv `_arrays.inst)
+  let (α, β, a, b, i, j, v) := (fv `_arrays.α, fv `_arrays.β, fv `_arrays.a, fv `_arrays.b,
+    fv `_arrays.i, fv `_arrays.j, fv `_arrays.v)
+  let (hα, hβ) := (fv `_arrays.hα, fv `_arrays.hβ)
+  let type := Expr.sort 1
+  let arr (κ ν : Expr) : Expr := mkApp2 A κ ν
+  let types : List (Expr × Name × Expr × BinderInfo) :=
+    [(α, `α, type, .implicit), (β, `β, type, .implicit)]
+  let select (a i : Expr) : Expr := mkApp4 S α β a i
+  let store (a i v : Expr) : Expr := mkApp5 T α β a i v
+  let eq (τ x y : Expr) : Expr := mkApp3 (.const ``Eq [1]) τ x y
+  let nonempty (τ : Expr) : Expr := .app (.const ``Nonempty [1]) τ
+  let laws : List (Name × Expr) := [
+    (`select_store_self, forallOver (types ++
+        [(a, `a, arr α β, .default), (i, `i, α, .default), (v, `v, β, .default)])
+      (eq β (select (store a i v) i) v)),
+    (`select_store_of_ne, forallOver (types ++ [(a, `a, arr α β, .default), (i, `i, α, .default),
+        (j, `j, α, .default), (v, `v, β, .default)])
+      (mkArrow (mkApp3 (.const ``Ne [1]) α j i) (eq β (select (store a i v) j) (select a j)))),
+    (`ext, forallOver (types ++ [(a, `a, arr α β, .default), (b, `b, arr α β, .default)])
+      (mkArrow (forallOver [(i, `i, α, .default)] (eq β (select a i) (select b i)))
+        (eq (arr α β) a b)))]
+  let binders : List (Expr × Name × Expr × BinderInfo) := [
+    (A, `Arr, mkArrow type (mkArrow type type), .default),
+    (S, `select, forallOver types (mkArrow (arr α β) (mkArrow α β)), .default),
+    (T, `store, forallOver types (mkArrow (arr α β) (mkArrow α (mkArrow β (arr α β)))),
+      .default)] ++
+    laws.map (fun (n, law) => (fv (`_arrays ++ n), n, law, .default)) ++
+    [(I, `inst, forallOver [(α, `α, type, .default), (β, `β, type, .default),
+        (hα, `h, nonempty α, .instImplicit), (hβ, `h, nonempty β, .instImplicit)]
+      (nonempty (arr α β)), .instImplicit)]
+  -- Each type refers to the binders before it by their de Bruijn indices.
+  let fvars := binders.toArray.map (·.1)
+  binders.toArray.mapIdx fun k (_, n, t, bi) => (n, t.abstract (fvars.extract 0 k), bi)
+
+/-- Whether `e` starts with the binders of `arrayTheoryBinders`: each of the same kind and with
+the same type, compared by `Expr.equal`, which also tells binder kinds and names apart (`==`
+does not), so that a type with an explicit binder in place of an implicit one does not count. -/
+def bindsArrayTheory (e : Expr) : Bool := Id.run do
+  let mut e := e
+  for (_, t, bi) in arrayTheoryBinders do
+    let .forallE _ t' b bi' := e | return false
+    unless bi' == bi && t'.equal t do return false
+    e := b
+  return true
+
+/--
+Translate `k` under the binders of `arrayTheoryBinders`, with the SMT `Array` sort, `select` and
+`store` translated to the bound `Arr`, `select` and `store`. The binders are put in front of the
+result only when it refers to them, that is when it has an array sort. A result that refers to
+none of them has no loose bound variable, and by de Bruijn indices it is then the translation of
+`k` without the binders, which is returned.
+-/
+private def withArrayTheory (k : TranslateM Expr) : TranslateM Expr := do
+  let state ← get
+  let binders := arrayTheoryBinders
+  let vars : Array (Option Var) := #[some .arr, some .select, some .store] ++
+    (Array.replicate (binders.size - 3) none)
+  for ((_, t, _), var) in binders.zip vars do
+    modify fun s => { s with
+      level := s.level + 1
+      bvars := match var with
+        | some var => s.bvars.insert var (t, s.level)
+        | none => s.bvars }
+  modify fun s => { s with arrays := true }
+  let b ← k
+  set state
+  if !b.hasLooseBVars then return b
+  return binders.foldr (fun (n, t, bi) b => .forallE n t b bi) b
+
 /--
 Build the full translation scope for an SMT context:
 1. sort declarations (`forall`)
@@ -794,15 +931,22 @@ namespace Translate
 /--
 Translate an SMT query under `ctx` by first introducing context symbols and
 axioms (`withCtx`), then building the assumption-to-conclusion implication
-shape (`mkPropArrowN`).
+shape (`mkPropArrowN`). With `arrays`, a query with an array sort is translated for every
+implementation of the laws of SMT-LIB's `ArraysEx` (`withArrayTheory`); without it, at
+`SmtArray`.
 -/
-def translateQuery (ctx : Core.SMT.Context) (assums : Array SMT.Term) (conc : SMT.Term) : TranslateM Expr := do
-  withCtx ctx (goalBindsDivModByZero ctx assums.toList conc) (mkPropArrowN assums conc)
+def translateQuery (ctx : Core.SMT.Context) (assums : Array SMT.Term) (conc : SMT.Term)
+    (arrays : Bool := false) : TranslateM Expr := do
+  let k := withCtx ctx (goalBindsDivModByZero ctx assums.toList conc) (mkPropArrowN assums conc)
+  if arrays then withArrayTheory k else k
 
 end Translate
 
-def translateQuery (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term) : Except MessageData Expr :=
-  (Translate.translateQuery ctx assums.toArray conc).run' {}
+/-- `Translate.translateQuery` run from an empty state, with `arrays` passed on: the Lean
+proposition that the query of `ctx`, `assums` and `conc` is valid, or the translator's error. -/
+def translateQuery (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term)
+    (arrays : Bool := false) : Except MessageData Expr :=
+  (Translate.translateQuery ctx assums.toArray conc arrays).run' {}
 
 def translateQueryMeta (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term) : MetaM Expr := do
   Lean.ofExcept (translateQuery ctx assums conc)

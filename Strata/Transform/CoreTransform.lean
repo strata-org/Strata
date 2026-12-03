@@ -113,8 +113,9 @@ def genTyVarNames (prefixStr : String) (taken : Std.HashSet String) (n : Nat) :
 
 /-- Build a one-scope type substitution mapping each declared type variable of a
     polymorphic callee to a fresh nullary type constant named at `prefixStr`
-    (the caller supplies its reserved prefix, e.g. `callElimTyPrefix`) and not in
-    `taken` (the program's type names with that prefix), for per-call-site contract
+    (the caller supplies its prefix, e.g. `callElimTyPrefix`) and not in
+    `taken` (the program's internal names with that prefix, type parameters and type variables
+    included, `Program.takenWithPrefix`), for per-call-site contract
     instantiation. Returns the empty substitution (a verified
     identity for `LMonoTy.subst`/`LExpr.applyTypeSubst`, which short-circuit on
     `Subst.hasEmptyScopes`) when `typeArgs` is empty — so the transform is an
@@ -284,9 +285,10 @@ def incrementStat (key : String) (n : Nat := 1) : CoreTransformM Unit :=
     prefixes of `p` (`Program.knownIdentPrefixes`) and `pfxs` to those of its output
     (`Program.addIdentPrefixes`), so that the output's recorded prefixes keep covering its
     internal names (`Program.identPrefixesCovered`), also when `t` builds its output from
-    scratch. It does not look at whether `p` already uses `pfxs`: a pass that numbers its names
-    without looking at the program's uses it, with a TODO saying where it must generate them
-    freshly instead. -/
+    scratch. It does not look at whether `p` already uses `pfxs`: a pass uses it when its names
+    cannot clash with the program's anyway, by a reserved prefix, a check that rejects the
+    program, or names chosen apart from every name of the program, including by a check a prefix
+    cannot stand for (passive VC generation's names avoid every name that contains them). -/
 @[expose] def recordIdentPrefixes (pfxs : List String) (p : Program)
     (t : CoreTransformM (Bool × Program)) : CoreTransformM (Bool × Program) := do
   let (changed, p') ← t
@@ -310,18 +312,37 @@ def incrementStat (key : String) (n : Nat := 1) : CoreTransformM Unit :=
 @[expose] def declaresWithPrefix (p : Program) (pfx : String) : Bool :=
   p.decls.any (·.name.name.startsWith pfx)
 
+/-- The known prefixes of `p` and whether the prefixes `pfxs` are free in it: with a `trusted`
+    record, the recorded prefixes and whether none is comparable with one of `pfxs`; otherwise,
+    from one walk of the internal names of `p`, their prefixes (as `Program.collectIdentPrefixes`
+    computes them) and whether none starts with one of `pfxs`. -/
+@[expose] def claimedPrefixesCheck (trusted : Bool) (p : Program) (pfxs : List String) :
+    List String × Bool :=
+  if trusted then
+    let known := p.knownIdentPrefixes
+    (known, Strata.Name.prefixesFree known pfxs)
+  else
+    let names := p.internalNames
+    ((names.foldl (init := ({} : Std.HashSet String))
+        fun s n => s.insert (Strata.Name.internalPrefixOf n)).toList,
+      names.all fun n => pfxs.all fun q => !n.startsWith q)
+
 /-- Run the pass `pass`, `t`, on `p`, claiming the prefixes `pfxs` of the names it generates, for
     a pass that already generates names avoiding the program's. Its output records the prefixes
     as `recordIdentPrefixes` does.
 
-    `t` is told whether the prefixes are free in `p` (`Program.identPrefixesFree`). When they are,
-    and the known prefixes of `p` cover its internal names, no name of `p` starts with one of
-    `pfxs` (`Program.not_startsWith_of_noConflict`), so `t` may skip collecting the program's
-    names to avoid. A program that records no prefixes, or whose record the transform state does
-    not trust (`CoreTransformState.identPrefixesTrusted`), has them collected here, which covers
-    its internal names (`Program.identPrefixesCovered_of_none`), so it is taken as free only when
-    it really has no name with `pfxs`. Otherwise one warning names the conflicts, and `t` avoids
-    the program's names as before.
+    `t` is told whether the prefixes are free in `p`. When the transform state trusts the
+    record (`CoreTransformState.identPrefixesTrusted`), they are free when no recorded prefix is
+    comparable with one of them (`Program.identPrefixesFree`); the recorded prefixes then cover
+    the internal names of `p`, so none starts with one of `pfxs`
+    (`Program.not_startsWith_of_noConflict`). Otherwise the internal names of `p` are walked once:
+    their prefixes (as `Program.collectIdentPrefixes` computes them, which cover the names)
+    become the known prefixes, and the claimed prefixes
+    are free when no internal name starts with one of them. A recorded prefix keeps only the
+    letters after `$__` (`Strata.Name.internalPrefixOf`), so the trusted check can report a
+    conflict no name has (`$__s1`, recorded as `$__s`, against `$__sym`); the walk cannot. When
+    they are free, `t` may skip collecting the program's names to avoid. Otherwise one warning
+    names the conflicts, and `t` avoids the program's names.
 
     The output records `recorded changed out` of the prefixes, where `changed` and `out` are what
     `t` returns; by default all of `pfxs`. A pass that may claim a prefix without generating a
@@ -331,14 +352,12 @@ def incrementStat (key : String) (n : Nat := 1) : CoreTransformM Unit :=
     (`declaresWithPrefix`) only when they need them. `recorded changed out` must hold every
     prefix of `pfxs` that a new name of `out` starts with.
 
-    The known prefixes of `p` are computed once, so a program that records none is walked once. -/
+    A program whose record is not trusted is walked once. -/
 @[expose] def withClaimedPrefixes (pass : String) (pfxs : List String) (p : Program)
     (t : Bool → CoreTransformM (Bool × Program))
     (recorded : Bool → Program → List String := fun _ _ => pfxs) :
     CoreTransformM (Bool × Program) := do
-  let known := if (← get).identPrefixesTrusted then p.knownIdentPrefixes
-    else p.collectIdentPrefixes
-  let free := Strata.Name.prefixesFree known pfxs
+  let (known, free) := claimedPrefixesCheck (← get).identPrefixesTrusted p pfxs
   unless free do
     modify fun σ =>
       { σ with warnings := σ.warnings.push (identPrefixConflictWarning pass pfxs known) }
@@ -355,8 +374,9 @@ def bumpCounter (key : String) : CoreTransformM Nat := do
 /-- Runs `t`, then declares at the start of its output a nullary type for
     each name the generator drew at `prefixStr` during the run (the opaque
     types of `callTypeSubst`), except the names in `taken`, which the generator drew and
-    skipped. `taken` is the input program's type names with `prefixStr`; `t` must keep the
-    program's type names. -/
+    skipped. `taken` holds the input program's internal names with `prefixStr`, type parameters
+    and type variables included (`Program.takenWithPrefix`), or none when no name of the program
+    starts with it; `t` must keep the program's type names. -/
 def declareGeneratedTypes (prefixStr : String) (taken : Std.HashSet String)
     (t : CoreTransformM (Bool × Program)) :
     CoreTransformM (Bool × Program) := do
@@ -463,6 +483,7 @@ def createAssumeCmds
     (subst : Map Expression.Ident Expression.Expr)
     (md : (Imperative.MetaData Expression))
     (labelPrefix : String := "assume_")
+    (namesCheck : Procedure.Check → Bool := fun _ => false)
     : CoreTransformM (List Command)
     :=
     conds.mapM (fun (l, check) => do
@@ -470,7 +491,12 @@ def createAssumeCmds
       -- Non-lifting: the replacement expressions must be closed (no dangling bvars).
       -- Use the call site as the primary file range, preserving the ensures
       -- clause location as a related file range for richer diagnostics.
+      -- When `namesCheck check` holds, the assumption stands for the check `l` with its own
+      -- metadata (`MetaData.withAssumedChecks`).
       let assumeMd := check.md.setCallSiteFileRange md
+      let assumeMd := if namesCheck check then
+          assumeMd.withAssumedChecks [Imperative.AssumedCheck.of l check.md]
+        else assumeMd
       return .cmd (.assume newLabel.toPretty (Lambda.LExpr.substFvars check.expr subst)
         assumeMd))
 

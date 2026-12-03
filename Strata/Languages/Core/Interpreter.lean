@@ -34,20 +34,22 @@ the same monad (so callee nondeterminism resolves through that monad's `choose`)
 The `.call` branch mirrors the reference semantics' `EvalCommandE.call_sem` (for an abstract
 callee, `EvalCommandE.call_abstract_sem`).  The three properties the branch reproduces:
 
-* **Spec clauses are emitted, never adjudicated.**  The non-`free` preconditions
-  are emitted as assert events at the callee entry snapshot, each with its site
-  metadata at the call (`Imperative.Calls.checksAtCall`), and the non-`free`
-  postconditions as assert events at the callee final snapshot, in the trace
-  order `preconditions ++ bodyEvents ++ postconditions` (the callee body's own
-  events land between the two batches because the body is run between them).
-  Emission is exactly what `EvalCmdE`'s `eval_assert` already does for an
-  ordinary `assert`: capture the unevaluated condition with its factory/store and
-  move on.  A clause that is false, non-Boolean, or non-reducing therefore does
-  **not** make the call stuck — adjudicating it is the downstream checker's job.
+* **Spec clauses are emitted, never adjudicated.**  The preconditions are emitted at the
+  callee entry snapshot (`Imperative.Calls.rPreconditionEvents`), clause by clause: a
+  non-`free` one as an assert event with its site metadata at the call
+  (`Imperative.Calls.checksAtCall`), then every one as an assume event.  The postconditions
+  are emitted at the callee final snapshot (`Imperative.Calls.rPostconditionEvents`), clause by
+  clause: a non-`free` one as an assert event, then every one as an assume event with its site
+  metadata.  The trace order is `preconditions ++ bodyEvents ++ postconditions` (the callee
+  body's own events land between the two batches because the body is run between them).
+  Emission is exactly what `EvalCmdE`'s `eval_assert` and `eval_assume` already do for an
+  ordinary `assert` or `assume`: capture the unevaluated condition with its factory/store and
+  move on.  A clause that is false, non-Boolean, or non-reducing therefore does **not** make
+  the call stuck — adjudicating it is the downstream checker's job.
 * **The callee frame starts empty.**  `Calls.callEntryStore` builds `σAO` from the
   empty store, so a callee formal already bound in the caller cannot collide.
-* **Only non-`free` clauses are emitted** (`defaultAssertEvents`, i.e. the
-  `getDefaultCheckExprs` filter), not every clause.
+* **Only non-`free` clauses are asserted** (`check.attr = .Default` in
+  `Imperative.Calls.rAssertThenAssumeEvents`); every clause, free ones included, is assumed.
 
 Faithful-mirror choices:
 * Unresolved callees are refused (`unsupportedCalleeNotFound`); a `.cfg` body runs from its
@@ -55,8 +57,10 @@ Faithful-mirror choices:
 * Call arguments are evaluated with the fuel-bounded `evalBounded`, for engine
   consistency, not the unbounded `Expression.eval`.
 * The replay stepper runs in `CallMode.contract`: a call to an opaque callee (`Body.isOpaque`,
-  an abstract one included) mirrors `EvalCommandE.call_abstract_sem` instead of running a body: its output formals are havocked through `choose`, and its
-  postconditions, free ones included, are emitted as assume events at the post-havoc snapshot.
+  an abstract one included) mirrors `EvalCommandE.call_abstract_sem` instead of running a
+  body: its preconditions are emitted as for a body run, its output formals are
+  havocked through `choose`, and its postconditions, free ones included, are emitted as assume
+  events with their site metadata at the post-havoc snapshot.
   A `.structured []` body is an ordinary (trivial) body. -/
 
 namespace Core

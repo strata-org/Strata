@@ -96,6 +96,8 @@ Result: ✅ pass
 Obligation: t_length_wrong
 Property: assert
 Result: ❓ unknown
+Model:
+(s, |@(Sequence Int)_0|)
 -/
 #guard_msgs in
 #eval Strata.Core.verify seqPgm
@@ -204,6 +206,8 @@ Result: ✅ pass
 Obligation: contains_yes
 Property: assert
 Result: ❓ unknown
+Model:
+(s, |@(Sequence Int)_0|)
 
 Obligation: set_u_calls_Sequence.take_0
 Property: out-of-bounds access check
@@ -498,6 +502,8 @@ info:
 Obligation: consistent
 Property: assert
 Result: ❓ unknown
+Model:
+(s, |@(Sequence Int)_0|)
 
 Obligation: select_agrees_calls_Sequence.select_0
 Property: out-of-bounds access check
@@ -537,7 +543,7 @@ Obligation: select_no_transfer
 Property: assert
 Result: ❓ unknown
 Model:
-(i@2, 0)
+(i@2, 0) (s, |@(Sequence Int)_0|)
 -/
 #guard_msgs in
 #eval Strata.Core.verify seqUnsafeOutOfRangePgm

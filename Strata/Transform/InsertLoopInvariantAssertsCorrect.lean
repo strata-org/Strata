@@ -609,10 +609,10 @@ omit [HasFvar P] [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [
 /-- Assumptions of the invariants `inv` captured in `τ`, inserted before related traces, keep
     them related when justified. -/
 private theorem ins_invAssumes {inv : List (String × P.Expr)} {B t t' : Trace P}
-    {τ : SemanticStore P} (lab : Nat → String × P.Expr → String) (mdf : Nat → MetaData P)
-    (hJ : Justified F inv B τ)
-    (h : Ins F (B ++ inv.mapIdx fun i a => Event.assume ⟨F, τ, lab i a, a.2, mdf i⟩) t t') :
-    Ins F B t ((inv.mapIdx fun i a => Event.assume ⟨F, τ, lab i a, a.2, mdf i⟩) ++ t') := by
+    {τ : SemanticStore P} (lab : Nat → String × P.Expr → String)
+    (mdf : Nat → String × P.Expr → MetaData P) (hJ : Justified F inv B τ)
+    (h : Ins F (B ++ inv.mapIdx fun i a => Event.assume ⟨F, τ, lab i a, a.2, mdf i a⟩) t t') :
+    Ins F B t ((inv.mapIdx fun i a => Event.assume ⟨F, τ, lab i a, a.2, mdf i a⟩) ++ t') := by
   refine ins_checkedAssumes (fun e he => ?_) h
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 he
   obtain ⟨c, hc, hC, hf, hx, hv⟩ := hJ _ (List.getElem_mem hi)
@@ -648,24 +648,26 @@ private theorem entryAsserts_run (n : String) (inv : List (String × P.Expr)) (m
       (.normal τ) :=
   asserts_run τ (fun i a => (entryAssertLabel n i a.1, a.2, md.invariantMd i)) inv
 
-omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
+omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assumptions of the invariants before loop `n` run from `τ` to `τ`. -/
 private theorem entryAssumes_run (n : String) (inv : List (String × P.Expr)) (md : MetaData P)
     (τ : SemanticStore P) :
     BRun F (entryAssumes n inv md) τ
-      (inv.mapIdx fun i a => Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, md.invariantMd i⟩)
+      (inv.mapIdx fun i a =>
+        Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
       (.normal τ) :=
-  assumes_run τ (fun i a => (entryAssumeLabel n i a.1, a.2, md.invariantMd i)) inv
+  assumes_run τ (fun i a => (entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false)) inv
 
-omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
+omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assumptions of the invariants at the start of an iteration of loop `n` run from `τ` to
     `τ`. -/
 private theorem midAssumes_run (n : String) (inv : List (String × P.Expr)) (md : MetaData P)
     (τ : SemanticStore P) :
     BRun F (midAssumes n inv md) τ
-      (inv.mapIdx fun i a => Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, md.invariantMd i⟩)
+      (inv.mapIdx fun i a =>
+        Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩)
       (.normal τ) :=
-  assumes_run τ (fun i a => (midAssumeLabel n i a.1, a.2, md.invariantMd i)) inv
+  assumes_run τ (fun i a => (midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true)) inv
 
 omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assertions of the invariants at the end of an iteration of loop `n` run from `τ` to
@@ -686,7 +688,7 @@ private theorem mapIdx_asserts {α : Type} (L : List α) (f : Nat → α → Eve
   obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.1 he
   exact ⟨_, rfl⟩
 
-omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
+omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The checks after loop `n` run from a store where the loop stops: they emit the assumptions of
     the invariants and, for a deterministic guard, of its negation, which evaluates to `true`,
     and, inserted after justified events, keep related traces related. -/
@@ -697,11 +699,12 @@ private theorem exitAssumes_run (hbool : WellFormedSemanticEvalBool (P := P) F) 
       ∀ {B t t' : Trace P}, Justified F inv B τ → Ins F (B ++ evs) t t' →
         Ins F B t (evs ++ t') := by
   have hinv := assumes_run (F := F) τ
-    (fun i a => (exitAssumeLabel n i a.1, a.2, md.invariantMd i)) inv
+    (fun i a => (exitAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true)) inv
   cases g with
   | nondet =>
     refine ⟨_, by simp only [exitAssumes, List.append_nil]; exact hinv, fun hJ h => ?_⟩
-    exact ins_invAssumes (fun i a => exitAssumeLabel n i a.1) md.invariantMd hJ h
+    exact ins_invAssumes (fun i a => exitAssumeLabel n i a.1)
+      (fun i a => assumeMd n i a.1 md true) hJ h
   | det g =>
     have htt : P.eval F τ (HasBoolOps.not g) = some (HasBool.ttVal F) := (hbool τ g).2.1 hg
     have hgr : BRun F [Stmt.cmd (CmdExt.cmd (Cmd.assume
@@ -710,7 +713,8 @@ private theorem exitAssumes_run (hbool : WellFormedSemanticEvalBool (P := P) F) 
           HasBoolOps.not g, md⟩] ++ []) (.normal τ) := .cons_normal (.cmd .eval_assume) .nil
     refine ⟨_, brun_append hinv hgr, fun hJ h => ?_⟩
     rw [List.append_assoc]
-    refine ins_invAssumes (fun i a => exitAssumeLabel n i a.1) md.invariantMd hJ ?_
+    refine ins_invAssumes (fun i a => exitAssumeLabel n i a.1)
+      (fun i a => assumeMd n i a.1 md true) hJ ?_
     exact .assumeTrue rfl htt (by simpa using h)
 
 omit [HasFvar P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
@@ -871,13 +875,15 @@ private theorem LoopRes.iter (hvar : WellFormedSemanticEvalVar (P := P) F)
   have hTp : WellFormedStore (projectStore τ τ1) F := WellFormedStore.proj hT1
   have hJ2 := justified_asserts (F := F) (inv := inv)
     ((((B ++ inv.mapIdx fun i a =>
-        Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, md.invariantMd i⟩) ++ evsMP) ++ evs1'))
+        Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩) ++ evsMP) ++
+          evs1'))
     (τ1 := τ1) (τ2 := projectStore τ τ1) (fun i a => maintainAssertLabel n i a.1)
     md.invariantMd (fun _ _ => invCheckLabel_maintain _ _ _) fun p hp =>
       hcong p.2 τ1 _ hT1 hTp fun y hy => by simp [projectStore, h.inv_defined p hp y hy]
   obtain ⟨hk2a, hk2b⟩ := hk2 _ (hJ2.append evsMPost)
   refine ⟨?_, fun τ1' h' => by simpa only [List.append_assoc] using hk2b τ1' h'⟩
-  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1) md.invariantMd hJ
+  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
+      (fun i a => assumeMd n i a.1 md true) hJ
     (ins_asserts hMPa ((hk1 _).append
       (ins_asserts (mapIdx_asserts inv _) (ins_asserts hMPosta hk2a))))
   simpa only [List.append_assoc] using hins
@@ -910,7 +916,8 @@ private theorem LoopRes.break (hvar : WellFormedSemanticEvalVar (P := P) F)
   simp only [Outcome.store] at hdom
   refine ⟨_, _, .loop_break hgτ hNB, ⟨rfl, ext_proj h.ext hO1 hdom⟩, fun B hJ =>
     ⟨?_, fun _ h => by cases h⟩⟩
-  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1) md.invariantMd hJ
+  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
+      (fun i a => assumeMd n i a.1 md true) hJ
     (ins_asserts hMPa (hk1 _))
   simpa only [List.append_assoc] using hins
 
@@ -944,20 +951,22 @@ private theorem LoopRes.checked (hbool : WellFormedSemanticEvalBool (P := P) F)
     refine ⟨_, _, brun_append (brun_append (brun_append hEA hEAs) (brun_single hloop)) hXA, hO,
       fun B => ?_⟩
     have hJ1 := (hJ0 B).append (inv.mapIdx fun i a =>
-      Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, md.invariantMd i⟩)
+      Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
     obtain ⟨hk1, hk2⟩ := hk _ hJ1
     have hX := hXAk (B := _ ++ evs') (hk2 τ1 rfl).1 (t := []) (t' := []) (by simpa using .nil)
     have hins := ins_asserts (mapIdx_asserts inv _)
       (ins_invAssumes (fun i a => entryAssumeLabel n i a.1)
-        md.invariantMd (hJ0 B) (by simpa only [List.append_assoc] using hk1.append hX))
+        (fun i a => assumeMd n i a.1 md false) (hJ0 B)
+        (by simpa only [List.append_assoc] using hk1.append hX))
     simpa only [List.append_assoc, List.append_nil] using hins
   · refine ⟨_, _, brun_append_exit (brun_append (brun_append hEA hEAs) (.cons_exit hloop)), hO,
       fun B => ?_⟩
     have hJ1 := (hJ0 B).append (inv.mapIdx fun i a =>
-      Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, md.invariantMd i⟩)
+      Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
     have hins := ins_asserts (mapIdx_asserts inv _)
       (ins_invAssumes (fun i a => entryAssumeLabel n i a.1)
-        md.invariantMd (hJ0 B) (by simpa only [List.append_assoc] using (hk _ hJ1).1))
+        (fun i a => assumeMd n i a.1 md false) (hJ0 B)
+        (by simpa only [List.append_assoc] using (hk _ hJ1).1))
     simpa only [List.append_assoc] using hins
 
 omit [HasOps P] [LawfulHasVal P] in
@@ -1166,7 +1175,8 @@ private theorem LoopReachRes.here (hvar : WellFormedSemanticEvalVar (P := P) F)
   have hgτ := guardEnters_ext hcong h.ext h.srcWF h.tgtWF
     (fun x hx => h.notE x (by simp [Stmt.idents, hx])) hg
   refine ⟨_, .loop_here hgτ hNB, fun B hJ => ?_⟩
-  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1) md.invariantMd hJ
+  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
+      (fun i a => assumeMd n i a.1 md true) hJ
     (ins_asserts hMPa (hk1 _))
   simpa only [List.append_assoc] using hins
 
@@ -1200,11 +1210,13 @@ private theorem LoopReachRes.later (hvar : WellFormedSemanticEvalVar (P := P) F)
   have hTp : WellFormedStore (projectStore τ τ1) F := WellFormedStore.proj hT1
   have hJ2 := justified_asserts (F := F) (inv := inv)
     ((((B ++ inv.mapIdx fun i a =>
-        Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, md.invariantMd i⟩) ++ evsMP) ++ evs1'))
+        Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩) ++ evsMP) ++
+          evs1'))
     (τ1 := τ1) (τ2 := projectStore τ τ1) (fun i a => maintainAssertLabel n i a.1)
     md.invariantMd (fun _ _ => invCheckLabel_maintain _ _ _) fun p hp =>
       hcong p.2 τ1 _ hT1 hTp fun y hy => by simp [projectStore, h.inv_defined p hp y hy]
-  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1) md.invariantMd hJ
+  have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
+      (fun i a => assumeMd n i a.1 md true) hJ
     (ins_asserts hMPa ((hk1 _).append
       (ins_asserts (mapIdx_asserts inv _) (ins_asserts hMPosta (hk2 _ (hJ2.append evsMPost))))))
   simpa only [List.append_assoc] using hins
@@ -1225,10 +1237,10 @@ private theorem LoopReachRes.checked {n : String} {g : ExprOrNondet P} {m : Opti
     (fun i a => entryAssertLabel n i a.1) md.invariantMd
     (fun _ _ => invCheckLabel_entry _ _ _) fun _ _ => rfl
   have hJ1 := hJ0.append (inv.mapIdx fun i a =>
-    Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, md.invariantMd i⟩)
+    Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
   have hins := ins_asserts (mapIdx_asserts inv _)
     (ins_invAssumes (fun i a => entryAssumeLabel n i a.1)
-      md.invariantMd hJ0 (by simpa only [List.append_assoc] using hk _ hJ1))
+      (fun i a => assumeMd n i a.1 md false) hJ0 (by simpa only [List.append_assoc] using hk _ hJ1))
   simpa only [List.append_assoc] using hins
 
 omit [HasOps P] [LawfulHasVal P] in

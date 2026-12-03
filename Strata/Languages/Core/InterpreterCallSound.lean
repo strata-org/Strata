@@ -34,6 +34,7 @@ import all Strata.DL.Imperative.InterpreterCallSound
 import all Strata.DL.Imperative.InterpreterCall
 import Strata.Languages.Core.InterpreterReplayTactics
 import Strata.Languages.Core.ProcedureProps
+import Strata.Util.ListUtilsProps
 public import Strata.Languages.Core.InterpreterProps
 import Strata.Languages.Core.InterpreterDomainProps
 public import Strata.Languages.Core.InterpreterEvalSound
@@ -185,24 +186,6 @@ theorem cmdCallOk_mapCmdTys (π : String → Option Procedure) (f : Lambda.LMono
       all_getInputExprs_mapInput StrictActual _ (fun e => (actual_mapExprTys f e).1),
       all_getInputExprs_mapInput TypedActual _ (fun e => (actual_mapExprTys f e).2)]
 
-/-- A label of a list of labeled values each rewritten by `G` resolves to the rewrite of the value
-    it resolves to in the list. -/
-private theorem lookup_map_snd {β γ : Type} (G : String × β → γ) (t : String) :
-    ∀ (l : List (String × β)) (c : γ), (l.map fun x => (x.1, G x)).lookup t = some c →
-      ∃ b₀, l.lookup t = some b₀ ∧ c = G (t, b₀)
-  | [], c, h => by simp at h
-  | (k, b₀) :: l, c, h => by
-    rw [List.map_cons, List.lookup_cons] at h
-    rw [List.lookup_cons]
-    cases hk : t == k with
-    | true =>
-      rw [hk] at h
-      obtain rfl := eq_of_beq hk
-      exact ⟨b₀, rfl, (Option.some.inj h).symm⟩
-    | false =>
-      rw [hk] at h
-      exact lookup_map_snd G t l c h
-
 /-- **An instance of a procedure meets `ProcOk` when the procedure does.**  Instantiation
     rewrites only type annotations, which none of the checks reads: it keeps the formals' names,
     the labels and the shape of the body, and the variables and literals of each call. -/
@@ -250,7 +233,7 @@ theorem procOk_of_instantiateTypes {π : String → Option Procedure} {p inst : 
       obtain ⟨rfl, -⟩ := hg
       intro t b hlk
       simp only [DetCFG.mapCmdsGuards] at hlk
-      obtain ⟨b₀, hb₀, rfl⟩ := lookup_map_snd _ t _ _ hlk
+      obtain ⟨b₀, hb₀, rfl⟩ := List.lookup_map_snd_eq_some _ t _ _ hlk
       show (b₀.cmds.map (mapCmdTys f)).all (CmdCallOk π) = true
       rw [List.all_map, hcmd]
       exact hcfg g₀ _ hb t b₀ hb₀
@@ -311,8 +294,7 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
         (.stmt (.block "" bodyStmts #[]) (⟨σAO, env.factory⟩ : Imperative.Env Expression))
         calleeEvs →
       CoreInterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (Imperative.Calls.checksAtCall md p.spec.preconditions) ++ calleeEvs)
+        (outerEvs ++ Calls.preconditionEvents env.factory σAO md p.spec.preconditions ++ calleeEvs)
   | inCallCfg {start : CoreConfig} {outerEvs : Trace Expression} {C : CoreConfig}
       {env : Imperative.Env Expression} {pn : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (Imperative.CallArg Expression)} {md : Imperative.MetaData Expression}
@@ -326,8 +308,7 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       StepCFGStarE Expression (EvalCommandE π)
         (.atBlock g g.entry (⟨σAO, env.factory⟩ : Imperative.Env Expression)) cfgEvs mid →
       CoreInterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (Imperative.Calls.checksAtCall md p.spec.preconditions) ++ cfgEvs)
+        (outerEvs ++ Calls.preconditionEvents env.factory σAO md p.spec.preconditions ++ cfgEvs)
   | inCallCfgCmd {start : CoreConfig} {outerEvs : Trace Expression} {C : CoreConfig}
       {env : Imperative.Env Expression} {pn : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (Imperative.CallArg Expression)} {md : Imperative.MetaData Expression}
@@ -346,8 +327,7 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       CoreInterruptedSound π
         (.stmt (.cmd c) (⟨ρ.store, env.factory⟩ : Imperative.Env Expression)) cmdEvs →
       CoreInterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (Imperative.Calls.checksAtCall md p.spec.preconditions) ++ cfgEvs
+        (outerEvs ++ Calls.preconditionEvents env.factory σAO md p.spec.preconditions ++ cfgEvs
           ++ cmdEvs)
   | inCallExit {start : CoreConfig} {outerEvs : Trace Expression} {C : CoreConfig}
       {env : Imperative.Env Expression} {pn : String} {tyArgs : Option (List Expression.Ty)}
@@ -360,9 +340,8 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       CallEntry env.factory env.store p args σAO →
       BigStepE π p.body ⟨σAO, env.factory⟩ σf bodyEvs →
       CoreInterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (Imperative.Calls.checksAtCall md p.spec.preconditions)
-          ++ bodyEvs ++ defaultAssertEvents env.factory σf p.spec.postconditions)
+        (outerEvs ++ Calls.preconditionEvents env.factory σAO md p.spec.preconditions
+          ++ bodyEvs ++ Calls.postconditionEvents env.factory σf md p.spec.postconditions)
   | preThrow {start : CoreConfig} {outerEvs : Trace Expression} {C : CoreConfig}
       {env : Imperative.Env Expression} {pn : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (Imperative.CallArg Expression)} {md : Imperative.MetaData Expression}
@@ -372,8 +351,7 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       CallActive C pn tyArgs args md env →
       Calls.typeInstantiatedCallee π pn tyArgs = some p →
       CallEntry env.factory env.store p args σAO →
-      preEvs <+: defaultAssertEvents env.factory σAO
-          (Imperative.Calls.checksAtCall md p.spec.preconditions) →
+      preEvs <+: Calls.preconditionEvents env.factory σAO md p.spec.preconditions →
       CoreInterruptedSound π start (outerEvs ++ preEvs)
   | postThrow {start : CoreConfig} {outerEvs : Trace Expression} {C : CoreConfig}
       {env : Imperative.Env Expression} {pn : String} {tyArgs : Option (List Expression.Ty)}
@@ -386,10 +364,9 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       p.body.isOpaque = false →
       CallEntry env.factory env.store p args σAO →
       BigStepE π p.body ⟨σAO, env.factory⟩ σf bodyEvs →
-      postEvs <+: defaultAssertEvents env.factory σf p.spec.postconditions →
+      postEvs <+: Calls.postconditionEvents env.factory σf md p.spec.postconditions →
       CoreInterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (Imperative.Calls.checksAtCall md p.spec.preconditions)
+        (outerEvs ++ Calls.preconditionEvents env.factory σAO md p.spec.preconditions
           ++ bodyEvs ++ postEvs)
   /-- A call to an opaque callee that stops after havocking its outputs: the trace carries the
       full pre-events and a *prefix* of the postcondition assumption events at the post-havoc
@@ -404,10 +381,9 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       p.body.isOpaque = true →
       CallEntry env.factory env.store p args σAO →
       HavocVars env.factory σAO (ProcedureHeader.outputParams (P := Expression) p.header) σO →
-      postEvs <+: assumeEvents env.factory σO p.spec.postconditions →
+      postEvs <+: assumeEvents env.factory σO (Calls.checksAtCall md p.spec.postconditions) →
       CoreInterruptedSound π start
-        (outerEvs ++ defaultAssertEvents env.factory σAO
-            (Imperative.Calls.checksAtCall md p.spec.preconditions)
+        (outerEvs ++ Calls.preconditionEvents env.factory σAO md p.spec.preconditions
           ++ postEvs)
 
 /-- A Core command that does not *reach* `target` in the sense of `targetReached`:

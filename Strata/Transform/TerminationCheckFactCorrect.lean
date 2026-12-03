@@ -25,8 +25,10 @@ open Transform
 theorem termCheck_keeps {f : ProgramFact}
     (hf : f.readsOnlyProcedures = true ∨ f = .noPrecondsFromFuncs)
     {p p' : Program} {s s' : CoreTransformState} {b : Bool}
-    (hrun : (TermCheck.termCheck p).run s = (.ok (b, p'), s')) (hp : f.holds p) : f.holds p' := by
-  obtain ⟨hprocs, hpre⟩ := termCheck_post p s (b, p') s' hrun
+    {tyTaken : Std.HashSet String}
+    (hrun : (TermCheck.termCheck p tyTaken).run s = (.ok (b, p'), s')) (hp : f.holds p) :
+    f.holds p' := by
+  obtain ⟨hprocs, hpre⟩ := termCheck_post p tyTaken s (b, p') s' hrun
   rcases hf with hf | rfl
   · exact ProgramFact.holds_of_procs_eq hf hprocs hp
   · exact hpre hp

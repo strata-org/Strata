@@ -6,17 +6,17 @@
 module
 
 public import Strata.Languages.Core.ObligationExtraction
+public import Strata.Languages.Core.ProcedureUnit
+public import Strata.Languages.Core.StmtCallFree
+import all Strata.Languages.Core.StmtCallFree
 public import Strata.DL.Imperative.Logic.LangDef
-public import Strata.Transform.GuardFwdCoreCorrect
-public import Strata.Transform.DefInlineCoreCorrect
-public import Strata.Transform.BetaReduceProps
 public import Strata.Transform.Passive.CoreTyped
-public import Strata.Transform.WPLoopCorrect
 import all Strata.Languages.Core.ObligationExtraction
 import all Strata.Transform.CoreTransform
 import all Strata.DL.Imperative.EvalContext
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Util.ExceptProps
+import all Strata.Util.ListMap
 import Strata.Languages.Core.ProcedureProps
 
 /-! # Properties of proof obligation extraction
@@ -43,10 +43,16 @@ reads its own variable or a later one (`extractObligations_defsOrdered`).
   obligation extracted from a def-use well formed statement list whose annotations agree with a
   typing and whose `init`s are typed are typed (`DefsTyped`)
 - `Core.ObligationExtraction.extractObligations_defsTyped` — the same for a program
+- `Core.cel_linkedProv` — the same, and each such obligation is among those extracted from its
+  entry under a root path condition (`RootPc`)
+- `Core.extractGoLinked_facts` — extraction from a statement list succeeds only on call-free
+  statements, and every link it emits has the extraction's entry (`LinkEntryOK`)
+- `Core.ObligationExtraction.extractLinkedObligations_contractFree` — a program from which the
+  linked extraction succeeds is contract-free (`Program.ContractFree`)
 
 Key definitions: `Core.ObligationExtraction.definitions`, `Core.ObligationExtraction.DefsOrdered`,
-`Core.ObligationExtraction.WPPipelineEntryGates`, `Core.ObligationExtraction.typedDefinitions`,
-`Core.ObligationExtraction.DefsTyped`.
+`Core.ObligationExtraction.typedDefinitions`, `Core.ObligationExtraction.DefsTyped`, `Core.RootPc`,
+`Core.LinkEntryOK`.
 -/
 
 public section
@@ -180,8 +186,8 @@ private theorem extractGoLinked_cons (entry : Statements) (pc : RevPathCondition
       | .cmd (.cmd (.cover label e md)) =>
         extractGoLinked entry pc events rest
           (acc.push (⟨label, .cover, pc.consume, e, md⟩, ⟨entry, label, events⟩))
-      | .cmd (.cmd (.assume label e _)) =>
-        extractGoLinked entry (pc.prepend (.assumption label e)) events rest acc
+      | .cmd (.cmd (.assume label e md)) =>
+        extractGoLinked entry (pc.prepend (.assumption label e md)) events rest acc
       | .ite .nondet thenSs elseSs _ => do
         let thenObs ← extractGoLinked entry pc (events ++ [.branch true]) thenSs #[]
         let elseObs ← extractGoLinked entry pc (events ++ [.branch false]) elseSs #[]
@@ -239,7 +245,7 @@ theorem extractGoLinked_assume (entry : Statements) (pc : RevPathConditions Expr
     (events : List ExtractReplayEvent) (label : String) (e : Expression.Expr)
     (md : MetaData Expression) (rest : Statements) (acc : Array LinkedObligation) :
     extractGoLinked entry pc events (.cmd (.cmd (.assume label e md)) :: rest) acc =
-      extractGoLinked entry (pc.prepend (.assumption label e)) events rest acc :=
+      extractGoLinked entry (pc.prepend (.assumption label e md)) events rest acc :=
   extractGoLinked_cons ..
 
 /-- `extractGoLinked` on a nondeterministic `if` walks both branches from the current path
@@ -304,7 +310,7 @@ theorem extractGoLinked_induct (entry : Statements)
       motive pc events rest (acc.push (obligation, link)) →
       motive pc events (.cmd (.cmd (.cover label e md)) :: rest) acc)
     (case4 : ∀ pc events rest acc label e md,
-      motive (pc.prepend (.assumption label e)) events rest acc →
+      motive (pc.prepend (.assumption label e md)) events rest acc →
       motive pc events (.cmd (.cmd (.assume label e md)) :: rest) acc)
     (case5 : ∀ pc events rest acc thenSs elseSs md,
       motive pc (events ++ [.branch true]) thenSs #[] →
@@ -449,6 +455,53 @@ private theorem foldlM_ok_of_step {α σ τ ε : Type} (g : σ → τ) (fL : σ 
     · rename_i s' hs'
       rw [hstep s a s' hs']
       exact foldlM_ok_of_step g fL fM hstep l s' r h
+
+/-- Every element of a list whose fold in `Except` succeeds satisfies `P`, when every
+    successful step satisfies `P` at the element it reads. -/
+private theorem forall_mem_of_foldlM_ok {α σ ε : Type} (f : σ → α → Except ε σ) (P : α → Prop)
+    (hstep : ∀ s a r, f s a = .ok r → P a) :
+    ∀ (l : List α) (s r : σ), l.foldlM f s = .ok r → ∀ a ∈ l, P a
+  | [], _, _, _ => nofun
+  | a :: l, s, r, h => by
+    simp only [List.foldlM_cons, bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i s' hs'
+      exact List.forall_mem_cons.2 ⟨hstep s a s' hs', forall_mem_of_foldlM_ok f P hstep l s' r h⟩
+
+/-- A procedure whose statements extraction reads has no precondition and no postcondition. -/
+private theorem procedureStatements_contract {q : Procedure} {ss : Statements}
+    (h : procedureStatements q = .ok ss) :
+    q.spec.preconditions = [] ∧ q.spec.postconditions = [] := by
+  have he {α β : Type} : ∀ m : ListMap α β, m.isEmpty = true ↔ m = []
+    | [] => ⟨fun _ => rfl, fun _ => rfl⟩
+    | _ :: _ => ⟨nofun, nofun⟩
+  unfold procedureStatements at h
+  by_cases hc : (q.spec.preconditions.isEmpty && q.spec.postconditions.isEmpty) = true
+  · simpa [he] using hc
+  · simp [hc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+/-- **A program linked extraction accepts is contract-free** (`Program.ContractFree`):
+    extraction refuses a procedure that still carries a precondition or a postcondition
+    (`procedureStatements`). -/
+theorem extractLinkedObligations_contractFree {p : Program} {arr : Array LinkedObligation}
+    (h : extractLinkedObligations p = .ok arr) : p.ContractFree := by
+  simp only [extractLinkedObligations, bind, Except.bind] at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  simp only [pure, Except.pure] at h
+  split at h
+  · cases h
+  rename_i r hr
+  refine fun q md hq => forall_mem_of_foldlM_ok _ (fun d => ∀ q md, d = .proc q md →
+    q.spec.preconditions = [] ∧ q.spec.postconditions = []) (fun s d r hs q md hd => ?_) _ _ _
+    hr _ hq q md rfl
+  subst hd
+  obtain ⟨g, a⟩ := s
+  rw [extractLinkedDecl_proc] at hs
+  cases hps : procedureStatements q with
+  | error => simp [hps, bind, Except.bind] at hs
+  | ok ss => exact procedureStatements_contract hps
 
 /-- The obligations of a successful `extractLinkedObligations` run are exactly those
     `extractObligations` extracts from the same program, so the two extractions cannot
@@ -847,62 +900,121 @@ theorem extractObligations_defsTyped {p : Program} {obs : ProofObligations Expre
   · have h0 : typedDefinitions g.reverse = [] := by simpa [definitions_eq_typedDefinitions] using hg
     simp [hob, consume_single, h0, DefsTyped]
 
-/-- The entry gates of the WP pipeline's input `mid` for the factory of the pipeline on `mid`
-    (`wpFactory moreFns mid`), at the gate parameters `params`: every procedure of `mid` with a
-    structured body `lay` has `lay` in tree form, an assertion or a cover in every `ite` arm, each
-    of its free variables among the procedure's parameters (`Procedure.entryParams`) and their
-    aliases (`Procedure.oldAliases`) or neither assigned nor defined in `lay` (as the free
-    variables of an obligation unit, which keep their own names through the SSA phase), and an
-    entry environment `ρ₀` satisfying the initial-environment gate of `lay` related by the SSA
-    phase's entry renaming to an environment `ρ₀'` (`WP.SSAEntryRel`, for the names the SSA phase
-    avoids in `mid`). -/
-@[expose] def WPPipelineEntryGates (params : Core.Logic.InitEnvWFParams)
-    (moreFns : Lambda.Factory CoreLParams) (mid : Program) : Prop :=
-  ∀ fac, wpFactory moreFns mid = .ok fac →
-    ∀ q md lay opq, Decl.proc q md ∈ mid.decls → q.body = .structured lay opq →
-      Block.treeForm lay = true ∧ Block.armsHaveChecks lay = true ∧
-      (∀ x ∈ Block.freeVars lay, x ∈ q.entryParams ∨ x ∈ q.oldAliases.map (·.1) ∨
-        x ∉ Block.modifiedOrDefinedVars lay false) ∧
-      ∃ ρ₀ ρ₀', WP.SSAEntryRel fac
-          (Imperative.WP.IdSet.ofList
-            (WP.avoidOf [] (fac.toArray.toList.map (·.name) ++ WP.declNames mid)))
-          q.paramTys q.entryParams q.oldAliases lay ρ₀ ρ₀' ∧
-        Core.Logic.BlockInitEnvWF params lay ρ₀
-
-/-- The SSA phase keeps the datatypes a program declares, so the factory of the WP pipeline on
-    its output is the one on its input. -/
-private theorem wpFactory_ssaProgram {fac moreFns : Lambda.Factory CoreLParams}
-    {R : List Expression.Ident} {mid p₁ : Program} (h : WP.ssaProgram fac R mid = .ok p₁) :
-    wpFactory moreFns p₁ = wpFactory moreFns mid := by
-  obtain ⟨decls, hdecls, h⟩ := (Except.bind_is_ok _ _ _).1 h
-  cases h
-  suffices hd : ∀ (ds : List Decl) (decls : List (Option Decl)), ds.mapM (fun d => match d with
-      | .proc q _ => WP.ssaProc fac (Imperative.WP.IdSet.ofList
-          (WP.avoidOf [] (R ++ WP.declNames mid))) q
-      | d => pure (some d)) = Except.ok decls →
-      (decls.filterMap id).filterMap (fun | .type (.data b) _ => some b | _ => none) =
-        ds.filterMap (fun | .type (.data b) _ => some b | _ => none) by
-    have hpd : programDatatypes { mid with decls := decls.filterMap id } = programDatatypes mid :=
-      hd _ _ hdecls
-    simp only [wpFactory, hpd]
-  intro ds
-  induction ds with
-  | nil => exact fun _ h => Except.ok.inj h ▸ rfl
-  | cons d rest ih =>
-    intro decls h
-    rw [List.mapM_cons] at h
-    obtain ⟨d', hd', h⟩ := (Except.bind_is_ok _ _ _).1 h
-    obtain ⟨ds', hds', h⟩ := (Except.bind_is_ok _ _ _).1 h
-    cases h
-    rcases d with _ | _ | _ | _ | ⟨q, md⟩ | _
-    all_goals first
-      | (cases hd'; simp only [List.filterMap_cons, id, ih _ hds']) | skip
-    simp only [WP.ssaProc, bind, Except.bind] at hd'
-    split at hd' <;> try cases hd'
-    · split at hd' <;> cases hd'
-      simp [Decl.obligationProc, ih _ hds']
-    · simp [ih _ hds']
-
 end Core.ObligationExtraction
+
+namespace Core
+open Imperative
+open ObligationExtraction
+
+/-! ## Accumulator invariants and the origin of extracted obligations -/
+
+/-- A root path condition for extraction: at most one scope, and no variable
+    declaration (every entry is an assumption or a distinctness fact).  The empty path
+    condition and the verifier's global scope of axioms and `distinct` declarations
+    are root path conditions. -/
+@[expose] def RootPc (pc0 : Imperative.RevPathConditions Expression) : Prop :=
+  pc0.scopes.length ≤ 1 ∧ ∀ e ∈ pc0.consume.flatten, ∀ n ty v, e ≠ .varDecl n ty v
+
+/-- Invariant: every linked pair in an accumulator has `link.entryStatements`
+    equal to the fixed extraction `entry`. -/
+def LinkEntryOK (entry : Statements)
+    (acc : Array ObligationExtraction.LinkedObligation) : Prop :=
+  ∀ (ob : ProofObligation Expression) (lnk : ObligationExtraction.ExtractBackLink),
+    (ob, lnk) ∈ acc.toList → lnk.entryStatements = entry
+
+/-- The empty accumulator satisfies `LinkEntryOK`. -/
+theorem LinkEntryOK_empty (entry : Statements) : LinkEntryOK entry #[] := nofun
+
+/-- `LinkEntryOK` is preserved by appending accumulators. -/
+theorem LinkEntryOK_append {entry : Statements}
+    {a b : Array ObligationExtraction.LinkedObligation}
+    (ha : LinkEntryOK entry a) (hb : LinkEntryOK entry b) : LinkEntryOK entry (a ++ b) := by
+  grind [LinkEntryOK]
+
+/-- `LinkEntryOK` is preserved by pushing a pair whose link has entry statements `entry`. -/
+theorem LinkEntryOK_push_some {entry : Statements}
+    {a : Array ObligationExtraction.LinkedObligation}
+    (ha : LinkEntryOK entry a) (ob : ProofObligation Expression)
+    (lnk : ObligationExtraction.ExtractBackLink) (hent : lnk.entryStatements = entry) :
+    LinkEntryOK entry (a.push (ob, lnk)) := by grind [LinkEntryOK]
+
+/-! ## The obligation program's units are procedure bodies -/
+
+/-- Extraction from a statement list succeeds only on call-free statements, and every link
+    it emits has the extraction's entry as its entry statements (`LinkEntryOK`). -/
+theorem extractGoLinked_facts (entry : Statements) :
+    ∀ (pc : Imperative.RevPathConditions Expression)
+      (events : List ObligationExtraction.ExtractReplayEvent) (ss : Statements)
+      (acc arr : Array ObligationExtraction.LinkedObligation),
+      LinkEntryOK entry acc →
+      ObligationExtraction.extractGoLinked entry pc events ss acc = .ok arr →
+      LinkEntryOK entry arr ∧ StmtsCallFree ss = true := by
+  intro pc events ss acc arr
+  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct entry
+      generalizing arr <;>
+    simp_all only [ObligationExtraction.extractGoLinked_nil,
+      ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
+      ObligationExtraction.extractGoLinked_assume, ObligationExtraction.extractGoLinked_ite,
+      ObligationExtraction.extractGoLinked_init, ObligationExtraction.extractGoLinked_unsupported,
+      bind, Except.bind, Except.ok.injEq, StmtsCallFree, StmtCallFree,
+      Bool.and_eq_true, Bool.true_and, Bool.and_self, and_self, and_true, implies_true, imp_false,
+      false_implies, reduceCtorEq, Array.append_assoc, List.append_assoc, List.cons_append,
+      List.nil_append] <;>
+    grind [LinkEntryOK_push_some, LinkEntryOK_append, LinkEntryOK_empty]
+
+/-- Every linked obligation extracted from `p` comes from a procedure of `p` whose structured
+    body is the link's entry and is call-free, and is among the
+    obligations extracted from that entry under a root path condition (`RootPc`: the single
+    global scope of the program's axioms and `distinct` facts). -/
+theorem cel_linkedProv (p : Program)
+    (arr : Array ObligationExtraction.LinkedObligation)
+    (h : ObligationExtraction.extractLinkedObligations p = .ok arr) :
+    ∀ x ∈ arr.toList, (∃ proc md ss o, Decl.proc proc md ∈ p.decls ∧ proc.body = .structured ss o ∧
+      x.2.entryStatements = ss ∧
+      StmtsCallFree x.2.entryStatements = true) ∧
+      ∃ pc0 arr', RootPc pc0 ∧
+        ObligationExtraction.extractLinkedFromStatements pc0 x.2.entryStatements = .ok arr' ∧
+        x ∈ arr'.toList := by
+  simp only [ObligationExtraction.extractLinkedObligations] at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  simp only [Except.bind_is_ok, Except.pure_is_ok, Prod.exists, exists_eq_right] at h
+  obtain ⟨_, hfold⟩ := h
+  refine (Except.foldlM_inv _ (fun s => RootPc ⟨[s.1]⟩ ∧ ∀ x ∈ s.2.toList,
+    (∃ proc md ss o, Decl.proc proc md ∈ p.decls ∧ proc.body = .structured ss o ∧
+      x.2.entryStatements = ss ∧
+      StmtsCallFree x.2.entryStatements = true) ∧
+    ∃ pc0 arr', RootPc pc0 ∧
+      ObligationExtraction.extractLinkedFromStatements pc0 x.2.entryStatements = .ok arr' ∧
+      x ∈ arr'.toList) _ _ _ (by simp [RootPc, RevPathConditions.consume]) ?_ hfold).2
+  rintro ⟨scope, acc⟩ (_ | _ | _ | _ | ⟨⟨_, _, _ | _ | _⟩⟩ | _ | _) s' hmem ⟨hroot, hacc⟩ hF
+  all_goals first
+    | rw [ObligationExtraction.extractLinkedDecl_proc] at hF
+    | (simp [ObligationExtraction.extractLinkedDecl] at hF; done)
+    | rw [ObligationExtraction.extractLinkedDecl_of_not_proc _ _ _ (by simp) (by simp)] at hF
+  all_goals simp only [ObligationExtraction.extractDecl, ObligationExtraction.procedureStatements,
+    Except.map, Except.bind_is_ok, Except.ok.injEq] at hF
+  all_goals try (split at hF <;> simp only [Except.bind_is_ok, Except.ok.injEq, reduceCtorEq] at hF)
+  all_goals try (subst hF; grind [RootPc, RevPathConditions.consume]; done)
+  all_goals try (simp only [false_and, and_false, exists_false] at hF; done)
+  -- An abstract procedure: its statement list is empty, so it adds no obligation.
+  all_goals try (obtain ⟨_, rfl, a, ha, rfl⟩ := hF
+                 simp only [ObligationExtraction.extractLinkedFromStatements,
+                   ObligationExtraction.extractGoLinked, Except.map, ObligationExtraction.extractGo,
+                   ObligationExtraction.attachLinks, List.mapIdx_toArray, List.mapIdx_nil,
+                   Array.append_empty, Except.ok.injEq, Array.empty_eq] at ha
+                 subst ha
+                 exact ⟨hroot, fun x hx => hacc x (by simpa using hx)⟩; done)
+  obtain ⟨ss, hss, obs, hobs, rfl⟩ := hF
+  have hfacts := extractGoLinked_facts _ _ _ _ _ _ (LinkEntryOK_empty _) hobs
+  refine ⟨hroot, fun x hx => ?_⟩
+  simp only [Array.toList_append, List.mem_append] at hx
+  rcases hx with hx | hx
+  · exact hacc x hx
+  · have hentry := hfacts.1 x.1 x.2 hx
+    exact ⟨⟨_, _, _, _, hmem, rfl, hentry.trans hss.symm, hentry ▸ hfacts.2⟩,
+      by grind [LinkEntryOK]⟩
+
+end Core
 
 end -- public section

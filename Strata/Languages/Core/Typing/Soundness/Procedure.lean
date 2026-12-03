@@ -20,6 +20,7 @@ public import Strata.Util.ExceptProps
 public import Strata.Util.ListMapProps
 public import Strata.Util.ListUtils
 public import Strata.Util.ListUtilsProps
+import Strata.Util.HMapsProps
 public import Strata.Util.Tactics
 public import Strata.Languages.Core.Typing.Props.TypeSkolemProps
 public import Strata.Languages.Core.Typing.Props.SourceExprResolveProps
@@ -58,6 +59,9 @@ Key theorems:
 * `Procedure.typeCheckIn_sound`, `Procedure.typeCheckIn_sound_output`: the same for the checker
   run against given sets of type names that cover those in scope and in the procedure
   signatures of the program.
+* `Procedure.typeCheckIn_cfg_scoped`: an accepted CFG body declares no local named like a
+  parameter or an `old` copy, and reads and writes only its own locals, its entry scope and the
+  variables the environment binds.
 * `ProcSigResolved.instOf_renameTypeArgs`: calls typed against a procedure stay typed against
   its elaborated form. -/
 
@@ -723,15 +727,6 @@ private theorem Procedure.typeCheckCore_RangeKnown
   exact hS
 
 /-! ### Signature checks an accepted source procedure passes -/
-
-/-- If `Procedure.typeCheckCore` succeeds, the procedure's input parameter names are distinct. -/
-private theorem Procedure.typeCheckCore_inputsNodup
-    (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
-    (proc proc' : Procedure) (md : MetaData Expression)
-    (h : Procedure.typeCheckCore sc ps C Env p proc md tn = .ok (proc', Env')) :
-    proc.header.inputs.keys.Nodup := by
-  obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv h
-  exact run.inputsNodup
 
 /-- If `Procedure.typeCheckCore` succeeds, the procedure's output parameter names are distinct. -/
 private theorem Procedure.typeCheckCore_outputsNodup
@@ -2025,7 +2020,7 @@ private theorem Procedure.typeCheckCore_sound
     (hS : Subst.VarsAvoid Env.stateSubstInfo.subst proc.header.typeArgs)
     (hta : ∀ a ∈ proc.header.typeArgs, isAllowedName a = true) :
     ProcHasTypeExact p C Env.context proc :=
-  { inputsNodup := Procedure.typeCheckCore_inputsNodup C Env Env' p proc proc' md h
+  { inputsNodup := Procedure.typeCheckCore_inputsNodup h
     outputsNodup := Procedure.typeCheckCore_outputsNodup C Env Env' p proc proc' md h
     oldNamesFresh := Procedure.typeCheckCore_oldNamesFresh h
     typeArgsNodup := hnd
@@ -2113,7 +2108,7 @@ private theorem Procedure.typeCheckCore_sound_output
   refine ⟨
     { inputsNodup := by
         rw [hinKeys]
-        exact Procedure.typeCheckCore_inputsNodup C Env Env' p proc proc' md h
+        exact Procedure.typeCheckCore_inputsNodup h
       outputsNodup := by
         rw [houtKeys]
         exact Procedure.typeCheckCore_outputsNodup C Env Env' p proc proc' md h
@@ -2841,6 +2836,128 @@ theorem Procedure.typeCheckIn_forwardCalleeSigResolved
     (Procedure.typeCheckIn_renamed_headerNames hcaller).2
     hcalled' hfind hren.1 hcalleeCore hgrow
     hnoCalleeOnlyAliasIsCallerKnownType hcalleeOnlyAliasDeclared h_env h_fac h_closed
+
+/-! ### The variables a CFG procedure uses -/
+
+/-- A name of a procedure's body scope is a parameter, or `old x` for an in-out parameter `x`. -/
+private theorem mem_bodySig (hdr : Procedure.Header) (x : CoreIdent) :
+    x ∈ (bodySig hdr).map Prod.fst ↔ (x ∈ hdr.inputs.keys ∨ x ∈ hdr.outputs.keys) ∨
+      ∃ y, (y ∈ hdr.inputs.keys ∧ y ∈ hdr.outputs.keys) ∧ x = CoreIdent.mkOld y.name := by
+  have he : (bodySig hdr).map Prod.fst =
+      hdr.getInoutParams.keys.map (fun y => CoreIdent.mkOld y.name) ++ hdr.outputs.keys ++
+        hdr.inputs.keys := by
+    simp only [bodySig, oldInoutSig, ListMap.keys_eq_map_fst]
+    refine List.map_append.trans ?_
+    congr 1
+    refine List.map_append.trans ?_
+    congr 1
+    exact List.map_map.trans
+      (List.map_map (g := fun y : CoreIdent => CoreIdent.mkOld y.name) (f := Prod.fst)).symm
+  rw [he, List.mem_append, List.mem_append, List.mem_map]
+  simp only [Procedure.Header.mem_keys_getInoutParams, eq_comm (a := x)]
+  constructor
+  · rintro ((h | h) | h)
+    · exact .inr h
+    · exact .inl (.inr h)
+    · exact .inl (.inl h)
+  · rintro ((h | h) | h)
+    · exact .inr h
+    · exact .inl (.inr h)
+    · exact .inl (.inl h)
+
+/-- A variable a formal scope knows is a formal or one the environment knows. -/
+private theorem mem_knownVars_formalsEnv {Env : Expression.TyEnv} {σ : RigidNames}
+    {sig : @LMonoTySignature Unit} {x : CoreIdent}
+    (h : x ∈ (Function.formalsEnv Env σ sig).context.knownVars) :
+    x ∈ sig.map Prod.fst ∨ x ∈ Env.context.knownVars := by
+  change x ∈ ((Env.context.types.push Strata.Util.HMap.empty).addInNewest
+    (skolemScope σ sig)).keys at h
+  rcases Strata.Util.HMaps.mem_keys_addInNewest h with h | h
+  · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp (Strata.Util.HMap.mem_keys_ofList _ _ h)
+    obtain ⟨⟨z, t⟩, hz, rfl⟩ := List.mem_map.mp ha
+    exact .inl (List.mem_map.mpr ⟨_, hz, rfl⟩)
+  · simp only [Strata.Util.HMaps.push, Strata.Util.HMaps.keys,
+      Strata.Util.HMap.keys, List.mem_append] at h
+    rcases h with h | h
+    · simp [Strata.Util.HMap.empty] at h
+    · exact .inr h
+
+/-- The keys of a signature whose types are replaced keep its names. -/
+private theorem mem_keys_zip {l : List CoreIdent} {r : LMonoTys} {x : CoreIdent}
+    (h : x ∈ ListMap.keys (l.zip r : @LMonoTySignature Unit)) : x ∈ l := by
+  rw [ListMap.keys_eq_map_fst (α := CoreIdent) (β := LMonoTy) (l.zip r)] at h
+  obtain ⟨⟨a, b⟩, hab, rfl⟩ := List.mem_map.mp h
+  exact (List.of_mem_zip hab).1
+
+/-- A CFG procedure `Procedure.typeCheckIn` accepts declares no local named like a name of its
+    entry scope (a parameter, or `old x` for an in-out parameter `x`), and every variable its body
+    reads, modifies or declares that it does not declare is in its entry scope or bound in `Env`'s
+    context. -/
+theorem Procedure.typeCheckIn_cfg_scoped {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program} {proc : Procedure}
+    {md : MetaData Expression} {r : Procedure × Expression.TyEnv}
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok r)
+    {g : DetCFG} {o : Bool} (hb : proc.body = .cfg g o) :
+    (∀ x ∈ HasVarsImp.definedVars (P := Expression) g false, x ∉ proc.entryScope) ∧
+    ∀ x ∈ HasVarsImp.modifiedVars (P := Expression) g ++ HasVarsImp.readVars (P := Expression) g,
+      x ∉ HasVarsImp.definedVars (P := Expression) g false →
+        x ∈ proc.entryScope ∨ x ∈ Env.context.knownVars := by
+  obtain ⟨proc', Env'⟩ := r
+  have hcore := Procedure.typeCheckIn_core_ok h
+  obtain ⟨gR, hbR, hrd, hmd, hdf⟩ := Procedure.renameReservedTypeArgs_cfg
+    (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env) proc (fun _ => procAnnotTys proc) hb
+  obtain ⟨hinK, houtK⟩ := Procedure.renameReservedTypeArgs_keys
+    (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env) proc (fun _ => procAnnotTys proc)
+  obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv hcore
+  obtain ⟨loc, cOut, EnvX, hcfg, -⟩ := run.bodyCfg gR o hbR
+  obtain ⟨σ, hσ⟩ : ∃ σ, σ = Procedure.rigidNames scope progSigs C
+      (proc.renameReservedTypeArgs (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env)
+        (fun _ => procAnnotTys proc)) (fun _ => procTyNames proc (procAnnotTys proc)) := ⟨_, rfl⟩
+  rw [← hσ] at hcfg
+  obtain ⟨hsr, -, hsd⟩ := DetCFG.vars_mapCmdsGuards_mapCmdWith gR (fe := skolemizeBody none σ)
+    (skolemizeTy σ) (getFvars_skolemizeBody none σ)
+  have hcfg' : CFG.typeCheck (addSkolemTypes C σ) (Function.formalsEnv Env σ (bodySig proc'.header))
+      p (proc.renameReservedTypeArgs (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env)
+        (fun _ => procAnnotTys proc))
+      (DetCFG.mapCmdsGuards gR (mapCmdWith (skolemizeBody none σ) (skolemizeTy σ))
+        (skolemizeBody none σ)) loc = .ok (cOut, EnvX) := hcfg
+  have hinits : ∀ x, x ∈ WF.cfgInitVars (DetCFG.mapCmdsGuards gR
+      (mapCmdWith (skolemizeBody none σ) (skolemizeTy σ)) (skolemizeBody none σ)) →
+      x ∈ HasVarsImp.definedVars (P := Expression) g false := by
+    intro x hx
+    rw [← hdf, ← hsd]
+    exact hx
+  have hentry : ∀ x, x ∈ proc.entryScope ↔ x ∈ (proc.renameReservedTypeArgs
+      (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env)
+      (fun _ => procAnnotTys proc)).entryScope := by
+    intro x
+    rw [Procedure.mem_entryScope, Procedure.mem_entryScope, hinK, houtK]
+  have hhdr : ∀ x, x ∈ (bodySig proc'.header).map Prod.fst → x ∈ proc.entryScope := by
+    intro x hx
+    rw [mem_bodySig, run.header] at hx
+    rw [Procedure.mem_entryScope, ← hinK, ← houtK]
+    rcases hx with (hx | hx) | ⟨y, ⟨hy1, hy2⟩, rfl⟩
+    · exact .inl (.inl (mem_keys_zip hx))
+    · exact .inl (.inr (mem_keys_zip hx))
+    · exact .inr ⟨y, ⟨mem_keys_zip hy1, mem_keys_zip hy2⟩, rfl⟩
+  refine ⟨fun x hx hmem => CFG.typeCheck_initsNotHeader hcfg' x ?_ ((hentry x).mp hmem),
+    fun x hx hnd => ?_⟩
+  · rw [← hdf, ← hsd] at hx
+    exact hx
+  rcases List.mem_append.mp hx with hx | hx
+  · rw [← hmd] at hx
+    have hmod := run.modRights x (by rw [hbR]; exact hx)
+    rw [hbR] at hmod
+    rcases List.mem_append.mp hmod with hmod | hmod
+    · rw [houtK] at hmod
+      exact .inl ((Procedure.mem_entryScope proc x).mpr (.inl (.inr hmod)))
+    · exact absurd (hdf ▸ hmod) hnd
+  · rw [← hrd, ← hsr] at hx
+    rcases CFG.typeCheck_readVars hcfg' x hx with hx | hx
+    · exact absurd (hinits x hx) hnd
+    · rcases mem_knownVars_formalsEnv hx with hx | hx
+      · exact .inl (hhdr x hx)
+      · exact .inr hx
 
 end Core
 

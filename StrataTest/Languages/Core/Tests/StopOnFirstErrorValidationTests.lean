@@ -157,6 +157,27 @@ private def coverNotChecked : VCResult := VCResult.ofNotChecked obK VerifyOption
   | some m => m.kind == .warning && m.message == "not checked: the run stopped after b"
   | none => false
 
+/-! The printed form of a goal not checked carries the reason too. -/
+
+/--
+info: Obligation: a
+Property: assert
+Result: ❓ not checked: the run stopped after b
+-/
+#guard_msgs in
+#eval IO.println (Std.format notCheckedA)
+
+/-! At `--verbose debug` it also shows the condition, as for a checked result. -/
+
+/--
+info: Obligation: a
+Property: assert
+Condition: true
+Result: ❓ not checked: the run stopped after b
+-/
+#guard_msgs in
+#eval IO.println (Std.format { notCheckedA with verbose := .debug })
+
 /-! A cover a path satisfies does not stop the run: the asserts after it are checked. -/
 
 private def coverThenAsserts :=

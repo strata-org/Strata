@@ -56,10 +56,10 @@ it havocs the callee's `|lhs|` output parameters, in order, with the next values
 * `callElimUpstreamTarget` — the target id upstream: a generated precondition assert
   maps to the id the original call's replay emits for that precondition.
 * `uncallElimConfig` — maps a configuration of the pass's output to the source: every
-  expansion becomes its call again, a start inside an expansion maps to the call (inits,
-  asserts) or right after it (assumes), a start between the havocs has no counterpart,
-  and the fresh variables are dropped from the stores.  It is the identity outside
-  expansions.
+  expansion becomes its call again, a start inside an expansion maps to the call (inits, and
+  the precondition asserts and assumes) or right after it (postcondition assumes), a start
+  between the havocs has no counterpart, and the fresh variables are dropped from the stores.
+  It is the identity outside expansions.
 * `callElimCutHandler` / `callElimSlice` — the slicing replay of the source
   (`sliceRun`, `BackLinkChainReplay.lean`) cutting at eliminated calls: first the
   callee precondition check (the code of `replayStepCmd`'s `.call` entry,
@@ -346,8 +346,10 @@ def eliminatedCallOrigin? (origins : List CallOrigin) (procName : String)
 /-- The entry part of a `.call` step, as `Calls.stepCmd`'s `.call` arm runs it: evaluate the
     input actuals (bounded, at `fuel`) and check their arity against the callee's inputs, read
     the out-only actuals and check their arity, build the callee's entry frame
-    (`Calls.callEntryStore`), and emit the callee's non-`free` preconditions as assert events at
-    that frame, with the call metadata `md` as their site (`Imperative.Calls.checksAtCall`). -/
+    (`Calls.callEntryStore`), and emit the callee's precondition events at that frame
+    (`Calls.rPreconditionEvents`): its non-`free` preconditions as assert events, with the call
+    metadata `md` as their site (`Imperative.Calls.checksAtCall`), then all of them as assume
+    events. -/
 def callElimEntry {m : Type → Type} [Monad m] [InterpEffects Expression m]
     [MonadExcept StopReason m] (procName : String) (p : Procedure) (fuel : Nat)
     (env : IEnv Expression) (args : List (CallArg Expression))
@@ -361,9 +363,8 @@ def callElimEntry {m : Type → Type} [Monad m] [InterpEffects Expression m]
     | throw (.programCallLhsUndefined procName)
   if outOnlyVals.length ≠ (Calls.outputOnlyParams (P := Expression) p.header).length then
     throw (.programCallOutputArityMismatch procName)
-  (Calls.rDefaultAssertEvents env.factory (Calls.callEntryStore p inputVals outOnlyVals)
-      (Imperative.Calls.checksAtCall md p.spec.preconditions)).forM
-    (InterpEffects.emit (P := Expression))
+  (Calls.rPreconditionEvents env.factory (Calls.callEntryStore p inputVals outOnlyVals) md
+      p.spec.preconditions).forM (InterpEffects.emit (P := Expression))
 
 /-- The choices of a callee run that aims at the call's outputs `values` (the values the
     downstream run gives the call's targets): a choice of a type some value of `values` has
@@ -405,7 +406,7 @@ def callTowardOutputs (π : String → Option Procedure) (target : AssertId Expr
       the expansion's havocs), the postconditions assumed;
     * it is an eliminated call to any other callee — first the **precondition check**: the
       call's entry (`callElimEntry`, the code `replayStepCmd`'s `.call` arm runs: evaluate the
-      arguments, build the callee's entry frame, emit its non-free preconditions); if the
+      arguments, build the callee's entry frame, emit its precondition events); if the
       target fires there, that is the claim.  Otherwise the call's `|lhs|` outputs are the
       next values of the oracle, and the **real call** is tried first: the callee runs with
       its choices aimed at those outputs (`callTowardOutputs`); when it returns them, the
@@ -425,7 +426,7 @@ def callElimCutHandler (π : String → Option Procedure) (target : AssertId Exp
       | some p =>
         if p.body.isOpaque then .step else
         match replayRun (callElimEntry procName p fuel env args md)
-            { oracleConfig := .strict } st with
+            { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
         | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
         | (.ok (), st') =>
           if targetFired target fuel st' then .fire st'

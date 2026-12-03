@@ -60,6 +60,9 @@ structure GotoTransform (TypeEnv : Type) where
   sourceText : Option String := none
   /-- Pending exit GOTOs: (instruction array index, target label). -/
   pendingExits : List (Nat × Option String) := []
+  /-- The translated `cover` commands, each as `<source position>: cover <name>`
+      (see `sourcePosPrefix`), in program order. -/
+  covers : List String := []
 
 /-- Extract a CProverGOTO.SourceLocation from Imperative metadata.
     Reconstructs line/column from byte offsets using the source text. -/
@@ -82,6 +85,32 @@ def metadataToSourceLoc {P : PureExpr} [BEq P.Ident]
     { file, line, column, function := functionName, workingDir := "", comment }
   | none =>
     { SourceLocation.nil with function := functionName, comment }
+
+/-- `file(line, column): ` for the source position recorded in `md`, the
+metadata of a statement, using `sourceText` for line and column (the byte range
+without it), or `""` when `md` records none. -/
+def sourcePosPrefix {P : PureExpr} [BEq P.Ident] (md : MetaData P)
+    (sourceText : Option String) : String :=
+  match getFileRange md with
+  | some fr =>
+    if fr.range.isNone then "" else
+    s!"{fr.format (sourceText.map Lean.FileMap.ofString) (includeEnd? := false)}: "
+  | none => ""
+
+/-- Prefix the error of a failed translation with the source position recorded
+in `md`, the metadata of the statement being translated. -/
+def withSourcePos {P : PureExpr} [BEq P.Ident] {α : Type}
+    (md : MetaData P) (sourceText : Option String) (r : Except Format α) :
+    Except Format α :=
+  r.mapError fun msg => f!"{sourcePosPrefix md sourceText}{msg}"
+
+/-- The Core string operators that the GOTO translation emits as uninterpreted
+functions under their Core names: CBMC 6.11 has no SMT-LIB built-in for them.
+An uninterpreted application can take any value, so an assertion over one can
+fail spuriously, and a `cover` whose condition or reachability depends on one
+could report a witness that the real operation never produces. -/
+def cbmcUninterpretedStringOps : List String :=
+  ["Str.Lt", "Str.Le", "Str.ToCode", "Str.FromCode", "Str.FromInt", "Str.ToInt"]
 
 -------------------------------------------------------------------------------
 
@@ -111,7 +140,7 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
         code := Code.decl v_expr }
     match e with
     | .det expr =>
-      let e_expr ← G.toGotoExpr expr
+      let e_expr ← withSourcePos md trans.sourceText (G.toGotoExpr expr)
       let assign_inst :=
         { type := .ASSIGN, locationNum := (trans.nextLoc + 1),
           sourceLoc := srcLoc,
@@ -139,7 +168,7 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
   | .set v (.det e) md =>
     let gty ← G.lookupType T v
     let v_expr := Expr.symbol (G.identToString v) gty
-    let e_expr ← G.toGotoExpr e
+    let e_expr ← withSourcePos md trans.sourceText (G.toGotoExpr e)
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText
     let assign_inst :=
       { type := .ASSIGN, locationNum := trans.nextLoc,
@@ -150,7 +179,7 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
              nextLoc := trans.nextLoc + 1,
              T := T }
   | .assert name b md =>
-    let expr ← G.toGotoExpr b
+    let expr ← withSourcePos md trans.sourceText (G.toGotoExpr b)
     let comment := md.getPropertySummary.getD name
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText (comment := comment)
     let assert_inst :=
@@ -162,7 +191,7 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
               nextLoc := trans.nextLoc + 1,
               T := T }
   | .assume name b md =>
-    let expr ← G.toGotoExpr b
+    let expr ← withSourcePos md trans.sourceText (G.toGotoExpr b)
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText (comment := name)
     let assume_inst :=
     { type := .ASSUME, locationNum := trans.nextLoc,
@@ -190,7 +219,7 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
               nextLoc := trans.nextLoc + 1,
               T := T }
   | .cover name b md =>
-    let expr ← G.toGotoExpr b
+    let expr ← withSourcePos md trans.sourceText (G.toGotoExpr b)
     let comment := md.getPropertySummary.getD s!"cover {name}"
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText (comment := comment)
     -- Encode `cover b` as `ASSERT(¬b)`: a counterexample witnesses a path where
@@ -202,7 +231,8 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
     return { trans with
               instructions := trans.instructions.push assert_inst,
               nextLoc := trans.nextLoc + 1,
-              T := T }
+              T := T,
+              covers := trans.covers ++ [s!"{sourcePosPrefix md trans.sourceText}cover {name}"] }
 
 def Cmds.toGotoTransform {P} [G: ToGoto P] [BEq P.Ident]
     (T : P.TyEnv) (functionName : String) (cs : Cmds P) (loc : Nat := 0)
@@ -325,7 +355,7 @@ def Stmt.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
     -/
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText
     let cond_expr ← match cond with
-      | .det e => G.toGotoExpr e
+      | .det e => withSourcePos md trans.sourceText (G.toGotoExpr e)
       | .nondet => pure { id := .side_effect .Nondet, type := .Boolean, operands := [] : Expr }
     let (trans, goto_else_idx) := emitCondGoto (Expr.not cond_expr) srcLoc trans
     let trans ← Block.toGotoInstructions trans.T functionName thenb trans
@@ -352,7 +382,7 @@ def Stmt.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
     let loop_start_loc := trans.nextLoc
     let trans := emitLabel s!"loop_start_{loop_start_loc}" srcLoc trans
     let guard_expr ← match guard with
-      | .det e => G.toGotoExpr e
+      | .det e => withSourcePos md trans.sourceText (G.toGotoExpr e)
       | .nondet => pure { id := .side_effect .Nondet, type := .Boolean, operands := [] : Expr }
     let (trans, goto_end_idx) := emitCondGoto (Expr.not guard_expr) srcLoc trans
     let trans ← Block.toGotoInstructions trans.T functionName body trans
@@ -365,13 +395,15 @@ def Stmt.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
         -- the `#spec_loop_invariant` annotation (cf. the C front end). Emit that
         -- canonical form; storing a bare clause expression directly would make
         -- consumers (e.g. cprover) mis-read its sub-expressions as the clauses.
-        let invExprs ← invariants.mapM (fun (_invLabel, inv) => G.toGotoExpr inv)
+        let invExprs ← invariants.mapM (fun (_invLabel, inv) =>
+          withSourcePos md trans.sourceText (G.toGotoExpr inv))
         let invAnnotation : Expr :=
           { id := .multiary .And, type := Ty.Boolean, operands := invExprs }
         backGuard := backGuard.setNamedField "#spec_loop_invariant" invAnnotation
       if let some meas := measure then
-        let meas_expr ← G.toGotoExpr meas
-        backGuard := backGuard.setNamedField "#spec_decreases" meas_expr
+        let meas_expr ← withSourcePos md trans.sourceText (G.toGotoExpr meas)
+        backGuard := backGuard.setNamedField "#spec_decreases"
+          (Expr.decreasesAnnotation meas_expr)
       let back_inst : Instruction :=
         { type := .GOTO, locationNum := trans.nextLoc, target := some loop_start_loc,
           guard := backGuard, sourceLoc := srcLoc }

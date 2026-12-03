@@ -119,7 +119,8 @@ theorem virtualTargets_congr {p q : UnorderedProgram} (hc : p.composites = q.com
   have hf : p.findProcedure? = q.findProcedure? := by
     funext n; simp only [UnorderedProgram.findProcedure?, hp]
   funext o m
-  simp only [UnorderedProgram.virtualTargets, UnorderedProgram.overriders, hanc, hf, hc]
+  simp only [UnorderedProgram.virtualTargets, UnorderedProgram.dispatchTargets, UnorderedProgram.overriders, hanc, hf,
+    hc, isSubtype_congr hc]
 
 /-- A frame running a body of a procedure `p` of the input, related to its lowering by the
 contract facts of `FrameRel`, whose body names nothing with the prefix `$heap` and whose

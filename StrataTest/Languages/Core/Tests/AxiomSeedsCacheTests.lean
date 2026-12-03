@@ -39,7 +39,8 @@ open LExpr.SyntaxMono LTy.Syntax Core.Syntax
 private def antecedentSpec (pcs : PathConditions Expression) (axiomSet : Std.HashSet String) :
     List String :=
   pcs.flatten.flatMap fun
-    | .assumption label e => if axiomSet.contains label then [] else (LExpr.getOps e).flatMap Core.seedNames
+    | .assumption label e _ =>
+      if axiomSet.contains label then [] else (LExpr.getOps e).flatMap Core.seedNames
     | .varDecl _ _ (.det e) => (LExpr.getOps e).flatMap Core.seedNames
     | .varDecl _ _ .nondet => []
     | .distinct _ es => es.flatMap fun e => (LExpr.getOps e).flatMap Core.seedNames
@@ -55,7 +56,7 @@ private def modelVarsSpec (ob : ProofObligation Expression) (defs : List VarDefi
     | .varDecl n _ (.det rhs) => if n.name ∈ managed then some (n.name, rhs) else none
     | _ => none
   let roots := names ob.obligation ++ ob.assumptions.flatten.flatMap fun
-    | .assumption _ e => names e
+    | .assumption _ e _ => names e
     | .distinct _ es => es.flatMap names
     | .varDecl n _ (.det rhs) => if n.name ∈ managed then [] else names rhs
     | .varDecl _ _ .nondet => []
@@ -70,11 +71,11 @@ private def modelVarsSpec (ob : ProofObligation Expression) (defs : List VarDefi
 /-- Shared path conditions: `f`, `g` and `h` repeat across expressions and path conditions,
     `ax` is an axiom whose `k` must not seed, `d` is a managed definition. -/
 private def pcs : PathConditions Expression :=
-  [[.assumption "h1" eb[((~f x) (~g x))],
+  [[.assumption "h1" eb[((~f x) (~g x))] #[],
     .varDecl "d" t[int] (.det eb[((~g y) (~h y))]),
-    .assumption "ax" eb[(~k z)]],
+    .assumption "ax" eb[(~k z)] #[]],
    [.distinct "dd" [eb[(~f x)], eb[(~h w)]],
-    .assumption "h2" eb[((~g d) (~f d))],
+    .assumption "h2" eb[((~g d) (~f d))] #[],
     .varDecl "u" t[int] .nondet,
     .varDecl "e" t[int] (.det eb[(~h v)])]]
 

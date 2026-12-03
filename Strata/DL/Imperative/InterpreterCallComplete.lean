@@ -156,8 +156,8 @@ abbrev CallBodyRel (P : PureExpr) :=
       ∧ CallEntry fac σ p callArgs σAO
       ∧ B p.body ⟨σAO, fac⟩ σ_final bodyEvents
       ∧ CallExit fac σ p callArgs σ_final σ'
-      ∧ emitted = defaultAssertEvents fac σAO (checksAtCall md p.spec.preconditions) ++
-          bodyEvents ++ defaultAssertEvents fac σ_final p.spec.postconditions
+      ∧ emitted = preconditionEvents fac σAO md p.spec.preconditions ++
+          bodyEvents ++ postconditionEvents fac σ_final md p.spec.postconditions
       ∧ CallArgsReach fac σ callArgs ∧ WriteBackOK fac σ p callArgs σ_final
 
 /-- Engine-realizable havoc of the names `xs` from the store `σ` to `σ'`: one engine-realizable
@@ -183,8 +183,8 @@ inductive HavocEng (R : ChoiceRecord P) (f : P.Factory) :
       ∧ CallEntry fac σ p callArgs σAO
       ∧ HavocEng R fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO
       ∧ CallExit fac σ p callArgs σO σ'
-      ∧ emitted = defaultAssertEvents fac σAO (checksAtCall md p.spec.preconditions) ++
-          assumeEvents fac σO p.spec.postconditions
+      ∧ emitted = preconditionEvents fac σAO md p.spec.preconditions ++
+          assumeEvents fac σO (checksAtCall md p.spec.postconditions)
       ∧ CallArgsReach fac σ callArgs ∧ WriteBackOK fac σ p callArgs σO
 
 /-- Engine-realizable command semantics at call-nesting height `n`: base
@@ -400,16 +400,16 @@ theorem stepCmd_call_complete (obs : InterpObs P m)
             p.body
           (InterpLang.rfactory F) j er) cfgr st = (.ok sf, st')) ∧
         Pend st' o' ∧ obs.TraceExt F st st' evB)
-    (hq : ∀ ev ∈ defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++ evB ++
-      defaultAssertEvents F σf p.spec.postconditions, Q ev)
+    (hq : ∀ ev ∈ preconditionEvents F σAO md p.spec.preconditions ++ evB ++
+      postconditionEvents F σf md p.spec.postconditions, Q ev)
     (st : obs.St) (hst : Pend st o) :
     ∃ (f0 : Nat) (σi : IStore P) (st' : obs.St), InterpLang.absStore F σi.get = σ' ∧
       RStore.Denoting F σi.get ∧
       (∀ i j, f0 ≤ i → f0 ≤ j → obs.run (stepCmd π .contract i j ρ (.call nm tyArgs args md)) cfgr
           st
         = (.ok (.terminal { ρ with store := σi }), st')) ∧ Pend st' o' ∧
-      obs.TraceExt F st st' (defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-        evB ++ defaultAssertEvents F σf p.spec.postconditions) := by
+      obs.TraceExt F st st' (preconditionEvents F σAO md p.spec.preconditions ++
+        evB ++ postconditionEvents F σf md p.spec.postconditions) := by
   obtain ⟨p₀, hπ₀, hinst⟩ : ∃ p₀, π nm = some p₀ ∧
       ProcedureTypeInstantiation.instantiate p₀ (tyArgs.getD []) = some p :=
     Option.bind_eq_some_iff.1 hπ
@@ -419,22 +419,31 @@ theorem stepCmd_call_complete (obs : InterpObs P m)
   obtain ⟨ro, hro, hrorel⟩ := readVarList_absStore _ _ (readVarList_of_readValues _ _ _ _ hout)
   obtain ⟨hlin, hlout, rfl⟩ := callEntryStore_of_initCallFrame _ _ _ _ hinit
   obtain ⟨habs, hden⟩ := callEntryStore_abs p hri hrorel
-  have hQ : ∀ σr checks, (∀ ev ∈ defaultAssertEvents F (InterpLang.absStore F σr) checks, Q ev) →
-      ∀ ev ∈ rDefaultAssertEvents (InterpLang.rfactory F) σr checks, Q (ev.abs F) :=
-    fun σr checks h ev hev => h _ (rDefaultAssertEvents_abs F σr checks ▸ List.mem_map_of_mem hev)
+  have hQpre : ∀ σr,
+      (∀ ev ∈ preconditionEvents F (InterpLang.absStore F σr) md p.spec.preconditions,
+        Q ev) →
+      ∀ ev ∈ rPreconditionEvents (InterpLang.rfactory F) σr md p.spec.preconditions,
+        Q (ev.abs F) :=
+    fun σr h ev hev => h _ (rPreconditionEvents_abs F σr md _ ▸ List.mem_map_of_mem hev)
+  have hQpost : ∀ σr,
+      (∀ ev ∈ postconditionEvents F (InterpLang.absStore F σr) md p.spec.postconditions,
+        Q ev) →
+      ∀ ev ∈ rPostconditionEvents (InterpLang.rfactory F) σr md p.spec.postconditions,
+        Q (ev.abs F) :=
+    fun σr h ev hev => h _ (rPostconditionEvents_abs F σr md _ ▸ List.mem_map_of_mem hev)
   simp only [List.forall_mem_append] at hq
   obtain ⟨⟨hq1, hq2⟩, hq3⟩ := hq
-  obtain ⟨s1, e1, p1, t1⟩ := hemit _ o st (hQ _ _ (habs ▸ hq1)) hst
+  obtain ⟨s1, e1, p1, t1⟩ := hemit _ o st (hQpre _ (habs ▸ hq1)) hst
   obtain ⟨fb, sf, s2, rfl, hdsf, hrun, p2, rb, hrb, t2⟩ := hbody _ habs hden s1 p1
-  obtain ⟨s3, e3, p3, t3⟩ := hemit _ o' s2 (hQ _ p.spec.postconditions hq3) p2
+  obtain ⟨s3, e3, p3, t3⟩ := hemit _ o' s2 (hQpost _ hq3) p2
   obtain ⟨ms, hms, hmsrel⟩ := readVarList_absStore sf _ (readVarList_of_readValues _ _ _ _ hrd)
   obtain ⟨olds, hold⟩ := readVarList_of_storedTy hrel
   have hwb := hwb _ _ _ _ (storeDenotes_absStore hd) (storeDenotes_absStore hdsf) hold hms
   have hbind := bindPositional_of_updateStates _ _ _ _ hup
   refine ⟨N + fb + 1, ρ.store.bindPositional (CallArg.getLhs args) ms, s3, ?_, ?_,
-    fun i j hi hj => ?_, p3, ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
-      (checksAtCall md p.spec.preconditions) ++ rb ++
-      rDefaultAssertEvents (InterpLang.rfactory F) sf p.spec.postconditions, ?_, ?_⟩⟩
+    fun i j hi hj => ?_, p3, ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
+      md p.spec.preconditions ++ rb ++
+      rPostconditionEvents (InterpLang.rfactory F) sf md p.spec.postconditions, ?_, ?_⟩⟩
   · rw [IStore.get_bindPositional, absStore_bindPositional _ _ hmsrel, hbind.2]
   · rw [IStore.get_bindPositional]
     exact denoting_bindPositional _ hd hmsrel
@@ -445,7 +454,7 @@ theorem stepCmd_call_complete (obs : InterpObs P m)
       CallMode.runsContract, -Body.isOpaque, hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1,
       hrun i j, e3, hms, hold, hwb, ReadValuesLength hrd, hbind.1, -List.forM_eq_forM]
-  · simp only [List.map_append, rDefaultAssertEvents_abs, habs, hrb]
+  · simp only [List.map_append, rPreconditionEvents_abs, rPostconditionEvents_abs, habs, hrb]
   · simp [t1, t2, t3]
 
 omit [LawfulMonad m] in
@@ -482,16 +491,16 @@ theorem stepCmd_abstractCall_complete (obs : InterpObs P m)
         (∀ j, fb ≤ j → obs.run (havocVarList j (InterpLang.rfactory F)
           (ProcedureHeader.outputParams (P := P) p.header) (.ofStore er)) cfgr st = (.ok sf, st')) ∧
         Pend st' o' ∧ obs.trace st' = obs.trace st)
-    (hq : ∀ ev ∈ defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-      assumeEvents F σO p.spec.postconditions, Q ev)
+    (hq : ∀ ev ∈ preconditionEvents F σAO md p.spec.preconditions ++
+      assumeEvents F σO (checksAtCall md p.spec.postconditions), Q ev)
     (st : obs.St) (hst : Pend st o) :
     ∃ (f0 : Nat) (σi : IStore P) (st' : obs.St), InterpLang.absStore F σi.get = σ' ∧
       RStore.Denoting F σi.get ∧
       (∀ i j, f0 ≤ i → f0 ≤ j → obs.run (stepCmd π .contract i j ρ (.call nm tyArgs args md)) cfgr
           st
         = (.ok (.terminal { ρ with store := σi }), st')) ∧ Pend st' o' ∧
-      obs.TraceExt F st st' (defaultAssertEvents F σAO (checksAtCall md p.spec.preconditions) ++
-        assumeEvents F σO p.spec.postconditions) := by
+      obs.TraceExt F st st' (preconditionEvents F σAO md p.spec.preconditions ++
+        assumeEvents F σO (checksAtCall md p.spec.postconditions)) := by
   obtain ⟨p₀, hπ₀, hinst⟩ : ∃ p₀, π nm = some p₀ ∧
       ProcedureTypeInstantiation.instantiate p₀ (tyArgs.getD []) = some p :=
     Option.bind_eq_some_iff.1 hπ
@@ -503,12 +512,12 @@ theorem stepCmd_abstractCall_complete (obs : InterpObs P m)
   obtain ⟨habs, hden⟩ := callEntryStore_abs p hri hrorel
   simp only [List.forall_mem_append] at hq
   obtain ⟨hq1, hq3⟩ := hq
-  obtain ⟨s1, e1, p1, t1⟩ := hemit (rDefaultAssertEvents (InterpLang.rfactory F)
-    (callEntryStore p ri ro) (checksAtCall md p.spec.preconditions)) o st (fun ev hev =>
-      hq1 _ (habs ▸ rDefaultAssertEvents_abs F _ _ ▸ List.mem_map_of_mem hev)) hst
+  obtain ⟨s1, e1, p1, t1⟩ := hemit (rPreconditionEvents (InterpLang.rfactory F)
+      (callEntryStore p ri ro) md p.spec.preconditions) o st (fun ev hev =>
+      hq1 _ (habs ▸ rPreconditionEvents_abs F _ _ _ ▸ List.mem_map_of_mem hev)) hst
   obtain ⟨fb, sf, s2, rfl, hdsf, hhv, p2, t2⟩ := hhavoc _ habs hden s1 p1
   obtain ⟨s3, e3, p3, t3⟩ := hemit (rAssumeEvents (InterpLang.rfactory F) sf.get
-    p.spec.postconditions) o' s2 (fun ev hev =>
+    (checksAtCall md p.spec.postconditions)) o' s2 (fun ev hev =>
       hq3 _ (rAssumeEvents_abs F _ _ ▸ List.mem_map_of_mem hev)) p2
   obtain ⟨ms, hms, hmsrel⟩ :=
     readVarList_absStore sf.get _ (readVarList_of_readValues _ _ _ _ hrd)
@@ -516,9 +525,10 @@ theorem stepCmd_abstractCall_complete (obs : InterpObs P m)
   have hwb := hwb _ _ _ _ (storeDenotes_absStore hd) (storeDenotes_absStore hdsf) hold hms
   have hbind := bindPositional_of_updateStates _ _ _ _ hup
   refine ⟨N + fb + 1, ρ.store.bindPositional (CallArg.getLhs args) ms, s3, ?_, ?_,
-    fun i j hi hj => ?_, p3, ⟨rDefaultAssertEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
-      (checksAtCall md p.spec.preconditions) ++
-      rAssumeEvents (InterpLang.rfactory F) sf.get p.spec.postconditions, ?_, ?_⟩⟩
+    fun i j hi hj => ?_, p3, ⟨rPreconditionEvents (InterpLang.rfactory F) (callEntryStore p ri ro)
+      md p.spec.preconditions ++
+      rAssumeEvents (InterpLang.rfactory F) sf.get (checksAtCall md p.spec.postconditions),
+      ?_, ?_⟩⟩
   · rw [IStore.get_bindPositional, absStore_bindPositional _ _ hmsrel, hbind.2]
   · rw [IStore.get_bindPositional]
     exact denoting_bindPositional _ hd hmsrel
@@ -530,7 +540,7 @@ theorem stepCmd_abstractCall_complete (obs : InterpObs P m)
       hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1, runAbstractCallee, hhv j, e3, hms, hold, hwb, ReadValuesLength hrd,
       hbind.1, -List.forM_eq_forM]
-  · simp only [List.map_append, rDefaultAssertEvents_abs, rAssumeEvents_abs, habs]
+  · simp only [List.map_append, rPreconditionEvents_abs, rAssumeEvents_abs, habs]
   · simp [t1, t2, t3]
 
 /-- **Completeness of the call-aware command stepper for the command relation `E`**: every
@@ -896,8 +906,8 @@ inductive HavocOracle (f : P.Factory) :
     ReflTransTrace (OracleStepE E)
       (.stmt (Stmt.block "" ss #[]) ⟨σAO, f⟩, o) bodyEvs (.terminal ρ', o') ∧
     CallExit f σ p args ρ'.store σ' ∧
-    evs = defaultAssertEvents f σAO (checksAtCall md p.spec.preconditions) ++ bodyEvs ++
-      defaultAssertEvents f ρ'.store p.spec.postconditions ∧
+    evs = preconditionEvents f σAO md p.spec.preconditions ++ bodyEvs ++
+      postconditionEvents f ρ'.store md p.spec.postconditions ∧
     CallArgsReach f σ args ∧ WriteBackOK f σ p args ρ'.store) ∨
   (∃ nm tyArgs p args md σAO g ρEnd bodyEvs,
     c = .call nm tyArgs args md ∧ typeInstantiatedCallee π nm tyArgs = some p ∧
@@ -906,8 +916,8 @@ inductive HavocOracle (f : P.Factory) :
     ReflTransTrace (OracleCFGStepE E)
       (.atBlock g g.entry ⟨σAO, f⟩, o) bodyEvs (.terminal ρEnd, o') ∧
     CallExit f σ p args (projectStore σAO ρEnd.store) σ' ∧
-    evs = defaultAssertEvents f σAO (checksAtCall md p.spec.preconditions) ++ bodyEvs ++
-      defaultAssertEvents f (projectStore σAO ρEnd.store) p.spec.postconditions ∧
+    evs = preconditionEvents f σAO md p.spec.preconditions ++ bodyEvs ++
+      postconditionEvents f (projectStore σAO ρEnd.store) md p.spec.postconditions ∧
     CallArgsReach f σ args ∧ WriteBackOK f σ p args (projectStore σAO ρEnd.store)) ∨
   ∃ nm tyArgs p args md σAO σO,
     c = .call nm tyArgs args md ∧ typeInstantiatedCallee π nm tyArgs = some p ∧
@@ -915,8 +925,8 @@ inductive HavocOracle (f : P.Factory) :
     CallEntry f σ p args σAO ∧
     HavocOracle f σAO (ProcedureHeader.outputParams (P := P) p.header) σO o o' ∧
     CallExit f σ p args σO σ' ∧
-    evs = defaultAssertEvents f σAO (checksAtCall md p.spec.preconditions) ++
-      assumeEvents f σO p.spec.postconditions ∧
+    evs = preconditionEvents f σAO md p.spec.preconditions ++
+      assumeEvents f σO (checksAtCall md p.spec.postconditions) ∧
     CallArgsReach f σ args ∧ WriteBackOK f σ p args σO
 
 /-- The oracle-reading command relation at call-nesting height `n`: base commands at every

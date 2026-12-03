@@ -54,7 +54,9 @@ together with basic assumption-prefix algebra.
   hold in every world, each where the assumptions before it hold there
   (`Trace.AssertionsHoldIn`).
 - `Trace.AssertionsHoldIn.append` — assertions holding in a world compose along a
-  concatenation, the second part constrained only when the first part's assumptions hold.
+  concatenation, the second part constrained only when the first part's assumptions hold;
+  `Trace.AssertionsHoldIn.right_of_append` reads the second part back.
+- `Trace.AssertionsValid.nil` — the empty trace has valid assertions.
 -/
 
 namespace Imperative
@@ -211,17 +213,31 @@ theorem Trace.AssertionsValid.of_all_assertionValid
     Trace.AssertionsValid P I trace :=
   Trace.AssertionsValidFrom.of_all_assertionValidFrom I hvalid
 
+/-- A trace each of whose assertions holds in every world has valid assertions after any
+accumulated assumptions. -/
+theorem Trace.AssertionsValidFrom.of_forall_assert_holds
+    {P : PureExpr} (I : ConditionInterp P) {assumptions trace : Trace P}
+    (h : ∀ c, Event.assert c ∈ trace → ∀ world, I.holds world c) :
+    Trace.AssertionsValidFrom P I assumptions trace := by
+  induction trace generalizing assumptions with
+  | nil => trivial
+  | cons e rest ih =>
+    have hrest : ∀ c, Event.assert c ∈ rest → ∀ world, I.holds world c :=
+      fun c hc => h c (.tail _ hc)
+    cases e with
+    | assume => exact ih hrest
+    | assert c => exact ⟨fun _ world _ => h c (.head _) world, ih hrest⟩
+    | cover => exact ih hrest
+
 /-- A trace whose events are all assumptions has valid assertions after any accumulated
 assumptions: it has no assertion. -/
 theorem Trace.AssertionsValidFrom.of_forall_assume
     {P : PureExpr} (I : ConditionInterp P) {assumptions trace : Trace P}
     (h : ∀ e ∈ trace, ∃ c, e = .assume c) :
-    Trace.AssertionsValidFrom P I assumptions trace := by
-  induction trace generalizing assumptions with
-  | nil => trivial
-  | cons e rest ih =>
-    obtain ⟨c, rfl⟩ := h e (.head _)
-    exact ih fun e he => h e (.tail _ he)
+    Trace.AssertionsValidFrom P I assumptions trace :=
+  Trace.AssertionsValidFrom.of_forall_assert_holds I fun c hc => by
+    obtain ⟨_, he⟩ := h _ hc
+    cases he
 
 /-! ## Assumption-prefix algebra -/
 
@@ -743,6 +759,28 @@ theorem Trace.AssertionsHoldIn.append {P : PureExpr} {I : ConditionInterp P}
   | Event.cover _ :: tail, _, hl, hr =>
     Trace.AssertionsHoldIn.append (left := tail) hl
       fun ha => hr ((Trace.assumptionsHold_cons_cover I world _ _).2 ha)
+
+/-- The empty trace has valid assertions. -/
+theorem Trace.AssertionsValid.nil {P : PureExpr} {I : ConditionInterp P} :
+    Trace.AssertionsValid P I [] := by
+  simp [Trace.AssertionsValid, Trace.AssertionsValidFrom, Trace.AssertionsValidFromP]
+
+/-- The assertions of `left ++ right` holding in `world`, where the assumptions of `left` hold,
+    give those of `right`. -/
+theorem Trace.AssertionsHoldIn.right_of_append {P : PureExpr} {I : ConditionInterp P}
+    {world : I.World} :
+    ∀ {left right : Trace P}, Trace.AssertionsHoldIn P I world (left ++ right) →
+      Trace.AssumptionsHold P I world left → Trace.AssertionsHoldIn P I world right
+  | [], _, h, _ => h
+  | Event.assume c :: left, _, h, ha =>
+    Trace.AssertionsHoldIn.right_of_append (left := left) (h (ha c List.mem_cons_self))
+      fun c' hc => ha c' (List.mem_cons_of_mem _ hc)
+  | Event.assert _ :: left, _, h, ha =>
+    Trace.AssertionsHoldIn.right_of_append (left := left) h.2
+      fun c' hc => ha c' (List.mem_cons_of_mem _ hc)
+  | Event.cover _ :: left, _, h, ha =>
+    Trace.AssertionsHoldIn.right_of_append (left := left) h
+      fun c' hc => ha c' (List.mem_cons_of_mem _ hc)
 
 end -- public section
 end Imperative

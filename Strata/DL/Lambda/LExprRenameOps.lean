@@ -50,7 +50,7 @@ mutual
 /-- Renaming datatype operators keeps a constant's sort and well-typedness. -/
 private theorem LConst.renameData_sort_wt (f : String → LSort → String) :
     ∀ c : LConst, (c.renameData f).sort = c.sort ∧ (c.renameData f).wt = c.wt
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => ⟨rfl, rfl⟩
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => ⟨rfl, rfl⟩
   | .mapConst k v d ⟨es⟩ => ⟨rfl, by
     simp only [LConst.renameData, LConst.wt, (LConst.renameData_sort_wt f d).1,
       (LConst.renameData_sort_wt f d).2, LConst.renameDataEntries_wt f k v es]⟩
@@ -85,7 +85,7 @@ end
 mutual
 /-- Renaming every datatype operator to itself leaves a constant unchanged. -/
 private theorem LConst.renameData_id : ∀ c : LConst, c.renameData (fun n _ => n) = c
-  | .intConst _ | .strConst _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => rfl
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => rfl
   | .mapConst k v d ⟨es⟩ => by
     simp only [LConst.renameData, LConst.renameData_id d, LConst.renameDataEntries_id es]
   | .sequenceConst a ⟨es⟩ => by simp only [LConst.renameData, LConst.renameDataElems_id es]
@@ -121,7 +121,7 @@ mutual
 private theorem constVal_renameData :
     ∀ (s : LSort) (c : LConst), (∀ p ∈ c.dataOps, op' (f p.1 p.2) p.2 = op p.1 p.2) →
       constVal tc op' s (c.renameData f) = constVal tc op s c
-  | _, .boolConst _, _ | _, .intConst _, _ | _, .rationalConst _, _ | _, .strConst _, _
+  | _, .boolConst _, _ | _, .intConst _, _ | _, .rationalConst _, _ | _, .strConst _ _, _
   | _, .bitvecConst _ _, _ => by simp only [LConst.renameData]; unfold constVal; rfl
   | _, .mapConst k v d ⟨es⟩, h => by
     simp only [LConst.dataOps, List.mem_append] at h
@@ -195,7 +195,7 @@ end
 mutual
 /-- A constant holding no datatype value (`LConst.hasData`) has no datatype operators. -/
 theorem LConst.dataOps_eq_nil : ∀ c : LConst, c.hasData = false → c.dataOps = []
-  | .intConst _, _ | .strConst _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
   | .boolConst _, _ => rfl
   | .mapConst _ _ d ⟨es⟩, h => by
     simp only [LConst.hasData, Bool.or_eq_false_iff] at h
@@ -226,7 +226,7 @@ mutual
 /-- Renaming the datatype operators of a constant holding no datatype value leaves it unchanged. -/
 private theorem LConst.renameData_of_hasData (f : String → LSort → String) :
     ∀ c : LConst, c.hasData = false → c.renameData f = c
-  | .intConst _, _ | .strConst _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
   | .boolConst _, _ => rfl
   | .mapConst k v d ⟨es⟩, h => by
     simp only [LConst.hasData, Bool.or_eq_false_iff] at h

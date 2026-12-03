@@ -775,7 +775,7 @@ goal: assumptions [(distinct true false), true], 1 def(s), 0 decl(s), goal true
 -- expectation should be revisited together with the phase).
 /--
 info: 1 obligation(s)
-goal: ERROR: Cannot encode .app expression (fun ignored : string => true)("v1")
+goal: ERROR: Cannot encode .app expression (fun ignored : smtString => true)("v1")
 -/
 #guard_msgs in
 #eval printRedexObligations redexTestPgm
@@ -794,7 +794,7 @@ label-prunable entry kinds are covered: `.assumption` and `.distinct`. -/
 private def badAxOb : Imperative.ProofObligation Expression :=
   { label := "q", property := .assert,
     assumptions := [[.assumption "bad_ax"
-      (.app testLoc (.abs testLoc "x" none (.bvar testLoc 0)) (.intConst testLoc 0))]],
+      (.app testLoc (.abs testLoc "x" none (.bvar testLoc 0)) (.intConst testLoc 0)) #[]]],
     obligation := .boolConst testLoc true, metadata := {} }
 
 -- Pruning `bad_ax` at emission time: its deferred encoding error is never
@@ -823,13 +823,13 @@ private def mixedOb : Imperative.ProofObligation Expression :=
   { label := "q", property := .assert,
     assumptions := [[
       .distinct "good_d" [.intConst testLoc 0, .intConst testLoc 1],
-      .assumption "good_ax_1" (.boolConst testLoc true),
+      .assumption "good_ax_1" (.boolConst testLoc true) #[],
       .distinct "bad_d"
         [.app testLoc (.abs testLoc "y" none (.bvar testLoc 0)) (.intConst testLoc 7), .intConst
             testLoc 2],
       .assumption "bad_ax"
-        (.app testLoc (.abs testLoc "x" none (.bvar testLoc 0)) (.intConst testLoc 0)),
-      .assumption "good_ax_2" (.boolConst testLoc false)]],
+        (.app testLoc (.abs testLoc "x" none (.bvar testLoc 0)) (.intConst testLoc 0)) #[],
+      .assumption "good_ax_2" (.boolConst testLoc false) #[]]],
     obligation := .boolConst testLoc true, metadata := {} }
 
 /-- Render encoding `ob` under `pruned`: the kept asserted terms,

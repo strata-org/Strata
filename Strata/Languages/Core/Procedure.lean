@@ -97,12 +97,13 @@ A procedure's specification (`Procedure.Spec`) consists of two parts:
 
 Both preconditions and postconditions may be marked `free`:
 
-- A **free precondition** (`free requires`) is assumed by the implementation but
-  *not* checked at call sites.
+- A **free precondition** (`free requires`) is assumed by the implementation and at
+  every call site, but *not* checked at call sites.
 - A **free postcondition** (`free ensures`) is assumed upon return from calls but
   *not* checked on exit from implementations.
 
-This follows the semantics described in Section 8.1 of "This is Boogie 2".
+This follows Section 8.1 of "This is Boogie 2", except that a call also assumes a free
+precondition, where Boogie's caller does not: a free precondition is trusted at every call.
 
 ### Labels
 
@@ -334,13 +335,22 @@ abbrev Procedure := Imperative.Procedure Expression Command Procedure.Header
       | .cfg c o => .cfg c o
       | .abstract => .abstract }
 
+/-- Whether `p`'s postcondition `c` is checked: on `p`'s body, unless it is free or `p` has none.
+    An assumption of a checked postcondition after a call stands for it
+    (`MetaData.withAssumedChecks`); one of an unchecked postcondition stands for no check. -/
+@[expose] def Procedure.postconditionIsChecked (p : Procedure) (c : Procedure.Check) : Bool :=
+  !(p.body matches .abstract) && c.attr != .Free
+
 /-- The assertions of the procedure's non-free preconditions, which a caller checks. -/
 @[expose] def Procedure.preconditionAsserts (p : Procedure) : List Statement :=
   p.spec.preconditions.toList.filterMap fun (label, check) =>
     if check.attr matches .Free then none else some (Statement.assert label check.expr check.md)
 
-/-- The procedure's contract as statements, the meaning of a call to an opaque callee: assert the
-    non-free preconditions, havoc `havocs` (with metadata `md`), then assume every postcondition. -/
+/-- The procedure's contract as statements, as procedure inlining and symbolic evaluation run a
+    call to an opaque callee: assert the non-free preconditions, havoc `havocs` (with metadata
+    `md`), then assume every postcondition. The call semantics also assumes each precondition
+    after asserting it (`Imperative.Calls.preconditionEvents`), so these statements allow the runs
+    of that semantics and, past a false precondition, more. -/
 @[expose] def Procedure.contractStmts (p : Procedure) (havocs : List Expression.Ident)
     (md : Imperative.MetaData Expression) : List Statement :=
   p.preconditionAsserts ++ havocs.map (Statement.havoc · md) ++
@@ -407,9 +417,7 @@ def DetCFG.mapCmdsGuards (cfg : DetCFG) (fc : Command → Command)
       (lbl, { blk with
                 cmds := blk.cmds.map fc,
                 md := blk.md.mapExprs fe,
-                transfer := match blk.transfer with
-                  | .condGoto p lt lf md => .condGoto (fe p) lt lf md
-                  | .finish md => .finish md }) }
+                transfer := blk.transfer.mapGuard fe }) }
 
 def DetCFG.eraseTypes (cfg : DetCFG) : DetCFG :=
   DetCFG.mapCmdsGuards cfg Command.eraseTypes (·.eraseTypes)

@@ -84,6 +84,20 @@ The default type application for a datatype. E.g. for datatype
 @[expose] def dataDefault (d: LDatatype IDMeta) : LMonoTy :=
   data d (d.typeArgs.map .ftvar)
 
+/-- The field types of constructor `c` of datatype `d` at the instance `data d args`: each
+    declared field type with `d`'s type parameters replaced by `args`. E.g. for `Cons` of
+    `List α` at `[int]`, produces `[int, List int]`. -/
+def LConstr.instFieldTys (d : LDatatype IDMeta) (c : LConstr IDMeta) (args : List LMonoTy) :
+    List LMonoTy :=
+  let S := Subst.ofZip d.typeArgs args
+  c.args.map fun (_, ty) => LMonoTy.subst S ty
+
+/-- The type of constructor `c` of datatype `d` at the instance `data d args`: the arrow from
+    its field types at that instance to `data d args`. E.g. for `Cons` of `List α` at `[int]`,
+    produces `int → List int → List int`. -/
+def LConstr.instTy (d : LDatatype IDMeta) (c : LConstr IDMeta) (args : List LMonoTy) : LMonoTy :=
+  (c.instFieldTys d args).foldr .arrow (data d args)
+
 /-- A group of mutually recursive datatypes. -/
 abbrev MutualDatatype (IDMeta : Type) := List (LDatatype IDMeta)
 

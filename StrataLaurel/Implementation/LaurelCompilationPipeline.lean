@@ -711,6 +711,66 @@ def effectiveCoreVerifyOptions (options : LaurelVerifyOptions) : Core.VerifyOpti
     exactPruning := true
     keepAllFilesPrefix := options.translateOptions.keepAllFilesPrefix }
 
+/-- Whether the expression `e` has an effect that the translation to Core lifts out of a loop
+    condition, to run once before the loop: an assignment, a loop, a jump, an assertion or
+    assumption, a hole, an allocation, an exception, or a call of a procedure in `procs` or of
+    an instance procedure. -/
+private def hasLoopConditionEffect (procs : List String) (e : StmtExprMd) : Bool :=
+  anyStmtExpr (fun n => match n.val with
+    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .While .. | .Goto .. | .Return ..
+    | .Assert .. | .Assume .. | .Hole .. | .New .. | .NewArray .. | .Throw .. | .Try .. => true
+    | .Call (some _) .. => true
+    | .Call none name _ _ => procs.contains name.text
+    | _ => false) e
+
+/-- Whether the expression `e` holds a jump (`exit`, `goto` or `return`), which the translation
+    to Core drops from an expression. -/
+private def hasJump (e : StmtExprMd) : Bool :=
+  anyStmtExpr (fun n => n.val matches .Goto .. | .Return ..) e
+
+/-- Whether the node `e` is code that the translation to Core does not keep: a deterministic
+    hole (a function of the procedure's inputs, which becomes a call of a procedure without a
+    body that each call answers anew), a loop whose condition has an effect
+    (`hasLoopConditionEffect`), or an expression operand with a jump (`hasJump`). -/
+private def approximatedNode (procs : List String) (e : StmtExprMd) : Bool :=
+  match e.val with
+  | .Hole true _ => true
+  | .While c .. => hasLoopConditionEffect procs c || hasJump c
+  | .Assign _ v => hasJump v
+  | .Call _ _ args _ => args.any hasJump
+  | .IfThenElse c .. => hasJump c
+  | .Assert c _ | .Assume c => hasJump c
+  | .Return vs => vs.any hasJump
+  | _ => false
+
+/-- Whether the Laurel program `program` has code that its translation to Core does not keep
+    (`approximatedNode`), anywhere: a call of a procedure of `program` whose body is not
+    external counts as an effect. -/
+def LaurelProgram.translationApproximates (program : LaurelProgram) : Bool :=
+  let procs := program.staticProcedures.filterMap fun p =>
+    if p.body matches .External then none else some p.name.text
+  ((mapLaurelProgramStmtExprM (m := StateM Bool)
+    (fun e => do
+      if approximatedNode procs e then set true
+      pure e) program).run false).2
+
+/-- The reason a failure of a Laurel program whose translation to Core does not keep all of its
+    code (`LaurelProgram.translationApproximates`) is not reported confirmed. -/
+def translationApproxDemotion : String :=
+  "the Laurel program has a deterministic hole, a loop condition with an effect, or an exit, " ++
+    "goto or return inside an expression, which its translation to Core does not keep"
+
+/-- The results `rs` of a Laurel program whose translation to Core does not keep all of its code:
+    a counterexample of the Core program need not be one of the Laurel program, so no failure is
+    reported confirmed. Under `CELMode.gating` each confirmed failure is demoted to `unknown`
+    (`VCResult.demoteSat`); under `CELMode.advisory` the verdict is unchanged and the reason is
+    recorded (`VCResult.liftDemotion`), so the SARIF counterexample status is not `genuine`. -/
+def demoteTranslationApprox (rs : VCResults) : VCResults :=
+  rs.map fun r => match r.celMode with
+    | .gating => r.demoteSat translationApproxDemotion
+    | .advisory => { r with liftDemotion := r.liftDemotion <|> some translationApproxDemotion }
+    | .off => r
+
 /-- Run `Core.verify` on a translated Core program, returning the verify-phase
     failure as a **structured** `Message` value (via `.toBaseIO`) rather
     than throwing it, so callers can render it file-relative.
@@ -724,10 +784,11 @@ def effectiveCoreVerifyOptions (options : LaurelVerifyOptions) : Core.VerifyOpti
     the `vcDirectory` temp-dir handling) and only differ in how they treat the
     `.error` case. -/
 private def runVerify (coreProgram : Core.Program) (options : LaurelVerifyOptions)
-    : IO (Except Message VCResults) := do
+    (approximates : Bool := false) : IO (Except Message VCResults) := do
   let verifyOptions := effectiveCoreVerifyOptions options
   let runner tempDir : IO (Except Message VCResults) :=
-    (_root_.Core.verify coreProgram tempDir verifyOptions).toBaseIO
+    (_root_.Core.verify coreProgram tempDir verifyOptions).toBaseIO <&> fun r =>
+      if approximates then r.map demoteTranslationApprox else r
   match verifyOptions.vcDirectory with
   | .none => IO.FS.withTempDir runner
   | .some p => IO.FS.createDirAll ⟨p.toString⟩; runner ⟨p.toString⟩
@@ -749,7 +810,7 @@ def verifyToVcResults (program : LaurelProgram)
 
   match coreProgramOption with
   | some coreProgram =>
-    match ← runVerify coreProgram options with
+    match ← runVerify coreProgram options program.translationApproximates with
     | .ok ioResult => return (some ioResult, translateDiags)
     -- Throwing path: stringify the structured error. A poly fn whose body mismatches
     -- its signature must surface as a Core error FOLDED into the result
@@ -787,7 +848,7 @@ def verifyToMergedResults (program : LaurelProgram)
   match coreProgramOption with
   | none => return (none, translateDiags)
   | some coreProgram =>
-    match ← runVerify coreProgram options with
+    match ← runVerify coreProgram options program.translationApproximates with
     | .ok results => return (some results.mergeByAssertion, translateDiags)
     | .error coreDiag => return (none, translateDiags ++ [coreDiag])
 
@@ -836,7 +897,7 @@ def verifyToMessagesCapturing (program : LaurelProgram)
   match coreProgramOption with
   | none => return translateDiags.toArray
   | some coreProgram =>
-    match ← runVerify coreProgram options with
+    match ← runVerify coreProgram options program.translationApproximates with
     | .error dm => return (translateDiags ++ [dm]).toArray
     | .ok results =>
       let phases := Core.coreAbstractedPhases (options := effectiveCoreVerifyOptions options)

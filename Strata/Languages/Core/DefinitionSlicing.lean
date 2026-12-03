@@ -122,6 +122,22 @@ def ProofObligation.withoutDefinitions (obligation : ProofObligation Expression)
     | .varDecl x _ (.det _) => !unread.contains x.name
     | _ => true }
 
+/-- Whether a path-condition entry is kept when the definitions of the names `drop` selects
+    are left out: every entry but the definition (`init x := e`) of such a name. -/
+@[expose] def keepsEntry (drop : String → Bool) : PathConditionEntry Expression → Bool
+  | .varDecl x _ (.det _) => !drop x.name
+  | _ => true
+
+/-- The obligation `b` is the obligation `a` without some of its definitions: `b` has the label,
+    property, goal and metadata of `a`, and each path condition of `b` is the one of `a` at the
+    same position without the definitions (`init x := e`) of the names one predicate `drop`
+    selects. `pruneUnusedCSEDefinitions`, `pruneUnusedDefinitions` and
+    `ProofObligation.withoutDefinitions` produce such an obligation. -/
+@[expose] def DefinitionsRemoved (a b : ProofObligation Expression) : Prop :=
+  b.label = a.label ∧ b.property = a.property ∧ b.obligation = a.obligation ∧
+    b.metadata = a.metadata ∧
+    ∃ drop : String → Bool, b.assumptions = a.assumptions.map (·.filter (keepsEntry drop))
+
 end -- public section
 
 end Core

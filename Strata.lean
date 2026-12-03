@@ -24,6 +24,8 @@ import Strata.DL.Util.SmtStrProps
 import Strata.Util.NameProofs
 import Strata.Util.OrderedSetProps
 import Strata.Util.RealProps
+import Strata.Util.PCM
+import Strata.Util.PCMProps
 import Strata.Util.IonDeserializer
 import Strata.Util.Sarif
 import Strata.Util.Worklist
@@ -33,6 +35,7 @@ import Strata.Util.WorklistProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
+import Strata.Languages.Core.FactoryOpsEvalProps.MapEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.SeqEvalProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.InstExprTyping
@@ -52,6 +55,7 @@ import Strata.Transform.CallElimCorrect
 import Strata.Transform.CFGLoopElimProps
 import Strata.Transform.CommonSubexprElimCorrect
 import Strata.Transform.CommonSubexprElimProps
+import Strata.Transform.PrecondElimProps
 import Strata.Transform.CoreSpecification
 import Strata.Transform.CoreSpecificationProps
 import Strata.Languages.Core.Analysis.ProcedureCorrectness
@@ -117,12 +121,26 @@ import Strata.Transform.StructuredToUnstructuredPipelineCoreCorrect
 /- Program Logics -/
 import Strata.DL.Imperative.Logic.HoareTemplate
 import Strata.DL.Imperative.Logic.HoareTotalTemplate
+import Strata.DL.Imperative.Logic.HoareUnstructuredTemplate
+import Strata.DL.Imperative.Logic.SeparationTemplate
+import Strata.DL.Imperative.Logic.SeparationTotalTemplate
 import Strata.Languages.Core.Logic.LangDefProps
 import Strata.Languages.Core.Logic.TraceInterpUsingDenote
 import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 import Strata.Languages.Core.Logic.Hoare
 import Strata.Languages.Core.Logic.HoareTotal
 import Strata.Languages.Core.Logic.HoareCall
+import Strata.Languages.Core.Logic.HoareCallAssign
+import Strata.Languages.Core.Logic.Separation
+import Strata.Languages.Core.Logic.SeparationTotal
+import Strata.Languages.Core.Logic.SeparationUnstructured
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapProps
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapLogic
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapPrelude
+import Strata.Languages.Core.Logic.SeparationUsingMapHeapPreludeProps
+import Strata.Languages.Core.Logic.ContractToSeparationTriple
+import Strata.Languages.Core.Logic.ContractToSeparationTripleProps
+import Strata.Languages.Core.SeparationSpecProps
 import Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import Strata.Languages.Core.Logic.InterpreterHoareRelation
@@ -147,6 +165,7 @@ import Strata.Languages.Core.CoreGenProps
 import Strata.Languages.Core.VerifierSlicingProofs
 import Strata.Languages.Core.WPRewritePipelineProofs
 import Strata.DL.Imperative.PathConditionHoldsProps
+import Strata.DL.Imperative.PassiveVCGenProps
 import Strata.Languages.GOTO
 
 /- DDM -/
@@ -305,6 +324,12 @@ import Strata.Languages.Core.Counterexample.ModelToValuation
 import Strata.Languages.Core.Counterexample.ModelToValuationProps
 import Strata.Languages.Core.Counterexample.ModelProps
 import Strata.Languages.Core.Counterexample.ModelAnonymousProps
+import Strata.Languages.Core.Counterexample.DivZero
+import Strata.Languages.Core.Counterexample.DivZeroProps
+import Strata.Languages.Core.Counterexample.Probes
+import Strata.Languages.Core.Counterexample.ProbesProps
+import Strata.Languages.Core.Counterexample.ProbeEncode
+import Strata.Languages.Core.Counterexample.FactRecheck
 import Strata.Languages.Core.Counterexample.BackLinkRelSimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactProps
 import Strata.Languages.Core.InterpreterCallComplete
@@ -327,31 +352,43 @@ import Strata.Languages.Core.InterpreterSound
 import Strata.Languages.Core.SymExec
 import Strata.Languages.Core.PathExplorer
 import Strata.Languages.Core.PathExplorerProps
+import Strata.Languages.Core.PathExplorerCoverage
+import Strata.Languages.Core.PathExplorerComplete
+import Strata.Languages.Core.PathExplorerObligations
+import Strata.Languages.Core.PathExplorerCollect
+import Strata.Languages.Core.PathExplorerFresh
 import Strata.Languages.Core.SymExecProps
 import Strata.Languages.Core.SymExecReplay
 import Strata.Languages.Core.SymExecReplayProps
 import Strata.Languages.Core.SymExecTree
 import Strata.Languages.Core.StmtCallFree
+import Strata.Languages.Core.InterpreterCallFree
 
 -- Counterexample lifting: per-phase back-links, exact-phase relations,
 -- pipeline composition
+import Strata.Languages.Core.PipelineVerifySound
+import Strata.Languages.Core.DefinitionSlicingProps
+import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
+import Strata.Languages.Core.PipelineUnitChainProps
+import Strata.Languages.Core.PipelinePhaseUnitsProps
+import Strata.Languages.Core.PipelineRunRecordsProps
+import Strata.Languages.Core.VerifierProps
 import Strata.Languages.Core.Counterexample.ValuationToRunDriveA
 import Strata.Languages.Core.Counterexample.ValuationToRunDrive
 import Strata.Languages.Core.Counterexample.BackLinkExactNondet
 import Strata.Languages.Core.Counterexample.BackLinkTargetLinks
 import Strata.Languages.Core.Counterexample.RunTargetSound
 import Strata.Languages.Core.ObligationIds
+import Strata.Languages.Core.WPBackLink
 import Strata.Languages.Core.PipelineRunRecords
 import Strata.Languages.Core.Counterexample.BackLinkCallElimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
 import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
 import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
 import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
+import Strata.Languages.Core.Counterexample.BackLinkExactTyArgs
 import Strata.Languages.Core.Counterexample.BackLinkLoopElimProps
 import Strata.Languages.Core.Counterexample.BackLinkTargetLinksProps
-import Strata.Languages.Core.PipelinePhaseUnitsProps
-import Strata.Languages.Core.PipelineRunRecordsProps
-import Strata.Languages.Core.PipelineUnitChainProps
 import Strata.Languages.Core.ProcedureUnitProps
 
  -- deletion candidates: nothing imports these modules:
@@ -368,10 +405,13 @@ import Strata.DL.Lambda.LExprDenoteEval
 import Strata.DL.Lambda.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprDenoteBeta
 import Strata.DL.Lambda.LExprEvalFully
+import Strata.DL.Lambda.LExprEvalCounted
+import Strata.DL.Lambda.LExprEvalCountedProps
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.LExprDenoteEvalSubst
 import Strata.DL.Lambda.LExprDenoteEvalCongr
+import Strata.DL.Lambda.LExprDenoteEvalCall
 import Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
@@ -429,6 +469,7 @@ import Strata.Languages.Core.Typing.Props.TypeSkolemProps
 import Strata.Languages.Core.Typing.Props.TypingSpecProps
 import Strata.Languages.Core.Typing.Props.WrittenTyVarScopeProps
 import Strata.Languages.Core.Typing.Preservation.SmallStep
+import Strata.Languages.Core.Typing.Preservation.CFGSmallStep
 import Strata.Languages.Core.Typing.Preservation.Progress
 import Strata.Languages.Core.Typing.Soundness
 import Strata.Util.Random

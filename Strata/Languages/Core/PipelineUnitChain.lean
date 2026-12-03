@@ -20,9 +20,10 @@ the link's validity at that one pair (`LinkPreservesAt`, collected over the leve
 `LevelsOK`).
 
 Key definitions: `Program.bodyOf`, `Program.unitBodyOf` (the body and the unit of a named
-procedure), `unitStep`, `LinkPreservesAt`, `LevelsOK`, `levelChain`, and `PhaseRecord` (one
-executed phase with its input and output programs) with `PhaseRecord.link` and
-`PhaseRecord.Chained`. -/
+procedure), `unitStep`, `LinkPreservesAt`, `LevelsOK`, `levelChain`, their counterparts for
+the target each level lifts (`LinkPreservesAtT`, `LevelsOKT`), and `PhaseRecord` (one
+executed phase with its input and output programs) with `PhaseRecord.link`,
+`PhaseRecord.Chained` and `PhaseRecord.KeepsDeclCheck`. -/
 
 namespace Core
 
@@ -90,6 +91,29 @@ theorem unitStep_self (a b : List Statement) : unitStep a b a = some b := by sim
   | [], _ :: _, h => absurd h (by simp [LevelsOK])
   | _ :: _, [], h => absurd h (by simp [LevelsOK])
 
+/-! ## Per-level validity for the target each level lifts -/
+
+/-- A runtime link is valid at the unit pair `(a, b)` for the target `t` and the procedure
+    name `procName` at its output: the link built at `t`'s upstream id lifts an outcome
+    valid for `t` at `b` to one valid for that upstream id at `a`. -/
+@[expose] def LinkPreservesAtT (π : String → Option Procedure) (link : RuntimeBackLink)
+    (t : Target) (procName : Option String) (a b : List Statement) : Prop :=
+  BackLinkPreservesT π t ((link.toTargeted π procName).upstream t) (unitStep a b)
+    ((link.toTargeted π procName).build ((link.toTargeted π procName).upstream t))
+
+/-- Every level's link is valid at its unit pair for the target the runtime fold lifts it
+    for: the level's input unit as the fold computes it (`runtimeUnits`), the next level's
+    input unit (`last` after the last level), and the target and procedure name the fold
+    holds at the level's output (`runtimeState` of the levels below). -/
+@[expose] def LevelsOKT (π : String → Option Procedure) (last : List Statement)
+    (target : Target) (procName0 : Option String) : List RuntimeBackLink → Prop
+  | [] => True
+  | l :: ls =>
+    LinkPreservesAtT π l (runtimeState target procName0 ls).1 (runtimeState target procName0 ls).2
+      ((runtimeUnits target procName0 (l :: ls)).headD [])
+      ((runtimeUnits target procName0 ls).headD last) ∧
+    LevelsOKT π last target procName0 ls
+
 /-! ## Links recorded from a run of the phases -/
 
 /-- One executed phase with the programs it was run on and produced. -/
@@ -107,6 +131,11 @@ structure PhaseRecord where
   | [] => True
   | [_] => True
   | r :: r' :: rs => r.output = r'.input ∧ PhaseRecord.Chained (r' :: rs)
+
+/-- The next recorded phase is linked and keeps a declaration-check target. -/
+@[expose] def PhaseRecord.KeepsDeclCheck (next : PhaseRecord) : Prop :=
+  ∃ build sourceUnit up, next.phase.buildBackLink next.input next.output =
+    .linked build sourceUnit up ∧ ∀ id n, up (.declCheck id) n = .declCheck id
 
 end -- public section
 

@@ -12,8 +12,9 @@
     "old" "forall" "exists" "program"))
 
 (defvar core-st-types
-  '(    "bool" "int" "string" "regex" "real" "bv" "W1" "W8" "W16" "W32"
-    "W64" "W128" "Map" "Sequence" "Set"))
+  '(    "bool" "int" "string" "smtString" "cpString" "u16String" "u8String"
+    "u32String" "regex" "real" "bv" "W1" "W8" "W16" "W32" "W64" "W128"
+    "Map" "Sequence" "Set"))
 
 (defvar core-st-constants
   '(    "true" "false" "null"))
@@ -22,17 +23,45 @@
   '(    ))
 
 (defvar core-st-builtins
-  '(    "Sequence.empty" "Sequence.length" "Sequence.append"
-    "Sequence.build" "Sequence.contains" "Set.empty" "Set.contains"
-    "str.len" "str.concat" "str.substr" "str.to.re" "str.in.re"
-    "str.prefixof" "str.suffixof" "str.contains" "str.indexof"
-    "str.replace" "str.at" "str.lt" "str.le" "str.to_code"
-    "str.from_code" "str.from_int" "str.to_int" "re.allchar" "re.all"
-    "re.range" "re.concat" "re.*" "re.+" "re.loop" "re.union" "re.inter"
-    "re.comp" "re.none" "Sequence.select" "Sequence.select!"
+  '(    "Map.split" "Map.sepConj" "Map.sepImp" "Sequence.empty"
+    "Sequence.length" "Sequence.append" "Sequence.build"
+    "Sequence.contains" "Set.empty" "Set.contains" "str.len"
+    "str.concat" "str.substr" "str.to.re" "str.in.re" "str.prefixof"
+    "str.suffixof" "str.contains" "str.indexof" "str.replace" "str.at"
+    "str.lt" "str.le" "str.to_code" "str.from_code" "str.from_int"
+    "str.to_int" "cpstr.from_code" "cpstr.from_int" "u16str.from_code"
+    "u16str.from_int" "u8str.from_code" "u8str.from_int"
+    "u32str.from_code" "u32str.from_int" "str.widen_cp"
+    "u8str.widen_u16" "u16str.widen_u32" "cpstr.widen_u32"
+    "cpstr.cast_smt" "u16str.cast_u8" "u32str.cast_u16" "u32str.cast_cp"
+    "cpstr.encode_utf16" "u16str.decode_utf16" "cpstr.encode_utf8"
+    "cpstr.encode_utf8_pass" "cpstr.encode_utf8_esc" "u8str.decode_utf8"
+    "u8str.decode_utf8_pass" "u8str.decode_utf8_esc" "re.allchar"
+    "re.all" "re.range" "re.concat" "re.*" "re.+" "re.loop" "re.union"
+    "re.inter" "re.comp" "re.none" "Sequence.select" "Sequence.select!"
     "Sequence.update" "Sequence.update!" "Sequence.take"
     "Sequence.take!" "Sequence.drop" "Sequence.drop!" "Set.insert"
-    "Set.remove" "Set.union" "Set.intersect" "Set.difference" "int.neg"
+    "Set.remove" "Set.union" "Set.intersect" "Set.difference"
+    "cpstr.len" "cpstr.to_code" "cpstr.to_int" "u16str.len"
+    "u16str.to_code" "u16str.to_int" "u8str.len" "u8str.to_code"
+    "u8str.to_int" "u32str.len" "u32str.to_code" "u32str.to_int"
+    "cpstr.concat" "u16str.concat" "u8str.concat" "u32str.concat"
+    "cpstr.substr" "u16str.substr" "u8str.substr" "u32str.substr"
+    "cpstr.at" "u16str.at" "u8str.at" "u32str.at" "cpstr.indexof"
+    "u16str.indexof" "u8str.indexof" "u32str.indexof" "cpstr.contains"
+    "cpstr.prefixof" "cpstr.suffixof" "cpstr.lt" "cpstr.le"
+    "u16str.contains" "u16str.prefixof" "u16str.suffixof" "u16str.lt"
+    "u16str.le" "u8str.contains" "u8str.prefixof" "u8str.suffixof"
+    "u8str.lt" "u8str.le" "u32str.contains" "u32str.prefixof"
+    "u32str.suffixof" "u32str.lt" "u32str.le" "cpstr.replace"
+    "u16str.replace" "u8str.replace" "u32str.replace" "str.scalar"
+    "cpstr.scalar" "u32str.scalar" "cpstr.in_smt" "u32str.in_smt"
+    "cpstr.esc_only" "str.ascii" "cpstr.ascii" "u16str.ascii"
+    "u8str.ascii" "u32str.ascii" "str.latin1" "cpstr.latin1"
+    "u16str.latin1" "u32str.latin1" "str.no_astral_high"
+    "cpstr.no_astral_high" "u16str.no_astral_high" "str.no_pairing"
+    "cpstr.no_pairing" "u16str.wf_utf16" "u8str.wf_utf8"
+    "u8str.wf_utf8_pass" "u32str.fits_u16" "u32str.fits_cp" "int.neg"
     "real.neg" "bv1.neg" "bv1.not" "bv8.neg" "bv8.not" "bv16.neg"
     "bv16.not" "bv32.neg" "bv32.not" "bv64.neg" "bv128.neg" "bv64.not"
     "bv128.not" "bv1.safeNeg" "bv1.safeUNeg" "bv8.safeNeg"

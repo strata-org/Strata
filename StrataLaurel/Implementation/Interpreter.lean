@@ -938,6 +938,19 @@ def callBuiltinE (name : String) (args : List Value) (absent : Value := .unset)
       let kr := k.keyRepr
       some (.ok (.map ((m.filter (fun (r, _, _) => r != kr)).cons (kr, k, v)) d))
   | "mapConst", _ | "select", _ | "update", _ => some bad
+  | "$strLength",   [.string ⟨x⟩]              => some (.ok (.int ⟨Int.ofNat x.length⟩))
+  | "$strAt",       [.string ⟨x⟩, .int ⟨i⟩]    => some (.ok (.string ⟨
+      if 0 ≤ i ∧ i < x.length then (x.toList[i.toNat]!).toString else ""⟩))
+  | "$strToCode",   [.string ⟨x⟩]              => some (.ok (.int ⟨match x.toList with
+      | [c] => Int.ofNat c.toNat
+      | _ => -1⟩))
+  | "$strFromCode", [.int ⟨n⟩]                 =>
+      if 0xD800 ≤ n ∧ n ≤ 0xDFFF then none
+      else some (.ok (.string ⟨
+        if 0 ≤ n ∧ n ≤ 0x2FFFF ∧ n.toNat.isValidChar then (Char.ofNat n.toNat).toString else ""⟩))
+  | "$strFromInt",  [.int ⟨n⟩]                 => some (.ok (.string ⟨if 0 ≤ n then toString n else ""⟩))
+  | "$strLength", _ | "$strAt", _ | "$strToCode", _ | "$strFromCode", _
+  | "$strFromInt", _ => some bad
   | _, _ => bvBuiltinE name args
 
 def callBuiltin (name : String) (args : List Value) (absent : Value := .unset) : Option (m Value) :=

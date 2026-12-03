@@ -356,6 +356,181 @@ procedure test (inout g : int, y : int)
 #guard_msgs in
 #eval (Std.format (transformProgram loopGuardPrecondPgm))
 
+/-! ### Test 9a: Division in loop invariant is checked on entry and at the end of the body
+
+After the last iteration below, `i == n`, so the invariant divides by zero. The
+check at the end of the body is what catches it. -/
+
+def loopInvariantPrecondPgm :=
+#strata
+program Core;
+procedure test(n : int)
+spec {
+  requires int.gt(n, 0);
+} {
+  var i : int := 0;
+  while (int.lt(i, n))
+    invariant int.le(i, n)
+    invariant [div]: int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
+  { i := int.add(i, 1); }
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+procedure test (n : int)
+spec {
+  requires [test_requires_0]: int.gt(n, 0);
+  } {
+  var i : int := 0;
+  assert [loop_invariant_div_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+  assert [loop_invariant_div_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+  while (int.lt(i, n))
+  invariant int.le(i, n)
+  invariant [div]: int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
+  {
+    i := int.add(i, 1);
+    assert [loop_invariant_div_end_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+    assert [loop_invariant_div_end_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram loopInvariantPrecondPgm))
+
+/-! ### Test 9b: Generated loop-invariant check labels stay distinct
+
+The entry checks of an invariant labeled `end` and the end-of-body checks of an
+unlabeled invariant share the prefix `loop_invariant_end`; the inserted checks are
+relabeled fresh, so their labels differ. -/
+
+def loopInvariantLabelClashPgm :=
+#strata
+program Core;
+procedure test(n : int, d : int)
+spec {
+  requires int.gt(d, 0);
+} {
+  var i : int := 0;
+  while (int.lt(i, n))
+    invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+    invariant [end]: int.safeDiv(n, d) == int.safeDiv(n, d)
+  { i := int.add(i, 1); }
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+procedure test (n : int, d : int)
+spec {
+  requires [test_requires_0]: int.gt(d, 0);
+  } {
+  var i : int := 0;
+  assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+  assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+  assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+  assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+  while (int.lt(i, n))
+  invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+  invariant [end]: int.safeDiv(n, d) == int.safeDiv(n, d)
+  {
+    i := int.add(i, 1);
+    assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+    assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+    assert [loop_invariant_end_end_calls_Int.SafeDiv_0]: !(d == 0);
+    assert [loop_invariant_end_end_calls_Int.SafeDiv_1]: !(d == 0);
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram loopInvariantLabelClashPgm))
+
+/-! ### Test 9c: End-of-body invariant checks with exits and a nested loop
+
+The end-of-body checks go after the body's last statement. An `exit` to a block
+inside the body (a continue) still reaches them; an `exit` out of the loop (a
+break) skips them, which is sound since nothing reads the invariant on that
+path. A nested loop gets its own end-of-body checks at the end of its own body. -/
+
+def loopInvariantExitPgm :=
+#strata
+program Core;
+procedure test(n : int, d : int)
+spec {
+  requires int.gt(d, 0);
+} {
+  var i : int := 0;
+  lout: {
+    while (int.lt(i, n))
+      invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+    {
+      lbody: {
+        i := int.add(i, 1);
+        if (i == 3) { exit lbody; }
+        if (i == n) { exit lout; }
+      }
+      var j : int := 0;
+      while (int.lt(j, i))
+        invariant int.safeDiv(j, d) == int.safeDiv(j, d)
+      { j := int.add(j, 1); }
+    }
+  }
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+procedure test (n : int, d : int)
+spec {
+  requires [test_requires_0]: int.gt(d, 0);
+  } {
+  var i : int := 0;
+  lout: {
+    assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+    assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+    while (int.lt(i, n))
+    invariant int.safeDiv(i, d) == int.safeDiv(i, d)
+    {
+      lbody: {
+        i := int.add(i, 1);
+        if (i == 3) {
+          exit lbody;
+        }
+        if (i == n) {
+          exit lout;
+        }
+      }
+      var j : int := 0;
+      assert [loop_invariant_calls_Int.SafeDiv_0_1]: !(d == 0);
+      assert [loop_invariant_calls_Int.SafeDiv_1_1]: !(d == 0);
+      while (int.lt(j, i))
+      invariant int.safeDiv(j, d) == int.safeDiv(j, d)
+      {
+        j := int.add(j, 1);
+        assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+        assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+      }
+      assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+      assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+    }
+  }
+};
+-/
+#guard_msgs in
+#eval (Std.format (transformProgram loopInvariantExitPgm))
+
 /-! ### Test 10: `collectPrecondAsserts` tags Sequence bounds obligations with `outOfBoundsAccess`
 
 Exercises the full `collectPrecondAsserts` path — the code called by
@@ -377,7 +552,7 @@ private def fxJ : Core.Expression.Expr := .fvar Core.coreLoc ⟨"j", ()⟩ (some
     obligations from `expr`, each tagged with `outOfBoundsAccess`. -/
 private def assertOutOfBoundsObligations
     (expr : Core.Expression.Expr) (expectedCount : Nat) : IO Unit := do
-  let stmts := collectPrecondAsserts Core.Factory expr "test" #[]
+  let stmts := collectPrecondAsserts Core.Factory {} expr "test" #[]
   assert! stmts.length == expectedCount
   for s in stmts do
     let md : MetaData Core.Expression := match s with
@@ -397,7 +572,7 @@ private def assertOutOfBoundsObligations
 
 -- Sequence.length is total: no precondition obligations generated.
 #eval do
-  let stmts := collectPrecondAsserts Core.Factory
+  let stmts := collectPrecondAsserts Core.Factory {}
     (LExpr.mkApp Core.coreLoc Core.seqLengthOp [fxS]) "test" #[]
   assert! stmts.isEmpty
 
@@ -409,7 +584,7 @@ the bound variable name, or swapping the lower/upper bound inside
 `mkSeqBoundsPrecond`). -/
 
 private def printFirstObligation (expr : Core.Expression.Expr) : IO Unit := do
-  let stmts := collectPrecondAsserts Core.Factory expr "test" #[]
+  let stmts := collectPrecondAsserts Core.Factory {} expr "test" #[]
   match stmts.head? with
   | some (Statement.assert _ e _) => IO.println s!"{Std.format e}"
   | _ => IO.println "<unexpected>"
@@ -736,9 +911,9 @@ procedure P (x : $__opaque_P_b_0)
 #guard_msgs in
 #eval precondElimThenCheck (forallHPgm "b")
 
--- The same program with the caller's type parameter named `$__precond_1`, which has a reserved
--- prefix: type checking, which runs before this pass, renames it, so no type variable the pass
--- generates captures it.
+-- The same program with the caller's type parameter named `$__precond_1`, the name the pass
+-- would give an undetermined type parameter of `h`: type checking keeps it, and here every type
+-- parameter of `h` is determined, so the pass generates no type variable.
 /--
 info: [Strata.Core] Type checking succeeded.
 
@@ -747,8 +922,8 @@ info: program Core;
 
 function k<c> (z : c) : bool;
 function h<a, b> (x : a, y : b) : bool;
-type $__opaque_P_a_0;
-procedure P (x : $__opaque_P_a_0)
+type $__opaque_P_$__precond_1_0;
+procedure P (x : $__opaque_P_$__precond_1_0)
 {
   assert [assert_forallH_calls_h_0]: forall y : int :: k(y);
   assert [forallH]: forall y : int :: h(x, y);
@@ -758,6 +933,75 @@ procedure P (x : $__opaque_P_a_0)
 #eval match Core.typeCheck .quiet (forallHPgm "$__precond_1") with
   | .ok p => precondElimThenCheck p
   | .error e => f!"type error: {Std.format e}"
+
+/-- `ph<a, b>(x : a) : bool`, uninterpreted, requires `forall y : b :: k(y)`: a call determines
+    `a` from its argument but never `b`. -/
+private def phFunc : Core.Function :=
+  { name := ⟨"ph", ()⟩
+    typeArgs := ["a", "b"]
+    inputs := [(⟨"x", ()⟩, .ftvar "a")]
+    output := .bool
+    preconditions :=
+      [⟨LExpr.all Core.coreLoc "y" (some (.ftvar "b"))
+          (.app Core.coreLoc (.op Core.coreLoc ⟨"k", ()⟩ (some (.arrow (.ftvar "b") .bool)))
+            (.bvar Core.coreLoc 0)), Core.coreLoc⟩] }
+
+/-- `k`, `ph` and `procedure P<$__precond_1>(x : $__precond_1)` asserting `ph(x)`. Its type
+    parameter is named like the type variable precondition elimination gives `ph`'s `b`, the
+    callee's second type parameter. -/
+private def phantomPrecondPgm : Core.Program :=
+  let tv := "$__precond_1"
+  let callPh := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"ph", ()⟩ none)
+    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
+  { decls := [
+    .func kFunc .empty,
+    .func phFunc .empty,
+    .proc { header := { name := ⟨"P", ()⟩
+                        typeArgs := [tv]
+                        inputs := [(⟨"x", ()⟩, .ftvar tv)]
+                        outputs := [] }
+            spec := { preconditions := [], postconditions := [] }
+            body := .structured [Core.Statement.assert "callPh" callPh .empty] false }
+      .empty] }
+
+-- The phase warns and names `ph`'s undetermined `b` `$__precond_1_1`, apart from `P`'s type
+-- parameter `$__precond_1`, which it would otherwise capture.
+/--
+info: [warning] precondElim: the program uses names starting with '$__precond', which overlaps the prefixes '$__precond_' this pass generates; it checks its generated names against the program's (slower).
+program Core;
+
+function k<c> (z : c) : bool;
+function ph<a, b> (x : a) : bool;
+procedure P<$__precond_1> (x : $__precond_1)
+{
+  assert [assert_callPh_calls_ph_0]: forall y : $__precond_1_1 :: k(y);
+  assert [callPh]: ph(x);
+};
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms phantomPrecondPgm [Core.precondElimPipelinePhase]
+      (initState := coreFactoryState)).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println (Std.format ({ decls := p'.decls } : Core.Program).stripMetaData)
+
+-- A run that checks only a monomorphic call (`int.safeDiv`) names no type variable, so it does
+-- not record `$__precond_`, and a second run, trusting the record, does not warn.
+/--
+info: warnings: 0
+recorded: []
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms (translate divInBodyPgm)
+      [Core.precondElimPipelinePhase, Core.precondElimPipelinePhase]
+      (initState := { coreFactoryState with identPrefixesTrusted := true })).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    IO.println s!"warnings: {st.warnings.size}"
+    IO.println s!"recorded: {(p'.usedIdentPrefixes.getD []).filter (·.startsWith "$__precond")}"
 
 /-- `f<a>(x : int) : a`, uninterpreted, requires `forall y : a :: k(y)`. -/
 private def fResFunc : Core.Function :=
@@ -1825,6 +2069,63 @@ cfg entry {
   | .ok (_, q) =>
     IO.println s!"before: {p.builtinPrecondsAsserted}, after: {q.builtinPrecondsAsserted}"
 
+/-! The fact compares obligations up to a one-to-one renaming of the type variables
+`precondElim` generated (`Expression.canonPrecondTyVars`). `P<$__precond_0>` calls
+`Sequence.select` with no type annotations, so the call does not determine the element type; the
+phase names it apart from the program's names, `$__precond_0_1`, and the fact, which recomputes
+it apart from `P`'s type parameters, accepts it. -/
+
+/-- `procedure P<$__precond_0>(s : Sequence $__precond_0, out r : $__precond_0)` with body
+    `r := Sequence.select(s, 0)`, the call and `s` unannotated. -/
+private def unannotatedSelectPgm : Core.Program :=
+  let tv := "$__precond_0"
+  { decls := [
+    .proc { header := { name := ⟨"P", ()⟩
+                        typeArgs := [tv]
+                        inputs := [(⟨"s", ()⟩, Core.seqTy (.ftvar tv))]
+                        outputs := [(⟨"r", ()⟩, .ftvar tv)] }
+            spec := { preconditions := [], postconditions := [] }
+            body := .structured
+              [Core.Statement.set ⟨"r", ()⟩
+                (Lambda.LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
+                  [.fvar Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
+      .empty] }
+
+/-- info: names $__precond_0_1: true, asserted: true -/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (Core.runTransforms unannotatedSelectPgm [Core.precondElimPipelinePhase]
+      (initState := coreFactoryState)).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (q, _) =>
+    IO.println s!"names $__precond_0_1: {q.internalNames.contains "$__precond_0_1"}, \
+      asserted: {q.builtinPrecondsAsserted}"
+
+/-! A type parameter of the procedure keeps its name: the obligation asserted for a call over
+`Sequence a` does not stand for one over `Sequence b`, also when `a` and `b` are named with the
+prefix of the type variables `precondElim` generates. -/
+
+/-- `Sequence.select(g, 5)` with `g : Sequence tv`, the call annotated. -/
+private def selOn (tv : String) : Core.Expression.Expr :=
+  Lambda.LExpr.mkApp Core.coreLoc
+    (.op Core.coreLoc ⟨"Sequence.select", ()⟩
+      (some (Lambda.LMonoTy.mkArrow' (.ftvar tv) [Core.seqTy (.ftvar tv), .int])))
+    [.fvar Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
+
+/-- The asserts of the obligations of `selOn a`, then `r := selOn b`, in a procedure with the
+    type parameters `a` and `b`: does the fact hold? -/
+private def assertedFor (a b : String) : Bool :=
+  let asserts := (Core.Expression.builtinPrecondObligations [a, b] (selOn a)).map fun o =>
+    Core.Statement.assert "pre" o .empty
+  Core.Statements.builtinPrecondsAsserted [a, b] {}
+    (asserts ++ [Core.Statement.set ⟨"r", ()⟩ (selOn b) .empty])
+
+/-- info: same: true, different: false, different with the prefix: false -/
+#guard_msgs in
+#eval IO.println s!"same: {assertedFor "$__precond_a" "$__precond_a"}, \
+  different: {assertedFor "a" "b"}, \
+  different with the prefix: {assertedFor "$__precond_a" "$__precond_b"}"
+
 /-! Dropping any inserted assertion breaks it again: here the first check of each body. -/
 
 /-- info: [false, false] -/
@@ -2826,11 +3127,11 @@ Result: ❌ fail
 
 Obligation: assert_h_calls_Int.SafeDiv_0
 Property: division by zero check
-Result: ❌ fail
+Result: ✅ pass
 
 Obligation: assert_h_calls_Int.SafeDiv_1
 Property: division by zero check
-Result: ❌ fail
+Result: ✅ pass
 
 Obligation: h
 Property: assert

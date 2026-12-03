@@ -158,7 +158,7 @@ theorem HasType_idents_irrel (C : LContext T) (j : Identifiers T.IDMeta)
   | tbool_const Γ m b h => exact .tbool_const Γ m b h
   | tint_const Γ m n h => exact .tint_const Γ m n h
   | treal_const Γ m r h => exact .treal_const Γ m r h
-  | tstr_const Γ m s h => exact .tstr_const Γ m s h
+  | tstr_const Γ m c s h => exact .tstr_const Γ m c s h
   | tbitvec_const Γ m n b h => exact .tbitvec_const Γ m n b h
   | tmap_const Γ m k v d es h hw => exact .tmap_const Γ m k v d es h hw
   | tseq_const Γ m a es h hw => exact .tseq_const Γ m a es h hw
@@ -417,7 +417,7 @@ theorem HasType_ScopeRel (C : LContext T) (ΓR : TContext T.IDMeta)
   | tbool_const Γ m b hk => exact fun tsD _ _ => .tbool_const _ m b hk
   | tint_const Γ m n hk => exact fun tsD _ _ => .tint_const _ m n hk
   | treal_const Γ m r hk => exact fun tsD _ _ => .treal_const _ m r hk
-  | tstr_const Γ m s hk => exact fun tsD _ _ => .tstr_const _ m s hk
+  | tstr_const Γ m c s hk => exact fun tsD _ _ => .tstr_const _ m c s hk
   | tbitvec_const Γ m n b hk => exact fun tsD _ _ => .tbitvec_const _ m n b hk
   | tmap_const Γ m k v d es hk hw => exact fun tsD _ _ => .tmap_const _ m k v d es hk hw
   | tseq_const Γ m a es hk hw => exact fun tsD _ _ => .tseq_const _ m a es hk hw
@@ -1738,8 +1738,8 @@ private theorem HasType_of_AnnotRewrite {T : LExprParams} [DecidableEq T.IDMeta]
     intro _ E' hr; cases hr; exact LExpr.HasType.tint_const Γ' m n hk
   | treal_const Γ' m r hk =>
     intro _ E' hr; cases hr; exact LExpr.HasType.treal_const Γ' m r hk
-  | tstr_const Γ' m s hk =>
-    intro _ E' hr; cases hr; exact LExpr.HasType.tstr_const Γ' m s hk
+  | tstr_const Γ' m c s hk =>
+    intro _ E' hr; cases hr; exact LExpr.HasType.tstr_const Γ' m c s hk
   | tbitvec_const Γ' m n b hk =>
     intro _ E' hr; cases hr; exact LExpr.HasType.tbitvec_const Γ' m n b hk
   | tmap_const Γ' m k v d es hk hw =>
@@ -2002,8 +2002,8 @@ theorem HasType_of_AnnotInstRewrite {T : LExprParams} [DecidableEq T.IDMeta] [Ha
     intro E hr; cases hr; exact LExpr.HasType.tint_const Γ' m n hk
   | treal_const Γ' m r hk =>
     intro E hr; cases hr; exact LExpr.HasType.treal_const Γ' m r hk
-  | tstr_const Γ' m s hk =>
-    intro E hr; cases hr; exact LExpr.HasType.tstr_const Γ' m s hk
+  | tstr_const Γ' m c s hk =>
+    intro E hr; cases hr; exact LExpr.HasType.tstr_const Γ' m c s hk
   | tbitvec_const Γ' m n b hk =>
     intro E hr; cases hr; exact LExpr.HasType.tbitvec_const Γ' m n b hk
   | tmap_const Γ' m k v d es hk hw =>

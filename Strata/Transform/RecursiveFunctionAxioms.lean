@@ -63,9 +63,13 @@ def withRecursiveAxioms (tf : @Lambda.TypeFactory CoreLParams.IDMeta)
     symbolic evaluation folds it.
 
     With `recursiveFnsAsDefineFunRec` the back end emits each recursive function's
-    definition itself, so, as in symbolic evaluation, no axiom is generated. -/
+    definition itself, so, as in symbolic evaluation, no axiom is generated. A program
+    without a recursive block is returned as it is. -/
 def run (options : VerifyOptions) (p : Program) : Transform.CoreTransformM (Bool × Program) := do
   if options.recursiveFnsAsDefineFunRec then return (false, p)
+  -- Without a recursive block there is nothing to attach, so the program factory, which
+  -- can fail on a datatype block, is not built.
+  if !p.decls.any (fun | .recFuncBlock .. => true | _ => false) then return (false, p)
   let tf : @Lambda.TypeFactory CoreLParams.IDMeta := (p.decls.filterMap fun
     | .type (.data d) _ => some d
     | _ => none).toArray

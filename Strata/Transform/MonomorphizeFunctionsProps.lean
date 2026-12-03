@@ -1812,8 +1812,8 @@ theorem passMono_runs {s s' : Transform.CoreTransformState} {p p' : Program}
     (h : Strata.Core.passMonomorphizeFunctions.Runs s p s' p') :
     ∃ q, (MonomorphizeFunctions.run p).run.run s = (.ok q, s') ∧ p'.decls = q.decls := by
   obtain ⟨b, hb⟩ := h
-  simp only [Strata.Core.passMonomorphizeFunctions, monomorphizeFunctionsPipelinePhase,
-    modelPreservingPipelinePhase] at hb
+  simp only [Strata.Core.passMonomorphizeFunctions, Core.segmentInnerCexLink,
+    monomorphizeFunctionsPipelinePhase, modelPreservingPipelinePhase] at hb
   obtain ⟨q, hb₀, rfl⟩ := Transform.recordIdentPrefixes_run hb
   clear hb
   refine ⟨q, ?_, rfl⟩

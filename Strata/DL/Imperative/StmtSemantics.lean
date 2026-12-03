@@ -226,6 +226,18 @@ abbrev Config.varDefined {P : PureExpr} {CmdT : Type} (y : P.Ident) :
       WellFormedStore σ_parent inner.getEnv.factory ∧ Config.storeWellDefined inner
   | .seq inner _ => Config.storeWellDefined inner
 
+/-- The variable `y` holds `v` in `c`'s operative store and in every enclosing block-parent
+    store, and no pending statement modifies `y`. -/
+@[expose] def Config.varKept {P : PureExpr} {CmdT : Type} [HasVarsImp P CmdT] (y : P.Ident)
+    (v : P.Val) : Config P CmdT → Prop
+  | .stmt s ρ => ρ.store y = some v ∧ y ∉ Stmt.modifiedVars (P := P) (C := CmdT) s
+  | .stmts ss ρ => ρ.store y = some v ∧ y ∉ Block.modifiedVars (P := P) (C := CmdT) ss
+  | .terminal ρ => ρ.store y = some v
+  | .exiting _ ρ => ρ.store y = some v
+  | .block _ σ_parent inner => σ_parent y = some v ∧ Config.varKept y v inner
+  | .seq inner ss =>
+      Config.varKept y v inner ∧ y ∉ Block.modifiedVars (P := P) (C := CmdT) ss
+
 /-! ## Single-step relation -/
 
 section

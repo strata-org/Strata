@@ -160,7 +160,10 @@ theorem triple (params : InitEnvWFParams) {ss ss' : Statements}
 When `Core.loopElim p` succeeds with `p'`, each procedure of `p` with a structured body `ss` has,
 at its position in `p'`, a body `ss'`, and the results above hold for `ss` and `ss'` from every
 entry satisfying the gate at `params`, with no label prefix reserved: the pass rejects a loop
-body exiting to a label starting with `Core.loopElimPrefix`. -/
+body exiting to a label starting with `Core.loopElimPrefix`. They hold whichever loop numbers
+`taken` the pass avoids. -/
+
+variable {taken : Std.HashSet String}
 
 /-- **The Core pass over-approximates the traces of each procedure body.**  When
     `Core.loopElim p` succeeds with `p'`, a procedure of `p` with a structured body `ss` has, at
@@ -168,7 +171,7 @@ body exiting to a label starting with `Core.loopElimPrefix`. -/
     as in `overapproximatesTraces`, from every entry environment satisfying `BlockInitEnvWF` at
     `params`. -/
 theorem overapproximatesTraces_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
-    {σ σ' : Transform.CoreTransformState} (h : loopElim p σ = (.ok (c, p'), σ'))
+    {σ σ' : Transform.CoreTransformState} (h : loopElim p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
@@ -195,7 +198,7 @@ theorem overapproximatesTraces_coreProgram (params : InitEnvWFParams) {p p' : Pr
     `assertValid`, sending `ss` to `ss'` preserves assertion validity when `ss` is call-free,
     from every environment satisfying `BlockInitEnvWF` at `params`. -/
 theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
-    {σ σ' : Transform.CoreTransformState} (h : loopElim p σ = (.ok (c, p'), σ'))
+    {σ σ' : Transform.CoreTransformState} (h : loopElim p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
@@ -214,7 +217,7 @@ theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
     entry environments over `F`, a Core triple `{Pre} ss' {Post}` over `F` at `params` gives
     the triple `{Pre} ss {Post}` at `params`. -/
 theorem triple_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
-    {σ σ' : Transform.CoreTransformState} (h : loopElim p σ = (.ok (c, p'), σ'))
+    {σ σ' : Transform.CoreTransformState} (h : loopElim p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
     (hnc : Statements.noCalls ss = Bool.true) :
@@ -234,7 +237,7 @@ theorem triple_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool
     `ss'`, every assertion of every trace of `ss` from an entry satisfying `BlockInitEnvWF params`
     is valid under `I`. -/
 theorem validOnTracesVerifier_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
-    {σ σ' : Transform.CoreTransformState} (h : loopElim p σ = (.ok (c, p'), σ'))
+    {σ σ' : Transform.CoreTransformState} (h : loopElim p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
     (hnc : Statements.noCalls ss = Bool.true) :

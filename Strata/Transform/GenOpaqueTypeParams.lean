@@ -107,13 +107,14 @@ def substProc (S : Subst) (proc : Procedure) : Procedure :=
 
 /-- Prefix for generated opaque type names, in the `$__` internal namespace as
     `Core.CallElim.callElimTyPrefix := "$__cety"` is, so that generated names stand out.
-    It does not make them fresh: `genOpaqueTypeName` skips the names the
-    program declares with it. -/
+    It does not make them fresh: `genOpaqueTypeName` skips the program's names with it, which
+    `genOpaqueTypeParams` collects from `Program.internalNames` and `run` from the declared
+    names. -/
 def opaqueTypePrefix : String := "$__opaque"
 
 /-- Mint a fresh, globally-unique opaque type name for type variable `tyVar` of
-    procedure `procName`, differing from every name in `taken`: the `opaqueTypePrefix`-prefixed
-    names of `Program.declaredNames`, the only declared names a generated name can equal.
+    procedure `procName`, differing from every name in `taken`: the program's names with
+    `opaqueTypePrefix`, the only names a generated name can equal.
     The base is built with each `#` replaced by `_` (`FreshPlainName.sanitize`), so a `#` in
     the procedure's name or the type variable is renamed away, never a reason to reject the
     program; the shared `CoreGenState` appends a fresh `_N` counter, e.g. `$__opaque_P_a_0`. -/
@@ -196,15 +197,15 @@ open Core.Transform in
 /-- `CoreTransformM` runner for `GenOpaqueTypeParams`, suitable for use with
     `Core.Transform.run`.  Reports whether any opaque type declaration was
     introduced, which happens iff some procedure or lemma had type parameters or a
-    lemma had a type variable left in its annotations. Its opaque types avoid the names `p`
-    declares with their prefixes when `avoid` is set; a caller that knows the program has no
-    name with them (`Transform.withClaimedPrefixes`) clears it, and nothing is collected. -/
+    lemma had a type variable left in its annotations. Its opaque types avoid the names of `p`
+    with their prefixes, type parameters and type variables included (`Program.internalNames`),
+    when `avoid` is set; a caller that knows the program has no name with them
+    (`Transform.withClaimedPrefixes`) clears it, and nothing is collected. -/
 def genOpaqueTypeParams (p : Program) (avoid : Bool := true) :
     CoreTransformM (Bool × Program) := do
-  -- `runAvoiding` declares only opaque-prefixed types, so the free-prefixed declared names
-  -- of its output are those of `p`. Both steps avoid the names `p` declares with their
-  -- prefix (`Program.declaredNames`).
-  let names := if avoid then p.declaredNames else []
+  -- `runAvoiding` declares only opaque-prefixed types, so the free-prefixed names of its output
+  -- are those of `p`. Both steps avoid the names of `p` with their prefix.
+  let names := if avoid then p.internalNames else []
   let withOpaque ← GenOpaqueTypeParams.runAvoiding
     (namesWithPrefix names GenOpaqueTypeParams.opaqueTypePrefix) p
   let p' := GenOpaqueTypeParams.closeLemmaTypeVarsAvoiding
@@ -228,8 +229,8 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles])
-    -- Its opaque types avoid the program's declared names with their prefixes only when the
-    -- program may use them. They are top-level declarations, and a prefix is recorded only when
+    -- Its opaque types avoid the program's names with their prefixes only when the program may
+    -- use them. They are top-level declarations, and a prefix is recorded only when
     -- one is declared with it, so that running the phase again does not warn.
     fun prog => Transform.withClaimedPrefixes "genOpaqueTypeParams"
       [GenOpaqueTypeParams.opaqueTypePrefix, GenOpaqueTypeParams.freeTyPrefix] prog

@@ -160,7 +160,7 @@ private def countTgt : Core.Statements :=
     [.ite (.det countGuard) countThen [] {}]
 
 /-- A run of the Core pass `Core.loopElim` on the program. -/
-private def countRun := Core.loopElim countPgmAST Core.Transform.CoreTransformState.emp
+private def countRun := Core.loopElim countPgmAST {} Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def countOut : Core.Program :=

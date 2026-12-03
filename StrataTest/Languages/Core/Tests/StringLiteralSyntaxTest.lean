@@ -56,7 +56,7 @@ procedure P()
 /--
 info: program Core;
 
-function f (s : string) : int;
+function f (s : smtString) : int;
 procedure P ()
 {
   assert [lone]: f("a\u{d800}b") == f("\u{d800}");
@@ -79,6 +79,32 @@ procedure P ()
     let fmt (q : StrataDDM.Program) :=
       (Core.formatProgram (TransM.run Inhabited.default (translateProgram q)).fst).pretty
     IO.println (p == surrogates && fmt p == fmt surrogates)
+
+/-! A string outside SMT-LIB's alphabet is no Core string: its unprefixed literal is a parse
+error (`StrataDDMTest.UStrLit`). Its `cpString` literal round-trips, `\x{30000}` printed as
+`\u{30000}`. -/
+
+private def outsideAlphabet : StrataDDM.Program :=
+#strata
+program Core;
+function g(s : cpString) : int;
+procedure P()
+{
+  assert [outside]: g(cp"a\u{e0001}b") == g(cp"\x{30000}");
+};
+#end
+
+/--
+info: program Core;
+
+function g (s : cpString) : int;
+procedure P ()
+{
+  assert [outside]: g(cp"a\u{e0001}b") == g(cp"\u{30000}");
+};
+-/
+#guard_msgs in
+#eval roundtrip outsideAlphabet
 
 end Strata.Test.StringLiteralSyntax
 

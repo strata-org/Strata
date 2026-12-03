@@ -308,7 +308,7 @@ private theorem drive_walk
         (fun x hx => (hdom x hx).imp_right fun h => (hprepend _ _ _).2 (.inr h)) (by omega) hcfg
     refine ⟨σRun, pre, hsuf, fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨?_, hF⟩), hrest⟩
     rintro _ ⟨⟩
-    obtain ⟨v, hv, htt⟩ := hA label e (extractGoLinked_pc_entries_subset _ _ _ _ _ _ _ _ hext
+    obtain ⟨v, hv, htt⟩ := hA label e md (extractGoLinked_pc_entries_subset _ _ _ _ _ _ _ _ hext
       hmem hnotin _ (by rw [consume_flatten_prepend_single _ _ hpc]; simp))
     have he := cel_agreeEval hWF hFtop hwf (fun x h w hw => hagree x w hw (hscoped.1 x (hfv h))) hv
     simp only [he, Option.bind_some, InterpLang.boolLit?, htt, ↓reduceIte]

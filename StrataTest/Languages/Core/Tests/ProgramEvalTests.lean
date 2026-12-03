@@ -85,7 +85,6 @@ func Str.ToCode :  ((x : string)) → int;
 func Str.FromCode :  ((x : int)) → string;
 func Str.FromInt :  ((x : int)) → string;
 func Str.ToInt :  ((x : string)) → int;
-func $Str.OutsideAlphabet :  ((x : (Sequence int))) → string;
 func Re.All :  () → regex;
 func Re.AllChar :  () → regex;
 func Re.Range :  ((x : string) (y : string)) → regex;
@@ -100,6 +99,10 @@ func Re.None :  () → regex;
 func mapConst : ∀[k, v]. ((d : v)) → (Map k v);
 func select : ∀[k, v]. ((m : (Map k v)) (i : k)) → v;
 func update : ∀[k, v]. ((m : (Map k v)) (i : k) (x : v)) → (Map k v);
+func Map.split : ∀[k, v]. ((h : (Map k v)) (h1 : (Map k v)) (h2 : (Map k v)) (d : v)) → bool;
+func Map.sepConj : ∀[k,
+ v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
+func Map.sepImp : ∀[k, v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Set.empty : ∀[a]. () → (Set a);
 func Set.contains : ∀[a]. ((s : (Set a)) (x : a)) → bool;
 func Set.insert : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
@@ -482,6 +485,115 @@ func Bv128.SafeSDiv :  ((x : bv128) (y : bv128)) → bv128
 func Bv128.SafeSMod :  ((x : bv128) (y : bv128)) → bv128
   requires !(y == bv{128}(0))
   requires !(bv128.sDivOverflow(x, y));
+func CpStr.Length :  ((x : cpString)) → int;
+func CpStr.Concat :  ((x : cpString) (y : cpString)) → cpString;
+func CpStr.Substr :  ((x : cpString) (i : int) (n : int)) → cpString;
+func CpStr.At :  ((x : cpString) (y : int)) → cpString;
+func CpStr.IndexOf :  ((x : cpString) (y : cpString) (i : int)) → int;
+func CpStr.Contains :  ((x : cpString) (y : cpString)) → bool;
+func CpStr.PrefixOf :  ((x : cpString) (y : cpString)) → bool;
+func CpStr.SuffixOf :  ((x : cpString) (y : cpString)) → bool;
+func CpStr.Replace :  ((x : cpString) (y : cpString) (z : cpString)) → cpString;
+func CpStr.Lt :  ((x : cpString) (y : cpString)) → bool;
+func CpStr.Le :  ((x : cpString) (y : cpString)) → bool;
+func CpStr.ToCode :  ((x : cpString)) → int;
+func CpStr.FromCode :  ((x : int)) → cpString;
+func CpStr.ToInt :  ((x : cpString)) → int;
+func CpStr.FromInt :  ((x : int)) → cpString;
+func U16Str.Length :  ((x : u16String)) → int;
+func U16Str.Concat :  ((x : u16String) (y : u16String)) → u16String;
+func U16Str.Substr :  ((x : u16String) (i : int) (n : int)) → u16String;
+func U16Str.At :  ((x : u16String) (y : int)) → u16String;
+func U16Str.IndexOf :  ((x : u16String) (y : u16String) (i : int)) → int;
+func U16Str.Contains :  ((x : u16String) (y : u16String)) → bool;
+func U16Str.PrefixOf :  ((x : u16String) (y : u16String)) → bool;
+func U16Str.SuffixOf :  ((x : u16String) (y : u16String)) → bool;
+func U16Str.Replace :  ((x : u16String) (y : u16String) (z : u16String)) → u16String;
+func U16Str.Lt :  ((x : u16String) (y : u16String)) → bool;
+func U16Str.Le :  ((x : u16String) (y : u16String)) → bool;
+func U16Str.ToCode :  ((x : u16String)) → int;
+func U16Str.FromCode :  ((x : int)) → u16String;
+func U16Str.ToInt :  ((x : u16String)) → int;
+func U16Str.FromInt :  ((x : int)) → u16String;
+func U8Str.Length :  ((x : u8String)) → int;
+func U8Str.Concat :  ((x : u8String) (y : u8String)) → u8String;
+func U8Str.Substr :  ((x : u8String) (i : int) (n : int)) → u8String;
+func U8Str.At :  ((x : u8String) (y : int)) → u8String;
+func U8Str.IndexOf :  ((x : u8String) (y : u8String) (i : int)) → int;
+func U8Str.Contains :  ((x : u8String) (y : u8String)) → bool;
+func U8Str.PrefixOf :  ((x : u8String) (y : u8String)) → bool;
+func U8Str.SuffixOf :  ((x : u8String) (y : u8String)) → bool;
+func U8Str.Replace :  ((x : u8String) (y : u8String) (z : u8String)) → u8String;
+func U8Str.Lt :  ((x : u8String) (y : u8String)) → bool;
+func U8Str.Le :  ((x : u8String) (y : u8String)) → bool;
+func U8Str.ToCode :  ((x : u8String)) → int;
+func U8Str.FromCode :  ((x : int)) → u8String;
+func U8Str.ToInt :  ((x : u8String)) → int;
+func U8Str.FromInt :  ((x : int)) → u8String;
+func U32Str.Length :  ((x : u32String)) → int;
+func U32Str.Concat :  ((x : u32String) (y : u32String)) → u32String;
+func U32Str.Substr :  ((x : u32String) (i : int) (n : int)) → u32String;
+func U32Str.At :  ((x : u32String) (y : int)) → u32String;
+func U32Str.IndexOf :  ((x : u32String) (y : u32String) (i : int)) → int;
+func U32Str.Contains :  ((x : u32String) (y : u32String)) → bool;
+func U32Str.PrefixOf :  ((x : u32String) (y : u32String)) → bool;
+func U32Str.SuffixOf :  ((x : u32String) (y : u32String)) → bool;
+func U32Str.Replace :  ((x : u32String) (y : u32String) (z : u32String)) → u32String;
+func U32Str.Lt :  ((x : u32String) (y : u32String)) → bool;
+func U32Str.Le :  ((x : u32String) (y : u32String)) → bool;
+func U32Str.ToCode :  ((x : u32String)) → int;
+func U32Str.FromCode :  ((x : int)) → u32String;
+func U32Str.ToInt :  ((x : u32String)) → int;
+func U32Str.FromInt :  ((x : int)) → u32String;
+func Str.Scalar :  ((x : string)) → bool;
+func CpStr.Scalar :  ((x : cpString)) → bool;
+func U32Str.Scalar :  ((x : u32String)) → bool;
+func CpStr.InSmt :  ((x : cpString)) → bool;
+func U32Str.InSmt :  ((x : u32String)) → bool;
+func CpStr.EscOnly :  ((x : cpString)) → bool;
+func Str.Ascii :  ((x : string)) → bool;
+func CpStr.Ascii :  ((x : cpString)) → bool;
+func U16Str.Ascii :  ((x : u16String)) → bool;
+func U8Str.Ascii :  ((x : u8String)) → bool;
+func U32Str.Ascii :  ((x : u32String)) → bool;
+func Str.Latin1 :  ((x : string)) → bool;
+func CpStr.Latin1 :  ((x : cpString)) → bool;
+func U16Str.Latin1 :  ((x : u16String)) → bool;
+func U32Str.Latin1 :  ((x : u32String)) → bool;
+func Str.NoAstralHigh :  ((x : string)) → bool;
+func CpStr.NoAstralHigh :  ((x : cpString)) → bool;
+func U16Str.NoAstralHigh :  ((x : u16String)) → bool;
+func Str.NoPairing :  ((x : string)) → bool;
+func CpStr.NoPairing :  ((x : cpString)) → bool;
+func U16Str.WfUtf16 :  ((x : u16String)) → bool;
+func U8Str.WfUtf8 :  ((x : u8String)) → bool;
+func U8Str.WfUtf8Pass :  ((x : u8String)) → bool;
+func U32Str.FitsU16 :  ((x : u32String)) → bool;
+func U32Str.FitsCp :  ((x : u32String)) → bool;
+func Str.WidenCp :  ((x : string)) → cpString;
+func U8Str.WidenU16 :  ((x : u8String)) → u16String;
+func U16Str.WidenU32 :  ((x : u16String)) → u32String;
+func CpStr.WidenU32 :  ((x : cpString)) → u32String;
+func CpStr.CastSmt :  ((x : cpString)) → string
+  requires cpstr.in_smt(x);
+func U16Str.CastU8 :  ((x : u16String)) → u8String
+  requires u16str.latin1(x);
+func U32Str.CastU16 :  ((x : u32String)) → u16String
+  requires u32str.fits_u16(x);
+func U32Str.CastCp :  ((x : u32String)) → cpString
+  requires u32str.fits_cp(x);
+func CpStr.EncodeUtf16 :  ((x : cpString)) → u16String;
+func U16Str.DecodeUtf16 :  ((x : u16String)) → cpString;
+func CpStr.EncodeUtf8 :  ((x : cpString)) → u8String
+  requires cpstr.scalar(x);
+func CpStr.EncodeUtf8Pass :  ((x : cpString)) → u8String;
+func CpStr.EncodeUtf8Esc :  ((x : cpString)) → u8String
+  requires cpstr.esc_only(x);
+func U8Str.DecodeUtf8 :  ((x : u8String)) → cpString
+  requires u8str.wf_utf8(x);
+func U8Str.DecodeUtf8Pass :  ((x : u8String)) → cpString
+  requires u8str.wf_utf8_pass(x);
+func U8Str.DecodeUtf8Esc :  ((x : u8String)) → cpString;
 
 
 Datatypes:

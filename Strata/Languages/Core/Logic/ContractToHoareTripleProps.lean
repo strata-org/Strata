@@ -8,6 +8,8 @@ module
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
 import all Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.ProcedureProps
+import Strata.DL.Imperative.StmtCFGCallSemanticsProps
+import Strata.DL.Imperative.Logic.TraceInterpProps
 
 /-! # Discharging a procedure's contract
 
@@ -38,7 +40,9 @@ procedure's contract decidable. The definitions being established live in
 - `Procedure.checkAsPredicate_of_exprEq` — transfers the reading of a captured check to
   another clause with the same expression.
 - `assertionsValid_defaultAssertEvents` — turns non-`free` contract clauses that hold in
-  every world into a valid assertion-event trace.
+  every world into a valid assertion-event trace; `assertionsValid_preconditionEvents` and
+  `assertionsValid_postconditionEvents` do the same for a call's precondition and postcondition
+  events (`assertionsValid_assertThenAssumeEvents`).
 - `Procedure.inputAsPredicate_int`, `Procedure.outputAsPredicate_int` — an `int` input or
   output holds an integer at a well-formed entry satisfying the input or output typing;
   `Procedure.outputAsPredicate_of_no_outputs` — a procedure without outputs has its output
@@ -67,33 +71,64 @@ theorem assertionsValid_defaultAssertEvents
         { factory := fac, store := σ, label := label, expr := check.expr,
           metadata := check.md }) :
     Trace.AssertionsValid Expression conditionInterp
-      (defaultAssertEvents fac σ checks) := by
-  have key : ∀ (l : List (CoreLabel × Procedure.Check)) (acc : Trace Expression),
-      (∀ (label : CoreLabel) (check : Procedure.Check),
-        (label, check) ∈ l → check.attr = Procedure.CheckAttr.Default →
-        ∀ world, conditionInterp.holds world
-          { factory := fac, store := σ, label := label, expr := check.expr,
-            metadata := check.md }) →
-      Trace.AssertionsValidFromP Expression conditionInterp (fun _ => True) acc
-        (l.filterMap fun lc =>
-          if lc.2.attr = Procedure.CheckAttr.Default then
-            some (Event.assert
-              { factory := fac, store := σ, label := lc.1, expr := lc.2.expr,
-                metadata := lc.2.md })
-          else none) := by
-    intro l
-    induction l with
-    | nil => intro acc _; exact True.intro
-    | cons lc rest ih =>
-      intro acc hl
-      simp only [List.filterMap_cons]
-      by_cases hattr : lc.2.attr = Procedure.CheckAttr.Default
-      · rw [ite_eq_left hattr]
-        exact ⟨fun _ world _ => hl lc.1 lc.2 List.mem_cons_self hattr world,
-          ih acc (fun label check hmem => hl label check (List.mem_cons_of_mem _ hmem))⟩
-      · rw [ite_eq_right hattr]
-        exact ih acc (fun label check hmem => hl label check (List.mem_cons_of_mem _ hmem))
-  exact key checks.toList [] h
+      (defaultAssertEvents fac σ checks) :=
+  Trace.AssertionsValidFrom.of_forall_assert_holds conditionInterp fun c hc => by
+    simp only [defaultAssertEvents, Calls.defaultAssertEvents, List.mem_filterMap] at hc
+    obtain ⟨⟨label, check⟩, hmem, he⟩ := hc
+    split at he
+    · cases he
+      exact h label check hmem ‹_›
+    · cases he
+
+/-- The assert-then-assume events of contract clauses are assertion-valid whenever every
+non-`free` clause, with its assertion's metadata, holds in every world. -/
+theorem assertionsValid_assertThenAssumeEvents
+    (conditionInterp : ConditionInterp Expression)
+    (fac : Expression.Factory) (σ : CoreStore)
+    (assertMd assumeMd : MetaData Expression → MetaData Expression)
+    (checks : ListMap CoreLabel Procedure.Check)
+    (h : ∀ (label : CoreLabel) (check : Procedure.Check),
+      (label, check) ∈ checks.toList → check.attr = Procedure.CheckAttr.Default →
+      ∀ world, conditionInterp.holds world
+        { factory := fac, store := σ, label := label, expr := check.expr,
+          metadata := assertMd check.md }) :
+    Trace.AssertionsValid Expression conditionInterp
+      (Calls.assertThenAssumeEvents fac σ assertMd assumeMd checks) :=
+  Trace.AssertionsValidFrom.of_forall_assert_holds conditionInterp fun c hc => by
+    obtain ⟨label, check, hmem, ⟨hattr, he⟩ | he⟩ := Calls.mem_assertThenAssumeEvents hc
+    · cases he
+      exact h label check hmem hattr
+    · cases he
+
+/-- A call's precondition events are assertion-valid whenever every non-`free` precondition,
+with its site metadata at the call, holds in every world at the call's entry snapshot. -/
+theorem assertionsValid_preconditionEvents
+    (conditionInterp : ConditionInterp Expression)
+    (fac : Expression.Factory) (σ : CoreStore) (callMd : MetaData Expression)
+    (pre : ListMap CoreLabel Procedure.Check)
+    (h : ∀ (label : CoreLabel) (check : Procedure.Check),
+      (label, check) ∈ pre.toList → check.attr = Procedure.CheckAttr.Default →
+      ∀ world, conditionInterp.holds world
+        { factory := fac, store := σ, label := label, expr := check.expr,
+          metadata := check.md.setCallSiteFileRange callMd }) :
+    Trace.AssertionsValid Expression conditionInterp
+      (Calls.preconditionEvents fac σ callMd pre) :=
+  assertionsValid_assertThenAssumeEvents conditionInterp fac σ _ _ pre h
+
+/-- A call's postcondition events are assertion-valid whenever every non-`free` postcondition
+holds in every world at the callee's final snapshot. -/
+theorem assertionsValid_postconditionEvents
+    (conditionInterp : ConditionInterp Expression)
+    (fac : Expression.Factory) (σ : CoreStore) (callMd : MetaData Expression)
+    (post : ListMap CoreLabel Procedure.Check)
+    (h : ∀ (label : CoreLabel) (check : Procedure.Check),
+      (label, check) ∈ post.toList → check.attr = Procedure.CheckAttr.Default →
+      ∀ world, conditionInterp.holds world
+        { factory := fac, store := σ, label := label, expr := check.expr,
+          metadata := check.md }) :
+    Trace.AssertionsValid Expression conditionInterp
+      (Calls.postconditionEvents fac σ callMd post) :=
+  assertionsValid_assertThenAssumeEvents conditionInterp fac σ _ _ post h
 
 /-- Transfer the reading of a captured check to another clause with the same
     expression, given that the environment's runtime factory is over `factory`. -/

@@ -966,13 +966,14 @@ private def cseStep : List Core.Decl × Nat × Bool → Core.Decl → Transform.
     | other => pure (other :: acc, idx, changed)
 
 /-- `runCSE` through its step. -/
-private theorem runCSE_eq (p : Program) : runCSE p = (do
-    let (revDecls, _, changed) ← p.decls.foldlM cseStep ([], 0, false)
+private theorem runCSE_eq (p : Program) (startIdx : Nat) : runCSE p startIdx = (do
+    let (revDecls, _, changed) ← p.decls.foldlM cseStep ([], startIdx, false)
     return (changed, { decls := revDecls.reverse })) := rfl
 
 /-- **`runCSE` rewrites each structured body** with the single pass, from some start index. -/
-private theorem runCSE_mem {p out : Program} {s s' : Transform.CoreTransformState} {b : Bool}
-    (h : (runCSE p).run s = (.ok (b, out), s')) {q : Procedure} {md : MetaData Expression}
+private theorem runCSE_mem {p out : Program} {startIdx : Nat}
+    {s s' : Transform.CoreTransformState} {b : Bool}
+    (h : (runCSE p startIdx).run s = (.ok (b, out), s')) {q : Procedure} {md : MetaData Expression}
     {ss : Statements} {opq : Bool} (hq : Decl.proc q md ∈ p.decls)
     (hb : q.body = .structured ss opq) :
     ∃ idx, Decl.proc { q with body := .structured (stmtRunCSESinglePass ss idx).1 opq } md ∈
@@ -1006,7 +1007,7 @@ private theorem runCSE_mem {p out : Program} {s s' : Transform.CoreTransformStat
     | _ =>
       right
       exact ⟨_, _, by simp [cseStep]; rfl, fun q md ss o hd => by cases hd⟩
-  cases hF : ExceptT.run (p.decls.foldlM cseStep ([], 0, false)) s with
+  cases hF : ExceptT.run (p.decls.foldlM cseStep ([], startIdx, false)) s with
   | mk res s1 =>
     simp only [bind, StateT.bind, hF] at h
     cases res with
@@ -1031,15 +1032,18 @@ private theorem commonSubexprElimPhase_mem {minTreeSize : Option Nat} {program o
     {opq : Bool} (hq : Decl.proc q md ∈ program.decls) (hb : q.body = .structured ss opq) :
     ∃ ss', Decl.proc { q with body := .structured ss' opq } md ∈ out.decls ∧
       (ss' = ss ∨ ∃ idx, ss' = (stmtRunCSESinglePass ss idx).1) := by
-  obtain ⟨out₀, h₀, rfl⟩ := Transform.recordIdentPrefixes_run h
+  simp only [Core.commonSubexprElimPhase, Core.modelPreservingPipelinePhase] at h
+  obtain ⟨known, free, s₀, out₀, h₀, rfl⟩ := Transform.withClaimedPrefixes_run h
   clear h
   show ∃ ss', Decl.proc { q with body := .structured ss' opq } md ∈ out₀.decls ∧ _
+  generalize (if free then 0
+    else numberAfter program.internalNames [cseVarPrefix]) = startIdx at h₀
   cases minTreeSize with
   | none =>
     obtain ⟨idx, hm⟩ := runCSE_mem (p := program) h₀ hq hb
     exact ⟨_, hm, .inr ⟨idx, rfl⟩⟩
   | some n =>
-    have h : (runCSEAbove n program).run s = (.ok (b, out₀), s') := h₀
+    have h : (runCSEAbove n program startIdx).run s₀ = (.ok (b, out₀), s') := h₀
     clear h₀
     unfold runCSEAbove at h
     split at h

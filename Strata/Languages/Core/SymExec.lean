@@ -222,12 +222,21 @@ def Memo.rewriteGo (m : Memo) : Expression.Expr → UInt64 × UInt64 × Expressi
 def Memo.rewrite (m : Memo) (e : Expression.Expr) : Expression.Expr :=
   if m.isEmpty then e else (m.rewriteGo e).2.2.1
 
+/-- A path-condition entry: its label, its condition, and the metadata of the `assume` it comes
+    from (empty for a branch condition), which names the checks the assumption stands for
+    (`MetaData.assumedChecks`). -/
+abbrev PCEntry := String × Expression.Expr × MetaData Expression
+
+/-- Equality of metadata, resolved once here so that comparing path conditions (`ptrFastEq` on
+    `List PCEntry`) finds it directly. -/
+instance : DecidableEq (MetaData Expression) := inferInstance
+
 /-- An obligation from an `assert` or a `cover` (`kind`): its condition `cond` under the path
     condition `pc` (newest first) and the definitions `defs` (newest first). -/
 structure Obl where
   kind : OblKind
   label : String
-  pc : List (String × Expression.Expr)
+  pc : List PCEntry
   cond : Expression.Expr
   md : MetaData Expression
   /-- The path's definitions before the check (`PathState.defs`), newest first. -/
@@ -244,7 +253,7 @@ structure PathState where
       so sibling paths never create the same name. -/
   next : Nat := 0
   /-- The path condition, newest first. -/
-  pc : List (String × Expression.Expr) := []
+  pc : List PCEntry := []
   /-- Obligations recorded on this path since the explorer last flushed them, newest first. -/
   segment : List Obl := []
   /-- The path's record of choices, newest first. -/
@@ -308,19 +317,21 @@ def pcRefutes (pc : List Expression.Expr) (c : Expression.Expr) : Bool :=
   pc.any fun d => d.beqIgnoringMetadata (negate c) || c.beqIgnoringMetadata (negate d)
 
 /-- The conditions of a path condition, without their labels. -/
-def pcExprs (pc : List (String × Expression.Expr)) : List Expression.Expr := pc.map (·.2)
+def pcExprs (pc : List PCEntry) : List Expression.Expr := pc.map (·.2.1)
 
 /-- Add `c`, over the path's named values (`Memo.rewrite`), to the path condition under
-    `label`, the `assume`'s label, which the obligations keep. Literal `true` under a label that is not an abstraction marker
+    `label`, the `assume`'s label, with the `assume`'s metadata `md`, both of which the
+    obligations keep. Literal `true` under a label that is not an abstraction marker
     (`Core.isAbstractionMarker`), and `c` already present under the same label, are not added
     (both up to source locations); `c` present under another label is added again under this
     one. Literal `false` is added too; the path explorer then ends the path as infeasible after
     the step (`infeasibleStatus`, `PathExplorer.lean`). -/
-def assumeCond (label : String) (c : Expression.Expr) : ForkM Unit := fun _ st =>
+def assumeCond (label : String) (c : Expression.Expr) (md : MetaData Expression) :
+    ForkM Unit := fun _ st =>
   let c := st.memo.rewrite c
   if (LExpr.isTrue _ c && !isAbstractionMarker label) ||
-      st.pc.any (fun (l, d) => l == label && d.beqIgnoringMetadata c) then [(.ok (), st)]
-  else [(.ok (), { st with pc := (label, c) :: st.pc })]
+      st.pc.any (fun (l, d, _) => l == label && d.beqIgnoringMetadata c) then [(.ok (), st)]
+  else [(.ok (), { st with pc := (label, c, md) :: st.pc })]
 
 /-- Evaluate an event's condition at the configured simplification fuel. -/
 def evalCond (arg : REventArg Expression (Lambda.Factory CoreLParams)) : ForkM Expression.Expr :=
@@ -352,7 +363,7 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
         [(.ok x, { st with next := st.next + 1, choices := .sym x :: st.choices })]
       | none => [(.stop .illTypedValue, st)]
     emit ev := match ev with
-      | .assume arg => do assumeCond arg.label (← evalCond arg)
+      | .assume arg => do assumeCond arg.label (← evalCond arg) arg.metadata
       | .assert arg => do record .assert arg (← evalCond arg)
       | .cover arg => do record .cover arg (← evalCond arg)
     branch _ _ g := fun _ st =>
@@ -370,8 +381,8 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
         -- `segment`.
         let lt := toString f!"<label_ite_cond_true: {g.eraseTypes}>"
         let lf := toString f!"<label_ite_cond_false: !({g.eraseTypes})>"
-        [(.ok true, { st with pc := (lt, g) :: st.pc }),
-         (.ok false, { st with pc := (lf, negate g) :: st.pc })] }
+        [(.ok true, { st with pc := (lt, g, #[]) :: st.pc }),
+         (.ok false, { st with pc := (lf, negate g, #[]) :: st.pc })] }
 
 /-! ## The command stepper -/
 

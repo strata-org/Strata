@@ -195,6 +195,20 @@ public theorem mem_values_addInNewest_single [LawfulBEq α] [LawfulHashable α]
         exact Or.inr h_rest
       exact Or.inl h_mem
 
+/-- A key of a stack after `addInNewest m` is a key of `m` or of the stack. -/
+public theorem mem_keys_addInNewest [LawfulBEq α] [LawfulHashable α] {ms : HMaps α β}
+    {m : HMap α β} {k : α} (h : k ∈ (ms.addInNewest m).keys) : k ∈ m.keys ∨ k ∈ ms.keys := by
+  rw [mem_keys_iff_find?] at h
+  rw [mem_keys_iff_find?, HMap.mem_keys_iff_find?]
+  obtain ⟨v, hv⟩ := h
+  cases ms with
+  | nil =>
+    simp only [addInNewest, find?_single_scope] at hv
+    exact .inl ⟨v, hv⟩
+  | cons scope rest =>
+    rw [find?_addInNewest] at hv
+    cases hs : scope.find? k <;> cases hm : m.find? k <;> simp_all [find?]
+
 end HMaps
 
 namespace HMap

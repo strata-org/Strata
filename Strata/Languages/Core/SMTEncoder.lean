@@ -467,6 +467,31 @@ partial def SMT.Context.addType (id: String) (args: List LMonoTy) (ctx: SMT.Cont
   | none =>
     ctx.addSort { name := smtSortName id, arity := args.length }
 
+/-- The encoding error of a value of the string type `ty`, a type other than SMT-LIB's strings:
+    the strings of the carriers other than `smt` have no SMT encoding yet. -/
+def noStrEncoding (ty : LMonoTy) : Format :=
+  f!"SMT encoding: the string type {ty} has no SMT encoding yet; only SMT-LIB's strings \
+    (smtString) are encoded"
+
+/-- Whether a value of type `ty` holds a string of a carrier other than `smt`: `ty` is one of
+    those string types, or has one among its arguments, or is a datatype of `ctx` with one in a
+    constructor field, directly or through another datatype. Each datatype is explored once: one
+    already explored cannot change the answer, so a datatype graph with shared parts is walked in
+    time linear in its size. -/
+partial def LMonoTy.holdsNonSmtString (ctx : SMT.Context) (ty : LMonoTy) : Bool :=
+  (go ty).run' {}
+where
+  go : LMonoTy → StateM (Std.HashSet String) Bool
+  | .cpString | .u16String | .u8String | .u32String => pure true
+  | .tcons id args => do
+    if ← args.anyM go then return true
+    if (← get).contains id then return false
+    modify (·.insert id)
+    match ctx.datatypes.getType id with
+    | some d => d.constrs.anyM fun c => c.args.anyM fun (_, t) => go t
+    | none => pure false
+  | _ => pure false
+
 mutual
 /-- The error for a type whose SMT sort is an array indexed by an array. With
     `arrayTheory`, the array comes from array theory and the message says to run without
@@ -479,6 +504,9 @@ def arrayIndexedByArrayError (ty : LMonoTy) (arrayTheory : Bool := false) : Form
 def LMonoTy.toSMTType (ty : LMonoTy) (ctx : SMT.Context) :
   Except Format (TermType × SMT.Context) := do
   match ty with
+  -- Only SMT-LIB's strings have an SMT encoding so far, so an obligation with a value of another
+  -- string type is refused rather than given an uninterpreted sort.
+  | .cpString | .u16String | .u8String | .u32String => .error (noStrEncoding ty)
   | .bitvec n => .ok (.bitvec n, ctx)
   | .tcons "bool" [] => .ok (.bool, ctx)
   | .tcons "int"  [] => .ok (.int, ctx)
@@ -517,6 +545,11 @@ def LMonoTy.toSMTType (ty : LMonoTy) (ctx : SMT.Context) :
     let (cod', ctx) ← LMonoTy.toSMTType cod ctx
     .ok (.constr "Array" [dom', cod'], ctx)
   | .tcons id args =>
+    -- A datatype with a field of another string type (`MkBox(v : cpString)`) is refused as the
+    -- string type itself is, rather than declaring that field's type as an uninterpreted sort.
+    if LMonoTy.holdsNonSmtString ctx ty then
+      .error f!"SMT encoding: the type {ty} holds strings of a type with no SMT encoding yet; \
+        only SMT-LIB's strings (smtString) are encoded"
     let ctx := SMT.Context.addType id args ctx
     let (args', ctx) ← LMonoTys.toSMTType args ctx
     .ok ((.constr (smtSortName id) args'), ctx)
@@ -822,6 +855,12 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
       else if (baseName == "Set.insert" || baseName == "Set.remove") && ctx.useArrayTheory then
         let stored := Term.bool (baseName == "Set.insert")
         .ok ((fun args ty => .app Op.store (args ++ [stored]) ty), smt_outty, ctx, pending)
+      -- A validity predicate or a conversion has no SMT encoding yet. Its arguments may all be
+      -- SMT-LIB strings (`str.ascii(s)`), so the type check above does not catch it, and
+      -- declaring it as an uninterpreted function without axioms would let the solver give it
+      -- any meaning: refuse it.
+      else if strExtraFuncNames.contains baseName then
+        .error f!"SMT encoding: the string function {baseName} has no SMT encoding yet"
       else
         let formals := func.inputs.keys
         let formalStrs := formals.map (toString ∘ format)
@@ -966,7 +1005,8 @@ def litToSMTTerm (factory : @Lambda.Factory CoreLParams) (c : LConst) (ctx : SMT
       let den := Term.real (StrataDDM.Decimal.ofInt (Int.ofNat r.den))
       .ok (.app Op.rdiv [num, den] .real, ctx, pending)
   | .bitvecConst _ b => .ok (Term.bitvec b, ctx, pending)
-  | .strConst s => .ok (Term.string s, ctx, pending)
+  | .strConst .smt s => .ok (Term.string s, ctx, pending)
+  | .strConst c _ => .error (noStrEncoding (.strOf c))
   | .mapConst k v d ⟨xs⟩ => do
     let kt := k.toMonoTy
     let vt := v.toMonoTy
@@ -1163,18 +1203,6 @@ def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn a
     appToSMTTerm factory bvs fn' e1 (e2t :: acc) ctx pending
 
   | .op _ fn fnty, e1 => do
-    -- A string literal outside SMT-LIB's alphabet has no SMT-LIB spelling, so the obligation
-    -- that contains it is refused, with the error the literal's serialization gives.
-    if fn.name == strOutsideAlphabetName then
-      let detail := match e1 with
-        | .const _ (.sequenceConst _ ⟨cps⟩) =>
-          match Strata.SMT.StringLit.validate (String.ofList (cps.filterMap fun
-              | .intConst n => some (Char.ofNat n.toNat)
-              | _ => none)) with
-          | .error d => d
-          | .ok () => "a string literal outside SMT-LIB's alphabet has no literal spelling"
-        | _ => "a string literal outside SMT-LIB's alphabet has no literal spelling"
-      return ← .error f!"{Strata.SMT.StringLit.EncodingError.termSerialization detail}"
     match fnty with
     | none => .error f!"Cannot encode unannotated operation {fn}. \n\
                         Appears in expression: {LExpr.app smtEncodingLoc (LExpr.op smtEncodingLoc
@@ -1637,6 +1665,57 @@ def smtTermIsValue (t : Strata.SMT.Term)
 termination_by sizeOf t
 decreasing_by all_goals (first | omega | term_by_mem)
 
+/-- The largest model value, in term nodes, that `convertModelWithValues` translates. A solver
+    shares a repeated subterm through `let`, and the model reader keeps that sharing
+    (`translateFromDDMTermToUntyped`), so a short answer can denote a value whose tree is
+    exponentially larger; translating or printing such a value walks the whole tree. -/
+def modelValueNodeLimit : Nat := 10000
+
+/-- The name `convertModelWithValues` gives a value larger than `modelValueNodeLimit`: an unbound
+    variable, so the value is not liftable and prints as this name (`|<value too large>|`). -/
+def modelValueTooLarge : String := "<value too large>"
+
+/-- `n` minus the number of term nodes of `t`, or `none` when `t` has more than `n` nodes. It
+    visits at most `n + 1` nodes, so it is fast on a term whose tree is exponentially larger
+    than its shared representation. -/
+def smtTermBudget (n : Nat) (t : Strata.SMT.Term) : Option Nat :=
+  match n with
+  | 0 => none
+  | n + 1 =>
+    match t with
+    | .app _ args _ => args.attach.foldlM (fun k ⟨a, _⟩ => smtTermBudget k a) n
+    | .some t => smtTermBudget n t
+    | .quant _ _ tr body => do
+      let n ← tr.attach.foldlM (fun k ⟨g, _⟩ =>
+        g.attach.foldlM (fun k ⟨trm, _⟩ => smtTermBudget k trm) k) n
+      smtTermBudget n body
+    | _ => some n
+termination_by sizeOf t
+decreasing_by all_goals (first | omega | term_by_mem)
+
+/-- Does `t` have at most `n` term nodes? -/
+def smtTermFitsIn (n : Nat) (t : Strata.SMT.Term) : Bool := (smtTermBudget n t).isSome
+
+/--
+Convert a model map from `SMT.Term` values to `LExpr` values, together with a
+per-binding `value?` flag (see `smtTermIsValue`).
+
+The conversion is total: every entry yields an `LExpr` via `smtTermToLExpr`; under a node limit
+`limit` (the lift passes `modelValueNodeLimit`), a value of more term nodes yields the variable
+named `modelValueTooLarge`, flagged as no value. The `Bool` is `true` iff the source `SMT.Term`
+is a recognized value, and is computed in the same traversal.
+
+`constructorNames` allows zero-argument constructors (which the SMT solver
+returns as plain variables) to be distinguished from ordinary variables (.fvar)
+-/
+def convertModelWithValues (model : Imperative.SMT.Model Expression.Ident)
+    (constructorNames : Std.HashSet String := {}) (limit : Option Nat := none)
+    : List (Expression.Ident × LExpr CoreLParams.mono × Bool) :=
+  model.map fun (id, t) =>
+    if limit.all (smtTermFitsIn · t) then
+      (id, smtTermToLExpr t constructorNames, smtTermIsValue t constructorNames)
+    else (id, .fvar smtModelLoc ⟨modelValueTooLarge, ()⟩ none, false)
+
 /--
 Convert a model map from `SMT.Term` values to `LExpr` values,
 so that model values can be displayed using Core's expression formatter.
@@ -1648,6 +1727,30 @@ def convertModel (model : Imperative.SMT.Model Expression.Ident)
     (constructorNames : Std.HashSet String := {})
     : List (Expression.Ident × LExpr CoreLParams.mono) :=
   model.map fun (id, t) => (id, smtTermToLExpr t constructorNames)
+
+/-- The names the SMT context `ctx` declares as uninterpreted constants (functions with no
+    argument). -/
+def SMT.nullaryUFNames (ctx : SMT.Context) : Std.HashSet String :=
+  ctx.ufs.toArray.foldl (fun s uf => if uf.args.isEmpty then s.insert uf.id else s) {}
+
+/-- The type of the program constant `name` a counterexample reports: a function of `factory`
+    with no argument, no type argument and no body, that is no datatype constructor, whose
+    type is not a function type, and that
+    is among `declared`, the names the solver query declares as uninterpreted constants
+    (`SMT.nullaryUFNames`), so that the solver can be asked for its value. A built-in constant
+    such as the empty sequence is encoded as a term of a theory, and is not one. A constant of
+    a function type is left out, like a variable of a function type: SMT-LIB's `get-value`
+    takes only terms of a value sort. -/
+def SMT.uninterpretedConstantTy (factory : @Lambda.Factory CoreLParams)
+    (declared : Std.HashSet String) (name : String) : Option LMonoTy :=
+  if !declared.contains name then none else
+  match factory[name]? with
+  | some f =>
+    if f.inputs.isEmpty && f.typeArgs.isEmpty && f.body.isNone && !f.isConstr &&
+        (LMonoTy.isArrow f.output).isNone then
+      some f.output
+    else none
+  | none => none
 
 /-- Backward-compatible alias. -/
 @[deprecated convertModel (since := "2026-04-03")] abbrev convertCounterEx := @convertModel
@@ -1735,7 +1838,7 @@ def encodePathConditionEntry (factory : @Lambda.Factory CoreLParams) (current : 
     (out : SMTEncodedPathCondition) (e : PathConditionEntry Expression) :
     Except Format (SMTCheckpoint × SMTEncodedPathCondition) := do
   match e with
-  | .assumption label expr =>
+  | .assumption label expr _ =>
     match SMT.encodeAssumptionItem factory expr current.ctx {} with
     | .ok (t, ctx, pending) =>
       let entry : EncodedEntry := { label, result := .ok (t, pending) }

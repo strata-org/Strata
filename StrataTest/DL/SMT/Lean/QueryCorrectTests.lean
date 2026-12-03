@@ -126,3 +126,96 @@ info: '_private.StrataTest.DL.SMT.Lean.QueryCorrectTests.0.Strata.SMT.DenoteType
 #print axioms mapContext_wf
 
 end Strata.SMT.DenoteTyped.WFDeclaredSortExample
+
+/-! The hypothesis of `prepareTerms_sound` can also hold for a query with SMT arrays: a context
+that declares a constant `a` of sort `Array Int Int`, a function over that sort, a definition that
+reads an array, an axiom with `select` and `store` under a quantifier, and a goal with `select` of
+`store`. `prepareTerms` admits this query (QueryTests runs it), so `prepareTerms_sound` and
+`prepareTerms_WF` apply to array queries as they are stated. -/
+
+namespace Strata.SMT.DenoteTyped.WFArrayExample
+
+open Strata.SMT
+
+/-- `Array Int Int`, the theory's sort. -/
+private def arrII : TermType := .constr "Array" [.int, .int]
+private def aUF : UF := { id := "a", args := [], out := arrII }
+private def kUF : UF := { id := "k", args := [], out := .int }
+private def firstUF : UF := { id := "first", args := [arrII], out := .int }
+private def bVar : TermVar := { id := "b", ty := arrII }
+private def eqT (x y : Term) : Term := .app (.core .eq) [x, y] .bool
+private def aT : Term := .app (.core (.uf aUF)) [] arrII
+private def kT : Term := .app (.core (.uf kUF)) [] .int
+private def selectT (x i : Term) : Term := .app (.arr .select) [x, i] .int
+private def storeT (x i v : Term) : Term := .app (.arr .store) [x, i, v] arrII
+
+/-- `(define-fun get0 ((b (Array Int Int))) Int (select b 0))`. -/
+private def get0 : IF :=
+  { id := "get0", args := [bVar], out := .int, body := selectT (.var bVar) (.int 0) }
+
+/-- `∀ b, first b = select (store b 0 1) 0`. -/
+private def axm : Term :=
+  .quant .all [bVar] [] (eqT (.app (.core (.uf firstUF)) [.var bVar] .int)
+    (selectT (storeT (.var bVar) (.int 0) (.int 1)) (.int 0)))
+
+/-- `select (store a k 5) k = 5 ∧ get0 a = select a 0`. -/
+private def goal : Term :=
+  .app (.core .and) [eqT (selectT (storeT aT kT (.int 5)) kT) (.int 5),
+    eqT (.app (.core (.uf get0.toUF)) [aT] .int) (selectT aT (.int 0))] .bool
+
+/-- A context with SMT arrays: the constants `a : Array Int Int` and `k : Int`, the function
+`first` over arrays, the definition `get0` and the axiom `axm`. -/
+private def arrayContext : Core.SMT.Context where
+  ufs := .ofArrayUnchecked #[aUF, kUF, firstUF]
+  ifs := .ofArrayUnchecked #[get0]
+  axms := .ofArrayUnchecked #[axm]
+
+/-- The query of `arrayContext` and `goal`, read by `toSMTQuery`, is well formed (`SMTQuery.WF`):
+its constant `a : Array Int Int`, its function `first` over arrays, its definition
+`get0 b = select b 0`, its axiom `∀ b, first b = select (store b 0 1) 0` and its goal
+`select (store a k 5) k = 5 ∧ get0 a = select a 0` all type-check, and its declared names are
+distinct and none is a reserved binder name. -/
+private theorem arrayContext_wf : (LeanExport.toSMTQuery arrayContext [] goal).WF where
+  ufsWF := {
+    uf_nodup := by decide
+    no_reserved := by
+      intro n hn
+      rw [show (LeanExport.toSMTQuery arrayContext [] goal).ufs.map (·.id) =
+        ["a", "k", "first", "get0"] from rfl] at hn
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
+      rcases hn with h | h | h | h <;>
+        exact WFDeclaredSortExample.not_reserved n _ (by decide) h }
+  fnDefsWF := .cons rfl .nil
+  varDefsWF := .nil
+  assertsWF := by
+    intro t ht
+    rw [show (LeanExport.toSMTQuery arrayContext [] goal).asserts = [axm] from rfl,
+      List.mem_singleton] at ht
+    subst ht
+    rfl
+  oblWF := rfl
+
+/-! The example rests on the standard axioms only: no `sorry`, and no native evaluation. -/
+
+/--
+info: '_private.StrataTest.DL.SMT.Lean.QueryCorrectTests.0.Strata.SMT.DenoteTyped.WFArrayExample.arrayContext_wf' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms arrayContext_wf
+
+open LeanExport in
+/-- Pins `prepareTerms_sound` on the array query: with `arrayContext_wf` as its hypothesis, it
+applies to `arrayContext` and its goal. The assembly of this context is the context itself
+(`completeContext` adds nothing without definitions and declarations; the kernel does not
+evaluate its hash maps, so this stays a hypothesis), and `QueryTests` runs `prepareTerms` on it. -/
+example {p : PreparedTerms}
+    (hassembled : completeContext arrayContext [] [] = .ok arrayContext)
+    (hprepared : prepareTerms arrayContext [] goal [] [] = .ok p)
+    (hE : (toSMTQuery p.context p.assumptions p.goal).EntailsObl
+      (prepareTerms_WF hassembled hprepared arrayContext_wf)) :
+    (toSMTQuery arrayContext [] goal).EntailsObl arrayContext_wf :=
+  prepareTerms_sound hassembled hprepared arrayContext_wf hE
+
+end Strata.SMT.DenoteTyped.WFArrayExample

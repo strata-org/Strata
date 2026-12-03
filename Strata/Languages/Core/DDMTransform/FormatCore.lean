@@ -12,6 +12,7 @@ public import StrataDDM.Util.DecimalRat
 public import StrataDDM.Format
 public import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.NameMangling
+public import Strata.Languages.Core.SeparationSpec
 open StrataDDM
 
 public section
@@ -311,7 +312,11 @@ def lmonoTyToCoreType {M} [Inhabited M] (ty : Lambda.LMonoTy) :
   | .bitvec 128 => pure (.bv default (.W128 default))
   | .bool => pure (.bool default)
   | .int => pure (.int default)
-  | .string => pure (.string default)
+  | .string => pure (.smtString default)
+  | .cpString => pure (.cpString default)
+  | .u16String => pure (.u16String default)
+  | .u8String => pure (.u8String default)
+  | .u32String => pure (.u32String default)
   | .real => pure (.real default)
   | .tcons "regex" [] => pure (.regex default)
   | .tcons "Map" [k, v] => do
@@ -395,10 +400,13 @@ def lconstToExpr {M} [Inhabited M] (c : Lambda.LConst) :
         pure (.unaryArithReal default (CoreDDM.UnaryArithReal.real_neg default) fracExpr)
       else
         pure fracExpr
-  -- Every Core string, surrogates included, has an unprefixed literal. The code points are
-  -- read from the packed bytes, without building their list.
-  | .strConst s =>
-    pure (.strLit default ⟨default, ⟨.smt,
+  -- Every Core string, surrogates included, has a literal: unprefixed for an SMT-LIB string,
+  -- prefixed with its carrier otherwise. The elements are read from the packed bytes, without
+  -- building their list.
+  | .strConst c s =>
+    let kind : StrataDDM.StrKind := match c with
+      | .smt => .smt | .codePoints => .cp | .units => .u16 | .bytes => .u8 | .units32 => .u32
+    pure (.strLit default ⟨default, ⟨kind,
       Strata.Str.StrOf.foldl (fun a n => a.push n) (Array.mkEmpty (Strata.Str.StrOf.size s)) s⟩⟩)
   | .bitvecConst 1 n => pure (.bv1Lit default ⟨default, n.toNat⟩)
   | .bitvecConst 8 n => pure (.bv8Lit default ⟨default, n.toNat⟩)
@@ -497,6 +505,69 @@ private def groupedUnaryCST? {M} [Inhabited M] (name : String) (arg : CoreDDM.Ex
   | "Int.ToBv32" => some (.as_bv32 default arg)
   | "Int.ToBv64" => some (.as_bv64 default arg)
   | "Int.ToBv128" => some (.as_bv128 default arg)
+  -- The validity predicates and the conversions (`StrExtraSpecs` in `Factory.lean`).
+  | "Str.Scalar" => some (.ustrPred default (.smtString default) (CoreDDM.UStrPred.str_scalar default) arg)
+  | "CpStr.Scalar" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_scalar default) arg)
+  | "U32Str.Scalar" => some (.ustrPred default (.u32String default) (CoreDDM.UStrPred.u32str_scalar default) arg)
+  | "CpStr.InSmt" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_in_smt default) arg)
+  | "U32Str.InSmt" => some (.ustrPred default (.u32String default) (CoreDDM.UStrPred.u32str_in_smt default) arg)
+  | "CpStr.EscOnly" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_esc_only default) arg)
+  | "Str.Ascii" => some (.ustrPred default (.smtString default) (CoreDDM.UStrPred.str_ascii default) arg)
+  | "CpStr.Ascii" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_ascii default) arg)
+  | "U16Str.Ascii" => some (.ustrPred default (.u16String default) (CoreDDM.UStrPred.u16str_ascii default) arg)
+  | "U8Str.Ascii" => some (.ustrPred default (.u8String default) (CoreDDM.UStrPred.u8str_ascii default) arg)
+  | "U32Str.Ascii" => some (.ustrPred default (.u32String default) (CoreDDM.UStrPred.u32str_ascii default) arg)
+  | "Str.Latin1" => some (.ustrPred default (.smtString default) (CoreDDM.UStrPred.str_latin1 default) arg)
+  | "CpStr.Latin1" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_latin1 default) arg)
+  | "U16Str.Latin1" => some (.ustrPred default (.u16String default) (CoreDDM.UStrPred.u16str_latin1 default) arg)
+  | "U32Str.Latin1" => some (.ustrPred default (.u32String default) (CoreDDM.UStrPred.u32str_latin1 default) arg)
+  | "Str.NoAstralHigh" => some (.ustrPred default (.smtString default) (CoreDDM.UStrPred.str_no_astral_high default) arg)
+  | "CpStr.NoAstralHigh" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_no_astral_high default) arg)
+  | "U16Str.NoAstralHigh" => some (.ustrPred default (.u16String default) (CoreDDM.UStrPred.u16str_no_astral_high default) arg)
+  | "Str.NoPairing" => some (.ustrPred default (.smtString default) (CoreDDM.UStrPred.str_no_pairing default) arg)
+  | "CpStr.NoPairing" => some (.ustrPred default (.cpString default) (CoreDDM.UStrPred.cpstr_no_pairing default) arg)
+  | "U16Str.WfUtf16" => some (.ustrPred default (.u16String default) (CoreDDM.UStrPred.u16str_wf_utf16 default) arg)
+  | "U8Str.WfUtf8" => some (.ustrPred default (.u8String default) (CoreDDM.UStrPred.u8str_wf_utf8 default) arg)
+  | "U8Str.WfUtf8Pass" => some (.ustrPred default (.u8String default) (CoreDDM.UStrPred.u8str_wf_utf8_pass default) arg)
+  | "U32Str.FitsU16" => some (.ustrPred default (.u32String default) (CoreDDM.UStrPred.u32str_fits_u16 default) arg)
+  | "U32Str.FitsCp" => some (.ustrPred default (.u32String default) (CoreDDM.UStrPred.u32str_fits_cp default) arg)
+  | "Str.WidenCp" => some (.str_widen_cp default arg)
+  | "U8Str.WidenU16" => some (.u8str_widen_u16 default arg)
+  | "U16Str.WidenU32" => some (.u16str_widen_u32 default arg)
+  | "CpStr.WidenU32" => some (.cpstr_widen_u32 default arg)
+  | "CpStr.CastSmt" => some (.cpstr_cast_smt default arg)
+  | "U16Str.CastU8" => some (.u16str_cast_u8 default arg)
+  | "U32Str.CastU16" => some (.u32str_cast_u16 default arg)
+  | "U32Str.CastCp" => some (.u32str_cast_cp default arg)
+  | "CpStr.EncodeUtf16" => some (.cpstr_encode_utf16 default arg)
+  | "U16Str.DecodeUtf16" => some (.u16str_decode_utf16 default arg)
+  | "CpStr.EncodeUtf8" => some (.cpstr_encode_utf8 default arg)
+  | "CpStr.EncodeUtf8Pass" => some (.cpstr_encode_utf8_pass default arg)
+  | "CpStr.EncodeUtf8Esc" => some (.cpstr_encode_utf8_esc default arg)
+  | "U8Str.DecodeUtf8" => some (.u8str_decode_utf8 default arg)
+  | "U8Str.DecodeUtf8Pass" => some (.u8str_decode_utf8_pass default arg)
+  | "U8Str.DecodeUtf8Esc" => some (.u8str_decode_utf8_esc default arg)
+  -- The string operations of the carriers other than SMT-LIB's (`StrOpSpecs` in `Factory.lean`).
+  | "CpStr.Length" => some (.ustrToInt default (.cpString default) (CoreDDM.UStrToInt.cpstr_len default) arg)
+  | "CpStr.ToCode" => some (.ustrToInt default (.cpString default) (CoreDDM.UStrToInt.cpstr_to_code default) arg)
+  | "CpStr.FromCode" => some (.cpstr_from_code default arg)
+  | "CpStr.ToInt" => some (.ustrToInt default (.cpString default) (CoreDDM.UStrToInt.cpstr_to_int default) arg)
+  | "CpStr.FromInt" => some (.cpstr_from_int default arg)
+  | "U16Str.Length" => some (.ustrToInt default (.u16String default) (CoreDDM.UStrToInt.u16str_len default) arg)
+  | "U16Str.ToCode" => some (.ustrToInt default (.u16String default) (CoreDDM.UStrToInt.u16str_to_code default) arg)
+  | "U16Str.FromCode" => some (.u16str_from_code default arg)
+  | "U16Str.ToInt" => some (.ustrToInt default (.u16String default) (CoreDDM.UStrToInt.u16str_to_int default) arg)
+  | "U16Str.FromInt" => some (.u16str_from_int default arg)
+  | "U8Str.Length" => some (.ustrToInt default (.u8String default) (CoreDDM.UStrToInt.u8str_len default) arg)
+  | "U8Str.ToCode" => some (.ustrToInt default (.u8String default) (CoreDDM.UStrToInt.u8str_to_code default) arg)
+  | "U8Str.FromCode" => some (.u8str_from_code default arg)
+  | "U8Str.ToInt" => some (.ustrToInt default (.u8String default) (CoreDDM.UStrToInt.u8str_to_int default) arg)
+  | "U8Str.FromInt" => some (.u8str_from_int default arg)
+  | "U32Str.Length" => some (.ustrToInt default (.u32String default) (CoreDDM.UStrToInt.u32str_len default) arg)
+  | "U32Str.ToCode" => some (.ustrToInt default (.u32String default) (CoreDDM.UStrToInt.u32str_to_code default) arg)
+  | "U32Str.FromCode" => some (.u32str_from_code default arg)
+  | "U32Str.ToInt" => some (.ustrToInt default (.u32String default) (CoreDDM.UStrToInt.u32str_to_int default) arg)
+  | "U32Str.FromInt" => some (.u32str_from_int default arg)
   | _ => none
 
 /-- Grouped type-specific binary operators → CST. Returns `none` for non-grouped ops. -/
@@ -742,6 +813,54 @@ private def groupedBinaryCST? {M} [Inhabited M] (name : String) (arg1 arg2 : Cor
   | "Bv128.USubOverflow" => some (.binaryOverflowBv default (.W128 default) (CoreDDM.BinaryOverflowBv.bv128_uSubOverflow default) arg1 arg2)
   | "Bv64.UMulOverflow" => some (.binaryOverflowBv default (.W64 default) (CoreDDM.BinaryOverflowBv.bv64_uMulOverflow default) arg1 arg2)
   | "Bv128.UMulOverflow" => some (.binaryOverflowBv default (.W128 default) (CoreDDM.BinaryOverflowBv.bv128_uMulOverflow default) arg1 arg2)
+  -- The string operations of the carriers other than SMT-LIB's (`StrOpSpecs` in `Factory.lean`).
+  | "CpStr.Concat" => some (.ustrBin default (.cpString default) (CoreDDM.UStrBin.cpstr_concat default) arg1 arg2)
+  | "CpStr.At" => some (.ustrAt default (.cpString default) (CoreDDM.UStrAt.cpstr_at default) arg1 arg2)
+  | "CpStr.Contains" => some (.ustrBinBool default (.cpString default) (CoreDDM.UStrBinBool.cpstr_contains default) arg1 arg2)
+  | "CpStr.PrefixOf" => some (.ustrBinBool default (.cpString default) (CoreDDM.UStrBinBool.cpstr_prefixof default) arg1 arg2)
+  | "CpStr.SuffixOf" => some (.ustrBinBool default (.cpString default) (CoreDDM.UStrBinBool.cpstr_suffixof default) arg1 arg2)
+  | "CpStr.Lt" => some (.ustrBinBool default (.cpString default) (CoreDDM.UStrBinBool.cpstr_lt default) arg1 arg2)
+  | "CpStr.Le" => some (.ustrBinBool default (.cpString default) (CoreDDM.UStrBinBool.cpstr_le default) arg1 arg2)
+  | "U16Str.Concat" => some (.ustrBin default (.u16String default) (CoreDDM.UStrBin.u16str_concat default) arg1 arg2)
+  | "U16Str.At" => some (.ustrAt default (.u16String default) (CoreDDM.UStrAt.u16str_at default) arg1 arg2)
+  | "U16Str.Contains" => some (.ustrBinBool default (.u16String default) (CoreDDM.UStrBinBool.u16str_contains default) arg1 arg2)
+  | "U16Str.PrefixOf" => some (.ustrBinBool default (.u16String default) (CoreDDM.UStrBinBool.u16str_prefixof default) arg1 arg2)
+  | "U16Str.SuffixOf" => some (.ustrBinBool default (.u16String default) (CoreDDM.UStrBinBool.u16str_suffixof default) arg1 arg2)
+  | "U16Str.Lt" => some (.ustrBinBool default (.u16String default) (CoreDDM.UStrBinBool.u16str_lt default) arg1 arg2)
+  | "U16Str.Le" => some (.ustrBinBool default (.u16String default) (CoreDDM.UStrBinBool.u16str_le default) arg1 arg2)
+  | "U8Str.Concat" => some (.ustrBin default (.u8String default) (CoreDDM.UStrBin.u8str_concat default) arg1 arg2)
+  | "U8Str.At" => some (.ustrAt default (.u8String default) (CoreDDM.UStrAt.u8str_at default) arg1 arg2)
+  | "U8Str.Contains" => some (.ustrBinBool default (.u8String default) (CoreDDM.UStrBinBool.u8str_contains default) arg1 arg2)
+  | "U8Str.PrefixOf" => some (.ustrBinBool default (.u8String default) (CoreDDM.UStrBinBool.u8str_prefixof default) arg1 arg2)
+  | "U8Str.SuffixOf" => some (.ustrBinBool default (.u8String default) (CoreDDM.UStrBinBool.u8str_suffixof default) arg1 arg2)
+  | "U8Str.Lt" => some (.ustrBinBool default (.u8String default) (CoreDDM.UStrBinBool.u8str_lt default) arg1 arg2)
+  | "U8Str.Le" => some (.ustrBinBool default (.u8String default) (CoreDDM.UStrBinBool.u8str_le default) arg1 arg2)
+  | "U32Str.Concat" => some (.ustrBin default (.u32String default) (CoreDDM.UStrBin.u32str_concat default) arg1 arg2)
+  | "U32Str.At" => some (.ustrAt default (.u32String default) (CoreDDM.UStrAt.u32str_at default) arg1 arg2)
+  | "U32Str.Contains" => some (.ustrBinBool default (.u32String default) (CoreDDM.UStrBinBool.u32str_contains default) arg1 arg2)
+  | "U32Str.PrefixOf" => some (.ustrBinBool default (.u32String default) (CoreDDM.UStrBinBool.u32str_prefixof default) arg1 arg2)
+  | "U32Str.SuffixOf" => some (.ustrBinBool default (.u32String default) (CoreDDM.UStrBinBool.u32str_suffixof default) arg1 arg2)
+  | "U32Str.Lt" => some (.ustrBinBool default (.u32String default) (CoreDDM.UStrBinBool.u32str_lt default) arg1 arg2)
+  | "U32Str.Le" => some (.ustrBinBool default (.u32String default) (CoreDDM.UStrBinBool.u32str_le default) arg1 arg2)
+  | _ => none
+
+/-- The ternary string operations of the carriers other than SMT-LIB's → CST. Returns `none` for
+    every other operation. -/
+private def ustrTernaryCST? {M} [Inhabited M] (name : String) (arg1 arg2 arg3 : CoreDDM.Expr M)
+    : Option (CoreDDM.Expr M) :=
+  match name with
+  | "CpStr.Substr" => some (.ustrSubstr default (.cpString default) (CoreDDM.UStrSubstr.cpstr_substr default) arg1 arg2 arg3)
+  | "CpStr.IndexOf" => some (.ustrIndexOf default (.cpString default) (CoreDDM.UStrIndexOf.cpstr_indexof default) arg1 arg2 arg3)
+  | "CpStr.Replace" => some (.ustrTern default (.cpString default) (CoreDDM.UStrTern.cpstr_replace default) arg1 arg2 arg3)
+  | "U16Str.Substr" => some (.ustrSubstr default (.u16String default) (CoreDDM.UStrSubstr.u16str_substr default) arg1 arg2 arg3)
+  | "U16Str.IndexOf" => some (.ustrIndexOf default (.u16String default) (CoreDDM.UStrIndexOf.u16str_indexof default) arg1 arg2 arg3)
+  | "U16Str.Replace" => some (.ustrTern default (.u16String default) (CoreDDM.UStrTern.u16str_replace default) arg1 arg2 arg3)
+  | "U8Str.Substr" => some (.ustrSubstr default (.u8String default) (CoreDDM.UStrSubstr.u8str_substr default) arg1 arg2 arg3)
+  | "U8Str.IndexOf" => some (.ustrIndexOf default (.u8String default) (CoreDDM.UStrIndexOf.u8str_indexof default) arg1 arg2 arg3)
+  | "U8Str.Replace" => some (.ustrTern default (.u8String default) (CoreDDM.UStrTern.u8str_replace default) arg1 arg2 arg3)
+  | "U32Str.Substr" => some (.ustrSubstr default (.u32String default) (CoreDDM.UStrSubstr.u32str_substr default) arg1 arg2 arg3)
+  | "U32Str.IndexOf" => some (.ustrIndexOf default (.u32String default) (CoreDDM.UStrIndexOf.u32str_indexof default) arg1 arg2 arg3)
+  | "U32Str.Replace" => some (.ustrTern default (.u32String default) (CoreDDM.UStrTern.u32str_replace default) arg1 arg2 arg3)
   | _ => none
 
 /-! ### Monomorphized-name demangling for display -/
@@ -860,6 +979,9 @@ def handleTernaryOps {M} [Inhabited M] (name : String)
                        | none => (false, name)
   let ty := CoreType.tvar default unknownTypeVar
   open Core in
+  match ustrTernaryCST? name arg1 arg2 arg3 with
+  | some e => pure e
+  | none =>
   match CoreOp.ofString name with
   -- Maps
   | .map .Update => pure (.map_set default ty ty arg1 arg2 arg3)
@@ -910,6 +1032,19 @@ def lopToExpr {M} [Inhabited M]
     | [arg] => handleUnaryOps name arg
     | [arg1, arg2] => handleBinaryOps name arg1 arg2
     | [arg1, arg2, arg3] => handleTernaryOps name arg1 arg2 arg3
+    | [arg1, arg2, arg3, arg4] =>
+      match Core.CoreOp.ofString displayName with
+      | .map .Split =>
+        let ty := CoreType.tvar default unknownTypeVar
+        pure (.map_split default ty ty arg1 arg2 arg3 arg4)
+      | .map .SepConj =>
+        let ty := CoreType.tvar default unknownTypeVar
+        pure (.map_sepConj default ty ty arg1 arg2 arg3 arg4)
+      | .map .SepImp =>
+        let ty := CoreType.tvar default unknownTypeVar
+        pure (.map_sepImp default ty ty arg1 arg2 arg3 arg4)
+      | _ => if silent then renderAsGenericCall displayName args
+             else mkGenericCall "lopToExpr" displayName args
     | args => if silent then renderAsGenericCall displayName args
               else mkGenericCall "lopToExpr" displayName args
 
@@ -992,15 +1127,6 @@ partial def lexprToExpr {M} [Inhabited M]
     | .seq .Empty => pure (.seq_empty default (← elemTy "Sequence"))
     | .set .Empty => pure (.set_empty default (← elemTy "Set"))
     | _ => lopToExpr name.name []
-  -- A string outside SMT-LIB's alphabet (`$Str.OutsideAlphabet` of its code points) has no
-  -- Core literal: it renders as the `cp"…"` literal of its code points, which Core's
-  -- translation rejects.
-  | .app _ (.op _ name _) (.const _ (.sequenceConst _ ⟨cps⟩)) =>
-    if name.name == Core.strOutsideAlphabetName then
-      pure (.strLit default ⟨default, ⟨.cp, cps.toArray.filterMap fun
-        | .intConst n => some n.toNat
-        | _ => none⟩⟩)
-    else lappToExpr e qLevel
   | .app _ _ _ => lappToExpr e qLevel
   | .abs _ prettyName ty body => labsToExpr prettyName ty body (qLevel + 1)
   | .quant _ qkind prettyName ty trigger body =>
@@ -1520,11 +1646,29 @@ def procToCST {M} [Inhabited M] (proc : Core.Procedure)
     let ensSpec := SpecElt.ensures_spec default labelAnn freeAnn exprCST
     specElts := specElts.push ensSpec
   let specAnn : Ann (Array (SpecElt M)) M := ⟨default, specElts⟩
+  -- A contract generated from a `spec separation(h)` block prints back as that block, read off
+  -- its clauses (`Core.SeparationSpec.separationBlock?`), so that parsing the printed program
+  -- gives the same contract (`Core.SeparationSpec.separationSpec_separationBlock?`). A tagged
+  -- contract that no longer has the generated shape (edited in Lean, or with another clause)
+  -- prints as an ordinary `spec`, and the tag is lost on parsing it again.
+  let notFree : Ann (Option (Free M)) M := ⟨default, none⟩
+  let sepSpec? ← match SeparationSpec.separationBlock? proc.spec with
+    | some (h, (lp, P), (lq, Q)) => do
+      let reqSpec := SpecElt.requires_spec default
+        ⟨default, some (.label default ⟨default, lp⟩)⟩ notFree (← lexprToExpr P 0)
+      let ensSpec := SpecElt.ensures_spec default
+        ⟨default, some (.label default ⟨default, lq⟩)⟩ notFree (← lexprToExpr Q 0)
+      pure (some (Spec.spec_separation_mk default ⟨default, h.toPretty⟩
+        ⟨default, #[reqSpec, ensSpec]⟩))
+    | none => pure none
   let spec : Ann (Option (Spec M)) M :=
-    if specElts.isEmpty then
-      ⟨default, none⟩
-    else
-      ⟨default, some (Spec.spec_mk default specAnn)⟩
+    match sepSpec? with
+    | some sp => ⟨default, some sp⟩
+    | none =>
+      if specElts.isEmpty then
+        ⟨default, none⟩
+      else
+        ⟨default, some (Spec.spec_mk default specAnn)⟩
   -- The `opaque` mark of a flagged body; an abstract body is opaque without it.
   let opqAnn (opq : Bool) : Ann (Option (OpaqueMark M)) M :=
     if opq then ⟨default, some (.opaque_mark default)⟩ else ⟨default, none⟩

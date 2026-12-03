@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.Logic.HoareTotalTemplate
 public import Strata.Languages.Core.InstWellFormedSemanticsEval
 import all Strata.Languages.Core.Logic.LangDefProps
 import Strata.DL.Imperative.CmdSemanticsProps
+import Strata.Languages.Core.StatementSemanticsProps
 
 /-! # Total-correctness Hoare logic for Core
 
@@ -30,8 +31,9 @@ terminates (see `HoareTotal.Procedure.call_of_contract`).
 
 `TripleWith`, `Triple`, `Triple.to_partial`, and the rules `false_pre`, `consequence`,
 `of_storeWF_pre`, `of_forall_entryFactory`, `cmd`, `set`, `init`, `init_nondet`, `havoc`,
-`assume`, `assume_eval`, `assert`, `assert_eval`, `seq`, `exit_cons`, `block`, `skip`, `ite`
-and `while_rule`.
+`assume`, `assume_eval`, `assert`, `assert_eval`, `ghost`, `keep_var`, `keep_vars`,
+`keep_factory`, `seq`,
+`nil`, `exit_cons`, `block`, `skip`, `ite` and `while_rule`.
 
 A command rule takes the obligation of the partial rule and asks that the command can execute:
 for `set` and `init`, that the expression evaluates to a value of the right type; for
@@ -303,6 +305,64 @@ theorem assert_eval (params : InitEnvWFParams)
 
 /-! ## Structural rules -/
 
+/-- **Ghost values.**  A total triple for every ghost value `x` satisfying `C x`, from `P x` to
+    `Q x`, gives a total triple from the environments that some such ghost value admits to
+    those that every one leads to. -/
+theorem ghost {α : Type 1} (params : InitEnvWFParams) {ss : Statements} {C : α → Prop}
+    {P Q : α → Imperative.Env Expression → Prop} {Pre Post : Imperative.Env Expression → Prop}
+    (h : ∀ x, C x → Triple π params (P x) ss (Q x) (factory := factory))
+    (hpre : ∀ ρ, Pre ρ → ∃ x, C x ∧ P x ρ) (hpost : ∀ x ρ, C x → Q x ρ → Post ρ) :
+    Triple π params Pre ss Post (factory := factory) := by
+  intro ρ₀ hp hinit
+  obtain ⟨x, hc, hpx⟩ := hpre ρ₀ hp
+  obtain ⟨ht, hq⟩ := h x hc ρ₀ hpx hinit
+  exact ⟨ht, fun ρ' tr hr hre => hpost x ρ' hc (hq ρ' tr hr hre)⟩
+
+/-- **Keeping a variable.**  Statements that do not modify `y` keep its value: a total triple
+    about them also takes the value `y` holds at entry to the exit. -/
+theorem keep_var (params : InitEnvWFParams) {ss : Statements}
+    {Pre Post : Imperative.Env Expression → Prop} {y : Expression.Ident} {v : Expression.Val}
+    (h : Triple π params Pre ss Post (factory := factory))
+    (hmod : y ∉ Imperative.Block.modifiedVars ss) :
+    Triple π params (fun ρ => Pre ρ ∧ ρ.store y = some v) ss
+      (fun ρ => Post ρ ∧ ρ.store y = some v) (factory := factory) := by
+  rintro ρ₀ ⟨hp, hy⟩ hinit
+  obtain ⟨ht, hq⟩ := h ρ₀ hp hinit
+  exact ⟨ht, fun ρ' tr hr hre =>
+    ⟨hq ρ' tr hr hre, stmts_run_keeps_of_not_modified π hr hy hmod⟩⟩
+
+/-- **Keeping variables.**  Statements that modify none of the variables `ys` keep their
+    values: a total triple about them also takes the values `ys` hold at entry, those of the
+    store `σ`, to the exit. -/
+theorem keep_vars (params : InitEnvWFParams) {ss : Statements}
+    {Pre Post : Imperative.Env Expression → Prop} {ys : List Expression.Ident} {σ : CoreStore}
+    (h : Triple π params Pre ss Post (factory := factory))
+    (hmod : ∀ y ∈ ys, y ∉ Imperative.Block.modifiedVars ss) :
+    Triple π params (fun ρ => Pre ρ ∧ ∀ y ∈ ys, (σ y).isSome ∧ ρ.store y = σ y) ss
+      (fun ρ => Post ρ ∧ ∀ y ∈ ys, ρ.store y = σ y) (factory := factory) := by
+  rintro ρ₀ ⟨hp, hy⟩ hinit
+  obtain ⟨ht, hq⟩ := h ρ₀ hp hinit
+  refine ⟨ht, fun ρ' tr hr hre => ⟨hq ρ' tr hr hre, fun y hyy => ?_⟩⟩
+  obtain ⟨hs, he⟩ := hy y hyy
+  obtain ⟨v, hσv⟩ := Option.isSome_iff_exists.mp hs
+  rw [hσv] at he ⊢
+  exact stmts_run_keeps_of_not_modified π hr he (hmod y hyy)
+
+/-- **Keeping the runtime factory.**  No statement changes the runtime factory: a total triple
+    also takes the entry's runtime factory to the exit. -/
+theorem keep_factory (params : InitEnvWFParams) {ss : Statements}
+    {Pre Post : Imperative.Env Expression → Prop} {E : Expression.Factory}
+    (h : Triple π params Pre ss Post (factory := factory)) :
+    Triple π params (fun ρ => Pre ρ ∧ ρ.factory = E) ss
+      (fun ρ => Post ρ ∧ ρ.factory = E) (factory := factory) := by
+  rintro ρ₀ ⟨hp, hE⟩ hinit
+  obtain ⟨ht, hq⟩ := h ρ₀ hp hinit
+  refine ⟨ht, fun ρ' tr hr hre => ⟨hq ρ' tr hr hre, ?_⟩⟩
+  rcases hr with hr | ⟨_, hr⟩
+  · exact (Imperative.starE_preserves_factory hr).symm.trans hE
+  · exact (Imperative.starE_preserves_factory hr).symm.trans hE
+
+
 /-- Sequencing: glue two total triples along the concatenation of their statement lists;
     see `Core.Logic.Hoare.seq`. -/
 theorem seq (params : InitEnvWFParams)
@@ -318,6 +378,11 @@ theorem seq (params : InitEnvWFParams)
     (fun _ hb => blockInitEnvWF_append_head hb)
     (fun _ _ _ hb hr => blockInitEnvWF_append_tailE π hb hr)
     h₁ h₂ hnoesc
+
+/-- The empty statement list does nothing. -/
+theorem nil (params : InitEnvWFParams) (Pre : Imperative.Env Expression → Prop) :
+    Triple π params Pre [] Pre (factory := factory) :=
+  Imperative.Logic.HoareTotal.skip_block (EvalCommandE π) BlockInitEnvWF params Pre
 
 /-- An `exit` ends the statement list where it stands, leaving the environment untouched. -/
 theorem exit_cons (params : InitEnvWFParams) {lbl : String}

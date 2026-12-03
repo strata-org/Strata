@@ -55,6 +55,8 @@ private theorem recursiveAxioms_post (options : VerifyOptions) (p : Program) :
   unfold RecursiveAxioms.run
   split
   · exact Post.pure ⟨rfl, fun d hd => ⟨d, hd, .inl rfl⟩⟩
+  split
+  · exact Post.pure ⟨rfl, fun d hd => ⟨d, hd, .inl rfl⟩⟩
   · refine Post.bind (Post.true _) fun _ _ => ?_
     refine Post.bind (Post.forIn (I := fun rest (b : Bool × Array Decl) =>
         ∃ pre, pre ++ rest = p.decls ∧ b.2.toList.filter Decl.isProc = pre.filter Decl.isProc ∧

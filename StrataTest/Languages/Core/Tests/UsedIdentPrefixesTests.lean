@@ -238,6 +238,95 @@ inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
     (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
   initsOfC [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
 
+/-- The variables `C` initializes in `p`. -/
+def initsIn (p : Core.Program) : List String :=
+  p.decls.flatMap fun d =>
+    if d.name.name == "C" then d.statements.filterMap fun
+      | .cmd (.cmd (.init x _ _ _)) => some x.name
+      | _ => none
+    else []
+
+/-- Runs `phases` on `p` with the lift's pure run (`backLinksOf`) and with the verifier's
+    recording run (`runTransformsWithBackLinks`), from a state that trusts the input's record,
+    and prints whether the two output programs agree, the number of carriers each builds, and the
+    variables `C` initializes in `backLinksOf`'s output. -/
+def backLinksAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  let st := { Core.Transform.CoreTransformState.emp with identPrefixesTrusted := true }
+  let (q, links) ← IO.ofExcept ((_root_.Core.backLinksOf p phases st).mapError (·.message))
+  match ← (_root_.Core.runTransformsWithBackLinks p phases st).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (q', _, links') =>
+    let same := toString q == toString q'
+    IO.println s!"same output: {same}, carriers: {links.length} {links'.length}"
+    IO.println s!"inits: {initsIn q}"
+
+-- The lift's pure run sets prefix trust as the verifier's run does: neither lets call elimination
+-- trust the stale record after `staleRecordPhase`, or the input's stale record when it runs
+-- first, so both avoid the program's variable `$__callElimTmp_arg_0`.
+/--
+info: same output: true, carriers: 2 2
+inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+-/
+#guard_msgs in
+#eval backLinksAgree [staleRecordPhase (Core.getProgram callTempPgm).fst,
+  Core.callElimPipelinePhase] (Core.getProgram callTempPgm).fst
+
+/--
+info: same output: true, carriers: 1 1
+inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let q := (Core.getProgram callTempPgm).fst
+  let (_, checked) ← IO.ofExcept ((Core.Transform.run q
+    (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
+  backLinksAgree [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
+
+/-- The files a run wrote under `dir`, sorted by name, with their contents. -/
+def filesUnder (dir : System.FilePath) : IO (List (String × String)) := do
+  let names : List String := ((← dir.readDir).map (·.fileName)).toList.mergeSort
+  names.mapM fun (n : String) => do
+    let text ← IO.FS.readFile (dir / n)
+    pure (n, text)
+
+/-- Runs `phases` on `p` with `runTransforms` and with `runTransformsRecording false`, each from a
+    state that trusts the input's record and writing the program after each phase under its own
+    `keepAllFilesPrefix`, and prints whether the two output programs, the prefix trust of the two
+    final states and the files the two runs wrote agree. -/
+def runsAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let st := { Core.Transform.CoreTransformState.emp with identPrefixesTrusted := true }
+    let r1 ← (_root_.Core.runTransforms p phases st
+      (keepAllFilesPrefix := some (dir / "a" / "out").toString)).toBaseIO
+    let r2 ← (_root_.Core.runTransformsRecording false p phases st
+      (keepAllFilesPrefix := some (dir / "b" / "out").toString)).toBaseIO
+    match r1, r2 with
+    | .ok (q1, st1), .ok (q2, st2, _, _) =>
+      let fa ← filesUnder (dir / "a")
+      IO.println s!"same output: {toString q1 == toString q2}, \
+        same trust: {st1.identPrefixesTrusted == st2.identPrefixesTrusted}, \
+        same files: {fa == (← filesUnder (dir / "b"))} ({fa.length})"
+    | _, _ => IO.println "a run failed"
+
+-- `runTransforms` sets prefix trust, and writes the program after each phase, as
+-- `runTransformsRecording` does, on the programs and phases of `backLinksAgree`.
+/--
+info: same output: true, same trust: true, same files: true (2)
+-/
+#guard_msgs in
+#eval runsAgree [staleRecordPhase (Core.getProgram callTempPgm).fst,
+  Core.callElimPipelinePhase] (Core.getProgram callTempPgm).fst
+
+/--
+info: same output: true, same trust: true, same files: true (1)
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let q := (Core.getProgram callTempPgm).fst
+  let (_, checked) ← IO.ofExcept ((Core.Transform.run q
+    (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
+  runsAgree [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
+
 /-- `P` calls `h`, which calls `g`. -/
 def inlineTwicePgm :=
 #strata
@@ -434,6 +523,16 @@ info: recorded: (some [$__x])
 #eval runPhases [Core.typeCheckPipelinePhase .quiet, Core.symbolicEvalPipelinePhase .quiet]
   (Core.getProgram doublingPgm).fst
 
+/-- Runs `phases` on `p` and prints the warnings, the record and whether it covers the output's
+    internal names (`Program.identPrefixesCovered`). -/
+private def runPhasesCovered (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  match ← (Core.runTransforms p phases).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
+    IO.println s!"covered: {p'.identPrefixesCovered}"
+
 /-- A CFG body whose entry block `h` is a loop header, so a jump target, with a nondeterministic
     `goto` after the loop. -/
 def hoistEntryPgm :=
@@ -457,12 +556,335 @@ info: recorded: (some [$__cfgLoopElim, $__nondet])
 covered: true
 -/
 #guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.hoistNondetChoicesPipelinePhase]
+  (Core.getProgram hoistEntryPgm).fst
+
+/-- A procedure with a branch and a lemma whose binder is in the `$__` namespace. The binder is
+    not a name of the program, so type checking does not record its prefix. -/
+private def lemmaBinderPgm :=
+#strata
+program Core;
+lemma [sq] ($__q : int): int.ge(int.mul($__q, $__q), 0);
+procedure P(x : int, out r : int) {
+  if (int.gt(x, 0)) { r := int.add(x, 1); } else { r := int.sub(1, x); }
+  assert [pos]: int.gt(r, 0);
+};
+#end
+
+-- The path explorer records its symbols' prefix `$__sym` and the evaluator's `$__callty` without
+-- walking its output. Stating the lemma opens its `forall` into a free variable named after the
+-- binder, so the prefix of that variable, collected from the lemma's block alone, is recorded
+-- too.
+/--
+info: recorded: (some [$__callty, $__q, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
+  (Core.getProgram lemmaBinderPgm).fst
+
+-- The same with the paths kept apart.
+/--
+info: recorded: (some [$__callty, $__q, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet,
+    Core.symExecPipelinePhase .quiet (policy := some .never)]
+  (Core.getProgram lemmaBinderPgm).fst
+
+-- Passive VC generation records the lowering's prefix `$__s2u_` and its definitions' prefix
+-- `$__vc` without walking its output.
+/--
+info: recorded: (some [$__s2u_, $__vc])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet,
+    Core.passiveVCPipelinePhase .uwp []]
+  (Core.getProgram lemmaBinderPgm).fst
+
+-- `Naming.avoiding` lengthens a candidate that a name contains anywhere, not only at its start.
+#guard let n := Imperative.PassiveVCGen.Naming.avoiding ["ab$__vcx", "a@b"]
+  (n.sep, n.defPrefix) == ("@@", "$$__vc")
+#guard let n := Imperative.PassiveVCGen.Naming.avoiding ["x", "y"]
+  (n.sep, n.defPrefix) == ("@", "$__vc")
+
+/-- A program variable whose name contains `$__vc` and is assigned twice: passive VC generation
+    incarnates it (`$__vcx@1`, …) and lengthens its definitions' prefix to `$$__vc`. -/
+private def passiveNamesPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var $__vcx : int := x;
+  if (int.gt(x, 0)) { $__vcx := int.add($__vcx, 1); } else { $__vcx := int.sub(1, x); }
+  r := $__vcx;
+  assert [pos]: int.gt(r, 0);
+};
+#end
+
+-- The incarnations extend the program's `$__vcx`, which type checking records, and no definition
+-- is in the `$__` namespace, so the record covers the output.
+/--
+info: recorded: (some [$__s2u_, $__vc, $__vcx])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet,
+    Core.passiveVCPipelinePhase .uwp []]
+  (Core.getProgram passiveNamesPgm).fst
+
+/-- A program variable under the explorer's prefix `$__sym`. -/
+private def symClashPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var $__sym0_r : int := int.add(x, 1);
+  if (int.gt(x, 0)) { r := $__sym0_r; } else { r := int.sub(1, x); }
+  assert [pos]: int.gt(r, 0);
+};
+#end
+
+-- The program uses the prefix the path explorer claims, so the phase warns and chooses its
+-- symbols' prefix against the procedure's names; the record covers the output.
+/--
+info: [warning] symExec: the program uses names starting with '$__sym', which overlaps the prefixes '$__sym' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__callty, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
+  (Core.getProgram symClashPgm).fst
+
+/-- The warnings, the recorded prefixes (sorted) and the program after the phases `phases`. -/
+def runPhasesShow (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  match ← (Core.runTransforms p phases).toBaseIO with
+  | .error e => IO.println e.message
+  | .ok (p', st) =>
+    for w in st.warnings do IO.println s!"[warning] {w.message}"
+    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
+    IO.println (toString (Std.format p'))
+
+/-- A parameter named like the first variable common subexpression elimination generates. -/
+def cseClashPgm :=
+#strata
+program Core;
+procedure P(x : int, $__cse.0 : int, out r : int) {
+  assert [a]: int.add(int.add(x, 1), int.add(x, 1)) == $__cse.0;
+};
+#end
+
+-- Common subexpression elimination warns and numbers its variables past the program's
+-- `$__cse.0`, so `int.add(x, 1)` becomes `$__cse.1` and the parameter is not captured.
+/--
+info: [warning] commonSubexprElim: the program uses names starting with '$__cse', which overlaps the prefixes '$__cse.' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__cse, $__cse.])
+program Core;
+
+procedure P (x : int, $__cse.0 : int, out r : int)
+{
+  var $__cse.1 : int := int.add(x, 1);
+  assert [a]: int.add($__cse.1, $__cse.1) == $__cse.0;
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.commonSubexprElimPhase]
+  (Core.getProgram cseClashPgm).fst
+
+/-- A variable named like the first guard nondeterminism elimination generates. -/
+def nondetClashPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  var $__ndelim_ite$_0 : bool := true;
+  if * { r := 1; } else { r := 2; }
+  assert [kept]: $__ndelim_ite$_0;
+};
+#end
+
+-- Nondeterminism elimination warns and numbers its guards past the program's
+-- `$__ndelim_ite$_0`, so the guard is `$__ndelim_ite$_1` and the variable keeps its value.
+/--
+info: [warning] nondetElim: the program uses names starting with '$__ndelim', which overlaps the prefixes '$__ndelim_ite$', '$__ndelim_loop$' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__ndelim, $__ndelim_ite$, $__ndelim_loop$])
+program Core;
+
+procedure P (n : int, out r : int)
+{
+  var $__ndelim_ite$_0 : bool := true;
+  var $__ndelim_ite$_1 : bool;
+  if ($__ndelim_ite$_1) {
+    r := 1;
+  } else {
+    r := 2;
+  }
+  assert [kept]: $__ndelim_ite$_0;
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.NondetElim.nondetElimPipelinePhase]
+  (Core.getProgram nondetClashPgm).fst
+
+/-- `nondetClashPgm` with an assertion that fails on one branch of the choice. -/
+def nondetClashFailPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  var $__ndelim_ite$_0 : bool := true;
+  if * { r := 1; } else { r := 2; }
+  assert [one]: r == 1;
+};
+#end
+
+-- Counterexample lifting confirms the failure through nondeterminism elimination, which numbered
+-- the guard from 1 here: its back-link reads the number the phase numbered from
+-- (`nondetLinkStart`).
+/--
+info:
+Obligation: one
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Strata.Core.verify nondetClashFailPgm
+  (options := { Core.VerifyOptions.quiet with celMode := some .gating })
+
+/-- A variable named like the measure snapshot of the first loop the insertion of loop
+    invariant checks numbers. -/
+def measureClashPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  var $__loop_measure_loop_0 : int := 7;
+  r := n;
+  while (int.gt(r, 0))
+    decreases r
+  { r := int.sub(r, 1); }
+  assert [kept]: $__loop_measure_loop_0 == 7;
+};
+#end
+
+-- The insertion of loop invariant checks warns and numbers the loop `loop_1`, skipping the
+-- program's `$__loop_measure_loop_0`, so the snapshot does not capture the variable.
+/--
+info: [warning] insertLoopInvariantAsserts: the program uses names starting with '$__loop', which overlaps the prefixes '$__loop_measure_' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__insertLoopInvAssume_, $__loop, $__loop_measure_])
+program Core;
+
+procedure P (n : int, out r : int)
+{
+  var $__loop_measure_loop_0 : int := 7;
+  r := n;
+  while (int.gt(r, 0))
+  {
+    var $__loop_measure_loop_1 : int := r;
+    assert [insertLoopInvAssert_measure_lb_loop_1]: !(int.lt($__loop_measure_loop_1, 0));
+    r := int.sub(r, 1);
+    assert [insertLoopInvAssert_measure_decrease_loop_1]: int.lt(r, $__loop_measure_loop_1);
+  }
+  assume [$__insertLoopInvAssume_exit_not_guard_loop_1]: !(int.gt(r, 0));
+  assert [kept]: $__loop_measure_loop_0 == 7;
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet,
+  Core.insertLoopInvariantAssertsPipelinePhase] (Core.getProgram measureClashPgm).fst
+
+/-- A block labeled like a block loop elimination generates for the first loop it numbers. -/
+def loopElimClashPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  r := n;
+  $__loopElim_havoc_loop_0: { r := r; }
+  while (int.gt(r, 0)) { r := int.sub(r, 1); }
+};
+#end
+
+-- Loop elimination warns and numbers the loop `loop_1`, so its blocks do not duplicate the
+-- program's label `$__loopElim_havoc_loop_0`.
+/--
+info: [warning] loopElim: the program uses names starting with '$__loopElim', which overlaps the prefixes '$__loopElim' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__loopElim, $__loopElimAssume_])
+program Core;
+
+procedure P (n : int, out r : int)
+{
+  r := n;
+  $__loopElim_havoc_loop_0: {
+    r := r;
+  }
+  if (int.gt(r, 0)) {
+    $__loopElim_arbitrary_iter_facts_loop_1: {
+      $__loopElim_havoc_loop_1: {
+        havoc r;
+      }
+      assume [$__loopElimAssume_guard_loop_1]: int.gt(r, 0);
+      r := int.sub(r, 1);
+    }
+    $__loopElim_havoc_loop_1: {
+      havoc r;
+    }
+    assume [$__loopElimAssume_not_guard_loop_1]: !(int.gt(r, 0));
+  }
+};
+-/
+#guard_msgs in
+#eval runPhasesShow [Core.typeCheckPipelinePhase .quiet, Core.loopElimPipelinePhase]
+  (Core.getProgram loopElimClashPgm).fst
+
+/-- Program variables whose recorded prefix `$__s` (`Strata.Name.internalPrefixOf` keeps the
+    letters after `$__`) is comparable with the explorer's `$__sym`, though neither starts with
+    it. -/
+private def symCoarsePgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var $__s1 : int := x;
+  var $__s_x : int := x;
+  if (int.gt(x, 0)) { r := $__s1; } else { r := $__s_x; }
+  assert [pos]: int.ge(r, x);
+};
+#end
+
+-- After type checking the record is trusted, so the path explorer decides from it: it warns and
+-- checks its symbols against the procedure's names.
+/--
+info: [warning] symExec: the program uses names starting with '$__s', which overlaps the prefixes '$__sym' this pass generates; it checks its generated names against the program's (slower).
+recorded: (some [$__callty, $__s, $__sym])
+covered: true
+-/
+#guard_msgs in
+#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.symExecPipelinePhase .quiet]
+  (Core.getProgram symCoarsePgm).fst
+
+/-- A loop with a measure, so the insertion of loop invariant checks names its snapshot
+    `$__loop_measure_loop_0`. -/
+private def measureLoopPgm :=
+#strata
+program Core;
+procedure P(n : int, out r : int) {
+  r := n;
+  while (int.gt(r, 0))
+    decreases r
+  { r := int.sub(r, 1); }
+};
+#end
+
+-- Run apart from the pass that made it, loop elimination does not trust the record, so it walks
+-- the program's names: `$__loop_measure_loop_0` collects as `$__loop`, comparable with the
+-- `$__loopElim` it claims, but no name starts with `$__loopElim`, so it does not warn.
+/--
+info: recorded: (some [$__insertLoopInvAssume, $__insertLoopInvAssume_, $__loop, $__loopElim, $__loopElimAssume_, $__loop_measure_])
+covered: true
+-/
+#guard_msgs in
 #eval show IO Unit from do
-  match ← (Core.runTransforms (Core.getProgram hoistEntryPgm).fst
-      [Core.typeCheckPipelinePhase .quiet, Core.hoistNondetChoicesPipelinePhase]).toBaseIO with
+  match ← (Core.runTransforms (Core.getProgram measureLoopPgm).fst
+      [Core.typeCheckPipelinePhase .quiet,
+        Core.insertLoopInvariantAssertsPipelinePhase]).toBaseIO with
   | .error e => IO.println e.message
   | .ok (p', _) =>
-    IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
-    IO.println s!"covered: {p'.identPrefixesCovered}"
+    runPhasesCovered [Core.loopElimPipelinePhase] p'
 
 end Strata.UsedIdentPrefixesTests

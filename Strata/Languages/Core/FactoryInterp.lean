@@ -9,6 +9,7 @@ public meta import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.Languages.Core.Factory
+import all Strata.Languages.Core.Logic.SeparationUsingMapHeap
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
@@ -117,6 +118,10 @@ monotypes with variables, so Core's clauses are stated once. -/
   | "int", []       => Int
   | "real", []      => Strata.Util.Real
   | "string", []    => Strata.SmtStr
+  | "cpString", []  => Strata.Str.StrOf .codePoints
+  | "u16String", [] => Strata.Str.StrOf .units
+  | "u8String", []  => Strata.Str.StrOf .bytes
+  | "u32String", [] => Strata.Str.StrOf .units32
   | "arrow", [A, B] => A → B
   | "Map", [K, V]   => K → V
   | "Set", [A]      => A → Bool
@@ -134,6 +139,10 @@ private noncomputable def Carrier.head.default (ext : String → List Type → T
   next => exact (0 : Int)
   next => exact (0 : Strata.Util.Real)
   next => exact Strata.SmtStr.empty
+  next => exact Strata.Str.StrOf.empty _
+  next => exact Strata.Str.StrOf.empty _
+  next => exact Strata.Str.StrOf.empty _
+  next => exact Strata.Str.StrOf.empty _
   next => exact fun _ => Classical.choice (hXs _ (by simp))
   next => exact fun _ => Classical.choice (hXs _ (by simp))
   next => exact fun _ => false
@@ -319,7 +328,11 @@ rational has no literal and is reified as `0`. -/
   | .tcons "int" [],    v => .const default (.intConst v)
   | .tcons "real" [],   v => .const default (.rationalConst
       (if h : ∃ r, Strata.Util.Real.ofRat r = v then Classical.choose h else 0))
-  | .tcons "string" [], v => .const default (.strConst v)
+  | .tcons "string" [], v => .const default (.strConst .smt v)
+  | .tcons "cpString" [], v => .const default (.strConst .codePoints v)
+  | .tcons "u16String" [], v => .const default (.strConst .units v)
+  | .tcons "u8String" [], v => .const default (.strConst .bytes v)
+  | .tcons "u32String" [], v => .const default (.strConst .units32 v)
   | .bitvec n,          v => .const default (.bitvecConst n v)
   | .tcons "arrow" [_, _], _ => .const default (.boolConst false)
   | .tcons _ _, _ => .const default (.boolConst false)
@@ -341,7 +354,11 @@ theorem reifyAt_ofRat (r : Rat) :
   | .tcons "bool" [],   some (.const _ (.boolConst b)) => b
   | .tcons "int" [],    some (.const _ (.intConst i))  => i
   | .tcons "real" [],   some (.const _ (.rationalConst r)) => Strata.Util.Real.ofRat r
-  | .tcons "string" [], some (.const _ (.strConst s)) => s
+  | .tcons "string" [], some (.const _ (.strConst .smt s)) => s
+  | .tcons "cpString" [], some (.const _ (.strConst .codePoints s)) => s
+  | .tcons "u16String" [], some (.const _ (.strConst .units s)) => s
+  | .tcons "u8String" [], some (.const _ (.strConst .bytes s)) => s
+  | .tcons "u32String" [], some (.const _ (.strConst .units32 s)) => s
   | .bitvec n,          some (.const _ (.bitvecConst n' b)) =>
       if h : n = n' then h ▸ b else default
   | s, _ => (SortDenote.instInhabited s).default
@@ -430,6 +447,38 @@ by name (after `checkedName`) and sort. -/
     fun (mm : MapC k v) (x : SortDenote tcInterp k1) (y : SortDenote tcInterp v1) =>
       (fun z => if coeS k2 k1 z = x then coeS v1 v2 y else coeS v v2 (mm (coeS k2 k z))
         : MapC k2 v2)
+  | "Map.split", .tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow" [.tcons "Map" [k1, v1],
+      .tcons "arrow" [.tcons "Map" [k2, v2], .tcons "arrow" [v3, .tcons "bool" []]]]] =>
+    fun (h : MapC k v) (h₁ : MapC k1 v1) (h₂ : MapC k2 v2) (d : SortDenote tcInterp v3) =>
+      decide (∀ x : SortDenote tcInterp k,
+        if coeS v1 v3 (h₁ (coeS k k1 x)) = d then coeS v v3 (h x) = coeS v2 v3 (h₂ (coeS k k2 x))
+        else if coeS v2 v3 (h₂ (coeS k k2 x)) = d then
+          coeS v v3 (h x) = coeS v1 v3 (h₁ (coeS k k1 x))
+        else False)
+  | "Map.sepConj", .tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow"
+      [.tcons "arrow" [.tcons "Map" [k1, v1], .tcons "bool" []], .tcons "arrow"
+        [.tcons "arrow" [.tcons "Map" [k2, v2], .tcons "bool" []],
+          .tcons "arrow" [v3, .tcons "bool" []]]]] =>
+    fun (h : MapC k v) (P₁ : MapC k1 v1 → Bool) (P₂ : MapC k2 v2 → Bool)
+        (d : SortDenote tcInterp v3) =>
+      decide (∃ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h₁ x = coeS v3 v d then h x = h₂ x
+          else if h₂ x = coeS v3 v d then h x = h₁ x else False) ∧
+        P₁ (fun y => coeS v v1 (h₁ (coeS k1 k y))) = true ∧
+        P₂ (fun y => coeS v v2 (h₂ (coeS k2 k y))) = true)
+  | "Map.sepImp", .tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow"
+      [.tcons "arrow" [.tcons "Map" [k1, v1], .tcons "bool" []], .tcons "arrow"
+        [.tcons "arrow" [.tcons "Map" [k2, v2], .tcons "bool" []],
+          .tcons "arrow" [v3, .tcons "bool" []]]]] =>
+    fun (h : MapC k v) (P₁ : MapC k1 v1 → Bool) (P₂ : MapC k2 v2 → Bool)
+        (d : SortDenote tcInterp v3) =>
+      decide (∀ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h x = coeS v3 v d then h₂ x = h₁ x
+          else if h₁ x = coeS v3 v d then h₂ x = h x else False) →
+        P₁ (fun y => coeS v v1 (h₁ (coeS k1 k y))) = true →
+        P₂ (fun y => coeS v v2 (h₂ (coeS k2 k y))) = true)
   | "Set.empty", .tcons "Set" [a] => (fun _ => false : SetC a)
   | "Set.contains", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a', .tcons "bool" []]] =>
     fun (st : SetC a) (x : SortDenote tcInterp a') => st (coe a' a (toC x))
@@ -1012,9 +1061,12 @@ instance : OutPrim LMonoTy.int Int where
 omit [Extension] [ExtensionOp] in
 /-- If `denoteString` decodes an expression, it is the corresponding string literal. -/
 private theorem denoteString_some (x : LExpr T.mono) (a : Strata.SmtStr)
-    (h : LExpr.denoteString x = some a) : ∃ m, x = LExpr.const m (LConst.strConst a) := by
+    (h : LExpr.denoteString x = some a) : ∃ m, x = LExpr.const m (LConst.strConst .smt a) := by
   cases x with
-  | const m c => cases c <;> simp_all [LExpr.denoteString]
+  | const m c =>
+    cases c with
+    | strConst k _ => cases k <;> simp_all [LExpr.denoteString]
+    | _ => simp_all [LExpr.denoteString]
   | op => simp [LExpr.denoteString] at h
   | bvar => simp [LExpr.denoteString] at h
   | fvar => simp [LExpr.denoteString] at h
@@ -1034,13 +1086,83 @@ instance : InPrim LMonoTy.string Strata.SmtStr where
     rfl
 
 instance : OutPrim LMonoTy.string Strata.SmtStr where
-  mkOut := fun md w => .const md (.strConst w)
+  mkOut := fun md w => .const md (.strConst .smt w)
   closed := by decide
   gather_eq := by intro vt ceval acc; exact gatherEval_string ceval acc
   denote_decode := by
     intro fvarVal vt md md' w h
     rw [Lambda.denote_strConst (T := T) tcInterp opInterp fvarVal vt .nil h]
     rfl
+
+omit [Extension] [ExtensionOp] in
+/-- If `denoteStrOf c` decodes an expression, it is the corresponding string literal of `c`. -/
+private theorem denoteStrOf_some (c : Strata.Str.Carrier) (x : LExpr T.mono) (a : Strata.Str.StrOf c)
+    (h : LExpr.denoteStrOf c x = some a) : ∃ m, x = LExpr.const m (LConst.strConst c a) := by
+  cases x with
+  | const m k =>
+    cases k with
+    | strConst d s =>
+      simp only [LExpr.denoteStrOf] at h
+      split at h
+      · rename_i hd; subst hd; simp only [Option.some.injEq] at h; subst h; exact ⟨m, rfl⟩
+      · cases h
+    | _ => simp [LExpr.denoteStrOf] at h
+  | op => simp [LExpr.denoteStrOf] at h
+  | bvar => simp [LExpr.denoteStrOf] at h
+  | fvar => simp [LExpr.denoteStrOf] at h
+  | abs => simp [LExpr.denoteStrOf] at h
+  | quant => simp [LExpr.denoteStrOf] at h
+  | app => simp [LExpr.denoteStrOf] at h
+  | ite => simp [LExpr.denoteStrOf] at h
+  | eq => simp [LExpr.denoteStrOf] at h
+
+/-- The input bridge of the strings of a carrier `c` other than `smt`, at their type `ty`. -/
+abbrev strInPrim (c : Strata.Str.Carrier) (ty : LMonoTy) (hty : ty = .strOf c)
+    (hreify : ∀ v : Strata.Str.StrOf c,
+      reifyAt (.strOf c) (SortDenote.ofStrOf tcInterp c v) = .const default (.strConst c v)) :
+    InPrim ty (Strata.Str.StrOf c) where
+  cevalIn := LExpr.denoteStrOf c
+  closed := by subst hty; rfl
+  reify_ceval := by
+    intro fvarVal vt x h a hx
+    subst hty
+    obtain ⟨m, rfl⟩ := denoteStrOf_some c x a hx
+    rw [Lambda.denote_strConstOf (T := T) tcInterp opInterp fvarVal vt .nil h]
+    show LExpr.denoteStrOf c (reifyAt (.strOf c) (SortDenote.ofStrOf tcInterp c a)) = some a
+    rw [hreify]
+    simp [LExpr.denoteStrOf]
+
+/-- The output bridge of the strings of a carrier `c` other than `smt`, at their type `ty`. -/
+abbrev strOutPrim (c : Strata.Str.Carrier) (ty : LMonoTy) (hty : ty = .strOf c)
+    (hgather : ∀ ceval acc, gatherEval ceval acc (.strOf c) = decodeAt (.strOf c) (ceval default none acc))
+    (hdecode : ∀ (md : T.Metadata) (w : Strata.Str.StrOf c),
+      decodeAt (.strOf c) (some (.const md (.strConst c w))) = SortDenote.ofStrOf tcInterp c w) :
+    OutPrim ty (Strata.Str.StrOf c) where
+  mkOut := fun md w => .const md (.strConst c w)
+  closed := by subst hty; rfl
+  gather_eq := by intro vt ceval acc; subst hty; exact hgather ceval acc
+  denote_decode := by
+    intro fvarVal vt md md' w h
+    subst hty
+    rw [Lambda.denote_strConstOf (T := T) tcInterp opInterp fvarVal vt .nil h]
+    exact (hdecode md' w).symm
+
+instance : InPrim LMonoTy.cpString (Strata.Str.StrOf .codePoints) :=
+  strInPrim .codePoints _ rfl (fun _ => rfl)
+instance : InPrim LMonoTy.u16String (Strata.Str.StrOf .units) :=
+  strInPrim .units _ rfl (fun _ => rfl)
+instance : InPrim LMonoTy.u8String (Strata.Str.StrOf .bytes) :=
+  strInPrim .bytes _ rfl (fun _ => rfl)
+instance : InPrim LMonoTy.u32String (Strata.Str.StrOf .units32) :=
+  strInPrim .units32 _ rfl (fun _ => rfl)
+instance : OutPrim LMonoTy.cpString (Strata.Str.StrOf .codePoints) :=
+  strOutPrim .codePoints _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
+instance : OutPrim LMonoTy.u16String (Strata.Str.StrOf .units) :=
+  strOutPrim .units _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
+instance : OutPrim LMonoTy.u8String (Strata.Str.StrOf .bytes) :=
+  strOutPrim .bytes _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
+instance : OutPrim LMonoTy.u32String (Strata.Str.StrOf .units32) :=
+  strOutPrim .units32 _ rfl (fun _ _ => rfl) (fun _ _ => rfl)
 
 omit [Extension] [ExtensionOp] in
 /-- If `denoteBitVec n` decodes an expression, it is a width-`n` bitvector literal
@@ -1931,6 +2053,55 @@ private theorem select_consistent {ceval : ConcreteEval T}
     rw [hop]
     exact eq_of_heq (sound_selectChain S vt _ _ _ rfl rfl hx rfl h_res)
 
+/-- Every string function of a carrier other than `smt` (`ExpandStrOpFuncDefs`) agrees with
+    its concrete evaluator, one carrier at a time: each is built by `unaryOp`, `binaryOp`,
+    `heteroBinaryOp` or `ternaryOp`. -/
+local macro "str_ops_consistent" : tactic => `(tactic| (
+  repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+  · exact List.forall_mem_nil _
+  all_goals
+    intro ceval hce hlook
+    first
+    | exact binaryOp_func_consistent (hce := hce) (hlook := hlook)
+    | exact heteroBinaryOp_func_consistent (hce := hce) (hlook := hlook)
+    | exact ternaryOp_func_consistent (hce := hce) (hlook := hlook)
+    | exact unaryOp_func_consistent (hce := hce) (hlook := hlook)))
+
+/-- The `cpString` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_cpStr :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt cpStr : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The `u16String` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_u16Str :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt u16Str : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The `u8String` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_u8Str :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt u8Str : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The `u32String` functions agree with their concrete evaluators. -/
+private theorem eval_consistent_u32Str :
+    ∀ wf ∈ (ExpandStrOpFuncNamesAt u32Str : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
+/-- The validity predicates and the conversions agree with their concrete evaluators. -/
+private theorem eval_consistent_strExtra :
+    ∀ wf ∈ (ExpandStrExtraFuncNames : List (WFLFunc CoreLParams)), ∀ ceval,
+      wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
+      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+  str_ops_consistent
+
 /-- For every `Core.Factory` function with a concrete evaluator, `opInterp` agrees
     with that evaluator. -/
 private theorem eval_consistent :
@@ -1944,6 +2115,8 @@ private theorem eval_consistent :
       LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
     unfold Core.WFFactoryArray
     simp only [Array.toList_appendList, List.forall_mem_append]
+    refine ⟨?_, ⟨⟨⟨⟨eval_consistent_cpStr, eval_consistent_u16Str⟩, eval_consistent_u8Str⟩,
+      eval_consistent_u32Str⟩, eval_consistent_strExtra⟩⟩
     repeat' apply And.intro
     all_goals
       repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
@@ -2094,6 +2267,13 @@ private theorem opInterp_boolNot :
     get?_wf (wf := boolNotFunc) (by wf_mem)
   funext x; simp only [opInterp, hl]; cases x <;> rfl
 
+/-- The model interprets `Bool.Implies` as Boolean implication. -/
+private theorem opInterp_boolImplies :
+    opInterp "Bool.Implies" (arr .bool (arr .bool .bool)) = fun (x y : Bool) => !x || y := by
+  have hl : Core.Factory.get? "Bool.Implies" = some (boolImpliesFunc (T := CoreLParams)).func :=
+    get?_wf (wf := boolImpliesFunc) (by wf_mem)
+  funext x y; simp only [opInterp, hl]; cases x <;> cases y <;> rfl
+
 /-- The model interprets `mapConst` as the constant function returning its argument. -/
 private theorem opInterp_mapConst (d : SortDenote tcInterp v) (z : SortDenote tcInterp k) :
     opInterp "mapConst" (arr v (.tcons "Map" [k, v'])) d z = coeS v v' d := by
@@ -2107,6 +2287,54 @@ private theorem opInterp_select (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
       coeS v v' ((mm : MapC k v) (coeS k' k x)) := by
   rw [show opInterp "select" (arr (.tcons "Map" [k, v]) (arr k' v')) = axiomOp "select" _ from
     opInterp_poly (wf := mapSelectFunc) (by wf_mem) rfl _]; rfl
+
+open Classical in
+/-- The model interprets `Map.split` as the split of a heap into two disjoint heaps, cell by
+cell. -/
+private theorem opInterp_mapSplit (h h₁ h₂ : MapC k v) (d : SortDenote tcInterp v) :
+    opInterp "Map.split" (arr (.tcons "Map" [k, v]) (arr (.tcons "Map" [k, v])
+      (arr (.tcons "Map" [k, v]) (arr v .bool)))) h h₁ h₂ d =
+      decide (∀ x : SortDenote tcInterp k,
+        if h₁ x = d then h x = h₂ x else if h₂ x = d then h x = h₁ x else False) := by
+  rw [show opInterp "Map.split" (arr (.tcons "Map" [k, v]) (arr (.tcons "Map" [k, v])
+      (arr (.tcons "Map" [k, v]) (arr v .bool)))) = axiomOp "Map.split" _ from
+    opInterp_axiom (wf := mapSplitFunc) (by wf_mem) rfl _]
+  show decide _ = decide _
+  simp only [coeS_self]
+
+open Classical in
+/-- The model interprets `Map.sepConj` as the split of a heap into two disjoint heaps satisfying
+the two predicates. -/
+private theorem opInterp_mapSepConj (h : MapC k v) (P₁ P₂ : MapC k v → Bool)
+    (d : SortDenote tcInterp v) :
+    opInterp "Map.sepConj" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) h P₁ P₂ d =
+      decide (∃ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h₁ x = d then h x = h₂ x else if h₂ x = d then h x = h₁ x else False) ∧
+        P₁ h₁ = true ∧ P₂ h₂ = true) := by
+  rw [show opInterp "Map.sepConj" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) = axiomOp "Map.sepConj" _ from
+    opInterp_axiom (wf := mapSepConjFunc) (by wf_mem) rfl _]
+  show decide _ = decide _
+  simp only [coeS_self]
+
+open Classical in
+/-- The model interprets `Map.sepImp` as the separating implication of the two predicates: every
+heap that splits into the heap and a disjoint heap satisfying the first satisfies the second. -/
+private theorem opInterp_mapSepImp (h : MapC k v) (P₁ P₂ : MapC k v → Bool)
+    (d : SortDenote tcInterp v) :
+    opInterp "Map.sepImp" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) h P₁ P₂ d =
+      decide (∀ h₁ h₂ : MapC k v,
+        (∀ x : SortDenote tcInterp k,
+          if h x = d then h₂ x = h₁ x else if h₁ x = d then h₂ x = h x else False) →
+        P₁ h₁ = true → P₂ h₂ = true) := by
+  rw [show opInterp "Map.sepImp" (arr (.tcons "Map" [k, v]) (arr (arr (.tcons "Map" [k, v]) .bool)
+      (arr (arr (.tcons "Map" [k, v]) .bool) (arr v .bool)))) = axiomOp "Map.sepImp" _ from
+    opInterp_axiom (wf := mapSepImpFunc) (by wf_mem) rfl _]
+  show decide _ = decide _
+  simp only [coeS_self]
 
 open Classical in
 /-- The model interprets `update` as the function that returns the new value at the updated key
@@ -2667,6 +2895,132 @@ private theorem ax_mapUpdate : AxOK mapUpdateFunc.func.axioms := by
   simp only [mapUpdateFunc, polyLitOp, List.mem_cons, List.not_mem_nil, or_false] at hax
   ax_cases hax
 
+/-- In the model, a read `m[i]` of a map whose key and value types are the type variables `k`
+and `v` denotes the map's value at the key. -/
+private theorem denotes_selectKV {vt : TyVarVal} {fv : FreeVarVal T tcInterp}
+    {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ} {md : T.Metadata} {e₁ e₂ : LExpr T.mono}
+    {h₁ : LExpr.HasTypeA Δ e₁ (.tcons "Map" [.ftvar "k", .ftvar "v"])}
+    {h₂ : LExpr.HasTypeA Δ e₂ (.ftvar "k")}
+    {h : LExpr.HasTypeA Δ (.app md (.app md (.op md ⟨"select", ()⟩
+      (some (.arrow (.tcons "Map" [.ftvar "k", .ftvar "v"]) (.arrow (.ftvar "k") (.ftvar "v")))))
+      e₁) e₂) (.ftvar "v")}
+    {m : MapC (vt "k") (vt "v")} {i : SortDenote tcInterp (vt "k")}
+    (hd₁ : Denotes tcInterp opInterp fv vt bv e₁ _ h₁ m)
+    (hd₂ : Denotes tcInterp opInterp fv vt bv e₂ _ h₂ i) :
+    Denotes tcInterp opInterp fv vt bv (.app md (.app md (.op md ⟨"select", ()⟩
+      (some (.arrow (.tcons "Map" [.ftvar "k", .ftvar "v"]) (.arrow (.ftvar "k") (.ftvar "v")))))
+      e₁) e₂) (.ftvar "v") h (m i) := by
+  have hsel : opInterp "select" (.tcons "arrow" [.tcons "Map" [vt "k", vt "v"],
+      .tcons "arrow" [vt "k", vt "v"]]) m i = m i := by
+    rw [opInterp_select, coeS_self, coeS_self]
+  rw [← hsel]
+  exact Denotes.app (h_fn := .app .op h₁) (h_arg := h₂) bv
+    (Denotes.app (h_fn := .op) (h_arg := h₁) bv Denotes.op_ann hd₁) hd₂
+
+omit [Extension] [ExtensionOp] in
+open Classical in
+/-- A cell of `Map.split` as its axiom reads it. -/
+private theorem mapSplit_cell {α : Type} (a b c d : α) :
+    (if b = d then a = c else if c = d then a = b else False) ↔
+      (bif @decide (b = d) (Classical.propDecidable _) then
+          @decide (a = c) (Classical.propDecidable _)
+        else bif @decide (c = d) (Classical.propDecidable _) then
+          @decide (a = b) (Classical.propDecidable _)
+        else false) = true := by
+  by_cases hb : b = d
+  · rw [@decide_eq_true _ (Classical.propDecidable _) hb, Bool.cond_true,
+      classical_decide_eq_true]
+    simp only [hb, ↓reduceIte]
+  · rw [@decide_eq_false _ (Classical.propDecidable _) hb, Bool.cond_false]
+    by_cases hc : c = d
+    · rw [@decide_eq_true _ (Classical.propDecidable _) hc, Bool.cond_true,
+        classical_decide_eq_true]
+      simp only [hb, hc, ↓reduceIte]
+    · rw [@decide_eq_false _ (Classical.propDecidable _) hc, Bool.cond_false]
+      simp only [hb, hc, ↓reduceIte, Bool.false_eq_true]
+
+/-- The axiom of `Map.split` holds in the model: it reads the split cell by cell. -/
+private theorem ax_mapSplit : AxOK mapSplitFunc.func.axioms := by
+  intro ax hax
+  simp only [mapSplitFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  subst hax
+  refine ⟨LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+  intro vt fv h
+  repeat (apply denote_true_of_Denotes; denotes; rw [classical_decide_eq_true]; ax_sorts; intro _)
+  apply denote_true_of_Denotes
+  · denotes
+  rw [classical_decide_eq_true]
+  ax_sorts
+  rw [opInterp_mapSplit]
+  show @decide _ (Classical.propDecidable _) = @decide _ (Classical.propDecidable _)
+  congr 1
+  refine propext (forall_congr' fun i => ?_)
+  refine (mapSplit_cell _ _ _ _).trans (Iff.of_eq (denote_true_iff_of_Denotes ?_)).symm
+  repeat (any_goals (first
+    | exact LExpr.typeCheck_to_HasTypeA rfl
+    | apply denotes_selectKV
+    | apply Denotes.eq_decide (τ := .ftvar "v")
+    | denotes_step))
+
+/-- The axiom of `Map.sepConj` holds in the model: it is the split into heaps satisfying the two
+predicates. -/
+private theorem ax_mapSepConj : AxOK mapSepConjFunc.func.axioms := by
+  intro ax hax
+  simp only [mapSepConjFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  subst hax
+  refine ⟨LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+  intro vt fv h
+  repeat (apply denote_true_of_Denotes; denotes; rw [classical_decide_eq_true]; ax_sorts; intro _)
+  apply denote_true_of_Denotes
+  · denotes
+  rw [classical_decide_eq_true]
+  ax_sorts
+  rw [opInterp_mapSepConj]
+  show @decide _ (Classical.propDecidable _) = @decide _ (Classical.propDecidable _)
+  congr 1
+  refine propext (exists_congr fun h₁ => ?_)
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by denotes))).symm
+  rw [classical_decide_eq_true]
+  refine exists_congr fun h₂ => ?_
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by
+    repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl | denotes_step))))).symm
+  ax_sorts
+  rw [opInterp_boolAnd, opInterp_mapSplit]
+  simp only [Bool.and_eq_true, classical_decide_eq_true, and_assoc]
+
+omit [Extension] [ExtensionOp] in
+/-- An implication from a proposition and a Boolean to a Boolean, as `Bool.Implies` and
+`Bool.And` read it. -/
+private theorem imp_iff_boolImplies {S : Prop} (a c : Bool) :
+    (S → a = true → c = true) ↔ (!(@decide S (Classical.propDecidable _) && a) || c) = true := by
+  by_cases hS : S <;> cases a <;> cases c <;> simp [hS]
+
+/-- The axiom of `Map.sepImp` holds in the model: it is the separating implication of the two
+predicates. -/
+private theorem ax_mapSepImp : AxOK mapSepImpFunc.func.axioms := by
+  intro ax hax
+  simp only [mapSepImpFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  subst hax
+  refine ⟨LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+  intro vt fv h
+  repeat (apply denote_true_of_Denotes; denotes; rw [classical_decide_eq_true]; ax_sorts; intro _)
+  apply denote_true_of_Denotes
+  · denotes
+  rw [classical_decide_eq_true]
+  ax_sorts
+  rw [opInterp_mapSepImp]
+  show @decide _ (Classical.propDecidable _) = @decide _ (Classical.propDecidable _)
+  congr 1
+  refine propext (forall_congr' fun h₁ => ?_)
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by denotes))).symm
+  rw [classical_decide_eq_true]
+  refine forall_congr' fun h₂ => ?_
+  refine Iff.trans ?_ (Iff.of_eq (denote_true_iff_of_Denotes (by
+    repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl | denotes_step))))).symm
+  ax_sorts
+  rw [opInterp_boolImplies, opInterp_boolAnd, opInterp_mapSplit]
+  exact imp_iff_boolImplies _ _
+
 /-- Every axiom of `Set.empty` holds in the model. -/
 private theorem ax_setEmpty : AxOK setEmptyFunc.func.axioms := by
   intro ax hax
@@ -2920,6 +3274,9 @@ private theorem all_axOK : ∀ wf ∈ Core.WFFactoryArray.toList, AxOK wf.func.a
     | exact AxOK.of_eq_nil rfl
     | exact ax_mapConst
     | exact ax_mapUpdate
+    | exact ax_mapSplit
+    | exact ax_mapSepConj
+    | exact ax_mapSepImp
     | exact ax_setEmpty
     | exact ax_setInsert
     | exact ax_setRemove

@@ -1,0 +1,162 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+
+module
+
+public import Strata.Transform.PrecondElim
+public import Strata.Transform.CoreTransformProps
+import all Strata.Transform.PrecondElim
+import all Strata.Transform.CoreTransformProps
+import all Strata.Languages.Core.NameSets
+import Strata.Util.NameProofs
+import Strata.Languages.Core.ProgramProps
+
+/-! # Properties of precondition elimination
+
+Key results:
+
+* `precondElim_procNamesUnique` — precondition elimination keeps procedure names unique. -/
+
+public section
+
+namespace Core
+namespace PrecondElim
+
+open Transform
+
+/-- The names of the procedures of `ds`, in order. -/
+private def procNames (ds : List Decl) : List String := ds.filterMap Decl.procName?
+
+/-- The procedure names of an append are those of its parts. -/
+private theorem procNames_append (a b : List Decl) :
+    procNames (a ++ b) = procNames a ++ procNames b := List.filterMap_append
+
+/-- The procedure names of a cons: the head's name, if it is a procedure, then the tail's. -/
+private theorem procNames_cons (d : Decl) (l : List Decl) :
+    procNames (d :: l) = (Decl.procName? d).toList ++ procNames l := by
+  cases h : Decl.procName? d <;> simp [procNames, h]
+
+/-- The well-formedness lemmas `mkWFLemmas` builds contain no procedure. -/
+private theorem procNames_mkWFLemmas (taken : Std.HashSet String) (fns : List Function)
+    (typeArgs : List Lambda.TyIdentifier) (binders : List (Expression.Ident × Lambda.LMonoTy))
+    (stmts : List Statement) : procNames (mkWFLemmas taken fns typeArgs binders stmts) = [] := by
+  unfold mkWFLemmas
+  simp only [procNames, List.filterMap_reverse, List.reverse_eq_nil_iff]
+  refine List.foldlRecOn (motive := fun (b : List Expression.Expr × Std.HashSet String ×
+    List Decl) => b.2.2.filterMap Decl.procName? = []) _ _ rfl
+    fun ⟨hyps, names, lemmas⟩ hb s _ => ?_
+  simp only [mkWFLemmasStep]
+  split <;> simp_all [Decl.procName?]
+
+/-- The function well-formedness lemmas `mkFuncWFLemmas` builds contain no procedure. -/
+private theorem procNames_mkFuncWFLemmas (F : @Lambda.Factory CoreLParams)
+    (tyTaken taken : Std.HashSet String) (block : List Function) (func : Function)
+    (md : Imperative.MetaData Expression) :
+    procNames (mkFuncWFLemmas F tyTaken taken block func md) = [] := by
+  unfold mkFuncWFLemmas
+  split
+  · exact procNames_mkWFLemmas ..
+  · rfl
+
+/-- The procedures of `ds` have distinct names, all in `taken`. -/
+private def Inv (taken : Std.HashSet String) (ds : List Decl) : Prop :=
+  (procNames ds).Nodup ∧ ∀ x ∈ procNames ds, x ∈ taken
+
+/-- Precondition elimination keeps procedure names unique, whichever type-variable names
+    `tyTaken` it avoids: when no two procedures of `p` share a name, no two procedures of the
+    program it returns share a name. -/
+theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
+    (tyTaken : Std.HashSet String) (hu : p.ProcNamesUnique) :
+    Post (PrecondElim.precondElim p mode tyTaken) (fun r => r.2.ProcNamesUnique) := by
+  have hI : Inv (Std.HashSet.ofList p.takenNames) p.decls := by
+    refine ⟨(Program.procNamesUnique_iff p).1 hu, fun x hx => ?_⟩
+    obtain ⟨d, hd, hx⟩ := List.mem_filterMap.1 hx
+    cases d <;> simp only [Decl.procName?, reduceCtorEq, Option.some.injEq] at hx
+    subst hx
+    exact Std.HashSet.mem_ofList.2 (List.contains_iff_mem.2 (List.mem_append_left _
+      (List.mem_append_left _ (List.mem_map_of_mem
+        (List.mem_flatMap.2 ⟨_, hd, List.mem_singleton_self _⟩)))))
+  have htry : ∀ {α : Type} (x : CoreTransformM α) (H : Err → CoreTransformM α) (Q : α → Prop),
+      Post x Q → (∀ e, Post (H e) Q) → Post (tryCatch x H) Q := by
+    intro α x H Q hx hH σ a σ' hr
+    simp only [tryCatch, MonadExcept.tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
+      ExceptT.tryCatch, ExceptT.mk, bind, StateT.bind] at hr
+    rcases hxs : x σ with ⟨_ | b, s⟩ <;> rw [hxs] at hr
+    · exact hH _ _ _ _ hr
+    · exact (ok_pair_inj hr).1 ▸ hx _ _ _ hxs
+  have hfresh : ∀ {F tyTaken taken proc wfProc labels},
+      mkContractWFProc F tyTaken taken proc = some (wfProc, labels) →
+        wfProc.header.name.name ∉ taken := by
+    intro F tyTaken taken proc wfProc labels h
+    unfold mkContractWFProc at h
+    dsimp only at h
+    split at h
+    · cases h
+    · generalize hf : List.foldl _ (([] : List Statement), taken, ([] : List String)) _ = r at h
+      have hsub : ∀ x ∈ taken, x ∈ r.2.1 := by
+        rw [← hf]
+        refine List.foldlRecOn (motive := fun (b : List Statement × Std.HashSet String ×
+          List String) => ∀ x ∈ taken, x ∈ b.2.1) _ _ (fun _ h => h) fun ⟨_, _, _⟩ hb s _ => ?_
+        split
+        · exact fun x hx => Std.HashSet.mem_insert.2 (.inr (hb x hx))
+        · exact hb
+      obtain ⟨revStmts, names, revLabels⟩ := r
+      cases h
+      exact fun hm => Strata.Name.freshName_not_mem names _ (hsub _ hm)
+  have hof : ∀ {t t' : Std.HashSet String} {ds ds' : List Decl}, Inv t ds →
+      procNames ds' = procNames ds → (∀ x ∈ t, x ∈ t') → Inv t' ds' :=
+    fun h he ht => ⟨he ▸ h.1, fun x hx => ht x (h.2 x (he ▸ hx))⟩
+  unfold PrecondElim.precondElim
+  refine Post.bind (Post.true _) fun _ _ => ?_
+  refine Post.bind (Q₁ := fun e => match e with
+    | .error r => r.2.ProcNamesUnique | .ok r => r.2.ProcNamesUnique) ?_
+    fun e he => by cases e <;> exact Post.pure he
+  refine htry _ _ _ (Post.bind (Q₁ := fun r => (procNames r.2.1).Nodup) ?_ fun r hr => ?_)
+    fun _ => Post.bind (Post.true _) fun _ _ => Post.bind Post.throw fun _ h => (h : False).elim
+  · unfold precondElim.transformDecls
+    refine Post.bind (Post.forIn_loop (fun b => Inv b.1 (b.2.1.toList ++ b.2.2.2.2))
+      (fun b => (procNames b.2.1.toList).Nodup) (fun b => b.2.2.2.2.length) (by simpa using hI) ?_)
+      fun r hr => Post.pure hr
+    rintro ⟨taken, acc, changed, wfLabels, _ | ⟨d, rest⟩⟩ hI <;> dsimp only at hI ⊢
+    · exact Post.pure (by simpa [Inv] using hI.1)
+    · simp only [ne_eq, reduceCtorEq, not_false_eq_true, dite_true, List.head_cons, List.tail_cons]
+      cases d
+      case' type t _ => cases t
+      all_goals
+        repeat' first
+          | (simp only [pure_bind])
+          | exact Post.bind Post.throw fun _ h => (h : False).elim
+          | (refine Post.bind (Post.true _) fun _ _ => ?_)
+          | split
+      all_goals refine Post.pure ⟨?_, Nat.lt_succ_self _⟩
+      all_goals first
+        | exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?,
+            procNames_mkWFLemmas, procNames_mkFuncWFLemmas, mkContractWFLemmas]) fun _ hx => by
+            first | exact hx | exact Std.HashSet.mem_insertMany_of_mem hx
+        | generalize hf : List.foldl _ (([] : List (List Decl)), taken) _ = r
+          have hr : procNames r.1.reverse.flatten = [] ∧ ∀ y ∈ taken, y ∈ r.2 := hf ▸
+            List.foldlRecOn (motive := fun (b : List (List Decl) × Std.HashSet String) =>
+              procNames b.1.reverse.flatten = [] ∧ ∀ y ∈ taken, y ∈ b.2) _ _ ⟨rfl, fun _ h => h⟩
+              fun ⟨dss, t⟩ ⟨h1, h2⟩ func _ => ⟨by simp [procNames_append, h1,
+                procNames_mkFuncWFLemmas], fun y hy => Std.HashSet.mem_insertMany_of_mem (h2 y hy)⟩
+          exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?, hr.1]) hr.2
+        | have hn := hfresh ‹mkContractWFProc _ _ _ _ = _›
+          simp only [Inv, procNames_append, procNames_cons, Decl.procName?, Array.toList_push,
+            Array.toList_append, Option.toList_some, List.append_assoc,
+            List.singleton_append] at hI ⊢
+          refine ⟨(List.nodup_cons.2 ⟨fun h => hn (hI.2 _ h), hI.1⟩).perm List.perm_middle.symm,
+            fun x hx => Std.HashSet.mem_insertMany_of_mem ?_⟩
+          rcases List.mem_cons.1 (List.perm_middle.subset hx) with rfl | h
+          · exact Std.HashSet.mem_insert_self
+          · exact Std.HashSet.mem_insert.2 (.inr (hI.2 _ h))
+  refine Post.bind (Post.true _) fun _ _ => Post.pure ((Program.procNamesUnique_iff _).2 ?_)
+  rw [freshenCheckLabels, List.filterMap_map]
+  rwa [show Decl.procName? ∘ _ = Decl.procName? from funext fun d => by cases d <;> rfl]
+
+end PrecondElim
+end Core
+
+end

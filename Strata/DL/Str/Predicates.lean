@@ -21,12 +21,17 @@ operation of `Strata.DL.Str.Ops` that builds a string from its arguments keeps e
 of them (`all_substr` and its siblings).
 
 *Structural* predicates constrain neighbors: `wfUtf16` (every high surrogate directly
-followed by a low one, and every low one directly preceded by a high one), and
+followed by a low one, and every low one directly preceded by a high one),
 `noPairing` (no high surrogate directly followed by a low one), the condition under
-which a code-point string survives a round trip through UTF-16.
+which a code-point string survives a round trip through UTF-16, `wfUtf8` (the bytes are
+well-formed UTF-8: a sequence of the byte sequences of Unicode's Table 3-7, so no overlong
+form, no surrogate and nothing above `0x10FFFF`) and `wfUtf8Pass` (the same, the three-byte
+sequences of the surrogates allowed). The tests of one UTF-8 sequence that
+`wfUtf8With` uses (`utf8Two`, `utf8Three`, `utf8Four`) are also the decoder's
+(`Strata.DL.Str.Utf8`).
 
 The four lemmas here are one-line characterizations of the definitions, so they stay
-beside them. -/
+beside them; the properties of `wfUtf8` are in `Strata.DL.Str.Utf8Props`. -/
 
 @[expose] public section
 
@@ -78,6 +83,67 @@ def wfUtf16 : List Nat → Bool
   | a :: b :: rest =>
     if isHighSurrogate a then isLowSurrogate b && wfUtf16 rest
     else !isLowSurrogate a && wfUtf16 (b :: rest)
+
+/-! ## UTF-8 sequences
+
+A well-formed UTF-8 sequence of two, three or four bytes is a lead byte and continuation bytes
+(`0x80` to `0xBF`) whose payload is a code point that needs that many bytes, and, for three
+bytes, no surrogate unless the decoder lets surrogates through (`surrogatepass`). This is
+Unicode's Table 3-7, stated through the code point the bytes spell rather than through the
+ranges of the second byte. -/
+
+/-- Whether `b` is a continuation byte, `0x80` to `0xBF`. -/
+def isCont (b : Nat) : Bool := 0x80 ≤ b && b ≤ 0xBF
+
+/-- The code point the two-byte sequence `b0 b1` spells. -/
+def utf8Cp2 (b0 b1 : Nat) : Nat := (b0 - 0xC0) * 0x40 + (b1 - 0x80)
+
+/-- The code point the three-byte sequence `b0 b1 b2` spells. -/
+def utf8Cp3 (b0 b1 b2 : Nat) : Nat := (b0 - 0xE0) * 0x1000 + (b1 - 0x80) * 0x40 + (b2 - 0x80)
+
+/-- The code point the four-byte sequence `b0 b1 b2 b3` spells. -/
+def utf8Cp4 (b0 b1 b2 b3 : Nat) : Nat :=
+  (b0 - 0xF0) * 0x40000 + (b1 - 0x80) * 0x1000 + (b2 - 0x80) * 0x40 + (b3 - 0x80)
+
+/-- Whether `b0 b1` is a well-formed two-byte sequence: `U+0080` to `U+07FF`. -/
+def utf8Two (b0 b1 : Nat) : Bool := 0xC2 ≤ b0 && b0 ≤ 0xDF && isCont b1
+
+/-- Whether `b0 b1 b2` is a well-formed three-byte sequence: `U+0800` to `U+FFFF`, and no
+    surrogate unless `surrogates` holds. -/
+def utf8Three (surrogates : Bool) (b0 b1 b2 : Nat) : Bool :=
+  0xE0 ≤ b0 && b0 ≤ 0xEF && isCont b1 && isCont b2 && 0x800 ≤ utf8Cp3 b0 b1 b2 &&
+    (surrogates || !isSurrogate (utf8Cp3 b0 b1 b2))
+
+/-- Whether `b0 b1 b2 b3` is a well-formed four-byte sequence: `U+10000` to `U+10FFFF`. -/
+def utf8Four (b0 b1 b2 b3 : Nat) : Bool :=
+  0xF0 ≤ b0 && b0 ≤ 0xF4 && isCont b1 && isCont b2 && isCont b3 &&
+    0x10000 ≤ utf8Cp4 b0 b1 b2 b3 && utf8Cp4 b0 b1 b2 b3 < 0x110000
+
+/-- Well-formed UTF-8: the bytes are a sequence of well-formed sequences of one (`0x00` to
+    `0x7F`), two, three or four bytes, read from the left; the three-byte sequences of the
+    surrogates count only when `surrogates` holds. -/
+def wfUtf8With (surrogates : Bool) : List Nat → Bool
+  | [] => true
+  | b0 :: rest =>
+    if b0 < 0x80 then wfUtf8With surrogates rest
+    else match rest with
+      | b1 :: rest1 =>
+        if utf8Two b0 b1 then wfUtf8With surrogates rest1
+        else match rest1 with
+          | b2 :: rest2 =>
+            if utf8Three surrogates b0 b1 b2 then wfUtf8With surrogates rest2
+            else match rest2 with
+              | b3 :: rest3 => utf8Four b0 b1 b2 b3 && wfUtf8With surrogates rest3
+              | [] => false
+          | [] => false
+      | [] => false
+
+/-- Well-formed UTF-8 (Unicode's Table 3-7): the bytes strict decoding accepts. -/
+def wfUtf8 (bs : List Nat) : Bool := wfUtf8With false bs
+
+/-- Well-formed UTF-8 where the three-byte sequences of the surrogates `U+D800` to `U+DFFF`
+    are allowed too: the bytes Python's `surrogatepass` decoding accepts. -/
+def wfUtf8Pass (bs : List Nat) : Bool := wfUtf8With true bs
 
 /-- A string is `scalar` exactly when every element is a scalar value. -/
 theorem scalar_iff (s : List Nat) : scalar s = true ↔ ∀ u ∈ s, isScalarValue u = true :=

@@ -18,6 +18,8 @@ import Std.Tactic.BVDecide.Normalize.Prop
 import Strata.DL.Lambda.Denote.LExprAnnotated
 public import Strata.DL.SMT.Denote
 public import Strata.DL.SMT.DenoteProps
+-- `SmtStr.cps_ofString!`, for proofs of `gen_smt_vcs` goals about long string literals.
+public import Strata.DL.Util.SmtStrProps
 import all Strata.Util.OrderedSet
 import all Strata.Languages.Core.SMTEncoder
 import Strata.Languages.Core

@@ -189,30 +189,23 @@ Result: ❌ fail
 
 ---------------------------------------------------------------------
 
-/-! ### An unrepresentable literal fails only its own obligation
+/-! ### An unencodable obligation fails only its own obligation
 
-The SMT-LIB `String` alphabet ends at `0x2FFFF`. The first procedure's obligation
-contains `U+E0001`, so it receives an encoding result. Verification continues to a
-separate procedure whose ASCII-string obligation reaches the solver and passes.
+The SMT-LIB `String` alphabet ends at `0x2FFFF`, and no Core string goes beyond it: every front
+end refuses a literal with a code point there (see `StringLiteralAlphabetTests`), so no
+obligation holds one. What these tests check is that an obligation the SMT encoder refuses gets
+its encoding result and the others their verdicts. `re.loop` takes its bounds as SMT-LIB
+indices, so one whose bound is the variable `k` has no encoding (`literalIndexOps`): the first
+procedure's obligation contains one, and verification continues to a separate procedure whose
+ASCII-string obligation reaches the solver and passes. -/
 
-A Core literal cannot spell such a string: the parser refuses it. Other front ends produce one
-with `Core.strLitExpr`, as `$Str.OutsideAlphabet` of its code points, which prints as the
-`cp"…"` literal of those code points. So these programs write `"ab"`, and `withOutsideAlphabet`
-puts that string in its place after translation. -/
-
-/-- Translate `p`, and verify it with the string `a`, U+E0001, `b` in place of `"ab"`. -/
-private def verifyOutsideAlphabet (p : Program)
-    (options : Core.VerifyOptions := .default) : IO Core.VCResults := do
-  let prog ← IO.ofExcept (strataProgramToCore p)
-  (Core.verifyProgram (Core.Tests.withOutsideAlphabet prog) options).toIO
-    (fun e => IO.userError e)
 private def unsupportedLiteralIsolated : Program :=
 #strata
 program Core;
 function f (s : string) : int;
-procedure Unsupported()
+procedure Unsupported(k : int)
 {
-  assume [h]: f("ab") == 1;
+  assume [h]: str.in.re("ab", re.loop(re.allchar(), k, 2));
   assert [unsupported]: false;
 };
 procedure Unrelated()
@@ -224,7 +217,7 @@ procedure Unrelated()
 
 /--
 info: Parse errors:
-  4:18: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+  4:26: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
 -/
 #guard_msgs in
 #eval do IO.print (← Core.Tests.outsideAlphabetParseErrors unsupportedLiteralIsolated)
@@ -236,18 +229,19 @@ info: [Strata.Core] Type checking succeeded.
 info:
 Obligation: unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT text encoding failed: term serialization: string literal contains code point U+e0001, which is outside the alphabet of SMT-LIB's String sort (0x0-0x2FFFF) and has no literal spelling
+Result: 🚨 SMT Encoding Error! Natural numbers expected as indices for re.loop.
+Original expression: re.loop(re.allchar(), k@0, 2)
 
 Obligation: unrelated
 Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval verifyOutsideAlphabet unsupportedLiteralIsolated
+#eval Core.verify unsupportedLiteralIsolated
 
 ---------------------------------------------------------------------
 
-/-! ### A CSE-hoisted unsupported literal still fails only its users
+/-! ### A CSE-hoisted unencodable term still fails only its users
 
 Repeating the unsupported subterm makes CSE extract it into a `$__cse`
 definition. Symbolic evaluation places all obligations in one synthetic
@@ -258,10 +252,10 @@ private def cseUnsupportedLiteralIsolated : Program :=
 #strata
 program Core;
 function f (s : string) : int;
-procedure Unsupported()
+procedure Unsupported(k : int)
 {
-  assume [h1]: f("ab") == 1;
-  assume [h2]: f("ab") == 1;
+  assume [h1]: str.in.re("ab", re.loop(re.allchar(), k, 2));
+  assume [h2]: str.in.re("ab", re.loop(re.allchar(), k, 2));
   assert [cse_unsupported]: false;
 };
 procedure Unrelated()
@@ -273,7 +267,7 @@ procedure Unrelated()
 
 /--
 info: Parse errors:
-  4:19: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+  4:27: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
 -/
 #guard_msgs in
 #eval do IO.print (← Core.Tests.outsideAlphabetParseErrors cseUnsupportedLiteralIsolated)
@@ -285,14 +279,15 @@ info: [Strata.Core] Type checking succeeded.
 info:
 Obligation: cse_unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT text encoding failed: term serialization: string literal contains code point U+e0001, which is outside the alphabet of SMT-LIB's String sort (0x0-0x2FFFF) and has no literal spelling
+Result: 🚨 SMT Encoding Error! Natural numbers expected as indices for re.loop.
+Original expression: re.loop(re.allchar(), k@0, 2)
 
 Obligation: cse_unrelated
 Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval verifyOutsideAlphabet cseUnsupportedLiteralIsolated
+#eval Core.verify cseUnsupportedLiteralIsolated
 
 /-! The pruning occurs before backend selection, so incremental and parallel
     discharge must observe the same per-obligation isolation. -/
@@ -300,28 +295,95 @@ Result: ✅ pass
 info:
 Obligation: cse_unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT text encoding failed: term serialization: string literal contains code point U+e0001, which is outside the alphabet of SMT-LIB's String sort (0x0-0x2FFFF) and has no literal spelling
+Result: 🚨 SMT Encoding Error! Natural numbers expected as indices for re.loop.
+Original expression: re.loop(re.allchar(), k@0, 2)
 
 Obligation: cse_unrelated
 Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval verifyOutsideAlphabet cseUnsupportedLiteralIsolated
+#eval Core.verify cseUnsupportedLiteralIsolated
   (options := { Core.VerifyOptions.quiet with incremental := true })
 
 /--
 info:
 Obligation: cse_unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT text encoding failed: term serialization: string literal contains code point U+e0001, which is outside the alphabet of SMT-LIB's String sort (0x0-0x2FFFF) and has no literal spelling
+Result: 🚨 SMT Encoding Error! Natural numbers expected as indices for re.loop.
+Original expression: re.loop(re.allchar(), k@0, 2)
 
 Obligation: cse_unrelated
 Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in
-#eval verifyOutsideAlphabet cseUnsupportedLiteralIsolated
+#eval Core.verify cseUnsupportedLiteralIsolated
+  (options := { Core.VerifyOptions.quiet with parallelWorkers := 2 })
+
+/-! ### A string outside SMT-LIB's alphabet fails only its own obligation
+
+Core spells the string `a`, U+E0001, `b`, which SMT-LIB's alphabet does not hold, as the
+`cpString` literal `cp"a\u{e0001}b"`. Until the SMT encoder encodes `cpString` (stage 3) it
+refuses every obligation with one. Repeating the literal makes CSE hoist it, and the unrelated
+procedure's obligation leaves that definition out and passes, on every backend. -/
+private def cpLiteralIsolated : Program :=
+#strata
+program Core;
+function f (s : cpString) : int;
+function g (s : string) : int;
+procedure Unsupported()
+{
+  assume [h1]: f(cp"a\u{e0001}b") == 1;
+  assume [h2]: f(cp"a\u{e0001}b") == 1;
+  assert [cp_unsupported]: false;
+};
+procedure Unrelated()
+{
+  assume [safe]: g("safe") == 2;
+  assert [cp_unrelated]: g("safe") == 2;
+};
+#end
+
+/--
+info:
+Obligation: cp_unsupported
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: cp_unrelated
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify cpLiteralIsolated (options := Core.VerifyOptions.quiet)
+
+/--
+info:
+Obligation: cp_unsupported
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: cp_unrelated
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify cpLiteralIsolated
+  (options := { Core.VerifyOptions.quiet with incremental := true })
+
+/--
+info:
+Obligation: cp_unsupported
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: cp_unrelated
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify cpLiteralIsolated
   (options := { Core.VerifyOptions.quiet with parallelWorkers := 2 })
 
 ---------------------------------------------------------------------
@@ -377,6 +439,27 @@ Result: ❓ unknown
   (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
   (mkDischarge := reportCSEDefinitionCount)
 
+/-! Under `CELMode.gating`, which reconstructs and replays each counterexample, the solver is
+sent the same definitions. -/
+
+/--
+info: first: 1 shared CSE definitions
+second: 1 shared CSE definitions
+---
+info:
+Obligation: first
+Property: assert
+Result: ❓ unknown
+
+Obligation: second
+Property: assert
+Result: ❓ unknown
+-/
+#guard_msgs in
+#eval Core.verify encodableCSEDefinitionsArePruned
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (mkDischarge := reportCSEDefinitionCount)
+
 /-! ### Similar-looking IO errors are not encoding results
 
 Classification uses `SolverError.encoding`, not diagnostic text. This fake
@@ -412,13 +495,11 @@ open Core.Specification.Analysis
 /-- A code point outside SMT-LIB's string alphabet. -/
 private def outside : String := String.singleton (Char.ofNat 0x10FFFF)
 
--- No Core string holds such a code point, so no map or sequence literal does either: a literal
--- with one is written `$Str.OutsideAlphabet` of its code points, which fails the check.
+-- No Core string holds such a code point, so no literal, map or sequence literal included, has one.
 #guard (Strata.SmtStr.ofString? outside).isNone
-#guard !StrLitsInAlphabet (Core.strLitExpr Core.valueLoc outside)
-#guard !StrLitsInAlphabet (Core.strLitExpr Core.valueLoc ("a" ++ outside))
+#guard (Strata.SmtStr.ofString? ("a" ++ outside)).isNone
 #guard StrLitsInAlphabet
-  (.const Core.valueLoc (.mapConst .string .string (.strConst (Strata.SmtStr.ofString! "d")) #[(.strConst (Strata.SmtStr.ofString! "k"), .strConst (Strata.SmtStr.ofString! "v"))]))
+  (.const Core.valueLoc (.mapConst .string .string (.strConst .smt (Strata.SmtStr.ofString! "d")) #[(.strConst .smt (Strata.SmtStr.ofString! "k"), .strConst .smt (Strata.SmtStr.ofString! "v"))]))
 end
 
 end Strata

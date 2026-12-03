@@ -52,9 +52,12 @@ upstream run stutters).
   `.stmts us env` (fresh names dropped from the store) when the checker `ndListB`
   confirms `NdL ss us`, `us` being the phase's input unit when `ss` is its output unit
   and the syntactic inverse `undoNdL ss` otherwise; the oracle, target and fuel are
-  unchanged.
+  unchanged;
+* `nondetElimCertWith` — the same certificate (`nondetElimCertWith_eq`), whose configuration map
+  reads facts of the pair of units computed once (`NdUnitFacts`) instead of walking them.
 
-Key definition: `nondetElimCert`, built on the per-step obligation `nd_relStepSim`. -/
+Key definitions: `nondetElimCert`, built on the per-step obligation `nd_relStepSim`, and
+`nondetElimCertWith`. Key theorem: `nondetElimCertWith_eq`. -/
 
 namespace Core
 
@@ -502,9 +505,9 @@ mutual
   termination_by ss => sizeOf ss
 end
 
-/-- The phase's per-unit forward map. -/
-@[expose] def nondetElimUnit (st : List Statement) : Option (List Statement) :=
-  some (Block.nondetElim st)
+/-- The phase's per-unit forward map, numbering the guards from `start`. -/
+@[expose] def nondetElimUnit (start : Nat) (st : List Statement) : Option (List Statement) :=
+  some (Block.nondetElim st start)
 
 /-- The fresh names removed from an environment's store. -/
 @[expose] def ndDropEnv (env : IEnv Expression) : IEnv Expression :=
@@ -523,19 +526,20 @@ private theorem ndDropEnv_wf {env : IEnv Expression} (h : EnvWF env) :
   grind [ndDropEnv, StoreClosed, EnvWF, IStore.get_ofStore]
 
 /-- The upstream statement list a downstream one stands for, at the upstream unit `st`:
-    `st` itself for the phase's output unit, the syntactic inverse otherwise. -/
-@[expose] def ndUpList (st ss : List Statement) : List Statement :=
-  if ss = Block.nondetElim st then st else undoNdL ss
+    `st` itself for the phase's output unit (its guards numbered from `start`), the syntactic
+    inverse otherwise. -/
+@[expose] def ndUpList (start : Nat) (st ss : List Statement) : List Statement :=
+  if ss = Block.nondetElim st start then st else undoNdL ss
 
 /-- The certificate's configuration map: a `.stmts` slice start whose statement list is
     confirmed related (`ndListB`), and which is top-level upstream only if it is
     top-level downstream. -/
-@[expose] def ndBackCfg (st : List Statement) : IConfig Expression Command →
+@[expose] def ndBackCfg (start : Nat) (st : List Statement) : IConfig Expression Command →
     Option (IConfig Expression Command)
   | .stmts ss env =>
-    if ndListB ss (ndUpList st ss) &&
-        (decide (ss = Block.nondetElim st) || !decide (ndUpList st ss = st)) then
-      some (.stmts (ndUpList st ss) (ndDropEnv env))
+    if ndListB ss (ndUpList start st ss) &&
+        (decide (ss = Block.nondetElim st start) || !decide (ndUpList start st ss = st)) then
+      some (.stmts (ndUpList start st ss) (ndDropEnv env))
     else none
   | _ => none
 
@@ -543,17 +547,20 @@ private theorem ndDropEnv_wf {env : IEnv Expression} (h : EnvWF env) :
     start `.stmts ss env`, `c` is `.stmts (ndUpList st ss)` with the fresh guard names
     removed from the store, the two lists are related by `NdL`, and either `ss` is the
     phase's output unit or its upstream list is not the input unit `st`. -/
-private theorem ndBackCfg_eq_some {st : List Statement} {c' c : IConfig Expression Command}
-    (h : ndBackCfg st c' = some c) :
-    ∃ ss env, c' = .stmts ss env ∧ c = .stmts (ndUpList st ss) (ndDropEnv env) ∧
-      NdL ss (ndUpList st ss) ∧ (ss = Block.nondetElim st ∨ ndUpList st ss ≠ st) := by
+private theorem ndBackCfg_eq_some {start : Nat} {st : List Statement}
+    {c' c : IConfig Expression Command}
+    (h : ndBackCfg start st c' = some c) :
+    ∃ ss env, c' = .stmts ss env ∧ c = .stmts (ndUpList start st ss) (ndDropEnv env) ∧
+      NdL ss (ndUpList start st ss) ∧
+      (ss = Block.nondetElim st start ∨ ndUpList start st ss ≠ st) := by
   cases c' <;> grind [ndBackCfg, nd_checker_spec.2.1]
 
-/-- **The `nondetElim` certificate** (between tables `π'` downstream and `π` upstream;
-    related configurations contain no call, so the tables are not consulted). -/
-@[expose] def nondetElimCert (π' π : String → Option Procedure) :
-    ExactCert nondetElimUnit (genuineFeasible π') (genuineFeasible π) where
-  backCfg := fun st _ c => ndBackCfg st c
+/-- **The `nondetElim` certificate** for the guards numbered from `start` (between tables `π'`
+    downstream and `π` upstream; related configurations contain no call, so the tables are not
+    consulted). -/
+@[expose] def nondetElimCert (start : Nat) (π' π : String → Option Procedure) :
+    ExactCert (nondetElimUnit start) (genuineFeasible π') (genuineFeasible π) where
+  backCfg := fun st _ c => ndBackCfg start st c
   backOracle := fun _ _ o => o
   backTarget := id
   backFuel := fun _ => id
@@ -582,10 +589,11 @@ private theorem ndBackCfg_eq_some {st : List Statement} {c' c : IConfig Expressi
   claim_back := by
     intro st st' _ t f _ c' c hw hg hc
     obtain ⟨ss, env, hc', rfl, hL, _⟩ := ndBackCfg_eq_some hc
-    have hwc : CfgWF (IConfig.stmts (ndUpList st ss) (ndDropEnv env)) := by
+    have hwc : CfgWF (IConfig.stmts (ndUpList start st ss) (ndDropEnv env)) := by
       have hw' : EnvWF env := by simpa [CexWF, hc'] using hw
       exact ndDropEnv_wf hw'
-    have hR : NdR c'.cfg.unseqs (IConfig.stmts (ndUpList st ss) (ndDropEnv env)).unseqs := by
+    have hR : NdR c'.cfg.unseqs
+        (IConfig.stmts (ndUpList start st ss) (ndDropEnv env)).unseqs := by
       rw [hc']
       exact ⟨NdC.stmts hL (ndDropEnv_rel env),
         by simpa [CexWF, hc', IConfig.unseqs, CfgWF] using hw, hwc⟩
@@ -593,6 +601,89 @@ private theorem ndBackCfg_eq_some {st : List Statement} {c' c : IConfig Expressi
       (fun _ h => absurd h id)
     exact claim_back_of_relSimulation (Nat.le_refl f) (evAgree_transfer ndFresh t (Nat.le_refl f))
       (fun _ h => absurd h id) (nd_relStepSim hK rfl (fun _ _ h => h) π' π _) c' _ hR hg
+
+/-- What the configuration map of the `nondetElim` certificate reads of one pair of units, the
+    phase's input unit `sIn` and its output unit `sOut`, computed once for all the slices
+    translated at that pair: whether `sOut` is `Block.nondetElim sIn start`, and whether the two
+    are related (`ndListB`). -/
+structure NdUnitFacts where
+  /-- The number the guards are numbered from. -/
+  start : Nat
+  /-- The phase's input unit. -/
+  sIn : List Statement
+  /-- The phase's output unit. -/
+  sOut : List Statement
+  /-- Whether `sOut` is the phase's map of `sIn`. -/
+  isElim : Bool
+  isElim_eq : isElim = decide (sOut = Block.nondetElim sIn start)
+  /-- Whether `sOut` and `sIn` are related. -/
+  related : Bool
+  related_eq : related = ndListB sOut sIn
+
+/-- The `NdUnitFacts` of the input unit `sIn` and the output unit `sOut`, the guards numbered
+    from `start`. -/
+@[expose] def NdUnitFacts.of (start : Nat) (sIn sOut : List Statement) : NdUnitFacts :=
+  ⟨start, sIn, sOut, _, rfl, _, rfl⟩
+
+/-- `ndBackCfg` at `start` reading the facts `facts` of a pair of units: a slice start at the
+    output unit `facts.sOut`, translated at the input unit `facts.sIn`, both recognized by
+    pointer (`ptrFastEq`), with facts at the same `start`, is mapped from the facts without
+    comparing or walking the units; any other slice start as by `ndBackCfg`. -/
+@[expose] def ndBackCfgWith (facts : Option NdUnitFacts) (start : Nat) (st : List Statement)
+    (c : IConfig Expression Command) : Option (IConfig Expression Command) :=
+  match facts, c with
+  | some f, .stmts ss env =>
+    if f.start == start && ptrFastEq st f.sIn && ptrFastEq ss f.sOut && f.isElim then
+      if f.related then some (.stmts st (ndDropEnv env)) else none
+    else ndBackCfg start st c
+  | _, _ => ndBackCfg start st c
+
+/-- `ndBackCfgWith` is `ndBackCfg`, whatever the facts. -/
+private theorem ndBackCfgWith_eq (facts : Option NdUnitFacts) (start : Nat) (st : List Statement)
+    (c : IConfig Expression Command) : ndBackCfgWith facts start st c = ndBackCfg start st c := by
+  unfold ndBackCfgWith
+  split
+  · rename_i f ss env
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨⟨h0, h1⟩, h2⟩, h3⟩ := h
+      cases ptrFastEq_eq h1
+      cases ptrFastEq_eq h2
+      subst h0
+      have he : f.sOut = Block.nondetElim f.sIn f.start := by simpa [f.isElim_eq] using h3
+      simp only [ndBackCfg, ndUpList, he, ↓reduceIte, decide_true, Bool.true_or, Bool.and_true]
+      rw [← he, ← f.related_eq]
+    · rfl
+  · rfl
+
+/-- `nondetElimCert` with its configuration map reading the facts `facts` of the pair of units
+    it translates at (`ndBackCfgWith`). -/
+@[expose] def nondetElimCertWith (facts : Option NdUnitFacts) (start : Nat)
+    (π' π : String → Option Procedure) :
+    ExactCert (nondetElimUnit start) (genuineFeasible π') (genuineFeasible π) where
+  backCfg := fun st _ c => ndBackCfgWith facts start st c
+  backOracle := fun _ _ o => o
+  backTarget := id
+  backFuel := fun _ => id
+  top_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert start π' π).top_back
+  nontop_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert start π' π).nontop_back
+  wf_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert start π' π).wf_back
+  claim_back := by
+    simp only [ndBackCfgWith_eq]
+    exact (nondetElimCert start π' π).claim_back
+
+/-- `nondetElimCertWith` is `nondetElimCert`, whatever the facts. -/
+theorem nondetElimCertWith_eq (facts : Option NdUnitFacts) (start : Nat)
+    (π' π : String → Option Procedure) :
+    nondetElimCertWith facts start π' π = nondetElimCert start π' π := by
+  simp only [nondetElimCertWith, nondetElimCert, ndBackCfgWith_eq]
 
 end -- public section
 

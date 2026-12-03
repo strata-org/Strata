@@ -68,7 +68,16 @@ unsafeAccessorTemplate : FunctionTemplate);
 // ---- Types ----
 type bool;
 type int;
+// `string` and `smtString` are both SMT-LIB's strings, code points below 0x30000 (surrogates
+// included); the printer writes `smtString`. The other string types hold the strings of the other
+// carriers: `cpString` code points below 0x110000, `u16String` UTF-16 units, `u8String` bytes and
+// `u32String` 32-bit units.
 type string;
+type smtString;
+type cpString;
+type u16String;
+type u8String;
+type u32String;
 type regex;
 type real;
 // A bitvector type is `bv W`, where `W` is a width marker `W1 … W128`; a
@@ -143,9 +152,11 @@ fn as_bv32  (e : int) : bv W32  => "as_bv32"  "(" e ")";
 fn as_bv64  (e : int) : bv W64  => "as_bv64"  "(" e ")";
 fn as_bv128 (e : int) : bv W128 => "as_bv128" "(" e ")";
 // ---- String and real literals ----
-// A string literal is an SMT-LIB string: unprefixed, with the escapes `\u{h}`, `\x{h}`,
-// `\\`, `\"`, `\n`, `\r`, `\t` and `\0` (`Init.UStr`). The prefixed carriers (`cp`, `u8`, `u16`,
-// `u32`) parse but are rejected by translation, as Core has no type for prefixed literals.
+// A string literal is an `Init.UStr` literal, with the escapes `\u{h}`, `\x{h}`, `\\`, `\"`,
+// `\n`, `\r`, `\t` and `\0`. Unprefixed it is an SMT-LIB string (`smtString`); prefixed with
+// `cp`, `u16`, `u8` or `u32` it is a `cpString`, `u16String`, `u8String` or `u32String`. The
+// declared type `string` is nominal: this dialect skips the DDM type checker, and translation gives
+// each literal the type of its prefix.
 fn strLit (s : UStr) : string => s;
 fn realLit (d : Decimal) : real => d;
 // Exact rational literal `frac{num, den}`, used to print reals whose value has
@@ -169,6 +180,24 @@ fn map_set (K : Type, V : Type, m : Map K V, k : K, v : V) : Map K V =>
 // inferred from the single value argument, so it is written `mapConst<K>(v)`.
 // The value type V is inferred from `v`.
 fn map_const (K : Type, V : Type, v : V) : Map K V => "mapConst" "<" K ">" "(" v ")";
+// The separation-logic functions Map.split, Map.sepConj and Map.sepImp are Core built-ins with
+// syntax of their own, as mapConst is: their names are tokens, so a program cannot declare a
+// function of the same name.
+// Map.split(h, h1, h2, d): the heap h splits into the disjoint heaps h1 and h2, the value d
+// meaning "unallocated".
+fn map_split (K : Type, V : Type, h : Map K V, h1 : Map K V, h2 : Map K V, d : V) : bool =>
+  "Map.split" "(" h ", " h1 ", " h2 ", " d ")";
+// Map.sepConj(h, P1, P2, d): the heap h splits into disjoint heaps satisfying the predicates P1
+// and P2, the value d meaning "unallocated".
+fn map_sepConj (K : Type, V : Type, h : Map K V, P1 : Map K V -> bool, P2 : Map K V -> bool,
+    d : V) : bool =>
+  "Map.sepConj" "(" h ", " P1 ", " P2 ", " d ")";
+// Map.sepImp(h, P1, P2, d): the separating implication (magic wand) P1 -* P2 at the heap h:
+// every heap that splits into h and a disjoint heap satisfying P1 satisfies P2, the value d
+// meaning "unallocated".
+fn map_sepImp (K : Type, V : Type, h : Map K V, P1 : Map K V -> bool, P2 : Map K V -> bool,
+    d : V) : bool =>
+  "Map.sepImp" "(" h ", " P1 ", " P2 ", " d ")";
 
 // ---- Sequences ----
 // seq_empty uses explicit type annotation syntax since there are no value
@@ -237,6 +266,133 @@ fn str_to_code (s : string) : int => "str.to_code" "(" s ")";
 fn str_from_code (n : int) : string => "str.from_code" "(" n ")";
 fn str_from_int (n : int) : string => "str.from_int" "(" n ")";
 fn str_to_int (s : string) : int => "str.to_int" "(" s ")";
+// ---- Strings of the other carriers ----
+// Each carrier other than SMT-LIB's has its own copy of the string operations, prefixed
+// with the carrier (`cpstr.len`, `u16str.len`, `u8str.len`, `u32str.len`, ...), as the
+// bit-vector operations are prefixed with their width. Operations sharing a signature share
+// one wrapper fn, polymorphic in the string type `S` as the bit-vector wrappers are in `W`;
+// `from_code` and `from_int` have no string operand, so each has one fn per carrier.
+category UStrToInt;
+op cpstr_len : UStrToInt => "cpstr.len";
+op cpstr_to_code : UStrToInt => "cpstr.to_code";
+op cpstr_to_int : UStrToInt => "cpstr.to_int";
+op u16str_len : UStrToInt => "u16str.len";
+op u16str_to_code : UStrToInt => "u16str.to_code";
+op u16str_to_int : UStrToInt => "u16str.to_int";
+op u8str_len : UStrToInt => "u8str.len";
+op u8str_to_code : UStrToInt => "u8str.to_code";
+op u8str_to_int : UStrToInt => "u8str.to_int";
+op u32str_len : UStrToInt => "u32str.len";
+op u32str_to_code : UStrToInt => "u32str.to_code";
+op u32str_to_int : UStrToInt => "u32str.to_int";
+fn ustrToInt (S : Type, f : UStrToInt, a : S) : int => f "(" a ")";
+category UStrBin;
+op cpstr_concat : UStrBin => "cpstr.concat";
+op u16str_concat : UStrBin => "u16str.concat";
+op u8str_concat : UStrBin => "u8str.concat";
+op u32str_concat : UStrBin => "u32str.concat";
+fn ustrBin (S : Type, f : UStrBin, a : S, b : S) : S => f "(" a ", " b ")";
+category UStrSubstr;
+op cpstr_substr : UStrSubstr => "cpstr.substr";
+op u16str_substr : UStrSubstr => "u16str.substr";
+op u8str_substr : UStrSubstr => "u8str.substr";
+op u32str_substr : UStrSubstr => "u32str.substr";
+fn ustrSubstr (S : Type, f : UStrSubstr, a : S, i : int, n : int) : S => f "(" a ", " i ", " n ")";
+category UStrAt;
+op cpstr_at : UStrAt => "cpstr.at";
+op u16str_at : UStrAt => "u16str.at";
+op u8str_at : UStrAt => "u8str.at";
+op u32str_at : UStrAt => "u32str.at";
+fn ustrAt (S : Type, f : UStrAt, a : S, i : int) : S => f "(" a ", " i ")";
+category UStrIndexOf;
+op cpstr_indexof : UStrIndexOf => "cpstr.indexof";
+op u16str_indexof : UStrIndexOf => "u16str.indexof";
+op u8str_indexof : UStrIndexOf => "u8str.indexof";
+op u32str_indexof : UStrIndexOf => "u32str.indexof";
+fn ustrIndexOf (S : Type, f : UStrIndexOf, a : S, b : S, i : int) : int => f "(" a ", " b ", " i ")";
+category UStrBinBool;
+op cpstr_contains : UStrBinBool => "cpstr.contains";
+op cpstr_prefixof : UStrBinBool => "cpstr.prefixof";
+op cpstr_suffixof : UStrBinBool => "cpstr.suffixof";
+op cpstr_lt : UStrBinBool => "cpstr.lt";
+op cpstr_le : UStrBinBool => "cpstr.le";
+op u16str_contains : UStrBinBool => "u16str.contains";
+op u16str_prefixof : UStrBinBool => "u16str.prefixof";
+op u16str_suffixof : UStrBinBool => "u16str.suffixof";
+op u16str_lt : UStrBinBool => "u16str.lt";
+op u16str_le : UStrBinBool => "u16str.le";
+op u8str_contains : UStrBinBool => "u8str.contains";
+op u8str_prefixof : UStrBinBool => "u8str.prefixof";
+op u8str_suffixof : UStrBinBool => "u8str.suffixof";
+op u8str_lt : UStrBinBool => "u8str.lt";
+op u8str_le : UStrBinBool => "u8str.le";
+op u32str_contains : UStrBinBool => "u32str.contains";
+op u32str_prefixof : UStrBinBool => "u32str.prefixof";
+op u32str_suffixof : UStrBinBool => "u32str.suffixof";
+op u32str_lt : UStrBinBool => "u32str.lt";
+op u32str_le : UStrBinBool => "u32str.le";
+fn ustrBinBool (S : Type, f : UStrBinBool, a : S, b : S) : bool => f "(" a ", " b ")";
+category UStrTern;
+op cpstr_replace : UStrTern => "cpstr.replace";
+op u16str_replace : UStrTern => "u16str.replace";
+op u8str_replace : UStrTern => "u8str.replace";
+op u32str_replace : UStrTern => "u32str.replace";
+fn ustrTern (S : Type, f : UStrTern, a : S, b : S, c : S) : S => f "(" a ", " b ", " c ")";
+fn cpstr_from_code (n : int) : cpString => "cpstr.from_code" "(" n ")";
+fn cpstr_from_int (n : int) : cpString => "cpstr.from_int" "(" n ")";
+fn u16str_from_code (n : int) : u16String => "u16str.from_code" "(" n ")";
+fn u16str_from_int (n : int) : u16String => "u16str.from_int" "(" n ")";
+fn u8str_from_code (n : int) : u8String => "u8str.from_code" "(" n ")";
+fn u8str_from_int (n : int) : u8String => "u8str.from_int" "(" n ")";
+fn u32str_from_code (n : int) : u32String => "u32str.from_code" "(" n ")";
+fn u32str_from_int (n : int) : u32String => "u32str.from_int" "(" n ")";
+// ---- Validity predicates and conversions ----
+// The validity predicates of each carrier (`str.scalar`, `cpstr.in_smt`, `u8str.wf_utf8`, ...)
+// share one wrapper fn; each conversion between carriers (`str.widen_cp`, `cpstr.cast_smt`,
+// `cpstr.encode_utf16`, `u8str.decode_utf8_esc`, ...) has its own fn, as its types are fixed.
+category UStrPred;
+op str_scalar : UStrPred => "str.scalar";
+op cpstr_scalar : UStrPred => "cpstr.scalar";
+op u32str_scalar : UStrPred => "u32str.scalar";
+op cpstr_in_smt : UStrPred => "cpstr.in_smt";
+op u32str_in_smt : UStrPred => "u32str.in_smt";
+op cpstr_esc_only : UStrPred => "cpstr.esc_only";
+op str_ascii : UStrPred => "str.ascii";
+op cpstr_ascii : UStrPred => "cpstr.ascii";
+op u16str_ascii : UStrPred => "u16str.ascii";
+op u8str_ascii : UStrPred => "u8str.ascii";
+op u32str_ascii : UStrPred => "u32str.ascii";
+op str_latin1 : UStrPred => "str.latin1";
+op cpstr_latin1 : UStrPred => "cpstr.latin1";
+op u16str_latin1 : UStrPred => "u16str.latin1";
+op u32str_latin1 : UStrPred => "u32str.latin1";
+op str_no_astral_high : UStrPred => "str.no_astral_high";
+op cpstr_no_astral_high : UStrPred => "cpstr.no_astral_high";
+op u16str_no_astral_high : UStrPred => "u16str.no_astral_high";
+op str_no_pairing : UStrPred => "str.no_pairing";
+op cpstr_no_pairing : UStrPred => "cpstr.no_pairing";
+op u16str_wf_utf16 : UStrPred => "u16str.wf_utf16";
+op u8str_wf_utf8 : UStrPred => "u8str.wf_utf8";
+op u8str_wf_utf8_pass : UStrPred => "u8str.wf_utf8_pass";
+op u32str_fits_u16 : UStrPred => "u32str.fits_u16";
+op u32str_fits_cp : UStrPred => "u32str.fits_cp";
+fn ustrPred (S : Type, f : UStrPred, a : S) : bool => f "(" a ")";
+fn str_widen_cp (s : string) : cpString => "str.widen_cp" "(" s ")";
+fn u8str_widen_u16 (s : u8String) : u16String => "u8str.widen_u16" "(" s ")";
+fn u16str_widen_u32 (s : u16String) : u32String => "u16str.widen_u32" "(" s ")";
+fn cpstr_widen_u32 (s : cpString) : u32String => "cpstr.widen_u32" "(" s ")";
+fn cpstr_cast_smt (s : cpString) : string => "cpstr.cast_smt" "(" s ")";
+fn u16str_cast_u8 (s : u16String) : u8String => "u16str.cast_u8" "(" s ")";
+fn u32str_cast_u16 (s : u32String) : u16String => "u32str.cast_u16" "(" s ")";
+fn u32str_cast_cp (s : u32String) : cpString => "u32str.cast_cp" "(" s ")";
+fn cpstr_encode_utf16 (s : cpString) : u16String => "cpstr.encode_utf16" "(" s ")";
+fn u16str_decode_utf16 (s : u16String) : cpString => "u16str.decode_utf16" "(" s ")";
+fn cpstr_encode_utf8 (s : cpString) : u8String => "cpstr.encode_utf8" "(" s ")";
+fn cpstr_encode_utf8_pass (s : cpString) : u8String => "cpstr.encode_utf8_pass" "(" s ")";
+fn cpstr_encode_utf8_esc (s : cpString) : u8String => "cpstr.encode_utf8_esc" "(" s ")";
+fn u8str_decode_utf8 (s : u8String) : cpString => "u8str.decode_utf8" "(" s ")";
+fn u8str_decode_utf8_pass (s : u8String) : cpString => "u8str.decode_utf8_pass" "(" s ")";
+fn u8str_decode_utf8_esc (s : u8String) : cpString => "u8str.decode_utf8_esc" "(" s ")";
 // ---- Regexes ----
 fn re_allchar () : regex => "re.allchar" "(" ")";
 fn re_all () : regex => "re.all" "(" ")";
@@ -772,6 +928,13 @@ op requires_spec (label : Option Label, free? : Option Free, b : bool) : SpecElt
 
 category Spec;
 op spec_mk (elts : Seq SpecElt) : Spec => "spec " indent(2, "{\n" elts "} ");
+// A contract about the fragment of the heap `h` the procedure owns, written exactly
+// `spec separation(h)`: "spec separation(" is one token, so that `separation` stays an
+// ordinary identifier. See `Core.SeparationSpec.separationSpec` for the whole-heap contract it
+// stands for. The contract is proved in Lean: the SMT verifier refuses a program that has one,
+// as unsupported (see `Core.SeparationSpec`).
+op spec_separation_mk (h : Ident, elts : Seq SpecElt) : Spec =>
+  "spec separation(" h ") " indent(2, "{\n" elts "} ");
 
 // ---- Procedure parameter bindings ----
 category Binding;

@@ -215,7 +215,7 @@ private theorem ofConst_eq_ofBool {tc : TyConstrInterp} {op : OpInterp tc} {c : 
     subst hs
     simp [LConst.wt, LSort.isDataSort] at hw
   | _ => simp [SemValue.ofConst, SemValue.ofBool, LConst.ty, LMonoTy.substTyVars, LMonoTy.int,
-      LMonoTy.real, LMonoTy.string, LSort.bool, hw] at hs
+      LMonoTy.real, LMonoTy.strOf, LSort.bool, hw] at hs
 
 /-- On a computable expression whose reference value is the Boolean `b`, every runtime value
     the engine commits is the Boolean literal of `b` with some metadata. -/

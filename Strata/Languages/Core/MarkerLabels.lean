@@ -70,11 +70,13 @@ def Program.labelWithPrefix? (pfx : String) (p : Program) : Option String :=
     with `$__`, a namespace reserved for names that Strata generates: the parser accepts
     identifiers in it, but a program that uses a marker prefix there, including through a
     default label derived from a procedure name such as `$__callElimAssume_p_ensures_0`, is
-    rejected. -/
-def rejectMarkerLabels (phase pfx : String) (p : Program) : Transform.CoreTransformM Unit :=
+    rejected. `what` names what the phase generates with the prefix: its markers by default, or
+    other generated labels, such as call elimination's precondition assumptions. -/
+def rejectMarkerLabels (phase pfx : String) (p : Program) (what : String := "markers") :
+    Transform.CoreTransformM Unit :=
   match Program.labelWithPrefix? pfx p with
   | some l => throw (Strata.Message.fromFormat
-      f!"❌ The label \"{l}\" starts with \"{pfx}\", which {phase} reserves for its markers.")
+      f!"❌ The label \"{l}\" starts with \"{pfx}\", which {phase} reserves for its {what}.")
   | none => pure ()
 
 end -- public section

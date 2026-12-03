@@ -111,9 +111,9 @@ where
       let n ← bumpCounter inlineCounterKey
       if taken.contains n then go fuel else pure n
 
-/-- Prefix of the type variables procedure inlining uses to instantiate a callee.
-    Kept as a literal copy in `Lambda.reservedNamePrefixes`, so type checking still
-    rejects or renames program names that use it. -/
+/-- Prefix of the opaque types procedure inlining uses to instantiate a callee. It is not
+    reserved: when the program may use it, the types are named apart from the program's names
+    with it, type parameters included. -/
 @[expose] def inlineTyPrefix : String := "$__inlty"
 
 /-- Rename every variable and label occurrence in the callee's `inputs`,
@@ -405,7 +405,8 @@ def procedureInliningPipelinePhase
                          .noProcedureContracts,
                          .noPolymorphicProcedures,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
-    -- The opaque types avoid the program's type names with `inlineTyPrefix`, and the variables
+    -- The opaque types avoid the program's names with `inlineTyPrefix`, type parameters and type
+    -- variables included, and the variables
     -- and labels the program's names with `inlineNamesPrefix`; neither needs the program's names
     -- collected when the program records no name with that prefix. Otherwise an inlining site
     -- skips the numbers whose names a `$__inline…` name of the program starts with
@@ -420,8 +421,7 @@ def procedureInliningPipelinePhase
             else ProcedureInlining.takenSiteNumbers prog.internalNames
           withClaimedPrefixes "inlineProcedures" [ProcedureInlining.inlineTyPrefix] prog
             (fun free =>
-              let taken := if free then {}
-                else prog.typeNamesWithPrefix ProcedureInlining.inlineTyPrefix
+              let taken := prog.takenWithPrefix (!free) ProcedureInlining.inlineTyPrefix
               declareGeneratedTypes ProcedureInlining.inlineTyPrefix taken
                 (runProgramUntilTyped
                   (ProcedureInlining.inlineCallCmd taken (doInline := opts.doInline)

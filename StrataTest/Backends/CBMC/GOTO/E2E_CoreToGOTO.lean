@@ -10,7 +10,6 @@ meta import Strata.Languages.GOTO.CoreToCProverGOTO
 import StrataDDM.Integration.Lean.HashCommands
 import Strata.Languages.Core.DDMTransform.Translate
 meta import Lean.Server.Utils
-meta import StrataTest.Util.OutsideAlphabet
 
 /-! ## End-to-end tests: Core program → GOTO JSON
 
@@ -284,6 +283,24 @@ procedure test() {
   let assumes := (goto.pretty.splitOn "ASSUME").length - 1
   assert! assumes >= 3
 
+-- A distinct-expression translation error keeps the declaration name and expression location.
+#guard
+  let cprog := translateCore E2E_Distinct
+  let proc? := cprog.decls.findSome? (·.getProc?)
+  let distinct? := cprog.decls.findSome? fun d => match d with
+    | .distinct name es _ => some (name, es)
+    | _ => none
+  match proc?, distinct? with
+  | some p, some (dname, exprs) =>
+    let bad : Core.Expression.Expr := Lambda.LExpr.strConst! exprs[0]!.metadata "é"
+    match procedureToGotoCtx Lambda.TEnv.default p
+        (distincts := [(dname, [bad, exprs[1]!])]) with
+    | .error e =>
+      let msg := toString e
+      msg.contains "distinct abc:" && msg.contains "non-ASCII code points"
+    | .ok _ => false
+  | _, _ => false
+
 -------------------------------------------------------------------------------
 
 -- Test: string and regex operations emit function_application with correct types
@@ -353,6 +370,41 @@ procedure test(x : int) {
   | .error e =>
     toString e == "[toGotoType] Function types not supported in GOTO translation"
   | .ok _ => false
+
+-------------------------------------------------------------------------------
+
+-- Test: `Re.Loop` with literal bounds translates to CBMC's built-in.
+def E2E_ReLoopLiteralBounds :=
+#strata
+program Core;
+procedure test(s : string) {
+  assert (str.in.re(s, re.loop(re.range("a", "z"), 1, 3)));
+};
+#end
+
+/-- The guards of the `ASSERT` instructions of the first procedure of `p`. -/
+private def assertGuards (p : StrataDDM.Program) : Except Std.Format (List CProverGOTO.Expr) := do
+  let some proc := (translateCore p).decls.findSome? (·.getProc?) | .error "no procedure"
+  let ctx ← procedureToGotoCtx Lambda.TEnv.default proc
+  return ctx.program.instructions.toList.filter (·.type == .ASSERT) |>.map (·.guard)
+
+-- The assertion is `in_regex(test::s, loop(range("a", "z"), 1, 3))`.
+#guard match assertGuards E2E_ReLoopLiteralBounds with
+  | .ok [g] =>
+    match g.id, g.operands with
+    | .functionApplication "cprover_string_in_regex_func", [s, loop] =>
+      s.id == .nullary (.symbol "test::s") &&
+      loop.id == .functionApplication "cprover_regex_loop_func" &&
+      loop.type == .Regex &&
+      (match loop.operands with
+       | [r, lo, hi] =>
+         r.id == .functionApplication "cprover_regex_range_func" &&
+         r.operands.map (·.id) == [.nullary (.constant "a"), .nullary (.constant "z")] &&
+         lo.id == .nullary (.constant "1") && hi.id == .nullary (.constant "3") &&
+         lo.type == .Integer && hi.type == .Integer
+       | _ => false)
+    | _, _ => false
+  | _ => false
 
 -------------------------------------------------------------------------------
 
@@ -451,11 +503,10 @@ spec {
 
 -------------------------------------------------------------------------------
 
--- Test: the GOTO translation refuses a string outside SMT-LIB's alphabet, as the SMT encoder
--- refuses it, rather than emitting an undefined function; a literal in the alphabet still
--- translates. Core's parser refuses a literal at or above 0x30000, so the program writes "ab",
--- and `withOutsideAlphabet` puts `a`, U+E0001, `b` in its place after translation, as other
--- front ends build that string (`$Str.OutsideAlphabet`).
+-- Test: the GOTO translation refuses a string of another carrier, such as the `cpString` of a
+-- string outside SMT-LIB's alphabet, and the validity predicates of strings, as the SMT encoder
+-- refuses them, rather than emitting an opaque struct or an undefined function; a literal in
+-- the alphabet still translates.
 def E2E_InAlphabet :=
 #strata
 program Core;
@@ -466,10 +517,31 @@ procedure test() {
 };
 #end
 
+def E2E_CpString :=
+#strata
+program Core;
+procedure test() {
+  var x : cpString;
+  x := cp"a\u{e0001}b";
+  assert (x == x);
+};
+#end
+
+def E2E_Predicate :=
+#strata
+program Core;
+procedure test(s : string) {
+  assume (str.ascii(s));
+  assert (str.latin1(s));
+};
+#end
+
 -- The type-inferred translation `transformToGoto`, which `getGotoJson` runs.
-#guard match CoreToGOTO.transformToGoto
-    (Core.Tests.withOutsideAlphabet (translateCore E2E_InAlphabet)) with
-  | .error e => (toString e).contains "0x30000"
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_CpString) with
+  | .error e => (toString e).contains "cpString"
+  | .ok _ => false
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_Predicate) with
+  | .error e => (toString e).contains "Str.Ascii"
   | .ok _ => false
 -- A string with a lone surrogate, which a Core literal spells as `\u{d800}`, has no CBMC string
 -- constant, and is refused rather than sent as the spelling of its literal.

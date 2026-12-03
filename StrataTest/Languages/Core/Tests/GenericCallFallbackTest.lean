@@ -36,7 +36,7 @@ private def mkApp (fn arg : Core.Expression.Expr) : Core.Expression.Expr :=
   LExpr.app testLoc fn arg
 
 private def mkStrConst (s : String) : Core.Expression.Expr :=
-  LExpr.const testLoc (.strConst (Strata.SmtStr.ofString! s))
+  LExpr.const testLoc (.strConst .smt (Strata.SmtStr.ofString! s))
 
 private def mkCall1 (opName : String) (a : Core.Expression.Expr) : Core.Expression.Expr :=
   mkApp (mkOp opName) a

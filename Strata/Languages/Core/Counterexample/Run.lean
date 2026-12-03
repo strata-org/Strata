@@ -244,17 +244,30 @@ where
   targetWalk π (loopVCFire id f) f cex
 
 /-- **Firing of a point check**: the configuration is about to execute a statement with
-    the check's metadata, and the check's expression evaluates to false in its store. -/
+    the check's metadata and constructor (`PointCheckId.kind`), and the check's expression
+    evaluates to false in its store. -/
 @[expose] def pointFires (id : PointCheckId) (f : Nat) (c : IConfig Expression Command) : Bool :=
   match IConfig.focus c with
-  | some (s, env, _) => decide (s.getMetaData = id.stmtMd) && evalsFalse f env id.expr
+  | some (s, env, _) =>
+    decide (s.getMetaData = id.stmtMd) && id.kind.all (· == stmtKind s) && evalsFalse f env id.expr
   | none => false
 
+/-- Whether a point check `id` may fire at the configuration `c`, given the open loop iterations
+    `opens`: at a loop head, exactly when the head is reached again (`findReentry`) for a check
+    at the end of the loop's body (`PointCheckId.reentry`), and at its first arrival otherwise;
+    at any other statement, unless the check belongs at a re-entry. -/
+@[expose] def pointArrives (id : PointCheckId) (opens : List OpenIter)
+    (c : IConfig Expression Command) : Bool :=
+  match IConfig.focus c with
+  | some (.loop _ _ _ _ md, _, e) => (findReentry opens md e).isSome == id.reentry
+  | _ => !id.reentry
+
 /-- **The point-check decision procedure**: the target walk watching the point check `id`
-    before every statement. -/
+    before every statement, at the arrivals it belongs at (`pointArrives`). -/
 @[expose] def pointRun (π : String → Option Procedure) (id : PointCheckId) (f : Nat)
     (cex : CexA Expression Command) : Bool :=
-  targetWalk π { pre := fun _ c => pointFires id f c, post := fun _ _ => false } f cex
+  targetWalk π { pre := fun opens c => pointFires id f c && pointArrives id opens c,
+                 post := fun _ _ => false } f cex
 
 /-! ## Claim validity over targets -/
 

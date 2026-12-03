@@ -127,7 +127,7 @@ theorem witness_contract (ss : Core.Statements)
       [Imperative.Stmt.block "" ss #[]] ρ₀ trace ρ') :
     Imperative.Trace.AssertionsValid Core.Expression
       (Core.Logic.DenoteBasedInterp (axiomAST.factoryBeforeProcedure "Witness"))
-      (trace ++ Core.Specification.postconditionEvents witnessProc ρ') :=
+      (trace ++ Core.Specification.postconditionAsserts witnessProc ρ') :=
   Core.Specification.contract_of_contractTriple witness_meets_contract witnessProc ss
     (by native_decide) hbody (by native_decide) ρ₀ ρ' trace hentry hrun
 

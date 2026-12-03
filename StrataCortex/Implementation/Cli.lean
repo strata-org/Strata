@@ -176,14 +176,29 @@ def cortexInterpretBinaryCommand : Command where
     let ionBytes ← (← IO.getStdin).readBinToEnd
     runInterpret ionBytes pflags
 
+/-- The `--heap-encoding` flag of `cortexToCore`: `mono` (the default) or `per-field`. -/
+def heapEncodingFlag : Flag :=
+  { name := "heap-encoding",
+    help := "How the heap is lowered to Core: `mono` (the default: one map of boxed values) or \
+             `per-field` (one typed map per field).",
+    takesArg := .arg "encoding" }
+
+def parseHeapRoute (pflags : ParsedFlags) : IO HeapRoute :=
+  match pflags.getString "heap-encoding" with
+  | none | some "mono" => pure .monolithic
+  | some "per-field" => pure .perField
+  | some other => exitFailure s!"unknown heap encoding '{other}': expected `mono` or `per-field`"
+
 def cortexToCoreCommand : Command where
   name := "cortexToCore"
   args := [ "file" ]
+  flags := [heapEncodingFlag]
   help := "Translate a Laurel source file to Core through the Cortex pipeline, print it and \
            type-check it. Procedure bodies are Core CFG bodies. Exit with an error on a type error."
-  callback := fun v _ => do
+  callback := fun v pflags => do
+    let route ← parseHeapRoute pflags
     let laurelProgram ← Strata.readLaurelTextFile v[0]
-    let (coreProgramOption, errors) := Cortex.translate {} laurelProgram
+    let (coreProgramOption, errors) := Cortex.translate {} laurelProgram (route := route)
     if !errors.isEmpty then
       IO.println s!"Core translation errors: {errors.map (·.message)}"
     match coreProgramOption with
@@ -215,12 +230,24 @@ def cortexWireCheckBinaryCommand : Command where
     | .ok () => IO.println "Core type checking succeeded."
     | .error e => exitFailure e
 
+def cortexWireTypeCheckBinaryCommand : Command where
+  name := "cortexWireTypeCheckBinary"
+  args := []
+  help := "Check a Cortex program in the Cortex wire format, read as Ion from stdin, without \
+           running it or translating it to Core: lower it as the Cortex interpreter does and \
+           type-check the Cortex program. Exit with an error naming the step that rejected it."
+  callback := fun _ _ => do
+    let program ← readWireProgram (← (← IO.getStdin).readBinToEnd)
+    match Cortex.typeCheckWire program with
+    | .ok () => IO.println "Cortex type checking succeeded."
+    | .error e => exitFailure e
+
 def cortexFrontend : CliFrontend where
   dialects := []
   group := fun _ =>
     { name := "Cortex"
       commands := [cortexInterpretBinaryCommand, cortexToCoreCommand, cortexWireInterpretBinaryCommand,
-                   cortexWireCheckBinaryCommand] }
+                   cortexWireCheckBinaryCommand, cortexWireTypeCheckBinaryCommand] }
 
 end
 

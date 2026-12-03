@@ -52,9 +52,14 @@ def verifyOptionsFlags : List Flag := [
   { name := "verbose", help := "Enable verbose output." },
   { name := "quiet", help := "Suppress warnings on stderr." },
   { name := "profile", help := "Print elapsed time for each pipeline step." },
-  { name := "sarif", help := "Write results as SARIF to <file>.sarif." },
+  { name := "sarif", help := "Write results as SARIF to <file>.sarif. Counterexamples are lifted to the source program, and their SARIF properties written, only with --cel-mode advisory or gating." },
   { name := "solver",
-    help := s!"SMT solver executable (default: {Core.defaultSolver}).",
+    help := s!"SMT solver executable (default: {Core.defaultSolver}). A solver given by path "
+      ++ "gets no time limit (--solver-timeout does not apply) and no solver-specific flags, "
+      ++ "except --produce-models for a cvc5 given by path, which under --incremental also "
+      ++ "gets the flags that run it on a live session. A z3 given by path does not run under "
+      ++ "--incremental, which starts it without the flag that makes it read its input, so "
+      ++ "--incremental needs z3 given by name.",
     takesArg := .arg "name" },
   { name := "solver-timeout",
     help := "Solver timeout in seconds (default: 10).",
@@ -108,7 +113,9 @@ def verifyOptionsFlags : List Flag := [
       functions its clauses call) is checked: 'lemmas' (default: one lemma per check, under \
       the clauses before it) or 'procedure' (one procedure per contract that assumes the \
       clauses in order and asserts each check before its clause, so each clause is written \
-      once). The checks, their names and their verdicts are the same. 'procedure' applies to \
+      once). The checks and their names are the same, and so are their verdicts, except that \
+      under counterexample lifting a failing check of the contract's procedure is not \
+      confirmed ('gating' reports it unknown). 'procedure' applies to \
       deductive checking below the full check level; other check modes and the full level use \
       'lemmas', since there a contract whose clauses contradict each other would get other \
       verdicts.",
@@ -147,7 +154,8 @@ def verifyOptionsFlags : List Flag := [
       ++ "or weakest preconditions; these accept CFG bodies, and are not yet proved sound), or "
       ++ "'symexec[:MODE]' (symbolic execution by the path explorer, in place of the legacy "
       ++ "evaluator). MODE says when to merge the two branches of an if where they meet: "
-      ++ "'merged' (the default: merge at every join), 'per-path' (no merging, up to "
+      ++ "'merged' (the default: merge at every join where the two paths can be merged; "
+      ++ "elsewhere they stay separate), 'per-path' (no merging, up to "
       ++ "10,000 paths), or 'merge-above:N' (merge whenever more than N paths would exist; a "
       ++ "join whose branches cannot be merged keeps them apart, so N is not a hard bound). "
       ++ "In every mode, if a procedure cannot be fully explored (for example more than 10,000 "
@@ -155,6 +163,51 @@ def verifyOptionsFlags : List Flag := [
       ++ "naming the procedure and the reason, and no results are reported. Given more than "
       ++ "once, the last --vcgen counts.",
     takesArg := .arg "symbolic|wp|usp|uwp|symexec[:per-path|merged|merge-above:N]" },
+  { name := "cel-mode",
+    help := s!"Counterexample-lifting verdict mode: {Core.CELMode.options}. "
+      ++ "Default: 'advisory', except that a run writing SARIF (--sarif, --output-format sarif) "
+      ++ "lifts only when this flag is given, and is otherwise 'off'. "
+      ++ "'gating' cannot be used with --vcgen symexec, usp or uwp, and cannot report a Python "
+      ++ "failure as a failure: the Python front end over-approximates and rejects every model, "
+      ++ "so its results stay unknown in every mode. 'gating' also reports as unknown every "
+      ++ "failure of a Laurel program that has a deterministic hole (<?>), a loop condition with "
+      ++ "an effect, or an exit, goto or return inside an expression, which the translation to "
+      ++ "Core does not keep. Under --vcgen symbolic as under wp, the "
+      ++ "counterexample of a false lemma or of a failing termination check is replayed on the "
+      ++ "lemma's obligation, so 'gating' reports such a failure as a failure. Under 'gating', a "
+      ++ "failure is reported as unknown when its replay reads a map from the counterexample, "
+      ++ "or declares a local of a map type the counterexample leaves out; and when its "
+      ++ "condition has a quantifier. It is also reported as unknown when an earlier "
+      ++ "int.div, int.mod or datatype selector is applied to an input the counterexample "
+      ++ "leaves out; when the replay reads a declared constant or a function without a body; "
+      ++ "when it needs a value the counterexample leaves out whose type is a declared type "
+      ++ "(with or without parameters), a Sequence or a function type; when it needs real "
+      ++ "arithmetic; and, under --vcgen symbolic, when the failure follows a choice in a "
+      ++ "branch the counterexample does not take. Under 'gating', a failure whose solver query "
+      ++ "contains an axiom or distinct fact (those declared before its procedure or lemma) is "
+      ++ "reported unknown unless the counterexample satisfies every such fact; the facts of a "
+      ++ "front end's prelude count like the user's, and a fact declared later does not count. "
+      ++ "Under 'gating', a failure is reported unknown when a recursive function declared "
+      ++ "before its procedure or lemma has a precondition or is not proved terminating by the "
+      ++ "run, whether or not its solver query includes that function; a recursive function "
+      ++ "declared later does not count, and a termination check of a function counts those "
+      ++ "declared before that function's block. A cover reported unreachable is still a "
+      ++ "failure. A "
+      ++ "termination lemma removed by --procedures, or not run under --stop-on-first-error, "
+      ++ "counts as not proved. "
+      ++ "The model printed for a failure, and in its SARIF message, is the solver's model of "
+      ++ "the verification condition, not the run the replay confirmed; for a check in a loop "
+      ++ "it can be a state no run reaches. One model gives one path, so whether 'gating' "
+      ++ "confirms a failure depends on which failing path the solver's model takes. 'gating' "
+      ++ "lifts reached covers as it lifts failures: a reached cover whose lift does not "
+      ++ "confirm it is reported unknown, for the reasons above. 'gating' replays each failing "
+      ++ "result's and each reached cover's counterexample, which adds that replay's time to "
+      ++ "the run: each lift redoes per-procedure work, so the lift time grows with the number "
+      ++ "of failures and reached covers times the procedure's size (600 failing assertions in "
+      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off'), and may add "
+      ++ "one bounded solver call per failure or reached cover the replay reaches but cannot "
+      ++ "confirm against the axioms and distinct facts declared before its check.",
+    takesArg := .arg "off|advisory|gating" },
   { name := "parallel",
     help := "Number of parallel solver workers (default: 1, sequential).",
     takesArg := .arg "N" },
@@ -213,7 +266,9 @@ def keepAllFilesBaseName : Option String → String
     `--vcgen symexec:merge-above:N` sets, and for a pipeline with neither phase (such as the
     default order of `--vcgen wp`, whose WP and SSA phases keep no paths); `--vcgen symexec`
     selects how the symbolic execution phase merges, so an explicit pipeline without one never
-    reads it.
+    reads it; `--cel-mode gating` is refused for a pipeline that runs symbolic execution or
+    passive VC generation, which have no proved counterexample back-link
+    (`Core.VerifyOptions.celGatingIssue?`).
     `--path-cap none` sets no cap, so it is accepted. `phases` is the pipeline the run executes,
     `none` for the default order of `opts`, which runs symbolic evaluation exactly when
     `opts.vcgen` is `.symbolic`, and symbolic execution exactly when `opts.vcgen` is
@@ -250,6 +305,7 @@ def vcgenFlagIssues (opts : Core.VerifyOptions)
          place of --phases. To bound the paths of symbolic execution instead, name it \
          {Core.symExecPipelinePhase.phase.name}:merge-above:N in --phases."]
   else [])
+  ++ (opts.celGatingIssue? phases).toList
   ++ (if symExecSet && !runsSymExec then
     ["--vcgen symexec applies only to a pipeline that runs symbolic execution, such as the \
       default order of --vcgen symexec: it selects how symbolic execution merges paths, and the \
@@ -385,6 +441,16 @@ def parseVerifyOptions (pflags : ParsedFlags)
   let vcgen ← match parseVCGenFlag (pflags.getString "vcgen") base.vcgen with
     | .ok r => pure r
     | .error msg => exitFailure msg
+  -- A run that writes SARIF lifts counterexamples only when `--cel-mode` or `base` names a
+  -- mode (`Core.VerifyOptions.celModeFor`); `--output-format sarif` does not set `outputSarif`,
+  -- so the mode is fixed here.
+  let writesSarif := pflags.getBool "sarif" || base.outputSarif
+    || pflags.getString "output-format" == some "sarif"
+  let celMode ← match pflags.getString "cel-mode" with
+    | .none => pure <| if writesSarif then some (base.celModeFor true) else base.celMode
+    | .some s => match Core.CELMode.ofString? s with
+      | .some m => pure (some m)
+      | .none => exitFailure s!"Invalid cel-mode: '{s}'. Must be {Core.CELMode.options}."
   let parallelWorkers ← match pflags.getString "parallel" with
     | .none => pure base.parallelWorkers
     | .some s => match s.toNat? with
@@ -503,6 +569,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
     vcDirectory,
     pathCap,
     vcgen,
+    celMode,
     parallelWorkers,
     minSessions,
     splitByNode,

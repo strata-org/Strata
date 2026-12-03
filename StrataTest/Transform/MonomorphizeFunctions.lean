@@ -460,13 +460,13 @@ info: program Core;
 function |$__mono#g#int#int| (x : int, y : int) : int {
   y
 }
-function |$__mono#g#string#int| (x : string, y : int) : int {
+function |$__mono#g#string#int| (x : smtString, y : int) : int {
   y
 }
 function |$__mono#g#int#bool| (x : int, y : bool) : bool {
   y
 }
-function |$__mono#g#string#bool| (x : string, y : bool) : bool {
+function |$__mono#g#string#bool| (x : smtString, y : bool) : bool {
   y
 }
 function |$__mono#f#int| (x : int) : int {
@@ -589,17 +589,17 @@ info: program Core;
 function |$__mono#ignore#int#int| (x : int, y : int) : int {
   y
 }
-function |$__mono#ignore#string#int| (x : string, y : int) : int {
+function |$__mono#ignore#string#int| (x : smtString, y : int) : int {
   y
 }
-function |$__mono#ignore#int#string| (x : int, y : string) : string {
+function |$__mono#ignore#int#string| (x : int, y : smtString) : smtString {
   y
 }
 rec function |$__mono#f#int| (x : int) : int
 {
   |$__mono#ignore#int#int|(|$__mono#g#int|(0), x)
 }
-function |$__mono#f#string| (x : string) : string
+function |$__mono#f#string| (x : smtString) : smtString
 {
   |$__mono#ignore#int#string|(|$__mono#g#int|(0), x)
 }
@@ -660,17 +660,17 @@ info: program Core;
 function |$__mono#ignore#int#int| (x : int, y : int) : int {
   y
 }
-function |$__mono#ignore#string#int| (x : string, y : int) : int {
+function |$__mono#ignore#string#int| (x : smtString, y : int) : int {
   y
 }
-function |$__mono#ignore#int#string| (x : int, y : string) : string {
+function |$__mono#ignore#int#string| (x : int, y : smtString) : smtString {
   y
 }
 rec function |$__mono#f#int| (x : int) : int
 {
   |$__mono#ignore#int#int|(|$__mono#g#int|(0), x)
 }
-function |$__mono#f#string| (x : string) : string
+function |$__mono#f#string| (x : smtString) : smtString
 {
   |$__mono#ignore#int#string|(|$__mono#g#int|(0), x)
 }
@@ -726,17 +726,17 @@ info: program Core;
 function |$__mono#fst#int#int| (x : int, y : int) : int {
   x
 }
-function |$__mono#fst#int#string| (x : int, y : string) : int {
+function |$__mono#fst#int#string| (x : int, y : smtString) : int {
   x
 }
-function |$__mono#fst#string#int| (x : string, y : int) : string {
+function |$__mono#fst#string#int| (x : smtString, y : int) : smtString {
   x
 }
 rec function |$__mono#f#int| (x : int) : int
 {
   |$__mono#fst#int#int|(x, |$__mono#g#int#bool|(0, true))
 }
-function |$__mono#f#string| (x : string) : string
+function |$__mono#f#string| (x : smtString) : smtString
 {
   |$__mono#fst#string#int|(x, |$__mono#g#int#bool|(0, true))
 }

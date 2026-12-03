@@ -171,6 +171,22 @@ def CFG.stripDetMetaData (cfg : CFG Label (DetBlock Label Cmd P)) :
   | .condGoto _ lt lf _ => if lt == lf then [lt] else [lt, lf]
   | .finish _ => []
 
+/-- The transfer `tr` with `fe` applied to the guard of a conditional jump; `finish` has no guard
+    and is unchanged. -/
+@[expose] def DetTransferCmd.mapGuard (fe : P.Expr → P.Expr) :
+    DetTransferCmd Label P → DetTransferCmd Label P
+  | .condGoto p lt lf md => .condGoto (fe p) lt lf md
+  | .finish md => .finish md
+
+/-- Mapping the guard of a conditional jump applies `fe` to the guard. -/
+@[simp] theorem DetTransferCmd.mapGuard_condGoto (fe : P.Expr → P.Expr) (p : P.Expr)
+    (lt lf : Label) (md : MetaData P) :
+    (DetTransferCmd.condGoto p lt lf md).mapGuard fe = .condGoto (fe p) lt lf md := rfl
+
+/-- Mapping the guard of `finish` leaves it unchanged. -/
+@[simp] theorem DetTransferCmd.mapGuard_finish (fe : P.Expr → P.Expr) (md : MetaData P) :
+    (DetTransferCmd.finish md : DetTransferCmd Label P).mapGuard fe = .finish md := rfl
+
 /-- Free variables of a transfer command's guard. -/
 @[expose] def DetTransferCmd.guardFvars [HasFvars P] : DetTransferCmd Label P → List P.Ident
   | .condGoto p _ _ _ => HasFvars.getFvars p

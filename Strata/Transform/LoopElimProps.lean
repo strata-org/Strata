@@ -737,13 +737,16 @@ public section
 (`Stmt.loopPassive`) over its unchanged body, and nothing else, so a pass of
 `runStmtsRec removeLoop` eliminates some loops of a list, and a pass of `runProgram removeLoop`
 some loops of every procedure body (`runProgram_removeLoop`): those it visits, which have
-not been visited by an earlier pass. -/
+not been visited by an earlier pass. Each holds whichever loop numbers `taken` the pass
+avoids. -/
+
+variable {taken : Std.HashSet String}
 
 /-- What `removeLoop` returns on a statement `s`: for a loop without invariants and measure
     whose body exits to no label starting with `Core.loopElimPrefix`, its passive encoding over
     its unchanged body, numbered by some `n`; nothing when `s` is not a loop. -/
 private theorem removeLoop_post (s : Statement) :
-    Transform.Post (removeLoop s) fun
+    Transform.Post (removeLoop taken s) fun
       | some ss => ∃ g bss md n, s = .loop g none [] bss md ∧
           (∀ l ∈ Block.labels bss, l.startsWith loopElimPrefix = Bool.false) ∧
           ss = [Stmt.loopPassive n g (Block.carriedVars bss) bss md]
@@ -781,7 +784,7 @@ private def PassPost (ss : List Statement) (r : Bool × List Statement) : Prop :
     loops (`BlockRelPartial`), lowering their number when it reports a change; it reports no
     change only on a list without loops. -/
 private theorem runStmtsRec_removeLoop_aux : ∀ (fuel : Nat) (ss : List Statement),
-    sizeOf ss < fuel → Transform.Post (Transform.runStmtsRec removeLoop ss) (PassPost ss)
+    sizeOf ss < fuel → Transform.Post (Transform.runStmtsRec (removeLoop taken) ss) (PassPost ss)
   | 0, _, h => absurd h (Nat.not_lt_zero _)
   | _ + 1, [], _ => by
     rw [Transform.runStmtsRec_eq]
@@ -841,7 +844,7 @@ private theorem runStmtsRec_removeLoop_aux : ∀ (fuel : Nat) (ss : List Stateme
     lowering their number when it reports a change; it reports no change only on a list without
     loops. -/
 private theorem runStmtsRec_removeLoop (ss : List Statement) :
-    Transform.Post (Transform.runStmtsRec removeLoop ss) (PassPost ss) :=
+    Transform.Post (Transform.runStmtsRec (removeLoop taken) ss) (PassPost ss) :=
   runStmtsRec_removeLoop_aux _ ss (Nat.lt_succ_self _)
 
 /-- `d'` is `d` with its procedure body, when it is a structured body `ss`, replaced by a list
@@ -1004,7 +1007,7 @@ private theorem rel₂_declStep {ds₀ ds : List Decl} {rs : List (Bool × Decl)
     reports a change and without loops when it reports none. -/
 theorem runProgram_removeLoop {p q : Program}
     (hq : List.Rel₂ (DeclBodyRel BlockRelPartial) p.decls q.decls) :
-    Transform.Post (Transform.runProgram removeLoop q (cfgCmd := some fun _ => pure none))
+    Transform.Post (Transform.runProgram (removeLoop taken) q (cfgCmd := some fun _ => pure none))
       fun r => List.Rel₂ (DeclBodyRel BlockRelPartial) p.decls r.2.decls ∧
         (r.1 = Bool.true → numLoops r.2 < numLoops q) ∧
         (r.1 = Bool.false → numLoops r.2 = 0) :=
@@ -1048,7 +1051,7 @@ theorem declBodyRel_blockRel {p p' : Program}
     the outermost loops it has not eliminated yet, so after at most `Core.numLoops p + 1`
     passes, the bound `Core.loopElim` iterates to, no loop is left. -/
 theorem loopElim_blockRel {p p' : Program} {c : Bool} {σ σ' : Transform.CoreTransformState}
-    (h : loopElim p σ = (.ok (c, p'), σ')) :
+    (h : loopElim p taken σ = (.ok (c, p'), σ')) :
     List.Rel₂ (fun d d' => match d with
       | .proc proc md => match proc.body with
         | .structured ss o =>
@@ -1065,7 +1068,7 @@ theorem loopElim_blockRel {p p' : Program} {c : Bool} {σ σ' : Transform.CoreTr
 /-- When `Core.loopElim p` succeeds with `p'`, a procedure of `p` with a structured body `ss` has,
     at its position in `p'`, a body `ss'` that is `ss` with its loops eliminated. -/
 theorem loopElim_body_blockRel {p p' : Program} {c : Bool}
-    {σ σ' : Transform.CoreTransformState} (h : loopElim p σ = (.ok (c, p'), σ'))
+    {σ σ' : Transform.CoreTransformState} (h : loopElim p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧

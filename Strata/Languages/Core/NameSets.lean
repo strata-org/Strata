@@ -385,6 +385,14 @@ end Program.InternalNames
   -- The traversal adds internal names only; the filter states it where proofs can read it.
   (p.decls.foldl Program.InternalNames.decl {}).toList.filter Strata.Name.isInternal
 
+/-- The names a pass that names things with `pfx` avoids in `p`: when `avoid`, the internal
+    names of `p` that start with `pfx`, type parameters and type variables included; otherwise
+    none, for a pass that knows no name of `p` starts with `pfx` (`Transform.withClaimedPrefixes`),
+    which then skips collecting the program's names. -/
+@[expose] def Program.takenWithPrefix (avoid : Bool) (p : Program) (pfx : String) :
+    Std.HashSet String :=
+  if avoid then namesWithPrefix p.internalNames pfx else {}
+
 /-- The prefixes of the internal names of `p` (`Strata.Name.internalPrefixOf`), each once. -/
 @[expose] def Program.collectIdentPrefixes (p : Program) : List String :=
   (p.internalNames.foldl (init := ({} : Std.HashSet String))

@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Env
+public import Strata.Languages.Core.SeparationSpec
 public import Strata.Languages.Core.DDMTransform.FracLit
 open StrataDDM
 
@@ -141,25 +142,33 @@ def translateStr (arg : Arg) : TransM String := do
     | TransM.error s!"translateStr expects string lit"
   return s
 
-/-- The SMT-LIB string of a Core string literal: an `Init.UStr` literal without prefix, whose
-    elements the parser has already checked to be below `0x30000`. Core has no type for prefixed
-    literals (`cp"…"`, `u8"…"`, `u16"…"`, `u32"…"`), so one is an error. An `Init.Str` argument
-    (`strlit` in Ion) is read as the string of its code points. -/
-def translateSmtStr (arg : Arg) : TransM Strata.SmtStr := do
+/-- The string constant of a Core string literal: an `Init.UStr` literal, unprefixed for an SMT-LIB
+    string (whose elements the parser has already checked to be below `0x30000`) and prefixed with
+    `cp`, `u16`, `u8` or `u32` for the strings of the other carriers. An `Init.Str` argument, the
+    form of Ion files written before `Init.UStr`, is read as the SMT-LIB string of its code
+    points. An element outside its carrier, which only an Ion file can give, is an error. -/
+def translateStrLit (arg : Arg) : TransM LConst := do
   let outside := "string literal has a code point outside SMT-LIB's string alphabet (0x0-0x2FFFF)"
+  let ofList (c : Strata.Str.Carrier) (elems : Array Nat) : TransM LConst :=
+    match Strata.Str.StrOf.ofList? c elems.toList with
+    | some s => return .strConst c s
+    | none =>
+      if c = .smt then TransM.recordError outside (.strConst .smt Strata.SmtStr.empty)
+      else TransM.recordError s!"string literal has an element outside its carrier \
+        ({Lambda.strTyName c})" (.strConst c (Strata.Str.StrOf.empty c))
   match arg with
-  | .ustrlit _ .smt elems =>
-    match Strata.SmtStr.ofList? elems.toList with
-    | some s => return s
-    | none => TransM.recordError outside Strata.SmtStr.empty
-  | .ustrlit _ kind _ =>
-    TransM.recordError s!"Core string literals take no prefix: {kind.litPrefix}\"…\" literals \
-      are not supported" Strata.SmtStr.empty
+  | .ustrlit _ .smt elems => ofList .smt elems
+  | .ustrlit _ .cp elems => ofList .codePoints elems
+  | .ustrlit _ .u16 elems => ofList .units elems
+  | .ustrlit _ .u8 elems => ofList .bytes elems
+  | .ustrlit _ .u32 elems => ofList .units32 elems
   | .strlit _ s =>
     match Strata.SmtStr.ofString? s with
-    | some v => return v
-    | none => TransM.recordError outside Strata.SmtStr.empty
-  | _ => TransM.error s!"translateSmtStr expects a string literal"
+    | some v => return .strConst .smt v
+    | none => TransM.recordError outside (.strConst .smt Strata.SmtStr.empty)
+  | _ =>
+    haveI : Inhabited LConst := ⟨.strConst .smt Strata.SmtStr.empty⟩
+    TransM.error s!"translateStrLit expects a string literal"
 
 def translateReal (arg : Arg) : TransM Decimal := do
   let .decimal _ d := arg
@@ -231,12 +240,20 @@ def translateMetadataAnnEntry
     TransM (Imperative.MetaDataElem Core.Expression) := do
   let .op op := arg
     | TransM.error s!"translateMetadataAnnEntry expected op {repr arg}"
+  -- The marks only Lean code sets (`Core.reservedMetaDataKeys`) are not annotations: one is
+  -- reported as an error, and the translation carries no mark (the default element).
+  let reserved (key : String) : TransM Bool :=
+    if Core.reservedMetaDataKeys.contains key then
+      TransM.recordError s!"annotation `{key}` is reserved: only Strata sets it" true
+    else pure false
   match op.name, op.args with
   | q`Core.mdAnnFlag, #[keyArg] =>
     let key ← translateMetadataAnnKey keyArg
+    if ← reserved key then return default
     return { fld := .label key, value := .switch true }
   | q`Core.mdAnnKV, #[keyArg, valArg] =>
     let key ← translateMetadataAnnKey keyArg
+    if ← reserved key then return default
     let .op valOp := valArg
       | TransM.error s!"translateMetadataAnnEntry: expected op for value {repr valArg}"
     match valOp.name, valOp.args with
@@ -450,6 +467,8 @@ partial def translateLMonoTy (bindings : TransBindings) (arg : Arg) :
       TransM.recordError s!"bitvector width marker used outside `bv`: {repr tp}" (.bitvec 8)
   | .ident _ q`Core.bv argst =>
       TransM.recordError s!"`bv` expects a width marker `W1 … W128`, got {repr argst}" (.bitvec 8)
+  -- `smtString` is SMT-LIB's string type, which Core calls `string`.
+  | .ident _ q`Core.smtString #[] => pure .string
   | .ident _ i argst =>
       let argst' ← translateLMonoTys bindings (argst.map ArgF.type)
       pure <| (.tcons i.name argst'.toList.reverse)
@@ -1021,6 +1040,109 @@ private def translateFnTable : Std.HashMap QualifiedIdent Core.Expression.Expr :
   (q`Core.str_from_code, Core.strFromCodeOp),
   (q`Core.str_from_int, Core.strFromIntOp),
   (q`Core.str_to_int, Core.strToIntOp),
+  -- the string operations of the other carriers (`StrOpSpecs` in `Factory.lean`)
+  (q`Core.cpstr_len, Core.cpStrLengthOp),
+  (q`Core.cpstr_concat, Core.cpStrConcatOp),
+  (q`Core.cpstr_substr, Core.cpStrSubstrOp),
+  (q`Core.cpstr_at, Core.cpStrAtOp),
+  (q`Core.cpstr_indexof, Core.cpStrIndexOfOp),
+  (q`Core.cpstr_contains, Core.cpStrContainsOp),
+  (q`Core.cpstr_prefixof, Core.cpStrPrefixOfOp),
+  (q`Core.cpstr_suffixof, Core.cpStrSuffixOfOp),
+  (q`Core.cpstr_replace, Core.cpStrReplaceOp),
+  (q`Core.cpstr_lt, Core.cpStrLtOp),
+  (q`Core.cpstr_le, Core.cpStrLeOp),
+  (q`Core.cpstr_to_code, Core.cpStrToCodeOp),
+  (q`Core.cpstr_from_code, Core.cpStrFromCodeOp),
+  (q`Core.cpstr_to_int, Core.cpStrToIntOp),
+  (q`Core.cpstr_from_int, Core.cpStrFromIntOp),
+  (q`Core.u16str_len, Core.u16StrLengthOp),
+  (q`Core.u16str_concat, Core.u16StrConcatOp),
+  (q`Core.u16str_substr, Core.u16StrSubstrOp),
+  (q`Core.u16str_at, Core.u16StrAtOp),
+  (q`Core.u16str_indexof, Core.u16StrIndexOfOp),
+  (q`Core.u16str_contains, Core.u16StrContainsOp),
+  (q`Core.u16str_prefixof, Core.u16StrPrefixOfOp),
+  (q`Core.u16str_suffixof, Core.u16StrSuffixOfOp),
+  (q`Core.u16str_replace, Core.u16StrReplaceOp),
+  (q`Core.u16str_lt, Core.u16StrLtOp),
+  (q`Core.u16str_le, Core.u16StrLeOp),
+  (q`Core.u16str_to_code, Core.u16StrToCodeOp),
+  (q`Core.u16str_from_code, Core.u16StrFromCodeOp),
+  (q`Core.u16str_to_int, Core.u16StrToIntOp),
+  (q`Core.u16str_from_int, Core.u16StrFromIntOp),
+  (q`Core.u8str_len, Core.u8StrLengthOp),
+  (q`Core.u8str_concat, Core.u8StrConcatOp),
+  (q`Core.u8str_substr, Core.u8StrSubstrOp),
+  (q`Core.u8str_at, Core.u8StrAtOp),
+  (q`Core.u8str_indexof, Core.u8StrIndexOfOp),
+  (q`Core.u8str_contains, Core.u8StrContainsOp),
+  (q`Core.u8str_prefixof, Core.u8StrPrefixOfOp),
+  (q`Core.u8str_suffixof, Core.u8StrSuffixOfOp),
+  (q`Core.u8str_replace, Core.u8StrReplaceOp),
+  (q`Core.u8str_lt, Core.u8StrLtOp),
+  (q`Core.u8str_le, Core.u8StrLeOp),
+  (q`Core.u8str_to_code, Core.u8StrToCodeOp),
+  (q`Core.u8str_from_code, Core.u8StrFromCodeOp),
+  (q`Core.u8str_to_int, Core.u8StrToIntOp),
+  (q`Core.u8str_from_int, Core.u8StrFromIntOp),
+  (q`Core.u32str_len, Core.u32StrLengthOp),
+  (q`Core.u32str_concat, Core.u32StrConcatOp),
+  (q`Core.u32str_substr, Core.u32StrSubstrOp),
+  (q`Core.u32str_at, Core.u32StrAtOp),
+  (q`Core.u32str_indexof, Core.u32StrIndexOfOp),
+  (q`Core.u32str_contains, Core.u32StrContainsOp),
+  (q`Core.u32str_prefixof, Core.u32StrPrefixOfOp),
+  (q`Core.u32str_suffixof, Core.u32StrSuffixOfOp),
+  (q`Core.u32str_replace, Core.u32StrReplaceOp),
+  (q`Core.u32str_lt, Core.u32StrLtOp),
+  (q`Core.u32str_le, Core.u32StrLeOp),
+  (q`Core.u32str_to_code, Core.u32StrToCodeOp),
+  (q`Core.u32str_from_code, Core.u32StrFromCodeOp),
+  (q`Core.u32str_to_int, Core.u32StrToIntOp),
+  (q`Core.u32str_from_int, Core.u32StrFromIntOp),
+  -- the validity predicates and the conversions (`StrExtraSpecs` in `Factory.lean`)
+  (q`Core.str_scalar, Core.strScalarOp),
+  (q`Core.cpstr_scalar, Core.cpStrScalarOp),
+  (q`Core.u32str_scalar, Core.u32StrScalarOp),
+  (q`Core.cpstr_in_smt, Core.cpStrInSmtOp),
+  (q`Core.u32str_in_smt, Core.u32StrInSmtOp),
+  (q`Core.cpstr_esc_only, Core.cpStrEscOnlyOp),
+  (q`Core.str_ascii, Core.strAsciiOp),
+  (q`Core.cpstr_ascii, Core.cpStrAsciiOp),
+  (q`Core.u16str_ascii, Core.u16StrAsciiOp),
+  (q`Core.u8str_ascii, Core.u8StrAsciiOp),
+  (q`Core.u32str_ascii, Core.u32StrAsciiOp),
+  (q`Core.str_latin1, Core.strLatin1Op),
+  (q`Core.cpstr_latin1, Core.cpStrLatin1Op),
+  (q`Core.u16str_latin1, Core.u16StrLatin1Op),
+  (q`Core.u32str_latin1, Core.u32StrLatin1Op),
+  (q`Core.str_no_astral_high, Core.strNoAstralHighOp),
+  (q`Core.cpstr_no_astral_high, Core.cpStrNoAstralHighOp),
+  (q`Core.u16str_no_astral_high, Core.u16StrNoAstralHighOp),
+  (q`Core.str_no_pairing, Core.strNoPairingOp),
+  (q`Core.cpstr_no_pairing, Core.cpStrNoPairingOp),
+  (q`Core.u16str_wf_utf16, Core.u16StrWfUtf16Op),
+  (q`Core.u8str_wf_utf8, Core.u8StrWfUtf8Op),
+  (q`Core.u8str_wf_utf8_pass, Core.u8StrWfUtf8PassOp),
+  (q`Core.u32str_fits_u16, Core.u32StrFitsU16Op),
+  (q`Core.u32str_fits_cp, Core.u32StrFitsCpOp),
+  (q`Core.str_widen_cp, Core.strWidenCpOp),
+  (q`Core.u8str_widen_u16, Core.u8StrWidenU16Op),
+  (q`Core.u16str_widen_u32, Core.u16StrWidenU32Op),
+  (q`Core.cpstr_widen_u32, Core.cpStrWidenU32Op),
+  (q`Core.cpstr_cast_smt, Core.cpStrCastSmtOp),
+  (q`Core.u16str_cast_u8, Core.u16StrCastU8Op),
+  (q`Core.u32str_cast_u16, Core.u32StrCastU16Op),
+  (q`Core.u32str_cast_cp, Core.u32StrCastCpOp),
+  (q`Core.cpstr_encode_utf16, Core.cpStrEncodeUtf16Op),
+  (q`Core.u16str_decode_utf16, Core.u16StrDecodeUtf16Op),
+  (q`Core.cpstr_encode_utf8, Core.cpStrEncodeUtf8Op),
+  (q`Core.cpstr_encode_utf8_pass, Core.cpStrEncodeUtf8PassOp),
+  (q`Core.cpstr_encode_utf8_esc, Core.cpStrEncodeUtf8EscOp),
+  (q`Core.u8str_decode_utf8, Core.u8StrDecodeUtf8Op),
+  (q`Core.u8str_decode_utf8_pass, Core.u8StrDecodeUtf8PassOp),
+  (q`Core.u8str_decode_utf8_esc, Core.u8StrDecodeUtf8EscOp),
   (q`Core.re_all, Core.reAllOp),
   (q`Core.re_allchar, Core.reAllCharOp),
   (q`Core.re_range, Core.reRangeOp),
@@ -1221,7 +1343,7 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
     let n ← translateBitVec 128 xa
     return .bitvecConst (loc m) 128 n
   | .fn m q`Core.strLit, [xa] =>
-    return .const (loc m) (.strConst (← translateSmtStr xa))
+    return .const (loc m) (← translateStrLit xa)
   | .fn m q`Core.realLit, [xa] =>
     let x ← translateReal xa
     return .rationalConst (loc m) (StrataDDM.Decimal.toRat x)
@@ -1307,6 +1429,30 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
     | q`Core.str_from_code
     | q`Core.str_from_int
     | q`Core.str_to_int
+    | q`Core.cpstr_from_code
+    | q`Core.cpstr_from_int
+    | q`Core.u16str_from_code
+    | q`Core.u16str_from_int
+    | q`Core.u8str_from_code
+    | q`Core.u8str_from_int
+    | q`Core.u32str_from_code
+    | q`Core.u32str_from_int
+    | q`Core.str_widen_cp
+    | q`Core.u8str_widen_u16
+    | q`Core.u16str_widen_u32
+    | q`Core.cpstr_widen_u32
+    | q`Core.cpstr_cast_smt
+    | q`Core.u16str_cast_u8
+    | q`Core.u32str_cast_u16
+    | q`Core.u32str_cast_cp
+    | q`Core.cpstr_encode_utf16
+    | q`Core.u16str_decode_utf16
+    | q`Core.cpstr_encode_utf8
+    | q`Core.cpstr_encode_utf8_pass
+    | q`Core.cpstr_encode_utf8_esc
+    | q`Core.u8str_decode_utf8
+    | q`Core.u8str_decode_utf8_pass
+    | q`Core.u8str_decode_utf8_esc
     | q`Core.re_star
     | q`Core.re_plus
     | q`Core.re_comp => do
@@ -1326,7 +1472,10 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn m q`Core.unaryArithBv, [_, fa, xa]
   | .fn m q`Core.unarySafeBv, [_, fa, xa]
   | .fn m q`Core.unaryOverflowBv, [_, fa, xa]
-  | .fn m q`Core.castBv, [_, fa, xa] =>
+  | .fn m q`Core.castBv, [_, fa, xa]
+  -- The string wrappers of the other carriers ignore their string-type slot likewise.
+  | .fn m q`Core.ustrToInt, [_, fa, xa]
+  | .fn m q`Core.ustrPred, [_, fa, xa] =>
     let fn ← translateFn .none (← translateOpGroupName fa)
     let x ← translateExpr p bindings xa
     return locApp (loc m) fn [x]
@@ -1356,12 +1505,18 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn m q`Core.seqSelectOp, [_, fa, xa, ya]
   | .fn m q`Core.seqSliceOp, [_, fa, xa, ya]
   | .fn m q`Core.setElemOp, [_, fa, xa, ya]
-  | .fn m q`Core.setBinOp, [_, fa, xa, ya] =>
+  | .fn m q`Core.setBinOp, [_, fa, xa, ya]
+  | .fn m q`Core.ustrBin, [_, fa, xa, ya]
+  | .fn m q`Core.ustrAt, [_, fa, xa, ya]
+  | .fn m q`Core.ustrBinBool, [_, fa, xa, ya] =>
     let fn ← translateFn .none (← translateOpGroupName fa)
     let x ← translateExpr p bindings xa
     let y ← translateExpr p bindings ya
     return locApp (loc m) fn [x, y]
-  | .fn m q`Core.seqUpdateOp, [_, fa, xa, ya, za] =>
+  | .fn m q`Core.seqUpdateOp, [_, fa, xa, ya, za]
+  | .fn m q`Core.ustrSubstr, [_, fa, xa, ya, za]
+  | .fn m q`Core.ustrIndexOf, [_, fa, xa, ya, za]
+  | .fn m q`Core.ustrTern, [_, fa, xa, ya, za] =>
     let fn ← translateFn .none (← translateOpGroupName fa)
     let x ← translateExpr p bindings xa
     let y ← translateExpr p bindings ya
@@ -1413,6 +1568,27 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
      let fn : LExpr Core.CoreLParams.mono := (Core.coreOpExpr (.map .Const) (.some (LMonoTy.mkArrow vty [Core.mapTy kty vty])))
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [v]
+  | .fn m q`Core.map_split, [_ktp, _vtp, ha, h1a, h2a, da] =>
+     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Split)
+     let h ← translateExpr p bindings ha
+     let h1 ← translateExpr p bindings h1a
+     let h2 ← translateExpr p bindings h2a
+     let d ← translateExpr p bindings da
+     return locApp (loc m) fn [h, h1, h2, d]
+  | .fn m q`Core.map_sepConj, [_ktp, _vtp, ha, p1a, p2a, da] =>
+     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepConj)
+     let h ← translateExpr p bindings ha
+     let p1 ← translateExpr p bindings p1a
+     let p2 ← translateExpr p bindings p2a
+     let d ← translateExpr p bindings da
+     return locApp (loc m) fn [h, p1, p2, d]
+  | .fn m q`Core.map_sepImp, [_ktp, _vtp, ha, p1a, p2a, da] =>
+     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepImp)
+     let h ← translateExpr p bindings ha
+     let p1 ← translateExpr p bindings p1a
+     let p2 ← translateExpr p bindings p2a
+     let d ← translateExpr p bindings da
+     return locApp (loc m) fn [h, p1, p2, d]
   -- Seq operations. The type parameter is implicit in the surface syntax, so
   -- the type argument is left as a placeholder; Core's `resolve` recovers the
   -- element type from the sequence argument.
@@ -1997,11 +2173,13 @@ def translateSpecElem (p : Program) (name : Core.CoreIdent) (count : Nat) (bindi
   | _ =>
     TransM.error s!"translateSpecElem unimplemented for {repr arg}"
 
-partial def translateSpec (p : Program) (name : Core.CoreIdent) (bindings : TransBindings) (arg : Arg) :
-  TransM (ListMap Core.CoreLabel Core.Procedure.Check × ListMap Core.CoreLabel Core.Procedure.Check) := do
-  let sargs ← checkOpArg arg q`Core.spec_mk 1
-  let .seq _ .none args := sargs[0]!
-    | TransM.error s!"Invalid specs {repr sargs[0]!}"
+/-- Translate the clauses of a `spec` block. -/
+partial def translateSpecElts (p : Program) (name : Core.CoreIdent) (bindings : TransBindings)
+    (elts : Arg) :
+    TransM (ListMap Core.CoreLabel Core.Procedure.Check ×
+      ListMap Core.CoreLabel Core.Procedure.Check) := do
+  let .seq _ .none args := elts
+    | TransM.error s!"Invalid specs {repr elts}"
   go 0 args.size args
   where go (count max : Nat) (args : Array Arg) := do
   match (max - count) with
@@ -2011,6 +2189,75 @@ partial def translateSpec (p : Program) (name : Core.CoreIdent) (bindings : Tran
     let (reqs, ens) ← translateSpecElem p name count bindings arg
     let (restreqs, restens) ← go (count + 1) max args
     return (reqs ++ restreqs, ens ++ restens)
+
+/-- Translate a `spec` block. -/
+partial def translateSpec (p : Program) (name : Core.CoreIdent) (bindings : TransBindings)
+    (arg : Arg) :
+    TransM (ListMap Core.CoreLabel Core.Procedure.Check ×
+      ListMap Core.CoreLabel Core.Procedure.Check) := do
+  let sargs ← checkOpArg arg q`Core.spec_mk 1
+  translateSpecElts p name bindings sargs[0]!
+
+/-- Translate a procedure's `spec`. A `spec separation(h)` block, whose clauses read the inout
+    heap `h : Map K (Option C)` as the fragment the procedure owns, is elaborated into the
+    whole-heap contract `Core.SeparationSpec.separationSpec`. It is reported as a translation
+    error, and its clauses kept as an ordinary contract, when `h` is not an inout
+    `Map K (Option C)`, when the program declares no nullary `None()` into `Option`, when a
+    clause is `free`, when a `requires` mentions `old(h)`, or when a `requires` reads an output
+    that is not an input. The whole-heap postcondition reads the requires clauses again, with
+    each inout parameter other than `h` read as its `old` value. An empty block, which says
+    nothing about the heap, is translated to no clause. -/
+partial def translateProcSpec (p : Program) (name : Core.CoreIdent)
+    (sig ret : ListMap Core.CoreIdent LMonoTy) (bindings : TransBindings) (arg : Arg) :
+    TransM (ListMap Core.CoreLabel Core.Procedure.Check ×
+      ListMap Core.CoreLabel Core.Procedure.Check) := do
+  let .op op := arg
+    | TransM.error s!"translateProcSpec expects an op {repr arg}"
+  if op.name != q`Core.spec_separation_mk then
+    return ← translateSpec p name bindings arg
+  let sargs ← checkOpArg arg q`Core.spec_separation_mk 2
+  let h ← translateIdent Core.CoreIdent sargs[0]!
+  let (reqs, ens) ← translateSpecElts p name bindings sargs[1]!
+  -- Malformed user input is reported with `recordError`, and translation goes on with the
+  -- clauses as an ordinary contract, so no whole-heap contract is built from them.
+  let fail (msg : String) := TransM.recordError s!"spec separation({h.name}): {msg}" (reqs, ens)
+  let some hty := sig.find? h
+    | fail s!"`{h.name}` is not an input of {name.name}"
+  if (ret.find? h) != some hty then
+    return ← fail s!"`{h.name}` is not an inout parameter of {name.name}"
+  let .tcons "Map" [K, V@(.tcons "Option" [_])] := hty
+    | fail s!"`{h.name}` is not a `Map K (Option C)`"
+  -- An unallocated cell holds `None()`, so the program must declare it: a nullary constructor of
+  -- a datatype `Option`, or a nullary function into `Option`.
+  let declaresNone := bindings.freeVars.any fun d => match d with
+    | .type (.data block) _ => block.any fun dt => dt.name == "Option" &&
+        dt.constrs.any fun c => c.name.name == "None" && c.args.isEmpty
+    | .func f _ => f.name.name == "None" && f.inputs.isEmpty &&
+        match f.output with
+        | .tcons "Option" [_] => true
+        | _ => false
+    | _ => false
+  if !declaresNone then
+    return ← fail "the program declares no nullary `None()`"
+  if (reqs ++ ens).any (fun (_, c) => c.attr != .Default) then
+    return ← fail "free clauses are not supported"
+  let oldH := Core.CoreIdent.mkOld h.name
+  if reqs.any (fun (_, c) => (c.expr.freeVars.map (·.1)).contains oldH) then
+    return ← fail s!"a requires clause mentions old({h.name})"
+  -- The whole-heap postcondition reads the requires clauses again, with each inout parameter
+  -- other than `h` read as its `old` value. An output that is not an input has no entry value.
+  let olds := ret.filter fun (x, ty) => x != h && sig.find? x == some ty
+  let outs := (ListMap.keys ret).filter fun x => sig.find? x == none
+  if let some y := (reqs.flatMap fun (_, c) => c.expr.freeVars.map (·.1)).find?
+      outs.contains then
+    return ← fail s!"a requires clause reads the output `{y.name}` of {name.name}"
+  -- An empty block says nothing about the heap: its whole-heap contract would hold of every
+  -- run, so it is translated to no clause.
+  if reqs.isEmpty && ens.isEmpty then
+    return ([], [])
+  let d : Core.Expression.Expr := .op translateLoc ⟨"None", ()⟩ (some V)
+  let spec := Core.SeparationSpec.separationSpec translateLoc name.name h K V d reqs ens olds
+  return (spec.preconditions, spec.postconditions)
 
 /-- Translate a procedure's parameter bindings (the `mkBindings` arg `bop`) and
     push the body's variable scope.
@@ -2060,7 +2307,7 @@ def translateProcedure (p : Program) (bindings : TransBindings) (op : Operation)
   let .option _ speca := op.args[4]!
     | TransM.error s!"translateProcedure spec. expected here: {repr op.args[4]!}"
   let (requires, ensures) ←
-    if speca.isSome then translateSpec p pname bindings speca.get! else pure ([], [])
+    if speca.isSome then translateProcSpec p pname sig ret bindings speca.get! else pure ([], [])
   let opq ← translateOptionOpaque op.args[5]!
   let .option _ bodya := op.args[6]!
     | TransM.error s!"translateProcedure body expected here: {repr op.args[6]!}"
@@ -2223,7 +2470,7 @@ def translateCFGProcedure (p : Program) (bindings : TransBindings) (op : Operati
   let .option _ speca := op.args[4]!
     | TransM.error s!"translateCFGProcedure spec expected: {repr op.args[4]!}"
   let (requires, ensures) ←
-    if speca.isSome then translateSpec p pname bindings speca.get! else pure ([], [])
+    if speca.isSome then translateProcSpec p pname sig ret bindings speca.get! else pure ([], [])
   let opq ← translateOptionOpaque op.args[5]!
   let (cfg, bindings) ← translateCFGBody p bindings op.args[6]!
   let origBindings := { origBindings with gen := bindings.gen }
