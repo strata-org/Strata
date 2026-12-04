@@ -4037,16 +4037,17 @@ def symExecLemmaCheck?
     Option DeclCheckId :=
   match t with
   | .assert a =>
-    let declared := (lemmaIds.get.getD a.label #[]).any fun m => decide (m = a.md)
+    if !(lemmaIds.get.getD a.label #[]).any (fun m => decide (m = a.md)) then none else
     let up : AssertId Expression := { a with md := symExecInputMd a.md }
-    let held := (holders.get.getD a.label #[]).any fun (_, _, i) => ObligationIds.sameId up i
+    if (holders.get.getD a.label #[]).any (fun (_, _, i) => ObligationIds.sameId up i) then
+      none
+    else
     let same := (checks.get.getD a.label #[]).filter fun c => match c with
       | .assert l _ md | .cover l _ md => ObligationIds.sameId a { label := l, md := md }
       | _ => false
-    match declared, held, same.toList with
-    | true, false, [c] =>
-      some { decl := a.label, kind := .lemma, unit := [.cmd (.cmd c)], check := a }
-    | _, _, _ => none
+    match same.toList with
+    | [c] => some { decl := a.label, kind := .lemma, unit := [.cmd (.cmd c)], check := a }
+    | _ => none
   | _ => none
 
 /-- The obligation id in a phase's input of the assertion id `a` in its output, for a phase
@@ -5409,13 +5410,17 @@ def WorkStore.exitTo (parent σ : WorkStore) : WorkStore :=
     its fuel's steps in an activation, and then stops (`replayFuelExhausted`). -/
 def liftReplayFuel : Nat := 2 * vcCheckDefaultFuel + 1000
 
-/-- What a counted run (`replayWorkLeft`) has left: the steps of the budget, and the statements
-    the current activation may still run. -/
+/-- What a counted run (`replayWorkLeft`) has left: the steps of the budget, the statements the
+    current activation may still run, and the branches the replay takes at the nondeterministic
+    `ite`s still ahead. -/
 structure WorkLeft where
   /-- The steps left of the budget. -/
   budget : Nat
   /-- The statements the current activation may still run. -/
   fuel : Nat
+  /-- The branch the replay takes at each nondeterministic `ite` still ahead, in order (`true`
+      for the then branch); `none` when the run does not know them. -/
+  branches : Option (List Bool) := none
 
 /-- How a counted run of statements (`replayWorkLeft`) ends, with what it leaves: in the store
     `σ`; leaving the blocks up to the one labeled `label` (an `exit`), in the store `σ`; or where
@@ -5426,7 +5431,7 @@ inductive ReplayWork where
   | exiting (label : String) (σ : WorkStore) (left : WorkLeft)
   | stopped (left : WorkLeft)
 
-instance : Inhabited ReplayWork := ⟨.stopped ⟨0, 0⟩⟩
+instance : Inhabited ReplayWork := ⟨.stopped { budget := 0, fuel := 0 }⟩
 
 /-- What a `ReplayWork` leaves. -/
 def ReplayWork.left : ReplayWork → WorkLeft
@@ -5450,12 +5455,14 @@ def ReplayWork.left : ReplayWork → WorkLeft
     `illTypedValue`), and at a deterministic guard that is not a Boolean. A call with an argument
     whose value is not a value and reads a name the callee's entry frame binds runs out of the
     budget: in the callee that name stands for the value itself, so evaluating it unfolds the value
-    into itself, with no bound on the size of the terms the unfolding builds. Where the run cannot
-    follow the replay it counts more: a nondeterministic guard runs both branches of an `ite` and
-    the body of a loop once, each from `σ`. A call of a callee with a CFG body ends the run: the
-    default pipeline orders refuse CFG bodies before the back end (`assertNoCFGBodies`), and the
-    contract guard does not confirm a replay that runs one with a contract (`guardedReplay`). An
-    activation stops after `liftReplayFuel` statements, as the replay stops at its fuel. -/
+    into itself, with no bound on the size of the terms the unfolding builds. A nondeterministic
+    `ite` runs the branch the replay takes, the next of `b.branches`. Where the run cannot follow
+    the replay it counts more: a nondeterministic `ite` with no branch left in `b.branches` (or
+    none given) runs both branches, and a nondeterministic loop its body once, each from `σ`. A
+    call of a callee with a CFG body ends the run: the default pipeline orders refuse CFG bodies
+    before the back end (`assertNoCFGBodies`), and the contract guard does not confirm a replay
+    that runs one with a contract (`guardedReplay`). An activation stops after `liftReplayFuel`
+    statements, as the replay stops at its fuel. -/
 partial def replayWorkLeft (F : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (fuel : Nat) (nd : RStore Expression) (target : String) (depth : Nat)
     (σ : WorkStore) (b : WorkLeft) (ss : List Statement) : Option ReplayWork :=
@@ -5471,7 +5478,7 @@ where
   /-- One statement's step: one step of the budget and one of the activation's fuel; `none` when
       the budget is spent. -/
   tick (b : WorkLeft) : Option WorkLeft :=
-    if b.budget == 0 then none else some ⟨b.budget - 1, b.fuel - 1⟩
+    if b.budget == 0 then none else some { b with budget := b.budget - 1, fuel := b.fuel - 1 }
   /-- The value of `e` in `σ` and what is left of `b`. -/
   ev (σ : WorkStore) (b : WorkLeft) (e : Expression.Expr) : Option (Expression.Expr × WorkLeft) :=
     (Lambda.LExpr.evalCounted fuel b.budget F σ.get e).map fun (v, _, k) =>
@@ -5531,9 +5538,13 @@ where
       | some false => block none σ b e
       | none => pure (.stopped b)
     | .ite .nondet t e _ =>
-      let rt ← block none σ b t
-      let re ← block none σ rt.left e
-      pure (.normal σ re.left)
+      match b.branches with
+      | some (c :: cs) => block none σ { b with branches := some cs } (if c then t else e)
+      | _ =>
+        let b := { b with branches := none }
+        let rt ← block none σ b t
+        let re ← block none σ rt.left e
+        pure (.normal σ re.left)
     | .loop (.det g) _ _ body _ => loop g body σ b
     | .loop .nondet _ _ body _ =>
       let r ← block none σ b body
@@ -5562,7 +5573,7 @@ where
       else match p.body with
         | .structured body _ =>
           match ← replayWorkLeft F π fuel nd target (depth - 1) entry
-              { b with fuel := liftReplayFuel } body with
+              { b with fuel := liftReplayFuel, branches := none } body with
           | .normal σ' b' => some (σ', { b with budget := b'.budget })
           | r => return .stopped { b with budget := r.left.budget }
         | _ => return .stopped b
@@ -5579,17 +5590,21 @@ where
     from `sourceStore` (`replayWorkLeft`, the replay's nondeterministic values taken from the
     run's initial store, the run stopped at a failing `target`). Each initial store is the
     valuation with the defaults the replay gives the inputs it leaves out
-    (`VCResult.liftWorkFits`). -/
+    (`VCResult.liftWorkFits`). The unit's run takes the branches `unitBranches` at its
+    nondeterministic `ite`s, as the replay of the unit does; the source's run is not given its
+    branches. -/
 def withinLiftWork (F : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (target : String) (ob : ProofObligation Expression)
-    (σ unitStore sourceStore : RStore Expression) (unit source : List Statement) : Bool :=
-  let run (σ : RStore Expression) (b : Nat) (ss : List Statement) : Option Nat :=
+    (σ unitStore sourceStore : RStore Expression) (unit source : List Statement)
+    (unitBranches : Option (List Bool) := none) : Bool :=
+  let run (σ : RStore Expression) (b : Nat) (branches : Option (List Bool))
+      (ss : List Statement) : Option Nat :=
     (replayWorkLeft F π vcCheckDefaultFuel σ target defaultMaxCallDepth { base := σ }
-      ⟨b, liftReplayFuel⟩ ss).map (·.left.budget)
+      { budget := b, fuel := liftReplayFuel, branches } ss).map (·.left.budget)
   (do
     let b ← obligationWorkLeft F vcCheckDefaultFuel liftWorkBudget ob σ
-    let b ← run unitStore b unit
-    run sourceStore b source).isSome
+    let b ← run unitStore b unitBranches unit
+    run sourceStore b none source).isSome
 
 /-- The `(c) → (b)` back-link: convert a level-`(c)` solver result into the
     level-`(b)` counterexample it claims — a *valuation* (`SemanticStore
@@ -7590,10 +7605,11 @@ def VCResult.liftCheckedWithin (result : VCResult)
 
 /-- Whether the lift of `result` fits in `liftWorkBudget` (`withinLiftWork`), in the factory
     `factory` with the callees `π`: for a result with reconstruction inputs, the evaluator's work
-    on its extracted obligation, the counted run of the obligation's unit from the valuation and
-    the counted run of the source procedure the lift ends at (that of `oblProgram`'s procedure
-    whose body the extraction link starts at, through `links`) from the valuation of its
-    variables, all in one budget. The source procedure's variables are named as the obligation's
+    on its extracted obligation, the counted run of the obligation's unit from the valuation
+    along the branches the replay takes (the extraction link's events, `ExtractBackLink.events`)
+    and the counted run of the source procedure the lift ends at (that of `oblProgram`'s
+    procedure whose body the extraction link starts at, through `links`) from the valuation of
+    its variables, all in one budget. The source procedure's variables are named as the obligation's
     are before symbolic evaluation numbered them (`freshBase`). An input the valuation leaves
     unbound starts at the default of its type (`defaultValueIn`), as in the replay: an input of
     the unit (`PassiveUnit.forObligation`), as `valuationToEnv` binds it, and a parameter of the
@@ -7621,8 +7637,11 @@ def VCResult.liftWorkFits (result : VCResult) (factory : @Lambda.Factory CoreLPa
         | _ => valuation x
       v.orElse fun _ =>
         (params.lookup x).bind fun ty => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn factory)
+    let unitBranches := link.events.filterMap fun
+      | .branch takeThen => some takeThen
+      | .nondetWrite .. => none
     withinLiftWork factory π target.label lob valuation unitStore sourceStore
-      link.entryStatements (source.getD [])
+      link.entryStatements (source.getD []) (some unitBranches)
   | _ => true
 
 /-- `result` with its lift demoted because it does not fit in `liftWorkBudget`: no
