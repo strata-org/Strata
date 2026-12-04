@@ -8,6 +8,7 @@ module
 public import Strata.Transform.Simplify.Expr
 public import Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenote
+import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import all Strata.Transform.Simplify.Expr
 import all Strata.DL.Lambda.FactoryProps
 public import Strata.DL.Lambda.Denote.Assumptions
@@ -162,6 +163,18 @@ theorem withoutInline_callOfLFunc (c : List String) (F : Lambda.Factory CoreLPar
       split <;> rfl
   | _ => rfl
 
+/-- The fold factory has the constructors of the original at every ground signature:
+    `stripInline` keeps every function's constructor flag and type. -/
+private theorem withoutInline_isGroundConstr (c : List String) (F : Lambda.Factory CoreLParams) :
+    ∀ n as s, (withoutInline c F).isGroundConstr n as s = F.isGroundConstr n as s := by
+  refine Factory.isGroundConstr_congr fun n => ?_
+  rw [withoutInline_getElem?]
+  cases F[n]? with
+  | none => rfl
+  | some fn =>
+    obtain ⟨a, h⟩ := stripInline_eq c fn
+    simp only [Option.map_some, h]
+
 /-- Operator annotations are consistent with the fold factory exactly when they are with the
     original: `stripInline` keeps every function's type. -/
 theorem opsConsistent_withoutInline (c : List String) (F : Lambda.Factory CoreLParams) :
@@ -182,7 +195,8 @@ theorem opsConsistent_withoutInline (c : List String) (F : Lambda.Factory CoreLP
   | ite _ _ _ _ ih₁ ih₂ ih₃ => simp only [OpsConsistent, ih₁, ih₂, ih₃]
   | eq _ _ _ ih₁ ih₂ => simp only [OpsConsistent, ih₁, ih₂]
   | quant _ _ _ _ _ _ ih₁ ih₂ => simp only [OpsConsistent, ih₁, ih₂]
-  | const | bvar | fvar => simp only [OpsConsistent]
+  | const => simp only [OpsConsistent, LConst.ctorsIn_congr (withoutInline_isGroundConstr c F)]
+  | bvar | fvar => simp only [OpsConsistent]
 
 section Interp
 
@@ -204,7 +218,9 @@ private theorem interpConsistent_withoutInline (h : Factory.InterpConsistent tc 
     rw [stripInline_concreteEval] at hc
     obtain ⟨a, he⟩ := stripInline_eq c (F[f]'((withoutInline_mem c F f).mp hf))
     rw [he]
-    exact h.2 f _ ceval hc
+    exact LFunc.InterpConsistentEval.mono
+      (fun e => (LExpr.ctorsIn_congr (withoutInline_isGroundConstr c F) e).1)
+      (h.2 f _ ceval hc)
 
 /-- The fold factory's constructors are interpreted as `F`'s. -/
 private theorem constrInterpConsistent_withoutInline (h : ConstrInterpConsistent tc op F) :

@@ -315,6 +315,209 @@ private theorem evalPres_of_mem {fn : Lambda.LFunc CoreLParams} (hfn : fn ∈ Co
   · exact hargs r (by simp)
   · exact AggregateLitEval.selectChain_ind P hc heq hite m key d es
 
+/-! ### `ctorsIn` datatype values
+
+The concrete evaluators of `Core.Factory` return literals holding no datatype value, the second
+argument of a short-circuit connective, literals built from parts of their argument literals, or
+the `selectChain` of a map literal argument: each keeps `ctorsIn` at every factory. -/
+
+open Lambda in
+/-- A `unaryOp` evaluator keeps `ctorsIn`, provided the literal builder of the output type
+    builds `ctorsIn` literals (those of Core's primitive types hold no datatype value). -/
+private theorem unaryOp_keepsCtorsIn {inTy outTy : LMonoTy} {InV OutV : Type} [ToString OutV]
+    [LambdaLeanType inTy InV] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {f : InV → OutV} {guard pre hI hO hp}
+    (hmk : ∀ G md (v : OutV),
+      (LambdaLeanType.mkConst (ty := outTy) CoreLParams md v).CtorsIn G := by
+      intro G md v
+      exact Lambda.LExpr.ctorsIn_const.2 (by simp [Lambda.LConst.ctorsIn])) :
+    Lambda.LFunc.EvalKeepsCtorsIn (unaryOp n f guard pre hI hO hp).func := by
+  intro G ceval hce md opTy args r h _
+  cases hce
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+        exact hmk G md _
+      · cases h
+    · cases h
+  · cases h
+
+open Lambda in
+/-- A `binaryOp` evaluator keeps `ctorsIn`, provided the literal builder of the output type
+    builds `ctorsIn` literals. -/
+private theorem binaryOp_keepsCtorsIn {inTy outTy : LMonoTy} {InV OutV : Type} [ToString OutV]
+    [LambdaLeanType inTy InV] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV → InV → OutV} {guard pre hI hO hp}
+    (hmk : ∀ G md (v : OutV),
+      (LambdaLeanType.mkConst (ty := outTy) CoreLParams md v).CtorsIn G := by
+      intro G md v
+      exact Lambda.LExpr.ctorsIn_const.2 (by simp [Lambda.LConst.ctorsIn])) :
+    Lambda.LFunc.EvalKeepsCtorsIn (binaryOp n g guard pre hI hO hp).func := by
+  intro G ceval hce md opTy args r h _
+  cases hce
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+        exact hmk G md _
+      · cases h
+    · cases h
+  · cases h
+
+open Lambda in
+/-- A `heteroBinaryOp` evaluator keeps `ctorsIn`, provided the literal builder of the output
+    type builds `ctorsIn` literals. -/
+private theorem heteroBinaryOp_keepsCtorsIn {inTy1 inTy2 outTy : LMonoTy} {InV1 InV2 OutV : Type}
+    [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
+    [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV1 → InV2 → OutV} {guard pre hI1 hI2 hO hp}
+    (hmk : ∀ G md (v : OutV),
+      (LambdaLeanType.mkConst (ty := outTy) CoreLParams md v).CtorsIn G := by
+      intro G md v
+      exact Lambda.LExpr.ctorsIn_const.2 (by simp [Lambda.LConst.ctorsIn])) :
+    Lambda.LFunc.EvalKeepsCtorsIn (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func := by
+  intro G ceval hce md opTy args r h _
+  cases hce
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+        exact hmk G md _
+      · cases h
+    · cases h
+  · cases h
+
+open Lambda in
+/-- A `ternaryOp` evaluator keeps `ctorsIn`, provided the literal builder of the output type
+    builds `ctorsIn` literals. -/
+private theorem ternaryOp_keepsCtorsIn {inTy1 inTy2 inTy3 outTy : LMonoTy}
+    {InV1 InV2 InV3 OutV : Type}
+    [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
+    [LambdaLeanType inTy3 InV3] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV1 → InV2 → InV3 → OutV} {hI1 hI2 hI3 hO nm hnm}
+    (hmk : ∀ G md (v : OutV),
+      (LambdaLeanType.mkConst (ty := outTy) CoreLParams md v).CtorsIn G := by
+      intro G md v
+      exact Lambda.LExpr.ctorsIn_const.2 (by simp [Lambda.LConst.ctorsIn])) :
+    Lambda.LFunc.EvalKeepsCtorsIn (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func := by
+  intro G ceval hce md opTy args r h _
+  cases hce
+  simp only at h
+  split at h
+  · split at h
+    · cases h
+      exact hmk G md _
+    · cases h
+  · cases h
+
+open Lambda in
+/-- A `shortCircuitOp` evaluator keeps `ctorsIn`: it returns a Boolean literal or its second
+    argument. -/
+private theorem shortCircuitOp_keepsCtorsIn {n : CoreLParams.Identifier} {absorb decided : Bool} :
+    Lambda.LFunc.EvalKeepsCtorsIn (shortCircuitOp n absorb decided).func := by
+  intro G ceval hce md opTy args r h hargs
+  cases hce
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+        exact LExpr.ctorsIn_const.2 (by simp [LConst.ctorsIn])
+      · cases h
+        exact hargs _ (by simp)
+    · cases h
+  · cases h
+
+open Lambda in
+/-- A `polyLitOp` evaluator keeps `ctorsIn` when its literal evaluator does
+    (`AggregateLitEval.KeepsCtorsIn`): it returns the literal that evaluator builds from the
+    argument literals. -/
+private theorem polyLitOp_keepsCtorsIn {n : CoreLParams.Identifier} {ta inputs output ev axs pre}
+    {h1 h2 h3 h4 h5 h6} (hev : AggregateLitEval.KeepsCtorsIn ev) :
+    Lambda.LFunc.EvalKeepsCtorsIn
+      (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func := by
+  intro G ceval hce md opTy args r h hargs
+  cases hce
+  simp only at h
+  split at h
+  · obtain ⟨c, hc, hres⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨cs, hcs, hev'⟩ := Option.bind_eq_some_iff.mp hc
+    split at hres
+    · cases hres
+      exact LExpr.ctorsIn_const.2
+        (hev G _ _ _ hev' (AggregateLitEval.constArgs?_ctorsIn hcs hargs))
+    · cases hres
+  · cases h
+
+open Lambda in
+/-- The evaluator of `select` keeps `ctorsIn`: it returns the literal `mapSelect` builds or
+    the `selectChain` of its map literal argument. -/
+private theorem mapSelect_keepsCtorsIn : Lambda.LFunc.EvalKeepsCtorsIn mapSelectFunc.func := by
+  intro G ceval hce md opTy args r h hargs
+  cases hce
+  simp only [mapSelectEval] at h
+  cases hr : (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md opTy args with
+  | some r' =>
+    rw [hr] at h
+    cases h
+    have hlit : Lambda.LFunc.EvalKeepsCtorsIn mapSelectLitFunc.func := by
+      unfold mapSelectLitFunc
+      exact polyLitOp_keepsCtorsIn AggregateLitEval.mapSelect_keepsCtorsIn
+    exact hlit G _ rfl md opTy args _ hr hargs
+  | none =>
+    rw [hr] at h
+    simp only [Option.orElse] at h
+    exact AggregateLitEval.selectChainEval_ctorsIn h hargs
+
+/-- Every function of `Core.Factory`'s underlying array keeps `ctorsIn`
+    (`LFunc.EvalKeepsCtorsIn`). -/
+private theorem all_keepsCtorsIn :
+    ∀ wf ∈ Core.WFFactoryArray.toList, Lambda.LFunc.EvalKeepsCtorsIn wf.func := by
+  unfold Core.WFFactoryArray
+  simp only [Array.toList_appendList, List.forall_mem_append]
+  repeat' apply And.intro
+  all_goals
+    repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+    exact List.forall_mem_nil _
+  all_goals
+    first
+    | (intro _ _ hce; cases hce; done)
+    | exact unaryOp_keepsCtorsIn
+    | exact binaryOp_keepsCtorsIn
+    | exact heteroBinaryOp_keepsCtorsIn
+    | exact ternaryOp_keepsCtorsIn
+    | exact shortCircuitOp_keepsCtorsIn
+    | exact mapSelect_keepsCtorsIn
+    | exact polyLitOp_keepsCtorsIn (by
+        first
+        | exact AggregateLitEval.mapConst_keepsCtorsIn
+        | exact AggregateLitEval.mapUpdate_keepsCtorsIn
+        | exact AggregateLitEval.seqEmpty_keepsCtorsIn
+        | exact AggregateLitEval.seqLength_keepsCtorsIn
+        | exact AggregateLitEval.seqAppend_keepsCtorsIn
+        | exact AggregateLitEval.seqSelect_keepsCtorsIn
+        | exact AggregateLitEval.seqBuild_keepsCtorsIn
+        | exact AggregateLitEval.seqUpdate_keepsCtorsIn
+        | exact AggregateLitEval.seqContains_keepsCtorsIn
+        | exact AggregateLitEval.seqTake_keepsCtorsIn
+        | exact AggregateLitEval.seqDrop_keepsCtorsIn)
+    | exact unaryOp_keepsCtorsIn (inTy := .bitvec _) (outTy := .int) (pre := []) (hI := rfl)
+        (hO := rfl) (hp := nofun)
+    | exact unaryOp_keepsCtorsIn (inTy := .int) (outTy := .bitvec _) (pre := []) (hI := rfl)
+        (hO := rfl) (hp := nofun)
+
+/-- Every function of `Core.Factory` keeps `ctorsIn` (`LFunc.EvalKeepsCtorsIn`). -/
+private theorem keepsCtorsIn_of_mem {fn : Lambda.LFunc CoreLParams}
+    (h : fn ∈ Core.Factory.toArray) :
+    Lambda.LFunc.EvalKeepsCtorsIn fn := by
+  obtain ⟨wf, hwf, rfl⟩ :=
+    Array.mem_map.mp (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) h)
+  exact all_keepsCtorsIn wf (Array.mem_def.mp hwf)
+
 /-- A function a factory names belongs to the factory's underlying array. -/
 private theorem getElem_mem_toArray {F : Lambda.Factory CoreLParams} {f : String} (hf : f ∈ F) :
     F[f] ∈ F.toArray := by
@@ -432,9 +635,15 @@ theorem programFactory_evalSoundWF (F : Lambda.Factory CoreLParams) (hWF : Lambd
       fun h' => nomatch h'.1.symm.trans hce
   · exact (hc f hf).elim (fun h => nomatch (all_bodies_none _ h).symm.trans hb)
       fun h => (h.2.2 body hb).2.2 callee args S hS
-  · exact (hc f hf).elim (fun h' => evalPres_of_mem h' hce h.symm _ (fun _ _ => trivial)
-      (fun _ _ _ ha hb => ⟨ha, hb⟩) (fun _ _ _ _ hc ht he => ⟨hc, ht, he⟩))
-      fun h' => nomatch h'.1.symm.trans hce
+  · refine fun hargs => (hc f hf).elim (fun h' => ?_) fun h' => nomatch h'.1.symm.trans hce
+    refine evalPres_of_mem h' hce h.symm (fun e => e.CtorsIn F → Lambda.OpsConsistent F e)
+      (fun _ _ hg => Lambda.OpsConsistent.const (Lambda.LExpr.ctorsIn_const.1 hg))
+      (fun _ _ _ ha hb hg => ?_) (fun _ _ _ _ hc ht he hg => ?_) (fun a ha _ => hargs a ha)
+      (keepsCtorsIn_of_mem h' F _ hce _ _ _ _ h.symm fun a ha => (hargs a ha).ctorsIn)
+    · obtain ⟨hga, hgb⟩ := Lambda.LExpr.ctorsIn_eq.1 hg
+      exact ⟨ha hga, hb hgb⟩
+    · obtain ⟨hgc, hgt, hge⟩ := Lambda.LExpr.ctorsIn_ite.1 hg
+      exact ⟨hc hgc, ht hgt, he hge⟩
   · exact (hc f hf).elim (fun h' => evalPres_of_mem h' hce h.symm _ (fun _ _ => trivial)
       (fun _ _ _ ha hb => ⟨ha, hb⟩) (fun _ _ _ _ hc ht he => ⟨hc, ht, he⟩))
       fun h' => nomatch h'.1.symm.trans hce

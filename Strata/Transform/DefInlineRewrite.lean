@@ -193,7 +193,8 @@ public section
     eliminator, and the eliminator's evaluator on a constructor application gives the case of
     that constructor, `λ τ₁ … λ τₙ. b`, applied to the fields and to the recursive calls on its
     fields of a datatype of the block, with `b` the literal `true` for the tested constructor
-    and `false` for the others. -/
+    and `false` for the others. The arguments and the result of the evaluator must be `ctorsIn` in
+    `fac` (`LExpr.CtorsIn`): every datatype value in them names a constructor of `fac`. -/
 @[expose] def bodyFold (fac : Lambda.Factory CoreLParams) : Expression.Expr → Option LConst
   | e@(.app _ (.op _ t (some τt)) a) =>
     match fac[t.name]? with
@@ -207,13 +208,15 @@ public section
           match fac.callOfLFunc (body.substFvarsBy fun y => if y = x then some a else none) with
           | some (.op _ el (some τel), args, ef) =>
             if ef.name.name = el.name ∧
-                (Core.WP.tyInst? (LMonoTy.mkArrow' ef.output (ef.inputs.map Prod.snd)) τel).isSome
+                (Core.WP.tyInst? (LMonoTy.mkArrow' ef.output (ef.inputs.map Prod.snd)) τel).isSome ∧
+                args.all (·.ctorsIn fac) = true
             then
               match ef.concreteEval.bind (fun ce => ce coreLoc (some τel) args) with
               | some r =>
                 match constRedex r with
                 | some (0, k) =>
-                  if LExpr.typeCheck [] e = some k.ty ∧ LExpr.typeCheck [] r = some k.ty then some k
+                  if LExpr.typeCheck [] e = some k.ty ∧ LExpr.typeCheck [] r = some k.ty ∧
+                      r.ctorsIn fac = true then some k
                   else none
                 | _ => none
               | none => none

@@ -762,6 +762,39 @@ Result: ✅ pass
 #guard_msgs in
 #eval verifyMono concreteListInGenericPgm quietOpts
 
+/-! #### End-to-end Example 9: a datatype the program declares with the opaque-type prefix.
+
+A datatype named `$__opaque_x` is a declared datatype like any other: the evaluator folds the
+`Map` operations on its constructor applications, and the program type-checks and verifies. -/
+
+private def opaqueNamedDatatypePgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype $__opaque_x { X1(), X2() };
+procedure pickX<a>(x : a, m : Map $__opaque_x int, out r : a)
+spec {
+  ensures r == x;
+}
+{
+  var n : Map $__opaque_x int := m[X1() := 8][X2() := 0];
+  assert n[X1()] == 8;
+  r := x;
+};
+#end
+
+/--
+info:
+Obligation: assert_0
+Property: assert
+Result: ✅ pass
+
+Obligation: pickX_ensures_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval verifyMono opaqueNamedDatatypePgm quietOpts
+
 end GenOpaqueTypeParamsTests
 
 end

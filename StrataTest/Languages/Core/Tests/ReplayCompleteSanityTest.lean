@@ -112,8 +112,8 @@ private theorem wRun (F : Expression.Factory) :
       Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE, md⟩,
     by simp [wProc, IEnv.abs], rfl, rfl, ffE_denote F _,
     fun σr v _ hv => ⟨0, ffE, evalBounded_eq_some_iff.2 ⟨evalTypedDomain_const _ _ _ rfl,
-      ffE_eval .., typeCheckWith_const _ _ _ rfl, rfl⟩, denotes_literal ((ffE_denote F _).trans
-        ((ffE_denote F _).symm.trans hv))⟩,
+      ffE_eval .., typeCheckWith_const _ _ _ rfl rfl, rfl⟩, denotes_literal ((ffE_denote F _).trans
+        ((ffE_denote F _).symm.trans hv)) rfl⟩,
     fun σr n r _ h => (Prod.mk.inj ((ffE_eval ..).symm.trans
       (evalBounded_eq_some_iff.1 h).2.1)).1 ▸ rfl⟩
 

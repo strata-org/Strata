@@ -155,7 +155,7 @@ theorem inc_userFuncWF : Core.UserFuncWF F₂ incLFunc := by
     simp only [incLFunc, Map.find?, ↓reduceIte, Option.some.injEq] at h
     exact h
   · rw [incBody_applyTypeSubst]
-    exact .app (.app (.op_in F₂_intAdd hs ht) .fvar) .const
+    exact .app (.app (.op_in F₂_intAdd hs ht) .fvar) (.const rfl)
 
 /-- **`F₂` meets the conditions of evaluator soundness**: its operators are those of
     `Core.Factory`, and `inc` is a user function they admit. -/

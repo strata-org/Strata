@@ -474,6 +474,8 @@ Assumptions:
 - `hFwt`: the factory's function bodies are well-typed.
 - `hEnv`: environment values denote consistently with `fvarVal`.
 - `hOps`: every op referenced in `e₁` has a corresponding factory entry.
+- `hOps₂`: the same operator consistency for `e₂`, needed because the constants of a concrete
+  evaluator's result must be `ctorsIn` in `F`.
 - `hFwf`: the factory is well-formed (arities, types match declarations).
 - `hcwf`: constructor declarations in `F` are well-formed w.r.t. `tf`.
 - `hConstrIC`: constructor interpretations are consistent with `tcInterp`/`opInterp`.
@@ -491,6 +493,7 @@ theorem Step.denote_preservedAt
     (hFwt : Factory.WellTyped F)
     (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
     (hOps : OpsConsistent F e₁)
+    (hOps₂ : OpsConsistent F e₂)
     (hFwf : FactoryWF F)
     (hcwf : Factory.ConstrWellFormed F tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
@@ -528,7 +531,7 @@ theorem Step.denote_preservedAt
         rw [denote_app .nil h_fn h_arg,
             denote_app .nil h_fn' h_arg']
         congr 1
-        rw[ih h_arg h_arg' hOps.2 hAnnot.2]
+        rw[ih h_arg h_arg' hOps.2 hOps₂.2 hAnnot.2]
   | reduce_1 e1 e1' e2 hstep' ih =>
     cases h₁ with
     | app h_fn h_arg =>
@@ -539,7 +542,7 @@ theorem Step.denote_preservedAt
         rw [denote_app .nil h_fn h_arg,
             denote_app .nil h_fn' h_arg']
         congr 1
-        rw[ih h_fn h_fn' hOps.1 hAnnot.1]
+        rw[ih h_fn h_fn' hOps.1 hOps₂.1 hAnnot.1]
   | ite_reduce_then ethen eelse =>
     cases h₁ with
     | ite h_c h_t h_e =>
@@ -561,7 +564,7 @@ theorem Step.denote_preservedAt
       | ite h_c' h_t' h_e' =>
         rw [denote_ite .nil h_c h_t h_e,
             denote_ite .nil h_c' h_t' h_e']
-        rw [ih h_c h_c' hOps.1 hAnnot.1]
+        rw [ih h_c h_c' hOps.1 hOps₂.1 hAnnot.1]
   | ite_reduce_then_branch econd ethen ethen' eelse hstep' ih =>
     cases h₁ with
     | ite h_c h_t h_e =>
@@ -569,7 +572,7 @@ theorem Step.denote_preservedAt
       | ite h_c' h_t' h_e' =>
         rw [denote_ite .nil h_c h_t h_e,
             denote_ite .nil h_c' h_t' h_e']
-        rw [ih h_t h_t' hOps.2.1 hAnnot.2.1]
+        rw [ih h_t h_t' hOps.2.1 hOps₂.2.1 hAnnot.2.1]
   | ite_reduce_else_branch econd ethen eelse eelse' hstep' ih =>
     cases h₁ with
     | ite h_c h_t h_e =>
@@ -577,7 +580,7 @@ theorem Step.denote_preservedAt
       | ite h_c' h_t' h_e' =>
         rw [denote_ite .nil h_c h_t h_e,
             denote_ite .nil h_c' h_t' h_e']
-        rw [ih h_e h_e' hOps.2.2 hAnnot.2.2]
+        rw [ih h_e h_e' hOps.2.2 hOps₂.2.2 hAnnot.2.2]
   | eq_reduce_true e1 e2 heql =>
     cases h₁ with
     | eq h_1 h_2 =>
@@ -598,7 +601,7 @@ theorem Step.denote_preservedAt
       cases h₂ with
       | eq h_1' h_2' =>
         have hty := HasTypeA_unique h_2 h_2'; subst hty
-        have ih_eq := ih h_1 h_1' hOps.1 hAnnot.1
+        have ih_eq := ih h_1 h_1' hOps.1 hOps₂.1 hAnnot.1
         by_cases heq : LExpr.denote tcInterp opInterp fvarVal vt .nil e1 _ h_1 =
             LExpr.denote tcInterp opInterp fvarVal vt .nil e2 _ h_2
         · rw [denote_eq_true .nil h_1 h_2 _ heq,
@@ -613,7 +616,7 @@ theorem Step.denote_preservedAt
       cases h₂ with
       | eq h_1' h_2' =>
         have hty := HasTypeA_unique h_1 h_1'; subst hty
-        have ih_eq := ih h_2 h_2' hOps.2 hAnnot.2
+        have ih_eq := ih h_2 h_2' hOps.2 hOps₂.2 hAnnot.2
         by_cases heq : LExpr.denote tcInterp opInterp fvarVal vt .nil v1 _ h_1 =
             LExpr.denote tcInterp opInterp fvarVal vt .nil e2 _ h_2
         · rw [denote_eq_true .nil h_1 h_2 _ heq,
@@ -803,7 +806,9 @@ theorem Step.denote_preservedAt
     subst h_τ_eq h_argTys_eq
     rw [h_callee_eq, hty_op] at hresult
     have h_ceval := hresult.symm
-    have h_ice_inst := h_ice vt fvarVal step_md tySubst args e' h_ceval h_args h₂
+    have h_ice_inst := h_ice vt fvarVal step_md tySubst args e' h_ceval
+      (fun a ha => (OpsConsistent_callOfLFunc_args hOps hcall a ha).ctorsIn)
+      hOps₂.ctorsIn h_args h₂
     -- Step 6-7: Connect and conclude
     have h_fn_name : fn.name.name = name.name := Factory.getElem?_name h_get
     rw [h_denote_e, h_ice_inst, h_fn_name]
@@ -820,6 +825,8 @@ Assumptions:
 - `hFwt`: the factory's function bodies are well-typed.
 - `hEnv`: environment values denote consistently with `fvarVal`.
 - `hOps`: every op referenced in `e₁` has a corresponding factory entry.
+- `hOps₂`: the same operator consistency for `e₂`, needed because the constants of a concrete
+  evaluator's result must be `ctorsIn` in `F`.
 - `hFwf`: the factory is well-formed (arities, types match declarations).
 - `hcwf`: constructor declarations in `F` are well-formed w.r.t. `tf`.
 - `hConstrIC`: constructor interpretations are consistent with `tcInterp`/`opInterp`.
@@ -837,6 +844,7 @@ theorem Step.denote_preserved
     (hFwt : Factory.WellTyped F)
     (hEnv : Env.InterpConsistent tcInterp opInterp env fvarVal)
     (hOps : OpsConsistent F e₁)
+    (hOps₂ : OpsConsistent F e₂)
     (hFwf : FactoryWF F)
     (hcwf : Factory.ConstrWellFormed F tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
@@ -847,7 +855,8 @@ theorem Step.denote_preserved
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
       LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ :=
   Step.denote_preservedAt tcInterp opInterp fvarVal vt hstep h₁ h₂ hF hFwt
-    (fun x e ty hx hty => hEnv vt x e ty hx hty) hOps hFwf hcwf hConstrIC htfwf hEnvLC hEnvTy hAnnot
+    (fun x e ty hx hty => hEnv vt x e ty hx hty) hOps hOps₂ hFwf hcwf hConstrIC htfwf hEnvLC hEnvTy
+    hAnnot
 
 /-- A single step preserves well-typedness.
 
@@ -1308,11 +1317,12 @@ theorem StepStar.denote_preservedAt
   | step x y z hstep hrest ih =>
     have h_mid :=
       Step.type_preserved hstep h₁ hFWF.wt hFWF.evalWt hOps hEnvWF.lc hEnvWF.typed hAnnot
+    have hOps_mid :=
+      Step.OpsConsistent_preservedOn hstep hOps hEnvWF.ops hFWF.bodyOps hFWF.evalOps
     have h_step_eq := Step.denote_preservedAt tcInterp opInterp fvarVal vt hstep h₁ h_mid hF
-      hFWF.wt hEnv hOps hFacWF.factoryWF hFacWF.constrWF hConstrIC hFacWF.tfWF hEnvWF.lc
-      hEnvWF.typed hAnnot
-    exact h_step_eq.trans (ih h_mid h₂
-      (Step.OpsConsistent_preservedOn hstep hOps hEnvWF.ops hFWF.bodyOps hFWF.evalOps)
+      hFWF.wt hEnv hOps hOps_mid hFacWF.factoryWF hFacWF.constrWF hConstrIC hFacWF.tfWF
+      hEnvWF.lc hEnvWF.typed hAnnot
+    exact h_step_eq.trans (ih h_mid h₂ hOps_mid
       (Step.fvars_annotated_preservedOn hstep hAnnot hEnvWF.annot
         hFWF.bodyAnnot hFWF.evalAnnot))
 

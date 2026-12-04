@@ -21,6 +21,8 @@ Extensionality, irrelevance, and structural properties of `denote`.
 - `typeCheck_replaceMetadata1` / `HasTypeA_replaceMetadata1` / `denote_replaceMetadata1` — typing
     and denotation are invariant under root-metadata replacement
 - `denoteArgs_eq_of_denote_eq` / `denoteArgs_eq_implies_denote_eq` — pointwise ↔ aggregate argument equality
+- `LFunc.InterpConsistentEval.mono` — evaluator consistency at a factory carries over to a factory
+    whose `ctorsIn` expressions are `ctorsIn` in the first
 -/
 
 namespace Lambda
@@ -901,3 +903,13 @@ theorem fvars_annotated_by_of_agree
     exact ⟨ih1 hann1 hagree1, ih2 hann2 hagree2⟩
 
 end FvarsAnnotatedBy
+
+/-- The evaluator-consistency condition at the factory `F` gives it at a factory `G` whose
+    `ctorsIn` expressions (`LExpr.CtorsIn`) are `ctorsIn` in `F`. -/
+theorem LFunc.InterpConsistentEval.mono [DecidableEq T.IDMeta] {tc : TyConstrInterp}
+    {op : OpInterp tc} {F G : @Factory T} {f : LFunc T} {ceval : ConcreteEval T}
+    (hFG : ∀ e : LExpr T.mono, e.CtorsIn G → e.CtorsIn F)
+    (h : LFunc.InterpConsistentEval tc op F f ceval) :
+    LFunc.InterpConsistentEval tc op G f ceval :=
+  fun vt fvarVal md tySubst argExprs resultExpr hev hargs hres =>
+    h vt fvarVal md tySubst argExprs resultExpr hev (fun a ha => hFG a (hargs a ha)) (hFG _ hres)

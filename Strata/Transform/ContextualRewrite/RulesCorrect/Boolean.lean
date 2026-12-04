@@ -482,31 +482,41 @@ theorem BoolEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrI
     funext (x : Bool)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x]) (res := .boolConst valueLoc (!x)) (by cases x <;> rfl)
-      (fun _ => .int) (.cons (.const rfl) .nil) (.const rfl)).symm
+      (fun _ => .int) (.cons (.const rfl) .nil) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (x && y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
-      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (x || y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
-      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (!x || y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
-      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (x == y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
-      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
 
 end -- public section
 

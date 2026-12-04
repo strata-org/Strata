@@ -710,7 +710,7 @@ theorem LitOK.lift {F : Lambda.Factory CoreLParams} {e a k v : Expression.Expr} 
 /-- A Boolean term is a literal of itself, with its value. -/
 theorem LitOK.self {F : Lambda.Factory CoreLParams} (e : Expression.Expr) (pol : Bool) :
     LitOK F M σ e pol e (boolLit pol) := by
-  refine ⟨fun ho => ⟨ho, .const⟩, fun Q hq => ⟨hq, boolConst_fvIn⟩, fun _ Δ h => ⟨?_, ?_⟩,
+  refine ⟨fun ho => ⟨ho, (.const rfl)⟩, fun Q hq => ⟨hq, boolConst_fvIn⟩, fun _ Δ h => ⟨?_, ?_⟩,
     fun _ Δ h => ⟨_, h⟩⟩
   · intro τ ht
     obtain rfl := HasTypeA_unique ht h

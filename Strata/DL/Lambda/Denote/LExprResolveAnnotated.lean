@@ -1458,22 +1458,6 @@ theorem resolve_opAnnots [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.
   refine ⟨f, xs, body, hf, hty, τ2, ?_⟩
   rw [hτ1, hτ2]
 
-/-- Under any type substitution, every operator of `LExpr.resolve`'s output carries an instance
-    of its factory signature, when `ks` has every signature type and binary `arrow` but no alias.
-    The no-alias hypothesis `h_fresh` holds whenever no alias name has been registered as a
-    type. -/
-theorem resolve_opsConsistentR [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] {ks : KnownTypes}
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
-    (h : LExpr.resolve C Env e = .ok (et, Env'))
-    (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
-    (h_sigs : FactorySigsKnown ks C.functions)
-    (h_fresh : ∀ al ∈ Env.context.aliases, KnownTypes.containsName ks al.name = false)
-    (S : Subst) :
-    OpsConsistentR C.functions (LExpr.unresolved (LExpr.applySubstT et S)) :=
-  OpsConsistentR.of_opAnnots_resolveTy h_sigs h_fresh (Proofs.fullyAnnotated_unresolved _)
-    (resolve_opAnnots C Env Env' e et h h_envwf h_fwf S)
-
 /-! ### Constants of the resolver's output -/
 
 /-- Every constant of `resolveAux`'s output has its type name registered in the
@@ -1675,6 +1659,125 @@ theorem resolve_getConsts_eq [ToString T.IDMeta]
   rw [Proofs.getConsts_unresolved, ← h_et, Proofs.getConsts_applySubstT,
     Proofs.getConsts_applySubstT]
   exact resolveAux_getConsts_eq C Env0 Env' e et_aux h_res
+
+/-- No constant of an expression `resolveAux` accepts holds a datatype value: the type checker
+    rejects them (`LExpr.inferConst_hasData`). -/
+private theorem resolveAux_hasData_false [DecidableEq T.IDMeta]
+    [Hashable T.IDMeta] [HasGen T.IDMeta] [ToString T.IDMeta] [Std.ToFormat (LFunc T)]
+    [Std.ToFormat T.Metadata]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
+    (et : LExprT T.mono)
+    (h_res : resolveAux C Env e = .ok (et, Env')) :
+    ∀ c ∈ LExpr.getConsts e, c.hasData = false := by
+  revert Env' et
+  refine LExpr.resolveAux.induct C
+    (fun Env e => ∀ (Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+      resolveAux C Env e = .ok (et, Env') → ∀ c ∈ LExpr.getConsts e, c.hasData = false)
+    ?const ?opNone ?opSome ?bvar ?fvar ?app ?abs ?quant ?eq ?ite Env e
+  case const =>
+    intro Env m c Env' et h c' hc'
+    obtain ⟨-, hinf, -, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h
+    simp only [LExpr.getConsts, List.mem_singleton] at hc'
+    exact hc' ▸ LExpr.inferConst_hasData C Env c _ hinf
+  case opNone =>
+    intro Env m o oty hnone Env' et h
+    simp only [resolveAux, hnone, bind, Except.bind, reduceCtorEq] at h
+  case opSome =>
+    intro _ _ _ _ _ _ _ _ _ c hc
+    simp [LExpr.getConsts] at hc
+  case bvar =>
+    intro Env m i Env' et h
+    simp only [resolveAux, reduceCtorEq] at h
+  case fvar =>
+    intro _ _ _ _ _ _ _ c hc
+    simp [LExpr.getConsts] at hc
+  case app =>
+    intro Env m e1 e2 ih1 ih2 Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨e1t, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨e2t, Env2⟩ := p2
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (ih1 Env1 e1t h1 c) (ih2 Env1 Env2 e2t h2 c)
+  case abs =>
+    intro Env m name bty e ih Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨xv, xty, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨bodyT, Env2⟩ := p2
+    simp only [LExpr.getConsts] at hc
+    exact ih xv xty Env1 Env2 bodyT h2 c (by rw [getConsts_varOpen]; exact hc)
+  case quant =>
+    intro Env m qk name bty triggers e ihe iht Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨xv, xty, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨bodyT, Env2⟩ := p2
+    elim_err h with p3 h3
+    obtain ⟨trT, Env3⟩ := p3
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (fun hc => iht xv xty Env2 Env3 trT h3 c (by rw [getConsts_varOpen]; exact hc))
+      (fun hc => ihe xv xty Env1 Env2 bodyT h2 c (by rw [getConsts_varOpen]; exact hc))
+  case eq =>
+    intro Env m e1 e2 ih1 ih2 Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨e1t, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨e2t, Env2⟩ := p2
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (ih1 Env1 e1t h1 c) (ih2 Env1 Env2 e2t h2 c)
+  case ite =>
+    intro Env m c th el ihc iht ihe Env' et h c' hc'
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨ct, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨tht, Env2⟩ := p2
+    elim_err h with p3 h3
+    obtain ⟨elt, Env3⟩ := p3
+    simp only [LExpr.getConsts, List.mem_append] at hc'
+    rcases hc' with (hc' | hc') | hc'
+    · exact ihc Env1 ct h1 c' hc'
+    · exact iht Env1 Env2 tht h2 c' hc'
+    · exact ihe Env2 Env3 elt h3 c' hc'
+
+/-- **Every expression the type checker accepts is `ctorsIn`** (`LExpr.CtorsIn`) in every
+    factory, and so is the resolved expression under any type substitution: type checking
+    rejects every constant holding a datatype value. -/
+private theorem LExpr.ctorsIn_of_resolve [ToString T.IDMeta]
+    [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
+    (et : LExprT T.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env')) (F : Factory T) (S : Subst) :
+    LExpr.CtorsIn F e ∧
+      LExpr.CtorsIn F (LExpr.unresolved (LExpr.applySubstT et S)) := by
+  obtain ⟨Env0, et_aux, h_res, -, -, -, -, -⟩ := resolve_resolveAux_init e et C Env Env' h
+  have hd := resolveAux_hasData_false C Env0 Env' e et_aux h_res
+  refine ⟨LExpr.ctorsIn_of_hasData_false F hd, LExpr.ctorsIn_of_hasData_false F ?_⟩
+  rw [resolve_getConsts_eq C Env Env' e et h S]
+  exact hd
+
+/-- Under any type substitution, every operator of `LExpr.resolve`'s output carries an instance
+    of its factory signature, when `ks` has every signature type and binary `arrow` but no alias.
+    The no-alias hypothesis `h_fresh` holds whenever no alias name has been registered as a
+    type. -/
+theorem resolve_opsConsistentR [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] {ks : KnownTypes}
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env'))
+    (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
+    (h_sigs : FactorySigsKnown ks C.functions)
+    (h_fresh : ∀ al ∈ Env.context.aliases, KnownTypes.containsName ks al.name = false)
+    (S : Subst) :
+    OpsConsistentR C.functions (LExpr.unresolved (LExpr.applySubstT et S)) :=
+  OpsConsistentR.of_opAnnots_resolveTy h_sigs h_fresh (Proofs.fullyAnnotated_unresolved _)
+    (resolve_opAnnots C Env Env' e et h h_envwf h_fwf S)
+    (LExpr.ctorsIn_of_resolve C Env Env' e et h C.functions S).2
 
 /-! ### The free variables of the resolver's output in the typing context -/
 

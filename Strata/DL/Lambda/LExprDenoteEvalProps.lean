@@ -2126,6 +2126,15 @@ theorem Factory.Extends.mem_name {F F' : @Factory T} (h : F.Extends F') {n : Str
     (hn : n ∈ F) : n ∈ F' :=
   Factory.getElem?_some_implies_mem (h.getElem? (Factory.getElem?_of_mem hn))
 
+/-- A constructor of `F` at a ground signature is one of a factory extending `F`. -/
+theorem Factory.Extends.isGroundConstr {F F' : @Factory T} (h : F.Extends F') (n : String)
+    (as : List LSort) (s : LSort) :
+    F.isGroundConstr n as s = true → F'.isGroundConstr n as s = true := by
+  unfold Factory.isGroundConstr
+  cases hF : F[n]? with
+  | none => simp
+  | some f => rw [h.getElem? hF]; exact id
+
 /-- A factory extending `F` finds the function of `F` under its name. -/
 theorem Factory.Extends.getElem {F F' : @Factory T} (h : F.Extends F') {n : String}
     (hn : n ∈ F) : F'[n]'(h.mem_name hn) = F[n]'hn := by
@@ -2159,7 +2168,9 @@ theorem Factory.Extends.interpConsistent {F F' : @Factory T} (h : F.Extends F')
   · have hb' := hc.1 n (h.mem_name hn) body (by rw [h.getElem hn]; exact hb)
     rwa [h.getElem hn] at hb'
   · have hce' := hc.2 n (h.mem_name hn) ce (by rw [h.getElem hn]; exact hce)
-    rwa [h.getElem hn] at hce'
+    rw [h.getElem hn] at hce'
+    exact LFunc.InterpConsistentEval.mono (fun _ he => LExpr.ctorsIn_mono h.isGroundConstr he)
+      hce'
 
 /-- An interpretation satisfying the axioms of a factory extending `F` satisfies those of
     `F`. -/

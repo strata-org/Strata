@@ -130,7 +130,8 @@ private theorem opConsistent_instTy {F : Lambda.Factory CoreLParams} {m : Expres
   · cases h
 
 /-- **The evaluator's result denotes the call**, for a closed call typed at `ty` whose operator
-    is annotated consistently with the table, when the result is typed at `ty` too. -/
+    is annotated consistently with the table, when the result is typed at `ty` too and the call
+    and the result are `ctorsIn` in the table (`LExpr.CtorsIn`). -/
 private theorem denote_eval {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
     {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F) {e opE r : Expression.Expr}
     {args : List Expression.Expr} {fn : LFunc CoreLParams} {ceval : ConcreteEval CoreLParams}
@@ -138,6 +139,7 @@ private theorem denote_eval {F : Lambda.Factory CoreLParams} {tc : TyConstrInter
     (hcall : F.callOfLFunc e = some (opE, args, fn)) (hce : fn.concreteEval = some ceval)
     (hoc : opConsistent F opE = true) (hev : ceval md opE.opTy? args = some r)
     (he : LExpr.HasTypeA [] e ty) (hr : LExpr.HasTypeA [] r ty)
+    (heG : e.CtorsIn F) (hrG : r.CtorsIn F)
     (fv : FreeVarVal CoreLParams tc) (vt : TyVarVal) :
     LExpr.denote tc op fv vt .nil r ty hr = LExpr.denote tc op fv vt .nil e ty he := by
   obtain ⟨argTys, ty_op, m, name, h_args, hty_op, h_callee, h_denote_e⟩ :=
@@ -157,7 +159,7 @@ private theorem denote_eval {F : Lambda.Factory CoreLParams} {tc : TyConstrInter
   have h_ice := h_fn_eq ▸ hI.2 name.name h_fn_mem ceval (h_fn_eq ▸ hce)
   subst h_τ_eq h_argTys_eq
   rw [h_callee] at hev
-  have h_ice_inst := h_ice vt fv md S args r hev h_args hr
+  have h_ice_inst := h_ice vt fv md S args r hev (heG.callOfLFunc_args hcall) hrG h_args hr
   have h_fn_name : fn.name.name = name.name := Factory.getElem?_name h_get
   rw [h_denote_e, h_ice_inst, h_fn_name]
   congr 1
@@ -186,13 +188,14 @@ theorem evalRule_sound (F : Lambda.Factory CoreLParams) :
     subst hτ
     exact ⟨rfl, HasTypeA_weaken hr0 hlcr⟩
   refine ⟨fun _ => ⟨opsConsistent_sound hops, by simp⟩, fun p hp => ?_, by simp,
-    fun _ Δ τ he => ⟨(htyped Δ τ he).2, by simp⟩, fun _ Δ τ he hr fv vt bv _ => ?_⟩
+    fun _ Δ τ he => ⟨(htyped Δ τ he).2, by simp⟩, fun hoe Δ τ he hr fv vt bv _ => ?_⟩
   · obtain ⟨a, ha, hpa⟩ := hfv p hp
     exact callOfLFunc_freeVars hcall ha hpa
   · obtain ⟨rfl, -⟩ := htyped Δ τ he
     rw [denote_irrel_of_lcAt tc op fv vt hlcr hr hr0 bv .nil,
       denote_irrel_of_lcAt tc op fv vt hlce he he0 bv .nil]
-    exact denote_eval hI hcall hce hoc hev he0 hr0 fv vt
+    exact denote_eval hI hcall hce hoc hev he0 hr0 hoe.ctorsIn
+      (opsConsistent_sound hops).ctorsIn fv vt
 
 /-- The evaluation theory's rules are sound in every model consistent with the table's
     evaluators. -/

@@ -159,7 +159,8 @@ private theorem hdE_denote (model : Lambda.Interp hdFactory)
   rw [denote_app .nil hop consE_ty h, denote_op]
   have key := Core.opInterp_of_concreteEval model hdFn_lookup hdFn_name hdFn_eval vt fv
   rw [hdFn_inputs, hdFn_output] at key
-  exact (key (.cons consE_ty .nil) (.const rfl)).symm.trans (denote_intConst _ _ _ _ _ _)
+  exact (key (.cons consE_ty .nil) (.const rfl) (LExpr.ctorsIn_all rfl)
+    ((LExpr.ctorsIn_iff _ _).1 rfl)).symm.trans (denote_intConst _ _ _ _ _ _)
 
 /-- On every runtime factory over the procedure's factory, `IntList..hd(Cons(1, Nil()))`
     evaluates to `1`. -/

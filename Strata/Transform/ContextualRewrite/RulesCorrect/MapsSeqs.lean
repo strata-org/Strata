@@ -894,7 +894,7 @@ theorem lengthBuildRule_sound (F : Lambda.Factory CoreLParams) :
   · obtain ⟨hlop, hb⟩ := OpsConsistentR.app_inv ho
     obtain ⟨hb, -⟩ := OpsConsistentR.app_inv hb
     obtain ⟨-, hs⟩ := OpsConsistentR.app_inv hb
-    exact .app (.app hB.ops.2.2.2.2 (.app hlop hs)) .const
+    exact .app (.app hB.ops.2.2.2.2 (.app hlop hs)) (.const rfl)
   · simp only [LExpr.freeVars, intAddOp_eq, List.nil_append, List.append_nil,
       List.mem_append] at hp ⊢
     exact Or.inl hp
@@ -944,7 +944,7 @@ theorem lengthEmptyRule_sound (F : Lambda.Factory CoreLParams) :
   obtain ⟨⟨hkl, hke⟩, hfam⟩ := hc
   replace hkl := seqOp_of_beq hkl
   replace hke := seqOp_of_beq hke
-  refine RuleStep.of_typed (fun _ => ⟨.const, by simp⟩) (fun p hp => by
+  refine RuleStep.of_typed (fun _ => ⟨(.const rfl), by simp⟩) (fun p hp => by
     simp [LExpr.freeVars] at hp) (by simp) (fun ho Δ τ he => ⟨by simp, ?_⟩)
   obtain ⟨hlop, heop⟩ := OpsConsistentR.app_inv ho
   obtain ⟨A, rfl, harg⟩ := ty_app1 he

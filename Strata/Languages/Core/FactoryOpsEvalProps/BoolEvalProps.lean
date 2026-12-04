@@ -48,7 +48,9 @@ theorem boolAnd_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     cases p <;> rfl
   exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- In every consistent interpretation of a factory that resolves `Bool.Or` to Core's built-in
     disjunction, `Bool.Or` is interpreted as `||`. -/
@@ -64,7 +66,9 @@ theorem boolOr_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     cases p <;> rfl
   exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- In every consistent interpretation of a factory that resolves `Bool.Implies` to Core's
     built-in implication, `Bool.Implies` is interpreted as `!p || q`. -/
@@ -80,7 +84,9 @@ theorem boolImplies_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     cases p <;> rfl
   exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- `a && b` evaluates to the conjunction of the Booleans its operands evaluate to. -/
 theorem eval_boolAnd {f : Expression.Factory} {m m' : ExpressionMetadata}

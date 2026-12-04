@@ -704,7 +704,7 @@ theorem testerCtorRule_sound (F : Lambda.Factory CoreLParams) :
     obtain ⟨t, u⟩ := o; cases u
     simp only [bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨info, hinfo, ⟨c, cargs⟩, hca, rfl, rfl⟩ := h
-    refine ⟨fun _ => ⟨.const, by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+    refine ⟨fun _ => ⟨(.const rfl), by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
       by simp, fun ho Δ τ he => ?_, fun ho Δ τ he hr fv vt bv _ => ?_⟩
     · obtain ⟨A, rfl, rfl, -⟩ := tester_ty hm hinfo ho.app_inv.1 he
       exact ⟨ty_boolLit, by simp⟩
@@ -807,7 +807,7 @@ theorem testerOtherRule_sound (F : Lambda.Factory CoreLParams) :
         exact ⟨rfl, hfold (fun x => LExpr.HasTypeA Δ x .bool)
           (fun _ _ => ⟨ty_mkOr_inv, fun ⟨ha, hb⟩ => mkOr_ty ha hb⟩)
           (fun q hq => (probes_ok hm hinfo q (hmem q hq)).2.2 Δ A hA ha)⟩
-      refine ⟨fun ho => ⟨.const, ?_⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+      refine ⟨fun ho => ⟨(.const rfl), ?_⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
         ?_, fun ho Δ τ he => ?_, fun ho Δ τ he hr fv vt bv hh => ?_⟩
       · intro x hx
         simp only [List.mem_singleton] at hx; subst hx
@@ -877,7 +877,7 @@ theorem testerExhaustRule_sound (F : Lambda.Factory CoreLParams) :
         intro x hx
         obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
         exact ⟨s, hs, rfl⟩
-      refine ⟨fun ho => ⟨.const, ?_⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+      refine ⟨fun ho => ⟨(.const rfl), ?_⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
         ?_, fun ho Δ τ he => ?_, fun ho Δ τ he hr fv vt bv hh => ?_⟩
       · intro x hx
         obtain ⟨s, hs, rfl⟩ := hmem x hx
@@ -920,7 +920,7 @@ theorem eqCtorDiffRule_sound (F : Lambda.Factory CoreLParams) :
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       have hne : ca ≠ cb := by simpa using hne
-      refine ⟨fun _ => ⟨.const, by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+      refine ⟨fun _ => ⟨(.const rfl), by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
         by simp, fun _ Δ τ he => ?_, fun ho Δ τ he hr fv vt bv _ => ?_⟩
       · cases he; exact ⟨ty_boolLit, by simp⟩
       · cases he with
@@ -984,7 +984,7 @@ theorem eqCtorSameRule_sound (F : Lambda.Factory CoreLParams) :
       · rename_i hnil
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        refine ⟨fun _ => ⟨.const, by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+        refine ⟨fun _ => ⟨.const rfl, by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
           by simp, fun _ Δ τ he => ?_, fun ho Δ τ he hr fv vt bv _ => ?_⟩
         · cases heqty Δ τ he; exact ⟨ty_boolLit, by simp⟩
         · cases heqty Δ τ he
