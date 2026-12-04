@@ -47,9 +47,10 @@ unreachable; a `cover` reached would need the under-approximation, which is not 
 A successful run of the pipeline phase `wpPipelinePhase`, the second of the pipeline phases
 `--vcgen wp` runs (`wpVCGenPhases`), runs the WP phase of the program (`wpPipelinePhase_ok`).
 
-The over-approximation theorems take the typing premise `Statements.WellTyped`, which no
-theorem yet derives from `Core.typeCheck`; `TypeCheckWPWellTyped` states that type checking
-establishes it.
+The over-approximation theorems take the typing premise `Statements.WellTyped`;
+`TypeCheckWPWellTyped` states that type checking establishes it, which
+`Core.WP.typeCheckWPWellTyped` proves when the type checker's graph analyses are correct for
+every CFG.
 
 TODO: prove the terminal clause, and state the soundness of `wpPipelinePhase` as that
 `OverapproximatesTracesUptoWhen` on each procedure body it rewrites.
@@ -119,10 +120,12 @@ theorem wpLoopFree_runsOverapproximate (π : String → Option Procedure)
     `wpPipelinePhase` rewrites, `Statements.WellTyped` under the parameter types of `p`.  The
     statement: for a monomorphic program `Core.typeCheck` accepts, the contract-wrapped
     structured body of each of its procedures meets that premise, whether `Core.typeCheck` is
-    given a factory or not and whatever extra functions it adds.  This is the statement, not yet
-    a theorem.  `Specification.Analysis.TypeCheckWellTypes` and `TypeCheckAnnotates` do not
-    imply it: they type each expression under its own annotations, and say nothing of ground
-    types, of the agreement of the annotations with the parameter types and the declarations, or
+    given a factory or not and whatever extra functions it adds; `Core.WP.typeCheckWPWellTyped`
+    proves it when the type checker's graph analyses are correct (`ComputeIdomsCorrect`,
+    `CycleLabelsCorrect`, `InitsNotReachableCorrect`).
+    `Specification.Analysis.TypeCheckWellTypes` and `TypeCheckAnnotates` do not imply it: they
+    type each expression under its own annotations, and say nothing of ground types, of the
+    agreement of the annotations with the parameter types and the declarations, or
     of the types of the variables nondeterministic assignments write. -/
 @[expose] def TypeCheckWPWellTyped : Prop :=
   ∀ (options : VerifyOptions) (program program' : Program)
