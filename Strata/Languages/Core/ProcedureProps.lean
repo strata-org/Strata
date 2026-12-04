@@ -32,6 +32,9 @@ Key results:
 
 - `Procedure.mapExprs_id` — `Procedure.mapExprs` with the identity is the
   identity (the procedure-level analog of `Statements.mapExprs_id`).
+- `Procedure.Spec.mem_getCheckExprs`, `Procedure.Spec.mem_getDefaultCheckExprs` — the
+  expressions `Procedure.Spec.getCheckExprs` lists are those of the clauses, and the ones
+  `Procedure.Spec.getDefaultCheckExprs` lists are those of the clauses that are not `free`.
 - `Procedure.Header.keys_getInoutParams`, `Procedure.Header.keys_getOutputOnlyParams` —
   the keys of Core's inout and output-only formals are the generic
   `Calls.inoutParams` / `Calls.outputOnlyParams`.
@@ -172,6 +175,40 @@ theorem Procedure.mapExprs_id (p : Procedure) : Procedure.mapExprs id p = p := b
         exact Statements.mapExprs_id ss
       | cfg c => rfl
       | abstract => rfl
+
+/-- The expressions `Procedure.Spec.getCheckExprs` lists are the expressions of the clauses. -/
+theorem Procedure.Spec.mem_getCheckExprs {conds : ListMap CoreLabel Procedure.Check}
+    {e : Expression.Expr} :
+    e ∈ Procedure.Spec.getCheckExprs conds ↔
+      ∃ label check, (label, check) ∈ conds.toList ∧ check.expr = e := by
+  unfold Procedure.Spec.getCheckExprs
+  rw [ListMap.values_eq_map_snd]
+  constructor
+  · intro h
+    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp h
+    obtain ⟨⟨l, c'⟩, hm, rfl⟩ := List.mem_map.mp hc
+    exact ⟨l, c', hm, rfl⟩
+  · rintro ⟨l, c, hm, rfl⟩
+    exact List.mem_map.mpr ⟨c, List.mem_map.mpr ⟨(l, c), hm, rfl⟩, rfl⟩
+
+/-- The expressions `Procedure.Spec.getDefaultCheckExprs` lists are the expressions of the
+    clauses that are not `free`. -/
+theorem Procedure.Spec.mem_getDefaultCheckExprs {conds : ListMap CoreLabel Procedure.Check}
+    {e : Expression.Expr} :
+    e ∈ Procedure.Spec.getDefaultCheckExprs conds ↔
+      ∃ label check, (label, check) ∈ conds.toList ∧
+        check.attr = Procedure.CheckAttr.Default ∧ check.expr = e := by
+  unfold Procedure.Spec.getDefaultCheckExprs
+  rw [ListMap.values_eq_map_snd]
+  constructor
+  · intro h
+    obtain ⟨c, hc, hsome⟩ := List.mem_filterMap.mp h
+    obtain ⟨⟨l, c'⟩, hm, rfl⟩ := List.mem_map.mp hc
+    split at hsome
+    · next hattr => exact ⟨l, c', hm, hattr, Option.some.inj hsome⟩
+    · cases hsome
+  · rintro ⟨l, c, hm, hattr, rfl⟩
+    exact List.mem_filterMap.mpr ⟨c, List.mem_map.mpr ⟨(l, c), hm, rfl⟩, by simp [hattr]⟩
 
 /-- A structured body calls exactly the procedures called by its statements. -/
 @[simp] theorem Procedure.Body.calledProcedureNames_structured (ss : Statements) :

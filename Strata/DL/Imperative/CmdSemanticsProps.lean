@@ -85,6 +85,9 @@ evaluation relation `EvalCmdE`. Key results:
   `InitState`/`UpdateState` is the point update `SemanticStore.update`;
   conversely, `InitState.of_update` / `UpdateState.of_update`: the point update of an
   unbound/bound name is an `InitState`/`UpdateState` step.
+- `InitState.transfer` / `UpdateState.transfer`: a step can be replayed in any store that
+  agrees with the first on the target and on a list of variables, and the results agree on
+  that list.
 - `evalExpressions_defined`: every expression `EvalExpressions` evaluates has its
   free variables defined.
 - Value-only results: every value `ReadValues` reads (`readValues_values`) or
@@ -1983,6 +1986,26 @@ theorem UpdateState.eq_update {σ σ' : SemanticStore P} {x : P.Ident} {v : P.Va
     (h : UpdateState (P := P) σ x v σ') :
     (∃ old, σ x = some old) ∧ σ' = SemanticStore.update σ x v :=
   h.rec (by grind [SemanticStore.update])
+
+/-- An `UpdateState` step can be replayed in any store that agrees with the first on the
+    target and on a list of variables `S`, and the two results agree on `S`. -/
+theorem UpdateState.transfer {σ₁ σ₂ σ₂' : SemanticStore P} {x : P.Ident} {v : P.Val}
+    {S : List P.Ident} (hx : σ₁ x = σ₂ x) (hs : ∀ y ∈ S, σ₁ y = σ₂ y)
+    (hu : UpdateState (P := P) σ₂ x v σ₂') :
+    ∃ σ₁', UpdateState (P := P) σ₁ x v σ₁' ∧ ∀ y ∈ S, σ₁' y = σ₂' y := by
+  obtain ⟨⟨old, hold⟩, rfl⟩ := hu.eq_update
+  refine ⟨SemanticStore.update σ₁ x v, UpdateState.of_update (hx.trans hold), fun y hy => ?_⟩
+  simp only [SemanticStore.update, hs y hy]
+
+/-- An `InitState` step can be replayed in any store that agrees with the first on the target
+    and on a list of variables `S`, and the two results agree on `S`. -/
+theorem InitState.transfer {σ₁ σ₂ σ₂' : SemanticStore P} {x : P.Ident} {v : P.Val}
+    {S : List P.Ident} (hx : σ₁ x = σ₂ x) (hs : ∀ y ∈ S, σ₁ y = σ₂ y)
+    (hu : InitState (P := P) σ₂ x v σ₂') :
+    ∃ σ₁', InitState (P := P) σ₁ x v σ₁' ∧ ∀ y ∈ S, σ₁' y = σ₂' y := by
+  obtain ⟨hnone, rfl⟩ := hu.eq_update
+  refine ⟨SemanticStore.update σ₁ x v, InitState.of_update (hx.trans hnone), fun y hy => ?_⟩
+  simp only [SemanticStore.update, hs y hy]
 
 end
 end Imperative

@@ -49,6 +49,7 @@ import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.StatementSemantics
 import Strata.Languages.Core.SarifOutput
+import Strata.Languages.Core.ToExpr
 import Strata.Languages.Core.WFProps
 import Strata.DL.Imperative.StmtExtendCallBridge
 import Strata.Languages.Core.StmtExtendCallBridgeProps
@@ -149,6 +150,11 @@ import Strata.Languages.Core.SeparationSpecProps
 import Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import Strata.Languages.Core.Logic.InterpreterHoareRelation
+import Strata.Languages.Core.Logic.HoareWP
+import Strata.Languages.Core.Logic.HoareWPProps
+import Strata.Languages.Core.Logic.ContractAfterTransforms
+import Strata.Languages.Core.Logic.ContractAfterTransformsProps
+import Strata.Languages.Core.Logic.HoareWPTactic
 
 /- Strata Languages — additional -/
 import Strata.Languages.Cortex

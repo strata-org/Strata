@@ -21,6 +21,8 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.Forall_mem_iff`, `List.Forall_append`, `List.Forall_flatMap`, `List.all_mono`,
   `List.forall_of_all_decide`
 * `List.Disjoint_app`, `List.Disjoint_Nodup_iff`
+* `List.disjointB_eq_true_iff` — the Boolean `disjointB` decides `Disj`
+* `List.impAll_iff` — hypotheses taken one at a time are the hypothesis that each holds
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
@@ -100,6 +102,19 @@ theorem List.Disjoint_cons_left {a : α} {l₁ l₂ : List α} :
     cases hb with
     | inl he => exact h.1 (he ▸ hbl)
     | inr hm => exact h.2 hm hbl
+
+/-- `List.disjointB` decides `List.Disj`. -/
+theorem List.disjointB_eq_true_iff [BEq α] [LawfulBEq α] {l₁ l₂ : List α} :
+    l₁.disjointB l₂ = true ↔ List.Disj l₁ l₂ := by
+  simp only [List.disjointB, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+    List.contains_eq_mem, decide_eq_false_iff_not, List.Disj]
+
+/-- The hypotheses of a list, taken one at a time, are the hypothesis that each of them
+    holds. -/
+theorem List.impAll_iff {hs : List Prop} {G : Prop} : hs.impAll G ↔ ((∀ h ∈ hs, h) → G) := by
+  induction hs with
+  | nil => simp [List.impAll]
+  | cons h r ih => simp only [List.impAll, ih, List.forall_mem_cons, and_imp]
 
 /-- Folding the appending of `h`'s results onto an array gives the array followed by `l.flatMap
     h`. -/
