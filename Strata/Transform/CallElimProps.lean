@@ -2001,7 +2001,7 @@ theorem varsUndefined_stmt {s' : Statement} {rest' : Statements} {σt : CoreStor
   rw [tmpsOf_cons] at hnd hfr
   intro y hy
   refine ⟨hfr y (List.mem_append_right _ hy), fun hd => ?_⟩
-  exact List.disjoint_of_nodup_append hnd (mem_tmpsOf_of_definedVars hd (mem_tmpsOf.1 hy).2) hy
+  exact List.false_of_nodup_append_mem hnd (mem_tmpsOf_of_definedVars hd (mem_tmpsOf.1 hy).2) hy
 
 /-- **One step.**  A source step from a configuration related to `ct`, whose operative store
     satisfies `SInv`, is matched by a target run from `ct` to a related configuration, whose
@@ -2194,7 +2194,7 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
           hwf (fun x hx => hfr x (List.mem_append_left _ hx)) heval
         refine ⟨_, evs', cmdsRun_stmts hrun _, .done hrest hnt (List.nodup_append.1 hnd).2.1
           (fun x hx => cmdsRun_preserves_none hrun (hfr x (List.mem_append_right _ hx)) fun hd =>
-            List.disjoint_of_nodup_append hnd (mem_tmpsOf.2 ⟨hd, (mem_tmpsOf.1 hx).2⟩) hx)
+            List.false_of_nodup_append_mem hnd (mem_tmpsOf.2 ⟨hd, (mem_tmpsOf.1 hx).2⟩) hx)
             hst' hwf',
           hrefl⟩
     | done => cases hinner
@@ -3632,7 +3632,7 @@ theorem BlockRel.defUseWellFormed {R : Command → List Command → Prop}
     intro hm
     rw [Block.definedVars_map_cmd_flag] at hm
     have ht := htmp false x hm
-    exact absurd (List.disjoint_of_nodup_append hnd' (mem_tmpsOf.2 ⟨hm, ht⟩)
+    exact absurd (List.false_of_nodup_append_mem hnd' (mem_tmpsOf.2 ⟨hm, ht⟩)
       (mem_tmpsOf.2 ⟨hx, ht⟩))
       id
 end

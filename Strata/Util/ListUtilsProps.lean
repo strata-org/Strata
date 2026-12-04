@@ -1863,7 +1863,7 @@ theorem List.idxOf?_of_nodup {α : Type _} [DecidableEq α] {l : List α} (hnd :
   exact h1.symm.trans h2
 
 /-- Members of the two parts of a list without duplicates differ. -/
-theorem List.disjoint_of_nodup_append {α : Type _} {l₁ l₂ : List α} (h : (l₁ ++ l₂).Nodup) {x : α}
+theorem List.false_of_nodup_append_mem {α : Type _} {l₁ l₂ : List α} (h : (l₁ ++ l₂).Nodup) {x : α}
     (h₁ : x ∈ l₁) (h₂ : x ∈ l₂) : False := by
   rw [List.nodup_append] at h
   exact h.2.2 x h₁ x h₂ rfl
