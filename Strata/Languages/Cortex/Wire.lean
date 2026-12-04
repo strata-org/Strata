@@ -260,10 +260,7 @@ partial def Expr.vars : Expr → List String
   | .eq a b => a.vars ++ b.vars
   | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
 
-/-- The Core expression of a wire expression. A `str` is an SMT-LIB string, Core's `string`:
-the decoder reads a string value as a Lean `String`, which cannot hold a lone surrogate, so a
-`str` with a code point at or above U+30000 is an error. A `u16str` is a `u16String` of its
-units, a lone surrogate included; a unit at or above `0x10000` is an error. -/
+/-- The Core expression of a wire expression. -/
 partial def Expr.toCore : Expr → Except String Cortex.Expr
   | .var n => pure (mkFvar n)
   | .int i => pure (intLit i)

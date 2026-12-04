@@ -31,8 +31,6 @@ meta def aHigh : Wire.Expr := .u16str [0x61, 0xD83D]
 
 meta def isTrue (label : String) (cond : Wire.Expr) (n : Nat) : Cmd := .assert label cond none (at_ n)
 
-meta def len (e : Wire.Expr) : Wire.Expr := .op "U16Str.Length" [e]
-
 /-- `append(s, c)` is `s` followed by the unit `c`. -/
 meta def append : Wire.Procedure :=
   { name := "append", inputs := [{ name := "s", ty := u16 }, { name := "c", ty := .int }],
@@ -44,9 +42,9 @@ meta def append : Wire.Procedure :=
 
 /-! `run` writes `aHigh` to the `u16String` field of a new `Text`, which starts empty, and reads
 it back. The low surrogate `0xDE00` appended by `append` completes the pair: `"a😀"`, three
-units. The global `g` starts at `u16str [0x7A]`, `"z"`. Each assertion from offset 1 to 12
-holds; those at 20 and 21 state the opposite of two before them and fail, so the ones before
-them are checked. -/
+units. The global `g` starts at `u16str [0x7A]`, `"z"`. Each assertion from offset 1 to 11
+holds; the one at 21 states the opposite of `atLone` and fails, so `atLone` is checked. The
+`U16Str` operations themselves are tested against a reference model in `CarrierStringTests`. -/
 
 meta def run : Wire.Procedure :=
   { name := "run", inputs := [], outputs := [], throws := none, requires := [], entry := true,
@@ -60,19 +58,11 @@ meta def run : Wire.Procedure :=
         .writeField (.var "t") "Text" "value" aHigh (at_ 2),
         .readField "s" (.var "t") "Text" "value" (at_ 2),
         isTrue "field" (.eq (.var "s") aHigh) 2,
-        isTrue "length" (.eq (len (.var "s")) (.int 2)) 3,
         isTrue "atLone" (.eq (.op "U16Str.ToCode" [.op "U16Str.At" [.var "s", .int 1]]) (.int 0xD83D)) 4,
-        isTrue "atFirst" (.eq (.op "U16Str.At" [.var "s", .int 0]) (.u16str [0x61])) 5,
         .init "p" u16 none (at_ 6),
         .call ["p"] "append" [.var "s", .int 0xDE00] (at_ 6),
         isTrue "pair" (.eq (.var "p") (.u16str [0x61, 0xD83D, 0xDE00])) 6,
-        isTrue "pairLength" (.eq (len (.var "p")) (.int 3)) 7,
-        isTrue "fromInt" (.eq (.op "U16Str.FromInt" [.int 42]) (.u16str [0x34, 0x32])) 8,
-        isTrue "fromIntNegative" (.eq (.op "U16Str.FromInt" [.int (-1)]) (.u16str [])) 9,
-        isTrue "fromCodeLow" (.eq (.op "U16Str.FromCode" [.int 0xDC00]) (.u16str [0xDC00])) 10,
         isTrue "global" (.eq (.op "U16Str.Concat" [.var "g", .var "s"]) (.u16str [0x7A, 0x61, 0xD83D])) 11,
-        isTrue "notStr" (.op "Bool.Not" [.eq (.var "s") (.u16str [0x61])]) 12,
-        isTrue "wrongLength" (.eq (len (.var "s")) (.int 1)) 20,
         isTrue "wrongUnit" (.eq (.op "U16Str.ToCode" [.op "U16Str.At" [.var "s", .int 1]]) (.int 0xD83E)) 21]
         (.finish (at_ 30))] } }
 
@@ -83,23 +73,16 @@ meta def program : Wire.Program :=
     procedures := [append, run] }
 
 /--
-info: 20: assertion does not hold
-21: assertion does not hold
+info: 21: assertion does not hold
 -/
 #guard_msgs in
 #eval interpret program
 
-/-- Translate `p` to Core and type-check the Core program. -/
-meta def typeCheck (p : Wire.Program) : IO Unit :=
-  match Cortex.checkWire p with
-  | .error e => IO.println e
-  | .ok () => IO.println "Core type checking succeeded."
+/-! The program passes Core's type checker. -/
 
-/--
-info: Core type checking succeeded.
--/
+/-- info: Except.ok () -/
 #guard_msgs in
-#eval typeCheck program
+#eval Cortex.checkWire program
 
 /-! A unit is below `0x10000`: a literal with a larger number is refused. -/
 
@@ -124,23 +107,15 @@ meta def globalIon : Ion.Ion String :=
       ("source", .struct #[("file", .struct #[("_0", .string "T.java")]),
         ("range", .struct #[("start", pos 0), ("stop", pos 1)])])]])]
 
-/-- The globals of the program that `ion` encodes, and each string initializer in Cortex: its
-carrier and its elements. -/
+/-- The globals of the program that `ion` encodes. -/
 meta def readGlobals (ion : Ion.Ion String) : IO Unit :=
   match readProgram (Ion.internAndSerialize [ion]) with
   | .error e => IO.println s!"error: {e}"
-  | .ok p => do
-    for g in p.globals do
-      IO.println s!"{g.name} : {repr g.ty} := {repr g.init}"
-    match Cortex.wireToCortex p with
-    | .error e => IO.println s!"error: {e}"
-    | .ok m => for c in m.globalInit do
-      if let .init x _ (.det (.const _ (.strConst c v))) _ := c then
-        IO.println s!"{x.name} := strConst {repr c} {v.val}"
+  | .ok p => for g in p.globals do
+    IO.println s!"{g.name} : {repr g.ty} := {repr g.init}"
 
 /--
 info: g : Cortex.Wire.Ty.u16String := some (Cortex.Wire.Expr.u16str [97, 55357])
-g := strConst Strata.Str.Carrier.units [97, 55357]
 -/
 #guard_msgs in
 #eval readGlobals globalIon

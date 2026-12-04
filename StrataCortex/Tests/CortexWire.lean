@@ -1673,7 +1673,7 @@ meta def stringLiteral (s : String) : Wire.Program :=
                     .assert "nonEmpty" (.op "Bool.Not" [.eq (.var "s") (.str "")]) none (at_ 302)]
             (.finish (at_ 303))] } }] }
 
-/-! A wire string is a Core string, an SMT-LIB string: one with a code point at or above
+/-! A `str` is a Core string, an SMT-LIB string: one with a code point at or above
 U+30000 is refused, while one below it, U+2FFFF included, is translated. -/
 
 /--
