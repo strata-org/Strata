@@ -1606,6 +1606,31 @@ theorem lookup_of_all {B : Type} {L : List (String × B)} {k : String} {v : B}
       · exact absurd hyk.symm hk
       · exact ⟨y, hy, hyk⟩
 
+/-- In a list ordered by a reflexive relation, every element is below the last. -/
+theorem pairwise_le_getLast {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a a) :
+    ∀ {l : List α} {z : α}, l.Pairwise R → l.getLast? = some z → ∀ a ∈ l, R a z
+  | [], _, _, h, _, _ => by cases h
+  | [b], z, _, h, a, ha => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h
+    rw [List.mem_singleton.1 ha, ← h]; exact hR _
+  | b :: b' :: l, z, hp, h, a, ha => by
+    rw [List.getLast?_cons_cons] at h
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact (List.pairwise_cons.1 hp).1 z (List.mem_of_getLast? h)
+    · exact pairwise_le_getLast hR (List.pairwise_cons.1 hp).2 h a ha
+
+/-- In a list ordered by a reflexive relation, the head is below every element. -/
+theorem pairwise_head_le {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a a) {l : List α} {z : α}
+    (hp : l.Pairwise R) (h : l.head? = some z) : ∀ a ∈ l, R z a := by
+  rcases l with _ | ⟨b, l⟩
+  · cases h
+  · simp only [List.head?_cons, Option.some.injEq] at h
+    subst h
+    intro a ha
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact hR _
+    · exact (List.pairwise_cons.1 hp).1 a ha
+
 end List
 
 theorem List.Rel₂.head {R : α → β → Prop} (h : Rel₂ R (a :: as) (b :: bs)) : R a b := by

@@ -18,6 +18,7 @@ import all Strata.DL.Lambda.Denote.LExprAnnotated
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.OperationalSemanticsProps
+import Strata.Util.ListMapProps
 
 /-! # Core's bounded evaluator is sound for `denoteEval`
 
@@ -84,13 +85,8 @@ private theorem opsInstantiated_annotateFvars (F : Lambda.Factory CoreLParams)
     `x ∈ xs`. -/
 private theorem find?_map_pair (f : CoreIdent → LMonoTy) :
     ∀ (xs : List CoreIdent) (x : CoreIdent), x ∈ xs →
-      Map.find? (xs.map fun y => (y, f y)) x = some (f x)
-  | [], _, h => nomatch h
-  | y :: ys, x, h => by
-    by_cases hyx : y = x
-    · subst hyx; simp [Map.find?]
-    · simp only [List.map_cons, Map.find?, hyx, ↓reduceIte]
-      exact find?_map_pair f ys x ((List.mem_cons.1 h).resolve_left (Ne.symm hyx))
+      Map.find? (xs.map fun y => (y, f y)) x = some (f x) :=
+  fun xs x h => (Map.find?_map_pair f xs x).1 h
 
 /-- A free variable of `e` annotated by `runtimeAnn σr` is annotated as the type map of
     `e`'s variables says, when every variable of `e` has a runtime annotation. -/
