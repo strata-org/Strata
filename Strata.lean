@@ -474,6 +474,9 @@ import Strata.Languages.Core.Typing.Props.TypingSpecProps
 import Strata.Languages.Core.Typing.Props.WrittenTyVarScopeProps
 import Strata.Languages.Core.Typing.Preservation.SmallStep
 import Strata.Languages.Core.Typing.Preservation.CFGSmallStep
+import Strata.Languages.Core.Typing.Preservation.CFGProgress
+import Strata.Languages.Core.Typing.Preservation.ProgressForever
+import Strata.Languages.Core.Typing.TypeCheckProgress
 import Strata.Languages.Core.Typing.Preservation.Progress
 import Strata.Languages.Core.Typing.Soundness
 import Strata.Util.Random

@@ -62,6 +62,9 @@ Further key results:
   functions it adds to that factory (`DeclWellTyped.functions_mem`).
 * `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
   keep the typing of its commands and guards.
+* `DetCFG.jump_congr`, `CFGInitsOnce.transfer`: a graph's jumps depend only on its labels and
+  branch targets, and where its locals are declared carries over to a graph with the same jumps
+  and declared locals.
 * `CmdExtsWellTyped.find?_eq`: a well-typed command list ends in scopes that give each variable
   the type of its declaration in the list (`cmdsInitTy`), and otherwise its type at the start.
 * `CmdExtsWellTyped.cmdsInitTy_none`: a well-typed command list declares no variable already in
@@ -72,8 +75,7 @@ Further key results:
   `CFGWellTypedWith.defsUndefined` give the corresponding fields of `CFGInitEnvWF`.
 * The `allDeclTys_mono` theorems say well-typed code declares variables, and instantiates calls,
   only at monotypes; `StatementsWellTyped.initTypes_mono` says every variable it declares has a
-  monotype, and `ProcWellTyped.initTypesMono` says the same for a well-typed procedure with a
-  structured body.
+  monotype, and `ProcWellTyped.initTypesMono` says the same for a well-typed procedure.
   `ProcWellTyped.declTysScoped` says the type variables of its local declarations and call type
   arguments are type parameters of the procedure.
 * `procBodyScopes_find?_some`, `procBodyScopes_find?_none`: which names a procedure's body scope
@@ -339,6 +341,48 @@ theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts 
   invariantsTyped t b hb e he :=
     ⟨fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).1 ht),
       fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).2 ht)⟩
+  blocksExist := h.blocksExist
+  initsOnce := h.initsOnce
+
+/-- The jumps of a graph depend only on each block's label and branch targets. -/
+theorem DetCFG.jump_congr {g g' : DetCFG}
+    (hb : g'.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
+      g.blocks.map (fun lb => (lb.1, lb.2.transfer.targets))) :
+    Imperative.CFG.Jump g' = Imperative.CFG.Jump g := by
+  have key : ∀ (h : DetCFG) u v, Imperative.CFG.Jump h u v ↔ ∃ ts,
+      (h.blocks.map (fun lb => (lb.1, lb.2.transfer.targets))).lookup u = some ts ∧ v ∈ ts := by
+    intro h u v
+    rw [List.lookup_map_snd_map
+      (fun _ (b : Imperative.DetBlock String Command Expression) => b.transfer.targets)]
+    unfold Imperative.CFG.Jump
+    constructor
+    · rintro ⟨b, hb, hv⟩
+      exact ⟨_, by rw [hb]; rfl, hv⟩
+    · rintro ⟨ts, h, hv⟩
+      obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨b, hb, hv⟩
+  funext u v
+  apply propext
+  rw [key g' u v, key g u v, hb]
+
+/-- Mapping a graph's commands, guards and block metadata keeps its jumps. -/
+theorem DetCFG.jump_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
+    (fe : Expression.Expr → Expression.Expr) :
+    Imperative.CFG.Jump (DetCFG.mapCmdsGuards g fc fe) = Imperative.CFG.Jump g :=
+  DetCFG.jump_congr (DetCFG.mapCmdsGuards_targets g fc fe)
+
+/-- `CFGInitsOnce` carries over to a graph with the same jumps whose blocks declare the locals the
+    blocks with the same labels declare in the original. -/
+theorem CFGInitsOnce.transfer {g g' : DetCFG} {R : String → Prop}
+    (hj : Imperative.CFG.Jump g' = Imperative.CFG.Jump g)
+    (hb : ∀ t b', g'.blocks.lookup t = some b' →
+      ∃ b, g.blocks.lookup t = some b ∧ WF.blockInitVars b' = WF.blockInitVars b)
+    (h : CFGInitsOnce g R) : CFGInitsOnce g' R := by
+  intro t u bt' bu' x ht hu hbt' hbu' hxt hxu v hv
+  obtain ⟨bt, hbt, heqt⟩ := hb t bt' hbt'
+  obtain ⟨bu, hbu, hequ⟩ := hb u bu' hbu'
+  rw [hj] at hv ⊢
+  exact h t u bt bu x ht hu hbt hbu (heqt ▸ hxt) (hequ ▸ hxu) v hv
 
 /-- Procedure body typing does not read the rigid type variables of the
     context. -/
@@ -787,20 +831,6 @@ theorem StatementsWellTyped.initTypes_mono {P : Program} {C C' : LContext CoreLP
   obtain ⟨τ, rfl⟩ := Statements.AllDeclTys.of_mem_initTypes ss
     (StatementsWellTyped.allDeclTys_mono h) ty hty
   rfl
-
-/-- A well-typed procedure with a structured body declares variables in its body only at
-    monotypes (`initTypesMono`). A CFG body carries no typing obligation, so the lemma is
-    stated for structured bodies. -/
-theorem ProcWellTyped.initTypesMono {P : Program} {C : LContext CoreLParams} {ts : TypeScopes}
-    {proc : Procedure} {ss : List Statement} (h : ProcWellTyped P C ts proc)
-    {opq : Bool} (hss : proc.body = .structured ss opq) : proc.initTypesMono = true := by
-  have hbody : ProcBodyWellTyped P C (procBodyScopes ts proc) proc.body := h.bodyTyped
-  rw [hss] at hbody
-  cases hbody with
-  | structured =>
-    rename_i hstmts
-    simp only [Procedure.initTypesMono, hss, List.all_eq_true]
-    exact StatementsWellTyped.initTypes_mono hstmts
 
 /-- In a well-typed procedure with a structured body, every type variable in a local
     declaration's type or a call type argument is a type parameter of the procedure. -/
@@ -1306,6 +1336,49 @@ theorem CmdExtsWellTyped.find?_eq {C : LContext CoreLParams} {P : Program}
       simp only [cmdsInitTy]
       rw [hEqv.find? x]
 
+/-- A typed command list does not declare `x` in a command `c` when `x` is in its starting scopes
+    or declared by the commands before `c`. -/
+theorem CmdExtsWellTyped.not_redeclared {C : LContext CoreLParams} {P : Program}
+    {x : Expression.Ident} {c : Command} {rest : List Command} (hc : x ∈ Command.definedVars c) :
+    ∀ (pre : List Command) {tsA tsB : TypeScopes},
+      CmdExtsWellTyped C P tsA (pre ++ c :: rest) tsB →
+      (tsA.find? x).isSome = true ∨ x ∈ pre.flatMap Command.definedVars → False
+  | [], tsA, tsB, h, hx => by
+    have hx' : (tsA.find? x).isSome = true := by simpa using hx
+    have hnone := h.cmdsInitTy_none hx'
+    rw [List.nil_append] at hnone
+    have hs := cmdsInitTy_cons_of_mem (cs := rest) hc
+    rw [hnone] at hs
+    cases hs
+  | p :: pre, tsA, tsB, h, hx => by
+    cases h with
+    | cons _ ts1 _ _ _ hp hrest =>
+      refine CmdExtsWellTyped.not_redeclared hc pre hrest ?_
+      rcases hx with hA | hpre
+      · obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.mp hA
+        exact .inl (by rw [CmdExtWellTyped.scopeExtends hp x ty hty]; rfl)
+      · rcases List.mem_append.mp (List.flatMap_cons ▸ hpre) with hp' | hpre'
+        · have h1 : CmdExtsWellTyped C P tsA [p] ts1 :=
+            .cons _ _ _ _ _ hp (.nil _ _ (HMaps.Equiv.refl _))
+          rw [h1.find?_eq x]
+          have := cmdsInitTy_cons_of_mem (cs := []) hp'
+          exact .inl (by
+            obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.mp this
+            rw [hty]; rfl)
+        · exact .inr hpre'
+
+/-- Every command of a typed command list is typed, from some scopes to some scopes. -/
+theorem CmdExtsWellTyped.mem_typed {C : LContext CoreLParams} {P : Program}
+    {ts ts' : TypeScopes} {cs : List Command} (h : CmdExtsWellTyped C P ts cs ts') :
+    ∀ c ∈ cs, ∃ ta tb, CmdExtWellTyped C P ta c tb := by
+  induction h with
+  | nil => intro c hc; cases hc
+  | cons _ _ _ c cs hc _ ih =>
+    intro c' hc'
+    rcases List.mem_cons.1 hc' with rfl | h
+    · exact ⟨_, _, hc⟩
+    · exact ih c' h
+
 /-! ### The variables of a typed control-flow graph -/
 
 /-- Every free variable of a well-typed expression is in scope. -/
@@ -1648,6 +1721,22 @@ types of `ts`, defines only variables outside `ts`, and has integer loop measure
 the conditions of the gate (`Core.Logic.BlockInitEnvWF`) that the typing relation gives about
 a body run from a store binding exactly the variables of `ts`. -/
 
+/-- A well-typed procedure declares variables in its body only at monotypes
+    (`initTypesMono`), whatever its body kind. -/
+theorem ProcWellTyped.initTypesMono {P : Program} {C : LContext CoreLParams} {ts : TypeScopes}
+    {proc : Procedure} (h : ProcWellTyped P C ts proc) : proc.initTypesMono = true := by
+  have hbody : ProcBodyWellTyped P C (procBodyScopes ts proc) proc.body := h.bodyTyped
+  simp only [Procedure.initTypesMono]
+  generalize proc.body = b at hbody
+  cases hbody with
+  | structured _ _ _ _ hstmts =>
+    simp only [List.all_eq_true]
+    exact StatementsWellTyped.initTypes_mono hstmts
+  | cfg _ _ _ _ hw =>
+    simp only [List.all_eq_true]
+    exact CFGWellTypedWith.initTypes_mono hw
+  | abstract => rfl
+
 /-- The free variables of a well-typed expression, with its annotations mapped by `f`, are
     declared in its scopes. -/
 private theorem ExprWellTyped.fvars_declared {C : LContext CoreLParams} {ts : TypeScopes}
@@ -1696,7 +1785,6 @@ private theorem ExprWellTyped.annotates_map {C : LContext CoreLParams} {ts : Typ
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hya
     obtain ⟨rfl, rfl⟩ := hya
     simpa only [mapLTyTys] using hΓ _ _ (he.2.2.fvarsDeclared _ _ hy0)
-
 
 /-- A variable bound in scopes with a fresh variable inserted is the inserted one or bound in the
     scopes. -/

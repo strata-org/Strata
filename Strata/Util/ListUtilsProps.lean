@@ -1286,6 +1286,18 @@ theorem lookup_of_mem_nodup
       simp only [lookup, h_neq]
       exact ih h_nodup_tl h_tl
 
+/-- `lookup` in a list whose values are each rewritten by `f`, which may read the key, finds the
+    rewrite of what it finds in the original list. -/
+theorem lookup_map_snd_map {α β γ : Type} [BEq α] [LawfulBEq α] (f : α → β → γ) (k : α) :
+    ∀ l : List (α × β), (l.map fun p => (p.1, f p.1 p.2)).lookup k = (l.lookup k).map (f k)
+  | [] => rfl
+  | (k', b) :: l => by
+    simp only [List.map_cons, List.lookup_cons]
+    by_cases h : k = k'
+    · subst h
+      simp
+    · simp [beq_false_of_ne h, lookup_map_snd_map f k l]
+
 /-- In a list whose entries are each rewritten by `G`, keeping their keys, a key `lookup` finds
     is paired with the rewrite of the entry it finds in the original list. -/
 theorem lookup_map_snd_eq_some {α β γ : Type} [BEq α] [LawfulBEq α] (G : α × β → γ) (k : α) :
@@ -2048,6 +2060,15 @@ theorem List.Rel₂.flatMap_eq {α β γ : Type _} {R : α → β → Prop} {l1 
   induction h with
   | nil => rfl
   | cons hab _ ih => rw [List.flatMap_cons, List.flatMap_cons, hfg _ _ hab, ih]
+
+/-- Related lists whose related elements have related images have related concatenations. -/
+theorem List.Rel₂.flatMap {α β γ δ : Type} {R : α → β → Prop} {S : γ → δ → Prop}
+    {f : α → List γ} {g : β → List δ} (hfg : ∀ a b, R a b → List.Rel₂ S (f a) (g b)) :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → List.Rel₂ S (l.flatMap f) (l'.flatMap g)
+  | _, _, .nil => .nil
+  | _, _, .cons hab hrest => by
+    rw [List.flatMap_cons, List.flatMap_cons]
+    exact List.Rel₂.append (hfg _ _ hab) (List.Rel₂.flatMap hfg hrest)
 
 /-- Reversing both lists preserves a pointwise relation. -/
 theorem List.Rel₂.reverse {α β : Type _} {R : α → β → Prop} {a : List α} {b : List β}

@@ -10,9 +10,12 @@ public import Strata.Languages.Core.Typing.Spec.TypingSpec
 public import Strata.Languages.Core.Typing.Soundness.StatementOutput
 public import Strata.Languages.Core.ProcedureProps
 public import Strata.DL.Imperative.CFGDominatorsProps
+public import Strata.Languages.Core.Typing.Soundness.StatementInitTys
+import all Strata.Languages.Core.Typing.Soundness.StatementInitTys
 import all Strata.Languages.Core.Typing.Soundness.Statement
 import all Strata.Languages.Core.Typing.Props.StatementTypeProps
 import all Strata.Languages.Core.Typing.Soundness.Command
+public import Strata.Languages.Core.ProcedureTypeProps
 import all Strata.Languages.Core.ProcedureTypeProps
 import all Strata.Languages.Core.ProcedureType
 import Strata.Languages.Core.Typing.Props.CmdTypeProps
@@ -21,12 +24,15 @@ import Strata.Util.ExceptProps
 import Strata.Util.Tactics
 import Strata.DL.Imperative.CFGProps
 import Strata.Util.HashMapProps
-import Strata.DL.Imperative.CFGReachProps
+public import Strata.DL.Imperative.CFGReachProps
 import Strata.Util.RelationsProps
 import Strata.Languages.Core.Typing.Props.TypeSkolemProps
 import Strata.DL.Lambda.LExprTypeSpecProps
 import Strata.Languages.Core.Typing.Props.FunctionTypeProps
 import Strata.DL.Imperative.MetaDataProps
+import Strata.Languages.Core.Typing.Props.StatementEraseProps
+import Strata.Languages.Core.Typing.Props.ExprEraseProps
+import Strata.DL.Lambda.LExprTEraseProps
 import all Strata.DL.Imperative.MetaData
 
 /-! ## Output soundness of the control-flow graph checker
@@ -37,13 +43,28 @@ Key results:
 * `CFG.typeCheck_sound_output`: a successful run returns a graph typed by `CFGWellTypedWith`
   from the base scopes under the final substitution, with the input's reachable labels as `R`.
   It assumes the hypotheses of `Statement.typeCheckCmd_sound_output`, registered substitution
-  range and variable types, and `ComputeIdomsCorrectFor` the input: the checker starts each
+  range and variable types, and `CFG.AnalysesCorrectFor` the input: the checker starts each
   block in its immediate dominator's scopes plus that dominator's locals, so the scopes are
-  sound at jumps only if the dominator tree is right.
+  sound at jumps only if the dominator tree is right; `initsOnce` holds only if its cycle and
+  same-local searches are right.
+* `CFG.AnalysesCorrectFor`: the graph analyses the checker relies on (the dominator tree, the
+  cycle search and the same-local reachability search) are correct for a graph; `of_targets`
+  carries it to a graph with the same entry, labels, targets and declared locals.
 * `CFGWellTypedWith.deskolemize`: a graph typed with a procedure's skolem constants stays typed
   when deskolemized, with the procedure's type parameters rigid.
 * `CFG.typeCheck_calledProcedureNames_eq`, `CFG.typeCheck_litTyNames_eq`: the checker keeps the
   procedures a graph calls and the type names of its literals.
+* `CFG.typeCheck_blocksRel_aliases`: the returned graph has the input's entry, and its blocks in
+  order with the same labels, targets and metadata keys; each command is a checked input command
+  and each branch guard a resolved input guard, with a type substitution applied. It holds for
+  any invariant of the checking contexts that checking keeps. `CFG.typeCheck_cmdsRel` is its
+  commands-only form.
+* `CFG.typeCheck_readVars`: every variable a command or branch guard of an accepted graph reads
+  is a local of the graph or bound in `Env`. `CFG.typeCheck_initsNotHeader`: no local is named
+  like a name of the procedure's entry scope. `CFG.typeCheck_initsNotReachableB`: the run passed
+  `initsNotReachableB`.
+* `CFG.typeCheck_eraseAnnots_eq`: the returned graph erases to the erasure of the input.
+  `CFG.typeCheck_initTys`: its declared types are instances of the written ones.
 -/
 
 namespace Core
@@ -52,6 +73,578 @@ open Lambda Imperative
 open TypeSpec
 
 public section
+
+/-- The declared types of a control flow graph are those of the commands of its blocks, in
+    order. -/
+private theorem DetCFG.initTys_eq (c : DetCFG) :
+    c.initTys = c.blocks.flatMap fun (_, blk) => blk.cmds.flatMap cmdInitTys := by
+  simp only [DetCFG.initTys, Imperative.DetCFG.initTypes, List.map_flatMap]
+  rfl
+
+namespace CFG
+
+open Procedure
+open Imperative.CFG (cycleLabelsWith)
+open Strata (FileRange)
+
+/-! ### Loops of the CFG checker -/
+
+/-- A loop over labeled items whose body only inserts an entry under the current item's label
+    leaves the entry of any label outside the list unchanged. -/
+private theorem forIn_insert_other {β γ σ ε}
+    (f : String × β → Std.HashMap String γ × σ → Except ε (ForInStep (Std.HashMap String γ × σ))) :
+    ∀ (xs : List (String × β)), (∀ x ∈ xs, ∀ s r, f x s = .ok r →
+      ∃ g s', r = .yield (s.1.insert x.1 g, s')) →
+    ∀ (init res : Std.HashMap String γ × σ) (k : String),
+      k ∉ xs.map Prod.fst → forIn xs init f = .ok res → res.1[k]? = init.1[k]? := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro _ init res k _ h
+    rw [List.forIn_nil] at h
+    cases h
+    rfl
+  | cons a as ih =>
+    intro hf init res k hk h
+    obtain ⟨r, hr, hcase⟩ := List.forIn_cons_ok_inv h
+    obtain ⟨g, s', rfl⟩ := hf a List.mem_cons_self init r hr
+    rcases hcase with ⟨b, hb, -⟩ | ⟨b, hb, hrest⟩
+    · cases hb
+    · cases hb
+      have hka : k ∉ as.map Prod.fst := fun hm => hk (List.mem_cons_of_mem _ hm)
+      have hne : (a.1 == k) = false := by
+        rw [beq_eq_false_iff_ne]
+        intro heq
+        exact hk (heq ▸ List.mem_cons_self)
+      rw [ih (fun x hx => hf x (List.mem_cons_of_mem _ hx)) _ res k hka hrest,
+        Std.HashMap.getElem?_insert, hne]
+      rfl
+
+/-- A successful loop over items with distinct labels, whose body inserts under each item's label
+    an entry related by `R` to the item, ends with every item's label mapped to such an entry. -/
+private theorem forIn_insert_spec {β γ σ ε} (R : β → γ → Prop)
+    (f : String × β → Std.HashMap String γ × σ → Except ε (ForInStep (Std.HashMap String γ × σ))) :
+    ∀ (xs : List (String × β)), (∀ x ∈ xs, ∀ s r, f x s = .ok r →
+      ∃ g s', r = .yield (s.1.insert x.1 g, s') ∧ R x.2 g) →
+    ∀ (init res : Std.HashMap String γ × σ),
+      (xs.map Prod.fst).Nodup → forIn xs init f = .ok res →
+      ∀ x ∈ xs, ∃ g, res.1[x.1]? = some g ∧ R x.2 g := by
+  intro xs
+  induction xs with
+  | nil => intro _ _ _ _ _ x hx; cases hx
+  | cons a as ih =>
+    intro hf init res hnd h x hx
+    have hf' : ∀ x ∈ as, ∀ s r, f x s = .ok r → ∃ g s', r = .yield (s.1.insert x.1 g, s') := by
+      intro x hx s r h
+      obtain ⟨g, s', hr, -⟩ := hf x (List.mem_cons_of_mem _ hx) s r h
+      exact ⟨g, s', hr⟩
+    obtain ⟨r, hr, hcase⟩ := List.forIn_cons_ok_inv h
+    obtain ⟨g, s', rfl, hR⟩ := hf a List.mem_cons_self init r hr
+    rcases hcase with ⟨b, hb, -⟩ | ⟨b, hb, hrest⟩
+    · cases hb
+    · cases hb
+      rw [List.map_cons, List.nodup_cons] at hnd
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · refine ⟨g, ?_, hR⟩
+        rw [forIn_insert_other f as hf' _ res x.1 hnd.1 hrest, Std.HashMap.getElem?_insert_self]
+      · exact ih (fun x hx => hf x (List.mem_cons_of_mem _ hx)) _ res hnd.2 hrest x hx'
+
+/-- The command loop of the CFG checker: each result it collects is the command checker's result
+    on the command at the same position, so it is related to that command by any `Q` that holds
+    between a command and its checked form in an environment whose context satisfies `I`. The
+    loop starts in such an environment, and checking each of its commands keeps `I`, which the
+    final environment then satisfies. -/
+private theorem forIn_typeCheckCmd_spec {C : Core.Expression.TyContext} {P : Program}
+    (I : Lambda.TContext Unit → Prop) (Q : Command → Command → Prop) (xs : List Command)
+    (hI : ∀ x ∈ xs, ∀ E E' y, I E.context → Statement.typeCheckCmd C E P x = .ok (y, E') →
+      I E'.context)
+    (hQ : ∀ E E' x y, I E.context → Statement.typeCheckCmd C E P x = .ok (y, E') → Q x y) :
+    ∀ (init res : Lambda.TEnv Unit × List Command), I init.1.context →
+      forIn xs init (fun cmd (s : Lambda.TEnv Unit × List Command) => do
+          let r ← Statement.typeCheckCmd C s.fst P cmd
+          pure (ForInStep.yield (r.snd, r.fst :: s.snd))) = .ok res →
+      I res.1.context ∧ ∃ ys, res.2 = ys.reverse ++ init.2 ∧ List.Rel₂ Q xs ys := by
+  intro init res hA hloop
+  refine List.forIn_collect_spec (fun (E : Lambda.TEnv Unit) => I E.context) Q _ xs ?_ init res hA
+    hloop
+  intro c hc st r hst h
+  rw [Except.bind_is_ok] at h
+  obtain ⟨⟨y, E'⟩, hy, h⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  exact ⟨y, E', rfl, hI c hc _ _ _ hst hy, hQ _ _ _ _ hst hy⟩
+
+/-- An entry of `cfgInitDeclTypes` comes from an `init` of its block. -/
+private theorem mem_initDeclTypes {cfg : DetCFG} {x : Expression.Ident} {ty : Expression.Ty}
+    {lbl : String} (h : (x, ty, lbl) ∈ cfgInitDeclTypes cfg) :
+    ∃ blkIn e md, (lbl, blkIn) ∈ cfg.blocks ∧
+      Imperative.CmdExt.cmd (Imperative.Cmd.init x ty e md) ∈ blkIn.cmds := by
+  simp only [cfgInitDeclTypes, List.mem_flatMap, List.mem_filterMap] at h
+  obtain ⟨⟨l, blk⟩, hb, c, hc, hx⟩ := h
+  rcases c with ⟨⟨x', ty', e', md'⟩ | _ | _ | _ | _⟩ | _
+  · obtain ⟨rfl, rfl, rfl⟩ : x' = x ∧ ty' = ty ∧ l = lbl := by simpa using hx
+    exact ⟨blk, e', md', hb, hc⟩
+  all_goals simp at hx
+
+/-- The variable of a block-level declaration the CFG checker resolves is one of the CFG's
+    locals. -/
+private theorem mem_cfgInitVars_of_initDeclTypes {cfg : DetCFG} {x : Expression.Ident}
+    {ty : Expression.Ty} {lbl : String} (h : (x, ty, lbl) ∈ cfgInitDeclTypes cfg) :
+    x ∈ WF.cfgInitVars cfg := by
+  obtain ⟨blk, e, md, hb, hc⟩ := mem_initDeclTypes h
+  simp only [WF.cfgInitVars, WF.blockInitVars, List.mem_flatMap]
+  exact ⟨(lbl, blk), hb, _, hc, by simp [Imperative.CmdExt.definedVars, Imperative.Cmd.definedVars]⟩
+
+/-- The CFG returned by a successful `CFG.typeCheck` run has the input's entry and blocks, with
+    the same labels in the same order. Each of its commands is related by `Q` to the input command
+    at the same position, and each branch guard by `G` to the input guard, with the same targets.
+    Each block's metadata has the same keys, with expression values related by `G`
+    to the input's. This holds for any `Q` that holds between a command and the command checker's
+    result on it in an environment whose context satisfies `I`, and any `G` that holds between a
+    guard or metadata expression and its resolution in such an environment; both must survive
+    applying a type substitution to the result. `I` holds of `Env`'s context, and is kept by the
+    resolver, by checking a command of the CFG, and by adding the CFG's locals to a context, the
+    only steps that change the context a block is checked in. -/
+private theorem typeCheck_blocksRel_inv {C : Core.Expression.TyContext}
+    {Env : Core.Expression.TyEnv} {P : Program} {proc : Procedure} {cfg : DetCFG}
+    {sourceLoc : Strata.FileRange} {res : DetCFG × Core.Expression.TyEnv}
+    (I : Lambda.TContext Unit → Prop)
+    (Q : Command → Command → Prop) (G : Core.Expression.Expr → Core.Expression.Expr → Prop)
+    (hI : I Env.context)
+    (hIdecls : ∀ (Γ : Lambda.TContext Unit) (ds : List (Expression.Ident × Expression.Ty)), I Γ →
+      (∀ d ∈ ds, d.1 ∈ WF.cfgInitVars cfg) →
+      I { Γ with types := Γ.types.addInNewest (Strata.Util.HMap.ofList ds) })
+    (hIres : ∀ E e et E', I E.context → SourceExpr.resolve C E e = .ok (et, E') → I E'.context)
+    (hIcmd : ∀ lb ∈ cfg.blocks, ∀ x ∈ lb.2.cmds, ∀ E E' y, I E.context →
+      Statement.typeCheckCmd C E P x = .ok (y, E') → I E'.context)
+    (hQ : ∀ E E' x y, I E.context → Statement.typeCheckCmd C E P x = .ok (y, E') → Q x y)
+    (hsubst : ∀ x y S, Q x y → Q x (Statement.Command.subst S y))
+    (hG : ∀ E p pa E', I E.context → SourceExpr.resolve C E p = .ok (pa, E') →
+      G p pa.unresolved)
+    (hGsubst : ∀ p q S, G p q → G p (Lambda.LExpr.applyTypeSubst q S))
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    DetCFG.BlocksRel Q G cfg res.1 := by
+  unfold CFG.typeCheck at hrun
+  obtain ⟨hu, hrun⟩ := Except.seq_guard_ok_iff.mp hrun
+  have huniq : (cfg.blocks.map Prod.fst).Nodup := checkUniqueLabels_sound hu
+  iterate 9 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
+  rw [Except.bind_is_ok] at hrun
+  obtain ⟨r1, hr1, hrun⟩ := hrun
+  have hdecl1 : ∀ d ∈ r1.1, d.1 ∈ WF.cfgInitVars cfg := by
+    refine List.forIn_yield_inv (fun s => ∀ d ∈ s.1, d.1 ∈ WF.cfgInitVars cfg) _ _ ?_ _ _
+      (fun _ h => absurd h List.not_mem_nil) hr1
+    rintro ⟨x, ty, lbl⟩ hmem st r hst h
+    have hx := mem_cfgInitVars_of_initDeclTypes hmem
+    dsimp only at h
+    simp only [bind, Except.bind] at h
+    elim_err h with v1 h1
+    obtain ⟨ty1, e1⟩ := v1
+    elim_err h with v2 h2
+    obtain ⟨ty2, e2⟩ := v2
+    have hyield : ∃ E, r = .yield ((x, ty2, lbl) :: st.1, E) := by
+      split at h <;> (simp only [pure, Except.pure, Except.ok.injEq] at h; exact ⟨_, h.symm⟩)
+    obtain ⟨E, rfl⟩ := hyield
+    refine ⟨_, rfl, fun d hd => ?_⟩
+    rcases List.mem_cons.mp hd with rfl | hd
+    · exact hx
+    · exact hst d hd
+  obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun
+  dsimp only at hrun
+  rw [Except.bind_is_ok] at hrun
+  obtain ⟨r2, hr2, hrun⟩ := hrun
+  have hdecl2 : ∀ lbl, ∀ d ∈ r2.getD lbl [], d.1 ∈ WF.cfgInitVars cfg := by
+    refine List.forIn_yield_inv
+      (fun (m : Std.HashMap String (List (Expression.Ident × Expression.Ty))) =>
+        ∀ lbl, ∀ d ∈ m.getD lbl [], d.1 ∈ WF.cfgInitVars cfg) _ _ ?_ _ _ ?_ hr2
+    · rintro ⟨x, ty, lbl⟩ hmem m r hm h
+      have hx : x ∈ WF.cfgInitVars cfg := hdecl1 _ (List.mem_reverse.mp hmem)
+      split at h
+      · simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        refine ⟨_, rfl, fun l d hd => ?_⟩
+        rw [Std.HashMap.getD_insert] at hd
+        split at hd
+        · rcases List.mem_cons.mp hd with rfl | hd
+          · exact hx
+          · exact hm _ _ hd
+        · exact hm _ _ hd
+      · simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        exact ⟨_, rfl, hm⟩
+    · intro lbl d hd
+      simp at hd
+  rw [Except.bind_is_ok] at hrun
+  obtain ⟨r3, hr3, hrun⟩ := hrun
+  have hscope : ∀ lbl, I (r3.getD lbl Env.context) := by
+    refine List.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
+      ∀ lbl, I (m.getD lbl Env.context)) _ _ ?_ _ _ ?_ hr3
+    · intro lbl _ m r hm h
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      refine ⟨_, rfl, fun k => ?_⟩
+      rw [Std.HashMap.getD_insert]
+      split
+      · split
+        · exact hI
+        · split
+          · exact hm _
+          · exact hIdecls _ _ (hm _) (hdecl2 _)
+      · exact hm k
+    · intro lbl
+      simp only [Std.HashMap.getD_empty]
+      exact hI
+  rw [Except.bind_is_ok] at hrun
+  obtain ⟨r4, hloop, hrun⟩ := hrun
+  simp only [pure, Except.pure, Except.ok.injEq] at hrun
+  subst hrun
+  have hsubstRel : ∀ (S : Lambda.Subst) {xs ys : List Command}, List.Rel₂ Q xs ys →
+      List.Rel₂ Q xs (ys.map (Statement.Command.subst S)) :=
+    fun S => List.Rel₂.map_right _ (fun x y hxy => hsubst x y S hxy)
+  have hmain := forIn_insert_spec (fun (blk g : Imperative.DetBlock String Command Expression) =>
+      List.Rel₂ Q blk.cmds g.cmds ∧ DetTransferRel G blk.transfer g.transfer ∧
+        Imperative.MetaData.Rel G blk.md g.md) _
+    cfg.blocks ?hbody _ r4 huniq hloop
+  case hbody =>
+    intro x hx s r h
+    -- The block's metadata is checked first, in the block's scope, before its commands.
+    rw [Except.bind_is_ok] at h
+    obtain ⟨s0, hmdloop, h⟩ := h
+    rw [← Array.forIn_toList] at hmdloop
+    have hmdSpec := List.forIn_collect_spec (fun (E : Lambda.TEnv Unit) => I E.context)
+      (fun (e y : Imperative.MetaDataElem Expression) =>
+        e.fld = y.fld ∧ Imperative.MetaDataElem.Value.Rel G e.value y.value) _
+      x.2.md.toList ?hmdbody _ s0 ?hmdstart hmdloop
+    case hmdstart =>
+      dsimp only
+      split
+      · exact hscope x.1
+      · exact hI
+    case hmdbody =>
+      intro elem _ st r hst hr
+      rcases elem with ⟨fld, value⟩
+      cases value with
+      | expr e =>
+        rw [Except.bind_is_ok] at hr
+        obtain ⟨v, hv, hr⟩ := hr
+        have hres : SourceExpr.resolve C st.fst e = .ok v :=
+          Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hv))
+        have hctx := hIres _ _ _ _ hst hres
+        have hrel : Imperative.MetaDataElem.Value.Rel G (.expr e)
+            (.expr (Lambda.LExpr.unresolved v.fst)) :=
+          hG _ _ _ _ hst hres
+        split at hr <;> split at hr <;> first
+          | (rw [Except.bind_is_ok] at hr
+             obtain ⟨b, -, hr⟩ := hr
+             cases hr
+             exact ⟨_, _, rfl, hctx, rfl, hrel⟩)
+          | (cases hr
+             exact ⟨_, _, rfl, hctx, rfl, hrel⟩)
+      | _ =>
+        simp only [pure, Except.pure, Except.ok.injEq] at hr
+        subst hr
+        refine ⟨_, _, rfl, hst, rfl, ?_⟩
+        apply Imperative.MetaDataElem.Value.Rel.refl_of_ne_expr
+        intro e hne
+        cases hne
+    obtain ⟨hs0, zs, hzs, hmdrel⟩ := hmdSpec
+    rw [List.append_nil] at hzs
+    have hmdRel : Imperative.MetaData.Rel G x.2.md s0.2.reverse.toArray := by
+      show List.Rel₂ _ x.2.md.toList s0.2.reverse.toArray.toList
+      rw [List.toList_toArray, hzs, List.reverse_reverse]
+      exact hmdrel
+    rw [Except.bind_is_ok] at h
+    obtain ⟨s1, hinner, h⟩ := h
+    obtain ⟨hs1, ys, hys, hrel⟩ := forIn_typeCheckCmd_spec I Q x.2.cmds (hIcmd x hx) hQ _ s1 hs0
+      hinner
+    rw [List.append_nil] at hys
+    have hrev : s1.2.reverse = ys := by rw [hys, List.reverse_reverse]
+    simp only [bind, Except.bind, pure, Except.pure] at h
+    cases htr : x.2.transfer with
+    | condGoto p lt lf md =>
+      rw [htr] at h
+      dsimp only at h
+      split at h
+      · contradiction
+      · rename_i v hv
+        split at h
+        · contradiction
+        · rename_i v1 hv1
+          have hres : SourceExpr.resolve C s1.fst p = .ok v :=
+            SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hv)
+          have hguard : G p v.fst.unresolved := hG _ _ _ _ hs1 hres
+          split at h
+          · cases h
+            exact ⟨_, _, rfl, hrev ▸ hrel, ⟨hguard, rfl, rfl, rfl⟩, hmdRel⟩
+          · cases h
+            refine ⟨_, _, rfl, hrev ▸ hsubstRel _ hrel, ?_, ?_⟩
+            · exact ⟨hGsubst _ _ _ hguard, rfl, rfl, rfl⟩
+            · exact Imperative.MetaData.Rel.mapExprs_right _ (fun p q hpq => hGsubst p q _ hpq)
+                hmdRel
+    | finish md =>
+      rw [htr] at h
+      dsimp only at h
+      split at h
+      · cases h
+        exact ⟨_, _, rfl, hrev ▸ hrel, rfl, hmdRel⟩
+      · cases h
+        exact ⟨_, _, rfl, hrev ▸ hsubstRel _ hrel, rfl,
+          Imperative.MetaData.Rel.mapExprs_right _ (fun p q hpq => hGsubst p q _ hpq) hmdRel⟩
+  refine ⟨rfl, Std.HashMap.rel₂_filterMap_get? _
+    (fun (blk g : Imperative.DetBlock String Command Expression) =>
+      List.Rel₂ Q blk.cmds g.cmds ∧ DetTransferRel G blk.transfer g.transfer ∧
+        Imperative.MetaData.Rel G blk.md g.md) cfg.blocks ?_⟩
+  intro x hx
+  obtain ⟨g0, hg0, hrel0⟩ := hmain x hx
+  refine ⟨_, by rw [Std.HashMap.getElem?_fold_insert, hg0]; rfl, ?_⟩
+  cases hr : (Imperative.CFG.reachableLabels cfg).contains x.fst
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    exact hrel0
+  · simp only [↓reduceIte]
+    obtain ⟨hc, ht, hm⟩ := hrel0
+    refine ⟨hsubstRel _ hc, ?_,
+      Imperative.MetaData.Rel.mapExprs_right _ (fun p q hpq => hGsubst p q _ hpq) hm⟩
+    simp only [Statement.DetBlock.subst]
+    cases htr : g0.transfer with
+    | condGoto p' lt' lf' md' =>
+      cases htx : x.2.transfer with
+      | condGoto p lt lf md =>
+        rw [htx, htr] at ht
+        obtain ⟨hg, hlt, hlf, hmd⟩ := ht
+        exact ⟨hGsubst _ _ _ hg, hlt, hlf, hmd⟩
+      | finish md => rw [htx, htr] at ht; exact ht.elim
+    | finish md' =>
+      cases htx : x.2.transfer with
+      | condGoto p lt lf md => rw [htx, htr] at ht; exact ht.elim
+      | finish md => rw [htx, htr] at ht; exact ht
+
+/-- The CFG returned by a successful `CFG.typeCheck` run has the input's entry and blocks, with
+    the same labels in the same order. Each of its commands is related by `Q` to the input command
+    at the same position, each branch guard by `G` to the input guard, with the same targets, and
+    each block's metadata expressions by `G` to the input's. This holds for any `Q` that holds
+    between a command and the command checker's result on it in an environment with `Env`'s alias
+    list, and any `G` that holds between a guard or metadata expression and its resolution in such
+    an environment; both must survive applying a type substitution to the result. -/
+theorem typeCheck_blocksRel_aliases {C : Core.Expression.TyContext} {Env : Core.Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Core.Expression.TyEnv} (Q : Command → Command → Prop)
+    (G : Core.Expression.Expr → Core.Expression.Expr → Prop)
+    (hQ : ∀ E E' x y, E.context.aliases = Env.context.aliases →
+      Statement.typeCheckCmd C E P x = .ok (y, E') → Q x y)
+    (hsubst : ∀ x y S, Q x y → Q x (Statement.Command.subst S y))
+    (hG : ∀ E p pa E', SourceExpr.resolve C E p = .ok (pa, E') → G p pa.unresolved)
+    (hGsubst : ∀ p q S, G p q → G p (Lambda.LExpr.applyTypeSubst q S))
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    DetCFG.BlocksRel Q G cfg res.1 :=
+  typeCheck_blocksRel_inv (·.aliases = Env.context.aliases) Q G rfl (fun _ _ h _ => h)
+    (fun E e et E' h hres => (SourceExpr.resolve_context_pop_equiv C E E' e et hres).2.trans h)
+    (fun _ _ _ _ _ _ _ h hc => (Statement.typeCheckCmd_preserves_context _ _ _ _ _ _ hc).2.trans h)
+    hQ hsubst (fun E p pa E' _ h => hG E p pa E' h) hGsubst hrun
+
+/-- A CFG `CFG.typeCheck` accepts reads only its locals and the variables `Env` binds: every
+    variable a command or a branch guard of a block reads is declared by a block or bound in
+    `Env`'s context. Each block is checked in `Env`'s context extended with the locals its
+    dominators declare, a command adds only the local it declares, and the resolver rejects a free
+    variable its context does not bind. -/
+theorem typeCheck_readVars {C : Core.Expression.TyContext} {Env : Core.Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Core.Expression.TyEnv}
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    ∀ x ∈ Imperative.HasVarsImp.readVars (P := Expression) cfg,
+      x ∈ WF.cfgInitVars cfg ∨ x ∈ Env.context.knownVars := by
+  have hrel := typeCheck_blocksRel_inv
+    (fun Γ => ∀ x ∈ Γ.knownVars, x ∈ WF.cfgInitVars cfg ∨ x ∈ Env.context.knownVars)
+    (fun c _ => ∀ x ∈ Imperative.HasVarsImp.readVars (P := Expression) c,
+      x ∈ WF.cfgInitVars cfg ∨ x ∈ Env.context.knownVars)
+    (fun p _ => ∀ x ∈ Imperative.HasFvars.getFvars p,
+      x ∈ WF.cfgInitVars cfg ∨ x ∈ Env.context.knownVars)
+    (fun x hx => .inr hx)
+    (fun Γ ds hΓ hds x hx => by
+      rcases Strata.Util.HMaps.mem_keys_addInNewest hx with hx | hx
+      · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp (Strata.Util.HMap.mem_keys_ofList _ _ hx)
+        exact .inl (hds d hd)
+      · exact hΓ x hx)
+    (fun E e et E' hE hres x hx => hE x
+      ((knownVars_iff_of_findEq (SourceExpr.resolve_context_FindEq C E E' e et hres) x).mp hx))
+    (fun lb hlb c hc E E' y hE h x hx => by
+      rcases Statement.typeCheckCmd_knownVars h x hx with hx | hx
+      · exact hE x hx
+      · exact .inl (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_flatMap.mpr ⟨c, hc, hx⟩⟩))
+    (fun E E' c y hE h x hx => hE x (Statement.typeCheckCmd_readVars_known h x hx))
+    (fun _ _ _ h => h)
+    (fun E p pa E' hE h x hx => hE x (SourceExpr.resolve_getFvars_known h x hx))
+    (fun _ _ _ h => h)
+    hrun
+  intro x hx
+  simp only [Imperative.HasVarsImp.readVars, List.mem_flatMap, List.mem_append] at hx
+  obtain ⟨⟨lbl, blk⟩, hb, hx⟩ := hx
+  obtain ⟨lb', -, -, hcmds, htr, hmd⟩ := hrel.2.exists_of_mem_left hb
+  rcases hx with (⟨c, hc, hx⟩ | hx) | ⟨v, hv, hx⟩
+  · obtain ⟨c', -, hq⟩ := hcmds.exists_of_mem_left hc
+    exact hq x hx
+  rotate_left
+  · cases v with
+    | expr e =>
+      obtain ⟨e', hG⟩ := hmd.exists_of_loopInvariant hv
+      exact hG x hx
+    | _ => cases hx
+  · dsimp only at hx htr
+    cases htrb : blk.transfer with
+    | condGoto p lt lf md =>
+      rw [htrb] at hx htr
+      cases htr' : lb'.2.transfer with
+      | condGoto p' lt' lf' md' =>
+        rw [htr'] at htr
+        exact htr.1 x hx
+      | finish md' =>
+        rw [htr'] at htr
+        exact htr.elim
+    | finish md =>
+      rw [htrb] at hx
+      cases hx
+
+/-- No local of a CFG `CFG.typeCheck` accepts for a procedure is named like a name of the
+    procedure's entry scope: a parameter, or `old x` for an in-out parameter `x`. -/
+theorem typeCheck_initsNotHeader {C : Core.Expression.TyContext} {Env : Core.Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Core.Expression.TyEnv}
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    ∀ x ∈ WF.cfgInitVars cfg, x ∉ proc.entryScope := by
+  unfold CFG.typeCheck at hrun
+  iterate 9 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
+  obtain ⟨h, -⟩ := Except.seq_guard_ok_iff.mp hrun
+  unfold checkInitsNotHeader at h
+  split at h
+  · rename_i hb
+    intro x hx hmem
+    simp only [initsNotHeaderB, List.all_eq_true] at hb
+    have := hb x hx
+    simp [Std.HashSet.contains_ofList, hmem] at this
+  · cases h
+
+/-- A successful `CFG.typeCheck` run passed the same-local reachability search
+    `initsNotReachableB` on the input graph. -/
+theorem typeCheck_initsNotReachableB {C : Core.Expression.TyContext} {Env : Core.Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Core.Expression.TyEnv}
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    initsNotReachableB (cfgInitDeclBlocks cfg) cfg.reachableLabels cfg.succMap = true := by
+  unfold CFG.typeCheck at hrun
+  iterate 8 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
+  obtain ⟨hnr, -⟩ := Except.seq_guard_ok_iff.mp hrun
+  unfold checkInitsNotReachable at hnr
+  exact (Except.ite_error_else_eq_ok.mp hnr).1
+
+/-- The CFG returned by a successful `CFG.typeCheck` run has the input's blocks, with the same
+    labels in the same order, and each of its commands is related by `Q` to the input command at
+    the same position, for any `Q` that holds between a command and the command checker's result
+    on it and survives applying a type substitution to that result. -/
+theorem typeCheck_cmdsRel {C : Core.Expression.TyContext} {Env : Core.Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Core.Expression.TyEnv} (Q : Command → Command → Prop)
+    (hQ : ∀ E E' x y, Statement.typeCheckCmd C E P x = .ok (y, E') → Q x y)
+    (hsubst : ∀ x y S, Q x y → Q x (Statement.Command.subst S y))
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    DetCFG.CmdsRel Q cfg res.1 := by
+  have hb := typeCheck_blocksRel_aliases Q (fun _ _ => True) (fun E E' x y _ h => hQ E E' x y h)
+    hsubst (fun _ _ _ _ _ => trivial)
+    (fun _ _ _ _ => trivial) hrun
+  exact List.Rel₂.imp (fun _ _ h => ⟨h.1, h.2.1⟩) hb.2
+
+/-- The CFG that `CFG.typeCheck` returns erases to the erasure of its source: the checker only
+    adds type annotations to the commands and branch guards, and keeps the entry, the labels, the
+    targets and the metadata. -/
+theorem typeCheck_eraseAnnots_eq {C : Expression.TyContext} {Env : Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Expression.TyEnv}
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    DetCFG.eraseAnnots res.1 = DetCFG.eraseAnnots cfg := by
+  have hrel : DetCFG.BlocksRel (fun x y => Command.eraseAnnots y = Command.eraseAnnots x)
+      (fun p q => q.eraseTypes = p.eraseTypes) cfg res.1 :=
+    CFG.typeCheck_blocksRel_aliases _ _
+      (fun _ _ _ _ _ hc => Statement.typeCheckCmd_eraseAnnots_eq _ _ _ _ _ _ hc)
+      (fun _ y S hq => (Command.eraseAnnots_subst S y).trans hq)
+      (fun _ _ _ _ hr => SourceExpr.resolve_unresolved_eraseTypes _ _ _ _ _ hr)
+      (fun _ q S hq => (LExpr.eraseTypes_applyTypeSubst q S).trans hq) hrun
+  unfold DetCFG.eraseAnnots
+  exact DetCFG.mapCmdsGuards_eq_of_blocksRel _ _ (fun _ _ hxy => hxy) (fun _ _ hxy => hxy) hrel
+
+/-- Declared types related as type schemes are related as monotypes. -/
+private theorem rel₂_declTyRel_toMono {A : List TypeAlias} :
+    ∀ {l X : List LTy}, List.Rel₂ (DeclTyRel A) l X →
+      List.Rel₂ (InitTyRel A) (l.map LTy.toMonoTypeUnsafe) (X.map LTy.toMonoTypeUnsafe)
+  | _, _, .nil => .nil
+  | _, _, .cons hhd hrest => by
+    obtain ⟨t', rfl, hrel⟩ := hhd
+    exact .cons hrel (rel₂_declTyRel_toMono hrest)
+
+/-- The returned CFG's declared types are instances of the written ones, up to the aliases of the
+    incoming environment. -/
+private theorem typeCheck_initTys {C : Expression.TyContext} {Env : Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Expression.TyEnv}
+    (hwf : TContext.AliasesWF Env.context)
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    List.Rel₂ (InitTyRel Env.context.aliases) cfg.initTys res.1.initTys := by
+  have hwfA : ∀ a ∈ Env.context.aliases, TypeAlias.WF a := TContext.AliasesWF.mem hwf
+  have hb := CFG.typeCheck_blocksRel_aliases (C := C) (P := P) (proc := proc)
+    (fun x y => List.Rel₂ (DeclTyRel Env.context.aliases) (CmdExt.initTypes x)
+      (CmdExt.initTypes y)) (fun _ _ => True)
+    (fun E E' x y hE h => by
+      have hwfE : TContext.AliasesWF E.context := fun a ha => hwf a (hE ▸ ha)
+      have hrel := Statement.typeCheckCmd_declTyRel C E E' P x y hwfE h
+      rwa [hE] at hrel)
+    (fun x y S hxy => by
+      rw [Command.initTypes_subst]
+      refine List.Rel₂.map_right (LTy.subst S) (fun a b hab => ?_) hxy
+      obtain ⟨t', rfl, hrel⟩ := hab
+      exact ⟨LMonoTy.subst S t', rfl, InitTyRel.subst hwfA S hrel⟩)
+    (fun _ _ _ _ _ => trivial) (fun _ _ _ _ => trivial) hrun
+  rw [DetCFG.initTys_eq, DetCFG.initTys_eq]
+  refine List.Rel₂.flatMap (fun lb lb' hlb => ?_) hb.2
+  refine List.Rel₂.flatMap (fun x y hxy => ?_) hlb.2.1
+  exact rel₂_declTyRel_toMono hxy
+
+/-! ### The graph analyses the checker relies on -/
+
+/-- The graph analyses `CFG.typeCheck` relies on are correct for `cfg`: `computeIdoms`
+(`ComputeIdomsCorrectFor`), the cycle search `cycleLabelsWith` (`CycleLabelsComplete`) and the
+same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Unproved;
+theorems that need it take it as a hypothesis. -/
+@[expose] def AnalysesCorrectFor (cfg : DetCFG) : Prop :=
+  Imperative.CFG.ComputeIdomsCorrectFor cfg ∧
+    Imperative.CFG.CycleLabelsComplete cfg.succMap cfg.labels ∧
+    Procedure.InitsNotReachableSound (Procedure.cfgInitDeclBlocks cfg) cfg.reachableLabels
+      cfg.succMap
+
+/-- The analyses are correct for `cfg` when each is correct for every input. -/
+theorem AnalysesCorrectFor.of_correct
+    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command)
+    (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
+    (cfg : DetCFG) : AnalysesCorrectFor cfg :=
+  ⟨hidom cfg, hcyc _ _, hinit _ _ _⟩
+
+/-- `AnalysesCorrectFor` carries over between two graphs with the same entry, the same block
+    labels and branch targets, and the same declared locals in each block. -/
+theorem AnalysesCorrectFor.of_targets {c c' : DetCFG} (h : AnalysesCorrectFor c)
+    (he : c.entry = c'.entry)
+    (hb : c.blocks.map (fun p => (p.1, p.2.transfer.targets)) =
+      c'.blocks.map (fun p => (p.1, p.2.transfer.targets)))
+    (hd : Procedure.cfgInitDeclBlocks c = Procedure.cfgInitDeclBlocks c') :
+    AnalysesCorrectFor c' := by
+  have hl : c.labels = c'.labels := by
+    simpa [List.map_map, Function.comp_def, Imperative.CFG.labels] using
+      congrArg (List.map Prod.fst) hb
+  have hs : c.succMap = c'.succMap := by
+    rw [Imperative.CFG.succMap, Imperative.CFG.succMap, Imperative.CFG.succMapWith_map_targets,
+      Imperative.CFG.succMapWith_map_targets (bs := c'.blocks), hb]
+  have hlen : c.blocks.length = c'.blocks.length := by
+    simpa using congrArg List.length hb
+  have hr : c.reachableLabels = c'.reachableLabels := by
+    simp only [Imperative.CFG.reachableLabels, hs, hlen, he]
+  obtain ⟨hidom, hcyc, hinit⟩ := h
+  exact ⟨hidom.of_targets he hb, hs ▸ hl ▸ hcyc, hd ▸ hr ▸ hs ▸ hinit⟩
+
+end CFG
 
 /-! ### The declarations the checker stores -/
 
@@ -742,7 +1335,7 @@ private theorem MdInvOK.mono {C : LContext CoreLParams} {E0 E E' : TEnv Unit}
 
 /-! ### The checker's run -/
 
-/-- Under the hypotheses of `CFG.typeCheck_sound_output` other than `ComputeIdomsCorrectFor` and
+/-- Under the hypotheses of `CFG.typeCheck_sound_output` other than `AnalysesCorrectFor` and
     closed base types, a successful CFG checker run starts each block in a block-start context
     `scope lbl`, and the entry in the base context. Under the final substitution, every reachable
     block of the result has its commands typed from `scope lbl`, ending in the scopes of some
@@ -826,7 +1419,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
   rw [Except.bind_is_ok] at hrun
   obtain ⟨r1, hr1, hrun⟩ := hrun
   have hdecl1 : r1.2 = Env ∧ ∀ d ∈ r1.1, DeclFacts C.knownTypes cfg Env d.1 d.2.1 d.2.2 := by
-    refine CFG.forIn_yield_inv
+    refine List.forIn_yield_inv
       (fun s => s.2 = Env ∧ ∀ d ∈ s.1, DeclFacts C.knownTypes cfg Env d.1 d.2.1 d.2.2)
       _ _ ?_ _ _ ⟨rfl, fun _ h => absurd h List.not_mem_nil⟩ hr1
     rintro ⟨x, ty, lbl⟩ hmem st r ⟨hst2, hst⟩ h
@@ -867,7 +1460,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
   rw [Except.bind_is_ok] at hrun
   obtain ⟨r2, hr2, hrun⟩ := hrun
   have hdecl2 : ∀ lbl, ∀ d ∈ r2.getD lbl [], DeclFacts C.knownTypes cfg Env d.1 d.2 lbl := by
-    refine CFG.forIn_yield_inv (fun (m : Std.HashMap String (List (Expression.Ident ×
+    refine List.forIn_yield_inv (fun (m : Std.HashMap String (List (Expression.Ident ×
         Expression.Ty)))
       => ∀ lbl, ∀ d ∈ m.getD lbl [], DeclFacts C.knownTypes cfg Env d.1 d.2 lbl) _ _ ?_ _ _ ?_ hr2
     · rintro ⟨x, ty, lbl⟩ hmem m r hm h
@@ -893,7 +1486,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
   rw [Except.bind_is_ok] at hrun
   obtain ⟨r3, hr3, hrun⟩ := hrun
   have hscope : ∀ lbl, ScopeOK Env (r3.getD lbl Env.context) := by
-    refine CFG.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
+    refine List.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
       ∀ lbl, ScopeOK Env (m.getD lbl Env.context)) _ _ ?_ _ _ ?_ hr3
     · intro lbl _ m r hm h
       simp only [pure, Except.pure, Except.ok.injEq] at h
@@ -911,7 +1504,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
       simp only [Std.HashMap.getD_empty]
       exact ScopeOK.base he hne hmono
   have hscopeK : ∀ lbl, ScopeKnown C.knownTypes (r3.getD lbl Env.context) := by
-    refine fun lbl => (CFG.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
+    refine fun lbl => (List.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
       ∀ lbl, ScopeKnown C.knownTypes (m.getD lbl Env.context) ∧
         (m.getD lbl Env.context).aliases = Env.context.aliases) _ _ ?_ _ _ ?_ hr3 lbl).1
     · intro lbl _ m r hm h
@@ -931,7 +1524,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
       simp only [Std.HashMap.getD_empty, and_true]
       exact h_known
   have hentry : r3.getD cfg.entry Env.context = Env.context := by
-    refine CFG.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
+    refine List.forIn_yield_inv (fun (m : Std.HashMap String (Lambda.TContext Unit)) =>
       m.getD cfg.entry Env.context = Env.context) _ _ ?_ _ _ ?_ hr3
     · intro lbl _ m r hm h
       simp only [pure, Except.pure, Except.ok.injEq] at h
@@ -975,7 +1568,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
       (∀ k g, r4.1[k]? = some g → (CFG.reachableLabels cfg).contains k = false →
         ∃ Su g0, g = Statement.DetBlock.subst Su g0 ∧
           BlockTypedAt C (P.resolveSigs Env.context.aliases) Env.context Su g0) := by
-    refine CFG.forIn_yield_inv
+    refine List.forIn_yield_inv
       (fun (st : Std.HashMap String (DetBlock String Command Expression) × TEnv Unit) =>
         LExpr.TEnvWF (T := CoreLParams) st.2 ∧
         Env.genEnv.genState.tyGen ≤ st.2.genEnv.genState.tyGen ∧
@@ -1061,7 +1654,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
         exact hr a ha
       -- The metadata loop only takes steps, and each loop invariant it checks is a boolean in the
       -- block's start scopes.
-      have hmdSpec := CFG.forIn_yield_inv
+      have hmdSpec := List.forIn_yield_inv
         (fun (st : TEnv Unit × List (MetaDataElem Expression)) =>
           (EnvStep C E0 st.1 ∧ st.1.context.types ≠ [] ∧
             Subst.RangeKnown st.1.stateSubstInfo.subst C.knownTypes) ∧
@@ -1549,9 +2142,10 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
     hdecl2, hbinNd, ?_, hEabs, ?_⟩
   · intro q bq hre hlk
     dsimp only at hlk
-    have hget := CFG.lookup_filterMap_get _ q bq cfg.blocks hlk
+    have hget := Std.HashMap.get?_of_lookup_filterMap _ q bq cfg.blocks hlk
     rw [Std.HashMap.get?_eq_getElem?] at hget
-    obtain ⟨g, hg, rfl⟩ := CFG.fold_insert_get_inv r4.1 _ q bq hget
+    obtain ⟨g, hg, rfl⟩ :=
+      Option.map_eq_some_iff.mp ((Std.HashMap.getElem?_fold_insert r4.1 _ _).symm.trans hget)
     obtain ⟨blkIn, hbIn, hrel⟩ := hin q g hg hre
     simp only [hre, ↓reduceIte]
     refine ⟨⟨blkIn, g.cmds, hbIn, hrel, rfl⟩, ?_⟩
@@ -1562,17 +2156,19 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
   refine ⟨?_, ?_⟩
   · intro lbl blk hre hlk
     dsimp only at hlk
-    have hget := CFG.lookup_filterMap_get _ lbl blk cfg.blocks hlk
+    have hget := Std.HashMap.get?_of_lookup_filterMap _ lbl blk cfg.blocks hlk
     rw [Std.HashMap.get?_eq_getElem?] at hget
-    obtain ⟨g, hg, rfl⟩ := CFG.fold_insert_get_inv r4.1 _ lbl blk hget
+    obtain ⟨g, hg, rfl⟩ :=
+      Option.map_eq_some_iff.mp ((Std.HashMap.getElem?_fold_insert r4.1 _ _).symm.trans hget)
     simp only [hre, ↓reduceIte]
     exact (hent lbl g hg hre _ (Subst.absorbs_refl _ r4.2.stateSubstInfo.isWF)
       (hknownFin lbl g hg hre)).subst_block
   · intro lbl blk hre hlk
     dsimp only at hlk
-    have hget := CFG.lookup_filterMap_get _ lbl blk cfg.blocks hlk
+    have hget := Std.HashMap.get?_of_lookup_filterMap _ lbl blk cfg.blocks hlk
     rw [Std.HashMap.get?_eq_getElem?] at hget
-    obtain ⟨g, hg, rfl⟩ := CFG.fold_insert_get_inv r4.1 _ lbl blk hget
+    obtain ⟨g, hg, rfl⟩ :=
+      Option.map_eq_some_iff.mp ((Std.HashMap.getElem?_fold_insert r4.1 _ _).symm.trans hget)
     simp only [hre, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨Su, g0, rfl, htyped⟩ := hunrFin lbl g hg hre
     obtain ⟨ts', -, hts', -, hguard, hmd⟩ := htyped.subst_block
@@ -1618,12 +2214,14 @@ private theorem or3_facts {o1 o2 o3 : Option LTy} (hD : (o1.or o3).isSome = true
     registered function arrows, Booleans and literal types. It also assumes:
     * closed base types, so the unreachable blocks, checked on their own, are typed from the same
       base scopes;
-    * `ComputeIdomsCorrectFor cfg`: the checker gives a block its immediate dominator's scope, so
-      that scope holds at every jump only if the dominator tree is right. -/
+    * `AnalysesCorrectFor cfg`: the checker gives a block its immediate dominator's scope, so
+      that scope holds at every jump only if the dominator tree is right; and no declaring block
+      is on a cycle, nor reaches another declarer of the same local, only if the checker's cycle
+      and same-local searches are right. -/
 theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.TyEnv}
     {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
     {res : DetCFG × Expression.TyEnv}
-    (hdom : Imperative.CFG.ComputeIdomsCorrectFor cfg)
+    (hana : AnalysesCorrectFor cfg)
     (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res)
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions)
     (hr : TContext.AliasesResolved Env.context) (hne : Env.context.types ≠ [])
@@ -1671,7 +2269,7 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
       exact List.lookup_isSome_of_mem_map_fst
         (hwf.targetsInRange u b (List.mem_of_lookup_eq_some hb) t htb)
   -- The dominator tree.
-  obtain ⟨hrpo, hmemR, hcontR, hanc, -, hparR⟩ := hdom hnd hwf.entryExists
+  obtain ⟨hrpo, hmemR, hcontR, hanc, hparR⟩ := hana.1 hnd hwf.entryExists
   have hndR : cfg.computeIdoms.1.Nodup := hrpo ▸ Imperative.CFG.reversePostorderFrom_nodup hroot
   have hrec' := hrec hndR hparR
   have hreach : ∀ l, (CFG.reachableLabels cfg).contains l = true ↔ l ∈ cfg.computeIdoms.1 := by
@@ -1850,8 +2448,40 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
       Env.context.dealias.types.find? x := fun S x =>
     subst_dealias_find?_of_closed S Env Env.context (TContext.FindEq.refl _) he.aliasesWF h_closed
       hmono x
+  -- The returned graph jumps as the input does, and its blocks declare the same locals.
+  have hrelD := typeCheck_blocksRel_aliases
+    (fun x y => Command.definedVars y = Command.definedVars x) (fun _ _ => True)
+    (fun _ _ _ _ _ hc => (Statement.typeCheckCmd_vars_eq _ _ _ _ _ _ hc).2)
+    (fun _ y S hq => (Command.definedVars_subst S y).trans hq) (fun _ _ _ _ _ => trivial)
+    (fun _ _ _ _ => trivial) hrun
+  have hj : Imperative.CFG.Jump res.1 = Imperative.CFG.Jump cfg :=
+    DetCFG.jump_congr (List.Rel₂.map_eq
+      (fun _ _ h => Prod.ext h.1 (DetTransferRel.targets_eq h.2.2.1)) hrelD.2).symm
+  have hbinit : ∀ t b', res.1.blocks.lookup t = some b' →
+      ∃ b, cfg.blocks.lookup t = some b ∧ WF.blockInitVars b' = WF.blockInitVars b := by
+    intro t b' hb'
+    obtain ⟨b, hb, hcs, -⟩ := (DetCFG.BlocksRel.lookup hrelD t).1 b' hb'
+    exact ⟨b, hb, (List.Rel₂.flatMap_eq (fun _ _ hxy => hxy.symm) hcs).symm⟩
+  -- No reachable declaring block of the input reaches a declarer of the same local: not itself,
+  -- since the cycle search finds no such block on a cycle, and not another, since the same-local
+  -- search rejects that; both searches are correct (`hana`).
+  have honceIn : CFGInitsOnce cfg (fun l => (CFG.reachableLabels cfg).contains l = true) := by
+    intro t u bt bu x ht hu hbt hbu hxt hxu v hv hback
+    by_cases htu : t = u
+    · subst htu
+      have hmem := List.mem_of_lookup_eq_some hbt
+      have hnc := hwf.noLoopInits t bt hmem ht (List.ne_nil_of_mem hxt)
+      have hc := hana.2.1 t (List.mem_map.mpr ⟨_, hmem, rfl⟩) v
+        ((Imperative.CFG.edge_iff_jump hnd).2 hv) (Imperative.CFG.Reaches.of_jumps hnd hback)
+      rw [hnc] at hc
+      cases hc
+    · exact hana.2.2 (CFG.typeCheck_initsNotReachableB hrun) x t u
+        (Procedure.mem_cfgInitDeclBlocks_of_blockInitVars (List.mem_of_lookup_eq_some hbt) hxt)
+        (Procedure.mem_cfgInitDeclBlocks_of_blockInitVars (List.mem_of_lookup_eq_some hbu) hxu)
+        ht hu htu v ((Imperative.CFG.edge_iff_jump hnd).2 hv)
+        (Imperative.CFG.Reaches.of_jumps hnd hback)
   refine ⟨fun l => (TContext.subst (scope l).dealias res.2.stateSubstInfo.subst).types,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, honceIn.transfer hj hbinit⟩
   · show (CFG.reachableLabels cfg).contains res.1.entry = true
     rw [hentryEq]
     exact Imperative.CFG.reachableLabels_contains_of_reflTrans hnd (.refl _)
@@ -2159,6 +2789,11 @@ theorem CFGWellTypedWith.deskolemize (σ : RigidNames) (hpfx : RigidNamesPrefixe
           ((h.invariantsTyped t b hb e0 hv).2 ht)
         rwa [deskolemizeTy_bool hpfx] at he'
     | _ => simp at hve
+  blocksExist t ht := by
+    obtain ⟨b, hb⟩ := h.blocksExist t ht
+    exact DetCFG.lookup_mapCmdsGuards_isSome hb
+  initsOnce := h.initsOnce.transfer (DetCFG.jump_mapCmdsGuards _ _ _)
+    (DetCFG.lookup_mapCmdsGuards_initVars (Command.definedVars_mapCmdTys _))
 
 end -- public section
 

@@ -1636,6 +1636,20 @@ theorem Statements.Ground.undetermined {ss : Statements} {n : String}
     simp only [Lambda.LTy.toMonoType?_forAll_nil, hτ.freeVars_eq_nil, List.any_nil,
       Bool.false_eq_true, not_false_eq_true]
 
+/-- A command that declares `x` is an `init` of `x`, so a command list starting with it
+    declares `x` there. -/
+theorem cmdsInitTy_cons_of_mem {x : Expression.Ident} {c : Command} {cs : List Command}
+    (hx : x ∈ Command.definedVars c) : (cmdsInitTy x (c :: cs)).isSome = true := by
+  match c with
+  | .cmd (.init y ty e md) =>
+    simp only [Command.definedVars, CmdExt.definedVars, Cmd.definedVars,
+      List.mem_singleton] at hx
+    subst hx
+    simp [cmdsInitTy]
+  | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _) =>
+    simp [Command.definedVars, CmdExt.definedVars, Cmd.definedVars] at hx
+  | .call _ _ _ _ => simp [Command.definedVars, CmdExt.definedVars] at hx
+
 end
 
 end Core

@@ -11,9 +11,8 @@ public import Strata.Languages.Core.StatementSemantics
 /-! ## Typing of small-step configurations
 
 `ConfigWellTyped` types the configurations of Core's small-step semantics, and
-`CFGConfigWellTyped` those of a control-flow graph run. `CalleesStructured` is the condition on
-the program's procedures that the progress results assume, and `CalleesTyVarsScoped` is one that
-a well-typed program satisfies. -/
+`CFGConfigWellTyped` those of a control-flow graph run. `CalleesTyVarsScoped` is a condition on
+the program's procedures that a well-typed program satisfies. -/
 
 namespace Core
 namespace TypeSpec
@@ -164,12 +163,6 @@ inductive CFGConfigWellTyped (P : Program) (F : Expression.Factory) (S : Subst)
       ρ.factory = F →
       StoreHasTyping F ρ.store (ts.instVarTyping S) →
       CFGConfigWellTyped P F S C ts g0 R Γ (.terminal ρ)
-
-/-- Every procedure of the program has a structured body or no body: a call to it runs its
-    structured body, or, for an opaque procedure (`Body.isOpaque`), its contract. -/
-@[expose] def CalleesStructured (P : Program) : Prop :=
-  ∀ n p, Program.Procedure.find? P n = some p →
-    (∃ ss opq, p.body = .structured ss opq) ∨ p.body = .abstract
 
 /-- No undeclared type variables: every type variable in a structured procedure body's local
     declarations and call type arguments is a type parameter of the procedure. A body with

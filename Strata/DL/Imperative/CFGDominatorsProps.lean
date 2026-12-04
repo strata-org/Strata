@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.CFGProps
 import all Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.CFGProps
 import all Strata.DL.Imperative.CFGDominators
+import Strata.Util.HashMapProps
 
 /-! # Correctness of the dominator analysis
 
@@ -471,13 +472,11 @@ private theorem retreats_lt_length (num : String → Nat) : ∀ ls : List String
 private theorem foldl_insert_getD {L : List (String × Nat)} {x : String}
     (hx : ∀ e ∈ L, e.1 ≠ x) : ∀ (m : Std.HashMap String Nat),
     (L.foldl (fun m (e : String × Nat) => m.insert e.1 e.2) m).getD x 0 = m.getD x 0 := by
-  induction L with
-  | nil => intro m; rfl
-  | cons e L ih =>
-    intro m
-    simp only [List.foldl_cons]
-    rw [ih (fun e' he' => hx e' (List.mem_cons_of_mem _ he')), Std.HashMap.getD_insert]
-    simp [hx e List.mem_cons_self]
+  intro m
+  rw [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getD_eq_getD_getElem? (m := m),
+    Std.HashMap.getElem?_foldl_insert_of_not_mem (fun _ v => v) m (fun hmem => by
+      obtain ⟨e, he, hex⟩ := List.mem_map.mp hmem
+      exact hx e he hex)]
 
 /-- The map that `idomsFrom` builds from `zipIdx` gives each node of a list without
 repeats its position. -/
@@ -514,8 +513,8 @@ end chains
 /-- `computeIdoms` is correct for `cfg`, if its labels are unique and its entry is a label.
 Its first component is the reverse postorder from the entry: exactly the labels the entry reaches.
 Its second maps each of those labels to its immediate dominator: the chain of `b` (`Anc`) lists
-exactly the labels that dominate `b`; the entry maps to itself; every other label maps to one
-listed before it. Unproved; theorems that need it take it as a hypothesis. -/
+exactly the labels that dominate `b`, and every label other than the entry maps to one listed
+before it. Unproved; theorems that need it take it as a hypothesis. -/
 @[expose] def ComputeIdomsCorrectFor {P : PureExpr} {CmdT : Type}
     (cfg : CFG String (DetBlock String CmdT P)) : Prop :=
   cfg.labels.Nodup → cfg.entry ∈ cfg.labels →
@@ -524,7 +523,6 @@ listed before it. Unproved; theorems that need it take it as a hypothesis. -/
     (∀ x, cfg.computeIdoms.2.contains x = true ↔ x ∈ cfg.computeIdoms.1) ∧
     (∀ b ∈ cfg.computeIdoms.1, ∀ a,
       Anc cfg.computeIdoms.2 cfg.entry b a ↔ WalkDominates cfg.succMap cfg.entry a b) ∧
-    cfg.computeIdoms.2[cfg.entry]? = some cfg.entry ∧
     (∀ x ∈ cfg.computeIdoms.1, x ≠ cfg.entry →
       cfg.computeIdoms.2.getD x cfg.entry ∈ cfg.computeIdoms.1 ∧
       cfg.computeIdoms.1.idxOf (cfg.computeIdoms.2.getD x cfg.entry) <

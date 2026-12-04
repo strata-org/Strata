@@ -378,12 +378,12 @@ example (p p' : Program) (h : Core.typeCheck .quiet p = .ok p') : p'.callsWellFo
 
 /-! ## Output soundness for a program without control-flow graph bodies
 
-The output typing theorems assume `Program.CFGIdomsCorrect`. The identity program has no CFG
-bodies, so it meets it (`Program.CFGIdomsCorrect.of_no_cfg`) and its checked output is well typed
+The output typing theorems assume `Program.CFGAnalysesCorrect`. The identity program has no CFG
+bodies, so it meets it (`Program.CFGAnalysesCorrect.of_no_cfg`) and its checked output is well typed
 unconditionally. -/
 
-/-- The identity program meets `Program.CFGIdomsCorrect`: it has no control-flow graph body. -/
-private theorem identity_cfgIdomsCorrect : identity.CFGIdomsCorrect :=
+/-- The identity program meets `Program.CFGAnalysesCorrect`: it has no control-flow graph body. -/
+private theorem identity_cfgAnalysesCorrect : identity.CFGAnalysesCorrect :=
   .of_no_cfg fun q md hmem c o hb => by
     simp only [identity, proc, List.mem_cons, List.not_mem_nil, or_false] at hmem
     rcases hmem with h | h <;> (cases h; cases hb)
@@ -393,7 +393,7 @@ example (p' : Program) (h : Core.typeCheck .quiet identity = .ok p') :
     TypeSpec.ProgramWellTyped initTyContext (Lambda.TEnv.default (IDMeta := Unit)).context.types
         p' ∧
       TypeSpec.ProgramNamesWF initTyContext p' :=
-  typeCheck_sound_output .quiet identity p' h identity_cfgIdomsCorrect
+  typeCheck_sound_output .quiet identity p' h identity_cfgAnalysesCorrect
 
 end VerifierPipelineTests
 

@@ -784,6 +784,8 @@ theorem TypeSpec.CFGWellTypedWith.of_find? {P : Program} {C : LContext CoreLPara
   invariantsTyped t b hb e he :=
     ⟨(h.invariantsTyped t b hb e he).1,
       fun ht => ((h.invariantsTyped t b hb e he).2 ht).of_find? hfind⟩
+  blocksExist := h.blocksExist
+  initsOnce := h.initsOnce
 
 mutual
 
