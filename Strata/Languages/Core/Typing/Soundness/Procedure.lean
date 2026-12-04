@@ -2530,51 +2530,6 @@ theorem ProcSigResolved.instOf_renameTypeArgs {A : List TypeAlias} {q q2 : Proce
     rw [hext σ, ← Subst.ofRenaming_ftvar_lookup hfst a]
     exact LMonoTy.subst_afterRenaming _ ren hfst hsnd _ hfresh
 
-/-- A well-typed procedure body stays well typed against a program giving every procedure it calls
-    a signature with every instantiation of the original's, and declaring only type names the
-    original program declares. -/
-private theorem ProcBodyWellTyped.program_congr_calls {P1 P2 : Program}
-    {C : LContext CoreLParams} {ts : TypeScopes} {body : Procedure.Body}
-    (hnames : ∀ n ∈ programNamesOfKind P2 .type, n ∈ programNamesOfKind P1 .type)
-    (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Procedure.Body.calledProcedureNames body))
-    (h : ProcBodyWellTyped P1 C ts body) : ProcBodyWellTyped P2 C ts body := by
-  cases h with
-  | structured ss C' ts' o hss =>
-    have hagree' : ProcedureCallsRel ProcSigInstOf P1 P2 (Statements.calledProcedureNames ss) := by
-      simpa using hagree
-    exact .structured ss C' ts' o
-      (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree' hss)
-  | cfg c R Γ o hg =>
-    refine .cfg c R Γ o (hg.map (fun t b hb x hx _ _ hc => ?_) (fun _ _ he => he))
-    refine TypeSpec.CmdExtWellTyped.program_congr_calls (fun n hn => hagree n ?_) hc
-    simp only [Procedure.Body.calledProcedureNames, List.mem_flatMap]
-    exact ⟨(t, b), List.mem_of_lookup_eq_some hb, x, hx, hn⟩
-  | abstract => exact .abstract
-
-/-- A well-typed procedure stays well typed against a program giving every procedure it calls a
-    signature with every instantiation of the original's, and declaring only type names the
-    original program declares. -/
-theorem TypeSpec.ProcWellTyped.program_congr_calls {P1 P2 : Program} {C : LContext CoreLParams}
-    {ts : TypeScopes} {proc : Procedure}
-    (hnames : ∀ n ∈ programNamesOfKind P2 .type, n ∈ programNamesOfKind P1 .type)
-    (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Procedure.calledProcedureNames proc))
-    (h : ProcWellTyped P1 C ts proc) : ProcWellTyped P2 C ts proc where
-  inputsNodup := h.inputsNodup
-  outputsNodup := h.outputsNodup
-  oldNamesFresh := h.oldNamesFresh
-  typeArgsNodup := h.typeArgsNodup
-  noUndeclaredVars := h.noUndeclaredVars
-  annotTyVarsBound := h.annotTyVarsBound
-  signatureWellKinded := h.signatureWellKinded
-  modRights := h.modRights
-  preconditionsTyped := h.preconditionsTyped
-  postconditionsTyped := h.postconditionsTyped
-  bodyTyped := by
-    have hagree' : ProcedureCallsRel ProcSigInstOf P1 P2
-        (Procedure.Body.calledProcedureNames proc.body) := by
-      simpa using hagree
-    exact ProcBodyWellTyped.program_congr_calls hnames hagree' h.bodyTyped
-
 /-- Procedure body well-typedness does not depend on the context's `idents` field. -/
 private theorem ProcBodyWellTyped.withIdents {C : Expression.TyContext} {j : Identifiers Unit}
     {P : Program} {ts : TypeScopes} {body : Procedure.Body}

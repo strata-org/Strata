@@ -715,6 +715,16 @@ theorem MutualDatatype.resolveAliases_names_map {IDMeta : Type}
       MutualDatatype.resolveAliases_cons_inv h
     rw [List.map_cons, List.map_cons, hname, IH acc Env Envd hds]
 
+/-- The integer type is well kinded in a context registering it without arguments. -/
+theorem LContext.wellKindedTy_int {T : LExprParams} {C : LContext T}
+    (hint : C.knownTypes["int"]? = some 0) :
+    C.WellKindedTy .int := by
+  intro ref n h
+  have h' : (ref, n) ∈ [("int", 0)] := by simpa [LMonoTy.int, getTypeConsArities] using h
+  simp only [List.mem_singleton, Prod.mk.injEq] at h'
+  obtain ⟨rfl, rfl⟩ := h'
+  exact hint
+
 /-- `WellKindedTy` does not read the context's `idents` field. -/
 theorem LContext.WellKindedTy_setIdents {T : LExprParams} (C : LContext T)
     (j : Identifiers T.IDMeta) (ty : LMonoTy) :

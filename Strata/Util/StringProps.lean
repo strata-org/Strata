@@ -20,7 +20,7 @@ import all Init.Data.Repr
 * `isPrefixOf_append_self` — a list is a prefix of itself appended with any suffix
 * `String.startsWith_append_self`, `String.startsWith_append_of_startsWith` — appending keeps
   the prefixes a string starts with; `String.length_le_of_startsWith` — a prefix is no longer
-  than the string
+  than the string; `String.startsWith_eq_isPrefixOf` — `startsWith` on character lists
 * `hexVal_hexDigit` — reading back a hex digit recovers the value it names
 * `isHexDigit_hexDigit` — every character `hexDigit` produces is a hex digit
 * `char_toNat_lt` — every code point is below `0x110000`
@@ -340,6 +340,11 @@ theorem String.append_toString_inj (pfx : String) (i j : Nat)
 theorem String.nodup_map_append_toString (pfx : String) (k : Nat) :
     (List.map (fun i : Nat => pfx ++ toString i) (List.range k)).Nodup := by
   exact List.nodup_map_of_injective _ _ (String.append_toString_inj pfx) List.nodup_range
+
+/-- A string starts with `p` exactly when `p`'s characters are a prefix of its characters. -/
+theorem String.startsWith_eq_isPrefixOf (s p : String) :
+    s.startsWith p = p.toList.isPrefixOf s.toList := by
+  rw [Bool.eq_iff_iff, List.isPrefixOf_iff_prefix, String.startsWith_string_iff]
 
 /-- `p.toList` is a prefix of `(p ++ s).toList`. -/
 theorem String.toList_isPrefixOf_toList_append (p s : String) :

@@ -17,6 +17,9 @@ import Strata.Languages.Core.ExpressionsProps
 import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.Util.ListUtilsProps
+import Strata.Languages.Core.ProgramProps
+public import Strata.Languages.Core.MarkerLabels
+import all Strata.Languages.Core.MarkerLabels
 
 public section
 
@@ -40,7 +43,6 @@ run of the generators of argument and output names, and `createInitCmds_definedV
 `createInitVarCmds` define. `createInitCmds_run` and `createInitCmds_run'` run those `init`s
 over fresh distinct names, binding each to its expression's value, and `createHavocCmds_run`
 runs the havocs `createHavocCmds` builds to any positional update of their variables. -/
-
 
 namespace Imperative
 
@@ -76,14 +78,21 @@ state satisfying `Q`). Key results:
 - `runProgram_postGen`, `runProgramUntil_postGen` — the same, following the generator state,
   so that a transformation can show that the names it draws in different passes differ; the
   two results above are their instances.
+- `runProgramUntil_bodyRel` — iterating a rewrite of procedure bodies relates each structured
+  body to the one it returns (`Decl.BodyRel`), by a relation that one pass extends from a
+  well-formed generator state, and leaves a measure of the bodies (`declBodyMeasure`) at zero.
 - `Post.forIn_list`, `Post.forIn_loop`, `Post.mapM`, `Post.flatMapM`, `Post.filterMapM` —
   `Post` through `for` loops over lists, `while` loops (with a decreasing measure), `mapM`,
   `flatMapM` and `filterMapM`.
 - `Good I m` — every successful run of `m` from a state satisfying `I` ends in one satisfying `I`
   and keeps the generator's names; it is closed under the monad operations, `mapM`, `flatMapM` and
   `for` loops, and holds of a lifted generator computation that keeps the generator well formed
-  (`GenOK`, `Good.lift`).  `forIn_inv` carries an invariant of the whole state through a `for` loop
-  whose steps all continue.
+  (`GenOK`, `Good.lift`), and so are the generic runners (`Good.runStmtsRecTyped`,
+  `Good.runProgramTyped`, `Good.runProgramUntilTyped`, `Good.withClaimedPrefixes`);
+  `withClaimedPrefixes_runProgramUntil_factory` gives that a phase of that shape keeps the
+  factory.
+  `forIn_inv` carries an invariant of the whole state through a `for` loop whose steps all
+  continue.
 
 - `freshenTypeArgsSubst_fresh` — every type in the substitution's range is a
   nullary type constant with a fresh `<prefix>_<n>` name, present in the output
@@ -104,7 +113,6 @@ The counter does not ingest existing program identifiers, so both passes give th
 generator the program's internal names that start with the prefix, type parameters and type
 variables included (`Program.takenWithPrefix`), and a drawn name among them is drawn again.
 -/
-
 
 namespace Core
 namespace Transform
@@ -350,7 +358,8 @@ theorem Post.forIn_loop {β : Type} {init : β}
 `PostGen P m Q` says that every successful run of `m` from a state whose generator state
 satisfies `P` returns a value `a` in a state whose generator state `γ'` satisfies `Q a γ'`.
 `Post m Q` is its instance ignoring the generator (`Post.of_postGen`).  Tracking the generator
-lets a transformation show that the names it draws in different runs differ. -/
+lets a transformation show that the names it draws in different runs differ: a run moves the
+generator state to one that extends it (`GenLe`), having drawn every name it had drawn. -/
 
 /-- Every successful run of `m` from a state whose generator state satisfies `P` returns a value
     `a` in a state whose generator state `γ'` satisfies `Q a γ'`. -/
@@ -382,6 +391,18 @@ theorem PostGen.mono {α : Type} {m : CoreTransformM α} {P P' : CoreGenState �
     {Q Q' : α → CoreGenState → Prop} (h : PostGen P m Q) (hP : ∀ γ, P' γ → P γ)
     (hQ : ∀ a γ, Q a γ → Q' a γ) : PostGen P' m Q' :=
   fun _ _ _ hP' hr => hQ _ _ (h _ _ _ (hP _ hP') hr)
+
+/-- The generator state `γ'` extends `γ`: it has drawn every name `γ` has, and is well formed
+    when `γ` is. -/
+@[expose] def GenLe (γ γ' : CoreGenState) : Prop :=
+  (γ.WF → γ'.WF) ∧ ∀ x ∈ γ.generated, x ∈ γ'.generated
+
+/-- Every generator state extends itself. -/
+theorem GenLe.refl (γ : CoreGenState) : GenLe γ γ := ⟨id, fun _ h => h⟩
+
+/-- Extending generator states twice extends them. -/
+theorem GenLe.trans {γ₁ γ₂ γ₃ : CoreGenState} (h₁ : GenLe γ₁ γ₂) (h₂ : GenLe γ₂ γ₃) :
+    GenLe γ₁ γ₃ := ⟨fun h => h₂.1 (h₁.1 h), fun x hx => h₂.2 x (h₁.2 x hx)⟩
 
 /-- A computation runs from every generator state satisfying `P` to `Q` when it does from each
     such state `γ`, fixed. -/
@@ -565,6 +586,146 @@ theorem Good.lift {I : CoreTransformState → Prop} {α : Type} {m : CoreGenM α
   obtain ⟨rfl, rfl⟩ := ok_pair_inj hr
   obtain ⟨hw, hset⟩ := hI σ h
   exact ⟨hset _ (hm _ hw).1, (hm _ hw).2⟩
+
+/-- Reading the state keeps every invariant. -/
+private theorem Good.get {I : CoreTransformState → Prop} :
+    Good I (get : CoreTransformM CoreTransformState) :=
+  fun σ _ _ h hr => by
+    rw [get_apply] at hr
+    obtain ⟨rfl, rfl⟩ := ok_pair_inj hr
+    exact ⟨h, fun _ hx => hx⟩
+
+/-- `runStmtsRecTyped f` keeps every invariant each run of `f` keeps. -/
+theorem Good.runStmtsRecTyped {I : CoreTransformState → Prop}
+    {f : TypeSpec.TypeScopes → Statement → CoreTransformM (Option (List Statement))}
+    (hf : ∀ vt s, Good I (f vt s)) (vt : TypeSpec.TypeScopes) (ss : List Statement) :
+    Good I (Transform.runStmtsRecTyped f vt ss) := by
+  induction vt, ss using Transform.runStmtsRecTyped.induct with
+  | case1 vt =>
+    rw [Transform.runStmtsRecTyped.eq_def]
+    exact .pure _
+  | case2 vt s ss hsub htail =>
+    rw [Transform.runStmtsRecTyped.eq_def]
+    dsimp only
+    refine .bind (.bind (hf _ _) fun o => ?_) fun r => ?_
+    · cases o with
+      | some _ => exact .pure _
+      | none =>
+        cases s with
+        | cmd => exact .pure _
+        | block => exact .bind hsub fun _ => .pure _
+        | ite => exact .bind hsub.1 fun _ => .bind hsub.2 fun _ => .pure _
+        | loop => exact .bind hsub fun _ => .pure _
+        | typeDecl => exact .pure _
+        | exit => exact .pure _
+    · exact .bind (htail _) fun _ => .pure _
+
+/-- `runCFGCmdsTyped f` keeps every invariant each run of `f` keeps. -/
+theorem Good.runCFGCmdsTyped {I : CoreTransformState → Prop}
+    {f : TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command))}
+    (hf : ∀ vt c, Good I (f vt c)) (vt : TypeSpec.TypeScopes) (g : DetCFG) :
+    Good I (Transform.runCFGCmdsTyped f vt g) := by
+  unfold Transform.runCFGCmdsTyped
+  refine .bind (Good.forIn (fun x b => ?_) _ _) fun _ => .pure _
+  dsimp only
+  refine .bind (Good.forIn (fun c b => ?_) _ _) fun _ => .pure _
+  refine .bind (hf _ _) fun o => ?_
+  split <;> exact .pure _
+
+/-- `runProgramTyped f` keeps every invariant that each run of `f`, of the CFG rewrites `cfgCmd`
+    and `cfgBody`, and each change of the current program or procedure name keeps. -/
+theorem Good.runProgramTyped {I : CoreTransformState → Prop}
+    (hI : ∀ σ, I σ → (∀ cp, I { σ with currentProgram := cp }) ∧
+      ∀ cn, I { σ with currentProcedureName := cn })
+    {f : TypeSpec.TypeScopes → Statement → CoreTransformM (Option (List Statement))}
+    (hf : ∀ vt s, Good I (f vt s)) (p : Program) (tl : Option (List String))
+    {cfgCmd : Option (TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command)))}
+    (hcfg : ∀ h, cfgCmd = some h → ∀ vt c, Good I (h vt c))
+    {cfgBody : Option (Procedure → DetCFG → CoreTransformM (Bool × DetCFG))}
+    (hbody : ∀ k, cfgBody = some k → ∀ proc g, Good I (k proc g)) :
+    Good I (Transform.runProgramTyped f p tl cfgCmd cfgBody) := by
+  unfold Transform.runProgramTyped
+  repeat first
+    | exact Good.pure _
+    | exact Good.throw _
+    | exact .modify (fun _ => rfl) fun σ h => (hI σ h).1 _
+    | exact .modify (fun _ => rfl) fun σ h => (hI σ h).2 _
+    | exact Good.runStmtsRecTyped hf _ _
+    | exact hbody _ rfl _ _
+    | exact Good.runCFGCmdsTyped (hcfg _ rfl) _ _
+    | (refine Good.forIn (fun _ _ => ?_) _ _; dsimp only)
+    | refine Good.bind ?_ fun _ => ?_
+    | split
+
+
+/-- A bounded `runProgramUntilTyped f` keeps every invariant that each run of `f` and of the CFG
+    rewrite `cfgCmd`, and each change of the current program or procedure name keeps. -/
+theorem Good.runProgramUntilTyped {I : CoreTransformState → Prop}
+    (hI : ∀ σ, I σ → (∀ cp, I { σ with currentProgram := cp }) ∧
+      ∀ cn, I { σ with currentProcedureName := cn })
+    {f : TypeSpec.TypeScopes → Statement → CoreTransformM (Option (List Statement))}
+    (hf : ∀ vt s, Good I (f vt s)) (p : Program) (n : Nat) (tl : Option (List String))
+    {cfgCmd : Option (TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command)))}
+    (hcfg : ∀ h, cfgCmd = some h → ∀ vt c, Good I (h vt c)) :
+    Good I (Transform.runProgramUntilTyped f p (some n) tl cfgCmd) := by
+  unfold Transform.runProgramUntilTyped
+  repeat first
+    | exact Good.pure _
+    | exact Good.runProgramTyped hI hf _ _ hcfg (fun _ h => nomatch h)
+    | (refine Good.forIn (fun _ _ => ?_) _ _; dsimp only)
+    | refine Good.bind ?_ fun _ => ?_
+    | split
+
+/-- `withClaimedPrefixes` keeps every invariant that each run of the wrapped transform and each
+    change of the warnings keeps. -/
+theorem Good.withClaimedPrefixes {I : CoreTransformState → Prop}
+    (hI : ∀ σ, I σ → ∀ w, I { σ with warnings := w })
+    {pass : String} {pfxs : List String} {p : Program}
+    {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
+    (ht : ∀ free, Good I (t free)) :
+    Good I (Transform.withClaimedPrefixes pass pfxs p t recorded) := by
+  unfold Transform.withClaimedPrefixes
+  repeat first
+    | exact Good.pure _
+    | exact Good.get
+    | exact ht _
+    | exact .modify (fun _ => rfl) fun σ h => hI σ h _
+    | refine Good.bind ?_ fun _ => ?_
+    | split
+
+/-- Rejecting the marker labels of a phase changes no state. -/
+theorem Good.rejectMarkerLabels {I : CoreTransformState → Prop} (phase pfx : String) (p : Program)
+    (what : String) : Good I (Core.rejectMarkerLabels phase pfx p what) := by
+  unfold Core.rejectMarkerLabels
+  split
+  · exact Good.throw _
+  · exact Good.pure _
+
+/-- **A phase that checks the program and then iterates a statement rewrite keeps the factory.**
+    Let `check` and every run of the rewrite `f free` keep the factory and the well-formedness
+    of the generator. A successful run of `withClaimedPrefixes` around `check` followed by the
+    bounded iteration of `f free`, from a state whose generator is well formed, ends in a state
+    with the factory it started with. -/
+theorem withClaimedPrefixes_runProgramUntil_factory {pass : String} {pfxs : List String}
+    {p : Program} {recorded : Bool → Program → List String} {check : CoreTransformM Unit}
+    {f : Bool → Statement → CoreTransformM (Option (List Statement))} {n : Nat}
+    {s s' : CoreTransformState} {r : Bool × Program}
+    (hcheck : ∀ F, Good (fun σ => σ.genState.WF ∧ σ.factory = F) check)
+    (hf : ∀ F free st, Good (fun σ => σ.genState.WF ∧ σ.factory = F) (f free st))
+    (hwf : s.genState.WF)
+    (h : (withClaimedPrefixes pass pfxs p (fun free => do
+        check
+        runProgramUntil (f free) p (some n) (cfgCmd := some fun _ => pure none)) recorded).run.run
+      s = (.ok r, s')) :
+    s'.factory = s.factory := by
+  have hgood : Good (fun σ => σ.genState.WF ∧ σ.factory = s.factory)
+      (withClaimedPrefixes pass pfxs p (fun free => do
+        check
+        runProgramUntil (f free) p (some n) (cfgCmd := some fun _ => pure none)) recorded) :=
+    Good.withClaimedPrefixes (fun _ h _ => h) fun _ =>
+      .bind (hcheck _) fun _ => Good.runProgramUntilTyped (fun _ h => ⟨fun _ => h, fun _ => h⟩)
+        (fun _ st => hf _ _ st) _ _ _ (fun _ h _ _ => by cases h; exact Good.pure _)
+  exact (hgood s _ s' ⟨hwf, rfl⟩ h).1.2
 
 /-- A `for` loop over a list whose steps all continue and keep an invariant `I` of the elements
     left, the accumulator and the state, ends with `I []`. -/
@@ -939,6 +1100,154 @@ theorem runProgramUntil_post {f : Statement → CoreTransformM (Option (List Sta
     Post (runProgramUntil f p (some n) (cfgCmd := cfgCmd)) fun r => Inv r.2 ∧ μ r.2 = 0 :=
   fun σ a σ' hr => runProgramUntil_postGen (Inv := fun q _ => Inv q)
     (fun q σ a σ' hq hr => hstep q hq σ a σ' hr) hn σ a σ' hp hr
+
+/-! ## Iterating a rewrite of procedure bodies
+
+A pass that iterates `runProgram f` relates each structured procedure body of its input to the
+body it returns by a relation `R γ` that depends on the generator state `γ` (`Decl.BodyRel`),
+when one pass from a well-formed generator state extends that relation and lowers a measure `μ`
+of the bodies when it reports a change (`runProgramUntil_bodyRel`). -/
+
+/-- The measure `μ` of the structured procedure body of a declaration, zero for any other
+    declaration. -/
+@[expose] def declBodyMeasure (μ : Statements → Nat) : Decl → Nat
+  | .proc proc _ => match proc.body with
+    | .structured ss _ => μ ss
+    | .cfg _ _ | .abstract => 0
+  | _ => 0
+
+section BodyIter
+
+variable {R : CoreGenState → Statements → Statements → Prop}
+  {Q : Statements → CoreGenState → Bool × Statements → CoreGenState → Prop}
+  {μ : Statements → Nat}
+
+/-- After one pass from `γ` to `γ'`, a declaration whose procedure body is related to that of
+    `d₀` by `R γ` is related to it by `R γ'`, with a lower measure when the pass reports a
+    change and measure zero when it reports none. -/
+private theorem declStep_bodyRel {γ γ' : CoreGenState}
+    (hmono : ∀ {ss₀ ss}, R γ ss₀ ss → R γ' ss₀ ss)
+    (hstep : ∀ {ss₀ ss ss'}, R γ ss₀ ss → Q ss γ (Bool.true, ss') γ' → R γ' ss₀ ss')
+    (hmeas : ∀ {ss r}, Q ss γ r γ' →
+      (r.1 = Bool.true → μ r.2 < μ ss) ∧ (r.1 = Bool.false → μ ss = 0))
+    {d₀ d : Decl} {r : Bool × Decl}
+    (h₁ : Decl.BodyRel (R γ) d₀ d) (h₂ : DeclStep (fun ss r => Q ss γ r γ') d r) :
+    Decl.BodyRel (R γ') d₀ r.2 ∧ declBodyMeasure μ r.2 ≤ declBodyMeasure μ d ∧
+      (r.1 = Bool.true → declBodyMeasure μ r.2 < declBodyMeasure μ d) ∧
+      (r.1 = Bool.false → declBodyMeasure μ r.2 = 0) := by
+  cases d₀
+  case proc proc₀ md₀ =>
+    cases hb : proc₀.body
+    · rw [Decl.BodyRel.structured_iff hb] at h₁ ⊢
+      obtain ⟨ss₁, hrel, rfl⟩ := h₁
+      rcases h₂ with ⟨ss, ss', o, hss, hq, hr⟩ | ⟨g, o, hg, -⟩ | ⟨hg, -⟩
+      · obtain ⟨rfl, rfl⟩ := Imperative.Body.structured.inj hss
+        obtain ⟨hlt, hz⟩ := hmeas hq
+        obtain ⟨c, d'⟩ := r
+        cases c <;> simp only [Bool.false_eq_true, ↓reduceIte] at hr <;> subst hr
+        · refine ⟨⟨ss₁, hmono hrel, rfl⟩, ?_, nofun, fun _ => ?_⟩ <;>
+            simp only [declBodyMeasure]
+          · exact Nat.le_refl _
+          · exact hz rfl
+        · refine ⟨⟨ss', hstep hrel hq, rfl⟩, ?_, fun _ => ?_, nofun⟩ <;>
+            simp only [declBodyMeasure]
+          · exact Nat.le_of_lt (hlt rfl)
+          · exact hlt rfl
+      · cases hg
+      · cases hg
+    all_goals
+      -- A CFG body and an abstract procedure are kept.
+      simp only [Decl.BodyRel, hb] at h₁
+      subst h₁
+      rcases h₂ with ⟨ss, _, _, hss, -⟩ | ⟨_, _, _, rfl⟩ | ⟨-, rfl⟩
+      · rw [hb] at hss
+        cases hss
+      all_goals
+        refine ⟨by simp only [Decl.BodyRel, hb], Nat.le_refl _, nofun, fun _ => ?_⟩
+        simp [declBodyMeasure, hb]
+  all_goals
+    obtain rfl := h₁
+    obtain rfl := h₂
+    exact ⟨rfl, Nat.le_refl _, nofun, fun _ => by simp [declBodyMeasure]⟩
+
+/-- `declStep_bodyRel` over a list of declarations: one pass keeps the procedure bodies related
+    to those of `ds₀`, lowers the total measure when it reports a change, and leaves it zero
+    when it reports none. -/
+private theorem rel₂_declStep_bodyRel {γ γ' : CoreGenState}
+    (hmono : ∀ {ss₀ ss}, R γ ss₀ ss → R γ' ss₀ ss)
+    (hstep : ∀ {ss₀ ss ss'}, R γ ss₀ ss → Q ss γ (Bool.true, ss') γ' → R γ' ss₀ ss')
+    (hmeas : ∀ {ss r}, Q ss γ r γ' →
+      (r.1 = Bool.true → μ r.2 < μ ss) ∧ (r.1 = Bool.false → μ ss = 0))
+    {ds₀ ds : List Decl} {rs : List (Bool × Decl)}
+    (h₁ : List.Rel₂ (Decl.BodyRel (R γ)) ds₀ ds)
+    (h₂ : List.Rel₂ (DeclStep fun ss r => Q ss γ r γ') ds rs) :
+    List.Rel₂ (Decl.BodyRel (R γ')) ds₀ (rs.map (·.2)) ∧
+      ((rs.map (·.2)).map (declBodyMeasure μ)).sum ≤ (ds.map (declBodyMeasure μ)).sum ∧
+      (rs.any (·.1) = Bool.true →
+        ((rs.map (·.2)).map (declBodyMeasure μ)).sum < (ds.map (declBodyMeasure μ)).sum) ∧
+      (rs.any (·.1) = Bool.false → ((rs.map (·.2)).map (declBodyMeasure μ)).sum = 0) := by
+  induction h₁ generalizing rs with
+  | nil => cases h₂; exact ⟨.nil, by simp, by simp, by simp⟩
+  | cons hd _ ih =>
+    cases h₂ with
+    | cons hd₂ hs₂ =>
+      obtain ⟨hr, hle₁, hlt, hz⟩ := ih hs₂
+      obtain ⟨hd', hle', hlt', hz'⟩ := declStep_bodyRel hmono hstep hmeas hd hd₂
+      refine ⟨.cons hd' hr, ?_, fun h => ?_, fun h => ?_⟩
+      · simp only [List.map_cons, List.sum_cons]
+        omega
+      · simp only [List.map_cons, List.sum_cons, List.any_cons, Bool.or_eq_true] at h ⊢
+        rcases h with h | h
+        · have hlt₁ := hlt' h
+          omega
+        · have hlt₂ := hlt h
+          omega
+      · simp only [List.map_cons, List.sum_cons, List.any_cons, Bool.or_eq_false_iff] at h ⊢
+        have hz₁ := hz' h.1
+        have hz₂ := hz h.2
+        omega
+
+/-- **Iterating a rewrite of procedure bodies relates each body to the one it returns.**  Let
+    `R γ` be a reflexive relation on bodies, kept by extending the generator state `γ`, and let
+    every successful run of `runStmtsRec f` on a list `ss` from `γ` end in a generator state `γ'`
+    extending `γ` and return a value `r` with `Q ss γ r γ'`, a property kept by any wider pair of
+    generator states. Let `Q` from a well-formed `γ` extend `R` by a changed body, and lower the
+    measure `μ` of a body when it reports a change and find it zero when it reports none. Then
+    every successful run of `runProgramUntil f p (some n)` from a well-formed generator state,
+    where the total measure of `p` is below `n`, ends in a well-formed generator state `γ` and
+    returns a program whose procedure bodies are related to those of `p` by `R γ`
+    (`Decl.BodyRel`), of total measure zero. -/
+theorem runProgramUntil_bodyRel {f : Statement → CoreTransformM (Option (List Statement))}
+    (hrefl : ∀ γ ss, R γ ss ss)
+    (hmono : ∀ {γ γ' ss₀ ss}, GenLe γ γ' → R γ ss₀ ss → R γ' ss₀ ss)
+    (hQ : ∀ {ss γ₀ γ γ' γ₁ r}, GenLe γ₀ γ → GenLe γ' γ₁ → Q ss γ r γ' → Q ss γ₀ r γ₁)
+    (hf : ∀ ss γ, PostGen (· = γ) (runStmtsRec f ss) fun r γ' => GenLe γ γ' ∧ Q ss γ r γ')
+    (hstep : ∀ {γ γ' ss₀ ss ss'}, γ.WF → GenLe γ γ' → R γ ss₀ ss →
+      Q ss γ (Bool.true, ss') γ' → R γ' ss₀ ss')
+    (hmeas : ∀ {γ γ' ss r}, γ.WF → Q ss γ r γ' →
+      (r.1 = Bool.true → μ r.2 < μ ss) ∧ (r.1 = Bool.false → μ ss = 0))
+    {p : Program} {n : Nat} (hn : (p.decls.map (declBodyMeasure μ)).sum < n) :
+    PostGen CoreGenState.WF (runProgramUntil f p (some n) (cfgCmd := some fun _ => pure none))
+      fun r γ => γ.WF ∧ List.Rel₂ (Decl.BodyRel (R γ)) p.decls r.2.decls ∧
+        (r.2.decls.map (declBodyMeasure μ)).sum = 0 := by
+  have hiter := runProgramUntil_postGen (f := f) (cfgCmd := some fun _ => pure none)
+    (Inv := fun q γ => γ.WF ∧ List.Rel₂ (Decl.BodyRel (R γ)) p.decls q.decls)
+    (μ := fun q => (q.decls.map (declBodyMeasure μ)).sum) (fun q => by
+      refine PostGen.of_forall fun γ ⟨hwf, hrel⟩ => ?_
+      refine (runProgram_postGen (Q := Q) GenLe.refl GenLe.trans hQ hf
+        (fun _ hh g γ => by cases hh; exact runCFGCmds_keep g γ)
+        (fun _ hh => by cases hh) q γ).mono (fun _ h => h)
+        fun r γ' ⟨hle, rs, hrs, hdecls, hc⟩ => ?_
+      obtain ⟨hrel', -, hlt, hz⟩ :=
+        rel₂_declStep_bodyRel (hmono hle) (hstep hwf hle) (hmeas hwf) hrel hrs
+      refine ⟨⟨hle.1 hwf, hdecls ▸ hrel'⟩, ?_, ?_⟩ <;> rw [hdecls, hc]
+      · exact hlt
+      · exact hz) hn
+  exact fun σ a σ' hwf h =>
+    have ⟨⟨h₁, h₂⟩, h₃⟩ := hiter σ a σ' ⟨hwf, Decl.BodyRel.refl (hrefl _) _⟩ h
+    ⟨h₁, h₂, h₃⟩
+
+end BodyIter
 
 variable (prefixStr : String)
 

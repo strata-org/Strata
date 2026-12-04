@@ -25,7 +25,8 @@ read (`Core.not_getFvars`), has no annotated free-variable occurrence the expres
 have (`Core.not_getTypedFvars`), and refers only to the operators of the expression and the
 built-in `Bool.Not` (`Core.not_getOps`); a comparison `a < b` of expressions reads, annotates and
 refers only to theirs and the built-in `Int.Lt` (`Core.lt_getFvars`, `Core.lt_getTypedFvars`,
-`Core.lt_getOps`).  `EqModuloMeta.beq` on Core expressions, on `Option`s of them and on
+`Core.lt_getOps`), and neither adds an annotation type variable (`Core.not_annotTyVars`,
+`Core.lt_annotTyVars`).  `EqModuloMeta.beq` on Core expressions, on `Option`s of them and on
 products is `true` exactly when the metadata-erased operands are equal — it ignores metadata,
 not values (`eqModuloMeta_beq_iff`, `eqModuloMeta_beq_option_iff`, `eqModuloMeta_beq_prod_iff`).
 A variable reference that evaluates gives the stored value of the variable
@@ -107,6 +108,29 @@ theorem lt_getOps (a b : Expression.Expr) :
       Lambda.LExpr.getOps, Lambda.intLtFunc, Lambda.binaryOp] using ho
   · exact .inl ho
   · exact .inr (.inl ho)
+
+/-- The negation of an expression has the annotation type variables of the expression. -/
+theorem not_annotTyVars (g : Expression.Expr) :
+    ∀ v ∈ Lambda.annotTyVars (HasBoolOps.not g), v ∈ Lambda.annotTyVars g := by
+  intro v hv
+  simp only [HasBoolOps.not] at hv
+  split at hv
+  · simp [Lambda.annotTyVars, Lambda.exprAnnotTys] at hv
+  · simpa [Lambda.annotTyVars, Lambda.exprAnnotTys, Lambda.WFLFunc.opExpr,
+      Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr, Lambda.boolNotFunc, Lambda.unaryOp,
+      ListMap.values, Lambda.LMonoTy.destructArrow, Lambda.LMonoTy.mkArrow, Lambda.LMonoTy.bool,
+      Lambda.LMonoTy.arrow, Lambda.LMonoTy.freeVars, Lambda.LMonoTys.freeVars] using hv
+
+/-- The comparison `a < b` of expressions has the annotation type variables of `a` and `b`. -/
+theorem lt_annotTyVars (a b : Expression.Expr) :
+    ∀ v ∈ Lambda.annotTyVars (HasIntOps.lt a b),
+      v ∈ Lambda.annotTyVars a ∨ v ∈ Lambda.annotTyVars b := by
+  intro v hv
+  simpa [HasIntOps.lt, Lambda.annotTyVars, Lambda.exprAnnotTys, Lambda.WFLFunc.opExpr,
+    Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr, Lambda.intLtFunc, Lambda.binaryOp,
+    ListMap.values, Lambda.LMonoTy.destructArrow, Lambda.LMonoTy.mkArrow, Lambda.LMonoTy.bool,
+    Lambda.LMonoTy.int, Lambda.LMonoTy.arrow, Lambda.LMonoTy.freeVars,
+    Lambda.LMonoTys.freeVars] using hv
 
 /-- `EqModuloMeta.beq` on Core expressions is `true` exactly when the metadata-erased
 expressions are equal: it ignores metadata, not values. -/

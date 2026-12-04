@@ -1150,6 +1150,14 @@ theorem stmtsCollect_cons (s : Statement) (ss : List Statement) :
     stmtsCollect fe ft (s :: ss) = stmtCollect fe ft s ++ stmtsCollect fe ft ss := by
   simp only [stmtsCollect]
 
+/-- What `fe` and `ft` collect from a concatenation is what they collect from its parts. -/
+theorem stmtsCollect_append :
+    ∀ a b : List Statement,
+      stmtsCollect fe ft (a ++ b) = stmtsCollect fe ft a ++ stmtsCollect fe ft b
+  | [], _ => rfl
+  | s :: a, b => by
+    simp only [List.cons_append, stmtsCollect_cons, stmtsCollect_append a b, List.append_assoc]
+
 end CollectStructure
 
 section CollectCmds

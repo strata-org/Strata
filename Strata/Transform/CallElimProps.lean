@@ -2954,43 +2954,6 @@ theorem Good.callElimCmd {p : Program} (taken takenVars : Std.HashSet String)
     · exact ⟨hi, fun _ hx => hx⟩
     · exact Good.callElimCall _ _ _ _ _ _ _ _ _ _ hi hc
 
-/-- Call elimination on any statement list keeps the invariant of the run. -/
-theorem Good.runStmtsRecTyped {p : Program} (taken takenVars : Std.HashSet String)
-    (vt : TypeSpec.TypeScopes) (ss : Statements) :
-    Good (Inv p) (Transform.runStmtsRecTyped (CallElim.callElimCmd taken takenVars) vt ss) := by
-  induction vt, ss using Transform.runStmtsRecTyped.induct with
-  | case1 vt =>
-    rw [Transform.runStmtsRecTyped.eq_def]
-    exact .pure _
-  | case2 vt s ss' hsub htail =>
-    rw [Transform.runStmtsRecTyped.eq_def]
-    dsimp only
-    refine .bind (.bind (Good.callElimCmd _ _ _ _) fun o => ?_) fun r => ?_
-    · cases o with
-      | some _ => exact .pure _
-      | none =>
-        cases s with
-        | cmd => exact .pure _
-        | block => exact .bind hsub fun _ => .pure _
-        | ite => exact .bind hsub.1 fun _ => .bind hsub.2 fun _ => .pure _
-        | loop => exact .bind hsub fun _ => .pure _
-        | typeDecl => exact .pure _
-        | exit => exact .pure _
-    · exact .bind (htail _) fun _ => .pure _
-
-/-! ## CFG bodies -/
-
-/-- Call elimination on the commands of a CFG keeps the invariant of the run. -/
-theorem Good.runCFGCmdsTyped {p : Program} (taken takenVars : Std.HashSet String)
-    (vt : TypeSpec.TypeScopes) (g : DetCFG) :
-    Good (Inv p) (Transform.runCFGCmdsTyped (CallElim.callElimCommand taken takenVars) vt g) := by
-  unfold Transform.runCFGCmdsTyped
-  refine .bind (Good.forIn (fun x b => ?_) _ _) fun _ => .pure _
-  dsimp only
-  refine .bind (Good.forIn (fun c b => ?_) _ _) fun _ => .pure _
-  refine .bind (Good.callElimCommand _ _ _ _) fun o => ?_
-  split <;> exact .pure _
-
 /-! ## The run over the program -/
 
 /-- What call elimination makes of the declaration `d` of `p`: a declaration alike it
@@ -3126,7 +3089,8 @@ theorem runProgramTyped_spec {p : Program} {taken takenVars : Std.HashSet String
         dsimp only at hf
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨⟨c, ss'⟩, σd, hd, hf⟩ := hf
-        have ⟨id, sd⟩ := Good.runStmtsRecTyped _ _ _ _ _ _ _ ic hd
+        have ⟨id, sd⟩ := Transform.Good.runStmtsRecTyped (fun vt s => Good.callElimCmd _ _ vt s)
+          _ _ _ _ _ ic hd
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨_, _, hp, hf⟩ := hf
         obtain ⟨rfl, rfl⟩ := ok_pair_inj hp
@@ -3164,7 +3128,8 @@ theorem runProgramTyped_spec {p : Program} {taken takenVars : Std.HashSet String
         dsimp only at hf
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨⟨c, g'⟩, σd, hd, hf⟩ := hf
-        have ⟨id, sd⟩ := Good.runCFGCmdsTyped _ _ _ _ _ _ _ ic hd
+        have ⟨id, sd⟩ := Transform.Good.runCFGCmdsTyped
+          (fun vt c => Good.callElimCommand _ _ vt c) _ _ _ _ _ ic hd
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨_, _, hp, hf⟩ := hf
         obtain ⟨rfl, rfl⟩ := ok_pair_inj hp

@@ -62,6 +62,10 @@ theorem knownTypes_getElem? (nm : String) :
     Std.HashMap.getElem?_insertMany_list, Std.HashMap.getElem?_empty,
     Option.or_none, List.findSomeRev?_eq_findSome?_reverse, knownArities]
 
+/-- The builtin table registers `int` without arguments. -/
+theorem knownTypes_int : (Core.KnownTypes : Lambda.KnownTypes)["int"]? = some 0 := by
+  rw [knownTypes_getElem?]; decide
+
 /-- Only the names the builtin table is built from are registered in it. -/
 theorem mem_knownArities_of_mem_knownTypes {nm : String}
     (h : nm ∈ (Core.KnownTypes : Lambda.KnownTypes)) :

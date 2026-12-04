@@ -50,7 +50,7 @@ theorem KnownTypesExtends.refl (ks : KnownTypes) : KnownTypesExtends ks ks :=
 
 /-- If `ks'` extends `ks` and `ks''` extends `ks'`, then `ks''` extends `ks`:
     each name `ks` registers keeps its arity in `ks''`. -/
-private theorem KnownTypesExtends.trans {ks ks' ks'' : KnownTypes}
+theorem KnownTypesExtends.trans {ks ks' ks'' : KnownTypes}
     (h1 : KnownTypesExtends ks ks') (h2 : KnownTypesExtends ks' ks'') :
     KnownTypesExtends ks ks'' :=
   fun n a h => h2 n a (h1 n a h)
