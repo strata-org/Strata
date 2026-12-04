@@ -10,6 +10,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Transform.CoreTransform
 meta import Strata.Transform.CallElim
+meta import Strata.Transform.CallElimPhase
 meta import Strata.Transform.ProcedureInlining
 meta import Strata.Transform.FilterProcedures
 meta import Strata.Languages.Core.Verifier

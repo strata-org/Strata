@@ -21,8 +21,8 @@ runs (`reportOn`); under `--cel-mode gating`, z3 and cvc5, both vcgens and every
 mode, none of them is `❌ fail` or a reached cover, and no SARIF counterexample status is
 `genuine`:
 - `oneValue` (an axiom giving `T` one value: `same` holds, `diff` is unreachable),
-- `axFalse` (`axiom false`; the solver gives a model only under precise pruning, which drops the
-  axiom),
+- `axFalse` (`axiom false`; precise pruning drops the axiom, and the second query, with every
+  axiom, proves `two`, so the solver gives no model in any mode and no row is printed),
 - `fAxiom` (an uninterpreted function an axiom fixes: `one` fails in every model, as under `off`
   it is `❓ unknown`, since the replay cannot evaluate `f`),
 - `declining` (an application whose concrete evaluator declines, under an axiom fixing it).
@@ -88,7 +88,8 @@ private def reportOn (pgm : StrataDDM.SourcedProgram) (solver : String)
       s!"{r.obligation.label} {r.formatOutcome}"} sarif {statuses}"
 
 /-- An axiom that makes every check unreachable: `two` never fails and `reach` is never
-    reached. The solver gives a model only when precise pruning drops the axiom. -/
+    reached. Precise pruning drops the axiom from `two`, and the second query, with every
+    axiom, proves it, so no run has a model. -/
 private def axFalse :=
 #strata
 program Core;
@@ -179,12 +180,6 @@ cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❓ unknown (cou
 #guard_msgs in
 #eval reportAll oneValue
 
-/--
-info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [two ❓ unknown (counterexample not confirmed), reach ❌ fail] sarif [two unknown, reach none]
-z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [two ❓ unknown (counterexample not confirmed), reach ❌ fail] sarif [two unknown, reach none]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [two ❓ unknown (counterexample not confirmed), reach ❌ fail] sarif [two unknown, reach none]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [two ❓ unknown (counterexample not confirmed), reach ❌ fail] sarif [two unknown, reach none]
--/
 #guard_msgs in
 #eval reportAll axFalse
 
@@ -534,7 +529,8 @@ procedure Q(x : T, y : T)
 /-- A partial operator under a quantified axiom: Core leaves integer division by zero
     unspecified and the axiom fixes it to `0`, so `dz` holds and `dzo` is unreachable. The
     replay gives `int.div(x, 0)` no value and stops, so the replay confirms neither: `dz` is not
-    `❌ fail` and `dzo` is not reached (z3 shows it unreachable, `❌ fail`). -/
+    `❌ fail` and `dzo` is not reached (z3 shows it unreachable, `❌ fail`). Under precise pruning,
+    which drops the axiom, `dz` is asked again with every axiom, which proves it. -/
 private def divZero :=
 #strata
 program Core;
@@ -581,8 +577,8 @@ casesFn z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [same ❓ 
 casesFn z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❓ unknown (counterexample not confirmed)]
 casesFn cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [same ❓ unknown (counterexample not confirmed)]
 casesFn cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [same ❓ unknown (counterexample not confirmed)]
-divZero z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [dz ❓ unknown (counterexample not confirmed), dzo ❌ fail]
-divZero z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [dz ❓ unknown (counterexample not confirmed), dzo ❌ fail]
+divZero z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [dz ✅ pass, dzo ❌ fail]
+divZero z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [dz ✅ pass, dzo ❌ fail]
 pinned z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [ten ❓ unknown (counterexample not confirmed)]
 pinned z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ten ❓ unknown (counterexample not confirmed)]
 -/
@@ -736,7 +732,9 @@ axiom [bad]: sumTo(3) == 7;
 lemma [lc]: int.gt(1, 2);
 #end
 
-/-- `recAxiomLemma` without recursion: an unsatisfiable axiom over an uninterpreted function. -/
+/-- `recAxiomLemma` without recursion: an unsatisfiable axiom over an uninterpreted function.
+    Precise and aggressive pruning drop `bad`, the solver refutes `lc` without it, and the second
+    query, with every axiom, proves `lc`, as with pruning off. -/
 private def ufAxiomLemma :=
 #strata
 program Core;
@@ -811,10 +809,10 @@ info: Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [lc ✅ pass]
 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [lc ✅ pass]
 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [lc ✅ pass]
 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [lc ✅ pass]
-Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-Core.IrrelevantAxiomsMode.Aggressive Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-Core.IrrelevantAxiomsMode.Aggressive Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
+Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [lc ✅ pass]
+Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [lc ✅ pass]
+Core.IrrelevantAxiomsMode.Aggressive Core.VCGenMode.symbolic: [lc ✅ pass]
+Core.IrrelevantAxiomsMode.Aggressive Core.VCGenMode.wp: [lc ✅ pass]
 -/
 #guard_msgs in
 #eval gatedAll ufAxiomLemma
@@ -837,16 +835,17 @@ lemma [lc]: int.gt(1, 2);
 -- The ground-lemma path through the fact recheck, under `--cel-mode gating` and precise pruning,
 -- each vcgen, z3 and cvc5: the false-axiom programs of `recAxiomLemma`, `ufAxiomLemma` and
 -- `prunedAxiomLemma` hold vacuously and never turn `❌ fail`, and neither they nor the consistent
--- `groundLemmaAx` reach the recheck: the lift demotes each lemma first.
+-- `groundLemmaAx` reach the recheck: the lift demotes each lemma first, except `ufAxiomLemma`'s,
+-- which the second query, with every axiom, proves.
 /--
 info: recAxiomLemma z3 Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
 recAxiomLemma z3 Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
 recAxiomLemma cvc5 Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
 recAxiomLemma cvc5 Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-ufAxiomLemma z3 Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-ufAxiomLemma z3 Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-ufAxiomLemma cvc5 Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
-ufAxiomLemma cvc5 Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
+ufAxiomLemma z3 Core.VCGenMode.symbolic: [lc ✅ pass]
+ufAxiomLemma z3 Core.VCGenMode.wp: [lc ✅ pass]
+ufAxiomLemma cvc5 Core.VCGenMode.symbolic: [lc ✅ pass]
+ufAxiomLemma cvc5 Core.VCGenMode.wp: [lc ✅ pass]
 prunedAxiomLemma z3 Core.VCGenMode.symbolic: [lz ❓ unknown (counterexample not confirmed: the lemma lz as declared is not shown false)]
 prunedAxiomLemma z3 Core.VCGenMode.wp: [lz ❓ unknown (counterexample not confirmed: the lemma lz as declared is not shown false)]
 prunedAxiomLemma cvc5 Core.VCGenMode.symbolic: [lz ❓ unknown (counterexample not confirmed: the lemma lz as declared is not shown false)]

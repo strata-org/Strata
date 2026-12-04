@@ -1896,7 +1896,8 @@ theorem Term.denoteTyped_denoteTerm_agree
         | [_, _], htc => simp only [Term.typeCheck, reduceCtorEq] at htc
         | _ :: _ :: _ :: _ :: _, htc => simp only [Term.typeCheck, reduceCtorEq] at htc
     | option_get => simp only [Term.typeCheck, reduceCtorEq] at htc
-    | datatype_op d s => simp only [Term.typeCheck, reduceCtorEq] at htc
+    -- The partial semantics does not denote a datatype operator.
+    | datatype_op d s => simp [denoteTerm] at hden
   | quant k vs tr body =>
     -- `res.res tdi = buildForall/buildExists ctx vs hTys tFt tdi` (nested per-binder `∀/∃`); the typed
     -- side is a single `∀/∃ ext : VarEnv σ SmtArrayTheory` (`Term.denoteTyped_{forall,exists}_eq_true`).

@@ -525,27 +525,16 @@ would count for an obligation over another. -/
     (e : Expression.Expr) : List Expression.Expr :=
   (Lambda.collectWFObligations Core.Factory e (Std.HashSet.ofList tyParams)).map (·.obligation)
 
-/-- The type annotations of `e`, in a fixed order: each node's own annotation, then those of its
-    subterms from left to right. -/
-@[expose] def Expression.annotTys : Expression.Expr → List Lambda.LMonoTy
-  | .const _ _ | .bvar _ _ => []
-  | .op _ _ t | .fvar _ _ t => t.toList
-  | .abs _ _ t e => t.toList ++ Expression.annotTys e
-  | .quant _ _ _ t tr e => t.toList ++ Expression.annotTys tr ++ Expression.annotTys e
-  | .app _ f a => Expression.annotTys f ++ Expression.annotTys a
-  | .ite _ c t e => Expression.annotTys c ++ Expression.annotTys t ++ Expression.annotTys e
-  | .eq _ a b => Expression.annotTys a ++ Expression.annotTys b
-
 /-- `e` with its type variables whose names start with `Lambda.precondTyVarPrefix`, other than
     the procedure's type parameters `tyParams`, renamed in order of first occurrence in its
-    annotations (`Expression.annotTys`) to that prefix followed by `#0`, `#1`, …, each made
+    annotations (`Lambda.annotTyVars`) to that prefix followed by `#0`, `#1`, …, each made
     fresh against `tyParams` (`Strata.Name.freshName`). Every such type variable is renamed and
     no new name is a type parameter, so no new name clashes with a kept one. Two expressions have
     the same canonical form exactly when one is the other with these type variables renamed
     one-to-one. -/
 @[expose] def Expression.canonPrecondTyVars (tyParams : List String) (e : Expression.Expr) :
     Expression.Expr :=
-  let vs := (Expression.annotTys e).flatMap Lambda.LMonoTy.freeVars |>.foldl (init := [])
+  let vs := (Lambda.annotTyVars e).foldl (init := [])
     fun vs v =>
       if v.startsWith Lambda.precondTyVarPrefix && !tyParams.contains v && !vs.contains v then
         vs ++ [v]
@@ -657,14 +646,8 @@ end
     | .finish _ => true
 
 /-- In every procedure body of `p`, structured or CFG, is each call of a built-in
-    operator with a precondition preceded by an assertion of that precondition? The
-    precondition is compared with the assertions up to a one-to-one renaming of the
-    `$__precond_` type variables `PrecondElim` generated, per expression
-    (`Expression.canonPrecondTyVars`): the pass and this check pick those names against
-    different taken sets, and a generated type variable is unconstrained. The procedure's type
-    parameters keep their names. This relies on `PrecondElim` asserting each obligation as it
-    is, and on no built-in's precondition quantifying over a type parameter that no argument
-    determines (see the section docstring). -/
+    operator with a precondition preceded by an assertion of that precondition, up to the names
+    of the type variables `PrecondElim` generated (see the section docstring)? -/
 @[expose] def Program.builtinPrecondsAsserted (p : Program) : Bool :=
   p.decls.all fun d => match d with
     | .proc q _ => match q.body with

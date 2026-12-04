@@ -25,7 +25,9 @@ Key results:
 - `substStoreExpr_substMapOf` — the `substMapOf` store pullback is the first-match
   pullback through `renameLookup`.
 - `eval_rename_seam` — a successful source evaluation transports to the target of
-  the simultaneously-renamed expression. -/
+  the simultaneously-renamed expression.
+- `EvalCmdE.mapFactory` — a command step at `f` is a step at `φ f`, for a factory map `φ`
+  that preserves the semantics. -/
 
 ---------------------------------------------------------------------
 
@@ -443,6 +445,38 @@ theorem UpdateStates_preserves_none {P : PureExpr} {σ σ' : SemanticStore P}
   | update_none => exact h_none
   | update_some hup _ ih => exact ih (UpdateState_preserves_none hup h_none)
 
+/-- Positional updates of distinct variables change only them, each to its value. -/
+theorem UpdateStates_spec {P : PureExpr} {σ σ' : SemanticStore P} {xs : List P.Ident}
+    {vs : List P.Val} (h : UpdateStates σ xs vs σ') (hnd : xs.Nodup) :
+    (∀ y, y ∉ xs → σ' y = σ y) ∧ ∀ (k : Nat) x, xs[k]? = some x → σ' x = vs[k]? := by
+  induction h with
+  | update_none => exact ⟨fun _ _ => rfl, fun _ _ h => by simp at h⟩
+  | @update_some σ x v σ₁ xs vs σ₂ hup _ ih =>
+    rw [List.nodup_cons] at hnd
+    obtain ⟨ih1, ih2⟩ := ih hnd.2
+    obtain ⟨_, hx, hfr⟩ := hup
+    refine ⟨fun y hy => ?_, fun k z hz => ?_⟩
+    · simp only [List.mem_cons, not_or] at hy
+      rw [ih1 y hy.2, hfr y (Ne.symm hy.1)]
+    · cases k with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hz
+        subst hz
+        rw [ih1 _ hnd.1, hx]; rfl
+      | succ k =>
+        simp only [List.getElem?_cons_succ] at hz ⊢
+        exact ih2 k z hz
+
+/-- Projecting a store holding only values gives a store holding only values. -/
+theorem WellFormedStore.projectStore {P : PureExpr} [HasVal P] {σp σ : SemanticStore P}
+    {fac : P.Factory} (h : WellFormedStore σ fac) :
+    WellFormedStore (Imperative.projectStore σp σ) fac := by
+  intro x v hx
+  simp only [Imperative.projectStore] at hx
+  split at hx
+  · exact h x v hx
+  · cases hx
+
 /-- The point update of an unbound name is an `InitState` step. -/
 theorem InitState.of_update {P : PureExpr} [DecidableEq P.Ident] {σ : SemanticStore P}
     {x : P.Ident} {v : P.Val} (h : σ x = none) :
@@ -512,6 +546,72 @@ theorem evalCmdE_events_factory {P : PureExpr} [HasFvar P] [HasBool P]
     (h_eval : EvalCmdE P f σ c σ' emitted) :
     ∀ ev ∈ emitted, ev.condition.factory = f := by
   cases h_eval <;> simp [Event.condition]
+
+/-! ### Replacing the factory of a run
+
+A factory map that preserves what the semantics reads of a factory
+(`FactoryMapPreservesSemantics`) turns a step at `f` into one at `φ f` emitting the events
+captured under `φ f`. -/
+
+section MapFactory
+
+variable {P : PureExpr} [HasBool P] {φ : P.Factory → P.Factory}
+
+/-- A store holds only values of `φ f` exactly when it holds only values of `f`. -/
+theorem FactoryMapPreservesSemantics.wellFormedStore (hφ : FactoryMapPreservesSemantics φ)
+    (σ : SemanticStore P) (f : P.Factory) : WellFormedStore σ (φ f) ↔ WellFormedStore σ f := by
+  simp only [WellFormedStore, hφ.value]
+
+/-- `φ f` reads free variables from the store when `f` does. -/
+theorem FactoryMapPreservesSemantics.wfVar [HasFvar P] (hφ : FactoryMapPreservesSemantics φ)
+    {f : P.Factory} (h : WellFormedSemanticEvalVar (P := P) f) :
+    WellFormedSemanticEvalVar (P := P) (φ f) := by
+  intro e v σ hσ hv
+  rw [hφ.eval]
+  exact h e v σ ((hφ.wellFormedStore σ f).1 hσ) hv
+
+/-- A value has the type of a stored value at `φ f` when it does at `f`. -/
+theorem FactoryMapPreservesSemantics.valueOfStoredTy (hφ : FactoryMapPreservesSemantics φ)
+    {f : P.Factory} {σ : SemanticStore P} {x : P.Ident} {v : P.Val}
+    (h : HasVal.valueOfStoredTy (P := P) f σ x v) :
+    HasVal.valueOfStoredTy (P := P) (φ f) σ x v := by
+  simpa only [HasVal.valueOfStoredTy, hφ.valueOfTy] using h
+
+/-- Evaluating expressions at `φ f` gives the values they have at `f`. -/
+theorem EvalExpressions.mapFactory [HasFvars P] (hφ : FactoryMapPreservesSemantics φ)
+    {f : P.Factory} {σ : SemanticStore P} {es : List P.Expr} {vs : List P.Val}
+    (h : EvalExpressions f σ es vs) : EvalExpressions (φ f) σ es vs := by
+  induction h with
+  | eval_none => exact .eval_none
+  | eval_some hd he _ ih => exact .eval_some hd (by rw [hφ.eval]; exact he) ih
+
+/-- Reading values at `φ f` gives the values read at `f`. -/
+theorem ReadValues.mapFactory (hφ : FactoryMapPreservesSemantics φ)
+    {f : P.Factory} {σ : SemanticStore P} {xs : List P.Ident} {vs : List P.Val}
+    (h : ReadValues f σ xs vs) : ReadValues (φ f) σ xs vs := by
+  induction h with
+  | read_none => exact .read_none
+  | read_some hx hv _ ih => exact .read_some hx (by rw [hφ.value]; exact hv) ih
+
+/-- **A command step at `f` is a step at `φ f`**, emitting its events captured under `φ f`. -/
+theorem EvalCmdE.mapFactory [HasFvar P] (hφ : FactoryMapPreservesSemantics φ)
+    {f : P.Factory} {σ σ' : SemanticStore P} {c : Cmd P} {evs : Trace P}
+    (h : EvalCmdE P f σ c σ' evs) :
+    EvalCmdE P (φ f) σ c σ' (evs.map (Event.mapFactory φ)) := by
+  cases h with
+  | eval_init he hi ht hw =>
+    exact .eval_init (by rw [hφ.eval]; exact he) hi (by rw [hφ.valueOfTy]; exact ht)
+      (hφ.wfVar hw)
+  | eval_init_unconstrained hi ht hw =>
+    exact .eval_init_unconstrained hi (by rw [hφ.valueOfTy]; exact ht) (hφ.wfVar hw)
+  | eval_set he hu ht hw =>
+    exact .eval_set (by rw [hφ.eval]; exact he) hu (hφ.valueOfStoredTy ht) (hφ.wfVar hw)
+  | eval_set_nondet hu ht hw => exact .eval_set_nondet hu (hφ.valueOfStoredTy ht) (hφ.wfVar hw)
+  | eval_assert => exact .eval_assert
+  | eval_assume => exact .eval_assume
+  | eval_cover => exact .eval_cover
+
+end MapFactory
 
 /-- **Declarations take effect.**  A command that declares
 `y` leaves it defined.  Only `init` declares variables. -/
@@ -950,6 +1050,17 @@ theorem ReadValues.all_values
     cases hv with
     | head => exact hval
     | tail _ hmem => exact ih v hmem
+
+/-- A read slot holds a value. -/
+theorem ReadValues.mem {P : PureExpr} [HasVal P] {f : P.Factory}
+    {σ : SemanticStore P} {ks : List P.Ident} {vs : List P.Val} (h : ReadValues f σ ks vs)
+    {k : P.Ident} (hk : k ∈ ks) : ∃ v, σ k = some v ∧ HasVal.value f v := by
+  induction h with
+  | read_none => cases hk
+  | read_some hσ hval _ ih =>
+    rcases List.mem_cons.1 hk with rfl | hk
+    · exact ⟨_, hσ, hval⟩
+    · exact ih hk
 
 /-- Reading the same keys from the same store yields the same value list. -/
 theorem ReadValuesInjective {P : PureExpr} [HasVal P] {f : P.Factory}

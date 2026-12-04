@@ -349,7 +349,7 @@ def makeVCResult (label : String) (outcome : VCOutcome)
   (vcResultToSarifResult .deductive (makeFilesMap "/test/cex.st") vcr).message.text
 
 -- Two results without per-check models for one assertion (one source range), `(unsat, sat a)` and
--- `(sat b, unsat)`, merge (`VCResults.mergeByAssertion`) into a `sat`/`sat` result that prints `b`
+-- `(sat b, unsat)`, merge (`VCResults.groupByOrigin`) into a `sat`/`sat` result that prints `b`
 -- as the true model and `a` as the false one, in either order.
 /-- info: ["True or false depending on inputs (true: (x, 2), false: (x, 1))",
   "True or false depending on inputs (true: (x, 2), false: (x, 1))"] -/
@@ -363,7 +363,7 @@ def makeVCResult (label : String) (outcome : VCOutcome)
   let ra := makeVCResult "merged" (mkOutcome .unsat (.sat ma)) md
   let rb := makeVCResult "merged" (mkOutcome (.sat mb) .unsat) md
   [#[ra, rb], #[rb, ra]].flatMap fun rs =>
-    (VCResults.mergeByAssertion rs).toList.map fun r =>
+    (VCResults.groupByOrigin [] [] rs).toList.map fun r =>
       (vcResultToSarifResult .deductive (makeFilesMap "/test/cex.st") r).message.text
 
 -- A result with per-check models, `(unsat, sat a)` whose validity model is `y = 3` and lacks
@@ -384,7 +384,7 @@ def makeVCResult (label : String) (outcome : VCOutcome)
     checkModels := (some [], some la), checkModelMissing := ([], ["x"]) }
   let rb := makeVCResult "mixed" (mkOutcome (.sat mb) .unsat) md
   [#[ra, rb], #[rb, ra]].flatMap fun rs =>
-    (VCResults.mergeByAssertion rs).toList.map fun r =>
+    (VCResults.groupByOrigin [] [] rs).toList.map fun r =>
       (vcResultToSarifResult .deductive (makeFilesMap "/test/cex.st") r).message.text
 
 -- Without per-check models, an `unknown` satisfiability check with a candidate model and a `sat`

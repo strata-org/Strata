@@ -22,6 +22,12 @@ public import Strata.DL.Lambda.FactoryProps
 public import Strata.Util.ListUtilsProps
 public import Strata.Util.RelationsProps
 public import StrataDDM.Integration.Lean.HashCommands
+public import Strata.Languages.Core.Typing.Soundness.Core
+import Strata.Languages.Core.WFProps
+import Strata.Languages.Core.IdentifiersProps
+import all Strata.Languages.Core
+import all Strata.Util.HMaps
+import all Strata.DL.Lambda.LExprTypeEnv
 
 /-! # Shared fixtures of the Core Hoare-logic tests
 
@@ -44,6 +50,11 @@ about these fixtures belong in the library's `*Props` files.
   the contract facts it gives (`nonneg_of_pre`, `post_ge0`), the postcondition `eqInt` and its
   contract fact `post_eqInt`, and the loop measure `intMeasure` read off an integer variable.
 * Single-assignment bodies: `setBlockWF` gives the gate of a body `x := e`.
+* Typing: `programWellTyped_of_typeCheck` gives the typing relation of a program `Core.typeCheck`
+  accepts, over the scopes `defaultScopes_find?` shows empty.
+* Well-formedness: `wfCall_of_find`, `wfProcedure_of_structured` and `wfProgram_of_procs`
+  reduce `Core.WF.WFcallProp`, `Core.WF.WFProcedureProp` and `Core.WF.WFProgramProp` to checks
+  a test decides.
 * Empty bodies: `blockWF_nil`, `run_procBlock_nil` and `reachable_nil` run an empty body, and
   `oldInoutAsPredicate_of_no_inout`, `preAsPredicate_of_no_pre` discharge the parts of a
   contract precondition a procedure has no clause for.
@@ -79,6 +90,47 @@ namespace Strata.HoareUtils
   match Core.typeCheck { Core.VerifyOptions.default with verbose := .quiet } (cstToAST p) with
   | .ok p => p
   | .error _ => default
+
+/-- Whether no procedure of `p` has a control-flow graph body. -/
+def noCFGBodies (p : Core.Program) : Bool :=
+  p.decls.all fun d => match d with
+    | .proc q _ => match q.body with
+      | .cfg _ _ => false
+      | _ => true
+    | _ => true
+
+/-- A program with no control-flow graph bodies meets the dominator hypothesis of
+    `Core.typeCheck_sound_output` (`Core.Program.CFGIdomsCorrect.of_no_cfg`). -/
+theorem cfgIdomsCorrect_of_noCFGBodies {p : Core.Program} (h : noCFGBodies p = Bool.true) :
+    p.CFGIdomsCorrect := by
+  refine Core.Program.CFGIdomsCorrect.of_no_cfg fun proc md hmem c o hb => ?_
+  have := List.all_eq_true.1 h _ hmem
+  simp [hb] at this
+
+/-- A program `Core.typeCheck` accepts type-checks to a well-typed program
+    (`Core.typeCheck_sound_output`), over scopes that bind no variable (`defaultScopes_find?`),
+    when it has no control-flow graph bodies (`noCFGBodies`). -/
+theorem programWellTyped_of_typeCheck (opts : Core.VerifyOptions) (p : Core.Program)
+    (hcfg : noCFGBodies p = Bool.true)
+    (h : (Core.typeCheck opts p).toBool = Bool.true) :
+    Core.TypeSpec.ProgramWellTyped Core.initTyContext
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types
+      (match Core.typeCheck opts p with
+        | .ok q => q
+        | .error _ => default) := by
+  split
+  · rename_i q hq
+    exact (_root_.Core.typeCheck_sound_output opts p q hq
+      (cfgIdomsCorrect_of_noCFGBodies hcfg)).1
+  · rename_i e he
+    rw [he] at h
+    cases h
+
+/-- The scopes `Core.typeCheck_sound_output` types programs in bind no variable. -/
+theorem defaultScopes_find? (x : Core.Expression.Ident) :
+    (Lambda.TEnv.default (IDMeta := Unit)).context.types.find? x = none := by
+  simp only [Lambda.TEnv.default]
+  rfl
 
 /-- The procedure of `p` named `n`. -/
 @[expose] def procOf (p : Core.Program) (n : String) : Core.Procedure :=
@@ -232,6 +284,22 @@ theorem post_eqInt {proc : Core.Procedure} {ρ : Env Core.Expression} {x : Core.
   rw [hpost _ hmem]
   exact Core.eval_eq_true _ (Core.eval_fvar_int ρ.factory hx) (Core.eval_intConst _ _ k)
 
+/-- **The contract's postcondition `a == b`.**  For a procedure whose postconditions are all
+    `a == b` at the type `T`: an environment pinned to a factory over `F` where `a` and `b` hold
+    the same value of the runtime factory satisfies the contract's postcondition. -/
+theorem post_of_eq {F : Lambda.Factory Core.CoreLParams} {c : Core.Procedure}
+    {a b : Core.Expression.Ident} {T : Lambda.LMonoTy}
+    (hpost : ∀ lc ∈ c.spec.postconditions.toList, lc.2.expr =
+      .eq Core.valueLoc (.fvar Core.valueLoc a (some T)) (.fvar Core.valueLoc b (some T)))
+    {ρ : Env Core.Expression} (hpin : ρ.factory.factory = F) {v : Core.Expression.Val}
+    (ha : ρ.store a = some v) (hb : ρ.store b = some v) (hv : HasVal.value ρ.factory v) :
+    Core.Logic.Hoare.Procedure.contractPost F c ρ := by
+  intro label check hmem _ _
+  refine .inl ⟨hpin, ?_⟩
+  change Core.Expression.eval ρ.factory ρ.store check.expr = some (HasBool.ttVal ρ.factory)
+  rw [hpost _ hmem]
+  exact Core.eval_eq_true _ (Core.eval_fvar _ ha hv) (Core.eval_fvar _ hb hv)
+
 open Classical in
 /-- A loop measure read off the integer `x` holds: `m n` where `x` holds `n`, and `0` where `x`
     holds no integer. -/
@@ -339,6 +407,82 @@ theorem setBlockWF (x : Core.Expression.Ident) (e : Core.Expression.Expr)
         List.mem_singleton] at hn
       subst hn; exact hres
     · intro n _; trivial
+
+/-! ## Well-formed programs -/
+
+/-- A call of `n` is well formed when `n` names a procedure whose signature the arguments match
+    and the call's result variables are distinct. -/
+theorem wfCall_of_find {p : Core.Program} {n : String} {q : Core.Procedure}
+    {args : List (CallArg Core.Expression)} (hq : p.findProcByString? n = some q)
+    (hm : Core.WF.ArgsMatchSignature q args) (hlhs : (CallArg.getLhs args).Nodup) :
+    Core.WF.WFcallProp p n args where
+  defined := by
+    rw [show Core.Program.Procedure.find? p n = some q from
+      Core.Program.Procedure.find?_iff_findProcByString?.2 hq]
+    rfl
+  argsMatch := fun hf => by
+    obtain rfl := Option.some.inj
+      ((Core.Program.Procedure.find?_iff_findProcByString?.1 hf).symm.trans hq)
+    exact hm
+  lhsWF := hlhs
+  wfargs := List.Forall_mem_iff.2 fun _ _ => ⟨⟩
+
+/-- A procedure with a structured body is well formed when its statements are, its locals and
+    its formals are distinct, no formal is an `old` name, its preconditions read only formals
+    and no `old` name, its postconditions only formals and the `old` names of its in-out
+    formals, its body exits to no label and writes only outputs and its locals. -/
+theorem wfProcedure_of_structured {p : Core.Program} {d : Core.Procedure}
+    {ss : Core.Statements} {opq : Bool} (hb : d.body = .structured ss opq)
+    (hss : Core.WF.WFStatementsProp p ss)
+    (hnd : (HasVarsImp.definedVars (P := Core.Expression) ss false).Nodup)
+    (hin : (ListMap.keys d.header.inputs).Nodup) (hout : (ListMap.keys d.header.outputs).Nodup)
+    (hio : ∀ id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs,
+      Core.CoreIdent.isOldIdent id = false)
+    (hpre : ∀ lc ∈ d.spec.preconditions.toList,
+      ∀ id ∈ HasFvars.getFvars (P := Core.Expression) lc.2.expr,
+        ¬ Core.CoreIdent.isOldIdent id ∧
+          id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs)
+    (hpost : ∀ lc ∈ d.spec.postconditions.toList,
+      ∀ id ∈ HasFvars.getFvars (P := Core.Expression) lc.2.expr,
+        (Core.CoreIdent.isOldIdent id → id ∈ ListMap.keys (d.header.getInoutParams.map
+          (fun (x, ty) => (Core.CoreIdent.mkOld x.name, ty)))) ∧
+        (id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs ∨
+          ∃ x ∈ ListMap.keys d.header.getInoutParams, id = Core.CoreIdent.mkOld x.name))
+    (hexit : Block.exitsCoveredByBlocks [] ss)
+    (hwrites : ∀ v ∈ Block.modifiedVars (P := Core.Expression) ss,
+      v ∈ ListMap.keys d.header.outputs ∨ v ∈ Block.definedVars (P := Core.Expression) ss false) :
+    Core.WF.WFProcedureProp p d where
+  wfstmts := fun _ _ h => by rw [hb] at h; cases h; exact hss
+  wfloclnd := fun _ _ h => by rw [hb] at h; cases h; exact hnd
+  inputsNodup := hin
+  outputsNodup := hout
+  ioNotOld := fun id hid x heq => by
+    have h := (Core.isOldIdent_iff_exists_mkOld id).2 ⟨x, heq⟩
+    rw [hio id hid] at h
+    cases h
+  wfspec := ⟨List.Forall_mem_iff.2 fun lc h =>
+      { noOldFvars := fun id hid => (hpre lc h id hid).1
+        fvarsFormals := fun id hid => (hpre lc h id hid).2 },
+    List.Forall_mem_iff.2 fun lc h =>
+      { oldOnlyInout := fun id hid => (hpost lc h id hid).1
+        fvarsFormalsOrOld := fun id hid => (hpost lc h id hid).2 }⟩
+  bodyExitsCovered := fun _ _ h => by rw [hb] at h; cases h; exact hexit
+  wfcfg := fun _ _ h => by rw [hb] at h; cases h
+  writesAllowed := by rw [hb]; exact hwrites
+
+/-- A program without blocks of recursive functions is well formed when its names are distinct
+    and its procedures `qs` are well formed. -/
+theorem wfProgram_of_procs {p : Core.Program} {qs : List Core.Procedure}
+    (hn : p.getNames.Nodup) (hprocs : p.decls.filterMap Core.Decl.getProc? = qs)
+    (hrec : p.decls.all (fun d => match d with
+      | .recFuncBlock _ _ => false
+      | _ => true) = true)
+    (hq : ∀ q ∈ qs, Core.WF.WFProcedureProp p q) : Core.WF.WFProgramProp p :=
+  Core.WF.WFProgramProp.of_procedures hn
+    (fun d md hd => hq d (hprocs ▸ List.mem_filterMap.2 ⟨_, hd, rfl⟩))
+    (fun fs md hd => by
+      have h := List.all_eq_true.1 hrec _ hd
+      simp at h)
 
 /-! ## Tactics -/
 

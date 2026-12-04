@@ -492,21 +492,6 @@ private theorem eval_call_body {F : Lambda.Factory CoreLParams} {σr : RStore Ex
   List.Rel₂ (fun a ty => ∃ m c, a = .const m c ∧ LConst.ty c = ty ∧ c.isPrimitive = true)
     args tys
 
-/-- `List.Rel₂` is monotone in its relation on the members of its first list. -/
-private theorem _root_.List.Rel₂.imp_mem {α β} {R S : α → β → Prop} :
-    ∀ {l : List α} {l' : List β}, (∀ a ∈ l, ∀ b, R a b → S a b) → List.Rel₂ R l l' →
-      List.Rel₂ S l l'
-  | _, _, _, .nil => .nil
-  | _, _, h, .cons hab hrest =>
-    .cons (h _ (List.mem_cons_self ..) _ hab)
-      (List.Rel₂.imp_mem (fun a ha => h a (List.mem_cons_of_mem _ ha)) hrest)
-
-/-- `List.Rel₂` of a mapped first list relates the original list by the composed relation. -/
-private theorem _root_.List.Rel₂.of_map {α β γ} {R : β → γ → Prop} {f : α → β} :
-    ∀ {l : List α} {l' : List γ}, List.Rel₂ R (l.map f) l' → List.Rel₂ (fun a b => R (f a) b) l l'
-  | [], [], _ => .nil
-  | _ :: _, _ :: _, .cons h hr => .cons h (List.Rel₂.of_map hr)
-
 /-- The argument values the bounded evaluator commits as literals are reached together at every
     large enough fuel by `LExpr.eval`. -/
 private theorem args_lits {F : Lambda.Factory CoreLParams} {σr : RStore Expression} :

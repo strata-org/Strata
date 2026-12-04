@@ -78,8 +78,7 @@ def lowerBody (prog : UnorderedProgram) (b : Body) : Body :=
                          transfer := .goto b.cfg.entry }
   let handlers := b.handlers.map fun h =>
     { h with covered := h.covered ++ (st.added.toList.filter fun (o, _) => h.covered.contains o).map (·.2) }
-  { cfg := { entry, blocks := (entry, init) :: st.blocks.toList }, handlers,
-    isOpaque := b.isOpaque }
+  { b with cfg := { entry, blocks := (entry, init) :: st.blocks.toList }, handlers }
 
 def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
   .ok (prog.mapProcedures fun p => { p with body := p.body.map (lowerBody prog) })

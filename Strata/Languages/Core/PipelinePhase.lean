@@ -120,6 +120,10 @@ structure AbstractedPhase where
       the external phases, Core's phases' verdicts coming from counterexample
       reconstruction. -/
   getValidation : ProofObligation Expression → ModelValidation := fun _ => .modelPreserving
+  /-- When this phase splits one check into parts (a loop invariant's entry and maintenance),
+      the name of the part an output assertion checks, from its label. A line that does not pass
+      names the parts that did not. Message only. -/
+  partOf : String → Option String := fun _ => none
 
 /-- **The phase's origin map keeps every assertion's id**: it maps each assertion to itself, as
     the same one (`same`) or as a check the phase generated under its own id (`generated a`).
@@ -664,6 +668,16 @@ structure PipelinePhase where
         (transform p).run s = (.ok (b, p'), s') →
         f.holds p' := by unproved_contract
 
+/-- **An origin map marking the checks a phase adds**: an assertion whose metadata carries the
+    mark of a check the phase named `phase` generated (`MetaData.isGeneratedBy`, which the phase
+    writes when it creates the check) is reported under its own id (`generated a`); every other
+    assertion is the input's. Such a map keeps ids (`AbstractedPhase.KeepsIds`). The mark is a
+    metadata value of its own (`MetaDataElem.Value.generatedBy`), which no program text writes, so
+    a user assertion whose label looks like a generated check's stays the user's. -/
+@[expose] def generatedByMark (phase : String) (a : Imperative.AssertId Expression) :
+    AssertOrigin :=
+  if a.md.isGeneratedBy phase then .generated a else .same
+
 /-- A pipeline phase given by its name, transform and fact contract, with no
     assertion descriptions. -/
 def modelPreservingPipelinePhase (name : String)
@@ -868,7 +882,9 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
     Also returns the input of each phase that validates models against its input
     (`AbstractedPhase.getValidationOn`), by position in `phases`, unless an earlier
     phase changed the program and may leave abstractions unmarked
-    (`AbstractedPhase.leavesUnmarkedAbstractions`).
+    (`AbstractedPhase.leavesUnmarkedAbstractions`), and the assertions the phases remove
+    (`AbstractedPhase.dropped` of each phase, on its own input and output), in phase order, so a
+    removed assertion can be reported.
 
     `recordLinks` says whether the run builds the counterexample back-link carrier of each
     executed phase (`PipelinePhase.buildBackLink`). A carrier keeps its phase's input and output
@@ -889,7 +905,8 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none) (firstStep : Nat := 0)
     : EIO Transform.Err
-        (Program × Transform.CoreTransformState × List RuntimeBackLink × List (Nat × Program)) := do
+        (Program × Transform.CoreTransformState × List RuntimeBackLink × List (Nat × Program) ×
+          List (Imperative.AssertId Expression)) := do
   -- The input's recorded prefixes may be stale: the caller may have changed the program since
   -- they were computed. So the first phase does not trust them.
   let initState := { initState with currentProgram := .some p, identPrefixesTrusted := false }
@@ -903,6 +920,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
   let mut step := firstStep
   let mut inputs : Array (Nat × Program) := #[]
   let mut unmarked := false
+  let mut droppedRev : List (Imperative.AssertId Expression) := []
   have : Inhabited (Except Transform.Err (Bool × Program) × Transform.CoreTransformState) :=
     ⟨(.error default, Transform.CoreTransformState.emp)⟩
   for (pp, i) in phases.zipIdx do
@@ -918,6 +936,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
       unmarked := unmarked || (changed && pp.phase.leavesUnmarkedAbstractions)
       if recordLinks then
         links := links ++ [(pp.buildBackLink current next).withPrograms current next]
+      droppedRev := (pp.phase.dropped current next).reverse ++ droppedRev
       -- The next phase trusts the record when this phase maintains it and either trusted its
       -- input's or produced one that covers its output (as type checking does), which is
       -- checked only while the record is not trusted.
@@ -931,17 +950,18 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
         IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
           (IO.FS.writeFile path (toString current ++ "\n"))
     | .error e => throw e
-  pure (current, state, links, inputs.toList)
+  pure (current, state, links, inputs.toList, droppedRev.reverse)
 
 /-- `runTransformsRecording` with the counterexample back-link carrier of every executed phase
-    recorded, one per phase in order, without the recorded inputs. -/
+    recorded, one per phase in order, without the recorded inputs and the removed
+    assertions. -/
 def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none)
     : EIO Transform.Err
         (Program × Transform.CoreTransformState × List RuntimeBackLink) := do
-  let (program, state, links, _) ← runTransformsRecording true p phases initState pipelineCtx
+  let (program, state, links, _, _) ← runTransformsRecording true p phases initState pipelineCtx
     keepAllFilesPrefix
   pure (program, state, links)
 

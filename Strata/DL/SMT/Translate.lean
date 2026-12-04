@@ -7,6 +7,7 @@ module
 
 
 public import Strata.DL.SMT.SmtArray
+public import Strata.DL.SMT.DenoteTyped
 public import Strata.Languages.Core.SMTEncoder
 
 public section
@@ -14,6 +15,29 @@ public section
 open Lean
 open Strata
 open SMT
+
+/-- A datatype as the solver is sent it (`Core.SMT.Context.emitDatatypes`): its SMT-LIB name, the
+SMT-LIB names of its type parameters, and its constructors, each with its fields, the name of the
+field's selector and the field's sort. A type parameter `a` stands in a field's sort as the sort `a`
+of no arguments. -/
+structure Translate.Datatype where
+  name : String
+  params : List String
+  constructors : List (String × List (String × SMT.TermType))
+deriving Repr, Inhabited, BEq
+
+/-- The datatypes the solver is sent with the context `ctx`, by mutual block, in the order in which
+`Core.SMT.Context.emitDatatypes` writes them: of each block of the type factory, the datatypes the
+context has seen (`seenDatatypes`), with the names, type parameters and fields that the encoder
+gives them (`Core.smtSortName`, `Core.datatypeConstructorsToSMT`). -/
+def Translate.datatypeBlocks (ctx : Core.SMT.Context) : List (List Translate.Datatype) :=
+  ctx.datatypes.factory.toList.filterMap fun block =>
+    match block.filter (fun d => ctx.seenDatatypes.contains d.name) with
+    | [] => none
+    | used => some (used.map fun d =>
+      { name := Core.smtSortName d.name, params := d.typeArgs.map Core.smtSortName
+        constructors := (Core.datatypeConstructorsToSMT d ctx.useArrayTheory).map
+          fun c => (c.name, c.args) })
 
 inductive Translate.Var where
   | bv : SMT.TermVar → Translate.Var
@@ -31,6 +55,17 @@ inductive Translate.Var where
   | select
   /-- With `arrays`: that implementation's `store`. -/
   | store
+  /-- With `datatypes`: the type, or type constructor, bound for the datatype of this SMT name. -/
+  | datatype (name : String)
+  /-- With `datatypes`: the constructor `c` bound for the datatype `d`. -/
+  | constructor (d c : String)
+  /-- With `datatypes`: the tester of the constructor `c` bound for the datatype `d`. -/
+  | tester (d c : String)
+  /-- With `datatypes`: the selector `s` of the datatype `d`, bound for the instance of `d` at the
+  sorts `args`. -/
+  | selector (d s : String) (args : List SMT.TermType)
+  /-- A variable bound inside a binder type or a law of the datatypes, by a number of its own. -/
+  | local (id : Nat)
 deriving BEq, Hashable, Repr
 
 structure Translate.State where
@@ -52,6 +87,16 @@ structure Translate.State where
       de Bruijn indices computed at its level, as the types in `bvars`; recorded only in arrays
       mode (`arrays`). -/
   sortDefinitions : Std.HashMap Nat Expr := {}
+  /-- With `datatypes`: the datatypes that `withDatatypes` binds, by SMT name. -/
+  datatypes : Std.HashMap String Translate.Datatype := {}
+  /-- The type parameters in scope inside a binder type or a law of the datatypes, each with the
+      variable that binds it. -/
+  params : Std.HashMap String Var := {}
+  /-- The number of the next variable `Var.local`. -/
+  fresh : Nat := 0
+  /-- With `datatypes`, once `withDatatypes` has run: the statement that the binders of the
+      datatypes have a model, under the binders that enclose them (`withDatatypes`). -/
+  witness : Option Expr := none
 deriving Repr
 
 abbrev TranslateM := StateT Translate.State (Except MessageData)
@@ -347,7 +392,12 @@ def translateSort (ty : TermType) : TranslateM Expr := do
       return mkApp2 arr α β
     return mkApp2 (.const ``SmtArray [0, 0]) α β
   | .constr n as =>
-    let (_, t) ← findVar (.us { name := n, arity := as.length })
+    let state ← get
+    -- A type parameter in scope, then a datatype that `withDatatypes` binds, then a declared sort.
+    if as.isEmpty then
+      if let some v := state.params[n]? then return (← findVar v).2
+    let (_, t) ← findVar (if state.datatypes.contains n then .datatype n
+      else .us { name := n, arity := as.length })
     let as ← as.mapM translateSort
     return mkAppN t as.toArray
 
@@ -652,6 +702,28 @@ def translateTerm (t : SMT.Term) : TranslateM (Expr × Expr) := do
   | .some a =>
     let (α, a) ← translateTerm a
     return (.app (.const ``Option [0]) α, mkApp2 (.const ``Option.some [0]) α a)
+  -- Datatypes, with `datatypes`: a constructor and a tester are applied to the instance's sorts,
+  -- for their implicit type parameters; a selector is bound for each instance.
+  | .app (.datatype_op .constructor c) args rty =>
+    let .constr d θ := rty
+      | throw m!"Error: constructor '{c}' of a sort that is not a datatype: '{repr rty}'"
+    let (_, f) ← findVar (.constructor d c)
+    let θ ← θ.mapM translateSort
+    let args ← args.mapM (translateTerm · >>= pure ∘ Prod.snd)
+    return (← translateSort rty, mkAppN f (θ.toArray ++ args.toArray))
+  | .app (.datatype_op .tester c) [x] _ =>
+    let .constr d θ := x.typeOf
+      | throw m!"Error: tester of '{c}' on a sort that is not a datatype: '{repr x.typeOf}'"
+    let (_, f) ← findVar (.tester d c)
+    let θ ← θ.mapM translateSort
+    let (_, x) ← translateTerm x
+    return (mkProp, mkAppN f (θ.toArray.push x))
+  | .app (.datatype_op .selector sel) [x] rty =>
+    let .constr d θ := x.typeOf
+      | throw m!"Error: selector '{sel}' on a sort that is not a datatype: '{repr x.typeOf}'"
+    let (_, f) ← findVar (.selector d sel θ)
+    let (_, x) ← translateTerm x
+    return (← translateSort rty, .app f x)
   | t => throw m!"Error: unsupported term '{repr t}'"
 where
   leftAssocOp (op : Expr) (as : List SMT.Term) : TranslateM (Expr × Expr) := do
@@ -695,8 +767,12 @@ def withTypeDecls (uss : Array DL.SMT.Sort) (k : TranslateM Expr) : TranslateM E
   let state ← get
   let decls ← uss.mapM translateTypeDecl
   let b ← k
+  let witness := (← get).witness
   set state
-  return decls.flatten.foldr (fun (n, t, bi) b => .forallE n t b bi) b
+  let close (b : Expr) : Expr := decls.flatten.foldr (fun (n, t, bi) b => .forallE n t b bi) b
+  -- The statement that the datatypes have a model stands under the same binders (`withDatatypes`).
+  if let some w := witness then modify fun s => { s with witness := some (close w) }
+  return close b
 where
   translateTypeDecl (us : DL.SMT.Sort) : TranslateM (Array (Name × Expr × BinderInfo)) := do
     let n := symbolToName us.name
@@ -891,22 +967,458 @@ private def withArrayTheory (k : TranslateM Expr) : TranslateM Expr := do
         | none => s.bvars }
   modify fun s => { s with arrays := true }
   let b ← k
+  let witness := (← get).witness
   set state
-  if !b.hasLooseBVars then return b
-  return binders.foldr (fun (n, t, bi) b => .forallE n t b bi) b
+  -- The statement that the datatypes have a model (`withDatatypes`) gets the binders when the
+  -- proposition does, so that the two start with the same binders.
+  let close (e : Expr) : Expr :=
+    if !b.hasLooseBVars then e else binders.foldr (fun (n, t, bi) b => .forallE n t b bi) e
+  if let some w := witness then modify fun s => { s with witness := some (close w) }
+  return close b
+
+/-! ### Datatypes
+
+With `datatypes`, the proposition binds each datatype the query reaches, after the declared sorts:
+its type (a type constructor of one argument for each type parameter), its constructors and the
+testers the query uses, each polymorphic in the type parameters (implicit binders), and the
+selectors the query uses, one for each instance of the datatype at which the query applies it,
+since a selector of a parametric datatype has no value at an empty instance; then one premise, the
+laws of the datatypes (`datatypeLaws`), marked (`datatypeLawsKey`) so that the printer writes them
+as one definition. -/
+
+/-- `ty` with each sort `p` of no arguments, `p` one of `params`, replaced by the sort at its
+position in `args`: a field's sort at an instance of its datatype. It is the substitution of the
+typed semantics (`Strata.SMT.DenoteTyped.TermType.substParams`), so that the translator reads a
+field's sort at an instance as the semantics' typing and laws do. -/
+abbrev substParams (params : List String) (args : List SMT.TermType) (ty : SMT.TermType) :
+    SMT.TermType :=
+  Strata.SMT.DenoteTyped.TermType.substParams params args ty
+
+/-- The sort of a datatype at its own type parameters. -/
+def Datatype.sort (d : Datatype) : SMT.TermType := .constr d.name (d.params.map (.constr · []))
+
+/-- The mutual blocks of `blocks` that the sort names `named` reach: a block with a datatype that
+`named` has, and every block that the fields of a reached block name, in the order of `blocks`.
+The fields of a block name datatypes of that block or of blocks before it (the type factory is in
+topological order), so a pass from the last block to the first finds them all; the passes repeat
+until one adds nothing, at most once per block and once more. A datatype's own type parameter in
+a field names no datatype, whatever its name: the parameters are replaced by `Bool` first. -/
+def reachedBlocks (blocks : List (List Datatype)) (named : Std.HashSet String) :
+    List (List Datatype) := Id.run do
+  let fieldNames (block : List Datatype) : Std.HashSet String :=
+    block.foldl (fun acc d => d.constructors.foldl (fun acc (_, fields) =>
+      fields.foldl (fun acc (_, ty) =>
+        (substParams d.params (d.params.map fun _ => .bool) ty).addSortNames acc) acc) acc) {}
+  let mut named := named
+  for _ in [0:blocks.length + 1] do
+    let before := named.size
+    for block in blocks.reverse do
+      if block.any (named.contains ·.name) then
+        named := block.foldl (·.insert ·.name) named
+        named := (fieldNames block).fold (·.insert ·) named
+    if named.size == before then break
+  return blocks.filter fun block => block.any (named.contains ·.name)
+
+/-- Visit `t` and every term below it that the translator translates: the arguments of an
+application, the operand of `some`, the body of a quantifier (its triggers are dropped). -/
+def visitTerms {α : Type} (visit : α → SMT.Term → α) (acc : α) (t : SMT.Term) : α :=
+  let acc := visit acc t
+  match t with
+  | .app _ args _ => args.attach.foldl (fun acc t => visitTerms visit acc t.1) acc
+  | .some t => visitTerms visit acc t
+  | .quant _ _ _ body => visitTerms visit acc body
+  | _ => acc
+termination_by sizeOf t
+decreasing_by all_goals simp_wf; all_goals grind [→ List.sizeOf_lt_of_mem]
+
+/-- The sorts that the term `t` names itself: its own sort, and the sorts of the variables it
+binds when it is a quantifier. -/
+private def termSorts (t : SMT.Term) : List SMT.TermType :=
+  t.typeOf :: match t with
+    | .quant _ vars _ _ => vars.map (·.ty)
+    | _ => []
+
+/-- The terms the translator translates for the query: the axioms and definition bodies of the
+context, the assumptions and the goal. -/
+private def queryBodies (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term) :
+    List SMT.Term :=
+  ctx.axms.toList ++ ctx.ifs.toList.map (·.body) ++ assums ++ [conc]
+
+/-- The sorts the proposition of the query names: those of its terms (`termSorts`), of the
+signatures of its declared and defined functions, of the definitions' parameters, and of the
+definitions of its sort aliases. -/
+private def querySorts (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term) :
+    List SMT.TermType :=
+  ((queryBodies ctx assums conc).foldl
+    (visitTerms fun (acc : Array SMT.TermType) t => acc ++ (termSorts t).toArray) #[]).toList ++
+  (ctx.ufs.toList ++ ctx.ifs.toList.map SMT.IF.toUF).flatMap (fun uf => uf.out :: uf.args) ++
+  ctx.ifs.toList.flatMap (·.args.map (·.ty)) ++ ctx.tySubst.map (·.2)
+
+/-- The datatype blocks the solver is sent with `ctx` (`datatypeBlocks`) that the query reaches
+(`reachedBlocks` from the sorts it names, `querySorts`). -/
+def reachedDatatypes (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term) :
+    List (List Datatype) :=
+  if ctx.seenDatatypes.isEmpty then [] else
+  reachedBlocks (datatypeBlocks ctx)
+    ((querySorts ctx assums conc).foldl (fun acc ty => ty.addSortNames acc) {})
+
+/-- What a query uses of its datatypes, each once and in the order the query meets it: the
+testers (datatype, constructor), the selectors with the instance they are applied at (datatype,
+selector, the instance's sorts), and the instances of the datatypes among the sorts it names and
+the sorts they are built from. -/
+structure DatatypeUses where
+  testers : Array (String × String) := #[]
+  selectors : Array (String × String × List SMT.TermType) := #[]
+  sorts : Array SMT.TermType := #[]
+deriving Inhabited
+
+/-- `sorts` with every instance of a datatype of `names` in `ty` and the sorts it is built from,
+those not there yet. -/
+private partial def addInstances (names : Std.HashSet String) (sorts : Array SMT.TermType)
+    (ty : SMT.TermType) : Array SMT.TermType :=
+  match ty with
+  | .constr n args =>
+    let sorts := args.foldl (addInstances names) sorts
+    if names.contains n && !sorts.contains ty then sorts.push ty else sorts
+  | .option ty => addInstances names sorts ty
+  | _ => sorts
+
+/-- What the query of `ctx`, `assums` and `conc` uses of the datatypes of `blocks`. -/
+def datatypeUses (blocks : List (List Datatype)) (ctx : Core.SMT.Context)
+    (assums : List SMT.Term) (conc : SMT.Term) : DatatypeUses :=
+  if blocks.isEmpty then {} else
+  let names : Std.HashSet String := blocks.flatten.foldl (·.insert ·.name) {}
+  let uses := (queryBodies ctx assums conc).foldl (visitTerms fun (u : DatatypeUses) t =>
+    match t with
+    | .app (.datatype_op .tester c) [x] _ =>
+      match x.typeOf with
+      | .constr d _ =>
+        if u.testers.contains (d, c) then u else { u with testers := u.testers.push (d, c) }
+      | _ => u
+    | .app (.datatype_op .selector sel) [x] _ =>
+      match x.typeOf with
+      | .constr d θ =>
+        if u.selectors.contains (d, sel, θ) then u
+        else { u with selectors := u.selectors.push (d, sel, θ) }
+      | _ => u
+    | _ => u) {}
+  { uses with sorts := (querySorts ctx assums conc).foldl (addInstances names) #[] }
+
+/-- The key of the metadata that marks the premise of the laws of the datatypes. -/
+def datatypeLawsKey : Name := `strataDatatypeLaws
+
+/-- Whether `e` is the premise of the laws of the datatypes (`datatypeLawsKey`). -/
+def isDatatypeLaws (e : Expr) : Bool :=
+  match e with
+  | .mdata d _ => d.getBool datatypeLawsKey
+  | _ => false
+
+/-- A variable `Var.local` not used yet. -/
+private def freshVar : TranslateM Var :=
+  modifyGet fun s => (.local s.fresh, { s with fresh := s.fresh + 1 })
+
+/-- The binder `n : t` of kind `bi` in front of `k v`, where `v` is the variable it binds: `k` runs
+one level deeper with `v` bound there, and finds it with `findVar`. `mk` builds the binder (a `∀`
+or an `∃`) from the type and the body. The scope is restored afterwards. -/
+private def binderLocal (mk : Expr → Expr → Expr) (t : Expr) (k : Var → TranslateM Expr) :
+    TranslateM Expr := do
+  let v ← freshVar
+  let s ← get
+  set { s with level := s.level + 1, bvars := s.bvars.insert v (t, s.level) }
+  let b ← k v
+  modify fun s' => { s' with level := s.level, bvars := s.bvars, params := s.params }
+  return mk t b
+
+/-- `∀ (n : t), k v`, with `v` the variable it binds. -/
+private def forallLocal (n : Name) (t : Expr) (bi : BinderInfo) (k : Var → TranslateM Expr) :
+    TranslateM Expr :=
+  binderLocal (fun t b => .forallE n t b bi) t k
+
+/-- `t → k`: a premise, bound as a variable that nothing refers to. -/
+private def premise (t : Expr) (k : TranslateM Expr) : TranslateM Expr :=
+  forallLocal .anonymous t .default fun _ => k
+
+/-- The expression of the variable `v` at the current level. -/
+private def varExpr (v : Var) : TranslateM Expr := return (← findVar v).2
+
+/-- `∀ {p₁ … pₙ : Type}, k`, with the type parameters `params` in scope in `k` (`State.params`). -/
+private def withTypeParams (params : List String) (k : TranslateM Expr) : TranslateM Expr :=
+  match params with
+  | [] => k
+  | p :: rest => forallLocal (symbolToName p) (.sort 1) .implicit fun v => do
+    modify fun s => { s with params := s.params.insert p v }
+    withTypeParams rest k
+
+/-- `∀ (x₀ : τ₀) … (xₙ : τₙ), k [x₀, …, xₙ]` for the sorts `sorts` (named `pre` and a position). -/
+private def forallSorts (pre : String) (sorts : List SMT.TermType)
+    (k : List Var → TranslateM Expr) : TranslateM Expr :=
+  go sorts 0 []
+where
+  go : List SMT.TermType → Nat → List Var → TranslateM Expr
+    | [], _, vs => k vs.reverse
+    | ty :: rest, i, vs => do
+      let t ← translateSort ty
+      forallLocal (Name.mkSimple s!"{pre}{i}") t .default fun v => go rest (i + 1) (v :: vs)
+
+/-- `∃ (x₀ : τ₀) … (xₙ : τₙ), k [x₀, …, xₙ]` for the sorts `sorts`, each in `Type`. -/
+private def existsSorts (pre : String) (sorts : List SMT.TermType)
+    (k : List Var → TranslateM Expr) : TranslateM Expr :=
+  go sorts 0 []
+where
+  go : List SMT.TermType → Nat → List Var → TranslateM Expr
+    | [], _, vs => k vs.reverse
+    | ty :: rest, i, vs => do
+      let t ← translateSort ty
+      binderLocal (fun t b => mkApp2 (.const ``Exists [1]) t
+        (.lam (Name.mkSimple s!"{pre}{i}") t b .default)) t fun v => go rest (i + 1) (v :: vs)
+
+/-- `f₁ → … → fₙ → r` for the sorts `fields` and `result`. -/
+private def arrows (fields : List SMT.TermType) (result : SMT.TermType) : TranslateM Expr :=
+  match fields with
+  | [] => translateSort result
+  | f :: fs => do
+    let t ← translateSort f
+    forallLocal .anonymous t .default fun _ => arrows fs result
+
+/-- The value of constructor `c` of the datatype `d` at the instance `args`, applied to the
+variables `xs`. -/
+private def constructorApp (d c : String) (args : List SMT.TermType) (xs : List Var) :
+    TranslateM Expr := do
+  let f ← varExpr (.constructor d c)
+  let args ← args.mapM translateSort
+  let xs ← xs.mapM varExpr
+  return mkAppN f (args.toArray ++ xs.toArray)
+
+/-- Whether `ty` names a datatype of `names`, in itself or in a sort it is built from. -/
+private def mentions (names : List String) (ty : SMT.TermType) : Bool :=
+  (ty.addSortNames {}).toList.any names.contains
+
+/-- `∀ (P₁ : D₁ → Prop) … (Pₙ : Dₙ → Prop), k [(D₁, P₁), …]`: a motive for each datatype of
+`block`, at its type parameters. -/
+private def withMotives (block : List Datatype) (k : List (String × Var) → TranslateM Expr) :
+    TranslateM Expr :=
+  go block []
+where
+  go : List Datatype → List (String × Var) → TranslateM Expr
+    | [], ps => k ps.reverse
+    | d :: rest, ps => do
+      let t ← translateSort d.sort
+      forallLocal (symbolToName s!"P:{d.name}") (mkArrow t (.sort 0)) .default fun p =>
+        go rest ((d.name, p) :: ps)
+
+/-- `c₁ → … → cₙ → k` for the premises that `cases` build, each at its own level. -/
+private def withPremises (cases : List (TranslateM Expr)) (k : TranslateM Expr) :
+    TranslateM Expr :=
+  match cases with
+  | [] => k
+  | c :: rest => do premise (← c) (withPremises rest k)
+
+/-- The induction hypotheses of a constructor's fields, in front of `conclusion`: for each field
+`x` of a sort that is a datatype `D` of the block (`names`), `P_D x`, where `motive` gives `P_D`.
+Such a field must be `D` at the block's type parameters (`paramSorts`), and a field of another
+sort must not name a datatype of the block (it would be nested); either is an error. -/
+private def inductionHyps (names : List String) (paramSorts : List SMT.TermType)
+    (motive : String → TranslateM Var) (conclusion : TranslateM Expr) :
+    List (SMT.TermType × Var) → TranslateM Expr
+  | [] => conclusion
+  | (ty, x) :: more => do
+    match ty with
+    | .constr n args =>
+      if names.contains n then
+        unless args == paramSorts do
+          throw m!"Error: datatype '{n}' of a field is not at the type parameters of its block"
+        let p ← varExpr (← motive n)
+        let h := Expr.app p (← varExpr x)
+        premise h (inductionHyps names paramSorts motive conclusion more)
+      else
+        if args.any (mentions names) then
+          throw m!"Error: a datatype of the block is nested in the sort of a field"
+        inductionHyps names paramSorts motive conclusion more
+    | ty =>
+      if mentions names ty then
+        throw m!"Error: a datatype of the block is nested in the sort of a field"
+      inductionHyps names paramSorts motive conclusion more
+
+/-- The laws of the block `block` of datatypes, all polymorphic in the block's type parameters:
+disjointness of every two constructors of a datatype, injectivity of every constructor with a
+field, induction over the block, and the testers `testers` the query uses. A field whose sort
+names a datatype of the block must be that datatype at the block's type parameters (the induction
+hypothesis is then for it); any other such field is an error. -/
+private def blockLaws (block : List Datatype) (testers : Array (String × String)) :
+    TranslateM (List Expr) := do
+  let params := (block.head?.map (·.params)).getD []
+  let names := block.map (·.name)
+  let paramSorts := params.map (SMT.TermType.constr · [])
+  let mut laws : Array Expr := #[]
+  for d in block do
+    let cs := d.constructors.toArray
+    for i in [0:cs.size] do
+      for j in [i+1:cs.size] do
+        let (ci, fi) := cs[i]!
+        let (cj, fj) := cs[j]!
+        laws := laws.push (← withTypeParams params do
+          forallSorts "x" (fi.map (·.2)) fun xs => forallSorts "y" (fj.map (·.2)) fun ys => do
+            return mkApp3 (.const ``Ne [1]) (← translateSort d.sort)
+              (← constructorApp d.name ci paramSorts xs) (← constructorApp d.name cj paramSorts ys))
+    for (c, fields) in d.constructors do
+      if fields.isEmpty then continue
+      laws := laws.push (← withTypeParams params do
+        forallSorts "x" (fields.map (·.2)) fun xs => forallSorts "y" (fields.map (·.2)) fun ys =>
+          do
+            let hyp := mkApp3 (.const ``Eq [1]) (← translateSort d.sort)
+              (← constructorApp d.name c paramSorts xs) (← constructorApp d.name c paramSorts ys)
+            premise hyp do
+              let eqs ← (fields.zip (xs.zip ys)).mapM fun ((_, ty), x, y) => do
+                return mkApp3 (.const ``Eq [1]) (← translateSort ty) (← varExpr x) (← varExpr y)
+              return mkAndN eqs)
+  -- Induction: one motive for each datatype of the block, one case for each constructor.
+  laws := laws.push (← withTypeParams params do
+    withMotives block fun motives => do
+      let motive (n : String) : TranslateM Var :=
+        match motives.lookup n with
+        | some p => pure p
+        | none => throw m!"Error: no motive for datatype '{n}'"
+      let cases := block.flatMap fun d => d.constructors.map fun (c, fields) =>
+        forallSorts "x" (fields.map (·.2)) fun xs =>
+          inductionHyps names paramSorts motive
+            (do return .app (← varExpr (← motive d.name)) (← constructorApp d.name c paramSorts xs))
+            ((fields.map (·.2)).zip xs)
+      withPremises cases do
+        let goals ← block.mapM fun d => do
+          let t ← translateSort d.sort
+          forallLocal `x t .default fun x => do
+            return .app (← varExpr (← motive d.name)) (← varExpr x)
+        return mkAndN goals)
+  for d in block do
+    for (c, fields) in d.constructors do
+      unless testers.contains (d.name, c) do continue
+      laws := laws.push (← withTypeParams params do
+        let t ← translateSort d.sort
+        forallLocal `v t .default fun v => do
+          let tester := mkAppN (← varExpr (.tester d.name c))
+            ((← paramSorts.mapM translateSort).toArray.push (← varExpr v))
+          let built ← if fields.isEmpty then
+              pure (mkApp3 (.const ``Eq [1]) (← translateSort d.sort) (← varExpr v)
+                (← constructorApp d.name c paramSorts []))
+            else existsSorts "x" (fields.map (·.2)) fun xs => do
+              return mkApp3 (.const ``Eq [1]) (← translateSort d.sort) (← varExpr v)
+                (← constructorApp d.name c paramSorts xs)
+          return mkApp2 (.const ``Iff []) tester built)
+  return laws.toList
+
+/-- The law of the selector `sel` of the datatype `d` at the instance `args`: on a value built by
+its own constructor, it gives the field. There is none for a value of another constructor, whose
+selector value SMT-LIB leaves unspecified. -/
+private def selectorLaw (d : Datatype) (sel : String) (args : List SMT.TermType) :
+    TranslateM Expr := do
+  let some (c, fields) := d.constructors.find? (·.2.any (·.1 == sel))
+    | throw m!"Error: datatype '{d.name}' has no selector '{sel}'"
+  let some i := fields.findIdx? (·.1 == sel)
+    | throw m!"Error: datatype '{d.name}' has no selector '{sel}'"
+  let sorts := fields.map fun (_, ty) => substParams d.params args ty
+  forallSorts "x" sorts fun xs => do
+    let f ← varExpr (.selector d.name sel args)
+    let some x := xs[i]? | throw m!"Error: no field {i} of '{c}'"
+    let some ty := sorts[i]? | throw m!"Error: no field {i} of '{c}'"
+    return mkApp3 (.const ``Eq [1]) (← translateSort ty)
+      (.app f (← constructorApp d.name c args xs)) (← varExpr x)
+
+/-- The SMT-LIB text of a sort, for the name of a selector's binder at an instance. -/
+partial def sortText : SMT.TermType → String
+  | .prim .bool => "Bool"
+  | .prim .int => "Int"
+  | .prim .real => "Real"
+  | .prim (.bitvec n) => s!"(_ BitVec {n})"
+  | .prim .string => "String"
+  | .prim .regex => "RegLan"
+  | .option ty => s!"(Option {sortText ty})"
+  | .constr n [] => n
+  | .constr n args => s!"({n} {" ".intercalate (args.map sortText)})"
+
+/-- Translate `k` under the binders of the datatypes `blocks` and the premise of their laws:
+the type of each datatype, then of each block its constructors and the testers `uses` has, each
+polymorphic in the block's type parameters; then the selectors `uses` has, each at its instance;
+then the laws (`blockLaws` of each block and `selectorLaw` of each selector), as one premise marked
+with `datatypeLawsKey`. A block whose datatypes have different type parameters is an error. Also
+records, in `State.witness`, the statement that these binders have a model in which every
+instance of a datatype that the query names (`uses.sorts`) has a value: the same binders with
+`∃` in place of `∀`, and the laws and `Nonempty` of each instance as their conjunction. -/
+def withDatatypes (blocks : List (List Datatype)) (uses : DatatypeUses) (k : TranslateM Expr) :
+    TranslateM Expr := do
+  if blocks.isEmpty then return ← k
+  let state ← get
+  for block in blocks do
+    if let some d := block.find? (·.params != (block.head?.map (·.params)).getD []) then
+      throw m!"Error: the datatypes of the block of '{d.name}' have different type parameters"
+  modify fun s => { s with
+    datatypes := blocks.flatten.foldl (fun m d => m.insert d.name d) s.datatypes }
+  -- Each binder with the universe of its type, for `Exists` in the statement of the model.
+  let mut binders : Array (Name × Expr × BinderInfo × Level) := #[]
+  let bind (v : Var) (t : Expr) : TranslateM Unit :=
+    modify fun s => { s with level := s.level + 1, bvars := s.bvars.insert v (t, s.level) }
+  for d in blocks.flatten do
+    let t := d.params.length.repeatTR (.forallE .anonymous (.sort 1) · .default) (.sort 1)
+    bind (.datatype d.name) t
+    binders := binders.push (symbolToName d.name, t, .default, .succ (.succ .zero))
+  let level (d : Datatype) : Level := if d.params.isEmpty then .succ .zero else .succ (.succ .zero)
+  for block in blocks do
+    for d in block do
+      for (c, fields) in d.constructors do
+        let t ← withTypeParams d.params (arrows (fields.map (·.2)) d.sort)
+        bind (.constructor d.name c) t
+        binders := binders.push (symbolToName c, t, .default, level d)
+    for d in block do
+      for (c, _) in d.constructors do
+        unless uses.testers.contains (d.name, c) do continue
+        let t ← withTypeParams d.params (do
+          let t ← translateSort d.sort
+          return mkArrow t (.sort 0))
+        bind (.tester d.name c) t
+        binders := binders.push (symbolToName s!"is-{c}", t, .default, level d)
+  let byName : Std.HashMap String Datatype := blocks.flatten.foldl (fun m d => m.insert d.name d) {}
+  for (dn, sel, args) in uses.selectors do
+    let some d := byName[dn]? | throw m!"Error: selector '{sel}' of an unknown datatype '{dn}'"
+    let some (_, fields) := d.constructors.find? (·.2.any (·.1 == sel))
+      | throw m!"Error: datatype '{dn}' has no selector '{sel}'"
+    let some (_, ty) := fields.find? (·.1 == sel)
+      | throw m!"Error: datatype '{dn}' has no selector '{sel}'"
+    let t ← arrows [.constr dn args] (substParams d.params args ty)
+    let n := symbolToName (if d.params.isEmpty then sel else s!"{sel}:{sortText (.constr dn args)}")
+    bind (.selector dn sel args) t
+    binders := binders.push (n, t, .default, .succ .zero)
+  let mut laws : Array Expr := #[]
+  for block in blocks do
+    laws := laws ++ (← blockLaws block uses.testers).toArray
+  for (dn, sel, args) in uses.selectors do
+    let some d := byName[dn]? | throw m!"Error: selector '{sel}' of an unknown datatype '{dn}'"
+    laws := laws.push (← selectorLaw d sel args)
+  let premiseOfLaws :=
+    Expr.mdata (KVMap.empty.setBool datatypeLawsKey true) (mkAndN laws.toList)
+  let nonempty ← uses.sorts.toList.mapM fun ty => do
+    return .app (.const ``Nonempty [1]) (← translateSort ty)
+  let witness := binders.foldr (fun (n, t, _, u) b =>
+      mkApp2 (.const ``Exists [u]) t (.lam n t b .default))
+    (mkAndN (premiseOfLaws :: nonempty))
+  modify fun s => { s with level := s.level + 1 }
+  let b ← k
+  set { state with witness := some witness }
+  return binders.foldr (fun (n, t, bi, _) b => .forallE n t b bi) (mkArrow premiseOfLaws b)
 
 /--
 Build the full translation scope for an SMT context:
 1. sort declarations (`forall`)
-2. sort definitions (`let`)
-3. integer `div`/`mod` at a zero divisor (`forall`), when `dm`
-4. function declarations (`forall`)
-5. function definitions (`let`)
-6. context axioms as implications
+2. with `blocks`, the datatypes and their laws (`withDatatypes`, `forall`)
+3. sort definitions (`let`)
+4. integer `div`/`mod` at a zero divisor (`forall`), when `dm`
+5. function declarations (`forall`)
+6. function definitions (`let`)
+7. context axioms as implications
 -/
-def withCtx (ctx : Core.SMT.Context) (dm : Bool) (k : TranslateM Expr) : TranslateM Expr := do
+def withCtx (ctx : Core.SMT.Context) (dm : Bool) (k : TranslateM Expr)
+    (blocks : List (List Datatype) := []) (uses : DatatypeUses := {}) : TranslateM Expr := do
   let state ← get
-  let p ← withTypeDecls ctx.sorts.toArray <| withTypeDefs ctx.tySubst <| withDivModByZero dm <|
+  let p ← withTypeDecls ctx.sorts.toArray <| withDatatypes blocks uses <|
+          withTypeDefs ctx.tySubst <| withDivModByZero dm <|
           withFunDecls ctx.ufs.toArray <| withFunDefs ctx.ifs.toArray do
     let f as a := do
       let (_, a) ← translateTerm a
@@ -915,7 +1427,9 @@ def withCtx (ctx : Core.SMT.Context) (dm : Bool) (k : TranslateM Expr) : Transla
     let as ← ctx.axms.toArray.foldlM f #[]
     let a ← k
     return as.foldr mkArrow a
+  let witness := (← get).witness
   set state
+  if witness.isSome then modify fun s => { s with witness }
   return p
 
 end Translate
@@ -933,20 +1447,33 @@ Translate an SMT query under `ctx` by first introducing context symbols and
 axioms (`withCtx`), then building the assumption-to-conclusion implication
 shape (`mkPropArrowN`). With `arrays`, a query with an array sort is translated for every
 implementation of the laws of SMT-LIB's `ArraysEx` (`withArrayTheory`); without it, at
-`SmtArray`.
+`SmtArray`. With `datatypes`, a query that reaches datatypes of `ctx` (`reachedDatatypes`) is
+translated for every interpretation of them that satisfies their laws (`withDatatypes`); without
+it, a datatype's sort is not translated.
 -/
 def translateQuery (ctx : Core.SMT.Context) (assums : Array SMT.Term) (conc : SMT.Term)
-    (arrays : Bool := false) : TranslateM Expr := do
+    (arrays : Bool := false) (datatypes : Bool := false) : TranslateM Expr := do
+  let blocks := if datatypes then reachedDatatypes ctx assums.toList conc else []
   let k := withCtx ctx (goalBindsDivModByZero ctx assums.toList conc) (mkPropArrowN assums conc)
+    blocks (datatypeUses blocks ctx assums.toList conc)
   if arrays then withArrayTheory k else k
 
 end Translate
 
-/-- `Translate.translateQuery` run from an empty state, with `arrays` passed on: the Lean
-proposition that the query of `ctx`, `assums` and `conc` is valid, or the translator's error. -/
+/-- `Translate.translateQuery` run from an empty state, with `arrays` and `datatypes` passed on:
+the Lean proposition that the query of `ctx`, `assums` and `conc` is valid, or the translator's
+error. -/
 def translateQuery (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term)
-    (arrays : Bool := false) : Except MessageData Expr :=
-  (Translate.translateQuery ctx assums.toArray conc arrays).run' {}
+    (arrays : Bool := false) (datatypes : Bool := false) : Except MessageData Expr :=
+  (Translate.translateQuery ctx assums.toArray conc arrays datatypes).run' {}
+
+/-- `translateQuery` with `datatypes`, and with the statement that the binders of the query's
+datatypes have a model (`Translate.withDatatypes`): `none` when the proposition binds no
+datatype. -/
+def translateQueryWithWitness (ctx : Core.SMT.Context) (assums : List SMT.Term)
+    (conc : SMT.Term) (arrays : Bool := false) : Except MessageData (Expr × Option Expr) := do
+  let (e, state) ← (Translate.translateQuery ctx assums.toArray conc arrays true).run {}
+  return (e, state.witness)
 
 def translateQueryMeta (ctx : Core.SMT.Context) (assums : List SMT.Term) (conc : SMT.Term) : MetaM Expr := do
   Lean.ofExcept (translateQuery ctx assums conc)

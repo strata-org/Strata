@@ -26,8 +26,9 @@ public section
 `StoreAgreement.of_projectStore` and `StoreAgreement.of_projectStore_parents`
 (block-scope `projectStore` survival for store agreement),
 `StoreExtendsWith.projectStore` (scope-projection of a classified store
-extension), and `Env.ExtendsWith.refl` / `Env.ExtendsWith.trans_union`
-(environment-extension reflexivity and composition).  These are the
+extension), `Env.ExtendsWith.refl` / `Env.ExtendsWith.trans_union`
+(environment-extension reflexivity and composition), and `Env.ExtendsWith.store_eq_of_not`
+(an extension keeps the source's values outside its class).  These are the
 statement-level (`projectStore`- and `Env`-keyed) companions of the
 command-level store relations in `StoreRelationsProps`.
 
@@ -43,7 +44,9 @@ Key results for `StepStmtE` / `StepStmtStarE`:
 - `stepE_preserves_factory` and `starE_preserves_factory` establish factory
   invariance for single-step and multi-step event runs; `stepE_events_factory` and
   `starE_events_factory` show that such runs emit only events captured under the
-  factory of their initial environment, when commands do.
+  factory of their initial environment, when commands do; `StepStmtE.mapFactory`
+  and `StepStmtStarE.mapFactory` show that such runs stay runs with the factory
+  replaced by its image under `φ`.
 - `seq_run_decomposeE`, `seq_reaches_terminalE`, and
   `seq_reaches_exitingE` split traced sequence runs chronologically;
   `stmtRun_to_singletonE` lifts a completed statement run to its singleton-list run, and
@@ -230,6 +233,12 @@ theorem trans_union {P : PureExpr} {Extra₁ Extra₂ : P.Ident → Prop}
     (h₂ : middle.ExtendsWith Extra₂ target) :
     source.ExtendsWith (fun ident => Extra₁ ident ∨ Extra₂ ident) target :=
   ⟨h₁.1.trans h₂.1, StoreExtendsWith.trans_union h₁.2 h₂.2⟩
+
+/-- An extension with `Extra` holds the values of its source at every name outside `Extra`. -/
+theorem store_eq_of_not {P : PureExpr} {Extra : P.Ident → Prop} {source target : Env P}
+    (h : source.ExtendsWith Extra target) {x : P.Ident} (hx : ¬ Extra x) :
+    target.store x = source.store x :=
+  (h.2.lookup_eq_of_not_extra hx).symm
 
 end Env.ExtendsWith
 
@@ -2014,6 +2023,65 @@ theorem StepStmtStarE.imp {E E' : EvalCmdParamE P CmdT EventT}
   ReflTransTrace.imp fun _ _ _ => (·.imp h)
 
 end EventCmdMonotonicity
+
+/-! ## Replacing the factory of a run -/
+
+section MapFactory
+
+variable {P : PureExpr} {CmdT : Type} {EventT EventT' : Type _} [HasBool P]
+  {φ : P.Factory → P.Factory}
+
+/-- **A step is a step with every factory replaced by its image under `φ`**, for a factory map
+    that preserves the semantics, when the command relation `E'` has the command steps of `E`
+    at the images of their factories, emitting their events mapped by `g`. -/
+theorem StepStmtE.mapFactory (hφ : FactoryMapPreservesSemantics φ)
+    {E : EvalCmdParamE P CmdT EventT} {E' : EvalCmdParamE P CmdT EventT'} {g : EventT → EventT'}
+    (hE : ∀ f σ c σ' evs, E f σ c σ' evs → E' (φ f) σ c σ' (evs.map g)) :
+    ∀ {c evs c'}, StepStmtE P E c evs c' →
+      StepStmtE P E' (c.mapFactory φ) (evs.map g) (c'.mapFactory φ) := by
+  intro c evs c' h
+  induction h with
+  | step_cmd h => exact .step_cmd (hE _ _ _ _ _ h)
+  | step_block => exact .step_block
+  | step_ite_true h =>
+    exact .step_ite_true (by simp only [Env.mapFactory, hφ.eval, hφ.ttVal]; exact h)
+  | step_ite_false h =>
+    exact .step_ite_false (by simp only [Env.mapFactory, hφ.eval, hφ.ffVal]; exact h)
+  | step_ite_nondet_true => exact .step_ite_nondet_true
+  | step_ite_nondet_false => exact .step_ite_nondet_false
+  | step_loop_enter h =>
+    exact .step_loop_enter (by simp only [Env.mapFactory, hφ.eval, hφ.ttVal]; exact h)
+  | step_loop_exit h =>
+    exact .step_loop_exit (by simp only [Env.mapFactory, hφ.eval, hφ.ffVal]; exact h)
+  | step_loop_nondet_enter => exact .step_loop_nondet_enter
+  | step_loop_nondet_exit => exact .step_loop_nondet_exit
+  | step_exit => exact .step_exit
+  | step_typeDecl => exact .step_typeDecl
+  | step_stmts_nil => exact .step_stmts_nil
+  | step_stmts_cons => exact .step_stmts_cons
+  | step_seq_inner _ ih => exact .step_seq_inner ih
+  | step_seq_done => exact .step_seq_done
+  | step_seq_exit => exact .step_seq_exit
+  | step_block_body _ ih => exact .step_block_body ih
+  | step_block_done => exact .step_block_done
+  | step_block_exit_match h => exact .step_block_exit_match h
+  | step_block_exit_mismatch h => exact .step_block_exit_mismatch h
+
+/-- **A run is a run with every factory replaced by its image under `φ`**, as
+    `StepStmtE.mapFactory`. -/
+theorem StepStmtStarE.mapFactory (hφ : FactoryMapPreservesSemantics φ)
+    {E : EvalCmdParamE P CmdT EventT} {E' : EvalCmdParamE P CmdT EventT'} {g : EventT → EventT'}
+    (hE : ∀ f σ c σ' evs, E f σ c σ' evs → E' (φ f) σ c σ' (evs.map g)) :
+    ∀ {c evs c'}, StepStmtStarE P E c evs c' →
+      StepStmtStarE P E' (c.mapFactory φ) (evs.map g) (c'.mapFactory φ) := by
+  intro c evs c' h
+  induction h with
+  | refl => exact .refl _
+  | step _ _ _ _ _ hs _ ih =>
+    rw [List.map_append]
+    exact .step _ _ _ _ _ (StepStmtE.mapFactory hφ hE hs) ih
+
+end MapFactory
 
 end -- public section
 end Imperative

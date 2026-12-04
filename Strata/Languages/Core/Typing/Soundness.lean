@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Typing.Soundness.TypeDecl
 public import Strata.Languages.Core.Typing.Soundness.Function
 public import Strata.Languages.Core.Typing.Soundness.Statement
 public import Strata.Languages.Core.Typing.Soundness.StatementOutput
+public import Strata.Languages.Core.Typing.Soundness.CFG
 public import Strata.Languages.Core.Typing.Soundness.StatementInitTys
 public import Strata.Languages.Core.Typing.Soundness.FunctionAnnotRel
 public import Strata.Languages.Core.Typing.Soundness.Procedure

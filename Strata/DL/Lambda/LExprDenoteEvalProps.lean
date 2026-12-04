@@ -16,6 +16,8 @@ import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprTProps
 import Strata.DL.Lambda.LTyProps
 import Strata.DL.Lambda.OperationalSemanticsProps
+import Strata.DL.Lambda.FactoryProps
+import Strata.Util.HListProps
 
 /-!
 ## Laws of denotational evaluation
@@ -52,6 +54,10 @@ definitions it uses.
 - `LExpr.denoteEval_replaceMetadata`, `LExpr.denoteEvalResult_replaceMetadata` — evaluation
   is invariant under a full same-type metadata replacement (the basis of `Core.eraseLocs`
   value invariance)
+- `Factory.Extends`, `Interp.restrict`, `ModeledFactory.restrict`,
+  `ModeledFactory.restrictTo`, `LExpr.denoteEval_restrict`, `LExpr.denoteEval_restrictTo` — a
+  model of a factory extending `F` is a model of `F`, and restricting a runtime factory to `F`
+  keeps its evaluation
 -/
 
 namespace Lambda
@@ -266,6 +272,11 @@ theorem LExpr.mem_freeVars_annotateFvars [DecidableEq T.IDMeta]
 /-- The monomorphic type naming a sort is ground. -/
 theorem LSort.toMonoTy_isGround (s : LSort) : s.toMonoTy.IsGround := by
   simp [LMonoTy.IsGround, LSort.toMonoTy_substTyVars]
+
+/-- A ground type has no free type variable. -/
+theorem LMonoTy.IsGround.freeVars_eq_nil {τ : LMonoTy} (h : τ.IsGround) : τ.freeVars = [] := by
+  rw [← h]
+  exact LSort.toMonoTy_freeVars _
 
 /-- A ground type denotes the same sort under every type-variable valuation. -/
 theorem LMonoTy.IsGround.substTyVars_eq {τ : LMonoTy} (h : τ.IsGround) (ρ ρ' : TyVarVal) :
@@ -2050,6 +2061,163 @@ theorem LExpr.denoteEval_of_isValue {M : ModeledFactory T} {v : LExpr T.mono} {�
   exact LExpr.denoteEval_of_hasTypeA hd hT' hg
 
 end Compound
+
+/-! ### Restricting a model to a factory it extends
+
+A factory `F'` extends `F` (`Factory.Extends`) when it keeps every function of `F` and adds no
+constructor to a datatype of `F`.  A model of `F'` is then a model of `F` with the same
+interpretation (`Interp.restrict`), and a runtime factory over `F'` restricts to one over `F`
+that evaluates every expression as it does (`ModeledFactory.restrict`,
+`LExpr.denoteEval_restrict`): evaluation reads only the interpretation. -/
+
+section Restrict
+
+/-- The factory `F'` extends the factory `F`: every function of `F` is a function of `F'`, and
+    a constructor of `F'` whose result sort is a datatype sort of `F` is a constructor of `F`. -/
+structure Factory.Extends (F F' : @Factory T) : Prop where
+  /-- Every function of `F` is a function of `F'`. -/
+  mem : ∀ f ∈ F.toArray, f ∈ F'.toArray
+  /-- `F'` adds no constructor to a datatype of `F`. -/
+  constr : ∀ f ∈ F'.toArray, f.isConstr = true → ∀ vt : TyVarVal,
+    F.IsDatatypeSort (LMonoTy.substTyVars vt f.output) → f ∈ F.toArray
+
+/-- Every factory extends itself. -/
+theorem Factory.Extends.refl (F : @Factory T) : F.Extends F :=
+  ⟨fun _ h => h, fun _ h _ _ _ => h⟩
+
+/-- A factory that keeps the functions of `F` and adds no constructor extends `F`. -/
+theorem Factory.Extends.of_new_not_constr {F F' : @Factory T}
+    (hmem : ∀ f ∈ F.toArray, f ∈ F'.toArray)
+    (hnew : ∀ f ∈ F'.toArray, f ∉ F.toArray → f.isConstr = false) : F.Extends F' :=
+  ⟨hmem, fun f hf hc _ _ => Classical.byContradiction fun hn => by
+    simp [hnew f hf hn] at hc⟩
+
+/-- Adding a function that is not a constructor extends a factory. -/
+theorem Factory.Extends.pushIfNew {F : @Factory T} {fn : LFunc T} (h : fn.isConstr = false) :
+    F.Extends (F.pushIfNew fn) := by
+  refine .of_new_not_constr (fun f hf => ?_) (fun f hf hn => ?_)
+  · rw [Factory.toArray_pushIfNew]
+    split
+    · exact hf
+    · exact Array.mem_push_of_mem _ hf
+  · rw [Factory.toArray_pushIfNew] at hf
+    split at hf
+    · exact absurd hf hn
+    · rcases Array.mem_push.1 hf with hf | rfl
+      · exact absurd hf hn
+      · exact h
+
+/-- `Factory.Extends` is transitive. -/
+theorem Factory.Extends.trans {F F' F'' : @Factory T} (h : F.Extends F') (h' : F'.Extends F'') :
+    F.Extends F'' := by
+  refine ⟨fun f hf => h'.mem f (h.mem f hf), fun f hf hc vt hs => ?_⟩
+  obtain ⟨g, hg, hgc, vt', hvt'⟩ := hs
+  exact h.constr f (h'.constr f hf hc vt ⟨g, h.mem g hg, hgc, vt', hvt'⟩) hc vt
+    ⟨g, hg, hgc, vt', hvt'⟩
+
+/-- A function `F` finds under a name, the factory `F'` extending it finds too. -/
+theorem Factory.Extends.getElem? {F F' : @Factory T} (h : F.Extends F') {n : String}
+    {g : LFunc T} (hg : F[n]? = some g) : F'[n]? = some g := by
+  obtain ⟨hm, hn⟩ := Factory.getElem?_eq_some_iff'.1 hg
+  exact Factory.getElem?_eq_some_iff'.2 ⟨h.mem g hm, hn⟩
+
+/-- A name of `F` is a name of a factory extending it. -/
+theorem Factory.Extends.mem_name {F F' : @Factory T} (h : F.Extends F') {n : String}
+    (hn : n ∈ F) : n ∈ F' :=
+  Factory.getElem?_some_implies_mem (h.getElem? (Factory.getElem?_of_mem hn))
+
+/-- A factory extending `F` finds the function of `F` under its name. -/
+theorem Factory.Extends.getElem {F F' : @Factory T} (h : F.Extends F') {n : String}
+    (hn : n ∈ F) : F'[n]'(h.mem_name hn) = F[n]'hn := by
+  have h' := h.getElem? (Factory.getElem?_of_mem hn)
+  rw [Factory.getElem?_of_mem (h.mem_name hn)] at h'
+  exact Option.some.inj h'
+
+variable {tc : TyConstrInterp} {op : OpInterp tc}
+
+/-- An interpretation consistent with the constructors of a factory extending `F` is
+    consistent with those of `F`. -/
+theorem Factory.Extends.constrInterpConsistent {F F' : @Factory T} (h : F.Extends F')
+    (hc : ConstrInterpConsistent tc op F') : ConstrInterpConsistent tc op F where
+  constr_disjoint f1 f2 h1 h2 := hc.constr_disjoint f1 f2 (h.mem f1 h1) (h.mem f2 h2)
+  constr_injective f hf := hc.constr_injective f (h.mem f hf)
+  constr_induction P hP s v hs := by
+    refine hc.constr_induction (fun s x => F.IsDatatypeSort s → P s x) ?_ s v
+      (let ⟨g, hg, hgc, vt, hvt⟩ := hs; ⟨g, h.mem g hg, hgc, vt, hvt⟩) hs
+    intro f hf hcon vt args hargs hsF
+    refine hP f (h.constr f hf hcon vt hsF) hcon vt args (hargs.imp ?_)
+    intro s x hx hsF'
+    exact hx (let ⟨g, hg, hgc, vt, hvt⟩ := hsF'; ⟨g, h.mem g hg, hgc, vt, hvt⟩) hsF'
+
+variable [DecidableEq T.IDMeta]
+
+/-- An interpretation consistent with the bodies and evaluators of a factory extending `F` is
+    consistent with those of `F`. -/
+theorem Factory.Extends.interpConsistent {F F' : @Factory T} (h : F.Extends F')
+    (hc : Factory.InterpConsistent tc op F') : Factory.InterpConsistent tc op F := by
+  refine ⟨fun n hn body hb => ?_, fun n hn ce hce => ?_⟩
+  · have hb' := hc.1 n (h.mem_name hn) body (by rw [h.getElem hn]; exact hb)
+    rwa [h.getElem hn] at hb'
+  · have hce' := hc.2 n (h.mem_name hn) ce (by rw [h.getElem hn]; exact hce)
+    rwa [h.getElem hn] at hce'
+
+/-- An interpretation satisfying the axioms of a factory extending `F` satisfies those of
+    `F`. -/
+theorem Factory.Extends.axiomsSatisfied {F F' : @Factory T} (h : F.Extends F')
+    (hc : Factory.AxiomsSatisfied tc op F') : Factory.AxiomsSatisfied tc op F := by
+  intro n hn ax hax
+  exact hc n (h.mem_name hn) ax (by rw [h.getElem hn]; exact hax)
+
+/-- **A model of a factory extending `F` is a model of `F`**, with the same interpretation. -/
+@[expose] def Interp.restrict {F F' : @Factory T} (h : F.Extends F') (M : Interp F') :
+    Interp F where
+  tcInterp := M.tcInterp
+  opInterp := M.opInterp
+  allInhabited := M.allInhabited
+  interpConsistent := h.interpConsistent M.interpConsistent
+  axiomsSatisfied := h.axiomsSatisfied M.axiomsSatisfied
+  constrConsistent := h.constrInterpConsistent M.constrConsistent
+
+/-- The runtime factory over `F` that interprets as `M` does, for a factory `F` that `M`'s
+    factory extends. -/
+@[expose] def ModeledFactory.restrict (M : ModeledFactory T) {F : @Factory T}
+    (h : F.Extends M.factory) : ModeledFactory T where
+  factory := F
+  model := M.model.restrict h
+  tyVarVal := M.tyVarVal
+
+/-- **A restricted runtime factory evaluates every expression as the original one.** -/
+theorem LExpr.denoteEval_restrict (M : ModeledFactory T) {F : @Factory T}
+    (h : F.Extends M.factory) : LExpr.denoteEval (M.restrict h) = LExpr.denoteEval M := by
+  rfl
+
+/-- The runtime factory `M` restricted to `F` when `M`'s factory extends `F`
+    (`ModeledFactory.restrict`), and `M` itself otherwise. -/
+@[expose] noncomputable def ModeledFactory.restrictTo (F : @Factory T) (M : ModeledFactory T) :
+    ModeledFactory T :=
+  open Classical in
+  if h : F.Extends M.factory then M.restrict h else M
+
+/-- `ModeledFactory.restrictTo` restricts a runtime factory whose factory extends `F`. -/
+theorem ModeledFactory.restrictTo_of_extends {F : @Factory T} {M : ModeledFactory T}
+    (h : F.Extends M.factory) : M.restrictTo F = M.restrict h := by
+  simp [ModeledFactory.restrictTo, h]
+
+/-- `ModeledFactory.restrictTo` keeps the interpretation of type constructors. -/
+theorem ModeledFactory.restrictTo_tcInterp (F : @Factory T) (M : ModeledFactory T) :
+    (M.restrictTo F).model.tcInterp = M.model.tcInterp := by
+  by_cases h : F.Extends M.factory
+  · rw [ModeledFactory.restrictTo_of_extends h]; rfl
+  · rw [ModeledFactory.restrictTo, dite_eq_right h]
+
+/-- **A runtime factory restricted to `F` evaluates every expression as the original one.** -/
+theorem LExpr.denoteEval_restrictTo (F : @Factory T) (M : ModeledFactory T) :
+    LExpr.denoteEval (M.restrictTo F) = LExpr.denoteEval M := by
+  by_cases h : F.Extends M.factory
+  · rw [ModeledFactory.restrictTo_of_extends h]; exact LExpr.denoteEval_restrict M h
+  · rw [ModeledFactory.restrictTo, dite_eq_right h]
+
+end Restrict
 
 end -- public section
 

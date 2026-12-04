@@ -54,20 +54,21 @@ def seqTy (elemTy : LMonoTy) : LMonoTy :=
     lets the SMT encoder later target a dedicated set theory (or a specialized
     axiomatization) without every `Map` paying for it.
 
-    What a proof can conclude about two sets depends on the SMT encoding (see
-    `VerifyOptions.useArrayTheory`):
+    A set is determined by its members: two sets with the same members are equal. Core
+    states this as the extensionality axiom of `Set.contains`, and both SMT encodings
+    provide it (see `VerifyOptions.useArrayTheory`):
     - With `useArrayTheory := false` (the `Core.verify` default; `gen_smt_vcs` defaults
       to `true`), the encoder declares a fresh sort (named by `smtSortName`, since cvc5
       and z3 already define a sort `Set`), and the `Set.*` operations are declared
-      functions constrained by the membership axioms below. This is sound but not
-      extensional: for two sets `s` and `t` with the same members, neither `s == t` nor
-      `f(s) == f(t)` for a function `f` over sets is provable.
+      functions constrained by the axioms below, extensionality among them, stated
+      through the witness `Set#diff`. The encoder sends that axiom where it can change
+      the answer; what this means for verdicts is described at `useArrayTheory`.
     - With `--use-array-theory`, `Set elemTy` encodes as `Array elemTy bool`.
       `Set.contains`, `Set.insert` and `Set.remove` map to `select` and `store`;
       `Set.empty`, `Set.union`, `Set.intersect` and `Set.difference` stay declared
-      functions with their membership axioms. The theory of arrays is extensional, so
-      any two sets with the same members, including the results of those functions,
-      are equal. -/
+      functions with their membership axioms. The theory of arrays is extensional
+      itself, so `Set.contains`, being `select`, emits no axiom, and `Set#diff` is never
+      reached. -/
 @[expose, match_pattern]
 def setTy (elemTy : LMonoTy) : LMonoTy :=
   .tcons "Set" [elemTy]
@@ -530,16 +531,16 @@ def mapUpdateFunc : WFLFunc CoreLParams :=
 /-! ## `Set` operations
 
 Every operation is characterized *pointwise through membership*: each axiom states what
-`Set.contains` yields on the result. That is the whole specification: the axioms give
-two sets with the same members the same membership in the result of every `Set.*`
-operation. Equality and other functions over sets can still tell such sets apart unless
-the encoding is extensional (see `setTy`).
+`Set.contains` yields on the result. `Set.contains` is the primitive the others are
+defined against, and its only axiom is extensionality: two sets with the same members are
+equal, stated through the witness `Set#diff`. Together these are the whole specification.
+The members of the result of every `Set.*` operation are determined, so the result itself
+is, and neither equality nor any other function over sets tells apart two sets with the
+same members.
 
-`Set.contains` itself carries no axiom: it is the primitive the others are defined against.
-
-Each axiom is triggered on the `Set.contains`-of-the-operation pattern, so it fires exactly
-when a membership question is asked about a constructed set, rather than eagerly on every
-construction.
+Each membership axiom is triggered on the `Set.contains`-of-the-operation pattern, so it
+fires exactly when a membership question is asked about a constructed set, rather than
+eagerly on every construction.
 
 Note what is deliberately absent: there is no cardinality operation. `Set.card` cannot be
 axiomatized pointwise (it needs induction over a finite domain), so adding it would mean
@@ -560,9 +561,33 @@ def setEmptyFunc : WFLFunc CoreLParams :=
               (~Set.empty : (Set %a))) %0) == #false]
     ])
 
+/- The membership test of a `Set`, with type `∀a. Set a → a → bool`, and its axiom,
+   extensionality (see the section comment above). -/
 def setContainsFunc : WFLFunc CoreLParams :=
   polyUneval "Set.contains" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] mty[bool]
+    (axioms := [
+      -- forall s, t :: {diff(s, t)}
+      --   contains(s, diff(s, t)) == contains(t, diff(s, t)) ==> s == t
+      eb[∀ (Set %a):   -- %1 s
+          (∀ (Set %a): -- %0 t
+            {(((~«Set#diff» : (Set %a) → (Set %a) → %a) %1) %0)}
+            (((~Bool.Implies : bool → bool → bool)
+              ((((~Set.contains : (Set %a) → %a → bool) %1)
+                  (((~«Set#diff» : (Set %a) → (Set %a) → %a) %1) %0))
+                ==
+                (((~Set.contains : (Set %a) → %a → bool) %0)
+                  (((~«Set#diff» : (Set %a) → (Set %a) → %a) %1) %0))))
+              (%1 == %0)))]
+    ])
+
+/- The witness of `Set.contains`'s extensionality, with type `∀a. Set a → Set a → a`: an
+   element on which `s` and `t` disagree when they differ, and an unspecified element
+   otherwise. It has no axiom of its own. Its name contains `#`, which no Core program can
+   write, so it never collides with a program's function. -/
+def setDiffFunc : WFLFunc CoreLParams :=
+  polyUneval "Set#diff" ["a"]
+    [("s", setTy mty[%a]), ("t", setTy mty[%a])] mty[%a]
 
 /- A `Set` insertion with type `∀a. Set a → a → Set a`. Returns a NEW set; `s` is
    unchanged, which is what makes the type immutable. -/

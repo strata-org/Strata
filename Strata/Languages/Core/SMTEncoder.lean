@@ -1963,6 +1963,316 @@ def EncodeResult.Assembly.ofFramesKept (keepLabel keepDef : String → Bool)
         varDecls := frames.flatMap fun f => f.output.varDeclsRev.reverse,
         keptSeed }
 
+/-! ## Withholding set extensionality
+
+The extensionality axiom of `Set.contains` is triggered on its witness `Set#diff`, a term
+only the axiom builds, so a query that carries it is usually `unknown` under e-matching where
+it would otherwise be `sat`. It is withheld from a
+query in which it cannot matter: one where every term of a `Set` sort occurs as an argument
+of a `Set` operation whose axioms fix the membership of its result from the membership of
+its set arguments (`setMembershipArgs`), or as a branch of an `ite` in such a position. A
+term of a `Set` sort in such a position may be built by any symbol that takes no set, such
+as a variable, and no term may have a sort that holds sets (a map of sets, a datatype with
+a set field) without being a set. A model of such a query, quotiented by "same members", is a
+model of the same query that is extensional: every symbol taking or returning a set
+respects the quotient, and no equality between sets occurs. So a counterexample found
+without the axiom is one with it. Any other occurrence of a set (an equality between sets,
+an argument of another function, a map of sets, a datatype with a set field) keeps the
+axiom. The test is syntactic and conservative: a query it rejects keeps the axiom. -/
+
+/-- Whether `ty` is the SMT sort of a Core `Set` under the default encoding. -/
+def isSetSort : TermType → Bool
+  | .constr id [_] => id == smtSortName "Set"
+  | _ => false
+
+/-- Whether `ax` is the extensionality axiom of `Set.contains`: `∀ a b : Set T. _ ⇒ a = b`,
+    triggered on a copy of `Set#diff`, which only that axiom mentions. A user axiom of the
+    same shape is not triggered on `Set#diff`, so it is never taken for it. -/
+def isSetExtensionalityAxiom (factory : @Lambda.Factory CoreLParams) : Term → Bool
+  | .quant .all [a, b] [[.app (.core (.uf uf)) [.var a'', .var b''] _]]
+      (.app (.core .implies) [_, .app (.core .eq) [.var a', .var b'] _] _) =>
+    SMT.encodedOpName factory ⟨uf.id, ()⟩ == "Set#diff" &&
+      isSetSort a.ty && a == a' && b == b' && a == a'' && b == b''
+  | _ => false
+
+/-- The number of leading arguments of `op` that are sets in a membership position: the set
+    arguments of the `Set` operations whose axioms fix the membership of their result from
+    the membership of their set arguments (both of `union`, `intersect` and `difference`,
+    the first of `contains`, `insert` and `remove`, whose second is an element; `empty`
+    takes none), and none for any other operation. -/
+def setMembershipArgs (factory : @Lambda.Factory CoreLParams) (uf : UF) : Nat :=
+  match SMT.encodedOpName factory ⟨uf.id, ()⟩ with
+  | "Set.union" | "Set.intersect" | "Set.difference" => 2
+  | "Set.contains" | "Set.insert" | "Set.remove" => 1
+  | _ => 0
+
+mutual
+/-- Whether every term of a `Set` sort in `t` is in a membership position (see above), and
+    no term has a sort that may hold sets without being a set of non-sets (`holdsSet`). `ok`
+    says whether `t` itself is in a membership position; `setArgs` counts the membership
+    positions among an operation's arguments (`setMembershipArgs`). -/
+def setsOnlyInMembershipPositions (setArgs : UF → Nat) (holdsSet : TermType → Bool)
+    (ok : Bool) : Term → Bool
+  | .app op args ty =>
+    (!isSetSort ty || ok) && !holdsSet ty &&
+    match op, args with
+    | .core (.uf uf), args =>
+      setsOnlyInMembershipPositionsList setArgs holdsSet (setArgs uf) args
+    | .core .ite, c :: rest =>
+      setsOnlyInMembershipPositions setArgs holdsSet false c &&
+        setsOnlyInMembershipPositionsList setArgs holdsSet (if ok then 2 else 0) rest
+    | _, args => setsOnlyInMembershipPositionsList setArgs holdsSet 0 args
+  | .quant _ vs _ body =>
+    vs.all (fun v => !holdsSet v.ty) &&
+      setsOnlyInMembershipPositions setArgs holdsSet false body
+  | .some t => setsOnlyInMembershipPositions setArgs holdsSet false t
+  | t => (!isSetSort t.typeOf || ok) && !holdsSet t.typeOf
+
+/-- `setsOnlyInMembershipPositions` on every term of a list, the first `n` of which are in a
+    membership position. -/
+def setsOnlyInMembershipPositionsList (setArgs : UF → Nat) (holdsSet : TermType → Bool)
+    (n : Nat) : List Term → Bool
+  | [] => true
+  | t :: ts =>
+    setsOnlyInMembershipPositions setArgs holdsSet (n > 0) t &&
+      setsOnlyInMembershipPositionsList setArgs holdsSet (n - 1) ts
+end
+
+/-- Whether the Core type `ty` mentions `Set` or one of the datatypes `dts`. -/
+def lMonoTyMentions (dts : List String) : LMonoTy → Bool
+  | .tcons n args =>
+    n == "Set" || dts.contains n || args.attach.any fun ⟨a, _⟩ => lMonoTyMentions dts a
+  | _ => false
+
+/-- The datatypes of `ctx` with a field whose type mentions `Set` or, transitively, another
+    such datatype. Computed as a fixpoint, so a recursive datatype holds a set only when some
+    field leads to one. -/
+def SMT.Context.setHoldingDatatypes (ctx : SMT.Context) : List String :=
+  let dts := ctx.datatypes.factory.toList.flatten
+  let step (holding : List String) : List String :=
+    dts.filterMap fun d =>
+      if d.constrs.any fun c => c.args.any fun (_, fty) => lMonoTyMentions holding fty
+      then some d.name else none
+  (List.range (dts.length + 1)).foldl (fun holding _ => step holding) []
+
+/-- Whether a value of SMT sort `ty` may hold a set: `ty` has a set sort, or one that holds
+    sets, among its arguments (a set of sets, a map of sets), or is a datatype with a field
+    whose type mentions `Set` or, transitively, another such datatype (`holding`, computed
+    once per query by `setHoldingDatatypes`). Such a sort has its own equality, which the
+    solver does not tie to the members of the sets it holds, so a query with a term of that
+    sort keeps the axiom. -/
+def sortHoldsSet (holding : List String) : TermType → Bool
+  | .constr id args =>
+    args.attach.any (fun ⟨a, _⟩ => isSetSort a || sortHoldsSet holding a) ||
+    holding.contains (coreSortName id)
+  | .option t => isSetSort t || sortHoldsSet holding t
+  | .prim _ => false
+
+mutual
+/-- `t` with the variables `σ` maps replaced by their terms. Only for terms without binders
+    that capture them, such as the body of the extensionality axiom. -/
+def substVarsNoBinders (σ : List (TermVar × Term)) : Term → Term
+  | .var v => ((σ.find? (·.1 == v)).map (·.2)).getD (.var v)
+  | .app op args ty => .app op (substVarsNoBindersList σ args) ty
+  | .some t => .some (substVarsNoBinders σ t)
+  | t => t
+
+/-- `substVarsNoBinders` on every term of a list. -/
+def substVarsNoBindersList (σ : List (TermVar × Term)) : List Term → List Term
+  | [] => []
+  | t :: ts => substVarsNoBinders σ t :: substVarsNoBindersList σ ts
+end
+
+mutual
+/-- The pairs of terms of a `Set` sort that `t` equates or distinguishes outside any
+    quantifier, newest first onto `acc`. -/
+def setComparisons (acc : List (Term × Term)) : Term → List (Term × Term)
+  | .app (.core .eq) [a, b] _ =>
+    let acc := if isSetSort a.typeOf then (a, b) :: acc else acc
+    setComparisonsList (setComparisonsList acc [a]) [b]
+  | .app (.core .distinct) args _ =>
+    let acc := match args.head? with
+      | some a => if isSetSort a.typeOf then
+          (args.zipIdx.flatMap fun (x, i) => (args.drop (i + 1)).map ((x, ·))).reverse ++ acc
+        else acc
+      | none => acc
+    setComparisonsList acc args
+  | .app _ args _ => setComparisonsList acc args
+  | .some t => setComparisons acc t
+  | _ => acc
+
+/-- `setComparisons` over a list of terms. -/
+def setComparisonsList (acc : List (Term × Term)) : List Term → List (Term × Term)
+  | [] => acc
+  | t :: ts => setComparisonsList (setComparisons acc t) ts
+end
+
+/-- The instance of the extensionality axiom `ax` (`∀ a b. body`) at the sets `x` and `y`,
+    when they have its set sort. -/
+def setExtensionalityInstance (ax : Term) (x y : Term) : Option Term :=
+  match ax with
+  | .quant .all [a, b] _ body =>
+    if x.typeOf == a.ty && y.typeOf == b.ty then
+      some (substVarsNoBinders [(a, x), (b, y)] body)
+    else none
+  | _ => none
+
+/-- `ctx` without the extensionality axiom of `Set.contains` when no term of `terms`, of the
+    bodies of `ctx`'s interpreted functions, or of `ctx`'s other axioms uses a set outside
+    a membership position (see above), and the bodies `defBodies` of the query's variable
+    definitions do so only at their top. Otherwise `ctx` with, besides the axiom, its
+    instances at each pair of sets that `terms` and `defBodies` equate or distinguish outside
+    a quantifier.
+    Each instance follows from the axiom, so it only adds a consequence; it puts in the
+    query the `Set#diff` term the axiom is triggered on. An instance mentions the query's
+    variables, so a solver must be told them before the axioms. -/
+def SMT.Context.withholdSetExtensionality (factory : @Lambda.Factory CoreLParams)
+    (ctx : SMT.Context) (terms : List Term) (defBodies : List Term := []) : SMT.Context :=
+  if !ctx.axms.toList.any (isSetExtensionalityAxiom factory) then ctx else
+  let others := ctx.axms.toList.filter (!isSetExtensionalityAxiom factory ·)
+  let all := terms ++ others ++ ctx.ifs.toList.map (·.body)
+  let holdsSet := sortHoldsSet ctx.setHoldingDatatypes
+  let check := setsOnlyInMembershipPositions (setMembershipArgs factory) holdsSet
+  -- A variable definition is a macro: its body stands wherever the variable occurs, and
+  -- every occurrence is checked where it occurs, so the body itself is checked in a
+  -- membership position. `t := ite(b, s, u)` read only through `Set.contains` withholds.
+  if all.all (check false) && defBodies.all (check true) then
+    { ctx with axms := .ofArrayUnchecked others.toArray }
+  else
+    let exts := ctx.axms.toList.filter (isSetExtensionalityAxiom factory)
+    let pairs := (setComparisonsList [] (terms ++ defBodies)).reverse
+    pairs.foldl (init := ctx) fun ctx (x, y) =>
+      exts.foldl (init := ctx) fun ctx ax =>
+        match setExtensionalityInstance ax x y with
+        | some inst => ctx.addAxiom inst
+        | none => ctx
+
+/-! ## Sending the extensionality of sets that are only compared
+
+The extensionality axiom of `Set.contains` at `T` is an axiom of the copy of `Set.contains`
+at `T`, which a query gets when one of its terms applies that copy. A query over sets of type
+`Set T` that never asks for their members (two sets compared, a set given to a user function,
+a datatype with a set field) would miss it, and the solver could give two sets with the same
+members different values: five pairwise distinct sets of booleans would be consistent,
+although only four exist. So a query that mentions the sort of `Set T` gets the copy at `T`,
+which `MonomorphizeFunctions` makes for every `Set` type the program mentions, and with it
+the axiom, which `withholdSetExtensionality` then drops where it cannot matter. Under the
+array encoding a set is an array, extensional by itself, and `Set.contains` is `select`, so
+nothing is added. -/
+
+/-- The copies of `Set.contains` in `factory` (`FuncAttr.monoCopyOf`), with their types. -/
+def setContainsCopies (factory : @Lambda.Factory CoreLParams) : List (CoreIdent × LMonoTy) :=
+  factory.toArray.toList.filterMap fun f =>
+    if Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr == some "Set.contains" then
+      some (f.name, f.inputs.values.foldr LMonoTy.arrow f.output)
+    else none
+
+/-- Whether `t` matches `ty`, a type variable of `ty` matching any type. -/
+def lMonoTyMatches : LMonoTy → LMonoTy → Bool
+  | _, .ftvar _ => true
+  | .tcons n as, .tcons n' bs =>
+    n == n' && as.length == bs.length &&
+      (as.zip bs).attach.all fun ⟨(a, b), _⟩ => lMonoTyMatches a b
+  | t, ty => t == ty
+termination_by t _ => t
+decreasing_by
+  have hz := List.of_mem_zip ‹_›
+  simp_wf
+  have hlt := List.sizeOf_lt_of_mem hz.1
+  omega
+
+/-- Whether `t` matches `ty` or one of its arguments (`lMonoTyMatches`). A field type of a
+    polymorphic datatype mentions its type parameters, which match any instance. -/
+def lMonoTyContains (t : LMonoTy) : LMonoTy → Bool
+  | ty@(.tcons _ args) => lMonoTyMatches t ty || args.attach.any fun ⟨a, _⟩ => lMonoTyContains t a
+  | ty => lMonoTyMatches t ty
+
+mutual
+/-- `acc` with the set sorts (`isSetSort`) among `ty` and the sorts it is built from. -/
+def setSortsOfType (acc : Std.HashSet TermType) : TermType → Std.HashSet TermType
+  | .prim _ => acc
+  | .option ty => setSortsOfType acc ty
+  | .constr id args =>
+    let acc := if isSetSort (.constr id args) then acc.insert (.constr id args) else acc
+    setSortsOfTypes acc args
+
+/-- `setSortsOfType` over a list of sorts. -/
+def setSortsOfTypes (acc : Std.HashSet TermType) : List TermType → Std.HashSet TermType
+  | [] => acc
+  | ty :: tys => setSortsOfTypes (setSortsOfType acc ty) tys
+end
+
+mutual
+/-- `acc` with the set sorts among the sorts of the subterms and bound variables of `t`
+    (the sorts `Term.anyType` visits). -/
+def setSortsOfTerm (acc : Std.HashSet TermType) : Term → Std.HashSet TermType
+  | .prim x => setSortsOfType acc (Term.prim x).typeOf
+  | .var v => setSortsOfType acc v.ty
+  | .none ty => setSortsOfType acc (.option ty)
+  | .some t => setSortsOfTerm (setSortsOfType acc (.option t.typeOf)) t
+  | .app _ args ty => setSortsOfTerms (setSortsOfType acc ty) args
+  | .quant _ vs trs body =>
+    setSortsOfTermss (setSortsOfTerm (setSortsOfTypes acc (vs.map (·.ty))) body) trs
+
+/-- `setSortsOfTerm` over a list of terms. -/
+def setSortsOfTerms (acc : Std.HashSet TermType) : List Term → Std.HashSet TermType
+  | [] => acc
+  | t :: ts => setSortsOfTerms (setSortsOfTerm acc t) ts
+
+/-- `setSortsOfTerms` over a list of lists of terms. -/
+def setSortsOfTermss (acc : Std.HashSet TermType) : List (List Term) → Std.HashSet TermType
+  | [] => acc
+  | ts :: tss => setSortsOfTermss (setSortsOfTerms acc ts) tss
+end
+
+/-- The set sorts the query of `ctx` with the terms `terms` and the variables of sorts
+    `varTys` mentions in a term, a declared or defined function or an axiom, collected in
+    one pass. -/
+def SMT.Context.querySetSorts (ctx : SMT.Context) (terms : List Term)
+    (varTys : List TermType) : Std.HashSet TermType :=
+  let acc := setSortsOfTerms (setSortsOfTypes {} varTys) terms
+  let acc := ctx.ufs.toList.foldl (fun acc uf => setSortsOfTypes acc (uf.out :: uf.args)) acc
+  let acc := ctx.ifs.toList.foldl (fun acc f =>
+    setSortsOfTerm (setSortsOfTypes acc (f.out :: f.args.map (·.ty))) f.body) acc
+  setSortsOfTerms acc ctx.axms.toList
+
+/-- Whether a datatype the query of `ctx` uses has a field whose type mentions the Core type
+    `ty`. -/
+def SMT.Context.datatypeFieldsMention (ctx : SMT.Context) (ty : LMonoTy) : Bool :=
+  ctx.seenDatatypes.toList.any fun d => match ctx.datatypes.getType d with
+    | some dt => dt.constrs.any fun c => c.args.any fun (_, fty) => lMonoTyContains ty fty
+    | none => false
+
+/-- `ctx` with the copy of `Set.contains` at every `T` whose `Set T` sort the query of `ctx`
+    with the terms `terms` and the variables of sorts `varTys` mentions (`querySetSorts`, or
+    a field of a datatype it uses), and the definitions the copies need. The axiom of a copy
+    at a set sort `T = Set U` mentions the sort of `Set U`, so this repeats while it adds a
+    copy, at most once per copy. -/
+def SMT.Context.addSetContainsCopies (factory : @Lambda.Factory CoreLParams)
+    (ctx : SMT.Context) (terms : List Term) (varTys : List TermType) :
+    Except Format SMT.Context :=
+  if ctx.useArrayTheory then .ok ctx else
+  let copies := setContainsCopies factory
+  -- A program without sets has no copies, and its queries are not walked.
+  if copies.isEmpty then .ok ctx else
+  go copies (copies.length + 1) ctx
+where
+  /-- Add the copies of `copies` the query of `ctx` needs, `fuel` rounds at most. -/
+  go (copies : List (CoreIdent × LMonoTy)) : Nat → SMT.Context → Except Format SMT.Context
+    | 0, ctx => .ok ctx
+    | fuel + 1, ctx => do
+      let mentioned := ctx.querySetSorts terms varTys
+      let (ctx', pending) ← copies.foldlM (init := (ctx, ({} : SMT.PendingFnQueue)))
+        fun (ctx', pending) (fn, fnty) => do
+          let sTy :: _ := LMonoTy.destructArrow fnty | .ok (ctx', pending)
+          let .ok (s, c) := LMonoTy.toSMTType sTy ctx' | .ok (ctx', pending)
+          if !(mentioned.contains s || ctx.datatypeFieldsMention sTy) then
+            return (ctx', pending)
+          let (_, _, c, pending) ← toSMTOp factory fn fnty c pending
+          return (c, pending)
+      if pending.toList.isEmpty then .ok ctx
+      else go copies fuel (← processPendingFnDefs factory ctx' pending)
+
 /-- Complete an assembly into an `EncodeResult`: fold the goal's definition
     dependencies onto the seed, drain, and package. `ctx` is the context the
     goal was encoded against. -/
@@ -1971,6 +2281,11 @@ def EncodeResult.Assembly.finish (factory : @Lambda.Factory CoreLParams)
     (ctx : SMT.Context) : Except Format EncodeResult := do
   let seed := goalPending.toList.foldl (·.insert ·) asm.keptSeed
   let ctx ← processPendingFnDefs factory ctx seed
+  let terms := goalTerm :: asm.distincts ++ asm.assumptions ++ asm.varDefs.map (·.body)
+  let ctx ← ctx.addSetContainsCopies factory terms
+    (asm.varDefs.map (·.ty) ++ asm.varDecls.map (·.ty))
+  let ctx := ctx.withholdSetExtensionality factory
+    (goalTerm :: asm.distincts ++ asm.assumptions) (asm.varDefs.map (·.body))
   let stats : Statistics := ({} : Statistics)
     |>.increment s!"{Evaluator.Stats.smtProofObligation_numAssumptions}"
         (asm.distincts.length + asm.assumptions.length)

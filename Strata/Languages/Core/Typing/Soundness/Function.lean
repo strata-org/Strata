@@ -322,8 +322,7 @@ private theorem Function.Checked.run
       annotsScoped := hannots
       writtenScoped := List.findSome?_eq_none_iff.mp hscope }⟩
   · intro hc
-    rw [hc, Bool.true_and] at hconstr
-    simpa using hconstr
+    simp [hc] at hconstr
   · intro hr
     rw [hr, Bool.not_false, Bool.true_and] at hrec
     simpa using hrec

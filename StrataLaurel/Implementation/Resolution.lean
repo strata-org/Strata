@@ -80,7 +80,10 @@ IDs).
 
 Three forms of scope are maintained on `ResolveState`:
 - `scope` — the current lexical scope, mapping name → `(uniqueId, ResolvedNode)`,
-  saved and restored by `withScope`.
+  restored by `withScope` on exit. Inserts go through `ResolveState.bindScope`, which
+  logs the entry each insert shadows in `scopeUndo`, and `withScope` undoes the log of
+  its own level. Saving the whole map instead would share it, and the first insert
+  of every nested scope would copy it.
 - `currentScopeNames` — names defined at the current nesting level only, used
   by `defineNameCheckDup` to detect duplicates.
 - `typeScopes` — per-composite-type scopes mapping field names to scope
@@ -153,8 +156,12 @@ structure PendingCannotInfer where
 structure ResolveState where
   /-- Next fresh ID to allocate. -/
   nextId : Nat := 1
-  /-- Current lexical scope (name → definition ID). -/
+  /-- Current lexical scope (name → definition ID). Insert only through
+      `ResolveState.bindScope`, so that `withScope` can undo the insert. -/
   scope : Scope := {}
+  /-- The inserts into `scope` at the current `withScope` level, most recent first,
+      each with the entry it shadowed (`none` if the name was unbound). -/
+  scopeUndo : List (String × Option ScopeEntry) := []
   /-- Map from definition uniqueId to its ResolvedNode. Populated alongside
       `scope` whenever a definition is registered. Unlike `scope`, this map is
       *not* saved/restored by `withScope` — uniqueIds are global. Used by
@@ -251,6 +258,25 @@ structure ResolveState where
 
 abbrev ResolveM := StateM ResolveState
 
+/-- Insert `entry` under `name` into `scope`, logging the entry it shadows in `scopeUndo`. -/
+@[inline] private def ResolveState.bindScope (s : ResolveState) (name : String)
+    (entry : ScopeEntry) : ResolveState :=
+  let old := s.scope.get? name
+  { s with scope := s.scope.insert name entry, scopeUndo := (name, old) :: s.scopeUndo }
+
+/-- Undo the inserts logged in `scopeUndo` and replace the log with `outer`. -/
+private def ResolveState.undoScope (s : ResolveState)
+    (outer : List (String × Option ScopeEntry)) : ResolveState :=
+  let undo := s.scopeUndo
+  let scope := s.scope
+  -- Clear the field first so that `scope` is the only reference to the map.
+  let s := { s with scope := {}, scopeUndo := outer }
+  let scope := undo.foldl (init := scope) fun sc (name, old) =>
+    match old with
+    | some e => sc.insert name e
+    | none => sc.erase name
+  { s with scope }
+
 /-- Allocate a fresh unique ID. -/
 private def freshId : ResolveM Nat := do
   let s ← get
@@ -283,8 +309,8 @@ private def defineName (iden : Identifier) (node : ResolvedNode) (overrideResolu
     | none =>
       let id ← freshId
       pure ({ iden with uniqueId := some (id) }, id)
+  modify (·.bindScope resolutionName (uniqueId, node))
   modify fun s => { s with
-    scope := s.scope.insert resolutionName (uniqueId, node),
     idToNode := s.idToNode.insert uniqueId node,
     currentScopeNames := s.currentScopeNames.insert resolutionName }
   return name'
@@ -506,13 +532,14 @@ private def recordInferSolutions (bindings : Std.HashMap String HighType) (sourc
             (s.inferMentions.erase n)
           { s with inferSolutions := sols'.insert n t', inferMentions := mentions }
 
-/-- Save and restore scope around a block (for lexical scoping). -/
+/-- Run `action` in a nested lexical scope: on exit, undo the inserts it made into `scope`
+    (`ResolveState.undoScope`) and restore `currentScopeNames`. -/
 def withScope (action : ResolveM α) : ResolveM α := do
-  let savedScope := (← get).scope
   let savedNames := (← get).currentScopeNames
-  modify fun s => { s with currentScopeNames := {} }
+  let savedUndo := (← get).scopeUndo
+  modify fun s => { s with currentScopeNames := {}, scopeUndo := [] }
   let result ← action
-  modify fun s => { s with scope := savedScope, currentScopeNames := savedNames }
+  modify fun s => { s.undoScope savedUndo with currentScopeNames := savedNames }
   return result
 
 /-- Run `action` with `label` (if any) added to `labelScope`, restoring the
@@ -1464,8 +1491,8 @@ private def preRegisterStaticProcedure (proc : Procedure) : ResolveM Unit := do
   -- and spawn constructor `c(args)`), not a static procedure, and is not
   -- overloaded. It is later lowered to a `<c>State` composite + a spawn proc.
   if proc.is_coroutine then
+    modify (·.bindScope name (id, .coroutineType proc))
     modify fun s => { s with
-      scope := s.scope.insert name (id, .coroutineType proc),
       idToNode := s.idToNode.insert id (.coroutineType proc),
       currentScopeNames := s.currentScopeNames.insert name }
     return
@@ -1476,9 +1503,9 @@ private def preRegisterStaticProcedure (proc : Procedure) : ResolveM Unit := do
     let diag := diagnosticFromSource proc.name.source
       s!"A set of procedure overloads must not have any external procedures"
     let existingIds := existing.map (·.1)
+    modify (·.bindScope name (id, .unresolved proc.name.source))
     modify fun s => { s with
       errors := s.errors.push diag,
-      scope := s.scope.insert name (id, .unresolved proc.name.source),
       idToNode := s.idToNode.insert id (.unresolved proc.name.source),
       currentScopeNames := s.currentScopeNames.insert name,
       conflictingOverloads := existingIds.foldl (·.insert ·) (s.conflictingOverloads.insert id) }
@@ -1491,15 +1518,15 @@ private def preRegisterStaticProcedure (proc : Procedure) : ResolveM Unit := do
       s!"Duplicate definition '{name}' is already defined in this scope"
     let conflictIds := existing.filter (fun (_, p) => signaturesConflict ctx p proc)
       |>.map (·.1)
+    modify (·.bindScope name (id, .unresolved proc.name.source))
     modify fun s => { s with
       errors := s.errors.push diag,
-      scope := s.scope.insert name (id, .unresolved proc.name.source),
       idToNode := s.idToNode.insert id (.unresolved proc.name.source),
       currentScopeNames := s.currentScopeNames.insert name,
       conflictingOverloads := conflictIds.foldl (·.insert ·) (s.conflictingOverloads.insert id) }
   else
+    modify (·.bindScope name (id, .staticProcedure proc))
     modify fun s => { s with
-      scope := s.scope.insert name (id, .staticProcedure proc),
       idToNode := s.idToNode.insert id (.staticProcedure proc),
       currentScopeNames := s.currentScopeNames.insert name,
       overloads := s.overloads.insert name (existing ++ [(id, proc)]) }
@@ -2745,13 +2772,14 @@ private def untypedLocal? (target : VariableMd) : ResolveM (Option Nat) := do
 private def inferUntypedLocal (id : Nat) (ref : Identifier) (ty : HighTypeMd) : ResolveM Unit :=
   modify fun s =>
     let node : ResolvedNode := .var ref ty
+    -- Through `bindScope`, so that leaving the scope this runs in restores the entry.
+    let s := match s.scope.get? ref.text with
+      | some (defId, _) => if defId == id then s.bindScope ref.text (id, node) else s
+      | none => s
     { s with
       untypedDecls := s.untypedDecls.erase id
       inferredDecls := s.inferredDecls.insert id ty
-      idToNode := s.idToNode.insert id node
-      scope := match s.scope.get? ref.text with
-        | some (defId, _) => if defId == id then s.scope.insert ref.text (id, node) else s.scope
-        | none => s.scope }
+      idToNode := s.idToNode.insert id node }
 
 /-- (Var-Declare) without a type: the local takes the type of its first assignment
     (`finishUntypedDecls`). -/
@@ -4105,8 +4133,8 @@ def Check.tryCatch (exprMd : StmtExprMd)
     if let some bid := binding'.uniqueId then
       unless highEq clauseTy bindTy do
         let node := ResolvedNode.var c.binding clauseTy
-        modify fun s => { s with scope := s.scope.insert c.binding.text (bid, node),
-                                 idToNode := s.idToNode.insert bid node }
+        modify (·.bindScope c.binding.text (bid, node))
+        modify fun s => { s with idToNode := s.idToNode.insert bid node }
     let cbody' ← if dead then
         pure { val := .Block [] none [] none, source := c.body.source }
       else Check.resolveStmtExpr c.body { val := .Unknown, source := c.body.source }
@@ -4858,7 +4886,9 @@ def Synth.callArgs (exprMd : StmtExprMd) (args : List StmtExprMd)
   -- `argEvidence` of `evidence`, kept as its candidates: one argument's are added as it is
   -- resolved, and all are found again only once a solution may have changed a parameter's zonk, so
   -- a call with many arguments costs linear, not cubic, time.
-  let inScope := tvarInScope (← get).scope
+  -- `tvarInScope` is applied to the scope at each use rather than to a copy taken once: a
+  -- closure holding the scope while the arguments are resolved would make every insert into
+  -- it, by the arguments' own declarations, copy the whole map.
   -- Candidates by name, as `CandidatePool`s; only the slot's own variables are decided.
   let group := fun (m : Std.HashMap String CandidatePool) (cs : List (String × HighTypeMd)) =>
     cs.foldl (fun m (n, t) => m.insert n ((m.getD n {}).add ctx t)) m
@@ -4867,7 +4897,8 @@ def Synth.callArgs (exprMd : StmtExprMd) (args : List StmtExprMd)
   let openIn := fun (s : Std.HashSet String) (ps : List HighTypeMd) =>
     ps.foldl (fun s p => (tvarIdents p.val).foldl (fun s r => if isInferVar r then s.insert r.text else s) s) s
   let knownZ ← (known.map (·.1)).mapM zonkType
-  let mut candidates := group {} (callSiteCandidates ctx inScope knownZ (known.map (·.2)))
+  let mut candidates :=
+    group {} (callSiteCandidates ctx (tvarInScope (← get).scope) knownZ (known.map (·.2)))
   let mut watched := openIn {} knownZ
   let mut solvedAt := (← get).inferSolutions.size
   for (⟨a, hMem⟩, i) in immediate ++ deferred do
@@ -4878,6 +4909,7 @@ def Synth.callArgs (exprMd : StmtExprMd) (args : List StmtExprMd)
       if sols.size != solvedAt then
         if watched.fold (fun b v => b || sols.contains v) false then
           let zs ← (evidence.map (·.1)).mapM zonkType
+          let inScope := tvarInScope (← get).scope
           candidates := group {} (callSiteCandidates ctx inScope zs (evidence.map (·.2)))
           watched := openIn {} zs
         solvedAt := sols.size
@@ -4889,6 +4921,7 @@ def Synth.callArgs (exprMd : StmtExprMd) (args : List StmtExprMd)
       let (a', aTy) ← Synth.resolveStmtExpr a (← argSlot ctx hints working p)
       evidence := evidence ++ [(p, aTy)]
       let zp ← zonkType p
+      let inScope := tvarInScope (← get).scope
       candidates := group candidates (callSiteCandidates ctx inScope [zp] [aTy])
       watched := openIn watched [zp]
       resolved := resolved ++ [(i, a', aTy)]

@@ -126,6 +126,11 @@ variable {P : PureExpr} {C : Type}
 
 namespace InsertLoopInvAsserts
 
+/-- The phase name the checks of loop invariants and measures are marked with
+    (`MetaData.markGenerated`): the origin map reports each on its invariant's or measure's
+    line. -/
+@[expose] def generatedMark : String := "insertLoopInvariantAsserts"
+
 /-- The label suffix of the invariant at index `i` with source label `lbl`. -/
 def invSuffix (i : Nat) (lbl : String) : String :=
   if lbl.isEmpty then toString i else s!"{i}_{lbl}"
@@ -177,7 +182,8 @@ def measureVars [HasIdent P] (n : String) : Option P.Expr → List P.Ident
 def entryAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : List (Stmt P C) :=
   inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assert (entryAssertLabel n i lbl) e (md.invariantMd i))
+    Stmt.cmd (HasPassiveCmds.assert (entryAssertLabel n i lbl) e
+      ((md.invariantMd i).markGenerated generatedMark))
 
 /-- The metadata of an assumption of the invariant at index `i` with source label `lbl` of loop
     `n`: the invariant's own (`MetaData.invariantMd`), naming the checks the assumption stands for
@@ -208,7 +214,8 @@ def midAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] (n : String)
 def maintainAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : List (Stmt P C) :=
   inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assert (maintainAssertLabel n i lbl) e (md.invariantMd i))
+    Stmt.cmd (HasPassiveCmds.assert (maintainAssertLabel n i lbl) e
+      ((md.invariantMd i).markGenerated generatedMark))
 
 /-- The assumptions of the invariants `inv` and, for a deterministic guard, of the negation of
     the guard of loop `n` after the loop. -/
@@ -233,7 +240,7 @@ def measurePre [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [Stmt.cmd (HasInit.init (measureIdent n) HasInt.intTy (.det m) md),
      Stmt.cmd (HasPassiveCmds.assert s!"{Core.loopInvMeasureLbPrefix}{n}"
       (HasBoolOps.not (HasIntOps.lt (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy)
-        HasInt.zero)) md)]
+        HasInt.zero)) (md.markGenerated generatedMark))]
 
 /-- At the end of an iteration of loop `n` with measure `m`: the assertion that the measure
     decreased. -/
@@ -244,7 +251,8 @@ def measurePost [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
   | none => []
   | some m =>
     [Stmt.cmd (HasPassiveCmds.assert s!"{Core.loopInvMeasureDecPrefix}{n}"
-      (HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy)) md)]
+      (HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy))
+      (md.markGenerated generatedMark))]
 
 /-- The body of the checked loop `n`: the body `body` between the checks of the invariants
     `inv` and of the measure `measure`. -/
@@ -326,6 +334,27 @@ def insertLoopInvariantAsserts (p : Program) (taken : Std.HashSet String := {}) 
 def InsertLoopInvAsserts.takenLoopNums (p : Program) : Std.HashSet String :=
   suffixesAfter p.internalNames [InsertLoopInvAsserts.measurePrefix]
 
+/-- **Where the checks of a loop come from** (`AbstractedPhase.origin`): the entry and
+    maintenance checks of an invariant (`entryAssertLabel`, `maintainAssertLabel`) are reported
+    on one line for that invariant, and the two checks of a measure on one line for the measure,
+    each under the loop's metadata for that invariant or measure. An invariant or a measure is
+    not an assertion of the input, so these lines never join one. Only an assertion marked as
+    this phase's (`InsertLoopInvAsserts.generatedMark`) is read so; every other assertion is the
+    input's. -/
+def insertLoopInvariantAssertsOrigin (a : Imperative.AssertId Expression) : AssertOrigin :=
+  if !a.md.isGeneratedBy InsertLoopInvAsserts.generatedMark then .same else
+  let p := insertLoopInvAssertPrefix
+  let under (kind rest : String) : AssertOrigin := .generated ⟨s!"{p}{kind}_{rest}", a.md⟩
+  if let some rest := a.label.dropPrefix? loopInvEntryPrefix then
+    under "invariant" rest.toString
+  else if let some rest := a.label.dropPrefix? loopInvMaintainPrefix then
+    under "invariant" rest.toString
+  else if let some rest := a.label.dropPrefix? loopInvMeasureLbPrefix then
+    under "measure" rest.toString
+  else if let some rest := a.label.dropPrefix? loopInvMeasureDecPrefix then
+    under "measure" rest.toString
+  else .same
+
 /-- Pipeline phase that materializes loop invariant/measure verification
     conditions (`insertLoopInvariantAsserts`). -/
 def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
@@ -343,6 +372,13 @@ def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
       if changed then [InsertLoopInvAsserts.measurePrefix, insertLoopInvAssumePrefix] else [])
   phase.name := "insertLoopInvariantAsserts"
   phase.validationPrefixes := [insertLoopInvAssumePrefix]
+  phase.origin := some insertLoopInvariantAssertsOrigin
+  phase.partOf label :=
+    if label.startsWith loopInvEntryPrefix then some "entry"
+    else if label.startsWith loopInvMaintainPrefix then some "maintenance"
+    else if label.startsWith loopInvMeasureLbPrefix then some "lower bound"
+    else if label.startsWith loopInvMeasureDecPrefix then some "decreases"
+    else none
   phase.getValidation obligation :=
     if obligationHasLabelPrefix obligation insertLoopInvAssumePrefix then
       .modelToValidate (fun _ _ => /- TODO -/ none)

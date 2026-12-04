@@ -50,9 +50,9 @@ namespace Core
 open Lambda
 
 /-- Prefix of the type variables that instantiate a polymorphic function's type parameters
-    where a generated lemma abstracts a call to it.
-    Kept as a literal copy in `Lambda.reservedNamePrefixes`, so type checking still
-    rejects or renames program names that use it. -/
+    where a generated lemma abstracts a call to it. A program may use it: the type variables are
+    named apart from every type variable in scope in the lemma (`Lemma.forallAbstractingCalls`),
+    its type parameters among them. -/
 @[expose] def abstractTyPrefix : String := "$__abs_"
 
 private structure AbstractState where
@@ -63,19 +63,24 @@ private structure AbstractState where
   vars : List (CoreIdent × LMonoTy) := []
   /-- Names that a new variable must avoid. -/
   used : Std.HashSet String
+  /-- Names that a new type variable must avoid: the type variables in scope in the lemma, and
+      those introduced so far. -/
+  tyUsed : Std.HashSet String
 
 /-- The type of an occurrence of `func` annotated `ty`. A monomorphic function
     has its declared type. A polymorphic one has the annotation, and without
     one its declared type with its type parameters renamed apart, fresh for each
-    occurrence. -/
+    occurrence and apart from the type variables in scope (`AbstractState.tyUsed`). -/
 private def functionType (func : Function) (ty : Option LMonoTy) :
     StateM AbstractState LMonoTy := do
   let declared := LMonoTy.mkArrow' func.output func.inputs.values
   if func.typeArgs.isEmpty then return declared
   if let some ty := ty then return ty
   let k := (← get).vars.length
-  let S : Subst := [Strata.Util.HMap.ofList (func.typeArgs.map fun a =>
-    (a, LMonoTy.ftvar s!"{abstractTyPrefix}{k}_{a}"))]
+  let names ← func.typeArgs.mapM fun a => modifyGet fun st =>
+    let n := Strata.Name.freshName st.tyUsed s!"{abstractTyPrefix}{k}_{a}"
+    (n, { st with tyUsed := st.tyUsed.insert n })
+  let S : Subst := [Strata.Util.HMap.ofList (func.typeArgs.zip (names.map LMonoTy.ftvar))]
   return LMonoTy.subst S declared
 
 /-- The variable standing for an occurrence of `func` annotated `ty`: for a
@@ -116,16 +121,21 @@ private def abstractFunctions (fns : List Function) :
 /-- Quantify `e` universally over `binders`, after replacing the calls to the
     functions of `fns` by universally quantified variables, as described in
     the module documentation. The new variables are quantified inside
-    `binders`.
+    `binders`. The type variables of the abstracted calls of polymorphic functions avoid the
+    lemma's type parameters `typeArgs` and every type variable of `binders` and `e`, the type
+    variables in scope in the lemma, so none captures one of them.
 
     TODO: prove the two properties the termination and well-formedness checks
     rely on: the result mentions no function of `fns`, and the result implies
     `Lemma.forallOver binders e` for every interpretation of the functions of
     `fns`. -/
-def Lemma.forallAbstractingCalls (fns : List Function) (binders : List (CoreIdent × LMonoTy))
-    (e : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+def Lemma.forallAbstractingCalls (fns : List Function) (typeArgs : List TyIdentifier)
+    (binders : List (CoreIdent × LMonoTy)) (e : LExpr CoreLParams.mono) :
+    LExpr CoreLParams.mono :=
   let used := Std.HashSet.ofList (binders.map (·.1.name) ++ (LExpr.freeVars e).map (·.1.name))
-  let (e, st) := (abstractFunctions fns e).run { used }
+  let tyUsed := Std.HashSet.ofList
+    (typeArgs ++ binders.flatMap (LMonoTy.freeVars ·.2) ++ annotTyVars e)
+  let (e, st) := (abstractFunctions fns e).run { used, tyUsed }
   Lemma.forallOver binders (Lemma.forallOver st.vars.reverse e)
 
 end Core

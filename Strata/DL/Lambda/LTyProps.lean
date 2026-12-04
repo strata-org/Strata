@@ -32,7 +32,9 @@ for well-founded recursion over types.
 ### Free type variables (`LMonoTys.freeVars`)
 The free variables of a list of monotypes relate elementwise to the list's free
 variables: subset containment (`freeVars_subset`, `freeVars_mem_subset`) and the
-existence of a witnessing element (`freeVars_exists`).
+existence of a witnessing element (`freeVars_exists`). The list-free tests agree with them:
+`LMonoTy.anyFreeVar p` is `(freeVars mty).any p` (`anyFreeVar_eq`), and `LTy.hasFreeVar x`
+decides `x ∈ LTy.freeVars` (`hasFreeVar_iff`).
 -/
 
 namespace Lambda
@@ -174,6 +176,34 @@ theorem LMonoTys.freeVars_exists
     | inl h => exact ⟨ty, .head _, h⟩
     | inr h => obtain ⟨t, ht, htv⟩ := ih h; exact ⟨t, .tail _ ht, htv⟩
 
+mutual
+/-- `LMonoTy.anyFreeVar p` tests `p` on the free type variables of a monotype. -/
+public theorem LMonoTy.anyFreeVar_eq (p : TyIdentifier → Bool) (mty : LMonoTy) :
+    LMonoTy.anyFreeVar p mty = (LMonoTy.freeVars mty).any p := by
+  match mty with
+  | .ftvar _ => simp [LMonoTy.anyFreeVar, LMonoTy.freeVars]
+  | .bitvec _ => simp [LMonoTy.anyFreeVar, LMonoTy.freeVars]
+  | .tcons _ ltys =>
+    rw [LMonoTy.anyFreeVar, LMonoTy.freeVars]
+    exact LMonoTys.anyFreeVar_eq p ltys
+
+/-- `LMonoTys.anyFreeVar p` tests `p` on the free type variables of a list of monotypes. -/
+private theorem LMonoTys.anyFreeVar_eq (p : TyIdentifier → Bool) (mtys : LMonoTys) :
+    LMonoTys.anyFreeVar p mtys = (LMonoTys.freeVars mtys).any p := by
+  match mtys with
+  | [] => simp [LMonoTys.anyFreeVar, LMonoTys.freeVars]
+  | ty :: rest =>
+    rw [LMonoTys.anyFreeVar, LMonoTys.freeVars_of_cons, List.any_append,
+      LMonoTy.anyFreeVar_eq p ty, LMonoTys.anyFreeVar_eq p rest]
+end
+
+/-- `LTy.hasFreeVar x` decides membership in the free type variables of a scheme. -/
+public theorem LTy.hasFreeVar_iff (x : TyIdentifier) (ty : LTy) :
+    LTy.hasFreeVar x ty = true ↔ x ∈ LTy.freeVars ty := by
+  cases ty with
+  | forAll xs lty =>
+    simp [LTy.hasFreeVar, LTy.freeVars, LMonoTy.anyFreeVar_eq, List.removeAll]
+
 /-- A list of type variables, read as types, has exactly those variables free. -/
 theorem freeVars_map_ftvar (l : List TyIdentifier) :
     LMonoTys.freeVars (l.map LMonoTy.ftvar) = l := by
@@ -311,5 +341,10 @@ theorem freeVars_mkArrow'_subset (τ : LMonoTy) (ms : LMonoTys) (S : List TyIden
   rcases freeVars_mkArrow'_cases τ v ms hv with h | ⟨t, ht, hvt⟩
   · exact hout v h
   · exact hms t ht v hvt
+
+/-- A type scheme that quantifies no type variables is the monotype of its body. -/
+public theorem LTy.toMonoType?_forAll_nil (T : LMonoTy) :
+    (LTy.forAll [] T).toMonoType? = some T := by
+  simp [LTy.toMonoType?]
 
 end Lambda

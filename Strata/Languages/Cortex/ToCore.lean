@@ -10,6 +10,7 @@ public import Strata.Languages.Core.Statement
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.MarkerLabels
 import Strata.Util.Name
+public import Strata.DL.Imperative.CFGDominators
 
 /-!
 # Cortex to Core
@@ -19,7 +20,9 @@ Each procedure body becomes a Core CFG body (`.cfg`), block for block: labels,
 commands and transfers are kept, so no control flow is rebuilt. Core can
 type-check and print the result. The evaluator behind
 `Core.Program.interpretEntries` accepts only structured bodies, and the verifier
-(`Core.verify`) accepts CFG bodies only under `--vcgen symexec`, and only without loops.
+(`Core.verify`) accepts CFG bodies only under `--vcgen symexec`, which cuts each loop at its
+header using the header's `loopInvariant` metadata. A Cortex body's loop invariants become that
+metadata on their header blocks.
 
 Core's CFG type checker puts two requirements on the Cortex CFG:
 * Every `init` sits in a block that dominates the uses of its variable and
@@ -113,11 +116,45 @@ def procedureSpec (p : Procedure) : Core.Procedure.Spec :=
     ((l : Core.CoreLabel), ({ expr := post.cond, md := post.md, attr } : Core.Procedure.Check))
   { preconditions, postconditions }
 
-/-- A Cortex CFG as a Core CFG with the same labels and transfers. -/
-private def cfgToCore (sigs : Std.HashMap String Sig) (cfg : LCFG) : Except String Core.DetCFG := do
+/-- A Cortex CFG as a Core CFG with the same labels and transfers. A block that a loop's back edge
+returns to carries its invariants as `loopInvariant` metadata, which CFG loop elimination cuts the
+loop at. An invariant on a block that is not a loop header means nothing to the cut, so it becomes
+an `assert` at the start of the block, which checks it each time control enters. A back edge
+without a source range takes the range of the invariants it maintains, which locates the goal that
+the invariants are maintained. -/
+private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInvariants) (cfg : LCFG) :
+    Except String Core.DetCFG := do
   let blocks ← cfg.blocks.mapM fun (l, b) => do
     let cmds ← b.cmds.mapM (toCoreCmd sigs)
-    return (l, ({ cmds, transfer := b.transfer } : DetBlock String Core.Command Core.Expression))
+    let md := invariants.foldl (init := b.md) fun md inv =>
+      if inv.header == l then
+        inv.invariants.foldl (init := md) fun md (_, e) =>
+          md.push { fld := .label Imperative.MetaData.loopInvariantKey, value := .expr e }
+      else md
+    return (l, ({ cmds, transfer := b.transfer, md } : DetBlock String Core.Command Core.Expression))
+  let core : Core.DetCFG := { entry := cfg.entry, blocks }
+  if invariants.isEmpty then return core
+  let dom := core.dominatorsOfIdoms core.computeIdoms
+  let reachable := core.reachableLabels
+  let misplaced := Imperative.CFG.misplacedInvariants dom reachable core
+  let backEdgeMd : Std.HashMap String (Imperative.MetaData Core.Expression) :=
+    (Imperative.CFG.backEdges dom reachable core).foldl (init := {}) fun m (h, srcs) =>
+      match (invariants.find? (·.header == h)).bind (·.mds.head?) with
+      | some md => srcs.foldl (fun m s => m.insert s md) m
+      | none => m
+  let blocks := core.blocks.map fun (l, blk) =>
+    let transfer := match backEdgeMd.get? l, blk.transfer with
+      | some md, .condGoto p lt lf old => .condGoto p lt lf (if old.isEmpty then md else old)
+      | some md, .finish old => .finish (if old.isEmpty then md else old)
+      | none, t => t
+    if misplaced.contains l then
+      let checks : List Core.Command := invariants.flatMap fun inv =>
+        if inv.header == l then
+          inv.invariants.zipIdx.map fun ((name, e), i) => .cmd (.assert name e (inv.mds.getD i .empty))
+        else []
+      (l, { blk with cmds := checks ++ blk.cmds, transfer,
+                     md := blk.md.eraseAllElems (.label Imperative.MetaData.loopInvariantKey) })
+    else (l, { blk with transfer })
   return { entry := cfg.entry, blocks }
 
 /-- A Cortex procedure as a Core procedure with a CFG body, opaque when the Cortex body is
@@ -129,7 +166,7 @@ def procedureToCore (sigs : Std.HashMap String Sig) (p : Procedure) : Except Str
     | none => pure .abstract
     | some b => do
       b.refuseHandlers "Core"
-      pure (.cfg (← cfgToCore sigs b.cfg) b.isOpaque)
+      pure (.cfg (← cfgToCore sigs b.invariants b.cfg) b.isOpaque)
   return { header, spec := procedureSpec p, body }
 
 /-- `p` with every call to a procedure named in `externals` followed by the marker
@@ -192,7 +229,8 @@ def programToCore : Program → Except String Core.Program
           decls := decls ++ [Core.Decl.func { f with axioms := [] }.toFunc .empty]
           axioms := axioms ++
             (f.axioms.zip names).map fun (ax, n) => Core.Decl.ax { name := n, e := ax } .empty
-        else decls := decls ++ [Core.Decl.recFuncBlock [f.toFunc] .empty]
+        else if f.isRecursive then decls := decls ++ [Core.Decl.recFuncBlock [f.toFunc] .empty]
+        else decls := decls ++ [Core.Decl.func f.toFunc .empty]
       | .procedure p => decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) p.md]
       if lastFunc == some i then
         decls := decls ++ axioms

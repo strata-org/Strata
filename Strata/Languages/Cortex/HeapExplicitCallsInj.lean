@@ -365,7 +365,7 @@ theorem cmds_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
 theorem lowered_blocks {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
     {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') :
     ∃ blocks, b' = Body.mk (CFG.mk b'.cfg.entry ((b'.cfg.entry, BasicBlock.mk (entryDecls Γ refIns b)
-        (.goto b.cfg.entry) .empty) :: blocks)) b.handlers b.isOpaque ∧
+        (.goto b.cfg.entry) .empty) :: blocks)) b.handlers b.isOpaque b.invariants ∧
       List.Rel₂ (fun (lb lb' : Label × LBlock) => lb'.1 = lb.1 ∧ ∃ css,
         List.Rel₂ (fun c l => lowerCmd Γ (bodyRefVars Γ refPars b) c = .ok l) lb.2.cmds css ∧
         lb'.2 = { lb.2 with cmds := css.flatten }) b.cfg.blocks blocks := by
@@ -391,9 +391,9 @@ theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
   obtain ⟨bl₁, he₁, hr₁⟩ := lowered_blocks h₁
   obtain ⟨bl₂, he₂, hr₂⟩ := lowered_blocks h₂
   have he := he₁.symm.trans he₂
-  obtain ⟨⟨e₁, bs₁⟩, hs₁, op₁⟩ := b₁
-  obtain ⟨⟨e₂, bs₂⟩, hs₂, op₂⟩ := b₂
-  injection he with hcfg hhs hop
+  obtain ⟨⟨e₁, bs₁⟩, hs₁, op₁, iv₁⟩ := b₁
+  obtain ⟨⟨e₂, bs₂⟩, hs₂, op₂, iv₂⟩ := b₂
+  injection he with hcfg hhs hop hiv
   injection hcfg with _ hbl
   injection hbl with hhd htl
   injection hhd with _ hblk
@@ -401,8 +401,8 @@ theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
   clear hdec
   simp only [DetTransferCmd.goto_eq_condGoto] at htr
   injection htr with _ he'
-  simp only at he' hhs hop htl
-  subst he' hhs hop htl
+  simp only at he' hhs hop hiv htl
+  subst he' hhs hop hiv htl
   simp only [Body.mk.injEq, CFG.mk.injEq, true_and, and_true]
   clear he₁ he₂ h₁ h₂
   simp only at hr₁ hr₂ o₁ o₂

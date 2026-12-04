@@ -9,14 +9,15 @@ public import Strata.Init
 public import Std.Data.HashMap.Basic
 import Std.Data.HashMap.Lemmas
 
-/-! # Properties of `Std.HashMap` over string keys
+/-! # Properties of `Std.HashMap`
 
 Lookups after building a map from a list and after insertions:
 * `Std.HashMap.getD_ofList_cases`: a map built from a list gives a key the fallback or the value
-  of an entry of the list for that key;
+  of an entry of the list for that key (string keys);
 * `Std.HashMap.getD_of_get?`: a map gives a key it holds its value, whatever the fallback;
+* `Std.HashMap.getD_eq_of_contains`: a key a map holds gives the same value for every fallback;
 * `Std.HashMap.isSome_get?_insertIfNew`, `Std.HashMap.isSome_get?_insert`: the keys a map holds
-  after an insertion. -/
+  after an insertion (string keys). -/
 
 public section
 
@@ -46,7 +47,8 @@ theorem Std.HashMap.getD_ofList_cases {β : Type} (L : List (String × β)) (k :
   exact key L ∅ (fun _ h => h) (.inl (by simp))
 
 /-- A map gives a key it holds its value, whatever the fallback. -/
-theorem Std.HashMap.getD_of_get? {β : Type} {m : Std.HashMap String β} {k : String} {v d : β}
+theorem Std.HashMap.getD_of_get? {α β : Type} [BEq α] [Hashable α] [EquivBEq α]
+    [LawfulHashable α] {m : Std.HashMap α β} {k : α} {v d : β}
     (h : m.get? k = some v) : m.getD k d = v := by
   rw [Std.HashMap.getD_eq_getD_getElem?, ← Std.HashMap.get?_eq_getElem?, h]
   rfl
@@ -63,5 +65,13 @@ theorem Std.HashMap.isSome_get?_insert {β : Type} {m : Std.HashMap String β} {
   simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.isSome_getElem?_eq_contains,
     Std.HashMap.contains_insert] at h ⊢
   simp [h]
+
+/-- A key a map holds has one value, whatever the fallback. -/
+theorem Std.HashMap.getD_eq_of_contains {α β : Type} [BEq α] [Hashable α] [EquivBEq α]
+    [LawfulHashable α] {m : Std.HashMap α β} {k : α} {d d' : β}
+    (h : m.contains k = Bool.true) : m.getD k d = m.getD k d' := by
+  rw [Std.HashMap.contains_eq_isSome_getElem?, ← Std.HashMap.get?_eq_getElem?] at h
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+  rw [Std.HashMap.getD_of_get? hv, Std.HashMap.getD_of_get? hv]
 
 end -- public section

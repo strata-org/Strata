@@ -12,16 +12,18 @@ import StrataTest.Languages.Core.Tests.WPTestUtils
 /-! # Verdicts of `--vcgen wp` on branches that are never taken
 
 Under `--vcgen wp` the obligations of a branch whose condition is `false` are reported, on a path
-assuming `false`, as symbolic evaluation reports them; the code after an `exit` is not run, and
-its obligations are not reported, in both modes; a variable assigned before an exit keeps, at
-the exit's target, the value it had at the exit; a postcondition on variables assigned
-literals, an assertion after an exit on a variable assigned a literal, and an assertion on a
-user-defined function with a concrete evaluator applied to a literal are closed without a solver
-in both modes; an assertion on the application of a local function fails in both modes; and the
-obligations of nested local functions that apply the previous one twice, and of applications of a
-local function nested in one expression, stay small. An assertion on a map that a call may havoc
-in both branches of an `if`, assumed in one of them, is unknown in both modes when the callee has
-a body, and refuted in both modes when it is abstract. -/
+assuming `false`, as symbolic evaluation reports them. The code after an `exit` is not run;
+symbolic evaluation reports its obligations as dead (on a path assuming `false`), and under
+`--vcgen wp`, which gives them no result, they are reported the same way after the others. A
+variable assigned before an exit keeps, at the exit's target, the value it had at the exit; a
+postcondition on variables assigned literals, an assertion after an exit on a variable assigned a
+literal, and an assertion on a user-defined function with a concrete evaluator applied to a
+literal are closed without a solver in both modes; an assertion on the application of a local
+function fails in both modes; and the obligations of nested local functions that apply the
+previous one twice, and of applications of a local function nested in one expression, stay small.
+An assertion on a map that a call may havoc in both branches of an `if`, assumed in one of them,
+is unknown in both modes when the callee has a body, and refuted in both modes when it is
+abstract. -/
 
 namespace Strata.WPVerdictTest
 
@@ -213,8 +215,8 @@ wp: unreachable_cover1 uncovered, unreachable_cover2 uncovered, unreachable_asse
 #eval printModesVerdicts falseBranchPgm
 
 /--
-info: symbolic: a1 proved, a3 proved, a4 proved, a6 proved, a7 proved
-wp: a1 proved, a3 proved, a4 proved, a6 proved, a7 proved
+info: symbolic: a1 proved, a2 proved, a3 proved, a4 proved, a5 proved, a6 proved, a7 proved
+wp: a1 proved, a3 proved, a4 proved, a6 proved, a7 proved, a2 proved, a5 proved
 -/
 #guard_msgs in
 #eval printModesVerdicts exitPgm
@@ -377,10 +379,13 @@ procedure DeadAfterExit()
 #end
 
 -- No solver is available: under `--vcgen wp` the SSA phase records `x := 1` and evaluates
--- `int.gt(1, 0)` by the concrete evaluator of `Int.Gt`.
+-- `int.gt(1, 0)` by the concrete evaluator of `Int.Gt`. Both modes also report `p`,
+-- after the exit, as proved.
 /--
-info: symbolic q: proved
+info: symbolic p: proved
+symbolic q: proved
 wp q: proved
+wp p: proved
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -555,8 +560,8 @@ procedure AfterOuter()
 #end
 
 /--
-info: symbolic: exitInner proved, afterOuter proved
-wp: exitInner proved, afterOuter proved
+info: symbolic: base proved, initBase proved, noAssign proved, exitInner proved, afterOuter proved
+wp: exitInner proved, afterOuter proved, base proved, initBase proved, noAssign proved
 -/
 #guard_msgs in
 #eval printModesVerdicts exitPastLocalPgm

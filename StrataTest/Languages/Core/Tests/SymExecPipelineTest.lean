@@ -63,6 +63,116 @@ private def runPhases (prog : Core.Program) (phases : List Core.PipelinePhase) :
     Except String Core.Program :=
   (runPhasesStats prog phases).map (·.1)
 
+/-! ## Counterexamples in the program's variables -/
+
+/-- A discharge that refutes every obligation with a model giving the requested variables 7, 8,
+    9, ... in the order they are requested, so each variable's value tells which symbol it
+    was read from. -/
+private def allSeven : Core.MkDischargeFn := fun _ _ _ vars _ _ _ _ _ =>
+  fun _ _ _ _ _ _ _ =>
+    let model := vars.mapIdx fun i (v, _) => (v, Strata.SMT.Term.prim (.int (7 + i)))
+    pure (.ok (.unknown, .sat model, Strata.SMT.EncoderState.init))
+
+/-- Each result of verifying `pgm` under `mode` with the discharge `allSeven`, its model
+    included. -/
+private def modelsIn (pgm : StrataDDM.Program) (mode : Core.MergeMode) : IO Unit := do
+  match ← (Strata.Core.verifyProgram (parse pgm)
+      { symOpts mode with solver := "not-a-local-solver", verbose := .models }
+      (mkDischarge := allSeven)).toBaseIO with
+  | .ok results => for r in results do IO.println (toString (Std.format r))
+  | .error e => IO.println s!"error: {e}"
+
+/-- A formal, a havocked local and an assigned output at a failing check. -/
+private def namedModelPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var b : int;
+  r := int.add(x, 1);
+  assert [a]: int.gt(int.add(b, r), 100);
+};
+#end
+
+-- The model names each variable whose value at the check is a symbol the model gives (`x`, `b`);
+-- the output `r`, whose value is computed, is left out.
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+(b, 7) (x, 8)
+-/
+#guard_msgs in
+#eval modelsIn namedModelPgm .never
+/-- `b` is havocked on one branch and assigned on the other. -/
+private def joinedModelPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  var b : int;
+  if (int.gt(x, 0)) { havoc b; } else { b := 0; }
+  assert [a]: int.gt(b, 100);
+};
+#end
+
+-- Per path, the two paths' results for `a` are one result, with the then-path's model, where
+-- `b` is its havoc's symbol. Merged, `b` is the symbol of its join, which the program defines
+-- and the model does not give, so `b` is left out; the havoc's symbol, which no variable holds
+-- at the check, follows under its own name.
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+(b, 7) (x, 8)
+-/
+#guard_msgs in
+#eval modelsIn joinedModelPgm .never
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+(x, 7) ($__sym0_b_3, 8)
+-/
+#guard_msgs in
+#eval modelsIn joinedModelPgm .always
+
+/-- `b` is havocked, read, then assigned; `z` is never read. -/
+private def unmappedModelPgm :=
+#strata
+program Core;
+procedure P(out r : int) {
+  var z : int;
+  var b : int;
+  havoc b;
+  r := int.add(b, 1);
+  b := 5;
+  assert [a]: int.gt(r, 100);
+};
+#end
+
+-- At the check only `z`'s value is a symbol, and the model does not give it; `b`'s havoc
+-- symbol, which no variable holds at the check, is shown under its own name.
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+($__sym0_b_3, 7)
+-/
+#guard_msgs in
+#eval modelsIn unmappedModelPgm .never
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+($__sym0_b_3, 7)
+-/
+#guard_msgs in
+#eval modelsIn unmappedModelPgm .always
+
 /-! ## End to end -/
 
 /-- The phases the default order of `mode` runs after nondeterminism elimination. -/
@@ -151,12 +261,12 @@ procedure P(x : int, out r : int) {
 };
 #end
 
--- No path reaches either check: `--vcgen symexec` gives each a result, unreachable, which fails the
--- cover. The symbolic evaluator gives neither a result.
+-- No path reaches either check: `--vcgen symexec` and the default pipeline each give it a
+-- result, unreachable, which fails the cover.
 /-- info: "sk: ✅ pass\nskc: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines (parse exitSkipsPgm) (symOpts .never)
-/-- info: "" -/
+/-- info: "sk: ✅ pass\nskc: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines (parse exitSkipsPgm) Core.VerifyOptions.quiet
 
@@ -563,11 +673,12 @@ private def twoAsserts : Core.Program :=
   { decls := [rproc "P1" [Statement.assert "a" (rgt (rv "x") (rint 0)) #[]],
               rproc "P2" [Statement.assert "a" (rgt (rv "x") (rv "x")) #[]]] }
 
--- Both asserts fail, each with a result of its own.
-/-- info: "a: ❌ fail\na: ❌ fail" -/
+-- Both asserts fail. They are written with the same label and metadata, so one id names both:
+-- their results are one line, which fails when either fails.
+/-- info: "a: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines twoAsserts Core.VerifyOptions.quiet
-/-- info: "a: ❌ fail\na: ❌ fail" -/
+/-- info: "a: ❌ fail" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines twoAsserts (symOpts .never)
 
@@ -588,6 +699,21 @@ private def oneRangelessCover : Core.Program :=
 /-- info: "c: ✅ pass" -/
 #guard_msgs in
 #eval SymExecTestSupport.verifyLines oneRangelessCover Core.VerifyOptions.quiet
+
+open _root_.Core Lambda Imperative in
+/-- `P(x) { r := x; while (r < 3) invariant r <= 3 { r := r + 1 } }`, built as a syntax tree, so
+    the invariant has no source range. Its entry and maintenance checks are one line. -/
+private def rangelessInvariant : Core.Program :=
+  { decls := [rproc "P" [Statement.set ⟨"r", ()⟩ (rint 0) #[],
+                         .loop (.det (rlt (rv "r") (rint 3))) none
+                           [("", .app testLoc (.app testLoc intLeOp (rv "r")) (rint 3))]
+                           [Statement.set ⟨"r", ()⟩
+                              (.app testLoc (.app testLoc intAddOp (rv "r")) (rint 1)) #[]] #[]]] }
+
+-- One line for the invariant, which holds on entry and is kept by each iteration.
+/-- info: "insertLoopInvAssert_invariant_loop_0_0: ✅ pass" -/
+#guard_msgs in
+#eval SymExecTestSupport.verifyLines rangelessInvariant Core.VerifyOptions.quiet
 
 /-! ## The facts the `symExec` phase and the common subexpression elimination after it claim -/
 

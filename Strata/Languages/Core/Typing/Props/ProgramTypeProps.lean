@@ -223,7 +223,7 @@ theorem ProcBodyWellTyped.of_find? {P : Program} {C : LContext CoreLParams}
   | structured ss C' tsOut o hss =>
     obtain ⟨tsOut', hss', -⟩ := StatementsWellTyped.of_findEq hss hfind
     exact .structured ss C' tsOut' o hss'
-  | cfg c o => exact .cfg c o
+  | cfg c R Γ o hg => exact .cfg c R Γ o (hg.of_find? hfind)
   | abstract => exact .abstract
 
 /-- A well-typed procedure stays well typed from variable scopes with the same lookups. -/

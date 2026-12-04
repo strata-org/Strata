@@ -12,6 +12,7 @@ import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.LExprDenoteEvalProps
 import Strata.DL.Lambda.LTyUnifyProps
+import Strata.DL.Lambda.LTyProps
 import all Strata.DL.Lambda.LExprWF
 import all Strata.Languages.Core.Statement
 import all Strata.DL.Imperative.Stmt
@@ -33,7 +34,21 @@ Key theorems: `Statements.calledProcedureNames_cons`, `Statement.calledProcedure
 combines two properties of every declared type; `Statement.AllDeclTys.of_mem_initTypes` carries
 a property of every declared type to the list `initTypes`. `Statement.AllDeclTys.of_stmtCollect`
 derives a property of every declared type from a property of everything a collector gathers from
-the declared types and call type arguments. -/
+the declared types and call type arguments.
+
+Def-use and annotation checks of command lists: `Statement.defUseWellFormed_check` (an
+assertion or assumption), `Statements.defUseWellFormed_inits` (a list of `init`s),
+`Statements.defUseWellFormed_noDefs` and `Statements.fvarTypesWellAnnotated_noDefs` (commands
+defining nothing), and `Statements.extendTyping_inits` (the typing after a list of `init`s).
+
+The commands of a statement at any depth (`stmtCmds`, `stmtsCmds`) have per-constructor
+equations (`stmtsCmds_cons`, `stmtCmds_ite`, ...), and what a command of a list reads or writes,
+the list reads or writes (`mem_vars_of_mem_stmtsCmds`), and what a statement or list defines at
+any depth is what its commands define (`Statement.definedVars_eq_flatMap_stmtCmds`,
+`Statements.definedVars_eq_flatMap_stmtsCmds`). The type arguments of a call of a ground body
+are determined (`Statements.Ground.undetermined`), and the typed definitions of a statement
+whose `init`s declare their variables at their types under a monotype typing are typed by it
+(`Statement.typedDefinedVars_uniform`). -/
 
 namespace Core
 
@@ -291,6 +306,13 @@ theorem CallArg.getInputExprs_replaceInArgs_getElem? :
 theorem mapStmtTys_cmd (f : LMonoTy → LMonoTy) (c : Command) :
     mapStmtTys f (.cmd c) = .cmd (mapCmdTys f c) := by
   simp only [mapStmtTys, Stmt.mapExpr]
+
+/-- Mapping type annotations over a command maps them over its expressions and its declared
+    type (`mapCmdWith`). -/
+theorem mapCmdTys_eq_mapCmdWith (f : LMonoTy → LMonoTy) :
+    mapCmdTys f = mapCmdWith (mapExprTys f) f := by
+  funext c
+  simp only [mapCmdTys]
 
 /-- Mapping type annotations over an `init` command maps its type and its initializer. -/
 theorem mapCmdTys_init (f : LMonoTy → LMonoTy) (x : Expression.Ident) (ty : LTy)
@@ -986,6 +1008,11 @@ theorem Command.definedVars_mapCmdTys (f : LMonoTy → LMonoTy) (c : Command) :
     Command.definedVars (mapCmdTys f c) = Command.definedVars c :=
   Command.definedVars_mapCmdWith _ _ c
 
+/-- Rewriting command type annotations preserves the procedure names the command calls. -/
+theorem CmdExt.calledProcedureNames_mapCmdTys (f : LMonoTy → LMonoTy) (c : Command) :
+    CmdExt.calledProcedureNames (mapCmdTys f c) = CmdExt.calledProcedureNames c :=
+  CmdExt.calledProcedureNames_mapCmdWith _ _ c
+
 /-- Rewriting statement-list type annotations preserves the called procedure names. -/
 theorem mapStmtsTys_calledProcedureNames (f : LMonoTy → LMonoTy) (ss : List Statement) :
     Statements.calledProcedureNames (mapStmtsTys f ss) = Statements.calledProcedureNames ss :=
@@ -1000,6 +1027,11 @@ theorem mapStmtsTys_modifiedVars (f : LMonoTy → LMonoTy) (ss : List Statement)
 theorem mapStmtsTys_definedVars (f : LMonoTy → LMonoTy) (ss : List Statement) :
     ∀ b, Block.definedVars (mapStmtsTys f ss) b = Block.definedVars ss b :=
   Block.definedVars_mapExpr_mapCmdWith _ _ ss
+
+/-- Rewriting statement-list type annotations preserves the `exit` targets. -/
+theorem mapStmtsTys_labels (f : LMonoTy → LMonoTy) (ss : List Statement) :
+    Block.labels (mapStmtsTys f ss) = Block.labels ss :=
+  Block.labels_mapExpr _ _ ss
 
 /-- Mapping a function that fixes every type over the type arguments of a call changes nothing. -/
 private theorem mapTyArgs_fix (f : LMonoTy → LMonoTy) (hf : ∀ t, f t = t)
@@ -1221,6 +1253,388 @@ theorem Statements.AllDeclTys.of_stmtCollect
 end
 
 end DeclTysOfCollect
+
+/-- The variables the commands `cs`, as statements, define. -/
+theorem Block.definedVars_map_cmd :
+    ∀ cs : List Command, Block.definedVars (P := Expression) (cs.map .cmd) false =
+      cs.flatMap CmdExt.definedVars
+  | [] => rfl
+  | c :: cs => by
+    rw [List.map_cons, Block.definedVars, Block.definedVars_map_cmd cs, List.flatMap_cons]
+    cases c <;> rfl
+
+/-- A list of commands defines the same variables whether or not scoped definitions are
+    excluded. -/
+theorem Block.definedVars_map_cmd_flag (cs : List Command) (b : Bool) :
+    Block.definedVars (P := Expression) (cs.map .cmd) b =
+      Block.definedVars (P := Expression) (cs.map .cmd) false := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => simp only [List.map_cons, Block.definedVars, ih]; rfl
+
+/-- The name an `init` of a list declares is among the list's definitions. -/
+theorem Block.mem_definedVars_map_cmd_of_init {cs : List Command} {t : Expression.Ident}
+    {ty : Expression.Ty} {e : ExprOrNondet Expression} {md : Imperative.MetaData Expression}
+    (h : CmdExt.cmd (Cmd.init t ty e md) ∈ cs) (b : Bool) :
+    t ∈ Block.definedVars (P := Expression) (cs.map .cmd) b := by
+  rw [Block.definedVars_map_cmd_flag, Block.definedVars_map_cmd]
+  exact List.mem_flatMap.2 ⟨_, h, by simp [CmdExt.definedVars, Cmd.definedVars]⟩
+
+/-- A type a list of commands declares is the type of one of its `init`s. -/
+theorem Block.mem_initTypes_map_cmd {ty : Expression.Ty} :
+    ∀ {cs : List Command},
+      ty ∈ Block.initTypes (P := Expression) (C := Command) (cs.map .cmd) →
+      ∃ t e md, CmdExt.cmd (Cmd.init t ty e md) ∈ cs
+  | [], h => by simp [Block.initTypes] at h
+  | c :: cs, h => by
+    simp only [List.map_cons, Block.initTypes, Stmt.initTypes, List.mem_append] at h
+    rcases h with h | h
+    · cases c with
+      | cmd c =>
+        cases c with
+        | init t ty' e md =>
+          simp only [HasInitTypesImp.initTypes, CmdExt.initTypes, Cmd.initTypes, List.mem_cons,
+            List.not_mem_nil, or_false] at h
+          subst h
+          exact ⟨t, e, md, List.mem_cons_self ..⟩
+        | _ => simp [HasInitTypesImp.initTypes, CmdExt.initTypes, Cmd.initTypes] at h
+      | call => simp [HasInitTypesImp.initTypes, CmdExt.initTypes] at h
+    · obtain ⟨t, e, md, hm⟩ := Block.mem_initTypes_map_cmd h
+      exact ⟨t, e, md, List.mem_cons_of_mem _ hm⟩
+
+/-- The names a statement defines in its scope are those it gives typed definitions. -/
+theorem Stmt.definedVars_true_eq_typed (s : Statement) :
+    Stmt.definedVars (P := Expression) s Bool.true =
+      (Stmt.typedDefinedVars (P := Expression) (C := Command) s).map Prod.fst := by
+  match s with
+  | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..))
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.call ..) =>
+    simp [Stmt.definedVars, Stmt.typedDefinedVars, HasVarsImp.definedVars,
+      HasTypedVarsImp.typedDefinedVars, CmdExt.definedVars, CmdExt.typedDefinedVars,
+      Cmd.definedVars, Cmd.typedDefinedVars]
+  | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+    simp [Stmt.definedVars, Stmt.typedDefinedVars]
+
+/-- An assertion or assumption reading defined names and referring to declared operators is
+    def-use well formed. -/
+theorem Statement.defUseWellFormed_check {D df : Expression.Ident → Bool} {e : Expression.Expr}
+    (hr : ∀ x ∈ HasFvars.getFvars (P := Expression) e, D x = Bool.true)
+    (ho : ∀ o ∈ HasOps.getOps (P := Expression) e, df o = Bool.true) (l : String)
+    (md : Imperative.MetaData Expression) :
+    Stmt.defUseWellFormed D df (.cmd (CmdExt.cmd (Cmd.assert l e md)) : Statement) = Bool.true ∧
+    Stmt.defUseWellFormed D df (.cmd (CmdExt.cmd (Cmd.assume l e md)) : Statement) =
+      Bool.true := by
+  simp only [Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
+    HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars, HasVarsImp.definedVars,
+    CmdExt.definedVars, Cmd.definedVars, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps,
+    List.all_nil, Bool.and_true, Bool.and_eq_true, List.all_eq_true]
+  exact ⟨⟨hr, ho⟩, ⟨hr, ho⟩⟩
+
+/-- A list of `init`s of distinct names, none defined, each reading defined names and referring
+    to declared operators, is def-use well formed. -/
+theorem Statements.defUseWellFormed_inits {df : Expression.Ident → Bool} :
+    ∀ (inits : List Command) (D : Expression.Ident → Bool),
+      (∀ c ∈ inits, ∃ t ty e md, c = .cmd (.init t ty (.det e) md) ∧
+        (∀ x ∈ HasFvars.getFvars (P := Expression) e, D x = Bool.true) ∧
+        (∀ o ∈ HasOps.getOps (P := Expression) e, df o = Bool.true)) →
+      (Block.definedVars (P := Expression) (inits.map .cmd) Bool.false).Nodup →
+      (∀ x ∈ Block.definedVars (P := Expression) (inits.map .cmd) Bool.false,
+        D x = Bool.false) →
+      Block.defUseWellFormed D df (inits.map .cmd) = Bool.true
+  | [], _, _, _, _ => rfl
+  | c :: cs, D, hI, hnd, hfr => by
+    obtain ⟨t, ty, e, md, rfl, hr, ho⟩ := hI c (List.mem_cons_self ..)
+    have hdef : Block.definedVars (P := Expression)
+        ((CmdExt.cmd (Cmd.init t ty (.det e) md) :: cs).map Stmt.cmd) Bool.false =
+        t :: Block.definedVars (P := Expression) (cs.map .cmd) Bool.false := rfl
+    rw [hdef, List.nodup_cons] at hnd
+    simp only [List.map_cons, Block.defUseWellFormed, Bool.and_eq_true]
+    refine ⟨?_, Statements.defUseWellFormed_inits cs _ (fun c hc => ?_) hnd.2 (fun x hx => ?_)⟩
+    · have ht := hfr t (by rw [hdef]; exact List.mem_cons_self ..)
+      simp only [Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
+        ExprOrNondet.getVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
+        List.all_nil, Bool.and_true, HasVarsImp.definedVars, CmdExt.definedVars,
+        Cmd.definedVars, Bool.not_eq_true, Bool.decide_eq_false, List.all_cons, ht,
+        Bool.not_false, Bool.and_self, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps,
+        Bool.and_eq_true, List.all_eq_true]
+      exact ⟨fun x hx => hr x hx, fun o hob => ho o hob⟩
+    · obtain ⟨t', ty', e', md', rfl, hr', ho'⟩ := hI c (List.mem_cons_of_mem _ hc)
+      exact ⟨t', ty', e', md', rfl, fun x hx => by simp [hr' x hx], ho'⟩
+    · have hne : x ≠ t := fun h => hnd.1 (h ▸ hx)
+      simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hne,
+        hfr x (by rw [hdef]; exact List.mem_cons_of_mem _ hx)]
+
+/-- A list of commands that define nothing, each def-use well formed, is def-use well
+    formed. -/
+theorem Statements.defUseWellFormed_noDefs {df : Expression.Ident → Bool}
+    {D : Expression.Ident → Bool} :
+    ∀ (cs : List Command), (∀ c ∈ cs, CmdExt.definedVars c = [] ∧
+      Stmt.defUseWellFormed D df (.cmd c) = Bool.true) →
+      Block.defUseWellFormed D df (cs.map .cmd) = Bool.true
+  | [], _ => rfl
+  | c :: cs, h => by
+    obtain ⟨hd, hc⟩ := h c (List.mem_cons_self ..)
+    simp only [List.map_cons, Block.defUseWellFormed, Bool.and_eq_true]
+    have hD : (fun n => D n || decide (n ∈ Stmt.definedVars (P := Expression)
+        (Stmt.cmd c : Statement) Bool.true)) = D := by
+      funext n
+      simp [Stmt.definedVars, HasVarsImp.definedVars, hd]
+    rw [hD]
+    exact ⟨hc, Statements.defUseWellFormed_noDefs cs fun c' hc' =>
+      h c' (List.mem_cons_of_mem _ hc')⟩
+
+/-- A list of commands that define nothing, each annotated as `Γ` types its names, is
+    annotated as `Γ` types them. -/
+theorem Statements.fvarTypesWellAnnotated_noDefs {Γ : VarTyping Expression} :
+    ∀ (cs : List Command), (∀ c ∈ cs, CmdExt.typedDefinedVars c = [] ∧
+      Γ.annotates (HasTypedVarsImp.typedReadVars (P := Expression) c)) →
+      Block.fvarTypesWellAnnotated Γ (cs.map .cmd)
+  | [], _ => trivial
+  | c :: cs, h => by
+    obtain ⟨hd, hc⟩ := h c (List.mem_cons_self ..)
+    refine ⟨hc, ?_⟩
+    have hΓ : Γ.extend (Stmt.typedDefinedVars (P := Expression) (C := Command) (.cmd c)) = Γ := by
+      funext y
+      simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, hd, VarTyping.extend]
+    rw [hΓ]
+    exact Statements.fvarTypesWellAnnotated_noDefs cs fun c' hc' =>
+      h c' (List.mem_cons_of_mem _ hc')
+
+/-- After a list of `init`s of distinct names, a name one of them declares has its declared
+    type. -/
+theorem Statements.extendTyping_inits :
+    ∀ (inits : List Command) (Γ : VarTyping Expression),
+      (∀ c ∈ inits, ∃ t ty e md, c = .cmd (.init t ty e md)) →
+      (Block.definedVars (P := Expression) (inits.map .cmd) Bool.false).Nodup →
+      ∀ t ty e md, CmdExt.cmd (Cmd.init t ty e md) ∈ inits →
+        Block.extendTyping Γ (inits.map .cmd) t = some ty
+  | [], _, _, _, _, _, _, _, h => by simp at h
+  | c :: cs, Γ, hI, hnd, t, ty, e, md, hmem => by
+    obtain ⟨t0, ty0, e0, md0, rfl⟩ := hI c (List.mem_cons_self ..)
+    have hdef : Block.definedVars (P := Expression)
+        ((CmdExt.cmd (Cmd.init t0 ty0 e0 md0) :: cs).map Stmt.cmd) Bool.false =
+        t0 :: Block.definedVars (P := Expression) (cs.map .cmd) Bool.false := rfl
+    rw [hdef, List.nodup_cons] at hnd
+    simp only [List.map_cons, Block.extendTyping]
+    rcases List.mem_cons.1 hmem with h | h
+    · cases h
+      rw [extendTyping_of_not_def cs _ (fun c hc => hI c (List.mem_cons_of_mem _ hc)) hnd.1]
+      simp [VarTyping.extend, Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
+        CmdExt.typedDefinedVars, Cmd.typedDefinedVars]
+    · exact Statements.extendTyping_inits cs _ (fun c hc => hI c (List.mem_cons_of_mem _ hc)) hnd.2
+        t ty e md h
+
+where
+  /-- A name no `init` of the list declares keeps its type. -/
+  extendTyping_of_not_def : ∀ (cs : List Command) (Γ : VarTyping Expression),
+      (∀ c ∈ cs, ∃ t ty e md, c = .cmd (.init t ty e md)) → ∀ {x : Expression.Ident},
+      x ∉ Block.definedVars (P := Expression) (cs.map .cmd) Bool.false →
+      Block.extendTyping Γ (cs.map .cmd) x = Γ x
+    | [], _, _, _, _ => rfl
+    | c :: cs, Γ, hI, x, hx => by
+      obtain ⟨t0, ty0, e0, md0, rfl⟩ := hI c (List.mem_cons_self ..)
+      have hdef : Block.definedVars (P := Expression)
+          ((CmdExt.cmd (Cmd.init t0 ty0 e0 md0) :: cs).map Stmt.cmd) Bool.false =
+          t0 :: Block.definedVars (P := Expression) (cs.map .cmd) Bool.false := rfl
+      rw [hdef, List.mem_cons, not_or] at hx
+      simp only [List.map_cons, Block.extendTyping]
+      rw [extendTyping_of_not_def cs _ (fun c hc => hI c (List.mem_cons_of_mem _ hc)) hx.2]
+      have : t0 ≠ x := fun h => hx.1 h.symm
+      simp [VarTyping.extend, Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
+        CmdExt.typedDefinedVars, Cmd.typedDefinedVars, this]
+
+/-! ## The commands of a statement, at any depth -/
+
+/-- The empty block has no commands. -/
+@[simp] theorem stmtsCmds_nil : stmtsCmds [] = [] := rfl
+
+/-- The commands of `s :: ss` are those of `s` followed by those of `ss`. -/
+@[simp] theorem stmtsCmds_cons (s : Statement) (ss : Statements) :
+    stmtsCmds (s :: ss) = stmtCmds s ++ stmtsCmds ss := rfl
+
+/-- The commands of `a ++ b` are those of `a` followed by those of `b`. -/
+@[simp] theorem stmtsCmds_append (a b : Statements) :
+    stmtsCmds (a ++ b) = stmtsCmds a ++ stmtsCmds b := by
+  induction a with
+  | nil => rfl
+  | cons s a ih => simp [ih]
+
+/-- The commands of a command statement are that command alone. -/
+@[simp] theorem stmtCmds_cmd (c : Command) : stmtCmds (.cmd c) = [c] := rfl
+
+/-- The commands of a block statement are the commands of its body. -/
+@[simp] theorem stmtCmds_block {l : String} {b : Statements} {md : MetaData Expression} :
+    stmtCmds (.block l b md) = stmtsCmds b := rfl
+
+/-- The commands of a conditional are those of its then-branch followed by those of its
+    else-branch. -/
+@[simp] theorem stmtCmds_ite {g : ExprOrNondet Expression} {t e : Statements}
+    {md : MetaData Expression} : stmtCmds (.ite g t e md) = stmtsCmds t ++ stmtsCmds e := rfl
+
+/-- The commands of a loop are the commands of its body. -/
+@[simp] theorem stmtCmds_loop {g : ExprOrNondet Expression} {m : Option Expression.Expr}
+    {inv : List (String × Expression.Expr)} {b : Statements} {md : MetaData Expression} :
+    stmtCmds (.loop g m inv b md) = stmtsCmds b := rfl
+
+/-- An exit statement has no commands. -/
+@[simp] theorem stmtCmds_exit {l : String} {md : MetaData Expression} :
+    stmtCmds (.exit l md) = [] := rfl
+
+/-- A type declaration has no commands. -/
+@[simp] theorem stmtCmds_typeDecl {tc : TypeConstructor} {md : MetaData Expression} :
+    stmtCmds (.typeDecl tc md) = [] := rfl
+
+/-- The commands of a list of command statements are those commands. -/
+@[simp] theorem stmtsCmds_map_cmd (cs : List Command) : stmtsCmds (cs.map .cmd) = cs := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => simp [ih]
+
+mutual
+/-- What a command of a statement reads or writes, the statement reads or writes. -/
+private theorem mem_vars_of_mem_stmtCmds : ∀ {s : Statement} {c : Command}, c ∈ stmtCmds s →
+    ∀ x ∈ Stmt.modifiedVars (P := Expression) (.cmd c) ++ Stmt.getVars (P := Expression) (.cmd c),
+      x ∈ Stmt.modifiedVars s ++ Stmt.getVars s
+  | .cmd _, _, hc, x, hx => by
+    simp only [stmtCmds_cmd, List.mem_singleton] at hc
+    subst hc
+    exact hx
+  | .block _ b _, _, hc, x, hx => by
+    have h := mem_vars_of_mem_stmtsCmds (ss := b) hc x hx
+    simpa [Stmt.modifiedVars, Stmt.getVars] using h
+  | .ite _ t e _, _, hc, x, hx => by
+    simp only [stmtCmds_ite, List.mem_append] at hc
+    simp only [Stmt.modifiedVars, Stmt.getVars, List.mem_append]
+    rcases hc with hc | hc
+    · have h := mem_vars_of_mem_stmtsCmds hc x hx
+      simp only [List.mem_append] at h
+      grind
+    · have h := mem_vars_of_mem_stmtsCmds hc x hx
+      simp only [List.mem_append] at h
+      grind
+  | .loop _ _ _ b _, _, hc, x, hx => by
+    have h := mem_vars_of_mem_stmtsCmds (ss := b) hc x hx
+    simp only [Stmt.modifiedVars, Stmt.getVars, List.mem_append] at h ⊢
+    grind
+  | .exit _ _, _, hc, _, _ => by simp at hc
+  | .typeDecl _ _, _, hc, _, _ => by simp at hc
+
+/-- What a command of a list reads or writes, the list reads or writes. -/
+theorem mem_vars_of_mem_stmtsCmds : ∀ {ss : Statements} {c : Command}, c ∈ stmtsCmds ss →
+    ∀ x ∈ Stmt.modifiedVars (P := Expression) (.cmd c) ++ Stmt.getVars (P := Expression) (.cmd c),
+      x ∈ Block.modifiedVars ss ++ Block.getVars ss
+  | [], _, hc, _, _ => by simp at hc
+  | s :: ss, _, hc, x, hx => by
+    simp only [stmtsCmds_cons, List.mem_append] at hc
+    simp only [Block.modifiedVars, Block.getVars, List.mem_append]
+    rcases hc with hc | hc
+    · have h := mem_vars_of_mem_stmtCmds hc x hx
+      simp only [List.mem_append] at h
+      grind
+    · have h := mem_vars_of_mem_stmtsCmds hc x hx
+      simp only [List.mem_append] at h
+      grind
+end
+
+mutual
+/-- A command of a statement meets the statement's `AllDeclTys p`. -/
+theorem Statement.AllDeclTys.of_mem_stmtCmds {p : LTy → Prop} :
+    ∀ {s : Statement} {c : Command}, Statement.AllDeclTys p s → c ∈ stmtCmds s →
+      Statement.AllDeclTys p (.cmd c)
+  | .cmd _, _, h, hc => by
+    simp only [stmtCmds_cmd, List.mem_singleton] at hc
+    subst hc
+    exact h
+  | .block _ b _, _, h, hc => Statements.AllDeclTys.of_mem_stmtsCmds (ss := b) h hc
+  | .ite _ t e _, _, h, hc => by
+    simp only [stmtCmds_ite, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact Statements.AllDeclTys.of_mem_stmtsCmds h.1 hc
+    · exact Statements.AllDeclTys.of_mem_stmtsCmds h.2 hc
+  | .loop _ _ _ b _, _, h, hc => Statements.AllDeclTys.of_mem_stmtsCmds (ss := b) h hc
+  | .exit _ _, _, _, hc => by simp at hc
+  | .typeDecl _ _, _, _, hc => by simp at hc
+
+/-- A command of a list of statements meets the list's `AllDeclTys p`. -/
+theorem Statements.AllDeclTys.of_mem_stmtsCmds {p : LTy → Prop} :
+    ∀ {ss : Statements} {c : Command}, Statements.AllDeclTys p ss → c ∈ stmtsCmds ss →
+      Statement.AllDeclTys p (.cmd c)
+  | [], _, _, hc => by simp at hc
+  | _ :: _, _, h, hc => by
+    simp only [stmtsCmds_cons, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact Statement.AllDeclTys.of_mem_stmtCmds h.1 hc
+    · exact Statements.AllDeclTys.of_mem_stmtsCmds h.2 hc
+end
+
+/-- The typed definitions of an `init` declaring its variable at its `TyOf` type are typed as
+    `TyOf` types them. -/
+theorem Statement.typedDefinedVars_uniform {TyOf : Expression.Ident → Option Lambda.LMonoTy}
+    {s : Statement} (hs : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c) :
+    ∀ p ∈ Stmt.typedDefinedVars (P := Expression) (C := Command) s,
+      Expression.liftTy TyOf p.1 = some p.2 := by
+  intro p hp
+  cases s with
+  | cmd c =>
+    cases c with
+    | cmd c =>
+      cases c with
+      | init x ty e md =>
+        simp only [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
+          CmdExt.typedDefinedVars, Cmd.typedDefinedVars, List.mem_singleton] at hp
+        subst hp
+        have h := hs (CmdExt.cmd (Cmd.init x ty e md)) (by simp [stmtCmds])
+        simp only [Command.InitUniform] at h
+        obtain ⟨T, rfl, hT⟩ := h
+        simp [Expression.liftTy, hT]
+      | _ =>
+        simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
+          CmdExt.typedDefinedVars, Cmd.typedDefinedVars] at hp
+    | call =>
+      simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
+        CmdExt.typedDefinedVars] at hp
+  | _ => simp [Stmt.typedDefinedVars] at hp
+
+mutual
+
+/-- The variables a statement defines at any depth are those its commands define. -/
+theorem Statement.definedVars_eq_flatMap_stmtCmds : ∀ s : Statement,
+    Stmt.definedVars s false = (stmtCmds s).flatMap CmdExt.definedVars
+  | .cmd c => by simp [Stmt.definedVars, HasVarsImp.definedVars]
+  | .block _ b _ => by simp [Stmt.definedVars, Statements.definedVars_eq_flatMap_stmtsCmds b]
+  | .ite _ t e _ => by
+    simp [Stmt.definedVars, Statements.definedVars_eq_flatMap_stmtsCmds t,
+      Statements.definedVars_eq_flatMap_stmtsCmds e]
+  | .loop _ _ _ b _ => by simp [Stmt.definedVars, Statements.definedVars_eq_flatMap_stmtsCmds b]
+  | .exit _ _ => by simp [Stmt.definedVars]
+  | .typeDecl _ _ => by simp [Stmt.definedVars]
+
+/-- The variables a list defines at any depth are those its commands define. -/
+theorem Statements.definedVars_eq_flatMap_stmtsCmds : ∀ ss : Statements,
+    Block.definedVars ss false = (stmtsCmds ss).flatMap CmdExt.definedVars
+  | [] => by simp [Block.definedVars]
+  | s :: ss => by
+    simp [Block.definedVars, Statement.definedVars_eq_flatMap_stmtCmds s,
+      Statements.definedVars_eq_flatMap_stmtsCmds ss]
+
+end
+
+/-- The type arguments of a call of a ground body are determined. -/
+theorem Statements.Ground.undetermined {ss : Statements} {n : String}
+    {tyArgs : Option (List Expression.Ty)} {args : List (CallArg Expression)}
+    {md : Imperative.MetaData Expression} (hg : Statements.Ground ss)
+    (hc : CmdExt.call n tyArgs args md ∈ stmtsCmds ss) :
+    Lambda.LTys.undetermined (tyArgs.getD []) = Bool.false := by
+  have h : ∀ tys, tyArgs = some tys → ∀ ty ∈ tys, Lambda.LTy.GroundMono ty :=
+    Statements.AllDeclTys.of_mem_stmtsCmds hg hc
+  cases tyArgs with
+  | none => rfl
+  | some tys =>
+    simp only [Lambda.LTys.undetermined, Option.getD_some, List.any_eq_false]
+    intro t ht
+    obtain ⟨τ, rfl, hτ⟩ := h tys rfl t ht
+    simp only [Lambda.LTy.toMonoType?_forAll_nil, hτ.freeVars_eq_nil, List.any_nil,
+      Bool.false_eq_true, not_false_eq_true]
 
 end
 

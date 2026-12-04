@@ -17,6 +17,11 @@ import all Strata.DL.Lambda.LExprTypeSpec
 import all Strata.DL.Lambda.LExprTProps
 import all Strata.DL.Lambda.Denote.LExprResolveAnnotated
 import all Strata.DL.Lambda.LExprWF
+import all Strata.Languages.Core.Procedure
+import Strata.Languages.Core.ProcedureProps
+import Strata.Languages.Core.ProgramProps
+import Strata.Languages.Core.StatementProps
+import Strata.Util.ListMapProps
 
 public section
 
@@ -40,6 +45,16 @@ well-formedness field `WFPreProp.noOldFvars` inspects `getFvars` of the STORED
   resolved against `envWithInputs`: it has no `old`-prefixed free var.
 * `noOldFvars_of_resolvesInOrder` — fold-level result over a whole `ResolvesInOrder`
   chain (a list of expressions resolved in sequence).
+* `WFSpecProp.pre_fvars`, `WFSpecProp.post_fvars` — what a well-formed contract reads: its
+  preconditions only formals, its postconditions only formals and `old` names of in-out
+  formals; `WFSpecProp.of_header_eq` — this depends only on the procedure's header.
+* `WFProcedureProp.oldNamesFresh` — a well-formed procedure's `old` names are fresh;
+  `WFProcedureProp.withAbstractBody`, `WFProcedureProp.mapTys` and
+  `WFProcedureProp.instantiateTypes` — dropping the body, and then mapping or instantiating the
+  types, keeps a procedure well formed.
+* `WFProgramProp.procedure` — every procedure of a well-formed program is well formed;
+  `WFProgramProp.of_procedures` — a program with distinct names whose procedures and blocks of
+  recursive functions are well formed is well formed.
 
 The chain assembled here, in detail:
 
@@ -208,6 +223,147 @@ theorem noOldFvars_of_resolvesInOrder
         (Lambda.LExpr.resolve_preserves_context e et C Env Envₘ h_head h_envwf h_ne
           h_fwf).symm.types_ne_nil h_ne
       exact ih h_env_no_old' h_envwf' h_ne' et' h_tail id h_id
+
+/-! ## What a well-formed contract reads -/
+
+/-- The free variables of the preconditions of a procedure with a well-formed contract are its
+    formals. -/
+theorem WFSpecProp.pre_fvars {p : Program} {d : Procedure} (h : WFSpecProp p d.spec d) :
+    ∀ lc ∈ d.spec.preconditions.toList,
+      ∀ x ∈ Imperative.HasFvars.getFvars (P := Expression) lc.2.expr,
+        x ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs :=
+  fun lc hlc => (List.Forall_mem_iff.1 h.wfpre lc hlc).fvarsFormals
+
+/-- The free variables of the postconditions of a procedure with a well-formed contract are its
+    formals and the `old` names of its in-out formals. -/
+theorem WFSpecProp.post_fvars {p : Program} {d : Procedure} (h : WFSpecProp p d.spec d) :
+    ∀ lc ∈ d.spec.postconditions.toList,
+      ∀ x ∈ Imperative.HasFvars.getFvars (P := Expression) lc.2.expr,
+        x ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs ∨
+          ∃ g ∈ ListMap.keys d.header.getInoutParams, x = CoreIdent.mkOld g.name :=
+  fun lc hlc => (List.Forall_mem_iff.1 h.wfpost lc hlc).fvarsFormalsOrOld
+
+/-- The well-formedness of a contract reads only the header of the procedure. -/
+theorem WFSpecProp.of_header_eq {p : Program} {s : Procedure.Spec} {d d' : Procedure}
+    (hh : d'.header = d.header) (h : WFSpecProp p s d) : WFSpecProp p s d' := by
+  obtain ⟨hpre, hpost⟩ := h
+  refine ⟨List.Forall_mem_iff.2 fun x hx => ?_, List.Forall_mem_iff.2 fun x hx => ?_⟩
+  · have h := List.Forall_mem_iff.1 hpre x hx
+    exact { noOldFvars := h.noOldFvars, fvarsFormals := hh ▸ h.fvarsFormals }
+  · have h := List.Forall_mem_iff.1 hpost x hx
+    exact { oldOnlyInout := hh ▸ h.oldOnlyInout, fvarsFormalsOrOld := hh ▸ h.fvarsFormalsOrOld }
+
+/-! ## Well-formed procedures -/
+
+/-- No formal of a well-formed procedure is the `old` name of an in-out formal. -/
+theorem WFProcedureProp.oldNamesFresh {p : Program} {d : Procedure} (h : WFProcedureProp p d) :
+    d.header.oldNamesFresh :=
+  fun g _ hg => h.ioNotOld _ hg g.name rfl
+
+/-- A well-formed procedure with its body dropped is well formed. -/
+theorem WFProcedureProp.withAbstractBody {p : Program} {d : Procedure}
+    (h : WFProcedureProp p d) : WFProcedureProp p { d with body := .abstract } where
+  wfstmts := fun _ _ h' => nomatch h'
+  wfloclnd := fun _ _ h' => nomatch h'
+  inputsNodup := h.inputsNodup
+  outputsNodup := h.outputsNodup
+  ioNotOld := h.ioNotOld
+  wfspec := WFSpecProp.of_header_eq (s := d.spec) (d := d) rfl h.wfspec
+  bodyExitsCovered := fun _ _ h' => nomatch h'
+  wfcfg := fun _ _ h' => nomatch h'
+  writesAllowed := fun _ h' => absurd h' List.not_mem_nil
+
+/-- Renaming each name of a signature to its `old` version renames its keys the same way. -/
+private theorem keys_map_mkOld (l : @Lambda.LMonoTySignature Unit) :
+    ListMap.keys (l.map fun (x, ty) => (CoreIdent.mkOld x.name, ty)) =
+      (ListMap.keys l).map fun x => CoreIdent.mkOld x.name := by
+  have h1 := ListMap.keys_eq_map_fst (α := CoreIdent) (β := Lambda.LMonoTy)
+    (l.map fun (x, ty) => (CoreIdent.mkOld x.name, ty))
+  have h2 := ListMap.keys_eq_map_fst (α := CoreIdent) (β := Lambda.LMonoTy) l
+  erw [h1, h2, List.map_map, List.map_map]
+  rfl
+
+/-- Mapping the types of a well-formed procedure without a body keeps it well formed: the names
+    of its formals and the free variables of its contract do not change. -/
+theorem WFProcedureProp.mapTys {p : Program} {d : Procedure} (h : WFProcedureProp p d)
+    (hb : d.body = .abstract) (f : Lambda.LMonoTy → Lambda.LMonoTy)
+    (ta : List Lambda.TyIdentifier) : WFProcedureProp p (d.mapTys f ta) := by
+  have hb' : (d.mapTys f ta).body = .abstract := by simp [Procedure.mapTys, hb]
+  have hin : (d.mapTys f ta).header.inputs.keys = d.header.inputs.keys :=
+    ListMap.keys_map_values _ _
+  have hout : (d.mapTys f ta).header.outputs.keys = d.header.outputs.keys :=
+    ListMap.keys_map_values _ _
+  have hio : ∀ g, g ∈ (d.mapTys f ta).header.getInoutParams.keys ↔
+      g ∈ d.header.getInoutParams.keys := fun g => by
+    rw [Procedure.Header.mem_keys_getInoutParams, Procedure.Header.mem_keys_getInoutParams, hin,
+      hout]
+  refine {
+    wfstmts := fun _ _ h' => by rw [hb'] at h'; cases h'
+    wfloclnd := fun _ _ h' => by rw [hb'] at h'; cases h'
+    inputsNodup := hin ▸ h.inputsNodup
+    outputsNodup := hout ▸ h.outputsNodup
+    ioNotOld := by rw [hin, hout]; exact h.ioNotOld
+    wfspec := ⟨List.Forall_mem_iff.2 fun lc hlc => ?_, List.Forall_mem_iff.2 fun lc hlc => ?_⟩
+    bodyExitsCovered := fun _ _ h' => by rw [hb'] at h'; cases h'
+    wfcfg := fun _ _ h' => by rw [hb'] at h'; cases h'
+    writesAllowed := fun _ h' => by rw [hb'] at h'; exact absurd h' List.not_mem_nil }
+  · simp only [Procedure.mapTys] at hlc
+    obtain ⟨lc0, hlc0, rfl⟩ := List.mem_map.1 hlc
+    have h0 := List.Forall_mem_iff.1 h.wfspec.wfpre lc0 hlc0
+    refine { noOldFvars := fun id hid => ?_, fvarsFormals := fun id hid => ?_ } <;>
+      simp only [getFvars_mapExprTys] at hid
+    · exact h0.noOldFvars id hid
+    · rw [hin, hout]; exact h0.fvarsFormals id hid
+  · simp only [Procedure.mapTys] at hlc
+    obtain ⟨lc0, hlc0, rfl⟩ := List.mem_map.1 hlc
+    have h0 := List.Forall_mem_iff.1 h.wfspec.wfpost lc0 hlc0
+    refine { oldOnlyInout := fun id hid hold => ?_, fvarsFormalsOrOld := fun id hid => ?_ } <;>
+      simp only [getFvars_mapExprTys] at hid
+    · have h1 := h0.oldOnlyInout id hid hold
+      rw [keys_map_mkOld, List.mem_map] at h1 ⊢
+      obtain ⟨g, hg, rfl⟩ := h1
+      exact ⟨g, (hio g).2 hg, rfl⟩
+    · rcases h0.fvarsFormalsOrOld id hid with h1 | ⟨g, hg, rfl⟩
+      · rw [hin, hout]; exact .inl h1
+      · exact .inr ⟨g, (hio g).2 hg, rfl⟩
+
+/-- An instance of a well-formed procedure without a body is well formed. -/
+theorem WFProcedureProp.instantiateTypes {p : Program} {d q : Procedure}
+    {tys : List Expression.Ty} (h : WFProcedureProp p d) (hb : d.body = .abstract)
+    (hi : d.instantiateTypes tys = some q) : WFProcedureProp p q := by
+  unfold Procedure.instantiateTypes at hi
+  split at hi
+  · split at hi
+    · cases hi; exact h
+    · cases hi
+  split at hi
+  · cases hi
+  split at hi
+  · cases hi
+  obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 hi
+  exact h.mapTys hb _ _
+
+/-! ## Well-formed programs -/
+
+/-- Every procedure of a well-formed program is well formed. -/
+theorem WFProgramProp.procedure {p : Program} (h : WFProgramProp p) {x : Expression.Ident}
+    {proc : Procedure} (hf : Program.Procedure.find? p x = some proc) :
+    WFProcedureProp p proc := by
+  obtain ⟨md, hmem, -⟩ := Program.Procedure.find?_mem_decls p x proc hf
+  exact List.Forall_mem_iff.1 h.wfdecls _ hmem
+
+/-- A program is well formed when its names are distinct and its procedures and blocks of
+    recursive functions are well formed; its other declarations are well formed by
+    definition. -/
+theorem WFProgramProp.of_procedures {p : Program} (hn : p.getNames.Nodup)
+    (hproc : ∀ d md, Decl.proc d md ∈ p.decls → WFProcedureProp p d)
+    (hrec : ∀ fs md, Decl.recFuncBlock fs md ∈ p.decls → WFRecFuncBlockProp p fs) :
+    WFProgramProp p :=
+  ⟨hn, List.Forall_mem_iff.2 fun d hd => by
+    cases d with
+    | proc d md => exact hproc d md hd
+    | recFuncBlock fs md => exact hrec fs md hd
+    | _ => exact ⟨⟩⟩
 
 end WF
 end Core

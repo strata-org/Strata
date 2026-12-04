@@ -1138,6 +1138,89 @@ info: error: [P] Parameter old g: a name starting with "old " denotes the initia
 #guard_msgs in
 #eval Std.format (Core.typeCheck .default procOldInputPgm)
 
+-- An in-out parameter whose output type differs from its input type is rejected.
+private def procInoutRetypedProc : Procedure :=
+  { header := { name := "P", typeArgs := [], inputs := [("x", .int)],
+                outputs := [("x", .bool)] },
+    spec := { preconditions := [], postconditions := [] },
+    body := .structured [] false }
+
+/--
+info: error: Procedure 'P': in-out parameter 'x' has type int as an input and type bool as an output
+-/
+#guard_msgs in
+#eval match Procedure.typeCheck { LContext.default with functions := Core.Factory } TEnv.default
+    Program.init procInoutRetypedProc .empty with
+  | .ok _ => f!"ok"
+  | .error e => f!"error: {e}"
+
+-- A program declaring such a procedure is rejected.
+/--
+info: error: Procedure 'P': in-out parameter 'x' has type int as an input and type bool as an output
+-/
+#guard_msgs in
+#eval Std.format (Core.typeCheck .default { decls := [.proc procInoutRetypedProc .empty] })
+
+-- In Core syntax, an in-out parameter with two types is written as an input and an output of
+-- the same name; it is rejected whichever of the two comes first.
+open Strata in
+private def procInoutRetypedInFirstPgm :=
+#strata
+program Core;
+procedure P(x : int, out x : bool) { };
+#end
+
+/--
+info: error: Procedure 'P': in-out parameter 'x' has type int as an input and type bool as an output
+-/
+#guard_msgs in
+#eval Std.format (Core.typeCheck .default (translate procInoutRetypedInFirstPgm))
+
+open Strata in
+private def procInoutRetypedOutFirstPgm :=
+#strata
+program Core;
+procedure P(out x : bool, x : int)
+spec {
+  ensures int.gt(x, 0);
+}
+{
+  assume int.gt(x, 0);
+};
+#end
+
+/--
+info: error: Procedure 'P': in-out parameter 'x' has type int as an input and type bool as an output
+-/
+#guard_msgs in
+#eval Std.format (Core.typeCheck .default (translate procInoutRetypedOutFirstPgm))
+
+-- The input and output types of an in-out parameter are compared after alias resolution:
+-- with `type MyInt := int`, an in-out parameter of input type `MyInt` and output type `int` is
+-- accepted.
+open Strata in
+private def procInoutAliasPgm :=
+#strata
+program Core;
+type MyInt := int;
+procedure P(x : MyInt, out x : int)
+spec {
+  ensures x == old x;
+}
+{ };
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: ok
+-/
+#guard_msgs in
+#eval match Core.typeCheck .default (translate procInoutAliasPgm) with
+  | .ok _ => f!"ok"
+  | .error e => f!"error: {e}"
+
 -- A procedure name with the generated-variable prefix `$__ty` is accepted.
 private def procReservedNamePgm : Program :=
   { decls := [

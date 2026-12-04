@@ -223,9 +223,20 @@ def Env.popScope (E : Env) : Env :=
 def Env.factory (E : Env) : (@Lambda.Factory CoreLParams) :=
   E.exprEnv.config.factory
 
-def Env.addFactory (E : Env) (f : (@Lambda.Factory CoreLParams)) : Except Message Env := do
-  let exprEnv ← E.exprEnv.addFactory f
+/-- Update `E.exprEnv` with `f`, taking it out of `E` first, so that `f` holds the only
+    reference and updates it in place. While `E` still holds it, every update would copy the
+    factory. -/
+@[inline] def Env.updateExprEnvM (E : Env)
+    (f : Lambda.LState ⟨ExpressionMetadata, Unit⟩ →
+      Except Message (Lambda.LState ⟨ExpressionMetadata, Unit⟩)) :
+    Except Message Env := do
+  let exprEnv := E.exprEnv
+  let E := { E with exprEnv := {} }
+  let exprEnv ← f exprEnv
   .ok { E with exprEnv := exprEnv }
+
+def Env.addFactory (E : Env) (f : (@Lambda.Factory CoreLParams)) : Except Message Env :=
+  E.updateExprEnvM (·.addFactory f)
 
 /-- Validate that all `@[cases]` parameters in a recursive function block
     reference known datatypes. This is checked at evaluation time because
@@ -259,8 +270,7 @@ def Env.addFactoryFunc (E : Env) (func : (Lambda.LFunc CoreLParams)) : Except Me
   -- function (those it adds to the factory), so a copy mark on it, which only a program built
   -- through the API could carry, is dropped: the encoder reads it from its own declaration.
   let func := { func with attr := Strata.DL.Util.FuncAttr.withoutMonoCopyOf func.attr }
-  let exprEnv ← E.exprEnv.addFactoryFunc func
-  .ok { E with exprEnv := exprEnv }
+  E.updateExprEnvM (·.addFactoryFunc func)
 
 def Env.insertInContext (xt : (Lambda.IdentT Lambda.LMonoTy Unit)) (e : Expression.Expr) (E : Env) : Env :=
   { E with exprEnv.state := E.exprEnv.state.insert xt.ident (xt.ty?, e) }
@@ -392,8 +402,9 @@ def Env.merge (cond : Expression.Expr) (E1 E2 : Env) : Env :=
 
 def Env.addMutualDatatype (E: Env) (block: Lambda.MutualDatatype Unit) : Except Message Env := do
   let f ← Lambda.genBlockFactory (T:=CoreLParams) block
+  -- `E` is not used after `addFactory`, so that its factory is extended in place.
   let env ← E.addFactory f
-  return { env with datatypes := E.datatypes.push block }
+  return { env with datatypes := env.datatypes.push block }
 
 def Env.addDatatypes (E: Env) (blocks: List (Lambda.MutualDatatype Unit)) : Except Message Env :=
   blocks.foldlM Env.addMutualDatatype E

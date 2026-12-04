@@ -30,6 +30,12 @@ namespace Calls
     | .inoutArg id => some (HasFvar.mkFvar id)
     | .outArg _ => none
 
+/-- The expression a call passes for its input argument `a`. -/
+@[expose] def inputArgExpr {P : PureExpr} [HasFvar P] : CallArg P → Option P.Expr
+  | .inArg e => some e
+  | .inoutArg x => some (HasFvar.mkFvar x)
+  | .outArg _ => none
+
 variable {P : PureExpr} [DecidableEq P.Ident] {Hdr : Type} [ProcedureHeader P Hdr]
 
 /-- The inout formals of a header: its input formals that are also output formals,

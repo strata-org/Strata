@@ -21,16 +21,18 @@ callee's postcondition assumed after a call. Symbolic evaluation keeps an assump
 the path condition (`PathConditionEntry.assumption`), so each obligation tells which checks its
 assumptions stand for, by label and source position.
 
-Each test verifies a program and prints, for each obligation, each of its assumptions that names
-checks, with the obligations each named check identifies (`AssumedCheck.isCheck`): `#i` is the
-`i`-th obligation printed. A named check identifies the obligations of that one check, never those of
-another check with the same label, and none when the run does not verify it. -/
+Each test verifies a program and prints, for each reported line, each of its obligation's
+assumptions that names checks, with the lines each named check identifies (`AssumedCheck.isCheck`):
+`#i` is the `i`-th line printed. A line identifies a check it is for or stands for
+(`VCResult.memberIds`): a loop invariant's line stands for its entry and maintenance checks. A
+named check identifies the line of that one check, never that of another check with the same
+label, and none when the run does not verify it. -/
 
 namespace Core.AssumedChecksTests
 
 /-- The lines `report` prints for the results `rs`: each result's index and label, then each
     assumption of its obligation that names checks, with each check it names and the indices of
-    the results that are that check (`none` when no result is). -/
+    the reported lines that are that check or stand for it (`none` when no line does). -/
 private def reportLines (rs : List Core.VCResult) : List String :=
   rs.zipIdx.flatMap fun (r, i) =>
     let named := (r.obligation.assumptions.flatten.filterMap fun
@@ -39,7 +41,8 @@ private def reportLines (rs : List Core.VCResult) : List String :=
     s!"#{i} {r.obligation.label}" :: named.flatMap fun (l, cs) =>
       s!"  {l}" :: cs.map fun c =>
         let ids := (rs.zipIdx.filter fun (r', _) =>
-          c.isCheck r'.obligation.label r'.obligation.metadata).map (s!"#{·.2}")
+          c.isCheck r'.obligation.label r'.obligation.metadata ||
+            r'.memberIds.any fun m => c.isCheck m.label m.md).map (s!"#{·.2}")
         s!"    {c.label} = {if ids.isEmpty then "none" else ", ".intercalate ids}"
 
 /-- For each result of verifying `prog`, its label and the checks its obligation's assumptions
@@ -185,22 +188,16 @@ spec {
 #end
 
 /--
-info: #0 insertLoopInvAssert_entry_invariant_loop_0_0
-#1 insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+info: #0 insertLoopInvAssert_invariant_loop_0_0
+#1 done
   $__insertLoopInvAssume_entry_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
   $__insertLoopInvAssume_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #1
-#2 done
-  $__insertLoopInvAssume_entry_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-  $__insertLoopInvAssume_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #1
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #0
   $__insertLoopInvAssume_exit_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #1
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #0
 -/
 #guard_msgs in
 #eval report (Strata.Core.getProgram loop).1
@@ -389,95 +386,41 @@ spec { requires (int.ge(n, 0)); }
 #end
 
 /--
-info: #0 insertLoopInvAssert_entry_invariant_loop_0_0
-#1 insertLoopInvAssert_entry_invariant_loop_1_0
+info: #0 insertLoopInvAssert_invariant_loop_0_0
+#1 insertLoopInvAssert_invariant_loop_1_0
   $__insertLoopInvAssume_entry_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
   $__insertLoopInvAssume_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #6
-#2 insertLoopInvAssert_entry_invariant_loop_1_1
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #0
+#2 insertLoopInvAssert_invariant_loop_1_1
   $__insertLoopInvAssume_entry_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
   $__insertLoopInvAssume_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #6
-#3 insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #0
+#3 inner
   $__insertLoopInvAssume_entry_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
   $__insertLoopInvAssume_invariant_loop_0_0
     insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #6
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #0
   $__insertLoopInvAssume_entry_invariant_loop_1_0
     insertLoopInvAssert_entry_invariant_loop_1_0 = #1
   $__insertLoopInvAssume_entry_invariant_loop_1_1
     insertLoopInvAssert_entry_invariant_loop_1_1 = #2
   $__insertLoopInvAssume_invariant_loop_1_0
     insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #3
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #1
   $__insertLoopInvAssume_invariant_loop_1_1
     insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #4
-#4 insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1
-  $__insertLoopInvAssume_entry_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-  $__insertLoopInvAssume_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #6
-  $__insertLoopInvAssume_entry_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-  $__insertLoopInvAssume_entry_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-  $__insertLoopInvAssume_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #3
-  $__insertLoopInvAssume_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #4
-#5 inner
-  $__insertLoopInvAssume_entry_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-  $__insertLoopInvAssume_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #6
-  $__insertLoopInvAssume_entry_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-  $__insertLoopInvAssume_entry_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-  $__insertLoopInvAssume_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #3
-  $__insertLoopInvAssume_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #4
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #2
   $__insertLoopInvAssume_exit_invariant_loop_1_0
     insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #3
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #1
   $__insertLoopInvAssume_exit_invariant_loop_1_1
     insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #4
-#6 insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-  $__insertLoopInvAssume_entry_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-  $__insertLoopInvAssume_invariant_loop_0_0
-    insertLoopInvAssert_entry_invariant_loop_0_0 = #0
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 = #6
-  $__insertLoopInvAssume_entry_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-  $__insertLoopInvAssume_entry_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-  $__insertLoopInvAssume_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #3
-  $__insertLoopInvAssume_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #4
-  $__insertLoopInvAssume_exit_invariant_loop_1_0
-    insertLoopInvAssert_entry_invariant_loop_1_0 = #1
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0 = #3
-  $__insertLoopInvAssume_exit_invariant_loop_1_1
-    insertLoopInvAssert_entry_invariant_loop_1_1 = #2
-    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #4
+    insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_1 = #2
 -/
 #guard_msgs in
 #eval report (Strata.Core.getProgram nestedLoops).1

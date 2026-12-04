@@ -118,6 +118,12 @@ public theorem find?_cons_single_ne [LawfulBEq α] [LawfulHashable α] (x y : α
     HMaps.find? (HMap.single x v :: ms) y = HMaps.find? ms y := by
   simp only [HMaps.find?, HMap.find?_single_ne x y v h]
 
+/-- Lookup in a stack takes the newest scope's binding, else searches the rest. -/
+public theorem find?_cons [LawfulBEq α] [LawfulHashable α] (m : HMap α β) (ms : HMaps α β) (x : α) :
+    HMaps.find? (m :: ms) x = (m.find? x).or (ms.find? x) := by
+  simp only [HMaps.find?]
+  cases m.find? x <;> rfl
+
 /-- Lookup in `ms1 ++ ms2` takes `ms1`'s binding if it has one, else searches `ms2`. -/
 public theorem find?_append [LawfulBEq α] [LawfulHashable α]
     (ms1 ms2 : HMaps α β) (x : α) :
@@ -160,16 +166,15 @@ public theorem values_append (ms1 ms2 : HMaps α β) :
   | nil => simp only [List.nil_append, HMaps.values]
   | cons m rest ih => simp only [List.cons_append, HMaps.values, ih, List.append_assoc]
 
-/-- Every value of a stack extended with one entry in its newest scope is a value of the original
-    stack or the entry's value. -/
-public theorem mem_values_addInNewest_single [LawfulBEq α] [LawfulHashable α]
-    (ms : HMaps α β) (x : α) (t w : β)
-    (h : w ∈ (ms.addInNewest (HMap.single x t)).values) :
-    w ∈ ms.values ∨ w = t := by
+/-- Every value of a stack after `addInNewest m` is a value of the original stack or of `m`. -/
+public theorem mem_values_addInNewest [LawfulBEq α] [LawfulHashable α]
+    (ms : HMaps α β) (m : HMap α β) (w : β)
+    (h : w ∈ (ms.addInNewest m).values) :
+    w ∈ ms.values ∨ w ∈ m.values := by
   cases ms with
   | nil =>
     simp only [HMaps.addInNewest, HMaps.values, List.append_nil] at h
-    exact Or.inr ((HMap.mem_values_single_iff x t w).mp h)
+    exact Or.inr h
   | cons scope rest =>
     rw [HMaps.addInNewest_cons] at h
     simp only [HMaps.values, List.mem_append] at h
@@ -182,18 +187,22 @@ public theorem mem_values_addInNewest_single [LawfulBEq α] [LawfulHashable α]
         rw [hs] at hk
         simp only [Option.some_or, Option.some.injEq] at hk
         rw [← hk]
-        have h_mem : v ∈ values (scope :: rest) := by
-          simp only [HMaps.values, List.mem_append]
-          exact Or.inl (HMap.find?_mem_values scope hs)
-        exact Or.inl h_mem
+        simp only [HMaps.values, List.mem_append]
+        exact Or.inl (Or.inl (HMap.find?_mem_values scope hs))
       | none =>
         rw [hs] at hk
         simp only [Option.none_or] at hk
-        exact Or.inr ((HMap.mem_values_single_iff x t w).mp (HMap.find?_mem_values _ hk))
-    · have h_mem : w ∈ values (scope :: rest) := by
-        simp only [HMaps.values, List.mem_append]
-        exact Or.inr h_rest
-      exact Or.inl h_mem
+        exact Or.inr (HMap.find?_mem_values _ hk)
+    · simp only [HMaps.values, List.mem_append]
+      exact Or.inl (Or.inr h_rest)
+
+/-- Every value of a stack extended with one entry in its newest scope is a value of the original
+    stack or the entry's value. -/
+public theorem mem_values_addInNewest_single [LawfulBEq α] [LawfulHashable α]
+    (ms : HMaps α β) (x : α) (t w : β)
+    (h : w ∈ (ms.addInNewest (HMap.single x t)).values) :
+    w ∈ ms.values ∨ w = t :=
+  (mem_values_addInNewest ms _ w h).imp_right (HMap.mem_values_single_iff x t w).mp
 
 /-- A key of a stack after `addInNewest m` is a key of `m` or of the stack. -/
 public theorem mem_keys_addInNewest [LawfulBEq α] [LawfulHashable α] {ms : HMaps α β}

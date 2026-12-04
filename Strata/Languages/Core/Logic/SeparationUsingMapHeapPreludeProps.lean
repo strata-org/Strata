@@ -888,7 +888,8 @@ data is a local action
 (`SeparationTotal.LocalTriple`) on the heap `HeapAt (cellHeap α D hD) hId`:
 `HoareTotal.Procedure.call_of_contract` gives it as a total triple from the callee's contract,
 and its premises about every run of the callee's body, a single assignment, come from
-`Hoare.Procedure.bodyFrame_of_assign`, `bodyOutputsTyped_of_assign` and
+`Hoare.Procedure.bodyFrame_of_assign` (through `bodyFrameFrom_of_bodyFrame`),
+`bodyOutputsTyped_of_assign` and
 `HoareTotal.Procedure.assignBody_run`. -/
 
 /-- The sort of a cell's value with addresses of type `K` and data of type `D` under the runtime
@@ -1326,6 +1327,7 @@ theorem load_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.IsG
   · -- Every run of `MapHeap.Load`'s body writes only `x`.
     intro proc hlk
     obtain rfl := (S.load_inst htyArgs).1 hlk
+    refine Hoare.Procedure.bodyFrameFrom_of_bodyFrame params ?_
     exact Hoare.Procedure.bodyFrame_of_assign _ (loadShape_body α.K D _) (by
       rw [show ListMap.keys (loadShape α.K D S.loadMd).header.outputs = [xId] from by rfl]
       exact List.mem_singleton_self _)
@@ -1590,6 +1592,7 @@ theorem store_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.Is
   · -- Every run of `MapHeap.Store`'s body writes only `h`.
     intro proc hlk
     obtain rfl := (S.store_inst htyArgs).1 hlk
+    refine Hoare.Procedure.bodyFrameFrom_of_bodyFrame params ?_
     exact Hoare.Procedure.bodyFrame_of_assign _ (storeShape_body α.K D _) (by
       rw [show ListMap.keys (storeShape α.K D S.storeMd).header.outputs = [hId] from by rfl]
       exact List.mem_singleton_self _)

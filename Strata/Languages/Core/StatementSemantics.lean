@@ -299,6 +299,34 @@ abbrev EvalCommandContractE (π : String → Option Procedure) :
     Expression.Factory → CoreStore → Command → CoreStore → Trace Expression → Prop :=
   EvalCmdExtContractE π
 
+/-! ## The commands and stores of a configuration -/
+
+/-- The commands a configuration may still run. -/
+@[expose] def cfgCmds : CoreConfig → List Command
+  | .stmt s _ => stmtCmds s
+  | .stmts ss _ => stmtsCmds ss
+  | .terminal _ => []
+  | .exiting _ _ => []
+  | .block _ _ inner => cfgCmds inner
+  | .seq inner ss => cfgCmds inner ++ stmtsCmds ss
+
+/-- Every store of a configuration, the operative one and the saved parent store of every
+    enclosing block, satisfies `Q`. -/
+@[expose] def cfgStores (Q : CoreStore → Prop) : CoreConfig → Prop
+  | .stmt _ ρ => Q ρ.store
+  | .stmts _ ρ => Q ρ.store
+  | .terminal ρ => Q ρ.store
+  | .exiting _ ρ => Q ρ.store
+  | .block _ σp inner => Q σp ∧ cfgStores Q inner
+  | .seq inner _ => cfgStores Q inner
+
+/-! ## Stores conforming to a monotype typing -/
+
+/-- Every variable the store `σ` binds holds a value of its type under `TyOf`. -/
+@[expose] def StoreConforms (fac : Expression.Factory)
+    (TyOf : Expression.Ident → Option Lambda.LMonoTy) (σ : CoreStore) : Prop :=
+  ∀ x v, σ x = some v → ∃ T, TyOf x = some T ∧ HasVal.valueOfTy fac v (.forAll [] T)
+
 end Core
 
 end -- public section

@@ -849,7 +849,7 @@ def verifyToMergedResults (program : LaurelProgram)
   | none => return (none, translateDiags)
   | some coreProgram =>
     match ← runVerify coreProgram options program.translationApproximates with
-    | .ok results => return (some results.mergeByAssertion, translateDiags)
+    | .ok results => return (some results.mergeSameDisplay, translateDiags)
     | .error coreDiag => return (none, translateDiags ++ [coreDiag])
 
 def verifyToDiagnostics (files : Map Strata.Uri Lean.FileMap) (program : LaurelProgram)
@@ -871,7 +871,7 @@ def verifyToMessagesReached (program : LaurelProgram) (options : LaurelVerifyOpt
   let vcDiags := match results.fst with
   | none => []
   | some vcResults =>
-    vcResults.toList.filterMap (fun (vcr : VCResult) => toMessage vcr phases)
+    vcResults.toList.flatMap (fun (vcr : VCResult) => toMessages vcr phases)
   return (results.fst.isSome, (results.snd ++ vcDiags).toArray)
 
 def verifyToMessages (program : LaurelProgram) (options : LaurelVerifyOptions := default)
@@ -901,7 +901,7 @@ def verifyToMessagesCapturing (program : LaurelProgram)
     | .error dm => return (translateDiags ++ [dm]).toArray
     | .ok results =>
       let phases := Core.coreAbstractedPhases (options := effectiveCoreVerifyOptions options)
-      let vcDiags := results.mergeByAssertion.toList.filterMap (toMessage · phases)
+      let vcDiags := results.mergeSameDisplay.toList.flatMap (toMessages · phases)
       return (translateDiags ++ vcDiags).toArray
 
 end -- public section

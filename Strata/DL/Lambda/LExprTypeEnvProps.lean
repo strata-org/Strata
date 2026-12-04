@@ -1560,6 +1560,28 @@ theorem subst_restrictTo_congr (g g' : TyIdentifier → LMonoTy) (t : LMonoTy)
     (fun v hv => (hpoint v hv).symm)).symm
   rw [hagree, LMonoTy.subst_nil]
 
+/-- The declared types of the formals `sig`, as call elimination gives them to their
+    temporaries. -/
+theorem LMonoTySignature.toTrivialLTy_unzip_snd_getElem? {IDMeta : Type}
+    (sig : @LMonoTySignature IDMeta) (i : Nat) :
+    (LMonoTySignature.toTrivialLTy sig).unzip.2[i]? =
+      (ListMap.values sig)[i]?.map (LTy.forAll []) := by
+  have aux : ∀ l : List (Identifier IDMeta × LMonoTy),
+      ((l.map fun x => (x.1, LTy.forAll [] x.2)).unzip.2)[i]? =
+        (l.map Prod.snd)[i]?.map (LTy.forAll []) := fun l => by
+    simp only [List.unzip_snd, List.map_map, List.getElem?_map]
+    cases l[i]? <;> rfl
+  exact (aux sig).trans (by rw [ListMap.values_eq_map_snd])
+
+/-- The number of declared types of the formals `sig`. -/
+theorem LMonoTySignature.toTrivialLTy_unzip_snd_length {IDMeta : Type}
+    (sig : @LMonoTySignature IDMeta) :
+    (LMonoTySignature.toTrivialLTy sig).unzip.2.length = sig.length := by
+  have aux : ∀ l : List (Identifier IDMeta × LMonoTy),
+      ((l.map fun x => (x.1, LTy.forAll [] x.2)).unzip.2).length = l.length := fun l => by
+    simp
+  exact aux sig
+
 end -- public section
 
 end Lambda

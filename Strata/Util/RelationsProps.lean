@@ -216,5 +216,15 @@ theorem ReflTransTrace.last_step {A : Type _} {E : Type _} {r : A → List E →
     · exact .inr ⟨[], x, e₁, .refl _, hst, by simp⟩
     · exact .inr ⟨e₁ ++ t₀, b, e, .step _ _ _ _ _ hst hrun, hb, by simp⟩
 
+/-- The end of a reflexive-transitive closure is its start or the target of a step. -/
+theorem ReflTrans.eq_or_step {A : Type _} {r : A → A → Prop} {x z : A}
+    (h : ReflTrans r x z) : z = x ∨ ∃ u, r u z := by
+  induction h with
+  | refl => exact .inl rfl
+  | step x _ _ hxy _ ih =>
+    rcases ih with rfl | hu
+    · exact .inr ⟨x, hxy⟩
+    · exact .inr hu
+
 end Relation
 end

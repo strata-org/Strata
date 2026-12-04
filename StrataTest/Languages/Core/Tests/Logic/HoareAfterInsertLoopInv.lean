@@ -169,6 +169,14 @@ private abbrev iterAmd : MetaData Core.Expression :=
   imd.withAssumedChecks [AssumedCheck.of "insertLoopInvAssert_entry_invariant_loop_0_0" imd,
     AssumedCheck.of "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0" imd]
 
+/-- The metadata of the invariant's assertions: `imd`, marked as the phase's checks. -/
+private abbrev iamd : MetaData Core.Expression :=
+  imd.markGenerated InsertLoopInvAsserts.generatedMark
+
+/-- The metadata of the measure's assertions: the loop's, marked as the phase's checks. -/
+private abbrev mamd : MetaData Core.Expression :=
+  parts.md1.markGenerated InsertLoopInvAsserts.generatedMark
+
 /-- The non-negativity check of the measure snapshot. -/
 private abbrev lbExpr : Core.Expression.Expr :=
   InsertLoopInvAsserts.lbExpr (P := Core.Expression) "loop_0"
@@ -181,16 +189,16 @@ private abbrev decExpr : Core.Expression.Expr :=
 private def tgtBody : Core.Statements :=
   [.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_invariant_loop_0_0" parts.inv iterAmd)] ++
   ([.cmd (HasInit.init mId HasInt.intTy (.det parts.measure) parts.md1)] ++
-  ([.cmd (HasPassiveCmds.assert "insertLoopInvAssert_measure_lb_loop_0" lbExpr parts.md1)] ++
+  ([.cmd (HasPassiveCmds.assert "insertLoopInvAssert_measure_lb_loop_0" lbExpr mamd)] ++
   ([countSet] ++
   ([.cmd (HasPassiveCmds.assert
-      "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0" parts.inv imd)] ++
+      "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0" parts.inv iamd)] ++
   [.cmd (HasPassiveCmds.assert "insertLoopInvAssert_measure_decrease_loop_0" decExpr
-      parts.md1)]))))
+      mamd)]))))
 
 /-- The statements after `y := 0` of the checked body. -/
 private def tgtLoop : Core.Statements :=
-  [.cmd (HasPassiveCmds.assert "insertLoopInvAssert_entry_invariant_loop_0_0" parts.inv imd)] ++
+  [.cmd (HasPassiveCmds.assert "insertLoopInvAssert_entry_invariant_loop_0_0" parts.inv iamd)] ++
   ([.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_entry_invariant_loop_0_0" parts.inv
       entryAmd)] ++
   ([.loop (.det parts.guard) none [] tgtBody parts.md1] ++

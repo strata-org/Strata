@@ -123,7 +123,7 @@ def translate (options : LaurelTranslateOptions) (program : LaurelProgram)
 /-- The Cortex program that a wire program describes, with the preludes it
 names. -/
 def wireToCortex (program : Wire.Program) : Except String UnorderedProgram :=
-  program.withPreludes >>= Wire.Program.toCortex
+  program.toCortexWithPreludes
 
 /-- Check a wire program without running it: translate it to Cortex, lower it
 to Core and type-check the Core program. The error names the step that

@@ -7,6 +7,8 @@ module
 
 public import Strata.Languages.Core.NameSets
 import Strata.Util.NameProofs
+import Strata.Languages.Core.ProgramProps
+import all Strata.Languages.Core.NameSets
 
 /-! # Properties of the name sets of a program
 
@@ -17,6 +19,8 @@ Key results:
 - `Program.identPrefixesCovered_of_none` — a program that records no prefixes is covered by the
   prefixes collected on demand.
 - `Program.addIdentPrefixes_decls` — recording prefixes keeps the declarations.
+- `Program.mem_varNames_of_find?` — the formals of a procedure are among the program's variable
+  names.
 -/
 
 public section
@@ -94,6 +98,16 @@ theorem Program.not_startsWith_of_noConflict {p : Program} {pfx : String}
     · have : Strata.Name.prefixesComparable pfx q = true := by
         simp [Strata.Name.prefixesComparable, (String.startsWith_string_iff ..).mpr h]
       simp [this] at hnc
+
+/-- The formals of a procedure of a program are among the program's variable names. -/
+theorem Program.mem_varNames_of_find? {p : Program} {n : Expression.Ident} {proc : Procedure}
+    (h : Program.Procedure.find? p n = some proc) {x : Expression.Ident}
+    (hx : x ∈ proc.header.inputs.keys ++ proc.header.outputs.keys) : x.name ∈ p.varNames := by
+  obtain ⟨md, hmem, -⟩ := Program.Procedure.find?_mem_decls p n proc h
+  simp only [Program.varNames, Std.HashSet.mem_ofList, List.contains_iff_mem, List.mem_flatMap]
+  refine ⟨.proc proc md, hmem, ?_⟩
+  simp only [Procedure.varNames, List.mem_map, List.mem_append]
+  exact ⟨x, by simp only [List.mem_append] at hx; grind, rfl⟩
 
 end Core
 

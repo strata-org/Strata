@@ -556,10 +556,11 @@ info: [--path-cap applies only to a pipeline that runs symbolic evaluation: it b
 #eval do IO.println (← issuesOf [("vcgen", "uwp")])
 
 
-/-! `--cel-mode gating` is refused under symbolic execution and the passive generators, which
-have no proved counterexample back-link; `--cel-mode advisory` and `off` are accepted. -/
+/-! `--cel-mode gating` is accepted under symbolic execution, which has a counterexample back-link
+(`symExecCexLink`), and refused under the passive generators, which have none; `--cel-mode
+advisory` and `off` are accepted. -/
 
-/-- info: [--cel-mode gating cannot be used with --vcgen symexec, usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and symbolic execution and passive VC generation have no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic or wp.] -/
+/-- info: [] -/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "symexec"), ("cel-mode", "gating")])
 
@@ -567,11 +568,15 @@ have no proved counterexample back-link; `--cel-mode advisory` and `off` are acc
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "symexec"), ("cel-mode", "advisory")])
 
-/-- info: [--cel-mode gating cannot be used with --vcgen symexec, usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and symbolic execution and passive VC generation have no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic or wp.] -/
+/--
+info: [--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.]
+-/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "usp"), ("cel-mode", "gating")])
 
-/-- info: [--cel-mode gating cannot be used with --vcgen symexec, usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and symbolic execution and passive VC generation have no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic or wp.] -/
+/--
+info: [--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.]
+-/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "uwp"), ("cel-mode", "gating")])
 

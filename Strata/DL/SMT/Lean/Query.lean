@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.SMT.Translate
+import all Strata.DL.SMT.DenoteTyped
 import Strata.DL.SMT.Symbol
 import Strata.Util.ListUtils
 
@@ -23,20 +24,25 @@ division or modulo by zero its own meaning (below).
 `prepareClosed` runs the steps in this order: `withinPreparedNodes` refuses a query that is too
 large; `declareApplied` declares the functions the terms apply that no declaration lists, as the
 solver's encoder does; `prepareTerms` assembles from that context and prepares; and the result
-goes to the shallow translator (`translateQuery`, with its option `arrays`). The assembled query
-of `prepareTerms_sound` is the one `prepareTerms` builds, so `declareApplied` belongs to the
-tested assembly, not to what is proved.
+goes to the shallow translator (`translateQueryWithWitness`: `translateQuery` with its options
+`arrays` and `datatypes`, and the statement that the datatypes' binders have a model). The
+assembled query of `prepareTerms_sound` is the one `prepareTerms` builds, so `declareApplied`
+belongs to the tested assembly, not to what is proved.
 
-The sorts translated are Bool, Int, BitVec, SMT arrays (`Array` of two translated sorts) and the
+The sorts translated are Bool, Int, BitVec, SMT arrays (`Array` of two translated sorts), the
 uninterpreted sorts the context declares (`declare-sort`, of any arity, applied to translated
+sorts) and the datatypes the solver is sent (`Translate.datatypeBlocks`, applied to translated
 sorts); uninterpreted functions and `define-fun` definitions are. A query with an array sort is
 translated for every implementation of the laws of SMT-LIB's `ArraysEx` (read over write at the
 same index and at another index, extensionality) in which an array type has an element when its
-index and value types have one; the proposition binds that implementation in front.
-A query that reaches a String, Real or RegLan value or a datatype (including `Option`) is refused
-with a diagnostic and writes no file, and so is a query that reaches a sort `Array` of another
-number of arguments or one the context declares, or a declared sort whose name another declared
-sort, a sort alias or a datatype of the query has (`admissible`).
+index and value types have one; the proposition binds that implementation in front. A query
+with a datatype is translated for every interpretation of the datatypes it reaches that satisfies
+their laws (`Translate.withDatatypes`); a datatype's declaration is checked by `checkDatatypes`.
+A query that reaches a String, Real or RegLan value or the solver's `Option` is refused with a
+diagnostic and writes no file, and so is a query that reaches a sort `Array` of another number of
+arguments or one the context declares, a declared sort whose name another declared sort, a sort
+alias or a datatype of the query has, or a datatype that `checkDatatypes` refuses
+(`admissible`).
 Sort aliases are left to the translator's own `define-sort` handling.
 
 What is proved, and what is not (`Strata.DL.SMT.Lean.QueryCorrect`, `prepareTerms_sound`):
@@ -48,16 +54,18 @@ What is proved, and what is not (`Strata.DL.SMT.Lean.QueryCorrect`, `prepareTerm
   prepared query is then well formed is proved (`prepareTerms_WF`).
 - `SMTQuery.WF` admits only a fragment, listed exactly in the module comment of
   `Strata.DL.SMT.Lean.QueryCorrect`: roughly the binary forms of the connectives, `=`, integer
-  arithmetic and comparisons, with negation, `ite`, `distinct`, quantifiers, `Option`, arrays and
-  declared sorts, and no bit-vector, string or real operation. On a query outside it the theorem
-  says nothing. In particular, of the normalization rules only the rule for `distinct` of two or
-  more operands is proved; the output of the others (`and`/`or` with fewer than two operands, n-ary
-  chains, n-ary `div`, `distinct` of zero or one operand) is pinned by `QueryTests`, not proved.
+  arithmetic and comparisons, with negation, `ite`, `distinct`, quantifiers, `Option`, arrays,
+  declared sorts and the constructors, testers and selectors of declared datatypes, and no
+  bit-vector, string or real operation. On a query outside it the theorem says nothing. In
+  particular, of the normalization rules only the rule for `distinct` of two or more operands is
+  proved; the output of the others (`and`/`or` with fewer than two operands, n-ary chains, n-ary
+  `div`, `distinct` of zero or one operand) is pinned by `QueryTests`, not proved.
 - That semantics reads an SMT string as a Lean `String`, which is not the solver's string; the
   export refuses strings, so no exported query relies on that reading.
 - The theorem says nothing about the translation to Lean, `translateQuery`, or the printing of
   the proposition: that the proposition of a file means the prepared query is not proved. That
-  covers the translator's reading of arrays, under the binders of `Translate.arrayTheoryBinders`.
+  covers the translator's reading of arrays, under the binders of `Translate.arrayTheoryBinders`,
+  and of datatypes, under the binders and laws of `Translate.withDatatypes`.
 - Integer division and modulo by zero: Strata's semantics leaves their values unspecified (an
   interpretation chooses them), and the translator does the same in Lean. When the query uses
   integer `div` or `mod`, it quantifies over two functions `divByZero` and `modByZero` and writes
@@ -77,9 +85,15 @@ structure PreparedTerms where
   goal : Term
 
 /-- A prepared query and the proposition it translates to: the validity of `goal` under
-`assumptions` in `context`. -/
+`assumptions` in `context`. When the proposition binds datatypes, also the statement that their
+binders have a model (`witness`, `translateQueryWithWitness`), the datatypes it binds by mutual
+block (`datatypes`) and what the query uses of them (`uses`), from which the file's model of the
+datatypes is written. -/
 structure PreparedQuery extends PreparedTerms where
   validity : Expr
+  witness : Option Expr := none
+  datatypes : List (List Translate.Datatype) := []
+  uses : Translate.DatatypeUses := {}
 
 /-- The context the solver was sent: the given one with the obligation's own declarations and
 definitions. A declaration named like a definition is refused: given a function definition `x`
@@ -303,6 +317,33 @@ def reachedAliases (ctx : Core.SMT.Context) (required : Array TermType) : Map St
   let reached := close (direct.size + ctx.tySubst.length + 1) direct.toList direct
   ctx.tySubst.filter fun (name, _) => reached.contains name
 
+/-- The names of the sorts `required` has, and of the sorts that the definitions of the sort
+aliases they reach (`reachedAliases`) are built from. An alias the query does not use is no reason
+to look at the datatypes its definition names. -/
+def namedSorts (ctx : Core.SMT.Context) (required : Array TermType) : Std.HashSet String :=
+  let named (s : Std.HashSet String) (ty : TermType) : Std.HashSet String :=
+    match ty with
+    | .constr n _ => s.insert n
+    | _ => s
+  ((reachedAliases ctx required).foldl (fun acc (_, ty) => collectSort acc ty) #[]).foldl named
+    (required.foldl named {})
+
+/-- The datatype blocks the solver is sent (`Translate.datatypeBlocks`) that the sorts `required`
+and the definitions of the context's sort aliases reach (`Translate.reachedBlocks`). -/
+def requiredBlocks (ctx : Core.SMT.Context) (required : Array TermType) :
+    List (List Translate.Datatype) :=
+  if ctx.seenDatatypes.isEmpty then [] else
+  Translate.reachedBlocks (Translate.datatypeBlocks ctx) (namedSorts ctx required)
+
+/-- `required` and, with the sorts they are built from, the sorts of the fields of the datatypes it
+reaches (`requiredBlocks`), each with its type parameters replaced by `Bool`, a sort that is
+translated: so that the sort check sees the rest of them and the declared sorts they use are
+kept. -/
+def withFieldSorts (ctx : Core.SMT.Context) (required : Array TermType) : Array TermType :=
+  required ++ ((requiredBlocks ctx required).flatten.flatMap fun d =>
+    d.constructors.flatMap fun (_, fields) => fields.map fun (_, ty) =>
+      Translate.substParams d.params (d.params.map fun _ => .bool) ty).foldl collectSort #[]
+
 /-- The declared sorts of `ctx` that the pruned query reaches, in their order of declaration: those
 its sorts are built from (`required`, the query's `requiredSorts`, which takes in triggers too) and
 those the definitions of the sort aliases it reaches (`aliases`) are built from. The translator
@@ -336,10 +377,12 @@ private def checkDeclaredSort (ctx : Core.SMT.Context) (declaredTwice : Std.Hash
     throw s!"declared sort '{s.name}': a datatype of the context has that name"
 
 /-- The sorts that are translated: Bool, Int, bit-vectors, SMT arrays (`Array` of two arguments)
-over sorts that are translated, and a sort the context declares (`declared`), with the name and
-the number of arguments of its declaration, applied to sorts that are translated. A declared sort
-is also checked by `checkDeclaredSort` (with `declaredTwice`). A sort named `Array` is never a
-declared sort here: with two arguments the translator reads it as its array sort, whatever the
+over sorts that are translated, a sort the context declares (`declared`), with the name and the
+number of arguments of its declaration, applied to sorts that are translated, and a datatype the
+query reaches (`datatypes`, its SMT name and number of type parameters) applied to sorts that are
+translated (its declaration is checked by `checkDatatypes`). A declared sort is also checked by
+`checkDeclaredSort` (with `declaredTwice`). A sort named `Array` is never a declared sort here:
+with two arguments the translator reads it as its array sort, whatever the
 context declares, so `Array` of two arguments is refused when the context declares a sort of that
 name and number of arguments, and `Array` of another number of arguments is refused always. A
 query that reaches another sort is refused. Strings are refused because the solver's strings are
@@ -347,7 +390,8 @@ sequences of code points 0..0x2FFFF while Lean's `String` is another set of valu
 about Lean strings need not hold for the solver's; the sort check sees every term, so a string
 literal is refused too. -/
 private def checkSupportedSort (ctx : Core.SMT.Context) (declared : Std.HashSet Strata.DL.SMT.Sort)
-    (declaredTwice : Std.HashSet String) (ty : TermType) : Except String Unit :=
+    (declaredTwice : Std.HashSet String) (datatypes : Std.HashMap String Nat) (ty : TermType) :
+    Except String Unit :=
   match ty with
   | .prim .bool | .prim .int | .prim (.bitvec _) => pure ()
   | .constr name args => do
@@ -358,14 +402,17 @@ private def checkSupportedSort (ctx : Core.SMT.Context) (declared : Std.HashSet 
       if declared.contains { name, arity := 2 } then
         throw s!"unsupported sort '{oneLine ty}': the query declares a sort `Array` of two \
           arguments, which the translator reads as the array sort"
-      args.attach.forM fun ⟨arg, _⟩ => checkSupportedSort ctx declared declaredTwice arg
+      args.attach.forM fun ⟨arg, _⟩ => checkSupportedSort ctx declared declaredTwice datatypes arg
       return
     unless declared.contains { name, arity := args.length } do
+      if datatypes[name]? == some args.length then
+        args.attach.forM fun ⟨arg, _⟩ => checkSupportedSort ctx declared declaredTwice datatypes arg
+        return
       let arguments := if args.length == 1 then "argument" else "arguments"
-      throw s!"unsupported sort '{oneLine ty}': datatypes and Option are not translated, and the \
-        query declares no sort '{name}' with {args.length} {arguments}"
+      throw s!"unsupported sort '{oneLine ty}': the query declares no sort '{name}' with \
+        {args.length} {arguments}, and no datatype of that name has as many type parameters"
     checkDeclaredSort ctx declaredTwice { name, arity := args.length }
-    args.attach.forM fun ⟨arg, _⟩ => checkSupportedSort ctx declared declaredTwice arg
+    args.attach.forM fun ⟨arg, _⟩ => checkSupportedSort ctx declared declaredTwice datatypes arg
   | .prim .string =>
     throw "unsupported sort 'String': the solver's strings (sequences of code points \
       0..0x2FFFF) are not Lean's `String`, so a proof about one need not hold for the other"
@@ -378,6 +425,202 @@ where
   /-- `reprStr` of a sort can break lines and indent; a diagnostic is one line, single-spaced. -/
   oneLine (ty : TermType) : String :=
     " ".intercalate (((reprStr ty).replace "\n" " ").splitOn " " |>.filter (· ≠ ""))
+
+/-- Refuse a field's sort that a datatype file cannot state: a sort that is not translated (a
+String, a Real, a regex, `Option`, a sort that is neither declared nor a datatype the query
+reaches), and a datatype of the field's own block anywhere but as the whole sort of the field and
+at the block's type parameters (a nested or non-uniform occurrence; Strata's type checker and the
+solver's encoder refuse both already). `params` are the block's type parameters, `block` its
+datatypes, `datatypes` the reached datatypes with their numbers of type parameters. -/
+private def checkFieldSort (declared : Std.HashSet Strata.DL.SMT.Sort)
+    (datatypes : Std.HashMap String Nat) (params block : List String) (field : String)
+    (top : Bool) (ty : TermType) : Except String Unit := do
+  let notTranslated (what : String) : Except String Unit :=
+    throw s!"{field} has the sort {what}, which is not translated"
+  match ty with
+  | .prim .bool | .prim .int | .prim (.bitvec _) => pure ()
+  | .prim .string => notTranslated "String (the solver's strings are not Lean's `String`)"
+  | .prim .real => notTranslated "Real"
+  | .prim .regex => notTranslated "RegLan"
+  | .option _ => notTranslated "Option"
+  | .constr n args =>
+    if args.isEmpty && params.contains n then return
+    if block.contains n then
+      unless top && args == params.map (TermType.constr · []) do
+        throw s!"{field}: datatype '{n}' of its own block stands in its sort other than as the \
+          whole sort at the block's type parameters"
+      return
+    let known := (n == "Array" && args.length == 2) ||
+      datatypes[n]? == some args.length || declared.contains { name := n, arity := args.length }
+    unless known do
+      notTranslated s!"'{n}' of {args.length} arguments, neither declared nor a datatype"
+    args.attach.forM fun ⟨a, _⟩ => checkFieldSort declared datatypes params block field false a
+termination_by sizeOf ty
+decreasing_by all_goals simp_wf; all_goals first | omega | grind [→ List.sizeOf_lt_of_mem]
+
+/-- For each datatype of `all`, the constructor whose value the file's witness builds: the first one
+whose fields all have values, found in rounds as Core's type factory finds them (a field's sort has
+a value when every datatype it names, at any depth, has one; a value of every other sort is at
+hand: each SMT sort has one; the datatype's own type parameters name no datatype), so that the
+values it builds are finite
+(`Strata.SMT.DenoteTyped.inhabitedDatatypes`). A datatype without one has no entry. -/
+def valueConstructors (all : List Translate.Datatype) :
+    Std.HashMap String (String × List (String × TermType)) := Id.run do
+  let names : Std.HashSet String := all.foldl (·.insert ·.name) {}
+  let mut chosen : Std.HashMap String (String × List (String × TermType)) := {}
+  for _ in [0:all.length + 1] do
+    let before := chosen.size
+    for d in all do
+      if chosen.contains d.name then continue
+      if let some c := d.constructors.find? (·.2.all fun (_, ty) =>
+          (Strata.SMT.DenoteTyped.TermType.sortNames
+            (Translate.substParams d.params (d.params.map fun _ => .bool) ty)).all fun n =>
+              !names.contains n || chosen.contains n) then
+        chosen := chosen.insert d.name c
+    if chosen.size == before then break
+  return chosen
+
+/-- At most how many steps the type check of a query may take (`checkTyped`): the checker looks a
+function up in a list at each application, so a term costs it its function applications times the
+functions it applies. At the bound the check takes about half a minute. -/
+def maxTypeCheckSteps : Nat := 1000000000
+
+/-- Refuse a query that Strata's typed SMT semantics does not type-check
+(`Strata.SMT.DenoteTyped.Term.typeCheck`, which `SMTQuery.WF` asks of every term): the goal, the
+assumptions and the axioms at the sort Bool, and the body of each definition at its result sort,
+all against the context's declared sorts, functions and datatypes. `prepareClosed` asks it of a
+query with datatypes, before and after `prepareTerms`: the translator is not proved and trusts
+the sorts written on the terms, so a term outside the semantics (a tester whose result is not
+Bool, a selector at another sort than its field's, a constructor applied to arguments of other
+sorts, an operand whose operator does not give the sort written on it) could be read as something
+provable. The semantics has no bit-vector or string operation and no connective of more than two
+arguments: a query with datatypes that uses one is refused. So is a query whose check would take
+more than `maxSteps` steps. -/
+def checkTyped (ctx : Core.SMT.Context) (assumptions : List Term) (goal : Term)
+    (maxSteps : Nat := maxTypeCheckSteps) : Except String Unit := do
+  let dts : Strata.SMT.DenoteTyped.DatatypeCtx := (Translate.datatypeBlocks ctx).map (·.map fun d =>
+    (d.name, d.params, d.constructors.map fun (n, fs) => { name := n, args := fs }))
+  let uss := ctx.sorts.toList ++ dts.flatten.map fun d => ⟨d.1, d.2.1.length⟩
+  let ufs := ctx.ufs.toList ++ ctx.ifs.toList.map IF.toUF
+  -- Each check: what it is of, its bound variables, its sort and its term.
+  let checks : List (String × List TermVar × TermType × Term) :=
+    ("the goal", [], .bool, goal) :: assumptions.map (("an assumption", [], .bool, ·)) ++
+    ctx.axms.toList.map (("an axiom", [], .bool, ·)) ++
+    ctx.ifs.toList.map fun f => (s!"the definition of '{f.id}'", f.args, f.out, f.body)
+  -- The checker looks a function up among the functions at each application.
+  let steps := checks.foldl (fun steps (_, _, _, t) => steps + (collectFunctions {} t).size *
+    foldTerm (fun n t => match t with | .app (.uf _) _ _ => n + 1 | _ => n) 0 t) 0
+  if steps > maxSteps then
+    throw s!"The query is too large to type-check in Strata's typed SMT semantics: its terms \
+      apply functions {steps} times, each application counted once for every function its term \
+      applies, more than {maxSteps}"
+  -- The checker is given the declared functions that the term applies, the only ones it looks up.
+  let declared : Std.HashSet UF := ufs.foldl (·.insert ·) {}
+  checks.forM fun (what, vars, expected, t) =>
+    let applied := (collectFunctions {} t).toList.filter declared.contains
+    match Strata.SMT.DenoteTyped.Term.typeCheck ⟨uss, applied, vars, dts⟩ t with
+    | .ok ty => unless ty == expected do
+        throw s!"{what} is not well typed in Strata's typed SMT semantics: its sort is \
+          '{repr ty}', not '{repr expected}'"
+    | .error e => throw s!"{what} is not well typed in Strata's typed SMT semantics: {e}"
+
+/-- What the model and the witness of a file cost Lean grows with five counts, and the export
+writes a file only when each is within its bound, taken from exported files compiled alone. The
+first four are sums over the datatypes the query reaches:
+- the pairs of two constructors of the same datatype, each with a disjointness law and a proof of
+  it (an enumeration of 100 constructors, 4,950 pairs: 12 s and 1.7 GiB; of 150, 11,175 pairs:
+  35 s and 4.6 GiB);
+- the fields under those laws, for each pair the fields of both constructors (150 constructors of
+  4 fields, 89,400 of them: 62 s and 6.8 GiB);
+- the objects the witness gives, one for each datatype, constructor, used tester and used selector
+  (and a `Nonempty` for each instance of a datatype the query names, counted with them), which
+  Lean's kernel checks under one nested `∃` at a cost that grows with their cube (50
+  constructors of 4 fields with every tester and selector used, 301 objects: 11 s and 1.6 GiB; 95
+  such constructors, 571 objects: 45 s and 6.5 GiB);
+- the fields of the constructors, each counted once for every datatype of its mutual block, since
+  the kernel checks the inductives of a block together (20 datatypes of one constructor of 255
+  fields, 5,100: 75 s and 4.6 GiB; 60 such: 236 s and 13 GiB; a mutual block of 100 datatypes of
+  one field each, 10,000: 73 s; one of 40 datatypes with a field of each: not within 280 s);
+- the most parameters of an inductive of the model, which takes every declared sort of the query
+  and the type parameters of its datatype (130 datatypes beside 16 declared sorts: 8 s; beside 128:
+  93 s and 4.9 GiB; a mutual block of 38 datatypes of 16 type parameters: 18 s; of 60: 150 s). The
+  array theory's `Arr`, one more parameter of each inductive when the query has an array sort, is
+  not counted. -/
+structure WitnessCounts where
+  pairs : Nat
+  pairFields : Nat
+  objects : Nat
+  blockFields : Nat
+  parameters : Nat
+
+/-- The `WitnessCounts` of the datatypes `blocks` that a query of `sorts` declared sorts reaches, of
+which it uses the testers and selectors `uses`. -/
+def witnessCounts (blocks : List (List Translate.Datatype)) (uses : Translate.DatatypeUses)
+    (sorts : Nat) : WitnessCounts :=
+  let all := blocks.flatten
+  let fields (d : Translate.Datatype) : Nat := (d.constructors.map (·.2.length)).sum
+  { pairs := (all.map fun d => d.constructors.length * (d.constructors.length - 1) / 2).sum
+    pairFields := (all.map fun d => (d.constructors.length - 1) * fields d).sum
+    objects := all.length + (all.map (·.constructors.length)).sum + uses.testers.size +
+      uses.selectors.size + uses.sorts.size
+    blockFields := (blocks.map fun block => block.length * (block.map fields).sum).sum
+    parameters := if all.isEmpty then 0 else sorts + (all.map (·.params.length)).foldl max 0 }
+
+/-- The bounds on the `WitnessCounts` of a query that the export writes a file for. -/
+def maxWitnessCounts : WitnessCounts :=
+  { pairs := 8000, pairFields := 100000, objects := 400, blockFields := 3000, parameters := 16 }
+
+/-- The most fields of one constructor that the export writes a file for: Lean does not compile an
+inductive type with a constructor of more fields. -/
+def maxFields : Nat := 255
+
+/-- Refuse a datatype that the export does not write as a file (the blocks are those the query
+reaches, `requiredBlocks`): a mutual block whose datatypes do not have the same type parameters
+(a Lean `mutual` inductive needs them), a type parameter named twice, a field whose sort is not
+stated (`checkFieldSort`), a constructor of more than `maxFields` fields, and a datatype for which
+the file's witness cannot be
+written: one without a constructor whose fields all have values, so that no value of the datatype
+can be built (`valueConstructors`). Also refused: a type parameter with the name of a declared sort
+or of a datatype that the solver is sent before the parameter's datatype or with it (`sent`, all
+the blocks in their order). Core's encoder writes a field of that sort and a field of the parameter
+alike (`datatype E {..}; type A := E; datatype Box (E : Type) { MkBox (item : A) }`), so the query
+does not say which one a field is, and the file would read it as the parameter. -/
+private def checkDatatypes (declared : Std.HashSet Strata.DL.SMT.Sort)
+    (sent blocks : List (List Translate.Datatype)) : Except String Unit := do
+  let reached : Std.HashSet String := blocks.flatten.foldl (·.insert ·.name) {}
+  let mut inScope : Std.HashSet String := declared.fold (·.insert ·.name) {}
+  for block in sent do
+    inScope := block.foldl (·.insert ·.name) inScope
+    for d in block do
+      if reached.contains d.name then
+        if let some p := d.params.find? inScope.contains then
+          throw s!"datatype '{d.name}': its type parameter '{p}' has the name of a declared sort \
+            or of a datatype declared before it or with it, and the query does not tell a field \
+            of that sort from a field of the parameter"
+  let datatypes : Std.HashMap String Nat :=
+    blocks.flatten.foldl (fun m d => m.insert d.name d.params.length) {}
+  for block in blocks do
+    let params := (block.head?.map (·.params)).getD []
+    let names := block.map (·.name)
+    for d in block do
+      unless d.params == params do
+        throw s!"datatype '{d.name}': the datatypes of its mutual block have different type \
+          parameters"
+      unless d.params.nodupB do
+        throw s!"datatype '{d.name}': a type parameter is named twice"
+      if let some (c, fields) := d.constructors.find? (·.2.length > maxFields) then
+        throw s!"datatype '{d.name}': its constructor '{c}' has {fields.length} fields, more than \
+          {maxFields}; Lean does not compile the model's constructor"
+    for d in block do
+      for (c, fields) in d.constructors do
+        for (f, ty) in fields do
+          checkFieldSort declared datatypes params names
+            s!"datatype '{d.name}': field '{f}' of constructor '{c}'" true ty
+  let all := blocks.flatten
+  let chosen := valueConstructors all
+  if let some d := all.find? (!chosen.contains ·.name) then
+    throw s!"datatype '{d.name}': the export cannot write the witness that its datatypes have a \
+      model, since no value of '{d.name}' can be built from its constructors"
 
 /-- The variables bound around a term: the nearest binder of each name, and the names as the
 solver's text writes them. Both are shared between a scope and the scopes under it, so a
@@ -689,8 +932,14 @@ private def admissibleWith (ctx : Core.SMT.Context) (assumptions : List Term) (g
     (ctx.sorts.toArray.foldl (fun (seen, twice) (s : Strata.DL.SMT.Sort) =>
       if seen.contains s.name then (seen, twice.insert s.name) else (seen.insert s.name, twice))
       (({} : Std.HashSet String), ({} : Std.HashSet String))).2
+  -- The datatypes the query reaches, checked before the sorts, so that a field's sort that is not
+  -- translated is reported as such.
+  let blocks := requiredBlocks ctx required
+  checkDatatypes declared (Translate.datatypeBlocks ctx) blocks
+  let datatypes : Std.HashMap String Nat :=
+    blocks.flatten.foldl (fun m d => m.insert d.name d.params.length) {}
   let checkAll : ResolveM Unit := required.forM fun ty => do
-    checkSupportedSort ctx declared declaredTwice (← resolveSortIn definitions ty)
+    checkSupportedSort ctx declared declaredTwice datatypes (← resolveSortIn definitions ty)
   checkAll.run' ({}, {})
   -- A sort alias and a declared sort of one name: the solver is sent both, and a reached alias
   -- hides the sort from the check above and from the translator.
@@ -707,7 +956,8 @@ change what a symbol refers to, duplicate parameters, and unsupported sorts amon
 reaches (`requiredSorts`). Nothing here changes the query. -/
 def admissible (ctx : Core.SMT.Context) (assumptions : List Term) (goal : Term) :
     Except String Unit :=
-  admissibleWith ctx assumptions goal (requiredSorts ctx (queryTerms ctx assumptions goal))
+  admissibleWith ctx assumptions goal
+    (withFieldSorts ctx (requiredSorts ctx (queryTerms ctx assumptions goal)))
 
 /-- The pure part of preparation: assemble, prune, filter, normalize.
 `Strata.SMT.LeanExport.prepareTerms_sound` (in `QueryCorrect`) shows, in Strata's typed SMT
@@ -723,7 +973,7 @@ def prepareTerms (context : Core.SMT.Context) (assumptions : List Term) (goal : 
   let ctx ← retainFunctions ctx (goal :: assumptions)
   -- The sorts the pruned query reaches, collected once for the check and the pruning.
   let roots := queryTerms ctx assumptions goal
-  let required := requiredSorts ctx roots
+  let required := withFieldSorts ctx (requiredSorts ctx roots)
   admissibleWith ctx assumptions goal required
   -- The translator is given only the declared sorts and the sort aliases the pruned query
   -- reaches.
@@ -771,9 +1021,49 @@ def prepareClosed (context : Core.SMT.Context)
   let p ← match prepareTerms context assumptions goal definitions declarations with
     | .ok p => pure p
     | .error message => throw m!"{message}"
-  let validity ← _root_.translateQuery p.context p.assumptions p.goal (arrays := true)
-  if validity.hasFVar || validity.hasMVar || validity.hasLooseBVars then
+  let datatypes := Translate.reachedDatatypes p.context p.assumptions p.goal
+  -- A file whose witness Lean could not check in reasonable time and memory is not written.
+  let uses := Translate.datatypeUses datatypes p.context p.assumptions p.goal
+  let counts := witnessCounts datatypes uses p.context.sorts.toList.length
+  let tooLarge (what : String) (n max : Nat) : MessageData :=
+    m!"the witness that the datatypes of the query have a model would be too large for Lean to \
+      check: {n} {what}, more than {max}"
+  unless counts.pairs ≤ maxWitnessCounts.pairs do
+    throw (tooLarge "pairs of constructors" counts.pairs maxWitnessCounts.pairs)
+  unless counts.pairFields ≤ maxWitnessCounts.pairFields do
+    throw (tooLarge "fields under the pairs of constructors" counts.pairFields
+      maxWitnessCounts.pairFields)
+  unless counts.objects ≤ maxWitnessCounts.objects do
+    throw (tooLarge "datatypes, their instances, constructors, testers and selectors"
+      counts.objects maxWitnessCounts.objects)
+  unless counts.blockFields ≤ maxWitnessCounts.blockFields do
+    throw (tooLarge "fields of constructors (each counted for every datatype of its mutual block)"
+      counts.blockFields maxWitnessCounts.blockFields)
+  unless counts.parameters ≤ maxWitnessCounts.parameters do
+    throw (tooLarge "declared sorts and type parameters of a datatype" counts.parameters
+      maxWitnessCounts.parameters)
+  -- A query with datatypes is translated only when the typed semantics type-checks it: as the
+  -- solver was sent it (the query that `prepareTerms_sound` asks to be well formed; normalizing
+  -- can turn a term outside the semantics into one inside it), and as it is translated. It is a
+  -- query with datatypes when it reaches one as it was sent: a trigger may be the only term that
+  -- does, or a term that normalizing drops.
+  unless context.seenDatatypes.isEmpty do
+    let typed := do
+      let sent ← completeContext context definitions declarations
+      let pruned ← retainFunctions sent (goal :: assumptions)
+      let reached :=
+        requiredBlocks pruned (requiredSorts pruned (queryTerms pruned assumptions goal))
+      unless datatypes.isEmpty && reached.isEmpty do
+        checkTyped sent assumptions goal
+        checkTyped p.context p.assumptions p.goal
+    match typed with
+    | .ok () => pure ()
+    | .error message => throw m!"{message}"
+  let (validity, witness) ←
+    _root_.translateQueryWithWitness p.context p.assumptions p.goal (arrays := true)
+  let closed (e : Expr) : Bool := !(e.hasFVar || e.hasMVar || e.hasLooseBVars)
+  unless closed validity && witness.all closed do
     throw m!"Prepared query is not closed"
-  return { p with validity }
+  return { p with validity, witness, datatypes, uses }
 
 end Strata.SMT.LeanExport

@@ -17,6 +17,13 @@ narrowing conversions whose value must fit. `int` values are `bv32` and `long`
 values `bv64`, so the operations themselves are Core's bit-vector ones, which
 wrap as the JVM's do. The checks are preconditions, reported at the call.
 
+The prelude also declares `datatype NullableRef { Null(), NonNull(value: java.lang.Object) }`,
+the type of a reference that may be null, as Laurel's prelude does for the
+Laurel translation of Java. A frontend tests it with `isNull` and `isNonNull`
+and unwraps it with `NullableRef..value!`. It is added to a program that
+declares a parameter, field or local of that type, which must then also
+declare the `java.lang.Object` composite.
+
 A frontend that lists `"java"` among a program's preludes calls these as
 `java$iadd` and so on; `Wire.Program.withPreludes` adds the ones it calls. A
 program that calls a division helper must declare `java.lang.ArithmeticException`.
@@ -80,6 +87,18 @@ def narrowing (name target : String) (bits : Nat) (signed : Bool) (lo hi : Int) 
   helper name [("x", 32)] 32 [{ cond := inRange x lo hi, summary := some s!"cast from int32 to {target}" }]
     (returns (.op "Int.ToBv32" [extended]))
 
+def nullableRef : String := "NullableRef"
+
+/-- The summary of the check that a reference is not null, which a frontend asserts before unwrapping it with
+`NullableRef..value!`. -/
+def nullCheckSummary : String := "the reference is not null"
+
+def nullableRefDatatype : Lambda.LDatatype Unit :=
+  { name := nullableRef, typeArgs := [],
+    constrs := [{ name := ⟨"Null", ()⟩, args := [] },
+                { name := ⟨"NonNull", ()⟩, args := [(⟨"value", ()⟩, .tcons "java.lang.Object" [])] }],
+    constrs_ne := by simp }
+
 def procedures : List Wire.Procedure :=
   [checkedBinary "iadd" 32 "Add" "SAddOverflow" "+", checkedBinary "isub" 32 "Sub" "SSubOverflow" "-",
    checkedBinary "imul" 32 "Mul" "SMulOverflow" "*", checkedNeg "ineg" 32,
@@ -104,6 +123,10 @@ def preludeProcedures : String → Option (List Procedure)
   | "java" => some JavaPrelude.procedures
   | _ => none
 
+def preludeDatatypes : String → List (Lambda.LDatatype Unit)
+  | "java" => [JavaPrelude.nullableRefDatatype]
+  | _ => []
+
 def Cmd.calls : Cmd → List String
   | .call _ p _ _ => [p]
   | _ => []
@@ -121,6 +144,34 @@ def Program.withPreludes (p : Program) : Except String Program := do
   let defined := p.procedures.map (·.name)
   let added := available.filter fun q => called.contains q.name && !defined.contains q.name
   return { p with procedures := p.procedures ++ added }
+
+def Ty.names : Ty → List String
+  | .named n => [n]
+  | .array elem => elem.names
+  | _ => []
+
+def Cmd.tyNames : Cmd → List String
+  | .init _ ty _ _ | .instanceOf _ _ ty _ | .newArray _ ty _ _
+  | .readElem _ _ _ ty _ | .writeElem _ _ _ ty _ => ty.names
+  | _ => []
+
+def Program.tyNames (p : Program) : List String :=
+  p.globals.flatMap (·.ty.names) ++
+  p.composites.flatMap (·.fields.flatMap (·.ty.names)) ++
+  p.constrained.flatMap (·.base.names) ++
+  p.procedures.flatMap fun q =>
+    (q.inputs ++ q.outputs).flatMap (·.ty.names) ++
+    match q.body with
+    | some b => b.blocks.flatMap fun blk => blk.cmds.flatMap Cmd.tyNames
+    | none => []
+
+/-- The Cortex program of `p` with its preludes' procedures, and those of their
+datatypes that `p` declares something of. -/
+def Program.toCortexWithPreludes (p : Program) : Except String Cortex.UnorderedProgram := do
+  let m ← (← p.withPreludes).toCortex
+  let used := p.tyNames
+  let datatypes := (p.preludes.flatMap preludeDatatypes).filter fun d => used.contains d.name
+  return { m with datatypes := m.datatypes ++ datatypes }
 
 end
 

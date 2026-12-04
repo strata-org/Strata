@@ -12,7 +12,7 @@ public import Strata.Languages.Core.PipelinePhase
 public import Strata.Languages.Core.PipelinePhasePrinter
 public import Strata.Transform.ProcedureInlining
 public import Strata.Languages.Core.IncrementalSolve
-import Strata.Transform.CallElim
+import Strata.Transform.CallElimPhase
 import Strata.Transform.CFGLoopElim
 import Strata.Transform.LoopElim
 import Strata.Transform.InsertLoopInvariantAsserts
@@ -195,9 +195,16 @@ def Core.passCallElim : Core.PipelinePhase :=
 
 /-- Cut the loops of CFG bodies at their headers, using the headers'
     `@[loopInvariant = (e)]` metadata (`true` when there is none), so that every
-    CFG body becomes acyclic. -/
+    CFG body becomes acyclic. Its counterexample link carries a unit the phase leaves
+    unchanged (`unchangedLabelCexLink`), as in the default order of `--vcgen symexec`. -/
 def Core.passCFGLoopElim : Core.PipelinePhase :=
-  Core.cfgLoopElimPipelinePhase
+  _root_.Core.unchangedLabelCexLink Core.cfgLoopElimPipelinePhase
+
+/-- Declare the choices of nondeterministic `goto`s in CFG loops at the entry
+    (`hoistNondetChoicesPipelinePhase`). Its counterexample link carries a unit the phase
+    leaves unchanged (`unchangedLabelCexLink`), as in the default order of `--vcgen symexec`. -/
+def Core.passHoistNondetChoices : Core.PipelinePhase :=
+  _root_.Core.unchangedLabelCexLink _root_.Core.hoistNondetChoicesPipelinePhase
 
 /-- Keep only the named procedures and their transitive callees. -/
 def Core.passFilterProcedures (procs : List String) : Core.PipelinePhase :=
@@ -276,14 +283,18 @@ def Core.passNondetElim : Core.PipelinePhase :=
 def Core.passBetaReduce : Core.PipelinePhase :=
   Core.headOnlyCexLink _root_.Core.betaReducePipelinePhase
 
-/-- Replace every abstraction by a function applied to what it captures. -/
-def Core.passLambdaLift : Core.PipelinePhase :=
-  Core.headOnlyCexLink Core.lambdaLiftPipelinePhase
+/-- Replace every abstraction by a function applied to what it captures, the lifted functions
+    named apart from the functions of `moreFns`, the caller's factory extension. -/
+def Core.passLambdaLift (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Core.PipelinePhase :=
+  Core.headOnlyCexLink (Core.lambdaLiftPipelinePhase moreFns)
 
 /-- `passLambdaLift`, run only on a program it has work to do on; every other program is
     returned unchanged. -/
-def Core.passLambdaLiftIfNeeded : Core.PipelinePhase :=
-  Core.headOnlyCexLink Core.lambdaLiftIfNeededPipelinePhase
+def Core.passLambdaLiftIfNeeded
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Core.PipelinePhase :=
+  Core.headOnlyCexLink (Core.lambdaLiftIfNeededPipelinePhase moreFns)
 
 /-- Rename apart each variable named like a function or constant, establishing
     `varsNotFunctions`, which obligation extraction reads. -/
@@ -301,7 +312,7 @@ def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.defau
     loop. -/
 def Core.transformPrefix (passNames : List String) : List Core.PipelinePhase :=
   (if passNames.contains Core.passCFGLoopElim.phase.name then
-    [_root_.Core.hoistNondetChoicesPipelinePhase] else []) ++
+    [Core.passHoistNondetChoices] else []) ++
   [Core.passTypeCheck Core.VerifyOptions.quiet]
 
 /-- Partially evaluate the program into the passive form obligation extraction consumes. -/
@@ -345,11 +356,12 @@ def Core.passDeadDefElim : Core.PipelinePhase :=
   Core.initErasureCexLink _root_.Core.deadDefElimPipelinePhase
 
 /-- Generate obligations by symbolic execution (`--vcgen symexec`), in place of
-    `passSymbolicEval`. -/
+    `passSymbolicEval`, merging where `policy` says (default: the preset `options.symExecMode`
+    names), with the explorer's back-link (`Core.symExecCexLink`). -/
 def Core.passSymExec (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Core.PipelinePhase :=
-  _root_.Core.symExecPipelinePhase options moreFns
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (policy : Option _root_.Core.SymExec.MergePolicy := none) : Core.PipelinePhase :=
+  Core.symExecCexLink options moreFns policy
 
 /-- Repeat beta reduction, guard forwarding, the inlining of single-use definitions, the erasure
     of unread definitions, guard propagation and the constructor fold on an obligation program
@@ -414,7 +426,7 @@ def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.defa
       Core.passWP, Core.passSSA, Core.passGuardFwd, Core.passDefInline, Core.passDeadDefElim,
       Core.passWPLoop, Core.passGuardProp, Core.passCtorFold, Core.passSymbolicEval options,
       Core.passSymExec options, Core.passCommonSubexprElim,
-      _root_.Core.hoistNondetChoicesPipelinePhase, Core.passCFGLoopElim,
+      Core.passHoistNondetChoices, Core.passCFGLoopElim,
       -- In the default orders of symbolic evaluation and WP, but not of `usp`/`uwp`.
       Core.passNondetElim] ++
     -- The passive VC phase, from the order of `--vcgen usp` (`uwp` when that is the mode),

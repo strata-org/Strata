@@ -482,6 +482,10 @@ by name (after `checkedName`) and sort. -/
   | "Set.empty", .tcons "Set" [a] => (fun _ => false : SetC a)
   | "Set.contains", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a', .tcons "bool" []]] =>
     fun (st : SetC a) (x : SortDenote tcInterp a') => st (coe a' a (toC x))
+  | "Set#diff", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [.tcons "Set" [a'], b]] =>
+    fun (st : SetC a) (t : SetC a') =>
+      if h : ∃ y : SortDenote tcInterp b, st (coe b a (toC y)) ≠ t (coe b a' (toC y))
+      then Classical.choose h else default
   | "Set.insert", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a', .tcons "Set" [a'']]] =>
     fun (st : SetC a) (x : SortDenote tcInterp a') =>
       (fun y => decide (coe a'' a' y = toC x) || st (coe a'' a y) : SetC a'')
@@ -2367,6 +2371,19 @@ private theorem opInterp_setContains (st : SortDenote tcInterp (.tcons "Set" [a]
   rfl
 
 open Classical in
+/-- The model interprets `Set#diff` as an element on which the two sets disagree, when there is
+one. -/
+private theorem opInterp_setDiff (st : SortDenote tcInterp (.tcons "Set" [a]))
+    (t : SortDenote tcInterp (.tcons "Set" [a'])) :
+    opInterp "Set#diff" (arr (.tcons "Set" [a]) (arr (.tcons "Set" [a']) b)) st t =
+      if h : ∃ y : SortDenote tcInterp b,
+          (st : SetC a) (coe b a (toC y)) ≠ (t : SetC a') (coe b a' (toC y))
+      then Classical.choose h else default := by
+  rw [show opInterp "Set#diff" (arr (.tcons "Set" [a]) (arr (.tcons "Set" [a']) b))
+      = axiomOp "Set#diff" _ from opInterp_axiom (wf := setDiffFunc) (by wf_mem) rfl _]
+  rfl
+
+open Classical in
 /-- The model interprets `Set.insert` as the predicate that holds of the inserted element and of
 every member of the set. -/
 private theorem opInterp_setInsert (st : SortDenote tcInterp (.tcons "Set" [a]))
@@ -2797,11 +2814,13 @@ macro_rules
     | rw [opInterp_boolAnd]
     | rw [opInterp_boolOr]
     | rw [opInterp_boolNot]
+    | rw [opInterp_boolImplies]
     | rw [opInterp_mapConst]
     | rw [opInterp_select]
     | rw [opInterp_update]
     | rw [opInterp_setEmpty]
     | rw [opInterp_setContains]
+    | rw [opInterp_setDiff]
     | rw [opInterp_setInsert]
     | rw [opInterp_setRemove]
     | rw [opInterp_setUnion]
@@ -3026,6 +3045,31 @@ private theorem ax_setEmpty : AxOK setEmptyFunc.func.axioms := by
   intro ax hax
   simp only [setEmptyFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
   ax_cases hax
+
+omit [Extension] [ExtensionOp] in
+/-- The witness form of extensionality implies the usual one: if two sets agreeing on their
+witness are equal, then two sets agreeing on every element are equal. -/
+private theorem set_ext_of_witness {S E : Type} (contains : S → E → Bool) (diff : S → S → E)
+    (hw : ∀ s t, contains s (diff s t) = contains t (diff s t) → s = t)
+    (s t : S) (h : ∀ x, contains s x = contains t x) : s = t :=
+  hw s t (h _)
+
+/-- The axiom of `Set.contains`, extensionality through the witness `Set#diff`, holds in the
+model. -/
+private theorem ax_setContains : AxOK setContainsFunc.func.axioms := by
+  intro ax hax
+  simp only [setContainsFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  ax_cases hax
+  -- The witness is an element on which the two sets disagree when there is one; when there
+  -- is none, the two sets are the same predicate.
+  rename_i s t
+  by_cases h : ∃ y, ¬s (toC y) = t (toC y)
+  · left
+    rw [dite_eq_left_of_eq_true (eq_true h)]
+    exact Classical.choose_spec h
+  · right
+    funext y
+    exact Classical.not_not.mp fun hy => h ⟨ofC y, by rwa [toC_ofC]⟩
 
 /-- Every axiom of `Set.insert` holds in the model. -/
 private theorem ax_setInsert : AxOK setInsertFunc.func.axioms := by
@@ -3278,6 +3322,7 @@ private theorem all_axOK : ∀ wf ∈ Core.WFFactoryArray.toList, AxOK wf.func.a
     | exact ax_mapSepConj
     | exact ax_mapSepImp
     | exact ax_setEmpty
+    | exact ax_setContains
     | exact ax_setInsert
     | exact ax_setRemove
     | exact ax_setUnion

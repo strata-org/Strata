@@ -91,10 +91,11 @@ The other transforms that generate `$__` names only record their prefixes. They 
 another way: a reserved type-variable prefix (`Lambda.reservedNamePrefixes`), which type
 checking renames away from the program's type parameters, a check that rejects a program using
 the prefix, or names chosen apart from every name of the program. The reserved type-variable
-prefixes are those of the type checker (`$__ty`, `$__rigid_`, `$__elimty`, `$__callty`) and the
-prefix `$__abs_` of the type variables of abstracted calls; the types and type variables call
-elimination, procedure inlining, `genOpaqueTypeParams`, termination checking and precondition
-elimination generate are named apart from the program's names instead.
+prefixes are those of the type checker (`$__ty`, `$__rigid_`, `$__elimty`, `$__callty`); the
+types and type variables call elimination, procedure inlining, `genOpaqueTypeParams`,
+termination checking and precondition elimination generate are named apart from the program's
+names instead, and the type variables of abstracted calls (`$__abs_`) apart from the type
+variables in scope in their lemma.
 
 The reserved prefix is a performance device, not a restriction on the input. A program that
 already uses names starting with a transform's prefix must still be transformed correctly, only
@@ -337,9 +338,9 @@ elimination), then no run falsifies the assertion.
   (`Strata/Transform/CFGLoopElim.lean`; `CFGLoopElimProps.lean` proves only that
   the result is acyclic);
 - call elimination (`Strata/Transform/CallElim.lean`), on CFG bodies and on
-  structured ones: it has no correctness theorem for either body kind (the
-  statement-level theorem of `CallElimCorrect.lean` is commented out); its
-  temporaries' freshness is proved (`callElimTemps_spec`);
+  structured ones: its trace over-approximation and Hoare-triple transport are proved for
+  structured bodies of well-typed programs (`Strata/Transform/CallElimCorrect.lean`), under the
+  callees' contracts, but not for CFG bodies;
 - precondition elimination on CFG bodies (`transformCFG` in
   `Strata/Transform/PrecondElim.lean`);
 - `hoistNondetChoices` (`Strata/Transform/CFGLoopElim.lean`), which is declared

@@ -209,6 +209,69 @@ def cortexToCoreCommand : Command where
       | .ok _ => IO.println "Core type checking succeeded."
       | .error e => exitFailure s!"Core type checking failed: {e}"
 
+def cortexToCoreBinaryCommand : Command where
+  name := "cortexToCoreBinary"
+  args := []
+  flags := interpretFlags
+  help := "Translate a Laurel Ion program read from stdin to Core through the Cortex pipeline as \
+           the Cortex interpreter does (restricted to what the --entry procedure reaches), print it and type-check it."
+  callback := fun _ pflags => do
+    let ionBytes ← (← IO.getStdin).readBinToEnd
+    let (options, _) ← parseInterpretFlags pflags
+    let combinedProgram ← Strata.readLaurelIonProgram ionBytes
+    let combinedProgram ← match pflags.getString "entry" with
+      | none => pure combinedProgram
+      | some name =>
+        match selectLaurelEntry combinedProgram name with
+        | .ok (program, _) => pure program
+        | .error msg => exitFailure msg
+    let m ← match Cortex.laurelToCortexForRun combinedProgram options.translateOptions with
+      | .ok m => pure m
+      | .error msg => exitFailure msg
+    match toCoreProgram m with
+    | .error e => exitFailure s!"Cortex lowering failed: {e}"
+    | .ok coreProgram =>
+      IO.println (prettyPrintCore coreProgram)
+      match _root_.Core.typeCheck .quiet coreProgram with
+      | .ok _ => IO.println "Core type checking succeeded."
+      | .error e => exitFailure s!"Core type checking failed: {e}"
+
+def cortexVerifyBinaryCommand : Command where
+  name := "cortexVerifyBinary"
+  args := []
+  flags := interpretFlags ++ verifyOptionsFlags.filter (·.name == "solver")
+  help := "Translate a Laurel Ion program read from stdin to Core through the Cortex pipeline, as \
+           cortexToCoreBinary does, verify it with Core's path explorer (`--vcgen symexec`), which \
+           cuts each loop at its header using the loop's invariants, and print the outcome of each goal under \
+           `VCs:` and then the diagnostics."
+  callback := fun _ pflags => do
+    let ionBytes ← (← IO.getStdin).readBinToEnd
+    let (options, _) ← parseInterpretFlags pflags
+    let combinedProgram ← Strata.readLaurelIonProgram ionBytes
+    let combinedProgram ← match pflags.getString "entry" with
+      | none => pure combinedProgram
+      | some name =>
+        match selectLaurelEntry combinedProgram name with
+        | .ok (program, _) => pure program
+        | .error msg => exitFailure msg
+    let m ← match Cortex.laurelToCortexForRun combinedProgram options.translateOptions (reachableOnly := false) with
+      | .ok m => pure m
+      | .error msg => exitFailure msg
+    let coreProgram ← match toCoreProgram m with
+      | .error e => exitFailure s!"Cortex lowering failed: {e}"
+      | .ok c => pure c
+    let verifyOptions : _root_.Core.VerifyOptions :=
+      { options.verifyOptions with vcgen := .symexec .default }
+    let results ← IO.FS.withTempDir fun dir => do
+      match ← (_root_.Core.verify coreProgram dir verifyOptions).toBaseIO with
+      | .ok r => pure r
+      | .error e => exitFailure s!"Core verification failed: {e}"
+    IO.println "VCs:"
+    for r in results do
+      IO.println s!"{Imperative.MetaData.formatFileRangeD r.obligation.metadata none} [{r.obligation.label}]: {r.formatOutcome}"
+    let phases := Core.coreAbstractedPhases (options := verifyOptions)
+    printDiagnostics (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
+
 def cortexWireInterpretBinaryCommand : Command where
   name := "cortexWireInterpretBinary"
   args := []
@@ -246,8 +309,9 @@ def cortexFrontend : CliFrontend where
   dialects := []
   group := fun _ =>
     { name := "Cortex"
-      commands := [cortexInterpretBinaryCommand, cortexToCoreCommand, cortexWireInterpretBinaryCommand,
-                   cortexWireCheckBinaryCommand, cortexWireTypeCheckBinaryCommand] }
+      commands := [cortexInterpretBinaryCommand, cortexToCoreCommand, cortexToCoreBinaryCommand, cortexVerifyBinaryCommand,
+                   cortexWireInterpretBinaryCommand, cortexWireCheckBinaryCommand,
+                   cortexWireTypeCheckBinaryCommand] }
 
 end
 

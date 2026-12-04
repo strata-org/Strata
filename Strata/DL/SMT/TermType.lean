@@ -180,18 +180,38 @@ def TermType.isConstrType : TermType → Bool
   | _         => false
 
 mutual
+/-- Fold `f` over the names of the constructed sorts in a type, including its
+    arguments: a sort's own name first, then those of its arguments, from left
+    to right. -/
+def TermType.foldSortNames {α : Type} (f : α → String → α) (acc : α) :
+    TermType → α
+  | .prim _ => acc
+  | .option ty => TermType.foldSortNames f acc ty
+  | .constr id args => TermType.foldSortNamesList f (f acc id) args
+
+private def TermType.foldSortNamesList {α : Type} (f : α → String → α) (acc : α) :
+    List TermType → α
+  | [] => acc
+  | ty :: tys => TermType.foldSortNamesList f (TermType.foldSortNames f acc ty) tys
+end
+
 /-- Add the names of the constructed sorts in a type, including its
     arguments. -/
-def TermType.addSortNames (acc : Std.HashSet String) :
-    TermType → Std.HashSet String
-  | .prim _ => acc
-  | .option ty => TermType.addSortNames acc ty
-  | .constr id args => TermType.addSortNamesList (acc.insert id) args
+def TermType.addSortNames (acc : Std.HashSet String) (ty : TermType) :
+    Std.HashSet String :=
+  ty.foldSortNames (·.insert ·) acc
 
-private def TermType.addSortNamesList (acc : Std.HashSet String) :
-    List TermType → Std.HashSet String
-  | [] => acc
-  | ty :: tys => TermType.addSortNamesList (TermType.addSortNames acc ty) tys
+mutual
+/-- Does `ty`, or a type among its arguments, satisfy `p`? -/
+def TermType.any (p : TermType → Bool) : TermType → Bool
+  | .prim pty => p (.prim pty)
+  | .option ty => p (.option ty) || TermType.any p ty
+  | .constr id args => p (.constr id args) || TermType.anyList p args
+
+/-- `TermType.any` on some type of a list. -/
+def TermType.anyList (p : TermType → Bool) : List TermType → Bool
+  | [] => false
+  | ty :: tys => TermType.any p ty || TermType.anyList p tys
 end
 
 end Strata.SMT

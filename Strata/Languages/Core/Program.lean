@@ -356,6 +356,16 @@ def Program.formatWithMetaData  (p : Program) : Format :=
 
 ---------------------------------------------------------------------
 
+/-- `d'` is `d`, or `d` is a procedure and `d'` is `d` with another body of the same
+    opacity. -/
+@[expose] def Decl.Alike (d d' : Decl) : Prop :=
+  d' = d ∨ ∃ proc md b, d = .proc proc md ∧ d' = .proc { proc with body := b } md ∧
+    b.isOpaque = proc.body.isOpaque
+
+/-- The declaration lists `ds` and `ds'` agree position by position up to `Decl.Alike`. -/
+@[expose] def Decls.Alike (ds ds' : Decls) : Prop :=
+  ds.length = ds'.length ∧ ∀ (j : Nat) d d', ds[j]? = some d → ds'[j]? = some d' → Decl.Alike d d'
+
 @[expose]
 def Program.find? (P : Program) (k : DeclKind) (x : Expression.Ident) : Option Decl :=
   go x P.decls

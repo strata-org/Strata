@@ -82,6 +82,10 @@ end
     inlining site gets a distinct `N` (`inlineSiteNumber`). -/
 def inlinePrefix (n : Nat) : String := s!"{inlineNamesPrefix}{n}"
 
+/-- The phase name inlining marks the asserts and covers it copies from a callee with
+    (`MetaData.markGenerated`): its origin map traces each back to the callee's (`inlinedOrigin`). -/
+@[expose] def generatedMark : String := "inlineProcedures"
+
 def inlineCounterKey : String := "inlineProcedures"
 
 /-- The site numbers whose names a name of `names` starts with: a site `n` names its variables
@@ -208,11 +212,11 @@ def Statement.setCallSiteMetadata (s : Statement) (callMd : Imperative.MetaData 
     : Statement :=
   match s with
   | .cmd (.cmd (.assert lbl e md)) =>
-    .assert lbl e (md.setCallSiteFileRange callMd)
+    .assert lbl e ((md.setCallSiteFileRange callMd).markGenerated generatedMark)
   | .cmd (.cmd (.assume lbl e md)) =>
     .assume lbl e (md.setCallSiteFileRange callMd)
   | .cmd (.cmd (.cover lbl e md)) =>
-    .cover lbl e (md.setCallSiteFileRange callMd)
+    .cover lbl e ((md.setCallSiteFileRange callMd).markGenerated generatedMark)
   | .block lbl b md =>
     .block lbl (Block.setCallSiteMetadata b callMd) md
   | .ite cond thenb elseb md =>
@@ -380,6 +384,29 @@ structure InlineTransformOptions where
       fun _ callee analyses => doInlineNonRecursive callee analyses
   maxIters : Option Nat := none
 
+/-- **The callee assertion an inlined copy comes from**: each inlining renames a callee's
+    assertion `l` to `$__inline<N>_l` (`inlinePrefix`) and moves its source range behind the
+    call site's (`setCallSiteFileRange`); this undoes both, once per inlining the label shows.
+    The result names an assertion of the input only when it is one exactly, so a copy whose
+    metadata does not come back is reported on a line of its own. The marks inlining writes on
+    its copies (`generatedMark`) are erased first. -/
+def inlinedOrigin (a : Imperative.AssertId Expression) : Imperative.AssertId Expression :=
+  go a.label.length ⟨a.label, a.md.eraseGeneratedBy ProcedureInlining.generatedMark⟩
+where
+  go : Nat → Imperative.AssertId Expression → Imperative.AssertId Expression
+  | 0, a => a
+  | fuel + 1, a =>
+    match a.label.dropPrefix? ProcedureInlining.inlineNamesPrefix with
+    | none => a
+    | some rest =>
+      let rest := rest.toString
+      let digits := (rest.takeWhile Char.isDigit).toString
+      match (rest.drop digits.length).toString.dropPrefix? "_" with
+      | some l =>
+        if digits.isEmpty then a
+        else go fuel ⟨l.toString, a.md.unsetCallSiteFileRange⟩
+      | none => a
+
 /-- Procedure-inlining pipeline phase: the transform inlines procedure bodies
     at call sites. Inlining is semantics-preserving, so models are always
     sound (model-preserving).
@@ -398,7 +425,7 @@ def procedureInliningPipelinePhase
   -- in the callee and its renaming is one-to-one. It preserves `exitsCovered` because
   -- it wraps the callee body in a fresh block and renames block labels and exit
   -- targets with the same map.
-  modelPreservingPipelinePhase "inlineProcedures" (maintainsIdentPrefixes := true)
+  let base := modelPreservingPipelinePhase "inlineProcedures" (maintainsIdentPrefixes := true)
     (requires := factSet![.wellFormedCalls, .noCFGBodies, .typeAnnotated])
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards,
@@ -432,6 +459,9 @@ def procedureInliningPipelinePhase
                 [ProcedureInlining.inlineTyPrefix] else []))
         (recorded := fun changed _ =>
           if changed then [ProcedureInlining.inlineNamesPrefix] else [])
+  let origin (a : Imperative.AssertId Expression) : AssertOrigin :=
+    if a.md.isGeneratedBy ProcedureInlining.generatedMark then .of (inlinedOrigin a) else .same
+  { base with phase := { base.phase with origin := some origin } }
 
 end Core
 

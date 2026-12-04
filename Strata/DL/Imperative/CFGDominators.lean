@@ -33,7 +33,11 @@ random graphs.
 
 Proof debt. The direction the CFG type checker relies on is unproved: for a
 block `b` reachable from the entry, `dominates computeDominators a b = true`
-implies that every path from the entry to `b` passes through `a`. The fixpoint
+implies that every path from the entry to `b` passes through `a`. CFG type
+checker soundness assumes `ComputeIdomsCorrectFor` (in
+`Strata.DL.Imperative.CFGDominatorsProps`) for each checked graph: for a
+reachable `b`, the immediate-dominator chain of `b` in `computeIdoms` lists
+exactly the labels that every walk from the entry to `b` visits. The fixpoint
 `idomsFrom` seeds each update with the node's current immediate dominator, where
 Cooper, Harvey and Kennedy's update starts from its first processed predecessor;
 that the fixpoint converges within its pass limit (the length of the reverse

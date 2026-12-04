@@ -85,8 +85,9 @@ Equational theory for the boolean shape walkers defined in
   computes `Block.wellScopedB` (`Block.wellScopedH_eq`).
 - The free-variable annotation check: `Stmt`/`Block.fvarTypesWellAnnotated_mono` (a typing
   that types every variable another types, at the same type, passes every check the other
-  passes), `Block.fvarTypesWellAnnotated_of_append_left`, and the `VarTyping` helpers
-  `annotates_mono`/`extend_mono`, `annotates_congr`/`extend_congr` and `extend_of_not_mem`.
+  passes), `Block.fvarTypesWellAnnotated_of_append_left`, `Block.fvarTypesWellAnnotated_append`
+  (the check of a concatenation, the second part under `Block.extendTyping`), and the `VarTyping`
+  helpers `annotates_mono`/`extend_mono`, `annotates_congr`/`extend_congr` and `extend_of_not_mem`.
 -/
 
 /-! ### Decomposition lemmas for the structural shape predicates
@@ -785,6 +786,18 @@ theorem Block.defUseWellFormed_of_append_left [HasVarsImp P C] [HasFvars P] [Has
   | cons x rest ih =>
     simp only [List.cons_append, Block.defUseWellFormed, Bool.and_eq_true] at h ⊢
     exact ⟨h.1, ih h.2⟩
+
+/-- The annotation check of a concatenation checks the second part after the first's
+    definitions (`Block.extendTyping`). -/
+theorem Block.fvarTypesWellAnnotated_append [HasTypedVarsImp P C] [HasFvars P]
+    (Γ : VarTyping P) (a b : List (Stmt P C)) :
+    Block.fvarTypesWellAnnotated Γ (a ++ b) ↔
+      Block.fvarTypesWellAnnotated Γ a ∧
+        Block.fvarTypesWellAnnotated (Block.extendTyping Γ a) b := by
+  induction a generalizing Γ with
+  | nil => simp [Block.fvarTypesWellAnnotated, Block.extendTyping]
+  | cons s a ih =>
+    simp only [List.cons_append, Block.fvarTypesWellAnnotated, Block.extendTyping, ih, and_assoc]
 
 /-- `Block.fvarTypesWellAnnotated` holds of a prefix whenever it holds of the whole
     concatenation. -/
@@ -2702,6 +2715,13 @@ theorem Block.labels_map_cmd {α : Type} (f : α → C) (cs : List α) :
   induction cs with
   | nil => rfl
   | cons _ _ ih => simp only [List.map_cons, Block.labels, Stmt.labels, ih, List.append_nil]
+
+/-- Mapping the expressions and commands of a list keeps its `exit` targets. -/
+theorem Block.labels_mapExpr (fe : P.Expr → P.Expr) (fc : C → C) (ss : List (Stmt P C)) :
+    Block.labels (Block.mapExpr fe fc ss) = Block.labels ss := by
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      Stmt.labels (Stmt.mapExpr fe fc s) = Stmt.labels s) <;>
+    simp_all only [Stmt.mapExpr, Block.mapExpr, Stmt.labels, Block.labels]
 
 /-- A list of command statements has no loop measure. -/
 theorem Block.measures_map_cmd {α : Type} (f : α → C) (cs : List α) :

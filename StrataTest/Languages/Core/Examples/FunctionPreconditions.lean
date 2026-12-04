@@ -367,16 +367,12 @@ Obligation: loop_guard_calls_Int.SafeDiv_0
 Property: division by zero check
 Result: ✅ pass
 
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
 Obligation: loop_guard_end_calls_Int.SafeDiv_0
 Property: division by zero check
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
-Property: assert
 Result: ✅ pass
 -/
 #guard_msgs in

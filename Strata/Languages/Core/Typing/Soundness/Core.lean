@@ -5,6 +5,7 @@
 -/
 module
 
+public import Strata.DL.Imperative.CFGDominatorsProps
 public import Strata.Languages.Core.Verifier
 public import Strata.Languages.Core.FactoryProps
 public import Strata.Languages.Core.Typing.Soundness.Program
@@ -22,12 +23,17 @@ import Strata.DL.Lambda.LExprTypeEnv
 import Strata.DL.Lambda.TypeFactory
 import all Strata.Languages.Core.Typing.Soundness.Program
 
-/-! # Hypothesis-free soundness of the top-level entry point
+/-! # Soundness of the top-level entry point
 
 Key theorems:
 * `typeCheck_sound`: an accepted program satisfies the typechecker spec.
 * `typeCheck_sound_output`: the output is well typed with valid names.
 * `typeCheck_callsWellFormed`: the calls of the output are well formed.
+
+The input theorems and `typeCheck_callsWellFormed` have no hypotheses. The other output theorems
+assume `Program.CFGIdomsCorrect` of the input: the dominator tree the checker computes for each
+control-flow graph body is correct (`ComputeIdomsCorrectFor`). A program without such bodies meets
+it (`Program.CFGIdomsCorrect.of_no_cfg`).
 
 The `_extraFunctions` variants allow extra factory functions. -/
 
@@ -547,11 +553,13 @@ theorem typeCheck_sound_extraFunctions
 
 /-- Output soundness with extra functions: if `Core.typeCheck` turns `program` into `program'`,
     then at the context reached by checking and adding the extra functions in turn, `program'` is
-    well typed over the empty variable scopes and its names are valid. -/
+    well typed over the empty variable scopes and its names are valid.
+    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
 theorem typeCheck_sound_output_extraFunctions
     (options : VerifyOptions) (program program' : Program)
     (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
-    (h : Core.typeCheck options program factory moreFns = .ok program') :
+    (h : Core.typeCheck options program factory moreFns = .ok program')
+    (hdom : program.CFGIdomsCorrect) :
     ∃ C : Expression.TyContext,
       Factory.checkThenAdd { initTyContext with functions := factory.getD Core.Factory }
           Lambda.TEnv.default moreFns.toArray = .ok C
@@ -572,7 +580,7 @@ theorem typeCheck_sound_output_extraFunctions
       (Lambda.LExpr.checkContextTypesClosed_default (T := CoreLParams))
       aliasRegistryCoherent_init aliasBodiesKnown_init monoScope_init h_known
       (datatypesKnown_init functions)
-      initTyContext_arrow_bool.2 allLiteralTysKnown_init (ambientTypesKnown_init _)
+      initTyContext_arrow_bool.2 allLiteralTysKnown_init (ambientTypesKnown_init _) hdom
   have hfixed : FactorySigsFixed (Lambda.TEnv.default (IDMeta := Unit)).context.aliases
       ({ initTyContext with functions } : Expression.TyContext).functions :=
     h_known.sigsFixed fun _ hal =>
@@ -580,7 +588,9 @@ theorem typeCheck_sound_output_extraFunctions
   rw [LContext.resolveTable_eq_self hfixed] at hdecls hnames
   exact ⟨⟨hkinds, C', hdecls.of_find? default_dealias_FindEq.1⟩, hnames⟩
 
-/-! ### Hypothesis-free top-level soundness (default factory) -/
+/-! ### Top-level soundness (default factory)
+
+The output typing theorems assume `Program.CFGIdomsCorrect` of the input. -/
 
 /-- With no extra functions, the check-then-add fold returns the context it starts from. -/
 private theorem checkThenAdd_default (C : Expression.TyContext) (Env : Expression.TyEnv) :
@@ -602,15 +612,17 @@ theorem typeCheck_sound
 
 /-- Output soundness: the output of a successful `Core.typeCheck` is well typed
     (`ProgramWellTyped`) over the empty variable scopes and its names are valid
-    (`ProgramNamesWF`). -/
+    (`ProgramNamesWF`).
+    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
 theorem typeCheck_sound_output
     (options : VerifyOptions) (program program' : Program)
-    (h : Core.typeCheck options program = .ok program') :
+    (h : Core.typeCheck options program = .ok program')
+    (hdom : program.CFGIdomsCorrect) :
     ProgramWellTyped initTyContext (Lambda.TEnv.default (IDMeta := Unit)).context.types program' ∧
     ProgramNamesWF initTyContext program' := by
   obtain ⟨C, hC, -, hprog, -⟩ :=
     typeCheck_sound_output_extraFunctions options program program' none
-      Lambda.Factory.default h
+      Lambda.Factory.default h hdom
   obtain rfl : C = initTyContext := Except.ok.inj (hC.symm.trans (checkThenAdd_default _ _))
   exact hprog
 
@@ -622,12 +634,9 @@ theorem typeCheck_callsWellFormed
     (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
     (h : Core.typeCheck options program factory moreFns = .ok program') :
     program'.callsWellFormed := by
-  obtain ⟨_, -, -, ⟨hA, -⟩, -⟩ :=
-    typeCheck_sound_output_extraFunctions options program program' factory moreFns h
   obtain ⟨_, _, -, ⟨_, hprog⟩, -⟩ :=
     typeCheck_extraFunctions_reduces options program program' factory moreFns h
-  exact hA.callsWellFormed
-    (Program.typeCheckIn_cfgCallsWellFormed hprog)
+  exact Program.typeCheckIn_callsWellFormed hprog
 
 end Core
 

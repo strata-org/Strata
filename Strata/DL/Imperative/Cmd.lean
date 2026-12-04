@@ -475,6 +475,10 @@ def Cmds.modifiedVars (cs : Cmds P) : List P.Ident :=
   | c :: crest => Cmd.modifiedVars c ++ Cmds.modifiedVars crest
   termination_by (sizeOf cs)
 
+/-- The variables the command `c` reads, writes or declares. -/
+@[expose] def Cmd.vars [HasFvars P] (c : Cmd P) : List P.Ident :=
+  Cmd.definedVars c ++ Cmd.modifiedVars c ++ Cmd.getVars c
+
 /-- The annotated free-variable reads of an `ExprOrNondet`. -/
 @[expose] def ExprOrNondet.getTypedVars [HasFvars P] (e : ExprOrNondet P) :
     List (P.Ident × P.Ty) :=

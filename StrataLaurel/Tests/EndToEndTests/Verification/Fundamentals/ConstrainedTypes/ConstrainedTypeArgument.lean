@@ -45,7 +45,7 @@ procedure localWriteInvalid() opaque {
   var o: Option<nat> := Some(-1);
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure localWriteValid() opaque {

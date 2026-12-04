@@ -5,6 +5,7 @@
 -/
 module
 
+public import Strata.DL.Imperative.CFGDominatorsProps
 public import Strata.Languages.Core.ProcedureType
 public import Strata.Languages.Core.Typing.Spec.ProcedureTypeSpec
 public import Strata.Languages.Core.Typing.Soundness.TypingAssumptions
@@ -32,6 +33,7 @@ import Strata.Languages.Core.StatementType
 import Strata.Languages.Core.Typing.Props.ProcedureTypeProps
 public import Strata.Languages.Core.ProcedureProps
 import Strata.Languages.Core.ProcedureTypeProps
+import all Strata.Languages.Core.ProcedureProps
 import Strata.Languages.Core.Typing.Props.StatementEraseProps
 import Strata.Languages.Core.CallWFProps
 import Strata.Languages.Core.FunctionType
@@ -47,6 +49,7 @@ import Strata.Languages.Core.Typing.Soundness.Command
 import Strata.Languages.Core.Typing.Props.StatementTypeProps
 import Strata.Languages.Core.Typing.Props.TypingSpecProps
 import Strata.Languages.Core.Typing.Props.NamesWFProps
+import Strata.Languages.Core.Typing.Soundness.CFG
 
 /-! # Soundness of the procedure typechecker
 
@@ -55,10 +58,13 @@ The checker renames reserved type parameters (`Procedure.renameReservedTypeArgs`
 
 Key theorems:
 * `Procedure.typeCheck_sound`: an accepted procedure satisfies `ProcHasType`.
-* `Procedure.typeCheck_sound_output`: the returned procedure is well typed with valid names.
+* `Procedure.typeCheck_sound_output`: the returned procedure is well typed with valid names,
+  assuming `Procedure.CFGIdomsCorrect` (`computeIdoms` is correct for a CFG body).
 * `Procedure.typeCheckIn_sound`, `Procedure.typeCheckIn_sound_output`: the same for the checker
   run against given sets of type names that cover those in scope and in the procedure
   signatures of the program.
+* `Procedure.typeCheckIn_callsWellFormed`: every call of the returned procedure is well formed in
+  the program it is checked against.
 * `Procedure.typeCheckIn_cfg_scoped`: an accepted CFG body declares no local named like a
   parameter or an `old` copy, and reads and writes only its own locals, its entry scope and the
   variables the environment binds.
@@ -287,6 +293,7 @@ private theorem Procedure.typeCheckCore_ok_inv
   obtain ⟨hEB, hOutsRes, hOuts⟩ := resolveKnownTys_ok_inv C _
     proc.header.outputs.values Env EnvB outsR (Except.mapError_ok_h' hOutMap)
   subst EnvB
+  elim_err h
   elim_err h with hmod
   elim_err h with preconds' hPre
   elim_err h with postconds' hPost
@@ -626,6 +633,50 @@ private theorem Procedure.typeCheckCore_inputsKeys_eq
     proc'.header.inputs.keys = proc.header.inputs.keys := by
   obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv h
   exact run.signature.1
+
+/-- A header that passes `Procedure.checkInoutTypes` gives each in-out parameter one type: its
+    output type is its input type. -/
+private theorem Procedure.checkInoutTypes_ok {hd : Procedure.Header} {md : MetaData Expression}
+    (h : Procedure.checkInoutTypes hd md = .ok ()) :
+    ∀ x ty ty', (x, ty) ∈ hd.inputs.toList → hd.outputs.find? x = some ty' → ty' = ty := by
+  unfold Procedure.checkInoutTypes at h
+  split at h
+  · cases h
+  · rename_i hnone
+    intro x ty ty' hmem hfind
+    have hx := List.findSome?_eq_none_iff.mp hnone _ hmem
+    simp only [hfind, Option.bind_some] at hx
+    simpa using hx
+
+/-- An in-out parameter of the procedure `Procedure.typeCheckCore` returns has one type: its
+    output type is its input type. -/
+private theorem Procedure.typeCheckCore_inoutTypes
+    {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
+    {proc proc' : Procedure} {md : MetaData Expression}
+    (h : Procedure.typeCheckCore sc ps C Env p proc md tn = .ok (proc', Env')) :
+    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
+      ty' = ty := by
+  obtain ⟨-, insR, outsR, run⟩ := Procedure.typeCheckCore_ok_inv h
+  rw [run.header]
+  unfold Procedure.typeCheckCore at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  elim_err h
+  elim_err h
+  elim_err h
+  elim_err h with vIn hInMap
+  obtain ⟨insR', EnvA⟩ := vIn
+  obtain ⟨hEA, hInsRes, -⟩ := resolveKnownTys_ok_inv C _
+    proc.header.inputs.values Env EnvA insR' (Except.mapError_ok_h' hInMap)
+  subst EnvA
+  elim_err h with vOut hOutMap
+  obtain ⟨outsR', EnvB⟩ := vOut
+  obtain ⟨hEB, hOutsRes, -⟩ := resolveKnownTys_ok_inv C _
+    proc.header.outputs.values Env EnvB outsR' (Except.mapError_ok_h' hOutMap)
+  subst EnvB
+  elim_err h with hinout
+  cases hInsRes.symm.trans run.insResolve
+  cases hOutsRes.symm.trans run.outsResolve
+  exact Procedure.checkInoutTypes_ok hinout
 
 /-- `Procedure.typeCheckCore` preserves the procedure's declared type parameters. -/
 private theorem Procedure.typeCheckCore_typeArgs_eq
@@ -1292,6 +1343,237 @@ private theorem bodyTyped_output_core
   obtain ⟨tsOut', hd', -⟩ := hd.of_findEq hEq.1
   exact ⟨⟨Cout, tsOut', hd'⟩, TypeSpec.StatementsNamesWF.mapStmtsTys _ _ hnames⟩
 
+/-- Skolemizing the commands, guards and block metadata of a graph keeps its literal type
+    names. -/
+private theorem bodyCollect_litTyNames_skolemize (nm : Option String) (σ : RigidNames)
+    (g : DetCFG) (opq : Bool) :
+    bodyCollect exprLitTyNames (fun _ => [])
+        (.cfg (DetCFG.mapCmdsGuards g (skolemizeCmd nm σ) (skolemizeBody nm σ)) opq) =
+      bodyCollect exprLitTyNames (fun _ => []) (.cfg g opq) := by
+  have hcc : cmdCollect exprLitTyNames (fun _ => []) =
+      fun c => (Statement.cmdExprs c).flatMap exprLitTyNames :=
+    funext (cmdCollect_of_ft_nil exprLitTyNames)
+  simp only [bodyCollect, DetCFG.mapCmdsGuards, List.flatMap_map, hcc]
+  congr 1
+  funext lb
+  rcases lb with ⟨l, b⟩
+  have hcmds : b.cmds.flatMap (fun c =>
+      (Statement.cmdExprs (skolemizeCmd nm σ c)).flatMap exprLitTyNames) =
+      b.cmds.flatMap (fun c => (Statement.cmdExprs c).flatMap exprLitTyNames) := by
+    congr 1
+    funext c
+    exact cmdExprs_litTyNames_skolemizeCmd nm σ c
+  simp only [MetaData.exprs_mapExprs, List.flatMap_map, exprLitTyNames_skolemizeBody]
+  cases b.transfer <;>
+    simp [Imperative.DetTransferCmd.mapGuard_condGoto, Imperative.DetTransferCmd.mapGuard_finish,
+      exprLitTyNames_skolemizeBody, hcmds]
+
+/-- The literals of the commands, guards and loop invariants that the CFG checker returns for a
+    skolemized graph have types that `σ` leaves unchanged, when no literal type of the input graph
+    names a constant of `σ`. -/
+private theorem cfgOut_constTysFixed {C0 : Expression.TyContext} {E0 : Expression.TyEnv}
+    {p : Program} {proc : Procedure} {σ : RigidNames} {g gOut : DetCFG} {opq : Bool}
+    {loc : Strata.FileRange} {EnvX : Expression.TyEnv}
+    (hrun : CFG.typeCheck C0 E0 p proc
+      (DetCFG.mapCmdsGuards g (skolemizeCmd none σ) (skolemizeBody none σ)) loc
+      = .ok (gOut, EnvX))
+    (hlit : ∀ q ∈ σ, q.2 ∉ bodyCollect exprLitTyNames (fun _ => []) (.cfg g opq)) :
+    ∀ t b, gOut.blocks.lookup t = some b →
+      (∀ c ∈ b.cmds, ∀ e ∈ Statement.cmdExprs c, ConstTysFixed σ e) ∧
+      (∀ pr lt lf md, b.transfer = .condGoto pr lt lf md → ConstTysFixed σ pr) ∧
+      ∀ e, .expr e ∈ b.md.loopInvariantValues → ConstTysFixed σ e := by
+  have hk := CFG.typeCheck_litTyNames_eq opq hrun
+  rw [bodyCollect_litTyNames_skolemize] at hk
+  -- Every literal type name of a returned block is one of the input graph's.
+  intro t b hb
+  have hin : ∀ n, n ∈ b.md.exprs.flatMap exprLitTyNames ++
+      b.cmds.flatMap (cmdCollect exprLitTyNames (fun _ => [])) ++
+      (match b.transfer with
+        | .condGoto g' _ _ _ => exprLitTyNames g'
+        | .finish _ => []) →
+      n ∈ bodyCollect exprLitTyNames (fun _ => []) (.cfg g opq) := by
+    intro n hn
+    rw [← hk]
+    simp only [bodyCollect, List.mem_flatMap]
+    exact ⟨(t, b), List.mem_of_lookup_eq_some hb, hn⟩
+  refine ⟨fun c hc e he => ConstTysFixed_of_litTyNames e fun q hq hn => hlit q hq (hin _ ?_),
+    fun pr lt lf md htr => ConstTysFixed_of_litTyNames pr fun q hq hn => hlit q hq (hin _ ?_),
+    fun e he => ConstTysFixed_of_litTyNames e fun q hq hn => hlit q hq (hin _ ?_)⟩
+  · refine List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨c, hc, ?_⟩))
+    rw [cmdCollect_of_ft_nil]
+    exact List.mem_flatMap.mpr ⟨e, he, hn⟩
+  · refine List.mem_append_right _ ?_
+    rw [htr]
+    exact hn
+  · exact List.mem_append_left _ (List.mem_append_left _
+      (List.mem_flatMap.mpr ⟨e, MetaData.mem_exprs_of_loopInvariant he, hn⟩))
+
+/-- The variable types of the formals environment are registered once the skolem constants are
+    added, when the ambient types and the formals' types are registered and alias resolution fixes
+    each skolemized formal type. -/
+private theorem formalsEnv_AmbientTypesKnown (C : Expression.TyContext) (Env : Expression.TyEnv)
+    (σ : RigidNames) (sig : @LMonoTySignature Unit) (h_fresh : RigidNamesFresh C.knownTypes σ)
+    (h_known : AmbientTypesKnown C.knownTypes Env)
+    (h_sigKnown : ∀ mty ∈ sig.values, LMonoTy.knownInstance mty C.knownTypes = true)
+    (h_resSk : ∀ mty ∈ sig.values,
+      Env.context.resolveTy (skolemizeTy σ mty) = skolemizeTy σ mty) :
+    AmbientTypesKnown (addSkolemTypes C σ).knownTypes (Function.formalsEnv Env σ sig) := by
+  have hext := KnownTypesExtends_addSkolemTypes C h_fresh
+  intro k vs mty hk
+  rw [formalsEnv_eq_push Env σ sig,
+    ← (push_addInNewestContext_FindEq (T := CoreLParams) Env (skolemScope σ sig)).find? k] at hk
+  rw [TContext.resolveTy_congr (T := CoreLParams) (Γ' := Env.context)
+    (formalsEnv_aliases Env σ sig)]
+  have hSk : Strata.Util.HMap.find? (skolemScope σ sig) k
+      = (Strata.Util.HMap.find? (Strata.Util.HMap.ofList sig) k).map
+          (fun m => LTy.forAll [] (skolemizeTy σ m)) :=
+    Strata.Util.HMap.find?_ofList_map_snd sig (fun m => LTy.forAll [] (skolemizeTy σ m)) k
+  have hfind : Strata.Util.HMaps.find? (Env.context.types.push (skolemScope σ sig)) k
+      = some (.forAll vs mty) := hk
+  cases hcase : Strata.Util.HMap.find? (Strata.Util.HMap.ofList sig) k with
+  | none =>
+    rw [Strata.Util.HMaps.push, Strata.Util.HMaps.find?, hSk, hcase, Option.map_none] at hfind
+    exact knownInstance_mono _ _ _ hext (h_known k vs mty hfind)
+  | some m =>
+    rw [Strata.Util.HMaps.push, Strata.Util.HMaps.find?, hSk, hcase, Option.map_some] at hfind
+    cases Option.some_inj.mp hfind
+    have hm : m ∈ sig.values := by
+      rw [ListMap.values_eq_map_snd]
+      exact Strata.Util.HMap.mem_values_ofList sig m
+        (Strata.Util.HMap.find?_mem_values _ hcase)
+    rw [h_resSk m hm]
+    exact knownInstance_skolemizeTy C h_fresh m (h_sigKnown m hm)
+
+/-- `computeIdoms` is correct (`ComputeIdomsCorrectFor`) for the control-flow graph body of
+    `proc`, if it has one. -/
+@[expose] def Procedure.CFGIdomsCorrect (proc : Procedure) : Prop :=
+  ∀ c o, proc.body = .cfg c o → Imperative.CFG.ComputeIdomsCorrectFor c
+
+/-- If `computeIdoms` is correct for every graph, every procedure meets
+    `Procedure.CFGIdomsCorrect`. -/
+theorem Procedure.CFGIdomsCorrect.of_computeIdomsCorrect
+    (hdom : Imperative.CFG.ComputeIdomsCorrect Expression Command) (proc : Procedure) :
+    proc.CFGIdomsCorrect :=
+  fun c _ _ => hdom c
+
+/-- A procedure whose body is not a control-flow graph meets `Procedure.CFGIdomsCorrect`. -/
+theorem Procedure.CFGIdomsCorrect.of_not_cfg {proc : Procedure}
+    (h : ∀ c o, proc.body ≠ .cfg c o) : proc.CFGIdomsCorrect :=
+  fun c o hb => absurd hb (h c o)
+
+/-- Renaming a procedure's reserved type parameters keeps `Procedure.CFGIdomsCorrect`, since it
+    keeps a CFG body's entry, labels and branch targets. -/
+private theorem Procedure.CFGIdomsCorrect.renameReservedTypeArgs {proc : Procedure}
+    (avoid : Unit → List String) (annot : Unit → List LMonoTy) (hdom : proc.CFGIdomsCorrect) :
+    (proc.renameReservedTypeArgs avoid annot).CFGIdomsCorrect := by
+  unfold Procedure.renameReservedTypeArgs
+  rcases renameReservedWith_cases proc.header.typeArgs
+      (fun u => proc.mentionedTyVarsIn (annot u) ++ avoid u) proc.renameTypeArgs proc with
+    ⟨heq, -⟩ | heq
+  · rw [heq]; exact hdom
+  · rw [heq]
+    intro c' o hb
+    cases hproc : proc.body with
+    | cfg c o0 =>
+      simp only [Procedure.renameTypeArgs, Procedure.mapTys, hproc, Imperative.Body.cfg.injEq]
+        at hb
+      obtain ⟨rfl, -⟩ := hb
+      exact (hdom c o0 hproc).of_targets rfl (DetCFG.mapCmdsGuards_targets c _ _).symm
+    | structured ss o0 =>
+      simp [Procedure.renameTypeArgs, Procedure.mapTys, hproc] at hb
+    | abstract =>
+      simp [Procedure.renameTypeArgs, Procedure.mapTys, hproc] at hb
+
+/-- A checked skolemized control-flow graph body, deskolemized, is well typed against the
+    alias-resolved procedures in the parameter scope over the resolved ambient scope with the
+    parameters rigid. It assumes `ComputeIdomsCorrectFor cIn` for the source graph. -/
+private theorem cfgBodyTyped_output_core
+    (C : Expression.TyContext) (Env EnvX : Expression.TyEnv) (p : Program)
+    (proc : Procedure) (σ : RigidNames) (sig : @LMonoTySignature Unit)
+    (hpfx : RigidNamesPrefixed σ) (cIn cOut : DetCFG) (opq : Bool) (loc : Strata.FileRange)
+    (hrunC : CFG.typeCheck (addSkolemTypes C σ) (Function.formalsEnv Env σ sig) p proc
+      (DetCFG.mapCmdsGuards cIn (skolemizeCmd none σ) (skolemizeBody none σ)) loc
+      = .ok (cOut, EnvX))
+    (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
+    (h_frel : FactorySigDeskolemizes σ C.functions C.functions)
+    (h_fsafe : FactorySigDeskolSafe σ C.functions)
+    (h_resolved : TContext.AliasesResolved Env.context)
+    (h_aliasNoSkolem : AliasesNoSkolem σ Env.context.aliases)
+    (h_closed : LExpr.checkContextTypesClosed (T := CoreLParams) Env)
+    (h_mono : MonoScope (IDMeta := Unit) Env.context)
+    (h_known : AmbientTypesKnown C.knownTypes Env)
+    (h_rt : ∀ mty ∈ sig.values, deskolemizeTy σ (skolemizeTy σ mty) = mty)
+    (h_sigFreeVars : ∀ v ∈ LMonoTys.freeVars sig.values, v ∈ σ.map Prod.fst)
+    (h_fresh : RigidNamesFresh C.knownTypes σ)
+    (h_aliasFresh : ∀ al ∈ Env.context.aliases,
+      (addSkolemTypes C σ).knownTypes.containsName al.name = false)
+    (h_resSk : ∀ mty ∈ sig.values,
+      Env.context.resolveTy (skolemizeTy σ mty) = skolemizeTy σ mty)
+    (h_res : ∀ mty ∈ sig.values, Env.context.resolveTy mty = mty)
+    (h_sigKnown : ∀ mty ∈ sig.values, LMonoTy.knownInstance mty C.knownTypes = true)
+    (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
+    (hcalled : ∀ c, CalledProcedureSignaturesFixed σ p c)
+    (h_lits : ∀ q ∈ σ, q.2 ∉ bodyCollect exprLitTyNames (fun _ => []) (.cfg cIn opq))
+    (h_arrow : C.knownTypes["arrow"]? = some 2)
+    (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
+      LMonoTy.knownInstance c.ty C.knownTypes = true)
+    (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
+    (hdom : Imperative.CFG.ComputeIdomsCorrectFor cIn) :
+    ∃ R Γ, CFGWellTypedWith (p.resolveSigs Env.context.aliases)
+      { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst }
+      (Env.context.dealias.types.push (formalsScope sig))
+      (DetCFG.mapCmdsGuards cOut (mapCmdTys (deskolemizeTy σ)) (mapExprTys (deskolemizeTy σ)))
+      R Γ := by
+  have hwf := formalsEnv_TEnvWF Env σ sig h_env h_sigFreeVars
+  have hares := formalsEnv_AliasesResolved Env σ sig h_resolved
+  have hfac' := FactorySigWF.addSkolemTypes C σ h_fac
+  have hal := formalsEnv_aliases Env σ sig
+  have hfreshSk : ∀ al ∈ (Function.formalsEnv Env σ sig).context.aliases,
+      (addSkolemTypes C σ).knownTypes.containsName al.name = false :=
+    fun al hal' => h_aliasFresh al (hal ▸ hal')
+  have hsigSk : FactorySigsFixed (Function.formalsEnv Env σ sig).context.aliases
+      (addSkolemTypes C σ).functions := by
+    rw [hal]
+    simpa only [addSkolemTypes_functions] using h_sigsFixed
+  have hext := KnownTypesExtends_addSkolemTypes C h_fresh
+  have hrangeF : Lambda.Subst.RangeKnown (Function.formalsEnv Env σ sig).stateSubstInfo.subst
+      (addSkolemTypes C σ).knownTypes := by
+    have h := Subst.RangeKnown_mono _ _ _ hext h_substRange
+    simpa only [Function.formalsEnv, skolemScope, TEnv.pushEmptyContext, TEnv.addInNewestContext,
+      TEnv.updateContext] using h
+  have hdomS : Imperative.CFG.ComputeIdomsCorrectFor
+      (DetCFG.mapCmdsGuards cIn (skolemizeCmd none σ) (skolemizeBody none σ)) :=
+    hdom.of_targets rfl (DetCFG.mapCmdsGuards_targets cIn _ _).symm
+  obtain ⟨Γ, hg⟩ := CFG.typeCheck_sound_output hdomS hrunC hwf hfac' hares
+    (skolemScopeEnv_types_ne σ Env sig) (formalsEnv_MonoScope Env σ sig h_mono) hfreshSk hsigSk
+    (hext "arrow" 2 h_arrow) (hext "bool" 0 (knownTypes_bool_of_literalTys h_lit))
+    (fun c hp _ => knownInstance_mono _ _ _ hext (h_lit c hp)) hrangeF
+    (formalsEnv_AmbientTypesKnown C Env σ sig h_fresh h_known h_sigKnown h_resSk)
+    (formalsEnv_typesClosed Env σ sig h_closed h_sigFreeVars)
+  rw [LContext.resolveTable_eq_self hsigSk, hal] at hg
+  have hambRig : AmbientDeskol σ (addSkolemTypes C σ)
+      { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst } :=
+    ⟨fun x => addSkolemTypes_getElem?_congr C _ σ (fun _ => rfl) x,
+     rigidTypeVars_addSkolemTypes C σ,
+     by simpa only [addSkolemTypes] using h_frel⟩
+  have hsafeSk : FactorySigDeskolSafe σ (addSkolemTypes C σ).functions := by
+    simpa only [addSkolemTypes_functions] using h_fsafe
+  have hsc := formalsEnv_deskolemizes_substDeskolemizedAmbient σ EnvX.stateSubstInfo.subst Env
+    sig [] h_sigFreeVars h_rt h_resSk
+  have hsc' : DeskolemizesScope σ
+      { types := (TContext.subst (Function.formalsEnv Env σ sig).context.dealias
+          EnvX.stateSubstInfo.subst).types }
+      { types := (substDeskolemizedAmbient σ EnvX.stateSubstInfo.subst Env.context).types.push
+          (formalsScope sig) } :=
+    ⟨rfl, hsc.2⟩
+  have hd := CFGWellTypedWith.deskolemize σ hpfx hambRig hfac' hsafeSk hg hsc'
+    (fun _ _ _ c _ => (hcalled c).resolveSigs h_aliasNoSkolem)
+    (fun t b hb => cfgOut_constTysFixed hrunC h_lits t b hb)
+  have hEq := (formalsScope_push_dealias_FindEq Env.context sig h_res).symm.trans
+    (substDeskolemizedAmbient_push_FindEq σ EnvX.stateSubstInfo.subst C Env sig
+      h_env.aliasesWF h_closed h_mono h_known h_fresh h_res)
+  exact ⟨_, _, hd.of_find? hEq.1⟩
+
 /-! ### Typing of pre- and postconditions -/
 
 /-- Successful checking types each source precondition as `bool` in the input scope, when the
@@ -1884,7 +2166,34 @@ private theorem Procedure.typeCheckCore_body_cases
     (hdecl : proc.header.SigDeclared)
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_aliasNamesFresh : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
-    (Q : Procedure.Body → Prop) (hcfg : ∀ c o, Q (.cfg c o)) (habs : Q .abstract)
+    (Q : Procedure.Body → Prop)
+    (hcfg : ∀ (cIn cOut : DetCFG) (loc : Strata.FileRange) (EnvX : Expression.TyEnv) (o : Bool),
+      proc.body = .cfg cIn o →
+      CFG.typeCheck (addSkolemTypes C (Procedure.rigidNames sc ps C proc tn))
+          (Function.formalsEnv Env (Procedure.rigidNames sc ps C proc tn) (bodySig proc'.header))
+          p proc
+          (DetCFG.mapCmdsGuards cIn (skolemizeCmd none (Procedure.rigidNames sc ps C proc tn))
+            (skolemizeBody none (Procedure.rigidNames sc ps C proc tn))) loc
+        = .ok (cOut, EnvX) →
+      (Procedure.rigidNames sc ps C proc tn).map Prod.fst = proc'.header.typeArgs →
+      RigidNamesPrefixed (Procedure.rigidNames sc ps C proc tn) →
+      FactorySigDeskolemizes (Procedure.rigidNames sc ps C proc tn) C.functions C.functions →
+      FactorySigDeskolSafe (Procedure.rigidNames sc ps C proc tn) C.functions →
+      AliasesNoSkolem (Procedure.rigidNames sc ps C proc tn) Env.context.aliases →
+      (∀ mty ∈ (bodySig proc'.header).values, deskolemizeTy (Procedure.rigidNames sc ps C proc tn)
+        (skolemizeTy (Procedure.rigidNames sc ps C proc tn) mty) = mty) →
+      (∀ v ∈ LMonoTys.freeVars (bodySig proc'.header).values,
+        v ∈ (Procedure.rigidNames sc ps C proc tn).map Prod.fst) →
+      (∀ al ∈ Env.context.aliases,
+        (addSkolemTypes C (Procedure.rigidNames sc ps C proc tn)).knownTypes.containsName al.name
+          = false) →
+      (∀ mty ∈ (bodySig proc'.header).values,
+        Env.context.resolveTy (skolemizeTy (Procedure.rigidNames sc ps C proc tn) mty)
+          = skolemizeTy (Procedure.rigidNames sc ps C proc tn) mty) →
+      Q (.cfg (DetCFG.mapCmdsGuards cOut
+        (mapCmdTys (deskolemizeTy (Procedure.rigidNames sc ps C proc tn)))
+        (mapExprTys (deskolemizeTy (Procedure.rigidNames sc ps C proc tn)))) o))
+    (habs : Q .abstract)
     (hstr : ∀ (ssIn ssOut : List Statement) (EnvX : Expression.TyEnv) (o : Bool),
       proc.body = .structured ssIn o →
       Statement.typeCheck (addSkolemTypes C (Procedure.rigidNames sc ps C proc tn))
@@ -1923,9 +2232,12 @@ private theorem Procedure.typeCheckCore_body_cases
   obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv h
   cases hbody : proc.body with
   | cfg cfgBody o =>
-    obtain ⟨_, _, _, -, hout⟩ := run.bodyCfg cfgBody o hbody
+    obtain ⟨loc, cOut, EnvX, hrunC, hout⟩ := run.bodyCfg cfgBody o hbody
     rw [hout]
-    exact hcfg _ _
+    exact hcfg cfgBody cOut loc EnvX o hbody hrunC hta hpfx
+      (FactorySigDeskolemizes.refl_of_fixed _ _ hfixed) (FactorySigDeskolSafe.of_fixed _ _ hfixed)
+      hamb.aliases hrt (bodySig_freeVars_mem _ _ hσ) hfreshSk
+      (Procedure.typeCheckCore_bodySig_skolemize_resolved C Env Env' p proc proc' md h hfreshSk)
   | abstract =>
     rw [run.bodyAbstract hbody]
     exact habs
@@ -1939,7 +2251,7 @@ private theorem Procedure.typeCheckCore_body_cases
 
 /-- If the checker accepts a procedure, the returned body is well typed in the alias-resolved
     body scopes, table and program, with the type arguments rigid, and the names of a structured
-    body are valid. -/
+    body are valid. It assumes `Procedure.CFGIdomsCorrect proc`. -/
 private theorem Procedure.typeCheckCore_bodyTyped_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -1954,7 +2266,12 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_known : AmbientTypesKnown C.knownTypes Env)
     (h_aliasNamesFresh : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
-    (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions) :
+    (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
+    (h_arrow : C.knownTypes["arrow"]? = some 2)
+    (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
+      LMonoTy.knownInstance c.ty C.knownTypes = true)
+    (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
+    (hdom : proc.CFGIdomsCorrect) :
     ProcBodyWellTyped (p.resolveSigs Env.context.aliases)
       { C with rigidTypeVars := C.rigidTypeVars ++ proc'.header.typeArgs }
       (procBodyScopes Env.context.dealias.types proc') proc'.body ∧
@@ -1969,7 +2286,23 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
       (procBodyScopes Env.context.dealias.types proc') b ∧
       ∀ ss o, b = .structured ss o →
         StatementsNamesWF (p.resolveSigs Env.context.aliases) ss)
-    (fun c o => ⟨.cfg c o, fun _ _ hss => nomatch hss⟩) ⟨.abstract, fun _ _ hss => nomatch hss⟩ ?_
+    ?_ ⟨.abstract, fun _ _ hss => nomatch hss⟩ ?_
+  · intro cIn cOut loc EnvX o hbodyEq hrunC hta hpfx hfactoryRel hfactorySafe haliasNoSkolem hrt
+      hσ hfreshSk hresSk
+    have hcfgT := cfgBodyTyped_output_core C Env EnvX p proc (Procedure.rigidNames sc ps C proc tn)
+      _ hpfx cIn cOut o loc hrunC h_env h_fac hfactoryRel hfactorySafe h_resolved haliasNoSkolem
+      h_closed h_mono h_known hrt hσ ((Procedure.rigidNames_fresh sc ps C proc tn).2.2.1)
+      hfreshSk hresSk (fun mty hm => hresP mty (bodySig_values_subset _ mty hm))
+      (fun mty hm => Procedure.typeCheckCore_paramTypes_knownInstance C Env Env' p proc proc' md h
+        mty (bodySig_values_subset _ mty hm)) h_sigsFixed
+      (Procedure.rigidNames_calledSigsFixed sc ps C p proc tn hP)
+      (fun q hq => by
+        have := Procedure.rigidNames_bodyCollect_lits sc ps C proc tn htn q hq
+        rwa [hbodyEq] at this) h_arrow h_lit h_substRange
+      (hdom cIn o hbodyEq)
+    rw [hta] at hcfgT
+    obtain ⟨R, Γ, hcfgT⟩ := hcfgT
+    exact ⟨.cfg _ R Γ o hcfgT, fun _ _ hss => nomatch hss⟩
   intro ssIn ssOut EnvX o hbodyEq hB hta hpfx hfactoryRel hfactorySafe haliasNoSkolem hrt hσ
     hfreshSk hresSk
   obtain ⟨⟨Cout, tsOut, hj⟩, hnames⟩ :=
@@ -2058,7 +2391,7 @@ private theorem Procedure.typeCheckCore_sound
 /-- Output soundness for the checker proper (`typeCheckCore`): when the header has distinct type
     parameters and declares every type variable of its signature, the returned procedure is well
     typed over the alias-resolved variable scopes, against the alias-resolved table and program,
-    and its names are valid. -/
+    and its names are valid. It assumes `Procedure.CFGIdomsCorrect proc`. -/
 private theorem Procedure.typeCheckCore_sound_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2077,7 +2410,8 @@ private theorem Procedure.typeCheckCore_sound_output
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
     (h_closed : LExpr.checkContextTypesClosed (T := CoreLParams) Env)
-    (h_known : AmbientTypesKnown C.knownTypes Env) :
+    (h_known : AmbientTypesKnown C.knownTypes Env)
+    (hdom : proc.CFGIdomsCorrect) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
       Env.context.dealias.types proc' ∧
     ProcNamesWF (p.resolveSigs Env.context.aliases) proc' := by
@@ -2101,6 +2435,7 @@ private theorem Procedure.typeCheckCore_sound_output
     h_arrow h_lit h_substRange
   obtain ⟨hbody', hbnames⟩ := Procedure.typeCheckCore_bodyTyped_output C Env Env' p proc proc' md
     h hcov htn hP hdecl h_env h_fac h_resolved h_closed h_mono h_known h_aliasNamesFresh h_sigsFixed
+    h_arrow h_lit h_substRange hdom
   have hinKeys := Procedure.typeCheckCore_inputsKeys_eq C Env Env' p proc proc' md h
   have houtKeys := Procedure.typeCheckCore_outputsKeys_eq C Env Env' p proc proc' md h
   have htaEq := Procedure.typeCheckCore_typeArgs_eq C Env Env' p proc proc' md h
@@ -2223,7 +2558,11 @@ private theorem ProcBodyWellTyped.program_congr_calls {P1 P2 : Program}
       simpa using hagree
     exact .structured ss C' ts' o
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree' hss)
-  | cfg c o => exact .cfg c o
+  | cfg c R Γ o hg =>
+    refine .cfg c R Γ o (hg.map (fun t b hb x hx _ _ hc => ?_) (fun _ _ he => he))
+    refine TypeSpec.CmdExtWellTyped.program_congr_calls (fun n hn => hagree n ?_) hc
+    simp only [Procedure.Body.calledProcedureNames, List.mem_flatMap]
+    exact ⟨(t, b), List.mem_of_lookup_eq_some hb, x, hx, hn⟩
   | abstract => exact .abstract
 
 /-- A well-typed procedure stays well typed against a program giving every procedure it calls a
@@ -2258,7 +2597,9 @@ private theorem ProcBodyWellTyped.withIdents {C : Expression.TyContext} {j : Ide
   | structured ss C' ts' o hss =>
     obtain ⟨Cbase, -, hss'⟩ := TypeSpec.StatementsWellTyped.withIdents hss C j rfl
     exact .structured ss Cbase ts' o hss'
-  | cfg c o => exact .cfg c o
+  | cfg c R Γ o hg =>
+    exact .cfg c R Γ o (hg.map (fun _ _ _ _ _ _ _ hc => hc.withIdents)
+      (fun _ _ he => he.withIdents))
   | abstract => exact .abstract
 
 /-- Procedure well-typedness does not depend on the context's `idents` field. -/
@@ -2307,8 +2648,15 @@ private theorem Procedure.typeCheckCore_calledProcedureNames_eq
   simp only [Procedure.calledProcedureNames_eq_body]
   cases hpb : proc.body with
   | cfg c o =>
-    obtain ⟨_, _, _, -, hout⟩ := run.bodyCfg c o hpb
-    rw [hout, Procedure.Body.calledProcedureNames_cfg, Procedure.Body.calledProcedureNames_cfg]
+    obtain ⟨_, _, _, hrunC, hout⟩ := run.bodyCfg c o hpb
+    have hk := CFG.typeCheck_calledProcedureNames_eq o hrunC
+    rw [Procedure.Body.calledProcedureNames_cfg, Procedure.Body.calledProcedureNames_cfg] at hk
+    rw [hout, Procedure.Body.calledProcedureNames_cfg, Procedure.Body.calledProcedureNames_cfg,
+      DetCFG.mapCmdsGuards_calledProcedureNames _ _ _ (CmdExt.calledProcedureNames_mapCmdTys _),
+      hk]
+    exact DetCFG.mapCmdsGuards_calledProcedureNames _
+      (skolemizeCmd none (Procedure.rigidNames sc ps C proc tn)) _
+      (fun c => CmdExt.calledProcedureNames_mapCmdWith _ _ c)
   | abstract => rw [run.bodyAbstract hpb]
   | structured ss o =>
     obtain ⟨ssOut, EnvX, hB, -, hbody'⟩ := run.bodyStructured ss o hpb
@@ -2366,7 +2714,43 @@ private theorem Procedure.typeCheckCore_call_descent
   cases hbody : proc.body with
   | cfg cfgBody o =>
     rw [hbody] at hcalled
-    simp only [Procedure.Body.calledProcedureNames_cfg, List.not_mem_nil] at hcalled
+    simp only [Procedure.Body.calledProcedureNames_cfg, List.mem_flatMap] at hcalled
+    obtain ⟨lb, hlb, c, hc, hnm⟩ := hcalled
+    obtain ⟨_, _, _, hrunC, -⟩ := run.bodyCfg cfgBody o hbody
+    obtain ⟨-, hrel⟩ := CFG.typeCheck_blocksRel_aliases
+      (fun x _ => ∃ (E : TEnv Unit) (y : Command) (E' : TEnv Unit),
+        E.context.aliases = Env.context.aliases ∧
+        Statement.typeCheckCmd (addSkolemTypes C (Procedure.rigidNames sc ps C proc tn)) E
+          program x = .ok (y, E'))
+      (fun _ _ => True)
+      (fun E E' _ y hal h => ⟨E, y, E', hal.trans (formalsEnv_aliases _ _ _), h⟩)
+      (fun _ _ _ h => h) (fun _ _ _ _ _ => trivial) (fun _ _ _ _ => trivial) hrunC
+    have hlbSk : (lb.1, { lb.2 with
+        cmds := lb.2.cmds.map (skolemizeCmd none (Procedure.rigidNames sc ps C proc tn)),
+        md := lb.2.md.mapExprs (skolemizeBody none (Procedure.rigidNames sc ps C proc tn)),
+        transfer := lb.2.transfer.mapGuard
+          (skolemizeBody none (Procedure.rigidNames sc ps C proc tn)) }) ∈
+        (DetCFG.mapCmdsGuards cfgBody (skolemizeCmd none (Procedure.rigidNames sc ps C proc tn))
+          (skolemizeBody none (Procedure.rigidNames sc ps C proc tn))).blocks := by
+      simp only [DetCFG.mapCmdsGuards]
+      exact List.mem_map_of_mem hlb
+    obtain ⟨_, -, -, hcs, -, -⟩ := hrel.exists_of_mem_left hlbSk
+    obtain ⟨_, -, ⟨E, y, E', hal, htc⟩⟩ :=
+      hcs.exists_of_mem_left (List.mem_map_of_mem (f := skolemizeCmd none _) hc)
+    have hnm' : nm ∈ CmdExt.calledProcedureNames
+        (skolemizeCmd none (Procedure.rigidNames sc ps C proc tn) c) := by
+      rw [show CmdExt.calledProcedureNames
+          (skolemizeCmd none (Procedure.rigidNames sc ps C proc tn) c) =
+            CmdExt.calledProcedureNames c from CmdExt.calledProcedureNames_mapCmdWith _ _ c]
+      exact hnm
+    generalize skolemizeCmd none (Procedure.rigidNames sc ps C proc tn) c = c' at htc hnm'
+    cases c' with
+    | cmd _ => simp [CmdExt.calledProcedureNames, Command.callSites] at hnm'
+    | call n tyArgs args mdc =>
+      simp only [CmdExt.calledProcedureNames, Command.callSites, List.map_cons, List.map_nil,
+        List.mem_singleton] at hnm'
+      subst hnm'
+      exact ⟨_, E, args, mdc, tyArgs, (y, E'), htc, hal, fun _ _ hx => hx⟩
   | abstract =>
     rw [hbody] at hcalled
     simp only [Procedure.Body.calledProcedureNames, List.not_mem_nil] at hcalled
@@ -2635,7 +3019,8 @@ theorem Procedure.typeCheck_sound
     types are registered; no alias body mentions an alias, and no registered type is named like
     an alias; the factory's function signatures are well formed and built from registered types;
     and `arrow`, the type of every primitive literal and the range of the substitution are
-    registered. -/
+    registered. Also assumes `Procedure.CFGIdomsCorrect proc` (`computeIdoms` is correct for a CFG
+    body). -/
 theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet String))
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2652,7 +3037,8 @@ theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet 
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
     (h_closed : LExpr.checkContextTypesClosed (T := CoreLParams) Env)
-    (h_known : AmbientTypesKnown C.knownTypes Env) :
+    (h_known : AmbientTypesKnown C.knownTypes Env)
+    (hdom : proc.CFGIdomsCorrect) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
       Env.context.dealias.types proc' ∧
     ProcNamesWF (p.resolveSigs Env.context.aliases) proc' :=
@@ -2661,7 +3047,7 @@ theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet 
     (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env) proc (fun _ => procAnnotTys proc)
   Procedure.typeCheckCore_sound_output C Env Env' p _ proc' md (Procedure.typeCheckIn_core_ok h)
     hcov htn hP hnames.1 hnames.2 h_env h_fac h_resolved h_mono h_aliasNamesFresh
-    h_sigsFixed h_arrow h_lit h_substRange h_closed h_known
+    h_sigsFixed h_arrow h_lit h_substRange h_closed h_known (hdom.renameReservedTypeArgs _ _)
 
 /-- Output soundness for procedures: the returned procedure is well typed over the alias-resolved
     variable scopes, against the alias-resolved table and program, and its names are valid.
@@ -2669,7 +3055,8 @@ theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet 
     closed monotype schemes whose alias-resolved types are registered; no alias body mentions
     an alias, and no registered type is named like an alias; the factory's function signatures
     are well formed and built from registered types; and `arrow`, the type of every primitive
-    literal and the range of the substitution are registered. -/
+    literal and the range of the substitution are registered. Also assumes
+    `Procedure.CFGIdomsCorrect proc` (`computeIdoms` is correct for a CFG body). -/
 theorem Procedure.typeCheck_sound_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2684,13 +3071,14 @@ theorem Procedure.typeCheck_sound_output
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
     (h_closed : LExpr.checkContextTypesClosed (T := CoreLParams) Env)
-    (h_known : AmbientTypesKnown C.knownTypes Env) :
+    (h_known : AmbientTypesKnown C.knownTypes Env)
+    (hdom : proc.CFGIdomsCorrect) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
       Env.context.dealias.types proc' ∧
     ProcNamesWF (p.resolveSigs Env.context.aliases) proc' :=
   Procedure.typeCheckIn_sound_output _ _ C Env Env' p proc proc' md h
     (scopeTyNameThunk_cover C Env) (procSigTyNameThunk_cover p) h_env h_fac h_resolved h_mono
-    h_aliasNamesFresh h_sigsFixed h_arrow h_lit h_substRange h_closed h_known
+    h_aliasNamesFresh h_sigsFixed h_arrow h_lit h_substRange h_closed h_known hdom
 
 /-- A procedure check keeps every type the substitution binds an instance of
     a type `ks` registers. -/
@@ -2722,6 +3110,39 @@ theorem Procedure.typeCheckIn_cfgCallsChecked {scope progSigs : Thunk (Std.HashS
     (hg : proc'.body = .cfg g o) :
     ∀ cs ∈ proc'.callSites, callError? p cs.procName cs.args = none :=
   Procedure.typeCheckCore_cfgCallsChecked (Procedure.typeCheckIn_core_ok h) hg
+
+/-- Every call of the procedure `Procedure.typeCheckCore` returns is well formed in the program it
+    checks against. -/
+private theorem Procedure.typeCheckCore_callsWellFormed
+    {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
+    {proc proc' : Procedure} {md : MetaData Expression}
+    (h : Procedure.typeCheckCore sc ps C Env p proc md tn = .ok (proc', Env')) :
+    ∀ cs ∈ proc'.callSites, WF.WFcallProp p cs.procName cs.args := by
+  obtain ⟨-, _, _, run⟩ := Procedure.typeCheckCore_ok_inv h
+  cases hb : proc.body with
+  | cfg c o =>
+    obtain ⟨c', hc', -⟩ := run.cfgCmdsRel hb
+    exact fun cs hcs => (callError?_eq_none_iff _ _ _).mp
+      (Procedure.typeCheckCore_cfgCallsChecked h hc' cs hcs)
+  | structured ss o =>
+    obtain ⟨ssOut, EnvX, htc, -, hout⟩ := run.bodyStructured ss o hb
+    rw [Procedure.callSites, hout]
+    exact Block.callsWF_mapExpr _ _
+      (fun c hc => Command.callsWellFormed_mapInput _ _ (Command.callSites_mapCmdTys _ c) hc)
+      ssOut (Statement.typeCheck_callsWellFormed _ _ _ _ _ _ _ htc)
+  | abstract =>
+    rw [Procedure.callSites, run.bodyAbstract hb]
+    exact fun _ h => absurd h List.not_mem_nil
+
+/-- Every call of the procedure `Procedure.typeCheckIn` returns is well formed in the program it
+    checks against: it names a declared procedure, matches its signature, and has distinct result
+    variables. -/
+theorem Procedure.typeCheckIn_callsWellFormed {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
+    {proc proc' : Procedure} {md : MetaData Expression}
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok (proc', Env')) :
+    ∀ cs ∈ proc'.callSites, WF.WFcallProp p cs.procName cs.args :=
+  Procedure.typeCheckCore_callsWellFormed (Procedure.typeCheckIn_core_ok h)
 
 /-- A procedure check keeps the variable context. -/
 theorem Procedure.typeCheckIn_context_eq (scope progSigs : Thunk (Std.HashSet String))
@@ -2766,6 +3187,16 @@ theorem Procedure.typeCheckIn_paramTypes_knownInstance
       LMonoTy.knownInstance mty C.knownTypes = true :=
   Procedure.typeCheckCore_paramTypes_knownInstance C Env Env' p _ proc' md
     (Procedure.typeCheckIn_core_ok h)
+
+/-- An in-out parameter of the procedure `Procedure.typeCheckIn` returns has one type: its
+    output type is its input type. -/
+theorem Procedure.typeCheckIn_inoutTypes (scope progSigs : Thunk (Std.HashSet String))
+    (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
+    (proc proc' : Procedure) (md : MetaData Expression)
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok (proc', Env')) :
+    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
+      ty' = ty :=
+  Procedure.typeCheckCore_inoutTypes (Procedure.typeCheckIn_core_ok h)
 
 /-- A procedure check keeps the environment well formed. -/
 theorem Procedure.typeCheckIn_preserves_TEnvWF (scope progSigs : Thunk (Std.HashSet String))

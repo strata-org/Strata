@@ -133,8 +133,7 @@ def lowerBody (tys : Std.HashMap String LTy) (throwing : Std.HashMap String (Str
   let extra : List (Label × LBlock) :=
     [(entry, { cmds := inits, transfer := .goto b.cfg.entry })] ++
     (if procThrows then [(exitLabel, { cmds := [], transfer := .finish .empty })] else [])
-  { cfg := { entry := entry, blocks := extra ++ st.blocks.toList }, handlers := [],
-    isOpaque := b.isOpaque }
+  { b with cfg := { entry := entry, blocks := extra ++ st.blocks.toList }, handlers := [] }
 
 /-- The procedure with its exceptions lowered. A procedure with a `throws` clause gains the
 outputs `$thrown` and `$exc`, and returns normally where it raised, with `$thrown` true; its

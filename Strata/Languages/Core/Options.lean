@@ -104,10 +104,13 @@ Control how aggressively irrelevant axioms are pruned from proof obligations.
 Axiom removal is **sound for assert obligations**: removing axioms can only
 weaken the proof context, so a valid goal remains valid and an invalid goal
 cannot become falsely provable. However, valid goals may become **unprovable**:
-a counterexample may violate a dropped axiom. `Aggressive` and `Precise`
-modes report the solver's answer as is, so such a goal fails. In `Directed`
-mode, when axioms were dropped for a goal, the solver's `sat` reports as
-`unknown`, so a goal that really fails also reports as `unknown`.
+a counterexample may violate a dropped axiom, and if the dropped axioms are
+contradictory the goal is in fact valid. So when axioms were dropped for a
+goal and the solver answers `sat`, the `sat` reports as `unknown` with its model
+attached. In `Aggressive` and `Precise` modes the goal is first asked again with
+every axiom, and reports that answer when it decides the goal; `Directed` mode
+asks no second query. A goal that really fails but that the solver cannot
+decide with every axiom also reports as `unknown`.
 
 Axiom removal is **unsound for cover obligations**: removing axioms weakens
 path conditions, potentially making unreachable paths appear satisfiable
@@ -204,9 +207,8 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       end-to-end theorems cover the replay, and that those facts hold for the replayed values
       is checked by the solver, not proved, and
       relies on the facts being encoded exactly.  A run that combines
-      it with symbolic execution (`--vcgen symexec`) or passive VC generation (`--vcgen usp`,
-      `--vcgen uwp`), which have no proved back-link, is refused
-      (`celModeGatingNoBackLinkMessage`). -/
+      it with passive VC generation (`--vcgen usp`, `--vcgen uwp`), which has no proved
+      back-link, is refused (`celModeGatingNoBackLinkMessage`). -/
 inductive CELMode where
   | off
   | advisory
@@ -314,8 +316,19 @@ structure VerifyOptions where
 
       With it, `Map` and `Set` encode as SMT arrays, which are extensional: two maps
       equal at every key, or two sets with the same members, are equal. Without it,
-      they are declared sorts whose axioms speak only about `select` or membership,
-      so such an equality is not provable. `Core.verify` defaults to `false`;
+      they are declared sorts. The axioms of a `Map` speak only about `select`, so two
+      maps equal at every key are not provably equal. A `Set` has the extensionality
+      axiom of `Set.contains`, triggered on its witness `Set#diff`, and the encoder adds
+      its instance at each pair of sets a query compares outside a quantifier, so such a
+      comparison is proved at default solver settings. A comparison under a quantifier
+      needs instantiation beyond e-matching (z3's `smt.mbqi`, cvc5's
+      `--full-saturate-quant`). When the axiom is sent, which is decided once per query,
+      any false goal in that query reports `unknown` at default settings, whether or not
+      it involves sets (for example, a query with a datatype that has a set field, or an
+      `assume s == t`), and so does a reachable `cover`, since a reaching state found
+      without the axiom could hold two different sets with the same members. This option,
+      or z3's `smt.mbqi`, gives the counterexample or the reaching state.
+      `Core.verify` defaults to `false`;
       `MetaVerifier.Options` (for `gen_smt_vcs`) defaults to `true`. -/
   useArrayTheory : Bool
   /-- With cvc5, fall back to enumerative quantifier instantiation once E-matching saturates
@@ -340,6 +353,9 @@ structure VerifyOptions where
   /-- Exit after the first verification error instead of
       continuing. -/
   stopOnFirstError : Bool
+  /-- Fail the run when the verification back end returns no result for a check on a reachable
+      path, instead of reporting that check as not checked (which the CLI exits on with code 3). -/
+  strictCoverage : Bool := false
   /-- How aggressively to prune irrelevant axioms from proof
       obligations. See `IrrelevantAxiomsMode` for details. -/
   removeIrrelevantAxioms : IrrelevantAxiomsMode
@@ -526,19 +542,14 @@ def VerifyOptions.freshRetrySplit (o : VerifyOptions) (pct : Nat) : Nat × Nat :
   (t - retry, retry)
 
 /-- The error a run reports when it combines `CELMode.gating` with a pipeline that runs a VC
-    generation phase without a proved counterexample back-link: symbolic execution
-    (`--vcgen symexec`) or passive VC generation (`--vcgen usp`, `--vcgen uwp`). -/
+    generation phase without a proved counterexample back-link: passive VC generation
+    (`--vcgen usp`, `--vcgen uwp`). -/
 def celModeGatingNoBackLinkMessage : String :=
-  "--cel-mode gating cannot be used with --vcgen symexec, usp or uwp: gating reports a failure \
-    only for a counterexample lifted back to the source program, and symbolic execution and \
-    passive VC generation have no proved counterexample back-link, so every result would be \
-    reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode \
-    gating with --vcgen symbolic or wp."
-
-/-- Whether the default phase order of `o`'s VC generator runs symbolic execution
-    (`--vcgen symexec`). -/
-def VerifyOptions.defaultRunsSymExec (o : VerifyOptions) : Bool :=
-  o.vcgen matches .symexec _
+  "--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure \
+    only for a counterexample lifted back to the source program, and passive VC generation \
+    has no proved counterexample back-link, so every result would be reported unknown. Use \
+    --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen \
+    symbolic, symexec or wp."
 
 /-- Whether the default phase order of `o`'s VC generator runs passive VC generation
     (`--vcgen usp`, `--vcgen uwp`). -/
@@ -546,16 +557,14 @@ def VerifyOptions.defaultRunsPassiveVC (o : VerifyOptions) : Bool :=
   o.vcgen == .usp || o.vcgen == .uwp
 
 /-- Whether `o` asks for `CELMode.gating` on a pipeline that runs a VC generation phase without
-    a proved counterexample back-link, given whether the pipeline runs symbolic execution
-    (`runsSymExec`) and passive VC generation (`runsPassiveVC`); such a run is refused with
-    `celModeGatingNoBackLinkMessage`. -/
-def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsSymExec runsPassiveVC : Bool) :
-    Bool :=
-  o.effectiveCELMode == .gating && (runsSymExec || runsPassiveVC)
+    a proved counterexample back-link, given whether the pipeline runs passive VC generation
+    (`runsPassiveVC`); such a run is refused with `celModeGatingNoBackLinkMessage`. -/
+def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsPassiveVC : Bool) : Bool :=
+  o.effectiveCELMode == .gating && runsPassiveVC
 
 /-- `VerifyOptions.celGatingNoBackLink` for the default phase order of `o`'s VC generator. -/
 def VerifyOptions.celGatingUnsupported (o : VerifyOptions) : Bool :=
-  o.celGatingNoBackLink o.defaultRunsSymExec o.defaultRunsPassiveVC
+  o.celGatingNoBackLink o.defaultRunsPassiveVC
 
 def VerifyOptions.quiet : VerifyOptions :=
   { VerifyOptions.default with verbose := .quiet }

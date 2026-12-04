@@ -119,6 +119,10 @@ public section
 /-- Label prefix of the invariant `assert`s this pass creates. -/
 def cfgLoopElimAssertPrefix : String := cfgLoopElimPrefix ++ "Assert_"
 
+/-- The mark this pass writes on the invariant checks it creates (`MetaData.markGenerated`): its
+    origin map reports them as checks it generated (`generatedByMark`). -/
+@[expose] def generatedMark : String := "cfgLoopElim"
+
 /-- The location of the expressions this pass builds. -/
 abbrev cfgLoopElimLoc : ExprSourceLoc := ExprSourceLoc.synthesized "cfgLoopElim"
 
@@ -280,7 +284,8 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     let asserts (tag : String) (atMd : Expression.Expr → MetaData Expression) :
         List Command :=
       invs.mapIdx fun i inv =>
-        .cmd (.assert s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv (atMd inv))
+        .cmd (.assert s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv
+          ((atMd inv).markGenerated generatedMark))
     -- Per back edge from `b`: its block label, its key, and the metadata of its maintenance
     -- checks (the back edge's source).
     let pre := Strata.Name.freshName taken s!"{cfgLoopElimBlockPrefix}pre_{h}"
@@ -415,6 +420,7 @@ def cfgLoopElimPipelinePhase : PipelinePhase where
     CFGLoopElim.cfgLoopElim p
   phase.name := "cfgLoopElim"
   phase.validationPrefixes := [CFGLoopElim.cfgLoopElimAssumePrefix]
+  phase.origin := some (generatedByMark CFGLoopElim.generatedMark)
   phase.getValidation obligation :=
     if obligationHasLabelPrefix obligation CFGLoopElim.cfgLoopElimAssumePrefix then
       .modelToValidate (fun _ _ => none)

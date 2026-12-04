@@ -55,6 +55,9 @@ Index of relations defined here:
 * `Trace.ImpliesAssertValidity` — the validity of every assertion of the target trace implies
   that of every assertion of the source trace; `Trace.ImpliesReachability` — the reachability
   of the source trace implies that of the target trace.
+* `Trace.ImpliesReachabilityAndAssertValidityPerWorld` — in every world, the assumptions of
+  the target trace hold where those of the source trace and the assertions of the target trace
+  hold, and the assertions of the source trace hold where those of the target trace hold.
 -/
 
 namespace Imperative
@@ -287,6 +290,28 @@ variable {P : PureExpr}
 @[expose] def Trace.ImpliesReachability (I : ConditionInterp P) (source target : Trace P) :
     Prop :=
   Trace.Reachable P I source → Trace.Reachable P I target
+
+/-- Under `I`, in every world, (a) the assumptions of `target` hold where those of `source` and
+    the assertions of `target` hold (reachability), and (b) the assertions of `source` hold
+    where those of `target` hold (`Trace.AssertionsHoldIn`; assertion validity).  Quantified
+    over worlds, this gives `Trace.ImpliesAssertValidity` and, for a target whose assertions are
+    valid, `Trace.ImpliesReachability`.  For example, writing `⊤` for a condition that holds in
+    every world and `c` for any condition:
+    * `[assert c]` and `[assume c]` are each related to themselves, `[]` to `[assert c]`, and
+      `[assume c]` to `[]`;
+    * `[assert c]` is not related to `[]` unless `c` is `⊤`: the target drops an assertion that
+      may fail;
+    * `[]` is not related to `[assume c]` unless `c` is `⊤`: the target loses runs the source
+      has;
+    * a call's events `[assert pre] ++ body ++ [assert post]` are related to its contract's
+      `[assert pre, assume post]` when, in every world where `pre` holds, the assertions of
+      `body` hold, and `post` holds where the assumptions of `body` do.
+    The relation contains equality and is closed under concatenation and composition. -/
+@[expose] def Trace.ImpliesReachabilityAndAssertValidityPerWorld (I : ConditionInterp P)
+    (source target : Trace P) : Prop :=
+  ∀ world, (Trace.AssertionsHoldIn P I world target → Trace.AssertionsHoldIn P I world source) ∧
+    (Trace.AssumptionsHold P I world source → Trace.AssertionsHoldIn P I world target →
+      Trace.AssumptionsHold P I world target)
 
 end TraceInterpRelations
 

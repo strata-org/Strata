@@ -1,0 +1,515 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+meta import Strata.Languages.Core.Verifier
+meta import Strata.Languages.Core.DDMTransform.Translate
+meta import Strata.Cli.CoreCommands
+import StrataDDM.Integration.Lean.HashCommands
+
+meta section
+
+/-!
+# Every check has a result, and every result is accounted for
+
+`verifyPipeline` fails closed unless each check of the input
+program (lemma, assertion, cover, non-free postcondition: `reportedCheckIds`) has a result
+traced back to it, and every result traces back to a check of the input or to one a phase
+generated (`VCResults.coversOrigins`). These tests mutate the results of a small program and
+pin that each mutation fails the check, pin that a run through the default pipeline passes it,
+and pin that it is skipped when the pipeline filters procedures.
+-/
+
+namespace Strata.OriginCoverageTests
+
+private def translate (t : StrataDDM.Program) : Core.Program :=
+  (TransM.run Inhabited.default (translateProgram t)).fst
+
+private def checksText :=
+#strata
+program Core;
+lemma [l1]: true;
+procedure P() {
+  assert [a1]: true;
+  cover [c1]: true;
+};
+#end
+
+private def checks : Core.Program := translate checksText
+
+private def ids : List (Imperative.AssertId Core.Expression) := Core.reportedCheckIds checks
+
+/-- A passing result for an obligation with the label and metadata of `a`. -/
+private def pass (a : Imperative.AssertId Core.Expression) : Core.VCResult :=
+  { obligation := { label := a.label, property := .assert, assumptions := [],
+                    obligation := .boolConst Core.valueLoc true, metadata := a.md },
+    outcome := .ok { satisfiabilityProperty := .unknown, validityProperty := .unsat } }
+
+private def allPass : Core.VCResults := ids.toArray.map pass
+
+/-- The `i`-th check. -/
+private def idAt (i : Nat) : Imperative.AssertId Core.Expression := ids.getD i ⟨"", {}⟩
+
+-- The checks are the lemma, the assertion and the cover, in program order.
+#guard ids.map (·.label) == ["l1", "a1", "c1"]
+
+-- One result per check passes.
+#guard Core.VCResults.coversOrigins [] ids allPass
+
+-- Several results for one check (as symbolic evaluation gives per path) pass too.
+#guard Core.VCResults.coversOrigins [] ids (allPass.push (pass (idAt 1)))
+
+-- A check with no result fails it, and the failure names it.
+#guard !Core.VCResults.coversOrigins [] ids (allPass.filter (·.obligation.label != "c1"))
+#guard Core.VCResults.originGaps [] ids (allPass.filter (·.obligation.label != "c1")) ==
+  ["no result for c1"]
+
+-- A result no check accounts for fails it.
+#guard !Core.VCResults.coversOrigins [] ids (allPass.push (pass ⟨"stray", {}⟩))
+#guard Core.VCResults.originGaps [] ids (allPass.push (pass ⟨"stray", {}⟩)) ==
+  ["unattributed result stray"]
+
+-- Two checks with the same label and metadata cannot be told apart, so the check is skipped for
+-- that id: its results are accounted for, and the other ids are still checked.
+#guard Core.VCResults.coversOrigins [] (ids ++ [idAt 1]) allPass
+#guard Core.VCResults.coversOrigins [] (ids ++ [idAt 1]) (allPass.push (pass (idAt 1)))
+#guard !Core.VCResults.coversOrigins [] (ids ++ [idAt 1]) (allPass.filter (·.obligation.label != (idAt 0).label))
+
+-- A result a phase generated (`AssertOrigin.generated`) is accounted for.
+private def generating : Core.AbstractedPhase :=
+  { name := "gen", origin := some fun a =>
+      if a.label == "gen1" then .generated a else .same }
+
+#guard Core.VCResults.coversOrigins [generating] ids (allPass.push (pass ⟨"gen1", {}⟩))
+#guard !Core.VCResults.coversOrigins [] ids (allPass.push (pass ⟨"gen1", {}⟩))
+
+/-! ### A user assertion whose label looks generated
+
+A phase marks the checks it adds with a metadata value no program text writes
+(`MetaData.markGenerated`), and its origin map reads that mark (`generatedByMark`), not the label.
+A user's assertion labeled like a generated check stays the user's, so the coverage check asks it
+for a result: a pipeline that dropped it does not pass. -/
+
+private def lookalikeText :=
+#strata
+program Core;
+procedure P() {
+  assert [r_calls_f_0]: true;
+};
+#end
+
+private def lookalikeIds : List (Imperative.AssertId Core.Expression) :=
+  Core.reportedCheckIds (translate lookalikeText)
+
+private def markPhase : Core.AbstractedPhase :=
+  { name := "precondElim", origin := some (Core.generatedByMark "precondElim") }
+
+-- The map does not call it generated: it carries no mark.
+#guard match Core.generatedByMark "precondElim" (lookalikeIds.getD 0 ⟨"", {}⟩) with
+  | .same => true
+  | _ => false
+#guard Core.VCResults.coversOrigins [markPhase] lookalikeIds (lookalikeIds.toArray.map pass)
+-- Dropping its result fails the check.
+#guard !Core.VCResults.coversOrigins [markPhase] lookalikeIds #[]
+#guard Core.VCResults.originGaps [markPhase] lookalikeIds #[] == ["no result for r_calls_f_0"]
+
+-- A check carrying the phase's mark is generated, and accounted for.
+private def markedCheck : Imperative.AssertId Core.Expression :=
+  ⟨"w_calls_g_0", Imperative.MetaData.markGenerated {} "precondElim"⟩
+
+#guard Core.VCResults.coversOrigins [markPhase] lookalikeIds
+  ((lookalikeIds.toArray.map pass).push (pass markedCheck))
+
+/-! ### End to end -/
+
+/-- The default pipeline for `options`. -/
+private def corePipeline (options : Core.VerifyOptions) :
+    Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
+  (Core.ValidatedPipeline.ofList (Core.corePipelinePhases options)).toOption
+
+/-- Run `verifyPipeline` on `p` and print its results with `fmt`, or its error. -/
+private def runShow (p : Core.Program) (options : Core.VerifyOptions)
+    (fmt : Core.VCResults → String)
+    (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none)
+    (solver : Option Core.CoreSMTSolver := none) : IO Unit := do
+  match ← (Core.verifyPipeline p "/tmp" options (pipeline := pipeline)
+      (solver := solver)).toBaseIO with
+  | .ok rs => IO.println (fmt rs)
+  | .error e => IO.println s!"error: {e.message}"
+
+private def runWith (p : Core.Program) (options : Core.VerifyOptions) : IO Unit :=
+  runShow p options fun rs => s!"results: {rs.toList.map (·.obligation.label)}"
+
+private def twoProcsText :=
+#strata
+program Core;
+procedure P() {
+  assert [a1]: true;
+};
+procedure Q() {
+  assert [b1]: true;
+};
+#end
+
+private def twoProcs : Core.Program := translate twoProcsText
+
+-- Through the default pipeline, every check gets its result.
+/-- info: results: [a1, b1] -/
+#guard_msgs in
+#eval runWith twoProcs Core.VerifyOptions.quiet
+
+/-- A back end that reports `a1` passing and gives `b1` no result. -/
+private def onlyA1 : Core.CoreSMTSolver := fun _ _ =>
+  pure (#[pass ((Core.reportedCheckIds twoProcs).getD 0 ⟨"", {}⟩)], {})
+
+/-- Each reported line as `label: outcome`. -/
+private def lines (rs : Core.VCResults) : String :=
+  ", ".intercalate (rs.toList.map fun r => s!"{r.obligation.label}: {r.formatOutcome}")
+
+private def withOnlyA1 (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty)) :
+    IO Unit :=
+  runShow twoProcs { Core.VerifyOptions.quiet with proceduresToVerify := some ["P"] } lines
+    (pipeline := pipeline) (solver := some onlyA1)
+
+-- `proceduresToVerify` set and a given pipeline with no `filterProcedures` phase: `b1` got no
+-- result, so it is reported not checked, and `a1`'s result stands.
+/-- info: a1: ✅ pass, b1: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval withOnlyA1 (corePipeline .quiet)
+
+-- `Core.verify`'s own pipeline, which filters to `P`: only `P`'s checks are expected.
+/-- info: a1: ✅ pass -/
+#guard_msgs in
+#eval withOnlyA1 none
+
+/-- `twoProcs` through the default pipeline, verifying both procedures, under `options`, with a
+    back end that gives `b1` no result. -/
+private def bothWithOnlyA1 (options : Core.VerifyOptions) : IO Unit :=
+  runShow twoProcs options lines (pipeline := corePipeline options) (solver := some onlyA1)
+
+-- Every vcgen mode reports a check with no result as not checked.
+/-- info: a1: ✅ pass, b1: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval bothWithOnlyA1 { Core.VerifyOptions.quiet with vcgen := .symbolic }
+/-- info: a1: ✅ pass, b1: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval bothWithOnlyA1 { Core.VerifyOptions.quiet with vcgen := .symexec default }
+/-- info: a1: ✅ pass, b1: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval bothWithOnlyA1 { Core.VerifyOptions.quiet with vcgen := .wp }
+
+private def afterExitText :=
+#strata
+program Core;
+procedure E() {
+  L: {
+    exit L;
+    assert [dead]: false;
+  }
+  assert [live]: true;
+};
+#end
+
+private def afterExit : Core.Program := translate afterExitText
+
+/-- A back end that gives no result at all. -/
+private def noResults : Core.CoreSMTSolver := fun _ _ => pure (#[], {})
+
+private def afterExitWith (options : Core.VerifyOptions) : IO Unit :=
+  runShow afterExit options (fun rs => lines (rs.filter (·.obligation.label ∈ ["dead", "live"])))
+    (pipeline := corePipeline options) (solver := some noResults)
+
+-- An assertion after an `exit` in the same list is reached by no execution: with no result from
+-- the back end, it is reported as symbolic evaluation reports a dead branch, passing, and
+-- unreachable when the run also checks satisfiability (`checkLevel := .full`); any other check
+-- with no result is reported as not checked.
+/-- info: dead: ✅ pass, live: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval afterExitWith { Core.VerifyOptions.quiet with vcgen := .wp }
+/-- info: dead: ✅ pass (❗unreachable in this context), live: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval afterExitWith { Core.VerifyOptions.quiet with vcgen := .wp, checkLevel := .full }
+
+private def dupLabelText :=
+#strata
+program Core;
+procedure G() {
+  L: {
+    exit L;
+    assert [dup]: false;
+  }
+  assert [dup]: false;
+};
+#end
+
+-- Two assertions share a label, one after an `exit` and one reachable, and the back end gives
+-- neither a result. Only the copy after the exit is reached by no execution, so only it passes;
+-- the reachable copy reads not checked, never a pass.
+/-- info: dup: ✅ pass, dup: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval runShow (translate dupLabelText) { Core.VerifyOptions.quiet with vcgen := .wp }
+  (fun rs => lines (rs.filter (·.obligation.label == "dup")))
+  (pipeline := corePipeline { Core.VerifyOptions.quiet with vcgen := .wp })
+  (solver := some noResults)
+
+-- In bug-finding mode an assertion after an `exit` gets no line, under `--vcgen wp` and
+-- symbolic evaluation alike, as no run reaches it; deductive mode reports it passing.
+private def deadLines (options : Core.VerifyOptions) : IO Unit :=
+  runShow afterExit options (fun rs => s!"[{lines (rs.filter (·.obligation.label == "dead"))}]")
+
+/-- info: [] -/
+#guard_msgs in
+#eval deadLines { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding }
+/-- info: [] -/
+#guard_msgs in
+#eval deadLines { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding }
+/-- info: [dead: ✅ pass] -/
+#guard_msgs in
+#eval deadLines { Core.VerifyOptions.quiet with vcgen := .wp }
+/-- info: [dead: ✅ pass] -/
+#guard_msgs in
+#eval deadLines { Core.VerifyOptions.quiet with vcgen := .symbolic }
+
+/-- A loop whose body always exits: its invariant's maintenance check and its measure's
+    decrease check, at the end of the body, are reached by no execution, nor is `dead2`. -/
+private def loopDeadText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      decreases int.sub(n, i)
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (int.gt(i, 5)) { exit l; } else { exit l; }
+      assert [dead2]: false;
+    }
+  }
+};
+#end
+
+/-- A `while (true)` loop that always exits: `afterLoop` follows a statement that never ends
+    normally. -/
+private def loopAlwaysExitsText :=
+#strata
+program Core;
+procedure P(x : int) {
+  l: {
+    while (true) { exit l; }
+    assert [afterLoop]: false;
+  }
+  assert [live2]: int.gt(x, 0);
+};
+#end
+
+private def allLines (p : Core.Program) (options : Core.VerifyOptions) : IO Unit :=
+  runShow p options lines
+
+-- In bug-finding mode no line is printed for a check no execution reaches, generated loop checks
+-- included, in either VC generator.
+/-- info: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound -/
+#guard_msgs in
+#eval allLines (translate loopDeadText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding }
+/-- info: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound -/
+#guard_msgs in
+#eval allLines (translate loopDeadText)
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding }
+/-- info: live2: ❓ unknown -/
+#guard_msgs in
+#eval allLines (translate loopAlwaysExitsText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding }
+/-- info: live2: ❓ unknown -/
+#guard_msgs in
+#eval allLines (translate loopAlwaysExitsText)
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding }
+#guard (Core.afterExitCheckIds (translate loopAlwaysExitsText)).map (·.1.label) == ["afterLoop"]
+
+/-- Checks on paths assuming `false`: no execution reaches them, but they do not follow an
+    `exit`, so coverage asks each a result. -/
+private def assumeFalseText :=
+#strata
+program Core;
+procedure P(x : int) {
+  assume false;
+  assert [a]: int.gt(x, 0);
+};
+procedure Q(x : int) {
+  if (int.gt(x, 0)) { assume int.lt(x, 0); assert [b]: false; }
+};
+#end
+
+-- Every VC generator gives such a check a result of its own, so none reads not checked and the
+-- run does not exit 3 for it.
+#eval show IO Unit from do
+  for vcgen in [Core.VCGenMode.symbolic, .wp, .symexec .never, .usp, .uwp] do
+    let options := { Core.VerifyOptions.quiet with vcgen, strictCoverage := true }
+    let rs ← EIO.toIO (fun e => IO.Error.userError e.message)
+      (Core.verifyPipeline (translate assumeFalseText) "/tmp" options)
+    unless rs.toList.map (·.obligation.label) == ["a", "b"] && rs.all (·.passes) do
+      throw (IO.userError s!"{repr vcgen}: {rs.toList.map fun r => (r.obligation.label, r.formatOutcome)}")
+
+/-- A check after an `if` whose branches both exit. -/
+private def ifExitsText :=
+#strata
+program Core;
+procedure P(x : int, out y : int) {
+  assert [ok]: x == x;
+  l: { if (int.gt(x, 0)) { exit l; } else { exit l; } assert [dead1]: false; }
+};
+#end
+
+-- In bug-finding mode no VC generator prints a line for `dead1`: the passive generators' results
+-- are traced back to it through their origin map, and symbolic execution's are matched up to
+-- its message-only mark.
+#eval show IO Unit from do
+  for vcgen in [Core.VCGenMode.symbolic, .wp, .symexec .never, .usp, .uwp] do
+    let options := { Core.VerifyOptions.quiet with vcgen, checkMode := .bugFinding }
+    let rs ← EIO.toIO (fun e => IO.Error.userError e.message)
+      (Core.verifyPipeline (translate ifExitsText) "/tmp" options)
+    if rs.any (·.obligation.label == "dead1") then
+      throw (IO.userError s!"{repr vcgen}: {rs.toList.map fun r => (r.obligation.label, r.formatOutcome)}")
+
+private def condExitText :=
+#strata
+program Core;
+procedure F(c : bool) {
+  done: {
+    outer: {
+      if (c) {
+        exit outer;
+      }
+      exit done;
+    }
+    assert [reached]: false;
+  }
+  assert [afterDone]: true;
+};
+#end
+
+-- A conditional `exit` to a block's own label, before the statement that always exits: the block
+-- can end normally (when `c` holds), so `reached` is reachable and is not an after-exit check.
+-- `afterDone` follows `done`, which can also end normally.
+#guard (Core.afterExitCheckIds afterExit).map (·.1.label) == ["dead"]
+#guard Core.afterExitCheckIds (translate condExitText) == []
+
+-- Under `strictCoverage`, a missing result fails the run.
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for b1 -/
+#guard_msgs in
+#eval bothWithOnlyA1 { Core.VerifyOptions.quiet with strictCoverage := true }
+
+private def onlyDeadText :=
+#strata
+program Core;
+procedure D() {
+  L: {
+    exit L;
+    assert [dead]: false;
+  }
+};
+#end
+
+-- A check no execution reaches is not a gap of the back end: under `strictCoverage` with
+-- `--vcgen wp`, which gives it no result, the run still succeeds and reports it passing.
+/-- info: dead: ✅ pass -/
+#guard_msgs in
+#eval runShow (translate onlyDeadText) { Core.VerifyOptions.quiet with vcgen := .wp, strictCoverage := true }
+  lines (pipeline := corePipeline { Core.VerifyOptions.quiet with vcgen := .wp, strictCoverage := true })
+  (solver := some noResults)
+
+private def threeText :=
+#strata
+program Core;
+procedure T() {
+  assert [first]: true;
+  assert [second]: true;
+  assert [third]: false;
+};
+#end
+
+private def three : Core.Program := translate threeText
+
+/-- A back end that reports `first` passing and `third` failing, and gives `second` no result. -/
+private def skipSecond : Core.CoreSMTSolver := fun _ _ =>
+  let ids := Core.reportedCheckIds three
+  let fail (a : Imperative.AssertId Core.Expression) : Core.VCResult :=
+    { pass a with outcome := .ok { satisfiabilityProperty := .unknown none,
+                                   validityProperty := .sat [] } }
+  pure (#[pass (ids.getD 0 ⟨"", {}⟩), fail (ids.getD 2 ⟨"", {}⟩)], {})
+
+-- A result missing in the middle of a run: the later results keep their own verdicts, and the
+-- missing check is reported not checked, after them.
+/-- info: first: ✅ pass, third: ❌ fail, second: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval runShow three .quiet lines (pipeline := corePipeline .quiet) (solver := some skipSecond)
+
+-- A run stopped at its first error is covered too: the check the back end gave no result is
+-- reported not checked, after the result the run stopped at.
+/-- info: first: ✅ pass, third: ❌ fail, second: ❓ not checked: the run stopped after third -/
+#guard_msgs in
+#eval runShow three { Core.VerifyOptions.quiet with stopOnFirstError := true } lines
+  (pipeline := corePipeline { Core.VerifyOptions.quiet with stopOnFirstError := true })
+  (solver := some skipSecond)
+
+/-- The exit code of `verify` (`Strata.Cli.verifyExitCode`) on `p` under `options`, with the back end `solver`. -/
+private def exitCodeOf (p : Core.Program) (options : Core.VerifyOptions)
+    (solver : Core.CoreSMTSolver) : IO Unit :=
+  runShow p options (fun rs => s!"exit: {Strata.Cli.verifyExitCode rs}")
+    (pipeline := corePipeline options) (solver := some solver)
+
+-- A check the back end returned no result for, in a run that did not stop, is a gap of the back
+-- end: the run exits with code 3 (internal error) even though every other check passes.
+/-- info: exit: (some 3) -/
+#guard_msgs in
+#eval exitCodeOf twoProcs .quiet onlyA1
+
+-- In a run stopped at its first error, the check after the stop is not checked, which does not
+-- decide the exit code: the failure the run stopped at does (code 2).
+/-- info: exit: (some 2) -/
+#guard_msgs in
+#eval exitCodeOf three { Core.VerifyOptions.quiet with stopOnFirstError := true } skipSecond
+
+/-- A stopped back end: it reports `first` passing, `third` failing and `second`, which it did not
+    ask, not checked (`VCResult.ofNotChecked`), as the back ends do under `stopOnFirstError`. -/
+private def stoppedAtThird : Core.CoreSMTSolver := fun _ _ =>
+  let ids := Core.reportedCheckIds three
+  let fail (a : Imperative.AssertId Core.Expression) : Core.VCResult :=
+    { pass a with outcome := .ok { satisfiabilityProperty := .unknown none,
+                                   validityProperty := .sat [] } }
+  pure (#[pass (ids.getD 0 ⟨"", {}⟩), fail (ids.getD 2 ⟨"", {}⟩),
+    Core.VCResult.ofNotChecked (pass (ids.getD 1 ⟨"", {}⟩)).obligation
+      { Core.VerifyOptions.quiet with stopOnFirstError := true } (some "third")], {})
+
+-- The not-checked results of a stopped run cover their checks: even under `strictCoverage`, the
+-- run reports them and does not fail for a missing result.
+/-- info: first: ✅ pass, third: ❌ fail, second: ❓ not checked: the run stopped after third -/
+#guard_msgs in
+#eval runShow three { Core.VerifyOptions.quiet with stopOnFirstError := true, strictCoverage := true }
+  lines (pipeline := corePipeline
+    { Core.VerifyOptions.quiet with stopOnFirstError := true, strictCoverage := true })
+  (solver := some stoppedAtThird)
+
+private def coverMissingText :=
+#strata
+program Core;
+procedure C() {
+  cover [k]: true;
+};
+#end
+
+-- A cover with no result is reported not checked as a cover, not as an assertion.
+/-- info: [(k, cover)] -/
+#guard_msgs in
+#eval runShow (translate coverMissingText) .quiet
+  (fun rs => toString (rs.toList.map fun r =>
+    (r.obligation.label, if r.obligation.property == .cover then "cover" else "assert")))
+  (pipeline := corePipeline .quiet) (solver := some noResults)
+
+end Strata.OriginCoverageTests
+
+end

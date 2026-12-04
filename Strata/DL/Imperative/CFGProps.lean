@@ -34,6 +34,7 @@ Also: the successor and predecessor maps of a CFG have its edges.
 * `succMap_getD`, `succMap_contains`: the successor map gives each block's targets when the
   labels are distinct, and its keys are the labels of the blocks.
 * `predMap_complete'`: the predecessor map has every edge.
+* `DetTransferCmd.condGoto_targets`: both targets of a conditional jump are among its targets.
 
 A loop over a list ends with its invariant when each step keeps the invariant and lowers a
 measure that starts below the list's length (`forIn_fuel`). The measures weigh the entries of a
@@ -803,6 +804,19 @@ theorem predMap_complete' {cfg : CFG String (DetBlock String CmdT P)} {a b : Str
   unfold CFG.predMap CFG.predMapWith
   simp only [Id.run, List.forIn_pure_yield_eq_foldl, pure_bind, bind_pure]
   exact predLoop_complete (fun blk : DetBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
+
+/-- Both targets of a conditional jump are among its targets. -/
+theorem _root_.Imperative.DetTransferCmd.condGoto_targets {p : P.Expr} {lt lf : String}
+    {md : MetaData P} :
+    lt ∈ (DetTransferCmd.condGoto p lt lf md).targets ∧
+      lf ∈ (DetTransferCmd.condGoto p lt lf md).targets := by
+  simp only [DetTransferCmd.targets]
+  split
+  · rename_i h
+    have : lt = lf := by simpa using h
+    subst this
+    simp
+  · simp
 
 end -- public section
 

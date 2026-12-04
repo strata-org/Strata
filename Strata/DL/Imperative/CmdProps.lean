@@ -477,6 +477,36 @@ theorem Calls.getInputExprs_getElem?_of_inputArgs [HasFvar P] (args : List (Call
       simp only [Calls.getInputExprs, List.filterMap_cons]
       exact ih h
 
+/-- No input argument of a call is an `out` argument. -/
+theorem CallArg.inputArgs_not_outArg (args : List (CallArg P)) :
+    ∀ a ∈ CallArg.inputArgs args, ∀ w, a ≠ .outArg w := by
+  intro a ha w hw
+  subst hw
+  simp [CallArg.inputArgs, List.mem_filter] at ha
+
+/-- The input expressions of a call are those of its input arguments, position by position. -/
+theorem Calls.getInputExprs_getElem? [HasFvar P] (args : List (CallArg P)) (i : Nat) :
+    (Calls.getInputExprs args)[i]? = (CallArg.inputArgs args)[i]?.bind Calls.inputArgExpr := by
+  have h : Calls.getInputExprs args = (CallArg.inputArgs args).filterMap Calls.inputArgExpr := by
+    simp only [Calls.getInputExprs, CallArg.inputArgs]
+    induction args with
+    | nil => rfl
+    | cons a args ih => cases a <;> simp [ih, Calls.inputArgExpr]
+  rw [h]
+  refine List.filterMap_getElem?_of_isSome _ _ (fun a ha => ?_) i
+  cases a with
+  | inArg => rfl
+  | inoutArg => rfl
+  | outArg w => exact absurd rfl (CallArg.inputArgs_not_outArg args _ ha w)
+
+/-- The input expression of a call at the position of an input argument. -/
+theorem Calls.getInputExprs_mem [HasFvar P] {args : List (CallArg P)} {i : Nat}
+    {a : CallArg P} (ha : (CallArg.inputArgs args)[i]? = some a) {ge : P.Expr}
+    (hge : Calls.inputArgExpr a = some ge) : ge ∈ Calls.getInputExprs args := by
+  have h : (Calls.getInputExprs args)[i]? = some ge := by
+    rw [Calls.getInputExprs_getElem?, ha]; exact hge
+  exact List.mem_of_getElem? h
+
 /-- The `out` variables of a call are those of its result arguments. -/
 theorem CallArg.getOutArgs_resultArgs (args : List (CallArg P)) :
     CallArg.getOutArgs (CallArg.resultArgs args) = CallArg.getOutArgs args := by
