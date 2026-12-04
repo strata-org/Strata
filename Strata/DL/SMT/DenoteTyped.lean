@@ -21,6 +21,16 @@ of SMT-LIB:
   comparisons `le`/`lt`/`ge`/`gt`.
 * Arrays (`select`/`store`), option literals (`none`/`some`), and quantifiers
   (`forall`/`exist`).
+* Datatypes: the constructors, testers and selectors of the datatypes the typing context
+  declares (`TypedContext.dts`), at every instance of a parametric datatype. A constructor
+  application's arguments have the sorts of the constructor's fields at the instance its result
+  sort gives (`constructorFields`); a tester takes a value of a declared datatype that has the
+  constructor; a selector takes a value of a declared datatype that has a field of that name, at
+  the field's sort at that instance (`selectorSort`). A datatype operator denotes the value of the
+  interpretation of functions at a name reserved for it and its sort signature (`datatypeOpUF`):
+  the denotation gives it no meaning of its own, and the laws that make it a datatype's
+  constructor, tester or selector are hypotheses of the entailment of a query
+  (`Strata.SMT.DenoteTyped.DatatypeLaws`, module `Strata.DL.SMT.DenoteTypedSMTQuery`).
 * Denotable base sorts: `Bool`, `Int`, `SmtStr`, `BitVec n` — usable through the
   generic operators above.
 
@@ -33,8 +43,10 @@ particular the full bit-vector theory. They are simply not (yet) part of `typeCh
 * Reals and real-only operators (`rdiv`, `abs`).
 * Bit-vector *operations* (`bvadd`, `bvult`, …) — supported by `denoteTerm`, but here only the
   `BitVec n` base sort (literals) is in scope, not the bit-vector operators. Likewise string/regex
-  operations and datatype operators (constructor/tester/selector).
-* Sort constructors other than `Array` and user-declared sorts (e.g. `Seq`, `Set`).
+  operations.
+* Sort constructors other than `Array` and user-declared sorts (e.g. `Seq`, `Set`); a datatype's
+  sort is well formed when the sort context lists it (`SMTQuery.WF` adds the declared datatypes'
+  sorts to the declared sorts).
 
 Basic properties live in `Strata.DL.SMT.DenoteTypedProps`; the bridge to the
 `Option`-partial `denoteTerm` semantics (`Strata.DL.SMT.Denote`) lives in
@@ -57,11 +69,96 @@ abbrev USCtx := List Strata.DL.SMT.Sort
 abbrev UFCtx := List UF
 abbrev TermVarCtx := List TermVar
 
-/-- Bundled typing context; fields mirror `Strata.DL.SMT.Denote.USContext` / `.UFContext` / `.TermVarContext`. -/
+/-- A datatype constructor's SMT declaration shape: constructor name + typed fields (each field's
+    selector name and sort). -/
+public structure RConstructor where
+  name : String
+  args : List (String × TermType)
+  deriving Repr, Inhabited
+
+/-- A datatype declaration as the solver is sent it: its SMT name, the names of its type parameters,
+    and its constructors. A type parameter `a` stands in a field's sort as the sort `a` of no
+    arguments. -/
+public abbrev DatatypeDecl := String × List String × List RConstructor
+
+/-- The declared datatypes, by mutual block, in the order of their declaration. -/
+public abbrev DatatypeCtx := List (List DatatypeDecl)
+
+/-- Bundled typing context; the first three fields mirror `Strata.DL.SMT.Denote.USContext` /
+    `.UFContext` / `.TermVarContext`; `dts` holds the declared datatypes, whose constructors,
+    testers and selectors a term may apply. -/
 structure TypedContext where
   uss : USCtx
   ufs : UFCtx
   Γ : TermVarCtx
+  dts : DatatypeCtx := []
+
+mutual
+/-- `ty` with each sort `p` of no arguments, `p` one of the type parameters `ps`, replaced by the
+    sort at the same position of `θ` (the first position of `p` in `ps`; a parameter without a sort
+    at its position stays). This instantiates a datatype's field sort at the instance `θ`. -/
+public def TermType.substParams (ps : List String) (θ : List TermType) : TermType → TermType
+  | .prim p => .prim p
+  | .option ty => .option (TermType.substParams ps θ ty)
+  | .constr n [] => match (ps.zip θ).lookup n with
+    | some ty => ty
+    | none => .constr n []
+  | .constr n (a :: as) => .constr n (TermType.substParamsList ps θ (a :: as))
+/-- `TermType.substParams` on each sort of a list. -/
+public def TermType.substParamsList (ps : List String) (θ : List TermType) :
+    List TermType → List TermType
+  | [] => []
+  | ty :: tys => TermType.substParams ps θ ty :: TermType.substParamsList ps θ tys
+end
+
+/-- The names of the sort constructors in `ty` and in the sorts it is built from, by the
+    traversal of `Strata.SMT.TermType.addSortNames` (`TermType.foldSortNames`), into a list in
+    place of a hash set, so that the kernel can compute it: a hash set of strings hashes them by
+    `String.hash`, which it cannot evaluate. -/
+public def TermType.sortNames (ty : TermType) : List String :=
+  ty.foldSortNames (fun names n => n :: names) []
+
+/-- The sorts of the fields of the constructor `c` of the datatype of sort `ty`, at the instance
+    that `ty` gives: for `ty = .constr d θ`, the first declaration of name `d` in `dts`, when it has
+    `θ.length` type parameters, and its first constructor named `c`; `none` otherwise. -/
+def constructorFields (dts : DatatypeCtx) (c : String) : TermType → Option (List TermType)
+  | .constr d θ =>
+    match dts.flatten.find? (·.1 == d) with
+    | some (_, ps, cs) =>
+      if ps.length == θ.length then
+        (cs.find? (·.name == c)).map fun k => k.args.map (TermType.substParams ps θ ·.2)
+      else none
+    | none => none
+  | _ => none
+
+/-- The sort of the selector `s` on the datatype of sort `ty`, at the instance that `ty` gives: for
+    `ty = .constr d θ`, the first declaration of name `d` in `dts`, when it has `θ.length` type
+    parameters, and the first field named `s` among its constructors' fields; `none` otherwise. -/
+def selectorSort (dts : DatatypeCtx) (s : String) : TermType → Option TermType
+  | .constr d θ =>
+    match dts.flatten.find? (·.1 == d) with
+    | some (_, ps, cs) =>
+      if ps.length == θ.length then
+        ((cs.flatMap (·.args)).find? (·.1 == s)).map (TermType.substParams ps θ ·.2)
+      else none
+    | none => none
+  | _ => none
+
+/-- The name under which the interpretation of functions holds the meaning of a datatype operator:
+    `$__dt.c.<n>` for the constructor `n`, `$__dt.t.<n>` for the tester of the constructor `n`,
+    `$__dt.s.<n>` for the selector `n`. No declared or defined function of a well-formed query
+    that has datatypes has a name that starts with `$__dt.` (`SMTQuery.WF.no_datatype_op`), so an
+    interpretation of the functions gives each operator a meaning of its own. -/
+def datatypeOpId : Op.DatatypeFuncs → String → String
+  | .constructor, n => "$__dt.c." ++ n
+  | .tester, n => "$__dt.t." ++ n
+  | .selector, n => "$__dt.s." ++ n
+
+/-- The function symbol that stands for the datatype operator `k` of name `n` at the sort signature
+    `args → out`: a datatype operator of a parametric datatype is one symbol per instance, as
+    SMT-LIB has it. -/
+def datatypeOpUF (k : Op.DatatypeFuncs) (n : String) (args : List TermType) (out : TermType) : UF :=
+  { id := datatypeOpId k n, args, out }
 
 /-- Whether a `TermType` is a denotable primitive base sort — `bool`/`int`/`string`/`bitvec`.
     `real`/`regex` and the compound sorts are excluded for now. -/
@@ -87,6 +184,19 @@ def TermType.WFSort (uss : USCtx) : TermType → Bool
 def TermType.WFSorts (uss : USCtx) : List TermType → Bool
   | [] => true
   | ty :: tys => TermType.WFSort uss ty && TermType.WFSorts uss tys
+end
+
+mutual
+/-- Whether every primitive sort in `ty` is a denotable base sort (`isBase`): what `WFSort` asks of
+    the primitive sorts, whatever the names of the sort constructors. -/
+def TermType.basePrims : TermType → Bool
+  | .prim p => TermType.isBase (.prim p)
+  | .option ty => TermType.basePrims ty
+  | .constr _ args => TermType.basePrimsList args
+/-- `TermType.basePrims` of each sort of a list. -/
+def TermType.basePrimsList : List TermType → Bool
+  | [] => true
+  | ty :: tys => TermType.basePrims ty && TermType.basePrimsList tys
 end
 
 /-! ## SMT-term type checker -/
@@ -190,6 +300,25 @@ def Term.typeCheck (ctx : TypedContext) : Term → Except String TermType
       then .ok (.constr "Array" [k, v])
       else .error "array 'store': index/element sorts must match the array's key/value sorts and the result must be the array type"
     | _ => .error "array 'store' expects its first argument to be an Array"
+  -- Datatypes: a constructor's arguments have the sorts of its fields at the instance its result
+  -- sort gives; a tester and a selector take one value of a declared datatype.
+  | .app (.datatype_op .constructor c) args rty =>
+    match constructorFields ctx.dts c rty with
+    | some fts =>
+      if typeCheckArgs ctx args fts && TermType.WFSort ctx.uss rty then .ok rty
+      else .error "constructor: the arguments do not have the sorts of the fields, or the result \
+        sort is not well-formed"
+    | none => .error "constructor: not a constructor of the datatype of its result sort"
+  | .app (.datatype_op .tester c) [t] rty => do
+    let ty ← typeCheck ctx t
+    if (constructorFields ctx.dts c ty).isSome && rty == .bool then .ok .bool
+    else .error "tester: not a constructor of the datatype of its operand, or the result is not \
+      Bool"
+  | .app (.datatype_op .selector sel) [t] rty => do
+    let ty ← typeCheck ctx t
+    if selectorSort ctx.dts sel ty == some rty && TermType.WFSort ctx.uss rty then .ok rty
+    else .error "selector: not a selector of the datatype of its operand at the result sort, or \
+      the result sort is not well-formed"
   | _ => .error "unsupported or malformed term"
 
 def Term.typeCheckArgs (ctx : TypedContext) :
@@ -455,6 +584,56 @@ private def Term.typeCheck_store_inv {ctx : TypedContext} {a i e : Term} {rty τ
           · simp at h
     · simp at h
 
+/-- Inversion for a well-typed constructor application: the sorts of the constructor's fields at the
+    instance of the result sort, against which the arguments type-check, and the result sort. -/
+private def Term.typeCheck_ctor_inv {ctx : TypedContext} {c : String} {args : List Term}
+    {rty τ : TermType}
+    (h : Term.typeCheck ctx (.app (.datatype_op .constructor c) args rty) = .ok τ) :
+    Σ' fts, constructorFields ctx.dts c rty = some fts ∧
+      Term.typeCheckArgs ctx args fts = true ∧ τ = rty := by
+  simp only [Term.typeCheck] at h
+  split at h
+  · rename_i fts hfts
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      exact ⟨fts, hfts, hc.1, (Except.ok.inj h).symm⟩
+    · simp at h
+  · simp at h
+
+/-- Inversion for a well-typed tester application: the operand's sort, and the result `Bool`. -/
+private def Term.typeCheck_tester_inv {ctx : TypedContext} {c : String} {t : Term}
+    {rty τ : TermType}
+    (h : Term.typeCheck ctx (.app (.datatype_op .tester c) [t] rty) = .ok τ) :
+    Σ' ty, Term.typeCheck ctx t = .ok ty ∧ (constructorFields ctx.dts c ty).isSome = true ∧
+      τ = .bool := by
+  simp only [Term.typeCheck, bind, Except.bind] at h
+  split at h
+  · simp at h
+  · rename_i ty hty
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      exact ⟨ty, hty, hc.1, (Except.ok.inj h).symm⟩
+    · simp at h
+
+/-- Inversion for a well-typed selector application: the operand's sort, at which the selector has
+    the result sort. -/
+private def Term.typeCheck_selector_inv {ctx : TypedContext} {sel : String} {t : Term}
+    {rty τ : TermType}
+    (h : Term.typeCheck ctx (.app (.datatype_op .selector sel) [t] rty) = .ok τ) :
+    Σ' ty, Term.typeCheck ctx t = .ok ty ∧ selectorSort ctx.dts sel ty = some rty ∧
+      τ = rty := by
+  simp only [Term.typeCheck, bind, Except.bind] at h
+  split at h
+  · simp at h
+  · rename_i ty hty
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      exact ⟨ty, hty, hc.1, (Except.ok.inj h).symm⟩
+    · simp at h
+
 /-- Flatten a homogeneous `HList` into a plain list. -/
 def hlistReplicateToList {α : Type} {f : α → Type} {a : α} :
     (n : Nat) → HList f (List.replicate n a) → List (f a)
@@ -593,6 +772,23 @@ noncomputable def Term.denoteTyped
         (Term.denoteTyped ufInterp env divByZero modByZero a (.constr "Array" [k, v]) ha)
         (Term.denoteTyped ufInterp env divByZero modByZero i k hi)
         (Term.denoteTyped ufInterp env divByZero modByZero e v he))
+  -- A datatype operator is the interpretation's function of its reserved name (`datatypeOpUF`) at
+  -- its sort signature.
+  | .app (.datatype_op .constructor c) args rty =>
+    let ⟨fts, _, hargs, heq⟩ := Term.typeCheck_ctor_inv h
+    cast (by rw [heq])
+      (UF.applyDenoteTyped' σ 𝒜 fts rty (ufInterp (datatypeOpUF .constructor c fts rty))
+        (Term.denoteTypedArgs ufInterp env divByZero modByZero args fts hargs))
+  | .app (.datatype_op .tester c) [t] _ =>
+    let ⟨ty, ht, _, heq⟩ := Term.typeCheck_tester_inv h
+    cast (by rw [heq])
+      (UF.applyDenoteTyped' σ 𝒜 [ty] .bool (ufInterp (datatypeOpUF .tester c [ty] .bool))
+        (.cons (Term.denoteTyped ufInterp env divByZero modByZero t ty ht) .nil))
+  | .app (.datatype_op .selector sel) [t] rty =>
+    let ⟨ty, ht, _, heq⟩ := Term.typeCheck_selector_inv h
+    cast (by rw [heq])
+      (UF.applyDenoteTyped' σ 𝒜 [ty] rty (ufInterp (datatypeOpUF .selector sel [ty] rty))
+        (.cons (Term.denoteTyped ufInterp env divByZero modByZero t ty ht) .nil))
 
 /-- Denote a list of type-checked arguments, producing an HList of values. -/
 noncomputable def Term.denoteTypedArgs {σ : SortInterp} {𝒜 : ArrayTheory}

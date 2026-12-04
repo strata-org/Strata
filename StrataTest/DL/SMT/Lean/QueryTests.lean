@@ -337,8 +337,9 @@ private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
 -- `Translate.arrayTheoryBinders`: a query that reaches `Array Int Int`,
 -- through a declared symbol, a quantified variable or a sort alias, binds the array theory in
 -- front of its proposition, which `intros; rfl` proves, and the kernel checks its bridge to
--- `SmtArray` (`checkBridge`). Datatypes and Option are not translated:
--- a query that reaches one is refused with a diagnostic, one that only declares them is not. A
+-- `SmtArray` (`checkBridge`). A datatype the context does not have, and the solver's Option, are
+-- not translated: a query that reaches one is refused with a diagnostic, one that only declares
+-- them is not. A
 -- declared sort is translated: a query that reaches `U` binds it as a type, followed by an instance
 -- binder that it is not empty.
 #eval show CommandElabM Unit from runTermElabM fun _ => do
@@ -362,6 +363,14 @@ private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
   let color : TermType := .constr "Color" []
   let red := .app (.datatype_op .constructor "red") [] color
   rejects "unsupported sort" (prepare {} [] (equality red red) [] [])
+  -- A datatype the context has, at another number of arguments than its type parameters, is
+  -- refused too.
+  let colorType : Lambda.LDatatype Unit :=
+    { name := "Color", typeArgs := [], constrs := [{ name := ⟨"red", ()⟩, args := [] }],
+      constrs_ne := rfl }
+  let redAt := .app (.datatype_op .constructor "red") [] (.constr "Color" [.int])
+  rejects "unsupported sort" (prepare (datatypeContext #[[colorType]]) []
+    (equality redAt redAt) [] [])
   rejects "unsupported sort" (prepare {} []
     (equality (.none .int) (.none .int)) [] [])
   let u : UF := { id := "u", args := [], out := .constr "U" [] }
@@ -535,6 +544,24 @@ private def elabProp (stx : TSyntax `term) : Elab.Term.TermElabM Expr := do
   unless accepts (withNodes (maxPreparedNodes - 40)) arrayTy &&
       !accepts (withNodes (maxPreparedNodes - 39)) arrayTy do
     throwError "the binders of the array theory do not count 40 nodes"
+
+-- A declared sort that only a field of a datatype the query reaches names is kept, so that the
+-- translator binds it before the datatype: `Box := MkBox (item : S)` keeps `S`, and the proposition
+-- binds it, its instance, `Box`, `MkBox` and the laws, and proves `b = b` by `intros; rfl`.
+#eval show CommandElabM Unit from runTermElabM fun _ => do
+  let box : Lambda.LDatatype Unit := {
+    name := "Box", typeArgs := []
+    constrs := [{ name := ⟨"MkBox", ()⟩, args := [(⟨"item", ()⟩, .tcons "S" [])] }]
+    constrs_ne := rfl }
+  let b : UF := { id := "b", args := [], out := .constr "Box" [] }
+  let ctx := datatypeContext #[[box]] #[b] #[declaredSort "S", declaredSort "T"]
+  let q ← prepare ctx [] (equality (call b) (call b)) [] []
+  unless q.context.sorts.toArray == #[{ name := "S", arity := 0 }] do
+    throwError "the declared sort of the datatype's field is not kept, or another one is: \
+      {repr q.context.sorts.toArray}"
+  unless q.witness.isSome && q.datatypes.length == 1 do
+    throwError "the query with a datatype has no witness"
+  provesByIntrosRfl q.validity
 
 /-- A place where a query can have an array sort, for the size bound's test: the query's context,
 assumptions, definitions, declarations and goal, given the sort `ty` to put in that place, and
