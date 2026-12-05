@@ -35,6 +35,7 @@ procedure-entry environment.
   and then the other keeps the program well typed; `Analysis.PhasesRun.preservesWellTyped` does
   the same
   for a sequence of phases (`Analysis.PhasesRun`) sharing a condition each of them keeps.
+- `PhasePreservesContractTripleWhen.comp` — phases that carry contract triples back compose.
 -/
 
 public section
@@ -208,6 +209,37 @@ theorem Analysis.PhasesRun.preservesWellTyped
     exact ih (fun q hq => hkeep q (List.mem_cons_of_mem _ hq))
       (fun q hq => hpres q (List.mem_cons_of_mem _ hq)) hwf₁ hcore₁ hfac₁
       (hkeep phase hmem C ts s p s₁ p₁ hinv hone) hwt₁
+
+/-! ### Composing phases that carry contract triples back -/
+
+/-- **Phases that carry contract triples back compose.**  When `phase₁` carries contract
+    triples back from `params₁` to `params` under `Pre₁` and keeps programs well typed under
+    `Q₁`, and `phase₂` carries them back from `params₂` to `params₁` under `Pre₂`, a run of
+    `phase₁` from `p` followed by a run of `phase₂` from the program and state it returns carries
+    the contract of `f` at `params₂` in the final program back to the contract of `f` at `params`
+    in `p`, when `Pre₁` and `Q₁` hold of `p` and `Pre₂` of the intermediate program. -/
+theorem PhasePreservesContractTripleWhen.comp
+    {Pre₁ Pre₂ : Lambda.LContext CoreLParams → TypeSpec.TypeScopes → Program → String → Prop}
+    {Q₁ : Lambda.LContext CoreLParams → TypeSpec.TypeScopes → Program → Prop}
+    {params params₁ params₂ : InitEnvWFParams} {phase₁ phase₂ : PipelinePhase}
+    (h₁ : PhasePreservesContractTripleWhen Pre₁ params params₁ phase₁)
+    (hwt₁ : PhasePreservesWellTypedWhen Q₁ phase₁)
+    (h₂ : PhasePreservesContractTripleWhen Pre₂ params₁ params₂ phase₂)
+    {C : Lambda.LContext CoreLParams} {ts : TypeSpec.TypeScopes} {p p₁ p' : Program}
+    {s s₁ s' : Transform.CoreTransformState} {f : String} (hwf : s.genState.WF)
+    (hcore : ∀ (nm : String) (fn : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some fn →
+      s.factory[nm]? = some fn)
+    (hfac : ∀ (nm : String) (fn : Lambda.LFunc CoreLParams), s.factory[nm]? = some fn →
+      C.functions[nm]? = some fn)
+    (hknown : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
+    (hwt : TypeSpec.ProgramWellTyped C ts p) (hts : ∀ x, ts.find? x = none)
+    (hpre₁ : Pre₁ C ts p f) (hq₁ : Q₁ C ts p) (hrun₁ : phase₁.Runs s p s₁ p₁)
+    (hpre₂ : Pre₂ C ts p₁ f) (hrun₂ : phase₂.Runs s₁ p₁ s' p')
+    (h : Core.Logic.Hoare.Procedure.contractTriple p' params₂ f) :
+    Core.Logic.Hoare.Procedure.contractTriple p params f :=
+  have ⟨hwt', hwf₁, hcore₁, hfac₁⟩ := hwt₁ C ts p s p₁ s₁ hwf hcore hfac hknown hq₁ hwt hrun₁
+  h₁ C ts p s p₁ s₁ f hwf hcore hfac hknown hwt hts hpre₁ hrun₁
+    (h₂ C ts p₁ s₁ p' s' f hwf₁ hcore₁ hfac₁ hknown hwt' hts hpre₂ hrun₂ h)
 
 end Core.Specification
 

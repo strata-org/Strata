@@ -2566,6 +2566,19 @@ theorem Block.mapExpr_eq_mapExprM (fExpr : P.Expr → P.Expr) (mapCmd : C → C)
   termination_by sizeOf ss
 end
 
+/-- Rewriting a block's expressions and commands rewrites each statement. -/
+theorem Block.mapExpr_eq_map (fExpr : P.Expr → P.Expr) (mapCmd : C → C) (ss : Block P C) :
+    Block.mapExpr fExpr mapCmd ss = ss.map (Stmt.mapExpr fExpr mapCmd) := by
+  induction ss with
+  | nil => simp only [Block.mapExpr, List.map_nil]
+  | cons s rest ih => simp only [Block.mapExpr, ih, List.map_cons]
+
+/-- Rewriting the expressions and commands of an appended block rewrites both parts. -/
+theorem Block.mapExpr_append (fExpr : P.Expr → P.Expr) (mapCmd : C → C) (a b : Block P C) :
+    Block.mapExpr fExpr mapCmd (a ++ b) =
+      Block.mapExpr fExpr mapCmd a ++ Block.mapExpr fExpr mapCmd b := by
+  simp only [Block.mapExpr_eq_map, List.map_append]
+
 mutual
 /-- Rewriting a statement's expressions and commands keeps the labels that cover its exits. -/
 theorem Stmt.exitsCoveredByBlocks_mapExpr (fExpr : P.Expr → P.Expr) (mapCmd : C → C)

@@ -440,6 +440,28 @@ theorem mapStmtsTys_cons (f : LMonoTy → LMonoTy) (s : Statement) (rest : List 
     mapStmtsTys f (s :: rest) = mapStmtTys f s :: mapStmtsTys f rest := by
   simp only [mapStmtTys, mapStmtsTys, Block.mapExpr]
 
+/-- Mapping the type annotations over a list maps them over each statement. -/
+theorem mapStmtsTys_eq_map (g : LMonoTy → LMonoTy) (ss : List Statement) :
+    mapStmtsTys g ss = ss.map (mapStmtTys g) :=
+  Block.mapExpr_eq_map _ _ ss
+
+/-- Mapping type annotations over an appended list maps them over both parts. -/
+theorem mapStmtsTys_append (g : LMonoTy → LMonoTy) (a b : List Statement) :
+    mapStmtsTys g (a ++ b) = mapStmtsTys g a ++ mapStmtsTys g b :=
+  Block.mapExpr_append _ _ a b
+
+/-- Mapping type annotations over statements built from each invariant maps them over the
+    invariants, when it maps them over the expression of each built statement. -/
+theorem mapStmtsTys_mapIdx (g : LMonoTy → LMonoTy) (inv : List (String × Expression.Expr))
+    (mk : Nat → String → Expression.Expr → Statement)
+    (hmk : ∀ i l e, mapStmtTys g (mk i l e) = mk i l (mapExprTys g e)) :
+    mapStmtsTys g (inv.mapIdx fun i (l, e) => mk i l e) =
+      (inv.map fun (l, e) => (l, mapExprTys g e)).mapIdx fun i (l, e) => mk i l e := by
+  rw [mapStmtsTys_eq_map]
+  apply List.ext_getElem (by simp only [List.length_map, List.length_mapIdx])
+  intro i h₁ h₂
+  simp only [List.getElem_map, List.getElem_mapIdx, hmk]
+
 /-- Mapping the type annotations of a command by the identity leaves it unchanged. -/
 theorem mapCmdTys_id (c : Command) : mapCmdTys id c = c := by
   have hid : mapExprTys (T := CoreLParams) id = id := Lambda.mapExprTys_id
@@ -801,6 +823,21 @@ theorem noCalls_loop {g : ExprOrNondet Expression} {m : Option Expression.Expr}
     {md : MetaData Expression} (h : Statement.noCalls (.loop g m invs body md) = true) :
     Statements.noCalls body = true := by
   rwa [noCalls_eq_loop] at h
+
+/-- Mapping type annotations keeps a list without calls without calls. -/
+theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
+    Statements.noCalls (mapStmtsTys f ss) = Statements.noCalls ss := by
+  induction ss using Block.mapExpr.induct
+    (motive1 := fun s => Statement.noCalls (mapStmtTys f s) = Statement.noCalls s) with
+  | case1 c =>
+    rw [mapStmtTys_cmd]
+    rcases c with (_ | _ | _ | _ | _) | _ <;>
+      simp only [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd, mapCmdTys, mapCmdWith] <;>
+      rfl
+  | _ =>
+    simp_all only [mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop, mapStmtTys_exit,
+      mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
+      noCalls_eq_loop, noCalls_eq_cons]
 
 /-- A command statement without calls carries a base command. -/
 theorem exists_baseCmd_of_noCalls {c : Command} (h : Statement.noCalls (.cmd c) = true) :

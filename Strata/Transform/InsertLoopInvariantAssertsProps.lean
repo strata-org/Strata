@@ -2334,6 +2334,97 @@ theorem procWellTyped_of_blockRel {P P' : Program}
 
 end Typing
 
+/-! ## Instances of polymorphic procedures
+
+A procedure's instance at type arguments has its body's types substituted
+(`Procedure.instantiateTypes`). Inserting the checks of loops commutes with that substitution
+(`BlockRel.mapStmtsTys_subst`). -/
+
+section Instances
+
+open Lambda
+
+/-- Substituting types in the checked form of a loop substitutes them in its guard, measure,
+    invariants and body. -/
+private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNondet Expression)
+    (m : Option Expression.Expr) (inv : List (String × Expression.Expr)) (body : List Statement)
+    (md : MetaData Expression) :
+    mapStmtsTys (LMonoTy.subst S) (Stmt.invChecked (C := Command) n g m inv body md) =
+      Stmt.invChecked n (g.map (mapExprTys (LMonoTy.subst S)))
+        (m.map (mapExprTys (LMonoTy.subst S)))
+        (inv.map fun (l, e) => (l, mapExprTys (LMonoTy.subst S) e))
+        (mapStmtsTys (LMonoTy.subst S) body) md := by
+  have hasrt : ∀ (L : Nat → String → String) (M : Nat → String → MetaData Expression) i l e,
+      mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.assert (L i l) e (M i l))) =
+        Stmt.cmd (HasPassiveCmds.assert (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
+    fun _ _ _ _ _ => by simp only [mapStmtTys_cmd, HasPassiveCmds.assert, mapCmdTys_assert]
+  have hasm : ∀ (L : Nat → String → String) (M : Nat → String → MetaData Expression) i l e,
+      mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.assume (L i l) e (M i l))) =
+        Stmt.cmd (HasPassiveCmds.assume (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
+    fun _ _ _ _ _ => by simp only [mapStmtTys_cmd, HasPassiveCmds.assume, mapCmdTys_assume]
+  have hint : mapLTyTys (LMonoTy.subst S) (HasInt.intTy (P := Expression)) =
+      HasInt.intTy (P := Expression) := by
+    simp only [HasInt.intTy, mapLTyTys]
+    exact congrArg _ (LMonoTy.subst_int S)
+  have hzero : mapExprTys (LMonoTy.subst S) (HasInt.zero (P := Expression)) =
+      HasInt.zero (P := Expression) := rfl
+  simp only [Stmt.invChecked, entryAsserts, entryAssumes, exitAssumes, loopBody, midAssumes,
+    maintainAsserts, mapStmtsTys_append,
+    mapStmtsTys_mapIdx _ _ _ (hasrt (fun i l => entryAssertLabel n i l) fun i _ =>
+      (md.invariantMd i).markGenerated generatedMark),
+    mapStmtsTys_mapIdx _ _ _ (hasm (fun i l => entryAssumeLabel n i l) fun i l =>
+      assumeMd n i l md false),
+    mapStmtsTys_mapIdx _ _ _ (hasm (fun i l => midAssumeLabel n i l) fun i l =>
+      assumeMd n i l md true),
+    mapStmtsTys_mapIdx _ _ _ (hasrt (fun i l => maintainAssertLabel n i l) fun i _ =>
+      (md.invariantMd i).markGenerated generatedMark),
+    mapStmtsTys_mapIdx _ _ _ (hasm (fun i l => exitAssumeLabel n i l) fun i l =>
+      assumeMd n i l md true),
+    mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_loop, Option.map_none, List.map_nil]
+  cases g <;> cases m <;>
+    simp only [measurePre, measurePost, ExprOrNondet.map, Option.map_some, Option.map_none,
+      mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd, HasInit.init,
+      HasPassiveCmds.assert, HasPassiveCmds.assume, mapCmdTys_init, mapCmdTys_assert,
+      mapCmdTys_assume, hint, Core.mapExprTys_subst_lt, Core.mapExprTys_subst_mkTypedFvar_int,
+      Core.mapExprTys_subst_not, hzero, List.append_nil]
+
+mutual
+/-- Substituting types keeps a statement related to its checked output. -/
+theorem _root_.Imperative.InsertLoopInvAsserts.StmtRel.mapStmtTys_subst (S : Subst)
+    {E : List Expression.Ident} {s : Statement} {ss : List Statement} (h : StmtRel E s ss) :
+    StmtRel E (mapStmtTys (LMonoTy.subst S) s) (mapStmtsTys (LMonoTy.subst S) ss) := by
+  match h with
+  | .cmd => rw [mapStmtTys_cmd, mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd]; exact .cmd
+  | .exit => rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_exit]; exact .exit
+  | .typeDecl => rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_typeDecl]; exact .typeDecl
+  | .block hb =>
+    rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_block, mapStmtTys_block]
+    exact .block (hb.mapStmtsTys_subst S)
+  | .ite ht he =>
+    rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_ite, mapStmtTys_ite]
+    exact .ite (ht.mapStmtsTys_subst S) (he.mapStmtsTys_subst S)
+  | .loopBare hb =>
+    rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_loop, mapStmtTys_loop]
+    exact .loopBare (hb.mapStmtsTys_subst S)
+  | .loop (m := m) n hfresh hb =>
+    rw [mapStmtTys_loop, mapStmtsTys_invChecked]
+    have hmv : measureVars (P := Expression) n (m.map (mapExprTys (LMonoTy.subst S))) =
+        measureVars n m := by cases m <;> rfl
+    exact .loop n (hmv ▸ hfresh) (hmv ▸ hb.mapStmtsTys_subst S)
+
+/-- Substituting types keeps a list related to its checked output. -/
+theorem _root_.Imperative.InsertLoopInvAsserts.BlockRel.mapStmtsTys_subst (S : Subst)
+    {E : List Expression.Ident} {ss ss' : List Statement} (h : BlockRel E ss ss') :
+    BlockRel E (mapStmtsTys (LMonoTy.subst S) ss) (mapStmtsTys (LMonoTy.subst S) ss') := by
+  match h with
+  | .nil => rw [mapStmtsTys_nil]; exact .nil
+  | .cons hs hr =>
+    rw [mapStmtsTys_cons, mapStmtsTys_append]
+    exact .cons (hs.mapStmtTys_subst S) (hr.mapStmtsTys_subst S)
+end
+
+end Instances
+
 end -- public section
 
 end Core.InsertLoopInvAsserts

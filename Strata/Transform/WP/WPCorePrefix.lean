@@ -15,7 +15,7 @@ import Strata.Transform.WP.Adequacy
 import Strata.Transform.WP.WPReads
 import Strata.Transform.WP.WPReplay
 import Strata.Transform.WP.WPOutSyntax
-import Strata.Transform.DeadDefElimProps
+import Strata.Languages.Core.Logic.LangDefProps
 
 /-! # The WP phase over-approximates the failing prefixes of Core statement lists
 
@@ -36,7 +36,7 @@ Key theorems: `wp_prefix`. -/
 namespace Core
 namespace WP
 
-open Imperative Imperative.BigStep Imperative.WP Core.Logic Strata.Logic Core.DeadDefElim
+open Imperative Imperative.BigStep Imperative.WP Core.Logic Strata.Logic
 
 public section
 

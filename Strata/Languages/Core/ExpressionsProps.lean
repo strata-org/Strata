@@ -249,6 +249,52 @@ theorem Expression.liftTy_extend {TyOf : Expression.Ident → Option Lambda.LMon
     rw [← hpy, hd p (List.mem_of_find?_eq_some hp)]
   · rfl
 
+section SubstTypes
+
+open Lambda
+
+/-- Substituting types commutes with negation. -/
+theorem mapExprTys_subst_not (S : Lambda.Subst) (e : Expression.Expr) :
+    mapExprTys (LMonoTy.subst S) (HasBoolOps.not (P := Expression) e) =
+      HasBoolOps.not (P := Expression) (mapExprTys (LMonoTy.subst S) e) := by
+  have hop : mapExprTys (LMonoTy.subst S) (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
+      (Lambda.boolNotFunc (T := CoreLParams)).opExpr := by
+    have hty : (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
+        .op default ⟨"Bool.Not", default⟩ (some (.arrow .bool .bool)) := rfl
+    rw [hty]
+    simp only [mapExprTys, LExpr.replaceUserProvidedType, Option.map_some, LMonoTy.arrow,
+      LMonoTy.subst_tcons_pair, LMonoTy.subst_bool]
+  cases e with
+  | const m c =>
+    cases c
+    case boolConst => rfl
+    all_goals
+      simp only [HasBoolOps.not, mapExprTys, LExpr.replaceUserProvidedType] at hop ⊢
+      rw [hop]
+  | _ =>
+    simp only [HasBoolOps.not, mapExprTys, LExpr.replaceUserProvidedType] at hop ⊢
+    rw [hop]
+
+/-- Substituting types commutes with integer comparison. -/
+theorem mapExprTys_subst_lt (S : Lambda.Subst) (a b : Expression.Expr) :
+    mapExprTys (LMonoTy.subst S) (HasIntOps.lt (P := Expression) a b) =
+      HasIntOps.lt (P := Expression) (mapExprTys (LMonoTy.subst S) a)
+        (mapExprTys (LMonoTy.subst S) b) := by
+  have hty : (Lambda.intLtFunc (T := CoreLParams)).opExpr =
+      .op default ⟨"Int.Lt", default⟩ (some (.arrow .int (.arrow .int .bool))) := rfl
+  simp only [HasIntOps.lt, mapExprTys, LExpr.replaceUserProvidedType, hty, Option.map_some,
+    LMonoTy.arrow, LMonoTy.subst_tcons_pair, LMonoTy.subst_bool, LMonoTy.subst_int]
+
+/-- Substituting types keeps a variable annotated with the integer type. -/
+theorem mapExprTys_subst_mkTypedFvar_int (S : Lambda.Subst) (x : Expression.Ident) :
+    mapExprTys (LMonoTy.subst S) (HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy) =
+      HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy := by
+  simp only [HasFvar.mkTypedFvar, HasInt.intTy, mapExprTys, LExpr.replaceUserProvidedType,
+    LTy.toMonoType?, Option.map_some]
+  exact congrArg _ (congrArg some (LMonoTy.subst_int S))
+
+end SubstTypes
+
 end -- public section
 
 end Core

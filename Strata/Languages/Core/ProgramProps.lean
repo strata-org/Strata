@@ -752,6 +752,90 @@ theorem Program.Procedure.find?_of_alike {p p' : Program} (h : Decls.Alike p.dec
   rw [Program.Procedure.find?_eq_go] at hf ⊢
   exact hf
 
+/-- Alike declarations add the same functions to a factory. -/
+private theorem Decl.Alike.addToRuntimeFactory {d d' : Decl} (h : Decl.Alike d d')
+    (F : Lambda.Factory CoreLParams) : d'.addToRuntimeFactory F = d.addToRuntimeFactory F := by
+  rcases h with rfl | ⟨proc, md, b, rfl, rfl, -⟩ <;> rfl
+
+/-- The declarations before the procedure named `f` in lists alike position by position are
+    alike position by position. -/
+theorem Program.declsBeforeProcedure_rel₂_of_alike {p p' : Program}
+    (h : List.Rel₂ Decl.Alike p.decls p'.decls) (f : String) :
+    List.Rel₂ Decl.Alike (p.declsBeforeProcedure f) (p'.declsBeforeProcedure f) := by
+  simp only [Program.declsBeforeProcedure]
+  generalize p.decls = ds at h
+  generalize p'.decls = ds' at h
+  induction h with
+  | nil => exact .nil
+  | @cons d d' _ _ hd _ ih =>
+    rcases hd with rfl | ⟨proc, md, b, rfl, rfl, hb⟩
+    · simp only [List.takeWhile_cons]
+      repeat' split
+      all_goals first | exact .cons (.inl rfl) ih | exact .nil
+    · simp only [List.takeWhile_cons]
+      split
+      · exact .cons (.inr ⟨proc, md, b, rfl, rfl, hb⟩) ih
+      · exact .nil
+
+/-- Programs whose declarations are alike position by position (only procedure bodies differ)
+    give a procedure the same visible factory. -/
+theorem Program.factoryBeforeProcedure_of_alike {p p' : Program}
+    (h : Decls.Alike p.decls p'.decls) (f : String) :
+    p'.factoryBeforeProcedure f = p.factoryBeforeProcedure f := by
+  simp only [Program.factoryBeforeProcedure]
+  have hr := Program.declsBeforeProcedure_rel₂_of_alike h.rel₂ f
+  generalize p.declsBeforeProcedure f = ds at hr
+  generalize p'.declsBeforeProcedure f = ds' at hr
+  generalize Core.Factory = F
+  induction hr generalizing F with
+  | nil => rfl
+  | cons hd _ ih => simp only [List.foldl_cons, hd.addToRuntimeFactory, ih]
+
+/-- A procedure named `f` in a program whose declarations are alike those of `p` names a
+    procedure of `p`. -/
+theorem Program.findProcByString?_of_alike {p p' : Program} (h : Decls.Alike p.decls p'.decls)
+    {f : String} {q : Procedure} (hf : p'.findProcByString? f = some q) :
+    ∃ proc, p.findProcByString? f = some proc := by
+  have hf' : Program.Procedure.find? { p with decls := p'.decls } ⟨f, ()⟩ = some q := by
+    rw [Program.Procedure.find?_eq_go]
+    rw [← Program.Procedure.find?_iff_findProcByString?, Program.Procedure.find?_eq_go] at hf
+    exact hf
+  obtain ⟨proc, -, hp, -⟩ := Program.Procedure.find?_alike h hf'
+  exact ⟨proc, Program.Procedure.find?_iff_findProcByString?.1 hp⟩
+
+/-- When the declarations of `p'` are those of `p` with structured procedure bodies replaced
+    by `R`-related ones (`Decl.BodyRel R`), a procedure of `p` named `f` with a structured body
+    `ss` is, in `p'`, the procedure with a body `ss'` such that `R ss ss'`. -/
+theorem Program.findProcByString?_of_bodyRel {R : Statements → Statements → Prop}
+    {p p' : Program} (h : List.Rel₂ (Decl.BodyRel R) p.decls p'.decls) {f : String}
+    {proc : Procedure} {ss : Statements} {opq : Bool}
+    (hf : p.findProcByString? f = some proc) (hb : proc.body = .structured ss opq) :
+    ∃ ss', R ss ss' ∧
+      p'.findProcByString? f = some { proc with body := .structured ss' opq } := by
+  simp only [Program.findProcByString?, Program.find?] at hf ⊢
+  generalize p.decls = ds at h hf
+  generalize p'.decls = ds' at h
+  induction h with
+  | nil => simp [Program.find?_go_nil] at hf
+  | @cons d d' _ _ hd _ ih =>
+    have ⟨hk, hn⟩ := hd.alike.kind_name
+    rw [Program.find?_go_cons] at hf ⊢
+    rw [hk, hn]
+    split
+    · rename_i hm
+      rw [ite_eq_left hm] at hf
+      simp only [Option.bind_some] at hf ⊢
+      cases d
+      case proc q md =>
+        simp only [Decl.getProc?, Option.some.injEq] at hf
+        subst hf
+        obtain ⟨ss', hss, rfl⟩ := (Decl.BodyRel.structured_iff hb).1 hd
+        exact ⟨ss', hss, rfl⟩
+      all_goals simp [Decl.getProc?] at hf
+    · rename_i hm
+      rw [ite_eq_right hm] at hf
+      exact ih hf
+
 end Core
 
 end -- public section

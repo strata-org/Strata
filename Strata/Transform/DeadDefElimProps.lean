@@ -31,8 +31,7 @@ bodies (`deadDefElim_allSubstmts`), the order conditions `Block.nondetIteLast` a
 (`deadDefElim_passive`).
 
 For Core statement lists, the facts the trace over-approximation (`DeadDefElimCoreCorrect`) is
-built from: the correspondence of final environments (`DDOut`); a Core run of a call-free
-configuration is a run over `EvalE` and back (`star_evalE`, `star_core`); and erasure keeps the
+built from: the correspondence of final environments (`DDOut`); and erasure keeps the
 initial-environment gate `BlockInitEnvWF` of a list without loops and calls
 (`blockInitEnvWF_dd`), through its defined variables (`dd_definedVars`), its `init` types
 (`dd_initTypes`) and def-use well-formedness (`dd_defUse`); and erasure keeps def-use
@@ -40,10 +39,10 @@ well-formedness and the annotation check of such a list (`deadDefElim_defUse_fva
 
 Key theorems: `deadDefElimH_eq`, `deadDefElim_allSubstmts`, `deadDefElim_nondetIteLast`,
 `deadDefElim_onlyChecksAfterAssert`, `deadDefElim_readsDefined`, `deadDefElim_initsTyped`,
-`deadDefElim_condsTyped`, `deadDefElim_passive`, `deadDefElim_defUse_fvarTypes`, `star_evalE`,
-`star_core`, `blockInitEnvWF_dd`.
+`deadDefElim_condsTyped`, `deadDefElim_passive`, `deadDefElim_defUse_fvarTypes`,
+`blockInitEnvWF_dd`.
 
-Key definitions: `Core.DeadDefElim.DDOut`, `Core.DeadDefElim.CallFree`. -/
+Key definitions: `Core.DeadDefElim.DDOut`. -/
 
 namespace Imperative
 namespace DeadDefElim
@@ -311,63 +310,6 @@ public section
     store of `ρ` with some bindings removed. -/
 @[expose] def DDOut (ρ ρ' : Imperative.Env Expression) : Prop :=
   ρ'.factory = ρ.factory ∧ StoreAgreement ρ'.store ρ.store
-
-/-! ## Call-free Core runs are runs over `EvalE` -/
-
-/-- Every statement still to run in the configuration makes no procedure call. -/
-@[expose] def CallFree : Config Expression Command → Prop
-  | .stmt s _ => Statements.noCalls [s] = true
-  | .stmts ss _ => Statements.noCalls ss = true
-  | .terminal _ | .exiting _ _ => True
-  | .block _ _ c => CallFree c
-  | .seq c ss => CallFree c ∧ Statements.noCalls ss = true
-
-/-- A Core step of a call-free configuration is a step over `EvalE` to a call-free
-    configuration. -/
-private theorem step_evalE {π : String → Option Procedure} {c c' : Config Expression Command}
-    {e : List (Event Expression)} (hs : StepStmtE Expression (EvalCommandE π) c e c')
-    (hI : CallFree c) : StepStmtE Expression EvalE c e c' ∧ CallFree c' := by
-  induction hs with
-  | step_cmd h =>
-    rename_i cmd _ _ _
-    cases h with
-    | cmd_sem h => exact ⟨.step_cmd h, trivial⟩
-    | call_sem | call_abstract_sem => simp [CallFree, Statements.noCalls, Block.allSubstmts,
-        Stmt.allSubstmts, Statement.isNotCall] at hI
-  | step_seq_inner _ ih =>
-    obtain ⟨h1, h2⟩ := ih hI.1
-    exact ⟨.step_seq_inner h1, h2, hI.2⟩
-  | step_block_body _ ih =>
-    obtain ⟨h1, h2⟩ := ih hI
-    exact ⟨.step_block_body h1, h2⟩
-  | _ =>
-    refine ⟨by constructor <;> assumption, ?_⟩
-    simp_all [CallFree, Statements.noCalls, Block.allSubstmts, Stmt.allSubstmts]
-
-/-- A Core run of a call-free configuration is a run over `EvalE`. -/
-theorem star_evalE {π : String → Option Procedure} {c c' : Config Expression Command}
-    {tr : List (Event Expression)} (hs : (EventLang.coreBlock π).traceStar c tr c')
-    (hI : CallFree c) : StepStmtStarE Expression EvalE c tr c' := by
-  induction hs with
-  | refl => exact .refl _
-  | step _ _ _ _ _ h1 _ ih =>
-    obtain ⟨h1', hI'⟩ := step_evalE h1 hI
-    exact .step _ _ _ _ _ h1' (ih hI')
-
-/-- A run over `EvalE` is a Core run. -/
-theorem star_core (π : String → Option Procedure) {c c' : Config Expression Command}
-    {tr : List (Event Expression)} (hs : StepStmtStarE Expression EvalE c tr c') :
-    (EventLang.coreBlock π).traceStar c tr c' := by
-  refine ReflTransTrace.imp (fun _ _ _ h => ?_) hs
-  induction h with
-  | step_cmd h =>
-    rename_i cmd _ _ _
-    cases cmd with
-    | cmd => exact .step_cmd (EvalCmdExtE.cmd_sem h)
-    | call => exact h.elim
-  | step_seq_inner _ ih => exact .step_seq_inner ih
-  | step_block_body _ ih => exact .step_block_body ih
-  | _ => constructor <;> assumption
 
 /-! ## Initial-environment well-formedness of the output -/
 

@@ -10,6 +10,7 @@ import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Transform.LoopElimCoreCorrect
+import Strata.Transform.DeadDefElimProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import StrataDDM.Integration.Lean.HashCommands
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
@@ -36,18 +37,20 @@ if (int.le(y, 9)) {
 
 and the triple of the procedure's contract over this loop-free body follows from the
 structural rules: the `if` either ends with the assumption of the negated guard, which is the
-postcondition, or does not enter, where the guard is false.  `Core.LoopElim.triple_coreProgram`
-then carries the triple back to the original body, and the procedure block wraps it.
+postcondition, or does not enter, where the guard is false.  The procedure block wraps it, so
+the procedure of the output meets its contract (`countOut_meets_contract`), and
+`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple` carries that contract back to the
+type-checked program, which the phase `Core.loopElimPipelinePhase` turns into the output.
 
-The steps that inspect the translated procedure, or the output of running the pass on it, use
-`native_decide`: `count_decl`, `count_body_eq`, `count_inner_eq`, `count_run`,
-`count_out_decl`, `count_post_expr`, the procedure lookup and `contractChecksTyped`
-premises of `count_meets_contract`, and `countTyped_wellTyped`, `countTyped_labels` and
+The steps that inspect the type-checked procedure, or the output of running the phase on it, use
+`native_decide`: `count_body_eq`, `count_inner_eq`, `count_run`, `count_out_find`,
+`count_post_expr`, the procedure lookup, factory, `noCalls` and `contractChecksTyped` premises of
+`countOut_meets_contract` and `count_meets_contract`, and `count_wellTyped`, `count_labels` and
 `count_phase_runs`.  The procedure's statements, expressions and contract come
 from `translateStmt`, `translateExpr` and `translateSpec`, which are `partial`, so the kernel
 cannot reduce them and `decide +kernel` gets stuck on these steps.  The other side conditions
-(the `definedVars` premises of `block_rule` and `postWF_of_definedVars_nil`, and the `noCalls`
-premise) are checked by `decide +kernel` or `simp`.
+(the `definedVars` premises of `block_rule` and `postWF_of_definedVars_nil`) are checked by
+`decide +kernel` or `simp`.
 
 The section *A loop left by an `exit`* checks that loop elimination still transports triples
 back when an iteration leaves its loop by an `exit`. The last section applies
@@ -78,7 +81,8 @@ spec {
 };
 #end
 
-private def countPgmAST : Core.Program := cstToAST countPgm
+/-- `Count`, as the type checker returns it. -/
+private def countPgmAST : Core.Program := Strata.HoareUtils.typeCheckedAST countPgm
 
 private abbrev π : String → Option Core.Procedure := countPgmAST.findProcByString?
 
@@ -101,16 +105,6 @@ private abbrev countGuard : Core.Expression.Expr := countParts.2.1
 
 /-- The body of the loop, `y := int.add(y, 1)`. -/
 private abbrev countInner : Core.Statements := countParts.2.2.2.2.1
-
-/-- The metadata of the procedure's declaration. -/
-private def countMd : Imperative.MetaData Core.Expression :=
-  match countPgmAST.decls with
-  | [.proc _ md] => md
-  | _ => default
-
-/-- The procedure is the program's only declaration. -/
-private theorem count_decl : countPgmAST.decls[0]? = some (.proc countProc countMd) := by
-  native_decide
 
 /-- The right-hand side of the initialisation `y := 0`, whose source location the
 translation fixes; extracted from the translated body rather than written out so the
@@ -162,8 +156,12 @@ private def countTgt : Core.Statements :=
   [Core.Statement.set countY (countInitExpr) countParts.1] ++
     [.ite (.det countGuard) countThen [] {}]
 
-/-- A run of the Core pass `Core.loopElim` on the program. -/
-private def countRun := Core.loopElim countPgmAST {} Core.Transform.CoreTransformState.emp
+/-- The state a pipeline run starts in: no names drawn, and Core's factory. -/
+private def initState : Core.Transform.CoreTransformState :=
+  { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
+
+/-- A run of the loop-elimination phase on the program. -/
+private def countRun := (Core.loopElimPipelinePhase.transform countPgmAST).run.run initState
 
 /-- The program the run returns. -/
 private def countOut : Core.Program :=
@@ -171,22 +169,22 @@ private def countOut : Core.Program :=
   | .ok (_, p') => p'
   | .error _ => default
 
-/-- The run succeeds, eliminating the loop. -/
-private theorem count_run : ∃ σ', countRun = (.ok (Bool.true, countOut), σ') := by
-  have hok : (match countRun.1 with | .ok (b, _) => b | .error _ => Bool.false) = Bool.true := by
+/-- The phase runs on the program, returning `countOut`. -/
+private theorem count_run :
+    ∃ σ', Core.loopElimPipelinePhase.Runs initState countPgmAST σ' countOut := by
+  have hok : (match countRun.1 with | .ok _ => Bool.true | .error _ => Bool.false) = Bool.true := by
     native_decide
   unfold countOut
   revert hok
-  generalize countRun = r
-  rcases r with ⟨_ | ⟨b, p'⟩, σ'⟩
+  generalize hr : countRun = r
+  rcases r with ⟨_ | ⟨c, p'⟩, σ'⟩
   · simp
-  · intro hb
-    subst hb
-    exact ⟨σ', rfl⟩
+  · intro _
+    exact ⟨σ', c, hr⟩
 
 /-- The run replaces the body of the procedure by `countTgt`. -/
-private theorem count_out_decl :
-    countOut.decls[0]? = some (.proc { countProc with body := .structured countTgt false } countMd)
+private theorem count_out_find :
+    countOut.findProcByString? "Count" = some { countProc with body := .structured countTgt false }
         := by
   native_decide
 
@@ -303,32 +301,41 @@ private theorem countTgt_triple :
 
 /-! ## Back to the loop -/
 
-/-- **The loop meets its contract**, from the triple of the body the Core pass returns
-    (`Core.LoopElim.triple_coreProgram`). -/
-theorem count_meets_contract :
-    Core.Logic.Hoare.Procedure.contractTriple countPgmAST testParams "Count" := by
-  have hfactory : countPgmAST.factoryBeforeProcedure "Count" = Core.Factory :=
-    Core.Program.factoryBeforeProcedure_eq_core_of_noFunctions (by decide +kernel)
+/-- The type checker accepts `Count`. -/
+private theorem count_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
+    (Lambda.TEnv.default (IDMeta := Unit)).context.types countPgmAST :=
+  Strata.HoareUtils.programWellTyped_of_typeCheck
+    { Core.VerifyOptions.default with verbose := .quiet } (cstToAST countPgm) (by native_decide)
+    (by native_decide)
+
+/-- **The loop-free output meets the contract**, from the triple of its body. -/
+private theorem countOut_meets_contract :
+    Core.Logic.Hoare.Procedure.contractTriple countOut testParams "Count" := by
+  have hfactory : countOut.factoryBeforeProcedure "Count" = Core.Factory :=
+    Core.Program.factoryBeforeProcedure_eq_core_of_noFunctions (by native_decide)
   rw [Core.Logic.Hoare.Procedure.contractTriple, hfactory]
-  refine ⟨countProc, by native_decide,
+  refine ⟨_, count_out_find,
     Core.Procedure.forall_instance_of_typeArgs_nil (by native_decide) ⟨by native_decide, ?_⟩⟩
-  rw [count_body_eq]
   -- The body proof does not use the axioms visible to the procedure.
   refine Core.Logic.Hoare.consequence _ _
     (Pre := Core.Logic.Hoare.Procedure.contractPre Core.Factory countProc) ?_
     (fun _ h => h.1) (fun _ h => h)
+  exact Core.Logic.Hoare.Triple.of_noCalls (by native_decide)
+    (block_rule countTgt_triple (by unfold countTgt countThen; rw [count_inner_eq]; decide +kernel))
+
+/-- **The loop meets its contract**, carried back from the output of the loop-elimination phase
+    (`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple`). -/
+theorem count_meets_contract :
+    Core.Logic.Hoare.Procedure.contractTriple countPgmAST testParams "Count" := by
   obtain ⟨σ', hrun⟩ := count_run
-  obtain ⟨ss', hd, htriple⟩ := Core.LoopElim.triple_coreProgram π testParams
-    Core.CoreGenState.wf_emp hrun count_decl
-    count_body_eq
-    (by simp [count_inner_eq, Core.Statements.noCalls, Block.allSubstmts_cons,
-      Stmt.allSubstmts_loop, Stmt.allSubstmts_cmd, Block.allSubstmts_nil,
-      Core.Statement.isNotCall, Core.Statement.set])
-  rw [count_out_decl] at hd
-  simp only [Option.some.injEq, Core.Decl.proc.injEq] at hd
-  obtain rfl : countTgt = ss' := (Imperative.Body.structured.inj (congrArg (·.body) hd.1)).1
-  exact block_rule (htriple (fun _ hpre => hpre.2.1) countTgt_triple)
-    (by rw [count_inner_eq]; decide +kernel)
+  exact Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams _ _ _ _ _ _ _
+    Core.CoreGenState.wf_emp
+    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
+    Strata.HoareUtils.defaultScopes_find?
+    (fun proc hf => by
+      obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
+      exact ⟨_, false, count_body_eq, by native_decide⟩) hrun
+    countOut_meets_contract
 
 /-! ## A loop left by an `exit`
 
@@ -485,25 +492,11 @@ theorem exitLoop_output_not_triple (Post : Env Core.Expression → Prop) (ss' : 
 accepts it in `Core.initTyContext`, which holds the functions of `Core.Factory` and the types of
 `Core.KnownTypes`, and no block label of its body starts with `Core.loopElimPrefix`. -/
 
-/-- The state a pipeline run starts in: no names drawn, and Core's factory. -/
-private def initState : Core.Transform.CoreTransformState :=
-  { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
-
-/-- `Count`, as the type checker returns it. -/
-private def countTyped : Core.Program := Strata.HoareUtils.typeCheckedAST countPgm
-
-/-- The type checker accepts `Count`. -/
-private theorem countTyped_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
-    (Lambda.TEnv.default (IDMeta := Unit)).context.types countTyped :=
-  Strata.HoareUtils.programWellTyped_of_typeCheck
-    { Core.VerifyOptions.default with verbose := .quiet } (cstToAST countPgm) (by native_decide)
-    (by native_decide)
-
 /-- No block label of a structured body of `Count` starts with `Core.loopElimPrefix`. -/
-private theorem countTyped_labels : ∀ proc md ss opq, Core.Decl.proc proc md ∈ countTyped.decls →
+private theorem count_labels : ∀ proc md ss opq, Core.Decl.proc proc md ∈ countPgmAST.decls →
     proc.body = .structured ss opq → ∀ l ∈ Imperative.Block.getBlockLabels ss,
       l.startsWith Core.loopElimPrefix = Bool.false := by
-  have h : countTyped.decls.all (fun d => match d with
+  have h : countPgmAST.decls.all (fun d => match d with
       | .proc q _ => match q.body with
         | .structured ss _ =>
           (Imperative.Block.getBlockLabels ss).all (!·.startsWith Core.loopElimPrefix)
@@ -517,20 +510,20 @@ private theorem countTyped_labels : ∀ proc md ss opq, Core.Decl.proc proc md �
 /-- **Every run of the loop-elimination phase on `Count` from `initState` returns a
     well-typed program**, and ends with a well-formed generator state. -/
 theorem count_phase_wellTyped {s' : Core.Transform.CoreTransformState} {p' : Core.Program}
-    (h : Core.loopElimPipelinePhase.Runs initState countTyped s' p') :
+    (h : Core.loopElimPipelinePhase.Runs initState countPgmAST s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
       (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
   (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ _ _ _ _ Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) countTyped_labels
-    countTyped_wellTyped h).imp_right And.left
+    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_labels
+    count_wellTyped h).imp_right And.left
 
 /-- The loop-elimination phase runs on `Count` from `initState`, so
     `count_phase_wellTyped` is about an actual run. -/
 theorem count_phase_runs :
-    ∃ s' p', Core.loopElimPipelinePhase.Runs initState countTyped s' p' := by
-  have hok : (match ((Core.loopElimPipelinePhase.transform countTyped).run.run initState).1 with
+    ∃ s' p', Core.loopElimPipelinePhase.Runs initState countPgmAST s' p' := by
+  have hok : (match ((Core.loopElimPipelinePhase.transform countPgmAST).run.run initState).1 with
     | .ok _ => Bool.true | .error _ => Bool.false) = Bool.true := by native_decide
-  rcases hr : (Core.loopElimPipelinePhase.transform countTyped).run.run initState with
+  rcases hr : (Core.loopElimPipelinePhase.transform countPgmAST).run.run initState with
     ⟨_ | ⟨c, p'⟩, s'⟩
   · rw [hr] at hok
     cases hok

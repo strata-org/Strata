@@ -17,6 +17,7 @@ import all Strata.Transform.CoreTransform
 import all Strata.DL.Imperative.Cmd
 import all Strata.DL.Imperative.Stmt
 import Strata.Languages.Core.ProgramProps
+import Strata.Languages.Core.StatementProps
 import Strata.Util.StringProps
 import all Strata.Languages.Core.MarkerLabels
 import Strata.Languages.Core.NameSetsProps
@@ -1613,6 +1614,75 @@ theorem procWellTyped_of_blockRelSome {P P' : Program}
         (fun _ h => absurd h List.not_mem_nil) hss)
 
 end Typing
+
+/-! ## Instances of polymorphic procedures
+
+A procedure's instance at type arguments has its body's types substituted
+(`Procedure.instantiateTypes`). Eliminating loops commutes with that substitution
+(`BlockRel.mapStmtsTys_subst`). -/
+
+section Instances
+
+open Lambda
+
+/-- Mapping types over the havoc block of a loop keeps it. -/
+private theorem mapStmtTys_havocBlock (g : LMonoTy → LMonoTy) (n : String)
+    (M : List Expression.Ident) (md : MetaData Expression) :
+    mapStmtTys g (LoopElim.havocBlock (P := Expression) (C := Command) n M md) =
+      LoopElim.havocBlock n M md := by
+  simp only [LoopElim.havocBlock, mapStmtTys_block]
+  congr 1
+  induction M with
+  | nil => simp only [List.map_nil, mapStmtsTys_nil]
+  | cons x M ih =>
+    rw [List.map_cons, mapStmtsTys_cons, ih, mapStmtTys_cmd]
+    simp only [HasHavoc.havoc, mapCmdTys_set, ExprOrNondet.map]
+
+/-- Substituting types in a loop's passive encoding substitutes them in its guard and body. -/
+private theorem mapStmtTys_loopPassive (S : Subst) (n : String) (g : ExprOrNondet Expression)
+    (M : List Expression.Ident) (body' : List Statement) (md : MetaData Expression) :
+    mapStmtTys (LMonoTy.subst S) (Stmt.loopPassive n g M body' md) =
+      Stmt.loopPassive n (g.map (mapExprTys (LMonoTy.subst S))) M
+        (mapStmtsTys (LMonoTy.subst S) body') md := by
+  cases g <;>
+    simp only [Stmt.loopPassive, LoopElim.enterAssume,
+      LoopElim.exitAssume, mapStmtTys_ite, mapStmtTys_block, mapStmtsTys_cons, mapStmtsTys_nil,
+      mapStmtTys_havocBlock, mapStmtTys_cmd, ExprOrNondet.map,
+      HasPassiveCmds.assume, mapCmdTys_assume, Core.mapExprTys_subst_not,
+      List.cons_append, List.nil_append] <;> rfl
+
+mutual
+/-- Substituting types keeps a statement related to its loop-free output. -/
+theorem _root_.Imperative.LoopElim.StmtRel.mapStmtTys_subst (S : Subst) {s s' : Statement}
+    (h : StmtRel s s') :
+    StmtRel (mapStmtTys (LMonoTy.subst S) s) (mapStmtTys (LMonoTy.subst S) s') := by
+  match h with
+  | .cmd c => rw [mapStmtTys_cmd]; exact .cmd _
+  | .exit l md => rw [mapStmtTys_exit]; exact .exit l md
+  | .typeDecl tc md => rw [mapStmtTys_typeDecl]; exact .typeDecl tc md
+  | .block hb => rw [mapStmtTys_block, mapStmtTys_block]; exact .block (hb.mapStmtsTys_subst S)
+  | .ite ht he =>
+    rw [mapStmtTys_ite, mapStmtTys_ite]
+    exact .ite (ht.mapStmtsTys_subst S) (he.mapStmtsTys_subst S)
+  | .loop (g := g) (body := body) (body' := body') (md := md) n hb hl =>
+    rw [mapStmtTys_loop, mapStmtTys_loopPassive]
+    have hc : Block.carriedVars (mapStmtsTys (LMonoTy.subst S) body) = Block.carriedVars body := by
+      simp only [Block.carriedVars, mapStmtsTys_definedVars, mapStmtsTys_modifiedVars]
+    rw [← hc]
+    exact .loop n (hb.mapStmtsTys_subst S) (by rw [mapStmtsTys_labels]; exact hl)
+
+/-- Substituting types keeps a list related to its loop-free output. -/
+theorem _root_.Imperative.LoopElim.BlockRel.mapStmtsTys_subst (S : Subst)
+    {ss ss' : List Statement} (h : BlockRel ss ss') :
+    BlockRel (mapStmtsTys (LMonoTy.subst S) ss) (mapStmtsTys (LMonoTy.subst S) ss') := by
+  match h with
+  | .nil => rw [mapStmtsTys_nil]; exact .nil
+  | .cons hs hr =>
+    rw [mapStmtsTys_cons, mapStmtsTys_cons]
+    exact .cons (hs.mapStmtTys_subst S) (hr.mapStmtsTys_subst S)
+end
+
+end Instances
 
 end -- public section
 

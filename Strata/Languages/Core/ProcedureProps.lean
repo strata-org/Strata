@@ -675,6 +675,52 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       Imperative.Procedure.mk.injEq, and_true]
     exact ⟨rfl, rfl⟩
 
+/-- **An instance of a procedure with another structured body.** When `proc`, with structured
+    body `ss`, has the instance `inst` at `tys`, a body `ss'` declaring variables only at
+    monotypes when `ss` does gives `proc` with body `ss'` the instance `inst` with body `ss'`
+    mapped as `ss` is in `inst`: by the substitution `S` of the type arguments for the type
+    parameters, which is empty when `proc` has none. -/
+theorem Procedure.instantiateTypes_withBody {proc inst : Procedure} {tys : List Expression.Ty}
+    {ss ss' : Statements} {opq : Bool} (h : proc.instantiateTypes tys = some inst)
+    (hb : proc.body = .structured ss opq)
+    (hmono : (Imperative.Block.initTypes ss).all LTy.isMonoType = Bool.true →
+      (Imperative.Block.initTypes ss').all LTy.isMonoType = Bool.true) :
+    ∃ S : Lambda.Subst,
+      inst.body = .structured (mapStmtsTys (Lambda.LMonoTy.subst S) ss) opq ∧
+      Procedure.instantiateTypes { proc with body := .structured ss' opq } tys =
+        some { inst with body := .structured (mapStmtsTys (Lambda.LMonoTy.subst S) ss') opq } := by
+  unfold Procedure.instantiateTypes at h ⊢
+  simp only at ⊢
+  split at h
+  · rename_i hempty
+    rw [ite_eq_left hempty]
+    split at h
+    · rename_i htys
+      cases h
+      refine ⟨Lambda.Subst.empty, ?_, ?_⟩
+      · rw [Statements.mapStmtsTys_subst_empty, hb]
+      · rw [ite_eq_left htys, Statements.mapStmtsTys_subst_empty]
+    · cases h
+  · rename_i hne
+    rw [ite_eq_right hne]
+    split at h
+    · cases h
+    · rename_i hlen
+      rw [ite_eq_right hlen]
+      split at h
+      · cases h
+      · rename_i hm0
+        have hm1 : Procedure.initTypesMono { proc with body := .structured ss' opq } =
+            Bool.true := by
+          simp only [Bool.not_eq_true', Bool.not_eq_false] at hm0
+          simp only [Procedure.initTypesMono, hb] at hm0 ⊢
+          exact hmono hm0
+        rw [ite_eq_right (by simp [hm1])]
+        obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+        refine ⟨Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms], ?_, ?_⟩
+        · simp only [Procedure.mapTys, hb]
+        · simp only [hms, Option.map_some, Procedure.mapTys]
+
 /-- A procedure whose body declares variables only at monotypes, instantiated at its own type
     parameters read as type variables, is the procedure without type parameters. -/
 theorem Procedure.instantiateTypes_own_typeArgs (proc : Procedure)

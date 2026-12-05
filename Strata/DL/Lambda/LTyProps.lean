@@ -218,6 +218,10 @@ theorem LTy.freeVars_forAll_nil (t : LMonoTy) :
     LTy.freeVars (.forAll [] t) = LMonoTy.freeVars t := by
   simp [LTy.freeVars, List.removeAll]
 
+/-- A scheme quantifying nothing is monomorphic. -/
+public theorem LTy.isMonoType_forAll_nil (t : LMonoTy) : (LTy.forAll [] t).isMonoType = true := by
+  simp [LTy.isMonoType, LTy.boundVars]
+
 /-- A monomorphic scheme quantifies nothing. -/
 theorem LTy.eq_forAll_nil_of_isMonoType {t : LTy} (h : t.isMonoType = true) :
     ∃ m, t = .forAll [] m := by

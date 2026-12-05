@@ -9,7 +9,6 @@ public import Strata.Languages.Core.FactoryInterp
 public import Strata.Languages.Core.Logic.HoareUnstructured
 public import Strata.Languages.Core.Logic.HoareTotal
 public import Strata.Languages.Core.Program
-public import Strata.Languages.Core.Analysis.ProcedureCorrectness
 import Strata.DL.Lambda.LExprType
 import all Strata.Languages.Core.Logic.Hoare
 
@@ -35,6 +34,8 @@ pair.  Kept separate because none of it is part of the logic proper.
 
 ## Key results
 
+- `Core.Specification.AxiomsBeforeProcedureDecl` — the axioms and `distinct` declarations
+  visible to a procedure, which the precondition of `contractTriple` assumes.
 - `Procedure.preAsPredicate` / `Procedure.postAsPredicate` — the contract clauses read
   over a factory; the latter drops `free` clauses.
 - `Procedure.oldInoutAsPredicate` — the entry relation between each inout formal and its
@@ -68,6 +69,38 @@ consumes one is in `HoareCall`.
 -/
 
 public section
+
+namespace Core.Specification
+
+open Core Imperative
+
+/-! ## Axioms and distincts visible to a procedure
+
+A program also contains `axiom` declarations (boolean expressions that hold
+globally) and `distinct` declarations (lists of expressions whose values must differ).
+For verification, the initial environment of a procedure must satisfy the
+axioms and distincts that have been declared *before* the procedure in the
+program. -/
+
+/-- The initial environment `ρ₀` satisfies all axioms and `distinct`
+    declarations that appear in `p.decls` before the procedure named
+    `entryProcName`. -/
+@[expose] def AxiomsBeforeProcedureDecl
+    (entryProcName : String) (p : Program)
+    (ρ₀ : Imperative.Env Expression) : Prop :=
+  (p.declsBeforeProcedure entryProcName).foldr
+    (fun d acc =>
+      match d with
+      | .ax a _ =>
+          Expression.eval ρ₀.factory ρ₀.store a.e = some (HasBool.ttVal ρ₀.factory) ∧ acc
+      | .distinct _ es _ =>
+          List.Pairwise (fun e₁ e₂ =>
+            Expression.eval ρ₀.factory ρ₀.store e₁ ≠ Expression.eval ρ₀.factory ρ₀.store e₂)
+            es ∧ acc
+      | _ => acc)
+    True
+
+end Core.Specification
 
 namespace Core.Logic
 

@@ -172,6 +172,11 @@ theorem LMonoTy.subst_bool (S : Subst) :
     LMonoTy.subst S LMonoTy.bool = LMonoTy.bool := by
   simp [LMonoTy.bool, LMonoTy.subst_unfold]
 
+/-- Substitution on `LMonoTy.int` is the identity (ground type). -/
+theorem LMonoTy.subst_int (S : Subst) :
+    LMonoTy.subst S LMonoTy.int = LMonoTy.int := by
+  simp [LMonoTy.int, LMonoTy.subst_unfold]
+
 /-- `subst` over the single empty scope is the identity, via `subst_unfold`. -/
 theorem LMonoTy.subst_single_empty (ann : LMonoTy) :
     LMonoTy.subst [HMap.empty] ann = ann := by
