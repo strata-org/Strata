@@ -16,7 +16,7 @@ import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.FactoryWF
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 
 /-! # The lowered allocation simulates the input's

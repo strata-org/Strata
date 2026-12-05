@@ -10,9 +10,9 @@ public import Strata.Languages.Core.FactoryEvalSoundWF
 import all Strata.Languages.Core.FactoryEvalSoundWF
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.Denote.Assumptions
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.Languages.Core.Interpreter
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import Strata.DL.Lambda.LExprEvalFuelProps

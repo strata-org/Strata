@@ -7,8 +7,8 @@ module
 
 public import Strata.Languages.Core.InstWellFormedSemanticsEval
 import all Strata.DL.Lambda.Denote.LExprDenote
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.LTy
 
 /-! # `Imperative.HasTyping` for Core

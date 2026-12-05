@@ -14,7 +14,7 @@ import Strata.Languages.Core.InterpreterProps
 import Strata.Languages.Core.InterpreterDomainProps
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Util.RealProps
 public import Strata.Languages.Core.InterpreterEvalSound
 public import Strata.DL.Lambda.Denote.LExprDenote

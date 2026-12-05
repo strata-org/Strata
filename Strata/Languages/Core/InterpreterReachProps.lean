@@ -10,8 +10,8 @@ public import Strata.Languages.Core.Logic.LangDef
 public import Strata.DL.Imperative.Logic.Termination
 import all Strata.Languages.Core.InterpreterReach
 import Strata.Languages.Core.InterpreterEvalSound
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.Util.ListUtilsProps
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 import Strata.DL.Imperative.StmtSemanticsProps

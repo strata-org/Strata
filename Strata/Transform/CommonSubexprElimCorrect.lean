@@ -7,8 +7,8 @@ module
 
 public import Strata.Transform.CommonSubexprElimProps
 public import Strata.DL.Imperative.BigStep.Adequacy
-public import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 public import Strata.Languages.Core.ProgramFactProps
 import all Strata.Transform.CommonSubexprElimProps

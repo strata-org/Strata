@@ -368,7 +368,9 @@ theorem LConst.semEq?_sound [TyConstrInterp.AllInhabited tcInterp] :
     · rename_i hne hm
       cases h
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at hm
-      exact ⟨fun hxy => absurd (constVal_injective c d (hsc ▸ hm.1) hm.2 hc (hxy ▸ hd)) hne, nofun⟩
+      exact ⟨fun hxy => absurd (constVal_injective c d
+        (LConst.hasMapLit_eq_false_of_constVal c (hsc ▸ hm.1) hm.2 hc) hm.2 hc (hxy ▸ hd)) hne,
+        nofun⟩
     · split at h
       · simp only [LConst.sort] at hsc hsd
         subst hsc

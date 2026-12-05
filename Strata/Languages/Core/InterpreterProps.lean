@@ -11,7 +11,7 @@ import all Strata.DL.Lambda.LExprEvalProps
 import all Strata.DL.Lambda.LExprEval
 public import Strata.DL.Lambda.LExprEvalFully
 import Strata.DL.Lambda.LExprEvalFuelProps
-import all Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import Strata.DL.Imperative.InterpreterSound
 public import Strata.DL.Imperative.InterpreterSemanticsSpec

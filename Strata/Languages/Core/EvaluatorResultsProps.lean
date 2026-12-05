@@ -9,8 +9,8 @@ import Strata.DL.Imperative.PathConditionHolds
 import Strata.DL.Imperative.EvalContextProps
 import Strata.DL.Imperative.PathConditionsFoldProps
 import all Strata.DL.Imperative.PathConditionsFold
-import Strata.DL.Lambda.LExprDenoteEvalMeta
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalMeta
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.LExpr
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 

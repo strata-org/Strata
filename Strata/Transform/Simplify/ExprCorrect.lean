@@ -14,7 +14,7 @@ import all Strata.DL.Lambda.Denote.ReachesModMeta
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import Strata.DL.Lambda.OperationalSemanticsProps
-import Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 
 /-! # Simplifying an expression preserves its meaning
 

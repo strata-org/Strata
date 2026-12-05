@@ -8,9 +8,9 @@ module
 public import Strata.Languages.Cortex.LangDef
 import Strata.Languages.Cortex.HeapProps
 import Strata.Languages.Core.InstExprTyping
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Strata.Languages.Cortex.Module

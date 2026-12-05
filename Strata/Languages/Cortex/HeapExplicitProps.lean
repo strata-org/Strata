@@ -13,7 +13,7 @@ import all Strata.Languages.Cortex.Module
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.FactoryWF

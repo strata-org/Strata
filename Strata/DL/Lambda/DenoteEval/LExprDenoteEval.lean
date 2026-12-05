@@ -14,7 +14,7 @@ public import Strata.DL.Lambda.LExprWF
 
 An evaluator for Lambda expressions whose variables are bound in a store of
 *semantic* values (elements of `SortDenote`), computed with `LExpr.denote`.
-Its laws are in `Strata.DL.Lambda.LExprDenoteEvalProps`.
+Its laws are in `Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps`.
 
 - `SemValue` — a runtime value: a sort and an element of its denotation under a
   type-constructor interpretation; `SemValue.ofBool`, `ofInt`, `ofBitVec`, `ofConst`

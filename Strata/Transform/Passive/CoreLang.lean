@@ -8,11 +8,11 @@ module
 public import Strata.Transform.Passive.Lang
 public import Strata.Languages.Core.Statement
 public import Strata.Languages.Core.AbstractionMarkers
-public import Strata.DL.Lambda.LExprDenoteEval
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LExpr
-import Strata.DL.Lambda.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import Strata.Util.RealProps
 import all Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LExprWF
@@ -20,7 +20,7 @@ import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.FactoryProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.CallOfLFuncDenote
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 public import Strata.DL.Lambda.Denote.LConstSemEq

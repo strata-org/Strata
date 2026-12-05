@@ -10,8 +10,8 @@ import all Strata.DL.Lambda.LExprEvalProps
 import all Strata.DL.Lambda.LExprEval
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Core.Interpreter
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.OperationalSemanticsProps
 import Strata.Languages.Core.InterpreterProps

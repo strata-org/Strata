@@ -10,7 +10,7 @@ public import Strata.Languages.Core.PipelinePhase
 public import Strata.DL.Imperative.CmdSemantics
 public import Strata.DL.Lambda.Denote.Assumptions
 import all Strata.Transform.FoldAxioms
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.Transform.Simplify.Expr
 import all Strata.Languages.Core.PipelinePhase
 

@@ -120,6 +120,21 @@ public theorem LMonoTy.toSortList?_toMonoTy : ∀ {ts : List LMonoTy} {ss : List
     · cases h
 end
 
+mutual
+/-- `toSort?` reads back the type naming a sort. -/
+public theorem LSort.toMonoTy_toSort? : ∀ s : LSort, s.toMonoTy.toSort? = some s
+  | .tcons name args => by
+    simp only [LSort.toMonoTy, LMonoTy.toSort?, LSort.toMonoTy_toSortList? args, Option.map_some]
+  | .bitvec _ => rfl
+/-- `LSort.toMonoTy_toSort?` on lists. -/
+public theorem LSort.toMonoTy_toSortList? : ∀ ss : List LSort,
+    LMonoTy.toSort?.toSortList? (LSort.toMonoTy.map ss) = some ss
+  | [] => rfl
+  | s :: ss => by
+    simp only [LSort.toMonoTy.map, LMonoTy.toSort?.toSortList?, LSort.toMonoTy_toSort? s,
+      LSort.toMonoTy_toSortList? ss]
+end
+
 /-- A datatype sort (`LSort.isDataSort`) is not canonical (`LSort.litCanonical`). -/
 public theorem LSort.litCanonical_of_isDataSort {s : LSort} (h : s.isDataSort = true) :
     s.litCanonical = false := by
@@ -138,5 +153,170 @@ public theorem LSort.isDataSort_toMonoTy {s : LSort} (h : s.isDataSort = true) {
     obtain ⟨rfl, -⟩ := he
     simpa [LSort.isDataSort] using h
   | bitvec => simp [LSort.toMonoTy] at he
+
+public section
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable (σ : OpaqueTypeSubst)
+variable {σ}
+
+/-- A substitution that avoids built-in types maps no built-in name. -/
+theorem OpaqueTypeSubst.AvoidsBuiltins.eq_none (h : σ.AvoidsBuiltins) {n : String}
+    (hn : (LSort.tcons n []).isDataSort = false) : σ n = none := by
+  cases hs : σ n with
+  | none => rfl
+  | some s => rw [h n s hs] at hn; cases hn
+
+mutual
+/-- Substitution commutes with reading a sort as a type. -/
+theorem LSort.toMonoTy_substOpaque :
+    ∀ s : LSort, (s.substOpaque σ).toMonoTy = s.toMonoTy.substOpaque σ
+  | .tcons n [] => by
+    cases h : σ n <;> simp [LSort.substOpaque, LMonoTy.substOpaque, LSort.toMonoTy,
+      LSort.toMonoTy.map, h]
+  | .tcons n (a :: as) => by
+    simp only [LSort.substOpaque, LSort.toMonoTy, LSort.toMonoTy.map, LMonoTy.substOpaque]
+    rw [LSort.toMonoTy_substOpaque_map (a :: as)]
+    rfl
+  | .bitvec n => rfl
+/-- `LSort.toMonoTy_substOpaque` on lists. -/
+theorem LSort.toMonoTy_substOpaque_map : ∀ ss : List LSort,
+    LSort.toMonoTy.map (LSort.substOpaque.map σ ss) =
+      LMonoTy.substOpaque.map σ (LSort.toMonoTy.map ss)
+  | [] => rfl
+  | s :: ss => by
+    simp only [LSort.substOpaque.map, LSort.toMonoTy.map, LMonoTy.substOpaque.map,
+      LSort.toMonoTy_substOpaque s, LSort.toMonoTy_substOpaque_map ss]
+end
+
+mutual
+/-- Reading a substituted type as a sort gives the substituted sort. -/
+theorem LMonoTy.toSort?_substOpaque :
+    ∀ t : LMonoTy, (t.substOpaque σ).toSort? = t.toSort?.map (LSort.substOpaque σ)
+  | .ftvar _ => rfl
+  | .bitvec _ => rfl
+  | .tcons n [] => by
+    cases h : σ n with
+    | none => simp [LMonoTy.substOpaque, h, LMonoTy.toSort?, LMonoTy.toSort?.toSortList?,
+        LSort.substOpaque]
+    | some s => simp [LMonoTy.substOpaque, h, LMonoTy.toSort?, LMonoTy.toSort?.toSortList?,
+        LSort.substOpaque, LSort.toMonoTy_toSort?]
+  | .tcons n (a :: as) => by
+    simp only [LMonoTy.substOpaque, LMonoTy.toSort?]
+    rw [LMonoTy.toSortList?_substOpaque (a :: as)]
+    cases h : LMonoTy.toSort?.toSortList? (a :: as) with
+    | none => rfl
+    | some ss =>
+      cases ss with
+      | nil => have := LMonoTy.toSortList?_toMonoTy h; simp [LSort.toMonoTy.map] at this
+      | cons s ss => rfl
+/-- `LMonoTy.toSort?_substOpaque` on lists. -/
+theorem LMonoTy.toSortList?_substOpaque : ∀ ts : List LMonoTy,
+    LMonoTy.toSort?.toSortList? (LMonoTy.substOpaque.map σ ts) =
+      (LMonoTy.toSort?.toSortList? ts).map (LSort.substOpaque.map σ)
+  | [] => rfl
+  | t :: ts => by
+    simp only [LMonoTy.substOpaque.map, LMonoTy.toSort?.toSortList?, LMonoTy.toSort?_substOpaque t,
+      LMonoTy.toSortList?_substOpaque ts]
+    cases t.toSort? <;> cases LMonoTy.toSort?.toSortList? ts <;> rfl
+end
+
+/-- Substitution distributes over the arrow type of a signature. -/
+theorem LMonoTy.mkArrow'_substOpaque (ret : LMonoTy) :
+    ∀ ins : List LMonoTy, (LMonoTy.mkArrow' ret ins).substOpaque σ =
+      LMonoTy.mkArrow' (ret.substOpaque σ) (ins.map (LMonoTy.substOpaque σ))
+  | [] => rfl
+  | t :: ts => by
+    simp only [LMonoTy.mkArrow', LMonoTy.arrow, List.map_cons, LMonoTy.substOpaque,
+      LMonoTy.substOpaque.map, LMonoTy.mkArrow'_substOpaque ret ts]
+
+/-- `LMonoTy.substOpaque.map` is `List.map`. -/
+theorem LMonoTy.substOpaque_map_eq :
+    ∀ ts : List LMonoTy, LMonoTy.substOpaque.map σ ts = ts.map (LMonoTy.substOpaque σ)
+  | [] => rfl
+  | t :: ts => by simp [LMonoTy.substOpaque.map, LMonoTy.substOpaque_map_eq ts]
+
+/-- A type constructor with arguments that `substOpaque σ` leaves alone has arguments it leaves
+    alone. -/
+theorem LMonoTy.substOpaque_args_fixed {n : String} {a : LMonoTy} {as : List LMonoTy}
+    (h : (LMonoTy.tcons n (a :: as)).substOpaque σ = .tcons n (a :: as)) :
+    ∀ t ∈ a :: as, t.substOpaque σ = t := by
+  simp only [LMonoTy.substOpaque, LMonoTy.tcons.injEq, true_and] at h
+  rw [LMonoTy.substOpaque_map_eq] at h
+  intro t ht
+  exact List.map_eq_map_iff.mp (h.trans (List.map_id _).symm) t ht
+
+end
+
+section
+variable (σ : OpaqueTypeSubst)
+variable {σ}
+variable {p : String → Bool}
+
+/-- A substitution that maps no name satisfying `p` maps each such name to nothing. -/
+theorem OpaqueTypeSubst.none_of_allTyNames (hp : ∀ n s, σ n = some s → p n = false) {n : String}
+    (h : p n = true) : σ n = none := by
+  cases hs : σ n with
+  | none => rfl
+  | some s => rw [hp n s hs] at h; cases h
+
+mutual
+/-- `σ` leaves alone a type all of whose type constructor names satisfy `p`, when it maps no
+    name satisfying `p`. -/
+theorem LMonoTy.substOpaque_eq_self_of_allTyNames
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ τ : LMonoTy, τ.allTyNames p = true → τ.substOpaque σ = τ
+  | .ftvar _, _ => rfl
+  | .bitvec _, _ => rfl
+  | .tcons n [], h => by
+    simp only [LMonoTy.allTyNames, LMonoTy.allTyNames.map, Bool.and_true] at h
+    simp [LMonoTy.substOpaque, OpaqueTypeSubst.none_of_allTyNames hp h]
+  | .tcons n (a :: as), h => by
+    simp only [LMonoTy.allTyNames, Bool.and_eq_true] at h
+    simp only [LMonoTy.substOpaque, LMonoTy.tcons.injEq, true_and]
+    exact LMonoTy.substOpaque_map_eq_self_of_allTyNames hp (a :: as) h.2
+/-- `LMonoTy.substOpaque_eq_self_of_allTyNames` on lists. -/
+theorem LMonoTy.substOpaque_map_eq_self_of_allTyNames
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ ts : List LMonoTy, LMonoTy.allTyNames.map p ts = true → LMonoTy.substOpaque.map σ ts = ts
+  | [], _ => rfl
+  | t :: ts, h => by
+    simp only [LMonoTy.allTyNames.map, Bool.and_eq_true] at h
+    simp only [LMonoTy.substOpaque.map, List.cons.injEq]
+    exact ⟨LMonoTy.substOpaque_eq_self_of_allTyNames hp t h.1,
+      LMonoTy.substOpaque_map_eq_self_of_allTyNames hp ts h.2⟩
+end
+
+mutual
+/-- `σ` leaves alone a sort all of whose type constructor names satisfy `p`, when it maps no
+    name satisfying `p`. -/
+theorem LSort.substOpaque_eq_self_of_allTyNames
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ s : LSort, s.allTyNames p = true → s.substOpaque σ = s
+  | .bitvec _, _ => rfl
+  | .tcons n [], h => by
+    simp only [LSort.allTyNames, LSort.allTyNames.map, Bool.and_true] at h
+    simp [LSort.substOpaque, OpaqueTypeSubst.none_of_allTyNames hp h]
+  | .tcons n (a :: as), h => by
+    simp only [LSort.allTyNames, Bool.and_eq_true] at h
+    simp only [LSort.substOpaque, LSort.tcons.injEq, true_and]
+    exact LSort.substOpaque_map_eq_self_of_allTyNames hp (a :: as) h.2
+/-- `LSort.substOpaque_eq_self_of_allTyNames` on lists. -/
+theorem LSort.substOpaque_map_eq_self_of_allTyNames
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ ss : List LSort, LSort.allTyNames.map p ss = true → LSort.substOpaque.map σ ss = ss
+  | [], _ => rfl
+  | t :: ts, h => by
+    simp only [LSort.allTyNames.map, Bool.and_eq_true] at h
+    simp only [LSort.substOpaque.map, List.cons.injEq]
+    exact ⟨LSort.substOpaque_eq_self_of_allTyNames hp t h.1,
+      LSort.substOpaque_map_eq_self_of_allTyNames hp ts h.2⟩
+end
+
+end
+
+end -- public section
 
 end Lambda

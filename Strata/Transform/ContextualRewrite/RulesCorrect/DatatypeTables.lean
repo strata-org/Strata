@@ -533,17 +533,6 @@ private theorem substTyVars_map_eq (ρ : TyVarVal) :
   | [] => rfl
   | a :: l => by simp only [LMonoTy.substTyVars.map, List.map_cons, substTyVars_map_eq ρ l]
 
-/-- Type valuations agreeing on the variables of a type value it alike. -/
-private theorem substTyVars_congr {v₁ v₂ : TyVarVal} (t : LMonoTy)
-    (h : ∀ x ∈ t.freeVars, v₁ x = v₂ x) : t.substTyVars v₁ = t.substTyVars v₂ := by
-  induction t with
-  | ftvar x => exact h x (by simp [LMonoTy.freeVars])
-  | bitvec _ => rfl
-  | tcons n args ih =>
-    simp only [LMonoTy.substTyVars, substTyVars_map_eq, LSort.tcons.injEq, true_and]
-    refine List.map_congr_left fun a ha => ih a ha fun x hx => h x ?_
-    simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ha hx
-
 /-- Type valuations valuing a type alike agree on its variables. -/
 private theorem substTyVars_agree {v₁ v₂ : TyVarVal} (t : LMonoTy)
     (h : t.substTyVars v₁ = t.substTyVars v₂) : ∀ x ∈ t.freeVars, v₁ x = v₂ x := by
@@ -1161,7 +1150,7 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
         rw [ListMap.values_eq_map_snd] at ht
         simp only [constrFunc, hargs] at ht
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ht
-        exact substTyVars_congr _ fun x hx => hagree x (hscoped p hp x hx)
+        exact LMonoTy.substTyVars_congr _ fun x hx => hagree x (hscoped p hp x hx)
       have hL : (((constrFunc (T := CoreLParams) c₁ d₁).inputs.map Prod.snd).map (LMonoTy.subst τ)).map
             (LMonoTy.substTyVars vt) =
           (constrFunc (T := CoreLParams) c₁ d₁).inputs.values.map (LMonoTy.substTyVars (substVal vt τ)) := by

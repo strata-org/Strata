@@ -16,7 +16,7 @@ import all Strata.Transform.Simplify.StmtShape
 import all Strata.DL.Lambda.Denote.ReachesModMeta
 import all Strata.DL.Lambda.Denote.Assumptions
 import Strata.DL.Lambda.OperationalSemanticsProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Util.ListMapProps
 import all Strata.Util.ListMap

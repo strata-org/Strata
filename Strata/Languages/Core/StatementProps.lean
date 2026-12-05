@@ -10,7 +10,7 @@ public import Strata.DL.Imperative.StmtProps
 import Strata.DL.Imperative.CmdProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprEvalFuelProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LTyUnifyProps
 import Strata.DL.Lambda.LTyProps
 import all Strata.DL.Lambda.LExprWF

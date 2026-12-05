@@ -351,4 +351,32 @@ public theorem LTy.toMonoType?_forAll_nil (T : LMonoTy) :
     (LTy.forAll [] T).toMonoType? = some T := by
   simp [LTy.toMonoType?]
 
+public section
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable (σ : OpaqueTypeSubst)
+variable {σ}
+variable {p : String → Bool}
+
+/-- `LMonoTy.allTyNames` is monotone in the name predicate. -/
+theorem LMonoTy.allTyNames_mono {p q : String → Bool} (h : ∀ n, p n = true → q n = true) :
+    ∀ t : LMonoTy, t.allTyNames p = true → t.allTyNames q = true
+  | .ftvar _, _ => rfl
+  | .bitvec _, _ => rfl
+  | .tcons n args, ht => by
+    simp only [LMonoTy.allTyNames, Bool.and_eq_true] at ht ⊢
+    exact ⟨h n ht.1, go args ht.2⟩
+where go : ∀ ts : List LMonoTy, LMonoTy.allTyNames.map p ts = true →
+    LMonoTy.allTyNames.map q ts = true
+  | [], _ => rfl
+  | t :: ts, h' => by
+    simp only [LMonoTy.allTyNames.map, Bool.and_eq_true] at h' ⊢
+    exact ⟨allTyNames_mono h t h'.1, go ts h'.2⟩
+
+end
+
+end -- public section
+
 end Lambda

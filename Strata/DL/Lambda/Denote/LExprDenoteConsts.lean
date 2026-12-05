@@ -22,8 +22,10 @@ denotations (`denoteConst`), which `LExprDenote` defines.
   `constVal_bitvecConst`, `constVal_mapConst`, `constVal_sequenceConst`, `constVal_dataConst`,
   `constVal_sort`, `constVal_dataConst_some` — the equations of `constVal`
 - `constVal_denoteConst` — the denotation of a well-typed literal is its value
-- `constVal_injective` (with `constValElems_injective`) — at a sort without `Map`, a literal
-  holding no datatype value (`LConst.hasData`) is determined by its value
+- `constVal_injective` (with `constValElems_injective`) — a literal holding no map literal
+  (`LConst.hasMapLit`) and no datatype value (`LConst.hasData`) is determined by its value;
+  `LConst.hasMapLit_eq_false_of_constVal` — a literal of a sort without `Map` holding no datatype
+  value holds no map literal
 - `constValElems_iff`, `constValEntries_iff`, `constVal_mapSelect`, `constValEntries_mapUpdate`,
   `constValEntries_cons_update`, `constValElems_contains` — the values of the map and sequence
   literals the evaluator builds
@@ -220,10 +222,10 @@ public theorem constVal_dataConst_some {s : LSort} {n : String} {as : List LSort
   · cases h
 
 mutual
-/-- At a sort without `Map`, a constant holding no datatype value (`LConst.hasData`) is the only
-    constant with its value. -/
+/-- A constant holding no map literal (`LConst.hasMapLit`) and no datatype value
+    (`LConst.hasData`) is the only constant with its value. -/
 public theorem constVal_injective : ∀ {s : LSort} (a b : LConst) {x : SortDenote tcInterp s},
-    s.hasMap = false → a.hasData = false → constVal tcInterp opInterp s a = some x →
+    a.hasMapLit = false → a.hasData = false → constVal tcInterp opInterp s a = some x →
       constVal tcInterp opInterp s b = some x → a = b
   | s, .sequenceConst e ⟨es⟩, b, x, hs, hd, ha, hb => by
     have hsb := constVal_sort hb
@@ -237,16 +239,14 @@ public theorem constVal_injective : ∀ {s : LSort} (a b : LConst) {x : SortDeno
       obtain ⟨xs, hxs, rfl⟩ := Option.map_eq_some_iff.mp ha
       obtain ⟨xs', hxs', hx⟩ := Option.map_eq_some_iff.mp hb
       have hx' : xs' = xs := hx
-      have he : e'.hasMap = false := by simp_all [LSort.hasMap, LSort.hasMap.hasMapList]
-      have hes := constValElems_injective e' es es' he (by simpa [LConst.hasData] using hd) hxs
+      have hes := constValElems_injective e' es es' (by simpa [LConst.hasMapLit] using hs)
+        (by simpa [LConst.hasData] using hd) hxs
         (hx' ▸ hxs')
       subst hes; rfl
     | dataConst =>
       have := (constVal_dataConst_some hb).2; simp_all [LSort.isDataSort]
     | _ => simp [LConst.sort] at hsb
-  | s, .mapConst k v _ _, _, _, hs, _, ha, _ => by
-    obtain rfl : s = .tcons "Map" [k, v] := (constVal_sort ha).symm
-    simp [LSort.hasMap] at hs
+  | s, .mapConst k v _ _, _, _, hs, _, ha, _ => by simp [LConst.hasMapLit] at hs
   | s, .dataConst .., _, _, _, hd, _, _ => by simp [LConst.hasData] at hd
   | s, .boolConst i, b, x, _, _, ha, hb => by
     have hsb := constVal_sort hb
@@ -296,10 +296,11 @@ public theorem constVal_injective : ∀ {s : LSort} (a b : LConst) {x : SortDeno
     subst hsb
     rw [constVal_bitvecConst] at ha hb
     exact congrArg _ ((Option.some.inj ha).trans (Option.some.inj hb).symm)
-/-- At a sort without `Map`, a list of constants holding no datatype value is the only list of
+/-- A list of constants holding no map literal and no datatype value is the only list of
     constants with its values. -/
 public theorem constValElems_injective : ∀ (s : LSort) (as bs : List LConst)
-    {xs : List (SortDenote tcInterp s)}, s.hasMap = false → LConst.hasDataElems as = false →
+    {xs : List (SortDenote tcInterp s)}, LConst.hasMapLitElems as = false →
+    LConst.hasDataElems as = false →
     constValElems tcInterp opInterp s as = some xs → constValElems tcInterp opInterp s bs = some xs →
       as = bs
   | _, [], [], _, _, _, _, _ => rfl
@@ -315,6 +316,7 @@ public theorem constValElems_injective : ∀ (s : LSort) (as bs : List LConst)
     split at ha <;> simp_all
   | s, a :: as, b :: bs, xs, hs, hd, ha, hb => by
     simp only [LConst.hasDataElems, Bool.or_eq_false_iff] at hd
+    simp only [LConst.hasMapLitElems, Bool.or_eq_false_iff] at hs
     simp only [constValElems] at ha hb
     split at ha
     · rename_i x r hx hr
@@ -323,8 +325,47 @@ public theorem constValElems_injective : ∀ (s : LSort) (as bs : List LConst)
       · rename_i y r' hy hr'
         simp only [Option.some.injEq, List.cons.injEq] at hb
         obtain ⟨rfl, rfl⟩ := hb
-        rw [constVal_injective a b hs hd.1 hx hy, constValElems_injective s as bs hs hd.2 hr hr']
+        rw [constVal_injective a b hs.1 hd.1 hx hy,
+          constValElems_injective s as bs hs.2 hd.2 hr hr']
       · cases hb
+    · cases ha
+end
+
+mutual
+/-- A literal with a value at a sort without `Map` and holding no datatype value holds no map
+    literal. -/
+public theorem LConst.hasMapLit_eq_false_of_constVal : ∀ {s : LSort} (a : LConst)
+    {x : SortDenote tcInterp s}, s.hasMap = false → a.hasData = false →
+    constVal tcInterp opInterp s a = some x → a.hasMapLit = false
+  | _, .intConst _, _, _, _, _ | _, .strConst _ _, _, _, _, _
+  | _, .rationalConst _, _, _, _, _ | _, .bitvecConst _ _, _, _, _, _
+  | _, .boolConst _, _, _, _, _ => rfl
+  | s, .mapConst k v _ _, _, hs, _, ha => by
+    obtain rfl : s = .tcons "Map" [k, v] := (constVal_sort ha).symm
+    simp [LSort.hasMap] at hs
+  | _, .dataConst .., _, _, hd, _ => by simp [LConst.hasData] at hd
+  | s, .sequenceConst e ⟨es⟩, _, hs, hd, ha => by
+    obtain rfl : s = .tcons "Sequence" [e] := (constVal_sort ha).symm
+    rw [constVal_sequenceConst] at ha
+    obtain ⟨xs, hxs, -⟩ := Option.map_eq_some_iff.mp ha
+    simp only [LConst.hasMapLit]
+    exact LConst.hasMapLitElems_eq_false_of_constValElems es
+      (by simp_all [LSort.hasMap, LSort.hasMap.hasMapList])
+      (by simpa [LConst.hasData] using hd) hxs
+/-- Literals with values at a sort without `Map` and holding no datatype value hold no map
+    literal. -/
+public theorem LConst.hasMapLitElems_eq_false_of_constValElems : ∀ {s : LSort} (as : List LConst)
+    {xs : List (SortDenote tcInterp s)}, s.hasMap = false → LConst.hasDataElems as = false →
+    constValElems tcInterp opInterp s as = some xs → LConst.hasMapLitElems as = false
+  | _, [], _, _, _, _ => rfl
+  | s, a :: as, xs, hs, hd, ha => by
+    simp only [LConst.hasDataElems, Bool.or_eq_false_iff] at hd
+    simp only [constValElems] at ha
+    split at ha
+    · rename_i x r hx hr
+      simp only [LConst.hasMapLitElems, Bool.or_eq_false_iff]
+      exact ⟨LConst.hasMapLit_eq_false_of_constVal a hs hd.1 hx,
+        LConst.hasMapLitElems_eq_false_of_constValElems as hs hd.2 hr⟩
     · cases ha
 end
 
@@ -427,11 +468,11 @@ theorem constValElems_set {s : LSort} {l : List LConst} {a : List (SortDenote tc
   · exact hc
   · exact hv i (by simpa using hi)
 
-/-- Whether a list of constants at a sort without `Map` contains a constant holding no datatype
-    value is whether one of their values is its value. -/
-theorem constValElems_contains {s : LSort} (hs : s.hasMap = false) {l : List LConst}
+/-- Whether a list of constants contains a constant holding no map literal and no datatype value
+    is whether one of their values is its value. -/
+theorem constValElems_contains {s : LSort} {l : List LConst}
     {a : List (SortDenote tcInterp s)} (h : constValElems tcInterp opInterp s l = some a)
-    {c : LConst} (hcd : c.hasData = false) {x : SortDenote tcInterp s}
+    {c : LConst} (hcm : c.hasMapLit = false) (hcd : c.hasData = false) {x : SortDenote tcInterp s}
     (hc : constVal tcInterp opInterp s c = some x) :
     l.contains c = true ↔ ∃ (i : Nat) (hi : i < a.length), a[i] = x := by
   obtain ⟨hl, hv⟩ := constValElems_iff.mp h
@@ -441,7 +482,7 @@ theorem constValElems_contains {s : LSort} (hs : s.hasMap = false) {l : List LCo
     have hvi := hv i hi
     exact ⟨i, by omega, Option.some.inj (hvi.symm.trans hc)⟩
   · rintro ⟨i, hi, rfl⟩
-    exact ⟨i, by omega, (constVal_injective _ _ hs hcd hc (hv i (by omega))).symm⟩
+    exact ⟨i, by omega, (constVal_injective _ _ hcm hcd hc (hv i (by omega))).symm⟩
 
 /-! ### Map entries -/
 
@@ -510,25 +551,25 @@ private theorem SortDenote.mapOf_append_single {k v : LSort} (dv : SortDenote tc
   | nil => rw [List.nil_append, SortDenote.mapOf_cons]; rfl
   | cons p l ih => rw [List.cons_append, SortDenote.mapOf_cons, SortDenote.mapOf_cons, ih]
 
-/-- The value a map literal gives a key holding no datatype value is the value of the map at the
-    key's value, at a key sort without `Map`. -/
-theorem constVal_mapSelect {k v : LSort} (hk : k.hasMap = false) {d : LConst}
+/-- The value a map literal gives a key holding no map literal and no datatype value is the value
+    of the map at the key's value. -/
+theorem constVal_mapSelect {k v : LSort} {d : LConst}
     {dv : SortDenote tcInterp v} (hd : constVal tcInterp opInterp v d = some dv) :
     ∀ {ents : List (LConst × LConst)} {kvs : List (SortDenote tcInterp k × SortDenote tcInterp v)},
       constValEntries tcInterp opInterp k v ents = some kvs →
-      ∀ {key : LConst} {x : SortDenote tcInterp k}, key.hasData = false →
+      ∀ {key : LConst} {x : SortDenote tcInterp k}, key.hasMapLit = false → key.hasData = false →
       constVal tcInterp opInterp k key = some x →
       constVal tcInterp opInterp v (LConst.mapSelect d ⟨ents⟩ key) = some (SortDenote.mapOf dv kvs x)
-  | [], kvs, h, key, x, _, _ => by
+  | [], kvs, h, key, x, _, _, _ => by
     simp only [constValEntries, Option.some.injEq] at h; subst h
     simp only [LConst.mapSelect, ← Array.find?_toList, List.find?_nil]
     exact hd
-  | (a, b) :: ents, kvs, h, key, x, hkd, hx => by
+  | (a, b) :: ents, kvs, h, key, x, hkm, hkd, hx => by
     simp only [constValEntries] at h
     split at h
     · rename_i xa xb r ha hb hr
       simp only [Option.some.injEq] at h; subst h
-      have ih := constVal_mapSelect hk hd hr hkd hx
+      have ih := constVal_mapSelect hd hr hkm hkd hx
       rw [SortDenote.mapOf_cons]
       simp only [LConst.mapSelect, ← Array.find?_toList] at ih ⊢
       rw [List.find?_cons]
@@ -538,7 +579,7 @@ theorem constVal_mapSelect {k v : LSort} (hk : k.hasMap = false) {d : LConst}
         rw [show (a == a) = true from beq_self_eq_true a]
         simp only [hxa, ↓reduceIte]
         exact hb
-      · have hxa : xa ≠ x := fun he => hab (constVal_injective _ _ hk hkd hx (he ▸ ha)).symm
+      · have hxa : xa ≠ x := fun he => hab (constVal_injective _ _ hkm hkd hx (he ▸ ha)).symm
         rw [show (a == key) = false from beq_eq_false_iff_ne.mpr hab]
         simp only [hxa, ↓reduceIte]
         exact ih
@@ -564,9 +605,9 @@ private theorem constValEntries_append {k v : LSort} {l₁ l₂ : List (LConst �
 
 open Classical in
 /-- The entries of a map literal without the entries of key `key` have as values the entries
-    without the key's value, at a key sort without `Map` and a key holding no datatype value. -/
-private theorem constValEntries_filter {k v : LSort} (hk : k.hasMap = false) {key : LConst}
-    (hkd : key.hasData = false) {xk : SortDenote tcInterp k}
+    without the key's value, for a key holding no map literal and no datatype value. -/
+private theorem constValEntries_filter {k v : LSort} {key : LConst}
+    (hkm : key.hasMapLit = false) (hkd : key.hasData = false) {xk : SortDenote tcInterp k}
     (hkey : constVal tcInterp opInterp k key = some xk) :
     ∀ {ents : List (LConst × LConst)} {kvs : List (SortDenote tcInterp k × SortDenote tcInterp v)},
       constValEntries tcInterp opInterp k v ents = some kvs →
@@ -579,7 +620,7 @@ private theorem constValEntries_filter {k v : LSort} (hk : k.hasMap = false) {ke
     split at h
     · rename_i xa xb r ha hb hr
       simp only [Option.some.injEq] at h; subst h
-      have ih := constValEntries_filter hk hkd hkey hr
+      have ih := constValEntries_filter hkm hkd hkey hr
       by_cases hab : a = key
       · subst hab
         have hxa : xa = xk := Option.some.inj (ha.symm.trans hkey)
@@ -587,7 +628,7 @@ private theorem constValEntries_filter {k v : LSort} (hk : k.hasMap = false) {ke
         simp only [List.filter_cons, bne_self_eq_false, decide_true, Bool.not_true,
           Bool.false_eq_true, ↓reduceIte]
         exact ih
-      · have hxa : xa ≠ xk := fun he => hab (constVal_injective _ _ hk hkd hkey (he ▸ ha)).symm
+      · have hxa : xa ≠ xk := fun he => hab (constVal_injective _ _ hkm hkd hkey (he ▸ ha)).symm
         simp only [List.filter_cons, bne_iff_ne, ne_eq, hab, not_false_eq_true,
           ↓reduceIte, hxa, decide_false, Bool.not_false]
         simp [constValEntries, ha, hb, ih]
@@ -624,19 +665,20 @@ private theorem SortDenote.mapOf_filter_eq {k v : LSort} (dv : SortDenote tcInte
     · simp only [hp, decide_false, Bool.not_false, ↓reduceIte, SortDenote.mapOf_cons, ih]
 
 open Classical in
-/-- The entries of a map literal after `LConst.mapUpdate` give the map updated at the key, at a
-    key sort without `Map` and a key holding no datatype value. -/
-theorem constValEntries_mapUpdate {k v : LSort} (hk : k.hasMap = false) {d : LConst}
+/-- The entries of a map literal after `LConst.mapUpdate` give the map updated at the key, for a
+    key holding no map literal and no datatype value. -/
+theorem constValEntries_mapUpdate {k v : LSort} {d : LConst}
     {dv : SortDenote tcInterp v} (hd : constVal tcInterp opInterp v d = some dv)
     {ents : List (LConst × LConst)} {kvs : List (SortDenote tcInterp k × SortDenote tcInterp v)}
     (hes : constValEntries tcInterp opInterp k v ents = some kvs)
-    {key x : LConst} (hkd : key.hasData = false) {xk : SortDenote tcInterp k}
+    {key x : LConst} (hkm : key.hasMapLit = false) (hkd : key.hasData = false)
+    {xk : SortDenote tcInterp k}
     {xv : SortDenote tcInterp v} (hkey : constVal tcInterp opInterp k key = some xk)
     (hx : constVal tcInterp opInterp v x = some xv) :
     ∃ kvs', constValEntries tcInterp opInterp k v (LConst.mapUpdate d ⟨ents⟩ key x).toList = some kvs' ∧
       ∀ z, SortDenote.mapOf dv kvs' z =
         if z = xk then xv else SortDenote.mapOf dv kvs z := by
-  have hf := constValEntries_filter (v := v) hk hkd hkey hes
+  have hf := constValEntries_filter (v := v) hkm hkd hkey hes
   unfold LConst.mapUpdate
   dsimp only
   split

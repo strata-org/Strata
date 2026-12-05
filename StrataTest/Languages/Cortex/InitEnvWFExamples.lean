@@ -9,11 +9,11 @@ import Strata.Languages.Cortex.LangDef
 import Strata.Languages.Cortex.HeapProps
 import all Strata.Languages.Cortex.Ordering
 import Strata.Languages.Core.InstWellFormedSemanticsEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LTyUnifyProps
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 import all Strata.Languages.Cortex.Semantics

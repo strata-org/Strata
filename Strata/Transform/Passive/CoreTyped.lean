@@ -11,8 +11,8 @@ public import Strata.Transform.Passive.LangProps
 import all Strata.Transform.Passive.CoreLang
 import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.Denote.LExprAnnotated
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.Languages.Core.InstExprTyping
 
 /-! # Typed Core expressions

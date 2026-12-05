@@ -6,7 +6,7 @@
 module
 
 public import Strata.Languages.Core.Program
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Util.ListUtilsProps
 import Strata.Util.DecidableEqProps
 import all Strata.DL.Lambda.FactoryProps

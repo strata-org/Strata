@@ -5,9 +5,10 @@
 -/
 module
 
-public import Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 public import Strata.DL.Lambda.LExprEval
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.LExprEvalFuelProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import all Strata.DL.Lambda.Denote.LExprAnnotated
@@ -15,14 +16,18 @@ import all Strata.DL.Lambda.LExprWF
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprTProps
 import Strata.DL.Lambda.LTyProps
+import all Strata.DL.Lambda.LTy
 import Strata.DL.Lambda.OperationalSemanticsProps
-import Strata.DL.Lambda.FactoryProps
 import Strata.Util.HListProps
+import Strata.DL.Lambda.LSortProps
+import Strata.DL.Lambda.LTyUnifyProps
+import all Strata.DL.Lambda.FactoryProps
+import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
 
 /-!
 ## Laws of denotational evaluation
 
-Properties of `LExpr.denoteEval` (`Strata.DL.Lambda.LExprDenoteEval`) and of the
+Properties of `LExpr.denoteEval` (`Strata.DL.Lambda.DenoteEval.LExprDenoteEval`) and of the
 definitions it uses.
 
 - `LSort.toMonoTy_injective` — a sort is determined by its monomorphic type
@@ -40,6 +45,9 @@ definitions it uses.
 - `LExpr.denoteEval_substFvarsBy_eval` — substituting expressions that evaluate to the
   values of the variables they replace
 - `LExpr.denoteEval_of_hasTypeA` — a well-typed expression evaluates
+- `LSort.subst_toMonoTy`, `LMonoTy.IsGround.subst_eq` — a type substitution fixes sorts and
+  ground types; `LExpr.denoteEval_applyTypeSubst` — a type substitution keeps the value of an
+  expression when the model reads each replaced type variable as the sort of its replacement
 - `LExpr.denoteEval_of_isValue` — a well-typed value (`isValue`) denotes one semantic
   value in every store
 - `LExpr.denoteEval_ite_iff`, `LExpr.denoteEval_app_op_bool_iff`, `LExpr.denoteEval_app2_op`,
@@ -338,6 +346,61 @@ theorem LMonoTy.subst_subst_isGround {S σ : Subst} {ty : LMonoTy}
     obtain ⟨c, hc, rfl⟩ := List.mem_map.1 hb
     refine ih c hc (fun v hv => h v ?_)
     exact LMonoTys.freeVars_mem_subset hc hv
+
+/-- A type substitution fixes a ground type. -/
+theorem LMonoTy.IsGround.subst_eq {τ : LMonoTy} (h : τ.IsGround) (S : Subst) :
+    LMonoTy.subst S τ = τ := by
+  rw [← h]; exact LSort.subst_toMonoTy S _
+
+/-- The arguments of a ground type constructor application are ground. -/
+theorem LMonoTy.IsGround.of_tcons {n : String} :
+    ∀ {args : List LMonoTy}, (LMonoTy.tcons n args).IsGround → ∀ a ∈ args, a.IsGround
+  | [], _, _, h => by cases h
+  | b :: bs, h, a, ha => by
+    simp only [LMonoTy.IsGround, LMonoTy.substTyVars, LMonoTy.substTyVars.map, LSort.toMonoTy,
+      LSort.toMonoTy.map, LMonoTy.tcons.injEq, true_and, List.cons.injEq] at h
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact h.1
+    · refine LMonoTy.IsGround.of_tcons (n := n) ?_ a ha
+      simp only [LMonoTy.IsGround, LMonoTy.substTyVars, LSort.toMonoTy, h.2]
+
+/-- A free type variable of a type with a ground instance has a ground instance. -/
+theorem LMonoTy.IsGround.of_subst_ftvar {S : Subst} :
+    ∀ {τ : LMonoTy}, (τ.subst S).IsGround → ∀ a ∈ τ.freeVars,
+      ((LMonoTy.ftvar a).subst S).IsGround
+  | .ftvar x, h, a, ha => by
+    simp only [LMonoTy.freeVars, List.mem_singleton] at ha
+    subst ha; exact h
+  | .bitvec _, _, a, ha => by simp [LMonoTy.freeVars] at ha
+  | .tcons n args, h, a, ha => by
+    rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map] at h
+    have hargs := LMonoTy.IsGround.of_tcons h
+    simp only [LMonoTy.freeVars] at ha
+    obtain ⟨b, hb, hab⟩ : ∃ b ∈ args, a ∈ b.freeVars := by
+      clear h hargs
+      induction args with
+      | nil => simp [LMonoTys.freeVars] at ha
+      | cons c cs ih =>
+        rw [LMonoTys.freeVars_of_cons, List.mem_append] at ha
+        rcases ha with ha | ha
+        · exact ⟨c, List.mem_cons_self, ha⟩
+        · obtain ⟨b, hb, hab⟩ := ih ha
+          exact ⟨b, List.mem_cons_of_mem _ hb, hab⟩
+    exact LMonoTy.IsGround.of_subst_ftvar (hargs _ (List.mem_map_of_mem hb)) a hab
+
+/-- A type with a ground instance by `S_s` has a ground instance by every `S_t` instantiating,
+    at ground types, the type variables `S_s` instantiates. -/
+theorem LMonoTy.subst_isGround_of_dom {S_t S_s : Subst} {τ : LMonoTy}
+    (h : (τ.subst S_s).IsGround) (hdom : ∀ x, S_t.find? x = none → S_s.find? x = none)
+    (hg : ∀ x t, S_t.find? x = some t → t.IsGround) : (τ.subst S_t).IsGround := by
+  refine LMonoTy.subst_isGround fun a ha => ?_
+  have ha' := LMonoTy.IsGround.of_subst_ftvar h a ha
+  rw [LMonoTy.subst_unfold] at ha' ⊢
+  cases ht : S_t.find? a with
+  | some t => simp only [ht]; exact hg a t ht
+  | none =>
+    simp only [hdom a ht] at ha'
+    simp [LMonoTy.IsGround, LMonoTy.substTyVars, refTyVarVal, LSort.toMonoTy] at ha'
 
 /-! ### Characterization -/
 
@@ -1417,6 +1480,52 @@ theorem LExpr.denoteEval_substFvarsBy_eval {M : ModeledFactory T} {σ σ' : ValS
     refine eq_of_heq ((denote_heq_of_eq hann hτ' (LExpr.HasTypeA_substFvarsBy htc hτ)).trans ?_)
     exact heq_of_eq (denote_substFvarsBy look' .nil htc hden hfv hτ _)
 
+omit [DecidableEq T.IDMeta] in
+/-- Annotating with the sorts of a store commutes with a type substitution. -/
+theorem LExpr.annotateFvars_applyTypeSubst (S : Subst) (σ : ValStore T) (e : LExpr T.mono) :
+    (e.applyTypeSubst S).annotateFvars σ.ann = (e.annotateFvars σ.ann).applyTypeSubst S := by
+  rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+    LExpr.applyTypeSubst_eq_replaceUserProvidedType]
+  refine LExpr.annotateFvars_replaceUserProvidedType _ _ (fun x t hx => ?_) e
+  simp only [ValStore.ann, Option.map_eq_some_iff] at hx
+  obtain ⟨v, -, rfl⟩ := hx
+  exact LSort.subst_toMonoTy S _
+
+/-- **A type substitution keeps values** when the model reads each type variable it replaces
+    as the sort of its replacement: an expression that evaluates keeps its value after the
+    substitution. -/
+theorem LExpr.denoteEval_applyTypeSubst {S : Subst} {M : ModeledFactory T} {σ : ValStore T}
+    {e : LExpr T.mono} {v : SemValue}
+    (hvt : ∀ a t, S.find? a = some t → LMonoTy.substTyVars M.tyVarVal t = M.tyVarVal a)
+    (h : e.denoteEval M σ = some v) : (e.applyTypeSubst S).denoteEval M σ = some v := by
+  obtain ⟨hd, τ, hτ, hg, rfl⟩ := LExpr.denoteEval_eq_some_iff.mp h
+  have hsub : LExpr.HasTypeA [] ((e.annotateFvars σ.ann).applyTypeSubst S)
+      (LMonoTy.subst S τ) := by
+    simpa using applyTypeSubst_typeCheck S hτ
+  have hτ' : ((e.applyTypeSubst S).annotateFvars σ.ann).HasTypeA [] τ := by
+    rw [LExpr.annotateFvars_applyTypeSubst, ← hg.subst_eq S]; exact hsub
+  refine LExpr.denoteEval_eq_some_iff.mpr ⟨?_, τ, hτ', hg, ?_⟩
+  · intro x hx
+    rw [Lambda.getVars_applyTypeSubst] at hx
+    exact hd x hx
+  · have hvt' : M.tyVarVal = fun x => match S.find? x with
+        | some t => LMonoTy.substTyVars M.tyVarVal t | none => M.tyVarVal x := by
+      funext x
+      split
+      · rename_i t ht; exact (hvt x t ht).symm
+      · rfl
+    have h_td : TyDenote M.model.tcInterp M.tyVarVal (LMonoTy.subst S τ) =
+        TyDenote M.model.tcInterp M.tyVarVal τ := by rw [hg.subst_eq]
+    letI := M.model.allInhabited
+    have hden := denote_applyTypeSubst M.model.tcInterp M.model.opInterp
+      (σ.fvarVal M.model.tcInterp) hvt' hτ hsub h_td
+    unfold LExpr.denoteEvalResult
+    refine SemValue.mk_eq_mk rfl (HEq.symm ?_)
+    refine (denote_heq_congr (LExpr.annotateFvars_applyTypeSubst S σ e) (hg.subst_eq S).symm
+      hτ' hsub).trans ?_
+    rw [hden]
+    exact cast_heq _ _
+
 end EvalSubst
 
 /-! ### Compound expressions -/
@@ -2229,6 +2338,34 @@ theorem LExpr.denoteEval_restrictTo (F : @Factory T) (M : ModeledFactory T) :
   · rw [ModeledFactory.restrictTo, dite_eq_right h]
 
 end Restrict
+
+/-- **A type a typing gives an expression without annotated type variables has none**, when
+    the types of the bound variables have none. -/
+theorem LExpr.HasTypeA.freeVars_eq_nil {T : LExprParams} {Δ : List LMonoTy} {e : LExpr T.mono}
+    {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) (hΔ : ∀ t ∈ Δ, t.freeVars = [])
+    (he : annotTyVars e = []) : τ.freeVars = [] := by
+  induction h with
+  | const => rename_i c _; rw [← (LConst.ty_isGround c)]; exact LSort.toMonoTy_freeVars _
+  | op | fvar => simpa [annotTyVars, exprAnnotTys] using he
+  | bvar hi => exact hΔ _ (List.mem_of_getElem? hi)
+  | abs _ ih =>
+    simp only [annotTyVars, exprAnnotTys, Option.toList_some, List.cons_append,
+      List.nil_append, List.flatMap_cons, List.append_eq_nil_iff] at he
+    have := ih (fun t ht => by
+      rcases List.mem_cons.mp ht with rfl | ht
+      · exact he.1
+      · exact hΔ t ht) (by simpa [annotTyVars] using he.2)
+    simp [LMonoTy.freeVars, LMonoTys.freeVars, he.1, this]
+  | quant | eq => simp [LMonoTy.freeVars, LMonoTys.freeVars]
+  | app _ _ ihf _ =>
+    simp only [annotTyVars, exprAnnotTys, List.flatMap_append, List.append_eq_nil_iff] at he
+    have := ihf hΔ he.1
+    simp only [LMonoTy.freeVars, LMonoTys.freeVars, List.append_nil,
+      List.append_eq_nil_iff] at this
+    exact this.2
+  | ite _ _ _ _ iht _ =>
+    simp only [annotTyVars, exprAnnotTys, List.flatMap_append, List.append_eq_nil_iff] at he
+    exact iht hΔ he.1.2
 
 end -- public section
 

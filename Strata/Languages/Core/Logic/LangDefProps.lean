@@ -13,8 +13,8 @@ import all Strata.Languages.Core.StatementSemanticsProps
 import all Strata.DL.Imperative.StmtProps
 import all Strata.DL.Imperative.Stmt
 import all Strata.DL.Imperative.StmtSemanticsProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 
 /-! # Lowering and preservation of the Core initial-environment conditions
 

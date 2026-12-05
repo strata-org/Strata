@@ -25,7 +25,7 @@ import all Strata.Languages.Core.Typing.Spec.CmdTypeSpec
 import all Strata.Languages.Core.Typing.Spec.TypeSpecShared
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LTyProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.Denote.LExprAnnotatedProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst

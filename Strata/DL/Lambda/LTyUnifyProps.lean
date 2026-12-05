@@ -17,6 +17,7 @@ import all Strata.Util.HMaps
 import all Strata.Util.HMap
 import Std.Tactic.BVDecide.Normalize.BitVec
 import Strata.DL.Lambda.LTyProps
+import Strata.DL.Lambda.LSortProps
 
 /-!
 ## Theorems for Type Substitution and Unification
@@ -3464,6 +3465,45 @@ theorem ambientSubst_WF (gen : TyIdentifier → Bool) (S : Subst) (hS : SubstWF 
   · exact hS
   · exact Subst.renameAfter_removeKeys_WF S _ _ hS (ambientRenaming_WF gen S)
       (fun x hx _ => mem_freeVars_ambientRenaming hx)
+
+/-- A type substitution fixes the type of a sort. -/
+theorem LSort.subst_toMonoTy (S : Subst) (s : LSort) :
+    LMonoTy.subst S s.toMonoTy = s.toMonoTy :=
+  LMonoTy.subst_no_relevant_keys _ _ (fun x hx => by rw [LSort.toMonoTy_freeVars] at hx; cases hx)
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+
+/-- Renaming after substituting `S` in a type that `substOpaque σ` leaves alone is substituting
+    any `R` that sends each of its type variables to the renamed value of `S`. -/
+theorem LMonoTy.substOpaque_subst (S R : Subst) :
+    ∀ τ : LMonoTy, τ.substOpaque σ = τ →
+      (∀ v ∈ τ.freeVars,
+        (LMonoTy.ftvar v).subst R = ((LMonoTy.ftvar v).subst S).substOpaque σ) →
+      (τ.subst S).substOpaque σ = τ.subst R := by
+  intro τ
+  induction τ with
+  | ftvar v => intro _ h; exact (h v (by simp [LMonoTy.freeVars])).symm
+  | bitvec n => intro _ _; simp [LMonoTy.subst_bitvec, LMonoTy.substOpaque]
+  | tcons n args ih =>
+    intro hfix hv
+    rw [LMonoTy.subst_tcons_map, LMonoTy.subst_tcons_map]
+    cases args with
+    | nil => simpa using hfix
+    | cons a as =>
+      have hargs := LMonoTy.substOpaque_args_fixed hfix
+      simp only [List.map_cons, LMonoTy.substOpaque, LMonoTy.substOpaque_map_eq, List.map_map,
+        LMonoTy.tcons.injEq, true_and, List.cons.injEq]
+      have hall : ∀ t ∈ a :: as, (t.subst S).substOpaque σ = t.subst R := fun t ht =>
+        ih t ht (hargs t ht) fun v hvt => hv v (by
+          simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ht hvt)
+      refine ⟨hall a List.mem_cons_self, ?_⟩
+      exact List.map_congr_left fun t ht => hall t (List.mem_cons_of_mem _ ht)
+
+end
 
 end -- public section
 

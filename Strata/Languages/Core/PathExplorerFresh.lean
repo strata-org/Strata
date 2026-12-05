@@ -7,7 +7,7 @@ module
 
 public import Strata.Languages.Core.SymExecProps
 public import Strata.DL.Lambda.LExprEvalFuelProps
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.DL.Imperative.StmtProps
 public import Strata.DL.Imperative.InterpreterConfigProps
 public import Strata.Languages.Core.PathExplorerObligations

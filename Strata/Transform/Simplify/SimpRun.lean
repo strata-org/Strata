@@ -13,8 +13,8 @@ import all Strata.Transform.Simplify.ExprCorrect
 import all Strata.Transform.Simplify.Expr
 import all Strata.Transform.Simplify.FoldFactory
 import all Strata.DL.Lambda.Denote.ReachesModMeta
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.Languages.Core.InstExprTyping
 import Strata.DL.Lambda.OperationalSemanticsProps
 import Strata.DL.Imperative.StmtSemanticsProps

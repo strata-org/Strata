@@ -8,9 +8,9 @@ module
 public import Strata.Languages.Core.Expressions
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Imperative.Store
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
-import Strata.DL.Lambda.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import all Strata.Languages.Core.Expressions
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF

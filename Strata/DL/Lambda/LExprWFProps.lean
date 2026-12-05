@@ -1554,6 +1554,21 @@ theorem opAnnots_replaceUserProvidedType (e : LExpr T.mono)
   | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.opAnnots]
 
 omit [DecidableEq T.IDMeta] in
+/-- Annotating free variables with types a map `f` fixes commutes with applying `f` to the
+    annotations. -/
+theorem annotateFvars_replaceUserProvidedType (ann : Identifier T.IDMeta → Option LMonoTy)
+    (f : LMonoTy → LMonoTy) (hf : ∀ x t, ann x = some t → f t = t) (e : LExpr T.mono) :
+    (LExpr.replaceUserProvidedType e f).annotateFvars ann =
+      LExpr.replaceUserProvidedType (e.annotateFvars ann) f := by
+  induction e with
+  | fvar m x uty =>
+    simp only [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+    cases hx : ann x with
+    | none => rfl
+    | some t => simp [hf x t hx]
+  | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+
+omit [DecidableEq T.IDMeta] in
 /-- Rewriting annotations by the identity leaves an expression unchanged. -/
 @[simp] theorem replaceUserProvidedType_id (e : LExpr T.mono) :
     LExpr.replaceUserProvidedType e id = e := by
@@ -1774,6 +1789,13 @@ theorem getConsts_mapExprTys {T : LExprParams} (f : LMonoTy → LMonoTy) (e : LE
   | eq m e1 e2 ih1 ih2 =>
     simp only [mapExprTys, LExpr.replaceUserProvidedType, LExpr.getConsts] at ih1 ih2 ⊢
     rw [ih1, ih2]
+
+/-- Renaming free variables by `g` (`LExpr.mapFvarNames`) is relabeling them by `g`, ignoring
+    their annotations (`LExpr.relabelFvars`). -/
+theorem LExpr.mapFvarNames_eq_relabelFvars {T : LExprParams}
+    (g : Identifier T.IDMeta → Identifier T.IDMeta) (e : LExpr T.mono) :
+    LExpr.mapFvarNames g e = e.relabelFvars (fun x _ => g x) := by
+  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.relabelFvars]
 
 end
 

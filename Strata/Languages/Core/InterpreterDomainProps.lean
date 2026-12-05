@@ -6,11 +6,11 @@
 module
 
 public import Strata.Languages.Core.Interpreter
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprEvalProps
 import Strata.DL.Lambda.LExprEvalFuelProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 
 /-! # The evaluation domain of Core's bounded evaluator
 

@@ -174,9 +174,10 @@ literals. `mapConst` and `Sequence.empty` read the key, value or element sort fr
 the type annotation of their operator, since their arguments do not determine it.
 
 An evaluator compares keys (`select`, `update`) or elements (`Sequence.contains`)
-syntactically, which decides their equality at a sort without `Map` when the key or element
-looked up holds no datatype value (`LConst.hasData`), so it declines otherwise. The partial `Sequence`
-operations, and their unchecked `!` variants, evaluate only within bounds. -/
+syntactically, which decides their equality when the key or element looked up holds no map
+literal (`LConst.hasMapLit`) and no datatype value (`LConst.hasData`), so it declines
+otherwise. The partial `Sequence` operations, and their unchecked `!` variants, evaluate only
+within bounds. -/
 
 namespace AggregateLitEval
 
@@ -191,10 +192,12 @@ namespace AggregateLitEval
     | _ => none
   | _, _ => none
 
-/-- `select(m, key)` on a map literal: the value of `key` (`LConst.mapSelect`). -/
+/-- `select(m, key)` on a map literal: the value of `key` (`LConst.mapSelect`), for a key holding
+    no map literal and no datatype value, which only the same literal equals
+    (`constVal_injective`). -/
 @[expose] def mapSelect : Option LMonoTy → List LConst → Option LConst
-  | _, [.mapConst k _ d xs, key] =>
-    if !k.hasMap && !key.hasData then some (LConst.mapSelect d xs key) else none
+  | _, [.mapConst _ _ d xs, key] =>
+    if !key.hasMapLit && !key.hasData then some (LConst.mapSelect d xs key) else none
   | _, _ => none
 
 /-- The entries of a map literal after setting key `k` to `v`: `(k, v)` followed by the entries
@@ -205,11 +208,12 @@ namespace AggregateLitEval
     Array (LConst × LConst) :=
   #[(k, v)] ++ es.filter (fun e => e.1 != k)
 
-/-- `update(m, key, x)` on a map literal at a key sort without `Map`: `LConst.mapUpdate` when
-    `key` holds no datatype value (`LConst.hasData`), and `mapUpdateFront` when it holds one. -/
+/-- `update(m, key, x)` on a map literal, for a key holding no map literal: `LConst.mapUpdate`
+    when `key` holds no datatype value (`LConst.hasData`), and `mapUpdateFront` when it holds
+    one. -/
 @[expose] def mapUpdate : Option LMonoTy → List LConst → Option LConst
   | _, [.mapConst k v d xs, key, x] =>
-    if k.hasMap then none
+    if key.hasMapLit then none
     else if !key.hasData then some (.mapConst k v d (LConst.mapUpdate d xs key x))
     else some (.mapConst k v d (mapUpdateFront xs key x))
   | _, _ => none
@@ -251,11 +255,11 @@ namespace AggregateLitEval
     else none
   | _, _ => none
 
-/-- `Sequence.contains(s, x)`, at an element sort without `Map` and an `x` holding no datatype
-    value (`LConst.hasData`). -/
+/-- `Sequence.contains(s, x)`, for an `x` holding no map literal (`LConst.hasMapLit`) and no
+    datatype value (`LConst.hasData`). -/
 @[expose] def seqContains : Option LMonoTy → List LConst → Option LConst
-  | _, [.sequenceConst a xs, x] =>
-    if !a.hasMap && !x.hasData then some (.boolConst (xs.contains x)) else none
+  | _, [.sequenceConst _ xs, x] =>
+    if !x.hasMapLit && !x.hasData then some (.boolConst (xs.contains x)) else none
   | _, _ => none
 
 /-- `Sequence.take(s, n)` (and `Sequence.take!`) for `0 ≤ n ≤ length(s)`. -/
@@ -282,14 +286,14 @@ namespace AggregateLitEval
     if k = key then .const md v
     else .ite md (.eq md (.const md key) (.const md k)) (.const md v) (selectChain md key d rest)
 
-/-- `select(m, key)` on a map literal at a key sort without `Map`, for a key holding a datatype
-    value (`LConst.hasData`): the chain `selectChain`, when the literal is well typed, `key` is a
-    well-typed constant of the key sort, the operator's annotation has the value sort as its
-    result type, and the literal has at most `maxLitSize` constants. -/
+/-- `select(m, key)` on a map literal, for a key holding a datatype value (`LConst.hasData`): the
+    chain `selectChain`, when the literal is well typed, `key` is a well-typed constant of the
+    key sort, the operator's annotation has the value sort as its result type, and the literal
+    has at most `maxLitSize` constants. -/
 @[expose] def selectChainEval : ConcreteEval CoreLParams := fun md opTy args =>
   match LExpr.constArgs? args with
   | some [.mapConst k v d ⟨es⟩, key] =>
-    if key.hasData && !k.hasMap && (LConst.mapConst k v d ⟨es⟩).wt && key.wt &&
+    if key.hasData && (LConst.mapConst k v d ⟨es⟩).wt && key.wt &&
         decide (key.sort = k) && decide (opTy.map (LMonoTy.arrowResult 2) = some v.toMonoTy) &&
         decide ((LConst.mapConst k v d ⟨es⟩).size ≤ maxLitSize) then
       some (selectChain md key d es)
@@ -332,7 +336,7 @@ private theorem constArgs?_length : ∀ {args : List Expression.Expr} {cs : List
 theorem selectChainEval_some {md : CoreExprMetadata} {opTy : Option LMonoTy}
     {args : List Expression.Expr} {r : Expression.Expr} (h : selectChainEval md opTy args = some r) :
     ∃ k v d es key, LExpr.constArgs? args = some [.mapConst k v d ⟨es⟩, key] ∧
-      key.hasData = true ∧ k.hasMap = false ∧ (LConst.mapConst k v d ⟨es⟩).wt = true ∧
+      key.hasData = true ∧ (LConst.mapConst k v d ⟨es⟩).wt = true ∧
       key.wt = true ∧ key.sort = k ∧ opTy.map (LMonoTy.arrowResult 2) = some v.toMonoTy ∧
       r = selectChain md key d es := by
   unfold selectChainEval at h
@@ -341,9 +345,9 @@ theorem selectChainEval_some {md : CoreExprMetadata} {opTy : Option LMonoTy}
     split at h
     · rename_i hchk
       simp only [Option.some.injEq] at h
-      simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hchk
-      exact ⟨k, v, d, es, key, hc, hchk.1.1.1.1.1.1, hchk.1.1.1.1.1.2, hchk.1.1.1.1.2,
-        hchk.1.1.1.2, hchk.1.1.2, hchk.1.2, h.symm⟩
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk
+      exact ⟨k, v, d, es, key, hc, hchk.1.1.1.1.1, hchk.1.1.1.1.2, hchk.1.1.1.2,
+        hchk.1.1.2, hchk.1.2, h.symm⟩
     · cases h
   · cases h
 
@@ -426,9 +430,9 @@ def mapSelectLitFunc : WFLFunc CoreLParams :=
   ((mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md ty args).orElse fun _ =>
     AggregateLitEval.selectChainEval md ty args
 
-/- A `Map` selection function with type `∀k, v. Map k v → k → v`. At a key sort without `Map` it
-   evaluates to the literal value for a key holding no datatype value, and to the `ite` chain over
-   the literal's entries (`AggregateLitEval.selectChain`) for a key holding one. -/
+/- A `Map` selection function with type `∀k, v. Map k v → k → v`. It evaluates to the literal
+   value for a key holding no map literal and no datatype value, and to the `ite` chain over the
+   literal's entries (`AggregateLitEval.selectChain`) for a key holding a datatype value. -/
 def mapSelectFunc : WFLFunc CoreLParams :=
   ⟨{ mapSelectLitFunc.func with concreteEval := some mapSelectEval }, {
     toFuncWF := mapSelectLitFunc.wf.toFuncWF
@@ -487,7 +491,7 @@ def mapSelectFunc : WFLFunc CoreLParams :=
         exact mapSelectLitFunc.wf.concreteEval_freeVars _ rfl md opTy args res hr z hz
       | none =>
         simp only [hr, Option.orElse] at hres
-        obtain ⟨k, v, d, es, key, -, -, -, -, -, -, -, rfl⟩ :=
+        obtain ⟨k, v, d, es, key, -, -, -, -, -, -, rfl⟩ :=
           AggregateLitEval.selectChainEval_some hres
         simp [AggregateLitEval.selectChain_getVars] at hz
     shortCircuit_substFvars := by intro h; simp [Strata.DL.Util.FuncAttr.hasShortCircuit,

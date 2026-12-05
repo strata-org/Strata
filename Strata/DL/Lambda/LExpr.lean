@@ -564,6 +564,23 @@ def LConst.hasDataElems : List LConst → Bool
 end
 
 mutual
+/-- Whether a constant is or contains a map literal (`LConst.mapConst`). Two literals that hold
+no map literal and no datatype value have the same value only if they are the same literal, so
+the evaluators compare such literals syntactically. -/
+@[expose]
+def LConst.hasMapLit : LConst → Bool
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => false
+  | .mapConst .. => true
+  | .sequenceConst _ ⟨es⟩ => LConst.hasMapLitElems es
+  | .dataConst _ _ _ ⟨es⟩ => LConst.hasMapLitElems es
+/-- Whether an element of a sequence is or contains a map literal. -/
+@[expose]
+def LConst.hasMapLitElems : List LConst → Bool
+  | [] => false
+  | a :: rest => a.hasMapLit || LConst.hasMapLitElems rest
+end
+
+mutual
 /-- The operators of the datatype values in a constant, each with the sort of its value
 (`LSort.mkArrow sort argSorts`). A constant's denotation reads the operator interpretation only
 at these. -/
@@ -667,8 +684,8 @@ def LConst.eql (c1 c2 : LConst) : Option Bool :=
 /-- The entries of a map literal with default `dflt` after setting key `k` to `v`.
 If the entries have distinct keys, so does the result. Keys are
 compared syntactically ("distinct" means syntactically distinct), so this is the update
-of the map the literal denotes only at a key sort without `Map` and a key `k` holding no
-datatype value (`LConst.hasData`). An entry
+of the map the literal denotes only for a key `k` holding no map literal (`LConst.hasMapLit`)
+and no datatype value (`LConst.hasData`). An entry
 set to the default is dropped only when the value has no datatype value (`LConst.hasData`): the
 decision is syntactic. -/
 @[expose]
@@ -679,8 +696,8 @@ def LConst.mapUpdate (dflt : LConst) (es : Array (LConst × LConst)) (k v : LCon
 
 /-- The value a map literal with default `dflt` and entries `es` gives key `k`:
 the value of the first entry with key `k`, else `dflt`. Keys are compared
-syntactically, so this is the value of the map the literal denotes only at a key sort without
-`Map` and a key `k` holding no datatype value (`LConst.hasData`). -/
+syntactically, so this is the value of the map the literal denotes only for a key `k` holding no
+map literal (`LConst.hasMapLit`) and no datatype value (`LConst.hasData`). -/
 @[expose]
 def LConst.mapSelect (dflt : LConst) (es : Array (LConst × LConst)) (k : LConst) : LConst :=
   match es.find? (fun e => e.1 == k) with
@@ -1876,5 +1893,129 @@ theorem eraseMetadata_mkApp {T : LExprParamsT}
 ---------------------------------------------------------------------
 
 end LExpr
+
+/-! ### Substituting sorts for opaque types
+
+`LConst.substOpaque σ` and `LExpr.substOpaque σ` replace every nullary type constructor that `σ`
+maps by its sort, in the sorts of a constant and in the type annotations of an expression
+(`LSort.substOpaque`, `LMonoTy.substOpaque`). -/
+
+mutual
+/-- Replace, in the sorts of a constant and of the constants in it, every nullary type
+    constructor that `σ` maps by its sort. -/
+@[expose] def LConst.substOpaque (σ : OpaqueTypeSubst) : LConst → LConst
+  | .intConst i => .intConst i
+  | .strConst c x => .strConst c x
+  | .rationalConst r => .rationalConst r
+  | .bitvecConst n b => .bitvecConst n b
+  | .boolConst b => .boolConst b
+  | .mapConst k v d ⟨es⟩ =>
+    .mapConst (k.substOpaque σ) (v.substOpaque σ) (d.substOpaque σ)
+      ⟨LConst.substOpaqueEntries σ es⟩
+  | .sequenceConst a ⟨es⟩ => .sequenceConst (a.substOpaque σ) ⟨LConst.substOpaqueElems σ es⟩
+  | .dataConst n as s ⟨es⟩ =>
+    .dataConst n (LSort.substOpaque.map σ as) (s.substOpaque σ) ⟨LConst.substOpaqueElems σ es⟩
+/-- `LConst.substOpaque` on the keys and values of map entries. -/
+@[expose] def LConst.substOpaqueEntries (σ : OpaqueTypeSubst) :
+    List (LConst × LConst) → List (LConst × LConst)
+  | [] => []
+  | (a, b) :: rest => (a.substOpaque σ, b.substOpaque σ) :: LConst.substOpaqueEntries σ rest
+/-- `LConst.substOpaque` on a list of constants. -/
+@[expose] def LConst.substOpaqueElems (σ : OpaqueTypeSubst) : List LConst → List LConst
+  | [] => []
+  | a :: rest => a.substOpaque σ :: LConst.substOpaqueElems σ rest
+end
+
+mutual
+/-- Every datatype value in the literal keeps a datatype sort (`LSort.isDataSort`) under `σ`.
+    A datatype value whose own sort is an opaque type that `σ` replaces by a built-in sort would
+    stop being well typed; no constructor builds one. -/
+@[expose] def LConst.dataSortsKept (σ : OpaqueTypeSubst) : LConst → Bool
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
+  | .mapConst _ _ d ⟨es⟩ => d.dataSortsKept σ && LConst.dataSortsKeptEntries σ es
+  | .sequenceConst _ ⟨es⟩ => LConst.dataSortsKeptElems σ es
+  | .dataConst _ _ s ⟨es⟩ => (s.substOpaque σ).isDataSort && LConst.dataSortsKeptElems σ es
+/-- `LConst.dataSortsKept` for every key and value of map entries. -/
+@[expose] def LConst.dataSortsKeptEntries (σ : OpaqueTypeSubst) : List (LConst × LConst) → Bool
+  | [] => true
+  | (a, b) :: rest =>
+    a.dataSortsKept σ && b.dataSortsKept σ && LConst.dataSortsKeptEntries σ rest
+/-- `LConst.dataSortsKept` for every element of a list. -/
+@[expose] def LConst.dataSortsKeptElems (σ : OpaqueTypeSubst) : List LConst → Bool
+  | [] => true
+  | a :: rest => a.dataSortsKept σ && LConst.dataSortsKeptElems σ rest
+end
+
+/-- Replace, in the type annotations of an expression and the sorts of its constants, every
+    nullary type constructor that `σ` maps by its sort. -/
+@[expose] def LExpr.substOpaque {T : LExprParams} (σ : OpaqueTypeSubst) :
+    LExpr T.mono → LExpr T.mono
+  | .const m c => .const m (c.substOpaque σ)
+  | .op m o ty => .op m o (ty.map (LMonoTy.substOpaque σ))
+  | .bvar m i => .bvar m i
+  | .fvar m x ty => .fvar m x (ty.map (LMonoTy.substOpaque σ))
+  | .abs m n ty e => .abs m n (ty.map (LMonoTy.substOpaque σ)) (e.substOpaque σ)
+  | .quant m k n ty tr e =>
+    .quant m k n (ty.map (LMonoTy.substOpaque σ)) (tr.substOpaque σ) (e.substOpaque σ)
+  | .app m f a => .app m (f.substOpaque σ) (a.substOpaque σ)
+  | .ite m c t e => .ite m (c.substOpaque σ) (t.substOpaque σ) (e.substOpaque σ)
+  | .eq m a b => .eq m (a.substOpaque σ) (b.substOpaque σ)
+
+/-! ### Renaming free variables by name and annotation
+
+`LExpr.relabelFvars ρ` renames each free-variable occurrence by its name and annotation. Renaming
+the occurrences of one name at two annotations apart gives two variables, so a valuation can give
+them different values. It differs from Core's `Expression.renameFvars`, which renames by a list
+of pairs of names. -/
+
+/-- Rename each free-variable occurrence `x : ty` to `ρ x ty`. -/
+@[expose] def LExpr.relabelFvars {T : LExprParams}
+    (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
+    LExpr T.mono → LExpr T.mono
+  | .const m c => .const m c
+  | .op m o ty => .op m o ty
+  | .bvar m i => .bvar m i
+  | .fvar m x ty => .fvar m (ρ x ty) ty
+  | .abs m n ty e => .abs m n ty (e.relabelFvars ρ)
+  | .quant m k n ty tr e => .quant m k n ty (tr.relabelFvars ρ) (e.relabelFvars ρ)
+  | .app m f a => .app m (f.relabelFvars ρ) (a.relabelFvars ρ)
+  | .ite m c t e => .ite m (c.relabelFvars ρ) (t.relabelFvars ρ) (e.relabelFvars ρ)
+  | .eq m a b => .eq m (a.relabelFvars ρ) (b.relabelFvars ρ)
+
+/-! ### Type names -/
+
+mutual
+/-- Every type constructor name the sorts of a constant and of the constants in it mention
+    satisfies `p`. -/
+@[expose] def LConst.allTyNames (p : String → Bool) : LConst → Bool
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
+  | .mapConst k v d ⟨es⟩ =>
+    k.allTyNames p && v.allTyNames p && d.allTyNames p && LConst.allTyNamesEntries p es
+  | .sequenceConst a ⟨es⟩ => a.allTyNames p && LConst.allTyNamesElems p es
+  | .dataConst _ as s ⟨es⟩ =>
+    LSort.allTyNames.map p as && s.allTyNames p && LConst.allTyNamesElems p es
+/-- `LConst.allTyNames` for every key and value of map entries. -/
+@[expose] def LConst.allTyNamesEntries (p : String → Bool) : List (LConst × LConst) → Bool
+  | [] => true
+  | (a, b) :: rest => a.allTyNames p && b.allTyNames p && LConst.allTyNamesEntries p rest
+/-- `LConst.allTyNames` for every element of a list. -/
+@[expose] def LConst.allTyNamesElems (p : String → Bool) : List LConst → Bool
+  | [] => true
+  | a :: rest => a.allTyNames p && LConst.allTyNamesElems p rest
+end
+
+/-- Every type constructor name the type annotations of an expression and the sorts of its
+    constants mention satisfies `p`. -/
+@[expose] def LExpr.allTyNames {T : LExprParams} (p : String → Bool) : LExpr T.mono → Bool
+  | .const _ c => c.allTyNames p
+  | .op _ _ ty => ty.all (·.allTyNames p)
+  | .bvar _ _ => true
+  | .fvar _ _ ty => ty.all (·.allTyNames p)
+  | .abs _ _ ty e => ty.all (·.allTyNames p) && e.allTyNames p
+  | .quant _ _ _ ty tr e => ty.all (·.allTyNames p) && tr.allTyNames p && e.allTyNames p
+  | .app _ f a => f.allTyNames p && a.allTyNames p
+  | .ite _ c t e => c.allTyNames p && t.allTyNames p && e.allTyNames p
+  | .eq _ a b => a.allTyNames p && b.allTyNames p
+
 end -- public section
 end Lambda

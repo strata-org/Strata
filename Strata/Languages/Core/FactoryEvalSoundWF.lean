@@ -222,7 +222,7 @@ private theorem mapSelect_shape : EvalShape mapSelectFunc.func ∧ SCShape mapSe
   | none =>
     rw [hr] at h
     simp only [Option.orElse] at h
-    obtain ⟨k, v, d, es, key, -, -, -, hw, hkw, hks, hty, rfl⟩ :=
+    obtain ⟨k, v, d, es, key, -, -, hw, hkw, hks, hty, rfl⟩ :=
       AggregateLitEval.selectChainEval_some h
     exact .inr (.inr ⟨md, key, d, es, k, v, rfl, hkw, hks, hw, hty⟩)
 
