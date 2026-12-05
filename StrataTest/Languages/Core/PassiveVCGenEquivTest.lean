@@ -6,8 +6,8 @@
 module
 
 meta import Strata.DL.Imperative.PassiveVCGen
-meta import Strata.DL.SMT.Term
-meta import Strata.DL.SMT.Encoder
+meta import Strata.Languages.SMT.Term
+meta import Strata.Languages.SMT.Encoder
 meta import Strata.Languages.Core.Env
 meta import Strata.Languages.Core.Expressions
 meta import Strata.Languages.Core.Factory

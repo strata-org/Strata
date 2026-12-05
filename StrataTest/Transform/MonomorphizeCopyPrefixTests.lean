@@ -9,7 +9,7 @@ import StrataDDM.Integration.Lean
 meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Transform.MonomorphizeFunctions
-meta import Strata.DL.SMT.Symbol
+meta import Strata.Languages.SMT.Symbol
 meta import Strata.Languages.Core.NameManglingProps
 
 meta section

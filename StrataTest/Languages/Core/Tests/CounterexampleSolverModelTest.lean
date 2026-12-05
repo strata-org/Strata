@@ -9,7 +9,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.Counterexample.ModelToValuation
 meta import Strata.Languages.Core.Counterexample.ValuationToRun
 meta import Strata.Languages.Core.Counterexample.ModelAnonymous
-meta import StrataTest.DL.SMT.ModelTestHarness
+meta import StrataTest.Languages.SMT.ModelTestHarness
 meta import StrataTest.Util.TimeBound
 import StrataDDM.Integration.Lean.HashCommands
 

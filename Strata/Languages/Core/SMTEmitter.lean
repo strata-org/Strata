@@ -6,8 +6,8 @@
 module
 
 public import Strata.Languages.Core.SMTEncoder
-public import Strata.DL.SMT.Solver
-public import Strata.DL.SMT.Encoder
+public import Strata.Languages.SMT.Solver
+public import Strata.Languages.SMT.Encoder
 import Strata.Transform.CommonSubexprElim
 
 /-! # Env-scoped SMT-LIB emission

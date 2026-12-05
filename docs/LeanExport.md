@@ -276,7 +276,7 @@ be false of `Arr Unit Empty`, which has an element `a` only if
 `select a () : Empty` exists, and every file would be provable. The premise on
 the index type only narrows it to what SMT gives, whose sorts are never empty.
 
-Strata's semantics (`ArrayTheory` in `Strata/DL/SMT/DenoteTyped.lean`) and z3
+Strata's semantics (`ArrayTheory` in `Strata/Languages/SMT/DenoteTyped.lean`) and z3
 have constant arrays too, which `ArraysEx` does not (cvc5 1.3.4 refuses them in
 a query in its default mode). So the file states more than their reading, and a
 proof of it gives theirs: a constant array is an element of `Arr α β` whenever
@@ -588,8 +588,8 @@ and the theorem then says nothing about the file.
 
 **Proved.** Before translating, the export prepares the query (`prepareTerms`):
 it assembles the query the solver was sent, prunes it and normalizes operator
-shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
-`StrataTest/DL/SMT/Lean/QueryCorrectTests.lean` pins to the axioms `propext`,
+shapes. `prepareTerms_sound` in `Strata/Languages/SMT/Lean/QueryCorrect.lean`, which
+`StrataTest/Languages/SMT/Lean/QueryCorrectTests.lean` pins to the axioms `propext`,
 `Classical.choice` and `Quot.sound`, says:
 
 > If the assembled query lies in Strata's typed SMT
@@ -606,7 +606,7 @@ shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
   declarations give, and `SMTQuery.EntailsObl` quantifies only over the
   interpretations in which they satisfy the laws of the datatypes (the laws of
   "Datatypes", for every instance of a parametric datatype: `DatatypeLaws` in
-  `Strata/DL/SMT/DenoteTypedSMTQuery.lean`). The datatypes are those the solver
+  `Strata/Languages/SMT/DenoteTypedSMTQuery.lean`). The datatypes are those the solver
   is sent, the same in the assembled and the prepared query, reached or not.
   `SMTQuery.WF` requires of each of them a value its constructors build, found
   as Core's type factory finds it (`DatatypesWF.inhabited`): the laws of a

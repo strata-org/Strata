@@ -65,7 +65,7 @@ import Strata.Transform.TerminationCheckPhase
 import Strata.Languages.Core.ObligationExtraction
 import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core.RuntimeCompositionProof
-import Strata.DL.SMT.StringLit
+import Strata.Languages.SMT.StringLit
 public import Strata.Languages.Core.SMTEmitter
 public import Strata.Transform.IrrelevantAxioms
 public import Std.Tactic.BVDecide.Normalize.BitVec
@@ -388,7 +388,7 @@ def emitDatatypesAbstract [Monad m] [MonadExceptOf IO.Error m]
     with the rest of its path. -/
 def declareContextAbstract [Monad m] [MonadExceptOf IO.Error m]
     (solver : AbstractSolver τ σ m) (ctx : Core.SMT.Context)
-    (sorts : List Strata.DL.SMT.Sort) (datatypes : Std.HashSet String)
+    (sorts : List Strata.SMT.Sort) (datatypes : Std.HashSet String)
     (ufs : List UF) (ifs : List IF) (axms : List Term) (managed : Std.HashSet String) :
     AbstractEncoderM τ m Unit := do
   for s in sorts do

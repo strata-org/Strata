@@ -803,7 +803,8 @@ a variable or a definition of the query. -/
 private def sortOf (name : String) (args : List TermType := []) : TermType := .constr name args
 
 /-- A context that declares `sorts` and the functions `ufs`. -/
-private def declaring (sorts : Array Strata.DL.SMT.Sort) (ufs : Array UF) : Core.SMT.Context :=
+private def declaring (sorts : Array Strata.SMT.Sort) (ufs : Array UF) :
+    Core.SMT.Context :=
   { sorts := .ofArray sorts, ufs := .ofArray ufs }
 
 /-- Export a query, check that its text reads back identical (`readsBackIdentical`) and that its

@@ -6,7 +6,7 @@
 module
 
 meta import Strata.DL.Str
-meta import Strata.DL.SMT.StringLit
+meta import Strata.Languages.SMT.StringLit
 
 meta section
 

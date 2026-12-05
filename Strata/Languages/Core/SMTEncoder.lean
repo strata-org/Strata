@@ -8,13 +8,13 @@ import all Strata.DL.Lambda.LTyProps
 
 public import Strata.DL.Imperative.PathConditionsFold
 public import Strata.DL.Imperative.SMTUtils
-public import Strata.DL.SMT.Factory
+public import Strata.Languages.SMT.Factory
 public import Strata.Languages.Core.Env
 public import Strata.Util.Name
 public import Strata.Util.OrderedSet
 public import Strata.Util.Statistics
 public import Strata.Languages.Core.NameMangling
-public import Strata.DL.SMT.DDMTransform.Translate -- shake: keep
+public import Strata.Languages.SMT.DDMTransform.Translate -- shake: keep
 public import Strata.Util.PtrCache
 import Strata.Util.Worklist
 import Strata.Languages.Core.Statistics
@@ -101,7 +101,7 @@ structure SMT.Context where
   /-- Declared SMT sorts, plus uninterpreted functions, defined functions, and
   axioms. Each keeps insertion order for emit while deduplicating in O(1) via a
   built-in membership index (the array and index cannot drift apart). -/
-  sorts : OrderedSet Strata.DL.SMT.Sort := .empty
+  sorts : OrderedSet Strata.SMT.Sort := .empty
   ufs : OrderedSet UF := .empty
   ifs : OrderedKeyedSet IF.toUF := .empty
   axms : OrderedSet Term := .empty
@@ -197,7 +197,7 @@ def coreSortNamesIn (s : String) : String :=
 def coreValueName (id : String) : String :=
   if id.startsWith "@" || (id.splitOn "!val!").length > 1 then coreSortNamesIn id else id
 
-def SMT.Context.addSort (ctx : SMT.Context) (sort : Strata.DL.SMT.Sort) : SMT.Context :=
+def SMT.Context.addSort (ctx : SMT.Context) (sort : Strata.SMT.Sort) : SMT.Context :=
   { ctx with sorts := ctx.sorts.insert sort }
 
 def SMT.Context.addUF (ctx : SMT.Context) (fn : UF) : SMT.Context :=

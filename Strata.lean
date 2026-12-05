@@ -12,7 +12,6 @@ import StrataDDM.Integration.Lean
 import StrataDDM.Ion
 
 /- Dialect Library -/
-import Strata.DL.SMT
 import Strata.DL.Lambda
 import Strata.DL.Imperative
 import Strata.DL.Str
@@ -34,6 +33,7 @@ import Strata.Util.Worklist
 import Strata.Util.WorklistProps
 
 /- Strata Languages -/
+import Strata.Languages.SMT
 import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
@@ -188,21 +188,21 @@ import StrataDDM
 /- Backends -/
 import Strata.Backends.CBMC
 
-/- Dialect Library — additional (can't go in aggregates due to cycles) -/
-import Strata.DL.SMT.Denote
-import Strata.DL.SMT.DenoteProps
-import Strata.DL.SMT.FactoryCorrect
-import Strata.DL.SMT.Translate
-import Strata.DL.SMT.DenoteTyped
-import Strata.DL.SMT.DenoteTypedProps
-import Strata.DL.SMT.DenoteSemanticsEquiv
-import Strata.DL.SMT.DenoteTypedSMTQuery
-import Strata.DL.SMT.Lean.QueryCorrect
-import Strata.DL.SMT.Lean.QueryProps
-import Strata.DL.SMT.SymbolProps
-import Strata.DL.SMT.VerdictReaderProps
-import Strata.DL.SMT.RegexMatchCorrect
-import Strata.DL.SMT.RegexMatchProps
+/- SMT language — additional (can't go in aggregates due to cycles) -/
+import Strata.Languages.SMT.Denote
+import Strata.Languages.SMT.DenoteProps
+import Strata.Languages.SMT.FactoryCorrect
+import Strata.Languages.SMT.Translate
+import Strata.Languages.SMT.DenoteTyped
+import Strata.Languages.SMT.DenoteTypedProps
+import Strata.Languages.SMT.DenoteSemanticsEquiv
+import Strata.Languages.SMT.DenoteTypedSMTQuery
+import Strata.Languages.SMT.Lean.QueryCorrect
+import Strata.Languages.SMT.Lean.QueryProps
+import Strata.Languages.SMT.SymbolProps
+import Strata.Languages.SMT.VerdictReaderProps
+import Strata.Languages.SMT.RegexMatchCorrect
+import Strata.Languages.SMT.RegexMatchProps
 
 /- Other -/
 import Strata.MetaVerifier

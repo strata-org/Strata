@@ -8,7 +8,7 @@ module
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.Simplify
 public import Strata.Transform.EqualitySimplification.Facts
-public import Strata.DL.SMT.RegexMatch
+public import Strata.Languages.SMT.RegexMatch
 import Strata.Transform.FoldConnectives
 
 /-! # Equality simplification

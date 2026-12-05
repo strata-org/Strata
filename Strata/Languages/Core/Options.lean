@@ -6,7 +6,7 @@
 module
 
 public import Strata.Init
-public import Strata.DL.SMT.Lean.ExportConfig
+public import Strata.Languages.SMT.Lean.ExportConfig
 
 public section
 namespace Core

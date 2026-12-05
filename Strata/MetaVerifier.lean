@@ -16,8 +16,8 @@ import Strata.Transform.SeparateVarNames
 public import Strata.Languages.Core.SMTEncoder
 import Std.Tactic.BVDecide.Normalize.Prop
 import Strata.DL.Lambda.Denote.LExprAnnotated
-public import Strata.DL.SMT.Denote
-public import Strata.DL.SMT.DenoteProps
+public import Strata.Languages.SMT.Denote
+public import Strata.Languages.SMT.DenoteProps
 -- `SmtStr.cps_ofString!`, for proofs of `gen_smt_vcs` goals about long string literals.
 public import Strata.DL.Util.SmtStrProps
 import all Strata.Util.OrderedSet
@@ -29,8 +29,8 @@ import Strata.Languages.Core.ProgramEval
 -- For some reason shake wants to meta import the following
 -- while lake itself only requires imports.
 
-public meta import Strata.DL.SMT.Translate
-import Strata.DL.SMT.Translate -- shake: keep
+public meta import Strata.Languages.SMT.Translate
+import Strata.Languages.SMT.Translate -- shake: keep
 meta import Lean.Meta.Eval
 import Lean.Meta.Eval -- shake: keep
 meta import Lean.Meta.Native
@@ -48,7 +48,7 @@ public section
 namespace Strata.SMT
 
 structure SanitizedContext where
-  sorts : Array Strata.DL.SMT.Sort := #[]
+  sorts : Array Strata.SMT.Sort := #[]
   ufs : Array UF := #[]
   ifs : Array IF := #[]
   axms : Array Term := #[]
@@ -202,7 +202,7 @@ def genCoreVCs (program : Program)
 Remove solver-side caches that destabilize definitional equality in metaprograms.
 
 At the moment this is semantically harmless for denotation because
-`Strata.DL.SMT.Denote.denoteQuery` rejects contexts with datatype machinery
+`Strata.Languages.SMT.Denote.denoteQuery` rejects contexts with datatype machinery
 (`datatypes`, `seenDatatypes`, `datatypeFuns`) populated anyway.
 -/
 private def sanitizeSMTContext (ctx : Core.SMT.Context) : SMT.SanitizedContext :=
@@ -376,7 +376,7 @@ deriving instance ToExpr for Op.Arrays
 deriving instance ToExpr for Op
 deriving instance ToExpr for QuantifierKind
 deriving instance ToExpr for SMT.Term
-deriving instance ToExpr for Strata.DL.SMT.Sort
+deriving instance ToExpr for Strata.SMT.Sort
 deriving instance ToExpr for IF
 deriving instance ToExpr for SanitizedContext
 deriving instance ToExpr for Strata.Uri

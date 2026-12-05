@@ -22,7 +22,7 @@ public meta import Strata.Cli.Framework
 public meta import Strata.Cli.VerifyOptions
 public meta import Strata.Cli.DialectCommands
 public meta import Strata.Languages.Core
-public meta import Strata.DL.SMT.DDMTransform.Parse
+public meta import Strata.Languages.SMT.DDMTransform.Parse
 
 public section
 

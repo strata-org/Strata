@@ -7,7 +7,7 @@ module
 
 meta import Strata.Languages.Core.SMTEmitter
 meta import Strata.Languages.Core.Verifier
-meta import StrataTest.DL.SMT.EncodingTestUtils
+meta import StrataTest.Languages.SMT.EncodingTestUtils
 
 meta section
 
