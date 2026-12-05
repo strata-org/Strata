@@ -43,7 +43,7 @@ public section
     a derivation of the call-aware CFG reference semantics `StepCFGExtStarE π` from the semantic
     image of `start` to exactly that of `final`, emitting the semantic images of exactly the
     events the run recorded, and `final` denotes at `F`. -/
-theorem runCoreInterpCFG_soundE {m : Type → Type} [Monad m] [LawfulMonad m]
+theorem runCoreInterpCFG_soundE {m : Type → Type} [Monad m]
     [InterpEffects Expression m] [MonadExcept StopReason m]
     (obs : InterpObs Expression m)
     (π : String → Option Procedure)

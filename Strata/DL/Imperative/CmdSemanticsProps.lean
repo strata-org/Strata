@@ -132,7 +132,7 @@ by-name rename (`h_rename`) and is monotone under store extension (`h_mono`); an
 the source and target stores agree at every defined variable up to the rename
 (`h_agree` — `SubstStoreAgreement`). Under these, evaluating the renamed
 expression in `σ_tgt` reproduces the source value. -/
-theorem eval_rename_seam {P : PureExpr} [HasVal P] [HasFvar P] [HasOps P] [LawfulHasFvar P] [HasSubstFvar P]
+theorem eval_rename_seam {P : PureExpr} [HasVal P] [HasFvar P] [HasOps P] [HasSubstFvar P]
     (f : P.Factory)
     (subst : List (P.Ident × P.Ident))
     {σ_src σ_tgt : SemanticStore P} {e : P.Expr} {v : P.Val}

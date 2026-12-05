@@ -283,7 +283,7 @@ to a *value* `b` yields exactly `b`.  The proof evaluates in a minimal
 well-formed store and extends to an arbitrary one via `WellFormedSemanticEvalVar`
 and `WellFormedSemanticEvalMono`.  Stated over any `e` that `getFvar` reads as
 `ident`, so it serves an annotated variable as well as a bare one. -/
-theorem eval_fvarExpr_of_value {P : PureExpr} [HasVal P] [HasFvar P] [DecidableEq P.Ident] [HasOps P] [LawfulHasFvar P]
+theorem eval_fvarExpr_of_value {P : PureExpr} [HasVal P] [HasFvar P] [DecidableEq P.Ident] [HasOps P]
     (δ : P.Factory) (σ : SemanticStore P) (ident : P.Ident) (e : P.Expr) (b : P.Val)
     (hfv : HasFvar.getFvar e = some ident)
     (hval : HasVal.value δ b)

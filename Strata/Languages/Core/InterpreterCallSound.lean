@@ -499,7 +499,7 @@ section CoreReplay
     well-formed factory (`FactoryWF`) at which the bounded evaluator is sound
     (`BoundedEvalSoundAt`), satisfying the replay invariant `CoreCfgInv π`, is a reference
     `CoreStepStarE` execution emitting exactly the same events. -/
-theorem core_runInterp_sound {m : Type → Type} [Monad m] [LawfulMonad m]
+theorem core_runInterp_sound {m : Type → Type} [Monad m]
     [InterpEffects Expression m] [MonadExcept StopReason m]
     (obs : InterpObs Expression m)
     (π : String → Option Procedure)
