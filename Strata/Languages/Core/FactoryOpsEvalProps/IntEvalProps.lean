@@ -56,7 +56,9 @@ private theorem intArith_opInterp_of_lookup {factory : Lambda.Factory CoreLParam
   (opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
     (res := .intConst coreLoc (op a b)) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- An integer comparison built by `binaryOp` from `op : Int → Int → Bool` keeps `op` as its
     interpretation in any factory that resolves `name` to it. -/
@@ -69,7 +71,9 @@ private theorem intCmp_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
   (opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
     (res := .boolConst coreLoc (op a b)) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- `Str.Lt` is the order on strings in any factory that resolves it to Core's built-in
     function. -/
@@ -82,7 +86,9 @@ theorem strLt_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     (args := [.strConst coreLoc a, .strConst coreLoc b])
     (res := .boolConst coreLoc (decide (a < b))) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- `Int.Ge`'s interpretation at `int, int → bool` is `≥` in every consistent model. -/
 theorem intGe_opInterp (model : Lambda.Interp Core.Factory) (a b : Int) :
@@ -155,7 +161,9 @@ private theorem intGuarded_opInterp_of_lookup {factory : Lambda.Factory CoreLPar
       Lambda.LExpr.denoteInt]
   exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
-    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+    (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)).symm
 
 /-- `Int.Div` is integer division at a non-zero divisor, in any factory that resolves it to
     Core's built-in division. -/

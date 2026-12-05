@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Typing.Spec.TypeSpecShared
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.WF
+public import Strata.Util.Relations
 public import Strata.DL.Lambda.Denote.LExprAnnotated
 public import Strata.DL.Lambda.LTyWFSpec
 
@@ -247,18 +248,27 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
   /-- `finish` ends the run, so nothing about it needs typing. -/
   | finish : ∀ md, TransferWellTyped C R Γ ts (.finish md)
 
+/-- No block of `g` with a label in `R` that declares a local reaches, along `g`'s jumps and in one
+    or more steps, a block with a label in `R`, itself included, that declares the same local. -/
+@[expose] def CFGInitsOnce (g : DetCFG) (R : String → Prop) : Prop :=
+  ∀ t u bt bu x, R t → R u → g.blocks.lookup t = some bt → g.blocks.lookup u = some bu →
+    x ∈ WF.blockInitVars bt → x ∈ WF.blockInitVars bu →
+    ∀ v, Imperative.CFG.Jump g t v → ¬ ReflTrans (Imperative.CFG.Jump g) v u
+
 /-- Well-typedness of a control-flow graph `g` under program `P` and context `C`. `ts` are the
     procedure's body scopes (its inputs, outputs and `old` values), `R` is a set of labels, and
     `Γ t` are the scopes a run is in when it enters the block labeled `t`.
 
     `R` contains the entry, and every jump from a block in `R` targets a label in `R`
     (`TransferWellTyped`). A run starts at the entry and moves only by these jumps, so it never
-    leaves `R`. Each condition below is therefore stated only for blocks in `R`: a block outside
-    `R` is never run, so its commands need not type and its scopes can be anything.
+    leaves `R`, so the run conditions are stated only for blocks in `R`. Four fields constrain the
+    whole graph, for facts about every block such as the variables it reads. `initsOnce` lets a
+    run declare each local at most once.
 
-    Each condition is about one block or one jump. Dominance is not mentioned: a type checker that
-    scopes locals by dominance meets the jump condition when every variable in scope at a jump's
-    target is also in scope where the jump is made. -/
+    Each condition is about one block or one jump, except `initsOnce`, which is about paths.
+    Dominance is not mentioned: a type checker that scopes locals by dominance meets the jump
+    condition when every variable in scope at a jump's target is also in scope where the jump is
+    made. -/
 structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeScopes)
     (g : DetCFG) (R : String → Prop) (Γ : String → TypeScopes) : Prop where
   /-- A run starts at the entry, so the entry is in `R`. -/
@@ -273,16 +283,38 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
       the scopes those commands end in. -/
   blocksTyped : ∀ t b, R t → g.blocks.lookup t = some b →
     ∃ ts', CmdExtsWellTyped C P (Γ t) b.cmds ts' ∧ TransferWellTyped C R Γ ts' b.transfer
+  /-- The labels are distinct. -/
+  labelsNodup : (g.blocks.map (·.1)).Nodup
+  /-- Every variable in scope at a block in `R` is a body variable, at its body type, or a local
+      that some block of the graph declares. -/
+  scopesBounded : ∀ t, R t → ∀ x ty, (Γ t).find? x = some ty →
+    ts.find? x = some ty ∨ x ∈ HasVarsImp.definedVars (P := Expression) g false
+  /-- The commands of each block outside `R` type from the body scopes, and its guard is a
+      boolean in the scopes those commands end in. -/
+  othersTyped : ∀ t b, ¬ R t → g.blocks.lookup t = some b →
+    ∃ ts', CmdExtsWellTyped C P ts b.cmds ts' ∧
+      ∀ p lt lf md, b.transfer = .condGoto p lt lf md → ExprWellTyped C ts' p .bool
+  /-- Each loop invariant of a block is a boolean in the scopes the block starts in: `Γ t` for a
+      block in `R`, the body scopes for any other. -/
+  invariantsTyped : ∀ t b, g.blocks.lookup t = some b →
+    ∀ e, .expr e ∈ b.md.loopInvariantValues →
+      (R t → ExprWellTyped C (Γ t) e .bool) ∧ (¬ R t → ExprWellTyped C ts e .bool)
+  /-- Every label in `R` names a block, so a run never jumps to a missing block. -/
+  blocksExist : ∀ t, R t → ∃ b, g.blocks.lookup t = some b
+  /-- No block in `R` that declares a local reaches a block in `R`, itself included, that declares
+      the same local, so a run declares each local at most once. -/
+  initsOnce : CFGInitsOnce g R
 
-/-- Well-typedness of a procedure body from context `C` and variable scopes `ts`; a CFG
-    body carries no obligation. -/
+/-- Well-typedness of a procedure body from context `C` and variable scopes `ts`. -/
 inductive ProcBodyWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScopes) :
     Procedure.Body → Prop where
   /-- A structured body is a statement list typed with no enclosing block. -/
   | structured : ∀ ss C' ts' opq,
       StatementsWellTyped P C ts [] ss C' ts' →
       ProcBodyWellTyped P C ts (.structured ss opq)
-  | cfg : ∀ c opq, ProcBodyWellTyped P C ts (.cfg c opq)
+  /-- A control-flow graph body is typed by `CFGWellTypedWith`, for some set of labels `R` and
+      block scopes `Γ`. -/
+  | cfg : ∀ c R Γ opq, CFGWellTypedWith P C ts c R Γ → ProcBodyWellTyped P C ts (.cfg c opq)
   | abstract : ProcBodyWellTyped P C ts .abstract
 
 /-- Well-typedness of a procedure under program `P`, in context `C` and variable scopes

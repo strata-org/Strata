@@ -311,7 +311,7 @@ types erased. -/
     DetCFG Core.Expression (Cmd Core.Expression) :=
   { entry := g.entry
     blocks := g.blocks.map fun (l, b) =>
-      (l, eraseBlock Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false⟩)) b) }
+      (l, eraseBlock Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩)) b) }
 
 end -- public section
 

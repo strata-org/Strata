@@ -166,10 +166,13 @@ def propertyTypeToClassification : Imperative.PropertyType → String
   | .cover => "cover"
   | .assert => "assert"
 
-/-- Extract related location information from metadata (e.g., original assertion location). -/
-def extractRelatedLocations (files : Map Strata.Uri Lean.FileMap) (md : Imperative.MetaData Expression) : Array Strata.Sarif.RelatedLocation :=
-  let ranges := Imperative.getRelatedFileRanges md
-  ranges.foldl (init := (#[], 1)) (fun (acc, idx) fr =>
+/-- Extract related location information from metadata (e.g., original assertion location), then
+    each of `callSites` as a call site. -/
+def extractRelatedLocations (files : Map Strata.Uri Lean.FileMap) (md : Imperative.MetaData Expression)
+    (callSites : List Strata.FileRange := []) : Array Strata.Sarif.RelatedLocation :=
+  let ranges := (Imperative.getRelatedFileRanges md).toList.map ((·, "original assertion location")) ++
+    callSites.map ((·, "call site"))
+  ranges.foldl (init := (#[], 1)) (fun (acc, idx) (fr, text) =>
     match files.find? fr.file with
     | none => (acc, idx)
     | some fileMap =>
@@ -179,7 +182,7 @@ def extractRelatedLocations (files : Map Strata.Uri Lean.FileMap) (md : Imperati
         artifactLocation := { uri },
         region := { startLine := startPos.line, startColumn := startPos.column }
       }
-      (acc.push { id := idx, physicalLocation := physLoc, message := { text := "original assertion location" } }, idx + 1)
+      (acc.push { id := idx, physicalLocation := physLoc, message := { text } }, idx + 1)
   ) |>.1
 
 /-- Convert a VCResult to a SARIF Result, with the message `sarifMessage`. Its `counterexample*`
@@ -189,7 +192,14 @@ def extractRelatedLocations (files : Map Strata.Uri Lean.FileMap) (md : Imperati
 def vcResultToSarifResult (mode : VerificationMode) (files : Map Strata.Uri Lean.FileMap) (vcr : VCResult) : Strata.Sarif.Result :=
   let vcr := vcr.withDeferredLift
   let ruleId := vcr.obligation.label
-  let relatedLocations := extractRelatedLocations files vcr.obligation.metadata
+  let relatedLocations := extractRelatedLocations files vcr.obligation.metadata vcr.callSites
+  let partEntries : Array Strata.Sarif.PartResult := vcr.failedPartResults.toArray.map
+    fun (part, o, m) =>
+      -- A part's counterexample goes in its own field, so its outcome does not print it again.
+      { part, outcome := match o with
+          | .ok o => if m.isEmpty then outcomeToMessage o else outcomeToMessage o (some [], some [])
+          | .error e => s!"Verification error: {e}",
+        counterexample := if m.isEmpty then "" else toString (Std.format m) }
   let source := vcr.sourceCounterexampleProperties
   let chain := vcr.sourceCounterexampleChain
   let properties : Strata.Sarif.PropertyBag :=
@@ -199,7 +209,8 @@ def vcResultToSarifResult (mode : VerificationMode) (files : Map Strata.Uri Lean
       counterexampleChain := chain.map fun slices =>
         (slices.map fun s =>
           ({ quality := s.quality, oracle := s.oracle.toArray, claimFuel := s.claimFuel } :
-            Strata.Sarif.CounterexampleSlice)).toArray }
+            Strata.Sarif.CounterexampleSlice)).toArray
+      parts := if partEntries.isEmpty then none else some partEntries }
   let locations := match extractLocation files vcr.obligation.metadata with
     | some loc => #[locationToSarif loc]
     | none => #[]
@@ -215,7 +226,14 @@ def vcResultToSarifResult (mode : VerificationMode) (files : Map Strata.Uri Lean
     { ruleId, level, message, locations, relatedLocations, properties }
   | .ok outcome =>
     let level := outcomeToLevel mode vcr.obligation.property outcome
-    let messageText := sarifMessage vcr outcome
+    -- A line whose parts did not pass names each, with its own outcome and counterexample.
+    let parts := vcr.failedPartResults.map fun (part, o, _) =>
+      match o with
+      | .ok o => s!"{part}: {outcomeToMessage o}"
+      | .error e => s!"{part}: verification error: {e}"
+    let messageText :=
+      if parts.isEmpty then sarifMessage vcr outcome
+      else s!"{sarifMessage vcr outcome} ({"; ".intercalate parts})"
     let message : Strata.Sarif.Message := { text := messageText }
     { ruleId, level, message, locations, relatedLocations, properties }
 

@@ -119,7 +119,7 @@ def intTy : Core.Expression.Ty := .forAll [] .int
 
 /-- A body that returns at once. -/
 def returnBody : Body :=
-  ⟨{ entry := "l", blocks := [("l", { cmds := [], transfer := .finish .empty })] }, [], false⟩
+  ⟨{ entry := "l", blocks := [("l", { cmds := [], transfer := .finish .empty })] }, [], false, []⟩
 
 /-- `bump(g) returns (g)`, the shape `LowerGlobals` gives a procedure that writes the
 global `g`: `g` is both its input and its output. -/

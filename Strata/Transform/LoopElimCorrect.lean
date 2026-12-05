@@ -61,7 +61,7 @@ private abbrev DropsInserts (allowed : P.Factory → Prop) : Trace P → Trace P
 /-- The first branch of the passive encoding of a loop. -/
 private abbrev thenB (n : String) (g : ExprOrNondet P) (M : List P.Ident)
     (body' : PStmts P) (md : MetaData P) : PStmts P :=
-  .block s!"{Core.loopElimBlockPrefix}arbitrary_iter_facts_{n}"
+  .block (arbitraryIterLabel n)
     ([havocBlock n M md] ++ enterAssume n g md ++ body') {} ::
     ([havocBlock n M md] ++ exitAssume n g md)
 
@@ -86,15 +86,6 @@ private theorem Outcome.proj_of_dom {σp : SemanticStore P} {o : Outcome P}
   cases o <;> simp only [Outcome.proj, Outcome.store] at h ⊢ <;>
     rw [projectStore_id fun x hx =>
       Option.isSome_iff_ne_none.1 (h x (Option.isSome_iff_ne_none.2 hx))]
-
-/-- The label of the first block of the encoding starts with the reserved prefix. -/
-private theorem arbitraryIterLabel_startsWith (n : String) :
-    (s!"{Core.loopElimBlockPrefix}arbitrary_iter_facts_{n}").startsWith Core.loopElimPrefix =
-      Bool.true := by
-  show (Core.loopElimBlockPrefix ++ ("arbitrary_iter_facts_" ++ n)).startsWith
-    Core.loopElimPrefix = Bool.true
-  exact String.startsWith_append_of_startsWith _
-    (by rw [String.startsWith_string_iff]; decide)
 
 variable {F : P.Factory} {allowed : P.Factory → Prop} {df : P.Ident → Bool}
 

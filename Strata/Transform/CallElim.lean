@@ -6,7 +6,6 @@
 module
 public import Strata.Pipeline.Messages
 
-public import Strata.Languages.Core.PipelinePhase
 public import Strata.Languages.Core.MarkerLabels
 import Strata.Languages.Core.NameSets
 import Strata.Languages.Core.StatementType
@@ -37,6 +36,26 @@ inductive Stats where
 /-- Label prefix for call-elimination assert statements. -/
 def callElimAssertPrefix : String := callElimPrefix ++ "Assert_"
 
+/-- The phase name the precondition checks call elimination adds are marked with
+    (`MetaData.markGenerated`): its origin map reports them on lines of their own. -/
+@[expose] def generatedMark : String := "callElim"
+
+/-- `c`, marked as a check call elimination generated when it is an assert. -/
+def markGeneratedAssert : Command → Command
+  | .cmd (.assert l e md) => .cmd (.assert l e (md.markGenerated generatedMark))
+  | c => c
+
+/-- The callee instance whose contract replaces a call to `proc` with type arguments `tys`
+    (`callElimCall`): the instance by `tys` when it exists and `tys` are determined (not
+    `Lambda.LTys.undetermined`), else the instance by the substitution `S`. Its body is dropped,
+    since only its signature and contract are read. -/
+@[expose] def calleeInstance (proc : Procedure) (tys : List Expression.Ty) (S : Lambda.Subst) :
+    Procedure :=
+  match Procedure.instantiateTypes { proc with body := .abstract } tys,
+      Lambda.LTys.undetermined tys with
+  | some q, Bool.false => q
+  | _, _ => Procedure.mapTys { proc with body := .abstract } (Lambda.LMonoTy.subst S) []
+
 /--
 The call elimination kernel: replace the call `procName(callArgs)` (with call-site metadata `md`)
 by the callee's contract, as a flat sequence of commands: `init`s for the argument, output and
@@ -65,27 +84,22 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
   if let some msg := callArgsError? procName proc callArgs then
     throw (wellFormedCallsBreach "Call elimination" md msg)
 
-  -- Instantiates the callee's contract at this call's type instance.
+  -- Checks the call's type arguments against its arguments, and gives the type parameters the
+  -- call does not determine fresh opaque types.
   let tySubst ←
     callTypeSubstOrBreach "Call elimination" md callElimTyPrefix taken vt proc callArgs tyArgs
-  let instantiatedTy (ty : Lambda.LMonoTy) : Lambda.LMonoTy := Lambda.LMonoTy.subst tySubst ty
-  let instantiatedExpr (e : Expression.Expr) : Expression.Expr :=
-    Lambda.LExpr.applyTypeSubst e tySubst
+  -- The instance of the callee the call runs when the type arguments determine it, else the
+  -- instance by `tySubst` (`calleeInstance`).
+  let cproc := calleeInstance proc (tyArgs.getD []) tySubst
 
-  -- The callee's signature with type variables instantiated. All later
-  -- reads go through these (keys are unchanged by instantiation), so
-  -- `proc.header.inputs`/`.outputs` appear only here.
-  let instantiatedInputs : @Lambda.LMonoTySignature Unit :=
-    proc.header.inputs.map (fun (id, ty) => (id, instantiatedTy ty))
-  let instantiatedOutputs : @Lambda.LMonoTySignature Unit :=
-    proc.header.outputs.map (fun (id, ty) => (id, instantiatedTy ty))
+  -- The callee's signature, instantiated.
+  let instantiatedInputs : @Lambda.LMonoTySignature Unit := cproc.header.inputs
+  let instantiatedOutputs : @Lambda.LMonoTySignature Unit := cproc.header.outputs
   let args := typedInputExprs instantiatedInputs callArgs
 
   -- Identify output parameters that also appear as input parameters
-  -- and are referenced via "old" in postconditions. (Safe to scan the
-  -- uninstantiated exprs: instantiation rewrites only type annotations —
-  -- `replaceUserProvidedType` — so free term variables are unchanged.)
-  let postExprs := proc.spec.postconditions.values.map Imperative.Check.expr
+  -- and are referenced via "old" in postconditions.
+  let postExprs := cproc.spec.postconditions.values.map Imperative.Check.expr
   let inputNames := instantiatedInputs.keys
   let outputNames := instantiatedOutputs.keys
   -- Inout params referenced via "old" in a postcondition, paired as
@@ -146,15 +160,12 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
       else none
   let oldSubst := createOldVarsSubst oldTrips ++ inputOnlyOldSubst
 
-  -- Instantiate type variables in the postcondition expressions (binder/op/
-  -- fvar annotations) with the same per-call-site substitution used for the
-  -- temp types above, then substitute the "old" actuals. The order matters:
-  -- instantiation must happen first, because `substFvars` splices in caller-side
-  -- expressions (`inputOnlyOldSubst` maps `old param` to the actual argument)
-  -- whose type annotations — e.g. a caller's own type variable that happens
-  -- to share the callee's spelling — must not be renamed.
-  let postconditions : List Expression.Expr := proc.spec.postconditions.values.map
-    (fun c => Lambda.LExpr.substFvars (instantiatedExpr c.expr) oldSubst)
+  -- Substitute the "old" actuals in the instantiated postconditions. Instantiating first
+  -- matters: `substFvars` splices in caller-side expressions (`inputOnlyOldSubst` maps
+  -- `old param` to the actual argument) whose type annotations — e.g. a caller's own type
+  -- variable that happens to share the callee's spelling — must not be renamed.
+  let postconditions : List Expression.Expr := cproc.spec.postconditions.values.map
+    (fun c => Lambda.LExpr.substFvars c.expr oldSubst)
 
   -- generate havoc for output variables
   let havocs := createHavocCmds lhs md
@@ -166,18 +177,12 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
                 := (ListMap.keys instantiatedOutputs).zip $
                     createTypedFvars (outTrips.map fun ((_, ty), x) => (x, ty))
 
-  -- construct assumes and asserts in place of pre/post conditions.
-  -- Instantiate type variables in the precondition expressions with the same
-  -- per-call-site substitution (no-op for monomorphic callees).
-  let instantiatedPreconditions : ListMap CoreLabel Procedure.Check :=
-    proc.spec.preconditions.map
-      (fun (l, check) => (l, { check with expr := instantiatedExpr check.expr }))
   -- The preconditions as the call semantics emits them (`Imperative.Calls.preconditionEvents`),
   -- clause by clause: a non-free one is asserted, then assumed; the assumption's label is the
   -- assertion's with `callElimPrePrefix`, so it draws no generated name of its own, and it stands
   -- for that assertion (`MetaData.withAssumedChecks`). A free one, trusted at every call, is
   -- only assumed.
-  let asserts ← instantiatedPreconditions.toList.flatMapM fun (l, check) => do
+  let asserts ← cproc.spec.preconditions.toList.flatMapM fun (l, check) => do
     if check.attr == .Free then
       let newLabel ← genIdent l (fun s => s!"{callElimPrePrefix}{s}")
       pure [.cmd (.assume newLabel.toPretty
@@ -187,7 +192,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
           callElimAssertPrefix).flatMap fun c =>
         match c with
         | .cmd (.assert l e amd) =>
-          [c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
+          [markGeneratedAssert c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
             e (amd.withAssumedChecks [Imperative.AssumedCheck.of l amd]))]
         | _ => [c]
   -- For postconditions, filter out input substitutions for inout params
@@ -195,7 +200,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
   let arg_subst_filtered := arg_subst.filter fun (id, _) =>
     !(ListMap.keys instantiatedOutputs).contains id
   let assumes ← createAssumeCmds
-                  (Procedure.Spec.updateCheckExprs postconditions proc.spec.postconditions)
+                  (Procedure.Spec.updateCheckExprs postconditions cproc.spec.postconditions)
                   (ret_subst ++ arg_subst_filtered)
                   md
                   (if proc.body.isOpaque then callElimPostPrefix else callElimAssumePrefix)
@@ -262,73 +267,6 @@ def callElim' (p : Program) (avoid : Bool := true) : CoreTransformM (Bool × Pro
       (cfgCmd := some (callElimCommand taken takenVars)))
 
 end CallElim
-
-/-- Call-elimination pipeline phase: the transform replaces procedure calls
-    with assert/havoc/assume sequences, in structured bodies and in CFG blocks. If the
-    obligation's path includes labels from call elimination, the callee body was replaced by
-    its contract, which is an over-approximation. A call to an opaque procedure (`Body.isOpaque`)
-    is not: its contract is its call semantics, so its postcondition assumptions carry
-    `callElimPostPrefix`, which is not a marker. A marker of a havoc (`callElimHavocPrefix`) has
-    the condition `true`, so where `--vcgen wp` keeps it under its reach condition
-    (`markerGuards`), a counterexample that falsifies that condition does not pass the call; a
-    postcondition assumption is a marker on every path that keeps it. The `init`s that replace a
-    call in a CFG block on a cycle are rejected by `CFG.typeCheck` (`checkNoLoopInits`) if the
-    body is checked again. It claims the prefixes of its names (`Transform.withClaimedPrefixes`):
-    only when the program may use them do its temporaries avoid the program's variable names
-    and its opaque types the program's type names. It records `callElimPrefix` only when it
-    eliminated a call, and `callElimTyPrefix` only when it declared an opaque type, so that
-    running it again on its output does not find its own prefixes recorded and warn. A program
-    with a label that has the prefix of a marker, or of a precondition assumption
-    (`callElimPrePrefix`), is rejected in any case. -/
-def callElimPipelinePhase : PipelinePhase where
-  maintainsIdentPrefixes := true
-  transform p :=
-    Transform.withClaimedPrefixes "callElim" [CallElim.callElimTyPrefix, CallElim.callElimPrefix]
-      p
-      (fun free => do
-        rejectMarkerLabels "call elimination" CallElim.callElimAssumePrefix p
-        rejectMarkerLabels "call elimination" CallElim.callElimHavocPrefix p
-        rejectMarkerLabels "call elimination" CallElim.callElimPrePrefix p
-          (what := "precondition assumptions")
-        CallElim.callElim' p (avoid := !free))
-      (recorded := fun changed out =>
-        (if changed then [CallElim.callElimPrefix] else []) ++
-        (if Transform.declaresWithPrefix out CallElim.callElimTyPrefix then
-          [CallElim.callElimTyPrefix] else []))
-  phase.name := "callElim"
-  phase.validationPrefixes := [CallElim.callElimAssumePrefix]
-  -- A call to a callee without postconditions becomes a bare `havoc` of its outputs.
-  phase.leavesUnmarkedAbstractions := true
-  phase.getValidation obligation :=
-    markerValidation obligation [CallElim.callElimAssumePrefix, CallElim.callElimHavocPrefix]
-      (guarded := [CallElim.callElimHavocPrefix])
-  phase.getAssertDescription label :=
-    if label.startsWith CallElim.callElimAssertPrefix then
-      let stripped := label.drop CallElim.callElimAssertPrefix.length |>.toString
-      let parts := stripped.splitOn "_"
-      let originalLabel := if parts.length > 1 then
-        "_".intercalate (parts.dropLast)
-      else stripped
-      if originalLabel == "requires" || originalLabel.startsWith "requires_" then
-        some "precondition"
-      else
-        some s!"precondition '{originalLabel}'"
-    else none
-  -- Two facts are unclaimed. `staticSingleAssignment`, because the replacement
-  -- havocs the call's outputs. `noBetaRedexes`, because instantiating the
-  -- callee's contract can leave an application of an abstraction behind when a
-  -- function-typed formal is given one.
-  -- `wellFormedCalls`, because the replacement pairs each argument with the
-  -- callee's parameter at its position.
-  -- `typeAnnotated` is required and preserved: the replacement uses the annotated variables and
-  -- argument expressions of the call.
-  requires := factSet![.wellFormedCalls, .typeAnnotated]
-  establishes := factSet![.noCalls]
-  -- `wellFormedCalls` holds of the output, which has no calls.
-  preserves := factSet![.wellFormedCalls, .noCFGBodies, .noLoops, .noLoopInvariants,
-                      .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
-                         .noPolymorphicProcedures,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles]
 
 end Core
 

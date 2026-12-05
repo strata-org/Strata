@@ -5,6 +5,7 @@
 -/
 module
 public import Strata.DL.Lambda.OperationalSemantics
+public import Strata.DL.Lambda.LExprCtorsInProps
 import all Strata.DL.Lambda.OperationalSemantics
 
 import all Strata.DL.Lambda.LExprWFProps
@@ -2392,6 +2393,14 @@ private theorem callOfLFunc_args_sat {P : LExpr T.mono → Prop}
   unfold getLFuncCall at hg
   rw [hg] at hargs
   exact hargs
+
+/-- The arguments of a call `ctorsIn` in `G` (`LExpr.CtorsIn`) are `ctorsIn` in `G`: they are
+    subterms of it. -/
+theorem LExpr.CtorsIn.callOfLFunc_args {G : @Factory T} {F : @Factory T}
+    {e callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+    (hc : F.callOfLFunc e = some (callee, args, fn)) (he : e.CtorsIn G) :
+    ∀ a ∈ args, a.CtorsIn G :=
+  callOfLFunc_args_sat (fun h => LExpr.ctorsIn_app.1 h) hc he
 
 /-- The arguments of a call are subterms of it, so they have no free variable it has not. -/
 private theorem callOfLFunc_args_namesIn {S : T.Identifier → Prop} {F : @Factory T}

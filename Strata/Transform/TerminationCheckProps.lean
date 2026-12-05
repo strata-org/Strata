@@ -38,8 +38,8 @@ private def TermCheck.FromInput (decls : List Decl) : Decl → Prop
 
 /-- A rank declaration `mkAdtRankDecls` makes is a function without preconditions. -/
 private theorem mkAdtRankDecls_func (a : String) (tf : @Lambda.TypeFactory Unit)
-    (md : Imperative.MetaData Expression) :
-    ∀ x ∈ (TermCheck.mkAdtRankDecls a tf md).namedDecls,
+    (md : Imperative.MetaData Expression) (rankName : String → String) :
+    ∀ x ∈ (TermCheck.mkAdtRankDecls a tf md rankName).namedDecls,
       ∃ f, x.2 = Decl.func f md ∧ f.preconditions = [] := by
   unfold TermCheck.mkAdtRankDecls
   split
@@ -95,6 +95,7 @@ private theorem termCheckDecls_post (taken : Std.HashSet String) (decls : List D
       out.filter Decl.isProc = decls.filter Decl.isProc ∧
       ∀ d ∈ out, TermCheck.FromInput decls d := by
   unfold TermCheck.termCheckDecls
+  refine Post.bind (Post.true _) fun _ _ => ?_
   refine Post.bind (Q₁ := fun (b : Array Decl × Bool × List Decl × @Lambda.TypeFactory Unit ×
       Std.HashSet String × Std.HashSet String) =>
       b.1.toList.filter Decl.isProc = decls.filter Decl.isProc ∧
@@ -146,16 +147,16 @@ private theorem termCheckDecls_post (taken : Std.HashSet String) (decls : List D
             split at hx
             · cases hx
             · cases hx
-              obtain ⟨a, rfl⟩ := List.foldl_snd_forall
-                (P := fun r => ∃ a, r = TermCheck.mkAdtRankDecls a tf' md) _
+              obtain ⟨a, rn, rfl⟩ := List.foldl_snd_forall
+                (P := fun r => ∃ a rn, r = TermCheck.mkAdtRankDecls a tf' md rn) _
                 (fun x n hx r hr => by
                   split at hr
                   · exact hx r hr
                   · rcases List.mem_cons.mp hr with rfl | hr
-                    · exact ⟨n, rfl⟩
+                    · exact ⟨n, _, rfl⟩
                     · exact hx r hr)
                 _ _ (by simp) r (List.mem_reverse.mp hr)
-              exact mkAdtRankDecls_func a tf' md y hy
+              exact mkAdtRankDecls_func a tf' md rn y hy
           · intro f hf
             simp only [List.mem_map] at hf
             obtain ⟨⟨g, l⟩, hmem, rfl⟩ := hf

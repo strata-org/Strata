@@ -1082,14 +1082,14 @@ private def rewriteFunctionBody (model : SemanticModel)
       | .error diag => (proc, [], [diag])
   | _ => (proc, [], [])
 
-private def specExitMsg : String :=
-  "an `exit` or `return` inside a loop invariant or decreases clause is not YET supported"
+private def specExitMsg (what : String) : String :=
+  s!"an `exit` or `return` inside {what} is not YET supported"
 
-private def specBareDeclMsg : String :=
-  "local variables must have initializers in loop invariants and decreases clauses"
+private def specBareDeclMsg (what : String) : String :=
+  s!"local variables must have initializers in {what}"
 
-private def specValueMsg : String :=
-  "a loop invariant or decreases clause must end with an expression"
+private def specValueMsg (what : String) : String :=
+  s!"{what} must end with an expression"
 
 private def isValueStmt (s : StmtExprMd) : Bool :=
   match s.val with
@@ -1097,12 +1097,12 @@ private def isValueStmt (s : StmtExprMd) : Bool :=
   | .Block .. => false
   | _ => true
 
-private def functionalizeSpec (model : SemanticModel) (spec : StmtExprMd)
-    : Except Message StmtExprMd := do
+public def functionalizeSpec (model : SemanticModel) (spec : StmtExprMd)
+    (what : String := "a loop invariant or decreases clause") : Except Message StmtExprMd := do
   if leavesBlockValueOf spec then
-    throw (diagnosticFromSource spec.source specExitMsg .userError)
+    throw (diagnosticFromSource spec.source (specExitMsg what) .userError)
   if !(bareDecls spec).isEmpty then
-    throw (diagnosticFromSource spec.source specBareDeclMsg .userError)
+    throw (diagnosticFromSource spec.source (specBareDeclMsg what) .userError)
   let declared := declaredLocalUids spec
   let outer := ((assignedLocals spec).filterMap (·.uniqueId)).filter (!declared.contains ·)
   let body := alphaConvertLocals spec
@@ -1113,10 +1113,10 @@ private def functionalizeSpec (model : SemanticModel) (spec : StmtExprMd)
   match hoisted.getLast? with
   | some tail =>
     if !isValueStmt tail then
-      throw (diagnosticFromSource spec.source specValueMsg .userError)
+      throw (diagnosticFromSource spec.source (specValueMsg what) .userError)
     let result ← functionalizeStmts model outer tail [] hoisted.dropLast tail
     pure ⟨(stripLocalUids result).val, spec.source⟩
-  | none => throw (diagnosticFromSource spec.source specValueMsg .userError)
+  | none => throw (diagnosticFromSource spec.source (specValueMsg what) .userError)
 
 private def functionalizeLoopSpecs (model : SemanticModel) (body : StmtExprMd)
     : StmtExprMd × List Message :=

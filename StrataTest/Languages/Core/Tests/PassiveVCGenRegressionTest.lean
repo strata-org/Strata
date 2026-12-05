@@ -302,11 +302,7 @@ cfg entry {
 
 /--
 info:
-Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -909,11 +905,8 @@ cfg entry {
 #end
 
 /--
-info: Obligation: insertLoopInvAssert_entry_invariant_loop_0_0
-Property: assert
-Result: ✅ pass
-
-Obligation: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0
+info:
+Obligation: insertLoopInvAssert_invariant_loop_0_0
 Property: assert
 Result: ✅ pass
 
@@ -1548,8 +1541,9 @@ eq: can be true and is reachable from declaration entry
 
 The passive VC phase records, at each check, the incarnation each variable is at
 (`PassiveVCGen.varAtPrefix`), and a counterexample gives each variable the value of
-that incarnation: the variables' values at the failing check, not the incarnations.
-Here, at `r_small`, after the loop ran `n` times. -/
+that incarnation: the variables' values at the failing check. The model's other
+incarnations (values a variable held earlier, such as `r@5`) follow under their own
+names. Here, at `r_small`, after the loop ran `n` times. -/
 
 def namedCex :=
 #strata
@@ -1565,8 +1559,8 @@ cfg entry {
 #end
 
 /--
-info: r_small: fail (n, 3) (r, 3) (s, 0) 
-r_small: fail (n, 3) (r, 3) (s, 0)
+info: r_small: fail (n, 3) (r, 3) (s, 0) (r@5, 0) 
+r_small: fail (n, 3) (r, 3) (s, 0) (r@5, 0)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1577,8 +1571,9 @@ r_small: fail (n, 3) (r, 3) (s, 0)
         {Std.format v.lexprModel}"
 
 -- A partial counterexample's missing variables are named as its model is: by the program's
--- variable whose incarnation at the check is missing (`x@3` is `x`'s; `z` is no variable's).
-/-- info: [x] -/
+-- variable whose incarnation at the check is missing (`x@3` is `x`'s), then the missing names
+-- that are no variable's incarnation at the check, as they are (`z`).
+/-- info: [x, z] -/
 #guard_msgs in
 #eval
   let pfx := Imperative.PassiveVCGen.varAtPrefix
@@ -1687,9 +1682,11 @@ cfg entry {
 private def sourceOf (r : Core.VCResult) : String :=
   (_root_.Core.PassiveVC.sourceProcOf r.obligation.metadata).getD "?"
 
+-- A reported line is named by the written check, which records no source procedure, so
+-- `sourceOf` reads `?`; one `post` fails and the other is not confirmed.
 /--
-info: [(Q, fail), (P, other)]
-[(Q, fail), (P, other)]
+info: [(?, fail), (?, other)]
+[(?, fail), (?, other)]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1770,7 +1767,8 @@ reached: always true if reached
 `tp` fails on every run, after the loop has run `n == 3` times and made `t == 6`. The
 cut leaves `t` unconstrained after the loop, so the solver's model may give it any
 value; the replay that confirms the failure runs the loop, and the counterexample
-shows its values at the check. -/
+shows its values at the check, then the earlier incarnations it gives (`r@4`, `t@5`, the
+values before the loop). -/
 
 def runValues :=
 #strata
@@ -1786,8 +1784,8 @@ cfg entry {
 #end
 
 /--
-info: tp: fail (n, 3) (r, 3) (t, 6) 
-tp: fail (n, 3) (r, 3) (t, 6)
+info: tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0) 
+tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1801,8 +1799,8 @@ tp: fail (n, 3) (r, 3) (t, 6)
 whose reading of the counterexample the replay's refined model is read with again. -/
 
 /--
-info: tp: fail (n, 3) (r, 3) (t, 6) 
-tp: fail (n, 3) (r, 3) (t, 6)
+info: tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0) 
+tp: fail (n, 3) (r, 3) (t, 6) (r@4, 0) (t@5, 0)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -2446,8 +2444,12 @@ cfg entry {
 };
 #end
 
-/-- info: [(P, other), (Q, fail)]
-[(P, other), (Q, fail)] -/
+-- A reported line is named by the written check, which records no source procedure, so
+-- `sourceOf` reads `?`; one `post` fails and the other is not confirmed.
+/--
+info: [(?, fail), (?, other)]
+[(?, fail), (?, other)]
+-/
 #guard_msgs in
 #eval show IO Unit from do
   let p := (TransM.run Inhabited.default (translateProgram calleeSameLabel.program)).fst
@@ -2534,6 +2536,45 @@ info: [(a, fail)]
       (options := { Core.VerifyOptions.quiet with vcgen := m })
     IO.println ((r.toList.filter (·.obligation.label.startsWith "$__callElimAssert_a")).map
       fun r => ("a", if r.isSuccess then "pass" else if r.isFailure then "fail" else "other"))
+
+/-! ## A renamed local does not take the name of a snapshot
+
+The phase renames apart the declarations of one name in sibling blocks: the second
+`old y` below becomes `old y$u`. That is also the name of the snapshot of the in-out
+parameter `y$u`, which `old(y$u)` in the postcondition reads, so the renamed local must
+take another name. The names have spaces, which the parser rejects, so the procedure is
+built as an AST. Each block sets `y$u` to an arbitrary value, so `post` fails; were the
+renamed local read as the snapshot, `post` would hold. -/
+
+private def snapInt (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+
+/-- `{ var old y : int; y$u := old y; }` under the label `l`. -/
+private def snapshotBlock (l : String) : Core.Statement :=
+  .block l [Core.Statement.init ⟨"old y", ()⟩ (.forAll [] .int) .nondet .empty,
+    Core.Statement.set ⟨"y$u", ()⟩ (snapInt "old y") .empty] .empty
+
+/-- `procedure P(inout y$u : int) spec { ensures [post]: old(y$u) == y$u; }` with two
+    `snapshotBlock`s as its body. -/
+private def snapshotProg : Core.Program := { decls := [
+  .proc { header := { name := "P", typeArgs := [], inputs := [("y$u", .int)],
+                      outputs := [("y$u", .int)] },
+          spec := { preconditions := [], postconditions := [("post",
+            { expr := .eq Core.coreLoc (snapInt "old y$u") (snapInt "y$u"), md := .empty })] },
+          body := .structured [snapshotBlock "b1", snapshotBlock "b2"] false }
+    .empty] }
+
+/--
+info: [(post, fail)]
+[(post, fail)]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for m in [Core.VCGenMode.usp, .uwp] do
+    match ← (Strata.Core.verifyProgram snapshotProg
+        { Core.VerifyOptions.quiet with vcgen := m }).toBaseIO with
+    | .error e => IO.println s!"error: {e}"
+    | .ok r => IO.println (r.toList.map fun r => (r.obligation.label,
+        if r.isSuccess then "pass" else if r.isFailure then "fail" else "other"))
 
 end Strata.Test.PassiveVCGenRegression
 

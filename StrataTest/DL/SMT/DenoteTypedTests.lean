@@ -16,7 +16,8 @@ import all Strata.DL.SMT.Op
 `TypedContext → Term → Except String TermType`; the `#guard`s compare `.toOption`
 against `some`/`none` to stay robust against the exact error strings.
 
-Every branch of `Term.typeCheck` gets at least one positive and one negative case;
+Every branch of `Term.typeCheck` gets at least one positive and one negative case (the datatype
+operators included);
 the helpers `typeCheckArgs` (UF / `distinct`), `typeCheckAll` / `wfTriggers`
 (quantifier triggers), and `WFSort` / `isBase` are exercised transitively.
 -/
@@ -248,6 +249,44 @@ private def ctxNA : TypedContext := { uss := [], ufs := [], Γ := [nestedArr, aA
 #guard (Term.typeCheck emptyCtx
   (.quant .all [xInt] []
     (.quant .exist [yInt] [] (.app .lt [.var xInt, .var yInt] .bool)))).toOption == some .bool
+
+/-! ### Datatypes
+
+The parametric datatype `MyList a := Nil | Cons (MyList..hd : a) (MyList..tl : MyList a)`, used at
+`Int`, and a context with a variable `xs : MyList Int`. A datatype's sort is well formed when the
+sort context lists it, as `SMTQuery.WF` lists the datatypes' sorts. -/
+
+/-- The sort `MyList Int`. -/
+private def myListInt : TermType := .constr "MyList" [.int]
+
+/-- The datatypes: `MyList` with its type parameter `a`. -/
+private def myListDts : DatatypeCtx :=
+  [[("MyList", ["a"], [⟨"Nil", []⟩,
+    ⟨"Cons", [("MyList..hd", .constr "a" []),
+      ("MyList..tl", .constr "MyList" [.constr "a" []])]⟩])]]
+
+/-- A variable `xs : MyList Int`. -/
+private def xsList : TermVar := { id := "xs", ty := myListInt }
+
+/-- Context with the datatype, its sort, and `xs`. -/
+private def ctxDt : TypedContext :=
+  { uss := [{ name := "MyList", arity := 1 }], ufs := [], Γ := [xsList], dts := myListDts }
+
+-- A constructor's arguments have the sorts of its fields at the instance of its result sort.
+#guard (Term.typeCheck ctxDt (.app (.datatype_op .constructor "Cons")
+  [.prim (.int 1), .var xsList] myListInt)).toOption == some myListInt
+#guard (Term.typeCheck ctxDt (.app (.datatype_op .constructor "Cons")
+  [.prim (.bool true), .var xsList] myListInt)).toOption == none
+-- A tester takes a value of the datatype and gives `Bool`.
+#guard (Term.typeCheck ctxDt (.app (.datatype_op .tester "Cons") [.var xsList] .bool)).toOption ==
+  some .bool
+#guard (Term.typeCheck ctxDt (.app (.datatype_op .tester "Cons") [.prim (.int 1)]
+  .bool)).toOption == none
+-- A selector gives its field's sort at the instance of its operand.
+#guard (Term.typeCheck ctxDt (.app (.datatype_op .selector "MyList..hd") [.var xsList]
+  .int)).toOption == some .int
+#guard (Term.typeCheck ctxDt (.app (.datatype_op .selector "MyList..hd") [.var xsList]
+  .bool)).toOption == none
 
 /-! ### Unsupported operators (catch-all) -/
 

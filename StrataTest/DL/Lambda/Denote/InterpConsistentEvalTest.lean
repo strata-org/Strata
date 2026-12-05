@@ -54,9 +54,10 @@ private theorem idOpInterp_apply (tcInterp : TyConstrInterp) [TyConstrInterp.All
   rfl
 
 -- The key test: InterpConsistentEval holds for the polymorphic id function
-noncomputable example (tcInterp : TyConstrInterp) [TyConstrInterp.AllInhabited tcInterp] :
-    LFunc.InterpConsistentEval tcInterp (idOpInterp tcInterp) idFunc idCeval := by
-  intro vt fvarVal md tySubst argExprs resultExpr _ _ heval _ _ _
+noncomputable example (tcInterp : TyConstrInterp) [TyConstrInterp.AllInhabited tcInterp]
+    (F : Factory TP) :
+    LFunc.InterpConsistentEval tcInterp (idOpInterp tcInterp) F idFunc idCeval := by
+  intro vt fvarVal md tySubst argExprs resultExpr _ _ heval _ _ _ _ _
   -- Normalize the types manually
   change ∀ (h_args : List.Rel₂ (LExpr.HasTypeA []) argExprs [LMonoTy.subst tySubst (.ftvar "a")])
     (h_result : LExpr.HasTypeA [] resultExpr (LMonoTy.subst tySubst (.ftvar "a"))), _

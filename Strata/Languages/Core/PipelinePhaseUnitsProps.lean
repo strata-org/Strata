@@ -24,6 +24,8 @@ import Strata.Languages.Core.NameSetsProps
 import all Strata.Transform.FilterProcedures
 import all Strata.Transform.CoreTransform
 import all Strata.Transform.CallElim
+public import Strata.Transform.CallElimPhase
+import all Strata.Transform.CallElimPhase
 public import Strata.Transform.CFGLoopElim
 import all Strata.Transform.CFGLoopElim
 public import Strata.Transform.SeqTotalize
@@ -420,7 +422,7 @@ private theorem termCheckPhase_filter {p p' : Program} (hp : termCheckPipelinePh
   exact hp.of_post (Q := fun q => q.decls.filter (Decl.isProcNamed n) = _) fun _ ⟨_, _⟩ _ hr => by
     simp only [termCheckPipelinePhase] at hr
     obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-    obtain ⟨_, _, _, _, ht', rfl⟩ := Transform.withClaimedPrefixes_run ht
+    obtain ⟨_, _, _, _, ht', -, rfl⟩ := Transform.withClaimedPrefixes_run ht
     have h := termCheck_filter (n := n) p _ _ _ ht'
     exact h
 
@@ -496,7 +498,7 @@ private theorem nondetElimPhase_decls {p p' : Program}
       Decl.unitNamed n d' = (Decl.unitNamed n d).map (Block.nondetElim · start))
       p.decls q.decls) fun _ ⟨_, _⟩ _ hr => by
     simp only [NondetElim.nondetElimPipelinePhase, modelPreservingPipelinePhase] at hr
-    obtain ⟨_, _, _, _, ht, rfl⟩ := Transform.withClaimedPrefixes_run hr
+    obtain ⟨_, _, _, _, ht, -, rfl⟩ := Transform.withClaimedPrefixes_run hr
     have h := nondetElim_decls_ok p _ _ _ _ ht
     exact ⟨_, by split <;> simp, h⟩
 
@@ -759,7 +761,7 @@ private theorem callElimPhase_names {p p' : Program} (hp : callElimPipelinePhase
       | .proc q _ => some q.header.name.1 | _ => none))
     (fun _ ⟨_, _⟩ _ hr => by
       simp only [callElimPipelinePhase] at hr
-      obtain ⟨_, free, _, _, ht, rfl⟩ := Transform.withClaimedPrefixes_run hr
+      obtain ⟨_, free, _, _, ht, -, rfl⟩ := Transform.withClaimedPrefixes_run hr
       have h := (Post.bind (Post.true _) fun _ _ => .bind (Post.true _) fun _ _ =>
         .bind (Post.true _) fun _ _ => hok (!free)) _ _ _ ht
       exact h)
@@ -819,7 +821,7 @@ theorem precondElimPhase_procNamesUnique {mode : ContractWFMode} {p p' : Program
   hp.of_post (Q := Program.ProcNamesUnique) fun _ ⟨_, _⟩ _ hr => by
     simp only [precondElimPipelinePhase, modelPreservingPipelinePhase] at hr
     obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-    obtain ⟨_, _, _, _, ht', rfl⟩ := Transform.withClaimedPrefixes_run ht
+    obtain ⟨_, _, _, _, ht', -, rfl⟩ := Transform.withClaimedPrefixes_run ht
     simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure, StateT.bind,
       ExceptT.bindCont, get, getThe, MonadStateOf.get, StateT.get, ExceptT.lift, liftM,
       monadLift, MonadLift.monadLift, Functor.map, StateT.map] at ht'

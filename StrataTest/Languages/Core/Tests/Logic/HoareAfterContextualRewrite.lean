@@ -207,7 +207,7 @@ public theorem intGtOp_consistent : Lambda.OpsConsistentR Core.Factory Core.intG
 
 /-- `int.gt(x, 0)` is an expression the walk may read. -/
 private theorem gt0_ok : WalkExprOk Core.Factory (gt0 xId) :=
-  ⟨.app (.app intGtOp_consistent .fvar) .const, by decide⟩
+  ⟨.app (.app intGtOp_consistent .fvar) (.const rfl), by decide⟩
 
 /-- **The body of `Test` is one the theorems cover**: its expressions are well formed and it
     makes no call. -/

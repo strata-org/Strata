@@ -22,6 +22,8 @@ import Strata.DL.Util.SmtStrProps
 
 /- Utilities -/
 import Strata.Util.NameProofs
+import Strata.Util.ArrayProps
+import Strata.Util.HashMapProps
 import Strata.Util.OrderedSetProps
 import Strata.Util.RealProps
 import Strata.Util.PCM
@@ -47,12 +49,16 @@ import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.StatementSemantics
 import Strata.Languages.Core.SarifOutput
+import Strata.Languages.Core.ToExpr
 import Strata.Languages.Core.WFProps
 import Strata.DL.Imperative.StmtExtendCallBridge
 import Strata.Languages.Core.StmtExtendCallBridgeProps
 /- Code Transforms -/
-import Strata.Transform.CallElimCorrect
 import Strata.Transform.CFGLoopElimProps
+import Strata.Transform.CFGLoopElimCorrect
+import Strata.Transform.CallElimProps
+import Strata.Transform.CallElimCorrect
+import Strata.Transform.CallElimPhase
 import Strata.Transform.CommonSubexprElimCorrect
 import Strata.Transform.CommonSubexprElimProps
 import Strata.Transform.PrecondElimProps
@@ -144,6 +150,11 @@ import Strata.Languages.Core.SeparationSpecProps
 import Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import Strata.Languages.Core.Logic.InterpreterHoareRelation
+import Strata.Languages.Core.Logic.HoareWP
+import Strata.Languages.Core.Logic.HoareWPProps
+import Strata.Languages.Core.Logic.ContractAfterTransforms
+import Strata.Languages.Core.Logic.ContractAfterTransformsProps
+import Strata.Languages.Core.Logic.HoareWPTactic
 
 /- Strata Languages — additional -/
 import Strata.Languages.Cortex
@@ -470,6 +481,9 @@ import Strata.Languages.Core.Typing.Props.TypingSpecProps
 import Strata.Languages.Core.Typing.Props.WrittenTyVarScopeProps
 import Strata.Languages.Core.Typing.Preservation.SmallStep
 import Strata.Languages.Core.Typing.Preservation.CFGSmallStep
+import Strata.Languages.Core.Typing.Preservation.CFGProgress
+import Strata.Languages.Core.Typing.Preservation.ProgressForever
+import Strata.Languages.Core.Typing.TypeCheckProgress
 import Strata.Languages.Core.Typing.Preservation.Progress
 import Strata.Languages.Core.Typing.Soundness
 import Strata.Util.Random

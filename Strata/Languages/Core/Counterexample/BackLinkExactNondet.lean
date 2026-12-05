@@ -182,7 +182,7 @@ private theorem evalBounded_fvar {k : Nat} (hk : 1 ≤ k) {F : Lambda.Factory Co
     simp only [Lambda.LExpr.eval, Lambda.LExpr.isValue, hn, Lambda.LExpr.evalCore, hg,
       Lambda.LExpr.replaceMetadata1]
     split <;> simp_all [Lambda.LExpr.boolConst]
-  · exact ⟨typeCheckWith_const (hc := rfl) .., evalOpsChecked_fvar hg rfl⟩
+  · exact ⟨typeCheckWith_const (hc := rfl) (hg := rfl) .., evalOpsChecked_fvar hg rfl⟩
 
 /-! ## Related frames -/
 

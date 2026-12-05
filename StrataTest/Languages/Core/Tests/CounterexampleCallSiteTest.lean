@@ -13,8 +13,8 @@ import StrataDDM.Integration.Lean.HashCommands
 `f` calls `g(x); g(1 - x)`, and `g` requires its argument to be positive, so the first call
 fails for `x ≤ 0` and the second for `x ≥ 1`: no input fails both. The counterexample of each
 call's precondition check must replay, in the source program, to a failure of that call's
-precondition: the event carrying the check's label `gpre` and the obligation's metadata, which
-names the call site. A counterexample of one call does not fail the other, so a claim aimed at
+precondition: the event carrying the check's label `gpre` and the obligation's metadata (less the
+mark of a generated check), which names the call site. A counterexample of one call does not fail the other, so a claim aimed at
 the wrong call site would not replay.
 -/
 
@@ -49,7 +49,10 @@ private def attribution (pgm : StrataDDM.Program) (vcgen : VCGenMode) : IO Unit 
       | .reconstructed o =>
         match o.claim with
         | some (c, fuel) =>
-          let t : Imperative.AssertId Expression := { label := "gpre", md := r.obligation.metadata }
+          -- The source program's call carries the obligation's metadata without the mark call
+          -- elimination adds to the checks it generates (`MetaData.markGenerated`).
+          let md := r.obligation.metadata.eraseAllElems Imperative.MetaData.generatedByField
+          let t : Imperative.AssertId Expression := { label := "gpre", md }
           let ok := match replayWithM c t fuel p.findProcByString? with
             | .genuine => true
             | _ => false

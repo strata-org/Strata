@@ -54,8 +54,10 @@ own solution (`Statement.typeCheckCmd_sound`).
 Key theorems: `Statement.typeCheckCmd_sound_absorbing` and `Statement.typeCheckCmd_sound` (input
 soundness), `TypeSpec.CmdExtHasType.deskolemize` (typing survives deskolemization),
 `Statement.typeCheckCmd_absorbs` and `Statement.typeCheckCmd_preserves_TEnvWF` (what a checked
-command does to the environment) and `Statement.typeCheckCmd_varsAvoid` (the environment keeps
-avoiding the type parameters). -/
+command does to the environment), `Statement.typeCheckCmd_varsAvoid` (the environment keeps
+avoiding the type parameters) and `Statement.typeCheckCmd_storedTysKnown` (a checked command
+stores only registered types, `CmdStoredTysKnown`, once a substitution with a registered range is
+applied). -/
 
 public section
 
@@ -126,18 +128,93 @@ theorem CmdType.isBoolType_inv
   · exact hm
   · exact absurd h (by simp [CmdType.isBoolType, hm])
 
-/-- If a substituted declaration uses only registered types, so does its substituted type. -/
+/-- An expression whose every type annotation is registered has registered binder annotations. -/
+theorem binderAnnotsKnown_of_allExprTys (C : LContext CoreLParams) (e : Expression.Expr)
+    (h : allExprTys (fun m => LMonoTy.knownInstance m C.knownTypes) e = true) :
+    BinderAnnotsKnown C e :=
+  Lambda.allUserProvidedTypes_binderAnnotations e
+    ((allExprTys_eq_allUserProvidedTypes _ e).symm.trans h)
+
+/-- The types a command stores are registered: the declared type of an `init`, the type
+    arguments of a call, and the binder annotations of every expression the command reads. -/
+@[expose] def CmdStoredTysKnown (C : LContext CoreLParams) : Command → Prop
+  | .cmd c =>
+    (∀ x ty e md, c = .init x ty e md →
+      LMonoTy.knownInstance ty.toMonoTypeUnsafe C.knownTypes = true) ∧
+    ∀ e ∈ Imperative.Cmd.readExprs c, BinderAnnotsKnown C e
+  | .call _ tyArgs args _ =>
+    (∀ tys, tyArgs = some tys → ∀ ty ∈ tys,
+      LMonoTy.knownInstance ty.toMonoTypeUnsafe C.knownTypes = true) ∧
+    ∀ e ∈ CallArg.getInputExprs args, BinderAnnotsKnown C e
+
+/-- A command whose every type annotation is registered stores only registered types. -/
+theorem cmdStoredTysKnown_of_allCmdTys (C : LContext CoreLParams) (c : Command)
+    (h : allCmdTys (fun m => LMonoTy.knownInstance m C.knownTypes) c = true) :
+    CmdStoredTysKnown C c := by
+  cases c with
+  | cmd cc =>
+    refine ⟨fun x ty e md hc => ?_, fun e he => binderAnnotsKnown_of_allExprTys C e ?_⟩
+    · subst hc
+      cases ty
+      simp only [allCmdTys, allLTyTys, Bool.and_eq_true] at h
+      exact h.1
+    · cases cc with
+      | init x ty e0 md =>
+        cases e0 with
+        | det e' =>
+          simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton] at he
+          subst he
+          simp only [allCmdTys, allExprOrNondetTys, Bool.and_eq_true] at h
+          exact h.2
+        | nondet =>
+          simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at he
+      | set x e0 md =>
+        cases e0 with
+        | det e' =>
+          simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton] at he
+          subst he
+          simpa only [allCmdTys, allExprOrNondetTys] using h
+        | nondet =>
+          simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at he
+      | assert l e0 md | assume l e0 md | cover l e0 md =>
+        simp only [Imperative.Cmd.readExprs, List.mem_singleton] at he
+        subst he
+        simpa only [allCmdTys] using h
+  | call nm tyArgs args md =>
+    simp only [allCmdTys, Bool.and_eq_true, List.all_eq_true] at h
+    refine ⟨fun tys htys ty hty => ?_, ?_⟩
+    · subst htys
+      simp only [Option.all_some, List.all_eq_true] at h
+      have hty' := h.1 ty hty
+      cases ty
+      exact hty'
+    intro e he
+    simp only [CallArg.getInputExprs, Calls.getInputExprs, List.mem_filterMap] at he
+    obtain ⟨a, ha, hae⟩ := he
+    have hall := h.2 a ha
+    cases a with
+    | inArg e0 =>
+      simp only [Option.some.injEq] at hae
+      subst hae
+      exact binderAnnotsKnown_of_allExprTys C _ hall
+    | inoutArg id =>
+      simp only [Option.some.injEq] at hae
+      subst hae
+      intro t ht
+      have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.fvar Core.coreLoc id none := rfl
+      rw [hfvar] at ht
+      simp only [LExpr.binderAnnotations, List.not_mem_nil] at ht
+    | outArg id => simp only [reduceCtorEq] at hae
+
+/-- If a substituted declaration stores only registered types, its type is registered. -/
 theorem knownInstance_of_stored_init
     (C : LContext CoreLParams) (S : Subst)
     (x : Expression.Ident) (mty : LMonoTy) (e : ExprOrNondet Expression)
     (md : MetaData Expression)
-    (h : allCmdTys (fun m => LMonoTy.knownInstance m C.knownTypes)
-      (Statement.Command.subst S
-        (CmdExt.cmd (Imperative.Cmd.init x (.forAll [] mty) e md))) = true) :
-    LMonoTy.knownInstance (LMonoTy.subst S mty) C.knownTypes = true := by
-  simp only [Statement.Command.subst, Statement.Cmd.subst, allCmdTys, allLTyTys,
-    Bool.and_eq_true] at h
-  exact h.1
+    (h : CmdStoredTysKnown C
+      (Statement.Command.subst S (CmdExt.cmd (Imperative.Cmd.init x (.forAll [] mty) e md)))) :
+    LMonoTy.knownInstance (LMonoTy.subst S mty) C.knownTypes = true :=
+  h.1 _ _ _ _ rfl
 
 /-- Substitution commutes with inserting one context binding up to lookup equality. -/
 private theorem subst_insert_FindEq
@@ -243,7 +320,8 @@ private theorem declaredTy_obligations
     LMonoTy.subst_absorbs S U mtyP h_absorbs
   have hkn : LMonoTy.knownInstance (LMonoTy.subst S mtyP) C.knownTypes = true := by
     rw [← hkill]
-    exact knownInstance_of_stored_init C S x (LMonoTy.subst U mtyP) e md h_stored
+    exact knownInstance_of_stored_init C S x (LMonoTy.subst U mtyP) e md
+      (cmdStoredTysKnown_of_allCmdTys C _ h_stored)
   exact ⟨hkill,
     scopedAnnotInst_substEnv_restrictTo hfix
       (LExpr.AliasEquiv_subst Env.context.aliases m0 mtyP S hae h_env.aliasesWF),
@@ -354,71 +432,50 @@ theorem update_subst_dealias_FindEq
   exact (dealias_insert_FindEq Γ x _ ht).trans
     (addInNewest_insert_FindEq E.context Γ x (.forAll [] m) hctx hfresh).symm.dealias
 
-/-- An expression whose every type annotation is registered has registered binder annotations. -/
-theorem binderAnnotsKnown_of_allExprTys (C : LContext CoreLParams) (e : Expression.Expr)
-    (h : allExprTys (fun m => LMonoTy.knownInstance m C.knownTypes) e = true) :
-    BinderAnnotsKnown C e :=
-  Lambda.allUserProvidedTypes_binderAnnotations e
-    ((allExprTys_eq_allUserProvidedTypes _ e).symm.trans h)
-
-/-- If a substituted plain command uses only registered types, so do the binder annotations of
+/-- If a substituted plain command stores only registered types, so do the binder annotations of
     the substitution of any expression it reads. -/
 theorem binderAnnotsKnown_of_stored_cmd (C : LContext CoreLParams) (S : Subst)
     (c : Cmd Expression) (e : Expression.Expr) (hc : e ∈ Imperative.Cmd.readExprs c)
-    (h : allCmdTys (fun m => LMonoTy.knownInstance m C.knownTypes)
-      (Statement.Command.subst S (CmdExt.cmd c)) = true) :
+    (h : CmdStoredTysKnown C (Statement.Command.subst S (CmdExt.cmd c))) :
     BinderAnnotsKnown C (LExpr.applyTypeSubst e S) := by
-  apply binderAnnotsKnown_of_allExprTys
+  refine h.2 _ ?_
   cases c with
-  | init x ty e0 md =>
+  | init x ty e0 md | set x e0 md =>
     cases e0 with
     | det e' =>
       simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton] at hc
       subst hc
-      simp only [Statement.Command.subst, Statement.Cmd.subst, Statement.substExprOrNondet,
-        Imperative.ExprOrNondet.map, allCmdTys, allExprOrNondetTys, Bool.and_eq_true] at h
-      exact h.2
-    | nondet => simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at hc
-  | set x e0 md =>
-    cases e0 with
-    | det e' =>
-      simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton] at hc
-      subst hc
-      simp only [Statement.Command.subst, Statement.Cmd.subst, Statement.substExprOrNondet,
-        Imperative.ExprOrNondet.map, allCmdTys, allExprOrNondetTys] at h
-      exact h
+      simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
+        Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton]
     | nondet => simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at hc
   | assert l e0 md | assume l e0 md | cover l e0 md =>
     simp only [Imperative.Cmd.readExprs, List.mem_singleton] at hc
     subst hc
-    simp only [Statement.Command.subst, Statement.Cmd.subst, allCmdTys] at h
-    exact h
+    simp only [Statement.Cmd.subst, Imperative.Cmd.readExprs, List.mem_singleton]
 
-/-- If a substituted call uses only registered types, so do the binder annotations of each
+/-- If a substituted call stores only registered types, so do the binder annotations of each
     substituted input expression. -/
 theorem binderAnnotsKnown_of_call_inputs (C : LContext CoreLParams) (S : Subst)
     (nm : String) (tyArgs : Option (List Expression.Ty)) (args : List (CallArg Expression))
     (md : MetaData Expression)
-    (h : allCmdTys (fun m => LMonoTy.knownInstance m C.knownTypes)
-      (Statement.Command.subst S (CmdExt.call nm tyArgs args md)) = true) :
+    (h : CmdStoredTysKnown C (Statement.Command.subst S (CmdExt.call nm tyArgs args md))) :
     ∀ e ∈ CallArg.getInputExprs args, BinderAnnotsKnown C (LExpr.applyTypeSubst e S) := by
-  simp only [Statement.Command.subst, allCmdTys, Bool.and_eq_true, List.all_eq_true] at h
   intro e he
-  simp only [CallArg.getInputExprs, Calls.getInputExprs, List.mem_filterMap] at he
+  refine h.2 _ ?_
+  simp only [CallArg.getInputExprs, Calls.getInputExprs, List.mem_filterMap] at he ⊢
   obtain ⟨a, ha, hae⟩ := he
-  have hall := h.2 (Statement.CallArg.subst S a) (List.mem_map_of_mem ha)
+  refine ⟨Statement.CallArg.subst S a, List.mem_map_of_mem ha, ?_⟩
   cases a with
   | inArg e0 =>
     simp only [Option.some.injEq] at hae
     subst hae
-    exact binderAnnotsKnown_of_allExprTys C _ hall
+    rfl
   | inoutArg id =>
     simp only [Option.some.injEq] at hae
     subst hae
-    intro t ht
+    show some (HasFvar.mkFvar id) = some (LExpr.applyTypeSubst (HasFvar.mkFvar id) S)
     have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.fvar Core.coreLoc id none := rfl
-    rw [hfvar, LExpr.applyTypeSubst_fvar_none] at ht
-    simp only [LExpr.binderAnnotations, List.not_mem_nil] at ht
+    rw [hfvar, LExpr.applyTypeSubst_fvar_none]
   | outArg id => simp only [reduceCtorEq] at hae
 
 /-- A successful determinate initialization, run with a well-formed `S` that absorbs the final
@@ -467,7 +524,8 @@ private theorem imperativeCmd_sound_initDet
         (.det (CmdType.substExpr C (E2.updateSubst Sx) ea.unresolved)) md
         h_env hfix hae hsrc habsSx h_stored
     have hknown : BinderAnnotsKnown C (LExpr.applyTypeSubst ea.unresolved S) := by
-      have hk := binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl) h_stored
+      have hk := binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl)
+        (cmdStoredTysKnown_of_allCmdTys C _ h_stored)
       rwa [CmdType.substExpr,
         LExpr.applyTypeSubst_absorbs S (E2.updateSubst Sx).stateSubstInfo.subst habsSx] at hk
     refine ⟨_, ?_, update_subst_FindEq Env.context E2 S x _ hctx hfresh⟩
@@ -563,7 +621,8 @@ private theorem imperativeCmd_sound
     have hctx : TContext.FindEq (T := CoreLParams) E2.context Env.context :=
       SourceExpr.resolve_context_FindEq C Env E2 expr ea hres
     have hknown : BinderAnnotsKnown C (LExpr.applyTypeSubst ea.unresolved S) :=
-      binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl) h_stored
+      binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl)
+        (cmdStoredTysKnown_of_allCmdTys C _ h_stored)
     refine ⟨TContext.subst Env.context S, ?_,
       TContext.FindEq.subst_subst S hctx.symm⟩
     refine CmdHasType.set_det (substEnv S) (TContext.subst Env.context S)
@@ -583,7 +642,8 @@ private theorem imperativeCmd_sound
   | @assert l e e1 ety md _ hinf hbool | @assume l e e1 ety md _ hinf hbool
   | @cover l e e1 ety md _ hinf hbool =>
     have hknown : BinderAnnotsKnown C (LExpr.applyTypeSubst e1 S) :=
-      binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl) h_stored
+      binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl)
+        (cmdStoredTysKnown_of_allCmdTys C _ h_stored)
     obtain ⟨ht, hw, hfind⟩ :=
       boolCheck_sound C Env Env' _ e e1 ety S hinf hbool h_env h_fac h_mono h_aliasNames
         h_absorbs h_wf hknown
@@ -1070,7 +1130,8 @@ private theorem Statement.typeCheckCmd_sound_absorbing_call
                   (CallArg.replaceInArgs callArgs (argsa.map LExpr.unresolved)))[i]?
                   = some (LExpr.unresolved argsa[i]) := by
                 rw [hA, List.getElem?_map, List.getElem?_eq_getElem hai, Option.map_some]
-              exact binderAnnotsKnown_of_call_inputs C S nm _ _ md h_stored _
+              exact binderAnnotsKnown_of_call_inputs C S nm _ _ md
+                (cmdStoredTysKnown_of_allCmdTys C _ h_stored) _
                 (List.mem_of_getElem? hget)
             · rw [List.getElem?_eq_getElem hiSrc, Option.some.injEq] at hB1
               exact absurd hB1 (hnotfv Core.coreLoc idb)
@@ -3155,6 +3216,311 @@ theorem Statement.typeCheckCmd_varsAvoid {ps : List TyIdentifier}
       refine ⟨heq ▸ hargTys et het, hsubstVals _ (List.mem_of_mem_take h2)⟩
     · obtain ⟨h1, h2⟩ := List.of_mem_zip hp
       exact ⟨hlhsTys _ h1, hsubstVals _ (List.mem_of_mem_drop h2)⟩
+
+/-- Substituting call arguments maps substitution over their input expressions. -/
+theorem getInputExprs_map_subst (S : Subst) (args : List (CallArg Expression)) :
+    CallArg.getInputExprs (args.map (Statement.CallArg.subst S))
+      = (CallArg.getInputExprs args).map (fun e => LExpr.applyTypeSubst e S) := by
+  simp only [CallArg.getInputExprs, Calls.getInputExprs, List.filterMap_map, List.map_filterMap]
+  congr 1
+  funext a
+  cases a with
+  | inArg e => rfl
+  | inoutArg id =>
+    show (some (LExpr.fvar Core.coreLoc id none) : Option Expression.Expr)
+      = Option.map (fun e => LExpr.applyTypeSubst e S) (some (LExpr.fvar Core.coreLoc id none))
+    rw [Option.map_some, LExpr.applyTypeSubst_fvar_none]
+  | outArg id => rfl
+
+/-! ### Registered types along a command check -/
+
+/-- A constraint between two registered types is registered. -/
+private theorem constraints_known_pair {ks : Lambda.KnownTypes} {a b : LMonoTy}
+    (ha : LMonoTy.knownInstance a ks = true) (hb : LMonoTy.knownInstance b ks = true) :
+    Constraints.Known [(a, b)] ks := by
+  intro c hc
+  rw [List.mem_singleton] at hc
+  subst hc
+  exact ⟨ha, hb⟩
+
+/-- Pairing two lists of registered types gives registered constraints. -/
+private theorem constraints_known_zip {ks : Lambda.KnownTypes} {as bs : LMonoTys}
+    (ha : ∀ a ∈ as, LMonoTy.knownInstance a ks = true)
+    (hb : ∀ b ∈ bs, LMonoTy.knownInstance b ks = true) :
+    Constraints.Known (as.zip bs) ks := by
+  rintro ⟨a, b⟩ hc
+  exact ⟨ha _ (List.of_mem_zip hc).1, hb _ (List.of_mem_zip hc).2⟩
+
+/-- Adding a binding at a registered monotype keeps the ambient types registered, when no alias
+    is named after a registered type. -/
+private theorem AmbientTypesKnown.update {ks : Lambda.KnownTypes} {E : TEnv Unit} {x : CoreIdent}
+    {m : LMonoTy} (h : AmbientTypesKnown ks E)
+    (hAN : ∀ al ∈ E.context.aliases, ks.containsName al.name = false)
+    (hm : LMonoTy.knownInstance m ks = true) :
+    AmbientTypesKnown ks (CmdType.update E x (.forAll [] m)) := by
+  intro y vs mty hy
+  rw [CmdType.update_eq_single] at hy ⊢
+  have hcongr : (E.addInNewestContext (T := CoreLParams)
+      (Strata.Util.HMap.single x (.forAll [] m))).context.resolveTy = E.context.resolveTy :=
+    TContext.resolveTy_congr (T := CoreLParams) rfl
+  rw [hcongr]
+  rcases Strata.Util.HMaps.find?_addInNewest_single E.context.types x (.forAll [] m) y with
+    ⟨hf, -⟩ | hf
+  · have hf' : Strata.Util.HMaps.find? (E.context.types.addInNewest
+        (Strata.Util.HMap.single x (.forAll [] m))) y = some (.forAll vs mty) := hy
+    rw [hf] at hf'
+    cases hf'
+    rw [TContext.resolveTy_of_knownInstance (T := CoreLParams) hAN hm]
+    exact hm
+  · have hf' : Strata.Util.HMaps.find? (E.context.types.addInNewest
+        (Strata.Util.HMap.single x (.forAll [] m))) y = some (.forAll vs mty) := hy
+    rw [hf] at hf'
+    exact h y vs mty hf'
+
+/-- Adding a binding at a monotype keeps every lookup a monotype. -/
+private theorem MonoScope.update {E : TEnv Unit} {x : CoreIdent} {m : LMonoTy}
+    (h : MonoScope (IDMeta := Unit) E.context) :
+    MonoScope (IDMeta := Unit) (CmdType.update E x (.forAll [] m)).context := by
+  intro y ty hy
+  rw [CmdType.update_eq_single] at hy
+  rcases Strata.Util.HMaps.find?_addInNewest_single E.context.types x (.forAll [] m) y with
+    ⟨hf, -⟩ | hf
+  · have hf' : Strata.Util.HMaps.find? (E.context.types.addInNewest
+        (Strata.Util.HMap.single x (.forAll [] m))) y = some ty := hy
+    rw [hf] at hf'
+    cases hf'
+    rfl
+  · have hf' : Strata.Util.HMaps.find? (E.context.types.addInNewest
+        (Strata.Util.HMap.single x (.forAll [] m))) y = some ty := hy
+    rw [hf] at hf'
+    exact h y ty hf'
+
+/-- Checking a plain command keeps the substitution range and ambient types registered and the
+    context monotyped. Under any substitution with a registered range that absorbs the final one,
+    the returned command stores only registered types. -/
+private theorem imperativeCmd_storedTysKnown
+    (C : LContext CoreLParams) (Env Env' : TEnv Unit) (cc cc' : Cmd Expression)
+    (run : ImperativeCmdRun C Env cc cc' Env')
+    (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
+    (h_mono : MonoScope (IDMeta := Unit) Env.context)
+    (h_arrow : C.knownTypes["arrow"]? = some 2) (h_bool : C.knownTypes["bool"]? = some 0)
+    (h_lit : LExpr.LiteralTysKnown C)
+    (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
+    (h_range : Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
+    (h_known : AmbientTypesKnown C.knownTypes Env) :
+    Subst.RangeKnown Env'.stateSubstInfo.subst C.knownTypes ∧
+      AmbientTypesKnown C.knownTypes Env' ∧ MonoScope (IDMeta := Unit) Env'.context ∧
+      ∀ S, Subst.absorbs S Env'.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
+        CmdStoredTysKnown C (Statement.Command.subst S (.cmd cc')) := by
+  have hext : KnownTypesExtends C.knownTypes C.knownTypes := fun _ _ h => h
+  -- A resolution keeps the range and the ambient types registered and stores registered binders.
+  have hresolve : ∀ {e : Expression.Expr} {ea : LExprT CoreLParams.mono} {E : TEnv Unit},
+      SourceExpr.resolve C Env e = .ok (ea, E) →
+      Subst.RangeKnown E.stateSubstInfo.subst C.knownTypes ∧
+        LMonoTy.knownInstance ea.toLMonoTy C.knownTypes = true ∧
+        AmbientTypesKnown C.knownTypes E ∧ MonoScope (IDMeta := Unit) E.context ∧
+        E.context.aliases = Env.context.aliases ∧
+        ∀ S, Subst.absorbs S E.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
+          BinderAnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved ea) S) := by
+    intro e ea E hres
+    obtain ⟨hR, hk⟩ := SourceExpr.resolve_RangeKnown C Env E e ea hres h_env h_fac h_arrow h_bool
+      h_lit h_range
+    have hfe := SourceExpr.resolve_context_FindEq C Env E e ea hres
+    exact ⟨hR, hk, AmbientTypesKnown.of_findEq hfe hext h_known, MonoScope_of_findEq hfe h_mono,
+      hfe.2,
+      fun S hS hRS => SourceExpr.resolve_binderAnnotsKnown C Env E e ea hres h_env h_fac S hS hRS⟩
+  -- A checked expression read by an assertion-like command.
+  have hcheck : ∀ {cc0 : Cmd Expression} {e e' : Expression.Expr} {ety : LTy} {E : TEnv Unit},
+      CmdType.inferType C Env cc0 e = .ok (e', ety, E) →
+      Subst.RangeKnown E.stateSubstInfo.subst C.knownTypes ∧ AmbientTypesKnown C.knownTypes E ∧
+        MonoScope (IDMeta := Unit) E.context ∧
+        ∀ S, Subst.absorbs S E.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
+          BinderAnnotsKnown C (LExpr.applyTypeSubst e' S) := by
+    intro cc0 e e' ety E hinf
+    obtain ⟨ea, hres, rfl, -⟩ := CmdType.inferType_inv C Env E cc0 e e' ety hinf
+    obtain ⟨hR, -, hA, hM, -, hB⟩ := hresolve hres
+    exact ⟨hR, hA, hM, hB⟩
+  cases run with
+  | @initDet x xty xtyP ety xtyQ expr e' md Env1 Env2 Env3 Env4 hlookup hself hpre hinf hunif
+      hpost =>
+    obtain ⟨m0, mtyP, -, rfl, hsrc⟩ := preprocess_ok_inv C Env Env1 xty xtyP hpre
+    have hkP := (LMonoTy.typeCheckSource_ok_inv m0 mtyP C Env Env1 _ hsrc).2.2
+    obtain ⟨-, -, -, -, hE1, -, -⟩ := CmdType.preprocess_inv C Env Env1 xty _ hpre
+    subst hE1
+    obtain ⟨ea, hres, rfl, rfl⟩ := CmdType.inferType_inv C Env1 Env2 _ expr e' ety hinf
+    obtain ⟨hR2, hkea, hA2, hM2, hal2, hB2⟩ := hresolve hres
+    obtain ⟨a, b, Sx, ha, hb, hu, rfl⟩ := CmdType.unifyTypes_inv Env2 Env3 _ _ hunif
+    cases ha
+    cases hb
+    have hR3 : Subst.RangeKnown Sx.subst C.knownTypes :=
+      Constraints.unify_RangeKnown C.knownTypes _ _ _ hu hR2 (constraints_known_pair hkP hkea)
+    obtain ⟨rfl, rfl⟩ := CmdType.postprocess_inv C (Env2.updateSubst Sx) Env4 mtyP xtyQ hpost
+    have hkQ : LMonoTy.knownInstance (LMonoTy.subst Sx.subst mtyP) C.knownTypes = true :=
+      knownInstance_subst _ _ _ hR3 hkP
+    refine ⟨hR3, AmbientTypesKnown.update (AmbientTypesKnown.of_context_eq rfl hA2)
+      (fun al hal => h_aliasNames al (hal2 ▸ hal)) hkQ, MonoScope.update hM2, ?_⟩
+    intro S hS hRS
+    refine ⟨?_, ?_⟩
+    · intro x' ty' e'' md' heq
+      cases heq
+      exact knownInstance_subst _ S _ hRS hkQ
+    · intro e he
+      simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
+        Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton] at he
+      subst he
+      have hS' : Subst.absorbs S Sx.subst := hS
+      simp only [CmdType.substExpr]
+      rw [LExpr.applyTypeSubst_absorbs S (Env2.updateSubst Sx).stateSubstInfo.subst hS]
+      exact hB2 S (Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hu) hS') hRS
+  | @initNondet x xty xtyP xtyQ md Env1 Env2 hlookup hpre hpost =>
+    obtain ⟨m0, mtyP, -, rfl, hsrc⟩ := preprocess_ok_inv C Env Env1 xty xtyP hpre
+    have hkP := (LMonoTy.typeCheckSource_ok_inv m0 mtyP C Env Env1 _ hsrc).2.2
+    obtain ⟨-, -, -, -, hE1, -, -⟩ := CmdType.preprocess_inv C Env Env1 xty _ hpre
+    subst hE1
+    obtain ⟨rfl, rfl⟩ := CmdType.postprocess_inv C Env1 Env2 mtyP xtyQ hpost
+    have hkQ := knownInstance_subst _ _ _ h_range hkP
+    refine ⟨h_range, AmbientTypesKnown.update h_known h_aliasNames hkQ, MonoScope.update h_mono,
+      ?_⟩
+    intro S _ hRS
+    refine ⟨?_, ?_⟩
+    · intro x' ty' e'' md' heq
+      cases heq
+      exact knownInstance_subst _ S _ hRS hkQ
+    · intro e he
+      simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
+        Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at he
+  | @setDet x xty ety expr e' md Env1 Env2 hlookup hinf hunif =>
+    obtain ⟨ea, hres, rfl, rfl⟩ := CmdType.inferType_inv C Env Env1 _ expr e' ety hinf
+    obtain ⟨hR1, hkea, hA1, hM1, -, hB1⟩ := hresolve hres
+    obtain ⟨vs, m⟩ := xty
+    have hkx := h_known x vs m hlookup
+    rw [TContext.resolveScheme_forAll] at hunif
+    obtain ⟨a, b, Sx, ha, hb, hu, rfl⟩ := CmdType.unifyTypes_inv _ _ _ _ hunif
+    cases ha
+    cases hb
+    have hR2 : Subst.RangeKnown Sx.subst C.knownTypes :=
+      Constraints.unify_RangeKnown C.knownTypes _ _ _ hu hR1 (constraints_known_pair hkx hkea)
+    refine ⟨hR2, AmbientTypesKnown.of_context_eq rfl hA1, hM1, ?_⟩
+    intro S hS hRS
+    refine ⟨(fun _ _ _ _ heq => by cases heq), ?_⟩
+    intro e he
+    simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
+      Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton] at he
+    subst he
+    exact hB1 S (Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hu) hS) hRS
+  | @setNondet x xty md hlookup hmono =>
+    refine ⟨h_range, h_known, h_mono, fun S _ _ => ⟨(fun _ _ _ _ heq => by cases heq), ?_⟩⟩
+    intro e he
+    simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
+      Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at he
+  | @assert l e e' ety md Env1 hinf hbool | @assume l e e' ety md Env1 hinf hbool
+  | @cover l e e' ety md Env1 hinf hbool =>
+    obtain ⟨hR, hA, hM, hB⟩ := hcheck hinf
+    refine ⟨hR, hA, hM, fun S hS hRS => ⟨(fun _ _ _ _ heq => by cases heq), ?_⟩⟩
+    intro e0 he
+    simp only [Statement.Cmd.subst, Imperative.Cmd.readExprs, List.mem_singleton] at he
+    subst he
+    exact hB S hS hRS
+
+/-- Checking a command keeps the substitution range and ambient types registered and the context
+    monotyped. Under any substitution with a registered range that absorbs the final one, the
+    returned command stores only registered types. Assumes `arrow`, `bool` and literal types are
+    registered and no alias is named after a registered type. -/
+theorem Statement.typeCheckCmd_storedTysKnown
+    (C : LContext CoreLParams) (Env Env' : TEnv Unit) (P : Program) (c c' : Command)
+    (h : Statement.typeCheckCmd C Env P c = .ok (c', Env'))
+    (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
+    (h_mono : MonoScope (IDMeta := Unit) Env.context)
+    (h_arrow : C.knownTypes["arrow"]? = some 2) (h_bool : C.knownTypes["bool"]? = some 0)
+    (h_lit : LExpr.LiteralTysKnown C)
+    (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
+    (h_range : Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
+    (h_known : AmbientTypesKnown C.knownTypes Env) :
+    Subst.RangeKnown Env'.stateSubstInfo.subst C.knownTypes ∧
+      AmbientTypesKnown C.knownTypes Env' ∧ MonoScope (IDMeta := Unit) Env'.context ∧
+      ∀ S, Subst.absorbs S Env'.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
+        CmdStoredTysKnown C (Statement.Command.subst S c') := by
+  cases Statement.typeCheckCmd_ok_inv h with
+  | cmd run =>
+    exact imperativeCmd_storedTysKnown C Env Env' _ _ run h_env h_fac h_mono h_arrow h_bool h_lit
+      h_aliasNames h_range h_known
+  | @call nm tyArgs callArgs md proc lhs_tys io_sig argsa Env1 Env2 Env3 Suni instTys EnvA hpf
+      hlhsSome hwf hlhs hsig hres huni hargs =>
+    obtain ⟨hE1, hlhsLen, hlhsStep⟩ :=
+      Identifier.instantiateAndSubsts_inv C _ Env Env1 lhs_tys hlhs h_mono
+    subst hE1
+    -- The left-hand sides' types are registered.
+    have hklhs : ∀ t ∈ lhs_tys, LMonoTy.knownInstance t C.knownTypes = true := by
+      intro t ht
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp ht
+      obtain ⟨m0, r, hfind, -, rfl, hv⟩ := hlhsStep i (by omega) hi
+      rw [hv]
+      exact knownInstance_subst _ _ _ h_range (h_known _ [] m0 hfind)
+    obtain ⟨hsigCtx, hsigSub, hsigGen, Sren, -, hren, -, EnvJ, hself⟩ :=
+      LMonoTySignature.instantiate_inv C Env1 Env2 proc.header.typeArgs
+        (proc.header.inputs ++ proc.header.outputs) io_sig hsig
+    have hksig : ∀ t ∈ io_sig.values, LMonoTy.knownInstance t C.knownTypes = true := by
+      obtain ⟨-, -, -, -, hk⟩ := LMonoTySignature.instantiate_resolveAliases C Env1 Env2 _ _ _ hsig
+      intro t ht
+      simpa [isInstanceOfKnownType] using hk t ht
+    have hR2 : Subst.RangeKnown Env2.stateSubstInfo.subst C.knownTypes := by
+      rw [hsigSub]; exact h_range
+    have hwf2 : LExpr.TEnvWF (T := CoreLParams) Env2 :=
+      TEnvWF.of_sig_step Env1 Env2 hsigCtx hsigSub hsigGen h_env
+    have hksigS : ∀ t ∈ LMonoTys.subst Env2.stateSubstInfo.subst io_sig.values,
+        LMonoTy.knownInstance t C.knownTypes = true := by
+      intro t ht
+      rw [LMonoTys.subst_eq_map, List.mem_map] at ht
+      obtain ⟨t0, ht0, rfl⟩ := ht
+      exact knownInstance_subst _ _ _ hR2 (hksig t0 ht0)
+    obtain ⟨hR3, hkargs⟩ := SourceExpr.resolves_TEnvWF_RangeKnown_tys_known C Env2 Env3 _ argsa
+      hres hwf2 h_fac h_arrow h_bool h_lit hR2
+    have hRU : Subst.RangeKnown Suni.subst C.knownTypes := by
+      refine Constraints.unify_RangeKnown C.knownTypes _ _ _ huni hR3 ?_
+      intro q hq
+      rcases List.mem_append.mp hq with hq | hq
+      · refine constraints_known_zip ?_ (fun t ht => hksigS t (List.mem_of_mem_take ht)) q hq
+        intro t ht
+        obtain ⟨et, het, rfl⟩ := List.mem_map.mp ht
+        exact hkargs et het
+      · exact constraints_known_zip hklhs (fun t ht => hksigS t (List.mem_of_mem_drop ht)) q hq
+    obtain ⟨-, hfe3, -, habs3, hlen3, hstep3⟩ :=
+      SourceExpr.resolves_step C Env2 Env3 _ argsa hres hwf2 h_fac
+    have hfe3' : TContext.FindEq (T := CoreLParams) Env3.context Env1.context :=
+      hfe3.trans (by rw [hsigCtx])
+    refine ⟨hRU, AmbientTypesKnown.of_context_eq rfl
+      (AmbientTypesKnown.of_findEq hfe3' (fun _ _ h => h) h_known),
+      MonoScope_of_findEq hfe3' h_mono, ?_⟩
+    intro S hS hRS
+    have hS3 : Subst.absorbs S Env3.stateSubstInfo.subst :=
+      Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ huni) hS
+    refine ⟨?_, ?_⟩
+    · intro tys htys ty hty
+      simp only [Option.map_some, Option.some.injEq] at htys
+      subst htys
+      rw [hself] at hargs
+      simp only [Except.ok.injEq, Prod.mk.injEq] at hargs
+      obtain ⟨rfl, -⟩ := hargs
+      simp only [List.map_map, List.mem_map, Function.comp_apply] at hty
+      obtain ⟨a, -, rfl⟩ := hty
+      obtain ⟨y, hy⟩ := hren a
+      show LMonoTy.knownInstance (LMonoTy.subst S (LMonoTy.subst Sren (.ftvar a))) C.knownTypes
+        = true
+      rw [hy]
+      exact knownInstance_subst _ S _ hRS rfl
+    · intro e he
+      rw [getInputExprs_map_subst, List.mem_map] at he
+      obtain ⟨e0, he0, rfl⟩ := he
+      rcases CallArg.mem_getInputExprs_replaceInArgs callArgs (argsa.map LExpr.unresolved)
+          (by rw [List.length_map, hlen3]; exact Nat.le_refl _) e0 he0 with hmem | ⟨id, -, rfl⟩
+      · obtain ⟨et, het, rfl⟩ := List.mem_map.mp hmem
+        obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp het
+        obtain ⟨Ei, Ei', hri, hwfi, -, -, habsi⟩ := hstep3 i (by omega) hi
+        exact SourceExpr.resolve_binderAnnotsKnown C Ei Ei' _ _ hri hwfi h_fac S
+          (Subst.absorbs_trans _ _ _ habsi hS3) hRS
+      · intro t ht
+        rw [LExpr.applyTypeSubst_fvar_none] at ht
+        simp only [LExpr.binderAnnotations, List.not_mem_nil] at ht
 
 end CmdAbsorbs
 

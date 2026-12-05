@@ -88,6 +88,10 @@ Key theorems:
   recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
 * `confirmByRecheck_reconstruction`, `confirmByRecheck_outcome` — confirming a counterexample
   after its fact recheck keeps the lift's reconstruction and gates the outcome as confirmed;
+* `VCResult.isSuccess_failedParts`, `VCResult.isSuccess_failedPartResults`,
+  `VCResult.isSuccess_callSites`, `VCResult.isSuccess_memberIds` and their `assertId_*`
+  counterparts — the fields a result lists only for its message leave whether it passes and the
+  assertion it is for unchanged;
 * `buildEnv_constrsNotBool` — building the evaluation environment of a program from a
   factory without Boolean constructors gives one without Boolean constructors, when no
   datatype of the program is named `bool`;
@@ -413,6 +417,62 @@ private theorem symbolicEvalCexLink_linkPreservesAt (phase : PipelinePhase)
       input output) a b := fun _ t =>
     vcTailBuild_preserves _ _ _ (symbolicEvalSeedWith_wf _ _ _) π t _ _
 
+
+/-- The closed part of a store is closed. -/
+private theorem closedPart_closed (σ : RStore Expression) : StoreClosed (closedPart σ) := by
+  intro y v hy
+  simp only [closedPart, Option.filter_eq_some_iff] at hy
+  simpa using hy.2
+
+/-- The path explorer's seed keeps every slice of the outcome well-formed: the store it seeds
+    is closed (`closedPart`); an outcome it empties has no slice. -/
+private theorem symExecSeedWith_wf (runs : Thunk (Std.HashMap String
+      (Thunk (SymExec.Result × Std.HashMap String
+        (Array (Imperative.MetaData Expression × SymExec.PcTrie))))))
+    (units : Thunk (Std.HashMap (List String) (Array (Statements × Procedure × Thunk Unit))))
+    (a : AssertId Expression) (st : Statements) (o : BackLinkOutcome Expression Command)
+    (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (symExecSeedWith runs units a st o).chain, CexWF x := by
+  unfold symExecSeedWith
+  split
+  · split
+    · split
+      · exact hwf
+      · dsimp only
+        split
+        · exact seedHead_wf _ (fun _ _ => closedPart_closed _) o hwf
+        · intro x hx
+          simp [BackLinkOutcome.empty, BackLinkOutcome.chain] at hx
+    · exact hwf
+  · exact hwf
+
+/-- The path explorer's rerun of a program (`symExecRuns`) succeeds whenever its obligation
+    program for that program does, at the same options, functions and merge policy: both
+    evaluate the same declarations (`symExecDeclProgram`) the same way, and that evaluation is
+    the rerun's only failure. -/
+private theorem symExecRuns_ok_of_obligationProgram (options : VerifyOptions) (program : Program)
+    (moreFns : Lambda.Factory CoreLParams) (policy : Option SymExec.MergePolicy)
+    (free : Bool) (r : Program × Statistics × List String)
+    (h : symExecObligationProgramWithPrefixes options program moreFns policy free = .ok r) :
+    ∃ v, symExecRuns options program moreFns policy = .ok v := by
+  unfold symExecObligationProgramWithPrefixes at h
+  unfold symExecRuns
+  cases he : evalProgramDeclsWithEnv options (symExecDeclProgram program) moreFns with
+  | error e =>
+    cases hf : SymExec.failedRequires program <;>
+      simp [hf, he, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  | ok v =>
+    clear h
+    simp only [he]
+    exact ⟨_, rfl⟩
+
+/-- The path explorer's wiring is valid at every unit pair. -/
+private theorem symExecCexLink_linkPreservesAt (options : VerifyOptions)
+    (moreFns : @Lambda.Factory CoreLParams) (policy : Option SymExec.MergePolicy)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((symExecCexLink options moreFns policy).buildBackLink input
+      output).withPrograms input output) a b := fun _ t =>
+    vcTailBuild_preserves _ _ _ (symExecSeedWith_wf _ _) π t _ _
 
 /-- The unchanged-unit exact link at one table, with the unchanged-unit certificate over
     targets, preserves every target at itself, for any forward map: the certificates' own map is
@@ -1089,6 +1149,41 @@ private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
     (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
     (fun m hI hO => by simp [nondetElimPhase_hasProc hP, hI] at hO) _ hnd _ hne
 
+/-- The `nondetElim` level is valid for the lifted target when the next recorded phase is
+    the path explorer: the level lifts at the unit of the procedure the explorer's carrier
+    names (`RuntimeBackLink.linkedRenaming`), which `nondetElim` maps to that procedure's unit
+    in the explorer's input, or, for the obligation of a lemma, at the lemma's declaration
+    check (`symExecLemmaCheck?`). -/
+private theorem level_nondetElim_symExec (π : String → Option Procedure)
+    (r next : PhaseRecord) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
+    (hP : NondetElim.nondetElimPipelinePhase.Produces r.input r.output)
+    (hchain : r.output = next.input)
+    (hn : next.phase = symExecCexLink options moreFns)
+    (rest : List RuntimeBackLink) (target : Target) (procName0 : Option String)
+    (last : List Statement) :
+    LinkPreservesAtT π r.link (runtimeState target procName0 (next.link :: rest)).1
+      (runtimeState target procName0 (next.link :: rest)).2
+      ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
+      ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
+  simp only [PhaseRecord.link, hr]
+  refine nondetElimCexLink_linkPreservesAtT _ π _ _ _ _ fun hnd hne => ?_
+  simp only [hn, symExecCexLink, nondetElimCexLink,
+    RuntimeBackLink.withPrograms, runtimeUnits, runtimeState, List.headD_cons] at hnd hne ⊢
+  generalize runtimeState target procName0 rest = st at hnd hne ⊢
+  obtain ⟨t1, s1⟩ := st
+  generalize symExecLemmaCheck? _ _ _ t1 = c at hnd hne ⊢
+  rcases c with _ | id
+  case some => exact absurd rfl (hnd id)
+  have hd1 : ∀ id, t1 ≠ .declCheck id := by
+    rintro id rfl
+    exact hnd id rfl
+  simp only [← hchain] at hnd hne ⊢
+  rw [sourceUnitFor_fst _ _ _ hd1, sourceUnitFor_snd _ _ hd1]
+  exact sourceUnitFor_stable (Block.nondetElim · (nondetLinkStart r.input r.output))
+    (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
+    (fun m hI hO => by simp [nondetElimPhase_hasProc hP, hI] at hO) _ hnd _ hne
+
 /-- Close a level whose wiring is valid at every pair for every target. -/
 macro "level_any" : tactic => `(tactic| first
   | (refine levelOKT_of_any (pp := noLiftCexLink ?_) ?_
@@ -1166,7 +1261,7 @@ theorem splitAfterTypeCheck_corePipelinePhases (options : VerifyOptions)
     transformLinkedPhases
   rcases hv : options.vcgen <;>
     simp [splitAfterTypeCheck, hv, passiveVCGenPhases, noLiftCexLink, labelRewriteCexLink,
-      hne, htc]
+      unchangedLabelCexLink, hne, htc]
 
 set_option maxHeartbeats 400000 in
 -- One declaration closes every level of each of the eight phase lists of the production
@@ -1222,9 +1317,9 @@ theorem coreLinkedPhases_levelsOKT (π : String → Option Procedure) (p : Progr
         (.of h6 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
         (PhaseRecord.sourceUnit_nil_of h6 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     case refine_13 =>
-      exact level_nondetElim π r13 r14 h13 hP13 hc13
-        (.of h14 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h14 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+      exact level_nondetElim_symExec π r13 r14 _ _ h13 hP13 hc13 h14 _ _ _ _
+    case refine_14 =>
+      exact levelOKT_of_any h14 (symExecCexLink_linkPreservesAt _ _ _ _) _ _ _ _
     all_goals level_any
   case symexec.some =>
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
@@ -1271,9 +1366,9 @@ theorem coreLinkedPhases_levelsOKT (π : String → Option Procedure) (p : Progr
         (.of h10 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
         (PhaseRecord.sourceUnit_nil_of h10 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     case refine_15 =>
-      exact level_nondetElim π r15 r16 h15 hP15 hc15
-        (.of h16 fun _ _ => ⟨_, _, _, rfl, fun _ _ => rfl⟩)
-        (PhaseRecord.sourceUnit_nil_of h16 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
+      exact level_nondetElim_symExec π r15 r16 _ _ h15 hP15 hc15 h16 _ _ _ _
+    case refine_16 =>
+      exact levelOKT_of_any h16 (symExecCexLink_linkPreservesAt _ _ _ _) _ _ _ _
     all_goals level_any
   case symbolic.none =>
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
@@ -1785,7 +1880,8 @@ theorem buildEnv_constrsNotBool {options : VerifyOptions} {program : Program}
     (hF : factory.ConstrsNotBool)
     (hname : ∀ b md, Decl.type (.data b) md ∈ program.decls → ∀ d ∈ b, d.name ≠ "bool")
     (h : buildEnv options program factory = .ok (E, stats)) : E.factory.ConstrsNotBool := by
-  simp only [buildEnv, Lambda.LState.addFactory, bind, Except.bind, pure, Except.pure] at h
+  simp only [buildEnv, Lambda.LState.addFactory, Lambda.LState.updateFactoryM, bind, Except.bind,
+    pure, Except.pure] at h
   split at h
   · cases h
   · rename_i F0 hF0
@@ -1960,6 +2056,50 @@ theorem VCResults.demoteUnprovedTermination_only_demotes (mode : CELMode) (p : P
   split
   · exact ⟨id, fun _ => .inl rfl, (Array.map_id rs).symm⟩
   exact ⟨_, fun r => by split <;> simp, rfl⟩
+
+/-! ## The message-only fields of a `VCResult`: `failedParts`, `failedPartResults`, `callSites` -/
+
+/-- The parts' results a line lists are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_failedPartResults (r : VCResult)
+    (ps : List (String × Except VCError VCOutcome × LExprModel)) :
+    { r with failedPartResults := ps }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The parts' results a line lists leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_failedPartResults (r : VCResult)
+    (ps : List (String × Except VCError VCOutcome × LExprModel)) :
+    { r with failedPartResults := ps }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
+
+/-- The parts a line names are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_failedParts (r : VCResult) (ps : List String) :
+    { r with failedParts := ps }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The parts a line names leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_failedParts (r : VCResult) (ps : List String) :
+    { r with failedParts := ps }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
+
+/-- The call sites a line lists are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_callSites (r : VCResult) (cs : List Strata.FileRange) :
+    { r with callSites := cs }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The call sites a line lists leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_callSites (r : VCResult) (cs : List Strata.FileRange) :
+    { r with callSites := cs }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
+
+/-- The checks a line stands for are a message: they leave whether it passes unchanged. -/
+theorem VCResult.isSuccess_memberIds (r : VCResult) (ms : List (Imperative.AssertId Expression)) :
+    { r with memberIds := ms }.isSuccess = r.isSuccess := by
+  unfold VCResult.isSuccess; rfl
+
+/-- The checks a line stands for leave the assertion it is for unchanged. -/
+theorem VCResult.assertId_memberIds (r : VCResult) (ms : List (Imperative.AssertId Expression)) :
+    { r with memberIds := ms }.assertId = r.assertId := by
+  unfold VCResult.assertId; rfl
 
 end -- public section
 

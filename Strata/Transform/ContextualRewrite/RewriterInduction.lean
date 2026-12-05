@@ -765,7 +765,7 @@ private theorem Rewrites.connLit {env : Env Th}
     (hk : ∀ y, k.fn x y = c) :
     Rewrites env.functions M σ ctx (.app m2 (.app m1 f a) b) (boolLit c) := by
   obtain ⟨P0, F0, S0⟩ := conn_bin_den (σ := σ) hc hconn
-  refine ⟨fun _ _ => .const, fun _ _ _ => boolConst_fvIn, fun hco ho hfv Δ hw => ?_⟩
+  refine ⟨fun _ _ => (.const rfl), fun _ _ _ => boolConst_fvIn, fun hco ho hfv Δ hw => ?_⟩
   obtain ⟨ta, sa⟩ := ha.sem hco (P0 ho).1 (F0 _ hfv).1 Δ hw
   refine ⟨fun τ h => ?_, fun bv hh τ h h' => ?_⟩
   · obtain ⟨rfl, -⟩ := S0 ho Δ τ h

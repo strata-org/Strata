@@ -374,15 +374,15 @@ private def notPassing (pgm : StrataDDM.SourcedProgram) : IO Unit := do
         IO.println s!"{repr v}: {r.obligation.label}: {r.formatOutcome}"
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_entry_invariant_loop_3_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
-Core.VCGenMode.wp: insertLoopInvAssert_entry_invariant_loop_3_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
 -/
 #guard_msgs in
 #eval notPassing loopEntry
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_3_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
-Core.VCGenMode.wp: insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_3_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
 -/
 #guard_msgs in
 #eval notPassing loopMaintain

@@ -600,7 +600,8 @@ private theorem bv16_call_triple
     exact hp₀
   rw [← hfactory]
   refine Core.Logic.Hoare.Procedure.call_of_contract mmAST testParams procName
-    callArgs md Ppre Ppost hcontract (fun q hq => hframe q (hinst q hq))
+    callArgs md Ppre Ppost hcontract (fun q hq =>
+      Core.Logic.Hoare.Procedure.bodyFrameFrom_of_bodyFrame testParams (hframe q (hinst q hq)))
     (fun q hq => houtputs q (hinst q hq)) ?_ (fun _ _ _ _ _ _ _ => haxioms _) ?_
   · -- hentry
     intro ρ₀ proc' σAO hpre hwf hlk hce

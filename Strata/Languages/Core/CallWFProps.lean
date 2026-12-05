@@ -10,6 +10,10 @@ import all Strata.Languages.Core.CallWF
 import all Strata.Languages.Core.Program
 import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core.StatementProps
+import all Strata.DL.Imperative.Stmt
+import all Strata.Languages.Core.Statement
+import Strata.DL.Imperative.CmdProps
+import Strata.Util.ListMapProps
 
 /-! # Properties of well-formed calls
 
@@ -20,6 +24,8 @@ match the procedure's signature with distinct result variables.
 when every call of the program is well-formed (`Program.callsWellFormed`).
 `WF.WFcallProp.of_argsMatch`: a call to a declared procedure is well-formed
 when its arguments match the signature and its result variables are distinct.
+`Block.callsWF_mapExpr`: mapping a statement list keeps its calls well formed when mapping each
+command does.
 -/
 
 namespace Core
@@ -250,6 +256,22 @@ theorem Command.callsWellFormed_mapInput {P : Program} (g : Expression.Expr → 
   obtain ⟨cs₀, hmem, rfl⟩ := List.mem_map.mp hcs
   exact WF.WFcallProp.map_mapInput g (h cs₀ hmem)
 
+/-- Mapping the expressions and commands of a statement list keeps its calls well formed when
+    mapping each command does. -/
+theorem Block.callsWF_mapExpr {P : Program} (fe : Expression.Expr → Expression.Expr)
+    (fc : Command → Command)
+    (hfc : ∀ c, (∀ cs ∈ Command.callSites c, WF.WFcallProp P cs.procName cs.args) →
+      ∀ cs ∈ Command.callSites (fc c), WF.WFcallProp P cs.procName cs.args)
+    (ss : List Statement) :
+    (∀ cs ∈ Statements.callSites ss, WF.WFcallProp P cs.procName cs.args) →
+    ∀ cs ∈ Statements.callSites (Block.mapExpr fe fc ss), WF.WFcallProp P cs.procName cs.args := by
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      (∀ cs ∈ Statement.callSites s, WF.WFcallProp P cs.procName cs.args) →
+      ∀ cs ∈ Statement.callSites (Stmt.mapExpr fe fc s), WF.WFcallProp P cs.procName cs.args)
+  all_goals simp only [Stmt.mapExpr, Block.mapExpr, Statement.callSites, Statements.callSites,
+      List.mem_append, List.not_mem_nil] at *
+  all_goals grind
+
 /-- A well-formed call stays well formed in a program that looks its callee up the same way. -/
 private theorem WF.WFcallProp.of_find?_eq {P1 P2 : Program} {nm : String}
     {args : List (CallArg Expression)}
@@ -381,6 +403,48 @@ theorem WF.outputOnly_length (inputs : List Expression.Ident) :
         rw [List.filter_cons_of_pos (p := fun x => !inputs.contains x) hm0]
         simpa only [CallArg.getOutArgs, List.filterMap_cons, List.length_cons,
           Nat.add_right_cancel_iff] using hrec
+
+/-- A call matching its callee's signature has one input argument per input formal. -/
+theorem WF.ArgsMatchSignature.inputArgs_length {q : Procedure}
+    {callArgs : List (CallArg Expression)} (hm : WF.ArgsMatchSignature q callArgs) :
+    (CallArg.inputArgs callArgs).length = q.header.inputs.length := by
+  rw [Imperative.Calls.inputArgs_length_eq]
+  exact hm.inputCount
+
+/-- A call matching its callee's signature passes an in-out argument for each in-out
+    formal. -/
+theorem WF.ArgsMatchSignature.inoutArg_of_inout {q : Procedure} {args : List (CallArg Expression)}
+    (hm : WF.ArgsMatchSignature q args) {i : Nat} {g : Expression.Ident}
+    (hgi : q.header.inputs.keys[i]? = some g) (hgo : g ∈ q.header.outputs.keys) :
+    ∃ v, (CallArg.inputArgs args)[i]? = some (CallArg.inoutArg v) := by
+  have hilt : i < (CallArg.inputArgs args).length := by
+    rw [WF.ArgsMatchSignature.inputArgs_length hm, ← ListMap.keys.length]
+    exact (List.getElem?_eq_some_iff.1 hgi).1
+  obtain ⟨a, ha⟩ : ∃ a, (CallArg.inputArgs args)[i]? = some a :=
+    ⟨_, List.getElem?_eq_getElem hilt⟩
+  have hia := hm.inputsMatch (g, a)
+    (List.mem_iff_getElem?.2 ⟨i, List.getElem?_zip_eq_some.2 ⟨hgi, ha⟩⟩)
+  obtain ⟨k, hk⟩ : ∃ k, q.header.outputs.keys.idxOf? g = some k := by
+    cases h : q.header.outputs.keys.idxOf? g with
+    | none => exact absurd hgo (List.idxOf?_eq_none_iff.1 h)
+    | some k => exact ⟨k, rfl⟩
+  simp only [WF.inputArgMatches, hk] at hia
+  cases a with
+  | inArg => simp at hia
+  | outArg => simp at hia
+  | inoutArg v => exact ⟨v, ha⟩
+
+/-- Whether a call matches a procedure's signature depends only on the names of its formals. -/
+theorem WF.ArgsMatchSignature.of_keys {d d' : Procedure} {args : List (CallArg Expression)}
+    (h : WF.ArgsMatchSignature d args) (hin : d'.header.inputs.keys = d.header.inputs.keys)
+    (hout : d'.header.outputs.keys = d.header.outputs.keys) : WF.ArgsMatchSignature d' args := by
+  have hlen : ∀ m m' : @Lambda.LMonoTySignature Unit, m'.keys = m.keys →
+      m.length = m'.length := fun m m' hk => by
+    have hl := congrArg List.length hk
+    rw [ListMap.keys.length, ListMap.keys.length] at hl
+    exact hl.symm
+  exact ⟨h.inputCount.trans (hlen _ _ hin), h.resultCount.trans (hlen _ _ hout),
+    by rw [hin, hout]; exact h.inputsMatch, by rw [hin, hout]; exact h.outputsMatch⟩
 
 end -- public section
 

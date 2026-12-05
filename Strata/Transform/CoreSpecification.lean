@@ -12,6 +12,7 @@ public import Strata.Languages.Core.WF
 public import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.Options
 public import Strata.Languages.Core.Verifier
+public import Strata.Languages.Core.Typing.Spec.TypingSpec
 import all Strata.Languages.Core.Factory
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.FactoryWF
@@ -29,6 +30,10 @@ Core's verifier to be correct, are in
 The `EventLang` bundles themselves (`EventLang.core`, `EventLang.coreBlock`,
 `EventLang.coreCFG`) and their gates (`InitEnvWFParams`, `InitEnvWF`,
 `BlockInitEnvWF`, `CFGInitEnvWF`) live in `Strata.Languages.Core.Logic.LangDef`.
+
+A pipeline phase keeps programs well typed (`PhasePreservesWellTypedWhen`) when it turns every
+program the typing relation `TypeSpec.ProgramWellTyped` accepts, in a context holding Core's
+built-in functions and types, into one it accepts in the same context and variable scopes.
 -/
 
 namespace Core.Specification
@@ -91,5 +96,39 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
     Core.Logic.BlockInitEnvWF params [Stmt.block "" ss #[]] ρ
   /-- A CFG body is well formed to run from `ρ`. -/
   cfgBodyWF : ∀ cfg opq, proc.body = .cfg cfg opq → Core.Logic.CFGInitEnvWF params cfg ρ
+
+/-! ## Phases that keep programs well typed -/
+
+/-- **A phase keeps programs well typed under `Pre`**: every successful run of `phase` on a
+    program `p` well typed (`TypeSpec.ProgramWellTyped`) in the context `C` and the variable
+    scopes `ts`, with `Pre C ts p`, returns a program well typed in `C` and `ts`. The run starts
+    from a state `s` whose generator is well formed (`CoreGenState.WF`), so that it never draws a
+    name twice, and whose factory holds every function of `Core.Factory` under its name; `C` holds
+    every function of that factory and registers every type of `Core.KnownTypes` at its arity.
+    The run ends in a state `s'` with the same three properties, so that the results of
+    consecutive phases compose, each phase starting from the factory the one before it left.
+
+    The statement keeps `C` and `ts` fixed, so it fits only phases that add local variables and
+    labels, such as loop elimination and the insertion of loop invariant checks; a phase that adds
+    a declaration, such as a generated function or datatype, needs a version with `C` extended.
+    Unlike the `…From` statements (`PhaseOverapproximatesFrom`), whose condition is on the state
+    and the program only, `Pre` also takes `C` and `ts`, which are not part of the state. -/
+@[expose] def PhasePreservesWellTypedWhen
+    (Pre : Lambda.LContext CoreLParams → TypeSpec.TypeScopes → Program → Prop)
+    (phase : PipelinePhase) : Prop :=
+  ∀ (C : Lambda.LContext CoreLParams) (ts : TypeSpec.TypeScopes) (p : Program)
+    (s : Transform.CoreTransformState) (p' : Program) (s' : Transform.CoreTransformState),
+    s.genState.WF →
+    (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
+      s.factory[nm]? = some f) →
+    (∀ (nm : String) (f : Lambda.LFunc CoreLParams), s.factory[nm]? = some f →
+      C.functions[nm]? = some f) →
+    Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes →
+    Pre C ts p → TypeSpec.ProgramWellTyped C ts p → phase.Runs s p s' p' →
+    TypeSpec.ProgramWellTyped C ts p' ∧ s'.genState.WF ∧
+      (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
+        s'.factory[nm]? = some f) ∧
+      (∀ (nm : String) (f : Lambda.LFunc CoreLParams), s'.factory[nm]? = some f →
+        C.functions[nm]? = some f)
 
 end Core.Specification

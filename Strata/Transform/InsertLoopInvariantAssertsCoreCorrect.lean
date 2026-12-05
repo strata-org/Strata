@@ -12,6 +12,12 @@ public import Strata.Languages.Core.Logic.LangDef
 public import Strata.DL.Imperative.Logic.HoareTemplate
 public import Strata.Transform.InsertLoopInvariantAssertsCoreProps
 import Strata.Transform.InsertLoopInvariantAssertsProps
+import Strata.Languages.Core.Typing.Props.ProgramTypeProps
+public import Strata.Transform.CoreSpecification
+import Strata.Languages.Core.ProgramProps
+import Strata.Languages.Core.InstWellFormedSemanticsEval
+import Strata.Languages.Core.FactoryProps
+import Strata.Transform.LoopElimProps
 
 /-! # Core correctness of inserting loop invariant checks
 
@@ -50,11 +56,17 @@ passes `ss'` makes every assertion of `ss` valid
 `InsertLoopInvariantAssertsCoreProps`, stated for every transformation whose outputs are images
 of its inputs under `BlockRel []`.
 
+The phase that runs the pass, `Core.insertLoopInvariantAssertsPipelinePhase`, keeps programs well
+typed (`Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`):
+the checks are booleans in the scopes of their loop, and each measure snapshot is named apart from
+the variables in scope.
+
 Key theorems: `Core.InsertLoopInvAsserts.overapproximatesTraces_coreProgram`,
 `Core.InsertLoopInvAsserts.assertValid_coreProgram`,
 `Core.InsertLoopInvAsserts.triple_coreProgram`,
 `Core.InsertLoopInvAsserts.validOnTracesVerifier_coreProgram`,
-`Core.InsertLoopInvAsserts.evalInterp_stableUnder`. -/
+`Core.InsertLoopInvAsserts.evalInterp_stableUnder`,
+`Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`. -/
 
 namespace Core.InsertLoopInvAsserts
 
@@ -193,6 +205,41 @@ theorem validOnTracesVerifier_coreProgram (base : InitEnvWFParams)
   ⟨ss', hd, fun {_} hstable htrue {_} hsound hpass ρ₀ cfg trace hwf htrace =>
     validOnTracesVerifier_of_blockRel π base hprefixes (single_blockRel hrel) hstable htrue
       hsound ss (by simpa [Analysis.thenVerify] using hpass) ρ₀ cfg trace ⟨hnc, hwf⟩ htrace⟩
+
+/-! ## The pipeline phase, `insertLoopInvariantAssertsPipelinePhase` -/
+
+/-- **The phase inserting loop invariant checks keeps programs well typed**
+    (`TypeSpec.ProgramWellTyped`), in the same context and variable scopes, when no variable of
+    the scopes, no formal of a procedure and no variable a structured procedure body declares
+    starts with `measurePrefix`. It ends with a well-formed generator state and the factory it
+    started with (`insertLoopInvariantAssertsPipelinePhase_factory`).
+
+    TODO: the premise on `measurePrefix` holds of every run, since the phase draws the snapshot
+    names apart from the program's names (`withClaimedPrefixes`, the `taken` loop numbers);
+    derive it from the run instead of assuming it. -/
+theorem insertLoopInvariantAssertsPipelinePhase_preservesWellTyped :
+    Specification.PhasePreservesWellTypedWhen (fun _ ts p =>
+      (∀ y, (ts.find? y).isSome = Bool.true → y.name.startsWith measurePrefix = Bool.false) ∧
+      ∀ proc md, Decl.proc proc md ∈ p.decls →
+        (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
+          y.name.startsWith measurePrefix = Bool.false) ∧
+        ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
+          y.name.startsWith measurePrefix = Bool.false)
+      insertLoopInvariantAssertsPipelinePhase := by
+  intro C ts p s p' s' hwf hcoreS hSC hknown ⟨hts, hnames⟩ hwt hrun
+  have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
+      C.functions[nm]? = some f := fun nm f h => hSC nm f (hcoreS nm f h)
+  have hfac := insertLoopInvariantAssertsPipelinePhase_factory hwf hrun
+  obtain ⟨c, taken, σ, out, hins, hg, hdecls⟩ := insertLoopInvariantAsserts_of_pipelinePhase hrun
+  obtain ⟨hrel, hwf'⟩ := insertLoopInvariantAsserts_blockRel (hg ▸ hwf) hins
+  refine ⟨TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
+    fun C' proc md ss ss' opq hd hb hss hext htypes hcalls hp => ?_,
+    hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
+  obtain ⟨hformals, hsrc⟩ := hnames proc md hd
+  exact procWellTyped_of_blockRel htypes hcalls hb hss
+    (hext.functions _ _ (hcore _ _ coreFactory_boolNot))
+    (hext.functions _ _ (hcore _ _ coreFactory_intLt))
+    (hext.knownTypes _ _ (hknown _ _ knownTypes_int)) hts hformals (hsrc ss opq hb) hp
 
 end -- public section
 

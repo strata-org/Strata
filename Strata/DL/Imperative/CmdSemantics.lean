@@ -201,6 +201,22 @@ structure WellFormedSemanticEval {P : PureExpr} [HasBool P] [HasBoolOps P]
   /-- The evaluator is monotone under store extension. -/
   mono : WellFormedSemanticEvalMono f
 
+/-- The factory map `φ` keeps what the semantics reads of a factory.  Replacing every factory
+    of a run by its image under such a map gives a run (`EvalCmdE.mapFactory`,
+    `StepStmtE.mapFactory`). -/
+structure FactoryMapPreservesSemantics {P : PureExpr} [HasBool P]
+    (φ : P.Factory → P.Factory) : Prop where
+  /-- `φ f` evaluates as `f` does. -/
+  eval : ∀ f, P.eval (φ f) = P.eval f
+  /-- `φ f` has the values of `f`. -/
+  value : ∀ f, HasVal.value (P := P) (φ f) = HasVal.value f
+  /-- `φ f` has the typed values of `f`. -/
+  valueOfTy : ∀ f, HasVal.valueOfTy (P := P) (φ f) = HasVal.valueOfTy f
+  /-- `φ f` has the `true` value of `f`. -/
+  ttVal : ∀ f, HasBool.ttVal (P := P) (φ f) = HasBool.ttVal f
+  /-- `φ f` has the `false` value of `f`. -/
+  ffVal : ∀ f, HasBool.ffVal (P := P) (φ f) = HasBool.ffVal f
+
 
 /-- Store agreement modulo a rename: wherever `σ_src` is defined, `σ_tgt` assigns
 the same value at the *renamed* variable `renameLookup subst x`. This is exactly

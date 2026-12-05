@@ -214,7 +214,7 @@ private theorem intGtOp_consistent : Lambda.OpsConsistentR F Core.intGtOp :=
 
 /-- `int.gt(x, 0)` is an expression the walk may read. -/
 private theorem gt0_ok : WalkExprOk F (gt0 xId) :=
-  ⟨.app (.app intGtOp_consistent .fvar) .const, by decide⟩
+  ⟨.app (.app intGtOp_consistent .fvar) (.const rfl), by decide⟩
 
 /-- The heap read `h[x] == Some(x)` is an expression the walk may read. -/
 private theorem cellE_ok : WalkExprOk F cellE :=

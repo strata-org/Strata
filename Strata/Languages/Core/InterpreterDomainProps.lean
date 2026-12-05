@@ -60,12 +60,13 @@ theorem denotes_iff {F : Expression.Factory} {r : Expression.Expr} {v : Expressi
       Option.isSome_eq_false_iff, Option.isNone_iff_eq_none, reduceCtorEq, false_iff,
       Option.isSome_none, Bool.false_eq_true, false_and, not_false_eq_true, implies_true]
 
-/-- A literal type checks against a factory (`typeCheckWith`) exactly when it is well typed
-    (`LConst.wt`). -/
+/-- A literal type checks against a factory (`typeCheckWith`) exactly when its datatype values
+    name constructors of the factory (`LConst.ctorsIn`) and it is well typed (`LConst.wt`). -/
 theorem typeCheckWith_const_isSome (F : Lambda.Factory CoreLParams) (m : ExpressionMetadata)
-    (c : LConst) : ((LExpr.const m c : Expression.Expr).typeCheckWith F []).isSome = c.wt := by
-  simp only [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck, ↓reduceIte]
-  cases c.wt <;> rfl
+    (c : LConst) :
+    ((LExpr.const m c : Expression.Expr).typeCheckWith F []).isSome = (c.ctorsIn F && c.wt) := by
+  simp only [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck]
+  by_cases h1 : c.ctorsIn F = true <;> by_cases h2 : c.wt = true <;> simp [h1, h2]
 
 /-- `InterpLang.Denotes` is invariant under a root-metadata replacement of the runtime value:
 the metadata does not affect whether it is a value, type checks, or its denotation. -/
@@ -79,17 +80,21 @@ theorem Denotes_replaceMetadata1 {F : Expression.Factory} (m : ExpressionMetadat
   · rw [LExpr.typeCheckWith_replaceMetadata1]; exact htc
   · rw [LExpr.denoteEval_replaceMetadata1 (e := r)]; exact hde
 
-/-- A well-typed literal (`LConst.wt`) type checks against every factory (`typeCheckWith`). -/
+/-- A well-typed literal (`LConst.wt`) whose datatype values name constructors of a factory
+    (`LConst.ctorsIn`) type checks against the factory (`typeCheckWith`). -/
 theorem typeCheckWith_const (F : Lambda.Factory CoreLParams) (m : ExpressionMetadata)
-    (c : LConst) (hc : c.wt = true) :
+    (c : LConst) (hc : c.wt = true) (hg : c.ctorsIn F = true) :
     ((LExpr.const m c : Expression.Expr).typeCheckWith F []).isSome = true := by
-  rw [typeCheckWith_const_isSome, hc]
+  rw [typeCheckWith_const_isSome, hc, hg]
+  rfl
 
-/-- A literal denotes the value `denoteEval` gives it on the empty store. -/
+/-- A literal whose datatype values name constructors of the factory (`LConst.ctorsIn`) denotes
+    the value `denoteEval` gives it on the empty store. -/
 theorem denotes_literal {F : Expression.Factory} {m : ExpressionMetadata} {c : LConst}
     {v : Expression.Val} (h : (LExpr.const m c : Expression.Expr).denoteEval F (fun _ => none) =
-      some v) : InterpLang.Denotes F (.const m c) v :=
-  denotes_iff.2 ⟨isValue_const_true .., typeCheckWith_const _ _ _ (LExpr.denoteEval_const_wt h), h⟩
+      some v) (hg : c.ctorsIn F.factory = true) : InterpLang.Denotes F (.const m c) v :=
+  denotes_iff.2
+    ⟨isValue_const_true .., typeCheckWith_const _ _ _ (LExpr.denoteEval_const_wt h) hg, h⟩
 
 /-- A runtime value that denotes `v` (`InterpLang.Denotes`) type checks, with no bound type
     variables, to the type of `v`'s sort. -/

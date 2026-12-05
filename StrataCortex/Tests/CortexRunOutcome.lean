@@ -31,6 +31,12 @@ meta def dangles (n : Nat) : List Wire.Cmd :=
 meta def danglesStuck (n : Nat) : List Wire.Cmd :=
   [.init "a" (.array .int) none (at_ n), .init "t" .int none (at_ n),
    .readElem "t" (.var "a") (.op "Int.Div" [.int 1, .int 0]) .int (at_ n)]
+/-- Checks that a null reference is not null, at `n`, and unwraps it, at `unwrap`: an interpreter error after a failed
+check. -/
+meta def unwrapsNull (n : Nat) (unwrap : FileRange := at_ (n + 1)) (check : FileRange := at_ n) : List Wire.Cmd :=
+  [.init "x" (.named "NullableRef") (some (.op "Null" [])) (at_ n),
+   .assert "nn" (.op "isNonNull" [.var "x"]) (some Cortex.JavaPrelude.nullCheckSummary) check,
+   .init "y" (.named "java.lang.Object") none unwrap, .set "y" (some (.op "NullableRef..value!" [.var "x"])) unwrap]
 /-- Reads an element outside an array: an interpreter error. -/
 meta def errs (n : Nat) : List Wire.Cmd :=
   [.init "a" (.array .int) none (at_ n), .newArray "a" .int (.int 1) (at_ n),
@@ -59,8 +65,9 @@ meta def spins (name : String) (n : Nat) (jump : FileRange := at_ n) : Wire.Proc
 meta def recurses (n : Nat) : Wire.Procedure := proc "r" (at_ n) [.call [] "r" [] (at_ (n + 1))] (entry := false)
 
 meta def program (procedures : List Wire.Procedure) : Wire.Program :=
-  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }], constrained := [],
-    procedures }
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] },
+                   { name := "java.lang.Object", extending := [], fields := [] }], constrained := [],
+    procedures, preludes := ["java"] }
 
 meta def describe : RunOutcome → String
   | .passed => "passes"
@@ -88,6 +95,11 @@ fails, then dangles: fails, exit 2: [41: assertion does not hold, 42: the run st
 dangles at an index that does not evaluate: stops, exit 4: [45: the run stops here: dangling-reference: a reference to no object]
 fails in one entry, errs in another: errs, exit 3: [13: assertion does not hold, 14: the interpreter fails here: an expression did not evaluate], errors [(b, an expression did not evaluate)]
 stops in one entry, errs in another: errs, exit 3: [30: the run stops here: no-model: a call the frontend has no model of, 31: the interpreter fails here: an expression did not evaluate], errors [(b, an expression did not evaluate)]
+fails a null check, then errs: fails, exit 2: [50: the reference is not null does not hold, 51: the interpreter fails here: an expression did not evaluate]
+fails, then errs: errs, exit 3: [54: the interpreter fails here: an expression did not evaluate], errors [(e, an expression did not evaluate)]
+fails, fails a null check, then errs: fails, exit 2: [56: assertion does not hold, 57: the reference is not null does not hold, 58: the interpreter fails here: an expression did not evaluate]
+fails a null check, then errs nowhere: fails, exit 2: [60: the reference is not null does not hold]
+fails a null check nowhere, then errs: fails, exit 2: [62: the reference is not null does not hold, 63: the interpreter fails here: an expression did not evaluate]
 stops nowhere: errs, exit 3: [], errors [(e, no-model: nowhere, at a stop with no source location)]
 false without a kind: fails, exit 2: [21: assertion does not hold, 22: unreachable does not hold]
 out of fuel: stops, exit 4: [15: the run stops here: resource-limit: out of fuel]
@@ -108,6 +120,11 @@ out of call depth: stops, exit 4: [33: the run stops here: resource-limit: the c
   run "dangles at an index that does not evaluate" [entry "e" 45 (danglesStuck 45)]
   run "fails in one entry, errs in another" [entry "a" 13 [fails 13], entry "b" 14 (errs 14)]
   run "stops in one entry, errs in another" [entry "a" 30 [stops 30], entry "b" 31 (errs 31)]
+  run "fails a null check, then errs" [entry "e" 50 (unwrapsNull 50)]
+  run "fails, then errs" [entry "e" 53 (fails 53 :: errs 54)]
+  run "fails, fails a null check, then errs" [entry "e" 56 (fails 56 :: unwrapsNull 57)]
+  run "fails a null check, then errs nowhere" [entry "e" 60 (unwrapsNull 60 noLoc)]
+  run "fails a null check nowhere, then errs" [entry "e" 62 (unwrapsNull 62 (check := noLoc))]
   run "stops nowhere" [entry "e" 12 [.assert "s" (.bool false) (some "no-model: nowhere") noLoc]]
   run "false without a kind" [entry "e" 20
     [.assert "p" (.bool false) none (at_ 21), .assert "u" (.bool false) (some "unreachable") (at_ 22)]]
@@ -117,6 +134,13 @@ out of call depth: stops, exit 4: [33: the run stops here: resource-limit: the c
   run "out of fuel in the prologue" [entry "e" 24 [fails 25]] (fuel := 1)
     (globals := [{ name := "g", ty := .int, init := some (.int 0), source := noLoc }])
   run "out of call depth" [recurses 32, entry "e" 34 [.call [] "r" [] (at_ 35)]] (fuel := 2000)
+
+-- A failed null check with no source location still makes the entry a failed one.
+/-- info: ["e"] -/
+#guard_msgs in
+#eval match Cortex.interpretWire (program [entry "e" 62 (unwrapsNull 62 (check := noLoc))]) 1000 with
+  | .ok o => o.failed.toList
+  | .error _ => []
 
 /-- An entry that counts `x` up from 1 while `x < 1000000`, longer than the runs' fuel lasts. -/
 meta def counts : Wire.Procedure :=

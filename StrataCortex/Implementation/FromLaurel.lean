@@ -11,6 +11,7 @@ public import StrataLaurel.Implementation.LaurelTypes
 public import StrataLaurel.Implementation.CoreDefinitionsForLaurel
 public import Strata.Languages.Cortex.Module
 import StrataLaurel.Implementation.FilterPrelude
+public import StrataCortex.Implementation.FunctionalizeCortex
 
 namespace Cortex.FromLaurel
 
@@ -47,11 +48,16 @@ structure CState where
   frames : List Frame := []
   finals : List Final := []
   handlers : Array HInfo := #[]
+  invariants : Array Cortex.LoopInvariants := #[]
+  invariantCount : Nat := 0
   locals : Array (String × LTy) := #[]
   retLabel : String := "$return"
   outputs : List String := []
   procNames : Std.HashSet String := {}
   prelude : Std.HashSet String := {}
+  twins : Std.HashSet String := {}
+  twinTypes : Std.HashMap String Lambda.LMonoTy := {}
+  twinObligations : Std.HashMap String (List FunctionalizeCortex.Obligation) := {}
   preludeProcs : List Strata.Laurel.Procedure := []
   composites : List CompositeType := []
   /-- The program's global variables. A procedure body refers to a global by its name, and
@@ -232,6 +238,14 @@ def isImpureIgnoringPreconditions (e : StmtExprMd) : CM Bool := do
   let procNames := (← get).procNames
   return anyStmtExpr (headImpure model procNames {}) e
 
+def isImpureInContract (e : StmtExprMd) : CM Bool := do
+  let model := (← getThe TranslateState).model
+  let twins := (← get).twins
+  let procNames := (← get).procNames.filter (!twins.contains ·)
+  return anyStmtExpr (headImpure model procNames {}) e
+
+def twinName (n : String) : String := s!"{n}$asFunction"
+
 def isLiteral (e : StmtExprMd) : Bool :=
   match e.val with
   | .LiteralInt _ | .LiteralBool _ | .LiteralString _ | .LiteralDecimal _ | .LiteralBv .. => true
@@ -288,6 +302,12 @@ def uncheckedIntOp : String → Option String
 def pureExpr (e : StmtExprMd) : CM Expr := do
   let model := (← getThe TranslateState).model
   let r ← translateExpr (inlineWrappers model (← get).prelude e)
+  let twins := (← get).twins
+  let twinTypes := (← get).twinTypes
+  let r := if twins.isEmpty then r else Cortex.mapExpr (fun
+    | .op m o ty => if twins.contains o.name then
+        some (.op m ⟨twinName o.name, o.metadata⟩ ((twinTypes.get? o.name).orElse fun _ => ty)) else none
+    | _ => none) r
   -- `translateExpr` renders a read of a global as an operator with the global's name, the way
   -- it renders a field name. Cortex reads a global as a variable, which is also what
   -- `LowerGlobals` looks for, so the operator is turned back into a variable here.
@@ -305,6 +325,57 @@ def uncheckedExpr (e : StmtExprMd) : CM Expr := do
   return Cortex.mapExpr (fun
     | .op m o ty => (uncheckedIntOp o.name).map fun n => .op m ⟨n, o.metadata⟩ ty
     | _ => none) r
+
+def obligationExpr (o : FunctionalizeCortex.Obligation) : StmtExprMd :=
+  o.guards.foldr (fun (g, pol) acc =>
+    let t : StmtExprMd := ⟨.LiteralBool true, acc.source⟩
+    ⟨.IfThenElse g (if pol then acc else t) (some (if pol then t else acc)), acc.source⟩) o.cond
+
+def contractClauses (what : String) (defaultSummary : String) (c : Condition) (free : Bool := false) :
+    CM (List (Expr × MD)) := do
+  let model := (← getThe TranslateState).model
+  match FunctionalizeCortex.functionalize model (← get).prelude what c.condition (← get).twins
+      (← get).twinObligations with
+  | .error d =>
+    unless free do unsupported c.condition.source d.message
+    return []
+  | .ok r =>
+    if ← isImpureInContract r.expr then
+      unless free do unsupported c.condition.source s!"{what} that reads the heap, calls a procedure or tests a type"
+      return []
+    let mut out : List (Expr × MD) := []
+    let mut guards : List StmtExprMd := []
+    for o in r.obligations do
+      let md := (astNodeToCoreMd o.site).pushElem Imperative.MetaData.propertySummary
+        (.msg (o.summary.getD "precondition of a call in a contract"))
+      let obligation := obligationExpr o
+      if ← isImpureInContract obligation then
+        unless free do unsupported o.site.source s!"{what} that calls a procedure whose precondition reads the heap, calls a procedure or tests a type"
+        return []
+      let osrc := obligation.source
+      let guarded := guards.foldr (fun g acc => ⟨.IfThenElse g acc (some ⟨.LiteralBool true, osrc⟩), osrc⟩) obligation
+      out := out ++ [(← pureExpr guarded, md)]
+      guards := guards ++ [obligation]
+    let md := (astNodeToCoreMd c.condition).pushElem Imperative.MetaData.propertySummary
+      (.msg (c.summary.getD defaultSummary))
+    let src := r.expr.source
+    let main : StmtExprMd := if guards.isEmpty then r.expr
+      else guards.foldr (fun g acc => ⟨.IfThenElse g acc (some ⟨.LiteralBool true, src⟩), src⟩) r.expr
+    let last := (← pureExpr main, md)
+    return if free then [last] else out ++ [last]
+
+def recordInvariants (header : String) (invs : List StmtExprMd) : CM Unit := do
+  let mut entries : List ((String × Expr) × MD) := []
+  for inv in invs do
+    let c : Condition := { condition := inv }
+    for (cond, md) in ← contractClauses "a loop invariant" "loop invariant" c do
+      let k := (← get).invariantCount
+      modify fun s => { s with invariantCount := k + 1 }
+      entries := entries ++ [((s!"invariant_{k}", cond), md)]
+  unless entries.isEmpty do
+    let li : Cortex.LoopInvariants :=
+      { header, invariants := entries.map (·.1), mds := entries.map (·.2) }
+    modify fun s => { s with invariants := s.invariants.push li }
 
 def typeOf (e : StmtExprMd) : CM HighTypeMd := do
   return computeExprType (← getThe TranslateState).model e
@@ -637,13 +708,14 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
   let src := e.source
   match e.val with
   | .Block ss label invs dec =>
-    unless invs.isEmpty do unsupported src "block invariants"
     unless dec.isNone do unsupported src "termination measures"
+    if label.isNone && !invs.isEmpty then unsupported src "invariants of a block without a label"
     match label with
     | none => for s in ss do stmt s
     | some l =>
       let start ← freshLabel s!"{l}$start"
       let stop ← freshLabel s!"{l}$end"
+      recordInvariants start invs
       fallInto start
       let depth := (← get).finals.length
       modify fun s => { s with frames := { name := l, start, stop, finDepth := depth } :: s.frames }
@@ -670,10 +742,10 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     if let some f := f then stmt f
     fallInto join
   | .While c invs dec body postTest =>
-    unless invs.isEmpty do unsupported src "loop invariants"
     unless dec.isNone do unsupported src "termination measures"
     let head ← freshLabel "$loop_head"
     let bodyL ← freshLabel "$loop_body"
+    recordInvariants (if postTest then bodyL else head) invs
     let exit ← freshLabel "$loop_exit"
     if postTest then
       fallInto bodyL
@@ -704,6 +776,10 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     runFinals 0
     jumpTo (← get).retLabel
   | .Assign targets value =>
+    match targets, value.val with
+    | [⟨.Local x, _⟩], .Hole _ _ =>
+      emit (.cmd (.set ⟨x.text, ()⟩ .nondet md))
+    | _, _ =>
     match value.val with
     | .Call none callee args _ =>
       if isProcCallee (← getThe TranslateState).model (← get).procNames callee then
@@ -922,10 +998,10 @@ def renameShadowed (params : List Identifier) (body : StmtExprMd) : StmtExprMd :
     | .Try b cs f => { n with val := .Try b (cs.map fun c => { c with binding := renameId r c.binding }) f }
     | _ => n) body
 
-def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) (posts : List Condition := []) :
+def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) :
     CM Cortex.Body := do
   modify fun s => { s with
-    sealed := #[], cur := { label := "$start" }, frames := [], finals := [], handlers := #[],
+    sealed := #[], cur := { label := "$start" }, frames := [], finals := [], handlers := #[], invariants := #[], invariantCount := 0,
     locals := #[], outputs := proc.outputs.map (·.name.text) }
   -- A local declared with the name of a global is renamed like a local that shadows a
   -- parameter. Without this, `LowerGlobals`, which matches variables by name, would take
@@ -933,8 +1009,6 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) (posts : 
   stmt (renameShadowed ((← get).globals ++ (proc.inputs ++ proc.outputs).map (·.name)) body)
   jumpTo "$return"
   switchTo "$return"
-  for c in posts do
-    stmt { c.condition with val := .Assert c.condition (c.summary.orElse fun _ => some "postcondition") }
   sealWith (.finish .empty) "$unused"
   let s ← get
   let inits : List IRCmd := s.locals.toList.filterMap fun (x, ty) =>
@@ -948,7 +1022,8 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) (posts : 
     let covered := (all.filter fun (_, _, r) => r == some h.id).toList.map (·.1)
     if covered.isEmpty then none
     else some { covered, catchType := none, binder := ⟨h.binder, ()⟩, target := h.target, md := .empty }
-  return { cfg := { entry := "$entry", blocks := all.toList.map fun (l, b, _) => (l, b) }, handlers }
+  let invariants := s.invariants.toList.filter fun inv => all.any fun (l, _, _) => l == inv.header
+  return { cfg := { entry := "$entry", blocks := all.toList.map fun (l, b, _) => (l, b) }, handlers, invariants }
 
 def translateParams (ps : List Parameter) : CM (List (Core.Expression.Ident × LTy)) :=
   ps.mapM fun p => do return (⟨p.name.text, ()⟩, ← lty p.type)
@@ -998,21 +1073,34 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
   let runWithoutBody := !(← get).uncheck && impl.isNone && !(proc.body matches .External)
 
   let posts := match proc.body with
-    | .Opaque posts _ _ => posts.filter (·.mode != .Assume)
+    | .Opaque posts _ _ => posts
     | _ => []
   let mut requires : List Cortex.Precondition := []
-  if interpreting && proc.throwsOn.isEmpty then
+  let mut ensures : List Cortex.Postcondition := []
+  if proc.throwsOn.isEmpty then
     for c in proc.preconditions do
-      if c.mode == .Assume then continue
-      if ← isImpure c.condition then
-        unsupported c.condition.source s!"a precondition of procedure '{proc.name.text}' that reads the heap, calls a procedure or tests a type"
-      let md := (astNodeToCoreMd c.condition).pushElem Imperative.MetaData.propertySummary
-        (.msg (c.summary.getD "precondition"))
-      requires := requires ++ [{ cond := ← pureExpr c.condition, md }]
+      if c.mode == ConditionMode.Assert then
+        unsupported c.condition.source s!"a checked precondition of procedure '{proc.name.text}'"
+        continue
+      let free := c.mode == ConditionMode.Assume
+      for (cond, md) in ← contractClauses "a precondition" "precondition" c free do
+        requires := requires ++ [{ cond, md, free }]
     for c in posts do
+      if c.mode == ConditionMode.Assert then
+        unsupported c.condition.source s!"a checked postcondition of procedure '{proc.name.text}'"
+        continue
       if anyStmtExpr (fun e => e.val matches .Old ..) c.condition then
-        unsupported c.condition.source s!"a postcondition of procedure '{proc.name.text}' that uses old"
-  else if hasContract proc && !runWithoutBody then
+        unless c.mode == ConditionMode.Assume do
+          unsupported c.condition.source s!"a postcondition of procedure '{proc.name.text}' that uses old"
+        continue
+      if proc.isInterpretEntry then
+        unless c.mode == ConditionMode.Assume do
+          unsupported c.condition.source s!"a postcondition of the entry procedure '{proc.name.text}'"
+        continue
+      let free := c.mode == ConditionMode.Assume
+      for (cond, md) in ← contractClauses "a postcondition" "postcondition" c free do
+        ensures := ensures ++ [{ label := s!"ensures_{ensures.length}", cond, md, free }]
+  else if hasContract proc then
     unsupported proc.name.source s!"the contract of procedure '{proc.name.text}'"
   if !interpreting && !runWithoutBody && hasFrame (← getThe TranslateState).model (← get).composites proc then
     unsupported proc.name.source s!"the frame of procedure '{proc.name.text}'"
@@ -1030,10 +1118,10 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
       unsupported p.name.source s!"the parameter '{p.name.text}', which has the name of a global variable"
   let inputs ← translateParams proc.inputs
   let outputs ← translateParams proc.outputs
-  let body ← impl.mapM fun b => translateBody proc b (if interpreting then posts else [])
+  let body ← impl.mapM fun b => translateBody proc b
   let md := identifierToCoreMd proc.name
   let md := if proc.isInterpretEntry then md.pushElem Imperative.MetaData.interpretEntry (.switch true) else md
-  return { name := cortexName, inputs, outputs, throws, body, md, requires }
+  return { name := cortexName, inputs, outputs, throws, body, md, requires, ensures }
 
 def translateComposite (c : CompositeType) : CM Cortex.CompositeDecl := do
   unless c.typeArgs.isEmpty do unsupported c.name.source "generic composite types"
@@ -1112,8 +1200,125 @@ def reachableProcedures (program : LaurelProgram) : Option (Std.HashSet String) 
           work := procedureCallees p ++ work
   return some seen
 
-def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) : CM Cortex.UnorderedProgram := do
-  let reachable? := reachableProcedures program
+def twinCallees (twins : Std.HashSet String) (e : StmtExprMd) : List String :=
+  collectStmtExprList (fun n => match n.val with
+    | .Call none c _ _ => if twins.contains c.text then [c.text] else []
+    | _ => []) e
+
+def reachesItself (calls : Std.HashMap String (List String)) (start : String) : Bool := Id.run do
+  let mut seen : Std.HashSet String := {}
+  let mut todo := calls.getD start []
+  let mut fuel := calls.fold (fun n _ cs => n + cs.length) 0 + 1
+  while fuel > 0 do
+    fuel := fuel - 1
+    match todo with
+    | [] => return false
+    | n :: rest =>
+      todo := rest
+      if n == start then return true
+      if seen.contains n then continue
+      seen := seen.insert n
+      todo := todo ++ calls.getD n []
+  return false
+
+def readsGlobal (globals : List Identifier) (e : StmtExprMd) : Bool :=
+  (collectStmtExprList (fun n => match n.val with
+    | .Var (.Local i) => [i.text]
+    | _ => []) e).any fun x => globals.any (·.text == x)
+
+def usesLoweredType (lowered : Std.HashSet String) (e : StmtExprMd) : Bool :=
+  let mentions (t : HighTypeMd) : Bool :=
+    anyHighType (fun | .UserDefined n => lowered.contains n.text | _ => false) t.val
+  (collectStmtExprList (fun n => match n.val with
+    | .Quantifier _ p _ _ => [mentions p.type]
+    | .Assign targets _ => targets.filterMap fun t => match t.val with
+      | .Declare p => p.type.map mentions
+      | .Stack (some ty) => some (mentions ty)
+      | _ => none
+    | .AsType _ t | .IsType _ t | .NewArray t _ => [mentions t]
+    | .New ref targs => lowered.contains ref.text :: targs.map mentions
+    | .Hole _ (some t) => [mentions t]
+    | _ => []) e).any id
+
+def computeTwins (candidates : List Strata.Laurel.Procedure) (lowered : Std.HashSet String) :
+    CM (List (Strata.Laurel.Procedure × StmtExprMd)) := do
+  let model := (← getThe TranslateState).model
+  let prelude := (← get).prelude
+  let globals := (← get).globals
+  let mut set : Std.HashSet String := candidates.foldl (fun s p => s.insert p.name.text) {}
+  let mut fuel := candidates.length + 1
+  let mut result : List (Strata.Laurel.Procedure × StmtExprMd) := []
+  while fuel > 0 do
+    fuel := fuel - 1
+    modify fun s => { s with twins := set }
+    let mut ok : List (Strata.Laurel.Procedure × StmtExprMd) := []
+    for p in candidates do
+      unless set.contains p.name.text do continue
+      let .Transparent b := p.body | continue
+      match FunctionalizeCortex.functionalizeBody model prelude set {} b with
+      | .error _ => pure ()
+      | .ok (e, _) => if !(← isImpureInContract e) && !readsGlobal globals e && !usesLoweredType lowered e then ok := ok ++ [(p, e)]
+    let calls : Std.HashMap String (List String) :=
+      ok.foldl (fun m (p, e) => m.insert p.name.text (twinCallees set e)) {}
+    let kept := ok.filter fun (p, _) => !reachesItself calls p.name.text
+    let set' : Std.HashSet String := kept.foldl (fun s (p, _) => s.insert p.name.text) {}
+    result := kept
+    if set'.size == set.size then break
+    set := set'
+  modify fun s => { s with twins := set }
+  return result
+
+def monoOf (t : LTy) : Option Lambda.LMonoTy :=
+  match t with
+  | .forAll [] m => some m
+  | _ => none
+
+partial def monoMentions (names : Std.HashSet String) : Lambda.LMonoTy → Bool
+  | .tcons n args => names.contains n || args.any (monoMentions names)
+  | _ => false
+
+def twinSignatureOk (loweredTypes : Std.HashSet String) (p : Strata.Laurel.Procedure) : CM Bool := do
+  let unsupported := loweredTypes.insert "Array"
+  let some out := p.outputs.head? | return false
+  for prm in p.inputs do
+    let some m := monoOf (← lty prm.type) | return false
+    if monoMentions unsupported m then return false
+  let some outTy := monoOf (← lty out.type) | return false
+  return !monoMentions unsupported outTy
+
+def translateTwin (p : Strata.Laurel.Procedure) (e : StmtExprMd) : CM (Option (LFunc Core.CoreLParams)) := do
+  let some out := p.outputs.head? | return none
+  let mut inputs : List (Core.Expression.Ident × Lambda.LMonoTy) := []
+  for prm in p.inputs do
+    let some m := monoOf (← lty prm.type) | return none
+    inputs := inputs ++ [(⟨prm.name.text, ()⟩, m)]
+  let some outTy := monoOf (← lty out.type) | return none
+  let body := Cortex.mapExpr (fun
+    | .op m o ty => (uncheckedIntOp o.name).map fun n => .op m ⟨n, o.metadata⟩ ty
+    | _ => none) (← pureExpr e)
+  let arrow := Lambda.LMonoTy.mkArrow' outTy (inputs.map Prod.snd)
+  modify fun s => { s with twinTypes := s.twinTypes.insert p.name.text arrow }
+  return some (LFunc.mk ⟨twinName p.name.text, ()⟩ (inputs := inputs) (output := outTy) (body := some body)
+    (attr := #[.inlineIfAllValues]))
+
+def orderTwins (twins : List (Strata.Laurel.Procedure × StmtExprMd)) (set : Std.HashSet String) :
+    List (Strata.Laurel.Procedure × StmtExprMd) := Id.run do
+  let mut done : Std.HashSet String := {}
+  let mut out := #[]
+  let mut todo := twins
+  let mut fuel := twins.length + 1
+  while fuel > 0 && !todo.isEmpty do
+    fuel := fuel - 1
+    let (ready, rest) := todo.partition fun (_, e) => (twinCallees set e).all done.contains
+    for (p, e) in ready do
+      out := out.push (p, e)
+      done := done.insert p.name.text
+    todo := rest
+  return out.toList ++ todo
+
+def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) (reachableOnly : Bool) :
+    CM Cortex.UnorderedProgram := do
+  let reachable? := if reachableOnly then reachableProcedures program else none
   let isReachable (n : String) : Bool := reachable?.all (·.contains n)
   let program : LaurelProgram := { program with
     staticProcedures := program.staticProcedures.filter fun p =>
@@ -1167,16 +1372,52 @@ def translateProgram (prelude : Std.HashSet String) (program : LaurelProgram) : 
     | .Alias _ => pure ()
     if !mentioned?.all (·.contains t.name.text) then
       modifyThe TranslateState fun ts => { ts with coreDiagnostics := reported }
+  let loweredTypes : Std.HashSet String := program.types.foldl (fun s t => match t with
+    | .Composite c => s.insert c.name.text
+    | .Constrained c => s.insert c.name.text
+    | _ => s) {}
+  let mut twinCandidates := #[]
+  for p in userProcs do
+    if (p.body matches .Transparent _) && p.outputs.length == 1 && p.typeArgs.isEmpty
+        && (← twinSignatureOk loweredTypes p) then
+      twinCandidates := twinCandidates.push p
+  let twins ← computeTwins twinCandidates.toList loweredTypes
+  let twinSet := (← get).twins
+  let mut functions := #[]
+  let mut withTwin : Std.HashSet String := {}
+  for (p, e) in orderTwins twins twinSet do
+    if let some f ← translateTwin p e then
+      functions := functions.push f
+      withTwin := withTwin.insert p.name.text
+  modify fun s => { s with twins := withTwin }
+  let model := (← getThe TranslateState).model
+  for (p, _) in orderTwins twins twinSet do
+    if let .Transparent b := p.body then
+      if withTwin.contains p.name.text then
+        if let .ok (_, obligations) :=
+            FunctionalizeCortex.functionalizeBody model prelude withTwin (← get).twinObligations b then
+          modify fun s => { s with twinObligations := s.twinObligations.insert p.name.text obligations }
+  let twinTypes := (← get).twinTypes
   let mut procs := #[]
   for p in userProcs do
-    procs := procs.push (← translateProcedure p.name.text p)
+    let cp ← translateProcedure p.name.text p
+    let cp := if withTwin.contains p.name.text then
+        match cp.outputs.head? with
+        | some (out, _) =>
+          let ty := twinTypes.get? p.name.text
+          let call := Lambda.LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨twinName p.name.text, ()⟩ ty)
+            (cp.inputs.map fun (x, _) => mkFvar x.name)
+          { cp with ensures := cp.ensures ++ [{ label := s!"asFunction_{p.name.text}", cond := .eq Core.coreLoc (mkFvar out.name) call, md := cp.md, free := true }] }
+        | none => cp
+      else cp
+    procs := procs.push cp
   for c in composites do
     for p in c.instanceProcedures do
       procs := procs.push (← translateProcedure s!"{c.name.text}${p.name.text}" p)
   return { composites := cdecls.toList, constrained := constrained.toList,
            globals := globals.map (·.1), globalInit := globals.map (·.2),
            datatypes := datatypes.toList, opaqueTypes := opaqueTypes.toList,
-           procedures := procs.toList }
+           functions := functions.toList, procedures := procs.toList }
 
 /-- The locals that `e` yields when every value it can yield is a read of a local: through the
 branches of a conditional and the last statement of a block. -/
@@ -1270,7 +1511,7 @@ private def typeRaisedCopies (model : SemanticModel) (program : LaurelProgram) :
   return ({ model with refToDef }, program)
 
 def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core.OverflowChecks := {})
-    (uncheck : Bool := true) : Option Cortex.UnorderedProgram × List Message :=
+    (uncheck : Bool := true) (reachableOnly : Bool := true) : Option Cortex.UnorderedProgram × List Message :=
   let prelude : Std.HashSet String :=
     coreDefinitionsForLaurel.staticProcedures.foldl (fun s p => s.insert p.name.text) {}
   let (model, program) := typeRaisedCopies model program
@@ -1281,7 +1522,7 @@ def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core
     | _ => s
   let initState : TranslateState := { model, overflowChecks, keepUserTypes := true, keptTypeNames }
   let st : CState := { cur := { label := "$start" }, uncheck }
-  let (res, ts) := runTranslateM initState ((translateProgram prelude program).run' st)
+  let (res, ts) := runTranslateM initState ((translateProgram prelude program reachableOnly).run' st)
   -- The type translation reports a type it cannot translate as a core diagnostic and goes on
   -- with the type `LaurelResolutionErrorPlaceholder`, so the program is refused on any of them.
   -- An expression diagnostic is reported as both, and is kept once.

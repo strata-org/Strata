@@ -106,6 +106,14 @@ instance : ToJson CounterexampleSlice where
       | none => fields
     Json.mkObj fields
 
+/-- One part of a check whose result did not pass (a loop invariant's entry or maintenance, a
+    measure's lower bound or decrease), with its own outcome and counterexample. -/
+structure PartResult where
+  part : String
+  outcome : String
+  counterexample : String := ""
+  deriving Repr, ToJson, FromJson, DecidableEq
+
 /-- SARIF property bag for tool-specific properties -/
 structure PropertyBag where
   /-- Strata-specific classification of the property being checked -/
@@ -118,8 +126,12 @@ structure PropertyBag where
       unconfirmed slice, then the claimed slice (carrying `claimFuel`) if any.
       Present exactly when reconstruction ran; empty for the empty outcome. -/
   counterexampleChain : Option (Array CounterexampleSlice) := none
+  /-- For a reported line whose check has parts, the parts that did not pass, the failing ones
+      first; absent otherwise. -/
+  parts : Option (Array PartResult) := none
   deriving Repr, FromJson, DecidableEq
 
+/-- A property bag's JSON leaves out each optional field that is absent. -/
 instance : ToJson PropertyBag where
   toJson properties :=
     let fields := [("propertyType", Json.str properties.propertyType)]
@@ -131,6 +143,9 @@ instance : ToJson PropertyBag where
       | none => fields
     let fields := match properties.counterexampleChain with
       | some chain => fields ++ [("counterexampleChain", Lean.toJson chain)]
+      | none => fields
+    let fields := match properties.parts with
+      | some ps => fields ++ [("parts", Lean.toJson ps)]
       | none => fields
     Json.mkObj fields
 

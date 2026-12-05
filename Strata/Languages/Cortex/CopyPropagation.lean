@@ -139,7 +139,9 @@ private def propagateParameters (vs : Vars) (p : Procedure) (b : Body) : Body ×
         (cmds.push c, ch || ch')
       let (transfer, ch') := substTransfer facts blk.transfer
       (blocks.push (l, { cmds := cmds.toList, transfer }), changed || ch || ch')
-  ({ b with cfg := { b.cfg with blocks := blocks.toList } }, changed)
+  let invariants := b.invariants.map fun inv =>
+    { inv with invariants := inv.invariants.map fun (n, e) => (n, substFacts facts e) }
+  ({ b with cfg := { b.cfg with blocks := blocks.toList }, invariants }, changed)
 
 /-- `p` with copies propagated, or `none` when nothing changes. -/
 def onProcedure (prog : UnorderedProgram) (p : Procedure) : Option Procedure := do

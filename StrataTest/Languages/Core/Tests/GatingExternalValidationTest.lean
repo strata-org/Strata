@@ -81,8 +81,7 @@ private def run (phase : AbstractedPhase) : IO Unit := do
 
 /--
 info: F: ❌ fail, SARIF genuine
-insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass, SARIF none
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass, SARIF none
+insertLoopInvAssert_invariant_loop_0_0: ✅ pass, SARIF none
 L: ❓ unknown (counterexample not confirmed), SARIF unknown
 -/
 #guard_msgs in
@@ -90,8 +89,7 @@ L: ❓ unknown (counterexample not confirmed), SARIF unknown
 
 /--
 info: F: ❓ unknown (counterexample not confirmed), SARIF unknown
-insertLoopInvAssert_entry_invariant_loop_0_0: ✅ pass, SARIF none
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0: ✅ pass, SARIF none
+insertLoopInvAssert_invariant_loop_0_0: ✅ pass, SARIF none
 L: ❓ unknown (counterexample not confirmed), SARIF unknown
 -/
 #guard_msgs in

@@ -145,15 +145,15 @@ Core.VCGenMode.wp: [loop_guard_calls_Int.SafeDiv_0 ❌ fail, loop_guard_end_call
 #eval run endHolds
 
 /--
-info: Core.VCGenMode.symbolic: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed), loop_invariant_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ❌ fail]
-Core.VCGenMode.wp: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_entry_invariant_loop_0_0 ❓ unknown (counterexample not confirmed), loop_invariant_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0 ❌ fail]
+info: Core.VCGenMode.symbolic: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_invariant_loop_0_0 ❌ fail (fail on 1 path, unknown on 1 path): maintenance, entry, loop_invariant_end_calls_Int.SafeDiv_0 ❌ fail]
+Core.VCGenMode.wp: [loop_invariant_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_invariant_loop_0_0 ❌ fail (fail on 1 path, unknown on 1 path): maintenance, entry, loop_invariant_end_calls_Int.SafeDiv_0 ❌ fail]
 -/
 #guard_msgs in
 #eval run invariantEntry
 
 /--
-info: Core.VCGenMode.symbolic: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_lb_loop_0 ❌ fail, loop_measure_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_measure_decrease_loop_0 ❌ fail]
-Core.VCGenMode.wp: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_lb_loop_0 ❌ fail, loop_measure_end_calls_Int.SafeDiv_0 ❌ fail, insertLoopInvAssert_measure_decrease_loop_0 ❌ fail]
+info: Core.VCGenMode.symbolic: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_loop_0 ❌ fail: lower bound, decreases, loop_measure_end_calls_Int.SafeDiv_0 ❌ fail]
+Core.VCGenMode.wp: [loop_measure_calls_Int.SafeDiv_0 ❓ unknown (counterexample not confirmed), insertLoopInvAssert_measure_loop_0 ❌ fail: lower bound, decreases, loop_measure_end_calls_Int.SafeDiv_0 ❌ fail]
 -/
 #guard_msgs in
 #eval run measureEntry

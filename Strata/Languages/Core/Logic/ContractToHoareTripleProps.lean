@@ -10,6 +10,7 @@ import all Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.ProcedureProps
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import Strata.DL.Imperative.Logic.TraceInterpProps
+import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 
 /-! # Discharging a procedure's contract
 
@@ -39,6 +40,8 @@ procedure's contract decidable. The definitions being established live in
   (`Procedure.bodyTerminatesAndAssertsValid`), for either body kind.
 - `Procedure.checkAsPredicate_of_exprEq` — transfers the reading of a captured check to
   another clause with the same expression.
+- `Procedure.checkAsPredicate_restrictTo_iff` — a check over a factory extending `Fn` holds
+  exactly when it holds over `Fn` at the restriction of the runtime factory to `Fn`.
 - `assertionsValid_defaultAssertEvents` — turns non-`free` contract clauses that hold in
   every world into a valid assertion-event trace; `assertionsValid_preconditionEvents` and
   `assertionsValid_postconditionEvents` do the same for a call's precondition and postcondition
@@ -48,6 +51,8 @@ procedure's contract decidable. The definitions being established live in
   `Procedure.outputAsPredicate_of_no_outputs` — a procedure without outputs has its output
   typing everywhere; `Procedure.valueOfTy_of_valueHasType` — a value whose sort is a formal's
   type has that type.
+- `Procedure.oldInoutAsPredicate_of_callEntry` — the callee's entry frame of a call snapshots
+  each in-out formal under its `old` name.
 -/
 
 public section
@@ -143,6 +148,18 @@ theorem Procedure.checkAsPredicate_of_exprEq
   rcases h world with ⟨hf, hd⟩ | ⟨hne, _⟩
   · exact Or.inl ⟨hf, hexpr ▸ hd⟩
   · exact absurd hfac hne
+
+/-- **A check over `F` is read as its restriction to `Fn` is.**  For a factory `F` extending
+    `Fn` and a runtime factory `fac` over `F`, a check holds over `Fn` at the restriction of
+    `fac` to `Fn` (`Lambda.ModeledFactory.restrictTo`) exactly when it holds over `F` at
+    `fac`. -/
+theorem Procedure.checkAsPredicate_restrictTo_iff {F Fn : Lambda.Factory CoreLParams}
+    (h : Fn.Extends F) {fac : Expression.Factory} (hfac : fac.factory = F) (σ : CoreStore)
+    (label : CoreLabel) (check : Procedure.Check) :
+    Procedure.checkAsPredicate Fn ⟨σ, fac.restrictTo Fn⟩ label check ↔
+      Procedure.checkAsPredicate F ⟨σ, fac⟩ label check :=
+  ⟨fun hc w => (denoteBasedInterp_holds_restrictTo_iff h hfac w ⟨fun _ => True⟩).2 (hc _),
+   fun hc w => (denoteBasedInterp_holds_restrictTo_iff h hfac ⟨fun _ => True⟩ w).1 (hc _)⟩
 
 /-- For a procedure without type parameters, build a `contractTriple` from the name lookup, body,
     and body judgement. The factory, old-inout, input- and output-typing, and axiom clauses of
@@ -454,6 +471,24 @@ theorem Procedure.valueOfTy_of_valueHasType {f : Expression.Factory} {v : Expres
     (h : Procedure.valueHasType ty v) :
     Imperative.HasVal.valueOfTy f v (.forAll [] ty) :=
   ⟨hv, by rw [← h]; rfl⟩
+
+/-- A value of type `.forAll [] T` has a sort of monotype `T`. -/
+theorem Procedure.valueHasType_of_valueOfTy {fac : Expression.Factory} {v : Expression.Val}
+    {T : Lambda.LMonoTy} (h : HasVal.valueOfTy fac v (.forAll [] T)) :
+    Procedure.valueHasType T v := by
+  have hty := ty_eq_of_valueOfTy h
+  simp only [Lambda.LTy.forAll.injEq, true_and] at hty
+  exact hty.symm
+
+/-- The callee's entry frame snapshots each in-out formal under its `old` name. -/
+theorem Procedure.oldInoutAsPredicate_of_callEntry {fac : Expression.Factory}
+    {σ σAO : CoreStore} {q : Procedure} {callArgs : List (CallArg Expression)}
+    (hentry : CallEntry fac σ q callArgs σAO) (hold : q.header.oldNamesFresh) :
+    Hoare.Procedure.oldInoutAsPredicate q ⟨σAO, fac⟩ := by
+  obtain ⟨-, -, σIO, -, -, hAO, -, hsnap⟩ := callEntry_frame hentry hold
+  intro g hg
+  have hgi := ((Procedure.Header.mem_keys_getInoutParams q.header g).1 hg).1
+  exact (hsnap g hg).trans (hAO g (List.mem_append_left _ hgi)).symm
 
 end Hoare
 

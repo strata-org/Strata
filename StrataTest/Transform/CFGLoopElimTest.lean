@@ -1464,6 +1464,117 @@ info: [(y_eq_n, pass), ($__cfgLoopElimAssert_entry_loop_0, pass), ($__cfgLoopEli
     for m in [Core.VCGenMode.usp, .uwp] do
       IO.println (← passiveVerdicts p m)
 
+/-! ## Bodies outside the over-approximation theorem
+
+`CFGLoopElimCorrect.overapproximatesTraces` assumes the CFG type checker's scoping of locals
+(`WF.WFCFGProp.domScoped`), and holds from the entries the gate `CFGInitEnvWF` admits.  The first
+body below is outside the scoping assumption, and the second shows a body
+whose entries the gate restricts.
+
+In the first, the loop assigns `x`, which is declared on a path that can skip it.  From an entry
+where `c` is false the input reaches `after`, but the output's `havoc x` has no step when `x` is
+undefined, so no run of the output reaches it. -/
+
+private def undefHavoc :=
+#strata
+program Core;
+procedure P(c : bool)
+cfg entry {
+  entry: { branch (c) goto decl else goto loop; }
+  decl: { var x : int := 0; goto loop; }
+  loop: { branch (false) goto body else goto done; }
+  body: { x := 1; goto loop; }
+  done: { assert [after]: (false); return; }
+};
+#end
+
+/--
+info: program Core;
+
+procedure P (c : bool)
+cfg entry {
+  entry: {
+    branch (c) goto decl else goto $__cfgLoopElim_pre_loop;
+  }
+  decl: {
+    var x : int := 0;
+    goto $__cfgLoopElim_pre_loop;
+  }
+  loop: {
+    branch (false) goto body else goto done;
+  }
+  body: {
+    x := 1;
+    goto $__cfgLoopElim_back_body_loop;
+  }
+  done: {
+    assert [after]: false;
+    return;
+  }
+  $__cfgLoopElim_pre_loop: {
+    assume [$__cfgLoopElimAssume_havoc_loop]: true;
+    havoc x;
+    goto loop;
+  }
+  $__cfgLoopElim_back_body_loop: {
+    assume [$__cfgLoopElimAssume_cut_loop_body]: false;
+    return;
+  }
+};
+-/
+#guard_msgs in
+#eval printCut undefHavoc.program
+
+/-! In the second, the invariant reads `n`, which no command reads.  The output's checks read
+`n`; the variables a CFG reads include those of its loop invariants, so the input's gate already
+asks for `n` to be bound at the entry, and the output's gate holds wherever the input's does. -/
+
+private def invOnlyVar :=
+#strata
+program Core;
+procedure Q(n : int)
+cfg entry {
+  entry: { goto loop; }
+  @[loopInvariant = (int.ge(n, 0))]
+  loop: { branch (false) goto body else goto done; }
+  body: { goto loop; }
+  done: { return; }
+};
+#end
+
+/--
+info: program Core;
+
+procedure Q (n : int)
+cfg entry {
+  entry: {
+    goto $__cfgLoopElim_pre_loop;
+  }
+  loop: {
+    branch (false) goto body else goto done;
+  }
+  body: {
+    goto $__cfgLoopElim_back_body_loop;
+  }
+  done: {
+    return;
+  }
+  $__cfgLoopElim_pre_loop: {
+    assert [$__cfgLoopElimAssert_entry_loop_0]: int.ge(n, 0);
+    assume [$__cfgLoopElimAssume_havoc_loop]: true;
+    assume [$__cfgLoopElimAssume_invariant_loop_0]: int.ge(n, 0);
+    goto loop;
+  }
+  $__cfgLoopElim_back_body_loop: {
+    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.ge(n, 0);
+    assume [$__cfgLoopElimAssume_cut_loop_body]: false;
+    return;
+  }
+};
+-/
+#guard_msgs in
+#eval printCut invOnlyVar.program
+
 end Strata.Test.CFGLoopElim
 
 end

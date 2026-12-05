@@ -915,7 +915,8 @@ theorem false_ens_contract_refuted :
 `copy(x : int, out result : int)` is a CFG procedure whose body is the single
 block `result := x; finish`, with contract `ensures result == x`.  We prove its
 `contractTriple` (via the configuration invariant `CopyInv`) and its
-`bodyFrame` (via `CopyFrame`), then apply `Procedure.call_of_contract` to a call
+`bodyFrame` (via `CopyFrame`), which gives the gated frame `bodyFrameFrom` the call rule
+takes, then apply `Procedure.call_of_contract` to a call
 `call copy(a, out z)` from a structured caller, deriving the meaningful caller
 postcondition `z == a` after the output is returned.  The CFG `contractTriple`
 already checks its postcondition on the projected final store, and its CFG-body
@@ -1433,7 +1434,9 @@ theorem copy_call_triple :
     Core.Program.factoryBeforeProcedure_eq_core_of_noFunctions (by native_decide)
   refine Core.Logic.Hoare.Procedure.call_of_contract copyPgm testParams
     "copy" copyCall .empty CopyCallPre CopyCallPost copy_meets_contract
-    copy_body_frame copy_body_outputs_typed ?_
+    (fun q hq =>
+      Core.Logic.Hoare.Procedure.bodyFrameFrom_of_bodyFrame testParams (copy_body_frame q hq))
+    copy_body_outputs_typed ?_
     (fun _ _ _ _ _ _ _ => Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by native_decide) _) ?_
   · -- hentry
     intro ρ₀ proc σAO hpre hwf hlk hce

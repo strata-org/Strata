@@ -108,7 +108,7 @@ theorem runTransformsWithBackLinks_records_phases (p : Program) (phases : List P
   unfold runTransformsWithBackLinks runTransformsRecording at h
   cases ctx <;> cases pfx <;> simp only [Transform.runWith, Nat.toString_eq_repr, ite_true] at h
   all_goals
-    obtain ⟨⟨_, _, _, _⟩, _, h, hpure⟩ := eio_bind_ok_inv h
+    obtain ⟨⟨_, _, _, _, _⟩, _, h, hpure⟩ := eio_bind_ok_inv h
     cases hpure
   all_goals try
     generalize System.FilePath.parent _ = parent at h
@@ -116,7 +116,7 @@ theorem runTransformsWithBackLinks_records_phases (p : Program) (phases : List P
     rotate_left
     obtain ⟨_, _, -, h⟩ := eio_bind_ok_inv h
   all_goals
-    obtain ⟨⟨_, _, _, _, _, _⟩, _, h, hinit⟩ := eio_bind_ok_inv h
+    obtain ⟨⟨_, _, _, _, _, _, _⟩, _, h, hinit⟩ := eio_bind_ok_inv h
     cases hinit
     have := eio_forIn_prefix _ (fun pre b => ∃ e, RunRecords p phases b.1 b.2.2.1 e ∧
       e.map (·.phase) = pre.map Prod.fst) phases.zipIdx [] ?_ _ _ _ _ ⟨_, .nil _ _, rfl⟩ h

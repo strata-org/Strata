@@ -78,8 +78,8 @@ is tested, not proved.
 
 The lifted functions' names carry the reserved prefix
 `Core.NameMangling.liftedLambdaPrefix` and are numbered by the `CoreTransformState` counter,
-which skips the factory's functions with the prefix and, when the program may use the prefix,
-the names the program has (`liftTaken`). -/
+which skips the functions with the prefix of the factory and of the caller's `moreFns` and, when
+the program may use the prefix, the names the program has (`liftTaken`). -/
 
 public section
 
@@ -646,17 +646,21 @@ def runIfNeeded (p : Program) (taken : Std.HashSet String := {}) :
     let marked := markSpuriousModels p
     pure (marked.2, if marked.2 then marked.1 else p)
 
-/-- The names the lifted functions must avoid: the functions of the factory `F` that start with
-    `liftedLambdaPrefix`, which the back end registers next to the lifted ones (such as functions
-    a caller supplies as `moreFns`), and, unless `liftedLambdaPrefix` is free in `p` (`free`), the
-    `$__` names of `p` that start with it. -/
-def liftTaken (free : Bool) (F : Lambda.Factory CoreLParams) (p : Program) :
+/-- The names the lifted functions must avoid, among those that start with
+    `liftedLambdaPrefix`: the functions of the factory `F` and of the factory `moreFns` a caller
+    supplies, which the back end registers next to the lifted ones (`F` no longer holds a
+    polymorphic function of `moreFns` once function monomorphization has run), and, unless
+    `liftedLambdaPrefix` is free in `p` (`free`), the `$__` names of `p`, the functions it
+    declares included (`Program.internalNames`). -/
+def liftTaken (free : Bool) (F moreFns : Lambda.Factory CoreLParams) (p : Program) :
     Std.HashSet String :=
   let pfx := Core.NameMangling.liftedLambdaPrefix
-  let fromFactory := F.toArray.foldl (init := {}) fun acc f =>
-    if f.name.name.startsWith pfx then acc.insert f.name.name else acc
-  if free then fromFactory
-  else fromFactory.insertMany (p.internalNames.filter (·.startsWith pfx))
+  let addFns (acc : Std.HashSet String) (G : Lambda.Factory CoreLParams) :=
+    G.toArray.foldl (init := acc) fun acc f =>
+      if f.name.name.startsWith pfx then acc.insert f.name.name else acc
+  let fromFactories := addFns (addFns {} F) moreFns
+  if free then fromFactories
+  else fromFactories.insertMany (p.internalNames.filter (·.startsWith pfx))
 
 /-- The prefixes a run that turned `p` into `p'` records, `changed` being whether it changed
     `p`: `liftedLambdaPrefix` when it lifted a lambda, which adds a declaration, and
@@ -688,16 +692,19 @@ end Core.LambdaLift
     an abstraction. It preserves `typeAnnotated`: each capture becomes a parameter
     typed by the binder that bound it or by its own annotation, and the run fails
     when a capture has neither. These claims are not proved; `LambdaHigherOrderTests`
-    checks each one that has an executable check on every program of that file. -/
-def Core.lambdaLiftPipelinePhase : Core.PipelinePhase where
-  -- The lifted functions are named with `liftedLambdaPrefix`. The generator skips the factory's
-  -- functions with it and, when the program may use it, the program's names
-  -- (`LambdaLift.liftTaken`), so a lifted function never clashes with a function the program
-  -- declares or the back end registers.
+    checks each one that has an executable check on every program of that file. `moreFns` is
+    the factory the caller supplies to the back end. -/
+def Core.lambdaLiftPipelinePhase
+    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Core.PipelinePhase where
+  -- The lifted functions are named with `liftedLambdaPrefix`. The generator skips the functions
+  -- with it of the state's factory and of `moreFns` and, when the program may use it, the
+  -- program's names (`LambdaLift.liftTaken`), so a lifted function never clashes with a function
+  -- the program declares or the back end registers.
   transform p := Transform.withClaimedPrefixes "lambdaLift"
     [Core.NameMangling.liftedLambdaPrefix] p
     (fun free => do
-      Core.LambdaLift.run p (Core.LambdaLift.liftTaken free (← Transform.getFactory) p))
+      Core.LambdaLift.run p
+        (Core.LambdaLift.liftTaken free (← Transform.getFactory) moreFns p))
     (recorded := Core.LambdaLift.liftRecorded p)
   maintainsIdentPrefixes := true
   phase.name := "lambdaLift"
@@ -718,15 +725,18 @@ def Core.lambdaLiftPipelinePhase : Core.PipelinePhase where
     does not lift lambdas can run it before the back end, so that a program it would
     otherwise refuse is lifted, while every other program keeps the output it has without
     the phase. Its contract is `lambdaLift`'s: on a program that already satisfies
-    `noLambdas` it is the identity, which establishes and preserves the same facts. -/
-def Core.lambdaLiftIfNeededPipelinePhase : Core.PipelinePhase :=
-  { Core.lambdaLiftPipelinePhase with
+    `noLambdas` it is the identity, which establishes and preserves the same facts. `moreFns` is
+    the factory the caller supplies to the back end. -/
+def Core.lambdaLiftIfNeededPipelinePhase
+    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Core.PipelinePhase :=
+  { Core.lambdaLiftPipelinePhase moreFns with
     transform p := Transform.withClaimedPrefixes "lambdaLift"
       [Core.NameMangling.liftedLambdaPrefix] p
       (fun free => do
-        Core.LambdaLift.runIfNeeded p (Core.LambdaLift.liftTaken free (← Transform.getFactory) p))
+        Core.LambdaLift.runIfNeeded p
+          (Core.LambdaLift.liftTaken free (← Transform.getFactory) moreFns p))
       (recorded := Core.LambdaLift.liftRecorded p)
-    phase := { Core.lambdaLiftPipelinePhase.phase with name := "lambdaLiftIfNeeded" }
+    phase := { (Core.lambdaLiftPipelinePhase moreFns).phase with name := "lambdaLiftIfNeeded" }
     spelling := "lambdaLiftIfNeeded"
     establishes_ok := by unproved_contract
     preserves_ok := by unproved_contract }

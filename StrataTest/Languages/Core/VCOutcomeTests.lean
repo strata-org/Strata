@@ -296,7 +296,7 @@ private def testOp2 (op : String) (a b : Core.Expression.Expr) : Core.Expression
 #guard (satResult.adjustForPhases [] dummyObligation).2 == []
 
 /-- The validity verdict after `validateModels` for an unknown with a model,
-    with or without axioms dropped by `directed` pruning. -/
+    with or without axioms dropped by pruning. -/
 private def validityAfterValidation (phases : List AbstractedPhase)
     (axiomsDropped : Bool) : Option Result :=
   let o : VCOutcome :=

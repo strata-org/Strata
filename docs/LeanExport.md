@@ -125,7 +125,10 @@ file, and one longer than 64 KB lifts Lean's time limit (`maxHeartbeats`).
 
 A file whose query has an SMT array has five more lines in its header: they
 say so, and that the solver's `unsat` does not mean that the statement holds
-(see "Arrays").
+(see "Arrays"). A file whose query has a datatype has eight more lines in its
+header, the definition `datatypeLaws` before `vcProp`, and, between `vcProp`
+and `vc`, a model of the datatypes and the theorem `datatypes_have_a_model`,
+proved (see "Datatypes").
 
 SMT-LIB leaves the value of an integer division or modulo by zero open, and
 Lean fixes it (`x / 0 = 0`, `x % 0 = x`). Strata's translator keeps it open in
@@ -182,10 +185,11 @@ check's file do not.
 ## What is translated
 
 The export translates Bool, Int, BitVec, SMT arrays (see "Arrays"), the sorts
-the query declares (`declare-sort`), uninterpreted functions and `define-fun`
-definitions. A query that reaches a datatype (including `Option`), a string,
-real arithmetic, a regular expression or a recursive function definition
-writes no file and reports a diagnostic.
+the query declares (`declare-sort`), the datatypes of the program (see
+"Datatypes"), uninterpreted functions and `define-fun` definitions. A query
+that reaches a string, real arithmetic, a regular expression, the solver's own
+`Option` sort or a recursive function definition writes no file and reports a
+diagnostic.
 
 A declared sort of `n` arguments is bound as a type constructor
 `S : Type → … → Type`. The hypothesis
@@ -225,9 +229,11 @@ its name (for a datatype, the name the solver is sent).
 Strings are refused because SMT-LIB's strings and Lean's `String` are different
 sets of values, so a statement about Lean strings need not hold for the
 solver's. Declarations, declared sorts and sort aliases that no axiom,
-assumption or goal of the query reaches are pruned before that check, so a
-datatype the check does not reach is no reason to refuse it; a sort that occurs
-only in the trigger of a quantifier counts as reached. The exceptions are the
+assumption or goal of the query reaches are pruned before that check, and a
+datatype the query does not reach is not checked, so it is no reason to refuse
+the query (the solver is sent it with its laws); a sort that occurs only in
+the trigger of a
+quantifier counts as reached. The exceptions are the
 name checks of a reached declared sort or alias (above): they count every
 declared sort of the query, reached or not, and the check of a declared sort
 also every sort alias and datatype.
@@ -338,7 +344,9 @@ with their parameters, sort aliases, `n + 2` for each declared sort of `n`
 arguments, and 40 for the binders of the array theory when the query has an
 array sort), counted before pruning, is not prepared, and a
 proposition whose text is longer than `ExportConfig.maxFileBytes` (8 MiB unless
-set) is not written; either is logged. Below both limits, a query
+set) is not written; either is logged. A datatype file counts all its sections
+against that one bound: the laws, the proposition, the witness's statement, the
+model and its proof. Below both limits, a query
 with quantifiers nested tens of thousands deep can take much memory in the
 translator, as it does wherever the translator is used, and a file whose
 proposition has thousands of `let` bindings, as thousands of nested or chained
@@ -346,6 +354,213 @@ divisions give, is slow for Lean to elaborate. Preparation checks a sort alias
 in its expanded form, so sort aliases that each use the one before twice take
 time exponential in their number; Strata's encoder emits no sort alias, so only
 a caller that builds the query itself can reach this.
+
+### Datatypes
+
+A query that reaches a datatype of the program, such as
+`IntList := Nil | Cons (hd : Int) (tl : IntList)`, is exported for every
+interpretation of the datatype that satisfies its laws. After the query's
+declared sorts, the proposition binds the datatypes the query reaches (those its
+sorts name, and those their fields name), each mutual block together:
+
+- the datatype as a type, or as a type constructor `MyList : Type → Type` for a
+  parametric datatype `MyList a`;
+- its constructors, `Nil : IntList` and `Cons : Int → IntList → IntList`, all of
+  them, polymorphic in the type parameters for a parametric datatype
+  (`Nil : ∀ {a : Type}, MyList a`);
+- the testers the query uses, `is-Cons : IntList → Prop`, polymorphic in the
+  same way;
+- the selectors the query uses, `IntList..tl : IntList → IntList`; a selector of
+  a parametric datatype once for each instance the query applies it at
+  (`MyList..hd:(MyList Int) : MyList Int → Int`), never as one polymorphic
+  function, since `∀ {a : Type}, MyList a → a` would give a value of every type,
+  `Empty` included, and make every file provable;
+
+and then one premise, the laws of the datatypes, which the file defines once as
+`datatypeLaws`:
+
+```
+∀ (IntList : Type) (Nil : IntList) (Cons : Int → IntList → IntList)
+  (is-Cons : IntList → Prop) (IntList..tl : IntList → IntList),
+  datatypeLaws IntList Nil Cons is-Cons IntList..tl → …
+```
+
+where `datatypeLaws` is the conjunction of:
+
+- disjointness: two constructors of a datatype give different values,
+  `∀ y0 y1, Nil ≠ Cons y0 y1`;
+- injectivity of each constructor with fields,
+  `∀ x0 x1 y0 y1, Cons x0 x1 = Cons y0 y1 → x0 = y0 ∧ x1 = y1`;
+- induction, one law for each mutual block (and, for a parametric block, at
+  every type argument), with a motive for each of its datatypes and a case for
+  each of their constructors, with a hypothesis for each field whose sort is a
+  datatype of the block. Core's semantics states one induction principle over
+  all its datatypes at once (`ConstrInterpConsistent.constr_induction`); each
+  law here is weaker than it, and for blocks in the order Core adds them (a
+  block refers only to blocks before it) the laws of all blocks say what it
+  says of the datatypes they cover (reviewed, not proved);
+- for each tester the query uses, `∀ v, is-Cons v ↔ ∃ x0 x1, v = Cons x0 x1`
+  (`v = Nil` for a constructor without fields);
+- for each selector the query uses, its field on a value of its own
+  constructor, `∀ x0 x1, IntList..tl (Cons x0 x1) = x1`. There is no law for a
+  selector on a value of another constructor: SMT-LIB leaves that value open,
+  and so does the file, so a check that `hd Nil = 0` and one that `hd Nil ≠ 0`
+  both have false files.
+
+The laws of a parametric datatype hold at every type argument, `∀ {a : Type}`.
+These are the laws that hold of exactly the interpretations SMT-LIB gives a
+datatype: its term algebra (disjointness, injectivity and induction pin it down
+up to isomorphism), with any value of a selector on another constructor. So,
+as far as the translation is faithful, the solver's `unsat` means that the
+file's statement holds; that the laws are this reading is reviewed, not proved.
+One step of that review is about parametric datatypes. The file binds `MyList`
+as one type constructor, with one family of constructors over every Lean type;
+Core's semantics interprets each instance by its sort, so that `MyList int` and
+`MyList a` have carriers of their own even when the declared sort `a` is
+interpreted as the integers. A countermodel of Core therefore becomes a
+counter-instance of the file only after the interpretation of a declared sort
+is replaced by an isomorphic copy, so that distinct instances stay distinct
+types.
+Strata's typed semantics reads datatypes through the same laws (see "Trust").
+An SMT Bool field is a `Prop` field, as everywhere.
+
+Laws that state too much would give a file that is easier to prove than the
+check. So each file also proves that its laws have a model: the theorem
+`datatypes_have_a_model` states, with the same `datatypeLaws`, that for every
+value of the binders before the datatypes there are a type, constructors,
+testers and selectors that satisfy the laws, and that every instance of a
+datatype the query names has a value:
+
+```
+theorem datatypes_have_a_model :
+  ∃ (IntList : Type) (Nil : IntList) (Cons : Int → IntList → IntList) …,
+    datatypeLaws IntList Nil Cons … ∧ Nonempty IntList := by …
+```
+
+The file writes the model, one Lean `inductive` for each datatype (a `mutual`
+block for a mutual block) in the namespace `SMTModel`, under a name of the
+file's own (`SMTModel.«d:0»`, `SMTModel.«d:1»`, …, a comment above each naming
+its datatype), so that a datatype named `_root_` or `_hyg`, which Lean reads
+specially even quoted, is no declaration's name; with a tester that holds
+of its constructor's values and a selector that gives a fixed value on a value
+of another constructor, and proves each law in a fixed way: `nofun` for
+disjointness, `cases` and `rfl` for injectivity, the recursor for induction,
+for a tester `cases` on the value and on each case its constructor or
+`nomatch`, and `rfl` for a selector, with no `simp`. A value of an SMT array
+whose index or value sort is a datatype comes from the array theory's
+instance, applied to proofs of `Nonempty` the file writes out. The proof binds
+the value of each sort it needs once (`let «v:0» : … := …`) and names it at
+every use, so that it grows with the sorts the query has, not with the values
+written out (a datatype with two fields of the one before would double them).
+Each declaration of the model counts, as it is written, against what the other
+sections leave of the file's bound (an `inductive` repeats the model's
+arguments, so that many datatypes beside many declared sorts would give a text
+of their product), and each sort the model and the proof write counts as it is
+written, so that a chain of instances whose type arguments double at each step
+(`Dᵢ₊₁ a := Mk (Dᵢ (Map a a))`) is refused before its text is built. The
+model's tester of a constructor is the right side of the tester's law (`v = C`,
+or `∃ x₁ … xₖ, v = C x₁ … xₖ`), so that the law holds by `Iff.rfl`, and the
+model and the witness stand in a section of their own, which has their
+heartbeat budget, linear in their size and the laws', when it is above Lean's
+default, and switches off the `SizeOf` instances of the model's inductives
+(Lean does not generate one for an inductive with many parameters, and each
+has every retained declared sort as a parameter). The
+model and the proof name Lean's library and the model from the root
+(`_root_.Int`, `_root_.SMTModel.«d:0»`), so that a datatype named `True` or a
+declared sort named `Iff` does not capture the name, and the proof introduces the
+binders before the datatypes under names of its own (`«w:0»`, `«w:1»`, …), not
+the statement's, so that a declared sort named `rfl` (a pattern of `intro`) or
+`_root_` meets nothing. In a datatype file the printer also renames a binder
+whose name Lean reads specially (`_root_`, `_`, `rfl`, `this`, `sorry`, the
+keywords on a fixed list, and `_hyg`, `_private`, `_uniq`, `_auxLemma`; every
+binder is written quoted, so a keyword not on the list still reads back), as it
+renames one that meets a constant, so that
+`intro` of the names the goal shows works. The proof has no `sorry`, so compiling
+the file checks it: Lean then accepts the file with one warning, the open proof
+of `vc`. The witness shows that the laws do not contradict each other, so that
+no proof of `vc` can come from them alone. It does not show that they are the
+solver's reading: a law that states more than SMT-LIB and still has a model,
+such as a fixed value of `hd Nil`, would pass it. The choice of the laws above,
+and the tests that refute files of checks a solver refutes, among them both
+`hd Nil = 0` and `hd Nil ≠ 0`, guard against that.
+
+A query is refused, with a diagnostic, when one of the datatypes it reaches:
+
+- has a field whose sort is not translated: a String, a Real, a regular
+  expression, the solver's `Option`, a sort that is neither declared nor a
+  datatype;
+- has a datatype of its own mutual block in a field other than as the whole
+  sort of the field at the block's type parameters (nested or not uniform;
+  Strata's type checker and the solver's encoder refuse both already, and the
+  encoder refuses a datatype that recurses through a function, which is an SMT
+  array);
+- is in a mutual block whose datatypes do not have the same type parameters,
+  or has a type parameter twice (a Lean `mutual` inductive needs them);
+- has a constructor of more than 255 fields (Lean does not compile the model's
+  constructor);
+- has a type parameter with the name of a declared sort or of a datatype
+  declared before it or with it: Core's encoder writes a field of that sort and
+  a field of the parameter alike, so the query does not say which one a field
+  is;
+- has no value that its constructors can build, so that the witness cannot be
+  written: a datatype has one when a constructor's fields name, at any depth,
+  only sorts that are not datatypes and datatypes that have one, found in
+  rounds as Core's type factory finds them;
+- has a name, a constructor or a selector whose name the file cannot write
+  (one with `»` or a line break).
+
+A query that reaches a datatype, as the solver is sent it (in a trigger too),
+is refused when Strata's typed semantics does not type-check it
+(`Term.typeCheck`, which `SMTQuery.WF` asks of every term; see "Trust"): the
+goal, the assumptions, the axioms and the definitions' bodies, as the solver
+is sent them and as they are translated (normalizing can turn a term outside
+the semantics into one inside it). The translator is not proved and trusts the
+sorts written on the terms, so a term outside the semantics, a tester whose
+result is not Bool or a constructor applied to an argument of another sort
+than its field's, could be read as something provable. The semantics has no
+bit-vector or string operation and no connective of more than two arguments,
+so a query with datatypes that uses one is refused too (Core's encoder writes
+connectives of two arguments). The checker looks a function up in a list at
+each application; a query whose check would take more than 10⁹ such steps (for
+each term, its function applications times the functions it applies; about
+half a minute) is refused.
+
+A query is also refused when Lean could not check the witness of its file in
+reasonable time and memory. Five counts drive that cost, and each has a
+bound; the first four are sums over the datatypes the query reaches: at most
+8,000 pairs of two constructors of the same datatype (a disjointness law and
+its proof for each pair), at most 100,000 fields under
+those pairs (for each pair, the fields of both constructors), at most 400
+objects that the witness gives (a datatype, an instance of it that the query
+names, a constructor, a used tester and a used selector each: the kernel
+checks them under one nested `∃`, at a cost that grows with their cube), at
+most 3,000 fields of constructors, each counted once for every datatype of
+its mutual block (the kernel checks the inductives of a block together), and
+at most 16 declared sorts and type parameters of a datatype together (each
+inductive of the model takes every declared sort of the query and its type
+parameters as parameters; when the query has an array sort it also takes the
+array theory's `Arr`, which is not counted). An enumeration of 126 constructors is within the
+bounds, and so is a datatype of 50 constructors of 4 fields each with every
+tester and selector used. The witness binds a value for each instance that
+the fields of the datatypes reach, which can be many more than the query
+names; a file whose witness needs more than 4,000 of them is not written.
+
+The bounds are separate counts and do not promise a cost. Files near one of
+them were measured, compiled alone, at 8 to 10 GiB and three to five minutes
+(a datatype of 126 constructors of 6 fields each with every tester and 130
+selectors used beside 16 declared sorts; a chain of 12 parametric datatypes
+of one constructor of 250 fields each, the fields of a sort nested 33 deep).
+A file near several of them at once can need more, and then fails on Lean's
+limits when it is compiled: the witness's proof binds its values before it
+proves the laws, so each law costs more with many values in scope (3,072
+values beside an enumeration of 126 constructors did not compile within five
+minutes; each alone takes under half a minute).
+
+A datatype's sort, constructor, tester or selector reached through a sort alias
+is refused by the translator; Strata's encoder emits no sort alias. A field
+of an SMT array sort is read through
+the binders of the array theory (see "Arrays"), and a field of a declared sort
+through that sort's binder; both stand before the datatypes.
 
 ## Trust
 
@@ -386,6 +601,20 @@ shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
 - It is one direction, the one a proof of an exported file relies on.
 - It covers queries that reach declared sorts: `SMTQuery.WF` type-checks
   against the query's declared sorts.
+- It covers queries with datatypes: `SMTQuery.WF` admits the constructors,
+  testers and selectors of the query's datatypes, at the sorts their
+  declarations give, and `SMTQuery.EntailsObl` quantifies only over the
+  interpretations in which they satisfy the laws of the datatypes (the laws of
+  "Datatypes", for every instance of a parametric datatype: `DatatypeLaws` in
+  `Strata/DL/SMT/DenoteTypedSMTQuery.lean`). The datatypes are those the solver
+  is sent, the same in the assembled and the prepared query, reached or not.
+  `SMTQuery.WF` requires of each of them a value its constructors build, found
+  as Core's type factory finds it (`DatatypesWF.inhabited`): the laws of a
+  datatype without one, `Foo := Mk (x : Foo)`, have no model, so that the
+  entailment would hold of every goal. Core refuses such a datatype;
+  `QueryCorrectTests` shows a query sent `Foo` not well formed.
+  `QueryCorrectTests` also proves a query with `IntList` well formed and
+  applies the theorem to it.
 - It covers queries with arrays: `SMTQuery.WF` admits `select` and `store` on
   `Array`, and the semantics reads an array in every array theory
   (`ArrayTheory`), each with constant arrays, which the file's binders do not
@@ -422,7 +651,16 @@ shapes. `prepareTerms_sound` in `Strata/DL/SMT/Lean/QueryCorrect.lean`, which
   arrays are read through sort aliases, of the query with its aliases
   expanded: at `SmtArray` the translator reads no array through an alias); the
   array files of the programs of `LeanExportProgram` are compiled alone, not
-  checked so.
+  checked so. For datatypes, the tests `LeanExportDatatypes` have the kernel
+  check, for each of their datatype queries, that the proposition,
+  instantiated at a model of the datatypes written in the test (Lean's `List`,
+  and inductives of the test), is a statement of the query written
+  by hand over that model; and that the propositions of queries that hold by a
+  law are proved, and those of queries a solver refutes are refuted, at the
+  solver's countermodel. That the laws are SMT-LIB's reading of datatypes is
+  reviewed, not proved; the witness of each file shows only that they have a
+  model (see "Datatypes"). The datatype files of the programs of
+  `LeanExportProgram` are compiled alone, not checked so.
 - The printer. The tests elaborate exported texts and compare them with the
   expressions they were printed from. The export does not type-check what it
   prints, which would need a Lean environment: an ill-sorted query gives a file

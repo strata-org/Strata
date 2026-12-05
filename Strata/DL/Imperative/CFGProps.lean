@@ -8,6 +8,7 @@ module
 public import Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.CFG
 import Strata.Util.ListUtilsProps
+import Strata.Util.HashMapProps
 
 /-! # Walks, and the traversals of a CFG
 
@@ -34,6 +35,7 @@ Also: the successor and predecessor maps of a CFG have its edges.
 * `succMap_getD`, `succMap_contains`: the successor map gives each block's targets when the
   labels are distinct, and its keys are the labels of the blocks.
 * `predMap_complete'`: the predecessor map has every edge.
+* `DetTransferCmd.condGoto_targets`: both targets of a conditional jump are among its targets.
 
 A loop over a list ends with its invariant when each step keeps the invariant and lowers a
 measure that starts below the list's length (`forIn_fuel`). The measures weigh the entries of a
@@ -693,33 +695,31 @@ variable {P : PureExpr} {CmdT : Type}
 private theorem foldl_insert_contains {β γ : Type} (g : γ → β) :
     ∀ (l : List (String × γ)) (m : Std.HashMap String β) (a : String),
     (l.foldl (fun b x => b.insert x.1 (g x.2)) m).contains a = (m.contains a || l.any (·.1 == a)) := by
-  intro l; induction l with
-  | nil => simp
-  | cons x l ih => intro m a; simp only [List.foldl_cons, ih, Std.HashMap.contains_insert, List.any_cons]; cases (x.1 == a) <;> simp
+  intro l m a
+  rw [Std.HashMap.contains_foldl_insert (fun _ => g)]
+  congr 1
+  rw [Bool.eq_iff_iff, List.contains_iff_mem, List.any_eq_true, List.mem_map]
+  simp only [beq_iff_eq]
 
 /-- After inserting the entries of `l`, whose keys are distinct, a key maps to its value in `l`,
     or to its old value when `l` does not have it. -/
 private theorem foldl_insert_getD {β γ : Type} (g : γ → β) (d : β) :
     ∀ (l : List (String × γ)), (l.map (·.1)).Nodup → ∀ (m : Std.HashMap String β) (a : String),
     (l.foldl (fun b x => b.insert x.1 (g x.2)) m).getD a d = ((l.lookup a).map g).getD (m.getD a d) := by
-  intro l; induction l with
-  | nil => simp
-  | cons x l ih =>
-    intro hnd m a
-    obtain ⟨k, v⟩ := x
-    simp only [List.map_cons, List.nodup_cons] at hnd
-    simp only [List.foldl_cons, ih hnd.2, Std.HashMap.getD_insert, List.lookup_cons]
-    by_cases hk : k = a
-    · subst hk
-      have : l.lookup k = none := by
-        rw [List.lookup_eq_none_iff]; intro p hp
-        simp only [bne_iff_ne, ne_eq]; intro hkp
-        exact hnd.1 (List.mem_map.2 ⟨p, hp, hkp.symm⟩)
-      simp only [beq_self_eq_true, ite_true, this, Option.map_none, Option.getD_none,
-        Option.map_some, Option.getD_some]
-    · have h1 : (k == a) = false := beq_eq_false_iff_ne.2 hk
-      have h2 : (a == k) = false := beq_eq_false_iff_ne.2 (Ne.symm hk)
-      simp [h1, h2]
+  intro l hnd m a
+  rw [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getD_eq_getD_getElem? (m := m)]
+  cases hl : l.lookup a with
+  | none =>
+    rw [Std.HashMap.getElem?_foldl_insert_of_not_mem (fun _ => g) m (fun hmem => by
+      have := List.lookup_isSome_of_mem_map_fst hmem
+      rw [hl] at this
+      cases this)]
+    rfl
+  | some v =>
+    have hpw : l.Pairwise (fun a b => (a.1 == b.1) = false) :=
+      (List.pairwise_map.mp hnd).imp fun h => beq_false_of_ne h
+    rw [Std.HashMap.getElem?_foldl_insert_of_mem (fun _ => g) m hpw (List.mem_of_lookup_eq_some hl)]
+    rfl
 
 /-- The successor map gives the targets of the block of each label, when labels are
     distinct. -/
@@ -803,6 +803,19 @@ theorem predMap_complete' {cfg : CFG String (DetBlock String CmdT P)} {a b : Str
   unfold CFG.predMap CFG.predMapWith
   simp only [Id.run, List.forIn_pure_yield_eq_foldl, pure_bind, bind_pure]
   exact predLoop_complete (fun blk : DetBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
+
+/-- Both targets of a conditional jump are among its targets. -/
+theorem _root_.Imperative.DetTransferCmd.condGoto_targets {p : P.Expr} {lt lf : String}
+    {md : MetaData P} :
+    lt ∈ (DetTransferCmd.condGoto p lt lf md).targets ∧
+      lf ∈ (DetTransferCmd.condGoto p lt lf md).targets := by
+  simp only [DetTransferCmd.targets]
+  split
+  · rename_i h
+    have : lt = lf := by simpa using h
+    subst this
+    simp
+  · simp
 
 end -- public section
 

@@ -23,7 +23,8 @@ import Strata.Util.StateMProps
 Facts about the functions with which `prepareTerms` (module `Strata.DL.SMT.Lean.Query`) prunes a
 query, for the proof of `prepareTerms_WF` in `Strata.DL.SMT.Lean.QueryCorrect`:
 
-- `mem_reachedSorts`: the declared sorts pruning keeps include every one a kept term uses.
+- `mem_reachedSorts`: the declared sorts pruning keeps include every one a kept term uses;
+  `reachedSorts_sub`: they are declared sorts of the context.
 - `neededFunctions_closed`: the functions the search of `neededFunctions` finds include every one
   that a root, an axiom or the body of a found definition applies.
 
@@ -263,17 +264,18 @@ private theorem requiredSorts_spec (ctx : Core.SMT.Context) (roots : List Term) 
 
 /-- **The kept declared sorts cover the pruned query.** Every declared sort of `ctx` (by name and
 number of arguments) that type checking checks in a term of `roots`, in a sort it checks or a sort
-that one is built from, is among the declared sorts `reachedSorts` keeps, whatever the sort
-aliases. -/
+that one is built from, is among the declared sorts `reachedSorts` keeps from any sorts `required`
+that have those of `requiredSorts`, whatever the sort aliases. -/
 private theorem mem_reachedSorts (ctx : Core.SMT.Context) (roots : List Term)
+    (required : Array TermType) (hrequired : ∀ x ∈ requiredSorts ctx roots, x ∈ required)
     (aliases : Map String TermType) :
     ∀ t ∈ roots, ∀ s, SubTerm s t → ∀ ty, checkedSort s ty → ∀ id args,
       SortPart (.constr id args) ty → ∀ srt ∈ ctx.sorts.toList, srt.name = id →
       srt.arity = args.length →
       srt ∈ (Util.OrderedSet.ofArrayUnchecked
-        (reachedSorts ctx (requiredSorts ctx roots) aliases)).toList := by
+        (reachedSorts ctx required aliases)).toList := by
   intro t ht s hs ty hty id args hpart srt hsrt hname harity
-  have hreq := requiredSorts_spec ctx roots t ht s hs ty hty _ hpart
+  have hreq := hrequired _ (requiredSorts_spec ctx roots t ht s hs ty hty _ hpart)
   rw [reachedSorts.eq_1]
   have hsize : (ctx.sorts.size == 0) = false := by
     have hpos : 0 < ctx.sorts.size := by
@@ -293,7 +295,7 @@ private theorem mem_reachedSorts (ctx : Core.SMT.Context) (roots : List Term)
     (fun named ty => match ty with
       | TermType.constr name args => named.insert { name := name, arity := args.length }
       | _ => named)
-    ((requiredSorts ctx roots).toList ++
+    (required.toList ++
       (List.foldl collectSort #[] (List.map (fun x => x.snd) aliases)).toList)
     (fun ty _ a => by
       refine ⟨fun x hx => ?_, fun id args e => ?_⟩
@@ -311,6 +313,20 @@ private theorem mem_reachedSorts (ctx : Core.SMT.Context) (roots : List Term)
   show _ ∈ (Array.filter _ ctx.sorts.toArray).toList
   rw [Array.toList_filter, List.mem_filter]
   exact ⟨hsrt, hcontains⟩
+
+/-- The declared sorts `reachedSorts` keeps are declared sorts of the context. -/
+private theorem reachedSorts_sub (ctx : Core.SMT.Context) (required : Array TermType)
+    (aliases : Map String TermType) :
+    ∀ srt ∈ (Util.OrderedSet.ofArrayUnchecked (reachedSorts ctx required aliases)).toList,
+      srt ∈ ctx.sorts.toList := by
+  intro srt hsrt
+  rw [reachedSorts.eq_1] at hsrt
+  split at hsrt
+  · change srt ∈ (#[] : Array Strata.DL.SMT.Sort).toList at hsrt
+    simp at hsrt
+  · change srt ∈ (Array.filter _ ctx.sorts.toArray).toList at hsrt
+    rw [Array.toList_filter, List.mem_filter] at hsrt
+    exact hsrt.1
 
 /-! ### The functions pruning keeps are closed -/
 

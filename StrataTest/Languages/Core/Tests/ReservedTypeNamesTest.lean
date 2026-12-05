@@ -7,6 +7,7 @@ module
 
 meta import Strata.Languages.Core
 meta import Strata.Transform.CallElim
+meta import Strata.Transform.CallElimPhase
 meta import Strata.Transform.ProcedureInlining
 meta import Strata.Transform.TerminationCheck
 meta import Strata.Transform.GenOpaqueTypeParams
@@ -48,13 +49,9 @@ namespace Strata.ReservedTypeNamesTest
 open Core.ReservedTypeNamesTest (funcSig printChecked)
 open Core.TestUtil (coreVerdict firstLineOf)
 
-/-! `Core.abstractTyPrefix` is copied into `Lambda.reservedNamePrefixes`, which cannot import
-the pass that defines it; this check keeps the copy in sync. -/
-
-#guard Lambda.reservedNamePrefixes.contains Core.abstractTyPrefix
-
 -- These prefixes are not reserved: the passes that generate them name their types and type
 -- variables apart from the program's names, type parameters included.
+#guard !Lambda.reservedNamePrefixes.contains Core.abstractTyPrefix
 #guard !Lambda.reservedNamePrefixes.contains Core.CallElim.callElimTyPrefix
 #guard !Lambda.reservedNamePrefixes.contains Core.ProcedureInlining.inlineTyPrefix
 #guard !Lambda.reservedNamePrefixes.contains Core.GenOpaqueTypeParams.freeTyPrefix
@@ -956,6 +953,43 @@ types: [[$__inlty_1]]
 #guard_msgs in
 #eval printTypeDecls [Core.procedureInliningPipelinePhase {}]
   (Core.getProgram undeterminedCallInlty).fst
+
+/-! A generated lemma abstracts the calls of a polymorphic function. An unannotated call of
+`f<a>` gets the type `$__abs_0_a → int`, unless a type variable in scope in the lemma is
+named so, which it then avoids: a type parameter of the lemma, the type of a binder, or a type
+annotation in its formula, each pinned on its own below. -/
+
+/-- `f<a>(x : a) : int`, uninterpreted. -/
+private def absF : Core.Function :=
+  { name := ⟨"f", ()⟩, typeArgs := ["a"], inputs := [(⟨"x", ()⟩, .ftvar "a")], output := .int }
+
+/-- The types of the variables `Lemma.forallAbstractingCalls` quantifies over, the binder
+    `x : binderTy` and the variable standing for `f`, when it abstracts the unannotated call
+    `f(x)` in `f(x) == 0`, with `x` annotated `annotTy`, in a lemma with the type parameters
+    `typeArgs`. -/
+private def absVarTypes (typeArgs : List String) (binderTy annotTy : String) :
+    List Lambda.LMonoTy :=
+  let call : Core.Expression.Expr :=
+    .app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none)
+      (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar annotTy)))
+  let rec go : Core.Expression.Expr → List Lambda.LMonoTy
+    | .quant _ _ _ ty _ b => ty.toList ++ go b
+    | _ => []
+  go (Core.Lemma.forallAbstractingCalls [absF] typeArgs [(⟨"x", ()⟩, .ftvar binderTy)]
+    (.eq Core.coreLoc call (.intConst Core.coreLoc 0)))
+
+-- No type variable in scope is named `$__abs_0_a`; then the lemma's type parameter, the
+-- binder's type and the annotation of `x` each name one.
+/-- info: [a, (arrow $__abs_0_a int)]
+[b, (arrow $__abs_0_a_1 int)]
+[$__abs_0_a, (arrow $__abs_0_a_1 int)]
+[b, (arrow $__abs_0_a_1 int)] -/
+#guard_msgs in
+#eval do
+  IO.println (Std.format (absVarTypes ["a"] "a" "a"))
+  IO.println (Std.format (absVarTypes ["$__abs_0_a", "b"] "b" "b"))
+  IO.println (Std.format (absVarTypes [] "$__abs_0_a" "b"))
+  IO.println (Std.format (absVarTypes [] "b" "$__abs_0_a"))
 
 end Strata.ReservedTypeNamesTest
 

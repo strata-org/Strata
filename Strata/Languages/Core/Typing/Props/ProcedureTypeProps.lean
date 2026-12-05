@@ -149,9 +149,22 @@ theorem Procedure.rigidNames_postconditions_consts
   refine List.mem_append_left _ (List.mem_append_right _ ?_)
   exact List.mem_flatMap.mpr ⟨c, hc, hn⟩
 
+/-- The types of the literals in a procedure's body name no constant of its rigid renaming, when
+    the renaming is minted avoiding names `tyNames ()` that include the type names the procedure
+    mentions. -/
+theorem Procedure.rigidNames_bodyCollect_lits
+    (scope progSigs : Thunk (Std.HashSet String)) (C : Core.Expression.TyContext)
+    (proc : Procedure) (tyNames : Unit → List String)
+    (htn : ∀ n ∈ procTyNames proc (procAnnotTys proc), n ∈ tyNames ()) :
+    ∀ p ∈ Procedure.rigidNames scope progSigs C proc tyNames,
+      p.2 ∉ bodyCollect exprLitTyNames (fun _ => []) proc.body := by
+  intro p hp hn
+  refine Procedure.rigidNames_not_procLitTyNames scope progSigs C proc tyNames htn p hp ?_
+  unfold procLitTyNames procCollect
+  exact List.mem_append_right _ hn
+
 /-- The types of the literals in a procedure's structured body name no constant of its rigid
-    renaming, when the renaming is minted avoiding names `tyNames ()` that include the type
-    names the procedure mentions. -/
+    renaming (`rigidNames_bodyCollect_lits` for a structured body). -/
 theorem Procedure.rigidNames_body_lits
     (scope progSigs : Thunk (Std.HashSet String)) (C : Core.Expression.TyContext)
     (proc : Procedure) (tyNames : Unit → List String)
@@ -159,10 +172,9 @@ theorem Procedure.rigidNames_body_lits
     ∀ ss opq, proc.body = .structured ss opq →
       ∀ p ∈ Procedure.rigidNames scope progSigs C proc tyNames, p.2 ∉ stmtsLitTyNames ss := by
   intro ss _ hss p hp hn
-  refine Procedure.rigidNames_not_procLitTyNames scope progSigs C proc tyNames htn p hp ?_
-  unfold procLitTyNames procCollect
+  refine Procedure.rigidNames_bodyCollect_lits scope progSigs C proc tyNames htn p hp ?_
   rw [hss]
-  exact List.mem_append_right _ hn
+  exact hn
 
 /-- `procSigTyNameThunk` holds every type name in the procedure signatures of `P`. -/
 theorem procSigTyNameThunk_cover (P : Program) :
@@ -306,7 +318,9 @@ theorem Procedure.renameTypeArgs_body (proc : Procedure) (ren : List (String × 
     simp only [Procedure.renameTypeArgs, Procedure.mapTys, hb,
       Procedure.Body.calledProcedureNames_cfg, Imperative.Body.isStructured,
       Imperative.Body.getStructured]
-    exact ⟨trivial, trivial⟩
+    exact ⟨DetCFG.mapCmdsGuards_calledProcedureNames _ _ _ (CmdExt.calledProcedureNames_mapCmdTys
+        _),
+      trivial⟩
   | abstract =>
     simp [Procedure.renameTypeArgs, Procedure.mapTys, hb, Procedure.Body.calledProcedureNames]
 

@@ -257,6 +257,10 @@ partial def translateFromTerm (t:SMT.Term): Except String (SMTDDM.Term Provenanc
       let iden := SMTIdentifier.iden_indexed smtProv (mkOperatorSymbolWrapped "int_to_bv")
         (smtAnn #[.ind_numeral smtProv n])
       return mk_qual_identifier (.qi_ident smtProv iden)
+    | .bv (.extract hi lo) =>
+      let iden := SMTIdentifier.iden_indexed smtProv (mkOperatorSymbolWrapped "extract")
+        (smtAnn #[.ind_numeral smtProv hi, .ind_numeral smtProv lo])
+      return mk_qual_identifier (.qi_ident smtProv iden)
     | .str (.re_index n) =>
       let iden := SMTIdentifier.iden_indexed smtProv (mkOperatorSymbolWrapped "re.^")
         (smtAnn #[.ind_numeral smtProv n])

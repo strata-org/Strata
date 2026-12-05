@@ -15,19 +15,30 @@ import Strata.Languages.Core.Typing.Spec.FunctionTypeSpec
 public import Strata.Languages.Core.Typing.Props.CmdTypeSpecProps
 import Strata.Languages.Core.Typing.Props.FactoryRegistrationProps
 import Strata.Languages.Core.Typing.Props.ProcedureTypeProps
-import Strata.Languages.Core.Typing.Props.StatementTypeProps
+public import Strata.Languages.Core.Typing.Props.StatementTypeProps
+import Strata.Languages.Core.Typing.Props.ProcSigAgreementProps
+import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core.Typing.Props.NamesWFProps
 public import Strata.Languages.Core.Typing.Spec.NamesWF
 import Strata.Languages.Core.Typing.Props.FunctionTypeProps
 import Strata.Languages.Core.Typing.Props.DatatypeTypeProps
 import all Strata.Languages.Core.Typing.Spec.ProcedureTypeSpec
+import all Strata.Languages.Core.Procedure
 
 /-! ## Properties of factory extension and declaration typing
 
 Key theorems: `factoryExtendedBy_addFactoryFunction` and `factoryExtendedBy_foldl` (registering
 functions with new names extends the context by exactly those functions), and
 `DeclsHasType_transport` (declaration-list typing by the typechecker spec moves to a type scope
-with the same lookups and aliases) and `DeclsWellTyped.of_find?` (the same for output typing). -/
+with the same lookups and aliases) and `DeclsWellTyped.of_find?` (the same for output typing).
+
+For passes that rewrite procedure bodies: `ProgramWellTyped.of_rel₂` (a program whose
+declarations are alike those of a well-typed program, position by position, is well typed when
+each procedure is, in the context its counterpart is typed in, which extends the program's
+context), with `ProcWellTyped.program_congr_calls` and `procedureCallsRel_of_alike` to carry a
+procedure's typing to the new program and `ProcWellTyped.of_body` to type it with another
+body. `ProgramWellTyped.of_bodyRel` specializes it to programs whose structured procedure bodies
+are rewritten (`Decl.BodyRel`), leaving only the typing of each rewritten procedure. -/
 
 namespace Core
 namespace TypeSpec
@@ -223,7 +234,7 @@ theorem ProcBodyWellTyped.of_find? {P : Program} {C : LContext CoreLParams}
   | structured ss C' tsOut o hss =>
     obtain ⟨tsOut', hss', -⟩ := StatementsWellTyped.of_findEq hss hfind
     exact .structured ss C' tsOut' o hss'
-  | cfg c o => exact .cfg c o
+  | cfg c R Γ o hg => exact .cfg c R Γ o (hg.of_find? hfind)
   | abstract => exact .abstract
 
 /-- A well-typed procedure stays well typed from variable scopes with the same lookups. -/
@@ -274,6 +285,193 @@ theorem DeclsWellTyped.of_find? {P : Program} {C C' : LContext CoreLParams}
   induction h with
   | nil => exact .nil _ _
   | cons _ _ _ _ _ _ hd _ ih => exact .cons _ _ _ _ _ _ (hd.of_find? hfind) (ih hfind)
+
+/-! ### Programs whose procedures change only their bodies -/
+
+/-- A declaration ends in a context that extends the one it starts in. -/
+private theorem DeclWellTyped.contextExtends {P : Program} {C C' : LContext CoreLParams}
+    {ts : TypeScopes} {d : Decl} (h : DeclWellTyped P C ts d C') : ContextExtends C C' := by
+  cases h with
+  | type_con _ _ _ _ hadd => exact .of_addKnownTypeWithError hadd
+  | type_data _ _ _ _ hadd => exact .of_addMutualBlock hadd
+  | func _ _ _ _ _ _ _ hext => exact .of_factoryExtendedBy hext
+  | recFuncBlock _ _ _ _ _ _ _ _ _ _ _ _ _ hext _ _ => exact .of_factoryExtendedBy hext
+  | _ => exact .refl _
+
+/-- A well-typed procedure body stays well typed against a program giving every procedure it calls
+    a signature with every instantiation of the original's, and declaring only type names the
+    original program declares. -/
+private theorem ProcBodyWellTyped.program_congr_calls {P1 P2 : Program}
+    {C : LContext CoreLParams} {ts : TypeScopes} {body : Procedure.Body}
+    (hnames : ∀ n ∈ programNamesOfKind P2 .type, n ∈ programNamesOfKind P1 .type)
+    (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Procedure.Body.calledProcedureNames body))
+    (h : ProcBodyWellTyped P1 C ts body) : ProcBodyWellTyped P2 C ts body := by
+  cases h with
+  | structured ss C' ts' o hss =>
+    have hagree' : ProcedureCallsRel ProcSigInstOf P1 P2 (Statements.calledProcedureNames ss) := by
+      simpa using hagree
+    exact .structured ss C' ts' o
+      (StatementsWellTyped.program_congr_calls hnames hagree' hss)
+  | cfg c R Γ o hg =>
+    refine .cfg c R Γ o (hg.map (fun t b hb x hx _ _ hc => ?_) (fun _ _ he => he))
+    refine CmdExtWellTyped.program_congr_calls (fun n hn => hagree n ?_) hc
+    simp only [Procedure.Body.calledProcedureNames, List.mem_flatMap]
+    exact ⟨(t, b), List.mem_of_lookup_eq_some hb, x, hx, hn⟩
+  | abstract => exact .abstract
+
+/-- A well-typed procedure stays well typed against a program giving every procedure it calls a
+    signature with every instantiation of the original's, and declaring only type names the
+    original program declares. -/
+theorem ProcWellTyped.program_congr_calls {P1 P2 : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {proc : Procedure}
+    (hnames : ∀ n ∈ programNamesOfKind P2 .type, n ∈ programNamesOfKind P1 .type)
+    (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Procedure.calledProcedureNames proc))
+    (h : ProcWellTyped P1 C ts proc) : ProcWellTyped P2 C ts proc where
+  inputsNodup := h.inputsNodup
+  outputsNodup := h.outputsNodup
+  oldNamesFresh := h.oldNamesFresh
+  typeArgsNodup := h.typeArgsNodup
+  noUndeclaredVars := h.noUndeclaredVars
+  annotTyVarsBound := h.annotTyVarsBound
+  signatureWellKinded := h.signatureWellKinded
+  modRights := h.modRights
+  preconditionsTyped := h.preconditionsTyped
+  postconditionsTyped := h.postconditionsTyped
+  bodyTyped := by
+    have hagree' : ProcedureCallsRel ProcSigInstOf P1 P2
+        (Procedure.Body.calledProcedureNames proc.body) := by
+      simpa using hagree
+    exact ProcBodyWellTyped.program_congr_calls hnames hagree' h.bodyTyped
+
+/-- A procedure with another body is typed when its body is, in the scopes of its formals, and
+    the body mentions only type variables that are type parameters and modifies only outputs and
+    variables it declares. -/
+theorem ProcWellTyped.of_body {P P' : Program} {C : LContext CoreLParams} {ts : TypeScopes}
+    {proc : Procedure} {b : Procedure.Body} (h : ProcWellTyped P C ts proc)
+    (hannot : ∀ v ∈ bodyCollect annotTyVars LMonoTy.freeVars b, v ∈ proc.header.typeArgs)
+    (hmod : ∀ v ∈ HasVarsImp.modifiedVars (P := Expression) b,
+      v ∈ proc.header.outputs.keys ++ HasVarsImp.definedVars (P := Expression) b false)
+    (hbody : ProcBodyWellTyped P' C (procBodyScopes ts proc) b) :
+    ProcWellTyped P' C ts { proc with body := b } where
+  inputsNodup := h.inputsNodup
+  outputsNodup := h.outputsNodup
+  oldNamesFresh := h.oldNamesFresh
+  typeArgsNodup := h.typeArgsNodup
+  noUndeclaredVars := h.noUndeclaredVars
+  annotTyVarsBound v hv := by
+    simp only [procCollect, List.mem_append] at hv
+    rcases hv with (hv | hv) | hv
+    · exact h.annotTyVarsBound v (by simp only [procCollect, List.mem_append]; exact .inl (.inl hv))
+    · exact h.annotTyVarsBound v (by simp only [procCollect, List.mem_append]; exact .inl (.inr hv))
+    · exact hannot v hv
+  signatureWellKinded := h.signatureWellKinded
+  modRights := hmod
+  preconditionsTyped := h.preconditionsTyped
+  postconditionsTyped := h.postconditionsTyped
+  bodyTyped := hbody
+
+/-- The type variables a procedure's body mentions are type parameters of the procedure. -/
+theorem ProcWellTyped.bodyCollect_annotTyVars {P : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {proc : Procedure} (h : ProcWellTyped P C ts proc) :
+    ∀ v ∈ bodyCollect annotTyVars LMonoTy.freeVars proc.body, v ∈ proc.header.typeArgs :=
+  fun v hv => h.annotTyVarsBound v (by simp only [procCollect, List.mem_append]; exact .inr hv)
+
+/-- A program whose declarations are alike those of `p` gives every procedure of `p` a procedure
+    of its name with the same header, so with every instantiation of its signature. -/
+theorem procedureCallsRel_of_alike {p p' : Program} (h : Decls.Alike p.decls p'.decls)
+    (names : List String) : ProcedureCallsRel ProcSigInstOf p p' names := by
+  intro x _ q hq
+  obtain ⟨q', b, hq', rfl, -⟩ := Program.Procedure.find?_of_alike h hq
+  exact ⟨q', hq', ProcSigInstOf.of_header_eq rfl⟩
+
+/-- Programs with alike declarations declare the same names of each kind. -/
+theorem programNamesOfKind_of_alike {p p' : Program} (h : Decls.Alike p.decls p'.decls)
+    (k : DeclKind) : programNamesOfKind p' k = programNamesOfKind p k := by
+  unfold programNamesOfKind
+  have hr := h.rel₂
+  generalize p.decls = ds at hr
+  generalize p'.decls = ds' at hr
+  induction hr with
+  | nil => rfl
+  | cons hd _ ih =>
+    rcases hd with rfl | ⟨proc, md, b, rfl, rfl, -⟩ <;>
+      simp only [List.filter_cons] <;> split <;>
+      simp_all [declNameKind, Decl.kind, Decl.names, Decl.name]
+
+/-- **A program whose procedures keep their headers is well typed when each procedure is.**
+    Let the declarations of `p'` be related to those of `p` position by position by `R`, which
+    relates only alike declarations (`Decl.Alike`: the same declaration, or a procedure with
+    another body of the same opacity). When `p` is well typed from the context `C0` and every
+    procedure of `p` typed in a context extending `C0` gives, in that context, the procedure of
+    `p'` it is related to typed in `p'`, then `p'` is well typed from `C0`. -/
+theorem ProgramWellTyped.of_rel₂ {R : Decl → Decl → Prop} {C0 : LContext CoreLParams}
+    {ts : TypeScopes} {p p' : Program} (h : ProgramWellTyped C0 ts p)
+    (hrel : List.Rel₂ R p.decls p'.decls) (halike : ∀ d d', R d d' → Decl.Alike d d')
+    (hproc : ∀ (C : LContext CoreLParams) (proc : Procedure) md (b : Procedure.Body),
+      R (.proc proc md) (.proc { proc with body := b } md) → ContextExtends C0 C →
+      ProcWellTyped p C ts proc → ProcWellTyped p' C ts { proc with body := b }) :
+    ProgramWellTyped C0 ts p' := by
+  obtain ⟨hnd, C', hds⟩ := h
+  have hal : Decls.Alike p.decls p'.decls := Decls.Alike.of_rel₂ halike hrel
+  have hdecl : ∀ (C C'' : LContext CoreLParams) d d', R d d' → ContextExtends C0 C →
+      DeclWellTyped p C ts d C'' → DeclWellTyped p' C ts d' C'' := by
+    intro C C'' d d' hR hext hd
+    rcases halike d d' hR with rfl | ⟨proc, md, b, rfl, rfl, -⟩
+    · cases hd with
+      | proc _ _ _ hp => exact .proc _ _ _ _ (hproc _ _ _ _ hR hext hp)
+      | _ => constructor <;> assumption
+    · cases hd with
+      | proc _ _ _ hp => exact .proc _ _ _ _ (hproc _ proc md b hR hext hp)
+  refine ⟨fun k => programNamesOfKind_of_alike hal k ▸ hnd k, C', ?_⟩
+  suffices ∀ C ds C'' ds', DeclsWellTyped p C ts ds C'' → List.Rel₂ R ds ds' →
+      ContextExtends C0 C → DeclsWellTyped p' C ts ds' C'' from
+    this _ _ _ _ hds hrel (.refl _)
+  clear hds hrel hnd hal
+  intro C ds C'' ds' hd
+  induction hd generalizing ds' with
+  | nil => intro hr _; cases hr; exact .nil _ _
+  | cons _ _ _ _ _ _ hd1 _ ih =>
+    intro hr hext
+    cases hr with
+    | cons hR hr =>
+      exact .cons _ _ _ _ _ _ (hdecl _ _ _ _ hR hext hd1)
+        (ih hproc hdecl _ hr (hext.trans hd1.contextExtends))
+
+/-- **A program with rewritten structured procedure bodies is well typed when each rewritten
+    procedure is.**  Let `p'` have the declarations of `p` with each structured procedure body
+    `ss` replaced by a body `ss'` with `R ss ss'` (`Decl.BodyRel R`), and let every declaration
+    of `p` satisfy `Q`. When `p` is well typed from the context `C0`, and every procedure of `p`
+    satisfying `Q` and typed in `p` in a context extending `C0` is typed in `p'` with its body
+    replaced, given that `p'` declares only type names of `p` and gives every procedure of `p` one
+    with its signature's instances, then `p'` is well typed from `C0`. -/
+theorem ProgramWellTyped.of_bodyRel {R : Statements → Statements → Prop} {Q : Decl → Prop}
+    {C0 : LContext CoreLParams} {ts : TypeScopes} {p p' : Program}
+    (h : ProgramWellTyped C0 ts p) (hrel : List.Rel₂ (Decl.BodyRel R) p.decls p'.decls)
+    (hQ : ∀ d ∈ p.decls, Q d)
+    (hbody : ∀ (C : LContext CoreLParams) (proc : Procedure) md (ss ss' : Statements) (opq : Bool),
+      Q (.proc proc md) → proc.body = .structured ss opq → R ss ss' → ContextExtends C0 C →
+      (∀ n ∈ programNamesOfKind p' .type, n ∈ programNamesOfKind p .type) →
+      (∀ names, ProcedureCallsRel ProcSigInstOf p p' names) →
+      ProcWellTyped p C ts proc → ProcWellTyped p' C ts { proc with body := .structured ss' opq }) :
+    ProgramWellTyped C0 ts p' := by
+  have hal : Decls.Alike p.decls p'.decls := Decls.Alike.of_rel₂ (fun _ _ h => h.alike) hrel
+  have hnames : ∀ n ∈ programNamesOfKind p' .type, n ∈ programNamesOfKind p .type :=
+    fun n hn => programNamesOfKind_of_alike hal .type ▸ hn
+  have hcalls := procedureCallsRel_of_alike hal
+  refine h.of_rel₂ (hrel.imp_mem (S := fun d d' => Decl.BodyRel R d d' ∧ Q d)
+    fun d hd _ h => ⟨h, hQ d hd⟩) (fun _ _ h => h.1.alike) ?_
+  intro C proc md b ⟨hR, hq⟩ hext hp
+  cases hb : proc.body <;> simp only [Decl.BodyRel, hb] at hR
+  · rename_i ss opq
+    obtain ⟨ss', hss, he⟩ := hR
+    obtain rfl : b = .structured ss' opq := by
+      simp only [Decl.proc.injEq, Procedure.mk.injEq] at he
+      exact he.1.2.2
+    exact hbody C proc md ss ss' opq hq hb hss hext hnames hcalls hp
+  all_goals
+    simp only [Decl.proc.injEq, and_true] at hR
+    rw [hR]
+    exact hp.program_congr_calls hnames (hcalls _)
 
 end -- public section
 

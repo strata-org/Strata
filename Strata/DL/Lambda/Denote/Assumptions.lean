@@ -16,6 +16,7 @@ import Strata.DL.Lambda.LTyUnifyProps
 
 public import Strata.DL.Lambda.TypeFactory
 public import Strata.DL.Lambda.Denote.LExprAnnotated
+public import Strata.DL.Lambda.LExprCtorsInProps
 public import Strata.DL.Lambda.TypeFactoryWF
 public import Strata.DL.Lambda.FactoryWF
 
@@ -104,10 +105,13 @@ public theorem fvars_annotated_by.app [DecidableEq T.IDMeta] {tyMap : Map T.Iden
     fvars_annotated_by (T := T) tyMap (.app m fn arg) := ⟨hfn, harg⟩
 
 /-- Every `.op` node in `e` whose name is in the factory has a type annotation
-that is a valid instantiation of the function's generic type (via `opTypeSubst`).
+that is a valid instantiation of the function's generic type (via `opTypeSubst`),
+and every datatype value in a constant of `e` names a constructor of the factory at its ground
+signature (`LConst.ctorsIn`).
 This is checked at every `.op` node directly, not just at complete calls. -/
 public def OpsConsistent (F : @Factory T) : LExpr T.mono → Prop := fun e =>
   match e with
+  | .const _ c => c.ctorsIn F = true
   | .op _ name ty =>
       match F[name.name]? with
       | some fn =>
@@ -138,9 +142,11 @@ public theorem OpsConsistent.op_in {F : @Factory T} {m name ty_op fn tySubst}
   unfold OpsConsistent; simp only [hfn, hsubst]; exact hty
 
 omit [DecidableEq T.IDMeta] in
-/-- A constant is consistent with any factory. -/
-public theorem OpsConsistent.const {F : @Factory T} {m c} : OpsConsistent F (.const m c) :=
-  by unfold OpsConsistent; trivial
+/-- A constant is consistent with a factory when its datatype values name constructors of the
+factory (`LConst.ctorsIn`). -/
+public theorem OpsConsistent.const {F : @Factory T} {m c} (h : LConst.ctorsIn F c = true) :
+    OpsConsistent F (.const m c) :=
+  by unfold OpsConsistent; exact h
 
 omit [DecidableEq T.IDMeta] in
 /-- A free variable is consistent with any factory. -/
@@ -155,9 +161,11 @@ public theorem OpsConsistent.app {F : @Factory T} {m fn arg} (hfn : OpsConsisten
 
 /-- Declarative form of `OpsConsistent` as an inductive relation. The `.op` case
 requires that *some* type substitution turns the function's generic type into the
-node's annotation; operators not in the factory are unconstrained. -/
+node's annotation; operators not in the factory are unconstrained. The `.const` case requires
+that every datatype value of the constant names a constructor of the factory
+(`LConst.ctorsIn`). -/
 public inductive OpsConsistentR (F : @Factory T) : LExpr T.mono → Prop where
-  | const {m c} : OpsConsistentR F (.const m c)
+  | const {m c} (h : LConst.ctorsIn F c = true) : OpsConsistentR F (.const m c)
   | bvar {m i} : OpsConsistentR F (.bvar m i)
   | fvar {m name ty} : OpsConsistentR F (.fvar m name ty)
   | op_notin {m name ty} (h : F[name.name]? = none) : OpsConsistentR F (.op m name ty)
@@ -250,7 +258,7 @@ theorem OpsConsistent_OpsConsistentR {F : @Factory T} :
     ∀ {e : LExpr T.mono}, OpsConsistent F e → OpsConsistentR F e := by
   intro e
   induction e with
-  | const m c => intro _; exact .const
+  | const m c => exact .const
   | bvar m i => intro _; exact .bvar
   | fvar m name ty => intro _; exact .fvar
   | op m name ty =>
@@ -279,8 +287,32 @@ theorem OpsConsistent_OpsConsistentR {F : @Factory T} :
     intro h; exact .quant (ihtr h.1) (ihbody h.2)
 
 omit [DecidableEq T.IDMeta] in
+/-- An expression whose operators are consistent with `F` (`OpsConsistentR`) is `ctorsIn` in `F`
+(`LExpr.CtorsIn`): every datatype value of its constants names a constructor of `F`. -/
+theorem OpsConsistentR.ctorsIn {F : @Factory T} {e : LExpr T.mono}
+    (h : OpsConsistentR F e) : e.CtorsIn F := by
+  induction h with
+  | const hc => exact LExpr.ctorsIn_const.2 hc
+  | bvar => exact LExpr.ctorsIn_bvar
+  | fvar => exact LExpr.ctorsIn_fvar
+  | op_notin | op_in => exact LExpr.ctorsIn_op
+  | app _ _ ih1 ih2 => exact LExpr.ctorsIn_app.2 ⟨ih1, ih2⟩
+  | abs _ ih => exact LExpr.ctorsIn_abs.2 ih
+  | ite _ _ _ ih1 ih2 ih3 => exact LExpr.ctorsIn_ite.2 ⟨ih1, ih2, ih3⟩
+  | eq _ _ ih1 ih2 => exact LExpr.ctorsIn_eq.2 ⟨ih1, ih2⟩
+  | quant _ _ ih1 ih2 => exact LExpr.ctorsIn_quant.2 ⟨ih1, ih2⟩
+
+omit [DecidableEq T.IDMeta] in
+/-- An expression whose operators are consistent with `F` (`OpsConsistent`) is `ctorsIn` in `F`
+(`LExpr.CtorsIn`). -/
+theorem OpsConsistent.ctorsIn {F : @Factory T} {e : LExpr T.mono}
+    (h : OpsConsistent F e) : e.CtorsIn F :=
+  (OpsConsistent_OpsConsistentR h).ctorsIn
+
+omit [DecidableEq T.IDMeta] in
 /-- The executable check `LExpr.opsConsistent` is sound for `OpsConsistentR`: when it holds,
-every operator of the factory in `e` is annotated with an instance of its generic type. -/
+every operator of the factory in `e` is annotated with an instance of its generic type, and every
+datatype value of its constants names a constructor of the factory. -/
 theorem opsConsistent_sound {F : @Factory T} {e : LExpr T.mono} :
     e.opsConsistent F = true → OpsConsistentR F e := by
   induction e with
@@ -308,7 +340,7 @@ theorem opsConsistent_sound {F : @Factory T} {e : LExpr T.mono} :
   | quant m k name ty tr body ihtr ihbody =>
     simp only [LExpr.opsConsistent, Bool.and_eq_true]
     exact fun h => .quant (ihtr h.1) (ihbody h.2)
-  | const => exact fun _ => .const
+  | const => exact .const
   | bvar => exact fun _ => .bvar
   | fvar => exact fun _ => .fvar
 

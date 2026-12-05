@@ -27,6 +27,8 @@ import all Strata.Util.Relations
 * `ReflTransTrace.imp` — a traced closure is monotone in its step relation
 * `ReflTransTrace.invariant_of_silent_step` — an invariant kept by silent steps holds at
   the end of a run, whose trace is empty
+* `ReflTransTrace.last_emit`, `ReflTransTrace.last_step` — a run ends with a step emitting a
+  nonempty part of its trace, or with a step into its last configuration
 * `ReflTransTraceN.mono`, `reflTransTrace_iff_reflTransTraceN` — a larger bound
   allows more, and a finite traced execution is one within some bound
 -/
@@ -187,6 +189,42 @@ theorem reflTransTrace_iff_reflTransTraceN {A : Type _} {E : Type _} {r : A → 
       rcases h with ⟨rfl, rfl⟩ | ⟨emitted, y, rest, hstep, hrest, rfl⟩
       · exact .refl _
       · exact .step _ emitted y rest _ hstep (ih hrest)
+
+/-- A run with a nonempty trace has a last step emitting a nonempty part of it. -/
+theorem ReflTransTrace.last_emit {A : Type _} {E : Type _} {r : A → List E → A → Prop}
+    {a c : A}
+    {t : List E} (h : ReflTransTrace r a t c) :
+    t = [] ∨ ∃ t₀ b e b', ReflTransTrace r a t₀ b ∧ r b e b' ∧ e ≠ [] ∧ t = t₀ ++ e := by
+  induction h with
+  | refl => exact .inl rfl
+  | step x e₁ y rest z hst hrest ih =>
+    rcases ih with rfl | ⟨t₀, b, e, b', hrun, hb, hne, rfl⟩
+    · by_cases he : e₁ = []
+      · exact .inl (by simp [he])
+      · exact .inr ⟨[], x, e₁, y, .refl _, hst, he, by simp⟩
+    · exact .inr ⟨e₁ ++ t₀, b, e, b', .step _ _ _ _ _ hst hrun, hb, hne, by simp⟩
+
+/-- A run from `a` to another configuration `c` ends with a step into `c`. -/
+theorem ReflTransTrace.last_step {A : Type _} {E : Type _} {r : A → List E → A → Prop}
+    {a c : A}
+    {t : List E} (h : ReflTransTrace r a t c) :
+    (a = c ∧ t = []) ∨ ∃ t₀ b e, ReflTransTrace r a t₀ b ∧ r b e c ∧ t = t₀ ++ e := by
+  induction h with
+  | refl => exact .inl ⟨rfl, rfl⟩
+  | step x e₁ y rest z hst hrest ih =>
+    rcases ih with ⟨rfl, rfl⟩ | ⟨t₀, b, e, hrun, hb, rfl⟩
+    · exact .inr ⟨[], x, e₁, .refl _, hst, by simp⟩
+    · exact .inr ⟨e₁ ++ t₀, b, e, .step _ _ _ _ _ hst hrun, hb, by simp⟩
+
+/-- The end of a reflexive-transitive closure is its start or the target of a step. -/
+theorem ReflTrans.eq_or_step {A : Type _} {r : A → A → Prop} {x z : A}
+    (h : ReflTrans r x z) : z = x ∨ ∃ u, r u z := by
+  induction h with
+  | refl => exact .inl rfl
+  | step x _ _ hxy _ ih =>
+    rcases ih with rfl | hu
+    · exact .inr ⟨x, hxy⟩
+    · exact .inr hu
 
 end Relation
 end

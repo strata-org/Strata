@@ -1306,34 +1306,41 @@ private theorem VerifierEntry.of_procEntryEnv {params : InitEnvWFParams} {p : Pr
     (h : Specification.ProcEntryEnv params q.header.name.name p q ρ) : VerifierEntry p q ρ :=
   ⟨h.2.2, h.2.1⟩
 
-/-- The model `M` interprets the function `f` as its definition says: as its body and as its
-    evaluator, and satisfying its axioms. -/
-@[expose] def FuncModeled (M : Expression.Factory) (f : Lambda.LFunc CoreLParams) : Prop :=
+/-- The model `M` interprets the function `f` of the table `F` as its definition says: as its
+    body and as its evaluator on the expressions `ctorsIn` in `F`, and satisfying its axioms. -/
+@[expose] def FuncModeled (F : Lambda.Factory CoreLParams) (M : Expression.Factory)
+    (f : Lambda.LFunc CoreLParams) : Prop :=
   (∀ body, f.body = some body →
     LFunc.InterpConsistentBody M.model.tcInterp M.model.opInterp f body) ∧
   (∀ ceval, f.concreteEval = some ceval →
-    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp f ceval) ∧
+    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp F f ceval) ∧
   (∀ ax ∈ f.axioms, ∀ (vt : TyVarVal) (fvarVal : FreeVarVal CoreLParams M.model.tcInterp)
     (h : LExpr.HasTypeA [] ax .bool),
     (LExpr.denote M.model.tcInterp M.model.opInterp fvarVal vt .nil ax .bool h : Bool) = true)
 
 /-- **The functions of the table `F` beyond the table `E`** are modeled in `M`: each function
     `F` holds under a name where `E` holds another function, or none, is one `M` interprets as
-    its definition says, and `M`'s constructors are consistent with `F`'s. With `M` a model of
-    `E`, `M` is then a model of `F` (`modelOf_of_extrasModeled`). It holds when `F` is `E`
+    its definition says, `M`'s constructors are consistent with `F`'s, and every evaluator of
+    `F` is consistent with `M` on the expressions `ctorsIn` in `F`. With `M` a model of `E`, `M`
+    is then a model of `F` (`modelOf_of_extrasModeled`). It holds when `F` is `E`
     (`extrasModeled_self`); its second part follows from `M`'s table when `F` and `E` have the
     same constructors (`constrConsistent_of_sameConstrs`). -/
 structure ExtrasModeled (F E : Lambda.Factory CoreLParams) (M : Expression.Factory) : Prop where
   /-- The functions of `F` that `E` does not hold under their names are modeled. -/
-  funcs : ∀ n (hn : n ∈ F), E[n]? ≠ some F[n] → FuncModeled M F[n]
+  funcs : ∀ n (hn : n ∈ F), E[n]? ≠ some F[n] → FuncModeled F M F[n]
   /-- The constructors of `F` are consistent. -/
   constrs : ConstrInterpConsistent M.model.tcInterp M.model.opInterp F
+  /-- Every concrete evaluator of `F` is consistent with `M` on the expressions `ctorsIn` in `F`
+      (`LFunc.InterpConsistentEval` at `F`). -/
+  evals : ∀ n (hn : n ∈ F), ∀ ceval, F[n].concreteEval = some ceval →
+    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp F F[n] ceval
 
 /-- The functions of a model's own table beyond it are modeled. -/
 theorem extrasModeled_self {E : Lambda.Factory CoreLParams} {M : Expression.Factory}
     (hM : M.factory = E) : ExtrasModeled E E M := by
   subst hM
-  exact ⟨fun _ hn h => absurd (Lambda.Factory.getElem?_of_mem hn) h, M.model.constrConsistent⟩
+  exact ⟨fun _ hn h => absurd (Lambda.Factory.getElem?_of_mem hn) h, M.model.constrConsistent,
+    M.model.interpConsistent.2⟩
 
 /-- Constructors consistent with a table are consistent with every table that has the same
     constructors. -/
@@ -1362,12 +1369,7 @@ theorem modelOf_of_extrasModeled {F E : Lambda.Factory CoreLParams} {M : Express
         (by rw [heq]; exact hb)
       rwa [heq] at this
     · exact (hx.funcs n hn h).1 body hb
-  · by_cases h : M.factory[n]? = some F[n]
-    · have heq := Lambda.Factory.getElem?_some_getElem h
-      have := M.model.interpConsistent.2 n (Lambda.Factory.getElem?_some_implies_mem h) ce
-        (by rw [heq]; exact hc)
-      rwa [heq] at this
-    · exact (hx.funcs n hn h).2.1 ce hc
+  · exact hx.evals n hn ce hc
   · by_cases h : M.factory[n]? = some F[n]
     · have heq := Lambda.Factory.getElem?_some_getElem h
       exact M.model.axiomsSatisfied n (Lambda.Factory.getElem?_some_implies_mem h) ax

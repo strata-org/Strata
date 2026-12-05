@@ -7,6 +7,7 @@ module
 public import Strata.Pipeline.Messages
 
 import all Strata.DL.Lambda.LTyUnify
+import Strata.DL.Lambda.LTyProps
 public import Strata.DL.Lambda.TypeFactory
 import Strata.Util.StringProps
 public import Strata.Util.ListMapsProps
@@ -15,6 +16,11 @@ public import Strata.Util.ListMapsProps
 
 Data structures and utilities for type inference/checking of Lambda expressions.
 Also see `Strata.DL.Lambda.LExprT`.
+
+Key theorems:
+
+- `TContext.hasKnownTypeVar_iff` — the freshness test of `TGenEnv.genTyVar`, which scans the
+  context without building a list, decides membership in `TContext.knownTypeVars`.
 -/
 
 ---------------------------------------------------------------------
@@ -207,6 +213,34 @@ def TContext.knownVars (ctx : TContext IDMeta) : List (Identifier IDMeta) :=
 /-- Per-scope collector for known type variables. -/
 def TContext.knownTypeVars (ctx : TContext IDMeta) : List TyIdentifier :=
   ctx.types.values.flatMap LTy.freeVars
+
+/-- Whether `x` is a known type variable of `ctx` (`TContext.knownTypeVars`), without building
+    the list. -/
+def TContext.hasKnownTypeVar (ctx : TContext IDMeta) (x : TyIdentifier) : Bool :=
+  ctx.types.any fun m => !m.all fun _ ty => !ty.hasFreeVar x
+
+/-- `TContext.hasKnownTypeVar` decides membership in `TContext.knownTypeVars`. -/
+theorem TContext.hasKnownTypeVar_iff (ctx : TContext IDMeta) (x : TyIdentifier) :
+    ctx.hasKnownTypeVar x = true ↔ x ∈ ctx.knownTypeVars := by
+  simp only [hasKnownTypeVar, knownTypeVars, List.any_eq_true, List.mem_flatMap,
+    HMaps.mem_values_iff_exists_scope, Bool.not_eq_true']
+  constructor
+  · rintro ⟨m, hm, hall⟩
+    refine Classical.byContradiction fun hne => ?_
+    have h_all : m.all (fun _ ty => !ty.hasFreeVar x) = true := HMap.all_of_values fun ty hty => by
+      simp only [Bool.not_eq_true']
+      cases h : ty.hasFreeVar x
+      · rfl
+      · exact absurd ⟨ty, ⟨m, hm, hty⟩, (LTy.hasFreeVar_iff x ty).mp h⟩ hne
+    rw [h_all] at hall
+    exact Bool.noConfusion hall
+  · rintro ⟨ty, ⟨m, hm, hty⟩, hx⟩
+    refine ⟨m, hm, ?_⟩
+    cases hall : m.all (fun _ ty => !ty.hasFreeVar x)
+    · rfl
+    · obtain ⟨k, hk⟩ := (HMap.mem_values_iff_find? m ty).mp hty
+      have h_entry := HMap.all_of_find? hall hk
+      simp [(LTy.hasFreeVar_iff x ty).mpr hx] at h_entry
 
 /--
 Is `x` is a fresh type variable w.r.t. the context?
@@ -546,6 +580,37 @@ def TEnv.eraseFromContext (Env : TEnv T.IDMeta) (x : T.Identifier) : TEnv T.IDMe
   let ctx' := { ctx with types := ctx.types.remove x }
   Env.updateContext ctx'
 
+/-! The two functions above read `Env.context` while `Env` still holds it, so the newest
+scope's map is shared when `addInNewest`/`remove` update it, and every update copies the
+whole scope. -/
+
+def TEnv.addInNewestContextImpl (Env : TEnv T.IDMeta) (map : HMap T.Identifier LTy) :
+    TEnv T.IDMeta :=
+  let ctx := Env.context
+  let Env := Env.updateContext { ctx with types := [] }
+  Env.updateContext { ctx with types := ctx.types.addInNewest map }
+
+/-- `addInNewestContextImpl`, which takes the scopes out of `Env` before updating them,
+    computes the same environment as `addInNewestContext`. Through `@[csimp]` the compiler
+    runs the in-place version, while proofs keep the original definition. Public because
+    `@[csimp]` requires it. -/
+@[csimp] theorem TEnv.addInNewestContext_eq_impl :
+    @TEnv.addInNewestContext = @TEnv.addInNewestContextImpl := by
+  funext; simp only [TEnv.addInNewestContext, TEnv.addInNewestContextImpl, TEnv.updateContext]
+
+def TEnv.eraseFromContextImpl (Env : TEnv T.IDMeta) (x : T.Identifier) : TEnv T.IDMeta :=
+  let ctx := Env.context
+  let Env := Env.updateContext { ctx with types := [] }
+  Env.updateContext { ctx with types := ctx.types.remove x }
+
+/-- `eraseFromContextImpl`, which takes the scopes out of `Env` before erasing from them,
+    computes the same environment as `eraseFromContext`. Through `@[csimp]` the compiler runs
+    the in-place version, while proofs keep the original definition. Public because
+    `@[csimp]` requires it. -/
+@[csimp] theorem TEnv.eraseFromContext_eq_impl :
+    @TEnv.eraseFromContext = @TEnv.eraseFromContextImpl := by
+  funext; simp only [TEnv.eraseFromContext, TEnv.eraseFromContextImpl, TEnv.updateContext]
+
 /-- Reject `e` if it has a free variable `Env` does not bind; `msg` is the error-message prefix,
     built only on failure. -/
 def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExpr T.mono)
@@ -765,7 +830,7 @@ we use `TEnv.genTyVar`.
 def TGenEnv.genTyVar [ToFormat IDMeta] (Env : TGenEnv IDMeta) : Except Format (TyIdentifier × (TGenEnv IDMeta)) :=
   let (new_var, state) := Env.genState.genTySym
   let Env := { Env with genState := state }
-  if new_var ∈ Env.context.knownTypeVars then
+  if Env.context.hasKnownTypeVar new_var then
     .error f!"[TEnv.genTyVar] Generated type variable {new_var} is not fresh!\n\
               Context: {format Env.context}"
   else
@@ -1440,7 +1505,8 @@ theorem TGenEnv.genTyVar_not_mem_knownTypeVars [ToFormat IDMeta]
   simp only [genTyVar] at h
   split at h
   · simp at h
-  · rename_i h_not_in; simp only [Except.ok.injEq, Prod.mk.injEq] at h; obtain ⟨h_tv, _⟩ := h; subst h_tv; exact h_not_in
+  · rename_i h_not_in; simp only [Except.ok.injEq, Prod.mk.injEq] at h; obtain ⟨h_tv, _⟩ := h; subst h_tv
+    exact mt (TContext.hasKnownTypeVar_iff _ _).mpr h_not_in
 
 /-- `genTyVars` produces variables each not in `knownTypeVars` of the initial environment. -/
 theorem TGenEnv.genTyVars_not_mem_knownTypeVars [ToFormat IDMeta]

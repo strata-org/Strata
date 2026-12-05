@@ -299,7 +299,9 @@ def phasesReport (resolver : PipelineResolver) (pflags : ParsedFlags)
     satisfied cover). Otherwise the code is `internalError` when a check hit an encoding failure,
     a solver crash or an SMT error, else `failuresFound` when a checked result neither passed nor
     timed out, such as an assertion that can be false or a cover that is not satisfied; a result
-    that timed out alone sets no code. With `checkOnly`, the run solved nothing. -/
+    that timed out alone sets no code. A check the back end returned no result for without the
+    run stopping (`VCResult.isMissingResult`) is a gap of the back end, so it is an internal error
+    too. With `checkOnly`, the run solved nothing. -/
 def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
     String × Option UInt8 :=
   if vcResults.all Core.VCResult.passes then
@@ -309,7 +311,8 @@ def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
     let provedGoalCount := (vcResults.filter Core.VCResult.passes).size
     let notCheckedCount := (vcResults.filter Core.VCResult.isNotChecked).size
     let failedGoalCount := (vcResults.filter (!·.passes)).size - notCheckedCount
-    let hasImplError := vcResults.any (fun r => r.isImplementationError || r.hasSMTError)
+    let hasImplError := vcResults.any fun r =>
+      r.isImplementationError || r.hasSMTError || r.isMissingResult
     let hasFailure := vcResults.any fun r =>
       !r.passes && !r.isTimeout && !r.isImplementationError && !r.hasSMTError &&
         !r.isNotChecked
@@ -318,6 +321,10 @@ def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
       if hasImplError then some ExitCode.internalError
       else if hasFailure then some ExitCode.failuresFound
       else none)
+
+/-- The exit code of a `verify` run with results `rs` (`verifySummary`), or `none` for success. -/
+def verifyExitCode (rs : Array Core.VCResult) : Option UInt8 :=
+  (verifySummary rs (checkOnly := false)).2
 
 /-- The `verify` command. `backendOf` gives the discharge and the sessions of the solver
     backend an invocation selects, both `none` to use Core's own discharge and local solver

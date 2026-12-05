@@ -1452,8 +1452,9 @@ assume [b] int.gt($__symr_3, 0)
 
 -- A merge guard can mention a defined symbol. Replay reads a merge's guard when the merged
 -- branches made choices (here the havocs), to pick the branch the model's run takes; the second
--- fork's guard is `$__symr_2 > 1` (`r`'s symbol after the first join), so the model must give
--- `$__symr_2`. Without it, replay cannot validate the model: it does not guess a default.
+-- fork's guard is `$__symr_2 > 1` (`r`'s symbol after the first join). A model without
+-- `$__symr_2` (the verifier does not ask the solver for defined symbols) gets it from its
+-- definition: 2 for x = -1.
 private def guardOnJoin := procOf <|
 #strata
 program Core;
@@ -1481,7 +1482,13 @@ info: [a] under [$__symr_2 := if int.gt($__symx_0, 0) then 1 else 2, $__symr_5 :
   [("$__symx_0", -1), ("$__symr_2", 2), ("$__symr_3", 9), ("$__symr_4", 0)] == some .spurious
 #guard replayFull guardOnJoin
   [("$__symx_0", -1), ("$__symr_2", 2), ("$__symr_3", 0), ("$__symr_4", 9)] == some .genuine
-#guard replayFull guardOnJoin [("$__symx_0", -1), ("$__symr_3", 9), ("$__symr_4", 0)] == none
+#guard replayFull guardOnJoin [("$__symx_0", -1), ("$__symr_3", 9), ("$__symr_4", 0)] ==
+  some .spurious
+#guard replayFull guardOnJoin [("$__symx_0", -1), ("$__symr_3", 0), ("$__symr_4", 9)] ==
+  some .genuine
+-- x = 3: `r` is 1 after the first join, so the run takes the second havoc (`r_4`).
+#guard replayFull guardOnJoin [("$__symx_0", 3), ("$__symr_3", 9), ("$__symr_4", 0)] ==
+  some .genuine
 
 /-! ## Ending infeasible paths -/
 

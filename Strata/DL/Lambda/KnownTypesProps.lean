@@ -50,7 +50,7 @@ theorem KnownTypesExtends.refl (ks : KnownTypes) : KnownTypesExtends ks ks :=
 
 /-- If `ks'` extends `ks` and `ks''` extends `ks'`, then `ks''` extends `ks`:
     each name `ks` registers keeps its arity in `ks''`. -/
-private theorem KnownTypesExtends.trans {ks ks' ks'' : KnownTypes}
+theorem KnownTypesExtends.trans {ks ks' ks'' : KnownTypes}
     (h1 : KnownTypesExtends ks ks') (h2 : KnownTypesExtends ks' ks'') :
     KnownTypesExtends ks ks'' :=
   fun n a h => h2 n a (h1 n a h)
@@ -239,7 +239,7 @@ private theorem Subst.RangeKnown_apply (ks : KnownTypes) (new : SubstOne)
     (hnew : Subst.RangeKnown [new] ks) (hS : Subst.RangeKnown S ks) :
     Subst.RangeKnown (Subst.apply new S) ks := by
   intro mty hmty
-  rw [Subst.apply, HMaps.mem_values_mapValues] at hmty
+  rw [Subst.apply_eq_mapValues, HMaps.mem_values_mapValues] at hmty
   obtain ⟨v, hv, rfl⟩ := hmty
   exact knownInstance_subst ks [new] v hnew (hS v hv)
 

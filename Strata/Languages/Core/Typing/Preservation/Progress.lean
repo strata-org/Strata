@@ -14,12 +14,14 @@ import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.StatementSemanticsProps
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import Strata.DL.Imperative.InterpreterCallProps
+import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.Util.ListMapProps
 import Strata.DL.Lambda.LTyProps
 import Strata.Languages.Core.ExpressionsProps
 import all Strata.DL.Lambda.LTy
 import all Strata.DL.Imperative.Cmd
 import all Strata.Languages.Core.Procedure
+import all Strata.Languages.Core.Typing.Props.TypingSpecProps
 import all Strata.DL.Lambda.LExprTypeEnv
 
 /-! ## Progress for Core's small-step semantics
@@ -36,8 +38,6 @@ output formal at the value of the caller variable it returns to, and a run keeps
 its type.
 
 Key results:
-* `CalleesStructured`: every procedure of the program has a structured body or no body. A call to
-  an opaque procedure (`Body.isOpaque`) runs its contract and steps.
 * `ProgramWellTyped.calleesTyVarsScoped`: no undeclared type variables. Every type variable in a
   structured body's local declarations and call type arguments is a type parameter of its
   procedure; the typing relation of a procedure requires this.
@@ -46,14 +46,12 @@ Key results:
 * `callExit_check_holds`: the values a well-typed call returns pass the call's check against the
   caller's variables.
 * `coreStep_progress`: a well-typed configuration is finished, exiting, steps, or runs a call
-  that does not finish.
-* `CallRunsForever`: a call is next to run and every configuration reachable in its callee
-  steps or again runs such a call.
-* `coreStep_progress_forever`, `reachable_configs_progress_forever`: the same progress results
-  with `CallRunsForever` in place of `CallDoesNotFinish`, for programs typed in empty ambient
-  scopes. The procedures may have type parameters: a call runs an instance of its callee at
-  ground type arguments, and `reachable_configs_progress_forever` starts a procedure at any
-  ground instance.
+  that does not finish. The callees may have structured or control-flow graph bodies, and a call
+  to an opaque procedure (`Body.isOpaque`) runs its contract and steps.
+
+The same results with callees that run on (`CallRunsForever`) are in
+`Typing/Preservation/ProgressForever.lean`; progress for control-flow graph runs is in
+`Typing/Preservation/CFGProgress.lean`.
 -/
 
 namespace Core
@@ -64,14 +62,15 @@ open Lambda LExpr Imperative
 public section
 
 /-- A well-typed imperative command, with the type substitution `S` applied to its annotations,
-    runs: in a store that conforms to its scopes with `S` applied and binds no variable they do
-    not declare, a command whose `init` declares a ground type steps to some store. -/
+    runs: in a store that conforms to its scopes with `S` applied and leaves unbound the variable
+    it declares, a command whose `init` declares a ground type steps to some store. -/
 private theorem CmdWellTyped.progress {C : LContext CoreLParams} {ts ts' : TypeScopes}
     {S : Subst} {c0 c : Cmd Expression} {F : Expression.Factory} {σ : CoreStore}
     (hc : CmdWellTyped C ts c0 ts')
     (hmap : (.cmd c : Command) = mapCmdTys (LMonoTy.subst S) (.cmd c0))
     (hground : ∀ x xty e md, c = .init x xty e md → LTy.GroundMono xty)
-    (hs : StoreHasTyping F σ (ts.instVarTyping S)) (hfresh : StoreFresh σ ts.find?) :
+    (hs : StoreHasTyping F σ (ts.instVarTyping S))
+    (hfresh : ∀ x, ts.find? x = none → x ∈ Cmd.definedVars c0 → σ x = none) :
     ∃ σ' evs, EvalCmdE Expression F σ c σ' evs := by
   have hvar := coreEvaluator_WellFormedSemanticEvalVar F
   cases hc with
@@ -82,7 +81,7 @@ private theorem CmdWellTyped.progress {C : LContext CoreLParams} {ts ts' : TypeS
     obtain ⟨τ, hτ, hg⟩ := hground x _ (.det _) md rfl
     cases hτ
     obtain ⟨v, -, -, hev⟩ := EvalCmdE.init_progress (md := md) (he.hasType_inst S hg) hs
-      (hfresh x hfind) hvar
+      (hfresh x hfind (by simp [Cmd.definedVars])) hvar
     exact ⟨_, _, hev⟩
   | init_nondet x xty mty md ts' hfind hxty hwk hequiv =>
     subst hxty
@@ -91,7 +90,8 @@ private theorem CmdWellTyped.progress {C : LContext CoreLParams} {ts ts' : TypeS
     obtain ⟨τ, hτ, hg⟩ := hground x _ .nondet md rfl
     cases hτ
     obtain ⟨v, hv⟩ := exists_valueOfTy_of_ground F hg
-    exact ⟨_, _, .eval_init_unconstrained (InitState.of_update (hfresh x hfind)) hv hvar⟩
+    exact ⟨_, _, .eval_init_unconstrained
+      (InitState.of_update (hfresh x hfind (by simp [Cmd.definedVars]))) hv hvar⟩
   | set_det x mty e md ts' hfind he hequiv =>
     simp only [mapCmdTys_set, ExprOrNondet.map] at hmap
     cases hmap
@@ -235,18 +235,18 @@ private theorem call_callee_instance {C0 : LContext CoreLParams} {ts0 : TypeScop
   exact ⟨hπ0, hproc, hinst, Procedure.instantiateTypes_keys hinst⟩
 
 /-- The callee of a well-typed call, instantiated at the call's type arguments with a
-    substitution `S` applied, exists, and has a structured body that is not opaque or is opaque
-    (`Body.isOpaque`). -/
+    substitution `S` applied, exists, and has a structured or control-flow graph body that is not
+    opaque, or is opaque (`Body.isOpaque`). -/
 private theorem call_instance {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Program}
     {C : LContext CoreLParams} {S : Subst} {ts ts' : TypeScopes}
     {π : String → Option Procedure} {n : String} {tyArgs tyArgs' : Option (List Expression.Ty)}
     {callArgs : List (CallArg Expression)} {md : MetaData Expression}
     (hP : ProgramWellTyped C0 ts0 P) (hc : CmdExtWellTyped C P ts (.call n tyArgs callArgs md) ts')
     (htyArgs : tyArgs' = tyArgs.map (·.map (mapLTyTys (LMonoTy.subst S))))
-    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q)
-    (hstruct : CalleesStructured P) :
+    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q) :
     ∃ p, Calls.typeInstantiatedCallee π n tyArgs' = some p ∧
-      ((∃ ss, p.body = .structured ss false) ∨ p.body.isOpaque = true) := by
+      ((∃ ss, p.body = .structured ss false) ∨ (∃ g, p.body = .cfg g false) ∨
+        p.body.isOpaque = true) := by
   obtain ⟨proc, σ, hfind, -, -, -, -, htyArgs0⟩ := hc.call_inv
   obtain ⟨hπ0, C1, hproc⟩ := call_proc_wellTyped hP hfind hπ
   have htyArgs' := mapped_tyArgs htyArgs0 htyArgs
@@ -261,16 +261,25 @@ private theorem call_instance {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P 
     obtain ⟨a, -, rfl⟩ := List.mem_map.1 hty
     exact ⟨_, rfl⟩
   obtain ⟨inst, hinst, hbody⟩ : ∃ inst, proc.instantiateTypes _ = some inst ∧
-      ((∃ ss, inst.body = .structured ss false) ∨ inst.body.isOpaque = true) := by
-    rcases hstruct n proc hfind with ⟨ss, opq, hss⟩ | habs
-    · obtain ⟨inst, ss', hinst, hbody⟩ :=
-        Procedure.instantiateTypes_structured hlen htysMono (hproc.initTypesMono hss) hss
-      refine ⟨inst, hinst, ?_⟩
+      ((∃ ss, inst.body = .structured ss false) ∨ (∃ g, inst.body = .cfg g false) ∨
+        inst.body.isOpaque = true) := by
+    obtain ⟨inst, hinst⟩ := Procedure.instantiateTypes_exists hlen htysMono hproc.initTypesMono
+    refine ⟨inst, hinst, ?_⟩
+    obtain ⟨ms, hms, -, -, hbs⟩ := Procedure.instantiateTypes_spec hinst
+    cases hpb : proc.body with
+    | structured ss opq =>
+      rw [hbs ss opq hpb]
       cases opq
-      · exact .inl ⟨ss', hbody⟩
-      · exact .inr (by rw [hbody]; rfl)
-    · obtain ⟨inst, hinst, hbody⟩ := Procedure.instantiateTypes_abstract hlen htysMono habs
-      exact ⟨inst, hinst, .inr (by rw [hbody]; rfl)⟩
+      · exact .inl ⟨_, rfl⟩
+      · exact .inr (.inr rfl)
+    | cfg g opq =>
+      rw [Procedure.instantiateTypes_body_cfg_eq hinst hms hpb]
+      cases opq
+      · exact .inr (.inl ⟨_, rfl⟩)
+      · exact .inr (.inr rfl)
+    | abstract =>
+      rw [Procedure.instantiateTypes_body_abstract hinst hpb]
+      exact .inr (.inr rfl)
   refine ⟨inst, (Procedure.typeInstantiatedCallee_eq_some_iff hπ0).2 ?_, hbody⟩
   rw [Option.getD_some]
   exact hinst
@@ -290,22 +299,33 @@ private theorem call_typeParams_ground {proc : Procedure} {σ : List (TyIdentifi
   cases hτ
   exact hgτ
 
-/-- A complete run of a structured callee body from a call frame keeps a slot at the type of
-    the value it held: the slot is bound in the final store, to a value of that type. -/
-private theorem structured_run_slot {π : String → Option Procedure} {p : Procedure}
-    {ss : List Statement} {f : Expression.Factory} {σAO σEnd : CoreStore}
-    {evs : Trace Expression} {z : Expression.Ident} {pc : Expression.Val}
-    {opq : Bool} (hbody : p.body = .structured ss opq)
-    (hrun : CoreBodyExecE π p.body ⟨σAO, f⟩ σEnd evs)
+/-- A complete run of a callee body from a call frame, structured or control-flow graph, keeps a
+    slot at the type of the value it held: the slot is bound in the final store, to a value of
+    that type. -/
+private theorem body_run_slot {π : String → Option Procedure} {body : Procedure.Body}
+    {f : Expression.Factory} {σAO σEnd : CoreStore} {evs : Trace Expression}
+    {z : Expression.Ident} {pc : Expression.Val}
+    (hrun : CoreBodyExecE π body ⟨σAO, f⟩ σEnd evs)
     (hσAO : σAO z = some pc) (hpcv : HasVal.value f pc) :
     ∃ v ty, σEnd z = some v ∧ HasVal.valueOfTy f pc ty ∧ HasVal.valueOfTy f v ty := by
-  obtain ⟨ρ', hstar, hρ', hfac⟩ := CoreBodyExecE.structured_terminal hbody hrun
   obtain ⟨ty, hpcty⟩ := LawfulHasVal.value_typed f pc hpcv
-  obtain ⟨v, hv, hvty⟩ :=
-    core_stmt_preserves_typedAtE π hstar (y := z) (ty := ty) ⟨pc, hσAO, hpcty⟩
-  rw [← hρ'] at hv
-  rw [hfac] at hvty
-  exact ⟨v, ty, hv, hpcty, hvty⟩
+  cases hrun with
+  | structured hstar =>
+    obtain ⟨v, hv, hvty⟩ :=
+      core_stmt_preserves_typedAtE π hstar (y := z) (ty := ty) ⟨pc, hσAO, hpcty⟩
+    have hfac := starE_preserves_factory hstar
+    dsimp only [Config.getEnv] at hfac
+    rw [← hfac] at hvty
+    exact ⟨v, ty, hv, hpcty, hvty⟩
+  | cfg hstar =>
+    obtain ⟨v, hv, hvty⟩ := Imperative.cfg_run_preserves_typedAt
+      (fun he hs => evalCommandE_preserves_typedAt π he hs) hstar ⟨pc, hσAO, hpcty⟩
+    have hfac : f = _ := Imperative.StepCFGStarE.preserves_factory hstar
+    refine ⟨v, ty, ?_, hpcty, ?_⟩
+    · simp only [projectStore, hσAO, Option.isSome_some, ↓reduceIte]
+      exact hv
+    · rw [hfac]
+      exact hvty
 
 /-- A well-typed program has no undeclared type variables: in every procedure with a structured
     body, each type variable in a local declaration's type, or in a type argument of a call, is a
@@ -335,6 +355,40 @@ private theorem body_ground {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : 
     obtain ⟨τ, rfl⟩ := hm
     exact ⟨τ, rfl, hscope τ rfl⟩
   exact Statements.ground_mapStmtsTys hS1 ss hscopedTys
+
+/-- The control-flow graph body of a well-typed procedure, with a substitution that sends each
+    type parameter of the procedure to a ground type applied, is ground on the blocks its typing
+    covers: its declarations and call type arguments are monotypes whose type variables are type
+    parameters. -/
+private theorem cfg_body_ground {P : Program} {C1 C : LContext CoreLParams} {ts0 : TypeScopes}
+    {proc : Procedure} {g : DetCFG} {opq : Bool} {R : String → Prop} {Γ : String → TypeScopes}
+    {S1 : Subst} (hproc : ProcWellTyped P C1 ts0 proc) (hbody : proc.body = .cfg g opq)
+    (hw : CFGWellTypedWith P C (procBodyScopes ts0 proc) g R Γ)
+    (hS1 : ∀ a ∈ proc.header.typeArgs, (LMonoTy.subst S1 (.ftvar a)).IsGround) :
+    CFGGround R (cfgInstTys S1 g) := by
+  intro t b ht hb c hc
+  simp only [cfgInstTys, DetCFG.mapCmdsGuards] at hb
+  obtain ⟨b0, hb0, rfl⟩ := List.lookup_map_snd_eq_some _ t g.blocks b hb
+  obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc
+  obtain ⟨ts', hcs, -⟩ := hw.blocksTyped t b0 ht hb0
+  obtain ⟨ta, tb, hc0t⟩ := hcs.mem_typed c0 hc0
+  have hscoped : Statement.AllDeclTys
+      (fun ty => ∀ v ∈ LMonoTy.freeVars ty.toMonoTypeUnsafe, v ∈ proc.header.typeArgs)
+      (.cmd c0) :=
+    Statement.AllDeclTys.of_stmtCollect (fe := annotTyVars) (ft := LMonoTy.freeVars)
+      (Q := (· ∈ proc.header.typeArgs)) (fun _ h => h) (.cmd c0) (fun v hv => by
+        refine hproc.annotTyVarsBound v ?_
+        rw [stmtCollect_cmd] at hv
+        simp only [procCollect, bodyCollect, hbody, List.mem_append, List.mem_flatMap]
+        exact .inr ⟨(t, b0), List.mem_of_lookup_eq_some hb0, .inl (.inr ⟨c0, hc0, hv⟩)⟩)
+  have hdecl := Statement.AllDeclTys.and_imp
+    (r := fun ty => ∃ τ, ty = .forAll [] τ ∧ ∀ a ∈ LMonoTy.freeVars τ, a ∈ proc.header.typeArgs)
+    (fun ty hm hs => by
+      obtain ⟨τ, rfl⟩ := hm
+      exact ⟨τ, rfl, hs⟩)
+    (.cmd c0) (CmdExtWellTyped.allDeclTys_mono hc0t) hscoped
+  have := Statement.ground_mapStmtTys hS1 (.cmd c0) hdecl
+  rwa [mapStmtTys_cmd] at this
 
 /-- A store that conforms to the body scopes of an instance of a procedure at type arguments
     `tys`, and binds nothing outside them, conforms to the body scopes of the procedure with the
@@ -777,16 +831,16 @@ private theorem callExit_check_holds_of_slots {C0 : LContext CoreLParams} {ts0 :
 
 /-- The values a call returns pass the call's check against the caller's variables. The call is
     of the program's procedure `n` (the procedure table contains the program's procedure `n`),
-    instantiated at the call's type arguments, with a structured body. If the body runs from the
-    call frame to the end store `σEnd`, then the values read from the output formals there each
-    have the type of the value the corresponding caller variable holds.
+    instantiated at the call's type arguments. If its body, structured or control-flow graph,
+    runs from the call frame to the end store `σEnd`, then the values read from the output
+    formals there each have the type of the value the corresponding caller variable holds.
 
     The program being well typed ensures that the callee's output names are distinct and that
     none is named like the saved copy of an `inout` formal. -/
 theorem callExit_check_holds {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Program}
     {π : String → Option Procedure}
     {n : String} {tyArgs : Option (List Expression.Ty)} {callArgs : List (CallArg Expression)}
-    {p : Procedure} {ss : List Statement}
+    {p : Procedure}
     {f : Expression.Factory} {σ σAO σEnd : CoreStore} {evs : Trace Expression}
     {outputVals : List Expression.Val}
     (hP : ProgramWellTyped C0 ts0 P)
@@ -794,14 +848,13 @@ theorem callExit_check_holds {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P :
     (hmatch : WF.ArgsMatchSignature proc₀ callArgs)
     (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q)
     (hcallee : Calls.typeInstantiatedCallee π n tyArgs = some p)
-    {opq : Bool} (hbody : p.body = .structured ss opq)
     (hentry : CallEntry f σ p callArgs σAO)
     (hrun : CoreBodyExecE π p.body ⟨σAO, f⟩ σEnd evs)
     (hread : ReadValues f σEnd p.header.outputs.keys outputVals) :
     List.Rel₂ (HasVal.valueOfStoredTy (P := Expression) f σ) (CallArg.getLhs callArgs)
       outputVals :=
   callExit_check_holds_of_slots hP hfind hmatch hπ hcallee hentry
-    (fun _ _ hσAO hpcv => structured_run_slot hbody hrun hσAO hpcv) hread
+    (fun _ _ hσAO hpcv => body_run_slot hrun hσAO hpcv) hread
 
 /-- A complete run of the callee body of a well-typed call can be written back: the callee's
     final store binds every output formal, and the caller's result variables are distinct and
@@ -843,11 +896,11 @@ private theorem callExit_exists {C0 : LContext CoreLParams} {ts0 : TypeScopes} {
   exact ⟨_, hnodup, outputVals, hread,
     Calls.updateStates_bindPositional σ _ outputVals hlen hlhsDef, hrel⟩
 
-/-- A well-typed call, in a program whose procedure table contains the program's callee
-    and holds only structured bodies or none, either steps or runs a callee that does not finish:
-    a call to an opaque callee steps by its contract (`call_abstract_sem`). The
-    call carries ground type arguments and runs in a store that conforms to its scopes. -/
-private theorem CmdExtWellTyped.call_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes}
+/-- A well-typed call, in a program whose procedure table contains the program's callee, either
+    runs to some store or enters a callee that has no complete run; a call to an opaque callee
+    runs by its contract (`call_abstract_sem`). The call carries ground type arguments and runs
+    in a store that conforms to its scopes. -/
+private theorem CmdExtWellTyped.call_eval_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes}
     {P : Program} {C : LContext CoreLParams} {S : Subst} {ts ts' : TypeScopes}
     {π : String → Option Procedure} {n : String} {tyArgs0 tyArgs : Option (List Expression.Ty)}
     {callArgs0 callArgs : List (CallArg Expression)} {md : MetaData Expression}
@@ -856,21 +909,31 @@ private theorem CmdExtWellTyped.call_progress {C0 : LContext CoreLParams} {ts0 :
     (hc : CmdExtWellTyped C P ts (.call n tyArgs0 callArgs0 md) ts')
     (htyArgs : tyArgs = tyArgs0.map (·.map (mapLTyTys (LMonoTy.subst S))))
     (hargs : callArgs = callArgs0.map (CallArg.mapInput (mapExprTys (LMonoTy.subst S))))
-    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q) (hstruct : CalleesStructured P)
+    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q)
     (hground : ∀ tys, tyArgs = some tys → ∀ ty ∈ tys, LTy.GroundMono ty)
     (hs : StoreHasTyping ρ.factory ρ.store (ts.instVarTyping S)) :
-    (∃ evs cfg', CoreStepE π (.stmt (.cmd (.call n tyArgs callArgs md)) ρ) evs cfg') ∨
-      CallDoesNotFinish π (.stmt (.cmd (.call n tyArgs callArgs md)) ρ) := by
-  obtain ⟨p, hcallee, hbody⟩ := call_instance hP hc htyArgs hπ hstruct
+    (∃ σ' evs, EvalCommandE π ρ.factory ρ.store (.call n tyArgs callArgs md) σ' evs) ∨
+      ∃ p σAO, Calls.typeInstantiatedCallee π n tyArgs = some p ∧ p.body.isOpaque = false ∧
+        CallEntry ρ.factory ρ.store p callArgs σAO ∧
+        ¬ ∃ σEnd evs, CoreBodyExecE π p.body ⟨σAO, ρ.factory⟩ σEnd evs := by
+  obtain ⟨p, hcallee, hbody⟩ := call_instance hP hc htyArgs hπ
   obtain ⟨σAO, hentry, hbound⟩ := callEntry_exists hP hc htyArgs hargs hπ hcallee hground hs
-  rcases hbody with ⟨ss, hbody⟩ | ho
-  · have hno : p.body.isOpaque = false := by rw [hbody]; rfl
+  -- A callee body that is not opaque runs to completion, and the call returns, or it does not.
+  have hrunOrNot : ∀ (hno : p.body.isOpaque = false),
+      (∃ σ' evs, EvalCommandE π ρ.factory ρ.store (.call n tyArgs callArgs md) σ' evs) ∨
+        ∃ p σAO, Calls.typeInstantiatedCallee π n tyArgs = some p ∧ p.body.isOpaque = false ∧
+          CallEntry ρ.factory ρ.store p callArgs σAO ∧
+          ¬ ∃ σEnd evs, CoreBodyExecE π p.body ⟨σAO, ρ.factory⟩ σEnd evs := by
+    intro hno
     by_cases hrun : ∃ σEnd evs, CoreBodyExecE π p.body ⟨σAO, ρ.factory⟩ σEnd evs
     · obtain ⟨σEnd, evs, hrun⟩ := hrun
       obtain ⟨σ', hexit⟩ := callExit_exists hP hc htyArgs hargs hπ hcallee hentry hbound hs
-        (fun _ _ hσAO hpcv => structured_run_slot hbody hrun hσAO hpcv)
-      exact .inl ⟨_, _, .step_cmd (.call_sem hcallee hno hentry hrun hexit)⟩
-    · exact .inr (.call hcallee hno hentry hrun)
+        (fun _ _ hσAO hpcv => body_run_slot hrun hσAO hpcv)
+      exact .inl ⟨_, _, .call_sem hcallee hno hentry hrun hexit⟩
+    · exact .inr ⟨p, σAO, hcallee, hno, hentry, hrun⟩
+  rcases hbody with ⟨ss, hbody⟩ | ⟨g, hbody⟩ | ho
+  · exact hrunOrNot (by rw [hbody]; rfl)
+  · exact hrunOrNot (by rw [hbody]; rfl)
   · -- An opaque callee runs its contract: the havoc of the outputs keeps their entry values,
     -- and the call frame itself is written back.
     have htyped (z) (pc) (hσAO : σAO z = some pc) (hpcv : HasVal.value ρ.factory pc) :
@@ -885,7 +948,30 @@ private theorem CmdExtWellTyped.call_progress {C0 : LContext CoreLParams} {ts0 :
         exact ⟨v, ty, hv, (Option.some.inj (hσAO.symm.trans hv)) ▸ hty⟩
     obtain ⟨σ', hexit⟩ :=
       callExit_exists hP hc htyArgs hargs hπ hcallee hentry hbound hs htyped
-    exact .inl ⟨_, _, .step_cmd (.call_abstract_sem hcallee ho hentry hhavoc hexit)⟩
+    exact .inl ⟨_, _, .call_abstract_sem hcallee ho hentry hhavoc hexit⟩
+
+/-- A well-typed call, in a program whose procedure table contains the program's callee, either
+    steps or runs a callee that does not finish; a call to an opaque callee steps by its
+    contract (`call_abstract_sem`). The call carries ground type arguments and runs in a store
+    that conforms to its scopes. -/
+private theorem CmdExtWellTyped.call_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes}
+    {P : Program} {C : LContext CoreLParams} {S : Subst} {ts ts' : TypeScopes}
+    {π : String → Option Procedure} {n : String} {tyArgs0 tyArgs : Option (List Expression.Ty)}
+    {callArgs0 callArgs : List (CallArg Expression)} {md : MetaData Expression}
+    {ρ : Env Expression}
+    (hP : ProgramWellTyped C0 ts0 P)
+    (hc : CmdExtWellTyped C P ts (.call n tyArgs0 callArgs0 md) ts')
+    (htyArgs : tyArgs = tyArgs0.map (·.map (mapLTyTys (LMonoTy.subst S))))
+    (hargs : callArgs = callArgs0.map (CallArg.mapInput (mapExprTys (LMonoTy.subst S))))
+    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q)
+    (hground : ∀ tys, tyArgs = some tys → ∀ ty ∈ tys, LTy.GroundMono ty)
+    (hs : StoreHasTyping ρ.factory ρ.store (ts.instVarTyping S)) :
+    (∃ evs cfg', CoreStepE π (.stmt (.cmd (.call n tyArgs callArgs md)) ρ) evs cfg') ∨
+      CallDoesNotFinish π (.stmt (.cmd (.call n tyArgs callArgs md)) ρ) := by
+  rcases CmdExtWellTyped.call_eval_progress hP hc htyArgs hargs hπ hground hs with
+    ⟨_, _, he⟩ | ⟨_, _, hcallee, hno, hentry, hrun⟩
+  · exact .inl ⟨_, _, .step_cmd he⟩
+  · exact .inr (.call hcallee hno hentry hrun)
 
 /-- The body of the callee of a call, started in the frame the call builds, runs through
     well-typed configurations. The call is well typed, with a type substitution `S` applied, in
@@ -894,9 +980,10 @@ private theorem CmdExtWellTyped.call_progress {C0 : LContext CoreLParams} {ts0 :
     replaced by those type arguments, so its body is the procedure's own body with that
     replacement `S1` applied. The procedure's body is typed in the scopes of its formals over the
     ambient scopes `ts0`, which declare nothing since the frame starts from the empty store. The
-    callee's frame conforms to those scopes with `S1` applied. Every declaration of the body is
-    at a type whose type variables are type parameters, so the body with `S1` applied declares
-    only ground types. -/
+    callee's frame conforms to those scopes with `S1` applied, and binds nothing else. Every
+    declaration of the body is at a type whose type variables are type parameters, so the body
+    with `S1` applied declares only ground types. A structured body runs through well-typed
+    configurations; a control-flow graph body is a typed graph with `S1` applied. -/
 private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeScopes}
     {P : Program} {C : LContext CoreLParams} {S : Subst} {ts ts' : TypeScopes}
     {π : String → Option Procedure} {n : String} {tyArgs0 tyArgs : Option (List Expression.Ty)}
@@ -906,25 +993,21 @@ private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeSco
     (hc : CmdExtWellTyped C P ts (.call n tyArgs0 callArgs0 md) ts')
     (htyArgs : tyArgs = tyArgs0.map (·.map (mapLTyTys (LMonoTy.subst S))))
     (hargs : callArgs = callArgs0.map (CallArg.mapInput (mapExprTys (LMonoTy.subst S))))
-    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q) (hstruct : CalleesStructured P)
+    (hπ : ∀ q, Program.Procedure.find? P n = some q → π n = some q)
     (hground : ∀ tys, tyArgs = some tys → ∀ ty ∈ tys, LTy.GroundMono ty)
     (hcallee : Calls.typeInstantiatedCallee π n tyArgs = some p) (hno : p.body.isOpaque = false)
     (hentry : CallEntry ρ.factory ρ.store p callArgs σAO)
     (hs : StoreHasTyping ρ.factory ρ.store (ts.instVarTyping S)) :
-    ∃ ss C1 S1 tsr, p.body = .structured ss false ∧ ∀ evs cfg,
+    (∃ ss C1 S1 tsr, p.body = .structured ss false ∧ ∀ evs cfg,
       CoreStepStarE π (.stmt (Stmt.block "" ss #[]) ⟨σAO, ρ.factory⟩) evs cfg →
       cfg = .stmt (Stmt.block "" ss #[]) ⟨σAO, ρ.factory⟩ ∨
-        ConfigWellTyped P ρ.factory S1 [] cfg C1 tsr tsr := by
+        ConfigWellTyped P ρ.factory S1 [] cfg C1 tsr tsr) ∨
+    ∃ g0 C1 S1 ts1 R Γ, p.body = .cfg (cfgInstTys S1 g0) false ∧
+      CFGWellTypedWith P C1 ts1 g0 R Γ ∧ CFGGround R (cfgInstTys S1 g0) ∧
+      StoreHasTyping ρ.factory σAO (ts1.instVarTyping S1) ∧ StoreFresh σAO ts1.find? := by
   obtain ⟨proc, σ0, hfind, hmatch, -, -, hin, hout, htyArgs'⟩ := hc.call_inv_inst htyArgs hargs
   obtain ⟨-, ⟨C1, hproc⟩, hinst, hinK, houtK⟩ := call_callee_instance hP hfind hπ hcallee
   obtain ⟨ms, hms, hinp, houtp, hbodyp⟩ := Procedure.instantiateTypes_spec hinst
-  obtain ⟨ss, hbody⟩ : ∃ ss, proc.body = .structured ss false := by
-    rcases hstruct n proc hfind with ⟨ss, opq, hss⟩ | habs
-    · rw [hbodyp ss opq hss] at hno
-      cases hno
-      exact ⟨ss, hss⟩
-    · rw [Procedure.instantiateTypes_body_abstract hinst habs] at hno
-      cases hno
   have hmsEq : ms = proc.header.typeArgs.map (fun a => LMonoTy.subst S
       (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ0]) (.ftvar a))) := by
     have hmapM : (tyArgs.getD []).mapM LTy.toMonoType? = some (proc.header.typeArgs.map
@@ -935,7 +1018,9 @@ private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeSco
     exact Option.some.inj (hms.symm.trans hmapM)
   obtain ⟨S1, hS1⟩ : ∃ S1 : Subst,
       S1 = Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms] := ⟨_, rfl⟩
-  rw [← hS1] at hinp houtp hbodyp
+  have hcfgp := fun g opq (hg : proc.body = .cfg g opq) =>
+    Procedure.instantiateTypes_body_cfg_eq hinst hms hg
+  rw [← hS1] at hinp houtp hbodyp hcfgp
   have hS1g : S1 = Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip (proc.header.typeArgs.map
       (fun b => LMonoTy.subst S
         (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ0]) (.ftvar b))))] := by
@@ -991,29 +1076,49 @@ private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeSco
     hentry
   obtain ⟨hstoreR, hfreshR⟩ := instStore_conforms ht0 hinst hms hstore hfresh
   rw [← hS1] at hstoreR
+  have hS1ground : ∀ a ∈ proc.header.typeArgs, (LMonoTy.subst S1 (.ftvar a)).IsGround := by
+    intro a ha
+    rw [hS1g, LMonoTy.subst_ofScopes_zip_map_ftvar (fun b => LMonoTy.subst S
+      (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ0]) (.ftvar b))) hproc.typeArgsNodup ha]
+    exact hparams a ha
   have hbt := hproc.bodyTyped
-  rw [hbody] at hbt
-  cases hbt with
-  | structured _ C2 ts2 _ hss =>
-    have hS1ground : ∀ a ∈ proc.header.typeArgs, (LMonoTy.subst S1 (.ftvar a)).IsGround := by
-      intro a ha
-      rw [hS1g, LMonoTy.subst_ofScopes_zip_map_ftvar (fun b => LMonoTy.subst S
-        (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ0]) (.ftvar b))) hproc.typeArgsNodup ha]
-      exact hparams a ha
-    exact ⟨mapStmtsTys (LMonoTy.subst S1) ss, C1, S1, procBodyScopes ts0 proc,
-      hbodyp ss false hbody,
-      reachable_configs_wellTyped_of_typed S1 hss rfl
-        (body_ground hP hfind hbody hss hS1ground) hstoreR hfreshR⟩
+  cases hpb : proc.body with
+  | structured ss opq =>
+    have hpbody := hbodyp ss opq hpb
+    rw [hpbody] at hno
+    cases opq with
+    | true => cases hno
+    | false =>
+      rw [hpb] at hbt
+      cases hbt with
+      | structured _ C2 ts2 _ hss =>
+        exact .inl ⟨mapStmtsTys (LMonoTy.subst S1) ss, C1, S1, procBodyScopes ts0 proc,
+          hpbody, reachable_configs_wellTyped_of_typed S1 hss rfl
+            (body_ground hP hfind hpb hss hS1ground) hstoreR hfreshR⟩
+  | cfg g opq =>
+    have hpbody := hcfgp g opq hpb
+    rw [hpbody] at hno
+    cases opq with
+    | true => cases hno
+    | false =>
+      rw [hpb] at hbt
+      cases hbt with
+      | cfg _ R Γ _ hw =>
+        exact .inr ⟨g, C1, S1, procBodyScopes ts0 proc, R, Γ, hpbody, hw,
+          cfg_body_ground hproc hpb hw hS1ground, hstoreR, hfreshR⟩
+  | abstract =>
+    rw [Procedure.instantiateTypes_body_abstract hinst hpb] at hno
+    cases hno
 
 /-- One step of progress. A well-typed configuration, in a program whose procedure table contains
-    the program's procedures and whose procedures have structured bodies or none, is finished, is
-    exiting, steps, or runs next a call that does not finish. -/
+    the program's procedures, is finished, is exiting, steps, or runs next a call that does not
+    finish. -/
 theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Program}
     {π : String → Option Procedure} {F : Expression.Factory} {S : Subst} {L : List String}
     {cfg : CoreConfig} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
     (hP : ProgramWellTyped C0 ts0 P)
     (hπ : ∀ (n : String) p, Program.Procedure.find? P n = some p → π n = some p)
-    (hstruct : CalleesStructured P) (hty : ConfigWellTyped P F S L cfg C' ts' tsf) :
+    (hty : ConfigWellTyped P F S L cfg C' ts' tsf) :
     (∃ ρ, cfg = .terminal ρ) ∨ (∃ l ρ, cfg = .exiting l ρ) ∨
       (∃ evs cfg', CoreStepE π cfg evs cfg') ∨ CallDoesNotFinish π cfg := by
   induction hty with
@@ -1056,14 +1161,15 @@ theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pr
               intro x xty e md heq
               subst heq
               exact hgr
-            obtain ⟨σ', evs, heval⟩ := CmdWellTyped.progress hc hc0 hinit hstore hfresh
+            obtain ⟨σ', evs, heval⟩ := CmdWellTyped.progress hc hc0 hinit hstore
+              (fun x hx _ => hfresh x hx)
             exact .inr (.inr (.inl ⟨_, _, .step_cmd (.cmd_sem heval)⟩))
       | call n tyArgs' callArgs' md =>
         obtain ⟨tyArgs, callArgs, rfl, htyArgs, hargs⟩ := mapCmdTys_eq_call hc0
         cases hstmt with
         | cmd =>
           rename_i hcmd
-          rcases CmdExtWellTyped.call_progress hP hcmd htyArgs hargs (hπ n) hstruct hgr hstore
+          rcases CmdExtWellTyped.call_progress hP hcmd htyArgs hargs (hπ n) hgr hstore
             with hstep | hcall
           · exact .inr (.inr (.inl hstep))
           · exact .inr (.inr (.inr hcall))
@@ -1103,192 +1209,6 @@ theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pr
           exact .inr (.inr (.inl ⟨_, _, .step_loop_nondet_enter⟩))
     | exit label md => exact .inr (.inr (.inl ⟨_, _, .step_exit⟩))
     | typeDecl tc md => exact .inr (.inr (.inl ⟨_, _, .step_typeDecl⟩))
-
-/-- A well-typed configuration that runs next a call whose callee has no complete run runs a
-    call whose callee runs on without finishing. After the call's entry, every configuration
-    reachable in the callee is well typed, with the substitution that instantiates the callee's
-    type parameters, so it steps, or it again runs next such a call. A finished configuration
-    would be a complete run. -/
-private theorem callRunsForever_of_wellTyped {C0 : LContext CoreLParams} {ts0 : TypeScopes}
-    {P : Program} {π : String → Option Procedure} {F : Expression.Factory} {S : Subst}
-    {L : List String}
-    {cfg : CoreConfig} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
-    (hP : ProgramWellTyped C0 ts0 P) (ht0 : ∀ x, ts0.find? x = none)
-    (hπ : ∀ (n : String) p, Program.Procedure.find? P n = some p → π n = some p)
-    (hstruct : CalleesStructured P)
-    (hty : ConfigWellTyped P F S L cfg C' ts' tsf) (hcall : CallDoesNotFinish π cfg) :
-    CallRunsForever π cfg := by
-  refine CallRunsForever.coinduct π
-    (fun c => (∃ F S L C' ts' tsf, ConfigWellTyped P F S L c C' ts' tsf) ∧ CallDoesNotFinish π c)
-    ?_ cfg ⟨⟨F, S, L, C', ts', tsf, hty⟩, hcall⟩
-  rintro a ⟨⟨F, S, L, C', ts', tsf, hty⟩, hcdnf⟩
-  cases hcdnf with
-  | @call n tyArgs' callArgs' md ρ p σAO hcallee hno hentry hrun =>
-    cases hty with
-    | stmt hfac hmap hstore hfresh hfloor hgr hstmt =>
-      subst hfac
-      obtain ⟨c0, rfl, hc0⟩ := mapStmtTys_eq_cmd hmap
-      obtain ⟨tyArgs, callArgs, rfl, htyArgs, hargs⟩ := mapCmdTys_eq_call hc0
-      cases hstmt with
-      | cmd =>
-        rename_i hcmd
-        obtain ⟨ss, C1, S1, tsr, hbody, hreach⟩ := call_callee_reachable hP ht0 hcmd htyArgs
-          hargs (hπ n) hstruct hgr hcallee hno hentry hstore
-        refine .inl ⟨n, tyArgs', callArgs', md, ρ, p, σAO, ss, hcallee, hentry, hbody, ?_, rfl⟩
-        intro evs cfg' hstar
-        rcases hreach evs cfg' hstar with rfl | hty'
-        · exact .inl ⟨_, _, .step_block⟩
-        · rcases coreStep_progress hP hπ hstruct hty' with
-            ⟨ρ', rfl⟩ | ⟨l, ρ', rfl⟩ | hstep | hcall'
-          · exfalso
-            refine hrun ⟨ρ'.store, evs, ?_⟩
-            rw [hbody]
-            exact .structured hstar
-          · exfalso
-            cases hty' with
-            | exiting _ hlabel _ => exact List.not_mem_nil hlabel
-          · exact .inl hstep
-          · exact .inr ⟨⟨_, _, _, _, _, _, hty'⟩, hcall'⟩
-  | seq hinner =>
-    cases hty with
-    | seq hinnerTy _ _ _ _ =>
-      exact .inr (.inl ⟨_, _, ⟨⟨_, _, _, _, _, _, hinnerTy⟩, hinner⟩, rfl⟩)
-  | block hinner =>
-    cases hty with
-    | block _ _ _ _ _ hinnerTy _ =>
-      exact .inr (.inr ⟨_, _, _, ⟨⟨_, _, _, _, _, _, hinnerTy⟩, hinner⟩, rfl⟩)
-
-/-- One step of progress, with a callee that runs on. A well-typed configuration is finished, is
-    exiting, steps, or runs next a call whose callee runs on without finishing. The procedures
-    may have type parameters. The hypotheses are needed for these reasons:
-    * The ambient scopes `ts0` are empty. The frame of a callee starts from the empty store, so
-      a variable of the ambient scopes would be unbound in it: for `q() { assert g == 0 }` with
-      `g` in the ambient scopes, the callee gets stuck.
-    * The procedure table contains the program's procedures.
-    * The program's procedures have structured bodies or none (`CalleesStructured`), since a
-      control-flow-graph body carries no typing. A call to an opaque procedure (`Body.isOpaque`)
-      runs its contract: it havocs the outputs, which may keep their entry values, and writes
-      them back, so it steps.
-    A well-typed program also guarantees that every type variable in a body's local declarations
-    and call type arguments is a type parameter of its procedure
-    (`ProgramWellTyped.calleesTyVarsScoped`). -/
-theorem coreStep_progress_forever {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Program}
-    {π : String → Option Procedure} {F : Expression.Factory} {S : Subst} {L : List String}
-    {cfg : CoreConfig} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
-    (hP : ProgramWellTyped C0 ts0 P) (ht0 : ∀ x, ts0.find? x = none)
-    (hπ : ∀ (n : String) p, Program.Procedure.find? P n = some p → π n = some p)
-    (hstruct : CalleesStructured P)
-    (hty : ConfigWellTyped P F S L cfg C' ts' tsf) :
-    (∃ ρ, cfg = .terminal ρ) ∨ (∃ l ρ, cfg = .exiting l ρ) ∨
-      (∃ evs cfg', CoreStepE π cfg evs cfg') ∨ CallRunsForever π cfg := by
-  rcases coreStep_progress hP hπ hstruct hty with hterm | hexit | hstep | hcall
-  · exact .inl hterm
-  · exact .inr (.inl hexit)
-  · exact .inr (.inr (.inl hstep))
-  · exact .inr (.inr (.inr
-      (callRunsForever_of_wellTyped hP ht0 hπ hstruct hty hcall)))
-
-/-- The start of a structured procedure body, a block labeled `""` around the body, steps. -/
-private theorem start_steps {π : String → Option Procedure} {ss : List Statement}
-    {ρ : Env Expression} :
-    ∃ evs cfg, CoreStepE π (.stmt (Stmt.block "" ss #[]) ρ) evs cfg :=
-  ⟨_, _, .step_block⟩
-
-/-- No well-typed configuration without enclosing block labels is exiting: an exit targets an
-    enclosing label. -/
-private theorem ConfigWellTyped.not_exiting_nil {P : Program} {F : Expression.Factory}
-    {S : Subst} {l : String} {ρ : Env Expression} {C' : LContext CoreLParams}
-    {ts' tsf : TypeScopes} (h : ConfigWellTyped P F S [] (.exiting l ρ) C' ts' tsf) : False := by
-  cases h with
-  | exiting _ hlabel _ => exact List.not_mem_nil hlabel
-
-/-- Progress for the configurations reachable from the start of a structured body, given
-    progress for the well-typed configurations `W`: every reachable configuration other than the
-    start is in `W`, a configuration in `W` is finished, exiting, steps, or has the property `Q`,
-    and none is exiting. Then every reachable configuration is terminal, steps, or has `Q`. -/
-private theorem reachable_progress {π : String → Option Procedure} {ss : List Statement}
-    {ρ : Env Expression} {W Q : CoreConfig → Prop}
-    (hreach : ∀ evs cfg, CoreStepStarE π (.stmt (Stmt.block "" ss #[]) ρ) evs cfg →
-      cfg = .stmt (Stmt.block "" ss #[]) ρ ∨ W cfg)
-    (hprog : ∀ cfg, W cfg → (∃ ρ', cfg = .terminal ρ') ∨ (∃ l ρ', cfg = .exiting l ρ') ∨
-      (∃ evs cfg', CoreStepE π cfg evs cfg') ∨ Q cfg)
-    (hexit : ∀ l ρ', ¬ W (.exiting l ρ')) :
-    ∀ evs cfg, CoreStepStarE π (.stmt (Stmt.block "" ss #[]) ρ) evs cfg →
-      (∃ ρ', cfg = .terminal ρ') ∨ (∃ evs' cfg', CoreStepE π cfg evs' cfg') ∨ Q cfg := by
-  intro evs cfg hstar
-  rcases hreach evs cfg hstar with hstart | hty
-  · subst hstart
-    exact .inr (.inl start_steps)
-  · rcases hprog cfg hty with hterm | ⟨l, ρ', rfl⟩ | hstep | hq
-    · exact .inl hterm
-    · exact absurd hty (hexit l ρ')
-    · exact .inr (.inl hstep)
-    · exact .inr (.inr hq)
-
-/-- Progress for a procedure body, with callees that run on. Run the body of an instance of a
-    procedure of a well-typed program, at any ground type arguments `tys`, from a store that
-    conforms to the scopes the instance's body is typed in and binds no other variable. The
-    procedure may have type parameters, and the start is in the instance with those parameters
-    replaced by `tys`. Every configuration reached is terminal, steps, or runs next a call whose
-    callee runs on without finishing. As `coreStep_progress_forever` does, and for the reasons
-    given there, it assumes empty ambient scopes, a procedure table that contains the
-    program's procedures, and structured bodies or none.
-    It also assumes that the type arguments are ground, since no value has a type with a type
-    variable.
-    A procedure without type parameters is its own instance at `tys = []`. -/
-theorem reachable_configs_progress_forever {C0 : LContext CoreLParams} {ts0 : TypeScopes}
-    {P : Program} {proc : Procedure} {md : MetaData Expression} {ss : List Statement}
-    {π : String → Option Procedure} {ρ : Env Expression} {tys : List Expression.Ty}
-    {inst : Procedure} {ssI : List Statement}
-    (hP : ProgramWellTyped C0 ts0 P) (ht0 : ∀ x, ts0.find? x = none)
-    (hmem : Decl.proc proc md ∈ P.decls)
-    {opq : Bool} (hbody : proc.body = .structured ss opq)
-    (hπ : ∀ (n : String) p, Program.Procedure.find? P n = some p → π n = some p)
-    (hstruct : CalleesStructured P)
-    (htys : ∀ ty ∈ tys, LTy.GroundMono ty) (hinst : proc.instantiateTypes tys = some inst)
-    (hbodyI : inst.body = .structured ssI opq)
-    (hρ : StoreHasTyping ρ.factory ρ.store (procBodyScopes ts0 inst).find?)
-    (hfresh : StoreFresh ρ.store (procBodyScopes ts0 inst).find?) :
-    ∀ evs cfg, CoreStepStarE π (.stmt (Stmt.block "" ssI #[]) ρ) evs cfg →
-      (∃ ρ', cfg = .terminal ρ') ∨ (∃ evs' cfg', CoreStepE π cfg evs' cfg') ∨
-        CallRunsForever π cfg := by
-  have hfindP : Program.Procedure.find? P proc.header.name.name = some proc :=
-    find?_of_mem_of_programNamesOfKind_nodup P proc md (hP.1 DeclKind.proc) hmem
-  obtain ⟨ms, hms, -, -, hbodyp⟩ := Procedure.instantiateTypes_spec hinst
-  obtain ⟨S1, hS1⟩ : ∃ S1 : Subst,
-      S1 = Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms] := ⟨_, rfl⟩
-  rw [← hS1] at hbodyp
-  have hmap : ssI = mapStmtsTys (LMonoTy.subst S1) ss :=
-    (Imperative.Body.structured.inj (hbodyI.symm.trans (hbodyp ss opq hbody))).1
-  obtain ⟨C, hproc⟩ := hP.procWellTyped hmem
-  obtain ⟨hρR, hfreshR⟩ := instStore_conforms ht0 hinst hms hρ hfresh
-  rw [← hS1] at hρR
-  have hS1ground : ∀ a ∈ proc.header.typeArgs, (LMonoTy.subst S1 (.ftvar a)).IsGround := by
-    intro a ha
-    obtain ⟨hmsLen, hmsMem⟩ := Lambda.mapM_toMonoType?_spec hms
-    have hlen : proc.header.typeArgs.length = ms.length := by
-      rcases Procedure.instantiateTypes_length hinst with hnil | hl
-      · rw [hnil] at ha
-        exact absurd ha List.not_mem_nil
-      · rw [hmsLen]
-        exact hl.symm
-    obtain ⟨m, hm, hsub⟩ := LMonoTy.subst_ofScopes_zip_ftvar_mem hlen hproc.typeArgsNodup ha
-    rw [hS1, hsub]
-    obtain ⟨t, ht, htm⟩ := hmsMem m hm
-    obtain ⟨τ, rfl, hτ⟩ := htys t ht
-    obtain rfl : τ = m := Option.some.inj htm
-    exact hτ
-  have hbt := hproc.bodyTyped
-  rw [hbody] at hbt
-  cases hbt with
-  | structured _ C2 ts2 _ hss =>
-    have hground : Statements.Ground ssI := by
-      rw [hmap]
-      exact body_ground hP hfindP hbody hss hS1ground
-    have hreach := reachable_configs_wellTyped_of_typed (π := π) S1 hss hmap hground hρR hfreshR
-    exact reachable_progress hreach
-      (fun _ hty => coreStep_progress_forever hP ht0 hπ hstruct hty)
-      (fun _ _ hty => hty.not_exiting_nil)
 
 end -- public section
 

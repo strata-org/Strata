@@ -89,6 +89,16 @@ Taken from https://github.com/leanprover-community/batteries/blob/3613427d66262c
 @[expose] def List.Disj (l₁ l₂ : List α) : Prop :=
   ∀ ⦃a⦄, a ∈ l₁ → a ∈ l₂ → False
 
+/-- The Boolean test of `List.Disj`: no element of `l₁` is in `l₂`. -/
+@[expose] def List.disjointB [BEq α] (l₁ l₂ : List α) : Bool :=
+  l₁.all fun a => !l₂.contains a
+
+/-- `h₁ → … → hₙ → G`: the hypotheses of a list, one at a time. -/
+@[expose] def List.impAll (hs : List Prop) (G : Prop) : Prop :=
+  match hs with
+  | [] => G
+  | h :: r => h → impAll r G
+
 
 end -- public section
 

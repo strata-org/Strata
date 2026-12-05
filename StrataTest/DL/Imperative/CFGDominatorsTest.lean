@@ -21,7 +21,10 @@ a loop header (the last checks below count them, among the graphs compared).
 
 `CFG.computeIdomsDag`, the one-pass computation for acyclic graphs that the
 passive VC generator uses, is compared with the fixpoint `CFG.idomsFrom`
-on random acyclic graphs. -/
+on random acyclic graphs.
+
+`CFG.cycleLabelsWith` and `Core.Procedure.initsNotReachableB` are compared with
+per-label reachability searches on random graphs. -/
 
 namespace Strata.Test.CFGDominators
 
@@ -209,6 +212,80 @@ private def wideJoin (k len : Nat) : List String × Std.HashMap String (List Str
 #guard_msgs in #eval
   let (order, preds) := wideJoin 2 20000
   (CFG.computeIdomsDag order preds "e").getD "join" "?"
+
+/-! ## The cycle and same-local reachability searches
+
+The CFG checker's output typing assumes that `cycleLabelsWith` finds every label on a cycle
+(`CycleLabelsComplete`) and that `initsNotReachableB` accepts only when no reachable declarer of a
+local reaches another declarer of it (`InitsNotReachableSound`). These tests compare both, on many
+random graphs, with per-label searches by `reachableSetFromSuccsWith` (the labels reached in one
+or more steps). -/
+
+/-- The labels on which `cycleLabelsWith` disagrees with "reaches itself in one or more steps",
+    summed over `count` random CFGs of `n` blocks. -/
+private def cycleMismatches (count n : Nat) : Nat := Id.run do
+  let mut bad := 0
+  for g in sample count n do
+    let succs := g.succMap
+    let onCyc := CFG.cycleLabelsWith succs g.labels
+    for l in g.labels do
+      if onCyc.contains l != (CFG.reachableSetFromSuccsWith succs n l).contains l then
+        bad := bad + 1
+  return bad
+
+/-- info: 0 -/
+#guard_msgs in #eval cycleMismatches 400 4
+
+/-- info: 0 -/
+#guard_msgs in #eval cycleMismatches 400 7
+
+/-- info: 0 -/
+#guard_msgs in #eval cycleMismatches 200 11
+
+/-- `k` random declarations of the locals `x0`, `x1`, `x2` by the blocks `b0` to `b{n-1}`. -/
+private def randomDecls (seed n k : Nat) : List (Core.Expression.Ident × String) × Nat := Id.run do
+  let mut s := seed
+  let mut ds := []
+  for _ in [0:k] do
+    s := next s
+    let x : Core.Expression.Ident := ⟨s!"x{(s / 65536) % 3}", ()⟩
+    s := next s
+    ds := (x, s!"b{(s / 65536) % n}") :: ds
+  return (ds, s)
+
+/-- The number of `count` random CFGs of `n` blocks, each with `k` random declarations, on which
+    `initsNotReachableB` disagrees with the pairwise reference: no two distinct reachable declarers
+    of one local, one reaching the other. -/
+private def initsMismatches (count n k : Nat) : Nat := Id.run do
+  let mut bad := 0
+  let mut seed := 11
+  for g in sample count n do
+    let (ds, s') := randomDecls seed n k
+    seed := s'
+    let succs := g.succMap
+    let reach := g.reachableLabels
+    let ref := ds.all fun p1 => ds.all fun p2 =>
+      !(reach.contains p1.2 && reach.contains p2.2 && p1.1 == p2.1 && p1.2 != p2.2 &&
+        (CFG.reachableSetFromSuccsWith succs n p1.2).contains p2.2)
+    if Core.Procedure.initsNotReachableB ds reach succs != ref then bad := bad + 1
+  return bad
+
+/-- info: 0 -/
+#guard_msgs in #eval initsMismatches 400 4 3
+
+/-- info: 0 -/
+#guard_msgs in #eval initsMismatches 400 7 4
+
+/-- info: 0 -/
+#guard_msgs in #eval initsMismatches 200 11 6
+
+-- Both outcomes of `initsNotReachableB` occur among the compared inputs.
+/-- info: (true, true) -/
+#guard_msgs in #eval
+  let gs := sample 400 7
+  let ds := (randomDecls 11 7 4).1
+  (gs.any fun g => Core.Procedure.initsNotReachableB ds g.reachableLabels g.succMap,
+   gs.any fun g => !Core.Procedure.initsNotReachableB ds g.reachableLabels g.succMap)
 
 end Strata.Test.CFGDominators
 

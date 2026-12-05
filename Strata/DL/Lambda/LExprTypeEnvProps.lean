@@ -715,6 +715,16 @@ theorem MutualDatatype.resolveAliases_names_map {IDMeta : Type}
       MutualDatatype.resolveAliases_cons_inv h
     rw [List.map_cons, List.map_cons, hname, IH acc Env Envd hds]
 
+/-- The integer type is well kinded in a context registering it without arguments. -/
+theorem LContext.wellKindedTy_int {T : LExprParams} {C : LContext T}
+    (hint : C.knownTypes["int"]? = some 0) :
+    C.WellKindedTy .int := by
+  intro ref n h
+  have h' : (ref, n) ∈ [("int", 0)] := by simpa [LMonoTy.int, getTypeConsArities] using h
+  simp only [List.mem_singleton, Prod.mk.injEq] at h'
+  obtain ⟨rfl, rfl⟩ := h'
+  exact hint
+
 /-- `WellKindedTy` does not read the context's `idents` field. -/
 theorem LContext.WellKindedTy_setIdents {T : LExprParams} (C : LContext T)
     (j : Identifiers T.IDMeta) (ty : LMonoTy) :
@@ -1559,6 +1569,28 @@ theorem subst_restrictTo_congr (g g' : TyIdentifier → LMonoTy) (t : LMonoTy)
   have hagree := (LMonoTy.subst_subst_of_pointwise [restrictTo g' t] [] [restrictTo g t] t
     (fun v hv => (hpoint v hv).symm)).symm
   rw [hagree, LMonoTy.subst_nil]
+
+/-- The declared types of the formals `sig`, as call elimination gives them to their
+    temporaries. -/
+theorem LMonoTySignature.toTrivialLTy_unzip_snd_getElem? {IDMeta : Type}
+    (sig : @LMonoTySignature IDMeta) (i : Nat) :
+    (LMonoTySignature.toTrivialLTy sig).unzip.2[i]? =
+      (ListMap.values sig)[i]?.map (LTy.forAll []) := by
+  have aux : ∀ l : List (Identifier IDMeta × LMonoTy),
+      ((l.map fun x => (x.1, LTy.forAll [] x.2)).unzip.2)[i]? =
+        (l.map Prod.snd)[i]?.map (LTy.forAll []) := fun l => by
+    simp only [List.unzip_snd, List.map_map, List.getElem?_map]
+    cases l[i]? <;> rfl
+  exact (aux sig).trans (by rw [ListMap.values_eq_map_snd])
+
+/-- The number of declared types of the formals `sig`. -/
+theorem LMonoTySignature.toTrivialLTy_unzip_snd_length {IDMeta : Type}
+    (sig : @LMonoTySignature IDMeta) :
+    (LMonoTySignature.toTrivialLTy sig).unzip.2.length = sig.length := by
+  have aux : ∀ l : List (Identifier IDMeta × LMonoTy),
+      ((l.map fun x => (x.1, LTy.forAll [] x.2)).unzip.2).length = l.length := fun l => by
+    simp
+  exact aux sig
 
 end -- public section
 

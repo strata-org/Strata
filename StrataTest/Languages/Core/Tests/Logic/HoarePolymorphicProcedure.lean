@@ -414,21 +414,6 @@ private theorem callFirst_subst (T : Lambda.LMonoTy) :
 
 /-! ## Values of a type -/
 
-/-- A procedure whose postconditions are all `a == b` at the type `T` meets its postcondition
-    at an environment pinned to a factory over `F` where `a` and `b` hold the same value of the
-    runtime factory. -/
-private theorem post_of_eq {F : Lambda.Factory Core.CoreLParams} {c : Core.Procedure}
-    {a b : Core.Expression.Ident} {T : Lambda.LMonoTy}
-    (hpost : ∀ lc ∈ c.spec.postconditions.toList, lc.2.expr = eqE a b T)
-    {ρ : Env Core.Expression} (hpin : ρ.factory.factory = F) {v : Core.Expression.Val}
-    (ha : ρ.store a = some v) (hb : ρ.store b = some v) (hv : HasVal.value ρ.factory v) :
-    Core.Logic.Hoare.Procedure.contractPost F c ρ := by
-  intro label check hmem _ _
-  refine .inl ⟨hpin, ?_⟩
-  change Core.Expression.eval ρ.factory ρ.store check.expr = some (HasBool.ttVal ρ.factory)
-  rw [hpost _ hmem]
-  exact Core.eval_eq_true _ (Core.eval_fvar _ ha hv) (Core.eval_fvar _ hb hv)
-
 /-- A procedure with a postcondition `a == b` at the type `T`, at an environment pinned to a
     factory over `F` meeting its postcondition, where `a` and `b` hold values of the runtime
     factory of type `T`, has `a` and `b` hold the same value. -/
@@ -1050,7 +1035,10 @@ private theorem relay_call {cn : String} {tyArgs : Option (List Core.Expression.
     rw [hcaller.factory, hc.factory]
   rw [hF]
   refine Core.Logic.Hoare.Procedure.call_of_contract polyAST testParams cn (relayArgs T) md
-    (CallerPre pn cp) _ hc.contract (callee_frame hc) (callee_outputs hc) ?_
+    (CallerPre pn cp) _ hc.contract
+    (fun q hq =>
+      Core.Logic.Hoare.Procedure.bodyFrameFrom_of_bodyFrame testParams (callee_frame hc q hq))
+    (callee_outputs hc) ?_
     (fun _ _ _ _ _ _ _ => hc.axioms _) ?_
   · intro ρ₀ proc σAO hpre _ hlk hce
     obtain rfl : proc = c := Option.some.inj (hlk.symm.trans hc.callee)
@@ -1081,7 +1069,10 @@ private theorem relay_call_total {cn : String} {tyArgs : Option (List Core.Expre
     rw [hcaller.factory, hc.factory]
   rw [hF]
   refine Core.Logic.HoareTotal.Procedure.call_of_contract polyAST testParams cn (relayArgs T) md
-    (CallerPre pn cp) _ hc.contract ⟨_, hc.callee⟩ (callee_frame hc) (callee_outputs hc) ?_
+    (CallerPre pn cp) _ hc.contract ⟨_, hc.callee⟩
+    (fun q hq =>
+      Core.Logic.Hoare.Procedure.bodyFrameFrom_of_bodyFrame testParams (callee_frame hc q hq))
+    (callee_outputs hc) ?_
     (fun _ _ _ _ _ _ _ => hc.axioms _) ?_ ?_ ?_ ?_
     (fun _ _ _ _ _ hlk ho _ => by
       obtain rfl := Option.some.inj (hlk.symm.trans hc.callee); rw [hc.transparent] at ho; cases ho)

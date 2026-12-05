@@ -76,14 +76,16 @@ section CoreLang
 
 /-! ## Evaluation of literals -/
 
-/-- `evalBounded` returns a literal unchanged at every fuel. -/
+/-- `evalBounded` returns a well-typed literal whose datatype values name constructors of the
+    factory (`LConst.ctorsIn`) unchanged at every fuel. -/
 theorem evalBounded_const (n : Nat) (f : @Lambda.Factory CoreLParams)
     (σ : RStore Expression) (m : ExpressionMetadata) (c : Lambda.LConst)
-    (hc : c.wt = true := by rfl) :
+    (hc : c.wt = true := by rfl) (hg : c.ctorsIn f = true := by rfl) :
     evalBounded n f σ (.const m c) = some (.const m c) :=
   evalBounded_eq_some_iff.2 ⟨evalTypedDomain_const σ m c hc, by
     cases n <;> simp [Lambda.LExpr.eval, Lambda.LExpr.isValue.eq_def],
-    typeCheckWith_const _ _ _ hc, rfl⟩
+    typeCheckWith_const _ _ _ hc hg, by simpa [evalOpsChecked, opsInstantiated,
+      Lambda.LExpr.LExpr.getVars] using hg⟩
 
 /-- A literal that `evalBounded` evaluates is well typed. -/
 theorem evalBounded_const_wt {n : Nat} {f : @Lambda.Factory CoreLParams}
@@ -96,6 +98,14 @@ theorem evalBounded_const_wt {n : Nat} {f : @Lambda.Factory CoreLParams}
   cases hw : c.wt
   · simp [hw] at hd
   · rfl
+
+/-- The datatype values of a literal that `evalBounded` evaluates name constructors of the
+    factory (`LConst.ctorsIn`). -/
+theorem evalBounded_const_ctorsIn {n : Nat} {f : @Lambda.Factory CoreLParams}
+    {σ : RStore Expression} {m : ExpressionMetadata} {c : Lambda.LConst} {r : Expression.Expr}
+    (h : evalBounded n f σ (.const m c) = some r) : c.ctorsIn f = true := by
+  have hck := (evalBounded_eq_some_iff.1 h).2.2.2
+  simpa [evalOpsChecked, opsInstantiated, Lambda.LExpr.LExpr.getVars] using hck
 
 /-- `evalBounded` returns an integer literal unchanged at every fuel. -/
 theorem evalBounded_intConst (n : Nat) (f : @Lambda.Factory CoreLParams)
@@ -130,13 +140,15 @@ inductive EvalCompleteFragment : Expression.Expr → Prop where
 /-- Core's bounded evaluator reaches, at some fuel, a value expression denoting every
     `Expression.eval` value of a literal or a variable (`EvalCompleteFragment`), on a runtime
     store of values (`isValue`) denoting the semantic store whose operators are annotated with
-    instances of their functions' types (`opsInstantiated`). -/
+    instances of their functions' types (`opsInstantiated`), when the datatype values of the
+    expression name constructors of the factory (`LExpr.CtorsIn`). -/
 theorem boundedEvalComplete_core (f : Expression.Factory) (σr : RStore Expression)
     (σ : SemanticStore Expression) (e : Expression.Expr) (v : Expression.Val)
     (hσ : StoreDenotes f σr σ)
     (hval : ∀ x r, σr x = some r → Lambda.LExpr.isValue f.factory r = true)
     (hops : ∀ x r, σr x = some r → opsInstantiated f.factory r = true)
-    (he : EvalCompleteFragment e) (hv : Expression.eval f σ e = some v) :
+    (he : EvalCompleteFragment e) (hv : Expression.eval f σ e = some v)
+    (hg : e.CtorsIn f.factory) :
     ∃ n r, InterpLang.boundedEval (P := Expression) n (InterpLang.rfactory f) σr e = some r ∧
       InterpLang.Denotes f r v := by
   cases he with
@@ -144,8 +156,9 @@ theorem boundedEvalComplete_core (f : Expression.Factory) (σr : RStore Expressi
     have hw := Lambda.LExpr.denoteEval_const_wt hv
     have hc : Expression.eval f σ (.const m c) = some (Lambda.SemValue.ofConst _ _ c) :=
       Lambda.LExpr.denoteEval_const hw
-    exact ⟨0, _, evalBounded_const 0 _ σr m c hw, Option.some.inj (hc.symm.trans hv) ▸
-      denotes_literal (Lambda.LExpr.denoteEval_const hw)⟩
+    have hcg := Lambda.LExpr.ctorsIn_const.1 hg
+    exact ⟨0, _, evalBounded_const 0 _ σr m c hw hcg, Option.some.inj (hc.symm.trans hv) ▸
+      denotes_literal (Lambda.LExpr.denoteEval_const hw) hcg⟩
   | fvar m x ty =>
     obtain ⟨w, hw, htc⟩ := Lambda.LExpr.denoteEval_defines hv x
       (by simp [Lambda.getVars_eq_freeVars_idents, Lambda.LExpr.freeVars])
@@ -199,14 +212,14 @@ theorem eq_boolConst_of_eqModuloMeta {r : Expression.Expr} {b : Bool}
 
 /-- Core's Boolean literals, with any metadata, denote the Boolean values of every factory. -/
 instance : InterpLangBool Expression where
-  denote_tt _ := denotes_literal Lambda.LExpr.denoteEval_boolConst
-  denote_ff _ := denotes_literal Lambda.LExpr.denoteEval_boolConst
+  denote_tt _ := denotes_literal Lambda.LExpr.denoteEval_boolConst rfl
+  denote_ff _ := denotes_literal Lambda.LExpr.denoteEval_boolConst rfl
   denote_of_eqModuloMeta_tt _ _ _ h hd := by
     obtain ⟨_, rfl⟩ := eq_boolConst_of_eqModuloMeta h
-    exact Option.some.inj (hd.symm.trans (denotes_literal Lambda.LExpr.denoteEval_boolConst))
+    exact Option.some.inj (hd.symm.trans (denotes_literal Lambda.LExpr.denoteEval_boolConst rfl))
   denote_of_eqModuloMeta_ff _ _ _ h hd := by
     obtain ⟨_, rfl⟩ := eq_boolConst_of_eqModuloMeta h
-    exact Option.some.inj (hd.symm.trans (denotes_literal Lambda.LExpr.denoteEval_boolConst))
+    exact Option.some.inj (hd.symm.trans (denotes_literal Lambda.LExpr.denoteEval_boolConst rfl))
 
 /-- A value passing Core's `hasType` check at `ty` type checks against the factory
     (`typeCheckWith`) to the monomorphic, ground form of `ty`. -/

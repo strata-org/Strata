@@ -128,4 +128,29 @@ private def readE (f : Expression.Expr) : Expression.Expr :=
 #guard LExpr.toConst? base (app (opE "$Box..intVal!" (arr boxT .int)) (boxInt (int 5))) = none
 #guard LExpr.toConst? base (app (opE "Int.Neg" (arr .int .int)) (int 5)) = none
 
+/-! ## A datatype a program declares with the prefix of the generated opaque types
+
+A datatype a program declares as `$__opaque_x`, the prefix of the opaque types
+`GenOpaqueTypeParams` generates, is a declared datatype like any other: its constructor
+applications stand for datatype values, these values name constructors of the factory
+(`LConst.ctorsIn`), and the `Map` operations evaluate on them. -/
+
+private def xD : LDatatype Unit :=
+  { name := "$__opaque_x", typeArgs := [], constrs_ne := rfl,
+    constrs := [{ name := ⟨"X1", ()⟩, args := [] }, { name := ⟨"X2", ()⟩, args := [] }] }
+/-- `extendDataLits` of `Core.Factory` extended by the functions generated for `xD`. -/
+private def xFac : Lambda.Factory CoreLParams :=
+  extendDataLits ((do
+    let f ← Core.Factory.addFactory Lambda.Factory.default
+    f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [xD])).toOption.getD default)
+private def xT : LMonoTy := .tcons "$__opaque_x" []
+/-- `select(update(mapConst(0), X1, 8), X2)` over `$__opaque_x`. -/
+private def xSelect : Expression.Expr :=
+  selectE xT .int (updateE xT .int (mapConstE xT .int (int 0)) (opE "X1" xT) (int 8)) (opE "X2" xT)
+
+#guard LExpr.toConst? xFac (opE "X1" xT) = some (.dataConst "X1" [] (.tcons "$__opaque_x" []) #[])
+#guard (LConst.dataConst "X1" [] (.tcons "$__opaque_x" []) #[]).wt
+#guard (LConst.dataConst "X1" [] (.tcons "$__opaque_x" []) #[]).ctorsIn xFac
+#guard sameAs (ev xFac xSelect) (int 0)
+
 end Core.DataLitsEvalTests

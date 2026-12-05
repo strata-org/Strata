@@ -67,42 +67,47 @@ private theorem exitsCovered_of_stepLit {fuel : Nat} {bs bs' : LitBinds} (s : St
   · cases h
 
 /-- A command step `stepLit` takes from `bs` to `bs'` is a triple from the environments holding
-    `bs` to those holding `bs'`. -/
+    `bs` to those holding `bs'`, when the datatype values of the literals of `bs` name
+    constructors of `Core.Factory`. -/
 private theorem stepLit_triple (π : String → Option Procedure) (params : InitEnvWFParams)
-    {fuel : Nat} {bs bs' : LitBinds} {s : Statement} (h : stepLit fuel bs s = some bs') :
+    {fuel : Nat} {bs bs' : LitBinds} {s : Statement} (h : stepLit fuel bs s = some bs')
+    (hg : ∀ b ∈ bs, b.2.ctorsIn Core.Factory = Bool.true) :
     Triple π params (LitState bs) [s] (LitState bs') := by
   unfold stepLit at h
   split at h
   · rename_i x e md
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
     exact set π params x e md _ _ fun ρ₀ σ' v hpre hev hup => by
-      have hv := Option.some.inj (hev.symm.trans (eval_of_evalLit hpre.1 hpre.2 hc))
+      have hv := Option.some.inj (hev.symm.trans (eval_of_evalLit hpre.1 hpre.2 hg hc))
       subst hv
       cases hup with
       | update _ hnew hoth => exact ⟨hpre.1, hpre.2.set hnew hoth⟩
   · rename_i x ty e md
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
     exact init π params x ty e md _ _ fun ρ₀ σ' v hpre hev hinit => by
-      have hv := Option.some.inj (hev.symm.trans (eval_of_evalLit hpre.1 hpre.2 hc))
+      have hv := Option.some.inj (hev.symm.trans (eval_of_evalLit hpre.1 hpre.2 hg hc))
       subst hv
       cases hinit with
       | init _ hnew hoth => exact ⟨hpre.1, hpre.2.set hnew hoth⟩
   · cases h
 
 /-- **Straight-line code over literals.**  A run of a body that `runLits` takes from `bs` to
-    `bs'` is a triple from the environments holding `bs` to those holding `bs'`. -/
+    `bs'` is a triple from the environments holding `bs` to those holding `bs'`, when the
+    datatype values of the literals of `bs` name constructors of `Core.Factory`. -/
 theorem runLits_triple (π : String → Option Procedure) (params : InitEnvWFParams)
     (fuel : Nat) {bs' : LitBinds} :
     ∀ (ss : Statements) (bs : LitBinds), runLits fuel bs ss = some bs' →
+      (∀ b ∈ bs, b.2.ctorsIn Core.Factory = Bool.true) →
       Triple π params (LitState bs) ss (LitState bs')
-  | [], bs, h => by
+  | [], bs, h, _ => by
     simp only [runLits, Option.some.injEq] at h
     subst h
     exact Imperative.Logic.Hoare.skip_block (EvalCommandE π) BlockInitEnvWF params _
-  | s :: ss, bs, h => by
+  | s :: ss, bs, h, hg => by
     obtain ⟨bs₁, h₁, hrun⟩ := Option.bind_eq_some_iff.mp h
-    exact seq π params (ss₁ := [s]) (stepLit_triple π params h₁)
-      (runLits_triple π params fuel ss bs₁ hrun) (exitsCovered_of_stepLit s h₁)
+    exact seq π params (ss₁ := [s]) (stepLit_triple π params h₁ hg)
+      (runLits_triple π params fuel ss bs₁ hrun (stepLit_ctorsIn h₁ hg))
+      (exitsCovered_of_stepLit s h₁)
 
 /-- The literals of `bs` whose names the body `ss` does not declare: what survives leaving the
     procedure block. -/
@@ -134,9 +139,10 @@ private theorem postWF_keepUndeclared (ss : Statements) (bs : LitBinds) :
       evalLit fuel bs lc.2.expr == some (.boolConst true)
 
 /-- The postconditions `ensuresHoldOnLits` evaluates to `true` hold in every environment holding
-    `bs`. -/
+    `bs`, when the datatype values of the literals of `bs` name constructors of `Core.Factory`. -/
 private theorem Procedure.contractPost_of_ensuresHoldOnLits {fuel : Nat} {bs : LitBinds}
     {proc : Procedure} (h : Procedure.ensuresHoldOnLits fuel bs proc = Bool.true)
+    (hg : ∀ b ∈ bs, b.2.ctorsIn Core.Factory = Bool.true)
     {ρ : Imperative.Env Expression} (hρ : LitState bs ρ) :
     Procedure.contractPost Core.Factory proc ρ := by
   intro label check hmem hattr world
@@ -144,7 +150,7 @@ private theorem Procedure.contractPost_of_ensuresHoldOnLits {fuel : Nat} {bs : L
     beq_iff_eq] at h
   rcases h (label, check) hmem with hne | hev
   · exact absurd hattr hne
-  · exact .inl ⟨hρ.1, eval_of_evalLit hρ.1 hρ.2 hev⟩
+  · exact .inl ⟨hρ.1, eval_of_evalLit hρ.1 hρ.2 hg hev⟩
 
 /-- Whether the body `bss` of `proc` runs over literals from no bindings (`runLits`) to a state
     whose literals, those that survive leaving the procedure block, satisfy the postconditions.
@@ -181,11 +187,12 @@ theorem Procedure.contractTriple_of_meetsContractOnLits (p : Program) (params : 
     exact consequence p.findProcByString? params
       (block p.findProcByString? params
         (consequence p.findProcByString? params
-          (runLits_triple p.findProcByString? params fuel bss [] hrun)
+          (runLits_triple p.findProcByString? params fuel bss [] hrun fun _ hb => nomatch hb)
           (fun _ h => ⟨h.2.1, fun _ hb => nomatch hb⟩)
           (fun _ h => ⟨h.1, fun b hb => h.2 b (List.mem_filter.mp hb).1⟩))
         (postWF_keepUndeclared bss bs))
-      (fun _ h => h) (fun _ h => Procedure.contractPost_of_ensuresHoldOnLits hchk h)
+      (fun _ h => h) (fun _ h => Procedure.contractPost_of_ensuresHoldOnLits hchk
+        (fun b hb => runLits_ctorsIn hrun (fun _ hb => nomatch hb) b (List.mem_filter.mp hb).1) h)
   · cases hchk
 
 end Hoare

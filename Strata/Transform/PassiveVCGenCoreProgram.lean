@@ -321,14 +321,19 @@ def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
     (proc : Procedure) (avoid : List String := []) :
     Except String (PassiveVCGen.DefVC Core.Expression) := do
   let name := proc.header.name.name
-  let params := (proc.header.inputs.keys ++ proc.header.outputs.keys).map (·.name)
+  -- The check against the contract declares, at the entry, the parameters and the snapshots
+  -- `old g` of the in-out parameters, which a postcondition reads.
+  let entryDecls := headerTypeDecls proc.header ++ oldSnapshotDecls proc.header
+  let declNames := entryDecls.flatMap (HasVarsImp.definedVars (P := Core.Expression) · false)
+  -- A renamed local takes no name the entry declares.
+  let entryNames := declNames.map (·.name)
   let detCfg ← match proc.body with
     | .abstract => return { defs := [], obligations := [] }
     | .structured ss _ =>
       if !Imperative.Block.noLoops ss then
         throw s!"procedure '{name}' has a structured loop, which loop elimination \
                  (`insertLoopInvariantAsserts` and `loopElim`) removes before this phase"
-      lowerStructured name params ss
+      lowerStructured name entryNames ss
     | .cfg cfg _     => do
       -- Passification relies on the CFG body's scoping (`declaredBeforeUse` below):
       -- every read of a local is dominated by its declaration, and no path declares
@@ -344,8 +349,7 @@ def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
                  dominates, or declared twice on one path (the CFG type checker \
                  rejects such a body)"
       pure cfg
-  let reqs := headerTypeDecls proc.header ++ oldSnapshotDecls proc.header ++
-    requiresAssumes proc.spec
+  let reqs := entryDecls ++ requiresAssumes proc.spec
   let bracketed := bracketCfgSpec detCfg reqs (ensuresCmds proc.spec)
   checkInitTypes name bracketed
   let inProc := fun (e : String) => s!"procedure '{name}': {e}"

@@ -116,11 +116,9 @@ def unconfirmedVerdicts : IO Unit := do
     let rs ← Core.verify genericUnconfirmedPgm
       (options := { VerifyOptions.quiet with vcgen, solver := "z3", celMode := some .gating })
     let got := rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label} {r.formatOutcome}"
-    let want := ["insertLoopInvAssert_entry_invariant_loop_6_0 ✅ pass",
-      "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_6_0 ✅ pass",
+    let want := ["insertLoopInvAssert_invariant_loop_6_0 ✅ pass",
       "loopPolyBad ❓ unknown (counterexample not confirmed)",
-      "insertLoopInvAssert_entry_invariant_loop_7_0 ✅ pass",
-      "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_7_0 ✅ pass",
+      "insertLoopInvAssert_invariant_loop_7_0 ✅ pass",
       "$__callElimAssert_eq_2 ❓ unknown (counterexample not confirmed)",
       "$__callElimAssert_eq_5 ❌ fail"]
     unless got == want do

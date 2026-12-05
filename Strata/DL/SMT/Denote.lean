@@ -1064,6 +1064,9 @@ and semantics when successful.
   | .app (.int_to_bv n) [x] _ =>
     let ⟨.prim .int, _, x⟩ ← denoteTerm ctx x | none
     return ⟨.prim (.bitvec n), rfl, fun Γ => BitVec.ofInt n (x Γ)⟩
+  | .app (.extract hi lo) [x] _ =>
+    let ⟨.prim (.bitvec _), _, x⟩ ← denoteTerm ctx x | none
+    return ⟨.prim (.bitvec (hi + 1 - lo)), rfl, fun Γ => BitVec.extractLsb' lo (hi + 1 - lo) (x Γ)⟩
   -- SMT-Lib theory of strings
   | .prim (.string s) =>
     return ⟨.prim .string, rfl, fun _ => s⟩

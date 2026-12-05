@@ -587,6 +587,13 @@ theorem den_int_to_bv (ctx : Context) (a : Term) (rt : TermType) (n : Nat)
     denoteTerm ctx (.app (.int_to_bv n) [a] rt) = some ⟨(.prim (.bitvec n)), rfl, fun Γ => BitVec.ofInt n (fa Γ)⟩ := by
   simp [denoteTerm, ha]
 
+/-- Extraction of bits `hi` down to `lo` denotes `BitVec.extractLsb' lo (hi + 1 - lo)`. -/
+theorem den_extract (ctx : Context) (a : Term) (rt : TermType) (hi lo : Nat) (n : Nat)
+    (h : (denoteSort ctx.sctx (.prim (.bitvec n))).isSome) (fa : SemFun ctx (.prim (.bitvec n)) h)
+    (ha : denoteTerm ctx a = some ⟨(.prim (.bitvec n)), h, fa⟩) :
+    denoteTerm ctx (.app (.extract hi lo) [a] rt) = some ⟨(.prim (.bitvec (hi + 1 - lo))), rfl, fun Γ => BitVec.extractLsb' lo (hi + 1 - lo) (fa Γ)⟩ := by
+  simp [denoteTerm, ha]
+
 /-- String length denotes `Int.ofNat ∘ Strata.SmtStr.length`. -/
 theorem den_str_length (ctx : Context) (a : Term) (rt : TermType)
     (h : (denoteSort ctx.sctx (.prim .string)).isSome) (fa : SemFun ctx (.prim .string) h)

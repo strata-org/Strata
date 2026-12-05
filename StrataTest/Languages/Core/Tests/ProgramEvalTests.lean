@@ -105,6 +105,7 @@ func Map.sepConj : ∀[k,
 func Map.sepImp : ∀[k, v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Set.empty : ∀[a]. () → (Set a);
 func Set.contains : ∀[a]. ((s : (Set a)) (x : a)) → bool;
+func Set#diff : ∀[a]. ((s : (Set a)) (t : (Set a))) → a;
 func Set.insert : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
 func Set.remove : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
 func Set.union : ∀[a]. ((s : (Set a)) (t : (Set a))) → (Set a);

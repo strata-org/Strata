@@ -24,9 +24,11 @@ substitution absorbing the resolver's; `resolve_opsConsistentR`,
 `resolve_opAnnots` and `resolve_binderAnnotations_known` give the operator and
 binder annotation conditions; `resolve_fvarAnnots_agree` relates the
 free-variable annotations to the input context; `resolve_fvars_annotated_by`
-gives `fvars_annotated_by` for every type map the substituted context holds; and
-`resolve_output_HasType` combines these with the bridge to `HasType` to type
-the output.
+gives `fvars_annotated_by` for every type map the substituted context holds;
+`resolve_absArrows` and `binderAnnotations_unresolved_applySubstT` say that every
+abstraction the resolver builds records a function type, so substituting into its
+annotations substitutes into its binder annotations; and `resolve_output_HasType`
+combines these with the bridge to `HasType` to type the output.
 
 ### Comparison with `resolve_HasType`
 
@@ -1059,6 +1061,176 @@ theorem resolve_binderAnnotations_known [ToString T.IDMeta]
     h_fwf S hAbs hRK
 
 
+/-! ### Abstractions of the resolver's output record function types -/
+
+/-- Every abstraction node of `et` records a function type. -/
+def LExprT.AbsArrows : LExprT T.mono → Prop
+  | .app _ f a => LExprT.AbsArrows f ∧ LExprT.AbsArrows a
+  | .abs m _ _ e => m.type.isArrow.isSome = true ∧ LExprT.AbsArrows e
+  | .quant _ _ _ _ tr e => LExprT.AbsArrows tr ∧ LExprT.AbsArrows e
+  | .ite _ c th el => LExprT.AbsArrows c ∧ LExprT.AbsArrows th ∧ LExprT.AbsArrows el
+  | .eq _ e1 e2 => LExprT.AbsArrows e1 ∧ LExprT.AbsArrows e2
+  | _ => True
+
+/-- Substituting into a function type gives the function type of the substituted parts. -/
+private theorem isArrow_subst {S : Subst} {t a b : LMonoTy} (h : t.isArrow = some (a, b)) :
+    (LMonoTy.subst S t).isArrow = some (LMonoTy.subst S a, LMonoTy.subst S b) := by
+  unfold LMonoTy.isArrow at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [LMonoTy.subst_tcons_pair]
+    rfl
+  · cases h
+
+omit [Std.ToFormat T.IDMeta] in
+/-- Substituting into the type annotations keeps every abstraction's function type. -/
+private theorem applySubstT_absArrows (et : LExprT T.mono) (S : Subst) (h : LExprT.AbsArrows et) :
+    LExprT.AbsArrows (applySubstT et S) := by
+  unfold applySubstT
+  induction et with
+  | abs m name ty e ih =>
+    simp only [LExprT.AbsArrows, LExpr.replaceMetadata] at h ⊢
+    obtain ⟨h1, h2⟩ := h
+    obtain ⟨⟨a, b⟩, hab⟩ := Option.isSome_iff_exists.mp h1
+    exact ⟨by rw [isArrow_subst hab]; rfl, ih h2⟩
+  | app m f a ih_f ih_a =>
+    simp only [LExprT.AbsArrows, LExpr.replaceMetadata] at h ⊢
+    exact ⟨ih_f h.1, ih_a h.2⟩
+  | quant m qk name ty tr e ih_tr ih_e =>
+    simp only [LExprT.AbsArrows, LExpr.replaceMetadata] at h ⊢
+    exact ⟨ih_tr h.1, ih_e h.2⟩
+  | ite m c th el ih_c ih_th ih_el =>
+    simp only [LExprT.AbsArrows, LExpr.replaceMetadata] at h ⊢
+    exact ⟨ih_c h.1, ih_th h.2.1, ih_el h.2.2⟩
+  | eq m e1 e2 ih1 ih2 =>
+    simp only [LExprT.AbsArrows, LExpr.replaceMetadata] at h ⊢
+    exact ⟨ih1 h.1, ih2 h.2⟩
+  | const | op | bvar | fvar => simp only [LExprT.AbsArrows, LExpr.replaceMetadata]
+
+omit [Std.ToFormat T.IDMeta] in
+/-- Closing a free variable keeps every abstraction's function type. -/
+private theorem varCloseT_absArrows [DecidableEq T.IDMeta] (k : Nat) (x : T.Identifier)
+    (et : LExprT T.mono) (h : LExprT.AbsArrows et) :
+    LExprT.AbsArrows (LExpr.varCloseT k x et) := by
+  induction et generalizing k with
+  | fvar m y ty =>
+    simp only [LExpr.varCloseT]
+    split <;> trivial
+  | abs m name ty e ih =>
+    simp only [LExprT.AbsArrows, LExpr.varCloseT] at h ⊢
+    exact ⟨h.1, ih _ h.2⟩
+  | app m f a ih_f ih_a =>
+    simp only [LExprT.AbsArrows, LExpr.varCloseT] at h ⊢
+    exact ⟨ih_f _ h.1, ih_a _ h.2⟩
+  | quant m qk name ty tr e ih_tr ih_e =>
+    simp only [LExprT.AbsArrows, LExpr.varCloseT] at h ⊢
+    exact ⟨ih_tr _ h.1, ih_e _ h.2⟩
+  | ite m c th el ih_c ih_th ih_el =>
+    simp only [LExprT.AbsArrows, LExpr.varCloseT] at h ⊢
+    exact ⟨ih_c _ h.1, ih_th _ h.2.1, ih_el _ h.2.2⟩
+  | eq m e1 e2 ih1 ih2 =>
+    simp only [LExprT.AbsArrows, LExpr.varCloseT] at h ⊢
+    exact ⟨ih1 _ h.1, ih2 _ h.2⟩
+  | const | op | bvar => simp only [LExprT.AbsArrows, LExpr.varCloseT]
+
+omit [Std.ToFormat T.IDMeta] in
+/-- When every abstraction of `et` records a function type, substituting into the type
+    annotations substitutes into each binder annotation of the `LExpr` form. -/
+theorem binderAnnotations_unresolved_applySubstT (et : LExprT T.mono) (S : Subst)
+    (h : LExprT.AbsArrows et) :
+    LExpr.binderAnnotations (LExpr.unresolved (applySubstT et S)) =
+      (LExpr.binderAnnotations (LExpr.unresolved et)).map (LMonoTy.subst S) := by
+  unfold applySubstT
+  induction et with
+  | abs m name ty e ih =>
+    simp only [LExprT.AbsArrows] at h
+    obtain ⟨h1, h2⟩ := h
+    obtain ⟨⟨a, b⟩, hab⟩ := Option.isSome_iff_exists.mp h1
+    have hab' := isArrow_subst (S := S) hab
+    simp only [LExpr.replaceMetadata, LExpr.unresolved]
+    rw [hab, hab']
+    simp only [LExpr.binderAnnotations, Option.toList, List.cons_append, List.nil_append,
+      List.map_cons, ih h2]
+  | app m f a ih_f ih_a =>
+    simp only [LExprT.AbsArrows] at h
+    simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_append,
+      ih_f h.1, ih_a h.2]
+  | quant m qk name ty tr e ih_tr ih_e =>
+    simp only [LExprT.AbsArrows] at h
+    simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_append,
+      Option.toList, List.map_cons, List.map_nil, ih_tr h.1, ih_e h.2]
+  | ite m c th el ih_c ih_th ih_el =>
+    simp only [LExprT.AbsArrows] at h
+    simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_append,
+      ih_c h.1, ih_th h.2.1, ih_el h.2.2]
+  | eq m e1 e2 ih1 ih2 =>
+    simp only [LExprT.AbsArrows] at h
+    simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_append,
+      ih1 h.1, ih2 h.2]
+  | const | op | bvar | fvar =>
+    simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_nil]
+
+/-- Every abstraction `resolveAux` builds records a function type. -/
+private theorem resolveAux_absArrows
+    [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (h_res : resolveAux C Env e = .ok (et, Env'))
+    (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
+    LExprT.AbsArrows et := by
+  apply resolveAux_ind (P := fun _ et _ _ _ => LExprT.AbsArrows et)
+    (e := e) (et := et) (C := C) (Env := Env) (Env' := Env')
+    (h_res := h_res) (h_envwf := h_envwf) (h_ne := h_ne) (h_fwf := h_fwf)
+  case h_const =>
+    intro m c et C Env Env' h_res _ _ _
+    obtain ⟨-, -, rfl, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h_res
+    trivial
+  case h_op =>
+    intro m o oty et C Env Env' h_res _ _ _
+    obtain ⟨-, -, ty, -, -, -, -, rfl, -⟩ := LExpr.resolveAux_op_shape C Env Env' m o oty et h_res
+    trivial
+  case h_fvar =>
+    intro m x fty et C Env Env' h_res _ _ _
+    obtain ⟨ty, -, rfl⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
+    trivial
+  case h_app =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEt _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih2
+    subst hEt
+    exact ⟨ih1, ih2⟩
+  case h_abs =>
+    intro _ _ _ _ _ _ _ _ xv xty _ et_body Env2 _ _ _ hEt _ _ _ _ _ _ _ ih
+    subst hEt
+    refine ⟨?_, varCloseT_absArrows 0 xv et_body ih⟩
+    simp only [LMonoTy.subst_tcons_pair]
+    rfl
+  case h_quant =>
+    intro _ _ _ _ _ _ _ _ _ _ xv _ _ et_body _ et_tr _ _ _ _ _ _ _ hEt _ _ _ _ _ _ _ _ _ _
+      ihBody ihTr
+    subst hEt
+    exact ⟨varCloseT_absArrows 0 xv et_tr ihTr, varCloseT_absArrows 0 xv et_body ihBody⟩
+  case h_eq =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEt _ _ _ _ _ _ _ _ _ _ ih1 ih2
+    subst hEt
+    exact ⟨ih1, ih2⟩
+  case h_ite =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEt _ _ _ _ _ _ _ _ _ _ _ _ ihC ihT ihE
+    subst hEt
+    exact ⟨ihC, ihT, ihE⟩
+
+/-- Every abstraction `LExpr.resolve` builds records a function type. -/
+theorem resolve_absArrows [ToString T.IDMeta]
+    [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
+    [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env'))
+    (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) :
+    LExprT.AbsArrows et := by
+  obtain ⟨Env0, et_aux, h_res, h_et, h_wf_init, h_ne0, -, -⟩ :=
+    resolve_resolveAux_init e et C Env Env' h
+  rw [← h_et]
+  exact applySubstT_absArrows _ _
+    (resolveAux_absArrows C Env0 Env' e et_aux h_res (h_wf_init h_envwf) h_ne0 h_fwf)
+
 /-! ### Free-variable and operator annotations of the resolver's output -/
 
 omit [Std.ToFormat T.IDMeta] in
@@ -1286,22 +1458,6 @@ theorem resolve_opAnnots [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.
   refine ⟨f, xs, body, hf, hty, τ2, ?_⟩
   rw [hτ1, hτ2]
 
-/-- Under any type substitution, every operator of `LExpr.resolve`'s output carries an instance
-    of its factory signature, when `ks` has every signature type and binary `arrow` but no alias.
-    The no-alias hypothesis `h_fresh` holds whenever no alias name has been registered as a
-    type. -/
-theorem resolve_opsConsistentR [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] {ks : KnownTypes}
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
-    (h : LExpr.resolve C Env e = .ok (et, Env'))
-    (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
-    (h_sigs : FactorySigsKnown ks C.functions)
-    (h_fresh : ∀ al ∈ Env.context.aliases, KnownTypes.containsName ks al.name = false)
-    (S : Subst) :
-    OpsConsistentR C.functions (LExpr.unresolved (LExpr.applySubstT et S)) :=
-  OpsConsistentR.of_opAnnots_resolveTy h_sigs h_fresh (Proofs.fullyAnnotated_unresolved _)
-    (resolve_opAnnots C Env Env' e et h h_envwf h_fwf S)
-
 /-! ### Constants of the resolver's output -/
 
 /-- Every constant of `resolveAux`'s output has its type name registered in the
@@ -1503,6 +1659,125 @@ theorem resolve_getConsts_eq [ToString T.IDMeta]
   rw [Proofs.getConsts_unresolved, ← h_et, Proofs.getConsts_applySubstT,
     Proofs.getConsts_applySubstT]
   exact resolveAux_getConsts_eq C Env0 Env' e et_aux h_res
+
+/-- No constant of an expression `resolveAux` accepts holds a datatype value: the type checker
+    rejects them (`LExpr.inferConst_hasData`). -/
+private theorem resolveAux_hasData_false [DecidableEq T.IDMeta]
+    [Hashable T.IDMeta] [HasGen T.IDMeta] [ToString T.IDMeta] [Std.ToFormat (LFunc T)]
+    [Std.ToFormat T.Metadata]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
+    (et : LExprT T.mono)
+    (h_res : resolveAux C Env e = .ok (et, Env')) :
+    ∀ c ∈ LExpr.getConsts e, c.hasData = false := by
+  revert Env' et
+  refine LExpr.resolveAux.induct C
+    (fun Env e => ∀ (Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+      resolveAux C Env e = .ok (et, Env') → ∀ c ∈ LExpr.getConsts e, c.hasData = false)
+    ?const ?opNone ?opSome ?bvar ?fvar ?app ?abs ?quant ?eq ?ite Env e
+  case const =>
+    intro Env m c Env' et h c' hc'
+    obtain ⟨-, hinf, -, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h
+    simp only [LExpr.getConsts, List.mem_singleton] at hc'
+    exact hc' ▸ LExpr.inferConst_hasData C Env c _ hinf
+  case opNone =>
+    intro Env m o oty hnone Env' et h
+    simp only [resolveAux, hnone, bind, Except.bind, reduceCtorEq] at h
+  case opSome =>
+    intro _ _ _ _ _ _ _ _ _ c hc
+    simp [LExpr.getConsts] at hc
+  case bvar =>
+    intro Env m i Env' et h
+    simp only [resolveAux, reduceCtorEq] at h
+  case fvar =>
+    intro _ _ _ _ _ _ _ c hc
+    simp [LExpr.getConsts] at hc
+  case app =>
+    intro Env m e1 e2 ih1 ih2 Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨e1t, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨e2t, Env2⟩ := p2
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (ih1 Env1 e1t h1 c) (ih2 Env1 Env2 e2t h2 c)
+  case abs =>
+    intro Env m name bty e ih Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨xv, xty, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨bodyT, Env2⟩ := p2
+    simp only [LExpr.getConsts] at hc
+    exact ih xv xty Env1 Env2 bodyT h2 c (by rw [getConsts_varOpen]; exact hc)
+  case quant =>
+    intro Env m qk name bty triggers e ihe iht Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨xv, xty, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨bodyT, Env2⟩ := p2
+    elim_err h with p3 h3
+    obtain ⟨trT, Env3⟩ := p3
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (fun hc => iht xv xty Env2 Env3 trT h3 c (by rw [getConsts_varOpen]; exact hc))
+      (fun hc => ihe xv xty Env1 Env2 bodyT h2 c (by rw [getConsts_varOpen]; exact hc))
+  case eq =>
+    intro Env m e1 e2 ih1 ih2 Env' et h c hc
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨e1t, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨e2t, Env2⟩ := p2
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (ih1 Env1 e1t h1 c) (ih2 Env1 Env2 e2t h2 c)
+  case ite =>
+    intro Env m c th el ihc iht ihe Env' et h c' hc'
+    simp only [resolveAux, bind, Except.bind] at h
+    elim_err h with p1 h1
+    obtain ⟨ct, Env1⟩ := p1
+    elim_err h with p2 h2
+    obtain ⟨tht, Env2⟩ := p2
+    elim_err h with p3 h3
+    obtain ⟨elt, Env3⟩ := p3
+    simp only [LExpr.getConsts, List.mem_append] at hc'
+    rcases hc' with (hc' | hc') | hc'
+    · exact ihc Env1 ct h1 c' hc'
+    · exact iht Env1 Env2 tht h2 c' hc'
+    · exact ihe Env2 Env3 elt h3 c' hc'
+
+/-- **Every expression the type checker accepts is `ctorsIn`** (`LExpr.CtorsIn`) in every
+    factory, and so is the resolved expression under any type substitution: type checking
+    rejects every constant holding a datatype value. -/
+private theorem LExpr.ctorsIn_of_resolve [ToString T.IDMeta]
+    [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
+    (et : LExprT T.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env')) (F : Factory T) (S : Subst) :
+    LExpr.CtorsIn F e ∧
+      LExpr.CtorsIn F (LExpr.unresolved (LExpr.applySubstT et S)) := by
+  obtain ⟨Env0, et_aux, h_res, -, -, -, -, -⟩ := resolve_resolveAux_init e et C Env Env' h
+  have hd := resolveAux_hasData_false C Env0 Env' e et_aux h_res
+  refine ⟨LExpr.ctorsIn_of_hasData_false F hd, LExpr.ctorsIn_of_hasData_false F ?_⟩
+  rw [resolve_getConsts_eq C Env Env' e et h S]
+  exact hd
+
+/-- Under any type substitution, every operator of `LExpr.resolve`'s output carries an instance
+    of its factory signature, when `ks` has every signature type and binary `arrow` but no alias.
+    The no-alias hypothesis `h_fresh` holds whenever no alias name has been registered as a
+    type. -/
+theorem resolve_opsConsistentR [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] {ks : KnownTypes}
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env'))
+    (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
+    (h_sigs : FactorySigsKnown ks C.functions)
+    (h_fresh : ∀ al ∈ Env.context.aliases, KnownTypes.containsName ks al.name = false)
+    (S : Subst) :
+    OpsConsistentR C.functions (LExpr.unresolved (LExpr.applySubstT et S)) :=
+  OpsConsistentR.of_opAnnots_resolveTy h_sigs h_fresh (Proofs.fullyAnnotated_unresolved _)
+    (resolve_opAnnots C Env Env' e et h h_envwf h_fwf S)
+    (LExpr.ctorsIn_of_resolve C Env Env' e et h C.functions S).2
 
 /-! ### The free variables of the resolver's output in the typing context -/
 

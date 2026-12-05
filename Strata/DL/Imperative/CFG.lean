@@ -57,6 +57,11 @@ def succMap (cfg : CFG String (DetBlock String CmdT P)) :
     Std.HashMap String (List String) :=
   succMapWith (·.transfer.targets) cfg.blocks
 
+/-- A run of `g` can jump from the block labeled `u` to the label `v`: `v` is a branch target of
+the block `u` names. -/
+@[expose] def Jump (g : CFG String (DetBlock String CmdT P)) (u v : String) : Prop :=
+  ∃ b, g.blocks.lookup u = some b ∧ v ∈ b.transfer.targets
+
 /-- The labels reachable in one or more steps from `start`, using a successor map
 `succs` and a breadth-first search bound `fuel`. A search of at least the node
 count reaches every such label. -/

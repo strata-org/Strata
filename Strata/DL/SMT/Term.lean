@@ -276,6 +276,29 @@ private def Term.addSortNamesListList (acc : Std.HashSet String) :
 end
 
 mutual
+/-- Does the type of some subterm or bound variable of the term, or a type among its
+    arguments, satisfy `p` (`TermType.any`)? Triggers count. -/
+def Term.anyType (p : TermType → Bool) : Term → Bool
+  | .prim x => (Term.prim x).typeOf.any p
+  | .var v => v.ty.any p
+  | .none ty => (TermType.option ty).any p
+  | .some t => p (.option t.typeOf) || t.anyType p
+  | .app _ args ty => ty.any p || Term.anyTypeList p args
+  | .quant _ vs trs body =>
+    vs.any (·.ty.any p) || body.anyType p || Term.anyTypeListList p trs
+
+/-- `Term.anyType` on some term of a list. -/
+def Term.anyTypeList (p : TermType → Bool) : List Term → Bool
+  | [] => false
+  | t :: ts => t.anyType p || Term.anyTypeList p ts
+
+/-- `Term.anyTypeList` on some list of a list. -/
+def Term.anyTypeListList (p : TermType → Bool) : List (List Term) → Bool
+  | [] => false
+  | ts :: tss => Term.anyTypeList p ts || Term.anyTypeListList p tss
+end
+
+mutual
 /-- Does some operator applied in the term satisfy `p`? Triggers count. -/
 @[expose] def Term.anyOp (p : Op → Bool) : Term → Bool
   | .some t => t.anyOp p

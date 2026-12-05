@@ -38,9 +38,10 @@ Identifiers") describes this in more detail.
   `CoreSpecHoareConnection.lean` specializes the transport to Core triples
   (`Core.Logic.Hoare.Triple`) for passes whose trace relation matches events one by one.
 - `CoreSpecification.lean` / `CoreSpecificationProps.lean` — the Core instances of the
-  shared statements.
+  shared statements, and `PhasePreservesWellTypedWhen`, the statement that a phase keeps programs
+  well typed.
 
-The program-level statements used for whole pipelines (`PhaseOverapproximatesFrom`,
+The other program-level statements used for whole pipelines (`PhaseOverapproximatesFrom`,
 `PhaseReflectsLemmas`, `PhasePreservesDeductiveVerificationFrom`) are not here. They are in
 `Strata/Languages/Core/Analysis/DeductiveVerification.lean`, with their properties in
 `DeductiveVerificationProps.lean`.
@@ -50,13 +51,14 @@ The program-level statements used for whole pipelines (`PhaseOverapproximatesFro
 A pass named `<Pass>` is laid out as follows.
 
 1. **`<Pass>.lean`** holds the implementation, and it defines the pass's `PipelinePhase`, the
-   form Core's pipeline runs, unless the phase's contract is proved (item 4). Ideally the phase's `transform` is a
-   program-level function of type `Core.Program → CoreTransformM (Bool × Core.Program)`,
-   defined in the same file. The `Bool` says whether the program changed. Running in
-   `CoreTransformM` is what keeps the fresh names a pass generates apart from those of other
-   passes, and what keeps the cached analyses up to date. A pass should therefore draw fresh
-   names from the state's generator rather than from a generator of its own, and it should
-   update or drop the cached analyses it invalidates.
+   form Core's pipeline runs, unless the phase's contract is proved (item 4) or the phase is
+   kept in its own `<Pass>Phase.lean`, as `CallElimPhase.lean` does. Ideally the phase's
+   `transform` is a program-level function of type
+   `Core.Program → CoreTransformM (Bool × Core.Program)`, defined in the same file. The `Bool`
+   says whether the program changed. Running in `CoreTransformM` is what keeps the fresh names
+   a pass generates apart from those of other passes, and what keeps the cached analyses up to
+   date. A pass should therefore draw fresh names from the state's generator rather than from a
+   generator of its own, and it should update or drop the cached analyses it invalidates.
 2. **`<Pass>Props.lean`** (optional) holds lemmas about the implementation that the proofs
    use: shape facts, well-formedness preservation, simulations of single statements, and so
    on.
@@ -86,7 +88,8 @@ A pass named `<Pass>` is laid out as follows.
 
 ## Correctness statements
 
-A pass's top-level statement takes one of the following forms.
+A pass's top-level statement takes one of the following forms. Each section below explains one
+form in one paragraph of fewer than 10 sentences.
 
 ### `OverapproximatesTraces` and its variants (`Specification.lean`)
 
@@ -149,6 +152,18 @@ claims and does not list in `unproved` holds of its output, given its `requires`
 Pipeline validation relies on these claims to order phases. `<Pass>FactCorrect.lean` holds
 the proofs.
 
+### Keeping programs well typed (`PhasePreservesWellTypedWhen`, `CoreSpecification.lean`)
+
+A statement about a whole `PipelinePhase`: `PhasePreservesWellTypedWhen Pre phase` says that every
+successful run of the phase, from a state with a well-formed generator and a factory holding
+`Core.Factory`, on a program that `TypeSpec.ProgramWellTyped` accepts in a context `C` (holding
+that factory and `Core.KnownTypes`) and scopes `ts` with `Pre C ts p`, returns a program accepted
+in the same `C` and `ts`, and ends in a state with the same properties, so the statements of
+consecutive phases compose, each starting from the factory the one before it left.
+Keeping `C` and `ts` fixed fits phases that add only local variables and labels. A pass states it
+as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in `<Pass>Correct.lean`
+when there is no Core-level file.
+
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 
 A statement about a whole `PipelinePhase`: whenever the phase turns `p` into `p'`, every entry
@@ -165,3 +180,17 @@ asserted under the facts before it has a lemma of `p'` with the same name and me
 asserted under the facts before it, whose truth implies the original's (`DeclsReflect`). On
 programs without procedures it gives `PhaseOverapproximatesFrom`
 (`PhaseReflectsLemmas.overapproximates`). `MonomorphizeFunctionsCorrect.lean` is an example.
+
+### Correctness statements whose styles are not conventional
+
+#### CallElim: rests on callee contracts
+
+Call elimination replaces a call by its callee's contract (assertions of the preconditions,
+havocs of the results, assumptions of the postconditions), so the target over-approximates the
+source only when every callee meets its contract. Its statements therefore take each callee's
+contract triple as a premise, as the Hoare rule for calls does, and relate traces by a relation
+under which the target's assumptions hold where the source's do and the source's assertions hold
+where the target's do. They cover structured bodies of well-typed, well-formed programs whose
+bodies are ground. Not covered yet: calls in CFG bodies, recursive procedures, polymorphic
+callers beyond each instance, and keeping programs well typed, since a copied contract may
+mention a function declared after the caller.

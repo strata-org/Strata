@@ -772,6 +772,13 @@ mutual
       Block.fvarTypesWellAnnotated (Γ.extend (Stmt.typedDefinedVars s)) rest
 end
 
+/-- The typing after the definitions of the statements `ss`, from `Γ`, as
+    `Block.fvarTypesWellAnnotated` extends it for the statements after `ss`. -/
+@[expose] def Block.extendTyping [HasTypedVarsImp P C] (Γ : VarTyping P) :
+    Block P C → VarTyping P
+  | [] => Γ
+  | s :: ss => Block.extendTyping (Γ.extend (Stmt.typedDefinedVars s)) ss
+
 /-- Decides `VarTyping.annotates`. -/
 @[expose] def VarTyping.annotatesB [DecidableEq P.Ty] (Γ : VarTyping P)
     (occs : List (P.Ident × P.Ty)) : Bool :=

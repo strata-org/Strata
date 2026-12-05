@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Typing.Soundness.Procedure
+import all Strata.Languages.Core.Typing.Soundness.CFG
 public import Strata.Languages.Core.Typing.Soundness.StatementInitTys
 public import Strata.Languages.Core.Typing.Soundness.FunctionAnnotRel
 import all Strata.Languages.Core.Typing.Soundness.Procedure
@@ -272,13 +273,6 @@ private theorem rel₂_initTyRel_deskolemizeTy {A : List TypeAlias} {σ : RigidN
         (rel₂_initTyRel_deskolemizeTy hnd hns
           (fun t' ht' => hl t' (List.mem_cons_of_mem _ ht')) hrest)
 
-/-- The declared types of a control flow graph are those of the commands of its blocks, in
-    order. -/
-private theorem DetCFG.initTys_eq (c : DetCFG) :
-    c.initTys = c.blocks.flatMap fun (_, blk) => blk.cmds.flatMap cmdInitTys := by
-  simp only [DetCFG.initTys, Imperative.DetCFG.initTypes, List.map_flatMap]
-  rfl
-
 /-- Rewriting each command of a control flow graph by a map that rewrites the declared types it
     collects rewrites the declared types the graph collects. -/
 private theorem DetCFG.initTys_mapCmdsGuards (c : DetCFG) (fc : Command → Command)
@@ -333,51 +327,6 @@ private theorem Procedure.initTys_subset_annotTys (q : Procedure) :
     simp only [bodyAnnotTys, bodyCollect, List.mem_flatMap]
     exact ⟨lb, hlb, List.mem_append_left _
       (List.mem_append_right _ (List.mem_flatMap.mpr ⟨cmd, hcmd, hmem⟩))⟩
-
-/-- Related lists whose related elements have related images have related concatenations. -/
-private theorem rel₂_flatMap_rel {α β γ δ : Type} {R : α → β → Prop} {S : γ → δ → Prop}
-    {f : α → List γ} {g : β → List δ} (hfg : ∀ a b, R a b → List.Rel₂ S (f a) (g b)) :
-    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → List.Rel₂ S (l.flatMap f) (l'.flatMap g)
-  | _, _, .nil => .nil
-  | _, _, .cons hab hrest => by
-    rw [List.flatMap_cons, List.flatMap_cons]
-    exact List.Rel₂.append (hfg _ _ hab) (rel₂_flatMap_rel hfg hrest)
-
-/-- Declared types related as type schemes are related as monotypes. -/
-private theorem rel₂_declTyRel_toMono {A : List TypeAlias} :
-    ∀ {l X : List LTy}, List.Rel₂ (DeclTyRel A) l X →
-      List.Rel₂ (InitTyRel A) (l.map LTy.toMonoTypeUnsafe) (X.map LTy.toMonoTypeUnsafe)
-  | _, _, .nil => .nil
-  | _, _, .cons hhd hrest => by
-    obtain ⟨t', rfl, hrel⟩ := hhd
-    exact .cons hrel (rel₂_declTyRel_toMono hrest)
-
-/-- The returned CFG's declared types are instances of the written ones, up to the aliases of the
-    incoming environment. -/
-private theorem CFG.typeCheck_initTys {C : Expression.TyContext} {Env : Expression.TyEnv}
-    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
-    {res : DetCFG × Expression.TyEnv}
-    (hwf : TContext.AliasesWF Env.context)
-    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
-    List.Rel₂ (InitTyRel Env.context.aliases) cfg.initTys res.1.initTys := by
-  have hwfA : ∀ a ∈ Env.context.aliases, TypeAlias.WF a := TContext.AliasesWF.mem hwf
-  have hb := CFG.typeCheck_blocksRel_aliases (C := C) (P := P) (proc := proc)
-    (fun x y => List.Rel₂ (DeclTyRel Env.context.aliases) (CmdExt.initTypes x)
-      (CmdExt.initTypes y)) (fun _ _ => True)
-    (fun E E' x y hE h => by
-      have hwfE : TContext.AliasesWF E.context := fun a ha => hwf a (hE ▸ ha)
-      have hrel := Statement.typeCheckCmd_declTyRel C E E' P x y hwfE h
-      rwa [hE] at hrel)
-    (fun x y S hxy => by
-      rw [Command.initTypes_subst]
-      refine List.Rel₂.map_right (LTy.subst S) (fun a b hab => ?_) hxy
-      obtain ⟨t', rfl, hrel⟩ := hab
-      exact ⟨LMonoTy.subst S t', rfl, InitTyRel.subst hwfA S hrel⟩)
-    (fun _ _ _ _ _ => trivial) (fun _ _ _ _ => trivial) hrun
-  rw [DetCFG.initTys_eq, DetCFG.initTys_eq]
-  refine rel₂_flatMap_rel (fun lb lb' hlb => ?_) hb.2
-  refine rel₂_flatMap_rel (fun x y hxy => ?_) hlb.2.1
-  exact rel₂_declTyRel_toMono hxy
 
 /-- Each declared type of a variable declaration the core run returns is an instance of the
     written one, up to the aliases of the incoming environment, by a substitution that leaves

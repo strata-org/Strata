@@ -758,6 +758,17 @@ def checkHeaderNames (h : Procedure.Header) : Except Format Unit :=
   checkSignatureNames "Procedure" h.name.name h.typeArgs
     (LMonoTys.freeVars (h.inputs.values ++ h.outputs.values))
 
+/-- Reject an in-out parameter, a name among both the inputs and the outputs of `h`, whose input
+    type differs from its output type: the semantics and the passes read each variable at one
+    type. -/
+def checkInoutTypes (h : Procedure.Header) (md : MetaData Expression) : Except Message Unit :=
+  match h.inputs.findSome? fun (x, ty) =>
+      (h.outputs.find? x).bind fun ty' => if ty' != ty then some (x, ty, ty') else none with
+  | some (x, ty, ty') =>
+    throw (md.toDiagnosticF f!"{procedureMsgPrefix h.name}in-out parameter '{x.name}' has type \
+      {ty} as an input and type {ty'} as an output")
+  | none => .ok ()
+
 /-- Type check a `Procedure` whose header names passed `checkHeaderNames`: validate the rest of
     its header, then check its conditions and body with the type parameters as rigid constants,
     returning them elaborated and deskolemized. The rigid constants avoid the names of `scope`
@@ -785,6 +796,7 @@ def typeCheckCore (scope progSigs : Thunk (Std.HashSet String))
   let (outsR, Env) ← (resolveKnownTys C notRegistered h.outputs.values Env).mapError
     md.toDiagnosticF
   let h := { h with inputs := h.inputs.keys.zip insR, outputs := h.outputs.keys.zip outsR }
+  checkInoutTypes h md
   let allowed := h.outputs.keys ++ HasVarsImp.definedVars (P := Expression) proc.body false
   for v in HasVarsImp.modifiedVars (P := Expression) proc.body do
     if !allowed.contains v then

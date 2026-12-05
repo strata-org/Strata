@@ -247,12 +247,17 @@ instance [HasFvars P] [HasVarsImp P C] : HasVarsImp P (DetCFG P C) where
     blk.cmds.flatMap (fun c => HasVarsImp.definedVars c false)
   modifiedVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.modifiedVars
-  -- Conditional transfers read their guard; `finish` reads nothing.
+  -- Conditional transfers read their guard; `finish` reads nothing. The loop invariants of a
+  -- block (its `loopInvariant` metadata) read their free variables, as a structured loop's
+  -- invariants do (`Stmt.getVars`).
   readVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.readVars ++
-      match blk.transfer with
-      | .condGoto guard _ _ _ => HasFvars.getFvars guard
-      | .finish _ => []
+      (match blk.transfer with
+       | .condGoto guard _ _ _ => HasFvars.getFvars guard
+       | .finish _ => []) ++
+      blk.md.loopInvariantValues.flatMap fun v => match v with
+        | .expr e => HasFvars.getFvars e
+        | _ => []
 
 /-- The declared types of every `init` command across all blocks of a CFG.  The
     CFG analog of `Block.initTypes`. -/

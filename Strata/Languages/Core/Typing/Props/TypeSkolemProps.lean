@@ -437,12 +437,6 @@ private theorem isAllowedName_of_prefix_a {n : String} (h : "a".toList <+: n.toL
   simp [reservedNamePrefixes, genTyPrefix, skolemPrefix, elimTyPrefix, callTyVarPrefix,
     List.isPrefixOf]
 
-/-- `List.lookup` finds every first component of the list. -/
-private theorem lookup_isSome_of_mem {ren : List (String × String)} {a : String}
-    (h : a ∈ ren.map Prod.fst) : (ren.lookup a).isSome = true := by
-  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h
-  exact List.lookup_isSome_iff.mpr ⟨p, hp, beq_self_eq_true _⟩
-
 /-- `reservedTypeArgsRenaming` pairs each reserved type parameter, in order, with a distinct
     allowed name outside `avoid ()`. -/
 private theorem reservedTypeArgsRenaming_spec (typeArgs : List String)
@@ -509,7 +503,7 @@ theorem renameTyArgList_reserved_allowed (typeArgs : List String)
       have hmem : a ∈ (reservedTypeArgsRenaming typeArgs avoid).map Prod.fst := by
         rw [hfst]
         exact List.mem_filter.mpr ⟨ha, hreserved⟩
-      have hsome := lookup_isSome_of_mem hmem
+      have hsome := List.lookup_isSome_of_mem_map_fst hmem
       rw [hlook] at hsome
       exact absurd hsome Bool.false_ne_true
 
@@ -543,7 +537,7 @@ theorem freeVars_subst_ofRenaming_mem {ren : List (String × String)} {typeArgs 
   rcases LMonoTy.mem_freeVars_subst _ t v hv with hρ | ⟨hvt, hnone⟩
   · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp (Subst.mem_freeVars_ofRenaming hρ)
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp
-      (lookup_isSome_of_mem (List.mem_map_of_mem (f := Prod.fst) hp))
+      (List.lookup_isSome_of_mem_map_fst (List.mem_map_of_mem (f := Prod.fst) hp))
     have hfindP := Strata.Util.HMap.find?_ofList_of_mem_of_nodup hfst hp
     have hfindN := Strata.Util.HMap.find?_ofList_of_mem_of_nodup hfst
       (List.mem_of_lookup_eq_some hn)
@@ -1899,7 +1893,7 @@ private theorem getConsts_skolemizeBody (nm : Option String) (σ : RigidNames)
     rw [ih1, ih2]
 
 /-- Skolemizing the annotations of an expression keeps the type names of its literals. -/
-private theorem exprLitTyNames_skolemizeBody (nm : Option String) (σ : RigidNames)
+theorem exprLitTyNames_skolemizeBody (nm : Option String) (σ : RigidNames)
     (e : Expression.Expr) :
     exprLitTyNames (skolemizeBody nm σ e) = exprLitTyNames e := by
   unfold exprLitTyNames
@@ -1907,7 +1901,7 @@ private theorem exprLitTyNames_skolemizeBody (nm : Option String) (σ : RigidNam
 
 /-- Skolemizing the annotations of a command keeps the type names of the literals of the
     expressions it reads. -/
-private theorem cmdExprs_litTyNames_skolemizeCmd (nm : Option String) (σ : RigidNames)
+theorem cmdExprs_litTyNames_skolemizeCmd (nm : Option String) (σ : RigidNames)
     (c : Command) :
     (Statement.cmdExprs (skolemizeCmd nm σ c)).flatMap exprLitTyNames =
       (Statement.cmdExprs c).flatMap exprLitTyNames := by

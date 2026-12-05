@@ -161,6 +161,10 @@ private def insertedCheckKey (p : Program) : Imperative.MetaDataElem.Field Expre
   let used := bodyVarKeys p
   .var ⟨Strata.Name.freshNameBy used.contains used.size "precondElim inserted check", ()⟩
 
+/-- The phase name the checks `precondElim` adds are marked with (`MetaData.markGenerated`):
+    their origin map reports them on lines of their own (`generatedByMark`). -/
+@[expose] def generatedMark : String := "precondElim"
+
 /--
 Given a Factory and an expression, collect all partial function call
 precondition obligations and return them as `assert` statements.
@@ -200,6 +204,7 @@ def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.Ha
       let md' := match classifyPrecondition ob.funcName precondIdx with
         | some pt => md.pushElem Imperative.MetaData.propertyType (.msg pt)
         | none => md
+      let md' := md'.markGenerated generatedMark
       let cmd := Imperative.CmdExt.cmd (.assert
         s!"{labelPrefix}_calls_{ob.funcName}_{globalIdx}" ob.obligation md')
       (ob.funcName, rawIdx, cmd :: acc)
@@ -322,7 +327,7 @@ def mkWFLemmasStep (fns : List Function) (typeArgs : List TyIdentifier)
       | .assert label q md =>
         let e := hyps.foldl (init := q) fun body p => LExpr.mkApp coreLoc boolImpliesOp [p, body]
         let name := Strata.Name.freshName names label
-        let e := Lemma.forallAbstractingCalls fns binders e
+        let e := Lemma.forallAbstractingCalls fns typeArgs binders e
         (hyps, names.insert name,
           .lemma { name, typeArgs, e } md :: lemmas)
       | _ => (hyps, names, lemmas)
@@ -693,6 +698,9 @@ where
     -- The names of the checks of the WF procedures.
     let mut wfLabels : Array String := #[]
     let mut remaining := decls
+    -- The declarations that extend the factory take it out of the state first
+    -- (`takeFactory`), so that it is extended in place. A thrown error leaves the
+    -- empty factory in the state, and `precondElim` restores `savedF`.
     while h : remaining ≠ [] do
       let d := remaining.head h
       let rest := remaining.tail
@@ -740,7 +748,7 @@ where
             lemmas := proc'.header.lemmas ++ wfDecls.flatMap fun d => d.names.map (·.name) }
           acc := acc.push (Decl.proc { proc' with header } md)
       | .func func md => do
-        let F ← getFactory
+        let F ← takeFactory
         let .isFalse notMem := Strata.decideProp (func.name.name ∈ F)
           | throw (md.toDiagnosticF f!"{func.name.name} already in factory.")
         let F' := F.push func.toLFunc notMem
@@ -758,7 +766,7 @@ where
         acc := acc ++ wfDecls.toArray
         acc := acc.push (Decl.func { func' with lemmas := func'.lemmas ++ wfDecls.map (·.name.name) } md)
       | .recFuncBlock funcs md => do
-        let F ← getFactory
+        let F ← takeFactory
         let F' ← funcs.foldlM (init := F) fun F func =>  do
           let .isFalse notMem := Strata.decideProp (func.name.name ∈ F)
             | throw (md.toDiagnosticF f!"{func.name.name} already in factory.")
@@ -801,7 +809,7 @@ where
         acc := acc ++ wfDecls.toArray
         acc := acc.push d
       | .type (.data block) _ => do
-        let F ← getFactory
+        let F ← takeFactory
         let bf ← liftDiag (Lambda.genBlockFactory (T := CoreLParams) block)
         let F' ← liftDiag (F.addFactory bf)
         setFactory F'
@@ -832,15 +840,15 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles])
+    (origin := some (generatedByMark PrecondElim.generatedMark))
     -- The preconditions instantiated at calls name the callee's type parameters that a call
     -- does not determine with `Lambda.precondTyVarPrefix`, apart from the program's names when
     -- the program may use it. The prefix is recorded only when a check or lemma the run made
     -- mentions a name with it (`Stats.precondTyVarChecks`, counted on what the run added, not
     -- on the program), so a run that only checks monomorphic calls (`int.safeDiv`) claims
     -- nothing a later run would find recorded and warn about. Its lemmas bind the type
-    -- variables of abstracted calls with `abstractTyPrefix`, a reserved type-variable prefix
-    -- (`Lambda.reservedNamePrefixes`), which type checking renames away from the program's
-    -- type parameters, so the pass only records it.
+    -- variables of abstracted calls with `abstractTyPrefix`, apart from the type variables in
+    -- scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records it.
     fun prog => Transform.recordIdentPrefixes [abstractTyPrefix] prog <|
       Transform.withClaimedPrefixes "precondElim" [Lambda.precondTyVarPrefix] prog
         (fun free => do

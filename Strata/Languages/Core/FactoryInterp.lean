@@ -482,6 +482,10 @@ by name (after `checkedName`) and sort. -/
   | "Set.empty", .tcons "Set" [a] => (fun _ => false : SetC a)
   | "Set.contains", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a', .tcons "bool" []]] =>
     fun (st : SetC a) (x : SortDenote tcInterp a') => st (coe a' a (toC x))
+  | "Set#diff", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [.tcons "Set" [a'], b]] =>
+    fun (st : SetC a) (t : SetC a') =>
+      if h : ∃ y : SortDenote tcInterp b, st (coe b a (toC y)) ≠ t (coe b a' (toC y))
+      then Classical.choose h else default
   | "Set.insert", .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a', .tcons "Set" [a'']]] =>
     fun (st : SetC a) (x : SortDenote tcInterp a') =>
       (fun y => decide (coe a'' a' y = toC x) || st (coe a'' a y) : SetC a'')
@@ -561,6 +565,7 @@ instance (priority := low) ExtensionOp.none : ExtensionOp :=
   ⟨fun _ _ => Option.none⟩
 
 variable [ExtensionOp]
+variable {F : Lambda.Factory T}
 
 /-- The operator interpretation: look up the factory function by name. If it has a
 `concreteEval` and is monomorphic (an operation on primitive values), build its
@@ -684,10 +689,10 @@ private theorem unaryOp_consistent
       (match InPrim.cevalIn (inTy := inTy) x with
        | some a => if guard a then some (OutPrim.mkOut (outTy := outTy) md (f a)) else none
        | _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
-  intro heval h_args h_result
+  intro heval _ _ h_args h_result
   have hci : LMonoTy.subst tySubst inTy = inTy :=
     LMonoTy.subst_no_relevant_keys _ _ (by rw [ip.closed]; simp)
   have hco : LMonoTy.subst tySubst outTy = outTy :=
@@ -737,10 +742,10 @@ private theorem binaryOp_consistent
       (match InPrim.cevalIn (inTy := inTy) x, InPrim.cevalIn (inTy := inTy) y with
        | some a, some b => if guard b then some (OutPrim.mkOut (outTy := outTy) md (g a b)) else none
        | _, _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
-  intro heval h_args h_result
+  intro heval _ _ h_args h_result
   have hci : LMonoTy.subst tySubst inTy = inTy :=
     LMonoTy.subst_no_relevant_keys _ _ (by rw [ip.closed]; simp)
   have hco : LMonoTy.subst tySubst outTy = outTy :=
@@ -802,10 +807,10 @@ private theorem heteroBinaryOp_consistent
       (match InPrim.cevalIn (inTy := inTy1) x, InPrim.cevalIn (inTy := inTy2) y with
        | some a, some b => if guard b then some (OutPrim.mkOut (outTy := outTy) md (g a b)) else none
        | _, _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
-  intro heval h_args h_result
+  intro heval _ _ h_args h_result
   have hci1 : LMonoTy.subst tySubst inTy1 = inTy1 :=
     LMonoTy.subst_no_relevant_keys _ _ (by rw [ip1.closed]; simp)
   have hci2 : LMonoTy.subst tySubst inTy2 = inTy2 :=
@@ -869,10 +874,10 @@ private theorem ternaryOp_consistent
           InPrim.cevalIn (inTy := inTy3) z with
        | some a, some b, some c => some (OutPrim.mkOut (outTy := outTy) md (g a b c))
        | _, _, _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
-  intro heval h_args h_result
+  intro heval _ _ h_args h_result
   have hci1 : LMonoTy.subst tySubst inTy1 = inTy1 :=
     LMonoTy.subst_no_relevant_keys _ _ (by rw [ip1.closed]; simp)
   have hci2 : LMonoTy.subst tySubst inTy2 = inTy2 :=
@@ -981,10 +986,10 @@ private theorem shortCircuit_consistent
        | some a =>
          if a == absorb then some (OutPrim.mkOut (outTy := LMonoTy.bool) md decided) else some y
        | none => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
-  intro heval h_args h_result
+  intro heval _ _ h_args h_result
   have hb : LMonoTy.subst tySubst LMonoTy.bool = LMonoTy.bool :=
     LMonoTy.subst_no_relevant_keys _ _ (by rw [InPrim.closed (inTy := LMonoTy.bool)]; simp)
   have hIT : (List.map (LMonoTy.subst tySubst) (List.map Prod.snd func.inputs))
@@ -1224,7 +1229,7 @@ private theorem unaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (unaryOp n f guard pre hI hO hp).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (unaryOp n f guard pre hI hO hp).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp (unaryOp n f guard pre hI hO hp).func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F (unaryOp n f guard pre hI hO hp).func ceval := by
   injection hce with hce
   subst hce
   refine unaryOp_consistent (inTy := inTy) (outTy := outTy) _ _ rfl rfl rfl hlook f guard rfl ?_
@@ -1245,7 +1250,8 @@ private theorem binaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (binaryOp n g guard pre hI hO hp).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (binaryOp n g guard pre hI hO hp).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp (binaryOp n g guard pre hI hO hp).func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F (binaryOp n g guard pre hI hO hp).func
+      ceval := by
   injection hce with hce
   subst hce
   refine binaryOp_consistent (inTy := inTy) (outTy := outTy) _ _ rfl rfl rfl hlook g guard rfl ?_
@@ -1267,7 +1273,7 @@ private theorem heteroBinaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func
+    LFunc.InterpConsistentEval tcInterp opInterp F (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func
       ceval := by
   injection hce with hce
   subst hce
@@ -1292,7 +1298,7 @@ private theorem ternaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func
+    LFunc.InterpConsistentEval tcInterp opInterp F (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func
       ceval := by
   injection hce with hce
   subst hce
@@ -1309,7 +1315,8 @@ private theorem shortCircuit_func_consistent
     {ceval : ConcreteEval T}
     (hce : (shortCircuitOp n absorb decided).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (shortCircuitOp n absorb decided).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp (shortCircuitOp n absorb decided).func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F (shortCircuitOp n absorb decided).func
+      ceval := by
   injection hce with hce
   subst hce
   exact shortCircuit_consistent _ _ rfl rfl rfl hlook absorb decided rfl
@@ -1390,13 +1397,13 @@ private theorem litOp_consistent {n : T.Identifier} {typeArgs : List String}
     (hce : (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
       some ceval)
     (hop : opInterp n.name = axiomOp n.name) :
-    LFunc.InterpConsistentEval tcInterp opInterp
+    LFunc.InterpConsistentEval tcInterp opInterp F
       (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func ceval := by
   injection hce with hce
   subst hce
   intro vt fv md S args res
   simp only []
-  intro heval h_args h_res
+  intro heval _ _ h_args h_res
   split at heval
   · obtain ⟨r, hr, hres⟩ := Option.bind_eq_some_iff.mp heval
     obtain ⟨cs, hcs, hev⟩ := Option.bind_eq_some_iff.mp hr
@@ -2025,16 +2032,16 @@ private theorem sound_selectChain (S : Subst) (vt : TyVarVal) (ins : List LSort)
 private theorem select_consistent {ceval : ConcreteEval T}
     (hce : mapSelectFunc.func.concreteEval = some ceval)
     (hlook : Core.Factory.get? mapSelectFunc.func.name.name = some mapSelectFunc.func) :
-    LFunc.InterpConsistentEval tcInterp opInterp mapSelectFunc.func ceval := by
+    LFunc.InterpConsistentEval tcInterp opInterp F mapSelectFunc.func ceval := by
   injection hce with hce
   subst hce
   have hop : opInterp "select" = axiomOp "select" := funext (opInterp_lit hlook rfl)
-  have hlit : LFunc.InterpConsistentEval tcInterp opInterp mapSelectLitFunc.func
+  have hlit : LFunc.InterpConsistentEval tcInterp opInterp F mapSelectLitFunc.func
       (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) :=
     litOp_consistent sound_mapSelect rfl hop
   intro vt fv md S args res
   simp only []
-  intro heval h_args h_res
+  intro heval _ _ h_args h_res
   change ((mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md _ args).orElse
     (fun _ => AggregateLitEval.selectChainEval md _ args) = some res at heval
   cases hr : (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md
@@ -2042,7 +2049,7 @@ private theorem select_consistent {ceval : ConcreteEval T}
   | some r =>
     rw [hr] at heval
     cases heval
-    exact hlit vt fv md S args _ hr h_args h_res
+    exact hlit vt fv md S args _ hr ‹_› ‹_› h_args h_res
   | none =>
     rw [hr] at heval
     simp only [Option.orElse] at heval
@@ -2071,48 +2078,48 @@ local macro "str_ops_consistent" : tactic => `(tactic| (
 private theorem eval_consistent_cpStr :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt cpStr : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The `u16String` functions agree with their concrete evaluators. -/
 private theorem eval_consistent_u16Str :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt u16Str : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The `u8String` functions agree with their concrete evaluators. -/
 private theorem eval_consistent_u8Str :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt u8Str : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The `u32String` functions agree with their concrete evaluators. -/
 private theorem eval_consistent_u32Str :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt u32Str : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The validity predicates and the conversions agree with their concrete evaluators. -/
 private theorem eval_consistent_strExtra :
     ∀ wf ∈ (ExpandStrExtraFuncNames : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- For every `Core.Factory` function with a concrete evaluator, `opInterp` agrees
     with that evaluator. -/
 private theorem eval_consistent :
     ∀ (f : String), (hf : f ∈ Core.Factory) → ∀ ceval, (Core.Factory[f]).concreteEval = some ceval →
-      LFunc.InterpConsistentEval tcInterp opInterp (Core.Factory[f]) ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F (Core.Factory[f]) ceval := by
   -- Each entry is either evaluator-free or built by `unaryOp`/`binaryOp`/`heteroBinaryOp`/
   -- `ternaryOp`.
   have hall : ∀ wf ∈ Core.WFFactoryArray.toList, ∀ ceval,
       wf.func.concreteEval = some ceval →
       Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp wf.func ceval := by
+      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
     unfold Core.WFFactoryArray
     simp only [Array.toList_appendList, List.forall_mem_append]
     refine ⟨?_, ⟨⟨⟨⟨eval_consistent_cpStr, eval_consistent_u16Str⟩, eval_consistent_u8Str⟩,
@@ -2364,6 +2371,19 @@ private theorem opInterp_setContains (st : SortDenote tcInterp (.tcons "Set" [a]
       (st : SetC a) (coe a' a (toC x)) := by
   rw [show opInterp "Set.contains" (arr (.tcons "Set" [a]) (arr a' (.tcons "bool" [])))
       = axiomOp "Set.contains" _ from opInterp_axiom (wf := setContainsFunc) (by wf_mem) rfl _]
+  rfl
+
+open Classical in
+/-- The model interprets `Set#diff` as an element on which the two sets disagree, when there is
+one. -/
+private theorem opInterp_setDiff (st : SortDenote tcInterp (.tcons "Set" [a]))
+    (t : SortDenote tcInterp (.tcons "Set" [a'])) :
+    opInterp "Set#diff" (arr (.tcons "Set" [a]) (arr (.tcons "Set" [a']) b)) st t =
+      if h : ∃ y : SortDenote tcInterp b,
+          (st : SetC a) (coe b a (toC y)) ≠ (t : SetC a') (coe b a' (toC y))
+      then Classical.choose h else default := by
+  rw [show opInterp "Set#diff" (arr (.tcons "Set" [a]) (arr (.tcons "Set" [a']) b))
+      = axiomOp "Set#diff" _ from opInterp_axiom (wf := setDiffFunc) (by wf_mem) rfl _]
   rfl
 
 open Classical in
@@ -2797,11 +2817,13 @@ macro_rules
     | rw [opInterp_boolAnd]
     | rw [opInterp_boolOr]
     | rw [opInterp_boolNot]
+    | rw [opInterp_boolImplies]
     | rw [opInterp_mapConst]
     | rw [opInterp_select]
     | rw [opInterp_update]
     | rw [opInterp_setEmpty]
     | rw [opInterp_setContains]
+    | rw [opInterp_setDiff]
     | rw [opInterp_setInsert]
     | rw [opInterp_setRemove]
     | rw [opInterp_setUnion]
@@ -3026,6 +3048,31 @@ private theorem ax_setEmpty : AxOK setEmptyFunc.func.axioms := by
   intro ax hax
   simp only [setEmptyFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
   ax_cases hax
+
+omit [Extension] [ExtensionOp] in
+/-- The witness form of extensionality implies the usual one: if two sets agreeing on their
+witness are equal, then two sets agreeing on every element are equal. -/
+private theorem set_ext_of_witness {S E : Type} (contains : S → E → Bool) (diff : S → S → E)
+    (hw : ∀ s t, contains s (diff s t) = contains t (diff s t) → s = t)
+    (s t : S) (h : ∀ x, contains s x = contains t x) : s = t :=
+  hw s t (h _)
+
+/-- The axiom of `Set.contains`, extensionality through the witness `Set#diff`, holds in the
+model. -/
+private theorem ax_setContains : AxOK setContainsFunc.func.axioms := by
+  intro ax hax
+  simp only [setContainsFunc, polyUneval, List.mem_cons, List.not_mem_nil, or_false] at hax
+  ax_cases hax
+  -- The witness is an element on which the two sets disagree when there is one; when there
+  -- is none, the two sets are the same predicate.
+  rename_i s t
+  by_cases h : ∃ y, ¬s (toC y) = t (toC y)
+  · left
+    rw [dite_eq_left_of_eq_true (eq_true h)]
+    exact Classical.choose_spec h
+  · right
+    funext y
+    exact Classical.not_not.mp fun hy => h ⟨ofC y, by rwa [toC_ofC]⟩
 
 /-- Every axiom of `Set.insert` holds in the model. -/
 private theorem ax_setInsert : AxOK setInsertFunc.func.axioms := by
@@ -3278,6 +3325,7 @@ private theorem all_axOK : ∀ wf ∈ Core.WFFactoryArray.toList, AxOK wf.func.a
     | exact ax_mapSepConj
     | exact ax_mapSepImp
     | exact ax_setEmpty
+    | exact ax_setContains
     | exact ax_setInsert
     | exact ax_setRemove
     | exact ax_setUnion

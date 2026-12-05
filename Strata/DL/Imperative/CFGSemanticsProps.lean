@@ -25,12 +25,20 @@ Key theorems:
   * `StepCFGE.imp` — `StepCFGE` is monotone in its command relation.
   * `StepCFGE.preserves_factory` / `StepCFGStarE.preserves_factory` — one-step
     and traced CFG executions preserve the environment's expression factory.
+  * `StepCFGE.events_factory` / `StepCFGStarE.events_factory` — one-step and
+    traced CFG executions emit only events captured under the environment's
+    factory, when commands do.
+  * `StepCFGE.mapFactory` / `StepCFGStarE.mapFactory` — one-step and traced CFG
+    executions stay executions with the factory replaced by its image under `φ`.
   * `storeAgreement_through_projectStore'` — store agreement survives a
     block-exit projection.
   * `StepCFGE.semanticWF_evalCmdE` / `StepCFGStarE.semanticWF_evalCmdE` — CFG
     runs from well-formed stores emit semantically well-formed event snapshots.
   * `cfg_run_keeps_of_not_modified` — a CFG run keeps the value of a variable no command of
-    the CFG modifies (`CFGKeeps`). -/
+    the CFG modifies (`CFGKeeps`).
+  * `cfg_run_preserves_typedAt` — a CFG run keeps a typed slot at its type.
+  * `CmdsRun.append_rest` / `CmdsRun.trans` / `CmdsRun.append` — runs of command lists
+    extend and compose. -/
 
 /-- Monotonicity of `StepCFGStateE` in the command relation: a step for `EvalCmd` is a step for
 any `EvalCmd'` that holds whenever `EvalCmd` holds. Only the command rule reads the relation. -/
@@ -143,6 +151,67 @@ theorem StepCFGStarE.preserves_factory
   | refl => rfl
   | step _ _ _ _ _ hstep _ ih => exact hstep.preserves_factory.trans ih
 
+/-- A CFG event step emits only events captured under the environment's factory, given a
+command evaluator that does (`h_cmd`). -/
+theorem StepCFGE.events_factory {fac : EventT → P.Factory}
+    (h_cmd : ∀ {f : P.Factory} {σ σ' : SemanticStore P} {c : CmdT} {emitted : List EventT},
+      EvalCmd f σ c σ' emitted → ∀ ev ∈ emitted, fac ev = f)
+    {c : CFGConfig l CmdT P} {tr : List EventT} {c' : CFGConfig l CmdT P}
+    (h : StepCFGE P EvalCmd c tr c') :
+    ∀ ev ∈ tr, fac ev = c.getEnv.factory := by
+  cases h with
+  | step_cmd h => exact h_cmd h
+  | _ => simp
+
+/-- A traced CFG execution emits only events captured under the factory of its initial
+environment, given a command evaluator that does (`h_cmd`). -/
+theorem StepCFGStarE.events_factory {fac : EventT → P.Factory}
+    (h_cmd : ∀ {f : P.Factory} {σ σ' : SemanticStore P} {c : CmdT} {emitted : List EventT},
+      EvalCmd f σ c σ' emitted → ∀ ev ∈ emitted, fac ev = f)
+    {c : CFGConfig l CmdT P} {tr : List EventT} {c' : CFGConfig l CmdT P}
+    (h : StepCFGStarE P EvalCmd c tr c') :
+    ∀ ev ∈ tr, fac ev = c.getEnv.factory := by
+  induction h with
+  | refl => simp
+  | step _ _ _ _ _ hstep _ ih =>
+    intro ev hev
+    rcases List.mem_append.mp hev with h | h
+    · exact hstep.events_factory h_cmd ev h
+    · exact (ih ev h).trans hstep.preserves_factory.symm
+
+/-- **A CFG step is a step with the factory replaced by its image under `φ`**, as
+    `StepStmtE.mapFactory`. -/
+theorem StepCFGE.mapFactory {EventT' : Type _} {φ : P.Factory → P.Factory}
+    (hφ : FactoryMapPreservesSemantics φ)
+    {EvalCmd' : EvalCmdParamE P CmdT EventT'} {g : EventT → EventT'}
+    (hE : ∀ f σ c σ' evs, EvalCmd f σ c σ' evs → EvalCmd' (φ f) σ c σ' (evs.map g))
+    {c : CFGConfig l CmdT P} {tr : List EventT} {c' : CFGConfig l CmdT P}
+    (h : StepCFGE P EvalCmd c tr c') :
+    StepCFGE P EvalCmd' (c.mapFactory φ) (tr.map g) (c'.mapFactory φ) := by
+  cases h with
+  | fetch h => exact .fetch h
+  | step_cmd h => exact .step_cmd (hE _ _ _ _ _ h)
+  | goto_true h =>
+    exact .goto_true (by simp only [Env.mapFactory, hφ.eval, hφ.ttVal]; exact h)
+  | goto_false h =>
+    exact .goto_false (by simp only [Env.mapFactory, hφ.eval, hφ.ffVal]; exact h)
+  | finish => exact .finish
+
+/-- **A CFG run is a run with the factory replaced by its image under `φ`**, as
+    `StepCFGE.mapFactory`. -/
+theorem StepCFGStarE.mapFactory {EventT' : Type _} {φ : P.Factory → P.Factory}
+    (hφ : FactoryMapPreservesSemantics φ)
+    {EvalCmd' : EvalCmdParamE P CmdT EventT'} {g : EventT → EventT'}
+    (hE : ∀ f σ c σ' evs, EvalCmd f σ c σ' evs → EvalCmd' (φ f) σ c σ' (evs.map g))
+    {c : CFGConfig l CmdT P} {tr : List EventT} {c' : CFGConfig l CmdT P}
+    (h : StepCFGStarE P EvalCmd c tr c') :
+    StepCFGStarE P EvalCmd' (c.mapFactory φ) (tr.map g) (c'.mapFactory φ) := by
+  induction h with
+  | refl => exact .refl _
+  | step _ _ _ _ _ hs _ ih =>
+    rw [List.map_append]
+    exact .step _ _ _ _ _ (StepCFGE.mapFactory hφ hE hs) ih
+
 end StepCFGE
 
 section CFGEventSnapshots
@@ -215,6 +284,59 @@ theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] 
     | goto_false => exact ⟨hc.1, hc.2.2⟩
     | finish => exact hc.2.2
 
+/-- **A run of a CFG keeps a slot holding a value of type `ty` at that type**, when every
+    command does. -/
+theorem cfg_run_preserves_typedAt {l CmdT : Type} {EventT : Type _} [BEq l]
+    {P : PureExpr} [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P]
+    {EvalCmd : EvalCmdParamE P CmdT EventT} {y : P.Ident} {ty : P.Ty}
+    (hcmd : ∀ {f σ c σ' evs}, EvalCmd f σ c σ' evs →
+      (∃ v, σ y = some v ∧ HasVal.valueOfTy f v ty) →
+      ∃ v, σ' y = some v ∧ HasVal.valueOfTy f v ty)
+    {c c' : CFGConfig l CmdT P} {tr : List EventT}
+    (hrun : ReflTransTrace (StepCFGE P EvalCmd) c tr c')
+    (hc : ∃ v, c.getEnv.store y = some v ∧ HasVal.valueOfTy c.getEnv.factory v ty) :
+    ∃ v, c'.getEnv.store y = some v ∧ HasVal.valueOfTy c'.getEnv.factory v ty := by
+  induction hrun with
+  | refl => exact hc
+  | step _ _ _ _ _ hstep _ ih =>
+    refine ih ?_
+    cases hstep with
+    | step_cmd hc' => exact hcmd hc' hc
+    | _ => exact hc
+
 end CFGKeeps
+
+section CmdsRun
+
+variable {P : PureExpr} {CmdT : Type} {EventT : Type _} {EvalCmd : EvalCmdParamE P CmdT EventT}
+  {f : P.Factory}
+
+/-- A run of a prefix of `cs` that leaves `rest` is a run of a prefix of `cs ++ cs'` that leaves
+    `rest ++ cs'`. -/
+theorem CmdsRun.append_rest {σ σ' : SemanticStore P} {cs rest : List CmdT} {tr : List EventT}
+    (h : CmdsRun EvalCmd f σ cs tr σ' rest) (cs' : List CmdT) :
+    CmdsRun EvalCmd f σ (cs ++ cs') tr σ' (rest ++ cs') := by
+  induction h with
+  | stop σ cs => exact .stop σ (cs ++ cs')
+  | step hc _ ih => exact .step hc ih
+
+/-- A run that leaves `rest`, followed by a run of a prefix of `rest`, is one run. -/
+theorem CmdsRun.trans {σ σ₁ σ₂ : SemanticStore P} {cs rest rest' : List CmdT}
+    {tr tr' : List EventT} (h : CmdsRun EvalCmd f σ cs tr σ₁ rest)
+    (h' : CmdsRun EvalCmd f σ₁ rest tr' σ₂ rest') :
+    CmdsRun EvalCmd f σ cs (tr ++ tr') σ₂ rest' := by
+  induction h with
+  | stop => simpa only [List.nil_append] using h'
+  | step hc _ ih => simpa only [List.append_assoc] using CmdsRun.step hc (ih h')
+
+/-- A run of all of `cs`, followed by a run of a prefix of `cs'`, is a run of a prefix of
+    `cs ++ cs'`. -/
+theorem CmdsRun.append {σ σ₁ σ₂ : SemanticStore P} {cs cs' rest : List CmdT}
+    {tr tr' : List EventT} (h : CmdsRun EvalCmd f σ cs tr σ₁ [])
+    (h' : CmdsRun EvalCmd f σ₁ cs' tr' σ₂ rest) :
+    CmdsRun EvalCmd f σ (cs ++ cs') (tr ++ tr') σ₂ rest :=
+  (h.append_rest cs').trans (by simpa only [List.nil_append] using h')
+
+end CmdsRun
 
 end Imperative

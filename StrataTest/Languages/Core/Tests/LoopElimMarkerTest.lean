@@ -909,10 +909,12 @@ procedure P (x : int)
 };
 #end
 
-/-- info: symbolic: insertLoopInvAssert_entry_invariant_loop_0_0_i_nn proved, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0_i_nn proved, x_pos unknown
-wp: insertLoopInvAssert_entry_invariant_loop_0_0_i_nn proved, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0_i_nn proved, x_pos unknown
-symexec: insertLoopInvAssert_entry_invariant_loop_0_0_i_nn proved, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0_i_nn proved, x_pos unknown
-per-path: insertLoopInvAssert_entry_invariant_loop_0_0_i_nn proved, insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0_i_nn proved, x_pos unknown -/
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0_i_nn proved, x_pos unknown
+wp: insertLoopInvAssert_invariant_loop_0_0_i_nn proved, x_pos unknown
+symexec: insertLoopInvAssert_invariant_loop_0_0_i_nn proved, x_pos unknown
+per-path: insertLoopInvAssert_invariant_loop_0_0_i_nn proved, x_pos unknown
+-/
 #guard_msgs in
 #eval printMarkerVerdicts nondetInvariantPgm
 

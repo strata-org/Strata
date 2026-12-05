@@ -35,6 +35,8 @@ import all Strata.Util.ListMap
   at an entry satisfying `AxiomsBeforeProcedureDecl`, each axiom declared before the
   procedure evaluates to `true`, and the expressions of each `distinct` declared
   before it evaluate pairwise differently.
+- `AxiomsBeforeProcedureDecl.mapFactory`: the axioms still hold when the entry's runtime
+  factory is replaced by its image under a map that preserves the semantics.
 -/
 
 public section
@@ -185,6 +187,19 @@ theorem AxiomsBeforeProcedureDecl.callee {caller callee : String} {p : Program}
     (h : AxiomsBeforeProcedureDecl caller p ρ) :
     AxiomsBeforeProcedureDecl callee p ρ' :=
   (h.of_declaredBefore hbefore).of_closed htyped hfac
+
+/-- The axioms and `distinct` declarations before a procedure hold at an entry whose runtime
+    factory is replaced by its image under a map that preserves the semantics
+    (`FactoryMapPreservesSemantics`) when they hold at the entry. -/
+theorem AxiomsBeforeProcedureDecl.mapFactory {φ : Expression.Factory → Expression.Factory}
+    (hφ : FactoryMapPreservesSemantics (P := Expression) φ) {n : String} {p : Program}
+    {σ : CoreStore} {fac : Expression.Factory}
+    (h : AxiomsBeforeProcedureDecl n p ⟨σ, fac⟩) :
+    AxiomsBeforeProcedureDecl n p ⟨σ, φ fac⟩ := by
+  have he : ∀ σ e, Lambda.LExpr.denoteEval (φ fac) σ e = Lambda.LExpr.denoteEval fac σ e :=
+    fun σ e => congrFun (congrFun (hφ.eval fac) σ) e
+  unfold AxiomsBeforeProcedureDecl at h ⊢
+  simpa only [he, hφ.ttVal] using h
 
 
 /-! ## Postconditions checked on the trace

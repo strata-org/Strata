@@ -10,6 +10,7 @@ public import Lean.Meta.Check
 public import Lean.Elab.SyntheticMVars
 public import Lean.Parser.Extension
 public import Strata.Util.Process
+public import Lean.Elab.Command
 import all Strata.DL.SMT.DenoteTyped
 
 /-! # Shared helpers of the Lean export tests -/
@@ -244,5 +245,91 @@ def checkBridge (name : String) (query : PreparedQuery) (proposition : Expr := q
   let atSmtArray ← ofExcept (_root_.translateQuery query.context query.assumptions query.goal)
   kernelChecks (.mkSimple s!"bridge_{name}") (mkForall `h .default proposition atSmtArray)
     (mkLambda `h .default proposition (mkAppN (.bvar 0) smtArrayFields))
+
+/-- A tester: whether `x` is a value of the constructor `c`. -/
+def tester (c : String) (x : Strata.SMT.Term) : Strata.SMT.Term :=
+  .app (.datatype_op .tester c) [x] .bool
+
+/-- A selector `s` (`D..field`) applied to `x`, of sort `ty`. -/
+def selector (s : String) (x : Strata.SMT.Term) (ty : Strata.SMT.TermType) : Strata.SMT.Term :=
+  .app (.datatype_op .selector s) [x] ty
+
+/-- The constructor `c` applied to `args`, of the datatype sort `ty`. -/
+def construct (c : String) (args : List Strata.SMT.Term) (ty : Strata.SMT.TermType) :
+    Strata.SMT.Term :=
+  .app (.datatype_op .constructor c) args ty
+
+/-- A context in which the datatypes of the mutual blocks `blocks` are known and used, as the
+encoder leaves them (`SMT.Context.withTypeFactory`, `seenDatatypes`), with the declared sorts
+`sorts` and the functions `ufs`. -/
+def datatypeContext (blocks : Array (List (Lambda.LDatatype Unit)))
+    (ufs : Array Strata.SMT.UF := #[]) (sorts : Array Strata.DL.SMT.Sort := #[]) :
+    Core.SMT.Context :=
+  { sorts := .ofArray sorts, ufs := .ofArray ufs, datatypes := .ofFactory blocks
+    seenDatatypes := blocks.foldl (fun s b => b.foldl (·.insert ·.name) s) {} }
+
+/-- The text of the definition `datatypeLaws` of an exported file, from `def datatypeLaws` to the
+first blank line. -/
+def lawsOf (text : String) : Except String String :=
+  match text.splitOn "\ndef datatypeLaws " with
+  | [_, rest] => match rest.splitOn "\n\n" with
+    | laws :: _ :: _ => pure ("def datatypeLaws " ++ laws)
+    | _ => throw "no blank line ends the definition of the datatypes' laws"
+  | _ => throw "the exported file does not define `datatypeLaws` exactly once"
+
+/-- The statement of the witness `datatypes_have_a_model` of an exported datatype file. -/
+def witnessStatementOf (text : String) : Except String String :=
+  match text.splitOn "\ntheorem datatypes_have_a_model :\n" with
+  | [_, rest] => match rest.splitOn " := by\n" with
+    | statement :: _ :: _ => pure statement
+    | _ => throw "no proof follows the statement of the witness"
+  | _ => throw "the exported file does not state `datatypes_have_a_model` exactly once"
+
+open Lean in
+/-- The number of `Nonempty` conjuncts that the witness `e` states after the laws: of
+`∀ …, ∃ x₁ … xₙ, laws ∧ Nonempty T₁ ∧ … ∧ Nonempty Tₖ`, `k`. -/
+partial def witnessNonempty : Expr → Nat
+  | .forallE _ _ body _ => witnessNonempty body
+  | .letE _ _ _ body _ => witnessNonempty body
+  | .mdata _ e => witnessNonempty e
+  | .app (.app (.const ``Exists _) _) (.lam _ _ body _) => witnessNonempty body
+  | e => conjuncts e
+where
+  /-- The `Nonempty` conjuncts of a conjunction. -/
+  conjuncts : Expr → Nat
+    | .app (.app (.const ``And _) a) b => conjuncts a + conjuncts b
+    | .app (.const ``Nonempty _) _ => 1
+    | _ => 0
+
+open Lean Elab Command in
+/-- Elaborate the command `text` in the environment of the caller. -/
+def elabCommandText (text : String) : CommandElabM Unit := do
+  let stx ← ofExcept (Parser.runParserCategory (← getEnv) `command text)
+  withScope (fun scope => { scope with opts := scope.opts.set `maxRecDepth (100000 : Nat) }) do
+    elabCommand stx
+  if (← get).messages.hasErrors then
+    throwError "the command does not elaborate: {text.take 2000}"
+
+open Lean Elab Command in
+/-- Declare, from the text of an exported datatype file, its laws as `datatypeLaws_<name>`, its
+proposition as `vcProp_<name>` and the statement of its witness as `witness_<name>`
+(`linter.unusedVariables` off, as the file has it), so that tests can state theorems about the
+file's proposition and read the statements back. -/
+def declareExported (text name : String) : CommandElabM Unit := do
+  let rename (s : String) : String :=
+    (s.replace "datatypeLaws" s!"datatypeLaws_{name}").replace "def vcProp " s!"def vcProp_{name} "
+  elabCommandText ("set_option linter.unusedVariables false in\n" ++
+    rename (← ofExcept (lawsOf text)))
+  elabCommandText ("set_option linter.unusedVariables false in\n" ++
+    rename s!"def vcProp : Prop :=\n{← ofExcept (propositionOf text)}")
+  elabCommandText ("set_option linter.unusedVariables false in\n" ++
+    rename s!"def witness_{name} : Prop :=\n{← ofExcept (witnessStatementOf text)}")
+
+open Lean in
+/-- `e` without its metadata. -/
+partial def stripMData (e : Expr) : Expr :=
+  e.replace fun
+    | .mdata _ b => some (stripMData b)
+    | _ => none
 
 end Core.LeanExport.Tests

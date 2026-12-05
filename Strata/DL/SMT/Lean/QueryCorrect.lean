@@ -8,6 +8,7 @@ module
 public import Strata.Init
 public import Strata.DL.SMT.Lean.Query
 import all Strata.DL.SMT.Lean.Query
+import all Strata.DL.SMT.Translate
 import all Strata.DL.SMT.Lean.QueryProps
 import all Strata.DL.SMT.DenoteTyped
 import all Strata.DL.SMT.DenoteTypedProps
@@ -28,8 +29,8 @@ definitions and declarations) with the original assumptions and goal. The conver
 proved. The statement uses Strata's typed SMT semantics (`Strata.SMT.DenoteTyped`) on both
 sides: a query is read as an `SMTQuery`, and entailment (`SMTQuery.EntailsObl`) quantifies over
 every sort interpretation, array theory, interpretation of the uninterpreted functions that
-respects the definitions, variable environment, and completion of integer division and modulo
-by zero.
+respects the definitions and gives the query's datatype operators the datatype laws
+(`DatatypeLaws`), variable environment, and completion of integer division and modulo by zero.
 
 Its hypothesis `hwf` is that the assembled query is well formed (`SMTQuery.WF`); nothing checks
 it at run time, and it covers the whole assembled query, including the definitions and
@@ -41,10 +42,12 @@ declarations pruning drops. That the prepared query is then well formed too is p
 the context's axioms do not reach), filters it (`admissible`, which only refuses a query and
 changes nothing), and normalizes it (`normalizeTerm`, applied to the goal, the assumptions, and
 the axioms and definition bodies of the pruned context). It also keeps only the declared sorts
-and the sort aliases the pruned query reaches; `toSMTQuery` ignores the aliases and keeps the
-declared sorts, which `SMTQuery.WF` reads (a term may use a declared sort) and
-`SMTQuery.EntailsObl` does not (it quantifies over the interpretation of every sort). That the
-kept declared sorts suffice is part of `prepareTerms_WF`. Of the normalization rules the theorem
+and the sort aliases the pruned query reaches (with the sorts of the fields of the datatypes it
+reaches, `withFieldSorts`); `toSMTQuery` ignores the aliases and keeps the declared sorts, which
+`SMTQuery.WF` reads (a term may use a declared sort) and `SMTQuery.EntailsObl` does not (it
+quantifies over the interpretation of every sort). That the kept declared sorts suffice is part of
+`prepareTerms_WF`. Preparation changes no datatype: the prepared query has the datatypes, and so
+the datatype laws, of the assembled one. Of the normalization rules the theorem
 covers only the one for `distinct` of two or more operands, which becomes the conjunction of the
 pairwise disequalities; the other rules have inputs outside `SMTQuery.WF` and are pinned by
 `QueryTests`, not proved (below). A binary integer `div` or `mod` is left as it is.
@@ -53,23 +56,32 @@ pairwise disequalities; the other rules have inputs outside `SMTQuery.WF` and ar
 `Strata.DL.SMT.DenoteTypedSMTQuery`) of `toSMTQuery ctx assumptions goal`. `toSMTQuery` makes
 every declared symbol of the context (the obligation's declarations among them) a declared
 function, every definition of the context (the obligation's definitions among them) a function
-definition, in the context's order, and the context's axioms function axioms; it ignores sort
-aliases. On such a query `SMTQuery.WF` requires:
+definition, in the context's order, and the context's axioms function axioms; its datatypes are
+those the solver is sent (`Translate.datatypeBlocks`: of the type factory's blocks, the datatypes
+the context has seen, with the names, type parameters and fields the encoder gives them); it
+ignores sort aliases. On such a query `SMTQuery.WF` requires:
 
-- the declared and defined names are distinct, and none is `$__bv<n>` for a natural number `<n>`
-  written in decimal without leading zeros (`$__bv03` is allowed);
+- the declared and defined names are distinct, none is `$__bv<n>` for a natural number `<n>`
+  written in decimal without leading zeros (`$__bv03` is allowed), and none is a name reserved for
+  a datatype operator (`$__dt.c.<n>`, `$__dt.t.<n>`, `$__dt.s.<n>`, `datatypeOpId`);
+- the datatypes have distinct names, none of them a declared sort's or `Array`, each datatype
+  has distinct constructor names and distinct selector names, and each has a value its
+  constructors build, found in rounds as Core's type factory finds it (`DatatypesWF`,
+  `inhabitedDatatypes`);
 - each definition body type-checks to the definition's declared sort, against the declared
   symbols, the definitions before it in the context's order, and its own parameters;
 - every axiom, every assumption and the goal type-check to `Bool` (not merely type-check).
 
 All three use `Term.typeCheck` (module `Strata.DL.SMT.DenoteTyped`) with the declared sorts of
-the context (`sorts`). That judgment admits exactly:
+the context (`sorts`) and the sorts of its datatypes (`SMTQuery.uss`), and with its datatypes.
+That judgment admits exactly:
 
 - sorts, of every term, quantified variable and applied function's signature: `Bool`, `Int`,
   `String`, `BitVec n`; `Option τ` and `Array κ ν` (the built-in name, two arguments) of admitted
   sorts; a declared sort, with the number of arguments of its declaration, applied to admitted
-  sorts. Not `Real`, `RegLan`, sort aliases or datatypes. A function that is declared and never
-  applied, and a definition parameter that is never used, are not checked.
+  sorts; a datatype, with the number of its type parameters, applied to admitted sorts. Not
+  `Real`, `RegLan` or sort aliases. A function that is declared and never applied, and a
+  definition parameter that is never used, are not checked.
 - terms:
   - literals of `Bool`, `Int`, `String` and `BitVec n`;
   - a variable whose innermost binder of that name, an enclosing quantifier or a parameter of the
@@ -85,13 +97,24 @@ the context (`sorts`). That judgment admits exactly:
   - `distinct` of two or more terms of one sort;
   - `forall` and `exists` with a `Bool` body, admitted binder sorts and well-typed triggers;
   - `none` and `some`; `select` and `store` on an `Array`;
+  - a constructor of a datatype applied to arguments of the sorts of its fields at the instance
+    its result sort gives (the datatype's type parameters replaced by that sort's arguments);
+    a tester of a constructor of the datatype of its one operand; a selector of a field of the
+    datatype of its one operand (`constructorFields`, `selectorSort`);
   - in each of these operator applications, the result sort written on the term must be the sort
-    the operator gives: `Bool` for `not`, `and`, `or`, `=>`, `=`, the comparisons and `distinct`;
-    `Int` for negation and the arithmetic; the sort of the branches for `ite`; the value sort for
-    `select`; the array's own sort for `store`.
+    the operator gives: `Bool` for `not`, `and`, `or`, `=>`, `=`, the comparisons, `distinct` and a
+    tester; `Int` for negation and the arithmetic; the sort of the branches for `ite`; the value
+    sort for `select`; the array's own sort for `store`; the field's sort at the instance for a
+    selector; for a constructor, a datatype's sort.
 
 Everything else is outside: `abs`, real arithmetic, every bit-vector, string and regex
-operation, `option_get`, datatype operations, and every other number of operands.
+operation, `option_get`, and every other number of operands.
+
+A datatype operator denotes the interpretation's function at a name reserved for it, and the
+datatype laws (disjointness and injectivity of the constructors, induction over each mutual block,
+the testers, and a selector on its own constructor; nothing on another constructor) are a
+hypothesis of `EntailsObl`, for every datatype of the query and every instance of its type
+parameters (`DatatypeLaws`, module `Strata.DL.SMT.DenoteTypedSMTQuery`).
 
 On a query outside the fragment the theorem says nothing. So the normalization rules for `and`/`or`
 with fewer than two operands, for n-ary chains, for n-ary `div` and for `distinct` of zero or one
@@ -138,12 +161,14 @@ namespace Strata.SMT.LeanExport
 open Strata.SMT.DenoteTyped
 open Classical
 
-/-- The query `(ctx, assumptions, goal)` as the emitter groups it: the context's declarations,
-definitions and axioms, then the assumptions and the goal. The obligation's own declarations
-and definitions have already been folded into `ctx` by `completeContext`. -/
+/-- The query `(ctx, assumptions, goal)` as the emitter groups it: the context's declared sorts and
+the datatypes the solver is sent (`Translate.datatypeBlocks`), its declarations, definitions and
+axioms, then the assumptions and the goal. The obligation's own declarations and definitions have
+already been folded into `ctx` by `completeContext`. -/
 def toSMTQuery (ctx : Core.SMT.Context) (assumptions : List Term) (goal : Term) : SMTQuery where
   sorts := ctx.sorts.toList
-  datatypes := []
+  datatypes := (Translate.datatypeBlocks ctx).map (·.map fun d =>
+    (d.name, d.params, d.constructors.map fun (n, fs) => { name := n, args := fs }))
   fnDecls := ctx.ufs.toList
   fnDefs := ctx.ifs.toList
   fnAxioms := ctx.axms.toList
@@ -204,9 +229,10 @@ private theorem retainFunctions_eq {ctx ctx' : Core.SMT.Context} {roots : List T
     · exact (Except.ok.inj h).symm
 
 /-- What `prepareTerms` builds, exactly: with `R` the assembled context pruned to the functions
-`neededFunctions` finds and `required` the sorts the pruned query reaches (`requiredSorts`), the
-prepared context is `R` with the declared sorts and sort aliases the pruned query reaches, its
-axioms and definition bodies normalized; the assumptions and the goal are normalized. -/
+`neededFunctions` finds and `required` the sorts the pruned query reaches (`requiredSorts`) with
+the sorts of the fields of the datatypes they reach (`withFieldSorts`), the prepared context is `R`
+with the declared sorts and sort aliases the pruned query reaches, its axioms and definition bodies
+normalized; the assumptions and the goal are normalized. -/
 private theorem prepareTerms_shape
     {context : Core.SMT.Context} {assumptions : List Term} {goal : Term}
     {definitions : List Core.VarDefinition} {declarations : List Core.VarDeclaration}
@@ -214,7 +240,7 @@ private theorem prepareTerms_shape
     (hassembled : completeContext context definitions declarations = .ok assembled)
     (hprepared : prepareTerms context assumptions goal definitions declarations = .ok p) :
     ∃ R required, R = retainedContext assembled (neededFunctions assembled (goal :: assumptions)) ∧
-      required = requiredSorts R (queryTerms R assumptions goal) ∧
+      required = withFieldSorts R (requiredSorts R (queryTerms R assumptions goal)) ∧
       p = { context := mapContextTerms normalizeTerm { R with
               sorts := .ofArrayUnchecked (reachedSorts R required (reachedAliases R required))
               tySubst := reachedAliases R required }
@@ -234,8 +260,8 @@ private theorem prepareTerms_shape
 /-- When `prepareTerms` succeeds with `p`, and assembling the context with the obligation's
 definitions and declarations (`completeContext`) gives `assembled`, the assumptions and the goal
 of `p` are the original ones normalized (`normalizeTerm`), every axiom of `p`'s context is an
-axiom of `assembled` normalized, and every definition of `p`'s context is a definition of
-`assembled` with its body normalized. -/
+axiom of `assembled` normalized, every definition of `p`'s context is a definition of
+`assembled` with its body normalized, and `p`'s context has the datatypes of `assembled`. -/
 private theorem prepareTerms_eq
     {context : Core.SMT.Context} {assumptions : List Term} {goal : Term}
     {definitions : List Core.VarDefinition} {declarations : List Core.VarDeclaration}
@@ -246,9 +272,10 @@ private theorem prepareTerms_eq
     p.goal = normalizeTerm goal ∧
     (∀ a ∈ p.context.axms.toList, ∃ a₀ ∈ assembled.axms.toList, a = normalizeTerm a₀) ∧
     (∀ f ∈ p.context.ifs.toList,
-      ∃ f₀ ∈ assembled.ifs.toList, f = { f₀ with body := normalizeTerm f₀.body }) := by
+      ∃ f₀ ∈ assembled.ifs.toList, f = { f₀ with body := normalizeTerm f₀.body }) ∧
+    Translate.datatypeBlocks p.context = Translate.datatypeBlocks assembled := by
   obtain ⟨R, required, rfl, -, rfl⟩ := prepareTerms_shape hassembled hprepared
-  refine ⟨rfl, rfl, fun a ha => ?_, fun f hf => ?_⟩
+  refine ⟨rfl, rfl, fun a ha => ?_, fun f hf => ?_, rfl⟩
   · simp only [mapContextTerms_axms_toList, List.mem_map] at ha
     obtain ⟨a₀, ha₀, rfl⟩ := ha
     exact ⟨a₀, ha₀, rfl⟩
@@ -288,6 +315,13 @@ its arguments. -/
 private theorem normalizeTerm_uf (uf : UF) (args : List Term) (ty : TermType) :
     normalizeTerm (.app (.core (.uf uf)) args ty)
       = .app (.core (.uf uf)) (args.map normalizeTerm) ty := by
+  simp [normalizeTerm]
+/-- Normalization keeps an application of a datatype operator (a constructor, a tester or a
+selector) and normalizes its arguments. -/
+private theorem normalizeTerm_datatype_op (k : Op.DatatypeFuncs) (n : String) (args : List Term)
+    (ty : TermType) :
+    normalizeTerm (.app (.datatype_op k n) args ty)
+      = .app (.datatype_op k n) (args.map normalizeTerm) ty := by
   simp [normalizeTerm]
 /-- Normalization keeps `not` of one operand and normalizes the operand: it rewrites no `not`. -/
 private theorem normalizeTerm_not (t : Term) (ty : TermType) :
@@ -759,8 +793,8 @@ private theorem typeCheck_normalizeTerm {ctx : TypedContext} (t : Term) (τ : Te
     exact h
   | .quant k vs tr body =>
     rw [normalizeTerm_quant]
-    exact typeCheck_quant_map (uss := ctx.uss) (ufs := ctx.ufs) (Γ := ctx.Γ) normalizeTerm
-      (fun a _ τa ha => typeCheck_normalizeTerm a τa ha) (fun _ _ hv => hv) h
+    exact typeCheck_quant_map (uss := ctx.uss) (ufs := ctx.ufs) (dts := ctx.dts) (Γ := ctx.Γ)
+      normalizeTerm (fun a _ τa ha => typeCheck_normalizeTerm a τa ha) (fun _ _ hv => hv) h
   | .app op args rty =>
     have ih : ∀ a ∈ args, ∀ τa, Term.typeCheck ctx a = .ok τa →
         Term.typeCheck ctx (normalizeTerm a) = .ok τa :=
@@ -783,8 +817,8 @@ private theorem typeCheck_normalizeTerm {ctx : TypedContext} (t : Term) (τ : Te
           · exact typeCheckArgs_replicate_mem (by rwa [List.length_map]) x hx
         exact conjunction_typeCheck_of _ (distinctPairs_typeCheck _ hall)
     · rw [normalizeTerm_app hop h]
-      exact typeCheck_app_map (uss := ctx.uss) (ufs := ctx.ufs) (Γ := ctx.Γ) normalizeTerm ih
-        (fun _ _ hmem => ⟨hmem, fun _ _ hwf => hwf⟩) h
+      exact typeCheck_app_map (uss := ctx.uss) (ufs := ctx.ufs) (dts := ctx.dts) (Γ := ctx.Γ)
+        normalizeTerm ih (fun _ _ hmem => ⟨hmem, fun _ _ hwf => hwf⟩) (fun _ _ _ hwf => hwf) h
 termination_by sizeOf t
 decreasing_by
   all_goals simp_wf
@@ -1160,6 +1194,39 @@ private theorem denote_normalizeTerm {σ : SortInterp} {𝒜 : ArrayTheory} [Sor
     rw [denote_normalizeTerm I dz mz env a _ ha _ rfl ha',
       denote_normalizeTerm I dz mz env i _ hi _ rfl hi',
       denote_normalizeTerm I dz mz env e _ he _ rfl he']
+  | .app (.datatype_op .constructor c) args rty =>
+    rw [normalizeTerm_datatype_op] at ht'; subst ht'
+    obtain ⟨fts, hfts, hargs, heq⟩ := Term.typeCheck_ctor_inv h
+    obtain ⟨fts', hfts', hargs', -⟩ := Term.typeCheck_ctor_inv h'
+    -- The arguments have the same sorts before and after normalization.
+    have e : fts' = fts := (typeCheckArgs_typeOf hargs').symm.trans
+      (typeCheckArgs_typeOf (typeCheckArgs_map normalizeTerm args fts
+        (fun a _ τa ha => typeCheck_normalizeTerm a τa ha) hargs))
+    subst e heq
+    rw [Term.denoteTyped_ctor I env dz mz c args _ _ h fts' hfts hargs rfl,
+      Term.denoteTyped_ctor I env dz mz c _ _ _ h' fts' hfts' hargs' rfl]
+    simp only [cast_eq]
+    rw [denoteArgs_normalizeTerm I dz mz env args fts' hargs _ rfl hargs']
+  | .app (.datatype_op .tester c) [t1] rty =>
+    rw [normalizeTerm_datatype_op, List.map_cons, List.map_nil] at ht'; subst ht'
+    obtain ⟨ty, ht1, -, heq⟩ := Term.typeCheck_tester_inv h
+    obtain ⟨ty', ht1', -, -⟩ := Term.typeCheck_tester_inv h'
+    have e : ty' = ty := (Term.typeOf_of_typeCheck ht1').symm.trans (typeOf_normalizeTerm ht1)
+    subst e heq
+    rw [Term.denoteTyped_tester I env dz mz c t1 rty .bool h ty' ht1 rfl,
+      Term.denoteTyped_tester I env dz mz c _ rty .bool h' ty' ht1' rfl]
+    simp only [cast_eq]
+    rw [denote_normalizeTerm I dz mz env t1 ty' ht1 _ rfl ht1']
+  | .app (.datatype_op .selector sel) [t1] rty =>
+    rw [normalizeTerm_datatype_op, List.map_cons, List.map_nil] at ht'; subst ht'
+    obtain ⟨ty, ht1, -, heq⟩ := Term.typeCheck_selector_inv h
+    obtain ⟨ty', ht1', -, -⟩ := Term.typeCheck_selector_inv h'
+    have e : ty' = ty := (Term.typeOf_of_typeCheck ht1').symm.trans (typeOf_normalizeTerm ht1)
+    subst e heq
+    rw [Term.denoteTyped_selector I env dz mz sel t1 _ _ h ty' ht1 rfl,
+      Term.denoteTyped_selector I env dz mz sel _ _ _ h' ty' ht1' rfl]
+    simp only [cast_eq]
+    rw [denote_normalizeTerm I dz mz env t1 ty' ht1 _ rfl ht1']
   | .app (.core .not) [] rty | .app (.core .not) (_ :: _ :: _) rty
   | .app (.core .and) [] rty | .app (.core .and) [_] rty | .app (.core .and) (_ :: _ :: _ :: _) rty
   | .app (.core .or) [] rty | .app (.core .or) [_] rty | .app (.core .or) (_ :: _ :: _ :: _) rty
@@ -1184,7 +1251,9 @@ private theorem denote_normalizeTerm {σ : SortInterp} {𝒜 : ArrayTheory} [Sor
   | .app .store (_ :: _ :: _ :: _ :: _) rty
   | .app (.num .rdiv) _ rty | .app (.num .abs) _ rty
   | .app (.bv _) _ rty | .app (.str _) _ rty
-  | .app .option_get _ rty | .app (.datatype_op _ _) _ rty =>
+  | .app (.datatype_op .tester _) [] rty | .app (.datatype_op .tester _) (_ :: _ :: _) rty
+  | .app (.datatype_op .selector _) [] rty | .app (.datatype_op .selector _) (_ :: _ :: _) rty
+  | .app .option_get _ rty =>
     simp [Term.typeCheck] at h
 
 /-- Normalizing every term of an argument list preserves the values: if `args` type-check as
@@ -1218,21 +1287,22 @@ end
 /-- Entailment by a normalized, possibly smaller query implies entailment by the original. The
 original query is a context `ctx` with assumptions `A` and goal `G`. The other is a context `ctx'`
 whose every definition is a definition of `ctx` with its body normalized and whose every axiom is
-the normalization of an axiom of `ctx`, with the normalized assumptions and goal. Both queries
-are assumed well formed: the declared and defined names are distinct and none is a reserved
-binder name, each definition body type-checks to its declared sort using only its parameters,
-the declared functions and the definitions before it, and every axiom, assumption and goal
-type-checks to `Bool`. Nothing else about `ctx'` matters, since the semantics
+the normalization of an axiom of `ctx`, with the normalized assumptions and goal, and with the
+datatypes of `ctx`. Both queries are assumed well formed: the declared and defined names are
+distinct and none is a reserved binder name, each definition body type-checks to its declared sort
+using only its parameters, the declared functions and the definitions before it, and every axiom,
+assumption and goal type-checks to `Bool`. Nothing else about `ctx'` matters, since the semantics
 quantifies over the interpretation of every function. -/
 private theorem entails_of_normalize {ctx ctx' : Core.SMT.Context} {A : List Term} {G : Term}
     (hifs : ∀ f ∈ ctx'.ifs.toList,
       ∃ f₀ ∈ ctx.ifs.toList, f = { f₀ with body := normalizeTerm f₀.body })
     (haxms : ∀ a ∈ ctx'.axms.toList, ∃ a₀ ∈ ctx.axms.toList, a = normalizeTerm a₀)
+    (hdts : Translate.datatypeBlocks ctx' = Translate.datatypeBlocks ctx)
     (hwf : (toSMTQuery ctx A G).WF)
     (hwf' : (toSMTQuery ctx' (A.map normalizeTerm) (normalizeTerm G)).WF) :
     (toSMTQuery ctx' (A.map normalizeTerm) (normalizeTerm G)).EntailsObl hwf' →
     (toSMTQuery ctx A G).EntailsObl hwf := by
-  intro hE σ hσ 𝒜 I env dz mz hcons hasserts
+  intro hE σ hσ 𝒜 I env dz mz hcons hdt hasserts
   -- Every assertion of the prepared query is the normalization of an assertion that holds.
   have hasserts' : ∀ t (ht : t ∈ (toSMTQuery ctx' (A.map normalizeTerm)
       (normalizeTerm G)).asserts),
@@ -1259,7 +1329,12 @@ private theorem entails_of_normalize {ctx ctx' : Core.SMT.Context} {A : List Ter
     rw [h0]
     exact (denote_normalizeTerm I dz mz (hlToEnv f₀.args hl) f₀.body f₀.out
       (hwf.fsTypeCheck f₀ hmem₀) _ rfl (hwf'.fsTypeCheck _ hmem)).symm
-  have hG := hE σ hσ 𝒜 I env dz mz hcons' hasserts'
+  -- The two queries have the same datatypes, so the same laws.
+  have hdt' :
+      DatatypeLaws (toSMTQuery ctx' (A.map normalizeTerm) (normalizeTerm G)).datatypes I := by
+    simp only [toSMTQuery, hdts]
+    exact hdt
+  have hG := hE σ hσ 𝒜 I env dz mz hcons' hdt' hasserts'
   exact (denote_normalizeTerm I dz mz env G .bool hwf.oblWF _ rfl hwf'.oblWF).symm.trans hG
 
 /-- Entailment by a query carries over to an equal query, whatever the proofs that the two are
@@ -1275,13 +1350,13 @@ private theorem EntailsObl_congr {q q' : SMTQuery} (h : q = q') (hwf : q.WF) (hw
 /-- Replacing every definition body by its normalization keeps a `define-fun` preamble well formed
 (`IFsWF`: each body type-checks against the declarations, the definitions before it and its
 parameters). -/
-private theorem IFsWF_map_normalize {uss : USCtx} {ufs : UFCtx} {fs : List IF}
-    (h : IFsWF uss ufs fs) :
-    IFsWF uss ufs (fs.map fun d => { d with body := normalizeTerm d.body }) := by
+private theorem IFsWF_map_normalize {uss : USCtx} {dts : DatatypeCtx} {ufs : UFCtx} {fs : List IF}
+    (h : IFsWF uss dts ufs fs) :
+    IFsWF uss dts ufs (fs.map fun d => { d with body := normalizeTerm d.body }) := by
   induction h with
   | nil => exact IFsWF.nil
   | @cons ufs f rest hf _ ih =>
-    exact IFsWF.cons (typeCheck_normalizeTerm (ctx := ⟨uss, ufs, f.args⟩) f.body f.out hf) ih
+    exact IFsWF.cons (typeCheck_normalizeTerm (ctx := ⟨uss, ufs, f.args, dts⟩) f.body f.out hf) ih
 
 /-- **Normalization keeps a query well formed.** Normalizing the goal, the assumptions, and the
 axioms and definition bodies of the context (`mapContextTerms normalizeTerm`) keeps
@@ -1294,17 +1369,20 @@ private theorem normalize_WF {ctx : Core.SMT.Context} {A : List Term} {G : Term}
       (normalizeTerm G)).ufs = (toSMTQuery ctx A G).ufs := by
     simp only [SMTQuery.ufs, toSMTQuery, mapContextTerms_ifs_toList, List.map_map]
     rfl
-  have key : ∀ t τ, Term.typeCheck ⟨(toSMTQuery ctx A G).sorts, (toSMTQuery ctx A G).ufs, []⟩ t
-      = .ok τ →
+  have key : ∀ t τ, Term.typeCheck ⟨(toSMTQuery ctx A G).uss, (toSMTQuery ctx A G).ufs, [],
+      (toSMTQuery ctx A G).datatypes⟩ t = .ok τ →
       Term.typeCheck ⟨(toSMTQuery (mapContextTerms normalizeTerm ctx) (A.map normalizeTerm)
-        (normalizeTerm G)).sorts, (toSMTQuery (mapContextTerms normalizeTerm ctx)
-        (A.map normalizeTerm) (normalizeTerm G)).ufs, []⟩ (normalizeTerm t) = .ok τ := by
+        (normalizeTerm G)).uss, (toSMTQuery (mapContextTerms normalizeTerm ctx)
+        (A.map normalizeTerm) (normalizeTerm G)).ufs, [],
+        (toSMTQuery (mapContextTerms normalizeTerm ctx) (A.map normalizeTerm)
+        (normalizeTerm G)).datatypes⟩ (normalizeTerm t) = .ok τ := by
     intro t τ ht
     rw [hufs]
     exact typeCheck_normalizeTerm t τ ht
-  refine ⟨?_, ?_, IFsWF.nil, ?_, ?_⟩
+  refine ⟨?_, ?_, IFsWF.nil, ?_, ?_, h.datatypesWF, by rw [hufs]; exact h.no_datatype_op⟩
   · rw [hufs]; exact h.ufsWF
-  · show IFsWF ctx.sorts.toList ctx.ufs.toList (mapContextTerms normalizeTerm ctx).ifs.toList
+  · show IFsWF (toSMTQuery ctx A G).uss (toSMTQuery ctx A G).datatypes ctx.ufs.toList
+      (mapContextTerms normalizeTerm ctx).ifs.toList
     rw [mapContextTerms_ifs_toList]
     exact IFsWF_map_normalize h.fnDefsWF
   · intro t ht
@@ -1324,9 +1402,10 @@ private theorem normalize_WF {ctx : Core.SMT.Context} {A : List Term} {G : Term}
 `N` has (`retainedContext`) and replace the declared sorts by `sorts` (and the sort aliases, which
 `toSMTQuery` ignores). The result is well formed when `ctx` is, provided every term of the pruned
 query (`queryTerms`: the goal, the assumptions, the axioms and the kept definition bodies) applies
-only functions `N` has (`hfun`), and every declared sort of `ctx` that type checking checks in such
+only functions `N` has (`hfun`), every declared sort of `ctx` that type checking checks in such
 a term (by name and number of arguments, in a sort it checks or a sort that one is built from) is in
-`sorts` (`hsort`). -/
+`sorts` (`hsort`), and every sort of `sorts` is a declared sort of `ctx` (`hsub`). The datatypes
+stay those of `ctx`. -/
 private theorem prune_WF {ctx : Core.SMT.Context} {A : List Term} {G : Term}
     {N : Std.HashSet UF} {sorts : Util.OrderedSet Strata.DL.SMT.Sort}
     {aliases : Map String TermType}
@@ -1334,7 +1413,8 @@ private theorem prune_WF {ctx : Core.SMT.Context} {A : List Term} {G : Term}
     (hfun : ∀ t ∈ queryTerms (retainedContext ctx N) A G, FunsIn N t)
     (hsort : ∀ t ∈ queryTerms (retainedContext ctx N) A G, ∀ s, SubTerm s t →
       ∀ ty, checkedSort s ty → ∀ id args, SortPart (.constr id args) ty →
-      ∀ srt ∈ ctx.sorts.toList, srt.name = id → srt.arity = args.length → srt ∈ sorts.toList) :
+      ∀ srt ∈ ctx.sorts.toList, srt.name = id → srt.arity = args.length → srt ∈ sorts.toList)
+    (hsub : ∀ srt ∈ sorts.toList, srt ∈ ctx.sorts.toList) :
     (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases } A G).WF := by
   have hufsR := retainedContext_ufs_toList ctx N
   have hifsR := retainedContext_ifs_toList ctx N
@@ -1358,29 +1438,40 @@ private theorem prune_WF {ctx : Core.SMT.Context} {A : List Term} {G : Term}
     · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hu
       exact List.mem_append_right _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hg, hN⟩))
   have hsorts : ∀ t ∈ queryTerms (retainedContext ctx N) A G, ∀ s, SubTerm s t →
-      ∀ ty, checkedSort s ty → TermType.WFSort ctx.sorts.toList ty = true →
-        TermType.WFSort sorts.toList ty = true :=
-    fun t ht s hs ty hty => WFSort_restrict ty (hsort t ht s hs ty hty)
+      ∀ ty, checkedSort s ty → TermType.WFSort (toSMTQuery ctx A G).uss ty = true →
+        TermType.WFSort
+          (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases } A G).uss
+          ty = true := by
+    intro t ht s hs ty hty
+    apply WFSort_restrict ty
+    intro id args hpart srt hsrt hname harity
+    rcases List.mem_append.mp hsrt with hsrt | hsrt
+    · exact List.mem_append_left _ (hsort t ht s hs ty hty id args hpart srt hsrt hname harity)
+    · exact List.mem_append_right _ hsrt
   have hterm : ∀ t ∈ queryTerms (retainedContext ctx N) A G,
-      Term.typeCheck ⟨(toSMTQuery ctx A G).sorts, (toSMTQuery ctx A G).ufs, []⟩ t = .ok .bool →
+      Term.typeCheck ⟨(toSMTQuery ctx A G).uss, (toSMTQuery ctx A G).ufs, [],
+        (toSMTQuery ctx A G).datatypes⟩ t = .ok .bool →
       Term.typeCheck ⟨(toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases }
-        A G).sorts, (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases }
-        A G).ufs, []⟩ t = .ok .bool := by
+        A G).uss, (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases }
+        A G).ufs, [], (toSMTQuery ctx A G).datatypes⟩ t = .ok .bool := by
     intro t ht htc
     exact typeCheck_restrict [] t .bool
       (fun s hs uf args rty e hmem => hbase uf hmem (hfun t ht s hs uf args rty e))
       (hsorts t ht) htc
-  refine ⟨?_, ?_, IFsWF.nil, ?_, ?_⟩
-  · -- The kept names are a sublist of the assembled ones.
-    have hsub : (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases }
-        A G).ufs.Sublist (toSMTQuery ctx A G).ufs := by
-      rw [hq'ufs, hqufs]
-      exact List.Sublist.append (List.filter_sublist)
-        ((List.filter_sublist).map IF.toUF)
-    have hsubId := hsub.map (·.id)
-    exact ⟨h.ufsWF.uf_nodup.sublist hsubId,
+  -- The kept names are a sublist of the assembled ones.
+  have hkept : (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases }
+      A G).ufs.Sublist (toSMTQuery ctx A G).ufs := by
+    rw [hq'ufs, hqufs]
+    exact List.Sublist.append (List.filter_sublist)
+      ((List.filter_sublist).map IF.toUF)
+  have hsubId := hkept.map (·.id)
+  refine ⟨?_, ?_, IFsWF.nil, ?_, ?_, ?_,
+    fun hd k n hn => h.no_datatype_op hd k n (hsubId.subset hn)⟩
+  · exact ⟨h.ufsWF.uf_nodup.sublist hsubId,
       fun n hn => h.ufsWF.no_reserved n (hsubId.subset hn)⟩
-  · show IFsWF sorts.toList (retainedContext ctx N).ufs.toList (retainedContext ctx N).ifs.toList
+  · show IFsWF (toSMTQuery { retainedContext ctx N with sorts := sorts, tySubst := aliases }
+      A G).uss (toSMTQuery ctx A G).datatypes (retainedContext ctx N).ufs.toList
+      (retainedContext ctx N).ifs.toList
     rw [hifsR, hufsR]
     refine IFsWF_filter h.fnDefsWF _ ?_ ?_
     · intro u hu hN
@@ -1399,6 +1490,9 @@ private theorem prune_WF {ctx : Core.SMT.Context} {A : List Term} {G : Term}
     · exact Or.inl (Or.inr ht')
     · exact Or.inl (Or.inl (Or.inr ht'))
   · exact hterm G (List.mem_cons_self) h.oblWF
+  · -- The datatypes are those of `ctx`, and the declared sorts some of its.
+    obtain ⟨hn, hd, ha, hc, hs, hi, hf⟩ := h.datatypesWF
+    exact ⟨hn, fun d hd' s hs' => hd d hd' s (hsub s hs'), ha, hc, hs, hi, hf⟩
 
 /-! ### The main theorems: `prepareTerms_WF` and `prepareTerms_sound` -/
 
@@ -1442,7 +1536,8 @@ theorem prepareTerms_WF
   · exact mem_reachedSorts
       (retainedContext assembled (neededFunctions assembled (goal :: assumptions)))
       (queryTerms (retainedContext assembled (neededFunctions assembled (goal :: assumptions)))
-        assumptions goal) _
+        assumptions goal) _ (fun _ hx => Array.mem_append_left _ hx) _
+  · exact reachedSorts_sub _ _ _
 
 /-- **Preparation reflects entailment.** If `prepareTerms` accepts a query, the assembled query
 (the context that `completeContext` builds from the query's context, definitions and
@@ -1460,12 +1555,12 @@ theorem prepareTerms_sound
     (toSMTQuery p.context p.assumptions p.goal).EntailsObl
         (prepareTerms_WF hassembled hprepared hwf) →
     (toSMTQuery assembled assumptions goal).EntailsObl hwf := by
-  obtain ⟨hA, hG, haxms, hifs⟩ := prepareTerms_eq hassembled hprepared
+  obtain ⟨hA, hG, haxms, hifs, hdts⟩ := prepareTerms_eq hassembled hprepared
   have hq : toSMTQuery p.context p.assumptions p.goal
       = toSMTQuery p.context (assumptions.map normalizeTerm) (normalizeTerm goal) := by
     rw [hA, hG]
   intro hE
   have hwf'' := hq ▸ prepareTerms_WF hassembled hprepared hwf
-  exact entails_of_normalize hifs haxms hwf hwf'' (EntailsObl_congr hq _ hwf'' hE)
+  exact entails_of_normalize hifs haxms hdts hwf hwf'' (EntailsObl_congr hq _ hwf'' hE)
 
 end Strata.SMT.LeanExport

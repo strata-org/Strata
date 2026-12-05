@@ -19,6 +19,7 @@ public import Strata.Transform.SpecificationProps
 public import Strata.DL.Util.StringGen
 import Strata.DL.Imperative.BasicBlock
 import all Strata.DL.Imperative.Cmd
+import all Strata.DL.Imperative.MetaData
 import all Strata.DL.Imperative.StmtProps
 import all Strata.Util.Relations
 import all Strata.Util.RelationsProps
@@ -6058,6 +6059,8 @@ private structure AnalysesMemEq {P : PureExpr} [HasFvars P]
     n ∈ Cmds.getVars accum ∨ n ∈ Block.getVars (Block.cfgLive ss)
   initTypes : ∀ ty, ty ∈ Blocks.initTypes blocks ↔
     ty ∈ Cmds.initTypes accum ∨ ty ∈ Block.initTypes (Block.cfgLive ss)
+  /-- Every block has empty metadata. -/
+  md : ∀ b ∈ blocks, b.2.md = MetaData.empty
 
 @[simp] private theorem mem_definedVars_reverse {P : PureExpr}
     (n : P.Ident) (cmds : List (Cmd P)) :
@@ -6123,6 +6126,43 @@ private theorem flushCmds_analyses {P : PureExpr}
         Blocks.initTypes, OptionalTransfer.readVars,
         Cmds.initTypes]
 
+/-- Every block `flushCmds` builds has empty metadata. -/
+private theorem flushCmds_md {P : PureExpr} [HasBool P] (pfx : String) (accum : List (Cmd P))
+    (transfer? : Option (DetTransferCmd String P)) (k : String)
+    (gen gen' : StringGenState) (entry : String)
+    (blocks : DetBlocks String (Cmd P) P)
+    (h : flushCmds pfx accum transfer? k gen = ((entry, blocks), gen')) :
+    ∀ b ∈ blocks, b.2.md = MetaData.empty := by
+  unfold flushCmds at h
+  cases transfer? with
+  | none =>
+      by_cases hempty : accum.isEmpty
+      · rw [ite_eq_left hempty] at h
+        simp only [pure, StateT.pure] at h
+        injection h with hp _
+        injection hp with _ hb
+        subst hb
+        intro b hb
+        cases hb
+      · rw [ite_eq_right hempty] at h
+        simp only [bind, StateT.bind, pure, StateT.pure, Id] at h
+        injection h with hp _
+        injection hp with _ hb
+        subst hb
+        intro b hb
+        simp only [List.mem_singleton] at hb
+        subst hb
+        rfl
+  | some transfer =>
+      simp only [bind, StateT.bind, pure, StateT.pure, Id] at h
+      injection h with hp _
+      injection hp with _ hb
+      subst hb
+      intro b hb
+      simp only [List.mem_singleton] at hb
+      subst hb
+      rfl
+
 private theorem stmtsToBlocks_analyses {P : PureExpr}
     [HasBool P] [HasFvar P] [HasFvars P] [LawfulHasVal P] [LawfulHasBool P] [HasOps P]
         [LawfulHasFvar P] [HasIdent P] [HasInt P]
@@ -6141,11 +6181,13 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
       have hflush : flushCmds listTailPrefix accum none k gen = ((entry, blocks), gen') := by
         simpa [stmtsToBlocks] using h
       have hf := flushCmds_analyses listTailPrefix accum none k gen gen' entry blocks hflush
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.initVars] using hf.1 n
       · intro n; simpa [Block.cfgLive] using hf.2.1 n
       · intro n; simpa [Block.cfgLive, Block.getVars, Stmt.getVars, OptionalTransfer.readVars] using hf.2.2.1 n
       · intro ty; simpa [Block.cfgLive, Block.initTypes, Stmt.initTypes] using hf.2.2.2 ty
+      · intro b hb
+        grind [AnalysesMemEq.md, flushCmds_md]
   | (.cmd c) :: rest =>
       simp only [stmtsToBlocks] at h
       simp only [Block.noNondetGuards, Stmt.noNondetGuards, Bool.true_and] at hng
@@ -6153,7 +6195,7 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
       simp only [Block.noMeasureLoops, Stmt.noMeasureLoops, Bool.true_and] at hnm
       have ih := stmtsToBlocks_analyses k rest exitConts (c :: accum)
         gen gen' entry blocks hng hni hnm h
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · intro n
         rw [ih.definedVars n]
         simp [Block.cfgLive, Stmt.cfgLive, Block.initVars,
@@ -6174,22 +6216,28 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
         simp [Block.cfgLive, Stmt.cfgLive, Block.initTypes, Stmt.initTypes,
           Cmds.initTypes, List.mem_append]
         grind
+      · intro b hb
+        grind [AnalysesMemEq.md, flushCmds_md]
   | (.exit l md) :: rest =>
       simp only [stmtsToBlocks] at h
       split at h
       · rename_i target hlookup
         have hf := flushCmds_analyses (blockExitPrefix l) accum none target gen gen' entry blocks h
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.initVars] using hf.1 n
         · intro n; simpa [Block.cfgLive] using hf.2.1 n
         · intro n; simpa [Block.cfgLive, Block.getVars, Stmt.getVars, OptionalTransfer.readVars] using hf.2.2.1 n
         · intro ty; simpa [Block.cfgLive, Block.initTypes, Stmt.initTypes] using hf.2.2.2 ty
+        · intro b hb
+          grind [AnalysesMemEq.md, flushCmds_md]
       · have hf := flushCmds_analyses (blockExitPrefix l) accum none k gen gen' entry blocks h
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.initVars] using hf.1 n
         · intro n; simpa [Block.cfgLive] using hf.2.1 n
         · intro n; simpa [Block.cfgLive, Block.getVars, Stmt.getVars, OptionalTransfer.readVars] using hf.2.2.1 n
         · intro ty; simpa [Block.cfgLive, Block.initTypes, Stmt.initTypes] using hf.2.2.2 ty
+        · intro b hb
+          grind [AnalysesMemEq.md, flushCmds_md]
   | (.typeDecl tc md) :: rest =>
       simp only [stmtsToBlocks] at h
       simp only [Block.noNondetGuards, Stmt.noNondetGuards, Bool.true_and] at hng
@@ -6197,7 +6245,7 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
       simp only [Block.noMeasureLoops, Stmt.noMeasureLoops, Bool.true_and] at hnm
       have ih := stmtsToBlocks_analyses k rest exitConts accum
         gen gen' entry blocks hng hni hnm h
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.initVars,
           Block.definedVars, Stmt.definedVars] using ih.definedVars n
       · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.modifiedVars,
@@ -6206,6 +6254,8 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
           Stmt.getVars] using ih.readVars n
       · intro ty; simpa [Block.cfgLive, Stmt.cfgLive, Block.initTypes,
           Stmt.initTypes] using ih.initTypes ty
+      · intro b hb
+        grind [AnalysesMemEq.md, flushCmds_md]
   | (.block l body _) :: rest =>
       simp only [stmtsToBlocks, bind, StateT.bind, pure, Id] at h
       generalize hr : stmtsToBlocks k rest exitConts [] gen = rr at h
@@ -6232,7 +6282,7 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
           genRest genBody bodyEntry bodyBlocks hng.1 hni.1 hnm.1 hb
         have ia := flushCmds_analyses blockFlushPrefix accum none bodyEntry genBody
           genFlush accumEntry accumBlocks hf
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · intro x
           have ha := ia.1 x
           have hb := ib.definedVars x
@@ -6257,6 +6307,8 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
           have hr := ir.initTypes x
           simp_all [Blocks.initTypes, Cmds.initTypes, Block.cfgLive, Stmt.cfgLive,
             Block.initTypes, Stmt.initTypes, List.mem_append]
+        · intro b hb
+          grind [AnalysesMemEq.md, flushCmds_md]
       · rename_i heq
         injection h with hp hg
         injection hp with hentry hblocks
@@ -6271,7 +6323,7 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
           genRest genBody bodyEntry bodyBlocks hng.1 hni.1 hnm.1 hb
         have ia := flushCmds_analyses blockFlushPrefix accum none bodyEntry genBody
           genFlush accumEntry accumBlocks hf
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · intro x
           have ha := ia.1 x
           have hb := ib.definedVars x
@@ -6296,6 +6348,8 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
           have hr := ir.initTypes x
           simp_all [Blocks.initTypes, Cmds.initTypes, Block.cfgLive, Stmt.cfgLive,
             Block.initTypes, Stmt.initTypes, List.mem_append]
+        · intro b hb
+          grind [AnalysesMemEq.md, flushCmds_md]
   | (.ite guard thenBranch elseBranch _) :: rest =>
       cases guard with
       | nondet => simp [Block.noNondetGuards, Stmt.noNondetGuards] at hng
@@ -6334,7 +6388,7 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
         have ia := flushCmds_analyses iteFlushPrefix (accum ++ [])
           (some (.condGoto condition thenEntry elseEntry .empty)) iteLabel genLabel genFlush
           accumEntry accumBlocks hf
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · intro x
           have ha := ia.1 x
           have ht := it.definedVars x
@@ -6366,6 +6420,8 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
           have hr := ir.initTypes x
           simp_all [Blocks.initTypes, Cmds.initTypes, Block.cfgLive, Stmt.cfgLive,
             Block.initTypes, Stmt.initTypes, List.mem_append]
+        · intro b hb
+          grind [AnalysesMemEq.md, flushCmds_md]
   | (.loop guard measure invariants body _) :: rest =>
       cases guard with
       | nondet => simp [Block.noNondetGuards, Stmt.noNondetGuards] at hng
@@ -6407,7 +6463,7 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
             genLoop genBody bodyEntry bodyBlocks hng.1 hni.1.2 hnm.1.2 hb
           have ia := flushCmds_analyses beforeLoopPrefix accum none loopEntry genBody genFlush
             accumEntry accumBlocks hf
-          refine ⟨?_, ?_, ?_, ?_⟩
+          refine ⟨?_, ?_, ?_, ?_, ?_⟩
           · intro x
             have ha := ia.1 x
             have hb := ib.definedVars x
@@ -6444,8 +6500,11 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
             simp [Blocks.initTypes, Cmds.initTypes, Block.cfgLive, Stmt.cfgLive,
               Block.initTypes, Stmt.initTypes]
             simp only [or_assoc]
+          · intro b hb
+            grind [AnalysesMemEq.md, flushCmds_md]
   termination_by sizeOf ss
   decreasing_by all_goals (simp_wf; try omega)
+
 
 private theorem stmtsToCFG_analyses {P : PureExpr}
     [HasBool P] [HasFvar P] [HasFvars P] [LawfulHasVal P] [LawfulHasBool P] [HasOps P]
@@ -6488,11 +6547,37 @@ private theorem stmtsToCFG_analyses {P : PureExpr}
       block.cmds.flatMap (HasVarsImp.modifiedVars (P := P))) ↔ _
     simpa [Blocks.modifiedVars, terminal, endBlock] using ha.modifiedVars n
   · intro n
+    have hmd : ∀ b ∈ result.1.2 ++ [terminal], b.2.md = MetaData.empty := by
+      intro b hb
+      rcases List.mem_append.mp hb with hb | hb
+      · exact ha.md b hb
+      · rw [List.mem_singleton.mp hb]
+    have hcongr : ∀ (L : List (String × DetBlock String (Cmd P) P)) (f g : _ → List P.Ident),
+        (∀ x ∈ L, f x = g x) → L.flatMap f = L.flatMap g := by
+      intro L f g h
+      induction L with
+      | nil => rfl
+      | cons x L ih =>
+        simp only [List.flatMap_cons]
+        rw [h x List.mem_cons_self, ih fun y hy => h y (List.mem_cons_of_mem _ hy)]
     change n ∈ (result.1.2 ++ [terminal]).flatMap (fun (_, block) =>
+      block.cmds.flatMap (HasVarsImp.readVars (P := P)) ++
+        (match block.transfer with
+         | .condGoto guard _ _ _ => HasFvars.getFvars guard
+         | .finish _ => []) ++
+        block.md.loopInvariantValues.flatMap fun v => match v with
+          | .expr e => HasFvars.getFvars e
+          | _ => []) ↔ _
+    rw [hcongr _ _ (fun (_, block) =>
       block.cmds.flatMap (HasVarsImp.readVars (P := P)) ++
         match block.transfer with
         | .condGoto guard _ _ _ => HasFvars.getFvars guard
-        | .finish _ => []) ↔ _
+        | .finish _ => []) fun b hb => by
+          obtain ⟨l, blk⟩ := b
+          have h0 := hmd _ hb
+          dsimp only at h0 ⊢
+          rw [h0]
+          simp [MetaData.loopInvariantValues, MetaData.empty]]
     simpa [Blocks.readVars, Transfer.readVars, terminal, endBlock] using ha.readVars n
   · intro ty
     change ty ∈ (result.1.2 ++ [terminal]).flatMap (fun (_, block) =>

@@ -208,17 +208,20 @@ theorem tyInst?_subst {decl ty : LMonoTy} {S : Subst} (h : tyInst? decl ty = som
 /-- The constant the concrete evaluator of a function of `fac` gives an application of the
     function to constants: the operator is annotated with an instance of the function's declared
     type (`tyInst?`), every argument is a constant, the evaluator, given that annotation, returns
-    a constant and the application type checks at that constant's type. -/
+    a constant and the application type checks at that constant's type. The arguments and the
+    result must be `ctorsIn` in `fac` (`LExpr.CtorsIn`): every datatype value in them names a
+    constructor of `fac`. -/
 @[expose] def concreteFold (fac : Lambda.Factory CoreLParams) (e : Expression.Expr) :
     Option LConst :=
   match fac.callOfLFunc e with
   | some (.op _ o (some ty), args, fn) =>
     if fn.name.name = o.name ∧
         (tyInst? (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)) ty).isSome ∧
-        args.all LExpr.isConst = true then
+        args.all LExpr.isConst = true ∧ args.all (·.ctorsIn fac) = true then
       match fn.concreteEval.bind (fun ce => ce coreLoc (some ty) args) with
       | some (.const _ c) =>
-        if c.wt = true ∧ LExpr.typeCheck [] e = some c.ty then some c else none
+        if c.wt = true ∧ c.ctorsIn fac = true ∧ LExpr.typeCheck [] e = some c.ty then some c
+        else none
       | _ => none
     else none
   | _ => none
@@ -226,17 +229,19 @@ theorem tyInst?_subst {decl ty : LMonoTy} {S : Subst} (h : tyInst? decl ty = som
 /-- `concreteFold` with closed arguments in place of constants: the constant the concrete
     evaluator of a function of `fac` gives an application of the function, at an instance of its
     declared type (`tyInst?`), to arguments with no free variable, such as a datatype's destructor
-    applied to a constructor application of literals. -/
+    applied to a constructor application of literals. The arguments and the result must be
+    `ctorsIn` in `fac` (`LExpr.CtorsIn`). -/
 @[expose] def closedFold (fac : Lambda.Factory CoreLParams) (e : Expression.Expr) :
     Option LConst :=
   match fac.callOfLFunc e with
   | some (.op _ o (some ty), args, fn) =>
     if fn.name.name = o.name ∧
         (tyInst? (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)) ty).isSome ∧
-        args.all (·.freeVars.isEmpty) = true then
+        args.all (·.freeVars.isEmpty) = true ∧ args.all (·.ctorsIn fac) = true then
       match fn.concreteEval.bind (fun ce => ce coreLoc (some ty) args) with
       | some (.const _ c) =>
-        if c.wt = true ∧ LExpr.typeCheck [] e = some c.ty then some c else none
+        if c.wt = true ∧ c.ctorsIn fac = true ∧ LExpr.typeCheck [] e = some c.ty then some c
+        else none
       | _ => none
     else none
   | _ => none
@@ -258,8 +263,8 @@ private theorem closedFold_of_concreteFold {fac : Lambda.Factory CoreLParams}
   split at h <;> try cases h
   rename_i hc
   rw [ite_eq_left ⟨hc.1, hc.2.1, List.all_eq_true.2 fun a ha => by
-    have := List.all_eq_true.1 hc.2.2 a ha
-    cases a <;> simp_all [LExpr.isConst, LExpr.freeVars]⟩]
+    have hca := List.all_eq_true.1 hc.2.2.1 a ha
+    cases a <;> simp_all [LExpr.isConst, LExpr.freeVars], hc.2.2.2⟩]
   exact h
 
 /-- An expression `concreteFold` folds to the literal `c` type checks at `c`'s type. -/
@@ -267,7 +272,7 @@ theorem concreteFold_typeCheck {fac : Lambda.Factory CoreLParams} {e : Expressio
     {c : LConst} (h : concreteFold fac e = some c) : LExpr.typeCheck [] e = some c.ty := by
   unfold concreteFold at h
   (repeat' split at h) <;> cases h
-  exact ‹_ ∧ _›.2
+  exact (‹c.wt = true ∧ c.ctorsIn fac = true ∧ LExpr.typeCheck [] e = some c.ty›).2.2
 
 /-- **`concreteFold` yields only well-typed literals**: it folds only to a well-typed result
     of the concrete evaluator. -/
@@ -548,13 +553,13 @@ theorem closedFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLPara
   split at h <;> try cases h
   rename_i m o ty args fn hcall
   split at h <;> try cases h
-  obtain ⟨hn, hty, hargs⟩ := ‹_ ∧ _ ∧ _›
+  obtain ⟨hn, hty, hargs, hgen⟩ := ‹_ ∧ _ ∧ _ ∧ _›
   obtain ⟨S, hS⟩ := Option.isSome_iff_exists.1 hty
   replace hty := (subst_mkArrow' S _ _).symm.trans (tyInst?_subst hS)
   split at h <;> try cases h
   rename_i m' _ hce
   split at h <;> try cases h
-  obtain ⟨hcw, htc⟩ := ‹c.wt = true ∧ _›
+  obtain ⟨hcw, hcg, htc⟩ := ‹c.wt = true ∧ _›
   letI := F.model.allInhabited
   have hT := LExpr.typeCheck_to_HasTypeA htc
   have hgl : getLFuncCall.go e [] = _ := callOfLFunc_getLFuncCall hcall
@@ -606,6 +611,8 @@ theorem closedFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLPara
     fun hτ h1 h2 => by subst hτ; cases h1; cases h2; rfl
   have hci := opInterp_of_concreteEval_subst F.model hlook hn S (hty ▸ hce) F.tyVarVal
     (ValStore.fvarVal F.model.tcInterp σ) h_args hres
+    (fun a ha => (LExpr.ctorsIn_iff _ a).1 (List.all_eq_true.1 hgen a ha))
+    (LExpr.ctorsIn_const.2 hcg)
   have hop : ∀ {s1 s2 : LSort} (_ : s1 = s2),
       HEq (F.model.opInterp o.name s1) (F.model.opInterp o.name s2) := fun h => by subst h; rfl
   have happ : ∀ {L : List LSort} {r r' : LSort} (_ : r = r')

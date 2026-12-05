@@ -107,6 +107,20 @@ inductive Config (P : PureExpr.{u}) (CmdT : Type) : Type u where
 
 variable {P : PureExpr} {CmdT : Type}
 
+/-- The environment `ρ` with its factory replaced by `φ` of it. -/
+@[expose] def Env.mapFactory (φ : P.Factory → P.Factory) (ρ : Env P) : Env P :=
+  { ρ with factory := φ ρ.factory }
+
+/-- The configuration `c` with the factory of each of its environments replaced by `φ` of it
+(`Env.mapFactory`). -/
+@[expose] def Config.mapFactory (φ : P.Factory → P.Factory) : Config P CmdT → Config P CmdT
+  | .stmt s ρ => .stmt s (ρ.mapFactory φ)
+  | .stmts ss ρ => .stmts ss (ρ.mapFactory φ)
+  | .terminal ρ => .terminal (ρ.mapFactory φ)
+  | .exiting l ρ => .exiting l (ρ.mapFactory φ)
+  | .block l σ inner => .block l σ (inner.mapFactory φ)
+  | .seq inner ss => .seq (inner.mapFactory φ) ss
+
 /-- Extract the execution environment from a configuration. -/
 @[expose] def Config.getEnv : Config P CmdT → Env P
   | .stmt _ ρ => ρ

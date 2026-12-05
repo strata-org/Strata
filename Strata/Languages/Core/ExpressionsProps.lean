@@ -7,8 +7,10 @@ module
 
 public import Strata.Languages.Core.Expressions
 public import Strata.Languages.Core.Factory
+public import Strata.DL.Imperative.Store
 import Strata.DL.Lambda.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
+import Strata.DL.Lambda.LExprDenoteEvalSubst
 import all Strata.Languages.Core.Expressions
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF
@@ -23,11 +25,15 @@ read (`Core.not_getFvars`), has no annotated free-variable occurrence the expres
 have (`Core.not_getTypedFvars`), and refers only to the operators of the expression and the
 built-in `Bool.Not` (`Core.not_getOps`); a comparison `a < b` of expressions reads, annotates and
 refers only to theirs and the built-in `Int.Lt` (`Core.lt_getFvars`, `Core.lt_getTypedFvars`,
-`Core.lt_getOps`).  `EqModuloMeta.beq` on Core expressions, on `Option`s of them and on
+`Core.lt_getOps`), and neither adds an annotation type variable (`Core.not_annotTyVars`,
+`Core.lt_annotTyVars`).  `EqModuloMeta.beq` on Core expressions, on `Option`s of them and on
 products is `true` exactly when the metadata-erased operands are equal — it ignores metadata,
 not values (`eqModuloMeta_beq_iff`, `eqModuloMeta_beq_option_iff`, `eqModuloMeta_beq_prod_iff`).
 A variable reference that evaluates gives the stored value of the variable
-(`Expression.eval_mkFvar_some`). -/
+(`Expression.eval_mkFvar_some`).  Substituting for free variables expressions that evaluate to
+their values keeps the value of an expression (`Expression.eval_substFvars_of_lookup`).
+Extending the typing `Expression.liftTy TyOf` by definitions it agrees with leaves it unchanged
+(`Expression.liftTy_extend`). -/
 
 namespace Core
 
@@ -103,6 +109,29 @@ theorem lt_getOps (a b : Expression.Expr) :
   · exact .inl ho
   · exact .inr (.inl ho)
 
+/-- The negation of an expression has the annotation type variables of the expression. -/
+theorem not_annotTyVars (g : Expression.Expr) :
+    ∀ v ∈ Lambda.annotTyVars (HasBoolOps.not g), v ∈ Lambda.annotTyVars g := by
+  intro v hv
+  simp only [HasBoolOps.not] at hv
+  split at hv
+  · simp [Lambda.annotTyVars, Lambda.exprAnnotTys] at hv
+  · simpa [Lambda.annotTyVars, Lambda.exprAnnotTys, Lambda.WFLFunc.opExpr,
+      Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr, Lambda.boolNotFunc, Lambda.unaryOp,
+      ListMap.values, Lambda.LMonoTy.destructArrow, Lambda.LMonoTy.mkArrow, Lambda.LMonoTy.bool,
+      Lambda.LMonoTy.arrow, Lambda.LMonoTy.freeVars, Lambda.LMonoTys.freeVars] using hv
+
+/-- The comparison `a < b` of expressions has the annotation type variables of `a` and `b`. -/
+theorem lt_annotTyVars (a b : Expression.Expr) :
+    ∀ v ∈ Lambda.annotTyVars (HasIntOps.lt a b),
+      v ∈ Lambda.annotTyVars a ∨ v ∈ Lambda.annotTyVars b := by
+  intro v hv
+  simpa [HasIntOps.lt, Lambda.annotTyVars, Lambda.exprAnnotTys, Lambda.WFLFunc.opExpr,
+    Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr, Lambda.intLtFunc, Lambda.binaryOp,
+    ListMap.values, Lambda.LMonoTy.destructArrow, Lambda.LMonoTy.mkArrow, Lambda.LMonoTy.bool,
+    Lambda.LMonoTy.int, Lambda.LMonoTy.arrow, Lambda.LMonoTy.freeVars,
+    Lambda.LMonoTys.freeVars] using hv
+
 /-- `EqModuloMeta.beq` on Core expressions is `true` exactly when the metadata-erased
 expressions are equal: it ignores metadata, not values. -/
 theorem eqModuloMeta_beq_iff (a b : Lambda.LExpr CoreLParams.mono) :
@@ -146,6 +175,79 @@ theorem Expression.eval_mkFvar_some {f : Expression.Factory}
   rw [hev] at h
   cases h
   exact ⟨hw, hwtc⟩
+
+/-- Stores agreeing on the free variables of an expression evaluate it alike. -/
+theorem Expression.eval_congr {fac : Expression.Factory} {σ σ' : SemanticStore Expression}
+    (e : Expression.Expr)
+    (h : ∀ y ∈ HasFvars.getFvars (P := Expression) e, σ' y = σ y) :
+    Expression.eval fac σ' e = Expression.eval fac σ e :=
+  Lambda.LExpr.denoteEval_congr e fun x _ hx => h x (Lambda.LExpr.mem_getVars_of_mem_freeVars hx)
+
+/-- **Evaluation after a substitution.**  Substituting, in `e`, for each free variable `x` the
+    map `sm` maps, an expression that evaluates at `τ` to the value `x` has at `σ` (where `x` is
+    bound), gives an expression that evaluates at `τ` as `e` does at `σ`, when the other free
+    variables of `e` have the same values at `τ` as at `σ`. -/
+theorem Expression.eval_substFvars_of_lookup {fac : Expression.Factory}
+    {τ σ : SemanticStore Expression}
+    (e : Expression.Expr) (sm : Map Expression.Ident Expression.Expr)
+    (hlook : ∀ x ∈ HasFvars.getFvars (P := Expression) e, ∀ r, Map.find? sm x = some r →
+      (σ x).isSome ∧ Expression.eval fac τ r = σ x)
+    (hrest : ∀ x ∈ HasFvars.getFvars (P := Expression) e, Map.find? sm x = none → τ x = σ x) :
+    Expression.eval fac τ (Lambda.LExpr.substFvars e sm) = Expression.eval fac σ e := by
+  show Lambda.LExpr.denoteEval fac τ (Lambda.LExpr.substFvars e sm) =
+    Lambda.LExpr.denoteEval fac σ e
+  rw [Lambda.LExpr.substFvars_eq_substFvarsBy (T := CoreLParams)]
+  exact Lambda.LExpr.denoteEval_substFvarsBy_of_denoteEval _ e
+    (fun x _ r hx hl => hlook x (Lambda.LExpr.mem_getVars_of_mem_freeVars hx) r hl)
+    (fun x _ hx hl => hrest x (Lambda.LExpr.mem_getVars_of_mem_freeVars hx) hl)
+
+/-- An expression substituted with references to variables refers to operators of its own
+    only. -/
+theorem Expression.getOps_substFvars_of_fvars {e : Expression.Expr}
+    {sm : Map Expression.Ident Expression.Expr}
+    (hsm : ∀ y r, Map.find? sm y = some r → Lambda.LExpr.getOps r = [])
+    {o : Expression.Ident}
+    (ho : o ∈ HasOps.getOps (P := Expression) (Lambda.LExpr.substFvars e sm)) :
+    o ∈ HasOps.getOps (P := Expression) e := by
+  rw [Lambda.LExpr.substFvars_eq_substFvarsBy (T := CoreLParams)] at ho
+  rcases Lambda.LExpr.getOps_substFvarsBy_mem e _ o ho with h | ⟨y, r, hr, hor⟩
+  · exact h
+  · rw [hsm y r hr] at hor; cases hor
+
+/-- An annotated free-variable occurrence is a free-variable occurrence annotated with a
+    monotype. -/
+theorem Expression.mem_typedFvars {e : Expression.Expr} {x : Expression.Ident} {t : Expression.Ty}
+    (h : (x, t) ∈ HasFvars.getTypedFvars (P := Expression) e) :
+    ∃ T, (x, some T) ∈ Lambda.LExpr.freeVars e ∧ t = .forAll [] T := by
+  simp only [HasFvars.getTypedFvars, Expression.typedFvars, List.mem_filterMap] at h
+  obtain ⟨⟨x', τ?⟩, hm, hxt⟩ := h
+  cases τ? with
+  | none => simp at hxt
+  | some T =>
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hxt
+    obtain ⟨rfl, rfl⟩ := hxt
+    exact ⟨T, hm, rfl⟩
+
+/-- A free variable of an expression is the name of some pair of its free variables. -/
+theorem Expression.exists_mem_freeVars {e : Expression.Expr} {x : Expression.Ident}
+    (hx : x ∈ HasFvars.getFvars (P := Expression) e) : ∃ ty, (x, ty) ∈ Lambda.LExpr.freeVars e := by
+  have h : x ∈ (Lambda.LExpr.freeVars e).map Prod.fst := by
+    rw [← Lambda.getVars_eq_freeVars_idents]; exact hx
+  obtain ⟨⟨x', ty⟩, hm, rfl⟩ := List.mem_map.1 h
+  exact ⟨ty, hm⟩
+
+/-- Extending `TyOf`'s typing by definitions it agrees with leaves it unchanged. -/
+theorem Expression.liftTy_extend {TyOf : Expression.Ident → Option Lambda.LMonoTy}
+    {d : List (Expression.Ident × Expression.Ty)}
+    (hd : ∀ p ∈ d, Expression.liftTy TyOf p.1 = some p.2) :
+    (Expression.liftTy TyOf).extend d = Expression.liftTy TyOf := by
+  funext y
+  simp only [VarTyping.extend]
+  split
+  · rename_i p hp
+    have hpy : p.1 = y := by simpa using List.find?_some hp
+    rw [← hpy, hd p (List.mem_of_find?_eq_some hp)]
+  · rfl
 
 end -- public section
 

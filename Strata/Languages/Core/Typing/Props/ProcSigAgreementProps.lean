@@ -13,7 +13,8 @@ Agreement on a list of procedure names also holds on any sublist:
 `ProcedureCallsRel.subset`, and its instances
 `ProcedureCallsRel.append_left` and `ProcedureCallsRel.append_right`, which
 `ProcedureCallAgreement.append_left` and `ProcedureCallAgreement.append_right`
-state for signature agreement.
+state for signature agreement. Procedures with the same header have each other's instances
+(`ProcSigInstOf.of_header_eq`).
 -/
 
 namespace Core
@@ -59,6 +60,11 @@ theorem ProcedureCallAgreement.append_right {A : List TypeAlias}
     (h : ProcedureCallAgreement A P1 P2 (ns ++ ms)) :
     ProcedureCallAgreement A P1 P2 ms :=
   ProcedureCallsRel.append_right h
+
+/-- Procedures with the same header have the same parameter names and instances. -/
+theorem ProcSigInstOf.of_header_eq {q1 q2 : Procedure} (h : q1.header = q2.header) :
+    ProcSigInstOf q1 q2 :=
+  ⟨by rw [h], by rw [h], fun σ => ⟨σ, by rw [h], by rw [h], by rw [h]⟩⟩
 
 end -- public section
 

@@ -37,7 +37,7 @@ meta def write : IRCmd := .writeField (mkFvar "o") ⟨"C", "f"⟩ (mkFvar "o") .
 /-- `p(o : C)`, whose body runs `blocks` from the block `l`. -/
 meta def proc (blocks : List (String × LBlock)) : Procedure :=
   { name := "p", inputs := [(⟨"o", ()⟩, .forAll [] (.tcons "C" []))], outputs := [],
-    throws := none, body := some ⟨{ entry := "l", blocks }, [], false⟩ }
+    throws := none, body := some ⟨{ entry := "l", blocks }, [], false, []⟩ }
 
 /-- The block `l` of one write, which ends. -/
 meta def oneWrite : List (String × LBlock) :=

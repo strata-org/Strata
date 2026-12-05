@@ -36,7 +36,11 @@ Key theorems:
 * `StatementsHasType_transport`: typing moves to a scope with the same lookups and aliases.
 * `checkTysKnown_toOption`: the registered-type check succeeds exactly on registered instances.
 * `StatementsWellTyped.of_findEq`, `StatementsWellTyped.withIdents`: well-typedness moves to a
-  scope with the same lookups, and does not depend on the identifier table. -/
+  scope with the same lookups, and does not depend on the identifier table.
+  `StatementsWellTyped.of_equiv_start` keeps the end scopes when the start scopes are
+  equivalent, and `StatementsWellTyped.append` types a concatenation.
+* `CmdExtsWellTyped.of_findEq`, `CFGWellTypedWith.of_find?`: so do typed command lists and typed
+  control-flow graphs (from body scopes with the same lookups). -/
 
 public section
 
@@ -117,7 +121,7 @@ private theorem Statement_subst_go_definedVars (S : Subst) (ss : List Statement)
       implies_true]
 
 /-- Substituting command types preserves the names of procedures it may call. -/
-private theorem CmdExt.calledProcedureNames_subst (S : Subst) (c : Command) :
+theorem CmdExt.calledProcedureNames_subst (S : Subst) (c : Command) :
     CmdExt.calledProcedureNames (Statement.Command.subst S c)
       = CmdExt.calledProcedureNames c := by
   cases c with
@@ -750,6 +754,41 @@ private theorem TypeSpec.CmdExtWellTyped.of_findEq {C : LContext CoreLParams} {P
     · intro i hi hj
       exact (hfind _).trans (hlhsTy i hi hj)
 
+/-- A command list typed from scopes `ts` is typed from any scopes with the same lookups, ending
+    in scopes with the same lookups as its original output. -/
+theorem TypeSpec.CmdExtsWellTyped.of_findEq {C : LContext CoreLParams} {P : Program} :
+    ∀ {ts tsIn ts' : TypeScopes} {cs : List Command}, CmdExtsWellTyped C P ts cs ts' →
+      (∀ x, tsIn.find? x = ts.find? x) →
+      ∃ tsOut, CmdExtsWellTyped C P tsIn cs tsOut ∧ ∀ x, tsOut.find? x = ts'.find? x
+  | _, tsIn, _, _, .nil _ _ hEqv, hfind =>
+    ⟨tsIn, .nil _ _ (Strata.Util.HMaps.Equiv.refl _),
+      fun y => (hfind y).trans (hEqv.find? y).symm⟩
+  | _, _, _, _, .cons _ _ _ _ _ hc hcs, hfind => by
+    obtain ⟨ts1, hc', hf1⟩ := hc.of_findEq hfind
+    obtain ⟨tsOut, hcs', hfo⟩ := TypeSpec.CmdExtsWellTyped.of_findEq hcs hf1
+    exact ⟨tsOut, .cons _ _ _ _ _ hc' hcs', hfo⟩
+
+/-- A typed control-flow graph stays typed from body scopes with the same lookups. -/
+theorem TypeSpec.CFGWellTypedWith.of_find? {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (hfind : ∀ y, ts'.find? y = ts.find? y) (h : CFGWellTypedWith P C ts g R Γ) :
+    CFGWellTypedWith P C ts' g R Γ where
+  entryReachable := h.entryReachable
+  entryScope x ty hx := by rw [hfind x]; exact h.entryScope x ty hx
+  scopesKeepBody t ht x ty hx := h.scopesKeepBody t ht x ty (by rw [← hfind x]; exact hx)
+  blocksTyped := h.blocksTyped
+  labelsNodup := h.labelsNodup
+  scopesBounded t ht x ty hx := by rw [hfind x]; exact h.scopesBounded t ht x ty hx
+  othersTyped t b ht hb := by
+    obtain ⟨ts1, hcs, hg⟩ := h.othersTyped t b ht hb
+    obtain ⟨ts2, hcs2, hfind2⟩ := hcs.of_findEq hfind
+    exact ⟨ts2, hcs2, fun p lt lf md htr => (hg p lt lf md htr).of_find? hfind2⟩
+  invariantsTyped t b hb e he :=
+    ⟨(h.invariantsTyped t b hb e he).1,
+      fun ht => ((h.invariantsTyped t b hb e he).2 ht).of_find? hfind⟩
+  blocksExist := h.blocksExist
+  initsOnce := h.initsOnce
+
 mutual
 
 /-- A statement typed from variable scopes `ts` is typed from any scopes with the same lookups,
@@ -804,11 +843,96 @@ theorem TypeSpec.StatementsWellTyped.of_findEq {P : Program} {C C' : LContext Co
 
 end
 
+/-- A command typed from scopes is typed from equivalent scopes, to the same scopes. -/
+private theorem TypeSpec.CmdExtWellTyped.of_equiv_start {C : LContext CoreLParams} {P : Program}
+    {ts₁ ts₂ ts' : TypeScopes} {c : Command} (hequiv : HMaps.Equiv ts₂ ts₁)
+    (h : CmdExtWellTyped C P ts₁ c ts') : CmdExtWellTyped C P ts₂ c ts' := by
+  have hf : ∀ x, ts₂.find? x = ts₁.find? x := hequiv.find?
+  have he : ∀ {e mty}, ExprWellTyped C ts₁ e mty → ExprWellTyped C ts₂ e mty :=
+    fun h => h.of_scopeExtends fun x ty hx => by rw [hf]; exact hx
+  cases h with
+  | cmd _ _ hc =>
+    refine .cmd _ _ _ ?_
+    cases hc with
+    | init_det x _ e mty md _ hnone hx hty hk he' hEqv =>
+      exact .init_det _ x _ e mty md _ (by rw [hf]; exact hnone) hx hty hk (he he')
+        (hEqv.trans (HMaps.insert_equiv hequiv x _).symm)
+    | init_nondet x _ mty md _ hnone hty hk hEqv =>
+      exact .init_nondet _ x _ mty md _ (by rw [hf]; exact hnone) hty hk
+        (hEqv.trans (HMaps.insert_equiv hequiv x _).symm)
+    | set_det x mty e md _ hx he' hEqv =>
+      exact .set_det _ x mty e md _ (by rw [hf]; exact hx) (he he') (hEqv.trans hequiv.symm)
+    | set_nondet x mty md _ hx hEqv =>
+      exact .set_nondet _ x mty md _ (by rw [hf]; exact hx) (hEqv.trans hequiv.symm)
+    | assert l e md _ he' hEqv => exact .assert _ l e md _ (he he') (hEqv.trans hequiv.symm)
+    | assume l e md _ he' hEqv => exact .assume _ l e md _ (he he') (hEqv.trans hequiv.symm)
+    | cover l e md _ he' hEqv => exact .cover _ l e md _ (he he') (hEqv.trans hequiv.symm)
+  | call pname _ callArgs proc _ σ _ hfind hwf hlhs hargs hlhsTy hinst hkind hEqv =>
+    refine .call _ _ _ _ proc _ σ _ hfind hwf (fun v hv => by rw [hf]; exact hlhs v hv)
+      (fun i hi hj => ?_) (fun i hi hj => by rw [hf]; exact hlhsTy i hi hj) hinst hkind
+      (hEqv.trans hequiv.symm)
+    have hiarg := hargs i hi hj
+    split at hiarg
+    · rw [hf]; exact hiarg
+    · exact he hiarg
+
+mutual
+
+/-- A statement typed from scopes is typed from equivalent scopes, to the same scopes. -/
+private theorem TypeSpec.StatementWellTyped.of_equiv_start {P : Program}
+    {C C' : LContext CoreLParams}
+    {ts₁ ts₂ ts' : TypeScopes} {L : List String} {s : Statement}
+    (hequiv : HMaps.Equiv ts₂ ts₁) (h : StatementWellTyped P C ts₁ L s C' ts') :
+    StatementWellTyped P C ts₂ L s C' ts' :=
+  have hf : ∀ x, ts₂.find? x = ts₁.find? x := hequiv.find?
+  have hx : ScopeExtends ts₁ ts₂ := fun x ty h => by rw [hf]; exact h
+  match h with
+  | .cmd _ _ _ _ _ hc => .cmd _ _ _ _ _ (hc.of_equiv_start hequiv)
+  | .block _ _ _ _ _ _ _ _ _ hl hb heq =>
+    .block _ _ _ _ _ _ _ _ _ hl (TypeSpec.StatementsWellTyped.of_equiv_start hequiv hb)
+      (heq.trans hequiv.symm)
+  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
+    .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (hc.of_scopeExtends hx)
+      (TypeSpec.StatementsWellTyped.of_equiv_start hequiv ht)
+      (TypeSpec.StatementsWellTyped.of_equiv_start hequiv he) (heq.trans hequiv.symm)
+  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq =>
+    .ite_nondet _ _ _ _ _ _ _ _ _ _ _ (TypeSpec.StatementsWellTyped.of_equiv_start hequiv ht)
+      (TypeSpec.StatementsWellTyped.of_equiv_start hequiv he) (heq.trans hequiv.symm)
+  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
+    .loop _ _ _ _ _ _ _ _ _ _ _ (fun g h => (hg g h).of_scopeExtends hx)
+      (fun m h => (hm m h).of_scopeExtends hx) (fun p h => (hi p h).of_scopeExtends hx)
+      (TypeSpec.StatementsWellTyped.of_equiv_start hequiv hb) (heq.trans hequiv.symm)
+  | .exit _ _ _ _ _ _ hl heq => .exit _ _ _ _ _ _ hl (heq.trans hequiv.symm)
+  | .typeDecl _ _ _ _ _ _ _ hn hadd heq =>
+    .typeDecl _ _ _ _ _ _ _ hn hadd (heq.trans hequiv.symm)
+
+/-- A statement list typed from scopes is typed from equivalent scopes, to the same scopes. -/
+theorem TypeSpec.StatementsWellTyped.of_equiv_start {P : Program} {C C' : LContext CoreLParams}
+    {ts₁ ts₂ ts' : TypeScopes} {L : List String} {ss : List Statement}
+    (hequiv : HMaps.Equiv ts₂ ts₁) (h : StatementsWellTyped P C ts₁ L ss C' ts') :
+    StatementsWellTyped P C ts₂ L ss C' ts' :=
+  match h with
+  | .nil _ _ _ _ heq => .nil _ _ _ _ (heq.trans hequiv.symm)
+  | .cons _ _ _ _ _ _ _ _ _ hs hr =>
+    .cons _ _ _ _ _ _ _ _ _ (TypeSpec.StatementWellTyped.of_equiv_start hequiv hs) hr
+
+end
+
+/-- Two typed statement lists, the second from where the first ends, type their
+    concatenation. -/
+theorem TypeSpec.StatementsWellTyped.append {P : Program} {C C₁ C₂ : LContext CoreLParams}
+    {ts ts₁ ts₂ : TypeScopes} {L : List String} :
+    ∀ {ss rest : List Statement}, StatementsWellTyped P C ts L ss C₁ ts₁ →
+      StatementsWellTyped P C₁ ts₁ L rest C₂ ts₂ →
+      StatementsWellTyped P C ts L (ss ++ rest) C₂ ts₂
+  | [], _, .nil _ _ _ _ heq, hr => hr.of_equiv_start heq.symm
+  | _ :: _, _, .cons _ _ _ _ _ _ _ _ _ hs hr', hr => .cons _ _ _ _ _ _ _ _ _ hs (hr'.append hr)
+
 /-! ### Changing the program and the identifier table -/
 
 /-- A well-typed extended command stays well typed against a program giving every procedure it
     calls a signature with the same parameter names and every instantiation of the original. -/
-private theorem TypeSpec.CmdExtWellTyped.program_congr_calls {C : LContext CoreLParams}
+theorem TypeSpec.CmdExtWellTyped.program_congr_calls {C : LContext CoreLParams}
     {P1 P2 : Program}
     {ts ts' : TypeScopes} {c : Command}
     (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (CmdExt.calledProcedureNames c))
@@ -901,7 +1025,7 @@ theorem TypeSpec.StatementsWellTyped.program_congr_calls {P1 P2 : Program}
 end
 
 /-- Extended command well-typedness does not depend on the context's `idents` field. -/
-private theorem TypeSpec.CmdExtWellTyped.withIdents {C : Expression.TyContext}
+theorem TypeSpec.CmdExtWellTyped.withIdents {C : Expression.TyContext}
     {j : Identifiers Unit}
     {P : Program} {ts ts' : TypeScopes} {c : Command}
     (h : CmdExtWellTyped { C with idents := j } P ts c ts') : CmdExtWellTyped C P ts c ts' := by

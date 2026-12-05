@@ -198,7 +198,8 @@ private theorem bool_and_interp (I : Interp F) :
     .cons (.const rfl) (.cons (.const rfl) .nil)
   have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (p && q)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst h_args h_result
+  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl) h_args h_result
   change (p && q) = I.opInterp "Bool.And" boolBinSort p q at h_eq
   exact h_eq.symm
 
@@ -240,7 +241,8 @@ private theorem bool_implies_interp (I : Interp F) :
     .cons (.const rfl) (.cons (.const rfl) .nil)
   have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (!p || q)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst h_args h_result
+  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl) h_args h_result
   change (!p || q) = I.opInterp "Bool.Implies" boolBinSort p q at h_eq
   exact h_eq.symm
 
@@ -282,7 +284,8 @@ private theorem bool_or_interp (I : Interp F) :
     .cons (.const rfl) (.cons (.const rfl) .nil)
   have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (p || q)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst h_args h_result
+  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl) h_args h_result
   change (p || q) = I.opInterp "Bool.Or" boolBinSort p q at h_eq
   exact h_eq.symm
 
@@ -324,7 +327,8 @@ private theorem bool_not_interp (I : Interp F) :
     .cons (.const rfl) .nil
   have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (!p)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst h_args h_result
+  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl) h_args h_result
   change (!p) = I.opInterp "Bool.Not" boolUnSort p at h_eq
   exact h_eq.symm
 

@@ -132,7 +132,6 @@ procedure divInQuantifier()
 #strata
 program Laurel;
 procedure needsPos(x: int) returns (r: int)
-//        ^^^^^^^^ not-yet-implemented: Cortex does not support the contract of procedure 'needsPos'
   requires x > 0
   opaque;
 

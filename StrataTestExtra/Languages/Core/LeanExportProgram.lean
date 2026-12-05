@@ -212,6 +212,84 @@ procedure P(s : Sequence int) {
 };
 #end
 
+/-- Checks over a datatype of the program: `consHead` is valid, `isNil` is not. -/
+private def datatypeProgram :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+procedure P(xs : IntList) {
+  assume [isCons]: IntList..isCons(xs);
+  assume [headOne]: IntList..hd(xs) == 1;
+  assert [consHead]: xs == Cons(1, IntList..tl(xs));
+  assert [isNil]: IntList..isNil(xs);
+};
+#end
+
+/-- A check over a datatype with a field of Core's maps, a declared sort without array theory. -/
+private def boxProgram :=
+#strata
+program Core;
+datatype Box () { MkBox(contents: Map int int) };
+procedure P()
+{
+  var m : Map int int;
+  var b : Box;
+  assume [boxed]: b == MkBox(m);
+  assert [sameBox]: MkBox(m) == b;
+};
+#end
+
+/-- Checks over a datatype with a field of a function type, an SMT array whose value sort is
+another datatype. -/
+private def arrayFieldProgram :=
+#strata
+program Core;
+datatype E { E0(), E1(n: int) };
+datatype D { MkD(m: int -> E), Other() };
+procedure P(d : D) {
+  assume [isMk]: D..isMkD(d);
+  assert [same]: d == MkD(D..m(d));
+  assert [wrong]: D..isOther(d);
+};
+#end
+
+/-- Checks over datatypes with fields of sort Bool, each with its tester. -/
+private def boolFieldProgram :=
+#strata
+program Core;
+datatype Flags { NoFlag(), Flag(f1: bool, f2: int) };
+datatype Wrap { MkWrap(b: bool) };
+procedure P(fl : Flags, w : Wrap) {
+  assume [isFlag]: Flags..isFlag(fl);
+  assert [f1set]: Flags..f1(fl);
+  assert [wrapped]: Wrap..isMkWrap(w);
+};
+#end
+
+/-- A check over a datatype with fields of declared sorts named `_root_` and `rfl`, which Lean
+reads specially. -/
+private def specialSortsProgram :=
+#strata
+program Core;
+type _root_;
+type rfl;
+datatype BoxR { MkBoxR(item: _root_, other: rfl), NoBoxR() };
+procedure P(b : BoxR) {
+  assume [isMk]: BoxR..isMkBoxR(b);
+  assert [rebuilt]: b == MkBoxR(BoxR..item(b), BoxR..other(b));
+};
+#end
+
+/-- A check over a datatype named `True`, like Lean's proposition. -/
+private def trueNamedProgram :=
+#strata
+program Core;
+datatype True { T0(), T1(tv: int) };
+procedure P(x : True) {
+  assert [isT0]: True..isT0(x);
+};
+#end
+
 private def laurelProgram :=
 #strata
 program Laurel;
@@ -944,6 +1022,41 @@ run_elab do
           unless binders.all (has text) && (boundSorts text arity).length == 1 do
             throw <| IO.userError s!"{file} does not bind the sort and its instance \
               ({backend}):\n{text}"
+
+/-! Datatypes of the program: the checks of `datatypeProgram`, that of `boxProgram`, whose
+datatype has a field of Core's maps (a declared sort without array theory), those of
+`arrayFieldProgram` (a function field whose values are another datatype), of `boolFieldProgram`
+(fields of sort Bool), of `trueNamedProgram` (a datatype named `True`) and of
+`specialSortsProgram` (declared sorts named `_root_` and `rfl`) are exported on the
+three backends; each file compiles on its own, so its witness that the datatypes' laws have a
+model is proved, says in its header that it binds datatypes, and applies its laws in the
+proposition and in the witness. On the three backends the results are those without the
+export. -/
+#guard_msgs in
+run_elab do
+  liftM (m := IO) <| IO.FS.withTempDir fun root => do
+    for (backend, options) in backends Core.defaultSolver do
+      let options := { options with freshRetry := false }
+      for (name, program, checks) in [
+          ("datatype", datatypeProgram, [("consHead", "unsat"), ("isNil", "sat")]),
+          ("box", boxProgram, [("sameBox", "unsat")]),
+          ("arrayField", arrayFieldProgram, [("same", "unsat"), ("wrong", "sat")]),
+          ("boolField", boolFieldProgram, [("f1set", "sat"), ("wrapped", "unsat")]),
+          ("trueNamed", trueNamedProgram, [("isT0", "sat")]),
+          ("specialSorts", specialSortsProgram, [("rebuilt", "unsat")])] do
+        let (config, dir, events) ← newConfig root s!"{name}-{backend}" .all
+        let _ ← unchangedByExport (verifyAll program options)
+          (verifyAll program { options with leanExport := some config })
+        let files ← expectExported dir checks
+        expectExportEvents (← events.get) (checks.map (·.1))
+        for file in files do
+          compilesAlone file
+          let text ← IO.FS.readFile file
+          unless has text "-- The query has SMT datatypes:" &&
+              occurrences text "(@datatypeLaws " == 2 &&
+              has text "\ntheorem datatypes_have_a_model :\n" do
+            throw <| IO.userError s!"{file} does not bind the datatype with its laws and its \
+              witness ({backend}):\n{text}"
 
 /-- The compiled executable. -/
 private def exe : System.FilePath := packageRoot / ".lake/build/bin/strataLaurel"

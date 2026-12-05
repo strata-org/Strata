@@ -78,6 +78,8 @@ def cases : List (String × SanitizedContext × List SMT.Term × SMT.Term) := [
   ("bvsmulo", ctxOf u8, [], ap .bvsmulo [x8, y8] B),
   ("bvconcat", ctxOf u8, [], eq (ap .bvconcat [x8, y8] (BV 16)) (ap .bvconcat [y8, x8] (BV 16))),
   ("zero_extend", ctxOf u8, [], eq (ap (.zero_extend 8) [x8] (BV 16)) (ap (.zero_extend 8) [y8] (BV 16))),
+  ("extract", ctxOf u8, [], eq (ap (.extract 7 7) [x8] (BV 1)) (ap (.extract 7 0) [y8] (BV 8) |> fun t => ap (.extract 0 0) [t] (BV 1))),
+  ("extract_mid", ctxOf u8, [], eq (ap (.extract 6 3) [x8] (BV 4)) (ap (.extract 4 1) [y8] (BV 4))),
   ("ubv_to_int", ctxOf u8, [], ap .le [ap .ubv_to_int [x8] I, .prim (.int 255)] B),
   ("sbv_to_int", ctxOf u8, [], ap .le [ap .sbv_to_int [x8] I, .prim (.int 127)] B),
   ("int_to_bv", ctxOf (u8 ++ [⟨"n", [], I⟩]), [], eq (ap (.int_to_bv 8) [c "n" I] (BV 8)) x8),
@@ -153,7 +155,7 @@ def cases : List (String × SanitizedContext × List SMT.Term × SMT.Term) := [
 ]
 end Strata.DenoteProofTests
 
-/-- info: 72/72 kernel-checked -/
+/-- info: 74/74 kernel-checked -/
 #guard_msgs in
 run_meta do
   let mut ok := 0

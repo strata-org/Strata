@@ -12,7 +12,7 @@ import Strata.Languages.Core.SarifOutput
 /-! # The path a merged result reports
 
 Under `--vcgen symbolic` an `exit` keeps two paths to one assertion apart, and their results are
-merged (`VCResults.mergeByAssertion`). The merged result takes its lift and model from the path
+merged (`VCResults.groupByOrigin`). The merged result takes its lift and model from the path
 whose result it reports (`VCResult.merge`): a path whose gated check is `sat`, else one that is
 `unknown` with a model; when both paths are `sat`, under `gating` the one whose lift confirms,
 and under `advisory` the first, as `off` reports.

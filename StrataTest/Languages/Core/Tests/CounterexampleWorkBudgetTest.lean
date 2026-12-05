@@ -45,7 +45,16 @@ budget as the reason; the verdicts below follow from the step count alone:
 * `callSelfRead`: the omitted map `g` passed updated from its own entry to a callee whose
   formal is also named `g` and whose body reads it. In the callee `g` would stand for a value
   that reads `g`, which evaluation unfolds into itself without bound: the count declines such a
-  call as over the budget, `❓ unknown`. -/
+  call as over the budget, `❓ unknown`.
+
+At a nondeterministic `ite` of the obligation's unit the count runs the branch the replay takes
+(the extraction link's events), and both branches where it has none:
+* `otherBranch`: `fib(26)` computed and checked (`u`) only when `x > 0`, and `t` failing only
+  when `x <= 0`. The unit of `t` holds both branches, and its count runs only the branch of the
+  counterexample of `t`, which does not compute `fib(26)`: `❌ fail` under every VC generator, per
+  path and merged;
+* `branchCount`: the steps a counted run of a nondeterministic `ite` spends with the branch it
+  takes given, and with none given. -/
 
 namespace Strata.CounterexampleWorkBudgetTest
 
@@ -173,6 +182,22 @@ procedure P(inout g : Map int int, x : int) {
 };
 #end
 
+/-- `fib(26)` computed and checked only when `x > 0`, before an assertion that fails only when
+    `x <= 0`. -/
+private def otherBranch :=
+#strata
+program Core;
+rec function fib (k : int) : int
+decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+procedure P(x : int, j : int) {
+  assume [jj]: j == 26;
+  var r : int := 0;
+  if (int.gt(x, 0)) { r := fib(j); assert [u]: int.ge(r, 0); } else { r := 0; }
+  assert [t]: int.gt(x, 0);
+};
+#end
+
 /-- The free variable named `n`, annotated `int`. -/
 private def iv (n : String) : Expression.Expr := .fvar coreLoc n (some .int)
 
@@ -264,6 +289,43 @@ Core.VCGenMode.wp: ❌ fail none
 -/
 #guard_msgs in
 #eval run fun opts => Core.verify unitDefault (options := opts)
+
+/-- The verdict of `t` in `otherBranch` under `--cel-mode gating`, with the reason the lift
+    gives for not confirming it, each VC generator. -/
+private def runOtherBranch : IO Unit := do
+  for v in [Core.VCGenMode.symbolic, .wp, .symexec .never, .symexec .always] do
+    let opts := { VerifyOptions.quiet with vcgen := v, celMode := some .gating }
+    for r in ← Core.verify otherBranch (options := opts) do
+      if r.obligation.label == "t" then
+        IO.println s!"{repr v}: {r.formatOutcome} {r.liftDemotion}"
+
+/--
+info: Core.VCGenMode.symbolic: ❌ fail none
+Core.VCGenMode.wp: ❌ fail none
+Core.VCGenMode.symexec (Core.MergeMode.never): ❌ fail (fail on 1 path, pass on 1 path) none
+Core.VCGenMode.symexec (Core.MergeMode.always): ❌ fail none
+-/
+#guard_msgs in
+#eval runOtherBranch
+
+/-- The steps left of a budget of 100 after a counted run of `if * { r := 1 + 2 + 3 } else
+    { r := 0 }`: with the then branch given, with the else branch given, and with none given. -/
+private def branchCount : List (Option Nat) :=
+  let rhs := iop "Int.Add" .int (iop "Int.Add" .int (.intConst coreLoc 1) (.intConst coreLoc 2))
+    (.intConst coreLoc 3)
+  let ss : List Statement :=
+    [.ite .nondet [Statement.init ⟨"r", ()⟩ (.forAll [] .int) (.det rhs) .empty]
+      [Statement.init ⟨"r", ()⟩ (.forAll [] .int) (.det (.intConst coreLoc 0)) .empty] .empty]
+  [some [true], some [false], none].map fun branches =>
+    (replayWorkLeft Core.Factory (fun _ => none) vcCheckDefaultFuel (fun _ => none) "t"
+      defaultMaxCallDepth { base := fun _ => none }
+      { budget := 100, fuel := liftReplayFuel, branches } ss).map (·.left.budget)
+
+/--
+info: [some 91, some 97, some 89]
+-/
+#guard_msgs in
+#eval branchCount
 
 /-- The verdict of every check of `mapSelfRead` under `--cel-mode gating`, each VC generator. -/
 private def runMapSelfRead : IO Unit := do

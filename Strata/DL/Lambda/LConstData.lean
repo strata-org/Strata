@@ -20,6 +20,13 @@ expression cannot occur; these functions move between the two forms, and compare
 - `Factory.isGroundConstr` — whether a name is a constructor of a factory at a given ground
   signature.
 - `LConst.ctorsIn` — whether every datatype value in a constant names such a constructor.
+- `LExpr.CtorsIn` — every datatype value in a constant of an expression names such a
+  constructor; `LExpr.ctorsIn` decides it. The evaluator-consistency condition of a model
+  (`LFunc.InterpConsistentEval`) constrains a concrete evaluator only on such arguments and
+  results.
+- `LFunc.EvalKeepsCtorsIn` — the concrete evaluator of a function keeps `LExpr.CtorsIn` at every
+  factory; `Factory.EvalKeepsCtorsIn` — the concrete evaluators of a factory keep it at the
+  factory itself.
 - `LConst.renameData` — a constant with the operators of its datatype values renamed.
 - `LConst.eqlIn` — the equality of two constants, deciding datatype values whose operators are
   such constructors by the disjointness and injectivity of constructors.
@@ -172,6 +179,36 @@ mutual
   | [] => []
   | a :: rest => a.renameData f :: LConst.renameDataElems f rest
 end
+
+
+/-! ### Expressions whose datatype values name constructors of a factory -/
+
+section CtorsIn
+
+/-- Every datatype value in a constant of `e` names a constructor of `F` at its ground signature
+    (`LConst.ctorsIn`). -/
+@[expose] def LExpr.CtorsIn (F : Factory T) (e : LExpr T.mono) : Prop :=
+  ∀ c ∈ e.getConsts, c.ctorsIn F = true
+
+/-- The decided form of `LExpr.CtorsIn`. -/
+@[expose] def LExpr.ctorsIn (F : Factory T) (e : LExpr T.mono) : Bool :=
+  e.getConsts.all (·.ctorsIn F)
+
+/-- The concrete evaluator of `fn`, if any, keeps `LExpr.CtorsIn` at every factory `G`: on
+    arguments whose datatype values name constructors of `G`, its result has the same property. -/
+@[expose] def LFunc.EvalKeepsCtorsIn (fn : LFunc T) : Prop :=
+  ∀ (G : Factory T) ceval, fn.concreteEval = some ceval →
+    ∀ md opTy args r, ceval md opTy args = some r →
+      (∀ a ∈ args, LExpr.CtorsIn G a) → LExpr.CtorsIn G r
+
+/-- Every concrete evaluator of `F` keeps `LExpr.CtorsIn` at `F` itself: on arguments whose
+    datatype values name constructors of `F`, its result has the same property. -/
+@[expose] def Factory.EvalKeepsCtorsIn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+  ∀ (f : String), (hf : f ∈ F) → ∀ ceval md opTy args result, (F[f]).concreteEval = some ceval →
+    .some result = ceval md opTy args → (∀ a ∈ args, LExpr.CtorsIn F a) →
+      LExpr.CtorsIn F result
+
+end CtorsIn
 
 end -- public section
 

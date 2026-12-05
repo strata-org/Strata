@@ -41,15 +41,18 @@ then carries the triple back to the original body, and the procedure block wraps
 
 The steps that inspect the translated procedure, or the output of running the pass on it, use
 `native_decide`: `count_decl`, `count_body_eq`, `count_inner_eq`, `count_run`,
-`count_out_decl`, `count_post_expr`, and the procedure lookup and `contractChecksTyped`
-premises of `count_meets_contract`.  The procedure's statements, expressions and contract come
+`count_out_decl`, `count_post_expr`, the procedure lookup and `contractChecksTyped`
+premises of `count_meets_contract`, and `countTyped_wellTyped`, `countTyped_labels` and
+`count_phase_runs`.  The procedure's statements, expressions and contract come
 from `translateStmt`, `translateExpr` and `translateSpec`, which are `partial`, so the kernel
 cannot reduce them and `decide +kernel` gets stuck on these steps.  The other side conditions
 (the `definedVars` premises of `block_rule` and `postWF_of_definedVars_nil`, and the `noCalls`
 premise) are checked by `decide +kernel` or `simp`.
 
-The last section, *A loop left by an `exit`*, checks that loop elimination still transports
-triples back when an iteration leaves its loop by an `exit`.
+The section *A loop left by an `exit`* checks that loop elimination still transports triples
+back when an iteration leaves its loop by an `exit`. The last section applies
+`Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` to `Count` and to every type-checked
+program.
 -/
 
 open Imperative
@@ -315,7 +318,8 @@ theorem count_meets_contract :
     (Pre := Core.Logic.Hoare.Procedure.contractPre Core.Factory countProc) ?_
     (fun _ h => h.1) (fun _ h => h)
   obtain ⟨σ', hrun⟩ := count_run
-  obtain ⟨ss', hd, htriple⟩ := Core.LoopElim.triple_coreProgram π testParams hrun count_decl
+  obtain ⟨ss', hd, htriple⟩ := Core.LoopElim.triple_coreProgram π testParams
+    Core.CoreGenState.wf_emp hrun count_decl
     count_body_eq
     (by simp [count_inner_eq, Core.Statements.noCalls, Block.allSubstmts_cons,
       Stmt.allSubstmts_loop, Stmt.allSubstmts_cmd, Block.allSubstmts_nil,
@@ -474,5 +478,79 @@ theorem exitLoop_output_not_triple (Post : Env Core.Expression → Prop) (ss' : 
     ¬ Core.Logic.Hoare.Triple π testParams Pinned ss' Post := fun h =>
   exitLoop_not_triple Post
     (Core.LoopElim.triple π testParams ht (by decide +kernel) (fun _ h => h) h)
+
+/-! ## The loop-elimination phase keeps `Count` well typed
+
+`Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` applies to `Count`: the type checker
+accepts it in `Core.initTyContext`, which holds the functions of `Core.Factory` and the types of
+`Core.KnownTypes`, and no block label of its body starts with `Core.loopElimPrefix`. -/
+
+/-- The state a pipeline run starts in: no names drawn, and Core's factory. -/
+private def initState : Core.Transform.CoreTransformState :=
+  { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
+
+/-- `Count`, as the type checker returns it. -/
+private def countTyped : Core.Program := Strata.HoareUtils.typeCheckedAST countPgm
+
+/-- The type checker accepts `Count`. -/
+private theorem countTyped_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
+    (Lambda.TEnv.default (IDMeta := Unit)).context.types countTyped :=
+  Strata.HoareUtils.programWellTyped_of_typeCheck
+    { Core.VerifyOptions.default with verbose := .quiet } (cstToAST countPgm) (by native_decide)
+    (by native_decide)
+
+/-- No block label of a structured body of `Count` starts with `Core.loopElimPrefix`. -/
+private theorem countTyped_labels : ∀ proc md ss opq, Core.Decl.proc proc md ∈ countTyped.decls →
+    proc.body = .structured ss opq → ∀ l ∈ Imperative.Block.getBlockLabels ss,
+      l.startsWith Core.loopElimPrefix = Bool.false := by
+  have h : countTyped.decls.all (fun d => match d with
+      | .proc q _ => match q.body with
+        | .structured ss _ =>
+          (Imperative.Block.getBlockLabels ss).all (!·.startsWith Core.loopElimPrefix)
+        | _ => Bool.true
+      | _ => Bool.true) = Bool.true := by native_decide
+  intro proc md ss opq hd hb l hl
+  have hp := List.all_eq_true.1 h _ hd
+  simp only [hb, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hp
+  exact hp l hl
+
+/-- **Every run of the loop-elimination phase on `Count` from `initState` returns a
+    well-typed program**, and ends with a well-formed generator state. -/
+theorem count_phase_wellTyped {s' : Core.Transform.CoreTransformState} {p' : Core.Program}
+    (h : Core.loopElimPipelinePhase.Runs initState countTyped s' p') :
+    Core.TypeSpec.ProgramWellTyped Core.initTyContext
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
+  (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ _ _ _ _ Core.CoreGenState.wf_emp
+    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) countTyped_labels
+    countTyped_wellTyped h).imp_right And.left
+
+/-- The loop-elimination phase runs on `Count` from `initState`, so
+    `count_phase_wellTyped` is about an actual run. -/
+theorem count_phase_runs :
+    ∃ s' p', Core.loopElimPipelinePhase.Runs initState countTyped s' p' := by
+  have hok : (match ((Core.loopElimPipelinePhase.transform countTyped).run.run initState).1 with
+    | .ok _ => Bool.true | .error _ => Bool.false) = Bool.true := by native_decide
+  rcases hr : (Core.loopElimPipelinePhase.transform countTyped).run.run initState with
+    ⟨_ | ⟨c, p'⟩, s'⟩
+  · rw [hr] at hok
+    cases hok
+  · exact ⟨s', p', c, hr⟩
+
+/-- **The loop-elimination phase keeps every type-checked program well typed.** For any program
+    the type checker accepts, the output `q` meets every premise of
+    `Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` but the one on `loopElimPrefix`
+    (`Core.typeCheck_sound_output`), so a run of the phase on `q` from `initState` returns a
+    well-typed program. -/
+theorem loopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions) (p q p' : Core.Program)
+    (s' : Core.Transform.CoreTransformState)
+    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (hlab : ∀ proc md ss opq, Core.Decl.proc proc md ∈ q.decls → proc.body = .structured ss opq →
+      ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith Core.loopElimPrefix = Bool.false)
+    (hrun : Core.loopElimPipelinePhase.Runs initState q s' p') :
+    Core.TypeSpec.ProgramWellTyped Core.initTyContext
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
+  (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ q _ p' s' Core.CoreGenState.wf_emp
+    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) hlab
+    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
 
 end Strata.HoareAfterLoopElimTest

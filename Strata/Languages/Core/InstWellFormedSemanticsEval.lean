@@ -206,7 +206,8 @@ theorem boolNot_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
       [.boolConst coreLoc b] [Lambda.LMonoTy.bool] := .cons (.const rfl) .nil
   have h_result : Lambda.LExpr.HasTypeA (T := CoreLParams) [] (.boolConst coreLoc (!b)) .bool :=
     .const rfl
-  have h_eq := h_inst h_args h_result
+  have h_eq := h_inst (Lambda.LExpr.ctorsIn_all rfl)
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl) h_args h_result
   change (!b) = model.opInterp "Bool.Not" (Lambda.LSort.mkArrow .bool [.bool]) b at h_eq
   exact h_eq.symm
 
@@ -583,7 +584,8 @@ open _root_.Lambda
     concrete evaluator of the function `name` maps the argument expressions `args`, well typed at
     the input types of `name` instantiated by the type substitution `S`, to `res`, well typed at
     the output type instantiated by `S`, every consistent model interprets `name` at that
-    instance and the argument denotations as the denotation of `res`. -/
+    instance and the argument denotations as the denotation of `res`, when the datatype values
+    of `args` and `res` name constructors of the factory (`LExpr.CtorsIn`). -/
 theorem opInterp_of_concreteEval_subst {factory : Lambda.Factory CoreLParams}
     (model : Lambda.Interp factory) {name : String} {fn : Lambda.LFunc CoreLParams}
     (hlookup : factory[name]? = some fn) (hname : fn.name.name = name)
@@ -595,7 +597,8 @@ theorem opInterp_of_concreteEval_subst {factory : Lambda.Factory CoreLParams}
     (vt : Lambda.TyVarVal) (fv : Lambda.FreeVarVal CoreLParams model.tcInterp)
     (h_args : List.Rel₂ (Lambda.LExpr.HasTypeA []) args
       ((fn.inputs.map Prod.snd).map (Lambda.LMonoTy.subst S)))
-    (h_result : Lambda.LExpr.HasTypeA [] res (fn.output.subst S)) :
+    (h_result : Lambda.LExpr.HasTypeA [] res (fn.output.subst S))
+    (h_argsG : ∀ a ∈ args, a.CtorsIn factory) (h_resG : res.CtorsIn factory) :
     Lambda.LExpr.denote model.tcInterp model.opInterp fv vt .nil res _ h_result =
       Lambda.SortDenote.applyArgs model.tcInterp
         (model.opInterp name (Lambda.LSort.mkArrow
@@ -609,11 +612,13 @@ theorem opInterp_of_concreteEval_subst {factory : Lambda.Factory CoreLParams}
     ceval (by rw [hget]; exact hce)
   rw [hget] at h_ic
   rw [← hname]
-  exact h_ic vt fv coreLoc S args res heval h_args h_result
+  exact h_ic vt fv coreLoc S args res heval h_argsG h_resG h_args h_result
 
 /-- **Interpretation of a concretely evaluated function.**  If the concrete evaluator of the
     function `name` maps the well-typed argument expressions `args` to `res`, every consistent
-    model interprets `name` at the argument denotations as the denotation of `res`. -/
+    model interprets `name` at the argument denotations as the denotation of `res`, when the
+    datatype values of `args` and `res` name constructors of the factory
+    (`LExpr.CtorsIn`). -/
 theorem opInterp_of_concreteEval {factory : Lambda.Factory CoreLParams}
     (model : Lambda.Interp factory) {name : String} {fn : Lambda.LFunc CoreLParams}
     (hlookup : factory[name]? = some fn) (hname : fn.name.name = name)
@@ -623,7 +628,8 @@ theorem opInterp_of_concreteEval {factory : Lambda.Factory CoreLParams}
     (vt : Lambda.TyVarVal) (fv : Lambda.FreeVarVal CoreLParams model.tcInterp)
     (h_args : List.Rel₂ (Lambda.LExpr.HasTypeA []) args
       ((fn.inputs.map Prod.snd).map (Lambda.LMonoTy.subst Lambda.Subst.empty)))
-    (h_result : Lambda.LExpr.HasTypeA [] res (fn.output.subst Lambda.Subst.empty)) :
+    (h_result : Lambda.LExpr.HasTypeA [] res (fn.output.subst Lambda.Subst.empty))
+    (h_argsG : ∀ a ∈ args, a.CtorsIn factory) (h_resG : res.CtorsIn factory) :
     Lambda.LExpr.denote model.tcInterp model.opInterp fv vt .nil res _ h_result =
       Lambda.SortDenote.applyArgs model.tcInterp
         (model.opInterp name (Lambda.LSort.mkArrow
@@ -631,7 +637,7 @@ theorem opInterp_of_concreteEval {factory : Lambda.Factory CoreLParams}
           (((fn.inputs.map Prod.snd).map (Lambda.LMonoTy.subst Lambda.Subst.empty)).map
             (Lambda.LMonoTy.substTyVars vt))))
         (Lambda.denoteArgs model.tcInterp model.opInterp fv vt .nil args _ h_args) :=
-  opInterp_of_concreteEval_subst model hlookup hname _ heval vt fv h_args h_result
+  opInterp_of_concreteEval_subst model hlookup hname _ heval vt fv h_args h_result h_argsG h_resG
 
 /-- **Unary operator evaluation.**  An operator annotated `a → c`, at ground types, applied to
     an argument with value `va` evaluates to `w` when the model interprets the operator at `va`

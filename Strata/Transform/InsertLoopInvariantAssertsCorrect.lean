@@ -644,9 +644,11 @@ omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal
 private theorem entryAsserts_run (n : String) (inv : List (String × P.Expr)) (md : MetaData P)
     (τ : SemanticStore P) :
     BRun F (entryAsserts n inv md) τ
-      (inv.mapIdx fun i a => Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2, md.invariantMd i⟩)
+      (inv.mapIdx fun i a => Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2,
+        (md.invariantMd i).markGenerated generatedMark⟩)
       (.normal τ) :=
-  asserts_run τ (fun i a => (entryAssertLabel n i a.1, a.2, md.invariantMd i)) inv
+  asserts_run τ (fun i a => (entryAssertLabel n i a.1, a.2,
+    (md.invariantMd i).markGenerated generatedMark)) inv
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assumptions of the invariants before loop `n` run from `τ` to `τ`. -/
@@ -676,9 +678,11 @@ private theorem maintainAsserts_run (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) (τ : SemanticStore P) :
     BRun F (maintainAsserts n inv md) τ
       (inv.mapIdx fun i a =>
-        Event.assert ⟨F, τ, maintainAssertLabel n i a.1, a.2, md.invariantMd i⟩)
+        Event.assert ⟨F, τ, maintainAssertLabel n i a.1, a.2,
+        (md.invariantMd i).markGenerated generatedMark⟩)
       (.normal τ) :=
-  asserts_run τ (fun i a => (maintainAssertLabel n i a.1, a.2, md.invariantMd i)) inv
+  asserts_run τ (fun i a => (maintainAssertLabel n i a.1, a.2,
+    (md.invariantMd i).markGenerated generatedMark)) inv
 
 omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P]
   [LawfulHasVal P] in
@@ -878,7 +882,7 @@ private theorem LoopRes.iter (hvar : WellFormedSemanticEvalVar (P := P) F)
         Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩) ++ evsMP) ++
           evs1'))
     (τ1 := τ1) (τ2 := projectStore τ τ1) (fun i a => maintainAssertLabel n i a.1)
-    md.invariantMd (fun _ _ => invCheckLabel_maintain _ _ _) fun p hp =>
+    (fun i => (md.invariantMd i).markGenerated generatedMark) (fun _ _ => invCheckLabel_maintain _ _ _) fun p hp =>
       hcong p.2 τ1 _ hT1 hTp fun y hy => by simp [projectStore, h.inv_defined p hp y hy]
   obtain ⟨hk2a, hk2b⟩ := hk2 _ (hJ2.append evsMPost)
   refine ⟨?_, fun τ1' h' => by simpa only [List.append_assoc] using hk2b τ1' h'⟩
@@ -942,8 +946,9 @@ private theorem LoopRes.checked (hbool : WellFormedSemanticEvalBool (P := P) F)
   have hEA := entryAsserts_run (F := F) n inv md τ
   have hEAs := entryAssumes_run (F := F) n inv md τ
   have hJ0 : ∀ B, Justified F inv (B ++ inv.mapIdx fun i a =>
-      Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2, md.invariantMd i⟩) τ := fun B =>
-    justified_asserts B (fun i a => entryAssertLabel n i a.1) md.invariantMd
+      Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2,
+        (md.invariantMd i).markGenerated generatedMark⟩) τ := fun B =>
+    justified_asserts B (fun i a => entryAssertLabel n i a.1) (fun i => (md.invariantMd i).markGenerated generatedMark)
       (fun _ _ => invCheckLabel_entry _ _ _) fun _ _ => rfl
   rcases o' with τ1 | ⟨l, τ1⟩
   · obtain ⟨evsXA, hXA, hXAk⟩ := exitAssumes_run hbool n inv md
@@ -1213,7 +1218,7 @@ private theorem LoopReachRes.later (hvar : WellFormedSemanticEvalVar (P := P) F)
         Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩) ++ evsMP) ++
           evs1'))
     (τ1 := τ1) (τ2 := projectStore τ τ1) (fun i a => maintainAssertLabel n i a.1)
-    md.invariantMd (fun _ _ => invCheckLabel_maintain _ _ _) fun p hp =>
+    (fun i => (md.invariantMd i).markGenerated generatedMark) (fun _ _ => invCheckLabel_maintain _ _ _) fun p hp =>
       hcong p.2 τ1 _ hT1 hTp fun y hy => by simp [projectStore, h.inv_defined p hp y hy]
   have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
       (fun i a => assumeMd n i a.1 md true) hJ
@@ -1234,7 +1239,7 @@ private theorem LoopReachRes.checked {n : String} {g : ExprOrNondet P} {m : Opti
   refine ⟨_, breach_append_left (breach_append_run (brun_append hEA hEAs) (.here hloop)),
     fun B => ?_⟩
   have hJ0 := justified_asserts (F := F) (inv := inv) B (τ1 := τ) (τ2 := τ)
-    (fun i a => entryAssertLabel n i a.1) md.invariantMd
+    (fun i a => entryAssertLabel n i a.1) (fun i => (md.invariantMd i).markGenerated generatedMark)
     (fun _ _ => invCheckLabel_entry _ _ _) fun _ _ => rfl
   have hJ1 := hJ0.append (inv.mapIdx fun i a =>
     Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)

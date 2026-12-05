@@ -601,7 +601,7 @@ private theorem swap_call_local {P Q : HAssn Int}
   intro H Hf
   refine Core.Logic.HoareTotal.Procedure.call_of_contract sortAST testParams "Swap" swapArgs _ _ _
     ⟨swapProc, swap_find, fun tys proc hinst => ?_⟩ ⟨_, swap_callee⟩
-    (fun proc hlk _ _ _ _ hb => by
+    (fun proc hlk _ _ _ _ _ hb => by
       obtain rfl := Option.some.inj (hlk.symm.trans swap_callee)
       rw [swap_abstract] at hb; cases hb)
     (fun proc hlk _ _ _ _ _ _ hb => by
@@ -800,7 +800,7 @@ private theorem swap_call_local_partial {P Q : HAssn Int}
   intro H Hf
   refine Core.Logic.Hoare.Procedure.call_of_contract sortAST testParams "Swap" swapArgs _ _ _
     ⟨swapProc, swap_find, fun tys proc hinst => ?_⟩
-    (fun proc hlk _ _ _ _ hb => by
+    (fun proc hlk _ _ _ _ _ hb => by
       obtain rfl := Option.some.inj (hlk.symm.trans swap_callee)
       rw [swap_abstract] at hb; cases hb)
     (fun proc hlk _ _ _ _ _ _ hb => by

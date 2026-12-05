@@ -1033,7 +1033,7 @@ private theorem commonSubexprElimPhase_mem {minTreeSize : Option Nat} {program o
     ∃ ss', Decl.proc { q with body := .structured ss' opq } md ∈ out.decls ∧
       (ss' = ss ∨ ∃ idx, ss' = (stmtRunCSESinglePass ss idx).1) := by
   simp only [Core.commonSubexprElimPhase, Core.modelPreservingPipelinePhase] at h
-  obtain ⟨known, free, s₀, out₀, h₀, rfl⟩ := Transform.withClaimedPrefixes_run h
+  obtain ⟨known, free, s₀, out₀, h₀, -, rfl⟩ := Transform.withClaimedPrefixes_run h
   clear h
   show ∃ ss', Decl.proc { q with body := .structured ss' opq } md ∈ out₀.decls ∧ _
   generalize (if free then 0

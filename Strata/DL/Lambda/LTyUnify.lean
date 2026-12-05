@@ -22,6 +22,17 @@ import Strata.DL.Lambda.NamePrefixes
 
 Implementation of type substitution and unification for Lambda. This is similar
 to Algorithm J in Hindley-Milner systems.
+
+Key theorems:
+
+- `Subst.apply_eq_mapValues` — `Subst.apply new old` substitutes `new` into every value of `old`.
+  It is the specification of `Subst.apply`, which is defined to keep each value that mentions no
+  key of `new` instead of rebuilding it.
+- `LMonoTy.subst_no_relevant_keys` — a substitution that binds none of a type's free variables
+  leaves the type unchanged; the equation above rests on it.
+
+Both live here rather than in `LTyUnifyProps.lean` because the properties of `Subst.apply` below
+rewrite with the equation.
 -/
 
 ---------------------------------------------------------------------
@@ -422,11 +433,42 @@ theorem LMonoTys.freeVars_of_subst_subset (S : Subst) (mtys : LMonoTys) :
       · exact List.mem_append_right _ h'
 end
 
+/-- A substitution that binds none of a type's free variables leaves the type unchanged. -/
+theorem LMonoTy.subst_no_relevant_keys (S : Subst) (mty : LMonoTy)
+    (h : ∀ x, x ∈ LMonoTy.freeVars mty → x ∉ HMaps.keys S) :
+    LMonoTy.subst S mty = mty := by
+  induction mty with
+  | ftvar x =>
+    rw [LMonoTy.subst_unfold]
+    simp only [HMaps.not_mem_keys_find?_none S x (h x (by simp [LMonoTy.freeVars]))]
+  | bitvec n => rw [LMonoTy.subst_bitvec]
+  | tcons name args ih =>
+    rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map]
+    congr 1
+    have h_map : args.map (LMonoTy.subst S) = args.map id :=
+      List.map_congr_left (fun a ha => ih a ha (fun x hx =>
+        h x (by simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ha hx)))
+    rw [h_map, List.map_id]
+
 /--
-Apply the `new` substitution to the `old` one.
+Apply the `new` substitution to the `old` one (`Subst.apply_eq_mapValues`). A value that mentions
+no key of `new` is kept as it is rather than rebuilt.
 -/
 def Subst.apply (new : SubstOne) (old : Subst) : Subst :=
-  old.mapValues (LMonoTy.subst [new])
+  old.mapValues fun v => if v.anyFreeVar new.contains then LMonoTy.subst [new] v else v
+
+/-- `Subst.apply new old` substitutes `new` into every value of `old`. -/
+theorem Subst.apply_eq_mapValues (new : SubstOne) (old : Subst) :
+    Subst.apply new old = old.mapValues (LMonoTy.subst [new]) := by
+  simp only [Subst.apply]
+  congr 1
+  funext v
+  split
+  · rfl
+  · rename_i h_none
+    refine (LMonoTy.subst_no_relevant_keys [new] v fun x hx hk => h_none ?_).symm
+    rw [LMonoTy.anyFreeVar_eq, List.any_eq_true]
+    exact ⟨x, hx, (HMap.contains_iff_mem_keys new x).mpr (by simpa [HMaps.keys] using hk)⟩
 
 /-- `S` followed by the renaming `ρ`: every value of `S` is renamed by `ρ`, and `ρ`'s own
     entries form the oldest scope, so a key of `S` takes precedence over the same key in `ρ`. -/
@@ -513,7 +555,7 @@ theorem Subst.keys_not_in_apply
   -- says no key of [newS] is free in any subst [newS] _.
   simp only [Subst.freeVars, List.mem_flatMap] at hmem
   obtain ⟨mty, h_mty, h_fv⟩ := hmem
-  rw [Subst.apply, HMaps.mem_values_mapValues] at h_mty
+  rw [Subst.apply_eq_mapValues, HMaps.mem_values_mapValues] at h_mty
   obtain ⟨v, _hv, rfl⟩ := h_mty
   have h_keys := LMonoTy.subst_keys_not_in_substituted_type h v
   simp only [List.all_eq_true, decide_eq_true_eq] at h_keys
@@ -527,7 +569,7 @@ theorem Subst.freeVars_of_apply_subset
     (new : SubstOne) (S : Subst) (mty : LMonoTy)
     (h : mty ∈ HMaps.values (Subst.apply new S)) :
     LMonoTy.freeVars mty ⊆ Subst.freeVars [new] ++ Subst.freeVars S := by
-  rw [Subst.apply, HMaps.mem_values_mapValues] at h
+  rw [Subst.apply_eq_mapValues, HMaps.mem_values_mapValues] at h
   obtain ⟨v, hv, rfl⟩ := h
   have h_sub := LMonoTy.freeVars_of_subst_subset [new] v
   intro x hx

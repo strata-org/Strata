@@ -271,7 +271,7 @@ theorem evalCmdEngE_of_computable {f : Expression.Factory} {σ σ' : CoreStore}
     simp only [InterpLang.ops, replayValueOps, valueHasType, hτ, valueHasMonoType,
       Bool.and_eq_true, beq_iff_eq, isGroundTy_iff]
     exact ⟨by simp [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck,
-      LConst.wt_of_isPrimitive hcd], LConst.ty_isGround c⟩
+      LConst.wt_of_isPrimitive hcd, LConst.ctorsIn_of_isPrimitive _ hcd], LConst.ty_isGround c⟩
   | eval_init_unconstrained i hty hwf =>
     obtain ⟨hx, rfl⟩ := i.eq_update
     exact .eval_init_nondet hx hty hty hwf
@@ -283,7 +283,8 @@ theorem evalCmdEngE_of_computable {f : Expression.Factory} {σ σ' : CoreStore}
     obtain ⟨m, c, rfl, rfl, hcd⟩ := computable_committed hce he hS hb
     obtain ⟨prev, ty, hp, hpt, hvt⟩ := hty
     exact writeBackTypedComplete_core f ro _ prev _ ty (hS.2 _ ro prev hro hp)
-      ((denotes_const_iff (LConst.wt_of_isPrimitive hcd)).2 rfl) hpt hvt
+      ((denotes_const_iff (LConst.wt_of_isPrimitive hcd)
+        (LConst.ctorsIn_of_isPrimitive _ hcd)).2 rfl) hpt hvt
   | eval_set_nondet u hty hwf =>
     obtain ⟨⟨old, ho⟩, rfl⟩ := u.eq_update
     obtain ⟨prev, ty, hp, ⟨hpc, hpt⟩, ⟨hvc, hvt⟩⟩ := id hty

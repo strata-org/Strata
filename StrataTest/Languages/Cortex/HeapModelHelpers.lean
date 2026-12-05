@@ -103,11 +103,12 @@ theorem boolNot_consistent
     (hnot : opI "Bool.Not" (.tcons "arrow" [.tcons "bool" [], .tcons "bool" []]) =
       fun (b : Bool) => !b)
     {ceval : ConcreteEval Core.CoreLParams}
-    (hce : (boolNotFunc (T := Core.CoreLParams)).func.concreteEval = some ceval) :
-    LFunc.InterpConsistentEval carrier opI (boolNotFunc (T := Core.CoreLParams)).func ceval := by
+    (hce : (boolNotFunc (T := Core.CoreLParams)).func.concreteEval = some ceval)
+    {F : Factory Core.CoreLParams} :
+    LFunc.InterpConsistentEval carrier opI F (boolNotFunc (T := Core.CoreLParams)).func ceval := by
   intro vt fv md tySubst args res
   simp only []
-  intro heval h_args h_result
+  rintro heval - - h_args h_result
   simp only [boolNotFunc, unaryOp, Option.some.injEq] at hce
   subst hce
   have hb : LMonoTy.subst tySubst (.bool : LMonoTy) = .bool :=

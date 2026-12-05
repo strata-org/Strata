@@ -314,11 +314,12 @@ theorem CFGTyped.of_uniform {M : Expression.Factory} {σ : SemanticStore Express
     exact hx
 
 /-- The graph `cfg'` is `cfg` with the goals of some `assert`s replaced by `true`: the same
-    entry, and the same blocks in the same order, with the same jumps and related commands. -/
+    entry, and the same blocks in the same order, with the same jumps, related commands and the
+    same metadata (so the same loop invariants). -/
 @[expose] def CFGGoalsReplaced (cfg cfg' : DetCFG) : Prop :=
   cfg'.entry = cfg.entry ∧
   List.Rel₂ (fun lb lb' => lb'.1 = lb.1 ∧ lb'.2.transfer = lb.2.transfer ∧
-    List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds) cfg.blocks cfg'.blocks
+    List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds ∧ lb'.2.md = lb.2.md) cfg.blocks cfg'.blocks
 
 /-- The goal `replaceGoal` writes is the original goal or `true`. -/
 private theorem replaceGoal_value (env : Env Theories) (fs : Facts) (e : Expression.Expr) (c : Counts) :
@@ -362,9 +363,9 @@ theorem rewriteCFG_goalsReplaced (env : Env Theories) (fs : Facts) (cfg : DetCFG
   rw [rewriteCFG_run_fst_eq]
   cases hd : hasDupLabels cfg
   · rw [driverOut_eq (reversePostorder_nodup cfg) (labels_nodup_of_not_dup hd)]
-    refine ⟨rfl, List.Rel₂.self_map _ _ fun x _ => ⟨rfl, rfl, walkCmds_goalsReplaced ..⟩⟩
+    refine ⟨rfl, List.Rel₂.self_map _ _ fun x _ => ⟨rfl, rfl, walkCmds_goalsReplaced .., rfl⟩⟩
   · simp only [driverOut, hd, ↓reduceIte]
-    exact ⟨rfl, List.Rel₂.refl (fun _ => ⟨rfl, rfl, List.Rel₂.refl (fun _ => .same) _⟩) _⟩
+    exact ⟨rfl, List.Rel₂.refl (fun _ => ⟨rfl, rfl, List.Rel₂.refl (fun _ => .same) _, rfl⟩) _⟩
 
 /-- The graph the phase writes for the body `cfg` from the facts `fs`: the driver's, with the
     engine off when the expressions of `cfg` are too large (`Env.forExprs`). -/
@@ -514,20 +515,6 @@ private theorem edgeOut_sound {env : Env Theories} {M : Expression.Factory}
     · exact ⟨_, .head _, hs.1⟩
 
 /-! ### The graph the driver writes -/
-
-/-- Looking up a key in a list whose values are mapped gives the mapped value. -/
-private theorem lookup_map_snd {β γ : Type} (xs : List (String × β)) (f : String → β → γ) (l : String) :
-    (xs.map fun x => (x.1, f x.1 x.2)).lookup l = (xs.lookup l).map (f l) := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih =>
-    obtain ⟨m, b⟩ := x
-    simp only [List.map_cons, List.lookup_cons]
-    cases h : l == m
-    · simp [ih]
-    · have : l = m := by simpa using h
-      subst this
-      simp
 
 /-- For distinct labels, the driver's block map finds the block a lookup finds. -/
 private theorem cfgBlocks_get? {cfg : DetCFG} (hlab : (cfg.blocks.map (·.1)).Nodup) (l : String) :
@@ -867,7 +854,7 @@ private theorem driverOut_lookup {env : Env Theories} {fs : Facts} {cfg : DetCFG
     (driverOut env fs cfg).blocks.lookup l =
       (cfg.blocks.lookup l).map (rewrittenBlock env fs cfg l) := by
   rw [driverOut_eq (reversePostorder_nodup cfg) hlab]
-  exact lookup_map_snd _ _ _
+  exact List.lookup_map_snd_map _ _ _
 
 /-- The graph the driver writes has the original entry. -/
 private theorem driverOut_entry (env : Env Theories) (fs : Facts) (cfg : DetCFG) :

@@ -278,7 +278,8 @@ def VerifyConfig.verify (cfg : VerifyConfig) (input : CoreVerifierInput) :=
     its expressions also have values: for statement expressions, `TypeCheckWellTypes` states
     that type checking ensures this on monomorphic programs; for the axiom, lemma and
     `distinct` formulas, theorems take the per-program `declFormulasTyped` or
-    `Program.formulasTypedB` (`TypeCheckDeclFormulasTyped` is false today). -/
+    `Program.formulasTypedB` (`TypeCheckDeclFormulasTyped` states that type checking ensures
+    it, not yet a theorem). -/
 @[expose] def TypeCheckAnnotates : Prop :=
   ∀ (options : VerifyOptions) (program program' : Program)
     (factory : Option (Lambda.Factory CoreLParams))
@@ -306,13 +307,19 @@ def VerifyConfig.verify (cfg : VerifyConfig) (input : CoreVerifierInput) :=
 /-- **Type inference gives declaration formulas a value.**  The statement: every axiom,
     lemma and `distinct` formula of a program `Core.typeCheck` accepts is a closed Boolean
     expression, and a `distinct` declaration's expressions have one type
-    (`declFormulasTyped`), so each has a value at the declarations entry.  This is the
-    statement, not yet a theorem, and it is false until type checking requires one type for
-    a `distinct` declaration's expressions: `Core.typeCheck` accepts `distinct [mix]: [c, b]`
-    with `c : int` and `b : bool`, which `declFormulasTyped` rejects (`CoreEntriesTests` pins
-    this). So no theorem takes it as a hypothesis yet; theorems take the per-program
-    `declFormulasTyped`, or `Program.formulasTypedB`, which only excludes the programs it
-    rejects. -/
+    (`declFormulasTyped`), so each has a value at the declarations entry.  Type checking
+    requires one type for a `distinct` declaration's expressions (`Distinct.typeCheck`; the
+    mixed `distinct [ab]: [a, b]` of `CoreEntriesTests` is rejected).  This is the statement,
+    not yet a theorem.  `Core.typeCheck_sound_output_extraFunctions`, under the same
+    quantification over `factory` and `moreFns`, proves most of it: `program'` is well typed
+    (`Core.TypeSpec.ProgramWellTyped`) over the empty variable scopes, so each axiom and lemma
+    formula is `ExprWellTyped` at `bool`, and the expressions of each `distinct` declaration are
+    `ExprWellTyped` at one monotype.  The remaining step derives `declFormulasTyped` from that:
+    a formula well typed over the empty scopes has no free variable and passes
+    `LExpr.typeCheck []` at its type (`LExpr.HasTypeA_iff_typeCheck`), and `distinctPairExpr a b`
+    has type `bool` when `a` and `b` are well typed at one monotype.  Until that step is proved,
+    theorems take the per-program `declFormulasTyped`, or `Program.formulasTypedB`, as a
+    hypothesis instead. -/
 @[expose] def TypeCheckDeclFormulasTyped : Prop :=
   ∀ (options : VerifyOptions) (program program' : Program)
     (factory : Option (Lambda.Factory CoreLParams))
@@ -375,8 +382,8 @@ declaration whose expressions have different sorts is assumed as false, since eq
 across sorts has no value, so the declarations after it are never reached and verdicts on
 the lemmas after it claim nothing. Neither happens when every declaration's formulas are
 closed Boolean expressions (`declFormulasTyped`), one sort for a `distinct` declaration's
-expressions included; theorems take that per-program fact as a hypothesis
-(see `TypeCheckDeclFormulasTyped` for why they do not rely on type checking).
+expressions included, which type checking ensures (`TypeCheckDeclFormulasTyped`, not yet a
+theorem); theorems take that per-program fact as a hypothesis.
 
 This entry assumes a `distinct` declaration only for the lemmas after it, as the language
 reference states (`LangDefDoc.lean`: each lemma is checked under the axioms and `distinct` facts

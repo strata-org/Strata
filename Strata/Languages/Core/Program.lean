@@ -356,6 +356,25 @@ def Program.formatWithMetaData  (p : Program) : Format :=
 
 ---------------------------------------------------------------------
 
+/-- `d'` is `d`, or `d` is a procedure and `d'` is `d` with another body of the same
+    opacity. -/
+@[expose] def Decl.Alike (d d' : Decl) : Prop :=
+  d' = d ∨ ∃ proc md b, d = .proc proc md ∧ d' = .proc { proc with body := b } md ∧
+    b.isOpaque = proc.body.isOpaque
+
+/-- `d'` is `d` with its procedure body, when it is a structured body `ss`, replaced by a list
+    `ss'` with `R ss ss'`; every other declaration, a procedure with a CFG body and an abstract
+    procedure included, is kept. -/
+@[expose] def Decl.BodyRel (R : Statements → Statements → Prop) : Decl → Decl → Prop
+  | .proc q md, d' => match q.body with
+    | .structured ss o => ∃ ss', R ss ss' ∧ d' = .proc { q with body := .structured ss' o } md
+    | .cfg _ _ | .abstract => d' = .proc q md
+  | d, d' => d' = d
+
+/-- The declaration lists `ds` and `ds'` agree position by position up to `Decl.Alike`. -/
+@[expose] def Decls.Alike (ds ds' : Decls) : Prop :=
+  ds.length = ds'.length ∧ ∀ (j : Nat) d d', ds[j]? = some d → ds'[j]? = some d' → Decl.Alike d d'
+
 @[expose]
 def Program.find? (P : Program) (k : DeclKind) (x : Expression.Ident) : Option Decl :=
   go x P.decls

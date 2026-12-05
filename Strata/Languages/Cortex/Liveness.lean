@@ -88,6 +88,10 @@ def cmdExprs : IRCmd → List Expr
 /-- The variables that a command reads. -/
 def cmdUses (c : IRCmd) : List String := (cmdExprs c).flatMap exprVars
 
+def invariantUses (b : Body) (l : Label) : List String :=
+  b.invariants.flatMap fun inv =>
+    if inv.header == l then inv.invariants.flatMap fun (_, e) => exprVars e else []
+
 /-- The variables that a transfer reads. -/
 def transferUses : DetTransferCmd Label Core.Expression → List String
   | .condGoto c _ _ _ => exprVars c
@@ -132,7 +136,8 @@ private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Boo
       | .condGoto _ lt lf _ => (info.liveInOf lt).insertMany (info.liveInOf lf)
     let hl : VarSet := b.handlers.foldl (init := {}) fun acc h =>
       if h.covered.contains l then acc.insertMany ((info.liveInOf h.target).erase h.binder.name) else acc
-    let live := blk.cmds.foldr (liveBeforeCmd hl) (liveBeforeTransfer out blk)
+    let live := (blk.cmds.foldr (liveBeforeCmd hl) (liveBeforeTransfer out blk)).insertMany
+      (invariantUses b l)
     let grew := grew || live.size != (info.liveInOf l).size || out.size != (info.liveOutOf l).size
       || hl.size != (info.handlerLiveOf l).size
     ({ liveIn := info.liveIn.insert l live, liveOut := info.liveOut.insert l out,
@@ -150,9 +155,9 @@ private def iterate (outputs : List String) (b : Body) : Nat → Info → Info
 /-- The live variables of body `b` of procedure `p`. -/
 def analyze (p : Procedure) (b : Body) : Info :=
   let names : VarSet := b.cfg.blocks.foldl (init := Std.HashSet.ofList (p.outputs.map (·.1.name)))
-    fun s (_, blk) =>
-      (blk.cmds.foldl (fun s c => (s.insertMany (cmdUses c)).insertMany (assignedNames c)) s).insertMany
-        (transferUses blk.transfer)
+    fun s (l, blk) =>
+      ((blk.cmds.foldl (fun s c => (s.insertMany (cmdUses c)).insertMany (assignedNames c)) s).insertMany
+        (transferUses blk.transfer)).insertMany (invariantUses b l)
   iterate (p.outputs.map (·.1.name)) b (3 * b.cfg.blocks.length * (names.size + 1) + 2) {}
 
 /-- The variables live after each command of `blk`, in command order, for a

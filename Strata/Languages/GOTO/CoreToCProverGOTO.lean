@@ -117,6 +117,7 @@ def convertMetaData (md : Imperative.MetaData Core.Expression)
       | .msg s => some ⟨.label l, .msg s⟩
       | .switch b => some ⟨.label l, .switch b⟩
       | .provenance p => some ⟨.label l, .provenance p⟩
+      | .generatedBy p => some ⟨.label l, .generatedBy p⟩
       | .expr _ => none
     | .var _ => none
 

@@ -77,6 +77,14 @@ Result: ✅ pass
 Obligation: a7
 Property: assert
 Result: ✅ pass
+
+Obligation: a2
+Property: assert
+Result: ✅ pass
+
+Obligation: a5
+Property: assert
+Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify exitPgm

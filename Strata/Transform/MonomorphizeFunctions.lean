@@ -42,7 +42,9 @@ contexts.
 After then, each recorded `(f, inst)` is then processed by type-substituting `f`'s
 signature and body (`f.typeArgs ↦ inst`). If folding their bodies and axioms
 reveal further specialization of other polymorphic functions, They are iteratively
-processed through the worklist algorithm.
+processed through the worklist algorithm. A `Set` type mentioned in a type annotation
+also seeds `Set.contains` at its element type, whose axiom is the extensionality of such
+sets (`setContainsSpecializations`).
 
 Finally each polymorphic declaration is replaced, in place, by its specialized
 copies with references rewritten (a function used at no ground instantiation
@@ -83,6 +85,11 @@ structure PolymorphicFuncDecls where
   polyFactoryNames : Std.HashSet String
   /-- The prefix of the copies' names (`choosePrefix` of `avoidNames`). -/
   copyPrefix : String := monoPrefix
+  /-- The program's datatypes by name, whose fields may hold sets (`setElemTypes`). -/
+  datatypes : Std.HashMap String (LDatatype Unit) := {}
+  /-- Whether a field of one of `datatypes` mentions `Set`, computed once per program, so a
+      program whose datatypes hold no sets skips the search for set types. -/
+  datatypesMentionSet : Bool := false
 
 /-- Collect the names of polymorphic functions in `factory`, excluding
     SMT-trigger meta-operators (matched by name by the SMT encoder and only
@@ -196,7 +203,14 @@ def collectPolymorphicFuncDecls (p : Program) (factory : Lambda.Factory CoreLPar
       | _ => acc
   { functionByName, declIdxByName,
     polyFactoryNames := collectPolymorphicFuncDeclsFromFactory factory,
-    copyPrefix := choosePrefix (avoidNames p factory) }
+    copyPrefix := choosePrefix (avoidNames p factory),
+    datatypes := p.decls.foldl (init := {}) fun acc d => match d with
+      | .type (.data block) _ => block.foldl (fun acc d => acc.insert d.name d) acc
+      | _ => acc
+    datatypesMentionSet := p.decls.any fun d => match d with
+      | .type (.data block) _ => block.any fun d => d.constrs.any fun c =>
+          c.args.any fun (_, fty) => (tconsNames fty).contains "Set"
+      | _ => false }
 where
   /-- Add `f` to the `(functionByName, declIdxByName)` accumulator if it is
       polymorphic; otherwise leave the accumulator unchanged. -/
@@ -325,10 +339,67 @@ def opFuncSpecialization (pfunDecls : PolymorphicFuncDecls)
   let some typeSubst := getTypeSubstitution fdef ty | pure []
   pure [{ name := o.name, typeSubst, source }]
 
+/-- The most types `setElemTypes` visits. A polymorphic datatype can mention ever larger
+    types through its fields, so the walk is bounded. Stopping early is sound: a missing
+    element type only leaves out an axiom, which can make a verdict `unknown` or a failure,
+    never a pass. -/
+def maxSetTypeVisits : Nat := 10000
+
+/-- The element types `T` of the `Set T` types that `tys` mention, directly or through the
+    fields of the datatypes of `datatypes` they mention (at the datatype's arguments), each
+    once. -/
+def setElemTypes (datatypes : Std.HashMap String (LDatatype Unit)) (tys : List LMonoTy) :
+    List LMonoTy :=
+  (go maxSetTypeVisits tys {} []).reverse
+where
+  /-- Visit `todo`, skipping the types in `seen`; `acc` holds the element types found, in
+      reverse. -/
+  go : Nat → List LMonoTy → Std.HashSet LMonoTy → List LMonoTy → List LMonoTy
+    | 0, _, _, acc => acc
+    | _, [], _, acc => acc
+    | fuel + 1, t :: todo, seen, acc =>
+      if seen.contains t then go fuel todo seen acc
+      else
+        let seen := seen.insert t
+        match t with
+        | .tcons "Set" [e] => go fuel (e :: todo) seen (e :: acc)
+        | .tcons name args =>
+          let fields := match datatypes[name]? with
+            | some d =>
+              if d.typeArgs.length == args.length then
+                let S := Subst.ofZip d.typeArgs args
+                d.constrs.flatMap fun c => c.args.map fun (_, fty) => LMonoTy.subst S fty
+              else []
+            | none => []
+          go fuel (args ++ fields ++ todo) seen acc
+        | _ => go fuel todo seen acc
+
+/-- `Set.contains` at the element type of every ground `Set` type that the type annotations
+    of `e` mention (`setElemTypes`). The extensionality axiom of `Set.contains` at `T` is what
+    makes two sets of type `Set T` with the same members equal, so a copy at `T` is needed
+    wherever such sets can be compared or given to a function, even where nothing asks for
+    their members; the SMT encoder sends the copy with every query over such sets. -/
+def setContainsSpecializations (pfunDecls : PolymorphicFuncDecls)
+    (factory : Lambda.Factory CoreLParams) (e : Expression.Expr) : List FuncSpecialization :=
+  let annots := Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
+    (fun (e : Expression.Expr) => match e with
+      | .op _ _ (some ty) | .fvar _ _ (some ty) | .abs _ _ (some ty) _
+      | .quant _ _ _ (some ty) _ _ => [ty]
+      | _ => [])
+    e
+  if !annots.any (tconsNames · |>.contains "Set") && !pfunDecls.datatypesMentionSet then [] else
+  (setElemTypes pfunDecls.datatypes annots).flatMap fun t =>
+    if !t.freeVars.isEmpty then [] else
+    opFuncSpecialization pfunDecls factory
+      (.op (ExprSourceLoc.synthesized "monomorphize") ⟨"Set.contains", ()⟩
+        (some (LMonoTy.arrow (.tcons "Set" [t]) (LMonoTy.arrow t LMonoTy.bool))))
+
 /-- Fold out the references to polymorphic functions (Program-level or
     Factory) in `e`, visiting each physically distinct subterm once
     (`PtrCache`). A map or sequence literal refers to the operators that build it
-    (`Core.litToOpExpr`), since the SMT encoder emits their specialized copies for it. -/
+    (`Core.litToOpExpr`), since the SMT encoder emits their specialized copies for it.
+    A `Set` type that `e` mentions refers to `Set.contains` at its element type
+    (`setContainsSpecializations`). -/
 def collectFuncSpecializations (pfunDecls : PolymorphicFuncDecls)
     (factory : Lambda.Factory CoreLParams) (e : Expression.Expr) :
     List FuncSpecialization :=
@@ -338,7 +409,7 @@ def collectFuncSpecializations (pfunDecls : PolymorphicFuncDecls)
         Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
           (opFuncSpecialization pfunDecls factory) (litToOpExpr c)
       | _ => opFuncSpecialization pfunDecls factory e)
-    e
+    e ++ setContainsSpecializations pfunDecls factory e
 
 /-- The user-facing expressions in a `Command` (mirror of `Command.mapExprM`). -/
 def collectFromCommand (c : Command) : List Expression.Expr :=
