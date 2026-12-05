@@ -1531,11 +1531,13 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
       return out
     let hs ← (List.range (min (max n 1) again.size)).mapM fun _ =>
       IO.asTask (prio := .dedicated) worker
+    -- A retried result replaces its goal's result in place and keeps that goal's obligation, as on
+    -- the parallel path.
     for h in hs do
       if let .ok rs := h.get then
         for (i, t, r) in rs do
           if settles options t r.outcome then
-            results := results.set! i (r.withObligation (obligationOf t))
+            results := results.modify i (r.withObligation ·.obligation)
     -- The run stopped at the first goal whose final result stops it, after the retries. Each goal
     -- not checked says so; and when that goal waited for its second query, the goals after it are
     -- not checked either, as on the per-obligation path.

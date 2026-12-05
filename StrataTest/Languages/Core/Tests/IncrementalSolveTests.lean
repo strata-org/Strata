@@ -2173,6 +2173,37 @@ asked again: 2
 #guard_msgs in
 #eval crashedRetryKeepsUnknown twoGoals
 
+/-! A retry that settles a goal reports under its goal's obligation, not the retry's own: the
+stand-in retry proves each goal under an obligation labeled `stand-in`, and each result still
+reports its own goal's label, in program order. The obligation stored at a goal's index is today
+the one computed from the goal, so this cannot tell keeping the stored one from recomputing it;
+it fails if a store keeps the retry's obligation. -/
+
+private def settledRetryKeepsObligation (p : StrataDDM.Program) : IO Unit := do
+  let factory : Core.IncrementalSolve.SessionFactory :=
+    { τ := Strata.SMT.Term, σ := Strata.SMT.TermType
+      spawn := fun options => do
+        let s ← localCvc5 options
+        pure { s with checkSatAssuming := fun _ => pure .unknown } }
+  let retry (t : Core.IncrementalSolve.WorkItem) : IO Core.VCResult :=
+    pure { obligation := { Core.IncrementalSolve.obligationOf t with label := "stand-in" },
+           outcome := .ok { satisfiabilityProperty := .unknown none,
+                            validityProperty := .unsat } }
+  match ← Core.IncrementalSolve.verifyProgramWith factory (parse p) 1
+      (retryFresh := some retry) with
+  | .ok (results, stats, _) =>
+    for r in results do IO.println s!"{r.obligation.label}: {Core.IncrementalSolve.verdictOf r}"
+    IO.println s!"asked again: {stats.get "incremental.freshRetries"}"
+  | .error e => IO.println s!"error: {e}"
+
+/--
+info: fair: proved
+excl: proved
+asked again: 2
+-/
+#guard_msgs in
+#eval settledRetryKeepsObligation twoGoals
+
 /-! ### A stopped run is not asked again
 
 Under `--stop-on-first-error`, the walk stops at the first goal its session leaves `unknown`,
