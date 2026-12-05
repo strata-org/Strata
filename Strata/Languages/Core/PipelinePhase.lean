@@ -19,6 +19,7 @@ public import Strata.Languages.Core.ProgramFactSetProps
 public import Strata.Languages.Core.ProcedureUnit
 public import Strata.Languages.Core.Interpreter
 public import Strata.Util.DecidableEqProps
+public import Strata.Languages.Core.StatementEqMemo
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -937,6 +938,53 @@ private unsafe def sharedFactoryImpl (F G : @Lambda.Factory CoreLParams) : BaseI
 @[implemented_by sharedFactoryImpl]
 private opaque sharedFactory (_F _G : @Lambda.Factory CoreLParams) : BaseIO Bool := pure false
 
+/-! ### Sharing the declarations a phase left unchanged
+
+A carrier lifts at the units of its phase's input and builds configurations from them, and a
+back-link of a unit the phase left unchanged compares a configuration's statement list with its
+own input unit (`ptrFastEq`, pointer first).  A configuration built by a later carrier holds that
+carrier's input unit, which is a different list from this carrier's when a phase rebuilt an
+unchanged body: the comparison then walks the whole unit, once per lifted obligation.  A run that
+records carriers therefore passes on each declaration a phase left unchanged as the phase's input
+held it, so equal units of consecutive phases are the same list. -/
+
+/-- A value equal to `b` has `b` as its only value, whichever value is chosen. -/
+private instance {α : Type} (b : α) : Subsingleton {d : α // d = b} :=
+  ⟨fun ⟨_, h₁⟩ ⟨_, h₂⟩ => Subtype.ext (h₁.trans h₂.symm)⟩
+
+/-- The declaration `b` of a phase's output, given the declaration `a` of its input with the
+    same name, with its equality to `b`: `a` when the two are the same object; `b` with the body
+    of `a` when both are procedures with equal structured bodies (`Statements.decEqMemo`); else
+    `b`. -/
+def Decl.shareWithEq (a b : Decl) : {d : Decl // d = b} :=
+  Strata.PtrCache.withPtrEqResult a b fun
+  | .yesEqual h => ⟨a, h⟩
+  | .unknown =>
+    match a, b with
+    | .proc qa _, .proc qb md =>
+      match qa.body, hb : qb.body with
+      | .structured sa _, .structured sb o =>
+        match Statements.decEqMemo sa sb with
+        | isTrue h => ⟨.proc { qb with body := .structured sa o } md, by rw [h, ← hb]⟩
+        | isFalse _ => ⟨_, rfl⟩
+      | _, _ => ⟨_, rfl⟩
+    | _, _ => ⟨_, rfl⟩
+
+/-- The declaration `Decl.shareWithEq a b` chooses. It equals `b`. -/
+def Decl.shareWith (a b : Decl) : Decl := (a.shareWithEq b).1
+
+/-- `next` with each declaration `b` replaced by `Decl.shareWith a b`, where `a` is the
+    declaration of `prev` with the name of `b` (the last one, when several have it); `b` itself
+    when `prev` has none.  It equals `next` (`Program.shareWith_eq`). -/
+def Program.shareWith (prev next : Program) : Program :=
+  { next with decls := go prev.decls next.decls }
+where
+  /-- `Decl.shareWith` by name: each declaration of `bs` with the last one of `as` that has its
+      name, if any. -/
+  go (as bs : List Decl) : List Decl :=
+    let byName : Std.HashMap String Decl := as.foldl (init := {}) fun m a => m.insert a.name.name a
+    bs.map fun b => (byName[b.name.name]?).elim b (·.shareWith b)
+
 /-- Run a chain of pipeline phases on a Core program. All phases share a
     single `CoreTransformState`, so fresh variable counters accumulate across
     phases and cached analyses (e.g., call graphs) can be reused. Returns the
@@ -974,7 +1022,9 @@ private opaque sharedFactory (_F _G : @Lambda.Factory CoreLParams) : BaseIO Bool
     programs alive until the run returns, so a run whose links are not used passes `false`, and
     the returned list of carriers is then empty.
 
-    The programs are passed from phase to phase as the phases return them. Whether a phase may
+    The programs are passed from phase to phase as the phases return them, except that a run
+    that records carriers passes on each declaration a phase left unchanged as the phase's input
+    held it (`Program.shareWith`, an equal program). Whether a phase may
     trust its input's recorded `$__` prefixes (`Program.usedIdentPrefixes`) is set in the
     transform state it runs from (`Transform.CoreTransformState.identPrefixesTrusted`): not for
     the first phase, since the caller may have changed the program after the record was computed,
@@ -1026,6 +1076,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
       | none => pure (runPhase ())
     match result with
     | .ok (changed, next) =>
+      let next := if recordLinks then current.shareWith next else next
       unmarked := unmarked || (changed && pp.phase.leavesUnmarkedAbstractions)
       lemmas := lemmas.map (·.afterPhase next)
       if recordLinks then
@@ -1070,7 +1121,8 @@ def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
     `runTransformsWithBackLinks` records them, each with the phase's carriers for CFG bodies
     (`PipelinePhase.cfgCarriers`), without its telemetry and files: a pure
     function, so that a definition or a proof can compute the pipeline's output. It sets
-    whether each phase trusts its input's recorded `$__` prefixes as `runTransformsRecording`
+    whether each phase trusts its input's recorded `$__` prefixes, and passes on the
+    declarations a phase left unchanged (`Program.shareWith`), as `runTransformsRecording`
     does. -/
 def backLinksOf (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp) :
@@ -1084,6 +1136,7 @@ def backLinksOf (p : Program) (phases : List PipelinePhase)
             let (_, next) ← pp.transform prog
             return next) state with
         | (.ok next, newState) =>
+          let next := current.shareWith next
           let trusted := pp.maintainsIdentPrefixes &&
             (state.identPrefixesTrusted || next.identPrefixesCovered)
           .ok (next, { newState with identPrefixesTrusted := trusted },

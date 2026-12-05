@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.PipelineRunRecords
 import all Strata.Languages.Core.PipelinePhase
+import Strata.Languages.Core.PipelinePhaseProps
 import all Strata.Pipeline.Context
 import all Init.System.ST
 import all Init.System.IO
@@ -114,7 +115,9 @@ theorem runTransformsWithBackLinks_records_phases (p : Program) (phases : List P
     (h : runTransformsWithBackLinks p phases s0 ctx pfx w = .ok (pk, st, links) w') :
     ∃ records, RunRecords p phases pk links records ∧ records.map (·.phase) = phases := by
   unfold runTransformsWithBackLinks runTransformsRecording at h
-  cases ctx <;> cases pfx <;> simp only [Transform.runWith, Nat.toString_eq_repr, ite_true] at h
+  cases ctx <;> cases pfx <;>
+    simp only [Transform.runWith, Nat.toString_eq_repr, ite_true, Program.shareWith_eq,
+      ite_self] at h
   all_goals
     obtain ⟨⟨_, _, _, _, _, _⟩, _, h, hpure⟩ := eio_bind_ok_inv h
     cases hpure
@@ -174,7 +177,9 @@ theorem runTransformsRecording_records_cfg (p : Program) (phases : List Pipeline
     ∃ records, RunRecords p phases pk (links.map (·.1)) records ∧
       links.map (·.2) = records.map PhaseRecord.cfgCarriers ∧ records.map (·.phase) = phases := by
   unfold runTransformsRecording at h
-  cases ctx <;> cases pfx <;> simp only [Transform.runWith, Nat.toString_eq_repr, ite_true] at h
+  cases ctx <;> cases pfx <;>
+    simp only [Transform.runWith, Nat.toString_eq_repr, ite_true, Program.shareWith_eq,
+      ite_self] at h
   all_goals try
     generalize System.FilePath.parent _ = parent at h
     cases parent <;> simp only at h

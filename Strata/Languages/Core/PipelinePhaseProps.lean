@@ -27,7 +27,9 @@ Key results:
 * `ProgramUnits.of_units_getElem?` — `(ProgramUnits.of p).units[n]?` is the unit of the first
   structured procedure of `p` named `n`;
 * `generatedByMark_keepsIds` — the origin map of a phase that marks the checks it
-  generates keeps ids.
+  generates keeps ids;
+* `Program.shareWith_eq` — passing on the declarations a phase left unchanged
+  (`Program.shareWith`) gives the phase's output.
 
 What the facts themselves mean on a program lives in
 `ProgramFactProps.lean` and `ProgramFactSetProps.lean`, which this module re-exports. -/
@@ -116,6 +118,20 @@ theorem generatedByMark_keepsIds (phase : String) (a : Imperative.AssertId Expre
   split
   · exact .inr rfl
   · exact .inl rfl
+
+/-- Sharing the declaration `a` of a phase's input onto the declaration `b` of its output gives a
+    declaration equal to `b`: `a` itself, `b` with the equal body of `a`, or `b`
+    (`Decl.shareWith a b = b`). -/
+private theorem Decl.shareWith_eq (a b : Decl) : a.shareWith b = b := (a.shareWithEq b).2
+
+/-- Sharing onto a phase's output the declarations the phase left unchanged gives back a program
+    equal to that output, so the sharing does not change the result
+    (`Program.shareWith prev next = next`). -/
+theorem Program.shareWith_eq (prev next : Program) : prev.shareWith next = next := by
+  have h : ∀ (o : Option Decl) (b : Decl), o.elim b (·.shareWith b) = b := by
+    intro o b
+    cases o <;> simp [Decl.shareWith_eq]
+  simp [Program.shareWith, Program.shareWith.go, h]
 
 end -- public section
 

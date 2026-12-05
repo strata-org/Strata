@@ -3903,6 +3903,27 @@ def unitEntryIn? {α : Type}
     (st : Statements) : Option (Procedure × Thunk α) :=
   ((es.get.getD (unitLabels st) #[]).find? fun e => decide (e.1 = st)).map (·.2)
 
+/-- `unitEntryOf?` comparing the units by pointer first (`ptrFastEq`). -/
+def unitEntryOfPtr? {α : Type} (es : Thunk (List (Statements × Procedure × Thunk α)))
+    (st : Statements) : Option (Procedure × Thunk α) :=
+  (es.get.find? fun e => ptrFastEq e.1 st).map (·.2)
+
+/-- `unitEntryOf?` is `unitEntryOfPtr?`, which the compiler runs in its place. -/
+@[csimp] theorem unitEntryOf?_eq_ptr : @unitEntryOf? = @unitEntryOfPtr? := by
+  funext α es st
+  simp only [unitEntryOf?, unitEntryOfPtr?, ptrFastEq_eq_decide]
+
+/-- `unitEntryIn?` comparing the units by pointer first (`ptrFastEq`). -/
+def unitEntryInPtr? {α : Type}
+    (es : Thunk (Std.HashMap (List String) (Array (Statements × Procedure × Thunk α))))
+    (st : Statements) : Option (Procedure × Thunk α) :=
+  ((es.get.getD (unitLabels st) #[]).find? fun e => ptrFastEq e.1 st).map (·.2)
+
+/-- `unitEntryIn?` is `unitEntryInPtr?`, which the compiler runs in its place. -/
+@[csimp] theorem unitEntryIn?_eq_ptr : @unitEntryIn? = @unitEntryInPtr? := by
+  funext α es st
+  simp only [unitEntryIn?, unitEntryInPtr?, ptrFastEq_eq_decide]
+
 /-- symbolicEval's seed, the first phase of its VC-generation tail (`vcTailBuild` with
     replay), at an assertion target `a` of its input: partial evaluation rewrites an
     obligation's expression but keeps its label and metadata, so `a` is the input's id of the

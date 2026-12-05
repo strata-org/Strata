@@ -35,7 +35,8 @@ A counterexample of the `--vcgen wp` tail is confirmed by the tail's one replay
 (`vcTailBuild`), so a wrong choice here makes that replay fail and confirms nothing; the maps
 need no property beyond keeping the configuration well formed.
 
-Key definitions: `keptWalk`, `erasedGuess`, `keptOracle`, `fillDefaults`. -/
+Key definitions: `keptWalk`, `erasedGuess`, `keptOracle`, `fillDefaults`; `keptOracleOnce` is the
+form of `keptOracle` the compiler runs (`keptOracle_eq_once`). -/
 
 namespace Core
 namespace InitErasure
@@ -115,6 +116,34 @@ end
     the name's SSA siblings. -/
 @[expose] def erasedGuessFuel : Nat := 10000
 
+/-- The tables `erasedGuess` reads, for the input `ss` and the output's oracle `o`. -/
+structure GuessTables where
+  /-- The right-hand side assumed for each name (`assumedDefs`). -/
+  defs : Std.HashMap CoreIdent Expression.Expr
+  /-- The output's choice of each kept name (`keptWalk`). -/
+  keptVals : Std.HashMap CoreIdent Expression.Expr
+  /-- The names the `init`s of `ss` define, by source variable (`ssaBase`). -/
+  sibs : Std.HashMap String (List CoreIdent)
+
+/-- The `GuessTables` of the input `ss`, the names `kept` and the output's oracle `o`, built in
+    one walk of `ss` each. -/
+@[expose] def GuessTables.of (kept : Std.HashSet CoreIdent) (ss : Statements)
+    (o : List Expression.Expr) : GuessTables where
+  defs := Std.HashMap.ofList (assumedDefs ss).reverse
+  keptVals :=
+    Std.HashMap.ofList (keptWalk kept (fun x v => [(x, v)]) (fun _ _ => []) (fun _ => []) ss o).1
+  sibs := (Imperative.Block.definedVars ss false).foldl (init := {}) fun m y =>
+    m.insert (ssaBase y) (y :: m.getD (ssaBase y) [])
+
+/-- The value `erasedGuess` guesses, read from the tables `t`. -/
+@[expose] def GuessTables.guess (t : GuessTables)
+    (F : @Lambda.Factory CoreLParams)
+    (σ : RStore Expression) (x : CoreIdent) : Option Expression.Expr :=
+  (σ x).orElse fun _ =>
+    (t.defs[x]?.bind (evalBounded erasedGuessFuel F σ)).orElse fun _ =>
+      (t.sibs.getD (ssaBase x) []).findSome? fun y =>
+        if y == x then none else (t.keptVals[y]?).orElse fun _ => σ y
+
 /-- **The value guessed for an erased nondeterministic `init x`** of the input `ss`, for a
     counterexample of the output with store `σ` and oracle `o`, the output's `init`s defining the
     names `kept`: in order, the value of `x` in `σ`; the value under `σ` of the right-hand side of
@@ -123,26 +152,18 @@ end
     (`ssaBase`), of which an erasure keeps one when the versions are joined by a call that returns
     its input or by a merge. A wrong guess makes the tail's one replay fail, so a guess needs no
     property. -/
-@[expose] def erasedGuess (F : @Lambda.Factory CoreLParams) (kept : Std.HashSet CoreIdent)
+@[expose] def erasedGuess (F : @Lambda.Factory CoreLParams)
+    (kept : Std.HashSet CoreIdent)
     (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
     CoreIdent → Option Expression.Expr :=
-  let defs : Std.HashMap CoreIdent Expression.Expr := Std.HashMap.ofList (assumedDefs ss).reverse
-  let keptVals : Std.HashMap CoreIdent Expression.Expr :=
-    Std.HashMap.ofList
-      (keptWalk kept (fun x v => [(x, v)]) (fun _ _ => []) (fun _ => []) ss o).1
-  let sibs : Std.HashMap String (List CoreIdent) :=
-    (Imperative.Block.definedVars ss false).foldl (init := {}) fun m y =>
-      m.insert (ssaBase y) (y :: m.getD (ssaBase y) [])
-  fun x => (σ x).orElse fun _ =>
-    (defs[x]?.bind (evalBounded erasedGuessFuel F σ)).orElse fun _ =>
-      (sibs.getD (ssaBase x) []).findSome? fun y =>
-        if y == x then none else (keptVals[y]?).orElse fun _ => σ y
+  (GuessTables.of kept ss o).guess F σ
 
 /-- **The oracle of the input** `ss` of a phase that erases `init`s, for a counterexample of
     its output with oracle `o`, store `σ` and factory `F`, the output's `init`s defining the
     names `kept`: the choices `keptWalk` takes, with a value at each erased `init` (its guess,
     `erasedGuess`, else its type's default), followed by the output choices it leaves. -/
-@[expose] def keptOracle (F : @Lambda.Factory CoreLParams) (kept : Std.HashSet CoreIdent)
+@[expose] def keptOracle (F : @Lambda.Factory CoreLParams)
+    (kept : Std.HashSet CoreIdent)
     (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
     List Expression.Expr :=
   let guess := erasedGuess F kept σ ss o
@@ -151,6 +172,22 @@ end
       ((guess x).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList)
     (fun b => [b]) ss o
   r.1 ++ r.2.1
+
+/-- `keptOracle` with the tables of its guesses (`GuessTables`) built once, before the walk,
+    rather than at every erased `init` the walk guesses a value for. -/
+@[expose] def keptOracleOnce (F : @Lambda.Factory CoreLParams)
+    (kept : Std.HashSet CoreIdent)
+    (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
+    List Expression.Expr :=
+  let t := GuessTables.of kept ss o
+  let r := keptWalk kept (fun _ v => [v])
+    (fun x ty =>
+      ((t.guess F σ x).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList)
+    (fun b => [b]) ss o
+  r.1 ++ r.2.1
+
+/-- `keptOracle` is `keptOracleOnce`, which the compiler runs in its place. -/
+@[csimp] theorem keptOracle_eq_once : @keptOracle = @keptOracleOnce := rfl
 
 /-- **The environment of the input** `ss` of a phase that erases `init`s: `env` with each
     annotated free variable of an expression of `ss` that its store leaves unbound and no
