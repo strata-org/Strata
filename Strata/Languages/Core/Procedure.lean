@@ -235,6 +235,10 @@ def Procedure.isMarkedWFProc (md : Imperative.MetaData Expression) : Bool :=
 @[expose] def Procedure.Header.oldNamesFresh (h : Procedure.Header) : Prop :=
   ∀ g ∈ h.getInoutParams.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys
 
+/-- An in-out parameter has one type: its output type is its input type. -/
+@[expose] def Procedure.Header.inoutTypesEqual (h : Procedure.Header) : Prop :=
+  ∀ x ty ty', (x, ty) ∈ h.inputs.toList → h.outputs.find? x = some ty' → ty' = ty
+
 /-- Output parameters that do NOT appear in `inputs` (output-only parameters). -/
 @[expose] def Procedure.Header.getOutputOnlyParams (h : Procedure.Header) : @LMonoTySignature Unit :=
   h.outputs.filter fun (id, _) => !(ListMap.keys h.inputs).contains id

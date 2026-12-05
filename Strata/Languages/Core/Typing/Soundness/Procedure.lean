@@ -619,8 +619,7 @@ private theorem Procedure.typeCheckCore_inputsKeys_eq
 /-- A header that passes `Procedure.checkInoutTypes` gives each in-out parameter one type: its
     output type is its input type. -/
 private theorem Procedure.checkInoutTypes_ok {hd : Procedure.Header} {md : MetaData Expression}
-    (h : Procedure.checkInoutTypes hd md = .ok ()) :
-    ∀ x ty ty', (x, ty) ∈ hd.inputs.toList → hd.outputs.find? x = some ty' → ty' = ty := by
+    (h : Procedure.checkInoutTypes hd md = .ok ()) : hd.inoutTypesEqual := by
   unfold Procedure.checkInoutTypes at h
   split at h
   · cases h
@@ -632,12 +631,11 @@ private theorem Procedure.checkInoutTypes_ok {hd : Procedure.Header} {md : MetaD
 
 /-- An in-out parameter of the procedure `Procedure.typeCheckCore` returns has one type: its
     output type is its input type. -/
-private theorem Procedure.typeCheckCore_inoutTypes
+private theorem Procedure.typeCheckCore_inoutTypesEqual
     {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
     {proc proc' : Procedure} {md : MetaData Expression}
     (h : Procedure.typeCheckCore sc ps C Env p proc md tn = .ok (proc', Env')) :
-    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
-      ty' = ty := by
+    proc'.header.inoutTypesEqual := by
   obtain ⟨-, insR, outsR, run⟩ := Procedure.typeCheckCore_ok_inv h
   rw [run.header]
   unfold Procedure.typeCheckCore at h
@@ -2442,6 +2440,7 @@ private theorem Procedure.typeCheckCore_sound_output
         have hinout : g ∈ proc.header.getInoutParams.keys :=
           (Procedure.Header.mem_keys_getInoutParams _ g).mpr hg
         exact hfresh g hinout
+      inoutTypesEqual := Procedure.typeCheckCore_inoutTypesEqual h
       typeArgsNodup := by
         rw [htaEq]
         exact hnd
@@ -2550,6 +2549,7 @@ theorem TypeSpec.ProcWellTyped.withIdents {C : Expression.TyContext} {j : Identi
   inputsNodup := h.inputsNodup
   outputsNodup := h.outputsNodup
   oldNamesFresh := h.oldNamesFresh
+  inoutTypesEqual := h.inoutTypesEqual
   typeArgsNodup := h.typeArgsNodup
   noUndeclaredVars := h.noUndeclaredVars
   annotTyVarsBound := h.annotTyVarsBound
@@ -3135,9 +3135,8 @@ theorem Procedure.typeCheckIn_inoutTypes (scope progSigs : Thunk (Std.HashSet St
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
     (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok (proc', Env')) :
-    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
-      ty' = ty :=
-  Procedure.typeCheckCore_inoutTypes (Procedure.typeCheckIn_core_ok h)
+    proc'.header.inoutTypesEqual :=
+  Procedure.typeCheckCore_inoutTypesEqual (Procedure.typeCheckIn_core_ok h)
 
 /-- A procedure check keeps the environment well formed. -/
 theorem Procedure.typeCheckIn_preserves_TEnvWF (scope progSigs : Thunk (Std.HashSet String))

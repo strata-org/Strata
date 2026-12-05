@@ -249,6 +249,7 @@ theorem ProcWellTyped.of_find? {P : Program} {C : LContext CoreLParams}
     { inputsNodup := h.inputsNodup
       outputsNodup := h.outputsNodup
       oldNamesFresh := h.oldNamesFresh
+      inoutTypesEqual := h.inoutTypesEqual
       typeArgsNodup := h.typeArgsNodup
       noUndeclaredVars := h.noUndeclaredVars
       annotTyVarsBound := h.annotTyVarsBound
@@ -330,6 +331,7 @@ theorem ProcWellTyped.program_congr_calls {P1 P2 : Program} {C : LContext CoreLP
   inputsNodup := h.inputsNodup
   outputsNodup := h.outputsNodup
   oldNamesFresh := h.oldNamesFresh
+  inoutTypesEqual := h.inoutTypesEqual
   typeArgsNodup := h.typeArgsNodup
   noUndeclaredVars := h.noUndeclaredVars
   annotTyVarsBound := h.annotTyVarsBound
@@ -356,6 +358,7 @@ theorem ProcWellTyped.of_body {P P' : Program} {C : LContext CoreLParams} {ts : 
   inputsNodup := h.inputsNodup
   outputsNodup := h.outputsNodup
   oldNamesFresh := h.oldNamesFresh
+  inoutTypesEqual := h.inoutTypesEqual
   typeArgsNodup := h.typeArgsNodup
   noUndeclaredVars := h.noUndeclaredVars
   annotTyVarsBound v hv := by
