@@ -375,8 +375,8 @@ private theorem mem_getFvars_of_freeVars {e : Expression.Expr} {y : CoreIdent}
   rw [getVars_eq_freeVars_idents]; exact List.mem_map.mpr ⟨_, h, rfl⟩
 
 /-- A definition `agreedDefs` records is one a live context records. -/
-private theorem mem_agreedDefs_live {live : List Ctx} {a sc : Std.HashSet String}
-    {x : CoreIdent} {v : Expression.Expr} (h : (x, v) ∈ agreedDefs live a sc) :
+private theorem mem_agreedDefs_live {live : List Ctx} {a sc st : Std.HashSet String}
+    {x : CoreIdent} {v : Expression.Expr} (h : (x, v) ∈ agreedDefs live a sc st) :
     ∃ c ∈ live, (x, v) ∈ c.values.toList := by
   match live with
   | [] => simp [agreedDefs] at h
@@ -397,8 +397,8 @@ private theorem mem_agreedDefs_live {live : List Ctx} {a sc : Std.HashSet String
 
 /-- An entry after a join is an entry of the base, or one a live context records whose value
     mentions no scoped name. -/
-private theorem mem_join_live {b : Ctx} {live : List Ctx} {a sc : Std.HashSet String}
-    {y : CoreIdent} {v : Expression.Expr} (h : (y, v) ∈ (b.join live a sc).values.toList) :
+private theorem mem_join_live {b : Ctx} {live : List Ctx} {a sc st : Std.HashSet String}
+    {y : CoreIdent} {v : Expression.Expr} (h : (y, v) ∈ (b.join live a sc st).values.toList) :
     (y, v) ∈ b.values.toList ∨ ((∃ c ∈ live, (y, v) ∈ c.values.toList) ∧
       ∀ f ∈ HasFvars.getFvars (P := Core.Expression) v, f.name ∉ sc) := by
   unfold Ctx.join at h
@@ -422,13 +422,13 @@ private theorem mem_liveArms_pair {α : Type} {cond : ExprOrNondet Expression} {
 /-- The values a branch records afterwards pass the output check, when the values before it and
     those each arm records, outside what the arm declares, do. -/
 private theorem join_valuesOK {ctx : Ctx} {D : CoreIdent → Bool} {Γ : VarTyping Expression}
-    {cond : ExprOrNondet Expression} {ts es : List Statement}
+    {cond : ExprOrNondet Expression} {ts es : List Statement} {types : Std.HashSet String}
     (hV : ValuesOK fs [] D Γ ctx)
     (hVt : ValuesOK fs (Block.definedVars ts false) D Γ (simpStmts ctx ts).2.1)
     (hVe : ValuesOK fs (Block.definedVars es false) D Γ (simpStmts ctx es).2.1) :
     ValuesOK fs [] D Γ (ctx.join (liveArms cond [(simpStmts ctx ts).2.1, (simpStmts ctx es).2.1])
       ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-      ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined) := by
+      ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined types) := by
   intro x r hm
   rcases mem_join_live hm with hb | ⟨⟨c, hc, hmc⟩, hf⟩
   · exact hV x r hb
@@ -518,7 +518,7 @@ private theorem simpStmt_wf (hB : WFSetup base fs) (s : Statement) (ctx : Ctx)
       (fun ty h => hinit ty (.inl h)) hnl.1 (noCalls_ite hnc).1 hdt hok.2.1
     obtain ⟨hde', hae', -, hVe⟩ := simpStmts_wf hB es ctx D Γ hfix hV hmono
       (fun ty h => hinit ty (.inr h)) hnl.2 (noCalls_ite hnc).2 hde hok.2.2
-    refine ⟨_, rfl, rfl, rfl, ?_, ⟨hc.annotates, hat', hae'⟩, hfix.join _ _ _,
+    refine ⟨_, rfl, rfl, rfl, ?_, ⟨hc.annotates, hat', hae'⟩, hfix.join _ _ _ _,
       (join_valuesOK hV hVt hVe).mono fun y hy => ⟨by simp [hy], rfl⟩⟩
     simp only [Stmt.defUseWellFormed, ExprOrNondet.getVars, Bool.and_eq_true, List.all_eq_true]
     exact ⟨⟨⟨hc.vars, hc.1⟩, hdt'⟩, hde'⟩
@@ -533,7 +533,7 @@ private theorem simpStmt_wf (hB : WFSetup base fs) (s : Statement) (ctx : Ctx)
     obtain ⟨hde', hae', -, hVe⟩ := simpStmts_wf hB es ctx D Γ hfix hV hmono
       (fun ty h => hinit ty (.inr h)) hnl.2 (noCalls_ite hnc).2 hdu.2 hok.2
     refine ⟨_, rfl, rfl, rfl, ?_, ⟨by simp [ExprOrNondet.getTypedVars, VarTyping.annotates],
-      hat', hae'⟩, hfix.join _ _ _,
+      hat', hae'⟩, hfix.join _ _ _ _,
       (join_valuesOK hV hVt hVe).mono fun y hy => ⟨by simp [hy], rfl⟩⟩
     simp only [Stmt.defUseWellFormed, Bool.and_eq_true]
     exact ⟨⟨hdu.1.1, hdt'⟩, hde'⟩

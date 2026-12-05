@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Lambda.Factory
+public import Strata.DL.Lambda.TypeFactory
 
 /-! # Datatype values and constructor applications
 
@@ -20,6 +21,7 @@ expression cannot occur; these functions move between the two forms, and compare
 - `Factory.isGroundConstr` — whether a name is a constructor of a factory at a given ground
   signature.
 - `LConst.ctorsIn` — whether every datatype value in a constant names such a constructor.
+- `LConst.tyRefs` — the type constructor names in the sorts a constant carries.
 - `LExpr.CtorsIn` — every datatype value in a constant of an expression names such a
   constructor; `LExpr.ctorsIn` decides it. The evaluator-consistency condition of a model
   (`LFunc.InterpConsistentEval`) constrains a concrete evaluator only on such arguments and
@@ -128,6 +130,28 @@ mutual
 @[expose] def LConst.ctorsInElems (F : Factory T) : List LConst → Bool
   | [] => true
   | a :: rest => a.ctorsIn F && LConst.ctorsInElems F rest
+end
+
+mutual
+/-- The type constructor names (`getTypeRefs`) in the sorts a constant carries: the key and value
+    sorts of a map literal, the element sort of a sequence literal, the sort and argument sorts of
+    a datatype value, and those of the constants inside it. -/
+@[expose] def LConst.tyRefs : LConst → List String
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => []
+  | .mapConst k v d ⟨es⟩ =>
+    getTypeRefs k.toMonoTy ++ getTypeRefs v.toMonoTy ++ d.tyRefs ++ LConst.tyRefsEntries es
+  | .sequenceConst a ⟨es⟩ => getTypeRefs a.toMonoTy ++ LConst.tyRefsElems es
+  | .dataConst _ as s ⟨es⟩ =>
+    getTypeRefs s.toMonoTy ++ as.flatMap (fun a => getTypeRefs a.toMonoTy) ++
+      LConst.tyRefsElems es
+/-- `LConst.tyRefs` for every key and value of map entries. -/
+@[expose] def LConst.tyRefsEntries : List (LConst × LConst) → List String
+  | [] => []
+  | (a, b) :: rest => a.tyRefs ++ b.tyRefs ++ LConst.tyRefsEntries rest
+/-- `LConst.tyRefs` for every element of a list. -/
+@[expose] def LConst.tyRefsElems : List LConst → List String
+  | [] => []
+  | a :: rest => a.tyRefs ++ LConst.tyRefsElems rest
 end
 
 mutual
