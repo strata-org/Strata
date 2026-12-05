@@ -887,4 +887,13 @@ covered: true
   | .ok (p', _) =>
     runPhasesCovered [Core.loopElimPipelinePhase] p'
 
+-- An axiom whose only `$__` name is the element sort of a sequence literal: the sorts constants
+-- carry are internal names of the program, so their prefixes are collected and not free.
+#guard
+  let seqLit : Core.Expression.Expr :=
+    .const Core.coreLoc (.sequenceConst (.tcons "$__seqSort_0" []) #[])
+  let p : Core.Program :=
+    { decls := [.ax { name := "a", e := .eq Core.coreLoc seqLit seqLit } .empty] }
+  p.internalNames == ["$__seqSort_0"] && !p.identPrefixesFree ["$__seqSort_"]
+
 end Strata.UsedIdentPrefixesTests

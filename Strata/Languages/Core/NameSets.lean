@@ -181,10 +181,38 @@ def optTy (acc : Acc) : Option LMonoTy → Acc
   | some t => monoTy acc t
   | none => acc
 
-/-- The internal names of an expression: its operators, free variables and type annotations. The
-    display names of binders are not names a program refers to, so they are not collected. -/
+/-- The internal names of a sort: its type constructors. -/
+def sort (acc : Acc) (s : LSort) : Acc := monoTy acc s.toMonoTy
+
+/-- The internal names of the type constructors of each sort of a list. -/
+def sorts (acc : Acc) (ss : List LSort) : Acc := ss.foldl sort acc
+
+mutual
+/-- The internal names a constant carries: the key, value and element sorts of its collection
+    literals, and the operator names, sorts and argument sorts of its datatype values, with those
+    of the constants inside it. Unlike `LExpr.getOps`, which leaves out the operators of datatype
+    values, it collects them: `exprNames` collects every operator's name. -/
+def const (acc : Acc) : LConst → Acc
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => acc
+  | .mapConst k v d ⟨es⟩ => constEntries (const (sort (sort acc k) v) d) es
+  | .sequenceConst s ⟨es⟩ => constElems (sort acc s) es
+  | .dataConst n as s ⟨es⟩ => constElems (sorts (sort (add acc n) s) as) es
+/-- The internal names the keys and values of map entries carry (`const`). -/
+def constEntries (acc : Acc) : List (LConst × LConst) → Acc
+  | [] => acc
+  | (a, b) :: rest => constEntries (const (const acc a) b) rest
+/-- The internal names each constant of a list carries (`const`). -/
+def constElems (acc : Acc) : List LConst → Acc
+  | [] => acc
+  | a :: rest => constElems (const acc a) rest
+end
+
+/-- The internal names of an expression: its operators, free variables, type annotations and the
+    names its constants carry (`const`). The display names of binders are not names a program refers to,
+    so they are not collected. -/
 def exprNames : Expression.Expr → Acc
-  | .const _ _ | .bvar _ _ => {}
+  | .const _ c => const {} c
+  | .bvar _ _ => {}
   | .op _ o t => optTy (add {} o.name) t
   | .fvar _ x t => optTy (add {} x.name) t
   | .abs _ _ t e => optTy {} t ∪ exprNames e
@@ -199,7 +227,7 @@ open Strata.PtrCache in
     over it can take time exponential in its size. The result carries a proof that it is
     `exprNames e`. -/
 def exprNamesPtrCache : (e : Expression.Expr) → PtrCacheM exprNames e
-  | .const _ _ => pure ⟨{}, by simp only [exprNames]⟩
+  | .const _ c => pure ⟨const {} c, by simp only [exprNames]⟩
   | .bvar _ _ => pure ⟨{}, by simp only [exprNames]⟩
   | .op _ o t => pure ⟨optTy (add {} o.name) t, by simp only [exprNames]⟩
   | .fvar _ x t => pure ⟨optTy (add {} x.name) t, by simp only [exprNames]⟩
@@ -229,7 +257,8 @@ def exprNamesPtrCache : (e : Expression.Expr) → PtrCacheM exprNames e
     set `acc`. Returns the set and the fuel left, or `none` when the tree has more than `fuel`
     nodes. -/
 def exprTree (acc : Acc) (fuel : Nat) : Expression.Expr → Option (Acc × Nat)
-  | .const _ _ | .bvar _ _ => step acc
+  | .const _ c => step (const acc c)
+  | .bvar _ _ => step acc
   | .op _ o t => step (optTy (add acc o.name) t)
   | .fvar _ x t => step (optTy (add acc x.name) t)
   | .abs _ _ t e => do let (acc, fuel) ← step (optTy acc t); exprTree acc fuel e
@@ -350,6 +379,10 @@ def function (acc : Acc) (f : Function) : Acc :=
   let acc := monoTy (signature acc f.inputs) f.output
   exprs (addAll acc f.lemmas) f.exprs
 
+/-- The internal names of a factory: those of each of its functions (`function`). -/
+def factory (acc : Acc) (F : Lambda.Factory CoreLParams) : Acc :=
+  F.toArray.foldl (init := acc) fun acc f => function acc f.toFunc
+
 /-- The internal names of a datatype: its name, type parameters, constructors, their testers,
     fields and field types. -/
 def datatype (acc : Acc) (d : LDatatype Unit) : Acc :=
@@ -384,6 +417,14 @@ end Program.InternalNames
 @[expose] def Program.internalNames (p : Program) : List String :=
   -- The traversal adds internal names only; the filter states it where proofs can read it.
   (p.decls.foldl Program.InternalNames.decl {}).toList.filter Strata.Name.isInternal
+
+/-- The internal names a factory mentions (`Program.InternalNames.factory`): the names of its
+    functions, their parameters, type parameters and lemmas, the type names of their signatures
+    and of the annotations of their bodies, axioms, preconditions and measures, and the names the
+    constants in those expressions carry. -/
+@[expose] def factoryNames (F : Lambda.Factory CoreLParams) : List String :=
+  -- The traversal adds internal names only; the filter states it where proofs can read it.
+  (Program.InternalNames.factory {} F).toList.filter Strata.Name.isInternal
 
 /-- The names a pass that names things with `pfx` avoids in `p`: when `avoid`, the internal
     names of `p` that start with `pfx`, type parameters and type variables included; otherwise

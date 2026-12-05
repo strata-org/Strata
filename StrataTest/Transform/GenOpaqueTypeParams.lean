@@ -795,6 +795,104 @@ Result: ✅ pass
 #guard_msgs in
 #eval verifyMono opaqueNamedDatatypePgm quietOpts
 
+
+/-! #### The opaque types avoid the names the state's factory mentions
+
+The phase would give `P`'s type parameter `a` the name `$__opaque_P_a_0`. When a function `g` of
+the transformation state's factory mentions that type, in its signature, only in its measure, or
+only as the sort a constant of its body carries, the phase declares `$__opaque_P_a_1` instead,
+so no function of the factory mentions a type it declares. -/
+
+private def factoryClashPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P<a>(x : a, out y : a) { y := x; };
+#end
+
+/-- The names of the declarations the phase outputs from a state whose factory has the single
+    function `g`. -/
+private def factoryClashNames (g : Lambda.LFunc Core.CoreLParams) : List String :=
+  let s := { Core.Transform.CoreTransformState.emp with factory := Lambda.Factory.ofArray #[g] }
+  match ((Core.genOpaqueTypeParamsPipelinePhase.transform
+      (translateWithMetaData factoryClashPgm)).run).run s with
+  | (.ok (_, p'), _) => p'.decls.map fun d => (Core.Decl.name d).name
+  | (.error _, _) => []
+
+-- `g` takes an argument of type `$__opaque_P_a_0`.
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [(⟨"z", ()⟩, .tcons "$__opaque_P_a_0" [])], output := .int } ==
+  ["$__opaque_P_a_1", "P"]
+
+-- `g` mentions `$__opaque_P_a_0` only in its measure.
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [(⟨"z", ()⟩, .int)], output := .int, isRecursive := true,
+      measure := some (.fvar Core.coreLoc ⟨"z", ()⟩ (some (.tcons "$__opaque_P_a_0" []))) } ==
+  ["$__opaque_P_a_1", "P"]
+
+-- `g`'s body is the empty sequence literal of elements of sort `$__opaque_P_a_0`.
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.coreLoc (.sequenceConst (.tcons "$__opaque_P_a_0" []) #[])) } ==
+  ["$__opaque_P_a_1", "P"]
+
+-- `g`'s body is the empty map literal with keys of sort `$__opaque_P_a_0`.
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.coreLoc
+        (.mapConst (.tcons "$__opaque_P_a_0" []) (.tcons "int" []) (.intConst 0) #[])) } ==
+  ["$__opaque_P_a_1", "P"]
+
+-- `g`'s body is a datatype value of sort `$__opaque_P_a_0`.
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.coreLoc (.dataConst "C" [] (.tcons "$__opaque_P_a_0" []) #[])) } ==
+  ["$__opaque_P_a_1", "P"]
+
+-- `g`'s body is a datatype value whose operator is named `$__opaque_P_a_0`.
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.coreLoc (.dataConst "$__opaque_P_a_0" [] (.tcons "D" []) #[])) } ==
+  ["$__opaque_P_a_1", "P"]
+
+/-- A datatype value of sort `$__opaque_P_a_0`, to nest inside a collection literal. -/
+private def opaqueSortValue : Lambda.LConst := .dataConst "C" [] (.tcons "$__opaque_P_a_0" []) #[]
+
+-- `g`'s body is a sequence literal whose only element is a datatype value of sort
+-- `$__opaque_P_a_0`, so the name occurs only inside an element (`constElems`).
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.coreLoc (.sequenceConst (.tcons "D" []) #[opaqueSortValue])) } ==
+  ["$__opaque_P_a_1", "P"]
+
+-- `g`'s body is a map literal whose only entry has a datatype value of sort `$__opaque_P_a_0`
+-- as its value, so the name occurs only inside an entry (`constEntries`).
+#guard factoryClashNames
+    { name := ⟨"g", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.coreLoc (.mapConst (.tcons "int" []) (.tcons "D" [])
+        (.dataConst "C0" [] (.tcons "D" []) #[]) #[(.intConst 1, opaqueSortValue)])) } ==
+  ["$__opaque_P_a_1", "P"]
+
+/-- `P` in a program that also declares the type `$__opaque_P_a_1`, so the phase avoids the
+    program's names (`avoid = true`) together with those of the factory. -/
+private def factoryAndProgramClashPgm : StrataDDM.Program :=
+#strata
+program Core;
+type $__opaque_P_a_1;
+procedure P<a>(x : a, out y : a) { y := x; };
+#end
+
+-- `g` mentions `$__opaque_P_a_0` and the program declares `$__opaque_P_a_1`, so the phase
+-- declares `$__opaque_P_a_2`.
+#guard
+  let g : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"g", ()⟩, inputs := [(⟨"z", ()⟩, .tcons "$__opaque_P_a_0" [])], output := .int }
+  let s := { Core.Transform.CoreTransformState.emp with factory := Lambda.Factory.ofArray #[g] }
+  match ((Core.genOpaqueTypeParamsPipelinePhase.transform
+      (translateWithMetaData factoryAndProgramClashPgm)).run).run s with
+  | (.ok (_, p'), _) =>
+    p'.decls.map (fun d => (Core.Decl.name d).name) == ["$__opaque_P_a_1", "$__opaque_P_a_2", "P"]
+  | (.error _, _) => false
+
 end GenOpaqueTypeParamsTests
 
 end
