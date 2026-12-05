@@ -59,26 +59,18 @@ procedure insertionSort(a: Sequence<int>) returns (res: Sequence<int>)
     var j: int := i;
     while (j > 0 && seqSelect(s, j - 1) > seqSelect(s, j))
       invariant 0 <= j
-//              ^^^^^^ error: assertion could not be proved
-// desired: verifies
       invariant j <= i
       invariant i < seqLength(s)
       invariant seqLength(s) == seqLength(a)
       invariant sortedBetween(s, 0, j)
       invariant sortedBetween(s, j, i + 1)
-//              ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
       invariant leqAcross(s, j, i)
       invariant permutation(s, a)
 //              ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 // desired: verifies
     {
       var tmp: int := seqSelect(s, j - 1);
-//                    ^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
       s := seqUpdate(s, j - 1, seqSelect(s, j));
-//         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
       s := seqUpdate(s, j, tmp);
       j := j - 1
     };
@@ -141,21 +133,17 @@ procedure insertionSort(a: Sequence<int>) returns (res: Sequence<int>)
     var j: int := i;
     while (j > 1 && seqSelect(s, j - 1) > seqSelect(s, j))
       invariant 0 <= j
-//              ^^^^^^ error: assertion could not be proved
       invariant j <= i
       invariant i < seqLength(s)
       invariant seqLength(s) == seqLength(a)
       invariant sortedBetween(s, 0, j)
       invariant sortedBetween(s, j, i + 1)
-//              ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
       invariant leqAcross(s, j, i)
       invariant permutation(s, a)
 //              ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
     {
       var tmp: int := seqSelect(s, j - 1);
-//                    ^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
       s := seqUpdate(s, j - 1, seqSelect(s, j));
-//         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
       s := seqUpdate(s, j, tmp);
       j := j - 1
     };

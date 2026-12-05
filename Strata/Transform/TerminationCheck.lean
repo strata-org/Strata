@@ -13,7 +13,6 @@ import Strata.DL.Lambda.LExprType
 import all Strata.DL.Lambda.FactoryProps
 import Strata.Util.Tactics
 import Strata.Languages.Core.AbstractCalls
-import Strata.Transform.FoldConnectives
 import Strata.Util.Name
 import Strata.Languages.Core.NameSets
 
@@ -114,14 +113,26 @@ private def containsOpCall (e : Expression.Expr) (names : List String) : Bool :=
   | .quant _ _ _ _ tr body => containsOpCall tr names || containsOpCall body names
   | _ => false
 
-/-- Extract termination obligations from an expression. Path conditions
-    through `ite` branches are accumulated and wrapped as implications
-    in the obligation expression, mirroring `collectWFObligations`.
+/-- The condition under which the operand at position `i` of the call of `op` to the operands
+    `args` is evaluated, when it is the second operand of a short-circuit connective
+    (`Lambda.shortCircuitGuard`). `none` for every other operand. -/
+private def operandGuard (op : Expression.Expr) (args : List Expression.Expr) (i : Nat) :
+    Option Expression.Expr :=
+  match op, args, i with
+  | .op _ n _, [lhs, _], 1 => shortCircuitGuard coreLoc n lhs
+  | _, _, _ => none
 
-    `mkObligations` is called at each recursive call site with the callee's
-    name, its operator annotation and the actual arguments. It returns the obligation
-    expressions (e.g., adtRank decrease for structural, or nonNeg + decrease
-    for int-valued). -/
+/-- Extract termination obligations from an expression. The conditions under which a call is
+    evaluated, from the `ite` branches and the second operands of `&&`, `||` and `==>` around it,
+    are accumulated and wrapped as implications in the obligation expression, mirroring
+    `collectWFObligations`. A call under a binder of `body` (a quantifier or a lambda) gets its
+    obligation and the conditions inside the binder quantified universally over the bound
+    variable; a trigger is not evaluated and gets none.
+
+    `mkObligations` is called at each occurrence of a function of `recFuncNames` with the
+    function's name, its operator annotation and the arguments it is applied to, `[]` for an
+    occurrence that is not applied. It returns the obligation expressions (e.g., adtRank
+    decrease for structural, or nonNeg + decrease for int-valued). -/
 private def extractTermObligations
     (body : Expression.Expr)
     (recFuncNames : List String)
@@ -130,6 +141,20 @@ private def extractTermObligations
     : Except String (List Expression.Expr) :=
   go (LExpr.betaReduceRedexesPreservingArgs body) []
 where
+  /-- The obligations of the occurrence of `name` annotated `ty` and applied to `args`, under the
+      conditions `implications`. -/
+  call (name : String) (ty : Option LMonoTy) (args : List Expression.Expr)
+      (implications : List (ExpressionMetadata × Expression.Expr)) :
+      Except String (List Expression.Expr) :=
+    if name ∈ recFuncNames then do
+      let obs ← mkObligations name ty args
+      .ok (obs.map (wrapImplications (T := CoreLParams) implications ·))
+    else .ok []
+  /-- The obligations `obs` of the body of a binder named `name` of type `ty`, quantified
+      universally over its bound variable. -/
+  under (name : String) (ty : Option LMonoTy)
+      (obs : List Expression.Expr) : List Expression.Expr :=
+    obs.map (LExpr.all coreLoc name ty ·)
   go (e : Expression.Expr) (implications : List (ExpressionMetadata × Expression.Expr))
       : Except String (List Expression.Expr) :=
     match _he: e with
@@ -140,25 +165,16 @@ where
         LExpr.mkApp coreLoc (@boolNotFunc CoreLParams).opExpr [c]
       let fObs ← go f ((coreLoc, notC) :: implications)
       return cObs ++ tObs ++ fObs
+    | .op _ opName opTy => call opName.name opTy [] implications
     | .app _ fn arg =>
       match _h : getLFuncCall e with
       | (op, args) => do
-        let argObs ← args.attach.flatMapM fun ⟨a, _⟩ => go a implications
+        let argObs ← args.attach.zipIdx.flatMapM fun (⟨a, _⟩, i) =>
+          go a (match operandGuard op args i with
+            | some g => (coreLoc, g) :: implications
+            | none => implications)
         let callObs ← match op with
-          | .op _ opName opTy =>
-            if opName.name ∈ recFuncNames then do
-              let obs ← mkObligations opName.name opTy args
-              -- A conjunct of a condition under a binder of `body` may mention
-              -- its bound variable, which the lemma's own binders would
-              -- capture, turning `y == k + 1` into `k == k + 1` and the lemma
-              -- into a vacuous one. Such conjuncts are left out, which only
-              -- weakens the hypotheses; the other conjuncts are kept. Only a
-              -- top-level `Bool.And` may be split: `!(c && p)` does not imply
-              -- `!c`, so `conjuncts` must never descend under a negation.
-              let closed := implications.flatMap fun (u, c) =>
-                (FoldConnectives.conjuncts c).filter (LExpr.lcAt 0) |>.map (u, ·)
-              .ok (obs.map (wrapImplications (T := CoreLParams) closed ·))
-            else .ok []
+          | .op _ opName opTy => call opName.name opTy args implications
           | _ => do
             let fnObs ← go fn implications
             let argObs2 ← go arg implications
@@ -168,11 +184,12 @@ where
       let obs1 ← go e1 implications
       let obs2 ← go e2 implications
       return obs1 ++ obs2
-    | .abs _ _ _ body => go body implications
-    | .quant _ _ _ _ trigger body => do
-      let obs1 ← go trigger implications
-      let obs2 ← go body implications
-      return obs1 ++ obs2
+    | .abs _ name ty body => do
+      let obs ← go body (implications.map fun (m, h) => (m, LExpr.liftBVars 1 h))
+      return under name ty obs
+    | .quant _ _ name ty _ body => do
+      let obs ← go body (implications.map fun (m, h) => (m, LExpr.liftBVars 1 h))
+      return under name ty obs
     | _ => .ok []
   termination_by e.sizeOf
   decreasing_by
@@ -304,6 +321,15 @@ private def mkTermCheckLemmas
       (callArgs : List Expression.Expr) : Except String (List Expression.Expr) := do
     match funcKindMap.find? (fun (n, _, _) => n == calleeName) with
     | some (_, calleeKind, callee) =>
+      -- A function of the block used as a value, or applied to too few arguments, may be
+      -- called anywhere with any arguments, which no obligation of this site covers. Applied to
+      -- more arguments than its parameters, as a function that returns a function is, it is
+      -- called here with the first ones.
+      if callArgs.length < callee.inputs.length then
+        throw s!"termination checking '{func.name.name}': '{calleeName}' takes \
+          {callee.inputs.length} arguments but is used with {callArgs.length}; a function of \
+          a recursive block is supported only in calls with all its arguments"
+      let callArgs := callArgs.take callee.inputs.length
       let inst := (LFuncDefined.opInstance? callee opTy).map
         (SubstOne.completeParams callee.typeArgs termTyVarPrefix · tyTaken)
       -- A type-checked call's annotation always instantiates the callee's signature. One that

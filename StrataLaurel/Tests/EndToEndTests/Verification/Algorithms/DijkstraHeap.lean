@@ -45,32 +45,26 @@ procedure push(key: Sequence<int>, vert: Sequence<int>, k: int, v: int) returns 
   requires heapOrdered(key)
   opaque
   ensures seqLength(key2) == seqLength(key) + 1
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
   ensures seqLength(vert2) == seqLength(key2)
   ensures heapOrdered(key2)
+//        ^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
 {
   var ks: Sequence<int> := seqBuild(key, k);
   var vs: Sequence<int> := seqBuild(vert, v);
   var i: int := seqLength(key);
   while (i > 0 && seqSelect(ks, (i - 1) / 2) > seqSelect(ks, i))
     invariant 0 <= i
-//            ^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant i < seqLength(ks)
     invariant seqLength(vs) == seqLength(ks)
   {
     var p: int := (i - 1) / 2;
     var tk: int := seqSelect(ks, p);
-//                 ^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
     ks := seqUpdate(seqUpdate(ks, p, seqSelect(ks, i)), i, tk);
-//                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
     var tv: int := seqSelect(vs, p);
-//                 ^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
     vs := seqUpdate(seqUpdate(vs, p, seqSelect(vs, i)), i, tv);
-//                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
     i := p
   };
   key2 := ks;
@@ -221,27 +215,24 @@ procedure push(key: Sequence<int>, vert: Sequence<int>, k: int, v: int) returns 
   requires heapOrdered(key)
   opaque
   ensures seqLength(key2) == seqLength(key) + 1
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
   ensures seqLength(vert2) == seqLength(key2)
   ensures heapOrdered(key2)
+//        ^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
 {
   var ks: Sequence<int> := seqBuild(key, k);
   var vs: Sequence<int> := seqBuild(vert, v);
   var i: int := seqLength(key);
   while (i > 0 && seqSelect(ks, (i - 1) / 2) > seqSelect(ks, i))
     invariant 0 <= i
-//            ^^^^^^ error: assertion could not be proved
     invariant i < seqLength(ks)
     invariant seqLength(vs) == seqLength(ks)
   {
     var p: int := (i - 1) / 2;
     var tk: int := seqSelect(ks, p);
-//                 ^^^^^^^^^^^^^^^^ error: precondition could not be proved
     ks := seqUpdate(seqUpdate(ks, p, seqSelect(ks, i)), i, tk);
-//                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
     var tv: int := seqSelect(vs, p);
-//                 ^^^^^^^^^^^^^^^^ error: precondition could not be proved
     vs := seqUpdate(seqUpdate(vs, p, seqSelect(vs, i)), i, tv);
-//                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
     i := p
   };
   key2 := ks;

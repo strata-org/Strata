@@ -800,6 +800,16 @@ def wrapImplications [Inhabited T.Metadata]
   implications.foldr (fun (md, lhs) acc =>
     .app md (.app md (@boolImpliesFunc T).opExpr lhs) acc) ob
 
+/-- The condition under which the second operand of a call of the operator `opName` to `lhs`
+    and a second operand is evaluated, when `opName` is a short-circuit connective: `lhs` for
+    `&&` and `==>`, its negation (with metadata `md`) for `||`. `none` for every other operator.
+    The obligations of an operand are stated under this condition. -/
+def shortCircuitGuard [DecidableEq T.IDMeta] [Inhabited T.Metadata] (md : T.Metadata)
+    (opName : T.Identifier) (lhs : LExpr T.mono) : Option (LExpr T.mono) :=
+  if opName == (@boolAndFunc T).name || opName == (@boolImpliesFunc T).name then some lhs
+  else if opName == (@boolOrFunc T).name then some (.app md (@boolNotFunc T).opExpr lhs)
+  else none
+
 /-! ### Safe (preconditioned) operations -/
 
 section

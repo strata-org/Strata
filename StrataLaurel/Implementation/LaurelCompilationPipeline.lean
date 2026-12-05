@@ -711,57 +711,68 @@ def effectiveCoreVerifyOptions (options : LaurelVerifyOptions) : Core.VerifyOpti
     exactPruning := true
     keepAllFilesPrefix := options.translateOptions.keepAllFilesPrefix }
 
-/-- Whether the expression `e` has an effect that the translation to Core lifts out of a loop
-    condition, to run once before the loop: an assignment, a loop, a jump, an assertion or
-    assumption, a hole, an allocation, an exception, or a call of a procedure in `procs` or of
-    an instance procedure. -/
-private def hasLoopConditionEffect (procs : List String) (e : StmtExprMd) : Bool :=
+/-- Whether the expression `e` holds a labelled block with a jump to its own label. When the jump
+    is taken, the block ends without a value, and its translation to Core gives it an arbitrary
+    one. -/
+private def hasBlockLeftWithoutValue (e : StmtExprMd) : Bool :=
   anyStmtExpr (fun n => match n.val with
-    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .While .. | .Goto .. | .Return ..
-    | .Assert .. | .Assume .. | .Hole .. | .New .. | .NewArray .. | .Throw .. | .Try .. => true
-    | .Call (some _) .. => true
-    | .Call none name _ _ => procs.contains name.text
+    | .Block stmts (some l) .. =>
+      stmts.any (anyStmtExpr fun s => match s.val with | .Goto t _ => t == l | _ => false)
     | _ => false) e
 
-/-- Whether the expression `e` holds a jump (`exit`, `goto` or `return`), which the translation
-    to Core drops from an expression. -/
-private def hasJump (e : StmtExprMd) : Bool :=
-  anyStmtExpr (fun n => n.val matches .Goto .. | .Return ..) e
+/-- The expression operands of the variable `v`: the object of a field, the array and the index of
+    an array element. -/
+private def variableOperands (v : AstNode Variable) : List StmtExprMd :=
+  match v.val with
+  | .Field t _ => [t]
+  | .ArrayElement a i => [a, i]
+  | _ => []
 
-/-- Whether the node `e` is code that the translation to Core does not keep: a deterministic
-    hole (a function of the procedure's inputs, which becomes a call of a procedure without a
-    body that each call answers anew), a loop whose condition has an effect
-    (`hasLoopConditionEffect`), or an expression operand with a jump (`hasJump`). -/
-private def approximatedNode (procs : List String) (e : StmtExprMd) : Bool :=
+/-- Whether the expression `e` holds a field store or update operator. In a loop's condition no
+    local holds the receiver (`BindFieldReceivers.floatCondition`), and the translation to Core
+    may evaluate the stored value before the receiver, so the store may write a field of another
+    object, or a value computed from other operands. -/
+private def hasFieldStore (e : StmtExprMd) : Bool :=
+  anyStmtExpr (fun n => match n.val with
+    | .Assign ts _ => ts.any (·.val matches .Field ..)
+    | .CompoundAssign _ t _ | .IncrDecr _ _ t => (t.val matches .Field ..)
+    | _ => false) e
+
+/-- Whether the node `e` is code that the translation to Core does not keep as it is: a
+    deterministic hole, a function of the procedure's inputs, which becomes a call of a procedure
+    without a body that each call answers anew; a node with an expression operand, its assigned
+    variables' operands included, that holds a labelled block a jump may leave without a value
+    (`hasBlockLeftWithoutValue`); or a loop whose condition holds a field store or update operator
+    (`hasFieldStore`). -/
+private def approximatedNode (e : StmtExprMd) : Bool :=
   match e.val with
   | .Hole true _ => true
-  | .While c .. => hasLoopConditionEffect procs c || hasJump c
-  | .Assign _ v => hasJump v
-  | .Call _ _ args _ => args.any hasJump
-  | .IfThenElse c .. => hasJump c
-  | .Assert c _ | .Assume c => hasJump c
-  | .Return vs => vs.any hasJump
+  | .Assign ts v => (v :: ts.flatMap variableOperands).any hasBlockLeftWithoutValue
+  | .CompoundAssign _ t v => (v :: variableOperands t).any hasBlockLeftWithoutValue
+  | .IncrDecr _ _ t => (variableOperands t).any hasBlockLeftWithoutValue
+  | .While v .. => hasBlockLeftWithoutValue v || hasFieldStore v
+  | .IfThenElse v .. | .Assert v _ | .Assume v => hasBlockLeftWithoutValue v
+  | .Call r _ args _ => (r.toList ++ args).any hasBlockLeftWithoutValue
+  | .Return args => args.any hasBlockLeftWithoutValue
   | _ => false
 
-/-- Whether the Laurel program `program` has code that its translation to Core does not keep
-    (`approximatedNode`), anywhere: a call of a procedure of `program` whose body is not
-    external counts as an effect. -/
+/-- Whether the Laurel program `program` has code that its translation to Core does not keep as
+    it is (`approximatedNode`), anywhere. -/
 def LaurelProgram.translationApproximates (program : LaurelProgram) : Bool :=
-  let procs := program.staticProcedures.filterMap fun p =>
-    if p.body matches .External then none else some p.name.text
   ((mapLaurelProgramStmtExprM (m := StateM Bool)
     (fun e => do
-      if approximatedNode procs e then set true
+      if approximatedNode e then set true
       pure e) program).run false).2
 
 /-- The reason a failure of a Laurel program whose translation to Core does not keep all of its
-    code (`LaurelProgram.translationApproximates`) is not reported confirmed. -/
+    code as it is (`LaurelProgram.translationApproximates`) is not reported confirmed. -/
 def translationApproxDemotion : String :=
-  "the Laurel program has a deterministic hole, a loop condition with an effect, or an exit, " ++
-    "goto or return inside an expression, which its translation to Core does not keep"
+  "the Laurel program has a deterministic hole, a labelled block in an expression that a " ++
+    "jump may leave without a value, or a field store in a loop condition, which its " ++
+    "translation to Core does not keep as it is"
 
-/-- The results `rs` of a Laurel program whose translation to Core does not keep all of its code:
-    a counterexample of the Core program need not be one of the Laurel program, so no failure is
+/-- The results `rs` of a Laurel program whose translation to Core does not keep all of its code
+    as it is: a counterexample of the Core program need not be one of the Laurel program, so no failure is
     reported confirmed. Under `CELMode.gating` each confirmed failure is demoted to `unknown`
     (`VCResult.demoteSat`); under `CELMode.advisory` the verdict is unchanged and the reason is
     recorded (`VCResult.liftDemotion`), so the SARIF counterexample status is not `genuine`. -/

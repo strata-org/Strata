@@ -128,29 +128,16 @@ where
         let implications := implications.map fun (m, hyp) => (m, LExpr.liftBVars 1 hyp)
         (go F body implications).map fun ob =>
           { ob with obligation := .quant md .all name ty trigger ob.obligation }
-      /- If we are on the RHS of an implication, add assumption
-        E.g. y > 0 ==> x / y = 1 should produce
-        y > 0 ==> y != 0 -/
+      /- The second operand of `&&` and `==>` is reached only when the first is true, and that
+        of `||` only when it is false (`shortCircuitGuard`). E.g. `y > 0 ==> x / y = 1` gives
+        `y > 0 ==> y != 0`, `0 <= j && j < n && Sequence.select(s, j)` has the prefix as a
+        hypothesis for the select's bounds check, and `i == 0 || x / i > 1` gives
+        `¬(i == 0) ==> i != 0`. -/
       | .app md (.app _ (.op _ opName _) lhs) rhs =>
-        if opName == (@boolImpliesFunc T).name then
-          let lhsObs := go F lhs implications
-          let rhsObs := go F rhs ((md, lhs) :: implications)
-          lhsObs ++ rhsObs
-        else if opName == (@boolAndFunc T).name then
-          -- Short-circuit &&: rhs is only reached when lhs is true.
-          -- E.g. `0 <= j && j < n && Sequence.select(s, j)` — the prefix
-          -- is a hypothesis for the select's out-of-bounds check.
-          let lhsObs := go F lhs implications
-          let rhsObs := go F rhs ((md, lhs) :: implications)
-          lhsObs ++ rhsObs
-        else if opName == (@boolOrFunc T).name then
-          -- Short-circuit ||: rhs is only reached when lhs is false.
-          -- E.g. `i == 0 || x / i > 1` — ¬(i == 0) is a hypothesis for x / i.
-          let lhsObs := go F lhs implications
-          let rhsObs := go F rhs ((md, .app md (@boolNotFunc T).opExpr lhs) :: implications)
-          lhsObs ++ rhsObs
-        else
-          go F lhs implications ++ go F rhs implications
+        let rhsImplications := match shortCircuitGuard md opName lhs with
+          | some g => (md, g) :: implications
+          | none => implications
+        go F lhs implications ++ go F rhs rhsImplications
       /- Let-binding encoded as (λ x. body) arg:
          obligations from body are wrapped as let x := arg in ob,
          obligations from arg are collected directly -/

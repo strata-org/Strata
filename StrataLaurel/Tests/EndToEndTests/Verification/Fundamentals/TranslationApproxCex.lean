@@ -5,17 +5,26 @@
 -/
 
 /-
-Some Laurel code has no exact counterpart in the Core program it translates to: a deterministic
-hole `<?>`, a function of the procedure's inputs, becomes a call of a procedure without a body
-that each call answers anew; the effect of a loop condition runs once, before the loop; and a
-jump inside an expression is dropped. A counterexample of the Core program need not then be one
-of the Laurel program, so under `--cel-mode gating` no failure of such a program is reported
-confirmed (`LaurelProgram.translationApproximates`, `demoteTranslationApprox`). In each program
-below the assertion holds in Laurel and fails in the Core program, which the replay confirms:
-- `d2`: both iterations draw the same hole value, so `a == b` at the end;
-- `effectfulCondition`: the condition's increment runs at every test, so the body runs once;
-- `exitInExpression`: the `exit` leaves the block before `x := 1`.
-Each is reported unknown, under both VC generators.
+A deterministic hole `<?>`, a function of the procedure's inputs, is not kept as it is by the
+translation to Core: it becomes a call of a procedure without a body that each call answers anew.
+A counterexample of the Core program need not then be one of the Laurel program, so under
+`--cel-mode gating` no failure of a program with one is reported confirmed
+(`LaurelProgram.translationApproximates`, `demoteTranslationApprox`). Nor is a labelled block
+in an expression that a jump to its own label leaves before its value: the block then has no
+value, and the translation gives it an arbitrary one, so a program with one is demoted too
+(`valueBlockLeftByExit`, and `compoundValueBlockLeftByExit` with the block as the operand of a
+compound assignment). Nor is a field store in a loop condition, where the translation may evaluate
+the stored value before the receiver (`storeThroughEffectfulReceiver`, `storeThroughReadReceiver`).
+Any other effect of a loop condition, and any other jump inside
+an expression, is lifted into statements that run where the Laurel program runs them, so a
+program with one is not demoted. In each of the programs `d2`, `effectfulCondition` and
+`exitInExpression` the assertion holds in Laurel:
+- `d2`: both iterations draw the same hole value, so `a == b` at the end; the assertion fails in
+  the Core program, which the replay confirms, and is reported unknown;
+- `effectfulCondition`: the condition's increment runs at every test, so the body runs once; the
+  loop has no invariant, so the assertion is not proved, and is reported unknown;
+- `exitInExpression`: the `exit` leaves the block before `x := 1`; the translation lifts the
+  `exit` with the `if` that guards it, and the assertion is proved.
 -/
 
 import StrataLaurel.Tests.Util.TestLaurel
@@ -66,7 +75,87 @@ procedure ex() opaque {
     x := 1
   } L;
   assert x == 0
+};
+#end
+
+/-- A loop condition with an effect whose invariant fails on entry: the condition's increment
+    runs before the invariant is first checked, in Laurel as in Core. -/
+private def effectfulConditionFails :=
+#strata
+program Laurel;
+procedure lf() opaque {
+  var i: int := 0;
+  while ({ i := $intAdd(i, 1); $intLt(i, 3) }) invariant i == 0 { }
+//                                                       ^^^^^^ error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit] (entry)
+};
+#end
+
+/-- An `exit` inside an expression block, after which an assertion fails. -/
+private def exitInExpressionFails :=
+#strata
+program Laurel;
+procedure exf() opaque {
+  var x: int := 0; var y: int := 0;
+  {
+    y := { if (x == 0) then { exit L }; 5 };
+    x := 1
+  } L;
+  assert x == 1
+//^^^^^^^^^^^^^ error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
+};
+#end
+
+/-- A labelled block in an expression, left by an `exit` to its own label before its value. -/
+private def valueBlockLeftByExit :=
+#strata
+program Laurel;
+procedure vb() opaque {
+  var x: int := 0; var y: int := 7;
+  y := { if (x == 0) then { exit B }; 5 } B;
+  assert y == 7
 //^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+};
+#end
+
+/-- A labelled block left by an `exit` to its own label before its value, as the operand of a
+    compound assignment. -/
+private def compoundValueBlockLeftByExit :=
+#strata
+program Laurel;
+procedure cvb() opaque {
+  var x: int := 0; var y: int := 7;
+  y += { if (x == 0) then { exit B }; 5 } B;
+  assert y == 7
+//^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+};
+#end
+
+/-- A field store in a loop condition through a receiver that assigns `x` and declares `k`. The
+    invariant holds in Laurel: the receiver runs first, so the store writes `7 + 1`. -/
+private def storeThroughEffectfulReceiver :=
+#strata
+program Laurel;
+var k: int := 5
+composite P { var f: int }
+procedure g2(p: P) opaque modifies p {
+  var x: int := 0;
+  while (((if true then { var k: int := 1; x := 7; p } else p)#f := x + k) < 0)
+    invariant p#f == 7 + k { }
+//            ^^^^^^^^^^^^ error: assertion does not hold [source counterexample: unknown; quality=whole-verification-unit] (entry)
+};
+#end
+
+/-- A field store in a loop condition through the receiver `q#nxt`, which the stored value
+    changes. The invariant holds in Laurel: the receiver is read first, so the store writes `a#f`. -/
+private def storeThroughReadReceiver :=
+#strata
+program Laurel;
+composite N { var nxt: N var f: int }
+procedure gb() opaque modifies * {
+  var a: N := new N; var r: N := new N; var q: N := new N;
+  q#nxt := a; a#f := 0; r#f := 0;
+  while (((q#nxt)#f := { q#nxt := r; 1 }) < 0) invariant a#f == 1 && r#f == 0 { }
+//                                                       ^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold [source counterexample: unknown; quality=whole-verification-unit] (entry)
 };
 #end
 
@@ -75,3 +164,9 @@ procedure ex() opaque {
     testLaurelVerification (options := gatingOptions v) d2
     testLaurelVerification (options := gatingOptions v) effectfulCondition
     testLaurelVerification (options := gatingOptions v) exitInExpression
+    testLaurelVerification (options := gatingOptions v) effectfulConditionFails
+    testLaurelVerification (options := gatingOptions v) exitInExpressionFails
+    testLaurelVerification (options := gatingOptions v) valueBlockLeftByExit
+    testLaurelVerification (options := gatingOptions v) compoundValueBlockLeftByExit
+    testLaurelVerification (options := gatingOptions v) storeThroughEffectfulReceiver
+    testLaurelVerification (options := gatingOptions v) storeThroughReadReceiver

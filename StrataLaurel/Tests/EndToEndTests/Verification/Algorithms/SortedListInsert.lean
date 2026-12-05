@@ -49,6 +49,8 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
     var cur: int := head;
     var steps: int := 1;
     while (seqSelect(nx, cur) != -1 && seqSelect(val, seqSelect(nx, cur)) < v)
+//                                                    ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+//         ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
 //                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
 // desired: verifies
       invariant 1 <= steps
@@ -62,8 +64,6 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
 //              ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 // desired: verifies
       invariant seqSelect(val, cur) < v
-//              ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     {
       cur := seqSelect(nx, cur);
       steps := steps + 1
@@ -116,6 +116,8 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
     var cur: int := head;
     var steps: int := 1;
     while (seqSelect(nx, cur) != -1 && seqSelect(val, seqSelect(nx, cur)) > v)
+//                                                    ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
+//         ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
 //                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
 // desired: error: precondition does not hold
       invariant 1 <= steps

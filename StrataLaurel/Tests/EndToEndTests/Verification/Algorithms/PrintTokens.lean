@@ -51,15 +51,11 @@ procedure tokenize(input: Sequence<int>) returns (st: Sequence<int>, en: Sequenc
         while (j < seqLength(input) && (isLetter(seqSelect(input, j)) || isDigit(seqSelect(input, j))))
           invariant i < j
           invariant j <= seqLength(input)
-//                  ^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
         { j := j + 1 }
       } else if isDigit(c) then {
         while (j < seqLength(input) && isDigit(seqSelect(input, j)))
           invariant i < j
           invariant j <= seqLength(input)
-//                  ^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
         { j := j + 1 }
       };
       s := seqBuild(s, i);
@@ -124,7 +120,6 @@ procedure tokenize(input: Sequence<int>) returns (st: Sequence<int>, en: Sequenc
         while (j < seqLength(input) && isDigit(seqSelect(input, j)))
           invariant i < j
           invariant j <= seqLength(input)
-//                  ^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
         { j := j + 1 }
       };
       s := seqBuild(s, i);

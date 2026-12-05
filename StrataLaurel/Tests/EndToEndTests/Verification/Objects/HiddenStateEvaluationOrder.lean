@@ -325,7 +325,9 @@ procedure assignInAReceiverInALoopCondition()
 
 /-! A store in a loop's condition stays outside its receiver when the stored value names a local
     the receiver declares: here the value's `k` is the global, which a store moved into the `if`'s
-    branch would read as the branch's `k`. -/
+    branch would read as the branch's `k`. The store runs at every test of the condition, so the
+    loop writes the heap; the loop has no invariant, so after it the heap is unknown and neither
+    `p#f == k` nor the modifies clause is proved. -/
 #eval testLaurelVerification <|
 #strata
 program Laurel;
@@ -334,19 +336,23 @@ composite P {
   var f: int
 }
 procedure conditionStoreKeepsAValueThatNamesItsReceiversLocal(p: P, b: bool)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: modifies clause could not be proved
   opaque
   modifies p
 {
   while (((if b then { var k: int := 1; p } else p)#f := k) < 0) {
   };
   assert p#f == k;
+//^^^^^^^^^^^^^^^ error: assertion could not be proved
   assert p#f == 1
 //^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
 /-! In a loop's condition a read through a call follows the store in the call's argument, on an
-    unconstrained field too: the condition reads 5, so the body runs. -/
+    unconstrained field too: the condition reads 5, so the body runs. The store runs at every test
+    of the condition, so the loop writes the heap; the loop has no invariant, so the modifies
+    clause is not proved. -/
 #eval testLaurelVerification <|
 #strata
 program Laurel;
@@ -358,6 +364,7 @@ procedure pick(q: P) returns (r: P)
   r := q
 };
 procedure conditionReadsThroughACallAfterItsArgumentStores(p: P)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: modifies clause could not be proved
   opaque
   modifies p
 {

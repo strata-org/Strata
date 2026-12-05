@@ -361,7 +361,9 @@ procedure whileCondLeaksToNextStmt()
   } > 0) {
     {
       
-    }
+    };
+    $x_0 := x;
+    x := 5
   };
   consume(0, x)
 };
@@ -430,7 +432,9 @@ procedure whileCondLeaksIntoBody()
   } > 0) {
     {
       consume(0, x)
-    }
+    };
+    $x_0 := x;
+    x := 5
   };
   consume(1, x)
 };
@@ -455,9 +459,8 @@ procedure whileCondLeaksIntoBody()
 A loop invariant is evaluated at the loop head, and an `if`-expression's branches
 run after its condition, so neither may inherit a snapshot the condition took.
 (The `while` goldens here and above also show a condition's assignment being
-hoisted out of the loop, so it runs once rather than per iteration. That is a
-separate pre-existing defect in the loop lowering; these programs are chosen so
-it does not change their meaning.) -/
+lifted out of the loop: it runs before the loop and again at the end of every
+iteration, before the next test of the condition.) -/
 
 /--
 info: procedure consume(c: int, v: int)
@@ -474,7 +477,9 @@ procedure invariantReadsLiveVar()
     invariant x >= 0 {
     {
       
-    }
+    };
+    $x_0 := x;
+    x := 5
   };
   consume(0, x)
 };

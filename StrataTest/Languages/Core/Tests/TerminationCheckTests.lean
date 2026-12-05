@@ -1367,6 +1367,265 @@ Result: ❓ unknown -/
 #eval Core.verify constLambdaEraseRecCallPgm (options := .quiet)
 
 ---------------------------------------------------------------------
+-- A call guarded by `&&`, `||` or `==>` is checked under the guard: the
+-- second operand of `a && b` and `a ==> b` is evaluated only when `a` holds,
+-- that of `a || b` only when `a` does not.
+---------------------------------------------------------------------
+
+def shortCircuitGuardPgm : Program :=
+#strata
+program Core;
+
+rec function allPos (n : int) : bool
+  decreases n
+{
+  int.le(n, 0) || (int.gt(n, 0) && allPos(int.sub(n, 1)))
+};
+
+rec function implPos (n : int) : bool
+  decreases n
+{
+  int.gt(n, 0) ==> implPos(int.sub(n, 1))
+};
+#end
+
+/-- info:
+Obligation: allPos_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: allPos_terminates_1
+Property: assert
+Result: ✅ pass
+
+Obligation: implPos_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: implPos_terminates_1
+Property: assert
+Result: ✅ pass -/
+#guard_msgs in
+#eval Core.verify shortCircuitGuardPgm (options := .quiet)
+
+-- The first operand guards only the second: the call in the first operand of
+-- `&&` is checked unguarded, and fails.
+def shortCircuitFirstOperandPgm : Program :=
+#strata
+program Core;
+
+rec function bad (n : int) : bool
+  decreases n
+{
+  bad(int.sub(n, 1)) && int.gt(n, 0)
+};
+#end
+
+/-- info:
+Obligation: bad_terminates_0
+Property: assert
+Result: ❌ fail
+
+Obligation: bad_terminates_1
+Property: assert
+Result: ✅ pass -/
+#guard_msgs in
+#eval Core.verify shortCircuitFirstOperandPgm (options := .quiet)
+
+---------------------------------------------------------------------
+-- A call under a quantifier is checked for every value of the bound variable,
+-- under the guards that mention it. (A decreasing argument that mentions the
+-- bound variable is refused, Test 19.)
+---------------------------------------------------------------------
+
+def boundGuardPgm : Program :=
+#strata
+program Core;
+
+rec function between (n : int) : bool
+  decreases n
+{
+  forall y : int :: int.lt(0, y) && int.lt(y, n) ==> between(int.sub(n, 1))
+};
+#end
+
+/--
+info: [Strata.Core] Type checking succeeded.
+
+
+VCs:
+Label: between_terminates_0
+Property: assert
+Obligation:
+int.lt(0, y@1) && int.lt(y@1, n@1) ==> int.le(0, int.sub(n@1, 1))
+
+Label: between_terminates_1
+Property: assert
+Obligation:
+int.lt(0, y@2) && int.lt(y@2, n@2) ==> int.lt(int.sub(n@2, 1), n@2)
+
+---
+info:
+Obligation: between_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: between_terminates_1
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify boundGuardPgm (options := symDefault)
+
+-- Without the guard `int.lt(0, y)` the measure of `between(n - 1)` may be
+-- negative.
+def boundUnguardedPgm : Program :=
+#strata
+program Core;
+
+rec function between (n : int) : bool
+  decreases n
+{
+  forall y : int :: int.lt(y, n) ==> between(int.sub(n, 1))
+};
+#end
+
+/-- info:
+Obligation: between_terminates_0
+Property: assert
+Result: ❌ fail
+
+Obligation: between_terminates_1
+Property: assert
+Result: ✅ pass -/
+#guard_msgs in
+#eval Core.verify boundUnguardedPgm (options := .quiet)
+
+---------------------------------------------------------------------
+-- A trigger is not evaluated: a call in it gets no obligation.
+---------------------------------------------------------------------
+
+def triggerCallPgm : Program :=
+#strata
+program Core;
+
+rec function trig (n : int) : bool
+  decreases n
+{
+  forall y : int :: { trig(y) } int.gt(y, n)
+};
+#end
+
+/-- info: -/
+#guard_msgs in
+#eval Core.verify triggerCallPgm (options := .quiet)
+
+---------------------------------------------------------------------
+-- A function of the block used as a value is refused: it may be called with
+-- any argument, which no obligation covers. Without the refusal, `hl` gets no
+-- termination lemma and its definition `hl(xs) == !hl(xs)` proves
+-- `hl(Nil()) && !hl(Nil())`.
+---------------------------------------------------------------------
+
+def valueUsePgm : Program :=
+#strata
+program Core;
+
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+
+function app (f : IntList -> bool, xs : IntList) : bool { (f)(xs) }
+
+rec function hl (@[cases] xs : IntList) : bool
+{
+  !app(hl, xs)
+};
+
+procedure P() spec { ensures true; }
+{
+  assert [contra]: hl(Nil()) && !hl(Nil());
+};
+#end
+
+/-- error: termination checking 'hl': 'hl' takes 1 arguments but is used with 0; a function of a recursive block is supported only in calls with all its arguments -/
+#guard_msgs in
+#eval Core.verify valueUsePgm (options := .quiet)
+
+---------------------------------------------------------------------
+-- A function of the block that returns a function, applied to more arguments than its
+-- parameters: the call is checked with its first arguments.
+---------------------------------------------------------------------
+
+def overAppliedPgm : Program :=
+#strata
+program Core;
+
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+
+rec function k (@[cases] xs : IntList) : int -> int
+{
+  if IntList..isNil(xs) then (fun n : int => n) else (fun n : int => (k(IntList..tl(xs)))(n))
+};
+#end
+
+/-- info:
+Obligation: k_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: k_body_calls_IntList..tl_0
+Property: assert
+Result: ✅ pass -/
+#guard_msgs in
+#eval Core.verify overAppliedPgm (options := .quiet)
+
+---------------------------------------------------------------------
+-- A call of a nullary function of the block is checked like any other call.
+---------------------------------------------------------------------
+
+def nullaryCallPgm : Program :=
+#strata
+program Core;
+
+rec function g (n : int) : bool
+  decreases n
+{
+  !c()
+}
+function c () : bool
+  decreases 0
+{
+  g(0)
+};
+#end
+
+/--
+info:
+
+Obligation c_terminates_1: failed!
+
+Result obtained during evaluation.
+---
+info:
+Obligation: g_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_terminates_1
+Property: assert
+Result: ❌ fail
+
+Obligation: c_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: c_terminates_1
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify nullaryCallPgm (options := .quiet)
+
+---------------------------------------------------------------------
 -- Direct-AST tests: the callee's measure in a decrease obligation is
 -- annotated at the call's type instance.
 ---------------------------------------------------------------------
