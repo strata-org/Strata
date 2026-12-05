@@ -273,6 +273,180 @@ private def deadLines (options : Core.VerifyOptions) : IO Unit :=
 #guard_msgs in
 #eval deadLines { Core.VerifyOptions.quiet with vcgen := .symbolic }
 
+/-! ### Bug-finding mode drops no reachable check
+
+Programs built through the API can write two checks that differ only by a message-only field
+(`MetaData.onlyCheck`), and any program can write an assumption labeled like the marker of a path
+after an `exit` (`Statement.deadAfterExitLabel`). Neither hides a reachable failure: the marker is
+recognized by its mark (`Statement.deadAfterExitMark`), which no program text writes. -/
+
+/-- A procedure `P` with body `ss`. -/
+private def procOf (ss : List Core.Statement) : Core.Program :=
+  { decls := [.proc {
+      header := { name := ⟨"P", ()⟩, typeArgs := [], inputs := [], outputs := [] },
+      spec := { preconditions := [], postconditions := [] },
+      body := .structured ss false } .empty] }
+
+private def assertFalse (label : String) (md : Imperative.MetaData Core.Expression) :
+    Core.Statement :=
+  .cmd (.cmd (.assert label (.boolConst Core.valueLoc false) md))
+
+/-- `twin` after an `exit`, and a reachable failing `twin` that differs from it only by
+    `MetaData.onlyCheck`. -/
+private def twinProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  procOf [.block "L" [.exit "L" md,
+      assertFalse "twin" (md.pushElem Imperative.MetaData.onlyCheck (.switch true))] md,
+    assertFalse "twin" md]
+
+/-- Two copies of `d` after an `exit`, differing only by `MetaData.onlyCheck`, and a reachable
+    failing `live`. -/
+private def deadTwinsProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  procOf [.block "L" [.exit "L" md, assertFalse "d" md] md,
+    .block "M" [.exit "M" md,
+      assertFalse "d" (md.pushElem Imperative.MetaData.onlyCheck (.switch true))] md,
+    assertFalse "live" md]
+
+-- Every copy of `d` is reached by no execution, so neither gets a line, in every VC generator;
+-- `live` fails.
+/-- info: live: ❌ fail -/
+#guard_msgs in
+#eval runShow deadTwinsProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: live: ❌ fail -/
+#guard_msgs in
+#eval runShow deadTwinsProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+/-- info: live: ❌ fail -/
+#guard_msgs in
+#eval runShow deadTwinsProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+/-- `d` after an `exit`, and a copy of `d` with the same id after an `assume false` the program
+    writes. -/
+private def assumeFalseTwinProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  procOf [.block "L" [.exit "L" md, assertFalse "d" md] md,
+    .cmd (.cmd (.assume "a" (.boolConst Core.valueLoc false) md)), assertFalse "d" md]
+
+-- The copy after the written `assume false` gets the line it gets without the dead copy, in every
+-- VC generator: only the assumption symbolic execution marks as unreached drops a result.
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow (procOf [.cmd (.cmd (.assume "a" (.boolConst Core.valueLoc false) #[])),
+    assertFalse "d" #[]])
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+-- Under `--vcgen symexec` the reachable `twin` fails too.
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+/-- An assumption labeled like the dead-after-exit marker, on a variable, before a failing
+    assertion that every execution reaches. -/
+private def markerLabelProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  let b : Core.CoreIdent := ⟨"b", ()⟩
+  procOf [.cmd (.cmd (.init b (.forAll [] .bool) .nondet md)),
+    .cmd (.cmd (.assume Core.Statement.deadAfterExitLabel (.fvar Core.valueLoc b (some .bool)) md)),
+    assertFalse "a" md]
+
+-- The reachable `twin` fails, in either VC generator; its twin after the `exit` gets no line.
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+
+-- An assumption without the marker's mark is not the marker, whatever its label: `a` fails.
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow markerLabelProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow markerLabelProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+
+/-- Program text can write the marker's label too, as an escaped identifier. -/
+private def markerLabelText :=
+#strata
+program Core;
+procedure P(b : bool) {
+  assume [«<dead_after_exit>»]: b;
+  assert [a]: false;
+};
+#end
+
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow (translate markerLabelText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+
+/-- The marker's label on an assumption of `false`, written in program text. -/
+private def markerFalseText :=
+#strata
+program Core;
+procedure P() {
+  assume [«<dead_after_exit>»]: false;
+  assert [a]: false;
+};
+#end
+
+/-- The same procedure with an unlabeled `assume false`. -/
+private def plainFalseText :=
+#strata
+program Core;
+procedure P() {
+  assume false;
+  assert [a]: false;
+};
+#end
+
+-- It is an ordinary `assume false`: `a` gets the line it gets after an unlabeled one, and is not
+-- dropped as a check after an `exit`.
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow (translate markerFalseText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow (translate plainFalseText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+
+-- The assumption symbolic evaluation adds after an `exit` carries the mark: its checks are
+-- dropped in bug-finding mode (`deadLines`, above).
+#guard Core.Statement.isDeadAfterExitAssumption
+  (.assumption Core.Statement.deadAfterExitLabel (.boolConst Core.valueLoc false)
+    Core.Statement.deadAfterExitMark)
+#guard !Core.Statement.isDeadAfterExitAssumption
+  (.assumption Core.Statement.deadAfterExitLabel (.boolConst Core.valueLoc false) #[])
+-- The assumption symbolic execution states an unreached check under is recognized by its own mark
+-- only.
+#guard Core.SymExec.isUnreachedAssumption
+  (.assumption "<unreachable_check: a>" (.boolConst Core.valueLoc false) Core.SymExec.unreachedMark)
+#guard !Core.SymExec.isUnreachedAssumption
+  (.assumption "<unreachable_check: a>" (.boolConst Core.valueLoc false) #[])
+#guard !Core.SymExec.isUnreachedAssumption
+  (.assumption "a" (.boolConst Core.valueLoc false) Core.Statement.deadAfterExitMark)
+
 /-- A loop whose body always exits: its invariant's maintenance check and its measure's
     decrease check, at the end of the body, are reached by no execution, nor is `dead2`. -/
 private def loopDeadText :=

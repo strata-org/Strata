@@ -547,12 +547,26 @@ private def addCheck (cs : Std.HashMap String (Array (MetaData Expression)))
     (c : AssertId Expression) : Std.HashMap String (Array (MetaData Expression)) :=
   if checkReached cs c then cs else cs.alter c.label fun mds => some ((mds.getD #[]).push c.md)
 
+/-- The tag of `unreachedMark`. -/
+@[expose] def unreachedTag : String := "unreachedCheck"
+
+/-- The metadata of the assumption under which a check no path reached is stated
+    (`unreachedObl`): a `MetaDataElem.Value.generatedBy` mark, a value no program text writes, so
+    the verifier tells that assumption from an `assume false` a program writes. -/
+@[expose] def unreachedMark : MetaData Expression :=
+  MetaData.markGenerated #[] unreachedTag
+
+/-- Whether `e` is the assumption `unreachedObl` states a check under: `false`, carrying
+    `unreachedMark`. -/
+@[expose] def isUnreachedAssumption : PathConditionEntry Expression → Bool :=
+  Statement.isMarkedFalseAssumption unreachedTag
+
 /-- The obligation for a check no path reached: the path condition `pcLabel: false` alone, and
     the goal a literal (`true` for an assert, `false` for a cover), stated like the symbolic
-    evaluator's dead-branch obligations. -/
+    evaluator's dead-branch obligations. The assumption carries `unreachedMark`. -/
 private def unreachedObl (kind : OblKind) (pcLabel label : String)
     (md : MetaData Expression) : Obl :=
-  { kind, label, md, pc := [(pcLabel, Core.false, #[])],
+  { kind, label, md, pc := [(pcLabel, Core.false, unreachedMark)],
     cond := if kind == .cover then Core.false else Core.true }
 
 /-- The obligations for the checks of the structured body `ss` when no path reaches them, in

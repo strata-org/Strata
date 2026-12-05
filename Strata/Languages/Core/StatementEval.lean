@@ -453,8 +453,28 @@ private def collectDeadBranchDeferred
     #[]
 
 /-- The label of the assumption under which a check after an `exit` is checked
-    (`collectDeadAfterExit`): no path reaches it. -/
+    (`collectDeadAfterExit`): no path reaches it. It is for display only; the assumption is
+    recognized by `deadAfterExitMark`. -/
 @[expose] def deadAfterExitLabel : String := "<dead_after_exit>"
+
+/-- The metadata of the assumption under which a check after an `exit` is checked
+    (`collectDeadAfterExit`): a `MetaDataElem.Value.generatedBy` mark, a value no program text
+    writes, so an assumption a program writes is never taken for it. -/
+@[expose] def deadAfterExitMark : Imperative.MetaData Expression :=
+  Imperative.MetaData.markGenerated #[] deadAfterExitLabel
+
+/-- Whether `e` is an assumption of literal `false` whose metadata carries the mark `tag`
+    (`MetaData.markGenerated`). A path assuming it is taken by no execution, whatever the mark,
+    so a result on such a path is not a result of any reachable check. -/
+@[expose] def isMarkedFalseAssumption (tag : String) :
+    Imperative.PathConditionEntry Expression → Bool
+  | .assumption _ (.boolConst _ false) md => md.isGeneratedBy tag
+  | _ => false
+
+/-- Whether `e` is the assumption `collectDeadAfterExit` adds: `false`, carrying
+    `deadAfterExitMark`. -/
+@[expose] def isDeadAfterExitAssumption : Imperative.PathConditionEntry Expression → Bool :=
+  isMarkedFalseAssumption deadAfterExitLabel
 
 /-- The obligations of statements every path skips after an `exit`: dead code, whose checks get
     the results of a dead branch (`collectDeadBranchDeferred`): an assert passes and a cover
@@ -465,7 +485,7 @@ private def collectDeadAfterExit (ss : Statements)
     Imperative.ProofObligations Expression :=
   if Statements.containsCovers ss || Statements.containsAsserts ss then
     let deadPathConds := pathConditions.push
-      [.assumption deadAfterExitLabel (Lambda.LExpr.false evalLoc) #[]]
+      [.assumption deadAfterExitLabel (Lambda.LExpr.false evalLoc) deadAfterExitMark]
     createUnreachableCoverObligations deadPathConds (Statements.collectCovers ss) ++
     createUnreachableAssertObligations deadPathConds (Statements.collectAsserts ss)
   else

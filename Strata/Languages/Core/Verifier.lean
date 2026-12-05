@@ -1249,20 +1249,52 @@ def afterExitCheckIds (program : Program) :
       | .cfg _ _ | .abstract => []
     | _ => []
 
+instance : DecidableEq (Imperative.AssertId Expression) := fun a b =>
+  decidable_of_iff (a.label = b.label ∧ a.md = b.md) (by cases a; cases b; simp)
+
+/-- A hash of metadata from each element's field and value: expressions by their structure
+    (`LExpr.hashExpr`, which leaves out their own metadata), synthesized origins alike. Equal
+    metadata hash alike. -/
+def metaDataHash (md : Imperative.MetaData Expression) : UInt64 :=
+  md.foldl (init := hash md.size) fun h e =>
+    let f : UInt64 := match e.fld with
+      | .label l => hash l
+      | .var v => hash v
+    let v : UInt64 := match e.value with
+      | .msg m => hash m
+      | .switch b => hash b
+      | .provenance (.loc uri range) => hash (Strata.FileRange.mk uri range)
+      | .provenance (.synthesized _) => 1
+      | .generatedBy p => hash p
+      | .expr e => Lambda.LExpr.hashExpr e
+    mixHash h (mixHash f v)
+
+/-- An id hashed by its label and metadata (`metaDataHash`): equal ids hash alike, and ids that
+    share a label but are written at different places land in different buckets. -/
+instance : Hashable (Imperative.AssertId Expression) :=
+  ⟨fun a => mixHash (hash a.label) (metaDataHash a.md)⟩
+
+/-- How many of `ids` share each id under `key`. -/
+private def countChecksBy (key : Imperative.AssertId Expression → Imperative.AssertId Expression)
+    (ids : List (Imperative.AssertId Expression)) :
+    Std.HashMap (Imperative.AssertId Expression) Nat :=
+  ids.foldl (init := {}) fun m a => m.insert (key a) (m.getD (key a) 0 + 1)
+
 /-- The checks of `program` (`programCheckIds`), with how many share each label and
-    metadata. -/
-private def checkCounts (program : Program) : Std.HashMap String Nat :=
-  (programCheckIds program).foldl (init := {}) fun m a =>
-    let k := s!"{a.label}@{repr a.md}"
-    m.insert k ((m.getD k 0) + 1)
+    metadata, up to message-only fields (`AssertId.sameCheck`): a check marked as the only one
+    (`markOnlyChecks`) is then the only one its results can be matched to. -/
+private def checkCounts (program : Program) : Std.HashMap (Imperative.AssertId Expression) Nat :=
+  countChecksBy (·.eraseMessageOnly) (programCheckIds program)
 
 /-- Mark the checks of `p` that are the only ones in the program with their label and metadata
     (`onlyCheckField`, `checkCounts`), in the body and in the non-free postconditions, so the
     verifier can group the per-path results of such a check without a source range
     (`reportedCheck`). -/
-private def markOnlyChecks (counts : Std.HashMap String Nat) (p : Procedure) : Procedure :=
+private def markOnlyChecks (counts : Std.HashMap (Imperative.AssertId Expression) Nat)
+    (p : Procedure) : Procedure :=
   let mark (label : String) (md : MetaData Expression) : MetaData Expression :=
-    if counts.getD s!"{label}@{repr md}" 0 == 1 then md.pushElem onlyCheckField (.switch true)
+    if counts.getD (⟨label, md⟩ : Imperative.AssertId Expression).eraseMessageOnly 0 == 1 then
+      md.pushElem onlyCheckField (.switch true)
     else md
   let markCmd : Imperative.Cmd Expression → Imperative.Cmd Expression
     | .assert label e md => .assert label e (mark label md)
@@ -1295,7 +1327,7 @@ private def symExecDeclProgram (program : Program) : Program :=
     `recordVarsAt` holds, by default when a counterexample is shown (`options.verbose` includes
     models, or SARIF is written). -/
 private def symExecRunProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Factory CoreLParams)
-    (fnNames : List String) (counts : Std.HashMap String Nat)
+    (fnNames : List String) (counts : Std.HashMap (Imperative.AssertId Expression) Nat)
     (policy : Option SymExec.MergePolicy) (idx : Nat) (p : Procedure)
     (procNamesFree : Bool := false)
     (recordVarsAt : Bool := options.verbose >= .models || options.outputSarif) :
@@ -2570,9 +2602,6 @@ where
       | .of c => .ok c
       | .generated c => .error c
 
-instance : DecidableEq (Imperative.AssertId Expression) := fun a b =>
-  decidable_of_iff (a.label = b.label ∧ a.md = b.md) (by cases a; cases b; simp)
-
 /-- The assertion a result is for: its obligation's label and metadata, without the entries
     that name model keys (`MetaData.withoutVarsAt`), which differ between one check's paths. -/
 @[expose] def VCResult.assertId (r : VCResult) : Imperative.AssertId Expression :=
@@ -2712,28 +2741,6 @@ inductive ReportedCheck where
 /-- The assertion a line names. -/
 @[expose] def ReportedCheck.assertId : ReportedCheck → Imperative.AssertId Expression
   | .written a | .generated a | .own a | .apart a _ => a
-
-/-- A hash of metadata from each element's field and value: expressions by their structure
-    (`LExpr.hashExpr`, which leaves out their own metadata), synthesized origins alike. Equal
-    metadata hash alike. -/
-def metaDataHash (md : Imperative.MetaData Expression) : UInt64 :=
-  md.foldl (init := hash md.size) fun h e =>
-    let f : UInt64 := match e.fld with
-      | .label l => hash l
-      | .var v => hash v
-    let v : UInt64 := match e.value with
-      | .msg m => hash m
-      | .switch b => hash b
-      | .provenance (.loc uri range) => hash (Strata.FileRange.mk uri range)
-      | .provenance (.synthesized _) => 1
-      | .generatedBy p => hash p
-      | .expr e => Lambda.LExpr.hashExpr e
-    mixHash h (mixHash f v)
-
-/-- An id hashed by its label and metadata (`metaDataHash`): equal ids hash alike, and ids that
-    share a label but are written at different places land in different buckets. -/
-instance : Hashable (Imperative.AssertId Expression) :=
-  ⟨fun a => mixHash (hash a.label) (metaDataHash a.md)⟩
 
 /-- A line hashed by the id it names (`ReportedCheck.assertId`). -/
 instance : Hashable ReportedCheck := ⟨fun k => hash k.assertId⟩
@@ -8800,28 +8807,47 @@ def verifyPipeline (program : Program)
   let reportsDead := options.checkMode.isDeductive
   let results : VCResults :=
     (VCss.map (·.fst)).toArray.flatten ++ (dropped.map (ofRun ∘ droppedResult)).toArray
-  -- Symbolic evaluation gives a check after an `exit` a result on a path assuming
-  -- `Statement.deadAfterExitLabel`, generated checks (an invariant's maintenance at the end of a
+  -- Symbolic evaluation gives a check after an `exit` a result on a path assuming `false` with
+  -- `Statement.deadAfterExitMark`, generated checks (an invariant's maintenance at the end of a
   -- body that always exits) included; those are the results bug-finding mode drops.
   -- A back end that is given such a check (one written once, after a statement that never ends
-  -- normally) answers on a path no execution takes; that result is dropped too.
-  let deadIds := let counts := (programCheckIds program).foldl (init := ({} : Std.HashMap
-      (Imperative.AssertId Expression) Nat)) fun m a => m.insert a (m.getD a 0 + 1)
-    unreached.filter fun (a, _) => counts.getD a 0 ≤ 1
+  -- normally) answers on a path no execution takes; that result is dropped too. A result is
+  -- matched to a dead check up to message-only fields (`AssertId.eraseMessageOnly`), so a result
+  -- is dropped by its id only when every check of the program with that id, up to those fields,
+  -- is reached by no execution: a check that some execution may reach keeps its results, however
+  -- many dead copies share its id.
+  -- Whether every check of the program with `a`'s id under `key` (up to message-only fields, or
+  -- exactly) is reached by no execution.
+  let allDead (key : Imperative.AssertId Expression → Imperative.AssertId Expression)
+      (counts : Std.HashMap (Imperative.AssertId Expression) Nat) :=
+    let deadCounts := countChecksBy key (unreached.map (·.1))
+    fun a => 0 < deadCounts.getD (key a) 0 && counts.getD (key a) 0 ≤ deadCounts.getD (key a) 0
+  let deadByCheck := allDead (·.eraseMessageOnly) (checkCounts program)
+  let deadExactly := allDead id (countChecksBy id (programCheckIds program))
   let results := if reportsDead then results
     else results.filter fun r =>
       -- A result's id is traced back through the Core phases' origin maps, which undo what a
       -- phase adds to a check's metadata (the passive VC phase's counterexample entries), and
-      -- matched up to its message-only fields (`AssertId.sameCheck`: symbolic execution's
+      -- matched up to its message-only fields (`AssertId.eraseMessageOnly`: symbolic execution's
       -- `MetaData.onlyCheck`). The front end's phases are not traced through: `program` is their
       -- output, so its dead checks are named as they ran (an inlined copy, not its callee's
       -- live check).
       let traced := match originalAssert phases r.assertId with
         | .ok b => b
         | .error _ => r.assertId
-      !deadIds.any (·.1.sameCheck traced) && !r.obligation.assumptions.any (·.any fun
-        | .assumption l _ _ => l == Statement.deadAfterExitLabel
-        | _ => false)
+      -- The dead-after-exit assumption is recognized by its mark and its expression, `false`
+      -- (`Statement.isDeadAfterExitAssumption`), never by its label: an assumption a program
+      -- writes does not carry the mark, and a path assuming `false` is taken by no execution.
+      -- Symbolic execution states a check that no path reaches under an assumption of `false`
+      -- carrying a mark no program writes (`SymExec.isUnreachedAssumption`). Such a result is
+      -- dropped when every check with exactly its id is reached by no execution, even when a
+      -- reachable check shares its id up to message-only fields: the exact id tells the two
+      -- apart. A check after an `assume false` a program writes is reached by no path too, but
+      -- it is not dead code, so a result whose exact id it shares keeps its line.
+      let unreachedPath := r.obligation.assumptions.any (·.any SymExec.isUnreachedAssumption)
+      !deadByCheck traced &&
+        !(unreachedPath && deadExactly traced) &&
+        !r.obligation.assumptions.any (·.any Statement.isDeadAfterExitAssumption)
   -- Every check of the input program gets a result, so `coversOrigins` holds of what is
   -- reported. This is skipped where some checks are expected to have none: `checkOnly` and
   -- filtered obligations or procedures. A run stopped at its first error reports the checks it
