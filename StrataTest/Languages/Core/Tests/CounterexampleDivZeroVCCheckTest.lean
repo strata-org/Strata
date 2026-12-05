@@ -11,8 +11,8 @@ import Strata.MetaVerifier
 /-! # A bitvector division by zero in the VC check
 
 The VC check evaluates a bitvector division by zero to SMT-LIB's value, as the lift does
-(`extendDivZero`), and `--stop-on-first-error` stops on a result as the back end answered it,
-before the VC check adjusts it (`VCResult.stopsRun`).
+(`extendDivZero`), and `--stop-on-first-error` stops on a result as the run reports it, after the
+VC check adjusts it (`VCResult.stopsRun`).
 
 * `coverDiv`: the cover `c` is reached only with `y == 0`, through `bv8.uDiv(x, 0) == 255`. Under
   `gating` with `--stop-on-first-error` it passes, and the run goes on to fail `a`, as under
@@ -21,8 +21,8 @@ before the VC check adjusts it (`VCResult.stopsRun`).
   `❌ fail` under `gating`, as without the axiom, with the per-obligation back end and with the
   incremental one, whose VC check and lift read the factory `CELInputs.of` builds.
 * `coverUneval`: a cover the VC check cannot confirm (an existential over `f`, which has no
-  body) is not reached, and `--stop-on-first-error` reads the answer the back end gave, which is
-  `sat`, so the run does not stop there and goes on to fail `a`. -/
+  body) is not shown reached, though the back end answered `sat`: it reads unknown, does not
+  pass, and `--stop-on-first-error` stops the run there, so `a` is not checked. -/
 
 namespace Strata.CounterexampleDivZeroVCCheckTest
 
@@ -87,8 +87,8 @@ Core.VCGenMode.wp: [a ❌ fail]
 #eval report axiomDiv .gating (incremental := true)
 
 /--
-info: Core.VCGenMode.symbolic: [c ❓ unknown (counterexample not confirmed), a ❌ fail]
-Core.VCGenMode.wp: [c ❓ unknown (counterexample not confirmed), a ❌ fail]
+info: Core.VCGenMode.symbolic: [c ❓ unknown (counterexample not confirmed), a ❓ not checked: the run stopped after c]
+Core.VCGenMode.wp: [c ❓ unknown (counterexample not confirmed), a ❓ not checked: the run stopped after c]
 -/
 #guard_msgs in
 #eval report coverUneval .gating (stop := true)

@@ -1648,11 +1648,11 @@ def bugFindingSuccess (o : VCOutcome) : Bool :=
   o.isSatisfiable || o.passReachabilityUnknown
 
 /-- Whether a cover's outcome is reported as passed: some path reaches the cover with its
-    condition true (`isSatisfiable`), or its validity is proven and no path is shown not to reach
-    it (`isPass`, not `unreachable`), whatever the satisfiability check answered. A cover no path
-    reaches does not pass. -/
+    condition true (`isSatisfiable`). A proven validity alone does not pass a cover, since it
+    holds as well when no path reaches the cover: a cover whose satisfiability check is not
+    `sat` does not pass. -/
 def coverPasses (o : VCOutcome) : Bool :=
-  o.isSatisfiable || (o.isPass && !o.unreachable)
+  o.isSatisfiable
 
 /-- Failure in bug-finding mode: the assertion is always false (a definite bug),
     or the path is unreachable (dead code). -/
@@ -2001,9 +2001,6 @@ structure VCResult where
       solver's counterexample even when a phase refines the model, though its verdict follows
       the phase. -/
   modelReading : Option ModelReading := none
-  /-- The outcome as the back end and the evaluator answered it, before the VC check adjusted
-      it (`obligationResultOf`), when the VC check ran; `VCResult.stopsRun` reads it. -/
-  answeredOutcome : Option VCOutcome := none
   /-- The reconstruction state for this obligation (`Reconstruction`).  The
       `FlaggedLExprModel` carrier is internal to `(c) → (b)` and never appears here. -/
   reconstruction : Reconstruction := .pending none
@@ -2127,6 +2124,16 @@ def VCResult.notConfirmedText (r : VCResult) : String :=
   | some why => s!"counterexample not confirmed: {why}"
   | none => "counterexample not confirmed"
 
+/-- The outcome `o` of the result `r` as its line, its diagnostic and its SARIF level read it.
+    A cover whose validity is proven but whose satisfiability check is neither `sat` nor `unsat`
+    is reported unknown: no path is shown to reach it, so it does not pass (`VCResult.passes`).
+    Its validity check then reads `unknown` too. Every other outcome is `o`. -/
+def VCResult.reportedOutcome (r : VCResult) (o : VCOutcome) : VCOutcome :=
+  if r.obligation.property == .cover && o.isPass && !o.isSatisfiable &&
+      !(o.satisfiabilityProperty matches .unsat) then
+    { o with validityProperty := .unknown none }
+  else o
+
 /-- The marker of a partial counterexample model, ` (partial; no value for …)` naming the
     variables `missing` the model has no value for, or the empty string when `missing` is
     empty. -/
@@ -2168,7 +2175,8 @@ def VCResult.failedPartsSuffix (r : VCResult) : String :=
     (e.g. "✅ pass", "❌ fail"). Uses the property, check level,
     and check mode stored in the result. A counterexample the reconstruction gate did not
     confirm (`VCResult.counterexampleNotConfirmed`) is followed by why
-    (`VCResult.notConfirmedText`), e.g. "❓ unknown (counterexample not confirmed)". An obligation
+    (`VCResult.notConfirmedText`), e.g. "❓ unknown (counterexample not confirmed)". The line shows
+    the reported outcome (`VCResult.reportedOutcome`). An obligation
     a stopped run did not check (`VCResult.notChecked`) reads `❓ not checked: …` whatever its
     outcome. -/
 def VCResult.formatOutcome (r : VCResult) : String :=
@@ -2176,6 +2184,7 @@ def VCResult.formatOutcome (r : VCResult) : String :=
   if let some why := r.notChecked then s!"❓ not checked: {why}" else
   match r.outcome with
   | .ok o =>
+    let o := r.reportedOutcome o
     let suffix := o.pathSummary prop r.checkLevel r.checkMode
     let unconfirmed := if r.counterexampleNotConfirmed then s!" ({r.notConfirmedText})" else ""
     s!"{o.emoji prop r.checkLevel r.checkMode} \
@@ -2197,6 +2206,7 @@ instance : ToFormat VCResult where
     | .error e =>
       f!"Obligation: {r.obligation.label}\nProperty: {prop}\nResult: 🚨 {toString e}"
     | .ok outcome =>
+      let outcome := r.reportedOutcome outcome
       -- With models shown, a line whose parts did not pass lists each such part with its own
       -- outcome and counterexample, in place of the line's one model.
       let modelFmt :=
@@ -2254,7 +2264,9 @@ def VCResult.isNotSuccess (vcResult : Core.VCResult) :=
 /-- Whether `verify` reports the result as passed in deductive mode, in its summary, its exit
     code and its stop under `--stop-on-first-error` (which stops at the first result that does
     not pass). An assertion passes when its validity is proven (`isSuccess`), and a cover when
-    its outcome passes (`VCOutcome.coverPasses`). In deductive mode a cover gets only the
+    its outcome passes (`VCOutcome.coverPasses`): its satisfiability check is `sat`, so a cover
+    whose validity alone is proven, or whose reaching counterexample the gate did not confirm,
+    does not pass. In deductive mode a cover gets only the
     satisfiability check (`checksFor`), so a satisfied cover never has a proven validity. In
     bug-finding mode an assertion that can be true does not pass by this predicate, though its
     line, diagnostic and SARIF level read it as passing. This predicate is for reporting only:
@@ -2267,12 +2279,14 @@ def VCResult.passes (vr : VCResult) : Bool :=
     else o.isPass
   | .error _ => false
 
-/-- Whether a result stops a run under `stopOnFirstError`: its outcome as the back end and the
-    evaluator answered it (`VCResult.answeredOutcome`, else its outcome) does not pass
-    (`VCResult.passes`). -/
+/-- Whether a result stops a run under `stopOnFirstError`: it was checked (no
+    `VCResult.notChecked` reason), and its reported outcome, the one after the VC check, does not
+    pass (`VCResult.passes`). Every path decides the stop on that outcome, so the run stops at
+    the first goal it reports as not passing: it goes on past a cover the VC check confirms (an
+    `unknown` with a model it makes `sat`), and stops at a result that passed as answered and
+    that the VC check demotes. -/
 def VCResult.stopsRun (vr : VCResult) : Bool :=
-  let vr := match vr.answeredOutcome with | some o => { vr with outcome := .ok o } | none => vr
-  !vr.passes
+  vr.notChecked.isNone && !vr.passes
 
 /-- An obligation a run stopped at its first error did not ask (`VCResult.notChecked`). -/
 def VCResult.isNotChecked (vr : VCResult) : Bool :=
@@ -2579,14 +2593,15 @@ inductive ReportedCheck where
   resultFor a property { satisfiabilityProperty := .unknown none, validityProperty := .unknown none }
 
 /-- The result of a check of the program the back end returned none for, under the id `a`, of
-    kind `property`: not checked (`VCResult.ofNotChecked`), so neither a pass nor a failure. Under
-    `stopOnFirstError` the run stopped, after `stoppedAt` when it is known; otherwise the back end
-    gave it no result. -/
+    kind `property`: not checked (`VCResult.ofNotChecked`), so neither a pass nor a failure. When
+    the run stopped under `stopOnFirstError` after the goal `stoppedAt` (`some`), the reason is
+    that stop; otherwise the reason is that the back end gave it no result
+    (`VCResult.noResultReason`). -/
 @[expose] def VCResult.ofNoResult (a : Imperative.AssertId Expression)
     (property : Imperative.PropertyType) (options : VerifyOptions) (stoppedAt : Option String) :
     VCResult :=
   let r := VCResult.ofNotChecked (unknownResultFor a property).obligation options stoppedAt
-  if options.stopOnFirstError then r
+  if options.stopOnFirstError && stoppedAt.isSome then r
   else { r with notChecked := some VCResult.noResultReason }
 
 /-- The result of a check no execution reaches (`afterExitCheckIds`), of kind `property`, the
@@ -2754,20 +2769,20 @@ def VCResults.originGaps (phases : List AbstractedPhase)
 @[expose] def filtersProcedures (phases : List AbstractedPhase) : Bool :=
   phases.any (·.name == "filterProcedures")
 
-/-- The parts (`AbstractedPhase.partOf`) of the members of a line that did not pass, the failing
-    ones first, each once. -/
+/-- The parts (`AbstractedPhase.partOf`) of the members of a line that did not pass
+    (`VCResult.passes`), the failing ones first, each once. -/
 def failedPartsOf (phases : List AbstractedPhase) (members : List VCResult) : List String :=
   let part (r : VCResult) := phases.findSome? (·.partOf r.obligation.label)
-  let notPassing := members.filter (!·.isSuccess)
+  let notPassing := members.filter (!·.passes)
   ((notPassing.filter (·.isFailure)).filterMap part ++
     (notPassing.filter (!·.isFailure)).filterMap part).eraseDups
 
-/-- The parts of the members of a line that did not pass, each with its own outcome and model,
-    the failing ones first. -/
+/-- The parts of the members of a line that did not pass (`VCResult.passes`), each with its own
+    outcome and model, the failing ones first. -/
 def failedPartResultsOf (phases : List AbstractedPhase) (members : List VCResult) :
     List (String × Except VCError VCOutcome × LExprModel) :=
   let part (r : VCResult) := phases.findSome? (·.partOf r.obligation.label)
-  let notPassing := members.filter (!·.isSuccess)
+  let notPassing := members.filter (!·.passes)
   ((notPassing.filter (·.isFailure)) ++ (notPassing.filter (!·.isFailure))).filterMap fun r =>
     (part r).map fun p => (p, r.outcome, r.lexprModel)
 
@@ -2863,9 +2878,9 @@ def callSitesOf (md : Imperative.MetaData Expression) (members : List VCResult) 
         obligation := { v.obligation with label := k.assertId.label, metadata := k.assertId.md }
         -- Only a member reported under another id than its own is a part of the line's check:
         -- an assertion reported on its own line is not named as a part of it.
-        failedParts := if v.isSuccess then [] else
+        failedParts := if v.passes then [] else
           failedPartsOf phases ((r :: more).filter (·.assertId != k.assertId))
-        failedPartResults := if v.isSuccess then [] else
+        failedPartResults := if v.passes then [] else
           failedPartResultsOf phases ((r :: more).filter (·.assertId != k.assertId))
         callSites := callSitesOf k.assertId.md (r :: more)
         memberIds := ((r :: more).map (·.assertId)).eraseDups }).toArray
@@ -5856,9 +5871,6 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
       checkModelMissing := (missingAt report.checkMissing.1, missingAt report.checkMissing.2),
       checkModels := (some (atCheck report.checkModels.1), some (atCheck report.checkModels.2)),
       modelReading := some reading,
-      answeredOutcome := if satVC.logEntry.isNone && valVC.logEntry.isNone then none else
-        some (outcomeOfAnswers satResult validityResult satisfiabilityCheck validityCheck
-          prunedAxiomLabels),
       reconstruction :=
         .pending
           (if !options.liftsCounterexamples || (!gatedByEvaluator &&
@@ -5975,9 +5987,7 @@ private def dispatchSolverJob (job : SolverJob) (p : Program)
     let result := match result.outcome with
       | .ok solverOutcome =>
         { result with
-          outcome := .ok (withEvaluator job.peSatResult? job.peValResult? solverOutcome)
-          answeredOutcome :=
-            result.answeredOutcome.map (withEvaluator job.peSatResult? job.peValResult?) }
+          outcome := .ok (withEvaluator job.peSatResult? job.peValResult? solverOutcome) }
       | .error _ => result
     -- Only a result with a gated model can be checked again (`VCResult.probeRequery`), with at
     -- least the time its first check left over (`ProbeRequery.afterCheck`).
@@ -6408,7 +6418,7 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
                                         peVal {} vcCheckFactory.get obligation
                                         extractionLink?.get) }
         results := results.push result
-        if !result.passes then
+        if result.stopsRun then
           if options.verbose >= .debug then
             let prog := f!"\n\n[DEBUG] Evaluated program:\n{Core.formatProgram p}"
             dbg_trace f!"\n\nResult: {result}\n{prog}"
@@ -6601,9 +6611,7 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
           let result := match result.outcome with
             | .ok solverOutcome =>
               { result with
-                outcome := .ok (withEvaluator peSatResult? peValResult? solverOutcome)
-                answeredOutcome :=
-                  result.answeredOutcome.map (withEvaluator peSatResult? peValResult?) }
+                outcome := .ok (withEvaluator peSatResult? peValResult? solverOutcome) }
             | .error _ => result
           -- Only a result with a gated model can be checked again (`VCResult.probeRequery`),
           -- with at least the time its first check left over (`ProbeRequery.afterCheck`).
@@ -6710,7 +6718,7 @@ def VCResult.decides (options : VerifyOptions) (r : VCResult) : Bool :=
     reports unknown.
 
     Under `stopOnFirstError`, the run stops at the first obligation the solver or the evaluator
-    does not prove, judged on the back end's answer before the VC check adjusts it
+    does not prove, judged on its result after the VC check, as the run reports it
     (`VCResult.stopsRun`; no phase has validated it yet), and every obligation after it is
     reported as not checked (`VCResult.ofNotChecked`), so each obligation has a result. Under
     aggressive or precise pruning, the goal the run would stop at is first asked its second
@@ -7346,6 +7354,132 @@ partial def Statement.markedOff : Statement → Statement
   | .exit l md => .exit l (md.push contractGuardOff)
   | .typeDecl tc md => .typeDecl tc (md.push contractGuardOff)
 
+/-! ## Statement tags
+
+A point check and the contract guard's turned-off activations find a statement by its metadata.
+Front ends and lowerings give several statements the same metadata (both arms of a lifted
+if-expression, the temporaries of a call or a return, statements written with one
+`@[provenance]`), so before the pipeline runs, every statement of a structured procedure body
+except an `assert` and a `cover`, whose metadata is the check's identifier, gets a tag no other
+statement has (`Program.tagStatements`). The same pass removes, from every statement and every
+command of a CFG body, the metadata only the contract guard and the pass write (`contractGuardOff`,
+`contractGuardOffSite`, a tag), so a program cannot write them. -/
+
+/-- The metadata field of a statement's tag (`Program.tagStatements`). -/
+def stmtTagField : Imperative.MetaDataElem.Field Expression := .label "$__stmtTag"
+
+/-- Whether a metadata element is one only the contract guard or the tagging pass writes: a
+    statement tag (`stmtTagField`), the mark `contractGuardOff`, or a provenance in the file of
+    `contractGuardOffSite`. -/
+def MetaData.isReservedElem (e : Imperative.MetaDataElem Expression) : Bool :=
+  e.fld.beq stmtTagField || e.fld.beq contractGuardOff.fld ||
+    match e.value, contractGuardOffSite.value with
+    | .provenance (.loc u _), .provenance (.loc u' _) => u == u'
+    | _, _ => false
+
+/-- `md` without the elements only the contract guard or the tagging pass writes
+    (`MetaData.isReservedElem`), with the tag `k` when `tag` holds. -/
+def MetaData.tagged (tag : Bool) (k : Nat) (md : Imperative.MetaData Expression) :
+    Imperative.MetaData Expression :=
+  let md := md.filter (!MetaData.isReservedElem ·)
+  if tag then Imperative.MetaData.pushElem md stmtTagField (.msg (toString k)) else md
+
+/-- The command `c` with its metadata cleared of the reserved elements and, when `tag` holds
+    and `c` is not an `assert` or a `cover`, tagged `k` (`MetaData.tagged`). -/
+def Command.tagged (tag : Bool) (k : Nat) : Command → Command
+  | .cmd (.init n ty e md) => .cmd (.init n ty e (MetaData.tagged tag k md))
+  | .cmd (.set n e md) => .cmd (.set n e (MetaData.tagged tag k md))
+  | .cmd (.assert l e md) => .cmd (.assert l e (MetaData.tagged false k md))
+  | .cmd (.assume l e md) => .cmd (.assume l e (MetaData.tagged tag k md))
+  | .cmd (.cover l e md) => .cmd (.cover l e (MetaData.tagged false k md))
+  | .call n tys args md => .call n tys args (MetaData.tagged tag k md)
+
+/-- The statement `s` and every statement in it tagged (`MetaData.tagged`), with the tags from
+    the counter on, each used once. -/
+def Statement.tagged (s : Statement) : StateM Nat Statement := do
+  let k ← modifyGet fun k => (k, k + 1)
+  match s with
+  | .cmd c => pure (.cmd (Command.tagged true k c))
+  | .block l b md => return .block l (← b.mapM Statement.tagged) (MetaData.tagged true k md)
+  | .ite c t e md =>
+    return .ite c (← t.mapM Statement.tagged) (← e.mapM Statement.tagged)
+      (MetaData.tagged true k md)
+  | .loop g m invs b md =>
+    return .loop g m invs (← b.mapM Statement.tagged) (MetaData.tagged true k md)
+  | .exit l md => pure (.exit l (MetaData.tagged true k md))
+  | .typeDecl tc md => pure (.typeDecl tc (MetaData.tagged true k md))
+termination_by s
+
+/-- The declaration `d` with every statement of its structured procedure body tagged
+    (`Statement.tagged`), with the tags from the counter on, and every command of its CFG body
+    cleared of the reserved elements (`Command.tagged`). -/
+def Decl.tagged (d : Decl) : StateM Nat Decl :=
+  match d with
+  | .proc q md => match q.body with
+    | .structured ss o => do
+      return .proc { q with body := .structured (← ss.mapM Statement.tagged) o } md
+    | .cfg g o =>
+      let blocks := g.blocks.map fun (l, (b : Imperative.BasicBlock _ Command Expression)) =>
+        (l, ({ b with cmds := b.cmds.map (Command.tagged false 0) } :
+          Imperative.BasicBlock _ Command Expression))
+      pure (.proc { q with body := .cfg { g with blocks } o } md)
+    | .abstract => pure d
+  | _ => pure d
+
+/-- The program `p` with every statement of its structured procedure bodies tagged
+    (`Decl.tagged`): each such statement other than an `assert` and a `cover` carries a tag
+    no other statement of `p` has. No statement of a structured body and no command of a CFG
+    body carries an element only the contract guard or this pass writes. Only statement metadata
+    changes; every command, expression and statement structure stays as it is
+    (`Program.eraseStatementMetaData_tagStatements`). -/
+def Program.tagStatements (p : Program) : Program :=
+  { p with decls := (p.decls.mapM Decl.tagged).run' 0 }
+
+/-! ### Tagging changes only metadata
+
+`Program.tagStatements p` is `p` up to the metadata of statements and commands: both erase to the
+same program (`Program.eraseStatementMetaData_tagStatements`). -/
+
+/-- The command `c` with no metadata. -/
+def Command.eraseMetaData : Command → Command
+  | .cmd (.init n ty e _) => .cmd (.init n ty e .empty)
+  | .cmd (.set n e _) => .cmd (.set n e .empty)
+  | .cmd (.assert l e _) => .cmd (.assert l e .empty)
+  | .cmd (.assume l e _) => .cmd (.assume l e .empty)
+  | .cmd (.cover l e _) => .cmd (.cover l e .empty)
+  | .call n tys args _ => .call n tys args .empty
+
+/-- The statement `s` with no metadata, neither on it nor on a statement or a command in it. -/
+def Statement.eraseMetaData (s : Statement) : Statement :=
+  match s with
+  | .cmd c => .cmd (Command.eraseMetaData c)
+  | .block l b _ => .block l (b.map Statement.eraseMetaData) .empty
+  | .ite c t e _ => .ite c (t.map Statement.eraseMetaData) (e.map Statement.eraseMetaData) .empty
+  | .loop g m invs b _ => .loop g m invs (b.map Statement.eraseMetaData) .empty
+  | .exit l _ => .exit l .empty
+  | .typeDecl tc _ => .typeDecl tc .empty
+termination_by s
+
+/-- The declaration `d` with no metadata on the statements of its structured procedure body and
+    on the commands of its CFG body (`Statement.eraseMetaData`, `Command.eraseMetaData`). -/
+def Decl.eraseStatementMetaData (d : Decl) : Decl :=
+  match d with
+  | .proc q md => match q.body with
+    | .structured ss o =>
+      .proc { q with body := .structured (ss.map Statement.eraseMetaData) o } md
+    | .cfg g o =>
+      let blocks := g.blocks.map fun (l, (b : Imperative.BasicBlock _ Command Expression)) =>
+        (l, ({ b with cmds := b.cmds.map Command.eraseMetaData } :
+          Imperative.BasicBlock _ Command Expression))
+      .proc { q with body := .cfg { g with blocks } o } md
+    | .abstract => d
+  | _ => d
+
+/-- The program `p` with no metadata on the statements and commands of its procedure bodies
+    (`Decl.eraseStatementMetaData`). -/
+def Program.eraseStatementMetaData (p : Program) : Program :=
+  { p with decls := p.decls.map Decl.eraseStatementMetaData }
+
 /-- The procedure `p` as the guard runs it: its structured body run as it is when every
     precondition, free ones included, holds at entry, and otherwise with every statement marked
     `contractGuardOff`, so that no target fires in it; and every
@@ -7687,8 +7821,8 @@ def sameObligation (a b : ProofObligation Expression) : Bool :=
 /-- A result with the reconstruction inputs the default back end would have selected for it
     (`getObligationResult`), for a result from a back end that selected none (`.pending none`) and
     that carries a model: the check the gate reads passes the VC check (`runVCCheckForResult`), as
-    there, which under `gating` adjusts its result and under `advisory` only feeds the selection;
-    the other check is not VC-checked. The back-link, recorded with it, is that of
+    there, which under `gating` adjusts its result, and under `advisory` only feeds the
+    selection; the other check is not VC-checked. The back-link, recorded with it, is that of
     the extracted obligation the result's obligation is, as extracted, without its unused CSE
     definitions (`pruneUnusedCSEDefinitions`), or without its unused generated definitions
     (`pruneUnusedDefinitions`, as `obligationsOf` and the incremental back end send it). Any
@@ -7907,6 +8041,10 @@ def verifyPipeline (program : Program)
   if let some proc := separationSpecProc? program
       (if pipeline.isSome then none else options.proceduresToVerify) then
     throw (Message.fromString (separationUnsupported proc))
+  -- A run that lifts counterexamples (`VerifyOptions.liftsCounterexamples`) tags the program's
+  -- statements (`Program.tagStatements`), so that a point check and the contract guard find
+  -- exactly the statement they name.
+  let program := if options.liftsCounterexamples then program.tagStatements else program
   let pctx ← match pipelineCtx with
     | some ctx => pure ctx
     | none =>
@@ -8104,7 +8242,7 @@ def verifyPipeline (program : Program)
       -- other is not checked (`VCResult.ofNoResult`), so no written check reads as a pass without
       -- a result.
       let covers := programCoverIds program
-      let stoppedAt := results.toList.find? (!·.passes) |>.map (·.obligation.label)
+      let stoppedAt := results.toList.find? (·.stopsRun) |>.map (·.obligation.label)
       pure (results ++ (missing.filterMap fun a => match unreached.find? (·.1 == a) with
         | some (_, property) =>
           if !reportsDead then none else
@@ -8367,12 +8505,15 @@ def toMessage (vcr : Core.VCResult)
       | _ => MessageKind.strataBug
     some { fileRange, message := s!"analysis error: {err}", kind := diagType }
   | .ok outcome =>
+    let outcome := vcr.reportedOutcome outcome
     let message? : Option String :=
       if vcr.obligation.property == .cover then
         let description := vcr.obligation.metadata.getPropertySummary.getD "cover property"
         if outcome.coverPasses then none
         else if outcome.unreachable then some s!"{description} is unreachable in this context"
-        else some s!"{description} is not satisfiable"
+        else if outcome.satisfiabilityProperty matches .unsat then
+          some s!"{description} is not satisfiable"
+        else some s!"{description} could not be shown reachable"
       else
         let phaseDescription := phases.findSome? (·.getAssertDescription vcr.obligation.label)
         let description := vcr.obligation.metadata.getPropertySummary.getD

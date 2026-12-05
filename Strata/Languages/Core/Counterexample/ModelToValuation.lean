@@ -101,22 +101,6 @@ def _root_.Imperative.CEValidationVerdict.describe : CEValidationVerdict String 
   | .spurious => "spurious"
   | .cantValidate reason => s!"can't-validate: {reason}"
 
-/-- Run the VC check for a lifted model against an obligation under the
-    fuel-bounded evaluator.  `isValidityCheck = true` asks whether the model is a
-    counterexample (`A ∧ ¬Q` satisfiable); `false` asks whether the point is
-    coverable (`A ∧ Q` satisfiable). -/
-@[expose] def runVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
-    (obligation : ProofObligation Expression)
-    (isValidityCheck : Bool) : CEValidationVerdict String :=
-  Imperative.valuationObligationCheck' (.runtime (evalBounded fuel)) F
-    (modelValuation (valuationDefaults F obligation) liftedModel) obligation isValidityCheck
-
-/-- An advisory verdict record for one obligation: its label and the validator's
-    verdict. -/
-def formatVerdictRecord (label : String) (v : CEValidationVerdict String) : String :=
-  s!"{label}: {v.describe}"
-
 /-! ## The runtime evaluator of the check -/
 
 /-- The runtime evaluator of the VC check at fuel `fuel`. -/
@@ -132,6 +116,54 @@ abbrev bcRuntime (fuel : Nat) :
   ∀ l es, PathConditionEntry.distinct l es ∈ obligation.assumptions.flatten →
     ∀ rs, es.mapM (evalBounded fuel F s) = some rs → ∀ r ∈ rs,
       ∃ c, c.isPrimitive = true ∧ r = .const default c
+
+/-- Whether a value of the runtime check is a primitive literal (`LConst.isPrimitive`), with
+    any metadata: two such values are the same value exactly when they are equal up to
+    metadata. -/
+@[expose] def isDistinctLiteral : Expression.Expr → Bool
+  | .const _ c => c.isPrimitive
+  | _ => false
+
+/-- Whether every value the runtime check computes for a `.distinct` entry of `obligation` on the
+    store `s` is a primitive literal (`isDistinctLiteral`): the values on which the check, which
+    compares values up to metadata, decides a `.distinct` fact. -/
+@[expose] def distinctLiteralsAt (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (s : RStore Expression) (obligation : ProofObligation Expression) : Bool :=
+  obligation.assumptions.flatten.all fun
+    | .distinct _ es => (es.mapM (evalBounded fuel F s)).all (·.all isDistinctLiteral)
+    | _ => true
+
+/-- Whether some assumption of `obligation` is a `.distinct` entry. -/
+@[expose] def hasDistinct (obligation : ProofObligation Expression) : Bool :=
+  obligation.assumptions.flatten.any fun
+    | .distinct _ _ => true
+    | _ => false
+
+/-- Run the VC check for a lifted model against an obligation under the
+    fuel-bounded evaluator.  `isValidityCheck = true` asks whether the model is a
+    counterexample (`A ∧ ¬Q` satisfiable); `false` asks whether the point is
+    coverable (`A ∧ Q` satisfiable).  The check cannot validate when a `.distinct` entry
+    evaluates, on the store the check threads, to a value other than a primitive literal
+    (`distinctLiteralsAt`): two such other values, for example two maps stored in different
+    orders, can be the same value though they differ as expressions. The store is extended
+    for this guard only when `obligation` has a `.distinct` entry (`hasDistinct`). -/
+@[expose] def runVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (obligation : ProofObligation Expression)
+    (isValidityCheck : Bool) : CEValidationVerdict String :=
+  let store := modelValuation (valuationDefaults F obligation) liftedModel
+  if !hasDistinct obligation ||
+      (obligation.assumptions.foldlM (extendWithVarDecls' (bcRuntime fuel) F · ·) store).all
+        (distinctLiteralsAt F fuel · obligation) then
+    Imperative.valuationObligationCheck' (.runtime (evalBounded fuel)) F store obligation
+      isValidityCheck
+  else .cantValidate "a distinct fact over a value other than a primitive literal"
+
+/-- An advisory verdict record for one obligation: its label and the validator's
+    verdict. -/
+def formatVerdictRecord (label : String) (v : CEValidationVerdict String) : String :=
+  s!"{label}: {v.describe}"
+
 
 /-- `f` with the value `I` gives it as an inlined body, when `f` is an uninterpreted
     constant that `I` interprets; `f` itself otherwise. -/

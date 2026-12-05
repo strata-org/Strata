@@ -98,7 +98,9 @@ Key theorems:
   factory without Boolean constructors gives one without Boolean constructors, when no
   datatype of the program is named `bool`;
 * `buildEnv_constrsNotBool_funcs` — the same when `buildEnv` also registers the program's
-  functions, none of which is a constructor producing a Boolean. -/
+  functions, none of which is a constructor producing a Boolean;
+* `Program.eraseStatementMetaData_tagStatements` — tagging a program's statements
+  (`Program.tagStatements`) changes only their metadata. -/
 
 namespace Core
 
@@ -2018,6 +2020,96 @@ theorem VCResult.isSuccess_memberIds (r : VCResult) (ms : List (Imperative.Asser
 theorem VCResult.assertId_memberIds (r : VCResult) (ms : List (Imperative.AssertId Expression)) :
     { r with memberIds := ms }.assertId = r.assertId := by
   unfold VCResult.assertId; rfl
+
+/-- Erasing a command's metadata after tagging it gives the command with its metadata erased:
+    tagging (`Command.tagged`) changes only metadata. -/
+private theorem Command.eraseMetaData_tagged (tag : Bool) (k : Nat) (c : Command) :
+    Command.eraseMetaData (Command.tagged tag k c) = Command.eraseMetaData c := by
+  rcases c with ⟨_ | _ | _ | _ | _⟩ | _ <;> rfl
+
+/-- Mapping `g` over the results of a `StateM Nat` run of `xs.mapM f`, from any start state,
+    gives `xs.map h`, when `g` of the result of `f x` is `h x` from every state, for each `x` of `xs`. -/
+private theorem mapM_run_fst_map {α β γ : Type} {f : α → StateM Nat β} {g : β → γ}
+    {h : α → γ} : ∀ (xs : List α), (∀ x ∈ xs, ∀ k, g ((f x).run k).1 = h x) →
+      ∀ k, (((xs.mapM f).run k).1).map g = xs.map h
+  | [], _, _ => rfl
+  | x :: xs, hx, k => by
+    rw [List.mapM_cons]
+    show g ((f x).run k).1 :: ((xs.mapM f).run ((f x).run k).2).1.map g = _
+    rw [hx x (.head _) k, mapM_run_fst_map xs (fun y hy => hx y (.tail _ hy))]; rfl
+
+/-- Erasing a statement's metadata after tagging it (`Statement.tagged`), from any start
+    number `k`, gives the statement with its metadata erased: tagging changes only metadata. -/
+private theorem Statement.eraseMetaData_tagged (s : Statement) (k : Nat) :
+    Statement.eraseMetaData ((Statement.tagged s).run k).1 = Statement.eraseMetaData s := by
+  match s with
+  | .cmd c =>
+    rw [Statement.tagged, Statement.eraseMetaData]
+    show Statement.eraseMetaData (.cmd (Command.tagged true k c)) = _
+    rw [Statement.eraseMetaData, Command.eraseMetaData_tagged]
+  | .block l b md =>
+    rw [Statement.tagged, Statement.eraseMetaData]
+    show Statement.eraseMetaData
+      (.block l ((b.mapM Statement.tagged).run (k + 1)).1 (MetaData.tagged true k md)) = _
+    rw [Statement.eraseMetaData, mapM_run_fst_map b (fun s hs => Statement.eraseMetaData_tagged s)]
+  | .ite c t e md =>
+    rw [Statement.tagged, Statement.eraseMetaData]
+    show Statement.eraseMetaData (.ite c ((t.mapM Statement.tagged).run (k + 1)).1
+      ((e.mapM Statement.tagged).run ((t.mapM Statement.tagged).run (k + 1)).2).1
+      (MetaData.tagged true k md)) = _
+    rw [Statement.eraseMetaData, mapM_run_fst_map t (fun s hs => Statement.eraseMetaData_tagged s),
+      mapM_run_fst_map e (fun s hs => Statement.eraseMetaData_tagged s)]
+  | .loop g m invs b md =>
+    rw [Statement.tagged, Statement.eraseMetaData]
+    show Statement.eraseMetaData
+      (.loop g m invs ((b.mapM Statement.tagged).run (k + 1)).1 (MetaData.tagged true k md)) = _
+    rw [Statement.eraseMetaData, mapM_run_fst_map b (fun s hs => Statement.eraseMetaData_tagged s)]
+  | .exit l md =>
+    rw [Statement.tagged, Statement.eraseMetaData]
+    show Statement.eraseMetaData (.exit l (MetaData.tagged true k md)) = _
+    rw [Statement.eraseMetaData]
+  | .typeDecl tc md =>
+    rw [Statement.tagged, Statement.eraseMetaData]
+    show Statement.eraseMetaData (.typeDecl tc (MetaData.tagged true k md)) = _
+    rw [Statement.eraseMetaData]
+termination_by s
+decreasing_by
+  all_goals
+    have hsz := List.sizeOf_lt_of_mem hs
+    simp only [Imperative.Stmt.block.sizeOf_spec, Imperative.Stmt.ite.sizeOf_spec,
+      Imperative.Stmt.loop.sizeOf_spec]
+    omega
+
+/-- Erasing the statement metadata of a declaration after tagging it (`Decl.tagged`), from any
+    start number `k`, gives the declaration with its statement metadata erased. -/
+private theorem Decl.eraseStatementMetaData_tagged (d : Decl) (k : Nat) :
+    Decl.eraseStatementMetaData ((Decl.tagged d).run k).1 = Decl.eraseStatementMetaData d := by
+  match d with
+  | .proc q md =>
+    match h : q.body with
+    | .structured ss o =>
+      simp only [Decl.tagged, Decl.eraseStatementMetaData, h]
+      show Decl.eraseStatementMetaData
+        (.proc { q with body := .structured ((ss.mapM Statement.tagged).run k).1 o } md) = _
+      simp only [Decl.eraseStatementMetaData,
+        mapM_run_fst_map ss (fun s _ => Statement.eraseMetaData_tagged s)]
+    | .cfg g o =>
+      simp [Decl.tagged, Decl.eraseStatementMetaData, h, StateT.run, pure, StateT.pure,
+        Function.comp_def, Command.eraseMetaData_tagged]
+    | .abstract =>
+      simp only [Decl.tagged, h]
+      show Decl.eraseStatementMetaData (.proc q md) = _
+      rfl
+  | .type .. | .ax .. | .lemma .. | .distinct .. | .func .. | .recFuncBlock .. => rfl
+
+/-- Tagging (`Program.tagStatements`) changes only the metadata of statements and commands: the
+    program and its tagged form are the same program once that metadata is erased
+    (`Program.eraseStatementMetaData`). -/
+theorem Program.eraseStatementMetaData_tagStatements (p : Program) :
+    Program.eraseStatementMetaData p.tagStatements = Program.eraseStatementMetaData p := by
+  simp only [Program.eraseStatementMetaData, Program.tagStatements, StateT.run']
+  congr 1
+  exact mapM_run_fst_map p.decls (fun d _ => Decl.eraseStatementMetaData_tagged d) 0
 
 end -- public section
 

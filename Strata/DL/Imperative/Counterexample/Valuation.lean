@@ -62,34 +62,40 @@ structure ObligationEvaluator (P : PureExpr) (F V : Type _) where
   isTt : F → V → Bool
   /-- Whether a value is the false value, as `isTt`. -/
   isFf : F → V → Bool
+  /-- Whether two values are the same value, up to what the evaluator may change of them (for
+      the runtime check, their metadata): the equality a `distinct` fact is decided by. -/
+  sameVal : F → V → V → Bool
   valOk : F → V → P.Ty → Bool
 
 /-- The runtime instantiation: a runtime evaluator `ev` over runtime stores, equality up to
-    metadata with the Boolean constant expressions, and the language's executable value checks
-    (`InterpLang.ops`). -/
+    metadata (both with the Boolean constant expressions and between two values), and the
+    language's executable value checks (`InterpLang.ops`). -/
 @[expose] def ObligationEvaluator.runtime [HasBool P] [InterpLang P]
     (ev : InterpLang.RFactory P → RStore P → P.Expr → Option P.Expr) :
     ObligationEvaluator P (InterpLang.RFactory P) P.Expr :=
   { ev,
     isTt := fun _ v => InterpLang.eqModuloMeta v HasBool.tt,
     isFf := fun _ v => InterpLang.eqModuloMeta v HasBool.ff,
+    sameVal := fun _ v w => InterpLang.eqModuloMeta v w,
     valOk := fun f v ty => InterpLang.ops.isValue f v && InterpLang.ops.hasType f v ty }
 
 open Classical in
 /-- The specification instantiation: the specification evaluator `P.eval` over semantic stores,
-    equality with the Boolean values of the factory, and the semantic typed-value predicate. -/
+    equality (both with the Boolean values of the factory and between two values), and the
+    semantic typed-value predicate. -/
 @[expose] noncomputable def ObligationEvaluator.spec [HasBool P] :
     ObligationEvaluator P P.Factory P.Val :=
   { ev := P.eval,
     isTt := fun f v => decide (v = HasBool.ttVal f),
     isFf := fun f v => decide (v = HasBool.ffVal f),
+    sameVal := fun _ v w => decide (v = w),
     valOk := fun f v ty => decide (HasVal.valueOfTy f v ty) }
 
 variable {F V : Type _}
 
 /-- Reduce one expression to a `BReduction` under valuation `store`, using the
     evaluator of `L`. -/
-def reduceBool' [DecidableEq V] (L : ObligationEvaluator P F V)
+def reduceBool' (L : ObligationEvaluator P F V)
     (factory : F) (store : P.Ident → Option V) (e : P.Expr) : BReduction :=
   match L.ev factory store e with
   | some v =>
@@ -126,10 +132,10 @@ def extendWithVarDecls' [DecidableEq P.Ident] (L : ObligationEvaluator P F V)
 
 /-- Whether a path-condition entry's constraint holds under the valuation, as a
     `BReduction`, using the evaluator of `L`.  `.assumption e` reduces `e`; `.distinct
-    es` is true iff all listed expressions evaluate to pairwise-distinct values
-    (stuck if any fails to evaluate); `.varDecl` carries no constraint
-    (`isTrue`). -/
-def entryHolds' [DecidableEq V] (L : ObligationEvaluator P F V)
+    es` is true iff all listed expressions evaluate to values no two of which are the same
+    value (`ObligationEvaluator.sameVal`; stuck if any fails to evaluate); `.varDecl` carries
+    no constraint (`isTrue`). -/
+def entryHolds' (L : ObligationEvaluator P F V)
     (factory : F) (store : P.Ident → Option V) :
     PathConditionEntry P → BReduction
   | .assumption _ e _ => reduceBool' L factory store e
@@ -137,7 +143,8 @@ def entryHolds' [DecidableEq V] (L : ObligationEvaluator P F V)
   | .distinct _ es =>
     match es.mapM (fun e => L.ev factory store e) with
     | none => .stuck
-    | some vs => if vs.Nodup then .isTrue else .isFalse
+    | some vs => if vs.Pairwise (fun v w => L.sameVal factory v w = false) then .isTrue
+      else .isFalse
 
 /-- Conjoin two `BReduction`s.  A conjunct proven *false* refutes the whole
     conjunction regardless of a stuck sibling, so `isFalse` dominates `stuck`;
@@ -151,7 +158,7 @@ def BReduction.and : BReduction → BReduction → BReduction
 /-- Conjoin (`BReduction.and`) the constraints of every entry of the path conditions
     `pcs` (`entryHolds'`), all evaluated under the one valuation `store`, using
     the evaluator of `L`. -/
-def assumptionsHold' [DecidableEq V] (L : ObligationEvaluator P F V)
+def assumptionsHold' (L : ObligationEvaluator P F V)
     (factory : F) (store : P.Ident → Option V) (pcs : PathConditions P) : BReduction :=
   pcs.flatten.foldl (init := .isTrue) fun a e => a.and (entryHolds' L factory store e)
 
@@ -167,7 +174,7 @@ def assumptionsHold' [DecidableEq V] (L : ObligationEvaluator P F V)
     the runtime instantiates `L` at a fuel-bounded evaluator over runtime stores
     (`ObligationEvaluator.runtime`), the specification at `P.eval` over semantic stores
     (`ObligationEvaluator.spec`). -/
-def valuationObligationCheck' [DecidableEq V] [DecidableEq P.Ident]
+def valuationObligationCheck' [DecidableEq P.Ident]
     (L : ObligationEvaluator P F V)
     (factory : F) (store : P.Ident → Option V) (obligation : ProofObligation P)
     (isValidityCheck : Bool) :

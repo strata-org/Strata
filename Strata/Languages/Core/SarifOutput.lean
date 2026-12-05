@@ -224,6 +224,7 @@ def vcResultToSarifResult (mode : VerificationMode) (files : Map Strata.Uri Lean
     let message : Strata.Sarif.Message := { text := messageText }
     { ruleId, level, message, locations, relatedLocations, properties }
   | .ok outcome =>
+    let outcome := vcr.reportedOutcome outcome
     let level := outcomeToLevel mode vcr.obligation.property outcome
     -- A line whose parts did not pass names each, with its own outcome and counterexample.
     let parts := vcr.failedPartResults.map fun (part, o, _) =>
