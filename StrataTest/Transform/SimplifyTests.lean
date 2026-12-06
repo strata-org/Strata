@@ -1476,8 +1476,8 @@ procedure p (x : int)
 
 /-! ### The factory reaching the phase is the pipeline's, not a fresh one
 
-Earlier phases change the factory: monomorphization drops polymorphic entries and
-adds specializations under mangled names, and a caller can supply extra functions.
+Earlier phases change the factory: monomorphization adds specializations under mangled
+names, and a caller can supply extra functions.
 A factory rebuilt from `Core.Factory` would resolve none of those, so a function
 present only in the accumulated state must still reach the phase. -/
 

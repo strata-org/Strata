@@ -50,7 +50,10 @@ Finally each polymorphic declaration is replaced by its specialized copies with
 references rewritten (a function used at no ground instantiation simply vanishes —
 dead polymorphic functions are removed). A copy goes after the declaration it
 specializes and after the declarations of the types its type arguments name
-(`copySlot`), so it never names a type declared after it.
+(`copySlot`), so it never names a type declared after it. The factory keeps every function
+it had, the polymorphic ones unchanged, and gains the specialized copies of its polymorphic
+functions (`updateFactory`): a later pass can still write a polymorphic built-in, such as a
+`Map` operation, since the factory still has it.
 
 Recursive polymorphic functions are specialized in a way that each specialization
 whose slot is the block is added to the existing mutual block; the copies at a type declared
@@ -829,21 +832,23 @@ def updateFunctionsInProgram
 @[expose] def markCopyOf (base : String) (f : Function) : Function :=
   { f with attr := f.attr.push (.monoCopyOf base) }
 
-/-- Rebuild `factory`, dropping every polymorphic entry and appending the
-    specialized copies produced by the worklist.  Rewrites op references inside
-    each specialized body (so factory-internal references become their specialized
-    names, and any surviving monomorphic factory entries also see the renames). -/
+/-- Rebuild `factory`, keeping every entry and appending the specialized copies produced by
+    the worklist.  Rewrites op references inside each specialized body (so factory-internal
+    references become their specialized names) and inside every monomorphic entry and every
+    polymorphic entry not indexed for monomorphization (the trigger meta-operators). Every
+    indexed polymorphic entry is kept unchanged, whether or not the program uses it, so the new
+    factory still holds every function of the old one under its name; no operator of the output
+    names a specialized one. -/
 def updateFactory (polyfuncDecls : PolymorphicFuncDecls) (factory : Lambda.Factory CoreLParams)
     (specializedFnsInFactory : Array (FuncSpecialization × Function)) :
     StateM (PtrCache mangleTy) (Lambda.Factory CoreLParams) := do
-  -- Keep every non-polymorphic entry from the original factory, plus any
-  -- polymorphic entry that isn't indexed for monomorphization (e.g. the
-  -- SMT-trigger meta-ops).
   let mut kept : Array (Lambda.LFunc CoreLParams) := #[]
   for lfunc in factory.toArray do
     if lfunc.typeArgs.isEmpty ∨ !polyfuncDecls.polyFactoryNames.contains lfunc.name.name then
       let rewrittenFunc ← mangleOpsInFunctionDecl polyfuncDecls factory lfunc.toFunc
       kept := kept.push { lfunc with toFunc := rewrittenFunc }
+    else
+      kept := kept.push lfunc
 
   -- Append specialized copies (their bodies also rewritten), each marked as a copy of the
   -- function it specializes.
@@ -902,18 +907,34 @@ def run (p : Program) (cap : Nat := maxSpecializations) : CoreTransformM Program
   -- Monomorphize every function.
   let (out, cache) :=
     (updateFunctionsInProgram polyfuncDecls factory p endState.specializedFnsInProg).run cache
-  -- Rebuild the Factory: drop poly entries and add specialized copies.
+  -- Rebuild the Factory: keep every entry and add specialized copies.
   let (factory', _) :=
     (updateFactory polyfuncDecls factory endState.specializedFnsInFactory).run cache
 
   Core.Transform.setFactory factory'
   return out
 
+/-- The first type that a structured procedure body of `p` declares, with the name of its
+    procedure. The pass places the copies of functions at the program level, where a type
+    declared in a body is not in scope, so it refuses such a program. -/
+def localTypeDecl? (p : Program) : Option (String × String) :=
+  p.decls.findSome? fun
+    | .proc proc _ => match proc.body with
+      | .structured ss _ =>
+        (Imperative.Block.localTypeDecls ss).head?.map (proc.header.name.name, ·.name)
+      | _ => none
+    | _ => none
+
 end MonomorphizeFunctions
 
 open Core.Transform in
-/-- `CoreTransformM` runner for `MonomorphizeFunctions`. -/
+/-- `CoreTransformM` runner for `MonomorphizeFunctions`. It refuses a program in which a
+    procedure body declares a type (`MonomorphizeFunctions.localTypeDecl?`). -/
 def monomorphizeFunctions (p : Program) : CoreTransformM (Bool × Program) := do
+  if let some (pn, tn) := MonomorphizeFunctions.localTypeDecl? p then
+    throw (Strata.Message.fromString
+      s!"MonomorphizeFunctions: procedure '{pn}' declares the type '{tn}' in its body; \
+        types declared in a procedure body are not supported")
   let p' ← MonomorphizeFunctions.run p
   return (p'.decls != p.decls, p')
 

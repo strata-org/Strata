@@ -85,12 +85,11 @@ output accepted -/
 #guard_msgs in
 #eval run constGuard
 
-/-- info:
-Obligation: a
-Property: assert
-Result: ✅ pass
+/--
+error: MonomorphizeFunctions: procedure 'p' declares the type 'T' in its body; types declared in a
+procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Strata.Core.verify constGuard (options := .quiet)
 
 /-! ## A symbolic guard: both arms declare `T` and agree on the value -/
@@ -125,12 +124,11 @@ output accepted -/
 #guard_msgs in
 #eval run agreeingArms
 
-/-- info:
-Obligation: a
-Property: assert
-Result: ✅ pass
+/--
+error: MonomorphizeFunctions: procedure 'p' declares the type 'T' in its body; types declared in a
+procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Strata.Core.verify agreeingArms (options := .quiet)
 
 /-! ## A sequence literal: `T` is the element sort of a constant -/
@@ -162,12 +160,11 @@ output accepted -/
 #guard_msgs in
 #eval run seqLiteral
 
-/-- info:
-Obligation: a
-Property: assert
-Result: ✅ pass
+/--
+error: MonomorphizeFunctions: procedure 'p' declares the type 'T' in its body; types declared in a
+procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Strata.Core.verify seqLiteral (options := .quiet)
 
 /-! ## Map literals: `T` is only in the key sort of constants

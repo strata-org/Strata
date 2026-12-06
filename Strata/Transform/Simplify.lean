@@ -435,10 +435,10 @@ def dropDeadDefs (F : Lambda.Factory CoreLParams) (D : Defined) (liveOnExit : St
     program declares.
 
     The accumulated factory rather than the pristine `Core.Factory`, because
-    earlier phases change it: monomorphization drops polymorphic entries, adds
-    specializations under mangled names, and rewrites the program's references to
-    match, so a factory rebuilt from scratch would fail to resolve them and fold
-    nothing. It is also where a caller's extra functions arrive.
+    earlier phases change it: monomorphization adds specializations under mangled
+    names and rewrites the program's references to match, so a factory rebuilt from
+    scratch would fail to resolve them and fold nothing. It is also where a caller's extra
+    functions arrive.
 
     The datatype-generated functions are what let this phase fold a destructor or
     tester applied to a constructor (`List..head(Cons(x, xs))` to `x`), since those

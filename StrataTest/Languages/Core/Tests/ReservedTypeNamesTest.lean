@@ -324,16 +324,17 @@ procedure P<a> (x : a) {
 #end
 
 /--
-info:
-Obligation: refl
-Property: assert
-Result: ✅ pass
+error: MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
+declared in a procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Core.verify blockOpaqueName (options := .quiet)
 
-/-- info: "[$__opaque_P_a_1]" -/
-#guard_msgs in
+/--
+info: "MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
+declared in a procedure body are not supported"
+-/
+#guard_msgs (whitespace := lax) in
 #eval typeCheckAfterPipeline (Core.getProgram blockOpaqueName).fst
 
 def iteOpaqueName :=
@@ -349,16 +350,17 @@ procedure P<a> (x : a, b : bool) {
 #end
 
 /--
-info:
-Obligation: refl
-Property: assert
-Result: ✅ pass
+error: MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
+declared in a procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Core.verify iteOpaqueName (options := .quiet)
 
-/-- info: "[$__opaque_P_a_1]" -/
-#guard_msgs in
+/--
+info: "MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
+declared in a procedure body are not supported"
+-/
+#guard_msgs (whitespace := lax) in
 #eval typeCheckAfterPipeline (Core.getProgram iteOpaqueName).fst
 
 /-! The same holds for a type a procedure body declares with the name of the
@@ -377,8 +379,11 @@ procedure Q () {
 };
 #end
 
-/-- info: "[MyList, $__free_nil_refl_0_1]" -/
-#guard_msgs in
+/--
+info: "MonomorphizeFunctions: procedure 'Q' declares the type '$__free_nil_refl_0' in its body;
+types declared in a procedure body are not supported"
+-/
+#guard_msgs (whitespace := lax) in
 #eval typeCheckAfterPipeline (Core.getProgram bodyFreeName).fst
 
 /-! A type declared twice is rejected, whatever kinds the two declarations

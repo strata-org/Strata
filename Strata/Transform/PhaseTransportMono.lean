@@ -186,8 +186,11 @@ theorem monomorphizeFunctions_keeps_bracketPre :
   change (Transform.recordIdentPrefixes [NameMangling.monoPrefix] prog
     (monomorphizeFunctions prog)).run s = _ at h
   obtain ⟨out₀, h₀, hout⟩ := recordIdentPrefixes_run h
-  have hpost : Post (monomorphizeFunctions prog) fun r => EveryProc BracketPre r.2 :=
-    .bind (fun _ _ _ hm => run_procs hm hP) fun _ hp => .pure hp
+  have hpost : Post (monomorphizeFunctions prog) fun r => EveryProc BracketPre r.2 := by
+    unfold monomorphizeFunctions
+    split
+    · exact .throw
+    · exact .bind (fun _ _ _ hm => run_procs hm hP) fun _ hp => .pure hp
   intro q md hq
   rw [hout] at hq
   exact hpost _ _ _ h₀ q md hq

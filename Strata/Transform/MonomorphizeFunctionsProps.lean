@@ -998,13 +998,21 @@ theorem mem_copiesBySlotOf {p : Program}
         exact ⟨f, hfs, by simpa using hpoly, y, mem_blockCopiesAt hy, rfl⟩
   | _ => exact hacc
 
-/-- The functions `updateFactory` keeps from the factory, with operators renamed. -/
+/-- What `updateFactory` keeps of a function `lf` of the factory: `lf` with its operators renamed
+    by `g` when it is not indexed for monomorphization (it is monomorphic, or a trigger
+    meta-operator, which `collectPolymorphicFuncDeclsFromFactory` leaves out of
+    `polyFactoryNames`), and `lf` unchanged otherwise, whether or not the program uses it. -/
+@[expose] public def keptFn (P : PolymorphicFuncDecls)
+    (g : CoreIdent → Option LMonoTy → CoreIdent) (lf : LFunc CoreLParams) : LFunc CoreLParams :=
+  if lf.typeArgs.isEmpty ∨ !P.polyFactoryNames.contains lf.name.name then
+    { lf with toFunc := renFn g lf.toFunc }
+  else lf
+
+/-- The functions `updateFactory` keeps from the factory: all of them, in order, each as
+    `keptFn` gives it. -/
 public def keptOf (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams)
     (g : CoreIdent → Option LMonoTy → CoreIdent) : List (LFunc CoreLParams) :=
-  (F.toArray.toList.foldl (fun (acc : Array (LFunc CoreLParams)) lfunc =>
-    if lfunc.typeArgs.isEmpty ∨ !P.polyFactoryNames.contains lfunc.name.name then
-      acc.push { lfunc with toFunc := renFn g lfunc.toFunc }
-    else acc) #[]).toList
+  F.toArray.toList.map (keptFn P g)
 
 /-- The copies `updateFactory` adds to the factory, with operators renamed, each marked as a
     copy of the function it specializes. -/
@@ -1024,9 +1032,7 @@ theorem updateFactory_run (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLPa
   unfold updateFactory
   simp only [StateT.run, bind, StateT.bind, pure, StateT.pure]
   rw [forIn_array_eq (fun (acc : Array (LFunc CoreLParams)) lfunc =>
-    if lfunc.typeArgs.isEmpty ∨ !P.polyFactoryNames.contains lfunc.name.name then
-      acc.push { lfunc with toFunc := renFn (monoRen P F) lfunc.toFunc }
-    else acc)]
+    acc.push (keptFn P (monoRen P F) lfunc))]
   · dsimp only
     rw [forIn_array_eq (fun (acc : Array (LFunc CoreLParams)) (x : FuncSpecialization × Function) =>
       acc.push { toFunc := markCopyOf x.1.name (renFn (monoRen P F) x.2),
@@ -1042,6 +1048,7 @@ theorem updateFactory_run (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLPa
       simp only [StateT.run] at hc
       exact ⟨c', by simp only [StateT.run, StateT.bind, hc]; rfl⟩
   · intro lf _ b s
+    unfold keptFn
     split
     · obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F lf.toFunc s
       simp only [StateT.run] at hc
@@ -1457,35 +1464,17 @@ private theorem mem_specsByFnOf {specs : Array (FuncSpecialization × Function)}
       · exact hm z hz
     · exact hm z hz
 
-/-- A function `updateFactory` keeps is a function of the original factory with operators
-    renamed. -/
+/-- A function `updateFactory` keeps is a function of the original factory, with operators
+    renamed or unchanged. -/
 private theorem mem_keptOf {P : PolymorphicFuncDecls} {F : Lambda.Factory CoreLParams}
     {g : CoreIdent → Option LMonoTy → CoreIdent} {f : LFunc CoreLParams} (h : f ∈ keptOf P F g) :
-    ∃ lf ∈ F.toArray, f = { lf with toFunc := renFn g lf.toFunc } := by
-  unfold keptOf at h
-  rw [Array.mem_toList_iff] at h
-  suffices hs : ∀ (l : List (LFunc CoreLParams)) (acc : Array (LFunc CoreLParams)),
-      (∀ y ∈ acc, ∃ lf ∈ F.toArray, y = { lf with toFunc := renFn g lf.toFunc }) →
-      (∀ y ∈ l, y ∈ F.toArray) →
-      f ∈ l.foldl (fun (acc : Array (LFunc CoreLParams)) lfunc =>
-        if lfunc.typeArgs.isEmpty ∨ !P.polyFactoryNames.contains lfunc.name.name then
-          acc.push { lfunc with toFunc := renFn g lfunc.toFunc }
-        else acc) acc →
-      ∃ lf ∈ F.toArray, f = { lf with toFunc := renFn g lf.toFunc } by
-    exact hs _ #[] (fun y hy => by simp at hy) (fun y hy => Array.mem_toList_iff.mp hy) h
-  intro l
-  induction l with
-  | nil => intro acc hacc _ h; exact hacc f h
-  | cons y l ih =>
-    intro acc hacc hl h
-    refine ih _ ?_ (fun z hz => hl z (List.mem_cons_of_mem _ hz)) h
-    intro z hz
-    dsimp only at hz
-    split at hz
-    · rcases Array.mem_push.mp hz with hz | rfl
-      · exact hacc z hz
-      · exact ⟨y, hl y List.mem_cons_self, rfl⟩
-    · exact hacc z hz
+    ∃ lf ∈ F.toArray, f = { lf with toFunc := renFn g lf.toFunc } ∨ f = lf := by
+  obtain ⟨lf, hlf, rfl⟩ := List.mem_map.mp h
+  refine ⟨lf, Array.mem_toList_iff.mp hlf, ?_⟩
+  unfold keptFn
+  split
+  · exact .inl rfl
+  · exact .inr rfl
 
 end Sources
 
@@ -1833,15 +1822,18 @@ private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Progra
   have hb' := Lambda.Factory.ofArray_mem (Array.mem_toList_iff.mp hb)
   rw [List.mem_toArray, List.mem_append] at hb'
   rcases hb' with hk | hc
-  · obtain ⟨lf, hlf, rfl⟩ := mem_keptOf hk
+  · obtain ⟨lf, hlf, hf'⟩ := mem_keptOf hk
     have hlf' : lf ∈ contributed s.factory (p.decls.take i) :=
       List.mem_append_left _ (Array.mem_toList_iff.mpr hlf)
-    have hnc := hpre.noConstr.1 lf hlf
-    have hncT : ¬ lf.isConstr = true := by simp [hnc]
-    refine ⟨lf, Array.mem_toList_iff.mpr hlf, fnInstance_renFn hg lf (hun lf hlf'),
-      fun hc => ?_, fun hc => absurd hc hncT⟩
-    simp only [renFn] at hc
-    rw [hnc] at hc; cases hc
+    rcases hf' with hf' | hf' <;> subst f'
+    · have hnc := hpre.noConstr.1 lf hlf
+      have hncT : ¬ lf.isConstr = true := by simp [hnc]
+      refine ⟨lf, Array.mem_toList_iff.mpr hlf, fnInstance_renFn hg lf (hun lf hlf'),
+        fun hc => ?_, fun hc => absurd hc hncT⟩
+      simp only [renFn] at hc
+      rw [hnc] at hc; cases hc
+    · exact ⟨lf, Array.mem_toList_iff.mpr hlf, fnInstance_self lf (hun lf hlf'),
+        fun _ => rfl, fun _ => rfl⟩
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hc
     obtain ⟨hsrc, hcopy⟩ := hinv.2 x (Array.mem_toList_iff.mp hx)
     obtain ⟨lf, hlf, hname, hx2⟩ := copy_factory hsrc hcopy
@@ -2062,6 +2054,10 @@ theorem passMono_runs {s s' : Transform.CoreTransformState} {p p' : Program}
   have hb := hb₀
   clear hb₀
   unfold monomorphizeFunctions at hb
+  split at hb
+  · simp only [throw, throwThe, MonadExceptOf.throw, ExceptT.run, bind, ExceptT.bind, ExceptT.mk,
+      ExceptT.bindCont, StateT.bind, pure, ExceptT.pure, StateT.pure] at hb
+    exact absurd (congrArg Prod.fst hb) (by simp)
   simp only [ExceptT.run, StateT.run, bind, ExceptT.bind, ExceptT.mk, ExceptT.bindCont,
     StateT.bind, pure, ExceptT.pure] at hb ⊢
   generalize (MonomorphizeFunctions.run p) s = r at hb ⊢

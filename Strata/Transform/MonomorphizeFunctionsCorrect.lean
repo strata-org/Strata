@@ -11,11 +11,11 @@ import all Strata.Transform.MonomorphizeFunctionsProps
 /-! # `MonomorphizeFunctions` reflects lemma entries
 
 `MonomorphizeFunctions` renames every reference to a polymorphic function `f` at a ground
-instantiation `τs` to `$__mono#f#τs`, adds a copy of `f` at `τs` under that name, and drops
-the polymorphic originals. A model of the old runtime factory gives a model of the new one
-that reads every renamed operator `$__mono#f#…` as `f` (`demangleName`): the copy of `f` at
-`τs` is `f`'s definition at that instance, so it is consistent with `f`'s interpretation at
-the instance's sort.
+instantiation `τs` to `$__mono#f#τs`, adds a copy of `f` at `τs` under that name, drops the
+polymorphic functions the program declares and keeps those of the factory. A model of the old
+runtime factory gives a model of the new one that reads every renamed operator `$__mono#f#…`
+as `f` (`demangleName`): the copy of `f` at `τs` is `f`'s definition at that instance, so it
+is consistent with `f`'s interpretation at the instance's sort.
 
 ## Key results
 

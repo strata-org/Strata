@@ -926,29 +926,30 @@ def isCoreTriggerListExpr (tr : LExpr CoreLParams.mono) : Bool :=
   | _ => false
 
 /-- The function of `factory` that implements the built-in collection operator `base` at type
-    instantiation `tys`: `base` itself, or, once functions are monomorphized, its specialized
-    copy. Fails if neither is in the factory: the literal's operator has no copy at `tys`. -/
+    instantiation `tys`: its specialized copy at `tys` once functions are monomorphized, and
+    `base` itself when the factory has no such copy. Monomorphization keeps `base` in the
+    factory, so the copy is looked for first. Fails if neither is in the factory. -/
 def collectionOpIdent (factory : @Lambda.Factory CoreLParams) (base : String)
     (tys : List LMonoTy) : Except Format CoreIdent :=
-  if (factory[base]?).isSome then .ok ⟨base, ()⟩
-  else
-    -- The mark (`FuncAttr.monoCopyOf`) decides that a function is `base`'s copy; it does not
-    -- record the instantiation, so the copy at `tys` is picked out by the name monomorphization
-    -- built for it (`copyName`), under the prefix it chose. No name is decoded here.
-    let isCopy (f : Lambda.LFunc CoreLParams) :=
-      Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr == some base
-    let plain := Core.NameMangling.copyName Core.NameMangling.monoPrefix base tys
-    -- Under a padded prefix: the marked copy whose name is the copy's name at `tys` under
-    -- its own prefix.
-    let scan (_ : Unit) : Except Format CoreIdent :=
-      let atTys (n : String) := (Core.NameMangling.copyPrefixOf? n).any fun pfx =>
-        n == Core.NameMangling.copyName pfx base tys
-      match factory.toArray.find? fun f => isCopy f && atTys f.name.name with
-      | some f => .ok f.name
-      | none => .error f!"collection literal: the factory has no copy of {base} marked at {tys}"
-    match factory[plain]? with
-    | some f => if isCopy f then .ok f.name else scan ()
-    | none => scan ()
+  -- The mark (`FuncAttr.monoCopyOf`) decides that a function is `base`'s copy; it does not
+  -- record the instantiation, so the copy at `tys` is picked out by the name monomorphization
+  -- built for it (`copyName`), under the prefix it chose. No name is decoded here.
+  let isCopy (f : Lambda.LFunc CoreLParams) :=
+    Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr == some base
+  let plain := Core.NameMangling.copyName Core.NameMangling.monoPrefix base tys
+  -- Under a padded prefix: the marked copy whose name is the copy's name at `tys` under
+  -- its own prefix; failing that, `base` itself.
+  let scan (_ : Unit) : Except Format CoreIdent :=
+    let atTys (n : String) := (Core.NameMangling.copyPrefixOf? n).any fun pfx =>
+      n == Core.NameMangling.copyName pfx base tys
+    match factory.toArray.find? fun f => isCopy f && atTys f.name.name with
+    | some f => .ok f.name
+    | none =>
+      if (factory[base]?).isSome then .ok ⟨base, ()⟩
+      else .error f!"collection literal: the factory has no copy of {base} marked at {tys}"
+  match factory[plain]? with
+  | some f => if isCopy f then .ok f.name else scan ()
+  | none => scan ()
 
 /-- Apply the function value `f` (an SMT array) to `args`, one `select` each. -/
 def selectAll (f : Term) (args : List Term) : Term :=
@@ -1034,12 +1035,20 @@ def litToSMTTerm (factory : @Lambda.Factory CoreLParams) (c : LConst) (ctx : SMT
     let (mk, mty, ctx, pending) ←
       toSMTOp factory (← collectionOpIdent factory "mapConst" [kt, vt])
         (.arrow vt (mapTy kt vt)) ctx pending
-    litEntriesToSMTTerm factory kt vt (mk [dT] mty) xs ctx pending
+    -- The `update` operator depends only on the literal's types: resolve it once, and only
+    -- when there is an entry.
+    if xs.isEmpty then .ok (mk [dT] mty, ctx, pending) else
+    litEntriesToSMTTerm factory kt vt (collectionOpIdent factory "update" [kt, vt]) (mk [dT] mty)
+      xs ctx pending
   | .sequenceConst a ⟨xs⟩ => do
     let et := a.toMonoTy
     let (mk, sty, ctx, pending) ←
       toSMTOp factory (← collectionOpIdent factory "Sequence.empty" [et]) (seqTy et) ctx pending
-    litElemsToSMTTerm factory et (mk [] sty) xs ctx pending
+    -- The `Sequence.build` operator depends only on the literal's types: resolve it once, and
+    -- only when there is an element.
+    if xs.isEmpty then .ok (mk [] sty, ctx, pending) else
+    litElemsToSMTTerm factory et (collectionOpIdent factory "Sequence.build" [et]) (mk [] sty) xs
+      ctx pending
   | .dataConst n as s ⟨xs⟩ => do
     let (argTs, ctx, pending) ← litArgsToSMTTerms factory xs ctx pending
     let (mk, rty, ctx, pending) ←
@@ -1054,30 +1063,34 @@ def litArgsToSMTTerms (factory : @Lambda.Factory CoreLParams) :
     let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
     let (restTs, ctx, pending) ← litArgsToSMTTerms factory rest ctx pending
     .ok (xT :: restTs, ctx, pending)
-/-- Encode `base` updated with map entries, the first one outermost. -/
-def litEntriesToSMTTerm (factory : @Lambda.Factory CoreLParams) (kt vt : LMonoTy) (base : Term) :
+/-- Encode `base` updated with map entries, the first one outermost, with the `update`
+    operator `upd` (`collectionOpIdent`), which fails only if an entry needs it. -/
+def litEntriesToSMTTerm (factory : @Lambda.Factory CoreLParams) (kt vt : LMonoTy)
+    (upd : Except Format CoreIdent) (base : Term) :
     List (LConst × LConst) → SMT.Context → SMT.PendingFnQueue →
     Except Format (Term × SMT.Context × SMT.PendingFnQueue)
   | [], ctx, pending => .ok (base, ctx, pending)
   | (key, x) :: rest, ctx, pending => do
-    let (restT, ctx, pending) ← litEntriesToSMTTerm factory kt vt base rest ctx pending
+    let (restT, ctx, pending) ← litEntriesToSMTTerm factory kt vt upd base rest ctx pending
     let (keyT, ctx, pending) ← litToSMTTerm factory key ctx pending
     let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
-    let (upd, uty, ctx, pending) ←
-      toSMTOp factory (← collectionOpIdent factory "update" [kt, vt])
+    let (updT, uty, ctx, pending) ←
+      toSMTOp factory (← upd)
         (.arrow (mapTy kt vt) (.arrow kt (.arrow vt (mapTy kt vt)))) ctx pending
-    .ok (upd [restT, keyT, xT] uty, ctx, pending)
-/-- Encode `acc` with sequence elements appended in order. -/
-def litElemsToSMTTerm (factory : @Lambda.Factory CoreLParams) (et : LMonoTy) (acc : Term) :
+    .ok (updT [restT, keyT, xT] uty, ctx, pending)
+/-- Encode `acc` with sequence elements appended in order, with the `Sequence.build` operator
+    `bld` (`collectionOpIdent`), which fails only if an element needs it. -/
+def litElemsToSMTTerm (factory : @Lambda.Factory CoreLParams) (et : LMonoTy)
+    (bld : Except Format CoreIdent) (acc : Term) :
     List LConst → SMT.Context → SMT.PendingFnQueue →
     Except Format (Term × SMT.Context × SMT.PendingFnQueue)
   | [], ctx, pending => .ok (acc, ctx, pending)
   | x :: rest, ctx, pending => do
     let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
-    let (bld, bty, ctx, pending) ←
-      toSMTOp factory (← collectionOpIdent factory "Sequence.build" [et])
+    let (bldT, bty, ctx, pending) ←
+      toSMTOp factory (← bld)
         (.arrow (seqTy et) (.arrow et (seqTy et))) ctx pending
-    litElemsToSMTTerm factory et (bld [acc, xT] bty) rest ctx pending
+    litElemsToSMTTerm factory et bld (bldT [acc, xT] bty) rest ctx pending
 end
 
 mutual

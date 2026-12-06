@@ -38,12 +38,10 @@ info: #[]
 info: [Strata.Core] Type checking succeeded.
 
 ---
-info:
-Obligation: trans
-Property: assert
-Result: ✅ pass
+error: MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
+procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Core.verify typeDeclStmt1
 
 /-- Type scoping - same type name in different procedures -/
@@ -94,12 +92,10 @@ info: #[]
 info: [Strata.Core] Type checking succeeded.
 
 ---
-info:
-Obligation: reflexive
-Property: assert
-Result: ✅ pass
+error: MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
+procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Core.verify typeDeclStmt3
 
 /-- Parameterized type declaration -/
@@ -126,12 +122,10 @@ info: #[]
 info: [Strata.Core] Type checking succeeded.
 
 ---
-info:
-Obligation: neq
-Property: assert
-Result: ✅ pass
+error: MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
+procedure body are not supported
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval Core.verify typeDeclStmt4
 
 -- A top-level type cannot be shadowed by a statement-level one

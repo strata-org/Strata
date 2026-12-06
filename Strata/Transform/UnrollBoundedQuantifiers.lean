@@ -118,8 +118,10 @@ end
 
 /-- The value facts the factory's axioms state, such as the `length(empty()) == 0`
     that `Sequence.empty` carries. Monomorphization has already instantiated these
-    axioms at their concrete types, so their subjects are the terms a program's own
-    occurrences compare equal to. -/
+    axioms at their concrete types in the copies it adds, so their subjects are the terms a
+    program's own occurrences compare equal to. The axioms of the polymorphic originals it
+    keeps hold at every instance, and match a program term only when a later pass writes the
+    built-in itself. -/
 def factoryIntFactEnv (F : @Lambda.Factory CoreLParams) : IntFactEnv :=
   F.toArray.toList.flatMap (fun f => f.axioms.filterMap intFactOf?)
 

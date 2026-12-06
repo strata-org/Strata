@@ -25,7 +25,8 @@ open Core.TestUtil (translateWithMetaData)
 
 `MonomorphizeFunctions` duplicates each polymorphic top-level function once per
 distinct ground type-instantiation it is used at (`$__mono#…` copies), rewrites
-references, and drops the polymorphic originals (an unused one vanishes).
+references, drops the polymorphic functions the program declares (an unused one vanishes)
+and keeps the factory's.
 
 It runs just after `typeCheckPhase`, because a function call site only reveals
 its instantiation through the type annotation the type checker attaches to the
@@ -108,24 +109,29 @@ private def allFuncsMonomorphic
       | .recFuncBlock fs _ => fs.all (·.typeArgs.isEmpty)
       | _ => true
 
-/-- No Factory entry retains type parameters after the pass, except for known
-    SMT-trigger meta-operators (`TriggerGroup.addTrigger`, …) which the CST
-    converter matches by name and are intentionally left polymorphic.  Returns
-    `false` if the transformation failed (see `allFuncsMonomorphic`). -/
-private def factoryIsMonomorphic
+/-- Every Factory entry with type parameters after the pass is one of `Core.Factory`, the
+    factory the pass starts from, kept with its type parameters: the pass adds only
+    monomorphic copies. Returns `false` if the transformation failed (see
+    `allFuncsMonomorphic`). -/
+private def factoryAddsOnlyMonomorphic
     (r : Except Message (Core.Program × Lambda.Factory Core.CoreLParams)) : Bool :=
   match r with
   | .error _ => false
   | .ok (_, f) =>
     f.toArray.all fun lfunc =>
-      lfunc.typeArgs.isEmpty || isTriggerMetaOp lfunc.name.name
-where
-  isTriggerMetaOp : String → Bool
-    | "TriggerGroup.addTrigger" => true
-    | "TriggerGroup.empty" => true
-    | "Triggers.addGroup" => true
-    | "Triggers.empty" => true
-    | _ => false
+      lfunc.typeArgs.isEmpty ||
+        (Core.Factory[lfunc.name.name]?).any (·.typeArgs == lfunc.typeArgs)
+
+/-- The Factory after the pass still holds every function of `Core.Factory` under its name,
+    unchanged, so a later pass can still write any built-in. Returns `false` if the
+    transformation failed. -/
+private def factoryKeepsCore
+    (r : Except Message (Core.Program × Lambda.Factory Core.CoreLParams)) : Bool :=
+  match r with
+  | .error _ => false
+  | .ok (_, f) =>
+    Core.Factory.toArray.all fun lfunc =>
+      (f[lfunc.name.name]?).any fun g => decide (g.toFunc = lfunc.toFunc)
 
 /-- Count the top-level function declarations (single + block members).
     Returns `0` if the transformation failed; a `monoSucceeds`/`fmtMonoFns`
@@ -142,8 +148,8 @@ private def funcCount
       | _ => n
 
 /-- The monomorphized program type-checks against the *transformed* factory
-    (the factory `MonomorphizeFunctions` produced, which drops the polymorphic
-    Factory originals and adds the specialized copies).  Returns `false` if the
+    (the factory `MonomorphizeFunctions` produced, which keeps the Factory's functions and
+    adds the specialized copies).  Returns `false` if the
     transformation failed (see `allFuncsMonomorphic`). -/
 private def typeChecks (t : StrataDDM.Program) : Bool :=
   match monoFns t with
@@ -191,7 +197,8 @@ spec {
 #eval fmtMonoFns idPgm
 
 #guard allFuncsMonomorphic (monoFns idPgm)
-#guard factoryIsMonomorphic (monoFns idPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns idPgm)
+#guard factoryKeepsCore (monoFns idPgm)
 #guard typeChecks idPgm
 
 ---------------------------------------------------------------------
@@ -232,7 +239,7 @@ spec {
 #eval fmtMonoFns idTwoPgm
 
 #guard allFuncsMonomorphic (monoFns idTwoPgm)
-#guard factoryIsMonomorphic (monoFns idTwoPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns idTwoPgm)
 #guard typeChecks idTwoPgm
 
 ---------------------------------------------------------------------
@@ -265,7 +272,7 @@ spec {
 #eval fmtMonoFns unusedPgm
 
 #guard allFuncsMonomorphic (monoFns unusedPgm)
-#guard factoryIsMonomorphic (monoFns unusedPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns unusedPgm)
 #guard funcCount (monoFns unusedPgm) == 0
 #guard typeChecks unusedPgm
 
@@ -306,7 +313,7 @@ spec {
 #eval fmtMonoFns monoOnlyPgm
 
 #guard allFuncsMonomorphic (monoFns monoOnlyPgm)
-#guard factoryIsMonomorphic (monoFns monoOnlyPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns monoOnlyPgm)
 #guard funcCount (monoFns monoOnlyPgm) == 1
 #guard typeChecks monoOnlyPgm
 
@@ -347,7 +354,7 @@ spec {
 #eval fmtMonoFns transitivePgm
 
 #guard allFuncsMonomorphic (monoFns transitivePgm)
-#guard factoryIsMonomorphic (monoFns transitivePgm)
+#guard factoryAddsOnlyMonomorphic (monoFns transitivePgm)
 #guard typeChecks transitivePgm
 
 ---------------------------------------------------------------------
@@ -428,7 +435,7 @@ spec {
 #eval fmtMonoFns recUsedPgm
 
 #guard allFuncsMonomorphic (monoFns recUsedPgm)
-#guard factoryIsMonomorphic (monoFns recUsedPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns recUsedPgm)
 #guard typeChecks recUsedPgm
 
 ---------------------------------------------------------------------
@@ -487,7 +494,7 @@ spec {
 #eval fmtMonoFns transitiveMultiInstPgm
 
 #guard allFuncsMonomorphic (monoFns transitiveMultiInstPgm)
-#guard factoryIsMonomorphic (monoFns transitiveMultiInstPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns transitiveMultiInstPgm)
 #guard typeChecks transitiveMultiInstPgm
 
 ---------------------------------------------------------------------
@@ -548,7 +555,7 @@ spec {
 #eval fmtMonoFns mutualRecUsedPgm
 
 #guard allFuncsMonomorphic (monoFns mutualRecUsedPgm)
-#guard factoryIsMonomorphic (monoFns mutualRecUsedPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns mutualRecUsedPgm)
 #guard typeChecks mutualRecUsedPgm
 
 ---------------------------------------------------------------------
@@ -618,7 +625,7 @@ spec {
 #eval fmtMonoFns unrelatedTypeArgsPgm
 
 #guard allFuncsMonomorphic (monoFns unrelatedTypeArgsPgm)
-#guard factoryIsMonomorphic (monoFns unrelatedTypeArgsPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns unrelatedTypeArgsPgm)
 #guard typeChecks unrelatedTypeArgsPgm
 
 ---------------------------------------------------------------------
@@ -689,7 +696,7 @@ spec {
 #eval fmtMonoFns mutualDiffTypeArgsPgm
 
 #guard allFuncsMonomorphic (monoFns mutualDiffTypeArgsPgm)
-#guard factoryIsMonomorphic (monoFns mutualDiffTypeArgsPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns mutualDiffTypeArgsPgm)
 #guard typeChecks mutualDiffTypeArgsPgm
 
 ---------------------------------------------------------------------
@@ -755,7 +762,7 @@ spec {
 #eval fmtMonoFns mutualDiffAritiesPgm
 
 #guard allFuncsMonomorphic (monoFns mutualDiffAritiesPgm)
-#guard factoryIsMonomorphic (monoFns mutualDiffAritiesPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns mutualDiffAritiesPgm)
 #guard typeChecks mutualDiffAritiesPgm
 
 ---------------------------------------------------------------------
@@ -795,9 +802,10 @@ private def monoFnsCappedMsg (t : StrataDDM.Program) (cap : Nat) : String :=
   monoProgramCappedMsg (translateWithMetaData t) cap
 
 /--
-info: "MonomorphizeFunctions: polymorphic recursion is not supported: f<a> needs f<(MyList a)>, which needs f<(MyList (MyList a))>, which needs f<(MyList (MyList (MyList a)))>, ..."
+info: "MonomorphizeFunctions: polymorphic recursion is not supported: f<a> needs f<(MyList a)>,
+which needs f<(MyList (MyList a))>, which needs f<(MyList (MyList (MyList a)))>, ..."
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval monoFnsCappedMsg refiningRecPgm 10
 
 /-- A self-call at a type that grows once and then repeats: from `f<int>` the pass reaches
@@ -858,9 +866,10 @@ spec {
 running to its specialization cap. -/
 
 /--
-info: error: MonomorphizeFunctions: polymorphic recursion is not supported: f<a> needs f<(MyList a)>, which needs f<(MyList (MyList a))>, which needs f<(MyList (MyList (MyList a)))>, ...
+info: error: MonomorphizeFunctions: polymorphic recursion is not supported: f<a> needs f<(MyList
+a)>, which needs f<(MyList (MyList a))>, which needs f<(MyList (MyList (MyList a)))>, ...
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval show IO Unit from do
   match ← (Core.verifyProgram (translateWithMetaData refiningRecDecreasesPgm)
       quietOpts).toBaseIO with
@@ -894,9 +903,10 @@ spec {
 #end
 
 /--
-info: "MonomorphizeFunctions: polymorphic recursion is not supported: g<a> needs h<(MyList a)>, which needs g<(MyList a)>, which needs h<(MyList (MyList a))>, ..."
+info: "MonomorphizeFunctions: polymorphic recursion is not supported: g<a> needs h<(MyList a)>,
+which needs g<(MyList a)>, which needs h<(MyList (MyList a))>, ..."
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval monoFnsCappedMsg mutualGrowingRecPgm 10
 
 /-- The same function, never called: monomorphization leaves it alone and drops it. -/
@@ -991,9 +1001,10 @@ private def growingSelfCall : Core.Program :=
 #eval Core.TestUtil.coreVerdict growingSelfCall
 
 /--
-info: "MonomorphizeFunctions: polymorphic recursion is not supported: f<a> needs f<(arrow int a)>, which needs f<(arrow int (arrow int a))>, which needs f<(arrow int (arrow int (arrow int a)))>, ..."
+info: "MonomorphizeFunctions: polymorphic recursion is not supported: f<a> needs f<(arrow int a)>,
+which needs f<(arrow int (arrow int a))>, which needs f<(arrow int (arrow int (arrow int a)))>, ..."
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval monoProgramCappedMsg growingSelfCall 10
 
 /-- info: ACCEPTED -/
@@ -1031,9 +1042,10 @@ info: "OK"
 -- `idTwoPgm` needs two specializations of `id`, so a cap of `1` fails. The pass gives
 -- the same message whenever the cap is exceeded, though this program has no recursion.
 /--
-info: "MonomorphizeFunctions: too many specializations (non-uniform polymorphic recursion is not supported)"
+info: "MonomorphizeFunctions: too many specializations (non-uniform polymorphic recursion is not
+supported)"
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval monoFnsCappedMsg idTwoPgm 1
 
 -- The same program succeeds with a cap of `2`.
@@ -1080,7 +1092,7 @@ spec {
 #end
 
 #guard allFuncsMonomorphic (monoFnsFullPipeline fullPipelinePgm)
-#guard factoryIsMonomorphic (monoFnsFullPipeline fullPipelinePgm)
+#guard factoryAddsOnlyMonomorphic (monoFnsFullPipeline fullPipelinePgm)
 #guard monoFullSucceeds fullPipelinePgm
 
 -- End-to-end through the real pipeline: the specialized `len` verifies, its
@@ -1143,7 +1155,7 @@ spec {
 #end
 
 #guard allFuncsMonomorphic (monoFnsFullPipeline polyPrecondPgm)
-#guard factoryIsMonomorphic (monoFnsFullPipeline polyPrecondPgm)
+#guard factoryAddsOnlyMonomorphic (monoFnsFullPipeline polyPrecondPgm)
 
 /--
 info: program Core;
@@ -1193,7 +1205,7 @@ spec {
 #end
 
 #guard allFuncsMonomorphic (monoFns mapGetPgm)
-#guard factoryIsMonomorphic (monoFns mapGetPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns mapGetPgm)
 
 /--
 info: program Core;
@@ -1266,7 +1278,12 @@ spec {
 #eval fmtMonoFns mapConstPgm
 
 #guard allFuncsMonomorphic (monoFns mapConstPgm)
-#guard factoryIsMonomorphic (monoFns mapConstPgm)
+#guard factoryAddsOnlyMonomorphic (monoFns mapConstPgm)
+-- `mapConst` and `select` are specialized, and the factory keeps their polymorphic originals.
+#guard factoryKeepsCore (monoFns mapConstPgm)
+#guard match monoFns mapConstPgm with
+  | .ok (_, f) => (f["$__mono#mapConst#int#bool"]?).isSome && (f["mapConst"]?).isSome
+  | .error _ => false
 #guard typeChecks mapConstPgm
 
 /-! ### A call's instantiation does not depend on type variable names
@@ -1741,6 +1758,30 @@ info: phase #3 `monomorphizeFunctions` requires `noPolymorphicLemmas` but preced
         Core.passGenOpaqueTypeParams] with
     | .ok _ => IO.println "accepted"
     | .error e => IO.println e
+
+/-! The pipeline phase refuses a program in which a procedure body declares a type: the copies
+of functions go at the program level, where such a type is not in scope. -/
+
+private def bodyTypePgm :=
+#strata
+program Core;
+procedure P() {
+  type T;
+  var x : T;
+};
+#end
+
+/--
+info: "MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
+procedure body are not supported"
+-/
+#guard_msgs (whitespace := lax) in
+#eval match Core.typeCheck quietOpts (translateWithMetaData bodyTypePgm) with
+  | .error e => toString e.message
+  | .ok tc =>
+    match Core.Transform.run tc Core.monomorphizeFunctions with
+    | .ok _ => "OK"
+    | .error m => toString m
 
 end MonomorphizeFunctionsTests
 
