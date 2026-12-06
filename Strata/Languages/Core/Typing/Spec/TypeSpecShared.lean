@@ -66,6 +66,11 @@ def TypeScopes.addCFGInits (vt : TypeScopes) (g : DetCFG) : TypeScopes :=
 @[expose] def TypeScopes.instVarTyping (S : Subst) (ts : TypeScopes) : VarTyping Expression :=
   fun x => (ts.find? x).map (mapLTyTys (LMonoTy.subst S))
 
+/-- The variable scopes `ts` with the type substitution `S` applied to every declared type: the
+    scopes whose lookups are `ts.instVarTyping S`. -/
+@[expose] def TypeScopes.substTys (S : Subst) (ts : TypeScopes) : TypeScopes :=
+  ts.mapValues (mapLTyTys (LMonoTy.subst S))
+
 /-- Every declaration of `ts` is also a declaration of `ts'`, at the same type. -/
 @[expose] def ScopeExtends (ts ts' : TypeScopes) : Prop :=
   ∀ x ty, ts.find? x = some ty → ts'.find? x = some ty

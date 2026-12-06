@@ -111,9 +111,11 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
     The run ends in a state `s'` with the same three properties, so that the results of
     consecutive phases compose, each phase starting from the factory the one before it left.
 
-    The statement keeps `C` and `ts` fixed, so it fits only phases that add local variables and
-    labels, such as loop elimination and the insertion of loop invariant checks; a phase that adds
-    a declaration, such as a generated function or datatype, needs a version with `C` extended.
+    The statement keeps `C` and `ts` fixed. It fits phases that add local variables and labels,
+    such as loop elimination and the insertion of loop invariant checks, and phases that add
+    declarations, which `ProgramWellTyped` types itself, extending the context declaration by
+    declaration, such as the opaque types of `GenOpaqueTypeParams`; a phase that adds functions
+    to the factory of the state needs a version with the functions of `C` extended.
     Unlike the `…From` statements (`PhaseOverapproximatesFrom`), whose condition is on the state
     and the program only, `Pre` also takes `C` and `ts`, which are not part of the state. -/
 @[expose] def PhasePreservesWellTypedWhen

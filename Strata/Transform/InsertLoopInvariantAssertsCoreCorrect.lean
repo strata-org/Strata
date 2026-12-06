@@ -62,8 +62,8 @@ of its inputs under `BlockRel []`.
 The phase that runs the pass, `Core.insertLoopInvariantAssertsPipelinePhase`, keeps programs well
 typed (`Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`):
 the checks are booleans in the scopes of their loop, and each measure snapshot is named apart from
-the variables in scope.  It carries the contract triple of a procedure with a call-free
-structured body back from its output
+the variables in scope.  It carries the contract triple of a procedure with a structured
+body, in a program without calls, back from its output
 (`Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple`, a
 `Specification.PhasePreservesContractTripleWhen`), to the input's at gate parameters reserving
 the prefix of the measure snapshots.
@@ -273,27 +273,28 @@ theorem insertLoopInvariantAssertsPipelinePhase_preservesWellTyped :
 
 /-- **The phase inserting loop invariant checks carries contract triples back from its output**
     (`Specification.PhasePreservesContractTripleWhen`): when the procedure named `f` has a
-    call-free structured body, the procedure named `f` in the output meeting its contract
-    (`Core.Logic.Hoare.Procedure.contractTriple`) at `base` gives the procedure named `f` in the
-    input meeting its own at `base` with `prefixesReserved` reserved, at every instance of its type
-    parameters, when no prefix of `base` is a prefix of the snapshot names' prefix
-    (`measurePrefix`) or starts with it. The input's contract is vacuous for a procedure whose
-    entry binds a name starting with `measurePrefix` (such as a formal `$__loop_measure_x`): no
-    entry environment of it satisfies the gate at `base.extend prefixesReserved`, and nothing
-    before this phase rejects such names. -/
+    structured body, in a program that makes no call (`ProgramFact.noCalls`), the procedure named
+    `f` in the output meeting its contract (`Core.Logic.Hoare.Procedure.contractTriple`) at `base`
+    gives the procedure named `f` in the input meeting its own at `base` with `prefixesReserved`
+    reserved, at every instance of its type parameters, when no prefix of `base` is a prefix of the
+    snapshot names' prefix (`measurePrefix`) or starts with it. The input's contract is vacuous for
+    a procedure whose entry binds a name starting with `measurePrefix` (such as a formal
+    `$__loop_measure_x`): no entry environment of it satisfies the gate at
+    `base.extend prefixesReserved`, and nothing before this phase rejects such names. -/
 theorem insertLoopInvariantAssertsPipelinePhase_preservesContractTriple (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
       ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList) :
     Specification.PhasePreservesContractTripleWhen (fun _ _ p f =>
-      ∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq ∧
-        Statements.noCalls ss = Bool.true)
+      (∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq) ∧
+        ProgramFact.noCalls.holds p)
       (base.extend prefixesReserved) base insertLoopInvariantAssertsPipelinePhase := by
-  intro C ts p s p' s' f hwf _ _ _ _ _ hpre hrun
+  intro C ts p s p' s' f hwf _ _ _ _ _ ⟨hpre, hncp⟩ hrun
   obtain ⟨c, taken, σ, q, hins, hg, hdecls⟩ := insertLoopInvariantAsserts_of_pipelinePhase hrun
   have hrel := (insertLoopInvariantAsserts_blockRel (hg ▸ hwf) hins).1
   rw [← hdecls] at hrel
   refine Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel hrel fun proc hf => ?_
-  obtain ⟨ss, opq, hb, hnc⟩ := hpre proc hf
+  obtain ⟨ss, opq, hb⟩ := hpre proc hf
+  have hnc := ProgramFact.noCalls_of_findProcByString? hncp hf hb
   refine ⟨ss, opq, hb, fun ss' hss =>
     ⟨fun hm => List.all_eq_true.2 fun ty hty => ?_,
       fun S _ _ _ hpin h => triple_procBlock_of_blockRel _ base hprefixes hss hnc S hpin h⟩⟩

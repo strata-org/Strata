@@ -78,6 +78,16 @@ theorem ListMap.values_map_snd {γ : Type _} (m : ListMap α β) (g : β → γ)
   | cons p t ih => simp only [List.map_cons, ListMap.values, ih]
 
 
+/-- Looking a key up after mapping the values maps the value found. -/
+theorem ListMap.find?_map_snd {α β γ : Type _} [DecidableEq α] (m : ListMap α β) (g : β → γ)
+    (x : α) : ListMap.find? (m.map fun q => (q.1, g q.2)) x = (ListMap.find? m x).map g := by
+  induction m with
+  | nil => rfl
+  | cons p t ih =>
+    obtain ⟨a, b⟩ := p
+    simp only [List.map_cons, ListMap.find?]
+    split <;> simp_all
+
 /-- Every value in a map has a key. -/
 theorem ListMap.mem_values {α β : Type _} (m : ListMap α β) (c : β)
     (hc : c ∈ ListMap.values m) : ∃ a : α, (a, c) ∈ ListMap.toList m := by

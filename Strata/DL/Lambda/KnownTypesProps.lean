@@ -425,6 +425,20 @@ theorem Subst.RangeKnown_mono (ks ks' : KnownTypes) (S : Subst)
     Subst.RangeKnown S ks' :=
   fun mty hmty => knownInstance_mono mty ks ks' hext (hS mty hmty)
 
+/-- A well-kinded monotype stays well kinded with a substitution applied whose range is
+    registered. -/
+theorem LContext.WellKindedTy.subst {T : LExprParams} {C : LContext T} {mty : LMonoTy}
+    (S : Subst) (hS : Subst.RangeKnown S C.knownTypes) (h : C.WellKindedTy mty) :
+    C.WellKindedTy (LMonoTy.subst S mty) :=
+  (LMonoTy.knownInstance_iff_wellKinded _ _).mp
+    (knownInstance_subst _ S mty hS ((LMonoTy.knownInstance_iff_wellKinded _ _).mpr h))
+
+/-- A well-kinded type stays well kinded with more known types. -/
+theorem LContext.WellKindedTy.mono {T : LExprParams} {C D : LContext T} {t : LMonoTy}
+    (hext : KnownTypesExtends C.knownTypes D.knownTypes) (h : C.WellKindedTy t) :
+    D.WellKindedTy t :=
+  fun ref n hmem => hext ref n (h ref n hmem)
+
 section RangeKnownEnv
 
 variable {IDMeta : Type} [DecidableEq IDMeta] [Hashable IDMeta]

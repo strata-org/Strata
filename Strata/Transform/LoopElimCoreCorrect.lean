@@ -81,7 +81,7 @@ The phase that runs the Core pass, `Core.loopElimPipelinePhase`, keeps programs 
 (`Core.LoopElim.loopElimPipelinePhase_preservesWellTyped`): its encodings check booleans and
 havoc declared variables, and number each loop apart from the loops around it, so that no block
 of the output is labeled like a block around it.  It carries the contract triple of a procedure
-with a call-free structured body back from its output
+with a structured body, in a program without calls, back from its output
 (`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple`, a
 `Specification.PhasePreservesContractTripleWhen`).
 
@@ -331,20 +331,22 @@ theorem loopElimPipelinePhase_preservesWellTyped :
 
 /-- **The loop-elimination phase carries contract triples back from its output**
     (`Specification.PhasePreservesContractTripleWhen`), at the same parameters: when a procedure
-    named `f` has a call-free structured body, the procedure named `f` in the output meeting its
-    contract (`Core.Logic.Hoare.Procedure.contractTriple`) gives the procedure named `f` in the
-    input meeting its own, at every instance of its type parameters. -/
+    named `f` has a structured body, in a program that makes no call (`ProgramFact.noCalls`), the
+    procedure named `f` in the output meeting its contract
+    (`Core.Logic.Hoare.Procedure.contractTriple`) gives the procedure named `f` in the input
+    meeting its own, at every instance of its type parameters. -/
 theorem loopElimPipelinePhase_preservesContractTriple (params : InitEnvWFParams) :
     Specification.PhasePreservesContractTripleWhen (fun _ _ p f =>
-      ∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq ∧
-        Statements.noCalls ss = Bool.true)
+      (∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq) ∧
+        ProgramFact.noCalls.holds p)
       params params loopElimPipelinePhase := by
-  intro C ts p s p' s' f hwf _ _ _ _ _ hpre hrun
+  intro C ts p s p' s' f hwf _ _ _ _ _ ⟨hpre, hncp⟩ hrun
   obtain ⟨c, taken, σ, q, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   have hrel := loopElim_blockRel (hg ▸ hwf) hle
   rw [← hdecls] at hrel
   refine Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel hrel fun proc hf => ?_
-  obtain ⟨ss, opq, hb, hnc⟩ := hpre proc hf
+  obtain ⟨ss, opq, hb⟩ := hpre proc hf
+  have hnc := ProgramFact.noCalls_of_findProcByString? hncp hf hb
   exact ⟨ss, opq, hb, fun ss' hss =>
     ⟨fun hm => List.all_eq_true.2 fun ty hty => List.all_eq_true.1 hm ty (hss.initTypes ty hty),
       fun S _ _ _ hpin h => triple_procBlock_of_blockRel _ params hss hnc S hpin h⟩⟩

@@ -918,6 +918,32 @@ theorem Procedure.bodyCollect_noExprs_eq_cmds {β : Type} (ft : LMonoTy → List
     exact hblk x
   | .abstract => rfl
 
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a procedure body. -/
+theorem Procedure.bodyCollect_flatMap {β γ : Type} (fe : Expression.Expr → List β)
+    (ft : LMonoTy → List β) (h : β → List γ) (body : Procedure.Body) :
+    bodyCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) body =
+      (bodyCollect fe ft body).flatMap h := by
+  match body with
+  | .structured ss _ => simp only [bodyCollect, stmtsCollect_flatMap]
+  | .cfg c _ =>
+    simp only [bodyCollect, List.flatMap_assoc, List.flatMap_append]
+    congr 1; funext x
+    have hc : (cmdCollect (fun e => (fe e).flatMap h) fun t => (ft t).flatMap h) =
+        fun c => (cmdCollect fe ft c).flatMap h := funext (cmdCollect_flatMap fe ft h)
+    rw [hc]
+    cases x.2.transfer <;> simp only [List.flatMap_nil]
+  | .abstract => rfl
+
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a procedure. -/
+theorem Procedure.procCollect_flatMap {β γ : Type} (fe : Expression.Expr → List β)
+    (ft : LMonoTy → List β) (h : β → List γ) (proc : Procedure) :
+    procCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) proc =
+      (procCollect fe ft proc).flatMap h := by
+  simp only [procCollect, Procedure.bodyCollect_flatMap, List.flatMap_append,
+    List.flatMap_assoc]
+
 /-- A list of types that are all monotypes converts to monotypes. -/
 private theorem mapM_toMonoType_of_mono :
     ∀ tys : List Expression.Ty, (∀ ty ∈ tys, ∃ m, ty = .forAll [] m) →
@@ -1107,6 +1133,23 @@ theorem Procedure.instantiateTypes_with_abstract {proc q : Procedure} {tys : Lis
         simp only [Bool.not_true, Bool.false_eq_true, ite_false, hms, Option.map_some]
         rfl
       · simp [h3] at h
+
+/-- A procedure without calls has a call-free structured body. -/
+theorem Procedure.noCalls_structured {proc : Procedure}
+    (h : proc.body.allStatements Statements.noCalls = true) :
+    ∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true := by
+  intro ss o hb
+  simpa [Imperative.Body.allStatements, Imperative.Body.statements, hb] using h
+
+/-- A procedure without calls has a CFG whose commands are all base commands. -/
+theorem Procedure.noCalls_cfg {proc : Procedure}
+    (h : proc.body.allStatements Statements.noCalls = true) :
+    ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c' := by
+  intro g o hb lb hlb c hc
+  have hall : Statements.noCalls (g.blocks.flatMap fun (_, blk) => blk.cmds.map .cmd) = true := by
+    simpa [Imperative.Body.allStatements, Imperative.Body.statements, hb] using h
+  exact exists_baseCmd_of_noCalls (noCalls_of_mem hall (List.mem_flatMap.mpr
+    ⟨lb, hlb, List.mem_map.mpr ⟨c, hc, rfl⟩⟩))
 
 section CallEntry
 

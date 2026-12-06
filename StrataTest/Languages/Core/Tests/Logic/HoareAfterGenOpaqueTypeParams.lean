@@ -267,6 +267,11 @@ private theorem idOut_contract :
     exact post_of_eq (T := idOpq) idOut_post hpre.2.1 hnew
       ((hother xId (by decide)).trans hx) (hwf _ _ hx)
 
+/-- No procedure of the program makes a call. -/
+private theorem keep_noCalls : Core.ProgramFact.noCalls.holds keepPgmAST := by
+  show Core.Program.allStatements Core.Statements.noCalls keepPgmAST = true
+  native_decide
+
 /-! ## Back to the procedure with the type parameter -/
 
 /-- No declaration comes before `Keep`. -/
@@ -318,8 +323,7 @@ theorem keep_triple :
   · intro l es md hd
     rw [keep_declsBefore] at hd
     cases hd
-  · simp [Core.Statements.noCalls, Block.allSubstmts_cons, Stmt.allSubstmts_cmd,
-      Block.allSubstmts_nil, Core.Statement.isNotCall]
+  · exact keep_noCalls
 
 /-- The procedure `Id` of the program. -/
 private def idProc : Core.Procedure := (π "Id").get!
@@ -357,7 +361,57 @@ theorem id_triple :
     simpa using List.all_eq_true.mp hbefore _ hd
   · intro l es md hd
     simpa using List.all_eq_true.mp hbefore _ hd
-  · simp [Core.Statements.noCalls, Block.allSubstmts_cons, Stmt.allSubstmts_cmd,
-      Block.allSubstmts_nil, Core.Statement.isNotCall]
+  · exact keep_noCalls
+
+/-! ## The phase keeps the program well typed -/
+
+/-- No known type of the initial type-checking context has the opaque prefix. -/
+private theorem initTyContext_noOpq :
+    Lambda.LContext.KnownTypesAll (fun n => Core.GenOpaqueTypeParams.IsOpq n = false)
+      Core.initTyContext := by
+  have h : Core.initTyContext.knownTypes.keys.all
+      (fun n => !Core.GenOpaqueTypeParams.IsOpq n) = true := by native_decide
+  intro n hn
+  simpa using List.all_eq_true.mp h n (Std.HashMap.mem_keys.mpr hn)
+
+/-- **The output of the phase is well typed**, in the context and scopes the type checker uses
+    (`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped`): it declares
+    the opaque types of `Keep` and `Id` and the procedures with them substituted. -/
+theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
+    (Lambda.TEnv.default (IDMeta := Unit)).context.types keepOut := by
+  obtain ⟨c, σ', hrun⟩ := keep_run
+  have hnc : Core.Program.allStatements Core.Statements.noCalls keepPgmAST = true := keep_noCalls
+  have hlt : keepPgmAST.decls.all (fun d => match d with
+      | .proc q _ => (match q.body with
+        | .structured ss _ => (Block.localTypeDecls ss).all
+          (fun tc => !Core.GenOpaqueTypeParams.IsOpq tc.name)
+        | _ => true)
+      | _ => true) = true := by native_decide
+  have htn : Core.TypeSpec.programNamesOfKind keepPgmAST .type = [] := by native_decide
+  have hlt' : ∀ proc md ss o, Core.Decl.proc proc md ∈ keepPgmAST.decls →
+      proc.body = .structured ss o →
+      ∀ tc ∈ Block.localTypeDecls ss, Core.GenOpaqueTypeParams.IsOpq tc.name = false := by
+    intro proc md ss o hd hb tc htc
+    have hall := List.all_eq_true.mp hlt _ hd
+    simp only [hb, List.all_eq_true] at hall
+    simpa using hall tc htc
+  have htn' : ∀ n ∈ Core.TypeSpec.programNamesOfKind keepPgmAST .type,
+      Core.GenOpaqueTypeParams.IsOpq n.name = false := by
+    intro n hn
+    rw [htn] at hn
+    cases hn
+  obtain ⟨h, -⟩ := Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped
+    _ _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h)
+    (Lambda.KnownTypesExtends.refl _)
+    ⟨defaultScopes_find?, hnc, htn', hlt',
+      initTyContext_noOpq⟩
+    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+  exact h
+
+/-- **The output of the phase makes progress** (`Core.Program.Progresses`), since it is well typed
+    in scopes that declare nothing (`Core.TypeSpec.ProgramWellTyped.progress`). -/
+theorem keepOut_progress :
+    keepOut.Progresses (Lambda.TEnv.default (IDMeta := Unit)).context.types :=
+  Core.TypeSpec.ProgramWellTyped.progress keepOut_wellTyped defaultScopes_find?
 
 end Strata.HoareAfterGenOpaqueTypeParamsTest

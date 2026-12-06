@@ -9,6 +9,7 @@ public import Strata.Languages.Core.Typing.Spec.ProgramTypeSpec
 import all Strata.Languages.Core.Typing.Spec.ProgramTypeSpec
 import all Strata.Languages.Core.Typing.Spec.TypeSpecShared
 public import Strata.DL.Lambda.LExprTypeEnv
+import all Strata.DL.Lambda.LExprTypeEnv
 public import Strata.DL.Lambda.FactoryProps
 import all Strata.DL.Lambda.FactoryProps
 import Strata.Languages.Core.Typing.Spec.FunctionTypeSpec
@@ -24,6 +25,8 @@ import Strata.Languages.Core.Typing.Props.FunctionTypeProps
 import Strata.Languages.Core.Typing.Props.DatatypeTypeProps
 import all Strata.Languages.Core.Typing.Spec.ProcedureTypeSpec
 import all Strata.Languages.Core.Procedure
+import Strata.DL.Lambda.KnownTypesProps
+import all Strata.Languages.Core.TypeDecl
 
 /-! ## Properties of factory extension and declaration typing
 
@@ -299,6 +302,34 @@ private theorem DeclWellTyped.contextExtends {P : Program} {C C' : LContext Core
   | recFuncBlock _ _ _ _ _ _ _ _ _ _ _ _ _ hext _ _ => exact .of_factoryExtendedBy hext
   | _ => exact .refl _
 
+/-- The known types after a declaration are those before it and the types it declares. -/
+theorem DeclWellTyped.knownTypesAll {P : Program} {C C' : LContext CoreLParams}
+    {ts : TypeScopes} {d : Decl} {q : String → Prop} (h : DeclWellTyped P C ts d C')
+    (hall : LContext.KnownTypesAll q C)
+    (hnames : declNameKind d = .type → ∀ n ∈ d.names, q n.name) :
+    LContext.KnownTypesAll q C' := by
+  cases h with
+  | type_con _ _ tc md hadd =>
+    exact KnownTypesAll_addKnownTypeWithError C C' _ _
+      (hnames rfl ⟨tc.name, ()⟩ (by simp [Decl.names, TypeDecl.names])) hadd hall
+  | type_data _ _ block md hadd =>
+    exact KnownTypesAll_addMutualBlock C C' block
+      (fun dt hdt => hnames rfl ⟨dt.name, ()⟩ (by
+        simp only [Decl.names, TypeDecl.names, List.mem_map]
+        exact ⟨dt, hdt, rfl⟩)) hadd hall
+  | func _ _ _ _ _ _ _ hext =>
+    exact fun n hn => hall n (by rw [hext.knownTypes_eq] at hn; exact hn)
+  | recFuncBlock _ _ _ _ _ _ _ _ _ _ _ _ _ hext _ _ =>
+    exact fun n hn => hall n (by rw [hext.knownTypes_eq] at hn; exact hn)
+  | _ => exact hall
+
+/-- Declarations typed one after the other type their concatenation. -/
+theorem DeclsWellTyped.append {P : Program} {C C₁ C₂ : LContext CoreLParams}
+    {ts : TypeScopes} : ∀ {a b : List Decl}, DeclsWellTyped P C ts a C₁ →
+      DeclsWellTyped P C₁ ts b C₂ → DeclsWellTyped P C ts (a ++ b) C₂
+  | [], _, .nil _ _, hb => hb
+  | _ :: _, _, .cons _ _ _ _ _ _ hd ha, hb => .cons _ _ _ _ _ _ hd (ha.append hb)
+
 /-- A well-typed procedure body stays well typed against a program giving every procedure it calls
     a signature with every instantiation of the original's, and declaring only type names the
     original program declares. -/
@@ -475,6 +506,12 @@ theorem ProgramWellTyped.of_bodyRel {R : Statements → Statements → Prop} {Q 
     simp only [Decl.proc.injEq, and_true] at hR
     rw [hR]
     exact hp.program_congr_calls hnames (hcalls _)
+
+/-- A name a declaration of the program declares is among the names of its kind. -/
+theorem mem_programNamesOfKind {p : Program} {d : Decl} (hd : d ∈ p.decls)
+    {n : Expression.Ident} (hn : n ∈ d.names) : n ∈ programNamesOfKind p (declNameKind d) := by
+  unfold programNamesOfKind
+  exact List.mem_flatMap.mpr ⟨d, List.mem_filter.mpr ⟨hd, by simp⟩, hn⟩
 
 end -- public section
 

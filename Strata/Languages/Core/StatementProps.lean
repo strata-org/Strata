@@ -803,6 +803,16 @@ theorem noCalls_cons {s : Statement} {rest : List Statement}
     Statement.noCalls s = true ∧ Statements.noCalls rest = true := by
   rwa [noCalls_eq_cons, Bool.and_eq_true] at h
 
+/-- A statement of a list without calls makes no call. -/
+theorem noCalls_of_mem {s : Statement} :
+    ∀ {ss : List Statement}, Statements.noCalls ss = true → s ∈ ss → Statement.noCalls s = true
+  | [], _, h => by cases h
+  | _ :: _, hnc, h => by
+    obtain ⟨h1, h2⟩ := noCalls_cons hnc
+    rcases List.mem_cons.mp h with rfl | h
+    · exact h1
+    · exact noCalls_of_mem h2 h
+
 /-- A statement without calls is a one-element list without calls. -/
 theorem noCalls_singleton {s : Statement}
     (h : Statement.noCalls s = true) : Statements.noCalls [s] = true := by
@@ -1233,6 +1243,43 @@ theorem stmtsCollect_append :
   | [], _ => rfl
   | s :: a, b => by
     simp only [List.cons_append, stmtsCollect_cons, stmtsCollect_append a b, List.append_assoc]
+
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a command. -/
+theorem cmdCollect_flatMap {γ : Type} (h : β → List γ) (c : Command) :
+    cmdCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) c =
+      (cmdCollect fe ft c).flatMap h := by
+  simp only [cmdCollect, List.flatMap_append, List.flatMap_assoc]
+
+mutual
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a statement. -/
+theorem stmtCollect_flatMap {γ : Type} (h : β → List γ) (s : Statement) :
+    stmtCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) s =
+      (stmtCollect fe ft s).flatMap h := by
+  match s with
+  | .cmd c => simp only [stmtCollect_cmd, cmdCollect_flatMap]
+  | .block _ bss _ =>
+    simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h bss, List.nil_append]
+  | .ite c tss ess _ =>
+    simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h tss,
+      stmtsCollect_flatMap h ess, List.flatMap_append, List.flatMap_assoc]
+  | .loop g m i bss _ =>
+    simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h bss, List.flatMap_append,
+      List.flatMap_assoc]
+  | .exit _ _ | .typeDecl _ _ => simp only [stmtCollect, stmtOwnCollect, List.flatMap_nil,
+      List.append_nil]
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a statement list. -/
+theorem stmtsCollect_flatMap {γ : Type} (h : β → List γ) (ss : List Statement) :
+    stmtsCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) ss =
+      (stmtsCollect fe ft ss).flatMap h := by
+  match ss with
+  | [] => simp only [stmtsCollect_nil, List.flatMap_nil]
+  | s :: rest =>
+    simp only [stmtsCollect_cons, stmtCollect_flatMap h s, stmtsCollect_flatMap h rest,
+      List.flatMap_append]
+end
 
 end CollectStructure
 

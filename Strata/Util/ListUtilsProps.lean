@@ -27,6 +27,7 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
+* `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
 -/
 
 public section
@@ -133,6 +134,18 @@ theorem List.foldl_push_map {α β : Type} (h : α → β) :
   | [], acc => by simp
   | x :: l, acc => by
     rw [List.foldl_cons, foldl_push_map h l]
+    simp
+
+/-- A fold whose step appends each element to the array of its accumulator returns that array
+    followed by the elements. -/
+theorem List.foldl_fst_toList_of_push {α β : Type} {f : Array α × β → α → Array α × β} :
+    ∀ (l : List α), (∀ a x, x ∈ l → (f a x).1.toList = a.1.toList ++ [x]) →
+      ∀ (a : Array α × β), (l.foldl f a).1.toList = a.1.toList ++ l
+  | [], _, _ => by simp
+  | x :: l, hf, a => by
+    rw [List.foldl_cons,
+      foldl_fst_toList_of_push l (fun a' x' hx => hf a' x' (List.mem_cons_of_mem _ hx)),
+      hf a x List.mem_cons_self]
     simp
 
 end -- public section

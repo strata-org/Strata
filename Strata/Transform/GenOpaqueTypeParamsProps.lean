@@ -6,6 +6,7 @@
 module
 
 public import Strata.Transform.GenOpaqueTypeParams
+import all Strata.Transform.GenOpaqueTypeParams
 public import Strata.Transform.GenOpaqueTypeParamsPreconditions
 import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
@@ -33,7 +34,6 @@ import Strata.DL.Imperative.BigStep.SemProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.Transform.DefInlineCorrect
 public import Strata.Transform.CoreTransformProps
-import all Strata.Transform.GenOpaqueTypeParams
 import all Strata.Transform.CloseLemmaTypeVars
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Languages.Core.Program
@@ -65,11 +65,30 @@ import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 import Strata.Languages.Core.StmtExtendCallBridgeProps
 public import Strata.Languages.Core.Logic.Hoare
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
+public import Strata.Languages.Core.Typing.Props.TypingSpecSubstProps
+public import Strata.Languages.Core.Typing.Props.TypingSpecExtraTypesProps
+import all Strata.DL.Lambda.LExprTypeEnv
+import Strata.DL.Lambda.KnownTypesProps
+import all Strata.Languages.Core.Typing.Props.ProgramTypeProps
+import Strata.Transform.CloseLemmaTypeVarsProps
+import all Strata.Languages.Core.TypeDecl
+import all Strata.DL.Lambda.TypeConstructor
+import all Strata.Languages.Core.Typing.Spec.TypeSpecShared
+import all Strata.Languages.Core.Typing.Spec.TypingSpec
+import all Strata.Languages.Core.Procedure
+import all Strata.DL.Imperative.BasicBlock
+import Strata.Languages.Core.ProcedureProps
+import Strata.Languages.Core.Typing.Props.TypeSkolemProps
+import Strata.DL.Lambda.LTyUnifyProps
+import Strata.Util.HMapsProps
+import Strata.Languages.Core.ProcedureTypeProps
+import Strata.DL.Lambda.LExprEvalFuelProps
 
 /-! # Properties of `GenOpaqueTypeParams`
 
-Lemmas behind `Core.GenOpaqueTypeParams.overapproximatesTraces_coreProgram` and
-`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple`
+Lemmas behind `Core.GenOpaqueTypeParams.overapproximatesTraces_coreProgram`,
+`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple` and
+`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped`
 (`GenOpaqueTypeParamsCorrect.lean`). The pass applies a substitution `S` sending each type
 parameter of a procedure to a fresh nullary type constructor, its opaque type, to the
 procedure's body (`Core.Statement.Statement.subst S`).
@@ -89,6 +108,10 @@ procedure's body (`Core.Statement.Statement.subst S`).
   `FactoryHasNoOpaquePrefix` meets the conditions under which a model read through a
   substitution of opaque types is a model (`Lambda.Factory.SubstOpaqueOK`;
   `Core.TypeSpec.factoryBeforeProcedure_constr` and its companions)
+- `Core.GenOpaqueTypeParams.pipelinePhase_wellTyped` — a run of the pipeline phase keeps
+  programs well typed (section *`GenOpaqueTypeParams` keeps programs well typed*), from what
+  `runAvoiding` makes of each declaration (the private `runAvoiding_postWT`, `BlockWT`,
+  `DeclsWT`), from which `DeclsOf` also follows
 
 The generic facts these rest on live with their definitions: the shape of `Statement.subst` and
 what it keeps (`Core.Statement_subst_*`, `Core.Statements_subst_*` in `StatementTypeProps`),
@@ -2206,18 +2229,6 @@ private theorem names_post (taken : Std.HashSet String) (name : String) :
         obtain ⟨q, hq', he⟩ := List.mem_map.mp hm
         exact (hq q hq').2.1 (by rw [he]; exact hmem)
 
-/-- What `mkOpaqueSubst` returns: opaque types for distinct opaque-prefixed names, one per type
-    variable. -/
-private theorem mkOpaqueSubst_post (taken : Std.HashSet String) (name : String)
-    (tyVars : List TyIdentifier) (γ : CoreGenState) (hwf : γ.WF) :
-    Transform.PostGen (· = γ) (mkOpaqueSubst taken name tyVars) fun r γ' => γ'.WF ∧
-      ∃ names, r = opaqueTypes names ∧ names.map (·.1) = tyVars ∧
-        (∀ q ∈ names, IsOpq q.2 = true) ∧ (names.map (·.2)).Nodup := by
-  unfold mkOpaqueSubst
-  exact Transform.PostGen.bind (names_post taken name tyVars γ hwf) fun names =>
-    Transform.PostGen.pure fun _ h =>
-      ⟨h.1, names, rfl, h.2.2.1, fun q hq => (h.2.2.2.1 q hq).2.2, h.2.2.2.2⟩
-
 /-- The substitution of `opaqueTypes names`, for distinct opaque-prefixed names, one per type
     variable of a procedure without duplicates removed, meets `SubstOK`. -/
 private theorem substOK_opaqueTypes {proc : Procedure} {names : List (TyIdentifier × String)}
@@ -2257,98 +2268,251 @@ private theorem opaqueTypes_pre (names : List (TyIdentifier × String)) :
   obtain ⟨q, -, rfl⟩ := hx
   exact ⟨q.2, rfl⟩
 
-/-- **What `genOpaqueProc` makes of a procedure** (`BlockOf`). -/
-private theorem genOpaqueProc_post (taken : Std.HashSet String) (proc : Procedure)
-    (md : MetaData Expression) :
-    Transform.PostGen CoreGenState.WF (genOpaqueProc taken proc md) fun ds γ' =>
-      γ'.WF ∧ BlockOf (.proc proc md) ds := by
+/-- What the pass makes of a declaration `d`, drawing the names `ns`: a procedure or a lemma with
+    no type parameters is kept and draws nothing; a procedure with type parameters becomes an
+    opaque type for each of them, named by `ns`, followed by the procedure with its type
+    parameters substituted (`substProc`); a lemma with type parameters likewise becomes opaque
+    types followed by the lemma with them substituted; every other declaration is kept. -/
+private def BlockWT (d : Decl) (blk : List Decl) (ns : List (TyIdentifier × String)) : Prop :=
+  (blk = [d] ∧ ns = [] ∧ (∀ proc md, d = .proc proc md → proc.header.typeArgs.uniq = []) ∧
+    ∀ l md, d = .lemma l md → l.typeArgs.uniq = []) ∨
+  (∃ proc md, d = .proc proc md ∧ ns.map (·.1) = proc.header.typeArgs.uniq ∧
+    blk = (opaqueTypes ns).1 ++ [.proc (substProc (opaqueTypes ns).2 proc) md]) ∨
+  (∃ l md, d = .lemma l md ∧ ns.map (·.1) = l.typeArgs.uniq ∧
+    blk = (opaqueTypes ns).1 ++
+      [.lemma { l with typeArgs := [], e := l.e.applyTypeSubst (opaqueTypes ns).2 } md])
+
+/-- The declarations of the output of `runAvoiding` for those of its input, drawing names that
+    are opaque-prefixed and distinct across the whole run. -/
+private def DeclsWT (ds out : List Decl) : Prop :=
+  ∃ blks : List (List Decl × List (TyIdentifier × String)),
+    List.Rel₂ (fun d b => BlockWT d b.1 b.2) ds blks ∧ out = (blks.map (·.1)).flatten ∧
+    (∀ q ∈ (blks.map (·.2)).flatten, IsOpq q.2 = true) ∧
+    (((blks.map (·.2)).flatten).map (·.2)).Nodup
+
+/-- `mkOpaqueSubst` draws names it never drew before, which the generator keeps. -/
+private theorem mkOpaqueSubst_postWT (taken : Std.HashSet String) (name : String)
+    (tyVars : List TyIdentifier) (γ : CoreGenState) (hwf : γ.WF) :
+    Transform.PostGen (· = γ) (mkOpaqueSubst taken name tyVars) fun r γ' => γ'.WF ∧
+      γ.generated ⊆ γ'.generated ∧
+      ∃ ns, r = opaqueTypes ns ∧ ns.map (·.1) = tyVars ∧
+        (∀ q ∈ ns, (⟨q.2, ()⟩ : CoreIdent) ∈ γ'.generated ∧
+          (⟨q.2, ()⟩ : CoreIdent) ∉ γ.generated ∧ IsOpq q.2 = true) ∧
+        (ns.map (·.2)).Nodup := by
+  unfold mkOpaqueSubst
+  exact Transform.PostGen.bind (names_post taken name tyVars γ hwf) fun names =>
+    Transform.PostGen.pure fun _ h =>
+      ⟨h.1, h.2.1, names, rfl, h.2.2.1, h.2.2.2.1, h.2.2.2.2⟩
+
+/-- The state `foldlM` keeps: a well-formed generator holding every name drawn so far. -/
+private abbrev DrawnIn (drawn : List String) (γ : CoreGenState) : Prop :=
+  γ.WF ∧ ∀ n ∈ drawn, (⟨n, ()⟩ : CoreIdent) ∈ γ.generated
+
+/-- What a step of `runAvoiding` does with a declaration, from a state that holds the names
+    `drawn`: it appends the block of the declaration, drawing new opaque-prefixed names. -/
+private abbrev StepWT (acc : Array Decl) (d : Decl) (drawn : List String) (acc' : Array Decl)
+    (γ' : CoreGenState) : Prop :=
+  ∃ blk ns, BlockWT d blk ns ∧ acc'.toList = acc.toList ++ blk ∧
+    DrawnIn (drawn ++ ns.map (·.2)) γ' ∧ (∀ q ∈ ns, IsOpq q.2 = true) ∧
+    (ns.map (·.2)).Nodup ∧ ∀ q ∈ ns, q.2 ∉ drawn
+
+/-- Folding a step that turns each declaration into its block, drawing new names, returns the
+    accumulator followed by the blocks, with all the names drawn distinct. -/
+private theorem foldlM_postWT {f : Array Decl → Decl → Transform.CoreTransformM (Array Decl)}
+    (hf : ∀ acc d drawn, Transform.PostGen (DrawnIn drawn) (f acc d) (StepWT acc d drawn)) :
+    ∀ (ds : List Decl) (acc : Array Decl) (drawn : List String),
+      Transform.PostGen (DrawnIn drawn) (ds.foldlM f acc) fun out γ' => γ'.WF ∧
+        ∃ blks : List (List Decl × List (TyIdentifier × String)),
+          List.Rel₂ (fun d b => BlockWT d b.1 b.2) ds blks ∧
+          out.toList = acc.toList ++ (blks.map (·.1)).flatten ∧
+          (∀ q ∈ (blks.map (·.2)).flatten, IsOpq q.2 = true) ∧
+          (((blks.map (·.2)).flatten).map (·.2)).Nodup ∧
+          ∀ q ∈ (blks.map (·.2)).flatten, q.2 ∉ drawn
+  | [], acc, drawn => Transform.PostGen.pure fun _ h => ⟨h.1, [], .nil, by simp, by simp, by simp,
+      by simp⟩
+  | d :: ds, acc, drawn => by
+    rw [List.foldlM_cons]
+    refine Transform.PostGen.bind (hf acc d drawn) fun acc' => ?_
+    refine Transform.PostGen.of_forall fun γ ⟨blk, ns, hb, he, hdrawn, hopq, hnd, hfresh⟩ => ?_
+    refine Transform.PostGen.mono (foldlM_postWT hf ds acc' (drawn ++ ns.map (·.2)))
+      (fun _ h => h ▸ hdrawn) ?_
+    intro out _ ⟨hwf', blks, hr, he', hopq', hnd', hfresh'⟩
+    refine ⟨hwf', (blk, ns) :: blks, .cons hb hr, by simp [he', he], ?_, ?_, ?_⟩
+    · intro q hq
+      simp only [List.map_cons, List.flatten_cons, List.mem_append] at hq
+      rcases hq with hq | hq
+      · exact hopq q hq
+      · exact hopq' q hq
+    · simp only [List.map_cons, List.flatten_cons, List.map_append]
+      refine List.nodup_append.mpr ⟨hnd, hnd', fun a ha b hb' hab => ?_⟩
+      subst hab
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hb'
+      exact hfresh' q hq (List.mem_append_right _ ha)
+    · intro q hq hqd
+      simp only [List.map_cons, List.flatten_cons, List.mem_append] at hq
+      rcases hq with hq | hq
+      · exact hfresh q hq hqd
+      · exact hfresh' q hq (List.mem_append_left _ hqd)
+
+/-- Drawing names `mkOpaqueSubst` returns from a state holding `drawn` gives the names of a
+    step. -/
+private theorem drawn_of_mkOpaqueSubst {drawn : List String} {γ γ' : CoreGenState}
+    (hd : DrawnIn drawn γ) {ns : List (TyIdentifier × String)} (hwf' : γ'.WF)
+    (hsub : γ.generated ⊆ γ'.generated)
+    (hq : ∀ q ∈ ns, (⟨q.2, ()⟩ : CoreIdent) ∈ γ'.generated ∧
+      (⟨q.2, ()⟩ : CoreIdent) ∉ γ.generated ∧ IsOpq q.2 = true) :
+    DrawnIn (drawn ++ ns.map (·.2)) γ' ∧ (∀ q ∈ ns, IsOpq q.2 = true) ∧
+      ∀ q ∈ ns, q.2 ∉ drawn := by
+  refine ⟨⟨hwf', fun n hn => ?_⟩, fun q hq' => (hq q hq').2.2, fun q hq' hqd => ?_⟩
+  · rcases List.mem_append.mp hn with hn | hn
+    · exact hsub (hd.2 n hn)
+    · obtain ⟨q, hq', rfl⟩ := List.mem_map.mp hn
+      exact (hq q hq').1
+  · exact (hq q hq').2.1 (hd.2 _ hqd)
+
+/-- What a block-building step returns for a declaration: its block, drawing new names. -/
+private abbrev BlockStep (d : Decl) (drawn : List String) (blk : List Decl) (γ' : CoreGenState) :
+    Prop :=
+  ∃ ns, BlockWT d blk ns ∧ DrawnIn (drawn ++ ns.map (·.2)) γ' ∧ (∀ q ∈ ns, IsOpq q.2 = true) ∧
+    (ns.map (·.2)).Nodup ∧ ∀ q ∈ ns, q.2 ∉ drawn
+
+/-- **What `genOpaqueProc` makes of a procedure**: from a well-formed generator that has drawn
+    `drawn`, the block of opaque types for the procedure's type parameters followed by the
+    procedure with them substituted (`BlockWT`), with the opaque types' names opaque-prefixed,
+    distinct, new to `drawn`, and drawn by the generator it ends with, which stays well
+    formed. -/
+private theorem genOpaqueProc_postWT (taken : Std.HashSet String) (proc : Procedure)
+    (md : MetaData Expression) (drawn : List String) :
+    Transform.PostGen (DrawnIn drawn) (genOpaqueProc taken proc md)
+      (BlockStep (.proc proc md) drawn) := by
   unfold genOpaqueProc
   dsimp only
   split
   · rename_i hempty
-    refine Transform.PostGen.pure fun _ hwf => ⟨hwf, [], _, rfl, fun _ h => (by cases h),
-      .inl ⟨rfl, fun _ _ h => (by cases h), fun q md' h => ?_⟩⟩
-    cases h
-    cases hta : proc.header.typeArgs with
-    | nil => rfl
-    | cons a as =>
-      have : a ∈ proc.header.typeArgs.uniq := List.mem_of_mem_dedup _ _ (by simp [hta])
-      rw [List.isEmpty_iff.mp hempty] at this
-      cases this
-  · refine Transform.PostGen.of_forall fun γ hwf => ?_
-    refine Transform.PostGen.bind (mkOpaqueSubst_post taken _ _ γ hwf) fun r => ?_
+    refine Transform.PostGen.pure fun γ hd => ⟨[], .inl ⟨rfl, rfl,
+      fun q md' h => ?_, fun _ _ h => by cases h⟩, by simpa using hd, by simp, by simp,
+      by simp⟩
+    cases h; exact List.isEmpty_iff.mp hempty
+  · refine Transform.PostGen.of_forall fun γ hd => ?_
+    refine Transform.PostGen.bind (mkOpaqueSubst_postWT taken _ _ γ hd.1) fun r => ?_
     obtain ⟨decls, S⟩ := r
-    refine Transform.PostGen.pure fun _ h => ?_
-    obtain ⟨hwf', names, he, hfst, hq, hnd⟩ := h
-    · cases he
-      exact ⟨hwf', _, _, rfl, opaqueTypes_pre names,
-        .inr (.inr ⟨proc, md, _, rfl, rfl, substOK_opaqueTypes hfst hq hnd⟩)⟩
+    refine Transform.PostGen.pure fun γ' h => ?_
+    obtain ⟨hwf', hsub, ns, he, hfst, hq, hnd⟩ := h
+    cases he
+    obtain ⟨hd', hopq, hfresh⟩ := drawn_of_mkOpaqueSubst hd hwf' hsub hq
+    exact ⟨ns, Or.inr (Or.inl ⟨proc, md, rfl, hfst, rfl⟩), hd', hopq, hnd, hfresh⟩
 
-/-- **What `genOpaqueLemma` makes of a lemma** (`BlockOf`). -/
-private theorem genOpaqueLemma_post (taken : Std.HashSet String) (l : Lemma)
-    (md : MetaData Expression) :
-    Transform.PostGen CoreGenState.WF (genOpaqueLemma taken l md) fun ds γ' =>
-      γ'.WF ∧ BlockOf (.lemma l md) ds := by
+/-- **What `genOpaqueLemma` makes of a lemma**: from a well-formed generator that has drawn
+    `drawn`, the block of opaque types for the lemma's type parameters followed by the lemma
+    with them substituted (`BlockWT`), with the opaque types' names opaque-prefixed, distinct,
+    new to `drawn`, and drawn by the generator it ends with, which stays well formed. -/
+private theorem genOpaqueLemma_postWT (taken : Std.HashSet String) (l : Lemma)
+    (md : MetaData Expression) (drawn : List String) :
+    Transform.PostGen (DrawnIn drawn) (genOpaqueLemma taken l md)
+      (BlockStep (.lemma l md) drawn) := by
   unfold genOpaqueLemma
   dsimp only
   split
-  · exact Transform.PostGen.pure fun _ hwf => ⟨hwf, [], _, rfl, fun _ h => (by cases h),
-      .inr (.inl ⟨l, md, l, md, rfl, rfl⟩)⟩
-  · refine Transform.PostGen.of_forall fun γ hwf => ?_
-    refine Transform.PostGen.bind (mkOpaqueSubst_post taken _ _ γ hwf) fun r => ?_
+  · rename_i hempty
+    have hl : ∀ l' md', Decl.lemma l md = .lemma l' md' → l'.typeArgs.uniq = [] := by
+      intro l' md' h
+      cases h
+      exact List.isEmpty_iff.mp hempty
+    have hp : ∀ proc md', Decl.lemma l md = .proc proc md' → proc.header.typeArgs.uniq = [] := by
+      intro _ _ h
+      cases h
+    exact Transform.PostGen.pure fun γ hd => ⟨[], Or.inl ⟨rfl, rfl, hp, hl⟩, by simpa using hd,
+      by simp, by simp, by simp⟩
+  · refine Transform.PostGen.of_forall fun γ hd => ?_
+    refine Transform.PostGen.bind (mkOpaqueSubst_postWT taken _ _ γ hd.1) fun r => ?_
     obtain ⟨decls, S⟩ := r
-    refine Transform.PostGen.pure fun _ h => ?_
-    obtain ⟨hwf', names, he, -, hq, -⟩ := h
-    · cases he
-      exact ⟨hwf', _, _, rfl, opaqueTypes_pre names, .inr (.inl ⟨l, md, _, md, rfl, rfl⟩)⟩
+    refine Transform.PostGen.pure fun γ' h => ?_
+    obtain ⟨hwf', hsub, ns, he, hfst, hq, hnd⟩ := h
+    cases he
+    obtain ⟨hd', hopq, hfresh⟩ := drawn_of_mkOpaqueSubst hd hwf' hsub hq
+    exact ⟨ns, Or.inr (Or.inr ⟨l, md, rfl, hfst, rfl⟩), hd', hopq, hnd, hfresh⟩
 
-/-- Folding a step that turns each declaration into its block (`BlockOf`), from a well-formed
-    generator state, returns the accumulator followed by the blocks of the declarations. -/
-private theorem foldlM_post {f : Array Decl → Decl → Transform.CoreTransformM (Array Decl)}
-    (hf : ∀ acc d, Transform.PostGen CoreGenState.WF (f acc d) fun acc' γ' =>
-      γ'.WF ∧ ∃ blk, BlockOf d blk ∧ acc'.toList = acc.toList ++ blk) :
-    ∀ (ds : List Decl) (acc : Array Decl), Transform.PostGen CoreGenState.WF (ds.foldlM f acc)
-      fun out γ' => γ'.WF ∧ ∃ blks, List.Rel₂ BlockOf ds blks ∧
-        out.toList = acc.toList ++ blks.flatten
-  | [], acc => Transform.PostGen.pure fun _ hwf => ⟨hwf, [], .nil, by simp⟩
-  | d :: ds, acc => by
-    rw [List.foldlM_cons]
-    refine Transform.PostGen.bind (hf acc d) fun acc' => ?_
-    refine Transform.PostGen.of_forall fun γ ⟨hwf, blk, hb, he⟩ => ?_
-    refine Transform.PostGen.mono (foldlM_post hf ds acc') (fun _ h => h ▸ hwf) ?_
-    intro out γ' ⟨hwf', blks, hr, he'⟩
-    exact ⟨hwf', blk :: blks, .cons hb hr, by simp [he', he]⟩
-
-/-- **What `runAvoiding` makes of the declarations** (`DeclsOf`). -/
-private theorem runAvoiding_post (taken : Std.HashSet String) (p : Program) :
+/-- **What `runAvoiding` makes of the declarations** (`DeclsWT`). -/
+private theorem runAvoiding_postWT (taken : Std.HashSet String) (p : Program) :
     Transform.PostGen CoreGenState.WF (runAvoiding taken p) fun out γ' =>
-      γ'.WF ∧ DeclsOf p.decls out.decls := by
+      γ'.WF ∧ DeclsWT p.decls out.decls := by
   unfold runAvoiding
-  refine Transform.PostGen.bind (foldlM_post ?_ p.decls #[]) fun out =>
-    Transform.PostGen.pure fun _ ⟨hwf, blks, hr, he⟩ => ⟨hwf, blks, hr, by simpa using he⟩
-  intro acc d
-  have kept : ∀ γ' : CoreGenState, γ'.WF → (∀ l md, d ≠ .lemma l md) →
-      (∀ proc md, d = .proc proc md → proc.header.typeArgs = []) →
-      γ'.WF ∧ ∃ blk, BlockOf d blk ∧ (acc.push d).toList = acc.toList ++ blk :=
-    fun γ' hwf hl hp => ⟨hwf, [d], ⟨[], d, rfl, fun _ h => (by cases h), .inl ⟨rfl, hl, hp⟩⟩,
-      by simp⟩
+  refine Transform.PostGen.mono (P := DrawnIn []) ?_
+    (fun _ h => ⟨h, fun _ hn => by cases hn⟩) fun _ _ h => h
+  refine Transform.PostGen.bind (foldlM_postWT ?_ p.decls #[] []) fun out =>
+    Transform.PostGen.pure fun _ ⟨hwf, blks, hr, he, hopq, hnd, _⟩ =>
+      ⟨hwf, blks, hr, by simpa using he, hopq, hnd⟩
+  intro acc d drawn
+  have kept : ∀ γ', DrawnIn drawn γ' →
+      (∀ proc md, d = .proc proc md → proc.header.typeArgs.uniq = []) →
+      (∀ l md, d = .lemma l md → l.typeArgs.uniq = []) →
+      StepWT acc d drawn (acc.push d) γ' :=
+    fun γ' hd hp hl => ⟨[d], [], Or.inl ⟨rfl, rfl, hp, hl⟩, by simp, by simpa using hd, by simp,
+      by simp, by simp⟩
+  have ofBlock : ∀ {m : Transform.CoreTransformM (List Decl)},
+      Transform.PostGen (DrawnIn drawn) m (BlockStep d drawn) →
+      Transform.PostGen (DrawnIn drawn) (do let c ← m; pure (acc ++ c.toArray))
+        (StepWT acc d drawn) :=
+    fun hm => Transform.PostGen.bind hm fun blk =>
+      Transform.PostGen.pure fun _ ⟨ns, hb, hd, hopq, hnd, hfresh⟩ =>
+        ⟨blk, ns, hb, by simp, hd, hopq, hnd, hfresh⟩
   cases d with
   | proc q md =>
     dsimp only
     split
     · rename_i hempty
-      exact Transform.PostGen.pure fun γ' hwf => kept γ' hwf (fun _ _ h => by cases h)
-        fun _ _ h => by cases h; exact List.isEmpty_iff.mp hempty
+      exact Transform.PostGen.pure fun γ' hd => kept γ' hd
+        (fun _ _ h => by
+          cases h
+          rw [List.isEmpty_iff.mp hempty]; rfl)
+        fun _ _ h => by cases h
     · split
       · exact Transform.PostGen.throw
-      · exact Transform.PostGen.bind (genOpaqueProc_post taken q md) fun ds =>
-          Transform.PostGen.pure fun _ ⟨hwf, hb⟩ => ⟨hwf, ds, hb, by simp⟩
-  | lemma l md =>
-    exact Transform.PostGen.bind (genOpaqueLemma_post taken l md) fun ds =>
-      Transform.PostGen.pure fun _ ⟨hwf, hb⟩ => ⟨hwf, ds, hb, by simp⟩
+      · exact ofBlock (genOpaqueProc_postWT taken q md drawn)
+  | lemma l md => exact ofBlock (genOpaqueLemma_postWT taken l md drawn)
   | _ =>
-    exact Transform.PostGen.pure fun γ' hwf => kept γ' hwf (fun _ _ h => by cases h)
+    exact Transform.PostGen.pure fun γ' hd => kept γ' hd (fun _ _ h => by cases h)
       fun _ _ h => by cases h
+
+/-- The structure `BlockWT` records gives the one `BlockOf` records, for distinct
+    opaque-prefixed names. -/
+private theorem blockOf_of_blockWT {d : Decl} {blk : List Decl} {ns : List (TyIdentifier × String)}
+    (hb : BlockWT d blk ns) (hq : ∀ q ∈ ns, IsOpq q.2 = true) (hnd : (ns.map (·.2)).Nodup) :
+    BlockOf d blk := by
+  rcases hb with ⟨rfl, rfl, hpk, hlk⟩ | ⟨proc, md, rfl, hfst, rfl⟩ | ⟨l, md, rfl, -, rfl⟩
+  · by_cases hl : ∃ l md, d = .lemma l md
+    · obtain ⟨l, md, rfl⟩ := hl
+      exact ⟨[], _, rfl, fun _ h => (by cases h), .inr (.inl ⟨l, md, l, md, rfl, rfl⟩)⟩
+    · refine ⟨[], d, rfl, fun _ h => (by cases h), .inl ⟨rfl, fun l md h => hl ⟨l, md, h⟩,
+        fun proc md h => ?_⟩⟩
+      cases hta : proc.header.typeArgs with
+      | nil => rfl
+      | cons a as =>
+        have : a ∈ proc.header.typeArgs.uniq := List.mem_of_mem_dedup _ _ (by simp [hta])
+        rw [hpk proc md h] at this
+        cases this
+  · exact ⟨_, _, rfl, opaqueTypes_pre ns,
+      .inr (.inr ⟨proc, md, _, rfl, rfl, substOK_opaqueTypes hfst hq hnd⟩)⟩
+  · exact ⟨_, _, rfl, opaqueTypes_pre ns, .inr (.inl ⟨l, md, _, md, rfl, rfl⟩)⟩
+
+/-- The structure `DeclsWT` records gives the one `DeclsOf` records. -/
+private theorem declsOf_of_declsWT {ds out : List Decl} (h : DeclsWT ds out) :
+    DeclsOf ds out := by
+  obtain ⟨blks, hr, rfl, hq, hnd⟩ := h
+  refine ⟨blks.map (·.1), ?_, rfl⟩
+  induction hr with
+  | nil => exact .nil
+  | cons hb _ ih =>
+    simp only [List.map_cons, List.flatten_cons, List.map_append, List.mem_append] at hq hnd ⊢
+    exact .cons (blockOf_of_blockWT hb (fun q h => hq q (.inl h)) (List.nodup_append.mp hnd).1)
+      (ih (fun q h => hq q (.inr h)) (List.nodup_append.mp hnd).2.1)
+
+/-- **What `runAvoiding` makes of the declarations** (`DeclsOf`). -/
+private theorem runAvoiding_post (taken : Std.HashSet String) (p : Program) :
+    Transform.PostGen CoreGenState.WF (runAvoiding taken p) fun out γ' =>
+      γ'.WF ∧ DeclsOf p.decls out.decls :=
+  Transform.PostGen.mono (runAvoiding_postWT taken p) (fun _ h => h)
+    fun _ _ h => ⟨h.1, declsOf_of_declsWT h.2⟩
 
 /-- What closing the type variables of lemmas makes of a declaration: a lemma becomes opaque type
     declarations and a lemma; every other declaration is kept. -/
@@ -3145,3 +3309,837 @@ end GenOpaqueTypeParams
 end Core
 
 end -- public section
+
+/-! ## `GenOpaqueTypeParams` keeps programs well typed
+
+The pass replaces the type parameters of a procedure or lemma by opaque types, declared just
+before it (`substProc`, `opaqueTypes`). The program it returns is well typed, in the same
+context, when the program it is given is: each opaque type is a new nullary type, and each
+substituted procedure or lemma is typed in the context that registers its opaque types.
+
+The key result is `pipelinePhase_wellTyped`: a run of the pipeline phase keeps programs well
+typed, the factory and a well-formed generator. Its private steps: `substProc S` is
+`Procedure.mapTys` at the substitution `S` on a procedure whose declared types are monotypes
+(`substProc_eq_mapTys`); a well-typed procedure without calls, with its type parameters sent to
+registered nullary types, is well typed with them substituted (`ProcWellTyped.substProc`); and
+the declarations `runAvoiding` returns (`DeclsWT`, `runAvoiding_postWT`) are well typed with
+distinct names (`declsWT_typed`, `declsWT_names`).
+-/
+
+public section
+
+namespace Core.GenOpaqueTypeParams
+
+open Lambda Imperative TypeSpec
+
+/-! ### The header of a substituted procedure -/
+
+variable (S : Subst) (proc : Procedure)
+
+/-- The substituted procedure has no type parameters. -/
+private theorem substProc_typeArgs : (substProc S proc).header.typeArgs = [] := by
+  simp only [substProc]
+
+/-- The inputs of the substituted procedure are those of the procedure, with `S` applied to their
+    types. -/
+private theorem substProc_inputs :
+    (substProc S proc).header.inputs =
+      proc.header.inputs.map fun q => (q.1, LMonoTy.subst S q.2) := by
+  simp only [substProc]; rfl
+
+/-- The outputs of the substituted procedure are those of the procedure, with `S` applied to
+    their types. -/
+private theorem substProc_outputs :
+    (substProc S proc).header.outputs =
+      proc.header.outputs.map fun q => (q.1, LMonoTy.subst S q.2) := by
+  simp only [substProc]; rfl
+
+/-- The in-out parameters of the substituted procedure are those of the procedure, with `S`
+    applied to their types. -/
+private theorem substProc_getInoutParams :
+    (substProc S proc).header.getInoutParams.toList =
+      proc.header.getInoutParams.toList.map fun q => (q.1, LMonoTy.subst S q.2) := by
+  unfold Procedure.Header.getInoutParams Core.getInoutParams
+  rw [substProc_inputs, substProc_outputs]
+  have hk : ListMap.keys (proc.header.outputs.map fun q => (q.1, LMonoTy.subst S q.2)) =
+      ListMap.keys proc.header.outputs :=
+    ListMap.keys_map_values _ fun q => LMonoTy.subst S q.2
+  rw [hk]
+  exact List.filter_map
+
+/-- The body scope of the substituted procedure looks a name up as the body scope of the
+    procedure does, with the substitution applied, when the global scopes declare nothing. -/
+private theorem procBodyScopes_substProc_find? {ts : TypeScopes} (hts : ∀ x, ts.find? x = none)
+    (x : CoreIdent) :
+    (procBodyScopes ts (substProc S proc)).find? x =
+      ((procBodyScopes ts proc).substTys S).find? x := by
+  rw [TypeScopes.find?_substTys, procBodyScopes_find?, procBodyScopes_find?,
+    substProc_getInoutParams, substProc_inputs, substProc_outputs, oldInoutSig_map,
+    formalsScope_find?_map, formalsScope_find?_map, formalsScope_find?_map, hts x]
+  cases (formalsScope proc.header.inputs).find? x <;>
+    cases (formalsScope proc.header.outputs).find? x <;>
+    cases (formalsScope (oldInoutSig proc.header.getInoutParams.toList)).find? x <;> rfl
+
+/-- The input scope of the substituted procedure looks a name up as the input scope of the
+    procedure does, with the substitution applied, when the global scopes declare nothing. -/
+private theorem procInputScopes_substProc_find? {ts : TypeScopes} (hts : ∀ x, ts.find? x = none)
+    (x : CoreIdent) :
+    (procInputScopes ts (substProc S proc)).find? x =
+      ((procInputScopes ts proc).substTys S).find? x := by
+  rw [TypeScopes.find?_substTys]
+  simp only [procInputScopes, Strata.Util.HMaps.find?_push, substProc_inputs,
+    formalsScope_find?_map, hts x]
+  cases (formalsScope proc.header.inputs).find? x <;> rfl
+
+/-- The CFG `substProc` builds is `DetCFG.mapCmdsGuards` at the substitution. -/
+private theorem substProc_cfg (g : DetCFG) :
+    { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.DetBlock.subst S b) } =
+      DetCFG.mapCmdsGuards g (Core.Statement.Command.subst S) (LExpr.applyTypeSubst · S) := by
+  unfold DetCFG.mapCmdsGuards
+  congr 1
+  refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
+  simp only [Core.Statement.DetBlock.subst]
+  cases b.transfer <;> rfl
+
+/-- **`substProc S` is `Procedure.mapTys` at `S`** on a procedure whose structured body and CFG
+    commands declare monotypes and call at monotypes. -/
+private theorem substProc_eq_mapTys
+    (hss : ∀ ss o, proc.body = .structured ss o →
+      Statements.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) ss)
+    (hcfg : ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds,
+      Statement.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) (.cmd c)) :
+    substProc S proc = proc.mapTys (LMonoTy.subst S) [] := by
+  have hchk : ∀ cs : ListMap CoreLabel Procedure.Check,
+      cs.map (fun (l, c) => (l, { c with expr := c.expr.applyTypeSubst S })) =
+        cs.map fun p => (p.1, { p.2 with expr := mapExprTys (LMonoTy.subst S) p.2.expr }) := by
+    intro cs
+    refine List.map_congr_left fun ⟨l, c⟩ _ => ?_
+    simp only [mapExprTys_subst]
+  have hbody : (substProc S proc).body = (proc.mapTys (LMonoTy.subst S) []).body := by
+    unfold substProc Procedure.mapTys
+    cases hb : proc.body with
+    | structured ss o =>
+      simp only [Statements.mapStmtsTys_subst ss (hss ss o hb)]
+    | cfg g o =>
+      simp only [substProc_cfg]
+      have hfe : (LExpr.applyTypeSubst · S) = mapExprTys (LMonoTy.subst S) :=
+        funext fun e => (mapExprTys_subst e).symm
+      rw [hfe]
+      congr 1
+      unfold DetCFG.mapCmdsGuards
+      congr 1
+      refine List.map_congr_left fun lb hlb => ?_
+      have hcmds : lb.2.cmds.map (Core.Statement.Command.subst S) =
+          lb.2.cmds.map (mapCmdTys (LMonoTy.subst S)) := by
+        refine List.map_congr_left fun c hc => ?_
+        have h := Statement.mapStmtTys_subst (S := S) (.cmd c) (hcfg g o hb lb hlb c hc)
+        rw [mapStmtTys_cmd, Statement_subst_cmd] at h
+        exact (Stmt.cmd.inj h).symm
+      simp only [hcmds]
+    | abstract => rfl
+  have hheader : (substProc S proc).header = (proc.mapTys (LMonoTy.subst S) []).header := by
+    unfold substProc Procedure.mapTys
+    simp only
+  have hspec : (substProc S proc).spec = (proc.mapTys (LMonoTy.subst S) []).spec := by
+    unfold substProc Procedure.mapTys
+    simp only [hchk]
+  calc substProc S proc
+      = ⟨(substProc S proc).header, (substProc S proc).spec, (substProc S proc).body⟩ := rfl
+    _ = ⟨(proc.mapTys (LMonoTy.subst S) []).header, (proc.mapTys (LMonoTy.subst S) []).spec,
+          (proc.mapTys (LMonoTy.subst S) []).body⟩ := by rw [hheader, hspec, hbody]
+    _ = proc.mapTys (LMonoTy.subst S) [] := rfl
+
+/-! ### The substituted procedure is well typed -/
+
+/-- A type is collected from a procedure's annotations with its free variables exactly as
+    `annotTyVars` collects them. -/
+private theorem procCollect_annotTyVars (q : Procedure) :
+    procCollect annotTyVars LMonoTy.freeVars q =
+      (procCollect exprAnnotTys (fun t => [t]) q).flatMap LMonoTy.freeVars := by
+  rw [← Procedure.procCollect_flatMap]
+  congr 1
+  funext t
+  simp
+
+/-- The preconditions of the substituted procedure are those of the procedure, substituted. -/
+private theorem substProc_preconditions_values :
+    (substProc S proc).spec.preconditions.values =
+      proc.spec.preconditions.values.map fun c => { c with expr := c.expr.applyTypeSubst S } := by
+  simp only [substProc]
+  rw [← ListMap.values_map_snd]
+
+/-- The postconditions of the substituted procedure are those of the procedure, substituted. -/
+private theorem substProc_postconditions_values :
+    (substProc S proc).spec.postconditions.values =
+      proc.spec.postconditions.values.map fun c =>
+        { c with expr := c.expr.applyTypeSubst S } := by
+  simp only [substProc]
+  rw [← ListMap.values_map_snd]
+
+variable {S proc}
+
+/-- **A well-typed procedure without calls stays well typed with its type parameters
+    substituted** (`substProc`), when the global scopes declare nothing, `S` is defined on every
+    type parameter, and every value of `S` is a nullary type registered in the context. The
+    program may change, as long as every type it declares is declared by the old program or
+    named in `Y`, and no type the body declares is named in `Y`. -/
+private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes}
+    (h : ProcWellTyped P C ts proc) (hts : ∀ x, ts.find? x = none)
+    (hS : Subst.RangeKnown S C.knownTypes) (hval : ∀ v ∈ S.values, ∃ n, v = .tcons n [])
+    (hdom : ∀ a ∈ proc.header.typeArgs, (S.find? a).isSome)
+    (hncs : ∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true)
+    (hncg : ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c')
+    {Y : String → Prop}
+    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
+    (hY : ∀ ss o, proc.body = .structured ss o → ∀ tc ∈ Block.localTypeDecls ss, ¬ Y tc.name) :
+    ProcWellTyped P' C ts (GenOpaqueTypeParams.substProc S proc) := by
+  have hclosed : ∀ t, (∀ v ∈ LMonoTy.freeVars t, v ∈ proc.header.typeArgs) →
+      LMonoTy.freeVars (LMonoTy.subst S t) = [] :=
+    fun t ht => LMonoTy.freeVars_subst_eq_nil hval hdom ht
+  have hkin : (GenOpaqueTypeParams.substProc S proc).header.inputs.keys =
+      proc.header.inputs.keys := by
+    rw [substProc_inputs]; exact ListMap.keys_map_values _ fun q => LMonoTy.subst S q.2
+  have hkout : (GenOpaqueTypeParams.substProc S proc).header.outputs.keys =
+      proc.header.outputs.keys := by
+    rw [substProc_outputs]; exact ListMap.keys_map_values _ fun q => LMonoTy.subst S q.2
+  have hmono := h.initTypesMono
+  have hcfgDecl : ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds,
+      Statement.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) (.cmd c) := by
+    intro g o hb lb hlb c hc
+    obtain ⟨c', rfl⟩ := hncg g o hb lb hlb c hc
+    cases c' with
+    | init x ty e md =>
+      simp only [Procedure.initTypesMono, hb, List.all_eq_true] at hmono
+      have hmem : ty ∈ DetCFG.initTypes g := by
+        simp only [DetCFG.initTypes, List.mem_flatMap]
+        exact ⟨lb, hlb, .cmd (.init x ty e md), hc, by
+          simp [HasInitTypesImp.initTypes, CmdExt.initTypes, Cmd.initTypes]⟩
+      have hmono' := hmono ty hmem
+      obtain ⟨vs, τ⟩ := ty
+      simp only [LTy.isMonoType, LTy.boundVars, List.isEmpty_iff] at hmono'
+      subst hmono'
+      exact ⟨τ, rfl⟩
+    | _ => trivial
+  have hmapTys := substProc_eq_mapTys S proc
+    (fun ss o hb => (by
+      have hbt := h.bodyTyped
+      rw [hb] at hbt
+      cases hbt with
+      | structured _ _ _ _ hss => exact hss.allDeclTys_mono))
+    hcfgDecl
+  refine
+    { inputsNodup := hkin ▸ h.inputsNodup
+      outputsNodup := hkout ▸ h.outputsNodup
+      oldNamesFresh := ?_
+      inoutTypesEqual := ?_
+      typeArgsNodup := by rw [substProc_typeArgs]; exact List.nodup_nil
+      noUndeclaredVars := ?_
+      annotTyVarsBound := ?_
+      signatureWellKinded := ?_
+      modRights := ?_
+      preconditionsTyped := ?_
+      postconditionsTyped := ?_
+      bodyTyped := ?_ }
+  · intro g hg
+    rw [Procedure.Header.mem_keys_getInoutParams, hkin, hkout] at hg
+    rw [hkin, hkout]
+    exact h.oldNamesFresh g ((Procedure.Header.mem_keys_getInoutParams _ g).mpr hg)
+  · intro x ty ty' hx hy
+    rw [substProc_inputs] at hx
+    rw [substProc_outputs, ListMap.find?_map_snd] at hy
+    obtain ⟨⟨x0, ty0⟩, hmem, hq⟩ := List.mem_map.mp hx
+    simp only [Prod.mk.injEq] at hq
+    obtain ⟨rfl, rfl⟩ := hq
+    obtain ⟨ty1, h1, rfl⟩ := Option.map_eq_some_iff.mp hy
+    rw [h.inoutTypesEqual x0 ty0 ty1 hmem h1]
+  · intro v hv
+    exfalso
+    rw [substProc_inputs, substProc_outputs, ListMap.values_map_snd,
+      ListMap.values_map_snd] at hv
+    have hval' : ∀ l : List LMonoTy, (∀ t ∈ l, t ∈ proc.header.inputs.values ++
+        proc.header.outputs.values) → v ∉ LMonoTys.freeVars (l.map (LMonoTy.subst S)) := by
+      intro l hl hvl
+      obtain ⟨t, ht, hvt⟩ := LMonoTys.freeVars_exists hvl
+      obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
+      rw [hclosed t0 fun a ha => h.typeArg_of_mem_freeVars_formal (hl t0 ht0) ha] at hvt
+      cases hvt
+    rcases List.mem_append.mp hv with hv | hv
+    · exact hval' _ (fun t ht => List.mem_append_left _ ht) hv
+    · exact hval' _ (fun t ht => List.mem_append_right _ ht) hv
+  · intro v hv
+    exfalso
+    rw [hmapTys, procCollect_annotTyVars,
+      procCollect_mapTys exprAnnotTys (fun t => [t]) (LMonoTy.subst S) (LMonoTy.subst S) []
+        (exprAnnotTys_mapExprTys _) (fun _ => rfl), List.flatMap_map] at hv
+    obtain ⟨t, ht, hvt⟩ := List.mem_flatMap.mp hv
+    rw [hclosed t fun a ha => h.annotTyVarsBound a (by
+      rw [procCollect_annotTyVars]; exact List.mem_flatMap.mpr ⟨t, ht, ha⟩)] at hvt
+    cases hvt
+  · intro ty hty
+    rw [substProc_inputs, substProc_outputs, ListMap.values_map_snd,
+      ListMap.values_map_snd, ← List.map_append] at hty
+    obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp hty
+    exact (h.signatureWellKinded t0 ht0).subst S hS
+  · intro v hv
+    have hm := h.modRights
+    rw [hkout]
+    cases hb : proc.body with
+    | structured ss o =>
+      have hbody : (GenOpaqueTypeParams.substProc S proc).body =
+          .structured (ss.map (Core.Statement.Statement.subst S)) o := by
+        simp only [GenOpaqueTypeParams.substProc, hb]
+      rw [hbody] at hv ⊢
+      rw [hb] at hm
+      simp only [HasVarsImp.modifiedVars, HasVarsImp.definedVars] at hv hm ⊢
+      rw [Statements_subst_modifiedVars] at hv
+      rw [Statements_subst_definedVars]
+      exact hm v hv
+    | cfg g o =>
+      have hbody : (GenOpaqueTypeParams.substProc S proc).body =
+          .cfg (DetCFG.mapCmdsGuards g (mapCmdWith (mapExprTys (LMonoTy.subst S))
+            (LMonoTy.subst S)) (mapExprTys (LMonoTy.subst S))) o := by
+        rw [hmapTys]; simp only [Procedure.mapTys, hb]; rfl
+      have hfe : ∀ e, HasFvars.getFvars (P := Expression) (mapExprTys (LMonoTy.subst S) e) =
+          HasFvars.getFvars (P := Expression) e := fun e => by
+        rw [mapExprTys_subst]; exact Lambda.getVars_applyTypeSubst e S
+      obtain ⟨-, hmod, hdef⟩ := DetCFG.vars_mapCmdsGuards_mapCmdWith g (LMonoTy.subst S) hfe
+      rw [hbody] at hv ⊢
+      rw [hb] at hm
+      change v ∈ HasVarsImp.modifiedVars (P := Expression) (DetCFG.mapCmdsGuards g _ _) at hv
+      change v ∈ _ ++ HasVarsImp.definedVars (P := Expression) (DetCFG.mapCmdsGuards g _ _) false
+      rw [hmod] at hv
+      rw [hdef]
+      exact hm v hv
+    | abstract =>
+      have hbody : (GenOpaqueTypeParams.substProc S proc).body = .abstract := by
+        simp only [GenOpaqueTypeParams.substProc, hb]
+      rw [hbody] at hv
+      simp [HasVarsImp.modifiedVars] at hv
+  · intro c hc
+    rw [substProc_preconditions_values] at hc
+    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
+    exact ((h.preconditionsTyped c0 hc0).applyTypeSubst_bool S hS).of_scopeExtends
+      fun x ty hx => by rw [procInputScopes_substProc_find? S proc hts x]; exact hx
+  · intro c hc
+    rw [substProc_postconditions_values] at hc
+    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
+    exact ((h.postconditionsTyped c0 hc0).applyTypeSubst_bool S hS).of_scopeExtends
+      fun x ty hx => by rw [procBodyScopes_substProc_find? S proc hts x]; exact hx
+  · have hbt := h.bodyTyped
+    have hfind := procBodyScopes_substProc_find? S proc hts
+    cases hb : proc.body with
+    | structured ss o =>
+      rw [hb] at hbt
+      have hbody : (GenOpaqueTypeParams.substProc S proc).body =
+          .structured (ss.map (Core.Statement.Statement.subst S)) o := by
+        simp only [GenOpaqueTypeParams.substProc, hb]
+      rw [hbody]
+      cases hbt with
+      | structured _ C' ts' _ hss =>
+        obtain ⟨tsOut, hss', -⟩ :=
+          (hss.subst S hS (hncs ss o hb) hP (hY ss o hb)).of_findEq hfind
+        exact .structured _ _ _ _ hss'
+    | cfg g o =>
+      rw [hb] at hbt
+      have hbody : (GenOpaqueTypeParams.substProc S proc).body =
+          .cfg (DetCFG.mapCmdsGuards g (Core.Statement.Command.subst S)
+            (LExpr.applyTypeSubst · S)) o := by
+        simp only [GenOpaqueTypeParams.substProc, hb, substProc_cfg]
+      rw [hbody]
+      cases hbt with
+      | cfg _ R Γ _ hcfg =>
+        exact .cfg _ R _ _ ((hcfg.subst S hS fun t b hlk c hc =>
+          hncg g o hb (t, b) (List.mem_of_lookup_eq_some hlk) c hc).of_find? hfind)
+    | abstract =>
+      have hbody : (GenOpaqueTypeParams.substProc S proc).body = .abstract := by
+        simp only [GenOpaqueTypeParams.substProc, hb]
+      rw [hbody]
+      exact .abstract
+
+/-! ### The output's context during the run -/
+
+/-- The context `D` the output is typed in, against the context `C` the input is typed in, after
+    the opaque types named `E` are declared: `D` is `C` with each of `E` registered as a nullary
+    type. -/
+private structure OutCtx (E : List String) (C D : LContext CoreLParams) : Prop where
+  ctx : ContextExtra (· ∈ E) C D
+  registered : ∀ n ∈ E, D.knownTypes[n]? = some 0
+
+/-- Declaring opaque types for fresh opaque-prefixed names, distinct, types them, ending in a
+    context that registers them, when the input's context registers no opaque-prefixed name. -/
+private theorem opaqueTypes_typed {P' : Program} {ts : TypeScopes} :
+    ∀ (ns : List (TyIdentifier × String)) {E : List String} {C D : LContext CoreLParams},
+      OutCtx E C D → LContext.KnownTypesAll (fun n => IsOpq n = false) C →
+      (∀ q ∈ ns, IsOpq q.2 = true) → (∀ q ∈ ns, q.2 ∉ E) → (ns.map (·.2)).Nodup →
+      ∃ D', DeclsWellTyped P' D ts (opaqueTypes ns).1 D' ∧ OutCtx (E ++ ns.map (·.2)) C D'
+  | [], E, C, D, h, _, _, _, _ => ⟨D, .nil _ _, by simpa using h⟩
+  | q :: rest, E, C, D, h, hC, hopq, hfresh, hnd => by
+    have hn : q.2 ∉ D.knownTypes := by
+      intro hm
+      rcases h.ctx.knownTypes.onlyX _ hm with hc | he
+      · have h1 : IsOpq q.2 = false := hC _ hc
+        rw [hopq q List.mem_cons_self] at h1
+        cases h1
+      · exact hfresh q List.mem_cons_self he
+    let D1 : LContext CoreLParams :=
+      { D with knownTypes := D.knownTypes.insertIfNew q.2 0 }
+    have hadd : D.addKnownTypeWithError
+        { name := ({ name := q.2, params := [] } : TypeConstructor).name,
+          metadata := ({ name := q.2, params := [] } : TypeConstructor).numargs } default =
+        .ok D1 := by
+      simp only [LContext.addKnownTypeWithError, KnownTypes.addWithError]
+      rw [Identifiers.addWithError_of_not_mem (x := ⟨q.2, _⟩) hn]
+      rfl
+    have hmemD : ∀ (m : String) (a : Nat), D.knownTypes[m]? = some a → m ∈ D.knownTypes :=
+      fun m a hm => Std.HashMap.mem_iff_isSome_getElem?.mpr (by simp [hm])
+    have h1 : OutCtx (E ++ [q.2]) C D1 := by
+      refine ⟨⟨h.ctx.functions, h.ctx.datatypes, h.ctx.idents, h.ctx.rigidTypeVars,
+        ⟨fun n a hna => ?_, fun n hmem => ?_⟩⟩, fun n hnE => ?_⟩
+      · have hext := h.ctx.knownTypes.ext n a hna
+        simp only [D1, Std.HashMap.getElem?_insertIfNew]
+        split
+        · rename_i hc
+          have heq : q.2 = n := beq_iff_eq.mp hc.1
+          exact absurd (hmemD n a hext) (heq ▸ hc.2)
+        · exact hext
+      · simp only [D1] at hmem
+        rcases Std.HashMap.mem_insertIfNew.mp hmem with heq | hmem'
+        · exact .inr (List.mem_append_right _ (by
+            simp only [List.mem_singleton]; exact (beq_iff_eq.mp heq).symm))
+        · rcases h.ctx.knownTypes.onlyX n hmem' with h1 | h2
+          · exact .inl h1
+          · exact .inr (List.mem_append_left _ h2)
+      · simp only [D1, Std.HashMap.getElem?_insertIfNew]
+        rcases List.mem_append.mp hnE with hnE | hnE
+        · have hreg := h.registered n hnE
+          split
+          · rename_i hc
+            have heq : q.2 = n := beq_iff_eq.mp hc.1
+            exact absurd (hmemD n 0 hreg) (heq ▸ hc.2)
+          · exact hreg
+        · simp only [List.mem_singleton] at hnE
+          subst hnE
+          simp [hn]
+    obtain ⟨D', hds, h'⟩ := opaqueTypes_typed rest h1 hC
+      (fun q' hq => hopq q' (List.mem_cons_of_mem _ hq))
+      (fun q' hq hqE => by
+        rcases List.mem_append.mp hqE with hqE | hqE
+        · exact hfresh q' (List.mem_cons_of_mem _ hq) hqE
+        · simp only [List.mem_singleton] at hqE
+          exact (List.nodup_cons.mp hnd).1 (List.mem_map.mpr ⟨q', hq, hqE⟩))
+      (List.nodup_cons.mp hnd).2
+    refine ⟨D', .cons _ _ _ _ _ _ (.type_con _ _ _ _ _ hadd) hds, ?_⟩
+    simpa using h'
+
+/-! ### Facts the induction over the declarations reads -/
+
+/-- A substitution sending each annotation type variable of an expression to a nullary type
+    leaves none. -/
+private theorem annotTyVars_applyTypeSubst_eq_nil {S : Subst} {e : Expression.Expr}
+    (hval : ∀ v ∈ S.values, ∃ n, v = .tcons n []) (hdom : ∀ a ∈ annotTyVars e, (S.find? a).isSome) :
+    annotTyVars (e.applyTypeSubst S) = [] := by
+  rw [← mapExprTys_subst]
+  unfold annotTyVars
+  rw [exprAnnotTys_mapExprTys, List.flatMap_map]
+  refine List.flatMap_eq_nil_iff.mpr fun t ht =>
+    LMonoTy.freeVars_subst_eq_nil hval hdom fun v hv => ?_
+  exact List.mem_flatMap.mpr ⟨t, ht, hv⟩
+
+/-- The range of the substitution of `opaqueTypes ns` holds nullary types. -/
+private theorem opaqueTypes_values {ns : List (TyIdentifier × String)} :
+    ∀ v ∈ (opaqueTypes ns).2.values, ∃ n, v = .tcons n [] := by
+  intro v hv
+  obtain ⟨q, -, rfl⟩ := Subst.mem_values_ofNullaryConsts hv
+  exact ⟨q.2, rfl⟩
+
+/-- The substitution of `opaqueTypes ns` sends every name `ns` pairs. -/
+private theorem opaqueTypes_find? {ns : List (TyIdentifier × String)} {a : TyIdentifier}
+    (ha : a ∈ ns.map (·.1)) : ((opaqueTypes ns).2.find? a).isSome := by
+  simp only [opaqueTypes, Subst.find?_ofNullaryConsts, Option.isSome_map]
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp ha
+  exact List.find?_isSome.mpr ⟨q, hq, by simp⟩
+
+/-- The range of the substitution of `opaqueTypes ns` is registered once its names are
+    registered as nullary types. -/
+private theorem opaqueTypes_rangeKnown {ns : List (TyIdentifier × String)} {ks : Lambda.KnownTypes}
+    (h : ∀ q ∈ ns, ks[q.2]? = some 0) : Subst.RangeKnown (opaqueTypes ns).2 ks := by
+  intro v hv
+  obtain ⟨q, hq, rfl⟩ := Subst.mem_values_ofNullaryConsts hv
+  rw [LMonoTy.knownInstance_iff_wellKinded]
+  intro ref k hk
+  simp only [getTypeConsArities, List.length_nil, List.flatMap_nil, List.mem_cons, Prod.mk.injEq,
+    List.not_mem_nil, or_false] at hk
+  obtain ⟨rfl, rfl⟩ := hk
+  exact h q hq
+
+/-! ### The declarations of the output are well typed -/
+
+/-- **The declarations the pass makes of well-typed declarations are well typed** (`DeclsWT`),
+    each block from the context the output's earlier blocks leave: the input's context with the
+    opaque types drawn so far registered (`OutCtx`). The input's procedures make no call, its
+    type names and those of its procedure bodies have no opaque prefix, nor do the known types of
+    its context, and the global scopes declare nothing. -/
+private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, ts.find? x = none)
+    (htn : ∀ n ∈ programNamesOfKind p .type, IsOpq n.name = false)
+    (hnc : ∀ proc md, Decl.proc proc md ∈ p.decls →
+      proc.body.allStatements Statements.noCalls = true)
+    (hlt : ∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
+      ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false)
+    (hP : ∀ n ∈ programNamesOfKind p' .type,
+      n ∈ programNamesOfKind p .type ∨ IsOpq n.name = true) :
+    ∀ (ds : List Decl) (blks : List (List Decl × List (TyIdentifier × String))),
+      (∀ d ∈ ds, d ∈ p.decls) → List.Rel₂ (fun d b => BlockWT d b.1 b.2) ds blks →
+      (∀ q ∈ (blks.map (·.2)).flatten, IsOpq q.2 = true) →
+      (((blks.map (·.2)).flatten).map (·.2)).Nodup →
+      ∀ (E : List String) (C D Cend : LContext CoreLParams), OutCtx E C D →
+        LContext.KnownTypesAll (fun n => IsOpq n = false) C → (∀ n ∈ E, IsOpq n = true) →
+        (∀ q ∈ (blks.map (·.2)).flatten, q.2 ∉ E) → DeclsWellTyped p C ts ds Cend →
+        ∃ Dend, DeclsWellTyped p' D ts (blks.map (·.1)).flatten Dend
+  | [], [], _, .nil, _, _, _, _, D, _, _, _, _, _, _ => ⟨D, .nil _ _⟩
+  | d :: ds, (blk, ns) :: blks, hmem, .cons hb hr, hopq, hnd, E, C, D, Cend, hout, hC, hE,
+      hfresh, .cons _ C1 _ _ _ _ hd hds => by
+    have hdp : d ∈ p.decls := hmem d List.mem_cons_self
+    have hmem' : ∀ d' ∈ ds, d' ∈ p.decls := fun d' h => hmem d' (List.mem_cons_of_mem _ h)
+    simp only [List.map_cons, List.flatten_cons, List.mem_append,
+      List.map_append] at hopq hnd hfresh ⊢
+    have hopq' : ∀ q ∈ (blks.map (·.2)).flatten, IsOpq q.2 = true := fun q hq => hopq q (.inr hq)
+    have hnd' := (List.nodup_append.mp hnd).2.1
+    have hdisj := (List.nodup_append.mp hnd).2.2
+    -- The types `d` declares have no opaque prefix, so none is among the opaque types drawn.
+    have hnames : declNameKind d = .type → ∀ n ∈ d.names, IsOpq n.name = false :=
+      fun hk n hn => htn n (hk ▸ mem_programNamesOfKind hdp hn)
+    have hC1 : LContext.KnownTypesAll (fun n => IsOpq n = false) C1 := hd.knownTypesAll hC hnames
+    have hnotE : ∀ n, IsOpq n = false → n ∉ E := fun n hn hnE => by
+      rw [hE n hnE] at hn; cases hn
+    dsimp only at hb
+    rcases hb with ⟨rfl, rfl, -, -⟩ | ⟨proc, md, rfl, hfst, rfl⟩ | ⟨l, md, rfl, hfst, rfl⟩
+    · -- The declaration is kept.
+      obtain ⟨D1, hd', hD1⟩ := hd.extra hout.ctx (Y := fun n => IsOpq n = true) hP
+        (fun tc md' h => hnotE _ (hnames (by subst h; rfl) ⟨tc.name, ()⟩ (by
+          subst h; simp [Decl.names, TypeDecl.names])))
+        (fun syn md' h => hnotE _ (hnames (by subst h; rfl) syn.name (by
+          subst h; simp [Decl.names, TypeDecl.names])))
+        (fun b md' h dt hdt => hnotE _ (hnames (by subst h; rfl) ⟨dt.name, ()⟩ (by
+          subst h; simp only [Decl.names, TypeDecl.names, List.mem_map]; exact ⟨dt, hdt, rfl⟩)))
+        (fun proc md' h => by
+          subst h
+          refine ⟨fun ss o hb => ⟨Procedure.noCalls_structured (hnc proc md' hdp) ss o hb,
+            fun tc htc => hnotE _ (hlt proc md' ss o hdp hb tc htc),
+            fun tc htc h' => by rw [hlt proc md' ss o hdp hb tc htc] at h'; cases h'⟩,
+            fun g o hb t b hlk c hc => Procedure.noCalls_cfg (hnc proc md' hdp) g o hb (t, b)
+              (List.mem_of_lookup_eq_some hlk) c hc⟩)
+      have hout1 : OutCtx E C1 D1 :=
+        ⟨hD1, fun n hn => hd'.contextExtends.knownTypes n 0 (hout.registered n hn)⟩
+      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd' E C1
+        D1 Cend hout1 hC1 hE (fun q hq => hfresh q (.inr hq)) hds
+      exact ⟨Dend, .cons _ _ _ _ _ _ hd' (by simpa using hds')⟩
+    · -- A procedure with type parameters: its opaque types, then it substituted.
+      cases hd with
+      | proc _ _ _ hp =>
+      obtain ⟨Dk, hopqDecls, houtk⟩ := opaqueTypes_typed (P' := p') (ts := ts) ns hout hC
+        (fun q hq => hopq q (.inl hq)) (fun q hq => hfresh q (.inl hq))
+        (List.nodup_append.mp hnd).1
+      have hreg : ∀ q ∈ ns, Dk.knownTypes[q.2]? = some 0 := fun q hq =>
+        houtk.registered _ (List.mem_append_right _ (List.mem_map_of_mem hq))
+      have hp' := hp.extra houtk.ctx (P' := p') (Y := fun n => IsOpq n = true)
+        (Procedure.noCalls_structured (hnc proc md hdp))
+        (fun g o hb t b hlk c hc => Procedure.noCalls_cfg (hnc proc md hdp) g o hb (t, b)
+          (List.mem_of_lookup_eq_some hlk) c hc)
+        (fun ss o hb tc htc hm => by
+          rcases List.mem_append.mp hm with hm | hm
+          · exact hnotE _ (hlt proc md ss o hdp hb tc htc) hm
+          · obtain ⟨q, hq, he⟩ := List.mem_map.mp hm
+            have := hopq q (.inl hq)
+            rw [he, hlt proc md ss o hdp hb tc htc] at this
+            cases this)
+        hP (fun ss o hb tc htc h' => by rw [hlt proc md ss o hdp hb tc htc] at h'; cases h')
+      have hsub := GenOpaqueTypeParams.ProcWellTyped.substProc hp' (S := (opaqueTypes ns).2)
+        (P' := p') (Y := fun _ => False) hts
+        (opaqueTypes_rangeKnown hreg) opaqueTypes_values
+        (fun a ha => opaqueTypes_find? (by rw [hfst]; exact List.mem_of_mem_dedup _ _ ha))
+        (Procedure.noCalls_structured (hnc proc md hdp))
+        (Procedure.noCalls_cfg (hnc proc md hdp)) (fun n hn => .inl hn) (fun _ _ _ _ _ h => h)
+      have houtk' : OutCtx (E ++ ns.map (·.2)) C Dk := houtk
+      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd'
+        (E ++ ns.map (·.2)) C Dk Cend houtk' hC
+        (fun n hn => by
+          rcases List.mem_append.mp hn with hn | hn
+          · exact hE n hn
+          · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn; exact hopq q (.inl hq))
+        (fun q hq hqE => by
+          rcases List.mem_append.mp hqE with hqE | hqE
+          · exact hfresh q (.inr hq) hqE
+          · exact hdisj _ hqE _ (List.mem_map_of_mem hq) rfl)
+        hds
+      rw [List.append_assoc, List.singleton_append]
+      exact ⟨Dend, hopqDecls.append (.cons _ _ _ _ _ _ (.proc _ _ _ md hsub) hds')⟩
+    · -- A lemma with type parameters: its opaque types, then it substituted.
+      cases hd with
+      | lemma _ _ _ he _ hv =>
+      obtain ⟨Dk, hopqDecls, houtk⟩ := opaqueTypes_typed (P' := p') (ts := ts) ns hout hC
+        (fun q hq => hopq q (.inl hq)) (fun q hq => hfresh q (.inl hq))
+        (List.nodup_append.mp hnd).1
+      have hreg : ∀ q ∈ ns, Dk.knownTypes[q.2]? = some 0 := fun q hq =>
+        houtk.registered _ (List.mem_append_right _ (List.mem_map_of_mem hq))
+      have he' : ExprWellTyped Dk ts (l.e.applyTypeSubst (opaqueTypes ns).2) .bool :=
+        ((he.of_contextExtends houtk.ctx.contextExtends).applyTypeSubst_bool _
+          (opaqueTypes_rangeKnown hreg)).of_scopeExtends fun x ty hx => by
+            rw [TypeScopes.find?_substTys, hts x] at hx; cases hx
+      have hclosed : annotTyVars (l.e.applyTypeSubst (opaqueTypes ns).2) = [] :=
+        annotTyVars_applyTypeSubst_eq_nil opaqueTypes_values
+          (fun a ha => opaqueTypes_find? (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv a ha)))
+      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd'
+        (E ++ ns.map (·.2)) C Dk Cend houtk hC
+        (fun n hn => by
+          rcases List.mem_append.mp hn with hn | hn
+          · exact hE n hn
+          · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn; exact hopq q (.inl hq))
+        (fun q hq hqE => by
+          rcases List.mem_append.mp hqE with hqE | hqE
+          · exact hfresh q (.inr hq) hqE
+          · exact hdisj _ hqE _ (List.mem_map_of_mem hq) rfl)
+        hds
+      rw [List.append_assoc, List.singleton_append]
+      exact ⟨Dend, hopqDecls.append (.cons _ _ _ _ _ _
+        (.lemma _ _ { l with typeArgs := [], e := l.e.applyTypeSubst (opaqueTypes ns).2 } md he'
+          List.nodup_nil (fun v hv => by simp [hclosed] at hv)) hds')⟩
+
+/-! ### The names the output declares -/
+
+/-- The names of kind `k` a list of declarations declares. -/
+private abbrev namesOfKind (k : DeclKind) (ds : List Decl) : List Expression.Ident :=
+  (ds.filter fun d => declNameKind d == k).flatMap Decl.names
+
+/-- The opaque type names `ns` draws, as identifiers, when `k` is the kind of types. -/
+private abbrev opaqueNames (k : DeclKind) (ns : List (TyIdentifier × String)) :
+    List Expression.Ident :=
+  if k = .type then ns.map fun q => ⟨q.2, ()⟩ else []
+
+/-- The names of kind `k` of a concatenation are those of its parts. -/
+private theorem namesOfKind_append (k : DeclKind) (a b : List Decl) :
+    namesOfKind k (a ++ b) = namesOfKind k a ++ namesOfKind k b := by
+  simp only [namesOfKind, List.filter_append, List.flatMap_append]
+
+/-- The names of kind `k` one declaration declares. -/
+private theorem namesOfKind_singleton (k : DeclKind) (d : Decl) :
+    namesOfKind k [d] = if declNameKind d = k then d.names else [] := by
+  by_cases h : declNameKind d = k <;> simp [namesOfKind, h]
+
+/-- The opaque types `opaqueTypes ns` declares are the names `ns` draws. -/
+private theorem namesOfKind_opaqueTypes (k : DeclKind) :
+    ∀ ns : List (TyIdentifier × String),
+      namesOfKind k (opaqueTypes ns).1 = opaqueNames k ns
+  | [] => by simp [namesOfKind, opaqueNames, opaqueTypes]
+  | q :: rest => by
+    have ih := namesOfKind_opaqueTypes k rest
+    have hd : declNameKind (Decl.opaqueType q.2) = .type := rfl
+    have hn : (Decl.opaqueType q.2).names = [⟨q.2, ()⟩] := rfl
+    rw [show (opaqueTypes (q :: rest)).1 = [Decl.opaqueType q.2] ++ (opaqueTypes rest).1 from rfl,
+      namesOfKind_append, ih, namesOfKind_singleton, hd, hn]
+    by_cases hk : k = .type
+    · subst hk; simp [opaqueNames]
+    · simp [opaqueNames, hk, Ne.symm hk]
+
+/-- The names a block declares are the opaque types it draws and the names of the declaration it
+    is made of. -/
+private theorem namesOfKind_block (k : DeclKind) {d : Decl} {blk : List Decl}
+    {ns : List (TyIdentifier × String)} (hb : BlockWT d blk ns) :
+    namesOfKind k blk = opaqueNames k ns ++ namesOfKind k [d] := by
+  rcases hb with ⟨rfl, rfl, -, -⟩ | ⟨proc, md, rfl, -, rfl⟩ | ⟨l, md, rfl, -, rfl⟩
+  · simp [opaqueNames]
+  · rw [namesOfKind_append, namesOfKind_opaqueTypes, namesOfKind_singleton,
+      namesOfKind_singleton]
+    rfl
+  · rw [namesOfKind_append, namesOfKind_opaqueTypes, namesOfKind_singleton,
+      namesOfKind_singleton]
+    rfl
+
+/-- The names of kind `k` the output declares are those of the input followed, up to order, by
+    the opaque types drawn when `k` is the kind of types. -/
+private theorem namesOfKind_perm (k : DeclKind) :
+    ∀ {ds : List Decl} {blks : List (List Decl × List (TyIdentifier × String))},
+      List.Rel₂ (fun d b => BlockWT d b.1 b.2) ds blks →
+      (namesOfKind k (blks.map (·.1)).flatten).Perm
+        (namesOfKind k ds ++ opaqueNames k (blks.map (·.2)).flatten)
+  | [], [], .nil => by simp [opaqueNames]
+  | d :: ds, (blk, ns) :: blks, .cons hb hr => by
+    have ih := namesOfKind_perm k hr
+    have hblk := namesOfKind_block k hb
+    have hon : opaqueNames k (ns ++ (blks.map (·.2)).flatten) =
+        opaqueNames k ns ++ opaqueNames k (blks.map (·.2)).flatten := by
+      simp only [opaqueNames]; split <;> simp
+    simp only [List.map_cons, List.flatten_cons]
+    rw [namesOfKind_append, hblk, hon, show d :: ds = [d] ++ ds from rfl, namesOfKind_append]
+    refine (List.Perm.append_left _ ih).trans ?_
+    refine List.perm_iff_count.mpr fun a => ?_
+    simp only [List.count_append]
+    omega
+
+/-! ### A run of the pipeline phase -/
+
+/-- `genOpaqueTypeParams` keeps the factory and a well-formed generator. -/
+private theorem genOpaqueTypeParams_good (F : Lambda.Factory CoreLParams) (p : Program)
+    (avoid : Bool) (extra : List String) :
+    Transform.Good (fun σ => σ.genState.WF ∧ σ.factory = F)
+      (genOpaqueTypeParams p avoid extra) := by
+  have hname : ∀ taken name tv, Transform.Good (fun σ => σ.genState.WF ∧ σ.factory = F)
+      (liftM (genOpaqueTypeName taken name tv) : Transform.CoreTransformM CoreIdent) :=
+    fun _ _ _ => Transform.Good.lift (Transform.GenOK.genAvoiding _ _)
+      fun _ h => ⟨h.1, fun _ hγ => ⟨hγ, h.2⟩⟩
+  have hsubst : ∀ taken name tyVars, Transform.Good (fun σ => σ.genState.WF ∧ σ.factory = F)
+      (mkOpaqueSubst taken name tyVars) := fun taken name tyVars => by
+    unfold mkOpaqueSubst
+    exact .bind (.mapM (fun tv => .bind (hname taken name tv) fun _ => .pure _) _) fun _ => .pure _
+  unfold genOpaqueTypeParams runAvoiding genOpaqueProc genOpaqueLemma
+  refine .bind (.bind (Transform.Good.foldlM (fun acc d => ?_) _ _) fun _ => .pure _)
+    fun _ => .pure _
+  repeat first
+    | exact Transform.Good.pure _
+    | exact Transform.Good.throw _
+    | exact .bind (hsubst _ _ _) fun _ => .pure _
+    | refine Transform.Good.bind ?_ fun _ => ?_
+    | dsimp only
+    | split
+
+/-- The lemmas of the output of `runAvoiding` have no annotation type variable when those of
+    its input have only type parameters. -/
+private theorem declsWT_closed :
+    ∀ {ds : List Decl} {blks : List (List Decl × List (TyIdentifier × String))},
+      List.Rel₂ (fun d b => BlockWT d b.1 b.2) ds blks →
+      (∀ l md, Decl.lemma l md ∈ ds → ∀ v ∈ annotTyVars l.e, v ∈ l.typeArgs) →
+      ∀ l md, Decl.lemma l md ∈ (blks.map (·.1)).flatten → annotTyVars l.e = []
+  | [], [], .nil, _ => by intro _ _ h; cases h
+  | d :: ds, (blk, ns) :: blks, .cons hb hr, hv => by
+    intro l md hm
+    simp only [List.map_cons, List.flatten_cons, List.mem_append] at hm
+    rcases hm with hm | hm
+    · dsimp only at hb
+      have hopq : Decl.lemma l md ∉ (opaqueTypes ns).1 := by
+        simp [opaqueTypes, Decl.opaqueType]
+      rcases hb with ⟨rfl, rfl, -, hlk⟩ | ⟨proc, md', rfl, -, rfl⟩ | ⟨l', md', rfl, hfst, -, rfl⟩
+      · rcases List.mem_singleton.mp hm with rfl
+        refine List.eq_nil_iff_forall_not_mem.mpr fun v hv' => ?_
+        have := List.mem_of_mem_dedup _ _ (hv l md List.mem_cons_self v hv')
+        rw [hlk l md rfl] at this
+        cases this
+      · rcases List.mem_append.mp hm with hm | hm
+        · exact absurd hm hopq
+        · simp at hm
+      · rcases List.mem_append.mp hm with hm | hm
+        · exact absurd hm hopq
+        · rcases List.mem_singleton.mp hm with ⟨⟩
+          exact annotTyVars_applyTypeSubst_eq_nil opaqueTypes_values fun a ha => opaqueTypes_find?
+            (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv l' _ List.mem_cons_self a ha))
+    · exact declsWT_closed hr (fun l' md' h => hv l' md' (List.mem_cons_of_mem _ h)) l md hm
+
+/-- **What a run of the pipeline phase makes of the declarations** (`DeclsWT`), when the
+    annotation type variables of each lemma are among its type parameters, with the factory it
+    started with and a well-formed generator. -/
+private theorem pipelinePhase_declsWT {p out : Program} {s s' : Transform.CoreTransformState}
+    {changed : Bool} (hwf : s.genState.WF)
+    (hv : ∀ l md, Decl.lemma l md ∈ p.decls → ∀ v ∈ annotTyVars l.e, v ∈ l.typeArgs)
+    (h : (genOpaqueTypeParamsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
+    DeclsWT p.decls out.decls ∧ s'.genState.WF ∧ s'.factory = s.factory := by
+  have hgood := Transform.Good.withClaimedPrefixes (I := fun σ => σ.genState.WF ∧
+      σ.factory = s.factory) (fun _ h _ => h) (pass := "genOpaqueTypeParams")
+    (pfxs := [opaqueTypePrefix, freeTyPrefix]) (p := p)
+    (recorded := fun _ out => [opaqueTypePrefix, freeTyPrefix].filter
+      (Transform.declaresWithPrefix out))
+    (fun free => genOpaqueTypeParams_good s.factory p (!free) (factoryNames s.factory))
+  rw [genOpaqueTypeParamsPipelinePhase_ok] at h
+  have ⟨⟨hwf', hfac⟩, _⟩ := hgood s _ s' ⟨hwf, rfl⟩ h
+  refine ⟨?_, hwf', hfac⟩
+  obtain ⟨_, _, s₀, out₀, ht, hg, rfl⟩ := Transform.withClaimedPrefixes_run h
+  have hpost : ∀ avoid, Transform.PostGen CoreGenState.WF
+      (genOpaqueTypeParams p avoid (factoryNames s.factory)) fun r _ =>
+      DeclsWT p.decls r.2.decls := fun _ => by
+    unfold genOpaqueTypeParams
+    refine Transform.PostGen.bind (runAvoiding_postWT _ p) fun w =>
+      Transform.PostGen.pure fun _ hw => ?_
+    obtain ⟨-, blks, hr, he, hq, hnd⟩ := hw
+    refine ⟨blks, hr, ?_, hq, hnd⟩
+    rw [closeLemmaTypeVarsAvoiding_of_closed _ _ (he ▸ declsWT_closed hr hv), he]
+  exact hpost _ s₀ _ _ (hg ▸ hwf) ht
+
+/-- The opaque type names drawn, as identifiers, are distinct when their strings are. -/
+private theorem opaqueNames_nodup {k : DeclKind} {ns : List (TyIdentifier × String)}
+    (h : (ns.map (·.2)).Nodup) : (opaqueNames k ns).Nodup := by
+  unfold opaqueNames
+  split
+  · have : ns.map (fun q => (⟨q.2, ()⟩ : Expression.Ident)) =
+        (ns.map (·.2)).map fun n => (⟨n, ()⟩ : Expression.Ident) := by simp
+    rw [this]
+    exact List.Pairwise.map _ (fun a b hab heq => hab (congrArg Lambda.Identifier.name heq)) h
+  · exact .nil
+
+/-- **The names the output of a run declares**: of each kind, distinct when those of the input
+    are and its type names have no opaque prefix; of types, those of the input or opaque-prefixed
+    ones. -/
+private theorem declsWT_names {p out : Program} (h : DeclsWT p.decls out.decls)
+    (hnd : ∀ k, (programNamesOfKind p k).Nodup)
+    (htn : ∀ n ∈ programNamesOfKind p .type, IsOpq n.name = false) :
+    (∀ k, (programNamesOfKind out k).Nodup) ∧
+      ∀ n ∈ programNamesOfKind out .type,
+        n ∈ programNamesOfKind p .type ∨ IsOpq n.name = true := by
+  obtain ⟨blks, hr, he, hq, hndd⟩ := h
+  have hperm : ∀ k, (programNamesOfKind out k).Perm
+      (programNamesOfKind p k ++ opaqueNames k (blks.map (·.2)).flatten) := fun k => by
+    show (namesOfKind k out.decls).Perm _
+    rw [he]
+    exact namesOfKind_perm k hr
+  have hopqN : ∀ k, ∀ n ∈ opaqueNames k (blks.map (·.2)).flatten, IsOpq n.name = true :=
+    fun k n hn => by
+      unfold opaqueNames at hn
+      split at hn
+      · obtain ⟨q, hqm, rfl⟩ := List.mem_map.mp hn
+        exact hq q hqm
+      · cases hn
+  refine ⟨fun k => (hperm k).nodup_iff.mpr ?_, fun n hn => ?_⟩
+  · refine List.nodup_append.mpr ⟨hnd k, opaqueNames_nodup hndd, fun a ha b hb hab => ?_⟩
+    subst hab
+    have h1 := hopqN k a hb
+    unfold opaqueNames at hb
+    split at hb
+    · rename_i hk
+      subst hk
+      rw [htn a ha] at h1
+      cases h1
+    · cases hb
+  · rcases List.mem_append.mp ((hperm .type).mem_iff.mp hn) with h | h
+    · exact .inl h
+    · exact .inr (hopqN _ n h)
+
+/-- **A run of the pipeline phase keeps programs well typed**, in the same context, variable
+    scopes and factory, when the scopes declare nothing, no procedure makes a call, and no type
+    name of the input, of its procedure bodies or of the context has the opaque prefix. It ends
+    with a well-formed generator state and the factory it started with. -/
+theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeScopes} {p out : Program}
+    {s s' : Transform.CoreTransformState} {changed : Bool} (hwf : s.genState.WF)
+    (hts : ∀ x, ts.find? x = none)
+    (hnc : Program.allStatements Statements.noCalls p = true)
+    (htn : ∀ n ∈ programNamesOfKind p .type, IsOpq n.name = false)
+    (hlt : ∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
+      ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false)
+    (hC : LContext.KnownTypesAll (fun n => IsOpq n = false) C)
+    (hwt : ProgramWellTyped C ts p)
+    (h : (genOpaqueTypeParamsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
+    ProgramWellTyped C ts out ∧ s'.genState.WF ∧ s'.factory = s.factory := by
+  obtain ⟨hnd, Cend, hds⟩ := hwt
+  have hlv : ∀ l md, Decl.lemma l md ∈ p.decls → ∀ v ∈ annotTyVars l.e, v ∈ l.typeArgs := by
+    intro l md hm
+    obtain ⟨_, _, _, hdl⟩ := hds.mem_typed _ hm
+    cases hdl with
+    | lemma _ _ _ _ _ hv => exact hv
+  obtain ⟨hd, hwf', hfac⟩ := pipelinePhase_declsWT hwf hlv h
+  obtain ⟨hnd', hP⟩ := declsWT_names hd hnd htn
+  obtain ⟨blks, hr, he, hq, hndd⟩ := hd
+  have hnc' : ∀ proc md, Decl.proc proc md ∈ p.decls →
+      proc.body.allStatements Statements.noCalls = true := fun proc md hd => by
+    simpa [Program.allStatements, Decl.allStatements] using List.all_eq_true.mp hnc _ hd
+  obtain ⟨Dend, hds'⟩ := declsWT_typed (p' := out) hts htn hnc' hlt hP p.decls blks
+    (fun _ h => h) hr hq hndd [] C C Cend ⟨ContextExtra.refl _ C, fun _ h => by cases h⟩ hC
+    (fun _ h => by cases h) (fun _ _ h => by cases h) hds
+  exact ⟨⟨hnd', Dend, he ▸ hds'⟩, hwf', hfac⟩
+
+end Core.GenOpaqueTypeParams

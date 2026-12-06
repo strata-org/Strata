@@ -3116,6 +3116,23 @@ theorem LMonoTy.mem_freeVars_subst (ρ : Subst) (t : LMonoTy) (x : TyIdentifier)
     · exact Or.inl hρ
     · exact Or.inr ⟨LMonoTys.freeVars_mem_subset ha hfa, hnone⟩
 
+/-- A type whose type variables are all among `typeArgs` has none left after a substitution
+    defined on each of `typeArgs` whose values are nullary types. -/
+theorem LMonoTy.freeVars_subst_eq_nil {S : Subst} {typeArgs : List TyIdentifier} {t : LMonoTy}
+    (hval : ∀ v ∈ S.values, ∃ n, v = .tcons n [])
+    (hdom : ∀ a ∈ typeArgs, (S.find? a).isSome)
+    (ht : ∀ v ∈ LMonoTy.freeVars t, v ∈ typeArgs) :
+    LMonoTy.freeVars (LMonoTy.subst S t) = [] := by
+  refine List.eq_nil_iff_forall_not_mem.mpr fun v hv => ?_
+  rcases LMonoTy.mem_freeVars_subst S t v hv with hS | ⟨hvt, hnone⟩
+  · simp only [Subst.freeVars, List.mem_flatMap] at hS
+    obtain ⟨u, hu, hvu⟩ := hS
+    obtain ⟨n, rfl⟩ := hval u hu
+    simp [LMonoTy.freeVars, LMonoTys.freeVars] at hvu
+  · have := hdom v (ht v hvt)
+    rw [hnone] at this
+    cases this
+
 /-- After removing keys, a removed key is unbound and other lookups are unchanged. -/
 private theorem Subst.find?_removeKeys (X : Subst) (R : List TyIdentifier) (x : TyIdentifier) :
     HMaps.find? (Subst.removeKeys X R) x = if x ∈ R then none else HMaps.find? X x := by

@@ -218,6 +218,53 @@ public theorem mem_keys_addInNewest [LawfulBEq α] [LawfulHashable α] {ms : HMa
     rw [find?_addInNewest] at hv
     cases hs : scope.find? k <;> cases hm : m.find? k <;> simp_all [find?]
 
+/-- Mapping the values of a map with `x` inserted at `v` is equivalent to inserting `x` at
+    `f v` into the mapped map. -/
+private theorem mapValues_insert_scope_equiv [LawfulBEq α] [LawfulHashable α] {γ : Type w}
+    (f : β → γ) (m : HMap α β) (x : α) (v : β) :
+    HMap.Equiv ((m.insert x v).mapValues f) ((m.mapValues f).insert x (f v)) := by
+  intro k
+  rw [HMap.find?_mapValues]
+  by_cases hk : k = x
+  · subst hk; rw [HMap.find?_insert_self, HMap.find?_insert_self]; rfl
+  · have hne : (k != x) = true := by simpa using hk
+    rw [HMap.find?_insert_ne _ _ _ _ hne, HMap.find?_insert_ne _ _ _ _ hne, HMap.find?_mapValues]
+
+/-- Mapping the values of a stack with `x` updated to `v` is equivalent to updating `x` to
+    `f v` in the mapped stack. -/
+private theorem mapValues_update_equiv [LawfulBEq α] [LawfulHashable α] {γ : Type w}
+    (f : β → γ) (ms : HMaps α β) (x : α) (v : β) :
+    Equiv (mapValues f (ms.update x v)) ((mapValues f ms).update x (f v)) := by
+  induction ms with
+  | nil => exact True.intro
+  | cons m rest ih =>
+    simp only [update, mapValues, List.map_cons, HMap.find?_mapValues]
+    cases hm : m.find? x with
+    | none => exact ⟨HMap.Equiv.refl _, ih⟩
+    | some _ => exact ⟨mapValues_insert_scope_equiv f m x v, Equiv.refl _⟩
+
+/-- Mapping the values of a stack with `x` inserted at `v` is equivalent to inserting `x` at
+    `f v` into the mapped stack. -/
+public theorem mapValues_insert_equiv [LawfulBEq α] [LawfulHashable α] {γ : Type w}
+    (f : β → γ) (ms : HMaps α β) (x : α) (v : β) :
+    Equiv (mapValues f (ms.insert x v)) ((mapValues f ms).insert x (f v)) := by
+  unfold insert
+  rw [find?_mapValues]
+  cases hx : ms.find? x with
+  | none =>
+    cases ms with
+    | nil =>
+      refine ⟨(mapValues_insert_scope_equiv f .empty x v).trans fun k => ?_, True.intro⟩
+      by_cases hk : k = x
+      · subst hk; rw [HMap.find?_insert_self, HMap.find?_insert_self]
+      · have hne : (k != x) = true := by simpa using hk
+        rw [HMap.find?_insert_ne _ _ _ _ hne, HMap.find?_insert_ne _ _ _ _ hne,
+          HMap.find?_mapValues, HMap.find?_empty]
+        simp only [mapValues, List.map_nil, newest, HMap.find?_empty, Option.map_none]
+    | cons m rest =>
+      exact ⟨mapValues_insert_scope_equiv f m x v, Equiv.refl _⟩
+  | some _ => exact mapValues_update_equiv f ms x v
+
 end HMaps
 
 namespace HMap

@@ -530,9 +530,11 @@ theorem count_meets_contract :
     testParams (fun _ h => by simp [testParams] at h) _ _ _ _ _ _ _ Core.CoreGenState.wf_emp
     (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
     Strata.HoareUtils.defaultScopes_find?
-    (fun proc hf => by
+    ⟨fun proc hf => by
       obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
-      exact ⟨_, false, count_body_eq, by native_decide⟩) hrun
+      exact ⟨_, false, count_body_eq⟩,
+     show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
+    hrun
     countOut_meets_contract
 
 /-! ## The phase keeps programs well typed -/
@@ -668,10 +670,11 @@ theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
 
 /-- **Inserting the loop invariant checks and then eliminating loops carries contract triples
     back**, by `Core.Specification.PhasePreservesContractTripleWhen.comp`: a procedure `f` with a
-    call-free structured body before each phase meets its contract in the type-checked program
-    `q`, at gate parameters reserving the prefix of the measure snapshot variables, when it meets
-    it in the program the two phases return. The second phase starts from the well-typed
-    program the first returns (`insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`). -/
+    structured body meets its contract in the type-checked program `q`, at gate parameters
+    reserving the prefix of the measure snapshot variables, when both `q` and the program between
+    the two phases make no call and `f` meets its contract in the program the two phases return.
+    The second phase starts from the well-typed program the first returns
+    (`insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`). -/
 theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState) (f : String)
     (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
@@ -680,11 +683,11 @@ theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOption
         y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
       ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
         y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false)
-    (hpre₁ : ∀ proc, q.findProcByString? f = some proc → ∃ ss opq,
-      proc.body = .structured ss opq ∧ Core.Statements.noCalls ss = Bool.true)
+    (hpre₁ : (∀ proc, q.findProcByString? f = some proc → ∃ ss opq,
+      proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds q)
     (hrun₁ : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s₁ p₁)
-    (hpre₂ : ∀ proc, p₁.findProcByString? f = some proc → ∃ ss opq,
-      proc.body = .structured ss opq ∧ Core.Statements.noCalls ss = Bool.true)
+    (hpre₂ : (∀ proc, p₁.findProcByString? f = some proc → ∃ ss opq,
+      proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds p₁)
     (hrun₂ : Core.loopElimPipelinePhase.Runs s₁ p₁ s' p')
     (h : Core.Logic.Hoare.Procedure.contractTriple p' testParams f) :
     Core.Logic.Hoare.Procedure.contractTriple q srcParams f :=

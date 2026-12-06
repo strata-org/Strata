@@ -11,6 +11,8 @@ public import Strata.Languages.Core.Logic.ContractToHoareTriple
 public import Strata.Transform.Specification
 public import Strata.Transform.CoreSpecification
 public import Strata.Languages.Core.Typing.Spec.TypingSpec
+public import Strata.Languages.Core.Typing.Spec.ConfigTyping
+import Strata.Languages.Core.Typing.Preservation.ProgressForever
 public import Strata.Languages.Core.Logic.LangDef
 public import Strata.Languages.Core.Logic.Hoare
 
@@ -46,6 +48,9 @@ substituted body does not carry back as a triple on the source body.
 `Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple` carries
 back the contract triple instead: the contract of the substituted procedure gives the contract
 of every instance of the source's.
+`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped` shows that the
+phase keeps programs well typed (`Core.Specification.PhasePreservesWellTypedWhen`), and
+`genOpaqueTypeParamsPipelinePhase_progresses` that its output then makes progress.
 
 The proof replays a big-step run of the source on the target (`subst_run_rel`,
 `subst_reach_rel` in `GenOpaqueTypeParamsProps.lean`). -/
@@ -129,11 +134,12 @@ theorem overapproximatesTraces_coreProgram (π : String → Option Procedure)
     `genOpaqueTypeParamsPipelinePhase` turns a well-typed `p` into `out`, the contract triple of
     the procedure named `f` in `out` gives the one in `p`: its body, with each type parameter
     replaced by an opaque type, meeting its contract gives every instance of the procedure of `p`
-    meeting it.  This holds for a procedure with a structured body without calls, whose formals,
-    expressions and declarations, and the axioms and `distinct` declarations before it, mention
-    no type name with the opaque prefix (`IsOpq`), over a factory with no such name either
-    (`FactoryHasNoOpaquePrefix`). The other conditions under which a model read through a
-    substitution of opaque types is a model follow from the program being well typed.
+    meeting it.  This holds for a procedure with a structured body whose formals, expressions
+    and declarations, and the axioms and `distinct` declarations before it, mention no type name
+    with the opaque prefix (`IsOpq`), in a program that makes no call (`ProgramFact.noCalls`),
+    over a factory with no such name either (`FactoryHasNoOpaquePrefix`). The other conditions
+    under which a model read through a substitution of opaque types is a model follow from the
+    program being well typed.
 
     The premises restrict the proof, not the pass: a program whose type names already start with
     `opaqueTypePrefix` is transformed (the pass names its opaque types apart from them), but this
@@ -164,12 +170,60 @@ theorem genOpaqueTypeParamsPipelinePhase_preservesContractTriple (params : InitE
             a.e.allTyNames (!IsOpq ·) = true) ∧
           (∀ l es md, Decl.distinct l es md ∈ p.declsBeforeProcedure f → ∀ e ∈ es,
             e.allTyNames (!IsOpq ·) = true) ∧
-          Statements.noCalls ss = true)
+          ProgramFact.noCalls.holds p)
       params params genOpaqueTypeParamsPipelinePhase := by
   rintro C ts p s out s' f hwf - - hK hW hts ⟨proc, ss, opq, hf, hbody, hF, hnames, hcol,
-    haxn, hdistn, hnc⟩ ⟨_, h⟩
+    haxn, hdistn, hncp⟩ ⟨_, h⟩
+  -- The procedure is a declaration of the program, so its body makes no call.
+  have hnc := ProgramFact.noCalls_of_findProcByString? hncp hf hbody
   exact contractTriple_of_declsOf (pipelinePhase_declsOf hwf h) hf hbody hF hW hts hK hnames
     hcol hnc haxn hdistn
+
+/-- **The pipeline phase keeps programs well typed**
+    (`Core.Specification.PhasePreservesWellTypedWhen`), in the same context, variable scopes and
+    factory, when the variable scopes declare nothing, no procedure makes a call (the
+    `ProgramFact.noCalls` the phase requires), and no type name has the opaque prefix (`IsOpq`):
+    neither a type the program or a structured procedure body declares nor a known type of the
+    context. Each opaque type the phase declares is typed as a new nullary type, and each
+    substituted procedure or lemma is typed in the context that registers its opaque types.
+
+    The pass names its opaque types apart from the names of the program (unless the prefix is
+    claimed free) and of the factory, but not from the known types of the context, so the last
+    premise is needed. The premises on the program's type names could be derived from the run
+    instead (TODO). -/
+theorem genOpaqueTypeParamsPipelinePhase_preservesWellTyped :
+    Core.Specification.PhasePreservesWellTypedWhen
+      (fun C ts p => (∀ x, ts.find? x = none) ∧
+        ProgramFact.noCalls.holds p ∧
+        (∀ n ∈ TypeSpec.programNamesOfKind p .type, IsOpq n.name = false) ∧
+        (∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
+          ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false) ∧
+        LContext.KnownTypesAll (fun n => IsOpq n = false) C)
+      genOpaqueTypeParamsPipelinePhase := by
+  rintro C ts p s p' s' hwf hcoreS hSC - ⟨hts, hnc, htn, hlt, hC⟩ hwt ⟨_, h⟩
+  obtain ⟨hwt', hwf', hfac⟩ := pipelinePhase_wellTyped hwf hts hnc htn hlt hC hwt h
+  exact ⟨hwt', hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
+
+/-- **The pipeline phase returns a program that makes progress** (`Core.Program.Progresses`),
+    under the conditions of `genOpaqueTypeParamsPipelinePhase_preservesWellTyped`: its output is
+    well typed in variable scopes that declare nothing (`TypeSpec.ProgramWellTyped.progress`). -/
+theorem genOpaqueTypeParamsPipelinePhase_progresses {C : Lambda.LContext CoreLParams}
+    {ts : TypeSpec.TypeScopes} {p p' : Program} {s s' : Transform.CoreTransformState}
+    (hwf : s.genState.WF)
+    (hcoreS : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
+      s.factory[nm]? = some f)
+    (hSC : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), s.factory[nm]? = some f →
+      C.functions[nm]? = some f)
+    (hK : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
+    (hts : ∀ x, ts.find? x = none) (hnc : ProgramFact.noCalls.holds p)
+    (htn : ∀ n ∈ TypeSpec.programNamesOfKind p .type, IsOpq n.name = false)
+    (hlt : ∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
+      ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false)
+    (hC : LContext.KnownTypesAll (fun n => IsOpq n = false) C)
+    (hwt : TypeSpec.ProgramWellTyped C ts p)
+    (hrun : genOpaqueTypeParamsPipelinePhase.Runs s p s' p') : p'.Progresses ts :=
+  TypeSpec.ProgramWellTyped.progress (genOpaqueTypeParamsPipelinePhase_preservesWellTyped C ts p
+    s p' s' hwf hcoreS hSC hK ⟨hts, hnc, htn, hlt, hC⟩ hwt hrun).1 hts
 
 end GenOpaqueTypeParams
 end Core

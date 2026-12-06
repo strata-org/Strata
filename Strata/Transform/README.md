@@ -147,21 +147,16 @@ accepts `ss'` makes every assertion of `ss` valid.
 ### `PhasePreservesContractTripleWhen` (`CoreSpecification.lean`)
 
 `PhasePreservesContractTripleWhen Pre params params' phase` says that every successful run of
-`phase` on a well-typed program `p` (`TypeSpec.ProgramWellTyped`) with `Pre C ts p f`, from a
-state as in `PhasePreservesWellTypedWhen`, returns a program `p'` in which the contract triple
-(`Procedure.contractTriple`) of `f` at `params'` gives the contract triple of `f` in `p` at
-`params`, at every instance of its type parameters. `PhasePreservesContractTripleWhen.comp`
-(`CoreSpecificationProps.lean`) composes two phases.
-`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple` and
-`Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple` state
-it for loop elimination and the insertion of loop invariant checks, and
-`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple` for the
-replacement of type parameters by opaque types, which changes procedure signatures. The
-`HoareAfterLoopElim`, `HoareAfterInsertLoopInv` and `HoareAfterGenOpaqueTypeParams` tests use them.
-This predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` each
-state that a phase keeps one property and have their own composition lemma; they are meant to
-converge on one "a phase keeps `P` when `Q`" form, so a new phase property should be written
-against that form.
+`phase` on a well-typed program `p` with `Pre C ts p f`, from a state as in
+`PhasePreservesWellTypedWhen`, returns a program in which the contract triple
+(`Procedure.contractTriple`) of `f` at `params'` gives the one of `f` in `p` at `params`, at every
+instance of its type parameters. Loop elimination, the insertion of loop invariant checks and
+`GenOpaqueTypeParams` state it, and the `HoareAfter<Pass>` tests compose their statements. A
+condition of `Pre` that a program fact names is stated as that fact (`ProgramFact.*.holds p`), here
+and in `PhasePreservesWellTypedWhen`, so that the facts the pipeline tracks can discharge it. This
+predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` are meant to
+converge on one "a phase keeps `P` when `Q`" form, against which a new phase property should be
+written.
 
 ### The phase contract (`Languages/Core/PipelinePhase.lean`)
 
@@ -173,17 +168,16 @@ the proofs.
 
 ### Keeping programs well typed (`PhasePreservesWellTypedWhen`, `CoreSpecification.lean`)
 
-A statement about a whole `PipelinePhase`: `PhasePreservesWellTypedWhen Pre phase` says that every
-successful run of the phase, from a state with a well-formed generator and a factory holding
-`Core.Factory`, on a program that `TypeSpec.ProgramWellTyped` accepts in a context `C` (holding
-that factory and `Core.KnownTypes`) and scopes `ts` with `Pre C ts p`, returns a program accepted
-in the same `C` and `ts`, and ends in a state with the same properties, so the statements of
-consecutive phases compose, each starting from the factory the one before it left.
-Keeping `C` and `ts` fixed fits phases that add only local variables and labels. A pass states it
-as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in `<Pass>Correct.lean`
-when there is no Core-level file. A program well typed in empty scopes makes progress
-(`Core.Program.Progresses`, by `TypeSpec.ProgramWellTyped.progress`), so what such a phase returns
-does too; a run about to call a callee that runs forever counts as making progress.
+`PhasePreservesWellTypedWhen Pre phase` says that every successful run of the phase on a program
+that `TypeSpec.ProgramWellTyped` accepts in a context `C` and scopes `ts` with `Pre C ts p`, from a
+state with a well-formed generator and a factory that holds `Core.Factory` and that `C` holds,
+returns a program accepted in the same `C` and `ts` and ends in a state of the same kind, so the
+statements of consecutive phases compose. Keeping `C` and `ts` fixed fits phases that add local
+variables and labels, or declarations that `ProgramWellTyped` types itself, such as opaque types.
+A pass states it as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in
+`<Pass>Correct.lean` when there is no Core-level file. A program well typed in empty scopes makes
+progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does too; a run about
+to call a callee that runs forever counts as making progress.
 
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 

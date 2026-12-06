@@ -332,9 +332,11 @@ theorem count_meets_contract :
     Core.CoreGenState.wf_emp
     (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
     Strata.HoareUtils.defaultScopes_find?
-    (fun proc hf => by
+    ⟨fun proc hf => by
       obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
-      exact ⟨_, false, count_body_eq, by native_decide⟩) hrun
+      exact ⟨_, false, count_body_eq⟩,
+     show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
+    hrun
     countOut_meets_contract
 
 /-! ## A loop left by an `exit`

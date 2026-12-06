@@ -102,6 +102,16 @@ theorem ProgramFact.noCalls_of_program
     Statements.noCalls ss = Bool.true :=
   Program.allStatements_of_proc h hq hb
 
+/-- The structured body of the procedure a name finds in a program satisfying
+    `ProgramFact.noCalls` is call-free. -/
+theorem ProgramFact.noCalls_of_findProcByString?
+    {program : Program} {f : String} {q : Procedure} {ss : Statements}
+    (h : ProgramFact.noCalls.holds program) (hf : program.findProcByString? f = some q)
+    (hb : q.body = .structured ss opq) : Statements.noCalls ss = Bool.true := by
+  obtain ⟨d, hd, hdp⟩ := Option.bind_eq_some_iff.mp hf
+  cases d <;> cases hdp
+  exact ProgramFact.noCalls_of_program h (Program.find?_mem hd) hb
+
 /-- Every structured procedure body in a program satisfying
     `ProgramFact.uniqueInits` has globally unique initializer names. -/
 theorem ProgramFact.uniqueInits_of_program
