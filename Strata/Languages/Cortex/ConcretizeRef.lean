@@ -18,12 +18,11 @@ constructor `C$TypeTag` per class and array type:
   the constructor `C$TypeTag`, distinct by construction, so the axioms of `$Ref.tag` go;
 - the null case of a class constraint, `$composite == $Null || tags`, goes: the constraint
   becomes `tags`, the class constraint of `LowerComposites.run`. `$Null` has no concrete
-  representation here: on the interpreter route, `LowerHeapExec` gives every reference to no
-  object the one value `LowerHeapExec.noObject` and admits it in each class constraint
-  (`LowerHeapExec.withNoObject`). The pass throws on a class constraint of another shape and
-  on any other `$Null`. Neither reaches it, since `LowerCompositesRef` refuses a program that
-  uses `$Null` and emits it only in the class constraints, so the throw marks a broken
-  internal invariant;
+  representation here: on the interpreter route, every reference to no object is the one value
+  `noObject` (`HeapState.lean`), which `withNoObject` (`HeapDefaults.lean`) admits in each class
+  constraint. The pass throws on a class constraint of another shape and on any other `$Null`.
+  Neither reaches it, since `LowerCompositesRef` refuses a program that uses `$Null` and emits
+  it only in the class constraints, so the throw marks a broken internal invariant;
 - the declarations of `$Ref`, `$Tag`, `$Null`, `$Ref.tag` and the tag constants go, and the
   datatypes `$TypeTag` and `$Composite` come first among the program's datatypes.
 

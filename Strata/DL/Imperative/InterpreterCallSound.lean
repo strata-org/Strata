@@ -287,7 +287,7 @@ omit [DecidableEq P.Expr] [HasOldIdent P] in
     callee instantiated at its type arguments, and no `CmdExt` command is an extension command. -/
 theorem procsOkV_of_procsOk (π : String → Option (Procedure P (CmdExt P) Hdr)) (h : ProcsOk π) :
     ProcsOkV (Calls.CmdExt.sem (Hdr := Hdr)) π := by
-  rintro p ⟨n, p₀, inst, hπ, hinst, ⟨c, args, md, hk⟩ | ⟨_, _, _, _, _, _, _, hx⟩⟩
+  rintro p ⟨n, p₀, inst, hπ, hinst, ⟨c, args, md, hk⟩ | ⟨_, _, _, _, _, _, _, _, _, hx⟩⟩
   · obtain ⟨tyArgs, -, hcallee⟩ := Calls.CmdExt.sem_kind_call_callee hk hπ hinst
     exact (procOk_iff π p).1 (h n tyArgs p hcallee)
   · exact hx.elim
@@ -297,15 +297,15 @@ omit [DecidableEq P.Expr] in
 theorem evalCommandVT_of_ET {π : String → Option (Procedure P (CmdExt P) Hdr)} {f : P.Factory}
     {σ σ' : SemanticStore P} {c : CmdExt P} {evs : Trace P}
     (h : EvalCommandET π f σ c σ' evs) :
-    EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π f σ c σ' evs :=
+    EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π f σ () c σ' () evs :=
   ⟨h.1, evalCommandE_wellFormedStore π h.1, h.2,
     evalCmdExtE_cmdDefsSound π _ _ _ _ _ h.1⟩
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
 /-- A step of `EvalCommandVT` at `CmdExt.sem` is a step of `EvalCommandET`. -/
 theorem evalCommandET_of_VT {π : String → Option (Procedure P (CmdExt P) Hdr)} {f : P.Factory}
-    {σ σ' : SemanticStore P} {c : CmdExt P} {evs : Trace P}
-    (h : EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π f σ c σ' evs) :
+    {σ σ' : SemanticStore P} {γ γ' : Unit} {c : CmdExt P} {evs : Trace P}
+    (h : EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π f σ γ c σ' γ' evs) :
     EvalCommandET π f σ c σ' evs :=
   ⟨h.1, h.2.2.1⟩
 
@@ -321,7 +321,45 @@ theorem cfgCfgInv_stepE {l : Type} [BEq l]
     (h : StepCFGE P (EvalCommandET π) a emitted b)
     (hinv : CFGCfgInv π fac a) : CFGCfgInv π fac b := by
   rw [cfgCfgInv_eq] at hinv ⊢
-  exact cfgCfgInvV_stepE _ π fac (StepCFGE.imp (fun _ _ _ _ _ => evalCommandVT_of_ET) h) hinv
+  have h' : StepCFGGE P (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π) (a, ()) emitted
+      (b, ()) := by
+    cases h with
+    | fetch h => exact StepCFGStateE.fetch (s := (_, ())) h
+    | step_cmd h =>
+      exact StepCFGStateE.step_cmd (s := (_, ())) (r := (_, ())) (evalCommandVT_of_ET h)
+    | goto_true h => exact StepCFGStateE.goto_true (s := (_, ())) h
+    | goto_false h => exact StepCFGStateE.goto_false (s := (_, ())) h
+    | finish => exact StepCFGStateE.finish (s := (_, ()))
+  exact cfgCfgInvV_stepE _ π fac h' hinv
+
+omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
+/-- With no global state, a step over the recorded steps of `EvalCommandVT` at `CmdExt.sem` that
+    threads `()` is a step of `EvalCommandET` with the threaded events. -/
+private theorem stepG_toET {π : String → Option (Procedure P (CmdExt P) Hdr)}
+    {c c' : Config P (CmdExt P)} {steps : List (Unit × Trace P × Unit)} {evs : Trace P}
+    {γ' : Unit}
+    (h : StepStmtE P (GStepRel (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π)) c steps c')
+    (hc : GChain () steps γ' evs) : StepStmtE P (EvalCommandET π) c evs c' := by
+  obtain ⟨evs', h', hc'⟩ := Calls.stepStmtE_sim (E' := EvalCommandET π)
+    (fun steps evs => GChain () steps () evs) (GChain.nil _)
+    (fun _ _ _ _ _ ⟨_, evs, _, hst, hE⟩ => ⟨evs, evalCommandET_of_VT hE, by
+      subst hst; exact GChain.single _ _ _⟩) h
+  obtain ⟨rfl, -⟩ := hc.unique hc'
+  exact h'
+
+omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
+/-- With no global state, a run over the recorded steps of `EvalCommandVT` at `CmdExt.sem` that
+    threads `()` is a run of `EvalCommandET` with the threaded events. -/
+private theorem stepStarG_toET {π : String → Option (Procedure P (CmdExt P) Hdr)}
+    {c c' : Config P (CmdExt P)} {steps : List (Unit × Trace P × Unit)} {evs : Trace P}
+    {γ' : Unit}
+    (h : StepStmtStarE P (GStepRel (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π)) c steps c')
+    (hc : GChain () steps γ' evs) : StepStmtStarE P (EvalCommandET π) c evs c' := by
+  obtain ⟨evs', h', hc'⟩ := Calls.reflTransTrace_sim (r' := StepStmtE P (EvalCommandET π))
+    (fun steps evs => GChain () steps () evs) (GChain.nil _) (fun _ _ _ _ h₁ h₂ => h₁.append h₂)
+    (fun _ _ _ hs => ⟨_, stepG_toET hs (GChain.unit_flat _), GChain.unit_flat _⟩) h
+  obtain ⟨rfl, -⟩ := hc.unique hc'
+  exact h'
 
 /-! ## The call-aware per-step obligation -/
 
@@ -380,7 +418,8 @@ omit [LawfulMonad m] in
 omit [HasOldIdent P] [ProcedureHeader P Hdr] in
 /-- `CmdExt.view` agrees with `CmdExt.sem`; it has no extension command. -/
 theorem cmdExt_viewSound (obs : InterpObs P m) :
-    ViewSound obs (CmdExt.view (Hdr := Hdr) (m := m)) (Calls.CmdExt.sem (Hdr := Hdr)) where
+    ViewSound obs (GlobObs.unit obs) (CmdExt.view (Hdr := Hdr) (m := m))
+      (Calls.CmdExt.sem (Hdr := Hdr)) where
   base c b h := by
     cases c <;> simp only [CmdExt.view, CmdView.base.injEq, reduceCtorEq] at h
     subst h
@@ -390,7 +429,7 @@ theorem cmdExt_viewSound (obs : InterpObs P m) :
     obtain ⟨rfl, rfl, rfl, rfl⟩ := h
     rfl
   ext_kind c run h := absurd h (CmdExt.view_ne_ext c run)
-  ext _ _ c run _ _ _ _ _ h := absurd h (CmdExt.view_ne_ext c run)
+  ext _ _ c run _ _ _ _ _ _ h := absurd h (CmdExt.view_ne_ext c run)
 
 omit [LawfulMonad m] in
 /-- A `CmdExt` command arm in the form of this file is `ArmSound` at `CmdExt.sem`. -/
@@ -404,11 +443,15 @@ private theorem armSound_of_cmdExt {obs : InterpObs P m} {step : StepCmdM P (Cmd
         ∃ revs : List (IEvent P), StepStmtE P (EvalCommandET π)
           (.stmt (.cmd cmd) (env.abs F)) (revs.map (REvent.abs F)) (cfg'.abs F)
           ∧ obs.trace st' = revs.reverse ++ obs.trace st ∧ cfg'.Denoting F) :
-    ArmSound obs step (Calls.CmdExt.sem (Hdr := Hdr)) π F := by
-  intro fuel cmd env cfg' cfgr st st' h hf hd hr hi
+    ArmSound obs (GlobObs.unit obs) step (Calls.CmdExt.sem (Hdr := Hdr)) π F := by
+  intro fuel cmd env cfg' cfgr st st' γ h hf hd hr hi _
   rw [← cfgInv_eq] at hi
   obtain ⟨revs, hs, ht, hd'⟩ := IH fuel cmd env cfg' cfgr st st' h hf hd hr hi
-  exact ⟨revs, StepStmtE.imp (fun _ _ _ _ _ => evalCommandVT_of_ET) hs, ht, hd'⟩
+  refine ⟨revs, (), ?_, ht, hd', trivial⟩
+  obtain ⟨ρ', hρ'⟩ := hs.cmd_terminal
+  rw [hρ'] at hs ⊢
+  cases hs with
+  | step_cmd hE => exact .step_cmd ⟨γ, _, (), rfl, evalCommandVT_of_ET hE⟩
 
 omit [LawfulMonad m] in
 omit [CallLangWF P] in
@@ -416,12 +459,13 @@ omit [CallLangWF P] in
     `EvalCommandET`. -/
 private theorem stepInterpSound_toET {obs : InterpObs P m} {step : StepCmdM P (CmdExt P) m}
     {π : String → Option (Procedure P (CmdExt P) Hdr)} {Inv : Config P (CmdExt P) → Prop}
-    (h : StepInterpSoundGeneric obs step (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π) Inv) :
+    (h : StepInterpSoundG obs (GlobObs.unit obs) step
+      (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π) Inv) :
     StepInterpSoundGeneric obs step (EvalCommandET π) Inv :=
   fun F fuel cfg cfg' cfgr st st' hr ht he hf hE hd hi htr =>
-    let ⟨⟨revs, hs, htr'⟩, hd', hi', htr''⟩ :=
-      h F fuel cfg cfg' cfgr st st' hr ht he hf hE hd hi htr
-    ⟨⟨revs, StepStmtE.imp (fun _ _ _ _ _ => evalCommandET_of_VT) hs, htr'⟩, hd', hi', htr''⟩
+    let ⟨⟨revs, _, _, hs, hc, htr', _⟩, hd', hi', htr''⟩ :=
+      h F fuel cfg cfg' cfgr st st' () hr ht he hf hE hd hi htr trivial
+    ⟨⟨revs, stepG_toET hs hc, htr'⟩, hd', hi', htr''⟩
 
 omit [LawfulMonad m] in
 /-- **Per-step soundness of the call-aware engine at one factory.** As `callStepSound_of_arm`, for
@@ -443,7 +487,8 @@ private theorem callStepSound_at [InterpLangBool P] (obs : InterpObs P m)
       (EvalCommandET π) (fun c => CfgInv π c ∧ c.getEnv.factory = F₀) := by
   rw [cfgInv_eq]
   exact stepInterpSound_toET
-    (stepSoundV_at obs (Calls.CmdExt.sem (Hdr := Hdr)) π _ (armSound_of_cmdExt harm))
+    (stepSoundV_at obs (GlobObs.unit obs) (Calls.CmdExt.sem (Hdr := Hdr)) π _
+      (armSound_of_cmdExt harm))
 
 omit [LawfulMonad m] in
 /-- Assume every procedure of `π` is well-formed (`ProcsOk π`), and every successful command step
@@ -483,11 +528,11 @@ private theorem callee_run_ok [InterpLangBool P] (obs : InterpObs P m)
         (.stmt (.block "" ss #[]) (E.abs F)) (revs.map (REvent.abs F)) (fc.abs F) ∧
           obs.trace st' = revs.reverse ++ obs.trace st := by
   rw [cfgInv_eq] at hI ⊢
-  obtain ⟨σ', h1, h2, h3, revs, R, htr⟩ :=
-    callee_run_okV obs (Calls.CmdExt.sem (Hdr := Hdr)) π hEval _ (k := k)
-    (armSound_of_cmdExt IH) ((procOk_iff π p).1 (hprocs n tyArgs p hπ)) hb hI hfE hdE hrE h
-  exact ⟨σ', h1, h2, h3, revs, ReflTransTrace.imp (fun _ _ _ hs =>
-    StepStmtE.imp (fun _ _ _ _ _ hv => hv.1) hs) R, htr⟩
+  obtain ⟨σ', h1, h2, h3, revs, _, _, R, hc, htr, -⟩ :=
+    callee_run_okV obs (GlobObs.unit obs) (Calls.CmdExt.sem (Hdr := Hdr)) π hEval _ (k := k)
+    (armSound_of_cmdExt IH) ((procOk_iff π p).1 (hprocs n tyArgs p hπ)) hb hI hfE hdE hrE
+    trivial h
+  exact ⟨σ', h1, h2, h3, revs, stepStarET_toE π (stepStarG_toET R hc), htr⟩
 
 omit [LawfulMonad m] in
 /-- A successful step `stepCmd π .contract d k` of a command with well-formed call sites
@@ -517,9 +562,10 @@ private theorem store_sound_of_arm (obs : InterpObs P m)
         (InterpLang.absStore F σ'.get) (revs.map (REvent.abs F)) ∧
       CallEnvOk F (InterpLang.absStore F σ'.get) ∧ RStore.Denoting F σ'.get
       ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  obtain ⟨revs, hev, henv', hd', ht⟩ := store_sound_of_armV obs (Calls.CmdExt.sem (Hdr := Hdr)) π
+  obtain ⟨revs, _, hev, henv', hd', ht, -⟩ := store_sound_of_armV obs (GlobObs.unit obs)
+    (Calls.CmdExt.sem (Hdr := Hdr)) π
     (fun _ e c => stepCmd π .contract d k e c) (k := k) (armSound_of_cmdExt IH) hfac
-    (by rw [← cmdCallOk_eq]; exact hok) hd henv h
+    (by rw [← cmdCallOk_eq]; exact hok) hd henv (γ := ()) trivial h
   exact ⟨revs, evalCommandET_of_VT hev, henv', hd', ht⟩
 
 omit [LawfulMonad m] in
@@ -581,11 +627,12 @@ private theorem cfg_run_sound [InterpLangBool P] (obs : InterpObs P m)
       ∧ StepCFGStarE P (EvalCommandET π) (c.abs F) (revs.map (REvent.abs F)) (c'.abs F)
       ∧ c'.Denoting F := by
   rw [cfgCfgInv_eq] at hinv
-  obtain ⟨revs, ht, R, hd'⟩ :=
-    cfg_run_soundV obs (Calls.CmdExt.sem (Hdr := Hdr)) π hEval
-      (fun _ e c => stepCmd π .contract d k e c) (armSound_of_cmdExt IH) hfac hd hinv h
+  obtain ⟨revs, _, ht, R, hd', -⟩ :=
+    cfg_run_soundV obs (GlobObs.unit obs) (Calls.CmdExt.sem (Hdr := Hdr)) π hEval
+      (fun _ e c => stepCmd π .contract d k e c) (armSound_of_cmdExt IH) hfac hd hinv (γ := ())
+      trivial h
   exact ⟨revs, ht, ReflTransTrace.imp (fun _ _ _ hs =>
-    StepCFGE.imp (fun _ _ _ _ _ => evalCommandET_of_VT) hs) R, hd'⟩
+    StepCFGE.imp (fun _ _ _ _ _ => evalCommandET_of_VT) hs) (Calls.stepCFGGRun_unit R), hd'⟩
 
 omit [LawfulMonad m] in
 /-- Assume every procedure of `π` is well-formed (`ProcsOk π`), and every successful command
@@ -622,9 +669,10 @@ private theorem runCallee_ok [InterpLangBool P] (obs : InterpObs P m)
         (InterpLang.absStore F σf) (revs.map (REvent.abs F)) ∧
       CallEnvOk F (InterpLang.absStore F σf) ∧ RStore.Denoting F σf
       ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  obtain ⟨revs, B, henv', hd', ht⟩ := runCallee_okV obs (Calls.CmdExt.sem (Hdr := Hdr)) π hEval
+  obtain ⟨revs, _, B, henv', hd', ht, -⟩ := runCallee_okV obs (GlobObs.unit obs)
+    (Calls.CmdExt.sem (Hdr := Hdr)) π hEval
     (fun _ e c => stepCmd π .contract d k e c) (armSound_of_cmdExt IH)
-    ((procOk_iff π p).1 (hprocs n tyArgs p hπ)) hfac hd henv h
+    ((procOk_iff π p).1 (hprocs n tyArgs p hπ)) hfac hd henv trivial h
   exact ⟨revs, B, henv', hd', ht⟩
 
 omit [LawfulMonad m] in
@@ -651,11 +699,12 @@ theorem call_cmd_arm [InterpLangBool P] (obs : InterpObs P m)
           ∧ obs.trace st' = revs.reverse ++ obs.trace st ∧ cfg'.Denoting F :=
   fun k d cmd env cfg' cfgr st st' h hf hd hr hi => by
     rw [cfgInv_eq] at hi
-    obtain ⟨revs, hs, ht, hd'⟩ := stepCmdWith_arm obs (cmdExt_viewSound obs)
+    obtain ⟨revs, _, hs, ht, hd', -⟩ := stepCmdWith_arm obs (GlobObs.unit obs)
+      (cmdExt_viewSound obs)
       (fun _ _ _ _ _ _ h => h) π .contract (procsOkV_of_procsOk π hprocs) (modeOk_contract _ π)
       hEval k d 0 cmd env cfg' cfgr st
-      st' h hf hd hr hi
-    exact ⟨revs, StepStmtE.imp (fun _ _ _ _ _ => evalCommandET_of_VT) hs, ht, hd'⟩
+      st' () h hf hd hr hi trivial
+    exact ⟨revs, stepG_toET hs (GChain.single _ _ _), ht, hd'⟩
 
 omit [LawfulMonad m] in
 /-- **Per-step soundness of the call-aware engine.** If every procedure of `π` is well-formed
@@ -672,7 +721,7 @@ theorem callStepInterpSound [InterpLangBool P] (obs : InterpObs P m)
     (hprocs : ProcsOk π) (d : Nat) :
     StepInterpSoundGeneric obs (stepCmd π .contract d) (EvalCommandET π) (CfgInv π) := by
   rw [cfgInv_eq]
-  exact stepInterpSound_toET (stepCmdWith_stepSound obs (cmdExt_viewSound obs)
+  exact stepInterpSound_toET (stepCmdWith_stepSound obs (GlobObs.unit obs) (cmdExt_viewSound obs)
     (fun _ _ _ _ _ _ h => h) π .contract (procsOkV_of_procsOk π hprocs) (modeOk_contract _ π) d)
 
 omit [LawfulMonad m] in
@@ -1952,6 +2001,49 @@ private theorem evalCmdE_avoid (target : AssertId P)
     ∀ e ∈ evs, targetReachedE target e = false := by
   cases h <;> unfold cmdAvoidsTarget at hq <;> grind [targetReachedE]
 
+omit [HasFvar P] [HasFvars P] [HasOldIdent P] [CallLangWF P] [InterpLang P] in
+/-- A run over a command relation `E` whose target-avoiding commands emit no target-reaching
+    event, from a target-avoiding configuration, emits no target-reaching event. -/
+private theorem stepStarE_avoid_of {E : EvalCmdParamE P (CmdExt P) (Event P)}
+    (target : AssertId P)
+    (hE : ∀ fac σ c σ' evs, E fac σ c σ' evs → cmdAvoidsTarget target c = true →
+      ∀ e ∈ evs, targetReachedE target e = false)
+    {c c' : Config P (CmdExt P)} {evs : Trace P}
+    (h : StepStmtStarE P E c evs c')
+    (hall : c.allCmds (cmdAvoidsTarget target)) :
+    ∀ e ∈ evs, targetReachedE target e = false := by
+  induction h
+  nofun
+  rename_i hs hr ih
+  have hrest := ih (stepStmtE_preserves_allCmds _ hs hall)
+  clear hr
+  induction hs with
+  | step_cmd he =>
+    have := hE _ _ _ _ _ he
+    grind [Config.allCmds, Stmt.allCmds]
+  | _ => grind [Config.allCmds, Stmt.allCmds]
+
+omit [HasFvar P] [HasOldIdent P] [CallLangWF P] [InterpLang P] in
+/-- A CFG run over a command relation `E` whose target-avoiding commands emit no target-reaching
+    event, from a configuration whose remaining commands avoid the target, emits no
+    target-reaching event and ends in such a configuration. -/
+private theorem stepCFGStarE_avoid_of {E : EvalCmdParamE P (CmdExt P) (Event P)}
+    (target : AssertId P)
+    (hE : ∀ fac σ c σ' evs, E fac σ c σ' evs → cmdAvoidsTarget target c = true →
+      ∀ e ∈ evs, targetReachedE target e = false)
+    {c c' : CFGConfig String (CmdExt P) P} {evs : Trace P}
+    (h : StepCFGStarE P E c evs c') (hc : c.allCmds (cmdAvoidsTarget target)) :
+    (∀ e ∈ evs, targetReachedE target e = false) ∧ c'.allCmds (cmdAvoidsTarget target) := by
+  induction h with
+  | refl => exact ⟨nofun, hc⟩
+  | step _ _ _ _ _ hs _ ih =>
+    cases hs with
+    | step_cmd he =>
+      simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hc
+      have := hE _ _ _ _ _ he
+      grind [CFGConfig.allCmds]
+    | _ => grind [CFGConfig.allCmds, CFG.allCmds]
+
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, a reference evaluation of a command that avoids the target emits no
     target-reaching event. -/
@@ -1963,31 +2055,26 @@ private theorem evalCommandE_avoid
     (hq : cmdAvoidsTarget target c = true) :
     ∀ e ∈ evs, targetReachedE target e = false := by
   revert hq
-  refine EvalCmdViewE.rec
-    (motive_1 := fun b _ _ l _ =>
-      (∀ ss opq, b = .structured ss opq → Block.allCmds (cmdAvoidsTarget target) ss) →
-      (∀ g opq, b = .cfg g opq → g.allCmds (cmdAvoidsTarget target)) →
-        l.all (!targetReachedE target ·))
-    (motive_3 := fun c l _ _ =>
-      c.allCmds (cmdAvoidsTarget target) → l.all (!targetReachedE target ·))
-    (motive_4 := fun c l _ _ =>
-      c.allCmds (cmdAvoidsTarget target) → l.all (!targetReachedE target ·))
-    (motive_5 := fun c l _ _ =>
-      c.allCmds (cmdAvoidsTarget target) → l.all (!targetReachedE target ·))
-    (motive_6 := fun c l c' _ =>
-      c.allCmds (cmdAvoidsTarget target) → l.all (!targetReachedE target ·) ∧
-        c'.allCmds (cmdAvoidsTarget target))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h <;> intros <;>
-  (try (obtain ⟨_, rfl, _⟩ :=
-            CmdExt.sem_kind_call_callee (π := π)
-              ‹(Calls.CmdExt.sem (Hdr := Hdr)).kind _ = .call _ _ _ _› ‹π _ = some _› ‹_ = some _›))
-    <;>
-  (try (obtain rfl :=
-            Calls.CmdExt.sem_kind_base ‹(Calls.CmdExt.sem (Hdr := Hdr)).kind _ = .base _›)) <;>
-  grind [Config.allCmds, Stmt.allCmds, evalCmdE_avoid, preconditionEvents_avoid,
-    postconditionEvents_avoid, assumeEvents_avoid, Calls.CmdExt.sem_kind_ne_ext,
-    stepStmtE_preserves_allCmds, TargetNotInProcs, CFGConfig.allCmds, CFG.allCmds]
+  induction h using EvalCmdExtE.induct with
+  | cmd_sem h => exact evalCmdE_avoid target h
+  | call_sem hπ' _ _ _ _ ih =>
+    intro _
+    obtain ⟨hpre, hpost, hs, hc⟩ := hπ _ _ _ hπ'
+    have h1 := fun fac σ md => preconditionEvents_avoid target fac σ md _ hpre
+    have h2 := fun fac σ md => postconditionEvents_avoid target fac σ md _ hpost
+    rcases ih with ⟨ss, ρ', opq, hb, -, R⟩ | ⟨g, ρ', opq, hb, -, R⟩
+    · have h3 := stepStarE_avoid_of target (fun _ _ _ _ _ ⟨_, h⟩ hq => h hq) R
+        (by simpa [Config.allCmds, Stmt.allCmds] using hs ss _ hb)
+      grind
+    · have h3 := (stepCFGStarE_avoid_of target (fun _ _ _ _ _ ⟨_, h⟩ hq => h hq) R
+        (hc g _ hb)).1
+      grind
+  | call_abstract_sem hπ' =>
+    intro _
+    obtain ⟨hpre, -, -, -⟩ := hπ _ _ _ hπ'
+    have h1 := fun fac σ md => preconditionEvents_avoid target fac σ md _ hpre
+    have h2 := assumeEvents_avoid target
+    grind
 
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, a reference run from a target-avoiding configuration emits no
@@ -1998,13 +2085,8 @@ private theorem stepStarE_avoid
     {c c' : Config P (CmdExt P)} {evs : Trace P}
     (h : StepStmtStarE P (EvalCmdExtE π) c evs c')
     (hall : c.allCmds (cmdAvoidsTarget target)) :
-    ∀ e ∈ evs, targetReachedE target e = false := by
-  induction h
-  nofun
-  rename_i hs hr ih
-  have hrest := ih (stepStmtE_preserves_allCmds _ hs hall)
-  clear hr
-  induction hs <;> grind [Config.allCmds, Stmt.allCmds, evalCommandE_avoid]
+    ∀ e ∈ evs, targetReachedE target e = false :=
+  stepStarE_avoid_of target (fun _ _ _ _ _ h => evalCommandE_avoid π target hπ h) h hall
 
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, a CFG reference run over `EvalCmdExtE π` from a configuration whose
@@ -2015,15 +2097,8 @@ private theorem stepCFGStarE_avoid
     (target : AssertId P) (hπ : TargetNotInProcs π target)
     {c c' : CFGConfig String (CmdExt P) P} {evs : Trace P}
     (h : StepCFGStarE P (EvalCmdExtE π) c evs c') (hc : c.allCmds (cmdAvoidsTarget target)) :
-    (∀ e ∈ evs, targetReachedE target e = false) ∧ c'.allCmds (cmdAvoidsTarget target) := by
-  induction h with
-  | refl => exact ⟨nofun, hc⟩
-  | step _ _ _ _ _ hs _ ih =>
-    cases hs with
-    | step_cmd he =>
-      simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hc
-      grind [evalCommandE_avoid, CFGConfig.allCmds]
-    | _ => grind [CFGConfig.allCmds, CFG.allCmds]
+    (∀ e ∈ evs, targetReachedE target e = false) ∧ c'.allCmds (cmdAvoidsTarget target) :=
+  stepCFGStarE_avoid_of target (fun _ _ _ _ _ h => evalCommandE_avoid π target hπ h) h hc
 
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, a reference execution `BigStepE` of the body of a procedure of `π`
@@ -2040,8 +2115,10 @@ private theorem bigStepE_avoid
   revert h
   cases hb : p.body with
   | structured ss =>
-    rintro ⟨R⟩
-    exact stepStarE_avoid π target hπ R (by simpa [Config.allCmds, Stmt.allCmds] using hs ss _ hb)
+    intro h
+    cases h with
+    | structured R =>
+      exact stepStarE_avoid π target hπ R (by simpa [Config.allCmds, Stmt.allCmds] using hs ss _ hb)
   | cfg g =>
     intro h
     cases h with

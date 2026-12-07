@@ -10,7 +10,7 @@ public import Strata.Languages.Cortex.LowerDispatch
 public import Strata.Languages.Cortex.LowerExceptions
 public import Strata.Languages.Cortex.PruneUnreachable
 public import Strata.Languages.Cortex.LowerCTE
-public import Strata.Languages.Cortex.LowerHeapExec
+public import Strata.Languages.Cortex.HeapDefaults
 public import Strata.Languages.Cortex.LowerHeap
 public import Strata.Languages.Cortex.LowerHeapPerField
 public import Strata.Languages.Cortex.LowerDynamic
@@ -99,10 +99,13 @@ lower the Cortex features that Core does not have to Core commands and calls. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   sharedFrontPasses inferThrows ++ sharedCompositePasses
 
-/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: an executable
-heap, then the globals. -/
+/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: the casts
+after field and element reads, and the typed temporaries before writes (`FieldCasts`), the witnesses
+of the constrained fields of a new object or array (`witnessWritesPass`), the admission of
+`noObject` (`noObjectPass`), then the globals. The interpreter runs the heap commands on the heap in
+its state. -/
 def interpreterPasses : List Pass :=
-  [Pass.onUnordered "FieldCasts" FieldCasts.run, LowerHeapExec.pass, LowerGlobals.pass]
+  [Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass, LowerGlobals.pass]
 
 /-- The Cortex type checker as a pass, on Cortex before the composite lowering
 (`TypeCheck.Form.source`): it refuses a variable declared at two types, and annotates each

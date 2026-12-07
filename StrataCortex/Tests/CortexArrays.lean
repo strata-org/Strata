@@ -168,6 +168,57 @@ info: 3: assertion does not hold
 #guard_msgs in
 #eval interpret (program [constrainedElements])
 
+/-! An array length read into a local of a constrained type is checked at the read: the length
+of the empty array at offset 3 is no `pos`, the length at offset 4 is. -/
+
+meta def pos : Constrained :=
+  { name := "pos", base := .int, binder := "$v", constraint := .op "Int.Le" [.int 1, .var "$v"],
+    witness := some (.int 1) }
+
+meta def lengthIntoConstrained : Wire.Procedure :=
+  entry "lengthIntoConstrained" [
+    .init "e" ints none (at_ 1), .newArray "e" bv32 (.int 0) (at_ 1),
+    .init "a" ints none (at_ 2), .newArray "a" bv32 (.int 2) (at_ 2),
+    .init "y" (.named "pos") none (at_ 3), .arrayLength "y" (.var "e") (at_ 3),
+    .init "z" (.named "pos") none (at_ 4), .arrayLength "z" (.var "a") (at_ 4)]
+
+/--
+info: 3: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret { program [lengthIntoConstrained] with constrained := [int32, byte, bit, pos] }
+
+/-! An element read into a local of another constrained type is checked against the local's
+type: the `byte` element at offset 3 is no `bit`. -/
+
+meta def elementIntoOtherConstrained : Wire.Procedure :=
+  entry "elementIntoOtherConstrained" [
+    .init "a" bytes none (at_ 1), .newArray "a" byteTy (.int 1) (at_ 1),
+    .writeElem (.var "a") (.int 0) (.bv 32 100) byteTy (at_ 2),
+    .init "x" bitTy none (at_ 3), .readElem "x" (.var "a") (.int 0) byteTy (at_ 3)]
+
+/--
+info: 3: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret (program [elementIntoOtherConstrained])
+
+/-! A new array written to a local of a constrained array type is checked at the allocation: no
+array is a `noInts`, so the `newArray` at offset 2 fails its check. -/
+
+meta def noInts : Constrained :=
+  { name := "noInts", base := ints, binder := "$v", constraint := .bool false, witness := none }
+
+meta def newArrayIntoConstrained : Wire.Procedure :=
+  entry "newArrayIntoConstrained" [
+    .init "a" (.named "noInts") none (at_ 1), .newArray "a" bv32 (.int 1) (at_ 2)]
+
+/--
+info: 2: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret { program [newArrayIntoConstrained] with constrained := [int32, byte, bit, noInts] }
+
 /-! Two constrained types over one base type are different element types. An array of `byte`
 is an instance of `Array byte` and of the array parents, and of neither `Array bit` nor
 `Array bv32`, and the same holds one level down, for `Array (Array byte)`. The elements are
@@ -227,11 +278,12 @@ meta def withBytes (cmds : List Cmd) : List Cmd :=
    .init "x" bv32 none (at_ 2)] ++ cmds
 
 /--
-info: 3: the interpreter fails here: an expression did not evaluate
-error: 'readAtOtherConstrained': an expression did not evaluate
-error: 'readAtBase': an expression did not evaluate
-error: 'writeAtOtherConstrained': an expression did not evaluate
-error: 'writeAtBase': an expression did not evaluate
+info: 3: the run stops here: array-type-mismatch: array type (Array byte) is not a subtype of (Array bit)
+3: the run stops here: array-type-mismatch: array type (Array byte) is not a subtype of (Array bv32)
+stop: 'readAtOtherConstrained'
+stop: 'readAtBase'
+stop: 'writeAtOtherConstrained'
+stop: 'writeAtBase'
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -282,11 +334,12 @@ x: bv32, n: int
   .init "x" byteTy (some (.bv 32 1)) (at_ 1),
   .init "n" i32 (some (.int 1)) (at_ 2)]])
 
-/-! A run ends on an interpreter error at a negative length, at an index outside the array, at
-an array command on an object that is not an array, at an element type that the array's type is
-not an array of, and at an element type that has no default value. The default element of an
-array of references is no object, so reading a field of it stops the run. Each is also reported
-at the command that raised it, once for each message and place. -/
+/-! A run stops at a negative length, at an index outside the array, and at an element type that
+the array's type is not an array type of. It ends on an interpreter error at the length of, or an
+element access on, an object that is not an array, and at an element type that has no default
+value. The default element of an array of references is no object, so reading
+a field of it stops the run. Each is also reported at the command that raised it, once for each
+message and place. -/
 
 meta def withInts (cmds : List Cmd) : List Cmd :=
   [.init "a" ints none (at_ 1), .newArray "a" bv32 (.int 3) (at_ 1),
@@ -294,20 +347,26 @@ meta def withInts (cmds : List Cmd) : List Cmd :=
    .init "o" (.named "Box") none (at_ 2), .new "o" "Box" (at_ 2)] ++ cmds
 
 /--
-info: 3: the interpreter fails here: an expression did not evaluate
+info: 3: the run stops here: negative-array-length: array length -1 is negative
+3: the run stops here: index-out-of-range: index 3 is out of range for an array of length 3
+3: the run stops here: index-out-of-range: index -1 is out of range for an array of length 3
+3: the run stops here: index-out-of-range: index -2 is out of range for an array of length 3
+3: the interpreter fails here: the object is not an array
+3: the run stops here: array-type-mismatch: array type (Array bv32) is not a subtype of (Array bv64)
+3: the interpreter fails here: allocation: no default value of type Missing
 5: the run stops here: dangling-reference: a reference to no object
+stop: 'negativeLength'
+stop: 'readAtLength'
+stop: 'readBelowZero'
+stop: 'writeAtLength'
+stop: 'writeBelowZero'
+stop: 'readAsLong'
+stop: 'writeAsLong'
 stop: 'fieldOfDefaultElement'
-error: 'negativeLength': an expression did not evaluate
-error: 'readAtLength': an expression did not evaluate
-error: 'readBelowZero': an expression did not evaluate
-error: 'writeAtLength': an expression did not evaluate
-error: 'writeBelowZero': an expression did not evaluate
-error: 'lengthOfObject': an expression did not evaluate
-error: 'readOfObject': an expression did not evaluate
-error: 'writeOfObject': an expression did not evaluate
-error: 'readAsLong': an expression did not evaluate
-error: 'writeAsLong': an expression did not evaluate
-error: 'undeclaredElementType': an expression did not evaluate
+error: 'lengthOfObject': the object is not an array
+error: 'readOfObject': the object is not an array
+error: 'writeOfObject': the object is not an array
+error: 'undeclaredElementType': allocation: no default value of type Missing
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -337,9 +396,9 @@ info: error: 'writeIllTyped': type error: procedure writeIllTyped: expression tr
 
 /-! An array of 65536 elements is allocated whole: its length is the one given and its last
 element is the default. The assertions at offsets 10 and 11 state the opposite of those before
-them and fail, so the ones before them are checked. There is no length limit: one more than
-65536, and the greatest length a Java array can be given, are allocated too, and those runs
-end without a verdict. -/
+them and fail, so the ones before them are checked. 65536 is the interpreter's length limit
+(`maxArrayLength`): an allocation of one more, or of the greatest length a Java array can be
+given, stops the run, which then has no verdict. -/
 
 meta def atLengthLimit : Wire.Procedure :=
   entry "atLengthLimit" [
@@ -354,6 +413,10 @@ meta def atLengthLimit : Wire.Procedure :=
 /--
 info: 10: assertion does not hold
 11: assertion does not hold
+3: the run stops here: resource-limit: array length 65537 is over the interpreter's limit of 65536
+3: the run stops here: resource-limit: array length 2147483647 is over the interpreter's limit of 65536
+stop: 'oneOverLengthLimit'
+stop: 'greatestJavaLength'
 -/
 #guard_msgs in
 #eval interpret (program [
@@ -381,8 +444,8 @@ meta def compositeNamedArray : Wire.Program :=
                    { name := "Array", extending := ["Object"], fields := [] }] }
 
 /--
-info: 12: the interpreter fails here: an expression did not evaluate
-error: 'compositeNamedArray': an expression did not evaluate
+info: 12: the interpreter fails here: the object is not an array
+error: 'compositeNamedArray': the object is not an array
 -/
 #guard_msgs in
 #eval interpret compositeNamedArray
@@ -442,8 +505,8 @@ field of it. -/
 info: 5: assertion does not hold
 6: assertion does not hold
 11: assertion does not hold
-12: the interpreter fails here: an expression did not evaluate
-error: 'parentField': an expression did not evaluate
+12: the interpreter fails here: the object has no field Base.tag
+error: 'parentField': the object has no field Base.tag
 -/
 #guard_msgs in
 #eval interpret (parentsProgram [] [entry "parents" parentTests, entry "parentField" (parentTests ++ parentField)])
@@ -461,6 +524,27 @@ info: error: invalid Cortex program: array parent 'int32' is not a composite
 -/
 #guard_msgs in
 #eval interpret { program [] with arrayParents := ["int32"] }
+
+/-! A new array's field of a constrained type, which it inherits from an array parent, holds the
+type's witness: the field `p` of type `pos` reads `1` at offset 2, so the assertion at offset 4,
+which states that it holds the base type's default `0`, fails, and the read into a `pos` local
+at offset 5 passes its check. -/
+
+meta def constrainedParentField : Wire.Program :=
+  { composites := [{ name := "Base", extending := [], fields := [{ name := "p", ty := .named "pos" }] }],
+    constrained := [pos], arrayParents := ["Base"],
+    procedures := [entry "constrainedParentField" [
+      .init "a" ints none (at_ 1), .newArray "a" bv32 (.int 2) (at_ 1),
+      .init "t" .int none (at_ 2), .readField "t" (.var "a") "Base" "p" (at_ 2),
+      isTrue "witness" (.eq (.var "t") (.int 1)) 3,
+      isTrue "baseDefault" (.eq (.var "t") (.int 0)) 4,
+      .init "q" (.named "pos") none (at_ 5), .readField "q" (.var "a") "Base" "p" (at_ 5)]] }
+
+/--
+info: 4: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret constrainedParentField
 
 /-! ## Subtyping between array types -/
 
@@ -550,6 +634,51 @@ info: 5: assertion does not hold
 -/
 #guard_msgs in
 #eval interpret (refProgram [subtyping])
+
+/-! A type test written to a local of a constrained type is checked at the test: `yes` holds only
+`true`, and the tests against the class `B` at offset 1 and the array type `Array B` at offset 2
+are false. -/
+
+meta def yes : Constrained :=
+  { name := "yes", base := .bool, binder := "$v", constraint := .var "$v",
+    witness := some (.bool true) }
+
+meta def testIntoConstrained : Wire.Procedure :=
+  entry "testIntoConstrained" [
+    .init "o" (.named "A") none (at_ 0), .new "o" "A" (at_ 0),
+    .init "a" arrA none (at_ 0), .newArray "a" (.named "A") (.int 1) (at_ 0),
+    .init "r" (.named "yes") none (at_ 1), .instanceOf "r" (.var "o") (.named "B") (at_ 1),
+    .init "s" (.named "yes") none (at_ 2), .instanceOf "s" (.var "a") arrB (at_ 2)]
+
+/--
+info: 1: assertion does not hold
+2: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret { refProgram [testIntoConstrained] with constrained := [int32, yes] }
+
+/-! A test against a type constrained over an array type checks the tested reference as every
+type test does, so a reference to no object stops the run at offset 1. Its answer is the constraint alone, and no tag
+is tested: an `A` is an `anyArrA` (the assertion at offset 3 holds), as an `Array A` is (the
+assertion at offset 5 holds). -/
+
+meta def anyArrA : Constrained :=
+  { name := "anyArrA", base := arrA, binder := "$v", constraint := .bool true, witness := none }
+
+/--
+info: 1: the run stops here: dangling-reference: a reference to no object
+stop: 'noObjectIsArrA'
+-/
+#guard_msgs in
+#eval interpret { refProgram [
+    entry "noObjectIsArrA" ([.init "o" (.named "A") none (at_ 0)] ++
+      isInstance "r" "o" (.named "anyArrA") 1),
+    entry "objectIsArrA" ([.init "o" (.named "A") none (at_ 2), .new "o" "A" (at_ 2)] ++
+      isInstance "r" "o" (.named "anyArrA") 2 ++ [isTrue "isArrA" (.var "r") 3]),
+    entry "arrayIsArrA" (
+      [.init "a" arrA none (at_ 4), .newArray "a" (.named "A") (.int 1) (at_ 4)] ++
+      isInstance "r" "a" (.named "anyArrA") 4 ++ [isTrue "isArrA" (.var "r") 5])]
+  with constrained := [int32, anyArrA] }
 
 /-! Without covariant arrays, an array is an instance of its own array type and of the array
 parents only: the tests at offsets 2, 3, 6, 9, 10, 11 and 19 are false as well. -/
@@ -673,10 +802,10 @@ stops the run. With or without them, an `Array A` is not read at the element typ
 subtype. -/
 
 /--
-info: 4: the interpreter fails here: an expression did not evaluate
-2: the interpreter fails here: an expression did not evaluate
-error: 'throughParentVariable': an expression did not evaluate
-error: 'readAsChildElement': an expression did not evaluate
+info: 4: the run stops here: array-type-mismatch: array type (Array B) is not a subtype of (Array A)
+2: the run stops here: array-type-mismatch: array type (Array A) is not a subtype of (Array B)
+stop: 'throughParentVariable'
+stop: 'readAsChildElement'
 -/
 #guard_msgs in
 #eval interpret (refProgram (covariantArrays := false) [
@@ -686,8 +815,8 @@ error: 'readAsChildElement': an expression did not evaluate
     .init "x" (.named "B") none (at_ 2), .readElem "x" (.var "a") (.int 0) (.named "B") (at_ 2)]])
 
 /--
-info: 2: the interpreter fails here: an expression did not evaluate
-error: 'readAsChildElement': an expression did not evaluate
+info: 2: the run stops here: array-type-mismatch: array type (Array A) is not a subtype of (Array B)
+stop: 'readAsChildElement'
 -/
 #guard_msgs in
 #eval interpret (refProgram [
@@ -852,16 +981,17 @@ info: 5: assertion does not hold
 
 /-! A run ends on an interpreter error at an `instanceOfComponent` on an object that is not an
 array and on an array whose elements are not references. The default element of an array of
-references is no object, so it has to be told apart before the check: the run stops there. -/
+references is no object, so it has to be told apart before the check: the run stops there, as it
+does at an array that refers to no object. -/
 
 /--
-info: 3: the interpreter fails here: an expression did not evaluate
-4: the interpreter fails here: an expression did not evaluate
+info: 3: the interpreter fails here: the object is not an array
+4: the interpreter fails here: the elements of array type (Array bv32) are not references
 4: the run stops here: dangling-reference: a reference to no object
 stop: 'defaultElement'
 stop: 'defaultArray'
-error: 'arrayIsObject': an expression did not evaluate
-error: 'primitiveArray': an expression did not evaluate
+error: 'arrayIsObject': the object is not an array
+error: 'primitiveArray': the elements of array type (Array bv32) are not references
 -/
 #guard_msgs in
 #eval interpret (refProgram [
@@ -876,6 +1006,21 @@ error: 'primitiveArray': an expression did not evaluate
     [.init "aa" (.array arrA) none (at_ 3), .newArray "aa" arrA (.int 1) (at_ 3),
      .init "x" arrA none (at_ 3), .readElem "x" (.var "aa") (.int 0) arrA (at_ 3)] ++
     storable "ok" "a" "x" 4))])
+
+/-! An `instanceOfComponent` checks the array and the kind of its elements before it checks
+the tested object (`liveRef`): a reference to no object tested against an `Array int` ends on the error for
+the primitive elements, not on a stop for the dangling reference. -/
+
+/--
+info: 4: the interpreter fails here: the elements of array type (Array int) are not references
+error: 'noObjectInPrimitive': the elements of array type (Array int) are not references
+-/
+#guard_msgs in
+#eval interpret (refProgram [
+  entry "noObjectInPrimitive" [
+    .init "i" (.array .int) none (at_ 1), .newArray "i" .int (.int 1) (at_ 1),
+    .init "x" (.named "A") none (at_ 2),
+    .init "ok" .bool none (at_ 4), .instanceOfComponent "ok" (.var "x") (.var "i") (at_ 4)]])
 
 /-! An `instanceOf` against a type constrained over `int` tests the constraint: 5 is an `int32` and
 2^31 is not; the assertion at 20 states the opposite of that at 10. On a reference to no object, an
@@ -1056,12 +1201,12 @@ info: 20: assertion does not hold
 #guard_msgs in
 #eval interpret (nullableProgram [nullableElements])
 
-/-! Without covariant arrays, an `Array B?` is no `Array java.lang.Object?`, and the run ends
-on an interpreter error at the read at that element type. -/
+/-! Without covariant arrays, an `Array B?` is no `Array java.lang.Object?`, and the run stops
+at the read at that element type. -/
 
 /--
-info: 4: the interpreter fails here: an expression did not evaluate
-error: 'nullableElements': an expression did not evaluate
+info: 4: the run stops here: array-type-mismatch: array type (Array B?) is not a subtype of (Array java.lang.Object?)
+stop: 'nullableElements'
 -/
 #guard_msgs in
 #eval interpret (nullableProgram [nullableElements] (covariantArrays := false))
@@ -1145,8 +1290,8 @@ info: 14: assertion does not hold
 error at an `instanceOfComponent` on an `Array NullableRef`. -/
 
 /--
-info: 4: the interpreter fails here: an expression did not evaluate
-error: 'noComponent': an expression did not evaluate
+info: 4: the interpreter fails here: the elements of array type (Array NullableRef) are not references
+error: 'noComponent': the elements of array type (Array NullableRef) are not references
 -/
 #guard_msgs in
 #eval interpret (nullableProgram [

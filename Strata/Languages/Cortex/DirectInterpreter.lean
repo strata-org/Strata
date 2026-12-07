@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.Heap
+public import Strata.Languages.Cortex.HeapDefaults
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Core.Factory
@@ -17,9 +17,14 @@ import all Strata.DL.Lambda.FactoryProps
 # The direct Cortex interpreter (for debugging)
 
 A Cortex interpreter with its own heap and exceptions, not connected to Core's semantics; no
-test or pipeline runs it. `interpretProgramDirect` runs it after the cleanup, LowerDispatch,
-LowerGlobals, FieldCasts and LowerCTE, to compare a run with `Cortex.Interp`: a difference
-points at the lowering passes `Cortex.Interp` runs and this interpreter does not.
+pipeline runs it, and one test (`CortexConstrainedFields.lean`) compares it with `Cortex.Interp`.
+`interpretProgramDirect` runs it after the cleanup, LowerDispatch, LowerGlobals, FieldCasts, the
+witness writes of constrained fields (`withWitnessWrites`) and LowerCTE, to compare a run with
+`Cortex.Interp`: a difference points at the lowering passes `Cortex.Interp` runs and this
+interpreter does not. These passes differ from the interpreter route's in that `LowerGlobals` runs
+before `FieldCasts`, LowerCTE is `runWith true` instead of `runTests`, there is no `noObjectPass`
+(this interpreter's reference to no object is the integer `-1`), and no shared pass runs beyond the
+cleanup and LowerDispatch.
 -/
 
 namespace Cortex.DirectInterp
@@ -59,10 +64,6 @@ abbrev Trace := List Event
   | _, _, _ => []
 
 @[expose] def exprFuel : Nat := 1000
-
-/-- The longest array the interpreter allocates. A `newArray` of a greater length stops the run:
-all the elements are allocated in one step, so the fuel does not bound their number. -/
-@[expose] def maxArrayLength : Nat := 65536
 
 @[expose] def evalPure (f : LFactory) (σ : Store) (e : Expr) : Option Expr :=
   match LExpr.eval exprFuel f σ e with

@@ -164,12 +164,12 @@ info: Core type checking succeeded.
 #guard_msgs in
 #eval typeCheck helperProgram
 
-/-- Reads an element outside an array, at `r`. -/
-meta def readsOutOfRange (r : FileRange) : List Cmd :=
-  [.init "a" (.array .int) none r, .newArray "a" .int (.int 1) r,
-   .init "t" .int none r, .readElem "t" (.var "a") (.int 5) .int r]
+/-- Reads the length of an object that is not an array, at `r`. -/
+meta def readsLengthOfObject (r : FileRange) : List Cmd :=
+  [.init "o" (.named "Exn") none r, .new "o" "Exn" r,
+   .init "t" .int none r, .arrayLength "t" (.var "o") r]
 
-/-- An interpreter error is also reported where it happened: at the command or transfer that raised it (`outOfRange`),
+/-- An interpreter error is also reported where it happened: at the command or transfer that raised it (`notArray`),
 in a callee too (`viaCallee`), or, when that command has no source location, at the first located call
 on the way out (`viaForwarder`). A failed check (`unlocated`) or an uncaught exception (`throwsNowhere`) without a
 source location is never dropped, which would end the run with no diagnostic, as a pass: it ends the entry as an
@@ -178,25 +178,25 @@ meta def errorsProgram : Wire.Program :=
   { composites := [{ name := "Exn", extending := [], fields := [] }],
     constrained := [],
     procedures := [
-      proc "outOfRange" (at_ 70) (readsOutOfRange (at_ 73)),
-      proc "outOfRangeAt" (at_ 76) (entry := false) (readsOutOfRange (at_ 77)),
-      proc "viaCallee" (at_ 78) [.call [] "outOfRangeAt" [] (at_ 79)],
+      proc "notArray" (at_ 70) (readsLengthOfObject (at_ 73)),
+      proc "notArrayAt" (at_ 76) (entry := false) (readsLengthOfObject (at_ 77)),
+      proc "viaCallee" (at_ 78) [.call [] "notArrayAt" [] (at_ 79)],
       proc "unlocated" (at_ 75)
         [.assert "u1" (.eq (.int 1) (.int 2)) none noLoc, .assert "u2" (.eq (.int 1) (.int 2)) none noLoc],
       proc "throwsNowhere" (at_ 88)
         [.init "e" (.named "Exn") none (at_ 89), .new "e" "Exn" (at_ 89), .throw (.var "e") none noLoc],
-      proc "fwd" noLoc (entry := false) (readsOutOfRange noLoc),
+      proc "fwd" noLoc (entry := false) (readsLengthOfObject noLoc),
       proc "viaForwarder" (at_ 91) [.call [] "fwd" [] (at_ 92)]] }
 
 /--
-info: 73: the interpreter fails here: an expression did not evaluate
-77: the interpreter fails here: an expression did not evaluate
-92: the interpreter fails here: an expression did not evaluate
-error: 'outOfRange': an expression did not evaluate
-error: 'viaCallee': an expression did not evaluate
+info: 73: the interpreter fails here: the object is not an array
+77: the interpreter fails here: the object is not an array
+92: the interpreter fails here: the object is not an array
+error: 'notArray': the object is not an array
+error: 'viaCallee': the object is not an array
 error: 'unlocated': assertion does not hold, at a check with no source location
 error: 'throwsNowhere': uncaught exception is not thrown does not hold, at a check with no source location
-error: 'viaForwarder': an expression did not evaluate
+error: 'viaForwarder': the object is not an array
 -/
 #guard_msgs in
 #eval interpret errorsProgram
@@ -1270,9 +1270,8 @@ meta def interpretSameAt (t : Lambda.LMonoTy) (calls : Bool := true) : IO Unit :
     let (_, tr) := Interp.runPreparedTraced q 5000 "main"
     IO.println s!"failures {(Interp.failures tr).length}, unevaluated {Interp.unevaluated tr}"
 
--- The executable heap of the interpreter passes a reference as an `int` address, so the
--- interpreter refuses a function over a reference type that a run evaluates, as the route to
--- Core does not.
+-- The interpreter refuses a function over a reference type that a run evaluates, as the route
+-- to Core does not.
 /--
 info: type error: function same: the interpreter does not run a function over the reference type $AnyComposite
 -/

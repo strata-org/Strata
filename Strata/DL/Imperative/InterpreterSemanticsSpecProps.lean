@@ -45,7 +45,11 @@ Key theorems:
 * `obs_stepInterp_cmd_fwd`, `obs_ite_det_true_fwd`, `obs_ite_det_false_fwd`,
   `obs_loop_det_enter_fwd`, `obs_loop_det_exit_fwd`, `obs_seq_fwd`, `obs_block_fwd`: `obs.run` of
   one `stepInterp` step, forward, on a base command, a deterministic `ite` or `loop`, and an inner
-  sequence or block step. -/
+  sequence or block step;
+* `GlobObs.Keeps`: a computation whose successful runs keep the global value a monad state stands
+  for under a `GlobObs`; `GlobObs.Keeps.pure`, `throw`, `bind`, `emit`, `choose`, `branch`,
+  `forM_emit`: the monad's operations keep it; `GlobObs.keeps_stepBaseCmdStore`,
+  `GlobObs.keeps_resolveGuard`: so do a base command's step and a guard's resolution. -/
 
 namespace Imperative
 public section
@@ -590,4 +594,120 @@ theorem boundedEvalSound_iff_at {P : PureExpr} [InterpLang P] :
   ⟨fun h f n σr σ e r => h n f σr σ e r, fun h n f σr σ e r => h f n σr σ e r⟩
 
 end
+end Imperative
+
+namespace Imperative
+
+public section
+
+/-! ## Steps that keep the global value
+
+A computation built from `pure`, `throw`, `emit`, `choose` and `branch` keeps the global value a
+monad state stands for (`GlobObs.Keeps`): `GlobObs` requires it of `emit` and `choose`, and the
+other three do not touch the state of a successful run. Base commands and guards are such
+computations, and so are the call protocol around the callee run and the contract run of an
+opaque callee (`InterpreterViewSound.lean`). -/
+
+section Keeps
+
+variable {P : PureExpr} [HasBool P] [DecidableEq P.Expr] [InterpLang P]
+  {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+  {obs : InterpObs P m} {G : Type}
+
+/-- A successful run of `x` ends in a state that stands, under `gobs` at the factory `F`, for every
+    global value its start state stands for. -/
+@[expose] def GlobObs.Keeps (gobs : GlobObs obs G) (F : P.Factory) {α : Type} (x : m α) : Prop :=
+  ∀ (cfgr : obs.Cfg) (st st' : obs.St) (r : α) (γ : G),
+    obs.run x cfgr st = (.ok r, st') → gobs.Denotes F st γ → gobs.Denotes F st' γ
+
+namespace GlobObs.Keeps
+
+variable {gobs : GlobObs obs G} {F : P.Factory}
+
+/-- A successful run of a computation that keeps the global value ends in a state that stands for
+    the global value its start state stands for. -/
+theorem of_run {α : Type} {x : m α} (hx : gobs.Keeps F x) {cfgr : obs.Cfg} {st st' : obs.St}
+    {r : α} {γ : G} (h : obs.run x cfgr st = (.ok r, st')) (hd : gobs.Denotes F st γ) :
+    gobs.Denotes F st' γ :=
+  hx cfgr st st' r γ h hd
+
+/-- `pure a` keeps the global value: it does not change the state. -/
+theorem pure {α : Type} (a : α) : gobs.Keeps F (Pure.pure a : m α) := by
+  intro _ _ _ _ _ h hd
+  rw [obs.run_pure] at h
+  cases h
+  exact hd
+
+/-- `throw e` keeps the global value: it has no successful run. -/
+theorem throw {α : Type} (e : StopReason) : gobs.Keeps F (MonadExcept.throw e : m α) := by
+  intro _ _ _ _ _ h
+  rw [obs.run_throw] at h
+  cases h
+
+/-- `x >>= f` keeps the global value when `x` and every `f a` do. -/
+theorem bind {α β : Type} {x : m α} {f : α → m β} (hx : gobs.Keeps F x)
+    (hf : ∀ a, gobs.Keeps F (f a)) : gobs.Keeps F (x >>= f) := by
+  intro _ _ _ _ _ h hd
+  rw [obs.run_bind] at h
+  split at h
+  · exact hf _ _ _ _ _ _ h (hx _ _ _ _ _ ‹_› hd)
+  · cases h
+
+/-- `emit ev` keeps the global value (`GlobObs.emit_keeps`). -/
+theorem emit (ev : IEvent P) : gobs.Keeps F (InterpEffects.emit (P := P) ev : m Unit) :=
+  fun _ _ _ _ _ h hd => gobs.emit_keeps _ _ _ _ _ _ _ h hd
+
+/-- `choose rf σ ty` keeps the global value (`GlobObs.choose_keeps`). -/
+theorem choose (rf : InterpLang.RFactory P) (σ : RStore P) (ty : P.Ty) :
+    gobs.Keeps F (InterpEffects.choose (P := P) rf σ ty : m P.Expr) :=
+  fun _ _ _ _ _ h hd => gobs.choose_keeps _ _ _ _ _ _ _ _ _ h hd
+
+/-- `branch rf σ v` keeps the global value: it is stuck, so it has no successful run. -/
+theorem branch (rf : InterpLang.RFactory P) (σ : RStore P) (v : P.Expr) :
+    gobs.Keeps F (InterpEffects.branch (P := P) rf σ v : m Bool) := by
+  intro _ _ _ _ _ h
+  rw [obs.branch_stuck] at h
+  cases h
+
+/-- Emitting every event of a list keeps the global value. -/
+theorem forM_emit (evs : List (IEvent P)) :
+    gobs.Keeps F (evs.forM (InterpEffects.emit (P := P)) : m Unit) := by
+  induction evs with
+  | nil => exact pure _
+  | cons a l ih => exact bind (emit a) fun _ => ih
+
+end GlobObs.Keeps
+
+variable {gobs : GlobObs obs G} {F : P.Factory}
+
+/-- A base-command step keeps the global value. -/
+theorem GlobObs.keeps_stepBaseCmdStore [DecidableEq P.Ident] (fuel : Nat)
+    (fac : InterpLang.RFactory P) (store : IStore P) (cmd : Cmd P) :
+    gobs.Keeps F (stepBaseCmdStore (m := m) fuel fac store cmd) := by
+  unfold stepBaseCmdStore
+  dsimp only
+  repeat' (first
+    | exact GlobObs.Keeps.pure _
+    | exact GlobObs.Keeps.throw _
+    | exact GlobObs.Keeps.choose _ _ _
+    | exact GlobObs.Keeps.forM_emit _
+    | refine GlobObs.Keeps.bind ?_ (fun _ => ?_)
+    | split)
+
+/-- Resolving a guard keeps the global value. -/
+theorem GlobObs.keeps_resolveGuard [DecidableEq P.Ident] (fuel : Nat) (env : IEnv P)
+    (g : ExprOrNondet P) : gobs.Keeps F (resolveGuard (m := m) fuel env g) := by
+  cases g <;> simp only [resolveGuard]
+  all_goals repeat' (first
+    | exact GlobObs.Keeps.pure _
+    | exact GlobObs.Keeps.throw _
+    | exact GlobObs.Keeps.choose _ _ _
+    | exact GlobObs.Keeps.branch _ _ _
+    | refine GlobObs.Keeps.bind ?_ (fun _ => ?_)
+    | split)
+
+end Keeps
+
+end
+
 end Imperative

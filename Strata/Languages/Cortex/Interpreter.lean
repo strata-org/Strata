@@ -5,7 +5,8 @@
 -/
 module
 
-public import Strata.Languages.Cortex.Heap
+public import Strata.Languages.Cortex.HeapDefaults
+public import Strata.Languages.Cortex.HeapFactoryCheck
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.TypeCheck
 public import Strata.Languages.Cortex.Pipeline
@@ -13,7 +14,6 @@ public import Strata.Languages.Cortex.LowerDispatch
 public import Strata.Languages.Cortex.LowerExceptions
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.FieldCasts
-public import Strata.Languages.Cortex.LowerHeapExec
 public import Strata.Languages.Cortex.LowerGlobals
 public import Strata.Languages.Cortex.LowerCTE
 public import Strata.Languages.Core.Factory
@@ -27,7 +27,7 @@ namespace Cortex.Interp
 
 open Lambda
 open Imperative (Cmd InterpLang InterpEffects IStore IEnv ICFGConfig IEvent REvent REventArg
-  stepBaseCmdStore HasBool HasFvar HasOldIdent CallArg CmdDefs ProcedureHeader)
+  HasBool HasFvar HasOldIdent CallArg CmdDefs ProcedureHeader)
 open Imperative.Calls (CmdView stepCmdWith)
 
 public section
@@ -82,8 +82,29 @@ inductive StopReason where
   | invalidDatatypes (msg : String)
   /-- A stop that a frontend placed where it has no model (`stopSummary?`). -/
   | stop (summary : String)
-  /-- A command used a reference to no object, such as a field nobody has written (`stepBase`). -/
+  /-- A heap command used a reference to no object: `noObject`, or an address that no
+  allocation gave. -/
   | danglingReference
+  /-- An element access at an index outside the array. -/
+  | indexOutOfRange (index : Int) (length : Nat)
+  /-- A `newArray` of a negative length. -/
+  | negativeArrayLength (len : Int)
+  /-- A `newArray` of a length over the interpreter's limit (`maxArrayLength`). -/
+  | arrayLengthOverLimit (len : Int) (limit : Nat)
+  /-- An element access at an element type that the array's type is not an array type of. -/
+  | arrayTypeMismatch (elemTy : Core.Expression.Ty) (array : Lambda.LMonoTy)
+  /-- A command that needs an array used an object that is not one. -/
+  | notAnArray
+  /-- An `instanceOfComponent` on an array whose elements are not references. -/
+  | elementNotAReference (array : Lambda.LMonoTy)
+  /-- A field access to an object that does not have the field. -/
+  | missingField (field : FieldRef)
+  /-- A read of a field of an object that holds no value: the field's type has no default
+  (`initialFields`), and nothing was written to the field before. -/
+  | uninitializedField (field : FieldRef)
+  /-- An allocation of an array with elements of a type without a default value
+  (`elemDefault`). -/
+  | noDefault (msg : String)
   | at (md : MD) (r : StopReason)
   deriving Repr, Inhabited
 
@@ -93,7 +114,8 @@ inductive StopReason where
 
 /-- The kinds of stop, each the start of a stop's summary, `<kind>: <detail>`. -/
 def stopKinds : List String :=
-  ["unsupported", "no-model", "implementation-defined", "dangling-reference", "resource-limit"]
+  ["unsupported", "no-model", "implementation-defined", "dangling-reference", "resource-limit",
+    "index-out-of-range", "negative-array-length", "array-type-mismatch"]
 
 /-- The summary of the stop that an assertion or precondition `e` at `md` is: the literal `false` with a summary
 that starts with a kind of stop. Any other `assert false` is an ordinary check, as Strata's exception lowerings use
@@ -102,6 +124,11 @@ it for an uncaught exception. -/
   if Core.eraseLocs e = HasBool.ff (P := Core.Expression) then
     md.getPropertySummary.filter fun s => stopKinds.any fun k => s.startsWith s!"{k}: "
   else none
+
+/-- The heap of a run (`HState`), which the heap commands read and write. -/
+class HeapEffects (m : Type → Type) where
+  getHeap : m HState
+  setHeap : HState → m Unit
 
 variable {m : Type → Type} [Monad m] [InterpEffects CortexExpression m]
   [MonadExcept Imperative.StopReason m] [MonadExceptOf StopReason m]
@@ -120,30 +147,8 @@ variable {m : Type → Type} [Monad m] [InterpEffects CortexExpression m]
 @[expose] def chooseTyped (f : LFactory) (σ : Store) (ty : Core.Expression.Ty) : m Expr :=
   InterpEffects.choose (P := CortexExpression) f σ.get ty
 
-/-- The addresses in `e` (`LowerComposites.refAccessor` applications), in every branch of an `ite` too. -/
-@[expose] def addresses : Expr → List Expr
-  | e@(.app _ (.op _ f _) a) => (if f.name == LowerComposites.refAccessor then [e] else []) ++ addresses a
-  | .app _ f a => addresses f ++ addresses a
-  | .ite _ c t e => addresses c ++ addresses t ++ addresses e
-  | .eq _ a b => addresses a ++ addresses b
-  | _ => []
-
-/-- The step of base command `c` at `σ`, in which a stuck expression stops the run (`danglingReference`) when an address
-in `c` refers to no object. This relies on the commands `LowerHeapExec` emits, each of which succeeds only if every
-address it holds refers to an object: whichever part of such a command got stuck, it could not have succeeded. A
-reference that nothing has written, or that the oracle chose (`defaultValue`), refers to no object too. -/
-@[expose] def stepBase (fuel : Nat) (f : LFactory) (σ : Store) (c : Cmd Core.Expression) : m Store :=
-  tryCatch (stepBaseCmdStore (P := CortexExpression) fuel f σ c) fun e =>
-    let noObject := (c.readExprs.flatMap addresses).any fun a =>
-      match InterpLang.boundedEval (P := CortexExpression) fuel f σ.get a with
-      | some (.const _ (.intConst n)) => n < 0
-      | _ => false
-    match e with
-    | .expressionDidNotEvaluate => if noObject then throwThe StopReason .danglingReference else throw e
-    | e => throw e
-
 def datatypeDefault (prog : UnorderedProgram) (n : String) (args : List LMonoTy := []) : Option Expr :=
-  if n == LowerComposites.compositeTy && args.isEmpty then (LowerHeapExec.defaultOf prog (.forAll [] (.tcons n []))).toOption else
+  if n == LowerComposites.compositeTy && args.isEmpty then some noObject else
   prog.datatypes.find? (·.name == n) >>= fun d =>
     if d.typeArgs.length == args.length then
       (d.constrs.find? (·.args.isEmpty)).map fun c => (constrFunc (T := Core.CoreLParams) c d).opExpr
@@ -166,23 +171,166 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
   | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
   | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
   | t@(.forAll [] (.tcons n [])) =>
-    if isRefTy prog t then some (.const Core.valueLoc (.intConst (-1)) : Core.Expression.Expr)
+    if isRefTy prog t then some noObject
     else datatypeDefault prog n
   | .forAll [] (.tcons n args) => datatypeDefault prog n args
   | _ => none
 
-@[expose] def extCmd (fuel : Nat) (f : LFactory) (σ : Store) : IRCmd → m Store
+/-- Check that `v` is a reference to an object, one with a non-negative address: the run stops at
+a reference with a negative address, `noObject`, which refers to no object
+(`danglingReference`), and at a value that is not a reference. -/
+@[expose] def liveRef (v : Expr) : m Unit :=
+  match refAddr? v with
+  | some _ => pure ()
+  | none =>
+    if (refAddrInt? v).isSome then throwThe StopReason .danglingReference else stop .illTypedValue
+
+/-- The address and object of the reference `v` in `hs`: the run stops at a reference that refers
+to no object, `noObject` or an address that no allocation gave (`danglingReference`). -/
+@[expose] def deref (hs : HState) (v : Expr) : m (Nat × Obj) :=
+  match refAddr? v with
+  | none =>
+    if (refAddrInt? v).isSome then throwThe StopReason .danglingReference else stop .illTypedValue
+  | some a =>
+    match hs.lookup a with
+    | some o => pure (a, o)
+    | none => throwThe StopReason .danglingReference
+
+/-- The `int` that the value `v` is, if it is an integer literal. -/
+@[expose] def intOf? : Expr → Option Int
+  | .const _ (.intConst k) => some k
+  | _ => none
+
+/-- The `int` that `v` is, as an index or a length. -/
+@[expose] def intValue (v : Expr) : m Int :=
+  match intOf? v with
+  | some k => pure k
+  | none => stop .illTypedValue
+
+/-- The monomorphic type `ty` is. -/
+@[expose] def monoOf (ty : Core.Expression.Ty) : m Lambda.LMonoTy :=
+  match LTy.toMonoType? (ty : LTy) with
+  | some t => pure t
+  | none => stop .illTypedValue
+
+/-- The Boolean literal `b`. -/
+@[expose] def boolLit (b : Bool) : Expr := if b then tt else ff
+
+/-- The class or array type a type test against `ty` tests, which the interpreter runs on the
+reference's tag. `LowerCTE` lowers a test against a constrained type before the run, and the
+interpreter does not run a test against any other type. -/
+@[expose] def testedTy? (prog : UnorderedProgram) (ty : Core.Expression.Ty) : Option Lambda.LMonoTy :=
+  (LTy.toMonoType? (ty : LTy)).filter fun t =>
+    (arrayElem? t).isSome || match t with
+      | .tcons n [] => (prog.findComposite? n).isSome
+      | _ => false
+
+/-- Allocate `o` in the run's heap, at the type whose tag is named `tag`, and set `x` to the
+reference. -/
+@[expose] def allocTo [HeapEffects m] (σ : Store) (x : Core.Expression.Ident) (tag : TypeName)
+    (o : Obj) : m Store := do
+  let (hs, a) := (← HeapEffects.getHeap).alloc o
+  let σ' ← setVar σ x (compositeRef a tag)
+  HeapEffects.setHeap hs
+  pure σ'
+
+/-- The step of a Cortex command that is not a base command or a call: a cast, and the heap
+commands, which read and write the run's heap (`HeapEffects`) with the functions of
+`Cortex.HState`.
+
+A type test (`instanceOf`, and the tested reference of `instanceOfComponent`) reads the
+reference's tag and no heap, as the `instanceOf` rule of `Cortex.Semantics` does: a reference
+carries the tag of its type from its allocation, or from the choice of a havoc'd reference. So a
+reference with a non-negative address and a tag is tested by that tag whether or not the heap has
+an object at its address, and only a reference to no object (a negative address) stops the run.
+`instanceOfComponent` looks up the array, to learn its element type. -/
+@[expose] def extCmd [HeapEffects m] (prog : UnorderedProgram) (fuel : Nat) (f : LFactory)
+    (σ : Store) : IRCmd → m Store
   | .cast x _ e _ _ => do
     setVar σ x (← evalExpr fuel f σ e)
-  | .new .. => throwThe StopReason (.notLowered "new")
-  | .readField .. => throwThe StopReason (.notLowered "readField")
-  | .writeField .. => throwThe StopReason (.notLowered "writeField")
-  | .instanceOf .. => throwThe StopReason (.notLowered "instanceOf")
-  | .newArray .. => throwThe StopReason (.notLowered "newArray")
-  | .readElem .. => throwThe StopReason (.notLowered "readElem")
-  | .writeElem .. => throwThe StopReason (.notLowered "writeElem")
-  | .arrayLength .. => throwThe StopReason (.notLowered "arrayLength")
-  | .instanceOfComponent .. => throwThe StopReason (.notLowered "instanceOfComponent")
+  | .new x c _ => do
+    if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
+    allocTo σ x c (newObject prog c)
+  | .readField x o r _ => do
+    let hs ← HeapEffects.getHeap
+    let (a, ob) ← deref hs (← evalExpr fuel f σ o)
+    match hs.readField? a r with
+    | some w => setVar σ x w
+    | none =>
+      if declaresField prog ob.type r then throwThe StopReason (.uninitializedField r)
+      else throwThe StopReason (.missingField r)
+  | .writeField o r v _ => do
+    let hs ← HeapEffects.getHeap
+    let (a, ob) ← deref hs (← evalExpr fuel f σ o)
+    let w ← evalExpr fuel f σ v
+    if declaresField prog ob.type r then
+      match hs.writeField? a r w with
+      | some hs' => HeapEffects.setHeap hs'; pure σ
+      | none => throwThe StopReason (.missingField r)
+    else throwThe StopReason (.missingField r)
+  | .instanceOf x o ty _ =>
+    match testedTy? prog ty with
+    | none => throwThe StopReason (.notLowered "instanceOf")
+    | some t => do
+      let v ← evalExpr fuel f σ o
+      liveRef v
+      match refTag? v with
+      | some tag => setVar σ x (boolLit (tagIsSubtype prog (LowerComposites.arrayTypes prog) tag t))
+      | none => stop .illTypedValue
+  | .newArray x ety len _ => do
+    let t ← monoOf ety
+    if !(LowerComposites.arrayTypes prog).contains (arrayTy t) then
+      throwThe StopReason (.typeError s!"unknown array type {arrayTy t}")
+    let k ← intValue (← evalExpr fuel f σ len)
+    if k < 0 then throwThe StopReason (.negativeArrayLength k)
+    if k > maxArrayLength then throwThe StopReason (.arrayLengthOverLimit k maxArrayLength)
+    match newArrayObject prog t k.toNat with
+    | .error msg => throwThe StopReason (.noDefault msg)
+    | .ok o => allocTo σ x (LowerComposites.arrayTag (arrayTy t)) o
+  | .readElem x arr idx ety _ => do
+    let hs ← HeapEffects.getHeap
+    let (a, o) ← deref hs (← evalExpr fuel f σ arr)
+    let i ← intValue (← evalExpr fuel f σ idx)
+    let t ← monoOf ety
+    if o.elems.isNone then throwThe StopReason .notAnArray
+    if !(prog.isSubtypeTy o.type (arrayTy t)) then
+      throwThe StopReason (.arrayTypeMismatch ety o.type)
+    match hs.readElem? a i with
+    | some w => setVar σ x w
+    | none => throwThe StopReason (.indexOutOfRange i (o.length?.getD 0))
+  | .writeElem arr idx v ety _ => do
+    let hs ← HeapEffects.getHeap
+    let (a, o) ← deref hs (← evalExpr fuel f σ arr)
+    let i ← intValue (← evalExpr fuel f σ idx)
+    let w ← evalExpr fuel f σ v
+    let t ← monoOf ety
+    if o.elems.isNone then throwThe StopReason .notAnArray
+    if !(prog.isSubtypeTy o.type (arrayTy t)) then
+      throwThe StopReason (.arrayTypeMismatch ety o.type)
+    match hs.writeElem? a i w with
+    | some hs' => HeapEffects.setHeap hs'; pure σ
+    | none => throwThe StopReason (.indexOutOfRange i (o.length?.getD 0))
+  | .arrayLength x arr _ => do
+    let hs ← HeapEffects.getHeap
+    let (a, _) ← deref hs (← evalExpr fuel f σ arr)
+    match hs.length? a with
+    | some n => setVar σ x (intLit n)
+    | none => throwThe StopReason .notAnArray
+  | .instanceOfComponent x obj arr _ => do
+    let hs ← HeapEffects.getHeap
+    let (_, ao) ← deref hs (← evalExpr fuel f σ arr)
+    let ov ← evalExpr fuel f σ obj
+    match arrayElem? ao.type with
+    | none => throwThe StopReason .notAnArray
+    | some et =>
+      if !isRefElem prog (prog.componentOf et) then
+        throwThe StopReason (.elementNotAReference ao.type)
+      liveRef ov
+      match refTag? ov with
+      | some tag =>
+        setVar σ x (boolLit (tagIsSubtype prog (LowerComposites.arrayTypes prog) tag
+          (prog.componentOf et)))
+      | none => stop .illTypedValue
   | _ => pure σ
 
 @[expose] def callArgs (p : Procedure) (lhs : List Core.Expression.Ident)
@@ -212,15 +360,14 @@ where
 @[expose] def callsWithoutBody (p : Procedure) : Bool :=
   p.body.isNone && (p.requires.findSome? fun pre => stopSummary? pre.cond pre.md).isNone
 
-@[expose] def view (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m
+@[expose] def view [HeapEffects m] (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m
   | .cmd c =>
     -- A stop ends the run here, rather than continuing on values a frontend invented.
     match c with
     | .assert _ e md => match stopSummary? e md with
       | some s => .ext fun _ _ => throwThe StopReason (.stop s)
       | none => .base c
-    | _ => .ext fun fuel env => do
-      pure (.done (← stepBase fuel env.factory env.store c))
+    | _ => .base c
   | .call lhs n args md =>
     match prog.findProcedure? n with
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
@@ -233,7 +380,7 @@ where
   | .virtualCall .. => .ext fun _ _ => throwThe StopReason (.notLowered "virtualCall")
   | .throw _ _ => .ext fun _ _ => throwThe StopReason .exceptionsUnsupported
   | c => .ext fun fuel env => do
-    pure (.done (← extCmd fuel env.factory env.store c))
+    pure (.done (← extCmd prog fuel env.factory env.store c))
 
 /-- A free precondition becomes a `Free` check, assumed at a call and not checked; any other
 precondition a `Default` one. -/
@@ -269,7 +416,7 @@ precondition a `Default` one. -/
 @[expose] def locatedAt {α : Type} (md : MD) (x : m α) : m α :=
   tryCatchThe StopReason x fun e => throwThe StopReason (e.locate md)
 
-@[expose] def stepper (prog : UnorderedProgram) :
+@[expose] def stepper [HeapEffects m] (prog : UnorderedProgram) :
     Imperative.StepCmdM CortexExpression IRCmd m :=
   fun fuel env c =>
     locatedAt (IRCmd.md c) (stepCmdWith (view prog) (fun c x => locatedAt (IRCmd.md c) x)
@@ -329,6 +476,8 @@ abbrev Oracle := LFactory → Core.Expression.Ty → Nat → Option Expr
 structure HostState where
   trace : Array Event := #[]
   choices : Nat := 0
+  /-- The heap of the run. -/
+  hs : HState := {}
 
 abbrev HostM := ReaderT Oracle (ExceptT StopReason (StateM HostState))
 
@@ -350,6 +499,10 @@ instance : InterpEffects CortexExpression HostM where
       else throwThe Imperative.StopReason .illTypedValue
     | none => throwThe Imperative.StopReason .oracleExhausted
   emit ev := modifyThe HostState fun st => { st with trace := st.trace.push ev }
+
+instance : HeapEffects HostM where
+  getHeap := return (← getThe HostState).hs
+  setHeap hs := modifyThe HostState fun st => { st with hs }
 
 structure RunResult where
   final : Config
@@ -409,8 +562,8 @@ def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
   let typed ← match ← runPasses (sharedPasses true ++ interpreterPasses) (.unordered prog) with
     | .unordered p => pure p
     | .ordered _ => throw "the shared passes gave an ordered program"
-  let prog ← (LowerCTE.runWith true typed).mapError (s!"LowerCTE: {·}")
-  return LowerHeapExec.eraseArrays prog
+  let prog ← (LowerCTE.runTests true true typed).mapError (s!"LowerCTE: {·}")
+  return eraseArrays prog
 
 /-- The functions of `prog` that a run may evaluate: those whose names the program uses outside
 its functions (`ProgramNames.usedOps`), and those that the body, an axiom, a precondition or the
@@ -429,9 +582,13 @@ def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
   go (callees.fold (fun k _ l => k + l.length) roots.length) (push roots ([], {}))
 
 /-- The refusal of a function that a run may evaluate (`usedFunctions`) whose input or output has
-a reference type (a class, a `$Any…` type or an array type, `TypeCheck.eraseMono`): the
-executable heap passes a reference as an `int` address, which such a function's signature does
-not take. A function that no run evaluates is not refused. -/
+a reference type (a class, a `$Any…` type or an array type, `TypeCheck.eraseMono`). The lowering
+rewrites the `$Any…` types of a function's signature to `$Composite` (`LowerCompositesRef`,
+`ConcretizeRef`), but keeps its class and array types, which the lowered program's references,
+values of `$Composite`, do not have. The signature of a function over a `$Any…` type does
+type-check after that rewrite, and the refusal covers it too: it refuses every type that erases
+to one that mentions `$Composite`, which is wider than the typing reason. A function that no run
+evaluates is not refused. -/
 def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
   let used := usedFunctions prog
   (prog.functions.filter (used.contains ·.name.name)).forM fun f =>
@@ -444,7 +601,11 @@ def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
 def prepare (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do
   (refuseRefFunctions prog).mapError StopReason.typeError
   let prog ← (lower prog).mapError StopReason.lowering
-  (TypeCheck.run .lowered prog).mapError StopReason.typeError
+  let prog ← (TypeCheck.run .lowered prog).mapError StopReason.typeError
+  unless Concretized.check prog do
+    throw (.invalidDatatypes "the lowered program does not declare $Composite with $MkComposite, \
+      and $TypeTag with a tag for each class and array type and for $NoObject")
+  return prog
 
 /-- Run `name` of a prepared program as its entry: how the run ended, and the trace up to there, also when a stop
 ended it. -/

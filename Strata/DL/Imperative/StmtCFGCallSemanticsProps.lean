@@ -11,9 +11,10 @@ import Strata.DL.Imperative.CFGSemanticsProps
 
 /-! # Properties of the call-aware command semantics
 
-`EvalCmdViewE` is mutually inductive with `BigStepViewE`, which nests through traced
-closures of `StepStmtE` and `StepCFGE`. Its generated recursor therefore has six
-motives and ordinary `induction` cannot use it directly. `EvalCmdViewE.induct` exposes a
+`EvalCmdViewE` is mutually inductive with `BigStepViewE` and `EvalCmdStepE`, which nest through
+traced closures of `StepStmtE` and of `StepCFGStateE` over `Env P × G`. Its generated recursor
+therefore has seven motives and ordinary `induction` cannot use it directly.
+`EvalCmdViewE.induct` exposes a
 single command motive; in its call cases the induction hypothesis covers the callee run
 (`BodyRunE`). The kind of a `CmdExt` command under `Calls.CmdExt.sem` determines it
 (`Calls.CmdExt.sem_kind_base`, `Calls.CmdExt.sem_kind_call`, `Calls.CmdExt.sem_kind_ne_ext`).
@@ -34,7 +35,16 @@ precondition or postcondition events is a clause's assertion or assumption.
 A command step and a body run at `f`, calls included, are a step and a run at `φ f` for a
 factory map `φ` that preserves the semantics (`EvalCmdExtE.mapFactory`, `BigStepE.mapFactory`),
 and emit only events captured under the factory they run with (`EvalCmdExtE.events_factory`,
-`BigStepE.events_factory`). -/
+`BigStepE.events_factory`).
+
+`Calls.gStepRun_unit` and `Calls.stepCFGGRun_unit`: at `G := Unit`, a structured or CFG run that
+records its steps is a run of the plain relations.
+
+An invariant `I` of the global value that every extension step keeps, to its end or to the
+callee it calls, holds after every command (`EvalCmdViewE.globInv`), every callee body run
+(`BodyRunE.globInv`), every recorded structured run (`Calls.GChain.globInv`,
+`Calls.gStepRun_globInv`) and every CFG run over `Env P × G` (`StepCFGGE.globInv`,
+`StepCFGGE.star_globInv`). -/
 
 namespace Imperative
 
@@ -45,102 +55,112 @@ section ViewInduct
 variable {P : PureExpr}
   [DecidableEq P.Ident] [HasOldIdent P]
   {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]
-  [HasBool P] [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type}
+  [HasBool P] [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type} {G : Type}
 
-/-- A run of the body `b` from `ρ` over the command relation `E` to the final store `σFinal`, as
-    the two rules of `BigStepE` and `BigStepViewE` give it: the shape the induction principle
-    `EvalCmdViewE.induct` uses for a callee body. -/
-@[expose] def BodyRunE (E : EvalCmdParamE P CmdT (Event P)) (b : Body P CmdT) (ρ : Env P)
-    (σFinal : SemanticStore P) (evs : Trace P) : Prop :=
-  (∃ ss ρ' opq, b = .structured ss opq ∧ ρ'.store = σFinal ∧
-    StepStmtStarE P E (.stmt (Stmt.block "" ss #[]) ρ) evs (.terminal ρ')) ∨
+/-- A run of the body `b` from `ρ` and the global value `γ` over the command relation `E` to the
+    final store `σFinal` and global value `γ'`, as the two rules of `BigStepViewE` give it: the
+    shape the induction principle `EvalCmdViewE.induct` uses for a callee body. -/
+@[expose] def BodyRunE
+    (E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop)
+    (b : Body P CmdT) (ρ : Env P) (γ : G) (σFinal : SemanticStore P) (γ' : G)
+    (evs : Trace P) : Prop :=
+  (∃ ss ρ' opq steps, b = .structured ss opq ∧ ρ'.store = σFinal ∧
+    StepStmtStarE P (Calls.GStepRel E) (.stmt (Stmt.block "" ss #[]) ρ) steps (.terminal ρ') ∧
+    Calls.GChain γ steps γ' evs) ∨
   (∃ g ρ' opq, b = .cfg g opq ∧ projectStore ρ.store ρ'.store = σFinal ∧
-    StepCFGStarE P E (.atBlock g g.entry ρ) evs (.terminal ρ'))
+    ReflTransTrace (StepCFGGE P E) (.atBlock g g.entry ρ, γ) evs (.terminal ρ', γ'))
 
 /-- Induction on `EvalCmdViewE` with a single motive. In the `call_sem` and `ext_call_sem` cases
     the induction hypothesis covers every command step of the callee run (`BodyRunE`), including
     commands inside nested calls. The `call_contract_sem` and `ext_call_contract_sem` cases, calls
     to an opaque callee, have no callee run. -/
 theorem EvalCmdViewE.induct
-    {S : Calls.CmdSem P CmdT Hdr} {π : String → Option (Procedure P CmdT Hdr)}
-    {motive : ∀ fac σ c σ' evs, EvalCmdViewE S π fac σ c σ' evs → Prop}
-    {fac : P.Factory} {σ : SemanticStore P} {c : CmdT} {σ' : SemanticStore P}
+    {S : Calls.CmdSem P CmdT Hdr G} {π : String → Option (Procedure P CmdT Hdr)}
+    {motive : ∀ fac σ γ c σ' γ' evs, EvalCmdViewE S π fac σ γ c σ' γ' evs → Prop}
+    {fac : P.Factory} {σ : SemanticStore P} {γ : G} {c : CmdT} {σ' : SemanticStore P} {γ' : G}
     {evs : Trace P}
-    (h : EvalCmdViewE S π fac σ c σ' evs)
-    (base_sem : ∀ {fac σ c b σ' emitted} (hk : S.kind c = .base b)
+    (h : EvalCmdViewE S π fac σ γ c σ' γ' evs)
+    (base_sem : ∀ {fac σ γ c b σ' emitted} (hk : S.kind c = .base b)
       (h : EvalCmdE (P := P) fac σ b σ' emitted),
-      motive fac σ c σ' emitted (.base_sem hk h))
-    (call_sem : ∀ {σ c n inst p₀ p callArgs σ' σFinal bodyEvents md fac σAO}
+      motive fac σ γ c σ' γ emitted (.base_sem hk h))
+    (call_sem : ∀ {σ γ c n inst p₀ p callArgs σ' σFinal γ' bodyEvents md fac σAO}
       (hk : S.kind c = .call n callArgs md inst) (hπ : π n = .some p₀) (hinst : inst p₀ = .some p)
       (hno : p.body.isOpaque = false)
       (hentry : Calls.CallEntry fac σ p callArgs σAO)
-      (hbody : BigStepViewE S π p.body ⟨σAO, fac⟩ σFinal bodyEvents)
+      (hbody : BigStepViewE S π p.body ⟨σAO, fac⟩ γ σFinal γ' bodyEvents)
       (hexit : Calls.CallExit fac σ p callArgs σFinal σ'),
-      BodyRunE (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) p.body ⟨σAO, fac⟩ σFinal
-        bodyEvents →
-      motive fac σ c σ'
+      BodyRunE (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h) p.body
+        ⟨σAO, fac⟩ γ σFinal γ' bodyEvents →
+      motive fac σ γ c σ' γ'
         (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
           Calls.postconditionEvents fac σFinal md p.spec.postconditions)
         (.call_sem hk hπ hinst hno hentry hbody hexit))
-    (call_contract_sem : ∀ {σ σO c n inst p₀ p callArgs σ' md fac σAO}
+    (call_contract_sem : ∀ {σ γ σO c n inst p₀ p callArgs σ' md fac σAO}
       (hk : S.kind c = .call n callArgs md inst) (hπ : π n = .some p₀) (hinst : inst p₀ = .some p)
       (ho : p.body.isOpaque = true)
       (hentry : Calls.CallEntry fac σ p callArgs σAO)
       (hhavoc : Calls.HavocVars fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO)
       (hexit : Calls.CallExit fac σ p callArgs σO σ'),
-      motive fac σ c σ'
+      motive fac σ γ c σ' γ
         (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (.call_contract_sem hk hπ hinst ho hentry hhavoc hexit))
-    (ext_sem : ∀ {fac σ c σ' emitted} (hk : S.kind c = .ext)
-      (h : S.ExtE fac σ c (.done σ') emitted),
-      motive fac σ c σ' emitted (.ext_sem hk h))
-    (ext_call_sem : ∀ {σ σ₁ c n inst p₀ p callArgs σ' σFinal extEvents bodyEvents md fac σAO}
-      (hk : S.kind c = .ext) (hx : S.ExtE fac σ c (.call σ₁ n callArgs md inst) extEvents)
+    (ext_sem : ∀ {fac σ γ c σ' γ' emitted} (hk : S.kind c = .ext)
+      (h : S.ExtE fac σ γ c (.done σ' γ') emitted),
+      motive fac σ γ c σ' γ' emitted (.ext_sem hk h))
+    (ext_call_sem : ∀ {σ γ σ₁ γ₁ c n inst p₀ p callArgs σ' σFinal γ' extEvents bodyEvents md fac
+        σAO}
+      (hk : S.kind c = .ext) (hx : S.ExtE fac σ γ c (.call σ₁ γ₁ n callArgs md inst) extEvents)
       (hπ : π n = .some p₀) (hinst : inst p₀ = .some p) (hno : p.body.isOpaque = false)
       (hentry : Calls.CallEntry fac σ₁ p callArgs σAO)
-      (hbody : BigStepViewE S π p.body ⟨σAO, fac⟩ σFinal bodyEvents)
+      (hbody : BigStepViewE S π p.body ⟨σAO, fac⟩ γ₁ σFinal γ' bodyEvents)
       (hexit : Calls.CallExit fac σ₁ p callArgs σFinal σ'),
-      BodyRunE (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) p.body ⟨σAO, fac⟩ σFinal
-        bodyEvents →
-      motive fac σ c σ'
+      BodyRunE (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h) p.body
+        ⟨σAO, fac⟩ γ₁ σFinal γ' bodyEvents →
+      motive fac σ γ c σ' γ'
         (extEvents ++
           Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           bodyEvents ++
           Calls.postconditionEvents fac σFinal md p.spec.postconditions)
         (.ext_call_sem hk hx hπ hinst hno hentry hbody hexit))
-    (ext_call_contract_sem : ∀ {σ σ₁ σO c n inst p₀ p callArgs σ' extEvents md fac σAO}
-      (hk : S.kind c = .ext) (hx : S.ExtE fac σ c (.call σ₁ n callArgs md inst) extEvents)
+    (ext_call_contract_sem : ∀ {σ γ σ₁ γ₁ σO c n inst p₀ p callArgs σ' extEvents md fac σAO}
+      (hk : S.kind c = .ext) (hx : S.ExtE fac σ γ c (.call σ₁ γ₁ n callArgs md inst) extEvents)
       (hπ : π n = .some p₀) (hinst : inst p₀ = .some p) (ho : p.body.isOpaque = true)
       (hentry : Calls.CallEntry fac σ₁ p callArgs σAO)
       (hhavoc : Calls.HavocVars fac σAO (ProcedureHeader.outputParams (P := P) p.header) σO)
       (hexit : Calls.CallExit fac σ₁ p callArgs σO σ'),
-      motive fac σ c σ'
+      motive fac σ γ c σ' γ₁
         (extEvents ++
           Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (.ext_call_contract_sem hk hx hπ hinst ho hentry hhavoc hexit)) :
-    motive fac σ c σ' evs h :=
+    motive fac σ γ c σ' γ' evs h :=
   EvalCmdViewE.rec (motive_2 := motive)
-    (motive_1 := fun b ρ σFinal evs _ =>
-      BodyRunE (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) b ρ σFinal evs)
-    (motive_3 := fun c evs c' _ =>
-      StepStmtStarE P (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) c evs c')
-    (motive_4 := fun c evs c' _ =>
-      StepCFGStarE P (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) c evs c')
+    (motive_1 := fun b ρ γ σFinal γ' evs _ =>
+      BodyRunE (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h) b ρ γ σFinal γ' evs)
+    (motive_3 := fun f σ c σ' steps _ =>
+      Calls.GStepRel (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h) f σ c σ' steps)
+    (motive_4 := fun c steps c' _ =>
+      StepStmtStarE P
+        (Calls.GStepRel (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h)) c steps c')
     (motive_5 := fun c evs c' _ =>
-      StepStmtE P (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) c evs c')
-    (motive_6 := fun c evs c' _ =>
-      StepCFGE P (fun fac σ c σ' evs => ∃ h, motive fac σ c σ' evs h) c evs c')
-    (fun _ ih => .inl ⟨_, _, _, rfl, rfl, ih⟩)
+      ReflTransTrace
+        (StepCFGGE P (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h)) c evs c')
+    (motive_6 := fun c steps c' _ =>
+      StepStmtE P
+        (Calls.GStepRel (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h)) c steps c')
+    (motive_7 := fun c evs c' _ =>
+      StepCFGGE P (fun fac σ γ c σ' γ' evs => ∃ h, motive fac σ γ c σ' γ' evs h) c evs c')
+    (fun _ hc ih => .inl ⟨_, _, _, _, rfl, rfl, ih, hc⟩)
     (fun _ ih => .inr ⟨_, _, _, rfl, rfl, ih⟩)
     base_sem call_sem call_contract_sem ext_sem ext_call_sem ext_call_contract_sem
+    (fun h ih => ⟨_, _, _, rfl, h, ih⟩)
     (fun _ => .refl _)
     (fun _ _ _ _ _ _ _ ihStep ihRest => .step _ _ _ _ _ ihStep ihRest)
     (fun _ => .refl _)
     (fun _ _ _ _ _ _ _ ihStep ihRest => .step _ _ _ _ _ ihStep ihRest)
-    (fun h ih => .step_cmd ⟨h, ih⟩)
+    (fun _ ih => .step_cmd ih)
     .step_block
     (fun h => .step_ite_true h)
     (fun h => .step_ite_false h)
@@ -167,6 +187,40 @@ theorem EvalCmdViewE.induct
     (fun h => .goto_false h)
     .finish
     h
+
+omit [DecidableEq P.Ident] [HasOldIdent P] [DecidableEq Hdr] [Inhabited Hdr]
+  [ProcedureHeader P Hdr] [HasBoolOps P] [HasFvar P] [HasFvars P] in
+/-- With no global state, a structured run over recorded steps threading `()` is a run over the
+    command relation at `()` with the threaded events. -/
+theorem Calls.gStepRun_unit
+    {E : P.Factory → SemanticStore P → Unit → CmdT → SemanticStore P → Unit → Trace P → Prop}
+    {c c' : Config P CmdT} {steps : List (Unit × Trace P × Unit)} {evs : Trace P}
+    (h : StepStmtStarE P (Calls.GStepRel E) c steps c') (hc : Calls.GChain () steps () evs) :
+    StepStmtStarE P (fun f σ c σ' evs => E f σ () c σ' () evs) c evs c' := by
+  obtain ⟨evs', h', hc'⟩ := Calls.reflTransTrace_sim (fun steps evs => Calls.GChain () steps () evs)
+    (Calls.GChain.nil _) (fun _ _ _ _ h₁ h₂ => h₁.append h₂)
+    (fun _ _ _ hs => Calls.stepStmtE_sim (E' := fun f σ c σ' evs => E f σ () c σ' () evs)
+      (fun steps evs => Calls.GChain () steps () evs) (Calls.GChain.nil _)
+      (fun _ _ _ _ _ ⟨_, evs, _, hst, hE⟩ => ⟨evs, hE, hst ▸ Calls.GChain.single _ _ _⟩) hs) h
+  obtain ⟨rfl, -⟩ := hc.unique hc'
+  exact h'
+
+omit [DecidableEq P.Ident] [HasOldIdent P] [DecidableEq Hdr] [Inhabited Hdr]
+  [ProcedureHeader P Hdr] [HasFvar P] in
+/-- With no global state, a CFG run over the state `Env P × Unit` is a `StepCFGE` run over the
+    command relation at `()`. -/
+theorem Calls.stepCFGGRun_unit [HasVal P]
+    {E : P.Factory → SemanticStore P → Unit → CmdT → SemanticStore P → Unit → Trace P → Prop}
+    {a b : CFGConfig String CmdT P × Unit} {evs : Trace P}
+    (h : ReflTransTrace (StepCFGGE P E) a evs b) :
+    StepCFGStarE P (fun f σ c σ' evs => E f σ () c σ' () evs) a.1 evs b.1 := by
+  refine Calls.reflTransTrace_map (r := StepCFGGE P E) Prod.fst (fun _ _ _ hs => ?_) h
+  cases hs with
+  | fetch h => exact .fetch h
+  | step_cmd h => exact .step_cmd h
+  | goto_true h => exact .goto_true h
+  | goto_false h => exact .goto_false h
+  | finish => exact .finish
 
 end ViewInduct
 
@@ -213,20 +267,23 @@ theorem EvalCmdExtE.induct
         (Calls.preconditionEvents fac σAO md p.spec.preconditions ++
           Calls.assumeEvents fac σO (Calls.checksAtCall md p.spec.postconditions))
         (.call_abstract_sem hπ hb hentry hhavoc hexit)) :
-    motive fac σ c σ' evs h := by
-  induction h using EvalCmdViewE.induct with
-  | base_sem hk h =>
-    obtain rfl := Calls.CmdExt.sem_kind_base hk
-    exact cmd_sem h
-  | call_sem hk hπ hinst hno hentry hbody hexit ih =>
-    obtain ⟨tyArgs, rfl, hcallee⟩ := Calls.CmdExt.sem_kind_call_callee hk hπ hinst
-    exact call_sem hcallee hno hentry hbody hexit ih
-  | call_contract_sem hk hπ hinst ho hentry hhavoc hexit =>
-    obtain ⟨tyArgs, rfl, hcallee⟩ := Calls.CmdExt.sem_kind_call_callee hk hπ hinst
-    exact call_abstract_sem hcallee ho hentry hhavoc hexit
-  | ext_sem hk => exact absurd hk (Calls.CmdExt.sem_kind_ne_ext _)
-  | ext_call_sem hk => exact absurd hk (Calls.CmdExt.sem_kind_ne_ext _)
-  | ext_call_contract_sem hk => exact absurd hk (Calls.CmdExt.sem_kind_ne_ext _)
+    motive fac σ c σ' evs h :=
+  EvalCmdViewE.induct (motive := fun fac σ _ c σ' _ evs h => motive fac σ c σ' evs h) h
+    (fun hk h => by
+      obtain rfl := Calls.CmdExt.sem_kind_base hk
+      exact cmd_sem h)
+    (fun hk hπ hinst hno hentry hbody hexit ih => by
+      obtain ⟨tyArgs, rfl, hcallee⟩ := Calls.CmdExt.sem_kind_call_callee hk hπ hinst
+      refine call_sem hcallee hno hentry hbody hexit ?_
+      rcases ih with ⟨ss, ρ', opq, steps, hb, hs, R, hc⟩ | ⟨g, ρ', opq, hb, hs, R⟩
+      · exact .inl ⟨ss, ρ', opq, hb, hs, Calls.gStepRun_unit R hc⟩
+      · exact .inr ⟨g, ρ', opq, hb, hs, Calls.stepCFGGRun_unit R⟩)
+    (fun hk hπ hinst ho hentry hhavoc hexit => by
+      obtain ⟨tyArgs, rfl, hcallee⟩ := Calls.CmdExt.sem_kind_call_callee hk hπ hinst
+      exact call_abstract_sem hcallee ho hentry hhavoc hexit)
+    (fun hk => absurd hk (Calls.CmdExt.sem_kind_ne_ext _))
+    (fun hk => absurd hk (Calls.CmdExt.sem_kind_ne_ext _))
+    (fun hk => absurd hk (Calls.CmdExt.sem_kind_ne_ext _))
 
 /-- `EvalCmdExtE π` on an embedded base command is exactly `EvalCmdE`: a call's
     rule can never fire on a `CmdExt.cmd`, so no event is added or dropped. -/
@@ -548,5 +605,116 @@ theorem BigStepE.events_factory {b : Body P (CmdExt P)} {ρ : Env P} {σ' : Sema
 end MapFactory
 
 end -- public section
+
+end Imperative
+
+namespace Imperative
+
+public section
+
+section GlobInv
+
+/-- A CFG step over `Env P × G` keeps an invariant `I` of the global value that every command
+    step over `E` keeps. -/
+theorem StepCFGGE.globInv {P : PureExpr} [HasBool P] {l CmdT G : Type} [BEq l] (I : G → Prop)
+    {E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop}
+    (hE : ∀ fac σ γ c σ' γ' evs, E fac σ γ c σ' γ' evs → I γ → I γ')
+    {a b : CFGConfig l CmdT P × G} {evs : Trace P} (h : StepCFGGE P E a evs b) (ha : I a.2) :
+    I b.2 := by
+  cases h with
+  | step_cmd h => exact hE _ _ _ _ _ _ _ h ha
+  | fetch => exact ha
+  | goto_true => exact ha
+  | goto_false => exact ha
+  | finish => exact ha
+
+/-- A CFG run over `Env P × G` keeps an invariant `I` of the global value that every command step
+    over `E` keeps. -/
+theorem StepCFGGE.star_globInv {P : PureExpr} [HasBool P] {l CmdT G : Type} [BEq l]
+    (I : G → Prop)
+    {E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop}
+    (hE : ∀ fac σ γ c σ' γ' evs, E fac σ γ c σ' γ' evs → I γ → I γ')
+    {a b : CFGConfig l CmdT P × G} {evs : Trace P}
+    (h : ReflTransTrace (StepCFGGE P E) a evs b) (ha : I a.2) : I b.2 := by
+  induction h with
+  | refl => exact ha
+  | step _ _ _ _ _ hs _ ih => exact ih (StepCFGGE.globInv I hE hs ha)
+
+/-- Recorded steps that each keep an invariant `I` of the global value keep it from the start to
+    the end of the chain they thread. -/
+theorem Calls.GChain.globInv {P : PureExpr} {G : Type} (I : G → Prop) {γ γ' : G}
+    {steps : List (G × Trace P × G)} {evs : Trace P} (h : Calls.GChain γ steps γ' evs)
+    (hs : ∀ x ∈ steps, I x.1 → I x.2.2) (hγ : I γ) : I γ' := by
+  induction steps generalizing γ evs with
+  | nil =>
+    simp only [Calls.GChain] at h
+    exact h.1 ▸ hγ
+  | cons s rest ih =>
+    obtain ⟨γ₁, e, γ₂⟩ := s
+    simp only [Calls.GChain] at h
+    obtain ⟨rfl, evs', -, h'⟩ := h
+    exact ih h' (fun x hx => hs x (List.mem_cons_of_mem _ hx)) (hs _ List.mem_cons_self hγ)
+
+/-- Every step a structured run over `Calls.GStepRel E` records keeps an invariant `I` of the
+    global value that every command step over `E` keeps. -/
+theorem Calls.gStepRun_globInv {P : PureExpr} [HasBool P] {CmdT G : Type} (I : G → Prop)
+    {E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop}
+    (hE : ∀ fac σ γ c σ' γ' evs, E fac σ γ c σ' γ' evs → I γ → I γ')
+    {c c' : Config P CmdT} {steps : List (G × Trace P × G)}
+    (h : StepStmtStarE P (Calls.GStepRel E) c steps c') :
+    ∀ x ∈ steps, I x.1 → I x.2.2 := by
+  induction h with
+  | refl => intro x hx; cases hx
+  | step _ _ _ _ _ hs _ ih =>
+    obtain ⟨_, -, hR⟩ := Calls.stepStmtE_sim (E' := Calls.GStepRel E)
+      (fun e _ => ∀ x ∈ e, I x.1 → I x.2.2) (fun _ hx => by cases hx)
+      (fun _ _ _ _ _ hc => ⟨_, hc, by
+        obtain ⟨_, _, _, rfl, hc⟩ := hc
+        intro x hx
+        cases List.mem_singleton.mp hx
+        exact hE _ _ _ _ _ _ _ hc⟩) hs
+    intro x hx
+    rcases List.mem_append.mp hx with hx | hx
+    · exact hR x hx
+    · exact ih x hx
+
+/-- A callee body run over a command relation `E` keeps an invariant `I` of the global value that
+    every command step over `E` keeps. -/
+theorem BodyRunE.globInv {P : PureExpr} [HasBool P] {CmdT G : Type} (I : G → Prop)
+    {E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop}
+    (hE : ∀ fac σ γ c σ' γ' evs, E fac σ γ c σ' γ' evs → I γ → I γ')
+    {b : Body P CmdT} {ρ : Env P} {γ : G} {σFinal : SemanticStore P} {γ' : G} {evs : Trace P}
+    (h : BodyRunE E b ρ γ σFinal γ' evs) (hγ : I γ) : I γ' := by
+  rcases h with ⟨_, _, _, _, -, -, hrun, hch⟩ | ⟨_, _, _, -, -, hrun⟩
+  · exact hch.globInv I (Calls.gStepRun_globInv I hE hrun) hγ
+  · exact StepCFGGE.star_globInv I hE hrun hγ
+
+/-- A command under the command semantics `S` keeps an invariant `I` of the global value that
+    every extension step of `S` keeps, both to its end (`.done`) and to the global value it calls
+    a callee with (`.call`). -/
+theorem EvalCmdViewE.globInv {P : PureExpr}
+    [DecidableEq P.Ident] [HasOldIdent P]
+    {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]
+    [HasBool P] [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT G : Type}
+    {S : Calls.CmdSem P CmdT Hdr G} {π : String → Option (Procedure P CmdT Hdr)} (I : G → Prop)
+    (hdone : ∀ fac σ γ c σ' γ' evs, S.ExtE fac σ γ c (.done σ' γ') evs → I γ → I γ')
+    (hcall : ∀ fac σ γ c σ₁ γ₁ n args md inst evs,
+      S.ExtE fac σ γ c (.call σ₁ γ₁ n args md inst) evs → I γ → I γ₁)
+    {fac : P.Factory} {σ : SemanticStore P} {γ : G} {c : CmdT} {σ' : SemanticStore P} {γ' : G}
+    {evs : Trace P} (h : EvalCmdViewE S π fac σ γ c σ' γ' evs) (hγ : I γ) : I γ' :=
+  EvalCmdViewE.induct (motive := fun _ _ γ _ _ γ' _ _ => I γ → I γ') h
+    (fun _ _ => id)
+    (fun _ _ _ _ _ _ _ hrun => BodyRunE.globInv I (fun _ _ _ _ _ _ _ ⟨_, ih⟩ => ih) hrun)
+    (fun _ _ _ _ _ _ _ => id)
+    (fun _ hx => hdone _ _ _ _ _ _ _ hx)
+    (fun _ hx _ _ _ _ _ _ hrun hγ =>
+      BodyRunE.globInv I (fun _ _ _ _ _ _ _ ⟨_, ih⟩ => ih) hrun
+        (hcall _ _ _ _ _ _ _ _ _ _ _ hx hγ))
+    (fun _ hx _ _ _ _ _ _ hγ => hcall _ _ _ _ _ _ _ _ _ _ _ hx hγ)
+    hγ
+
+end GlobInv
+
+end
 
 end Imperative

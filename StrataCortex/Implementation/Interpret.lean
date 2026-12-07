@@ -39,6 +39,18 @@ def cortexStopMessage : StopReason → String
   | .callWithoutBody n => s!"a call to '{n}', which has no body to run"
   | .invalidDatatypes msg => s!"invalid datatypes: {msg}"
   | .danglingReference => "dangling-reference: a reference to no object"
+  | .indexOutOfRange i n => s!"index-out-of-range: index {i} is out of range for an array of length {n}"
+  | .negativeArrayLength n => s!"negative-array-length: array length {n} is negative"
+  | .arrayLengthOverLimit n limit =>
+    s!"resource-limit: array length {n} is over the interpreter's limit of {limit}"
+  | .arrayTypeMismatch t a =>
+    s!"array-type-mismatch: array type {Std.format a} is not a subtype of (Array {Std.format (t : Lambda.LTy)})"
+  | .notAnArray => "the object is not an array"
+  | .elementNotAReference a => s!"the elements of array type {Std.format a} are not references"
+  | .missingField f => s!"the object has no field {f.owner}.{f.field}"
+  | .uninitializedField f =>
+    s!"no-model: the field {f.owner}.{f.field} is read before it is written, and its type has no default value"
+  | .noDefault msg => s!"allocation: {msg}"
   | .at _ r => cortexStopMessage r
 
 /-- Where a run stopped (`StopReason.locate`), when that has a source location. -/
@@ -46,16 +58,20 @@ def stopLocation : StopReason → Option Strata.FileRange
   | .at md _ => Imperative.getFileRange md
   | _ => none
 
-/-- Whether `r` is one of the interpreter's bounds, its fuel or its call depth, running out. -/
+/-- Whether `r` is one of the interpreter's bounds, its fuel, its call depth or the length of an
+array, running out. -/
 def isResourceLimit : StopReason → Bool
-  | .engine .replayFuelExhausted | .engine .callDepthExceeded => true
+  | .engine .replayFuelExhausted | .engine .callDepthExceeded | .arrayLengthOverLimit .. => true
   | .at _ r => isResourceLimit r
   | _ => false
 
-/-- Whether `r` is a stop, a frontend's (`stopSummary?`), a dereference of no object, past which the run has no model
-either, or a resource limit: a run that a stop ends has no verdict. Any other reason is an interpreter error. -/
+/-- Whether `r` is a stop, a frontend's (`stopSummary?`), a heap access that Java answers with an exception (a
+dereference of no object, an index out of range, an array of negative length, an element type the array does not
+have), past which the run has no model either, a read of a field that holds no value, or a resource limit: a run
+that a stop ends has no verdict. Any other reason is an interpreter error. -/
 def isStop : StopReason → Bool
-  | .stop _ | .danglingReference => true
+  | .stop _ | .danglingReference | .indexOutOfRange .. | .negativeArrayLength _
+  | .arrayTypeMismatch .. | .uninitializedField _ => true
   | .at _ r => isStop r
   | r => isResourceLimit r
 
@@ -194,13 +210,17 @@ def directStopLocation : DirectInterp.StopReason → Option Strata.FileRange
   | _ => none
 
 /-- Run every `entry` procedure of `m` on the direct Cortex interpreter (`Cortex.DirectInterp`),
-after the cleanup, LowerDispatch, LowerGlobals, FieldCasts and LowerCTE: a debugging aid, to
-compare with `interpretProgram`. -/
+after the cleanup, LowerDispatch, LowerGlobals, FieldCasts, the witness writes of constrained
+fields (`withWitnessWrites`) and LowerCTE: a debugging aid, to compare with `interpretProgram`.
+The route differs from `interpretProgram`'s: `LowerGlobals` runs before `FieldCasts`, LowerCTE
+is `runWith true` instead of `runTests`, there is no `noObjectPass` (the direct interpreter has
+its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. -/
 def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
     Except String InterpretOutcome := do
   let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
   let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.FieldCasts.run
-    >>= Cortex.LowerCTE.runWith true).mapError (s!"lowering: {·}")
+    >>= (pure <| Cortex.withWitnessWrites ·) >>= Cortex.LowerCTE.runWith true).mapError
+    (s!"lowering: {·}")
   let mut out : Array Message := #[]
   let mut errors : Array (String × String) := #[]
   for p in m.procedures do

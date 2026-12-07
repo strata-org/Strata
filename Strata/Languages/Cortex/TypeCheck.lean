@@ -40,8 +40,8 @@ structure Form where
   dropPlaceholderVarTys : Bool := false
 
 /-- The program of the interpreter after its lowering (`Interp.lower`): every reference type is
-`$Composite`, and a command reads a reference as the `int` address of the executable heap. -/
-def Form.lowered : Form := { ref := .tcons "$Composite" [], handle := .int }
+`$Composite`, and a command reads a reference as a value of that type. -/
+def Form.lowered : Form := { ref := .tcons "$Composite" [], handle := .tcons "$Composite" [] }
 
 /-- Cortex before `LowerCompositesRef`, as the route to Core checks it after `PruneUnreachable`
 (exceptions lowered, unreachable blocks dropped): every reference type erases to `$AnyComposite`,
