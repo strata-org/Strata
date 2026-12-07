@@ -681,6 +681,89 @@ Result: ✅ pass
 #guard_msgs in
 #eval Core.verify boxed (options := Core.VerifyOptions.quiet)
 
+private def mutualBoxed : StrataDDM.Program :=
+#strata
+program Core;
+datatype Tree { Leaf(n : int), Node(kids : Forest) }
+datatype Forest { FNil(), FCons(head : Tree, tail : Forest, tag : cpString) };
+datatype IntList { INil(), ICons(hd : int, tl : IntList) };
+procedure Trees(t : Tree, u : Tree)
+{
+  assert [treeEq]: t == u;
+};
+procedure Ints(l : IntList, m : IntList)
+{
+  assume [same]: l == m;
+  assert [intsEq]: m == l;
+};
+#end
+
+-- `Tree` holds a `cpString` only through `Forest`, declared after it in the same mutual block,
+-- so it is refused too; a recursive datatype with no such string, `IntList`, is encoded.
+/--
+info:
+Obligation: treeEq
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the type Tree holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: intsEq
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify mutualBoxed (options := Core.VerifyOptions.quiet)
+
+private def boxedGraph : StrataDDM.Program :=
+#strata
+program Core;
+datatype Box () { MkBox(v : cpString) };
+datatype SList () { SNil(), SCons(h : Box, t : SList) };
+datatype Table () { MkTable(m : Map int Box) };
+datatype Opt (a : Type) { None(), Some(v : a) };
+procedure Recursive(a : SList, b : SList)
+{
+  assert [listEq]: a == b;
+};
+procedure ThroughMap(t : Table, u : Table)
+{
+  assert [tableEq]: t == u;
+};
+procedure ThroughArg(o : Opt Box, p : Opt Box)
+{
+  assert [optBoxEq]: o == p;
+};
+procedure Clean(o : Opt int, p : Opt int)
+{
+  assume [same]: o == p;
+  assert [optIntEq]: p == o;
+};
+#end
+
+-- A datatype holds a string of another carrier through a recursive field (`SList`), through
+-- the argument of a type constructor in a field (`Table`), or through a type argument
+-- (`Opt Box`), and each is refused; an instance of the same generic datatype without such a
+-- string (`Opt int`) is encoded.
+/--
+info:
+Obligation: listEq
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the type SList holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: tableEq
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the type Table holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: optBoxEq
+Property: assert
+Result: 🚨 SMT Encoding Error! SMT encoding: the type (Opt Box) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+
+Obligation: optIntEq
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify boxedGraph (options := Core.VerifyOptions.quiet)
+
 -- A nondeterministic slot of each string type gets that type's empty string as its default in
 -- the Core interpreter, as `string` does.
 #guard [Strata.Str.Carrier.smt, .codePoints, .units, .bytes, .units32].all fun c =>

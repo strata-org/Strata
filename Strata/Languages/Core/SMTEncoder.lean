@@ -74,12 +74,50 @@ structure SMT.Datatypes where
   private mk ::
   factory : @Lambda.TypeFactory CoreLParams.IDMeta
   private index : Std.HashMap String (LDatatype CoreLParams.IDMeta)
+  /-- The datatypes with a constructor field that holds a string of a carrier other than
+      `smt`, directly or through another datatype. `ofFactory`, the only builder, computes it
+      with `index`; a builder that adds datatypes must recompute it. -/
+  nonSmtString : Std.HashSet String
+  /-- The datatypes with a constructor field that holds a set, directly or through another
+      datatype. Computed with `nonSmtString`, under the same rule. -/
+  setHolding : Std.HashSet String
 deriving Repr, Inhabited
 
+/-- Whether `ty` is a type `base` accepts, or names a datatype of `dts`, or has such a type
+    among its arguments at any depth. -/
+def LMonoTy.holdsIn (base : LMonoTy → Bool) (dts : Std.HashSet String) : LMonoTy → Bool
+  | ty@(.tcons id args) =>
+    base ty || dts.contains id || args.attach.any fun ⟨a, _⟩ => holdsIn base dts a
+  | ty => base ty
+
+/-- The datatypes of `ds` with a constructor field whose type holds a type `base` accepts,
+    directly or through another datatype (`LMonoTy.holdsIn`): the least fixpoint, from the
+    empty set, of adding each datatype with such a field. Each round adds a datatype or stops,
+    so at most `ds.length + 1` rounds run. -/
+def datatypesHolding (base : LMonoTy → Bool) (ds : List (LDatatype CoreLParams.IDMeta)) :
+    Std.HashSet String :=
+  go (ds.length + 1) {}
+where
+  go : Nat → Std.HashSet String → Std.HashSet String
+  | 0, s => s
+  | n + 1, s =>
+    let s' := ds.foldl (fun s d =>
+      if !s.contains d.name &&
+          d.constrs.any (·.args.any fun (_, t) => LMonoTy.holdsIn base s t)
+      then s.insert d.name else s) s
+    if s'.size == s.size then s else go n s'
+
+/-- Whether `ty` is the string type of a carrier other than `smt`. -/
+def LMonoTy.isNonSmtString : LMonoTy → Bool
+  | .cpString | .u16String | .u8String | .u32String => true
+  | _ => false
+
 /-- Build a `Datatypes` from a `TypeFactory`, computing the name index in one
-    pass. -/
+    pass, and the datatypes that hold a string of a carrier other than `smt` or a set. -/
 def SMT.Datatypes.ofFactory (tf : @Lambda.TypeFactory CoreLParams.IDMeta) : SMT.Datatypes :=
   .mk tf (tf.allDatatypes.foldl (fun m d => m.insertIfNew d.name d) {})
+    (datatypesHolding LMonoTy.isNonSmtString tf.allDatatypes)
+    (datatypesHolding (· matches .tcons "Set" _) tf.allDatatypes)
 
 /-- The empty registry (no datatypes). -/
 def SMT.Datatypes.empty : SMT.Datatypes := .ofFactory #[]
@@ -462,22 +500,11 @@ def noStrEncoding (ty : LMonoTy) : Format :=
 
 /-- Whether a value of type `ty` holds a string of a carrier other than `smt`: `ty` is one of
     those string types, or has one among its arguments, or is a datatype of `ctx` with one in a
-    constructor field, directly or through another datatype. Each datatype is explored once: one
-    already explored cannot change the answer, so a datatype graph with shared parts is walked in
-    time linear in its size. -/
-partial def LMonoTy.holdsNonSmtString (ctx : SMT.Context) (ty : LMonoTy) : Bool :=
-  (go ty).run' {}
-where
-  go : LMonoTy → StateM (Std.HashSet String) Bool
-  | .cpString | .u16String | .u8String | .u32String => pure true
-  | .tcons id args => do
-    if ← args.anyM go then return true
-    if (← get).contains id then return false
-    modify (·.insert id)
-    match ctx.datatypes.getType id with
-    | some d => d.constrs.anyM fun c => c.args.anyM fun (_, t) => go t
-    | none => pure false
-  | _ => pure false
+    constructor field, directly or through another datatype. The datatypes that hold one are
+    computed once, when `ctx.datatypes` is built (`SMT.Datatypes.ofFactory`), so this walks
+    only `ty` itself. -/
+def LMonoTy.holdsNonSmtString (ctx : SMT.Context) (ty : LMonoTy) : Bool :=
+  LMonoTy.holdsIn LMonoTy.isNonSmtString ctx.datatypes.nonSmtString ty
 
 mutual
 /-- The error for a type whose SMT sort is an array indexed by an array. With
@@ -2044,30 +2071,13 @@ def setsOnlyInMembershipPositionsList (setArgs : UF → Nat) (holdsSet : TermTyp
       setsOnlyInMembershipPositionsList setArgs holdsSet (n - 1) ts
 end
 
-/-- Whether the Core type `ty` mentions `Set` or one of the datatypes `dts`. -/
-def lMonoTyMentions (dts : List String) : LMonoTy → Bool
-  | .tcons n args =>
-    n == "Set" || dts.contains n || args.attach.any fun ⟨a, _⟩ => lMonoTyMentions dts a
-  | _ => false
-
-/-- The datatypes of `ctx` with a field whose type mentions `Set` or, transitively, another
-    such datatype. Computed as a fixpoint, so a recursive datatype holds a set only when some
-    field leads to one. -/
-def SMT.Context.setHoldingDatatypes (ctx : SMT.Context) : List String :=
-  let dts := ctx.datatypes.factory.toList.flatten
-  let step (holding : List String) : List String :=
-    dts.filterMap fun d =>
-      if d.constrs.any fun c => c.args.any fun (_, fty) => lMonoTyMentions holding fty
-      then some d.name else none
-  (List.range (dts.length + 1)).foldl (fun holding _ => step holding) []
-
 /-- Whether a value of SMT sort `ty` may hold a set: `ty` has a set sort, or one that holds
     sets, among its arguments (a set of sets, a map of sets), or is a datatype with a field
     whose type mentions `Set` or, transitively, another such datatype (`holding`, computed
-    once per query by `setHoldingDatatypes`). Such a sort has its own equality, which the
+    once with the datatype registry, `SMT.Datatypes.setHolding`). Such a sort has its own equality, which the
     solver does not tie to the members of the sets it holds, so a query with a term of that
     sort keeps the axiom. -/
-def sortHoldsSet (holding : List String) : TermType → Bool
+def sortHoldsSet (holding : Std.HashSet String) : TermType → Bool
   | .constr id args =>
     args.attach.any (fun ⟨a, _⟩ => isSetSort a || sortHoldsSet holding a) ||
     holding.contains (coreSortName id)
@@ -2137,7 +2147,7 @@ def SMT.Context.withholdSetExtensionality (factory : @Lambda.Factory CoreLParams
   if !ctx.axms.toList.any (isSetExtensionalityAxiom factory) then ctx else
   let others := ctx.axms.toList.filter (!isSetExtensionalityAxiom factory ·)
   let all := terms ++ others ++ ctx.ifs.toList.map (·.body)
-  let holdsSet := sortHoldsSet ctx.setHoldingDatatypes
+  let holdsSet := sortHoldsSet ctx.datatypes.setHolding
   let check := setsOnlyInMembershipPositions (setMembershipArgs factory) holdsSet
   -- A variable definition is a macro: its body stands wherever the variable occurs, and
   -- every occurrence is checked where it occurs, so the body itself is checked in a
