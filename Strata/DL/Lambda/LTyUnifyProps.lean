@@ -3521,6 +3521,21 @@ theorem LMonoTy.substOpaque_subst (S R : Subst) :
 
 end
 
+/-- A type substitution of a monomorphic type scheme substitutes its body. -/
+theorem LTy.subst_forAll_nil (S : Subst) (τ : LMonoTy) :
+    LTy.subst S (.forAll [] τ) = .forAll [] (LMonoTy.subst S τ) := by
+  simp [LTy.subst, LTy.subst.go]
+
+/-- The empty type substitution fixes a type scheme. -/
+theorem LTy.subst_empty (ty : LTy) : LTy.subst [] ty = ty := by
+  obtain ⟨xs, τ⟩ := ty
+  have hgo : ∀ xs : List TyIdentifier, LTy.subst.go xs ([] : Subst) = [] := by
+    intro xs; induction xs with
+    | nil => rfl
+    | cons x rest ih => exact ih
+  simp only [LTy.subst, hgo]
+  rw [LMonoTy.subst_of_hasEmptyScopes (by simp [Subst.hasEmptyScopes])]
+
 end -- public section
 
 end Lambda

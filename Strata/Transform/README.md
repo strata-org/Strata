@@ -154,11 +154,14 @@ state as in `PhasePreservesWellTypedWhen`, returns a program `p'` in which the c
 (`CoreSpecificationProps.lean`) composes two phases.
 `Core.LoopElim.loopElimPipelinePhase_preservesContractTriple` and
 `Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple` state
-it for loop elimination and the insertion of loop invariant checks, and the `HoareAfterLoopElim`
-and `HoareAfterInsertLoopInv` tests use them. This predicate, `PhasePreservesWellTypedWhen` and
-`PhasePreservesDeductiveVerificationFrom` each state that a phase keeps one property and have
-their own composition lemma; they are meant to converge on one "a phase keeps `P` when `Q`"
-form, so a new phase property should be written against that form.
+it for loop elimination and the insertion of loop invariant checks, and
+`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple` for the
+replacement of type parameters by opaque types, which changes procedure signatures. The
+`HoareAfterLoopElim`, `HoareAfterInsertLoopInv` and `HoareAfterGenOpaqueTypeParams` tests use them.
+This predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` each
+state that a phase keeps one property and have their own composition lemma; they are meant to
+converge on one "a phase keeps `P` when `Q`" form, so a new phase property should be written
+against that form.
 
 ### The phase contract (`Languages/Core/PipelinePhase.lean`)
 

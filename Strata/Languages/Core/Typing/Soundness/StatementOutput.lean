@@ -861,32 +861,6 @@ private def AliasesAt (A : List TypeAlias) (C : LContext CoreLParams) (Γ : TCon
   Γ.aliases = A ∧ (∀ al ∈ A, C.knownTypes.containsName al.name = false) ∧
     FactorySigsFixed A C.functions
 
-/-- Applying `S` to a `block` statement applies it to the body. -/
-private theorem Statement_subst_block (S : Subst) (label : String) (bss : List Statement)
-    (md : MetaData Expression) :
-    Statement.Statement.subst S (Stmt.block label bss md)
-      = Stmt.block label (bss.map (Statement.Statement.subst S)) md := by
-  simp only [Statement.Statement.subst, Statement_subst_go_eq, List.reverse_nil, List.nil_append]
-
-/-- Applying `S` to an `ite` statement applies it to the condition and both branches. -/
-private theorem Statement_subst_ite (S : Subst) (cond : ExprOrNondet Expression)
-    (tss ess : List Statement) (md : MetaData Expression) :
-    Statement.Statement.subst S (Stmt.ite cond tss ess md)
-      = Stmt.ite (cond.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (tss.map (Statement.Statement.subst S)) (ess.map (Statement.Statement.subst S)) md := by
-  simp only [Statement.Statement.subst, Statement_subst_go_eq, List.reverse_nil, List.nil_append]
-
-/-- Applying `S` to a `loop` statement applies it to the guard, measure, invariants and body. -/
-private theorem Statement_subst_loop (S : Subst) (guard : ExprOrNondet Expression)
-    (measure : Option Expression.Expr) (invariant : List (String × Expression.Expr))
-    (bss : List Statement) (md : MetaData Expression) :
-    Statement.Statement.subst S (Stmt.loop guard measure invariant bss md)
-      = Stmt.loop (guard.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (measure.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (invariant.map (fun p => (p.1, LExpr.applyTypeSubst p.2 S)))
-          (bss.map (Statement.Statement.subst S)) md := by
-  simp only [Statement.Statement.subst, Statement_subst_go_eq, List.reverse_nil, List.nil_append]
-
 /-- `R` under the premises of the output-soundness induction at one walk position: well-formedness,
     scope and alias facts about the start state, and the annotation sweep under `S`. -/
 private abbrev GoOutputPre (S : Subst) (A : List TypeAlias)

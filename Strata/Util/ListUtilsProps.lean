@@ -1331,6 +1331,17 @@ theorem lookup_map_snd_eq_some {α β γ : Type} [BEq α] [LawfulBEq α] (G : α
       rw [hk] at h
       exact lookup_map_snd_eq_some G k l c h
 
+/-- A pair is in an association list with rewritten values exactly when the list pairs its key
+    with a value that rewrites to it. -/
+theorem mem_map_snd_iff {α β γ : Type} {g : β → γ} {l : List (α × β)} {a : α} {c : γ} :
+    (a, c) ∈ l.map (fun p => (p.1, g p.2)) ↔ ∃ b, (a, b) ∈ l ∧ c = g b := by
+  simp only [List.mem_map, Prod.mk.injEq]
+  constructor
+  · rintro ⟨⟨a', b⟩, hm, rfl, rfl⟩
+    exact ⟨b, hm, rfl⟩
+  · rintro ⟨b, hm, rfl⟩
+    exact ⟨(a, b), hm, rfl, rfl⟩
+
 /-- A key `lookup` finds is paired with the value it returns by an entry of the list. -/
 theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α}
     {v : β} (h : l.lookup k = some v) : (k, v) ∈ l := by
@@ -1676,6 +1687,18 @@ theorem List.Rel₂.append_inv {R : α → β → Prop} {a b : List α} {c' : Li
     | cons hx hr =>
       obtain ⟨a', b', rfl, ha, hb⟩ := ih hr
       exact ⟨_ :: a', b', rfl, .cons hx ha, hb⟩
+
+/-- A list related to a flattened list of lists splits as it does, into lists related to the
+    lists. -/
+theorem List.Rel₂.flatten_inv {R : α → β → Prop} :
+    ∀ {as : List (List α)} {c' : List β}, Rel₂ R as.flatten c' →
+      ∃ cs, Rel₂ (Rel₂ R) as cs ∧ c' = cs.flatten
+  | [], _, h => by cases h; exact ⟨[], .nil, rfl⟩
+  | a :: as, c', h => by
+    rw [List.flatten_cons] at h
+    obtain ⟨a', b', rfl, h₁, h₂⟩ := List.Rel₂.append_inv h
+    obtain ⟨cs, hr, rfl⟩ := List.Rel₂.flatten_inv h₂
+    exact ⟨a' :: cs, .cons h₁ hr, rfl⟩
 
 /-- Prefixes of related lists are related. -/
 theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) (n : Nat) :

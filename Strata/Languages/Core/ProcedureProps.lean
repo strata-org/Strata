@@ -721,6 +721,38 @@ theorem Procedure.instantiateTypes_withBody {proc inst : Procedure} {tys : List 
         · simp only [Procedure.mapTys, hb]
         · simp only [hms, Option.map_some, Procedure.mapTys]
 
+/-- An instance of a procedure is the procedure with its types mapped by the substitution of
+    monotypes for its type parameters, and no type parameters. -/
+theorem Procedure.instantiateTypes_eq_mapTys {proc inst : Procedure} {tys : List Expression.Ty}
+    (h : proc.instantiateTypes tys = some inst) :
+    ∃ ms, tys.mapM Lambda.LTy.toMonoType? = some ms ∧
+      inst = proc.mapTys (Lambda.LMonoTy.subst
+        (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) [] := by
+  unfold Procedure.instantiateTypes at h
+  split at h
+  · rename_i hempty
+    split at h
+    · rename_i htys
+      cases h
+      have hnil : proc.header.typeArgs = [] := List.isEmpty_iff.1 hempty
+      have htysnil : tys = [] := List.isEmpty_iff.1 htys
+      subst htysnil
+      have hid : Lambda.LMonoTy.subst
+          (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ([] : List Lambda.LMonoTy)]) =
+          id := by
+        funext m
+        refine Lambda.LMonoTy.subst_of_hasEmptyScopes ?_ m
+        simp [hnil, Lambda.Subst.hasEmptyScopes, Strata.Util.HMaps.ofScopes]
+      refine ⟨[], rfl, ?_⟩
+      rw [hid, Procedure.mapTys_id, ← hnil]
+    · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+  exact ⟨ms, hms, rfl⟩
+
 /-- A procedure whose body declares variables only at monotypes, instantiated at its own type
     parameters read as type variables, is the procedure without type parameters. -/
 theorem Procedure.instantiateTypes_own_typeArgs (proc : Procedure)

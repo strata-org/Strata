@@ -32,7 +32,9 @@ call type arguments makes it ground.
 Key theorems: `Statements.calledProcedureNames_cons`, `Statement.calledProcedureNames_ite`,
 `CallArg.getInputExprs_cons_*` and `CallArg.getLhs_cons_*`. `Statement.AllDeclTys.and_imp`
 combines two properties of every declared type; `Statement.AllDeclTys.of_mem_initTypes` carries
-a property of every declared type to the list `initTypes`. `Statement.AllDeclTys.of_stmtCollect`
+a property of every declared type to the list `initTypes`, and
+`Statement.AllDeclTys.of_declaredTypes` derives one for a statement without calls from the types
+it declares variables at. `Statement.AllDeclTys.of_stmtCollect`
 derives a property of every declared type from a property of everything a collector gathers from
 the declared types and call type arguments.
 
@@ -846,6 +848,43 @@ theorem exists_baseCmd_of_noCalls {c : Command} (h : Statement.noCalls (.cmd c) 
   | cmd c' => exact ⟨c', rfl⟩
   | call n _ args md =>
     rw [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd] at h; cases h
+
+mutual
+/-- A statement without calls meets `Statement.AllDeclTys p` when every type it declares a
+    variable at (`Imperative.Stmt.declaredTypes`) satisfies `p`. -/
+theorem Statement.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
+    ∀ s : Statement, Statement.noCalls s = true →
+      (∀ q ∈ Imperative.Stmt.declaredTypes s, p q.2) → Statement.AllDeclTys p s
+  | .cmd (.cmd (.init x ty e md)), _, h => h (x, ty) (by
+      simp [Imperative.Stmt.declaredTypes, HasTypedVarsImp.typedDefinedVars,
+        CmdExt.typedDefinedVars, Cmd.typedDefinedVars])
+  | .cmd (.cmd (.set ..)), _, _ | .cmd (.cmd (.assert ..)), _, _
+  | .cmd (.cmd (.assume ..)), _, _ | .cmd (.cmd (.cover ..)), _, _ => trivial
+  | .cmd (.call ..), hnc, _ => by
+    obtain ⟨_, h⟩ := exists_baseCmd_of_noCalls hnc
+    cases h
+  | .block _ body _, hnc, h => Statements.AllDeclTys.of_declaredTypes body (noCalls_block hnc) h
+  | .ite _ ts es _, hnc, h =>
+    ⟨Statements.AllDeclTys.of_declaredTypes ts (noCalls_ite hnc).1
+      fun q hq => h q (List.mem_append_left _ hq),
+     Statements.AllDeclTys.of_declaredTypes es (noCalls_ite hnc).2
+      fun q hq => h q (List.mem_append_right _ hq)⟩
+  | .loop _ _ _ body _, hnc, h =>
+    Statements.AllDeclTys.of_declaredTypes body (noCalls_loop hnc) h
+  | .exit _ _, _, _ | .typeDecl _ _, _, _ => trivial
+
+/-- A call-free statement list meets `Statements.AllDeclTys p` when every type it declares a
+    variable at satisfies `p`. -/
+theorem Statements.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
+    ∀ ss : List Statement, Statements.noCalls ss = true →
+      (∀ q ∈ Imperative.Block.declaredTypes ss, p q.2) → Statements.AllDeclTys p ss
+  | [], _, _ => trivial
+  | s :: ss, hnc, h =>
+    ⟨Statement.AllDeclTys.of_declaredTypes s (noCalls_cons hnc).1
+      fun q hq => h q (List.mem_append_left _ hq),
+     Statements.AllDeclTys.of_declaredTypes ss (noCalls_cons hnc).2
+      fun q hq => h q (List.mem_append_right _ hq)⟩
+end
 
 /-- Rewriting each `inArg` expression keeps the left-hand-side ids. -/
 theorem CallArg.getLhs_map_congr (g : Expression.Expr → Expression.Expr)

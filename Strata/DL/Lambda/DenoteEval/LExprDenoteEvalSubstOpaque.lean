@@ -491,6 +491,31 @@ theorem SemValue.liftTo_sort {s : LSort} {v : SemValue} (hv : v.tc = tc)
 
 end Lift
 
+/-- Values corresponding to one value at one sort are equal. -/
+theorem SemValue.PullsBack.eq_of_sort {σ : OpaqueTypeSubst} {tc : TyConstrInterp}
+    {w₁ w₂ v : SemValue}
+    (h₁ : SemValue.PullsBack σ tc w₁ v) (h₂ : SemValue.PullsBack σ tc w₂ v)
+    (hs : w₁.sort = w₂.sort) : w₁ = w₂ := by
+  obtain ⟨tc₁, s₁, v₁⟩ := w₁
+  obtain ⟨tc₂, s₂, v₂⟩ := w₂
+  obtain ⟨e1, -, -, h1⟩ := h₁
+  obtain ⟨e2, -, -, h2⟩ := h₂
+  simp only at e1 e2 hs h1 h2
+  subst e1 e2 hs
+  rw [eq_of_heq (h1.trans h2.symm)]
+
+/-- A value of the second world corresponds to one value of the first at most. -/
+theorem SemValue.PullsBack.eq_right {σ : OpaqueTypeSubst} {tc : TyConstrInterp}
+    {w v₁ v₂ : SemValue}
+    (h₁ : SemValue.PullsBack σ tc w v₁) (h₂ : SemValue.PullsBack σ tc w v₂) : v₁ = v₂ := by
+  obtain ⟨tc₁, s₁, x₁⟩ := v₁
+  obtain ⟨tc₂, s₂, x₂⟩ := v₂
+  obtain ⟨-, e1, f1, h1⟩ := h₁
+  obtain ⟨-, e2, f2, h2⟩ := h₂
+  simp only at e1 e2 f1 f2 h1 h2
+  subst e1 e2 f1 f2
+  rw [eq_of_heq (h1.symm.trans h2)]
+
 end Lambda
 
 end -- public section

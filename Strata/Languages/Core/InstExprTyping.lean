@@ -6,10 +6,15 @@
 module
 
 public import Strata.Languages.Core.InstWellFormedSemanticsEval
+import Strata.DL.Lambda.LExprEvalFuelProps
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.LTy
+import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
+import all Strata.DL.Lambda.FactoryProps
+import Strata.DL.Lambda.LExprWFProps
+import Strata.Util.ListUtilsProps
 
 /-! # `Imperative.HasTyping` for Core
 
@@ -33,6 +38,9 @@ inference: `Core.Specification.Analysis.TypeCheckWellTypes` states that connecti
 - `Core.isGround_of_valueOfTy`, `Core.exists_valueOfTy_of_ground` — the type of a value of a
   monotype is ground, and every ground monotype has a value
 - `Core.valueOfTy_bool` — Boolean values are `true` and `false`
+- `Core.subst_eq_of_valueOfTy`, `Core.Expression.hasType_annotationTyping_applyTypeSubst` — a
+  type substitution fixes the type of a value, and keeps a ground typing of an expression under
+  its own annotations
 -/
 
 public section
@@ -148,6 +156,12 @@ theorem ty_eq_of_valueOfTy {M : Expression.Factory} {v : Expression.Val} {ty : E
   match ty, h with
   | .forAll [] _, h => simp only [Lambda.LTy.toMonoType?, Option.some.injEq] at h; rw [h]
 
+/-- A type substitution fixes the type of a value. -/
+theorem subst_eq_of_valueOfTy {S : Lambda.Subst} {F : Expression.Factory} {v : Expression.Val}
+    {ty : Expression.Ty} (h : HasVal.valueOfTy F v ty) : Lambda.LTy.subst S ty = ty := by
+  rw [ty_eq_of_valueOfTy h]
+  simp [Lambda.LTy.subst, Lambda.LTy.subst.go, Lambda.LSort.subst_toMonoTy S]
+
 /-- A value of a type scheme with no bound variables has a ground type. -/
 theorem isGround_of_valueOfTy {F : Expression.Factory} {v : Expression.Val}
     {τ : Lambda.LMonoTy} (h : HasVal.valueOfTy F v (.forAll [] τ)) : τ.IsGround := by
@@ -185,6 +199,44 @@ theorem valueOfTy_bool (f : Expression.Factory) (v : Expression.Val)
   cases (val : Bool) with
   | true => exact .inl rfl
   | false => exact .inr rfl
+
+/-- **A type substitution keeps a ground typing** of an expression under its own annotations. -/
+theorem Expression.hasType_annotationTyping_applyTypeSubst {S : Lambda.Subst}
+    {m : Expression.Expr} {ty : Expression.Ty}
+    (h : Expression.HasType (Expression.annotationTyping m) m ty) :
+    Expression.HasType (Expression.annotationTyping (m.applyTypeSubst S))
+      (m.applyTypeSubst S) ty := by
+  obtain ⟨τ, hτ, hg, hdef, hT⟩ := h
+  have hlk : ∀ x, ((Lambda.LExpr.freeVars m).map fun p =>
+      (p.1, p.2.map (Lambda.LMonoTy.subst S))).lookup x =
+      ((Lambda.LExpr.freeVars m).lookup x).map (Option.map (Lambda.LMonoTy.subst S)) :=
+    fun x => List.lookup_map_snd_map (fun _ => Option.map (Lambda.LMonoTy.subst S)) x _
+  have hΓ : ∀ x, ((Expression.annotationTyping (m.applyTypeSubst S)) x).bind
+      Lambda.LTy.toMonoType? = (((Expression.annotationTyping m) x).bind
+        Lambda.LTy.toMonoType?).map (Lambda.LMonoTy.subst S) := by
+    intro x
+    simp only [Expression.annotationTyping,
+      Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      Lambda.LExpr.freeVars_replaceUserProvidedType, hlk]
+    cases (Lambda.LExpr.freeVars m).lookup x with
+    | none => rfl
+    | some t => cases t <;> rfl
+  refine ⟨τ, hτ, hg, fun x hx => ?_, ?_⟩
+  · rw [Lambda.getVars_applyTypeSubst] at hx
+    have := hdef x hx
+    simp only [Expression.annotationTyping,
+      Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      Lambda.LExpr.freeVars_replaceUserProvidedType, hlk] at this ⊢
+    cases hl : (Lambda.LExpr.freeVars m).lookup x with
+    | none => simp [hl] at this
+    | some t => cases t <;> simp_all
+  · have hann : (fun x => ((Expression.annotationTyping (m.applyTypeSubst S)) x).bind
+        Lambda.LTy.toMonoType?) = (fun x => (((Expression.annotationTyping m) x).bind
+        Lambda.LTy.toMonoType?).map (Lambda.LMonoTy.subst S)) := funext hΓ
+    rw [hann, Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      Lambda.LExpr.annotateFvars_map_replaceUserProvidedType,
+      ← Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType, ← hg.subst_eq S]
+    simpa using Lambda.applyTypeSubst_typeCheck S hT
 
 instance : LawfulHasTyping Expression where
   eval_of_hasType := eval_of_hasType

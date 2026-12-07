@@ -359,6 +359,17 @@ theorem ListMap.find?_zip_of_rel₂ {α β γ : Type} [DecidableEq α] {R : β �
         simp only [hk, ite_false]
         exact find?_zip_of_rel₂ m _ htl x v' hfind
 
+/-- `ListMap.find?` is `List.lookup`. -/
+theorem ListMap.find?_eq_lookup {α β : Type} [DecidableEq α] [BEq α] [LawfulBEq α] :
+    ∀ (m : ListMap α β) (a : α), m.find? a = m.toList.lookup a
+  | [], _ => rfl
+  | (k, v) :: m, a => by
+    simp only [ListMap.find?, ListMap.toList, List.lookup_cons]
+    by_cases h : k = a
+    · subst h; simp
+    · rw [ite_eq_right_iff.mpr (fun h' => absurd h' h), beq_false_of_ne (Ne.symm h)]
+      exact ListMap.find?_eq_lookup m a
+
 end
 
 public section

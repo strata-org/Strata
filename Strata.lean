@@ -86,6 +86,9 @@ import Strata.Transform.FunctionInlining
 import Strata.Transform.FunctionInliningProps
 import Strata.Transform.LambdaLiftCorrect
 import Strata.Transform.UnrollBoundedQuantifiersProps
+import Strata.Transform.GenOpaqueTypeParamsPreconditions
+import Strata.Transform.GenOpaqueTypeParamsProps
+import Strata.Transform.GenOpaqueTypeParamsCorrect
 import Strata.Transform.LoopInitHoist
 import Strata.Transform.LoopInitHoistProps
 import Strata.Transform.LoopInitHoistCorrect

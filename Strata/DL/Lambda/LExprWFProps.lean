@@ -1569,6 +1569,19 @@ theorem annotateFvars_replaceUserProvidedType (ann : Identifier T.IDMeta → Opt
   | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
 
 omit [DecidableEq T.IDMeta] in
+/-- Annotating the free variables of `replaceUserProvidedType e f` with the annotations `ann`
+    mapped through `f` equals applying `f` after annotating `e` with `ann`. -/
+theorem annotateFvars_map_replaceUserProvidedType (ann : Identifier T.IDMeta → Option LMonoTy)
+    (f : LMonoTy → LMonoTy) (e : LExpr T.mono) :
+    (LExpr.replaceUserProvidedType e f).annotateFvars (fun x => (ann x).map f) =
+      LExpr.replaceUserProvidedType (e.annotateFvars ann) f := by
+  induction e with
+  | fvar m x uty =>
+    simp only [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+    cases ann x <;> rfl
+  | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+
+omit [DecidableEq T.IDMeta] in
 /-- Rewriting annotations by the identity leaves an expression unchanged. -/
 @[simp] theorem replaceUserProvidedType_id (e : LExpr T.mono) :
     LExpr.replaceUserProvidedType e id = e := by
