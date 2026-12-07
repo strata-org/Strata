@@ -203,7 +203,7 @@ private theorem step_inv {F : Core.Expression.Factory} (hF : F.factory = Core.Fa
     subst hok
     exact ⟨⟨hf, hx, rfl, fun c hc => g'_ok _ (List.mem_of_lookup_eq_some hl) c hc⟩,
       fun _ h => nomatch h⟩
-  | @step_cmd _ _ cmd _ _ ρ σ' _ hcmd =>
+  | @step_cmd _ _ cmd _ _ _ _ σ' _ hcmd =>
     obtain ⟨rfl, hcs⟩ := hok
     have hc := hcs cmd List.mem_cons_self
     obtain ⟨bc, rfl⟩ : ∃ bc, cmd = .cmd bc := by

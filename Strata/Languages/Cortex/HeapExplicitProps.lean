@@ -9,6 +9,7 @@ public import Strata.Languages.Cortex.HeapExplicit
 public import Strata.Languages.Cortex.LangDefProps
 public import Strata.DL.Imperative.Logic.TraceRelations
 public import Strata.Languages.Cortex.SafeRefsProps
+public import Strata.Languages.Cortex.SemanticsProps
 import all Strata.Languages.Cortex.Module
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Cortex.Semantics
@@ -41,8 +42,9 @@ of the pass and of its lowered commands that its proof composes:
 
 ## Key results
 
-- `heapTraceRel`, `heapRin`, `heapRinSafe`, `SafeEntry`, `lowerFrame`, `FrameFresh`, `FramePre`,
-  `StateRel`: the relations of the correctness theorem and of its simulation.
+- `heapTraceRel`, `heapRin`, `heapRinSafe`, `SafeEntry`, `lowerFrame`, `lowerEntry`,
+  `FrameFresh`, `FramePre`, `EntryFresh`, `EntryPre`, `StateRel`: the relations of the
+  correctness theorem and of its simulation.
 - `safeStart_of`: a run from an environment of `heapRinSafe` starts safe (`SafeStart`).
 - `writeField_lowered`, `readField_lowered`: a lowered field write and read evaluate the
   relation's terms.
@@ -94,10 +96,10 @@ open Imperative Lambda Strata.Logic Imperative.Specification.Transform Cortex.Se
 
 public section
 
-/-- The trace relation of the pass: assumptions that hold inserted, then assertions inserted,
-read through the erasure of Cortex events. -/
-@[expose] def heapTraceRel : Relation (List CEvent) :=
-  CEvent.liftRel fun t t' => ∃ t₁, Trace.InsertsTrueAssumes (fun _ => True) t t₁ ∧
+/-- The trace relation of the pass: assumptions that hold inserted, then assertions
+inserted. -/
+@[expose] def heapTraceRel : Relation (Trace Core.Expression) :=
+  fun t t' => ∃ t₁, Trace.InsertsTrueAssumes (fun _ => True) t t₁ ∧
     Trace.InsertsAsserts (fun _ => True) t₁ t'
 
 /-- The initial environments: the output's is the input's, with the heap the input starts
@@ -150,18 +152,46 @@ entry frame's; none for a frame that is no procedure's. -/
     { fr with body := b }
 
 /-- The entry frame names no variable with the prefix `$heap`, in its body, its handlers'
-binders and its parameters, and its postconditions read neither such a variable nor `old $heap`. -/
+binders and its parameters. -/
 @[expose] def FrameFresh (fr : Frame) : Prop :=
-  (∀ x ∈ fr.body.used ++ fr.body.declared ++ fr.body.handlers.map (·.binder) ++ fr.inputs ++
-    fr.outputs, ¬ pfx.isPrefixOf x.name) ∧
-  ∀ post ∈ fr.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
-    ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar
+  ∀ x ∈ fr.body.used ++ fr.body.declared ++ fr.body.handlers.map (·.binder) ++ fr.inputs ++
+    fr.outputs, ¬ pfx.isPrefixOf x.name
 
 /-- The entry frames of the pass's theorem: frames that name nothing with the prefix `$heap`
 (`FrameFresh`) and whose body is the body of a procedure of `Γ`, so that the lowered frame
 assumes its reference parameters as the pass's lowering of that procedure does. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (fr : Frame) : Prop :=
   FrameFresh fr ∧ ∃ p ∈ Γ.procedures, p.body = some fr.body
+
+/-- An entry with its frame lowered as the pass lowers it (`lowerFrame`), and its
+postconditions unchanged. -/
+@[expose] noncomputable def lowerEntry (Γ : UnorderedProgram) (e : Entry) : Option Entry :=
+  (lowerFrame Γ e.frame).map fun fr => { e with frame := fr }
+
+/-- The entry's frame names no variable with the prefix `$heap` (`FrameFresh`), and its
+postconditions read neither such a variable nor `old $heap`. -/
+@[expose] def EntryFresh (e : Entry) : Prop :=
+  FrameFresh e.frame ∧
+  ∀ post ∈ e.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+    ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar
+
+/-- The entries of the pass's theorem: entries that name nothing with the prefix `$heap` and
+whose postconditions read neither such a name nor `old $heap` (`EntryFresh`), and whose frame's
+body is the body of a procedure of `Γ`. -/
+@[expose] def EntryPre (Γ : UnorderedProgram) (e : Entry) : Prop :=
+  EntryFresh e ∧ ∃ p ∈ Γ.procedures, p.body = some e.frame.body
+
+/-- The frame of an entry of `EntryPre` satisfies `FramePre`. -/
+theorem EntryPre.frame {Γ : UnorderedProgram} {e : Entry} (h : EntryPre Γ e) :
+    FramePre Γ e.frame :=
+  ⟨h.1.1, h.2⟩
+
+/-- The lowering of an entry is the entry with its frame lowered. -/
+theorem lowerEntry_eq {Γ : UnorderedProgram} {e e' : Entry} (h : lowerEntry Γ e = some e') :
+    ∃ fr', lowerFrame Γ e.frame = some fr' ∧ e' = { e with frame := fr' } := by
+  simp only [lowerEntry, Option.map_eq_some_iff] at h
+  obtain ⟨fr', h1, rfl⟩ := h
+  exact ⟨fr', h1, rfl⟩
 
 /-- A run from an input environment whose store holds only safe values in a closed entry heap
 (`heapRinSafe`) starts safe (`SafeStart`). -/
@@ -219,9 +249,9 @@ private theorem HTrace.refl : ∀ t : Trace Core.Expression, HTrace t t
   | [] => .nil
   | e :: t => .keep (sameValue_refl e) (HTrace.refl t)
 
-/-- Cortex traces whose erasures `HTrace` relates are related by the pass's trace relation. -/
-theorem heapTraceRel_of_HTrace {τ τ' : List CEvent}
-    (h : HTrace (τ.flatMap CEvent.erase) (τ'.flatMap CEvent.erase)) : heapTraceRel τ τ' :=
+/-- Traces that `HTrace` relates are related by the pass's trace relation. -/
+theorem heapTraceRel_of_HTrace {τ τ' : Trace Core.Expression}
+    (h : HTrace τ τ') : heapTraceRel τ τ' :=
   h.inserts
 
 /-! ## The lowered heap terms are the relation's
@@ -378,11 +408,11 @@ expression `E` evaluates to the value written, the lowered term over `E` evaluat
 source heap after the write, and the write keeps the environment, ends normally and emits
 nothing. -/
 theorem writeField_lowered {Γ : UnorderedProgram} {s s' : CState} {obj rhs : Expr}
-    {r : FieldRef} {md : MD} {o : COutcome} {evs : List CEvent}
-    (h : EvalIRCmd Γ s (.writeField obj r rhs md) s' o evs) :
+    {r : FieldRef} {md : MD} {evs : Trace Core.Expression}
+    (h : EvalIRCmd Γ s (.writeField obj r rhs md) s' evs) :
     ∃ v w d, ceval Γ s.env.factory s.env.store obj = some v ∧
       ceval Γ s.env.factory s.env.store rhs = some w ∧ Γ.findField? r = some d ∧
-      IsOfTy s.env.factory w (fieldMonoTy Γ d) ∧ s'.env = s.env ∧ o = .normal ∧ evs = [] ∧
+      IsOfTy s.env.factory w (fieldMonoTy Γ d) ∧ s'.env = s.env ∧ s'.exn = s.exn ∧ evs = [] ∧
       ∀ (σ : Store) (E : Expr), σ (ident heapVar) = some s.heap → σ (ident objVar) = some v →
         Core.Expression.eval s.env.factory σ E = some w →
         Core.Expression.eval s.env.factory σ
@@ -400,12 +430,12 @@ whose `$heap` and `$heap$obj` hold the source heap and the receiver, the lowered
 evaluates to the value the source reads, which has the type of `x`'s value; the source keeps
 its heap and emits the read's assumptions (`readEvents`). -/
 theorem readField_lowered {Γ : UnorderedProgram} {s s' : CState} {x : Core.Expression.Ident}
-    {obj : Expr} {r : FieldRef} {md : MD} {o : COutcome} {evs : List CEvent}
-    (h : EvalIRCmd Γ s (.readField x obj r md) s' o evs) :
+    {obj : Expr} {r : FieldRef} {md : MD} {evs : Trace Core.Expression}
+    (h : EvalIRCmd Γ s (.readField x obj r md) s' evs) :
     ∃ v w d, ceval Γ s.env.factory s.env.store obj = some v ∧ Γ.findField? r = some d ∧
       HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w ∧
       UpdateState Core.Expression s.env.store x w s'.env.store ∧ s'.heap = s.heap ∧
-      s'.env.factory = s.env.factory ∧ o = .normal ∧
+      s'.env.factory = s.env.factory ∧ s'.exn = s.exn ∧
       evs = readEvents Γ s.env.factory s.heap v r d md ∧
       ∀ σ : Store, σ (ident heapVar) = some s.heap → σ (ident objVar) = some v →
         Core.Expression.eval s.env.factory σ
@@ -479,31 +509,34 @@ theorem eval_impliesT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f)
 
 /-! ## Commands that run in turn -/
 
-/-- Commands of a block that each end normally run in turn: from the block with `cs` before
-`rest` to the block with `rest`, with the commands' events in order. -/
+/-- Commands of a block that each end normally, recording no exception, run in turn: from the
+block with `cs` before `rest` to the block with `rest`, with the commands' events in order. -/
 inductive RunsNormally (Γ : UnorderedProgram) :
-    CState → List IRCmd → CState → List CEvent → Prop where
+    CState → List IRCmd → CState → Trace Core.Expression → Prop where
   | nil {s} : RunsNormally Γ s [] s []
-  | cons {s c cs s₁ s₂ evs evs'} : EvalIRCmd Γ s c s₁ .normal evs →
+  | cons {s c cs s₁ s₂ evs evs'} : EvalIRCmd Γ s c s₁ evs → s₁.exn = s.exn →
       RunsNormally Γ s₁ cs s₂ evs' → RunsNormally Γ s (c :: cs) s₂ (evs ++ evs')
 
-/-- Commands that run normally step a block from before them to after them. -/
+/-- Commands that run normally from a state with no exception step a block from before them to
+after them. -/
 theorem RunsNormally.steps {Γ : UnorderedProgram} {s s' : CState} {cs : List IRCmd}
-    {evs : List CEvent} (h : RunsNormally Γ s cs s' evs) (fr : Fr) (t : Label)
+    {evs : Trace Core.Expression} (h : RunsNormally Γ s cs s' evs) (hs : s.exn = none)
+    (cfg : CFG Label IBlock) (t : Label)
     (rest : List IRCmd) (tr : DetTransferCmd Label Core.Expression) :
-    ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (.inBlock fr t (cs ++ rest) tr s) evs
-      (.inBlock fr t rest tr s') := by
+    ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (.inBlock cfg t (cs ++ rest) tr s) evs
+      (.inBlock cfg t rest tr s') := by
   induction h with
   | nil => exact .refl _
-  | cons hc _ ih => exact .step _ _ _ _ _ (.base (.step_cmd hc)) ih
+  | cons hc hn _ ih => exact .step _ _ _ _ _ (stepCmd hc hn hs) (ih (hn.trans hs))
 
 /-- Runs of consecutive command lists compose. -/
 theorem RunsNormally.append {Γ : UnorderedProgram} {s s₁ s₂ : CState} {cs cs' : List IRCmd}
-    {evs evs' : List CEvent} (h : RunsNormally Γ s cs s₁ evs) (h' : RunsNormally Γ s₁ cs' s₂ evs') :
+    {evs evs' : Trace Core.Expression} (h : RunsNormally Γ s cs s₁ evs)
+    (h' : RunsNormally Γ s₁ cs' s₂ evs') :
     RunsNormally Γ s (cs ++ cs') s₂ (evs ++ evs') := by
   induction h with
   | nil => exact h'
-  | cons hc _ ih => simpa [List.append_assoc] using RunsNormally.cons hc (ih h')
+  | cons hc hn _ ih => simpa [List.append_assoc] using RunsNormally.cons hc hn (ih h')
 
 /-! ## The pass keeps the erasure
 
@@ -1107,41 +1140,42 @@ private theorem checkVar_assert {Γ : UnorderedProgram} {vars : List (String × 
 
 /-- Assertions run in turn: they keep the state, and their events are assertions. -/
 private theorem asserts_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
-    (hp : SemValue) :
+    (hp : SemValue) (ex : Option SemValue) :
     ∀ cs : List (Cmd Core.Expression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
-      ∃ evs, RunsNormally Γ ⟨ρ, hp⟩ (cs.map .cmd) ⟨ρ, hp⟩ evs ∧
-        HTrace [] (evs.flatMap CEvent.erase)
+      ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (cs.map .cmd) ⟨ρ, hp, ex⟩ evs ∧
+        HTrace [] evs
   | [], _ => ⟨[], .nil, .nil⟩
   | c :: cs, h => by
     obtain ⟨l, e, m, rfl⟩ := h c (List.mem_cons_self ..)
-    obtain ⟨evs, hr, ht⟩ := asserts_run Γ ρ hp cs fun c hc => h c (List.mem_cons_of_mem _ hc)
-    exact ⟨_, .cons (.base .eval_assert fun _ _ h hne => absurd h hne) hr, .assert ht⟩
+    obtain ⟨evs, hr, ht⟩ := asserts_run Γ ρ hp ex cs fun c hc => h c (List.mem_cons_of_mem _ hc)
+    exact ⟨_, .cons (.base .eval_assert fun _ _ h hne => absurd h hne) rfl hr, .assert ht⟩
 
 /-- A deterministic write that runs runs with its constraint checks, whose events are
 assertions. -/
 private theorem set_checked_runs {Γ : UnorderedProgram} {ρ : Imperative.Env Core.Expression}
     {hp : SemValue} {vars : List (String × String)} {x : Core.Expression.Ident} {e : Expr}
-    {md : MD} {σ₁ : Store}
+    {md : MD} {σ₁ : Store} {ex : Option SemValue}
     (h : EvalCmdE Core.Expression ρ.factory ρ.store (.set x (.det (eraseExpr Γ e)) md) σ₁ [])
     (hs : ∀ y u, σ₁ y = some u → ρ.store y ≠ some u → SafeRef ρ.factory hp u) :
-    ∃ evs, RunsNormally Γ ⟨ρ, hp⟩ (checkedCmd Γ vars (.cmd (.set x (.det e) md)))
-      ⟨{ ρ with store := σ₁ }, hp⟩ evs ∧ HTrace [] (evs.flatMap CEvent.erase) := by
-  obtain ⟨evs, hr, ht⟩ := asserts_run Γ { ρ with store := σ₁ } hp _ checkVar_assert
-  exact ⟨_, .cons (.base h hs) hr, ht⟩
+    ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (checkedCmd Γ vars (.cmd (.set x (.det e) md)))
+      ⟨{ ρ with store := σ₁ }, hp, ex⟩ evs ∧ HTrace [] evs := by
+  obtain ⟨evs, hr, ht⟩ := asserts_run Γ { ρ with store := σ₁ } hp ex _ checkVar_assert
+  exact ⟨_, .cons (.base h hs) rfl hr, ht⟩
 
 /-- Assertions run with their constraint checks, which are themselves, and their events are
 assertions. -/
 private theorem asserts_checked_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
-    (hp : SemValue) (vars : List (String × String)) :
+    (hp : SemValue) (ex : Option SemValue) (vars : List (String × String)) :
     ∀ cs : List (Cmd Core.Expression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
-      ∃ evs, RunsNormally Γ ⟨ρ, hp⟩ ((cs.map .cmd).flatMap (checkedCmd Γ vars)) ⟨ρ, hp⟩ evs ∧
-        HTrace [] (evs.flatMap CEvent.erase)
+      ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ ((cs.map .cmd).flatMap (checkedCmd Γ vars)) ⟨ρ, hp, ex⟩
+        evs ∧
+        HTrace [] evs
   | [], _ => ⟨[], .nil, .nil⟩
   | c :: cs, h => by
     obtain ⟨l, e, m, rfl⟩ := h c (List.mem_cons_self ..)
     obtain ⟨evs, hr, ht⟩ :=
-      asserts_checked_run Γ ρ hp vars cs fun c hc => h c (List.mem_cons_of_mem _ hc)
-    exact ⟨_, .cons (.base .eval_assert fun _ _ h hne => absurd h hne) hr, .assert ht⟩
+      asserts_checked_run Γ ρ hp ex vars cs fun c hc => h c (List.mem_cons_of_mem _ hc)
+    exact ⟨_, .cons (.base .eval_assert fun _ _ h hne => absurd h hne) rfl hr, .assert ht⟩
 
 /-- A field write of the input is simulated by its lowered commands with their constraint
 checks. The output runs them from a store `σ'` that agrees with the input's off the heap's
@@ -1150,17 +1184,18 @@ a store that agrees with the input's after the write off the heap's names, with 
 the write in `$heap`; its events are assertions, and the input's write emits none. -/
 theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {s s₁ : CState} {σ' : Store} {hp : SemValue} {o e : Expr} {r : FieldRef} {md : MD}
-    {evs : List CEvent} {cs : List IRCmd} {rv : List String} (vars : List (String × String))
-    (h : EvalIRCmd Γ s (.writeField o r e md) s₁ .normal evs)
+    {evs : Trace Core.Expression} {cs : List IRCmd} {rv : List String} (vars : List
+    (String × String))
+    (h : EvalIRCmd Γ s (.writeField o r e md) s₁ evs)
     (hcs : lowerCmd Γ rv (.writeField o r e md) = .ok cs)
     (hwf : WellFormedSemanticEvalVar (P := Core.Expression) s.env.factory)
     (hσ : OffHeap s.env.store σ') (hh : σ' (ident heapVar) = some s.heap)
     (ho : ExprOffHeap (eraseExpr Γ o)) (he : ExprOffHeap (eraseExpr Γ e))
     (hobj : ∃ u, σ' (ident objVar) = some u ∧ IsOfTy s.env.factory u refTy)
     (hg : AllocGrows s.env.factory s.heap hp) :
-    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp⟩
-        (cs.flatMap (checkedCmd Γ' vars)) ⟨{ s.env with store := σ₁' }, hp⟩ evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ s₁.env = s.env ∧
+    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩
+        (cs.flatMap (checkedCmd Γ' vars)) ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
+      HTrace evs evs' ∧ s₁.env = s.env ∧
       OffHeap s₁.env.store σ₁' ∧ σ₁' (ident heapVar) = some s₁.heap ∧
       ∃ u, σ₁' (ident objVar) = some u ∧ IsOfTy s.env.factory u refTy := by
   cases h with
@@ -1175,10 +1210,11 @@ theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
     write_runs (md := md) hwf hσ ho he hv hw hty ha hwr hh hobj
       (SafeRef.mono hg (safeRef_of_ref (allocated_isRef ha).1 (.inr ha)))
   obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := Γ') (ρ := { s.env with store := σ' }) (hp := hp)
-    (vars := vars) (e := o) (hx ▸ h₁) hs₁
-  obtain ⟨ev₂, r₂, t₂⟩ := asserts_checked_run Γ' { s.env with store := σ₁ } hp vars _ checkOf_assert
+    (ex := s.exn) (vars := vars) (e := o) (hx ▸ h₁) hs₁
+  obtain ⟨ev₂, r₂, t₂⟩ := asserts_checked_run Γ' { s.env with store := σ₁ } hp s.exn vars _
+    checkOf_assert
   obtain ⟨ev₃, r₃, t₃⟩ := set_checked_runs (Γ := Γ') (ρ := { s.env with store := σ₁ }) (hp := hp)
-    (vars := vars) (e := writeT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
+    (ex := s.exn) (vars := vars) (e := writeT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
       (fieldConst r (fieldMonoTy Γ d)) e) (by rw [hwT, hx]; exact h₂) hs₂
   refine ⟨σ₂, ev₁ ++ (ev₂ ++ ev₃), ?_, ?_, rfl, hσ₂, hh₂, _, ho₂, (allocated_isRef ha).1⟩
   · simpa [setTo] using r₁.append (r₂.append r₃)
@@ -1193,21 +1229,22 @@ a store that agrees with the input's after the read off the heap's names; its ev
 input's with assertions inserted. -/
 theorem readField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {s s₁ : CState} {σ' : Store} {hp : SemValue} {x : Core.Expression.Ident} {o : Expr}
-    {r : FieldRef} {md : MD} {evs : List CEvent} {d : FieldDecl} (vars : List (String × String))
-    (h : EvalIRCmd Γ s (.readField x o r md) s₁ .normal evs) (hd : Γ.findField? r = some d)
+    {r : FieldRef} {md : MD} {evs : Trace Core.Expression} {d : FieldDecl} (vars : List
+    (String × String))
+    (h : EvalIRCmd Γ s (.readField x o r md) s₁ evs) (hd : Γ.findField? r = some d)
     (hwf : WellFormedSemanticEvalVar (P := Core.Expression) s.env.factory)
     (hσ : OffHeap s.env.store σ') (hh : σ' (ident heapVar) = some s.heap)
     (ho : ExprOffHeap (eraseExpr Γ o)) (hx : ¬ pfx.isPrefixOf x.name)
     (hobj : ∃ u, σ' (ident objVar) = some u ∧ IsOfTy s.env.factory u refTy)
     (hg : AllocGrows s.env.factory s.heap hp) (hcl : HeapClosed Γ s.env.factory s.heap) :
-    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp⟩
+    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩
         (checkedCmd Γ' vars (setTo objVar o md) ++
           ((if fieldMonoTy Γ d = refTy then [.cmd (.assume "allocated" (readAllocatedT r) md)]
             else []).flatMap (checkedCmd Γ' vars)) ++
           [.cmd (.set x (.det (readT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
             (fieldConst r (fieldMonoTy Γ d)))) md)])
-        ⟨{ s.env with store := σ₁' }, hp⟩ evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧
+        ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
+      HTrace evs evs' ∧
       s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧
       OffHeap s₁.env.store σ₁' ∧ σ₁' (ident heapVar) = some s.heap ∧
       ∃ u, σ₁' (ident objVar) = some u ∧ IsOfTy s.env.factory u refTy := by
@@ -1231,21 +1268,24 @@ theorem readField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     obtain rfl := Option.some.inj (he₁.symm.trans hv)
     exact ⟨(hrest _ objVar_ne_heapVar).trans hh, hs⟩
   obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := Γ') (ρ := { s.env with store := σ' }) (hp := hp)
-    (vars := vars) (e := o) (hex ▸ h₁) hs₁
-  have r₃ : RunsNormally Γ' ⟨{ s.env with store := σ₁ }, hp⟩
+    (ex := s.exn) (vars := vars) (e := o) (hex ▸ h₁) hs₁
+  have h₂' := hrT.symm ▸ h₂
+  have r₃ : RunsNormally Γ' ⟨{ s.env with store := σ₁ }, hp, s.exn⟩
       [.cmd (.set x (.det (readT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
-        (fieldConst r (fieldMonoTy Γ d)))) md)] ⟨{ s.env with store := σ₂ }, hp⟩ [] :=
-    .cons (evs := []) (evs' := []) (EvalIRCmd.base (s := ⟨{ s.env with store := σ₁ }, hp⟩)
+        (fieldConst r (fieldMonoTy Γ d)))) md)] ⟨{ s.env with store := σ₂ }, hp, s.exn⟩ [] :=
+    .cons (evs := []) (evs' := [])
+      (EvalIRCmd.base (s := ⟨{ s.env with store := σ₁ }, hp, s.exn⟩)
       (c := .set x (.det (readT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
-        (fieldConst r (fieldMonoTy Γ d)))) md) (hrT.symm ▸ h₂) hs₂) .nil
+        (fieldConst r (fieldMonoTy Γ d)))) md) h₂' hs₂) rfl .nil
   by_cases hT : fieldMonoTy Γ d = refTy
-  · have r₂ : RunsNormally Γ' ⟨{ s.env with store := σ₁ }, hp⟩
-        ([.cmd (.assume "allocated" (readAllocatedT r) md)]) ⟨{ s.env with store := σ₁ }, hp⟩
-        ([.std (.assume { factory := s.env.factory, store := σ₁, label := "allocated",
-                          expr := eraseExpr Γ' (readAllocatedT r), metadata := md })]) :=
-      .cons (evs' := []) (EvalIRCmd.base (s := ⟨{ s.env with store := σ₁ }, hp⟩)
+  · have r₂ : RunsNormally Γ' ⟨{ s.env with store := σ₁ }, hp, s.exn⟩
+        ([.cmd (.assume "allocated" (readAllocatedT r) md)])
+        ⟨{ s.env with store := σ₁ }, hp, s.exn⟩
+        ([.assume { factory := s.env.factory, store := σ₁, label := "allocated",
+                    expr := eraseExpr Γ' (readAllocatedT r), metadata := md }]) :=
+      .cons (evs' := []) (EvalIRCmd.base (s := ⟨{ s.env with store := σ₁ }, hp, s.exn⟩)
         (c := .assume "allocated" (readAllocatedT r) md) .eval_assume
-        fun _ _ h hne => absurd h hne) .nil
+        fun _ _ h hne => absurd h hne) rfl .nil
     have hsv : Event.SameValue (fun _ => True)
         (.assume { factory := s.env.factory,
                    store := bindStore [(readHeapVar, s.heap), (readObjVar, v)],
@@ -1256,7 +1296,7 @@ theorem readField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     rw [ite_eq_left hT]
     refine ⟨σ₂, _, (r₁.append r₂).append r₃, ?_, rfl, rfl, hσ₂, hh₂, _, ho₂,
       (allocated_isRef ha).1⟩
-    simpa [readEvents, hT, CEvent.erase] using t₁.append (.keep hsv .nil)
+    simpa [readEvents, hT] using t₁.append (.keep hsv .nil)
   · rw [ite_eq_right hT]
     refine ⟨σ₂, _, (r₁.append .nil).append r₃, ?_, rfl, rfl, hσ₂, hh₂, _, ho₂,
       (allocated_isRef ha).1⟩
@@ -1281,22 +1321,18 @@ private theorem HTrace.of_rel₂ {t t' : Trace Core.Expression}
   | nil => exact .nil
   | cons h _ ih => exact .keep h ih
 
-/-- The erasure of Core events read as Cortex events is the Core events. -/
-private theorem flatMap_erase_std (t : Trace Core.Expression) :
-    (t.map CEvent.std).flatMap CEvent.erase = t := by
-  induction t <;> simp_all [CEvent.erase]
-
 /-- A base command of the input that names no variable with the prefix `$heap` once erased is
 simulated by itself in the output, from a store that agrees with the input's off the heap's
 names: to a store that again agrees off those names and keeps the heap's names, with events of
 the same values. -/
 theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd Core.Expression} {o : COutcome}
-    {evs : List CEvent} (h : EvalIRCmd Γ s (.cmd c) s₁ o evs) (hc : CmdOffHeap (eraseCmd Γ c))
+    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd Core.Expression}
+    {evs : Trace Core.Expression} (h : EvalIRCmd Γ s (.cmd c) s₁ evs) (hc : CmdOffHeap
+    (eraseCmd Γ c))
     (hσ : OffHeap s.env.store σ') (hg : AllocGrows s.env.factory s.heap hp) :
-    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp⟩ (.cmd c)
-        ⟨{ s.env with store := σ₁' }, hp⟩ .normal evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ o = .normal ∧
+    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩ (.cmd c)
+        ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
+      HTrace evs evs' ∧ s₁.exn = s.exn ∧
       s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧ OffHeap s₁.env.store σ₁' ∧
       ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
   cases h with
@@ -1312,9 +1348,7 @@ theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · rw [hσ₁ y hp'] at hy
       rw [hσ y hp'] at hne
       exact (hsafe y u hy hne).mono hg
-  refine ⟨σ₁', evs'.map .std, .base (he ▸ hb') hs', ?_, rfl, rfl, rfl, hσ₁, hk⟩
-  rw [flatMap_erase_std, flatMap_erase_std]
-  exact HTrace.of_rel₂ hr
+  exact ⟨σ₁', evs', .base (he ▸ hb') hs', HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ₁, hk⟩
 
 /-! ## The lowered bodies check the input's constrained variables
 
@@ -1713,7 +1747,7 @@ The output's states simulate the input's: they have the same factory, the output
 agrees with the input's off the heap's names and holds the input's heap in `$heap`, its
 temporaries hold values of their erased types, and the output's heap component, which no
 command of the output reads, is a well-tagged heap that allocates the references the input's
-heap allocates. -/
+heap allocates; the two states record the same exception. -/
 
 /-- The output's state `s'` simulates the input's `s`, the temporaries `ts` of the running body
 holding values of their erased types. -/
@@ -1728,6 +1762,8 @@ structure StateRel (Γ : UnorderedProgram) (ts : List (String × LMonoTy)) (s s'
   /-- The temporaries hold values of their erased types. -/
   temps : ∀ p ∈ ts, ∃ u, s'.env.store (ident p.1) = some u ∧
     IsOfTy s.env.factory u (eraseMono Γ p.2)
+  /-- The same exception. -/
+  exn : s'.exn = s.exn
   /-- The output's heap component is a well-tagged heap. -/
   outHeap : IsOfTy s.env.factory s'.heap heapTy ∧ WellTagged Γ s.env.factory s'.heap
   /-- The output's heap component allocates the references the input's heap allocates. -/

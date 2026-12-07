@@ -183,8 +183,8 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
     CallFrame (Program.unordered Γ').ctx s'.env.factory s'.env.store p' args lhs
         (bind σ₀ (ident heapVar) s.heap) ∧
       StoreSafe s'.env.factory s'.heap (bind σ₀ (ident heapVar) s.heap) ∧
-      EntryRel Γ f p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩
-        ⟨⟨bind σ₀ (ident heapVar) s.heap, s'.env.factory⟩, s'.heap⟩ := by
+      EntryRel Γ f p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩
+        ⟨⟨bind σ₀ (ident heapVar) s.heap, s'.env.factory⟩, s'.heap, none⟩ := by
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨hf, -, hcl⟩ := hs.safe
   subst hf
@@ -222,7 +222,8 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
               obtain ⟨_, _, _, _, _, -, -, -, hii, -, hio⟩ := hcf
               have h := (initStates_bound hii x hx).1
               show (σ₀ x).isSome
-              rw [initStates_keepBound hio h]; exact h }
+              rw [initStates_keepBound hio h]; exact h
+            exn := ⟨rfl, rfl⟩ }
 
 end -- public section
 

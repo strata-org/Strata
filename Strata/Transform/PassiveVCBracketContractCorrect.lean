@@ -488,8 +488,8 @@ private theorem sim_step {π : String → Option Procedure} {F : Lambda.Factory 
     obtain ⟨rfl, hF, hne, hr, rfl⟩ := hs
     refine ⟨_, run_one (.fetch (lookup_bracket hl)), rfl, hF, _, [], hl, hr, rfl, rfl,
       fun _ h => absurd h List.not_mem_nil, ?_⟩
-    simp [bblk, beq_false_of_ne hne]
-  | @step_cmd _ _ c _ _ _ _ _ hc =>
+    simp [bblk, beq_false_of_ne hne, BlockLike.commands, BlockLike.transfer]
+  | @step_cmd _ _ c _ _ _ _ _ _ hc =>
     obtain ⟨rfl, hF, blk, done, hl, hr, hd, rfl, ha, rfl⟩ := hs
     refine ⟨_, run_one (.step_cmd hc), rfl, hF, blk, done ++ [c], hl, hr, by simp [← hd], rfl,
       fun c hc' hfa => ?_, rfl⟩
@@ -497,7 +497,7 @@ private theorem sim_step {π : String → Option Procedure} {F : Lambda.Factory 
     · exact falseAssumed_append _ (ha c hc' hfa)
     · cases List.mem_singleton.1 hc'
       exact falseAssumed_of_eval hfa hF hc t
-  | @goto_true fr _ _ _ _ _ _ hc | @goto_false fr _ _ _ _ _ _ hc =>
+  | @goto_true fr _ _ _ _ _ _ _ hc | @goto_false fr _ _ _ _ _ _ _ hc =>
     obtain ⟨hC, hF, blk, -, hl, hr, -, htr, -, rfl⟩ := hs
     subst fr
     have htl : tailB C ens blk = ([], blk.transfer) := by simp [tailB, retB, ← htr]

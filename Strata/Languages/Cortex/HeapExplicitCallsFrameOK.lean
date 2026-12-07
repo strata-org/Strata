@@ -123,18 +123,13 @@ theorem virtualTargets_congr {p q : UnorderedProgram} (hc : p.composites = q.com
     hc, isSubtype_congr hc]
 
 /-- A frame running a body of a procedure `p` of the input, related to its lowering by the
-contract facts of `FrameRel`, whose body names nothing with the prefix `$heap` and whose
+facts of `FrameRel`, whose body names nothing with the prefix `$heap` and whose
 variables of a reference type are among those of `p`'s body, satisfies `FrameOK` for the types
 `p`'s body declares. -/
 theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
     (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b)
     {refIns refPars : List Core.Expression.Ident} {fr fr' : Fr} (hfb : fr.body = b)
     (hlower : lowerBody Γ refIns refPars fr.body = .ok fr'.body) (hthrows : fr'.throws = fr.throws)
-    (hens : fr'.ensures.filter (!·.free) = fr.ensures.filter (!·.free))
-    (hensOff : ∀ post ∈ fr.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
-      ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar)
-    (hold : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
-      x ≠ Core.CoreIdent.mkOld heapVar → fr'.old x = fr.old x)
     (hvars : VarsAgree fr'.vars fr.vars) (hexits : fr'.exits = fr.exits)
     (hexitsChk : ∀ c ∈ fr.exits, ChkCmd Γ (.cmd c))
     (hoff : ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), ¬ pfx.isPrefixOf x.name)
@@ -143,7 +138,7 @@ theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Pr
   subst hfb
   obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) hoff
   obtain ⟨-, hnt, hct⟩ := run_bodyChecks hrun hp hb
-  refine ⟨⟨hlower, hthrows, hens, hensOff, hold, hvars, hexits, hexitsChk, hco, hgo, hbo,
+  refine ⟨⟨hlower, hthrows, hvars, hexits, hexitsChk, hco, hgo, hbo,
     fun lb hlb x t e md hc hx => (run_refVarsTyped hrun hp hb (hrp _ hx)).2 lb hlb x t e md hc rfl⟩,
     bodyTemps_pfx, ⟨fun g hg hr => ?_, fun y hy g hg he =>
       (run_refVarsTyped hrun hp hb (hrp y hy)).1 g (List.mem_append_right _ hg) he⟩,

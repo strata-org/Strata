@@ -49,19 +49,6 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
-/-- The postconditions the pass adds to a procedure are free. -/
-theorem refEnsures_free (Γ : UnorderedProgram) (p : Procedure) :
-    (refEnsures Γ p).filter (!·.free) = [] := by
-  have h : ∀ (f : List Postcondition → String × Expr → Postcondition),
-      (∀ acc lc, (f acc lc).free = true) → ∀ (cs : List (String × Expr)) acc,
-      acc.filter (!·.free) = [] →
-      (cs.foldl (fun acc lc => acc ++ [f acc lc]) acc).filter (!·.free) = [] := by
-    intro f hf cs
-    induction cs with
-    | nil => exact fun _ h => h
-    | cons c cs ih => intro acc ha; exact ih _ (by simp [List.filter_append, ha, hf])
-  exact h _ (fun _ _ => rfl) _ [] rfl
-
 /-- The checks of a normal return of a procedure of the input name no variable with the prefix
 `$heap`. -/
 theorem exitChecks_chk {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
@@ -91,28 +78,16 @@ theorem run_bodyNames {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p :
   simp only [procVarNames, hb, Option.map_some, Option.getD_some, List.mem_append, List.mem_map]
   exact .inl (.inr ⟨x, by simpa [or_assoc] using hx, rfl⟩)
 
-/-- The frame of a body of a procedure of the input and the frame of its lowering, entered at
-stores that agree off the heap's names, satisfy `FrameOK` for the types the body declares. -/
+/-- The frame of a body of a procedure of the input and the frame of its lowering satisfy
+`FrameOK` for the types the body declares. -/
 theorem procFrame_ok {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
     (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {b b' : Body} (hb : p.body = some b)
     (hb' : p'.body = some b')
-    (hlow : lowerBody Γ (entryRefInputs Γ p) (refParams Γ p) b = .ok b') {σ₀ σ₀' : Store}
-    (hσ : OffHeap σ₀ σ₀') :
+    (hlow : lowerBody Γ (entryRefInputs Γ p) (refParams Γ p) b = .ok b') :
     FrameOK Γ Γ' (entryRefInputs Γ p) (refParams Γ p) (declAnn Γ p b)
-      (procFrame (Program.unordered Γ).ctx p b σ₀) (procFrame (Program.unordered Γ').ctx p' b' σ₀') := by
-  refine frameOK_of hrun hp hb rfl hlow hl.throws ?_ ?_ ?_ ?_ ?_ (fun c hc => exitChecks_chk hrun hp c hc)
+      (procFrame (Program.unordered Γ).ctx p b) (procFrame (Program.unordered Γ').ctx p' b') := by
+  refine frameOK_of hrun hp hb rfl hlow hl.throws ?_ ?_ (fun c hc => exitChecks_chk hrun hp c hc)
     (run_bodyNames hrun hp hb) fun _ h => h
-  · simp only [procFrame, hl.ensures, List.filter_append]
-    split
-    · simp
-    · simp [refEnsures_free]
-  · intro post hpost x hx
-    have h := (run_contractOff hrun hp).2 post hpost x hx
-    simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
-    exact ⟨by simpa using h.1, fun he => h.2 (by rw [he])⟩
-  · intro x hx hxo
-    simp only [procFrame, hl.inputs, hl.outputs]
-    exact entryOld_agree hrun (run_paramsOff hrun hp).1 hσ hx hxo
   · exact procVars_lowered hrun hl.inputs hl.outputs hb hb' hlow
   · exact exitChecks_lowered hrun hl.inputs hl.outputs hl.md hb hb' hlow hp
 
@@ -123,24 +98,26 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {p p' : Procedure} (hp : p ∈ Γ.procedures)
     (hl : LoweredProc Γ p p') {b : Body} (hb : p.body = some b) {s₀ s₀' : CState}
-    (he : EntryRel Γ f p s₀ s₀') {evs : List CEvent} {c₂ : CConfig}
-    (ih : CfgGoal Γ Γ' f (.atBlock (procFrame (Program.unordered Γ).ctx p b s₀.env.store)
-      b.cfg.entry s₀) evs c₂) :
+    (he : EntryRel Γ f p s₀ s₀') {evs : Trace Core.Expression} {c₂ : CConfig}
+    (ih : CfgGoal Γ Γ' f
+      (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
+        b.cfg.entry s₀) evs c₂) :
     ∃ b', p'.body = some b' ∧ ∃ c₂' evs',
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
-        (.atBlock (procFrame (Program.unordered Γ').ctx p' b' s₀'.env.store) b'.cfg.entry s₀')
+        (.atBlock ((procFrame (Program.unordered Γ').ctx p' b').cfg (Program.unordered Γ').ctx)
+          b'.cfg.entry s₀')
         evs' c₂' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧
-      CfgRel Γ Γ' f (refParams Γ p) (declAnn Γ p b) (procFrame (Program.unordered Γ).ctx p b s₀.env.store)
-        (procFrame (Program.unordered Γ').ctx p' b' s₀'.env.store) c₂ c₂' := by
+      HTrace evs evs' ∧
+      CfgRel Γ Γ' f (refParams Γ p) (declAnn Γ p b) (procFrame (Program.unordered Γ).ctx p b)
+        (procFrame (Program.unordered Γ').ctx p' b') c₂ c₂' := by
   obtain ⟨b', hb', hlow⟩ := hl.bodySome b hb
-  have hok := procFrame_ok hrun hp hl hb hb' hlow he.offHeap (σ₀' := s₀'.env.store)
+  have hok := procFrame_ok hrun hp hl hb hb' hlow
   have hf : s₀.env.factory = f := he.safe.1
   have hf' : s₀'.env.factory = f := he.factory.trans hf
   have hpo := run_paramsOff hrun hp
   have hnames := run_bodyNames hrun hp hb
   have hvars : ∀ q ∈ bodyTemps Γ b,
-      (procFrame (Program.unordered Γ').ctx p' b' s₀'.env.store).vars.lookup q.1 = none := by
+      (procFrame (Program.unordered Γ').ctx p' b').vars.lookup q.1 = none := by
     intro q hq
     simp only [procFrame, procVars, hb']
     rw [lookup_filter_key (fun x => !(p'.outputs.map (·.1.name)).contains x),
@@ -176,12 +153,13 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       refine ⟨v, (he.offHeap x (hpo.1 x hxi)).trans hv, he.refs b hb x.name hxr v hv,
         he.safe.2.1 x v hv⟩
     · cases hx
-  rcases s₀' with ⟨⟨σ', f₀⟩, hpv⟩
-  rcases s₀ with ⟨⟨σ₀, f₁⟩, h₀⟩
-  simp only at hf hf'
-  subst hf hf'
+  rcases s₀' with ⟨⟨σ', f₀⟩, hpv, e'⟩
+  rcases s₀ with ⟨⟨σ₀, f₁⟩, h₀, e₀⟩
+  obtain ⟨he₀, he'⟩ := he.exn
+  simp only at hf hf' he₀ he'
+  subst hf hf' he₀ he'
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf hm
-    (fr' := procFrame (Program.unordered Γ').ctx p' b' σ') (hp := hpv) hlow hvars he.heap
+    (fr' := procFrame (Program.unordered Γ').ctx p' b') (hp := hpv) hlow hvars he.heap
     he.heapTy (fun q hq => he.fresh (ident q.1) (bodyTemps_pfx q hq).1 (bodyTemps_pfx q hq).2)
     hrefs
   have hne : ∀ y : Core.Expression.Ident, (¬ pfx.isPrefixOf y.name ∨ y = ident heapVar) →
@@ -191,9 +169,9 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     · exact hy (hyq ▸ (bodyTemps_pfx q hq).1)
     · exact (bodyTemps_pfx q hq).2 hyq.symm
   have hs : SRel Γ f₀ (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b)
-      ⟨⟨σ₀, f₀⟩, h₀⟩ ⟨⟨σ₁, f₀⟩, hpv⟩ := by
+      ⟨⟨σ₀, f₀⟩, h₀, none⟩ ⟨⟨σ₁, f₀⟩, hpv, none⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hne y (.inl hy))).trans (he.offHeap y hy),
-      (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, he.outHeap, he.outAlloc⟩,
+      (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, rfl, he.outHeap, he.outAlloc⟩,
       he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
@@ -201,50 +179,53 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     · rw [run_eraseMono_refTy hrun]; exact hut
     · rw [run_eraseMono_heapTy hrun]; exact hut
   obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ := ih _ _ _ _ _ hok
-    (.atBlock (procFrame (Program.unordered Γ').ctx p' b' σ') b.cfg.entry ⟨⟨σ₁, f₀⟩, hpv⟩)
-    ⟨rfl, rfl, rfl, hs⟩
+    (.atBlock ((procFrame (Program.unordered Γ').ctx p' b').cfg (Program.unordered Γ').ctx) b.cfg.entry
+      ⟨⟨σ₁, f₀⟩, hpv, none⟩)
+    ⟨rfl, rfl, rfl, hs, rfl⟩
   exact ⟨b', hb', c₂', evs₁ ++ evs₂, .trans _ htr₁ htr₂, HTrace.pre ht₁ ht₂, hc₂⟩
 
 /-- A run of a body of the input to a normal return is simulated (`BodyGoal`). -/
 theorem body_returned {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {p : Procedure} {b : Body} {s₀ sE : CState}
-    {evs : List CEvent} (hb : p.body = some b)
+    {evs : Trace Core.Expression} (hb : p.body = some b)
     (htr : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
-      (.atBlock (procFrame (Program.unordered Γ).ctx p b s₀.env.store) b.cfg.entry s₀) evs
-      (.returned sE))
-    (ih : CfgGoal Γ Γ' f (.atBlock (procFrame (Program.unordered Γ).ctx p b s₀.env.store)
-      b.cfg.entry s₀) evs (.returned sE)) :
+      (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
+        b.cfg.entry s₀) evs (.returned sE))
+    (ih : CfgGoal Γ Γ' f
+      (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
+        b.cfg.entry s₀) evs (.returned sE)) :
     BodyGoal Γ Γ' f p s₀ evs (.returned sE) := by
   intro p' s₀' hp hl he
   obtain ⟨b', hb', c₂', evs', htr', ht, hc⟩ := body_core hrun hwf hm hp hl hb he ih
   cases c₂' <;> simp only [CfgRel] at hc
-  exact ⟨evs', _, .returned hb' htr', ht, b, hb, hc,
-    (trace_safe hm htr he.safe).2.1 _ rfl _ rfl⟩
+  exact ⟨evs', _, .returned hb' htr', ht, b, hb, hc.1,
+    (trace_safe hm htr he.safe he.exn.1).2.2⟩
 
 /-- A run of a body of the input to an exception is simulated (`BodyGoal`). -/
 theorem body_raised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {p : Procedure} {b : Body} {s₀ sE : CState}
-    {v : SemValue} {evs : List CEvent} (hb : p.body = some b)
+    {v : SemValue} {evs : Trace Core.Expression} (hb : p.body = some b)
     (htr : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
-      (.atBlock (procFrame (Program.unordered Γ).ctx p b s₀.env.store) b.cfg.entry s₀) evs
-      (.raised sE v))
-    (ih : CfgGoal Γ Γ' f (.atBlock (procFrame (Program.unordered Γ).ctx p b s₀.env.store)
-      b.cfg.entry s₀) evs (.raised sE v)) :
+      (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
+        b.cfg.entry s₀) evs (.raised sE v))
+    (ih : CfgGoal Γ Γ' f
+      (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
+        b.cfg.entry s₀) evs (.raised sE v)) :
     BodyGoal Γ Γ' f p s₀ evs (.raised sE v) := by
   intro p' s₀' hp hl he
   obtain ⟨b', hb', c₂', evs', htr', ht, hc⟩ := body_core hrun hwf hm hp hl hb he ih
   cases c₂' <;> simp only [CfgRel] at hc
   obtain ⟨rfl, hs, hsv⟩ := hc
   exact ⟨evs', _, .raised hb' htr', ht, rfl, b, hb, hs, hsv,
-    (trace_safe hm htr he.safe).2.1 _ rfl _ rfl⟩
+    (trace_safe hm htr he.safe he.exn.1).2.2⟩
 
 /-- A command that is no call has nothing to simulate as a call (`CmdGoal`). -/
 theorem cmdGoal_noncall {Γ Γ' : UnorderedProgram} {f : Fac} {s s₁ : CState} {c : IRCmd}
-    {o : COutcome} {evs : List CEvent}
+    {evs : Trace Core.Expression}
     (h : ∀ lhs n args md, c ≠ .call lhs n args md)
-    (h' : ∀ lhs o m args md, c ≠ .virtualCall lhs o m args md) : CmdGoal Γ Γ' f s c s₁ o evs := by
+    (h' : ∀ lhs o m args md, c ≠ .virtualCall lhs o m args md) : CmdGoal Γ Γ' f s c s₁ evs := by
   rintro (⟨_, _, _, _, hc⟩ | ⟨_, _, _, _, _, hc⟩)
   · exact absurd hc (h _ _ _ _)
   · exact absurd hc (h' _ _ _ _ _)
@@ -254,17 +235,17 @@ through blocks, calls and handlers, is simulated by a run of the output in the f
 (`CfgGoal`): by mutual induction over commands, calls and bodies. -/
 theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {c c' : CConfig} {evs : List CEvent}
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {c c' : CConfig} {evs : Trace Core.Expression}
     (h : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
       c evs c') : CfgGoal Γ Γ' f c evs c' := by
   refine EvalIRCmd.rec_1
-    (motive_1 := fun s c s₁ o evs _ => CmdGoal Γ Γ' f s c s₁ o evs)
-    (motive_2 := fun s lhs n args md s₁ o evs _ => CallGoal Γ Γ' f s lhs n args md s₁ o evs)
+    (motive_1 := fun s c s₁ evs _ => CmdGoal Γ Γ' f s c s₁ evs)
+    (motive_2 := fun s lhs n args md s₁ evs _ => CallGoal Γ Γ' f s lhs n args md s₁ evs)
     (motive_3 := fun p s₀ evs r _ => BodyGoal Γ Γ' f p s₀ evs r)
     (motive_4 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
   iterate 6
     · intros
       exact cmdGoal_noncall (fun _ _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
@@ -281,15 +262,14 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ _ _ ih ih' => ih.trans ih'
   · exact fun _ ih => ih
-  · exact fun h hty hh ih => caught_goal hrun hwf hm h hty hh ih
-  · exact fun h hty hh hth ih => throws_goal hrun hwf hm h hty hh hth ih
-  · exact fun h hty hh hth ih => nothrows_goal hrun hwf hm h hty hh hth ih
-  · exact close_goal
+  · exact fun h hx hty hl hh ih => caught_goal hrun hwf hm h hx hty hl hh ih
+  · exact fun h hx hty hl hh hth ih => throws_goal hrun hwf hm h hx hty hl hh hth ih
+  · exact fun h hx hty hl hh hth ih => nothrows_goal hrun hwf hm h hx hty hl hh hth ih
   · exact fun hl => fetch_goal hrun hl
-  · exact fun h ih => normal_goal hrun hwf hm h ih
+  · exact fun h ih => normal_goal hrun hwf hm h rfl ih
   · exact fun hc => goto_goal hrun (b := true) hc
   · exact fun hc => goto_goal hrun (b := false) hc
-  · exact finish_goal hrun
+  · exact finish_goal
 
 end -- public section
 

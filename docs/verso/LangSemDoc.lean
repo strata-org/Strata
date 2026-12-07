@@ -298,9 +298,12 @@ state is tracked by a {name Imperative.CFGConfig}`CFGConfig`.
 
 {docstring Imperative.CFGConfig}
 
-The CFG step rules are stated once over an abstract state, as the base-command rules are.
+The CFG step rules are stated once over bundled configuration operations, as the base-command
+rules are.
 
-{docstring Imperative.StepCFGStateE}
+{docstring Imperative.CFGConfigGeneric}
+
+{docstring Imperative.StepCFGGeneric}
 
 The {name Imperative.StepCFGE}`StepCFGE` relation takes one execution step over a
 deterministic CFG, emitting the events of the command it runs. It is the instance of these rules

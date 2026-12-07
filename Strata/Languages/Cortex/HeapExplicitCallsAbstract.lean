@@ -234,12 +234,12 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store)
       lhs outs) (hup : UpdateStates s.env.store lhs outs σL)
     (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p σL σ₁ σ') :
-    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, h'⟩ .normal
+    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, h', s.exn⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory σ₀ ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
           s.env.factory σ₀ ++
         assumeEnsuresEvents (Program.unordered Γ).ctx p s.env.factory σ₀ σ₁) := by
-  intro ann ts rv s' hs hts hlhs hargs hgr' hga hty
+  intro ann ts rv s' hs hse hts hlhs hargs hgr' hga hty
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨p', hfp', hl⟩ := lowered_proc hrun hfp
   obtain ⟨hf, hssS, -⟩ := hs.safe
@@ -274,7 +274,7 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     heapClosed_congr (Γ₁ := (Program.unordered Γ).ctx) (Γ₂ := (Program.unordered Γ').ctx)
       hc.symm hk.symm hcl
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
-      ⟨{ s'.env with store := σ'' }, h'⟩ .normal
+      ⟨{ s'.env with store := σ'' }, h', s'.exn⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bind σ₀ (ident heapVar) s.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')
@@ -302,9 +302,8 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
         hs.typed g.1 u m ((hσ₀G g.1 hgG).symm.trans h0) ((hga g hg).trans hm)
       obtain ⟨u', hu', hut⟩ := havocVars_keepsTy hhav g.1 u m h0 hu
       exact Option.some.inj (hu'.symm.trans hv) ▸ hut
-  refine ⟨_, _, hcall, ?_, ?_, fun _ h => nomatch h⟩
-  · simp only [List.flatMap_append]
-    refine HTrace.append (HTrace.append ?_ ?_) ?_
+  refine ⟨_, _, hcall, ?_, ?_, fun _ h => nomatch h.symm.trans hse⟩
+  · refine HTrace.append (HTrace.append ?_ ?_) ?_
     · rw [hf']
       exact requiresEvents_htrace hrun hp hl hoff fun _ =>
         refRequires_hold' hm hp hrun hs.heapTy (callFrame_inputs hcf)

@@ -528,7 +528,7 @@ private theorem stepCFGStarVT_toE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     {c c' : CFGConfig l CmdT P × G} {evs : Trace P}
     (h : ReflTransTrace (StepCFGGE P (EvalCommandVT S π)) c evs c') :
     ReflTransTrace (StepCFGGE P (EvalCmdViewE S π)) c evs c' :=
-  ReflTransTrace.imp (fun _ _ _ h' => StepCFGStateE.imp (fun _ _ _ _ => And.left) h') h
+  ReflTransTrace.imp (fun _ _ _ h' => StepCFGGeneric.imp (fun _ _ _ _ _ => And.left) h') h
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
 /-- A step over the recorded steps of `EvalCommandVT S π` defines only the names `CmdDefs`
@@ -567,7 +567,8 @@ theorem cfgCfgInvV_stepE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     {a : CFGConfig l CmdT P × G} {emitted : Trace P} {b : CFGConfig l CmdT P × G}
     (h : StepCFGGE P (EvalCommandVT S π) a emitted b)
     (hinv : CFGCfgInvV S fac a.1) : CFGCfgInvV S fac b.1 := by
-  cases h <;> grind [CFGCfgInvV, CallEnvOk, CFG.allCmds, EvalCommandVT]
+  cases h <;> dsimp only [BlockLike.commands, BlockLike.transfer] at *
+    <;> grind [CFGCfgInvV, CallEnvOk, CFG.allCmds, EvalCommandVT]
 
 omit [DecidableEq P.Expr] in
 /-- `CFGCfgInvV S fac` is preserved along a reference CFG run over `EvalCommandVT S π`. -/

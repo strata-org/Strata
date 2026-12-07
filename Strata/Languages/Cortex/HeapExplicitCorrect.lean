@@ -33,15 +33,16 @@ public section
 /-- Making the heap explicit over-approximates the input. The input's runs avoid the names with
 the prefix `$heap` (its gate is `params` extended with that prefix); `$heap` itself avoids the
 reserved prefixes of `params`, since the output's initial store binds it. The input's initial
-environment starts safe (`heapRinSafe`), and its entry frame is a procedure's body
-(`FramePre`). The relation has no step for the `opaque` command, so this says nothing about a run
+environment starts safe (`heapRinSafe`), and its entry's frame is a procedure's body and its
+entry names nothing with the prefix `$heap`, its postconditions not `old $heap` either
+(`EntryPre`). The relation has no step for the `opaque` command, so this says nothing about a run
 that reaches one. -/
 theorem heapExplicit_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (params : Core.Logic.InitEnvWFParams)
     (hheap : ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf heapVar.toList) :
     OverapproximatesTracesUptoWhen heapTraceRel (heapRinSafe Γ) EnvStoreAgree
       (EventLang.cortex (.unordered Γ)) (EventLang.cortex (.unordered Γ'))
-      (lowerFrame Γ) (FramePre Γ) (params.extend [pfx]) params := by
+      (lowerEntry Γ) (EntryPre Γ) (params.extend [pfx]) params := by
   intro st st' hst hfr ρ₀ ρ₀' hρ hwf
   obtain ⟨hpre, hterm, hwf'⟩ := runs_simulate hrun params hheap hst hfr hρ hwf
   exact ⟨hpre, hterm, fun _ ρ' trace h => hterm ρ' trace h, hwf'⟩

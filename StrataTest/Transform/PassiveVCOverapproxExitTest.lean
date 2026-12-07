@@ -55,8 +55,7 @@ example (π : String → Option Procedure) (ρ : Imperative.Env Expression) (l :
       ((EventLang.coreCFG π).exitingCfg l ρ) := by
   have h1 : StepCFGE Expression (EvalCommandE π) (.atBlock trivCfg trivCfg.entry ρ) []
       (.inBlock trivCfg "entry" [] (.finish .empty) ρ) :=
-    StepCFGStateE.fetch (fr := trivCfg) (t := "entry")
-      (b := { cmds := [], transfer := .finish .empty }) rfl
+    StepCFGGeneric.fetch (cfg := trivCfg) (t := "entry") rfl
   exact ReflTransTrace.step _ [] _ [] _ h1 (ReflTransTrace.step _ [] _ [] _ .finish (.refl _))
 
 /-- Over `coreBlock`, the empty body never reaches an exiting configuration. -/

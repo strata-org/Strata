@@ -35,9 +35,11 @@ import all Strata.Languages.Cortex.HeapExplicitCallsRun
 
 /-! # The entry frame of the simulation
 
-The run of the input from an entry frame starts at a configuration related to the output's
-start after the output's lowered entry block: the entry frame and its lowering satisfy
-`FrameOK`, and the initial states are related.
+The run of the body of the input's entry frame starts at a configuration related to the
+output's start after the output's lowered entry block: the entry frame and its lowering satisfy
+`FrameOK`, and the initial states are related. The runs of the input from an entry are simulated
+by the output's runs from the lowered entry, the assertions of the entry's postconditions after
+a normal return included.
 
 ## Key results
 
@@ -113,7 +115,7 @@ theorem initial_typed {Γ : UnorderedProgram} {params : Core.Logic.InitEnvWFPara
     · exact valueOfTy_mono (hwf.globalsTyped xt h v hv) hxm
   · simp [hwf.entryDeclaredUndefined y hy] at hv
 
-/-- The run of the input from an entry frame starts related to the run of the output from the
+/-- The run of the body of the input's entry frame starts related to the run of the body of the
 lowered frame, after the output's lowered entry block: the frames satisfy `FrameOK`, and the
 initial configurations are related. -/
 theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
@@ -122,14 +124,13 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (hwf : CortexInitEnvWF (Program.unordered Γ).ctx (params.extend [pfx]) st ρ₀) :
     ∃ refIns refPars ann fr' c₀' evs₀,
       FrameOK Γ Γ' refIns refPars ann
-        (st.toFr (Program.unordered Γ).ctx (entryOld (Program.unordered Γ).ctx st.inputs st.outputs
-          ρ₀.store)) fr' ∧
-      (EventLang.cortex (.unordered Γ')).traceStar ((EventLang.cortex (.unordered Γ')).stmtCfg st' ρ₀')
-        evs₀ c₀' ∧
-      HTrace [] (evs₀.flatMap CEvent.erase) ∧
+        (st.toFr (Program.unordered Γ).ctx) fr' ∧
+      ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
+        (st'.entryCfg (Program.unordered Γ').ctx ρ₀') evs₀ c₀' ∧
+      HTrace [] evs₀ ∧
       CfgRel Γ Γ' ρ₀.factory refPars ann
-        (st.toFr (Program.unordered Γ).ctx (entryOld (Program.unordered Γ).ctx st.inputs st.outputs
-          ρ₀.store)) fr' ((EventLang.cortex (.unordered Γ)).stmtCfg st ρ₀) c₀' := by
+        (st.toFr (Program.unordered Γ).ctx) fr' (st.entryCfg (Program.unordered Γ).ctx ρ₀)
+        c₀' := by
   -- the lowered body
   obtain ⟨b', hlow, rfl⟩ : ∃ b', lowerBody Γ (frameRefInputs Γ st) (frameRefParams Γ st) st.body =
       .ok b' ∧ st' = { st with body := b' } := by
@@ -163,7 +164,7 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
           List.map_nil, List.nil_append] at hy
         rw [bodyRefVars, List.append_assoc]; exact List.mem_append_right _ hy
       · simp [frameRefInputs, hfp] at hx
-  obtain ⟨hfresh₀, hensOff⟩ := hfr.1
+  have hfresh₀ := hfr.1
   have hoff : ∀ x ∈ st.body.used ++ st.body.declared ++ st.body.handlers.map (·.binder),
       ¬ pfx.isPrefixOf x.name := fun x hx => hfresh₀ x (List.mem_append_left _
         (List.mem_append_left _ hx))
@@ -197,12 +198,9 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       exact absurd (pfx_toList hy) (hwf.reservedFresh y hyn (by simp [hv]) pfx (.head _))
   -- the frames
   have hok := frameOK_of hrun hp hb (refIns := frameRefInputs Γ st) (refPars := frameRefParams Γ st)
-    (fr := st.toFr (Program.unordered Γ).ctx (entryOld (Program.unordered Γ).ctx st.inputs
-      st.outputs σ₀))
-    (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx
-      (entryOld (Program.unordered Γ').ctx st.inputs st.outputs (σ₀.update (ident heapVar) H)))
-    rfl hlow rfl rfl hensOff (fun x hx hxo => entryOld_agree hrun hinOff hOff hx hxo)
-    (constrainedVars_lowered hrun [] hlow) rfl nofun hoff hrp
+    (fr := st.toFr (Program.unordered Γ).ctx)
+    (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx)
+    rfl hlow rfl (constrainedVars_lowered hrun [] hlow) rfl nofun hoff hrp
   -- the entry block of the output
   have hvars : ∀ q ∈ bodyTemps Γ st.body,
       (constrainedVars (Program.unordered Γ').ctx [] (some b')).lookup q.1 = none :=
@@ -210,8 +208,7 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       (List.mem_append_right _ (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_flatMap.mpr
         ⟨_, hc, by simp [IRCmd.declared]⟩⟩)))
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf.toWellFormedSemanticEval
-    hwf.heapApi (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx
-      (entryOld (Program.unordered Γ').ctx st.inputs st.outputs (σ₀.update (ident heapVar) H)))
+    hwf.heapApi (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx)
     (σ := σ₀.update (ident heapVar) H) (hp := H) hlow hvars (by simp [SemanticStore.update]) hH.1
     (fun q hq => by
       simp only [SemanticStore.update, (bodyTemps_pfx q hq).2, ↓reduceIte]
@@ -229,10 +226,10 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · exact hy (hyq ▸ (bodyTemps_pfx q hq).1)
     · exact (bodyTemps_pfx q hq).2 hyq.symm
   have hs : SRel Γ f (declAnn Γ p st.body) (bodyTemps Γ st.body)
-      (bodyRefVars Γ (frameRefParams Γ st) st.body) ⟨⟨σ₀, f⟩, H⟩ ⟨⟨σ₁, f⟩, H⟩ := by
+      (bodyRefVars Γ (frameRefParams Γ st) st.body) ⟨⟨σ₀, f⟩, H, none⟩ ⟨⟨σ₁, f⟩, H, none⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hnt y (.inl hy))).trans (hOff y hy),
-      (hkeep _ (hnt _ (.inr rfl))).trans (by simp [SemanticStore.update]), fun q hq => ?_, hH,
-      fun _ _ => Iff.rfl⟩, ⟨rfl, hss, hcl⟩, hH.1,
+      (hkeep _ (hnt _ (.inr rfl))).trans (by simp [SemanticStore.update]), fun q hq => ?_, rfl,
+      hH, fun _ _ => Iff.rfl⟩, ⟨rfl, hss, hcl⟩, hH.1,
       fun y hy v hv => TypedStore.refs hrun hp hb (initial_typed hwf hp hb) y (hrp y hy) v hv,
       initial_typed hwf hp hb, hnoHeap⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
@@ -240,36 +237,60 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     rcases bodyTemps_cases hq with rfl | rfl
     · rw [run_eraseMono_refTy hrun]; exact hut
     · rw [run_eraseMono_heapTy hrun]; exact hut
-  refine ⟨_, _, _, _, CConfig.atBlock (({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx
-      (entryOld (Program.unordered Γ').ctx st.inputs st.outputs (σ₀.update (ident heapVar) H)))
-      st.body.cfg.entry ⟨⟨σ₁, f⟩, H⟩, evs₁, hok, ?_, ht₁, ?_⟩
+  refine ⟨_, _, _, _, CConfig.atBlock ((({ st with body := b' } : Frame).toFr
+      (Program.unordered Γ').ctx).cfg (Program.unordered Γ').ctx) st.body.cfg.entry
+      ⟨⟨σ₁, f⟩, H, none⟩,
+      evs₁, hok, ?_, ht₁, ?_⟩
   · show ReflTransTrace _ (CConfig.atBlock _ b'.cfg.entry
-      ⟨⟨σ₀.update (ident heapVar) H, f⟩, entryHeap f (σ₀.update (ident heapVar) H)⟩) _ _
+      ⟨⟨σ₀.update (ident heapVar) H, f⟩, entryHeap f (σ₀.update (ident heapVar) H), none⟩) _ _
     rw [hEH]
     exact htr₁
-  · show CfgRel Γ Γ' f _ _ _ _ (CConfig.atBlock _ st.body.cfg.entry ⟨⟨σ₀, f⟩, entryHeap f σ₀⟩) _
+  · show CfgRel Γ Γ' f _ _ _ _ (CConfig.atBlock _ st.body.cfg.entry
+      ⟨⟨σ₀, f⟩, entryHeap f σ₀, none⟩) _
     rw [hHdef]
-    exact ⟨rfl, rfl, rfl, hs⟩
+    exact ⟨rfl, rfl, rfl, hs, rfl⟩
 
-/-- The runs of the input from an entry frame are simulated by the output's runs from the lowered
-frame: every prefix by a prefix with a related trace and a related configuration. -/
+/-- The runs of the input from an entry are simulated by the output's runs from the lowered
+entry: every prefix by a prefix with a related trace and a related configuration, the
+assertions of the entry's postconditions after a normal return included. -/
 theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {params : Core.Logic.InitEnvWFParams} {st st' : Frame} (hst : lowerFrame Γ st = some st')
-    (hfr : FramePre Γ st) {ρ₀ ρ₀' : Imperative.Env Core.Expression} (hρ : heapRinSafe Γ ρ₀ ρ₀')
-    (hwf : CortexInitEnvWF (Program.unordered Γ).ctx (params.extend [pfx]) st ρ₀)
-    {cfg : CConfig} {trace : List CEvent}
+    {params : Core.Logic.InitEnvWFParams} {st st' : Entry} (hst : lowerEntry Γ st = some st')
+    (hfr : EntryPre Γ st) {ρ₀ ρ₀' : Imperative.Env Core.Expression} (hρ : heapRinSafe Γ ρ₀ ρ₀')
+    (hwf : CortexInitEnvWF (Program.unordered Γ).ctx (params.extend [pfx]) st.frame ρ₀)
+    {cfg : ProcConfig} {trace : Trace Core.Expression}
     (htr : (EventLang.cortex (.unordered Γ)).traceStar
       ((EventLang.cortex (.unordered Γ)).stmtCfg st ρ₀) trace cfg) :
     ∃ refPars ann fr fr' cfg' trace',
       (EventLang.cortex (.unordered Γ')).traceStar
         ((EventLang.cortex (.unordered Γ')).stmtCfg st' ρ₀') trace' cfg' ∧
-      heapTraceRel trace trace' ∧ CfgRel Γ Γ' ρ₀.factory refPars ann fr fr' cfg cfg' := by
+      heapTraceRel trace trace' ∧ ProcRel Γ Γ' ρ₀.factory refPars ann fr fr' cfg cfg' := by
+  obtain ⟨fl, hlf, rfl⟩ := lowerEntry_eq hst
   obtain ⟨refIns, refPars, ann, fr', c₀', evs₀, hok, htr₀, ht₀, hc₀⟩ :=
-    entry_start hrun hst hfr hρ hwf
-  obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ :=
-    trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi htr _ _ _ _ _ hok c₀' hc₀
-  exact ⟨refPars, ann, _, fr', c₂', evs₀ ++ evs₂, .trans _ htr₀ htr₂,
-    heapTraceRel_of_HTrace (HTrace.pre ht₀ ht₂), hc₂⟩
+    entry_start hrun hlf hfr.frame hρ hwf
+  obtain ⟨b', -, rfl⟩ : ∃ b', lowerBody Γ (frameRefInputs Γ st.frame) (frameRefParams Γ st.frame)
+      st.frame.body = .ok b' ∧ fl = { st.frame with body := b' } := by
+    simp only [lowerFrame, Option.map_eq_some_iff] at hlf
+    obtain ⟨b', hb', rfl⟩ := hlf
+    cases h : lowerBody Γ (frameRefInputs Γ st.frame) (frameRefParams Γ st.frame) st.frame.body with
+    | error => simp [h, Except.toOption] at hb'
+    | ok b'' => simp only [h, Except.toOption, Option.some.injEq] at hb'; exact ⟨b'', rfl, hb' ▸ rfl⟩
+  rcases StepProc.run_cases htr with ⟨c, rfl, hb⟩ | ⟨s, evs₁, rfl, hb, rfl⟩
+  · obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ :=
+      trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi hb _ _ _ _ _ hok c₀' hc₀
+    exact ⟨refPars, ann, _, fr', _, evs₀ ++ evs₂, StepProc.run_running (.trans _ htr₀ htr₂),
+      heapTraceRel_of_HTrace (HTrace.pre ht₀ ht₂), hc₂⟩
+  · obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ :=
+      trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi hb _ _ _ _ _ hok c₀' hc₀
+    cases c₂' <;> simp only [CfgRel] at hc₂
+    rename_i s'
+    have hins : NamesOff st.frame.inputs := fun x hx => hfr.1.1 x (List.mem_append_left _
+      (List.mem_append_right _ hx))
+    have hσ₀ : OffHeap ρ₀.store ρ₀'.store := fun x hx => by
+      have hne : x ≠ ident heapVar := fun he => hx (he ▸ pfx_heapVar)
+      simp [hρ.1.2, SemanticStore.update, hne]
+    exact ⟨refPars, ann, st.frame.toFr (Program.unordered Γ).ctx, fr', _, _, StepProc.run_done (.trans _ htr₀ htr₂),
+      heapTraceRel_of_HTrace ((HTrace.pre ht₀ ht₂).append (ensuresEvents_htrace_of hrun hins
+        hfr.1.2 hσ₀ hc₂.1.rel.factory hc₂.1.rel.offHeap)), hc₂.1.agree⟩
 
 end -- public section
 

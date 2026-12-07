@@ -197,25 +197,26 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans entry_lookup)]
-      exact ⟨.entryPreSet ρ hf h, rfl⟩
+      exact ⟨.entryPreSet _ hf h, rfl⟩
   | entryPreSet ρ hf h =>
     obtain ⟨k, hn, hk⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, _, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hn
       rw [hf, Core.eval_fvar_int F hn] at heval
       cases heval
       exact ⟨.entryAtGoto _ hf ⟨k, hres, hk, trivial⟩, rfl⟩
   | entryAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨.atLoop _ hf h, rfl⟩
   | atLoop ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans loop_lookup)]
-      exact ⟨.loopAtBranch ρ hf h, rfl⟩
+      exact ⟨.loopAtBranch _ hf h, rfl⟩
   | loopAtBranch ρ hf h =>
     obtain ⟨k, hr, hk, _⟩ := h
     have hg : Core.Expression.eval ρ.factory ρ.store gtE =
@@ -226,41 +227,44 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
     cases hstep with
     | goto_true hguard =>
       have h := Option.some.inj (hguard.symm.trans hg)
+      dsimp only at hf
       rw [hf] at h
-      exact ⟨.atBody ρ hf ⟨k, hr, hk,
+      exact ⟨.atBody _ hf ⟨k, hr, hk,
         of_decide_eq_true (Lambda.SemValue.ofBool_injective h).symm⟩, rfl⟩
     | goto_false hguard =>
       have h := Option.some.inj (hguard.symm.trans hg)
+      dsimp only at hf
       rw [hf] at h
       have hle : ¬ k > 0 := of_decide_eq_false (Lambda.SemValue.ofBool_injective h).symm
-      exact ⟨.atEnd ρ hf ⟨k, hr, hk, by omega⟩, rfl⟩
+      exact ⟨.atEnd _ hf ⟨k, hr, hk, by omega⟩, rfl⟩
   | atBody ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans body_lookup)]
-      exact ⟨.bodyPreSub ρ hf h, rfl⟩
+      exact ⟨.bodyPreSub _ hf h, rfl⟩
   | bodyPreSub ρ hf h =>
     obtain ⟨k, hr, _, hpos⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, _, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hr
       rw [hf, Core.eval_intSub (hF ▸ Core.coreFactory_intSub)
-        (Core.eval_fvar_int F hr) (Core.eval_intConst F ρ.store 1)] at heval
+        (Core.eval_fvar_int F hr) (Core.eval_intConst F _ 1)] at heval
       cases heval
       exact ⟨.bodyAtGoto _ hf ⟨k - 1, hres, by omega, trivial⟩, rfl⟩
   | bodyAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨.atLoop _ hf h, rfl⟩
   | atEnd ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans end_lookup)]
-      exact ⟨.endAtFinish ρ hf h, rfl⟩
+      exact ⟨.endAtFinish _ hf h, rfl⟩
   | endAtFinish ρ hf h =>
     cases hstep with
-    | finish => exact ⟨.terminal ρ hf h, rfl⟩
+    | finish => exact ⟨.terminal _ hf h, rfl⟩
   | terminal ρ hf h =>
     cases hstep
 

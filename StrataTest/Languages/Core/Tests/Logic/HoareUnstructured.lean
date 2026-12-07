@@ -447,7 +447,7 @@ private theorem step_preserves {π : String → Option Core.Procedure} {F : Core
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans entry_lookup)
       rw [hb]
-      exact ⟨RunInv.entryPreInitI ρ hf h, rfl⟩
+      exact ⟨RunInv.entryPreInitI _ hf h, rfl⟩
   | entryPreInitI ρ hf h =>
     cases hstep with
     | step_cmd hcmd =>
@@ -463,9 +463,10 @@ private theorem step_preserves {π : String → Option Core.Procedure} {F : Core
     | step_cmd hcmd =>
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf] at heval
       have hv : v = intV F 0 :=
-        Option.some.inj (heval.symm.trans (Core.eval_const F ρ.store (.intConst 0)))
+        Option.some.inj (heval.symm.trans (Core.eval_const F _ (.intConst 0)))
       subst hv
       exact ⟨RunInv.entryPreSetS0 _ hf ⟨(hother nId i_ne_n).trans h, hres⟩, rfl⟩
   | entryPreSetS0 ρ hf h =>
@@ -473,51 +474,55 @@ private theorem step_preserves {π : String → Option Core.Procedure} {F : Core
     | step_cmd hcmd =>
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf] at heval
       have hv : v = intV F 0 :=
-        Option.some.inj (heval.symm.trans (Core.eval_const F ρ.store (.intConst 0)))
+        Option.some.inj (heval.symm.trans (Core.eval_const F _ (.intConst 0)))
       subst hv
       obtain ⟨hn, hi⟩ := h
       exact ⟨RunInv.entryAtGoto _ hf ⟨0, 0, (hother nId s_ne_n).trans hn,
         (hother iId s_ne_i).trans hi, hres, by decide, hnv⟩, rfl⟩
   | entryAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨RunInv.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨RunInv.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨RunInv.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨RunInv.atLoop _ hf h, rfl⟩
   | atLoop ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans loop_lookup)
       rw [hb]
-      exact ⟨RunInv.loopAtBranch ρ hf h, rfl⟩
+      exact ⟨RunInv.loopAtBranch _ hf h, rfl⟩
   | loopAtBranch ρ hf h =>
     obtain ⟨iv, sv, hn, hi, hs, hsum, hle⟩ := h
     cases hstep with
     | goto_true hguard =>
+      dsimp only at hf
       rw [hf] at hguard
-      have heq := Option.some.inj (hguard.symm.trans (eval_lt F hF ρ.store iv nv hi hn))
+      have heq := Option.some.inj (hguard.symm.trans (eval_lt F hF _ iv nv hi hn))
       have hlt : iv < nv := of_decide_eq_true (Lambda.SemValue.ofBool_injective heq).symm
-      exact ⟨RunInv.atBody ρ hf ⟨iv, sv, hn, hi, hs, hsum, hlt⟩, rfl⟩
+      exact ⟨RunInv.atBody _ hf ⟨iv, sv, hn, hi, hs, hsum, hlt⟩, rfl⟩
     | goto_false hguard =>
+      dsimp only at hf
       rw [hf] at hguard
-      have heq := Option.some.inj (hguard.symm.trans (eval_lt F hF ρ.store iv nv hi hn))
+      have heq := Option.some.inj (hguard.symm.trans (eval_lt F hF _ iv nv hi hn))
       have hge : ¬ iv < nv := of_decide_eq_false (Lambda.SemValue.ofBool_injective heq).symm
-      exact ⟨RunInv.atDone ρ hf ⟨iv, sv, hn, hi, hs, hsum, by omega⟩, rfl⟩
+      exact ⟨RunInv.atDone _ hf ⟨iv, sv, hn, hi, hs, hsum, by omega⟩, rfl⟩
   | atBody ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans body_lookup)
       rw [hb]
-      exact ⟨RunInv.bodyPreInc ρ hf h, rfl⟩
+      exact ⟨RunInv.bodyPreInc _ hf h, rfl⟩
   | bodyPreInc ρ hf h =>
     obtain ⟨iv, sv, hn, hi, hs, hsum, hlt⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf] at heval
       have hv : v = intV F (iv + 1) :=
-        Option.some.inj (heval.symm.trans (eval_inc F hF ρ.store iv hi))
+        Option.some.inj (heval.symm.trans (eval_inc F hF _ iv hi))
       subst hv
       exact ⟨RunInv.bodyPreAdd _ hf ⟨iv + 1, sv, (hother nId i_ne_n).trans hn, hres,
         (hother sId i_ne_s).trans hs, by grind, by omega⟩, rfl⟩
@@ -527,28 +532,30 @@ private theorem step_preserves {π : String → Option Core.Procedure} {F : Core
     | step_cmd hcmd =>
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf] at heval
       have hv : v = intV F (sv + iv) :=
-        Option.some.inj (heval.symm.trans (eval_add F hF ρ.store sv iv hs hi))
+        Option.some.inj (heval.symm.trans (eval_add F hF _ sv iv hs hi))
       subst hv
       exact ⟨RunInv.bodyAtGoto _ hf ⟨iv, sv + iv, (hother nId s_ne_n).trans hn,
         (hother iId s_ne_i).trans hi, hres, by grind, hle⟩, rfl⟩
   | bodyAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨RunInv.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨RunInv.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨RunInv.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨RunInv.atLoop _ hf h, rfl⟩
   | atDone ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans done_lookup)
       rw [hb]
-      exact ⟨RunInv.donePreSet ρ hf h, rfl⟩
+      exact ⟨RunInv.donePreSet _ hf h, rfl⟩
   | donePreSet ρ hf h =>
     obtain ⟨iv, sv, hn, hi, hs, hsum, hiv⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf] at heval
       have hv : v = intV F sv :=
         Option.some.inj (heval.symm.trans (Core.eval_fvar_int (ty := intTy) F hs))
@@ -557,7 +564,7 @@ private theorem step_preserves {π : String → Option Core.Procedure} {F : Core
       exact ⟨RunInv.doneAtFinish _ hf ⟨sv, (hother nId result_ne_n).trans hn, hres, hsum⟩, rfl⟩
   | doneAtFinish ρ hf h =>
     cases hstep with
-    | finish => exact ⟨RunInv.terminal ρ hf h, rfl⟩
+    | finish => exact ⟨RunInv.terminal _ hf h, rfl⟩
   | terminal ρ hf h =>
     cases hstep
 
@@ -843,11 +850,11 @@ private theorem falseEns_run (model : Lambda.Interp Core.Factory) :
     ReflTransTrace (StepCFGE Core.Expression (Core.EvalCommandE falseEnsPgm.findProcByString?))
       (.atBlock falseEnsCFG falseEnsCFG.entry (ρ0N model)) []
       (.terminal { ρ0N model with store := σ2N model }) :=
-  .step _ [] _ _ _ ((StepCFGStateE.fetch falseEns_entry_lookup)) <|
-  .step _ [] _ _ _ (StepCFGStateE.step_cmd (EvalCmdExtE.cmd_sem
+  .step _ [] _ _ _ ((StepCFGGeneric.fetch falseEns_entry_lookup)) <|
+  .step _ [] _ _ _ (StepCFGGeneric.step_cmd (EvalCmdExtE.cmd_sem
     (Imperative.EvalCmdE.eval_init_unconstrained (hinitN model) (int0_valueOfTy _)
       (Core.coreEvaluator_WellFormedSemanticEvalVar _)))) <|
-  .step _ [] _ [] _ (StepCFGStateE.finish) (.refl _)
+  .step _ [] _ [] _ (StepCFGGeneric.finish) (.refl _)
 
 /-- The captured `false` literal never holds under a runtime factory over `Core.Factory`:
     it evaluates to `false`. -/
@@ -1018,12 +1025,13 @@ private theorem step_preserves_copy {π : String → Option Core.Procedure}
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans copy_entry_lookup)
       rw [hb]
-      exact ⟨CopyInv.preSet ρ hf hx, rfl⟩
+      exact ⟨CopyInv.preSet _ hf hx, rfl⟩
   | preSet ρ hf hx =>
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf] at heval
       have hv : v = intV F a :=
         Option.some.inj (heval.symm.trans (Core.eval_fvar_int (ty := intTy) F hx))
@@ -1031,7 +1039,7 @@ private theorem step_preserves_copy {π : String → Option Core.Procedure}
       exact ⟨CopyInv.atFinish _ hf ((hother xIdC (ident_ne (by decide))).trans hx) hres, rfl⟩
   | atFinish ρ hf hx hr =>
     cases hstep with
-    | finish => exact ⟨CopyInv.terminal ρ hf hx hr, rfl⟩
+    | finish => exact ⟨CopyInv.terminal _ hf hx hr, rfl⟩
   | terminal ρ hf hx hr =>
     cases hstep
 
@@ -1174,7 +1182,7 @@ private theorem step_preserves_frame {π : String → Option Core.Procedure} {σ
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans copy_entry_lookup)
       rw [hb]
-      exact ⟨CopyFrame.preSet ρ hs, rfl⟩
+      exact ⟨CopyFrame.preSet _ hs, rfl⟩
   | preSet ρ hs =>
     cases hstep with
     | step_cmd hcmd =>
@@ -1185,7 +1193,7 @@ private theorem step_preserves_frame {π : String → Option Core.Procedure} {σ
       exact frame_of_update hother
   | atFinish ρ hfr =>
     cases hstep with
-    | finish => exact ⟨CopyFrame.terminal ρ hfr, rfl⟩
+    | finish => exact ⟨CopyFrame.terminal _ hfr, rfl⟩
   | terminal ρ hfr =>
     cases hstep
 
@@ -1262,13 +1270,14 @@ private theorem step_preserves_typed {π : String → Option Core.Procedure}
     | fetch hlookup =>
       have hb := Option.some.inj (hlookup.symm.trans copy_entry_lookup)
       rw [hb]
-      exact ⟨CopyTypedOut.preSet ρ hf hs hx, rfl⟩
+      exact ⟨CopyTypedOut.preSet _ hf hs hx, rfl⟩
   | preSet ρ hf hs hx =>
     cases hstep with
-    | step_cmd hcmd =>
-      have hre : (ρ.store resultId).isSome = true := set_pre hcmd
+    | @step_cmd _ _ _ _ _ _ m _ _ hcmd =>
+      have hre : (m resultId).isSome = true := set_pre hcmd
       obtain ⟨v, heval, -, hres, hother, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hs
       rw [hf, hs] at heval
       rw [hs] at hre
       have hv : v = w := eval_fvar_inv hx heval
@@ -1276,7 +1285,7 @@ private theorem step_preserves_typed {π : String → Option Core.Procedure}
       exact ⟨CopyTypedOut.atFinish _ hf hre hres, rfl⟩
   | atFinish ρ hf hre hr =>
     cases hstep with
-    | finish => exact ⟨CopyTypedOut.terminal ρ hf hre hr, rfl⟩
+    | finish => exact ⟨CopyTypedOut.terminal _ hf hre hr, rfl⟩
   | terminal ρ hf hre hr =>
     cases hstep
 

@@ -644,7 +644,7 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdo
     cases h : lowerBody Γ (frameRefInputs Γ st) (frameRefParams Γ st) st.body with
     | error => simp [h, Except.toOption] at hb'
     | ok b'' => simp only [h, Except.toOption, Option.some.injEq] at hb'; exact ⟨b'', rfl, hb' ▸ rfl⟩
-  obtain ⟨hfresh₀, -⟩ := hfr.1
+  have hfresh₀ := hfr.1
   have hoff : ∀ x ∈ st.body.used ++ st.body.declared ++ st.body.handlers.map (·.binder),
       ¬ pfx.isPrefixOf x.name := fun x hx => hfresh₀ x (List.mem_append_left _
         (List.mem_append_left _ hx))

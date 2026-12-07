@@ -94,7 +94,7 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
     obtain ⟨rfl, rfl⟩ := hrun
     have hs : StepCFGGE P E (ICFGConfig.abs F (.atBlock g t ρ), γ)
         (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.inBlock g t _ _ ρ), γ) :=
-      StepCFGStateE.fetch (s := (_, γ)) ‹_›
+      StepCFGGeneric.fetch (m := (_, γ)) ‹_›
     exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
   · simp only [stepInterpCFG] at hrun
     have hg := fun {c r : P.Expr}
@@ -112,19 +112,19 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
       · have hs : StepCFGGE P E
             (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ), γ)
             (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g tl ρ), γ) :=
-          StepCFGStateE.goto_true (s := (_, γ)) ((hg ‹_›).1 ‹_›)
+          StepCFGGeneric.goto_true (m := (_, γ)) ((hg ‹_›).1 ‹_›)
         exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
       · have hs : StepCFGGE P E
             (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ), γ)
             (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ), γ) :=
-          StepCFGStateE.goto_false (s := (_, γ)) ((hg ‹_›).2 ‹_›)
+          StepCFGGeneric.goto_false (m := (_, γ)) ((hg ‹_›).2 ‹_›)
         exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
     | finish md =>
       simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
       obtain ⟨rfl, rfl⟩ := hrun
       have hs : StepCFGGE P E (ICFGConfig.abs F (.inBlock g t [] (.finish md) ρ), γ)
           (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.terminal ρ), γ) :=
-        StepCFGStateE.finish (s := (_, γ))
+        StepCFGGeneric.finish (m := (_, γ))
       exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
   · simp only [stepInterpCFG, obs.run_bind, obs.run_pure] at hrun
     split at hrun <;> simp only [Prod.mk.injEq, Except.ok.injEq, reduceCtorEq, false_and] at hrun
@@ -134,7 +134,7 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
     have hs : StepCFGGE P E (ICFGConfig.abs F (.inBlock g t (c :: cs) tr ρ), γ)
         (revs.map (REvent.abs F))
         (ICFGConfig.abs F (.inBlock g t cs tr { ρ with store := σ' }), γ') :=
-      StepCFGStateE.step_cmd (s := (_, γ)) (r := (_, γ')) he
+      StepCFGGeneric.step_cmd (m := (_, γ)) (m' := (_, γ')) he
     exact ⟨⟨revs, γ', htr, hs, hγ'⟩, ⟨hd', hfac⟩, hPres _ _ _ hs hInv⟩
   · exact absurd rfl (hnt _)
 

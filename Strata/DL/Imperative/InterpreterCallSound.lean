@@ -326,12 +326,12 @@ theorem cfgCfgInv_stepE {l : Type} [BEq l]
   have h' : StepCFGGE P (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π) (a, ()) emitted
       (b, ()) := by
     cases h with
-    | fetch h => exact StepCFGStateE.fetch (s := (_, ())) h
+    | fetch h => exact StepCFGGeneric.fetch (m := (_, ())) h
     | step_cmd h =>
-      exact StepCFGStateE.step_cmd (s := (_, ())) (r := (_, ())) (evalCommandVT_of_ET h)
-    | goto_true h => exact StepCFGStateE.goto_true (s := (_, ())) h
-    | goto_false h => exact StepCFGStateE.goto_false (s := (_, ())) h
-    | finish => exact StepCFGStateE.finish (s := (_, ()))
+      exact StepCFGGeneric.step_cmd (m := (_, ())) (m' := (_, ())) (evalCommandVT_of_ET h)
+    | goto_true h => exact StepCFGGeneric.goto_true (m := (_, ())) h
+    | goto_false h => exact StepCFGGeneric.goto_false (m := (_, ())) h
+    | finish => exact StepCFGGeneric.finish (m := (_, ()))
   exact cfgCfgInvV_stepE _ π fac h' hinv
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
@@ -2098,7 +2098,9 @@ private theorem stepCFGStarE_avoid_of {E : EvalCmdParamE P (CmdExt P) (Event P)}
       simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hc
       have := hE _ _ _ _ _ he
       grind [CFGConfig.allCmds]
-    | _ => grind [CFGConfig.allCmds, CFG.allCmds]
+    | _ =>
+      dsimp only [BlockLike.commands, BlockLike.transfer] at *
+      grind [CFGConfig.allCmds, CFG.allCmds]
 
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, a reference evaluation of a command that avoids the target emits no
@@ -2309,7 +2311,7 @@ theorem cfgInterrupted_flat_of_targetReached
       obtain ⟨σ', he⟩ := stepStmtStarE_cmd_of_mem R1 hm1
       rw [R.preserves_factory] at he
       have hs : StepCFGE P (EvalCmdExtE π) (.inBlock g t (cmd :: cs) tr ρ) evs1
-          (.inBlock g t cs tr { ρ with store := σ' }) := StepCFGStateE.step_cmd he
+          (.inBlock g t cs tr { ρ with store := σ' }) := StepCFGGeneric.step_cmd he
       exact ⟨cfgEvs ++ evs1, _, ReflTransTrace.trans _ R
         (by simpa using ReflTransTrace.step _ _ _ _ _ hs (.refl _)),
         List.mem_append_right _ hm1⟩

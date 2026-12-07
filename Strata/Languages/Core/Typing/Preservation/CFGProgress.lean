@@ -131,7 +131,7 @@ theorem cfgStep_preserves_cfgStoreFresh {π : String → Option Procedure} {P : 
         obtain ⟨b0, hb0, hcmds, htr⟩ := lookup_cfgInstTys hlk
         exact .inBlock (pre0 := []) hR hb0 (List.nil_append _).symm hcmds htr
           (fun x hx => (hb x hx).elim .inl (fun h => .inr (.inl h)))
-  | @step_cmd _ _ c cs _ ρ σ' _ hev =>
+  | @step_cmd _ _ c cs _ _ m σ' _ hev =>
     cases hf with
     | @inBlock _ _ _ _ _ b0 pre0 cs0 hR hb0 hsplit hcs htr hb =>
       cases cs0 with
@@ -141,14 +141,14 @@ theorem cfgStep_preserves_cfgStoreFresh {π : String → Option Procedure} {P : 
         obtain ⟨rfl, rfl⟩ := hcs
         refine .inBlock (pre0 := pre0 ++ [c0]) hR hb0 (by simp [hsplit]) rfl htr ?_
         intro x hx
-        by_cases h0 : (ρ.store x).isSome = true
+        by_cases h0 : (m x).isSome = true
         · rcases hb x h0 with h | h | h
           · exact .inl h
           · exact .inr (.inl h)
           · exact .inr (.inr (List.mem_flatMap.mpr
               (by obtain ⟨c1, hc1, hx1⟩ := List.mem_flatMap.mp h
                   exact ⟨c1, List.mem_append_left _ hc1, hx1⟩)))
-        · have hn : ρ.store x = none := by simpa using h0
+        · have hn : m x = none := by simpa using h0
           by_cases hdef : x ∈ Command.definedVars c0
           · exact .inr (.inr (List.mem_flatMap.mpr ⟨c0, by simp, hdef⟩))
           · have hdef' : x ∉ Command.definedVars (mapCmdTys (LMonoTy.subst S) c0) := by

@@ -2893,7 +2893,7 @@ private theorem commandBlockSim {P : PureExpr}
     have hfetch : StepCFGE P (Imperative.EvalCmdE P)
         (.atBlock cfg label target) []
         (.inBlock cfg label commands transfer target) :=
-      StepCFGStateE.fetch (b := ⟨commands, transfer, _⟩) hlookup
+      StepCFGGeneric.fetch hlookup
     rw [← hcommands] at hfetch
     have hprefix := EvalCmdsE.toCFGPrefix (cfg := cfg) (label := label)
       (transfer := transfer) (suffix := remaining) htarget
@@ -2910,7 +2910,7 @@ private theorem commandBlockSim {P : PureExpr}
     have hfetch : StepCFGE P (Imperative.EvalCmdE P)
         (.atBlock cfg label target) []
         (.inBlock cfg label commands transfer target) :=
-      StepCFGStateE.fetch (b := ⟨commands, transfer, _⟩) hlookup
+      StepCFGGeneric.fetch hlookup
     have hprefix := EvalCmdsE.toCFGPrefix (cfg := cfg) (label := label)
       (transfer := transfer) (suffix := []) htarget
     have hprefix' : StepCFGStarE P (Imperative.EvalCmdE P)
@@ -3220,7 +3220,7 @@ private theorem flushGotoSim {P : PureExpr}
     have hgoto : StepCFGE P (Imperative.EvalCmdE P)
         (.inBlock cfg (StringGenState.gen genPrefix gen).1 [] (.goto continuation) targetEnv) []
         (.atBlock cfg continuation targetEnv) :=
-      StepCFGStateE.goto_true (hvalTarget.eval_tt targetEnv.store)
+      StepCFGGeneric.goto_true (hvalTarget.eval_tt targetEnv.store)
     exact ⟨targetEnv, targetTrace, by
       change ReflTransTrace (StepCFGE P (Imperative.EvalCmdE P)) _ targetTrace _
       simpa using ReflTransTrace.trans _ htarget
@@ -3370,8 +3370,8 @@ private theorem cfgCondStep {P : PureExpr}
   have htarget := hrel.eval hmono heval
   rw [← hrel.factory] at htarget
   cases branch with
-  | false => exact .step _ [] _ [] _ (StepCFGStateE.goto_false htarget) (.refl _)
-  | true => exact .step _ [] _ [] _ (StepCFGStateE.goto_true htarget) (.refl _)
+  | false => exact .step _ [] _ [] _ (StepCFGGeneric.goto_false htarget) (.refl _)
+  | true => exact .step _ [] _ [] _ (StepCFGGeneric.goto_true htarget) (.refl _)
 
 private theorem cfgLoopStep {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P]
@@ -3392,7 +3392,7 @@ private theorem cfgLoopStep {P : PureExpr}
   have hfetch : StepCFGE P (Imperative.EvalCmdE P)
       (.atBlock cfg entry target) []
       (.inBlock cfg entry [] (.condGoto condition body continuation .empty) target) :=
-    StepCFGStateE.fetch (b := ⟨[], .condGoto condition body continuation .empty, _⟩) hlookup
+    StepCFGGeneric.fetch hlookup
   have hbranch := cfgCondStep cfg entry body continuation condition source target
     hrel hmono branch heval
   change ReflTransTrace (StepCFGE P (Imperative.EvalCmdE P)) _ [] _
@@ -5712,10 +5712,10 @@ private theorem finishRun {P : PureExpr}
       (.atBlock cfg label env) [] (.terminal env) := by
   have hfetch : StepCFGE P (Imperative.EvalCmdE P)
       (.atBlock cfg label env) [] (.inBlock cfg label [] (.finish .empty) env) :=
-    StepCFGStateE.fetch (b := ⟨[], .finish .empty, _⟩) hlookup
+    StepCFGGeneric.fetch hlookup
   have hfinish : StepCFGE P (Imperative.EvalCmdE P)
       (.inBlock cfg label [] (.finish .empty) env) [] (.terminal env) :=
-    StepCFGStateE.finish
+    StepCFGGeneric.finish
   change ReflTransTrace (StepCFGE P (Imperative.EvalCmdE P)) _ [] _
   exact .step _ [] _ [] _ hfetch (.step _ [] _ [] _ hfinish (.refl _))
 

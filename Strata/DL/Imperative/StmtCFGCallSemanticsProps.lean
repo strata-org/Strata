@@ -12,7 +12,7 @@ import Strata.DL.Imperative.CFGSemanticsProps
 /-! # Properties of the call-aware command semantics
 
 `EvalCmdViewE` is mutually inductive with `BigStepViewE` and `EvalCmdStepE`, which nest through
-traced closures of `StepStmtE` and of `StepCFGStateE` over `Env P × G`. Its generated recursor
+traced closures of `StepStmtE` and of `StepCFGGeneric` over `Env P × G`. Its generated recursor
 therefore has seven motives and ordinary `induction` cannot use it directly.
 `EvalCmdViewE.induct` exposes a
 single command motive; in its call cases the induction hypothesis covers the callee run

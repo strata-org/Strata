@@ -156,6 +156,7 @@ theorem cfgStep_preserves_cfgConfigWellTyped {π : String → Option Procedure} 
         obtain ⟨hc, hrest⟩ := hcs
         cases hcs0 with
         | cons _ ts1 _ _ _ hc0 hrest0 =>
+          dsimp only at hfac
           rw [hfac] at hev
           exact .inBlock hfac hmap hrest htr
             (fun c hc' => hgr c (List.mem_cons_of_mem _ hc'))

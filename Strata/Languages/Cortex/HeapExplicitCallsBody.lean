@@ -79,9 +79,9 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     ∀ (ts : List (String × LMonoTy)) (σ : Store), (ts.map Prod.fst).Nodup →
       (∀ p ∈ ts, p = (objVar, refTy) ∨ p = (newVar, heapTy)) →
       (∀ p ∈ ts, σ (ident p.1) = none) → (∀ p ∈ ts, vars.lookup p.1 = none) →
-      ∃ σ₁, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩
+      ∃ σ₁, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
           ((ts.map fun (x, t) => IRCmd.cmd (.init (ident x) (mono t) .nondet .empty)).flatMap
-            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ₁, f⟩, hp⟩ [] ∧
+            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ₁, f⟩, hp, none⟩ [] ∧
         (∀ p ∈ ts, ∃ u, σ₁ (ident p.1) = some u ∧ IsOfTy f u p.2) ∧
         ∀ y, (∀ p ∈ ts, y ≠ ident p.1) → σ₁ y = σ y
   | [], σ, _, _, _, _ => ⟨σ, .nil, nofun, fun _ _ => rfl⟩
@@ -111,9 +111,9 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
         (.cmd (.init (ident x) (mono t) .nondet .empty)) =
         [.cmd (.init (ident x) (mono t) .nondet .empty)] := by
       simp [checkedCmd, checkedBaseCmd, checkVar, ident, hv _ (.head _)]
-    have he : EvalIRCmd (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩
-        (.cmd (.init (ident x) (mono t) .nondet .empty)) ⟨⟨bind σ (ident x) u, f⟩, hp⟩ .normal [] :=
-      EvalIRCmd.base (Γ := (Program.unordered Γ').ctx) (s := ⟨⟨σ, f⟩, hp⟩)
+    have he : EvalIRCmd (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
+        (.cmd (.init (ident x) (mono t) .nondet .empty)) ⟨⟨bind σ (ident x) u, f⟩, hp, none⟩ [] :=
+      EvalIRCmd.base (Γ := (Program.unordered Γ').ctx) (s := ⟨⟨σ, f⟩, hp, none⟩)
         (c := .init (ident x) (mono t) .nondet .empty) (σ' := bind σ (ident x) u) (evs := []) (by
         simp only [eraseCmd, mapBaseCmd, mapExprOrNondet, eraseTy, mono, hte]
         exact .eval_init_unconstrained (bind_init hbx) hu hwf.var)
@@ -123,7 +123,7 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
           · cases hy; exact hus
           · exact absurd hy hne
     refine ⟨σ₁, ?_, ?_, fun y hy => ?_⟩
-    · simpa [hck] using RunsNormally.cons he hr
+    · simpa [hck] using RunsNormally.cons he rfl hr
     · intro p hp
       rcases List.mem_cons.mp hp with rfl | hp
       · refine ⟨u, ?_, hu⟩
@@ -141,14 +141,15 @@ theorem assumes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     {h hp : SemValue} (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy) :
     ∀ xs : List Core.Expression.Ident,
       (∀ x ∈ xs, ∃ v, σ x = some v ∧ IsOfTy f v refTy ∧ SafeRef f h v) →
-      ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩
+      ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
           ((xs.map fun x => assumeSafe x .empty).flatMap
-            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp⟩ evp ∧
-        HTrace [] (evp.flatMap CEvent.erase)
+            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp, none⟩ evp ∧
+        HTrace [] evp
   | [], _ => ⟨[], .nil, .nil⟩
   | x :: xs, hx => by
     obtain ⟨v, hv, hvt, hvs⟩ := hx x (.head _)
-    obtain ⟨e₁, h₁, t₁⟩ := assumeSafe_runs hrun (vars := vars) (md := .empty) hm (hp := hp) hh hv
+    obtain ⟨e₁, h₁, t₁⟩ := assumeSafe_runs hrun (vars := vars) (md := .empty) hm (hp := hp)
+      (ex := none) hh hv
       hht hvt hvs
     obtain ⟨e₂, h₂, t₂⟩ := assumes_run hrun hm hh hht xs fun y hy => hx y (.tail _ hy)
     exact ⟨e₁ ++ e₂, by simpa using h₁.append h₂, by simpa [List.flatMap_append] using t₁.append t₂⟩
@@ -166,8 +167,9 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
     (hrefs : ∀ x ∈ refIns, ∃ v, σ x = some v ∧ IsOfTy f v refTy ∧ SafeRef f h v) :
     ∃ σ₁ evs,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
-        (.atBlock fr' fr'.body.cfg.entry ⟨⟨σ, f⟩, hp⟩) evs (.atBlock fr' b.cfg.entry ⟨⟨σ₁, f⟩, hp⟩) ∧
-      HTrace [] (evs.flatMap CEvent.erase) ∧
+        (.atBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry ⟨⟨σ, f⟩, hp, none⟩) evs
+        (.atBlock (fr'.cfg (Program.unordered Γ').ctx) b.cfg.entry ⟨⟨σ₁, f⟩, hp, none⟩) ∧
+      HTrace [] evs ∧
       (∀ p ∈ bodyTemps Γ b, ∃ u, σ₁ (ident p.1) = some u ∧ IsOfTy f u p.2) ∧
       ∀ y, (∀ p ∈ bodyTemps Γ b, y ≠ ident p.1) → σ₁ y = σ y := by
   obtain ⟨-, -, hlk⟩ := lowered_entry hl
@@ -184,13 +186,16 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
     simp [Fr.blockCmds, entryDecls, DetTransferCmd.goto]
   have hr : ReflTransTrace (StepCortex (Program.unordered Γ').ctx
       (EvalIRCmd (Program.unordered Γ').ctx))
-      (.inBlock fr' fr'.body.cfg.entry (fr'.blockCmds (Program.unordered Γ').ctx
-        { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry }) (.goto b.cfg.entry)
-        ⟨⟨σ, f⟩, hp⟩) (e₁ ++ [])
-      (.inBlock fr' fr'.body.cfg.entry [] (.goto b.cfg.entry) ⟨⟨σ₁, f⟩, hp⟩) := by
-    rw [hcmds]; simpa using (h₁.append h₂).steps fr' _ [] _
-  exact ⟨σ₁, [] ++ ((e₁ ++ []) ++ []), .step _ _ _ _ _ (StepCortex.base (.fetch hlk))
-    (.trans _ hr (step_one (StepCortex.base (.goto_true htt)))), by simpa using t₁, ht, hk⟩
+      (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry
+        (fr'.blockCmds (Program.unordered Γ').ctx
+          { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry }) (.goto b.cfg.entry)
+        ⟨⟨σ, f⟩, hp, none⟩) (e₁ ++ [])
+      (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry [] (.goto b.cfg.entry)
+        ⟨⟨σ₁, f⟩, hp, none⟩) := by
+    rw [hcmds]; simpa using (h₁.append h₂).steps rfl _ _ [] _
+  exact ⟨σ₁, [] ++ ((e₁ ++ []) ++ []),
+    .step _ _ _ _ _ (stepFetch (lookup_frCfg.2 ⟨_, hlk, rfl⟩) rfl)
+    (.trans _ hr (step_one (stepGoto (b := true) htt rfl))), by simpa using t₁, ht, hk⟩
 
 end -- public section
 

@@ -41,9 +41,10 @@ Cortex route is a follow-up.
   picks any reference that the API's `Heap.new` postconditions allow. A run starts from the
   heap that the initial store binds to the reserved name `$entryHeap` (`entryHeap`), any heap
   whose allocated objects have the tag of a class (`WellTagged`).
-- **Exceptions.** A command has an outcome (`COutcome`). An exception that no handler
-  catches ends a procedure with `throws` in `raised`; in a procedure without `throws` it
-  emits the event `CEvent.uncaught` and the procedure returns normally.
+- **Exceptions.** A command that throws records the exception in the state (`CState.exn`).
+  An exception that no handler catches ends a procedure with `throws` in `raised`; in a
+  procedure without `throws` it emits the failing assertion and the assumption of `false` that
+  `LowerExceptions` emits (`uncaughtEvents`) and the procedure returns normally.
 - **Constrained types.** A constrained type reads as its base type (`eraseMono`), and its
   constraint is checked where `LowerCTE` checks it: a block runs each command with the
   checks `checkedCmd` puts around it, a call assumes the constraints of the callee's inputs
@@ -74,11 +75,13 @@ Cortex route is a follow-up.
 - `SafeValues`: every ground type has a value that is safe in every heap.
 - `WellTagged`, `entryHeapVar`, `entryHeap`: the invariant of a run's heaps, and the heap a
   run starts from.
-- `CState`, `COutcome`, `CEvent`, `Fr`, `CConfig`: states, outcomes, events, frames and
+- `CState`, `Fr`, `CConfig`: states, frames and
   configurations; `semDynType`, the class of a reference.
 - `NewObj`, `CallFrame`, `chosenOutputs`, `GlobalsBack`: allocation, call entry and call
   exit.
 - `StepCortex`: the step relation, parametric in the command relation.
+- `ProcConfig`, `StepProc`: the execution of a procedure, its body's steps followed by the
+  assertions of its postconditions after a normal return.
 - `EvalIRCmd`, `CallProc`, `RunBody`: the mutually inductive command, call and body
   relations.
 -/
@@ -625,26 +628,17 @@ is unbound, which `CortexInitEnvWF.entryHeap` excludes. -/
 @[expose] def entryHeap (f : Fac) (σ : Store) : SemValue :=
   (σ entryHeapVar).getD (SemValue.ofBool f.model.tcInterp false)
 
-/-! ## States, outcomes, events -/
+/-! ## States and events -/
 
-/-- A Cortex state: an environment and a heap. -/
+/-- A Cortex state: an environment, a heap and the exception that a command has thrown and
+that no handler has caught yet. -/
 structure CState where
   /-- The store and the factory. -/
   env : Imperative.Env Core.Expression
   /-- The heap, a value of the API's sort `Heap`. -/
   heap : SemValue
-
-/-- The outcome of a command: normal, or an exception with its value. -/
-inductive COutcome where
-  | normal
-  | exn (v : SemValue)
-
-/-- An event of a Cortex run: a Core event, or an exception that escapes a procedure
-without `throws`, with the factory and store where it escaped, the raising command's
-metadata and a summary of the failed property. -/
-inductive CEvent where
-  | std (e : Event Core.Expression)
-  | uncaught (f : Fac) (σ : Store) (md : MD) (summary : String)
+  /-- The exception thrown and not yet caught. -/
+  exn : Option SemValue
 
 /-- The dynamic class of a reference `v`: the first composite `C` of `Γ` such that `v`
 is an object with tag `C$Tag`; `none` for `Null` and for a value that is no reference. -/
@@ -798,19 +792,16 @@ the body checks. -/
 
 /-- The events of the checks `cs` at factory `f` and store `σ`. -/
 @[expose] def checkEvents (Γ : UnorderedProgram) (cs : List (Cmd Core.Expression)) (f : Fac)
-    (σ : Store) : List CEvent :=
-  cs.flatMap fun c => (Cmd.emittedEvents (P := Core.Expression) (eraseCmd Γ c) f σ).map .std
+    (σ : Store) : Trace Core.Expression :=
+  cs.flatMap fun c => Cmd.emittedEvents (P := Core.Expression) (eraseCmd Γ c) f σ
 
 /-! ## Frames and configurations -/
 
-/-- The running procedure: its body, its `throws` clause, its postconditions, the entry
-values its postconditions read (`entryOld`), the constrained variables whose writes
-its body checks, and the checks of a normal return. -/
+/-- The running procedure: its body, its `throws` clause, the constrained variables whose
+writes its body checks, and the checks of a normal return. -/
 structure Fr where
   body : Body
   throws : Option TypeName
-  ensures : List Postcondition
-  old : Store
   vars : List (String × String)
   exits : List (Cmd Core.Expression)
 
@@ -823,25 +814,55 @@ procedure. -/
     | .finish _ => fr.exits.map .cmd
     | .condGoto .. => []
 
-/-- A Cortex configuration. Only `terminal` lacks a heap, so that a terminal
-configuration is determined by its environment. -/
+/-- A block of a run: the commands it runs and the transfer that ends it, the handlers that
+cover it, in order, and the `throws` clause of its procedure. -/
+structure IBlock where
+  /-- The commands of the block, with their constraint checks. -/
+  cmds : List IRCmd
+  /-- The transfer that ends the block. -/
+  transfer : DetTransferCmd Label Core.Expression
+  /-- The handlers that cover the block, in order. -/
+  handlers : ExnTable
+  /-- The `throws` clause of the procedure the block belongs to. -/
+  throws : Option TypeName
+
+instance : BlockLike Label IRCmd Core.Expression IBlock where
+  commands b := b.cmds
+  transfer b := b.transfer
+
+/-- The first handler of the block `blk` that catches an exception of type `ty`. -/
+@[expose] def IBlock.handlerFor? (Γ : UnorderedProgram) (blk : IBlock) (ty : Lambda.LMonoTy) :
+    Option Handler :=
+  blk.handlers.find? fun h => h.catches Γ ty
+
+/-- The CFG that runs the body of the frame `fr`: the blocks of the body with the commands that
+`Fr.blockCmds` gives them, the handlers that cover each, and the `throws` clause. -/
+@[expose] def Fr.cfg (Γ : UnorderedProgram) (fr : Fr) : CFG Label IBlock :=
+  { entry := fr.body.cfg.entry
+    blocks := fr.body.cfg.blocks.map fun (t, blk) =>
+      (t, { cmds := fr.blockCmds Γ blk, transfer := blk.transfer,
+            handlers := fr.body.handlers.filter (·.covered.contains t), throws := fr.throws }) }
+
+/-- A Cortex configuration of a body run. -/
 inductive CConfig where
-  /-- Before fetching the block `t`. -/
-  | atBlock (fr : Fr) (t : Label) (s : CState)
-  /-- Inside the block `t`, with its remaining commands and its transfer. -/
-  | inBlock (fr : Fr) (t : Label) (cs : List IRCmd) (tr : DetTransferCmd Label Core.Expression)
-      (s : CState)
+  /-- Before fetching the block `t` of the CFG `cfg`. -/
+  | atBlock (cfg : CFG Label IBlock) (t : Label) (s : CState)
+  /-- Inside the block `t` of the CFG `cfg`, with its remaining commands and its transfer. -/
+  | inBlock (cfg : CFG Label IBlock) (t : Label) (cs : List IRCmd)
+      (tr : DetTransferCmd Label Core.Expression) (s : CState)
   /-- The procedure returned normally. -/
   | returned (s : CState)
   /-- The procedure ended with the exception `v`. -/
   | raised (s : CState) (v : SemValue)
-  /-- The run ended. -/
-  | terminal (ρ : Imperative.Env Core.Expression)
 
 /-- The environment of a configuration. -/
 @[expose] def CConfig.getEnv : CConfig → Imperative.Env Core.Expression
   | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s | .raised s _ => s.env
-  | .terminal ρ => ρ
+
+/-- The state of an `atBlock`, `inBlock` or `returned` configuration records no exception. -/
+@[expose] def CConfig.NoExn : CConfig → Prop
+  | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s => s.exn = none
+  | .raised _ _ => True
 
 /-- The pairs of a result variable in `lhs` and the output of `p` it receives that is also
 an input of `p`: on an exception these are the results a call still copies back. -/
@@ -849,21 +870,32 @@ an input of `p`: on an exception these are the results a call still copies back.
     List (Core.Expression.Ident × Core.Expression.Ident) :=
   (lhs.zip (p.outputs.map Prod.fst)).filter fun (_, o) => p.inputs.any (·.1 == o)
 
-/-- The postcondition events of a normal return at state `s`: an assertion per postcondition
-that is not free, in order, with the postcondition's metadata. -/
-@[expose] def ensuresEvents (Γ : UnorderedProgram) (fr : Fr) (s : CState) : List CEvent :=
-  (fr.ensures.filter (!·.free)).map fun post =>
-    .std (.assert { factory := s.env.factory, store := postStore fr.old s.env.store,
-                    label := post.label, expr := eraseExpr Γ post.cond, metadata := post.md })
+/-- The events `mk` of the postconditions `L` at factory `f` and store `σ`, their conditions
+erased in `Γ`. -/
+@[expose] def postEvents (mk : EventArg Core.Expression → Event Core.Expression)
+    (Γ : UnorderedProgram) (f : Fac) (σ : Store) (L : List Postcondition) :
+    Trace Core.Expression :=
+  L.map fun post => mk
+    { factory := f, store := σ, label := post.label, expr := eraseExpr Γ post.cond,
+      metadata := post.md }
+
+/-- The postcondition events of a normal return of a procedure with the postconditions `ens`, the
+inputs `ins` and the outputs `outs`, entered at the store `σ₀`, at state `s`: an assertion per
+postcondition that is not free, in order, with the postcondition's metadata, reading the entry
+values of `σ₀` for `old`. -/
+@[expose] def ensuresEvents (Γ : UnorderedProgram) (ens : List Postcondition)
+    (ins outs : List Core.Expression.Ident) (σ₀ : Store) (s : CState) : Trace Core.Expression :=
+  postEvents Event.assert Γ s.env.factory (postStore (entryOld Γ ins outs σ₀) s.env.store)
+    (ens.filter (!·.free))
 
 /-- The precondition events of a call to `p` at metadata `md`, at the callee's entry
 store `σ₀`: an assertion per precondition, an assumption per free precondition. -/
 @[expose] def requiresEvents (Γ : UnorderedProgram) (p : Procedure) (md : MD) (f : Fac)
-    (σ₀ : Store) : List CEvent :=
+    (σ₀ : Store) : Trace Core.Expression :=
   p.requires.map fun pre =>
-    .std ((if pre.free then Event.assume else Event.assert)
+    (if pre.free then Event.assume else Event.assert)
       { factory := f, store := σ₀, label := s!"requires_{p.name}",
-        expr := eraseExpr Γ pre.cond, metadata := preconditionMd md pre })
+        expr := eraseExpr Γ pre.cond, metadata := preconditionMd md pre }
 
 /-- The summary of the failed property when the exception of `c` escapes a procedure
 without `throws`, as `LowerExceptions` words it. -/
@@ -878,54 +910,85 @@ where
     | some ty => s!"call does not throw an uncaught '{ty}'"
     | none => ""
 
+/-- The events of an exception raised by `c` that escapes a procedure without `throws`, at the
+factory `f` and the store `σ`: the failing assertion and the assumption of `false` that
+`LowerExceptions` emits for it, the assertion with the summary of the failed property. -/
+@[expose] def uncaughtEvents (Γ : UnorderedProgram) (f : Fac) (σ : Store) (c : IRCmd) :
+    Trace Core.Expression :=
+  [.assert { factory := f, store := σ, label := "uncaught_exception", expr := ff,
+             metadata := LowerExceptions.uncaughtMd (raiseSummary Γ c) (IRCmd.md c) },
+   .assume { factory := f, store := σ, label := "uncaught_exception", expr := ff,
+             metadata := IRCmd.md c }]
+
 /-! ## Step relation -/
+
+/-- The configurations of a Cortex run: the state is the factory and the store with the heap,
+and a run that finishes returns. -/
+@[expose, reducible] def cortexConfig :
+    CFGConfigGeneric Label IRCmd Core.Expression IBlock (Store × SemValue) CConfig where
+  atBlock cfg t f m := .atBlock cfg t ⟨⟨m.1, f⟩, m.2, none⟩
+  inBlock cfg t cs tr f m := .inBlock cfg t cs tr ⟨⟨m.1, f⟩, m.2, none⟩
+  finished f m := .returned ⟨⟨m.1, f⟩, m.2, none⟩
+
+/-- The branch condition `CFGBranchCond` for the evaluator `ceval Γ`, on the store of the state. -/
+@[expose] def cortexGuard (Γ : UnorderedProgram) (f : Fac) (m : Store × SemValue)
+    (c : Expr) (b : Bool) : Prop :=
+  CFGBranchCond (ceval Γ) f m.1 c b
+
+/-- A command that ends normally, from a state of the factory `f`, which it keeps. -/
+@[expose] def cortexCommand
+    (EvalCmd : CState → IRCmd → CState → Trace Core.Expression → Prop)
+    (f : Fac) (m : Store × SemValue) (c : IRCmd) (m' : Store × SemValue)
+    (evs : Trace Core.Expression) :
+    Prop :=
+  EvalCmd ⟨⟨m.1, f⟩, m.2, none⟩ c ⟨⟨m'.1, f⟩, m'.2, none⟩ evs
 
 /-- One step of a Cortex configuration, with the command relation `EvalCmd` as a
 parameter. Its fetch, normal command, jump and `finish` steps are Imperative's
-`StepCFGStateE` (rule `base`). A command step updates the state and, on an exception, routes
-it to the covering handler, to `raised`, or (without `throws`) to an `uncaught` event and a normal
-return. No rule applies to an exception whose value has no dynamic class. -/
+`StepCFGGeneric` (rule `base`). A command step updates the state and, on an exception, routes
+it to the covering handler, to `raised`, or (without `throws`) to the events of an escaping
+exception (`uncaughtEvents`) and a normal return. No rule applies to an exception whose value
+has no dynamic class. -/
 inductive StepCortex (Γ : UnorderedProgram)
-    (EvalCmd : CState → IRCmd → CState → COutcome → List CEvent → Prop) :
-    CConfig → List CEvent → CConfig → Prop where
+    (EvalCmd : CState → IRCmd → CState → Trace Core.Expression → Prop) :
+    CConfig → Trace Core.Expression → CConfig → Prop where
   /-- A fetch, a command that ends normally, a jump, or `finish`: a step of the
-  state-generic CFG rules at Cortex's frames, states and configurations, with `ceval` for
-  conditions and `finish` asserting the postconditions and ending in `returned`. -/
+  state-generic CFG rules at Cortex's states and configurations, with `ceval` for
+  guards and `finish` ending in `returned`. -/
   | base {c evs c'} :
-      StepCFGStateE Core.Expression (fun (fr : Fr) => fr.body.cfg) (Fr.blockCmds Γ)
-        (fun (s : CState) => s.env.factory)
-        (fun (s : CState) c => ceval Γ s.env.factory s.env.store c)
-        (fun s c s' evs => EvalCmd s c s' .normal evs) (fun _ s' => s')
-        CConfig.atBlock CConfig.inBlock (ensuresEvents Γ) (fun _ (s : CState) => CConfig.returned s)
-        c evs c' →
+      StepCFGGeneric cortexConfig (cortexGuard Γ) (cortexCommand EvalCmd) c evs c' →
       StepCortex Γ EvalCmd c evs c'
   /-- An exception caught by the handler `h`, its binder set to the exception. -/
-  | cmd_caught {fr t c cs tr s s' v evs ty h} :
-      EvalCmd s c s' (.exn v) evs →
+  | cmd_caught {cfg t c cs tr s s' v evs ty h blk} :
+      EvalCmd s c s' evs →
+      s'.exn = some v →
       semDynType Γ s.env.factory v = some ty →
-      fr.body.handlerFor? Γ t (tcon ty) = some h →
-      StepCortex Γ EvalCmd (.inBlock fr t (c :: cs) tr s) evs
-        (.atBlock fr h.target ⟨{ s'.env with store := s'.env.store.update h.binder v }, s'.heap⟩)
+      List.lookup t cfg.blocks = some blk →
+      blk.handlerFor? Γ (tcon ty) = some h →
+      StepCortex Γ EvalCmd (.inBlock cfg t (c :: cs) tr s) evs
+        (.atBlock cfg h.target
+          ⟨{ s'.env with store := s'.env.store.update h.binder v }, s'.heap, none⟩)
   /-- An uncaught exception in a procedure with `throws`. -/
-  | cmd_uncaught_throws {fr t c cs tr s s' v evs ty th} :
-      EvalCmd s c s' (.exn v) evs →
+  | cmd_uncaught_throws {cfg t c cs tr s s' v evs ty th blk} :
+      EvalCmd s c s' evs →
+      s'.exn = some v →
       semDynType Γ s.env.factory v = some ty →
-      fr.body.handlerFor? Γ t (tcon ty) = none →
-      fr.throws = some th →
-      StepCortex Γ EvalCmd (.inBlock fr t (c :: cs) tr s) evs (.raised s' v)
-  /-- An uncaught exception in a procedure without `throws`: an `uncaught` event, and a
-  normal return. -/
-  | cmd_uncaught_nothrows {fr t c cs tr s s' v evs ty} :
-      EvalCmd s c s' (.exn v) evs →
+      List.lookup t cfg.blocks = some blk →
+      blk.handlerFor? Γ (tcon ty) = none →
+      blk.throws = some th →
+      StepCortex Γ EvalCmd (.inBlock cfg t (c :: cs) tr s) evs (.raised s' v)
+  /-- An uncaught exception in a procedure without `throws`: the events of an escaping
+  exception (`uncaughtEvents`), and a normal return. -/
+  | cmd_uncaught_nothrows {cfg t c cs tr s s' v evs ty blk} :
+      EvalCmd s c s' evs →
+      s'.exn = some v →
       semDynType Γ s.env.factory v = some ty →
-      fr.body.handlerFor? Γ t (tcon ty) = none →
-      fr.throws = none →
-      StepCortex Γ EvalCmd (.inBlock fr t (c :: cs) tr s)
-        (evs ++ [.uncaught s'.env.factory s'.env.store (IRCmd.md c) (raiseSummary Γ c)])
-        (.returned s')
-  /-- The end of a run that returned normally. -/
-  | close {s} :
-      StepCortex Γ EvalCmd (.returned s) [] (.terminal s.env)
+      List.lookup t cfg.blocks = some blk →
+      blk.handlerFor? Γ (tcon ty) = none →
+      blk.throws = none →
+      StepCortex Γ EvalCmd (.inBlock cfg t (c :: cs) tr s)
+        (evs ++ uncaughtEvents Γ s'.env.factory s'.env.store c)
+        (.returned { s' with exn := none })
 
 /-! ## Command relation -/
 
@@ -987,10 +1050,9 @@ store `σE`, of the globals the call passes (`callGlobals`). -/
     Prop :=
   ∃ gvals, ReadValues f σE (callGlobals Γ p) gvals ∧ UpdateStates σ (callGlobals Γ p) gvals σ'
 
-/-- The frame of `p`'s body `b` entered at store `σ₀`. -/
-@[expose] def procFrame (Γ : UnorderedProgram) (p : Procedure) (b : Body) (σ₀ : Store) : Fr :=
-  ⟨b, p.throws, p.ensures, entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀,
-    procVars Γ p, exitChecks Γ p⟩
+/-- The frame of `p`'s body `b`. -/
+@[expose] def procFrame (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Fr :=
+  ⟨b, p.throws, procVars Γ p, exitChecks Γ p⟩
 
 /-- Allocation of a reference `v` of class `ty`, turning the heap `h` into `h'`: the
 postconditions of the heap API's `Heap.new`, in order. `v` is unallocated in `h`
@@ -1012,7 +1074,7 @@ equality of values), `h'` grows `h`
 `UpdateState`): the store changes as `R` says, and the factory and the heap are kept. -/
 @[expose] def CState.WriteVar (R : Store → Core.Expression.Ident → SemValue → Store → Prop)
     (s : CState) (x : Core.Expression.Ident) (v : SemValue) (s' : CState) : Prop :=
-  ∃ σ', R s.env.store x v σ' ∧ s' = ⟨{ s.env with store := σ' }, s.heap⟩
+  ∃ σ', R s.env.store x v σ' ∧ s' = { s with env := { s.env with store := σ' } }
 
 /-- The base commands at Cortex's state: `EvalCmdStateE` reading and evaluating in the store of
 the state, and initializing and updating a variable by `CState.WriteVar`. -/
@@ -1027,7 +1089,7 @@ theorem evalCState_iff {f : Fac} {s : CState} {c : Cmd Core.Expression} {s' : CS
     {evs : Trace Core.Expression} :
     EvalCState f s c s' evs ↔
       ∃ σ', EvalCmdE Core.Expression f s.env.store c σ' evs ∧
-        s' = ⟨{ s.env with store := σ' }, s.heap⟩ := by
+        s' = { s with env := { s.env with store := σ' } } := by
   refine ⟨fun h => ?_, fun ⟨σ', h, hs⟩ => hs ▸ ?_⟩
   · cases h
     all_goals try obtain ⟨σ', hw, rfl⟩ := ‹CState.WriteVar _ _ _ _ _›
@@ -1038,11 +1100,11 @@ theorem evalCState_iff {f : Fac} {s : CState} {c : Cmd Core.Expression} {s' : CS
 `h`, at metadata `md`: for a field of a reference type, the assumption that the value read is
 null or allocated, as `LowerHeap` assumes it after a read. -/
 @[expose] def readEvents (Γ : UnorderedProgram) (f : Fac) (h v : SemValue) (r : FieldRef)
-    (d : FieldDecl) (md : MD) : List CEvent :=
+    (d : FieldDecl) (md : MD) : Trace Core.Expression :=
   if fieldMonoTy Γ d = refTy then
-    [.std (.assume
+    [.assume
       { factory := f, store := bindStore [(readHeapVar, h), (readObjVar, v)],
-        label := "allocated", expr := eraseExpr Γ (readAllocatedT r), metadata := md })]
+        label := "allocated", expr := eraseExpr Γ (readAllocatedT r), metadata := md }]
   else []
 
 /-- The inputs of `p` of a reference type: those whose type erases to `Ref`. -/
@@ -1075,24 +1137,22 @@ the globals it may write (`writtenGlobals`). -/
 postcondition, in order, read at the callee's store `σ₁` after its outputs are chosen, with
 the entry values of `σ₀` for `old`. -/
 @[expose] def assumeEnsuresEvents (Γ : UnorderedProgram) (p : Procedure) (f : Fac)
-    (σ₀ σ₁ : Store) : List CEvent :=
-  p.ensures.map fun post =>
-    .std (.assume { factory := f,
-                    store := postStore (entryOld Γ (p.inputs.map Prod.fst)
-                      (p.outputs.map Prod.fst) σ₀) σ₁,
-                    label := post.label, expr := eraseExpr Γ post.cond, metadata := post.md })
+    (σ₀ σ₁ : Store) : Trace Core.Expression :=
+  postEvents Event.assume Γ f
+    (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁) p.ensures
 
 mutual
 
-/-- One Cortex command: the state after it, its outcome and its events. -/
+/-- One Cortex command: the state after it, which records the exception it throws, and its
+events. -/
 inductive EvalIRCmd (Γ : UnorderedProgram) :
-    CState → IRCmd → CState → COutcome → List CEvent → Prop where
+    CState → IRCmd → CState → Trace Core.Expression → Prop where
   /-- A base command, by the base-command rules at Cortex's state (`EvalCState`) on its
   erasure, whose write is a safe reference. -/
   | baseState {s c s' evs} :
       EvalCState s.env.factory s (eraseCmd Γ c) s' evs →
       (∀ x v, s'.env.store x = some v → s.env.store x ≠ some v → SafeRef s.env.factory s.heap v) →
-      EvalIRCmd Γ s (.cmd c) s' .normal (evs.map .std)
+      EvalIRCmd Γ s (.cmd c) s' evs
   /-- Allocation of any fresh reference of class `ty`, written to a variable that holds a value
   of the reference's type. -/
   | new {s x ty md cd v h' σ'} :
@@ -1100,7 +1160,7 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       NewObj s.env.factory s.heap ty v h' →
       HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v →
       UpdateState Core.Expression s.env.store x v σ' →
-      EvalIRCmd Γ s (.new x ty md) ⟨{ s.env with store := σ' }, h'⟩ .normal []
+      EvalIRCmd Γ s (.new x ty md) { s with env := { s.env with store := σ' }, heap := h' } []
   /-- A field read of an allocated reference, into a variable whose value has the type of the
   value read, as for an assignment. A read of a field of a reference type assumes that the
   value read is null or allocated (`readEvents`). -/
@@ -1113,7 +1173,7 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
         = some w →
       HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w →
       UpdateState Core.Expression s.env.store x w σ' →
-      EvalIRCmd Γ s (.readField x obj r md) ⟨{ s.env with store := σ' }, s.heap⟩ .normal
+      EvalIRCmd Γ s (.readField x obj r md) { s with env := { s.env with store := σ' } }
         (readEvents Γ s.env.factory s.heap v r d md)
   /-- A field write of an allocated reference, with a value of the field's type that is a
   safe reference. -/
@@ -1127,7 +1187,7 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       apiEval s.env.factory [("$h", s.heap), ("$o", v), ("$w", w)]
         (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst r (fieldMonoTy Γ d))
           (apiVar "$w")) = some h' →
-      EvalIRCmd Γ s (.writeField obj r rhs md) ⟨s.env, h'⟩ .normal []
+      EvalIRCmd Γ s (.writeField obj r rhs md) { s with heap := h' } []
   /-- A type test of a reference's class, written to a variable that holds a value of the
   type of the test's Boolean, as for an assignment; it reads no heap. -/
   | instanceOf {s x obj ty md v t mty σ'} :
@@ -1138,22 +1198,22 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
         (SemValue.ofBool s.env.factory.model.tcInterp (Γ.isSubtypeTy (tcon t) mty)) →
       UpdateState Core.Expression s.env.store x
         (SemValue.ofBool s.env.factory.model.tcInterp (Γ.isSubtypeTy (tcon t) mty)) σ' →
-      EvalIRCmd Γ s (.instanceOf x obj ty md) ⟨{ s.env with store := σ' }, s.heap⟩ .normal []
+      EvalIRCmd Γ s (.instanceOf x obj ty md) { s with env := { s.env with store := σ' } } []
   /-- A throw of the value of `e`, a safe reference. -/
   | throw {s e md v} :
       ceval Γ s.env.factory s.env.store e = some v →
       SafeRef s.env.factory s.heap v →
-      EvalIRCmd Γ s (.throw e md) s (.exn v) []
+      EvalIRCmd Γ s (.throw e md) { s with exn := some v } []
   /-- A call of the procedure `n`. -/
-  | call {s lhs n args md s' o evs} :
-      CallProc Γ s lhs n args md s' o evs →
-      EvalIRCmd Γ s (.call lhs n args md) s' o evs
+  | call {s lhs n args md s' evs} :
+      CallProc Γ s lhs n args md s' evs →
+      EvalIRCmd Γ s (.call lhs n args md) s' evs
   /-- A virtual call, dispatched on the class of its receiver; it reads no heap. -/
-  | virtualCall {s lhs owner meth r rs md v t s' o evs} :
+  | virtualCall {s lhs owner meth r rs md v t s' evs} :
       ceval Γ s.env.factory s.env.store r = some v →
       semDynType Γ s.env.factory v = some t →
-      CallProc Γ s lhs (Γ.dispatch owner meth (tcon t)) (r :: rs) md s' o evs →
-      EvalIRCmd Γ s (.virtualCall lhs owner meth (r :: rs) md) s' o evs
+      CallProc Γ s lhs (Γ.dispatch owner meth (tcon t)) (r :: rs) md s' evs →
+      EvalIRCmd Γ s (.virtualCall lhs owner meth (r :: rs) md) s' evs
 
 /-- A call of the procedure `n` from state `s`. A callee that is not abstract
 (`Procedure.isAbstract`) runs its body: the callee's preconditions and the assumptions of the
@@ -1164,23 +1224,24 @@ the target holds (`valueOfStoredTy`). An abstract callee, without a body or with
 is read by its contract (`CallProc.abstract`). -/
 inductive CallProc (Γ : UnorderedProgram) :
     CState → List Core.Expression.Ident → ProcName → List Expr → MD →
-      CState → COutcome → List CEvent → Prop where
+      CState → Trace Core.Expression → Prop where
   /-- The callee returned normally. -/
   | normal {s lhs n args md p σ₀ evs sE outs σL σ'} :
       Γ.findProcedure? n = some p →
       p.isAbstract = false →
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
       StoreSafe s.env.factory s.heap σ₀ →
-      RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩ evs (.returned sE) →
+      RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE) →
       lhs.Nodup →
       ReadValues s.env.factory sE.env.store (p.outputs.map Prod.fst) outs →
       List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store)
         lhs outs →
       UpdateStates s.env.store lhs outs σL →
       GlobalsBack Γ s.env.factory p σL sE.env.store σ' →
-      CallProc Γ s lhs n args md ⟨{ s.env with store := σ' }, sE.heap⟩ .normal
+      CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := sE.heap }
         (requiresEvents Γ p md s.env.factory σ₀ ++
-          checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++ evs)
+          checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++ evs ++
+            ensuresEvents Γ p.ensures (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀ sE)
   /-- The callee ended with the exception `v`. The globals and the results of the outputs
   that are also inputs, the channel of a lowered global, are copied back; the other results
   keep their values. -/
@@ -1189,14 +1250,15 @@ inductive CallProc (Γ : UnorderedProgram) :
       p.isAbstract = false →
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
       StoreSafe s.env.factory s.heap σ₀ →
-      RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩ evs (.raised sE v) →
+      RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v) →
       lhs.Nodup →
       GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG →
       ReadValues s.env.factory sE.env.store ((inoutResults p lhs).map Prod.snd) vals →
       List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
         ((inoutResults p lhs).map Prod.fst) vals →
       UpdateStates σG ((inoutResults p lhs).map Prod.fst) vals σ' →
-      CallProc Γ s lhs n args md ⟨{ s.env with store := σ' }, sE.heap⟩ (.exn v)
+      CallProc Γ s lhs n args md
+        { s with env := { s.env with store := σ' }, heap := sE.heap, exn := some v }
         (requiresEvents Γ p md s.env.factory σ₀ ++
           checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++ evs)
 
@@ -1230,7 +1292,7 @@ inductive CallProc (Γ : UnorderedProgram) :
         lhs outs →
       UpdateStates s.env.store lhs outs σL →
       GlobalsBack Γ s.env.factory p σL σ₁ σ' →
-      CallProc Γ s lhs n args md ⟨{ s.env with store := σ' }, h'⟩ .normal
+      CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
         (requiresEvents Γ p md s.env.factory σ₀ ++
           checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++
           assumeEnsuresEvents Γ p s.env.factory σ₀ σ₁)
@@ -1238,21 +1300,54 @@ inductive CallProc (Γ : UnorderedProgram) :
 /-- A run of the body of `p` from its entry state `s₀` to a normal return or an
 exception. -/
 inductive RunBody (Γ : UnorderedProgram) :
-    Procedure → CState → List CEvent → RunResult → Prop where
+    Procedure → CState → Trace Core.Expression → RunResult → Prop where
   /-- The body returned normally. -/
   | returned {p b s₀ evs sE} :
       p.body = some b →
       ReflTransTrace (StepCortex Γ (EvalIRCmd Γ))
-        (.atBlock (procFrame Γ p b s₀.env.store) b.cfg.entry s₀) evs (.returned sE) →
+        (.atBlock ((procFrame Γ p b).cfg Γ) b.cfg.entry s₀) evs (.returned sE) →
       RunBody Γ p s₀ evs (.returned sE)
   /-- The body ended with the exception `v`. -/
   | raised {p b s₀ evs sE v} :
       p.body = some b →
       ReflTransTrace (StepCortex Γ (EvalIRCmd Γ))
-        (.atBlock (procFrame Γ p b s₀.env.store) b.cfg.entry s₀) evs (.raised sE v) →
+        (.atBlock ((procFrame Γ p b).cfg Γ) b.cfg.entry s₀) evs (.raised sE v) →
       RunBody Γ p s₀ evs (.raised sE v)
 
 end
+
+/-! ## Procedure executions -/
+
+/-- A configuration of the execution of a procedure: its body running in the configuration `c`,
+with the postconditions `ens`, the inputs `ins` and the outputs `outs` of the procedure and its
+entry store `σ₀`, or the end of a procedure that returned normally, in the environment `ρ`. -/
+inductive ProcConfig where
+  /-- The body runs in the configuration `c`. -/
+  | running (ens : List Postcondition) (ins outs : List Core.Expression.Ident) (σ₀ : Store)
+      (c : CConfig)
+  /-- The procedure returned normally, its postconditions asserted. -/
+  | done (ρ : Imperative.Env Core.Expression)
+
+/-- The environment of a procedure configuration. -/
+@[expose] def ProcConfig.getEnv : ProcConfig → Imperative.Env Core.Expression
+  | .running _ _ _ _ c => c.getEnv
+  | .done ρ => ρ
+
+/-- One step of the execution of a procedure: a step of its body (`StepCortex`), or, once the
+body returned normally, the assertions of the postconditions (`ensuresEvents`), as a call
+asserts them. A body that ended with an exception has no step: the procedure ends abruptly,
+without its postconditions. -/
+inductive StepProc (Γ : UnorderedProgram)
+    (EvalCmd : CState → IRCmd → CState → Trace Core.Expression → Prop) :
+    ProcConfig → Trace Core.Expression → ProcConfig → Prop where
+  /-- A step of the body. -/
+  | body {ens ins outs σ₀ c evs c'} :
+      StepCortex Γ EvalCmd c evs c' →
+      StepProc Γ EvalCmd (.running ens ins outs σ₀ c) evs (.running ens ins outs σ₀ c')
+  /-- The body returned normally: the postconditions are asserted. -/
+  | ret {ens ins outs σ₀ s} :
+      StepProc Γ EvalCmd (.running ens ins outs σ₀ (.returned s))
+        (ensuresEvents Γ ens ins outs σ₀ s) (.done s.env)
 
 /-- A base command, by `EvalCmdE` on its erasure, whose write is a safe reference; the heap is
 unchanged. -/
@@ -1260,7 +1355,7 @@ theorem EvalIRCmd.base {Γ : UnorderedProgram} {s : CState} {c : Cmd Core.Expres
     {evs : Trace Core.Expression}
     (h : EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ c) σ' evs)
     (hsafe : ∀ x v, σ' x = some v → s.env.store x ≠ some v → SafeRef s.env.factory s.heap v) :
-    EvalIRCmd Γ s (.cmd c) ⟨{ s.env with store := σ' }, s.heap⟩ .normal (evs.map .std) :=
+    EvalIRCmd Γ s (.cmd c) { s with env := { s.env with store := σ' } } evs :=
   .baseState (evalCState_iff.2 ⟨σ', h, rfl⟩) hsafe
 
 end -- public section

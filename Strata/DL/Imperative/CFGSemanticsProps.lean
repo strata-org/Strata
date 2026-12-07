@@ -20,7 +20,7 @@ Property lemmas about `StepCFGE`/`StepCFGStarE`, kept separate from any single
 transform's correctness proof so they can be reused by any CFG client.
 
 Key theorems:
-  * `StepCFGStateE.imp` — `StepCFGStateE` is monotone in its command relation.
+  * `StepCFGGeneric.imp` — `StepCFGGeneric` is monotone in its command relation.
   * `StepCFGE.deterministic` — one-step determinism of `StepCFGE`.
   * `StepCFGE.imp` — `StepCFGE` is monotone in its command relation.
   * `StepCFGE.preserves_factory` / `StepCFGStarE.preserves_factory` — one-step
@@ -40,21 +40,20 @@ Key theorems:
   * `CmdsRun.append_rest` / `CmdsRun.trans` / `CmdsRun.append` — runs of command lists
     extend and compose. -/
 
-/-- Monotonicity of `StepCFGStateE` in the command relation: a step for `EvalCmd` is a step for
-any `EvalCmd'` that holds whenever `EvalCmd` holds. Only the command rule reads the relation. -/
-theorem StepCFGStateE.imp {l CmdT : Type} [BEq l] {P : PureExpr} [HasBool P]
-    {F : Type _} {S : Type _} {R : Type _} {C : Type _} {E : Type _}
-    {cfgOf : F → CFG l (DetBlock l CmdT P)} {blockCmds : F → DetBlock l CmdT P → List CmdT}
-    {facOf : S → P.Factory} {evalCond : S → P.Expr → Option P.Val}
-    {EvalCmd EvalCmd' : S → CmdT → R → List E → Prop} {upd : S → R → S}
-    {atB : F → l → S → C} {inB : F → l → List CmdT → DetTransferCmd l P → S → C}
-    {finEvs : F → S → List E} {finTo : F → S → C}
-    (hE : ∀ s c r evs, EvalCmd s c r evs → EvalCmd' s c r evs) {c : C} {evs : List E} {c' : C}
-    (h : StepCFGStateE P cfgOf blockCmds facOf evalCond EvalCmd upd atB inB finEvs finTo
-      c evs c') :
-    StepCFGStateE P cfgOf blockCmds facOf evalCond EvalCmd' upd atB inB finEvs finTo c evs c' := by
+/-- Monotonicity of `StepCFGGeneric` in the command relation: a step for `EvalCommand` is a step
+for any `EvalCommand'` that holds whenever `EvalCommand` holds. Only the command rule reads the
+relation. -/
+theorem StepCFGGeneric.imp {Label Command : Type} [BEq Label] {P : PureExpr} {Block : Type}
+    {Mutable : Type _} {Config : Type _} {EventT : Type _} [BlockLike Label Command P Block]
+    {smallStep : CFGConfigGeneric Label Command P Block Mutable Config}
+    {EvalBranchCond : P.Factory → Mutable → P.Expr → Bool → Prop}
+    {EvalCommand EvalCommand' : P.Factory → Mutable → Command → Mutable → List EventT → Prop}
+    (hE : ∀ f m c m' evs, EvalCommand f m c m' evs → EvalCommand' f m c m' evs)
+    {c : Config} {evs : List EventT} {c' : Config}
+    (h : StepCFGGeneric smallStep EvalBranchCond EvalCommand c evs c') :
+    StepCFGGeneric smallStep EvalBranchCond EvalCommand' c evs c' := by
   cases h with
-  | step_cmd h => exact .step_cmd (hE _ _ _ _ h)
+  | step_cmd h => exact .step_cmd (hE _ _ _ _ _ h)
   | fetch h => exact .fetch h
   | goto_true h => exact .goto_true h
   | goto_false h => exact .goto_false h
@@ -133,7 +132,7 @@ theorem StepCFGE.imp
     {c : CFGConfig l CmdT P} {tr : List EventT} {c' : CFGConfig l CmdT P}
     (h : StepCFGE P EvalCmd c tr c') :
     StepCFGE P EvalCmd' c tr c' :=
-  StepCFGStateE.imp (fun _ _ _ _ => h_imp _ _ _ _ _) h
+  StepCFGGeneric.imp h_imp h
 
 /-- A CFG event step preserves the expression factory in its environment. -/
 theorem StepCFGE.preserves_factory
@@ -192,9 +191,9 @@ theorem StepCFGE.mapFactory {EventT' : Type _} {φ : P.Factory → P.Factory}
   | fetch h => exact .fetch h
   | step_cmd h => exact .step_cmd (hE _ _ _ _ _ h)
   | goto_true h =>
-    exact .goto_true (by simp only [Env.mapFactory, hφ.eval, hφ.ttVal]; exact h)
+    exact .goto_true (by simp only [CFGBranchCond, Bool.cond_true, hφ.eval, hφ.ttVal] at h ⊢; exact h)
   | goto_false h =>
-    exact .goto_false (by simp only [Env.mapFactory, hφ.eval, hφ.ffVal]; exact h)
+    exact .goto_false (by simp only [CFGBranchCond, Bool.cond_false, hφ.eval, hφ.ffVal] at h ⊢; exact h)
   | finish => exact .finish
 
 /-- **A CFG run is a run with the factory replaced by its image under `φ`**, as
@@ -273,7 +272,7 @@ theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] 
   | step _ _ _ _ _ hstep _ ih =>
     refine ih ?_
     cases hstep with
-    | @fetch g t ρ b hlk =>
+    | @fetch g t _ _ b hlk =>
       obtain ⟨rfl, hy⟩ := hc
       exact ⟨rfl, hmod t b (List.mem_of_lookup_eq_some hlk), hy⟩
     | step_cmd hc' =>

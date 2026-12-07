@@ -106,13 +106,13 @@ private theorem cfgInv_step
       (Trace.AssumptionsHold P conditionInterp world evs →
         CFGInv EvalCmd cfg I Post world c') := by
   cases hstep with
-  | @fetch g t ρ b hlk =>
+  | @fetch g t f m b hlk =>
     obtain ⟨rfl, hI⟩ := hinv
     refine ⟨trivial, fun _ => ⟨rfl, fun tr σ' rest hrun => ?_⟩⟩
-    obtain ⟨hv, hpost⟩ := hblock t b hlk ρ hI tr σ' rest hrun
+    obtain ⟨hv, hpost⟩ := hblock t b hlk ⟨m, f⟩ hI tr σ' rest hrun
     exact ⟨(Trace.AssertionsValid_iff_assertionsHoldIn conditionInterp tr).1 hv world,
       fun ha hnil => hpost hnil ⟨world, ha⟩⟩
-  | @step_cmd g t c₀ cs tr ρ σ₁ evs hc =>
+  | @step_cmd g t c₀ cs tr f m σ₁ evs hc =>
     obtain ⟨rfl, hrest⟩ := hinv
     have h₁ := hrest evs σ₁ cs (by
       rw [← List.append_nil evs]; exact CmdsRun.step hc (CmdsRun.stop σ₁ cs))
@@ -120,17 +120,17 @@ private theorem cfgInv_step
     have h₂ := hrest _ _ _ (CmdsRun.step hc hrun)
     exact ⟨Trace.AssertionsHoldIn.right_of_append h₂.1 ha, fun ha' hnil =>
       h₂.2 ((Trace.AssumptionsHold_append conditionInterp world _ _).2 ⟨ha, ha'⟩) hnil⟩
-  | @goto_true g t e lt lf md ρ he =>
+  | @goto_true g t e lt lf md f m he =>
     obtain ⟨rfl, hrest⟩ := hinv
     exact ⟨trivial, fun _ => ⟨rfl,
-      ((hrest [] ρ.store [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).1 he⟩⟩
-  | @goto_false g t e lt lf md ρ he =>
+      ((hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).1 he⟩⟩
+  | @goto_false g t e lt lf md f m he =>
     obtain ⟨rfl, hrest⟩ := hinv
     exact ⟨trivial, fun _ =>
-      ⟨rfl, ((hrest [] ρ.store [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).2 he⟩⟩
-  | @finish g t md ρ =>
+      ⟨rfl, ((hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).2 he⟩⟩
+  | @finish g t md f m =>
     obtain ⟨rfl, hrest⟩ := hinv
-    exact ⟨trivial, fun _ => (hrest [] ρ.store [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl⟩
+    exact ⟨trivial, fun _ => (hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl⟩
 
 /-- **Every run keeps the invariant**: its assertions hold in the world, and where its
     assumptions hold there, the invariant holds at its end. -/

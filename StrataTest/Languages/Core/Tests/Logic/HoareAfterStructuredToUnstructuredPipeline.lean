@@ -267,13 +267,14 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans entry_lookup)]
-      exact ⟨.entryPreR ρ hf h, rfl⟩
+      exact ⟨.entryPreR _ hf h, rfl⟩
   | entryPreR ρ hf h =>
     obtain ⟨k, hn, hk⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, _, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hn
       rw [hf, Core.eval_fvar_int F hn] at heval
       cases heval
       exact ⟨.entryPreStep _ hf ⟨k, hres, hk, trivial⟩, rfl⟩
@@ -291,13 +292,13 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
       exact ⟨.entryAtGoto _ hf ⟨k, (hoth _ g_ne_r).trans hr, hk, trivial⟩, rfl⟩
   | entryAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨.atLoop _ hf h, rfl⟩
   | atLoop ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans loop_lookup)]
-      exact ⟨.loopAtBranch ρ hf h, rfl⟩
+      exact ⟨.loopAtBranch _ hf h, rfl⟩
   | loopAtBranch ρ hf h =>
     obtain ⟨k, hr, hk, _⟩ := h
     have hg : Core.Expression.eval ρ.factory ρ.store gtE =
@@ -308,21 +309,23 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
     cases hstep with
     | goto_true hguard =>
       have h := Option.some.inj (hguard.symm.trans hg)
+      dsimp only at hf
       rw [hf] at h
-      exact ⟨.atIte ρ hf ⟨k, hr, hk,
+      exact ⟨.atIte _ hf ⟨k, hr, hk,
         of_decide_eq_true (Lambda.SemValue.ofBool_injective h).symm⟩, rfl⟩
-    | goto_false _ => exact ⟨.atEnd ρ hf ⟨k, hr, hk, trivial⟩, rfl⟩
+    | goto_false _ => exact ⟨.atEnd _ hf ⟨k, hr, hk, trivial⟩, rfl⟩
   | atIte ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans ite_lookup)]
-      exact ⟨.itePreStep ρ hf h, rfl⟩
+      exact ⟨.itePreStep _ hf h, rfl⟩
   | itePreStep ρ hf h =>
     obtain ⟨k, hr, hk, hpos⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, hoth, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf, Core.eval_intConst] at heval
       cases heval
       exact ⟨.itePreG _ hf ⟨⟨k, (hoth _ step_ne_r).trans hr, hk, hpos⟩, hres⟩, rfl⟩
@@ -335,37 +338,38 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
         (hoth _ g_ne_step).trans hs⟩, rfl⟩
   | iteAtBranch ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atStep ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atStep _ hf h, rfl⟩
     | goto_false _ =>
       obtain ⟨⟨k, hr, hk, _⟩, _⟩ := h
-      exact ⟨.atLoop ρ hf ⟨k, hr, hk, trivial⟩, rfl⟩
+      exact ⟨.atLoop _ hf ⟨k, hr, hk, trivial⟩, rfl⟩
   | atStep ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans step_lookup)]
-      exact ⟨.stepPreSub ρ hf h, rfl⟩
+      exact ⟨.stepPreSub _ hf h, rfl⟩
   | stepPreSub ρ hf h =>
     obtain ⟨⟨k, hr, _, hpos⟩, hs⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, _, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hr hs
       rw [hf, Core.eval_intSub (hF ▸ Core.coreFactory_intSub)
         (Core.eval_fvar_int F hr) (Core.eval_fvar_int F hs)] at heval
       cases heval
       exact ⟨.stepAtGoto _ hf ⟨k - 1, hres, by omega, trivial⟩, rfl⟩
   | stepAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨.atLoop _ hf h, rfl⟩
   | atEnd ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans end_lookup)]
-      exact ⟨.endAtFinish ρ hf h, rfl⟩
+      exact ⟨.endAtFinish _ hf h, rfl⟩
   | endAtFinish ρ hf h =>
     cases hstep with
-    | finish => exact ⟨.terminal ρ hf h, rfl⟩
+    | finish => exact ⟨.terminal _ hf h, rfl⟩
   | terminal ρ hf h =>
     cases hstep
 

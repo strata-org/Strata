@@ -33,11 +33,11 @@ public section
 /-- A check of the input keeps the input's state and is simulated by itself in the output, which
 keeps the output's state, with an event of the same value. -/
 theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IRCmd}
-    (hc : ChkCmd Γ c) {s s₁ s' : CState} {o : COutcome} {evs : List CEvent}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ o evs)
+    (hc : ChkCmd Γ c) {s s₁ s' : CState} {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
     (hf : s'.env.factory = s.env.factory) (hσ : OffHeap s.env.store s'.env.store) :
-    o = .normal ∧ s₁ = s ∧ ∃ evs', EvalIRCmd (Program.unordered Γ').ctx s' c s' .normal evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) := by
+    s₁.exn = s.exn ∧ s₁ = s ∧ ∃ evs', EvalIRCmd (Program.unordered Γ').ctx s' c s' evs' ∧
+      HTrace evs evs' := by
   obtain ⟨l, e, md, hce, he⟩ := hc
   obtain ⟨-, -, hee⟩ := ctx_erase hrun
   have he' : ExprOffHeap (eraseExpr (Program.unordered Γ).ctx e) := by
@@ -131,7 +131,7 @@ command, a field read, a field write or a type test that names no variable with 
 `$heap`, and that declares a variable of `rv` only at a type that erases to `Ref`, keeps the heap
 a heap, the variables of `rv` references, the store free of the heap's names, and the factory. -/
 theorem local_facts {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {s s₁ : CState}
-    {evs : List CEvent} (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ .normal evs)
+    {evs : Trace Core.Expression} (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
     (hl : (∃ b, c = .cmd b) ∨ (∃ x e r md, c = .readField x e r md) ∨
       (∃ e r w md, c = .writeField e r w md) ∨ ∃ x e t md, c = .instanceOf x e t md)
     (hoff : CmdOff Γ c)
@@ -229,8 +229,8 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     {rv : List String} {c₀ c : IRCmd} {tail cs : List IRCmd} (hk : LocalCmd c₀)
     (hoff : CmdOff Γ c₀) (hcs : lowerCmd Γ rv c₀ = .ok cs)
     (hck : checkedCmd (Program.unordered Γ).ctx vars c₀ = c :: tail)
-    {s s₁ : CState} {o : COutcome} {evs : List CEvent}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ o evs) :
+    {s s₁ : CState} {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) :
     CmdOff Γ c ∧ (∀ c' ∈ tail, ChkCmd Γ c') ∧
       ((∃ b, c = .cmd b) ∨ (∃ x e r md, c = .readField x e r md) ∨
         (∃ e r w md, c = .writeField e r w md) ∨ ∃ x e t md, c = .instanceOf x e t md) ∧
@@ -310,14 +310,16 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     obtain ⟨rfl, -⟩ := List.cons.inj hck
     cases h
 
-/-- A command that ends normally keeps the state safe. -/
+/-- A command that ends normally from a state with no exception keeps the state safe. -/
 theorem step_safe {Γ : UnorderedProgram} {f : Fac}
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) (fr : Fr) (t : Label)
-    (tr : DetTransferCmd Label Core.Expression) {s s₁ : CState} {c : IRCmd} {evs : List CEvent}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ .normal evs)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (cfg : CFG Label IBlock) (t : Label)
+    (tr : DetTransferCmd Label Core.Expression) {s s₁ : CState} {c : IRCmd}
+    {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hn : s₁.exn = s.exn)
+    (hse : s.exn = none)
     (hs : s.Safe (Program.unordered Γ).ctx f) : s₁.Safe (Program.unordered Γ).ctx f :=
-  (trace_safe hm (.step _ _ _ _ _ (.base (.step_cmd (cs := []) (fr := fr) (t := t) (tr := tr) h))
-    (.refl _)) hs).1
+  (trace_safe hm (.step _ _ _ _ _ (stepCmd (cfg := cfg) (t := t) (cs := []) (tr := tr) h hn hse)
+    (.refl _)) hs hse).1
 
 /-- A store that keeps the types of `σ`, and binds the declared variables that `σ` does not bind
 only to values of their types, is typed when `σ` is. -/
@@ -334,8 +336,9 @@ theorem TypedStore.keeps {f : Fac} {ann : Core.Expression.Ident → Option LMono
 
 /-- A base command, a field read, a field write or a type test keeps the types of the store, and
 binds a variable it did not bind only by an `init`, to a value of the `init`'s type. -/
-theorem local_writes {Γ : UnorderedProgram} {c : IRCmd} {s s₁ : CState} {evs : List CEvent}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ .normal evs)
+theorem local_writes {Γ : UnorderedProgram} {c : IRCmd} {s s₁ : CState}
+    {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
     (hl : (∃ b, c = .cmd b) ∨ (∃ x e r md, c = .readField x e r md) ∨
       (∃ e r w md, c = .writeField e r w md) ∨ ∃ x e t md, c = .instanceOf x e t md) :
     KeepsTy s.env.factory s.env.store s₁.env.store ∧
@@ -400,7 +403,7 @@ from a related state; after the input's checks, the output's `post` runs from th
 output reached and keeps it. -/
 theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : PredOff Γ)
     {f : Fac} (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) (fr : Fr) (t : Label)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (cfg : CFG Label IBlock) (t : Label)
     (tr : DetTransferCmd Label Core.Expression)
     {vars vars' : List (String × String)} (hv : VarsAgree vars' vars)
     {ts : List (String × LMonoTy)} (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1) {rv : List String}
@@ -411,12 +414,13 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
     {ann : Core.Expression.Ident → Option LMonoTy}
     (hinitTy : ∀ x t e md, c₀ = .cmd (.init x t e md) → ∀ m, ann x = some m →
       (eraseTy (Program.unordered Γ).ctx t).toMonoType? = some m)
-    {s s₁ s' : CState} {o : COutcome} {evs : List CEvent}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ o evs) (hs : SRel Γ f ann ts rv s s') :
-    o = .normal ∧ (∀ c' ∈ tail, ChkCmd Γ c') ∧ ∃ pre post s₁' evs',
+    {s s₁ s' : CState} {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hse : s.exn = none)
+    (hs : SRel Γ f ann ts rv s s') :
+    s₁.exn = s.exn ∧ (∀ c' ∈ tail, ChkCmd Γ c') ∧ ∃ pre post s₁' evs',
       cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') = pre ++ tail ++ post ∧
       RunsNormally (Program.unordered Γ').ctx s' pre s₁' evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ SRel Γ f ann ts rv s₁ s₁' ∧
+      HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
       PostOK Γ' post s₁' := by
   obtain ⟨hcoff, htail, hform, hinit'⟩ := checked_local hp hk hoff hcs hck h
   obtain ⟨hf, hss, hcl⟩ := hs.safe
@@ -424,17 +428,16 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
   obtain ⟨ho, pre, post, s₁', evs', evp, hl, hr, ht, hs₁, hrp, htp⟩ :=
     lowered_simulates hrun hv hpfx hk hoff hcoff hcs hck htc h hwf.var
       hm hs.refs hs.heapTy hcl hss hs.rel
-  subst ho
   obtain ⟨hf₁, hh₁, hr₁, hn₁⟩ := local_facts h hform hcoff
     (fun x t e md he hx => hinit x t e md ((hinit' x t e md he).trans he) hx)
     hs.heapTy hs.refs hs.noHeap
-  have hsafe₁ := step_safe hm fr t tr h hs.safe
+  have hsafe₁ := step_safe hm cfg t tr h ho hse hs.safe
   obtain ⟨hk, hnew⟩ := local_writes h hform
   have hty₁ : TypedStore s.env.factory ann s₁.env.store :=
     TypedStore.keeps hs.typed hk fun y v m hnone hv hm => by
       obtain ⟨t, e, md, hc, hvt⟩ := hnew y v hnone hv
       exact valueOfTy_mono hvt (hinitTy y t e md ((hinit' y t e md hc).trans hc) m hm)
-  refine ⟨rfl, htail, pre, post, s₁', evs', hl, hr, ht, ⟨hs₁, hsafe₁, ?_, ?_, ?_, hn₁⟩, evp, ?_,
+  refine ⟨ho, htail, pre, post, s₁', evs', hl, hr, ht, ⟨hs₁, hsafe₁, ?_, ?_, ?_, hn₁⟩, evp, ?_,
     htp⟩
   · rw [← hf₁]; exact hsafe₁.1 ▸ hh₁
   · rw [← hf₁]; exact hsafe₁.1 ▸ hr₁
@@ -445,27 +448,27 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
 state, to a related state. -/
 theorem new_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) (fr : Fr) (t : Label)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (cfg : CFG Label IBlock) (t : Label)
     (tr : DetTransferCmd Label Core.Expression) (vars' : List (String × String))
     {ts : List (String × LMonoTy)} (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1)
     (hnt : (newVar, heapTy) ∈ ts) {rv : List String} {x : Core.Expression.Ident} {c : TypeName}
     {md : MD} (hx : ¬ pfx.isPrefixOf x.name) {ann : Core.Expression.Ident → Option LMonoTy}
-    {s s₁ s' : CState} {o : COutcome}
-    {evs : List CEvent} (h : EvalIRCmd (Program.unordered Γ).ctx s (.new x c md) s₁ o evs)
-    (hs : SRel Γ f ann ts rv s s') :
-    o = .normal ∧ ∃ s₁' evs', RunsNormally (Program.unordered Γ').ctx s'
+    {s s₁ s' : CState}
+    {evs : Trace Core.Expression} (h : EvalIRCmd (Program.unordered Γ).ctx s (.new x c md) s₁ evs)
+    (hse : s.exn = none) (hs : SRel Γ f ann ts rv s s') :
+    s₁.exn = s.exn ∧ ∃ s₁' evs', RunsNormally (Program.unordered Γ').ctx s'
         ([setTo newVar (mkFvar heapVar) md,
           .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
           setTo heapVar (mkFvar newVar) md].flatMap
             (checkedCmd (Program.unordered Γ').ctx vars')) s₁' evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ SRel Γ f ann ts rv s₁ s₁' := by
+      HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' := by
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   subst hf
   cases h with
   | @new _ _ _ _ cd v h₁ σin hcd hn hst hu =>
   have h' := EvalIRCmd.new (Γ := (Program.unordered Γ).ctx) (md := md) hcd hn hst hu
   obtain ⟨s₁', evs', hr, ht, hs₁⟩ := new_simulates hrun vars' hnt hpfx h' hx hwf hm hcl hss hs.rel
-  have hsafe₁ := step_safe hm fr t tr h' hs.safe
+  have hsafe₁ := step_safe hm cfg t tr h' rfl hse hs.safe
   have hnb : ∀ (y : Core.Expression.Ident) v, s.env.store y = none → σin y = some v → False := by
     intro y v hnone hv
     cases hu with

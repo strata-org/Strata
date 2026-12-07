@@ -11,24 +11,18 @@ public import Strata.Languages.Core.Logic.LangDef
 /-! # Cortex as an event-trace language
 
 `EventLang.cortex prog` packages the Cortex relation of a program as a
-`Strata.Logic.EventLang Core.Expression CEvent`, gated by `CortexInitEnvWF`, so that the
-transform-specification framework (`OverapproximatesTracesUptoWhen` and its composition
-lemmas) relates a Cortex pass's input and output programs.
-
-The framework's validity notions are stated over `Event Core.Expression`. A Cortex trace
-is read through the erasure `CEvent.erase`, which reads an `uncaught` event as the failing
-assertion and the assumption `LowerExceptions` emits for it; `EventLang.eraseEvents` is a
-Cortex language with its traces erased, and `EventLang.liftStd` a Core language with its
-events lifted to `CEvent`.
+`Strata.Logic.EventLang Core.Expression (Event Core.Expression)`, gated by `CortexInitEnvWF`,
+so that the transform-specification framework (`OverapproximatesTracesUptoWhen` and its
+composition lemmas) relates a Cortex pass's input and output programs. A Cortex run emits
+Core events, so the framework's validity notions apply to its traces directly.
 
 ## Key definitions
 
-- `Frame`, `EventLang.cortex`, `CortexInitEnvWF`.
+- `Frame`, `Entry`, `EventLang.cortex`, `CortexInitEnvWF`.
 - `SafeStart`: a run that starts with safe references.
 - `TrivSort`, `constrAnn`, `destrAnn`, `safeOp`, `exprSafeOps`, `Body.safeOps`,
   `UnorderedProgram.safeOps`: the check that expressions keep references safe, and `DataModel`,
   the law of destructors it relies on.
-- `CEvent.erase`, `CEvent.liftRel`, `EventLang.eraseEvents`, `EventLang.liftStd`.
 - `liftCFG`, `eraseCFG`: a CFG of base commands as a Cortex CFG, and as the relation runs
   it, with its constraint checks inserted and its types erased.
 -/
@@ -85,21 +79,33 @@ public section
 
 /-! ## Initial-environment well-formedness -/
 
-/-- The entry of a run: a procedure body with its `throws` clause, its postconditions and
-the names of its inputs and outputs. -/
+/-- The frame that runs a procedure body: the body with its `throws` clause and the names of the
+procedure's inputs and outputs. The postconditions of the procedure are not the body's: they are
+asserted after the body returns (`Entry`, `StepProc`). -/
 structure Frame where
   body : Body
   throws : Option TypeName
-  ensures : List Postcondition
   inputs : List Core.Expression.Ident
   outputs : List Core.Expression.Ident
 
-/-- The running frame of an entry in the program context `Γ`, with the entry values `old`
-its postconditions read. Its body checks the writes of the variables its `init`s give a
-constrained type; a frame names its parameters without their types, so their constraints
-are not checked. -/
-@[expose] def Frame.toFr (Γ : UnorderedProgram) (st : Frame) (old : Store) : Fr :=
-  ⟨st.body, st.throws, st.ensures, old, constrainedVars Γ [] (some st.body), []⟩
+/-- The running frame of an entry in the program context `Γ`. Its body checks the writes of
+the variables its `init`s give a constrained type; a frame names its parameters without their
+types, so their constraints are not checked. -/
+@[expose] def Frame.toFr (Γ : UnorderedProgram) (st : Frame) : Fr :=
+  ⟨st.body, st.throws, constrainedVars Γ [] (some st.body), []⟩
+
+/-- The entry of a procedure execution: the frame that runs the body, and the postconditions
+asserted after the body returns. -/
+structure Entry where
+  frame : Frame
+  ensures : List Postcondition
+
+/-- The configuration that runs the body of the frame `st` in the program context `Γ` from its
+entry block, in the environment `ρ`, with the heap the store binds to `$entryHeap`
+(`entryHeap`). -/
+@[expose] def Frame.entryCfg (Γ : UnorderedProgram) (st : Frame)
+    (ρ : Imperative.Env Core.Expression) : CConfig :=
+  .atBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ⟨ρ, entryHeap ρ.factory ρ.store, none⟩
 
 /-- Well-formedness of a Cortex run of the entry frame `fr` from `ρ` in the program
 context `Γ`: the evaluator is well formed, the store holds only values, the factory is a
@@ -154,71 +160,25 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
 
 /-! ## The event language -/
 
-/-- The Cortex event-trace language of `prog`. A run starts at the entry block of an entry
-frame, with the heap the initial store binds to `$entryHeap` (`entryHeap`) and the entry
-values of the initial store as the frame's `old` store. -/
-@[expose] def EventLang.cortex (prog : Program) : EventLang Core.Expression CEvent where
-  StmtT := Frame
-  CfgT := CConfig
-  step := StepCortex prog.ctx (EvalIRCmd prog.ctx)
-  stmtCfg st ρ :=
-    .atBlock (st.toFr prog.ctx (entryOld prog.ctx st.inputs st.outputs ρ.store))
-    st.body.cfg.entry
-    ⟨ρ, entryHeap ρ.factory ρ.store⟩
-  terminalCfg := .terminal
-  exitingCfg _ := .terminal
-  terminal_no_step _ _ _ h := by cases h with | base h => cases h
-  exiting_no_step _ _ _ _ h := by cases h with | base h => cases h
-  getEnv := CConfig.getEnv
-  InitEnvWFParamsTy := Core.Logic.InitEnvWFParams
-  initEnvWF := CortexInitEnvWF prog.ctx
-
-/-! ## Event adapters -/
-
-/-- A Cortex event as Core events: a Core event is itself, and an `uncaught` event is the
-failing assertion and the assumption that `LowerExceptions` emits for it. -/
-@[expose] def CEvent.erase : CEvent → Trace Core.Expression
-  | .std e => [e]
-  | .uncaught f σ md summary =>
-    [.assert { factory := f, store := σ, label := "uncaught_exception", expr := ff,
-               metadata := LowerExceptions.uncaughtMd summary md },
-     .assume { factory := f, store := σ, label := "uncaught_exception", expr := ff,
-               metadata := md }]
-
-/-- A relation between Core traces as a relation between Cortex traces, through their
-erasures. -/
-@[expose] def CEvent.liftRel (R : Relation (Trace Core.Expression)) : Relation (List CEvent) :=
-  fun τ τ' => R (τ.flatMap CEvent.erase) (τ'.flatMap CEvent.erase)
-
-/-- A Cortex language with its traces erased to Core events. -/
-@[expose] def EventLang.eraseEvents (L : EventLang Core.Expression CEvent) :
+/-- The Cortex event-trace language of `prog`. A run is the execution of a procedure from an
+entry (`StepProc`): its body runs from the entry block of the CFG of the entry's frame
+(`Frame.entryCfg`), with the heap the initial store binds to `$entryHeap` (`entryHeap`), and
+after a normal return the entry's postconditions are asserted, reading the initial store for
+`old`. -/
+@[expose] def EventLang.cortex (prog : Program) :
     EventLang Core.Expression (Event Core.Expression) where
-  StmtT := L.StmtT
-  CfgT := L.CfgT
-  step c evs c' := ∃ evs', L.step c evs' c' ∧ evs = evs'.flatMap CEvent.erase
-  stmtCfg := L.stmtCfg
-  terminalCfg := L.terminalCfg
-  exitingCfg := L.exitingCfg
-  terminal_no_step ρ _ c' := fun ⟨_, h, _⟩ => L.terminal_no_step ρ _ c' h
-  exiting_no_step l ρ _ c' := fun ⟨_, h, _⟩ => L.exiting_no_step l ρ _ c' h
-  getEnv := L.getEnv
-  InitEnvWFParamsTy := L.InitEnvWFParamsTy
-  initEnvWF := L.initEnvWF
-
-/-- A Core language with its events lifted to Cortex events by `CEvent.std`. -/
-@[expose] def EventLang.liftStd (L : EventLang Core.Expression (Event Core.Expression)) :
-    EventLang Core.Expression CEvent where
-  StmtT := L.StmtT
-  CfgT := L.CfgT
-  step c evs c' := ∃ evs₀, L.step c evs₀ c' ∧ evs = evs₀.map .std
-  stmtCfg := L.stmtCfg
-  terminalCfg := L.terminalCfg
-  exitingCfg := L.exitingCfg
-  terminal_no_step ρ _ c' := fun ⟨_, h, _⟩ => L.terminal_no_step ρ _ c' h
-  exiting_no_step l ρ _ c' := fun ⟨_, h, _⟩ => L.exiting_no_step l ρ _ c' h
-  getEnv := L.getEnv
-  InitEnvWFParamsTy := L.InitEnvWFParamsTy
-  initEnvWF := L.initEnvWF
+  StmtT := Entry
+  CfgT := ProcConfig
+  step := StepProc prog.ctx (EvalIRCmd prog.ctx)
+  stmtCfg e ρ :=
+    .running e.ensures e.frame.inputs e.frame.outputs ρ.store (e.frame.entryCfg prog.ctx ρ)
+  terminalCfg := .done
+  exitingCfg _ := .done
+  terminal_no_step _ _ _ h := nomatch h
+  exiting_no_step _ _ _ _ h := nomatch h
+  getEnv := ProcConfig.getEnv
+  InitEnvWFParamsTy := Core.Logic.InitEnvWFParams
+  initEnvWF params e ρ := CortexInitEnvWF prog.ctx params e.frame ρ
 
 /-! ## Runs that start with safe references
 

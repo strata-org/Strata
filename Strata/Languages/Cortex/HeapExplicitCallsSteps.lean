@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.HeapExplicitCallsFrame
+import Strata.Util.ListUtilsProps
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
@@ -90,19 +91,27 @@ theorem semDynType_ref {Γ : UnorderedProgram} {f : Fac} {v : SemValue} {ty : Ty
     obtain ⟨w, hw, tw⟩ := h1
     exact var_val rfl hw ▸ tw
 
+/-- Recording the same exception in both states keeps related states. -/
+theorem SRel.setExn {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
+    {ts : List (String × LMonoTy)} {rv : List String} {s s' : CState} (hs : SRel Γ f ann ts rv s s')
+    (e : Option SemValue) : SRel Γ f ann ts rv { s with exn := e } { s' with exn := e } :=
+  ⟨⟨hs.rel.factory, hs.rel.offHeap, hs.rel.heap, hs.rel.temps, rfl, hs.rel.outHeap,
+    hs.rel.outAlloc⟩, hs.safe, hs.heapTy, hs.refs, hs.typed, hs.noHeap⟩
+
 /-- Binding a variable without the prefix `$heap` to a safe reference, the only value of its
-declared type, in both stores keeps related states. -/
+declared type, in both stores keeps related states, which then record no exception. -/
 theorem SRel.update {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
     {ts : List (String × LMonoTy)} {rv : List String} {s s' : CState} (hs : SRel Γ f ann ts rv s s')
     (hts : ∀ p ∈ ts, pfx.isPrefixOf p.1) {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x.name)
     {v : SemValue} (hv : IsOfTy f v refTy) (hsv : SafeRef f s.heap v)
     (hann : ∀ m, ann x = some m → m = refTy) :
-    SRel Γ f ann ts rv ⟨{ s.env with store := s.env.store.update x v }, s.heap⟩
-      ⟨{ s'.env with store := s'.env.store.update x v }, s'.heap⟩ := by
+    SRel Γ f ann ts rv ⟨{ s.env with store := s.env.store.update x v }, s.heap, none⟩
+      ⟨{ s'.env with store := s'.env.store.update x v }, s'.heap, none⟩ := by
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   have hne : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → y ≠ x := fun y hy he =>
     hx (he ▸ hy)
-  refine ⟨⟨hs.rel.factory, fun y hy => ?_, ?_, fun p hp => ?_, hs.rel.outHeap, hs.rel.outAlloc⟩,
+  refine ⟨⟨hs.rel.factory, fun y hy => ?_, ?_, fun p hp => ?_, rfl, hs.rel.outHeap,
+    hs.rel.outAlloc⟩,
     ⟨hf, hss.update (hf ▸ hsv), hcl⟩, hs.heapTy, fun y hy u hu => ?_, fun y u m hu hm => ?_,
     fun y hy => ?_⟩
   · simp only [SemanticStore.update]; split
@@ -132,10 +141,10 @@ theorem SRel.agree {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Iden
 
 /-- Events with no counterpart in the input, followed by events related to the input's, are
 related to the input's. -/
-theorem HTrace.pre {t t' u : List CEvent} (hu : HTrace [] (u.flatMap CEvent.erase))
-    (h : HTrace (t.flatMap CEvent.erase) (t'.flatMap CEvent.erase)) :
-    HTrace (t.flatMap CEvent.erase) ((u ++ t').flatMap CEvent.erase) := by
-  simpa [List.flatMap_append] using hu.append h
+theorem HTrace.pre {t t' u : Trace Core.Expression} (hu : HTrace [] u)
+    (h : HTrace t t') :
+    HTrace t (u ++ t') := by
+  simpa using hu.append h
 
 /-! ## Commands -/
 
@@ -144,65 +153,68 @@ theorem step_one {A : Type _} {E : Type _} {r : A → List E → A → Prop} {x 
     ReflTransTrace r x e y := by
   simpa using ReflTransTrace.step _ _ _ _ _ h (.refl _)
 
-/-- A command step of the input in a block, from a state related to the output's, after checks
-`tl` it shares with the output and before the output's commands `post`: a command that ends
-normally is simulated by steps of the output to a related block; a command that raises is
-reached by the output, after steps without events but true assumptions and assertions, with
-the same command raising the same exception to a related state. -/
+/-- A command step of the input in a block, from a state related to the output's that records no
+exception, after checks `tl` it shares with the output and before the output's commands `post`:
+a command that ends normally is simulated by steps of the output to a related block; a command
+that raises is reached by the output, after steps without events but true assumptions and
+assertions, with the same command raising the same exception to a related state. -/
 theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {refIns refPars : List Core.Expression.Ident}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr}
     (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {t : Label}
     {tr : DetTransferCmd Label Core.Expression} {s s' s₁ : CState}
-    {tl post rest rest' cs : List IRCmd} {c : IRCmd} {o : COutcome} {evs : List CEvent}
+    {tl post rest rest' cs : List IRCmd} {c : IRCmd} {evs : Trace Core.Expression}
     (hs : SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s')
+    (hse : s.exn = none)
     (hcs : c :: cs = tl ++ rest) (htl : ∀ c ∈ tl, ChkCmd Γ c) (hpost : PostOK Γ' post s')
     (hr : Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
       (· ∈ bodyCmds fr.body) rest rest')
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ o evs) (ih : CmdGoal Γ Γ' f s c s₁ o evs) :
-    (o = .normal → ∃ s₁' evs' tl₁ post₁ rest₁ rest₁',
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
+    (s₁.exn = none → ∃ s₁' evs' tl₁ post₁ rest₁ rest₁',
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
-        (.inBlock fr' t (tl ++ post ++ rest') tr s') evs'
-        (.inBlock fr' t (tl₁ ++ post₁ ++ rest₁') tr s₁') ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ cs = tl₁ ++ rest₁ ∧
+        (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl ++ post ++ rest') tr s') evs'
+        (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl₁ ++ post₁ ++ rest₁') tr s₁') ∧
+      HTrace evs evs' ∧ cs = tl₁ ++ rest₁ ∧
       (∀ c ∈ tl₁, ChkCmd Γ c) ∧ PostOK Γ' post₁ s₁' ∧
       Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
         (· ∈ bodyCmds fr.body) rest₁ rest₁' ∧
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s₁ s₁') ∧
-    (∀ v, o = .exn v → ∃ s₀' evs₀ cs₀' s₁' evs',
+    (∀ v, s₁.exn = some v → ∃ s₀' evs₀ cs₀' s₁' evs',
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
-        (.inBlock fr' t (tl ++ post ++ rest') tr s') evs₀ (.inBlock fr' t (c :: cs₀') tr s₀') ∧
-      HTrace [] (evs₀.flatMap CEvent.erase) ∧
-      EvalIRCmd (Program.unordered Γ').ctx s₀' c s₁' (.exn v) evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧
+        (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl ++ post ++ rest') tr s') evs₀
+        (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t (c :: cs₀') tr s₀') ∧
+      HTrace [] evs₀ ∧
+      EvalIRCmd (Program.unordered Γ').ctx s₀' c s₁' evs' ∧
+      HTrace evs evs' ∧
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s₁ s₁' ∧
       SafeRef f s₁.heap v ∧ s₀'.env.factory = f) := by
   have hp := run_predOff hrun
   have hf : s'.env.factory = s.env.factory := hs.rel.factory
   have hsf : s.env.factory = f := hs.safe.1
   have hpfx : ∀ p ∈ bodyTemps Γ fr.body, pfx.isPrefixOf p.1 := fun p hp => (hok.temps p hp).1
+  have hse' : s'.exn = none := hs.rel.exn.trans hse
   cases tl with
   | cons c₁ tl' =>
     simp only [List.cons_append, List.cons.injEq] at hcs
     obtain ⟨rfl, rfl⟩ := hcs
-    obtain ⟨rfl, rfl, evs', he, hev⟩ := check_step hrun (htl c (.head _)) h hf hs.rel.offHeap
+    obtain ⟨-, rfl, evs', he, hev⟩ := check_step hrun (htl c (.head _)) h hf hs.rel.offHeap
     refine ⟨fun _ => ⟨s', evs', tl', post, rest, rest', ?_, hev, rfl,
-      fun c hc => htl c (.tail _ hc), hpost, hr, hs⟩, fun _ h => nomatch h⟩
-    exact step_one (StepCortex.base (.step_cmd he))
+      fun c hc => htl c (.tail _ hc), hpost, hr, hs⟩, fun _ h => nomatch h.symm.trans hse⟩
+    exact step_one (stepCmd he rfl hse')
   | nil =>
     simp only [List.nil_append] at hcs ⊢
     obtain ⟨evp, hrp, hhp⟩ := hpost
-    have hfl := hrp.steps fr' t rest' tr
+    have hfl := hrp.steps hse' (fr'.cfg (Program.unordered Γ').ctx) t rest' tr
     cases hr with
     | nil => cases hcs
     | check hc hr' =>
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
-      obtain ⟨rfl, rfl, evs', he, hev⟩ := check_step hrun hc h hf hs.rel.offHeap
+      obtain ⟨-, rfl, evs', he, hev⟩ := check_step hrun hc h hf hs.rel.offHeap
       refine ⟨fun _ => ⟨s', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl, nofun,
-        ⟨[], .nil, .nil⟩, hr', hs⟩, fun _ h => nomatch h⟩
-      exact ReflTransTrace.trans _ hfl (by simpa using step_one (StepCortex.base (.step_cmd he)))
+        ⟨[], .nil, .nil⟩, hr', hs⟩, fun _ h => nomatch h.symm.trans hse⟩
+      exact ReflTransTrace.trans _ hfl (by simpa using step_one (stepCmd he rfl hse'))
     | @lowered c₀ cs₀ rest₁ rest₁' hK hk hoff htc hlow hr' =>
       obtain ⟨c', tail, hck⟩ : ∃ c' tail, checkedCmd (Program.unordered Γ).ctx fr.vars c₀ =
           c' :: tail := by
@@ -212,35 +224,37 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       rw [hck, List.cons_append, List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨lb, hlb, hc₀⟩ := List.mem_flatMap.mp hK
-      obtain ⟨rfl, htail, pre, post₂, s₁', evs', heq, hrun', hev, hs₁, hpost₂⟩ :=
-        local_step hrun hp hwf hm fr' t tr hok.rel.vars hpfx hk hoff hlow htc hck
+      obtain ⟨ho, htail, pre, post₂, s₁', evs', heq, hrun', hev, hs₁, hpost₂⟩ :=
+        local_step hrun hp hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr hok.rel.vars hpfx hk hoff hlow
+          htc hck
           (fun x t e md he hx => hok.rel.initsTyped lb hlb x t e md (he ▸ hc₀) hx)
-          (fun x t e md he => hok.inits c₀ hK x t e md he) h hs
+          (fun x t e md he => hok.inits c₀ hK x t e md he) h hse hs
       refine ⟨fun _ => ⟨s₁', evp ++ evs', tail, post₂, rest₁, rest₁', ?_, HTrace.pre hhp hev, rfl,
-        htail, hpost₂, hr', hs₁⟩, fun _ h => nomatch h⟩
+        htail, hpost₂, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
       refine ReflTransTrace.trans _ hfl ?_
       rw [heq, List.append_assoc, List.append_assoc]
-      simpa [List.append_assoc] using hrun'.steps fr' t (tail ++ post₂ ++ rest₁') tr
+      simpa [List.append_assoc] using
+        hrun'.steps hse' (fr'.cfg (Program.unordered Γ').ctx) t (tail ++ post₂ ++ rest₁') tr
     | @new x k md rest₁ rest₁' hx hnt hr' =>
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
-      obtain ⟨rfl, s₁', evs', hrun', hev, hs₁⟩ :=
-        new_step hrun hwf hm fr' t tr fr'.vars hpfx hnt hx h hs
+      obtain ⟨ho, s₁', evs', hrun', hev, hs₁⟩ :=
+        new_step hrun hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hnt hx h hse hs
       refine ⟨fun _ => ⟨s₁', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl,
-        nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch h⟩
-      exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps fr' t _ tr)
+        nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
+      exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps hse' _ t _ tr)
     | @call c₂ post₁ post₁' rest₁ rest₁' hK hcc hoff hpc hpeq hr' =>
       simp only [List.cons.injEq, List.cons_append] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
-      obtain ⟨s₁', evs', he, hev, hs₁, hexn⟩ := ih hcc ann _ _ s' hs hok.temps hoff hok.gref
+      obtain ⟨s₁', evs', he, hev, hs₁, hexn⟩ := ih hcc ann _ _ s' hs hse hok.temps hoff hok.gref
         hok.gann (hok.typed c hK)
-      have hpe := hpeq _ _ _ _ h
+      have hpe := hpeq _ _ _ h
       subst post₁'
       refine ⟨fun ho => ⟨s₁', evp ++ evs', post₁, [], rest₁, rest₁', ?_, HTrace.pre hhp hev, rfl,
         hpc, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun v ho => ⟨s', evp, post₁ ++ rest₁', s₁', evs',
-        by simpa using hfl, hhp, ho ▸ he, hev, hs₁, hexn v ho, hf.trans hsf⟩⟩
-      subst ho
-      exact ReflTransTrace.trans _ hfl (by simpa using step_one (StepCortex.base (.step_cmd he)))
+        by simpa using hfl, hhp, he, hev, hs₁, hexn v ho, hf.trans hsf⟩⟩
+      exact ReflTransTrace.trans _ hfl
+        (by simpa using step_one (stepCmd he (hs₁.rel.exn.trans (ho.trans hse'.symm)) hse'))
     | @throw e md rest₁ rest₁' hoff hr' =>
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
@@ -252,21 +266,22 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
           rw [ceval_lowered hrun (hoff.1 e (by simp [IRCmd.exprs])) hs.rel.offHeap, hf]; exact hv
         have hsv' : SafeRef s'.env.factory s'.heap v :=
           hf ▸ hsv.mono fun o ho ha => (hs.rel.outAlloc o ho).mpr ha
-        exact ⟨s', evp, rest₁', s', [], by simpa using hfl, hhp, .throw hv' hsv', .nil, hs,
-          hsf ▸ hsv, hf.trans hsf⟩
+        exact ⟨s', evp, rest₁', _, [], by simpa using hfl, hhp, .throw hv' hsv', .nil,
+          hs.setExn (some v), hsf ▸ hsv, hf.trans hsf⟩
 
 /-! ## Configurations -/
 
 /-- A run of the input from `c` to `c₂` with the events `evs` is simulated, in every running
 frame `fr` whose lowering is `fr'` (`FrameOK`), by a run of the output from a related
 configuration to a related one. -/
-@[expose] def CfgGoal (Γ Γ' : UnorderedProgram) (f : Fac) (c : CConfig) (evs : List CEvent)
+@[expose] def CfgGoal (Γ Γ' : UnorderedProgram) (f : Fac) (c : CConfig)
+    (evs : Trace Core.Expression)
     (c₂ : CConfig) : Prop :=
   ∀ refIns refPars ann fr fr', FrameOK Γ Γ' refIns refPars ann fr fr' → ∀ c',
     CfgRel Γ Γ' f refPars ann fr fr' c c' → ∃ c₂' evs',
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
         c' evs' c₂' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧
+      HTrace evs evs' ∧
       CfgRel Γ Γ' f refPars ann fr fr' c₂ c₂'
 
 /-- The empty run is simulated by the empty run. -/
@@ -275,66 +290,74 @@ theorem CfgGoal.refl {Γ Γ' : UnorderedProgram} {f : Fac} (c : CConfig) : CfgGo
 
 /-- Simulated runs compose. -/
 theorem CfgGoal.trans {Γ Γ' : UnorderedProgram} {f : Fac} {c c₁ c₂ : CConfig}
-    {evs evs' : List CEvent} (h : CfgGoal Γ Γ' f c evs c₁) (h' : CfgGoal Γ Γ' f c₁ evs' c₂) :
+    {evs evs' : Trace Core.Expression} (h : CfgGoal Γ Γ' f c evs c₁)
+    (h' : CfgGoal Γ Γ' f c₁ evs' c₂) :
     CfgGoal Γ Γ' f c (evs ++ evs') c₂ := by
   intro refIns refPars ann fr fr' hok c' hc
   obtain ⟨c₁', e₁, hr₁, ht₁, hc₁⟩ := h refIns refPars ann fr fr' hok c' hc
   obtain ⟨c₂', e₂, hr₂, ht₂, hc₂⟩ := h' refIns refPars ann fr fr' hok c₁' hc₁
-  exact ⟨c₂', e₁ ++ e₂, .trans _ hr₁ hr₂, by simpa [List.flatMap_append] using ht₁.append ht₂, hc₂⟩
+  exact ⟨c₂', e₁ ++ e₂, .trans _ hr₁ hr₂, by simpa using ht₁.append ht₂, hc₂⟩
 
 /-- The output's configuration related to a configuration in a block. -/
 theorem cfgRel_inBlock {Γ Γ' : UnorderedProgram} {f : Fac} {refPars : List Core.Expression.Ident}
-    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' fr₁ : Fr} {t : Label}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState} {c' : CConfig}
-    (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock fr₁ t cs tr s) c') :
-    fr₁ = fr ∧ TrOff Γ tr ∧ ∃ s' tl post rest rest', c' = .inBlock fr' t (tl ++ post ++ rest') tr s' ∧
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧
+    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
+    {t : Label} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {c' : CConfig} (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock cfg t cs tr s) c') :
+    cfg = fr.cfg (Program.unordered Γ).ctx ∧ TrOff Γ tr ∧ ∃ s' tl post rest rest',
+      c' = .inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl ++ post ++ rest') tr s' ∧
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none ∧
       cs = tl ++ rest ∧ (∀ c ∈ tl, ChkCmd Γ c) ∧ PostOK Γ' post s' ∧
       Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
         (· ∈ bodyCmds fr.body) rest rest' := by
   cases c' <;> simp only [CfgRel] at h
-  obtain ⟨rfl, rfl, rfl, rfl, htr, hs, tl, post, rest, rest', h1, h2, h3, h4, h5⟩ := h
-  exact ⟨rfl, htr, _, tl, post, rest, rest', h2 ▸ rfl, hs, h1, h3, h4, h5⟩
+  obtain ⟨rfl, rfl, rfl, rfl, htr, hs, hse, tl, post, rest, rest', h1, h2, h3, h4, h5⟩ := h
+  exact ⟨rfl, htr, _, tl, post, rest, rest', h2 ▸ rfl, hs, hse, h1, h3, h4, h5⟩
 
 /-- The output's configuration related to a configuration before a block. -/
 theorem cfgRel_atBlock {Γ Γ' : UnorderedProgram} {f : Fac} {refPars : List Core.Expression.Ident}
-    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' fr₁ : Fr} {t : Label} {s : CState}
-    {c' : CConfig} (h : CfgRel Γ Γ' f refPars ann fr fr' (.atBlock fr₁ t s) c') :
-    fr₁ = fr ∧ ∃ s', c' = .atBlock fr' t s' ∧
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' := by
+    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
+    {t : Label} {s : CState} {c' : CConfig}
+    (h : CfgRel Γ Γ' f refPars ann fr fr' (.atBlock cfg t s) c') :
+    cfg = fr.cfg (Program.unordered Γ).ctx ∧
+      ∃ s', c' = .atBlock (fr'.cfg (Program.unordered Γ').ctx) t s' ∧
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none := by
   cases c' <;> simp only [CfgRel] at h
-  obtain ⟨rfl, rfl, rfl, hs⟩ := h
-  exact ⟨rfl, _, rfl, hs⟩
+  obtain ⟨rfl, rfl, rfl, hs, hse⟩ := h
+  exact ⟨rfl, _, rfl, hs, hse⟩
 
 /-- A block is fetched in the output too, with related commands. -/
-theorem fetch_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {fr : Fr}
-    {t : Label} {s : CState} {blk : LBlock} (hl : List.lookup t fr.body.cfg.blocks = some blk) :
-    CfgGoal Γ Γ' f (.atBlock fr t s) []
-      (.inBlock fr t (fr.blockCmds (Program.unordered Γ).ctx blk) blk.transfer s) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, s', rfl, hs⟩ := cfgRel_atBlock hc
-  obtain ⟨blk', hl', hbl⟩ := lowered_lookup hok.rel.lower hl
-  refine ⟨_, [], step_one (StepCortex.base (.fetch hl')), .nil, ?_⟩
+theorem fetch_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
+    {cfg : CFG Label IBlock} {t : Label} {s : CState} {blk : IBlock}
+    (hl : List.lookup t cfg.blocks = some blk) :
+    CfgGoal Γ Γ' f (.atBlock cfg t s) [] (.inBlock cfg t blk.cmds blk.transfer s) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, s', rfl, hs, hse⟩ := cfgRel_atBlock hc
+  obtain ⟨b, hb, rfl⟩ := lookup_frCfg.1 hl
+  obtain ⟨b', hl', hbl⟩ := lowered_lookup hok.rel.lower hb
+  refine ⟨_, [], step_one (stepFetch (lookup_frCfg.2 ⟨b', hl', rfl⟩) (hs.rel.exn.trans hse)), .nil,
+    ?_⟩
   dsimp only [CfgRel]
-  refine ⟨rfl, rfl, rfl, hbl.1, ?_, hs, [], [], _, _, rfl, rfl, nofun, ⟨[], .nil, .nil⟩,
-    fetch_rest hrun hok hl hbl⟩
-  exact hok.rel.gotoOff _ (List.mem_of_lookup_eq_some hl)
+  refine ⟨rfl, rfl, rfl, hbl.1, ?_, hs, hse, [], [], _, _, rfl, rfl, nofun, ⟨[], .nil, .nil⟩,
+    fetch_rest hrun hok hb hbl⟩
+  exact hok.rel.gotoOff _ (List.mem_of_lookup_eq_some hb)
 
-/-- A command of a block that ends normally is simulated. -/
+/-- A command of a block that ends normally, recording no exception, is simulated. -/
 theorem normal_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {fr : Fr} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
-    {evs : List CEvent} (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ .normal evs)
-    (ih : CmdGoal Γ Γ' f s c s₁ .normal evs) :
-    CfgGoal Γ Γ' f (.inBlock fr t (c :: cs) tr s) evs (.inBlock fr t cs tr s₁) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, htr, s', tl, post, rest, rest', rfl, hs, hcs, htl, hpost, hr⟩ := cfgRel_inBlock hc
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
+    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {evs : Trace Core.Expression} (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
+    (hn : s₁.exn = none) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
+    CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr s₁) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, htr, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
+    cfgRel_inBlock hc
   obtain ⟨s₁', evs', tl₁, post₁, rest₁, rest₁', hrn, hev, hcs₁, htl₁, hpost₁, hr₁, hs₁⟩ :=
-    (cmd_sim hrun hwf hm hok hs hcs htl hpost hr h ih).1 rfl
+    (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).1 hn
   refine ⟨_, evs', hrn, hev, ?_⟩
   dsimp only [CfgRel]
-  exact ⟨rfl, rfl, rfl, rfl, htr, hs₁, tl₁, post₁, rest₁, rest₁', hcs₁, rfl, htl₁, hpost₁, hr₁⟩
+  exact ⟨rfl, rfl, rfl, rfl, htr, hs₁, hn, tl₁, post₁, rest₁, rest₁', hcs₁, rfl, htl₁, hpost₁,
+    hr₁⟩
 
 /-! ## Exceptions -/
 
@@ -353,8 +376,8 @@ theorem handlerFor_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
 /-- The summary of a property of the escape of an exception from a command is the same in the
 output. -/
 theorem raiseSummary_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {s s₁ : CState}
-    {c : IRCmd} {v : SemValue} {evs : List CEvent}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ (.exn v) evs) :
+    {c : IRCmd} {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) :
     raiseSummary (Program.unordered Γ').ctx c = raiseSummary (Program.unordered Γ).ctx c := by
   have hsum : ∀ n, (n ≠ heapNewName ∨ ((Program.unordered Γ).ctx.findProcedure? n).isSome) →
       raiseSummary.callSummary (Program.unordered Γ').ctx n =
@@ -377,9 +400,12 @@ theorem raiseSummary_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
   | virtualCall lhs o m args md => exact hsum _ (.inl (implName_ne_heapNew o m))
   | _ => rfl
 
-/-- The events of an exception escaping in related states are related. -/
-theorem uncaught_htrace {f : Fac} {σ σ' : Store} (hσ : OffHeap σ σ') (md : MD) (sum : String) :
-    HTrace (CEvent.erase (.uncaught f σ md sum)) (CEvent.erase (.uncaught f σ' md sum)) := by
+/-- The events of an exception escaping in related states are related, when the escape has
+the same summary in both programs. -/
+theorem uncaught_htrace {Γ Γ' : UnorderedProgram} {f : Fac} {σ σ' : Store} (hσ : OffHeap σ σ')
+    {c : IRCmd} (hsum : raiseSummary Γ' c = raiseSummary Γ c) :
+    HTrace (uncaughtEvents Γ f σ c) (uncaughtEvents Γ' f σ' c) := by
+  rw [uncaughtEvents, uncaughtEvents, hsum]
   have hv : Core.Expression.eval f σ' ff = Core.Expression.eval f σ ff :=
     eval_offHeap (fun x ty hx => by simp [ff, LExpr.freeVars] at hx) hσ
   exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ (.keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ .nil)
@@ -387,85 +413,107 @@ theorem uncaught_htrace {f : Fac} {σ σ' : Store} (hσ : OffHeap σ σ') (md : 
 /-- An exception of a command of a block that a handler of the frame catches is simulated. -/
 theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {fr : Fr} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
-    {evs : List CEvent} {ty : TypeName} {hd : Handler}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ (.exn v) evs)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
+    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {v : SemValue} {evs : Trace Core.Expression} {ty : TypeName} {hd : Handler} {blk : IBlock}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynType (Program.unordered Γ).ctx s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? (Program.unordered Γ).ctx t (tcon ty) = some hd)
-    (ih : CmdGoal Γ Γ' f s c s₁ (.exn v) evs) :
-    CfgGoal Γ Γ' f (.inBlock fr t (c :: cs) tr s) evs
-      (.atBlock fr hd.target ⟨{ s₁.env with store := s₁.env.store.update hd.binder v }, s₁.heap⟩) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hcs, htl, hpost, hr⟩ := cfgRel_inBlock hc
+    (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? (Program.unordered Γ).ctx (tcon ty) = some hd)
+    (ih : CmdGoal Γ Γ' f s c s₁ evs) :
+    CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs
+      (.atBlock cfg hd.target
+        ⟨{ s₁.env with store := s₁.env.store.update hd.binder v }, s₁.heap, none⟩) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
+    cfgRel_inBlock hc
+  obtain ⟨b, hb, rfl⟩ := lookup_frCfg.1 hl
+  rw [frCfg_handlerFor] at hh
+  obtain ⟨b', hl', -⟩ := lowered_lookup hok.rel.lower hb
   obtain ⟨s₀', evs₀, cs₀', s₁', evs', hrn, hev₀, he, hev, hs₁, hsv, hf₀⟩ :=
-    (cmd_sim hrun hwf hm hok hs hcs htl hpost hr h ih).2 v rfl
+    (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).2 v hx
   have hfs : s.env.factory = f := hs.safe.1
   have hty' : semDynType (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
     rw [semDynType_lowered hrun, hf₀, ← hfs]; exact hty
   have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t (tcon ty) = some hd := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   have hmem : hd ∈ fr.body.handlers := List.mem_of_find?_eq_some hh
-  refine ⟨_, evs₀ ++ evs', .trans _ hrn (step_one (StepCortex.cmd_caught he hty' hh')),
-    by simpa [List.flatMap_append] using hev₀.append hev, ?_⟩
+  refine ⟨_, evs₀ ++ evs', .trans _ hrn (step_one (StepCortex.cmd_caught he
+      (hs₁.rel.exn.trans hx) hty' (lookup_frCfg.2 ⟨b', hl', rfl⟩)
+      (by rw [frCfg_handlerFor]; exact hh'))),
+    by simpa using hev₀.append hev, ?_⟩
   dsimp only [CfgRel]
   refine ⟨rfl, rfl, rfl, hs₁.update (fun p hp => (hok.temps p hp).1) (hok.rel.bindersOff hd hmem)
-    ?_ hsv (hok.binders hd hmem)⟩
+    ?_ hsv (hok.binders hd hmem), rfl⟩
   exact hfs ▸ semDynType_ref hty
 
 /-- An exception of a command of a block that escapes a frame with a `throws` clause is
 simulated. -/
 theorem throws_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {fr : Fr} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
-    {evs : List CEvent} {ty th : TypeName}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ (.exn v) evs)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
+    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {v : SemValue} {evs : Trace Core.Expression} {ty th : TypeName} {blk : IBlock}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynType (Program.unordered Γ).ctx s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? (Program.unordered Γ).ctx t (tcon ty) = none)
-    (hth : fr.throws = some th) (ih : CmdGoal Γ Γ' f s c s₁ (.exn v) evs) :
-    CfgGoal Γ Γ' f (.inBlock fr t (c :: cs) tr s) evs (.raised s₁ v) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hcs, htl, hpost, hr⟩ := cfgRel_inBlock hc
+    (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? (Program.unordered Γ).ctx (tcon ty) = none)
+    (hth : blk.throws = some th) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
+    CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs (.raised s₁ v) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
+    cfgRel_inBlock hc
+  obtain ⟨b, hb, rfl⟩ := lookup_frCfg.1 hl
+  rw [frCfg_handlerFor] at hh
+  obtain ⟨b', hl', -⟩ := lowered_lookup hok.rel.lower hb
   obtain ⟨s₀', evs₀, cs₀', s₁', evs', hrn, hev₀, he, hev, hs₁, hsv, hf₀⟩ :=
-    (cmd_sim hrun hwf hm hok hs hcs htl hpost hr h ih).2 v rfl
+    (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).2 v hx
   have hty' : semDynType (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
     rw [semDynType_lowered hrun, hf₀, ← hs.safe.1]; exact hty
   have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t (tcon ty) = none := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   refine ⟨_, evs₀ ++ evs', .trans _ hrn
-    (step_one (StepCortex.cmd_uncaught_throws he hty' hh' (hok.rel.throws.trans hth))),
-    by simpa [List.flatMap_append] using hev₀.append hev, ?_⟩
+    (step_one (StepCortex.cmd_uncaught_throws he (hs₁.rel.exn.trans hx) hty'
+      (lookup_frCfg.2 ⟨b', hl', rfl⟩)
+      (by rw [frCfg_handlerFor]; exact hh') (hok.rel.throws.trans hth))),
+    by simpa using hev₀.append hev, ?_⟩
   exact ⟨rfl, hs₁, hsv⟩
 
 /-- An exception of a command of a block that escapes a frame without a `throws` clause is
 simulated. -/
 theorem nothrows_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {fr : Fr} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
-    {evs : List CEvent} {ty : TypeName}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ (.exn v) evs)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
+    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {v : SemValue} {evs : Trace Core.Expression} {ty : TypeName} {blk : IBlock}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynType (Program.unordered Γ).ctx s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? (Program.unordered Γ).ctx t (tcon ty) = none)
-    (hth : fr.throws = none) (ih : CmdGoal Γ Γ' f s c s₁ (.exn v) evs) :
-    CfgGoal Γ Γ' f (.inBlock fr t (c :: cs) tr s)
-      (evs ++ [.uncaught s₁.env.factory s₁.env.store (Sem.IRCmd.md c)
-        (raiseSummary (Program.unordered Γ).ctx c)]) (.returned s₁) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hcs, htl, hpost, hr⟩ := cfgRel_inBlock hc
+    (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? (Program.unordered Γ).ctx (tcon ty) = none)
+    (hth : blk.throws = none) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
+    CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s)
+      (evs ++ uncaughtEvents (Program.unordered Γ).ctx s₁.env.factory s₁.env.store c)
+      (.returned { s₁ with exn := none }) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
+    cfgRel_inBlock hc
+  obtain ⟨b, hb, rfl⟩ := lookup_frCfg.1 hl
+  rw [frCfg_handlerFor] at hh
+  obtain ⟨b', hl', -⟩ := lowered_lookup hok.rel.lower hb
   obtain ⟨s₀', evs₀, cs₀', s₁', evs', hrn, hev₀, he, hev, hs₁, hsv, hf₀⟩ :=
-    (cmd_sim hrun hwf hm hok hs hcs htl hpost hr h ih).2 v rfl
+    (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).2 v hx
   have hty' : semDynType (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
     rw [semDynType_lowered hrun, hf₀, ← hs.safe.1]; exact hty
   have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t (tcon ty) = none := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   refine ⟨_, evs₀ ++ _, .trans _ hrn
-    (step_one (StepCortex.cmd_uncaught_nothrows he hty' hh' (hok.rel.throws.trans hth))),
-    ?_, hs₁⟩
-  rw [raiseSummary_lowered hrun h, hs₁.rel.factory]
-  simpa [List.flatMap_append] using hev₀.append (hev.append
-    (uncaught_htrace hs₁.rel.offHeap (Sem.IRCmd.md c) (raiseSummary (Program.unordered Γ).ctx c)))
+    (step_one (StepCortex.cmd_uncaught_nothrows he (hs₁.rel.exn.trans hx) hty'
+      (lookup_frCfg.2 ⟨b', hl', rfl⟩)
+      (by rw [frCfg_handlerFor]; exact hh') (hok.rel.throws.trans hth))),
+    ?_, hs₁.setExn none, rfl⟩
+  rw [hs₁.rel.factory]
+  simpa using hev₀.append
+    (hev.append (uncaught_htrace hs₁.rel.offHeap (raiseSummary_lowered hrun h)))
 
 /-! ## Transfers -/
 
@@ -473,97 +521,45 @@ theorem nothrows_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
 lowered block, after commands that run back to the same state with true assumptions and
 assertions. -/
 theorem cfgRel_end {Γ Γ' : UnorderedProgram} {f : Fac} {refPars : List Core.Expression.Ident}
-    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' fr₁ : Fr} {t : Label}
-    {tr : DetTransferCmd Label Core.Expression} {s : CState} {c' : CConfig}
-    (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock fr₁ t [] tr s) c') :
-    fr₁ = fr ∧ TrOff Γ tr ∧ ∃ s' evp,
+    {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
+    {t : Label} {tr : DetTransferCmd Label Core.Expression} {s : CState} {c' : CConfig}
+    (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock cfg t [] tr s) c') :
+    cfg = fr.cfg (Program.unordered Γ).ctx ∧ TrOff Γ tr ∧ ∃ s' evp,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
-        c' evp (.inBlock fr' t [] tr s') ∧ HTrace [] (evp.flatMap CEvent.erase) ∧
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' := by
-  obtain ⟨rfl, htr, s', tl, post, rest, rest', rfl, hs, hcs, -, ⟨evp, hrp, hhp⟩, hr⟩ :=
+        c' evp (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t [] tr s') ∧
+      HTrace [] evp ∧
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none := by
+  obtain ⟨rfl, htr, s', tl, post, rest, rest', rfl, hs, hse, hcs, -, ⟨evp, hrp, hhp⟩, hr⟩ :=
     cfgRel_inBlock h
   obtain ⟨rfl, rfl⟩ := List.append_eq_nil_iff.mp hcs.symm
   obtain rfl := Rest.nil_inv hr
-  exact ⟨rfl, htr, s', evp, by simpa using hrp.steps fr' t [] tr, hhp, hs⟩
+  exact ⟨rfl, htr, s', evp, by simpa using hrp.steps (hs.rel.exn.trans hse) _ t [] tr, hhp, hs,
+    hse⟩
 
 /-- A conditional jump is simulated. -/
-theorem goto_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {fr : Fr}
-    {t lt lf : Label} {e : Expr} {md : MD} {s : CState} {b : Bool}
+theorem goto_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
+    {cfg : CFG Label IBlock} {t lt lf : Label} {e : Expr} {md : MD} {s : CState} {b : Bool}
     (hb : ceval (Program.unordered Γ).ctx s.env.factory s.env.store e =
       some (SemValue.ofBool s.env.factory.model.tcInterp b)) :
-    CfgGoal Γ Γ' f (.inBlock fr t [] (.condGoto e lt lf md) s) []
-      (.atBlock fr (if b then lt else lf) s) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, htr, s', evp, hrp, hhp, hs⟩ := cfgRel_end hc
+    CfgGoal Γ Γ' f (.inBlock cfg t [] (.condGoto e lt lf md) s) []
+      (.atBlock cfg (if b then lt else lf) s) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, htr, s', evp, hrp, hhp, hs, hse⟩ := cfgRel_end hc
   have hb' : ceval (Program.unordered Γ').ctx s'.env.factory s'.env.store e =
       some (SemValue.ofBool s'.env.factory.model.tcInterp b) := by
     rw [ceval_lowered hrun (htr e lt lf md rfl) hs.rel.offHeap, hs.rel.factory]; exact hb
-  have hst : StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx)
-      (.inBlock fr' t [] (.condGoto e lt lf md) s') [] (.atBlock fr' (if b then lt else lf) s') := by
-    cases b
-    · exact StepCortex.base (.goto_false hb')
-    · exact StepCortex.base (.goto_true hb')
-  refine ⟨.atBlock fr' (if b then lt else lf) s', evp,
-    by simpa using ReflTransTrace.trans _ hrp (step_one hst), by simpa using hhp, ?_⟩
-  exact ⟨rfl, rfl, rfl, hs⟩
-
-/-- The assertions of the postconditions `L` at factory `f` and store `σ`, their conditions
-erased in `Γ`. -/
-@[expose] def postEvents (Γ : UnorderedProgram) (f : Fac) (σ : Store) (L : List Postcondition) :
-    List CEvent :=
-  L.map fun post => .std (.assert
-    { factory := f, store := σ, label := post.label, expr := eraseExpr Γ post.cond,
-      metadata := post.md })
-
-/-- The postcondition assertions of related states are related. -/
-theorem posts_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {σ σ' : Store}
-    (hσ : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → x ≠ Core.CoreIdent.mkOld heapVar →
-      σ' x = σ x) :
-    ∀ L : List Postcondition, (∀ post ∈ L, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
-      ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar) →
-    HTrace ((postEvents (Program.unordered Γ).ctx f σ L).flatMap CEvent.erase)
-      ((postEvents (Program.unordered Γ').ctx f σ' L).flatMap CEvent.erase)
-  | [], _ => .nil
-  | post :: L, hL => by
-    obtain ⟨-, -, hee⟩ := ctx_erase hrun
-    have hv := eval_offOld (f := f) (e := post.cond) (fun x hx => by
-        obtain ⟨h1, h2⟩ := hL post (.head _) x hx
-        simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-        exact ⟨by simpa using h1, fun he => h2 (by cases x; simp_all [Core.CoreIdent.mkOld])⟩)
-      hσ (Program.unordered Γ).ctx
-    simp only [postEvents, List.map_cons, List.flatMap_cons, CEvent.erase, List.singleton_append,
-      hee] at ⊢
-    have ih := posts_htrace hrun (f := f) hσ L fun p hp => hL p (.tail _ hp)
-    simp only [postEvents, hee] at ih
-    exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ ih
+  refine ⟨.atBlock (fr'.cfg (Program.unordered Γ').ctx) (if b then lt else lf) s', evp,
+    by simpa using ReflTransTrace.trans _ hrp (step_one (stepGoto hb' (hs.rel.exn.trans hse))),
+    by simpa using hhp, ?_⟩
+  exact ⟨rfl, rfl, rfl, hs, hse⟩
 
 /-- A normal return is simulated. -/
-theorem finish_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {fr : Fr}
-    {t : Label} {md : MD} {s : CState} :
-    CfgGoal Γ Γ' f (.inBlock fr t [] (.finish md) s) (ensuresEvents (Program.unordered Γ).ctx fr s)
-      (.returned s) := by
-  intro refIns refPars ann fr₀ fr' hok c' hc
-  obtain ⟨rfl, -, s', evp, hrp, hhp, hs⟩ := cfgRel_end hc
-  refine ⟨.returned s', evp ++ _, .trans _ hrp (step_one (StepCortex.base .finish)), ?_, hs⟩
-  have hσ : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
-      x ≠ Core.CoreIdent.mkOld heapVar →
-      postStore fr'.old s'.env.store x = postStore fr.old s.env.store x := fun x hx hxo => by
-    simp only [postStore, hok.rel.old x hx hxo, hs.rel.offHeap x hx]
-  have h := posts_htrace hrun (f := s.env.factory) hσ (fr.ensures.filter (!·.free))
-    fun post hp => hok.rel.ensuresOff post (List.mem_filter.mp hp).1
-  rw [show ensuresEvents (Program.unordered Γ).ctx fr s = postEvents (Program.unordered Γ).ctx
-      s.env.factory (postStore fr.old s.env.store) (fr.ensures.filter (!·.free)) from rfl,
-    show ensuresEvents (Program.unordered Γ').ctx fr' s' = postEvents (Program.unordered Γ').ctx
-      s'.env.factory (postStore fr'.old s'.env.store) (fr'.ensures.filter (!·.free)) from rfl,
-    hok.rel.ensures, hs.rel.factory]
-  simpa [List.flatMap_append] using hhp.append h
-
-/-- The end of a run that returned normally is simulated. -/
-theorem close_goal {Γ Γ' : UnorderedProgram} {f : Fac} {s : CState} :
-    CfgGoal Γ Γ' f (.returned s) [] (.terminal s.env) := by
+theorem finish_goal {Γ Γ' : UnorderedProgram} {f : Fac} {cfg : CFG Label IBlock} {t : Label}
+    {md : MD} {s : CState} : CfgGoal Γ Γ' f (.inBlock cfg t [] (.finish md) s) [] (.returned s) := by
   intro refIns refPars ann fr fr' hok c' hc
-  cases c' <;> simp only [CfgRel] at hc
-  exact ⟨_, [], step_one StepCortex.close, .nil, hc.agree⟩
+  obtain ⟨rfl, -, s', evp, hrp, hhp, hs, hse⟩ := cfgRel_end hc
+  exact ⟨.returned s', evp ++ [], .trans _ hrp (step_one (stepFinish (hs.rel.exn.trans hse))),
+    by simpa using hhp, hs, hse⟩
 
 end -- public section
 

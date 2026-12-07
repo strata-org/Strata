@@ -27,6 +27,9 @@ simulated by the same call in the output, which runs the lowered body.
 ## Key results
 
 - `callNormal_sim`, `callRaised_sim`: the cases `CallProc.normal` and `CallProc.raised`.
+- `ensuresEvents_htrace_of`, `ensuresEvents_htrace`: the postcondition assertions of a normal
+  return, of a list of postconditions in the input and in the output, and of a procedure and of
+  its lowering, are related.
 -/
 
 namespace Cortex.HeapExplicit
@@ -113,7 +116,8 @@ theorem caller_after {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : 
         apiHolds f [("$h", hE), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))))
     (hEtyped : ∀ g ∈ Γ.globals, g.1 ∈ callGlobals (Program.unordered Γ).ctx p → ∀ v m,
       σE g.1 = some v → (eraseTy Γ g.2).toMonoType? = some m → IsOfTy f v m) :
-    SRel Γ f ann ts rv ⟨{ s.env with store := σ' }, hE⟩ ⟨{ s'.env with store := σ'' }, hE'⟩ := by
+    SRel Γ f ann ts rv ⟨{ s.env with store := σ' }, hE, s.exn⟩
+      ⟨{ s'.env with store := σ'' }, hE', s'.exn⟩ := by
   obtain ⟨hf, hss, -⟩ := hs.safe
   subst hf
   have hG : NamesOff (callGlobals (Program.unordered Γ).ctx p) := fun x hx => by
@@ -121,7 +125,7 @@ theorem caller_after {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : 
     exact run_globalsOff hrun _ (List.mem_map.mpr ⟨g, hg, rfl⟩)
   have hw := after_writes hrel hup hgb
   obtain ⟨gvals, hr, hu⟩ := hgb
-  refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, hEout, hEalloc⟩,
+  refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, hs.rel.exn, hEout, hEalloc⟩,
     ⟨rfl, ((hss.mono hgrow).updateStates hup houtsSafe).updateStates hu
       (hEsafe.readValues hr), hEcl⟩, hEty, fun y hy v hv => ?_, fun y v m hv hm => ?_,
     fun y hy => ?_⟩
@@ -190,12 +194,95 @@ theorem refRequires_hold {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
   exact eval_entryAllocated hm (by simp [bind]) (by simp [bind, hxh, hv]) hht
     (hrefs x.name hxr v hv) (hss x v hv)
 
+/-- The postconditions the pass adds to a procedure are free. -/
+theorem refEnsures_free (Γ : UnorderedProgram) (p : Procedure) :
+    (refEnsures Γ p).filter (!·.free) = [] := by
+  have h : ∀ (f : List Postcondition → String × Expr → Postcondition),
+      (∀ acc lc, (f acc lc).free = true) → ∀ (cs : List (String × Expr)) acc,
+      acc.filter (!·.free) = [] →
+      (cs.foldl (fun acc lc => acc ++ [f acc lc]) acc).filter (!·.free) = [] := by
+    intro f hf cs
+    induction cs with
+    | nil => exact fun _ h => h
+    | cons c cs ih => intro acc ha; exact ih _ (by simp [List.filter_append, ha, hf])
+  exact h _ (fun _ _ => rfl) _ [] rfl
+
+/-- The postcondition assertions of related states are related. -/
+theorem posts_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {σ σ' : Store}
+    (hσ : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → x ≠ Core.CoreIdent.mkOld heapVar →
+      σ' x = σ x) :
+    ∀ L : List Postcondition, (∀ post ∈ L, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+      ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar) →
+    HTrace (postEvents Event.assert (Program.unordered Γ).ctx f σ L)
+      (postEvents Event.assert (Program.unordered Γ').ctx f σ' L)
+  | [], _ => .nil
+  | post :: L, hL => by
+    obtain ⟨-, -, hee⟩ := ctx_erase hrun
+    have hv := eval_offOld (f := f) (e := post.cond) (fun x hx => by
+        obtain ⟨h1, h2⟩ := hL post (.head _) x hx
+        simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+        exact ⟨by simpa using h1, fun he => h2 (by cases x; simp_all [Core.CoreIdent.mkOld])⟩)
+      hσ (Program.unordered Γ).ctx
+    simp only [postEvents, List.map_cons, hee] at ⊢
+    have ih := posts_htrace hrun (f := f) hσ L fun p hp => hL p (.tail _ hp)
+    simp only [postEvents, hee] at ih
+    exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ ih
+
+/-- The postcondition assertions of a normal return of a procedure with the postconditions `ens`,
+the inputs `ins` and the outputs `outs`, in the input and in the output, are related, for
+inputs and postconditions that read no name with the prefix `$heap` nor `old $heap`, from entry
+stores that agree off the heap's names, at return states of the same factory whose stores agree
+off those names. -/
+theorem ensuresEvents_htrace_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {ens : List Postcondition} {ins outs : List Core.Expression.Ident} (hins : NamesOff ins)
+    (hens : ∀ post ∈ ens, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+      ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar)
+    {σ₀ σ₀' : Store} (hσ₀ : OffHeap σ₀ σ₀') {sE sE' : CState}
+    (hf : sE'.env.factory = sE.env.factory) (hσ : OffHeap sE.env.store sE'.env.store) :
+    HTrace (ensuresEvents (Program.unordered Γ).ctx ens ins outs σ₀ sE)
+      (ensuresEvents (Program.unordered Γ').ctx ens ins outs σ₀' sE') := by
+  have hst : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
+      x ≠ Core.CoreIdent.mkOld heapVar →
+      postStore (entryOld (Program.unordered Γ').ctx ins outs σ₀') sE'.env.store x =
+      postStore (entryOld (Program.unordered Γ).ctx ins outs σ₀) sE.env.store x :=
+    fun x hx hxo => by simp only [postStore, entryOld_agree hrun hins hσ₀ hx hxo, hσ x hx]
+  unfold ensuresEvents
+  rw [hf]
+  exact posts_htrace hrun (f := sE.env.factory) hst (ens.filter (!·.free))
+    fun post hpost x hx => hens post (List.mem_filter.mp hpost).1 x hx
+
+/-- The postcondition assertions of a normal return of a procedure of the input and of its
+lowering are related, from entry stores that agree off the heap's names, at return states of the
+same factory whose stores agree off those names. -/
+theorem ensuresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
+    (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {σ₀ σ₀' : Store} (hσ₀ : OffHeap σ₀ σ₀')
+    {sE sE' : CState} (hf : sE'.env.factory = sE.env.factory)
+    (hσ : OffHeap sE.env.store sE'.env.store) :
+    HTrace (ensuresEvents (Program.unordered Γ).ctx p.ensures (p.inputs.map Prod.fst)
+        (p.outputs.map Prod.fst) σ₀ sE)
+      (ensuresEvents (Program.unordered Γ').ctx p'.ensures (p'.inputs.map Prod.fst)
+        (p'.outputs.map Prod.fst) σ₀' sE') := by
+  have hens : p'.ensures.filter (!·.free) = p.ensures.filter (!·.free) := by
+    simp only [hl.ensures, List.filter_append]
+    split
+    · simp
+    · simp [refEnsures_free]
+  have he : ensuresEvents (Program.unordered Γ').ctx p'.ensures (p.inputs.map Prod.fst)
+      (p.outputs.map Prod.fst) σ₀' sE' = ensuresEvents (Program.unordered Γ').ctx p.ensures
+      (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀' sE' := by
+    simp only [ensuresEvents, hens]
+  rw [hl.inputs, hl.outputs, he]
+  exact ensuresEvents_htrace_of hrun (run_paramsOff hrun hp).1 (fun post hpost x hx => by
+      have h := (run_contractOff hrun hp).2 post hpost x hx
+      simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
+      exact ⟨by simpa using h.1, fun he => h.2 (by rw [he])⟩) hσ₀ hf hσ
+
 /-- A call of the input that runs its callee's body to a normal return is simulated by the
 same call in the output, given the simulation of the body (`BodyGoal`). -/
 theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {s : CState}
     {lhs : List Core.Expression.Ident} {n : ProcName} {args : List Expr} {md : MD}
-    {p : Procedure} {σ₀ : Store} {evs : List CEvent} {sE : CState} {outs : List SemValue}
+    {p : Procedure} {σ₀ : Store} {evs : Trace Core.Expression} {sE : CState} {outs : List SemValue}
     {σL σ' : Store} (hfp : (Program.unordered Γ).ctx.findProcedure? n = some p)
     (habs : p.isAbstract = false)
     (hcf : CallFrame (Program.unordered Γ).ctx s.env.factory s.env.store p args lhs σ₀)
@@ -204,12 +291,13 @@ theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store)
       lhs outs) (hup : UpdateStates s.env.store lhs outs σL)
     (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p σL sE.env.store σ')
-    (ih : BodyGoal Γ Γ' f p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩ evs (.returned sE)) :
-    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, sE.heap⟩ .normal
+    (ih : BodyGoal Γ Γ' f p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE)) :
+    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, sE.heap, s.exn⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory σ₀ ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
-          s.env.factory σ₀ ++ evs) := by
-  intro ann ts rv s' hs hts hlhs hargs hgr hga hty
+          s.env.factory σ₀ ++ evs ++ ensuresEvents (Program.unordered Γ).ctx p.ensures
+            (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀ sE) := by
+  intro ann ts rv s' hs hse hts hlhs hargs hgr hga hty
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨p', hfp', hl⟩ := lowered_proc hrun hfp
   obtain ⟨b, hb⟩ : ∃ b, p.body = some b := by
@@ -234,19 +322,21 @@ theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     hsE.rel.heap (LawfulHasVal.valueOfTy_isVal (P := Core.Expression) _ _ _ hsE.heapTy)
     hhL
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
-      ⟨{ s'.env with store := σ'' }, sE'.heap⟩ .normal
+      ⟨{ s'.env with store := σ'' }, sE'.heap, s'.exn⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bind σ₀ (ident heapVar) s.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')
-          s'.env.factory (bind σ₀ (ident heapVar) s.heap) ++ evs') := by
+          s'.env.factory (bind σ₀ (ident heapVar) s.heap) ++ evs' ++
+        ensuresEvents (Program.unordered Γ').ctx p'.ensures (p'.inputs.map Prod.fst)
+          (p'.outputs.map Prod.fst) (bind σ₀ (ident heapVar) s.heap) sE') := by
     refine .normal hfp' (hl.isAbstract.trans habs) hcf' hss' (hf' ▸ hrb') hnd ?_ ?_ hup' ?_
     · rw [hl.outputs, hf']; exact readValues_offHeap hrd hout hsE.rel.offHeap
     · rw [hf']; exact storedTys_offHeap hrel hlhs hs.rel.offHeap
     · rw [hf']; exact hgb'
-  refine ⟨_, _, hcall, ?_, ?_, fun _ h => nomatch h⟩
+  refine ⟨_, _, hcall, ?_, ?_, fun _ h => nomatch h.symm.trans hse⟩
   · have hoff : OffHeap σ₀ (bind σ₀ (ident heapVar) s.heap) := hentry.offHeap
-    simp only [List.flatMap_append]
-    refine HTrace.append (HTrace.append ?_ ?_) htr
+    refine HTrace.append (HTrace.append (HTrace.append ?_ ?_) htr)
+      (ensuresEvents_htrace hrun hp hl hoff hsE.rel.factory hsE.rel.offHeap)
     · rw [hf']
       exact requiresEvents_htrace hrun hp hl hoff fun _ =>
         refRequires_hold hrun hm hp hs.heapTy (callFrame_inputs hcf) (hentry.refs b hb) hss0
@@ -269,7 +359,7 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (hts : ∀ p ∈ ts, pfx.isPrefixOf p.1 ∧ ident p.1 ≠ ident heapVar)
     {xs : List Core.Expression.Ident} (hxs : NamesOff xs)
     (hgr : GlobalsRef Γ rv) (hga : GlobalsAnn Γ ann) {p : Procedure}
-    {σE σG σ' σ'' : Store} {vals : List SemValue} {hE hE' : SemValue}
+    {σE σG σ' σ'' : Store} {vals : List SemValue} {hE hE' : SemValue} {ex : Option SemValue}
     (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p s.env.store σE σG)
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) xs vals)
     (hup : UpdateStates σG xs vals σ')
@@ -285,7 +375,8 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         apiHolds f [("$h", hE), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))))
     (hEtyped : ∀ g ∈ Γ.globals, g.1 ∈ callGlobals (Program.unordered Γ).ctx p → ∀ v m,
       σE g.1 = some v → (eraseTy Γ g.2).toMonoType? = some m → IsOfTy f v m) :
-    SRel Γ f ann ts rv ⟨{ s.env with store := σ' }, hE⟩ ⟨{ s'.env with store := σ'' }, hE'⟩ := by
+    SRel Γ f ann ts rv ⟨{ s.env with store := σ' }, hE, ex⟩
+      ⟨{ s'.env with store := σ'' }, hE', ex⟩ := by
   obtain ⟨hf, hss, -⟩ := hs.safe
   subst hf
   have hG : NamesOff (callGlobals (Program.unordered Γ).ctx p) := fun x hx => by
@@ -311,7 +402,7 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       rcases hG' prev hp with ⟨w, hw, hwt⟩ | ⟨w, hw, hwt⟩
       · exact .inl ⟨w, hw, fun m h => hpv m (hwt m h)⟩
       · exact .inr ⟨w, hw, fun m h => hpv m (hwt m h)⟩
-  refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, hEout, hEalloc⟩,
+  refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, rfl, hEout, hEalloc⟩,
     ⟨rfl, ((hss.mono hgrow).updateStates hu (hEsafe.readValues hr)).updateStates hup hvalsSafe,
       hEcl⟩, hEty, fun y hy v hv => ?_, fun y v m hv hm => ?_, fun y hy => ?_⟩
   · obtain ⟨u, hu', hut⟩ := hs.rel.temps q hq
@@ -347,7 +438,7 @@ call in the output, given the simulation of the body (`BodyGoal`). -/
 theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {s : CState}
     {lhs : List Core.Expression.Ident} {n : ProcName} {args : List Expr} {md : MD}
-    {p : Procedure} {σ₀ : Store} {evs : List CEvent} {sE : CState} {v : SemValue}
+    {p : Procedure} {σ₀ : Store} {evs : Trace Core.Expression} {sE : CState} {v : SemValue}
     {σG : Store} {vals : List SemValue} {σ' : Store}
     (hfp : (Program.unordered Γ).ctx.findProcedure? n = some p)
     (habs : p.isAbstract = false)
@@ -358,12 +449,12 @@ theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
       ((inoutResults p lhs).map Prod.fst) vals)
     (hup : UpdateStates σG ((inoutResults p lhs).map Prod.fst) vals σ')
-    (ih : BodyGoal Γ Γ' f p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩ evs (.raised sE v)) :
-    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, sE.heap⟩ (.exn v)
+    (ih : BodyGoal Γ Γ' f p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v)) :
+    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, sE.heap, some v⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory σ₀ ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
           s.env.factory σ₀ ++ evs) := by
-  intro ann ts rv s' hs hts hlhs hargs hgr hga hty
+  intro ann ts rv s' hs _ hts hlhs hargs hgr hga hty
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨p', hfp', hl⟩ := lowered_proc hrun hfp
   obtain ⟨b, hb⟩ : ∃ b, p.body = some b := by
@@ -390,7 +481,7 @@ theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
   have hio : inoutResults p' lhs = inoutResults p lhs := by
     simp only [inoutResults, hl.inputs, hl.outputs]
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
-      ⟨{ s'.env with store := σ'' }, sE'.heap⟩ (.exn v)
+      ⟨{ s'.env with store := σ'' }, sE'.heap, some v⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bind σ₀ (ident heapVar) s.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')
@@ -403,7 +494,6 @@ theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     · rw [hio]; exact hup'
   refine ⟨_, _, hcall, ?_, ?_, fun w h => ?_⟩
   · have hoff : OffHeap σ₀ (bind σ₀ (ident heapVar) s.heap) := hentry.offHeap
-    simp only [List.flatMap_append]
     refine HTrace.append (HTrace.append ?_ ?_) htr
     · rw [hf']
       exact requiresEvents_htrace hrun hp hl hoff fun _ =>

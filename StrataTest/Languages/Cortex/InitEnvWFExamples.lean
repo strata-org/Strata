@@ -406,7 +406,7 @@ private def withBox : UnorderedProgram :=
       [{ name := "Box", extending := [], fields := [{ name := "v", ty := .forAll [] .int }] }] }
 
 /-- The frame of a run of `main`. -/
-private def mainFrame : Frame := ⟨mainBody, none, [], [], []⟩
+private def mainFrame : Frame := ⟨mainBody, none, [], []⟩
 
 /-- The heap the runs start from: every field of every reference holds 0. -/
 private def heap₀ : SemValue := ⟨carrier, .tcons "Heap" [], fun (_ : Option Int) => (0 : Int)⟩

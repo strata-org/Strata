@@ -2018,7 +2018,7 @@ private theorem R2.back {midh τ : Trace Expression} (h : R2 midh τ) (Ae Se res
 private theorem fetchStep {π : String → Option Procedure} {g : DetCFG} {t : String} {b : CBlock}
     {ρ : Imperative.Env Expression} (hlk : g.blocks.lookup t = some b) :
     CStep π (.atBlock g t ρ) [] (.inBlock g t b.cmds b.transfer ρ) :=
-  StepCFGStateE.fetch hlk
+  StepCFGGeneric.fetch hlk
 
 /-- Running a list of assertions emits their events. -/
 private theorem run_asserts {π : String → Option Procedure} {g' : DetCFG} {p : String}
@@ -2332,7 +2332,7 @@ private theorem simAt_fetch_start {π params g g' d ρ₀ blk} (H : SimHyps π p
     · intro _ h; cases h
     · show ReflTransTrace (CStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
       rw [hent]
-      exact .step _ _ _ _ _ (StepCFGStateE.fetch hlk) (.refl _)
+      exact .step _ _ _ _ _ (StepCFGGeneric.fetch hlk) (.refl _)
     · intro h' hh₁ hb'
       obtain rfl := (body_entry H hh₁ hb').symm
       exact absurd hh₁ (by simp [hh'])
@@ -2450,7 +2450,7 @@ private theorem simAt_fetch_arr {π params g g' d ρ₀ t mid w l blk f t' t₀ 
       · have hst := hstep' f
         rw [hft] at hst
         simpa using ht'.trans _ (.step _ _ _ _ _ hst
-          (.step _ _ _ _ _ (StepCFGStateE.fetch hlk) (.refl _)))
+          (.step _ _ _ _ _ (fetchStep hlk) (.refl _)))
       · intro h' hh' hb'
         have hne : t₀ ≠ h' := fun he => by rw [he] at hh₀; simp [hh₀] at hh'
         simpa using hother [] [] h' hh' hb' hne

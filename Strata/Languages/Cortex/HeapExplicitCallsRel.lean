@@ -27,7 +27,7 @@ input's checks (`PostOK`).
 
 - `ChkCmd`, `PredOff`: a check of a constraint, and the fact that the predicates of constrained
   types name no variable with the prefix `$heap`.
-- `FrameRel`, `bodyTemps`, `SRel`, `Rest`, `PostOK`, `CfgRel`.
+- `FrameRel`, `bodyTemps`, `SRel`, `Rest`, `PostOK`, `CfgRel`, `ProcRel`.
 -/
 
 namespace Cortex.HeapExplicit
@@ -199,19 +199,13 @@ theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t
 
 /-- The output's frame `fr'` runs the lowering of the body of the input's frame `fr`, with the
 reference inputs `refIns` and reference parameters `refPars`: it has the input's `throws`
-clause, postconditions that are not free and checks of a normal return, entry values that agree
-with the input's off the heap's names, and constrained variables that agree with the input's off
+clause and checks of a normal return, and constrained variables that agree with the input's off
 the heap's names. The input's body names no variable with the prefix `$heap`, and gives a
 variable of a reference type of the body (`bodyRefVars`) only a type that erases to `Ref`. -/
 structure FrameRel (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expression.Ident)
     (fr fr' : Fr) : Prop where
   lower : lowerBody Γ refIns refPars fr.body = .ok fr'.body
   throws : fr'.throws = fr.throws
-  ensures : fr'.ensures.filter (!·.free) = fr.ensures.filter (!·.free)
-  ensuresOff : ∀ post ∈ fr.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
-    ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar
-  old : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → x ≠ Core.CoreIdent.mkOld heapVar →
-    fr'.old x = fr.old x
   vars : VarsAgree fr'.vars fr.vars
   exits : fr'.exits = fr.exits
   exitsChk : ∀ c ∈ fr.exits, ChkCmd Γ (.cmd c)
@@ -246,7 +240,7 @@ structure SRel (Γ : UnorderedProgram) (f : Fac) (ann : Core.Expression.Ident �
 and assertions. -/
 @[expose] def PostOK (Γ' : UnorderedProgram) (post : List IRCmd) (s' : CState) : Prop :=
   ∃ evp, RunsNormally (Program.unordered Γ').ctx s' post s' evp ∧
-    HTrace [] (evp.flatMap CEvent.erase)
+    HTrace [] evp
 
 /-- The command `c` is a call or a virtual call. -/
 @[expose] def CallCmd (c : IRCmd) : Prop :=
@@ -275,7 +269,7 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
           setTo heapVar (mkFvar newVar) md].flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++
           rest')
   | call {c post post' rest rest'} : K c → CallCmd c → CmdOff Γ c → (∀ c ∈ post, ChkCmd Γ c) →
-      (∀ s s₁ o evs, EvalIRCmd (Program.unordered Γ).ctx s c s₁ o evs → post' = post) →
+      (∀ s s₁ evs, EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs → post' = post) →
       Rest Γ Γ' vars vars' ts rv K rest rest' →
       Rest Γ Γ' vars vars' ts rv K (c :: post ++ rest) (c :: post' ++ rest')
   | throw {e md rest rest'} : CmdOff Γ (.throw e md) → Rest Γ Γ' vars vars' ts rv K rest rest' →
@@ -289,25 +283,36 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
   ∀ e lt lf md, tr = .condGoto e lt lf md → ExprOffHeap (eraseExpr Γ e)
 
 /-- The input's configuration `c` is related to the output's `c'` in the running frame `fr` and
-its lowering `fr'`: the same block, related states (`SRel`), and in a block the remaining
-commands related (`Rest`), after checks of the input that the output runs too (`tl`) and before
-the output's commands `post` that follow them; the same exception; agreeing final stores. -/
+its lowering `fr'`: the CFGs of the frames (`Fr.cfg`), the same block, related states (`SRel`)
+whose input state records no exception but in a `raised` configuration, and in a block the
+remaining commands related (`Rest`), after checks of the input that the output runs too (`tl`)
+and before the output's commands `post` that follow them; the same exception. -/
 @[expose] def CfgRel (Γ Γ' : UnorderedProgram) (f : Fac) (refPars : List Core.Expression.Ident)
     (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : CConfig → CConfig → Prop
-  | .atBlock fr₁ t s, .atBlock fr₁' t' s' => fr₁ = fr ∧ fr₁' = fr' ∧ t' = t ∧
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s'
-  | .inBlock fr₁ t cs tr s, .inBlock fr₁' t' cs' tr' s' => fr₁ = fr ∧ fr₁' = fr' ∧ t' = t ∧
+  | .atBlock cfg t s, .atBlock cfg' t' s' => cfg = fr.cfg (Program.unordered Γ).ctx ∧
+      cfg' = fr'.cfg (Program.unordered Γ').ctx ∧ t' = t ∧
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none
+  | .inBlock cfg t cs tr s, .inBlock cfg' t' cs' tr' s' =>
+      cfg = fr.cfg (Program.unordered Γ).ctx ∧
+      cfg' = fr'.cfg (Program.unordered Γ').ctx ∧ t' = t ∧
       tr' = tr ∧ TrOff Γ tr ∧
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none ∧
       ∃ tl post rest rest', cs = tl ++ rest ∧ cs' = tl ++ post ++ rest' ∧
         (∀ c ∈ tl, ChkCmd Γ c) ∧ PostOK Γ' post s' ∧
         Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
           (· ∈ bodyCmds fr.body) rest rest'
   | .returned s, .returned s' =>
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s'
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none
   | .raised s v, .raised s' v' => v' = v ∧
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ SafeRef f s.heap v
-  | .terminal ρ, .terminal ρ' => Imperative.Specification.Transform.EnvStoreAgree ρ ρ'
+  | _, _ => False
+
+/-- The input's procedure configuration `c` is related to the output's `c'`: running bodies in
+related configurations (`CfgRel`), or ended procedures with agreeing final stores. -/
+@[expose] def ProcRel (Γ Γ' : UnorderedProgram) (f : Fac) (refPars : List Core.Expression.Ident)
+    (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : ProcConfig → ProcConfig → Prop
+  | .running _ _ _ _ c, .running _ _ _ _ c' => CfgRel Γ Γ' f refPars ann fr fr' c c'
+  | .done ρ, .done ρ' => Imperative.Specification.Transform.EnvStoreAgree ρ ρ'
   | _, _ => False
 
 end -- public section

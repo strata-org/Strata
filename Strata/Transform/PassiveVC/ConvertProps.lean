@@ -489,23 +489,24 @@ private theorem liftInv_step {x y : CFGConfig String Command Expression}
     (hs : StepCFGE Expression (EvalCommandE π) x ev y) :
     LiftInv (PCtx.ofSplit p' inline sameDef dbu nm) g F σ0 y (t ++ ev) := by
   cases hs with
-  | @fetch fr l s b0 hl =>
+  | @fetch fr l f m b0 hl =>
     obtain ⟨rfl, hF, πq, trq, pts, hp, hA⟩ := hI
     obtain ⟨l₁, l₂, hsplit, -⟩ := List.lookup_eq_some_iff.1 hl
     obtain ⟨b, hQ⟩ := qTo_of_mem hconv hnd inline sameDef dbu nm
       (hsplit ▸ List.mem_append_right _ (List.mem_cons_self ..) : (l, b0) ∈ fr.blocks)
-    exact ⟨rfl, hF, πq, s.store, t, trq, pts, b0, b, [], b.cmds, [], _, rfl, hp, hA, hQ, rfl,
+    exact ⟨rfl, hF, πq, m, t, trq, pts, b0, b, [], b.cmds, [], _, rfl, hp, hA, hQ, rfl,
       rfl, hQ.2.2.1, .nil⟩
   | step_cmd hc =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     obtain ⟨c', post', rfl, rfl, hcs'⟩ := cmdExtsToCmds_cons hcs
     have hc' := evalCommandE_cmd hc rfl
+    dsimp only at hF
     rw [hF] at hc'
     obtain ⟨pts', hr'⟩ := hr.snoc hc'
     exact ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre ++ [c'], post', _, pts',
       List.append_assoc .., hp, hA, hQ, htf, by simp [hcm], hcs', hr'⟩
-  | @goto_true fr l cnd lt lf md s he =>
+  | @goto_true fr l cnd lt lf md f m he =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     cases hcs
@@ -513,8 +514,10 @@ private theorem liftInv_step {x y : CFGConfig String Command Expression}
     subst hcm
     obtain ⟨hbr, -⟩ := hQ.2.2.2.2 cnd lt lf md htf.symm
     obtain ⟨π', pts', extra, hx, hp'⟩ := hp.brTo hQ.2.1 hr hbr
+    dsimp only at hF
+    unfold CFGBranchCond at he
     exact ⟨rfl, hF, π', _, pts', hp', assumeExt_brTo hA hx (hF ▸ he)⟩
-  | @goto_false fr l cnd lt lf md s he =>
+  | @goto_false fr l cnd lt lf md f m he =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     cases hcs
@@ -522,9 +525,11 @@ private theorem liftInv_step {x y : CFGConfig String Command Expression}
     subst hcm
     obtain ⟨-, hbr⟩ := hQ.2.2.2.2 cnd lt lf md htf.symm
     obtain ⟨π', pts', extra, hx, hp'⟩ := hp.brTo hQ.2.1 hr hbr
+    dsimp only at hF
+    unfold CFGBranchCond at he
     exact ⟨rfl, hF, π', _, pts', hp', assumeExt_brTo hA hx
-      ((hB s.store cnd).2.1 (hF ▸ he))⟩
-  | @finish fr l md s =>
+      ((hB m cnd).2.1 (hF ▸ he))⟩
+  | @finish fr l md f m =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     cases hcs

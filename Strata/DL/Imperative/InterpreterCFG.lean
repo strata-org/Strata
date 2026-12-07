@@ -20,9 +20,9 @@ nondeterminism via `InterpEffects.choose`) — so this module supplies only the
 `ReplayM` and `EvalM` instances both run CFG programs unchanged.
 
 Correspondence to `StepCFGE` (`CFGSemantics.lean`):
-* `.atBlock` fetch  ↔ `StepCFGStateE.fetch` (`List.lookup t cfg.blocks`).
-* `.inBlock (c::cs)` ↔ `StepCFGStateE.step_cmd` (one command via `stepCmd`).
-* `.inBlock []` transfer ↔ `StepCFGStateE.goto_true`/`goto_false`/`finish`.
+* `.atBlock` fetch  ↔ `StepCFGGeneric.fetch` (`List.lookup t cfg.blocks`).
+* `.inBlock (c::cs)` ↔ `StepCFGGeneric.step_cmd` (one command via `stepCmd`).
+* `.inBlock []` transfer ↔ `StepCFGGeneric.goto_true`/`goto_false`/`finish`.
 
 As in the structured monad-generic engine (`runInterp`), condition evaluation is
 bounded: `StepCFGE` evaluates a `condGoto` guard with the unbounded `P.eval`; here the

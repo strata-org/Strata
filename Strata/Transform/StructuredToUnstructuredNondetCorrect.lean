@@ -194,7 +194,7 @@ private theorem iteSimWith [HasFvar P] [HasFvars P] [HasBoolOps P]
     anonymousBlockSim
       (targetStart :=
         .inBlock cfg current [] (.condGoto condition' thenLabel elseLabel .empty) target)
-      (.step _ [] _ [] _ (StepCFGStateE.goto_true
+      (.step _ [] _ [] _ (StepCFGGeneric.goto_true
       (by have h := htransfer _ hguard; rw [← hfactory] at h; exact h)) (.refl _))
       thenSim thenProject
   have elseBlock (hguard : P.eval source.factory source.store condition = some
@@ -202,7 +202,7 @@ private theorem iteSimWith [HasFvar P] [HasFvars P] [HasBoolOps P]
     anonymousBlockSim
       (targetStart :=
         .inBlock cfg current [] (.condGoto condition' thenLabel elseLabel .empty) target)
-      (.step _ [] _ [] _ (StepCFGStateE.goto_false
+      (.step _ [] _ [] _ (StepCFGGeneric.goto_false
       (by have h := htransfer _ hguard; rw [← hfactory] at h; exact h)) (.refl _))
       elseSim elseProject
   refine ⟨?_, ?_, ?_⟩
@@ -1104,8 +1104,8 @@ private theorem nstmtsTraceIteNondet (hvar : ∀ f : P.Factory, WellFormedSemant
     · exact (HasBool.boolIsValOfTy _).1
   have hpre : ∀ b, StepCFGStarE P (EvalCmdE P) (.atBlock cfg entry target) []
       (.inBlock cfg entry accum.reverse tr (t1 b)) := fun b =>
-    .step _ [] _ [] _ (StepCFGStateE.fetch (b := ⟨_, tr, _⟩) hlookup)
-      (.step _ [] _ [] _ (StepCFGStateE.step_cmd (EvalCmdE.eval_init_unconstrained
+    .step _ [] _ [] _ (StepCFGGeneric.fetch hlookup)
+      (.step _ [] _ [] _ (StepCFGGeneric.step_cmd (EvalCmdE.eval_init_unconstrained
         (InitState.init hxtarget (by simp) fun y hne => by simp [Ne.symm hne]) (hvb b)
         (hvar _))) (.refl _))
   let exitT := fun label env => CFGConfig.atBlock cfg (exitDest continuation exitConts label) env

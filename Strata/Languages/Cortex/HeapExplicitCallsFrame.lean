@@ -238,8 +238,8 @@ theorem Rest.checks {Γ Γ' : UnorderedProgram} {vars vars' : List (String × St
 
 /-- A call that runs has a callee. -/
 theorem evalCall_found {Γ : UnorderedProgram} {s s₁ : CState} {lhs : List Core.Expression.Ident}
-    {q : ProcName} {args : List Expr} {md : MD} {o : COutcome} {evs : List CEvent}
-    (h : EvalIRCmd Γ s (.call lhs q args md) s₁ o evs) : ∃ p, Γ.findProcedure? q = some p := by
+    {q : ProcName} {args : List Expr} {md : MD} {evs : Trace Core.Expression}
+    (h : EvalIRCmd Γ s (.call lhs q args md) s₁ evs) : ∃ p, Γ.findProcedure? q = some p := by
   cases h with
   | call h => cases h <;> exact ⟨_, ‹_›⟩
 
@@ -280,7 +280,7 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPostChecks_chk hp hl c₀ hc₀
-      · intro s s₁ o evs he
+      · intro s s₁ evs he
         obtain ⟨p, hfp⟩ := evalCall_found he
         have hq : q ≠ heapNewName := fun hq => run_no_heapNew hrun p
           (List.mem_of_find?_eq_some hfp) (by
@@ -297,7 +297,7 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
         callPreChecks_lowered hrun, List.append_assoc, List.cons_append,
         callPostChecks_lowered hrun (implName_ne_heapNew o m) hv hl]
       refine Rest.checks (.call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff ?_
-        (fun _ _ _ _ _ => rfl) ih) _ ?_
+        (fun _ _ _ _ => rfl) ih) _ ?_
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPostChecks_chk hp hl c₀ hc₀

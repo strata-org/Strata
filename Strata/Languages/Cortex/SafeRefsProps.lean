@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.LangDef
 import Strata.Languages.Cortex.HeapProps
+import Strata.Languages.Cortex.SemanticsProps
 import Strata.Languages.Core.InstExprTyping
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
@@ -38,7 +39,7 @@ the proof moves between such terms by evaluating API operations argument by argu
 
 ## Key results
 
-- `cortex_reachable_safe`: every reachable configuration is safe (`CConfig.Safe`).
+- `cortex_reachable_safe`: every reachable configuration is safe (`ProcConfig.Safe`).
 - `eval_safe`: in a model whose destructors project (`DataModel`), an expression that passes
   `exprSafeOps` evaluates, from a store of safe values none of which is a function, to a safe
   value, so the premises of the relation's writes cut no such evaluation.
@@ -55,7 +56,8 @@ the proof moves between such terms by evaluating API operations argument by argu
 ## Key definitions
 
 - `AllocGrows`: a heap keeps the references allocated in another.
-- `CState.Safe`, `CConfig.Safe`: the invariant of states and configurations.
+- `CState.Safe`, `CConfig.Safe`, `ProcConfig.Safe`: the invariant of states and
+  configurations.
 -/
 
 namespace Cortex.Sem
@@ -775,27 +777,34 @@ heap. -/
   s.env.factory = f ∧ StoreSafe f s.heap s.env.store ∧ HeapClosed Γ f s.heap
 
 /-- The state of the configuration `c` is safe (`CState.Safe`), and so is the exception of a
-`raised` configuration. A `terminal` configuration has no heap. -/
+`raised` configuration. -/
 @[expose] def CConfig.Safe (Γ : UnorderedProgram) (f : Fac) : CConfig → Prop
   | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s => s.Safe Γ f
   | .raised s v => s.Safe Γ f ∧ SafeRef f s.heap v
-  | .terminal _ => True
 
-/-- The heap of a configuration; a `terminal` configuration has none. -/
-private def CConfig.heap? : CConfig → Option SemValue
-  | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s | .raised s _ => some s.heap
-  | .terminal _ => none
+/-- The body configuration of a running procedure is safe (`CConfig.Safe`); the environment
+of a procedure that returned has the factory `f` and a store of safe references in a closed
+heap. -/
+@[expose] def ProcConfig.Safe (Γ : UnorderedProgram) (f : Fac) : ProcConfig → Prop
+  | .running _ _ _ _ c => c.Safe Γ f
+  | .done ρ => ρ.factory = f ∧ ∃ h, StoreSafe f h ρ.store ∧ HeapClosed Γ f h
 
-/-- The heap of `c'` keeps the references allocated in the heap of `c`, and `c'` has no heap
-when `c` has none. -/
+/-- The heap of a configuration. -/
+private def CConfig.heap : CConfig → SemValue
+  | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s | .raised s _ => s.heap
+
+/-- The heap of `c'` keeps the references allocated in the heap of `c`. -/
 private def CConfig.Grows (f : Fac) (c c' : CConfig) : Prop :=
-  (∀ h, c.heap? = some h → ∀ h', c'.heap? = some h' → AllocGrows f h h') ∧
-    (c.heap? = none → c'.heap? = none)
+  AllocGrows f c.heap c'.heap
 
-/-- The exception of an outcome, if any, is a safe reference in `h`. -/
-private def OutSafe (f : Fac) (h : SemValue) : COutcome → Prop
-  | .normal => True
-  | .exn v => SafeRef f h v
+/-- The exception recorded in a state, if any, is a safe reference in `h`. -/
+private def OutSafe (f : Fac) (h : SemValue) : Option SemValue → Prop
+  | none => True
+  | some v => SafeRef f h v
+
+/-- No exception is a safe exception. -/
+private theorem OutSafe.of_none {h : SemValue} {o : Option SemValue} (hn : o = none) :
+    OutSafe f h o := hn ▸ trivial
 
 /-- The result of a body run from a state whose heap is `h₀` is safe and keeps the references
 allocated in `h₀`. -/
@@ -810,126 +819,132 @@ private theorem AllocGrows.refl {h : SemValue} : AllocGrows f h h := fun _ _ ha 
 private theorem AllocGrows.trans {h h' h'' : SemValue} (g : AllocGrows f h h')
     (g' : AllocGrows f h' h'') : AllocGrows f h h'' := fun o ho ha => g' o ho (g o ho ha)
 
-/-- Two configurations with heaps, the second keeping the references allocated in the first. -/
+/-- Two configurations, the heap of the second keeping the references allocated in the heap of
+the first. -/
 private theorem CConfig.Grows.of {c c' : CConfig} {h h' : SemValue} (g : AllocGrows f h h')
-    (hc : c.heap? = some h) (hc' : c'.heap? = some h') : CConfig.Grows f c c' :=
-  ⟨fun _ h1 _ h2 => Option.some.inj (hc.symm.trans h1) ▸ Option.some.inj (hc'.symm.trans h2) ▸ g,
-    fun hn => nomatch hc.symm.trans hn⟩
+    (hc : c.heap = h) (hc' : c'.heap = h') : CConfig.Grows f c c' := by
+  subst hc hc'; exact g
 
 /-- A configuration keeps its own allocated references. -/
-private theorem CConfig.Grows.refl {c : CConfig} : CConfig.Grows f c c :=
-  ⟨fun _ h1 _ h2 => Option.some.inj (h1.symm.trans h2) ▸ AllocGrows.refl, id⟩
+private theorem CConfig.Grows.refl {c : CConfig} : CConfig.Grows f c c := AllocGrows.refl
 
 /-- Keeping the allocated references composes along configurations. -/
 private theorem CConfig.Grows.trans {c c₁ c' : CConfig} (g : CConfig.Grows f c c₁)
-    (g' : CConfig.Grows f c₁ c') : CConfig.Grows f c c' := by
-  refine ⟨fun h hc h' hc' => ?_, fun hn => g'.2 (g.2 hn)⟩
-  cases h₁ : c₁.heap? with
-  | none => exact nomatch hc'.symm.trans (g'.2 h₁)
-  | some h₁' => exact (g.1 h hc h₁' h₁).trans (g'.1 h₁' h₁ h' hc')
+    (g' : CConfig.Grows f c₁ c') : CConfig.Grows f c c' :=
+  AllocGrows.trans g g'
 
 /-- Every configuration a run of the relation reaches from a safe configuration is safe, and
 its heap keeps the references allocated in the heap of the start: by induction over the
 mutually inductive command, call and body relations, each command keeps the state safe and the
-allocated references. -/
+allocated references, from a configuration that records no exception (`CConfig.NoExn`), which
+every configuration it reaches records neither (`ReflTransTrace.noExn_of_stepCortex`). -/
 private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (h : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c evs c') :
-    c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c' := by
-  refine EvalIRCmd.rec_1
-    (motive_1 := fun s _ s' o _ _ => s.Safe Γ f →
-      s'.Safe Γ f ∧ AllocGrows f s.heap s'.heap ∧ OutSafe f s'.heap o)
-    (motive_2 := fun s _ _ _ _ s' o _ _ => s.Safe Γ f →
-      s'.Safe Γ f ∧ AllocGrows f s.heap s'.heap ∧ OutSafe f s'.heap o)
-    (motive_3 := fun _ s₀ _ r _ => s₀.Safe Γ f → ResultSafe Γ f s₀.heap r)
-    (motive_4 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    (motive_5 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    (motive_6 := fun c _ c' _ => c.Safe Γ f → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
-  · rintro s c s' evs hev hw ⟨hf, hs, hc⟩
+    c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ c'.NoExn ∧ CConfig.Grows f c c' := by
+  intro hs hn
+  refine (fun ⟨hs', hg⟩ => ⟨hs', ReflTransTrace.noExn_of_stepCortex h hn, hg⟩) (EvalIRCmd.rec_1
+    (motive_1 := fun s _ s' _ _ => s.Safe Γ f → s.exn = none →
+      s'.Safe Γ f ∧ AllocGrows f s.heap s'.heap ∧ OutSafe f s'.heap s'.exn)
+    (motive_2 := fun s _ _ _ _ s' _ _ => s.Safe Γ f → s.exn = none →
+      s'.Safe Γ f ∧ AllocGrows f s.heap s'.heap ∧ OutSafe f s'.heap s'.exn)
+    (motive_3 := fun _ s₀ _ r _ => s₀.Safe Γ f → s₀.exn = none → ResultSafe Γ f s₀.heap r)
+    (motive_4 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
+    (motive_5 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
+    (motive_6 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h hs hn)
+  · rintro s c s' evs hev hw ⟨hf, hs, hc⟩ hn
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
-    refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, trivial⟩
+    refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, .of_none hn⟩
     by_cases hold : s.env.store x = some v
     · exact hs x v hold
     · exact hf ▸ hw x v hx hold
-  · rintro s x ty md cd v h' σ' - hn - hu ⟨rfl, hs, hc⟩
+  · rintro s x ty md cd v h' σ' - hn - hu ⟨rfl, hs, hc⟩ hne
     have hg := allocGrows_newObj hm hn
     exact ⟨⟨rfl,
       (hs.mono hg).updateState hu (safeRef_of_ref (allocated_typed hn.2.1).2 (.inr hn.2.1)),
       fun r d hd o w ho hr => (hc r d hd o w ho (read_newObj hm hn hd ho hr)).mono hg⟩, hg,
-      trivial⟩
-  · rintro s x obj r md v d w σ' - ha hd hr - hu ⟨rfl, hs, hc⟩
+      .of_none hne⟩
+  · rintro s x obj r md v d w σ' - ha hd hr - hu ⟨rfl, hs, hc⟩ hne
     exact ⟨⟨rfl, hs.updateState hu (hc r d hd v w (allocated_typed ha).2 hr), hc⟩,
-      AllocGrows.refl, trivial⟩
-  · rintro s obj r rhs md v w d h' - ha - hsw hd hw hwr ⟨rfl, hs, hc⟩
+      AllocGrows.refl, .of_none hne⟩
+  · rintro s obj r rhs md v w d h' - ha - hsw hd hw hwr ⟨rfl, hs, hc⟩ hne
     obtain ⟨hh, hv⟩ := allocated_typed ha
     have hg := allocGrows_write hm hd hh hv hw hwr
-    exact ⟨⟨rfl, hs.mono hg, heapClosed_write hm hd hh hv hw hwr hsw hc⟩, hg, trivial⟩
-  · rintro s x obj ty md v t mty σ' - - - - hu ⟨rfl, hs, hc⟩
-    exact ⟨⟨rfl, hs.updateState hu (safeRef_ofBool _), hc⟩, AllocGrows.refl, trivial⟩
-  · rintro s e md v - hv ⟨rfl, hs, hc⟩
+    exact ⟨⟨rfl, hs.mono hg, heapClosed_write hm hd hh hv hw hwr hsw hc⟩, hg, .of_none hne⟩
+  · rintro s x obj ty md v t mty σ' - - - - hu ⟨rfl, hs, hc⟩ hne
+    exact ⟨⟨rfl, hs.updateState hu (safeRef_ofBool _), hc⟩, AllocGrows.refl, .of_none hne⟩
+  · rintro s e md v - hv ⟨rfl, hs, hc⟩ -
     exact ⟨⟨rfl, hs, hc⟩, AllocGrows.refl, hv⟩
   · exact fun _ ih => ih
   · exact fun _ _ _ ih => ih
   · rintro s lhs n args md p σ₀ evs sE outs σL σ' - - - hσ₀ - - hrd - hup hgb ih ⟨rfl, hs, hc⟩
-    obtain ⟨⟨-, hsE, hcE⟩, hg⟩ := ih ⟨rfl, hσ₀, hc⟩
+      hne
+    obtain ⟨⟨-, hsE, hcE⟩, hg⟩ := ih ⟨rfl, hσ₀, hc⟩ rfl
     exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hsE.readValues hrd)).globalsBack hsE hgb, hcE⟩,
-      hg, trivial⟩
-  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - - hσ₀ - - hgb hrd - hup ih ⟨rfl, hs, hc⟩
-    obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀, hc⟩
+      hg, .of_none hne⟩
+  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - - hσ₀ - - hgb hrd - hup ih ⟨rfl, hs, hc⟩ -
+    obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀, hc⟩ rfl
     exact ⟨⟨rfl, ((hs.mono hg).globalsBack hsE hgb).updateStates hup (hsE.readValues hrd), hcE⟩,
       hg, hv⟩
   · rintro s lhs n args md p σ₀ σ₁ outs σL σ' h' - - - - - - - hg hs₁ hcl - hrd - hup hgb
-      ⟨rfl, hs, -⟩
+      ⟨rfl, hs, -⟩ hne
     exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hs₁.readValues hrd)).globalsBack hs₁ hgb, hcl⟩,
-      hg, trivial⟩
-  · rintro p b s₀ evs sE - - ih hs
-    obtain ⟨hsE, hg⟩ := ih hs
-    exact ⟨hsE, hg.1 _ rfl _ rfl⟩
-  · rintro p b s₀ evs sE v - - ih hs
-    obtain ⟨⟨hsE, hv⟩, hg⟩ := ih hs
-    exact ⟨hsE, hv, hg.1 _ rfl _ rfl⟩
-  · exact fun _ hc => ⟨hc, .refl⟩
-  · intro _ _ _ _ _ _ _ ih ih' hc
-    obtain ⟨hc₁, g⟩ := ih hc
-    obtain ⟨hc', g'⟩ := ih' hc₁
+      hg, .of_none hne⟩
+  · rintro p b s₀ evs sE - - ih hs hne
+    obtain ⟨hsE, hg⟩ := ih hs hne
+    exact ⟨hsE, hg⟩
+  · rintro p b s₀ evs sE v - - ih hs hne
+    obtain ⟨⟨hsE, hv⟩, hg⟩ := ih hs hne
+    exact ⟨hsE, hv, hg⟩
+  · exact fun _ hc _ => ⟨hc, .refl⟩
+  · intro _ _ _ _ _ hst _ ih ih' hc hn
+    obtain ⟨hc₁, g⟩ := ih hc hn
+    obtain ⟨hc', g'⟩ := ih' hc₁ hst.noExn
     exact ⟨hc', g.trans g'⟩
   · exact fun _ ih => ih
-  · intro _ _ _ _ _ _ _ _ _ _ h _ _ _ ih hs
-    obtain ⟨⟨hf, hs', hc'⟩, hg, hv⟩ := ih hs
+  · intro _ _ _ _ _ _ _ _ _ _ h _ _ hx _ _ _ ih hs hn
+    obtain ⟨⟨hf, hs', hc'⟩, hg, hv⟩ := ih hs hn
+    rw [hx] at hv
     exact ⟨⟨hf, hs'.update hv, hc'⟩, .of hg rfl rfl⟩
-  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hs
-    obtain ⟨hs', hg, hv⟩ := ih hs
+  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ hx _ _ _ _ ih hs hn
+    obtain ⟨hs', hg, hv⟩ := ih hs hn
+    rw [hx] at hv
     exact ⟨⟨hs', hv⟩, .of hg rfl rfl⟩
-  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hs
-    obtain ⟨hs', hg, -⟩ := ih hs
+  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hs hn
+    obtain ⟨hs', hg, -⟩ := ih hs hn
     exact ⟨hs', .of hg rfl rfl⟩
-  · exact fun _ => ⟨trivial, fun _ _ _ h => (nomatch h), fun h => (nomatch h)⟩
-  · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
-  · intro _ _ _ _ _ _ _ _ _ ih hs
-    obtain ⟨hs', hg, -⟩ := ih hs
+  · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
+  · intro _ _ _ _ _ _ _ _ _ _ ih hs _
+    obtain ⟨hs', hg, -⟩ := ih hs rfl
     exact ⟨hs', .of hg rfl rfl⟩
-  · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
-  · exact fun _ hs => ⟨hs, .of .refl rfl rfl⟩
-  · exact fun hs => ⟨hs, .of .refl rfl rfl⟩
+  · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
+  · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
+  · exact fun hs _ => ⟨hs, .of .refl rfl rfl⟩
 
 /-- **Every reference is `Null` or allocated.** In every configuration that a Cortex run
 reaches from an initial environment satisfying `CortexInitEnvWF` in which it starts with safe
 references (`SafeStart`), the state has the run's factory, its store holds only references
 that are `Null` or allocated in its heap (`StoreSafe`), its heap is closed (`HeapClosed`), and
-the exception of a `raised` configuration is such a reference. -/
+the exception of a `raised` configuration is such a reference; after a normal return of the
+entry's body, the final store holds only such references in a closed heap. -/
 theorem cortex_reachable_safe {prog : Program} {params : Core.Logic.InitEnvWFParams}
-    {st : Frame} {ρ : Imperative.Env Core.Expression}
-    (hwf : CortexInitEnvWF prog.ctx params st ρ) (hs : SafeStart prog st ρ)
-    {τ : List CEvent} {c : CConfig}
+    {st : Entry} {ρ : Imperative.Env Core.Expression}
+    (hwf : CortexInitEnvWF prog.ctx params st.frame ρ) (hs : SafeStart prog st.frame ρ)
+    {τ : Trace Core.Expression} {c : ProcConfig}
     (h : (EventLang.cortex prog).traceStar ((EventLang.cortex prog).stmtCfg st ρ) τ c) :
     c.Safe prog.ctx ρ.factory := by
-  refine (trace_safe hwf.heapApi h ⟨rfl, fun x v hx => ?_, hs.heapClosed⟩).1
-  by_cases hxe : x = entryHeapVar
-  · subst hxe
-    have hv : entryHeap ρ.factory ρ.store = v := by
-      simp only [entryHeap, show ρ.store entryHeapVar = some v from hx, Option.getD_some]
-    exact safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
-  · exact hs.storeSafe x v hxe hx
+  have hs₀ : (st.frame.entryCfg prog.ctx ρ).Safe prog.ctx ρ.factory := by
+    refine ⟨rfl, fun x v hx => ?_, hs.heapClosed⟩
+    by_cases hxe : x = entryHeapVar
+    · subst hxe
+      have hv : entryHeap ρ.factory ρ.store = v := by
+        simp only [entryHeap, show ρ.store entryHeapVar = some v from hx, Option.getD_some]
+      exact safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
+    · exact hs.storeSafe x v hxe hx
+  rcases StepProc.run_cases h with ⟨c', rfl, h'⟩ | ⟨s, _, rfl, h', -⟩
+  · exact (trace_safe hwf.heapApi h' hs₀ rfl).1
+  · obtain ⟨hf, hss, hcl⟩ := (trace_safe hwf.heapApi h' hs₀ rfl).1
+    exact ⟨hf, s.heap, hss, hcl⟩
 
 end Invariant
 

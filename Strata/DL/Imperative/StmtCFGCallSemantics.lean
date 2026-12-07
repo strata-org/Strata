@@ -356,19 +356,15 @@ namespace Calls
 end Calls
 
 /-- One CFG step over the state `Env P × G`, an environment and a global value, for a command
-    relation `EvalCmd` that relates the global value before and after a command: `StepCFGStateE`
-    with the CFG as the frame. A command updates the store and the global value; fetching a block,
-    a jump and `finish` keep both. At `G := Unit` it is `StepCFGE` up to the pairing. -/
+    relation `EvalCmd` that relates the global value before and after a command: `StepCFGGeneric`
+    at the configurations `CFGConfig.toGenericG`. A command updates the store and the global value;
+    fetching a block, a jump and `finish` keep both. At `G := Unit` it is `StepCFGE` up to the
+    pairing. -/
 abbrev StepCFGGE {l CmdT : Type} {G : Type} {EventT : Type _} [BEq l] (P : PureExpr) [HasBool P]
     (EvalCmd : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → List EventT → Prop) :
     CFGConfig l CmdT P × G → List EventT → CFGConfig l CmdT P × G → Prop :=
-  StepCFGStateE P (fun g => g) (fun _ b => b.cmds) (fun s : Env P × G => s.1.factory)
-    (fun s c => P.eval s.1.factory s.1.store c)
-    (fun s c (r : SemanticStore P × G) evs => EvalCmd s.1.factory s.1.store s.2 c r.1 r.2 evs)
-    (fun s (r : SemanticStore P × G) => ({ s.1 with store := r.1 }, r.2))
-    (fun g t s => (CFGConfig.atBlock g t s.1, s.2))
-    (fun g t cs tr s => (CFGConfig.inBlock g t cs tr s.1, s.2))
-    (fun _ _ => []) (fun _ s => (CFGConfig.terminal s.1, s.2))
+  StepCFGGeneric CFGConfig.toGenericG CFGBranchCondG
+    (fun f m c m' evs => EvalCmd f m.1 m.2 c m'.1 m'.2 evs)
 
 section ViewSemantics
 
@@ -399,15 +395,9 @@ inductive BigStepViewE [HasBoolOps P] [HasFvar P] [HasFvars P] {CmdT : Type} {G 
       ----
       BigStepViewE S π (.structured ss opq) ρ γ ρ'.store γ' emitted
   | cfg :
-      ReflTransTrace (StepCFGStateE P (fun g => g) (fun _ b => b.cmds)
-          (fun s : Env P × G => s.1.factory)
-          (fun s c => P.eval s.1.factory s.1.store c)
-          (fun s c (r : SemanticStore P × G) evs =>
-            EvalCmdViewE S π s.1.factory s.1.store s.2 c r.1 r.2 evs)
-          (fun s (r : SemanticStore P × G) => ({ s.1 with store := r.1 }, r.2))
-          (fun g t s => (CFGConfig.atBlock g t s.1, s.2))
-          (fun g t cs tr s => (CFGConfig.inBlock g t cs tr s.1, s.2))
-          (fun _ _ => []) (fun _ s => (CFGConfig.terminal s.1, s.2)))
+      ReflTransTrace (StepCFGGeneric CFGConfig.toGenericG CFGBranchCondG
+          (fun f m c (m' : SemanticStore P × G) evs =>
+            EvalCmdViewE S π f m.1 m.2 c m'.1 m'.2 evs))
         (.atBlock g g.entry ρ, γ)
         emitted
         (.terminal ρ', γ') →
@@ -702,11 +692,11 @@ private theorem stepCFGStarE_ext_iff {π : String → Option (Procedure P (CmdEx
   · intro h
     refine Calls.reflTransTrace_map (fun c => (c, ())) (fun _ _ _ hs => ?_) h
     cases hs with
-    | fetch h => exact StepCFGStateE.fetch (s := (_, ())) h
-    | step_cmd h => exact StepCFGStateE.step_cmd (s := (_, ())) (r := (_, ())) h
-    | goto_true h => exact StepCFGStateE.goto_true (s := (_, ())) h
-    | goto_false h => exact StepCFGStateE.goto_false (s := (_, ())) h
-    | finish => exact StepCFGStateE.finish (s := (_, ()))
+    | fetch h => exact StepCFGGeneric.fetch (m := (_, ())) h
+    | step_cmd h => exact StepCFGGeneric.step_cmd (m := (_, ())) (m' := (_, ())) h
+    | goto_true h => exact StepCFGGeneric.goto_true (m := (_, ())) h
+    | goto_false h => exact StepCFGGeneric.goto_false (m := (_, ())) h
+    | finish => exact StepCFGGeneric.finish (m := (_, ()))
   · intro h
     refine Calls.reflTransTrace_map
       (r := StepCFGGE P (EvalCmdViewE (Calls.CmdExt.sem (Hdr := Hdr)) π))

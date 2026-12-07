@@ -54,8 +54,8 @@ values. -/
 theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {cs : List (Cmd Core.Expression)} (hc : ∀ c ∈ cs, ChkCmd Γ (.cmd c)) {f : Fac} {σ σ' : Store}
     (hσ : OffHeap σ σ') :
-    HTrace ((checkEvents (Program.unordered Γ).ctx cs f σ).flatMap CEvent.erase)
-      ((checkEvents (Program.unordered Γ').ctx cs f σ').flatMap CEvent.erase) := by
+    HTrace (checkEvents (Program.unordered Γ).ctx cs f σ)
+      (checkEvents (Program.unordered Γ').ctx cs f σ') := by
   obtain ⟨-, het, hee⟩ := ctx_erase hrun
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
     funext e; unfold eraseExpr; rw [ctx_eraseMono]
@@ -69,12 +69,10 @@ theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     obtain ⟨l, e, md, hce', he⟩ := hc c (.head _)
     have ih' := ih fun c' h' => hc c' (.tail _ h')
     have hev := eval_offHeap (f := f) (hce ▸ he) hσ
-    simp only [checkEvents, List.flatMap_cons, List.flatMap_append] at ih' ⊢
+    simp only [checkEvents, List.flatMap_cons] at ih' ⊢
     simp only [IRCmd.cmd.injEq] at hce'
     rcases hce' with rfl | rfl <;>
-      simp only [eraseCmd, mapBaseCmd, Cmd.emittedEvents, List.map_cons, List.map_nil,
-        List.flatMap_cons, List.flatMap_nil, CEvent.erase, List.append_nil, List.cons_append,
-        List.nil_append] <;>
+      simp only [eraseCmd, mapBaseCmd, Cmd.emittedEvents, List.cons_append, List.nil_append] <;>
       exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ ih'
 
 /-- The conditions of the contract of a procedure of the input name no variable with the prefix
@@ -112,24 +110,24 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     (hσ : OffHeap σ₀ σ₀')
     (hx : LowerGlobals.isEntry p = false → ∀ x ∈ refInputs Γ p,
       Core.Expression.eval f σ₀' (entryAllocatedT x) = some (HasBool.ttVal (P := Core.Expression) f)) :
-    HTrace ((requiresEvents (Program.unordered Γ).ctx p md f σ₀).flatMap CEvent.erase)
-      ((requiresEvents (Program.unordered Γ').ctx p' md f σ₀').flatMap CEvent.erase) := by
+    HTrace (requiresEvents (Program.unordered Γ).ctx p md f σ₀)
+      (requiresEvents (Program.unordered Γ').ctx p' md f σ₀') := by
   obtain ⟨-, -, hee⟩ := ctx_erase hrun
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
     funext e; unfold eraseExpr; rw [ctx_eraseMono]
   have hoff := (run_contractOff hrun hp).1
-  simp only [requiresEvents, hl.requires, hl.name, List.map_append, List.flatMap_append]
-  rw [← List.append_nil ((p.requires.map _).flatMap CEvent.erase)]
+  simp only [requiresEvents, hl.requires, hl.name, List.map_append]
+  rw [← List.append_nil (p.requires.map _)]
   refine HTrace.append ?_ ?_
   · have hkeep : ∀ pres : List Precondition, (∀ pre ∈ pres, pre ∈ p.requires) →
-        HTrace ((pres.map fun pre => CEvent.std ((if pre.free then Event.assume else Event.assert)
+        HTrace (pres.map fun pre => (if pre.free then Event.assume else Event.assert)
           { factory := f, store := σ₀, label := s!"requires_{p.name}",
             expr := eraseExpr (Program.unordered Γ).ctx pre.cond,
-            metadata := preconditionMd md pre })).flatMap CEvent.erase)
-        ((pres.map fun pre => CEvent.std ((if pre.free then Event.assume else Event.assert)
+            metadata := preconditionMd md pre })
+        (pres.map fun pre => (if pre.free then Event.assume else Event.assert)
           { factory := f, store := σ₀', label := s!"requires_{p.name}",
             expr := eraseExpr (Program.unordered Γ).ctx pre.cond,
-            metadata := preconditionMd md pre })).flatMap CEvent.erase) := by
+            metadata := preconditionMd md pre }) := by
       intro pres hpres
       induction pres with
       | nil => exact .nil
@@ -137,8 +135,7 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
         have hev : Core.Expression.eval f σ₀' (eraseExpr (Program.unordered Γ).ctx pre.cond) =
             Core.Expression.eval f σ₀ (eraseExpr (Program.unordered Γ).ctx pre.cond) := by
           rw [hce]; exact eval_offHeap (expr_off (hoff pre (hpres pre (.head _)))) hσ
-        simp only [List.map_cons, List.flatMap_cons, CEvent.erase, List.cons_append,
-          List.nil_append]
+        simp only [List.map_cons]
         split <;> exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩
           (ih fun q hq => hpres q (.tail _ hq))
     rw [hee]
@@ -154,8 +151,7 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
       induction ri with
       | nil => exact .nil
       | cons x ri ih =>
-        simp only [List.map_cons, List.flatMap_cons, Function.comp_def, CEvent.erase,
-          List.cons_append, List.nil_append, ↓reduceIte]
+        simp only [List.map_cons, Function.comp_def, ↓reduceIte]
         refine .assume ?_ (ih (fun y hy => hx' y (.tail _ hy)) fun y hy => hsub y (.tail _ hy))
         simp only [ctx_eraseExpr_entryAllocated hrun]
         exact hx' x (.head _)
@@ -223,16 +219,12 @@ theorem assumes_keep {Γ : UnorderedProgram} {f : Fac} {P P' : Store}
       x ≠ Core.CoreIdent.mkOld heapVar → P' x = P x) (posts : List Postcondition)
     (hoff : ∀ q ∈ posts, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) q.cond,
       reservedName x.name = false) :
-    HTrace ((posts.map fun post =>
-        CEvent.std (.assume ⟨f, P, post.label, eraseExpr Γ post.cond, post.md⟩)).flatMap
-          CEvent.erase)
-      ((posts.map fun post =>
-        CEvent.std (.assume ⟨f, P', post.label, eraseExpr Γ post.cond, post.md⟩)).flatMap
-          CEvent.erase) := by
+    HTrace (posts.map fun post => .assume ⟨f, P, post.label, eraseExpr Γ post.cond, post.md⟩)
+      (posts.map fun post => .assume ⟨f, P', post.label, eraseExpr Γ post.cond, post.md⟩) := by
   induction posts with
   | nil => exact .nil
   | cons q qs ih =>
-    simp only [List.map_cons, List.flatMap_cons, CEvent.erase, List.cons_append, List.nil_append]
+    simp only [List.map_cons]
     exact .keep ⟨rfl, rfl, trivial, rfl, rfl, eval_offOld (hoff q (.head _)) hP _⟩
       (ih fun q' h => hoff q' (.tail _ h))
 
@@ -246,8 +238,8 @@ theorem assumeEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
         (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀') σ₁')
         (eraseExpr (Program.unordered Γ').ctx q.cond) =
           some (HasBool.ttVal (P := Core.Expression) f)) :
-    HTrace ((assumeEnsuresEvents (Program.unordered Γ).ctx p f σ₀ σ₁).flatMap CEvent.erase)
-      ((assumeEnsuresEvents (Program.unordered Γ').ctx p' f σ₀' σ₁').flatMap CEvent.erase) := by
+    HTrace (assumeEnsuresEvents (Program.unordered Γ).ctx p f σ₀ σ₁)
+      (assumeEnsuresEvents (Program.unordered Γ').ctx p' f σ₀' σ₁') := by
   obtain ⟨-, -, hee⟩ := ctx_erase hrun
   have hoff := (run_contractOff hrun hp).2
   have hins := (run_paramsOff hrun hp).1
@@ -258,9 +250,9 @@ theorem assumeEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       postStore (entryOld (Program.unordered Γ).ctx (p.inputs.map Prod.fst)
         (p.outputs.map Prod.fst) σ₀) σ₁ x := fun x hx hxo => by
     simp only [postStore, entryOld_agree hrun hins hσ₀ hx hxo, hσ₁ x hx]
-  simp only [assumeEnsuresEvents, hl.ensures, hl.inputs, hl.outputs, List.map_append,
-    List.flatMap_append, hee]
-  rw [← List.append_nil ((p.ensures.map _).flatMap CEvent.erase)]
+  simp only [assumeEnsuresEvents, postEvents, hl.ensures, hl.inputs, hl.outputs, List.map_append,
+    hee]
+  rw [← List.append_nil (p.ensures.map _)]
   refine HTrace.append ?_ ?_
   · exact assumes_keep hpost p.ensures hoff
   · split
@@ -272,8 +264,7 @@ theorem assumeEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       induction qs with
       | nil => exact .nil
       | cons q qs ih =>
-        simp only [List.map_cons, List.flatMap_cons, CEvent.erase, List.cons_append,
-          List.nil_append]
+        simp only [List.map_cons]
         exact .assume (hx' q (.head _)) (ih fun q' h => hx' q' (.tail _ h))
 
 /-- `Heap.grows(old $heap, $heap)` holds in a store whose `old $heap` holds a heap `h` and whose

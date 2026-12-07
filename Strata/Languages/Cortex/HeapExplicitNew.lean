@@ -488,8 +488,8 @@ enters as the value of its output, takes its contract: its outputs get the heap 
 component becomes `h'`, which is well tagged, grows the caller's heap component `hp`, is closed
 and holds the callee's store safely. -/
 private theorem newCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {σ : Store}
-    {hp h tv v h' : SemValue} {x : Core.Expression.Ident} {c : TypeName} {md : MD}
-    (hh : σ (ident newVar) = some h) {u : SemValue} (hx : σ x = some u)
+    {hp h tv v h' : SemValue} {ex : Option SemValue} {x : Core.Expression.Ident} {c : TypeName}
+    {md : MD} (hh : σ (ident newVar) = some h) {u : SemValue} (hx : σ x = some u)
     (hxn : ident newVar ≠ x)
     (htv : apiEval f [] (tagConst c) = some tv) (hht : IsOfTy f h heapTy)
     (hvt : IsOfTy f v refTy) (hh't : IsOfTy f h' heapTy)
@@ -499,8 +499,8 @@ private theorem newCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")))
     (hus : SafeRef f hp u) (hss : StoreSafe f h' (newExit h tv u v h')) (hcl : HeapClosed (Program.unordered Γ').ctx f h')
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) f σ x v) :
-    CallProc (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp⟩ [ident newVar, x] heapNewName
-      [mkFvar newVar, tagConst c] md ⟨⟨bind (bind σ (ident newVar) h') x v, f⟩, h'⟩ .normal
+    CallProc (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, ex⟩ [ident newVar, x] heapNewName
+      [mkFvar newVar, tagConst c] md ⟨⟨bind (bind σ (ident newVar) h') x v, f⟩, h', ex⟩
       (requiresEvents (Program.unordered Γ').ctx heapNew md f (newEntry h tv u) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx heapNew) f
           (newEntry h tv u) ++
@@ -639,8 +639,8 @@ theorem assumes_htrace {Γ : UnorderedProgram} {f : Fac} {p : Procedure} {σ₀ 
     (h : ∀ q ∈ p.ensures, Core.Expression.eval f
       (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁)
       (eraseExpr Γ q.cond) = some (HasBool.ttVal (P := Core.Expression) f)) :
-    HTrace [] ((assumeEnsuresEvents Γ p f σ₀ σ₁).flatMap CEvent.erase) := by
-  unfold assumeEnsuresEvents
+    HTrace [] (assumeEnsuresEvents Γ p f σ₀ σ₁) := by
+  unfold assumeEnsuresEvents postEvents
   generalize p.ensures = es at h ⊢
   induction es with
   | nil => exact .nil
@@ -651,8 +651,8 @@ theorem assumes_htrace {Γ : UnorderedProgram} {f : Fac} {p : Procedure} {σ₀ 
 private theorem newEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {h tv v h' : SemValue} {c : TypeName}
     (hn : NewObj f h c v h') (htv : apiEval f [] (tagConst c) = some tv) (n : SemValue) :
-    HTrace [] ((assumeEnsuresEvents (Program.unordered Γ').ctx heapNew f (newEntry h tv n)
-      (newExit h tv n v h')).flatMap CEvent.erase) := by
+    HTrace [] (assumeEnsuresEvents (Program.unordered Γ').ctx heapNew f (newEntry h tv n)
+      (newExit h tv n v h')) := by
   obtain ⟨hc, hk⟩ := run_keeps hrun
   have hm' : eraseMono (Program.unordered Γ').ctx = eraseMono Γ :=
     eraseMono_congr (Γ₁ := (Program.unordered Γ').ctx) (Γ₂ := Γ) hc hk
@@ -676,7 +676,8 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (vars' : List (String × String)) {ts : List (String × LMonoTy)} (hnt : (newVar, heapTy) ∈ ts)
     (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1)
     {x : Core.Expression.Ident} {c : TypeName} {md : MD} {s s₁ s' : CState}
-    {evs : List CEvent} (h : EvalIRCmd (Program.unordered Γ).ctx s (.new x c md) s₁ .normal evs)
+    {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s (.new x c md) s₁ evs)
     (hx : ¬ pfx.isPrefixOf x.name)
     (hwf : WellFormedSemanticEval (P := Core.Expression) s.env.factory)
     (hha : HeapApiModel (Program.unordered Γ).ctx s.env.factory)
@@ -688,10 +689,11 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
           .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
           setTo heapVar (mkFvar newVar) md].flatMap
             (checkedCmd (Program.unordered Γ').ctx vars')) s₁' evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ StateRel Γ ts s₁ s₁' := by
+      HTrace evs evs' ∧ StateRel Γ ts s₁ s₁' := by
   obtain ⟨hc, hk⟩ := run_keeps hrun
-  obtain ⟨⟨σ', f'⟩, hp⟩ := s'
+  obtain ⟨⟨σ', f'⟩, hp, e'⟩ := s'
   obtain rfl : f' = s.env.factory := hs.factory
+  obtain rfl : e' = s.exn := hs.exn
   cases h with
   | @new _ _ _ _ cd v h' σin hcd hn hxs hu =>
   have hn' := hn
@@ -722,7 +724,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       simp only [eraseExpr, mkFvar, LExpr.replaceUserProvidedType]
       exact LExpr.denoteEval_fvar hs.heap hh0.1) hu0 hu0t hh0
   obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := (Program.unordered Γ').ctx)
-    (ρ := ⟨σ', s.env.factory⟩) (hp := hp) (vars := vars') (e := mkFvar heapVar) hE1
+    (ρ := ⟨σ', s.env.factory⟩) (hp := hp) (ex := s.exn) (vars := vars') (e := mkFvar heapVar) hE1
     (bind_safe (safeRef_of_isOfTy hh0 (by decide) (by decide)))
   -- the call of `Heap.new`
   have hwt : WellTagged (Program.unordered Γ').ctx s.env.factory h' := by
@@ -754,7 +756,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         hk.symm
       fun r d hd o w ho hr => (hcl r d hd o w ho (read_newObj hha hn hd ho hr)).mono hg
   let σ₂ := bind (bind σ₁ (ident newVar) h') x v
-  have hcall := newCall_runs (md := md) hrun (σ := σ₁) (hp := hp) (by simp [σ₁, bind])
+  have hcall := newCall_runs (md := md) hrun (σ := σ₁) (hp := hp) (ex := s.exn) (by simp [σ₁, bind])
     (u := uₓ) (by simp only [σ₁, bind, Ne.symm hxn, ↓reduceIte]; exact (hs.offHeap x hx).trans hold)
         hxn htv hh0 hvt hh't hwt
     (fun o ho ha => hg o ho ((hs.outAlloc o ho).mp ha)) hus hss hcl' (by
@@ -762,7 +764,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       refine ⟨w, ty, ?_, hwt, hvt'⟩
       simp only [σ₁, bind, Ne.symm hxn, ↓reduceIte]
       exact (hs.offHeap x hx).trans hw)
-  obtain ⟨ev₂, r₂, t₂⟩ := asserts_run (Program.unordered Γ').ctx ⟨σ₂, s.env.factory⟩ h' _
+  obtain ⟨ev₂, r₂, t₂⟩ := asserts_run (Program.unordered Γ').ctx ⟨σ₂, s.env.factory⟩ h' s.exn _
     (callPostChecks_heapNew hrun vars' [ident newVar, x] md rfl)
   -- the last assignment, `$heap := $heap$new`
   let σ₃ := bind σ₂ (ident heapVar) h'
@@ -777,12 +779,12 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       simp only [eraseExpr, mkFvar, LExpr.replaceUserProvidedType]
       exact LExpr.denoteEval_fvar hσ₂n hh't.1) hσ₂h hh0 hh't
   obtain ⟨ev₃, r₃, t₃⟩ := set_checked_runs (Γ := (Program.unordered Γ').ctx)
-    (ρ := ⟨σ₂, s.env.factory⟩) (hp := h') (vars := vars') (e := mkFvar newVar) hE3
+    (ρ := ⟨σ₂, s.env.factory⟩) (hp := h') (ex := s.exn) (vars := vars') (e := mkFvar newVar) hE3
     (bind_safe (safeRef_of_isOfTy hh't (by decide) (by decide)))
   have hpre : callPreChecks (Program.unordered Γ').ctx heapNewName [mkFvar newVar, tagConst c] md =
       [] := by
     simp [callPreChecks, procConstrained_heapNew hrun]
-  have r₂' := RunsNormally.cons (EvalIRCmd.call hcall) r₂
+  have r₂' := RunsNormally.cons (EvalIRCmd.call hcall) rfl r₂
   have hlist : [setTo newVar (mkFvar heapVar) md,
       IRCmd.call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
       setTo heapVar (mkFvar newVar) md].flatMap (checkedCmd (Program.unordered Γ').ctx vars') =
@@ -792,7 +794,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
             .cmd) ++
           checkedCmd (Program.unordered Γ').ctx vars' (setTo heapVar (mkFvar newVar) md)) := by
     simp [checkedCmd, hpre]
-  refine ⟨⟨⟨σ₃, s.env.factory⟩, h'⟩, _, hlist ▸ r₁.append (r₂'.append r₃), ?trace, ?rel⟩
+  refine ⟨⟨⟨σ₃, s.env.factory⟩, h', s.exn⟩, _, hlist ▸ r₁.append (r₂'.append r₃), ?trace, ?rel⟩
   case trace =>
     have hreq : requiresEvents (Program.unordered Γ').ctx heapNew md s.env.factory
         (newEntry s.heap tv uₓ) = [] := rfl
@@ -803,7 +805,8 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     have hall := t₁.append (te.append (t₂.append t₃))
     simpa [hreq, hchk, List.flatMap_append] using hall
   case rel =>
-    refine ⟨rfl, fun y hy => ?_, by simp [σ₃, bind], fun p hp' => ?_, ⟨hh't, ?_⟩, fun _ _ => .rfl⟩
+    refine ⟨rfl, fun y hy => ?_, by simp [σ₃, bind], fun p hp' => ?_, rfl, ⟨hh't, ?_⟩,
+      fun _ _ => .rfl⟩
     · have hyx : y ≠ ident heapVar := ne_heapVar hy
       have hyn : y ≠ ident newVar := ne_newVar hy
       simp only [σ₃, σ₂, σ₁, bind, hyx, ↓reduceIte]

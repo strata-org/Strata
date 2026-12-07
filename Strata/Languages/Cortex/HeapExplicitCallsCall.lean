@@ -296,7 +296,8 @@ name a global only of a reference type. -/
 /-- The output's state `s₀'` enters the lowering of the body of `p` from the input's entry state
 `s₀` in the factory `f`: the input's store with the input's heap in `$heap` and no other name of
 the heap, the input's state safe, its heap a heap, the variables of a reference type of the
-body references, every variable typed, and every input bound. -/
+body references, every variable typed, every input bound, and neither state records an
+exception. -/
 structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀' : CState) : Prop where
   factory : s₀'.env.factory = s₀.env.factory
   offHeap : OffHeap s₀.env.store s₀'.env.store
@@ -313,6 +314,7 @@ structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀'
   refs : ∀ b, p.body = some b → RefsHold f (bodyRefVars Γ (refParams Γ p) b) s₀.env.store
   typed : ∀ b, p.body = some b → TypedStore f (declAnn Γ p b) s₀.env.store
   inputs : ∀ x ∈ p.inputs.map Prod.fst, (s₀.env.store x).isSome
+  exn : s₀.exn = none ∧ s₀'.exn = none
 
 /-- The output's result `r'` of the lowering of the body of `p` is related to the input's `r`: the
 same kind and exception, related states for the body's temporaries and variables of a reference
@@ -330,10 +332,10 @@ allocates. -/
 /-- A run of the body of `p` from the input's entry state `s₀` is simulated by a run of the
 lowering of the body of the output's `p'` from a related entry state, to a related result. -/
 @[expose] def BodyGoal (Γ Γ' : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ : CState)
-    (evs : List CEvent) (r : RunResult) : Prop :=
+    (evs : Trace Core.Expression) (r : RunResult) : Prop :=
   ∀ p' s₀', p ∈ Γ.procedures → LoweredProc Γ p p' → EntryRel Γ f p s₀ s₀' →
     ∃ evs' r', RunBody (Program.unordered Γ').ctx p' s₀' evs' r' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ ResRel Γ f p s₀.heap r r'
+      HTrace evs evs' ∧ ResRel Γ f p s₀.heap r r'
 
 /-- A call of `n` into `lhs` with arguments `args` is well typed for the declared types `ann`:
 each argument names only declared variables and type-checks at its input's erased type, a ground
@@ -347,19 +349,19 @@ monotype, and each target has its output's erased type. -/
       LExpr.typeCheck [] ((eraseExpr Γ e).annotateFvars ann) = some τ) ∧
     ∀ x xt, (x, xt) ∈ lhs.zip q.outputs → ann x = (eraseTy Γ xt.2).toMonoType?
 
-/-- A call of the input from `s` is simulated by the same call in the output from a related
-state, for the caller's temporaries `ts` and variables of a reference type `rv`, to a related
-state, with a safe exception. -/
+/-- A call of the input from `s`, a state with no exception, is simulated by the same call in
+the output from a related state, for the caller's temporaries `ts` and variables of a reference
+type `rv`, to a related state, with a safe exception. -/
 @[expose] def CallGoal (Γ Γ' : UnorderedProgram) (f : Fac) (s : CState)
     (lhs : List Core.Expression.Ident) (n : ProcName) (args : List Expr) (md : MD) (s₁ : CState)
-    (o : COutcome) (evs : List CEvent) : Prop :=
-  ∀ ann ts rv s', SRel Γ f ann ts rv s s' →
+    (evs : Trace Core.Expression) : Prop :=
+  ∀ ann ts rv s', SRel Γ f ann ts rv s s' → s.exn = none →
     (∀ p ∈ ts, pfx.isPrefixOf p.1 ∧ ident p.1 ≠ ident heapVar) → NamesOff lhs →
     (∀ e ∈ args, ExprOffHeap (eraseExpr Γ e)) → GlobalsRef Γ rv → GlobalsAnn Γ ann →
     CallArgsTyped Γ ann lhs n args →
-    ∃ s₁' evs', CallProc (Program.unordered Γ').ctx s' lhs n args md s₁' o evs' ∧
-      HTrace (evs.flatMap CEvent.erase) (evs'.flatMap CEvent.erase) ∧ SRel Γ f ann ts rv s₁ s₁' ∧
-      ∀ v, o = .exn v → SafeRef f s₁.heap v
+    ∃ s₁' evs', CallProc (Program.unordered Γ').ctx s' lhs n args md s₁' evs' ∧
+      HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
+      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v
 
 /-! ## Typed arguments -/
 

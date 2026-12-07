@@ -25,66 +25,68 @@ open Imperative
 
 /-- A throw of a safe reference whose class has a covering handler jumps to the handler's
 target with the binder set to the exception, emitting no event. -/
-example {Γ fr t e md cs tr s v ty} {h : Handler}
+example {Γ cfg t e md cs tr s v ty blk} {h : Handler}
     (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
-    (hty : semDynType Γ s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? Γ t (tcon ty) = some h) :
-    StepCortex Γ (EvalIRCmd Γ) (.inBlock fr t (.throw e md :: cs) tr s) []
-      (.atBlock fr h.target ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap⟩) :=
-  .cmd_caught (EvalIRCmd.throw he hsafe) hty hh
+    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ (tcon ty) = some h) :
+    StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
+      (.atBlock cfg h.target
+        ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none⟩) :=
+  .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
 
 /-- A callee with `throws`, entered with a store of safe references, that ends with the
 exception `v` makes the call raise `v`, and the caller's covering handler catches it after the
 callee's events. -/
-example {Γ fr t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty} {h : Handler}
+example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty blk} {h : Handler}
     (hp : Γ.findProcedure? n = some p) (hab : p.isAbstract = false)
     (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (hσ₀ : StoreSafe s.env.factory s.heap σ₀)
-    (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap⟩ evs (.raised sE v))
+    (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v))
     (hnd : lhs.Nodup)
     (hback : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
     (hread : ReadValues s.env.factory sE.env.store ((inoutResults p lhs).map Prod.snd) vals)
     (hvt : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
       ((inoutResults p lhs).map Prod.fst) vals)
     (hup : UpdateStates σG ((inoutResults p lhs).map Prod.fst) vals σ')
-    (hty : semDynType Γ s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? Γ t (tcon ty) = some h) :
-    StepCortex Γ (EvalIRCmd Γ) (.inBlock fr t (.call lhs n args md :: cs) tr s)
+    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ (tcon ty) = some h) :
+    StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
       (requiresEvents Γ p md s.env.factory σ₀ ++
         checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++ evs)
-      (.atBlock fr h.target
-        ⟨{ s.env with store := σ'.update h.binder v }, sE.heap⟩) :=
-  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hrun hnd hback hread hvt hup)) hty hh
+      (.atBlock cfg h.target
+        ⟨{ s.env with store := σ'.update h.binder v }, sE.heap, none⟩) :=
+  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hrun hnd hback hread hvt hup)) rfl hty hl hh
 
-/-- An uncaught throw of a safe reference in a procedure without `throws` emits one `uncaught`
-event and returns normally. -/
-example {Γ fr t e md cs tr s v ty}
+/-- An uncaught throw of a safe reference in a procedure without `throws` emits the events of an
+escaping exception (`uncaughtEvents`) and returns normally. -/
+example {Γ cfg t e md cs tr s v ty blk}
     (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
-    (hty : semDynType Γ s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? Γ t (tcon ty) = none) (hthrows : fr.throws = none) :
-    StepCortex Γ (EvalIRCmd Γ) (.inBlock fr t (.throw e md :: cs) tr s)
-      [.uncaught s.env.factory s.env.store md "uncaught exception is not thrown"]
-      (.returned s) :=
-  .cmd_uncaught_nothrows (EvalIRCmd.throw he hsafe) hty hh hthrows
+    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ (tcon ty) = none) (hthrows : blk.throws = none) :
+    StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s)
+      (uncaughtEvents Γ s.env.factory s.env.store (.throw e md))
+      (.returned { s with exn := none }) :=
+  .cmd_uncaught_nothrows (EvalIRCmd.throw he hsafe) rfl hty hl hh hthrows
 
 /-- An uncaught exception raised by a call in a procedure without `throws` emits the
-call's events, then one `uncaught` event, and returns normally. -/
-example {Γ fr t lhs n args md cs tr s s' v evs ty}
-    (hc : CallProc Γ s lhs n args md s' (.exn v) evs)
-    (hty : semDynType Γ s.env.factory v = some ty)
-    (hh : fr.body.handlerFor? Γ t (tcon ty) = none) (hthrows : fr.throws = none) :
-    StepCortex Γ (EvalIRCmd Γ) (.inBlock fr t (.call lhs n args md :: cs) tr s)
-      (evs ++ [.uncaught s'.env.factory s'.env.store md (raiseSummary Γ (.call lhs n args md))])
-      (.returned s') :=
-  .cmd_uncaught_nothrows (EvalIRCmd.call hc) hty hh hthrows
+call's events, then the events of an escaping exception (`uncaughtEvents`), and returns
+normally. -/
+example {Γ cfg t lhs n args md cs tr s s' v evs ty blk}
+    (hc : CallProc Γ s lhs n args md s' evs) (hx : s'.exn = some v)
+    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ (tcon ty) = none) (hthrows : blk.throws = none) :
+    StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
+      (evs ++ uncaughtEvents Γ s'.env.factory s'.env.store (.call lhs n args md))
+      (.returned { s' with exn := none }) :=
+  .cmd_uncaught_nothrows (EvalIRCmd.call hc) hx hty hl hh hthrows
 
 /-- A virtual call on a receiver of class `B` runs the method that dispatch selects for
 `B`, here its overrider `B$m`. -/
-example {Γ lhs r rs md s v s' o evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$m")
+example {Γ lhs r rs md s v s' evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$m")
     (hr : ceval Γ s.env.factory s.env.store r = some v)
     (hty : semDynType Γ s.env.factory v = some "B")
-    (hc : CallProc Γ s lhs "B$m" (r :: rs) md s' o evs) :
-    EvalIRCmd Γ s (.virtualCall lhs "A" "m" (r :: rs) md) s' o evs :=
+    (hc : CallProc Γ s lhs "B$m" (r :: rs) md s' evs) :
+    EvalIRCmd Γ s (.virtualCall lhs "A" "m" (r :: rs) md) s' evs :=
   .virtualCall hr hty (hd ▸ hc)
 
 /-- In a lawful heap model, a field write followed by a read of the same field of the
@@ -92,7 +94,7 @@ same reference, into a variable of the field's type, reads the written value. -/
 example {Γ s x obj rhs r md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
     (hd : (r, d) ∈ programFields Γ) (hheap : IsOfTy s.env.factory s.heap heapTy)
     (hv : IsOfTy s.env.factory v refTy)
-    (hw : EvalIRCmd Γ s (.writeField obj r rhs md₁) ⟨s.env, h'⟩ .normal [])
+    (hw : EvalIRCmd Γ s (.writeField obj r rhs md₁) ⟨s.env, h', s.exn⟩ [])
     (hobj : ceval Γ s.env.factory s.env.store obj = some v)
     (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
     (hfd : Γ.findField? r = some d)
@@ -100,8 +102,8 @@ example {Γ s x obj rhs r md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hxty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hx : UpdateState Core.Expression s.env.store x w σ') :
-    EvalIRCmd Γ ⟨s.env, h'⟩ (.readField x obj r md₂) ⟨{ s.env with store := σ' }, h'⟩
-      .normal (readEvents Γ s.env.factory h' v r d md₂) := by
+    EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readField x obj r md₂) ⟨{ s.env with store := σ' }, h', s.exn⟩
+      (readEvents Γ s.env.factory h' v r d md₂) := by
   cases hw with
   | writeField hobj' _ hrhs' _ hfd' hty hwr =>
     cases hobj.symm.trans hobj'
@@ -163,19 +165,18 @@ example {s args v w} (hargs : EvalExpressions s.env.factory s.env.store
     (hsafe : SafeRef s.env.factory s.heap v)
     (hw : s.env.store gId = some w) (hwt : IsOfTy s.env.factory w .int) :
     CallProc bumpCtx s [gId] "bump" args .empty
-      ⟨{ s.env with store := s.env.store.update gId v }, s.heap⟩ .normal [] := by
-  have hcmds : ∀ σ₀ : Store, (procFrame bumpCtx bump returnBody σ₀).blockCmds bumpCtx
-      { cmds := [], transfer := .finish .empty } = [] := fun _ => (rfl)
-  have hrun : RunBody bumpCtx bump ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩ []
-      (.returned ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩) := by
-    refine .returned rfl (.step _ [] _ [] _ (.base (.fetch rfl)) ?_)
-    rw [hcmds]
-    exact .step _ [] _ [] _ (.base .finish) (.refl _)
+      ⟨{ s.env with store := s.env.store.update gId v }, s.heap, s.exn⟩ [] := by
+  have hrun : RunBody bumpCtx bump ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩ []
+      (.returned ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) :=
+    .returned rfl (.step _ [] _ [] _ (.base (.fetch (smallStep := cortexConfig)
+      (f := s.env.factory) (m := (emptyStore.update gId v, s.heap)) rfl))
+      (.step _ [] _ [] _ (.base (.finish (smallStep := cortexConfig) (f := s.env.factory)
+        (m := (emptyStore.update gId v, s.heap)))) (.refl _)))
   have hup : UpdateStates s.env.store [gId] [v] (s.env.store.update gId v) :=
     .update_some (.update hw (by simp [SemanticStore.update]) fun y hy => by
       simp [SemanticStore.update, Ne.symm hy]) .update_none
   exact CallProc.normal (lhs := [gId]) (n := "bump") (md := .empty) (p := bump)
-    (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap⟩) rfl rfl
+    (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) rfl rfl
     (bump_callFrame hargs) (storeSafe_empty.update hsafe) hrun (by simp)
     (.read_some (by simp [SemanticStore.update]) hv.1 .read_none) (.cons ⟨w, _, hw, hwt, hv⟩ .nil)
     hup (by rw [GlobalsBack, bump_callGlobals]; exact ⟨[], .read_none, .update_none⟩)
@@ -206,7 +207,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     (hσ : InitState Core.Expression s.env.store iId
       (Lambda.SemValue.ofInt s.env.factory.model.tcInterp 0) σ') :
     EvalIRCmd int32Ctx s (.cmd (.init iId int32Ty (.det (.intConst Core.coreLoc 0)) md))
-      ⟨{ s.env with store := σ' }, s.heap⟩ .normal [] := by
+      ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_initState hσ (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩
     (by decide) (by decide)))
   exact .eval_init Lambda.LExpr.denoteEval_intConst hσ ⟨rfl, by rw [int32_erase]; rfl⟩ hvar
@@ -217,7 +218,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     (hσ : UpdateState Core.Expression s.env.store iId
       (Lambda.SemValue.ofInt s.env.factory.model.tcInterp 1) σ') :
     EvalIRCmd int32Ctx s (.cmd (.set iId (.det (.intConst Core.coreLoc 1)) md))
-      ⟨{ s.env with store := σ' }, s.heap⟩ .normal [] := by
+      ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_updateState hσ
     (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)))
   exact .eval_set Lambda.LExpr.denoteEval_intConst hσ ⟨_, intTy, hi, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩ hvar

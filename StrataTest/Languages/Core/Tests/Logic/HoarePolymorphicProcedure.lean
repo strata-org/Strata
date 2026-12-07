@@ -604,16 +604,17 @@ private theorem cfgInv_step {π' : String → Option Core.Procedure} {n : String
     | fetch hlookup =>
       rw [copyCfg_lookup] at hlookup
       cases hlookup
-      exact ⟨.preSet ρ hf hs, rfl⟩
+      exact ⟨.preSet _ hf hs, rfl⟩
   | preSet ρ hf hs =>
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨hre, hr, hother, rfl⟩ := copySet_inv hcmd
+      dsimp only at hs
       rw [hs] at hre hr hother
       exact ⟨.atFinish _ hf hre hr hother, rfl⟩
   | atFinish ρ hf hre hr hother =>
     cases hstep with
-    | finish => exact ⟨.terminal ρ hf hre hr hother, rfl⟩
+    | finish => exact ⟨.terminal _ hf hre hr hother, rfl⟩
   | terminal => cases hstep
 
 /-- A run of `copyCfg n T` keeps `CfgInv` and emits no event. -/
@@ -688,10 +689,10 @@ private theorem copyCfg_terminates (n : String) (T : Lambda.LMonoTy)
   refine .step ⟨_, _, .fetch (copyCfg_lookup n T)⟩
     (fun _ _ h => by cases h; simp [Trace.AssertionsHoldIn]) (fun _ _ h _ => ?_)
   cases h with
-  | fetch hlookup =>
+  | @fetch _ _ f m _ hlookup =>
     rw [copyCfg_lookup] at hlookup
     cases hlookup
-    have hev : Core.Expression.eval ρ₀.factory ρ₀.store
+    have hev : Core.Expression.eval f m
         (.fvar (cfgRhsMdOf n) xId (some T)) = some vx :=
       (Core.eval_fvar_of_wellFormedStore hwf).trans hx
     refine .step ⟨_, _, .step_cmd (.cmd_sem (.eval_set hev (UpdateState.of_update hr)

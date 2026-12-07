@@ -1029,6 +1029,7 @@ private theorem cfgStep_inFragment {F : Expression.Factory} {E : CoreCmdRel}
   cases hs with
   | step_cmd h =>
     obtain ⟨hg, hcs, htr, hf, hl⟩ := hx
+    dsimp only at hf hl
     rw [hf] at h
     obtain ⟨hl', hev⟩ := hE _ _ _ _ h hl (hcs _ List.mem_cons_self)
     exact ⟨⟨hg, fun c hc => hcs c (List.mem_cons_of_mem _ hc), htr, hf, hl'⟩, hev⟩
