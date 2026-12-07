@@ -388,7 +388,9 @@ structure FuncWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (func : Fun
   axiomsTyped : ∀ ax ∈ func.axioms, ExprWellTyped C (funcScopes ts func) ax .bool
   /-- Every annotation type variable is a type parameter. -/
   annotsScoped : ∀ e ∈ func.exprs, ∀ v ∈ annotTyVars e, v ∈ func.typeArgs
-  constrNoBody : func.isConstr = true → func.body = none
+  /-- A declared function is not a constructor: constructors come only from datatype
+      declarations. -/
+  notConstr : func.isConstr = false
 
 /-- Well-typedness of a declaration under program `P`, from context `C` in variable scopes
     `ts` to context `C'`. -/

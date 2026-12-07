@@ -1574,6 +1574,22 @@ omit [DecidableEq T.IDMeta] in
     LExpr.replaceUserProvidedType e id = e := by
   induction e <;> simp_all [LExpr.replaceUserProvidedType]
 
+/-- Substituting for operators expressions with no free variables keeps the free variables. -/
+theorem freeVars_substOps [Hashable T.IDMeta]
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono))
+    (h : ∀ n mk, sm.find? n = some mk → ∀ ty, (mk ty).freeVars = []) (e : LExpr T.mono) :
+    (e.substOps sm).freeVars = e.freeVars := by
+  unfold substOps
+  split
+  · rfl
+  induction e with
+  | op m o ty =>
+    simp only [substOps.substOpsAux]
+    cases hf : sm.find? o with
+    | none => rfl
+    | some mk => exact h o mk hf ty
+  | _ => simp_all [substOps.substOpsAux, freeVars]
+
 end LExpr
 
 /-- Mapping the type annotations of an expression by the identity leaves it unchanged. -/

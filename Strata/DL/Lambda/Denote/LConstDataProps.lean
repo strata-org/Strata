@@ -35,6 +35,11 @@ public section
 
 variable {T : LExprParams}
 
+/-- A function without a concrete evaluator keeps datatype values naming constructors. -/
+theorem LFunc.EvalKeepsCtorsIn.of_none {f : LFunc T} (h : f.concreteEval = none) :
+    f.EvalKeepsCtorsIn := by
+  intro _ _ h'; rw [h] at h'; cases h'
+
 /-! ### Sorts of signatures -/
 
 /-- The types naming a list of sorts denote those sorts under every type-variable valuation. -/

@@ -446,6 +446,7 @@ import Strata.DL.Lambda.LExprTypeEnvProps
 import Strata.DL.Lambda.DatatypeFactoryWFProps
 import Strata.DL.Lambda.TypeFactoryElimProps
 import Strata.DL.Lambda.TypeFactoryTesterProps
+import Strata.DL.Lambda.TypeFactorySubstOpaqueProps
 import Strata.DL.Lambda.KnownTypesProps
 import Strata.Util.HEqProps
 import Strata.Util.HListProps
@@ -469,6 +470,7 @@ import Strata.Languages.Core.FactoryProps
 import Strata.Languages.Core.Typing.Props.CmdTypeProps
 import Strata.Languages.Core.Typing.Props.DatatypeTypeProps
 import Strata.Languages.Core.Typing.Props.ExprEraseProps
+import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 import Strata.Languages.Core.Typing.Props.FactoryRegistrationProps
 import Strata.Languages.Core.Typing.Props.FunctionTypeProps
 import Strata.Languages.Core.Typing.Props.NamesWFProps

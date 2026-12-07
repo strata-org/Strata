@@ -216,7 +216,7 @@ theorem FuncWellTyped.of_find? {C : LContext CoreLParams} {ts ts' : TypeScopes}
       preconditionsTyped := fun p hp => (h.preconditionsTyped p hp).of_find? hf
       axiomsTyped := fun ax hax => (h.axiomsTyped ax hax).of_find? hf
       annotsScoped := h.annotsScoped
-      constrNoBody := h.constrNoBody }
+      notConstr := h.notConstr }
   intro m hm
   have hmt := h.measureTyped m hm
   cases m

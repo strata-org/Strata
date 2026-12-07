@@ -34,7 +34,8 @@ evaluators return a constant or one of their arguments.
 
 Key definitions: `Core.UserFuncWF`. Key theorems: `Core.programFactory_evalSoundWF`,
 `Core.programFactory_shortCircuitAnnotates`, `Core.programFactory_opsClosed`,
-`Core.factory_evalSoundWF`, `Core.factory_shortCircuitAnnotates`, `Core.factory_opsClosed`.
+`Core.factory_evalSoundWF`, `Core.factory_shortCircuitAnnotates`, `Core.factory_opsClosed`,
+`Core.Factory_evalKeepsCtorsIn`.
 -/
 
 namespace Core
@@ -517,6 +518,11 @@ private theorem keepsCtorsIn_of_mem {fn : Lambda.LFunc CoreLParams}
   obtain ⟨wf, hwf, rfl⟩ :=
     Array.mem_map.mp (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) h)
   exact all_keepsCtorsIn wf (Array.mem_def.mp hwf)
+
+/-- **The concrete evaluators of `Core.Factory` keep datatype values naming constructors of any
+    factory** (`LFunc.EvalKeepsCtorsIn`). -/
+theorem Factory_evalKeepsCtorsIn : ∀ f ∈ Core.Factory.toArray, f.EvalKeepsCtorsIn :=
+  fun _ h => keepsCtorsIn_of_mem h
 
 /-- A function a factory names belongs to the factory's underlying array. -/
 private theorem getElem_mem_toArray {F : Lambda.Factory CoreLParams} {f : String} (hf : f ∈ F) :

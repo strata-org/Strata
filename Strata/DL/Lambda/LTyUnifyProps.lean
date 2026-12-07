@@ -2078,6 +2078,22 @@ theorem LMonoTy.subst_congr_vars (S1 S2 : Subst) (mty : LMonoTy)
     exact List.map_congr_left (fun a ha => ih a ha (fun x hx =>
       h x (by simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ha hx)))
 
+/-- Two substitutions giving `t` the same instance agree on its type variables. -/
+theorem LMonoTy.subst_eq_vars {S₁ S₂ : Subst} :
+    ∀ t : LMonoTy, t.subst S₁ = t.subst S₂ →
+      ∀ v ∈ t.freeVars, (LMonoTy.ftvar v).subst S₁ = (LMonoTy.ftvar v).subst S₂
+  | .ftvar x, h, v, hv => by
+    simp only [LMonoTy.freeVars, List.mem_singleton] at hv
+    subst hv; exact h
+  | .bitvec _, _, v, hv => by simp [LMonoTy.freeVars] at hv
+  | .tcons n args, h, v, hv => by
+    rw [LMonoTy.subst_tcons, LMonoTy.subst_tcons, LMonoTys.subst_eq_map, LMonoTys.subst_eq_map]
+      at h
+    simp only [LMonoTy.tcons.injEq, true_and] at h
+    simp only [LMonoTy.freeVars] at hv
+    obtain ⟨a, ha, hva⟩ := mem_freeVars_list hv
+    exact LMonoTy.subst_eq_vars a (List.map_eq_map_iff.mp h a ha) v hva
+
 /-- A single-variable substitution fixes every other type variable. -/
 private theorem Subst.find?_singleton_ne (a x : TyIdentifier) (v : LMonoTy) (h : x ≠ a) :
     HMaps.find? (Subst.singleton a v) x = none := by

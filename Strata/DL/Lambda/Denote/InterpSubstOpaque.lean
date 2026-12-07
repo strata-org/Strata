@@ -1029,7 +1029,8 @@ theorem constr_induction_substOpaque {F : Factory T}
     (hsig : F.SigsFixedBy σ)
     (hshape : ∀ f ∈ F.toArray, f.isConstr = true →
       ∃ D, f.output = .tcons D (f.typeArgs.map .ftvar))
-    (hswf : FactorySigWF F) (hM : ConstrInterpConsistent tc op F) :
+    (hswf : ∀ f ∈ F.toArray, f.isConstr = true → LFuncSigWF f)
+    (hM : ConstrInterpConsistent tc op F) :
     ∀ (P : (s : LSort) → SortDenote (tc.substOpaque σ) s → Prop),
       (∀ f ∈ F.toArray, f.isConstr = true → ∀ (vt : TyVarVal)
         (args : HList (SortDenote (tc.substOpaque σ))
@@ -1050,7 +1051,7 @@ theorem constr_induction_substOpaque {F : Factory T}
     have hfixg := hsig g hg _ List.mem_cons_self
     rw [hDg] at hfixg hs'
     rw [hDf] at hs'
-    have hwf := hswf.lfuncs_wf f hf
+    have hwf := hswf f hf hc
     obtain ⟨vt'', hout'', hagree⟩ := exists_lift_val hfixg hwf.typeArgs_nodup vt' vt hs'
     rw [← hDg, ← hDf] at hout''
     have hagree' : ∀ τ : LMonoTy, τ.freeVars ⊆ f.typeArgs →
@@ -1102,8 +1103,8 @@ structure Factory.SubstOpaqueOK (σ : OpaqueTypeSubst) (F : Factory T) : Prop wh
   sig : F.SigsFixedBy σ
   /-- Every constructor returns its type constructor applied to its type arguments. -/
   shape : ∀ f ∈ F.toArray, f.isConstr = true → ∃ D, f.output = .tcons D (f.typeArgs.map .ftvar)
-  /-- Every function has a well-formed signature (`FactorySigWF`). -/
-  swf : FactorySigWF F
+  /-- Every constructor has a well-formed signature (`LFuncSigWF`). -/
+  swf : ∀ f ∈ F.toArray, f.isConstr = true → LFuncSigWF f
   /-- `σ` leaves every body alone, its constants keep datatype sorts, it reads each free
       variable at its parameter's type, and the parameters have distinct names. -/
   body : ∀ f ∈ F.toArray, ∀ body, f.body = some body → body.substOpaque σ = body ∧

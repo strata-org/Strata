@@ -23,6 +23,7 @@ import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Strata.DL.Lambda.LExprWF
+public import Strata.Languages.Core.ProgramProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.LTyUnifyProps
@@ -1162,33 +1163,6 @@ section RuntimeFactory
 
 open Core.Specification.Analysis
 
-/-- The functions a declaration contributes to a runtime factory. -/
-@[expose] public def declFns : Decl → List (LFunc CoreLParams)
-  | .func f _ => [f.toLFunc]
-  | .recFuncBlock fs _ => fs.map (·.toLFunc)
-  | .type (.data block) _ =>
-    match Lambda.genBlockFactory (T := CoreLParams) block with
-    | .ok fs => fs.toArray.toList
-    | .error _ => []
-  | _ => []
-
-/-- Adding a declaration to a runtime factory is pushing, in order, the functions it
-    contributes. -/
-private theorem addToRuntimeFactory_eq (F : Lambda.Factory CoreLParams) (d : Decl) :
-    d.addToRuntimeFactory F = (declFns d).foldl Lambda.Factory.pushIfNew F := by
-  cases d with
-  | type t md =>
-    cases t with
-    | data block =>
-      simp only [Decl.addToRuntimeFactory, declFns]
-      split <;> rename_i heq <;> simp only [heq, Lambda.Factory.append, List.foldl_nil,
-          Array.foldl_toList]
-    | _ => rfl
-  | func f md => rfl
-  | recFuncBlock fs md =>
-    simp [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory, declFns, List.foldl_map]
-  | _ => rfl
-
 /-- A runtime factory is the base with the functions the declarations contribute pushed in
     order. -/
 private theorem runtimeFactoryOf_eq (F : Lambda.Factory CoreLParams) (decls : List Decl) :
@@ -1197,14 +1171,14 @@ private theorem runtimeFactoryOf_eq (F : Lambda.Factory CoreLParams) (decls : Li
   | nil => rfl
   | cons d ds ih =>
     simp only [runtimeFactoryOf, List.foldl_cons, List.flatMap_cons, List.foldl_append] at ih ⊢
-    rw [← addToRuntimeFactory_eq]
+    rw [← Decl.addToRuntimeFactory_eq]
     exact ih _
 
 /-- Adding a declaration to the runtime factory keeps the function found under a name. -/
 private theorem getElem?_addToRuntimeFactory_of {F : Lambda.Factory CoreLParams} {n : String}
     {g : LFunc CoreLParams} (h : F[n]? = some g) (d : Decl) :
     (d.addToRuntimeFactory F)[n]? = some g := by
-  rw [addToRuntimeFactory_eq]
+  rw [Decl.addToRuntimeFactory_eq]
   exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ h
 
 end RuntimeFactory

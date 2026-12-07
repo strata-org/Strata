@@ -53,6 +53,9 @@ Key results:
   `Decl.BodyRel R` replacing a structured procedure body `ss` by an `ss'` with `R ss ss'` and
   keeping every other declaration: its cases, reflexivity, and that it relates only alike
   declarations.
+- `declFns`, `Decl.addToRuntimeFactory_eq`, `mem_foldl_addToRuntimeFactory` — adding a
+  declaration to a runtime factory pushes the functions it contributes (`declFns`), so a function
+  of an extended factory is one of the base's or one a declaration contributes.
 -/
 
 public section
@@ -835,6 +838,52 @@ theorem Program.findProcByString?_of_bodyRel {R : Statements → Statements → 
     · rename_i hm
       rw [ite_eq_right hm] at hf
       exact ih hf
+
+/-! ### The functions a declaration adds to a runtime factory -/
+
+/-- The functions a declaration contributes to a runtime factory (`Decl.addToRuntimeFactory`):
+    a function, the members of a recursive block, or the functions generated for a datatype
+    block. -/
+@[expose] def declFns : Decl → List (Lambda.LFunc CoreLParams)
+  | .func f _ => [f.toLFunc]
+  | .recFuncBlock fs _ => fs.map (·.toLFunc)
+  | .type (.data block) _ =>
+    match Lambda.genBlockFactory (T := CoreLParams) block with
+    | .ok fs => fs.toArray.toList
+    | .error _ => []
+  | _ => []
+
+/-- Adding a declaration to a runtime factory is pushing, in order, the functions it
+    contributes. -/
+theorem Decl.addToRuntimeFactory_eq (F : Lambda.Factory CoreLParams) (d : Decl) :
+    d.addToRuntimeFactory F = (declFns d).foldl Lambda.Factory.pushIfNew F := by
+  cases d with
+  | type t md =>
+    cases t with
+    | data block =>
+      simp only [Decl.addToRuntimeFactory, declFns]
+      split <;> rename_i heq <;> simp only [heq, Lambda.Factory.append, List.foldl_nil,
+          Array.foldl_toList]
+    | _ => rfl
+  | func f md => rfl
+  | recFuncBlock fs md =>
+    simp [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory, declFns, List.foldl_map]
+  | _ => rfl
+
+/-- A function of a factory extended with declarations is one of the factory's or one a
+    declaration contributes. -/
+theorem mem_foldl_addToRuntimeFactory :
+    ∀ (ds : List Decl) (F : Lambda.Factory CoreLParams) (g : Lambda.LFunc CoreLParams),
+      g ∈ (ds.foldl Decl.addToRuntimeFactory F).toArray →
+        g ∈ F.toArray ∨ ∃ d ∈ ds, g ∈ declFns d
+  | [], _, _, h => .inl h
+  | d :: ds, F, g, h => by
+    rcases mem_foldl_addToRuntimeFactory ds _ g h with h | ⟨d', hd', hc⟩
+    · rw [Decl.addToRuntimeFactory_eq] at h
+      rcases Lambda.Factory.mem_foldl_pushIfNew _ _ _ h with h' | h'
+      · exact .inl h'
+      · exact .inr ⟨d, List.mem_cons_self, h'⟩
+    · exact .inr ⟨d', List.mem_cons_of_mem _ hd', hc⟩
 
 end Core
 
