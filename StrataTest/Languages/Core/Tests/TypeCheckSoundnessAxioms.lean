@@ -383,6 +383,13 @@ info: 'Core.TypeSpec.cfg_reachable_configs_progress_forever' depends on axioms:
 #print axioms Core.TypeSpec.cfg_reachable_configs_progress_forever
 
 /--
+info: 'Core.TypeSpec.ProgramWellTyped.progress' depends on axioms:
+[propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Core.TypeSpec.ProgramWellTyped.progress
+
+/--
 info: 'Core.TypeSpec.reachable_configs_progress_forever' depends on axioms:
 [propext, Classical.choice, Quot.sound]
 -/
@@ -406,45 +413,32 @@ info: 'Core.TypeSpec.cfgStep_progress_forever' depends on axioms:
 /--
 info: @Core.typeCheck_progress : ∀ {options : Core.VerifyOptions} {program program' : Core.Program},
   Core.typeCheck options program = Except.ok program' →
-    program.CFGAnalysesCorrect →
-      ∀ {proc : Core.Procedure} {md : Imperative.MetaData Core.Expression},
-        Core.Decl.proc proc md ∈ program'.decls →
-          ∀ {π : String → Option Core.Procedure},
-            (∀ (n : String) (p : Core.Procedure),
-                Core.Program.Procedure.find? program'
-                      (have s := n;
-                      { name := s, metadata := () }) =
-                    some p →
-                  π n = some p) →
-              ∀ {tys : List Core.Expression.Ty},
-                (∀ (ty : Core.Expression.Ty), ty ∈ tys → Lambda.LTy.GroundMono ty) →
-                  ∀ {inst : Core.Procedure},
-                    proc.instantiateTypes tys = some inst →
-                      ∀ {ρ : Imperative.Env Core.Expression},
-                        Imperative.StoreHasTyping ρ.factory ρ.store
-                            (Strata.Util.HMaps.find?
-                              (Core.TypeSpec.procBodyScopes Lambda.TEnv.default.context.types inst)) →
-                          Imperative.StoreFresh ρ.store
-                              (Strata.Util.HMaps.find?
-                                (Core.TypeSpec.procBodyScopes Lambda.TEnv.default.context.types inst)) →
-                            (∀ (ss : List (Imperative.Stmt Core.Expression Core.Command)) (opq : Bool),
-                                inst.body = Imperative.Body.structured ss opq →
-                                  ∀ (evs : List (Imperative.Event Core.Expression))
-                                    (cfg : Imperative.Config Core.Expression (Imperative.CmdExt Core.Expression)),
-                                    Core.CoreStepStarE π (Imperative.Config.stmt (Imperative.Stmt.block "" ss #[]) ρ)
-                                        evs cfg →
-                                      (∃ ρ', cfg = Imperative.Config.terminal ρ') ∨
-                                        (∃ evs' cfg', Core.CoreStepE π cfg evs' cfg') ∨ Core.CallRunsForever π cfg) ∧
-                              ∀ (g : Imperative.DetCFG Core.Expression Core.Command) (opq : Bool),
-                                inst.body = Imperative.Body.cfg g opq →
-                                  ∀ (evs : List (Imperative.Event Core.Expression))
-                                    (c : Imperative.CFGConfig String Core.Command Core.Expression),
-                                    Imperative.StepCFGStarE Core.Expression (Core.EvalCommandE π)
-                                        (Imperative.CFGConfig.atBlock g g.entry ρ) evs c →
-                                      (∃ ρ', c = Imperative.CFGConfig.terminal ρ') ∨
-                                        (∃ evs' c',
-                                            Imperative.StepCFGE Core.Expression (Core.EvalCommandE π) c evs' c') ∨
-                                          Core.CFGCallRunsForever π c
+    program.CFGAnalysesCorrect → Core.Program.Progresses Lambda.TEnv.default.context.types program'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.typeCheck_progress
+
+/--
+info: def Core.Program.Progresses : Core.TypeSpec.TypeScopes → Core.Program → Prop :=
+fun ts0 P =>
+  ∀ (proc : Core.Procedure) (md : Imperative.MetaData Core.Expression),
+    Core.Decl.proc proc md ∈ P.decls →
+      ∀ (π : String → Option Core.Procedure),
+        (∀ (n : String) (p : Core.Procedure),
+            Core.Program.Procedure.find? P
+                  (have s := n;
+                  { name := s, metadata := () }) =
+                some p →
+              π n = some p) →
+          ∀ (tys : List Core.Expression.Ty),
+            (∀ (ty : Core.Expression.Ty), ty ∈ tys → Lambda.LTy.GroundMono ty) →
+              ∀ (inst : Core.Procedure),
+                proc.instantiateTypes tys = some inst →
+                  ∀ (ρ : Imperative.Env Core.Expression),
+                    Imperative.StoreHasTyping ρ.factory ρ.store
+                        (Strata.Util.HMaps.find? (Core.TypeSpec.procBodyScopes ts0 inst)) →
+                      Imperative.StoreFresh ρ.store (Strata.Util.HMaps.find? (Core.TypeSpec.procBodyScopes ts0 inst)) →
+                        Core.BodyProgresses π inst.body ρ
+-/
+#guard_msgs (whitespace := lax) in
+#print Core.Program.Progresses

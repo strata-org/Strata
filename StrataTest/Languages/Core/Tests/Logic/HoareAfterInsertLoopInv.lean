@@ -13,6 +13,7 @@ import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.Transform.InsertLoopInvariantAssertsCoreCorrect
 import Strata.Languages.Core.Typing.Soundness.Core
 import Strata.Transform.LoopElimCoreCorrect
+import Strata.Languages.Core.Typing.Preservation.ProgressForever
 import Strata.Transform.CoreSpecificationProps
 import Strata.Transform.DeadDefElimProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
@@ -66,6 +67,8 @@ The last section applies
 `Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped` to `Count`
 and to every type-checked program, and composes it with loop elimination, the phase after it,
 for well-typedness and for contract triples (`insertThenLoopElim_contractTriple_of_typeCheck`).
+`count_phase_progress` and `insertThenLoopElim_progress_of_typeCheck` add that the programs the
+phases return make progress (`Core.Program.Progresses`).
 -/
 
 open Imperative
@@ -607,6 +610,15 @@ theorem count_phase_runs :
     cases hok
   · exact ⟨s', p', c, hr⟩
 
+/-- **Every run of the phase on `Count` from `initState` returns a program that makes
+    progress** (`Core.Program.Progresses`). With `count_phase_runs`, this is about an actual
+    run. -/
+theorem count_phase_progress {s' : Core.Transform.CoreTransformState} {p' : Core.Program}
+    (h : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState countPgmAST s' p') :
+    p'.Progresses Lambda.TEnv.default.context.types :=
+  Core.TypeSpec.ProgramWellTyped.progress (count_phase_wellTyped h).1
+    Strata.HoareUtils.defaultScopes_find?
+
 /-- **Inserting the loop invariant checks and then eliminating loops keeps every type-checked
     program well typed**, by `Core.Specification.PhasePreservesWellTypedWhen.comp`: the second
     phase's generator and factory premises come from the first phase's result, and its label
@@ -633,6 +645,26 @@ theorem insertThenLoopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     ⟨fun y h => (by rw [Strata.HoareUtils.defaultScopes_find? y] at h; cases h), hnames⟩
     (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun₁ hlab hrun₂).imp_right
     And.left
+
+/-- **Inserting the loop invariant checks and then eliminating loops returns, from a type-checked
+    program, a program that makes progress** (`Core.Program.Progresses`). -/
+theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
+    (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState)
+    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
+      (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
+        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
+      ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
+        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false)
+    (hrun₁ : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s₁ p₁)
+    (hlab : ∀ proc md ss opq, Core.Decl.proc proc md ∈ p₁.decls →
+      proc.body = .structured ss opq → ∀ l ∈ Imperative.Block.getBlockLabels ss,
+        l.startsWith Core.loopElimPrefix = Bool.false)
+    (hrun₂ : Core.loopElimPipelinePhase.Runs s₁ p₁ s' p') :
+    p'.Progresses Lambda.TEnv.default.context.types :=
+  Core.TypeSpec.ProgramWellTyped.progress
+    (insertThenLoopElim_wellTyped_of_typeCheck opts p q p₁ p' s₁ s' htc hdom hnames hrun₁ hlab
+      hrun₂).1 Strata.HoareUtils.defaultScopes_find?
 
 /-- **Inserting the loop invariant checks and then eliminating loops carries contract triples
     back**, by `Core.Specification.PhasePreservesContractTripleWhen.comp`: a procedure `f` with a

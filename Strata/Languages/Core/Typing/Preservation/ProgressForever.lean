@@ -16,8 +16,8 @@ import Strata.Languages.Core.StatementProps
 
 /-! ## Progress with callees that run on, for structured and control-flow graph runs
 
-A call whose callee has no complete run is not stuck if the callee itself runs on forever. The
-results here replace "runs a call that does not finish" in the one-step progress theorems
+A call whose callee has no complete run counts as progress if the callee itself runs on forever.
+The results here replace "runs a call that does not finish" in the one-step progress theorems
 (`coreStep_progress`, `cfgStep_progress`) by "runs a call whose callee runs on without finishing"
 (`CallRunsForever`, `CFGCallRunsForever`, defined by mutual coinduction), for structured and
 control-flow graph callees alike.
@@ -30,6 +30,8 @@ Key results:
   is finished, steps, or runs a call whose callee runs on. The programs are typed in empty
   ambient scopes; the procedures may have type parameters, and a run starts at any ground
   instance.
+* `ProgramWellTyped.progress`: every procedure of a well-typed program, structured or
+  control-flow graph, makes progress (`Program.Progresses`).
 -/
 
 namespace Core
@@ -395,6 +397,15 @@ theorem cfg_reachable_configs_progress_forever {C0 : LContext CoreLParams} {ts0 
     have hf := cfgStepStar_preserves_cfgStoreFresh hw hgnd hstar (hreach [] _ (.refl _))
       (CFGStoreFresh.of_storeFresh hfreshR)
     exact cfgStep_progress_forever hP ht0 hπ hw hgnd hty hf
+
+/-- Progress for a well-typed program: every procedure of a program well typed in empty
+    ambient scopes makes progress from the start of a run (`Program.Progresses`), for structured
+    and control-flow graph bodies. -/
+theorem ProgramWellTyped.progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Program}
+    (hP : ProgramWellTyped C0 ts0 P) (ht0 : ∀ x, ts0.find? x = none) : P.Progresses ts0 :=
+  fun _ _ hmem _ hπ _ htys _ hinst _ hρ hfresh =>
+    ⟨fun _ _ hI => reachable_configs_progress_forever hP ht0 hmem hπ htys hinst hI hρ hfresh,
+      fun _ _ hI => cfg_reachable_configs_progress_forever hP ht0 hmem hπ htys hinst hI hρ hfresh⟩
 
 end -- public section
 

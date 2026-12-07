@@ -338,6 +338,24 @@ coinductive CFGCallRunsForever (π : String → Option Procedure) :
 
 end
 
+/-- A run of the procedure body `body` from `ρ` makes progress: every configuration it reaches is
+    finished, can take a step, or is about to run a call whose callee runs forever
+    (`CallRunsForever`, `CFGCallRunsForever`). A structured body runs as a block, a control-flow
+    graph body from its entry. Unlike `EventLang.Stuck`, a configuration about to run a call whose
+    callee runs forever counts as making progress here, though the call may take no step: a call
+    steps only by a complete run of its callee. -/
+@[expose] def BodyProgresses (π : String → Option Procedure) (body : Procedure.Body)
+    (ρ : Env Expression) : Prop :=
+  (∀ ss opq, body = .structured ss opq → ∀ evs cfg,
+    CoreStepStarE π (.stmt (Imperative.Stmt.block "" ss #[]) ρ) evs cfg →
+      (∃ ρ', cfg = .terminal ρ') ∨ (∃ evs' cfg', CoreStepE π cfg evs' cfg') ∨
+        CallRunsForever π cfg) ∧
+  (∀ g opq, body = .cfg g opq → ∀ evs c,
+    Imperative.StepCFGStarE Expression (EvalCommandE π) (.atBlock g g.entry ρ) evs c →
+      (∃ ρ', c = .terminal ρ') ∨
+        (∃ evs' c', Imperative.StepCFGE Expression (EvalCommandE π) c evs' c') ∨
+        CFGCallRunsForever π c)
+
 /-! ## Old-variable environment augmentation -/
 
 /-- Augment an environment with old-variable bindings for a set of variables

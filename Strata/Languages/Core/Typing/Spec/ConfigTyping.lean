@@ -12,7 +12,8 @@ public import Strata.Languages.Core.StatementSemantics
 
 `ConfigWellTyped` types the configurations of Core's small-step semantics, and
 `CFGConfigWellTyped` those of a control-flow graph run. `CalleesTyVarsScoped` is a condition on
-the program's procedures that a well-typed program satisfies. -/
+the program's procedures that a well-typed program satisfies. `Core.Program.Progresses` says
+every procedure of a program makes progress from the start of a run. -/
 
 namespace Core
 namespace TypeSpec
@@ -173,6 +174,20 @@ inductive CFGConfigWellTyped (P : Program) (F : Expression.Factory) (S : Subst)
   ∀ n p ss opq, Program.Procedure.find? P n = some p → p.body = .structured ss opq →
     Statements.AllDeclTys (fun ty => ∀ τ, ty = .forAll [] τ →
       ∀ a ∈ LMonoTy.freeVars τ, a ∈ p.header.typeArgs) ss
+
+/-- Every procedure of `P` makes progress (`BodyProgresses`) from the start of a run in the
+    scopes `ts0`: at ground type arguments, from a store that conforms to the body scopes and
+    binds nothing else, against a procedure table that contains the procedures of `P`. -/
+@[expose] def _root_.Core.Program.Progresses (ts0 : TypeScopes) (P : Program) : Prop :=
+  ∀ proc md, Decl.proc proc md ∈ P.decls →
+  ∀ π : String → Option Procedure,
+    (∀ (n : String) p, Program.Procedure.find? P n = some p → π n = some p) →
+  ∀ tys : List Expression.Ty, (∀ ty ∈ tys, LTy.GroundMono ty) →
+  ∀ inst, proc.instantiateTypes tys = some inst →
+  ∀ ρ : Env Expression,
+    StoreHasTyping ρ.factory ρ.store (procBodyScopes ts0 inst).find? →
+    StoreFresh ρ.store (procBodyScopes ts0 inst).find? →
+    BodyProgresses π inst.body ρ
 
 end -- public section
 

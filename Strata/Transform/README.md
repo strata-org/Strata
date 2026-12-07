@@ -181,7 +181,9 @@ in the same `C` and `ts`, and ends in a state with the same properties, so the s
 consecutive phases compose, each starting from the factory the one before it left.
 Keeping `C` and `ts` fixed fits phases that add only local variables and labels. A pass states it
 as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in `<Pass>Correct.lean`
-when there is no Core-level file.
+when there is no Core-level file. A program well typed in empty scopes makes progress
+(`Core.Program.Progresses`, by `TypeSpec.ProgramWellTyped.progress`), so what such a phase returns
+does too; a run about to call a callee that runs forever counts as making progress.
 
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 
