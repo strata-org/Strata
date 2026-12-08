@@ -16,6 +16,7 @@ import Strata.DL.Lambda.LTyUnifyProps
 import Strata.Util.ListUtilsProps
 import Strata.Languages.Core.CallWFProps
 public import Strata.Languages.Core.CallWF
+public import Strata.Languages.Core.WF
 import all Strata.Languages.Core.CallWF
 import Strata.Util.OrderedSetProps
 import Strata.DL.Imperative.MetaDataProps
@@ -31,6 +32,9 @@ Key results:
 
 - `Procedure.mapExprs_id` — `Procedure.mapExprs` with the identity is the
   identity (the procedure-level analog of `Statements.mapExprs_id`).
+- `Procedure.Spec.mem_getCheckExprs`, `Procedure.Spec.mem_getDefaultCheckExprs` — the
+  expressions `Procedure.Spec.getCheckExprs` lists are those of the clauses, and the ones
+  `Procedure.Spec.getDefaultCheckExprs` lists are those of the clauses that are not `free`.
 - `Procedure.Header.keys_getInoutParams`, `Procedure.Header.keys_getOutputOnlyParams` —
   the keys of Core's inout and output-only formals are the generic
   `Calls.inoutParams` / `Calls.outputOnlyParams`.
@@ -43,7 +47,8 @@ Key results:
 - `DetCFG.BlocksRel.lookup` — graphs with related blocks have, at each label, related commands,
   transfers and metadata.
 - `DetCFG.mapCmdsGuards_targets` — mapping a control-flow graph's commands and guards keeps
-  each block's label and branch targets.
+  each block's label and branch targets; `DetCFG.lookup_mapCmdsGuards` — its block at a label is
+  the map of the original's.
 - `DetCFG.mapCmdsGuards_calledProcedureNames` — mapping its commands by a map that keeps each
   command's callees keeps the procedures the graph calls.
 - `DetCFG.mapCmdsGuards_eq_of_blocksRel` — control-flow graphs with related blocks agree after
@@ -71,6 +76,8 @@ Key results:
   `Procedure.instantiateTypes_abstract_formalTypes`: the instance, with an abstract body, at
   the images of the type parameters under a substitution exists and has the formal types under
   it, when the type parameters are distinct and cover the formals' type variables.
+  `Procedure.instantiateTypes_exists`: a procedure whose declarations are at monotypes has an
+  instance at any monotype arguments.
 - The callee's entry frame of a call: `callEntry_frame` (its parts), `callEntry_input_slot` (an
   input formal holds the value of the argument's expression, `Transform.typedInputArgExpr`) and
   `Transform.typedInputExprs_getElem?`, `Transform.typedInputArgExpr_fvars`;
@@ -169,6 +176,40 @@ theorem Procedure.mapExprs_id (p : Procedure) : Procedure.mapExprs id p = p := b
       | cfg c => rfl
       | abstract => rfl
 
+/-- The expressions `Procedure.Spec.getCheckExprs` lists are the expressions of the clauses. -/
+theorem Procedure.Spec.mem_getCheckExprs {conds : ListMap CoreLabel Procedure.Check}
+    {e : Expression.Expr} :
+    e ∈ Procedure.Spec.getCheckExprs conds ↔
+      ∃ label check, (label, check) ∈ conds.toList ∧ check.expr = e := by
+  unfold Procedure.Spec.getCheckExprs
+  rw [ListMap.values_eq_map_snd]
+  constructor
+  · intro h
+    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp h
+    obtain ⟨⟨l, c'⟩, hm, rfl⟩ := List.mem_map.mp hc
+    exact ⟨l, c', hm, rfl⟩
+  · rintro ⟨l, c, hm, rfl⟩
+    exact List.mem_map.mpr ⟨c, List.mem_map.mpr ⟨(l, c), hm, rfl⟩, rfl⟩
+
+/-- The expressions `Procedure.Spec.getDefaultCheckExprs` lists are the expressions of the
+    clauses that are not `free`. -/
+theorem Procedure.Spec.mem_getDefaultCheckExprs {conds : ListMap CoreLabel Procedure.Check}
+    {e : Expression.Expr} :
+    e ∈ Procedure.Spec.getDefaultCheckExprs conds ↔
+      ∃ label check, (label, check) ∈ conds.toList ∧
+        check.attr = Procedure.CheckAttr.Default ∧ check.expr = e := by
+  unfold Procedure.Spec.getDefaultCheckExprs
+  rw [ListMap.values_eq_map_snd]
+  constructor
+  · intro h
+    obtain ⟨c, hc, hsome⟩ := List.mem_filterMap.mp h
+    obtain ⟨⟨l, c'⟩, hm, rfl⟩ := List.mem_map.mp hc
+    split at hsome
+    · next hattr => exact ⟨l, c', hm, hattr, Option.some.inj hsome⟩
+    · cases hsome
+  · rintro ⟨l, c, hm, hattr, rfl⟩
+    exact List.mem_filterMap.mpr ⟨c, List.mem_map.mpr ⟨(l, c), hm, rfl⟩, by simp [hattr]⟩
+
 /-- A structured body calls exactly the procedures called by its statements. -/
 @[simp] theorem Procedure.Body.calledProcedureNames_structured (ss : Statements) :
     Procedure.Body.calledProcedureNames (.structured ss opq)
@@ -203,6 +244,41 @@ theorem DetCFG.mapCmdsGuards_targets (g : DetCFG) (fc : Command → Command)
     simp [h, Imperative.DetTransferCmd.mapGuard_condGoto, Imperative.DetTransferCmd.mapGuard_finish,
       Imperative.DetTransferCmd.targets]
 
+/-- The block a graph with its commands, guards and metadata mapped has at a label is the map of
+    the original's block there. -/
+theorem DetCFG.lookup_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
+    (fe : Expression.Expr → Expression.Expr) (t : String) :
+    (DetCFG.mapCmdsGuards g fc fe).blocks.lookup t = (g.blocks.lookup t).map fun blk =>
+      { blk with cmds := blk.cmds.map fc, md := blk.md.mapExprs fe,
+                 transfer := blk.transfer.mapGuard fe } := by
+  show List.lookup t (g.blocks.map fun p =>
+    (p.1, { p.2 with cmds := p.2.cmds.map fc, md := p.2.md.mapExprs fe,
+                     transfer := p.2.transfer.mapGuard fe })) = _
+  exact List.lookup_map_snd_map (fun _ (blk : Imperative.DetBlock String Command Expression) =>
+    { blk with cmds := blk.cmds.map fc, md := blk.md.mapExprs fe,
+               transfer := blk.transfer.mapGuard fe }) t g.blocks
+
+/-- A block of a graph with its commands, guards and metadata mapped declares the locals the
+    original's block with the same label declares, when the command map keeps the variables each
+    command defines. -/
+theorem DetCFG.lookup_mapCmdsGuards_initVars {g : DetCFG} {fc : Command → Command}
+    {fe : Expression.Expr → Expression.Expr}
+    (h : ∀ c, Command.definedVars (fc c) = Command.definedVars c) :
+    ∀ t b', (DetCFG.mapCmdsGuards g fc fe).blocks.lookup t = some b' →
+      ∃ b, g.blocks.lookup t = some b ∧ WF.blockInitVars b' = WF.blockInitVars b := by
+  intro t b' hb'
+  obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp ((DetCFG.lookup_mapCmdsGuards g fc fe t) ▸ hb')
+  exact ⟨b, hb, by simp only [WF.blockInitVars, List.flatMap_map, h]⟩
+
+/-- A graph with its commands, guards and metadata mapped has a block at each label the original
+    has one at. -/
+theorem DetCFG.lookup_mapCmdsGuards_isSome {g : DetCFG} {fc : Command → Command}
+    {fe : Expression.Expr → Expression.Expr} {t : String}
+    {b : Imperative.DetBlock String Command Expression}
+    (hb : g.blocks.lookup t = some b) :
+    ∃ b', (DetCFG.mapCmdsGuards g fc fe).blocks.lookup t = some b' :=
+  ⟨_, by rw [DetCFG.lookup_mapCmdsGuards, hb]; rfl⟩
+
 /-- A procedure's callees are exactly the callees of its body. -/
 @[simp] theorem Procedure.calledProcedureNames_eq_body (p : Procedure) :
     Procedure.calledProcedureNames p = Procedure.Body.calledProcedureNames p.body := by
@@ -223,6 +299,15 @@ def DetTransferRel (G : Expression.Expr → Expression.Expr → Prop) :
   | .condGoto p lt lf md, .condGoto p' lt' lf' md' => G p p' ∧ lt = lt' ∧ lf = lf' ∧ md = md'
   | .finish md, .finish md' => md = md'
   | _, _ => False
+
+/-- Transfers that branch or finish alike have the same targets. -/
+theorem DetTransferRel.targets_eq {G : Expression.Expr → Expression.Expr → Prop} :
+    ∀ {t t' : Imperative.DetTransferCmd String Expression}, DetTransferRel G t t' →
+      t.targets = t'.targets
+  | .condGoto _ _ _ _, .condGoto _ _ _ _, ⟨_, rfl, rfl, _⟩ => rfl
+  | .finish _, .finish _, _ => rfl
+  | .condGoto _ _ _ _, .finish _, h => h.elim
+  | .finish _, .condGoto _ _ _ _, h => h.elim
 
 /-- `c'` has the blocks of `c` with the same labels in the same order and the same entry; each
     command of `c'` is related by `R` to the command of `c` at the same position, each transfer
@@ -590,6 +675,84 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       Imperative.Procedure.mk.injEq, and_true]
     exact ⟨rfl, rfl⟩
 
+/-- **An instance of a procedure with another structured body.** When `proc`, with structured
+    body `ss`, has the instance `inst` at `tys`, a body `ss'` declaring variables only at
+    monotypes when `ss` does gives `proc` with body `ss'` the instance `inst` with body `ss'`
+    mapped as `ss` is in `inst`: by the substitution `S` of the type arguments for the type
+    parameters, which is empty when `proc` has none. -/
+theorem Procedure.instantiateTypes_withBody {proc inst : Procedure} {tys : List Expression.Ty}
+    {ss ss' : Statements} {opq : Bool} (h : proc.instantiateTypes tys = some inst)
+    (hb : proc.body = .structured ss opq)
+    (hmono : (Imperative.Block.initTypes ss).all LTy.isMonoType = Bool.true →
+      (Imperative.Block.initTypes ss').all LTy.isMonoType = Bool.true) :
+    ∃ S : Lambda.Subst,
+      inst.body = .structured (mapStmtsTys (Lambda.LMonoTy.subst S) ss) opq ∧
+      Procedure.instantiateTypes { proc with body := .structured ss' opq } tys =
+        some { inst with body := .structured (mapStmtsTys (Lambda.LMonoTy.subst S) ss') opq } := by
+  unfold Procedure.instantiateTypes at h ⊢
+  simp only at ⊢
+  split at h
+  · rename_i hempty
+    rw [ite_eq_left hempty]
+    split at h
+    · rename_i htys
+      cases h
+      refine ⟨Lambda.Subst.empty, ?_, ?_⟩
+      · rw [Statements.mapStmtsTys_subst_empty, hb]
+      · rw [ite_eq_left htys, Statements.mapStmtsTys_subst_empty]
+    · cases h
+  · rename_i hne
+    rw [ite_eq_right hne]
+    split at h
+    · cases h
+    · rename_i hlen
+      rw [ite_eq_right hlen]
+      split at h
+      · cases h
+      · rename_i hm0
+        have hm1 : Procedure.initTypesMono { proc with body := .structured ss' opq } =
+            Bool.true := by
+          simp only [Bool.not_eq_true', Bool.not_eq_false] at hm0
+          simp only [Procedure.initTypesMono, hb] at hm0 ⊢
+          exact hmono hm0
+        rw [ite_eq_right (by simp [hm1])]
+        obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+        refine ⟨Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms], ?_, ?_⟩
+        · simp only [Procedure.mapTys, hb]
+        · simp only [hms, Option.map_some, Procedure.mapTys]
+
+/-- An instance of a procedure is the procedure with its types mapped by the substitution of
+    monotypes for its type parameters, and no type parameters. -/
+theorem Procedure.instantiateTypes_eq_mapTys {proc inst : Procedure} {tys : List Expression.Ty}
+    (h : proc.instantiateTypes tys = some inst) :
+    ∃ ms, tys.mapM Lambda.LTy.toMonoType? = some ms ∧
+      inst = proc.mapTys (Lambda.LMonoTy.subst
+        (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) [] := by
+  unfold Procedure.instantiateTypes at h
+  split at h
+  · rename_i hempty
+    split at h
+    · rename_i htys
+      cases h
+      have hnil : proc.header.typeArgs = [] := List.isEmpty_iff.1 hempty
+      have htysnil : tys = [] := List.isEmpty_iff.1 htys
+      subst htysnil
+      have hid : Lambda.LMonoTy.subst
+          (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ([] : List Lambda.LMonoTy)]) =
+          id := by
+        funext m
+        refine Lambda.LMonoTy.subst_of_hasEmptyScopes ?_ m
+        simp [hnil, Lambda.Subst.hasEmptyScopes, Strata.Util.HMaps.ofScopes]
+      refine ⟨[], rfl, ?_⟩
+      rw [hid, Procedure.mapTys_id, ← hnil]
+    · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+  exact ⟨ms, hms, rfl⟩
+
 /-- A procedure whose body declares variables only at monotypes, instantiated at its own type
     parameters read as type variables, is the procedure without type parameters. -/
 theorem Procedure.instantiateTypes_own_typeArgs (proc : Procedure)
@@ -771,53 +934,6 @@ private theorem mapM_toMonoType_of_mono :
       rfl
     exact ⟨m :: ms, hcons⟩
 
-/-- Instantiating a procedure with a structured body, whose declarations are all at monotypes,
-    at monotype arguments, one per type parameter, gives a procedure with a structured body. -/
-theorem Procedure.instantiateTypes_structured {proc : Procedure} {tys : List Expression.Ty}
-    {ss : List Statement} (hlen : tys.length = proc.header.typeArgs.length)
-    (hmono : ∀ ty ∈ tys, ∃ m, ty = .forAll [] m) (hinits : proc.initTypesMono = true)
-    {opq : Bool} (hbody : proc.body = .structured ss opq) :
-    ∃ inst ss', proc.instantiateTypes tys = some inst ∧ inst.body = .structured ss' opq := by
-  obtain ⟨ms, hms⟩ := mapM_toMonoType_of_mono tys hmono
-  by_cases hempty : proc.header.typeArgs.isEmpty = true
-  · have hnil : proc.header.typeArgs = [] := List.isEmpty_iff.1 hempty
-    have hzero : proc.header.typeArgs.length = 0 := by
-      rw [hnil]
-      rfl
-    have htys : tys = [] := List.length_eq_zero_iff.1 (hlen.trans hzero)
-    subst htys
-    have hinst : proc.instantiateTypes [] = some proc := by
-      simp only [Procedure.instantiateTypes, hempty, List.isEmpty_nil, ite_true]
-    exact ⟨proc, ss, hinst, hbody⟩
-  · refine ⟨proc.mapTys
-        (LMonoTy.subst (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) [],
-      mapStmtsTys (LMonoTy.subst (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) ss,
-      ?_, ?_⟩
-    · simp only [Procedure.instantiateTypes, hempty, Bool.false_eq_true, ↓reduceIte, hlen,
-        ne_eq, not_true_eq_false, hinits, Bool.not_true, hms, Option.map_some]
-    · simp only [Procedure.mapTys, hbody]
-
-/-- Instantiating an abstract procedure at monotype arguments, one per type parameter, gives an
-    abstract procedure. -/
-theorem Procedure.instantiateTypes_abstract {proc : Procedure} {tys : List Expression.Ty}
-    (hlen : tys.length = proc.header.typeArgs.length)
-    (hmono : ∀ ty ∈ tys, ∃ m, ty = .forAll [] m) (hbody : proc.body = .abstract) :
-    ∃ inst, proc.instantiateTypes tys = some inst ∧ inst.body = .abstract := by
-  obtain ⟨ms, hms⟩ := mapM_toMonoType_of_mono tys hmono
-  have hinits : proc.initTypesMono = true := by
-    simp only [Procedure.initTypesMono, hbody, List.all_nil]
-  by_cases hempty : proc.header.typeArgs.isEmpty = true
-  · have htys : tys = [] := List.length_eq_zero_iff.1
-      (hlen.trans (by rw [List.isEmpty_iff.1 hempty]; rfl))
-    subst htys
-    exact ⟨proc, by simp only [Procedure.instantiateTypes, hempty, List.isEmpty_nil, ite_true],
-      hbody⟩
-  · refine ⟨proc.mapTys
-        (LMonoTy.subst (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) [], ?_, ?_⟩
-    · simp only [Procedure.instantiateTypes, hempty, Bool.false_eq_true, ↓reduceIte, hlen,
-        ne_eq, not_true_eq_false, hinits, Bool.not_true, hms, Option.map_some]
-    · simp only [Procedure.mapTys, hbody]
-
 /-- An instance of an abstract procedure is abstract. -/
 theorem Procedure.instantiateTypes_body_abstract {proc inst : Procedure} {tys : List Expression.Ty}
     (h : proc.instantiateTypes tys = some inst) (hbody : proc.body = .abstract) :
@@ -834,6 +950,47 @@ theorem Procedure.instantiateTypes_body_abstract {proc inst : Procedure} {tys : 
   · cases h
   obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
   simp only [Procedure.mapTys, hbody]
+
+/-- A procedure whose declarations are all at monotypes has an instance at monotype arguments, one
+    per type parameter. -/
+theorem Procedure.instantiateTypes_exists {proc : Procedure} {tys : List Expression.Ty}
+    (hlen : tys.length = proc.header.typeArgs.length)
+    (hmono : ∀ ty ∈ tys, ∃ m, ty = .forAll [] m) (hinits : proc.initTypesMono = true) :
+    ∃ inst, proc.instantiateTypes tys = some inst := by
+  obtain ⟨ms, hms⟩ := mapM_toMonoType_of_mono tys hmono
+  by_cases hempty : proc.header.typeArgs.isEmpty = true
+  · have hzero : proc.header.typeArgs.length = 0 := by
+      rw [List.isEmpty_iff.1 hempty]
+      rfl
+    have htys : tys = [] := List.length_eq_zero_iff.1 (hlen.trans hzero)
+    subst htys
+    exact ⟨proc, by simp only [Procedure.instantiateTypes, hempty, List.isEmpty_nil, ite_true]⟩
+  · exact ⟨proc.mapTys
+        (LMonoTy.subst (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) [], by
+      simp only [Procedure.instantiateTypes, hempty, Bool.false_eq_true, ↓reduceIte, hlen,
+        ne_eq, not_true_eq_false, hinits, Bool.not_true, hms, Option.map_some]⟩
+
+/-- Instantiating a procedure with a structured body, whose declarations are all at monotypes,
+    at monotype arguments, one per type parameter, gives a procedure with a structured body. -/
+theorem Procedure.instantiateTypes_structured {proc : Procedure} {tys : List Expression.Ty}
+    {ss : List Statement} (hlen : tys.length = proc.header.typeArgs.length)
+    (hmono : ∀ ty ∈ tys, ∃ m, ty = .forAll [] m) (hinits : proc.initTypesMono = true)
+    {opq : Bool} (hbody : proc.body = .structured ss opq) :
+    ∃ inst ss', proc.instantiateTypes tys = some inst ∧ inst.body = .structured ss' opq := by
+  obtain ⟨inst, hinst⟩ := Procedure.instantiateTypes_exists hlen hmono hinits
+  obtain ⟨_, -, -, -, hb⟩ := Procedure.instantiateTypes_spec hinst
+  exact ⟨inst, _, hinst, hb ss opq hbody⟩
+
+/-- Instantiating an abstract procedure at monotype arguments, one per type parameter, gives an
+    abstract procedure. -/
+theorem Procedure.instantiateTypes_abstract {proc : Procedure} {tys : List Expression.Ty}
+    (hlen : tys.length = proc.header.typeArgs.length)
+    (hmono : ∀ ty ∈ tys, ∃ m, ty = .forAll [] m) (hbody : proc.body = .abstract) :
+    ∃ inst, proc.instantiateTypes tys = some inst ∧ inst.body = .abstract := by
+  have hinits : proc.initTypesMono = true := by
+    simp only [Procedure.initTypesMono, hbody, List.all_nil]
+  obtain ⟨inst, hinst⟩ := Procedure.instantiateTypes_exists hlen hmono hinits
+  exact ⟨inst, hinst, Procedure.instantiateTypes_body_abstract hinst hbody⟩
 
 /-- An instance of a procedure with a CFG body has a CFG body. -/
 theorem Procedure.instantiateTypes_body_cfg {proc inst : Procedure} {tys : List Expression.Ty}

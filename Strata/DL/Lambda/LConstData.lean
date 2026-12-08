@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Lambda.Factory
+public import Strata.DL.Lambda.TypeFactory
 
 /-! # Datatype values and constructor applications
 
@@ -20,6 +21,14 @@ expression cannot occur; these functions move between the two forms, and compare
 - `Factory.isGroundConstr` — whether a name is a constructor of a factory at a given ground
   signature.
 - `LConst.ctorsIn` — whether every datatype value in a constant names such a constructor.
+- `LConst.tyRefs` — the type constructor names in the sorts a constant carries.
+- `LExpr.CtorsIn` — every datatype value in a constant of an expression names such a
+  constructor; `LExpr.ctorsIn` decides it. The evaluator-consistency condition of a model
+  (`LFunc.InterpConsistentEval`) constrains a concrete evaluator only on such arguments and
+  results.
+- `LFunc.EvalKeepsCtorsIn` — the concrete evaluator of a function keeps `LExpr.CtorsIn` at every
+  factory; `Factory.EvalKeepsCtorsIn` — the concrete evaluators of a factory keep it at the
+  factory itself.
 - `LConst.renameData` — a constant with the operators of its datatype values renamed.
 - `LConst.eqlIn` — the equality of two constants, deciding datatype values whose operators are
   such constructors by the disjointness and injectivity of constructors.
@@ -124,6 +133,28 @@ mutual
 end
 
 mutual
+/-- The type constructor names (`getTypeRefs`) in the sorts a constant carries: the key and value
+    sorts of a map literal, the element sort of a sequence literal, the sort and argument sorts of
+    a datatype value, and those of the constants inside it. -/
+@[expose] def LConst.tyRefs : LConst → List String
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => []
+  | .mapConst k v d ⟨es⟩ =>
+    getTypeRefs k.toMonoTy ++ getTypeRefs v.toMonoTy ++ d.tyRefs ++ LConst.tyRefsEntries es
+  | .sequenceConst a ⟨es⟩ => getTypeRefs a.toMonoTy ++ LConst.tyRefsElems es
+  | .dataConst _ as s ⟨es⟩ =>
+    getTypeRefs s.toMonoTy ++ as.flatMap (fun a => getTypeRefs a.toMonoTy) ++
+      LConst.tyRefsElems es
+/-- `LConst.tyRefs` for every key and value of map entries. -/
+@[expose] def LConst.tyRefsEntries : List (LConst × LConst) → List String
+  | [] => []
+  | (a, b) :: rest => a.tyRefs ++ b.tyRefs ++ LConst.tyRefsEntries rest
+/-- `LConst.tyRefs` for every element of a list. -/
+@[expose] def LConst.tyRefsElems : List LConst → List String
+  | [] => []
+  | a :: rest => a.tyRefs ++ LConst.tyRefsElems rest
+end
+
+mutual
 /-- The equality of two constants of one sort, knowing the constructors of `F`: two datatype
     values whose operators are constructors of `F` at their ground signatures
     (`Factory.isGroundConstr`) are different when their constructors differ, and otherwise
@@ -172,6 +203,36 @@ mutual
   | [] => []
   | a :: rest => a.renameData f :: LConst.renameDataElems f rest
 end
+
+
+/-! ### Expressions whose datatype values name constructors of a factory -/
+
+section CtorsIn
+
+/-- Every datatype value in a constant of `e` names a constructor of `F` at its ground signature
+    (`LConst.ctorsIn`). -/
+@[expose] def LExpr.CtorsIn (F : Factory T) (e : LExpr T.mono) : Prop :=
+  ∀ c ∈ e.getConsts, c.ctorsIn F = true
+
+/-- The decided form of `LExpr.CtorsIn`. -/
+@[expose] def LExpr.ctorsIn (F : Factory T) (e : LExpr T.mono) : Bool :=
+  e.getConsts.all (·.ctorsIn F)
+
+/-- The concrete evaluator of `fn`, if any, keeps `LExpr.CtorsIn` at every factory `G`: on
+    arguments whose datatype values name constructors of `G`, its result has the same property. -/
+@[expose] def LFunc.EvalKeepsCtorsIn (fn : LFunc T) : Prop :=
+  ∀ (G : Factory T) ceval, fn.concreteEval = some ceval →
+    ∀ md opTy args r, ceval md opTy args = some r →
+      (∀ a ∈ args, LExpr.CtorsIn G a) → LExpr.CtorsIn G r
+
+/-- Every concrete evaluator of `F` keeps `LExpr.CtorsIn` at `F` itself: on arguments whose
+    datatype values name constructors of `F`, its result has the same property. -/
+@[expose] def Factory.EvalKeepsCtorsIn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+  ∀ (f : String), (hf : f ∈ F) → ∀ ceval md opTy args result, (F[f]).concreteEval = some ceval →
+    .some result = ceval md opTy args → (∀ a ∈ args, LExpr.CtorsIn F a) →
+      LExpr.CtorsIn F result
+
+end CtorsIn
 
 end -- public section
 

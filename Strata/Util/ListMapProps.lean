@@ -359,6 +359,17 @@ theorem ListMap.find?_zip_of_rel₂ {α β γ : Type} [DecidableEq α] {R : β �
         simp only [hk, ite_false]
         exact find?_zip_of_rel₂ m _ htl x v' hfind
 
+/-- `ListMap.find?` is `List.lookup`. -/
+theorem ListMap.find?_eq_lookup {α β : Type} [DecidableEq α] [BEq α] [LawfulBEq α] :
+    ∀ (m : ListMap α β) (a : α), m.find? a = m.toList.lookup a
+  | [], _ => rfl
+  | (k, v) :: m, a => by
+    simp only [ListMap.find?, ListMap.toList, List.lookup_cons]
+    by_cases h : k = a
+    · subst h; simp
+    · rw [ite_eq_right_iff.mpr (fun h' => absurd h' h), beq_false_of_ne (Ne.symm h)]
+      exact ListMap.find?_eq_lookup m a
+
 end
 
 public section
@@ -664,6 +675,19 @@ theorem Map.find?_of_not_mem_values [DecidableEq α] (S : Map α β)
       exact ⟨fun a => hne a.symm, ih h1⟩
   done
 
+
+/-- Looking a key up in the map pairing each element of `L` with its image under `f` gives the
+    image of the key, and some image when the key is in `L`. -/
+theorem Map.find?_map_pair {α β : Type} [DecidableEq α] (f : α → β) :
+    ∀ (L : List α) (k : α), (k ∈ L → Map.find? (L.map fun x => (x, f x)) k = some (f k)) ∧
+      ∀ v, Map.find? (L.map fun x => (x, f x)) k = some v → v = f k
+  | [], _ => ⟨nofun, nofun⟩
+  | a :: L, k => by
+    by_cases h : a = k
+    · subst h; simp [Map.find?]
+    · simp only [List.map_cons, Map.find?, h, ite_false, List.mem_cons]
+      exact ⟨fun hk => (find?_map_pair f L k).1 (hk.resolve_left (Ne.symm h)),
+        (find?_map_pair f L k).2⟩
 
 theorem Map.find?_fmap [DecidableEq α] (m : Map α β) (f : β → γ) (k : α) :
     Map.find? (m.fmap f) k = (Map.find? m k).map f := by

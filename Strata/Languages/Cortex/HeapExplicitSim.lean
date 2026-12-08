@@ -198,7 +198,7 @@ theorem eval_entryAllocated {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel
     · exact ⟨false, LExpr.denoteEval_eq_false ho (hne _)
         (((isOfTy_iff rfl).1 hv).2.trans ((isOfTy_iff rfl).1 hn).2.symm) hvn⟩
   have hor := eval_orT hm ha hb
-  rcases hs hv with h1 | h2
+  rcases hs.self hv with h1 | h2
   · have h1' : apiEval f [("$h", h), ("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) =
         some (HasBool.ttVal (P := Core.Expression) f) := by
       refine (LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => ?_).trans h1
@@ -237,12 +237,20 @@ private theorem isSubtype_congr {p q : UnorderedProgram} (hc : p.composites = q.
     | succ n ih => intro l; cases l <;> simp only [UnorderedProgram.isSubtype.go, ih, hpar]
   funext a b; simp only [UnorderedProgram.isSubtype, hgo, hc]
 
-/-- `isSubtypeTy` reads only the composites and the subtyping of arrays. -/
+/-- `isSubtypeTy` reads only the composites, the constrained types and the subtyping of
+arrays. -/
 private theorem isSubtypeTy_congr {p q : UnorderedProgram} (hc : p.composites = q.composites)
-    (ha : p.covariantArrays = q.covariantArrays) (hp : p.arrayParents = q.arrayParents) :
-    ∀ a b, p.isSubtypeTy a b = q.isSubtypeTy a b := by
+    (hk : p.constrained = q.constrained) (ha : p.covariantArrays = q.covariantArrays)
+    (hp : p.arrayParents = q.arrayParents) : ∀ a b, p.isSubtypeTy a b = q.isSubtypeTy a b := by
+  have hcomp : p.component? = q.component? := by
+    funext t; simp only [UnorderedProgram.component?, hk]
+  have hgo : ∀ n a b, UnorderedProgram.isSubtypeTy.go p n a b =
+      UnorderedProgram.isSubtypeTy.go q n a b := by
+    intro n a b
+    fun_induction UnorderedProgram.isSubtypeTy.go p n a b <;>
+      simp_all [UnorderedProgram.isSubtypeTy.go, isSubtype_congr hc]
   intro a b
-  fun_induction p.isSubtypeTy a b <;> simp_all [UnorderedProgram.isSubtypeTy, isSubtype_congr hc]
+  simp only [UnorderedProgram.isSubtypeTy, hgo, hk]
 
 /-- A base command that names no variable with the prefix `$heap` names none once erased. -/
 private theorem cmdOffHeap_of {Γ : UnorderedProgram} {b : Cmd Core.Expression}
@@ -355,8 +363,7 @@ private theorem instanceOf_head {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
   have hst : (Program.unordered Γ').ctx.isSubtypeTy = (Program.unordered Γ).ctx.isSubtypeTy := by
     funext a b
     exact isSubtypeTy_congr (p := (Program.unordered Γ').ctx) (q := (Program.unordered Γ).ctx) hc
-        rfl
-      rfl a b
+      hk rfl rfl a b
   have hce : ceval (Program.unordered Γ').ctx s.env.factory σ' e =
       ceval (Program.unordered Γ).ctx s.env.factory s.env.store e := by
     simp only [ceval]

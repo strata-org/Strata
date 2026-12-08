@@ -12,6 +12,7 @@ public import Strata.Languages.Core.Logic.Hoare
 public import Strata.Languages.Core.Logic.LangDef
 public import Strata.DL.Imperative.Logic.HoareTemplate
 import Strata.Transform.DeadDefElimProps
+import Strata.Languages.Core.StatementProps
 import Strata.DL.Imperative.BigStep.Adequacy
 import Strata.DL.Imperative.Logic.TraceRelationsProps
 import Strata.DL.Imperative.Logic.TraceInterpProps
@@ -257,6 +258,25 @@ theorem validOnTracesVerifier_of_blockRel (params : InitEnvWFParams) (L : List S
     (fun _ hnc _ _ _ _ _ h =>
       have ⟨_, hp⟩ := star_prefix (star_evalE h hnc) rfl; ⟨_, star_core π hp⟩)
     hsound
+
+/-- **A triple carried back through `BlockRel`, at every instance of the types.**  For a
+    call-free `ss` and `BlockRel ss ss'`, a triple on `ss'` with its types mapped by `S` and
+    wrapped in the procedure block, with calls resolved against `π'`, gives the triple on `ss`
+    alike, with calls resolved against any `π`. -/
+theorem triple_procBlock_of_blockRel (params : InitEnvWFParams) {ss ss' : Statements}
+    (hrel : BlockRel ss ss') (hnc : Statements.noCalls ss = Bool.true) (S : Lambda.Subst)
+    {π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
+    {Pre Post : Imperative.Env Expression → Prop} (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
+    (h : Core.Logic.Hoare.Triple π' params Pre
+      [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss') #[]] Post F) :
+    Core.Logic.Hoare.Triple π params Pre
+      [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] Post F := by
+  have hncS : Statements.noCalls
+      [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] = Bool.true :=
+    noCalls_singleton (by rw [noCalls_eq_block, noCalls_mapStmtsTys, hnc])
+  exact Core.Logic.Hoare.Triple.of_noCalls hncS
+    (triple_of_blockRel _ params [] (fun _ _ => .cons (.block (hrel.mapStmtsTys_subst S)) .nil)
+      hncS hpin h)
 
 end -- public section
 

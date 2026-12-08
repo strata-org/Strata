@@ -6,7 +6,7 @@
 module
 
 public import Strata.Transform.ContextualRewrite.Rules
-public import Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 public import Strata.DL.Lambda.Denote.Assumptions
 public import Strata.DL.Imperative.CmdSemantics
 public import Strata.DL.Lambda.TypeFactoryWF

@@ -27,14 +27,18 @@ What the breadth-first search behind `reachableLabels`, the successor and predec
 * `Walk.head_eq`, `Walk.reflTrans`, `Walk.reflTrans_avoid`, `Walk.extend_avoid`: a walk ends at
   the head of its list, its end is reached from its start, and it avoids every label it does not
   list.
+* `Walk.of_reflTrans`: a walk extends along any path to a walk to the path's end.
 * `succMap_getD_lookup`, `Edge.block`: in a CFG with distinct labels, the successors of a label are
-  the targets of its block.
+  the targets of its block. `edge_iff_jump`, `Reaches.of_jumps`: so the successor map's edges are
+  the graph's jumps (`Jump`), and a label reached along jumps is reached along the map.
 * `of_mem_predMap`: the predecessor map lists only blocks jumping to a label (with
   `predMap_complete'`, exactly those).
 * `reachableLabels_contains_of_reflTrans`, `reflTrans_of_reachableLabels_contains`: in a CFG with
   distinct labels, `reachableLabels` holds exactly the labels a walk from the entry reaches.
 * `mem_backEdges`: the back edges `backEdges` finds run from a reachable block to a target
   dominating it.
+* `CycleLabelsComplete`, `CycleLabelsCorrect` (definitions, unproved here): `cycleLabelsWith`
+  finds every label on a cycle.
 -/
 
 namespace Imperative
@@ -435,6 +439,24 @@ theorem Edge.block {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nod
   · exact ⟨_, ‹_›, h⟩
   · cases h
 
+/-- In a CFG with distinct labels, the edges of the successor map are the jumps of the graph. -/
+theorem edge_iff_jump {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup)
+    {u v : String} : Edge g.succMap u v ↔ Jump g u v := by
+  refine ⟨Edge.block hnd, fun ⟨b, hb, hv⟩ => ?_⟩
+  unfold Edge
+  rw [succMap_getD_lookup hnd, hb]
+  exact hv
+
+/-- In a CFG with distinct labels, a label reached along jumps is reached along the successor
+    map. -/
+theorem Reaches.of_jumps {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup)
+    {a b : String} (h : ReflTrans (Jump g) a b) : Reaches g.succMap a b := by
+  have hE : ReflTrans (Edge g.succMap) a b := by
+    induction h with
+    | refl => exact .refl _
+    | step _ _ _ hxy _ ih => exact .step _ _ _ ((edge_iff_jump hnd).2 hxy) ih
+  exact Walk.of_reflTrans hE [a] (.refl a)
+
 end LoopAnalyses
 
 section backEdges
@@ -483,6 +505,20 @@ theorem mem_backEdges {dom : Dom.DomMap} {reach : Std.HashSet String}
   exact hst _ _ hb
 
 end backEdges
+
+/-! ## The correctness statement of `cycleLabelsWith` -/
+
+/-- `cycleLabelsWith succs labels` finds every cycle through a label of `labels`: it contains each
+such label from which a walk of one or more steps leads back to it. Unproved; theorems that need it
+take it as a hypothesis. -/
+@[expose] def CycleLabelsComplete (succs : Std.HashMap String (List String))
+    (labels : List String) : Prop :=
+  ∀ l ∈ labels, ∀ v, Edge succs l v → Reaches succs v l →
+    (cycleLabelsWith succs labels).contains l = true
+
+/-- `cycleLabelsWith` finds every cycle (`CycleLabelsComplete`), for every graph and labels. -/
+@[expose] def CycleLabelsCorrect : Prop :=
+  ∀ succs labels, CycleLabelsComplete succs labels
 
 end -- public section
 

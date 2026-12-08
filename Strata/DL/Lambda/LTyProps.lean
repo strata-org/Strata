@@ -218,6 +218,10 @@ theorem LTy.freeVars_forAll_nil (t : LMonoTy) :
     LTy.freeVars (.forAll [] t) = LMonoTy.freeVars t := by
   simp [LTy.freeVars, List.removeAll]
 
+/-- A scheme quantifying nothing is monomorphic. -/
+public theorem LTy.isMonoType_forAll_nil (t : LMonoTy) : (LTy.forAll [] t).isMonoType = true := by
+  simp [LTy.isMonoType, LTy.boundVars]
+
 /-- A monomorphic scheme quantifies nothing. -/
 theorem LTy.eq_forAll_nil_of_isMonoType {t : LTy} (h : t.isMonoType = true) :
     ∃ m, t = .forAll [] m := by
@@ -346,5 +350,33 @@ theorem freeVars_mkArrow'_subset (τ : LMonoTy) (ms : LMonoTys) (S : List TyIden
 public theorem LTy.toMonoType?_forAll_nil (T : LMonoTy) :
     (LTy.forAll [] T).toMonoType? = some T := by
   simp [LTy.toMonoType?]
+
+public section
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable (σ : OpaqueTypeSubst)
+variable {σ}
+variable {p : String → Bool}
+
+/-- `LMonoTy.allTyNames` is monotone in the name predicate. -/
+theorem LMonoTy.allTyNames_mono {p q : String → Bool} (h : ∀ n, p n = true → q n = true) :
+    ∀ t : LMonoTy, t.allTyNames p = true → t.allTyNames q = true
+  | .ftvar _, _ => rfl
+  | .bitvec _, _ => rfl
+  | .tcons n args, ht => by
+    simp only [LMonoTy.allTyNames, Bool.and_eq_true] at ht ⊢
+    exact ⟨h n ht.1, go args ht.2⟩
+where go : ∀ ts : List LMonoTy, LMonoTy.allTyNames.map p ts = true →
+    LMonoTy.allTyNames.map q ts = true
+  | [], _ => rfl
+  | t :: ts, h' => by
+    simp only [LMonoTy.allTyNames.map, Bool.and_eq_true] at h' ⊢
+    exact ⟨allTyNames_mono h t h'.1, go ts h'.2⟩
+
+end
+
+end -- public section
 
 end Lambda

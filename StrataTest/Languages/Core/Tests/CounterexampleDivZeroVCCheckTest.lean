@@ -18,7 +18,11 @@ before the VC check adjusts it (`VCResult.stopsRun`).
   `gating` with `--stop-on-first-error` it passes, and the run goes on to fail `a`, as under
   `off`.
 * `axiomDiv`: a failure through such a division, in a program that declares an axiom, is
-  `❌ fail` under `gating`, as without the axiom. -/
+  `❌ fail` under `gating`, as without the axiom, with the per-obligation back end and with the
+  incremental one, whose VC check and lift read the factory `CELInputs.of` builds.
+* `coverUneval`: a cover the VC check cannot confirm (an existential over `f`, which has no
+  body) is not reached, and `--stop-on-first-error` reads the answer the back end gave, which is
+  `sat`, so the run does not stop there and goes on to fail `a`. -/
 
 namespace Strata.CounterexampleDivZeroVCCheckTest
 
@@ -42,12 +46,22 @@ procedure P(x : bv W8, y : bv W8) {
 };
 #end
 
+private def coverUneval :=
+#strata
+program Core;
+function f(x : int) : int;
+procedure P(x : int) {
+  cover [c]: (exists q : int :: f(q) == x && int.gt(q, 3));
+  assert [a]: x == 7;
+};
+#end
+
 /-- The verdict of each check of `pgm` under `--cel-mode m`, each VC generator. -/
 private def report (pgm : StrataDDM.SourcedProgram) (m : Core.CELMode)
-    (stop : Bool := false) : IO Unit := do
+    (stop : Bool := false) (incremental : Bool := false) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-      vcgen := v, celMode := some m, stopOnFirstError := stop })
+      vcgen := v, celMode := m, stopOnFirstError := stop, incremental })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -64,5 +78,19 @@ Core.VCGenMode.wp: [a ❌ fail]
 -/
 #guard_msgs in
 #eval report axiomDiv .gating
+
+/--
+info: Core.VCGenMode.symbolic: [a ❌ fail]
+Core.VCGenMode.wp: [a ❌ fail]
+-/
+#guard_msgs in
+#eval report axiomDiv .gating (incremental := true)
+
+/--
+info: Core.VCGenMode.symbolic: [c ❓ unknown (counterexample not confirmed), a ❌ fail]
+Core.VCGenMode.wp: [c ❓ unknown (counterexample not confirmed), a ❌ fail]
+-/
+#guard_msgs in
+#eval report coverUneval .gating (stop := true)
 
 end Strata.CounterexampleDivZeroVCCheckTest

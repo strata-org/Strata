@@ -25,7 +25,7 @@ import Std.Tactic.BVDecide.Normalize.BitVec
 import Strata.Languages.Core.IdentifiersProps
 import Strata.Languages.Core.StatementProps
 public import Strata.Languages.Core.InstExprTyping
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 
 public section
 

@@ -36,6 +36,8 @@ structure CompositeDecl where
   run `target` on an object of the composite, or of a subtype without a nearer entry for the call
   (`UnorderedProgram.dispatchTargets`). -/
   selects : List (ProcName × ProcName) := []
+  /-- Facts a frontend records about the type, which Cortex keeps but does not interpret. -/
+  md : MD := .empty
 
 /-- The type `Array elem` of the arrays whose elements have type `elem`. It is built in: a
 program uses it for any element type, an array type included, without declaring it. The
@@ -55,6 +57,12 @@ structure ConstrainedDecl where
   constraint : Expr
   free : Bool := false
   witness : Option Expr := none
+  /-- The reference type, a composite or an array type, that the type stands for as the element
+  type of an array type. The elements of an `Array name` are values of `base` that hold a
+  reference to an object of type `component` or to none, such as the values of a datatype with
+  a constructor for no reference. Subtyping between array types (`isSubtypeTy`) and the store
+  check (`instanceOfComponent`) take `component` for the element type. -/
+  component : Option Lambda.LMonoTy := none
 
 structure FieldRef where
   owner : TypeName
@@ -90,8 +98,9 @@ inductive IRCmd where
   | arrayLength (lhs : Core.Expression.Ident) (arr : Expr) (md : MD)
   /-- Sets `lhs` to whether the type of the object that `obj` refers to is a subtype of the
   element type of the array that `arr` refers to. The element type is that of the array's own
-  type, whatever the type of the variable that holds the array. An array whose element type
-  is not a reference type is a stuck state. -/
+  type, whatever the type of the variable that holds the array, and its `component` when it
+  is a constrained type that has one (`UnorderedProgram.componentOf`). An array whose element
+  type is not a reference type and has no component is a stuck state. -/
   | instanceOfComponent (lhs : Core.Expression.Ident) (obj : Expr) (arr : Expr) (md : MD)
   | call (lhs : List Core.Expression.Ident) (proc : ProcName) (args : List Expr) (md : MD)
   | virtualCall (lhs : List Core.Expression.Ident) (owner : TypeName) (method : String) (args : List Expr)
@@ -170,7 +179,8 @@ structure Procedure where
 structure UnorderedProgram where
   composites : List CompositeDecl
   /-- Whether `Array S` is a subtype of `Array T` for a reference type `S` that is a subtype
-  of another one `T`. -/
+  of another one `T`, and for element types `S` and `T` whose components are so related
+  (`isSubtypeTy`). -/
   covariantArrays : Bool := false
   /-- The composites that every array type is a subtype of. -/
   arrayParents : List TypeName := []
@@ -215,16 +225,50 @@ where
     | _, [] => false
     | fuel + 1, frontier => frontier.contains sup || go fuel (frontier.flatMap p.parents).eraseDups
 
+/-- The base type and the `component` of the constrained type that `t` names, when it has a
+component. -/
+@[expose] def UnorderedProgram.component? (p : UnorderedProgram) :
+    Lambda.LMonoTy → Option (Core.Expression.Ty × Lambda.LMonoTy)
+  | .tcons n [] => (p.constrained.find? (·.name == n)).bind fun c => c.component.map (c.base, ·)
+  | _ => none
+
+/-- The reference type that the element type `t` stands for: the `component` of the constrained
+type that `t` names, and `t` itself when it names none with a component. -/
+@[expose] def UnorderedProgram.componentOf (p : UnorderedProgram) (t : Lambda.LMonoTy) : Lambda.LMonoTy :=
+  ((p.component? t).map (·.2)).getD t
+
+/-- The number of array types around the innermost element type of `t`. -/
+@[expose] def arrayDepth : Lambda.LMonoTy → Nat
+  | .tcons "Array" [elem] => arrayDepth elem + 1
+  | _ => 0
+
 /-- Whether an object of type `sub` is one of type `sup`. A composite is a subtype of the
 composites it extends, and every array type of `arrayParents` and of what they extend. An
 array type is a subtype of itself and, with `covariantArrays`, `Array S` is one of `Array T`
 when `S` is one of `T`. Only reference types have a subtype other than themselves, so an array
-of any other element type is a subtype of no other array type. -/
-@[expose] def UnorderedProgram.isSubtypeTy (p : UnorderedProgram) : Lambda.LMonoTy → Lambda.LMonoTy → Bool
-  | .tcons "Array" [s], .tcons "Array" [t] => s == t || (p.covariantArrays && p.isSubtypeTy s t)
-  | .tcons "Array" [_], .tcons c [] => p.arrayParents.any (p.isSubtype · c)
-  | .tcons s [], .tcons t [] => p.isSubtype s t
-  | _, _ => false
+of any other element type is a subtype of no other array type.
+
+Element types with a `component` are compared by their components: `Array S` is an `Array T`
+when both are constrained types over one base type and the component of `S` is a subtype of
+the component of `T`. An element type with a component and one without are unrelated, since
+their elements are different values.
+
+Each step into an element type takes off one array type of `sub` or of a component, so the
+fuel is the number of array types in them. It runs out only when a component refers back to
+its own type, and then the answer is `false`. -/
+@[expose] def UnorderedProgram.isSubtypeTy (p : UnorderedProgram) (sub sup : Lambda.LMonoTy) : Bool :=
+  go (arrayDepth sub + ((p.constrained.filterMap (·.component)).map arrayDepth).sum) sub sup
+where
+  go : Nat → Lambda.LMonoTy → Lambda.LMonoTy → Bool
+    | fuel + 1, .tcons "Array" [s], .tcons "Array" [t] =>
+      s == t || (p.covariantArrays &&
+        match p.component? s, p.component? t with
+        | some (bs, cs), some (bt, ct) => bs == bt && go fuel cs ct
+        | none, none => go fuel s t
+        | _, _ => false)
+    | _, .tcons "Array" [_], .tcons c [] => p.arrayParents.any (p.isSubtype · c)
+    | _, .tcons s [], .tcons t [] => p.isSubtype s t
+    | _, _, _ => false
 
 @[expose] def implName (c : TypeName) (method : String) : ProcName := s!"{c}${method}"
 

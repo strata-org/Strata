@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Typing.Spec.TypeSpecShared
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.WF
+public import Strata.Util.Relations
 public import Strata.DL.Lambda.Denote.LExprAnnotated
 public import Strata.DL.Lambda.LTyWFSpec
 
@@ -247,18 +248,27 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
   /-- `finish` ends the run, so nothing about it needs typing. -/
   | finish : ∀ md, TransferWellTyped C R Γ ts (.finish md)
 
+/-- No block of `g` with a label in `R` that declares a local reaches, along `g`'s jumps and in one
+    or more steps, a block with a label in `R`, itself included, that declares the same local. -/
+@[expose] def CFGInitsOnce (g : DetCFG) (R : String → Prop) : Prop :=
+  ∀ t u bt bu x, R t → R u → g.blocks.lookup t = some bt → g.blocks.lookup u = some bu →
+    x ∈ WF.blockInitVars bt → x ∈ WF.blockInitVars bu →
+    ∀ v, Imperative.CFG.Jump g t v → ¬ ReflTrans (Imperative.CFG.Jump g) v u
+
 /-- Well-typedness of a control-flow graph `g` under program `P` and context `C`. `ts` are the
     procedure's body scopes (its inputs, outputs and `old` values), `R` is a set of labels, and
     `Γ t` are the scopes a run is in when it enters the block labeled `t`.
 
     `R` contains the entry, and every jump from a block in `R` targets a label in `R`
     (`TransferWellTyped`). A run starts at the entry and moves only by these jumps, so it never
-    leaves `R`, so the run conditions are stated only for blocks in `R`. The last four fields
-    constrain the whole graph, for facts about every block such as the variables it reads.
+    leaves `R`, so the run conditions are stated only for blocks in `R`. Four fields constrain the
+    whole graph, for facts about every block such as the variables it reads. `initsOnce` lets a
+    run declare each local at most once.
 
-    Each condition is about one block or one jump. Dominance is not mentioned: a type checker that
-    scopes locals by dominance meets the jump condition when every variable in scope at a jump's
-    target is also in scope where the jump is made. -/
+    Each condition is about one block or one jump, except `initsOnce`, which is about paths.
+    Dominance is not mentioned: a type checker that scopes locals by dominance meets the jump
+    condition when every variable in scope at a jump's target is also in scope where the jump is
+    made. -/
 structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeScopes)
     (g : DetCFG) (R : String → Prop) (Γ : String → TypeScopes) : Prop where
   /-- A run starts at the entry, so the entry is in `R`. -/
@@ -289,6 +299,11 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
   invariantsTyped : ∀ t b, g.blocks.lookup t = some b →
     ∀ e, .expr e ∈ b.md.loopInvariantValues →
       (R t → ExprWellTyped C (Γ t) e .bool) ∧ (¬ R t → ExprWellTyped C ts e .bool)
+  /-- Every label in `R` names a block, so a run never jumps to a missing block. -/
+  blocksExist : ∀ t, R t → ∃ b, g.blocks.lookup t = some b
+  /-- No block in `R` that declares a local reaches a block in `R`, itself included, that declares
+      the same local, so a run declares each local at most once. -/
+  initsOnce : CFGInitsOnce g R
 
 /-- Well-typedness of a procedure body from context `C` and variable scopes `ts`. -/
 inductive ProcBodyWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScopes) :
@@ -310,6 +325,8 @@ structure ProcWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScope
   outputsNodup : proc.header.outputs.keys.Nodup
   /-- No parameter is named like the saved starting value of an in-out parameter. -/
   oldNamesFresh : proc.header.oldNamesFresh
+  /-- An in-out parameter has one type: its output type is its input type. -/
+  inoutTypesEqual : proc.header.inoutTypesEqual
   typeArgsNodup : proc.header.typeArgs.Nodup
   /-- Every type variable of the signature is a type parameter. -/
   noUndeclaredVars : ∀ v,
@@ -371,7 +388,9 @@ structure FuncWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (func : Fun
   axiomsTyped : ∀ ax ∈ func.axioms, ExprWellTyped C (funcScopes ts func) ax .bool
   /-- Every annotation type variable is a type parameter. -/
   annotsScoped : ∀ e ∈ func.exprs, ∀ v ∈ annotTyVars e, v ∈ func.typeArgs
-  constrNoBody : func.isConstr = true → func.body = none
+  /-- A declared function is not a constructor: constructors come only from datatype
+      declarations. -/
+  notConstr : func.isConstr = false
 
 /-- Well-typedness of a declaration under program `P`, from context `C` in variable scopes
     `ts` to context `C'`. -/

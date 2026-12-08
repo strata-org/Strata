@@ -10,7 +10,7 @@ public import Strata.Transform.FoldAxiomsCorrect
 public import Strata.DL.Imperative.BigStep.GoalRewriteProps
 public import Strata.DL.Imperative.BigStep.Adequacy
 public import Strata.Languages.Core.InstWellFormedSemanticsEval
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.DL.Lambda.Denote.Assumptions
 import all Strata.Transform.EqualitySimplification
 import all Strata.Transform.Simplify.Expr

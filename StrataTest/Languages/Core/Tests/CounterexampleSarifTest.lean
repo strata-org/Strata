@@ -119,7 +119,7 @@ private def statuses (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for cel in [CELMode.advisory, .gating] do
     for vcgen in [VCGenMode.symbolic, .wp] do
       let opts : VerifyOptions := { VerifyOptions.quiet with
-        vcgen, celMode := some cel, solver := "z3", outputSarif := true }
+        vcgen, celMode := cel, solver := "z3", outputSarif := true }
       match ← (Strata.Core.verifyProgram p opts).toBaseIO with
       | .ok rs =>
         IO.println s!"{repr cel} {repr vcgen}: {rs.toList.map fun (r : VCResult) =>

@@ -16,8 +16,8 @@ import all Strata.DL.Lambda.LTy
 public import Strata.DL.Lambda.LExprEval
 public import Strata.DL.Lambda.IntBoolFactory
 import Strata.DL.Lambda.OperationalSemanticsProps
-public import Strata.DL.Lambda.LExprDenoteEval
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 
 namespace Core

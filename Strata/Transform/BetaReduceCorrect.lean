@@ -12,7 +12,7 @@ import all Strata.Transform.BetaReduce
 import all Strata.Transform.BetaReduceProps
 import all Strata.Transform.BetaReduceTyping
 import all Strata.Transform.DefInlineCorrect
-import Strata.DL.Lambda.LExprDenoteBeta
+import Strata.DL.Lambda.DenoteEval.LExprDenoteBeta
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.Transform.DeadDefElimProps
 

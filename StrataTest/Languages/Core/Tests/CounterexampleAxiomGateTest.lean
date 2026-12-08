@@ -79,8 +79,8 @@ private def reportOn (pgm : StrataDDM.SourcedProgram) (solver : String)
     let run (o : Core.VerifyOptions) := do
       Core.verify pgm (options := o)
         (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite o)))
-    let gated ← run { base with celMode := some .gating }
-    let advisory ← run { base with celMode := some .advisory, outputSarif := true }
+    let gated ← run { base with celMode := .gating }
+    let advisory ← run { base with celMode := .advisory, outputSarif := true }
     let statuses := advisory.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {(r.sourceCounterexampleProperties.map (·.1)).getD "none"}"
     if advisory.all (·.sourceCounterexampleProperties.isNone) then continue
@@ -155,7 +155,7 @@ private def offAndGating (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     for m in [Core.CELMode.off, .gating] do
       let rs ← Core.verify pgm
-        (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := some m })
+        (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := m })
       IO.println s!"{repr v} {repr m}: {rs.toList.map fun (r : Core.VCResult) =>
         s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -329,7 +329,7 @@ cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [same ❌ fail]
   for (s, pr) in [("z3", Core.IrrelevantAxiomsMode.Precise), ("cvc5", .Off)] do
     for v in [Core.VCGenMode.symbolic, .wp] do
       let rs ← Core.verify anonClash (options := { Core.VerifyOptions.quiet with
-        solver := s, vcgen := v, celMode := some .gating, removeIrrelevantAxioms := pr })
+        solver := s, vcgen := v, celMode := .gating, removeIrrelevantAxioms := pr })
       IO.println s!"{s} {repr pr} {repr v}: {rs.toList.map fun (r : Core.VCResult) =>
         s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -365,7 +365,7 @@ cvc5 Core.IrrelevantAxiomsMode.Off: [a1 ❓ unknown (counterexample not confirme
   for (s, pr) in [("z3", Core.IrrelevantAxiomsMode.Precise), ("cvc5", .Off)] do
     let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
     let rs ← Core.verify undecidedCap (options := { Core.VerifyOptions.quiet with
-      solver := s, celMode := some .gating, removeIrrelevantAxioms := pr })
+      solver := s, celMode := .gating, removeIrrelevantAxioms := pr })
       (pipelineCtx := some pctx)
     let warnings := (← pctx.getMessages).filter (·.kind.category == "counterexampleLift")
     IO.println s!"{s} {repr pr}: {rs.toList.map fun (r : Core.VCResult) =>
@@ -386,7 +386,7 @@ info: [a1 ❓ unknown (counterexample not confirmed), a2 ❓ unknown (counterexa
 #eval show IO Unit from do
   let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
   let rs ← Core.verify undecidedCap (options := { Core.VerifyOptions.quiet with
-    solver := (← pathOf "z3"), celMode := some .gating, removeIrrelevantAxioms := .Precise })
+    solver := (← pathOf "z3"), celMode := .gating, removeIrrelevantAxioms := .Precise })
     (pipelineCtx := some pctx)
   let warnings := (← pctx.getMessages).filter (·.kind.category == "counterexampleLift")
   IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
@@ -403,7 +403,7 @@ Core.VCGenMode.wp: [isEmpty ❌ fail]
   let cvc5 ← pathOf "cvc5"
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify quantBox (options := { Core.VerifyOptions.quiet with
-      solver := cvc5, vcgen := v, celMode := some .gating, removeIrrelevantAxioms := .Off })
+      solver := cvc5, vcgen := v, celMode := .gating, removeIrrelevantAxioms := .Off })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -479,7 +479,7 @@ rejecting: ybig ❓ unknown (counterexample not confirmed), SARIF unknown
   for (nm, ph) in [("accepting", acceptingPhase), ("rejecting", rejectingPhase)] do
     let rs ← Core.verify quantInt (externalPhases := [ph])
       (options := { Core.VerifyOptions.quiet with
-        solver := "z3", celMode := some .gating, removeIrrelevantAxioms := .Precise })
+        solver := "z3", celMode := .gating, removeIrrelevantAxioms := .Precise })
     for r in rs.toList.filter (·.obligation.label == "ybig") do
       IO.println s!"{nm}: ybig {r.formatOutcome}, SARIF \
         {(r.sourceCounterexampleProperties.map (·.1)).getD "none"}"
@@ -592,7 +592,7 @@ pinned z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ten ❓ unknown 
     for (s, pr) in runs do
       for v in [Core.VCGenMode.symbolic, .wp] do
         let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-          solver := s, vcgen := v, celMode := some .gating, removeIrrelevantAxioms := pr })
+          solver := s, vcgen := v, celMode := .gating, removeIrrelevantAxioms := pr })
         IO.println s!"{nm} {s} {repr pr} {repr v}: {rs.toList.filter (fun (r : Core.VCResult) =>
           r.obligation.label ∈ ["same", "ten", "dz", "dzo"]) |>.map fun r =>
           s!"{r.obligation.label} {r.formatOutcome}"}"
@@ -633,7 +633,7 @@ Core.VCGenMode.wp: [ten ❓ unknown (counterexample not confirmed)]
 #eval show IO Unit from do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify probePinned (options := { Core.VerifyOptions.quiet with
-      solver := "z3", vcgen := v, celMode := some .gating, removeIrrelevantAxioms := .Precise })
+      solver := "z3", vcgen := v, celMode := .gating, removeIrrelevantAxioms := .Precise })
     IO.println s!"{repr v}: {rs.toList.filter (·.obligation.label == "ten") |>.map fun r =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -662,7 +662,7 @@ cvc5 Core.IrrelevantAxiomsMode.Precise: [l_false ❌ fail, l_poly ❓ unknown (c
   for s in ["z3", "cvc5"] do
     for pr in [Core.IrrelevantAxiomsMode.Off, .Precise] do
       let rs ← Core.verify lemmaAx (options := { Core.VerifyOptions.quiet with
-        solver := s, vcgen := .wp, celMode := some .gating, removeIrrelevantAxioms := pr })
+        solver := s, vcgen := .wp, celMode := .gating, removeIrrelevantAxioms := pr })
       IO.println s!"{s} {repr pr}: {rs.toList.map fun (r : Core.VCResult) =>
         s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -748,7 +748,7 @@ private def gatedAll (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for pr in [Core.IrrelevantAxiomsMode.Off, .Directed, .Precise, .Aggressive] do
     for v in [Core.VCGenMode.symbolic, .wp] do
       let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-        vcgen := v, celMode := some .gating, removeIrrelevantAxioms := pr })
+        vcgen := v, celMode := .gating, removeIrrelevantAxioms := pr })
       IO.println s!"{repr pr} {repr v}: {rs.toList.map fun (r : Core.VCResult) =>
         s!"{r.obligation.label} {r.formatOutcome}"}"
 
@@ -862,7 +862,7 @@ groundLemmaAx cvc5 Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confir
     for s in ["z3", "cvc5"] do
       for v in [Core.VCGenMode.symbolic, .wp] do
         let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
-          solver := s, vcgen := v, celMode := some .gating, removeIrrelevantAxioms := .Precise })
+          solver := s, vcgen := v, celMode := .gating, removeIrrelevantAxioms := .Precise })
         IO.println s!"{nm} {s} {repr v}: {rs.toList.filter (fun (r : Core.VCResult) =>
           r.obligation.label ∈ ["lc", "lz"]) |>.map fun r =>
           s!"{r.obligation.label} {r.formatOutcome}"}"

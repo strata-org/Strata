@@ -18,7 +18,6 @@ import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
 import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
 import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
 import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
-import Strata.Languages.Core.Counterexample.BackLinkExactTyArgs
 import all Strata.Languages.Core.Verifier
 import Strata.Languages.Core.Counterexample.ModelAnonymousProps
 import Strata.Languages.Core.Counterexample.DivZeroProps
@@ -104,15 +103,6 @@ open Imperative
 
 public section
 
-/-- The replay-free back-link of `ExactCert.ofCallTyArgs` preserves outcome validity
-    (`BackLinkPreserves`: it lifts every outcome valid at the downstream unit to one valid at the
-    upstream unit), for any forward map `T`. -/
-private theorem tyArgsExactBackLink_preserves (π : String → Option Procedure)
-    (target : AssertId Expression) (T : List Statement → Option (List Statement))
-    (name : String) :
-    BackLinkPreserves π target T (exactBackLink name (ExactCert.ofCallTyArgs π T)) :=
-  exactBackLink_backLinkPreserves π target name _ rfl
-
 /-- The `nondetElim` back-link between `input` and `output` is the exact link of `nondetElimCert`
     at the number the guards were numbered from (`nondetLinkStart`). -/
 private theorem nondetElimCexLink_build (phase : PipelinePhase) (input output : Program) :
@@ -128,31 +118,6 @@ private theorem insBuildWith_eq (name : String) (ext : String → Bool) (facts :
     (t : Target) (π : String → Option Procedure) :
     insBuildWith name ext facts t π = insBuild name ext t π := by
   simp only [insBuildWith, insBuild, insCertWith_eq]
-
-/-- `tyArgsUnchangedIn` is `unitUnchangedUpToCallTyArgsFor`, whatever the map. -/
-private theorem tyArgsUnchangedIn_eq (input output : Program)
-    (m : Thunk (Std.HashMap String
-      {p : String × Bool // p.2 = unitUnchangedUpToCallTyArgsFor input output p.1}))
-    (n : String) :
-    tyArgsUnchangedIn input output m n = unitUnchangedUpToCallTyArgsFor input output n := by
-  unfold tyArgsUnchangedIn
-  split
-  · rename_i n' b h _
-    split
-    · subst_vars
-      exact h
-    · rfl
-  · rfl
-
-/-- `labelRewriteBuildWith` is `labelRewriteBuild` when `tyEq` is the check of a change of
-    call type arguments (`unitUnchangedUpToCallTyArgsFor`). -/
-private theorem labelRewriteBuildWith_eq (unch tyEq : String → Bool) (input output : Program)
-    (name : String) (h : ∀ n, tyEq n = unitUnchangedUpToCallTyArgsFor input output n)
-    (t : Target) (n : Option String) (π : String → Option Procedure) :
-    labelRewriteBuildWith unch tyEq name t n π =
-      labelRewriteBuild unch input output name t n π := by
-  rcases t with _ | _ | _ | _ <;> rcases n with _ | n <;>
-    simp [labelRewriteBuildWith, labelRewriteBuild, h]
 
 section LinkValidity
 open _root_.Lambda Strata.SMT Strata
@@ -503,34 +468,6 @@ private theorem unchangedLabelBuild_preserves (unch : String → Bool)
   · simp only [h, ↓reduceIte, unchangedLabelBuild, Option.all_some]
     exact cel_unchAny _ _ _ _
 
-/-- `labelRewriteBuild` lifts an outcome valid for a target to one valid for the same target, for
-    any forward map: on a unit changed only in its calls' type arguments the certificate of such
-    a change carries the chain, and elsewhere `unchangedLabelBuild` does. -/
-private theorem labelRewriteBuild_preserves (unch : String → Bool) (input output : Program)
-    (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
-    (T : List Statement → Option (List Statement)) :
-    BackLinkPreservesT π t t T (labelRewriteBuild unch input output name t n π) := by
-  rcases t with a | _ | _ | _ <;> rcases n with _ | n
-  all_goals first
-    | exact unchangedLabelBuild_preserves unch name π _ _ T
-    | (simp only [labelRewriteBuild]; exact unchangedLabelBuild_preserves unch name π _ _ T)
-    | skip
-  have hu := unchangedLabelBuild_preserves unch name π (.assert a) (some n) T
-  simp only [labelRewriteBuild]
-  split
-  · exact backLinkPreservesT_assert (orElseIfEmpty_preserves π a
-      (guardEmptyUnit_preserves π a (tyArgsExactBackLink_preserves π a T _))
-      (directAssertionBackLink_preserves π a _ _))
-  · exact hu
-
-/-- The label-rewrite wiring is valid at every unit pair. -/
-private theorem labelRewriteCexLink_linkPreservesAt (phase : PipelinePhase)
-    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
-    LinkPreservesAt π (((labelRewriteCexLink phase).buildBackLink input output).withPrograms
-      input output) a b := cel_lpRw fun t n => by
-  rw [labelRewriteBuildWith_eq _ _ input output _ (tyArgsUnchangedIn_eq input output _)]
-  exact labelRewriteBuild_preserves _ input output _ π t n _
-
 /-- The wiring of a phase that keeps labels and may rewrite expressions is valid at every
     unit pair. -/
 private theorem unchangedLabelCexLink_linkPreservesAt (phase : PipelinePhase)
@@ -655,14 +592,6 @@ private theorem segmentTopCexLink_linkPreservesAt (phase : PipelinePhase)
     LinkPreservesAt π (((segmentTopCexLink phase).buildBackLink input output).withPrograms
       input output) a b := cel_lpRw fun t n => segmentTopBuild_preserves _ _ _ π t n _
 
-/-- The wiring inside the segment is valid at every unit pair: its link is the carrying link of
-    the VC-generation tail with the identity seed, at the label-keeping rewrite of the target. -/
-private theorem segmentInnerCexLink_linkPreservesAt (phase : PipelinePhase)
-    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
-    LinkPreservesAt π (((segmentInnerCexLink phase).buildBackLink input output).withPrograms
-      input output) a b :=
-  cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (fun _ _ _ h => h) π t _ _
-
 /-- The insertion wiring with a rewrite that reads the input's obligations grouped by label is
     valid at every pair, for any such rewrite that only maps an assertion to a target that is
     not an assertion or leaves it unchanged. -/
@@ -726,26 +655,13 @@ private theorem insertLoopInvCexLink_linkPreservesAt (phase : PipelinePhase)
     (fun ids input output t n => keepInputOblsIn_cases ids _
       (insertLoopInvUpstreamTarget_cases input output) t n) π input output a b
 
-/-- Renaming a link to record whether its seed applies (`seedNoted`) keeps its validity: only
-    its name changes. -/
-private theorem seedNoted_preserves {π : String → Option Procedure} {t t' : Target}
-    {T : List Statement → Option (List Statement)} {link : BackLink Expression Command Command}
-    (b : Bool) (h : BackLinkPreservesT π t t' T link) :
-    BackLinkPreservesT π t t' T (seedNoted b link) := by
-  unfold seedNoted
-  split
-  · exact h
-  · exact h
-
 /-- The WP wiring is valid at every unit pair. -/
 private theorem wpCexLink_linkPreservesAt (phase : PipelinePhase)
     (reserved : List Expression.Ident) (π : String → Option Procedure) (input output : Program)
     (a b : List Statement) :
     LinkPreservesAt π (((wpCexLink phase reserved).buildBackLink input output).withPrograms
-      input output) a b := cel_lpRw fun t _ => by
-  split
-  · exact seedNoted_preserves _ (vcTailBuild_preserves _ _ _ (fun _ => wpSeedHead_wf _) π t _ _)
-  · exact vcTailBuild_preserves _ _ _ (fun _ => wpSeedHead_wf _) π t _ _
+      input output) a b :=
+  cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (fun _ => wpSeedHead_wf _) π t _ _
 
 /-- The declaration phase's target rewrite is the identity at an assertion that is not the
     obligation of a lemma. -/
@@ -755,48 +671,29 @@ private theorem wpUpstreamT_assert_of_not_lemma (input output : Program)
     wpUpstreamT input output (.assert a) n = .assert a := by
   simp only [wpUpstreamT, h]
 
-/-- The declaration phase's link, built at its target rewrite `wpUpstreamT` of a target, lifts
-    an outcome valid for that target to one valid for the rewritten one, for any forward map,
-    whichever procedures' units `unch` reports unchanged. -/
-private theorem declObligationsBuild_preserves (input output : Program) (unch : String → Bool)
-    (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
-    (T : List Statement → Option (List Statement)) :
-    BackLinkPreservesT π t (wpUpstreamT input output t n) T
-      (declObligationsBuild unch name (wpUpstreamT input output t n) n π) := by
-  rcases t with tgt | _ | _ | id
-  · cases hl : wpLemmaCheck? input output tgt with
-    | some id =>
-      simp only [wpUpstreamT, hl, declObligationsBuild]
-      exact directTargetBackLink_preserves _ _ _ _ _
-    | none =>
-      rw [wpUpstreamT_assert_of_not_lemma input output tgt n hl]
-      rcases n with _ | n
-      · exact cel_unchAny _ _ _ _
-      cases h : unch n
-      · simp only [declObligationsBuild, unchangedLabelBuild, Option.all_some, h,
-          Bool.false_eq_true, ↓reduceIte]
-        exact directTargetBackLink_preserves _ _ _ _ _
-      · simp only [declObligationsBuild, unchangedLabelBuild, Option.all_some, h, ↓reduceIte]
-        exact cel_unchAny _ _ _ _
-  iterate 2 exact cel_unchAny _ _ _ _
-  exact directTargetBackLink_preserves _ _ _ _ _
-
 /-- The declaration-phase wiring is valid at every unit pair. -/
 private theorem declObligationsCexLink_linkPreservesAt (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((declObligationsCexLink phase).buildBackLink input output).withPrograms
-      input output) a b :=
-  cel_lpRw fun t n => declObligationsBuild_preserves input output _ _ π t n _
+      input output) a b := cel_lpRw fun t n => by
+  rcases t with tgt | _ | _ | _
+  · cases hl : wpLemmaCheck? input output tgt with
+    | some id =>
+      simp only [wpUpstreamT, hl, unchangedLabelBuild, unchangedUnitTargetLink,
+        exactTransportTargetLink]
+      exact directTargetBackLink_preserves _ _ _ _ _
+    | none =>
+      rw [wpUpstreamT_assert_of_not_lemma input output tgt n hl]
+      exact unchangedLabelBuild_preserves _ _ π _ n _
+  all_goals exact unchangedLabelBuild_preserves _ _ π _ n _
 
 /-- The SSA wiring is valid at every unit pair. -/
 private theorem ssaCexLink_linkPreservesAt (phase : PipelinePhase)
     (moreFns : @Lambda.Factory CoreLParams) (π : String → Option Procedure) (input output : Program)
     (a b : List Statement) :
     LinkPreservesAt π (((ssaCexLink phase moreFns).buildBackLink input output).withPrograms
-      input output) a b := cel_lpRw fun t _ => by
-  split
-  · exact seedNoted_preserves _ (vcTailBuild_preserves _ _ _ (ssaSeedHead_wf _) π t _ _)
-  · exact vcTailBuild_preserves _ _ _ (ssaSeedHead_wf _) π t _ _
+      input output) a b :=
+  cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (ssaSeedHead_wf _) π t _ _
 
 /-- The `init`-erasure wiring is valid at every unit pair. -/
 private theorem initErasureCexLink_linkPreservesAt (phase : PipelinePhase)
@@ -1206,10 +1103,6 @@ macro "level_any" : tactic => `(tactic| first
        (segmentTopCexLink_linkPreservesAt _ _) _ _ _ _
      rotate_left
      assumption)
-  | (refine levelOKT_of_any (pp := segmentInnerCexLink ?_) ?_
-       (segmentInnerCexLink_linkPreservesAt _ _) _ _ _ _
-     rotate_left
-     assumption)
   | (refine levelOKT_of_any (pp := callElimCexLink ?_) ?_
        (callElimCexLink_linkPreservesAt _ _) _ _ _ _
      rotate_left
@@ -1224,10 +1117,6 @@ macro "level_any" : tactic => `(tactic| first
      assumption)
   | (refine levelOKT_of_any (pp := loopElimCexLink ?_) ?_
        (loopElimCexLink_linkPreservesAt _ _) _ _ _ _
-     rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := labelRewriteCexLink ?_) ?_
-       (labelRewriteCexLink_linkPreservesAt _ _) _ _ _ _
      rotate_left
      assumption)
   | (refine levelOKT_of_any (pp := symbolicEvalCexLink ?_) ?_
@@ -1260,8 +1149,8 @@ theorem splitAfterTypeCheck_corePipelinePhases (options : VerifyOptions)
   unfold corePipelinePhases coreTypeCheckPhases coreLinkedPhases transformTypeCheckPhases
     transformLinkedPhases
   rcases hv : options.vcgen <;>
-    simp [splitAfterTypeCheck, hv, passiveVCGenPhases, noLiftCexLink, labelRewriteCexLink,
-      unchangedLabelCexLink, hne, htc]
+    simp [splitAfterTypeCheck, hv, passiveVCGenPhases, noLiftCexLink, unchangedLabelCexLink,
+      hne, htc]
 
 set_option maxHeartbeats 400000 in
 -- One declaration closes every level of each of the eight phase lists of the production
@@ -1599,7 +1488,7 @@ theorem verify_counterexample_sound_pipeline_of_source
   refine verify_counterexample_sound_pipeline p options moreFns pk links
     (fun hsome => runRecords_procNamesUnique ?_ htc (hsu hsome)) factory π result valuation link h
   intro q hq a b hab
-  have : q = labelRewriteCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) := by
+  have : q = unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) := by
     unfold coreTypeCheckPhases transformTypeCheckPhases at hq
     split at hq <;> (try split at hq) <;> simp_all
   subst this

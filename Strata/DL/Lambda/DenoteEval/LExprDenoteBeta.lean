@@ -5,15 +5,15 @@
 -/
 module
 
-public import Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.LExprWF
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.LExprTypedBeta
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.Denote.LExprDenoteProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Util.HListProps
 

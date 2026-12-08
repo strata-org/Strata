@@ -10,8 +10,8 @@ import all Strata.DL.Lambda.LExprEvalProps
 import all Strata.DL.Lambda.LExprEval
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Core.Interpreter
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.OperationalSemanticsProps
 import Strata.Languages.Core.InterpreterProps
@@ -85,11 +85,12 @@ public section
       Expression.eval F σ e = some (SemValue.ofConst F.model.tcInterp F.model.opInterp c) ∧
       ∃ n m, evalBounded n F.factory σr e = some (.const m c)
 
-/-- A well-typed literal (`LConst.wt`) denotes exactly the value of its constant. -/
+/-- A well-typed literal (`LConst.wt`) whose datatype values name constructors of the factory
+    (`LConst.ctorsIn`) denotes exactly the value of its constant. -/
 theorem denotes_const_iff {F : Expression.Factory} {m : ExpressionMetadata} {c : LConst}
-    {v : Expression.Val} (hc : c.wt = true) :
+    {v : Expression.Val} (hc : c.wt = true) (hg : c.ctorsIn F.factory = true) :
     InterpLang.Denotes F (.const m c) v ↔ v = SemValue.ofConst F.model.tcInterp F.model.opInterp c := by
-  refine ⟨fun h => ?_, fun h => h ▸ denotes_literal (LExpr.denoteEval_const hc)⟩
+  refine ⟨fun h => ?_, fun h => h ▸ denotes_literal (LExpr.denoteEval_const hc) hg⟩
   have h2 := (denotes_iff.1 h).2.2
   rw [LExpr.denoteEval_const (T := CoreLParams) hc] at h2
   exact (Option.some.inj h2).symm
@@ -98,6 +99,15 @@ theorem denotes_const_iff {F : Expression.Factory} {m : ExpressionMetadata} {c :
 private theorem denotes_const_wt {F : Expression.Factory} {m : ExpressionMetadata} {c : LConst}
     {v : Expression.Val} (h : InterpLang.Denotes F (.const m c) v) : c.wt = true :=
   LExpr.denoteEval_const_wt (denotes_iff.1 h).2.2
+
+/-- A literal that denotes a value has datatype values that name constructors of the factory
+    (`LConst.ctorsIn`). -/
+theorem denotes_const_ctorsIn {F : Expression.Factory} {m : ExpressionMetadata}
+    {c : LConst} {v : Expression.Val} (h : InterpLang.Denotes F (.const m c) v) :
+    c.ctorsIn F.factory = true := by
+  have htc := (denotes_iff.1 h).2.1
+  rw [typeCheckWith_const_isSome, Bool.and_eq_true] at htc
+  exact htc.1
 
 /-- Once the bounded evaluator commits a literal for `e`, primitive when it has the type of `e`,
     the literal's value is `e`'s value and every typing of `e` is at the literal's type. -/
@@ -111,7 +121,7 @@ private theorem computable_of_evalBounded {F : Expression.Factory} (hF : EvalFac
       Expression.eval F σ e = some (SemValue.ofConst F.model.tcInterp F.model.opInterp c') ∧
       ∃ n m, evalBounded n F.factory σr e = some (.const m c') := by
   obtain ⟨v, hv, hd⟩ := boundedEvalSoundAt_of_evalFactoryWF F hF n σr σ e _ hS h
-  obtain rfl := (denotes_const_iff (denotes_const_wt hd)).1 hd
+  obtain rfl := (denotes_const_iff (denotes_const_wt hd) (denotes_const_ctorsIn hd)).1 hd
   have hct : c.ty = τ := by
     obtain ⟨-, τ', hτ', hg, hres⟩ := (LExpr.denoteEval_eq_some_iff (T := CoreLParams)).1 hv
     obtain rfl := HasTypeA_unique hty hτ'
@@ -196,8 +206,9 @@ private theorem eq_const_of_isValue {F : Lambda.Factory CoreLParams} (hF : Const
 theorem computableEval_const (F : Expression.Factory) (hF : EvalFactoryWF F.factory)
     (σ : SemanticStore Expression) (m : ExpressionMetadata) {c : LConst}
     (hc : c.isPrimitive = true) : ComputableEval F σ (.const m c) := fun _ _ hS _ hty =>
-  computable_of_evalBounded hF hS hty (evalBounded_const 0 _ _ m c (HasTypeA.const_wt hty))
-    fun _ => hc
+  computable_of_evalBounded hF hS hty (evalBounded_const 0 _ _ m c (HasTypeA.const_wt hty)
+    (LConst.ctorsIn_of_hasData_false _ (by cases c <;> simp_all [LConst.isPrimitive,
+      LConst.hasData]))) fun _ => hc
 
 /-- A variable bound to the value of a primitive literal, or unbound, is
     computable, on a factory none of whose constructors produces a value of a literal type. -/
@@ -221,9 +232,10 @@ theorem computableEval_fvar (F : Expression.Factory) (hF : EvalFactoryWF F.facto
         SemValue.mk.injEq, true_and, LConst.ty_isGround c, ↓reduceIte, Bool.not_eq_true,
         reduceCtorEq]
   obtain ⟨m', c', rfl⟩ := eq_const_of_isValue hlit hcd hv htc
-  have hw'' : c'.wt = true := (typeCheckWith_const_isSome _ _ _).symm.trans hw'
+  obtain ⟨hg'', hw''⟩ : c'.ctorsIn F.factory = true ∧ c'.wt = true :=
+    Bool.and_eq_true _ _ ▸ (typeCheckWith_const_isSome _ _ _).symm.trans hw'
   have hcc : c'.ty = c.ty := by
-    simpa [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck, hw''] using htc
+    simpa [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck, hw'', hg''] using htc
   have hnv : LExpr.isValue F.factory (.fvar m x ty : Expression.Expr) = false := by
     simp [LExpr.isValue.eq_def, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
   have hnc : F.factory.callOfLFunc (.fvar m x ty : Expression.Expr) = none := by
@@ -238,22 +250,24 @@ theorem computableEval_fvar (F : Expression.Factory) (hF : EvalFactoryWF F.facto
           = LExpr.replaceMetadata1 m (LExpr.const m' c') from rfl,
         LExpr.typeCheckWith_replaceMetadata1]
     exact hw'
-  · exact evalOpsChecked_fvar hr rfl
+  · exact evalOpsChecked_fvar hr hg''
 
 
 /-- The bounded evaluator returns the literal `LExpr.eval` reduces `e` to, fully, when `e` is in
-    the domain of the reference evaluator at the literal's type and passes the operator check. -/
+    the domain of the reference evaluator at the literal's type and passes the operator check, and
+    the literal is primitive (`LConst.isPrimitive`). -/
 private theorem evalBounded_of_eval {F : Expression.Factory} {σr : RStore Expression}
     {σ : SemanticStore Expression} {e : Expression.Expr} {n : Nat} {m : ExpressionMetadata}
     {c : LConst} (hS : StoreDenotes F σr σ)
     (hd : ValStore.Defines (T := CoreLParams) σ F.model.tcInterp e)
     (hty : (e.annotateFvars (ValStore.ann (T := CoreLParams) σ)).HasTypeA [] c.ty)
     (hops : evalOpsChecked F.factory σr e = true)
-    (he : LExpr.eval n F.factory σr e = (.const m c, .value true)) (hw : c.wt = true) :
+    (he : LExpr.eval n F.factory σr e = (.const m c, .value true)) (hp : c.isPrimitive = true) :
     evalBounded n F.factory σr e = some (.const m c) :=
   evalBounded_eq_some_iff.2 ⟨(evalTypedDomain_iff hS e).2
     ⟨_, LExpr.denoteEval_of_hasTypeA hd hty (LConst.ty_isGround c)⟩, he,
-    typeCheckWith_const _ _ _ hw, hops⟩
+    typeCheckWith_const _ _ _ (LConst.wt_of_isPrimitive hp) (LConst.ctorsIn_of_isPrimitive _ hp),
+    hops⟩
 
 /-- A conditional of computable expressions is computable. -/
 theorem computableEval_ite (F : Expression.Factory) (hF : EvalFactoryWF F.factory)
@@ -292,12 +306,12 @@ theorem computableEval_ite (F : Expression.Factory) (hF : EvalFactoryWF F.factor
   have hf' := hle (n := n1 + n2 + n3) (by omega) e3
   cases b
   · refine computable_of_evalBounded hF hS hty (n := n1 + n2 + n3 + 1) (m := m3)
-      (evalBounded_of_eval hS hd (hcf ▸ hty) hops ?_ (LConst.wt_of_isPrimitive hcfd))
+      (evalBounded_of_eval hS hd (hcf ▸ hty) hops ?_ hcfd)
       fun _ => hcfd
     simp only [LExpr.eval, hnv, hnc, LExpr.evalCore, LExpr.evalIte, hc', hf']
     rfl
   · refine computable_of_evalBounded hF hS hty (n := n1 + n2 + n3 + 1) (m := m2)
-      (evalBounded_of_eval hS hd hty hops ?_ (LConst.wt_of_isPrimitive hctd))
+      (evalBounded_of_eval hS hd hty hops ?_ hctd)
       fun _ => hctd
     simp only [LExpr.eval, hnv, hnc, LExpr.evalCore, LExpr.evalIte, hc', ht']
     rfl
@@ -647,7 +661,7 @@ theorem computableEval_op (F : Expression.Factory) (hF : EvalFactoryWF F.factory
     obtain ⟨m, c, hres, hct, hcd⟩ :=
       hcases (LExpr.mkApp e.metadata op ls).metadata op.opTy? ls hls
     refine computable_of_evalBounded hF hS hty (n := N + 1) (m := m)
-      (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ (LConst.wt_of_isPrimitive hcd))
+      (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ hcd)
       fun _ => hcd
     exact eval_call_ceval hcall hfn.notConstr hfn.noBody (by simp [LExpr.shortCircuitCall?, hsc])
       hce (hk N (Nat.le_refl _)) hls.all_isValue hres
@@ -682,7 +696,7 @@ theorem computableEval_op (F : Expression.Factory) (hF : EvalFactoryWF F.factory
       obtain ⟨m, c, rfl, -⟩ := hls.mem List.mem_cons_self
       exact ⟨m, c, rfl⟩
     refine computable_of_evalBounded hF hS hty (n := N + 1) (m := m)
-      (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ (LConst.wt_of_isPrimitive hcd))
+      (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ hcd)
       fun _ => hcd
     exact eval_call_shortCircuit hcall hfn.notConstr
       (by simp [LExpr.shortCircuitCall?, hsc, hce]) hkN.1
@@ -760,7 +774,7 @@ theorem computableEval_userFn (F : Expression.Factory) (hF : EvalFactoryWF F.fac
     (fun x hx => by simp [hclosed] at hx) (hann ▸ inline_hasType hF hget hb hls)
   obtain ⟨-, hei, -⟩ := evalBounded_eq_some_iff.1 hbi
   refine computable_of_evalBounded hF hS hty (n := N + n' + 1) (m := m)
-    (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ (LConst.wt_of_isPrimitive hcd))
+    (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ hcd)
       fun _ => hcd
   refine eval_call_body (S := Subst.empty) hcall hc hb (by simp [LExpr.shortCircuitCall?, hce])
     ?_ (by simp [LFunc.computeTypeSubst, hmono]) (hk _ (by omega)) ?_
@@ -778,11 +792,11 @@ theorem engEvalReach_of_computableEval {F : Expression.Factory} {σ : SemanticSt
   intro σr v hS hv
   obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := CoreLParams)).1 hv
   obtain ⟨c, -, -, hc, n, m, hb⟩ := h σr τ hS hd hτ
-  have hw : c.wt = true := by
+  obtain ⟨hg, hw⟩ : c.ctorsIn F.factory = true ∧ c.wt = true := by
     have hck := (evalBounded_eq_some_iff.1 hb).2.2.1
-    rwa [typeCheckWith_const_isSome] at hck
+    rwa [typeCheckWith_const_isSome, Bool.and_eq_true] at hck
   exact ⟨n, _, hb, (Option.some.inj (hc.symm.trans hv)) ▸
-    denotes_literal (LExpr.denoteEval_const hw)⟩
+    denotes_literal (LExpr.denoteEval_const hw) hg⟩
 
 /-! ## Running straight-line code over literals
 

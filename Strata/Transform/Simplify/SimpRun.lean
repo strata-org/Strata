@@ -13,8 +13,8 @@ import all Strata.Transform.Simplify.ExprCorrect
 import all Strata.Transform.Simplify.Expr
 import all Strata.Transform.Simplify.FoldFactory
 import all Strata.DL.Lambda.Denote.ReachesModMeta
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.Languages.Core.InstExprTyping
 import Strata.DL.Lambda.OperationalSemanticsProps
 import Strata.DL.Imperative.StmtSemanticsProps
@@ -127,7 +127,7 @@ private theorem Ctx.Fixed.record {base ctx : Ctx} (h : ctx.Fixed base) (x : Core
 
 /-- Joining the contexts of a branch keeps the fixed fields. -/
 private theorem Ctx.Fixed.join {base ctx : Ctx} (h : ctx.Fixed base) (live : List Ctx)
-    (a d : Std.HashSet String) : (ctx.join live a d).Fixed base := by
+    (a d t : Std.HashSet String) : (ctx.join live a d t).Fixed base := by
   unfold Ctx.join; split
   · exact h
   · suffices ∀ (c : Ctx) agreed, c.Fixed base → (recordAgreed c agreed).Fixed base from
@@ -455,7 +455,8 @@ open Imperative.BigStep
 /-- The invariant after a branch whose arm `arm` ran to its normal end `σa`. -/
 private theorem inv_ite {base ctx armCtx : Ctx} {M : Expression.Factory} {T : List CoreIdent}
     {Γ Γa : VarTyping Expression}
-    {σ σa : SemanticStore Expression} {live : List Ctx} {ts es arm : List Statement}
+    {σ σa : SemanticStore Expression} {live : List Ctx} {types : Std.HashSet String}
+    {ts es arm : List Statement}
     {evs : List (Event Expression)}
     (I : Inv base M T Γ ctx σ) (Ia : Inv base M T Γa armCtx σa) (hmem : armCtx ∈ live)
     (hrun : BRun M arm σ evs (.normal σa))
@@ -467,11 +468,12 @@ private theorem inv_ite {base ctx armCtx : Ctx} {M : Expression.Factory} {T : Li
         Block.definedVars (P := Expression) (C := Command) es false) :
     Inv base M T Γ
       (ctx.join live ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined) (projectStore σ σa) := by
+        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined types)
+      (projectStore σ σa) := by
   have hw := (simpStmts_writes ctx ts).union (simpStmts_writes ctx es)
   have hk := keeps_proj (brun_keeps hrun I.wf)
   obtain ⟨ht, hb⟩ := store_keeps I.typed hk projectStore_isSome I.bound
-  refine ⟨I.fixed.join _ _ _, ?_, fun y r hm => ?_, ht, hk.1, hb⟩
+  refine ⟨I.fixed.join _ _ _ _, ?_, fun y r hm => ?_, ht, hk.1, hb⟩
   · exact ValuesSound.join I.vs Ia.vs hmem (Ia.fixed.2.1.trans I.fixed.2.1.symm) hw
       (fun z hz => brun_frame_modifiedOrDefined hrun z fun h => hz (harm z h))
       (fun z hz h0 => brun_undef hrun z (fun h => hz (hdef z h)) h0)

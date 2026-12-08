@@ -113,6 +113,11 @@ apart — is dropped from the map rather than kept stale. -/
 def insertNames (names : Std.HashSet String) (vs : List CoreIdent) : Std.HashSet String :=
   vs.foldl (fun n y => n.insert y.name) names
 
+/-- `names` with the names of the types that the statements of `ss` declare added. Only the
+    statements of `ss` themselves are read, not those nested in them. -/
+def insertTypeDecls (names : Std.HashSet String) (ss : List Statement) : Std.HashSet String :=
+  ss.foldl (fun n s => match s with | .typeDecl tc _ => n.insert tc.name | _ => n) names
+
 def forgetAssigned (ctx : Ctx) (ss : List Statement) : Ctx :=
   let names := ss.foldl (fun n s => insertNames n (Stmt.modifiedOrDefinedVars s false)) {}
   ctx.invalidate names
@@ -171,14 +176,16 @@ def simpStmt (ctx : Ctx) (s : Statement) : List Statement × Ctx × (Writes → 
     let cond := match cond with
       | .det c => ExprOrNondet.det (simplifyExpr ctx c)
       | .nondet => .nondet
+    let types := insertTypeDecls (insertTypeDecls {} ts) es
     let (ts, thenCtx, wt) := simpStmts ctx ts
     let (es, elseCtx, we) := simpStmts ctx es
     let w := wt.union we
     -- What is known after the branch is what every arm that can run agrees on. An
     -- arm whose guard has folded against it cannot run, so a decided branch carries
     -- the live arm's values forward, as evaluating the program would. Neither the
-    -- variable nor its value may be arm-local, since both leave scope at the join.
-    let ctx := ctx.join (liveArms cond [thenCtx, elseCtx]) w.vars w.defined
+    -- variable nor its value may be arm-local, and the value may not use a type an arm
+    -- declares, since all of them leave scope at the join.
+    let ctx := ctx.join (liveArms cond [thenCtx, elseCtx]) w.vars w.defined types
     ([.ite cond ts es md], ctx, w.union)
   | .loop guard measure invs body md =>
     -- A body that runs an unknown number of times invalidates what it writes, so

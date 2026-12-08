@@ -134,7 +134,7 @@ theorem testerFunc_interp_ctorApp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
   -- The eliminator and its evaluator.
   obtain ⟨d', hd', hname, hev, hout, -⟩ := getElem?_elimFuncs hfe
   rw [hi] at hd'; cases hd'
-  have hIC : LFunc.InterpConsistentEval tc op fe (elimConcreteEval block i m) := by
+  have hIC : LFunc.InterpConsistentEval tc op F fe (elimConcreteEval block i m) := by
     have hmem := Factory.getElem?_some_implies_mem he
     have hget := Factory.getElem?_some_getElem he
     have h := hI.2 _ hmem _ (by rw [hget, hev])

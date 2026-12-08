@@ -21,6 +21,8 @@ Extensionality, irrelevance, and structural properties of `denote`.
 - `typeCheck_replaceMetadata1` / `HasTypeA_replaceMetadata1` / `denote_replaceMetadata1` — typing
     and denotation are invariant under root-metadata replacement
 - `denoteArgs_eq_of_denote_eq` / `denoteArgs_eq_implies_denote_eq` — pointwise ↔ aggregate argument equality
+- `LFunc.InterpConsistentEval.mono` — evaluator consistency at a factory carries over to a factory
+    whose `ctorsIn` expressions are `ctorsIn` in the first
 -/
 
 namespace Lambda
@@ -901,3 +903,42 @@ theorem fvars_annotated_by_of_agree
     exact ⟨ih1 hann1 hagree1, ih2 hann2 hagree2⟩
 
 end FvarsAnnotatedBy
+
+/-- The evaluator-consistency condition at the factory `F` gives it at a factory `G` whose
+    `ctorsIn` expressions (`LExpr.CtorsIn`) are `ctorsIn` in `F`. -/
+theorem LFunc.InterpConsistentEval.mono [DecidableEq T.IDMeta] {tc : TyConstrInterp}
+    {op : OpInterp tc} {F G : @Factory T} {f : LFunc T} {ceval : ConcreteEval T}
+    (hFG : ∀ e : LExpr T.mono, e.CtorsIn G → e.CtorsIn F)
+    (h : LFunc.InterpConsistentEval tc op F f ceval) :
+    LFunc.InterpConsistentEval tc op G f ceval :=
+  fun vt fvarVal md tySubst argExprs resultExpr hev hargs hres =>
+    h vt fvarVal md tySubst argExprs resultExpr hev (fun a ha => hFG a (hargs a ha)) (hFG _ hres)
+
+/-- Denotations of equal expressions at equal types are related. -/
+theorem denote_heq_congr {T : LExprParams} {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal T tc} {vt : TyVarVal} {Δ : List LMonoTy} {bv : BVarVal tc vt Δ}
+    {e e' : LExpr T.mono} {τ τ' : LMonoTy} (he : e = e') (hτ : τ = τ')
+    (h : LExpr.HasTypeA Δ e τ) (h' : LExpr.HasTypeA Δ e' τ') :
+    HEq (LExpr.denote tc op fv vt bv e τ h) (LExpr.denote tc op fv vt bv e' τ' h') := by
+  subst he hτ; exact .rfl
+
+mutual
+/-- Type valuations that agree on a type's free variables give it the same value. -/
+theorem LMonoTy.substTyVars_congr {vt₁ vt₂ : TyVarVal} :
+    ∀ τ : LMonoTy, (∀ a ∈ τ.freeVars, vt₁ a = vt₂ a) → τ.substTyVars vt₁ = τ.substTyVars vt₂
+  | .ftvar x, h => h x (by simp [LMonoTy.freeVars])
+  | .bitvec _, _ => rfl
+  | .tcons n ts, h => by
+    simp only [LMonoTy.substTyVars, LSort.tcons.injEq, true_and]
+    exact LMonoTy.substTyVars_congr_map ts fun a ha => h a (by rw [LMonoTy.freeVars]; exact ha)
+/-- `LMonoTy.substTyVars_congr` on a list of types. -/
+theorem LMonoTy.substTyVars_congr_map {vt₁ vt₂ : TyVarVal} :
+    ∀ ts : List LMonoTy, (∀ a ∈ LMonoTys.freeVars ts, vt₁ a = vt₂ a) →
+      LMonoTy.substTyVars.map vt₁ ts = LMonoTy.substTyVars.map vt₂ ts
+  | [], _ => rfl
+  | t :: ts, h => by
+    simp only [LMonoTys.freeVars_of_cons, List.mem_append] at h
+    simp only [LMonoTy.substTyVars.map, List.cons.injEq]
+    exact ⟨LMonoTy.substTyVars_congr t fun a ha => h a (.inl ha),
+      LMonoTy.substTyVars_congr_map ts fun a ha => h a (.inr ha)⟩
+end

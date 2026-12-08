@@ -14,7 +14,8 @@ public import Strata.Util.HMaps
 
 /-! ## Definitions shared by the typing relation and the typing rules of `ProgramTypeSpec`
 
-Variable scopes (with `TypeScopes.addInits`, `addCFGInits`, `monoType?` and `ScopeExtends`) and
+Variable scopes (with `TypeScopes.addInits`, `addCFGInits`, `monoType?`, `ScopeExtends` and
+`ScopesAddFresh`), the extension of contexts (`ContextExtends`), and
 the procedure scopes built from `oldInoutSig`. Also the variable typing
 `TypeScopes.instVarTyping`, the conditions on expression annotations, and the condition on
 factory extensions. -/
@@ -68,6 +69,24 @@ def TypeScopes.addCFGInits (vt : TypeScopes) (g : DetCFG) : TypeScopes :=
 /-- Every declaration of `ts` is also a declaration of `ts'`, at the same type. -/
 @[expose] def ScopeExtends (ts ts' : TypeScopes) : Prop :=
   ∀ x ty, ts.find? x = some ty → ts'.find? x = some ty
+
+/-- `ts₂` is `ts₁` with the variable `x`, which `ts₁` does not declare, declared at `ty`. -/
+structure ScopesAddFresh (ts₁ ts₂ : TypeScopes) (x : Expression.Ident) (ty : LTy) : Prop where
+  /-- `ts₁` does not declare `x`. -/
+  fresh : ts₁.find? x = none
+  /-- `ts₂` declares `x` at `ty`. -/
+  found : ts₂.find? x = some ty
+  /-- `ts₂` declares every other variable as `ts₁` does. -/
+  others : ∀ y, y ≠ x → ts₂.find? y = ts₁.find? y
+
+/-- `C'` keeps the functions of `C` under their names and registers the types of `C` at their
+    arities. -/
+structure ContextExtends (C C' : LContext CoreLParams) : Prop where
+  /-- Every function of `C` is a function of `C'` under the same name. -/
+  functions : ∀ (nm : String) (f : LFunc CoreLParams), C.functions[nm]? = some f →
+    C'.functions[nm]? = some f
+  /-- Every type `C` registers is registered in `C'` at the same arity. -/
+  knownTypes : KnownTypesExtends C.knownTypes C'.knownTypes
 
 /-- The monotype `vt` declares for the variable `x`. -/
 def TypeScopes.monoType? (vt : TypeScopes) (x : Expression.Ident) :

@@ -86,15 +86,17 @@ theorem LExpr.HasTypeA_replaceUserProvidedType_map {T : LExprParams}
 /-! ## `OpsConsistentR` from operator annotations -/
 
 /-- A fully annotated expression satisfies `OpsConsistentR F` when every operator annotation is
-    an instance of the signature of the function that `F` stores under the operator's name. -/
+    an instance of the signature of the function that `F` stores under the operator's name and
+    every datatype value of its constants names a constructor of `F` (`LExpr.CtorsIn`). -/
 theorem OpsConsistentR.of_opAnnots {T : LExprParams} {F : Factory T} {e : LExpr T.mono}
     (hann : LExpr.fullyAnnotated e = true)
     (h : ∀ o ty, (o, ty) ∈ LExpr.opAnnots e → ∃ (fn : LFunc T) (τ : Subst),
       F[o.name]? = some fn ∧
-        ty = LMonoTy.subst τ (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd))) :
+        ty = LMonoTy.subst τ (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)))
+    (hgen : e.CtorsIn F) :
     OpsConsistentR F e := by
   induction e with
-  | const => exact .const
+  | const => exact .const (LExpr.ctorsIn_const.1 hgen)
   | bvar => exact .bvar
   | fvar => exact .fvar
   | op m o ty =>
@@ -107,39 +109,45 @@ theorem OpsConsistentR.of_opAnnots {T : LExprParams} {F : Factory T} {e : LExpr 
       exact .op_in hfn hty
   | app m e1 e2 ih1 ih2 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
-    exact .app (ih1 hann.1 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)))
-      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)))
+    obtain ⟨hg1, hg2⟩ := LExpr.ctorsIn_app.1 hgen
+    exact .app (ih1 hann.1 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)) hg1)
+      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg2)
   | abs m name ty body ih =>
     simp only [LExpr.fullyAnnotated] at hann
-    exact .abs (ih hann h)
+    exact .abs (ih hann h (LExpr.ctorsIn_abs.1 hgen))
   | quant m k name ty tr body ih1 ih2 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
-    exact .quant (ih1 hann.1.2 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)))
-      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)))
+    obtain ⟨hg1, hg2⟩ := LExpr.ctorsIn_quant.1 hgen
+    exact .quant (ih1 hann.1.2 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)) hg1)
+      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg2)
   | ite m c t f ih1 ih2 ih3 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
+    obtain ⟨hg1, hg2, hg3⟩ := LExpr.ctorsIn_ite.1 hgen
     have hc : LExpr.opAnnots c ⊆ LExpr.opAnnots (.ite m c t f) :=
       List.subset_append_of_subset_left _ (List.subset_append_left _ _)
     have ht : LExpr.opAnnots t ⊆ LExpr.opAnnots (.ite m c t f) :=
       List.subset_append_of_subset_left _ (List.subset_append_right _ _)
-    exact .ite (ih1 hann.1.1 (fun o ty ho => h o ty (hc ho)))
-      (ih2 hann.1.2 (fun o ty ho => h o ty (ht ho)))
-      (ih3 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)))
+    exact .ite (ih1 hann.1.1 (fun o ty ho => h o ty (hc ho)) hg1)
+      (ih2 hann.1.2 (fun o ty ho => h o ty (ht ho)) hg2)
+      (ih3 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg3)
   | eq m e1 e2 ih1 ih2 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
-    exact .eq (ih1 hann.1 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)))
-      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)))
+    obtain ⟨hg1, hg2⟩ := LExpr.ctorsIn_eq.1 hgen
+    exact .eq (ih1 hann.1 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)) hg1)
+      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg2)
 
 /-- A fully annotated expression satisfies `OpsConsistentR F` when every operator annotation is
-    an instance of the body of its function's type scheme and every signature type is registered. -/
+    an instance of the body of its function's type scheme, every signature type is registered,
+    and the expression is `ctorsIn` in `F` (`LExpr.CtorsIn`). -/
 theorem OpsConsistentR.of_opAnnots_body {T : LExprParams} [DecidableEq T.IDMeta]
     {ks : KnownTypes} {F : Factory T} {e : LExpr T.mono} (hsig : FactorySigsKnown ks F)
     (hann : LExpr.fullyAnnotated e = true)
     (h : ∀ o ty, (o, ty) ∈ LExpr.opAnnots e →
       ∃ f xs body, F[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
-        ∃ τ, ty = LMonoTy.subst τ body) :
+        ∃ τ, ty = LMonoTy.subst τ body)
+    (hgen : e.CtorsIn F) :
     OpsConsistentR F e := by
-  refine OpsConsistentR.of_opAnnots hann fun o ty ho => ?_
+  refine OpsConsistentR.of_opAnnots hann (fun o ty ho => ?_) hgen
   obtain ⟨f, xs, body, hf, hty, τ, rfl⟩ := h o ty ho
   have hmem := Factory.getElem?_is_some_implies_mem hf
   have hbody := LFunc.type_eq_mkArrow' hsig.1 hty (hsig.2 f hmem f.output List.mem_cons_self)
@@ -149,7 +157,7 @@ theorem OpsConsistentR.of_opAnnots_body {T : LExprParams} [DecidableEq T.IDMeta]
 
 /-- A fully annotated expression satisfies `OpsConsistentR F` when every operator annotation is
     an instance of its function's type-scheme body with `Γ`'s aliases resolved, and no alias of
-    `Γ` is named in `ks`. -/
+    `Γ` is named in `ks`, for an expression `ctorsIn` in `F` (`LExpr.CtorsIn`). -/
 theorem OpsConsistentR.of_opAnnots_resolveTy {T : LExprParams} [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [Std.ToFormat T.IDMeta] {ks : KnownTypes} {F : Factory T}
     {Γ : TContext T.IDMeta} {e : LExpr T.mono} (hsig : FactorySigsKnown ks F)
@@ -157,9 +165,10 @@ theorem OpsConsistentR.of_opAnnots_resolveTy {T : LExprParams} [DecidableEq T.ID
     (hann : LExpr.fullyAnnotated e = true)
     (h : ∀ o ty, (o, ty) ∈ LExpr.opAnnots e →
       ∃ f xs body, F[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
-        ∃ τ, ty = LMonoTy.subst τ (Γ.resolveTy body)) :
+        ∃ τ, ty = LMonoTy.subst τ (Γ.resolveTy body))
+    (hgen : e.CtorsIn F) :
     OpsConsistentR F e := by
-  refine OpsConsistentR.of_opAnnots_body hsig hann fun o ty ho => ?_
+  refine OpsConsistentR.of_opAnnots_body hsig hann (fun o ty ho => ?_) hgen
   obtain ⟨f, xs, body, hf, hty, τ, rfl⟩ := h o ty ho
   have hkn := LFunc.body_knownInstance hsig.1
     (hsig.2 f (Factory.getElem?_is_some_implies_mem hf)) hty
@@ -592,6 +601,52 @@ theorem LExpr.HasTypeA.freeVars_annotated {T : LExprParams} {Δ : List LMonoTy}
     rcases hx with hx | hx
     · exact ih1 x ty hx
     · exact ih2 x ty hx
+
+/-! ### Constants of a typed expression -/
+
+/-- The constants of a well-typed expression are well typed. -/
+theorem LExpr.HasTypeA.consts_wt {T : LExprParams} {Δ : List LMonoTy} {e : LExpr T.mono}
+    {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) : ∀ c ∈ e.getConsts, c.wt = true := by
+  induction h with
+  | const hw =>
+    intro c hc; simp only [LExpr.getConsts, List.mem_singleton] at hc; subst hc; exact hw
+  | op | fvar | bvar => intro c hc; simp [LExpr.getConsts] at hc
+  | abs _ ih => exact ih
+  | quant _ _ ih1 ih2 | app _ _ ih1 ih2 | eq _ _ ih1 ih2 =>
+    intro c hc; simp only [LExpr.getConsts, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact ih1 c hc
+    · exact ih2 c hc
+  | ite _ _ _ ih1 ih2 ih3 =>
+    intro c hc; simp only [LExpr.getConsts, List.mem_append] at hc
+    rcases hc with (hc | hc) | hc
+    · exact ih1 c hc
+    · exact ih2 c hc
+    · exact ih3 c hc
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {σ : OpaqueTypeSubst}
+
+/-- A well-typed literal whose substitution is well typed has the substituted type. -/
+theorem LConst.ty_substOpaque (h : σ.AvoidsBuiltins) {c : LConst} (hw : c.wt = true)
+    (hw' : (c.substOpaque σ).wt = true) : (c.substOpaque σ).ty = c.ty.substOpaque σ := by
+  rw [LConst.ty_of_wt hw', LConst.ty_of_wt hw, LConst.sort_substOpaque h,
+    LSort.toMonoTy_substOpaque]
+
+/-- Typed literal arguments are well-typed literals of the argument types. -/
+theorem LExpr.constArgs?_typed {T : LExprParams} :
+    ∀ {args : List (LExpr T.mono)} {cs : List LConst} {tys : List LMonoTy},
+      LExpr.constArgs? args = some cs → List.Rel₂ (LExpr.HasTypeA []) args tys →
+      List.Rel₂ (fun c t => c.wt = true ∧ c.ty = t) cs tys
+  | [], cs, [], h, _ => by simp only [LExpr.constArgs?, Option.some.injEq] at h; subst h; exact .nil
+  | a :: rest, cs, t :: ts, h, .cons ha hr => by
+    cases a <;> simp only [LExpr.constArgs?, reduceCtorEq] at h
+    obtain ⟨cs', h', rfl⟩ := Option.map_eq_some_iff.mp h
+    exact .cons ⟨HasTypeA.const_wt ha, (HasTypeA.const_inv ha).symm⟩ (LExpr.constArgs?_typed h' hr)
+
+end
 
 end -- public section
 

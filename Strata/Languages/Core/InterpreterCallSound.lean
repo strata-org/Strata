@@ -93,8 +93,9 @@ private theorem closedTypedActual_sound (n : Nat) (f : Expression.Factory) (σ :
   obtain ⟨m, c, rfl⟩ : ∃ m c, e = .const m c := by
     cases e <;> simp_all [closedTypedActual]
   have hw := evalBounded_const_wt he
-  obtain rfl := Option.some.inj ((evalBounded_const n _ σ m c hw).symm.trans he)
-  exact ⟨_, .forAll [] c.ty, denotes_literal (Lambda.LExpr.denoteEval_const hw),
+  have hg := evalBounded_const_ctorsIn he
+  obtain rfl := Option.some.inj ((evalBounded_const n _ σ m c hw hg).symm.trans he)
+  exact ⟨_, .forAll [] c.ty, denotes_literal (Lambda.LExpr.denoteEval_const hw) hg,
     rfl, congrArg some (Lambda.LConst.ty_isGround c).symm⟩
 
 /-- Core's expression language satisfies the facts the generic call-aware

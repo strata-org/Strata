@@ -100,10 +100,10 @@ def noCFGBodies (p : Core.Program) : Bool :=
     | _ => true
 
 /-- A program with no control-flow graph bodies meets the dominator hypothesis of
-    `Core.typeCheck_sound_output` (`Core.Program.CFGIdomsCorrect.of_no_cfg`). -/
-theorem cfgIdomsCorrect_of_noCFGBodies {p : Core.Program} (h : noCFGBodies p = Bool.true) :
-    p.CFGIdomsCorrect := by
-  refine Core.Program.CFGIdomsCorrect.of_no_cfg fun proc md hmem c o hb => ?_
+    `Core.typeCheck_sound_output` (`Core.Program.CFGAnalysesCorrect.of_no_cfg`). -/
+theorem cfgAnalysesCorrect_of_noCFGBodies {p : Core.Program} (h : noCFGBodies p = Bool.true) :
+    p.CFGAnalysesCorrect := by
+  refine Core.Program.CFGAnalysesCorrect.of_no_cfg fun proc md hmem c o hb => ?_
   have := List.all_eq_true.1 h _ hmem
   simp [hb] at this
 
@@ -121,7 +121,7 @@ theorem programWellTyped_of_typeCheck (opts : Core.VerifyOptions) (p : Core.Prog
   split
   · rename_i q hq
     exact (_root_.Core.typeCheck_sound_output opts p q hq
-      (cfgIdomsCorrect_of_noCFGBodies hcfg)).1
+      (cfgAnalysesCorrect_of_noCFGBodies hcfg)).1
   · rename_i e he
     rw [he] at h
     cases h

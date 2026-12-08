@@ -10,8 +10,8 @@ public import Strata.Languages.Core.Typing.Spec.ConfigTyping
 public import Strata.Languages.Core.Typing.Props.TypingSpecProps
 public import Strata.DL.Imperative.CmdSemanticsProps
 public import Strata.Languages.Core.StatementSemantics
-public import Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Languages.Core.StatementProps
 import all Strata.Languages.Core.Typing.Spec.ConfigTyping
 import all Strata.DL.Lambda.LTyProps

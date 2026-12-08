@@ -16,6 +16,7 @@ import all Strata.Util.Relations
 * `RComp.collapse`, `RComp.mono` — composition collapses under transitivity and is monotone
 * `IsReflexive.dense` — every reflexive relation is dense
 * `ReflTrans_Reflexive`, `ReflTrans_Transitive` — `ReflTrans` is reflexive and transitive
+* `ReflTrans.mono` — `ReflTrans` is monotone in its relation
 * `reflTransT_to_prop` — the `Type`-valued closure implies the `Prop`-valued one
 * `reflTransTraceT_to_prop`, `reflTransTrace_nonempty_T`, and
   `reflTransTrace_to_T` — convert between the `Type`- and `Prop`-valued traced
@@ -132,6 +133,13 @@ noncomputable def reflTransTrace_to_T {A : Type _} {E : Type _} {r : A → List 
     {a b : A} {trace : List E} :
     ReflTransTrace r a trace b → ReflTransTraceT r a trace b :=
   fun h => Classical.choice (reflTransTrace_nonempty_T h)
+
+/-- The reflexive-transitive closure is monotone in the relation. -/
+theorem ReflTrans.mono {A : Type _} {r r' : A → A → Prop} (hr : ∀ x y, r x y → r' x y) {a b : A}
+    (h : ReflTrans r a b) : ReflTrans r' a b := by
+  induction h with
+  | refl => exact .refl _
+  | step x y z hxy _ ih => exact .step _ _ _ (hr _ _ hxy) ih
 
 /-- A traced closure is monotone in its step relation. -/
 theorem ReflTransTrace.imp {A : Type _} {E : Type _} {r r' : A → List E → A → Prop}

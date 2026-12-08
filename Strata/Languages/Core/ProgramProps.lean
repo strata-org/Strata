@@ -6,7 +6,7 @@
 module
 
 public import Strata.Languages.Core.Program
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Util.ListUtilsProps
 import Strata.Util.DecidableEqProps
 import all Strata.DL.Lambda.FactoryProps
@@ -46,7 +46,16 @@ Key results:
   `procNameOfBodyPtr?`, which the compiler runs in its place (`@[csimp]`).
 - `Program.Procedure.find?_alike` — in a program whose declarations are alike those of `p`
   (`Decls.Alike`: only procedure bodies differ, keeping their opacity), a procedure is one of
-  `p` with another body of the same opacity.
+  `p` with another body of the same opacity; `Program.Procedure.find?_of_alike` is the converse
+  direction, and `Decls.Alike.of_rel₂`, `Decls.Alike.rel₂`, `Decls.Alike.symm` relate alike
+  lists to position-by-position relations.
+- `Decl.BodyRel.structured_iff`, `.cfg_iff`, `.abstract_iff`, `.refl`, `.alike` — the relation
+  `Decl.BodyRel R` replacing a structured procedure body `ss` by an `ss'` with `R ss ss'` and
+  keeping every other declaration: its cases, reflexivity, and that it relates only alike
+  declarations.
+- `declFns`, `Decl.addToRuntimeFactory_eq`, `mem_foldl_addToRuntimeFactory` — adding a
+  declaration to a runtime factory pushes the functions it contributes (`declFns`), so a function
+  of an extended factory is one of the base's or one a declaration contributes.
 -/
 
 public section
@@ -622,6 +631,84 @@ theorem Decl.Alike.kind_name {d d' : Decl} (h : Decl.Alike d d') :
   · exact ⟨rfl, rfl⟩
   · exact ⟨rfl, rfl⟩
 
+/-- Being alike is symmetric. -/
+theorem Decl.Alike.symm {d d' : Decl} (h : Decl.Alike d d') : Decl.Alike d' d := by
+  rcases h with rfl | ⟨proc, md, b, rfl, rfl, hb⟩
+  · exact .inl rfl
+  · exact .inr ⟨{ proc with body := b }, md, proc.body, rfl, rfl, hb.symm⟩
+
+/-- Being alike is symmetric. -/
+theorem Decls.Alike.symm {ds ds' : List Decl} (h : Decls.Alike ds ds') : Decls.Alike ds' ds :=
+  ⟨h.1.symm, fun j d d' hd hd' => (h.2 j d' d hd' hd).symm⟩
+
+/-- Lists related position by position by a relation implying `Decl.Alike` are alike. -/
+theorem Decls.Alike.of_rel₂ {R : Decl → Decl → Prop} (hR : ∀ d d', R d d' → Decl.Alike d d') :
+    ∀ {ds ds' : List Decl}, List.Rel₂ R ds ds' → Decls.Alike ds ds'
+  | [], [], .nil => Decls.Alike.refl []
+  | _ :: _, _ :: _, .cons hd hr =>
+    have h := Decls.Alike.of_rel₂ hR hr
+    ⟨by simp [h.1], fun j a b ha hb => by
+      cases j with
+      | zero => cases ha; cases hb; exact hR _ _ hd
+      | succ j => exact h.2 j a b ha hb⟩
+
+/-- A procedure with a structured body `ss` is related by `Decl.BodyRel R` to the procedures
+    with a body `ss'` such that `R ss ss'`. -/
+theorem Decl.BodyRel.structured_iff {R : Statements → Statements → Prop} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {ss : Statements} {opq : Bool}
+    (hb : proc.body = .structured ss opq) {d' : Decl} :
+    Decl.BodyRel R (.proc proc md) d' ↔
+      ∃ ss', R ss ss' ∧ d' = .proc { proc with body := .structured ss' opq } md := by
+  simp only [Decl.BodyRel, hb]
+
+/-- A procedure with a CFG body is related by `Decl.BodyRel R` only to itself. -/
+theorem Decl.BodyRel.cfg_iff {R : Statements → Statements → Prop} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {g : Imperative.DetCFG Expression Command} {opq : Bool}
+    (hb : proc.body = .cfg g opq) {d' : Decl} :
+    Decl.BodyRel R (.proc proc md) d' ↔ d' = .proc proc md := by
+  simp only [Decl.BodyRel, hb]
+
+/-- An abstract procedure is related by `Decl.BodyRel R` only to itself. -/
+theorem Decl.BodyRel.abstract_iff {R : Statements → Statements → Prop} {proc : Procedure}
+    {md : Imperative.MetaData Expression} (hb : proc.body = .abstract) {d' : Decl} :
+    Decl.BodyRel R (.proc proc md) d' ↔ d' = .proc proc md := by
+  simp only [Decl.BodyRel, hb]
+
+/-- Every declaration list is related to itself by `Decl.BodyRel R` when `R` is reflexive. -/
+theorem Decl.BodyRel.refl {R : Statements → Statements → Prop} (hR : ∀ ss, R ss ss) :
+    ∀ ds : List Decl, List.Rel₂ (Decl.BodyRel R) ds ds
+  | [] => .nil
+  | d :: ds => .cons (by
+      cases d
+      case proc proc md =>
+        cases hb : proc.body
+        · exact (Decl.BodyRel.structured_iff hb).2 ⟨_, hR _, by rw [← hb]⟩
+        · exact (Decl.BodyRel.cfg_iff hb).2 rfl
+        · exact (Decl.BodyRel.abstract_iff hb).2 rfl
+      all_goals rfl) (Decl.BodyRel.refl hR ds)
+
+/-- Declarations related by `Decl.BodyRel` are alike: a procedure gets another body of the same
+    opacity, and every other declaration is kept. -/
+theorem Decl.BodyRel.alike {R : Statements → Statements → Prop} {d d' : Decl}
+    (h : Decl.BodyRel R d d') : Decl.Alike d d' := by
+  cases d
+  case proc proc md =>
+    cases hb : proc.body <;> simp only [Decl.BodyRel, hb] at h
+    · obtain ⟨ss', -, rfl⟩ := h
+      exact .inr ⟨proc, md, _, rfl, rfl, by rw [hb]; rfl⟩
+    all_goals exact .inl h
+  all_goals exact .inl h
+
+/-- Alike lists are related position by position by `Decl.Alike`. -/
+theorem Decls.Alike.rel₂ : ∀ {ds ds' : List Decl}, Decls.Alike ds ds' →
+    List.Rel₂ Decl.Alike ds ds'
+  | [], [], _ => .nil
+  | [], _ :: _, h => absurd h.1 (by simp)
+  | _ :: _, [], h => absurd h.1 (by simp)
+  | d :: ds, d' :: ds', h =>
+    .cons (h.2 0 d d' rfl rfl)
+      (Decls.Alike.rel₂ ⟨by simpa using h.1, fun j a b ha hb => h.2 (j + 1) a b ha hb⟩)
+
 /-- If the declaration search `find?.go` finds `d'` in `ds'`, it finds in the alike list `ds` a
     declaration alike to `d'`. -/
 private theorem Program.find?_go_alike {k : DeclKind} {x : Expression.Ident} :
@@ -657,6 +744,146 @@ theorem Program.Procedure.find?_alike {p : Program} {ds : List Decl} (h : Decls.
   · simp only [Decl.getProc?, Option.some.injEq] at hp
     subst hp
     exact ⟨proc, b, rfl, rfl, hb⟩
+
+/-- A procedure of `p` is, with another body of the same opacity, a procedure of any program
+    whose declarations are alike those of `p`. -/
+theorem Program.Procedure.find?_of_alike {p p' : Program} (h : Decls.Alike p.decls p'.decls)
+    {n : Expression.Ident} {proc : Procedure} (hf : Program.Procedure.find? p n = some proc) :
+    ∃ proc' b, Program.Procedure.find? p' n = some proc' ∧
+      proc = { proc' with body := b } ∧ b.isOpaque = proc'.body.isOpaque := by
+  refine Program.Procedure.find?_alike (p := p') (ds := p.decls) h.symm ?_
+  rw [Program.Procedure.find?_eq_go] at hf ⊢
+  exact hf
+
+/-- Alike declarations add the same functions to a factory. -/
+private theorem Decl.Alike.addToRuntimeFactory {d d' : Decl} (h : Decl.Alike d d')
+    (F : Lambda.Factory CoreLParams) : d'.addToRuntimeFactory F = d.addToRuntimeFactory F := by
+  rcases h with rfl | ⟨proc, md, b, rfl, rfl, -⟩ <;> rfl
+
+/-- The declarations before the procedure named `f` in lists alike position by position are
+    alike position by position. -/
+theorem Program.declsBeforeProcedure_rel₂_of_alike {p p' : Program}
+    (h : List.Rel₂ Decl.Alike p.decls p'.decls) (f : String) :
+    List.Rel₂ Decl.Alike (p.declsBeforeProcedure f) (p'.declsBeforeProcedure f) := by
+  simp only [Program.declsBeforeProcedure]
+  generalize p.decls = ds at h
+  generalize p'.decls = ds' at h
+  induction h with
+  | nil => exact .nil
+  | @cons d d' _ _ hd _ ih =>
+    rcases hd with rfl | ⟨proc, md, b, rfl, rfl, hb⟩
+    · simp only [List.takeWhile_cons]
+      repeat' split
+      all_goals first | exact .cons (.inl rfl) ih | exact .nil
+    · simp only [List.takeWhile_cons]
+      split
+      · exact .cons (.inr ⟨proc, md, b, rfl, rfl, hb⟩) ih
+      · exact .nil
+
+/-- Programs whose declarations are alike position by position (only procedure bodies differ)
+    give a procedure the same visible factory. -/
+theorem Program.factoryBeforeProcedure_of_alike {p p' : Program}
+    (h : Decls.Alike p.decls p'.decls) (f : String) :
+    p'.factoryBeforeProcedure f = p.factoryBeforeProcedure f := by
+  simp only [Program.factoryBeforeProcedure]
+  have hr := Program.declsBeforeProcedure_rel₂_of_alike h.rel₂ f
+  generalize p.declsBeforeProcedure f = ds at hr
+  generalize p'.declsBeforeProcedure f = ds' at hr
+  generalize Core.Factory = F
+  induction hr generalizing F with
+  | nil => rfl
+  | cons hd _ ih => simp only [List.foldl_cons, hd.addToRuntimeFactory, ih]
+
+/-- A procedure named `f` in a program whose declarations are alike those of `p` names a
+    procedure of `p`. -/
+theorem Program.findProcByString?_of_alike {p p' : Program} (h : Decls.Alike p.decls p'.decls)
+    {f : String} {q : Procedure} (hf : p'.findProcByString? f = some q) :
+    ∃ proc, p.findProcByString? f = some proc := by
+  have hf' : Program.Procedure.find? { p with decls := p'.decls } ⟨f, ()⟩ = some q := by
+    rw [Program.Procedure.find?_eq_go]
+    rw [← Program.Procedure.find?_iff_findProcByString?, Program.Procedure.find?_eq_go] at hf
+    exact hf
+  obtain ⟨proc, -, hp, -⟩ := Program.Procedure.find?_alike h hf'
+  exact ⟨proc, Program.Procedure.find?_iff_findProcByString?.1 hp⟩
+
+/-- When the declarations of `p'` are those of `p` with structured procedure bodies replaced
+    by `R`-related ones (`Decl.BodyRel R`), a procedure of `p` named `f` with a structured body
+    `ss` is, in `p'`, the procedure with a body `ss'` such that `R ss ss'`. -/
+theorem Program.findProcByString?_of_bodyRel {R : Statements → Statements → Prop}
+    {p p' : Program} (h : List.Rel₂ (Decl.BodyRel R) p.decls p'.decls) {f : String}
+    {proc : Procedure} {ss : Statements} {opq : Bool}
+    (hf : p.findProcByString? f = some proc) (hb : proc.body = .structured ss opq) :
+    ∃ ss', R ss ss' ∧
+      p'.findProcByString? f = some { proc with body := .structured ss' opq } := by
+  simp only [Program.findProcByString?, Program.find?] at hf ⊢
+  generalize p.decls = ds at h hf
+  generalize p'.decls = ds' at h
+  induction h with
+  | nil => simp [Program.find?_go_nil] at hf
+  | @cons d d' _ _ hd _ ih =>
+    have ⟨hk, hn⟩ := hd.alike.kind_name
+    rw [Program.find?_go_cons] at hf ⊢
+    rw [hk, hn]
+    split
+    · rename_i hm
+      rw [ite_eq_left hm] at hf
+      simp only [Option.bind_some] at hf ⊢
+      cases d
+      case proc q md =>
+        simp only [Decl.getProc?, Option.some.injEq] at hf
+        subst hf
+        obtain ⟨ss', hss, rfl⟩ := (Decl.BodyRel.structured_iff hb).1 hd
+        exact ⟨ss', hss, rfl⟩
+      all_goals simp [Decl.getProc?] at hf
+    · rename_i hm
+      rw [ite_eq_right hm] at hf
+      exact ih hf
+
+/-! ### The functions a declaration adds to a runtime factory -/
+
+/-- The functions a declaration contributes to a runtime factory (`Decl.addToRuntimeFactory`):
+    a function, the members of a recursive block, or the functions generated for a datatype
+    block. -/
+@[expose] def declFns : Decl → List (Lambda.LFunc CoreLParams)
+  | .func f _ => [f.toLFunc]
+  | .recFuncBlock fs _ => fs.map (·.toLFunc)
+  | .type (.data block) _ =>
+    match Lambda.genBlockFactory (T := CoreLParams) block with
+    | .ok fs => fs.toArray.toList
+    | .error _ => []
+  | _ => []
+
+/-- Adding a declaration to a runtime factory is pushing, in order, the functions it
+    contributes. -/
+theorem Decl.addToRuntimeFactory_eq (F : Lambda.Factory CoreLParams) (d : Decl) :
+    d.addToRuntimeFactory F = (declFns d).foldl Lambda.Factory.pushIfNew F := by
+  cases d with
+  | type t md =>
+    cases t with
+    | data block =>
+      simp only [Decl.addToRuntimeFactory, declFns]
+      split <;> rename_i heq <;> simp only [heq, Lambda.Factory.append, List.foldl_nil,
+          Array.foldl_toList]
+    | _ => rfl
+  | func f md => rfl
+  | recFuncBlock fs md =>
+    simp [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory, declFns, List.foldl_map]
+  | _ => rfl
+
+/-- A function of a factory extended with declarations is one of the factory's or one a
+    declaration contributes. -/
+theorem mem_foldl_addToRuntimeFactory :
+    ∀ (ds : List Decl) (F : Lambda.Factory CoreLParams) (g : Lambda.LFunc CoreLParams),
+      g ∈ (ds.foldl Decl.addToRuntimeFactory F).toArray →
+        g ∈ F.toArray ∨ ∃ d ∈ ds, g ∈ declFns d
+  | [], _, _, h => .inl h
+  | d :: ds, F, g, h => by
+    rcases mem_foldl_addToRuntimeFactory ds _ g h with h | ⟨d', hd', hc⟩
+    · rw [Decl.addToRuntimeFactory_eq] at h
+      rcases Lambda.Factory.mem_foldl_pushIfNew _ _ _ h with h' | h'
+      · exact .inl h'
+      · exact .inr ⟨d, List.mem_cons_self, h'⟩
+    · exact .inr ⟨d', List.mem_cons_of_mem _ hd', hc⟩
 
 end Core
 

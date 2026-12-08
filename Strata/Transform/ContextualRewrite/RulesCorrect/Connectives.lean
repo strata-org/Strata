@@ -156,7 +156,7 @@ theorem fv_boolLit {b : Bool} : LExpr.freeVars (boolLit b) = [] := by
   rfl
 
 /-- `boolLit b` is consistent with every table. -/
-theorem ops_boolLit {b : Bool} : OpsConsistentR F (boolLit b) := .const
+theorem ops_boolLit {b : Bool} : OpsConsistentR F (boolLit b) := .const rfl
 
 /-- A literal is Boolean only if it is a Boolean literal. -/
 theorem ty_bool_lit {Δ : List LMonoTy} {m : ExprSourceLoc} {c : LConst} {τ : LMonoTy}
@@ -518,8 +518,9 @@ theorem opsR_sig {m : ExprSourceLoc} {o : String} {ty : Option LMonoTy} {f g : L
 
 /-- **An operator is interpreted as its concrete evaluator computes**, for a function `f` of the
     table with the inputs, output and evaluator of `g`: if `g`'s evaluator maps the closed,
-    well-typed arguments `args` to `res`, then `f`'s name, at `g`'s signature, applied to the
-    values of `args` is the value of `res`. -/
+    well-typed arguments `args` to `res`, both `ctorsIn` in the table (`LExpr.CtorsIn`),
+    then `f`'s name, at `g`'s signature, applied to the values of `args` is the value of
+    `res`. -/
 theorem opInterp_of_coreEval [TyConstrInterp.AllInhabited tc]
     (hI : Factory.InterpConsistent tc op F) {o : String} {f g : LFunc CoreLParams}
     (hf : F[o]? = some f) (hin : f.inputs = g.inputs) (hout : f.output = g.output)
@@ -529,7 +530,8 @@ theorem opInterp_of_coreEval [TyConstrInterp.AllInhabited tc]
     (heval : ceval md (some (g.instTy Subst.empty)) args = some res) (vt : TyVarVal)
     (h_args : List.Rel₂ (LExpr.HasTypeA []) args
       ((g.inputs.map Prod.snd).map (LMonoTy.subst Subst.empty)))
-    (h_res : LExpr.HasTypeA [] res (g.output.subst Subst.empty)) :
+    (h_res : LExpr.HasTypeA [] res (g.output.subst Subst.empty))
+    (h_argsG : ∀ a ∈ args, a.CtorsIn F) (h_resG : res.CtorsIn F) :
     LExpr.denote tc op (fun _ _ => default) vt .nil res _ h_res =
       SortDenote.applyArgs tc
         (op o (LSort.mkArrow ((g.output.subst Subst.empty).substTyVars vt)
@@ -544,7 +546,7 @@ theorem opInterp_of_coreEval [TyConstrInterp.AllInhabited tc]
   have h_ic := hI.2 o hmem ceval (by rw [hget]; exact hg)
   rw [hget] at h_ic
   rw [← Factory.getElem?_name hf]
-  exact h_ic vt (fun _ _ => default) md Subst.empty args res heval h_args h_res
+  exact h_ic vt (fun _ _ => default) md Subst.empty args res heval h_argsG h_resG h_args h_res
 
 end -- public section
 

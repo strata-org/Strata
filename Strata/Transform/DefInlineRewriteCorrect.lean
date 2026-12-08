@@ -10,14 +10,14 @@ public import Strata.Transform.NormLawTyped
 public import Strata.Transform.DefInlineTyping
 public import Strata.Transform.DefInlineCorrect
 public import Strata.Transform.Passive.CoreTyped
-public import Strata.DL.Lambda.LExprDenoteEvalCongr
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCongr
 import all Strata.Transform.DefInlineRewrite
 import all Strata.Transform.Passive.CoreLang
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprAnnotated
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Languages.Core.InstExprTyping
 
@@ -792,8 +792,8 @@ private theorem bodyFold_spec {fac : Lambda.Factory CoreLParams} {e : Expression
   rename_i _ m mo t τt a _ tf htf _ _ x xty body hin hb hc _ mel el τel args ef hcall hc2 _ r hce _
     hk hc3
   obtain ⟨hname, rfl, hann, hbT, hbx⟩ := hc
-  obtain ⟨hname2, hS⟩ := hc2
-  obtain ⟨heT, hrT⟩ := hc3
+  obtain ⟨hname2, hS, hgen⟩ := hc2
+  obtain ⟨heT, hrT, hrg⟩ := hc3
   refine ⟨heT, hann, fun model fv vt τ hT => ?_, constRedex_wt hk hrT⟩
   have hmem := Lambda.Factory.getElem?_some_implies_mem htf
   have hget := Lambda.Factory.getElem?_some_getElem htf
@@ -858,7 +858,8 @@ private theorem bodyFold_spec {fac : Lambda.Factory CoreLParams} {e : Expression
   have hres : r.HasTypeA [] (ef.output.subst S) :=
     hout ▸ hkt ▸ LExpr.typeCheck_to_HasTypeA hrT
   have hci := opInterp_of_concreteEval_subst model hlook hname2 S (by rw [hty]; exact hce) vt fv
-    h_args hres
+    h_args hres (fun a ha => (LExpr.ctorsIn_iff _ a).1 (List.all_eq_true.1 hgen a ha))
+    ((LExpr.ctorsIn_iff _ r).1 hrg)
   have hop : ∀ {s1 s2 : LSort} (_ : s1 = s2),
       HEq (model.opInterp el.name s1) (model.opInterp el.name s2) := fun h => h ▸ .rfl
   have happ : ∀ {L L' : List LSort} {r r' : LSort} (_ : L = L') (_ : r = r')

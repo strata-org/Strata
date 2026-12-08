@@ -516,20 +516,6 @@ private theorem edgeOut_sound {env : Env Theories} {M : Expression.Factory}
 
 /-! ### The graph the driver writes -/
 
-/-- Looking up a key in a list whose values are mapped gives the mapped value. -/
-private theorem lookup_map_snd {β γ : Type} (xs : List (String × β)) (f : String → β → γ) (l : String) :
-    (xs.map fun x => (x.1, f x.1 x.2)).lookup l = (xs.lookup l).map (f l) := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih =>
-    obtain ⟨m, b⟩ := x
-    simp only [List.map_cons, List.lookup_cons]
-    cases h : l == m
-    · simp [ih]
-    · have : l = m := by simpa using h
-      subst this
-      simp
-
 /-- For distinct labels, the driver's block map finds the block a lookup finds. -/
 private theorem cfgBlocks_get? {cfg : DetCFG} (hlab : (cfg.blocks.map (·.1)).Nodup) (l : String) :
     (cfgBlocks cfg).get? l = cfg.blocks.lookup l := by
@@ -868,7 +854,7 @@ private theorem driverOut_lookup {env : Env Theories} {fs : Facts} {cfg : DetCFG
     (driverOut env fs cfg).blocks.lookup l =
       (cfg.blocks.lookup l).map (rewrittenBlock env fs cfg l) := by
   rw [driverOut_eq (reversePostorder_nodup cfg) hlab]
-  exact lookup_map_snd _ _ _
+  exact List.lookup_map_snd_map _ _ _
 
 /-- The graph the driver writes has the original entry. -/
 private theorem driverOut_entry (env : Env Theories) (fs : Facts) (cfg : DetCFG) :

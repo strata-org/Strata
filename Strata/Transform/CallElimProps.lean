@@ -32,8 +32,8 @@ import Strata.Languages.Core.ProcedureProps
 import Strata.Languages.Core.ProcedureTypeProps
 import Strata.Languages.Core.CallWFProps
 import Strata.Util.ListMapProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import Strata.DL.Lambda.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import all Strata.Transform.CoreTransform
@@ -2001,7 +2001,7 @@ theorem varsUndefined_stmt {s' : Statement} {rest' : Statements} {σt : CoreStor
   rw [tmpsOf_cons] at hnd hfr
   intro y hy
   refine ⟨hfr y (List.mem_append_right _ hy), fun hd => ?_⟩
-  exact List.disjoint_of_nodup_append hnd (mem_tmpsOf_of_definedVars hd (mem_tmpsOf.1 hy).2) hy
+  exact List.false_of_nodup_append_mem hnd (mem_tmpsOf_of_definedVars hd (mem_tmpsOf.1 hy).2) hy
 
 /-- **One step.**  A source step from a configuration related to `ct`, whose operative store
     satisfies `SInv`, is matched by a target run from `ct` to a related configuration, whose
@@ -2194,7 +2194,7 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
           hwf (fun x hx => hfr x (List.mem_append_left _ hx)) heval
         refine ⟨_, evs', cmdsRun_stmts hrun _, .done hrest hnt (List.nodup_append.1 hnd).2.1
           (fun x hx => cmdsRun_preserves_none hrun (hfr x (List.mem_append_right _ hx)) fun hd =>
-            List.disjoint_of_nodup_append hnd (mem_tmpsOf.2 ⟨hd, (mem_tmpsOf.1 hx).2⟩) hx)
+            List.false_of_nodup_append_mem hnd (mem_tmpsOf.2 ⟨hd, (mem_tmpsOf.1 hx).2⟩) hx)
             hst' hwf',
           hrefl⟩
     | done => cases hinner
@@ -2954,43 +2954,6 @@ theorem Good.callElimCmd {p : Program} (taken takenVars : Std.HashSet String)
     · exact ⟨hi, fun _ hx => hx⟩
     · exact Good.callElimCall _ _ _ _ _ _ _ _ _ _ hi hc
 
-/-- Call elimination on any statement list keeps the invariant of the run. -/
-theorem Good.runStmtsRecTyped {p : Program} (taken takenVars : Std.HashSet String)
-    (vt : TypeSpec.TypeScopes) (ss : Statements) :
-    Good (Inv p) (Transform.runStmtsRecTyped (CallElim.callElimCmd taken takenVars) vt ss) := by
-  induction vt, ss using Transform.runStmtsRecTyped.induct with
-  | case1 vt =>
-    rw [Transform.runStmtsRecTyped.eq_def]
-    exact .pure _
-  | case2 vt s ss' hsub htail =>
-    rw [Transform.runStmtsRecTyped.eq_def]
-    dsimp only
-    refine .bind (.bind (Good.callElimCmd _ _ _ _) fun o => ?_) fun r => ?_
-    · cases o with
-      | some _ => exact .pure _
-      | none =>
-        cases s with
-        | cmd => exact .pure _
-        | block => exact .bind hsub fun _ => .pure _
-        | ite => exact .bind hsub.1 fun _ => .bind hsub.2 fun _ => .pure _
-        | loop => exact .bind hsub fun _ => .pure _
-        | typeDecl => exact .pure _
-        | exit => exact .pure _
-    · exact .bind (htail _) fun _ => .pure _
-
-/-! ## CFG bodies -/
-
-/-- Call elimination on the commands of a CFG keeps the invariant of the run. -/
-theorem Good.runCFGCmdsTyped {p : Program} (taken takenVars : Std.HashSet String)
-    (vt : TypeSpec.TypeScopes) (g : DetCFG) :
-    Good (Inv p) (Transform.runCFGCmdsTyped (CallElim.callElimCommand taken takenVars) vt g) := by
-  unfold Transform.runCFGCmdsTyped
-  refine .bind (Good.forIn (fun x b => ?_) _ _) fun _ => .pure _
-  dsimp only
-  refine .bind (Good.forIn (fun c b => ?_) _ _) fun _ => .pure _
-  refine .bind (Good.callElimCommand _ _ _ _) fun o => ?_
-  split <;> exact .pure _
-
 /-! ## The run over the program -/
 
 /-- What call elimination makes of the declaration `d` of `p`: a declaration alike it
@@ -3126,7 +3089,8 @@ theorem runProgramTyped_spec {p : Program} {taken takenVars : Std.HashSet String
         dsimp only at hf
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨⟨c, ss'⟩, σd, hd, hf⟩ := hf
-        have ⟨id, sd⟩ := Good.runStmtsRecTyped _ _ _ _ _ _ _ ic hd
+        have ⟨id, sd⟩ := Transform.Good.runStmtsRecTyped (fun vt s => Good.callElimCmd _ _ vt s)
+          _ _ _ _ _ ic hd
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨_, _, hp, hf⟩ := hf
         obtain ⟨rfl, rfl⟩ := ok_pair_inj hp
@@ -3164,7 +3128,8 @@ theorem runProgramTyped_spec {p : Program} {taken takenVars : Std.HashSet String
         dsimp only at hf
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨⟨c, g'⟩, σd, hd, hf⟩ := hf
-        have ⟨id, sd⟩ := Good.runCFGCmdsTyped _ _ _ _ _ _ _ ic hd
+        have ⟨id, sd⟩ := Transform.Good.runCFGCmdsTyped
+          (fun vt c => Good.callElimCommand _ _ vt c) _ _ _ _ _ ic hd
         replace hf := bind_ok_inv _ _ hf
         obtain ⟨_, _, hp, hf⟩ := hf
         obtain ⟨rfl, rfl⟩ := ok_pair_inj hp
@@ -3632,7 +3597,7 @@ theorem BlockRel.defUseWellFormed {R : Command → List Command → Prop}
     intro hm
     rw [Block.definedVars_map_cmd_flag] at hm
     have ht := htmp false x hm
-    exact absurd (List.disjoint_of_nodup_append hnd' (mem_tmpsOf.2 ⟨hm, ht⟩)
+    exact absurd (List.false_of_nodup_append_mem hnd' (mem_tmpsOf.2 ⟨hm, ht⟩)
       (mem_tmpsOf.2 ⟨hx, ht⟩))
       id
 end

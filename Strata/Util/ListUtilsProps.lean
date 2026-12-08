@@ -21,6 +21,8 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.Forall_mem_iff`, `List.Forall_append`, `List.Forall_flatMap`, `List.all_mono`,
   `List.forall_of_all_decide`
 * `List.Disjoint_app`, `List.Disjoint_Nodup_iff`
+* `List.disjointB_eq_true_iff` — the Boolean `disjointB` decides `Disj`
+* `List.impAll_iff` — hypotheses taken one at a time are the hypothesis that each holds
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
@@ -100,6 +102,19 @@ theorem List.Disjoint_cons_left {a : α} {l₁ l₂ : List α} :
     cases hb with
     | inl he => exact h.1 (he ▸ hbl)
     | inr hm => exact h.2 hm hbl
+
+/-- `List.disjointB` decides `List.Disj`. -/
+theorem List.disjointB_eq_true_iff [BEq α] [LawfulBEq α] {l₁ l₂ : List α} :
+    l₁.disjointB l₂ = true ↔ List.Disj l₁ l₂ := by
+  simp only [List.disjointB, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+    List.contains_eq_mem, decide_eq_false_iff_not, List.Disj]
+
+/-- The hypotheses of a list, taken one at a time, are the hypothesis that each of them
+    holds. -/
+theorem List.impAll_iff {hs : List Prop} {G : Prop} : hs.impAll G ↔ ((∀ h ∈ hs, h) → G) := by
+  induction hs with
+  | nil => simp [List.impAll]
+  | cons h r ih => simp only [List.impAll, ih, List.forall_mem_cons, and_imp]
 
 /-- Folding the appending of `h`'s results onto an array gives the array followed by `l.flatMap
     h`. -/
@@ -1286,6 +1301,18 @@ theorem lookup_of_mem_nodup
       simp only [lookup, h_neq]
       exact ih h_nodup_tl h_tl
 
+/-- `lookup` in a list whose values are each rewritten by `f`, which may read the key, finds the
+    rewrite of what it finds in the original list. -/
+theorem lookup_map_snd_map {α β γ : Type} [BEq α] [LawfulBEq α] (f : α → β → γ) (k : α) :
+    ∀ l : List (α × β), (l.map fun p => (p.1, f p.1 p.2)).lookup k = (l.lookup k).map (f k)
+  | [] => rfl
+  | (k', b) :: l => by
+    simp only [List.map_cons, List.lookup_cons]
+    by_cases h : k = k'
+    · subst h
+      simp
+    · simp [beq_false_of_ne h, lookup_map_snd_map f k l]
+
 /-- In a list whose entries are each rewritten by `G`, keeping their keys, a key `lookup` finds
     is paired with the rewrite of the entry it finds in the original list. -/
 theorem lookup_map_snd_eq_some {α β γ : Type} [BEq α] [LawfulBEq α] (G : α × β → γ) (k : α) :
@@ -1303,6 +1330,17 @@ theorem lookup_map_snd_eq_some {α β γ : Type} [BEq α] [LawfulBEq α] (G : α
     | false =>
       rw [hk] at h
       exact lookup_map_snd_eq_some G k l c h
+
+/-- A pair is in an association list with rewritten values exactly when the list pairs its key
+    with a value that rewrites to it. -/
+theorem mem_map_snd_iff {α β γ : Type} {g : β → γ} {l : List (α × β)} {a : α} {c : γ} :
+    (a, c) ∈ l.map (fun p => (p.1, g p.2)) ↔ ∃ b, (a, b) ∈ l ∧ c = g b := by
+  simp only [List.mem_map, Prod.mk.injEq]
+  constructor
+  · rintro ⟨⟨a', b⟩, hm, rfl, rfl⟩
+    exact ⟨b, hm, rfl⟩
+  · rintro ⟨b, hm, rfl⟩
+    exact ⟨(a, b), hm, rfl, rfl⟩
 
 /-- A key `lookup` finds is paired with the value it returns by an entry of the list. -/
 theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α}
@@ -1568,6 +1606,31 @@ theorem lookup_of_all {B : Type} {L : List (String × B)} {k : String} {v : B}
       · exact absurd hyk.symm hk
       · exact ⟨y, hy, hyk⟩
 
+/-- In a list ordered by a reflexive relation, every element is below the last. -/
+theorem pairwise_le_getLast {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a a) :
+    ∀ {l : List α} {z : α}, l.Pairwise R → l.getLast? = some z → ∀ a ∈ l, R a z
+  | [], _, _, h, _, _ => by cases h
+  | [b], z, _, h, a, ha => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h
+    rw [List.mem_singleton.1 ha, ← h]; exact hR _
+  | b :: b' :: l, z, hp, h, a, ha => by
+    rw [List.getLast?_cons_cons] at h
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact (List.pairwise_cons.1 hp).1 z (List.mem_of_getLast? h)
+    · exact pairwise_le_getLast hR (List.pairwise_cons.1 hp).2 h a ha
+
+/-- In a list ordered by a reflexive relation, the head is below every element. -/
+theorem pairwise_head_le {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a a) {l : List α} {z : α}
+    (hp : l.Pairwise R) (h : l.head? = some z) : ∀ a ∈ l, R z a := by
+  rcases l with _ | ⟨b, l⟩
+  · cases h
+  · simp only [List.head?_cons, Option.some.injEq] at h
+    subst h
+    intro a ha
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact hR _
+    · exact (List.pairwise_cons.1 hp).1 a ha
+
 end List
 
 theorem List.Rel₂.head {R : α → β → Prop} (h : Rel₂ R (a :: as) (b :: bs)) : R a b := by
@@ -1649,6 +1712,18 @@ theorem List.Rel₂.append_inv {R : α → β → Prop} {a b : List α} {c' : Li
     | cons hx hr =>
       obtain ⟨a', b', rfl, ha, hb⟩ := ih hr
       exact ⟨_ :: a', b', rfl, .cons hx ha, hb⟩
+
+/-- A list related to a flattened list of lists splits as it does, into lists related to the
+    lists. -/
+theorem List.Rel₂.flatten_inv {R : α → β → Prop} :
+    ∀ {as : List (List α)} {c' : List β}, Rel₂ R as.flatten c' →
+      ∃ cs, Rel₂ (Rel₂ R) as cs ∧ c' = cs.flatten
+  | [], _, h => by cases h; exact ⟨[], .nil, rfl⟩
+  | a :: as, c', h => by
+    rw [List.flatten_cons] at h
+    obtain ⟨a', b', rfl, h₁, h₂⟩ := List.Rel₂.append_inv h
+    obtain ⟨cs, hr, rfl⟩ := List.Rel₂.flatten_inv h₂
+    exact ⟨a' :: cs, .cons h₁ hr, rfl⟩
 
 /-- Prefixes of related lists are related. -/
 theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) (n : Nat) :
@@ -1863,7 +1938,7 @@ theorem List.idxOf?_of_nodup {α : Type _} [DecidableEq α] {l : List α} (hnd :
   exact h1.symm.trans h2
 
 /-- Members of the two parts of a list without duplicates differ. -/
-theorem List.disjoint_of_nodup_append {α : Type _} {l₁ l₂ : List α} (h : (l₁ ++ l₂).Nodup) {x : α}
+theorem List.false_of_nodup_append_mem {α : Type _} {l₁ l₂ : List α} (h : (l₁ ++ l₂).Nodup) {x : α}
     (h₁ : x ∈ l₁) (h₂ : x ∈ l₂) : False := by
   rw [List.nodup_append] at h
   exact h.2.2 x h₁ x h₂ rfl
@@ -2048,6 +2123,15 @@ theorem List.Rel₂.flatMap_eq {α β γ : Type _} {R : α → β → Prop} {l1 
   induction h with
   | nil => rfl
   | cons hab _ ih => rw [List.flatMap_cons, List.flatMap_cons, hfg _ _ hab, ih]
+
+/-- Related lists whose related elements have related images have related concatenations. -/
+theorem List.Rel₂.flatMap {α β γ δ : Type} {R : α → β → Prop} {S : γ → δ → Prop}
+    {f : α → List γ} {g : β → List δ} (hfg : ∀ a b, R a b → List.Rel₂ S (f a) (g b)) :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → List.Rel₂ S (l.flatMap f) (l'.flatMap g)
+  | _, _, .nil => .nil
+  | _, _, .cons hab hrest => by
+    rw [List.flatMap_cons, List.flatMap_cons]
+    exact List.Rel₂.append (hfg _ _ hab) (List.Rel₂.flatMap hfg hrest)
 
 /-- Reversing both lists preserves a pointwise relation. -/
 theorem List.Rel₂.reverse {α β : Type _} {R : α → β → Prop} {a : List α} {b : List β}

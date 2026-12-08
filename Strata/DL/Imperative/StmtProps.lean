@@ -61,6 +61,9 @@ Equational theory for the boolean shape walkers defined in
   redeclare (`Stmt`/`Block.defUse_grow`) and declaring more functions
   (`Stmt`/`Block.defUse_declared`); `Block.noLoops_append` splits `noLoops` over `++`, and a
   loop-free statement or list has no measure (`Stmt`/`Block.measures_nil_of_noLoops`).
+- Def-use well-formedness reads the declared-functions predicate only on the operators of the
+  list (`Block.defUseWellFormed_congr_ops`), and every operator of a def-use well-formed list
+  is declared (`Block.getOps_declared`).
 - Fast checks: `Block.defUseWellFormedHashed_empty` and
   `Block.fvarTypesWellAnnotatedHashed_empty` show that the hashed checks, which keep the
   names in scope in a hash set or map and so run in time linear in a list's length, compute
@@ -2566,6 +2569,19 @@ theorem Block.mapExpr_eq_mapExprM (fExpr : P.Expr → P.Expr) (mapCmd : C → C)
   termination_by sizeOf ss
 end
 
+/-- Rewriting a block's expressions and commands rewrites each statement. -/
+theorem Block.mapExpr_eq_map (fExpr : P.Expr → P.Expr) (mapCmd : C → C) (ss : Block P C) :
+    Block.mapExpr fExpr mapCmd ss = ss.map (Stmt.mapExpr fExpr mapCmd) := by
+  induction ss with
+  | nil => simp only [Block.mapExpr, List.map_nil]
+  | cons s rest ih => simp only [Block.mapExpr, ih, List.map_cons]
+
+/-- Rewriting the expressions and commands of an appended block rewrites both parts. -/
+theorem Block.mapExpr_append (fExpr : P.Expr → P.Expr) (mapCmd : C → C) (a b : Block P C) :
+    Block.mapExpr fExpr mapCmd (a ++ b) =
+      Block.mapExpr fExpr mapCmd a ++ Block.mapExpr fExpr mapCmd b := by
+  simp only [Block.mapExpr_eq_map, List.map_append]
+
 mutual
 /-- Rewriting a statement's expressions and commands keeps the labels that cover its exits. -/
 theorem Stmt.exitsCoveredByBlocks_mapExpr (fExpr : P.Expr → P.Expr) (mapCmd : C → C)
@@ -3401,6 +3417,97 @@ theorem Block.defUse_declared (ss : List (Stmt P C)) (defined d d' : P.Ident →
 end
 
 end DefUseGrow
+
+/-! ## Def-use well-formedness depends only on the declared operators -/
+
+section DefUseOps
+variable [HasVarsImp P C] [HasFvars P] [HasOps P] [HasOpsImp P C] [DecidableEq P.Ident]
+
+/-- `List.all` of a predicate depends only on its values on the list. -/
+private theorem all_congr_mem {α : Type} {l : List α} {f g : α → Bool}
+    (h : ∀ a ∈ l, f a = g a) : l.all f = l.all g := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.all_cons, h a List.mem_cons_self,
+      ih fun b hb => h b (List.mem_cons_of_mem _ hb)]
+
+mutual
+/-- The def-use check of a statement reads the declared-functions predicate only on the
+    statement's operators. -/
+private theorem Stmt.defUseWellFormed_congr_ops (dv : P.Ident → Bool) {F F' : P.Ident → Bool} :
+    ∀ (s : Stmt P C), (∀ o ∈ Stmt.getOps s, F o = F' o) →
+      Stmt.defUseWellFormed dv F s = Stmt.defUseWellFormed dv F' s
+  | .cmd c, h => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps] at h ⊢
+    rw [all_congr_mem h]
+  | .block _ bss _, h => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps] at h ⊢
+    exact Block.defUseWellFormed_congr_ops dv bss h
+  | .ite c t e _, h => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps, List.mem_append] at h ⊢
+    rw [all_congr_mem fun o ho => h o (.inl (.inl ho)),
+      Block.defUseWellFormed_congr_ops dv t fun o ho => h o (.inl (.inr ho)),
+      Block.defUseWellFormed_congr_ops dv e fun o ho => h o (.inr ho)]
+  | .loop g m i b _, h => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps, List.mem_append] at h ⊢
+    rw [all_congr_mem fun o ho => h o (.inl (.inl (.inl ho))),
+      all_congr_mem fun o ho => h o (.inl (.inl (.inr ho))),
+      all_congr_mem fun o ho => h o (.inl (.inr ho)),
+      Block.defUseWellFormed_congr_ops dv b fun o ho => h o (.inr ho)]
+  | .exit _ _, _ => rfl
+  | .typeDecl _ _, _ => rfl
+
+/-- The def-use check of a list reads the declared-functions predicate only on the list's
+    operators. -/
+theorem Block.defUseWellFormed_congr_ops (dv : P.Ident → Bool) {F F' : P.Ident → Bool} :
+    ∀ (ss : Block P C), (∀ o ∈ Block.getOps ss, F o = F' o) →
+      Block.defUseWellFormed dv F ss = Block.defUseWellFormed dv F' ss
+  | [], _ => rfl
+  | s :: rest, h => by
+    simp only [Block.defUseWellFormed, Block.getOps, List.mem_append] at h ⊢
+    rw [Stmt.defUseWellFormed_congr_ops dv s fun o ho => h o (.inl ho),
+      Block.defUseWellFormed_congr_ops _ rest fun o ho => h o (.inr ho)]
+end
+
+mutual
+/-- Every operator of a def-use well-formed statement is declared. -/
+private theorem Stmt.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bool} :
+    ∀ (s : Stmt P C), Stmt.defUseWellFormed dv F s = true → ∀ o ∈ Stmt.getOps s, F o = true
+  | .cmd c, h, o, ho => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps, Bool.and_eq_true, List.all_eq_true] at h ho
+    exact h.2 o ho
+  | .block _ bss _, h, o, ho => Block.getOps_declared dv bss h o ho
+  | .ite c t e _, h, o, ho => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps, Bool.and_eq_true, List.all_eq_true,
+      List.mem_append] at h ho
+    obtain ⟨⟨⟨-, hc⟩, ht⟩, he⟩ := h
+    rcases ho with (ho | ho) | ho
+    · exact hc o ho
+    · exact Block.getOps_declared dv t ht o ho
+    · exact Block.getOps_declared dv e he o ho
+  | .loop g m i b _, h, o, ho => by
+    simp only [Stmt.defUseWellFormed, Stmt.getOps, Bool.and_eq_true, List.all_eq_true,
+      List.mem_append] at h ho
+    obtain ⟨⟨⟨⟨⟨⟨-, hg⟩, -⟩, hm⟩, -⟩, hi⟩, hb⟩ := h
+    rcases ho with ((ho | ho) | ho) | ho
+    · exact hg o ho
+    · exact hm o ho
+    · exact hi o ho
+    · exact Block.getOps_declared dv b hb o ho
+  | .exit _ _, _, _, ho => nomatch ho
+  | .typeDecl _ _, _, _, ho => nomatch ho
+
+/-- Every operator of a def-use well-formed list is declared. -/
+theorem Block.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bool} :
+    ∀ (ss : Block P C), Block.defUseWellFormed dv F ss = true → ∀ o ∈ Block.getOps ss, F o = true
+  | [], _, _, ho => nomatch ho
+  | s :: rest, h, o, ho => by
+    simp only [Block.defUseWellFormed, Block.getOps, Bool.and_eq_true, List.mem_append] at h ho
+    exact ho.elim (Stmt.getOps_declared dv s h.1 o) (Block.getOps_declared _ rest h.2 o)
+end
+
+end DefUseOps
 
 end -- public section
 

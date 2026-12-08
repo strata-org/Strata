@@ -321,8 +321,10 @@ through a call to `deposit` or `alloc`, which have bodies but no postconditions,
 elimination replaces the call by a havoc of its outputs, which over-approximates the body, and
 marks it (`Core.CallElim.callElimHavocPrefix`). Calls to procedures without bodies mean their
 contracts. Their controls below fail under `perField`; the monolithic route reports them as
-unknown. A call to an opaque procedure also means its contract, and its control fails under both
-routes. Neither route verifies the false claims. -/
+unknown. A call to an opaque procedure also means its contract, and the monolithic route takes
+an opaque callee as a heap writer, as one without a body: its control also fails under
+`perField` and is unknown under the monolithic route. Neither route verifies the false
+claims. -/
 
 def alloc : Wire.Procedure :=
   proc "alloc" [] [.init "n" account none (at_ 1), .new "n" "Account" (at_ 1)]
@@ -371,9 +373,9 @@ allocKeptFalse: ❓ unknown
 - `stubModifiesNone`: `libNone` has no body and an empty `modifies` clause. The heap is not a
   global the clause can name, so the lowering adds its globals to every clause, and `x.count` is
   still not kept. `opaqueKept`: `opaqueNoop` has an opaque body that touches no field and an empty
-  `modifies` clause; a call of it takes its contract, so `x.count` is not kept either. The two
-  bodiless controls fail under `perField` and are unknown under the monolithic route. The opaque
-  control fails under both. Neither route verifies the false claims.
+  `modifies` clause; a call of it takes its contract, so `x.count` is not kept either. The three
+  controls fail under `perField` and are unknown under the monolithic route, which takes an
+  opaque callee as a heap writer, as a bodiless one. Neither route verifies the false claims.
 - `transWriter` and `transStub`: a write two calls deep (`mid` calls `setBal`), and a bodiless
   callee two calls deep (`midStub` calls `libAll`), reach the caller by `LowerGlobals`' fixpoint
   over the call graph, so neither field is kept; `mid` and `midStub` have bodies, so these are
@@ -480,7 +482,7 @@ info: transKept: ❓ unknown
 dispatchKept: ❓ unknown
 stubUnknown: ❓ unknown
 stubModifiesNone: ❓ unknown
-opaqueKept: ❌ fail
+opaqueKept: ❓ unknown
 transWriter: ❓ unknown
 transStub: ❓ unknown
 freshDistinct: ✅ pass

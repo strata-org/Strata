@@ -717,14 +717,10 @@ def obligationOf (item : WorkItem) : Imperative.ProofObligation Expression :=
     and cvc5 this way: its sibling `assert(259)` needs the axiom of `mapConst`. In the Python
     test `test_model_soundness_433_integer_division_always_truncates_toward_negative_infinity`,
     `assert(1468)` and `assert(1477)` are checked under labelled axioms a sibling kept: they get
-    their per-obligation verdict under `exactPruning` and read `unknown` under lazy pruning.
-
-    When the run lifts counterexamples (`lifts`), the variables asked of the model are collected
-    without the path's declarations, as the per-obligation back end collects them, so that the
-    VC check can evaluate a definition of a declared name. -/
+    their per-obligation verdict under `exactPruning` and read `unknown` under lazy pruning. -/
 def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory CoreLParams)
     (item : WorkItem) (satCheck validCheck removeDatatypes : Bool)
-    (leanExport : Option LeanExport.ExportConfig) (lifts : Bool := false)
+    (leanExport : Option LeanExport.ExportConfig)
     -- The names of the program's variables, whose constants the counterexample leaves out.
     (shadowed : Std.HashSet String := {}) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
@@ -778,7 +774,7 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let vars := (collectModelVars
         (ProofObligation.withoutDefinitions (pruneUnusedCSEDefinitions (obligationOf item))
           item.unreadDefs)
-        r.varDefs (if lifts then [] else r.varDecls) (some constantTy)).filterMap fun
+        r.varDefs r.varDecls (some constantTy)).filterMap fun
       | (v, some ty) => some (v, Lambda.LTy.forAll [] ty)
       | (_, none) => none
     let solveTime ← IO.mkRef (0 : Nat)
@@ -1151,8 +1147,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
         s.encodingFailure.set none
         try
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
-            options.removeIrrelevantDatatypes options.leanExport options.liftsCounterexamples
-            l.shadowed
+            options.removeIrrelevantDatatypes options.leanExport l.shadowed
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1877,7 +1872,7 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     -- a gated model from the session. No goal whose label does not read the gated check is sent
     -- (`labelReadsGated`), since its result gets no second check.
     let withProbeRequery (r : VCResult) : VCResult :=
-      if options.effectiveCELMode != .gating || r.probeRequery.isSome || !r.hasGatedModel ||
+      if options.celMode != .gating || r.probeRequery.isSome || !r.hasGatedModel ||
           !labelReadsGated options r.obligation.property then r
       else { r with probeRequery := some fun rpctx rdir floor => do
         let rto := probeLeftoverTimeout options.solverTimeout (r.sessionCheckNanos.getD 0) floor

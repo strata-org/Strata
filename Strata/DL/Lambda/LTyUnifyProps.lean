@@ -17,6 +17,7 @@ import all Strata.Util.HMaps
 import all Strata.Util.HMap
 import Std.Tactic.BVDecide.Normalize.BitVec
 import Strata.DL.Lambda.LTyProps
+import Strata.DL.Lambda.LSortProps
 
 /-!
 ## Theorems for Type Substitution and Unification
@@ -171,6 +172,11 @@ theorem Subst.find?_apply
 theorem LMonoTy.subst_bool (S : Subst) :
     LMonoTy.subst S LMonoTy.bool = LMonoTy.bool := by
   simp [LMonoTy.bool, LMonoTy.subst_unfold]
+
+/-- Substitution on `LMonoTy.int` is the identity (ground type). -/
+theorem LMonoTy.subst_int (S : Subst) :
+    LMonoTy.subst S LMonoTy.int = LMonoTy.int := by
+  simp [LMonoTy.int, LMonoTy.subst_unfold]
 
 /-- `subst` over the single empty scope is the identity, via `subst_unfold`. -/
 theorem LMonoTy.subst_single_empty (ann : LMonoTy) :
@@ -2072,6 +2078,22 @@ theorem LMonoTy.subst_congr_vars (S1 S2 : Subst) (mty : LMonoTy)
     exact List.map_congr_left (fun a ha => ih a ha (fun x hx =>
       h x (by simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ha hx)))
 
+/-- Two substitutions giving `t` the same instance agree on its type variables. -/
+theorem LMonoTy.subst_eq_vars {S₁ S₂ : Subst} :
+    ∀ t : LMonoTy, t.subst S₁ = t.subst S₂ →
+      ∀ v ∈ t.freeVars, (LMonoTy.ftvar v).subst S₁ = (LMonoTy.ftvar v).subst S₂
+  | .ftvar x, h, v, hv => by
+    simp only [LMonoTy.freeVars, List.mem_singleton] at hv
+    subst hv; exact h
+  | .bitvec _, _, v, hv => by simp [LMonoTy.freeVars] at hv
+  | .tcons n args, h, v, hv => by
+    rw [LMonoTy.subst_tcons, LMonoTy.subst_tcons, LMonoTys.subst_eq_map, LMonoTys.subst_eq_map]
+      at h
+    simp only [LMonoTy.tcons.injEq, true_and] at h
+    simp only [LMonoTy.freeVars] at hv
+    obtain ⟨a, ha, hva⟩ := mem_freeVars_list hv
+    exact LMonoTy.subst_eq_vars a (List.map_eq_map_iff.mp h a ha) v hva
+
 /-- A single-variable substitution fixes every other type variable. -/
 private theorem Subst.find?_singleton_ne (a x : TyIdentifier) (v : LMonoTy) (h : x ≠ a) :
     HMaps.find? (Subst.singleton a v) x = none := by
@@ -3459,6 +3481,60 @@ theorem ambientSubst_WF (gen : TyIdentifier → Bool) (S : Subst) (hS : SubstWF 
   · exact hS
   · exact Subst.renameAfter_removeKeys_WF S _ _ hS (ambientRenaming_WF gen S)
       (fun x hx _ => mem_freeVars_ambientRenaming hx)
+
+/-- A type substitution fixes the type of a sort. -/
+theorem LSort.subst_toMonoTy (S : Subst) (s : LSort) :
+    LMonoTy.subst S s.toMonoTy = s.toMonoTy :=
+  LMonoTy.subst_no_relevant_keys _ _ (fun x hx => by rw [LSort.toMonoTy_freeVars] at hx; cases hx)
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+
+/-- Renaming after substituting `S` in a type that `substOpaque σ` leaves alone is substituting
+    any `R` that sends each of its type variables to the renamed value of `S`. -/
+theorem LMonoTy.substOpaque_subst (S R : Subst) :
+    ∀ τ : LMonoTy, τ.substOpaque σ = τ →
+      (∀ v ∈ τ.freeVars,
+        (LMonoTy.ftvar v).subst R = ((LMonoTy.ftvar v).subst S).substOpaque σ) →
+      (τ.subst S).substOpaque σ = τ.subst R := by
+  intro τ
+  induction τ with
+  | ftvar v => intro _ h; exact (h v (by simp [LMonoTy.freeVars])).symm
+  | bitvec n => intro _ _; simp [LMonoTy.subst_bitvec, LMonoTy.substOpaque]
+  | tcons n args ih =>
+    intro hfix hv
+    rw [LMonoTy.subst_tcons_map, LMonoTy.subst_tcons_map]
+    cases args with
+    | nil => simpa using hfix
+    | cons a as =>
+      have hargs := LMonoTy.substOpaque_args_fixed hfix
+      simp only [List.map_cons, LMonoTy.substOpaque, LMonoTy.substOpaque_map_eq, List.map_map,
+        LMonoTy.tcons.injEq, true_and, List.cons.injEq]
+      have hall : ∀ t ∈ a :: as, (t.subst S).substOpaque σ = t.subst R := fun t ht =>
+        ih t ht (hargs t ht) fun v hvt => hv v (by
+          simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ht hvt)
+      refine ⟨hall a List.mem_cons_self, ?_⟩
+      exact List.map_congr_left fun t ht => hall t (List.mem_cons_of_mem _ ht)
+
+end
+
+/-- A type substitution of a monomorphic type scheme substitutes its body. -/
+theorem LTy.subst_forAll_nil (S : Subst) (τ : LMonoTy) :
+    LTy.subst S (.forAll [] τ) = .forAll [] (LMonoTy.subst S τ) := by
+  simp [LTy.subst, LTy.subst.go]
+
+/-- The empty type substitution fixes a type scheme. -/
+theorem LTy.subst_empty (ty : LTy) : LTy.subst [] ty = ty := by
+  obtain ⟨xs, τ⟩ := ty
+  have hgo : ∀ xs : List TyIdentifier, LTy.subst.go xs ([] : Subst) = [] := by
+    intro xs; induction xs with
+    | nil => rfl
+    | cons x rest ih => exact ih
+  simp only [LTy.subst, hgo]
+  rw [LMonoTy.subst_of_hasEmptyScopes (by simp [Subst.hasEmptyScopes])]
 
 end -- public section
 

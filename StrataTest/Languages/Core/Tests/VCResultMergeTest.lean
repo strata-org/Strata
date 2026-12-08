@@ -31,14 +31,11 @@ def satOnlyResult (property : Imperative.PropertyType) : VCResult :=
     outcome := .ok { satisfiabilityProperty := .sat [], validityProperty := .unsat }
     reconstruction := .reconstructed .empty }
 
-/-- A result with outcome `(unsat, unsat)`, a pending reconstruction and a phase log of one
-    record. -/
+/-- A result with outcome `(unsat, unsat)` and a pending reconstruction. -/
 def pendingResult (property : Imperative.PropertyType) : VCResult :=
   { obligation := { label := "p", property, assumptions := [],
                     obligation := Imperative.HasBool.tt, metadata := .empty }
-    outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .unsat }
-    liftPhaseLog := [{ index := 0, unavailable := none, inSlices := 0, inClaimFuel := none,
-                       outSlices := 0, outClaimFuel := none }] }
+    outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .unsat } }
 
 /-- The reconstruction state of a result. -/
 def reconstructionState (r : VCResult) : String :=
@@ -50,12 +47,10 @@ def reconstructionState (r : VCResult) : String :=
 kept. -/
 #guard reconstructionState ((satOnlyResult .cover).merge (pendingResult .cover)) ==
   "reconstructed"
-#guard ((satOnlyResult .cover).merge (pendingResult .cover)).liftPhaseLog.length == 0
 
 /-! An assertion gates validity, which is unsat on the first result: the second result's
 reconstruction is kept. -/
 #guard reconstructionState ((satOnlyResult .assert).merge (pendingResult .assert)) == "pending"
-#guard ((satOnlyResult .assert).merge (pendingResult .assert)).liftPhaseLog.length == 1
 
 /-- A result for an assertion whose satisfiability check is sat and whose validity check is
     `v`. -/

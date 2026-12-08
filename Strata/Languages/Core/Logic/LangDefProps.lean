@@ -7,12 +7,14 @@ module
 
 public import Strata.Languages.Core.Logic.LangDef
 public import Strata.Languages.Core.StatementSemanticsProps
+public import Strata.DL.Imperative.BigStep.Sem
 import all Strata.Languages.Core.Logic.LangDef
 import all Strata.Languages.Core.StatementSemanticsProps
 import all Strata.DL.Imperative.StmtProps
+import all Strata.DL.Imperative.Stmt
 import all Strata.DL.Imperative.StmtSemanticsProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 
 /-! # Lowering and preservation of the Core initial-environment conditions
 
@@ -32,6 +34,10 @@ move a condition around a derivation, in two directions:
 Together these are exactly the side conditions the structural rules of
 `Imperative.Logic.Hoare` ask for, so `Strata.Languages.Core.Logic.Hoare` can
 state its rules directly over `EventLang.core` / `EventLang.coreBlock`.
+
+The file also shows that a run of `EventLang.coreBlock` from a configuration without calls
+(`CallFree`) is a run over `EvalE` and back (`star_evalE`, `star_core`), which never looks up a
+procedure; `Core.Logic.Hoare.Triple.of_noCalls` is built on it.
 
 ## Two facts do the work
 
@@ -663,6 +669,69 @@ theorem CFGInitEnvWF.restrictTo {params : InitEnvWFParams} {cfg : Core.DetCFG}
     val := ⟨hwf.val.1, hwf.val.2, hwf.val.3⟩
     int := ⟨hwf.int.1⟩
     runtimeFactoryDeclared := fun f hf => hwf.runtimeFactoryDeclared f (h.mem_name hf) }
+
+/-! ## Call-free Core runs are runs over `EvalE` -/
+
+section CallFree
+
+open Imperative.BigStep
+
+/-- Every statement still to run in the configuration makes no procedure call. -/
+@[expose] def CallFree : Config Expression Command → Prop
+  | .stmt s _ => Statements.noCalls [s] = Bool.true
+  | .stmts ss _ => Statements.noCalls ss = Bool.true
+  | .terminal _ | .exiting _ _ => True
+  | .block _ _ c => CallFree c
+  | .seq c ss => CallFree c ∧ Statements.noCalls ss = Bool.true
+
+/-- A Core step of a call-free configuration is a step over `EvalE` to a call-free
+    configuration. -/
+private theorem step_evalE {π : String → Option Procedure} {c c' : Config Expression Command}
+    {e : List (Event Expression)} (hs : StepStmtE Expression (EvalCommandE π) c e c')
+    (hI : CallFree c) : StepStmtE Expression EvalE c e c' ∧ CallFree c' := by
+  induction hs with
+  | step_cmd h =>
+    rename_i cmd _ _ _
+    cases h with
+    | cmd_sem h => exact ⟨.step_cmd h, trivial⟩
+    | call_sem | call_abstract_sem => simp [CallFree, Statements.noCalls, Block.allSubstmts,
+        Stmt.allSubstmts, Statement.isNotCall] at hI
+  | step_seq_inner _ ih =>
+    obtain ⟨h1, h2⟩ := ih hI.1
+    exact ⟨.step_seq_inner h1, h2, hI.2⟩
+  | step_block_body _ ih =>
+    obtain ⟨h1, h2⟩ := ih hI
+    exact ⟨.step_block_body h1, h2⟩
+  | _ =>
+    refine ⟨by constructor <;> assumption, ?_⟩
+    simp_all [CallFree, Statements.noCalls, Block.allSubstmts, Stmt.allSubstmts]
+
+/-- A Core run of a call-free configuration is a run over `EvalE`. -/
+theorem star_evalE {π : String → Option Procedure} {c c' : Config Expression Command}
+    {tr : List (Event Expression)} (hs : (EventLang.coreBlock π).traceStar c tr c')
+    (hI : CallFree c) : StepStmtStarE Expression EvalE c tr c' := by
+  induction hs with
+  | refl => exact .refl _
+  | step _ _ _ _ _ h1 _ ih =>
+    obtain ⟨h1', hI'⟩ := step_evalE h1 hI
+    exact .step _ _ _ _ _ h1' (ih hI')
+
+/-- A run over `EvalE` is a Core run. -/
+theorem star_core (π : String → Option Procedure) {c c' : Config Expression Command}
+    {tr : List (Event Expression)} (hs : StepStmtStarE Expression EvalE c tr c') :
+    (EventLang.coreBlock π).traceStar c tr c' := by
+  refine ReflTransTrace.imp (fun _ _ _ h => ?_) hs
+  induction h with
+  | step_cmd h =>
+    rename_i cmd _ _ _
+    cases cmd with
+    | cmd => exact .step_cmd (EvalCmdExtE.cmd_sem h)
+    | call => exact h.elim
+  | step_seq_inner _ ih => exact .step_seq_inner ih
+  | step_block_body _ ih => exact .step_block_body ih
+  | _ => constructor <;> assumption
+
+end CallFree
 
 end Core.Logic
 

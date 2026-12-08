@@ -20,8 +20,8 @@ Expressions name Core functions by their factory names (`Int.Add`,
 `Bool.And`, …); Core's type checker resolves them. Types are primitives, the
 names of composites and constrained types the program declares, and the array
 types over them. Every local, a handler's binder included, is declared by an
-`init` before it is assigned. A procedure may carry metadata entries: facts the frontend
-records for backends, which Cortex keeps but does not interpret.
+`init` before it is assigned. A procedure or a composite may carry metadata entries: facts
+the frontend records for backends, which Cortex keeps but does not interpret.
 -/
 
 namespace Cortex.Wire
@@ -158,17 +158,18 @@ structure Postcondition where
   free : Bool := false
   deriving Repr, Inhabited
 
-/-- The value of a procedure's metadata entry. -/
+/-- The value of a procedure's or a composite's metadata entry. -/
 inductive MetaValue where
   | str (value : String)
   | bool (value : Bool)
   /-- A structured fact, such as an annotation with its element values, as an expression:
-  usually operations over literals. Converting to Cortex refuses one that names a variable. -/
+  usually operations over literals. Converting to Cortex refuses one that names a variable or that
+  Core can't hold. -/
   | tree (value : Expr)
   deriving Repr, Inhabited
 
-/-- A fact that a frontend records about a procedure and that Cortex has no construct for,
-such as the procedure's name, signature or annotations in the source language, for a
+/-- A fact that a frontend records about a procedure or a composite and that Cortex has no
+construct for, such as a procedure's name, signature or annotations in the source language, for a
 backend that needs them. A key is two identifiers joined by a dot, `java.owner`, the form
 of the dialect-prefixed keys of Core's metadata annotations (`python.source_line`). Cortex's own
 metadata labels have no dot, so an entry never names one of them. A key may repeat (one entry
@@ -215,6 +216,8 @@ structure Composite where
   extending : List String
   fields : List Field
   selects : List Select := []
+  /-- Each entry becomes an element of the composite's metadata, in order. -/
+  metadata : List MetaEntry := []
   deriving Repr, Inhabited
 
 structure Constrained where
@@ -223,6 +226,9 @@ structure Constrained where
   binder : String
   constraint : Expr
   witness : Option Expr
+  /-- The composite or array type that the type stands for as an array element type; see
+  `Cortex.ConstrainedDecl.component`. -/
+  component : Option Ty := none
   deriving Repr, Inhabited
 
 structure Program where
@@ -234,7 +240,8 @@ structure Program where
   `Cortex.Preludes`. -/
   preludes : List String := []
   /-- Whether an array type is a subtype of the array type of each supertype of its element
-  type, when the element type is a composite or an array type. -/
+  type, when the element type is a composite or an array type, or a constrained type with
+  such a `component`. -/
   covariantArrays : Bool := false
   /-- The composites that every array type is a subtype of. -/
   arrayParents : List String := []
@@ -260,10 +267,7 @@ partial def Expr.vars : Expr → List String
   | .eq a b => a.vars ++ b.vars
   | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
 
-/-- The Core expression of a wire expression. A `str` is an SMT-LIB string, Core's `string`:
-the decoder reads a string value as a Lean `String`, which cannot hold a lone surrogate, so a
-`str` with a code point at or above U+30000 is an error. A `u16str` is a `u16String` of its
-units, a lone surrogate included; a unit at or above `0x10000` is an error. -/
+/-- The Core expression of a wire expression. -/
 partial def Expr.toCore : Expr → Except String Cortex.Expr
   | .var n => pure (mkFvar n)
   | .int i => pure (intLit i)
@@ -297,8 +301,9 @@ def MetaEntry.isKeyPart (s : String) : Bool :=
 
 /-- Pushes `entries` onto `md` in order, each as an element labeled with its key: a string as
 a message, a boolean as a switch, a tree as a Core expression. `owner` names the
-declaration, as an error shows it (`'f'`), in the error for a key that is not two identifiers
-joined by a dot, and for a tree that names a variable, which nothing would bind. -/
+declaration, as an error shows it (`'f'` for a procedure, `composite 'C'` for a composite), in
+the error for a key that is not two identifiers joined by a dot, for a tree that names a variable,
+which nothing would bind, and for a tree that Core can't hold (a string at or above U+30000). -/
 def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.MD) :
     Except String Cortex.MD :=
   entries.foldlM (init := md) fun md e => do
@@ -310,7 +315,9 @@ def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.M
       | .tree x => do
         if let v :: _ := x.vars then
           throw s!"{owner}: metadata entry '{e.key}' names the variable '{v}'"
-        pure (.expr (← x.toCore))
+        match x.toCore with
+        | .ok c => pure (.expr c)
+        | .error m => throw s!"{owner}: metadata entry '{e.key}': {m}"
     pure (md.pushElem (.label e.key) value)
 
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
@@ -508,10 +515,11 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "global" (p.globals.map (·.name))
   for c in p.composites do
     checkUnique s!"dispatch table entry of composite '{c.name}' for" (c.selects.map (·.called))
-  let composites := p.composites.map fun c =>
-    ({ name := c.name, extending := c.extending,
-       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
-       selects := c.selects.map fun e => (e.called, e.target) } : Cortex.CompositeDecl)
+  let composites ← p.composites.mapM fun c => do
+    pure ({ name := c.name, extending := c.extending,
+            fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
+            selects := c.selects.map fun e => (e.called, e.target),
+            md := ← MetaEntry.pushAll s!"composite '{c.name}'" c.metadata .empty } : Cortex.CompositeDecl)
   for c in composites do
     for parent in c.extending do
       unless composites.any (·.name == parent) do
@@ -519,11 +527,18 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   for parent in p.arrayParents do
     unless composites.any (·.name == parent) do
       throw s!"array parent '{parent}' is not a composite"
+  for c in p.constrained do
+    match c.component with
+    | none | some (.array _) => pure ()
+    | some (.named n) =>
+      unless composites.any (·.name == n) do
+        throw s!"constrained type '{c.name}': its component '{n}' is not a composite"
+    | some _ => throw s!"constrained type '{c.name}': its component is not a composite or an array type"
   let constrained ← p.constrained.mapM fun c => do
     let constraint ← c.constraint.toCore
     let witness ← c.witness.mapM Expr.toCore
-    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness }
-      : Cortex.ConstrainedDecl)
+    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness,
+              component := c.component.map Ty.toMono } : Cortex.ConstrainedDecl)
   let procedures ← p.procedures.mapM (Procedure.toCortex (p.globals.map (·.name)))
   p.checkCallArities
   -- The initializers run in declaration order, each able to read the globals before it.

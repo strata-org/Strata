@@ -5,16 +5,16 @@
 -/
 module
 
-public import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprAnnotated
-import Strata.DL.Lambda.LExprDenoteEvalSubst
-import all Strata.DL.Lambda.LExprDenoteBeta
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteBeta
 import all Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.LExprWFProps
-import Strata.DL.Lambda.LExprDenoteEvalMeta
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalMeta
 import all Strata.DL.Lambda.LExpr
 
 /-! # Congruence of evaluation

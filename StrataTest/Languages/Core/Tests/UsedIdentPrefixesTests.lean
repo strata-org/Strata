@@ -246,7 +246,7 @@ def initsIn (p : Core.Program) : List String :=
       | _ => none
     else []
 
-/-- Runs `phases` on `p` with the lift's pure run (`backLinksOf`) and with the verifier's
+/-- Runs `phases` on `p` with the pure run (`backLinksOf`) and with the verifier's
     recording run (`runTransformsWithBackLinks`), from a state that trusts the input's record,
     and prints whether the two output programs agree, the number of carriers each builds, and the
     variables `C` initializes in `backLinksOf`'s output. -/
@@ -260,9 +260,9 @@ def backLinksAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Un
     IO.println s!"same output: {same}, carriers: {links.length} {links'.length}"
     IO.println s!"inits: {initsIn q}"
 
--- The lift's pure run sets prefix trust as the verifier's run does: neither lets call elimination
--- trust the stale record after `staleRecordPhase`, or the input's stale record when it runs
--- first, so both avoid the program's variable `$__callElimTmp_arg_0`.
+-- The pure run (`backLinksOf`) sets prefix trust as the verifier's run does: neither lets call
+-- elimination trust the stale record after `staleRecordPhase`, or the input's stale record when it
+-- runs first, so both avoid the program's variable `$__callElimTmp_arg_0`.
 /--
 info: same output: true, carriers: 2 2
 inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
@@ -326,6 +326,30 @@ info: same output: true, same trust: true, same files: true (1)
   let (_, checked) ← IO.ofExcept ((Core.Transform.run q
     (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
   runsAgree [Core.callElimPipelinePhase] { checked with usedIdentPrefixes := some [] }
+
+/-- Runs `phases` on `p` with `runTransformsRecording false`, from a state that trusts the input's
+    record, with `recordInputs` `true` and `false`, and prints the number of phase inputs each
+    run records. -/
+def inputsRecorded (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := do
+  let st := { Core.Transform.CoreTransformState.emp with identPrefixesTrusted := true }
+  let r ← (_root_.Core.runTransformsRecording false p phases st).toBaseIO
+  let r' ← (_root_.Core.runTransformsRecording false p phases st (recordInputs := false)).toBaseIO
+  match r, r' with
+  | .ok (_, _, _, inputs, _), .ok (_, _, _, inputs', _) =>
+    IO.println s!"inputs: {inputs.length} {inputs'.length}"
+  | _, _ => IO.println "a run failed"
+
+-- A phase that validates models against its input (CFG loop elimination) has that input recorded
+-- only with `recordInputs := true`.
+/--
+info: inputs: 1 0
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let q := (Core.getProgram callTempPgm).fst
+  let (_, checked) ← IO.ofExcept ((Core.Transform.run q
+    (Core.typeCheckPipelinePhase .quiet).transform).mapError (·.message))
+  inputsRecorded [Core.cfgLoopElimPipelinePhase, Core.callElimPipelinePhase] checked
 
 /-- `P` calls `h`, which calls `g`. -/
 def inlineTwicePgm :=
@@ -747,7 +771,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Strata.Core.verify nondetClashFailPgm
-  (options := { Core.VerifyOptions.quiet with celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with celMode := .gating })
 
 /-- A variable named like the measure snapshot of the first loop the insertion of loop
     invariant checks numbers. -/
@@ -886,5 +910,14 @@ covered: true
   | .error e => IO.println e.message
   | .ok (p', _) =>
     runPhasesCovered [Core.loopElimPipelinePhase] p'
+
+-- An axiom whose only `$__` name is the element sort of a sequence literal: the sorts constants
+-- carry are internal names of the program, so their prefixes are collected and not free.
+#guard
+  let seqLit : Core.Expression.Expr :=
+    .const Core.coreLoc (.sequenceConst (.tcons "$__seqSort_0" []) #[])
+  let p : Core.Program :=
+    { decls := [.ax { name := "a", e := .eq Core.coreLoc seqLit seqLit } .empty] }
+  p.internalNames == ["$__seqSort_0"] && !p.identPrefixesFree ["$__seqSort_"]
 
 end Strata.UsedIdentPrefixesTests

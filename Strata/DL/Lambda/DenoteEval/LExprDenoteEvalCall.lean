@@ -5,8 +5,8 @@
 -/
 module
 
-public import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.LExpr
 import Strata.DL.Lambda.Denote.LExprDenoteProps

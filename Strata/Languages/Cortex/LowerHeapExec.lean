@@ -262,7 +262,9 @@ def lowerCmd (i : Info) : IRCmd → Except String (List IRCmd)
     let tagArr := LowerComposites.typeTagOf arr
     let tagObj := LowerComposites.typeTagOf obj
     let refArrays := i.arrays.filterMap fun a => match arrayElem? a with
-      | some e => if isRefElem i.prog e then some (a, e) else none
+      | some e =>
+        let c := i.prog.componentOf e
+        if isRefElem i.prog c then some (a, c) else none
       | none => none
     let test := refArrays.foldr (init := ff) fun (a, e) acc =>
       ite (eq tagArr (LowerComposites.tagOf (LowerComposites.arrayTag a)))

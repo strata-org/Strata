@@ -207,4 +207,89 @@ info: error
 #eval decodeFails (procedureIon #[("metadata", .list #[
   .struct #[("key", .string "java.line"), ("value", .sexp #[.symbol "int", .int 3])]])])
 
+/-! ## Composite metadata
+
+A composite carries metadata entries as a procedure does: they reach the composite's
+metadata in order, and a key that is not two identifiers joined by a dot is refused, naming
+the composite. -/
+
+/-- Two composites: `Base`, without entries, and `C`, which extends it and carries `metadata`. -/
+meta def withCompositeMetadata (metadata : List MetaEntry) : Wire.Program :=
+  { composites := [{ name := "Base", extending := [], fields := [] },
+                   { name := "C", extending := ["Base"], fields := [{ name := "f", ty := .int }], metadata }],
+    constrained := [], procedures := [] }
+
+/-- Each composite's metadata after `wireToCortex`. -/
+meta def printCompositeMetadata (p : Wire.Program) : IO Unit :=
+  match Cortex.wireToCortex p with
+  | .error e => IO.println s!"error: {e}"
+  | .ok m => for c in m.composites do
+      let entries := c.md.toList.map fun e => match e.fld, e.value with
+        | .label l, .msg s => s!"{l} = {s}"
+        | .label l, .switch b => s!"{l} = {b}"
+        | .label l, _ => l
+        | .var _, _ => "var"
+      IO.println s!"{c.name}: {entries}"
+
+/--
+info: Base: []
+C: [java.owner = p.C, java.abstract = true, java.annotation = A, java.annotation = B]
+-/
+#guard_msgs in
+#eval printCompositeMetadata (withCompositeMetadata [
+  { key := "java.owner", value := .str "p.C" }, { key := "java.abstract", value := .bool true },
+  { key := "java.annotation", value := .str "A" }, { key := "java.annotation", value := .str "B" }])
+
+/--
+info: error: composite 'C': metadata key 'abstract' is not of the form 'dialect.name'
+-/
+#guard_msgs in
+#eval printCompositeMetadata (withCompositeMetadata [{ key := "abstract", value := .bool true }])
+
+/--
+info: Base: []
+C: [java.owner = p.C, java.annotation]
+-/
+#guard_msgs in
+#eval printCompositeMetadata (withCompositeMetadata [
+  { key := "java.owner", value := .str "p.C" }, { key := "java.annotation", value := .tree sinkAnnotation }])
+
+/--
+info: error: composite 'C': metadata entry 'java.annotation' names the variable 'a'
+-/
+#guard_msgs in
+#eval printCompositeMetadata (withCompositeMetadata [
+  { key := "java.annotation", value := .tree (.op "java.element" [.str "k", .var "a"]) }])
+
+/--
+info: error: composite 'C': metadata entry 'java.annotation': the string literal "𰀀" has a code point at or above U+30000, which Core's strings (SMT-LIB strings) do not hold
+-/
+#guard_msgs in
+#eval printCompositeMetadata (withCompositeMetadata [
+  { key := "java.annotation", value := .tree (.op "java.element" [.str (String.singleton (Char.ofNat 0x30000))]) }])
+
+/-- The Ion of a program with one composite `C`, written field by field, plus `extra` in `C`. -/
+meta def compositeIon (extra : Array (String × Ion.Ion String)) : Ion.Ion String :=
+  .struct #[
+    ("composites", .list #[.struct (#[("name", .string "C"), ("extending", .list #[]), ("fields", .list #[])] ++ extra)]),
+    ("constrained", .list #[]), ("procedures", .list #[])]
+
+meta def decodeCompositeMetadata (ion : Ion.Ion String) : IO Unit :=
+  match readProgram (Ion.internAndSerialize [ion]) with
+  | .error e => IO.println s!"error: {e}"
+  | .ok p => IO.println s!"{p.composites.map fun c => c.metadata.map fun e => (e.key, repr e.value)}"
+
+/--
+info: [[]]
+-/
+#guard_msgs in
+#eval decodeCompositeMetadata (compositeIon #[])
+
+/--
+info: [[(java.owner, Cortex.Wire.MetaValue.str "p.C")]]
+-/
+#guard_msgs in
+#eval decodeCompositeMetadata (compositeIon #[("metadata", .list #[
+  .struct #[("key", .string "java.owner"), ("value", .sexp #[.symbol "str", .string "p.C"])]])])
+
 end Cortex.WireMetadataTest

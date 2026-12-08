@@ -271,6 +271,19 @@ info: (some (x: |<value too large>| (value: false)))
       pairs.map fun (k, t) => (⟨k, ()⟩, t)
     IO.println (← StrataTest.TimeBound.withinMs 2000 fun _ => convertedSummary model)
 
+/-! The node limit is the lift's (`SMT.Result.liftModel?`): converting a model with no limit, as
+`convertModelWithValues` does by default, gives the whole value of `sharedLets 14`, whose
+2^15 - 1 term nodes are over `modelValueNodeLimit`. -/
+
+/-- info: x: 16383 Cons nodes (value: true) -/
+#guard_msgs in
+#eval do
+  let pairs ← parseModelDDM (sharedLets 14)
+  let model : Imperative.SMT.Model Core.Expression.Ident := pairs.map fun (k, t) => (⟨k, ()⟩, t)
+  for (x, e, isValue) in Core.convertModelWithValues model {"Cons"} do
+    IO.println s!"{x.name}: {(toString (Std.format e)).splitOn "Cons" |>.length |> (· - 1)} \
+      Cons nodes (value: {isValue})"
+
 /-! The node budget (`smtTermFitsIn`) counts the triggers and the body of a quantified term:
 a quantifier whose body or whose trigger is the value of `sharedLets 16` is over
 `modelValueNodeLimit`, and one whose body and trigger are the value of `sharedLets 8` is

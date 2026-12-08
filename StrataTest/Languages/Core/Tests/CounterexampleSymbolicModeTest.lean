@@ -49,7 +49,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify nondetChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: the same verdict under `--vcgen wp`.
 /--
@@ -60,7 +60,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify nondetChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## Choices beside the path to the failure
 
@@ -92,7 +92,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify untakenBranchChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: `--vcgen wp` confirms the failure.
 /--
@@ -103,7 +103,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify untakenBranchChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-- `b` is false, so the run takes the `else` branch, whose choice `y` makes `inElse` fail
     when `true`; the `then` branch's choice `x` is not made. -/
@@ -126,7 +126,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify elseBranchChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: `--vcgen wp` confirms the failure.
 /--
@@ -137,7 +137,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify elseBranchChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-- A loop body with an untaken `havoc x` before its choice `c`; `inLoop` fails when `c` is
     chosen `true`. -/
@@ -173,7 +173,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify loopBodyChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 -- Control: `--vcgen wp` confirms the failure.
 /--
@@ -188,7 +188,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify loopBodyChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-- Two `havoc`s of output parameters; `a2` fails when `y` is chosen `2`. The obligation
     names only `y`'s choice, so the replay chooses the default value of `x`'s type for it. -/
@@ -211,7 +211,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -221,7 +221,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## Procedures sharing a parameter name
 
@@ -275,7 +275,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify sharedOutputName
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /-! ## `old` of an in-out parameter
 
@@ -303,7 +303,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify oldInout
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /--
 info:
@@ -313,7 +313,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify oldInout
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /-! ## Gating under symbolic execution
 
@@ -326,7 +326,7 @@ file is confirmed, with paths kept apart and merged. -/
     `celMode := .gating`. -/
 private def symexecGating (pgm : StrataDDM.Program) (mode : Core.MergeMode) : IO Unit := do
   let rs ← Core.verify pgm
-    (options := { Core.VerifyOptions.quiet with vcgen := .symexec mode, celMode := some .gating })
+    (options := { Core.VerifyOptions.quiet with vcgen := .symexec mode, celMode := .gating })
   for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
 
 /--
@@ -513,7 +513,7 @@ cfg entry {
 
 /-- The outcome of each result of `pgm` under gating with `options`, or the error. -/
 private def gatingWith (pgm : StrataDDM.Program) (options : Core.VerifyOptions) : IO Unit := do
-  match ← (Core.verify pgm (options := { options with celMode := some .gating })).toBaseIO with
+  match ← (Core.verify pgm (options := { options with celMode := .gating })).toBaseIO with
   | .ok rs => for r in rs do IO.println s!"  {r.obligation.label}: {r.formatOutcome}"
   | .error e => IO.println s!"  error: {e}"
 
@@ -613,27 +613,28 @@ lemmaLikeCFGPost, symexec incremental:
       gatingWith p o
 
 /-- Each result of `unboundChoice` under `--vcgen symexec` and `options`: its verdict and SARIF
-    counterexample status, `unlifted` for a result the run does not lift (no reconstruction,
-    and no deferred lift) and `none` for a lift that gives no counterexample. -/
+    counterexample status, `unlifted` for a result the run does not lift (no reconstruction) and
+    `none` for a lift that gives no counterexample. -/
 private def symexecReport (options : Core.VerifyOptions) : IO Unit := do
   let rs ← Core.verify unboundChoice (options := { options with vcgen := .symexec .never })
   for r in rs do
-    let lifted := !(r.reconstruction matches .pending _) || r.deferredLift.isSome
+    let lifted := !(r.reconstruction matches .pending _)
     IO.println s!"{r.obligation.label}: {r.formatOutcome}, SARIF \
       {if lifted then (r.sourceCounterexampleProperties.map Prod.fst).getD "none" else "unlifted"}"
 
--- Under `.off` the run lifts nothing; under `.advisory` it lifts (deferred, or as it reports with
--- SARIF output), and `a2`'s SARIF counterexample status is `genuine`.
+-- Under `.off`, and under `.advisory` without SARIF output, the run lifts nothing; under
+-- `.advisory` with SARIF output it lifts as it reports, and `a2`'s SARIF counterexample status is
+-- `genuine`.
 /--
 info: a2: ❌ fail, SARIF unlifted
-a2: ❌ fail, SARIF genuine
+a2: ❌ fail, SARIF unlifted
 a2: ❌ fail, SARIF genuine
 -/
 #guard_msgs in
 #eval do
-  symexecReport { Core.VerifyOptions.quiet with celMode := some .off }
-  symexecReport { Core.VerifyOptions.quiet with celMode := some .advisory }
-  symexecReport { Core.VerifyOptions.quiet with celMode := some .advisory, outputSarif := true }
+  symexecReport { Core.VerifyOptions.quiet with celMode := .off }
+  symexecReport { Core.VerifyOptions.quiet with celMode := .advisory }
+  symexecReport { Core.VerifyOptions.quiet with celMode := .advisory, outputSarif := true }
 
 /-! ### The seed and the replay
 
@@ -695,7 +696,7 @@ private def gatingThousand (pgm : StrataDDM.Program) (options : Core.VerifyOptio
     IO Unit := do
   match ← (Strata.Core.verifyProgram
       (TransM.run Inhabited.default (translateProgram pgm)).fst
-      { options with celMode := some .gating, solver := "not-a-local-solver" }
+      { options with celMode := .gating, solver := "not-a-local-solver" }
       (mkDischarge := allThousand)).toBaseIO with
   | .ok rs => for r in rs do IO.println s!"  {r.obligation.label}: {r.formatOutcome}"
   | .error e => IO.println s!"  error: {e}"
@@ -817,7 +818,7 @@ private def varAtMd : Imperative.MetaData _root_.Core.Expression :=
 
 /-- The outcome of each result of `p` under gating with `options`, or the error. -/
 private def gatingProgram (p : _root_.Core.Program) (options : Core.VerifyOptions) : IO Unit := do
-  match ← (Strata.Core.verifyProgram p { options with celMode := some .gating }).toBaseIO with
+  match ← (Strata.Core.verifyProgram p { options with celMode := .gating }).toBaseIO with
   | .ok rs => for r in rs do IO.println s!"  {r.obligation.label}: {r.formatOutcome}"
   | .error e => IO.println s!"  error: {e}"
 
@@ -866,18 +867,18 @@ error: ❌ --cel-mode gating cannot be used with --vcgen usp or uwp: gating repo
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .usp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .usp, celMode := .gating })
 
 /--
 error: ❌ --cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .uwp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .uwp, celMode := .gating })
 
 #guard_msgs (drop info) in
 #eval Core.verify unboundChoice
-  (options := { Core.VerifyOptions.quiet with vcgen := .usp, celMode := some .advisory })
+  (options := { Core.VerifyOptions.quiet with vcgen := .usp, celMode := .advisory })
 
 end Strata.CounterexampleSymbolicModeTest
 

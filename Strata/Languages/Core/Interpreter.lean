@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.InterpreterCall
 public import Strata.Languages.Core.StatementSemantics
 public import Strata.Languages.Core.Env
 public import Strata.DL.Lambda.LExprEval
+public import Strata.DL.Lambda.LConstData
 public import Std.Data.TreeMap.Lemmas
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Lambda.LExprEvalProps
@@ -89,8 +90,10 @@ public section
 
 /-- Whether every operator of `e` that names a function `fn` of `F` is annotated with the
     instance of `fn`'s type `inputs → output` under the substitution that unifying the annotation
-    with that type finds (`Lambda.LFunc.opTypeSubst`). -/
+    with that type finds (`Lambda.LFunc.opTypeSubst`), and every datatype value in a constant of
+    `e` names a constructor of `F` at its ground signature (`Lambda.LConst.ctorsIn`). -/
 @[expose] def opsInstantiated (F : Lambda.Factory CoreLParams) : Expression.Expr → Bool
+  | .const _ c => c.ctorsIn F
   | .op m name ty =>
     match F[name.name]? with
     | some fn =>

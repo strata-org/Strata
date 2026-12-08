@@ -691,5 +691,17 @@ def LTy.close (x : TyIdentifier) (ty : LTy) : LTy :=
   match ty with
   | .forAll vars lty => .forAll (x :: vars) lty
 
+/-! ### Type names -/
+
+/-- Every type constructor name the type mentions satisfies `p`. -/
+@[expose] def LMonoTy.allTyNames (p : String → Bool) : LMonoTy → Bool
+  | .ftvar _ => true
+  | .bitvec _ => true
+  | .tcons name args => p name && map args
+where
+  map : List LMonoTy → Bool
+  | [] => true
+  | t :: ts => allTyNames p t && map ts
+
 end -- public section
 end Lambda

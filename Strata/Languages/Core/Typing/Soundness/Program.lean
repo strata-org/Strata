@@ -60,10 +60,10 @@ Key theorems:
 * `Program.typeCheckIn_sound`, `Program.typeCheck_sound`: an accepted program satisfies the
   typechecker spec.
 * `Program.typeCheckIn_sound_output`, `Program.typeCheck_sound_output`: the returned program is
-  well typed with valid names, assuming `Program.CFGIdomsCorrect` (`computeIdoms` is correct for
-  the input's CFG bodies). It follows from `ComputeIdomsCorrect`
-  (`Program.CFGIdomsCorrect.of_computeIdomsCorrect`) or from having no CFG bodies
-  (`Program.CFGIdomsCorrect.of_no_cfg`).
+  well typed with valid names, assuming `Program.CFGAnalysesCorrect` (the graph analyses are
+  correct for the input's CFG bodies). It follows from the analyses' correctness for every input
+  (`Program.CFGAnalysesCorrect.of_correct`) or from having no CFG bodies
+  (`Program.CFGAnalysesCorrect.of_no_cfg`).
 * `Program.typeCheck.go_sound`, `go_sound_output`: the same for the declaration walk.
 * `Program.typeCheckIn_callsWellFormed`, `Program.typeCheckIn_procCallsWellFormed`: every call of
   the returned program is well formed in it. -/
@@ -4250,29 +4250,32 @@ private theorem Program.typeCheck.goWith_procSigsDeclared {program : Program}
   Program.typeCheck.goWith_find?_of_typeCheck program _
     (fun sc ps C Env Env' => Procedure.typeCheckIn_noUndeclaredVars sc ps C Env Env' program) h
 
-/-- `computeIdoms` is correct for the control-flow graph body of every procedure of `p`
-    (`Procedure.CFGIdomsCorrect`). A program with no control-flow graph bodies meets it. -/
-@[expose] def Program.CFGIdomsCorrect (p : Program) : Prop :=
-  ∀ proc md, Decl.proc proc md ∈ p.decls → proc.CFGIdomsCorrect
+/-- The graph analyses the checker relies on are correct for the control-flow graph body of every
+    procedure of `p` (`Procedure.CFGAnalysesCorrect`). A program with no control-flow graph bodies
+    meets it. -/
+@[expose] def Program.CFGAnalysesCorrect (p : Program) : Prop :=
+  ∀ proc md, Decl.proc proc md ∈ p.decls → proc.CFGAnalysesCorrect
 
-/-- If `computeIdoms` is correct for every graph, every program meets
-    `Program.CFGIdomsCorrect`. -/
-theorem Program.CFGIdomsCorrect.of_computeIdomsCorrect
-    (hdom : Imperative.CFG.ComputeIdomsCorrect Expression Command) (p : Program) :
-    p.CFGIdomsCorrect :=
-  fun proc _ _ => Procedure.CFGIdomsCorrect.of_computeIdomsCorrect hdom proc
+/-- If each analysis is correct for every input, every program meets
+    `Program.CFGAnalysesCorrect`. -/
+theorem Program.CFGAnalysesCorrect.of_correct
+    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command)
+    (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
+    (p : Program) : p.CFGAnalysesCorrect :=
+  fun proc _ _ => Procedure.CFGAnalysesCorrect.of_correct hidom hcyc hinit proc
 
-/-- A program with no control-flow graph bodies meets `Program.CFGIdomsCorrect`. -/
-theorem Program.CFGIdomsCorrect.of_no_cfg {p : Program}
+/-- A program with no control-flow graph bodies meets `Program.CFGAnalysesCorrect`. -/
+theorem Program.CFGAnalysesCorrect.of_no_cfg {p : Program}
     (h : ∀ proc md, Decl.proc proc md ∈ p.decls → ∀ c o, proc.body ≠ .cfg c o) :
-    p.CFGIdomsCorrect :=
-  fun proc md hmem => Procedure.CFGIdomsCorrect.of_not_cfg (h proc md hmem)
+    p.CFGAnalysesCorrect :=
+  fun proc md hmem => Procedure.CFGAnalysesCorrect.of_not_cfg (h proc md hmem)
 
 /-- A procedure step accepted against sets holding every type name in scope and every type name
     of the procedure signatures preserves the output invariant and, given registered ambient
     types and resolved earlier signatures, types its declaration over the alias-resolved scopes
     with valid names; the walk continues with the same scope type-name set.
-    It assumes `Procedure.CFGIdomsCorrect proc`: `computeIdoms` is correct for a CFG body. -/
+    It assumes `Procedure.CFGAnalysesCorrect proc`: the graph analyses are correct for a CFG
+    body. -/
 private theorem proc_declWellTyped_output
     (program : Program) {PS : Thunk (Std.HashSet String)} {S : Std.HashSet String}
     (C : Expression.TyContext) (Env : Expression.TyEnv)
@@ -4288,7 +4291,7 @@ private theorem proc_declWellTyped_output
     (hscope : ∀ n ∈ scopeTyNames C Env, n ∈ S)
     (h : Program.typeCheck.goWith program PS S { C with idents := i } Env
           (Decl.proc proc md :: ds) acc = .ok (out, Env'))
-    (hdom : proc.CFGIdomsCorrect) :
+    (hana : proc.CFGAnalysesCorrect) :
     ∃ (i' : Identifiers Unit) (C2 : Expression.TyContext) (Env2 : Expression.TyEnv) (d' : Decl),
       (ElaboratedPrefixRel (ProcSigRenamedResolved Env.context.aliases) program acc →
           AmbientTypesKnown C.knownTypes Env →
@@ -4354,7 +4357,7 @@ private theorem proc_declWellTyped_output
       (hbodies.aliasesResolved haliasFresh) hinv.mono
       haliasFresh hfix hready.arrow hready.literals
       (TEnv.RangeKnown_pushEmptySubstScope Env _ hready.substRange) hinv.ctxClosed
-      (AmbientTypesKnown.of_context_eq (TEnv.pushEmptySubstScope_context_eq Env) hk) hdom
+      (AmbientTypesKnown.of_context_eq (TEnv.pushEmptySubstScope_context_eq Env) hk) hana
     rw [TEnv.pushEmptySubstScope_context_eq Env, LContext.resolveTable_eq_self hfix] at hsound
     have hnames : ∀ n ∈ ({ decls := out } : Program).getNames,
         n ∈ (program.resolveSigs Env.context.aliases).getNames := by
@@ -4383,10 +4386,11 @@ private theorem proc_declWellTyped_output
     holding every type name in scope and a procedure-signature set holding every type name of
     the procedure signatures, types the emitted suffix over the alias-resolved variable scopes
     and gives it valid names.
-    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
+    It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
+    bodies. -/
 private theorem goWith_sound_output_generalized (program : Program)
     (PS : Thunk (Std.HashSet String)) (hP : ∀ n ∈ Program.procSigTyNames program, n ∈ PS.get)
-    (hdom : program.CFGIdomsCorrect) :
+    (hana : program.CFGAnalysesCorrect) :
     ∀ (decls : List Decl) (S : Std.HashSet String) (C : Expression.TyContext)
       (Env : Expression.TyEnv) (i : Identifiers Unit) (acc out : Decls) (Env' : Expression.TyEnv),
       Program.typeCheck.goWith program PS S { C with idents := i } Env decls acc
@@ -4427,7 +4431,7 @@ private theorem goWith_sound_output_generalized (program : Program)
         proc_declWellTyped_output program C Env proc md ds acc out Env' i hinv
           (hsigs.sigsFixed (AliasNamesFresh.containsName_eq_false hinv.coherent.freshForKnownTypes))
           hdeclTail hwalk hcov hP hscope h
-          (hdom proc md (hsuffix.subset (List.mem_cons_self ..)))
+          (hana proc md (hsuffix.subset (List.mem_cons_self ..)))
       subst hd'eq hC2
       have hpreR2 : ElaboratedPrefixRel (ProcSigResolvedKnown Env2.context.aliases C2.knownTypes)
           program (Decl.proc proc' md :: acc) := by
@@ -4465,7 +4469,8 @@ private theorem goWith_sound_output_generalized (program : Program)
     against a set `S` holding every type name in scope: the output declarations are well typed
     against the alias-resolved table over the alias-resolved variable scopes, and their names
     are valid.
-    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
+    It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
+    bodies. -/
 private theorem Program.typeCheck.goWith_sound_output
     (program : Program) (S : Std.HashSet String) (C : Expression.TyContext)
     (Env : Expression.TyEnv) (out : Decls) (Env' : Expression.TyEnv)
@@ -4482,7 +4487,7 @@ private theorem Program.typeCheck.goWith_sound_output
     (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_ambient : AmbientTypesKnown C.knownTypes Env)
-    (hdom : program.CFGIdomsCorrect) :
+    (hana : program.CFGAnalysesCorrect) :
     (∃ C', DeclsWellTyped { decls := out } (C.resolveTable Env.context.aliases)
         Env.context.dealias.types out C')
       ∧ DeclsNamesWF { decls := out } out := by
@@ -4499,7 +4504,7 @@ private theorem Program.typeCheck.goWith_sound_output
     · exact Subst.RangeKnown_push_empty C.knownTypes _ (Subst.RangeKnown_empty C.knownTypes)
   obtain ⟨L, C', houtL, hA, hN⟩ :=
     goWith_sound_output_generalized program (procSigTyNameThunk program)
-      (procSigTyNameThunk_cover program) hdom program.decls _ C _ C.idents [] out Env' h
+      (procSigTyNameThunk_cover program) hana program.decls _ C _ C.idents [] out Env' h
       (scopeTyNames_cover_of_context_eq (Program.typeCheck.startEnv_context Env) hcov)
       hinv h_sigsKnown h_dts
       (AmbientTypesKnown.of_context_eq (Program.typeCheck.startEnv_context Env)
@@ -4520,7 +4525,8 @@ private theorem Program.typeCheck.goWith_sound_output
     variable scopes, and their names are valid. The ambient context must be well formed as for
     input soundness. In addition, the types the function signatures, datatypes, `bool`,
     primitive literals and ambient variables use are registered.
-    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
+    It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
+    bodies. -/
 theorem Program.typeCheck.go_sound_output
     (program : Program) (C : Expression.TyContext) (Env : Expression.TyEnv)
     (out : Decls) (Env' : Expression.TyEnv)
@@ -4536,12 +4542,12 @@ theorem Program.typeCheck.go_sound_output
     (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_ambient : AmbientTypesKnown C.knownTypes Env)
-    (hdom : program.CFGIdomsCorrect) :
+    (hana : program.CFGAnalysesCorrect) :
     (∃ C', DeclsWellTyped { decls := out } (C.resolveTable Env.context.aliases)
         Env.context.dealias.types out C')
       ∧ DeclsNamesWF { decls := out } out :=
   Program.typeCheck.goWith_sound_output program _ C Env out Env' h (scopeTyNameThunk_cover C Env)
-    h_env h_fac h_closed h_aliasBodies h_mono h_coh h_sigsKnown h_dts h_bool h_lit h_ambient hdom
+    h_env h_fac h_closed h_aliasBodies h_mono h_coh h_sigsKnown h_dts h_bool h_lit h_ambient hana
 
 /-! ### Decomposing an accepted program check -/
 
@@ -4703,7 +4709,8 @@ theorem Program.typeCheckIn_callsWellFormed {S : Std.HashSet String}
     alias-resolved variable scopes, and its names are valid. The ambient context must be well
     formed as for input soundness. In addition, the types the function signatures, datatypes,
     `bool`, primitive literals and ambient variables use are registered.
-    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
+    It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
+    bodies. -/
 theorem Program.typeCheckIn_sound_output (S : Std.HashSet String)
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (program program' : Program)
     (h : Program.typeCheckIn S C Env program = .ok (program', Env'))
@@ -4717,13 +4724,13 @@ theorem Program.typeCheckIn_sound_output (S : Std.HashSet String)
     (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_ambient : AmbientTypesKnown C.knownTypes Env)
-    (hdom : program.CFGIdomsCorrect) :
+    (hana : program.CFGAnalysesCorrect) :
     ProgramWellTyped (C.resolveTable Env.context.aliases) Env.context.dealias.types program' ∧
     ProgramNamesWF (C.resolveTable Env.context.aliases) program' := by
   obtain ⟨out, hgo, rfl⟩ := Program.typeCheckIn_ok_inv S C Env Env' program program' h
   obtain ⟨⟨C', hA⟩, hN⟩ :=
     Program.typeCheck.goWith_sound_output program S C Env out Env' hgo hcov h_env h_fac
-      h_closed h_aliasBodies h_mono h_coh h_sigsKnown h_dts h_bool h_lit h_ambient hdom
+      h_closed h_aliasBodies h_mono h_coh h_sigsKnown h_dts h_bool h_lit h_ambient hana
   have hfresh : ∀ n ∈ ({ decls := out } : Program).getNames,
       n.name ∉ (C.resolveTable Env.context.aliases).idents := by
     rw [getNames_out_of_IsWholeProgramWalkResult program out Env' ⟨C, _, C.idents, _, _, hgo⟩]
@@ -4738,7 +4745,8 @@ theorem Program.typeCheckIn_sound_output (S : Std.HashSet String)
     ambient context must be well formed as for input soundness. In addition, the types the
     function signatures, datatypes, `bool`, primitive literals and ambient variables use are
     registered.
-    It assumes `Program.CFGIdomsCorrect program`: `computeIdoms` is correct for its CFG bodies. -/
+    It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
+    bodies. -/
 theorem Program.typeCheck_sound_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (program program' : Program)
     (h : Program.typeCheck C Env program = .ok (program', Env'))
@@ -4751,11 +4759,11 @@ theorem Program.typeCheck_sound_output
     (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_ambient : AmbientTypesKnown C.knownTypes Env)
-    (hdom : program.CFGIdomsCorrect) :
+    (hana : program.CFGAnalysesCorrect) :
     ProgramWellTyped (C.resolveTable Env.context.aliases) Env.context.dealias.types program' ∧
     ProgramNamesWF (C.resolveTable Env.context.aliases) program' :=
   Program.typeCheckIn_sound_output _ C Env Env' program program' h (scopeTyNameThunk_cover C Env)
-    h_env h_fac h_closed h_coh h_aliasBodies h_mono h_sigsKnown h_dts h_bool h_lit h_ambient hdom
+    h_env h_fac h_closed h_coh h_aliasBodies h_mono h_sigsKnown h_dts h_bool h_lit h_ambient hana
 
 end Core
 

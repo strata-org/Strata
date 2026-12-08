@@ -8,7 +8,7 @@ module
 public import Strata.Transform.ContextualRewrite.RewriterCorrect
 import all Strata.Transform.ContextualRewrite.Engine
 import all Strata.DL.Lambda.LExpr
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprProps
 import Std.Data.HashSet.Lemmas
 import Strata.Transform.ContextualRewrite.RulesCorrect.Connectives

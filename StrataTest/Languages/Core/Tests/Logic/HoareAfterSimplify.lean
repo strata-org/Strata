@@ -190,14 +190,14 @@ private theorem intLtOp_consistent : Lambda.OpsConsistent Core.Factory Core.intL
 /-- `int.add(1, 2)` is a well-typed `int` under `Γ`. -/
 private theorem k_ok : Core.Simplify.ExprOK Core.Factory Γ (addE (cI 1) (cI 2)) intLTy :=
   ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-    .app (.app intAddOp_consistent .const) .const, by native_decide⟩
+    .app (.app intAddOp_consistent (.const rfl)) (.const rfl), by native_decide⟩
 
 /-- **The body of `Test` meets the precondition of the Simplify theorem.** -/
 private theorem test_wf : Core.Simplify.BodyWF Core.Factory Γ testBody := by
   refine ⟨⟨by native_decide, by native_decide⟩, ?_⟩
   have hd : Core.Simplify.ExprOK Core.Factory Γk (addE (v aId) (cI 1)) intLTy :=
     ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) .const, by native_decide⟩
+      .app (.app intAddOp_consistent .fvar) (.const rfl), by native_decide⟩
   have hm : Core.Simplify.ExprOK Core.Factory (Γk.extend [(dId, intLTy)])
       (addE (v dId) (v kId)) intLTy :=
     ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
@@ -213,7 +213,7 @@ private theorem testIte_wf : Core.Simplify.BodyWF Core.Factory Γ testIteBody :=
   have hg : Core.Simplify.ExprOK Core.Factory Γk (ltE (cI 0) (v kId))
       (HasBool.boolTy (P := Core.Expression)) :=
     ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intLtOp_consistent .const) .fvar, by native_decide⟩
+      .app (.app intLtOp_consistent (.const rfl)) .fvar, by native_decide⟩
   have ht : Core.Simplify.ExprOK Core.Factory Γk (addE (v aId) (v kId)) intLTy :=
     ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
       .app (.app intAddOp_consistent .fvar) .fvar, by native_decide⟩

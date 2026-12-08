@@ -80,7 +80,7 @@ lemma [l]: forall x : S, y : S :: x == y || int.gt(int.add(1, 1), 3);
 /-- Each obligation of `pgm` under `--cel-mode gating` and the VC generator `v`: its verdict and
     whether the lift gave a `Fail` outcome. -/
 private def report (pgm : StrataDDM.SourcedProgram) (v : Core.VCGenMode) : IO Unit := do
-  let opts := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating }
+  let opts := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating }
   let rs ← Core.verify pgm (options := opts)
   for r in rs do
     let fail := match r.reconstruction with

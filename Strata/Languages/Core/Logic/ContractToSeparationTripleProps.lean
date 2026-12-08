@@ -12,9 +12,9 @@ import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import all Strata.DL.Lambda.Denote.LExprDenoteSubst
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Strata.DL.Lambda.LExprWFProps
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import Strata.DL.Lambda.LExprDenoteEvalSubst
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import Strata.Languages.Core.FactoryOpsEvalProps.MapEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps

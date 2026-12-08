@@ -102,7 +102,7 @@ theorem OpsConsistentR_varOpen {T : LExprParams} {F : @Factory T}
   intro k e
   unfold LExpr.varOpen
   induction e generalizing k with
-  | const _ _ => intro _; exact .const
+  | const _ _ => intro h; exact h
   | op _ _ _ => intro h; exact h
   | fvar _ _ _ => intro _; exact .fvar
   | bvar _ i =>

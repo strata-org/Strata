@@ -655,6 +655,11 @@ def translateTerm (t : SMT.Term) : TranslateM (Expr × Expr) := do
   | .app (.int_to_bv n) [x] _ =>
     let (_, x) ← translateTerm x
     return (mkBitVec n, mkApp2 (.const ``BitVec.ofInt []) (toExpr n) x)
+  | .app (.extract hi lo) [x] _ =>
+    let (α, x) ← translateTerm x
+    let w ← getBitVecWidth α
+    let len := hi + 1 - lo
+    return (mkBitVec len, mkApp4 (.const ``BitVec.extractLsb' []) (toExpr w) (toExpr lo) (toExpr len) x)
   -- SMT-Lib theory of arrays
   | .app .select [x, i] _ =>
     let (τ, x) ← translateTerm x

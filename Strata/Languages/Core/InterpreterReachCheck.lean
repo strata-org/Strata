@@ -798,7 +798,8 @@ private theorem exists_storeDenotes {F : Expression.Factory} {σ : CoreStore}
   subst hr
   split
   · have hc := Classical.choose_spec ‹LitVal F v›
-    exact (denotes_const_iff (LConst.wt_of_isPrimitive hc.1)).2 hc.2.2
+    exact (denotes_const_iff (LConst.wt_of_isPrimitive hc.1)
+      (LConst.ctorsIn_of_isPrimitive _ hc.1)).2 hc.2.2
   · exact absurd (hσ x v hx) ‹_›
 
 /-- In the model `Core.factoryInterp` of `Core.Factory`, the value of a primitive literal is

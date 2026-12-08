@@ -111,10 +111,13 @@ def reachableCycleLabels (p : PCFG P) : List String :=
 /-- Split every critical edge: an edge from a block with several successors to a
     block with several predecessors gets an empty block of its own. Afterwards a
     join's predecessors each have a single successor, which passification
-    relies on when it appends the join's equalities to them. -/
+    relies on when it appends the join's equalities to them. A new block's name
+    differs from every label and every branch target of `p`, so that a target
+    labelling no block does not become an edge into the new block. -/
 def splitCriticalEdges (p : PCFG P) : PCFG P := Id.run do
   let preds := p.predMap
-  let mut taken : Std.HashSet String := Std.HashSet.ofList (p.blocks.map (·.1))
+  let mut taken : Std.HashSet String :=
+    Std.HashSet.ofList (p.blocks.flatMap fun (l, b) => l :: b.succs)
   let mut blocks : Array (String × PBlock P) := #[]
   for (l, b) in p.blocks do
     let succs := b.succs

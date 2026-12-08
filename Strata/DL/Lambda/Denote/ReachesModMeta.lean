@@ -18,8 +18,8 @@ import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.OperationalSemanticsProps
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprTProps
 
 /-!

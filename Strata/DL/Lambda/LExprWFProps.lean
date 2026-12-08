@@ -390,6 +390,34 @@ theorem substFvars_unfold
     LExpr.substFvars (.quant m qk name ty tr body) sm =
       .quant m qk name ty (LExpr.substFvars tr sm) (LExpr.substFvars body sm) := by rw [substFvars_unfold]
 
+omit [DecidableEq T.IDMeta] in
+/-- A property closed under application holds of a function applied to arguments
+    (`LExpr.mkApp`) when it holds of the function and the arguments. -/
+theorem mkApp_closed (P : LExpr T.mono → Prop)
+    (happ : ∀ m a b, P a → P b → P (.app m a b)) (m : T.Metadata) :
+    ∀ {f : LExpr T.mono} {as : List (LExpr T.mono)}, P f → (∀ a ∈ as, P a) → P (f.mkApp m as)
+  | _, [], hf, _ => hf
+  | f, a :: as, hf, has => mkApp_closed P happ m (f := .app m f a) (as := as)
+      (happ m f a hf (has a List.mem_cons_self)) fun b hb => has b (List.mem_cons_of_mem _ hb)
+
+omit [DecidableEq T.IDMeta] in
+/-- A property closed under abstraction holds of an abstraction over several arguments
+    (`LExpr.absMulti`) when it holds of the body. -/
+theorem absMulti_closed (P : LExpr T.mono → Prop)
+    (habs : ∀ m n t b, P b → P (.abs m n t b)) (m : T.Metadata) :
+    ∀ (tys : List LMonoTy) {b : LExpr T.mono}, P b → P (LExpr.absMulti m tys b)
+  | [], _, hb => hb
+  | _ :: tys, _, hb => habs _ _ _ _ (absMulti_closed P habs m tys hb)
+
+/-- Free-variable substitution (`LExpr.substFvars`) distributes over `LExpr.mkApp`. -/
+theorem substFvars_mkApp (B : Map T.Identifier (LExpr T.mono))
+    (m : T.Metadata) : ∀ (f : LExpr T.mono) (as : List (LExpr T.mono)),
+    (f.mkApp m as).substFvars B = (f.substFvars B).mkApp m (as.map (·.substFvars B))
+  | _, [] => rfl
+  | f, a :: as => by
+    simp only [LExpr.mkApp, List.map_cons]
+    rw [substFvars_mkApp B m, LExpr.substFvars_app]
+
 /-! ### `substFvars` and `eraseMetadata` -/
 
 /-- freeVars is invariant under eraseMetadata. -/
@@ -1526,10 +1554,54 @@ theorem opAnnots_replaceUserProvidedType (e : LExpr T.mono)
   | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.opAnnots]
 
 omit [DecidableEq T.IDMeta] in
+/-- Annotating free variables with types a map `f` fixes commutes with applying `f` to the
+    annotations. -/
+theorem annotateFvars_replaceUserProvidedType (ann : Identifier T.IDMeta → Option LMonoTy)
+    (f : LMonoTy → LMonoTy) (hf : ∀ x t, ann x = some t → f t = t) (e : LExpr T.mono) :
+    (LExpr.replaceUserProvidedType e f).annotateFvars ann =
+      LExpr.replaceUserProvidedType (e.annotateFvars ann) f := by
+  induction e with
+  | fvar m x uty =>
+    simp only [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+    cases hx : ann x with
+    | none => rfl
+    | some t => simp [hf x t hx]
+  | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+
+omit [DecidableEq T.IDMeta] in
+/-- Annotating the free variables of `replaceUserProvidedType e f` with the annotations `ann`
+    mapped through `f` equals applying `f` after annotating `e` with `ann`. -/
+theorem annotateFvars_map_replaceUserProvidedType (ann : Identifier T.IDMeta → Option LMonoTy)
+    (f : LMonoTy → LMonoTy) (e : LExpr T.mono) :
+    (LExpr.replaceUserProvidedType e f).annotateFvars (fun x => (ann x).map f) =
+      LExpr.replaceUserProvidedType (e.annotateFvars ann) f := by
+  induction e with
+  | fvar m x uty =>
+    simp only [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+    cases ann x <;> rfl
+  | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+
+omit [DecidableEq T.IDMeta] in
 /-- Rewriting annotations by the identity leaves an expression unchanged. -/
 @[simp] theorem replaceUserProvidedType_id (e : LExpr T.mono) :
     LExpr.replaceUserProvidedType e id = e := by
   induction e <;> simp_all [LExpr.replaceUserProvidedType]
+
+/-- Substituting for operators expressions with no free variables keeps the free variables. -/
+theorem freeVars_substOps [Hashable T.IDMeta]
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono))
+    (h : ∀ n mk, sm.find? n = some mk → ∀ ty, (mk ty).freeVars = []) (e : LExpr T.mono) :
+    (e.substOps sm).freeVars = e.freeVars := by
+  unfold substOps
+  split
+  · rfl
+  induction e with
+  | op m o ty =>
+    simp only [substOps.substOpsAux]
+    cases hf : sm.find? o with
+    | none => rfl
+    | some mk => exact h o mk hf ty
+  | _ => simp_all [substOps.substOpsAux, freeVars]
 
 end LExpr
 
@@ -1746,6 +1818,13 @@ theorem getConsts_mapExprTys {T : LExprParams} (f : LMonoTy → LMonoTy) (e : LE
   | eq m e1 e2 ih1 ih2 =>
     simp only [mapExprTys, LExpr.replaceUserProvidedType, LExpr.getConsts] at ih1 ih2 ⊢
     rw [ih1, ih2]
+
+/-- Renaming free variables by `g` (`LExpr.mapFvarNames`) is relabeling them by `g`, ignoring
+    their annotations (`LExpr.relabelFvars`). -/
+theorem LExpr.mapFvarNames_eq_relabelFvars {T : LExprParams}
+    (g : Identifier T.IDMeta → Identifier T.IDMeta) (e : LExpr T.mono) :
+    LExpr.mapFvarNames g e = e.relabelFvars (fun x _ => g x) := by
+  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.relabelFvars]
 
 end
 

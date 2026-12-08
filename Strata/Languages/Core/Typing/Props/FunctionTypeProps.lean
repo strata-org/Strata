@@ -880,7 +880,7 @@ theorem TypeSpec.FuncWellTyped.withIdents {C : Expression.TyContext} {j : Identi
   preconditionsTyped := fun p hp => (h.preconditionsTyped p hp).withIdents
   axiomsTyped := fun ax hax => (h.axiomsTyped ax hax).withIdents
   annotsScoped := h.annotsScoped
-  constrNoBody := h.constrNoBody
+  notConstr := h.notConstr
 
 end Core
 

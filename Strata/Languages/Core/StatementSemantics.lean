@@ -254,14 +254,31 @@ inductive CallDoesNotFinish (π : String → Option Procedure) : CoreConfig → 
   | block {label : Option String} {σp : CoreStore} {inner : CoreConfig} :
       CallDoesNotFinish π inner → CallDoesNotFinish π (.block label σp inner)
 
+/-- The next command of a configuration of a control-flow graph run is a call whose callee is
+    found, whose entry succeeds in some callee store `σAO`, and whose body is not opaque and has
+    no complete run from `σAO`. -/
+inductive CFGCallDoesNotFinish (π : String → Option Procedure) :
+    Imperative.CFGConfig String Command Expression → Prop where
+  /-- The call is the next command of the block. -/
+  | call {g t n tyArgs args md cs tr ρ p σAO} :
+      Calls.typeInstantiatedCallee π n tyArgs = some p →
+      p.body.isOpaque = false →
+      CallEntry ρ.factory ρ.store p args σAO →
+      (¬ ∃ σEnd evs, CoreBodyExecE π p.body ⟨σAO, ρ.factory⟩ σEnd evs) →
+      CFGCallDoesNotFinish π (.inBlock g t (.call n tyArgs args md :: cs) tr ρ)
+
+-- The linter does not see the parameter `π` of a mutual coinductive predicate as used.
+set_option linter.unusedVariables false in
+mutual
+
 /-- The configuration runs next a call whose callee runs on without finishing: the call, possibly
     inside sequences and blocks, is the next command to run, its callee is found, the entry into
-    the callee succeeds in some callee store `σAO`, the callee body is structured and not opaque,
-    and every configuration reachable from the start of the callee body either steps or is again
-    such a configuration. The callee is never finished, since a finished configuration neither steps nor
-    runs such a call. -/
+    the callee succeeds in some callee store `σAO`, the callee body is not opaque, and every
+    configuration reachable from the start of the callee body either steps or is again such a
+    configuration (of the callee's body kind, structured or control-flow graph). The callee is
+    never finished, since a finished configuration neither steps nor runs such a call. -/
 coinductive CallRunsForever (π : String → Option Procedure) : CoreConfig → Prop where
-  /-- The call is the next statement to run. -/
+  /-- The call is the next statement to run, and its callee has a structured body. -/
   | call {n : String} {tyArgs : Option (List Expression.Ty)} {args : List (CallArg Expression)}
       {md : MetaData Expression} {ρ : Env Expression} {p : Procedure} {σAO : CoreStore}
       {ss : List Statement} :
@@ -271,12 +288,73 @@ coinductive CallRunsForever (π : String → Option Procedure) : CoreConfig → 
       (∀ evs cfg, CoreStepStarE π (.stmt (Stmt.block "" ss #[]) ⟨σAO, ρ.factory⟩) evs cfg →
         (∃ evs' cfg', CoreStepE π cfg evs' cfg') ∨ CallRunsForever π cfg) →
       CallRunsForever π (.stmt (.cmd (.call n tyArgs args md)) ρ)
+  /-- The call is the next statement to run, and its callee has a control-flow graph body. -/
+  | callCFG {n : String} {tyArgs : Option (List Expression.Ty)}
+      {args : List (CallArg Expression)} {md : MetaData Expression} {ρ : Env Expression}
+      {p : Procedure} {σAO : CoreStore} {g : DetCFG} :
+      Calls.typeInstantiatedCallee π n tyArgs = some p →
+      CallEntry ρ.factory ρ.store p args σAO →
+      p.body = .cfg g false →
+      (∀ evs c, Imperative.StepCFGStarE Expression (EvalCommandE π)
+          (.atBlock g g.entry ⟨σAO, ρ.factory⟩) evs c →
+        (∃ evs' c', Imperative.StepCFGE Expression (EvalCommandE π) c evs' c') ∨
+          CFGCallRunsForever π c) →
+      CallRunsForever π (.stmt (.cmd (.call n tyArgs args md)) ρ)
   /-- The call is the next command of the first part of a sequence. -/
   | seq {inner : CoreConfig} {ss : List Statement} :
       CallRunsForever π inner → CallRunsForever π (.seq inner ss)
   /-- The call is the next command inside a block. -/
   | block {label : Option String} {σp : CoreStore} {inner : CoreConfig} :
       CallRunsForever π inner → CallRunsForever π (.block label σp inner)
+
+/-- The next command of a configuration of a control-flow graph run is a call whose callee runs on
+    without finishing, as `CallRunsForever` states it for structured configurations. -/
+coinductive CFGCallRunsForever (π : String → Option Procedure) :
+    Imperative.CFGConfig String Command Expression → Prop where
+  /-- The callee has a structured body. -/
+  | call {g : DetCFG} {t : String} {n : String} {tyArgs : Option (List Expression.Ty)}
+      {args : List (CallArg Expression)} {md : MetaData Expression} {cs : List Command}
+      {tr : Imperative.DetTransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
+      {σAO : CoreStore} {ss : List Statement} :
+      Calls.typeInstantiatedCallee π n tyArgs = some p →
+      CallEntry ρ.factory ρ.store p args σAO →
+      p.body = .structured ss false →
+      (∀ evs cfg, CoreStepStarE π (.stmt (Stmt.block "" ss #[]) ⟨σAO, ρ.factory⟩) evs cfg →
+        (∃ evs' cfg', CoreStepE π cfg evs' cfg') ∨ CallRunsForever π cfg) →
+      CFGCallRunsForever π (.inBlock g t (.call n tyArgs args md :: cs) tr ρ)
+  /-- The callee has a control-flow graph body. -/
+  | callCFG {g : DetCFG} {t : String} {n : String} {tyArgs : Option (List Expression.Ty)}
+      {args : List (CallArg Expression)} {md : MetaData Expression} {cs : List Command}
+      {tr : Imperative.DetTransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
+      {σAO : CoreStore} {g' : DetCFG} :
+      Calls.typeInstantiatedCallee π n tyArgs = some p →
+      CallEntry ρ.factory ρ.store p args σAO →
+      p.body = .cfg g' false →
+      (∀ evs c, Imperative.StepCFGStarE Expression (EvalCommandE π)
+          (.atBlock g' g'.entry ⟨σAO, ρ.factory⟩) evs c →
+        (∃ evs' c', Imperative.StepCFGE Expression (EvalCommandE π) c evs' c') ∨
+          CFGCallRunsForever π c) →
+      CFGCallRunsForever π (.inBlock g t (.call n tyArgs args md :: cs) tr ρ)
+
+end
+
+/-- A run of the procedure body `body` from `ρ` makes progress: every configuration it reaches is
+    finished, can take a step, or is about to run a call whose callee runs forever
+    (`CallRunsForever`, `CFGCallRunsForever`). A structured body runs as a block, a control-flow
+    graph body from its entry. Unlike `EventLang.Stuck`, a configuration about to run a call whose
+    callee runs forever counts as making progress here, though the call may take no step: a call
+    steps only by a complete run of its callee. -/
+@[expose] def BodyProgresses (π : String → Option Procedure) (body : Procedure.Body)
+    (ρ : Env Expression) : Prop :=
+  (∀ ss opq, body = .structured ss opq → ∀ evs cfg,
+    CoreStepStarE π (.stmt (Imperative.Stmt.block "" ss #[]) ρ) evs cfg →
+      (∃ ρ', cfg = .terminal ρ') ∨ (∃ evs' cfg', CoreStepE π cfg evs' cfg') ∨
+        CallRunsForever π cfg) ∧
+  (∀ g opq, body = .cfg g opq → ∀ evs c,
+    Imperative.StepCFGStarE Expression (EvalCommandE π) (.atBlock g g.entry ρ) evs c →
+      (∃ ρ', c = .terminal ρ') ∨
+        (∃ evs' c', Imperative.StepCFGE Expression (EvalCommandE π) c evs' c') ∨
+        CFGCallRunsForever π c)
 
 /-! ## Old-variable environment augmentation -/
 

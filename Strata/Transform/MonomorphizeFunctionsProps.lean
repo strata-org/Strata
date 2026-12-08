@@ -19,11 +19,12 @@ import all Strata.DL.Lambda.FactoryWF
 import all Strata.DL.Lambda.TypeFactory
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.LExpr
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Strata.DL.Lambda.LExprWF
-import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.Languages.Core.ProgramProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.LTyUnifyProps
 import Strata.DL.Lambda.LTyProps
@@ -371,20 +372,106 @@ private theorem exists_subst_comp (S tySubst : Subst) (out : LMonoTy) (ins : Lis
     true_and, List.map_map, Function.comp_def] at hτ
   exact hτ
 
+section
+omit [Inhabited T.IDMeta]
+
+mutual
+/-- Renaming the datatype values of a constant by `f` keeps it `ctorsIn` when every constructor of
+    `F'` at a ground signature keeps its name under `f` and is a constructor of `F` there. -/
+private theorem ctorsIn_renameData {F F' : Lambda.Factory T} {f : String → LSort → String}
+    (h : ∀ n as s, F'.isGroundConstr n as s = true →
+      f n (LSort.mkArrow s as) = n ∧ F.isGroundConstr n as s = true) :
+    ∀ c : LConst, c.ctorsIn F' = true → (c.renameData f).ctorsIn F = true
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .boolConst _, _ => rfl
+  | .mapConst _ _ d ⟨es⟩, hc => by
+    simp only [LConst.ctorsIn, Bool.and_eq_true] at hc
+    simp only [LConst.renameData, LConst.ctorsIn, ctorsIn_renameData h d hc.1,
+      ctorsInEntries_renameData h es hc.2, Bool.and_self]
+  | .sequenceConst _ ⟨es⟩, hc => by
+    simp only [LConst.ctorsIn] at hc
+    simp only [LConst.renameData, LConst.ctorsIn, ctorsInElems_renameData h es hc]
+  | .dataConst n as s ⟨es⟩, hc => by
+    simp only [LConst.ctorsIn, Bool.and_eq_true] at hc
+    obtain ⟨hn, hg⟩ := h n as s hc.1
+    simp only [LConst.renameData, LConst.ctorsIn, hn, hg, ctorsInElems_renameData h es hc.2,
+      Bool.and_self]
+/-- `ctorsIn_renameData` for the keys and values of map entries. -/
+private theorem ctorsInEntries_renameData {F F' : Lambda.Factory T} {f : String → LSort → String}
+    (h : ∀ n as s, F'.isGroundConstr n as s = true →
+      f n (LSort.mkArrow s as) = n ∧ F.isGroundConstr n as s = true) :
+    ∀ es : List (LConst × LConst), LConst.ctorsInEntries F' es = true →
+      LConst.ctorsInEntries F (LConst.renameDataEntries f es) = true
+  | [], _ => rfl
+  | (a, b) :: rest, hc => by
+    simp only [LConst.ctorsInEntries, Bool.and_eq_true] at hc
+    simp only [LConst.renameDataEntries, LConst.ctorsInEntries, ctorsIn_renameData h a hc.1.1,
+      ctorsIn_renameData h b hc.1.2, ctorsInEntries_renameData h rest hc.2, Bool.and_self]
+/-- `ctorsIn_renameData` for a list of constants. -/
+private theorem ctorsInElems_renameData {F F' : Lambda.Factory T} {f : String → LSort → String}
+    (h : ∀ n as s, F'.isGroundConstr n as s = true →
+      f n (LSort.mkArrow s as) = n ∧ F.isGroundConstr n as s = true) :
+    ∀ es : List LConst, LConst.ctorsInElems F' es = true →
+      LConst.ctorsInElems F (LConst.renameDataElems f es) = true
+  | [], _ => rfl
+  | a :: rest, hc => by
+    simp only [LConst.ctorsInElems, Bool.and_eq_true] at hc
+    simp only [LConst.renameDataElems, LConst.ctorsInElems, ctorsIn_renameData h a hc.1,
+      ctorsInElems_renameData h rest hc.2, Bool.and_self]
+end
+
+end
+
+/-- Renaming the operators of an expression `ctorsIn` in `F'` (`LExpr.CtorsIn`) by `g` gives
+    an expression `ctorsIn` in `F` when every constructor of `F'` at a ground signature keeps its
+    name under `g` and is a constructor of `F` there. -/
+private theorem ctorsIn_renameOps {F F' : Lambda.Factory T}
+    {g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta}
+    (h : ∀ n as s, F'.isGroundConstr n as s = true →
+      dataRen g n (LSort.mkArrow s as) = n ∧ F.isGroundConstr n as s = true) :
+    ∀ e : LExpr T.mono, e.CtorsIn F' → (e.renameOps g).CtorsIn F
+  | .const _ c, he => LExpr.ctorsIn_const.2
+      (ctorsIn_renameData h c (LExpr.ctorsIn_const.1 he))
+  | .op .., _ => LExpr.ctorsIn_op
+  | .bvar .., _ => LExpr.ctorsIn_bvar
+  | .fvar .., _ => LExpr.ctorsIn_fvar
+  | .abs _ _ _ b, he => LExpr.ctorsIn_abs.2
+      (ctorsIn_renameOps h b (LExpr.ctorsIn_abs.1 he))
+  | .quant _ _ _ _ tr b, he => by
+    obtain ⟨h1, h2⟩ := LExpr.ctorsIn_quant.1 he
+    exact LExpr.ctorsIn_quant.2
+      ⟨ctorsIn_renameOps h tr h1, ctorsIn_renameOps h b h2⟩
+  | .app _ f a, he => by
+    obtain ⟨h1, h2⟩ := LExpr.ctorsIn_app.1 he
+    exact LExpr.ctorsIn_app.2
+      ⟨ctorsIn_renameOps h f h1, ctorsIn_renameOps h a h2⟩
+  | .ite _ c t f, he => by
+    obtain ⟨h1, h2, h3⟩ := LExpr.ctorsIn_ite.1 he
+    exact LExpr.ctorsIn_ite.2 ⟨ctorsIn_renameOps h c h1,
+      ctorsIn_renameOps h t h2, ctorsIn_renameOps h f h3⟩
+  | .eq _ a b, he => by
+    obtain ⟨h1, h2⟩ := LExpr.ctorsIn_eq.1 he
+    exact LExpr.ctorsIn_eq.2
+      ⟨ctorsIn_renameOps h a h1, ctorsIn_renameOps h b h2⟩
+
 /-- **Concrete evaluators.** An instance of a function whose concrete evaluator is
-    consistent with a model is consistent with it under the demangled interpretation,
-    when the evaluator commutes with demangling. -/
+    consistent with a model on the expressions `ctorsIn` in `F` is consistent with it under the
+    demangled interpretation on the expressions `ctorsIn` in `F'`, when the evaluator commutes
+    with demangling and demangling takes the expressions `ctorsIn` in `F'` to expressions `ctorsIn`
+    in `F`. -/
 theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInterp}
-    {op : OpInterp tc} {g g' : LFunc T} (hrel : FnInstance pfx g g')
+    {op : OpInterp tc} {F F' : Lambda.Factory T} {g g' : LFunc T} (hrel : FnInstance pfx g g')
     {c : ConcreteEval T}
-    (hI : LFunc.InterpConsistentEval tc op g c)
+    (hI : LFunc.InterpConsistentEval tc op F g c)
     (hnat : ∀ md opTy args res, c md opTy args = some res →
-      c md opTy (args.map (·.renameOps (demangleRen pfx))) = some (res.renameOps (demangleRen pfx))) :
-    LFunc.InterpConsistentEval tc (demangledOpInterp pfx op) g' c := by
+      c md opTy (args.map (·.renameOps (demangleRen pfx))) = some (res.renameOps (demangleRen pfx)))
+    (hgen : ∀ e : LExpr T.mono, e.CtorsIn F' →
+      (e.renameOps (demangleRen pfx)).CtorsIn F) :
+    LFunc.InterpConsistentEval tc (demangledOpInterp pfx op) F' g' c := by
   obtain ⟨S, r, hname, hin, hout, -, -, -, -, -, -⟩ := hrel
   intro vt fvarVal md tySubst args res
   dsimp only
-  intro hres h_args h_result
+  intro hres hargsG hresG h_args h_result
   obtain ⟨τ, hτo, hτi⟩ := exists_subst_comp S tySubst g.output (g.inputs.map Prod.snd)
   have hins : (List.map Prod.snd g'.inputs).map (LMonoTy.subst tySubst) =
       (List.map Prod.snd g.inputs).map (LMonoTy.subst τ) := by
@@ -398,6 +485,10 @@ theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInt
     rw [hout, hτo]
   rw [show g'.instTy tySubst = g.instTy τ by simp only [LFunc.instTy, hins, hout']] at hres
   have hold := hI vt fvarVal md τ _ _ (hnat md _ args res hres)
+    (fun a ha => by
+      obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha
+      exact hgen b (hargsG b hb))
+    (hgen res hresG)
   dsimp only at hold
   have h_args0 : List.Rel₂ (LExpr.HasTypeA []) (args.map (·.renameOps (demangleRen pfx)))
       ((List.map Prod.snd g.inputs).map (LMonoTy.subst τ)) :=
@@ -459,7 +550,20 @@ private theorem constrApp_demangledOpInterp {tc : TyConstrInterp} (op : OpInterp
       exact hr.interpConsistentBody (fun b hb => I.interpConsistent.1 o ho b hb) hb
     · obtain ⟨o, ho, hr⟩ := hrel n hn
       have hc' : (F[o]'ho).concreteEval = some c := hr.concreteEval_eq ▸ hc
-      exact hr.interpConsistentEval (I.interpConsistent.2 o ho c hc') (hnat o ho c hc')
+      refine hr.interpConsistentEval (I.interpConsistent.2 o ho c hc') (hnat o ho c hc')
+        (ctorsIn_renameOps fun n as s hg => ?_)
+      unfold Factory.isGroundConstr at hg
+      split at hg
+      · rename_i f' hf'
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+        obtain ⟨⟨hcon, hout⟩, hin⟩ := hg
+        have hname := Factory.getElem?_name hf'
+        obtain ⟨hmem, hdm⟩ := hconstr f' (Factory.getElem?_some_getElem hf' ▸
+          Factory.getElem_mem_toArray F' _ (Factory.getElem?_some_implies_mem hf')) hcon
+        refine ⟨by simp only [dataRen, demangleRen]; rw [← hname]; exact hdm, ?_⟩
+        simp only [Factory.isGroundConstr, ← hname, Factory.getElem?_of_mem_toArray F f' hmem, hcon,
+          hout, hin, decide_true, Bool.and_self]
+      · cases hg
   axiomsSatisfied := by
     intro n hn
     obtain ⟨o, ho, hr⟩ := hrel n hn
@@ -1059,33 +1163,6 @@ section RuntimeFactory
 
 open Core.Specification.Analysis
 
-/-- The functions a declaration contributes to a runtime factory. -/
-@[expose] public def declFns : Decl → List (LFunc CoreLParams)
-  | .func f _ => [f.toLFunc]
-  | .recFuncBlock fs _ => fs.map (·.toLFunc)
-  | .type (.data block) _ =>
-    match Lambda.genBlockFactory (T := CoreLParams) block with
-    | .ok fs => fs.toArray.toList
-    | .error _ => []
-  | _ => []
-
-/-- Adding a declaration to a runtime factory is pushing, in order, the functions it
-    contributes. -/
-private theorem addToRuntimeFactory_eq (F : Lambda.Factory CoreLParams) (d : Decl) :
-    d.addToRuntimeFactory F = (declFns d).foldl Lambda.Factory.pushIfNew F := by
-  cases d with
-  | type t md =>
-    cases t with
-    | data block =>
-      simp only [Decl.addToRuntimeFactory, declFns]
-      split <;> rename_i heq <;> simp only [heq, Lambda.Factory.append, List.foldl_nil,
-          Array.foldl_toList]
-    | _ => rfl
-  | func f md => rfl
-  | recFuncBlock fs md =>
-    simp [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory, declFns, List.foldl_map]
-  | _ => rfl
-
 /-- A runtime factory is the base with the functions the declarations contribute pushed in
     order. -/
 private theorem runtimeFactoryOf_eq (F : Lambda.Factory CoreLParams) (decls : List Decl) :
@@ -1094,14 +1171,14 @@ private theorem runtimeFactoryOf_eq (F : Lambda.Factory CoreLParams) (decls : Li
   | nil => rfl
   | cons d ds ih =>
     simp only [runtimeFactoryOf, List.foldl_cons, List.flatMap_cons, List.foldl_append] at ih ⊢
-    rw [← addToRuntimeFactory_eq]
+    rw [← Decl.addToRuntimeFactory_eq]
     exact ih _
 
 /-- Adding a declaration to the runtime factory keeps the function found under a name. -/
 private theorem getElem?_addToRuntimeFactory_of {F : Lambda.Factory CoreLParams} {n : String}
     {g : LFunc CoreLParams} (h : F[n]? = some g) (d : Decl) :
     (d.addToRuntimeFactory F)[n]? = some g := by
-  rw [addToRuntimeFactory_eq]
+  rw [Decl.addToRuntimeFactory_eq]
   exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ h
 
 end RuntimeFactory

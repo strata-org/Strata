@@ -13,8 +13,8 @@ import all Strata.DL.Lambda.LExprEval
 import all Strata.Languages.Core.CoreOp
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import all Strata.DL.Lambda.Denote.LExprDenoteEq
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LExprProps
 import Strata.Transform.ContextualRewrite.RulesCorrect.Connectives
@@ -710,7 +710,7 @@ theorem LitOK.lift {F : Lambda.Factory CoreLParams} {e a k v : Expression.Expr} 
 /-- A Boolean term is a literal of itself, with its value. -/
 theorem LitOK.self {F : Lambda.Factory CoreLParams} (e : Expression.Expr) (pol : Bool) :
     LitOK F M σ e pol e (boolLit pol) := by
-  refine ⟨fun ho => ⟨ho, .const⟩, fun Q hq => ⟨hq, boolConst_fvIn⟩, fun _ Δ h => ⟨?_, ?_⟩,
+  refine ⟨fun ho => ⟨ho, (.const rfl)⟩, fun Q hq => ⟨hq, boolConst_fvIn⟩, fun _ Δ h => ⟨?_, ?_⟩,
     fun _ Δ h => ⟨_, h⟩⟩
   · intro τ ht
     obtain rfl := HasTypeA_unique ht h

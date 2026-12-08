@@ -124,6 +124,36 @@ theorem forIn_except_inv {α β ε : Type} (P : List α → β → Prop)
           (fun a' b b' hm => hd a' b b' (List.mem_cons_of_mem _ hm)) h
         simpa using this
 
+/-- An invariant of a `for` loop in `Except` over `L` whose body never stops early, when the
+    step knows its position in `L`: `I pre b` holds of the state `b` after the prefix `pre`. -/
+theorem forIn_except_inv_pos {α β ε : Type} {L : List α} (f : α → β → Except ε (ForInStep β))
+    (I : List α → β → Prop)
+    (hy : ∀ pre a rest b b', pre ++ a :: rest = L → I pre b → f a b = .ok (.yield b') →
+      I (pre ++ [a]) b')
+    (hd : ∀ a b b', f a b ≠ .ok (.done b')) :
+    ∀ (pre l : List α) (b r : β), pre ++ l = L → I pre b → forIn l b f = .ok r → I L r
+  | pre, [], b, r, hL, hI, h => by
+    simp only [List.append_nil] at hL
+    cases h
+    exact hL ▸ hI
+  | pre, a :: l, b, r, hL, hI, h => by
+    rw [List.forIn_cons] at h
+    rcases hf : f a b with e | ⟨b'⟩ | ⟨b'⟩ <;> rw [hf] at h
+    · cases h
+    · exact absurd hf (hd a b b')
+    · exact forIn_except_inv_pos f I hy hd (pre ++ [a]) l b' r (by simpa using hL)
+        (hy pre a l b b' hL hI hf) h
+
+/-- A `for` loop whose body always continues with `g`'s next state is the left fold of `g`, in
+    any lawful monad. -/
+theorem List.forIn_eq_foldl_of_yield {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type}
+    (l : List α) (f : α → β → m (ForInStep β)) (g : β → α → β)
+    (h : ∀ a b, f a b = pure (.yield (g b a))) (init : β) :
+    forIn l init f = pure (l.foldl g init) := by
+  have hf : f = fun a b => pure (.yield (g b a)) := funext fun a => funext fun b => h a b
+  subst hf
+  exact List.forIn_pure_yield_eq_foldl (fun a b => g b a) init
+
 /-- If a `for` loop whose body never returns `done` succeeds, the body yields on every
     element. -/
 theorem List.forIn_yield_ok_mem {α ε} (l : List α)
@@ -158,6 +188,73 @@ theorem List.forIn_ok_of_yield {α ε : Type} (l : List α) (b : α → Except �
   | cons a as ih =>
     rw [List.forIn_cons, h a List.mem_cons_self]
     exact ih fun x hx => h x (List.mem_cons_of_mem a hx)
+
+/-- One step of a successful `for` loop over a nonempty list: the body succeeds on the head, and
+    either stops there or the loop over the tail succeeds from the new state. -/
+theorem List.forIn_cons_ok_inv {α σ ε} {a : α} {as : List α} {init res : σ}
+    {f : α → σ → Except ε (ForInStep σ)}
+    (h : forIn (a :: as) init f = .ok res) :
+    ∃ r, f a init = .ok r ∧
+      ((∃ b, r = .done b ∧ res = b) ∨ (∃ b, r = .yield b ∧ forIn as b f = .ok res)) := by
+  rw [List.forIn_cons, Except.bind_is_ok] at h
+  obtain ⟨r, hr, h⟩ := h
+  refine ⟨r, hr, ?_⟩
+  cases r with
+  | done b => exact Or.inl ⟨b, rfl, (Except.ok.inj h).symm⟩
+  | yield b => exact Or.inr ⟨b, rfl, h⟩
+
+/-- Every state of a successful loop whose every step on an element of the list, from a state
+    satisfying an invariant, yields a state satisfying it satisfies the invariant, when the
+    initial state does. -/
+theorem List.forIn_yield_inv {α σ ε : Type} (I : σ → Prop)
+    (f : α → σ → Except ε (ForInStep σ)) :
+    ∀ (xs : List α), (∀ a ∈ xs, ∀ s r, I s → f a s = .ok r → ∃ s', r = .yield s' ∧ I s') →
+      ∀ (init res : σ), I init → forIn xs init f = .ok res → I res := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro _ init res hI h
+    rw [List.forIn_nil] at h
+    cases h
+    exact hI
+  | cons a as ih =>
+    intro hf init res hI h
+    obtain ⟨r, hr, hcase⟩ := List.forIn_cons_ok_inv h
+    obtain ⟨s', rfl, hI'⟩ := hf a List.mem_cons_self init r hI hr
+    rcases hcase with ⟨b, hb, -⟩ | ⟨b, hb, hrest⟩
+    · cases hb
+    · cases hb
+      exact ih (fun x hx => hf x (List.mem_cons_of_mem _ hx)) _ res hI' hrest
+
+/-- A successful loop whose body maps one element to a result and prepends it to the second
+    component of the state ends with that component extended by results related by `Q` to the
+    elements, in reverse order, when each step on an element of the list preserves an invariant
+    `I` of the first component that holds initially. The final first component satisfies `I`. -/
+theorem List.forIn_collect_spec {σ ε α β} (I : σ → Prop) (Q : α → β → Prop)
+    (f : α → σ × List β → Except ε (ForInStep (σ × List β))) :
+    ∀ (xs : List α), (∀ x ∈ xs, ∀ s r, I s.1 → f x s = .ok r →
+      ∃ y s', r = .yield (s', y :: s.2) ∧ I s' ∧ Q x y) →
+    ∀ (init res : σ × List β), I init.1 → forIn xs init f = .ok res →
+      I res.1 ∧ ∃ ys, res.2 = ys.reverse ++ init.2 ∧ List.Rel₂ Q xs ys := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro _ init res hI h
+    rw [List.forIn_nil] at h
+    cases h
+    exact ⟨hI, [], rfl, List.Rel₂.nil⟩
+  | cons a as ih =>
+    intro hf init res hI h
+    obtain ⟨r, hr, hcase⟩ := List.forIn_cons_ok_inv h
+    obtain ⟨y, s', rfl, hI', hQ⟩ := hf a List.mem_cons_self init r hI hr
+    rcases hcase with ⟨b, hb, -⟩ | ⟨b, hb, hrest⟩
+    · cases hb
+    · cases hb
+      obtain ⟨hIres, ys, hys, hrel⟩ :=
+        ih (fun x hx => hf x (List.mem_cons_of_mem _ hx)) _ res hI' hrest
+      refine ⟨hIres, y :: ys, ?_, List.Rel₂.cons hQ hrel⟩
+      rw [hys, List.reverse_cons, List.append_assoc]
+      rfl
 
 /-- A successful `mapM` relates each input, in order, to the output `f` returns for it. -/
 theorem mapM_except_rel₂ {α β ε : Type _} (f : α → Except ε β) :

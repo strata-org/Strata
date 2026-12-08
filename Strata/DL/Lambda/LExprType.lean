@@ -7,6 +7,7 @@ module
 
 public import Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.Factory
+public import Strata.DL.Lambda.LConstData
 public import Strata.DL.Lambda.LTyMatch
 import Strata.Util.ListMapProps
 
@@ -256,6 +257,7 @@ the function's `typeArgs` and treats every other type variable as fixed, while
 -/
 @[expose]
 def LExpr.opsConsistent {T : LExprParams} (F : Factory T) : LExpr T.mono → Bool
+  | .const _ c => c.ctorsIn F
   | .op _ name ty =>
     match F[name.name]?, ty with
     | none, _ => true

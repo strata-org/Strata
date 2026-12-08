@@ -311,25 +311,69 @@ def sourceProcOf (md : Imperative.MetaData Expression) : Option String :=
 def programNames (program : Program) : List String :=
   program.decls.flatMap fun d => (d.names ++ d.funcNames).map (·.name)
 
+/-- The checks, for a body of either kind, on the names `declNames` that the check against
+    the contract declares at the entry (the parameters and the `old` snapshots of the in-out
+    parameters): they are distinct, and the contract `spec` reads only them. The body's own
+    scoping says nothing of what the contract reads. A procedure that `Core.typeCheck` accepts
+    passes both: `typeCheckCore` rejects duplicate input or output names and a parameter named
+    `old …` (`checkParamNames`), and checks each precondition over the inputs and each
+    postcondition over the parameters and snapshots. A failure is therefore an internal
+    error. -/
+def checkEntryScope (name : String) (spec : Procedure.Spec) (declNames : List Expression.Ident) :
+    Except String Unit := do
+  if !decide declNames.Nodup then
+    throw s!"internal error: procedure '{name}' declares a parameter or `old` snapshot name \
+             twice"
+  if let some x := ((requiresAssumes spec ++ ensuresCmds spec).flatMap
+      (HasVarsImp.readVars (P := Core.Expression))).find? (!declNames.contains ·) then
+    throw s!"internal error: procedure '{name}' has a contract reading '{x.name}', which is \
+             not a parameter or an `old` snapshot"
+
 /-- Lower one procedure to a passification CFG and generate its obligations in
-    the chosen calculus; an abstract procedure has none. Fails if the body still
-    contains a call, a structured loop or a cycle, or fails a shape check. The pipeline removes loops first;
-    the check here guards a direct caller. The names the obligations introduce
+    the chosen calculus; an abstract procedure has none. Fails, with an error a type-checked
+    program can reach, if a parameter name of a structured body starts with the lowering's
+    reserved prefix `s2uPrefix` (`$__s2u_`). Fails, with an internal error that no
+    type-checked program reaches after call elimination, if a parameter or snapshot name is
+    declared twice or the contract reads another variable (`checkEntryScope`), or if a
+    structured body contains a call. Also fails if a structured body contains a structured
+    loop (loop elimination removes them first), if a CFG body reads a local where no
+    declaration of it dominates or declares one twice on a path (the CFG type checker rejects
+    such a body), on a cycle, or on a failed shape check. The names the obligations introduce
     avoid `avoid` (`programNames`) and the procedure's variables
     (`PassiveVCGen.Naming.avoiding`). -/
 def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
     (proc : Procedure) (avoid : List String := []) :
     Except String (PassiveVCGen.DefVC Core.Expression) := do
   let name := proc.header.name.name
-  let params := (proc.header.inputs.keys ++ proc.header.outputs.keys).map (·.name)
+  -- The check against the contract declares, at the entry, the parameters and the snapshots
+  -- `old g` of the in-out parameters, which a postcondition reads.
+  let entryDecls := headerTypeDecls proc.header ++ oldSnapshotDecls proc.header
+  let declNames := entryDecls.flatMap (HasVarsImp.definedVars (P := Core.Expression) · false)
+  -- A renamed local takes no name the entry declares.
+  let entryNames := declNames.map (·.name)
   let detCfg ← match proc.body with
     | .abstract => return { defs := [], obligations := [] }
     | .structured ss _ =>
+      -- The lowering names the variables it generates under `s2uPrefix` and checks that the
+      -- body's declarations avoid it (`shapeError?`); the parameters, which the check against
+      -- the contract declares next to them, must avoid it too.
+      if let some x := entryNames.find?
+          (·.startsWith Imperative.StructuredToUnstructured.s2uPrefix) then
+        throw s!"procedure '{name}' has a parameter '{x}' whose name starts with \
+                 `{Imperative.StructuredToUnstructured.s2uPrefix}`, which `--vcgen usp` and \
+                 `--vcgen uwp` reserve for the names they generate; rename the parameter"
+      checkEntryScope name proc.spec declNames
+      -- A call is rejected by `convert`, but the lowering drops what follows an `exit`, so a
+      -- call there would pass unseen; call elimination removes every call before this phase.
+      if !Statements.noCalls ss then
+        throw s!"internal error: procedure '{name}' has a procedure call, which call \
+                 elimination removes before this phase"
       if !Imperative.Block.noLoops ss then
         throw s!"procedure '{name}' has a structured loop, which loop elimination \
                  (`insertLoopInvariantAsserts` and `loopElim`) removes before this phase"
-      lowerStructured name params ss
+      lowerStructured name entryNames ss
     | .cfg cfg _     => do
+      checkEntryScope name proc.spec declNames
       -- Passification relies on the CFG body's scoping (`declaredBeforeUse` below):
       -- every read of a local is dominated by its declaration, and no path declares
       -- a local twice. The CFG type checker establishes this; checked here too, so
@@ -344,8 +388,7 @@ def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
                  dominates, or declared twice on one path (the CFG type checker \
                  rejects such a body)"
       pure cfg
-  let reqs := headerTypeDecls proc.header ++ oldSnapshotDecls proc.header ++
-    requiresAssumes proc.spec
+  let reqs := entryDecls ++ requiresAssumes proc.spec
   let bracketed := bracketCfgSpec detCfg reqs (ensuresCmds proc.spec)
   checkInitTypes name bracketed
   let inProc := fun (e : String) => s!"procedure '{name}': {e}"

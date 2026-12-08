@@ -7,6 +7,7 @@ module
 
 public import Strata.DL.Lambda.Denote.LExprAnnotated
 public import Strata.DL.Lambda.Factory
+public import Strata.DL.Lambda.LExprCtorsInProps
 meta import Init.Grind.Cases
 import Std.Tactic.BVDecide.Normalize.BitVec
 import Std.Tactic.BVDecide.Normalize.Prop
@@ -1244,11 +1245,12 @@ public noncomputable def denoteArgs
 /-- An `opInterp` is consistent with an `LFunc` whose definition is given by
 a `concreteEval` function: whenever `ceval md opTy argExprs = some resultExpr`,
 where `opTy` is the function's type instantiated by a type substitution
-`tySubst` (`LFunc.instTy`), and all expressions are well-typed at the instantiated types, the
-denotation of the result equals the interpretation of the op applied to the
-denotations of the arguments. -/
+`tySubst` (`LFunc.instTy`), every datatype value in the constants of the arguments and of the
+result names a constructor of the factory `F` (`LExpr.CtorsIn`), and all expressions are
+well-typed at the instantiated types, the denotation of the result equals the interpretation of
+the op applied to the denotations of the arguments. -/
 public def LFunc.InterpConsistentEval [DecidableEq T.IDMeta]
-    (f : LFunc T) (ceval : ConcreteEval T) : Prop :=
+    (F : @Factory T) (f : LFunc T) (ceval : ConcreteEval T) : Prop :=
   ∀ (vt : TyVarVal)
     (fvarVal : FreeVarVal T tcInterp)
     (md : T.Metadata)
@@ -1258,6 +1260,7 @@ public def LFunc.InterpConsistentEval [DecidableEq T.IDMeta]
   let instInputTys := (List.map Prod.snd f.inputs).map (LMonoTy.subst tySubst)
   let instOutputTy := LMonoTy.subst tySubst f.output
   ceval md (some (f.instTy tySubst)) argExprs = some resultExpr →
+  (∀ a ∈ argExprs, a.CtorsIn F) → resultExpr.CtorsIn F →
   let inputSorts := instInputTys.map (LMonoTy.substTyVars vt)
   let outputSort := LMonoTy.substTyVars vt instOutputTy
   let fullSort := LSort.mkArrow outputSort inputSorts
@@ -1277,12 +1280,12 @@ variable (opInterp : OpInterp tcInterp)
 
 /-- A factory is consistent with an `opInterp` when every function with a body
 is `InterpConsistentBody` and every function with a `concreteEval` is
-`InterpConsistentEval`. -/
+`InterpConsistentEval` on the expressions whose datatype values are constructors of `F`. -/
 public def Factory.InterpConsistent [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   (∀ (f : String), (hf : f ∈ F) → ∀ body, (F[f]).body = some body →
     LFunc.InterpConsistentBody tcInterp opInterp (F[f]) body) ∧
   (∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
-    LFunc.InterpConsistentEval tcInterp opInterp (F[f]) ceval)
+    LFunc.InterpConsistentEval tcInterp opInterp F (F[f]) ceval)
 
 /-- An interpretation satisfies the axioms of a factory when every well-typed
 axiom of every function denotes `true` for every type-variable valuation and

@@ -1177,6 +1177,96 @@ theorem TypeFactory.genFactory_constrsNotBool [BEq T.Identifier] {t : @TypeFacto
         exact ih F1 (hF0.addFactory_genBlockFactory (hn b (by simp)) hG hF1)
           (fun b' hb' => hn b' (by simp [hb'])) h
 
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+
+/-- Matching a substituted expression against a name gives the substituted arguments. -/
+theorem LExpr.matchOp_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : OpaqueTypeSubst)
+    (e : LExpr T.mono) (o : T.Identifier) :
+    LExpr.matchOp (e.substOpaque σ) o =
+      (LExpr.matchOp e o).map (List.map (LExpr.substOpaque σ)) := by
+  simp only [LExpr.matchOp, getLFuncCall_substOpaque]
+  rcases getLFuncCall e with ⟨op, args⟩
+  cases op <;> simp only [LExpr.substOpaque] <;> try rfl
+  split <;> rfl
+
+/-- Constructor recognition commutes with substituting sorts for opaque types: a substituted
+    value is built by the same constructor, at the same position, from the substituted
+    arguments. -/
+theorem datatypeGetConstr_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : OpaqueTypeSubst)
+    (d : LDatatype T.IDMeta) (x : LExpr T.mono) :
+    datatypeGetConstr (T := T) d (x.substOpaque σ) =
+      (datatypeGetConstr (T := T) d x).map
+        (fun p => (p.1, p.2.1, p.2.2.map (LExpr.substOpaque σ))) := by
+  simp only [datatypeGetConstr]
+  generalize List.zip _ _ = l
+  induction l with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨c, i⟩ := p
+    simp only [List.foldr_cons, LExpr.matchOp_substOpaque] at ih ⊢
+    cases LExpr.matchOp x c.name <;> simp [ih]
+
+end
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+
+/-- Matching a renamed expression against a name gives the renamed arguments. -/
+theorem LExpr.matchOp_relabelFvars [BEq T.Identifier] (e : LExpr T.mono) (o : T.Identifier) :
+    LExpr.matchOp (e.relabelFvars ρ) o =
+      (LExpr.matchOp e o).map (List.map (LExpr.relabelFvars ρ)) := by
+  simp only [LExpr.matchOp, getLFuncCall_relabelFvars]
+  rcases getLFuncCall e with ⟨op, args⟩
+  cases op <;> simp only [LExpr.relabelFvars] <;> try rfl
+  split <;> rfl
+
+/-- Constructor recognition commutes with renaming free variables. -/
+theorem datatypeGetConstr_relabelFvars [BEq T.Identifier] (d : LDatatype T.IDMeta)
+    (x : LExpr T.mono) :
+    datatypeGetConstr (T := T) d (x.relabelFvars ρ) =
+      (datatypeGetConstr (T := T) d x).map
+        (fun p => (p.1, p.2.1, p.2.2.map (LExpr.relabelFvars ρ))) := by
+  simp only [datatypeGetConstr]
+  generalize List.zip _ _ = l
+  induction l with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨c, i⟩ := p
+    simp only [List.foldr_cons, LExpr.matchOp_relabelFvars] at ih ⊢
+    cases LExpr.matchOp x c.name <;> simp [ih]
+
+end
+
+mutual
+/-- `LMonoTy.allTyNames p t` checks `p` on the type constructor names `getTypeRefs t` lists. -/
+theorem LMonoTy.allTyNames_eq_all_getTypeRefs (p : String → Bool) :
+    ∀ t : LMonoTy, t.allTyNames p = (getTypeRefs t).all p
+  | .ftvar _ => by simp [LMonoTy.allTyNames, getTypeRefs]
+  | .bitvec _ => by simp [LMonoTy.allTyNames, getTypeRefs]
+  | .tcons n args => by
+    simp only [LMonoTy.allTyNames, getTypeRefs, List.all_cons,
+      LMonoTy.allTyNames_map_eq_all_getTypeRefs p args]
+
+/-- `LMonoTy.allTyNames_eq_all_getTypeRefs` for a list of types. -/
+theorem LMonoTy.allTyNames_map_eq_all_getTypeRefs (p : String → Bool) :
+    ∀ ts : List LMonoTy, LMonoTy.allTyNames.map p ts = (ts.flatMap getTypeRefs).all p
+  | [] => by simp [LMonoTy.allTyNames.map]
+  | t :: ts => by
+    simp only [LMonoTy.allTyNames.map, List.flatMap_cons, List.all_append,
+      LMonoTy.allTyNames_eq_all_getTypeRefs p t, LMonoTy.allTyNames_map_eq_all_getTypeRefs p ts]
+end
+
+/-- `LMonoTy.allTyNames` is the type checker's `mtyAllTyConsNames`. -/
+theorem LMonoTy.allTyNames_eq_mtyAllTyConsNames (p : String → Bool) (t : LMonoTy) :
+    t.allTyNames p = mtyAllTyConsNames p t :=
+  LMonoTy.allTyNames_eq_all_getTypeRefs p t
+
 end -- public section
 
 end Lambda

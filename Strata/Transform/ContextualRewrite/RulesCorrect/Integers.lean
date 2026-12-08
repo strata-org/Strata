@@ -194,7 +194,7 @@ theorem offsetCmpRule_sound (F : Lambda.Factory CoreLParams) :
       revert hbeq; cases ba.beqIgnoringMetadata bb <;> simp
     refine RuleStep.of_eq (fun he => ?_) (by simp [LExpr.freeVars]) (fun he Δ τ h' => ?_)
     · obtain ⟨⟨hop, -⟩, -⟩ := he.app_inv.imp_left OpsConsistentR.app_inv
-      exact .app (.app hop .const) .const
+      exact .app (.app hop (.const rfl)) (.const rfl)
     · obtain ⟨⟨_, hao⟩, hbo⟩ := he.app_inv.imp_left OpsConsistentR.app_inv
       obtain ⟨rfl, hsig, ha, hb⟩ := int_bin_ty hm hk he h'
       have hτ : τ = .bool := by
@@ -268,7 +268,7 @@ theorem emptyRangeRule_sound (F : Lambda.Factory CoreLParams) :
         fun he Δ τ h' => ?_, fun he Δ τ h' hr fv vt bv hhyp => ?_⟩
       · simp only [List.mem_singleton]; rintro _ rfl
         obtain ⟨⟨hop1, -⟩, -⟩ := (hparts he).1.app_inv.imp_left OpsConsistentR.app_inv
-        exact .app (.app hop1 .const) .const
+        exact .app (.app hop1 (.const rfl)) (.const rfl)
       · obtain ⟨rfl, rfl, -⟩ := parts Δ τ he h' _ _ hk1 hk2
         refine ⟨ty_boolLit, ?_⟩
         simp only [List.mem_singleton]; rintro _ rfl
@@ -294,7 +294,7 @@ theorem emptyRangeRule_sound (F : Lambda.Factory CoreLParams) :
         fun he Δ τ h' => ?_, fun he Δ τ h' hr fv vt bv hhyp => ?_⟩
       · simp only [List.mem_singleton]; rintro _ rfl
         obtain ⟨⟨hop1, -⟩, -⟩ := (hparts he).1.app_inv.imp_left OpsConsistentR.app_inv
-        exact mkNot_ops hB (.app (.app hop1 .const) .const)
+        exact mkNot_ops hB (.app (.app hop1 (.const rfl)) (.const rfl))
       · simp only [List.mem_singleton]; rintro _ rfl
         simp [mkNot_fv, LExpr.freeVars]
       · obtain ⟨rfl, rfl, -⟩ := parts Δ τ he h' _ _ hk1 hk2
@@ -395,36 +395,48 @@ theorem IntEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     funext (x : Int) (y : Int)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y]) (res := .intConst valueLoc (x + y))
-      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y]) (res := .intConst valueLoc (x - y))
-      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x < y)))
-      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x ≤ y)))
-      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x > y)))
-      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
     exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x ≥ y)))
-      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)).symm
+      rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
+      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)).symm
 
 end -- public section
 

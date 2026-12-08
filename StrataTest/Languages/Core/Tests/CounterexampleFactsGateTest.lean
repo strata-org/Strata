@@ -23,10 +23,8 @@ declared later does not count, even one that makes the whole program inconsisten
 - **Axioms and `distinct` facts** (`liftConfirmsOf`): the replay reads none of them, so a failure
   whose query contains one confirms only when the model satisfies the whole extracted
   obligation, or when the fact recheck (`VCResult.factRecheck`) finds a model of the facts the
-  query contains with the replayed values fixed. A fact marked `generatedFact` (fixed text
-  independent of the user's program, such as a front end's prelude:
-  `Program.markGeneratedFacts`) counts like any other: no caller is trusted. The Core parser
-  refuses the mark as an annotation.
+  query contains with the replayed values fixed. A front end's prelude's facts count like any
+  other: no caller is trusted.
 
 Every run below is under `--cel-mode gating`, z3, with `--vcgen symbolic` and `--vcgen wp`. -/
 
@@ -39,7 +37,7 @@ private def gatedProgram (p : Core.Program)
     (opts : Core.VerifyOptions := Core.VerifyOptions.quiet) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     match ← (Strata.Core.verifyProgram p
-        (options := { opts with vcgen := v, celMode := some .gating })).toBaseIO with
+        (options := { opts with vcgen := v, celMode := .gating })).toBaseIO with
     | .ok rs =>
       IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
         s!"{r.obligation.label} {r.formatOutcome}"}"
@@ -487,26 +485,16 @@ Core.VCGenMode.wp: [t ❌ fail]
 #guard_msgs in
 #eval gated groundAxiom
 
--- `userAxiom` with its axiom marked `generatedFact`, as a prelude's would be: the gate counts it
--- like a user fact, so the lift does not confirm `t`, and the fact recheck, with the axiom kept,
--- confirms it, as for `userAxiom`.
-/--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
--/
-#guard_msgs in
-#eval gatedProgram (coreOf userAxiom).markGeneratedFacts
-
 /-- The Core parser refuses the marks only Strata sets. -/
 private def annotatedAxiom :=
 #strata
 program Core;
 function g(x : int) : int;
-@[generatedFact] axiom [gz]: forall x : int :: g(x) == 0;
+@[terminationObligation] axiom [gz]: forall x : int :: g(x) == 0;
 procedure P(y : int) { assert [t]: int.gt(y, 0); };
 #end
 
-/-- info: "annotation `generatedFact` is reserved: only Strata sets it" -/
+/-- info: "annotation `terminationObligation` is reserved: only Strata sets it" -/
 #guard_msgs in
 #eval match Strata.strataProgramToCore annotatedAxiom with
   | .ok _ => "accepted"

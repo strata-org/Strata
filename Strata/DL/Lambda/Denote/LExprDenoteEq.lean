@@ -81,7 +81,7 @@ theorem denoteConst_injective
   rw [heq] at hv1
   have hs : (c2.ty.substTyVars vt).hasMap = false := by
     rw [LConst.ty_of_wt h2.1.1, LSort.toMonoTy_substTyVars]; exact h2.1.2
-  exact constVal_injective c1 c2 hs h1.2 hv1
+  exact constVal_injective c1 c2 (LConst.hasMapLit_eq_false_of_constVal c1 hs h1.2 hv1) h1.2 hv1
     (constVal_denoteConst (tcInterp := tcInterp) (opInterp := opInterp) vt h2.1.1)
 
 /-! ## `eqlCombine` helpers -/

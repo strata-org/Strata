@@ -12,12 +12,12 @@ public import Strata.Languages.Core.Logic.SeparationUsingMapHeapPreludeProps
 public import Strata.Languages.Core.Logic.ContractToSeparationTriple
 public import Strata.Languages.Core.ProgramProps
 public import Strata.DL.Lambda.Denote.LExprDenoteCompute
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.FactoryProps
 
 /-! # Shared formulas of the separation-logic tests
@@ -2606,7 +2606,8 @@ theorem val_some {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLPara
     (Lambda.Factory.getElem?_name hlk) valS heval f.tyVarVal FV
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
   have hs := Lambda.denote_eq_of_Denotes (tcInterp := f.model.tcInterp)
     (opInterp := f.model.opInterp) (fvarVal := FV) (vt := f.tyVarVal) (bvarVal := .nil)
     (e := someE (wE cellNTy)) (τ := ocTy) (h := Lambda.LExpr.typeCheck_to_HasTypeA rfl)
@@ -2631,7 +2632,8 @@ theorem cdata_data {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLPa
     (Lambda.Factory.getElem?_name hlk) cdataS heval f.tyVarVal FV
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
   have hs := Lambda.denote_eq_of_Denotes (tcInterp := f.model.tcInterp)
     (opInterp := f.model.opInterp) (fvarVal := FV) (vt := f.tyVarVal) (bvarVal := .nil)
     (e := dataCE (wE nodeTy)) (τ := cellNTy) (h := Lambda.LExpr.typeCheck_to_HasTypeA rfl)
@@ -2676,7 +2678,8 @@ theorem data_mkNode {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLP
     (Lambda.Factory.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwFv f z w)
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
   have hz : zwFv f z w ⟨"z", ()⟩ (dataTy.substTyVars f.tyVarVal) = z :=
     Lambda.IdentInterp.withArgs_cons_self (T := Core.CoreLParams) _ _ _ _ _ _
   exact (congrArg (dataL f) (denote_mkNode z w _).symm).trans (k2.symm.trans hz)
@@ -2695,7 +2698,8 @@ theorem next_mkNode {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLP
     (Lambda.Factory.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwFv f z w)
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
   have hw : zwFv f z w ⟨"w", ()⟩ (Lambda.LMonoTy.int.substTyVars f.tyVarVal) = w :=
     (Lambda.IdentInterp.withArgs_cons_of_ne (T := Core.CoreLParams) _ _ _ _ _
       (by simp)).trans (Lambda.IdentInterp.withArgs_cons_self (T := Core.CoreLParams) _ _ _ _ _ _)
@@ -2782,7 +2786,8 @@ private theorem field_mkNode3 {f : Core.Expression.Factory} {n : String}
     (Lambda.Factory.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwuFv f z w u)
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
   exact (congrArg (fieldL n f) (denote_mkNode3 z w u _).symm).trans k2.symm
 
 /-- **The first field of `MkNode(z, w, u)` is `z`** in every model of a factory whose field `n`

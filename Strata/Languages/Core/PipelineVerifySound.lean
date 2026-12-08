@@ -117,6 +117,23 @@ theorem LiftPremises.of_obligation {p : Program} {phases : List PipelinePhase} {
   exact ⟨hrun, hWF, hCB, ⟨verdict, _, hp⟩, ⟨arr, ha, hl ▸ hm, hl ▸ .refl _⟩, hl ▸ hmb,
     hl ▸ hsc⟩
 
+/-- **The lift's outcome is `composeRuntimeBackLinks`'.**  The outcome of
+    `composeRuntimeBackLinksNoLink`, which `VCResult.liftCounterexample` reads, is the outcome
+    `composeRuntimeBackLinks` gives: both fold `composeRuntimeBackLinks.step`, and the first carries
+    the phase alongside. -/
+private theorem composeRuntimeBackLinksNoLink_fst (target : Target)
+    (π : String → Option Procedure) (links : List RuntimeBackLink)
+    (initial : BackLinkOutcome Expression Command) (procName : Option String) :
+    (composeRuntimeBackLinksNoLink target π links initial procName).1 =
+      composeRuntimeBackLinks target π links initial procName := by
+  unfold composeRuntimeBackLinksNoLink composeRuntimeBackLinks
+  change (List.foldl (α := (_ × Target × _) × Option String) _ _ _).1.1 =
+    (List.foldl _ (((initial, target, procName), (none : Option String)).1) _).1
+  generalize ((initial, target, procName), (none : Option String)) = A
+  induction links.reverse generalizing A with
+  | nil => rfl
+  | cons _ _ ih => obtain ⟨_, _⟩ := A; exact ih _
+
 /-- **End-to-end soundness from per-level validity for the lifted target.**  As
     `verify_counterexample_sound`, with every level of the run valid for the target it lifts
     (`LevelsOKT`) in place of validity for every target (`LevelsOK`, which implies it:
@@ -148,7 +165,7 @@ theorem verify_counterexample_sound_levelsT
       (cexValuationValid_of_lift ..) (fun _ _ => hmb) (fun _ e o _ => hsc e o)
   refine ⟨runTransformsWithBackLinks_records _ _ _ _ _ _ _ _ _ _ hrun, n, hn, fun huniq =>
     ⟨(hvalid huniq).1, fun hcf hlevels o ho => ?_⟩⟩
-  simp only [VCResult.liftCounterexample, hpend, composeRuntimeBackLinksLogged_outcome] at ho
+  simp only [VCResult.liftCounterexample, hpend, composeRuntimeBackLinksNoLink_fst] at ho
   split at ho <;> cases ho
   · exact validOutcomeT_empty ..
   · rw [hn]

@@ -19,6 +19,10 @@ import Strata.DL.Lambda.TypeFactoryProps
 import Strata.DL.Lambda.FactoryProps
 import Strata.DL.Lambda.OperationalSemanticsProps
 import Strata.DL.Lambda.Denote.LExprAnnotated
+import all Strata.DL.Lambda.Denote.LExprDenoteSubst
+import Strata.DL.Lambda.Denote.Assumptions
+import all Strata.DL.Lambda.LExprWFProps
+import Strata.Util.ListMapProps
 import Strata.Util.ListUtilsProps
 
 /-! # The generated eliminator at a constructor
@@ -790,6 +794,241 @@ section Interp
 
 variable {T : LExprParams}
 
+/-- A property closed under application and abstraction and holding of operators and bound
+    variables holds of the result of the eliminator's evaluator at a constructor: the case `f`
+    applied to the constructor's arguments `ys` and to the recursive calls (`elimRecCall`), when
+    it holds of `ys` and of the case functions `cases`. -/
+private theorem elimResult_closed [Inhabited T.IDMeta] (P : LExpr T.mono → Prop)
+    (happ : ∀ m a b, P a → P b → P (.app m a b)) (habs : ∀ m n t b, P b → P (.abs m n t b))
+    (hop : ∀ m n t, P (.op m n t)) (hbv : ∀ m i, P (.bvar m i))
+    {block : MutualDatatype T.IDMeta} {ys cases : List (LExpr T.mono)} {L : List LMonoTy}
+    {S : Option Subst} {m : T.Metadata} {f : LExpr T.mono} {g : Nat}
+    (hys : ∀ y ∈ ys, P y) (hcases : ∀ a ∈ cases, P a) (hf : cases[g]? = some f) :
+    P (f.mkApp m (ys ++ ((ys.zip L).filter (fun p => isRecTy block p.2)).filterMap
+      (fun (r, rty) => elimRecCall block r rty cases S m))) := by
+  refine LExpr.mkApp_closed P happ m (hcases f (List.mem_of_getElem? hf)) fun a ha => ?_
+  rcases List.mem_append.1 ha with ha | ha
+  · exact hys a ha
+  obtain ⟨⟨r, rty⟩, hmem, hrec⟩ := List.mem_filterMap.1 ha
+  have hr := hys r (List.of_mem_zip (List.mem_filter.1 hmem).1).1
+  obtain ⟨d, -, rfl⟩ := Option.map_eq_some_iff.1 hrec
+  have hbv' : ∀ n, ∀ b ∈ getBVars (T := T) m n, P b := fun n b hb => by
+    obtain ⟨_, -, rfl⟩ := List.mem_map.1 hb
+    exact hbv _ _
+  split
+  · exact LExpr.mkApp_closed P happ m (hop _ _ _) (List.forall_mem_cons.2 ⟨hr, hcases⟩)
+  · exact LExpr.absMulti_closed P habs m _ (LExpr.mkApp_closed P happ m (hop _ _ _)
+      (List.forall_mem_cons.2 ⟨LExpr.mkApp_closed P happ m hr (hbv' _), hcases⟩))
+
+/-- Free-variable substitution (`LExpr.substFvars`) distributes over the result of the
+    eliminator's evaluator at a constructor. -/
+private theorem substFvars_elimResult [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
+    (B : Map T.Identifier (LExpr T.mono)) {block : MutualDatatype T.IDMeta}
+    {ys cases : List (LExpr T.mono)} {L : List LMonoTy} {S : Option Subst} {m : T.Metadata}
+    {f : LExpr T.mono} :
+    (f.mkApp m (ys ++ ((ys.zip L).filter (fun p => isRecTy block p.2)).filterMap
+      (fun (r, rty) => elimRecCall block r rty cases S m))).substFvars B =
+    (f.substFvars B).mkApp m (ys.map (·.substFvars B) ++
+      (((ys.map (·.substFvars B)).zip L).filter (fun p => isRecTy block p.2)).filterMap
+        (fun (r, rty) => elimRecCall block r rty (cases.map (·.substFvars B)) S m)) := by
+  have habs : ∀ (tys : List LMonoTy) (b : LExpr T.mono),
+      (LExpr.absMulti m tys b).substFvars B = LExpr.absMulti m tys (b.substFvars B) := by
+    intro tys b
+    induction tys with
+    | nil => rfl
+    | cons t tys ih => exact (LExpr.substFvars_abs _ _ _ _ B).trans (congrArg _ ih)
+  rw [LExpr.substFvars_mkApp, List.map_append, List.map_filterMap, List.zip_map_left,
+    List.filter_map, List.filterMap_map]
+  simp only [Function.comp_def, Prod.map, id]
+  congr 2; congr 1
+  funext ⟨r, rty⟩
+  simp only [elimRecCall, Option.map_map]
+  congr 1; funext d
+  cases h : recTyStructure d rty <;>
+    simp [h, LExpr.substFvars_mkApp, habs, getBVars, Function.comp_def]
+
+/-- The name of the `i`-th free variable standing for an argument. -/
+@[expose] def argName {IDMeta : Type} [Inhabited IDMeta] (i : Nat) : Identifier IDMeta :=
+  ⟨String.ofList (List.replicate (i + 1) 'x'), default⟩
+
+/-- `argName` is injective. -/
+theorem argName_inj {IDMeta : Type} [Inhabited IDMeta] {i j : Nat}
+    (h : (argName i : Identifier IDMeta) = argName j) : i = j := by
+  simp only [argName, Identifier.mk.injEq, and_true] at h
+  have := congrArg List.length (String.ofList_injective h)
+  simpa using this
+
+/-- The bindings of the names `argName k, argName (k + 1), …` to `as`. -/
+private def argBinds [Inhabited T.IDMeta] {α : Type} : Nat → List α →
+    List (Identifier T.IDMeta × α)
+  | _, [] => []
+  | k, a :: as => (argName k, a) :: argBinds (k + 1) as
+
+/-- The values `argBinds` binds are the given values. -/
+private theorem argBinds_map_snd [Inhabited T.IDMeta] {α : Type} :
+    ∀ (k : Nat) (as : List α), (argBinds (T := T) k as).map Prod.snd = as
+  | _, [] => rfl
+  | k, _ :: as => congrArg _ (argBinds_map_snd (k + 1) as)
+
+/-- The names `argBinds` binds depend only on the number of values. -/
+private theorem argBinds_map_fst [Inhabited T.IDMeta] {α β : Type} :
+    ∀ (k : Nat) (as : List α) (bs : List β), as.length = bs.length →
+      (argBinds (T := T) k as).map Prod.fst = (argBinds (T := T) k bs).map Prod.fst
+  | _, [], [], _ => rfl
+  | k, _ :: as, _ :: bs, h => congrArg _ (argBinds_map_fst (k + 1) as bs (by simpa using h))
+  | _, [], _ :: _, h | _, _ :: _, [], h => by simp at h
+
+/-- Pairing the names of `argBinds k as` with `bs` of the same length binds them to `bs`. -/
+private theorem argBinds_zip [Inhabited T.IDMeta] {α β : Type} :
+    ∀ (k : Nat) (as : List α) (bs : List β), as.length = bs.length →
+      ((argBinds (T := T) k as).map Prod.fst).zip bs = argBinds (T := T) k bs
+  | _, [], [], _ => rfl
+  | k, _ :: as, _ :: bs, h => congrArg _ (argBinds_zip (k + 1) as bs (by simpa using h))
+  | _, [], _ :: _, h | _, _ :: _, [], h => by simp at h
+
+/-- `argBinds k as` binds `argName (k + j)` to the `j`th value. -/
+private theorem find?_argBinds [DecidableEq T.IDMeta] [Inhabited T.IDMeta] {α : Type} :
+    ∀ (k : Nat) (as : List α) (j : Nat),
+      Map.find? (argBinds (T := T) k as) (argName (k + j)) = as[j]?
+  | _, [], _ => rfl
+  | k, a :: as, 0 => by simp [argBinds, Map.find?]
+  | k, a :: as, j + 1 => by
+    have hne : (argName k : Identifier T.IDMeta) ≠ argName (k + (j + 1)) := fun h => by
+      have := argName_inj h; omega
+    simp only [argBinds, Map.find?, hne, ↓reduceIte, List.getElem?_cons_succ]
+    rw [show k + (j + 1) = k + 1 + j by omega]
+    exact find?_argBinds (k + 1) as j
+
+/-- Free variables `argName k, argName (k + 1), …` standing for the expressions `zs`, each with
+    the metadata of its expression and annotated with its type in `tys`. -/
+private def freeFor [Inhabited T.IDMeta] : Nat → List (LExpr T.mono) → List LMonoTy →
+    List (LExpr T.mono)
+  | k, z :: zs, t :: ts => .fvar z.metadata (argName k) (some t) :: freeFor (k + 1) zs ts
+  | _, _, _ => []
+
+/-- The free variables standing for expressions typed by `g` have the same types. -/
+private theorem freeFor_ty [Inhabited T.IDMeta] {α : Type} {g : α → LMonoTy} :
+    ∀ (k : Nat) {zs : List (LExpr T.mono)} {as : List α},
+      List.Rel₂ (fun z a => LExpr.HasTypeA [] z (g a)) zs as →
+      List.Rel₂ (fun v a => LExpr.HasTypeA [] v (g a)) (freeFor k zs (as.map g)) as
+  | _, _, _, .nil => .nil
+  | k, _, _, .cons _ h => .cons .fvar (freeFor_ty (k + 1) h)
+
+/-- The free variables hold no constant, so they are `ctorsIn` in every factory. -/
+private theorem freeFor_ctorsIn [Inhabited T.IDMeta] {F : Factory T} :
+    ∀ (k : Nat) (zs : List (LExpr T.mono)) (ts : List LMonoTy),
+      ∀ v ∈ freeFor k zs ts, v.CtorsIn F
+  | k, _ :: zs, _ :: ts, v, h => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact LExpr.ctorsIn_fvar
+    · exact freeFor_ctorsIn (k + 1) zs ts v h
+  | _, [], _, _, h | _, _ :: _, [], _, h => by simp [freeFor] at h
+
+/-- The free variables are annotated as `tyMap` binds their names. -/
+private theorem freeFor_annotated [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
+    {tyMap : Map T.Identifier LMonoTy} : ∀ (k : Nat) (zs : List (LExpr T.mono))
+      (ts : List LMonoTy), (∀ j t, ts[j]? = some t → tyMap.find? (argName (k + j)) = some t) →
+      ∀ v ∈ freeFor k zs ts, fvars_annotated_by tyMap v
+  | k, _ :: zs, t :: ts, h, v, hv => by
+    rcases List.mem_cons.1 hv with rfl | hv
+    · intro t' ht'
+      have h0 := h 0 t rfl
+      rw [Nat.add_zero] at h0
+      rw [h0] at ht'
+      exact Option.some.inj ht'
+    · refine freeFor_annotated (k + 1) zs ts (fun j t' ht' => ?_) v hv
+      rw [show k + 1 + j = k + (j + 1) by omega]
+      exact h (j + 1) t' ht'
+  | _, [], _, _, _, h | _, _ :: _, [], _, _, h => by simp [freeFor] at h
+
+/-- Substituting the expressions for their free variables gives back the expressions. -/
+private theorem freeFor_substFvars [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
+    {B : Map T.Identifier (LExpr T.mono)} : ∀ (k : Nat) {zs : List (LExpr T.mono)}
+      {ts : List LMonoTy}, zs.length = ts.length →
+      (∀ j < zs.length, B.find? (argName (k + j)) = zs[j]?) →
+      (freeFor k zs ts).map (·.substFvars B) = zs
+  | _, [], [], _, _ => rfl
+  | k, z :: zs, _ :: ts, hl, h => by
+    have h0 := h 0 (by simp)
+    simp only [Nat.add_zero, List.getElem?_cons_zero] at h0
+    simp only [freeFor, List.map_cons]
+    rw [LExpr.substFvars_unfold]
+    simp only [h0]
+    congr 1
+    · cases z <;> rfl
+    · refine freeFor_substFvars (k + 1) (by simpa using hl) fun j hj => ?_
+      rw [show k + 1 + j = k + (j + 1) by omega]
+      exact h (j + 1) (Nat.succ_lt_succ hj)
+  | _, [], _ :: _, hl, _ | _, _ :: _, [], hl, _ => by simp at hl
+
+/-- Substituting free variables (`LExpr.substFvars`) in arguments keeps their denotations when the
+    substituted variables take the values of their replacements (`substFvars_denote`). -/
+private theorem denoteArgs_substFvars [DecidableEq T.IDMeta] {tc : TyConstrInterp}
+    {op : OpInterp tc} {fvarVal : FreeVarVal T tc} {vt : TyVarVal}
+    {B : List (T.Identifier × LExpr T.mono)} {sB : List (Identifier T.IDMeta × LSort)}
+    {tys : List LMonoTy} (hA : HList (SortDenote tc) (sB.map Prod.snd))
+    (h_keys : B.map Prod.fst = sB.map Prod.fst) (h_len : B.length = sB.length)
+    (h_tys_len : tys.length = B.length)
+    (h_sorts : sB.map Prod.snd = tys.map (LMonoTy.substTyVars vt))
+    (h_wt : List.Rel₂ (LExpr.HasTypeA []) (B.map Prod.snd) tys)
+    (h_denotes : hA = HList.cast h_sorts.symm
+      (denoteArgs tc op fvarVal vt .nil (B.map Prod.snd) tys h_wt))
+    (h_lc : ∀ (k : T.Identifier) (v : LExpr T.mono), Map.find? B k = some v → v.lcAt 0 = true) :
+    ∀ {es : List (LExpr T.mono)} {ts : List LMonoTy} (h : List.Rel₂ (LExpr.HasTypeA []) es ts)
+      (h' : List.Rel₂ (LExpr.HasTypeA []) (es.map (·.substFvars B)) ts),
+      (∀ e ∈ es, fvars_annotated_by ((B.map Prod.fst).zip tys) e) →
+      denoteArgs tc op fvarVal vt .nil (es.map (·.substFvars B)) ts h' =
+        denoteArgs tc op (fvarVal.withArgs sB hA) vt .nil es ts h
+  | _, _, .nil, _, _ => rfl
+  | e :: es, _ :: _, .cons he hes, h', hann => by
+    show HList.cons _ _ = HList.cons _ _
+    congr 1
+    · exact substFvars_denote tc op fvarVal vt .nil he h'.head hA h_keys h_len h_tys_len h_sorts
+        h_wt h_denotes (hann e List.mem_cons_self) h_lc
+    · exact denoteArgs_substFvars hA h_keys h_len h_tys_len h_sorts h_wt h_denotes h_lc hes
+        h'.tail fun e he => hann e (List.mem_cons_of_mem _ he)
+
+/-- The eliminator's evaluator at a constructor `c` applied to arguments `ys` typed at its field
+    types, with case functions `cases` typed at the case types: the evaluator returns the case
+    `f` of `c` applied to `ys` and to the recursive calls, and the call and the result are well
+    typed. -/
+private theorem elimConcreteEval_ctor_typed [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
+    {block : MutualDatatype T.IDMeta} (hna : NoArrowDatatype block) (hu : ConstrNamesUnique block)
+    {m : T.Metadata} {i : Nat} {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe)
+    {d : LDatatype T.IDMeta} (hi : block[i]? = some d) {ci : Nat} {c : LConstr T.IDMeta}
+    (hci : d.constrs[ci]? = some c) (σ : Subst) (mo mc md : T.Metadata)
+    {ys : List (LExpr T.mono)}
+    (hys : List.Rel₂ (fun y a => LExpr.HasTypeA [] y (a.2.subst σ)) ys c.args)
+    {cases : List (LExpr T.mono)}
+    (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst σ)))
+    {f : LExpr T.mono} (hf : cases[blockConstrIdx block i ci]? = some f) :
+    let x := (LExpr.op mo c.name
+      (some ((LMonoTy.mkArrow' (dataDefault d) (c.args.map Prod.snd)).subst σ))).mkApp mc ys
+    let r := f.mkApp m (ys ++ ((ys.zip (c.args.map Prod.snd)).filter
+      (fun p => isRecTy block p.2)).filterMap (fun (r, rty) =>
+        elimRecCall block r rty cases (elimCallSubst block (some (fe.instTy σ)) i) m))
+    elimConcreteEval block i m md (some (fe.instTy σ)) (x :: cases) = some r ∧
+      List.Rel₂ (LExpr.HasTypeA []) (x :: cases) ((fe.inputs.map Prod.snd).map (LMonoTy.subst σ)) ∧
+      LExpr.HasTypeA [] r (LMonoTy.subst σ fe.output) := by
+  intro x r
+  obtain ⟨d', hd', _, _, hout, hins⟩ := getElem?_elimFuncs hfe
+  rw [hi] at hd'; cases hd'
+  have hinst := elimFuncs_instTy hfe hi σ
+  have hmc := matchConstr_ctorApp hu hi hci mo mc
+    (some ((LMonoTy.mkArrow' (dataDefault d) (c.args.map Prod.snd)).subst σ)) ys
+  have hlen : cases.length = blockConstrCount block := by
+    rw [hcases.length_eq, List.length_map, elimCaseTypes_length]
+  have hys' : List.Rel₂ (LExpr.HasTypeA []) ys ((c.args.map Prod.snd).map (LMonoTy.subst σ)) := by
+    rw [List.map_map]; exact hys.map_right _ (fun _ _ h => h)
+  have hx : LExpr.HasTypeA [] x ((dataDefault d).subst σ) := by
+    refine HasTypeA_mkApp mc ?_ hys'
+    rw [← subst_mkArrow']; exact .op
+  have h_res := elimConcreteEval_hasType hna m hi σ hmc hys hcases hf
+  rw [← hinst, ← hout] at h_res
+  refine ⟨elimConcreteEval_isSome m md (some (fe.instTy σ)) hmc hlen hf, ?_, h_res⟩
+  simp only [hins, List.map_cons]
+  exact .cons hx hcases
+
 /-- **At a constructor, a model consistent with the eliminator's evaluator interprets the
     eliminator as the case of the constructor.** Take the `i`th generated eliminator `fe` of a
     block, an instance `σ` of its type, the constructor `c` (at position `ci` of the `i`th
@@ -798,12 +1037,13 @@ variable {T : LExprParams}
     returns `c`'s case `f` applied to `ys` and to the recursive calls `rs`; the call and the
     result are well typed; so `LFunc.InterpConsistentEval` equates the interpretation of `fe` on
     the denotations of the arguments with the denotation of the result. This holds for every
-    constructor, including those with fields of a datatype of the block. -/
+    constructor, including those with fields of a datatype of the block, and for all arguments
+    `ys` and `cases`, whatever datatype values they hold. -/
 theorem elimConcreteEval_ctor_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     {tc : TyConstrInterp} {op : OpInterp tc} {block : MutualDatatype T.IDMeta}
     (hna : NoArrowDatatype block) (hu : ConstrNamesUnique block) {m : T.Metadata} {i : Nat}
-    {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe)
-    (hIC : LFunc.InterpConsistentEval tc op fe (elimConcreteEval block i m))
+    {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe) {F : Factory T}
+    (hIC : LFunc.InterpConsistentEval tc op F fe (elimConcreteEval block i m))
     {d : LDatatype T.IDMeta} (hi : block[i]? = some d) {ci : Nat} {c : LConstr T.IDMeta}
     (hci : d.constrs[ci]? = some c) (σ : Subst) (mo mc md : T.Metadata)
     {ys : List (LExpr T.mono)}
@@ -826,27 +1066,109 @@ theorem elimConcreteEval_ctor_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
                 (inTys.map (LMonoTy.substTyVars vt))))
               (denoteArgs tc op fvarVal vt .nil (x :: cases) inTys h_args) := by
   intro x inTys outTy
-  obtain ⟨d', hd', _, _, hout, hins⟩ := getElem?_elimFuncs hfe
-  rw [hi] at hd'; cases hd'
-  have hinst := elimFuncs_instTy hfe hi σ
-  have hmc := matchConstr_ctorApp hu hi hci mo mc
-    (some ((LMonoTy.mkArrow' (dataDefault d) (c.args.map Prod.snd)).subst σ)) ys
-  have hlen : cases.length = blockConstrCount block := by
-    rw [hcases.length_eq, List.length_map, elimCaseTypes_length]
-  have heval := elimConcreteEval_isSome m md (some (fe.instTy σ)) hmc hlen hf
-  refine ⟨_, heval, ?_⟩
-  have hys' : List.Rel₂ (LExpr.HasTypeA []) ys ((c.args.map Prod.snd).map (LMonoTy.subst σ)) := by
-    rw [List.map_map]; exact hys.map_right _ (fun _ _ h => h)
-  have hx : LExpr.HasTypeA [] x ((dataDefault d).subst σ) := by
-    refine HasTypeA_mkApp mc ?_ hys'
-    rw [← subst_mkArrow']; exact .op
-  have h_args : List.Rel₂ (LExpr.HasTypeA []) (x :: cases) inTys := by
-    simp only [inTys, hins, List.map_cons]
-    exact .cons hx hcases
-  have h_res := elimConcreteEval_hasType hna m hi σ hmc hys hcases hf
-  rw [← hinst, ← hout] at h_res
+  obtain ⟨heval, h_args, h_res⟩ :=
+    elimConcreteEval_ctor_typed hna hu hfe hi hci σ mo mc md hys hcases hf
+  refine ⟨_, heval, h_args, h_res, fun vt fvarVal => ?_⟩
+  -- Fresh free variables `ys'` and `cases'` stand for `ys` and `cases`; the bindings `B` map
+  -- them back.
+  let yTys := c.args.map fun a : T.Identifier × LMonoTy => LMonoTy.subst σ a.2
+  let cTys := (elimCaseTypes block).map (LMonoTy.subst σ)
+  let n := ys.length
+  let ys' := freeFor 0 ys yTys
+  let cases' := freeFor n cases cTys
+  let B : Map T.Identifier (LExpr T.mono) := argBinds (T := T) 0 (ys ++ cases)
+  let tysB := yTys ++ cTys
+  have hyl : ys.length = yTys.length := by simpa [yTys] using hys.length_eq
+  have hcl : cases.length = cTys.length := hcases.length_eq
+  have hBl : (ys ++ cases).length = tysB.length := by simp [tysB, hyl, hcl]
+  have hysT : List.Rel₂ (fun y a => LExpr.HasTypeA [] y (a.2.subst σ)) ys' c.args :=
+    freeFor_ty (g := fun a : T.Identifier × LMonoTy => LMonoTy.subst σ a.2) 0 hys
+  have hcasesT : List.Rel₂ (LExpr.HasTypeA []) cases' cTys := by
+    have h := freeFor_ty (g := id) n (as := cTys) hcases
+    rw [List.map_id] at h
+    exact h
+  have hysS : ys'.map (·.substFvars B) = ys := freeFor_substFvars 0 hyl fun j hj => by
+    rw [find?_argBinds, List.getElem?_append_left hj]
+  have hcS : cases'.map (·.substFvars B) = cases := freeFor_substFvars n hcl fun j hj => by
+    have h := find?_argBinds (T := T) 0 (ys ++ cases) (n + j)
+    rw [Nat.zero_add] at h
+    rw [h, List.getElem?_append_right (by omega)]
+    simp [n]
+  obtain ⟨f', hf', hfS⟩ := Option.map_eq_some_iff.1
+    (by rw [← List.getElem?_map, hcS]; exact hf :
+      cases'[blockConstrIdx block i ci]?.map (·.substFvars B) = some f)
+  let x' := (LExpr.op mo c.name
+      (some ((LMonoTy.mkArrow' (dataDefault d) (c.args.map Prod.snd)).subst σ))).mkApp mc ys'
+  obtain ⟨heval', h_args', h_res'⟩ :=
+    elimConcreteEval_ctor_typed hna hu hfe hi hci σ mo mc md hysT hcasesT hf'
+  -- The fresh variables take the denotations of `ys` and `cases`.
+  let sB := argBinds (T := T) 0 (tysB.map (LMonoTy.substTyVars vt))
+  have h_keys : B.map Prod.fst = sB.map Prod.fst := argBinds_map_fst 0 _ _ (by simpa using hBl)
+  have h_len : B.length = sB.length := by
+    rw [← List.length_map (f := Prod.fst), h_keys, List.length_map]
+  have h_tys_len : tysB.length = B.length := by
+    have h := congrArg List.length (argBinds_map_snd (T := T) 0 (ys ++ cases))
+    rw [List.length_map] at h
+    show tysB.length = (argBinds 0 (ys ++ cases)).length
+    rw [h]; exact hBl.symm
+  have h_sorts : sB.map Prod.snd = tysB.map (LMonoTy.substTyVars vt) := argBinds_map_snd 0 _
+  have h_wt : List.Rel₂ (LExpr.HasTypeA []) (B.map Prod.snd) tysB := by
+    rw [argBinds_map_snd]
+    exact (List.Rel₂.map_right (S := LExpr.HasTypeA [])
+      (fun a : T.Identifier × LMonoTy => LMonoTy.subst σ a.2) (fun _ _ h => h) hys).append hcases
+  have h_lc : ∀ k v, Map.find? B k = some v → v.lcAt 0 = true := fun k v hv => by
+    obtain ⟨_, -, ht⟩ := h_wt.exists_of_mem_left
+      (List.mem_map_of_mem (f := Prod.snd) (Map.find?_mem B k v hv))
+    exact HasTypeA_nil_lcAt ht
+  let hA := HList.cast h_sorts.symm (denoteArgs tc op fvarVal vt .nil (B.map Prod.snd) tysB h_wt)
+  -- The fresh variables are annotated with the types `tysB` the bindings give them.
+  have hT : ∀ j, Map.find? ((B.map Prod.fst).zip tysB) (argName (0 + j)) = tysB[j]? := by
+    rw [argBinds_zip 0 _ _ hBl]; exact find?_argBinds 0 tysB
+  have hysA := freeFor_annotated (tyMap := (B.map Prod.fst).zip tysB) 0 ys yTys fun j t ht => by
+    rw [hT, List.getElem?_append_left (List.getElem?_eq_some_iff.1 ht).1]; exact ht
+  have hcasesA := freeFor_annotated (tyMap := (B.map Prod.fst).zip tysB) n cases cTys
+      fun j t ht => by
+    have h := hT (n + j)
+    rw [Nat.zero_add] at h
+    rw [h, List.getElem?_append_right (by simp [n, hyl])]
+    simpa [n, hyl] using ht
+  let PA := fvars_annotated_by ((B.map Prod.fst).zip tysB)
+  have hrA := elimResult_closed (block := block) (L := c.args.map Prod.snd)
+    (S := elimCallSubst block (some (fe.instTy σ)) i) (m := m) PA (fun _ _ _ ha hb => ⟨ha, hb⟩)
+    (fun _ _ _ _ h => h)
+    (fun _ _ _ => trivial) (fun _ _ => trivial) hysA hcasesA hf'
+  have hxA : PA x' :=
+    LExpr.mkApp_closed PA (fun _ _ _ ha hb => ⟨ha, hb⟩) mc trivial hysA
+  -- On the fresh variables, the call and its result are `ctorsIn`.
+  have hrG := elimResult_closed (block := block) (L := c.args.map Prod.snd)
+    (S := elimCallSubst block (some (fe.instTy σ)) i) (m := m) (LExpr.CtorsIn F)
+    (fun _ _ _ ha hb => LExpr.ctorsIn_app.2 ⟨ha, hb⟩)
+    (fun _ _ _ _ h => LExpr.ctorsIn_abs.2 h) (fun _ _ _ => LExpr.ctorsIn_op)
+    (fun _ _ => LExpr.ctorsIn_bvar) (freeFor_ctorsIn 0 ys yTys)
+    (freeFor_ctorsIn n cases cTys) hf'
+  have hxG : x'.CtorsIn F :=
+    LExpr.ctorsIn_mkApp mc LExpr.ctorsIn_op (freeFor_ctorsIn 0 ys yTys)
   unfold LFunc.InterpConsistentEval at hIC
-  exact ⟨h_args, h_res, fun vt fvarVal => hIC vt fvarVal md σ (x :: cases) _ heval h_args h_res⟩
+  have hden := hIC vt (fvarVal.withArgs sB hA) md σ (x' :: cases') _ heval'
+    (List.forall_mem_cons.2 ⟨hxG, freeFor_ctorsIn n cases cTys⟩) hrG h_args' h_res'
+  -- Substituting `ys` and `cases` back gives the call and the result.
+  have hrS := substFvars_elimResult B (ys := ys') (cases := cases') (f := f')
+    (L := c.args.map Prod.snd) (S := elimCallSubst block (some (fe.instTy σ)) i) (m := m)
+    (block := block)
+  rw [hfS, hysS, hcS] at hrS
+  have hxS : x'.substFvars B = x := by
+    rw [LExpr.substFvars_mkApp, LExpr.substFvars_op', hysS]
+  have hargs : ∀ es (hes : (x' :: cases').map (·.substFvars B) = es)
+      (h : List.Rel₂ (LExpr.HasTypeA []) es inTys),
+      denoteArgs tc op fvarVal vt .nil es inTys h =
+        denoteArgs tc op (fvarVal.withArgs sB hA) vt .nil (x' :: cases') inTys h_args' := by
+    rintro _ rfl h
+    exact denoteArgs_substFvars hA h_keys h_len h_tys_len h_sorts h_wt rfl h_lc h_args' h
+      (List.forall_mem_cons.2 ⟨hxA, hcasesA⟩)
+  rw [hargs _ (by rw [List.map_cons, hxS, hcS]) h_args, ← hden]
+  rw [denote_congr_expr tc op fvarVal vt hrS.symm h_res (by rw [hrS]; exact h_res)]
+  exact substFvars_denote tc op fvarVal vt .nil h_res' _ hA h_keys h_len h_tys_len h_sorts h_wt
+    rfl hrA h_lc
 
 /-- A typed application of a function to arguments types the function at an arrow from types
     of the arguments. -/
@@ -907,8 +1229,8 @@ private theorem denote_mkApp_const {tc : TyConstrInterp} {op : OpInterp tc}
 theorem elimConcreteEval_ctor_interp_const [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     {tc : TyConstrInterp} {op : OpInterp tc} {block : MutualDatatype T.IDMeta}
     (hna : NoArrowDatatype block) (hu : ConstrNamesUnique block) {m : T.Metadata} {i : Nat}
-    {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe)
-    (hIC : LFunc.InterpConsistentEval tc op fe (elimConcreteEval block i m))
+    {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe) {F : Factory T}
+    (hIC : LFunc.InterpConsistentEval tc op F fe (elimConcreteEval block i m))
     {d : LDatatype T.IDMeta} (hi : block[i]? = some d) {ci : Nat} {c : LConstr T.IDMeta}
     (hci : d.constrs[ci]? = some c) (σ : Subst) (mo mc : T.Metadata)
     {ys : List (LExpr T.mono)}

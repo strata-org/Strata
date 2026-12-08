@@ -6,16 +6,16 @@
 module
 
 public import Strata.DL.Lambda.Denote.Assumptions
-public import Strata.DL.Lambda.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 public import Strata.DL.Lambda.LTyUnifyProps
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.LExpr
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.LExprType
 import all Strata.DL.Lambda.LTyUnifyProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 public import Strata.DL.Lambda.LConstData
 import all Strata.DL.Lambda.LConstData

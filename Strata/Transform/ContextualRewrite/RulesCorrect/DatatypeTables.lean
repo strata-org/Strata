@@ -26,6 +26,7 @@ import all Strata.DL.Lambda.DatatypeFactoryWFProps
 import all Strata.DL.Lambda.Denote.LExprDenoteConstrs
 import Strata.Transform.ContextualRewrite.RulesCorrect.Connectives
 import Strata.DL.Lambda.TypeFactoryTesterProps
+import Strata.DL.Lambda.TypeFactoryElimProps
 
 /-! # The datatype theory's model condition holds for a function table
 
@@ -532,17 +533,6 @@ private theorem substTyVars_map_eq (ρ : TyVarVal) :
   | [] => rfl
   | a :: l => by simp only [LMonoTy.substTyVars.map, List.map_cons, substTyVars_map_eq ρ l]
 
-/-- Type valuations agreeing on the variables of a type value it alike. -/
-private theorem substTyVars_congr {v₁ v₂ : TyVarVal} (t : LMonoTy)
-    (h : ∀ x ∈ t.freeVars, v₁ x = v₂ x) : t.substTyVars v₁ = t.substTyVars v₂ := by
-  induction t with
-  | ftvar x => exact h x (by simp [LMonoTy.freeVars])
-  | bitvec _ => rfl
-  | tcons n args ih =>
-    simp only [LMonoTy.substTyVars, substTyVars_map_eq, LSort.tcons.injEq, true_and]
-    refine List.map_congr_left fun a ha => ih a ha fun x hx => h x ?_
-    simp only [LMonoTy.freeVars]; exact LMonoTys.freeVars_mem_subset ha hx
-
 /-- Type valuations valuing a type alike agree on its variables. -/
 private theorem substTyVars_agree {v₁ v₂ : TyVarVal} (t : LMonoTy)
     (h : t.substTyVars v₁ = t.substTyVars v₂) : ∀ x ∈ t.freeVars, v₁ x = v₂ x := by
@@ -557,19 +547,21 @@ private theorem substTyVars_agree {v₁ v₂ : TyVarVal} (t : LMonoTy)
     obtain ⟨a, ha, hxa⟩ := LMonoTys.freeVars_exists hx
     exact ih a ha (List.map_eq_map_iff.mp h a ha) x hxa
 
-/-- The name of the `i`-th free variable of an application built to read an evaluator. -/
-private def argName (i : Nat) : CoreIdent := ⟨String.ofList (List.replicate (i + 1) 'x'), ()⟩
-
-/-- `argName` is injective. -/
-private theorem argName_inj {i j : Nat} (h : argName i = argName j) : i = j := by
-  simp only [argName, Identifier.mk.injEq, and_true] at h
-  have := congrArg List.length (String.ofList_injective h)
-  simpa using this
 
 /-- Free variables `argName k, argName (k + 1), …` annotated with `tys`. -/
 private def freeArgs : Nat → List LMonoTy → List Expression.Expr
   | _, [] => []
   | k, t :: ts => .fvar default (argName k) (some t) :: freeArgs (k + 1) ts
+
+/-- The free arguments hold no constant, so they are `ctorsIn` in every factory
+    (`LExpr.CtorsIn`). -/
+private theorem freeArgs_ctorsIn {F : Lambda.Factory CoreLParams} :
+    ∀ (k : Nat) (tys : List LMonoTy), ∀ y ∈ freeArgs k tys, y.CtorsIn F
+  | _, [], _, h => nomatch h
+  | k, _ :: ts, y, h => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact LExpr.ctorsIn_fvar
+    · exact freeArgs_ctorsIn (k + 1) ts y h
 
 /-- The free arguments annotated with `tys` have the types `tys`. -/
 private theorem freeArgs_ty : ∀ (k : Nat) (tys : List LMonoTy),
@@ -616,7 +608,7 @@ private theorem realizes_exists {tc : TyConstrInterp} [TyConstrInterp.AllInhabit
     classical
     refine ⟨fun y s => if h : y = argName k ∧ s = t.substTyVars vt then h.2 ▸ x else fv y s,
       by simp, realizes_congr (k + 1) ts xs (fun j hj s => ?_) hfv⟩
-    have hne : argName j ≠ argName k := fun h => by have := argName_inj h; omega
+    have hne : (argName j : CoreIdent) ≠ argName k := fun h => by have := argName_inj h; omega
     simp [hne]
 
 /-- The values `D` are the values of `freeArgs k tys` under a valuation giving them. -/
@@ -1158,7 +1150,7 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
         rw [ListMap.values_eq_map_snd] at ht
         simp only [constrFunc, hargs] at ht
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ht
-        exact substTyVars_congr _ fun x hx => hagree x (hscoped p hp x hx)
+        exact LMonoTy.substTyVars_congr _ fun x hx => hagree x (hscoped p hp x hx)
       have hL : (((constrFunc (T := CoreLParams) c₁ d₁).inputs.map Prod.snd).map (LMonoTy.subst τ)).map
             (LMonoTy.substTyVars vt) =
           (constrFunc (T := CoreLParams) c₁ d₁).inputs.values.map (LMonoTy.substTyVars (substVal vt τ)) := by
@@ -1193,7 +1185,10 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
       rw [hout, hτr] at hOg
       simp only [List.map_cons, List.map_nil, hτd] at hIg
       subst hIg hOg
-      have key2 := key (.cons hX .nil) .fvar
+      have key2 := key (List.forall_mem_singleton.2
+        (LExpr.ctorsIn_mkApp (T := CoreLParams) default LExpr.ctorsIn_op
+          (freeArgs_ctorsIn 0 _))) LExpr.ctorsIn_fvar
+        (.cons hX .nil) .fvar
       have hval : (op fo.name.name (arrowS (LMonoTy.substTyVars vt ((dataDefault d₁).subst τ))
             (LMonoTy.substTyVars vt (a.2.subst τ))) :
             SortDenote tc _ → SortDenote tc _) (LExpr.denote tc op fv vt .nil _ _ hX) =

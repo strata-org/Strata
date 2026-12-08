@@ -128,4 +128,57 @@ where
     | some s, some ss => some (s :: ss)
     | _, _ => none
 
+public section
+
+/-! ### Substituting sorts for opaque types
+
+`substOpaque σ` replaces every nullary type constructor `n` that `σ` maps to a sort `s` by `s`,
+in a sort, a monotype and a type scheme. The opaque types a pass declares are nullary type
+constructors, so this is how an opaque type is read as a given sort. -/
+
+/-- A substitution of sorts for nullary type constructors, by name. -/
+abbrev OpaqueTypeSubst := String → Option LSort
+
+/-- `σ` maps no built-in type: only names that `LSort.isDataSort` accepts. -/
+@[expose] def OpaqueTypeSubst.AvoidsBuiltins (σ : OpaqueTypeSubst) : Prop :=
+  ∀ n s, σ n = some s → (LSort.tcons n []).isDataSort = true
+
+/-- Replace every nullary type constructor that `σ` maps by its sort. -/
+@[expose] def LSort.substOpaque (σ : OpaqueTypeSubst) : LSort → LSort
+  | .tcons name [] => (σ name).getD (.tcons name [])
+  | .tcons name (a :: as) => .tcons name (map (a :: as))
+  | .bitvec n => .bitvec n
+where
+  map : List LSort → List LSort
+  | [] => []
+  | s :: ss => substOpaque σ s :: map ss
+
+/-- Replace every nullary type constructor that `σ` maps by the type of its sort. -/
+@[expose] def LMonoTy.substOpaque (σ : OpaqueTypeSubst) : LMonoTy → LMonoTy
+  | .ftvar x => .ftvar x
+  | .tcons name [] => ((σ name).map LSort.toMonoTy).getD (.tcons name [])
+  | .tcons name (a :: as) => .tcons name (map (a :: as))
+  | .bitvec n => .bitvec n
+where
+  map : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => substOpaque σ t :: map ts
+
+/-- `LMonoTy.substOpaque` on the body of a type scheme. -/
+@[expose] def LTy.substOpaque (σ : OpaqueTypeSubst) : LTy → LTy
+  | .forAll xs τ => .forAll xs (τ.substOpaque σ)
+
+/-! ### Type names -/
+
+/-- Every type constructor name the sort mentions satisfies `p`. -/
+@[expose] def LSort.allTyNames (p : String → Bool) : LSort → Bool
+  | .bitvec _ => true
+  | .tcons name args => p name && map args
+where
+  map : List LSort → Bool
+  | [] => true
+  | s :: ss => allTyNames p s && map ss
+
+end -- public section
+
 end Lambda

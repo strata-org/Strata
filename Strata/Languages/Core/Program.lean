@@ -362,6 +362,15 @@ def Program.formatWithMetaData  (p : Program) : Format :=
   d' = d ∨ ∃ proc md b, d = .proc proc md ∧ d' = .proc { proc with body := b } md ∧
     b.isOpaque = proc.body.isOpaque
 
+/-- `d'` is `d` with its procedure body, when it is a structured body `ss`, replaced by a list
+    `ss'` with `R ss ss'`; every other declaration, a procedure with a CFG body and an abstract
+    procedure included, is kept. -/
+@[expose] def Decl.BodyRel (R : Statements → Statements → Prop) : Decl → Decl → Prop
+  | .proc q md, d' => match q.body with
+    | .structured ss o => ∃ ss', R ss ss' ∧ d' = .proc { q with body := .structured ss' o } md
+    | .cfg _ _ | .abstract => d' = .proc q md
+  | d, d' => d' = d
+
 /-- The declaration lists `ds` and `ds'` agree position by position up to `Decl.Alike`. -/
 @[expose] def Decls.Alike (ds ds' : Decls) : Prop :=
   ds.length = ds'.length ∧ ∀ (j : Nat) d d', ds[j]? = some d → ds'[j]? = some d' → Decl.Alike d d'
@@ -451,16 +460,6 @@ def Program.procNameOfBodyPtr? (p : Program) (ss : List (Stmt Expression Command
       | .cfg _ _ | .abstract => none
     | _ => none
 
-/-- The metadata field of `generatedFact`. -/
-def generatedFactField : MetaDataElem.Field Expression := .label "generatedFact"
-
-/-- Marks a program-level fact (an axiom or a `distinct` declaration) that comes from fixed text
-    independent of the user's program, such as a front end's prelude. No caller is trusted: the
-    counterexample lift does not read the mark, and counts a marked fact like a user fact
-    (`Program.factLabels`). Only Lean code sets it (`Program.markGeneratedFacts`): the Core parser
-    refuses it as an annotation (`reservedMetaDataKeys`). -/
-def generatedFact : MetaDataElem Expression := { fld := generatedFactField, value := .switch true }
-
 /-- The metadata field of `terminationMark`. -/
 def terminationObligationField : MetaDataElem.Field Expression := .label "terminationObligation"
 
@@ -480,22 +479,11 @@ def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression)
   pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
 
 /-- The annotation keys the Core parser refuses: the marks only Lean code sets
-    (`generatedFact`, `terminationMark`). -/
-def reservedMetaDataKeys : List String := ["generatedFact", "terminationObligation"]
-
-/-- `p` with every axiom and `distinct` declaration marked `generatedFact`: for a program that is
-    fixed text independent of the user's program, such as a front end's prelude. No caller is
-    trusted: the counterexample lift does not read the mark, and counts a marked fact like a user
-    fact (`Program.factLabels`). -/
-def Program.markGeneratedFacts (p : Program) : Program :=
-  { p with decls := p.decls.map fun
-    | .ax a md => .ax a (md.push generatedFact)
-    | .distinct n es md => .distinct n es (md.push generatedFact)
-    | d => d }
+    (`terminationMark`). -/
+def reservedMetaDataKeys : List String := ["terminationObligation"]
 
 /-- The names of the program-level facts a program declares, which every obligation extracted
-    from it assumes under these labels: its axioms and its `distinct` declarations, those marked
-    `generatedFact` included. -/
+    from it assumes under these labels: its axioms and its `distinct` declarations. -/
 def Program.factLabels (p : Program) : Std.HashSet String :=
   Std.HashSet.ofList <| p.decls.filterMap fun
     | .ax a _ => some a.name

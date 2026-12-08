@@ -38,9 +38,11 @@ Identifiers") describes this in more detail.
   `CoreSpecHoareConnection.lean` specializes the transport to Core triples
   (`Core.Logic.Hoare.Triple`) for passes whose trace relation matches events one by one.
 - `CoreSpecification.lean` / `CoreSpecificationProps.lean` — the Core instances of the
-  shared statements.
+  shared statements, the entry condition of a procedure (`ProcEnvWF`),
+  `PhasePreservesWellTypedWhen`, the statement that a phase keeps programs well typed, and
+  `PhasePreservesContractTripleWhen`, the statement that a phase carries contract triples back.
 
-The program-level statements used for whole pipelines (`PhaseOverapproximatesFrom`,
+The other program-level statements used for whole pipelines (`PhaseOverapproximatesFrom`,
 `PhaseReflectsLemmas`, `PhasePreservesDeductiveVerificationFrom`) are not here. They are in
 `Strata/Languages/Core/Analysis/DeductiveVerification.lean`, with their properties in
 `DeductiveVerificationProps.lean`.
@@ -85,9 +87,12 @@ A pass named `<Pass>` is laid out as follows.
    `Simplify/`, `WP/` and `Passive/` do. Each file there should cover one part of the pass, and
    its name should say which part.
 
-## Correctness statements
+## Statement-level correctness statements
 
-A pass's top-level statement takes one of the following forms.
+A pass's top-level statement takes one of the forms in this and the next two sections. Each
+subsection explains one form succinctly, in fewer than 7 sentences; for details or relevant
+lemmas, refer to the file named in its heading. The statements in this section are about one
+statement list, usually a procedure body.
 
 ### `OverapproximatesTraces` and its variants (`Specification.lean`)
 
@@ -122,140 +127,41 @@ events one by one, carries a Hoare triple proved on the output back to the input
 `StrataTest/Languages/Core/Tests/Logic/HoareAfter<Pass>.lean` tests use it to carry a contract
 proved on the output back to the input.
 
+## Program-level correctness statements
+
+Each subsection explains one form succinctly, in fewer than 7 sentences; for details or relevant
+lemmas, refer to the file named in its heading. The statements in this section are about a whole
+program, or a whole `PipelinePhase`.
+
 ### Per-procedure results over a program (`*_coreProgram`)
 
-The statements above are about one statement list. A `*_coreProgram` theorem lifts them to the
-program-level transform: when the pass turns `p` into `p'`, each structured procedure body `ss`
-of `p` has a body `ss'` at the same declaration index of `p'`, and the overapproximation,
-`assertValid` or `triple` statement holds between `ss` and `ss'` (for example
-`Core.LoopElim.overapproximatesTraces_coreProgram`). The first two are stated for the
-transformation sending only `ss` to `ss'` (`fun s => if s = ss then some ss' else none`;
-`assertValidityPreservedWhen_single` builds the second). `validOnTracesVerifier_coreProgram` adds
-that a verifier that is valid on traces and accepts `ss'` makes every assertion of `ss` valid.
+A `*_coreProgram` theorem lifts a statement-level statement to the program-level transform: when
+the pass turns `p` into `p'`, each structured procedure body `ss` of `p` has a body `ss'` at the
+same declaration index of `p'`, and the overapproximation, `assertValid` or `triple` statement
+holds between `ss` and `ss'` (for example `Core.LoopElim.overapproximatesTraces_coreProgram`).
+The first two are stated for the transformation sending only `ss` to `ss'`
+(`fun s => if s = ss then some ss' else none`; `assertValidityPreservedWhen_single` builds the
+second). `validOnTracesVerifier_coreProgram` adds that a verifier that is valid on traces and
+accepts `ss'` makes every assertion of `ss` valid.
 
-### Passes that rest on callee contracts (call elimination)
+### `PhasePreservesContractTripleWhen` (`CoreSpecification.lean`)
 
-Call elimination (`CallElim.lean`) replaces a call by its callee's contract: temporaries for the
-arguments and the `old` values, for each precondition in order its assertion, when it is not free,
-followed by its assumption, havocs of the call's results and assumptions of the postconditions. A
-source run executes the callee's body instead, so the target over-approximates the source only when
-every callee meets its contract. Its statements therefore take the callee's
-`Procedure.contractTriple` as a premise, as the Hoare rule for calls (`Procedure.call_of_contract`)
-does. The `free` clauses need no premise: a call's trace assumes every precondition, free ones
-included, before the body, and every postcondition after it (`Calls.preconditionEvents`,
-`Calls.postconditionEvents`), so the body runs where the contract's precondition holds, and the
-target's assumptions of the free clauses are among the source's: like the call, the target assumes a
-free precondition without asserting it. The callee's frame, which the Hoare rule takes as the gated
-premise `bodyFrameFrom` (the frame from every entry the body's gate admits), follows from the
-program being well formed: type checking
-rejects a body that writes a variable other than its outputs and its locals
-(`WF.WFProcedureProp.writesAllowed`), so it respects its frame from every entry its gate admits
-(`Procedure.bodyFrameFrom_of_writesAllowed`). The output types, which the Hoare rule
-takes as the premise `bodyOutputsTyped`, follow from the semantics: a run keeps every bound
-variable at its type, and the callee's entry frame types the outputs
-(`Procedure.outputAsPredicate_of_run`). The gate of the callee's body at the entry frames calls
-build, over the callee's factory to which the proof restricts the call's runtime factory
-(`Procedure.InitEnvWFHoldsAtEntry`), the entries `contractTriple` speaks of, follows from
-the typing relation (`CallElim.initEnvWFHoldsAtEntry_of_wellTyped`): the frame binds exactly the
-callee's formals and the `old` copies of its in-out formals, the names of the scopes the body is
-typed in, so the body, instantiated at the call's ground type arguments, reads and writes only
-bound variables and declares unbound ones at ground types. A structured body also has
-annotations agreeing with the frame's values (`TypeSpec.StatementsWellTyped.entry_wf`) and
-mentions only functions of the callee's factory
-(`TypeSpec.ProgramWellTyped.procWellTyped_functions`, for a program typed from a context whose
-functions are Core's built-ins); for a CFG body, the typing bounds the names of every block,
-reachable or not (`TypeSpec.CFGWellTypedWith.vars_in_scope`). The statements ask that the gate's
-parameters declare Core's built-ins and the functions of each callee's factory and reserve no
-prefix of the callees' formals, `old` names and locals, and of the labels of structured callees
-(`CallElim.CalleeNamesNotReserved`).
-
-The trace relation is `Trace.ImpliesReachabilityAndAssertValidityPerWorld`
-(`DL/Imperative/Logic/TraceRelations.lean`): in every world, the target's assumptions hold where the
-source's assumptions and the target's assertions do (reachability), and the source's assertions hold
-where the target's do (assertion validity). It relates a call's events (the assertion and assumption
-of each precondition, its body's events, the assertion and assumption of each postcondition) to
-those of its replacement (the assertion of each non-free precondition and the assumption of each
-precondition, as the call's, and the assumption of each postcondition), it composes along runs, and
-it gives the transport of validity and of Hoare triples.
-A completed run of the target ends in an environment that extends the source's by the
-temporaries (`Env.ExtendsWith isReserved`), as NondetElim's statements put it.
-The proof has three layers:
-
-- `Procedure.contractStep_of_contract` (`Languages/Core/Logic/HoareCall.lean`): a call to a
-  callee that meets its contract is related to the call's contract semantics
-  (`EvalCmdExtContractE`), at a runtime factory over any factory extending the callee's
-  preceding factory (`Lambda.Factory.Extends`), so a caller may see more functions than its
-  callees.
-- `CallElimProps.lean`: the replacement commands replay a contract call
-  (`contractCall_replay`, with `preconditionEvents_replay` for the preconditions), from a target
-  store that agrees with the source's except at the
-  temporaries (`StoreRel`); replacing calls by command lists in a statement list is simulated run
-  by run (`callReplace_simulation`); and a successful run of `callElim'` replaces each call of a
-  structured body in that way, with distinct temporaries (`callElim'_body_blockRel`). The same
-  file has the typing of call sites and the target's gate, and the combination of these lemmas
-  for one body, with the uniform typing of a typed body
-  (`exists_uniformTyping_of_statementsWellTyped`) and of the stores along runs
-  (`storeConforms_star`, in Core `StatementSemanticsProps`).
-- `CallElimCorrect.lean`: `overapproximatesTraces_coreProgram` and `triple_coreProgram`, per
-  structured procedure body of the executed pass. The source gate reserves `callElimPrefix`, the
-  prefix of the temporaries, and the target keeps the base parameters. The gate gives that the
-  body neither defines nor mentions a temporary. A temporary holding an `old` value must not be
-  named like a formal of the callee: the pass avoids the program's variable names when `avoid`
-  is set, and otherwise the statements ask that no formal of a callee have the prefix of the
-  temporaries.
-
-A call's arguments must have its callee's formal types for the replacement's `init`s to run and
-for the callee's contract precondition to apply. The statements read this from Core's typing
-relation: they ask the program to be well typed (`TypeSpec.ProgramWellTyped`, which
-`Core.typeCheck_sound_output` gives the output of `Core.typeCheck`), the body's declarations and
-call type arguments to be ground (`Statements.Ground`), and the entry store to bind the formals
-of the procedure to values of their types and the `old` copies of its in-out formals to their
-values, as `Procedure.contractPre` asks. The body is then typed in the scopes of its procedure
-(`TypeSpec.StatementsWellTyped`), and has a typing `TyOf` giving each variable one type that the
-entry store conforms to (`StoreConforms`), at whose types its `init`s declare their variables
-(`Statements.InitsUniform`), with which its annotations agree, and which types each call at the
-instances of its callee (`InstancesTyped`; `CallElim.exists_uniformTyping_of_statementsWellTyped`,
-in `CallElimProps.lean`). Since `set`s and calls write back values of the type a variable holds,
-every store a run reaches conforms to `TyOf` (`Core.storeConforms_star`). In a ground body
-the call's type arguments determine the callee instance (`Statements.Ground.undetermined`).
-The statements cover structured bodies; calls in CFG bodies are eliminated too, but are not covered
-yet.
-
-The replacement asserts the callee's preconditions and assumes its postconditions with the formals
-replaced by the call's arguments and results, and each `old x` by a temporary holding `x` at the
-call. A contract that read any other name would read it in the caller's store instead of the
-callee's frame, so the statements ask the program to be well formed (`WF.WFProgramProp`), which
-makes each callee well formed (`WF.WFProcedureProp`, which its instances keep): every free
-variable of a precondition is a formal (`WF.WFPreProp.fvarsFormals`), and every free variable of
-a postcondition is a formal or `old x` for an in-out formal `x`
-(`WF.WFPostProp.fvarsFormalsOrOld`).
-
-`CallElim.callElim'_of_callElimPipelinePhase` turns a successful run of `callElimPipelinePhase`
-into the run of `callElim'` the statements take.
-
-Limitations:
-
-- Recursive procedures: the statements take the callees' `contractTriple` as premises, so for
-  recursive procedures they do not chain into a proof of the program. That needs a contract
-  triple indexed by call depth (induction on the nesting of calls).
-- Polymorphic callers: the statements cover a caller body as written, with `Statements.Ground`.
-  A polymorphic caller whose formals, locals or call type arguments mention its type parameter
-  is covered only per instance, which needs a lemma that call elimination commutes with type
-  instantiation.
-- `WF.WFProgramProp` has no theorem deriving it from a successful type check
-  (`Program.typeCheckWF` is commented out), so it is discharged by hand.
-- Factories: `contractTriple` fixes the factory to `p.factoryBeforeProcedure` and quantifies
-  over every model of it, so a state factory with further functions, and specifications over a
-  class of models, are not covered.
-
-### Procedure correctness from a verification statement (`ProcedureAssertsValidOnTraces`)
-
-A pass that builds a statement to verify a procedure against its contract states that the
-validity of that statement gives `ProcedureAssertsValidOnTraces`
-(`Languages/Core/Analysis/ProcedureCorrectness.lean`): the procedure exists, every assertion its
-body reaches is valid, and the non-free postconditions hold at the end of every run of the
-body that finishes. `procBodyVerify_procedureCorrectOnTraces` (`ProcBodyVerifyCorrect.lean`)
-is the example.
+`PhasePreservesContractTripleWhen Pre params params' phase` says that every successful run of
+`phase` on a well-typed program `p` (`TypeSpec.ProgramWellTyped`) with `Pre C ts p f`, from a
+state as in `PhasePreservesWellTypedWhen`, returns a program `p'` in which the contract triple
+(`Procedure.contractTriple`) of `f` at `params'` gives the contract triple of `f` in `p` at
+`params`, at every instance of its type parameters. `PhasePreservesContractTripleWhen.comp`
+(`CoreSpecificationProps.lean`) composes two phases.
+`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple` and
+`Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple` state
+it for loop elimination and the insertion of loop invariant checks, and
+`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple` for the
+replacement of type parameters by opaque types, which changes procedure signatures. The
+`HoareAfterLoopElim`, `HoareAfterInsertLoopInv` and `HoareAfterGenOpaqueTypeParams` tests use them.
+This predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` each
+state that a phase keeps one property and have their own composition lemma; they are meant to
+converge on one "a phase keeps `P` when `Q`" form, so a new phase property should be written
+against that form.
 
 ### The phase contract (`Languages/Core/PipelinePhase.lean`)
 
@@ -264,6 +170,20 @@ A statement about which program facts a phase delivers, not about its semantics:
 claims and does not list in `unproved` holds of its output, given its `requires` on the input.
 Pipeline validation relies on these claims to order phases. `<Pass>FactCorrect.lean` holds
 the proofs.
+
+### Keeping programs well typed (`PhasePreservesWellTypedWhen`, `CoreSpecification.lean`)
+
+A statement about a whole `PipelinePhase`: `PhasePreservesWellTypedWhen Pre phase` says that every
+successful run of the phase, from a state with a well-formed generator and a factory holding
+`Core.Factory`, on a program that `TypeSpec.ProgramWellTyped` accepts in a context `C` (holding
+that factory and `Core.KnownTypes`) and scopes `ts` with `Pre C ts p`, returns a program accepted
+in the same `C` and `ts`, and ends in a state with the same properties, so the statements of
+consecutive phases compose, each starting from the factory the one before it left.
+Keeping `C` and `ts` fixed fits phases that add only local variables and labels. A pass states it
+as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in `<Pass>Correct.lean`
+when there is no Core-level file. A program well typed in empty scopes makes progress
+(`Core.Program.Progresses`, by `TypeSpec.ProgramWellTyped.progress`), so what such a phase returns
+does too; a run about to call a callee that runs forever counts as making progress.
 
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 
@@ -281,3 +201,30 @@ asserted under the facts before it has a lemma of `p'` with the same name and me
 asserted under the facts before it, whose truth implies the original's (`DeclsReflect`). On
 programs without procedures it gives `PhaseOverapproximatesFrom`
 (`PhaseReflectsLemmas.overapproximates`). `MonomorphizeFunctionsCorrect.lean` is an example.
+
+## Correctness statements whose styles are not conventional
+
+Each subsection explains one form succinctly, in fewer than 7 sentences; for details or relevant
+lemmas, refer to the file named in its heading. The statements in this section do not take the
+forms above: they rest on other premises or conclude other properties.
+
+### ProcBodyVerify: procedure correctness from a verification statement
+
+A pass that builds a statement to verify a procedure against its contract states that the
+validity of that statement gives `ProcedureAssertsValidOnTraces`
+(`Languages/Core/Analysis/ProcedureCorrectness.lean`): the procedure exists, every assertion its
+body reaches is valid, and the non-free postconditions hold at the end of every run of the
+body that finishes. `procBodyVerify_procedureCorrectOnTraces` (`ProcBodyVerifyCorrect.lean`)
+is the example.
+
+### CallElim: rests on callee contracts
+
+Call elimination replaces a call by its callee's contract (assertions of the preconditions,
+havocs of the results, assumptions of the postconditions), so the target over-approximates the
+source only when every callee meets its contract. Its statements therefore take each callee's
+contract triple as a premise, as the Hoare rule for calls does, and relate traces by a relation
+under which the target's assumptions hold where the source's do and the source's assertions hold
+where the target's do. They cover structured bodies of well-typed, well-formed programs whose
+bodies are ground. Not covered yet: calls in CFG bodies, recursive procedures, polymorphic
+callers beyond each instance, and keeping programs well typed, since a copied contract may
+mention a function declared after the caller.

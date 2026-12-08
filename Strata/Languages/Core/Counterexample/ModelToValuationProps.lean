@@ -13,7 +13,8 @@ import all Strata.DL.Lambda.LExprEvalProps
 import Strata.Languages.Core.InterpreterProps
 import Strata.Languages.Core.InterpreterDomainProps
 import all Strata.DL.Lambda.Denote.LExprDenote
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.Denote.LExprDenoteProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Util.RealProps
 public import Strata.Languages.Core.InterpreterEvalSound
 public import Strata.DL.Lambda.Denote.LExprDenote
@@ -495,7 +496,18 @@ theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpIn
   · obtain ⟨hf', he⟩ := hget f hf (by simp [isUninterpretedConst, hb])
     exact he ▸ h.1 f hf' body (he ▸ hb)
   · obtain ⟨hf', he⟩ := hget f hf (by simp [isUninterpretedConst, hc])
-    exact he ▸ h.2 f hf' ceval (he ▸ hc)
+    have hG : ∀ n as s, (withConsts F I).isGroundConstr n as s = F.isGroundConstr n as s :=
+      Factory.isGroundConstr_congr fun n => by
+        rw [withConsts_getElem?]
+        cases F[n]? with
+        | none => rfl
+        | some g =>
+          simp only [Option.map_some, interpretConst]
+          split
+          · split <;> rfl
+          · rfl
+    exact LFunc.InterpConsistentEval.mono (fun e => (LExpr.ctorsIn_congr hG e).2)
+      (he ▸ h.2 f hf' ceval (he ▸ hc))
 
 /-- **The `(c) → (b)` bridge with interpreted constants.** A `genuine` validity verdict of
     the VC check under `withConsts F I` (the factory `F` with each constant of `I` fixed

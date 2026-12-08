@@ -5,20 +5,20 @@
 -/
 module
 
-meta import all StrataTest.Languages.Core.Tests.StringEvalAgreementTest
+meta import StrataTest.Languages.Core.Tests.EvalAgreementTestUtils
 
 /-! # Core's evaluators of integers, bitvectors, datatypes, maps and sequences agree with cvc5
 
 `StringEvalAgreementTest.lean` checks that Core's evaluator and cvc5 decide lemmas over
 strings alike: each lemma is verified on literals, which Core's evaluator folds, and on
 parameters assumed equal to those literals, which cvc5 decides. This file uses the same
-machinery for the other values Core's evaluator computes with: integers (the two rounding
-conventions of division and remainder), bitvectors (wrapping arithmetic, division, bitwise
-operators, comparisons, shifts, overflow predicates, conversions to and from integers),
-datatypes (testers, selectors and equality of constructor terms), maps and sequences (their
-operations on literals). A lemma's
-arguments are typed Core literals, and a list of lemmas may need declarations first (the
-datatypes), which `check` takes as a prelude.
+machinery, from `EvalAgreementTestUtils.lean`, for the other values Core's evaluator computes
+with: integers (the two rounding conventions of division and remainder), bitvectors
+(wrapping arithmetic, division, bitwise operators, comparisons, shifts, overflow predicates,
+conversions to and from integers), datatypes (testers, selectors and equality of constructor
+terms), maps and sequences (their operations on literals). A lemma's arguments are typed
+Core literals, and a list of lemmas may need declarations first (the datatypes), which
+`check` takes as a prelude.
 
 Each line prints both verdicts and who reached them, as in the string test: `evaluator`
 when no query reached the solver, `cvc5` when one did. A line ending in `DISAGREE` is a
@@ -38,7 +38,7 @@ open Strata
 
 namespace Core.CoreEvalAgreementTest
 
-open Core.StringEvalAgreementTest (Case verdicts comparison who)
+open Core.EvalAgreementTestUtils (Case agreementLine compareForms)
 
 /-! ## Typed lemmas -/
 
@@ -76,19 +76,10 @@ private def TypedCase.onParameters (c : TypedCase) : String :=
     {c.toCase.render (s!"a{·}")};\n};\n"
 
 /-- Verify each case on literals and on parameters, after `prelude`, and print both verdicts
-    and who reached them. Fails if a parameter lemma did not reach the solver: the pipeline
-    would then have folded it with the assumed equalities, and the case would compare the
-    evaluator with itself. -/
-private def check (cases : List TypedCase) (prelude : String := "") : IO Unit := do
-  let onLiterals ← verdicts (prelude ++ String.join (cases.map TypedCase.onLiterals))
-  let onParameters ← verdicts (prelude ++ String.join (cases.map TypedCase.onParameters))
-  for c in cases do
-    match onLiterals.lookup c.name, onParameters.lookup c.name with
-    | some (l, ls), some (p, ps) =>
-      unless ps do
-        throw (IO.userError s!"{c.name}: the parameter lemma did not reach the solver")
-      IO.println s!"{c.name}: {who ls} {l}, {who ps} {p}{comparison l p}"
-    | _, _ => IO.println s!"{c.name}: missing obligation"
+    and who reached them (`agreementLine`). -/
+private def check (cases : List TypedCase) (prelude : String := "") : IO Unit :=
+  compareForms TypedCase.name cases TypedCase.onLiterals TypedCase.onParameters
+    (fun c => agreementLine c.name) (prelude := prelude)
 
 /-! ## Integer division and remainder
 

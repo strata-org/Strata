@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.Analysis.ProcedureCorrectness
 public import Strata.Transform.CoreSpecificationProps
+public import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 public import Strata.DL.Imperative.Logic.TerminationProps
 public import Strata.Languages.Core.DeclFormulas
 import Strata.Languages.Core.StatementSemanticsProps
@@ -26,17 +27,6 @@ import all Strata.Util.ListMap
 - `procedureAssertsValidOnTraces_of_overapproximates` — a transformation that
   overapproximates a procedure body's traces preserves
   `ProcedureAssertsValidOnTraces` backwards.
-- `axiomsBeforeProcedureDecl_of_noAxioms`: a procedure preceded by no axiom or
-  `distinct` declaration has no axiom assumption at its entry.
-- `AxiomsBeforeProcedureDecl.callee`: at a call, the axioms of a callee declared no
-  later than the caller follow from the caller's entry, when they read no variable
-  (`AxiomsBeforeProcedureDecl.of_declaredBefore`, `AxiomsBeforeProcedureDecl.of_closed`).
-- `AxiomsBeforeProcedureDecl.eval_of_mem`, `AxiomsBeforeProcedureDecl.pairwise_of_mem`:
-  at an entry satisfying `AxiomsBeforeProcedureDecl`, each axiom declared before the
-  procedure evaluates to `true`, and the expressions of each `distinct` declared
-  before it evaluate pairwise differently.
-- `AxiomsBeforeProcedureDecl.mapFactory`: the axioms still hold when the entry's runtime
-  factory is replaced by its image under a map that preserves the semantics.
 -/
 
 public section
@@ -44,163 +34,6 @@ public section
 namespace Core.Specification
 
 open Core Core.Logic Imperative Strata.Logic Imperative.Logic
-
-/-! ## Axioms and distincts visible to a procedure -/
-
-/-- If no axiom or `distinct` declaration precedes `entryProcName`, every environment
-    satisfies `AxiomsBeforeProcedureDecl`. -/
-theorem axiomsBeforeProcedureDecl_of_noAxioms {entryProcName : String} {p : Program}
-    (h : (p.declsBeforeProcedure entryProcName).all fun d =>
-      match d with
-      | .ax _ _ | .distinct _ _ _ => false
-      | _ => true)
-    (ρ₀ : Imperative.Env Expression) :
-    AxiomsBeforeProcedureDecl entryProcName p ρ₀ := by
-  simp only [List.all_eq_true] at h
-  unfold AxiomsBeforeProcedureDecl
-  generalize p.declsBeforeProcedure entryProcName = decls at h
-  induction decls with
-  | nil => trivial
-  | cons d ds ih =>
-      rw [List.foldr_cons]
-      have hd := h d List.mem_cons_self
-      have hds := ih fun d hdmem => h d (List.mem_cons_of_mem _ hdmem)
-      cases d <;> simp at hd
-      all_goals exact hds
-
-/-- Each axiom declared before `entryProcName` evaluates to `true` in an environment
-    satisfying `AxiomsBeforeProcedureDecl`. -/
-theorem AxiomsBeforeProcedureDecl.eval_of_mem {entryProcName : String} {p : Program}
-    {ρ₀ : Imperative.Env Expression}
-    (h : AxiomsBeforeProcedureDecl entryProcName p ρ₀)
-    {a : Axiom} {md : Imperative.MetaData Expression}
-    (ha : Decl.ax a md ∈ p.declsBeforeProcedure entryProcName) :
-    Expression.eval ρ₀.factory ρ₀.store a.e = some (HasBool.ttVal ρ₀.factory) := by
-  unfold AxiomsBeforeProcedureDecl at h
-  generalize p.declsBeforeProcedure entryProcName = decls at h ha
-  induction decls with
-  | nil => cases ha
-  | cons d ds ih =>
-    rcases List.mem_cons.mp ha with rfl | hm
-    · exact h.1
-    · cases d <;> simp only [List.foldr_cons] at h <;> first | exact ih h.2 hm | exact ih h hm
-
-/-- The expressions of each `distinct` declaration before `entryProcName` evaluate
-    pairwise differently in an environment satisfying `AxiomsBeforeProcedureDecl`. -/
-theorem AxiomsBeforeProcedureDecl.pairwise_of_mem {entryProcName : String} {p : Program}
-    {ρ₀ : Imperative.Env Expression}
-    (h : AxiomsBeforeProcedureDecl entryProcName p ρ₀)
-    {name : Expression.Ident} {es : List Expression.Expr}
-    {md : Imperative.MetaData Expression}
-    (hd : Decl.distinct name es md ∈ p.declsBeforeProcedure entryProcName) :
-    List.Pairwise (fun e₁ e₂ =>
-      Expression.eval ρ₀.factory ρ₀.store e₁ ≠ Expression.eval ρ₀.factory ρ₀.store e₂) es := by
-  unfold AxiomsBeforeProcedureDecl at h
-  generalize p.declsBeforeProcedure entryProcName = decls at h hd
-  induction decls with
-  | nil => cases hd
-  | cons d ds ih =>
-    rcases List.mem_cons.mp hd with rfl | hm
-    · exact h.1
-    · cases d <;> simp only [List.foldr_cons] at h <;> first | exact ih h.2 hm | exact ih h hm
-
-/-! ### Axioms at a call
-
-A call needs the callee's axioms at the callee's entry store
-(`Hoare.Procedure.call_of_contract`). The caller has its own axioms at its entry. When the
-callee is declared no later than the caller, its axioms are among the caller's, and when
-they read no variable they hold in every store over the same factory. A run keeps the
-factory, so the caller's entry assumption gives the callee's at every call. -/
-
-/-- **Closed axioms hold by the factory alone.** If every declaration formula of `p` reads
-    no variable (`Analysis.Program.formulasTypedB`), the axioms and `distinct` declarations
-    before `entryProcName` hold in an environment once they hold in one with the same
-    factory. Only `.fvar` nodes read the store; constants and functions are `.op` nodes,
-    which read the factory. -/
-theorem AxiomsBeforeProcedureDecl.of_closed {entryProcName : String} {p : Program}
-    {ρ ρ' : Imperative.Env Expression}
-    (htyped : Analysis.Program.formulasTypedB p = Bool.true)
-    (hfac : ρ.factory = ρ'.factory)
-    (h : AxiomsBeforeProcedureDecl entryProcName p ρ) :
-    AxiomsBeforeProcedureDecl entryProcName p ρ' := by
-  obtain ⟨σ, f⟩ := ρ
-  obtain ⟨σ', f'⟩ := ρ'
-  obtain rfl : f = f' := hfac
-  -- a closed expression evaluates alike in every store
-  have heval : ∀ {e : Expression.Expr} (σ₁ σ₂ : CoreStore), e.freeVars.isEmpty = Bool.true →
-      Expression.eval f σ₁ e = Expression.eval f σ₂ e := fun {e} _ _ he =>
-    Lambda.LExpr.denoteEval_congr e fun _ _ hx => by
-      rw [List.isEmpty_iff.mp he] at hx; cases hx
-  have hclosed : ∀ d ∈ p.declsBeforeProcedure entryProcName,
-      Analysis.declFormulasTyped d = Bool.true := fun d hd =>
-    List.all_eq_true.mp htyped d ((List.takeWhile_prefix _).subset hd)
-  unfold AxiomsBeforeProcedureDecl at h ⊢
-  generalize p.declsBeforeProcedure entryProcName = decls at h hclosed
-  induction decls with
-  | nil => trivial
-  | cons d ds ih =>
-    have hd := Bool.and_eq_true _ _ |>.mp (hclosed d List.mem_cons_self)
-    have hds := fun h' => ih h' fun d hdm => hclosed d (List.mem_cons_of_mem _ hdm)
-    cases d with
-    | ax a md =>
-      simp only [List.foldr_cons] at h ⊢
-      have ha : a.e.freeVars.isEmpty = Bool.true :=
-        (Bool.and_eq_true _ _ |>.mp (List.all_eq_true.mp hd.1 a.e List.mem_cons_self)).1
-      exact ⟨(heval σ' σ ha).trans h.1, hds h.2⟩
-    | distinct name es md =>
-      simp only [List.foldr_cons] at h ⊢
-      have hes := List.all_eq_true.mp hd.2
-      exact ⟨h.1.imp_of_mem fun {e₁ e₂} h₁ h₂ hne heq => hne <|
-        (heval σ σ' (hes e₁ h₁)).trans <| heq.trans (heval σ' σ (hes e₂ h₂)), hds h.2⟩
-    | _ => simpa only [List.foldr_cons] using hds (by simpa only [List.foldr_cons] using h)
-
-/-- **A procedure declared no later sees no more axioms.** If the declarations before
-    `callee` are at most as many as those before `caller`, an environment that satisfies
-    the axioms before `caller` satisfies those before `callee`. -/
-theorem AxiomsBeforeProcedureDecl.of_declaredBefore {caller callee : String} {p : Program}
-    {ρ : Imperative.Env Expression}
-    (hbefore : (p.declsBeforeProcedure callee).length ≤ (p.declsBeforeProcedure caller).length)
-    (h : AxiomsBeforeProcedureDecl caller p ρ) :
-    AxiomsBeforeProcedureDecl callee p ρ := by
-  obtain ⟨rest, hrest⟩ : p.declsBeforeProcedure callee <+: p.declsBeforeProcedure caller :=
-    List.prefix_of_prefix_length_le (List.takeWhile_prefix _) (List.takeWhile_prefix _) hbefore
-  unfold AxiomsBeforeProcedureDecl at h ⊢
-  rw [← hrest] at h
-  generalize p.declsBeforeProcedure callee = decls at h
-  induction decls with
-  | nil => trivial
-  | cons d ds ih =>
-    cases d <;> simp only [List.cons_append, List.foldr_cons] at h ⊢ <;>
-      first | exact ⟨h.1, ih h.2⟩ | exact ih h
-
-/-- **The callee's axioms at a call, from the caller's entry.** Let `callee` be declared no
-    later than `caller`, in a program whose declaration formulas read no variable
-    (`Analysis.Program.formulasTypedB`). An
-    environment that satisfies the axioms before `caller` gives, for every store over its
-    factory, an environment that satisfies the axioms before `callee`. This is the premise
-    `haxioms` of `Hoare.Procedure.call_of_contract`, since a run keeps the factory. -/
-theorem AxiomsBeforeProcedureDecl.callee {caller callee : String} {p : Program}
-    {ρ ρ' : Imperative.Env Expression}
-    (hbefore : (p.declsBeforeProcedure callee).length ≤ (p.declsBeforeProcedure caller).length)
-    (htyped : Analysis.Program.formulasTypedB p = Bool.true)
-    (hfac : ρ.factory = ρ'.factory)
-    (h : AxiomsBeforeProcedureDecl caller p ρ) :
-    AxiomsBeforeProcedureDecl callee p ρ' :=
-  (h.of_declaredBefore hbefore).of_closed htyped hfac
-
-/-- The axioms and `distinct` declarations before a procedure hold at an entry whose runtime
-    factory is replaced by its image under a map that preserves the semantics
-    (`FactoryMapPreservesSemantics`) when they hold at the entry. -/
-theorem AxiomsBeforeProcedureDecl.mapFactory {φ : Expression.Factory → Expression.Factory}
-    (hφ : FactoryMapPreservesSemantics (P := Expression) φ) {n : String} {p : Program}
-    {σ : CoreStore} {fac : Expression.Factory}
-    (h : AxiomsBeforeProcedureDecl n p ⟨σ, fac⟩) :
-    AxiomsBeforeProcedureDecl n p ⟨σ, φ fac⟩ := by
-  have he : ∀ σ e, Lambda.LExpr.denoteEval (φ fac) σ e = Lambda.LExpr.denoteEval fac σ e :=
-    fun σ e => congrFun (congrFun (hφ.eval fac) σ) e
-  unfold AxiomsBeforeProcedureDecl at h ⊢
-  simpa only [he, hφ.ttVal] using h
-
 
 /-! ## Postconditions checked on the trace
 
