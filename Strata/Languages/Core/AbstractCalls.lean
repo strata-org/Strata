@@ -125,10 +125,13 @@ private def abstractFunctions (fns : List Function) :
     lemma's type parameters `typeArgs` and every type variable of `binders` and `e`, the type
     variables in scope in the lemma, so none captures one of them.
 
-    TODO: prove the two properties the termination and well-formedness checks
-    rely on: the result mentions no function of `fns`, and the result implies
-    `Lemma.forallOver binders e` for every interpretation of the functions of
-    `fns`. -/
+    When the result holds, `e` holds under every valuation of its free variables, for every
+    interpretation of the functions of `fns` (`denote_of_forallAbstractingCalls`), and the
+    result is Boolean (`hasTypeA_forallAbstractingCalls`), if `e` is Boolean, has no loose
+    bound variable, the free occurrences of each binder in `e` carry the binder's type, and the
+    calls of the functions of `fns` in `e` are annotated as type checking leaves them.
+
+    TODO: prove that the result mentions no function of `fns`. -/
 def Lemma.forallAbstractingCalls (fns : List Function) (typeArgs : List TyIdentifier)
     (binders : List (CoreIdent × LMonoTy)) (e : LExpr CoreLParams.mono) :
     LExpr CoreLParams.mono :=

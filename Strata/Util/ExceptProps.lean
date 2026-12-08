@@ -284,6 +284,37 @@ theorem mapM_except_mem_right {α β ε : Type _} (f : α → Except ε β) :
       ∀ b ∈ bs, ∃ a ∈ as, f a = .ok b :=
   fun as bs h _ hb => (mapM_except_rel₂ f as bs h).exists_of_mem_right hb
 
+/-- A successful `flatMapM` is the concatenation of the lists `f` returns for each input. -/
+theorem flatMapM_except_ok {α β ε : Type} (f : α → Except ε (List β)) :
+    ∀ (as : List α) (bs : List β), as.flatMapM f = .ok bs →
+      ∃ bss, List.Rel₂ (fun a b => f a = .ok b) as bss ∧ bs = bss.flatten
+  | [], bs, h => by
+    simp only [List.flatMapM_nil, pure, Except.pure, Except.ok.injEq] at h
+    exact ⟨[], .nil, h.symm⟩
+  | a :: as, bs, h => by
+    rw [List.flatMapM_cons] at h
+    obtain ⟨b, hb, h⟩ := (Except.bind_is_ok _ _ _).mp h
+    obtain ⟨bs', hbs', h⟩ := (Except.bind_is_ok _ _ _).mp h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    obtain ⟨bss, hrel, rfl⟩ := flatMapM_except_ok f as bs' hbs'
+    exact ⟨b :: bss, .cons hb hrel, by simp [h]⟩
+
+/-- A successful `flatMapM` succeeds on every input, and its result holds exactly the elements
+    of the lists `f` returns for the inputs. -/
+theorem flatMapM_except_mem {α β ε : Type} {f : α → Except ε (List β)} {l : List α}
+    {r : List β} (h : l.flatMapM f = .ok r) :
+    (∀ x ∈ l, ∃ rx, f x = .ok rx) ∧ ∀ y, y ∈ r ↔ ∃ x ∈ l, ∃ rx, f x = .ok rx ∧ y ∈ rx := by
+  obtain ⟨bss, hrel, rfl⟩ := flatMapM_except_ok f l r h
+  refine ⟨fun x hx => (hrel.exists_of_mem_left hx).elim fun b hb => ⟨b, hb.2⟩, fun y => ?_⟩
+  simp only [List.mem_flatten]
+  constructor
+  · rintro ⟨b, hb, hy⟩
+    obtain ⟨x, hx, hfx⟩ := hrel.exists_of_mem_right hb
+    exact ⟨x, hx, b, hfx, hy⟩
+  · rintro ⟨x, hx, rx, hfx, hy⟩
+    obtain ⟨b, hb, hfb⟩ := hrel.exists_of_mem_left hx
+    exact ⟨b, hb, Except.ok.inj (hfb.symm.trans hfx) ▸ hy⟩
+
 /-- If a `for` loop that throws when `b` fails succeeds, `b` holds on every element. -/
 theorem forIn_guard_all {ε α : Type} (b : α → Bool) (e : α → ε) :
     ∀ (xs : List α) (s r : PUnit),

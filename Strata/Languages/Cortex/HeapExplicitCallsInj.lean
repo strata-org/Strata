@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.HeapExplicitCallsFrame
 import Strata.Util.StringProps
+import Strata.Util.ExceptProps
 import all Init.Data.String.TakeDrop
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 import all Strata.Languages.Cortex.Semantics

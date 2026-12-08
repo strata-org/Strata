@@ -1548,6 +1548,28 @@ theorem mem_getOps_of_opAnnots {T : LExprParamsT} :
   | const | bvar | fvar => intro p hp; simp [LExpr.opAnnots] at hp
   | _ => intro p hp; simp_all [LExpr.opAnnots, LExpr.getOps] <;> grind
 
+/-- An expression with no bound variable has no loose one at any depth. -/
+theorem lcAt_of_hasBVar {T : LExprParamsT} {e : LExpr T} (h : e.hasBVar = false) :
+    ∀ k, e.lcAt k = true := by
+  induction e <;> intro k <;> simp_all [LExpr.hasBVar, LExpr.lcAt]
+
+/-- Erasing the type ascriptions of `e` adds no free variable, operator annotation, operator,
+    binder annotation or annotation type variable: each of these lists of the erased expression
+    is among that of `e`. -/
+theorem eraseAscriptions_subset {T : LExprParams} (e : LExpr T.mono) :
+    e.eraseAscriptions.freeVars ⊆ e.freeVars ∧ e.eraseAscriptions.opAnnots ⊆ e.opAnnots ∧
+      e.eraseAscriptions.getOps ⊆ e.getOps ∧
+      e.eraseAscriptions.binderAnnotations ⊆ e.binderAnnotations ∧
+      annotTyVars e.eraseAscriptions ⊆ annotTyVars e := by
+  induction e with
+  | app m f a ihf iha =>
+    simp only [LExpr.eraseAscriptions]
+    split <;> simp only [LExpr.freeVars, LExpr.opAnnots, LExpr.getOps,
+      LExpr.binderAnnotations, annotTyVars, exprAnnotTys, List.flatMap_append] at * <;>
+      grind [List.Subset]
+  | _ => simp_all [LExpr.eraseAscriptions, LExpr.freeVars, LExpr.opAnnots, LExpr.getOps,
+      LExpr.binderAnnotations, annotTyVars, exprAnnotTys] <;> grind [List.Subset]
+
 omit [DecidableEq T.IDMeta] in
 /-- Rewriting annotations by `φ` rewrites the annotation of each free-variable occurrence by
     `φ`. -/

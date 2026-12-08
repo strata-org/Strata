@@ -26,7 +26,9 @@ Key theorems:
 * `runTransformsRecording_records_cfg` — the same for a recording run, whose carriers for CFG
   bodies are those of the records (`PhaseRecord.cfgCarriers`);
 * `RunRecords.of_map` — records of a run of phases that differ from others only in what the
-  statement lift does not read are records of a run of those others. -/
+  statement lift does not read are records of a run of those others;
+* `RunRecords.phasesProduce` — the records of a run are a run of their phases one after the
+  other (`PhasesProduce`). -/
 
 namespace Core
 
@@ -308,6 +310,34 @@ theorem RunRecords.of_map {f : PipelinePhase → PipelinePhase}
       congrArg (fun l => l.getLast?.getD p) (PhaseRecord.relabel_output f records qs hmap)
     simp only [List.getLast?_map] at hout
     exact hout.trans hlast
+
+/-- Chained records of successful phase runs from `p` are a run of their phases
+    (`PhasesProduce`) from `p` to the last record's output. -/
+private theorem PhasesProduce.of_records : ∀ {p : Program} {rs : List PhaseRecord},
+    PhaseRecord.Chained rs → (∀ r ∈ rs.head?, r.input = p) →
+    (∀ r ∈ rs, r.phase.Produces r.input r.output) →
+    PhasesProduce (rs.map (·.phase)) p ((rs.getLast?.map (·.output)).getD p)
+  | p, [], _, _, _ => .nil p
+  | _, [r], _, hh, hp => by
+    obtain rfl := hh r rfl
+    exact .cons (hp r List.mem_cons_self) (.nil _)
+  | _, r :: r' :: rs, hc, hh, hp => by
+    obtain rfl := hh r rfl
+    have ih := PhasesProduce.of_records (p := r'.input) hc.2 (fun _ hx => by cases hx; rfl)
+      fun x hx => hp x (List.mem_cons_of_mem _ hx)
+    refine .cons (hc.1 ▸ hp r List.mem_cons_self) ?_
+    rw [List.getLast?_cons_cons]
+    cases hx : (r' :: rs).getLast? with
+    | none => simp at hx
+    | some x => simpa [hx] using ih
+
+/-- **The records of a pipeline run are a run of their phases** (`PhasesProduce`) from the
+    input program to the one the run has reached. -/
+theorem RunRecords.phasesProduce {p cur : Program} {phases : List PipelinePhase}
+    {links : List RuntimeBackLink} {records : List PhaseRecord}
+    (h : RunRecords p phases cur links records) :
+    PhasesProduce (records.map (·.phase)) p cur :=
+  h.2.2.2.1 ▸ PhasesProduce.of_records h.2.1 h.2.2.1 fun r hr => (h.2.2.2.2 r hr).2
 
 end -- public section
 

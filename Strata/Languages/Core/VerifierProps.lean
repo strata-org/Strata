@@ -107,7 +107,9 @@ Key theorems:
 * `buildEnv_constrsNotBool_funcs` — the same when `buildEnv` also registers the program's
   functions, none of which is a constructor producing a Boolean;
 * `Program.eraseStatementMetaData_tagStatements` — tagging a program's statements
-  (`Program.tagStatements`) changes only their metadata. -/
+  (`Program.tagStatements`) changes only their metadata;
+* `transformPipelinePhases_termCheck_segment` — the verification pipeline runs type checking,
+  ascription erasure, phases that keep recursive blocks, then `termCheck`. -/
 
 namespace Core
 
@@ -2314,6 +2316,50 @@ theorem Program.eraseStatementMetaData_tagStatements (p : Program) :
   simp only [Program.eraseStatementMetaData, Program.tagStatements, StateT.run']
   congr 1
   exact mapM_run_fst_map p.decls (fun d _ => Decl.eraseStatementMetaData_tagged d) 0
+
+/-- **In the verification pipeline, the phases between ascription erasure and `termCheck` keep
+    recursive blocks.** The phase list (`transformPipelinePhases`) is a prefix, the
+    type-checking phase, the ascription-erasing phase, phases `mid` that keep recursive blocks
+    (`PipelinePhase.KeepsRecBlocks`), `termCheck`, and the rest. -/
+theorem transformPipelinePhases_termCheck_segment (options : VerifyOptions)
+    (moreFns : Lambda.Factory CoreLParams) :
+    ∃ pre mid post, transformPipelinePhases options moreFns =
+      pre ++ unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) ::
+        unchangedLabelCexLink eraseAscriptionsPipelinePhase ::
+          (mid ++ termCheckCexLink termCheckPipelinePhase :: post) ∧
+      ∀ pp ∈ mid, pp.KeepsRecBlocks := by
+  refine ⟨if options.vcgen matches .symexec _ then
+      [unchangedLabelCexLink hoistNondetChoicesPipelinePhase] else [],
+    (procedureFilterPhases options).1.map filterProceduresCexLink ++
+      (if options.vcgen matches .symexec _ then [] else
+        [unchangedLabelCexLink (ProgramFact.assertPhase .noCFGBodies)]) ++
+      (if options.vcgen matches .symexec _ then [unchangedLabelCexLink cfgLoopElimPipelinePhase]
+        else []) ++ [callElimCexLink callElimPipelinePhase],
+    [precondElimCexLink (precondElimPipelinePhase options.effectiveContractWF),
+      unchangedLabelCexLink seqTotalizePipelinePhase] ++
+      (procedureFilterPhases options).2.map filterProceduresCexLink ++
+      [insertLoopInvCexLink insertLoopInvariantAssertsPipelinePhase,
+       loopElimCexLink loopElimPipelinePhase], ?_, ?_⟩
+  · simp only [transformPipelinePhases, transformTypeCheckPhases, transformLinkedPhases]
+    split <;> simp_all
+  · intro pp hpp
+    simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at hpp
+    rcases hpp with ((⟨q, hq, rfl⟩ | hpp) | hpp) | rfl
+    · unfold procedureFilterPhases at hq
+      split at hq <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+      subst hq
+      exact filterProceduresPhase_keepsRecBlocks _ _
+    · split at hpp <;>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, List.not_mem_nil,
+          or_false] at hpp
+      subst hpp
+      exact assertFactPhase_keepsRecBlocks _ _
+    · split at hpp <;>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, List.not_mem_nil,
+          or_false] at hpp
+      subst hpp
+      exact cfgLoopElimPhase_keepsRecBlocks
+    · exact callElimPhase_keepsRecBlocks
 
 end -- public section
 

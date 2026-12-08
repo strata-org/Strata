@@ -293,7 +293,7 @@ theorem DeclsWellTyped.of_find? {P : Program} {C C' : LContext CoreLParams}
 /-! ### Programs whose procedures change only their bodies -/
 
 /-- A declaration ends in a context that extends the one it starts in. -/
-private theorem DeclWellTyped.contextExtends {P : Program} {C C' : LContext CoreLParams}
+theorem DeclWellTyped.contextExtends {P : Program} {C C' : LContext CoreLParams}
     {ts : TypeScopes} {d : Decl} (h : DeclWellTyped P C ts d C') : ContextExtends C C' := by
   cases h with
   | type_con _ _ _ _ hadd => exact .of_addKnownTypeWithError hadd

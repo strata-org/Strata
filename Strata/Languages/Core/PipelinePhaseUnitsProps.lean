@@ -74,7 +74,17 @@ Key theorems:
   `filterProceduresPhase_procNamesUnique`,
   `cfgLoopElimPhase_procNamesUnique`, `callElimPhase_procNamesUnique`,
   `termCheckPhase_procNamesUnique`, `precondElimPhase_procNamesUnique`,
-  `seqTotalizePhase_procNamesUnique` — these phases keep unique procedure names unique. -/
+  `seqTotalizePhase_procNamesUnique` — these phases keep unique procedure names unique;
+* `filterProceduresPhase_keepsRecBlocks`, `assertFactPhase_keepsRecBlocks`,
+  `cfgLoopElimPhase_keepsRecBlocks`, `callElimPhase_keepsRecBlocks` — these phases output only
+  recursive blocks of their input (`PipelinePhase.KeepsRecBlocks`), and so do phases run one
+  after the other that do (`PhasesProduce.recBlocksFrom`);
+* `eraseAscriptionsPhase_recBlocksErasedFrom` — each recursive block the ascription-erasing
+  phase outputs is one of its input, its members' ascriptions possibly erased;
+* `typeCheckPhase_decls` — the type-checking phase returns the declarations `Core.typeCheck`
+  returns;
+* `termCheckPhase_of_post` — what every run of `termCheck` gives holds of what the
+  termination-check phase produces. -/
 
 namespace Core
 
@@ -856,6 +866,166 @@ theorem precondElimPhase_procNamesUnique {mode : ContractWFMode} {p p' : Program
       rw [Program.addIdentPrefixes_decls, Program.addIdentPrefixes_decls]
       have h := PrecondElim.precondElim_procNamesUnique p mode _ hu _ _ _ hpe n
       split <;> simpa using h
+
+/-! ## Recursive blocks along the phases -/
+
+/-- Phases that keep recursive blocks, run one after the other, keep recursive blocks. -/
+theorem PhasesProduce.recBlocksFrom {ps : List PipelinePhase} {p p' : Program}
+    (h : PhasesProduce ps p p') (hk : ∀ pp ∈ ps, pp.KeepsRecBlocks) :
+    Program.RecBlocksFrom p p' := by
+  induction h with
+  | nil => exact fun _ _ h => h
+  | cons hp _ ih =>
+    exact fun fs md hm => hk _ (List.mem_cons_self ..) _ _ hp fs md
+      (ih (fun pp hpp => hk pp (List.mem_cons_of_mem _ hpp)) fs md hm)
+
+/-- The declaration `d` when it is not a procedure. -/
+private def nonProc : Decl → Option Decl
+  | .proc _ _ => none
+  | d => some d
+
+/-- A program with the same declarations other than procedures, at the same positions, has
+    only recursive blocks of the other. -/
+private theorem recBlocksFrom_of_map {p q : Program}
+    (h : q.decls.map nonProc = p.decls.map nonProc) : Program.RecBlocksFrom p q := by
+  intro fs md hm
+  have hs : some (Decl.recFuncBlock fs md) ∈ p.decls.map nonProc := by
+    rw [← h]; exact List.mem_map_of_mem (f := nonProc) hm
+  obtain ⟨d, hd, he⟩ := List.mem_map.1 hs
+  cases d <;> simp_all [nonProc]
+
+/-- `runProgramTyped` keeps every declaration that is not a procedure at its position. -/
+private theorem runProgramTyped_nonProc
+    (f : TypeSpec.TypeScopes → Statement → CoreTransformM (Option (List Statement)))
+    (p : Program) (tl : Option (List String))
+    (cc : Option (TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command))))
+    (cb : Option (Procedure → DetCFG → CoreTransformM (Bool × DetCFG))) :
+    Post (runProgramTyped f p tl cc cb)
+      (fun r => r.2.decls.map nonProc = p.decls.map nonProc) := by
+  unfold runProgramTyped
+  refine .bind (Post.true _) fun _ _ => ?_
+  refine .bind (Post.forIn_list _ (fun b => b.2.map nonProc = p.decls.map nonProc) rfl ?_)
+    fun b h => ?_
+  · rintro ⟨d, i⟩ hx b hb
+    dsimp only
+    repeat' first
+      | exact .pure hb
+      | exact Post.throw
+      | split
+      | refine .bind (Post.true _) fun _ _ => ?_
+    all_goals
+      refine .pure ?_
+      rw [List.mem_zipIdx_iff_getElem?] at hx
+      simp only [ForInStep.value]
+      rw [List.map_set, hb]
+      apply List.ext_getElem?
+      intro j
+      rw [List.getElem?_set]
+      split <;> (try split) <;> simp_all [List.getElem?_map, nonProc]
+  · obtain ⟨_, _⟩ := b
+    exact .bind (Post.true _) fun _ _ => .pure h
+
+/-- Declaring the generated types keeps the recursive blocks of the transform it follows. -/
+private theorem declareGeneratedTypes_recBlocks (pre : String) (taken : Std.HashSet String)
+    (t : CoreTransformM (Bool × Program)) (p : Program)
+    (h : Post t (fun r => Program.RecBlocksFrom p r.2)) :
+    Post (declareGeneratedTypes pre taken t) (fun r => Program.RecBlocksFrom p r.2) := by
+  unfold declareGeneratedTypes
+  refine .bind (Post.true _) fun _ _ => ?_
+  refine .bind h fun r hr => ?_
+  refine .bind (Post.true _) fun _ _ => ?_
+  dsimp only
+  split
+  · exact .pure hr
+  · exact .bind (Post.true _) fun _ _ => .pure fun fs md hm => hr fs md (by
+      simpa [Decl.opaqueType] using hm)
+
+/-- The procedure filter keeps recursive blocks: its output's declarations are a filter of its
+    input's. -/
+theorem filterProceduresPhase_keepsRecBlocks (procs : List String) (keep : Bool) :
+    (filterProceduresPipelinePhase procs keep).KeepsRecBlocks := fun _ _ hp fs md hm => by
+  obtain ⟨k, h⟩ := filterProceduresPhase_decls hp
+  rw [h] at hm
+  exact (List.mem_filter.1 hm).1
+
+/-- A phase asserting a fact keeps recursive blocks: it returns its input. -/
+theorem assertFactPhase_keepsRecBlocks (f : ProgramFact) (hc : f.check?.isSome = true) :
+    (assertFactPhase f hc).KeepsRecBlocks := fun _ _ hp => by
+  rw [assertFactPhase_output hp]; exact fun _ _ h => h
+
+/-- CFG loop elimination keeps recursive blocks: it rewrites procedures only. -/
+theorem cfgLoopElimPhase_keepsRecBlocks : cfgLoopElimPipelinePhase.KeepsRecBlocks :=
+  fun p _ hp => by
+  have hc : Post (CFGLoopElim.cfgLoopElim p)
+      (fun r => r.2.decls.map nonProc = p.decls.map nonProc) :=
+    runProgramTyped_nonProc _ p none _ _
+  refine hp.of_post (Q := Program.RecBlocksFrom p) fun _ ⟨_, _⟩ _ hr => ?_
+  simp only [cfgLoopElimPipelinePhase] at hr
+  obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
+  have h := (Post.bind (Post.true _) fun _ _ => hc) _ _ _ ht
+  exact recBlocksFrom_of_map (by simpa only [Program.addIdentPrefixes_decls] using h)
+
+/-- Call elimination keeps recursive blocks: it rewrites procedures and adds type
+    declarations. -/
+theorem callElimPhase_keepsRecBlocks : callElimPipelinePhase.KeepsRecBlocks :=
+  fun p _ hp => by
+  have hok (avoid : Bool) :
+      Post (CallElim.callElim' p avoid) (fun r => Program.RecBlocksFrom p r.2) :=
+    declareGeneratedTypes_recBlocks _ _ _ p ((runProgramTyped_nonProc _ p none _ _).mono
+      fun _ h => recBlocksFrom_of_map h)
+  refine hp.of_post (Q := Program.RecBlocksFrom p) fun _ ⟨_, _⟩ _ hr => ?_
+  simp only [callElimPipelinePhase] at hr
+  obtain ⟨_, free, _, _, ht, -, rfl⟩ := Transform.withClaimedPrefixes_run hr
+  have h := (Post.bind (Post.true _) fun _ _ => .bind (Post.true _) fun _ _ =>
+    .bind (Post.true _) fun _ _ => hok (!free)) _ _ _ ht
+  exact fun fs md hm => h fs md (by simpa only [Program.addIdentPrefixes_decls] using hm)
+
+/-- Each recursive block the ascription-erasing phase outputs is a block of its input, or that
+    block with the ascriptions of its members erased. -/
+theorem eraseAscriptionsPhase_recBlocksErasedFrom {p p' : Program}
+    (hp : eraseAscriptionsPipelinePhase.Produces p p') : Program.RecBlocksErasedFrom p p' :=
+  hp.of_post (Q := Program.RecBlocksErasedFrom p) (by
+    simp only [eraseAscriptionsPipelinePhase, modelPreservingPipelinePhase]
+    split
+    · exact .pure fun fs md hm => ⟨fs, hm, .inl rfl⟩
+    · refine .pure fun fs md hm => ?_
+      simp only [Program.eraseAscriptions, Program.mapExprs, List.mem_map] at hm
+      obtain ⟨d, hd, he⟩ := hm
+      cases d <;> simp only [Decl.mapExprs, Decl.recFuncBlock.injEq, reduceCtorEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ⟨_, hd, .inr rfl⟩)
+
+/-- The type-checking phase with no factory returns the declarations `Core.typeCheck` returns. -/
+theorem typeCheckPhase_decls {options : VerifyOptions} {moreFns : Lambda.Factory CoreLParams}
+    {p p' : Program} (hp : (typeCheckPipelinePhase options none moreFns).Produces p p') :
+    ∃ p₁, Core.typeCheck options p none moreFns = .ok p₁ ∧ p'.decls = p₁.decls :=
+  hp.of_post (Q := fun q => ∃ p₁, Core.typeCheck options p none moreFns = .ok p₁ ∧
+      q.decls = p₁.decls) (by
+    simp only [typeCheckPipelinePhase, modelPreservingPipelinePhase]
+    split
+    · exact .pure ⟨_, ‹_›, by
+        simp [Program.withCollectedIdentPrefixes, Program.addIdentPrefixes_decls]⟩
+    · exact Post.throw)
+
+/-- A property `Q b` that every successful run of `termCheck` on `p`, its type variables
+    avoiding the names `p.takenWithPrefix b termTyVarPrefix`, gives its output's declarations
+    holds, for some `b`, of the declarations of every program the termination-check phase
+    produces from `p`. -/
+theorem termCheckPhase_of_post {p p' : Program} (hp : termCheckPipelinePhase.Produces p p')
+    {Q : Bool → List Decl → Prop}
+    (h : ∀ b, Post (TermCheck.termCheck p (p.takenWithPrefix b TermCheck.termTyVarPrefix))
+      fun r => Q b r.2.decls) :
+    ∃ b, Q b p'.decls :=
+  hp.of_post (Q := fun q => ∃ b, Q b q.decls) (by
+    show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
+      (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
+        (fun free => TermCheck.termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
+        (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
+    have hQ (q : Program) (pfxs : List String) (hq : ∃ b, Q b q.decls) :
+        ∃ b, Q b (q.addIdentPrefixes pfxs).decls := by
+      simpa only [Program.addIdentPrefixes_decls] using hq
+    exact Post.recordIdentPrefixes (Post.withClaimedPrefixes
+      (fun free => (h (!free)).mono fun _ hr => ⟨_, hr⟩) hQ) hQ)
 
 end -- public section
 

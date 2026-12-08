@@ -710,21 +710,6 @@ theorem run_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
 
 /-! ## The shape of the lowered bodies -/
 
-/-- A successful `flatMapM` is the concatenation of the lists `f` returns for each input. -/
-private theorem flatMapM_except_ok {α β ε : Type} (f : α → Except ε (List β)) :
-    ∀ (as : List α) (bs : List β), as.flatMapM f = .ok bs →
-      ∃ bss, List.Rel₂ (fun a b => f a = .ok b) as bss ∧ bs = bss.flatten
-  | [], bs, h => by
-    simp only [List.flatMapM_nil, pure, Except.pure, Except.ok.injEq] at h
-    exact ⟨[], .nil, h.symm⟩
-  | a :: as, bs, h => by
-    rw [List.flatMapM_cons] at h
-    obtain ⟨b, hb, h⟩ := (Except.bind_is_ok _ _ _).mp h
-    obtain ⟨bs', hbs', h⟩ := (Except.bind_is_ok _ _ _).mp h
-    simp only [pure, Except.pure, Except.ok.injEq] at h
-    obtain ⟨bss, hrel, rfl⟩ := flatMapM_except_ok f as bs' hbs'
-    exact ⟨b :: bss, .cons hb hrel, by simp [h]⟩
-
 /-- A lowered body: its blocks are the input's, each with its commands lowered, after a new
 entry block. -/
 theorem lowerBody_ok {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}

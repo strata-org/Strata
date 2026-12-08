@@ -589,6 +589,7 @@ import Strata.Languages.Core.Typing.Preservation.ProgressForever
 import Strata.Languages.Core.Typing.TypeCheckProgress
 import Strata.Languages.Core.Typing.Preservation.Progress
 import Strata.Languages.Core.Typing.Soundness
+import Strata.Transform.TerminationCheckCorrect
 import Strata.Util.Random
 
 import Strata.Examples.Embedded
