@@ -2205,17 +2205,44 @@ def VCResult.probedCheck (r : VCResult) : ProbedCheck :=
     checkModels := r.checkModels, reconstruction := r.reconstruction,
     probeTable := r.probeTable, liftStageWorkLeft := r.liftStageWorkLeft }
 
+/-- The property a reconstruction verdict gates: the satisfiability property for a cover, the
+    validity property otherwise. -/
+def gatedProperty (property : PropertyType) (o : VCOutcome) : SMT.Result :=
+  if property == .cover then o.satisfiabilityProperty else o.validityProperty
+
+/-- Whether the probed check `c` answered the gated check (`gatedProperty`) of an obligation of
+    kind `property` with a model: `sat`, or `unknown` keeping the model of a `sat` that a later
+    check of that model demoted. Such an answer is never `unsat`. -/
+def ProbedCheck.gatedHasModel (c : ProbedCheck) (property : PropertyType) : Bool :=
+  match c.outcome with
+  | .ok o => (gatedProperty property o).model?.isSome
+  | .error _ => false
+
+/-- Whether `r` takes the answer of the probed check `c` (`VCResult.withProbedCheck`): both
+    checks answered, `c` answered the gated check with a model (`ProbedCheck.gatedHasModel`), and
+    `c` has a probe table. Neither of the last two conditions implies the other. The check builds
+    a table only from a raw `sat` answer, which keeps its model even if a later check demotes
+    it, but an `unknown` answer with a candidate model has no table. The table condition keeps
+    candidate models out; the model condition is what makes the guarantee provable here, so
+    neither can be dropped. -/
+def VCResult.takesProbedCheck (r : VCResult) (c : ProbedCheck) : Bool :=
+  r.outcome matches .ok _ && c.gatedHasModel r.obligation.property && !c.probeTable.isEmpty
+
 /-- `r` with the answer of the check the reconstruction gates (the satisfiability check of a
     cover, the validity check otherwise) taken from the check `c`, with that check's model, and
     `c`'s reconstruction inputs, probe table and the steps its VC check leaves the lift's own
-    stage; the other check's answer and model stay `r`'s. -/
+    stage; the other check's answer and model stay `r`'s. The probed check is used only when its
+    gated answer carries a model, so under gating a reported outcome carries validity unsat only
+    from the back end's own query. -/
 def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
+  if !r.takesProbedCheck c then r else
   let isCover := r.obligation.property == .cover
   let outcome := match r.outcome, c.outcome with
     | .ok o, .ok o' =>
       .ok (if isCover then { o with satisfiabilityProperty := o'.satisfiabilityProperty }
         else { o with validityProperty := o'.validityProperty })
-    | _, o' => o'
+    -- Unreachable: `takesProbedCheck` requires both outcomes to be `.ok`.
+    | o, _ => o
   let pick {α : Type} (orig probed : α × α) : α × α :=
     if isCover then (probed.1, orig.2) else (orig.1, probed.2)
   let checkModels := pick r.checkModels c.checkModels
@@ -2237,11 +2264,6 @@ def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
   match result.reconstruction with
   | .pending (some (_, _, _, lob)) => lob
   | _ => result.obligation
-
-/-- The property a reconstruction verdict gates: the satisfiability property for a cover, the
-    validity property otherwise. -/
-def gatedProperty (property : PropertyType) (o : VCOutcome) : SMT.Result :=
-  if property == .cover then o.satisfiabilityProperty else o.validityProperty
 
 /-- Whether the result's lift confirms its counterexample, gives no reason not to report it
     confirmed (`VCResult.liftConfirms`, `VCResult.liftDemotion`), no external phase demotes its
@@ -9067,6 +9089,21 @@ def reportedLabelFilter (phases : List AbstractedPhase)
   labels ++ (lines.filterMap fun (l, line) =>
     if asked.contains line && !labels.contains l then some l else none)
 
+/-- Under `CELMode.gating`, the raw and reported results of an obligation (`raw`, and `r`, `raw`
+    as reported by `report`) once its probed check `c` has run, the probed pair to recheck, and
+    the reason a probed lift that confirms nothing gives (`VCResult.probedReasonText`). The probed
+    pair replaces them only when its lift confirms a failure; otherwise it is kept only for the
+    fact recheck. -/
+def VCResult.afterProbedCheck (report : VCResult → VCResult) (raw r : VCResult)
+    (c : ProbedCheck) :
+    VCResult × VCResult × Option (VCResult × VCResult) × Option String :=
+  if !raw.takesProbedCheck c then (raw, r, none, none) else
+  let raw' := raw.withProbedCheck c
+  let r' := report raw'
+  if r'.liftConfirmsFail then (raw', r', none, none)
+  else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
+  else (raw, r, none, r'.probedReasonText)
+
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
 `solver` when given, else on the back end `solverOf` builds from the options the run
@@ -9525,15 +9562,8 @@ def verifyPipeline (program : Program)
         (probeSolverTimeout options.solverTimeout) pctx
       let out := (results.zip reported).zipIdx.map fun ((raw, r), i) =>
         match probed[i]? with
-        -- A probed check whose gated answer is not `sat` has no probe table, and is not
-        -- reported: its candidate model need not satisfy the program's axioms.
-        | some (some c) =>
-          if c.probeTable.isEmpty then (raw, r, none, none) else
-          let raw' := raw.withProbedCheck c
-          let r' := report raw'
-          if r'.liftConfirmsFail then (raw', r', none, none)
-          else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
-          else (raw, r, none, r'.probedReasonText)
+        -- A probed check is reported only when `raw` takes it (`VCResult.takesProbedCheck`).
+        | some (some c) => VCResult.afterProbedCheck report raw r c
         | _ => (raw, r, none, none)
       pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2.1), out.map (·.2.2.2))
   -- The fact recheck (under `gating`) encodes its query with the factory and datatypes the back

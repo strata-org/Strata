@@ -19,6 +19,7 @@ import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
 import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
 import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
 import all Strata.Languages.Core.Verifier
+import all Strata.DL.Imperative.SMTUtils
 import Strata.Languages.Core.Counterexample.ModelAnonymousProps
 import Strata.Languages.Core.Counterexample.DivZeroProps
 import Strata.Languages.Core.Counterexample.ProbesProps
@@ -89,6 +90,16 @@ Key theorems:
   `extractVerifiedObligations` are those of `extractObligations`;
 * `liftCounterexample_factory_irrelevant` — the lift of a result with no gated model does not
   depend on its factory;
+* `VCResult.withProbedCheck_gatedHasModel` — the outcome after the probed check is the result's
+  own or one whose gated answer is the probed one, which has a model;
+* `VCResult.withProbedCheck_readsNoMore` — the probed second check keeps the obligation and
+  check mode of a result, and a result that passes deductively (`isSuccess`) after it passed
+  before it; a cover, which passes on satisfiability, can go from not passing to passing;
+* `VCResult.afterProbedCheck_fst` — the result the pipeline keeps after a probed check is the
+  first one or that one with the probed check (`withProbedCheck`), so a validity unsat it
+  reports comes only from the back end's own query;
+* `VCResult.withProbedCheck_of_not_gatedHasModel` — a probed check whose gated answer carries
+  no model leaves the result exactly as it was;
 * `liftCounterexample_reconstruction_facts` — the lift's reconstruction does not depend on the
   source program's facts it is given;
 * `composeCFGLinksNoLink_fst` — the lift through CFG back-links that records why it stops
@@ -2777,6 +2788,104 @@ theorem transformPipelinePhases_termCheck_segment (options : VerifyOptions)
       subst hpp
       exact cfgLoopElimPhase_keepsRecBlocks
     · exact callElimPhase_keepsRecBlocks
+
+/-! ## The probed check under `CELMode.gating` -/
+
+/-- A result that does not take a probed check (`VCResult.takesProbedCheck`) is left as it is. -/
+private theorem VCResult.withProbedCheck_of_not_takes (r : VCResult) (c : ProbedCheck)
+    (h : r.takesProbedCheck c = false) : r.withProbedCheck c = r := by
+  simp [VCResult.withProbedCheck, h]
+
+/-- A probed check whose gated answer carries no model (`ProbedCheck.gatedHasModel`): `unsat`,
+    `unknown` without a model, an `err` answer, or an error outcome, leaves the result as it
+    is. -/
+theorem VCResult.withProbedCheck_of_not_gatedHasModel (r : VCResult) (c : ProbedCheck)
+    (h : c.gatedHasModel r.obligation.property = false) : r.withProbedCheck c = r :=
+  r.withProbedCheck_of_not_takes c (by simp [VCResult.takesProbedCheck, h])
+
+/-- The outcome of a result that takes a probed check (`VCResult.takesProbedCheck`): both checks
+    answered, the probed one answered the gated check with a model, and the result's gated answer
+    is the probed one, its other answer its own. -/
+private theorem VCResult.withProbedCheck_outcome (r : VCResult) (c : ProbedCheck)
+    (ht : r.takesProbedCheck c = true) :
+    ∃ o o', r.outcome = .ok o ∧ c.outcome = .ok o' ∧
+      (gatedProperty r.obligation.property o').model?.isSome ∧
+      (r.withProbedCheck c).outcome =
+        .ok (if r.obligation.property == .cover
+          then { o with satisfiabilityProperty := o'.satisfiabilityProperty }
+          else { o with validityProperty := o'.validityProperty }) := by
+  have ht' := ht
+  simp only [VCResult.takesProbedCheck, Bool.and_eq_true, Bool.not_eq_true'] at ht'
+  obtain ⟨⟨hr, hs⟩, _⟩ := ht'
+  unfold ProbedCheck.gatedHasModel at hs
+  cases hro : r.outcome with
+  | error _ => simp [hro] at hr
+  | ok o =>
+    cases hco : c.outcome with
+    | error _ => simp [hco] at hs
+    | ok o' =>
+      simp only [hco] at hs
+      refine ⟨o, o', rfl, rfl, hs, ?_⟩
+      simp [VCResult.withProbedCheck, ht, hro, hco]
+
+/-- A probed check changes neither the obligation of a result nor its check mode, and its
+    outcome is either the result's own or one whose gated answer is the probed one, which has a
+    model. -/
+theorem VCResult.withProbedCheck_gatedHasModel (r : VCResult) (c : ProbedCheck) :
+    (r.withProbedCheck c).obligation = r.obligation ∧
+    (r.withProbedCheck c).checkMode = r.checkMode ∧
+    ((r.withProbedCheck c).outcome = r.outcome ∨
+      ∃ o, (r.withProbedCheck c).outcome = .ok o ∧
+        (gatedProperty r.obligation.property o).model?.isSome) := by
+  refine ⟨by unfold VCResult.withProbedCheck; split <;> rfl,
+    by unfold VCResult.withProbedCheck; split <;> rfl, ?_⟩
+  cases ht : r.takesProbedCheck c
+  · exact .inl (by rw [r.withProbedCheck_of_not_takes c ht])
+  · obtain ⟨o, o', _, _, hs, hout⟩ := r.withProbedCheck_outcome c ht
+    refine .inr ⟨_, hout, ?_⟩
+    unfold gatedProperty at hs ⊢
+    by_cases hc : r.obligation.property == .cover <;> simp_all
+
+/-- A probed check reads no more than the result it replaces the gated answer of: the
+    obligation and check mode stay, and a result that passes deductively (`isSuccess`, validity
+    `unsat`) after the probed check passed before it. A cover passes on satisfiability
+    (`VCResult.passes`), which the probed check can change, so a cover can go from not passing
+    to passing. -/
+theorem VCResult.withProbedCheck_readsNoMore (r : VCResult) (c : ProbedCheck) :
+    (r.withProbedCheck c).obligation = r.obligation ∧
+    (r.withProbedCheck c).checkMode = r.checkMode ∧
+    ((r.withProbedCheck c).isSuccess = true → r.isSuccess = true) := by
+  obtain ⟨hob, hcm, _⟩ := r.withProbedCheck_gatedHasModel c
+  refine ⟨hob, hcm, fun hsucc => ?_⟩
+  cases ht : r.takesProbedCheck c
+  · rwa [r.withProbedCheck_of_not_takes c ht] at hsucc
+  · obtain ⟨o, o', hro, _, hs, hout⟩ := r.withProbedCheck_outcome c ht
+    unfold VCResult.isSuccess at hsucc ⊢
+    rw [hout] at hsucc
+    rw [hro]
+    unfold gatedProperty at hs
+    by_cases hc : r.obligation.property == .cover
+    · simp only [hc, ↓reduceIte] at hsucc
+      exact hsucc
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsucc hs
+      simp only [VCOutcome.isPass] at hsucc
+      split at hsucc
+      · rename_i heq; rw [heq] at hs; simp [SMT.Result.model?] at hs
+      · simp at hsucc
+
+/-- The raw result the pipeline keeps after a probed check (`VCResult.afterProbedCheck`) is the
+    first one or that one with the probed check (`VCResult.withProbedCheck`). -/
+theorem VCResult.afterProbedCheck_fst (report : VCResult → VCResult) (raw r : VCResult)
+    (c : ProbedCheck) :
+    (VCResult.afterProbedCheck report raw r c).1 = raw ∨
+      (VCResult.afterProbedCheck report raw r c).1 = raw.withProbedCheck c := by
+  unfold VCResult.afterProbedCheck
+  split
+  · exact .inl rfl
+  · simp only []
+    split
+    · exact .inr rfl
+    · split <;> exact .inl rfl
 
 end -- public section
 
