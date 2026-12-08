@@ -251,7 +251,7 @@ procedure mapAt(a : Map int int, b : Map int bool) {
 info: [a@1, b@1]: genuine
 input store:
   a@1 ↦ mapConst<int>(5)
-  b@1 ↦ (mapConst<int>(true))[2:=false]
+  b@1 ↦ (mapConst<int>(true))[2 := false]
 oracle: []
 -/
 #guard_msgs in

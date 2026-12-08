@@ -441,16 +441,16 @@ def Procedure.toCortex (globals : List String) (p : Procedure) : Except String C
         if p.entry then
           throw s!"'{p.name}': the postcondition of an entry procedure reads global '{v}', \
 which is a local of its body there"
-      else if v.startsWith Core.CoreIdent.oldStr then
-        let g := (v.drop Core.CoreIdent.oldStr.length).toString
-        unless globals.contains g do
-          throw s!"'{p.name}': the postcondition reads the entry value of '{g}', \
+      else match Core.CoreIdent.dropOld? v with
+        | some g =>
+          unless globals.contains g do
+            throw s!"'{p.name}': the postcondition reads the entry value of '{g}', \
 but only a global has one"
-        if p.entry then
-          throw s!"'{p.name}': the postcondition of an entry procedure reads the entry value \
+          if p.entry then
+            throw s!"'{p.name}': the postcondition of an entry procedure reads the entry value \
 of global '{g}', which is a local of its body there"
-      else
-        throw s!"'{p.name}': the postcondition reads '{v}', which is not a parameter or a global"
+        | none =>
+          throw s!"'{p.name}': the postcondition reads '{v}', which is not a parameter or a global"
   for b in p.body.toList do
     for blk in b.blocks do
       for c in blk.cmds do

@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.Env
 public import Strata.Languages.Core.SeparationSpec
+public import Strata.Languages.Core.DDMTransform.Bindings
 public import Strata.Languages.Core.DDMTransform.FracLit
 open StrataDDM
 
@@ -346,6 +347,12 @@ structure TransBindings where
   boundVars : Array (LExpr Core.CoreLParams.mono) := #[]
   freeVars  : Array Core.Decl := #[]
   gen : GenNum := (GenNum.mk 0 0 0 0 0)
+
+/-- The variable in scope that the name `x` refers to, the innermost one of that name, as the
+    term a plain reference to it is translated to. -/
+def TransBindings.var? (bindings : TransBindings) (x : Core.CoreIdent) :
+    Option (LExpr Core.CoreLParams.mono) :=
+  bindings.boundVars.findRev? fun | .fvar _ y _ => y == x | _ => false
 
 def getGenCount (gen_kind : GenKind) (g : GenNum) : Nat :=
   match gen_kind with
@@ -1908,9 +1915,14 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
     let val ← translateExpr p bindings ea
     let md ← getMetaDataWithAnn op annotsArg
     let opLoc := ExprSourceLoc.ofUriRange (← getUri) op.ann
+    -- The map of `m[k] := v` is the variable the name resolves to, typed as a plain reference to
+    -- it is, so that `m := m[k := v]`, which prints as `m[k] := v`, reads back as itself.
+    let base := match bindings.var? lhs with
+      | some e => e.replaceMetadata1 opLoc
+      | none => .fvar opLoc lhs none
     let rhs := match idxsRev.reverse with
       | [] => val
-      | idxs => nestMapUpdate opLoc (.fvar opLoc lhs none) idxs val
+      | idxs => nestMapUpdate opLoc base idxs val
     return ([.set lhs rhs md], bindings)
   | q`Core.havoc_statement, #[annotsArg, ida] =>
     let id ← translateIdent Core.CoreIdent ida
@@ -2084,10 +2096,6 @@ end
 
 ---------------------------------------------------------------------
 
-inductive BindingKind where
-  | input | out | inout | cases
-  deriving DecidableEq, Repr
-
 def translateInitMkBinding (bindings : TransBindings) (op : Arg) :
   TransM (Core.CoreIdent × LMonoTy × BindingKind) := do
   let (opName, kind) := match op with
@@ -2245,8 +2253,12 @@ partial def translateProcSpec (p : Program) (name : Core.CoreIdent)
   if reqs.any (fun (_, c) => (c.expr.freeVars.map (·.1)).contains oldH) then
     return ← fail s!"a requires clause mentions old({h.name})"
   -- The whole-heap postcondition reads the requires clauses again, with each inout parameter
-  -- other than `h` read as its `old` value. An output that is not an input has no entry value.
-  let olds := ret.filter fun (x, ty) => x != h && sig.find? x == some ty
+  -- other than `h` read as its `old` value: each output named like an input, whose types the type
+  -- checker requires to be equal up to aliases. Its `old` value is typed as a reference to it is.
+  -- An output that is not an input has no entry value.
+  let olds := ret.toList.filterMap fun (x, ty) =>
+    if x == h || (sig.find? x).isNone then none
+    else some (x, match bindings.var? x with | some (.fvar _ _ (some t)) => t | _ => ty)
   let outs := (ListMap.keys ret).filter fun x => sig.find? x == none
   if let some y := (reqs.flatMap fun (_, c) => c.expr.freeVars.map (·.1)).find?
       outs.contains then
@@ -2273,12 +2285,7 @@ def translateProcBindings (bindings : TransBindings) (bop : Arg) :
   let params ← match bargs[0]! with
     | .seq _ .comma args => translateInitMkBindings bindings args
     | _ => TransM.error s!"translateProcBindings expects a comma separated list: {repr bop}"
-  -- Header signatures: partition by `out`/`inout` modifiers (`inout` is both an
-  -- input and an output).
-  let inputs := params.toList.filterMap fun (id, ty, kind) =>
-    if kind == .input || kind == .inout || kind == .cases then some (id, ty) else none
-  let outputs := params.toList.filterMap fun (id, ty, kind) =>
-    if kind == .out || kind == .inout then some (id, ty) else none
+  let (inputs, outputs) := partitionBindings params.toList
   -- Body scope: bind every parameter once in original declaration order — the
   -- body's de Bruijn indices are assigned against that order, not the
   -- input/output partition.

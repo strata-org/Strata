@@ -140,14 +140,7 @@ def funcVarNames (f : Function) : List String :=
     gives it the `old` form of its own new name; every name is then the source of one pair. -/
 def freshRenaming (taken : String → Bool) (fuel : Nat) (xs : List String) :
     List (String × String) :=
-  let oldDepth (n : String) : Nat :=
-    let rec go (n : String) : Nat → Nat
-      | 0 => 0
-      | k + 1 =>
-        if n.startsWith CoreIdent.oldStr then go (n.drop CoreIdent.oldStr.length).toString k + 1
-        else 0
-    go n n.length
-  let xs := xs.mergeSort fun a b => oldDepth a ≤ oldDepth b
+  let xs := xs.mergeSort fun a b => (CoreIdent.splitOlds a).1 ≤ (CoreIdent.splitOlds b).1
   let step (acc : List (String × String) × List String) (x : String) :=
     let (ren, picked) := acc
     if ren.any (·.1 == x) then acc else

@@ -227,7 +227,7 @@ cfg $cteEntry {
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     call inc(3, out $c2);
     $fieldValue5 := $c2;
-    $heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!($c1):=(($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value:=$Box$int($fieldValue5)]], $Heap..nextReference!($heap));
+    $heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!($c1) := (($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value := $Box$int($fieldValue5)]], $Heap..nextReference!($heap));
     $c3 := $Box..$val$int!((($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value]);
     assert [assert_4]: $c3 == 4;
     goto $return;
@@ -412,7 +412,7 @@ procedure dispatch(a: A) returns (r: int)
 -- A typed catch: the dispatch block tests the type of the thrown object and
 -- falls through to the next clause when it does not match.
 /--
-info: procedure typedCatch (inout $heap : $Heap, out r : int)
+info: procedure typedCatch (out r : int, inout $heap : $Heap)
 cfg $cteEntry {
   $cteEntry: {
     goto $heapEntry;
@@ -492,7 +492,7 @@ procedure typedCatch() returns (r: int)
 -- A callee that throws: its body sets the exception outputs and jumps to the
 -- exit block. The caller propagates an exception that it does not catch.
 /--
-info: procedure thrower (inout $heap : $Heap, out $thrown : bool, out $exc : $Composite)
+info: procedure thrower (out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 cfg $cteEntry {
   $cteEntry: {
     goto $heapEntry;
@@ -528,7 +528,7 @@ cfg $cteEntry {
     goto $uncaught$exn0;
   }
 };
-procedure propagates (inout $heap : $Heap, out r : int, out $thrown : bool, out $exc : $Composite)
+procedure propagates (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 cfg $cteEntry {
   $cteEntry: {
     goto $heapEntry;
@@ -603,7 +603,7 @@ procedure propagates() returns (r: int)
 -- try/catch in a loop: the handler blocks are on the loop's cycle, and every
 -- local is declared before the loop.
 /--
-info: procedure catchInLoop (inout $heap : $Heap, out r : int)
+info: procedure catchInLoop (out r : int, inout $heap : $Heap)
 cfg $cteEntry {
   $cteEntry: {
     goto $heapEntry;
@@ -780,9 +780,9 @@ procedure main()
 -- A procedure without a body is an abstract Core procedure, printed without a body, next to a
 -- procedure with a CFG body that calls it.
 /--
-info: procedure declared (x : int, inout $heap : $Heap, out r : int)
+info: procedure declared (x : int, out r : int, inout $heap : $Heap)
 ;
-procedure callsDeclared (x : int, inout $heap : $Heap, out r : int)
+procedure callsDeclared (x : int, out r : int, inout $heap : $Heap)
 cfg $heapEntry {
   $heapEntry: {
     var $heapNextSnap : int;

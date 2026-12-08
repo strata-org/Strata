@@ -764,7 +764,7 @@ procedure run() entry
 "
 
 /--
-info: procedure t (b : bool, inout $heap : $Heap, out r : int, out $thrown : bool, out $exc : $Composite)
+info: procedure t (b : bool, out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
   ensures [ensures_0]: $thrown || int.gt(r, 0);
   } cfg $cteEntry {

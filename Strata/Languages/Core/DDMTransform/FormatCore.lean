@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.DDMTransform.Grammar
+public import Strata.Languages.Core.DDMTransform.Bindings
 public import Strata.Languages.Core.DDMTransform.FracLit
 public import Strata.Languages.Core.Procedure
 public import StrataDDM.Util.DecimalRat
@@ -377,6 +378,23 @@ def lmonoTyToCoreType {M} [Inhabited M] (ty : Lambda.LMonoTy) :
     | _ =>
       ToCSTM.logError "lmonoTyToCoreType" "unknown type" (toString ty)
       pure (.tvar default unknownTypeVar)
+
+mutual
+/-- The names that `lmonoTyToCoreType` spells in the printed type `ty`, each of which the parser
+looks up in scope: its type variables and type constructors, where SMT-LIB's `string` is spelled
+`smtString`, a bitvector type `bv W8` and so on, and a function type `->`. -/
+private def lmonoTyNames : Lambda.LMonoTy → List String
+  | .ftvar name => [name]
+  | .bitvec w => ["bv", s!"W{w}"]
+  | .tcons name args =>
+    (match name, args with
+      | "arrow", [_, _] => []
+      | "string", [] => ["smtString"]
+      | _, _ => [name]) ++ lmonoTysNames args
+private def lmonoTysNames : List Lambda.LMonoTy → List String
+  | [] => []
+  | ty :: tys => lmonoTyNames ty ++ lmonoTysNames tys
+end
 
 /-- Convert `LTy` to `CoreType` -/
 def lTyToCoreType {M} [Inhabited M] (ty : Lambda.LTy) : ToCSTM M (CoreType M) :=
@@ -1101,11 +1119,11 @@ partial def lexprToExpr {M} [Inhabited M]
     -- reference: `x` must be an in-scope inout variable and must be declared
     -- more recently than any `old x` binding (no nearer local shadows it).
     -- Otherwise emit as a plain free variable.
-    let oldStr := Core.CoreIdent.oldStr
-    let baseName := (id.name.drop oldStr.length).toString
+    let baseName? := Core.CoreIdent.dropOld? id.name
+    let baseName := baseName?.getD id.name
     -- A higher `findBoundVarIndex?` means declared later (more recent).
     let xIsLastInout : Bool :=
-      id.name.startsWith oldStr && ctx.isInoutVar baseName &&
+      baseName?.isSome && ctx.isInoutVar baseName &&
         (match ctx.findBoundVarIndex? baseName, ctx.findBoundVarIndex? id.name with
          | some ix, some io => ix > io
          | some _, none => true
@@ -1609,41 +1627,146 @@ private def cfgBodyToCST {M} [Inhabited M]
         (.cfg_blocks_one default last))
   pure (.cfg_body default ⟨default, cfg.entry⟩ blocksCST)
 
+/-- Whether the types of the parameters `ps` read back in this order: the parser reads a
+parameter's type in the scope of the parameters declared before it, and `hides x ty` says whether
+a parameter `x` hides a name that the printed type `ty` spells. -/
+private def typesReadBack (hides : CoreIdent → Lambda.LMonoTy → Bool) :
+    List (CoreIdent × Lambda.LMonoTy × BindingKind) → Bool
+  | [] => true
+  | (x, _, _) :: ps => ps.all (fun (_, ty, _) => !hides x ty) && typesReadBack hides ps
+
+/-- A procedure's parameters in the order and with the modes to print them in, so that the parser
+reads back the same inputs and outputs (`partitionBindings`, `paramsToPrint_readsBack`). A
+parameter in both lists is printed once, as inout, where that reads back with the parameters'
+types (`typesReadBack`): the inputs keep their order, and before each inout parameter come the
+out-only outputs before it. Where it does not (an input and an output of one name with different
+types, or in different orders, or a parameter that hides a name in the type of one after it), the
+inputs are printed as in parameters and the outputs as out ones, but for an inout parameter whose
+type names it (`interleave`). -/
+private def paramsToPrint (inputs outputs : List (CoreIdent × Lambda.LMonoTy))
+    (last : CoreIdent → Option BindingKind) (hides : CoreIdent → Lambda.LMonoTy → Bool) :
+    List (CoreIdent × Lambda.LMonoTy × BindingKind) :=
+  let merged := merge inputs outputs
+  if partitionBindings merged = (inputs, outputs) ∧ typesReadBack hides merged then merged
+  else interleave inputs outputs
+where
+  merge : List (CoreIdent × Lambda.LMonoTy) → List (CoreIdent × Lambda.LMonoTy) →
+      List (CoreIdent × Lambda.LMonoTy × BindingKind)
+    | [], os => os.map fun (o, ty) => (o, ty, .out)
+    | (i, ty) :: is, os =>
+      if outputs.any (·.1 == i) then
+        let (outOnly, rest) := os.span fun (o, _) => !inputs.any (·.1 == o)
+        outOnly.map (fun (o, oty) => (o, oty, .out)) ++
+          (i, ty, .inout) :: merge is (rest.filter (·.1 != i))
+      else (i, ty, .input) :: merge is os
+  /-- The inputs as in parameters and the outputs as out ones, each list in order, with an input
+      and an output that are one parameter merged into one inout parameter where only that reads
+      back. A parameter waits for a parameter left in the other list whose type it hides. Of the
+      next input and output:
+      - if both wait and are one parameter, of one name and type, they are printed as inout;
+      - else the output comes first if it does not wait and either the input waits or `last` puts
+        the output of the input's name before it, but not the input of the output's name after it;
+      - else the input comes first.
+
+      If both wait and are not one parameter, no order reads back with the types, since each waits
+      for one after the other. -/
+  interleave : List (CoreIdent × Lambda.LMonoTy) → List (CoreIdent × Lambda.LMonoTy) →
+      List (CoreIdent × Lambda.LMonoTy × BindingKind)
+    | [], [] => []
+    | [], (o, ty) :: os => (o, ty, .out) :: interleave [] os
+    | (i, ty) :: is, [] => (i, ty, .input) :: interleave is []
+    | (i, ty) :: is, (o, oty) :: os =>
+      if ((o, oty) :: os).any (hides i ·.2) && ((i, ty) :: is).any (hides o ·.2) &&
+          (i, ty) = (o, oty) then
+        (i, ty, .inout) :: interleave is os
+      else if !((i, ty) :: is).any (hides o ·.2) &&
+          (((o, oty) :: os).any (hides i ·.2) ||
+            last i == some .input && ((o, oty) :: os).any (·.1 == i) &&
+              !(last o == some .out && ((i, ty) :: is).any (·.1 == o))) then
+        (o, oty, .out) :: interleave ((i, ty) :: is) os
+      else (i, ty, .input) :: interleave is ((o, oty) :: os)
+
+/-- The fallback order of `paramsToPrint` reads back: the parser's split of the parameters
+`interleave` prints gives back the two lists it was given, whichever of a name's parameters
+`last` puts last and whichever types the parameters hide. -/
+private theorem paramsToPrint_interleave_readsBack (last : CoreIdent → Option BindingKind)
+    (hides : CoreIdent → Lambda.LMonoTy → Bool) (is os : List (CoreIdent × Lambda.LMonoTy)) :
+    partitionBindings (paramsToPrint.interleave last hides is os) = (is, os) := by
+  fun_induction paramsToPrint.interleave last hides is os <;>
+    simp_all [partitionBindings_nil, partitionBindings_cons_input, partitionBindings_cons_out,
+      partitionBindings_cons_inout]
+
+/-- Why a printed header reads back: the parser's split of the parameters `paramsToPrint` prints
+gives back the procedure's inputs and outputs, names, types and order, whichever of a name's
+parameters `last` puts last and whichever types the parameters hide. It is proved here because
+`paramsToPrint` is private to this file. -/
+private theorem paramsToPrint_readsBack (inputs outputs : List (CoreIdent × Lambda.LMonoTy))
+    (last : CoreIdent → Option BindingKind) (hides : CoreIdent → Lambda.LMonoTy → Bool) :
+    partitionBindings (paramsToPrint inputs outputs last hides) = (inputs, outputs) := by
+  unfold paramsToPrint
+  dsimp only
+  split
+  · rename_i h; exact h.1
+  · exact paramsToPrint_interleave_readsBack last hides inputs outputs
+
+/-- Which of a procedure's input and output of one name and two types to print last. The parser
+gives each reference to the name, plain or under `old`, the type of the parameter declared last,
+so the printer declares last the one whose type the references carry.
+
+The result is `some .input` or `some .out` when every typed reference to the name carries that
+parameter's type. It is `none` when no reference is typed, when the references carry both types
+or a third one, or when the name is not of such a pair; the input is then printed first.
+
+In a parsed program that type-checks, every reference to the name carries the type of the
+parameter declared last, since the type checker rejects a local named like the parameter or its
+`old` form. So these references read back with their types.
+
+Only a built procedure, or a parsed one that does not type-check, has references of both types.
+Those that resolve to the parameters read back with the type of the parameter printed last; a
+nearer local of the name still types its own uses. -/
+private def printedLast (proc : Core.Procedure) : CoreIdent → Option BindingKind :=
+  let pairs := proc.header.inputs.filterMap fun (x, ti) =>
+    (List.find? (fun (y, to) => y == x && to != ti) proc.header.outputs).map fun (_, to) =>
+      (x, ti, to)
+  if pairs.isEmpty then fun _ => none else
+  let refs : List (CoreIdent × Option Lambda.LMonoTy) :=
+    procCollect Lambda.LExpr.freeVars (fun _ => []) proc
+  fun x => (pairs.find? (·.1 == x)).bind fun (_, ti, to) =>
+    let tys := refs.filterMap fun (n, ty) =>
+      if n == x || n == CoreIdent.mkOld x.name then ty else none
+    if tys.isEmpty then none
+    else if tys.all (· == ti) then some .input
+    else if tys.all (· == to) then some .out
+    else none
+
 /-- Convert a procedure to CST
 N.B.: We don't add the procedure name to the freeVars in the context.
 -/
-private inductive FormatParamKind where
-  | inParam | outParam | inoutParam
-
 def procToCST {M} [Inhabited M] (proc : Core.Procedure)
     (md : Imperative.MetaData Core.Expression) : ToCSTM M (Command M) := do
   modify ToCSTContext.pushScope
   let name : Ann String M := ⟨default, proc.header.name.toPretty⟩
   let typeArgs := mkTypeArgsAnn proc.header.typeArgs
-  let outputSet := proc.header.outputs.toArray.map (·.1)
-  let mkBinding' (id : CoreIdent) (ty : Lambda.LMonoTy) (kind : FormatParamKind) :
+  let mkBinding' (id : CoreIdent) (ty : Lambda.LMonoTy) (kind : BindingKind) :
       ToCSTM M (Binding M × String) := do
     let paramName : Ann String M := ⟨default, id.toPretty⟩
     let paramType ← lmonoTyToCoreType ty
     let binding := match kind with
-      | .outParam => Binding.outBinding default paramName (TypeP.expr paramType)
-      | .inoutParam => Binding.inoutBinding default paramName (TypeP.expr paramType)
-      | .inParam => Binding.mkBinding default paramName (TypeP.expr paramType)
+      | .out => Binding.outBinding default paramName (TypeP.expr paramType)
+      | .inout => Binding.inoutBinding default paramName (TypeP.expr paramType)
+      | .input | .cases => Binding.mkBinding default paramName (TypeP.expr paramType)
     pure (binding, id.toPretty)
-  let mut allBindings : Array (Binding M × String) := #[]
+  let hides (x : CoreIdent) (ty : Lambda.LMonoTy) : Bool := (lmonoTyNames ty).contains x.name
+  let params := paramsToPrint proc.header.inputs proc.header.outputs (printedLast proc) hides
+  unless typesReadBack hides params do
+    ToCSTM.logError "procToCST"
+      ("no order of the parameters reads back: in the printed one, a name in a parameter's type " ++
+        "is a parameter declared before it")
+      proc.header.name.toPretty
+  let allBindings ← params.toArray.mapM fun (id, ty, kind) => mkBinding' id ty kind
   -- Record inout parameter names so `old x` can later be distinguished
   -- from a plain free variable of the same name.
-  let mut inoutNames : Array String := #[]
-  for (id, ty) in proc.header.inputs.toArray do
-    let isInout := outputSet.contains id
-    let kind := if isInout then FormatParamKind.inoutParam else .inParam
-    let b ← mkBinding' id ty kind
-    allBindings := allBindings.push b
-    if isInout then inoutNames := inoutNames.push b.2
-  let inoutSet := proc.header.inputs.toArray.map (·.1)
-  for (id, ty) in proc.header.outputs.toArray do
-    if !inoutSet.contains id then
-      allBindings := allBindings.push (← mkBinding' id ty .outParam)
+  let inoutNames := proc.header.getInoutParams.toArray.map (CoreIdent.toPretty ·.1)
   let allNames := allBindings.map (·.2)
   modify (ToCSTContext.addScopedBoundVars (reverse? := false) · allNames)
   modify (ToCSTContext.addInoutVars · inoutNames)

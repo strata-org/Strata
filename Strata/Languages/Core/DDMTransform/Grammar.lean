@@ -175,7 +175,7 @@ fn old (tp : Type, v : tp) : tp => "old " v;
 // ---- Maps ----
 fn map_get (K : Type, V : Type, m : Map K V, k : K) : V => m "[" k "]";
 fn map_set (K : Type, V : Type, m : Map K V, k : K, v : V) : Map K V =>
-  m "[" k ":=" v "]";
+  m "[" k " := " v "]";
 // map_const uses explicit key-type annotation syntax: the key type cannot be
 // inferred from the single value argument, so it is written `mapConst<K>(v)`.
 // The value type V is inferred from `v`.
