@@ -129,8 +129,7 @@ def refuseInternalNames (p : UnorderedProgram) : Except String Unit := do
 /-- The composite lowering's first half, on a program that passes `refuseInternalNames`. -/
 def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   refuseInternalNames p
-  let m := mapMonoTy fun n => if n.startsWith "$Any" then some (tcon refTy) else none
-  let q := (p.mapMonoTys m).mapFunctionMonoTys m
+  let q := p.mapTys fun n => if n.startsWith "$Any" then some (tcon refTy) else none
   let arrays := arrayTypes q
   let (types, funcs) := refDecls (p.composites.map (·.name) ++ arrays.map arrayTag)
   pure { q with
