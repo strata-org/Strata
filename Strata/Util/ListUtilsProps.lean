@@ -148,6 +148,14 @@ theorem List.foldl_fst_toList_of_push {α β : Type} {f : Array α × β → α 
       hf a x List.mem_cons_self]
     simp
 
+/-- A property of the accumulator that every step of a fold keeps holds at its end. -/
+theorem List.foldl_inv {α β : Type} (P : β → Prop) (f : β → α → β) :
+    ∀ (l : List α) (b : β), P b → (∀ b a, a ∈ l → P b → P (f b a)) → P (l.foldl f b)
+  | [], _, hb, _ => hb
+  | a :: l, b, hb, hf =>
+    foldl_inv P f l (f b a) (hf b a List.mem_cons_self hb)
+      fun b' a' ha' => hf b' a' (List.mem_cons_of_mem _ ha')
+
 end -- public section
 
 theorem List.removeAll_Sublist [BEq α] {xs ys : List α}:

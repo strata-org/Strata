@@ -44,7 +44,7 @@ def typeCheckPipelinePhase
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .noInits, .noCFGCycles])
     fun prog => do
       match Core.typeCheck options prog factory moreFns with

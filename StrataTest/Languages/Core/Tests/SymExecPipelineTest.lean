@@ -800,6 +800,7 @@ noLoopInvariants preserved: holds -> holds
 noLoopMeasures preserved: holds -> holds
 noPrecondsFromFuncs preserved: holds -> holds
 noPolymorphicProcedures preserved: holds -> holds
+noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
@@ -827,6 +828,7 @@ noLoopInvariants preserved: holds -> holds
 noLoopMeasures preserved: holds -> holds
 noPrecondsFromFuncs preserved: holds -> holds
 noPolymorphicProcedures preserved: holds -> holds
+noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
@@ -854,6 +856,7 @@ noLoopInvariants preserved: holds -> holds
 noLoopMeasures preserved: holds -> holds
 noPrecondsFromFuncs preserved: holds -> holds
 noPolymorphicProcedures preserved: holds -> holds
+noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds

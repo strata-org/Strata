@@ -111,8 +111,10 @@ public theorem monomorphizeFunctions_reflectsLemmas :
   have hLi : ((p.decls.map (topDecl g)).zipIdx)[i]? =
       some (.lemma { l with e := l.e.renameOpNodes g } md, i) := by
     simp [List.getElem?_zipIdx, hl, topDecl]
-  obtain ⟨hidx, htake⟩ := List.flatMap_index _ (updDecl g (specsByFnOf st.specializedFnsInProg)) hLi
-    (b := .lemma { l with e := l.e.renameOpNodes g } md) (by simp [updDecl])
+  obtain ⟨hidx, htake⟩ := List.flatMap_index _
+    (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
+      (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) hLi
+    (b := .lemma { l with e := l.e.renameOpNodes g } md) (by simp [updDecl, ownDecl])
   rw [← hdecls] at hidx htake
   refine ⟨_, { l with e := l.e.renameOpNodes g }, hidx, rfl, ?_, ?_, ?_⟩
   · show ((l.e.renameOpNodes g).denoteEval _ store).isSome
@@ -125,9 +127,16 @@ public theorem monomorphizeFunctions_reflectsLemmas :
     obtain ⟨d0, hd0, rfl⟩ := hdT
     have hd0m : d0 ∈ p.decls := List.mem_of_getElem? hd0
     have hf0 := hfacts d0 (List.mem_take_of_getElem? hj hd0)
+    simp only [updDecl, List.mem_append] at hdx
+    rcases hdx with hdx | hdx
+    rotate_left
+    · -- A copy is a function, which assumes nothing.
+      simp only [placedCopies, List.mem_map] at hdx
+      obtain ⟨x, -, rfl⟩ := hdx
+      cases x <;> simp [placedDecl, declAssumes] at hc
     cases d0 with
     | ax a md' =>
-      simp only [topDecl, updDecl, List.mem_singleton] at hdx
+      simp only [topDecl, ownDecl, List.mem_singleton] at hdx
       subst hdx
       simp only [declAssumes, List.mem_singleton] at hc
       subst hc
@@ -138,7 +147,7 @@ public theorem monomorphizeFunctions_reflectsLemmas :
       rw [hev _ (hops _ hd0m a.e (by simp [Decl.ownExprs]))]
       exact h0
     | distinct n es md' =>
-      simp only [topDecl, updDecl, List.mem_singleton] at hdx
+      simp only [topDecl, ownDecl, List.mem_singleton] at hdx
       subst hdx
       simp only [declAssumes, List.orderedPairs_map, List.map_map, List.mem_map] at hc
       obtain ⟨⟨a, b⟩, hab, rfl⟩ := hc
@@ -152,17 +161,17 @@ public theorem monomorphizeFunctions_reflectsLemmas :
         (hops _ hd0m b (by simpa [Decl.ownExprs] using hb)))]
       exact h0
     | func f md' =>
-      simp only [topDecl, updDecl] at hdx
+      simp only [topDecl, ownDecl] at hdx
       split at hdx
       · simp only [List.mem_singleton] at hdx; subst hdx; simp [declAssumes] at hc
-      · obtain ⟨y, -, rfl⟩ := List.mem_map.mp hdx; simp [declAssumes] at hc
+      · simp at hdx
     | recFuncBlock fs md' =>
-      simp only [topDecl, updDecl] at hdx
+      simp only [topDecl, ownDecl] at hdx
       split at hdx
       · simp at hdx
       · simp only [List.mem_singleton] at hdx; subst hdx; simp [declAssumes] at hc
     | _ =>
-      simp only [topDecl, updDecl, List.mem_singleton] at hdx
+      simp only [topDecl, ownDecl, List.mem_singleton] at hdx
       subst hdx; simp [declAssumes] at hc
   · intro h
     simp only [lemmaEvent, declArg] at h ⊢
@@ -192,20 +201,26 @@ public theorem monomorphizeFunctions_noProcedures {s s' : Transform.CoreTransfor
   simp only [List.getElem?_map, Option.map_eq_some_iff] at hxm
   obtain ⟨d0, hd0, rfl⟩ := hxm
   have hk := hnp d0 (List.mem_of_getElem? hd0)
+  simp only [updDecl, List.mem_append] at hdx
+  rcases hdx with hdx | hdx
+  rotate_left
+  · simp only [placedCopies, List.mem_map] at hdx
+    obtain ⟨x, -, rfl⟩ := hdx
+    cases x <;> simp [placedDecl, Decl.kind]
   cases d0 with
   | proc => exact absurd rfl hk
   | func f md =>
-    simp only [topDecl, updDecl] at hdx
+    simp only [topDecl, ownDecl] at hdx
     split at hdx
     · simp only [List.mem_singleton] at hdx; subst hdx; simp [Decl.kind]
-    · obtain ⟨y, -, rfl⟩ := List.mem_map.mp hdx; simp [Decl.kind]
+    · simp at hdx
   | recFuncBlock fs md =>
-    simp only [topDecl, updDecl] at hdx
+    simp only [topDecl, ownDecl] at hdx
     split at hdx
     · simp at hdx
     · simp only [List.mem_singleton] at hdx; subst hdx; simp [Decl.kind]
   | _ =>
-    simp only [topDecl, updDecl, List.mem_singleton] at hdx
+    simp only [topDecl, ownDecl, List.mem_singleton] at hdx
     subst hdx; simp [Decl.kind]
 
 end Main

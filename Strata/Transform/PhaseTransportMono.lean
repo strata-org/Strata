@@ -121,19 +121,26 @@ private theorem processTopDecls_procs (P : PolymorphicFuncDecls) (F : Lambda.Fac
 
 /-- The procedures `updDecl` keeps are procedures of the declaration list. -/
 private theorem mem_of_mem_updDecl {g : CoreIdent → Option LMonoTy → CoreIdent}
-    {m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))} {l : List Decl}
+    {m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))}
+    {tidx : Std.HashMap String Nat} {slots : Std.HashMap Nat (Array PlacedCopy)} {l : List Decl}
     {q : Procedure} {md : MetaData Expression}
-    (h : Decl.proc q md ∈ l.zipIdx.flatMap (updDecl g m)) : Decl.proc q md ∈ l := by
+    (h : Decl.proc q md ∈ l.zipIdx.flatMap (updDecl g m tidx slots)) : Decl.proc q md ∈ l := by
   obtain ⟨⟨d, i⟩, hd, hq⟩ := List.mem_flatMap.1 h
   have hd' : d ∈ l := List.zipIdx_map_fst 0 l ▸ List.mem_map_of_mem (f := Prod.fst) hd
+  simp only [updDecl, List.mem_append] at hq
+  rcases hq with hq | hq
+  rotate_left
+  · simp only [placedCopies, List.mem_map] at hq
+    obtain ⟨x, -, hx⟩ := hq
+    cases x <;> simp [placedDecl] at hx
   cases d with
   | func f md' =>
-    simp only [updDecl] at hq
+    simp only [ownDecl] at hq
     split at hq <;> simp at hq
   | recFuncBlock fs md' =>
-    simp only [updDecl] at hq
+    simp only [ownDecl] at hq
     split at hq <;> simp at hq
-  | _ => simp only [updDecl, List.mem_singleton] at hq; exact hq ▸ hd'
+  | _ => simp only [ownDecl, List.mem_singleton] at hq; exact hq ▸ hd'
 
 /-- A successful run of `MonomorphizeFunctions.run` keeps `BracketPre` of every procedure. -/
 private theorem run_procs {p p' : Program} {cap : Nat} {s s' : Transform.CoreTransformState}

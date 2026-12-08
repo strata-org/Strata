@@ -728,7 +728,7 @@ def Core.unrollBoundedQuantifiersPipelinePhase : Core.PipelinePhase :=
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .noCFGCycles])
     fun prog => do
       let F ← Core.Transform.getFactory

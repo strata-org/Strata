@@ -393,7 +393,7 @@ def hoistNondetChoicesPipelinePhase : PipelinePhase :=
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                           .noLoopInvariants, .noLoopMeasures, .uniqueInits,
                           .loopBodyNoInits, .noPrecondsFromFuncs, .noNondetGuards,
-                          .noProcedureContracts, .noPolymorphicProcedures,
+                          .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                           .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                           .noCFGCycles])
     fun p => Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimPrefix] p
@@ -459,7 +459,7 @@ def cfgLoopElimPipelinePhase : PipelinePhase where
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                         .noLoopInvariants, .noLoopMeasures, .uniqueInits,
                         .loopBodyNoInits, .noPrecondsFromFuncs, .noNondetGuards,
-                        .noProcedureContracts, .noPolymorphicProcedures,
+                        .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered]
 
 end -- public section

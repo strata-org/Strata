@@ -62,6 +62,8 @@ and the model of the output's runtime factory.
   instances built from a model of the original.
 - `processTopDecls_decls`, `updateFunctionsInProgram_decls`, `updateFactory_run` — what the
   declaration rewriting steps make of a program and its factory.
+- `mem_copiesBySlotOf` — what is placed after a declaration copies a function, or members of a
+  recursive block, declared no later (`PlacedFrom`).
 - `run_ok` — what a successful run computes, on a program without procedures.
 - `MonoPre` — what the phase needs of its input.
 - `runtime_constr_cover` — every constructor of the input's runtime factory is in the output's.
@@ -758,131 +760,243 @@ private theorem mangleOpsInFunctionDecl_run (P : PolymorphicFuncDecls)
   simp only [mangleOpsInFunctionDecl, StateT.run, bind, StateT.bind, h1, h2, h3, h4, pure,
     StateT.pure, renFn]
 
-/-- The specialized copies `updateFunctionsInProgram` groups by declaration index and
-    function name. -/
-def specsByFnOf (specs : Array (FuncSpecialization × Function)) :
-    Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)) :=
-  specs.foldl (fun m x =>
-    match x.fst.source with
-    | .program didx => m.insert (didx, x.fst.name) ((m.getD (didx, x.fst.name) #[]).push (x.fst,
-        x.snd))
-    | .factory => m) ∅
-
-/-- What `updateFunctionsInProgram` makes of the declaration at an index. -/
-def updDecl (g : CoreIdent → Option LMonoTy → CoreIdent)
-    (m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))) :
-    Decl × Nat → List Decl
-  | (.func f md, idx) =>
-    if f.typeArgs.isEmpty then [.func (renFn g f) md]
-    else (m.getD (idx, f.name.name) #[]).toList.map (fun x => .func (renFn g x.2) md)
+/-- What `updateFunctionsInProgram` writes for the declaration at an index, before the copies
+    that follow it (`updateDecl`). -/
+def ownDecl (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)))
+    (tidx : Std.HashMap String Nat) : Decl × Nat → List Decl
+  | (.func f md, _) => if f.typeArgs.isEmpty then [.func (renFn g f) md] else []
   | (.recFuncBlock fs md, idx) =>
     let members := fs.flatMap fun f =>
       if f.typeArgs.isEmpty then [renFn g f]
-      else (m.getD (idx, f.name.name) #[]).toList.map (fun x => renFn g x.2)
+      else (blockCopiesAt tidx m idx f idx).toList.map (fun x => renFn g x.2)
     if members.isEmpty then [] else [.recFuncBlock members md]
   | (d, _) => [d]
+
+/-- The declaration `updateFunctionsInProgram` writes for a placed copy, with operators renamed. -/
+def placedDecl (g : CoreIdent → Option LMonoTy → CoreIdent) : PlacedCopy → Decl
+  | .func fn md => .func (renFn g fn) md
+  | .block fns md => .recFuncBlock (fns.map (renFn g)) md
+
+/-- The copies `updateFunctionsInProgram` writes after the declaration at `idx`
+    (`copiesAfter`). -/
+def placedCopies (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (slots : Std.HashMap Nat (Array PlacedCopy)) (idx : Nat) : List Decl :=
+  (slots.getD idx #[]).toList.map (placedDecl g)
+
+/-- What `updateFunctionsInProgram` makes of the declaration at an index: what it writes for
+    the declaration, then the copies that follow it. -/
+def updDecl (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)))
+    (tidx : Std.HashMap String Nat) (slots : Std.HashMap Nat (Array PlacedCopy))
+    (x : Decl × Nat) : List Decl :=
+  ownDecl g m tidx x ++ placedCopies g slots x.2
+
+/-- `updateDecl` writes what `ownDecl` says. -/
+private theorem updateDecl_run (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams)
+    (tidx : Std.HashMap String Nat)
+    (m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))) (d : Decl)
+    (idx : Nat) (s : PtrCache mangleTy) :
+    ∃ s', (updateDecl P F tidx m d idx).run s =
+      ((ownDecl (monoRen P F) m tidx (d, idx)).toArray, s') := by
+  cases d with
+  | func f md =>
+    simp only [updateDecl, ownDecl]
+    split
+    · obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F f s
+      simp only [StateT.run] at hc
+      exact ⟨c', by simp only [StateT.run, bind, StateT.bind, hc, pure, StateT.pure]⟩
+    · exact ⟨s, rfl⟩
+  | recFuncBlock fs md =>
+    let hl : Function → List Function := fun f =>
+      if f.typeArgs.isEmpty then [renFn (monoRen P F) f]
+      else (blockCopiesAt tidx m idx f idx).toList.map (fun x => renFn (monoRen P F) x.2)
+    have hmem : (fs.foldl (fun acc f => acc ++ (hl f).toArray) #[]).toList = fs.flatMap hl := by
+      rw [List.foldl_append_toArray]; simp
+    simp only [updateDecl, StateT.run, bind, StateT.bind]
+    rw [forIn_list_eq (fun (acc : Array Function) (f : Function) => acc ++ (hl f).toArray)]
+    · dsimp only [pure, StateT.pure]
+      refine Exists.intro _ (Prod.ext ?_ rfl)
+      simp only [ownDecl]
+      rw [← hmem]
+      generalize fs.foldl (fun acc f => acc ++ (hl f).toArray) #[] = ms
+      obtain ⟨l⟩ := ms
+      cases l <;> simp
+    · intro f _ acc s
+      split
+      · rename_i hmono
+        obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F f s
+        simp only [StateT.run] at hc
+        refine ⟨c', ?_⟩
+        simp only [StateT.run, StateT.bind, hc]
+        rw [show hl f = [renFn (monoRen P F) f] from ite_eq_left hmono]
+        rfl
+      · rename_i hpoly
+        refine ⟨?s4, ?run4⟩
+        case run4 =>
+          simp only [StateT.run, StateT.bind]
+          rw [forIn_array_eq (fun (acc : Array Function) (x : FuncSpecialization × Function) =>
+            acc.push (renFn (monoRen P F) x.2))]
+          · rw [show hl f = (blockCopiesAt tidx m idx f idx).toList.map
+                (fun x => renFn (monoRen P F) x.2) from ite_eq_right hpoly,
+              ← List.foldl_push_map]
+            rfl
+          · intro x _ b s
+            obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F x.2 s
+            simp only [StateT.run] at hc
+            exact ⟨c', by simp only [StateT.run, StateT.bind, hc]; rfl⟩
+  | _ => exact ⟨s, rfl⟩
+
+/-- `copiesAfter` writes what `placedCopies` says. -/
+private theorem copiesAfter_run (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams)
+    (slots : Std.HashMap Nat (Array PlacedCopy)) (idx : Nat) (s : PtrCache mangleTy) :
+    ∃ s', (copiesAfter P F slots idx).run s = (placedCopies (monoRen P F) slots idx, s') := by
+  unfold copiesAfter placedCopies
+  refine mapM_run_fst _ (placedDecl (monoRen P F)) _ ?_ s
+  rintro (⟨fn, md⟩ | ⟨fns, md⟩) _ s
+  · obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F fn s
+    simp only [StateT.run] at hc
+    exact ⟨c', by simp only [StateT.run, bind, StateT.bind, hc, pure, StateT.pure, placedDecl]⟩
+  · obtain ⟨c', hc⟩ := mapM_run_fst _ (renFn (monoRen P F)) fns
+      (fun fn _ s => mangleOpsInFunctionDecl_run P F fn s) s
+    simp only [StateT.run] at hc
+    exact ⟨c', by simp only [StateT.run, bind, StateT.bind, hc, pure, StateT.pure, placedDecl]⟩
 
 /-- `updateFunctionsInProgram` replaces each declaration by what `updDecl` makes of it. -/
 theorem updateFunctionsInProgram_decls (P : PolymorphicFuncDecls)
     (F : Lambda.Factory CoreLParams) (p : Program) (specs : Array (FuncSpecialization × Function))
     (c : PtrCache mangleTy) :
     ((updateFunctionsInProgram P F p specs).run c).1.decls =
-      p.decls.zipIdx.flatMap (updDecl (monoRen P F) (specsByFnOf specs)) := by
+      p.decls.zipIdx.flatMap (updDecl (monoRen P F) (specsByFnOf specs) (typeDeclIdx p)
+        (copiesBySlotOf p (specsByFnOf specs))) := by
   unfold updateFunctionsInProgram
   simp only [StateT.run, bind, StateT.bind, pure, StateT.pure]
   split
   rename_i a s heq
-  have ha := forIn_run_proj_of_eq id
-    (fun acc x => acc ++ (updDecl (monoRen P F) (specsByFnOf specs) x).toArray) heq ?hf
+  have ha := forIn_run_proj_of_eq id (fun acc x => acc ++ (updDecl (monoRen P F)
+    (specsByFnOf specs) (typeDeclIdx p) (copiesBySlotOf p (specsByFnOf specs)) x).toArray) heq
+    ?hf
   · simp only [id] at ha
     rw [ha, List.foldl_append_toArray]
     simp
-  · intro x hx b s
+  · intro x _ b s
     obtain ⟨d, idx⟩ := x
-    cases d with
-    | func f md =>
+    obtain ⟨c1, h1⟩ := updateDecl_run P F (typeDeclIdx p) (specsByFnOf specs) d idx s
+    obtain ⟨c2, h2⟩ := copiesAfter_run P F (copiesBySlotOf p (specsByFnOf specs)) idx c1
+    simp only [StateT.run] at h1 h2
+    refine ⟨b ++ (ownDecl (monoRen P F) (specsByFnOf specs) (typeDeclIdx p) (d, idx)).toArray ++
+      (placedCopies (monoRen P F) (copiesBySlotOf p (specsByFnOf specs)) idx).toArray, c2, ?_, ?_⟩
+    · show (match updateDecl P F (typeDeclIdx p) (specsByFnOf specs) d idx s with
+        | (l, s) => match copiesAfter P F (copiesBySlotOf p (specsByFnOf specs)) idx s with
+          | (l', s') => (ForInStep.yield (b ++ l ++ l'.toArray), s')) = _
+      rw [h1]
       dsimp only
-      split
-      · rename_i hmono
-        obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F f s
-        simp only [StateT.run] at hc
-        refine ⟨?b1, ?s1, ?run1, ?step1⟩
-        case run1 => simp only [StateT.run, StateT.bind, hc]; rfl
-        case step1 => simp [updDecl, hmono]
-      · rename_i hpoly
-        refine ⟨?b2, ?s2, ?run2, ?step2⟩
-        case run2 =>
-          simp only [StateT.run, StateT.bind]
-          rw [forIn_array_eq (fun (acc : Array Decl) (x : FuncSpecialization × Function) =>
-            acc.push (Decl.func (renFn (monoRen P F) x.2) md))]
-          · rfl
-          · intro x _ b s
-            obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F x.2 s
-            simp only [StateT.run] at hc
-            exact ⟨c', by simp only [StateT.run, StateT.bind, hc]; rfl⟩
-        case step2 =>
-          simp only [id, List.foldl_push_map, updDecl, hpoly, specsByFnOf]
-          rfl
-    | recFuncBlock fs md =>
-      let hl : Function → List Function := fun f =>
-        if f.typeArgs.isEmpty then [renFn (monoRen P F) f]
-        else ((specsByFnOf specs).getD (idx, f.name.name) #[]).toList.map
-          (fun x => renFn (monoRen P F) x.2)
-      have hmem : (fs.foldl (fun acc f => acc ++ (hl f).toArray) #[]).toList = fs.flatMap hl := by
-        rw [List.foldl_append_toArray]; simp
-      let members := fs.foldl (fun acc f => acc ++ (hl f).toArray) #[]
-      refine ⟨if (!members.isEmpty) = true then b.push (.recFuncBlock members.toList md) else b,
-        ?s3, ?run3, ?step3⟩
-      case run3 =>
-        dsimp only
-        simp only [StateT.run, StateT.bind]
-        rw [forIn_list_eq (fun (acc : Array Function) (f : Function) => acc ++ (hl f).toArray)]
-        · by_cases hne : (!members.isEmpty) = true
-          · rw [ite_eq_left hne]
-            change (if (!members.isEmpty) = true then
-              StateT.pure (ForInStep.yield (b.push (Decl.recFuncBlock members.toList md)))
-              else StateT.pure (ForInStep.yield b)) _ = _
-            rw [ite_eq_left hne]
-            rfl
-          · rw [ite_eq_right hne]
-            change (if (!members.isEmpty) = true then
-              StateT.pure (ForInStep.yield (b.push (Decl.recFuncBlock members.toList md)))
-              else StateT.pure (ForInStep.yield b)) _ = _
-            rw [ite_eq_right hne]
-            rfl
-        · intro f _ acc s
-          split
-          · rename_i hmono
-            obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F f s
-            simp only [StateT.run] at hc
-            refine ⟨c', ?_⟩
-            simp only [StateT.run, StateT.bind, hc]
-            rw [show hl f = [renFn (monoRen P F) f] from ite_eq_left hmono]
-            rfl
-          · rename_i hpoly
-            refine ⟨?s4, ?run4⟩
-            case run4 =>
-              simp only [StateT.run, StateT.bind]
-              rw [forIn_array_eq (fun (acc : Array Function) (x : FuncSpecialization × Function) =>
-                acc.push (renFn (monoRen P F) x.2))]
-              · rw [show hl f = ((specsByFnOf specs).getD (idx, f.name.name) #[]).toList.map
-                    (fun x => renFn (monoRen P F) x.2) from ite_eq_right hpoly,
-                  ← List.foldl_push_map]
-                rfl
-              · intro x _ b s
-                obtain ⟨c', hc⟩ := mangleOpsInFunctionDecl_run P F x.2 s
-                simp only [StateT.run] at hc
-                exact ⟨c', by simp only [StateT.run, StateT.bind, hc]; rfl⟩
-      case step3 =>
-        have hm2 : (fs.flatMap fun f => if f.typeArgs.isEmpty then [renFn (monoRen P F) f]
-            else ((specsByFnOf specs).getD (idx, f.name.name) #[]).toList.map
-              (fun x => renFn (monoRen P F) x.2)) = members.toList := hmem.symm
-        simp only [id, updDecl]
-        rw [hm2]
-        generalize members = ms
-        obtain ⟨l⟩ := ms
-        cases l <;> simp
-    | _ => exact ⟨_, _, rfl, by simp [updDecl]⟩
+      rw [h2]
+    · simp [updDecl, Array.append_assoc]
+
+/-- Renaming the operators of the axioms, lemmas and `distinct` declarations keeps the indices of
+    the type declarations: `typeDeclIdx` reads only the types. -/
+private theorem typeDeclIdx_topDecl (g : CoreIdent → Option LMonoTy → CoreIdent) (p : Program) :
+    typeDeclIdx { decls := p.decls.map (topDecl g) } = typeDeclIdx p := by
+  unfold typeDeclIdx
+  simp only [List.zipIdx_map, List.foldl_map]
+  congr 1; funext acc x; obtain ⟨d, i⟩ := x; cases d <;> rfl
+
+/-- Renaming the operators of the axioms, lemmas and `distinct` declarations keeps where
+    `updateFunctionsInProgram` places the copies. -/
+private theorem copiesBySlotOf_topDecl (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (p : Program) (m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))) :
+    copiesBySlotOf { decls := p.decls.map (topDecl g) } m = copiesBySlotOf p m := by
+  unfold copiesBySlotOf
+  simp only [typeDeclIdx_topDecl, List.zipIdx_map, List.foldl_map]
+  congr 1; funext acc x; obtain ⟨d, i⟩ := x; cases d <;> rfl
+
+/-- A copy follows the declaration it specializes. -/
+private theorem le_copySlot (tidx : Std.HashMap String Nat) (didx : Nat) (tys : List LMonoTy) :
+    didx ≤ copySlot tidx didx tys := by
+  unfold copySlot
+  generalize tys.flatMap tconsNames = ns
+  induction ns generalizing didx with
+  | nil => exact Nat.le_refl _
+  | cons n ns ih => exact Nat.le_trans (Nat.le_max_left _ _) (ih _)
+
+/-- A placed copy is recorded for a polymorphic function declared at an index up to `k`, with
+    that declaration's metadata: the copy of a function, or a block of copies of polymorphic
+    members of a recursive block. -/
+def PlacedFrom (p : Program)
+    (m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))) (k : Nat) :
+    PlacedCopy → Prop
+  | .func fn md => ∃ didx f y, didx ≤ k ∧ p.decls[didx]? = some (.func f md) ∧
+      f.typeArgs.isEmpty = false ∧ y ∈ (m.getD (didx, f.name.name) #[]).toList ∧ fn = y.2
+  | .block fns md => ∃ didx fs, didx ≤ k ∧ p.decls[didx]? = some (.recFuncBlock fs md) ∧
+      ∀ fn ∈ fns, ∃ f ∈ fs, f.typeArgs.isEmpty = false ∧
+        ∃ y ∈ (m.getD (didx, f.name.name) #[]).toList, fn = y.2
+
+/-- A copy of a block's member at a slot is a specialization recorded for the member. -/
+private theorem mem_blockCopiesAt {tidx : Std.HashMap String Nat}
+    {m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))} {idx k : Nat}
+    {f : Function} {y : FuncSpecialization × Function}
+    (hy : y ∈ (blockCopiesAt tidx m idx f k).toList) :
+    y ∈ (m.getD (idx, f.name.name) #[]).toList :=
+  Array.mem_toList_iff.mpr (Array.mem_filter.mp (Array.mem_toList_iff.mp hy)).1
+
+/-- **What `updateFunctionsInProgram` places after the declaration at `k`** is recorded for a
+    polymorphic function declared at an index up to `k` (`PlacedFrom`). -/
+theorem mem_copiesBySlotOf {p : Program}
+    {m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))} {k : Nat}
+    {x : PlacedCopy} (hx : x ∈ ((copiesBySlotOf p m).getD k #[]).toList) :
+    PlacedFrom p m k x := by
+  -- Pushing a copy that `PlacedFrom` describes at slot `k'` keeps the invariant.
+  have hpush : ∀ (acc : Std.HashMap Nat (Array PlacedCopy)) k' (c : PlacedCopy),
+      (∀ k x, x ∈ (acc.getD k #[]).toList → PlacedFrom p m k x) → PlacedFrom p m k' c →
+      ∀ k x, x ∈ ((acc.insert k' ((acc.getD k' #[]).push c)).getD k #[]).toList →
+        PlacedFrom p m k x := by
+    intro acc k' c hacc hc k x hx
+    simp only [Std.HashMap.getD_insert] at hx
+    by_cases hk : k' = k
+    · subst hk
+      simp only [beq_self_eq_true, ↓reduceIte] at hx
+      rcases Array.mem_push.mp (Array.mem_toList_iff.mp hx) with hx | rfl
+      · exact hacc _ x (Array.mem_toList_iff.mpr hx)
+      · exact hc
+    · simp only [beq_iff_eq, hk, ↓reduceIte] at hx
+      exact hacc k x hx
+  unfold copiesBySlotOf at hx
+  refine List.foldl_inv (fun (acc : Std.HashMap Nat (Array PlacedCopy)) =>
+      ∀ k x, x ∈ (acc.getD k #[]).toList → PlacedFrom p m k x) _
+    _ _ (fun k x hx => by simp at hx) ?_ k x hx
+  rintro acc ⟨d, idx⟩ hmem hacc
+  have hd : p.decls[idx]? = some d := List.mem_zipIdx_iff_getElem?.mp hmem
+  cases d with
+  | func f md =>
+    dsimp only
+    split
+    · exact hacc
+    · rename_i hpoly
+      rw [← Array.foldl_toList]
+      refine List.foldl_inv (fun (acc : Std.HashMap Nat (Array PlacedCopy)) =>
+      ∀ k x, x ∈ (acc.getD k #[]).toList → PlacedFrom p m k x)
+        _ _ _ hacc ?_
+      rintro acc y hy hacc
+      exact hpush acc _ _ hacc ⟨idx, f, y, le_copySlot _ _ _, hd, by simpa using hpoly, hy, rfl⟩
+  | recFuncBlock fs md =>
+    dsimp only
+    refine List.foldl_inv (fun (acc : Std.HashMap Nat (Array PlacedCopy)) =>
+      ∀ k x, x ∈ (acc.getD k #[]).toList → PlacedFrom p m k x)
+      _ _ _ hacc ?_
+    rintro acc k' hk' hacc
+    split
+    · exact hacc
+    · refine hpush acc _ _ hacc ⟨idx, fs, ?_, hd, ?_⟩
+      · obtain ⟨f, -, hf⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hk')
+        obtain ⟨y, -, rfl⟩ := List.mem_map.mp hf
+        exact le_copySlot _ _ _
+      · intro fn hfn
+        obtain ⟨f, hf, hfn⟩ := List.mem_flatMap.mp hfn
+        obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hfn
+        obtain ⟨hfs, hpoly⟩ := List.mem_filter.mp hf
+        exact ⟨f, hfs, by simpa using hpoly, y, mem_blockCopiesAt hy, rfl⟩
+  | _ => exact hacc
 
 /-- The functions `updateFactory` keeps from the factory, with operators renamed. -/
 public def keptOf (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams)
@@ -1078,7 +1192,8 @@ private theorem run_ok' {p : Program} {cap : Nat} {s s' : Transform.CoreTransfor
       let g := monoRen P s.factory
       CopiesInv P.copyPrefix { decls := p.decls.map (topDecl g) } s.factory st ∧
       p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap
-        (updDecl g (specsByFnOf st.specializedFnsInProg)) ∧
+        (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
+          (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) ∧
       s'.factory = Lambda.Factory.ofArray
         (keptOf P s.factory g ++ copiesOf s.factory g st.specializedFnsInFactory).toArray ∧
       ∃ c, (Strata.Worklist.run
@@ -1129,6 +1244,7 @@ private theorem run_ok' {p : Program} {cap : Nat} {s s' : Transform.CoreTransfor
         dsimp only at h
         split at h
         cases h
+        rw [copiesBySlotOf_topDecl, typeDeclIdx_topDecl] at hu
         exact hu
       · generalize updateFunctionsInProgram _ _ _ _ st.cache = q at h
         obtain ⟨out, c2⟩ := q
@@ -1151,7 +1267,8 @@ theorem run_ok {p : Program} {cap : Nat} {s s' : Transform.CoreTransformState} {
       let g := monoRen P s.factory
       CopiesInv P.copyPrefix { decls := p.decls.map (topDecl g) } s.factory st ∧
       p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap
-        (updDecl g (specsByFnOf st.specializedFnsInProg)) ∧
+        (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
+          (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) ∧
       s'.factory = Lambda.Factory.ofArray
         (keptOf P s.factory g ++ copiesOf s.factory g st.specializedFnsInFactory).toArray := by
   obtain ⟨st, h1, h2, h3, -⟩ := run_ok' hnp h
@@ -1614,7 +1731,8 @@ private theorem mem_progFns {decls : List Decl} {d : Decl} (hd : d ∈ decls) {f
 theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Program}
     (hpre : MonoPre s p) {g : CoreIdent → Option LMonoTy → CoreIdent}
     {m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))}
-    (hdecls : p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap (updDecl g m))
+    {tidx : Std.HashMap String Nat} {slots : Std.HashMap Nat (Array PlacedCopy)}
+    (hdecls : p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap (updDecl g m tidx slots))
     (hdist : ((contributed s.factory p.decls).map (·.name.name)).Nodup)
     (hsrc : ∀ f', f' ∈
       (Core.Specification.Analysis.runtimeFactoryOf s'.factory p'.decls).toArray →
@@ -1654,7 +1772,8 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Progr
         simp [hj, topDecl]
       have hz : ((.type t md : Decl), j) ∈ (p.decls.map (topDecl g)).zipIdx :=
         List.mem_zipIdx_iff_getElem?.mpr hjm
-      have hup : (.type t md : Decl) ∈ updDecl g m (.type t md, j) := by simp [updDecl]
+      have hup : (.type t md : Decl) ∈ updDecl g m tidx slots (.type t md, j) := by
+        simp [updDecl, ownDecl]
       rw [hdecls]
       exact List.mem_flatMap.mpr ⟨_, hz, hup⟩
     | _ => simp [declFns] at hfd
@@ -1751,7 +1870,8 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
     (hinv : CopiesInv (copyPrefixOf s p) { decls := p.decls.map (topDecl g) } s.factory st)
     (i : Nat) {f' : LFunc CoreLParams}
     (hd : f' ∈ (((p.decls.map (topDecl g)).zipIdx.take i).flatMap
-          (updDecl g (specsByFnOf st.specializedFnsInProg))).flatMap declFns) :
+          (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
+            (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg)))).flatMap declFns) :
     ∃ lf ∈ (p.decls.take i).flatMap declFns, FnInstance (copyPrefixOf s p) lf f' ∧
       ((f'.isConstr = true → f' = lf) ∧ (lf.isConstr = true → f' = lf)) := by
   have hsub := contributed_take_sublist s.factory p.decls i
@@ -1765,13 +1885,68 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
   have hd0m : d0 ∈ p.decls := List.mem_of_getElem? hd0
   have hp1 : ({ decls := p.decls.map (topDecl g) } : Program).decls[j]? = some (topDecl g d0) := by
     simp [hd0]
+  simp only [updDecl] at hd'u
+  rcases List.mem_append.mp hd'u with hd'u | hd'u
+  rotate_left
+  · -- A copy placed after the declaration at `j` specializes a function declared at `didx ≤ j`.
+    simp only [placedCopies, List.mem_map] at hd'u
+    obtain ⟨x, hx, rfl⟩ := hd'u
+    have hpf := mem_copiesBySlotOf hx
+    cases x with
+    | func fn md =>
+      obtain ⟨didx, f, y, hle, hdf, hpoly, hy, rfl⟩ := hpf
+      have hdi : didx < i := Nat.lt_of_le_of_lt hle hj
+      have hdfm : Decl.func f md ∈ p.decls := List.mem_of_getElem? hdf
+      have hlf : f.toLFunc ∈ (p.decls.take i).flatMap declFns :=
+        mem_declPart_take hdi hdf (by simp [declFns])
+      have hfp : f ∈ p.decls.flatMap progFns := mem_progFns hdfm (by simp [progFns])
+      have hnc := hpre.noConstr.2 f hfp
+      have hp1' : ({ decls := p.decls.map (topDecl g) } : Program).decls[didx]? =
+          some (.func f md) := by simp [hdf, topDecl]
+      obtain ⟨hyS, hysrc, hyname⟩ := mem_specsByFnOf hy
+      obtain ⟨-, hcopy⟩ := hinv.1 y hyS
+      have hy2 := copy_func hysrc hcopy hp1'
+      simp only [placedDecl, declFns, List.mem_singleton] at hf'd
+      subst hf'd
+      dsimp only
+      rw [hy2, hyname]
+      have hncT : ¬ f.toLFunc.isConstr = true := by simp [LFuncDefined.toLFunc, hnc]
+      refine ⟨f.toLFunc, hlf, fnInstance_copy hg f.toLFunc (hun _ (List.mem_append_right _ hlf))
+        _ (hpre.typed.2 f hfp).1 (hpre.typed.2 f hfp).2, fun hc => ?_, fun hc => absurd hc hncT⟩
+      simp [renFn, monomorphizeFunction, Lambda.LFuncDefined.applyTypeSubst, LFuncDefined.toLFunc,
+        hnc] at hc
+    | block fns md =>
+      -- A block of copies of members of the recursive block declared at `didx ≤ j`.
+      obtain ⟨didx, fs, hle, hdf, hfns⟩ := hpf
+      have hdi : didx < i := Nat.lt_of_le_of_lt hle hj
+      have hdfm : Decl.recFuncBlock fs md ∈ p.decls := List.mem_of_getElem? hdf
+      have hp1' : ({ decls := p.decls.map (topDecl g) } : Program).decls[didx]? =
+          some (.recFuncBlock fs md) := by simp [hdf, topDecl]
+      simp only [placedDecl, declFns, List.mem_map] at hf'd
+      obtain ⟨m', hm', rfl⟩ := hf'd
+      obtain ⟨fn, hfn, rfl⟩ := hm'
+      obtain ⟨f, -, -, y, hy, rfl⟩ := hfns fn hfn
+      obtain ⟨hyS, hysrc, -⟩ := mem_specsByFnOf hy
+      obtain ⟨-, hcopy⟩ := hinv.1 y hyS
+      obtain ⟨f0, hf0, hname, hy2⟩ := copy_rec hysrc hcopy hp1'
+      have hlf : f0.toLFunc ∈ (p.decls.take i).flatMap declFns :=
+        mem_declPart_take hdi hdf (by simp only [declFns, List.mem_map]; exact ⟨f0, hf0, rfl⟩)
+      have hfp : f0 ∈ p.decls.flatMap progFns := mem_progFns hdfm (by simpa [progFns] using hf0)
+      rw [hy2, ← hname]
+      have hncT : ¬ f0.toLFunc.isConstr = true := by
+        simp [LFuncDefined.toLFunc, hpre.noConstr.2 f0 hfp]
+      refine ⟨f0.toLFunc, hlf, fnInstance_copy hg f0.toLFunc (hun _ (List.mem_append_right _
+          hlf)) _
+        (hpre.typed.2 f0 hfp).1 (hpre.typed.2 f0 hfp).2, fun hc => ?_, fun hc => absurd hc hncT⟩
+      simp [renFn, monomorphizeFunction, Lambda.LFuncDefined.applyTypeSubst,
+        LFuncDefined.toLFunc, hpre.noConstr.2 f0 hfp] at hc
   cases d0 with
   | func f md =>
     have hlf : f.toLFunc ∈ (p.decls.take i).flatMap declFns :=
       mem_declPart_take hj hd0 (by simp [declFns])
     have hfp : f ∈ p.decls.flatMap progFns := mem_progFns hd0m (by simp [progFns])
     have hnc := hpre.noConstr.2 f hfp
-    simp only [topDecl, updDecl] at hd'u hp1
+    simp only [topDecl, ownDecl] at hd'u
     split at hd'u
     · simp only [List.mem_singleton] at hd'u
       subst hd'u
@@ -1781,20 +1956,9 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
       refine ⟨f.toLFunc, hlf, fnInstance_renFn hg f.toLFunc (hun _ (List.mem_append_right _ hlf)),
           fun hc => ?_, fun hc => absurd hc hncT⟩
       simp [renFn, LFuncDefined.toLFunc, hnc] at hc
-    · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hd'u
-      obtain ⟨hyS, hysrc, hyname⟩ := mem_specsByFnOf hy
-      obtain ⟨-, hcopy⟩ := hinv.1 y hyS
-      have hy2 := copy_func hysrc hcopy hp1
-      simp only [declFns, List.mem_singleton] at hf'd
-      subst hf'd
-      rw [hy2, hyname]
-      have hncT : ¬ f.toLFunc.isConstr = true := by simp [LFuncDefined.toLFunc, hnc]
-      refine ⟨f.toLFunc, hlf, fnInstance_copy hg f.toLFunc (hun _ (List.mem_append_right _ hlf)) _
-        (hpre.typed.2 f hfp).1 (hpre.typed.2 f hfp).2, fun hc => ?_, fun hc => absurd hc hncT⟩
-      simp [renFn, monomorphizeFunction, Lambda.LFuncDefined.applyTypeSubst, LFuncDefined.toLFunc,
-        hnc] at hc
+    · simp at hd'u
   | recFuncBlock fs md =>
-    simp only [topDecl, updDecl] at hd'u hp1
+    simp only [topDecl, ownDecl] at hd'u hp1
     split at hd'u
     · simp at hd'u
     · simp only [List.mem_singleton] at hd'u
@@ -1816,7 +1980,7 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
             hlf)), fun hc => ?_, fun hc => absurd hc hncT⟩
         simp [renFn, LFuncDefined.toLFunc, hpre.noConstr.2 f hfp] at hc
       · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hmf
-        obtain ⟨hyS, hysrc, -⟩ := mem_specsByFnOf hy
+        obtain ⟨hyS, hysrc, -⟩ := mem_specsByFnOf (mem_blockCopiesAt hy)
         obtain ⟨-, hcopy⟩ := hinv.1 y hyS
         obtain ⟨f0, hf0, hname, hy2⟩ := copy_rec hysrc hcopy hp1
         obtain ⟨hlf, hfp⟩ := mk f0 hf0
@@ -1829,13 +1993,13 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
         simp [renFn, monomorphizeFunction, Lambda.LFuncDefined.applyTypeSubst,
           LFuncDefined.toLFunc, hpre.noConstr.2 f0 hfp] at hc
   | type t md =>
-    simp only [topDecl, updDecl, List.mem_singleton] at hd'u
+    simp only [topDecl, ownDecl, List.mem_singleton] at hd'u
     subst hd'u
     have hlf : f' ∈ (p.decls.take i).flatMap declFns := mem_declPart_take hj hd0 hf'd
     exact ⟨f', hlf, fnInstance_self f' (hun _ (List.mem_append_right _ hlf)),
       fun _ => rfl, fun _ => rfl⟩
   | _ =>
-    simp only [topDecl, updDecl, List.mem_singleton] at hd'u
+    simp only [topDecl, ownDecl, List.mem_singleton] at hd'u
     subst hd'u
     simp [declFns] at hf'd
 
@@ -1850,7 +2014,8 @@ theorem newFn_source {s : Transform.CoreTransformState} {p : Program} (hpre : Mo
         (Lambda.Factory.ofArray (keptOf P s.factory g ++ copiesOf s.factory g
           st.specializedFnsInFactory).toArray)
         (((p.decls.map (topDecl g)).zipIdx.take i).flatMap
-          (updDecl g (specsByFnOf st.specializedFnsInProg)))) :
+          (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
+            (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))))) :
     ∃ lf ∈ contributed s.factory (p.decls.take i), FnInstance (copyPrefixOf s p) lf f' ∧
       ((f'.isConstr = true → f' = lf) ∧ (lf.isConstr = true → f' = lf)) := by
   rcases List.mem_append.mp hf' with hb | hd

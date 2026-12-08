@@ -39,7 +39,7 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
-                       .noProcedureContracts, .noPolymorphicProcedures,
+                       .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations]
   -- `typeAnnotated`: each generated axiom is a function's body applied to a constructor and

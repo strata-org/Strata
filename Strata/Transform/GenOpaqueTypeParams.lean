@@ -227,7 +227,7 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
   -- convenient.
   modelPreservingPipelinePhase "genOpaqueTypeParams" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCalls, .typeAnnotated])
-    (establishes := factSet![.noPolymorphicProcedures])
+    (establishes := factSet![.noPolymorphicProcedures, .noPolymorphicLemmas])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,

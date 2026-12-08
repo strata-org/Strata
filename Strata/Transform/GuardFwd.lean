@@ -377,7 +377,8 @@ end GuardFwd
 @[expose] def obligationRewritePreserves : ProgramFactSet :=
   factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
     .staticSingleAssignment, .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
-    .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated,
+    .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
+    .noPolymorphicFunctions, .typeAnnotated,
     .noInits, .treeForm, .exitsCovered, .armsHaveObligations]
 
 /-- The guard-forwarding pipeline phase: rewrites the `init` right-hand sides and the `assume`

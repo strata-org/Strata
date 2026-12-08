@@ -140,7 +140,7 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noPrecondsFromFuncs, .noNondetGuards,
                          .hasObligationForm, .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                          .exitsCovered, .armsHaveObligations, .noCFGCycles])
     fun prog => do

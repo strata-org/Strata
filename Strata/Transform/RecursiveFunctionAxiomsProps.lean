@@ -16,8 +16,8 @@ import Strata.Languages.Core.ProgramProps
 
 Key results:
 
-* `recursiveAxioms_run` — a successful run keeps the procedures in order, and changes only the
-  `axioms` of the functions of recursive blocks. -/
+* `recursiveAxioms_run` — a successful run keeps the procedures in order and the lemmas, and
+  changes only the `axioms` of the functions of recursive blocks. -/
 
 namespace Core
 
@@ -111,18 +111,29 @@ private theorem recursiveAxioms_funcs {p p' : Program}
   · obtain ⟨f, hf, h⟩ := hm f' hf'
     exact .inr ⟨_, hd, f, hf, by rw [h, hc]⟩
 
+/-- Every lemma `recursiveAxioms` outputs is one of its input's. -/
+private theorem recursiveAxioms_lemmas {p p' : Program}
+    (hall : ∀ d' ∈ p'.decls, ∃ d ∈ p.decls, AxiomsOnlyDecl d d') :
+    ∀ l md, Decl.lemma l md ∈ p'.decls → Decl.lemma l md ∈ p.decls := by
+  intro l md hl
+  obtain ⟨d, hd, hdd⟩ := hall _ hl
+  rcases hdd with rfl | ⟨_, _, _, -, h, -⟩
+  · exact hd
+  · cases h
+
 /-- **`recursiveAxioms` changes only the axioms of recursive blocks**: the procedures of its
-    output are its input's, in order, and every function of its output agrees with a function
-    of its input on any check that ignores axioms. -/
+    output are its input's, in order, every function of its output agrees with a function of its
+    input on any check that ignores axioms, and every lemma of its output is one of its input's. -/
 theorem recursiveAxioms_run {options : VerifyOptions} {p p' : Program}
     {s s' : CoreTransformState} {b : Bool}
     (hrun : (RecursiveAxioms.run options p).run s = (.ok (b, p'), s')) :
     p'.decls.filter Decl.isProc = p.decls.filter Decl.isProc ∧
-      ∀ c : Function → Bool, (∀ f ax, c { f with axioms := ax } = c f) →
+      (∀ c : Function → Bool, (∀ f ax, c { f with axioms := ax } = c f) →
         ∀ d' ∈ p'.decls, ∀ f' ∈ d'.funcs,
-          c f' = true ∨ ∃ d ∈ p.decls, ∃ f ∈ d.funcs, c f' = c f :=
+          c f' = true ∨ ∃ d ∈ p.decls, ∃ f ∈ d.funcs, c f' = c f) ∧
+      ∀ l md, Decl.lemma l md ∈ p'.decls → Decl.lemma l md ∈ p.decls :=
   let ⟨hprocs, hall⟩ := recursiveAxioms_post options p s (b, p') s' hrun
-  ⟨hprocs, fun _ hc => recursiveAxioms_funcs hall hc⟩
+  ⟨hprocs, fun _ hc => recursiveAxioms_funcs hall hc, recursiveAxioms_lemmas hall⟩
 
 end -- public section
 

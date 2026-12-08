@@ -56,8 +56,8 @@ private def withoutSymbolicEval (axioms : Bool)
      [ho, pc, Core.passFunctionInlining, Core.passBetaReduce, Core.passLambdaLift])).toOption
 
 /-- The phase names of `withoutSymbolicEval axioms`, or why it does not compose. -/
-private def phaseNames (axioms : Bool) : String :=
-  match withoutSymbolicEval axioms with
+private def phaseNames (axioms : Bool) (beforeMono : Bool := false) : String :=
+  match withoutSymbolicEval axioms (beforeMono := beforeMono) with
   | some vp => ", ".intercalate (vp.phases.map (·.phase.name))
   | none => "does not compose"
 
@@ -94,6 +94,13 @@ unguarded body could be inconsistent. -/
 /-- info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, staticSingleAssignment, noNondetGuards, typeAnnotated, exitsCovered` — phase #9 `precondElim` later in this pipeline establishes it, so it may be ordered too late" -/
 #guard_msgs in
 #eval axiomsBeforePrecondElim
+
+/-! The order with `recursiveAxioms` before `monomorphizeFunctions` composes too: the phase keeps
+`noPolymorphicLemmas`, which `monomorphizeFunctions` requires. -/
+
+/-- info: "assertNoCFGBodies, assertNoCalls, assertNoLoops, assertStaticSingleAssignment, assertNoNondetGuards, typeCheck, termCheck, precondElim, genOpaqueTypeParams, recursiveAxioms, monomorphizeFunctions, simplify, assertHasObligationForm, assertNoProcedureContracts, functionInlining, betaReduce, lambdaLift" -/
+#guard_msgs in
+#eval phaseNames true (beforeMono := true)
 
 /-! Without the axioms, the solver sees `listLen` as an uninterpreted function and finds a
 counterexample. -/

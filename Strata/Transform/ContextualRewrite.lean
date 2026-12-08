@@ -658,7 +658,8 @@ def Core.contextualRewritePhase : Core.PipelinePhase :=
                          .noLoopInvariants, .noLoopMeasures, .uniqueInits, .loopBodyNoInits,
                          .staticSingleAssignment, .noBetaRedexes, .noPrecondsFromFuncs,
                          .noNondetGuards, .hasObligationForm, .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
+                         .noPolymorphicFunctions, .typeAnnotated,
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
                          .noCFGCycles])
 

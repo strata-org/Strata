@@ -185,7 +185,7 @@ def loopInitHoistPipelinePhase : PipelinePhase :=
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops,
       .noLoopInvariants, .noLoopMeasures, .uniqueInits, .noBetaRedexes,
       .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
-      .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated])
+      .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions, .typeAnnotated])
 
 end LoopInitHoist
 

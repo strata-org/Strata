@@ -796,6 +796,14 @@ def Program.funcAttrs (p : Program) : Std.HashMap String (Array Strata.DL.Util.F
     | Core.Decl.proc q _md => q.header.typeArgs.isEmpty
     | _ => true
 
+/-- Is every lemma in `p` monomorphic? Polymorphism is exactly a non-empty `typeArgs`, which
+    `GenOpaqueTypeParams` clears, as it does for procedures. -/
+@[expose] def Program.noPolymorphicLemmas (p : Program) : Bool :=
+  p.decls.all fun d =>
+    match d with
+    | Core.Decl.lemma l _md => l.typeArgs.isEmpty
+    | _ => true
+
 /-- Is every function `p` declares monomorphic, wherever it is declared? Local
     declarations count as well as top-level ones, so lifting a function out of a
     procedure body does not change whether this holds. -/

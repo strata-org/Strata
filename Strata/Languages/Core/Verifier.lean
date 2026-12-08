@@ -4550,7 +4550,7 @@ def symbolicEvalPipelinePhase
                              .noProcedureContracts, .noInits])
     (preserves := factSet![.noCFGBodies, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
     -- Its output carries names it does not choose, so the prefixes are collected again.
     fun prog => Transform.recollectIdentPrefixes prog do
@@ -4576,7 +4576,7 @@ def declObligationsPipelinePhase
     (establishes := factSet![])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs, .noNondetGuards,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles])
     -- The output keeps the input's record and adds the prefixes of the lemmas' obligation
     -- units and `Lambda.callTyVarPrefix`, the type variables evaluation gives a type parameter a
@@ -4626,7 +4626,7 @@ def symExecPipelinePhase
                              .noProcedureContracts])
     (preserves := factSet![.noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
     -- It claims `SymExec.defaultSymPrefix`: when the program has no name with it, the explorer
     -- skips collecting each procedure's names. The output records the input's prefixes, that one,
@@ -4732,7 +4732,8 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
   establishes := factSet![.noCFGBodies, .noLoops, .staticSingleAssignment,
                           .hasObligationForm, .noProcedureContracts]
   preserves := factSet![.wellFormedCalls, .noCalls, .noPrecondsFromFuncs,
-                        .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated]
+                        .noPolymorphicProcedures, .noPolymorphicLemmas,
+                        .noPolymorphicFunctions, .typeAnnotated]
 
 /-- `celModeGatingNoBackLinkMessage` when `o` asks for `CELMode.gating` on a pipeline that runs a
     VC generation phase without a proved counterexample back-link

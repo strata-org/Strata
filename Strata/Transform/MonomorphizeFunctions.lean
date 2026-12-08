@@ -46,12 +46,15 @@ processed through the worklist algorithm. A `Set` type mentioned in a type annot
 also seeds `Set.contains` at its element type, whose axiom is the extensionality of such
 sets (`setContainsSpecializations`).
 
-Finally each polymorphic declaration is replaced, in place, by its specialized
-copies with references rewritten (a function used at no ground instantiation
-simply vanishes — dead polymorphic functions are removed).
+Finally each polymorphic declaration is replaced by its specialized copies with
+references rewritten (a function used at no ground instantiation simply vanishes —
+dead polymorphic functions are removed). A copy goes after the declaration it
+specializes and after the declarations of the types its type arguments name
+(`copySlot`), so it never names a type declared after it.
 
 Recursive polymorphic functions are specialized in a way that each specialization
-is added to the existing mutual block.
+whose slot is the block is added to the existing mutual block; the copies at a type declared
+after the block form a new block after that type's declaration (`copiesBySlotOf`).
 -/
 
 public section
@@ -690,13 +693,118 @@ def mangleOpsInFunctionDecl (polyfunDecls : PolymorphicFuncDecls) (factory : Lam
   let measure' ← f.measure.mapM (mangleOpsInLExpr polyfunDecls factory)
   return { f with body := body', axioms := axioms', preconditions := pre', measure := measure' }
 
+/-- The index of the declaration of each type name that `p` declares. -/
+def typeDeclIdx (p : Program) : Std.HashMap String Nat :=
+  p.decls.zipIdx.foldl (init := {}) fun m (d, i) =>
+    match d with
+    | .type td _ => td.names.foldl (fun m n => m.insert n.name i) m
+    | _ => m
+
+/-- The index of the declaration after which a copy, at the type arguments `tys`, of the
+    function declared at `didx` goes: the later of `didx` and the declarations (`tidx`) of the
+    types that `tys` mention, so that the copy follows the types its signature names. The
+    functions the copy calls are declared before it too: each is declared before `didx` or, for
+    a member of a recursive block, in that block, and its own copies are at type arguments made
+    of `tys` and of types declared before `didx`, so they go at the same slot or before. -/
+def copySlot (tidx : Std.HashMap String Nat) (didx : Nat) (tys : List LMonoTy) : Nat :=
+  (tys.flatMap tconsNames).foldl (fun k n => max k (tidx.getD n 0)) didx
+
+/-- The program-sourced specializations, grouped by the index of the declaration they
+    specialize and the function's name, in the order the worklist recorded them. -/
+def specsByFnOf (specs : Array (FuncSpecialization × Function)) :
+    Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)) :=
+  specs.foldl (init := {}) fun m (spec, fn) =>
+    match spec.source with
+    | .program didx =>
+      let key := (didx, spec.name)
+      m.insert key ((m.getD key #[]).push (spec, fn))
+    | .factory => m
+
+/-- The copies of the polymorphic member `f` of the recursive block at `idx` that go after the
+    declaration at `k` (`copySlot`). -/
+def blockCopiesAt (tidx : Std.HashMap String Nat)
+    (specsByFn : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)))
+    (idx : Nat) (f : Function) (k : Nat) : Array (FuncSpecialization × Function) :=
+  (specsByFn.getD (idx, f.name.name) #[]).filter fun x =>
+    copySlot tidx idx x.1.typeSubst.givenTypes == k
+
+/-- A declaration `updateFunctionsInProgram` places after another: a copy of a polymorphic
+    function, or a recursive block of copies of a block's polymorphic members. -/
+inductive PlacedCopy where
+  | func (fn : Function) (md : MetaData Core.Expression)
+  | block (fns : List Function) (md : MetaData Core.Expression)
+
+/-- The copies of each polymorphic function declaration of `p`, grouped by the index of the
+    declaration they follow (`copySlot`), with the metadata of the declaration they specialize;
+    a group lists its copies in declaration order. The copies of a recursive block's polymorphic
+    members that follow a later declaration form a new block there, one for each such
+    declaration; those whose slot is the block itself stay in it (`updateDecl`). The copies at
+    one instantiation of a block call each other only at type arguments with the same declared
+    types, so each is in the same new block as its callees. -/
+def copiesBySlotOf (p : Program)
+    (specsByFn : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))) :
+    Std.HashMap Nat (Array PlacedCopy) :=
+  let tidx := typeDeclIdx p
+  p.decls.zipIdx.foldl (init := {}) fun m (decl, idx) =>
+    match decl with
+    | .func f md =>
+      if f.typeArgs.isEmpty then m
+      else (specsByFn.getD (idx, f.name.name) #[]).foldl (init := m) fun m (spec, fn) =>
+        let k := copySlot tidx idx spec.typeSubst.givenTypes
+        m.insert k ((m.getD k #[]).push (.func fn md))
+    | .recFuncBlock fs md =>
+      let poly := fs.filter fun f => !f.typeArgs.isEmpty
+      let slots := (poly.flatMap fun f => (specsByFn.getD (idx, f.name.name) #[]).toList.map
+        fun x => copySlot tidx idx x.1.typeSubst.givenTypes).eraseDups
+      slots.foldl (init := m) fun m k =>
+        if k == idx then m
+        else
+          let fns := poly.flatMap fun f => (blockCopiesAt tidx specsByFn idx f k).toList.map (·.2)
+          m.insert k ((m.getD k #[]).push (.block fns md))
+    | _ => m
+
+/-- What `updateFunctionsInProgram` writes for the declaration `decl` at `idx`, before the
+    copies that follow it: a monomorphic function with its operators renamed, nothing for a
+    polymorphic one, a recursive block with its polymorphic members replaced by those of their
+    copies whose slot is the block (`blockCopiesAt`), and any other declaration unchanged. -/
+def updateDecl (polyfuncDecls : PolymorphicFuncDecls) (factory : Lambda.Factory CoreLParams)
+    (tidx : Std.HashMap String Nat)
+    (specsByFn : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)))
+    (decl : Decl) (idx : Nat) : StateM (PtrCache mangleTy) (Array Decl) := do
+  match decl with
+  | .func f md =>
+    if f.typeArgs.isEmpty then
+      return #[.func (← mangleOpsInFunctionDecl polyfuncDecls factory f) md]
+    else return #[]
+  | .recFuncBlock fs md =>
+    let mut members : Array Function := #[]
+    for f in fs do
+      if f.typeArgs.isEmpty then
+        members := members.push (← mangleOpsInFunctionDecl polyfuncDecls factory f)
+      else
+        for (_spec, fn) in blockCopiesAt tidx specsByFn idx f idx do
+          members := members.push (← mangleOpsInFunctionDecl polyfuncDecls factory fn)
+    return if members.isEmpty then #[] else #[.recFuncBlock members.toList md]
+  | _ => return #[decl]
+
+/-- The copies that follow the declaration at `idx`, with their operators renamed. -/
+def copiesAfter (polyfuncDecls : PolymorphicFuncDecls) (factory : Lambda.Factory CoreLParams)
+    (copiesBySlot : Std.HashMap Nat (Array PlacedCopy)) (idx : Nat) :
+    StateM (PtrCache mangleTy) (List Decl) :=
+  (copiesBySlot.getD idx #[]).toList.mapM fun
+    | .func fn md => do return .func (← mangleOpsInFunctionDecl polyfuncDecls factory fn) md
+    | .block fns md => do
+      return .recFuncBlock (← fns.mapM (mangleOpsInFunctionDecl polyfuncDecls factory)) md
+
 /-- Rewrite every function in `p`'s declaration list.
     - Monomorphic functions and non-poly `recFuncBlock`s pass through with
       their operator references renamed.
-    - Each polymorphic `Decl.func` is replaced by its monomorphized copies.
+    - Each polymorphic `Decl.func` is replaced by its monomorphized copies, each placed after
+      the declaration that `copySlot` picks.
     - Each mutually recursive functions block is replaced by a single new block
       in which every monomorphic member is passed through (with references renamed) and every
-      polymorphic member is inlined-replaced by its specialized copies.
+      polymorphic member is replaced by those of its copies whose slot is the block; the copies
+      of the block that `copySlot` places after a later declaration form a new block there.
     - Everything else — types, procedures, axioms, `distinct` - passes through
       unchanged because they were already rewritten by `processTopDecls`). -/
 def updateFunctionsInProgram
@@ -707,33 +815,13 @@ def updateFunctionsInProgram
   -- declaration index *and* function name, so each decl/member looks up its
   -- specialized copies directly.  Insertion order within each bucket is
   -- preserved.
-  let specsByFn : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function)) :=
-    specs.foldl (init := {}) fun m (spec, fn) =>
-      match spec.source with
-      | .program didx =>
-        let key := (didx, spec.name)
-        m.insert key ((m.getD key #[]).push (spec, fn))
-      | .factory => m
+  let specsByFn := specsByFnOf specs
+  let copiesBySlot := copiesBySlotOf p specsByFn
+  let tidx := typeDeclIdx p
   let mut out : Array Decl := #[]
   for (decl, idx) in p.decls.zipIdx do
-    match decl with
-    | .func f md =>
-      if f.typeArgs.isEmpty then
-        out := out.push (.func (← mangleOpsInFunctionDecl polyfuncDecls factory f) md)
-      else
-        for (_spec, fn) in specsByFn.getD (idx, f.name.name) #[] do
-          out := out.push (.func (← mangleOpsInFunctionDecl polyfuncDecls factory fn) md)
-    | .recFuncBlock fs md =>
-      let mut members : Array Function := #[]
-      for f in fs do
-        if f.typeArgs.isEmpty then
-          members := members.push (← mangleOpsInFunctionDecl polyfuncDecls factory f)
-        else
-          for (_spec, fn) in specsByFn.getD (idx, f.name.name) #[] do
-            members := members.push (← mangleOpsInFunctionDecl polyfuncDecls factory fn)
-      if !members.isEmpty then
-        out := out.push (.recFuncBlock members.toList md)
-    | _ => out := out.push decl
+    out := out ++ (← updateDecl polyfuncDecls factory tidx specsByFn decl idx)
+    out := out ++ (← copiesAfter polyfuncDecls factory copiesBySlot idx).toArray
   return { decls := out.toList }
 
 /-- `f`, marked as the copy of the factory function `base` (`FuncAttr.monoCopyOf`). The SMT
@@ -838,15 +926,15 @@ def monomorphizeFunctionsPipelinePhase : PipelinePhase :=
   -- anything, so every fact carries across; it needs the lifted form because it
   -- only specializes top-level function declarations.
   modelPreservingPipelinePhase "monomorphizeFunctions" (maintainsIdentPrefixes := true)
-    -- A call inside a polymorphic procedure can instantiate a function at that
-    -- procedure's type parameter, which is not a concrete type to specialize at,
-    -- so the procedures must be monomorphic first.
-    (requires := factSet![.noPolymorphicProcedures, .typeAnnotated])
+    -- A call inside a polymorphic procedure or lemma can instantiate a function at
+    -- that declaration's type parameter, which is not a concrete type to specialize at,
+    -- so the procedures and lemmas must be monomorphic first.
+    (requires := factSet![.noPolymorphicProcedures, .noPolymorphicLemmas, .typeAnnotated])
     (establishes := factSet![.noPolymorphicFunctions])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles])
     -- The copies' prefix extends `monoPrefix` away from every name the copies could meet
     -- (`avoidNames`), including the display names of binders, which the recorded prefixes do

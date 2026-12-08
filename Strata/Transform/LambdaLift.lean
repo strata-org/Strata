@@ -715,7 +715,7 @@ def Core.lambdaLiftPipelinePhase
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
-                       .noProcedureContracts, .noPolymorphicProcedures,
+                       .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations]
 

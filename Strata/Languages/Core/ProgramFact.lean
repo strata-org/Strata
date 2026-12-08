@@ -190,6 +190,12 @@ inductive ProgramFact where
       by a fresh opaque type and clears `header.typeArgs`. Required by the back end: SMT has no
       procedure-level polymorphism to encode. -/
   | noPolymorphicProcedures
+  /-- No lemma carries type parameters. Established by `GenOpaqueTypeParams`, which replaces
+      each type parameter of a lemma by a fresh opaque type and clears its `typeArgs`, as it does
+      for procedures. Required by `MonomorphizeFunctions`, which specializes the polymorphic
+      functions a lemma uses at the types the lemma names: under a type parameter of the lemma,
+      that would be a copy at a type variable. -/
+  | noPolymorphicLemmas
   /-- No function carries type parameters, wherever it is declared. Established
       by `MonomorphizeFunctions`, which replaces a polymorphic function by
       copies at the instantiations reached from the program. Required by the back
@@ -398,6 +404,7 @@ def ProgramFact.name : ProgramFact → String
   | .hasObligationForm => "hasObligationForm"
   | .noProcedureContracts => "noProcedureContracts"
   | .noPolymorphicProcedures => "noPolymorphicProcedures"
+  | .noPolymorphicLemmas => "noPolymorphicLemmas"
   | .noPolymorphicFunctions => "noPolymorphicFunctions"
   | .typeAnnotated => "typeAnnotated"
   | .noInits => "noInits"
@@ -419,8 +426,9 @@ def ProgramFact.name : ProgramFact → String
    .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .staticSingleAssignment,
    .noBetaRedexes, .noLambdas, .noPrecondsFromFuncs, .precondObligationsEmitted,
    .noNondetGuards, .hasObligationForm,
-   .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicFunctions,
-   .typeAnnotated, .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
+   .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
+   .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm, .exitsCovered,
+   .armsHaveObligations,
    .noCFGCycles, .varsNotFunctions]
 
 /-- `ProgramFact` is a fact vocabulary: a closed enumeration with names, which
@@ -489,7 +497,8 @@ def ProgramFact.noLambdasOffender (p : Program) : Option String :=
     functions, axioms or other expressions. Each fact is listed, so a new one has to be
     classified here. -/
 @[expose] def ProgramFact.readsOnlyProcedures : ProgramFact → Bool
-  | .noBetaRedexes | .noLambdas | .noPrecondsFromFuncs | .noPolymorphicFunctions
+  | .noBetaRedexes | .noLambdas | .noPrecondsFromFuncs | .noPolymorphicLemmas
+  | .noPolymorphicFunctions
   | .typeAnnotated | .varsNotFunctions => false
   | .wellFormedCalls | .noCFGBodies | .noCalls | .noLoops | .noLoopInvariants | .noLoopMeasures
   | .uniqueInits | .loopBodyNoInits | .staticSingleAssignment | .noNondetGuards
@@ -685,6 +694,7 @@ end
   | .hasObligationForm => some (Program.allStatements Statements.hasObligationForm)
   | .noProcedureContracts => some Program.noProcedureContracts
   | .noPolymorphicProcedures => some Program.noPolymorphicProcedures
+  | .noPolymorphicLemmas => some Program.noPolymorphicLemmas
   | .noPolymorphicFunctions => some Program.noPolymorphicFunctions
   | .typeAnnotated => none
   | .noInits => some (Program.allStatements Statements.noInits)
@@ -725,6 +735,7 @@ end
     fun p => Program.allStatements Statements.hasObligationForm p = true
   | .noProcedureContracts => fun p => Program.noProcedureContracts p = true
   | .noPolymorphicProcedures => fun p => Program.noPolymorphicProcedures p = true
+  | .noPolymorphicLemmas => fun p => Program.noPolymorphicLemmas p = true
   | .noPolymorphicFunctions => fun p => Program.noPolymorphicFunctions p = true
   | .typeAnnotated => fun p => Program.allExprs Lambda.LExpr.fullyAnnotated p = true
   | .noInits => fun p => Program.allStatements Statements.noInits p = true

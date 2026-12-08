@@ -619,5 +619,5 @@ def Core.simplifyPhase : Core.PipelinePhase :=
                          .noLoopMeasures, .staticSingleAssignment,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicFunctions,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered, .noCFGCycles])

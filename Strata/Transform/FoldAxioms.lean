@@ -69,7 +69,7 @@ def Core.foldAxiomsPhase : Core.PipelinePhase :=
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicFunctions,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
                          .armsHaveObligations, .noCFGCycles])
 

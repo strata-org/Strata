@@ -430,7 +430,7 @@ def procedureInliningPipelinePhase
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards,
                          .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
     -- The opaque types avoid the program's names with `inlineTyPrefix`, type parameters and type
     -- variables included, and the variables
