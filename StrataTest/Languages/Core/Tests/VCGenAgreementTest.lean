@@ -19,7 +19,8 @@ CFG bodies. Each verdict any of them gives must hold, so no assertion may be pro
 and refuted by another. This file checks that on the random programs of
 `RandomPrograms.lean`, comparing each other generator with symbolic evaluation
 (`Generator`); `--vcgen symexec` runs both on the structured bodies and on programs with
-unique local names lowered to CFGs (`Core.stmtsToCFG`).
+unique local names lowered to CFGs
+(`StructuredToUnstructured.structuredToUnstructuredDecl`).
 
 An assertion for which a generator produces no obligation is one it finds unreachable, and
 so proves; a refutation by the other conflicts with it. A generator that throws, a program
@@ -71,8 +72,9 @@ public structure Generator where
   name : String
   /-- The generator, with its merge mode for `--vcgen symexec` (`.symexec mode`). -/
   vcgen : Core.VCGenMode
-  /-- Whether to lower every structured body to a CFG (`Core.stmtsToCFG`) for this generator
-      only; symbolic evaluation analyzes only structured bodies. -/
+  /-- Whether to lower every structured body to a CFG
+      (`StructuredToUnstructured.structuredToUnstructuredDecl`) for this generator only;
+      symbolic evaluation analyzes only structured bodies. -/
   lower : Bool := false
 
 /-- Symbolic evaluation (`--vcgen symbolic`), with which `check` compares the others unless
@@ -119,14 +121,25 @@ def falsify (l : String) : List Statement → List Statement
   | s :: ss => falsifyStmt l s :: falsify l ss
 end
 
-/-- Whether a concrete run of a procedure of `program`, on one of `runs` random inputs per
-    procedure, reaches the assertion labeled `l`: with its condition made `false`, the run
-    finds it false. -/
-def reaches (program : Program) (l : String) (runs : Nat := 5) : Bool := Id.run do
+/-- `g` with the condition of the assertion labeled `l` replaced by `false`. -/
+def falsifyCFG (l : String) (g : DetCFG) : DetCFG :=
+  { g with blocks := g.blocks.map fun (k, b) => (k, { b with cmds := b.cmds.map fun
+    | .cmd (.assert l' e md) =>
+      .cmd (.assert l' (if l' == l then .boolConst RandomPrograms.loc false else e) md)
+    | c => c }) }
+
+/-- Whether a concrete run of a procedure of `program`, structured or CFG, on one of `runs`
+    random inputs per procedure, reaches the assertion labeled `l`: with its condition made
+    `false`, the run finds it false. -/
+public def reaches (program : Program) (l : String) (runs : Nat := 5) : Bool := Id.run do
   for d in program.decls do
     let .proc proc _ := d | continue
-    let .structured body opq := proc.body | continue
-    let proc := { proc with body := .structured (falsify l body) opq }
+    let falsified : Option Procedure.Body := match proc.body with
+      | .structured body opq => some (.structured (falsify l body) opq)
+      | .cfg g opq => some (.cfg (falsifyCFG l g) opq)
+      | _ => none
+    let some body := falsified | continue
+    let proc := { proc with body }
     for j in [0:runs] do
       let .ok ins := inputs (hash (l, proc.header.name.name, j)).toNat proc.header.inputs
         | continue
@@ -252,8 +265,8 @@ public def checkSeeds (gen : Generator) (first count : Nat) (verbose : Bool := f
 Each test also fails when the check is vacuous: when it checks no assertion, or when fewer
 than half of the assertions have the same verdict from both generators.
 
-`--vcgen wp`, seeds 0 to 29: 30 programs, 251 assertions, all with the same verdict from
-both generators. -/
+`--vcgen wp`, seeds 0 to 29, with its counts pinned, so that a change in how many assertions
+either generator drops shows. -/
 
 /-- Check `gen` on seeds `0`, …, `count - 1`, and fail if the check is vacuous; with
     `verbose`, print the counts too. -/
@@ -262,9 +275,12 @@ public def test (gen : Generator) (count : Nat) (verbose : Bool := false) : IO U
   unless 0 < s.assertions && 2 * s.same ≥ s.assertions do
     throw (IO.userError s!"vacuous: {s.same} of {s.assertions} assertions with one verdict")
 
-/-- info: --vcgen wp: 30 programs, 0 with a problem -/
+/--
+info: programs 30, assertions 251 (same verdict 251, an obligation from one generator only 0)
+--vcgen wp: 30 programs, 0 with a problem
+-/
 #guard_msgs in
-#eval test .wp 30
+#eval test .wp 30 (verbose := true)
 
 /-! Seed 41 is a regression check: its program once made `--vcgen wp` throw ("WP: no type
 known for variable"), a throw that `WP.lean` still has. -/
@@ -275,11 +291,12 @@ known for variable"), a throw that `WP.lean` still has. -/
 
 /-! `--vcgen symexec`, merged (its default) and per-path, on structured bodies and on
 programs with unique local names (which the lowering needs) lowered to acyclic CFGs, five
-seeds each; `StrataTestExtra/Languages/Core/VCGenAgreementSweep.lean` checks more seeds,
-under `lake test`. Symbolic execution also states a check that no path reaches, as a block of
-its own, and symbolic evaluation states none, so some assertions get an obligation from one
-generator only; the tests pin those counts, so that a change in how many assertions either
-generator drops shows.
+seeds each; `StrataTestExtra/Languages/Core/VCGenAgreementSweep.lean` checks more seeds, in
+a test that `lake build` skips and `lake test` runs (as every release build does). Symbolic
+execution also states a check that no path reaches, as a block of its own, and symbolic
+evaluation states none, so some assertions get an obligation from one generator only; the
+tests pin those counts, so that a change in how many assertions either generator drops
+shows.
 
 The seeds of the tests on CFGs stop below 41 on purpose: the programs of seeds 41, 116, 179,
 … lower to CFGs that `Core.typeCheck` refuses (dead code after an `exit` to an outer block
