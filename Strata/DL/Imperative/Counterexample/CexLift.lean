@@ -1,0 +1,348 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Init
+public import Strata.DL.Imperative.CexOf
+
+/-! # Lifting counterexamples: outcomes, validity, back-links and exact certificates
+
+The definitions of counterexample lifting, parameterized over the program form.  A *unit* `U`
+is the program fragment a back-link works on (a statement list, a CFG), a *counterexample* `C`
+is a run start with its oracle, and `Top u c` says that `c` starts at the top of `u`.  The
+statement lane's names (`BackLinkOutcome`, `ValidOutcomeWF`, `BackLink`, Core's
+`ValidOutcomeOf`, …) are abbreviations of these at statement lists, `CexA` and
+`isTopLevelAt`; the CFG lane (`Imperative.CFGLift`, `Core.CFGLift`) uses them at CFGs.
+
+Write these names qualified (`CexLift.Valid`), without opening `Imperative.CexLift`: some short
+names (`BackLink`, `composeStep`, `CexValidity`) are also the statement lane's.
+
+Key definitions: `Outcome`, `Valid`, `BackLink`, `composeBackLinks`,
+`composeCross`, `PreservesOf`, `TargetedBackLink`, `composeTargeted`, `SliceCert`,
+`exactBackLink`, `CexCert`, `LiftUnit`.
+-/
+
+namespace Imperative.CexLift
+
+public section
+
+/-! ## Units -/
+
+/-- A unit type with an empty unit: the unit used when the obligation has no program fragment
+    at that level (e.g. a procedure the phase synthesized). -/
+class LiftUnit (U : Type) where
+  /-- The empty unit. -/
+  empty : U
+  /-- Whether a unit is empty. -/
+  isEmpty : U → Bool
+
+/-- Statement lists: the empty list. -/
+@[reducible] instance {α : Type} : LiftUnit (List α) where
+  empty := []
+  isEmpty := List.isEmpty
+
+/-! ## Outcomes and their validity -/
+
+/-- The result of lifting a counterexample: the slices of the counterexample being lifted, in
+    execution order, plus at most one genuineness claim on the last slice, with its fuel.
+    Nothing guarantees reachability between consecutive slices. -/
+structure Outcome (C : Type) where
+  /-- Unconfirmed slices, in execution order; the head (if any) starts at the top. -/
+  slices : List C
+  /-- The last slice, claimed genuine at the given fuel; `none` = no claim. -/
+  claim : Option (C × Nat)
+
+namespace Outcome
+
+variable {C : Type}
+
+/-- The outcome carrying no counterexample data. -/
+@[expose] def empty : Outcome C := ⟨[], none⟩
+
+/-- The whole chain, claim last. -/
+@[expose] def chain (o : Outcome C) : List C :=
+  o.slices ++ o.claim.toList.map (·.1)
+
+/-- The executable `Fail` verdict: no unconfirmed slices and a claim present. -/
+@[expose] def isFail (o : Outcome C) : Bool :=
+  o.slices.isEmpty && o.claim.isSome
+
+/-- The `Fail` verdict at the unit `u`: the outcome claims a slice that starts at the top
+    of `u`. -/
+@[expose] def Fail {U : Type} (Top : U → C → Prop) (u : U) (o : Outcome C) : Prop :=
+  ∃ c f, o.claim = some (c, f) ∧ Top u c
+
+end Outcome
+
+/-- A claim-validity predicate: the target, the claim's fuel, and the claimed slice. -/
+abbrev CexValidity (Tgt C : Type) := Tgt → Nat → C → Prop
+
+/-- Validity of an outcome for the target `t` at the unit `u`: the head starts at the top of
+    `u` (`Top`); a claim is valid for `t` (`V`) and, behind unconfirmed slices, does not start
+    at the top; every slice is well-formed (`WF`). -/
+@[expose] def Valid {U C Tgt : Type} (Top : U → C → Prop) (WF : C → Prop)
+    (V : CexValidity Tgt C) (t : Tgt) (u : U) (o : Outcome C) : Prop :=
+  (∀ h, o.chain.head? = some h → Top u h) ∧
+  (∀ c f, o.claim = some (c, f) → V t f c ∧ (o.slices ≠ [] → ¬ Top u c)) ∧
+  (∀ c ∈ o.chain, WF c)
+
+/-! ## Back-links and their composition -/
+
+/-- A back-link: maps an outcome at a phase's output to one at its input unit.  The two
+    sides may differ in kind (`CIn`, `COut`), e.g. a link from statement outcomes to CFG
+    outcomes. -/
+structure BackLink (UIn CIn COut : Type) where
+  /-- The name the link reports under. -/
+  name : String
+  /-- Lift an outcome at the phase's output to one at the given input unit. -/
+  lift : UIn → Outcome COut → Outcome CIn
+
+/-- The back-link that lifts nothing: every outcome becomes the empty one. -/
+@[expose] def BackLink.empty {UIn CIn COut : Type} (name : String) : BackLink UIn CIn COut where
+  name := name
+  lift := fun _ _ => .empty
+
+/-- The back-link of a phase that leaves the unit unchanged: the outcome passes through. -/
+@[expose] def BackLink.id {U C : Type} (name : String) : BackLink U C C where
+  name := name
+  lift := fun _ o => o
+
+/-- A back-link that lifts nothing at an empty unit. -/
+@[expose] def BackLink.guardEmptyUnit {UIn CIn COut : Type} [LiftUnit UIn]
+    (link : BackLink UIn CIn COut) : BackLink UIn CIn COut where
+  name := link.name
+  lift u o := if LiftUnit.isEmpty u then .empty else link.lift u o
+
+/-- Use `fallback` where `primary` translates nothing of a non-empty chain. -/
+@[expose] def BackLink.orElseIfEmpty {UIn CIn COut : Type}
+    (primary fallback : BackLink UIn CIn COut) : BackLink UIn CIn COut where
+  name := primary.name
+  lift u o :=
+    let r := primary.lift u o
+    if r.chain.isEmpty && !o.chain.isEmpty then fallback.lift u o else r
+
+/-- Use `fallback`'s outcome where `primary` claims nothing and `fallback` does. -/
+@[expose] def BackLink.preferClaim {UIn CIn COut : Type}
+    (primary fallback : BackLink UIn CIn COut) : BackLink UIn CIn COut where
+  name := primary.name
+  lift u o :=
+    let r := primary.lift u o
+    if r.claim.isNone then
+      let r' := fallback.lift u o
+      if r'.claim.isSome then r' else r
+    else r
+
+/-- One step of reverse composition through a link whose two sides differ in kind (e.g.
+    from statement outcomes to CFG outcomes); the empty outcome stays empty. -/
+@[expose] def composeCross {UIn CIn COut : Type} (u : UIn) (o : Outcome COut)
+    (link : BackLink UIn CIn COut) : Outcome CIn :=
+  match o with | ⟨[], none⟩ => .empty | _ => link.lift u o
+
+/-- One step of reverse composition through a link whose two sides have the same kind
+    (`composeCross` at `CIn = COut`). -/
+abbrev composeStep {U C : Type} (u : U) : Outcome C → BackLink U C C → Outcome C :=
+  composeCross u
+
+/-- Apply back-links in reverse forward order, each at its unit, keeping the empty outcome
+    sticky. -/
+@[expose] def composeBackLinks {U C : Type} (links : List (BackLink U C C)) (us : List U)
+    (initial : Outcome C) : Outcome C :=
+  (links.zip us).reverse.foldl (init := initial) fun outcome (link, u) => composeStep u outcome link
+
+/-- Validity preservation of a link along the forward map `T`: whenever `T` maps `u` to
+    `u'`, the link lifts every outcome valid for the output target `t` at `u'` to one valid for
+    the input target `t'` at `u`.  The two sides may have different target types. -/
+@[expose] def PreservesOf {UIn UOut CIn COut TgtIn TgtOut : Type}
+    (TopIn : UIn → CIn → Prop) (WFIn : CIn → Prop) (V : CexValidity TgtIn CIn)
+    (TopOut : UOut → COut → Prop) (WFOut : COut → Prop) (V' : CexValidity TgtOut COut)
+    (t : TgtOut) (t' : TgtIn) (T : UIn → Option UOut) (link : BackLink UIn CIn COut) : Prop :=
+  ∀ u u', T u = some u' →
+    ∀ o, Valid TopOut WFOut V' t u' o → Valid TopIn WFIn V t' u (link.lift u o)
+
+/-! ## Target-threading composition -/
+
+/-- A back-link builder keyed on the target it explains, with the map from the target at the
+    phase's output to the target at its input. -/
+structure TargetedBackLink (U C Tgt : Type) where
+  /-- The link that explains a given target at the phase's input. -/
+  build : Tgt → BackLink U C C
+  /-- The target at the phase's input of a target at its output. -/
+  upstream : Tgt → Tgt := fun t => t
+
+/-- The target at the input of the first of `links`, given the target `t` at the output of
+    the last. -/
+@[expose] def targetIn {U C Tgt : Type} : List (TargetedBackLink U C Tgt) → Tgt → Tgt
+  | [], t => t
+  | l :: ls, t => l.upstream (targetIn ls t)
+
+/-- Reverse composition with target threading: each link is built at the target at its
+    input and lifts at its own unit. -/
+@[expose] def composeTargeted {U C Tgt : Type} :
+    List (TargetedBackLink U C Tgt) → List U → Tgt → Outcome C → Outcome C
+  | l :: ls, u :: us, t, initial =>
+    composeStep u (composeTargeted ls us t initial) (l.build (targetIn (l :: ls) t))
+  | _, _, _, initial => initial
+
+/-! ## Replay-free back-links of exact phases -/
+
+/-- **Simulation certificate of an exact phase**, which loses no behaviour.  `T` is the
+    phase's forward map on units; `TopIn`/`TopOut`, `WFIn`/`WFOut` and `V`/`V'` are the top
+    predicates, slice well-formedness and claim validity at its input/output.  `backCex` maps a
+    whole output slice, configuration and oracle together, so the oracle may be mapped
+    depending on the configuration. -/
+structure SliceCert {UIn UOut CIn COut TgtIn TgtOut : Type}
+    (TopIn : UIn → CIn → Prop) (WFIn : CIn → Prop) (V : CexValidity TgtIn CIn)
+    (TopOut : UOut → COut → Prop) (WFOut : COut → Prop) (V' : CexValidity TgtOut COut)
+    (T : UIn → Option UOut) where
+  /-- Map an output slice into the input unit `u` (`none`: no counterpart); the flag says
+      whether the slice heads the chain. -/
+  backCex : UIn → Bool → COut → Option CIn
+  /-- Map an output target to the input one. -/
+  backTarget : TgtOut → TgtIn
+  /-- Input fuel sufficient for an output claim fuel in the input unit `u`. -/
+  backFuel : UIn → Nat → Nat
+  /-- A slice at the top of the output unit maps to one at the top of the input unit. -/
+  top_back : ∀ u u', T u = some u' → ∀ c' c, TopOut u' c' → backCex u true c' = some c →
+    TopIn u c
+  /-- A slice not at the top of the output unit maps to one not at the top of the input unit. -/
+  nontop_back : ∀ u u', T u = some u' → ∀ c' c, ¬ TopOut u' c' → backCex u false c' = some c →
+    ¬ TopIn u c
+  /-- A well-formed slice maps to a well-formed one. -/
+  wf_back : ∀ u u', T u = some u' → ∀ head c' c, WFOut c' → backCex u head c' = some c → WFIn c
+  /-- A valid, well-formed output claim maps to a valid input claim. -/
+  claim_back : ∀ u u', T u = some u' → ∀ t f head c' c, WFOut c' → V' t f c' →
+    backCex u head c' = some c → V (backTarget t) (backFuel u f) c
+
+namespace SliceCert
+
+variable {UIn UOut CIn COut TgtIn TgtOut : Type}
+  {TopIn : UIn → CIn → Prop} {WFIn : CIn → Prop} {V : CexValidity TgtIn CIn}
+  {TopOut : UOut → COut → Prop} {WFOut : COut → Prop} {V' : CexValidity TgtOut COut}
+  {T : UIn → Option UOut}
+
+/-- Translate an output outcome into the input unit `u`, with no replay.  The head slice must
+    have a counterpart (otherwise the outcome is empty); a later slice without one is
+    dropped; the claim is translated with its fuel mapped by `backFuel`. -/
+@[expose] def liftOutcome (cert : SliceCert TopIn WFIn V TopOut WFOut V' T) (u : UIn)
+    (o : Outcome COut) : Outcome CIn :=
+  match o.slices with
+  | [] =>
+    match o.claim with
+    | none => .empty
+    | some (c', f) =>
+      match cert.backCex u true c' with
+      | none => .empty
+      | some c => ⟨[], some (c, cert.backFuel u f)⟩
+  | h' :: rest =>
+    match cert.backCex u true h' with
+    | none => .empty
+    | some h =>
+      ⟨h :: rest.filterMap (cert.backCex u false),
+       o.claim.bind fun cf => (cert.backCex u false cf.1).map fun c => (c, cert.backFuel u cf.2)⟩
+
+end SliceCert
+
+/-- **The replay-free back-link of an exact phase.** -/
+@[expose] def exactBackLink {UIn UOut CIn COut TgtIn TgtOut : Type}
+    {TopIn : UIn → CIn → Prop} {WFIn : CIn → Prop} {V : CexValidity TgtIn CIn}
+    {TopOut : UOut → COut → Prop} {WFOut : COut → Prop} {V' : CexValidity TgtOut COut}
+    {T : UIn → Option UOut} (name : String) (cert : SliceCert TopIn WFIn V TopOut WFOut V' T) :
+    BackLink UIn CIn COut where
+  name := name
+  lift := cert.liftOutcome
+
+
+/-! ## Exact certificates with separate configuration and oracle maps -/
+
+/-- **Simulation certificate of an exact phase**, for counterexamples of the form
+    `CexOf Cfg E` (a start configuration and an oracle): the configuration and the oracle of a
+    slice are mapped separately (`backCfg`, `backOracle`), and well-formedness is stated on
+    configurations.  Both sides draw oracle values from the same `E`.  `toLift` turns it into a
+    `CexLift.SliceCert`.  `T` is the phase's forward map on units. -/
+structure CexCert {UIn UOut CfgIn CfgOut E Tgt : Type}
+    (TopIn : UIn → CexOf CfgIn E → Prop) (WFIn : CfgIn → Prop)
+    (V : CexValidity Tgt (CexOf CfgIn E))
+    (TopOut : UOut → CexOf CfgOut E → Prop) (WFOut : CfgOut → Prop)
+    (V' : CexValidity Tgt (CexOf CfgOut E)) (T : UIn → Option UOut) where
+  /-- Map a downstream slice start back into the upstream unit `st` (`none`: no
+      counterpart).  The flag says whether the slice heads the chain (the head starts at
+      the top of the downstream unit; a later element need not). -/
+  backCfg : UIn → Bool → CfgOut → Option CfgIn
+  /-- Map a downstream oracle (of a slice starting at the given configuration) to the
+      upstream one. -/
+  backOracle : UIn → CfgOut → List E → List E
+  /-- Map a downstream target to the upstream one (identity unless the phase renames). -/
+  backTarget : Tgt → Tgt
+  /-- Upstream fuel sufficient for a downstream claim fuel in the upstream unit `st`.  It
+      sees the unit so a phase can bound the upstream run statically by the unit's size. -/
+  backFuel : UIn → Nat → Nat
+  /-- A slice that starts at the top of the downstream unit maps to one that starts at
+      the top of the upstream unit. -/
+  top_back : ∀ st st', T st = some st' → ∀ (c' : CexOf CfgOut E) c,
+    TopOut st' c' → backCfg st true c'.cfg = some c →
+    ∀ oracle, TopIn st ⟨c, oracle⟩
+  /-- A slice that does not start at the top of the downstream unit maps to one that
+      does not start at the top of the upstream unit. -/
+  nontop_back : ∀ st st', T st = some st' → ∀ (c' : CexOf CfgOut E) c,
+    ¬ TopOut st' c' → backCfg st false c'.cfg = some c →
+    ∀ oracle, ¬ TopIn st ⟨c, oracle⟩
+  /-- A well-formed downstream slice start maps to a well-formed upstream one. -/
+  wf_back : ∀ st st', T st = some st' → ∀ (head : Bool) (c' : CfgOut) (c : CfgIn),
+    WFOut c' → backCfg st head c' = some c → WFIn c
+  /-- A valid, well-formed downstream claim, translated, is valid upstream. -/
+  claim_back : ∀ st st', T st = some st' → ∀ (t : Tgt) (f : Nat) (head : Bool)
+    (c' : CexOf CfgOut E) c, WFOut c'.cfg → V' t f c' → backCfg st head c'.cfg = some c →
+    V (backTarget t) (backFuel st f) ⟨c, backOracle st c'.cfg c'.oracle⟩
+
+namespace CexCert
+
+variable {UIn UOut CfgIn CfgOut E Tgt : Type}
+  {TopIn : UIn → CexOf CfgIn E → Prop} {WFIn : CfgIn → Prop}
+  {V : CexValidity Tgt (CexOf CfgIn E)}
+  {TopOut : UOut → CexOf CfgOut E → Prop} {WFOut : CfgOut → Prop}
+  {V' : CexValidity Tgt (CexOf CfgOut E)} {T : UIn → Option UOut}
+
+/-- Translate one downstream slice into the upstream unit `st`: its configuration by
+    `backCfg`, its oracle by `backOracle`. -/
+@[expose] def backCex (cert : CexCert TopIn WFIn V TopOut WFOut V' T) (st : UIn)
+    (head : Bool) (c' : CexOf CfgOut E) : Option (CexOf CfgIn E) :=
+  (cert.backCfg st head c'.cfg).map fun c => ⟨c, cert.backOracle st c'.cfg c'.oracle⟩
+
+/-- A translated slice has a translated configuration and oracle. -/
+private theorem backCex_eq_some {cert : CexCert TopIn WFIn V TopOut WFOut V' T} {st : UIn}
+    {head : Bool} {c' : CexOf CfgOut E} {c : CexOf CfgIn E}
+    (h : cert.backCex st head c' = some c) :
+    ∃ cfg, cert.backCfg st head c'.cfg = some cfg ∧
+      c = ⟨cfg, cert.backOracle st c'.cfg c'.oracle⟩ := by
+  simp only [backCex, Option.map_eq_some_iff] at h
+  obtain ⟨cfg, h, rfl⟩ := h
+  exact ⟨cfg, h, rfl⟩
+
+/-- The certificate as a `CexLift.SliceCert`, with the configuration and oracle maps combined
+    into `backCex`. -/
+@[expose] def toLift (cert : CexCert TopIn WFIn V TopOut WFOut V' T) :
+    SliceCert TopIn (fun c => WFIn c.cfg) V TopOut (fun c => WFOut c.cfg) V' T where
+  backCex := cert.backCex
+  backTarget := cert.backTarget
+  backFuel := cert.backFuel
+  top_back st st' hT c' c htop hb := by
+    obtain ⟨cfg, hcfg, rfl⟩ := backCex_eq_some hb
+    exact cert.top_back st st' hT c' cfg htop hcfg _
+  nontop_back st st' hT c' c hnt hb := by
+    obtain ⟨cfg, hcfg, rfl⟩ := backCex_eq_some hb
+    exact cert.nontop_back st st' hT c' cfg hnt hcfg _
+  wf_back st st' hT head c' c hw hb := by
+    obtain ⟨cfg, hcfg, rfl⟩ := backCex_eq_some hb
+    exact cert.wf_back st st' hT head _ _ hw hcfg
+  claim_back st st' hT t f head c' c hw hv hb := by
+    obtain ⟨cfg, hcfg, rfl⟩ := backCex_eq_some hb
+    exact cert.claim_back st st' hT t f head c' cfg hw hv hcfg
+
+end CexCert
+
+end -- public section
+
+end Imperative.CexLift

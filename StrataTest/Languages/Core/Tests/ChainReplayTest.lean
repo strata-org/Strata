@@ -8,6 +8,8 @@ module
 meta import StrataTest.Languages.Core.Tests.CounterexampleTestUtils
 meta import Strata.Languages.Core.Counterexample.BackLinkChainReplay
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Chain replay (`Core.chainWalk` / `Core.chainReplayClaim`) unit tests
 
 Small synthetic Core programs exercising slice merging: a merge when replay from one

@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Counterexample.BackLinkExact
 public import Strata.Languages.Core.Counterexample.BackLinkPhases
 public import Strata.Languages.Core.Counterexample.RunTarget
+public import Strata.DL.Imperative.Counterexample.Pipeline
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Imperative.InterpreterObs
 import all Strata.DL.Imperative.InterpreterCall
@@ -22,6 +23,9 @@ import all Strata.Languages.Core.Counterexample.Run
 import all Strata.Languages.Core.Counterexample.BackLink
 import all Strata.Languages.Core.Counterexample.ValuationToRun
 import Strata.DL.Imperative.Counterexample.Tactics
+
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
 
 /-! # Counterexample targets: assertions and loop verification conditions
 
@@ -103,31 +107,23 @@ its input is valid for the rewritten target. -/
 /-- Per-level preservation for a target-rewriting link: for every target `t` at the
     phase's output, an outcome valid for `t` at the output unit lifts to one valid for
     `link.upstream t` at the input unit, the link being built at `link.upstream t`. -/
-@[expose] def TargetedBackLinkPreserves (π : String → Option Procedure)
+abbrev TargetedBackLinkPreserves (π : String → Option Procedure)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command)))
     (link : TargetedBackLink Expression Command Target) : Prop :=
-  ∀ t st st', T st = some st' →
-    ∀ o, ValidOutcomeOf (genuineFeasibleT π) t st' o →
-      ValidOutcomeOf (genuineFeasibleT π) (link.upstream t) st
-        ((link.build (link.upstream t)).lift st o)
+  CexLift.TargetedPreserves isTopLevelAt CexWF (genuineFeasibleT π) T link
 
 /-- Forward chain of target-rewriting passes, in forward order, mapping the
     global-source unit to the final unit, each with its per-level preservation fact. -/
-inductive ForwardChainT (π : String → Option Procedure) :
+abbrev ForwardChainT (π : String → Option Procedure) :
     List (TargetedBackLink Expression Command Target) →
     List (List (Stmt Expression Command) → Option (List (Stmt Expression Command))) →
-    List (Stmt Expression Command) → List (Stmt Expression Command) → Type where
-  | nil (st : List (Stmt Expression Command)) : ForwardChainT π [] [] st st
-  | cons (link) (T) (links) (Ts) (st mid last : List (Stmt Expression Command))
-      (hpres : TargetedBackLinkPreserves π T link) (hstep : T st = some mid)
-      (rest : ForwardChainT π links Ts mid last) :
-      ForwardChainT π (link :: links) (T :: Ts) st last
+    List (Stmt Expression Command) → List (Stmt Expression Command) → Type :=
+  CexLift.ForwardChainT isTopLevelAt CexWF (genuineFeasibleT π)
 
 /-- The per-link input units a `ForwardChainT` traverses, in forward order. -/
-@[expose] def ForwardChainT.inputUnits {π} {links Ts} {st st' : List (Stmt Expression Command)} :
-    ForwardChainT π links Ts st st' → List (List (Stmt Expression Command))
-  | .nil _ => []
-  | .cons _ _ _ _ st _ _ _ _ rest => st :: rest.inputUnits
+abbrev ForwardChainT.inputUnits {π} {links Ts} {st st' : List (Stmt Expression Command)}
+    (h : ForwardChainT π links Ts st st') : List (List (Stmt Expression Command)) :=
+  CexLift.ForwardChainT.inputUnits h
 
 /-- The call-elimination back-link over `Target`: `callElimBackLink` for an assertion
     target, the direct back-link of the target otherwise. -/

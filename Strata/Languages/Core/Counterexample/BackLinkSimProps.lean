@@ -31,6 +31,8 @@ public import Strata.Util.ListUtilsProps
 public import Strata.Languages.Core.Counterexample.BackLinkSim
 import all Strata.Languages.Core.Counterexample.BackLinkSim
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Replay-vs-replay domination, proved once
 
 A *downstream* replay run is related to an *upstream* one through a *relational context*

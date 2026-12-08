@@ -9,6 +9,8 @@ meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.InterpreterReplay
 meta import StrataTest.Util.TimeBound
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # The back-link of a phase that erases `init`s
 
 On an obligation body with unread `init`s and an obligation `x > 0`, the dead-definition

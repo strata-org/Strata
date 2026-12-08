@@ -7,6 +7,8 @@ module
 
 public import Strata.Languages.Core.Counterexample.BackLinkPhases
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # The `(b)→(a)` producer, and the semantic-bridge predicates of its drive
 
 The `(b)→(a)` producer `reconstructAssertionFromCexValuation` turns a level-`(b)` counterexample

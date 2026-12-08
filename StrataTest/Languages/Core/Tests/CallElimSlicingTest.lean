@@ -10,6 +10,8 @@ meta import Strata.Languages.Core.Counterexample.BackLinkPhases
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # callElim back-link slicing unit tests
 
 Small synthetic Core units exercising the call-elimination back-link: mapping a

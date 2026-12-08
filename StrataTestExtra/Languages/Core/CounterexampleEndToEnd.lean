@@ -8,6 +8,8 @@ module
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 
+open Imperative.StmtLift hiding CexValidity
+
 meta section
 
 open StrataDDM (Program)

@@ -19,6 +19,9 @@ import Strata.DL.Imperative.Counterexample.Tactics
 import Strata.Languages.Core.DefinitionSlicingProps
 import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # End-to-end soundness of a lifted counterexample
 
 `verify` transforms the program with `runTransformsWithBackLinks`, extracts the obligations

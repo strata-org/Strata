@@ -16,6 +16,8 @@ meta import Strata.Transform.PrecondElim
 meta import Strata.Transform.LoopElim
 meta import Strata.Languages.Core.Counterexample.BackLinkPhases
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Replay-free exact back-links (`Core.exactBackLink`) unit tests
 
 For each certified exact phase: a downstream chain (unconfirmed slices and a claim)

@@ -5,6 +5,7 @@
 -/
 module
 
+public import Strata.DL.Imperative.CexOf
 public import Strata.DL.Imperative.InterpreterTypes
 public import Strata.Util.ListMapProps
 
@@ -548,9 +549,8 @@ def IConfig.nextCmd? (c : IConfig P CmdT) : Option (CmdT × IEnv P) :=
     interpreter (over runtime stores) and the oracle of nondeterministic runtime values replay
     consumes from it.  It carries no fuel; replay fuel is an explicit argument of every replay
     function. -/
-structure CexA (P : PureExpr) [InterpLang P] (CmdT : Type) where
-  cfg : IConfig P CmdT
-  oracle : List P.Expr
+abbrev CexA (P : PureExpr) [InterpLang P] (CmdT : Type) :=
+  CexOf (IConfig P CmdT) P.Expr
 
 end -- public section
 

@@ -10,6 +10,8 @@ meta import Strata.Languages.Core.InterpreterReplay
 meta import Strata.Languages.Core.ObligationExtraction
 meta import Strata.Languages.Core.Counterexample.ValuationToRunProducer
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Linked obligation extraction and `(b) → (a)` reconstruction unit tests
 
 Small synthetic Core units exercising the extraction of obligations together with their

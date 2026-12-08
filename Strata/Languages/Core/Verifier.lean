@@ -80,6 +80,9 @@ import Strata.Languages.Core.ProgramType
 import Strata.Util.Tactics
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 open Strata.Pipeline (PipelineContext)
 
 /-- The names the obligation's variable definitions give a `define-fun`. -/

@@ -11,7 +11,7 @@ import Strata.Languages.Core.InterpreterReplayTactics
 
 /-! # Well-formedness of a counterexample's configuration
 
-Key definitions: `CfgWF` and `CexWF`, which require the factory of a configuration to be
+Key definitions: `CfgWF` and `StmtLift.CexWF`, which require the factory of a configuration to be
 well-formed (`FactoryOK`) and every store to be closed (`StoreClosed`), so that
 evaluating an expression depends only on the values of its free variables. Lemmas about
 these definitions are in `Core/ConfigWFProps.lean`. -/
@@ -46,9 +46,13 @@ public section
   | .seq inner _ => CfgWF inner
   | .seqs inner _ => CfgWF inner
 
+namespace StmtLift
+
 /-- Well-formedness of a counterexample's start configuration. -/
 @[expose] def CexWF {CmdT : Type} (c : CexA Expression CmdT) : Prop :=
   CfgWF c.cfg
+
+end StmtLift
 
 end -- public section
 

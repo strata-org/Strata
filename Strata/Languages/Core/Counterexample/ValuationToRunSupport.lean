@@ -36,6 +36,8 @@ import all Strata.Languages.Core.Counterexample.ValuationToRunSupportA
 import Strata.DL.Imperative.Counterexample.Tactics
 import all Strata.DL.Lambda.LExprEvalFuelProps
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Engine-independent support lemmas for the `(b)→(a)` replay, part 2
 
 Facts that relate a level-`(b)` counterexample (a valuation of an extracted proof obligation) to

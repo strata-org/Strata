@@ -9,10 +9,12 @@ public import Strata.DL.Imperative.Counterexample.Run
 public import Strata.DL.Imperative.InterpreterCallEmbed
 import all Strata.DL.Imperative.Counterexample.Run
 
+open Imperative.StmtLift
+
 /-! # Properties of level-(a) counterexamples and back-link outcomes
 
 Key theorems:
-- `BackLinkOutcome.isFail_iff`: the executable `isFail` flag holds exactly when there
+- `StmtLift.BackLinkOutcome.isFail_iff`: the executable `isFail` flag holds exactly when there
   are no unconfirmed slices and a claim is present.
 - `Calls.isTopLevelAt_embedCexA`: embedding a counterexample into the call-aware
   command type keeps it at the top level of the embedded statements.
@@ -24,9 +26,9 @@ public section
 
 /-- The executable `isFail` flag holds exactly when there are no unconfirmed slices
     and a claim is present. -/
-theorem BackLinkOutcome.isFail_iff {P : PureExpr} [InterpLang P] {CmdT : Type}
+theorem StmtLift.BackLinkOutcome.isFail_iff {P : PureExpr} [InterpLang P] {CmdT : Type}
     (o : BackLinkOutcome P CmdT) :
-    o.isFail = true ↔ o.slices = [] ∧ o.claim.isSome := by simp [isFail]
+    o.isFail = true ↔ o.slices = [] ∧ o.claim.isSome := by simp [isFail, CexLift.Outcome.isFail]
 
 namespace Calls
 

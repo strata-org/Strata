@@ -390,6 +390,9 @@ import Strata.Languages.Core.Counterexample.RunProps
 import Strata.Languages.Core.Counterexample.BackLinkChainReplayProps
 import Strata.DL.Imperative.Counterexample.RunProps
 import Strata.DL.Imperative.Counterexample.BackLinkProps
+import Strata.DL.Imperative.Counterexample.PipelineProps
+import Strata.DL.Imperative.Counterexample.CFGLiftProps
+import Strata.Languages.Core.Counterexample.CFGLift
 import Strata.Languages.Core.Counterexample.ModelToValuation
 import Strata.Languages.Core.Counterexample.ModelToValuationProps
 import Strata.Languages.Core.Counterexample.ModelProps

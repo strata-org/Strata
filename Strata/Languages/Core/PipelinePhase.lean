@@ -10,6 +10,7 @@ public import Strata.Transform.CoreTransform
 public import Strata.DL.Imperative.SMTUtils
 public import Strata.DL.Imperative.Counterexample.Run
 public import Strata.DL.Imperative.Counterexample.BackLink
+public import Strata.DL.Imperative.Counterexample.Pipeline
 public import Strata.Languages.Core.Counterexample.RunTarget
 public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Core.ProgramFactProps
@@ -17,6 +18,8 @@ public import Strata.Languages.Core.ProgramFactSetProps
 public import Strata.Languages.Core.ProcedureUnit
 public import Strata.Languages.Core.Interpreter
 public import Strata.Util.DecidableEqProps
+
+open Imperative.StmtLift hiding CexValidity
 
 /-! # Pipeline Phase Definitions for Model Validation
 
@@ -32,10 +35,10 @@ reachable wherever `RuntimeBackLink` is used. It therefore puts `Core.Env` in sc
 consumer inside `namespace Core` writes `Imperative.Env` for the imperative execution
 environment, since a bare `Env` there is `Core.Env`.
 
-The `@[csimp]` lemma `RuntimeBackLink.withPrograms_eq_indexed`, and the two private lemmas its
-proof uses, stay in this module rather than in `PipelinePhaseProps.lean`: a `@[csimp]` lemma
-replaces a definition in the code of the modules that import it, so here it applies to every
-module that uses `RuntimeBackLink.withPrograms`. -/
+The `@[csimp]` lemma `StmtLift.RuntimeBackLink.withPrograms_eq_indexed`, and the two private
+lemmas its proof uses, stay in this module rather than in `PipelinePhaseProps.lean`: a
+`@[csimp]` lemma replaces a definition in the code of the modules that import it, so here it
+applies to every module that uses `RuntimeBackLink.withPrograms`. -/
 
 namespace Core
 open Imperative Lambda
@@ -261,38 +264,56 @@ distinct from the per-transformation back-link *implementations* (in
 `Strata.Languages.Core.Counterexample.BackLinkPhases`) and from the generic back-link
 *specification* and `composeBackLinks` (in `Strata.DL.Imperative.Counterexample.BackLink`). -/
 
+namespace StmtLift
+
 /-- Runtime carrier of a phase's back-link: the back-link cannot be built at the
     transform boundary, because back-links bake in the target id and the procedure
     environment `π` — both known only per failed obligation, at counterexample-lift time.
     So the carrier holds a *deferred builder* `Target → Option String → π → BackLink`,
     instantiated once the target, the name of the obligation's procedure and `π` are
     known. -/
-inductive RuntimeBackLink where
-  /-- A linked phase.  `build` is the deferred back-link builder, instantiated at the
-      phase's *upstream* target id and at `procBelow`, the name of the obligation's
-      procedure in the phase's output, passed up by the phases downstream.
-      `sourceUnit downstreamTarget procBelow` is the phase's input verification unit for
-      the obligation (the statement list the back-link lifts at); a recorded phase keeps a
-      non-empty supplied unit, and where the supplied unit is empty it lifts at the unit
-      `Program.sourceUnitFor` picks in the phase's input and output programs.
-      `upstreamTarget downstreamTarget procBelow` maps the phase's downstream target id to
-      the id the same obligation has in the phase's input (identity except where a phase
-      synthesizes the obligation, e.g. call elimination's precondition asserts). -/
-  | linked (build : Target → Option String → (String → Option Procedure) →
+abbrev RuntimeBackLink :=
+  CexLift.RuntimeLink (String → Option Procedure) (List (Stmt Expression Command))
+    (CexA Expression Command) Target
+
+/-- A linked phase.  `build` is the deferred back-link builder, instantiated at the
+    phase's *upstream* target id and at `procBelow`, the name of the obligation's
+    procedure in the phase's output, passed up by the phases downstream.
+    `sourceUnit downstreamTarget procBelow` is the phase's input verification unit for
+    the obligation (the statement list the back-link lifts at); a recorded phase keeps a
+    non-empty supplied unit, and where the supplied unit is empty it lifts at the unit
+    `Program.sourceUnitFor` picks in the phase's input and output programs.
+    `upstreamTarget downstreamTarget procBelow` maps the phase's downstream target id to
+    the id the same obligation has in the phase's input (identity except where a phase
+    synthesizes the obligation, e.g. call elimination's precondition asserts). -/
+@[match_pattern] abbrev RuntimeBackLink.linked
+    (build : Target → Option String → (String → Option Procedure) →
       BackLink Expression Command Command)
-      (sourceUnit : Target → Option String → List (Stmt Expression Command) := fun _ _ => [])
-      (upstreamTarget : Target → Option String → Target := fun target _ => target)
-  /-- The link of a phase that maps the name of the obligation's procedure: symbolic
-      evaluation, which merges the procedures into one obligation procedure.  `build`,
-      `sourceUnit` and `upstreamTarget` are as for `linked`; `rename downstreamTarget
-      procBelow` is the name of the obligation's procedure in the phase's input, passed up
-      in place of `procBelow`. -/
-  | linkedRenaming (build : Target → Option String → (String → Option Procedure) →
+    (sourceUnit : Target → Option String → List (Stmt Expression Command) := fun _ _ => [])
+    (upstreamTarget : Target → Option String → Target := fun target _ => target) :
+    RuntimeBackLink :=
+  CexLift.RuntimeLink.linked build sourceUnit upstreamTarget
+
+/-- The link of a phase that maps the name of the obligation's procedure: symbolic
+    evaluation, which merges the procedures into one obligation procedure.  `build`,
+    `sourceUnit` and `upstreamTarget` are as for `linked`; `rename downstreamTarget
+    procBelow` is the name of the obligation's procedure in the phase's input, passed up
+    in place of `procBelow`. -/
+@[match_pattern] abbrev RuntimeBackLink.linkedRenaming
+    (build : Target → Option String → (String → Option Procedure) →
       BackLink Expression Command Command)
-      (sourceUnit : Target → Option String → List (Stmt Expression Command))
-      (upstreamTarget : Target → Option String → Target)
-      (rename : Target → Option String → Option String)
-  | unavailable (phase : String)
+    (sourceUnit : Target → Option String → List (Stmt Expression Command))
+    (upstreamTarget : Target → Option String → Target)
+    (rename : Target → Option String → Option String) : RuntimeBackLink :=
+  CexLift.RuntimeLink.linkedRenaming build sourceUnit upstreamTarget rename
+
+/-- A phase without a back-link, named `phase`: lifting stops there. -/
+@[match_pattern] abbrev RuntimeBackLink.unavailable (phase : String) : RuntimeBackLink :=
+  CexLift.RuntimeLink.unavailable phase
+
+end StmtLift
+
+open StmtLift
 
 /-- The structured body of the procedure named `n`, if the declaration is that procedure
     with a structured body. -/
@@ -356,7 +377,7 @@ def Program.sourceUnitFor (input output : Program) (target : Target)
     from below, passed as no name when `output` does not declare it (the name then names no
     procedure of this phase: a phase downstream generated it); for a `linkedRenaming`
     carrier at the name its `rename` gives. -/
-def RuntimeBackLink.withPrograms (link : RuntimeBackLink) (input output : Program) :
+def StmtLift.RuntimeBackLink.withPrograms (link : RuntimeBackLink) (input output : Program) :
     RuntimeBackLink :=
   match link with
   | .linked build su upstreamTarget =>
@@ -445,7 +466,7 @@ def ProgramUnits.sourceUnit (ins outs : ProgramUnits) (t : Target) (below : Opti
 
 /-- `RuntimeBackLink.withPrograms` with `Program.hasProc` and `Program.unitOf` read from the
     `ProgramUnits` of the two programs, computed once for the carrier. -/
-def RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output : Program) :
+def StmtLift.RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output : Program) :
     RuntimeBackLink :=
   let ins := Thunk.mk fun _ => ProgramUnits.of input
   let outs := Thunk.mk fun _ => ProgramUnits.of output
@@ -466,7 +487,7 @@ def RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output :
 
 /-- `RuntimeBackLink.withPrograms` is `RuntimeBackLink.withProgramsIndexed`, which the compiler
     runs in its place. -/
-@[csimp] theorem RuntimeBackLink.withPrograms_eq_indexed :
+@[csimp] theorem StmtLift.RuntimeBackLink.withPrograms_eq_indexed :
     @RuntimeBackLink.withPrograms = @RuntimeBackLink.withProgramsIndexed := by
   have hp : ∀ p : Program, p.hasProc = (ProgramUnits.of p).procs.contains := fun p =>
     funext fun n => by simp [ProgramUnits.of, ProgramUnits.procs_foldl, Program.hasProc]
@@ -490,35 +511,22 @@ def RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output :
     `sourceUnit tgt procName`, and the procedure name is passed up unchanged unless that unit is
     empty, in which case the name identifies no procedure above and is dropped. A
     `linkedRenaming` carrier passes up the name its `rename` gives. -/
-@[expose] def composeRuntimeBackLinks.step (π : String → Option Procedure) :
-    BackLinkOutcome Expression Command × Target × Option String → RuntimeBackLink →
-      BackLinkOutcome Expression Command × Target × Option String :=
-  fun (outcome, tgt, procName) runtimeLink =>
-    match outcome with
-    | ⟨[], none⟩ => (.empty, tgt, procName)
-    | _ =>
-      match runtimeLink with
-      | .unavailable _ => (.empty, tgt, procName)
-      | .linked build sourceUnit upstreamTarget =>
-        let tgt' := upstreamTarget tgt procName
-        let unit := sourceUnit tgt procName
-        ((build tgt' procName π).lift unit outcome, tgt',
-          if unit.isEmpty then none else procName)
-      | .linkedRenaming build sourceUnit upstreamTarget rename =>
-        let tgt' := upstreamTarget tgt procName
-        ((build tgt' procName π).lift (sourceUnit tgt procName) outcome, tgt',
-          rename tgt procName)
+abbrev composeRuntimeBackLinks.step (π : String → Option Procedure)
+    (acc : BackLinkOutcome Expression Command × Target × Option String)
+    (runtimeLink : RuntimeBackLink) :
+    BackLinkOutcome Expression Command × Target × Option String :=
+  CexLift.composeRuntime.step π acc runtimeLink
 
 /-- Lift the outcome `initial`, produced at the last phase's output, back through the phases'
     carriers `links` (given in execution order): a fold of `composeRuntimeBackLinks.step` over
     them in reverse, which instantiates each deferred builder at the concrete `target`/`π` of the
     failed obligation, threads the target id and the obligation's procedure name up the
     pipeline, and lifts each link at its own input unit, as `composeBackLinks` does. -/
-@[expose] def composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
+abbrev composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
     (procName : Option String := none) :
     BackLinkOutcome Expression Command :=
-  (links.reverse.foldl (composeRuntimeBackLinks.step π) (initial, target, procName)).1
+  CexLift.composeRuntime target π links initial procName
 
 /-- A verification pipeline phase: a program transformation, its model
     validation, and its phase contract (empty by default).

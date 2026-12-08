@@ -9,6 +9,8 @@ meta import Strata.Languages.Core.SMTEncoder
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 
+open Imperative.StmtLift hiding CexValidity
+
 /-!
 # Model Validation Tests (the VC check)
 
@@ -243,11 +245,11 @@ private def cexTrivial : Imperative.CexA Expression Command :=
     oracle := [] }
 
 /-- A lone claim: the `Fail` shape. -/
-private def claimOnly : Imperative.BackLinkOutcome Expression Command := ⟨[], some (cexTrivial, 1)⟩
+private def claimOnly : BackLinkOutcome Expression Command := ⟨[], some (cexTrivial, 1)⟩
 /-- An unconfirmed slice alone. -/
-private def sliceOnly : Imperative.BackLinkOutcome Expression Command := ⟨[cexTrivial], none⟩
+private def sliceOnly : BackLinkOutcome Expression Command := ⟨[cexTrivial], none⟩
 /-- An unconfirmed slice followed by a claim. -/
-private def sliceThenClaim : Imperative.BackLinkOutcome Expression Command :=
+private def sliceThenClaim : BackLinkOutcome Expression Command :=
   ⟨[cexTrivial], some (cexTrivial, 1)⟩
 
 /-- An outcome with `.unsat` satisfiability and `.sat` validity (model `x = 0`). -/

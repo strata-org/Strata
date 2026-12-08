@@ -27,6 +27,8 @@ import Strata.Languages.Core.PipelineUnitChainProps
 import Strata.Languages.Core.ProgramProps
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # The producer's outcome for an extracted obligation is valid at its procedure body
 
 The obligation programs the verifier extracts from are call-free, and replay of call-free code
@@ -111,7 +113,7 @@ private theorem reconstructAssertionFromCexValuation_claim_cfg
   have hcfg := @replayCandidate_cfg
   unfold reconstructAssertionFromCexValuation at hc
   split at hc <;>
-    simp only [ObligationExtraction.ExtractBackLink.liftCexValuation, BackLinkOutcome.empty,
+    simp only [ObligationExtraction.ExtractBackLink.liftCexValuation, CexLift.Outcome.empty,
       reduceCtorEq] at hc <;>
     (repeat' split at hc) <;>
     simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at hc <;>

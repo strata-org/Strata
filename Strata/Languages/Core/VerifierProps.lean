@@ -43,6 +43,9 @@ import all Strata.Transform.SSA.SSACoreProgram
 import all Strata.Transform.CoreTypeCheck
 import all Strata.Transform.CFGLoopElim
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Per-level validity of the production pipeline
 
 Each phase wiring of `coreLinkedPhases` preserves outcome validity at the pairs its
@@ -180,7 +183,7 @@ private theorem seedHead_wf
   split
   · exact hwf
   · have henv := CfgWF.getEnv (hwf _ (BackLinkOutcome.mem_chain_of_head ‹_›))
-    simp_all [BackLinkOutcome.chain, CexWF, EnvWF]
+    simp_all [CexLift.Outcome.chain, CexWF, EnvWF]
 
 /-- `topSliceBackLink` returns an outcome valid at the unit for any target from every incoming
     outcome whose chain elements are well-formed: its lone slice is the well-formed top of the
@@ -191,7 +194,7 @@ private theorem topSliceBackLink_valid_of_wf (π : String → Option Procedure) 
     ValidOutcomeOf (genuineFeasibleT π) t st ((topSliceBackLink name).lift st o) := by
   simp only [topSliceBackLink, List.isEmpty_iff]
   have hhead := @headEnv_wf o
-  (repeat' split) <;> grind [ValidOutcomeOf, BackLinkOutcome.chain, BackLinkOutcome.empty, CexWF,
+  (repeat' split) <;> grind [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty, CexWF,
     isTopLevelAt, directSourceEnv, completeStore_closed, CfgWF, EnvWF, IStore.get_ofStore]
 
 /-- The link of a phase of the VC-generation tail, built at any upstream target, lifts an
@@ -302,7 +305,7 @@ private theorem initErasureSeedHead_wf
   unfold initErasureSeedHead
   split
   · have henv := CfgWF.getEnv (hwf _ (BackLinkOutcome.mem_chain_of_head ‹_›))
-    simp_all [BackLinkOutcome.chain, CexWF, InitErasure.fillDefaults_wf]
+    simp_all [CexLift.Outcome.chain, CexWF, InitErasure.fillDefaults_wf]
   · exact hwf
 
 /-- The insertion builder preserves outcome validity (`ValidOutcomeOf (genuineFeasibleT π)`)
@@ -407,7 +410,7 @@ private theorem symExecSeedWith_wf (runs : Thunk (Std.HashMap String
         split
         · exact seedHead_wf _ (fun _ _ => closedPart_closed _) o hwf
         · intro x hx
-          simp [BackLinkOutcome.empty, BackLinkOutcome.chain] at hx
+          simp [CexLift.Outcome.empty, CexLift.Outcome.chain] at hx
     · exact hwf
   · exact hwf
 
@@ -564,7 +567,7 @@ private theorem withHeadFactory_wf {g : @Lambda.Factory CoreLParams → @Lambda.
       CexWF { h with cfg := cfgWithFactory (g h.cfg.getEnv.factory) h.cfg } := fun h hh =>
     hcfg _ (hg _ (CfgWF.getEnv hh).1) hh
   rcases o with ⟨_ | ⟨h, rest⟩, _ | ⟨c, f⟩⟩ <;>
-    simp_all [withHeadFactory, BackLinkOutcome.chain, CexWF]
+    simp_all [withHeadFactory, CexLift.Outcome.chain, CexWF]
 
 /-- The link at the top of the segment from `genOpaqueTypeParams` to `simplify` lifts an outcome
     valid for a target to one valid for the same target, for any forward map, whichever
@@ -848,8 +851,8 @@ theorem termCheckCexLink_linkPreservesAtT (phase : PipelinePhase)
       input output) t n a b := by
   rcases hup : termCheckUpstreamTarget input output t n with _ | _ | _ | id
   all_goals first
-    | (simp only [LinkPreservesAtT, toTargeted_linked, termCheckCexLink, exactCexLinkT,
-        RuntimeBackLink.withPrograms, hup]
+    | (simp only [CexLift.LinkPreservesAtT, CexLift.RuntimeLink.toTargeted, termCheckCexLink,
+        exactCexLinkT, RuntimeBackLink.withPrograms, hup]
        exact directTargetBackLink_preserves π _ _ _ _)
     | refine termCheckCexLink_linkPreservesAt phase π input output (hab ?_) n _
   all_goals
@@ -1031,8 +1034,9 @@ private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
   simp only [PhaseRecord.link, hr]
   refine nondetElimCexLink_linkPreservesAtT _ π _ _ _ _ fun hnd hne => ?_
   simp only [hn, symbolicEvalCexLink, nondetElimCexLink,
-    RuntimeBackLink.withPrograms, runtimeUnits, runtimeState, List.headD_cons] at hnd hne ⊢
-  generalize runtimeState target procName0 rest = st at hnd hne ⊢
+    RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState, List.headD_cons]
+    at hnd hne ⊢
+  generalize CexLift.runtimeState target procName0 rest = st at hnd hne ⊢
   obtain ⟨t1, s1⟩ := st
   generalize symbolicEvalLemmaCheck? _ _ _ t1 = c at hnd hne ⊢
   rcases c with _ | id
@@ -1066,8 +1070,9 @@ private theorem level_nondetElim_symExec (π : String → Option Procedure)
   simp only [PhaseRecord.link, hr]
   refine nondetElimCexLink_linkPreservesAtT _ π _ _ _ _ fun hnd hne => ?_
   simp only [hn, symExecCexLink, nondetElimCexLink,
-    RuntimeBackLink.withPrograms, runtimeUnits, runtimeState, List.headD_cons] at hnd hne ⊢
-  generalize runtimeState target procName0 rest = st at hnd hne ⊢
+    RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState, List.headD_cons]
+    at hnd hne ⊢
+  generalize CexLift.runtimeState target procName0 rest = st at hnd hne ⊢
   obtain ⟨t1, s1⟩ := st
   generalize symExecLemmaCheck? _ _ _ t1 = c at hnd hne ⊢
   rcases c with _ | id

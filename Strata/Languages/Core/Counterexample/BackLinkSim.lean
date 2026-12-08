@@ -29,6 +29,8 @@ import all Strata.DL.Lambda.LExprEvalProps
 import Strata.DL.Imperative.Counterexample.Tactics
 public import Strata.Util.ListUtilsProps
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Replay-vs-replay domination: definitions
 
 The relational context `RelCtx` relating a downstream replay run to an upstream one, the state

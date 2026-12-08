@@ -11,6 +11,8 @@ public import Strata.DL.Imperative.Counterexample.BackLink
 import all Strata.DL.Imperative.EvalContext
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.ShadowingBinders
+
+open Imperative.StmtLift hiding CexValidity
 /-! # Proof Obligation Extraction
 
 A Core-to-obligations pass that walks a post-PE program and extracts

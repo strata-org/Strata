@@ -5,6 +5,7 @@
 -/
 module
 
+public import Strata.DL.Imperative.Counterexample.CexLiftProps
 public import Strata.Languages.Core.Counterexample.Run
 public import Strata.Languages.Core.Counterexample.BackLink
 public import Strata.Languages.Core.Counterexample.ValuationToRun
@@ -15,6 +16,8 @@ public import Strata.DL.Imperative.Counterexample.RunProps
 public import Strata.DL.Imperative.Counterexample.BackLinkProps
 import Strata.DL.Imperative.InterpreterConfigProps
 import Strata.DL.Imperative.InterpreterTowerProps
+
+open Imperative.StmtLift hiding CexValidity
 
 /-! # Properties of level-(a) counterexamples of Core: outcome validity and the target walk
 
@@ -36,7 +39,7 @@ open BackLinkOutcome in
 theorem validOutcome_empty (π : String → Option Procedure) (target : AssertId Expression)
     (st : List (Stmt Expression Command)) :
     ValidOutcome π target st (.empty : BackLinkOutcome Expression Command) := by
-  simp [ValidOutcomeOf, chain, empty]
+  exact CexLift.valid_empty _ _
 
 /-- On a valid outcome (`ValidOutcome`), the `Fail` verdict (a claim starting at the top
     of `stmts`) holds exactly when the outcome is a lone claim: no unconfirmed slices and
@@ -44,9 +47,8 @@ theorem validOutcome_empty (π : String → Option Procedure) (target : AssertId
 private theorem ValidOutcome.fail_iff {π : String → Option Procedure} {target : AssertId Expression}
     {stmts : List (Stmt Expression Command)} {o : BackLinkOutcome Expression Command}
     (hv : ValidOutcome π target stmts o) :
-    o.Fail stmts ↔ o.slices = [] ∧ o.claim.isSome := by
-  rcases o with ⟨s, _ | ⟨c, f⟩⟩ <;> grind [ValidOutcomeOf, BackLinkOutcome.chain,
-    BackLinkOutcome.Fail]
+    o.Fail stmts ↔ o.slices = [] ∧ o.claim.isSome :=
+  (CexLift.Valid.fail_iff_isFail hv).trans o.isFail_iff
 
 /-- On a valid outcome (`ValidOutcome`: its head starts at the top of `stmts`, its claim
     is genuine and feasible, its slices are well-formed), the runtime verdict `isFail`

@@ -27,6 +27,8 @@ import all Strata.Languages.Core.Counterexample.Run
 import all Strata.Languages.Core.Counterexample.BackLink
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Chain replay with slice merging (the shared standard replay step)
 
 A `BackLinkOutcome`'s chain is a list of slices of one putative counterexample, in

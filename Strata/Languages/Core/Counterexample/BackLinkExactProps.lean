@@ -17,6 +17,8 @@ import all Strata.Languages.Core.Counterexample.BackLink
 import all Strata.Languages.Core.Counterexample.ValuationToRun
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Validity of the replay-free back-links for exact phases
 
 Properties of the definitions in `BackLinkExact`:
@@ -53,7 +55,7 @@ theorem guardEmptyUnit_preserves (π : String → Option Procedure) (target : As
     {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {link : BackLink Expression Command Command} (h : BackLinkPreserves π target T link) :
     BackLinkPreserves π target T link.guardEmptyUnit := fun _ _ hT _ ho => by
-  simp only [BackLink.guardEmptyUnit]
+  simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit]
   split <;> solve_by_elim [validOutcome_empty]
 
 /-- The replay-free back-link of the unchanged-unit certificate over one procedure table

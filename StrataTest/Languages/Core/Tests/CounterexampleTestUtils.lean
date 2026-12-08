@@ -8,6 +8,8 @@ module
 public meta import Strata.Languages.Core.Counterexample.BackLinkChainReplay
 public meta import Strata.Languages.Core.Verifier
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Shared fixtures for the counterexample back-link tests
 
 Term fixtures and outcome summarizers used by `ChainReplayTest`, `CallElimSlicingTest`,

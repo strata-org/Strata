@@ -12,6 +12,8 @@ import all Init.System.ST
 import all Init.System.IO
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Core.StmtLift
+
 /-! # The records of a pipeline run
 
 Key theorems:

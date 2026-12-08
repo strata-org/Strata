@@ -8,6 +8,9 @@ module
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.RuntimeCompositionProof
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Runtime composition of counterexample back-links
 
 Tests of the counterexample back-links the verification pipeline records per phase

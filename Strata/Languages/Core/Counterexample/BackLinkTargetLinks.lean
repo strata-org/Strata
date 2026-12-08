@@ -17,6 +17,9 @@ import all Strata.Languages.Core.Counterexample.BackLinkExactInsert
 import all Strata.Languages.Core.Counterexample.BackLinkTarget
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Back-links and target rewrites for non-assertion targets
 
 The back-links that carry a loop-VC or point-check target across the exact phases, and

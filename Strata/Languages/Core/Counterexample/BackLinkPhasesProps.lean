@@ -24,6 +24,9 @@ import all Strata.Languages.Core.Counterexample.Run
 import all Strata.Languages.Core.Counterexample.BackLink
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Validity preservation of the counterexample back-links
 
 The back-links of `BackLinkPhases` map valid outcomes to valid outcomes.  An
@@ -128,7 +131,7 @@ private theorem replayCandidate_elim (π : String → Option Procedure)
 
 /-- The head of an outcome's chain (the slices followed by the claimed slice, if any) is
     in the chain. -/
-theorem BackLinkOutcome.mem_chain_of_head {P : PureExpr} [InterpLang P] {CmdT : Type}
+theorem StmtLift.BackLinkOutcome.mem_chain_of_head {P : PureExpr} [InterpLang P] {CmdT : Type}
     {o : BackLinkOutcome P CmdT} {x : CexA P CmdT} (h : o.chain.head? = some x) :
     x ∈ o.chain := List.mem_of_mem_head? h
 
@@ -157,7 +160,8 @@ private theorem cel_chainCand {π : String → Option Procedure} {target : Asser
   have hcfg := replayCandidate_cfg _ _ _ _ _ _ _ hc
   ⟨replayCandidate_genuineFeasible _ _ _ _ _ _ _ hc,
     by simpa [CexWF, hcfg] using chainWalk_claim_wf _ _ _ _ _ _
-        (fun _ h => hwf _ (by simp [chain, h])) (fun _ _ h => hwf _ (by simp [chain, h])) _ _ hw,
+        (fun _ h => hwf _ (by simp [CexLift.Outcome.chain, h]))
+        (fun _ _ h => hwf _ (by simp [CexLift.Outcome.chain, h])) _ _ hw,
     hcfg⟩
 
 /-- **Specification of the chain-replay step.**  For an outcome whose chain elements are
@@ -181,6 +185,25 @@ private theorem chainReplayClaim_spec (π : String → Option Procedure) (target
 Each lift rebuilds and validates a source counterexample at its `st` argument and never
 refers to the forward transform, so preservation holds for **any** forward map `T`. -/
 
+/-- A claim the ladder finds among the inner candidates `st.map (·, env, oracle)` is genuine
+    and feasible and starts at one statement `s` of `st`. -/
+private theorem ladderInner_spec (π : String → Option Procedure) (target : AssertId Expression)
+    (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
+        Expression.Expr)
+    (st : List (Stmt Expression Command)) (env : IEnv Expression) (oracle : List Expression.Expr)
+    (fuel : Nat) (r : CexA Expression Command × Nat)
+    (h : replayCandidateLadder π target defaults
+      (st.map fun s => ({ cfg := (.stmt s env : IConfig Expression Command), oracle := oracle } :
+        CexCandidateA Expression Command)) fuel = some r) :
+    genuineFeasible π target r.2 r.1 ∧ ∃ s ∈ st, r.1.cfg = .stmt s env := by
+  obtain ⟨c, hc, hr⟩ := List.exists_of_findSome?_eq_some h
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hc
+  have he := replayCandidate_elim π target defaults
+    ({ cfg := (.stmt s env : IConfig Expression Command), oracle := oracle } :
+      CexCandidateA Expression Command) fuel
+  rw [hr] at he
+  exact ⟨he.1, s, hs, he.2⟩
+
 /-- `ladderBackLink` preserves validity across any forward map `T`
     (`BackLinkPreserves`: whenever `T` maps a unit `st` to `st'`, the link lifts every
     outcome valid at `st'` to one valid at `st`), whatever its name. -/
@@ -192,12 +215,15 @@ theorem ladderBackLink_preserves (name : String) (π : String → Option Procedu
   simp only [ladderBackLink]
   split
   · exact validOutcome_empty ..
+  rename_i inTop _
   split
   · exact validOutcome_empty ..
   have hhead := headEnv_wf hwf ‹_›
   have hrc := replayCandidate_elim π target nondetElimDefaults
   have hspec := chainReplayClaim_spec π target nondetElimDefaults st o hwf
-  (repeat' split) <;> grind [ValidOutcomeOf, chain, CexWF, isTopLevelAt,
+  have hlad := ladderInner_spec π target nondetElimDefaults st inTop.cfg.getEnv inTop.oracle
+    replayFuelGuess
+  (repeat' split) <;> grind [CexLift.Valid, CexLift.Outcome.chain, CexWF, isTopLevelAt,
     List.exists_of_findSome?_eq_some, replayCandidateLadder, CfgWF]
 
 /-- `nondetElimBackLink` preserves validity across any forward map `T`
@@ -230,7 +256,7 @@ theorem cel_directValid (π : String → Option Procedure) (target : AssertId Ex
   have hhead := @headEnv_wf
   have hrc := replayCandidate_elim π target fun _ _ _ => none
   have hspec := chainReplayClaim_spec π target (fun _ _ _ => none) st o hwf
-  (repeat' split) <;> grind [ValidOutcomeOf, BackLinkOutcome.chain, BackLinkOutcome.empty, CexWF,
+  (repeat' split) <;> grind [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty, CexWF,
     isTopLevelAt, directSourceEnv, completeStore_closed, CfgWF, EnvWF, IStore.get_ofStore]
 
 /-- `directAssertionBackLink` preserves validity across **any** forward map `T`
@@ -260,7 +286,7 @@ private theorem chainReplayOutcome_valid (π : String → Option Procedure)
     ValidOutcome π target stmts (chainReplayOutcome π target defaults stmts top o) := by
   unfold chainReplayOutcome
   have hcand := @cel_chainCand π target defaults o hwf
-  (repeat' split) <;> grind [ValidOutcomeOf, chain, isTopLevelAt_of_isTopLevelAtB,
+  (repeat' split) <;> grind [CexLift.Valid, CexLift.Outcome.chain, isTopLevelAt_of_isTopLevelAtB,
     not_isTopLevelAt_of_isTopLevelAtB_false]
 
 /-- Every chain element of `concatSlicePieces piece acc ds` is well-formed (`CexWF`)
@@ -271,13 +297,13 @@ private theorem concatSlicePieces_wf (piece : CexA Expression Command → Option
       (∀ x ∈ r.slices, CexWF x) ∧ ∀ c f, r.claim = some (c, f) → CexWF c) :
     ∀ (acc ds : List (CexA Expression Command)), (∀ x ∈ acc, CexWF x) → (∀ x ∈ ds, CexWF x) →
       ∀ x ∈ (concatSlicePieces piece acc ds).chain, CexWF x
-  | acc, [], hacc, _ => by simpa [concatSlicePieces, chain] using hacc
+  | acc, [], hacc, _ => by simpa [concatSlicePieces, CexLift.Outcome.chain] using hacc
   | acc, d :: ds, hacc, hds => by
     simp only [concatSlicePieces]
     split
     · exact concatSlicePieces_wf _ hpiece acc _ hacc fun x hx => hds x (by simp [hx])
     split
-    · grind [chain]
+    · grind [CexLift.Outcome.chain]
     exact concatSlicePieces_wf _ hpiece _ _ (by grind) fun x hx => hds x (by simp [hx])
 
 /-- **Validity of the sliced lift**: for an incoming outcome whose chain elements are all
@@ -310,7 +336,7 @@ theorem slicedChainOutcome_valid (π : String → Option Procedure) (target : As
   have hhead := hslice ⟨.stmts st _, inTop.oracle⟩ henv
   refine chainReplayOutcome_valid _ _ _ _ _ _ (by simp [isTopLevelAt]) henv ?_
   split
-  · grind [chain]
+  · grind [CexLift.Outcome.chain]
   exact concatSlicePieces_wf _ (fun d r hd hwd => by
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.1 hd
     exact hslice _ (hmap _ _ hc hwd)) _ rest hhead.1 fun x hx => hwf' x (by simp [hx])
@@ -431,7 +457,7 @@ theorem hoistBackLink_preserves (target : AssertId Expression)
     · trivial
     · exact ⟨(replayCandidateBase_embed _ _ _ _ _ _ h).1,
         replayCandidateBase_genuineFeasible _ _ _ _ _ _ h⟩
-  (repeat' split) <;> grind [ValidOutcomeOf, Calls.embedOutcome, BackLinkOutcome.chain, CexWF,
+  (repeat' split) <;> grind [CexLift.Valid, Calls.embedOutcome, CexLift.Outcome.chain, CexWF,
     isTopLevelAt, Calls.embedCexA, Calls.embedIConfig, List.exists_of_findSome?_eq_some,
     replayCandidateLadderBase, CfgWF, EnvWF]
 
