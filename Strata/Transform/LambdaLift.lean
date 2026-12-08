@@ -37,6 +37,9 @@ The phase works in two steps on every expression of the program.
    occurrence. The function is declared without a body and carries one axiom,
    `forall k₁ … kₙ, x :: { $__lam_N(k₁, …, kₙ)(x) } $__lam_N(k₁, …, kₙ)(x) == e`,
    where `e` is the body with `x` and the captures bound by the quantifier.
+   A function lifted from a recursive function block is declared before the block,
+   and its axiom follows the block as a program axiom, since the axiom may call the
+   block's functions.
    The same abstraction, up to the names of what it captures, lifts to the same
    function, so two occurrences of one closure are equal.
 
@@ -590,8 +593,14 @@ def transformDecl (arity : String → Option Nat)
   | d => pure d
 
 /-- Lift every abstraction of `p`. The functions lifted from a declaration are
-    declared just before it, in the order they were lifted, so each precedes
-    the functions lifted after it that use it. -/
+    declared in the order they were lifted, so each precedes the functions lifted
+    after it that use it. Those lifted from any declaration other than a recursive
+    function block are declared just before it, with their axioms. Those lifted from a
+    recursive function block are declared just before it without their axioms, which
+    follow the block as program axioms named `<function>_axiom_<i>`, made fresh against the
+    names of `p` and `taken` (`Decl.funcAndAxioms`): the block's
+    functions call the lifted functions, and the axioms of the lifted functions may call
+    the block's functions. -/
 def run (p : Program) (taken : Std.HashSet String := {}) :
     Transform.CoreTransformM (Bool × Program) := do
   -- The table is built once here: a lookup closing over it reads it, where one
@@ -602,6 +611,10 @@ def run (p : Program) (taken : Std.HashSet String := {}) :
   let mut decls : Array Decl := #[]
   let mut lifted : List Lifted := []
   let mut changed := false
+  -- The names the axioms lifted from a recursive function block must avoid: those of `p`,
+  -- those in `taken`, and the axiom names picked so far.
+  let mut axTaken : Std.HashSet String :=
+    taken.insertMany ((p.decls.flatMap (·.names)).map (·.name))
   for d in p.decls do
     -- A declaration whose expressions `transformExpr` cannot change is kept as it is,
     -- without a walk that would rebuild, and compare, its shared subterms.
@@ -610,9 +623,17 @@ def run (p : Program) (taken : Std.HashSet String := {}) :
       continue
     let before := lifted.length
     let (d', lifted') ← (transformDecl arity taken d).run lifted
-    let fresh := (lifted'.take (lifted'.length - before)).reverse
-    decls := decls ++ (fresh.map fun l => Decl.func l.func .empty).toArray
-    decls := decls.push d'
+    let fresh := (lifted'.take (lifted'.length - before)).reverse.map (·.func)
+    match d' with
+    | .recFuncBlock .. =>
+      let mut axs : Array Decl := #[]
+      for f in fresh do
+        let (fd, fAxs, t) := Decl.funcAndAxioms f axTaken
+        axTaken := t
+        decls := decls.push fd
+        axs := axs ++ fAxs.toArray
+      decls := decls.push d' ++ axs
+    | _ => decls := (decls ++ (fresh.map (Decl.func · .empty)).toArray).push d'
     changed := true
     lifted := lifted'
   -- A program with nothing to lift or mark is returned as it is, the same object.

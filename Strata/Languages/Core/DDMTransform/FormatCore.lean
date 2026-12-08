@@ -1191,9 +1191,9 @@ partial def extractTriggerPatterns {M} [Inhabited M]
       let groupExprs ← extractTriggerPatterns triggerExpr qLevel
       let restExprs ← extractTriggerPatterns rest qLevel
       pure (groupExprs ++ restExprs)
-    else do
-      ToCSTM.logError "extractTriggerPatterns" "unexpected trigger operation" name.name
-      pure #[]
+    else
+      -- A single trigger expression that applies an operator to two arguments.
+      return #[← lexprToExpr trigger qLevel]
   | .op _ name _ =>
     if name.name == "TriggerGroup.empty" ||
        name.name == "Triggers.empty" then

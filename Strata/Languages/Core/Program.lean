@@ -12,6 +12,7 @@ public import Strata.Languages.Core.TypeDecl
 public import Strata.Languages.Core.Axiom
 import Strata.Languages.Core.NameMangling
 import Strata.Util.DecidableEq
+import Strata.Util.Name
 public import Strata.DL.Lambda.LExprTraversal
 public import Strata.Languages.Core.DDMTransform.FormatCore
 
@@ -178,6 +179,18 @@ def Decl.const (name : Expression.Ident) (ty : Lambda.LMonoTy)
     (attr : Array Strata.DL.Util.FuncAttr := #[])
     (md : MetaData Expression := .empty) : Decl :=
   .func (Function.const name ty value attr) md
+
+/-- The declarations of `f` with its axioms moved out of it, for a place where the axioms
+must come after other declarations: the function declaration of `f` without axioms, and a
+program axiom for each axiom of `f`, in order. The `i`-th axiom is named `<f>_axiom_<i>`,
+made fresh against `taken` and the names picked before it (`Strata.Name.freshNames`), so
+`taken` must hold every name of the program. Also returns `taken` with the new names. -/
+def Decl.funcAndAxioms (f : Function) (taken : Std.HashSet String) :
+    Decl × List Decl × Std.HashSet String :=
+  let (names, taken') := Strata.Name.freshNames taken
+    (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
+  (.func { f with axioms := [] } .empty,
+    (f.axioms.zip names).map fun (e, n) => .ax { name := n, e } .empty, taken')
 
 /-- The declaration of the opaque type `name`, which takes no type parameters. -/
 def Decl.opaqueType (name : String) : Decl :=
