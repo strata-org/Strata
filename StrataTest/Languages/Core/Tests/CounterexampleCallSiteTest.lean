@@ -58,6 +58,7 @@ private def attribution (pgm : StrataDDM.Program) (vcgen : VCGenMode) : IO Unit 
             | _ => false
           IO.println s!"{r.obligation.label}: {ok}"
         | none => IO.println s!"{r.obligation.label}: no claim"
+      | .reconstructedCFG _ => IO.println s!"{r.obligation.label}: CFG outcome"
       | .pending _ => IO.println s!"{r.obligation.label}: pending"
 
 /--

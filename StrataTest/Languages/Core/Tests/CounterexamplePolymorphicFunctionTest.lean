@@ -15,12 +15,13 @@ the program type checking returns fails the assertion it was found for; otherwis
 `❓ unknown`. `monoBad` fails for every `x ≥ 0` and is confirmed. `polyBad` is the same assertion
 through a call of the generic identity `idf<T>`. In the program type checking returns, the call
 `idf(x)` is annotated at its instance, so the reference semantics evaluates the assertion, the
-run for the counterexample fails it, and `polyBad` is confirmed too (`❌ fail`), under both
-`--vcgen wp` and `--vcgen symbolic`. Generic code does not make a counterexample confirmed
-when its replay does not reach the failure: behind a branch the replay does not take, the
-assertion through `idf` and the precondition of a generic callee stay `❓ unknown`
-(`genericUnconfirmedPgm`); the same precondition on a reachable path is `❌ fail`. A failure
-after a local declared at a type synonym is confirmed as well (`synonymLocalPgm`).
+run for the counterexample fails it, and `polyBad` is confirmed too (`❌ fail`), under
+`--vcgen wp`, `--vcgen symbolic` and `--vcgen symexec`. Generic code does not make a
+counterexample confirmed when its replay does not reach the failure: behind a branch the replay
+does not take, the assertion through `idf` and the precondition of a generic callee stay
+`❓ unknown` (`genericUnconfirmedPgm`); the same precondition on a reachable path is `❌ fail`.
+A failure after a local declared at a type synonym is confirmed as well (`synonymLocalPgm`), and
+so is one after a value of a datatype with a type parameter (`boxInstancePgm`).
 -/
 
 meta section
@@ -68,6 +69,21 @@ Result: ❌ fail
   (options := { VerifyOptions.quiet with
     vcgen := .symbolic, solver := "z3", celMode := .gating })
 
+/--
+info:
+Obligation: monoBad
+Property: assert
+Result: ❌ fail
+
+Obligation: polyBad
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify genericCallPgm
+  (options := { VerifyOptions.quiet with
+    vcgen := .symexec .default, solver := "z3", celMode := .gating })
+
 /-- Generic code under counterexamples the replay does not confirm. `loopPoly` is the
     assertion of `polyBad` through `idf`, behind `if (i != 10)` after a loop that ends with `i`
     equal to `10`: the loop's invariant `0 <= i` lets the solver pick another value of `i`, which
@@ -107,12 +123,12 @@ procedure callPolyBool() {
 };
 #end
 
-/-- The verdicts of `genericUnconfirmedPgm` under `--cel-mode gating`, both vcgens: the loop's
-    checks pass, `loopPolyBad` and the `int` call's `eq` (`$__callElimAssert_eq_2`) are
-    `❓ unknown`, and the `bool` call's `eq` (`$__callElimAssert_eq_5`) is `❌ fail`. Throws on any
-    other verdict. -/
+/-- The verdicts of `genericUnconfirmedPgm` under `--cel-mode gating`, under `--vcgen symbolic`,
+    `wp` and `symexec`: the loop's checks pass, `loopPolyBad` and the `int` call's `eq`
+    (`$__callElimAssert_eq_2`) are `❓ unknown`, and the `bool` call's `eq`
+    (`$__callElimAssert_eq_5`) is `❌ fail`. Throws on any other verdict. -/
 def unconfirmedVerdicts : IO Unit := do
-  for vcgen in [_root_.Core.VCGenMode.symbolic, .wp] do
+  for vcgen in [_root_.Core.VCGenMode.symbolic, .wp, .symexec .default] do
     let rs ← Core.verify genericUnconfirmedPgm
       (options := { VerifyOptions.quiet with vcgen, solver := "z3", celMode := .gating })
     let got := rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label} {r.formatOutcome}"
@@ -131,7 +147,7 @@ def unconfirmedVerdicts : IO Unit := do
 /-- A local declared at a type synonym: `v : T` with `type T := int`, set from the input `x`
     so that the solver, not the evaluator, finds the failure. In the program type checking
     returns, the declaration is at the synonym's definition, so the replay of the counterexample
-    runs it and fails `synBad` (`❌ fail`), under both vcgens. -/
+    runs it and fails `synBad` (`❌ fail`), under each vcgen. -/
 def synonymLocalPgm : Program :=
 #strata
 program Core;
@@ -161,10 +177,21 @@ Result: ❌ fail
   (options := { VerifyOptions.quiet with
     vcgen := .symbolic, solver := "z3", celMode := .gating })
 
+/--
+info:
+Obligation: synBad
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify synonymLocalPgm
+  (options := { VerifyOptions.quiet with
+    vcgen := .symexec .default, solver := "z3", celMode := .gating })
+
 /-- A value of a datatype with a type parameter, at the instance `Box int`, built from the
     input `x` before the failing assertion. In the program type checking returns, `MkBox` is
     annotated at that instance, so the replay of the counterexample evaluates it and fails
-    `t` (`❌ fail`), under both vcgens. -/
+    `t` (`❌ fail`), under each vcgen. -/
 def boxInstancePgm : Program :=
 #strata
 program Core;
@@ -193,6 +220,17 @@ Result: ❌ fail
 #eval Core.verify boxInstancePgm
   (options := { VerifyOptions.quiet with
     vcgen := .symbolic, solver := "z3", celMode := .gating })
+
+/--
+info:
+Obligation: t
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify boxInstancePgm
+  (options := { VerifyOptions.quiet with
+    vcgen := .symexec .default, solver := "z3", celMode := .gating })
 
 end Strata.CounterexamplePolymorphicFunctionTest
 

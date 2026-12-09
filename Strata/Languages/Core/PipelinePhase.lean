@@ -12,6 +12,7 @@ public import Strata.DL.Imperative.Counterexample.Run
 public import Strata.DL.Imperative.Counterexample.BackLink
 public import Strata.DL.Imperative.Counterexample.Pipeline
 public import Strata.Languages.Core.Counterexample.RunTarget
+public import Strata.Languages.Core.Counterexample.CFGTarget
 public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Core.ProgramFactProps
 public import Strata.Languages.Core.ProgramFactSetProps
@@ -315,6 +316,86 @@ end StmtLift
 
 open StmtLift
 
+/-- The runtime carrier of a phase's back-link for counterexamples of CFG bodies: a CFG
+    back-link built at the procedure table, for a CFG target (`Core.CFGLift.RuntimeBackLink`). -/
+abbrev CFGBackLink := Core.CFGLift.RuntimeBackLink CFGSourceReplay.CFGTarget
+
+/-- The runtime carrier of a phase whose input has CFG procedures and whose output has their
+    obligations as statements (symbolic execution): it lifts a statement outcome at the phase's
+    output to a CFG outcome at its input (`CexLift.RuntimeCrossLink`). -/
+abbrev CFGCrossLink :=
+  CexLift.RuntimeCrossLink (String → Option Procedure) DetCFG Core.CFGLift.CFGCex
+    CFGSourceReplay.CFGTarget (CexA Expression Command) Target
+
+/-- The cross carrier of a phase that turns CFG procedures into statement obligations, with the
+    run its link reruns and the rerun itself, so the lift can count the rerun's work before it
+    reruns, and rerun once for both the outcome and the reason it gives no claim. -/
+structure CFGCross where
+  /-- The cross carrier, for a check that is a cover when the argument is `true`. -/
+  link : Bool → CFGCrossLink
+  /-- The run the link reruns, for a check that is a cover when the argument is `true`: the
+      procedure with the CFG body, whether the check is a cover, and the values the run draws,
+      or why the solver's model gives no run (`CFGSymExecLink.crossModelRun`); `none` when no
+      CFG procedure holds the check. -/
+  modelRun : Bool → CFGSourceReplay.CFGTarget → IEnv Expression →
+    Option (Except String (Procedure × Bool × List Expression.Expr))
+  /-- The steps of a work budget left after the evaluations `modelRun` makes, from the budget
+      given, or `none` when it runs out (`CFGSymExecLink.crossModelRunWorkLeft`), so the lift
+      can count that work before it reads the run. -/
+  modelRunWorkLeft : Bool → CFGSourceReplay.CFGTarget → IEnv Expression → Nat → Option Nat :=
+    fun _ _ _ b => some b
+  /-- The rerun of a run at a CFG, for a target, from the environment the run was read in: its
+      outcome, and why it gives no claim (`CFGSymExecLink.crossRerun`). -/
+  rerun : (String → Option Procedure) → DetCFG → CFGSourceReplay.CFGTarget → IEnv Expression →
+    Procedure × Bool × List Expression.Expr →
+    Imperative.CFGLift.BackLinkOutcome Expression Command × Option String
+  /-- The link's lift is the rerun of the run at the head of the outcome it is given, and
+      empty when there is no such run. -/
+  lift_eq : ∀ isCover tC n π g (o : BackLinkOutcome Expression Command),
+    ((link isCover).build tC n π).lift g o =
+      match (o.chain.head?.map (·.cfg.getEnv)).bind fun env =>
+          (modelRun isCover tC env).map (env, ·) with
+      | some (env, .ok r) => (rerun π g tC env r).1
+      | _ => .empty
+
+/-- The run the cross carrier `x` reruns for a check of the kind `isCover` at the CFG target
+    `tC`, read off the head of the statement outcome `o`, with the environment it was read
+    in (`CFGCross.modelRun`). -/
+def CFGCross.runAt (x : CFGCross) (isCover : Bool) (tC : CFGSourceReplay.CFGTarget)
+    (o : BackLinkOutcome Expression Command) :
+    Option (IEnv Expression × Except String (Procedure × Bool × List Expression.Expr)) :=
+  (o.chain.head?.map (·.cfg.getEnv)).bind fun env => (x.modelRun isCover tC env).map (env, ·)
+
+/-- The rerun (`CFGCross.rerun`) at the CFG `g` for the target `tC` of the run the model gives
+    (`CFGCross.runAt`); `none` when the model gives none. -/
+def CFGCross.rerunOf (x : CFGCross) (π : String → Option Procedure) (g : DetCFG)
+    (tC : CFGSourceReplay.CFGTarget) :
+    Option (IEnv Expression × Except String (Procedure × Bool × List Expression.Expr)) →
+      Option (Imperative.CFGLift.BackLinkOutcome Expression Command × Option String)
+  | some (env, .ok r) => some (x.rerun π g tC env r)
+  | _ => none
+
+/-- The CFG outcome of a cross from the statement outcome `o`, given the rerun `rerun` of the
+    run at its head (`CFGCross.rerunOf`): empty when `o` is, else the rerun's outcome, and empty
+    when there is no rerun. -/
+def CFGCross.crossAt (o : BackLinkOutcome Expression Command)
+    (rerun : Option (Imperative.CFGLift.BackLinkOutcome Expression Command × Option String)) :
+    Imperative.CFGLift.BackLinkOutcome Expression Command :=
+  match o with
+  | ⟨[], none⟩ => .empty
+  | _ => (rerun.map (·.1)).getD .empty
+
+/-- What a phase records for lifting counterexamples of CFG bodies: its CFG back-link, and, for
+    a phase that turns CFG procedures into statement obligations, its cross carrier. -/
+structure CFGCarriers where
+  /-- The phase's CFG back-link. -/
+  link : CFGBackLink
+  /-- The cross carrier of a phase that turns CFG procedures into statement obligations. -/
+  cross : Option CFGCross := none
+  /-- The factory the CFG back-link reruns at, as a function of the incoming head's factory:
+      `id` for a link that reruns at that factory. The lift counts each rerun's work in it. -/
+  factoryExt : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams := id
+
 /-- The structured body of the procedure named `n`, if the declaration is that procedure
     with a structured body. -/
 @[expose] def Decl.bodyNamed (n : String) : Decl → Option (List (Stmt Expression Command))
@@ -550,6 +631,19 @@ structure PipelinePhase where
       `unavailable`: lifting stops at this phase. -/
   buildBackLink : Program → Program → RuntimeBackLink :=
     fun _ _ => .unavailable phase.name
+  /-- Build the runtime carrier of the phase's back-link for counterexamples of CFG bodies from
+      the input and output of this transform. The default is `unavailable`: a CFG
+      counterexample's lift stops at this phase. -/
+  buildCFGBackLink : Program → Program → CFGBackLink :=
+    fun _ _ => CexLift.RuntimeLink.unavailable phase.name
+  /-- For a phase that turns CFG procedures into statement obligations, build the cross carrier
+      (`CFGCross`) from the input and output of this transform; `none` for any other phase. -/
+  buildCrossLink : Option (Program → Program → CFGCross) := none
+  /-- The factory the phase's CFG back-link reruns at (`CFGCarriers.factoryExt`), from the input
+      and output of this transform. The default is `id`: the incoming head's factory. -/
+  buildCFGFactoryExt :
+      Program → Program → Lambda.Factory CoreLParams → Lambda.Factory CoreLParams :=
+    fun _ _ => id
   /-- How a phase list (`--phases`, `--display-phases`) spells this phase: its name, followed by
       the options it was built with when the name alone selects another variant of the phase,
       such as `commonSubexprElim:minTreeSize=N`. A phase list is resolved by matching its
@@ -597,6 +691,12 @@ structure PipelinePhase where
       ∀ (b : Bool) (p' : Program) (s' : Transform.CoreTransformState),
         (transform p).run s = (.ok (b, p'), s') →
         f.holds p' := by unproved_contract
+
+/-- The CFG carriers (`CFGCarriers`) of `pp` run from `input` to `output`. -/
+@[expose] def PipelinePhase.cfgCarriers (pp : PipelinePhase) (input output : Program) :
+    CFGCarriers :=
+  { link := pp.buildCFGBackLink input output, cross := pp.buildCrossLink.map (· input output),
+    factoryExt := pp.buildCFGFactoryExt input output }
 
 /-- **An origin map marking the checks a phase adds**: an assertion whose metadata carries the
     mark of a check the phase named `phase` generated (`MetaData.isGeneratedBy`, which the phase
@@ -844,7 +944,8 @@ def LemmaRecord.afterPhase (r : LemmaRecord) (next : Program) : LemmaRecord :=
     `none` otherwise.
 
     `recordLinks` says whether the run builds the counterexample back-link carrier of each
-    executed phase (`PipelinePhase.buildBackLink`). A carrier keeps its phase's input and output
+    executed phase (`PipelinePhase.buildBackLink`), each with the phase's carriers for CFG
+    bodies (`PipelinePhase.cfgCarriers`). A carrier keeps its phase's input and output
     programs alive until the run returns, so a run whose links are not used passes `false`, and
     the returned list of carriers is then empty.
 
@@ -862,8 +963,9 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none) (firstStep : Nat := 0)
     (lemmaRecord : Option LemmaRecord := none) (recordInputs : Bool := true)
-    : EIO Transform.Err (Program × Transform.CoreTransformState × List RuntimeBackLink ×
-        List (Nat × Program) × List (Imperative.AssertId Expression) × Option LemmaRecord) := do
+    : EIO Transform.Err
+        (Program × Transform.CoreTransformState × List (RuntimeBackLink × CFGCarriers) ×
+          List (Nat × Program) × List (Imperative.AssertId Expression) × Option LemmaRecord) := do
   -- The input's recorded prefixes may be stale: the caller may have changed the program since
   -- they were computed. So the first phase does not trust them.
   let initState := { initState with currentProgram := .some p, identPrefixesTrusted := false }
@@ -873,7 +975,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
         (IO.FS.createDirAll parent)
   let mut current := p
   let mut state := initState
-  let mut links : List RuntimeBackLink := []
+  let mut links : List (RuntimeBackLink × CFGCarriers) := []
   let mut step := firstStep
   let mut inputs : Array (Nat × Program) := #[]
   let mut unmarked := false
@@ -897,7 +999,8 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
       unmarked := unmarked || (changed && pp.phase.leavesUnmarkedAbstractions)
       lemmas := lemmas.map (·.afterPhase next)
       if recordLinks then
-        links := links ++ [(pp.buildBackLink current next).withPrograms current next]
+        links := links ++
+          [((pp.buildBackLink current next).withPrograms current next, pp.cfgCarriers current next)]
       droppedRev := (pp.phase.dropped current next).reverse ++ droppedRev
       -- The next phase trusts the record when this phase maintains it and either trusted its
       -- input's or produced one that covers its output (as type checking does), which is
@@ -915,8 +1018,8 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
   pure (current, state, links, inputs.toList, droppedRev.reverse, lemmas)
 
 /-- `runTransformsRecording` with the counterexample back-link carrier of every executed phase
-    recorded, one per phase in order, without the recorded inputs and the removed
-    assertions. -/
+    recorded, one per phase in order, without the carriers for CFG bodies, the recorded inputs
+    and the removed assertions. -/
 def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
@@ -925,21 +1028,22 @@ def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
         (Program × Transform.CoreTransformState × List RuntimeBackLink) := do
   let (program, state, links, _, _, _) ← runTransformsRecording true p phases initState pipelineCtx
     keepAllFilesPrefix (recordInputs := false)
-  pure (program, state, links)
+  pure (program, state, links.map (·.1))
 
 /-- The output program of a run of `phases` on `p` from `initState` and the counterexample
     back-link carrier of every executed phase, one per phase in order, as
-    `runTransformsWithBackLinks` records them, without its telemetry and files: a pure
+    `runTransformsWithBackLinks` records them, each with the phase's carriers for CFG bodies
+    (`PipelinePhase.cfgCarriers`), without its telemetry and files: a pure
     function, so that a definition or a proof can compute the pipeline's output. It sets
     whether each phase trusts its input's recorded `$__` prefixes as `runTransformsRecording`
     does. -/
 def backLinksOf (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp) :
-    Except Transform.Err (Program × List RuntimeBackLink) :=
+    Except Transform.Err (Program × List (RuntimeBackLink × CFGCarriers)) :=
   (fun (q, _, links) => (q, links.toList)) <$>
     phases.foldlM (init := (p,
         { initState with currentProgram := .some p, identPrefixesTrusted := false },
-        (#[] : Array RuntimeBackLink)))
+        (#[] : Array (RuntimeBackLink × CFGCarriers))))
       fun (current, state, links) pp =>
         match Transform.runWith current (fun prog => do
             let (_, next) ← pp.transform prog
@@ -948,7 +1052,8 @@ def backLinksOf (p : Program) (phases : List PipelinePhase)
           let trusted := pp.maintainsIdentPrefixes &&
             (state.identPrefixesTrusted || next.identPrefixesCovered)
           .ok (next, { newState with identPrefixesTrusted := trusted },
-            links.push ((pp.buildBackLink current next).withPrograms current next))
+            links.push ((pp.buildBackLink current next).withPrograms current next,
+              pp.cfgCarriers current next))
         | (.error e, _) => .error e
 
 /-- Run a chain of pipeline phases as `runTransformsRecording` does, building no

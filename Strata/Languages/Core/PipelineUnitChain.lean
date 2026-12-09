@@ -27,7 +27,7 @@ Key definitions: `Program.bodyOf`, `Program.unitBodyOf` (the body and the unit o
 procedure), `unitStep`, `LinkPreservesAt`, `LevelsOK`, `levelChain`, their counterparts for
 the target each level lifts (`LinkPreservesAtT`, `LevelsOKT`), and `PhaseRecord` (one
 executed phase with its input and output programs) with `PhaseRecord.link`,
-`PhaseRecord.Chained` and `PhaseRecord.KeepsDeclCheck`. -/
+`PhaseRecord.cfgCarriers`, `PhaseRecord.Chained` and `PhaseRecord.KeepsDeclCheck`. -/
 
 namespace Core
 
@@ -115,6 +115,11 @@ structure PhaseRecord where
 /-- The runtime carrier `runTransformsWithBackLinks` records for one executed phase. -/
 @[expose] def PhaseRecord.link (r : PhaseRecord) : RuntimeBackLink :=
   (r.phase.buildBackLink r.input r.output).withPrograms r.input r.output
+
+/-- The carriers for CFG bodies the recording run records for one executed phase
+    (`PipelinePhase.cfgCarriers`). -/
+@[expose] def PhaseRecord.cfgCarriers (r : PhaseRecord) : CFGCarriers :=
+  r.phase.cfgCarriers r.input r.output
 
 /-- Consecutive records chain: each phase ran on the previous phase's output. -/
 @[expose] def PhaseRecord.Chained : List PhaseRecord → Prop

@@ -67,6 +67,8 @@ Key theorems:
   are certified by `InterruptedSound`;
 * `interruptedSound_flatPrefix_of_targetReached`: under `TargetNotInProcs`, a certified event
   that reaches the target lies in a flat reference run;
+* `cfg_replayRun_interruptedSound`, `cfgInterrupted_flat_of_targetReached`: the same two for
+  replay runs of the call-aware CFG driver, certified by `CFGInterrupted`;
 * replay soundness: `call_replaySound_of_ok`, `call_replaySound_general`, `call_replaySound`,
   `call_replaySound_feasible`, `call_replaySound_interruptOn`.
 
@@ -1858,6 +1860,60 @@ theorem call_replayRun_interruptedSound [InterpLangBool P]
     F _ _ _ _ _ _ hrun hfac hEval hstart.1 (hstart.2.2 ▸ hinv) hstart.2.1
   exact ⟨revs, hstart.2.2 ▸ hcert, by simpa [obsReplay] using htr⟩
 
+omit [DecidableEq P.Expr] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] in
+/-- The CFG driver runs every step at the fuel it starts with, so a run with the stepper `S`
+    is the run with the stepper that runs `S` at that fuel on every step. -/
+private theorem runInterpCFG_constStep {CmdT : Type} {m : Type → Type} [Monad m]
+    [InterpEffects P m] [MonadExcept StopReason m]
+    (S : StepCmdStoreM P CmdT m) (fuel : Nat) (c : ICFGConfig String CmdT P) :
+    runInterpCFG S fuel c = runInterpCFG (fun _ => S fuel) fuel c := by
+  unfold runInterpCFG
+  suffices h : ∀ n c, runInterpCFG.go S fuel n c = runInterpCFG.go (fun _ => S fuel) fuel n c from
+    h _ _
+  intro n
+  induction n with
+  | zero => intro c; cases c <;> rfl
+  | succ n ih =>
+    intro c
+    cases c with
+    | terminal => rfl
+    | _ => simp only [runInterpCFG.go, ih]; rfl
+
+/-- **Whole-run interrupted soundness of the CFG driver.**  If every procedure of `π` is
+    well-formed (`ProcsOk π`), the Boolean literals denote the Boolean values (`InterpLangBool`),
+    the bounded evaluator is sound up to denotation at `F` (`BoundedEvalSoundAt`), and the start
+    configuration `istart` denotes at a well-formed factory `F` (`FactoryWF`) with its image
+    satisfying the CFG invariant `CFGCfgInv π F`, then for any outcome of a replay run of the
+    call-aware CFG driver from `istart` (a completed run, a throw between steps, or one inside a
+    command or a callee), the images of the recorded events are certified by `CFGInterrupted`:
+    they are the events of a CFG reference run, possibly stopped inside a command. -/
+theorem cfg_replayRun_interruptedSound [InterpLangBool P]
+    (π : String → Option (Procedure P (CmdExt P) Hdr))
+    (hprocs : ProcsOk π)
+    (fuel : Nat) (F : P.Factory) (hEval : BoundedEvalSoundAt P F) (hfac : FactoryWF (P := P) F)
+    (istart : ICFGConfig String (CmdExt P) P) (hd : istart.Denoting F)
+    (hinv : CFGCfgInv π F (istart.abs F))
+    (cfg : ReplayCfg P) (st : ReplayState P) (d : Nat)
+    (res : Except StopReason (ICFGConfig String (CmdExt P) P)) (st' : ReplayState P)
+    (hrun : replayRun (runInterpCFG (m := ReplayM P) (StepCmdM.toStore (stepCmd π .contract d))
+        fuel istart) cfg st = (res, st')) :
+    ∃ revs : List (IEvent P), CFGInterrupted π (istart.abs F) (revs.map (REvent.abs F)) ∧
+      st'.traceRev = revs.reverse ++ st.traceRev := by
+  rw [runInterpCFG_constStep] at hrun
+  have IH := fun (_ : Nat) => call_cmd_arm (obsReplay (P := P)) π hprocs hEval (F := F) fuel d
+  cases res with
+  | ok final =>
+    obtain ⟨revs, htr, R, -⟩ := cfg_run_sound (obsReplay (P := P)) π hEval (k := fuel) (d := d)
+      IH hfac (c := istart) (cfgr := cfg) (st := st) hd hinv hrun
+    exact ⟨revs, .between (R.imp fun _ _ _ => .imp fun _ _ _ _ _ => And.left), htr⟩
+  | error r =>
+    exact cfg_run_err (obsReplay (P := P)) π hEval (k := fuel) (d := d) IH
+      (fun cmd env cfgr st st' r h hf hd hrf hi =>
+        call_cmd_errArm (obsReplay (P := P)) π hprocs hEval
+          (fun _ _ _ => congrArg _ (replayRun_emit_state ..)) replayRun_choose_err fuel d cmd env
+          cfgr st st' r h hf hd hrf hi)
+      hfac fuel istart cfg st st' r hd hinv hrun
+
 /-- **Production replay soundness with prompt stopping.** If every procedure of `π` is well-formed
     (`ProcsOk π`), the Boolean literals denote the Boolean values (`InterpLangBool`), the bounded
     evaluator is sound up to denotation at `F` (`BoundedEvalSoundAt`), and the counterexample's
@@ -2212,6 +2268,52 @@ private theorem interruptedSound_flat_of_targetReached
         start evs' final ∧ ev ∈ evs' := by
   grind [interruptedSound_flatPrefix_of_targetReached _ _ hπ]
 
+omit [DecidableEq P.Expr] [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [CallLangWF P]
+  [InterpLang P] [HasOldIdent P] in
+/-- A reference run from a single command that records an event is one step of the command. -/
+private theorem stepStmtStarE_cmd_of_mem {EventT : Type _}
+    {EvalCmd : EvalCmdParamE P (CmdExt P) EventT}
+    {cmd : CmdExt P} {ρ : Env P} {evs : List EventT} {fin : Config P (CmdExt P)}
+    (h : StepStmtStarE P EvalCmd (.stmt (.cmd cmd) ρ) evs fin) {ev : EventT} (hmem : ev ∈ evs) :
+    ∃ σ', EvalCmd ρ.factory ρ.store cmd σ' evs := by
+  cases h with
+  | refl => simp at hmem
+  | step _ emitted y rest _ hs hr =>
+    cases hs with
+    | step_cmd he =>
+      cases hr with
+      | refl => exact ⟨_, by simpa using he⟩
+      | step _ _ _ _ _ hs' _ => cases hs'
+
+omit [CallLangWF P] [InterpLang P] in
+/-- **Flattening a CFG certificate at a target-reaching event.** If the target assertion occurs
+    in no procedure of `π` (`TargetNotInProcs π target`), an event of a `CFGInterrupted`
+    certificate that reaches the target lies in a flat CFG reference run from its start: every
+    event a callee contributes is target-free, so the event is in the run between steps, or in
+    the events of the one command the certificate stopped in, which then completes. The CFG
+    counterpart of `interruptedSound_flatPrefix_of_targetReached`. -/
+theorem cfgInterrupted_flat_of_targetReached
+    (π : String → Option (Procedure P (CmdExt P) Hdr))
+    (target : AssertId P) (hπ : TargetNotInProcs π target)
+    {c : CFGConfig String (CmdExt P) P} {evs : Trace P}
+    (h : CFGInterrupted π c evs)
+    {ev : Event P} (hmem : ev ∈ evs) (hreach : targetReachedE target ev = true) :
+    ∃ evs' final, StepCFGStarE P (EvalCmdExtE π) c evs' final ∧ ev ∈ evs' := by
+  cases h with
+  | between R => exact ⟨_, _, R, hmem⟩
+  | @inCmd cfgEvs _ g t cmd cs tr ρ R hcert =>
+    rcases List.mem_append.1 hmem with hm | hm
+    · exact ⟨_, _, R, hm⟩
+    · obtain ⟨evs1, fin, R1, hm1, -⟩ :=
+        interruptedSound_flatPrefix_of_targetReached π target hπ hcert hm hreach
+      obtain ⟨σ', he⟩ := stepStmtStarE_cmd_of_mem R1 hm1
+      rw [R.preserves_factory] at he
+      have hs : StepCFGE P (EvalCmdExtE π) (.inBlock g t (cmd :: cs) tr ρ) evs1
+          (.inBlock g t cs tr { ρ with store := σ' }) := StepCFGStateE.step_cmd he
+      exact ⟨cfgEvs ++ evs1, _, ReflTransTrace.trans _ R
+        (by simpa using ReflTransTrace.step _ _ _ _ _ hs (.refl _)),
+        List.mem_append_right _ hm1⟩
+
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, the events of an `InterruptedSound` certificate are the events of a
     flat reference run from its start followed by events none of which reaches the target. -/
@@ -2268,6 +2370,14 @@ omit [HasBoolOps P] [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] in
 private theorem targetReachedE_abs (target : AssertId P) (F : P.Factory) (e : IEvent P) :
     targetReachedE target (REvent.abs F e) = targetReached target e := by
   cases e <;> rfl
+
+omit [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P] in
+/-- The semantic image of a runtime event that fails the target reaches it. -/
+theorem targetReachedE_abs_of_assertFailureHalt {target : AssertId P} {fuel : Nat}
+    {F : P.Factory} {e : IEvent P} (h : assertFailureHalt target fuel e = true) :
+    targetReachedE target (REvent.abs F e) = true := by
+  rw [targetReachedE_abs]
+  cases e <;> simp_all [assertFailureHalt, targetReached]
 
 omit [CallLangWF P] in
 /-- Under `TargetNotInProcs`, a certificate of the images of runtime events `revs` containing a

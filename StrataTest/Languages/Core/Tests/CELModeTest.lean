@@ -85,6 +85,7 @@ def reconstructionState (mode : CELMode) (sarif : Bool := false) : IO (List Stri
     match r.reconstruction with
     | .pending _ => "pending"
     | .reconstructed _ => "reconstructed"
+    | .reconstructedCFG _ => "reconstructed at a CFG"
 
 /-- info: (["pending"], ["pending"], ["reconstructed"], ["pending"], ["reconstructed"]) -/
 #guard_msgs in

@@ -112,6 +112,7 @@ private def claimAt (vcgen : Core.VCGenMode) : IO Unit := do
           | _ => false
         | none => false
       IO.println s!"{r.obligation.label}: claim {o.claim.isSome}, at MainProc {atMain}"
+    | .reconstructedCFG _ => IO.println s!"{r.obligation.label}: CFG outcome"
     | .pending _ => IO.println s!"{r.obligation.label}: pending"
 
 /-- info: $__callElimAssert_n_positive_2: claim true, at MainProc true -/

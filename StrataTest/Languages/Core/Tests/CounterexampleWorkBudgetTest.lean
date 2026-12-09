@@ -75,11 +75,13 @@ values, and runs both branches of a nondeterministic `ite`:
   (one result for each path, each lifted) and merged: `❌ fail`.
 
 A lift that ends at no structured procedure, as one of a CFG body under `--vcgen symexec`
-does, has its obligation's unit counted in place of the source procedure:
+does, has its obligation's unit counted in place of the source procedure; a lift across to the
+CFG body also counts its reruns at the CFG (`VCResult.liftAcross?`):
 * `cfgFib`: a CFG body that defines `r := fib(26)`, checks it in `a`, then fails `t` for
   `x <= 0`, per path and merged. `a`'s lift needs more than the budget: `❓ unknown` with the
-  budget as the reason. `t`'s lift fits, and no link lifts at a CFG body: `❓ unknown`, not
-  confirmed. Both are `❌ fail` under `--cel-mode off`;
+  budget as the reason. So does `t`'s: its obligation does not evaluate `fib(26)`, but the
+  rerun at the CFG runs from the entry block, which does. Both are `❌ fail` under
+  `--cel-mode off`;
 * `cfgBranchFib`: a CFG body that branches on `fib(26) > 0`, joins, then fails `t` for
   `x <= 0`, merged. The merge leaves the branch conditions out of `t`'s obligation, so the
   obligation does not evaluate `fib(26)`, but the replay of the unit runs a branch's
@@ -628,11 +630,11 @@ private def runCFGFib : IO Unit := do
 info: Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: a: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: t: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
-Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed) none
+Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: a: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: t: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
-Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed) none
+Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
 -/
 #guard_msgs in
 #eval runCFGFib

@@ -22,6 +22,7 @@ Key theorems:
   end-to-end validity of the runtime fold, from a forward chain, from `LevelsOK` and from
   `LevelsOKT`.
 - `levelsOKT_of_levelsOK`, `linkPreservesAt_unavailable`, `linkPreservesAt_of_map`.
+- `levelsOKT_append_right`: per-level validity of a list of carriers holds for each suffix.
 - `composeAcross_sound`, `composeAcross_sound_levelsT`: validity of a pipeline whose units
   change kind at one phase (lower chain, one link between the kinds, upper chain);
   `composeAcrossRuntime_sound`: the same for the runtime lift through a cross carrier.
@@ -206,6 +207,16 @@ theorem levelsOKT_of_levelsOK (env : Env) (last : U) (target : Tgt)
   | l :: ls, h => by
     simp only [runtimeUnits, LevelsOK] at h
     exact ⟨h.1 _ _, levelsOKT_of_levelsOK env last target procName0 ls h.2⟩
+
+/-- **Per-level validity holds for each suffix**: `LevelsOKT` of `l1 ++ l2` gives it for `l2`,
+    at the same final unit, target and procedure name. -/
+theorem levelsOKT_append_right {env : Env} {last : U} {target : Tgt}
+    {procName0 : Option String} :
+    ∀ (l1 l2 : List (RuntimeLink Env U C Tgt)),
+      LevelsOKT Top WF V env last target procName0 (l1 ++ l2) →
+      LevelsOKT Top WF V env last target procName0 l2
+  | [], _, h => h
+  | _ :: l1, l2, h => levelsOKT_append_right l1 l2 h.2
 
 omit [LiftUnit U] in
 /-- A carrier whose readings preserve validity along `T` is valid at every pair `T`

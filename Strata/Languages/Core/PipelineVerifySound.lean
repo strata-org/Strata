@@ -168,7 +168,8 @@ theorem verify_counterexample_sound_levelsT
       (cexValuationValid_of_lift ..) (fun _ _ => hmb) (fun _ e o _ => hsc e o)
   refine ⟨runTransformsWithBackLinks_records _ _ _ _ _ _ _ _ _ _ hrun, n, hn, fun huniq =>
     ⟨(hvalid huniq).1, fun hcf hlevels o ho => ?_⟩⟩
-  simp only [VCResult.liftCounterexample, hpend, composeRuntimeBackLinksNoLink_fst] at ho
+  simp only [VCResult.liftCounterexample, extractedOutcome, hpend,
+    composeRuntimeBackLinksNoLink_fst] at ho
   split at ho <;> cases ho
   · exact validOutcomeT_empty ..
   · rw [hn]

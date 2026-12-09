@@ -16,8 +16,8 @@ replaying it fails the assertion it was found for; otherwise the result is
 first as `--vcgen wp` does; the cases under "Choices beside the path to the failure" it leaves
 `❓ unknown`, and `--vcgen wp` confirms them. `--vcgen symexec` confirms every case, with paths
 kept apart and merged ("Gating under symbolic execution"), and is compared with `--vcgen wp` on a
-false lemma, a call site's precondition, a CFG body's failure (unconfirmed: a CFG body has no
-unit to lift to) and a procedure check labelled like a lemma ("The kinds of target").
+false lemma, a call site's precondition, a CFG body's failure (confirmed at the procedure's
+bracketed CFG) and a procedure check labelled like a lemma ("The kinds of target").
 -/
 
 meta section
@@ -426,8 +426,8 @@ A false lemma, a call site's precondition, a failure in a CFG body, a procedure 
 like a false lemma and a false lemma labelled like a CFG body's check or a CFG procedure's
 postcondition, under gating with
 `--vcgen wp` and with `--vcgen symexec` per path, merged and merging above one path, and with
-`--incremental`. A CFG body has no unit to lift a counterexample
-to, so its failure is unconfirmed under symexec; `--vcgen wp` refuses a CFG body. -/
+`--incremental`. Under symexec a CFG body's failure lifts to the procedure's bracketed CFG,
+where it is confirmed; `--vcgen wp` refuses a CFG body. -/
 
 private def falseLemma :=
 #strata
@@ -541,13 +541,13 @@ callSitePre, symexec incremental:
 cfgFailure, wp:
   error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 cfgFailure, symexec per-path:
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 cfgFailure, symexec merged:
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 cfgFailure, symexec merge-above:1:
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 cfgFailure, symexec incremental:
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 lemmaNamedCheck, wp:
   L: ❌ fail
   insertLoopInvAssert_invariant_loop_0_0: ✅ pass
@@ -572,16 +572,16 @@ lemmaLikeCFGCheck, wp:
   error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 lemmaLikeCFGCheck, symexec per-path:
   pos: ❌ fail
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 lemmaLikeCFGCheck, symexec merged:
   pos: ❌ fail
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 lemmaLikeCFGCheck, symexec merge-above:1:
   pos: ❌ fail
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 lemmaLikeCFGCheck, symexec incremental:
   pos: ❌ fail
-  pos: ❓ unknown (counterexample not confirmed)
+  pos: ❌ fail
 lemmaLikeCFGPost, wp:
   error: ❌ Expected every procedure body to be structured, but found procedure P with a CFG body. To verify it, pass `--vcgen symexec`, or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). The whole program is refused unless `--procedures` names only procedures that neither have a CFG body nor call one, directly or indirectly.
 lemmaLikeCFGPost, symexec per-path:
@@ -825,12 +825,12 @@ private def gatingProgram (p : _root_.Core.Program) (options : Core.VerifyOption
 /--
 info: source, per-path:
   Q: ❌ fail
-  Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
+  Q: ❓ unknown (counterexample not confirmed: its replay at the input of the phase cfgLoopElim does not confirm it)
+  Q: ❓ unknown (counterexample not confirmed: its replay at the input of the phase cfgLoopElim does not confirm it)
 source, merged:
   Q: ❌ fail
-  Q: ❓ unknown (counterexample not confirmed)
-  Q: ❓ unknown (counterexample not confirmed)
+  Q: ❓ unknown (counterexample not confirmed: its replay at the input of the phase cfgLoopElim does not confirm it)
+  Q: ❓ unknown (counterexample not confirmed: its replay at the input of the phase cfgLoopElim does not confirm it)
 collidePosts, per-path:
   Q: ❌ fail
   Q: ❓ unknown (counterexample not confirmed)
