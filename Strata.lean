@@ -412,6 +412,10 @@ import Strata.Transform.WP.WPCorePrefix
 
 -- Equality simplification: failures are kept, given its expression-level steps are sound.
 import Strata.Transform.EqualitySimplificationCorrect
+import Strata.Transform.EqualitySimplificationFoldSound
+import Strata.Transform.EqualitySimplificationSubstSound
+import Strata.Transform.EqualitySimplificationAssumeSound
+import Strata.Transform.EqualitySimplificationPhaseSound
 import Strata.Transform.FoldAxiomsEntry
 
 -- Contextual rewriting: rewrites each goal under the facts on its path; it keeps assertions

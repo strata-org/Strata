@@ -381,7 +381,7 @@ private theorem annotateFvars_liftBVars (n : Nat) :
   induction e <;> intro c <;> simp_all [LExpr.liftBVars] <;> split <;> simp
 
 /-- Annotating the free variables commutes with substituting for a bound variable. -/
-private theorem annotateFvars_betaReduceK (s : T.mono.base.Metadata → LExprM T) :
+theorem annotateFvars_betaReduceK (s : T.mono.base.Metadata → LExprM T) :
     ∀ (e : LExprM T) (k : Nat),
       (LExpr.betaReduceK k s e).annotateFvars ann =
         LExpr.betaReduceK k (fun m => (s m).annotateFvars ann) (e.annotateFvars ann) := by

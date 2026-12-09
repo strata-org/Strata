@@ -1896,6 +1896,14 @@ theorem collectsLeaves_getVars {T : LExprParamsT} :
     fun _ e => by
       cases e <;> simp [replaceMetadata1, LocShape.vars]⟩
 
+/-- A free variable of `betaReduceK k s e` is one of `e` or of `a`, when every replacement's
+    free variables are among `a`'s. -/
+theorem getVars_betaReduceK_subset {T : LExprParamsT} (a : LExprId T)
+    {s : T.base.Metadata → LExprId T} (hs : ∀ m, LExpr.getVars (s m) ⊆ LExpr.getVars a)
+    (e : LExprId T) (k : Nat) :
+    LExpr.getVars (betaReduceK k s e) ⊆ LExpr.getVars e ++ LExpr.getVars a :=
+  collectsLeaves_getVars.betaReduceK a hs e k
+
 /-- `getOps` collects leaves. -/
 theorem collectsLeaves_getOps {T : LExprParamsT} : CollectsLeaves (getOps (T := T)) :=
   ⟨fun _ _ => by simp, fun _ _ _ _ => by simp,

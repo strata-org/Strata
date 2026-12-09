@@ -14,6 +14,7 @@ public import Strata.DL.Lambda.LExprEvalDenote
 import all Strata.DL.Lambda.LExprEvalDenote
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.LExpr
+import Strata.Languages.Core.InstWellFormedSemanticsEval
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.Languages.Core.Factory
@@ -41,7 +42,8 @@ only through constants and literals.
 Key definitions: `Core.UserFuncWF`. Key theorems: `Core.programFactory_evalSoundWF`,
 `Core.programFactory_shortCircuitAnnotates`, `Core.programFactory_opsClosed`,
 `Core.factory_evalSoundWF`, `Core.factory_shortCircuitAnnotates`, `Core.factory_opsClosed`,
-`Core.Factory_evalKeepsCtorsIn`, `Core.programFactory_evalAnnotates`, `Core.factory_evalAnnotates`.
+`Core.Factory_evalKeepsCtorsIn`, `Core.programFactory_evalAnnotates`, `Core.factory_evalAnnotates`,
+`Core.ConnNames`, `Core.connNames_coreFactory`.
 -/
 
 namespace Core
@@ -983,6 +985,21 @@ theorem programFactory_evalAnnotates (F : Lambda.Factory CoreLParams)
 /-- The concrete evaluators of `Core.Factory` do not read the annotations of free variables. -/
 theorem factory_evalAnnotates : Lambda.FactoryG.EvalAnnotates Core.Factory :=
   programFactory_evalAnnotates _ fun _ h => .inl h
+
+/-! ### Connectives under their names -/
+
+/-- **The factory holds Core's connectives under their names**: `Bool.And`, `Bool.Or`,
+    `Bool.Implies` and `Bool.Not`. -/
+@[expose] def ConnNames (F : Lambda.Factory CoreLParams) : Prop :=
+  F["Bool.And"]? = some (Lambda.boolAndFunc (T := CoreLParams)).func ∧
+  F["Bool.Or"]? = some (Lambda.boolOrFunc (T := CoreLParams)).func ∧
+  F["Bool.Implies"]? = some (Lambda.boolImpliesFunc (T := CoreLParams)).func ∧
+  F["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func
+
+/-- `Core.Factory` holds its connectives under their names. -/
+theorem connNames_coreFactory : ConnNames Core.Factory :=
+  ⟨coreFactory_boolAnd, coreFactory_boolOr, coreFactory_boolImplies, coreFactory_boolNot⟩
+
 
 end -- public section
 

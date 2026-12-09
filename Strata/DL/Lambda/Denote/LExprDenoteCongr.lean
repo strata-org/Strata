@@ -24,8 +24,9 @@ Key theorems:
 * a term with no loose bound variable has the same types under every bound-variable typing
   (`LExpr.hasTypeA_lc`; its denotation is `denote_irrel_of_lcAt`);
 * terms rebuilt from parts with the same types and denotations have the same types and
-  denotations (`LExpr.app_congr`, `LExpr.eq_congr`, `LExpr.abs_congr`, `LExpr.quant_congr`),
-  and an equation has those of its swap (`LExpr.eq_swap`). -/
+  denotations (`LExpr.app_congr`, `LExpr.eq_congr`, `LExpr.ite_congr`, `LExpr.abs_congr`,
+  `LExpr.quant_congr`, `LExpr.quant_congr_trigger`), and an equation has those of its swap
+  (`LExpr.eq_swap`). -/
 
 namespace Lambda
 
@@ -212,6 +213,41 @@ theorem LExpr.quant_congr {Δ : List LMonoTy} {m : T.Metadata} {k : QuantifierKi
   refine ⟨fun τ h => ?_, fun bv hdb τ h h' => ?_⟩
   · obtain ⟨qty, τtr, rfl, rfl, htr, hbody⟩ := HasTypeA.quant_inv_opt h
     exact .quant htr (hb qty rfl _ hbody)
+  · obtain ⟨qty, τtr, rfl, rfl, _, hbody⟩ := HasTypeA.quant_inv_opt h
+    obtain ⟨qty', -, hq, -, -, hbody'⟩ := HasTypeA.quant_inv_opt h'
+    cases hq
+    exact (denote_quant_congr hbody hbody' h h' (fun x => (hdb qty rfl x _ hbody hbody').symm)).symm
+
+/-- A conditional rebuilt from parts that keep their types and denotations. -/
+theorem LExpr.ite_congr {Δ : List LMonoTy} {m : T.Metadata} {c t e c' t' e' : LExprM T}
+    (hc : LExpr.TypesAs Δ c c') (ht : LExpr.TypesAs Δ t t') (he : LExpr.TypesAs Δ e e') :
+    LExpr.TypesAs Δ (.ite m c t e) (.ite m c' t' e') ∧
+    ∀ bv : BVarVal tcInterp vt Δ, LExpr.Same opInterp fvarVal bv c c' →
+      LExpr.Same opInterp fvarVal bv t t' → LExpr.Same opInterp fvarVal bv e e' →
+      LExpr.Same opInterp fvarVal bv (.ite m c t e) (.ite m c' t' e') := by
+  refine ⟨fun τ h => ?_, fun bv hdc hdt hde τ h h' => ?_⟩
+  · obtain ⟨h1, h2, h3⟩ := HasTypeA.ite_inv h
+    exact .ite (hc _ h1) (ht _ h2) (he _ h3)
+  · obtain ⟨h1, h2, h3⟩ := HasTypeA.ite_inv h
+    obtain ⟨h1', h2', h3'⟩ := HasTypeA.ite_inv h'
+    rw [denote_ite bv h1 h2 h3 h, denote_ite bv h1' h2' h3' h', hdc _ h1 h1', hdt _ h2 h2',
+      hde _ h3 h3']
+
+/-- A quantifier rebuilt from a trigger and a body that keep their types, and a body that keeps
+    its denotation at every value of the bound variable: the trigger does not take part in the
+    denotation. -/
+theorem LExpr.quant_congr_trigger {Δ : List LMonoTy} {m : T.Metadata} {k : QuantifierKind}
+    {name : String} {ty : Option LMonoTy} {tr b tr' b' : LExprM T}
+    (htr : ∀ aty, ty = some aty → LExpr.TypesAs (aty :: Δ) tr tr')
+    (hb : ∀ aty, ty = some aty → LExpr.TypesAs (aty :: Δ) b b') :
+    LExpr.TypesAs Δ (.quant m k name ty tr b) (.quant m k name ty tr' b') ∧
+    ∀ bv : BVarVal tcInterp vt Δ,
+      (∀ aty, ty = some aty → ∀ x : TyDenote tcInterp vt aty,
+        LExpr.Same opInterp fvarVal (.cons x bv) b b') →
+      LExpr.Same opInterp fvarVal bv (.quant m k name ty tr b) (.quant m k name ty tr' b') := by
+  refine ⟨fun τ h => ?_, fun bv hdb τ h h' => ?_⟩
+  · obtain ⟨qty, τtr, rfl, rfl, htrT, hbody⟩ := HasTypeA.quant_inv_opt h
+    exact .quant (htr qty rfl _ htrT) (hb qty rfl _ hbody)
   · obtain ⟨qty, τtr, rfl, rfl, _, hbody⟩ := HasTypeA.quant_inv_opt h
     obtain ⟨qty', -, hq, -, -, hbody'⟩ := HasTypeA.quant_inv_opt h'
     cases hq

@@ -50,6 +50,11 @@ every store.
 - `Step.annotateFvars`, `StepStar.annotateFvars` — reduction under no variable values commutes
   with re-annotation.
 - `OpsConsistent.of_R` — the declarative operator consistency gives the computed one.
+- `OpsConsistent.to_R` — the computed operator consistency gives the declarative one.
+- `OpsConsistentR_substFvarsLifting`, `OpsConsistentR_annotateFvars` — substitution and
+  re-annotation keep operator consistency.
+- `eval_annotateFvars_denote` — `LExpr.eval` under no variable values keeps the denotation of
+  an expression re-annotated by any annotation covering its free variables.
 - `denoteEval_eval_noValues` — `LExpr.eval` under no variable values keeps values in a store.
 -/
 
@@ -131,6 +136,113 @@ theorem OpsConsistent.of_R {F : @Factory T} (hsig : FactorySigWF F) {e : LExprM 
     unfold OpsConsistent; exact ⟨ih1, ih2⟩
   | abs _ ih => unfold OpsConsistent; exact ih
   | ite _ _ _ ih1 ih2 ih3 => unfold OpsConsistent; exact ⟨ih1, ih2, ih3⟩
+
+omit [DecidableEq T.IDMeta] in
+/-- The computed operator consistency gives the declarative one. -/
+theorem OpsConsistent.to_R {F : @Factory T} {e : LExprM T} (h : OpsConsistent F e) :
+    OpsConsistentR F e := by
+  induction e with
+  | const => exact .const h
+  | bvar => exact .bvar
+  | read => exact .read
+  | op m name ty =>
+    unfold OpsConsistent at h
+    cases hfn : F[name.name]? with
+    | none => exact .op_notin hfn
+    | some fn =>
+      rw [hfn] at h
+      simp only at h
+      split at h
+      · split at h
+        · exact .op_in hfn h
+        · exact h.elim
+      · exact h.elim
+  | app _ _ _ ih1 ih2 => unfold OpsConsistent at h; exact .app (ih1 h.1) (ih2 h.2)
+  | abs _ _ _ _ ih => unfold OpsConsistent at h; exact .abs (ih h)
+  | ite _ _ _ _ ih1 ih2 ih3 =>
+    unfold OpsConsistent at h; exact .ite (ih1 h.1) (ih2 h.2.1) (ih3 h.2.2)
+  | eq _ _ _ ih1 ih2 => unfold OpsConsistent at h; exact .eq (ih1 h.1) (ih2 h.2)
+  | quant _ _ _ _ _ _ ih1 ih2 => unfold OpsConsistent at h; exact .quant (ih1 h.1) (ih2 h.2)
+
+omit [DecidableEq T.IDMeta] in
+/-- Lifting bound variables keeps operator consistency. -/
+private theorem OpsConsistentR_liftBVars {F : @Factory T} (n : Nat) {e : LExprM T}
+    (h : OpsConsistentR F e) : ∀ c, OpsConsistentR F (LExpr.liftBVars n e c) := by
+  induction h with
+  | const hc => intro c; simp only [LExpr.liftBVars]; exact .const hc
+  | bvar => intro c; simp only [LExpr.liftBVars]; split <;> exact .bvar
+  | read => intro c; simp only [LExpr.liftBVars, LocShape.mapChildren_identifier]; exact .read
+  | op_notin hn => intro c; simp only [LExpr.liftBVars]; exact .op_notin hn
+  | op_in hfn hty => intro c; simp only [LExpr.liftBVars]; exact .op_in hfn hty
+  | app _ _ ih1 ih2 => intro c; simp only [LExpr.liftBVars]; exact .app (ih1 c) (ih2 c)
+  | abs _ ih => intro c; simp only [LExpr.liftBVars]; exact .abs (ih _)
+  | ite _ _ _ ih1 ih2 ih3 =>
+    intro c; simp only [LExpr.liftBVars]; exact .ite (ih1 c) (ih2 c) (ih3 c)
+  | eq _ _ ih1 ih2 => intro c; simp only [LExpr.liftBVars]; exact .eq (ih1 c) (ih2 c)
+  | quant _ _ ih1 ih2 => intro c; simp only [LExpr.liftBVars]; exact .quant (ih1 _) (ih2 _)
+
+omit [DecidableEq T.IDMeta] in
+/-- Replacing the root metadata keeps operator consistency. -/
+private theorem OpsConsistentR_replaceMetadata1 {F : @Factory T} (m : T.Metadata)
+    {e : LExprM T} (h : OpsConsistentR F e) : OpsConsistentR F
+        (LExpr.replaceMetadata1 m e) := by
+  cases h with
+  | const hc => exact .const hc
+  | bvar => exact .bvar
+  | read => exact .read
+  | op_notin hn => exact .op_notin hn
+  | op_in hfn hty => exact .op_in hfn hty
+  | app h1 h2 => exact .app h1 h2
+  | abs h1 => exact .abs h1
+  | ite h1 h2 h3 => exact .ite h1 h2 h3
+  | eq h1 h2 => exact .eq h1 h2
+  | quant h1 h2 => exact .quant h1 h2
+
+/-- Substituting expressions consistent with a factory keeps operator consistency. -/
+theorem OpsConsistentR_substFvarsLifting {F : @Factory T}
+    {sm : Map T.Identifier (LExprM T)} (hsm : ∀ k v, sm.find? k = some v → OpsConsistentR F v)
+    {e : LExprM T} (h : OpsConsistentR F e) : OpsConsistentR F
+        (LExpr.substFvarsLifting e sm) := by
+  unfold LExpr.substFvarsLifting
+  split
+  · exact h
+  · suffices H : ∀ d, OpsConsistentR F (LExpr.substFvarsLifting.go sm e d) from H 0
+    induction h with
+    | read =>
+      intro d
+      simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier]
+      split
+      · rename_i v hv
+        exact OpsConsistentR_replaceMetadata1 _ (OpsConsistentR_liftBVars _ (hsm _ v hv) _)
+      · exact .read
+    | const hc => intro d; simp only [LExpr.substFvarsLifting.go]; exact .const hc
+    | bvar => intro d; simp only [LExpr.substFvarsLifting.go]; exact .bvar
+    | op_notin hn => intro d; simp only [LExpr.substFvarsLifting.go]; exact .op_notin hn
+    | op_in hfn hty => intro d; simp only [LExpr.substFvarsLifting.go]; exact .op_in hfn hty
+    | app _ _ ih1 ih2 => intro d; simp only [LExpr.substFvarsLifting.go]; exact .app (ih1 d) (ih2 d)
+    | abs _ ih => intro d; simp only [LExpr.substFvarsLifting.go]; exact .abs (ih _)
+    | ite _ _ _ ih1 ih2 ih3 =>
+      intro d; simp only [LExpr.substFvarsLifting.go]; exact .ite (ih1 d) (ih2 d) (ih3 d)
+    | eq _ _ ih1 ih2 => intro d; simp only [LExpr.substFvarsLifting.go]; exact .eq (ih1 d) (ih2 d)
+    | quant _ _ ih1 ih2 =>
+      intro d; simp only [LExpr.substFvarsLifting.go]; exact .quant (ih1 _) (ih2 _)
+
+omit [DecidableEq T.IDMeta] in
+/-- Re-annotating free variables keeps declarative operator consistency. -/
+theorem OpsConsistentR_annotateFvars {F : @Factory T}
+    (A : Identifier T.IDMeta → Option LMonoTy) {e : LExprM T} (h : OpsConsistentR F e) :
+    OpsConsistentR F (e.annotateFvars A) := by
+  induction h with
+  | const hc => simp only [LExpr.annotateFvars_const]; exact .const hc
+  | bvar => simp only [LExpr.annotateFvars_bvar]; exact .bvar
+  | read => simp only [LExpr.annotateFvars_read_identifier]; exact .read
+  | op_notin hn => simp only [LExpr.annotateFvars_op]; exact .op_notin hn
+  | op_in hfn hty => simp only [LExpr.annotateFvars_op]; exact .op_in hfn hty
+  | app _ _ ih1 ih2 => simp only [LExpr.annotateFvars_app]; exact .app ih1 ih2
+  | abs _ ih => simp only [LExpr.annotateFvars_abs]; exact .abs ih
+  | ite _ _ _ ih1 ih2 ih3 => simp only [LExpr.annotateFvars_ite]; exact .ite ih1 ih2 ih3
+  | eq _ _ ih1 ih2 => simp only [LExpr.annotateFvars_eq]; exact .eq ih1 ih2
+  | quant _ _ ih1 ih2 => simp only [LExpr.annotateFvars_quant]; exact .quant ih1 ih2
 
 /-! ## Re-annotating free variables commutes with equality checks -/
 
@@ -608,6 +720,37 @@ private theorem denote_eq_of_eraseMetadata_eq [Inhabited T.IDMeta] (tc : TyConst
   unfold LExpr.eraseMetadata at h
   congr 1
 
+/-- **`LExpr.eval` under no variable values keeps the denotation of an expression whose free
+    variables `A` annotates**, re-annotated by `A`, at every free-variable and type-variable
+    valuation, in a model consistent with the factory: the re-annotated reduct is typed at the
+    same type, and denotes the same. -/
+theorem eval_annotateFvars_denote [DecidableEq T.Metadata] [Inhabited T.IDMeta]
+    [Std.ToFormat T.Metadata] [Std.ToFormat T.IDMeta] [Traceable LExpr.EvalProvenance T.Metadata]
+    {F : @Factory T} {tf : @TypeFactory T.IDMeta} {fuel : Nat}
+    (hIdent : ∀ a b : T.Identifier, a.name = b.name → a = b)
+    (hWF : FactoryG.WF F tf) (hSWF : FactoryG.StepWFOn F []) (hEA : F.EvalAnnotates)
+    (A : Identifier T.IDMeta → Option LMonoTy) {e : LExprM T} (hOps : OpsConsistent F e)
+    (hAnn : ∀ y ∈ LExpr.freeVars (e.annotateFvars A), y.2.isSome = true)
+    {τ : LMonoTy} (hτ : (e.annotateFvars A).HasTypeA [] τ) :
+    ∃ hτ' : ((LExpr.eval fuel F (fun _ => none : Env T) e).fst.annotateFvars A).HasTypeA [] τ,
+      ∀ (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : TyVarVal),
+        FactoryG.InterpConsistent tc op F → ConstrInterpConsistent tc op F →
+        LExpr.denote tc op fv vt .nil (e.annotateFvars A) τ hτ =
+          LExpr.denote tc op fv vt .nil
+            ((LExpr.eval fuel F (fun _ => none : Env T) e).fst.annotateFvars A) τ hτ' := by
+  obtain ⟨e'', hsteps, herase⟩ := eval_StepStar F (fun _ => none) e _ fuel hWF.factoryWF rfl
+  have hsA := StepStar.annotateFvars hIdent hWF.factoryWF hEA hSWF.bodyOps hSWF.evalOps A hsteps
+    hOps
+  have hOpsA := OpsConsistent_annotateFvars A hOps
+  have hAnn' : fvars_annotated_by ([] : Map T.Identifier LMonoTy) (e.annotateFvars A) :=
+    fvars_annotated_by_nil_iff.mpr hAnn
+  have hτ'' := (StepStar.type_preservedOn hsA hτ (noValuesStepWF F) hSWF hOpsA hAnn').1
+  have herA := eraseMetadata_annotateFvars_congr A herase
+  refine ⟨HasTypeA_of_eraseMetadata_eq' herA hτ'', fun tc op fv vt hIC hCC => ?_⟩
+  rw [StepStar.denote_preservedAt tc op fv vt hsA hτ hτ'' (noValuesStepWF F) hSWF hWF hIC hCC
+    (fun _ _ _ h => nomatch h) hOpsA hAnn']
+  exact denote_eq_of_eraseMetadata_eq _ _ _ _ herA _ _
+
 /-- **`LExpr.eval` under no variable values keeps the value an expression has in a store**,
     in a model that interprets the factory's functions and constructors as the factory computes
     them, when the factory is well formed, its reduction steps keep operators consistent, and its
@@ -628,28 +771,18 @@ theorem denoteEval_eval_noValues [DecidableEq T.Metadata] [Inhabited T.IDMeta]
     (LExpr.eval fuel F (fun _ => none : Env T) e).fst.denoteEval M σ = some v := by
   obtain ⟨hdef, τ, hτ, hg, rfl⟩ := LExpr.denoteEval_eq_some_iff.mp h
   letI := M.model.allInhabited
-  generalize he₂ : (LExpr.eval fuel F (fun _ => none : Env T) e).fst = e₂
-  obtain ⟨e'', hsteps, herase⟩ := eval_StepStar F (fun _ => none) e _ fuel hWF.factoryWF he₂.symm
-  have hsA := StepStar.annotateFvars hIdent hWF.factoryWF hEA hSWF.bodyOps hSWF.evalOps σ.ann hsteps hOps
-  have hOpsA := OpsConsistent_annotateFvars σ.ann hOps
-  have hAnn : fvars_annotated_by ([] : Map T.Identifier LMonoTy) (e.annotateFvars σ.ann) :=
-    fvars_annotated_by_nil_iff.mpr (annotateFvars_annotated σ.ann fun x hx => by
+  obtain ⟨hτ₂, hden⟩ := eval_annotateFvars_denote (fuel := fuel) hIdent hWF hSWF hEA σ.ann hOps
+    (annotateFvars_annotated σ.ann fun x hx => by
       obtain ⟨w, hw, -⟩ := hdef x hx
-      simp [ValStore.ann, hw])
-  have hτ'' := (StepStar.type_preservedOn hsA hτ (noValuesStepWF F) hSWF hOpsA hAnn).1
-  have hden := StepStar.denote_preservedAt M.model.tcInterp M.model.opInterp
-    (ValStore.fvarVal M.model.tcInterp σ) M.tyVarVal hsA hτ hτ'' (noValuesStepWF F) hSWF hWF
-    hIC hCC (fun _ _ _ h => nomatch h) hOpsA hAnn
-  have herA := eraseMetadata_annotateFvars_congr σ.ann herase
-  have hτ₂ := HasTypeA_of_eraseMetadata_eq' herA hτ''
-  have hdef₂ : σ.Defines M.model.tcInterp e₂ := fun x hx =>
-    hdef x (eval_getVars_subset hIdent F _ hWF.factoryWF (fun _ _ h => by simp at h) fuel e x
-      (he₂ ▸ hx))
+      simp [ValStore.ann, hw]) hτ
+  have hdef₂ : σ.Defines M.model.tcInterp (LExpr.eval fuel F (fun _ => none) e).fst :=
+    fun x hx => hdef x (eval_getVars_subset hIdent F _ hWF.factoryWF (fun _ _ h => by simp at h)
+      fuel e x hx)
   rw [LExpr.denoteEval_of_hasTypeA hdef₂ hτ₂ hg]
   congr 1
   rw [LExpr.denoteEvalResult_core, LExpr.denoteEvalResult_core]
   congr 1
-  rw [hden, denote_eq_of_eraseMetadata_eq _ _ _ _ herA hτ'' hτ₂]
+  exact (hden _ _ _ _ hIC hCC).symm
 
 end LExpr
 

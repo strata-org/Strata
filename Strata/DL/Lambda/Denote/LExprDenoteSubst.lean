@@ -21,6 +21,8 @@ Proves that bound-variable operations commute with denotation.
 - `subst_denote` / `varOpen_denote` — substitution and variable opening commute with `denote`
 - `liftBVars_denote` — lifting bound variable indices preserves denotation
 - `Den.liftBVars_one` — the same for a `Den` fact, past one more binder
+- `betaReduceK_typeCheck` / `betaReduceK_denote` — substituting for a bound variable at any
+  depth keeps the type and denotes the body at the replacement's value
 - `substFvarsLifting_denote` — free variable substitution with lifting commutes with `denote`
 - `denote_varClose` / `denote_varClose_of_agree` — closing a free variable into a bound one
   commutes with `denote`, the bound variable holding the free variable's value
@@ -1095,3 +1097,214 @@ theorem substFvars_denote [DecidableEq T.IDMeta]
   subst h_eq
   exact substFvarsLifting_denote _ _ _ _ bvarVal_outer h_body h_subst h_args h_keys h_len
     h_tys_len h_sorts h_wt h_denotes h_annot
+
+public section
+
+variable (tc : TyConstrInterp) (op : OpInterp tc)
+
+/-! ## Substituting for a bound variable at any depth -/
+
+/-- `betaReduceK` at depth `|Δ₁|` removes the bound variable at that depth from the
+    context, given a replacement of its type in the context outside it. -/
+theorem betaReduceK_typeCheck {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
+    {Δ : List LMonoTy} (h_s : ∀ m, LExpr.typeCheck Δ (s m) = some aty) :
+    ∀ (e : LExprM T) (Δ₁ : List LMonoTy),
+      LExpr.typeCheck (Δ₁ ++ Δ) (LExpr.betaReduceK Δ₁.length s e) =
+        LExpr.typeCheck (Δ₁ ++ aty :: Δ) e
+  | .const .., _ => by simp
+  | .op _ _ ty, _ => by cases ty <;> simp
+  | .read _ _ ty, _ => by cases ty <;> simp
+  | .bvar m i, Δ₁ => by
+    simp only [LExpr.betaReduceK]
+    by_cases hk : i = Δ₁.length
+    · subst hk
+      simp only [BEq.rfl, ↓reduceIte, LExpr.typeCheck_bvar_core]
+      have hlift := liftBVars_typeCheck (s m) (Δ₁ := []) (Δ_insert := Δ₁) (Δ_outer := Δ)
+      simp only [List.nil_append, List.length_nil] at hlift
+      rw [hlift, h_s m]
+      simp
+    · have hne : (i == Δ₁.length) = false := by simpa using hk
+      simp only [hne, Bool.false_eq_true, ↓reduceIte]
+      by_cases hgt : i > Δ₁.length
+      · simp only [hgt, ↓reduceIte, LExpr.typeCheck_bvar_core]
+        rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega)]
+        have : i - Δ₁.length = (i - 1 - Δ₁.length) + 1 := by omega
+        rw [this, List.getElem?_cons_succ]
+      · simp only [hgt, ↓reduceIte, LExpr.typeCheck_bvar_core]
+        rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
+  | .abs _ _ ty b, Δ₁ => by
+    cases ty with
+    | none => simp
+    | some aty' =>
+      simp only [LExpr.betaReduceK, LExpr.typeCheck_abs_some_core]
+      have hbr := betaReduceK_typeCheck h_s b (aty' :: Δ₁)
+      simp only [List.length_cons, List.cons_append] at hbr
+      rw [hbr]
+  | .quant _ _ _ ty tr b, Δ₁ => by
+    cases ty with
+    | none => simp
+    | some qty =>
+      simp only [LExpr.betaReduceK, LExpr.typeCheck_quant_some_core]
+      have h1 := betaReduceK_typeCheck h_s tr (qty :: Δ₁)
+      have h2 := betaReduceK_typeCheck h_s b (qty :: Δ₁)
+      simp only [List.length_cons, List.cons_append] at h1 h2
+      rw [h1, h2]
+  | .app _ f a, Δ₁ => by
+    simp only [LExpr.betaReduceK, LExpr.typeCheck_app_core]
+    rw [betaReduceK_typeCheck h_s f Δ₁, betaReduceK_typeCheck h_s a Δ₁]
+  | .ite _ c t e, Δ₁ => by
+    simp only [LExpr.betaReduceK, LExpr.typeCheck_ite_core]
+    rw [betaReduceK_typeCheck h_s c Δ₁, betaReduceK_typeCheck h_s t Δ₁,
+      betaReduceK_typeCheck h_s e Δ₁]
+  | .eq _ a b, Δ₁ => by
+    simp only [LExpr.betaReduceK, LExpr.typeCheck_eq_core]
+    rw [betaReduceK_typeCheck h_s a Δ₁, betaReduceK_typeCheck h_s b Δ₁]
+
+/-- `HList.get` returns the same element at two indices that are equal. -/
+private theorem HList.get_congr_idx {α : Type} {f : α → Type} {as : List α} {a : α}
+    (xs : HList f as) {i j : Nat} (hij : i = j) (h : as[i]? = some a) (h' : as[j]? = some a) :
+    xs.get i h = xs.get j h' := by
+  subst hij; rfl
+
+section Denote
+
+variable (fv : FreeVarVal T tc) (vt : TyVarVal)
+
+/-- `betaReduceK` at depth `|Δ₁|` denotes what the expression denotes with the value of
+    the replacement bound at that depth. The replacement lives in the context `Δ` outside
+    the substituted variable and may mention it. -/
+theorem betaReduceK_denote {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
+    {Δ : List LMonoTy} (h_s : ∀ m, LExpr.HasTypeA Δ (s m) aty) (bv : BVarVal tc vt Δ)
+    (val : TyDenote tc vt aty)
+    (h_val : ∀ m, LExpr.denote tc op fv vt bv (s m) aty (h_s m) = val) :
+    ∀ (e : LExprM T) (Δ₁ : List LMonoTy) (bv₁ : BVarVal tc vt Δ₁) (τ : LMonoTy)
+      (h_e : LExpr.HasTypeA (Δ₁ ++ aty :: Δ) e τ)
+      (h_r : LExpr.HasTypeA (Δ₁ ++ Δ) (LExpr.betaReduceK Δ₁.length s e) τ),
+      LExpr.denote tc op fv vt (bv₁.append bv) (LExpr.betaReduceK Δ₁.length s e) τ h_r =
+        LExpr.denote tc op fv vt (bv₁.append (.cons val bv)) e τ h_e := by
+  intro e
+  induction e with
+  | const m c =>
+    intro Δ₁ bv₁ τ h_e h_r
+    have h1 := HasTypeA.const_inv h_e
+    subst h1
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    exact (Denotes_denote (Denotes.const _)).symm.trans (Denotes_denote (Denotes.const _))
+  | op m o ty =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some ty =>
+      have h1 := HasTypeA.op_inv h_e; subst h1
+      simp only [LExpr.betaReduceK] at h_r ⊢
+      exact (Denotes_denote (Denotes.op _)).symm.trans (Denotes_denote (Denotes.op _))
+  | read m x ty =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some ty =>
+      have h1 := HasTypeA.fvar_inv h_e; subst h1
+      simp only [LExpr.betaReduceK, LocShape.mapChildren_identifier] at h_r ⊢
+      exact (Denotes_denote (Denotes.read_var _)).symm.trans (Denotes_denote (Denotes.read_var _))
+  | bvar m i =>
+    intro Δ₁ bv₁ τ h_e h_r
+    have h_look := HasTypeA.bvar_inv h_e
+    by_cases hk : i = Δ₁.length
+    · subst hk
+      have hτ : τ = aty := by simpa using h_look.symm
+      subst hτ
+      simp only [LExpr.betaReduceK, BEq.rfl, ↓reduceIte] at h_r ⊢
+      rw [denote_bvar tc op fv vt _ h_e, HList.get_append_cons_self bv₁ val bv]
+      have h_o : LExpr.HasTypeA ([] ++ Δ) (s m) τ := h_s m
+      have h_l : LExpr.HasTypeA ([] ++ (Δ₁ ++ Δ))
+          (LExpr.liftBVars Δ₁.length (s m) ([] : List LMonoTy).length) τ := h_r
+      have := liftBVars_denote tc op fv vt h_o h_l HList.nil bv₁ bv
+      exact this.trans (h_val m)
+    · have hne : (i == Δ₁.length) = false := by simpa using hk
+      by_cases hgt : i > Δ₁.length
+      · simp only [LExpr.betaReduceK, hne, Bool.false_eq_true, ↓reduceIte, hgt] at h_r ⊢
+        rw [denote_bvar tc op fv vt _ h_r, denote_bvar tc op fv vt _ h_e]
+        have hl₁ : Δ[i - 1 - Δ₁.length]? = some τ := by
+          have := HasTypeA.bvar_inv h_r
+          rwa [List.getElem?_append_right (by omega)] at this
+        have hl₂ : (aty :: Δ)[i - Δ₁.length]? = some τ := by
+          rwa [List.getElem?_append_right (by omega)] at h_look
+        rw [HList.get_append_right bv₁ bv (i - 1) _ hl₁ (by omega),
+          HList.get_append_right bv₁ (.cons val bv) i _ hl₂ (by omega),
+          HList.get_congr_idx (.cons val bv) (show i - Δ₁.length = (i - 1 - Δ₁.length) + 1 by omega)
+            hl₂ (by simpa using hl₁),
+          HList.get_cons_succ]
+      · simp only [LExpr.betaReduceK, hne, Bool.false_eq_true, ↓reduceIte, hgt] at h_r ⊢
+        rw [denote_bvar tc op fv vt _ h_r, denote_bvar tc op fv vt _ h_e]
+        have hlt : i < Δ₁.length := by omega
+        have hl : Δ₁[i]? = some τ := by
+          rwa [List.getElem?_append_left hlt] at h_look
+        rw [HList.get_append_left bv₁ bv i _ hl, HList.get_append_left bv₁ (.cons val bv) i _ hl]
+  | app m f a ih_f ih_a =>
+    intro Δ₁ bv₁ τ h_e h_r
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    obtain ⟨aty_e, hf_e, ha_e⟩ := HasTypeA.app_inv h_e
+    obtain ⟨aty_r, hf_r, ha_r⟩ := HasTypeA.app_inv h_r
+    have h_aty : aty_r = aty_e := by
+      have h1 := LExpr.HasTypeA_to_typeCheck ha_r
+      rw [betaReduceK_typeCheck (fun m => LExpr.HasTypeA_to_typeCheck (h_s m))] at h1
+      have h2 := LExpr.HasTypeA_to_typeCheck ha_e
+      rw [h1] at h2; cases h2; rfl
+    subst h_aty
+    rw [denote_app _ hf_r ha_r h_r, denote_app _ hf_e ha_e h_e,
+      ih_f Δ₁ bv₁ _ hf_e hf_r, ih_a Δ₁ bv₁ _ ha_e ha_r]
+  | abs m n ty b ih =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some aty' =>
+      simp only [LExpr.betaReduceK] at h_r ⊢
+      obtain ⟨rty_e, hτ_e, hb_e⟩ := HasTypeA.abs_inv h_e
+      obtain ⟨rty_r, hτ_r, hb_r⟩ := HasTypeA.abs_inv h_r
+      subst hτ_e
+      cases hτ_r
+      rw [denote_abs _ hb_r h_r, denote_abs _ hb_e h_e]
+      funext x
+      exact ih (aty' :: Δ₁) (.cons x bv₁) _ hb_e hb_r
+  | ite m c t f ih_c ih_t ih_f =>
+    intro Δ₁ bv₁ τ h_e h_r
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    obtain ⟨hc_e, ht_e, hf_e⟩ := HasTypeA.ite_inv h_e
+    obtain ⟨hc_r, ht_r, hf_r⟩ := HasTypeA.ite_inv h_r
+    rw [denote_ite _ hc_r ht_r hf_r h_r, denote_ite _ hc_e ht_e hf_e h_e,
+      ih_c Δ₁ bv₁ _ hc_e hc_r, ih_t Δ₁ bv₁ _ ht_e ht_r, ih_f Δ₁ bv₁ _ hf_e hf_r]
+  | eq m a b ih_a ih_b =>
+    intro Δ₁ bv₁ τ h_e h_r
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    obtain ⟨ty_e, hτ_e, ha_e, hb_e⟩ := HasTypeA.eq_inv h_e
+    obtain ⟨ty_r, hτ_r, ha_r, hb_r⟩ := HasTypeA.eq_inv h_r
+    subst hτ_e
+    have h_ty : ty_r = ty_e := by
+      have h1 := LExpr.HasTypeA_to_typeCheck ha_r
+      rw [betaReduceK_typeCheck (fun m => LExpr.HasTypeA_to_typeCheck (h_s m))] at h1
+      have h2 := LExpr.HasTypeA_to_typeCheck ha_e
+      rw [h1] at h2; cases h2; rfl
+    subst h_ty
+    by_cases heq : LExpr.denote tc op fv vt (bv₁.append (.cons val bv)) a ty_r ha_e =
+        LExpr.denote tc op fv vt (bv₁.append (.cons val bv)) b ty_r hb_e
+    · rw [denote_eq_true _ ha_r hb_r h_r
+        (by rw [ih_a Δ₁ bv₁ _ ha_e ha_r, ih_b Δ₁ bv₁ _ hb_e hb_r]; exact heq),
+        denote_eq_true _ ha_e hb_e h_e heq]
+    · rw [denote_eq_false _ ha_r hb_r h_r
+        (by rw [ih_a Δ₁ bv₁ _ ha_e ha_r, ih_b Δ₁ bv₁ _ hb_e hb_r]; exact heq),
+        denote_eq_false _ ha_e hb_e h_e heq]
+  | quant m k n ty tr b ih_tr ih_b =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some qty =>
+      simp only [LExpr.betaReduceK] at h_r ⊢
+      obtain ⟨_, hτ_e, _, hb_e⟩ := HasTypeA.quant_inv h_e
+      obtain ⟨_, _, _, hb_r⟩ := HasTypeA.quant_inv h_r
+      subst hτ_e
+      exact denote_quant_congr hb_r hb_e h_r h_e fun x =>
+        ih_b (qty :: Δ₁) (.cons x bv₁) _ hb_e hb_r
+
+end Denote
+
+end -- public section

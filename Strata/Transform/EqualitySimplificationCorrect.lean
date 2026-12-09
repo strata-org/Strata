@@ -79,14 +79,16 @@ the ground axioms, which type checking supplies for the program's factory, whose
 `AxiomFoldSound` holds for the folding factory of a run over every runtime factory over the
 run's factory, when that factory meets the conditions of evaluator soundness and its evaluators
 do not read free-variable annotations (`FoldAxioms.axiomFoldSound_runCtx`), as `Core.Factory`
-does. `FoldSound`, `SubstSound` and `AssumeSound` are stated, not proved. Expressions evaluate
-by their denotation under a model of the runtime factory `Fs`, which obeys congruence,
-substitution and monotonicity laws, but the phase rewrites with the fuel-based reducer
-`LExpr.eval`, the concrete evaluators of the folding factory `F`, and the node rules of
-`foldTerm`. Proving `FoldSound` needs each of them to be sound for the denotation: each step,
-evaluator and rule keeps the denotation under the model of `Fs`, and keeps the term well
-typed, since an ill-typed term has no value. `SubstSound` and `AssumeSound` rest on it too, as
-`substAux` and `addAssumption` fold the definitions they read through.
+does. `FoldSound` holds for the folding factory of a run over a factory that also holds Core's
+connectives and bitvector `and`s, when the model decides `str.in_re` on literals as the
+regular-expression rule does (`foldSound_runCtx`, `foldSound_coreFactory`, in
+`EqualitySimplificationFoldSound`). `SubstSound` follows from `FoldSound`, since `substAux`
+folds the definitions it reads through (`substSound_of`, in `EqualitySimplificationSubstSound`).
+`AssumeSound` holds for a factory that holds Core's connectives under their names, in every
+model consistent with it (`assumeSound_of`, in `EqualitySimplificationAssumeSound`). With them,
+`equalitySimplificationPhase_failsE_of` (in `EqualitySimplificationPhaseSound`) discharges the
+two hypotheses of `equalitySimplificationPhase_failsE` for a run over a factory that meets
+those conditions, when the model decides `str.in_re` as the regular-expression rule does.
 
 TODO: state the top-level result as `OverapproximatesTracesUptoWhen` (and its converse)
 of `Strata/Transform/Specification.lean` over `EventLang.coreBlock`, with the event relation
@@ -254,26 +256,32 @@ whose operators are annotated at instances of their signatures in the folding fa
 
 /-- The command `c` reads expressions whose operators are consistent with `F`: the goal of
     an `assert` or `cover`, the condition of an `assume`, the value of a definition. The
-    condition of an `assume` is moreover typed at `bool` by its own annotations, so the
-    witness candidates it gives are typed (`AssumeSound`). Type checking is expected to supply
-    both: it annotates each operator at an instance of its signature and each variable at its
-    declared type. -/
+    condition of an `assume` is moreover typed at `bool` by its own annotations, a premise of
+    `AssumeSound`; `assumeSound_of` proves `AssumeSound` without using it. Type checking is
+    expected to supply both: it annotates each operator at an instance of its signature and each
+    variable at its declared type. -/
 @[expose] def CmdOps (F : Lambda.Factory CoreLParams) : Cmd Expression → Prop
   | .assert _ e _ | .cover _ e _ | .init _ _ (.det e) _ => Lambda.OpsConsistentR F e
   | .assume _ e _ => Lambda.OpsConsistentR F e ∧ Lambda.LExpr.HasTypeA [] e .bool
   | _ => True
 
 /-- Every value the facts record has operators consistent with `F`, and every witness
-    candidate they record for a function `f : ty → bool` has type `ty`. A candidate of another
-    type can make the body of an existential over `ty` fold to `true` though no value of `ty`
-    satisfies it: `∃ x : bool. ¬(x == true) ∧ ¬(x == false)` folds to `true` given the
-    candidate `3`, since `3 == true` and `3 == false` fold to `false`. -/
+    candidate they record for a function `f : ty → bool` has operators consistent with `F`, and
+    type `ty` when it is a value, the only candidates the witness rule tries. A candidate of
+    another type can make the body of an existential over `ty` fold to
+    `true` though no value of `ty` satisfies it: `∃ x : bool. ¬(x == true) ∧ ¬(x == false)`
+    folds to `true` given the candidate `3`, since `3 == true` and `3 == false` fold to `false`.
+    A candidate whose operators are annotated at types their signatures lack can do the same,
+    since folding reads an operator by its name and the denotation by its annotation
+    (`FoldAxioms.fold_mistyped`). Only values are asked to be typed, as a candidate read from
+    a definition is typed only as the store annotates it, and a value has no free variable. -/
 @[expose] def Facts.Ops (F : Lambda.Factory CoreLParams) (fs : Facts) : Prop :=
   (∀ x v, fs.vars.get? x = some (some v) → Lambda.OpsConsistentR F v) ∧
   (∀ x v, fs.defs.get? x = some v → Lambda.OpsConsistentR F v) ∧
   (∀ h b, fs.terms.get? h = some b → ∀ t v, (t, some v) ∈ b → Lambda.OpsConsistentR F v) ∧
   (∀ f ty vs, fs.hints.get? (f, .arrow ty .bool) = some vs → ∀ v ∈ vs,
-    Lambda.LExpr.HasTypeA [] v ty)
+    (Lambda.LExpr.isValue F v = true → Lambda.LExpr.HasTypeA [] v ty) ∧
+      Lambda.OpsConsistentR F v)
 
 /-- The empty facts have consistent operators and typed witness candidates. -/
 private theorem Facts.ops_empty (F : Lambda.Factory CoreLParams) : ({} : Facts).Ops F :=
@@ -366,20 +374,15 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     with `F` and that evaluates to `true`, `addAssumption` adds facts that hold where the
     facts before it hold, and whose values keep operators consistent with `F`. Among those, it
     claims that each witness candidate `v` recorded from `f(v)`, for `f : ty → bool`, has type
-    `ty` (`Facts.Ops`), which the assumption being typed at `bool` by its own annotations
-    gives. Without that premise it fails in the intended model: `Bool.Not(x) == true`, with `x`
-    annotated `int` and bound to the Boolean `false`, evaluates to `true`, since evaluation
-    reads a variable's sort from the store, and records the candidate `x`, which is not typed
-    at `bool`.
+    `ty` when `v` is a value (`Facts.Ops`). That follows from the facts holding: `f(v) == true`
+    holds in the store, so `f(v)` annotated as the store says is typed, and a value has no free
+    variable, so it is its own annotation. A candidate that is not a value need not be typed by
+    its own annotations, even when the assumption is: one read from a definition is typed only
+    as the store annotates it (the `defCandidate` example of
+    `StrataTest/Languages/Core/Examples/EqualitySimplification.lean`).
 
-    A static premise is enough because the two conclusions rest on different typings. That a
-    candidate is typed is syntactic, and follows from `e` being typed by its own annotations,
-    by inversion at the application that records it. That the facts hold is semantic, and
-    follows from `e` evaluating to `true`, which types its store-annotated form. The two
-    typings differ only at a variable whose sort in the store also types `e`, as in `x == x`,
-    and then both conclusions still hold, one from each typing.
-
-    TODO: prove it; no lemma about `addAssumption` exists yet. -/
+    `assumeSound_of` (in `EqualitySimplificationAssumeSound`) proves it for a factory that
+    holds Core's connectives under their names, in every model consistent with it. -/
 @[expose] def AssumeSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory) : Prop :=
   ∀ fs σ e, fs.Ops F → Lambda.OpsConsistentR F e → Lambda.LExpr.HasTypeA [] e .bool →
     fs.Holds Fs σ →
@@ -404,13 +407,8 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     `str.in_re("a", re.none)` denote the same Boolean, while they fold to `true` and
     `false`.
 
-    TODO: prove it. A proof needs the fuel-based reducer, the folding factory's concrete
-    evaluators and the node rules to keep the denotation of a well-typed expression under the
-    model of `Fs`, and to keep its free variables and their annotations, so that the store
-    still defines and annotates the result alike. It also needs the model of `Fs` to
-    interpret every function of `F` as `F` computes it, including the functions declared
-    after the procedure and the datatype functions, which a procedure's entry factory does not
-    constrain. -/
+    `foldSound_of` (in `EqualitySimplificationFoldSound`) proves it from conditions on `F`
+    and from the regular-expression rule keeping meaning in the model. -/
 @[expose] def FoldSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory)
     (fuel : Nat) : Prop :=
   ∀ fs e, fs.Ops F → Lambda.OpsConsistentR F e →
@@ -433,8 +431,7 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     `F`, `substAux` keeps the value the expression has, keeps the operators consistent, and
     leaves the cache right.
 
-    TODO: prove it; no lemma about `substAux` exists yet, and it rests on `FoldSound` for
-    the definitions it folds. -/
+    `substSound_of` (in `EqualitySimplificationSubstSound`) proves it from `FoldSound`. -/
 @[expose] def SubstSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory)
     (fuel : Nat) : Prop :=
   ∀ fs σ e (c : DefCache), fs.Ops F → CacheOps F c → Lambda.OpsConsistentR F e →

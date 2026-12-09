@@ -3183,7 +3183,7 @@ open Core.EqualitySimplification.GoalsDefinedTest in
 candidate `v` the facts record for `f`. A candidate of another type can satisfy a body that no
 value of `ty` does: `∃ x : bool. ¬(x == true) ∧ ¬(x == false)` is well typed and false, and
 folds to `true` given the integer candidate `3`, since `3 == true` and `3 == false` fold to
-`false`. So the facts the equality simplification theorems carry record candidates of the
+`false`. So the facts the equality simplification theorems carry record value candidates of the
 quantifier's type (`Facts.Ops`); with the candidate `true`, the existential is not folded. -/
 
 open Core.EqualitySimplification.GoalsDefinedTest in
@@ -3241,9 +3241,9 @@ open Core.EqualitySimplification.GoalsDefinedTest in
 
 /-! ## Recorded witness candidates are typed
 
-The facts the theorems carry record each witness candidate for `f : ty → bool` at type `ty`
-(`Facts.Ops`). Candidates come from assumptions and ground axioms `f(v)`, where `v` is often
-a term over the program's variables. A variable keeps the type annotation type checking
+The facts the theorems carry record each witness candidate for `f : ty → bool` that is a value
+at type `ty` (`Facts.Ops`). Candidates come from assumptions and ground axioms `f(v)`, where `v` is
+often a term over the program's variables. A variable keeps the type annotation type checking
 gives it, so `LExpr.typeCheck []` types such a candidate. This check learns every assumption
 and ground axiom of each program of this file that type checks, from no facts, and counts the
 candidates recorded and those of their key's type. -/
@@ -3308,9 +3308,8 @@ open Core.EqualitySimplification.GoalsDefinedTest in
 
 The theorems take as premise that the condition of each `assume`, and each ground axiom of
 the program equality simplification runs on, is typed at `bool` by its own annotations
-(`CmdOps`, `AxiomsTyped`), so that the witness candidates learned from them are typed.
-This counts them on every program of this file that type checks, as type checking leaves it
-and after axiom folding. -/
+(`CmdOps`, `AxiomsTyped`), a premise of `AssumeSound`. This counts them on every program of this
+file that type checks, as type checking leaves it and after axiom folding. -/
 
 /--
 info: typed: 90 of 90, after axiom folding: 90 of 90
@@ -3348,6 +3347,31 @@ open Core.EqualitySimplification.GoalsDefinedTest in
     Core.EqualitySimplification.defDepth mistypedAssume).hints.get? ("Bool.Not", arr boolTy boolTy)
     == some [.read Core.coreLoc ⟨"x", ()⟩ (some intTy)] &&
   Lambda.LExpr.typeCheck [] mistypedAssume == none
+
+open Core.EqualitySimplification.GoalsDefinedTest in
+/-- A candidate read from a definition is not typed by its own annotations, though the
+    assumption is: with the definition `x := f(y)`, `f` annotated `int → bool` and `y` annotated
+    `bool`, assuming `x` (annotated `bool`) records the candidate `y` for `f : int → bool`, which
+    `LExpr.typeCheck []` types at `bool`, not `int`. Where the store binds `y` to an integer and
+    `x` to the value of `f(y)`, the facts hold and the assumption is `true`, so a typing
+    condition on every candidate could not follow from the assumption; `Facts.Ops` asks it only
+    of value candidates. -/
+private def defCandidate : Option (List Core.Expression.Expr) :=
+  let y : Core.Expression.Expr := .read Core.coreLoc ⟨"y", ()⟩ (some boolTy)
+  let body : Core.Expression.Expr :=
+    .app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ (some (arr intTy boolTy))) y
+  let fs : Core.EqualitySimplification.Facts :=
+    { defs := ({} : Std.HashMap Core.CoreIdent Core.Expression.Expr).insert ⟨"x", ()⟩ body }
+  let fs := Core.EqualitySimplification.addAssumption Core.Factory fs
+    Core.EqualitySimplification.defDepth (.read Core.coreLoc ⟨"x", ()⟩ (some boolTy))
+  fs.hints.get? ("f", arr intTy boolTy)
+
+open Core.EqualitySimplification.GoalsDefinedTest in
+#guard defCandidate == some [.read Core.coreLoc ⟨"y", ()⟩ (some boolTy)] &&
+  Lambda.LExpr.typeCheck [] (.read Core.coreLoc ⟨"y", ()⟩ (some boolTy) : Core.Expression.Expr)
+    == some boolTy &&
+  Lambda.LExpr.typeCheck [] (.read Core.coreLoc ⟨"x", ()⟩ (some boolTy) : Core.Expression.Expr)
+    == some boolTy
 
 /-! ## Loop bodies
 
