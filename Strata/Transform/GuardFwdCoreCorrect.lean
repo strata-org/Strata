@@ -15,7 +15,7 @@ public import Strata.Transform.Passive.CoreTyped
 import all Strata.Transform.GuardFwd
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.DL.Lambda.LTy
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 
 /-! # Guard forwarding over-approximates (Core)
 

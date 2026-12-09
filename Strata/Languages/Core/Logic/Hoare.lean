@@ -25,7 +25,8 @@ judgement, `Triple`, conditioned on `Core.Logic.BlockInitEnvWF`.
 `of_forall_entryFactory`, `cmd`, `set`, `init`, `init_nondet`, `havoc`, `assume`,
 `assume_eval`, `assert`, `assert_eval`, `seq`, `nil`, `ghost`, `keep_var`, `keep_vars`,
 `keep_factory`,
-`exit_cons`, `block`, `skip`, `ite` and `while_rule`.
+`exit_cons`, `block`, `skip`, `ite` and `while_rule`, and `Triple.of_noCalls`: a triple for a
+list without calls holds whatever procedures calls resolve against.
 
 ## Why the rules are here and not in a `HoareProps` module
 
@@ -455,6 +456,22 @@ theorem while_rule (params : InitEnvWFParams)
       (fun _ hl => blockInitEnvWF_of_loop_body hl)
       (fun _ _ _ hl hr => initEnvWF_loop_iterateE π hl hr)
       hbody hcov hInv_proj)
+
+/-! ## Call-free lists -/
+
+/-- **A triple for a list without calls holds whatever procedures calls resolve against**: its
+    runs are runs over `EvalE` (`star_evalE`, `star_core`), which never look up `π`. -/
+theorem Triple.of_noCalls {π π' : String → Option Procedure}
+    {params : InitEnvWFParams} {Pre Post : Imperative.Env Expression → Prop}
+    {ss : List Statement} {F : Lambda.Factory CoreLParams} (hnc : Statements.noCalls ss = Bool.true)
+    (h : Triple π params Pre ss Post F) : Triple π' params Pre ss Post F := by
+  intro ρ hp hg
+  obtain ⟨hv, hpo⟩ := h ρ hp hg
+  refine ⟨fun cfg tr hr => hv cfg tr (star_core π
+    (star_evalE hr hnc)), fun ρ' tr ht hre => hpo ρ' tr ?_ hre⟩
+  rcases ht with ht | ⟨l, ht⟩
+  · exact .inl (star_core π (star_evalE ht hnc))
+  · exact .inr ⟨l, star_core π (star_evalE ht hnc)⟩
 
 end Hoare
 

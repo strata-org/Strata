@@ -25,7 +25,7 @@ negated goal comes back `unsat`, and a VC reads `unsat` as proved.
 So these tests run a real solver and check a verdict, as the symbol tests do. A test on
 the emitted text alone would not catch this: the point is that the solver is handed a
 *decidable* question about the string the program actually wrote. Spellings are pinned
-separately in `StrataTest.DL.SMT.StringLitTests`.
+separately in `StrataTest.Languages.SMT.StringLitTests`.
 
 Each obligation below is false, so anything other than `❌ fail` means a literal has been
 read as a different string. The `assume`d equations are the mechanism: they are consistent
@@ -457,7 +457,7 @@ Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify encodableCSEDefinitionsArePruned
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
   (mkDischarge := reportCSEDefinitionCount)
 
 /-! ### Similar-looking IO errors are not encoding results

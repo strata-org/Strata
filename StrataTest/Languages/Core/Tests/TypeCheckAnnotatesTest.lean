@@ -45,7 +45,7 @@ private def unannotated (p : Core.Program) : List String :=
       fun e => toString (Std.format e)
 
 -- The translator leaves `Update`, `Select` and `Sequence.length` without a type.
-#guard unannotated translated = ["m[k:=v]", "Sequence.length(s)", "m2[k] == v"]
+#guard unannotated translated = ["m[k := v]", "Sequence.length(s)", "m2[k] == v"]
 
 -- Type inference annotates every expression.
 #guard match Core.typeCheck .quiet translated with

@@ -13,6 +13,7 @@ public import Strata.Languages.Core.Factory
 public import Strata.Languages.Core.Options
 public import Strata.Languages.Core.Verifier
 public import Strata.Languages.Core.Typing.Spec.TypingSpec
+public import Strata.Languages.Core.Logic.ContractToHoareTriple
 import all Strata.Languages.Core.Factory
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.FactoryWF
@@ -23,9 +24,11 @@ public section
 /-! # Core-Level Specification
 
 The entry condition of a Core procedure: `ProcEnvWF`, the well-formed program
-state at its entry. The axioms and distincts visible to a procedure
-(`AxiomsBeforeProcedureDecl`), what it means for a procedure to be correct, and for
-Core's verifier to be correct, are in
+state at its entry. `PhasePreservesContractTripleWhen`: a pipeline phase carries the
+contract triple (`Core.Logic.Hoare.Procedure.contractTriple`) of a procedure of its output
+back to its input. The axioms and distincts visible to a procedure
+(`AxiomsBeforeProcedureDecl`) are in `Strata.Languages.Core.Logic.ContractToHoareTriple`.
+What it means for a procedure to be correct, and for Core's verifier to be correct, is in
 `Strata.Languages.Core.Analysis.ProcedureCorrectness`.
 The `EventLang` bundles themselves (`EventLang.core`, `EventLang.coreBlock`,
 `EventLang.coreCFG`) and their gates (`InitEnvWFParams`, `InitEnvWF`,
@@ -108,9 +111,11 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
     The run ends in a state `s'` with the same three properties, so that the results of
     consecutive phases compose, each phase starting from the factory the one before it left.
 
-    The statement keeps `C` and `ts` fixed, so it fits only phases that add local variables and
-    labels, such as loop elimination and the insertion of loop invariant checks; a phase that adds
-    a declaration, such as a generated function or datatype, needs a version with `C` extended.
+    The statement keeps `C` and `ts` fixed. It fits phases that add local variables and labels,
+    such as loop elimination and the insertion of loop invariant checks, and phases that add
+    declarations, which `ProgramWellTyped` types itself, extending the context declaration by
+    declaration, such as the opaque types of `GenOpaqueTypeParams`; a phase that adds functions
+    to the factory of the state needs a version with the functions of `C` extended.
     Unlike the `…From` statements (`PhaseOverapproximatesFrom`), whose condition is on the state
     and the program only, `Pre` also takes `C` and `ts`, which are not part of the state. -/
 @[expose] def PhasePreservesWellTypedWhen
@@ -130,5 +135,42 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
         s'.factory[nm]? = some f) ∧
       (∀ (nm : String) (f : Lambda.LFunc CoreLParams), s'.factory[nm]? = some f →
         C.functions[nm]? = some f)
+
+/-! ## Preservation of contract triples by a pipeline phase -/
+
+/-- **`phase` carries contract triples back from its output, under `Pre`**: every successful
+    run of `phase` on a program `p` well typed (`TypeSpec.ProgramWellTyped`) in the context `C`
+    and variable scopes `ts` that declare nothing, with `Pre C ts p f`, returns a program `p'` in
+    which the procedure named `f` meeting its contract (`Core.Logic.Hoare.Procedure.contractTriple`)
+    at `params'` gives the procedure named `f` in `p` meeting its own at `params`, at every
+    instance of its type parameters. The run starts from a state as in
+    `PhasePreservesWellTypedWhen`: its generator is well formed (`CoreGenState.WF`), its factory
+    holds every function of `Core.Factory`, and `C` holds every function of that factory and
+    registers `Core.KnownTypes`. The scopes declare nothing because a contract triple binds only
+    the formals of the procedure. The output's contract is read at `params'` and the input's at
+    `params`, so a phase can reserve in its input's entries a prefix its output uses. Loop
+    elimination and the insertion of loop invariant checks use none of the state and typing
+    premises. A phase that substitutes types, such as `genOpaqueTypeParamsPipelinePhase`, needs
+    the input to be well typed with empty scopes to read its contract through the substitution.
+    The factory premises are there for a phase that changes the factory of the state, such as
+    `monomorphizeFunctionsPipelinePhase`, which stores the monomorphized factory there
+    (`Core.Transform.setFactory`); they also let `PhasePreservesContractTripleWhen.comp` hand the
+    second phase a state like the first's. -/
+@[expose] def PhasePreservesContractTripleWhen
+    (Pre : Lambda.LContext CoreLParams → TypeSpec.TypeScopes → Program → String → Prop)
+    (params params' : InitEnvWFParams) (phase : PipelinePhase) : Prop :=
+  ∀ (C : Lambda.LContext CoreLParams) (ts : TypeSpec.TypeScopes) (p : Program)
+    (s : Transform.CoreTransformState) (p' : Program) (s' : Transform.CoreTransformState)
+    (f : String),
+    s.genState.WF →
+    (∀ (nm : String) (fn : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some fn →
+      s.factory[nm]? = some fn) →
+    (∀ (nm : String) (fn : Lambda.LFunc CoreLParams), s.factory[nm]? = some fn →
+      C.functions[nm]? = some fn) →
+    Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes →
+    TypeSpec.ProgramWellTyped C ts p → (∀ x, ts.find? x = none) →
+    Pre C ts p f → phase.Runs s p s' p' →
+    Core.Logic.Hoare.Procedure.contractTriple p' params' f →
+    Core.Logic.Hoare.Procedure.contractTriple p params f
 
 end Core.Specification

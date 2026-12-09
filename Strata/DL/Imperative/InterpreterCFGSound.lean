@@ -11,6 +11,7 @@ public import Strata.DL.Imperative.InterpreterSemanticsSpec
 import Strata.DL.Imperative.CFGSemanticsProps
 import all Strata.DL.Imperative.InterpreterCFG
 import Strata.DL.Imperative.InterpreterSoundGeneric
+public import Strata.DL.Imperative.StmtCFGCallSemantics
 
 /-! # Soundness of the monadic CFG interpreter against `StepCFGE`
 
@@ -39,7 +40,12 @@ Each command runs at the factory and store of the configuration's environment.
 
 This module's own content is the CFG control-flow induction, event-trace–aware.
 
-Key theorem: `runInterpCFG_soundE` (whole-run soundness). -/
+`stepInterpCFG_soundG` and `runInterpCFG_soundG` are the same theorems over a command relation
+that relates a global component `G` before and after a command, tracked through the monad state
+(`GlobObs`), with the CFG run over the state `Env P × G` (`StepCFGGE`). The theorems over
+`StepCFGE` are their instances at `G := Unit`, observed by `GlobObs.unit`.
+
+Key theorems: `runInterpCFG_soundE` and `runInterpCFG_soundG` (whole-run soundness). -/
 
 namespace Imperative
 
@@ -49,6 +55,148 @@ variable {P : PureExpr} {l CmdT : Type} [BEq l]
 variable [HasBool P] [HasBoolOps P] [HasFvars P]
     [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
 variable {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+
+variable {G : Type}
+
+
+omit [HasBoolOps P] [HasFvars P] in
+/-- **Per-step soundness of `stepInterpCFG`, tracking the global value.** As
+    `stepInterpCFG_soundE`, for a command relation `E` over the global value: a successful step
+    from a state that stands for `γ` is one step over `Env P × G` to a state that stands for its
+    end value. -/
+theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop)
+    (stepCmd : StepCmdStoreM P CmdT m) (Inv : CFGConfig l CmdT P → Prop) (F : P.Factory)
+    (hCmd : ∀ fuel g t c cs tr (ρ : IEnv P) σ' cfgr st st' γ,
+        RStore.Denoting F ρ.store.get → ρ.factory = InterpLang.rfactory F →
+        Inv (.inBlock g t (c :: cs) tr (ρ.abs F)) →
+        obs.run (stepCmd fuel ρ.factory ρ.store c) cfgr st = (.ok σ', st') →
+        gobs.Denotes F st γ →
+        ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st
+          ∧ E F (InterpLang.absStore F ρ.store.get) γ c (InterpLang.absStore F σ'.get) γ'
+            (revs.map (REvent.abs F))
+          ∧ RStore.Denoting F σ'.get ∧ gobs.Denotes F st' γ')
+    (hPres : ∀ a emitted b, StepCFGGE P E a emitted b → Inv a.1 → Inv b.1)
+    (hEvalBridge : BoundedEvalSoundAt P F) (fuel : Nat)
+    {start next : ICFGConfig l CmdT P} {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
+    (hnt : ∀ ρ, start ≠ .terminal ρ) (hden : start.Denoting F) (hInv : Inv (start.abs F))
+    (hγ : gobs.Denotes F st γ)
+    (hrun : obs.run (stepInterpCFG stepCmd fuel start) cfgr st = (.ok next, st')) :
+    (∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st
+      ∧ StepCFGGE P E (start.abs F, γ) (revs.map (REvent.abs F)) (next.abs F, γ') ∧
+      gobs.Denotes F st' γ')
+    ∧ next.Denoting F ∧ Inv (next.abs F) := by
+  obtain ⟨hds, hfac⟩ := hden
+  rcases start with ⟨g, t, ρ⟩ | ⟨g, t, _ | ⟨c, cs⟩, tr, ρ⟩ | ρ
+  · simp only [stepInterpCFG] at hrun
+    split at hrun <;> simp only [obs.run_pure, obs.run_throw, Prod.mk.injEq, reduceCtorEq,
+      false_and, Except.ok.injEq] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    have hs : StepCFGGE P E (ICFGConfig.abs F (.atBlock g t ρ), γ)
+        (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.inBlock g t _ _ ρ), γ) :=
+      StepCFGStateE.fetch (s := (_, γ)) ‹_›
+    exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+  · simp only [stepInterpCFG] at hrun
+    have hg := fun {c r : P.Expr}
+        (hb : InterpLang.boundedEval (P := P) fuel ρ.factory ρ.store.get c = some r) =>
+      BoundedEvalSoundAt.guard hEvalBridge hds (hfac ▸ hb)
+    cases tr with
+    | condGoto c tl el md =>
+      simp only at hrun
+      (repeat' (first
+        | split at hrun
+        | simp only [obs.run_pure, obs.run_throw, obs.run_bind, obs.branch_stuck, Prod.mk.injEq,
+            reduceCtorEq, false_and, Except.ok.injEq] at hrun))
+      all_goals obtain ⟨rfl, rfl⟩ := hrun
+      all_goals subst_vars
+      · have hs : StepCFGGE P E
+            (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ), γ)
+            (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g tl ρ), γ) :=
+          StepCFGStateE.goto_true (s := (_, γ)) ((hg ‹_›).1 ‹_›)
+        exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+      · have hs : StepCFGGE P E
+            (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ), γ)
+            (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ), γ) :=
+          StepCFGStateE.goto_false (s := (_, γ)) ((hg ‹_›).2 ‹_›)
+        exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+    | finish md =>
+      simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      have hs : StepCFGGE P E (ICFGConfig.abs F (.inBlock g t [] (.finish md) ρ), γ)
+          (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.terminal ρ), γ) :=
+        StepCFGStateE.finish (s := (_, γ))
+      exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+  · simp only [stepInterpCFG, obs.run_bind, obs.run_pure] at hrun
+    split at hrun <;> simp only [Prod.mk.injEq, Except.ok.injEq, reduceCtorEq, false_and] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    rename_i σ' _ hc
+    obtain ⟨revs, γ', htr, he, hd', hγ'⟩ := hCmd _ _ _ _ _ _ _ _ _ _ _ _ hds hfac hInv hc hγ
+    have hs : StepCFGGE P E (ICFGConfig.abs F (.inBlock g t (c :: cs) tr ρ), γ)
+        (revs.map (REvent.abs F))
+        (ICFGConfig.abs F (.inBlock g t cs tr { ρ with store := σ' }), γ') :=
+      StepCFGStateE.step_cmd (s := (_, γ)) (r := (_, γ')) he
+    exact ⟨⟨revs, γ', htr, hs, hγ'⟩, ⟨hd', hfac⟩, hPres _ _ _ hs hInv⟩
+  · exact absurd rfl (hnt _)
+
+omit [HasBoolOps P] [HasFvars P] in
+/-- **Soundness of the monadic CFG interpreter, tracking the global value.** As
+    `runInterpCFG_soundE`, for a command relation `E` over the global value: a successful run
+    from a state that stands for `γ` is a run over `Env P × G` from `γ` to a value the end state
+    stands for. -/
+theorem runInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (E : P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop)
+    (stepCmd : StepCmdStoreM P CmdT m) (Inv : CFGConfig l CmdT P → Prop) (F : P.Factory)
+    (hCmd : ∀ fuel g t c cs tr (ρ : IEnv P) σ' cfgr st st' γ,
+        RStore.Denoting F ρ.store.get → ρ.factory = InterpLang.rfactory F →
+        Inv (.inBlock g t (c :: cs) tr (ρ.abs F)) →
+        obs.run (stepCmd fuel ρ.factory ρ.store c) cfgr st = (.ok σ', st') →
+        gobs.Denotes F st γ →
+        ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st
+          ∧ E F (InterpLang.absStore F ρ.store.get) γ c (InterpLang.absStore F σ'.get) γ'
+            (revs.map (REvent.abs F))
+          ∧ RStore.Denoting F σ'.get ∧ gobs.Denotes F st' γ')
+    (hPres : ∀ a emitted b, StepCFGGE P E a emitted b → Inv a.1 → Inv b.1)
+    (hEvalBridge : BoundedEvalSoundAt P F) :
+    ∀ (fuel : Nat) (start final : ICFGConfig l CmdT P) (cfgr : obs.Cfg) (st st' : obs.St)
+      (γ : G),
+      start.Denoting F → Inv (start.abs F) → gobs.Denotes F st γ →
+      obs.run (runInterpCFG stepCmd fuel start) cfgr st = (.ok final, st') →
+      ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st
+        ∧ ReflTransTrace (StepCFGGE P E) (start.abs F, γ) (revs.map (REvent.abs F))
+          (final.abs F, γ')
+        ∧ final.Denoting F ∧ gobs.Denotes F st' γ' := by
+  intro fuel c _ _ s _ γ hd hi hγ h
+  unfold runInterpCFG at h
+  fun_induction runInterpCFG.go stepCmd fuel fuel c generalizing s γ <;>
+    simp only [InterpObs.run_pure, InterpObs.run_throw, InterpObs.run_bind, Prod.mk.injEq,
+      Except.ok.injEq, reduceCtorEq, false_and] at h
+  · obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[], γ, by simp, .refl _, hd, hγ⟩
+  rename_i hnt ih
+  split at h <;> rename_i hs
+  · obtain ⟨⟨revs, γ₁, htr, hstepE, hγ₁⟩, hd', hi'⟩ :=
+      stepInterpCFG_soundG obs gobs E stepCmd Inv F hCmd hPres hEvalBridge _
+        (fun ρ heq => hnt ρ heq) hd hi hγ hs
+    obtain ⟨revs2, γ₂, htr2, hrest, hdf, hγ₂⟩ := ih _ _ _ hd' hi' hγ₁ h
+    refine ⟨revs ++ revs2, γ₂, by simp [htr, htr2], ?_, hdf, hγ₂⟩
+    rw [List.map_append]
+    exact .step _ _ _ _ _ hstepE hrest
+  · simp at h
+
+
+omit [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] in
+/-- A CFG step over the state `CFGConfig × Unit` and the command relation `EvalCmd` at `Unit` is a
+    `StepCFGE` step. -/
+private theorem stepCFGE_ofUnitG {EvalCmd : EvalCmdParamE P CmdT (Event P)}
+    {a b : CFGConfig l CmdT P × Unit} {evs : List (Event P)}
+    (h : StepCFGGE P (fun f σ _ c σ' _ evs => EvalCmd f σ c σ' evs) a evs b) :
+    StepCFGE P EvalCmd a.1 evs b.1 := by
+  cases h with
+  | fetch h => exact .fetch h
+  | step_cmd h => exact .step_cmd h
+  | goto_true h => exact .goto_true h
+  | goto_false h => exact .goto_false h
+  | finish => exact .finish
 
 /-- **Per-step soundness of `stepInterpCFG`.**  One successful executable CFG step from a
     non-terminal config that satisfies a configuration invariant `Inv` is one transition of the
@@ -83,56 +231,15 @@ theorem stepInterpCFG_soundE [InterpLangBool P]
     (∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st
       ∧ StepCFGE P EvalCmd (start.abs F) (revs.map (REvent.abs F)) (next.abs F))
     ∧ next.Denoting F ∧ Inv (next.abs F) := by
-  have hstep : ∀ {a : ICFGConfig l CmdT P} {revs : List (IEvent P)} {b : ICFGConfig l CmdT P},
-      StepCFGE P EvalCmd (ICFGConfig.abs F a) (revs.map (REvent.abs F))
-      (ICFGConfig.abs F b) → Inv (a.abs F) → Inv (b.abs F) := fun h hi => hPres _ _ _ h hi
-  obtain ⟨hds, hfac⟩ := hden
-  rcases start with ⟨g, t, ρ⟩ | ⟨g, t, _ | ⟨c, cs⟩, tr, ρ⟩ | ρ
-  · simp only [stepInterpCFG] at hrun
-    split at hrun <;> simp only [obs.run_pure, obs.run_throw, Prod.mk.injEq, reduceCtorEq,
-      false_and, Except.ok.injEq] at hrun
-    obtain ⟨rfl, rfl⟩ := hrun
-    have hs : StepCFGE P EvalCmd (ICFGConfig.abs F (.atBlock g t ρ)) (([] : List (IEvent P)).map
-        (REvent.abs F)) (ICFGConfig.abs F (.inBlock g t _ _ ρ)) := (.fetch ‹_›)
-    exact ⟨⟨[], by simp, hs⟩, ⟨hds, hfac⟩, hstep hs hInv⟩
-  · simp only [stepInterpCFG] at hrun
-    have hg := fun {c r : P.Expr}
-        (hb : InterpLang.boundedEval (P := P) fuel ρ.factory ρ.store.get c = some r) =>
-      BoundedEvalSoundAt.guard hEvalBridge hds (hfac ▸ hb)
-    cases tr with
-    | condGoto c tl el md =>
-      simp only at hrun
-      (repeat' (first
-        | split at hrun
-        | simp only [obs.run_pure, obs.run_throw, obs.run_bind, obs.branch_stuck, Prod.mk.injEq,
-            reduceCtorEq, false_and, Except.ok.injEq] at hrun))
-      all_goals obtain ⟨rfl, rfl⟩ := hrun
-      all_goals subst_vars
-      · have hs : StepCFGE P EvalCmd (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ))
-            (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g tl ρ)) :=
-          (.goto_true ((hg ‹_›).1 ‹_›))
-        exact ⟨⟨[], by simp, hs⟩, ⟨hds, hfac⟩, hstep hs hInv⟩
-      · have hs : StepCFGE P EvalCmd (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ))
-            (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ)) :=
-          (.goto_false ((hg ‹_›).2 ‹_›))
-        exact ⟨⟨[], by simp, hs⟩, ⟨hds, hfac⟩, hstep hs hInv⟩
-    | finish md =>
-      simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
-      obtain ⟨rfl, rfl⟩ := hrun
-      have hs : StepCFGE P EvalCmd (ICFGConfig.abs F (.inBlock g t [] (.finish md) ρ))
-          (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.terminal ρ)) :=
-        .finish
-      exact ⟨⟨[], by simp, hs⟩, ⟨hds, hfac⟩, hstep hs hInv⟩
-  · simp only [stepInterpCFG, obs.run_bind, obs.run_pure] at hrun
-    split at hrun <;> simp only [Prod.mk.injEq, Except.ok.injEq, reduceCtorEq, false_and] at hrun
-    obtain ⟨rfl, rfl⟩ := hrun
-    rename_i σ' _ hc
-    obtain ⟨revs, htr, he, hd'⟩ := hCmd _ _ _ _ _ _ _ _ _ _ _ hds hfac hInv hc
-    have hs : StepCFGE P EvalCmd (ICFGConfig.abs F (.inBlock g t (c :: cs) tr ρ))
-        (revs.map (REvent.abs F)) (ICFGConfig.abs F (.inBlock g t cs tr { ρ with store := σ' })) :=
-      .step_cmd he
-    exact ⟨⟨revs, htr, hs⟩, ⟨hd', hfac⟩, hstep hs hInv⟩
-  · exact absurd rfl (hnt _)
+  obtain ⟨⟨revs, γ', htr, hs, -⟩, hd, hi⟩ := stepInterpCFG_soundG obs (GlobObs.unit obs)
+    (fun f σ _ c σ' _ evs => EvalCmd f σ c σ' evs) stepCmd Inv F
+    (fun fuel g t c cs tr ρ σ' cfgr st st' _ hd hrf hi hc _ =>
+      let ⟨revs, htr, he, hd'⟩ := hCmd fuel g t c cs tr ρ σ' cfgr st st' hd hrf hi hc
+      ⟨revs, (), htr, he, hd', trivial⟩)
+    (fun a e b hs hi => hPres a.1 e b.1 (stepCFGE_ofUnitG (EvalCmd := EvalCmd) hs) hi)
+    hEvalBridge fuel hnt hden hInv
+    (γ := ()) trivial hrun
+  exact ⟨⟨revs, htr, stepCFGE_ofUnitG hs⟩, hd, hi⟩
 
 /-- **Soundness of the monadic CFG interpreter against `StepCFGE`.**  A successful
     observation of `runInterpCFG` from a config `start` whose `CFGConfig` (`ICFGConfig.abs`)
@@ -166,23 +273,16 @@ theorem runInterpCFG_soundE [InterpLangBool P]
       ∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st
         ∧ StepCFGStarE P EvalCmd (start.abs F) (revs.map (REvent.abs F)) (final.abs F)
         ∧ final.Denoting F := by
-  intro fuel c _ _ s _ hd hi h
-  unfold runInterpCFG at h
-  fun_induction runInterpCFG.go stepCmd fuel fuel c generalizing s <;>
-    simp only [InterpObs.run_pure, InterpObs.run_throw, InterpObs.run_bind, Prod.mk.injEq,
-      Except.ok.injEq, reduceCtorEq, false_and] at h
-  · obtain ⟨rfl, rfl⟩ := h
-    exact ⟨[], by simp, .refl _, hd⟩
-  rename_i hnt ih
-  split at h <;> rename_i hs
-  · obtain ⟨⟨revs, htr, hstepE⟩, hd', hi'⟩ :=
-      stepInterpCFG_soundE obs EvalCmd stepCmd Inv F hCmd hPres hEvalBridge _
-        (fun ρ heq => hnt ρ heq) hd hi hs
-    obtain ⟨revs2, htr2, hrest, hdf⟩ := ih _ _ hd' hi' h
-    refine ⟨revs ++ revs2, by simp [htr, htr2], ?_, hdf⟩
-    rw [List.map_append]
-    exact .step _ _ _ _ _ hstepE hrest
-  · simp at h
+  intro fuel start final cfgr st st' hd hi h
+  obtain ⟨revs, γ', htr, R, hdf, -⟩ := runInterpCFG_soundG obs (GlobObs.unit obs)
+    (fun f σ _ c σ' _ evs => EvalCmd f σ c σ' evs) stepCmd Inv F
+    (fun fuel g t c cs tr ρ σ' cfgr st st' _ hd hrf hi hc _ =>
+      let ⟨revs, htr, he, hd'⟩ := hCmd fuel g t c cs tr ρ σ' cfgr st st' hd hrf hi hc
+      ⟨revs, (), htr, he, hd', trivial⟩)
+    (fun a e b hs hi => hPres a.1 e b.1 (stepCFGE_ofUnitG (EvalCmd := EvalCmd) hs) hi)
+    hEvalBridge fuel start final cfgr
+    st st' () hd hi trivial h
+  exact ⟨revs, htr, Calls.reflTransTrace_map Prod.fst (fun _ _ _ hs => stepCFGE_ofUnitG hs) R, hdf⟩
 
 end -- public section
 

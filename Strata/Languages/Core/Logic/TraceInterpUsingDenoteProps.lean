@@ -10,7 +10,7 @@ public import Strata.DL.Imperative.BigStep.Sem
 public import Strata.DL.Imperative.Logic.TraceRelations
 import Strata.DL.Imperative.Logic.TraceRelationsProps
 import Strata.DL.Imperative.Logic.TraceInterpProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 
 /-! # Properties of the denotation-based condition interpretation
 

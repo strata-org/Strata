@@ -415,3 +415,65 @@ procedure fromRawSubclass(m: Mixed)
 //               ^^^^^^^ error: expected 'bool', got 'int'
 };
 #end
+
+/-! ## A gradual expected type settles nothing
+
+A raw `Box` is consistent with every `Box`, so an expected `Cell<Box>` does not let an instance
+call take a `Box<bool>` into a `Holder<Box<int>>`, through an alias, in a map, or as the `Unknown`
+of a raw holder's field. It takes a `Box<int>`. -/
+
+#eval testLaurelResolution <|
+#strata
+program Laurel;
+composite Box<T> { var v: T }
+composite Cell<X> { var v: X }
+composite Pair<A, B> { var a: A var b: B }
+composite Wrap<T> { var f: Cell<Box<T>> }
+type W = Pair<int, Box>
+composite Holder<T> {
+  procedure put(self: Holder<T>, x: T) returns (r: Cell<T>) opaque { r := new Cell<T> };
+  procedure mk(self: Holder<T>, x: T) returns (r: TotalMap int T) opaque { r := r };
+}
+procedure main() opaque modifies * {
+  var h: Holder<Box<int>> := new Holder<Box<int>>; var bi: Box<int> := new Box<int>;
+  var c: Cell<Box> := h#put(bi);
+  var bb: Box<bool> := new Box<bool>; var d: Cell<Box> := h#put(bb)
+//                                                              ^^ error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'put'
+};
+procedure inAlias(h: Holder<Pair<int, Box<int>>>, pb: Pair<int, Box<bool>>) opaque {
+  var e: Cell<W> := h#put(pb)
+//                        ^^ error: cannot pass 'Pair<int, Box<bool>>' as the 'Pair<int, Box<int>>' parameter of 'put'
+};
+procedure inRawField(h: Holder<Box<int>>, bb: Box<bool>) opaque modifies * {
+  var w: Wrap := new Wrap<int>; w#f := h#put(bb)
+//                                           ^^ error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'put'
+};
+procedure inMap(h: Holder<Box<int>>, bb: Box<bool>) opaque {
+  var m: TotalMap int Box := h#mk(bb)
+//                                ^^ error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'mk'
+};
+#end
+
+/-! ## Too many arguments are reported as such where the expected type settles the receiver -/
+
+#eval testLaurelResolution <|
+#strata
+program Laurel;
+composite Obj { var k: int }
+composite Dog extends Obj { var bark: int }
+composite Cell<X> { var v: X }
+composite Sub extends Obj { procedure m<V>(self: V, x: V) returns (r: Cell<V>) opaque { r := new Cell<V> }; }
+procedure main(s: Sub, d: Dog) opaque { var c: Cell<Obj> := s#m(d, d) };
+//                                                          ^^^^^^^^^ error: call to 'm' expects 1 argument(s) but 2 were provided
+#end
+
+/-! ## A receiver that is not of the method's `self` type is a type error. -/
+
+#eval testLaurelResolution <|
+#strata
+program Laurel;
+composite Other { var k: int }
+composite Sub { procedure m(self: Other, x: int) returns (r: int) opaque { r := 1 }; }
+procedure main() opaque { var s: Sub := new Sub; var r: int := s#m(1) };
+//                                                             ^ error: cannot pass 'Sub' as the 'Other' receiver of 'm'
+#end

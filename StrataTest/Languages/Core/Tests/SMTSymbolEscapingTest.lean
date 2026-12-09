@@ -38,7 +38,7 @@ counterexample visible.
 
 If one of these diffs after a solver upgrade, the question to ask is whether the
 *keys* still read as the source spells them. That is our part, and it is pinned
-independently of any solver by `ofSolverSymbol` in `StrataTest/DL/SMT/SymbolTests`.
+independently of any solver by `ofSolverSymbol` in `StrataTest/Languages/SMT/SymbolTests`.
 -/
 
 namespace Strata

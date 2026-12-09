@@ -386,11 +386,13 @@ procedure q(n : int, out i : int) {
 #end
 
 /-- The obligation blocks `verifyProgram` reports for `pgm` with models shown, and each line's
-    SARIF property bag. -/
+    SARIF property bag, in a run that writes SARIF under `--cel-mode advisory`, so that the bag
+    reports the lift. -/
 private def withModels (pgm : StrataDDM.Program) : IO String := do
   let (p, _) := Strata.Core.getProgram pgm
   let rs ← EIO.toIO (fun e => IO.Error.userError e)
-    (Strata.Core.verifyProgram p { Core.VerifyOptions.default with verbose := .models })
+    (Strata.Core.verifyProgram p { Core.VerifyOptions.default with
+      verbose := .models, celMode := .advisory, outputSarif := true })
   return "\n\n".intercalate (rs.toList.map fun r =>
     s!"{Std.format r}\nSARIF properties: \
       {(Lean.toJson (Core.Sarif.vcResultToSarifResult .deductive {} r).properties).compress}")

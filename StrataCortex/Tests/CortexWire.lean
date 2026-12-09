@@ -164,12 +164,12 @@ info: Core type checking succeeded.
 #guard_msgs in
 #eval typeCheck helperProgram
 
-/-- Reads an element outside an array, at `r`. -/
-meta def readsOutOfRange (r : FileRange) : List Cmd :=
-  [.init "a" (.array .int) none r, .newArray "a" .int (.int 1) r,
-   .init "t" .int none r, .readElem "t" (.var "a") (.int 5) .int r]
+/-- Reads the length of an object that is not an array, at `r`. -/
+meta def readsLengthOfObject (r : FileRange) : List Cmd :=
+  [.init "o" (.named "Exn") none r, .new "o" "Exn" r,
+   .init "t" .int none r, .arrayLength "t" (.var "o") r]
 
-/-- An interpreter error is also reported where it happened: at the command or transfer that raised it (`outOfRange`),
+/-- An interpreter error is also reported where it happened: at the command or transfer that raised it (`notArray`),
 in a callee too (`viaCallee`), or, when that command has no source location, at the first located call
 on the way out (`viaForwarder`). A failed check (`unlocated`) or an uncaught exception (`throwsNowhere`) without a
 source location is never dropped, which would end the run with no diagnostic, as a pass: it ends the entry as an
@@ -178,25 +178,25 @@ meta def errorsProgram : Wire.Program :=
   { composites := [{ name := "Exn", extending := [], fields := [] }],
     constrained := [],
     procedures := [
-      proc "outOfRange" (at_ 70) (readsOutOfRange (at_ 73)),
-      proc "outOfRangeAt" (at_ 76) (entry := false) (readsOutOfRange (at_ 77)),
-      proc "viaCallee" (at_ 78) [.call [] "outOfRangeAt" [] (at_ 79)],
+      proc "notArray" (at_ 70) (readsLengthOfObject (at_ 73)),
+      proc "notArrayAt" (at_ 76) (entry := false) (readsLengthOfObject (at_ 77)),
+      proc "viaCallee" (at_ 78) [.call [] "notArrayAt" [] (at_ 79)],
       proc "unlocated" (at_ 75)
         [.assert "u1" (.eq (.int 1) (.int 2)) none noLoc, .assert "u2" (.eq (.int 1) (.int 2)) none noLoc],
       proc "throwsNowhere" (at_ 88)
         [.init "e" (.named "Exn") none (at_ 89), .new "e" "Exn" (at_ 89), .throw (.var "e") none noLoc],
-      proc "fwd" noLoc (entry := false) (readsOutOfRange noLoc),
+      proc "fwd" noLoc (entry := false) (readsLengthOfObject noLoc),
       proc "viaForwarder" (at_ 91) [.call [] "fwd" [] (at_ 92)]] }
 
 /--
-info: 73: the interpreter fails here: an expression did not evaluate
-77: the interpreter fails here: an expression did not evaluate
-92: the interpreter fails here: an expression did not evaluate
-error: 'outOfRange': an expression did not evaluate
-error: 'viaCallee': an expression did not evaluate
+info: 73: the interpreter fails here: the object is not an array
+77: the interpreter fails here: the object is not an array
+92: the interpreter fails here: the object is not an array
+error: 'notArray': the object is not an array
+error: 'viaCallee': the object is not an array
 error: 'unlocated': assertion does not hold, at a check with no source location
 error: 'throwsNowhere': uncaught exception is not thrown does not hold, at a check with no source location
-error: 'viaForwarder': an expression did not evaluate
+error: 'viaForwarder': the object is not an array
 -/
 #guard_msgs in
 #eval interpret errorsProgram
@@ -1270,9 +1270,8 @@ meta def interpretSameAt (t : Lambda.LMonoTy) (calls : Bool := true) : IO Unit :
     let (_, tr) := Interp.runPreparedTraced q 5000 "main"
     IO.println s!"failures {(Interp.failures tr).length}, unevaluated {Interp.unevaluated tr}"
 
--- The executable heap of the interpreter passes a reference as an `int` address, so the
--- interpreter refuses a function over a reference type that a run evaluates, as the route to
--- Core does not.
+-- The interpreter refuses a function over a reference type that a run evaluates, as the route
+-- to Core does not.
 /--
 info: type error: function same: the interpreter does not run a function over the reference type $AnyComposite
 -/
@@ -1687,5 +1686,58 @@ info: invalid Cortex program: the string literal "a𰀀" has a code point at or 
 -/
 #guard_msgs in
 #eval typeCheck (stringLiteral ("a" ++ String.singleton (Char.ofNat 0x30000)))
+
+/-- A procedure `noop` of `Box` with the body `body` (`none` for no body) and the clause `m`, and
+an entry that allocates `x`, calls `noop x`, allocates `y` and asserts that `x` is not `y`. -/
+meta def allocAcrossCall (m : Option (List String)) (body : Option (List Cmd)) : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [],
+    procedures := [
+      modProc "noop" [{ name := "b", ty := .named "Box" }] m body 111,
+      { modProc "main" [] none (some [.init "x" (.named "Box") none (at_ 113),
+          .new "x" "Box" (at_ 114), .call [] "noop" [.var "x"] (at_ 115),
+          .init "y" (.named "Box") none (at_ 116), .new "y" "Box" (at_ 117),
+          .assert "distinct" (.op "Bool.Not" [.eq (.var "x") (.var "y")]) none (at_ 118)]) 112
+        with entry := true }] }
+
+/-- The outcome of each obligation of the Core program of `p` on the default route, verified
+by symbolic execution, with the body of `noop` opaque when `isOpaque` holds, each printed after
+the case `case`. -/
+meta def verifyNoop (case : String) (p : Wire.Program) (isOpaque : Bool) : IO Unit := do
+  let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
+  let m := { m with procedures := m.procedures.map fun pr =>
+    if pr.name == "noop" then { pr with body := pr.body.map fun b => { b with isOpaque } }
+    else pr }
+  let core ← IO.ofExcept ((toCoreProgram m).mapError (s!"Cortex lowering failed: {·}"))
+  let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+  let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
+  for r in rs do IO.println s!"{case}: {r.obligation.label}: {r.formatOutcome}"
+
+-- A call of an abstract `noop` (opaque, or without a body) havocs the heap and keeps what was
+-- allocated before it, as does a call of a transparent one, so `y` is fresh after the call.
+/--
+info: opaque, no modifies clause: distinct: ✅ pass
+transparent, no modifies clause: distinct: ✅ pass
+bodiless, no modifies clause: distinct: ✅ pass
+opaque, empty modifies clause: distinct: ✅ pass
+transparent, empty modifies clause: distinct: ✅ pass
+bodiless, empty modifies clause: distinct: ✅ pass
+-/
+#guard_msgs in
+#eval do
+  for (m, ms) in [(none, "no modifies clause"), (some [], "empty modifies clause")] do
+    verifyNoop s!"opaque, {ms}" (allocAcrossCall m (some [])) true
+    verifyNoop s!"transparent, {ms}" (allocAcrossCall m (some [])) false
+    verifyNoop s!"bodiless, {ms}" (allocAcrossCall m none) false
+
+-- The route over the heap API turns on cvc5's finite model finding for an executable named
+-- `cvc5`, under a path too, and not for z3.
+/-- The solver options `heapApiVerifyOptions` gives with the solver `s`. -/
+meta def heapApiSolverOptions (s : String) : Array (String × String) :=
+  (heapApiVerifyOptions { Core.VerifyOptions.quiet with solver := s }).solverOptions
+
+#guard heapApiSolverOptions "cvc5" == #[("finite-model-find", "true")]
+#guard heapApiSolverOptions "/some/path/cvc5" == #[("finite-model-find", "true")]
+#guard heapApiSolverOptions "z3" == #[]
 
 end Cortex.WireTest

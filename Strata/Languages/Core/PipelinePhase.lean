@@ -483,23 +483,17 @@ def RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output :
     hp]
   all_goals rfl
 
-/-- **One step of the reverse composition**, consuming one phase's carrier: the state is the
-    outcome lifted so far, the target id at that level, and the name of the obligation's
-    procedure.  `composeRuntimeBackLinks` is the fold of this step over the carriers in lift
-    order, and `composeRuntimeBackLinksLogged` is the same fold keeping a record per carrier.
-
-    An outcome that is already empty stays empty and the carrier is not consulted; a carrier
-    with no back-link empties it.  A `linked` carrier's link is built at its upstream target
-    `upstreamTarget tgt procName` and lifts at its input unit `sourceUnit tgt procName`, and
-    the procedure name is passed up unchanged unless that unit is empty, in which case the
-    name identifies no procedure above and is dropped.  A `linkedRenaming` carrier passes up
-    the name its `rename` gives. -/
-@[expose] def runtimeComposeStep (π : String → Option Procedure)
-    (st : BackLinkOutcome Expression Command × Target × Option String)
-    (runtimeLink : RuntimeBackLink) :
-    BackLinkOutcome Expression Command × Target × Option String :=
-  match st with
-  | (outcome, tgt, procName) =>
+/-- One step of `composeRuntimeBackLinks`: the lift of the outcome, target and procedure name
+    `acc` through the carrier `runtimeLink`. An empty outcome stays empty and the carrier is not
+    consulted; a carrier with no back-link empties the outcome. A `linked` carrier's link is built
+    at its upstream target `upstreamTarget tgt procName` and lifts at its input unit
+    `sourceUnit tgt procName`, and the procedure name is passed up unchanged unless that unit is
+    empty, in which case the name identifies no procedure above and is dropped. A
+    `linkedRenaming` carrier passes up the name its `rename` gives. -/
+@[expose] def composeRuntimeBackLinks.step (π : String → Option Procedure) :
+    BackLinkOutcome Expression Command × Target × Option String → RuntimeBackLink →
+      BackLinkOutcome Expression Command × Target × Option String :=
+  fun (outcome, tgt, procName) runtimeLink =>
     match outcome with
     | ⟨[], none⟩ => (.empty, tgt, procName)
     | _ =>
@@ -516,87 +510,15 @@ def RuntimeBackLink.withProgramsIndexed (link : RuntimeBackLink) (input output :
           rename tgt procName)
 
 /-- Lift the outcome `initial`, produced at the last phase's output, back through the phases'
-    carriers `links` (given in execution order): the fold of `runtimeComposeStep` over them in
-    reverse, which instantiates each deferred builder at the concrete `target`/`π` of the
+    carriers `links` (given in execution order): a fold of `composeRuntimeBackLinks.step` over
+    them in reverse, which instantiates each deferred builder at the concrete `target`/`π` of the
     failed obligation, threads the target id and the obligation's procedure name up the
-    pipeline, and lifts each link at its own input unit, as `composeBackLinks` does.  See
-    `runtimeComposeStep` for what one carrier does, the empty-outcome and unavailable-phase
-    cases included. -/
+    pipeline, and lifts each link at its own input unit, as `composeBackLinks` does. -/
 @[expose] def composeRuntimeBackLinks (target : Target) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
     (procName : Option String := none) :
     BackLinkOutcome Expression Command :=
-  (links.reverse.foldl (runtimeComposeStep π) (initial, target, procName)).1
-
-/-! ### Per-phase record of what the lift did
-
-`composeRuntimeBackLinks` returns the lifted outcome alone, so a reader cannot tell which
-carrier emptied the chain or which one produced the claim.  `composeRuntimeBackLinksLogged`
-runs the same fold and keeps one `BackLinkPhaseLog` per carrier that lifted.  Its outcome is
-`composeRuntimeBackLinks`'s (`composeRuntimeBackLinksLogged_outcome`), so every soundness
-result stated about that function covers this one's outcome; the log is diagnostic only and
-verification reads none of it. -/
-
-/-- **What the lift did at one carrier.**  The carrier's phase name is recovered from
-    `index` by indexing the caller's own phase list, which the composition does not carry. -/
-structure BackLinkPhaseLog where
-  /-- The carrier's position in lift order: `0` is the carrier of the pipeline's last phase,
-      the first one the lift runs. -/
-  index : Nat
-  /-- The phase of a carrier with no back-link (`RuntimeBackLink.unavailable`), the one case in
-      which the carrier itself holds a name. -/
-  unavailable : Option String
-  /-- Unconfirmed slices of the outcome this carrier received. -/
-  inSlices : Nat
-  /-- Fuel of the claim this carrier received; `none` when it received no claim. -/
-  inClaimFuel : Option Nat
-  /-- Unconfirmed slices of the outcome this carrier produced. -/
-  outSlices : Nat
-  /-- Fuel of the claim this carrier produced; `none` when it produced no claim. -/
-  outClaimFuel : Option Nat
-  /-- The name of the back-link the carrier built (`BackLink.name`), which a link sets to say
-      how it lifted, e.g. that its seed could not apply; `none` for a carrier with no
-      back-link. -/
-  linkName : Option String := none
-  deriving Repr, Inhabited
-
-/-- One logged composition step: the state advances by `runtimeComposeStep`, and a record is
-    kept unless the outcome was already empty, in which case this carrier does nothing.  The
-    records accumulate most recent first, and the index counts the carriers consumed.  The
-    record's link name is that of the back-link the step builds, at the same target and
-    procedure name. -/
-@[expose] def runtimeComposeStepLogged (π : String → Option Procedure)
-    (acc : (BackLinkOutcome Expression Command × Target × Option String) ×
-      Nat × List BackLinkPhaseLog)
-    (runtimeLink : RuntimeBackLink) :
-    (BackLinkOutcome Expression Command × Target × Option String) ×
-      Nat × List BackLinkPhaseLog :=
-  let st' := runtimeComposeStep π acc.1 runtimeLink
-  (st', acc.2.1 + 1,
-    match acc.1.1 with
-    | ⟨[], none⟩ => acc.2.2
-    | incoming =>
-      { index := acc.2.1
-        unavailable := match runtimeLink with | .unavailable p => some p | _ => none
-        inSlices := incoming.slices.length
-        inClaimFuel := incoming.claim.map (·.2)
-        outSlices := st'.1.slices.length
-        outClaimFuel := st'.1.claim.map (·.2)
-        linkName := match runtimeLink with
-          | .linked build _ upstreamTarget | .linkedRenaming build _ upstreamTarget _ =>
-            some (build (upstreamTarget acc.1.2.1 acc.1.2.2) acc.1.2.2 π).name
-          | .unavailable _ => none } :: acc.2.2)
-
-/-- `composeRuntimeBackLinks` with one `BackLinkPhaseLog` per carrier that lifted, in lift
-    order: the records stop at the carrier that produced the empty outcome, since every
-    carrier above it does nothing. -/
-@[expose] def composeRuntimeBackLinksLogged (target : Target) (π : String → Option Procedure)
-    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
-    (procName : Option String := none) :
-    BackLinkOutcome Expression Command × List BackLinkPhaseLog :=
-  let r := links.reverse.foldl (runtimeComposeStepLogged π)
-    ((initial, target, procName), 0, [])
-  (r.1.1, r.2.2.reverse)
+  (links.reverse.foldl (composeRuntimeBackLinks.step π) (initial, target, procName)).1
 
 /-- A verification pipeline phase: a program transformation, its model
     validation, and its phase contract (empty by default).
@@ -863,6 +785,26 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
   Strata.Pipeline.missingFacts p.requires σ
 
 
+/-- What a run of pipeline phases records for checking a lemma counterexample against the lemma
+    as first declared (`runTransformsRecording`): the input of the first phase named `phase`
+    once the run reaches it (`declInput`), and, before that phase, each phase output that
+    declares a lemma of a name no earlier output declares (`declaring`, in run order; `names`
+    holds the names those outputs declare). -/
+structure LemmaRecord where
+  phase : String
+  names : Std.HashSet String := {}
+  declaring : Array Program := #[]
+  declInput : Option Program := none
+
+/-- The record after a phase produced `next`: `next` is added to `declaring` when it declares a
+    lemma of a name not in `names`, until the run reaches the phase named `phase`. -/
+def LemmaRecord.afterPhase (r : LemmaRecord) (next : Program) : LemmaRecord :=
+  if r.declInput.isSome then r else
+  let names := next.decls.foldl (init := r.names) fun m d => match d with
+    | .lemma l _ => m.insert l.name
+    | _ => m
+  if names.size == r.names.size then r else { r with names, declaring := r.declaring.push next }
+
 /-- Run a chain of pipeline phases on a Core program. All phases share a
     single `CoreTransformState`, so fresh variable counters accumulate across
     phases and cached analyses (e.g., call graphs) can be reused. Returns the
@@ -879,12 +821,19 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
       that continues an earlier one continues its numbering). Creates the
       parent directory if needed.
 
-    Also returns the input of each phase that validates models against its input
-    (`AbstractedPhase.getValidationOn`), by position in `phases`, unless an earlier
-    phase changed the program and may leave abstractions unmarked
-    (`AbstractedPhase.leavesUnmarkedAbstractions`), and the assertions the phases remove
-    (`AbstractedPhase.dropped` of each phase, on its own input and output), in phase order, so a
-    removed assertion can be reported.
+    With `recordInputs := true` (the default), also returns the input of each phase that
+    validates models against its input (`AbstractedPhase.getValidationOn`), by position in
+    `phases`, unless an earlier phase changed the program and may leave abstractions unmarked
+    (`AbstractedPhase.leavesUnmarkedAbstractions`). A recorded input stays alive until the run
+    returns, so its phase cannot update it in place; with `recordInputs := false` the run records
+    none and returns the empty list.
+
+    Also returns the assertions the phases remove (`AbstractedPhase.dropped` of each phase, on
+    its own input and output), in phase order, so a removed assertion can be reported.
+
+    With `lemmaRecord := some r`, also returns the `LemmaRecord` `r` continued through the run
+    (`LemmaRecord.afterPhase`), so a run that continues an earlier one continues its record;
+    `none` otherwise.
 
     `recordLinks` says whether the run builds the counterexample back-link carrier of each
     executed phase (`PipelinePhase.buildBackLink`). A carrier keeps its phase's input and output
@@ -904,9 +853,9 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
     (initState : Transform.CoreTransformState := .emp)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none) (firstStep : Nat := 0)
-    : EIO Transform.Err
-        (Program × Transform.CoreTransformState × List RuntimeBackLink × List (Nat × Program) ×
-          List (Imperative.AssertId Expression)) := do
+    (lemmaRecord : Option LemmaRecord := none) (recordInputs : Bool := true)
+    : EIO Transform.Err (Program × Transform.CoreTransformState × List RuntimeBackLink ×
+        List (Nat × Program) × List (Imperative.AssertId Expression) × Option LemmaRecord) := do
   -- The input's recorded prefixes may be stale: the caller may have changed the program since
   -- they were computed. So the first phase does not trust them.
   let initState := { initState with currentProgram := .some p, identPrefixesTrusted := false }
@@ -921,11 +870,15 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
   let mut inputs : Array (Nat × Program) := #[]
   let mut unmarked := false
   let mut droppedRev : List (Imperative.AssertId Expression) := []
+  let mut lemmas : Option LemmaRecord := lemmaRecord
   have : Inhabited (Except Transform.Err (Bool × Program) × Transform.CoreTransformState) :=
     ⟨(.error default, Transform.CoreTransformState.emp)⟩
   for (pp, i) in phases.zipIdx do
-    if pp.phase.getValidationOn.isSome && !unmarked then
+    if recordInputs && pp.phase.getValidationOn.isSome && !unmarked then
       inputs := inputs.push (i, current)
+    lemmas := lemmas.map fun r =>
+      if r.declInput.isNone && pp.phase.name == r.phase then { r with declInput := current }
+      else r
     let runPhase : Unit → Except Transform.Err (Bool × Program) × Transform.CoreTransformState :=
       fun () => Transform.runWith current pp.transform state
     let (result, newState) ← match pipelineCtx with
@@ -934,6 +887,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
     match result with
     | .ok (changed, next) =>
       unmarked := unmarked || (changed && pp.phase.leavesUnmarkedAbstractions)
+      lemmas := lemmas.map (·.afterPhase next)
       if recordLinks then
         links := links ++ [(pp.buildBackLink current next).withPrograms current next]
       droppedRev := (pp.phase.dropped current next).reverse ++ droppedRev
@@ -950,7 +904,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
         IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
           (IO.FS.writeFile path (toString current ++ "\n"))
     | .error e => throw e
-  pure (current, state, links, inputs.toList, droppedRev.reverse)
+  pure (current, state, links, inputs.toList, droppedRev.reverse, lemmas)
 
 /-- `runTransformsRecording` with the counterexample back-link carrier of every executed phase
     recorded, one per phase in order, without the recorded inputs and the removed
@@ -961,15 +915,16 @@ def runTransformsWithBackLinks (p : Program) (phases : List PipelinePhase)
     (keepAllFilesPrefix : Option String := none)
     : EIO Transform.Err
         (Program × Transform.CoreTransformState × List RuntimeBackLink) := do
-  let (program, state, links, _, _) ← runTransformsRecording true p phases initState pipelineCtx
-    keepAllFilesPrefix
+  let (program, state, links, _, _, _) ← runTransformsRecording true p phases initState pipelineCtx
+    keepAllFilesPrefix (recordInputs := false)
   pure (program, state, links)
 
 /-- The output program of a run of `phases` on `p` from `initState` and the counterexample
     back-link carrier of every executed phase, one per phase in order, as
     `runTransformsWithBackLinks` records them, without its telemetry and files: a pure
-    function, so that a lift computed on first use can run it. It sets whether each phase trusts
-    its input's recorded `$__` prefixes as `runTransformsRecording` does. -/
+    function, so that a definition or a proof can compute the pipeline's output. It sets
+    whether each phase trusts its input's recorded `$__` prefixes as `runTransformsRecording`
+    does. -/
 def backLinksOf (p : Program) (phases : List PipelinePhase)
     (initState : Transform.CoreTransformState := .emp) :
     Except Transform.Err (Program × List RuntimeBackLink) :=

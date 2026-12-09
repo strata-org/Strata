@@ -241,6 +241,11 @@ structure ResolveState where
   pushCount : Nat := 0
   pushJoins : Std.HashMap Nat HighTypeMd := {}
   pushHints : Std.HashMap Nat HighTypeMd := {}
+  /-- Whether a type argument that cannot be inferred is reported with how to annotate the call:
+      not for the calls OVERRIDE-TYPES synthesizes, which nobody wrote. -/
+  inferHint : Bool := true
+  /-- Whether `registerTypeScope` found, and reported, an inheritance cycle. -/
+  inheritanceCycle : Bool := false
   /-- Overload table for static procedures: each name maps to the list of
       registered overloads as `(uniqueId, procedure)` pairs, in declaration
       order. A name with more than one entry is overloaded. The flat `scope`
@@ -568,8 +573,9 @@ private def dischargeInferObligations : ResolveM Unit := do
           "the expected type does not determine it either; annotate with a concrete instantiation"
         else
           "annotate the variable or output it is assigned to with a concrete type"
+      let msg := s!"cannot infer {what} {names} of '{pending.callee}'"
       let diag := diagnosticFromSource pending.source
-        s!"cannot infer {what} {names} of '{pending.callee}': {hint}"
+        (if st.inferHint then s!"{msg}: {hint}" else msg)
       modify fun s => { s with errors := s.errors.push diag }
 
 /-- Run `act` as a ROOT of inference: a statement, a procedure, an initializer, or a constrained
@@ -1286,6 +1292,21 @@ private def rawAtUnknown (ctx : TypeLattice) (ty : HighTypeMd) : HighTypeMd :=
       ⟨.Applied ⟨.UserDefined n, ty.source⟩ (params.map fun p => ⟨.Unknown, p.source⟩), ty.source⟩
     | _ => ty
   | _ => ty
+
+/-- Whether `ty`, through aliases and constrained types at any depth, mentions `Unknown` or holds a
+    generic composite written raw (`isRawGeneric`). `fuel` bounds an alias that holds itself, as
+    `type A = Cell<A>` does, which counts as gradual. -/
+private def mentionsGradual (ctx : TypeLattice) (ty : HighTypeMd) (fuel : Nat := 64) : Bool :=
+  match fuel with
+  | 0 => true
+  | fuel + 1 =>
+    match (ctx.unfold ty).val with
+    | .Unknown => true
+    | .UserDefined _ => isRawGeneric ctx ty
+    | .Applied _ ts | .Intersection ts | .MultiValuedExpr ts => ts.any (mentionsGradual ctx · fuel)
+    | .TMap k v => mentionsGradual ctx k fuel || mentionsGradual ctx v fuel
+    | .TSet e | .TArray e => mentionsGradual ctx e fuel
+    | _ => false
 
 /-- Concretize a field's declared type at an access site: substitute the field's DECLARING
     composite's params with the holder's args (`TypeLattice.fieldTypeAt`). Else the raw `T` is the
@@ -2578,6 +2599,19 @@ private def castInferenceArgTy (ctx : TypeLattice) (pTy aTy : HighTypeMd) : High
   | some (_, _, out) => out
   | none => aTy
 
+/-- `argEvidence` of the parameter-argument pairs `paired` with the exact expected type `exact`,
+    and the conflicts of `alone`, `paired`'s own, that `exact` does not settle; one only `exact`
+    adds is left to the mismatch against the expected type. An expected type that mentions a raw
+    generic or `Unknown` (`mentionsGradual`), such as a `Cell<Box>` with `Box` raw, settles none,
+    at any of its positions: a raw generic in a declared type stops `MonomorphizeComposites`. -/
+private def evidenceWithExpected (ctx : TypeLattice) (paired exact : List (HighTypeMd × HighTypeMd))
+    (alone : List (String × HighTypeMd × HighTypeMd))
+    : ResolveM (Std.HashMap String HighTypeMd × List (String × HighTypeMd × HighTypeMd)) := do
+  let all := paired ++ exact
+  let (subst, conflicts) ← argEvidence ctx (all.map (·.1)) (all.map (·.2))
+  if exact.any (mentionsGradual ctx ·.2) then return (subst, alone)
+  pure (subst, conflicts.filter fun (n, _, _) => alone.any (·.1 == n))
+
 /-- STAGE 3 of a call: solve its inference variables, first from the arguments (`argEvidence`: a
     `Dog` and an `Animal` give `Animal`, a `Dog` and a `Cat` conflict), then from the inference
     variables the arguments' own types carry, then from the expected type. Returns the conflicts.
@@ -2608,10 +2642,7 @@ private def solveCall (inst : CallInstance) (argTys : List HighTypeMd)
   unless forced.isEmpty do
     recordInferSolutions (forced.fold (fun m k v => if alone.1.contains k then m else m.insert k v.val) {})
       source
-  let withExpected ← argEvidence ctx ((paired ++ exact).map (·.1)) ((paired ++ exact).map (·.2))
-  -- A conflict the expected type adds is the mismatch against it, which is reported as such.
-  let (argSubst, conflicts) :=
-    (withExpected.1, withExpected.2.filter fun (n, _, _) => alone.2.any (·.1 == n))
+  let (argSubst, conflicts) ← evidenceWithExpected ctx paired exact alone.2
   recordInferSolutions (argSubst.fold (fun m k v => m.insert k v.val) {}) source
   let mut sols : Std.HashMap String HighType := {}
   for (p, a) in paired do
@@ -4936,14 +4967,16 @@ def Synth.callArgs (exprMd : StmtExprMd) (args : List StmtExprMd)
     ```
     Γ ⊢ target ⇒ C                                            (Instance-Call)
     Γ(Owner$callee) = instance-procedure
-      with inputs [self; Ts] and output [T'] (single output)
+      with inputs [self : S; Ts] and output [T'] (single output)
+    C ≤ S (S's type parameters inferred as Ts's are)
     Γ ⊢ args_i ⇐ Ts_i (pairwise; self dropped)
     ─────────────────────────────────────────
     Γ ⊢ Call (some target) callee args ⇒ T'
 
     Γ ⊢ target ⇒ C                                            (Instance-Call-Multi)
     Γ(Owner$callee) = instance-procedure
-      with inputs [self; Ts] and outputs [T_1; …; T_n] (n ≥ 2)
+      with inputs [self : S; Ts] and outputs [T_1; …; T_n] (n ≥ 2)
+    C ≤ S (S's type parameters inferred as Ts's are)
     Γ ⊢ args_i ⇐ Ts_i (pairwise; self dropped)
     ─────────────────────────────────────────
     Γ ⊢ Call (some target) callee args ⇒ MultiValuedExpr [T_1; …; T_n]
@@ -5080,13 +5113,19 @@ def Synth.instanceCall (exprMd : StmtExprMd)
     ((selfParam?.map (fun p => (p, recvTy))).toList ++ exactExpected (← get).typeLattice inst expected?)
   -- Where the call would be rejected over what the receiver binds, or at the receiver itself, the
   -- receiver's non-gradual bindings win, so the argument is blamed: on a `Box<int>`,
-  -- `mix(true, 5)` reports `true`, and `put(anAnimal)` on a `Box<Dog>` the `Animal`.
+  -- `mix(true, 5)` reports `true`, and `put(anAnimal)` on a `Box<Dog>` the `Animal`. The exact
+  -- expected type can settle a conflict (`evidenceWithExpected`): for
+  -- `m<V>(self: V, x: V): Cell<V>` on a `Sub` with a `Dog`, an expected `Cell<Obj>` makes `V` the
+  -- `Obj` both are.
   if let some selfP := selfParam? then
     let ctx := (← get).typeLattice
+    -- STOPGAP: see bareTypeParameterStopgap
+    let argTys ← (callParamTypes.zip resolvedArgs).mapM fun (p, _, aTy) => do
+      pure (castInferenceArgTy ctx (← zonkType p) (bareTypeParameterStopgapArg ctx inst p aTy))
+    let pairs := (selfP, recvTy) :: callParamTypes.zip argTys
+    let alone ← argEvidence ctx (pairs.map (·.1)) (pairs.map (·.2))
     let (lifted, conflicts) ←
-      argEvidence ctx (selfP :: callParamTypes) (recvTy :: (← (callParamTypes.zip resolvedArgs).mapM
-        -- STOPGAP: see bareTypeParameterStopgap
-        fun (p, _, aTy) => do pure (castInferenceArgTy ctx (← zonkType p) (bareTypeParameterStopgapArg ctx inst p aTy))))
+      evidenceWithExpected ctx pairs (exactExpected ctx inst expected?) alone.2
     let selfTy ← zonkType selfP
     unless conflicts.isEmpty && isConsistentSubtype ctx recvTy (substTypeVars lifted selfTy) do
       let recv := (← argEvidence ctx [selfP] [recvTy]).1.filter fun _ ty => !ctx.isGradualTop ty
@@ -5095,6 +5134,11 @@ def Synth.instanceCall (exprMd : StmtExprMd)
   let receiver := (selfParam?.map (fun _ => (target', recvTy))).toList
   let (allArgs', tyArgs, retTy) ← finishCall callee.text callee.text inst (receiver ++ resolvedArgs)
     expected? (quiet := false) source (record := proc.typeArgs.map (·.text))
+  if let some selfP := selfParam? then
+    unless mentionsInferVar selfP.val || isConsistentSubtype (← get).typeLattice recvTy selfP do
+      modify fun s => { s with errors := s.errors.push (diagnosticFromSource target.source
+        s!"cannot pass '{formatType recvTy}' as the '{formatType selfP}' receiver of \
+           '{callee.text}'") }
   let (target', args') := match receiver, allArgs' with
     | [_], r :: rest => (r, rest)
     | _, _ => (target', allArgs')
@@ -6575,6 +6619,7 @@ private def registerTypeScope (path : List String) : Nat → CompositeType → R
     for parent in ct.extending do
       let some pname := highBaseName? parent.val | continue
       if path.contains pname.text then
+        modify fun s => { s with inheritanceCycle := true }
         modify fun s => { s with errors := s.errors.push (diagnosticFromSource parent.source
           "a composite type can not inherit from itself") }
         continue
@@ -8503,6 +8548,197 @@ private def validateInvokeOnGlobalWrites (program : LaurelProgram)
         MessageKind.userError)
     else none
 
+/-- Structural type match where a type VARIABLE on EITHER side matches ANY type (otherwise
+    `highEq`). This is the parameter relation for deciding OVERRIDE vs OVERLOAD, and it is a
+    deliberate SOUND OVER-APPROXIMATION of "same type under the inheritance substitution":
+    a genuine override's parameter type is the base's with the base type params substituted
+    (`IntBox extends Box<int>` ⇒ `Box<T>.put(x:T)` becomes `put(x:int)`; `SBox<U> extends
+    Box<U>` ⇒ `put(x:U)`), and substitution only changes positions where the base held a
+    type var — so treating type vars as wildcards NEVER rejects a genuine override, while
+    two unrelated CONCRETE types (`BB` vs `AA`, or `Pair<int,int>` vs `Pair<int,bool>`) still
+    fail to match. Wildcards only ever ADD matches, so this stays within the old name-only
+    membership (which was sound): `genuine-overrides ⊆ this ⊆ same-name`, hence it can no
+    more false-ACCEPT than name-only did, and it never drops a real override. A would-be
+    overload it matches, such as `get(d: int)` for `Box<T>.get(d: T)` in a `Sub<T> extends Box<T>`,
+    is typed as an override (OVERRIDE-TYPES) and rejected. -/
+def typeMatchesModuloTVars (a b : HighTypeMd) : Bool :=
+  match _a: a.val, _b: b.val with
+  | .TVar _, _ => true
+  | _, .TVar _ => true
+  | .Applied ba aargs, .Applied bb bargs =>
+      typeMatchesModuloTVars ba bb && aargs.length == bargs.length &&
+        (aargs.attach.zip bargs |>.all (fun (x, y) => typeMatchesModuloTVars x.1 y))
+  | .TSet ea, .TSet eb => typeMatchesModuloTVars ea eb
+  | .TArray ea, .TArray eb => typeMatchesModuloTVars ea eb
+  | .TMap ka va, .TMap kb vb => typeMatchesModuloTVars ka kb && typeMatchesModuloTVars va vb
+  -- `.Intersection` has no surface grammar production (it is only synthesized internally, e.g.
+  -- Resolution's multi-bound types), so no method parameter is ever intersection-typed and this
+  -- arm is unexercised by any corpus case; kept structural for parity with the other arms.
+  | .Intersection ta, .Intersection tb =>
+      ta.length == tb.length &&
+        (ta.attach.zip tb |>.all (fun (x, y) => typeMatchesModuloTVars x.1 y))
+  | _, _ => highEq a b
+  termination_by (SizeOf.sizeOf a)
+  decreasing_by
+    all_goals (cases a; cases b; try term_by_mem)
+    . cases x; term_by_mem
+    . cases x; term_by_mem
+
+/-- Whether `baseM` and `ovM` share a non-`self` INPUT signature. Both must have a RECEIVER
+    (a first input, `inputs[0]`, each declarer's own composite) to be a dispatch-family member:
+    a receiver-less instance method can never be virtually dispatched (there is no value to
+    `self is O` tag-test), so if either side has no first input this returns `false` — which
+    also avoids the silent `[].drop 1 = []` truncation that would otherwise conflate two
+    receiver-less same-named methods into a family and crash dispatcher generation. Given
+    receivers, the rest of the inputs are compared by `typeMatchesModuloTVars`.
+
+    This is only the SIGNATURE half of override detection — `isOverrideOf` adds the name
+    check — and is what distinguishes a genuine OVERRIDE from a Java OVERLOAD (a same-named
+    method with a different parameter list): a real override — concrete (`Box<int>`), type-param
+    RENAMED (`SBox<U>`), or verbatim — matches and stays in the dispatch family (where the
+    RENAMED-TYPE-PARAMS guard can still reject the shapes the dispatcher cannot lower), while
+    an overload with an unrelated concrete parameter type (`val(b:BB)` vs `val(a:AA)`) does
+    NOT match and is never conflated into a virtual family. Symmetric (`typeMatchesModuloTVars`
+    is), so callers may pass the two methods in either order. (Outputs are NOT part of this
+    membership signature — Java, like Laurel here, does not use the return type in the overload
+    signature. OVERRIDE-TYPES types them, and `validateDispatchFamilies`' OUTPUT-SIGNATURE guard
+    also requires each to match the base's up to type variables or be a subtype of it
+    (`outputSignatureCompatible`).) -/
+def sameNonSelfSignature (baseM ovM : Procedure) : Bool :=
+  match baseM.inputs, ovM.inputs with
+  | _ :: bt, _ :: ot =>
+      let bts := bt.map (·.type)
+      let ots := ot.map (·.type)
+      bts.length == ots.length && (bts.zip ots).all (fun (a, b) => typeMatchesModuloTVars a b)
+  | _, _ => false
+
+/-- The dispatch-family membership atom: `ovM` overrides `baseM` iff same name and same
+    non-`self` input signature (`sameNonSelfSignature`). All family-membership checks use this
+    predicate (via `virtualDispatchFamilies`), and so does OVERRIDE-TYPES, keeping the dispatcher,
+    the Liskov checker and the type checker in sync. Symmetric in its arguments. -/
+def isOverrideOf (baseM ovM : Procedure) : Bool :=
+  ovM.name.text == baseM.name.text && sameNonSelfSignature baseM ovM
+
+/-- `ct`'s ancestors as `ct<P…>` sees them (`substitutedAncestors`): `Mid<T>` and `Box<int>` for
+    `Sub<T> extends Mid<T>, Box<int>`. -/
+def TypeLattice.ancestorViews (ctx : TypeLattice) (ct : CompositeType) : List HighTypeMd :=
+  ctx.substitutedAncestors ct.name.text (ct.typeArgs.map fun p => ⟨.TVar p, p.source⟩)
+
+/-- What a call through `baseM`, declared by `bt`, gives an override of it in `ct`: `baseM`'s own
+    type parameters, renamed apart from `ct`'s, and its parameter and output types, with `bt`'s type
+    parameters at `ct`'s view of `bt`, `inst`. -/
+private def overrideCallTypes (ct bt : CompositeType) (inst : HighTypeMd) (baseM : Procedure) :
+    List Identifier × List HighTypeMd × List HighTypeMd :=
+  let own := baseM.typeArgs.map fun n =>
+    if ct.typeArgs.any (·.text == n.text) then
+      { n with text := s!"{bt.name.text}.{baseM.name.text}.{n.text}" }
+    else n
+  let args := match inst.val with | .Applied _ as => as | _ => []
+  let ofBase := (bt.typeArgs.zip args).foldl (init := ({} : Std.HashMap String HighTypeMd))
+    fun m (q, a) => m.insert q.text a
+  let σ := (baseM.typeArgs.zip own).foldl (init := ofBase) fun m (n, n') =>
+    m.insert n.text ⟨.TVar n', n'.source⟩
+  (own, (baseM.inputs.drop 1).map (substTypeVars σ ·.type),
+    baseM.outputs.map (substTypeVars σ ·.type))
+
+/-- `self`'s type in a call of an override in `ct`: `ct` at its own type parameters. -/
+private def overriderSelf (ct : CompositeType) (src : FileRange) : HighTypeMd :=
+  allocatedType ct.name (ct.typeArgs.map fun p => ⟨.TVar p, src⟩) src
+
+/-- OVERRIDE-TYPES for one call of `ct`'s override `ovM` through a base method: types
+    `self#m(ins…)`, assigned to `outs`, with `self` a `ct<P…>`, as a call written in `ct` is typed,
+    with `ct`'s type parameters `P…` and the base's own, `own`, fixed. Returns the first error the
+    call reports. -/
+private def overrideCallError (ct : CompositeType) (ovM : Procedure) (own : List Identifier)
+    (ins outs : List HighTypeMd) : ResolveM (Option String) := do
+  let saved := (← get).errors
+  modify fun s => { s with errors := #[] }
+  let src := ovM.name.source
+  withScope do
+    let _ ← scopeTypeParams (ct.typeArgs ++ own)
+    let declare := fun (n : String) (ty : HighTypeMd) =>
+      defineNameCheckDup { text := n, source := src } (.var { text := n, source := src } ty)
+    let self ← declare "$self" (overriderSelf ct src)
+    let insV ← ins.zipIdx.mapM fun (t, i) => declare s!"$in{i}" t
+    let outsV ← outs.zipIdx.mapM fun (t, i) => declare s!"$out{i}" t
+    let var := fun (x : Identifier) => (⟨.Var (.Local x), src⟩ : StmtExprMd)
+    let callee : Identifier := { text := ovM.name.text, source := src }
+    let call : StmtExprMd := ⟨.Call (some (var self)) callee (insV.map var) [], src⟩
+    discard <| Check.statement (if outsV.isEmpty then call
+      else ⟨.Assign (outsV.map fun o => ⟨.Local o, src⟩) call, src⟩)
+  let errs := (← get).errors
+  modify fun s => { s with errors := saved }
+  return (errs.find? (·.kind != .warning)).map (·.message)
+
+/-- A cost guard: the call `overrideCallError` types is well-typed where `ovM` has no type
+    parameters of its own, takes `self` at `ct<P…>` and parameter types `ins`, and has output types
+    `outs`, an output up to a composite extending the base's (`widens`). -/
+private def typesTrivially (ct : CompositeType) (ovM : Procedure) (ins outs : List HighTypeMd)
+    (widens : Nat → HighTypeMd → Bool) : Bool :=
+  ovM.typeArgs.isEmpty && ovM.outputs.length == outs.length &&
+    (match ovM.inputs with
+     | s :: ps => highEq s.type (overriderSelf ct s.type.source) && ps.length == ins.length &&
+         (ps.zip ins).all fun (p, t) => highEq p.type t
+     | [] => false) &&
+    (ovM.outputs.zipIdx.zip outs).all fun ((o, j), t) => highEq o.type t || widens j t
+
+/-- OVERRIDE-TYPES (`overrideCallError`) for every override, against every ancestor declaring the
+    method it overrides (`isOverrideOf`), through each view of it. An override is typed once per
+    distinct parameter and output types (`overrideCallTypes`), which keeps a deep hierarchy of
+    overrides from typing the same call once per ancestor, and reported once. -/
+private def validateOverrideTypes (types : List TypeDefinition) : ResolveM (Array Message) := do
+  -- An inheritance cycle, which resolution reports, gives its composites a view per unfolding.
+  if (← get).inheritanceCycle then return #[]
+  modify fun s => { s with inferHint := false }
+  let comps := types.filterMap fun | .Composite ct => some ct | _ => none
+  let byName : Std.HashMap String CompositeType :=
+    comps.foldl (init := {}) fun m ct => m.insert ct.name.text ct
+  let lattice := (← get).typeLattice
+  -- A raw generic parent is viewed at `Unknown` arguments, as a raw type is (`rawAtUnknown`).
+  let parentsAtUnknown : Std.HashMap String (List Identifier × List HighTypeMd) :=
+    lattice.parentExprMap.fold (init := {}) fun m k (ps, parents) =>
+      m.insert k (ps, parents.map (rawAtUnknown lattice))
+  let viewLattice := { lattice with parentExprMap := parentsAtUnknown }
+  let nonGenericName? := fun (ty : HighTypeMd) => match ty.val with
+    | .UserDefined n => match byName[n.text]? with
+      | some (c : CompositeType) => if c.typeArgs.isEmpty then some n.text else none
+      | none => none
+    | _ => none
+  let mut out := #[]
+  for ct in comps do
+    let ancestors := ((lattice.ancestors ct.name.text).erase ct.name.text).toList
+    let overrides := ct.instanceProcedures.filter fun ovM =>
+      ancestors.any fun a =>
+        (byName[a]?.map (·.instanceProcedures.any (isOverrideOf · ovM))).getD false
+    if overrides.isEmpty then continue
+    let views := (viewLattice.ancestorViews ct).filterMap fun inst =>
+      (highBaseName? inst.val).bind fun b => byName[b.text]?.map fun bt => (inst, bt)
+    for ovM in overrides do
+      let outAncestors := ovM.outputs.map fun o => (nonGenericName? o.type).map lattice.ancestors
+      let widens := fun (j : Nat) (t : HighTypeMd) =>
+        match outAncestors[j]?.join, nonGenericName? t with
+        | some a, some tn => a.contains tn
+        | _, _ => false
+      let mut typed : List (List HighTypeMd × List HighTypeMd) := []
+      let mut reported := false
+      for (inst, bt) in views do
+        for baseM in bt.instanceProcedures.filter (isOverrideOf · ovM) do
+          if reported then continue
+          let (own, ins, outs) := overrideCallTypes ct bt inst baseM
+          if typesTrivially ct ovM ins outs widens || typed.contains (ins, outs) then
+            continue
+          match ← overrideCallError ct ovM own ins outs with
+          | some err =>
+            out := out.push (diagnosticFromSource ovM.name.source
+              s!"override '{ct.name.text}.{ovM.name.text}' is incompatible with the method it \
+                 overrides on '{bt.name.text}': where a call of \
+                 '{bt.name.text}.{baseM.name.text}' runs it, \
+                 {err}{if err.endsWith "." then " " else ". "}An override must accept the \
+                 arguments of the method it overrides and return values of its output types.")
+            reported := true
+          | none => typed := (ins, outs) :: typed
+  return out
+
 /-- Run the full resolution pass on a Laurel program.
 
     `entryConstrainedGlobals` allows an entry procedure to use a global of a constrained type
@@ -8576,6 +8812,9 @@ public def resolve (program : LaurelProgram) (existingModel: Option SemanticMode
   let (implicitCasts, _) := implicitPre.run { nextId := nextId, typeLattice := typeLattice0 }
   let typeLattice := { typeLattice0 with implicitCasts := implicitCasts }
   let (program', finalState) := phase1.run { nextId := nextId, typeLattice, usesStack, realizeCasts }
+  -- In the scope the program left, which every top-level name is in.
+  let overrideTypeErrors :=
+    if existingModel.isNone then ((validateOverrideTypes program'.types).run finalState).1 else #[]
   -- Phase 2: build refToDef from the resolved program (all definitions now have UUIDs)
   let refToDef := buildRefToDef program'
   -- Heap-effect classification over all procedures (static plus composite
@@ -8718,7 +8957,8 @@ public def resolve (program : LaurelProgram) (existingModel: Option SemanticMode
       globalInitializerErrors ++
       globalCallErrors ++ bodilessGlobalErrors ++ declaredGlobalErrors ++
       entryGlobalErrors ++ invokeOnErrors ++
-      coroutineErrors ++ multiOutputCallErrors ++ exceptionErrors ++ jumpErrors ++ annotationBugs
+      coroutineErrors ++ multiOutputCallErrors ++ exceptionErrors ++ jumpErrors ++ annotationBugs ++
+      overrideTypeErrors
   }
 
 -- `resolve` establishes the invariant that every `Declare` in its output is

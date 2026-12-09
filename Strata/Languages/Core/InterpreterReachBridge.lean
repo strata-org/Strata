@@ -17,8 +17,8 @@ import Strata.DL.Imperative.StmtSemanticsProps
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.DL.Lambda.LExprEvalFuelProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import all Strata.DL.Lambda.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprDenote
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 

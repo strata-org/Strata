@@ -13,7 +13,7 @@ open StrataDDM (Program)
 /-!
 ## `gen_smt_vcs` on less common query shapes
 
-End-to-end counterparts of cases in `StrataTest/DL/SMT/DenoteProofTests.lean`:
+End-to-end counterparts of cases in `StrataTest/Languages/SMT/DenoteProofTests.lean`:
 a parameterized uninterpreted sort, a sort synonym in the signature of an
 interpreted function, an existential inside a function body, and quantifiers
 with triggers.

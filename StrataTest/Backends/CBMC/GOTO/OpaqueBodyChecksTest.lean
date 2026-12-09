@@ -48,6 +48,27 @@ private def gotoAsserts (text : String) (label : String) : IO (Nat × Bool) := d
   let r ← gotoAsserts genericOpaquePgm "kbody"
   unless r == (1, true) do throw (IO.userError s!"unexpected result {r}")
 
+/-- A polymorphic function whose instance only an ascription at its own type parameter fixes:
+    the export checks the program twice, and the second check still sees the ascription. -/
+private def ascribedPolyPgm : String :=
+"program Core;
+
+function emp<T> () : Sequence T;
+function sz<T> (s : Sequence T) : int;
+function isEmp<a> (s : Sequence a) : bool {
+  sz(s) == sz((emp() : Sequence a))
+}
+procedure main ()
+{
+  assert [e]: isEmp(Sequence.empty<int>());
+};
+"
+
+#guard_msgs (drop info) in
+#eval do
+  let r ← gotoAsserts ascribedPolyPgm "e"
+  unless r == (1, true) do throw (IO.userError s!"unexpected result {r}")
+
 /-- A parameterless `main` with a contract is checked through a copy, like any other entry: the
     exported `main`, which also runs the check of the opaque `g`, carries no contract. -/
 private def mainWithContractPgm : String :=

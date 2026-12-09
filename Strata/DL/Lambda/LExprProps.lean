@@ -422,6 +422,534 @@ theorem LExpr.replaceMetadata_const_of_beq {T : LExprParams} [DecidableEq T.IDMe
       Bool.and_eq_true] at h
     simp [LExpr.replaceMetadata, iha h.1, ihb h.2]
 
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+
+/-- Substitution distributes over `LExpr.mkApp`. -/
+theorem LExpr.mkApp_substOpaque (m : T.Metadata) (f : LExpr T.mono) (args : List (LExpr T.mono)) :
+    (LExpr.mkApp m f args).substOpaque σ =
+      LExpr.mkApp m (f.substOpaque σ) (args.map (LExpr.substOpaque σ)) := by
+  induction args generalizing f with
+  | nil => rfl
+  | cons a rest ih => simp only [LExpr.mkApp, List.map_cons, ih, LExpr.substOpaque]
+
+/-- Substitution distributes over `LExpr.absMulti`. -/
+theorem LExpr.absMulti_substOpaque (m : T.Metadata) (tys : List LMonoTy) (body : LExpr T.mono) :
+    (LExpr.absMulti m tys body).substOpaque σ =
+      LExpr.absMulti m (tys.map (LMonoTy.substOpaque σ)) (body.substOpaque σ) := by
+  induction tys with
+  | nil => rfl
+  | cons t rest ih => simp only [LExpr.absMulti, List.foldr_cons, List.map_cons, LExpr.substOpaque,
+      Option.map_some] at ih ⊢; rw [ih]
+
+end
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+
+/-- Substitution maps the sort of a literal to the substituted sort. -/
+theorem LConst.sort_substOpaque (h : σ.AvoidsBuiltins) (c : LConst) :
+    (c.substOpaque σ).sort = c.sort.substOpaque σ := by
+  have hb : ∀ n, (LSort.tcons n []).isDataSort = false →
+      (LSort.tcons n []).substOpaque σ = .tcons n [] := fun n hn => by
+    simp [LSort.substOpaque, h.eq_none hn]
+  cases c with
+  | intConst => exact (hb "int" (by decide)).symm
+  | rationalConst => exact (hb "real" (by decide)).symm
+  | boolConst => exact (hb "bool" (by decide)).symm
+  | strConst cr x =>
+    cases cr
+    · exact (hb "u8String" (by decide)).symm
+    · exact (hb "u16String" (by decide)).symm
+    · exact (hb "u32String" (by decide)).symm
+    · exact (hb "cpString" (by decide)).symm
+    · exact (hb "string" (by decide)).symm
+  | bitvecConst | sequenceConst | mapConst | dataConst =>
+    simp [LConst.substOpaque, LConst.sort, LSort.substOpaque, LSort.substOpaque.map]
+
+mutual
+/-- Substitution keeps a literal's size, whether it holds a datatype value, and whether it holds
+    a map literal. -/
+theorem LConst.substOpaque_shape : ∀ c : LConst,
+    (c.substOpaque σ).size = c.size ∧ (c.substOpaque σ).hasData = c.hasData ∧
+      (c.substOpaque σ).hasMapLit = c.hasMapLit
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ =>
+    ⟨rfl, rfl, rfl⟩
+  | .mapConst k v d ⟨es⟩ => by
+    obtain ⟨h1, h2, -⟩ := LConst.substOpaque_shape d
+    obtain ⟨h3, h4⟩ := LConst.substOpaqueEntries_shape es
+    simp only [LConst.substOpaque, LConst.size, LConst.hasData, LConst.hasMapLit, h1, h2, h3,
+      h4, and_self]
+  | .sequenceConst a ⟨es⟩ => by
+    obtain ⟨h1, h2, h3⟩ := LConst.substOpaqueElems_shape es
+    simp only [LConst.substOpaque, LConst.size, LConst.hasData, LConst.hasMapLit, h1, h2, h3,
+      and_self]
+  | .dataConst n as s ⟨es⟩ => by
+    obtain ⟨h1, -, h3⟩ := LConst.substOpaqueElems_shape es
+    simp only [LConst.substOpaque, LConst.size, LConst.hasData, LConst.hasMapLit, h1, h3,
+      and_self]
+/-- `LConst.substOpaque_shape` for map entries. -/
+theorem LConst.substOpaqueEntries_shape : ∀ es : List (LConst × LConst),
+    LConst.sizeEntries (LConst.substOpaqueEntries σ es) = LConst.sizeEntries es ∧
+      LConst.hasDataEntries (LConst.substOpaqueEntries σ es) = LConst.hasDataEntries es
+  | [] => ⟨rfl, rfl⟩
+  | (a, b) :: rest => by
+    obtain ⟨ha1, ha2, -⟩ := LConst.substOpaque_shape a
+    obtain ⟨hb1, hb2, -⟩ := LConst.substOpaque_shape b
+    obtain ⟨hr1, hr2⟩ := LConst.substOpaqueEntries_shape rest
+    simp only [LConst.substOpaqueEntries, LConst.sizeEntries, LConst.hasDataEntries, ha1, ha2,
+      hb1, hb2, hr1, hr2, and_self]
+/-- `LConst.substOpaque_shape` for lists of literals. -/
+theorem LConst.substOpaqueElems_shape : ∀ es : List LConst,
+    LConst.sizeElems (LConst.substOpaqueElems σ es) = LConst.sizeElems es ∧
+      LConst.hasDataElems (LConst.substOpaqueElems σ es) = LConst.hasDataElems es ∧
+      LConst.hasMapLitElems (LConst.substOpaqueElems σ es) = LConst.hasMapLitElems es
+  | [] => ⟨rfl, rfl, rfl⟩
+  | a :: rest => by
+    obtain ⟨ha1, ha2, ha3⟩ := LConst.substOpaque_shape a
+    obtain ⟨hr1, hr2, hr3⟩ := LConst.substOpaqueElems_shape rest
+    simp only [LConst.substOpaqueElems, LConst.sizeElems, LConst.hasDataElems,
+      LConst.hasMapLitElems, ha1, ha2, ha3, hr1, hr2, hr3, and_self]
+end
+
+mutual
+/-- **Substitution is injective on well-typed literals of one sort holding no datatype value**:
+    two of them with the same substitution are the same literal. -/
+theorem LConst.substOpaque_inj : ∀ c₁ c₂ : LConst, c₁.wt = true → c₂.wt = true →
+    c₁.sort = c₂.sort → c₁.hasData = false → c₁.substOpaque σ = c₂.substOpaque σ → c₁ = c₂
+  | .mapConst k v d ⟨es⟩, c₂, hw₁, hw₂, hs, hd, he => by
+    cases c₂ with
+    | mapConst k' v' d' es' =>
+      obtain ⟨es'⟩ := es'
+      simp only [LConst.sort, LSort.tcons.injEq, List.cons.injEq, and_true, true_and] at hs
+      obtain ⟨rfl, rfl⟩ := hs
+      simp only [LConst.wt, Bool.and_eq_true, decide_eq_true_eq] at hw₁ hw₂
+      simp only [LConst.hasData, Bool.or_eq_false_iff] at hd
+      simp only [LConst.substOpaque, LConst.mapConst.injEq, Array.mk.injEq] at he
+      obtain ⟨-, -, hdd, hee⟩ := he
+      rw [LConst.substOpaque_inj d d' hw₁.1.1 hw₂.1.1 (hw₁.1.2.trans hw₂.1.2.symm) hd.1 hdd,
+        LConst.substOpaqueEntries_inj k v es es' hw₁.2 hw₂.2 hd.2 hee]
+    | dataConst n as s es' =>
+      simp only [LConst.sort] at hs; subst hs
+      simp [LConst.wt, LSort.isDataSort] at hw₂
+    | _ => simp [LConst.sort] at hs
+  | .sequenceConst a ⟨es⟩, c₂, hw₁, hw₂, hs, hd, he => by
+    cases c₂ with
+    | sequenceConst a' es' =>
+      obtain ⟨es'⟩ := es'
+      simp only [LConst.sort, LSort.tcons.injEq, List.cons.injEq, and_true, true_and] at hs
+      subst hs
+      simp only [LConst.wt] at hw₁ hw₂
+      simp only [LConst.hasData] at hd
+      simp only [LConst.substOpaque, LConst.sequenceConst.injEq, Array.mk.injEq] at he
+      rw [LConst.substOpaqueElems_inj a es es' hw₁ hw₂ hd he.2]
+    | dataConst n as s es' =>
+      simp only [LConst.sort] at hs; subst hs
+      simp [LConst.wt, LSort.isDataSort] at hw₂
+    | _ => simp [LConst.sort] at hs
+  | .dataConst .., _, _, _, _, hd, _ => by simp [LConst.hasData] at hd
+  | .intConst _, c₂, _, hw₂, hs, _, he
+  | .rationalConst _, c₂, _, hw₂, hs, _, he
+  | .boolConst _, c₂, _, hw₂, hs, _, he
+  | .bitvecConst _ _, c₂, _, hw₂, hs, _, he => by
+    cases c₂ <;> simp_all [LConst.sort, LConst.substOpaque, LConst.wt, LSort.isDataSort]
+  | .strConst cr _, c₂, _, hw₂, hs, _, he => by
+    cases c₂ with
+    | strConst cr' _ =>
+      simp only [LConst.substOpaque, LConst.strConst.injEq] at he
+      obtain ⟨rfl, he⟩ := he
+      rw [eq_of_heq he]
+    | dataConst n as s es' =>
+      simp only [LConst.sort] at hs; subst hs
+      cases cr <;> simp [LConst.wt, LSort.isDataSort, strTyName] at hw₂
+    | _ => cases cr <;> simp [LConst.sort, strTyName] at hs
+/-- `LConst.substOpaque_inj` for map entries of one key and value sort. -/
+theorem LConst.substOpaqueEntries_inj (k v : LSort) : ∀ es₁ es₂ : List (LConst × LConst),
+    LConst.wtEntries k v es₁ = true → LConst.wtEntries k v es₂ = true →
+    LConst.hasDataEntries es₁ = false →
+    LConst.substOpaqueEntries σ es₁ = LConst.substOpaqueEntries σ es₂ → es₁ = es₂
+  | [], [], _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, he | _ :: _, [], _, _, _, he => by simp [LConst.substOpaqueEntries] at he
+  | (a, b) :: r, (a', b') :: r', hw₁, hw₂, hd, he => by
+    simp only [LConst.wtEntries, Bool.and_eq_true, decide_eq_true_eq] at hw₁ hw₂
+    simp only [LConst.hasDataEntries, Bool.or_eq_false_iff] at hd
+    simp only [LConst.substOpaqueEntries, List.cons.injEq, Prod.mk.injEq] at he
+    rw [LConst.substOpaque_inj a a' hw₁.1.1.1.1 hw₂.1.1.1.1
+        (hw₁.1.1.1.2.trans hw₂.1.1.1.2.symm) hd.1.1 he.1.1,
+      LConst.substOpaque_inj b b' hw₁.1.1.2 hw₂.1.1.2 (hw₁.1.2.trans hw₂.1.2.symm) hd.1.2 he.1.2,
+      LConst.substOpaqueEntries_inj k v r r' hw₁.2 hw₂.2 hd.2 he.2]
+/-- `LConst.substOpaque_inj` for lists of literals of one sort. -/
+theorem LConst.substOpaqueElems_inj (s : LSort) : ∀ es₁ es₂ : List LConst,
+    LConst.wtElems s es₁ = true → LConst.wtElems s es₂ = true → LConst.hasDataElems es₁ = false →
+    LConst.substOpaqueElems σ es₁ = LConst.substOpaqueElems σ es₂ → es₁ = es₂
+  | [], [], _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, he | _ :: _, [], _, _, _, he => by simp [LConst.substOpaqueElems] at he
+  | a :: r, a' :: r', hw₁, hw₂, hd, he => by
+    simp only [LConst.wtElems, Bool.and_eq_true, decide_eq_true_eq] at hw₁ hw₂
+    simp only [LConst.hasDataElems, Bool.or_eq_false_iff] at hd
+    simp only [LConst.substOpaqueElems, List.cons.injEq] at he
+    rw [LConst.substOpaque_inj a a' hw₁.1.1 hw₂.1.1 (hw₁.1.2.trans hw₂.1.2.symm) hd.1 he.1,
+      LConst.substOpaqueElems_inj s r r' hw₁.2 hw₂.2 hd.2 he.2]
+end
+
+mutual
+/-- **A well-typed literal stays well typed** under a substitution that keeps the sorts of its
+    datatype values datatype sorts. -/
+theorem LConst.wt_substOpaque (h : σ.AvoidsBuiltins) : ∀ c : LConst, c.wt = true →
+    c.dataSortsKept σ = true → (c.substOpaque σ).wt = true
+  | .intConst _, _, _ | .strConst _ _, _, _ | .rationalConst _, _, _
+  | .bitvecConst _ _, _, _ | .boolConst _, _, _ => rfl
+  | .mapConst k v d ⟨es⟩, hw, hk => by
+    simp only [LConst.wt, Bool.and_eq_true, decide_eq_true_eq] at hw
+    simp only [LConst.dataSortsKept, Bool.and_eq_true] at hk
+    simp only [LConst.substOpaque, LConst.wt, Bool.and_eq_true, decide_eq_true_eq,
+      LConst.sort_substOpaque h, hw.1.2]
+    exact ⟨⟨LConst.wt_substOpaque h d hw.1.1 hk.1, trivial⟩,
+      LConst.wtEntries_substOpaque h k v es hw.2 hk.2⟩
+  | .sequenceConst a ⟨es⟩, hw, hk => by
+    simp only [LConst.wt] at hw
+    simp only [LConst.dataSortsKept] at hk
+    simp only [LConst.substOpaque, LConst.wt]
+    exact LConst.wtElems_substOpaque h a es hw hk
+  | .dataConst n as s ⟨es⟩, hw, hk => by
+    simp only [LConst.wt, Bool.and_eq_true] at hw
+    simp only [LConst.dataSortsKept, Bool.and_eq_true] at hk
+    simp only [LConst.substOpaque, LConst.wt, Bool.and_eq_true]
+    exact ⟨hk.1, LConst.wtArgs_substOpaque h as es hw.2 hk.2⟩
+/-- `LConst.wt_substOpaque` for map entries. -/
+theorem LConst.wtEntries_substOpaque (h : σ.AvoidsBuiltins) (k v : LSort) :
+    ∀ es : List (LConst × LConst), LConst.wtEntries k v es = true →
+    LConst.dataSortsKeptEntries σ es = true →
+    LConst.wtEntries (k.substOpaque σ) (v.substOpaque σ) (LConst.substOpaqueEntries σ es) = true
+  | [], _, _ => rfl
+  | (a, b) :: rest, hw, hk => by
+    simp only [LConst.wtEntries, Bool.and_eq_true, decide_eq_true_eq] at hw
+    simp only [LConst.dataSortsKeptEntries, Bool.and_eq_true] at hk
+    simp only [LConst.substOpaqueEntries, LConst.wtEntries, Bool.and_eq_true, decide_eq_true_eq,
+      LConst.sort_substOpaque h, hw.1.1.1.2, hw.1.2]
+    exact ⟨⟨⟨⟨LConst.wt_substOpaque h a hw.1.1.1.1 hk.1.1, trivial⟩,
+      LConst.wt_substOpaque h b hw.1.1.2 hk.1.2⟩, trivial⟩,
+      LConst.wtEntries_substOpaque h k v rest hw.2 hk.2⟩
+/-- `LConst.wt_substOpaque` for sequence elements. -/
+theorem LConst.wtElems_substOpaque (h : σ.AvoidsBuiltins) (s : LSort) :
+    ∀ es : List LConst, LConst.wtElems s es = true → LConst.dataSortsKeptElems σ es = true →
+    LConst.wtElems (s.substOpaque σ) (LConst.substOpaqueElems σ es) = true
+  | [], _, _ => rfl
+  | a :: rest, hw, hk => by
+    simp only [LConst.wtElems, Bool.and_eq_true, decide_eq_true_eq] at hw
+    simp only [LConst.dataSortsKeptElems, Bool.and_eq_true] at hk
+    simp only [LConst.substOpaqueElems, LConst.wtElems, Bool.and_eq_true, decide_eq_true_eq,
+      LConst.sort_substOpaque h, hw.1.2]
+    exact ⟨⟨LConst.wt_substOpaque h a hw.1.1 hk.1, trivial⟩,
+      LConst.wtElems_substOpaque h s rest hw.2 hk.2⟩
+/-- `LConst.wt_substOpaque` for the arguments of a datatype value. -/
+theorem LConst.wtArgs_substOpaque (h : σ.AvoidsBuiltins) :
+    ∀ (ss : List LSort) (es : List LConst), LConst.wtArgs ss es = true →
+    LConst.dataSortsKeptElems σ es = true →
+    LConst.wtArgs (LSort.substOpaque.map σ ss) (LConst.substOpaqueElems σ es) = true
+  | [], [], _, _ => rfl
+  | [], _ :: _, hw, _ | _ :: _, [], hw, _ => by simp [LConst.wtArgs] at hw
+  | s :: ss, a :: rest, hw, hk => by
+    simp only [LConst.wtArgs, Bool.and_eq_true, decide_eq_true_eq] at hw
+    simp only [LConst.dataSortsKeptElems, Bool.and_eq_true] at hk
+    simp only [LSort.substOpaque.map, LConst.substOpaqueElems, LConst.wtArgs, Bool.and_eq_true,
+      decide_eq_true_eq, LConst.sort_substOpaque h, hw.1.2]
+    exact ⟨⟨LConst.wt_substOpaque h a hw.1.1 hk.1, trivial⟩,
+      LConst.wtArgs_substOpaque h ss rest hw.2 hk.2⟩
+end
+
+/-- The literals of substituted arguments are the substituted literals. -/
+theorem LExpr.constArgs?_substOpaque {T : LExprParams} :
+    ∀ args : List (LExpr T.mono), LExpr.constArgs? (args.map (LExpr.substOpaque σ)) =
+      (LExpr.constArgs? args).map (List.map (LConst.substOpaque σ))
+  | [] => rfl
+  | a :: rest => by
+    cases a <;> simp [LExpr.constArgs?, LExpr.substOpaque, LExpr.constArgs?_substOpaque rest,
+      Option.map_map, Function.comp_def]
+
+/-- `LConst.substOpaqueElems` is `List.map`. -/
+theorem LConst.substOpaqueElems_eq_map :
+    ∀ es : List LConst, LConst.substOpaqueElems σ es = es.map (LConst.substOpaque σ)
+  | [] => rfl
+  | a :: rest => by simp [LConst.substOpaqueElems, LConst.substOpaqueElems_eq_map rest]
+
+/-- `LConst.substOpaqueEntries` is `List.map`. -/
+theorem LConst.substOpaqueEntries_eq_map : ∀ es : List (LConst × LConst),
+    LConst.substOpaqueEntries σ es = es.map (fun p => (p.1.substOpaque σ, p.2.substOpaque σ))
+  | [] => rfl
+  | (a, b) :: rest => by simp [LConst.substOpaqueEntries, LConst.substOpaqueEntries_eq_map rest]
+
+/-- `LConst.dataSortsKeptElems` is `List.all`. -/
+theorem LConst.dataSortsKeptElems_eq_all :
+    ∀ es : List LConst, LConst.dataSortsKeptElems σ es = es.all (LConst.dataSortsKept σ)
+  | [] => rfl
+  | a :: rest => by simp [LConst.dataSortsKeptElems, LConst.dataSortsKeptElems_eq_all rest]
+
+/-- `LConst.dataSortsKeptEntries` is `List.all`. -/
+theorem LConst.dataSortsKeptEntries_eq_all : ∀ es : List (LConst × LConst),
+    LConst.dataSortsKeptEntries σ es = es.all (fun p => p.1.dataSortsKept σ && p.2.dataSortsKept σ)
+  | [] => rfl
+  | (a, b) :: rest => by
+    simp [LConst.dataSortsKeptEntries, LConst.dataSortsKeptEntries_eq_all rest, Bool.and_assoc]
+
+/-- A property of every literal of the arguments holds of the literals of literal arguments. -/
+theorem LExpr.constArgs?_forall {T : LExprParams} {P : LConst → Prop} :
+    ∀ {args : List (LExpr T.mono)} {cs : List LConst}, LExpr.constArgs? args = some cs →
+      (∀ a ∈ args, ∀ c ∈ LExpr.getConsts a, P c) → ∀ c ∈ cs, P c
+  | [], cs, h, _ => by
+    simp only [LExpr.constArgs?, Option.some.injEq] at h; subst h; intro c hc; cases hc
+  | a :: rest, cs, h, hP => by
+    cases a <;> simp only [LExpr.constArgs?, reduceCtorEq] at h
+    obtain ⟨cs', h', rfl⟩ := Option.map_eq_some_iff.mp h
+    intro c hc
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact hP _ List.mem_cons_self _ (by simp [LExpr.getConsts])
+    · exact LExpr.constArgs?_forall h' (fun a ha => hP a (List.mem_cons_of_mem _ ha)) c hc
+
+/-- Substitution leaves an integer literal alone. -/
+@[simp] theorem LConst.substOpaque_intConst (i : Int) :
+    (LConst.intConst i).substOpaque σ = .intConst i :=
+  rfl
+
+/-- Substitution leaves a Boolean literal alone. -/
+@[simp] theorem LConst.substOpaque_boolConst (b : Bool) :
+    (LConst.boolConst b).substOpaque σ = .boolConst b :=
+  rfl
+
+/-- Substitution on a sequence literal maps its elements. -/
+@[simp] theorem LConst.substOpaque_sequenceConst (a : LSort) (xs : Array LConst) :
+    (LConst.sequenceConst a xs).substOpaque σ =
+      .sequenceConst (a.substOpaque σ) (xs.map (LConst.substOpaque σ)) := by
+  obtain ⟨xs⟩ := xs
+  simp [LConst.substOpaque, LConst.substOpaqueElems_eq_map]
+
+/-- Substitution on a map literal maps its default and entries. -/
+@[simp] theorem LConst.substOpaque_mapConst (k v : LSort) (d : LConst)
+    (xs : Array (LConst × LConst)) :
+    (LConst.mapConst k v d xs).substOpaque σ =
+      .mapConst (k.substOpaque σ) (v.substOpaque σ) (d.substOpaque σ)
+        (xs.map (fun p => (p.1.substOpaque σ, p.2.substOpaque σ))) := by
+  obtain ⟨xs⟩ := xs
+  simp [LConst.substOpaque, LConst.substOpaqueEntries_eq_map]
+
+/-- A sequence literal keeps the sorts of its datatype values when its elements do. -/
+theorem LConst.dataSortsKept_sequenceConst (a : LSort) (xs : Array LConst) :
+    (LConst.sequenceConst a xs).dataSortsKept σ = xs.toList.all (LConst.dataSortsKept σ) := by
+  obtain ⟨xs⟩ := xs
+  simp [LConst.dataSortsKept, LConst.dataSortsKeptElems_eq_all]
+
+/-- A map literal keeps the sorts of its datatype values when its default and entries do. -/
+theorem LConst.dataSortsKept_mapConst (k v : LSort) (d : LConst) (xs : Array (LConst × LConst)) :
+    (LConst.mapConst k v d xs).dataSortsKept σ =
+      (d.dataSortsKept σ &&
+        xs.toList.all (fun p => p.1.dataSortsKept σ && p.2.dataSortsKept σ)) := by
+  obtain ⟨xs⟩ := xs
+  simp [LConst.dataSortsKept, LConst.dataSortsKeptEntries_eq_all]
+
+/-- Renaming free variables keeps which arguments are literals. -/
+theorem LExpr.constArgs?_relabelFvars {T : LExprParams}
+    (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
+    ∀ args : List (LExpr T.mono),
+      LExpr.constArgs? (args.map (LExpr.relabelFvars ρ)) = LExpr.constArgs? args
+  | [] => rfl
+  | a :: rest => by
+    cases a <;> simp [LExpr.constArgs?, LExpr.relabelFvars, LExpr.constArgs?_relabelFvars ρ rest]
+
+end
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+
+/-- Renaming distributes over `LExpr.mkApp`. -/
+theorem LExpr.mkApp_relabelFvars (m : T.Metadata) (f : LExpr T.mono) (args : List (LExpr T.mono)) :
+    (LExpr.mkApp m f args).relabelFvars ρ =
+      LExpr.mkApp m (f.relabelFvars ρ) (args.map (LExpr.relabelFvars ρ)) := by
+  induction args generalizing f with
+  | nil => rfl
+  | cons a rest ih => simp only [LExpr.mkApp, List.map_cons, ih, LExpr.relabelFvars]
+
+/-- Renaming distributes over `LExpr.absMulti`. -/
+theorem LExpr.absMulti_relabelFvars (m : T.Metadata) (tys : List LMonoTy) (body : LExpr T.mono) :
+    (LExpr.absMulti m tys body).relabelFvars ρ = LExpr.absMulti m tys (body.relabelFvars ρ) := by
+  induction tys with
+  | nil => rfl
+  | cons t rest ih =>
+    simp only [LExpr.absMulti, List.foldr_cons, LExpr.relabelFvars] at ih ⊢; rw [ih]
+
+end
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+variable {p : String → Bool}
+
+mutual
+/-- `σ` leaves alone a constant all of whose type constructor names satisfy `p`, when it maps
+    no name satisfying `p`; and if the constant is well typed, its datatype values keep their
+    datatype sorts. -/
+theorem LConst.substOpaque_eq_self_of_allTyNames
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ c : LConst, c.allTyNames p = true →
+      c.substOpaque σ = c ∧ (c.wt = true → c.dataSortsKept σ = true)
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .boolConst _, _ => ⟨rfl, fun _ => rfl⟩
+  | .mapConst k v d ⟨es⟩, h => by
+    simp only [LConst.allTyNames, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨hk, hv⟩, hd⟩, hes⟩ := h
+    obtain ⟨hd1, hd2⟩ := LConst.substOpaque_eq_self_of_allTyNames hp d hd
+    obtain ⟨he1, he2⟩ := LConst.substOpaque_eq_self_of_allTyNamesEntries hp es hes
+    refine ⟨?_, fun hw => ?_⟩
+    · simp only [LConst.substOpaque, LSort.substOpaque_eq_self_of_allTyNames hp k hk,
+        LSort.substOpaque_eq_self_of_allTyNames hp v hv, hd1, he1]
+    · simp only [LConst.wt, Bool.and_eq_true] at hw
+      simp only [LConst.dataSortsKept, hd2 hw.1.1, he2 k v hw.2, Bool.and_self]
+  | .sequenceConst a ⟨es⟩, h => by
+    simp only [LConst.allTyNames, Bool.and_eq_true] at h
+    obtain ⟨he1, he2⟩ := LConst.substOpaque_eq_self_of_allTyNamesElems hp es h.2
+    refine ⟨?_, fun hw => ?_⟩
+    · simp only [LConst.substOpaque, LSort.substOpaque_eq_self_of_allTyNames hp a h.1, he1]
+    · simp only [LConst.wt] at hw
+      simp only [LConst.dataSortsKept, he2.1 a hw]
+  | .dataConst n as s ⟨es⟩, h => by
+    simp only [LConst.allTyNames, Bool.and_eq_true] at h
+    obtain ⟨⟨has, hs⟩, hes⟩ := h
+    obtain ⟨he1, he2⟩ := LConst.substOpaque_eq_self_of_allTyNamesElems hp es hes
+    have hs' := LSort.substOpaque_eq_self_of_allTyNames hp s hs
+    refine ⟨?_, fun hw => ?_⟩
+    · simp only [LConst.substOpaque, LSort.substOpaque_map_eq_self_of_allTyNames hp as has, hs',
+        he1]
+    · simp only [LConst.wt, Bool.and_eq_true] at hw
+      simp only [LConst.dataSortsKept, hs', hw.1, he2.2 as hw.2, Bool.and_self]
+/-- `LConst.substOpaque_eq_self_of_allTyNames` on map entries. -/
+theorem LConst.substOpaque_eq_self_of_allTyNamesEntries
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ es : List (LConst × LConst), LConst.allTyNamesEntries p es = true →
+      LConst.substOpaqueEntries σ es = es ∧
+        ∀ k v, LConst.wtEntries k v es = true → LConst.dataSortsKeptEntries σ es = true
+  | [], _ => ⟨rfl, fun _ _ _ => rfl⟩
+  | (a, b) :: rest, h => by
+    simp only [LConst.allTyNamesEntries, Bool.and_eq_true] at h
+    obtain ⟨⟨ha, hb⟩, hr⟩ := h
+    obtain ⟨ha1, ha2⟩ := LConst.substOpaque_eq_self_of_allTyNames hp a ha
+    obtain ⟨hb1, hb2⟩ := LConst.substOpaque_eq_self_of_allTyNames hp b hb
+    obtain ⟨hr1, hr2⟩ := LConst.substOpaque_eq_self_of_allTyNamesEntries hp rest hr
+    refine ⟨by simp only [LConst.substOpaqueEntries, ha1, hb1, hr1], fun k v hw => ?_⟩
+    simp only [LConst.wtEntries, Bool.and_eq_true, decide_eq_true_eq] at hw
+    simp only [LConst.dataSortsKeptEntries, ha2 hw.1.1.1.1, hb2 hw.1.1.2, hr2 k v hw.2,
+      Bool.and_self]
+/-- `LConst.substOpaque_eq_self_of_allTyNames` on lists. -/
+theorem LConst.substOpaque_eq_self_of_allTyNamesElems
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ es : List LConst, LConst.allTyNamesElems p es = true →
+      LConst.substOpaqueElems σ es = es ∧
+        (∀ a, LConst.wtElems a es = true → LConst.dataSortsKeptElems σ es = true) ∧
+        ∀ ss, LConst.wtArgs ss es = true → LConst.dataSortsKeptElems σ es = true
+  | [], _ => ⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+  | a :: rest, h => by
+    simp only [LConst.allTyNamesElems, Bool.and_eq_true] at h
+    obtain ⟨ha1, ha2⟩ := LConst.substOpaque_eq_self_of_allTyNames hp a h.1
+    obtain ⟨hr1, hr2, hr3⟩ := LConst.substOpaque_eq_self_of_allTyNamesElems hp rest h.2
+    refine ⟨by simp only [LConst.substOpaqueElems, ha1, hr1], fun s hw => ?_, fun ss hw => ?_⟩
+    · simp only [LConst.wtElems, Bool.and_eq_true] at hw
+      simp only [LConst.dataSortsKeptElems, ha2 hw.1.1, hr2 s hw.2, Bool.and_self]
+    · cases ss with
+      | nil => simp [LConst.wtArgs] at hw
+      | cons s ss =>
+        simp only [LConst.wtArgs, Bool.and_eq_true] at hw
+        simp only [LConst.dataSortsKeptElems, ha2 hw.1.1, hr3 ss hw.2, Bool.and_self]
+end
+
+/-- `σ` leaves alone an expression all of whose type constructor names satisfy `p`, when it
+    maps no name satisfying `p`. -/
+theorem LExpr.substOpaque_eq_self_of_allTyNames
+    (hp : ∀ n s, σ n = some s → p n = false) :
+    ∀ e : LExpr T.mono, e.allTyNames p = true → e.substOpaque σ = e := by
+  intro e
+  induction e with
+  | const m c =>
+    intro h
+    simp [LExpr.substOpaque, (LConst.substOpaque_eq_self_of_allTyNames hp c h).1]
+  | op m o ty | fvar m o ty =>
+    intro h
+    cases ty with
+    | none => rfl
+    | some t =>
+      simp only [LExpr.allTyNames, Option.all_some] at h
+      simp [LExpr.substOpaque, LMonoTy.substOpaque_eq_self_of_allTyNames hp t h]
+  | bvar => intro _; rfl
+  | abs m n ty e ih =>
+    intro h
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    cases ty with
+    | none => simp [LExpr.substOpaque, ih h.2]
+    | some t =>
+      simp only [Option.all_some] at h
+      simp [LExpr.substOpaque, LMonoTy.substOpaque_eq_self_of_allTyNames hp t h.1, ih h.2]
+  | quant m k n ty tr e ihtr ihe =>
+    intro h
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    cases ty with
+    | none => simp [LExpr.substOpaque, ihtr h.1.2, ihe h.2]
+    | some t =>
+      simp only [Option.all_some] at h
+      simp [LExpr.substOpaque, LMonoTy.substOpaque_eq_self_of_allTyNames hp t h.1.1, ihtr h.1.2,
+        ihe h.2]
+  | app m f a ihf iha =>
+    intro h
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp [LExpr.substOpaque, ihf h.1, iha h.2]
+  | ite m c t e ihc iht ihe =>
+    intro h
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp [LExpr.substOpaque, ihc h.1.1, iht h.1.2, ihe h.2]
+  | eq m a b iha ihb =>
+    intro h
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp [LExpr.substOpaque, iha h.1, ihb h.2]
+
+/-- The constants of an expression all of whose type constructor names satisfy `p` have type
+    constructor names satisfying `p`. -/
+theorem LExpr.allTyNames_getConsts :
+    ∀ e : LExpr T.mono, e.allTyNames p = true → ∀ c ∈ e.getConsts, c.allTyNames p = true := by
+  intro e
+  induction e with
+  | const m c =>
+    intro h c' hc
+    simp only [LExpr.getConsts, List.mem_singleton] at hc
+    subst hc; exact h
+  | op | fvar | bvar => intro _ c hc; simp [LExpr.getConsts] at hc
+  | abs m n ty e ih =>
+    intro h c hc
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    exact ih h.2 c (by simpa [LExpr.getConsts] using hc)
+  | quant m k n ty tr e ihtr ihe =>
+    intro h c hc
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (ihtr h.1.2 c) (ihe h.2 c)
+  | app m f a ihf iha =>
+    intro h c hc
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (ihf h.1 c) (iha h.2 c)
+  | ite m c t e ihc iht ihe =>
+    intro h x hx
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp only [LExpr.getConsts, List.mem_append] at hx
+    exact hx.elim (fun hx => hx.elim (ihc h.1.1 x) (iht h.1.2 x)) (ihe h.2 x)
+  | eq m a b iha ihb =>
+    intro h c hc
+    simp only [LExpr.allTyNames, Bool.and_eq_true] at h
+    simp only [LExpr.getConsts, List.mem_append] at hc
+    exact hc.elim (iha h.1 c) (ihb h.2 c)
+
+end
+
 end -- public section
 
 end Lambda

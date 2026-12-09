@@ -170,7 +170,7 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   have hinOff : NamesOff st.inputs := fun x hx => hfresh₀ x (List.mem_append_left _
     (List.mem_append_right _ hx))
   -- the initial environments
-  obtain ⟨⟨hf', hσ'⟩, hsafe, hcl, -⟩ := hρ
+  obtain ⟨⟨hf', hσ'⟩, hsafe, hcl⟩ := hρ
   rcases ρ₀' with ⟨σ', f'⟩
   simp only at hf' hσ'
   subst hf' hσ'
@@ -186,7 +186,7 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     by_cases hx : x = entryHeapVar
     · subst hx
       have hq3 : H = v := by simp [← hHdef, entryHeap, hv]
-      exact safeRef_of_isOfTy (hq3 ▸ hH.1) (by decide)
+      exact safeRef_of_isOfTy (hq3 ▸ hH.1) (by decide) (by decide)
     · exact hsafe x v hx hv
   have hnoHeap : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₀ y = none := by
     intro y hy

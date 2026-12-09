@@ -146,6 +146,21 @@ theorem CoreIdent.mkOld_injective {a b : String} (h : CoreIdent.mkOld a = CoreId
 def CoreIdent.isOldIdent (ident : CoreIdent) : Bool :=
   CoreIdent.oldStr.toList.isPrefixOf ident.name.toList
 
+/-- The name `n` without its first `old ` prefix, if it has one. -/
+def CoreIdent.dropOld? (n : String) : Option String :=
+  if n.startsWith CoreIdent.oldStr then some (n.drop CoreIdent.oldStr.length).toString else none
+
+/-- The number of `old ` prefixes of the name `n`, and the name without them: `old old x` is `x`
+    under two. -/
+def CoreIdent.splitOlds (n : String) : Nat × String :=
+  go n.length n
+where
+  go : Nat → String → Nat × String
+    | 0, n => (0, n)
+    | k + 1, n => match CoreIdent.dropOld? n with
+      | some m => let (d, b) := go k m; (d + 1, b)
+      | none => (0, n)
+
 instance : ToFormat CoreIdent where
   format i := CoreIdent.toPretty i
 

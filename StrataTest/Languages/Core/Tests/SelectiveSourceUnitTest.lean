@@ -99,7 +99,7 @@ info: $__callElimAssert_n_positive_2: filter level at MainProc: true,
     annotations the type checker adds. -/
 private def claimAt (vcgen : Core.VCGenMode) : IO Unit := do
   let options := { Core.VerifyOptions.quiet with
-    proceduresToVerify := some ["MainProc"], celMode := some .gating, vcgen }
+    proceduresToVerify := some ["MainProc"], celMode := .gating, vcgen }
   let rs ← Core.verify pgm (options := options)
   for r in rs do
     match r.reconstruction with

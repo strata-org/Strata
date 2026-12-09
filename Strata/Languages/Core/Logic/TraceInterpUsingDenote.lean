@@ -6,8 +6,8 @@
 module
 
 public import Strata.DL.Imperative.Logic.TraceInterp
-public import Strata.DL.Lambda.LExprDenoteEval
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.Languages.Core.Expressions
 
 /-! # Denotational interpretation of Core event conditions

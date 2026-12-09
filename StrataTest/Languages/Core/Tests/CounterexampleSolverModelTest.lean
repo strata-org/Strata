@@ -9,7 +9,7 @@ meta import Strata.Languages.Core
 meta import Strata.Languages.Core.Counterexample.ModelToValuation
 meta import Strata.Languages.Core.Counterexample.ValuationToRun
 meta import Strata.Languages.Core.Counterexample.ModelAnonymous
-meta import StrataTest.DL.SMT.ModelTestHarness
+meta import StrataTest.Languages.SMT.ModelTestHarness
 meta import StrataTest.Util.TimeBound
 import StrataDDM.Integration.Lean.HashCommands
 
@@ -251,7 +251,7 @@ procedure mapAt(a : Map int int, b : Map int bool) {
 info: [a@1, b@1]: genuine
 input store:
   a@1 ↦ mapConst<int>(5)
-  b@1 ↦ (mapConst<int>(true))[2:=false]
+  b@1 ↦ (mapConst<int>(true))[2 := false]
 oracle: []
 -/
 #guard_msgs in

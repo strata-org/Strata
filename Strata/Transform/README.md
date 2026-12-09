@@ -38,8 +38,9 @@ Identifiers") describes this in more detail.
   `CoreSpecHoareConnection.lean` specializes the transport to Core triples
   (`Core.Logic.Hoare.Triple`) for passes whose trace relation matches events one by one.
 - `CoreSpecification.lean` / `CoreSpecificationProps.lean` — the Core instances of the
-  shared statements, and `PhasePreservesWellTypedWhen`, the statement that a phase keeps programs
-  well typed.
+  shared statements, the entry condition of a procedure (`ProcEnvWF`),
+  `PhasePreservesWellTypedWhen`, the statement that a phase keeps programs well typed, and
+  `PhasePreservesContractTripleWhen`, the statement that a phase carries contract triples back.
 
 The other program-level statements used for whole pipelines (`PhaseOverapproximatesFrom`,
 `PhaseReflectsLemmas`, `PhasePreservesDeductiveVerificationFrom`) are not here. They are in
@@ -86,10 +87,12 @@ A pass named `<Pass>` is laid out as follows.
    `Simplify/`, `WP/` and `Passive/` do. Each file there should cover one part of the pass, and
    its name should say which part.
 
-## Correctness statements
+## Statement-level correctness statements
 
-A pass's top-level statement takes one of the following forms. Each section below explains one
-form in one paragraph of fewer than 10 sentences.
+A pass's top-level statement takes one of the forms in this and the next two sections. Each
+subsection explains one form succinctly, in fewer than 7 sentences; for details or relevant
+lemmas, refer to the file named in its heading. The statements in this section are about one
+statement list, usually a procedure body.
 
 ### `OverapproximatesTraces` and its variants (`Specification.lean`)
 
@@ -124,25 +127,36 @@ events one by one, carries a Hoare triple proved on the output back to the input
 `StrataTest/Languages/Core/Tests/Logic/HoareAfter<Pass>.lean` tests use it to carry a contract
 proved on the output back to the input.
 
+## Program-level correctness statements
+
+Each subsection explains one form succinctly, in fewer than 7 sentences; for details or relevant
+lemmas, refer to the file named in its heading. The statements in this section are about a whole
+program, or a whole `PipelinePhase`.
+
 ### Per-procedure results over a program (`*_coreProgram`)
 
-The statements above are about one statement list. A `*_coreProgram` theorem lifts them to the
-program-level transform: when the pass turns `p` into `p'`, each structured procedure body `ss`
-of `p` has a body `ss'` at the same declaration index of `p'`, and the overapproximation,
-`assertValid` or `triple` statement holds between `ss` and `ss'` (for example
-`Core.LoopElim.overapproximatesTraces_coreProgram`). The first two are stated for the
-transformation sending only `ss` to `ss'` (`fun s => if s = ss then some ss' else none`;
-`assertValidityPreservedWhen_single` builds the second). `validOnTracesVerifier_coreProgram` adds
-that a verifier that is valid on traces and accepts `ss'` makes every assertion of `ss` valid.
+A `*_coreProgram` theorem lifts a statement-level statement to the program-level transform: when
+the pass turns `p` into `p'`, each structured procedure body `ss` of `p` has a body `ss'` at the
+same declaration index of `p'`, and the overapproximation, `assertValid` or `triple` statement
+holds between `ss` and `ss'` (for example `Core.LoopElim.overapproximatesTraces_coreProgram`).
+The first two are stated for the transformation sending only `ss` to `ss'`
+(`fun s => if s = ss then some ss' else none`; `assertValidityPreservedWhen_single` builds the
+second). `validOnTracesVerifier_coreProgram` adds that a verifier that is valid on traces and
+accepts `ss'` makes every assertion of `ss` valid.
 
-### Procedure correctness from a verification statement (`ProcedureAssertsValidOnTraces`)
+### `PhasePreservesContractTripleWhen` (`CoreSpecification.lean`)
 
-A pass that builds a statement to verify a procedure against its contract states that the
-validity of that statement gives `ProcedureAssertsValidOnTraces`
-(`Languages/Core/Analysis/ProcedureCorrectness.lean`): the procedure exists, every assertion its
-body reaches is valid, and the non-free postconditions hold at the end of every run of the
-body that finishes. `procBodyVerify_procedureCorrectOnTraces` (`ProcBodyVerifyCorrect.lean`)
-is the example.
+`PhasePreservesContractTripleWhen Pre params params' phase` says that every successful run of
+`phase` on a well-typed program `p` with `Pre C ts p f`, from a state as in
+`PhasePreservesWellTypedWhen`, returns a program in which the contract triple
+(`Procedure.contractTriple`) of `f` at `params'` gives the one of `f` in `p` at `params`, at every
+instance of its type parameters. Loop elimination, the insertion of loop invariant checks and
+`GenOpaqueTypeParams` state it, and the `HoareAfter<Pass>` tests compose their statements. A
+condition of `Pre` that a program fact names is stated as that fact (`ProgramFact.*.holds p`), here
+and in `PhasePreservesWellTypedWhen`, so that the facts the pipeline tracks can discharge it. This
+predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` are meant to
+converge on one "a phase keeps `P` when `Q`" form, against which a new phase property should be
+written.
 
 ### The phase contract (`Languages/Core/PipelinePhase.lean`)
 
@@ -154,15 +168,16 @@ the proofs.
 
 ### Keeping programs well typed (`PhasePreservesWellTypedWhen`, `CoreSpecification.lean`)
 
-A statement about a whole `PipelinePhase`: `PhasePreservesWellTypedWhen Pre phase` says that every
-successful run of the phase, from a state with a well-formed generator and a factory holding
-`Core.Factory`, on a program that `TypeSpec.ProgramWellTyped` accepts in a context `C` (holding
-that factory and `Core.KnownTypes`) and scopes `ts` with `Pre C ts p`, returns a program accepted
-in the same `C` and `ts`, and ends in a state with the same properties, so the statements of
-consecutive phases compose, each starting from the factory the one before it left.
-Keeping `C` and `ts` fixed fits phases that add only local variables and labels. A pass states it
-as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in `<Pass>Correct.lean`
-when there is no Core-level file.
+`PhasePreservesWellTypedWhen Pre phase` says that every successful run of the phase on a program
+that `TypeSpec.ProgramWellTyped` accepts in a context `C` and scopes `ts` with `Pre C ts p`, from a
+state with a well-formed generator and a factory that holds `Core.Factory` and that `C` holds,
+returns a program accepted in the same `C` and `ts` and ends in a state of the same kind, so the
+statements of consecutive phases compose. Keeping `C` and `ts` fixed fits phases that add local
+variables and labels, or declarations that `ProgramWellTyped` types itself, such as opaque types.
+A pass states it as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in
+`<Pass>Correct.lean` when there is no Core-level file. A program well typed in empty scopes makes
+progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does too; a run about
+to call a callee that runs forever counts as making progress.
 
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 
@@ -181,9 +196,22 @@ asserted under the facts before it, whose truth implies the original's (`DeclsRe
 programs without procedures it gives `PhaseOverapproximatesFrom`
 (`PhaseReflectsLemmas.overapproximates`). `MonomorphizeFunctionsCorrect.lean` is an example.
 
-### Correctness statements whose styles are not conventional
+## Correctness statements whose styles are not conventional
 
-#### CallElim: rests on callee contracts
+Each subsection explains one form succinctly, in fewer than 7 sentences; for details or relevant
+lemmas, refer to the file named in its heading. The statements in this section do not take the
+forms above: they rest on other premises or conclude other properties.
+
+### ProcBodyVerify: procedure correctness from a verification statement
+
+A pass that builds a statement to verify a procedure against its contract states that the
+validity of that statement gives `ProcedureAssertsValidOnTraces`
+(`Languages/Core/Analysis/ProcedureCorrectness.lean`): the procedure exists, every assertion its
+body reaches is valid, and the non-free postconditions hold at the end of every run of the
+body that finishes. `procBodyVerify_procedureCorrectOnTraces` (`ProcBodyVerifyCorrect.lean`)
+is the example.
+
+### CallElim: rests on callee contracts
 
 Call elimination replaces a call by its callee's contract (assertions of the preconditions,
 havocs of the results, assumptions of the postconditions), so the target over-approximates the

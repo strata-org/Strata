@@ -51,7 +51,7 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify genericCallPgm
   (options := { VerifyOptions.quiet with
-    vcgen := .wp, solver := "z3", celMode := some .gating })
+    vcgen := .wp, solver := "z3", celMode := .gating })
 
 /--
 info:
@@ -66,7 +66,7 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify genericCallPgm
   (options := { VerifyOptions.quiet with
-    vcgen := .symbolic, solver := "z3", celMode := some .gating })
+    vcgen := .symbolic, solver := "z3", celMode := .gating })
 
 /-- Generic code under counterexamples the replay does not confirm. `loopPoly` is the
     assertion of `polyBad` through `idf`, behind `if (i != 10)` after a loop that ends with `i`
@@ -114,7 +114,7 @@ procedure callPolyBool() {
 def unconfirmedVerdicts : IO Unit := do
   for vcgen in [_root_.Core.VCGenMode.symbolic, .wp] do
     let rs ← Core.verify genericUnconfirmedPgm
-      (options := { VerifyOptions.quiet with vcgen, solver := "z3", celMode := some .gating })
+      (options := { VerifyOptions.quiet with vcgen, solver := "z3", celMode := .gating })
     let got := rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label} {r.formatOutcome}"
     let want := ["insertLoopInvAssert_invariant_loop_6_0 ✅ pass",
       "loopPolyBad ❓ unknown (counterexample not confirmed)",
@@ -148,7 +148,7 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify synonymLocalPgm
   (options := { VerifyOptions.quiet with
-    vcgen := .wp, solver := "z3", celMode := some .gating })
+    vcgen := .wp, solver := "z3", celMode := .gating })
 
 /--
 info:
@@ -159,7 +159,7 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify synonymLocalPgm
   (options := { VerifyOptions.quiet with
-    vcgen := .symbolic, solver := "z3", celMode := some .gating })
+    vcgen := .symbolic, solver := "z3", celMode := .gating })
 
 /-- A value of a datatype with a type parameter, at the instance `Box int`, built from the
     input `x` before the failing assertion. In the program type checking returns, `MkBox` is
@@ -181,7 +181,7 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify boxInstancePgm
   (options := { VerifyOptions.quiet with
-    vcgen := .wp, solver := "z3", celMode := some .gating })
+    vcgen := .wp, solver := "z3", celMode := .gating })
 
 /--
 info:
@@ -192,7 +192,7 @@ Result: ❌ fail
 #guard_msgs in
 #eval Core.verify boxInstancePgm
   (options := { VerifyOptions.quiet with
-    vcgen := .symbolic, solver := "z3", celMode := some .gating })
+    vcgen := .symbolic, solver := "z3", celMode := .gating })
 
 end Strata.CounterexamplePolymorphicFunctionTest
 

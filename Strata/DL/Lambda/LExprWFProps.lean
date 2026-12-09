@@ -785,6 +785,20 @@ theorem allUserProvidedTypes_fvarAnnotations {T : LExprParamsT} {p : T.TypeType 
   induction e <;> simp_all [LExpr.allUserProvidedTypes, LExpr.fvarAnnotations, or_imp,
     Option.all_eq_true]
 
+/-- If every user-provided annotation of an expression satisfies `p`, so does every operator
+    annotation. -/
+theorem allUserProvidedTypes_opAnnots {T : LExprParamsT} {p : T.TypeType → Bool} :
+    ∀ (e : LExpr T), LExpr.allUserProvidedTypes e p = true →
+      ∀ o t, (o, t) ∈ LExpr.opAnnots e → p t = true := by
+  intro e
+  induction e with
+  | op _ _ ty => cases ty <;> simp_all [LExpr.allUserProvidedTypes, LExpr.opAnnots]
+  | _ =>
+    intro h o t ho
+    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true, LExpr.opAnnots,
+      List.mem_append] at h ho
+    grind
+
 /-- An identifier absent from an expression's free-variable names is fresh for
     the expression at any annotation. -/
 public theorem fresh_of_notMem_getVars {T : LExprParams} {x : T.Identifier}
@@ -1554,10 +1568,54 @@ theorem opAnnots_replaceUserProvidedType (e : LExpr T.mono)
   | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.opAnnots]
 
 omit [DecidableEq T.IDMeta] in
+/-- Annotating free variables with types a map `f` fixes commutes with applying `f` to the
+    annotations. -/
+theorem annotateFvars_replaceUserProvidedType (ann : Identifier T.IDMeta → Option LMonoTy)
+    (f : LMonoTy → LMonoTy) (hf : ∀ x t, ann x = some t → f t = t) (e : LExpr T.mono) :
+    (LExpr.replaceUserProvidedType e f).annotateFvars ann =
+      LExpr.replaceUserProvidedType (e.annotateFvars ann) f := by
+  induction e with
+  | fvar m x uty =>
+    simp only [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+    cases hx : ann x with
+    | none => rfl
+    | some t => simp [hf x t hx]
+  | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+
+omit [DecidableEq T.IDMeta] in
+/-- Annotating the free variables of `replaceUserProvidedType e f` with the annotations `ann`
+    mapped through `f` equals applying `f` after annotating `e` with `ann`. -/
+theorem annotateFvars_map_replaceUserProvidedType (ann : Identifier T.IDMeta → Option LMonoTy)
+    (f : LMonoTy → LMonoTy) (e : LExpr T.mono) :
+    (LExpr.replaceUserProvidedType e f).annotateFvars (fun x => (ann x).map f) =
+      LExpr.replaceUserProvidedType (e.annotateFvars ann) f := by
+  induction e with
+  | fvar m x uty =>
+    simp only [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+    cases ann x <;> rfl
+  | _ => simp_all [LExpr.replaceUserProvidedType, LExpr.annotateFvars]
+
+omit [DecidableEq T.IDMeta] in
 /-- Rewriting annotations by the identity leaves an expression unchanged. -/
 @[simp] theorem replaceUserProvidedType_id (e : LExpr T.mono) :
     LExpr.replaceUserProvidedType e id = e := by
   induction e <;> simp_all [LExpr.replaceUserProvidedType]
+
+/-- Substituting for operators expressions with no free variables keeps the free variables. -/
+theorem freeVars_substOps [Hashable T.IDMeta]
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono))
+    (h : ∀ n mk, sm.find? n = some mk → ∀ ty, (mk ty).freeVars = []) (e : LExpr T.mono) :
+    (e.substOps sm).freeVars = e.freeVars := by
+  unfold substOps
+  split
+  · rfl
+  induction e with
+  | op m o ty =>
+    simp only [substOps.substOpsAux]
+    cases hf : sm.find? o with
+    | none => rfl
+    | some mk => exact h o mk hf ty
+  | _ => simp_all [substOps.substOpsAux, freeVars]
 
 end LExpr
 
@@ -1774,6 +1832,13 @@ theorem getConsts_mapExprTys {T : LExprParams} (f : LMonoTy → LMonoTy) (e : LE
   | eq m e1 e2 ih1 ih2 =>
     simp only [mapExprTys, LExpr.replaceUserProvidedType, LExpr.getConsts] at ih1 ih2 ⊢
     rw [ih1, ih2]
+
+/-- Renaming free variables by `g` (`LExpr.mapFvarNames`) is relabeling them by `g`, ignoring
+    their annotations (`LExpr.relabelFvars`). -/
+theorem LExpr.mapFvarNames_eq_relabelFvars {T : LExprParams}
+    (g : Identifier T.IDMeta → Identifier T.IDMeta) (e : LExpr T.mono) :
+    LExpr.mapFvarNames g e = e.relabelFvars (fun x _ => g x) := by
+  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.relabelFvars]
 
 end
 

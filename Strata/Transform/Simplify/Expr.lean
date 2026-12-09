@@ -498,14 +498,23 @@ def Ctx.record (ctx : Ctx) (x : CoreIdent) (v : Expression.Expr) : Ctx :=
     then ctx
     else { ctx with values := ctx.values.insert x v }
 
+/-- `v` uses a type constructor named in `types`: in a type annotation (`exprAnnotTys`) or in a
+    sort a constant of `v` carries (`LConst.tyRefs`). An empty `types` is checked without walking
+    `v`. -/
+def usesTypes (types : Std.HashSet String) (v : Expression.Expr) : Bool :=
+  !types.isEmpty &&
+    ((exprAnnotTys v).any (fun t => (getTypeRefs t).any types.contains) ||
+      (LExpr.getConsts v).any (fun c => c.tyRefs.any types.contains))
+
 /-- The definitions a set of predecessor contexts agree on: for each variable named in
     `assigned` and not in `scopedNames`, the value every context in `live` records for
-    it, provided they all record the same one and it mentions none of `scopedNames`.
+    it, provided they all record the same one, it mentions none of `scopedNames`, and its
+    type annotations use none of the types named in `scopedTypes`.
 
     Such a value is one the first context records, so the candidates are read off its
     `values`, which bounds the work by what is known rather than by what is written. A
     single written name is looked up in those values instead. -/
-def agreedDefs (live : List Ctx) (assigned scopedNames : Std.HashSet String) :
+def agreedDefs (live : List Ctx) (assigned scopedNames scopedTypes : Std.HashSet String) :
     List (CoreIdent × Expression.Expr) :=
   match live with
   | [] => []
@@ -514,7 +523,8 @@ def agreedDefs (live : List Ctx) (assigned scopedNames : Std.HashSet String) :
       !scopedNames.contains x.name &&
         rest.all (fun (c : Ctx) => match Map.find? c.values x with
                                  | some v' => v'.beqIgnoringMetadata v | none => false) &&
-        !(HasFvars.getFvars (P := Core.Expression) v).any (fun f => scopedNames.contains f.name)
+        !(HasFvars.getFvars (P := Core.Expression) v).any (fun f => scopedNames.contains f.name) &&
+        !usesTypes scopedTypes v
     if assigned.size == 1 then
       assigned.toList.filterMap fun n =>
         let x : CoreIdent := ⟨n, ()⟩
@@ -534,10 +544,10 @@ def recordAgreed (base : Ctx) (agreed : List (CoreIdent × Expression.Expr)) : C
     Only agreement is recorded. A value the predecessors disagree on could be merged as
     an `ite` over the path taken, but that would enlarge every later use of the name.
     When nothing was written, nothing is forgotten and nothing can be agreed on. -/
-def Ctx.join (base : Ctx) (live : List Ctx) (assigned scopedNames : Std.HashSet String) :
-    Ctx :=
+def Ctx.join (base : Ctx) (live : List Ctx)
+    (assigned scopedNames scopedTypes : Std.HashSet String) : Ctx :=
   if assigned.isEmpty then base
-  else recordAgreed (base.invalidate assigned) (agreedDefs live assigned scopedNames)
+  else recordAgreed (base.invalidate assigned) (agreedDefs live assigned scopedNames scopedTypes)
 
 /-- **One base command.** Simplify its expressions in `ctx`, and return the context
     that follows it: a deterministic write records its simplified value, a

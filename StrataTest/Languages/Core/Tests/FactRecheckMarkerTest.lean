@@ -54,7 +54,7 @@ def printVerdicts (marked : Bool) : IO Unit := do
   let program := if marked then mark program else program
   for vcgen in [Core.VCGenMode.symbolic, .wp] do
     let opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with
-      vcgen, solver := "z3", celMode := some .gating, removeIrrelevantAxioms := .Precise }
+      vcgen, solver := "z3", celMode := .gating, removeIrrelevantAxioms := .Precise }
     let verdict ← (Core.verifyProgram program opts).toIO IO.userError
     let sarif ← (Core.verifyProgram program { opts with outputSarif := true }).toIO IO.userError
     let pick (rs : Core.VCResults) := rs.toList.filter (·.obligation.label == "y_nonneg")

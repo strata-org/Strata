@@ -155,15 +155,15 @@ def mapBaseCmd (g : Expr → Expr) (t : LTy → LTy) : Cmd Core.Expression → C
   | .assume l b md => .assume l (g b) md
   | .cover l b md => .cover l (g b) md
 
-/-- Applies `g` to the expressions of a command, `t` to its types and `elem` to the element type
-that an array command states. -/
-def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) : IRCmd → IRCmd
+/-- Applies `g` to the expressions of a command, `t` to its types, `elem` to the element type
+that an array command states and `test` to the type that a type test states. -/
+def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) : IRCmd → IRCmd
   | .cmd c => .cmd (mapBaseCmd g t c)
   | .cast x ty e m md => .cast x ty (g e) m md
   | .new x ty md => .new x ty md
   | .readField x o f md => .readField x (g o) f md
   | .writeField o f v md => .writeField (g o) f (g v) md
-  | .instanceOf x o ty md => .instanceOf x (g o) (t ty) md
+  | .instanceOf x o ty md => .instanceOf x (g o) (test ty) md
   | .newArray x ty len md => .newArray x (elem ty) (g len) md
   | .readElem x a i ty md => .readElem x (g a) (g i) (elem ty) md
   | .writeElem a i v ty md => .writeElem (g a) (g i) (g v) (elem ty) md
@@ -172,8 +172,9 @@ def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) : IRCmd → IRCmd
   | .call lhs p args md => .call lhs p (args.map g) md
   | .virtualCall lhs o meth args md => .virtualCall lhs o meth (args.map g) md
   | .throw e md => .throw (g e) md
+  | .opaque x ty tag keys md => .opaque x (t ty) tag (keys.map fun (k, kt) => (g k, t kt)) md
 
-def mapCmdExprs (g : Expr → Expr) (t : LTy → LTy) : IRCmd → IRCmd := mapCmd g t t
+def mapCmdExprs (g : Expr → Expr) (t : LTy → LTy) : IRCmd → IRCmd := mapCmd g t t t
 
 def mapTransfer (g : Expr → Expr) : DetTransferCmd Label Core.Expression → DetTransferCmd Label Core.Expression
   | .condGoto c lt lf md => .condGoto (g c) lt lf md
@@ -189,10 +190,10 @@ def mapBody (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : Body) : Body :=
     invariants := b.invariants.map fun inv => { inv with invariants := inv.invariants.map fun (n, e) => (n, g e) } }
 
 /-- Applies `m` to every type of the program outside its datatypes, the conditions of the
-preconditions and postconditions included, and `elem` to the element type that an array
-command states. -/
-def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy) (p : UnorderedProgram) :
-    UnorderedProgram :=
+preconditions and postconditions included, `elem` to the element type that an array command
+states and `test` to the type that a type test states. -/
+def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy)
+    (test : LMonoTy → LMonoTy := m) (p : UnorderedProgram) : UnorderedProgram :=
   let t := mapLTyTys m
   let g := mapExprMonoTys m
   let params := fun (ps : List (Core.Expression.Ident × LTy)) => ps.map fun (x, ty) => (x, t ty)
@@ -208,7 +209,7 @@ def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy) (p 
         outputs := params pr.outputs
         requires := pr.requires.map fun pre => { pre with cond := g pre.cond }
         ensures := pr.ensures.map fun post => { post with cond := g post.cond }
-        body := pr.body.map (mapBody (fun c => [mapCmd g t (mapLTyTys elem) c]) g) } }
+        body := pr.body.map (mapBody (fun c => [mapCmd g t (mapLTyTys elem) (mapLTyTys test) c]) g) } }
 
 def mapConstrTys (m : LMonoTy → LMonoTy) (c : LConstr Unit) : LConstr Unit :=
   { c with args := c.args.map fun (n, ty) => (n, m ty) }
@@ -219,11 +220,11 @@ def mapDatatypeTys (m : LMonoTy → LMonoTy) (dt : LDatatype Unit) : LDatatype U
   constrs := dt.constrs.map (mapConstrTys m)
   constrs_ne := by have := dt.constrs_ne; simpa using this
 
-/-- Applies `m` to every type of the program, and `elem` to the element type that an array
-command states. -/
+/-- Applies `m` to every type of the program, `elem` to the element type that an array command
+states and `test` to the type that a type test states. -/
 def UnorderedProgram.mapMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy := m)
-    (p : UnorderedProgram) : UnorderedProgram :=
-  { mapProgramMonoTys m elem p with datatypes := p.datatypes.map (mapDatatypeTys m) }
+    (test : LMonoTy → LMonoTy := m) (p : UnorderedProgram) : UnorderedProgram :=
+  { mapProgramMonoTys m elem test p with datatypes := p.datatypes.map (mapDatatypeTys m) }
 
 /-- Applies `m` to every type of the functions of the program: their inputs, their outputs and
 the types in their bodies, axioms, preconditions and measures. -/
@@ -255,7 +256,7 @@ def assignedNames : IRCmd → List String
   | .cmd (.init x ..) | .cmd (.set x ..) | .cast x .. => [x.name]
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
   | .new x .. | .readField x .. | .instanceOf x .. => [x.name]
-  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. => [x.name]
+  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. | .opaque x .. => [x.name]
   | _ => []
 
 /-- The variables that the commands of `b` declare or assign. -/
@@ -349,6 +350,7 @@ def cmdExprs : IRCmd → List Expr
   | .writeElem a i v _ _ => [a, i, v]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .new _ _ _ => []
+  | .opaque _ _ _ keys _ => keys.map (·.1)
 
 /-- The operator and type names a command uses. -/
 def ofCmd (c : IRCmd) : List String :=
@@ -357,6 +359,7 @@ def ofCmd (c : IRCmd) : List String :=
     | .writeElem _ _ _ ty _ => ofTy ty
     | .cast _ t _ _ _ | .new _ t _ | .virtualCall _ t _ _ _ => [t]
     | .readField _ _ r _ | .writeField _ r _ _ => [r.owner]
+    | .opaque _ ty _ keys _ => ofTy ty ++ keys.flatMap (ofTy ·.2)
     | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)
     | .arrayLength _ _ _ | .instanceOfComponent _ _ _ _ | .call _ _ _ _ | .throw _ _ => []
 

@@ -830,7 +830,7 @@ theorem dispatch_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
   have hst : (Program.unordered Γ').ctx.isSubtypeTy = (Program.unordered Γ).ctx.isSubtypeTy := by
     funext a b
     exact isSubtypeTy_congr (p := (Program.unordered Γ').ctx) (q := (Program.unordered Γ).ctx) hc
-      rfl rfl a b
+      (run_keeps hrun).2 rfl rfl a b
   funext o m ty
   have hov : (Program.unordered Γ').ctx.overriders o m = (Program.unordered Γ).ctx.overriders o m := by
     simp only [UnorderedProgram.overriders, hanc,

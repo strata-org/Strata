@@ -1948,7 +1948,7 @@ procedure P()
 /--
 info: REJECTED: Procedure 'P': assertion 'assert_0' leaves a type undetermined: it mentions an
 unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate opAnnotPgm)
@@ -1969,7 +1969,7 @@ procedure P()
 /--
 info: REJECTED: Procedure 'P': assertion 'e' leaves a type undetermined: it mentions an unresolved
 type variable, which is not a type parameter of the procedure; fix the type, for instance by
-annotating a binder or through a local variable declared at it
+writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedElemPgm)
@@ -2012,7 +2012,7 @@ spec {
 /--
 info: REJECTED: Procedure 'P': precondition 'r' leaves a type undetermined: it mentions an
 unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedPrePgm)
@@ -2054,7 +2054,7 @@ spec {
 /--
 info: REJECTED: Procedure 'P': postcondition 'q' leaves a type undetermined: it mentions an
 unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedPostPgm)
@@ -2076,7 +2076,7 @@ procedure P(out r : int)
 /--
 info: REJECTED: Procedure 'P': assumption 'h' leaves a type undetermined: it mentions an unresolved
 type variable, which is not a type parameter of the procedure; fix the type, for instance by
-annotating a binder or through a local variable declared at it
+writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedAssumePgm)
@@ -2098,7 +2098,7 @@ procedure P(out r : int)
 /--
 info: REJECTED: Procedure 'P': the initial value of 'x' leaves a type undetermined: it mentions an
 unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedInitPgm)
@@ -2119,7 +2119,7 @@ procedure P(out r : int)
 /--
 info: REJECTED: Procedure 'P': the value assigned to 'r' leaves a type undetermined: it mentions an
 unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedSetPgm)
@@ -2142,7 +2142,7 @@ procedure P(out r : int)
 /--
 info: REJECTED: Procedure 'P': an argument of the call to 'Q' leaves a type undetermined: it
 mentions an unresolved type variable, which is not a type parameter of the procedure; fix the type,
-for instance by annotating a binder or through a local variable declared at it
+for instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedCallArgPgm)
@@ -2168,7 +2168,7 @@ procedure P(out r : int)
 /--
 info: REJECTED: Procedure 'P': a loop guard, measure or invariant leaves a type undetermined: it
 mentions an unresolved type variable, which is not a type parameter of the procedure; fix the type,
-for instance by annotating a binder or through a local variable declared at it
+for instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedInvariantPgm)
@@ -2193,7 +2193,7 @@ procedure P(out r : int)
 /--
 info: REJECTED: Procedure 'P': a branch guard leaves a type undetermined: it mentions an unresolved
 type variable, which is not a type parameter of the procedure; fix the type, for instance by
-annotating a binder or through a local variable declared at it
+writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict (translate undeterminedIteGuardPgm)
@@ -2221,7 +2221,7 @@ private def unfixedBinderPgm : Program := { decls :=
 /--
 info: REJECTED: Procedure 'p': assertion 'a' leaves a type undetermined: it mentions an unresolved
 type variable, which is not a type parameter of the procedure; fix the type, for instance by
-annotating a binder or through a local variable declared at it
+writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval coreVerdict unfixedBinderPgm

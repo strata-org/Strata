@@ -1504,6 +1504,244 @@ $__mono#Sequence.select!#int
 #guard_msgs in
 #eval litAxiomsEncode
 
+---------------------------------------------------------------------
+/-! ### A copy follows the types it is instantiated at
+
+`id` and `twice` are declared before `Foo`, at which the axiom uses `twice`. Their copies at
+`Foo` follow the declaration of `Foo`, the copy of `id` before the copy of `twice` that calls it,
+so the output type-checks. -/
+
+private def laterTypePgm :=
+#strata
+program Core;
+function id<a>(x : a) : a { x }
+function twice<a>(x : a) : a { id(id(x)) }
+type Foo;
+axiom [ax]: forall x : Foo :: twice(x) == x;
+#end
+
+/--
+info: program Core;
+
+type Foo;
+function |$__mono#id#Foo| (x : Foo) : Foo {
+  x
+}
+function |$__mono#twice#Foo| (x : Foo) : Foo {
+  |$__mono#id#Foo|(|$__mono#id#Foo|(x))
+}
+axiom [ax]: forall x : Foo :: |$__mono#twice#Foo|(x) == x;
+-/
+#guard_msgs in
+#eval fmtMonoFns laterTypePgm
+
+#guard allFuncsMonomorphic (monoFns laterTypePgm)
+#guard typeChecks laterTypePgm
+
+/-! The copy of `id` at `Box Foo` follows both `Foo` and the datatype `Box`, declared after
+`id`, and the copy at the mutual block's `Forest` follows that block. -/
+
+private def laterDatatypePgm :=
+#strata
+program Core;
+function id<a>(x : a) : a { x }
+type Foo;
+datatype Box (a : Type) { MkBox(v: a) };
+datatype Forest { FNil(), FCons(head: RoseTree, tail: Forest) }
+datatype RoseTree { Node(val: int, children: Forest) };
+axiom [boxAx]: forall x : Box Foo :: id(x) == x;
+axiom [forestAx]: forall x : Forest :: id(x) == x;
+#end
+
+/--
+info: program Core;
+
+type Foo;
+datatype Box (a : Type) {
+  MkBox(v : a)
+};
+function |$__mono#id#Box#1#Foo| (x : Box Foo) : Box Foo {
+  x
+}
+datatype Forest {
+  FNil(),
+  FCons(head : RoseTree, tail : Forest)
+}
+datatype RoseTree {
+  Node(val : int, children : Forest)
+};
+function |$__mono#id#Forest| (x : Forest) : Forest {
+  x
+}
+axiom [boxAx]: forall x : (Box Foo) :: |$__mono#id#Box#1#Foo|(x) == x;
+axiom [forestAx]: forall x : Forest :: |$__mono#id#Forest|(x) == x;
+-/
+#guard_msgs in
+#eval fmtMonoFns laterDatatypePgm
+
+#guard typeChecks laterDatatypePgm
+
+/-! The copies of a recursive block at a type declared after the block form a new block after
+that type's declaration: for `len` alone, for a non-recursive `size` calling it (whose copy
+follows the new block), for the mutual `evenLen`/`oddLen`, and for a recursive member calling a
+non-recursive polymorphic function declared before the block. -/
+
+private def laterTypeRecPgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function len<a>(@[cases] xs : MyList a) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, len(MyList..tl(xs)))
+};
+type Foo;
+axiom [ax]: forall xs : MyList Foo :: len(xs) == len(xs);
+#end
+
+/--
+info: program Core;
+
+datatype MyList (a : Type) {
+  Nil(),
+  Cons(hd : a, tl : MyList a)
+};
+type Foo;
+rec function |$__mono#len#Foo| (@[cases] xs : MyList Foo) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, |$__mono#len#Foo|(MyList..tl(xs)))
+};
+axiom [ax]: forall xs : (MyList Foo) :: |$__mono#len#Foo|(xs) == |$__mono#len#Foo|(xs);
+-/
+#guard_msgs in
+#eval fmtMonoFns laterTypeRecPgm
+
+#guard typeChecks laterTypeRecPgm
+
+private def laterTypeRecCallerPgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function len<a>(@[cases] xs : MyList a) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, len(MyList..tl(xs)))
+};
+function size<a>(xs : MyList a) : int { len(xs) }
+type Foo;
+axiom [ax]: forall xs : MyList Foo :: size(xs) == size(xs);
+#end
+
+/--
+info: program Core;
+
+datatype MyList (a : Type) {
+  Nil(),
+  Cons(hd : a, tl : MyList a)
+};
+type Foo;
+rec function |$__mono#len#Foo| (@[cases] xs : MyList Foo) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(1, |$__mono#len#Foo|(MyList..tl(xs)))
+};
+function |$__mono#size#Foo| (xs : MyList Foo) : int {
+  |$__mono#len#Foo|(xs)
+}
+axiom [ax]: forall xs : (MyList Foo) :: |$__mono#size#Foo|(xs) == |$__mono#size#Foo|(xs);
+-/
+#guard_msgs in
+#eval fmtMonoFns laterTypeRecCallerPgm
+
+#guard typeChecks laterTypeRecCallerPgm
+
+private def laterTypeMutualPgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function evenLen<a>(@[cases] xs : MyList a) : bool
+{
+  if MyList..isNil(xs) then true else oddLen(MyList..tl(xs))
+}
+function oddLen<a>(@[cases] xs : MyList a) : bool
+{
+  if MyList..isNil(xs) then false else evenLen(MyList..tl(xs))
+};
+type Foo;
+axiom [ax]: forall xs : MyList Foo :: evenLen(xs) == evenLen(xs);
+#end
+
+/--
+info: program Core;
+
+datatype MyList (a : Type) {
+  Nil(),
+  Cons(hd : a, tl : MyList a)
+};
+type Foo;
+rec function |$__mono#evenLen#Foo| (@[cases] xs : MyList Foo) : bool
+{
+  if MyList..isNil(xs) then true else |$__mono#oddLen#Foo|(MyList..tl(xs))
+}
+function |$__mono#oddLen#Foo| (@[cases] xs : MyList Foo) : bool
+{
+  if MyList..isNil(xs) then false else |$__mono#evenLen#Foo|(MyList..tl(xs))
+};
+axiom [ax]: forall xs : (MyList Foo) :: |$__mono#evenLen#Foo|(xs) == |$__mono#evenLen#Foo|(xs);
+-/
+#guard_msgs in
+#eval fmtMonoFns laterTypeMutualPgm
+
+#guard typeChecks laterTypeMutualPgm
+
+private def laterTypeRecCalleePgm :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+function one<a>(x : a) : int { 1 }
+rec function len<a>(@[cases] xs : MyList a) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(one(MyList..hd(xs)), len(MyList..tl(xs)))
+};
+type Foo;
+axiom [ax]: forall xs : MyList Foo :: len(xs) == len(xs);
+#end
+
+/--
+info: program Core;
+
+datatype MyList (a : Type) {
+  Nil(),
+  Cons(hd : a, tl : MyList a)
+};
+type Foo;
+function |$__mono#one#Foo| (x : Foo) : int {
+  1
+}
+rec function |$__mono#len#Foo| (@[cases] xs : MyList Foo) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(|$__mono#one#Foo|(MyList..hd(xs)), |$__mono#len#Foo|(MyList..tl(xs)))
+};
+axiom [ax]: forall xs : (MyList Foo) :: |$__mono#len#Foo|(xs) == |$__mono#len#Foo|(xs);
+-/
+#guard_msgs in
+#eval fmtMonoFns laterTypeRecCalleePgm
+
+#guard typeChecks laterTypeRecCalleePgm
+
+/-! `monomorphizeFunctions` requires `noPolymorphicLemmas`, which `genOpaqueTypeParams`
+establishes: a pipeline that runs it before `genOpaqueTypeParams` does not compose, even when
+`noPolymorphicProcedures` is asserted. -/
+
+/--
+info: phase #3 `monomorphizeFunctions` requires `noPolymorphicLemmas` but preceding phases only guarantee `wellFormedCalls, noPolymorphicProcedures, typeAnnotated, exitsCovered` — phase #4 `genOpaqueTypeParams` later in this pipeline establishes it, so it may be ordered too late
+-/
+#guard_msgs in
+#eval match Core.assertPhaseFor (Core.assertPhaseName .noPolymorphicProcedures) with
+  | none => IO.println "no assert phase"
+  | some pp =>
+    match Core.validatePipeline [Core.passTypeCheck .quiet, pp, Core.passMonomorphizeFunctions,
+        Core.passGenOpaqueTypeParams] with
+    | .ok _ => IO.println "accepted"
+    | .error e => IO.println e
+
 end MonomorphizeFunctionsTests
 
 end

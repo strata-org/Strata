@@ -10,15 +10,15 @@ meta import Strata.DL.Lambda.LExpr
 meta import Strata.DL.Lambda.LState
 meta import Strata.DL.Lambda.LTy
 meta import Strata.DL.Lambda.TypeFactory
-meta import Strata.DL.SMT.Term
-meta import Strata.DL.SMT.Encoder
+meta import Strata.Languages.SMT.Term
+meta import Strata.Languages.SMT.Encoder
 meta import Strata.Languages.Core.Env
 meta import Strata.Languages.Core.Factory
 meta import Strata.Languages.Core.Identifiers
 meta import Strata.Languages.Core.Options
 meta import Strata.Languages.Core.SMTEncoder
 meta import Strata.Languages.Core.Verifier
-meta import StrataTest.DL.SMT.EncodingTestUtils
+meta import StrataTest.Languages.SMT.EncodingTestUtils
 
 meta section
 

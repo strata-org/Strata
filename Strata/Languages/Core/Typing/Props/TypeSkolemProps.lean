@@ -277,26 +277,24 @@ private theorem stmtsCollect_mapStmtsTys (ss : List Statement) :
 
 end Collect
 
-/-- If applying the renaming `ren` to every annotation maps `g` over what `fe` collects from an
-    expression and over what `ft` collects from a type, then renaming a procedure's type
-    parameters maps `g` over what `procCollect` lists. -/
-private theorem procCollect_renameTypeArgs {β : Type} (fe : Expression.Expr → List β)
-    (ft : LMonoTy → List β) (g : β → β) (ren : List (String × String))
-    (hfe : ∀ e, fe (mapExprTys (LMonoTy.subst (Subst.ofRenaming ren)) e) = (fe e).map g)
-    (hft : ∀ t, ft (LMonoTy.subst (Subst.ofRenaming ren) t) = (ft t).map g)
+/-- If applying `f` to every annotation maps `g` over what `fe` collects from an expression and
+    over what `ft` collects from a type, then applying `f` to every type of a procedure
+    (`Procedure.mapTys`) maps `g` over what `procCollect` lists. -/
+theorem procCollect_mapTys {β : Type} (fe : Expression.Expr → List β)
+    (ft : LMonoTy → List β) (f : LMonoTy → LMonoTy) (g : β → β) (typeArgs : List TyIdentifier)
+    (hfe : ∀ e, fe (mapExprTys f e) = (fe e).map g) (hft : ∀ t, ft (f t) = (ft t).map g)
     (proc : Procedure) :
-    procCollect fe ft (proc.renameTypeArgs ren) = (procCollect fe ft proc).map g := by
+    procCollect fe ft (proc.mapTys f typeArgs) = (procCollect fe ft proc).map g := by
   have hchk : ∀ cs : ListMap CoreLabel Procedure.Check,
       (ListMap.values (List.map (fun p => (p.1,
-        (⟨mapExprTys (LMonoTy.subst (Subst.ofRenaming ren)) p.2.expr, p.2.attr, p.2.md⟩ :
-          Procedure.Check))) cs)).flatMap (fun chk => fe chk.expr) =
+        (⟨mapExprTys f p.2.expr, p.2.attr, p.2.md⟩ : Procedure.Check))) cs)).flatMap
+          (fun chk => fe chk.expr) =
         (cs.values.flatMap fun chk => fe chk.expr).map g := by
     intro cs
     rw [ListMap.values_map_snd cs fun c =>
-      (⟨mapExprTys (LMonoTy.subst (Subst.ofRenaming ren)) c.expr, c.attr, c.md⟩ :
-        Procedure.Check)]
+      (⟨mapExprTys f c.expr, c.attr, c.md⟩ : Procedure.Check)]
     simp only [List.flatMap_map, List.map_flatMap, hfe]
-  unfold procCollect bodyCollect Procedure.renameTypeArgs Procedure.mapTys
+  unfold procCollect bodyCollect Procedure.mapTys
   simp only [hchk, List.map_append]
   cases proc.body with
   | structured ss =>
@@ -311,6 +309,17 @@ private theorem procCollect_renameTypeArgs {β : Type} (fe : Expression.Expr →
       simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
         Imperative.DetTransferCmd.mapGuard_finish, hfe, List.map_nil,
         Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
+
+/-- If applying the renaming `ren` to every annotation maps `g` over what `fe` collects from an
+    expression and over what `ft` collects from a type, then renaming a procedure's type
+    parameters maps `g` over what `procCollect` lists. -/
+private theorem procCollect_renameTypeArgs {β : Type} (fe : Expression.Expr → List β)
+    (ft : LMonoTy → List β) (g : β → β) (ren : List (String × String))
+    (hfe : ∀ e, fe (mapExprTys (LMonoTy.subst (Subst.ofRenaming ren)) e) = (fe e).map g)
+    (hft : ∀ t, ft (LMonoTy.subst (Subst.ofRenaming ren) t) = (ft t).map g)
+    (proc : Procedure) :
+    procCollect fe ft (proc.renameTypeArgs ren) = (procCollect fe ft proc).map g :=
+  procCollect_mapTys fe ft _ g _ hfe hft proc
 
 /-- Mapping over the type annotations of a statement list keeps the types it declares. -/
 private theorem mapStmtsTys_localTypeDecls (f : LMonoTy → LMonoTy) (ss : List Statement) :

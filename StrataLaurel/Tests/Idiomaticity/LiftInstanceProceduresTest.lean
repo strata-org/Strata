@@ -230,4 +230,67 @@ composite Cat extends Animal {
 procedure u() opaque { var a: Animal := new Dog; var x: int := a#speak(); assert 1 == 1 };
 #end
 
+/-! ## An overrider's post that writes its own type parameter
+
+`S.m<V>`'s post writes `V`, here in an array allocation, which the dispatcher `B$m` does not bind,
+so `B$m` states `B.m`'s post on the `S` branch too. -/
+
+/--
+info: composite Obj { var k: int }
+composite Cell<X> { var v: X }
+composite B { }
+composite S extends B, Obj { }
+procedure B$m$impl(self: B, x: Obj)
+  returns (r: (Cell<Obj>))
+  opaque
+  ensures r#v == x
+{
+  r := new Cell<Obj>;
+  r#v := x
+};
+procedure B$m(self: B, x: Obj)
+  returns (r: (Cell<Obj>))
+  opaque
+  ensures !(self is S) ==> r#v == x
+  ensures self is S ==> r#v == x
+if self is S
+  then {
+    var $self$S: S := self as S;
+    r := S$m$impl($self$S, x)
+  }
+  else {
+    r := B$m$impl(self, x)
+  };
+procedure S$m$impl<V>(self: V, x: V)
+  returns (r: (Cell<V>))
+  opaque
+  ensures new Array<V>(1)#length() == 1 && r#v == x
+{
+  r := new Cell<V>;
+  r#v := x
+};
+procedure S$m<V>(self: V, x: V)
+  returns (r: (Cell<V>))
+  opaque
+  ensures new Array<V>(1)#length() == 1 && r#v == x
+{
+  r := S$m$impl(self, x)
+};
+-/
+#guard_msgs in
+#eval printLifted <|
+#strata
+program Laurel;
+composite Obj { var k: int }
+composite Cell<X> { var v: X }
+composite B {
+  procedure m(self: B, x: Obj) returns (r: Cell<Obj>) opaque ensures r#v == x
+  { r := new Cell<Obj>; r#v := x };
+}
+composite S extends B, Obj {
+  procedure m<V>(self: V, x: V) returns (r: Cell<V>) opaque
+    ensures (new Array<V>(1))#length() == 1 && r#v == x { r := new Cell<V>; r#v := x };
+}
+#end
+
 end Laurel

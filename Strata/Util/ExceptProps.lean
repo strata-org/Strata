@@ -124,6 +124,36 @@ theorem forIn_except_inv {α β ε : Type} (P : List α → β → Prop)
           (fun a' b b' hm => hd a' b b' (List.mem_cons_of_mem _ hm)) h
         simpa using this
 
+/-- An invariant of a `for` loop in `Except` over `L` whose body never stops early, when the
+    step knows its position in `L`: `I pre b` holds of the state `b` after the prefix `pre`. -/
+theorem forIn_except_inv_pos {α β ε : Type} {L : List α} (f : α → β → Except ε (ForInStep β))
+    (I : List α → β → Prop)
+    (hy : ∀ pre a rest b b', pre ++ a :: rest = L → I pre b → f a b = .ok (.yield b') →
+      I (pre ++ [a]) b')
+    (hd : ∀ a b b', f a b ≠ .ok (.done b')) :
+    ∀ (pre l : List α) (b r : β), pre ++ l = L → I pre b → forIn l b f = .ok r → I L r
+  | pre, [], b, r, hL, hI, h => by
+    simp only [List.append_nil] at hL
+    cases h
+    exact hL ▸ hI
+  | pre, a :: l, b, r, hL, hI, h => by
+    rw [List.forIn_cons] at h
+    rcases hf : f a b with e | ⟨b'⟩ | ⟨b'⟩ <;> rw [hf] at h
+    · cases h
+    · exact absurd hf (hd a b b')
+    · exact forIn_except_inv_pos f I hy hd (pre ++ [a]) l b' r (by simpa using hL)
+        (hy pre a l b b' hL hI hf) h
+
+/-- A `for` loop whose body always continues with `g`'s next state is the left fold of `g`, in
+    any lawful monad. -/
+theorem List.forIn_eq_foldl_of_yield {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type}
+    (l : List α) (f : α → β → m (ForInStep β)) (g : β → α → β)
+    (h : ∀ a b, f a b = pure (.yield (g b a))) (init : β) :
+    forIn l init f = pure (l.foldl g init) := by
+  have hf : f = fun a b => pure (.yield (g b a)) := funext fun a => funext fun b => h a b
+  subst hf
+  exact List.forIn_pure_yield_eq_foldl (fun a b => g b a) init
+
 /-- If a `for` loop whose body never returns `done` succeeds, the body yields on every
     element. -/
 theorem List.forIn_yield_ok_mem {α ε} (l : List α)

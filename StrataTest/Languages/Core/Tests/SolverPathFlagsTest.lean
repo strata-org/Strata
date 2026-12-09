@@ -12,12 +12,12 @@ meta section
 
 /-! # Flags of a solver given by path
 
-A cvc5 given by path gets `--produce-models` and no other flag, so that its `sat` results carry
-the model the counterexample lift reads; the bare name `cvc5` keeps its time limit. A z3 given by
-path gets no flag, as on mainline. Under `--incremental` (`incrementalLaunch`) a cvc5 given by
-path gets the flags that run it on a live session and `--produce-models`, and no time limit; a
-z3 given by path gets no flag. Under `--incremental --cel-mode gating` a failing assertion
-checked by a cvc5 given by path is `❌ fail`, with a model. -/
+A cvc5 given by path gets the flags of the bare name `cvc5`: `--produce-models`, so that its
+`sat` results carry the model the counterexample lift reads, and its time limit. A z3 given by
+path gets no flag. Under `--incremental` (`incrementalLaunch`) a cvc5 given by path gets the
+flags of the bare name `cvc5`, its per-check time limit included; a z3 given by path gets no
+flag. Under `--incremental --cel-mode gating` a failing assertion checked by a cvc5 given by path
+is `❌ fail`, with a model. -/
 
 namespace Strata.SolverPathFlagsTest
 open _root_.Core
@@ -26,8 +26,10 @@ open _root_.Core
 def flagsOf (s : String) : Array String :=
   SMT.getSolverFlags { VerifyOptions.default with solver := s }
 
-#guard flagsOf "/tmp/cvc5-Linux-x86_64-static/bin/cvc5" == #["--produce-models"]
-#guard flagsOf "./cvc5" == #["--produce-models"]
+#guard flagsOf "cvc5" ==
+  #["--produce-models", s!"--tlimit-per={VerifyOptions.default.solverTimeout * 1000}"]
+#guard flagsOf "/tmp/cvc5-Linux-x86_64-static/bin/cvc5" == flagsOf "cvc5"
+#guard flagsOf "./cvc5" == flagsOf "cvc5"
 #guard flagsOf "/usr/bin/z3" == #[]
 #guard flagsOf "/usr/bin/cvc5-wrapper" == #[]
 #guard (flagsOf "cvc5").contains "--produce-models"
@@ -43,7 +45,8 @@ cvc5's limit is `--tlimit-per`, the limit `cvc5TimeLimitMs` gives the reading of
 #guard SMT.cvc5TimeLimitMs VerifyOptions.default == VerifyOptions.default.solverTimeout * 1000
 #guard SMT.cvc5TimeLimitMs { VerifyOptions.default with solverTimeout := 0 } == 0
 #guard SMT.cvc5TimeLimitMs { VerifyOptions.default with solver := "z3" } == 0
-#guard SMT.cvc5TimeLimitMs { VerifyOptions.default with solver := "/opt/bin/cvc5" } == 0
+#guard SMT.cvc5TimeLimitMs { VerifyOptions.default with solver := "/opt/bin/cvc5" } ==
+  VerifyOptions.default.solverTimeout * 1000
 
 -- A `tlimit-per` the user sets cannot raise the limit: a larger one is replaced by the limit,
 -- which then reads `unknown` as a timeout; a smaller one is kept, and its `unknown` stands.
@@ -120,9 +123,11 @@ no_cubes: timeout true
 def launchOf (s : String) : SMT.IncrementalLaunch :=
   SMT.incrementalLaunch { VerifyOptions.default with solver := s }
 
-#guard (launchOf "/opt/bin/cvc5").flags ==
-  #["--quiet", "--lang", "smt", "--incremental", "--produce-models"]
-#guard (launchOf "/opt/bin/cvc5").timeLimitMs == 0
+#guard (launchOf "cvc5").flags == #["--quiet", "--lang", "smt", "--incremental", "--produce-models",
+  s!"--tlimit-per={VerifyOptions.default.solverTimeout * 1000}"]
+#guard (launchOf "cvc5").timeLimitMs == VerifyOptions.default.solverTimeout * 1000
+#guard (launchOf "/opt/bin/cvc5").flags == (launchOf "cvc5").flags
+#guard (launchOf "/opt/bin/cvc5").timeLimitMs == (launchOf "cvc5").timeLimitMs
 #guard (launchOf "/opt/bin/z3").flags == #[]
 
 /-- An integer havocked before the failing assertion `must_be_42`. -/
@@ -137,7 +142,7 @@ procedure P() { var x : int; havoc x; assert [must_be_42]: (x == 42); };
 def incrementalByPath : IO Unit := do
   let out ← IO.Process.output { cmd := "which", args := #["cvc5"] }
   let solver := out.stdout.trimAscii.toString
-  let opts := { VerifyOptions.quiet with solver, incremental := true, celMode := some .gating }
+  let opts := { VerifyOptions.quiet with solver, incremental := true, celMode := .gating }
   for r in ← Strata.Core.verify havocPgm (options := opts) do
     let n := match r.outcome with
       | .ok { validityProperty := .sat m, .. } => some m.keys.length

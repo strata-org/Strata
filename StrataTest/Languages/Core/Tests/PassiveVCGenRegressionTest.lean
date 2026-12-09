@@ -2576,6 +2576,28 @@ info: [(post, fail)]
     | .ok r => IO.println (r.toList.map fun r => (r.obligation.label,
         if r.isSuccess then "pass" else if r.isFailure then "fail" else "other"))
 
+/-! ## A parameter under the lowering's reserved prefix is rejected
+
+The lowering of `if *` declares `$__s2u_nondet_ite$_<k>`; a parameter of that name would be
+declared twice in the checked body. -/
+
+def s2uParam :=
+#strata
+program Core;
+procedure P($__s2u_nondet_ite$_2 : bool)
+{
+  if * { } else { }
+  assert [a]: ($__s2u_nondet_ite$_2 == $__s2u_nondet_ite$_2);
+};
+#end
+
+/--
+info: error: ❌ Passive VC generation error.
+procedure 'P' has a parameter '$__s2u_nondet_ite$_2' whose name starts with `$__s2u_`, which `--vcgen usp` and `--vcgen uwp` reserve for the names they generate; rename the parameter
+-/
+#guard_msgs in
+#eval verify s2uParam
+
 end Strata.Test.PassiveVCGenRegression
 
 end

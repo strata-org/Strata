@@ -44,7 +44,8 @@ def separateVarNamesPipelinePhase : PipelinePhase :=
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
       .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .staticSingleAssignment, .noBetaRedexes,
       .noLambdas, .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm, .noProcedureContracts,
-      .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
+      .noPolymorphicProcedures, .noPolymorphicLemmas,
+      .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
       .exitsCovered, .armsHaveObligations, .noCFGCycles])
     fun prog => do
       let factory ← Core.Transform.getFactory

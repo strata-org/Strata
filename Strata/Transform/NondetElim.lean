@@ -181,7 +181,7 @@ def nondetElimPipelinePhase : PipelinePhase :=
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noBetaRedexes, .noPrecondsFromFuncs,
                          .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                          .noCFGCycles])
 

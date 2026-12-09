@@ -16,6 +16,9 @@ public import Strata.Transform.LoopElimCoreProps
 public import Strata.Transform.CoreSpecification
 import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
+import Strata.Languages.Core.StatementProps
+import Strata.Languages.Core.Logic.ContractToHoareTripleProps
+import Strata.Transform.DeadDefElimProps
 
 /-! # Core loop-elimination correctness
 
@@ -64,8 +67,9 @@ state, the results hold for each
 procedure body and the body the pass returns in its place, from every entry environment
 satisfying the gate with no prefix reserved, since the pass itself rejects a loop body exiting
 to a label starting with `Core.loopElimPrefix` (`Core.LoopElim.overapproximatesTraces_coreProgram`,
-`Core.LoopElim.assertValid_coreProgram`, `Core.LoopElim.triple_coreProgram`,
-`Core.LoopElim.validOnTracesVerifier_coreProgram`).  Both kinds of results
+`Core.LoopElim.assertValid_coreProgram`, `Core.LoopElim.triple_body_coreProgram`,
+`Core.LoopElim.validOnTracesVerifier_coreProgram`).
+Both kinds of results
 are instances of the lemmas of `LoopElimCoreProps`, stated for every transformation whose outputs
 are images of its inputs under `BlockRel`.
 
@@ -76,14 +80,19 @@ havocs of the target can reach every store of the source.
 The phase that runs the Core pass, `Core.loopElimPipelinePhase`, keeps programs well typed
 (`Core.LoopElim.loopElimPipelinePhase_preservesWellTyped`): its encodings check booleans and
 havoc declared variables, and number each loop apart from the loops around it, so that no block
-of the output is labeled like a block around it.
+of the output is labeled like a block around it.  It carries the contract triple of a procedure
+with a structured body, in a program without calls, back from its output
+(`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple`, a
+`Specification.PhasePreservesContractTripleWhen`).
 
 Key theorems: `Core.LoopElim.overapproximatesTraces`, `Core.LoopElim.assertValid`,
 `Core.LoopElim.triple`,
 `Core.LoopElim.evalInterp_trueStutterHolds`, and for the Core pass
 `Core.LoopElim.overapproximatesTraces_coreProgram`, `Core.LoopElim.assertValid_coreProgram`,
-`Core.LoopElim.triple_coreProgram` and `Core.LoopElim.validOnTracesVerifier_coreProgram`, and for
-the phase `Core.LoopElim.loopElimPipelinePhase_preservesWellTyped`. -/
+`Core.LoopElim.triple_body_coreProgram` and `Core.LoopElim.validOnTracesVerifier_coreProgram`,
+and for the phase
+`Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` and
+`Core.LoopElim.loopElimPipelinePhase_preservesContractTriple`. -/
 
 namespace Core.LoopElim
 
@@ -232,22 +241,40 @@ theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
 
 /-- **The Core pass transports Hoare triples back to each procedure body.** When `Core.loopElim p`
     succeeds with `p'` from a state whose generator state is well formed, a call-free structured
-    body `ss` of a procedure of `p` has, at its position in `p'`, a body `ss'` such that, for a
-    precondition admitting only entry environments over `F`, a Core triple `{Pre} ss' {Post}` over
-    `F` at `params` gives the triple `{Pre} ss {Post}` at `params`. -/
-theorem triple_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
+    body `ss` of a procedure of `p` has, at its position in `p'`, a body `ss'` that declares
+    variables only at monotypes when `ss` does, such that, for a precondition admitting only
+    entry environments over `F`:
+    * a Core triple `{Pre} ss' {Post}` over `F` at `params` gives the triple `{Pre} ss {Post}`;
+    * for every type substitution `S`, a Core triple on `ss'` with its types mapped by `S` and
+      wrapped in the procedure block, with calls resolved against any `π'`, gives the triple on
+      `ss` alike, with calls resolved against any `π`.
+    The second form is what `loopElimPipelinePhase_preservesContractTriple` reads at each
+    instance of a procedure. -/
+theorem triple_body_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
     (h : loopElim p taken σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
-    (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
-    (hnc : Statements.noCalls ss = Bool.true) :
+    {opq : Bool} (hproc : p.decls[i]? = some (.proc proc md))
+    (hbody : proc.body = .structured ss opq) (hnc : Statements.noCalls ss = Bool.true) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
-      ∀ {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop},
+      ((Imperative.Block.initTypes ss).all Lambda.LTy.isMonoType = Bool.true →
+        (Imperative.Block.initTypes ss').all Lambda.LTy.isMonoType = Bool.true) ∧
+      (∀ {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop},
         (∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F) →
         Core.Logic.Hoare.Triple π params Pre ss' Post F →
-        Core.Logic.Hoare.Triple π params Pre ss Post F :=
+        Core.Logic.Hoare.Triple π params Pre ss Post F) ∧
+      ∀ (S : Lambda.Subst) {π π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
+        {Pre Post : Imperative.Env Expression → Prop},
+        (∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F) →
+        Core.Logic.Hoare.Triple π' params Pre
+          [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss') #[]] Post F →
+        Core.Logic.Hoare.Triple π params Pre
+          [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] Post F :=
   have ⟨ss', hd, hrel⟩ := loopElim_body_blockRel hwf h hproc hbody
-  ⟨ss', hd, fun hpin h => triple_of_blockRel π params [] (fun _ _ => hrel) hnc hpin h⟩
+  ⟨ss', hd, fun hm => List.all_eq_true.2 fun ty hty =>
+      List.all_eq_true.1 hm ty (hrel.initTypes ty hty),
+    fun hpin h => triple_of_blockRel π params [] (fun _ _ => hrel) hnc hpin h,
+    fun S _ _ _ _ _ hpin h => triple_procBlock_of_blockRel _ params hrel hnc S hpin h⟩
 
 /-- **A verifier run after the Core pass is sound on each procedure body.** When `Core.loopElim p`
     succeeds with `p'` from a state whose generator state is well formed, a call-free structured
@@ -290,7 +317,7 @@ theorem loopElimPipelinePhase_preservesWellTyped :
       ∀ proc md ss opq, Decl.proc proc md ∈ p.decls → proc.body = .structured ss opq →
         ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
       loopElimPipelinePhase := by
-  intro C ts p s p' s' hwf hcoreS hSC _ hlab hwt hrun
+  intro C ts p s p' s' hwf hcoreS hSC hKT hlab hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
       C.functions[nm]? = some f := fun nm f h => hSC nm f (hcoreS nm f h)
   have hfac := loopElimPipelinePhase_factory hwf hrun
@@ -299,8 +326,30 @@ theorem loopElimPipelinePhase_preservesWellTyped :
   refine ⟨TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
     fun C' proc md ss ss' opq hd hb ⟨D, hss⟩ hext htypes hcalls hp => ?_,
     hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
-  exact procWellTyped_of_blockRelSome htypes hcalls hb hss
+  exact procWellTyped_of_blockRelSome htypes hcalls hb hss (hKT.trans hext.knownTypes)
     (hext.functions _ _ (hcore _ _ coreFactory_boolNot)) (hlab proc md ss opq hd hb) hp
+
+/-- **The loop-elimination phase carries contract triples back from its output**
+    (`Specification.PhasePreservesContractTripleWhen`), at the same parameters: when a procedure
+    named `f` has a structured body, in a program that makes no call (`ProgramFact.noCalls`), the
+    procedure named `f` in the output meeting its contract
+    (`Core.Logic.Hoare.Procedure.contractTriple`) gives the procedure named `f` in the input
+    meeting its own, at every instance of its type parameters. -/
+theorem loopElimPipelinePhase_preservesContractTriple (params : InitEnvWFParams) :
+    Specification.PhasePreservesContractTripleWhen (fun _ _ p f =>
+      (∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq) ∧
+        ProgramFact.noCalls.holds p)
+      params params loopElimPipelinePhase := by
+  intro C ts p s p' s' f hwf _ _ _ _ _ ⟨hpre, hncp⟩ hrun
+  obtain ⟨c, taken, σ, q, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
+  have hrel := loopElim_blockRel (hg ▸ hwf) hle
+  rw [← hdecls] at hrel
+  refine Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel hrel fun proc hf => ?_
+  obtain ⟨ss, opq, hb⟩ := hpre proc hf
+  have hnc := ProgramFact.noCalls_of_findProcByString? hncp hf hb
+  exact ⟨ss, opq, hb, fun ss' hss =>
+    ⟨fun hm => List.all_eq_true.2 fun ty hty => List.all_eq_true.1 hm ty (hss.initTypes ty hty),
+      fun S _ _ _ hpin h => triple_procBlock_of_blockRel _ params hss hnc S hpin h⟩⟩
 
 end -- public section
 

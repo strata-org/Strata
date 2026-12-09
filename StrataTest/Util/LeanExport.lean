@@ -11,7 +11,7 @@ public import Lean.Elab.SyntheticMVars
 public import Lean.Parser.Extension
 public import Strata.Util.Process
 public import Lean.Elab.Command
-import all Strata.DL.SMT.DenoteTyped
+import all Strata.Languages.SMT.DenoteTyped
 
 /-! # Shared helpers of the Lean export tests -/
 
@@ -82,7 +82,7 @@ def elabProposition (proposition : String) : Elab.TermElabM Expr := do
 def occurrences (text pattern : String) : Nat := (text.splitOn pattern).length - 1
 
 /-- The declared sort `name` of `arity` arguments. -/
-def declaredSort (name : String) (arity : Nat := 0) : Strata.DL.SMT.Sort := { name, arity }
+def declaredSort (name : String) (arity : Nat := 0) : Strata.SMT.Sort := { name, arity }
 
 /-- A constant `name` of sort `ty`. -/
 def constant (name : String) (ty : Strata.SMT.TermType) : Strata.SMT.UF :=
@@ -239,7 +239,7 @@ proposition `proposition` (the query's, or the one read back from its file), ins
 Strata's function arrays (`SmtArrayTheory`), implies the translation of the prepared query at
 `SmtArray` (`translateQuery` with its option `arrays` off). The check is definitional: the
 instantiated binders unfold to `SmtArray`'s operations. The calling file must see the body of
-`SmtArrayTheory` (`import all Strata.DL.SMT.DenoteTyped`). -/
+`SmtArrayTheory` (`import all Strata.Languages.SMT.DenoteTyped`). -/
 def checkBridge (name : String) (query : PreparedQuery) (proposition : Expr := query.validity) :
     MetaM Unit := do
   let atSmtArray ← ofExcept (_root_.translateQuery query.context query.assumptions query.goal)
@@ -263,7 +263,7 @@ def construct (c : String) (args : List Strata.SMT.Term) (ty : Strata.SMT.TermTy
 encoder leaves them (`SMT.Context.withTypeFactory`, `seenDatatypes`), with the declared sorts
 `sorts` and the functions `ufs`. -/
 def datatypeContext (blocks : Array (List (Lambda.LDatatype Unit)))
-    (ufs : Array Strata.SMT.UF := #[]) (sorts : Array Strata.DL.SMT.Sort := #[]) :
+    (ufs : Array Strata.SMT.UF := #[]) (sorts : Array Strata.SMT.Sort := #[]) :
     Core.SMT.Context :=
   { sorts := .ofArray sorts, ufs := .ofArray ufs, datatypes := .ofFactory blocks
     seenDatatypes := blocks.foldl (fun s b => b.foldl (·.insert ·.name) s) {} }

@@ -292,6 +292,68 @@ theorem validateTypeReferences_arities {IDMeta : Type} (t : @TypeFactory IDMeta)
   rw [hn]
   exact hlookup
 
+/-- Folding insertions over a table holding every entry of another gives a table holding every
+    entry of the fold over the other. -/
+private theorem foldl_insert_getElem?_mono {IDMeta : Type} (ds : List (LDatatype IDMeta))
+    (ar ar' : Std.HashMap String Nat)
+    (hext : ∀ (n : String) (a : Nat), ar[n]? = some a → ar'[n]? = some a) :
+    ∀ (n : String) (a : Nat),
+      (ds.foldl (fun acc (e : LDatatype IDMeta) => acc.insert e.name e.typeArgs.length)
+        ar)[n]? = some a →
+      (ds.foldl (fun acc (e : LDatatype IDMeta) => acc.insert e.name e.typeArgs.length)
+        ar')[n]? = some a := by
+  induction ds generalizing ar ar' with
+  | nil => exact hext
+  | cons d rest ih =>
+    refine ih _ _ fun n a hn => ?_
+    rw [Std.HashMap.getElem?_insert] at hn ⊢
+    split at hn
+    · rename_i hc; rw [ite_eq_left hc]; exact hn
+    · rename_i hc; rw [ite_eq_right hc]; exact hext n a hn
+
+/-- The arity check of a mutual block succeeds against a table answering at least what a table
+    it succeeds against answers. -/
+private theorem TypeFactory.validateTypeReferences_mono {IDMeta : Type} (t : @TypeFactory IDMeta)
+    (block : MutualDatatype IDMeta) (ar ar' : Std.HashMap String Nat)
+    (hext : ∀ (n : String) (a : Nat), ar[n]? = some a → ar'[n]? = some a)
+    (h : TypeFactory.validateTypeReferences t block ar = .ok ()) :
+    TypeFactory.validateTypeReferences t block ar' = .ok () := by
+  have harity := validateTypeReferences_arities t block ar h
+  have hfold := foldl_insert_getElem?_mono (t.allDatatypes ++ block) ar ar' hext
+  simp only [TypeFactory.validateTypeReferences, bind, Except.bind]
+  rw [List.forIn_ok_of_yield]
+  · rfl
+  intro d hd
+  rw [List.forIn_ok_of_yield]
+  · rfl
+  intro c hc
+  rw [List.forIn_ok_of_yield]
+  · rfl
+  intro x hx
+  rw [List.forIn_ok_of_yield]
+  · rfl
+  intro r hr
+  rw [hfold _ _ (harity d hd c hc x hx r.1 r.2 hr)]
+  simp only [bne_self_eq_false, Bool.false_eq_true, reduceIte]
+  rfl
+
+/-- Adding a mutual block to the datatype store succeeds against a table answering at least what
+    a table it succeeds against answers, with the same result. -/
+theorem TypeFactory.addMutualBlock_mono {IDMeta : Type} (t t' : @TypeFactory IDMeta)
+    (block : MutualDatatype IDMeta) (ar ar' : Std.HashMap String Nat)
+    (hext : ∀ (n : String) (a : Nat), ar[n]? = some a → ar'[n]? = some a)
+    (h : TypeFactory.addMutualBlock t block ar = .ok t') :
+    TypeFactory.addMutualBlock t block ar' = .ok t' := by
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := TypeFactory.addMutualBlock_ok_inv t t' block ar h
+  have heq := TypeFactory.addMutualBlock_ok_eq t t' block ar h
+  have h5' := TypeFactory.validateTypeReferences_mono t block ar ar' hext h5
+  simp only [TypeFactory.addMutualBlock, bind, Except.bind, h1, h2, h3, h5', h6]
+  rw [List.forIn_ok_of_yield]
+  · simp only [heq]
+  intro d hd
+  rw [h4 d hd]
+  rfl
+
 /-! ### Registering a mutual block in a context -/
 
 /-- Successfully adding a mutual block to a context means no datatype of the
@@ -1176,6 +1238,96 @@ theorem TypeFactory.genFactory_constrsNotBool [BEq T.Identifier] {t : @TypeFacto
       · rename_i G hG
         exact ih F1 (hF0.addFactory_genBlockFactory (hn b (by simp)) hG hF1)
           (fun b' hb' => hn b' (by simp [hb'])) h
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+
+/-- Matching a substituted expression against a name gives the substituted arguments. -/
+theorem LExpr.matchOp_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : OpaqueTypeSubst)
+    (e : LExpr T.mono) (o : T.Identifier) :
+    LExpr.matchOp (e.substOpaque σ) o =
+      (LExpr.matchOp e o).map (List.map (LExpr.substOpaque σ)) := by
+  simp only [LExpr.matchOp, getLFuncCall_substOpaque]
+  rcases getLFuncCall e with ⟨op, args⟩
+  cases op <;> simp only [LExpr.substOpaque] <;> try rfl
+  split <;> rfl
+
+/-- Constructor recognition commutes with substituting sorts for opaque types: a substituted
+    value is built by the same constructor, at the same position, from the substituted
+    arguments. -/
+theorem datatypeGetConstr_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : OpaqueTypeSubst)
+    (d : LDatatype T.IDMeta) (x : LExpr T.mono) :
+    datatypeGetConstr (T := T) d (x.substOpaque σ) =
+      (datatypeGetConstr (T := T) d x).map
+        (fun p => (p.1, p.2.1, p.2.2.map (LExpr.substOpaque σ))) := by
+  simp only [datatypeGetConstr]
+  generalize List.zip _ _ = l
+  induction l with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨c, i⟩ := p
+    simp only [List.foldr_cons, LExpr.matchOp_substOpaque] at ih ⊢
+    cases LExpr.matchOp x c.name <;> simp [ih]
+
+end
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+
+/-- Matching a renamed expression against a name gives the renamed arguments. -/
+theorem LExpr.matchOp_relabelFvars [BEq T.Identifier] (e : LExpr T.mono) (o : T.Identifier) :
+    LExpr.matchOp (e.relabelFvars ρ) o =
+      (LExpr.matchOp e o).map (List.map (LExpr.relabelFvars ρ)) := by
+  simp only [LExpr.matchOp, getLFuncCall_relabelFvars]
+  rcases getLFuncCall e with ⟨op, args⟩
+  cases op <;> simp only [LExpr.relabelFvars] <;> try rfl
+  split <;> rfl
+
+/-- Constructor recognition commutes with renaming free variables. -/
+theorem datatypeGetConstr_relabelFvars [BEq T.Identifier] (d : LDatatype T.IDMeta)
+    (x : LExpr T.mono) :
+    datatypeGetConstr (T := T) d (x.relabelFvars ρ) =
+      (datatypeGetConstr (T := T) d x).map
+        (fun p => (p.1, p.2.1, p.2.2.map (LExpr.relabelFvars ρ))) := by
+  simp only [datatypeGetConstr]
+  generalize List.zip _ _ = l
+  induction l with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨c, i⟩ := p
+    simp only [List.foldr_cons, LExpr.matchOp_relabelFvars] at ih ⊢
+    cases LExpr.matchOp x c.name <;> simp [ih]
+
+end
+
+mutual
+/-- `LMonoTy.allTyNames p t` checks `p` on the type constructor names `getTypeRefs t` lists. -/
+theorem LMonoTy.allTyNames_eq_all_getTypeRefs (p : String → Bool) :
+    ∀ t : LMonoTy, t.allTyNames p = (getTypeRefs t).all p
+  | .ftvar _ => by simp [LMonoTy.allTyNames, getTypeRefs]
+  | .bitvec _ => by simp [LMonoTy.allTyNames, getTypeRefs]
+  | .tcons n args => by
+    simp only [LMonoTy.allTyNames, getTypeRefs, List.all_cons,
+      LMonoTy.allTyNames_map_eq_all_getTypeRefs p args]
+
+/-- `LMonoTy.allTyNames_eq_all_getTypeRefs` for a list of types. -/
+theorem LMonoTy.allTyNames_map_eq_all_getTypeRefs (p : String → Bool) :
+    ∀ ts : List LMonoTy, LMonoTy.allTyNames.map p ts = (ts.flatMap getTypeRefs).all p
+  | [] => by simp [LMonoTy.allTyNames.map]
+  | t :: ts => by
+    simp only [LMonoTy.allTyNames.map, List.flatMap_cons, List.all_append,
+      LMonoTy.allTyNames_eq_all_getTypeRefs p t, LMonoTy.allTyNames_map_eq_all_getTypeRefs p ts]
+end
+
+/-- `LMonoTy.allTyNames` is the type checker's `mtyAllTyConsNames`. -/
+theorem LMonoTy.allTyNames_eq_mtyAllTyConsNames (p : String → Bool) (t : LMonoTy) :
+    t.allTyNames p = mtyAllTyConsNames p t :=
+  LMonoTy.allTyNames_eq_all_getTypeRefs p t
 
 end -- public section
 

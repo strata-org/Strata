@@ -32,8 +32,8 @@ import Strata.Languages.Core.ProcedureProps
 import Strata.Languages.Core.ProcedureTypeProps
 import Strata.Languages.Core.CallWFProps
 import Strata.Util.ListMapProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import Strata.DL.Lambda.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import all Strata.Transform.CoreTransform

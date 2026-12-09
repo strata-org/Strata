@@ -11,8 +11,10 @@ meta import StrataCortex.Tests.Util.TestCortex
 # How a run on the Cortex interpreter ends, and how it exits
 
 A run of a program's entry procedures passes, fails a check, stops, or ends on an interpreter error. A stop, an
-assertion or precondition that is the literal `false` with a summary `<kind>: <detail>`, a dereference of no object, or
-one of the interpreter's bounds running out, has no verdict. The worst entry decides how the run ends, an interpreter
+assertion or precondition that is the literal `false` with a summary `<kind>: <detail>`, a heap access that Java
+answers with an exception (a dereference of no object, an index out of range, a negative array length, an
+element type the array does not have), a read of a field that holds no value, or one of the interpreter's bounds
+running out, has no verdict. The worst entry decides how the run ends, an interpreter
 error before a failed check and a failed check before a stop. `Cortex.Cli.runExitCode` is the code
 `cortexWireInterpretBinary` exits with.
 -/
@@ -27,7 +29,8 @@ meta def stops (n : Nat) : Wire.Cmd := .assert "s" (.bool false) (some "no-model
 /-- Reads a field of a variable that refers to no object: a stop. -/
 meta def dangles (n : Nat) : List Wire.Cmd :=
   [.init "x" (.named "Box") none (at_ n), .init "t" .int none (at_ n), .readField "t" (.var "x") "Box" "v" (at_ n)]
-/-- Reads an element of a variable that refers to no object, at an index that does not evaluate: a stop all the same. -/
+/-- Reads an element of a variable that refers to no object, at an index that does not evaluate: a stop all the
+same, as the array is dereferenced first. -/
 meta def danglesStuck (n : Nat) : List Wire.Cmd :=
   [.init "a" (.array .int) none (at_ n), .init "t" .int none (at_ n),
    .readElem "t" (.var "a") (.op "Int.Div" [.int 1, .int 0]) .int (at_ n)]
@@ -37,10 +40,14 @@ meta def unwrapsNull (n : Nat) (unwrap : FileRange := at_ (n + 1)) (check : File
   [.init "x" (.named "NullableRef") (some (.op "Null" [])) (at_ n),
    .assert "nn" (.op "isNonNull" [.var "x"]) (some Cortex.JavaPrelude.nullCheckSummary) check,
    .init "y" (.named "java.lang.Object") none unwrap, .set "y" (some (.op "NullableRef..value!" [.var "x"])) unwrap]
-/-- Reads an element outside an array: an interpreter error. -/
-meta def errs (n : Nat) : List Wire.Cmd :=
+/-- Reads an element outside an array: a stop. -/
+meta def outOfRange (n : Nat) : List Wire.Cmd :=
   [.init "a" (.array .int) none (at_ n), .newArray "a" .int (.int 1) (at_ n),
    .init "t" .int none (at_ n), .readElem "t" (.var "a") (.int 5) .int (at_ n)]
+/-- Reads the length of an object that is not an array: an interpreter error. -/
+meta def errs (n : Nat) : List Wire.Cmd :=
+  [.init "b" (.named "Box") none (at_ n), .new "b" "Box" (at_ n),
+   .init "t" .int none (at_ n), .arrayLength "t" (.var "b") (at_ n)]
 
 /-- A procedure without a body whose precondition stops the run at the call. -/
 meta def noModel : Wire.Procedure :=
@@ -93,10 +100,11 @@ fails, then stops: fails, exit 2: [4: assertion does not hold, 5: the run stops 
 dangles: stops, exit 4: [40: the run stops here: dangling-reference: a reference to no object]
 fails, then dangles: fails, exit 2: [41: assertion does not hold, 42: the run stops here: dangling-reference: a reference to no object]
 dangles at an index that does not evaluate: stops, exit 4: [45: the run stops here: dangling-reference: a reference to no object]
-fails in one entry, errs in another: errs, exit 3: [13: assertion does not hold, 14: the interpreter fails here: an expression did not evaluate], errors [(b, an expression did not evaluate)]
-stops in one entry, errs in another: errs, exit 3: [30: the run stops here: no-model: a call the frontend has no model of, 31: the interpreter fails here: an expression did not evaluate], errors [(b, an expression did not evaluate)]
+reads outside an array: stops, exit 4: [46: the run stops here: index-out-of-range: index 5 is out of range for an array of length 1]
+fails in one entry, errs in another: errs, exit 3: [13: assertion does not hold, 14: the interpreter fails here: the object is not an array], errors [(b, the object is not an array)]
+stops in one entry, errs in another: errs, exit 3: [30: the run stops here: no-model: a call the frontend has no model of, 31: the interpreter fails here: the object is not an array], errors [(b, the object is not an array)]
 fails a null check, then errs: fails, exit 2: [50: the reference is not null does not hold, 51: the interpreter fails here: an expression did not evaluate]
-fails, then errs: errs, exit 3: [54: the interpreter fails here: an expression did not evaluate], errors [(e, an expression did not evaluate)]
+fails, then errs: errs, exit 3: [54: the interpreter fails here: the object is not an array], errors [(e, the object is not an array)]
 fails, fails a null check, then errs: fails, exit 2: [56: assertion does not hold, 57: the reference is not null does not hold, 58: the interpreter fails here: an expression did not evaluate]
 fails a null check, then errs nowhere: fails, exit 2: [60: the reference is not null does not hold]
 fails a null check nowhere, then errs: fails, exit 2: [62: the reference is not null does not hold, 63: the interpreter fails here: an expression did not evaluate]
@@ -118,6 +126,7 @@ out of call depth: stops, exit 4: [33: the run stops here: resource-limit: the c
   run "dangles" [entry "e" 40 (dangles 40)]
   run "fails, then dangles" [entry "e" 41 (fails 41 :: dangles 42)]
   run "dangles at an index that does not evaluate" [entry "e" 45 (danglesStuck 45)]
+  run "reads outside an array" [entry "e" 46 (outOfRange 46)]
   run "fails in one entry, errs in another" [entry "a" 13 [fails 13], entry "b" 14 (errs 14)]
   run "stops in one entry, errs in another" [entry "a" 30 [stops 30], entry "b" 31 (errs 31)]
   run "fails a null check, then errs" [entry "e" 50 (unwrapsNull 50)]
@@ -134,6 +143,22 @@ out of call depth: stops, exit 4: [33: the run stops here: resource-limit: the c
   run "out of fuel in the prologue" [entry "e" 24 [fails 25]] (fuel := 1)
     (globals := [{ name := "g", ty := .int, init := some (.int 0), source := noLoc }])
   run "out of call depth" [recurses 32, entry "e" 34 [.call [] "r" [] (at_ 35)]] (fuel := 2000)
+
+-- A frontend's `assert false` whose summary starts with the kind of a heap stop is a stop, as
+-- one with another kind of stop is.
+/--
+info: index-out-of-range: stops, exit 4: [71: the run stops here: index-out-of-range: x]
+negative-array-length: stops, exit 4: [74: the run stops here: negative-array-length: x]
+array-type-mismatch: stops, exit 4: [77: the run stops here: array-type-mismatch: x]
+-/
+#guard_msgs in
+#eval do
+  run "index-out-of-range" [entry "e" 70
+    [.assert "s" (.bool false) (some "index-out-of-range: x") (at_ 71), fails 72]]
+  run "negative-array-length" [entry "e" 73
+    [.assert "s" (.bool false) (some "negative-array-length: x") (at_ 74), fails 75]]
+  run "array-type-mismatch" [entry "e" 76
+    [.assert "s" (.bool false) (some "array-type-mismatch: x") (at_ 77), fails 78]]
 
 -- A failed null check with no source location still makes the entry a failed one.
 /-- info: ["e"] -/

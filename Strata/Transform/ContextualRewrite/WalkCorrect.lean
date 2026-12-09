@@ -11,7 +11,7 @@ public import Strata.DL.Imperative.BigStep.GoalRewrite
 public import Strata.Languages.Core.StatementSemantics
 import Strata.DL.Imperative.BigStep.Adequacy
 import Strata.DL.Imperative.BigStep.PairedProps
-import Strata.Transform.DeadDefElimProps
+import Strata.Languages.Core.Logic.LangDefProps
 import Strata.DL.Imperative.BigStep.GoalRewriteProps
 import all Strata.Transform.ContextualRewrite
 import all Strata.Transform.ContextualRewrite.Engine
@@ -21,7 +21,7 @@ import all Strata.Languages.Core.Factory
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.LTy
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Languages.Core.StatementSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
@@ -1372,7 +1372,7 @@ theorem assertHasValues_of_typed (π : String → Option Procedure) {ss : Statem
   obtain ⟨Γ, hσ, hann⟩ := hΓ
   have h' : StepStmtStarE Expression BigStep.EvalE
       (.stmts ss { store := ρ.store, factory := ρ.factory }) tr cfg :=
-    DeadDefElim.star_evalE (π := π) h hnc
+    Core.Logic.star_evalE (π := π) h hnc
   obtain ⟨_, hp⟩ := BigStep.star_prefix h' htr
   exact breach_goal (BigStep.star_breach hp (by simp)) hσ hann hty pre a rfl
 
@@ -2099,13 +2099,13 @@ private theorem walkSs_correspond {env : Env Theories} {M : Expression.Factory}
   -- A Core run of a call-free list is a run over `EvalE`, from the environment `ρ`.
   have toE := fun {ss' : Statements} (hc : Statements.noCalls ss' = true) {tr c}
       (h : CoreStepStarE π (.stmts ss' ρ) tr c) =>
-    (DeadDefElim.star_evalE (π := π) h hc :
+    (Core.Logic.star_evalE (π := π) h hc :
       StepStmtStarE Expression BigStep.EvalE (.stmts ss' { store := ρ.store, factory := ρ.factory })
         tr c)
   have toCore := fun {ss' : Statements} {tr c}
       (h : StepStmtStarE Expression BigStep.EvalE
         (.stmts ss' { store := ρ.store, factory := ρ.factory }) tr c) =>
-    (DeadDefElim.star_core π h : CoreStepStarE π (.stmts ss' ρ) tr c)
+    (Core.Logic.star_core π h : CoreStepStarE π (.stmts ss' ρ) tr c)
   refine ⟨fun cfg tr h => ?_, fun ρ' tr h => ?_, fun l ρ' tr h => ?_,
     fun cfg tr h => ?_, fun ρ' tr h => ?_, fun l ρ' tr h => ?_⟩
   · by_cases htr : tr = []

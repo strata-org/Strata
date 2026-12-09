@@ -234,7 +234,7 @@ def Core.passPrecondElim (options : Core.VerifyOptions := Core.VerifyOptions.def
 /-- Rewrite each checked sequence operation to its total twin, after `passPrecondElim` has
     emitted its bounds obligation. -/
 def Core.passSeqTotalize : Core.PipelinePhase :=
-  Core.labelRewriteCexLink Core.seqTotalizePipelinePhase
+  Core.unchangedLabelCexLink Core.seqTotalizePipelinePhase
 
 /-- Replace the type parameters of procedures and lemmas by fresh opaque types. -/
 def Core.passGenOpaqueTypeParams : Core.PipelinePhase :=
@@ -299,12 +299,17 @@ def Core.passLambdaLiftIfNeeded
 /-- Rename apart each variable named like a function or constant, establishing
     `varsNotFunctions`, which obligation extraction reads. -/
 def Core.passSeparateVarNames : Core.PipelinePhase :=
-  Core.labelRewriteCexLink Core.separateVarNamesPipelinePhase
+  Core.unchangedLabelCexLink Core.separateVarNamesPipelinePhase
 
 /-- Type check the program, annotating expressions with their types. -/
 def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     Core.PipelinePhase :=
-  Core.labelRewriteCexLink (_root_.Core.typeCheckPipelinePhase options)
+  Core.unchangedLabelCexLink (_root_.Core.typeCheckPipelinePhase options)
+
+/-- Replace each type ascription `(e : T)` of a type-checked program by `e`; the verification
+    pipelines run it right after type checking. -/
+def Core.passEraseAscriptions : Core.PipelinePhase :=
+  Core.unchangedLabelCexLink _root_.Core.eraseAscriptionsPipelinePhase
 
 /-- The phases to run before the transform passes named `passNames`: type checking, which
     every pass relies on, preceded by `hoistNondetChoices` when `cfgLoopElim` is among them,

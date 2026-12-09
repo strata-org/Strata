@@ -71,7 +71,7 @@ private def rejecting : AbstractedPhase :=
     the external phase `phase`. -/
 private def run (phase : AbstractedPhase) : IO Unit := do
   IO.FS.withTempDir fun dir => do
-    let options := { VerifyOptions.quiet with celMode := some .gating }
+    let options := { VerifyOptions.quiet with celMode := .gating }
     match ← (Core.verify (parse pgm) dir options (externalPhases := [phase])).toBaseIO with
     | .ok rs =>
       for r in rs do
@@ -101,7 +101,7 @@ L: ❓ unknown (counterexample not confirmed), SARIF unknown
 private def rejectingF : IO Unit := do
   for (m, sarif) in [(CELMode.off, false), (.advisory, true), (.gating, false)] do
     IO.FS.withTempDir fun dir => do
-      let options := { VerifyOptions.quiet with celMode := some m, outputSarif := sarif }
+      let options := { VerifyOptions.quiet with celMode := m, outputSarif := sarif }
       match ← (Core.verify (parse pgm) dir options (externalPhases := [rejecting])).toBaseIO with
       | .ok rs =>
         for r in rs do
@@ -117,6 +117,28 @@ Core.CELMode.gating: ❓ unknown (counterexample not confirmed), SARIF unknown
 -/
 #guard_msgs in
 #eval rejectingF
+
+/-- `F`'s SARIF counterexample properties (status and quality) under `--cel-mode gating` with the
+    rejecting phase, with and without SARIF output. A model the external phases reject is still
+    lifted, so its result reports the quality of the lifted counterexample, though its status is
+    `unknown`: the rejecting phase demotes the failure the replay confirms. -/
+private def rejectingFQuality : IO Unit := do
+  for sarif in [false, true] do
+    IO.FS.withTempDir fun dir => do
+      let options := { VerifyOptions.quiet with celMode := .gating, outputSarif := sarif }
+      match ← (Core.verify (parse pgm) dir options (externalPhases := [rejecting])).toBaseIO with
+      | .ok rs =>
+        for r in rs do
+          if r.obligation.label == "F" then
+            IO.println s!"SARIF {sarif}: {repr r.sourceCounterexampleProperties}"
+      | .error e => IO.println s!"error: {e.message}"
+
+/--
+info: SARIF false: some ("unknown", some "whole-verification-unit")
+SARIF true: some ("unknown", some "whole-verification-unit")
+-/
+#guard_msgs in
+#eval rejectingFQuality
 
 /-- A failure only on a path through a front end's model of unseen code
     (`externalAssumePrefix`), beside an axiom that directed pruning drops. -/
@@ -139,7 +161,7 @@ private def prunedExternalStatus : IO Unit := do
   for mode in [IrrelevantAxiomsMode.Off, .Directed] do
     IO.FS.withTempDir fun dir => do
       let options := { VerifyOptions.quiet with
-        celMode := some .advisory, outputSarif := true, removeIrrelevantAxioms := mode }
+        celMode := .advisory, outputSarif := true, removeIrrelevantAxioms := mode }
       match ← (Core.verify (parse prunedExternal) dir options).toBaseIO with
       | .ok rs =>
         for r in rs do

@@ -619,8 +619,7 @@ private theorem Procedure.typeCheckCore_inputsKeys_eq
 /-- A header that passes `Procedure.checkInoutTypes` gives each in-out parameter one type: its
     output type is its input type. -/
 private theorem Procedure.checkInoutTypes_ok {hd : Procedure.Header} {md : MetaData Expression}
-    (h : Procedure.checkInoutTypes hd md = .ok ()) :
-    ∀ x ty ty', (x, ty) ∈ hd.inputs.toList → hd.outputs.find? x = some ty' → ty' = ty := by
+    (h : Procedure.checkInoutTypes hd md = .ok ()) : hd.inoutTypesEqual := by
   unfold Procedure.checkInoutTypes at h
   split at h
   · cases h
@@ -632,12 +631,11 @@ private theorem Procedure.checkInoutTypes_ok {hd : Procedure.Header} {md : MetaD
 
 /-- An in-out parameter of the procedure `Procedure.typeCheckCore` returns has one type: its
     output type is its input type. -/
-private theorem Procedure.typeCheckCore_inoutTypes
+private theorem Procedure.typeCheckCore_inoutTypesEqual
     {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
     {proc proc' : Procedure} {md : MetaData Expression}
     (h : Procedure.typeCheckCore sc ps C Env p proc md tn = .ok (proc', Env')) :
-    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
-      ty' = ty := by
+    proc'.header.inoutTypesEqual := by
   obtain ⟨-, insR, outsR, run⟩ := Procedure.typeCheckCore_ok_inv h
   rw [run.header]
   unfold Procedure.typeCheckCore at h
@@ -858,8 +856,8 @@ private theorem skolemScopeEnv_types_ne (σ : RigidNames) (Env : Expression.TyEn
   exact List.cons_ne_nil _ _
 
 /-- A successful `checkCondition` in a closed skolemized scope gives an annotated `bool` judgment
-    for the returned condition, with registered binder annotations, when `C` registers no rigid
-    constant. -/
+    for the returned condition, with registered binder and operator annotations, when `C`
+    registers no rigid constant. -/
 private theorem Procedure.checkCondition_output
     (C : Expression.TyContext) (Env : Expression.TyEnv) (nm : CoreIdent)
     (σ : RigidNames) (scope : HMap CoreIdent LTy) (label : CoreLabel)
@@ -878,7 +876,7 @@ private theorem Procedure.checkCondition_output
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
     (h_lits : ConstTysFixed σ chk.expr) :
     LExpr.HasTypeA (T := CoreLParams) [] chk'.expr LMonoTy.bool ∧
-      BinderAnnotsKnown C chk'.expr := by
+      AnnotsKnown C chk'.expr := by
   obtain ⟨et, EnvR, hres, -, rfl, -⟩ := Procedure.checkCondition_ok_inv h
   have hwf : LExpr.TEnvWF (T := CoreLParams)
       ((Env.pushEmptyContext).addInNewestContext (T := CoreLParams) scope) :=
@@ -904,9 +902,9 @@ private theorem Procedure.checkCondition_output
   have hRK := resolveWithType_RangeKnown (addSkolemTypes C σ) _ EnvR _ et LMonoTy.bool hres hwf
     hfac' (hext "arrow" 2 h_arrow) (hext "bool" 0 (knownTypes_bool_of_literalTys h_lit))
     (fun c hp _ => knownInstance_mono _ _ _ hext (h_lit c hp)) hboolK hrange0
-  have hk := resolveWithType_binderAnnotations_known_absorbing (addSkolemTypes C σ) _ EnvR _ et
+  have hk := resolveWithType_annotsKnown_absorbing (addSkolemTypes C σ) _ EnvR _ et
     LMonoTy.bool hres hwf hfac' _ hrefl hRK
-  refine ⟨?_, binderAnnotations_known_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
+  refine ⟨?_, annotsKnown_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
     (knownTypes_contains_of_getElem?_addSkolemTypes (fun _ => rfl)) _ hk⟩
   simpa only [List.map_nil, deskolemizeTy_bool hpfx] using hD
 
@@ -2442,6 +2440,7 @@ private theorem Procedure.typeCheckCore_sound_output
         have hinout : g ∈ proc.header.getInoutParams.keys :=
           (Procedure.Header.mem_keys_getInoutParams _ g).mpr hg
         exact hfresh g hinout
+      inoutTypesEqual := Procedure.typeCheckCore_inoutTypesEqual h
       typeArgsNodup := by
         rw [htaEq]
         exact hnd
@@ -2550,6 +2549,7 @@ theorem TypeSpec.ProcWellTyped.withIdents {C : Expression.TyContext} {j : Identi
   inputsNodup := h.inputsNodup
   outputsNodup := h.outputsNodup
   oldNamesFresh := h.oldNamesFresh
+  inoutTypesEqual := h.inoutTypesEqual
   typeArgsNodup := h.typeArgsNodup
   noUndeclaredVars := h.noUndeclaredVars
   annotTyVarsBound := h.annotTyVarsBound
@@ -3135,9 +3135,8 @@ theorem Procedure.typeCheckIn_inoutTypes (scope progSigs : Thunk (Std.HashSet St
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
     (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok (proc', Env')) :
-    ∀ x ty ty', (x, ty) ∈ proc'.header.inputs.toList → proc'.header.outputs.find? x = some ty' →
-      ty' = ty :=
-  Procedure.typeCheckCore_inoutTypes (Procedure.typeCheckIn_core_ok h)
+    proc'.header.inoutTypesEqual :=
+  Procedure.typeCheckCore_inoutTypesEqual (Procedure.typeCheckIn_core_ok h)
 
 /-- A procedure check keeps the environment well formed. -/
 theorem Procedure.typeCheckIn_preserves_TEnvWF (scope progSigs : Thunk (Std.HashSet String))

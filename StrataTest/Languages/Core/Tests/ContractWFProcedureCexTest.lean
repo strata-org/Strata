@@ -41,7 +41,7 @@ spec {
 private def gated (pgm : StrataDDM.SourcedProgram) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
     let options := { Core.VerifyOptions.quiet with
-      vcgen := v, celMode := some .gating, contractWF := .procedure }
+      vcgen := v, celMode := .gating, contractWF := .procedure }
     let rs ← Core.verify pgm (options := options)
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"

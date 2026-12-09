@@ -11,7 +11,7 @@ import Strata.Languages.Core.CoreGenProps
 import Strata.Languages.Core.StatementSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.DL.Imperative.InterpreterCallProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import StrataTest.Languages.Core.Tests.Logic.HoareAfterCallElimUtils
 

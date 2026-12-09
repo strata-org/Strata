@@ -21,8 +21,8 @@ This module proves that when `LExpr.resolve` succeeds, the resulting expression
 satisfies `HasTypeA` — i.e., the type annotations placed by resolution are
 internally consistent. `resolve_HasTypeA_subst` gives the same under any
 substitution absorbing the resolver's; `resolve_opsConsistentR`,
-`resolve_opAnnots` and `resolve_binderAnnotations_known` give the operator and
-binder annotation conditions; `resolve_fvarAnnots_agree` relates the
+`resolve_opAnnots`, `resolve_binderAnnotations_known` and `resolve_opAnnots_known`
+give the operator and binder annotation conditions; `resolve_fvarAnnots_agree` relates the
 free-variable annotations to the input context; `resolve_fvars_annotated_by`
 gives `fvars_annotated_by` for every type map the substituted context holds;
 `resolve_absArrows` and `binderAnnotations_unresolved_applySubstT` say that every
@@ -1339,18 +1339,21 @@ theorem resolve_fvarAnnots_agree [ToString T.IDMeta] [DecidableEq T.IDMeta] [Has
 /-! ### Operator annotations instantiate factory signatures -/
 
 /-- Every operator annotation in the output of `resolveAux` is an instance of the body of its
-    function's type scheme, with the aliases of the input context resolved. -/
+    function's type scheme, with the aliases of the input context resolved, and an instance of
+    the known types. -/
 private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
     ∀ o ty, (o, ty) ∈ LExpr.opAnnots (unresolved et) →
-      ∃ f xs body, C.functions[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
-        ∃ τ, ty = LMonoTy.subst τ (Env.context.resolveTy body) := by
+      (∃ f xs body, C.functions[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
+        ∃ τ, ty = LMonoTy.subst τ (Env.context.resolveTy body)) ∧
+      ty.knownInstance C.knownTypes = true := by
   apply resolveAux_ind
     (P := fun _ et (C : LContext T) Env _ => ∀ o ty, (o, ty) ∈ LExpr.opAnnots (unresolved et) →
-      ∃ f xs body, C.functions[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
-        ∃ τ, ty = LMonoTy.subst τ (Env.context.resolveTy body))
+      (∃ f xs body, C.functions[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
+        ∃ τ, ty = LMonoTy.subst τ (Env.context.resolveTy body)) ∧
+      ty.knownInstance C.knownTypes = true)
     (e := e) (et := et) (C := C) (Env := Env) (Env' := Env')
     (h_res := h_res) (h_envwf := h_envwf) (h_ne := h_ne) (h_fwf := h_fwf)
   case h_const =>
@@ -1365,7 +1368,8 @@ private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [
       List.mem_singleton, Prod.mk.injEq] at ho
     obtain ⟨rfl, rfl⟩ := ho
     obtain ⟨τ, hτ⟩ := LTy.instantiateWithCheck_eq_subst_resolveTy C Env Env_x hiwc h_wf.aliasesWF
-    exact ⟨func, xs, body, hfunc, htype, τ, hτ⟩
+    exact ⟨⟨func, xs, body, hfunc, htype, τ, hτ⟩,
+      LTy_instantiateWithCheck_knownInstance _ _ _ _ _ hiwc⟩
   case h_fvar =>
     intro m x fty et C Env Env' h_res _ _ _ o ty ho
     obtain ⟨ty, Env_x, rfl⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
@@ -1449,7 +1453,7 @@ theorem resolve_opAnnots [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.
   simp only [Prod.mk.injEq] at heq1 heq2
   obtain ⟨rfl, rfl⟩ := heq2
   obtain ⟨rfl, rfl⟩ := heq1
-  obtain ⟨f, xs, body, hf, hty, τ, rfl⟩ :=
+  obtain ⟨⟨f, xs, body, hf, hty, τ, rfl⟩, -⟩ :=
     resolveAux_opAnnots C Env0 Env' e et_aux h_res h_envwf0 h_ne0 h_fwf o2 ty2 hmem2
   rw [TContext.resolveTy_congr h_al]
   obtain ⟨τ1, hτ1⟩ := LMonoTy.exists_subst_subst Env'.stateSubstInfo.subst τ
@@ -1457,6 +1461,31 @@ theorem resolve_opAnnots [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.
   obtain ⟨τ2, hτ2⟩ := LMonoTy.exists_subst_subst S τ1 (Env.context.resolveTy body)
   refine ⟨f, xs, body, hf, hty, τ2, ?_⟩
   rw [hτ1, hτ2]
+
+/-- Every operator annotation `LExpr.resolve` stores is an instance of the known types after
+    any substitution that absorbs the resolver's and has a registered range. -/
+theorem resolve_opAnnots_known [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+    [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env'))
+    (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) :
+    ∀ S : Subst, Subst.absorbs S Env'.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
+      ∀ o ty, (o, ty) ∈ LExpr.opAnnots (LExpr.unresolved (LExpr.applySubstT et S)) →
+        ty.knownInstance C.knownTypes = true := by
+  obtain ⟨Env0, et_aux, h_res, h_et, h_wf_init, h_ne0, -, -⟩ :=
+    resolve_resolveAux_init e et C Env Env' h
+  intro S hAbs hRK o ty ho
+  rw [← h_et, Proofs.opAnnots_unresolved_applySubstT,
+    Proofs.opAnnots_unresolved_applySubstT] at ho
+  obtain ⟨⟨o1, ty1⟩, hmem1, heq1⟩ := List.mem_map.mp ho
+  obtain ⟨⟨o2, ty2⟩, hmem2, heq2⟩ := List.mem_map.mp hmem1
+  simp only [Prod.mk.injEq] at heq1 heq2
+  obtain ⟨rfl, rfl⟩ := heq2
+  obtain ⟨rfl, rfl⟩ := heq1
+  have hk := (resolveAux_opAnnots C Env0 Env' e et_aux h_res (h_wf_init h_envwf) h_ne0
+    h_fwf o2 ty2 hmem2).2
+  rw [LMonoTy.subst_absorbs S Env'.stateSubstInfo.subst _ hAbs]
+  exact knownInstance_subst C.knownTypes S ty2 hRK hk
 
 /-! ### Constants of the resolver's output -/
 

@@ -95,7 +95,7 @@ def ssaPipelinePhase
     (establishes := factSet![.staticSingleAssignment, .hasObligationForm])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noPrecondsFromFuncs, .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                          .armsHaveObligations])
     fun prog => do

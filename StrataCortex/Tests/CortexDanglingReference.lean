@@ -7,10 +7,10 @@ module
 meta import StrataLaurel.Tests.Util.TestLaurel
 
 /-!
-# A dereference of no object
+# A dereference of no object, and the values a new object starts with
 
-A reference field that nothing has written refers to no object. A command that dereferences it stops the run there.
-An expression that gets stuck at an object, at an index outside its array say, is an interpreter error.
+A reference field that nothing has written refers to no object. A command that dereferences it stops the run there,
+as one that uses an index outside its array, or allocates an array of a negative length, does.
 -/
 
 open StrataTest.Util
@@ -93,13 +93,9 @@ procedure elementWrite() entry
 };
 #end
 
-/-! An index outside an array is an interpreter error, also at address 0, the first object allocated, and when the
-value stored refers to no object: a stored value is not an address. -/
+/-! An index outside an array stops the run, also when the value stored refers to no object; so does an array of a
+negative length. -/
 
-/--
-error: cortex-interpret: 'noObjectOutOfRange': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate])
--/
-#guard_msgs in
 #eval testLaurelExecution arrays <|
 #strata
 program Laurel;
@@ -112,6 +108,46 @@ procedure noObjectOutOfRange() entry
     var a: Array<Node> := new Array<Node>(1);
     var x: Node := new Node;
     a[5] := x#next
+//  ^^^^^^^^^^^^^^ error: the run stops here: index-out-of-range: index 5 is out of range for an array of length 1
+};
+
+procedure readOutOfRange() entry
+  opaque
+  modifies *
+{
+    var a: Array<int> := new Array<int>(2);
+    var t: int := a[2]
+//                ^^^^ error: the run stops here: index-out-of-range: index 2 is out of range for an array of length 2
+};
+
+procedure negativeLength() entry
+  opaque
+  modifies *
+{
+    var a: Array<int> := new Array<int>(0 - 1)
+//                       ^^^^^^^^^^^^^^^^^^^^^ error: the run stops here: negative-array-length: array length -1 is negative
+};
+#end
+
+/-! A new object's fields hold their defaults: `0` and `false`; a new array's elements too. -/
+
+#eval testLaurelExecution arrays <|
+#strata
+program Laurel;
+composite A {}
+composite Cell { var i: int var b: bool var a: A }
+
+procedure defaults() entry
+  opaque
+  modifies *
+{
+    var c: Cell := new Cell;
+    assert c#i == 0;
+    assert c#b == false;
+    var xs: Array<int> := new Array<int>(3);
+    assert xs[2] == 0;
+    assert c#i == 1
+//  ^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

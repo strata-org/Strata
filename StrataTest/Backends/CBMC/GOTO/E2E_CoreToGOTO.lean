@@ -564,4 +564,37 @@ procedure test() {
       i.type == .ASSIGN && (toString (repr i.code)).contains "constant \"ab\""
   | .error _ => false
 
+-- A type ascription is erased after type checking, so both GOTO translations accept it.
+def E2E_Ascription :=
+#strata
+program Core;
+procedure test() {
+  var x : int := (5 : int);
+  assert (x == 5);
+};
+#end
+
+/-- The same program without the ascription. -/
+def E2E_NoAscription :=
+#strata
+program Core;
+procedure test() {
+  var x : int := 5;
+  assert (x == 5);
+};
+#end
+
+-- The ascribed program translates to the GOTO instructions of the unascribed one: the same
+-- instruction kinds and the same code identifiers (source locations differ).
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_Ascription),
+    CoreToGOTO.transformToGoto (translateCore E2E_NoAscription) with
+  | .ok a, .ok b =>
+    let shape (c : CoreToGOTO.CProverGOTO.Context) :=
+      c.program.instructions.toList.map fun i => (toString (repr i.type), toString (repr i.code.id))
+    shape a == shape b
+  | _, _ => false
+#guard match typeCheckCore (translateCore E2E_Ascription) with
+  | .ok (p, _) => Core.Program.allExprs Lambda.LExpr.noBetaRedex p
+  | .error _ => false
+
 end

@@ -1221,8 +1221,8 @@ and `--vcgen symexec` runs it after the procedure filter and before call elimina
 #guard Strata.Core.passCFGLoopElim.phase.name == "cfgLoopElim"
 #guard ((Core.transformPipelinePhases
     { Core.VerifyOptions.default with vcgen := .symexec .always }).map
-      (·.phase.name)).take 4 ==
-  ["hoistNondetChoices", "typeCheck", "cfgLoopElim", "callElim"]
+      (·.phase.name)).take 5 ==
+  ["hoistNondetChoices", "typeCheck", "eraseAscriptions", "cfgLoopElim", "callElim"]
 #guard !((Core.transformPipelinePhases).any (·.phase.name == "cfgLoopElim"))
 
 -- `strata transform --pass cfgLoopElim` hoists the choices of nondeterministic `goto`s before

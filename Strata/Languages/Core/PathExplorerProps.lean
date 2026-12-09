@@ -13,7 +13,7 @@ import all Strata.Languages.Core.Interpreter
 import all Strata.DL.Imperative.CFGDominators
 import all Strata.DL.Lambda.Denote.LExprDenoteEq
 import Strata.DL.Lambda.LExprProps
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Imperative.InterpreterConfigProps
 import Strata.Util.DecidableEqProps
 

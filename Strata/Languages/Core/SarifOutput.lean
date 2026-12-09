@@ -188,9 +188,8 @@ def extractRelatedLocations (files : Map Strata.Uri Lean.FileMap) (md : Imperati
 /-- Convert a VCResult to a SARIF Result, with the message `sarifMessage`. Its `counterexample*`
     properties record the source-counterexample reconstruction and do not depend on the result's
     `level` or message: under `CELMode.advisory` they record the reconstruction without changing
-    the reported outcome, computing a deferred one (`VCResult.withDeferredLift`). -/
+    the reported outcome. -/
 def vcResultToSarifResult (mode : VerificationMode) (files : Map Strata.Uri Lean.FileMap) (vcr : VCResult) : Strata.Sarif.Result :=
-  let vcr := vcr.withDeferredLift
   let ruleId := vcr.obligation.label
   let relatedLocations := extractRelatedLocations files vcr.obligation.metadata vcr.callSites
   let partEntries : Array Strata.Sarif.PartResult := vcr.failedPartResults.toArray.map
@@ -237,10 +236,7 @@ def vcResultToSarifResult (mode : VerificationMode) (files : Map Strata.Uri Lean
     let message : Strata.Sarif.Message := { text := messageText }
     { ruleId, level, message, locations, relatedLocations, properties }
 
-/-- Convert VCResults to a SARIF document. A result with a deferred lift
-    (`VCResult.deferredLift`, under `advisory` without `outputSarif`) gets it computed here:
-    for a result whose gated check has a model, that runs the pipeline's phases once more for
-    the run's results and lifts the result, outside any phase of the run's profile. -/
+/-- Convert VCResults to a SARIF document -/
 def vcResultsToSarif (mode : VerificationMode) (files : Map Strata.Uri Lean.FileMap) (vcResults : VCResults) : Strata.Sarif.SarifDocument :=
   let tool : Strata.Sarif.Tool := {
     driver := {
@@ -270,9 +266,6 @@ def Core.Sarif.writeSarifOutput
     (files : Map Strata.Uri Lean.FileMap)
     (vcResults : Core.VCResults)
     (outputPath : String) : IO Unit := do
-  let vcResults := vcResults.map (·.withDeferredLift)
-  if let some msg := vcResults.findSome? (·.liftFallback) then
-    IO.eprintln s!"[Strata.Core] Counterexample lifting: {Core.inlinedEnvFallbackMessage msg}"
   let sarifDoc := Core.Sarif.vcResultsToSarif mode files vcResults
   let sarifJson := Strata.Sarif.toPrettyJsonString sarifDoc
   try

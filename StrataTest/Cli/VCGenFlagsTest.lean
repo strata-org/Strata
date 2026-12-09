@@ -31,7 +31,7 @@ open Strata.Cli
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
+  --phases typeCheck,eraseAscriptions,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.
@@ -398,7 +398,7 @@ info: refused: --path-cap applies only to a pipeline that runs symbolic evaluati
 #eval reportOf [("path-cap", "3"), ("phases", wpOrder)]
 
 /--
-info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames
+info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, contextualRewrite, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", wpOrder)]
@@ -423,7 +423,7 @@ private def withoutRewrite (o : Core.VerifyOptions) : String :=
     "contextualRewrite")
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases",
@@ -431,7 +431,7 @@ info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim,
     ",symExec:per-path,")]
 
 /--
-info: This order composes: typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames
+info: This order composes: typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, declObligations, wp, ssa, wpLoop, betaReduce, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", withoutRewrite { Core.VerifyOptions.quiet with vcgen := .wp })]
@@ -461,7 +461,7 @@ refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-p
   "symExec:sometimes"].forM fun n => IO.println (symExecNamed n)
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames
+info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames
 -/
 #guard_msgs in
 #eval reportOf [("phases", ",".intercalate ((Core.corePipelinePhases
@@ -588,21 +588,20 @@ info: [--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports 
   IO.println (← issuesOf [("vcgen", "uwp"), ("cel-mode", "off")])
 
 
-/-- The CEL mode (`effectiveCELMode`) of the options `flags` parse to. -/
+/-- The CEL mode (`celMode`) of the options `flags` parse to. -/
 private def celModeOf (flags : List (String × String))
     (base : Core.VerifyOptions := Core.VerifyOptions.quiet) : IO String := do
   let pflags := flags.foldl (fun acc (k, v) => ParsedFlags.insert acc k (some v)) {}
-  return toString (repr (← parseVerifyOptions pflags base).effectiveCELMode)
+  return toString (repr (← parseVerifyOptions pflags base).celMode)
 
--- A run writing SARIF lifts only on request: without `--cel-mode` it is `off`
--- (`Core.CELMode.sarifDefault`), with it the mode given; without SARIF the default holds.
--- A mode the base options name is kept, and a base writing SARIF lifts only on request too.
+-- Without `--cel-mode` the mode is `off`, with or without SARIF output; with it the mode given.
+-- A mode the base options name is kept.
 /--
 info: Core.CELMode.off
 Core.CELMode.off
 Core.CELMode.advisory
 Core.CELMode.gating
-Core.CELMode.advisory
+Core.CELMode.off
 Core.CELMode.gating
 Core.CELMode.off
 -/
@@ -614,7 +613,7 @@ Core.CELMode.off
   IO.println (← celModeOf [("sarif", ""), ("cel-mode", "gating")])
   IO.println (← celModeOf [])
   IO.println (← celModeOf [("sarif", "")]
-    { Core.VerifyOptions.quiet with celMode := some .gating })
+    { Core.VerifyOptions.quiet with celMode := .gating })
   IO.println (← celModeOf [] { Core.VerifyOptions.quiet with outputSarif := true })
 
 end

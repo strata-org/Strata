@@ -135,8 +135,8 @@ private structure Function.CoreRun (sc : Thunk (Std.HashSet String))
   /-- Every type variable of the declared signature is a declared type parameter. -/
   sigDeclared : ∀ v ∈ LMonoTy.freeVars (LMonoTy.mkArrow' func.output func.inputs.values),
     v ∈ func.typeArgs
-  /-- A constructor declares no body. -/
-  constrNoBody : func.isConstr = true → func.body = none
+  /-- The function is not a constructor: constructors come only from datatype declarations. -/
+  notConstr : func.isConstr = false
   /-- Only a recursive function declares a measure. -/
   measureOnlyRecursive : func.isRecursive = false → func.measure = none
   /-- Resolving the output's aliases gives `outR` and keeps the environment unchanged. -/
@@ -309,7 +309,7 @@ private theorem Function.Checked.run
     { inputsNodup := by simpa using hnd
       typeArgsNodup := hta
       sigDeclared := hsig
-      constrNoBody := ?_
+      notConstr := ?_
       measureOnlyRecursive := ?_
       outResolved := hOutRes
       outKnown := by simpa using houtKnown
@@ -321,8 +321,7 @@ private theorem Function.Checked.run
       stored := hfunc.symm
       annotsScoped := hannots
       writtenScoped := List.findSome?_eq_none_iff.mp hscope }⟩
-  · intro hc
-    simp [hc] at hconstr
+  · simpa using hconstr
   · intro hr
     rw [hr, Bool.not_false, Bool.true_and] at hrec
     simpa using hrec
@@ -570,30 +569,12 @@ private theorem checkBody_of_none (self : Option String)
     Function.checkBody self C Env func outR σ sig = .ok (none, Env) := by
   simp only [Function.checkBody, hbody]
 
-/-- If the source function has no body, the position walk records no body. -/
-private theorem checkPositions_body_none {self : Option String}
-    (C : Expression.TyContext) (Env : Expression.TyEnv) (func : Function)
-    (outR : LMonoTy) (insR : LMonoTys) (σ : RigidNames)
-    (positions : Function.CheckedPositions)
-    (h : Function.checkPositions self C Env func outR insR σ = .ok positions)
-    (hbody : func.body = none) :
-    positions.body = none := by
-  obtain ⟨Ebody, -, -, hb, -⟩ := checkPositions_inv h
-  rw [checkBody_of_none self C Env func outR σ (func.inputs.keys.zip insR) hbody] at hb
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hb
-  exact hb.1.symm
-
-/-- A function the checker accepted as a constructor has no elaborated body. -/
-private theorem Function.Checked.constr_no_body
+/-- A function the checker accepts is not a constructor. -/
+private theorem Function.Checked.notConstr
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (func func' : Function)
-    (h : Function.Checked sc tn C Env Env' func func') :
-    func'.isConstr = true → func'.body = none := by
+    (h : Function.Checked sc tn C Env Env' func func') : func'.isConstr = false := by
   obtain ⟨_, _, _, run⟩ := h.run
-  rw [run.stored]
-  intro hc
-  have hnone := checkPositions_body_none _ _ _ _ _ _ _ run.positionsOk.choose_spec
-    (run.constrNoBody hc)
-  simp only [hnone, Option.map_none]
+  rw [run.untouchedFields.2.1, run.notConstr]
 
 /-! ## Elaborated signature types are registered -/
 
@@ -1067,7 +1048,10 @@ private theorem Function.Checked.lFuncWF
       mem_freeVars_mkArrow'_output func.output v func.inputs.values (hOutFree v hv0)
     exact hTaEq ▸ hsigDecl v hvdecl
   · intro hc
-    exact ⟨Function.Checked.constr_no_body C Env Env' func func' h hc, rfl⟩
+    have hnc := Function.Checked.notConstr C Env Env' func func' h
+    simp only [LFuncDefined.toLFunc] at hc
+    rw [hnc] at hc
+    cases hc
   · intro ta hta0
     replace hta0 : ta ∈ func'.typeArgs := hta0
     exact not_genTyPrefix_of_isAllowedName
@@ -2215,7 +2199,7 @@ theorem formalsEnv_resolveWithType_annotAgree
     (((formalsEnv_aliases EnvStart σ sig).trans (congrArg TContext.aliases h_ctx)) ▸ h_sigsFixed)
     hsc hEq
 
-/-! ## Substitution ranges, binder annotations, and assembling function typing -/
+/-! ## Substitution ranges, known annotations, and assembling function typing -/
 
 /-- After a successful run the substitution range is registered once the rigid constants
     are, when the starting range, function arrows, Booleans and literal types are registered. -/
@@ -2271,26 +2255,26 @@ private theorem Function.checkedRun_RangeKnown
     (knownInstance_skolemizeTy C hfresh outR run.outKnown) hinsK
     (Subst.RangeKnown_mono _ _ _ hext h_range)
 
-/-- Every binder annotation of a stored position is a registered type of the context, when the
-    substitution's range is registered once the rigid constants are. -/
-private theorem binderAnnotsKnown_of_StoredPositionAt
+/-- Every binder and operator annotation of a stored position is a registered type of the
+    context, when the substitution's range is registered once the rigid constants are. -/
+private theorem annotsKnown_of_StoredPositionAt
     (C : Expression.TyContext) (EnvBase : Expression.TyEnv) (σ : RigidNames) (S : Subst)
     (sig : @LMonoTySignature Unit) (mty : LMonoTy) (stored : Expression.Expr)
     (h : StoredPositionAt C EnvBase σ S sig mty stored)
     (h_fac : FactorySigWF C.functions)
     (h_range : Subst.RangeKnown S (addSkolemTypes C σ).knownTypes) :
-    BinderAnnotsKnown C stored := by
+    AnnotsKnown C stored := by
   obtain ⟨EnvStart, -, -, hwfFormal, e0, et, EnvR, hres, habs, hst, -⟩ := h
   have hfac' := FactorySigWF.addSkolemTypes C σ h_fac
   subst hst
-  exact binderAnnotations_known_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
+  exact annotsKnown_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
     (knownTypes_contains_of_getElem?_addSkolemTypes (fun _ => rfl)) _
-    (resolveWithType_binderAnnotations_known_absorbing _ _ _ _ _ _ hres hwfFormal hfac' S habs
-      h_range)
+    (resolveWithType_annotsKnown_absorbing _ _ _ _ _ _ hres hwfFormal hfac' S habs h_range)
 
-/-- Every binder annotation in a checked function's elaborated expressions is a registered type,
-    when function arrows, Booleans, literal types and the incoming substitution's range are. -/
-private theorem Function.Checked.binderAnnotsKnown
+/-- Every binder and operator annotation in a checked function's elaborated expressions is a
+    registered type, when function arrows, Booleans, literal types and the incoming substitution's
+    range are. -/
+private theorem Function.Checked.annotsKnown
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (func func' : Function)
     (h : Function.Checked sc tn C Env Env' func func')
     (htn : ∀ n ∈ func.tyNames func.annotTys, n ∈ tn ())
@@ -2299,10 +2283,10 @@ private theorem Function.Checked.binderAnnotsKnown
     (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes) :
-    (∀ body, func'.body = some body → BinderAnnotsKnown C body)
-      ∧ (∀ m, func'.measure = some m → BinderAnnotsKnown C m)
-      ∧ (∀ p ∈ func'.preconditions, BinderAnnotsKnown C p.expr)
-      ∧ (∀ ax ∈ func'.axioms, BinderAnnotsKnown C ax) := by
+    (∀ body, func'.body = some body → AnnotsKnown C body)
+      ∧ (∀ m, func'.measure = some m → AnnotsKnown C m)
+      ∧ (∀ p ∈ func'.preconditions, AnnotsKnown C p.expr)
+      ∧ (∀ ax ∈ func'.axioms, AnnotsKnown C ax) := by
   obtain ⟨_, _, _, run⟩ := h.run
   have hRK := Function.checkedRun_RangeKnown C Env Env' func func' run h_env h_fac
     h_arrow h_lit h_substRange
@@ -2310,13 +2294,13 @@ private theorem Function.Checked.binderAnnotsKnown
     Function.checkedRun_storedPositionsAt run htn h_env h_fac
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro body hb
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ body (hbody body hb) h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ body (hbody body hb) h_fac hRK
   · intro m hm
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hmeasure m hm).2 h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hmeasure m hm).2 h_fac hRK
   · intro p hp
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hpre p hp) h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hpre p hp) h_fac hRK
   · intro ax hax'
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hax ax hax') h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hax ax hax') h_fac hRK
 
 /-- A checked function's elaborated form is well typed in variable scopes `ts` once its body,
     measure, preconditions and axioms are well typed over its formals. -/
@@ -2364,7 +2348,7 @@ private theorem Function.Checked.funcWellTyped_of_exprsTyped {ts : TypeScopes}
       preconditionsTyped := h_pre
       axiomsTyped := h_axioms
       annotsScoped := Function.Checked.annotsScoped_output C Env Env' func func' h
-      constrNoBody := Function.Checked.constr_no_body C Env Env' func func' h }
+      notConstr := Function.Checked.notConstr C Env Env' func func' h }
 
 /-- At a threaded position, every free-variable annotation written in the source is a valid source
     type with no reserved type-variable name, and no written binder annotation uses one. -/
@@ -2495,7 +2479,7 @@ private theorem Function.Checked.sound
       writtenAnnotsOk :=
         Function.Checked.writtenAnnotsOk C Env Env' func func' h hcov htn h_env h_fac
       typeArgsNotReserved := hallowed
-      constrNoBody := run.constrNoBody }
+      constrNoBody := fun hc => by rw [run.notConstr] at hc; cases hc }
 
 /-- Output soundness for a function the checker checks (`Function.Checked`) against a set `sc`
     holding every type name in scope: the elaborated form is well typed over the alias-resolved
@@ -2515,7 +2499,7 @@ private theorem Function.Checked.sound_output
     (h_aliasNamesFresh : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions) :
     FuncWellTyped C Env.context.dealias.types func' := by
-  have hbind := Function.Checked.binderAnnotsKnown C Env Env' func func' h htn h_env h_fac
+  have hbind := Function.Checked.annotsKnown C Env Env' func func' h htn h_env h_fac
     h_arrow h_lit h_substRange
   obtain ⟨outR, insR, positions, run⟩ := h.run
   obtain ⟨-, hbodyAt, hmeasureAt, hpreAt, haxAt⟩ :=
@@ -2575,7 +2559,7 @@ private theorem Function.Checked.sound_output
   obtain ⟨hkey, hA⟩ := Function.Checked.measureTyped_output C Env Env' func func' h htn
     h_env h_fac h_resolved m hm
   exact measureObligation_of_measureTy (R := Eq)
-    (T := fun ty => LExpr.HasTypeA [] m ty ∧ BinderAnnotsKnown C m ∧
+    (T := fun ty => LExpr.HasTypeA [] m ty ∧ AnnotsKnown C m ∧
       ScopesAnnotAgree C (funcScopes Env.context.dealias.types func') m)
     (fun _ ty' hfind => ⟨ty', hfind, rfl⟩) hkey
     ⟨hA, hbind.2.1 m hm, hagree _ _ (hmeasureAt m hm).2⟩
@@ -2905,7 +2889,7 @@ theorem TypeSpec.ExprWellTyped.deskolemize (σ : RigidNames) (hpfx : RigidNamesP
   · change LExpr.HasTypeA [] (mapExprTys (deskolemizeTy σ) e)
       (deskolemizeTy σ mty)
     simpa only [List.map_nil, mapExprTys] using hD
-  · exact binderAnnotations_known_deskolemize
+  · exact annotsKnown_deskolemize
       (knownTypes_contains_of_getElem?_addSkolemTypes hamb.knownTypes_eq) e hB
 
 /-- Polymorphic typing transports across deskolemization, given a factory whose signatures are

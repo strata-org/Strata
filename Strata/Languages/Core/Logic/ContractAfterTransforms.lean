@@ -19,8 +19,10 @@ case for. A transformed body can still be outside the fragment.
 
 The statement is about the transformed program. That the original program meets its contracts
 when the transformed one does is the correctness of the transforms, which this module does not
-state. Several passes state it for themselves, as the transport of a Hoare triple from their
-output to their input (`triple` and `triple_coreProgram` in `Strata/Transform`).
+state. Its phase-level form is `Specification.PhasePreservesContractTripleWhen`, which composes
+over phases (`PhasePreservesContractTripleWhen.comp`); other passes state the transport of a Hoare
+triple from their output to their input per body (`triple` and `triple_coreProgram` in
+`Strata/Transform`).
 
 `accepts` is the check, as one `Bool`, that a given program is the transforms' output and that
 a given procedure of it is in the fragment of `HoareWP`. From it and the weakest precondition of

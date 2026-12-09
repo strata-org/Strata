@@ -8,7 +8,7 @@ module
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.Simplify
 public import Strata.Transform.EqualitySimplification.Facts
-public import Strata.DL.SMT.RegexMatch
+public import Strata.Languages.SMT.RegexMatch
 import Strata.Transform.FoldConnectives
 
 /-! # Equality simplification
@@ -508,7 +508,7 @@ def Core.equalitySimplificationPhase : Core.PipelinePhase :=
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicFunctions,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
                          .armsHaveObligations, .noCFGCycles])
 

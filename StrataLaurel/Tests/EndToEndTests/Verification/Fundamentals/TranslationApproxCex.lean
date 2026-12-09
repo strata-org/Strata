@@ -27,7 +27,7 @@ open Strata
 private def gatingOptions (v : Core.VCGenMode) : Laurel.LaurelVerifyOptions :=
   { defaultLaurelTestOptions with
     verifyOptions := { defaultLaurelTestOptions.verifyOptions with
-      celMode := some .gating, vcgen := v } }
+      celMode := .gating, vcgen := v } }
 
 /-- A deterministic hole drawn at each of two iterations. -/
 private def d2 :=

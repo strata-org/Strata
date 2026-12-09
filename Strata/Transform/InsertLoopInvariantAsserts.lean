@@ -390,7 +390,7 @@ def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
   establishes := factSet![.noLoopInvariants, .noLoopMeasures]
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
                       .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles]
 
 end -- public section

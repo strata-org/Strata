@@ -39,6 +39,19 @@ def cortexStopMessage : StopReason → String
   | .callWithoutBody n => s!"a call to '{n}', which has no body to run"
   | .invalidDatatypes msg => s!"invalid datatypes: {msg}"
   | .danglingReference => "dangling-reference: a reference to no object"
+  | .indexOutOfRange i n => s!"index-out-of-range: index {i} is out of range for an array of length {n}"
+  | .negativeArrayLength n => s!"negative-array-length: array length {n} is negative"
+  | .arrayLengthOverLimit n limit =>
+    s!"resource-limit: array length {n} is over the interpreter's limit of {limit}"
+  | .arrayTypeMismatch t a =>
+    s!"array-type-mismatch: array type {Std.format a} is not a subtype of (Array {Std.format (t : Lambda.LTy)})"
+  | .notAnArray => "the object is not an array"
+  | .elementNotAReference a => s!"the elements of array type {Std.format a} are not references"
+  | .missingField f => s!"the object has no field {f.owner}.{f.field}"
+  | .uninitializedField f =>
+    s!"no-model: the field {f.owner}.{f.field} is read before it is written, and its type has no default value"
+  | .noDefault msg => s!"allocation: {msg}"
+  | .implementationDefined w => s!"implementation-defined: {w}"
   | .at _ r => cortexStopMessage r
 
 /-- Where a run stopped (`StopReason.locate`), when that has a source location. -/
@@ -46,24 +59,29 @@ def stopLocation : StopReason → Option Strata.FileRange
   | .at md _ => Imperative.getFileRange md
   | _ => none
 
-/-- Whether `r` is one of the interpreter's bounds, its fuel or its call depth, running out. -/
+/-- Whether `r` is one of the interpreter's bounds, its fuel, its call depth or the length of an
+array, running out. -/
 def isResourceLimit : StopReason → Bool
-  | .engine .replayFuelExhausted | .engine .callDepthExceeded => true
+  | .engine .replayFuelExhausted | .engine .callDepthExceeded | .arrayLengthOverLimit .. => true
   | .at _ r => isResourceLimit r
   | _ => false
 
-/-- Whether `r` is a stop, a frontend's (`stopSummary?`), a dereference of no object, past which the run has no model
-either, or a resource limit: a run that a stop ends has no verdict. Any other reason is an interpreter error. -/
+/-- Whether `r` is a stop, a frontend's (`stopSummary?`), a heap access that Java answers with an exception (a
+dereference of no object, an index out of range, an array of negative length, an element type the array does not
+have), past which the run has no model either, a read of a field that holds no value, a use of an unspecified value
+that the language leaves open, or a resource limit: a run that a stop ends has no verdict. Any other reason is an
+interpreter error. -/
 def isStop : StopReason → Bool
-  | .stop _ | .danglingReference => true
+  | .stop _ | .danglingReference | .indexOutOfRange .. | .negativeArrayLength _
+  | .arrayTypeMismatch .. | .uninitializedField _ | .implementationDefined _ => true
   | .at _ r => isStop r
   | r => isResourceLimit r
 
 /-- What running the `entry` procedures of a program on the Cortex interpreter
 produced. -/
 structure InterpretOutcome where
-  /-- The failed assertions, the uncaught exceptions, the stops and the places of the interpreter errors, each
-  reported once. -/
+  /-- The failed and the undecided assertions, the uncaught exceptions, the stops and the places of the interpreter
+  errors, each reported once. -/
   diagnostics : Array Message := #[]
   /-- The entry procedures in which a check failed at a source location. A failed check is a verdict even when a stop
   ends the run later: the run reached it before using anything it has no model of. So is a failed check that a
@@ -71,7 +89,7 @@ structure InterpretOutcome where
   later: the run reached it before unwrapping the null reference it guarded. One with no source location, such as
   one in a library body, is reported at the entry. -/
   failed : Array String := #[]
-  /-- The entry procedures that a stop ended. -/
+  /-- The entry procedures that a stop ended, or in which an unspecified value left a check undecided. -/
   stops : Array String := #[]
   /-- The entry procedures that ended on an interpreter error, could not evaluate an assertion, or failed or stopped
   without a source location, each with the reason. -/
@@ -110,6 +128,7 @@ def interpretProgram (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool 
   let mut errors : Array (String × String) := #[]
   let mut failed : Array String := #[]
   let mut stops : Array String := #[]
+  let unspecified := prepared.any hasOpaqueValues
   for p in entries do
     let (result, trace) : Except StopReason Config × Trace :=
       if p.body.isNone then (.error (.procedureWithoutBody p.name), []) else
@@ -118,10 +137,13 @@ def interpretProgram (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool 
       | none => match runEntry m fuel p with
         | .ok r => (.ok r.final, r.trace)
         | .error e => (.error e, [])
+    let (result, trace) := if unspecified then stopAtUndecidedAssumption result trace else (result, trace)
+    let checks := classify trace
     if let .error e := result then
       unless isStop e do
-        if (failures trace).any (·.2 == JavaPrelude.nullCheckSummary) then
-          for (md, summary) in failures trace do
+        let fails := failuresOf checks
+        if fails.any (·.2 == JavaPrelude.nullCheckSummary) then
+          for (md, summary) in fails do
             match Imperative.getFileRange md with
             | some fr => out := out.push (Message.withRange fr s!"{summary} does not hold")
             | none =>
@@ -134,25 +156,35 @@ def interpretProgram (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool 
         if let some fr := stopLocation e then
           out := out.push (Message.withRange fr s!"the interpreter fails here: {cortexStopMessage e}")
         continue
-    if unevaluated trace > 0 then
+    if checks.any (·.2.2 matches .unevaluated) then
       errors := errors.push (p.name, "an assertion could not be evaluated")
     let mut checkFailed := false
-    for (md, summary) in failures trace do
-      match Imperative.getFileRange md with
-      | some fr =>
+    let mut stopped := false
+    for (md, summary, outcome) in checks do
+      match outcome, Imperative.getFileRange md with
+      | .fails, some fr =>
         out := out.push (Message.withRange fr s!"{summary} does not hold")
         checkFailed := true
-      | none => errors := errors.push (p.name, s!"{summary} does not hold, at a check with no source location")
+      | .fails, none => errors := errors.push (p.name, s!"{summary} does not hold, at a check with no source location")
+      | .undecided why, some fr =>
+        out := out.push
+          (Message.withRange fr s!"{summary} is not decided: {cortexStopMessage (.implementationDefined why)}")
+        stopped := true
+      | .undecided _, none =>
+        errors := errors.push (p.name, s!"{summary} is not decided, at a check with no source location")
+      | _, _ => pure ()
     if let .error e := result then
       -- A stop is reported where it happened, after the checks that failed before it. A resource limit that nothing
       -- located, such as the fuel running out at a lowering's jump, is the entry's.
       match (stopLocation e).orElse fun _ => if isResourceLimit e then Imperative.getFileRange p.md else none with
       | some fr =>
         out := out.push (Message.withRange fr s!"the run stops here: {cortexStopMessage e}")
-        stops := stops.push p.name
+        stopped := true
       | none => errors := errors.push (p.name, s!"{cortexStopMessage e}, at a stop with no source location")
     if checkFailed then
       failed := failed.push p.name
+    if stopped then
+      stops := stops.push p.name
   return { diagnostics := out.toList.eraseDups.toArray, failed, stops, errors := errors.toList.eraseDups.toArray }
 
 def directStopMessage : DirectInterp.StopReason → String
@@ -185,6 +217,7 @@ def directStopMessage : DirectInterp.StopReason → String
   | .elementTypeMismatch t a =>
     s!"array type {Std.format a} is not a subtype of (Array {Std.format (t : Lambda.LTy)})"
   | .elementNotAReference a => s!"the elements of array type {Std.format a} are not references"
+  | .unsupported what => s!"`{what}` is not supported"
   | .at _ r => directStopMessage r
 
 /-- Where a run of the direct interpreter stopped (`DirectInterp.StopReason.locate`), when that has a source
@@ -194,13 +227,17 @@ def directStopLocation : DirectInterp.StopReason → Option Strata.FileRange
   | _ => none
 
 /-- Run every `entry` procedure of `m` on the direct Cortex interpreter (`Cortex.DirectInterp`),
-after the cleanup, LowerDispatch, LowerGlobals, FieldCasts and LowerCTE: a debugging aid, to
-compare with `interpretProgram`. -/
+after the cleanup, LowerDispatch, LowerGlobals, FieldCasts, the witness writes of constrained
+fields (`withWitnessWrites`) and LowerCTE: a debugging aid, to compare with `interpretProgram`.
+The route differs from `interpretProgram`'s: `LowerGlobals` runs before `FieldCasts`, LowerCTE
+is `runWith true` instead of `runTests`, there is no `noObjectPass` (the direct interpreter has
+its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. -/
 def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
     Except String InterpretOutcome := do
   let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
   let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.FieldCasts.run
-    >>= Cortex.LowerCTE.runWith true).mapError (s!"lowering: {·}")
+    >>= (pure <| Cortex.withWitnessWrites ·) >>= Cortex.LowerCTE.runWith true).mapError
+    (s!"lowering: {·}")
   let mut out : Array Message := #[]
   let mut errors : Array (String × String) := #[]
   for p in m.procedures do

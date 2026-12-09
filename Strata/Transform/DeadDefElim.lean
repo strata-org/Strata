@@ -212,6 +212,7 @@ def deadDefElimPipelinePhase : PipelinePhase :=
                          .noLoopInvariants, .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
                          .hasObligationForm, .noProcedureContracts, .noPolymorphicProcedures,
+                         .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                          .exitsCovered, .armsHaveObligations])
 

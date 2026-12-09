@@ -10,14 +10,14 @@ public import Strata.Transform.NormLawTyped
 public import Strata.Transform.DefInlineTyping
 public import Strata.Transform.DefInlineCorrect
 public import Strata.Transform.Passive.CoreTyped
-public import Strata.DL.Lambda.LExprDenoteEvalCongr
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCongr
 import all Strata.Transform.DefInlineRewrite
 import all Strata.Transform.Passive.CoreLang
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.Denote.LExprAnnotated
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Languages.Core.InstExprTyping
 

@@ -153,6 +153,7 @@ def Ty.names : Ty → List String
 def Cmd.tyNames : Cmd → List String
   | .init _ ty _ _ | .instanceOf _ _ ty _ | .newArray _ ty _ _
   | .readElem _ _ _ ty _ | .writeElem _ _ _ ty _ => ty.names
+  | .opaque _ ty _ keys _ => ty.names ++ keys.flatMap (·.ty.names)
   | _ => []
 
 def Program.tyNames (p : Program) : List String :=

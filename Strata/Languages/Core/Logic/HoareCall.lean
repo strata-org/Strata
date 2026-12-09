@@ -13,7 +13,7 @@ import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import Strata.DL.Imperative.InterpreterCallProps
 import Strata.DL.Imperative.CmdSemanticsProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Languages.Core.Analysis.ProcedureCorrectnessProps
 import all Strata.Languages.Core.Logic.ContractToHoareTripleProps
 

@@ -361,7 +361,8 @@ end Idents
 
 A run keeps every variable defined at its start defined (`brun_dom`), changes no variable it
 does not modify (`brun_frame`), and keeps the values typed, each variable defined at its start
-holding a value sharing a type with its initial one (`brun_typed`).  A statement ending normally
+holding a value sharing a type with its initial one (`brun_typed`), so a store conforming to
+a typing keeps conforming (`brun_storeHasTyping`).  A statement ending normally
 defines exactly the variables of its start and those it defines at top level
 (`brunS_normal_isSome`).  A list exits only to labels it mentions (`brun_exit_label`). -/
 
@@ -636,6 +637,17 @@ theorem brunS_typed {s : PStmt P} {σ : SemanticStore P}
     {evs : List (Event P)} {o : Outcome P} (h : BRunS F s σ evs o) (hT : WellFormedStore σ F) :
     WellFormedStore o.store F ∧ TypeAgree F σ o.store :=
   (brunS_runStore h).typed hT
+
+/-- A run from a value-valued store conforming to `Γ` ends in a store conforming to `Γ`: a
+    typed variable stays defined, at a value sharing a type with its initial one. -/
+theorem brun_storeHasTyping {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)}
+    {o : Outcome P} {Γ : VarTyping P} (h : BRun F ss σ evs o) (hT : WellFormedStore σ F)
+    (hσ : StoreHasTyping F σ Γ) : StoreHasTyping F o.store Γ := by
+  intro x ty hx
+  obtain ⟨p, hp, hpty⟩ := hσ x ty hx
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (brun_dom h x (by simp [hp]))
+  obtain ⟨ty', h1, h2⟩ := (brun_typed h hT).2 x p v hp hv
+  exact ⟨v, hv, LawfulHasVal.valueOfTy_congr F p v ty ty' hpty h1 h2⟩
 
 /-- A run leaves unbound every unbound variable its list does not define. -/
 theorem brun_undef {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)}

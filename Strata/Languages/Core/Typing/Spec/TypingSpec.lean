@@ -52,11 +52,12 @@ open Strata.Util (HMaps)
 
 public section
 
-/-- `e` has the annotated type `mty`, its binder annotations use registered type constructors, and
-    its annotations agree with the variable scopes `ts` and the function table of `C`. -/
+/-- `e` has the annotated type `mty`, its binder and operator annotations use registered type
+    constructors, and its annotations agree with the variable scopes `ts` and the function table
+    of `C`. -/
 @[expose] def ExprWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (e : Expression.Expr)
     (mty : LMonoTy) : Prop :=
-  LExpr.HasTypeA [] e mty ∧ BinderAnnotsKnown C e ∧ ScopesAnnotAgree C ts e
+  LExpr.HasTypeA [] e mty ∧ AnnotsKnown C e ∧ ScopesAnnotAgree C ts e
 
 /-- Well-typedness of imperative commands from variable scopes `ts` to `ts'`. -/
 inductive CmdWellTyped (C : LContext CoreLParams) :
@@ -325,6 +326,8 @@ structure ProcWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScope
   outputsNodup : proc.header.outputs.keys.Nodup
   /-- No parameter is named like the saved starting value of an in-out parameter. -/
   oldNamesFresh : proc.header.oldNamesFresh
+  /-- An in-out parameter has one type: its output type is its input type. -/
+  inoutTypesEqual : proc.header.inoutTypesEqual
   typeArgsNodup : proc.header.typeArgs.Nodup
   /-- Every type variable of the signature is a type parameter. -/
   noUndeclaredVars : ∀ v,
@@ -386,7 +389,9 @@ structure FuncWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (func : Fun
   axiomsTyped : ∀ ax ∈ func.axioms, ExprWellTyped C (funcScopes ts func) ax .bool
   /-- Every annotation type variable is a type parameter. -/
   annotsScoped : ∀ e ∈ func.exprs, ∀ v ∈ annotTyVars e, v ∈ func.typeArgs
-  constrNoBody : func.isConstr = true → func.body = none
+  /-- A declared function is not a constructor: constructors come only from datatype
+      declarations. -/
+  notConstr : func.isConstr = false
 
 /-- Well-typedness of a declaration under program `P`, from context `C` in variable scopes
     `ts` to context `C'`. -/

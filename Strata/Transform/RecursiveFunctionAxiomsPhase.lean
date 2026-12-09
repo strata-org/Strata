@@ -22,6 +22,12 @@ public section
     contracts and polymorphism. It does not claim `noBetaRedexes`, which `betaReduce`
     establishes after it.
 
+    It requires `noPrecondsFromFuncs`, so it runs after `precondElim`: an axiom is derived
+    from a recursive function's body, and only `precondElim` guards that body by the
+    function's preconditions (`PrecondElim.guardRecBody`). Derived from the unguarded body,
+    the axiom of a function whose precondition is `false` and whose body is `f(l) + 1` would
+    be `f(Nil()) = f(Nil()) + 1`.
+
     Its contract is proved, but for `typeAnnotated` (`Core.recursiveAxioms_keeps`). -/
 def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     Core.PipelinePhase where
@@ -29,11 +35,11 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
   -- It generates no `$__` name.
   maintainsIdentPrefixes := true
   phase.name := "recursiveAxioms"
-  requires := factSet![.typeAnnotated]
+  requires := factSet![.noPrecondsFromFuncs, .typeAnnotated]
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
-                       .noProcedureContracts, .noPolymorphicProcedures,
+                       .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations]
   -- `typeAnnotated`: each generated axiom is a function's body applied to a constructor and

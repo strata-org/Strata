@@ -571,6 +571,15 @@ theorem Good.forIn {I : CoreTransformState → Prop} {α β : Type}
     | .done _ => Good.pure _
     | .yield c => Good.forIn hf l c
 
+/-- `foldlM` keeps every invariant each step keeps. -/
+theorem Good.foldlM {I : CoreTransformState → Prop} {α β : Type}
+    {f : β → α → CoreTransformM β} (hf : ∀ b a, Good I (f b a)) :
+    ∀ (l : List α) (b : β), Good I (l.foldlM f b)
+  | [], _ => Good.pure _
+  | a :: l, b => by
+    rw [List.foldlM_cons]
+    exact .bind (hf b a) fun _ => Good.foldlM hf l _
+
 /-- A change of the state that keeps the generator and the invariant keeps the invariant. -/
 theorem Good.modify {I : CoreTransformState → Prop}
     {g : CoreTransformState → CoreTransformState} (hg : ∀ σ, (g σ).genState = σ.genState)

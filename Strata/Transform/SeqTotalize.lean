@@ -117,7 +117,8 @@ def Core.seqTotalizePipelinePhase : Core.PipelinePhase :=
                          .staticSingleAssignment, .noBetaRedexes, .noLambdas,
                          .noPrecondsFromFuncs, .precondObligationsEmitted,
                          .noNondetGuards, .hasObligationForm, .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
+                         .noPolymorphicFunctions, .typeAnnotated,
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
                          .noCFGCycles])
     Core.SeqTotalize.totalizeProgram

@@ -10,7 +10,7 @@ public import Strata.DL.Imperative.StmtProps
 import Strata.DL.Imperative.CmdProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprEvalFuelProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LTyUnifyProps
 import Strata.DL.Lambda.LTyProps
 import all Strata.DL.Lambda.LExprWF
@@ -32,7 +32,9 @@ call type arguments makes it ground.
 Key theorems: `Statements.calledProcedureNames_cons`, `Statement.calledProcedureNames_ite`,
 `CallArg.getInputExprs_cons_*` and `CallArg.getLhs_cons_*`. `Statement.AllDeclTys.and_imp`
 combines two properties of every declared type; `Statement.AllDeclTys.of_mem_initTypes` carries
-a property of every declared type to the list `initTypes`. `Statement.AllDeclTys.of_stmtCollect`
+a property of every declared type to the list `initTypes`, and
+`Statement.AllDeclTys.of_declaredTypes` derives one for a statement without calls from the types
+it declares variables at. `Statement.AllDeclTys.of_stmtCollect`
 derives a property of every declared type from a property of everything a collector gathers from
 the declared types and call type arguments.
 
@@ -440,6 +442,28 @@ theorem mapStmtsTys_cons (f : LMonoTy → LMonoTy) (s : Statement) (rest : List 
     mapStmtsTys f (s :: rest) = mapStmtTys f s :: mapStmtsTys f rest := by
   simp only [mapStmtTys, mapStmtsTys, Block.mapExpr]
 
+/-- Mapping the type annotations over a list maps them over each statement. -/
+theorem mapStmtsTys_eq_map (g : LMonoTy → LMonoTy) (ss : List Statement) :
+    mapStmtsTys g ss = ss.map (mapStmtTys g) :=
+  Block.mapExpr_eq_map _ _ ss
+
+/-- Mapping type annotations over an appended list maps them over both parts. -/
+theorem mapStmtsTys_append (g : LMonoTy → LMonoTy) (a b : List Statement) :
+    mapStmtsTys g (a ++ b) = mapStmtsTys g a ++ mapStmtsTys g b :=
+  Block.mapExpr_append _ _ a b
+
+/-- Mapping type annotations over statements built from each invariant maps them over the
+    invariants, when it maps them over the expression of each built statement. -/
+theorem mapStmtsTys_mapIdx (g : LMonoTy → LMonoTy) (inv : List (String × Expression.Expr))
+    (mk : Nat → String → Expression.Expr → Statement)
+    (hmk : ∀ i l e, mapStmtTys g (mk i l e) = mk i l (mapExprTys g e)) :
+    mapStmtsTys g (inv.mapIdx fun i (l, e) => mk i l e) =
+      (inv.map fun (l, e) => (l, mapExprTys g e)).mapIdx fun i (l, e) => mk i l e := by
+  rw [mapStmtsTys_eq_map]
+  apply List.ext_getElem (by simp only [List.length_map, List.length_mapIdx])
+  intro i h₁ h₂
+  simp only [List.getElem_map, List.getElem_mapIdx, hmk]
+
 /-- Mapping the type annotations of a command by the identity leaves it unchanged. -/
 theorem mapCmdTys_id (c : Command) : mapCmdTys id c = c := by
   have hid : mapExprTys (T := CoreLParams) id = id := Lambda.mapExprTys_id
@@ -779,6 +803,16 @@ theorem noCalls_cons {s : Statement} {rest : List Statement}
     Statement.noCalls s = true ∧ Statements.noCalls rest = true := by
   rwa [noCalls_eq_cons, Bool.and_eq_true] at h
 
+/-- A statement of a list without calls makes no call. -/
+theorem noCalls_of_mem {s : Statement} :
+    ∀ {ss : List Statement}, Statements.noCalls ss = true → s ∈ ss → Statement.noCalls s = true
+  | [], _, h => by cases h
+  | _ :: _, hnc, h => by
+    obtain ⟨h1, h2⟩ := noCalls_cons hnc
+    rcases List.mem_cons.mp h with rfl | h
+    · exact h1
+    · exact noCalls_of_mem h2 h
+
 /-- A statement without calls is a one-element list without calls. -/
 theorem noCalls_singleton {s : Statement}
     (h : Statement.noCalls s = true) : Statements.noCalls [s] = true := by
@@ -802,6 +836,21 @@ theorem noCalls_loop {g : ExprOrNondet Expression} {m : Option Expression.Expr}
     Statements.noCalls body = true := by
   rwa [noCalls_eq_loop] at h
 
+/-- Mapping type annotations keeps a list without calls without calls. -/
+theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
+    Statements.noCalls (mapStmtsTys f ss) = Statements.noCalls ss := by
+  induction ss using Block.mapExpr.induct
+    (motive1 := fun s => Statement.noCalls (mapStmtTys f s) = Statement.noCalls s) with
+  | case1 c =>
+    rw [mapStmtTys_cmd]
+    rcases c with (_ | _ | _ | _ | _) | _ <;>
+      simp only [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd, mapCmdTys, mapCmdWith] <;>
+      rfl
+  | _ =>
+    simp_all only [mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop, mapStmtTys_exit,
+      mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
+      noCalls_eq_loop, noCalls_eq_cons]
+
 /-- A command statement without calls carries a base command. -/
 theorem exists_baseCmd_of_noCalls {c : Command} (h : Statement.noCalls (.cmd c) = true) :
     ∃ c' : Imperative.Cmd Expression, c = .cmd c' := by
@@ -809,6 +858,43 @@ theorem exists_baseCmd_of_noCalls {c : Command} (h : Statement.noCalls (.cmd c) 
   | cmd c' => exact ⟨c', rfl⟩
   | call n _ args md =>
     rw [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd] at h; cases h
+
+mutual
+/-- A statement without calls meets `Statement.AllDeclTys p` when every type it declares a
+    variable at (`Imperative.Stmt.declaredTypes`) satisfies `p`. -/
+theorem Statement.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
+    ∀ s : Statement, Statement.noCalls s = true →
+      (∀ q ∈ Imperative.Stmt.declaredTypes s, p q.2) → Statement.AllDeclTys p s
+  | .cmd (.cmd (.init x ty e md)), _, h => h (x, ty) (by
+      simp [Imperative.Stmt.declaredTypes, HasTypedVarsImp.typedDefinedVars,
+        CmdExt.typedDefinedVars, Cmd.typedDefinedVars])
+  | .cmd (.cmd (.set ..)), _, _ | .cmd (.cmd (.assert ..)), _, _
+  | .cmd (.cmd (.assume ..)), _, _ | .cmd (.cmd (.cover ..)), _, _ => trivial
+  | .cmd (.call ..), hnc, _ => by
+    obtain ⟨_, h⟩ := exists_baseCmd_of_noCalls hnc
+    cases h
+  | .block _ body _, hnc, h => Statements.AllDeclTys.of_declaredTypes body (noCalls_block hnc) h
+  | .ite _ ts es _, hnc, h =>
+    ⟨Statements.AllDeclTys.of_declaredTypes ts (noCalls_ite hnc).1
+      fun q hq => h q (List.mem_append_left _ hq),
+     Statements.AllDeclTys.of_declaredTypes es (noCalls_ite hnc).2
+      fun q hq => h q (List.mem_append_right _ hq)⟩
+  | .loop _ _ _ body _, hnc, h =>
+    Statements.AllDeclTys.of_declaredTypes body (noCalls_loop hnc) h
+  | .exit _ _, _, _ | .typeDecl _ _, _, _ => trivial
+
+/-- A call-free statement list meets `Statements.AllDeclTys p` when every type it declares a
+    variable at satisfies `p`. -/
+theorem Statements.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
+    ∀ ss : List Statement, Statements.noCalls ss = true →
+      (∀ q ∈ Imperative.Block.declaredTypes ss, p q.2) → Statements.AllDeclTys p ss
+  | [], _, _ => trivial
+  | s :: ss, hnc, h =>
+    ⟨Statement.AllDeclTys.of_declaredTypes s (noCalls_cons hnc).1
+      fun q hq => h q (List.mem_append_left _ hq),
+     Statements.AllDeclTys.of_declaredTypes ss (noCalls_cons hnc).2
+      fun q hq => h q (List.mem_append_right _ hq)⟩
+end
 
 /-- Rewriting each `inArg` expression keeps the left-hand-side ids. -/
 theorem CallArg.getLhs_map_congr (g : Expression.Expr → Expression.Expr)
@@ -1157,6 +1243,43 @@ theorem stmtsCollect_append :
   | [], _ => rfl
   | s :: a, b => by
     simp only [List.cons_append, stmtsCollect_cons, stmtsCollect_append a b, List.append_assoc]
+
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a command. -/
+theorem cmdCollect_flatMap {γ : Type} (h : β → List γ) (c : Command) :
+    cmdCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) c =
+      (cmdCollect fe ft c).flatMap h := by
+  simp only [cmdCollect, List.flatMap_append, List.flatMap_assoc]
+
+mutual
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a statement. -/
+theorem stmtCollect_flatMap {γ : Type} (h : β → List γ) (s : Statement) :
+    stmtCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) s =
+      (stmtCollect fe ft s).flatMap h := by
+  match s with
+  | .cmd c => simp only [stmtCollect_cmd, cmdCollect_flatMap]
+  | .block _ bss _ =>
+    simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h bss, List.nil_append]
+  | .ite c tss ess _ =>
+    simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h tss,
+      stmtsCollect_flatMap h ess, List.flatMap_append, List.flatMap_assoc]
+  | .loop g m i bss _ =>
+    simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h bss, List.flatMap_append,
+      List.flatMap_assoc]
+  | .exit _ _ | .typeDecl _ _ => simp only [stmtCollect, stmtOwnCollect, List.flatMap_nil,
+      List.append_nil]
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a statement list. -/
+theorem stmtsCollect_flatMap {γ : Type} (h : β → List γ) (ss : List Statement) :
+    stmtsCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) ss =
+      (stmtsCollect fe ft ss).flatMap h := by
+  match ss with
+  | [] => simp only [stmtsCollect_nil, List.flatMap_nil]
+  | s :: rest =>
+    simp only [stmtsCollect_cons, stmtCollect_flatMap h s, stmtsCollect_flatMap h rest,
+      List.flatMap_append]
+end
 
 end CollectStructure
 

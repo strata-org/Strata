@@ -23,7 +23,7 @@ open Strata
 /-- The default test options under `--cel-mode gating`. -/
 private def gatingOptions : Laurel.LaurelVerifyOptions :=
   { defaultLaurelTestOptions with
-    verifyOptions := { defaultLaurelTestOptions.verifyOptions with celMode := some .gating } }
+    verifyOptions := { defaultLaurelTestOptions.verifyOptions with celMode := .gating } }
 
 #eval testLaurelVerification (options := gatingOptions) <|
 #strata

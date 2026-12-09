@@ -40,8 +40,8 @@ structure Form where
   dropPlaceholderVarTys : Bool := false
 
 /-- The program of the interpreter after its lowering (`Interp.lower`): every reference type is
-`$Composite`, and a command reads a reference as the `int` address of the executable heap. -/
-def Form.lowered : Form := { ref := .tcons "$Composite" [], handle := .int }
+`$Composite`, and a command reads a reference as a value of that type. -/
+def Form.lowered : Form := { ref := .tcons "$Composite" [], handle := .tcons "$Composite" [] }
 
 /-- Cortex before `LowerCompositesRef`, as the route to Core checks it after `PruneUnreachable`
 (exceptions lowered, unreachable blocks dropped): every reference type erases to `$AnyComposite`,
@@ -241,6 +241,9 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
   | .virtualCall lhs owner meth args md => do
     return .virtualCall lhs owner meth (← annotateArgs F prog C tys (← calleeInputs F prog (implName owner meth)) args) md
   | .throw e md => do return .throw (← annotateIn F prog C tys e (some F.handle)) md
+  | .opaque x ty tag keys md => do
+    let keys ← keys.mapM fun (k, t) => do return (← annotateIn F prog C tys k (some (← eraseTy F prog t)), t)
+    return .opaque x ty tag keys md
 
 def checkTransfer (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
     Imperative.DetTransferCmd Label Core.Expression → Except String (Imperative.DetTransferCmd Label Core.Expression)

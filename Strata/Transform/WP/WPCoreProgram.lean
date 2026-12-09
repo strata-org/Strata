@@ -156,7 +156,7 @@ def wpPipelinePhase
     (establishes := factSet![.noProcedureContracts, .treeForm, .armsHaveObligations])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,
-                         .noPolymorphicProcedures,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
     fun prog => do
       let prog' ← Transform.liftDiag

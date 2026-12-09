@@ -24,7 +24,7 @@ namespace Strata.CallSitePreconditionTest
 /-- Quiet verification with the WP and SSA phases (`--vcgen wp`), lifting counterexamples as
     for SARIF output under `advisory` (`outputSarif`), so that the reconstruction is recorded. -/
 private def wpOptions : Core.VerifyOptions :=
-  { Core.VerifyOptions.quiet with vcgen := .wp, outputSarif := true, celMode := some .advisory }
+  { Core.VerifyOptions.quiet with vcgen := .wp, outputSarif := true, celMode := .advisory }
 
 /-- A printed statement list without its source-position annotations (which move with
     any edit of this file). -/

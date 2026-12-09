@@ -9,9 +9,9 @@ public import Strata.DL.Imperative.StmtSemantics
 public import Strata.DL.Imperative.CFGSemantics
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.Factory
-public import Strata.DL.Lambda.LExprDenoteEval
-public import Strata.DL.Lambda.LExprDenoteEvalProps
-import Strata.DL.Lambda.LExprDenoteEvalCall
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCall
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LExprWF

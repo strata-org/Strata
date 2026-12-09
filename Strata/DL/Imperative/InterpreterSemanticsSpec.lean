@@ -48,6 +48,11 @@ value (`isValue ∧ hasType`) and that `choose` emits nothing — this is what l
 `choose` step be matched to `EvalCmdE`'s nondet constructors in the soundness
 direction.
 
+`GlobObs obs G` adds, beside an `InterpObs`, the global value of the call-aware semantics
+(`StmtCFGCallSemantics.lean`): `Denotes F st γ` says the monad state `st` stands for the global
+value `γ`, and `emit` and `choose` keep it. `GlobObs.unit` is the observation of a language with
+no global state (`G := Unit`), Core's.
+
 ## The engine-realizable relations
 
 The completeness direction cannot be stated against the bare reference relations,
@@ -625,6 +630,33 @@ structure InterpObs (P : PureExpr) [HasBool P] [DecidableEq P.Expr] [InterpLang 
     (obs : InterpObs P m) (F : P.Factory) (st st' : obs.St) (evs : List (Event P)) : Prop :=
   ∃ revs : List (IEvent P), revs.map (REvent.abs F) = evs ∧
     obs.trace st' = revs.reverse ++ obs.trace st
+
+/-- How an observation `obs` exposes a global value of type `G` (a heap, say) that a run keeps in
+    the monad state: `Denotes F st γ` says that the state `st` stands for the global value `γ`
+    under the factory `F`. A successful `emit` or `choose` keeps what a state stands for, so
+    that the steps of the engine that run no extension command keep the global value. -/
+structure GlobObs {P : PureExpr} [HasBool P] [DecidableEq P.Expr] [InterpLang P]
+    {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+    (obs : InterpObs P m) (G : Type) where
+  /-- The global value `γ` the monad state `st` stands for under the factory `F`. -/
+  Denotes : P.Factory → obs.St → G → Prop
+  /-- A successful `emit` keeps the global value a state stands for. -/
+  emit_keeps : ∀ (F : P.Factory) (ev : IEvent P) (cfg : obs.Cfg) (st st' : obs.St) (u : Unit)
+      (γ : G), obs.run (InterpEffects.emit (P := P) ev) cfg st = (.ok u, st') →
+    Denotes F st γ → Denotes F st' γ
+  /-- A successful `choose` keeps the global value a state stands for. -/
+  choose_keeps : ∀ (F : P.Factory) (rf : InterpLang.RFactory P) (σ : RStore P) (ty : P.Ty)
+      (cfg : obs.Cfg) (st : obs.St) (v : P.Expr) (st' : obs.St) (γ : G),
+    obs.run (InterpEffects.choose (P := P) rf σ ty) cfg st = (.ok v, st') →
+    Denotes F st γ → Denotes F st' γ
+
+/-- The observation of no global state: every state stands for `()`. -/
+@[expose] def GlobObs.unit {P : PureExpr} [HasBool P] [DecidableEq P.Expr] [InterpLang P]
+    {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+    (obs : InterpObs P m) : GlobObs obs Unit where
+  Denotes _ _ _ := True
+  emit_keeps _ _ _ _ _ _ _ _ _ := trivial
+  choose_keeps _ _ _ _ _ _ _ _ _ _ _ := trivial
 
 namespace C1
 attribute [scoped simp] InterpObs.run_pure InterpObs.run_throw InterpObs.run_bind

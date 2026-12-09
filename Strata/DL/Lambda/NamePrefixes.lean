@@ -13,6 +13,10 @@ public section
 
 namespace Lambda
 
+/-- The binder name of a type ascription's identity abstraction, which tells the printer to
+    show the application as `(e : ty)`. -/
+def LExpr.ascriptionBinder : String := "$__ascribe"
+
 /-- Prefix of the unification variables the type checker creates; declared type parameters
     may not use it. -/
 @[expose, simp] def genTyPrefix : String := "$__ty"

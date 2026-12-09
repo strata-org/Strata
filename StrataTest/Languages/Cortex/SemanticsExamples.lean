@@ -208,7 +208,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     EvalIRCmd int32Ctx s (.cmd (.init iId int32Ty (.det (.intConst Core.coreLoc 0)) md))
       ⟨{ s.env with store := σ' }, s.heap⟩ .normal [] := by
   refine .base (evs := []) ?_ (safe_writes_initState hσ (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩
-    (by decide)))
+    (by decide) (by decide)))
   exact .eval_init Lambda.LExpr.denoteEval_intConst hσ ⟨rfl, by rw [int32_erase]; rfl⟩ hvar
 
 /-- `i := 1` steps on a variable `i` that holds an `int`. -/
@@ -219,7 +219,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     EvalIRCmd int32Ctx s (.cmd (.set iId (.det (.intConst Core.coreLoc 1)) md))
       ⟨{ s.env with store := σ' }, s.heap⟩ .normal [] := by
   refine .base (evs := []) ?_ (safe_writes_updateState hσ
-    (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide)))
+    (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)))
   exact .eval_set Lambda.LExpr.denoteEval_intConst hσ ⟨_, intTy, hi, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩ hvar
 
 /-- The block `init i : int32 := 0` runs its declaration followed by the check of the

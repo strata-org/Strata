@@ -19,6 +19,7 @@ import all Strata.Languages.Core.Typing.Spec.CmdTypeSpec
 import all Strata.DL.Lambda.LExprT
 import all Strata.DL.Lambda.LExprTEraseProps
 import Strata.Util.Tactics
+import Strata.Util.ExceptProps
 
 /-! # Type erasure of checker-produced expressions
 
@@ -54,6 +55,7 @@ theorem resolve_unresolved_eraseTypes (C : Core.Expression.TyContext)
   split at h
   · simp [throw, throwThe, MonadExceptOf.throw] at h
   · elim_err h with r hr
+    have hr := Except.mapError_ok_h' hr
     obtain ⟨typedR, EnvR⟩ := r
     elim_err h with r2 hlink
     simp only [Except.ok.injEq, Prod.mk.injEq] at h

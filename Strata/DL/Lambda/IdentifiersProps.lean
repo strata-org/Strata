@@ -131,6 +131,15 @@ theorem Identifiers.addWithError_ok_eq {IDMeta}
     rw [← h, ← hgen]
     exact Std.HashMap.containsThenInsertIfNew_snd
 
+/-- Registering a name the map does not hold succeeds, inserting it. -/
+theorem Identifiers.addWithError_of_not_mem {IDMeta}
+    {m : Identifiers IDMeta} {x : Identifier IDMeta} {f : Message} (h : x.name ∉ m) :
+    m.addWithError x f = .ok (m.insertIfNew x.name x.metadata) := by
+  have hc : Std.HashMap.contains m x.name = false := by
+    simpa [Std.HashMap.contains_iff_mem] using h
+  simp only [Identifiers.addWithError, Std.HashMap.containsThenInsertIfNew_fst,
+    Std.HashMap.containsThenInsertIfNew_snd, hc, Bool.false_eq_true, ite_false]
+
 /-- A successful registration keeps every name the map held. -/
 theorem Identifiers.addWithError_mem_mono {IDMeta}
     {m m' : Identifiers IDMeta} {x : Identifier IDMeta} {f : Message}

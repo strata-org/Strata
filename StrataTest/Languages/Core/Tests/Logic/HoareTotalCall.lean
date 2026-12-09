@@ -221,7 +221,7 @@ private theorem up_brun {σ : Core.CoreStore} {f : Core.Expression.Factory}
   | structured hrun =>
     rename_i ρ'
     have hnc : Core.Statements.noCalls [Stmt.block "" upBody #[]] = true := by native_decide
-    exact star_brun.1 (Core.DeadDefElim.star_evalE
+    exact star_brun.1 (Core.Logic.star_evalE
       (Imperative.stmtRun_to_singletonE (Core.EvalCommandE π) hrun) hnc)
 
 /-- **Every run of `CountUp`'s body writes only its output `y`.** -/

@@ -25,7 +25,7 @@ import all Strata.Languages.Core.Typing.Spec.CmdTypeSpec
 import all Strata.Languages.Core.Typing.Spec.TypeSpecShared
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LTyProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.Denote.LExprAnnotatedProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
@@ -46,6 +46,7 @@ public import Strata.Languages.Core.StatementSemantics
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import all Strata.DL.Imperative.StmtCFGCallSemantics
 import Strata.Util.ListUtilsProps
+import Strata.Languages.Core.FactoryProps
 
 /-! ## Properties of the typechecker spec and of well-typedness
 
@@ -86,6 +87,9 @@ Further key results:
 * `procBodyScopes_find?_some`, `procBodyScopes_find?_none`: which names a procedure's body scope
   binds, and at which types. `procBodyScopes_inst`: the body scope of an instance of a procedure
   is that of the procedure with the type arguments substituted.
+* `AnnotsKnown.mono`, `AnnotsKnown.of_knownTypes_eq`, `AnnotsKnown.replaceUserProvidedType`:
+  known annotations stay known in a context with more (or the same) registered types, and after
+  rewriting the annotations by a map that keeps known instances known.
 * `storeHasTyping_of_equiv`, `storeFresh_of_equiv`: stores conform to equivalent scopes alike.
   `callEntry_storeFresh`: the frame a call builds is fresh for the scopes of its callee's body.
   `TypeScopes.storeFresh_instVarTyping`: instantiating the scopes does not change which
@@ -231,6 +235,38 @@ theorem storeFresh_of_equiv {σ : CoreStore} {ts ts' : TypeScopes}
     exact hx'
   exact hs x hfind
 
+/-! ### Known annotations -/
+
+/-- If the binder and operator annotations of `e` are known instances in `C`, they are known
+    instances in any `C'` whose registered types extend those of `C`. -/
+theorem AnnotsKnown.mono {C C' : LContext CoreLParams} {e : Expression.Expr}
+    (hext : KnownTypesExtends C.knownTypes C'.knownTypes) (h : AnnotsKnown C e) :
+    AnnotsKnown C' e :=
+  ⟨fun t ht => knownInstance_mono t _ _ hext (h.binder t ht),
+    fun o t ht => knownInstance_mono t _ _ hext (h.op o t ht)⟩
+
+/-- Whether the annotations of `e` are known instances depends on a context only through its
+    registered types. -/
+theorem AnnotsKnown.of_knownTypes_eq {C C' : LContext CoreLParams} {e : Expression.Expr}
+    (heq : C'.knownTypes = C.knownTypes) (h : AnnotsKnown C e) : AnnotsKnown C' e :=
+  h.mono (heq ▸ KnownTypesExtends.refl _)
+
+/-- If the binder and operator annotations of `e` are known instances in `C`, then after
+    rewriting every user-provided type of `e` by `f` they are known instances in `C'`, when `f`
+    maps every known instance in `C` to a known instance in `C'`. -/
+theorem AnnotsKnown.replaceUserProvidedType {C C' : LContext CoreLParams}
+    {e : Expression.Expr} {f : LMonoTy → LMonoTy}
+    (hf : ∀ t, t.knownInstance C.knownTypes = true → (f t).knownInstance C'.knownTypes = true)
+    (h : AnnotsKnown C e) : AnnotsKnown C' (LExpr.replaceUserProvidedType e f) := by
+  refine ⟨fun t ht => ?_, fun o t ht => ?_⟩
+  · rw [binderAnnotations_replaceUserProvidedType] at ht
+    obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
+    exact hf t0 (h.binder t0 ht0)
+  · rw [LExpr.opAnnots_replaceUserProvidedType] at ht
+    obtain ⟨⟨o0, t0⟩, ht0, hpair⟩ := List.mem_map.mp ht
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
+    exact hf t0 (h.op o0 t0 ht0)
+
 /-! ### Typing does not read the rigid type variables -/
 
 /-- Expression typing does not read the rigid type variables of the context. -/
@@ -239,9 +275,9 @@ private theorem exprWellTyped_withRigid (C : LContext CoreLParams)
     ExprWellTyped { C with rigidTypeVars := r } = ExprWellTyped C := by
   funext ts e mty
   exact propext
-    ⟨fun h => ⟨h.1, h.2.1, h.2.2.fvarsDeclared, h.2.2.opsInstantiate,
+    ⟨fun h => ⟨h.1, h.2.1.of_knownTypes_eq (by rfl), h.2.2.fvarsDeclared, h.2.2.opsInstantiate,
       h.2.2.opsKnown⟩,
-    fun h => ⟨h.1, h.2.1, h.2.2.fvarsDeclared, h.2.2.opsInstantiate,
+    fun h => ⟨h.1, h.2.1.of_knownTypes_eq (by rfl), h.2.2.fvarsDeclared, h.2.2.opsInstantiate,
       h.2.2.opsKnown⟩⟩
 
 /-- Imperative command typing does not read the rigid type variables of the
@@ -2329,7 +2365,7 @@ theorem ExprWellTyped.of_scopeExtends {C : LContext CoreLParams} {ts ts' : TypeS
 theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : TypeScopes}
     {e : Expression.Expr} {mty : LMonoTy} (hext : ContextExtends C C')
     (h : ExprWellTyped C ts e mty) : ExprWellTyped C' ts e mty :=
-  ⟨h.1, fun t ht => knownInstance_mono t _ _ hext.knownTypes (h.2.1 t ht),
+  ⟨h.1, h.2.1.mono hext.knownTypes,
     ⟨h.2.2.fvarsDeclared, fun o ty ho => by
       obtain ⟨f, xs, body, hf, hty, hsub⟩ := h.2.2.opsInstantiate o ty ho
       exact ⟨f, xs, body, hext.functions _ _ hf, hty, hsub⟩,
@@ -2457,14 +2493,16 @@ theorem StatementsWellTyped.contextExtends {P : Program}
 /-- The Boolean literal `true` is a boolean. -/
 theorem ExprWellTyped.tt (C : LContext CoreLParams) (ts : TypeScopes) :
     ExprWellTyped C ts (HasBool.tt (P := Expression)) .bool :=
-  ⟨.const rfl, by simp [BinderAnnotsKnown, HasBool.tt, Core.true, LExpr.binderAnnotations],
+  ⟨.const rfl, ⟨by simp [HasBool.tt, Core.true, LExpr.binderAnnotations],
+    by simp [HasBool.tt, Core.true, LExpr.opAnnots]⟩,
     ⟨by simp [HasBool.tt, Core.true, LExpr.freeVars], by simp [HasBool.tt, Core.true,
       LExpr.opAnnots], by simp [HasBool.tt, Core.true, LExpr.getOps]⟩⟩
 
 /-- The integer literal `0` is an integer. -/
 theorem ExprWellTyped.zero (C : LContext CoreLParams) (ts : TypeScopes) :
     ExprWellTyped C ts (HasInt.zero (P := Expression)) .int :=
-  ⟨.const rfl, by simp [BinderAnnotsKnown, HasInt.zero, LExpr.binderAnnotations],
+  ⟨.const rfl, ⟨by simp [HasInt.zero, LExpr.binderAnnotations],
+    by simp [HasInt.zero, LExpr.opAnnots]⟩,
     ⟨by simp [HasInt.zero, LExpr.freeVars], by simp [HasInt.zero, LExpr.opAnnots],
       by simp [HasInt.zero, LExpr.getOps]⟩⟩
 
@@ -2472,7 +2510,8 @@ theorem ExprWellTyped.zero (C : LContext CoreLParams) (ts : TypeScopes) :
 theorem ExprWellTyped.intFvar {C : LContext CoreLParams} {ts : TypeScopes}
     {x : Expression.Ident} (hx : ts.find? x = some (.forAll [] .int)) :
     ExprWellTyped C ts (HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy) .int :=
-  ⟨.fvar, by simp [BinderAnnotsKnown, HasFvar.mkTypedFvar, LExpr.binderAnnotations],
+  ⟨.fvar, ⟨by simp [HasFvar.mkTypedFvar, LExpr.binderAnnotations],
+    by simp [HasFvar.mkTypedFvar, LExpr.opAnnots]⟩,
     ⟨fun y ann hy => by
       simp only [HasFvar.mkTypedFvar, LTy.toMonoType?, HasInt.intTy, LExpr.freeVars,
         List.mem_cons, Prod.mk.injEq, Option.some.injEq, List.not_mem_nil, or_false] at hy
@@ -2480,19 +2519,29 @@ theorem ExprWellTyped.intFvar {C : LContext CoreLParams} {ts : TypeScopes}
       exact hx,
      by simp [HasFvar.mkTypedFvar, LExpr.opAnnots], by simp [HasFvar.mkTypedFvar, LExpr.getOps]⟩⟩
 
-/-- The negation of a boolean is a boolean, in a context whose `Bool.Not` is Core's. -/
+/-- The negation of a boolean is a boolean, in a context whose `Bool.Not` is Core's and that
+    registers Core's types. -/
 theorem ExprWellTyped.not {C : LContext CoreLParams} {ts : TypeScopes} {g : Expression.Expr}
+    (hkt : KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (h : ExprWellTyped C ts g .bool) : ExprWellTyped C ts (HasBoolOps.not g) .bool := by
   simp only [HasBoolOps.not]
   split
-  · exact ⟨.const rfl, by simp [BinderAnnotsKnown, LExpr.binderAnnotations],
+  · exact ⟨.const rfl, ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩,
       ⟨by simp [LExpr.freeVars], by simp [LExpr.opAnnots], by simp [LExpr.getOps]⟩⟩
   · have hop : (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
         (.op default ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)) : Expression.Expr) := rfl
     rw [hop]
-    refine ⟨.app .op h.1, ?_, ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_⟩⟩
-    · simpa [BinderAnnotsKnown, LExpr.binderAnnotations] using h.2.1
+    refine ⟨.app .op h.1, ⟨?_, fun o t ht => ?_⟩,
+      ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_⟩⟩
+    · simpa [LExpr.binderAnnotations] using h.2.1.binder
+    · simp only [LExpr.opAnnots, Option.toList_some, List.map_cons, List.map_nil,
+        List.singleton_append, List.mem_cons] at ht
+      rcases ht with ht | ht
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj ht
+        have hb := knownInstance_nullary _ _ (hkt _ _ Core.knownTypes_bool)
+        exact knownInstance_arrow _ _ _ (hkt _ _ Core.knownTypes_arrow) hb hb
+      · exact h.2.1.op o t ht
     · simp only [LExpr.freeVars, List.nil_append] at hy
       exact h.2.2.fvarsDeclared y ann hy
     · simp only [LExpr.opAnnots, Option.toList_some, List.map_cons, List.map_nil,
@@ -2506,8 +2555,10 @@ theorem ExprWellTyped.not {C : LContext CoreLParams} {ts : TypeScopes} {g : Expr
       · simp [hnot]
       · exact h.2.2.opsKnown o ho
 
-/-- The comparison of two integers is a boolean, in a context whose `Int.Lt` is Core's. -/
+/-- The comparison of two integers is a boolean, in a context whose `Int.Lt` is Core's and that
+    registers Core's types. -/
 theorem ExprWellTyped.lt {C : LContext CoreLParams} {ts : TypeScopes} {a b : Expression.Expr}
+    (hkt : KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
     (ha : ExprWellTyped C ts a .int) (hb : ExprWellTyped C ts b .int) :
     ExprWellTyped C ts (HasIntOps.lt a b) .bool := by
@@ -2516,12 +2567,23 @@ theorem ExprWellTyped.lt {C : LContext CoreLParams} {ts : TypeScopes} {a b : Exp
     rfl
   simp only [HasIntOps.lt]
   rw [hop]
-  refine ⟨.app (.app .op ha.1) hb.1, ?_, ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_⟩⟩
+  refine ⟨.app (.app .op ha.1) hb.1, ⟨?_, fun o t ht => ?_⟩,
+    ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_⟩⟩
   · intro t ht
     simp only [LExpr.binderAnnotations, List.nil_append, List.mem_append] at ht
     rcases ht with ht | ht
-    · exact ha.2.1 t ht
-    · exact hb.2.1 t ht
+    · exact ha.2.1.binder t ht
+    · exact hb.2.1.binder t ht
+  · simp only [LExpr.opAnnots, Option.toList_some, List.map_cons, List.map_nil,
+      List.singleton_append, List.mem_cons, List.mem_append] at ht
+    rcases ht with (ht | ht) | ht
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj ht
+      have ha := hkt _ _ Core.knownTypes_arrow
+      have hi := knownInstance_nullary _ _ (hkt _ _ Core.knownTypes_int)
+      exact knownInstance_arrow _ _ _ ha hi (knownInstance_arrow _ _ _ ha hi
+        (knownInstance_nullary _ _ (hkt _ _ Core.knownTypes_bool)))
+    · exact ha.2.1.op o t ht
+    · exact hb.2.1.op o t ht
   · simp only [LExpr.freeVars, List.nil_append, List.mem_append] at hy
     rcases hy with hy | hy
     · exact ha.2.2.fvarsDeclared y ann hy

@@ -8,7 +8,7 @@ module
 meta import all StrataTest.Util.LeanExport
 meta import all Strata.Languages.Core.LeanExport
 meta import Lean
-import all Strata.DL.SMT.SmtArray
+import all Strata.Languages.SMT.SmtArray
 
 /-! # Lean export of validity queries with SMT datatypes
 

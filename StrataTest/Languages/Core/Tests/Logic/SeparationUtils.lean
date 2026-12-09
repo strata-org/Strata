@@ -12,12 +12,12 @@ public import Strata.Languages.Core.Logic.SeparationUsingMapHeapPreludeProps
 public import Strata.Languages.Core.Logic.ContractToSeparationTriple
 public import Strata.Languages.Core.ProgramProps
 public import Strata.DL.Lambda.Denote.LExprDenoteCompute
-public import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
-import all Strata.DL.Lambda.LExprDenoteEval
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.FactoryProps
 
 /-! # Shared formulas of the separation-logic tests

@@ -35,6 +35,7 @@ import all Strata.DL.Imperative.Cmd
 import all Strata.DL.Imperative.CmdCallFormals
 import all Strata.Languages.Core.Expressions
 import Strata.Util.StringProps
+import Strata.Languages.Core.FactoryProps
 
 /-! # Properties of the insertion of loop invariant checks
 
@@ -68,7 +69,8 @@ input does with the prefix of the snapshots reserved
 Related lists are typed alike (`Core.TypeSpec.StatementsWellTyped`): the output is typed wherever
 the input is, when every variable in scope is a snapshot of a loop around or not named like a
 snapshot, no variable the input declares is named like a snapshot, and the context's `Bool.Not`
-and `Int.Lt` are Core's and it registers `int` (`Core.InsertLoopInvAsserts.BlockRel.wellTyped`);
+and `Int.Lt` are Core's and it registers the types of `Core.KnownTypes`
+(`Core.InsertLoopInvAsserts.BlockRel.wellTyped`);
 so is its procedure (`Core.InsertLoopInvAsserts.procWellTyped_of_blockRel`).
 
 Key theorems: `BlockRel.labels_measures`, `BlockRel.defs`,
@@ -1880,9 +1882,9 @@ mutual
 /-- **Inserting the checks of a statement's loops keeps it typed**, followed by any list typed
     from where the statement ends, in a program that gives every procedure of `P` one with its
     signature's instances and declares only type names `P` declares, in a context whose
-    `Bool.Not` and `Int.Lt` are Core's and that registers `int`, when every variable in scope is
-    a snapshot of a loop around (`E`) or not named like a snapshot, and no variable the statement
-    declares is named like a snapshot. -/
+    `Bool.Not` and `Int.Lt` are Core's and that registers the types of `Core.KnownTypes`, when
+    every variable in scope is a snapshot of a loop around (`E`) or not named like a snapshot, and
+    no variable the statement declares is named like a snapshot. -/
 private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {ss : Statements}
     (h : StmtRel E s ss) {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
@@ -1891,7 +1893,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
     {tail : Statements}
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
-    (hint : C.knownTypes["int"]? = some 0)
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hscope : ∀ y, (ts.find? y).isSome = Bool.true →
       y ∈ E ∨ measurePrefix.toList.isPrefixOf y.name.toList = Bool.false)
     (hsrc : ∀ y ∈ Stmt.definedVars s false,
@@ -1909,7 +1911,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
     cases hs with
     | block _ _ _ _ _ _ _ _ _ hl hbody heq =>
       exact .cons _ _ _ _ _ _ _ _ _ (.block _ _ _ _ _ _ _ _ _ hl
-        (BlockRel.wellTyped hb hnames hcalls hnot hlt hint hscope
+        (BlockRel.wellTyped hb hnames hcalls hnot hlt hkt hscope
           (fun y hy => hsrc y (by simpa [Stmt.definedVars] using hy)) hbody) heq) ht
   | .ite (tss := tss) (ess := ess) ht' he' =>
     have hsrc' : ∀ y ∈ Block.definedVars tss false ++ Block.definedVars ess false,
@@ -1918,21 +1920,21 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
     cases hs with
     | ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc htt hee heq =>
       exact .cons _ _ _ _ _ _ _ _ _ (.ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc
-        (BlockRel.wellTyped ht' hnames hcalls hnot hlt hint hscope
+        (BlockRel.wellTyped ht' hnames hcalls hnot hlt hkt hscope
           (fun y hy => hsrc' y (List.mem_append_left _ hy)) htt)
-        (BlockRel.wellTyped he' hnames hcalls hnot hlt hint hscope
+        (BlockRel.wellTyped he' hnames hcalls hnot hlt hkt hscope
           (fun y hy => hsrc' y (List.mem_append_right _ hy)) hee) heq) ht
     | ite_nondet _ _ _ _ _ _ _ _ _ _ _ htt hee heq =>
       exact .cons _ _ _ _ _ _ _ _ _ (.ite_nondet _ _ _ _ _ _ _ _ _ _ _
-        (BlockRel.wellTyped ht' hnames hcalls hnot hlt hint hscope
+        (BlockRel.wellTyped ht' hnames hcalls hnot hlt hkt hscope
           (fun y hy => hsrc' y (List.mem_append_left _ hy)) htt)
-        (BlockRel.wellTyped he' hnames hcalls hnot hlt hint hscope
+        (BlockRel.wellTyped he' hnames hcalls hnot hlt hkt hscope
           (fun y hy => hsrc' y (List.mem_append_right _ hy)) hee) heq) ht
   | .loopBare hb =>
     cases hs with
     | loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hbody heq =>
       exact .cons _ _ _ _ _ _ _ _ _ (.loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi
-        (BlockRel.wellTyped hb hnames hcalls hnot hlt hint hscope
+        (BlockRel.wellTyped hb hnames hcalls hnot hlt hkt hscope
           (fun y hy => hsrc y (by simpa [Stmt.definedVars] using hy)) hbody) heq) ht
   | .loop (g := g) (m := m) (inv := inv) (body := body) (body' := body') (md := md) n hfresh hb =>
     cases hs with
@@ -1950,7 +1952,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
         cases m with
         | none =>
           simp only [measurePre, measurePost, List.nil_append, List.append_nil]
-          have hbody' := BlockRel.wellTyped hb hnames hcalls hnot hlt hint
+          have hbody' := BlockRel.wellTyped hb hnames hcalls hnot hlt hkt
             (fun y hy => by simpa [measureVars] using hscope y hy) hsrcb hbody
           have hext := hbody.contextExtends
           have hsc := hbody.scopeExtends
@@ -1978,7 +1980,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
             have hres := hsrcb _ hm'
             rw [measureIdent_reserved n] at hres
             cases hres
-          have hbody' := BlockRel.wellTyped hb hnames hcalls hnot hlt hint
+          have hbody' := BlockRel.wellTyped hb hnames hcalls hnot hlt hkt
             (fun y hy => by
               by_cases hyx : y = measureIdent (P := Expression) n
               · exact .inl (by simp [measureVars, hyx])
@@ -1991,7 +1993,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
           have hpost : StatementsWellTyped P' _ tsb2 L (measurePost n (some e) md) _ tsb2 :=
             .cons _ _ _ _ _ _ _ _ _
               (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _
-                (ExprWellTyped.lt (hext.functions _ _ hlt)
+                (ExprWellTyped.lt (hkt.trans hext.knownTypes) (hext.functions _ _ hlt)
                   ((hme.of_scopeExtends hsc).of_contextExtends hext)
                   (ExprWellTyped.intFvar haddb.found)) (Strata.Util.HMaps.Equiv.refl _))))
               (.nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _))
@@ -2003,11 +2005,12 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
               (body' ++ (maintainAsserts n inv md ++ measurePost n (some e) md))) _ tsb2 :=
             .cons _ _ _ _ _ _ _ _ _
               (.cmd _ _ _ _ _ (.cmd _ _ _ (.init_det _ _ _ e .int md _ hxfresh
-                (hme.not_mem_getFvars hxfresh) rfl (Lambda.LContext.wellKindedTy_int hint) hme
+                (hme.not_mem_getFvars hxfresh) rfl
+                (Lambda.LContext.wellKindedTy_int (hkt _ _ Core.knownTypes_int)) hme
                 (Strata.Util.HMaps.Equiv.refl _))))
               (.cons _ _ _ _ _ _ _ _ _
                 (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _
-                  (ExprWellTyped.not hnot (ExprWellTyped.lt hlt
+                  (ExprWellTyped.not hkt hnot (ExprWellTyped.lt hkt hlt
                     (ExprWellTyped.intFvar hadd.found) (ExprWellTyped.zero _ _)))
                   (Strata.Util.HMaps.Equiv.refl _)))) hrest)
           exact ⟨_, _, passive_prepend ((midAssumes_passive n inv md).mono hinv) hlb⟩
@@ -2022,7 +2025,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
         (ht.of_equiv_start heq.symm)
       rcases he with he | ⟨g', rfl, rfl⟩
       · exact hinv e he
-      · exact ExprWellTyped.not hnot (hg g' rfl)
+      · exact ExprWellTyped.not hkt hnot (hg g' rfl)
 
 /-- **Inserting the checks of a list's loops keeps it typed**, under the conditions of
     `StmtRel.wellTyped`. -/
@@ -2033,7 +2036,7 @@ theorem BlockRel.wellTyped {E : List Expression.Ident} {ss ss' : Statements}
     {C C' : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
-    (hint : C.knownTypes["int"]? = some 0)
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hscope : ∀ y, (ts.find? y).isSome = Bool.true →
       y ∈ E ∨ measurePrefix.toList.isPrefixOf y.name.toList = Bool.false)
     (hsrc : ∀ y ∈ Block.definedVars ss false,
@@ -2047,10 +2050,10 @@ theorem BlockRel.wellTyped {E : List Expression.Ident} {ss ss' : Statements}
     cases hs with
     | cons _ _ _ _ _ _ _ _ _ hs1 hr1 =>
       have hext := hs1.contextExtends
-      exact StmtRel.wellTyped hst hnames hcalls hnot hlt hint hscope
+      exact StmtRel.wellTyped hst hnames hcalls hnot hlt hkt hscope
         (fun y hy => hsrc y (by simp [Block.definedVars, hy])) hs1
         (BlockRel.wellTyped hr hnames hcalls (hext.functions _ _ hnot)
-          (hext.functions _ _ hlt) (hext.knownTypes _ _ hint)
+          (hext.functions _ _ hlt) (hkt.trans hext.knownTypes)
           (fun y hy => by
             by_cases hd : y ∈ Stmt.definedVars s₁ false
             · exact .inr (hsrc y (by simp [Block.definedVars, hd]))
@@ -2291,8 +2294,8 @@ end
 /-- **Inserting the checks of a structured body's loops keeps its procedure typed**, in a program
     `P'` that gives every procedure of `P` one with its signature's instances and declares only
     type names of `P`, in a context whose `Bool.Not` and `Int.Lt` are Core's and that registers
-    `int`, when no variable of the global scopes, no formal and no variable the body declares is
-    named like a measure snapshot. -/
+    the types of `Core.KnownTypes`, when no variable of the global scopes, no formal and no
+    variable the body declares is named like a measure snapshot. -/
 theorem procWellTyped_of_blockRel {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
@@ -2300,7 +2303,7 @@ theorem procWellTyped_of_blockRel {P P' : Program}
     {opq : Bool} (hbody : proc.body = .structured ss opq) (hrel : BlockRel [] ss ss')
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
-    (hint : C.knownTypes["int"]? = some 0)
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hts : ∀ y, (ts.find? y).isSome = Bool.true → y.name.startsWith measurePrefix = Bool.false)
     (hformals : ∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
       y.name.startsWith measurePrefix = Bool.false)
@@ -2318,7 +2321,7 @@ theorem procWellTyped_of_blockRel {P P' : Program}
     exact hm.imp_right ((BlockRel.vars hrel).2 v)
   · cases hb with
     | structured _ _ _ _ hss =>
-      refine .structured _ _ _ _ (BlockRel.wellTyped hrel hnames hcalls hnot hlt hint
+      refine .structured _ _ _ _ (BlockRel.wellTyped hrel hnames hcalls hnot hlt hkt
         (fun y hy => .inr ?_) hsrc hss)
       cases hy0 : ts.find? y with
       | some _ => exact hts y (by rw [hy0]; rfl)
@@ -2333,6 +2336,97 @@ theorem procWellTyped_of_blockRel {P P' : Program}
         · exact mkOld_not_reserved _
 
 end Typing
+
+/-! ## Instances of polymorphic procedures
+
+A procedure's instance at type arguments has its body's types substituted
+(`Procedure.instantiateTypes`). Inserting the checks of loops commutes with that substitution
+(`BlockRel.mapStmtsTys_subst`). -/
+
+section Instances
+
+open Lambda
+
+/-- Substituting types in the checked form of a loop substitutes them in its guard, measure,
+    invariants and body. -/
+private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNondet Expression)
+    (m : Option Expression.Expr) (inv : List (String × Expression.Expr)) (body : List Statement)
+    (md : MetaData Expression) :
+    mapStmtsTys (LMonoTy.subst S) (Stmt.invChecked (C := Command) n g m inv body md) =
+      Stmt.invChecked n (g.map (mapExprTys (LMonoTy.subst S)))
+        (m.map (mapExprTys (LMonoTy.subst S)))
+        (inv.map fun (l, e) => (l, mapExprTys (LMonoTy.subst S) e))
+        (mapStmtsTys (LMonoTy.subst S) body) md := by
+  have hasrt : ∀ (L : Nat → String → String) (M : Nat → String → MetaData Expression) i l e,
+      mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.assert (L i l) e (M i l))) =
+        Stmt.cmd (HasPassiveCmds.assert (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
+    fun _ _ _ _ _ => by simp only [mapStmtTys_cmd, HasPassiveCmds.assert, mapCmdTys_assert]
+  have hasm : ∀ (L : Nat → String → String) (M : Nat → String → MetaData Expression) i l e,
+      mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.assume (L i l) e (M i l))) =
+        Stmt.cmd (HasPassiveCmds.assume (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
+    fun _ _ _ _ _ => by simp only [mapStmtTys_cmd, HasPassiveCmds.assume, mapCmdTys_assume]
+  have hint : mapLTyTys (LMonoTy.subst S) (HasInt.intTy (P := Expression)) =
+      HasInt.intTy (P := Expression) := by
+    simp only [HasInt.intTy, mapLTyTys]
+    exact congrArg _ (LMonoTy.subst_int S)
+  have hzero : mapExprTys (LMonoTy.subst S) (HasInt.zero (P := Expression)) =
+      HasInt.zero (P := Expression) := rfl
+  simp only [Stmt.invChecked, entryAsserts, entryAssumes, exitAssumes, loopBody, midAssumes,
+    maintainAsserts, mapStmtsTys_append,
+    mapStmtsTys_mapIdx _ _ _ (hasrt (fun i l => entryAssertLabel n i l) fun i _ =>
+      (md.invariantMd i).markGenerated generatedMark),
+    mapStmtsTys_mapIdx _ _ _ (hasm (fun i l => entryAssumeLabel n i l) fun i l =>
+      assumeMd n i l md false),
+    mapStmtsTys_mapIdx _ _ _ (hasm (fun i l => midAssumeLabel n i l) fun i l =>
+      assumeMd n i l md true),
+    mapStmtsTys_mapIdx _ _ _ (hasrt (fun i l => maintainAssertLabel n i l) fun i _ =>
+      (md.invariantMd i).markGenerated generatedMark),
+    mapStmtsTys_mapIdx _ _ _ (hasm (fun i l => exitAssumeLabel n i l) fun i l =>
+      assumeMd n i l md true),
+    mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_loop, Option.map_none, List.map_nil]
+  cases g <;> cases m <;>
+    simp only [measurePre, measurePost, ExprOrNondet.map, Option.map_some, Option.map_none,
+      mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd, HasInit.init,
+      HasPassiveCmds.assert, HasPassiveCmds.assume, mapCmdTys_init, mapCmdTys_assert,
+      mapCmdTys_assume, hint, Core.mapExprTys_subst_lt, Core.mapExprTys_subst_mkTypedFvar_int,
+      Core.mapExprTys_subst_not, hzero, List.append_nil]
+
+mutual
+/-- Substituting types keeps a statement related to its checked output. -/
+theorem _root_.Imperative.InsertLoopInvAsserts.StmtRel.mapStmtTys_subst (S : Subst)
+    {E : List Expression.Ident} {s : Statement} {ss : List Statement} (h : StmtRel E s ss) :
+    StmtRel E (mapStmtTys (LMonoTy.subst S) s) (mapStmtsTys (LMonoTy.subst S) ss) := by
+  match h with
+  | .cmd => rw [mapStmtTys_cmd, mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd]; exact .cmd
+  | .exit => rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_exit]; exact .exit
+  | .typeDecl => rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_typeDecl]; exact .typeDecl
+  | .block hb =>
+    rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_block, mapStmtTys_block]
+    exact .block (hb.mapStmtsTys_subst S)
+  | .ite ht he =>
+    rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_ite, mapStmtTys_ite]
+    exact .ite (ht.mapStmtsTys_subst S) (he.mapStmtsTys_subst S)
+  | .loopBare hb =>
+    rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_loop, mapStmtTys_loop]
+    exact .loopBare (hb.mapStmtsTys_subst S)
+  | .loop (m := m) n hfresh hb =>
+    rw [mapStmtTys_loop, mapStmtsTys_invChecked]
+    have hmv : measureVars (P := Expression) n (m.map (mapExprTys (LMonoTy.subst S))) =
+        measureVars n m := by cases m <;> rfl
+    exact .loop n (hmv ▸ hfresh) (hmv ▸ hb.mapStmtsTys_subst S)
+
+/-- Substituting types keeps a list related to its checked output. -/
+theorem _root_.Imperative.InsertLoopInvAsserts.BlockRel.mapStmtsTys_subst (S : Subst)
+    {E : List Expression.Ident} {ss ss' : List Statement} (h : BlockRel E ss ss') :
+    BlockRel E (mapStmtsTys (LMonoTy.subst S) ss) (mapStmtsTys (LMonoTy.subst S) ss') := by
+  match h with
+  | .nil => rw [mapStmtsTys_nil]; exact .nil
+  | .cons hs hr =>
+    rw [mapStmtsTys_cons, mapStmtsTys_append]
+    exact .cons (hs.mapStmtTys_subst S) (hr.mapStmtsTys_subst S)
+end
+
+end Instances
 
 end -- public section
 

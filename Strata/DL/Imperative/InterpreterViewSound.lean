@@ -26,6 +26,8 @@ public import Strata.DL.Imperative.InterpreterCFGSound
 public import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import Strata.DL.Imperative.CFGSemanticsProps
 import all Strata.DL.Imperative.InterpreterCFG
+import all Strata.DL.Imperative.InterpreterConfig
+import Strata.DL.Imperative.InterpreterTowerProps
 
 
 /-! # Soundness of the call-aware stepper over any command type
@@ -39,6 +41,17 @@ relates it (`Calls.ViewSound`), that the wrapper `around` keeps successful steps
 that the stepper's call mode runs as its contract exactly the callees the reference semantics
 does, the opaque ones (`Calls.ModeOk`): always under `CallMode.contract` (`Calls.modeOk_contract`),
 and under `CallMode.execute` when no callee has an opaque body that is not abstract.
+
+The command semantics carries a global component of type `G` (`CmdSem`). The runtime keeps it in
+the monad state, and the observation `GlobObs` says which global value a state stands for. The
+proofs track it: an extension command's run relates the values before and after
+(`ViewSound.ext`); base commands, guards and the call protocol keep it because they only `emit`
+and `choose` (`GlobObs.Keeps`); a callee body's run is the induction hypothesis. The engine
+theorems that track it are `runInterp_soundG_tracked` and `stepInterpSoundG_of_arms`
+(`InterpreterSoundGeneric.lean`, structured runs, over recorded steps threaded by `GChain`) and
+`runInterpCFG_soundG` (`InterpreterCFGSound.lean`, CFG runs, over the state `Env P × G`). Core's
+command semantics has no global state; its theorems in `InterpreterCallSound.lean` use
+`GlobObs.unit`.
 
 Key theorems: `stepCmdWith_armSound` (per command), `stepCmdWith_stepSound` (per step),
 `stepCmdWith_runInterp_sound` (statement runs) and `runInterpCFG_sound_of_arm` (CFG runs).
@@ -305,11 +318,42 @@ theorem callEnvOk_projectStore (fac : P.Factory) (σp σ : SemanticStore P)
 
 end CallBase
 
+end Calls
+
+/-! ## The call protocol keeps the global value -/
+
+section Keeps
+
+variable {P : PureExpr} [HasBool P] [DecidableEq P.Expr] [InterpLang P]
+  {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+  {obs : InterpObs P m} {G : Type} {gobs : GlobObs obs G} {F : P.Factory}
+
+/-- Havocking a list of names keeps the global value. -/
+private theorem GlobObs.keeps_havocVarList [DecidableEq P.Ident] (fuel : Nat)
+    (fac : InterpLang.RFactory P) :
+    ∀ (xs : List P.Ident) (st : IStore P),
+      gobs.Keeps F (Calls.havocVarList fuel fac xs st : m (IStore P))
+  | [], _ => GlobObs.Keeps.pure _
+  | _ :: xs, _ => GlobObs.Keeps.bind (GlobObs.keeps_stepBaseCmdStore _ _ _ _)
+      fun _ => GlobObs.keeps_havocVarList fuel fac xs _
+
+/-- The contract run of an opaque callee keeps the global value. -/
+private theorem GlobObs.keeps_runAbstractCallee [DecidableEq P.Ident] (fuel : Nat)
+    (fac : InterpLang.RFactory P) (xs : List P.Ident) (post : ListMap String (Check P))
+    (σ : RStore P) : gobs.Keeps F (Calls.runAbstractCallee fuel fac xs post σ : m (RStore P)) :=
+  GlobObs.Keeps.bind (GlobObs.keeps_havocVarList _ _ _ _) fun _ =>
+    GlobObs.Keeps.bind (GlobObs.Keeps.forM_emit _) fun _ => GlobObs.Keeps.pure _
+
+end Keeps
+
+
+namespace Calls
+
 variable {P : PureExpr} [HasBoolOps P] [HasFvar P] [HasFvars P]
   [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] [CallLangWF P]
   [HasOldIdent P]
   {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]
-  {CmdT : Type} [CmdDefs P CmdT]
+  {CmdT : Type} [CmdDefs P CmdT] {G : Type}
 
 /-- The per-call-site check on the arguments of a call: every input actual is `StrictActual` and
     `TypedActual`, and the write-back targets are distinct, as `CmdCallOk` checks them. -/
@@ -319,14 +363,14 @@ variable {P : PureExpr} [HasBoolOps P] [HasFvar P] [HasFvars P]
 
 /-- The per-command check: a call, by its kind under `S`, passes `ArgsOk`; every other command
     passes. -/
-@[expose] def CmdOk (S : CmdSem P CmdT Hdr) (c : CmdT) : Bool :=
+@[expose] def CmdOk (S : CmdSem P CmdT Hdr G) (c : CmdT) : Bool :=
   match S.kind c with
   | .call _ args _ _ => ArgsOk args
   | _ => true
 
 /-- Shallow check on one procedure, as `ProcOk`: distinct frame formals, and a structured body
     that is exit-covered with all commands `CmdOk`, or a CFG body with all commands `CmdOk`. -/
-@[expose] def ProcOkV (S : CmdSem P CmdT Hdr) (p : Procedure P CmdT Hdr) : Prop :=
+@[expose] def ProcOkV (S : CmdSem P CmdT Hdr G) (p : Procedure P CmdT Hdr) : Prop :=
   (ProcedureHeader.inputParams (P := P) p.header ++ outputOnlyParams (P := P) p.header).Nodup ∧
   (∀ ss opq, p.body = .structured ss opq →
     Block.exitsCoveredByBlocks (P := P) (CmdT := CmdT) [] ss ∧
@@ -335,15 +379,15 @@ variable {P : PureExpr} [HasBoolOps P] [HasFvar P] [HasFvars P]
 
 /-- `p` is a procedure a call can run: the instantiation `inst` of a call's callee `π n`, for a
     call that is a command of kind `.call` or the outcome of an extension command under `S`. -/
-@[expose] def CallRuns (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr))
+@[expose] def CallRuns (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
     (p : Procedure P CmdT Hdr) : Prop :=
   ∃ n p₀ inst, π n = some p₀ ∧ inst p₀ = some p ∧
     ((∃ c args md, S.kind c = .call n args md inst) ∨
-      (∃ f σ c σ' args md evs, S.ExtE f σ c (.call σ' n args md inst) evs))
+      (∃ f σ γ c σ' γ' args md evs, S.ExtE f σ γ c (.call σ' γ' n args md inst) evs))
 
 /-- Every procedure a call can run (`CallRuns`) passes `ProcOkV`: the callee hypothesis of the
     soundness theorems, as `ProcsOk` is for `CmdExt`. -/
-@[expose] def ProcsOkV (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr)) :
+@[expose] def ProcsOkV (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr)) :
     Prop :=
   ∀ p, CallRuns S π p → ProcOkV S p
 
@@ -352,20 +396,20 @@ variable {P : PureExpr} [HasBoolOps P] [HasFvar P] [HasFvars P]
     (`Body.isOpaque`). It holds under `CallMode.contract` (`modeOk_contract`). Under
     `CallMode.execute`, which runs the contract of an abstract callee only, it says that no
     procedure a call can run has an opaque body that is not abstract. -/
-@[expose] def ModeOk (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr))
+@[expose] def ModeOk (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
     (mode : CallMode) : Prop :=
   ∀ p, CallRuns S π p → mode.runsContract p.body = p.body.isOpaque
 
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
     [InterpLang P] [CallLangWF P] [HasOldIdent P] [ProcedureHeader P Hdr] [CmdDefs P CmdT] in
 /-- `CallMode.contract` runs as its contract exactly the opaque callees. -/
-theorem modeOk_contract (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr)) :
+theorem modeOk_contract (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr)) :
     ModeOk S π .contract :=
   fun _ _ => rfl
 
 /-- The configuration invariant of a statement run, as `CfgInv`: a value-only store, all commands
     `CmdOk`, and typed stores. -/
-@[expose] def CfgInvV (S : CmdSem P CmdT Hdr) (c : Config P CmdT) : Prop :=
+@[expose] def CfgInvV (S : CmdSem P CmdT Hdr G) (c : Config P CmdT) : Prop :=
   Config.storeWellDefined (P := P) c ∧
   Config.allCmds (P := P) (CmdOk S) c ∧
   Config.storeTyped (P := P) c
@@ -373,40 +417,42 @@ theorem modeOk_contract (S : CmdSem P CmdT Hdr) (π : String → Option (Procedu
 /-- `EvalCmdViewE S π` restricted to steps that keep a value-only store value-only and a typed
     store typed, and define only the names `CmdDefs` allows: the relation the engine's steps
     are shown to follow, so that the invariants transport along them. -/
-@[expose] def EvalCommandVT (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr)) :
-    EvalCmdParamE P CmdT (Event P) :=
-  fun f σ c σ' evs => EvalCmdViewE S π f σ c σ' evs ∧
+@[expose] def EvalCommandVT (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr)) :
+    P.Factory → SemanticStore P → G → CmdT → SemanticStore P → G → Trace P → Prop :=
+  fun f σ γ c σ' γ' evs => EvalCmdViewE S π f σ γ c σ' γ' evs ∧
     (WellFormedStore σ f → WellFormedStore σ' f) ∧ (StoreTyped f σ → StoreTyped f σ') ∧
     DefinesWithin σ σ' (CmdDefs.defs (P := P) c)
 
 /-- The invariant of a CFG run at the factory `fac`, as `CFGCfgInv`: a value-only, typed store,
     every command of the CFG (and the residual commands of a block) `CmdOk`, and the factory
     `fac`. -/
-@[expose] def CFGCfgInvV {l : Type} [BEq l] (S : CmdSem P CmdT Hdr) (fac : P.Factory) :
+@[expose] def CFGCfgInvV {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G) (fac : P.Factory) :
     CFGConfig l CmdT P → Prop
   | .atBlock g _ ρ => CallEnvOk fac ρ.store ∧ g.allCmds (CmdOk S) ∧ ρ.factory = fac
   | .inBlock g _ cs _ ρ =>
     CallEnvOk fac ρ.store ∧ (∀ c ∈ cs, CmdOk S c = true) ∧ g.allCmds (CmdOk S) ∧ ρ.factory = fac
   | .terminal ρ => CallEnvOk fac ρ.store ∧ ρ.factory = fac
 
-/-- What an extension command's run must establish, for its runtime outcome and the events `evs`
-    it emitted, from the environment `env` at the factory `F`. For `.done σ'`: `S.ExtE` relates
-    the command to the image of `σ'`, which is value-only, typed and denoting, and defines only
-    the names `CmdDefs` allows. For `.call env' n args md inst`: the factory is unchanged, `S.ExtE`
-    relates the command to that call from the image of `env'`'s store, which is value-only, typed
-    and denoting, the arguments pass `ArgsOk`, and the store defines only the names `CmdDefs`
-    allows. -/
-@[expose] def ExtStepOk (S : CmdSem P CmdT Hdr) (F : P.Factory) (env : IEnv P) (c : CmdT) :
-    ExtStep P CmdT Hdr → Trace P → Prop
-  | .done σ', evs =>
-    S.ExtE F (InterpLang.absStore F env.store.get) c (.done (InterpLang.absStore F σ'.get)) evs ∧
+/-- What an extension command's run must establish, for its runtime outcome, the global value
+    `γ'` it ends in and the events `evs` it emitted, from the environment `env` and the global
+    value `γ` at the factory `F`. For `.done σ'`: `S.ExtE` relates the command to the image of
+    `σ'` and `γ'`, the image is value-only, typed and denoting, and the store defines only the
+    names `CmdDefs` allows. For `.call env' n args md inst`: the factory is unchanged, `S.ExtE`
+    relates the command to that call from the image of `env'`'s store and `γ'`, which is
+    value-only, typed and denoting, the arguments pass `ArgsOk`, and the store defines only the
+    names `CmdDefs` allows. -/
+@[expose] def ExtStepOk (S : CmdSem P CmdT Hdr G) (F : P.Factory) (env : IEnv P) (γ : G)
+    (c : CmdT) : ExtStep P CmdT Hdr → G → Trace P → Prop
+  | .done σ', γ', evs =>
+    S.ExtE F (InterpLang.absStore F env.store.get) γ c
+      (.done (InterpLang.absStore F σ'.get) γ') evs ∧
     CallEnvOk F (InterpLang.absStore F σ'.get) ∧ RStore.Denoting F σ'.get ∧
     DefinesWithin (InterpLang.absStore F env.store.get) (InterpLang.absStore F σ'.get)
       (CmdDefs.defs (P := P) c)
-  | .call env' n args md inst, evs =>
+  | .call env' n args md inst, γ', evs =>
     env'.factory = env.factory ∧
-    S.ExtE F (InterpLang.absStore F env.store.get) c
-      (.call (InterpLang.absStore F env'.store.get) n args md inst) evs ∧
+    S.ExtE F (InterpLang.absStore F env.store.get) γ c
+      (.call (InterpLang.absStore F env'.store.get) γ' n args md inst) evs ∧
     CallEnvOk F (InterpLang.absStore F env'.store.get) ∧ RStore.Denoting F env'.store.get ∧
     ArgsOk args = true ∧
     DefinesWithin (InterpLang.absStore F env.store.get) (InterpLang.absStore F env'.store.get)
@@ -415,15 +461,15 @@ theorem modeOk_contract (S : CmdSem P CmdT Hdr) (π : String → Option (Procedu
 variable {m : Type → Type} [Monad m] [InterpEffects P m]
   [MonadExcept StopReason m]
 
-/-- The view `view` agrees with the command semantics `S`, observed through `obs`: a base command
-    or a call of the view has that kind under `S` (a base command with the definitions of its
-    `Cmd`), an extension command of the view has kind `.ext`, and every successful run of an
-    extension command, from a denoting, value-only, typed store at a sound, well-formed factory,
-    meets `ExtStepOk` for the events it emitted. This is the obligation of a new instance of the
-    call-aware stepper. -/
-structure ViewSound (obs : InterpObs P m) (view : CmdT → CmdView P CmdT Hdr m)
-    (S : CmdSem P CmdT Hdr) :
-    Prop where
+/-- The view `view` agrees with the command semantics `S`, observed through `obs` and, for the
+    global value, through `gobs`: a base command or a call of the view has that kind under `S` (a
+    base command with the definitions of its `Cmd`), an extension command of the view has kind
+    `.ext`, and every successful run of an extension command, from a denoting, value-only, typed
+    store at a sound, well-formed factory and a state that stands for `γ`, ends in a state that
+    stands for some `γ'` and meets `ExtStepOk` for `γ`, `γ'` and the events it emitted. This is
+    the obligation of a new instance of the call-aware stepper. -/
+structure ViewSound (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (view : CmdT → CmdView P CmdT Hdr m) (S : CmdSem P CmdT Hdr G) : Prop where
   /-- A base command of the view is a base command of `S`, with the same definitions. -/
   base : ∀ c b, view c = .base b →
     S.kind c = .base b ∧ CmdDefs.defs (P := P) c = CmdDefs.defs (P := P) b
@@ -433,27 +479,31 @@ structure ViewSound (obs : InterpObs P m) (view : CmdT → CmdView P CmdT Hdr m)
   ext_kind : ∀ c run, view c = .ext run → S.kind c = .ext
   /-- A successful run of an extension command meets `ExtStepOk`. -/
   ext : ∀ (F : P.Factory) (fuel : Nat) (c : CmdT) (run : Nat → IEnv P → m (ExtStep P CmdT Hdr))
-    (env : IEnv P) (r : ExtStep P CmdT Hdr) (cfgr : obs.Cfg) (st st' : obs.St),
+    (env : IEnv P) (r : ExtStep P CmdT Hdr) (cfgr : obs.Cfg) (st st' : obs.St) (γ : G),
     view c = .ext run → obs.run (run fuel env) cfgr st = (.ok r, st') →
     FactoryWF (P := P) F → BoundedEvalSoundAt P F → RStore.Denoting F env.store.get →
     env.factory = InterpLang.rfactory F → CallEnvOk F (InterpLang.absStore F env.store.get) →
-    ∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st ∧
-      ExtStepOk S F env c r (revs.map (REvent.abs F))
+    gobs.Denotes F st γ →
+    ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st ∧
+      gobs.Denotes F st' γ' ∧ ExtStepOk S F env γ c r γ' (revs.map (REvent.abs F))
 
 /-- The per-command obligation of the soundness theorems for the stepper `step` at the factory
     `F`: every successful step of a command from a configuration that denotes at `F` and meets
-    `CfgInvV S` is one reference step over `EvalCommandVT S π` that emits exactly the recorded
-    events, to a configuration that denotes at `F`. -/
-@[expose] def ArmSound (obs : InterpObs P m) (step : StepCmdM P CmdT m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr)) (F : P.Factory) : Prop :=
+    `CfgInvV S`, from a state that stands for `γ`, is one reference step over the recorded steps
+    of `EvalCommandVT S π` that records `(γ, evs, γ')` for exactly the recorded events `evs`, to a
+    configuration that denotes at `F` and a state that stands for `γ'`. -/
+@[expose] def ArmSound (obs : InterpObs P m) (gobs : GlobObs obs G) (step : StepCmdM P CmdT m)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr)) (F : P.Factory) :
+    Prop :=
   ∀ (fuel : Nat) (cmd : CmdT) (env : IEnv P) (cfg' : IConfig P CmdT) (cfgr : obs.Cfg)
-    (st st' : obs.St),
+    (st st' : obs.St) (γ : G),
     obs.run (step fuel env cmd) cfgr st = (.ok cfg', st') →
     FactoryWF (P := P) F → RStore.Denoting F env.store.get →
     env.factory = InterpLang.rfactory F → CfgInvV S (.stmt (.cmd cmd) (env.abs F)) →
-    ∃ revs : List (IEvent P), StepStmtE P (EvalCommandVT S π)
-      (.stmt (.cmd cmd) (env.abs F)) (revs.map (REvent.abs F)) (cfg'.abs F)
-      ∧ obs.trace st' = revs.reverse ++ obs.trace st ∧ cfg'.Denoting F
+    gobs.Denotes F st γ →
+    ∃ (revs : List (IEvent P)) (γ' : G), StepStmtE P (GStepRel (EvalCommandVT S π))
+      (.stmt (.cmd cmd) (env.abs F)) [(γ, revs.map (REvent.abs F), γ')] (cfg'.abs F)
+      ∧ obs.trace st' = revs.reverse ++ obs.trace st ∧ cfg'.Denoting F ∧ gobs.Denotes F st' γ'
 
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
     [InterpLang P] [CallLangWF P] [HasOldIdent P] in
@@ -463,69 +513,76 @@ private theorem definesWithin_trans {σ₁ σ₂ σ₃ : SemanticStore P} {L : L
   fun x hx => (h₂ x hx).elim (h₁ x) (fun h => absurd h List.not_mem_nil)
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
-/-- A run over `EvalCommandVT S π` is a run over `EvalCmdViewE S π`. -/
-private theorem stepStarVT_toE (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr))
-    {c c' : Config P CmdT} {evs : Trace P}
-    (h : StepStmtStarE P (EvalCommandVT S π) c evs c') :
-    StepStmtStarE P (EvalCmdViewE S π) c evs c' :=
-  ReflTransTrace.imp (fun _ _ _ h' => StepStmtE.imp (fun _ _ _ _ _ => And.left) h') h
+/-- A run over the recorded steps of `EvalCommandVT S π` is a run over `EvalCmdStepE S π`. -/
+private theorem stepStarVT_toE (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
+    {c c' : Config P CmdT} {steps : List (G × Trace P × G)}
+    (h : StepStmtStarE P (GStepRel (EvalCommandVT S π)) c steps c') :
+    StepStmtStarE P (EvalCmdStepE S π) c steps c' :=
+  ReflTransTrace.imp (fun _ _ _ h' => StepStmtE.imp
+    (fun _ _ _ _ _ ⟨_, _, _, hst, hE⟩ => hst ▸ .mk hE.1) h') h
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
 /-- A CFG run over `EvalCommandVT S π` is a CFG run over `EvalCmdViewE S π`. -/
-private theorem stepCFGStarVT_toE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr)
+private theorem stepCFGStarVT_toE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     (π : String → Option (Procedure P CmdT Hdr))
-    {c c' : CFGConfig l CmdT P} {evs : Trace P}
-    (h : StepCFGStarE P (EvalCommandVT S π) c evs c') :
-    StepCFGStarE P (EvalCmdViewE S π) c evs c' :=
-  ReflTransTrace.imp (fun _ _ _ h' => StepCFGE.imp (fun _ _ _ _ _ => And.left) h') h
+    {c c' : CFGConfig l CmdT P × G} {evs : Trace P}
+    (h : ReflTransTrace (StepCFGGE P (EvalCommandVT S π)) c evs c') :
+    ReflTransTrace (StepCFGGE P (EvalCmdViewE S π)) c evs c' :=
+  ReflTransTrace.imp (fun _ _ _ h' => StepCFGStateE.imp (fun _ _ _ _ => And.left) h') h
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
-/-- A step of `EvalCommandVT S π` defines only the names `CmdDefs` allows. -/
-private theorem evalCommandVT_cmdDefsSound (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr)) : CmdDefsSound (EvalCommandVT S π) :=
-  fun _ _ _ _ _ h => h.2.2.2
+/-- A step over the recorded steps of `EvalCommandVT S π` defines only the names `CmdDefs`
+    allows. -/
+private theorem evalCommandVT_cmdDefsSound (S : CmdSem P CmdT Hdr G)
+    (π : String → Option (Procedure P CmdT Hdr)) : CmdDefsSound (GStepRel (EvalCommandVT S π)) :=
+  fun _ _ _ _ _ ⟨_, _, _, _, h⟩ => h.2.2.2
 
 omit [DecidableEq P.Expr] in
-/-- `CfgInvV S` is preserved by one reference step over `EvalCommandVT S π`. -/
-private theorem cfgInvV_stepE (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr))
-    {c c' : Config P CmdT} {evs : Trace P}
-    (h : StepStmtE P (EvalCommandVT S π) c evs c') (hinv : CfgInvV S c) : CfgInvV S c' :=
-  let ⟨hstore, hall, htyped⟩ := hinv
-  ⟨Config.storeWellDefined_stepE_of (fun h => h.2.1) h hstore,
-    stepStmtE_preserves_allCmds _ h hall,
-    Config.storeTyped_stepE (fun h => h.2.2.1) h htyped⟩
-
-omit [DecidableEq P.Expr] in
-/-- `CfgInvV S` is preserved along a reference run over `EvalCommandVT S π`. -/
-private theorem cfgInvV_stepStarE (S : CmdSem P CmdT Hdr)
+/-- `CfgInvV S` is preserved by one reference step over the recorded steps of
+    `EvalCommandVT S π`. -/
+private theorem cfgInvV_stepE (S : CmdSem P CmdT Hdr G)
     (π : String → Option (Procedure P CmdT Hdr))
-    {c c' : Config P CmdT} {evs : Trace P}
-    (h : StepStmtStarE P (EvalCommandVT S π) c evs c') (hinv : CfgInvV S c) : CfgInvV S c' := by
+    {c c' : Config P CmdT} {steps : List (G × Trace P × G)}
+    (h : StepStmtE P (GStepRel (EvalCommandVT S π)) c steps c') (hinv : CfgInvV S c) :
+    CfgInvV S c' :=
+  let ⟨hstore, hall, htyped⟩ := hinv
+  ⟨Config.storeWellDefined_stepE_of (fun ⟨_, _, _, _, h⟩ => h.2.1) h hstore,
+    stepStmtE_preserves_allCmds _ h hall,
+    Config.storeTyped_stepE (fun ⟨_, _, _, _, h⟩ => h.2.2.1) h htyped⟩
+
+omit [DecidableEq P.Expr] in
+/-- `CfgInvV S` is preserved along a reference run over the recorded steps of
+    `EvalCommandVT S π`. -/
+private theorem cfgInvV_stepStarE (S : CmdSem P CmdT Hdr G)
+    (π : String → Option (Procedure P CmdT Hdr))
+    {c c' : Config P CmdT} {steps : List (G × Trace P × G)}
+    (h : StepStmtStarE P (GStepRel (EvalCommandVT S π)) c steps c') (hinv : CfgInvV S c) :
+    CfgInvV S c' := by
   induction h <;> grind [cfgInvV_stepE]
 
 omit [DecidableEq P.Expr] in
 /-- `CFGCfgInvV S fac` is preserved by one reference CFG step over `EvalCommandVT S π`. -/
-theorem cfgCfgInvV_stepE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr)
+theorem cfgCfgInvV_stepE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     (π : String → Option (Procedure P CmdT Hdr)) (fac : P.Factory)
-    {a : CFGConfig l CmdT P} {emitted : Trace P} {b : CFGConfig l CmdT P}
-    (h : StepCFGE P (EvalCommandVT S π) a emitted b)
-    (hinv : CFGCfgInvV S fac a) : CFGCfgInvV S fac b := by
+    {a : CFGConfig l CmdT P × G} {emitted : Trace P} {b : CFGConfig l CmdT P × G}
+    (h : StepCFGGE P (EvalCommandVT S π) a emitted b)
+    (hinv : CFGCfgInvV S fac a.1) : CFGCfgInvV S fac b.1 := by
   cases h <;> grind [CFGCfgInvV, CallEnvOk, CFG.allCmds, EvalCommandVT]
 
 omit [DecidableEq P.Expr] in
 /-- `CFGCfgInvV S fac` is preserved along a reference CFG run over `EvalCommandVT S π`. -/
-private theorem cfgCfgInvV_starE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr)
+private theorem cfgCfgInvV_starE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     (π : String → Option (Procedure P CmdT Hdr)) (fac : P.Factory)
-    {a : CFGConfig l CmdT P} {emitted : Trace P} {b : CFGConfig l CmdT P}
-    (h : StepCFGStarE P (EvalCommandVT S π) a emitted b)
-    (hinv : CFGCfgInvV S fac a) : CFGCfgInvV S fac b := by
+    {a : CFGConfig l CmdT P × G} {emitted : Trace P} {b : CFGConfig l CmdT P × G}
+    (h : ReflTransTrace (StepCFGGE P (EvalCommandVT S π)) a emitted b)
+    (hinv : CFGCfgInvV S fac a.1) : CFGCfgInvV S fac b.1 := by
   induction h with
   | refl => exact hinv
   | step _ _ _ _ _ hs _ ih => exact ih (cfgCfgInvV_stepE S π fac hs hinv)
 
 omit [DecidableEq P.Expr] [HasOldIdent P] [CmdDefs P CmdT] [ProcedureHeader P Hdr] in
 /-- `CfgInvV S` projects into the inner configuration of a `.seq`. -/
-theorem cfgInvV_seq (S : CmdSem P CmdT Hdr) (inner : Config P CmdT)
+theorem cfgInvV_seq (S : CmdSem P CmdT Hdr G) (inner : Config P CmdT)
     (ss : List (Stmt P CmdT))
     (h : CfgInvV S (.seq inner ss)) : CfgInvV S inner :=
   let ⟨hstore, hall, htyped⟩ := h
@@ -533,7 +590,7 @@ theorem cfgInvV_seq (S : CmdSem P CmdT Hdr) (inner : Config P CmdT)
 
 omit [DecidableEq P.Expr] [HasOldIdent P] [CmdDefs P CmdT] [ProcedureHeader P Hdr] in
 /-- `CfgInvV S` projects into the inner configuration of a `.block`. -/
-theorem cfgInvV_block (S : CmdSem P CmdT Hdr) (l : Option String) (σ : SemanticStore P)
+theorem cfgInvV_block (S : CmdSem P CmdT Hdr G) (l : Option String) (σ : SemanticStore P)
     (inner : Config P CmdT) (h : CfgInvV S (.block l σ inner)) : CfgInvV S inner :=
   let ⟨hstore, hall, htyped⟩ := h
   ⟨hstore.2, hall, htyped.2⟩
@@ -581,127 +638,143 @@ theorem callEntry_okV
     storeTyped_callEntryStore p vi' vo htyi (typed_of_readVarList htyped _ _ hro)⟩, hd, habs⟩
 
 /-- Per-step soundness of the statement engine over `step` at the single factory `F₀`, from an
-    `ArmSound` command arm at `F₀`: the invariant carries that the configuration's factory is
-    `F₀`. -/
-theorem stepSoundV_at [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr)) (step : StepCmdM P CmdT m) {F₀ : P.Factory}
-    (harm : ArmSound obs step S π F₀) :
-    StepInterpSoundGeneric obs step (EvalCommandVT S π)
+    `ArmSound` command arm at `F₀`, tracking the global value: the invariant carries that the
+    configuration's factory is `F₀`. -/
+theorem stepSoundV_at [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
+    (step : StepCmdM P CmdT m) {F₀ : P.Factory} (harm : ArmSound obs gobs step S π F₀) :
+    StepInterpSoundG obs gobs step (EvalCommandVT S π)
       (fun c => CfgInvV S c ∧ c.getEnv.factory = F₀) :=
-  stepInterpSoundGeneric_of_arms obs _ _ _ (fun _ _ h => ⟨cfgInvV_seq S _ _ h.1, h.2⟩)
+  stepInterpSoundG_of_arms obs gobs _ _ _ (fun _ _ h => ⟨cfgInvV_seq S _ _ h.1, h.2⟩)
     (fun _ _ _ h => ⟨cfgInvV_block S _ _ _ h.1, h.2⟩)
-    (fun _ fuel cmd env cfg' cfgr st st' h hf _ ⟨hd, hrf⟩ ⟨hi, hF⟩ => by
+    (fun _ fuel cmd env cfg' cfgr st st' γ h hf _ ⟨hd, hrf⟩ ⟨hi, hF⟩ hγ => by
       subst hF
-      obtain ⟨revs, hs, ht, hd'⟩ := harm fuel cmd env cfg' cfgr st st' h hf hd hrf hi
-      exact ⟨⟨revs, hs, ht⟩, hd'⟩)
+      obtain ⟨revs, γ', hs, ht, hd', hγ'⟩ :=
+        harm fuel cmd env cfg' cfgr st st' γ h hf hd hrf hi hγ
+      exact ⟨⟨revs, γ', hs, ht, hγ'⟩, hd'⟩)
     (fun _ _ _ hs hi => ⟨cfgInvV_stepE S π hs hi.1,
-      (stepE_preserves_factory (StepStmtE.imp (fun _ _ _ _ _ => And.left) hs)).symm.trans hi.2⟩)
+      (stepE_preserves_factory hs).symm.trans hi.2⟩)
     (evalCommandVT_cmdDefsSound S π)
 
-/-- Per-step soundness of the statement engine over `step`, from an `ArmSound` command arm at
-    every factory at which the bounded evaluator is sound. -/
-private theorem stepSoundV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr)) (step : StepCmdM P CmdT m)
-    (harm : ∀ F, BoundedEvalSoundAt P F → ArmSound obs step S π F) :
-    StepInterpSoundGeneric obs step (EvalCommandVT S π) (CfgInvV S) :=
-  stepInterpSoundGeneric_of_arms obs _ _ _ (cfgInvV_seq S) (cfgInvV_block S)
-    (fun F fuel cmd env cfg' cfgr st st' h hf hE ⟨hd, hrf⟩ hi =>
-      let ⟨revs, hs, ht, hd'⟩ := harm F hE fuel cmd env cfg' cfgr st st' h hf hd hrf hi
-      ⟨⟨revs, hs, ht⟩, hd'⟩)
+/-- Per-step soundness of the statement engine over `step`, tracking the global value, from an
+    `ArmSound` command arm at every factory at which the bounded evaluator is sound. -/
+private theorem stepSoundV [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
+    (step : StepCmdM P CmdT m)
+    (harm : ∀ F, BoundedEvalSoundAt P F → ArmSound obs gobs step S π F) :
+    StepInterpSoundG obs gobs step (EvalCommandVT S π) (CfgInvV S) :=
+  stepInterpSoundG_of_arms obs gobs _ _ _ (cfgInvV_seq S) (cfgInvV_block S)
+    (fun F fuel cmd env cfg' cfgr st st' γ h hf hE ⟨hd, hrf⟩ hi hγ =>
+      let ⟨revs, γ', hs, ht, hd', hγ'⟩ :=
+        harm F hE fuel cmd env cfg' cfgr st st' γ h hf hd hrf hi hγ
+      ⟨⟨revs, γ', hs, ht, hγ'⟩, hd'⟩)
     (fun _ _ _ => cfgInvV_stepE S π) (evalCommandVT_cmdDefsSound S π)
 
 /-- A successful run of a structured callee body (as `.block "" ss`) over a stepper meeting
-    `ArmSound`, for a procedure passing `ProcOkV`, ends in a terminal configuration at the caller's
-    factory that meets `CfgInvV S`, and is a reference run over `EvalCommandVT S π` emitting
-    exactly the recorded events. -/
-theorem callee_run_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr))
+    `ArmSound`, for a procedure passing `ProcOkV`, from a state that stands for `γ`, ends in a
+    terminal configuration at the caller's factory that meets `CfgInvV S`, and is a reference run
+    over the recorded steps of `EvalCommandVT S π` emitting exactly the recorded events, that
+    threads `γ` to a value the end state stands for. -/
+theorem callee_run_okV [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
     (hEval : BoundedEvalSoundAt P F) (step : StepCmdM P CmdT m)
     {p : Procedure P CmdT Hdr} {ss : List (Stmt P CmdT)} {k : Nat}
-    {E : IEnv P} {fc : IConfig P CmdT} {cfgr : obs.Cfg} {st st' : obs.St}
-    (IH : ArmSound obs step S π F)
+    {E : IEnv P} {fc : IConfig P CmdT} {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
+    (IH : ArmSound obs gobs step S π F)
     (hp : ProcOkV S p) (hb : p.body = .structured ss opq)
     (hI : CfgInvV S (.stmt (.block "" ss #[]) (E.abs F))) (hfE : FactoryWF (P := P) F)
     (hdE : RStore.Denoting F E.store.get) (hrE : E.factory = InterpLang.rfactory F)
+    (hγ : gobs.Denotes F st γ)
     (h : obs.run (runInterp step k (.stmt (.block "" ss #[]) E)) cfgr st = (.ok fc, st')) :
     ∃ σ', fc = .terminal ⟨σ', E.factory⟩ ∧ fc.Denoting F ∧ CfgInvV S (fc.abs F) ∧
-      ∃ revs : List (IEvent P), StepStmtStarE P (EvalCommandVT S π)
-        (.stmt (.block "" ss #[]) (E.abs F)) (revs.map (REvent.abs F)) (fc.abs F) ∧
-          obs.trace st' = revs.reverse ++ obs.trace st := by
-  obtain ⟨revs, R, hdf, -, htr⟩ := runInterp_sound_tracked obs _ _ _
-    (stepSoundV_at obs S π step IH) F k _ fc cfgr st st' h hfE hEval ⟨hdE, hrE⟩
-    ⟨hI, rfl⟩ trivial
+      ∃ (revs : List (IEvent P)) (steps : List (G × Trace P × G)) (γ' : G),
+        StepStmtStarE P (GStepRel (EvalCommandVT S π))
+          (.stmt (.block "" ss #[]) (E.abs F)) steps (fc.abs F) ∧
+        GChain γ steps γ' (revs.map (REvent.abs F)) ∧
+        obs.trace st' = revs.reverse ++ obs.trace st ∧ gobs.Denotes F st' γ' := by
+  obtain ⟨revs, steps, γ', R, hc, hdf, -, htr, hγ'⟩ := runInterp_soundG_tracked obs gobs _ _ _
+    (stepSoundV_at obs gobs S π step IH) F k _ fc cfgr st st' γ h hfE hEval ⟨hdE, hrE⟩
+    ⟨hI, rfl⟩ trivial hγ
   obtain ⟨⟨σ', f⟩, rfl⟩ := (obs_runInterp_ok_final obs _ _ _ _ _ _ _ h).resolve_right
     fun ⟨_, _, hfc⟩ => absurd (hfc ▸ R) (exitsCoveredByBlocks_noEscapeE _ (.block "" ss #[])
       ((exitsCoveredByBlocks_weaken [] [""] nofun).2 ss (hp.2.1 ss _ hb).1) _ _ _)
   obtain rfl : f = E.factory := hdf.2.trans hrE.symm
-  exact ⟨_, rfl, hdf, cfgInvV_stepStarE S π R hI, revs, R, htr⟩
+  exact ⟨_, rfl, hdf, cfgInvV_stepStarE S π R hI, revs, steps, γ', R, hc, htr, hγ'⟩
 
 /-- A successful step of a `CmdOk` command, projected to its store, from a value-only, typed store
-    that denotes at a well-formed factory, is a step of `EvalCommandVT S π` emitting exactly the
-    recorded events, to a value-only, typed store that denotes, for a stepper meeting `ArmSound`. -/
-theorem store_sound_of_armV (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr)) (step : StepCmdM P CmdT m) {k : Nat}
-    (IH : ArmSound obs step S π F)
-    {σ σ' : IStore P} {cmd : CmdT} {cfgr : obs.Cfg} {st st' : obs.St}
+    that denotes at a well-formed factory and a state that stands for `γ`, is a step of
+    `EvalCommandVT S π` from `γ` emitting exactly the recorded events, to a value-only, typed
+    store that denotes and a value the end state stands for, for a stepper meeting `ArmSound`. -/
+theorem store_sound_of_armV (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
+    (step : StepCmdM P CmdT m) {k : Nat} (IH : ArmSound obs gobs step S π F)
+    {σ σ' : IStore P} {cmd : CmdT} {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
     (hfac : FactoryWF (P := P) F) (hok : CmdOk S cmd = true) (hd : RStore.Denoting F σ.get)
-    (henv : CallEnvOk F (InterpLang.absStore F σ.get))
+    (henv : CallEnvOk F (InterpLang.absStore F σ.get)) (hγ : gobs.Denotes F st γ)
     (h : obs.run (StepCmdM.toStore step k (InterpLang.rfactory F) σ cmd) cfgr st =
         (.ok σ', st')) :
-    ∃ revs : List (IEvent P), EvalCommandVT S π F (InterpLang.absStore F σ.get) cmd
-        (InterpLang.absStore F σ'.get) (revs.map (REvent.abs F)) ∧
+    ∃ (revs : List (IEvent P)) (γ' : G), EvalCommandVT S π F (InterpLang.absStore F σ.get) γ cmd
+        (InterpLang.absStore F σ'.get) γ' (revs.map (REvent.abs F)) ∧
       CallEnvOk F (InterpLang.absStore F σ'.get) ∧ RStore.Denoting F σ'.get
-      ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
+      ∧ obs.trace st' = revs.reverse ++ obs.trace st ∧ gobs.Denotes F st' γ' := by
   rw [obs.run_bind] at h
   split at h <;>
     simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq, reduceCtorEq, false_and] at h
   obtain ⟨rfl, rfl⟩ := h
   rename_i c s hrun
-  obtain ⟨revs, hs, ht, hdc⟩ := IH k cmd ⟨σ, InterpLang.rfactory F⟩ c cfgr st s hrun hfac hd rfl
-    ⟨henv.1, by simp [Config.allCmds, Stmt.allCmds, hok], henv.2⟩
+  obtain ⟨revs, γ', hs, ht, hdc, hγ'⟩ := IH k cmd ⟨σ, InterpLang.rfactory F⟩ c cfgr st s γ hrun
+    hfac hd rfl ⟨henv.1, by simp [Config.allCmds, Stmt.allCmds, hok], henv.2⟩ hγ
   obtain ⟨ρ', hρ'⟩ := hs.cmd_terminal
   obtain ⟨e, rfl, -⟩ := (IConfig.abs_eq_terminal _ _ _).1 hρ'
   simp only [IConfig.abs, IEnv.abs] at hs
   cases hs
   rename_i hev
-  exact ⟨revs, hev, ⟨hev.2.1 henv.1, hev.2.2.1 henv.2⟩, hdc.1, ht⟩
+  obtain ⟨_, _, _, hst, hev⟩ := hev
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hst
+  obtain ⟨rfl, rfl, rfl⟩ := hst
+  exact ⟨revs, γ', hev, ⟨hev.2.1 henv.1, hev.2.2.1 henv.2⟩, hdc.1, ht, hγ'⟩
 
 /-- A successful `runInterpCFG` run over a stepper meeting `ArmSound`, from a configuration that
-    denotes at a well-formed factory `F` and meets `CFGCfgInvV S F`, is a reference CFG run over
-    `EvalCommandVT S π` emitting exactly the recorded events, to a configuration that denotes. -/
-theorem cfg_run_soundV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr)) (hEval : BoundedEvalSoundAt P F)
-    (step : StepCmdM P CmdT m)
-    (IH : ArmSound obs step S π F)
+    denotes at a well-formed factory `F` and meets `CFGCfgInvV S F`, and from a state that stands
+    for `γ`, is a reference CFG run over `EvalCommandVT S π` from `γ` emitting exactly the
+    recorded events, to a configuration that denotes and a value the end state stands for. -/
+theorem cfg_run_soundV [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
+    (hEval : BoundedEvalSoundAt P F) (step : StepCmdM P CmdT m)
+    (IH : ArmSound obs gobs step S π F)
     (hfac : FactoryWF (P := P) F) {n : Nat} {c c' : ICFGConfig String CmdT P}
-    {cfgr : obs.Cfg} {st st' : obs.St} (hd : c.Denoting F) (hinv : CFGCfgInvV S F (c.abs F))
+    {cfgr : obs.Cfg} {st st' : obs.St} {γ : G} (hd : c.Denoting F)
+    (hinv : CFGCfgInvV S F (c.abs F)) (hγ : gobs.Denotes F st γ)
     (h : obs.run (runInterpCFG step.toStore n c) cfgr st = (.ok c', st')) :
-    ∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st
-      ∧ StepCFGStarE P (EvalCommandVT S π) (c.abs F) (revs.map (REvent.abs F)) (c'.abs F)
-      ∧ c'.Denoting F :=
-  runInterpCFG_soundE obs (EvalCommandVT S π) _ (CFGCfgInvV S F) F
-    (fun fuel _ _ _ _ _ _ _ _ _ _ hdρ hrf ⟨he, hr, _, _⟩ hc =>
-      (store_sound_of_armV obs S π step (k := fuel) IH hfac (hr _ (.head _)) hdρ he (hrf ▸ hc)).imp
-        fun _ ⟨hev, _, hd', ht⟩ => ⟨ht, hev, hd'⟩)
-    (fun _ _ _ => cfgCfgInvV_stepE S π F) hEval _ _ _ _ _ _ hd hinv h
+    ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st
+      ∧ ReflTransTrace (StepCFGGE P (EvalCommandVT S π)) (c.abs F, γ) (revs.map (REvent.abs F))
+        (c'.abs F, γ')
+      ∧ c'.Denoting F ∧ gobs.Denotes F st' γ' :=
+  runInterpCFG_soundG obs gobs (EvalCommandVT S π) _ (CFGCfgInvV S F) F
+    (fun fuel _ _ _ _ _ _ _ _ _ _ _ hdρ hrf ⟨he, hr, _, _⟩ hc hγ => by
+      obtain ⟨revs, γ', hev, -, hd', ht, hγ'⟩ := store_sound_of_armV obs gobs S π step (k := fuel)
+        IH hfac (hr _ (.head _)) hdρ he hγ (hrf ▸ hc)
+      exact ⟨revs, γ', ht, hev, hd', hγ'⟩)
+    (fun _ _ _ => cfgCfgInvV_stepE S π F) hEval _ _ _ _ _ _ γ hd hinv hγ h
 
 /-- A successful callee body run (`runCallee`), structured or CFG, over a stepper meeting
     `ArmSound`, for a procedure passing `ProcOkV`, from a value-only, typed entry frame that
-    denotes, is a `BigStepViewE S π` body run emitting exactly the recorded events, to a value-only,
-    typed final store that denotes. -/
-theorem runCallee_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr))
+    denotes and a state that stands for `γ`, is a `BigStepViewE S π` body run from `γ` emitting
+    exactly the recorded events, to a value-only, typed final store that denotes and a value the
+    end state stands for. -/
+theorem runCallee_okV [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
     (hEval : BoundedEvalSoundAt P F) (step : StepCmdM P CmdT m)
     {n : String} {p : Procedure P CmdT Hdr} {k : Nat}
-    {σ σf : RStore P} {cfgr : obs.Cfg} {st st' : obs.St}
-    (IH : ArmSound obs step S π F)
+    {σ σf : RStore P} {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
+    (IH : ArmSound obs gobs step S π F)
     (hp : ProcOkV S p) (hfac : FactoryWF (P := P) F) (hd : RStore.Denoting F σ)
-    (henv : CallEnvOk F (InterpLang.absStore F σ))
+    (henv : CallEnvOk F (InterpLang.absStore F σ)) (hγ : gobs.Denotes F st γ)
     (h : obs.run (runCallee step n p.body (InterpLang.rfactory F) k σ) cfgr st = (.ok σf, st')) :
-    ∃ revs : List (IEvent P), BigStepViewE S π p.body ⟨InterpLang.absStore F σ, F⟩
-        (InterpLang.absStore F σf) (revs.map (REvent.abs F)) ∧
+    ∃ (revs : List (IEvent P)) (γ' : G), BigStepViewE S π p.body ⟨InterpLang.absStore F σ, F⟩ γ
+        (InterpLang.absStore F σf) γ' (revs.map (REvent.abs F)) ∧
       CallEnvOk F (InterpLang.absStore F σf) ∧ RStore.Denoting F σf
-      ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
+      ∧ obs.trace st' = revs.reverse ++ obs.trace st ∧ gobs.Denotes F st' γ' := by
   obtain ⟨-, hS, hC⟩ := id hp
   have hE : IEnv.abs F (⟨.ofStore σ, InterpLang.rfactory F⟩ : IEnv P) =
       ⟨InterpLang.absStore F σ, F⟩ := by simp [IEnv.abs]
@@ -712,14 +785,14 @@ theorem runCallee_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P Cmd
     simp only [runCallee, obs.run_bind] at h
     split at h
     · rename_i fc s hrun
-      obtain ⟨σ', rfl, hdf, ⟨hwf, -, hty⟩, revs, R, htr⟩ :=
-        callee_run_okV obs S π hEval step (E := ⟨.ofStore σ, InterpLang.rfactory F⟩) IH hp
+      obtain ⟨σ', rfl, hdf, ⟨hwf, -, hty⟩, revs, steps, γ', R, hc, htr, hγ'⟩ :=
+        callee_run_okV obs gobs S π hEval step (E := ⟨.ofStore σ, InterpLang.rfactory F⟩) IH hp
           hb (hE ▸ ⟨henv.1, by simpa [Config.allCmds, Stmt.allCmds] using (hS ss _ hb).2,
             henv.2⟩)
-          hfac (by simpa using hd) rfl hrun
+          hfac (by simpa using hd) rfl hγ hrun
       simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨revs, .structured (hE ▸ stepStarVT_toE S π R), ⟨hwf, hty⟩, hdf.1, htr⟩
+      exact ⟨revs, γ', .structured (hE ▸ stepStarVT_toE S π R) hc, ⟨hwf, hty⟩, hdf.1, htr, hγ'⟩
     · simp at h
   | cfg g =>
     intro h
@@ -732,15 +805,15 @@ theorem runCallee_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P Cmd
       have hInv : CFGCfgInvV S F
           (ICFGConfig.abs F (.atBlock g g.entry ⟨.ofStore σ, InterpLang.rfactory F⟩)) :=
         hA ▸ ⟨henv, hC g _ hb, rfl⟩
-      obtain ⟨revs, htr, R, hdf⟩ := cfg_run_soundV obs S π hEval step IH hfac
-        ⟨by simpa [ICFGConfig.env] using hd, rfl⟩ hInv hrun
+      obtain ⟨revs, γ', htr, R, hdf, hγ'⟩ := cfg_run_soundV obs gobs S π hEval step IH hfac
+        ⟨by simpa [ICFGConfig.env] using hd, rfl⟩ hInv hγ hrun
       have hfin := cfgCfgInvV_starE S π F R hInv
       rw [hA] at R
       split at h
       · simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         rename_i ρEnd
-        refine ⟨revs, ?_, ?_, hdf.1.project _, htr⟩
+        refine ⟨revs, γ', ?_, ?_, hdf.1.project _, htr, hγ'⟩
         · rw [InterpLang.absStore_project _ hd]
           exact .cfg (stepCFGStarVT_toE S π R)
         · rw [InterpLang.absStore_project _ hd]
@@ -856,45 +929,50 @@ private theorem writeBack_okV {F : P.Factory} {env : IEnv P} {C : Type} {p : Pro
     exact ⟨hlhs, vw, M, hup, hwt⟩
 
 /-- What a successful call of `p` with arguments `args` and metadata `md` from the caller store
-    `σ` to the store `σ'`, emitting `evs`, establishes: `CallEntry` to an entry frame `σAO`,
-    `CallExit` from a callee store `σf`, and between them, for a callee that is not opaque, a body
-    run `BigStepViewE` with the precondition, body and postcondition events, or, for an opaque
-    callee, a `HavocVars` of the output formals with the precondition and postcondition
-    assumption events, as the call rules of `EvalCmdViewE` require. -/
-@[expose] def CallOutcome (S : CmdSem P CmdT Hdr) (π : String → Option (Procedure P CmdT Hdr))
-    (F : P.Factory) (σ : SemanticStore P) (p : Procedure P CmdT Hdr) (args : List (CallArg P))
-    (md : MetaData P) (σ' : SemanticStore P) (evs : Trace P) : Prop :=
+    `σ` and the global value `γ` to the store `σ'` and the global value `γ'`, emitting `evs`,
+    establishes: `CallEntry` to an entry frame `σAO`, `CallExit` from a callee store `σf`, and
+    between them, for a callee that is not opaque, a body run `BigStepViewE` from `γ` to `γ'` with
+    the precondition, body and postcondition events, or, for an opaque callee, `γ' = γ` and a
+    `HavocVars` of the output formals with the precondition and postcondition assumption events,
+    as the call rules of `EvalCmdViewE` require. -/
+@[expose] def CallOutcome (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
+    (F : P.Factory) (σ : SemanticStore P) (γ : G) (p : Procedure P CmdT Hdr)
+    (args : List (CallArg P)) (md : MetaData P) (σ' : SemanticStore P) (γ' : G)
+    (evs : Trace P) : Prop :=
   ∃ σAO σf, CallEntry F σ p args σAO ∧ CallExit F σ p args σf σ' ∧
-    ((p.body.isOpaque = false ∧ ∃ bodyEvs, BigStepViewE S π p.body ⟨σAO, F⟩ σf bodyEvs ∧
+    ((p.body.isOpaque = false ∧ ∃ bodyEvs, BigStepViewE S π p.body ⟨σAO, F⟩ γ σf γ' bodyEvs ∧
         evs = preconditionEvents F σAO md p.spec.preconditions ++ bodyEvs ++
           postconditionEvents F σf md p.spec.postconditions) ∨
-      (p.body.isOpaque = true ∧
+      (p.body.isOpaque = true ∧ γ' = γ ∧
         HavocVars F σAO (ProcedureHeader.outputParams (P := P) p.header) σf ∧
         evs = preconditionEvents F σAO md p.spec.preconditions ++
           assumeEvents F σf (checksAtCall md p.spec.postconditions)))
 
 /-- A successful run of the call protocol `callBody` in mode `mode` of a call whose arguments pass
     `ArgsOk`, to a procedure passing `ProcOkV` that `mode` runs as its contract exactly when it is
-    opaque, over a stepper meeting `ArmSound`, from a value-only, typed store that denotes, ends in
-    the caller's environment with a store that denotes, is value-only and typed, defines no new
-    name, and is reached as `CallOutcome` describes, emitting exactly the recorded events. -/
-private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSem P CmdT Hdr)
-    (π : String → Option (Procedure P CmdT Hdr))
+    opaque, over a stepper meeting `ArmSound`, from a value-only, typed store that denotes and a
+    state that stands for `γ`, ends in the caller's environment with a store that denotes, is
+    value-only and typed, defines no new name, and in a state that stands for a `γ'`, and is
+    reached as `CallOutcome` describes, emitting exactly the recorded events. -/
+private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    (S : CmdSem P CmdT Hdr G) (π : String → Option (Procedure P CmdT Hdr))
     (hEval : BoundedEvalSoundAt P F) (mode : CallMode) (step : StepCmdM P CmdT m) (k : Nat)
-    (IH : ArmSound obs step S π F)
+    (IH : ArmSound obs gobs step S π F)
     {n : String} {args : List (CallArg P)} {md : MetaData P} {p : Procedure P CmdT Hdr}
     (hp : ProcOkV S p) (hmode : mode.runsContract p.body = p.body.isOpaque) {env : IEnv P}
-    {cfg' : IConfig P CmdT} {cfgr : obs.Cfg} {st st' : obs.St}
+    {cfg' : IConfig P CmdT} {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
     (hrun : obs.run (callBody mode step (k + 1) k p env n args md) cfgr st = (.ok cfg', st'))
     (hfac : FactoryWF (P := P) F) (hden : RStore.Denoting F env.store.get)
     (hrf : env.factory = InterpLang.rfactory F)
-    (henv : CallEnvOk F (InterpLang.absStore F env.store.get)) (hargs : ArgsOk args = true) :
-    ∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st ∧
+    (henv : CallEnvOk F (InterpLang.absStore F env.store.get)) (hargs : ArgsOk args = true)
+    (hγ : gobs.Denotes F st γ) :
+    ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st ∧
+      gobs.Denotes F st' γ' ∧
       ∃ store' : IStore P, cfg' = .terminal { env with store := store' } ∧
         RStore.Denoting F store'.get ∧ CallEnvOk F (InterpLang.absStore F store'.get) ∧
         DefinesWithin (InterpLang.absStore F env.store.get) (InterpLang.absStore F store'.get) [] ∧
-        CallOutcome S π F (InterpLang.absStore F env.store.get) p args md
-          (InterpLang.absStore F store'.get) (revs.map (REvent.abs F)) := by
+        CallOutcome S π F (InterpLang.absStore F env.store.get) γ p args md
+          (InterpLang.absStore F store'.get) γ' (revs.map (REvent.abs F)) := by
   have hlhs : (CallArg.getLhs args).Nodup := by
     simp only [ArgsOk, Bool.and_eq_true, decide_eq_true_eq] at hargs
     exact hargs.2
@@ -906,6 +984,9 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSe
         false_and] at hrun)
   all_goals obtain ⟨rfl, rfl⟩ := hrun
   · rename_i i hi hil _ o ho hol hab hlen _ olds holds _ _ _ hpre _ σf _ hbody _ w hw hwb
+    have hγ1 := (GlobObs.Keeps.forM_emit (gobs := gobs) (F := F) _).of_run hpre hγ
+    have hγ2 := (GlobObs.keeps_runAbstractCallee (gobs := gobs) (F := F) _ _ _ _ _).of_run
+      hbody hγ1
     rw [hrf] at hbody hpre hwb
     obtain ⟨vi, vo, hreli, hrelo, hE, hen, hdEntry, habsEntry⟩ :=
       callEntry_okV hEval hfac hden hrf henv hargs hp.1 hi (· hil) ho (· hol)
@@ -918,28 +999,30 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSe
       (getLhs_defined args hargsE hro) hlhs hlen holds (by simpa using hwb) hEf hdf hw
     refine ⟨rPreconditionEvents (InterpLang.rfactory F)
           (callEntryStore p i o) md p.spec.preconditions ++
-        rAssumeEvents (InterpLang.rfactory F) σf (checksAtCall md p.spec.postconditions),
-      by simp [t, obs_forM_emit obs _ _ _ _ _ hpre], _, rfl, hdS, hcall, hdefs,
-      _, _, ⟨_, _, hargsE, hread, hinit⟩, hexit, .inr ⟨hmode.symm.trans hab, H, ?_⟩⟩
+        rAssumeEvents (InterpLang.rfactory F) σf (checksAtCall md p.spec.postconditions), γ,
+      by simp [t, obs_forM_emit obs _ _ _ _ _ hpre], hγ2, _, rfl, hdS, hcall, hdefs,
+      _, _, ⟨_, _, hargsE, hread, hinit⟩, hexit, .inr ⟨hmode.symm.trans hab, rfl, H, ?_⟩⟩
     simp only [List.map_append, rPreconditionEvents_abs, rAssumeEvents_abs, habsEntry]
   · rename_i i hi hil _ o ho hol hab hlen _ olds holds _ _ _ hpre _ σf _ hbody _ _ _ hpost _ w
       hw hwb
+    have hγ1 := (GlobObs.Keeps.forM_emit (gobs := gobs) (F := F) _).of_run hpre hγ
     rw [hrf] at hbody hpre hpost hwb
     obtain ⟨vi, vo, hreli, hrelo, hE, hen, hdEntry, habsEntry⟩ :=
       callEntry_okV hEval hfac hden hrf henv hargs hp.1 hi (· hil) ho (· hol)
     obtain ⟨_, _, hargsE, hread, hinit⟩ := hE
     obtain ⟨vo', -, hro⟩ := readVarList_absStore_of_denoting hden _ _ ho
-    obtain ⟨bevs, B, hEf, hdf, t⟩ :=
-      runCallee_okV obs S π hEval step IH hp hfac hdEntry (habsEntry ▸ hen) hbody
+    obtain ⟨bevs, γ', B, hEf, hdf, t, hγ2⟩ :=
+      runCallee_okV obs gobs S π hEval step IH hp hfac hdEntry (habsEntry ▸ hen) hγ1 hbody
+    have hγ3 := (GlobObs.Keeps.forM_emit (gobs := gobs) (F := F) _).of_run hpost hγ2
     rw [habsEntry] at B
     obtain ⟨_, rfl, hdS, hcall, hdefs, hexit⟩ := writeBack_okV hden henv
       (getLhs_defined args hargsE hro) hlhs hlen holds (by simpa using hwb) hEf hdf hw
     refine ⟨rPreconditionEvents (InterpLang.rfactory F)
           (callEntryStore p i o) md
           p.spec.preconditions ++ bevs ++
-        rPostconditionEvents (InterpLang.rfactory F) σf md p.spec.postconditions,
-      by simp [obs_forM_emit obs _ _ _ _ _ hpost, t, obs_forM_emit obs _ _ _ _ _ hpre], _, rfl,
-      hdS, hcall, hdefs, _, _, ⟨_, _, hargsE, hread, hinit⟩, hexit,
+        rPostconditionEvents (InterpLang.rfactory F) σf md p.spec.postconditions, γ',
+      by simp [obs_forM_emit obs _ _ _ _ _ hpost, t, obs_forM_emit obs _ _ _ _ _ hpre], hγ3,
+      _, rfl, hdS, hcall, hdefs, _, _, ⟨_, _, hargsE, hread, hinit⟩, hexit,
       .inl ⟨hmode.symm.trans (Bool.of_not_eq_true hab), _, B, ?_⟩⟩
     simp only [List.map_append, rPreconditionEvents_abs, rPostconditionEvents_abs, habsEntry]
 
@@ -952,11 +1035,12 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (S : CmdSe
 
 /-- A stepper whose steps are wrapped by an `AroundOk` wrapper meets `ArmSound` when the unwrapped
     stepper does. -/
-theorem armSound_wrap (obs : InterpObs P m) {S : CmdSem P CmdT Hdr}
+theorem armSound_wrap (obs : InterpObs P m) {gobs : GlobObs obs G} {S : CmdSem P CmdT Hdr G}
     {π : String → Option (Procedure P CmdT Hdr)} {step : StepCmdM P CmdT m}
     {w : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (hw : AroundOk obs w)
-    (h : ArmSound obs step S π F) : ArmSound obs (fun f e c => w c (step f e c)) S π F :=
-  fun fuel cmd env cfg' cfgr st st' hrun => h fuel cmd env cfg' cfgr st st' (hw _ _ _ _ _ _ hrun)
+    (h : ArmSound obs gobs step S π F) : ArmSound obs gobs (fun f e c => w c (step f e c)) S π F :=
+  fun fuel cmd env cfg' cfgr st st' γ hrun =>
+    h fuel cmd env cfg' cfgr st st' γ (hw _ _ _ _ _ _ hrun)
 
 omit [HasFvars P] [CallLangWF P] in
 /-- A successful `dispatchCall` run had fuel and call-depth budget left, found the callee `p₀` and
@@ -989,51 +1073,55 @@ private theorem dispatchCall_ok (obs : InterpObs P m)
 /-- The call path shared by a call and by an extension command that resolves to one: a successful
     `dispatchCall` run in mode `mode`, at fuel `k` and budget `d`, of a call that some command or
     extension outcome of `S` makes (so its callee passes `ProcOkV`, and `ModeOk` applies to it),
-    from a value-only, typed store that denotes, found the callee and its instantiation and ran
-    `callBody` as `callBody_okV` describes, given `ArmSound` at the decremented fuel and budget. -/
-private theorem dispatchCall_okV [InterpLangBool P] (obs : InterpObs P m)
-    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr}
+    from a value-only, typed store that denotes and a state that stands for `γ`, found the callee
+    and its instantiation and ran `callBody` as `callBody_okV` describes, given `ArmSound` at the
+    decremented fuel and budget. -/
+private theorem dispatchCall_okV [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr G}
     {around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (haround : AroundOk obs around)
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (hprocs : ProcsOkV S π)
     (hmode : ModeOk S π mode) (hEval : BoundedEvalSoundAt P F) {k d : Nat}
     (IH : ∀ k' d', k = k' + 1 → d = d' + 1 →
-      ArmSound obs (fun _ e c => stepCmdWith view around π mode d' k' e c) S π F)
+      ArmSound obs gobs (fun _ e c => stepCmdWith view around π mode d' k' e c) S π F)
     {env : IEnv P} {n : String} {args : List (CallArg P)} {md : MetaData P}
     {inst : Procedure P CmdT Hdr → Option (Procedure P CmdT Hdr)} {cfg' : IConfig P CmdT}
-    {cfgr : obs.Cfg} {st st' : obs.St}
+    {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
     (hrun : obs.run (dispatchCall π mode k d
       (fun d k _ _ e c => around c (stepCmdWith view around π mode d k e c)) env n args md inst)
       cfgr st = (.ok cfg', st'))
     (hruns : (∃ c args md, S.kind c = .call n args md inst) ∨
-      (∃ f σ c σ' args md evs, S.ExtE f σ c (.call σ' n args md inst) evs))
+      (∃ f σ γ c σ' γ' args md evs, S.ExtE f σ γ c (.call σ' γ' n args md inst) evs))
     (hfac : FactoryWF (P := P) F) (hden : RStore.Denoting F env.store.get)
     (hrf : env.factory = InterpLang.rfactory F)
-    (henv : CallEnvOk F (InterpLang.absStore F env.store.get)) (hargs : ArgsOk args = true) :
+    (henv : CallEnvOk F (InterpLang.absStore F env.store.get)) (hargs : ArgsOk args = true)
+    (hγ : gobs.Denotes F st γ) :
     ∃ p₀ p, π n = some p₀ ∧ inst p₀ = some p ∧
-    ∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st ∧
+    ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st ∧
+      gobs.Denotes F st' γ' ∧
       ∃ store' : IStore P, cfg' = .terminal { env with store := store' } ∧
         RStore.Denoting F store'.get ∧ CallEnvOk F (InterpLang.absStore F store'.get) ∧
         DefinesWithin (InterpLang.absStore F env.store.get) (InterpLang.absStore F store'.get) [] ∧
-        CallOutcome S π F (InterpLang.absStore F env.store.get) p args md
-          (InterpLang.absStore F store'.get) (revs.map (REvent.abs F)) := by
+        CallOutcome S π F (InterpLang.absStore F env.store.get) γ p args md
+          (InterpLang.absStore F store'.get) γ' (revs.map (REvent.abs F)) := by
   obtain ⟨k', d', p₀, p, rfl, rfl, hπ, hinst, hrun⟩ := dispatchCall_ok obs π hrun
   have hr : CallRuns S π p := ⟨n, p₀, inst, hπ, hinst, hruns⟩
-  exact ⟨p₀, p, hπ, hinst, callBody_okV obs S π hEval mode _ k'
+  exact ⟨p₀, p, hπ, hinst, callBody_okV obs gobs S π hEval mode _ k'
     (armSound_wrap obs haround (IH k' d' rfl rfl)) (hprocs p hr) (hmode p hr) hrun hfac hden hrf
-    henv hargs⟩
+    henv hargs hγ⟩
 
 /-- The inductive step of per-command soundness: `stepCmdWith` in mode `mode` at fuel `k` and
     budget `d` meets `ArmSound` when it does at every smaller fuel and budget its calls run the
     callee at. -/
 private theorem stepCmdWith_arm_step [InterpLangBool P] (obs : InterpObs P m)
-    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr} (hv : ViewSound obs view S)
+    (gobs : GlobObs obs G)
+    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr G} (hv : ViewSound obs gobs view S)
     {around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (haround : AroundOk obs around)
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (hprocs : ProcsOkV S π)
     (hmode : ModeOk S π mode) (hEval : BoundedEvalSoundAt P F) (k d : Nat)
     (IH : ∀ k' d', k = k' + 1 → d = d' + 1 →
-      ArmSound obs (fun _ e c => stepCmdWith view around π mode d' k' e c) S π F) :
-    ArmSound obs (fun _ e c => stepCmdWith view around π mode d k e c) S π F := by
-  intro _ cmd env cfg' cfgr st st' hrun hfac hden hrf hinv
+      ArmSound obs gobs (fun _ e c => stepCmdWith view around π mode d' k' e c) S π F) :
+    ArmSound obs gobs (fun _ e c => stepCmdWith view around π mode d k e c) S π F := by
+  intro _ cmd env cfg' cfgr st st' γ hrun hfac hden hrf hinv hγ
   have henv : CallEnvOk F (InterpLang.absStore F env.store.get) := ⟨hinv.1, hinv.2.2⟩
   dsimp only at hrun
   rw [stepCmdWith] at hrun
@@ -1043,13 +1131,14 @@ private theorem stepCmdWith_arm_step [InterpLangBool P] (obs : InterpObs P m)
     split at hrun <;> simp only [Prod.mk.injEq, Except.ok.injEq, reduceCtorEq, false_and] at hrun
     obtain ⟨rfl, rfl⟩ := hrun
     rename_i hb
+    have hγ' := (GlobObs.keeps_stepBaseCmdStore (gobs := gobs) (F := F) _ _ _ _).of_run hb hγ
     rw [hrf] at hb
     obtain ⟨hk, hdefs⟩ := hv.base cmd b hvc
     obtain ⟨revs, hstep, hd', htr⟩ :=
       obs_stepBaseCmdStore_sound obs _ _ hEval _ _ _ _ _ _ hfac.2.1 hden hinv.2.2 hb
-    refine ⟨revs, .step_cmd ⟨.base_sem hk hstep,
+    refine ⟨revs, γ, .step_cmd ⟨γ, _, γ, rfl, .base_sem hk hstep,
       evalCmdE_storeWellDefined (CallLangWF.evalVal _) hstep, evalCmdE_storeTyped hstep, ?_⟩,
-      htr, hd', hrf⟩
+      htr, ⟨hd', hrf⟩, hγ'⟩
     rw [hdefs]
     exact evalCmdE_cmdDefsSound _ _ _ _ _ hstep
   | call n args md inst =>
@@ -1058,44 +1147,44 @@ private theorem stepCmdWith_arm_step [InterpLangBool P] (obs : InterpObs P m)
     have hargs : ArgsOk args = true := by
       have h := hinv.2.1
       simpa [Config.allCmds, Stmt.allCmds, CmdOk, hk] using h
-    obtain ⟨p₀, p, hπ, hinst, revs, htr, store', rfl, hdS, hcall, hdefs, σAO, σf, hentry,
+    obtain ⟨p₀, p, hπ, hinst, revs, γ', htr, hγ', store', rfl, hdS, hcall, hdefs, σAO, σf, hentry,
         hexit, hout⟩ :=
-      dispatchCall_okV obs haround π mode hprocs hmode hEval IH hrun (.inl ⟨cmd, args, md, hk⟩)
-        hfac hden hrf henv hargs
-    refine ⟨revs, ?_, htr, hdS, hrf⟩
-    have hE : EvalCmdViewE S π F (InterpLang.absStore F env.store.get) cmd
-        (InterpLang.absStore F store'.get) (revs.map (REvent.abs F)) := by
-      rcases hout with ⟨hno, bevs, hbody, hevs⟩ | ⟨ho, hhavoc, hevs⟩
+      dispatchCall_okV obs gobs haround π mode hprocs hmode hEval IH hrun
+        (.inl ⟨cmd, args, md, hk⟩) hfac hden hrf henv hargs hγ
+    refine ⟨revs, γ', ?_, htr, ⟨hdS, hrf⟩, hγ'⟩
+    have hE : EvalCmdViewE S π F (InterpLang.absStore F env.store.get) γ cmd
+        (InterpLang.absStore F store'.get) γ' (revs.map (REvent.abs F)) := by
+      rcases hout with ⟨hno, bevs, hbody, hevs⟩ | ⟨ho, rfl, hhavoc, hevs⟩
       · rw [hevs]; exact .call_sem hk hπ hinst hno hentry hbody hexit
       · rw [hevs]; exact .call_contract_sem hk hπ hinst ho hentry hhavoc hexit
-    exact .step_cmd ⟨hE, fun _ => hcall.1, fun _ => hcall.2,
+    exact .step_cmd ⟨γ, _, γ', rfl, hE, fun _ => hcall.1, fun _ => hcall.2,
       fun x hx => (hdefs x hx).elim .inl (absurd · List.not_mem_nil)⟩
   | ext run =>
     have hk := hv.ext_kind cmd run hvc
     simp only [hvc, obs.run_bind] at hrun
     split at hrun
     · rename_i r s1 hr
-      obtain ⟨revs1, htr1, hok⟩ := hv.ext F _ cmd run env r cfgr st s1 hvc hr hfac hEval hden hrf
-        henv
+      obtain ⟨revs1, γ₁, htr1, hγ₁, hok⟩ :=
+        hv.ext F _ cmd run env r cfgr st s1 γ hvc hr hfac hEval hden hrf henv hγ
       cases r with
       | done σ' =>
         simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
         obtain ⟨rfl, rfl⟩ := hrun
         obtain ⟨hE, hcall, hdσ, hdefs⟩ := hok
-        exact ⟨revs1, .step_cmd ⟨.ext_sem hk hE, fun _ => hcall.1, fun _ => hcall.2, hdefs⟩, htr1,
-          hdσ, hrf⟩
+        exact ⟨revs1, γ₁, .step_cmd ⟨γ, _, γ₁, rfl, .ext_sem hk hE, fun _ => hcall.1,
+          fun _ => hcall.2, hdefs⟩, htr1, ⟨hdσ, hrf⟩, hγ₁⟩
       | call env' n args md inst =>
         obtain ⟨hfac', hE, henv', hden', hargs, hdefs1⟩ := hok
-        obtain ⟨p₀, p, hπ, hinst, revs2, htr2, store', rfl, hdS, hcall, hdefs2, σAO, σf,
+        obtain ⟨p₀, p, hπ, hinst, revs2, γ', htr2, hγ', store', rfl, hdS, hcall, hdefs2, σAO, σf,
             hentry, hexit, hout⟩ :=
-          dispatchCall_okV obs haround π mode hprocs hmode hEval IH hrun
-            (.inr ⟨_, _, _, _, _, _, _, hE⟩) hfac hden' (hfac'.trans hrf) henv' hargs
-        refine ⟨revs1 ++ revs2, ?_, by simp [htr1, htr2], hdS, hfac'.trans hrf⟩
-        have hX : EvalCmdViewE S π F (InterpLang.absStore F env.store.get) cmd
-            (InterpLang.absStore F store'.get)
+          dispatchCall_okV obs gobs haround π mode hprocs hmode hEval IH hrun
+            (.inr ⟨_, _, _, _, _, _, _, _, _, hE⟩) hfac hden' (hfac'.trans hrf) henv' hargs hγ₁
+        refine ⟨revs1 ++ revs2, γ', ?_, by simp [htr1, htr2], ⟨hdS, hfac'.trans hrf⟩, hγ'⟩
+        have hX : EvalCmdViewE S π F (InterpLang.absStore F env.store.get) γ cmd
+            (InterpLang.absStore F store'.get) γ'
             ((revs1 ++ revs2).map (REvent.abs F)) := by
           rw [List.map_append]
-          rcases hout with ⟨hno, bevs, hbody, hevs⟩ | ⟨ho, hhavoc, hevs⟩
+          rcases hout with ⟨hno, bevs, hbody, hevs⟩ | ⟨ho, rfl, hhavoc, hevs⟩
           · have h := EvalCmdViewE.ext_call_sem hk hE hπ hinst hno hentry hbody hexit
             rw [hevs]
             simp only [List.append_assoc] at h ⊢
@@ -1104,23 +1193,24 @@ private theorem stepCmdWith_arm_step [InterpLangBool P] (obs : InterpObs P m)
             rw [hevs]
             simp only [List.append_assoc] at h ⊢
             exact h
-        exact .step_cmd ⟨hX, fun _ => hcall.1, fun _ => hcall.2, definesWithin_trans hdefs1 hdefs2⟩
+        exact .step_cmd ⟨γ, _, γ', rfl, hX, fun _ => hcall.1, fun _ => hcall.2,
+          definesWithin_trans hdefs1 hdefs2⟩
     · simp at hrun
 
 /-- Per-command soundness of `stepCmdWith` at every fuel and call-depth budget, with the step's
     fuel argument ignored: `ArmSound` under the hypotheses of `stepCmdWith_armSound`. -/
-theorem stepCmdWith_arm [InterpLangBool P] (obs : InterpObs P m)
-    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr} (hv : ViewSound obs view S)
+theorem stepCmdWith_arm [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr G} (hv : ViewSound obs gobs view S)
     {around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (haround : AroundOk obs around)
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (hprocs : ProcsOkV S π)
     (hmode : ModeOk S π mode) (hEval : BoundedEvalSoundAt P F) :
-    ∀ k d, ArmSound obs (fun _ e c => stepCmdWith view around π mode d k e c) S π F := by
+    ∀ k d, ArmSound obs gobs (fun _ e c => stepCmdWith view around π mode d k e c) S π F := by
   intro k
   induction k with
   | zero =>
-    exact fun d => stepCmdWith_arm_step obs hv haround π mode hprocs hmode hEval 0 d nofun
+    exact fun d => stepCmdWith_arm_step obs gobs hv haround π mode hprocs hmode hEval 0 d nofun
   | succ k ih =>
-    exact fun d => stepCmdWith_arm_step obs hv haround π mode hprocs hmode hEval (k + 1) d
+    exact fun d => stepCmdWith_arm_step obs gobs hv haround π mode hprocs hmode hEval (k + 1) d
       fun _ d' hk hd => by cases hk; exact ih d'
 
 /-- **Per-command soundness of the call-aware stepper.** For a view that agrees with `S`
@@ -1128,58 +1218,76 @@ theorem stepCmdWith_arm [InterpLangBool P] (obs : InterpObs P m)
     which passes `ProcOkV` (`ProcsOkV`), and a call mode `mode` that runs as its contract exactly
     the opaque callees (`ModeOk`), `stepCmdWith view around π mode d` meets `ArmSound` at every
     factory at which the bounded evaluator is sound. -/
-theorem stepCmdWith_armSound [InterpLangBool P] (obs : InterpObs P m)
-    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr} (hv : ViewSound obs view S)
+theorem stepCmdWith_armSound [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr G} (hv : ViewSound obs gobs view S)
     {around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (haround : AroundOk obs around)
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (hprocs : ProcsOkV S π)
     (hmode : ModeOk S π mode) (hEval : BoundedEvalSoundAt P F) (d : Nat) :
-    ArmSound obs (stepCmdWith view around π mode d) S π F :=
-  fun fuel => stepCmdWith_arm obs hv haround π mode hprocs hmode hEval fuel d fuel
+    ArmSound obs gobs (stepCmdWith view around π mode d) S π F :=
+  fun fuel => stepCmdWith_arm obs gobs hv haround π mode hprocs hmode hEval fuel d fuel
 
 /-- **Per-step soundness of the statement engine over `stepCmdWith`**, under the hypotheses of
-    `stepCmdWith_armSound`: every successful `stepInterp` step is one reference step over
-    `EvalCommandVT S π` and keeps `CfgInvV S` (`StepInterpSoundGeneric`). -/
-theorem stepCmdWith_stepSound [InterpLangBool P] (obs : InterpObs P m)
-    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr} (hv : ViewSound obs view S)
+    `stepCmdWith_armSound`: every successful `stepInterp` step is one reference step over the
+    recorded steps of `EvalCommandVT S π`, threads the global value, and keeps `CfgInvV S`
+    (`StepInterpSoundG`). -/
+theorem stepCmdWith_stepSound [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr G} (hv : ViewSound obs gobs view S)
     {around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (haround : AroundOk obs around)
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (hprocs : ProcsOkV S π)
     (hmode : ModeOk S π mode) (d : Nat) :
-    StepInterpSoundGeneric obs (stepCmdWith view around π mode d) (EvalCommandVT S π)
+    StepInterpSoundG obs gobs (stepCmdWith view around π mode d) (EvalCommandVT S π)
       (CfgInvV S) :=
-  stepSoundV obs S π _ fun _ hEval =>
-    stepCmdWith_armSound obs hv haround π mode hprocs hmode hEval d
+  stepSoundV obs gobs S π _ fun _ hEval =>
+    stepCmdWith_armSound obs gobs hv haround π mode hprocs hmode hEval d
 
 /-- **Whole-run soundness of the statement engine over `stepCmdWith`**, under the hypotheses of
-    `stepCmdWith_armSound`: a successful `runInterp` run is a reference run over
-    `EvalCmdViewE S π` emitting exactly the recorded events (`RunInterpSound`). -/
+    `stepCmdWith_armSound`: a successful `runInterp` run from a state that stands for `γ` is a
+    reference run over the recorded steps of `EvalCmdViewE S π` (`EvalCmdStepE`) emitting exactly
+    the recorded events, that threads `γ` to a value the end state stands for. -/
 theorem stepCmdWith_runInterp_sound [InterpLangBool P] (obs : InterpObs P m)
-    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr} (hv : ViewSound obs view S)
+    (gobs : GlobObs obs G)
+    {view : CmdT → CmdView P CmdT Hdr m} {S : CmdSem P CmdT Hdr G} (hv : ViewSound obs gobs view S)
     {around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT)} (haround : AroundOk obs around)
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (hprocs : ProcsOkV S π)
     (hmode : ModeOk S π mode) (d : Nat) :
-    RunInterpSound P m obs (stepCmdWith view around π mode d) (EvalCmdViewE S π) (CfgInvV S) :=
-  fun _ _ _ _ _ _ _ _ hD hrun hf hE hi =>
-    (runInterp_sound_generic obs _ _ _ (stepCmdWith_stepSound obs hv haround π mode hprocs hmode d)
-      _ _ _ _ _ _ _ _ hD hrun hf hE hi).imp fun _ => .imp fun _ => .imp fun _ =>
-        .imp_left (stepStarVT_toE S π)
+    ∀ (fuel : Nat) (F : P.Factory) (start : Config P CmdT) (istart final : IConfig P CmdT)
+      (cfgr : obs.Cfg) (st st' : obs.St) (γ : G),
+      istart.Denotes F start →
+      obs.run (runInterp (stepCmdWith view around π mode d) fuel istart) cfgr st =
+        (.ok final, st') →
+      FactoryWF (P := P) F → BoundedEvalSoundAt P F → CfgInvV S start →
+      gobs.Denotes F st γ →
+      ∃ (revs : List (IEvent P)) (steps : List (G × Trace P × G)) (γ' : G)
+        (final' : Config P CmdT),
+        StepStmtStarE P (EvalCmdStepE S π) start steps final' ∧
+        GChain γ steps γ' (revs.map (REvent.abs F)) ∧ final.Denotes F final' ∧
+        obs.trace st' = revs.reverse ++ obs.trace st ∧ gobs.Denotes F st' γ' := by
+  intro fuel F start istart final cfgr st st' γ ⟨hd, ht, habs⟩ hrun hf hE hi hγ
+  subst habs
+  obtain ⟨revs, steps, γ', R, hc, hdf, htf, htr, hγ'⟩ := runInterp_soundG_tracked obs gobs _ _ _
+    (stepCmdWith_stepSound obs gobs hv haround π mode hprocs hmode d) _ _ _ _ _ _ _ γ hrun hf hE
+    hd hi ht hγ
+  exact ⟨revs, steps, γ', _, stepStarVT_toE S π R, hc, ⟨hdf, htf, rfl⟩, htr, hγ'⟩
 
 /-- **Whole-run soundness of the CFG driver.** For a stepper meeting `ArmSound` at a well-formed
     factory `F` at which the bounded evaluator is sound, a successful `runInterpCFG` run from a
-    configuration that denotes at `F` and meets `CFGCfgInvV S F` is a reference CFG run over
-    `EvalCmdViewE S π`, emitting exactly the recorded events, to a configuration that denotes at
-    `F`. -/
-theorem runInterpCFG_sound_of_arm [InterpLangBool P] (obs : InterpObs P m)
-    {S : CmdSem P CmdT Hdr} (π : String → Option (Procedure P CmdT Hdr))
-    {step : StepCmdM P CmdT m} (harm : ArmSound obs step S π F)
+    configuration that denotes at `F` and meets `CFGCfgInvV S F`, and from a state that stands for
+    `γ`, is a reference CFG run over `EvalCmdViewE S π` on the state `Env P × G` from `γ`,
+    emitting exactly the recorded events, to a configuration that denotes at `F` and a value the
+    end state stands for. -/
+theorem runInterpCFG_sound_of_arm [InterpLangBool P] (obs : InterpObs P m) (gobs : GlobObs obs G)
+    {S : CmdSem P CmdT Hdr G} (π : String → Option (Procedure P CmdT Hdr))
+    {step : StepCmdM P CmdT m} (harm : ArmSound obs gobs step S π F)
     (hEval : BoundedEvalSoundAt P F) (hfac : FactoryWF (P := P) F) (n : Nat)
-    {c c' : ICFGConfig String CmdT P} {cfgr : obs.Cfg} {st st' : obs.St}
-    (hd : c.Denoting F) (hinv : CFGCfgInvV S F (c.abs F))
+    {c c' : ICFGConfig String CmdT P} {cfgr : obs.Cfg} {st st' : obs.St} {γ : G}
+    (hd : c.Denoting F) (hinv : CFGCfgInvV S F (c.abs F)) (hγ : gobs.Denotes F st γ)
     (h : obs.run (runInterpCFG (StepCmdM.toStore step) n c) cfgr st = (.ok c', st')) :
-    ∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st
-      ∧ StepCFGStarE P (EvalCmdViewE S π) (c.abs F) (revs.map (REvent.abs F)) (c'.abs F)
-      ∧ c'.Denoting F :=
-  (cfg_run_soundV obs S π hEval _ harm hfac hd hinv h).imp fun _ ⟨ht, R, hd'⟩ =>
-    ⟨ht, stepCFGStarVT_toE S π R, hd'⟩
+    ∃ (revs : List (IEvent P)) (γ' : G), obs.trace st' = revs.reverse ++ obs.trace st
+      ∧ ReflTransTrace (StepCFGGE P (EvalCmdViewE S π)) (c.abs F, γ) (revs.map (REvent.abs F))
+        (c'.abs F, γ')
+      ∧ c'.Denoting F ∧ gobs.Denotes F st' γ' := by
+  obtain ⟨revs, γ', ht, R, hd', hγ'⟩ := cfg_run_soundV obs gobs S π hEval _ harm hfac hd hinv hγ h
+  exact ⟨revs, γ', ht, stepCFGStarVT_toE S π R, hd', hγ'⟩
 
 end Calls
 

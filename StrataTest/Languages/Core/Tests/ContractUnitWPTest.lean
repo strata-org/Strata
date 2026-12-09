@@ -147,7 +147,7 @@ procedure W(
   match ← StrataTest.TimeBound.withinMsIO 10000
       (Core.verify widePgm
         (options := { Core.VerifyOptions.quiet with
-          vcgen := .wp, outputSarif := true, celMode := some .advisory })) with
+          vcgen := .wp, outputSarif := true, celMode := .advisory })) with
   | some rs => printResults rs
   | none => IO.println "not finished within 10 s"
 

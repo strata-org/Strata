@@ -267,10 +267,10 @@ private theorem imperativeCmd_initDet_output
       show LTy.subst S (.forAll [] (LMonoTy.subst (E2.updateSubst Sx).stateSubstInfo.subst mtyP))
         = .forAll [] (LMonoTy.subst S (LMonoTy.subst (E2.updateSubst Sx).stateSubstInfo.subst
           mtyP)) from rfl, hsub]
-    have hB0 := binderAnnotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl) hS
-    have hB : BinderAnnotsKnown C
+    have hB0 := annotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl) hS
+    have hB : AnnotsKnown C
         (LExpr.applyTypeSubst (LExpr.unresolved ea) S) := by
-      change BinderAnnotsKnown C (LExpr.applyTypeSubst
+      change AnnotsKnown C (LExpr.applyTypeSubst
         (CmdType.substExpr C (E2.updateSubst Sx) (LExpr.unresolved ea)) S) at hB0
       simp only [CmdType.substExpr] at hB0
       rwa [LExpr.applyTypeSubst_absorbs S (E2.updateSubst Sx).stateSubstInfo.subst
@@ -358,7 +358,7 @@ private theorem imperativeCmd_setDet_output
       (LExpr.applyTypeSubst (LExpr.unresolved ea) S) md _ ?_ ?_ (HMaps.Equiv.refl _)
     · rw [TContext.subst_dealias_find?, hlk', Option.map_some, TContext.resolveScheme_forAll]
       rfl
-    · refine ⟨?_, binderAnnotsKnown_of_stored_cmd C S _ _
+    · refine ⟨?_, annotsKnown_of_stored_cmd C S _ _
         (List.mem_singleton.mpr rfl) hS, ?_⟩
       · show Lambda.LExpr.HasTypeA (T := CoreLParams) []
           (LExpr.applyTypeSubst (LExpr.unresolved ea) S)
@@ -399,7 +399,7 @@ private theorem imperativeCmd_sound_output_subst
   | @cover l e e1 ety md _ hinf hbool =>
     obtain ⟨hty, hfind⟩ :=
       boolCheck_sound_output C Env Env' _ e e1 ety S hinf hbool he hf hr h_ne
-    have hB := binderAnnotsKnown_of_stored_cmd C S _ e1 (List.mem_singleton.mpr rfl) hS
+    have hB := annotsKnown_of_stored_cmd C S _ e1 (List.mem_singleton.mpr rfl) hS
     have hagree := inferType_annotAgree C Env Env' _ e e1 ety S hinf he hf h_mono h_sigsFixed
       habs
     refine ⟨(TContext.subst Env.context.dealias S).types, ?_, hfind.1⟩
@@ -662,13 +662,13 @@ private theorem typeCheckCmd_call_sound_output_subst
             rw [hA, List.getElem?_map, List.getElem?_eq_getElem hav, Option.map_some]
           rw [hkeyIn, ← hsame]
           have hBi :
-              BinderAnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved argsa[i]) S) := by
+              AnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved argsa[i]) S) := by
             have hmem : (CallArg.getInputExprs
                 (CallArg.replaceInArgs callArgs (argsa.map LExpr.unresolved)))[i] ∈
                 CallArg.getInputExprs
                   (CallArg.replaceInArgs callArgs (argsa.map LExpr.unresolved)) :=
               List.getElem_mem _
-            have hk := binderAnnotsKnown_of_call_inputs C S nm _ _ md hS _ hmem
+            have hk := annotsKnown_of_call_inputs C S nm _ _ md hS _ hmem
             rwa [hgi] at hk
           rw [hgi]
           have hag : TypeSpec.ScopesAnnotAgree C (TContext.subst Env.context.dealias S).types
@@ -860,32 +860,6 @@ private def AliasesAt (A : List TypeAlias) (C : LContext CoreLParams) (Γ : TCon
     Prop :=
   Γ.aliases = A ∧ (∀ al ∈ A, C.knownTypes.containsName al.name = false) ∧
     FactorySigsFixed A C.functions
-
-/-- Applying `S` to a `block` statement applies it to the body. -/
-private theorem Statement_subst_block (S : Subst) (label : String) (bss : List Statement)
-    (md : MetaData Expression) :
-    Statement.Statement.subst S (Stmt.block label bss md)
-      = Stmt.block label (bss.map (Statement.Statement.subst S)) md := by
-  simp only [Statement.Statement.subst, Statement_subst_go_eq, List.reverse_nil, List.nil_append]
-
-/-- Applying `S` to an `ite` statement applies it to the condition and both branches. -/
-private theorem Statement_subst_ite (S : Subst) (cond : ExprOrNondet Expression)
-    (tss ess : List Statement) (md : MetaData Expression) :
-    Statement.Statement.subst S (Stmt.ite cond tss ess md)
-      = Stmt.ite (cond.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (tss.map (Statement.Statement.subst S)) (ess.map (Statement.Statement.subst S)) md := by
-  simp only [Statement.Statement.subst, Statement_subst_go_eq, List.reverse_nil, List.nil_append]
-
-/-- Applying `S` to a `loop` statement applies it to the guard, measure, invariants and body. -/
-private theorem Statement_subst_loop (S : Subst) (guard : ExprOrNondet Expression)
-    (measure : Option Expression.Expr) (invariant : List (String × Expression.Expr))
-    (bss : List Statement) (md : MetaData Expression) :
-    Statement.Statement.subst S (Stmt.loop guard measure invariant bss md)
-      = Stmt.loop (guard.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (measure.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (invariant.map (fun p => (p.1, LExpr.applyTypeSubst p.2 S)))
-          (bss.map (Statement.Statement.subst S)) md := by
-  simp only [Statement.Statement.subst, Statement_subst_go_eq, List.reverse_nil, List.nil_append]
 
 /-- `R` under the premises of the output-soundness induction at one walk position: well-formedness,
     scope and alias facts about the start state, and the annotation sweep under `S`. -/
@@ -1159,7 +1133,7 @@ private theorem go_output_ite {P : Program} {op : Option Procedure} {S : Subst}
         have h0 := hasTypeA_applyTypeSubst S hguard
         rwa [show LMonoTy.subst S (LMonoTy.tcons "bool" []) = LMonoTy.tcons "bool" [] from
           LMonoTy.subst_bool S] at h0
-      have hguardB : BinderAnnotsKnown Ce
+      have hguardB : AnnotsKnown Ce
           (LExpr.applyTypeSubst (LExpr.unresolved conda) S) :=
         SweepAt.ite_condKnown Ce S _ _ _ md tp (hS _ (acc_cons_shift ht_eq))
       have hguardA : ExprWellTyped Ce (TContext.subst Env.context.dealias S).types

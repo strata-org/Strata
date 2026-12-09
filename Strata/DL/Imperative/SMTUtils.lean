@@ -5,16 +5,16 @@
 -/
 module
 
-import Strata.DL.SMT.DDMTransform.Translate
-import Strata.DL.SMT.StringLit
-import Strata.DL.SMT.Symbol
+import Strata.Languages.SMT.DDMTransform.Translate
+import Strata.Languages.SMT.StringLit
+import Strata.Languages.SMT.Symbol
 import StrataDDM.Elab
 import Strata.Util.Process
 public import Strata.Pipeline.Context
 public import Strata.DL.Imperative.EvalContext
-public import Strata.DL.SMT.Encoder
-public import Strata.DL.SMT.IncrementalSolver
-public import Strata.DL.SMT.VerdictReader
+public import Strata.Languages.SMT.Encoder
+public import Strata.Languages.SMT.IncrementalSolver
+public import Strata.Languages.SMT.VerdictReader
 public import Strata.Util.ListMapProps
 public import Strata.Languages.Core.Options
 
@@ -209,7 +209,7 @@ def withoutTlimitPer (text : String) : String :=
     check) was `unknown` for `incomplete`: the query is rerun with `(get-info :reason-unknown)`
     appended. Only cvc5 is asked; any other solver gives `false`. -/
 def reasonIsIncomplete (solver filename text : String) (args : Array String) : IO Bool := do
-  if solver != "cvc5" then return false
+  if !Core.isCvc5 solver then return false
   -- The last check in the file is the validity check (`writeCheckSatBlock` writes the
   -- satisfiability check first when both run), so `:reason-unknown` refers to it.
   let out ← runSolverOnText solver (filename ++ ".reason.smt2")
@@ -321,7 +321,7 @@ def responseChars (s : String) : List (Char × Bool) :=
     indexed form `(_ bvV W)` the SMTResponse dialect parses (`#b`/`#x` are not tokens
     of it). String literals (`"…"`, with `""` as the escaped quote) and quoted symbols
     (`|…|`) are copied unchanged. This works around the SMT dialect's missing literal syntax
-    (`Strata/DL/SMT/DDMTransform/Parse.lean`, the token list: `<hexadecimal> and <binary> are
+    (`Strata/Languages/SMT/DDMTransform/Parse.lean`, the token list: `<hexadecimal> and <binary> are
     not available yet`). -/
 def rewriteBVLiterals (s : String) : String :=
   rewriteResponseCode (go "" ·.toList) s
@@ -353,7 +353,7 @@ def isResponseDelim (c : Char) : Bool := c == '(' || c == ')' || c == ' ' || c =
     reads `@` only as a reserved word, so a bare one fails to parse and drops the whole
     model; a quoted one parses as a symbol. A `@` that does not start a symbol (as in
     `x@1`), string literals and already-quoted symbols are copied unchanged. This works
-    around the SMT dialect's symbol syntax (`Strata/DL/SMT/DDMTransform/Parse.lean`: the
+    around the SMT dialect's symbol syntax (`Strata/Languages/SMT/DDMTransform/Parse.lean`: the
     `("at", "@")` entry of `specialCharsInSimpleSymbol`, and the `<symbol>` TODO `Support
     quoted symbols`). -/
 def quoteSolverSymbols (s : String) : String :=
@@ -377,7 +377,7 @@ where
     symbol, so a bare one fails to parse and drops the whole model; a quoted one parses
     as the symbol `/`. A `/` inside a longer symbol, string literals and quoted symbols
     are copied unchanged. This works around the SMT dialect's symbol syntax
-    (`Strata/DL/SMT/DDMTransform/Parse.lean`: the `("slash", "/")` entry left out of
+    (`Strata/Languages/SMT/DDMTransform/Parse.lean`: the `("slash", "/")` entry left out of
     `specialCharsInSimpleSymbol`). -/
 def quoteDivisionSymbol (s : String) : String :=
   rewriteResponseCode (go true "" ·.toList) s

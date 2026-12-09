@@ -253,7 +253,7 @@ procedure P(n : int)
 /-- The verdict of each obligation of `entryShapedBeforeFailingPgm` under gating. -/
 private def gatedVerdicts : IO Unit := do
   let rs ← Core.verify entryShapedBeforeFailingPgm
-    (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+    (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
   for r in rs do
     IO.println s!"{r.obligation.label}: {r.isFailure}"
 

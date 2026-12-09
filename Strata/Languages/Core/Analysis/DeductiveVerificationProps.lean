@@ -11,7 +11,7 @@ public import Strata.DL.Imperative.Analysis.DeductiveVerificationProps
 public import Strata.DL.Imperative.Analysis.DefinitionsProps
 public import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.Denote.LExprAnnotated
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval

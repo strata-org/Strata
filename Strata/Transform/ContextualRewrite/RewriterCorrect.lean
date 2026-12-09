@@ -10,7 +10,7 @@ public import Strata.Transform.ContextualRewrite.RewriterInduction
 import all Strata.Transform.ContextualRewrite.Engine
 import all Strata.DL.Lambda.LExprEval
 import all Strata.DL.Lambda.Denote.Assumptions
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 
 /-! # The rewriter keeps the value of a term

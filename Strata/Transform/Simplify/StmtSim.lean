@@ -11,8 +11,8 @@ import all Strata.Transform.Simplify.Expr
 import all Strata.DL.Lambda.Denote.ReachesModMeta
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.Denote.LExprAnnotated
 import Strata.DL.Lambda.OperationalSemanticsProps
 import Strata.Util.ListMapProps
@@ -416,8 +416,8 @@ private theorem recordAgreed_foldFactory :
   | cons p rest ih => exact ih _
 
 /-- Joining the contexts of a branch keeps the fold factory. -/
-private theorem Ctx.join_foldFactory (base : Ctx) (live : List Ctx) (a d : Std.HashSet String) :
-    (base.join live a d).foldFactory = base.foldFactory := by
+private theorem Ctx.join_foldFactory (base : Ctx) (live : List Ctx)
+    (a d t : Std.HashSet String) : (base.join live a d t).foldFactory = base.foldFactory := by
   unfold Ctx.join; split
   · rfl
   · rw [recordAgreed_foldFactory, Ctx.invalidate_foldFactory]
@@ -459,11 +459,12 @@ private theorem ValueGood.of_beq {F : Lambda.Factory CoreLParams} {M : ModeledFa
     context is among them. -/
 theorem ValuesSound.join {base armCtx : Ctx} {live : List Ctx} {M : ModeledFactory CoreLParams}
     {σ σa : SemanticStore Expression} {w : Writes} {vars defined : List CoreIdent}
+    {types : Std.HashSet String}
     (hbase : ValuesSound base M σ) (harm : ValuesSound armCtx M σa) (hmem : armCtx ∈ live)
     (hfold : armCtx.foldFactory = base.foldFactory) (hw : w.Covers vars defined)
     (hframe : ∀ z, z ∉ vars → σa z = σ z)
     (hundef : ∀ z, z ∉ defined → σ z = none → σa z = none) :
-    ValuesSound (base.join live w.vars w.defined) M (projectStore σ σa) := by
+    ValuesSound (base.join live w.vars w.defined types) M (projectStore σ σa) := by
   intro y r hm
   rw [Ctx.join_foldFactory]
   rcases mem_join hm with ⟨-, hyd, hall, hfvd⟩ | ⟨hb, hyv, hfvv⟩

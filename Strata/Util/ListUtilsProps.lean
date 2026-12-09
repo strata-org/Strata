@@ -27,6 +27,7 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
+* `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
 -/
 
 public section
@@ -134,6 +135,26 @@ theorem List.foldl_push_map {α β : Type} (h : α → β) :
   | x :: l, acc => by
     rw [List.foldl_cons, foldl_push_map h l]
     simp
+
+/-- A fold whose step appends each element to the array of its accumulator returns that array
+    followed by the elements. -/
+theorem List.foldl_fst_toList_of_push {α β : Type} {f : Array α × β → α → Array α × β} :
+    ∀ (l : List α), (∀ a x, x ∈ l → (f a x).1.toList = a.1.toList ++ [x]) →
+      ∀ (a : Array α × β), (l.foldl f a).1.toList = a.1.toList ++ l
+  | [], _, _ => by simp
+  | x :: l, hf, a => by
+    rw [List.foldl_cons,
+      foldl_fst_toList_of_push l (fun a' x' hx => hf a' x' (List.mem_cons_of_mem _ hx)),
+      hf a x List.mem_cons_self]
+    simp
+
+/-- A property of the accumulator that every step of a fold keeps holds at its end. -/
+theorem List.foldl_inv {α β : Type} (P : β → Prop) (f : β → α → β) :
+    ∀ (l : List α) (b : β), P b → (∀ b a, a ∈ l → P b → P (f b a)) → P (l.foldl f b)
+  | [], _, hb, _ => hb
+  | a :: l, b, hb, hf =>
+    foldl_inv P f l (f b a) (hf b a List.mem_cons_self hb)
+      fun b' a' ha' => hf b' a' (List.mem_cons_of_mem _ ha')
 
 end -- public section
 
@@ -1331,6 +1352,17 @@ theorem lookup_map_snd_eq_some {α β γ : Type} [BEq α] [LawfulBEq α] (G : α
       rw [hk] at h
       exact lookup_map_snd_eq_some G k l c h
 
+/-- A pair is in an association list with rewritten values exactly when the list pairs its key
+    with a value that rewrites to it. -/
+theorem mem_map_snd_iff {α β γ : Type} {g : β → γ} {l : List (α × β)} {a : α} {c : γ} :
+    (a, c) ∈ l.map (fun p => (p.1, g p.2)) ↔ ∃ b, (a, b) ∈ l ∧ c = g b := by
+  simp only [List.mem_map, Prod.mk.injEq]
+  constructor
+  · rintro ⟨⟨a', b⟩, hm, rfl, rfl⟩
+    exact ⟨b, hm, rfl⟩
+  · rintro ⟨b, hm, rfl⟩
+    exact ⟨(a, b), hm, rfl, rfl⟩
+
 /-- A key `lookup` finds is paired with the value it returns by an entry of the list. -/
 theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α}
     {v : β} (h : l.lookup k = some v) : (k, v) ∈ l := by
@@ -1595,6 +1627,31 @@ theorem lookup_of_all {B : Type} {L : List (String × B)} {k : String} {v : B}
       · exact absurd hyk.symm hk
       · exact ⟨y, hy, hyk⟩
 
+/-- In a list ordered by a reflexive relation, every element is below the last. -/
+theorem pairwise_le_getLast {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a a) :
+    ∀ {l : List α} {z : α}, l.Pairwise R → l.getLast? = some z → ∀ a ∈ l, R a z
+  | [], _, _, h, _, _ => by cases h
+  | [b], z, _, h, a, ha => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h
+    rw [List.mem_singleton.1 ha, ← h]; exact hR _
+  | b :: b' :: l, z, hp, h, a, ha => by
+    rw [List.getLast?_cons_cons] at h
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact (List.pairwise_cons.1 hp).1 z (List.mem_of_getLast? h)
+    · exact pairwise_le_getLast hR (List.pairwise_cons.1 hp).2 h a ha
+
+/-- In a list ordered by a reflexive relation, the head is below every element. -/
+theorem pairwise_head_le {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a a) {l : List α} {z : α}
+    (hp : l.Pairwise R) (h : l.head? = some z) : ∀ a ∈ l, R z a := by
+  rcases l with _ | ⟨b, l⟩
+  · cases h
+  · simp only [List.head?_cons, Option.some.injEq] at h
+    subst h
+    intro a ha
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact hR _
+    · exact (List.pairwise_cons.1 hp).1 a ha
+
 end List
 
 theorem List.Rel₂.head {R : α → β → Prop} (h : Rel₂ R (a :: as) (b :: bs)) : R a b := by
@@ -1676,6 +1733,18 @@ theorem List.Rel₂.append_inv {R : α → β → Prop} {a b : List α} {c' : Li
     | cons hx hr =>
       obtain ⟨a', b', rfl, ha, hb⟩ := ih hr
       exact ⟨_ :: a', b', rfl, .cons hx ha, hb⟩
+
+/-- A list related to a flattened list of lists splits as it does, into lists related to the
+    lists. -/
+theorem List.Rel₂.flatten_inv {R : α → β → Prop} :
+    ∀ {as : List (List α)} {c' : List β}, Rel₂ R as.flatten c' →
+      ∃ cs, Rel₂ (Rel₂ R) as cs ∧ c' = cs.flatten
+  | [], _, h => by cases h; exact ⟨[], .nil, rfl⟩
+  | a :: as, c', h => by
+    rw [List.flatten_cons] at h
+    obtain ⟨a', b', rfl, h₁, h₂⟩ := List.Rel₂.append_inv h
+    obtain ⟨cs, hr, rfl⟩ := List.Rel₂.flatten_inv h₂
+    exact ⟨a' :: cs, .cons h₁ hr, rfl⟩
 
 /-- Prefixes of related lists are related. -/
 theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) (n : Nat) :

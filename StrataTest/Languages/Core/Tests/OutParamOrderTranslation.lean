@@ -108,7 +108,7 @@ procedure caller (inout r : int, a : int, b : int)
 
 -- Mixed case: an `out`, an `inout`, and a plain read-only input, with the
 -- `out` declared first so partitioning genuinely reorders the header
--- (`out r` moves last, the `inout s` stays an input). This combines both
+-- (inputs `s, a`, outputs `r, s`). This combines both
 -- distinct paths in one signature; the body must keep every reference intact.
 def mixedParams :=
 #strata
@@ -134,7 +134,7 @@ info: #[]
 /--
 info: program Core;
 
-procedure caller (inout s : int, a : int, out r : int)
+procedure caller (out r : int, inout s : int, a : int)
 {
   r := s;
   assume [pa]: a == int.neg(1);

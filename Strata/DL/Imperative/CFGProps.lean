@@ -36,6 +36,9 @@ Also: the successor and predecessor maps of a CFG have its edges.
   labels are distinct, and its keys are the labels of the blocks.
 * `predMap_complete'`: the predecessor map has every edge.
 * `DetTransferCmd.condGoto_targets`: both targets of a conditional jump are among its targets.
+* `succMap_getD_of_mem`, `succMap_contains_iff`: the same, by a block's membership and as an iff
+  with `labels`; `predMap_iff`: with unique labels, `predMap` is the reverse of `succMap`.
+* `mem_predMap`: `predMap` lists, for each label, the labels of the blocks that jump to it.
 
 A loop over a list ends with its invariant when each step keeps the invariant and lowers a
 measure that starts below the list's length (`forIn_fuel`). The measures weigh the entries of a
@@ -816,6 +819,136 @@ theorem _root_.Imperative.DetTransferCmd.condGoto_targets {p : P.Expr} {lt lf : 
     subst this
     simp
   · simp
+
+/-! ## The successor and predecessor maps of a CFG -/
+
+section maps
+variable {P : PureExpr} {CmdT : Type}
+
+/-- A conditional between two `yield` steps is one `yield` of the conditional value. -/
+private theorem ite_pure_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
+    (if c then pure (ForInStep.yield a) else pure (ForInStep.yield b) : Id (ForInStep β)) =
+      pure (ForInStep.yield (if c then a else b)) := by
+  split <;> rfl
+
+/-- `predMap` as two folds: every label gets `[]`, then each edge prepends its source. -/
+private theorem predMap_eq (cfg : CFG String (DetBlock String CmdT P)) :
+    cfg.predMap = cfg.blocks.foldl (fun m lb => lb.2.transfer.targets.foldl
+        (fun m s => m.insert s (lb.1 :: m.getD s [])) m)
+      (cfg.blocks.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m)
+        {}) := by
+  unfold predMap predMapWith
+  simp only [Id.run, ite_pure_yield, bind_pure, List.forIn_pure_yield_eq_foldl, bind_pure_comp,
+    map_pure]
+  rfl
+
+/-- The first fold of `predMap_eq`, which only adds empty lists, keeps every lookup empty. -/
+private theorem first_getD : ∀ (L : List (String × DetBlock String CmdT P))
+    (m : Std.HashMap String (List String)), (∀ x, m.getD x [] = []) → ∀ x,
+    (L.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m) m).getD x []
+      = [] := by
+  intro L
+  induction L with
+  | nil => intro m h x; exact h x
+  | cons lb L ih =>
+    intro m h x
+    simp only [List.foldl_cons]
+    apply ih
+    intro y
+    split
+    · rw [Std.HashMap.getD_insert]; split <;> simp [h]
+    · exact h y
+
+/-- Prepending `l` at each of the targets `ts` adds `l` to `v`'s list exactly when `v` is one of
+them. -/
+private theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
+    (m : Std.HashMap String (List String)),
+    p ∈ (ts.foldl (fun m s => m.insert s (l :: m.getD s [])) m).getD v [] ↔
+      p ∈ m.getD v [] ∨ (l = p ∧ v ∈ ts) := by
+  intro ts
+  induction ts with
+  | nil => intro m; simp
+  | cons t ts ih =>
+    intro m
+    simp only [List.foldl_cons]
+    rw [ih, Std.HashMap.getD_insert]
+    by_cases htv : t = v
+    · subst htv; simp only [beq_self_eq_true, ↓reduceIte, List.mem_cons, true_or, and_true]
+      constructor
+      · rintro ((rfl | h) | ⟨rfl, -⟩) <;> simp_all
+      · rintro (h | ⟨rfl, -⟩) <;> simp_all
+    · have : (t == v) = false := by simpa using htv
+      simp only [this, Bool.false_eq_true, ↓reduceIte, List.mem_cons]
+      constructor
+      · rintro (h | ⟨rfl, h⟩)
+        · exact .inl h
+        · exact .inr ⟨rfl, .inr h⟩
+      · rintro (h | ⟨rfl, h | h⟩)
+        · exact .inl h
+        · exact absurd h.symm htv
+        · exact .inr ⟨rfl, h⟩
+
+/-- `predMap` lists, for each label, the blocks that jump to it. -/
+theorem mem_predMap (cfg : CFG String (DetBlock String CmdT P)) (p v : String) :
+    p ∈ cfg.predMap.getD v [] ↔ ∃ blk, (p, blk) ∈ cfg.blocks ∧ v ∈ blk.transfer.targets := by
+  rw [predMap_eq]
+  suffices ∀ (L : List (String × DetBlock String CmdT P)) (m : Std.HashMap String (List String)),
+      p ∈ (L.foldl (fun m lb => lb.2.transfer.targets.foldl
+        (fun m s => m.insert s (lb.1 :: m.getD s [])) m) m).getD v [] ↔
+        p ∈ m.getD v [] ∨ ∃ blk, (p, blk) ∈ L ∧ v ∈ blk.transfer.targets by
+    rw [this, first_getD _ _ (fun _ => by simp) v]
+    simp
+  intro L
+  induction L with
+  | nil => intro m; simp
+  | cons lb L ih =>
+    intro m
+    simp only [List.foldl_cons]
+    rw [ih, targets_mem]
+    constructor
+    · rintro ((h | ⟨rfl, h⟩) | ⟨blk, hb, hv⟩)
+      · exact .inl h
+      · exact .inr ⟨lb.2, List.mem_cons_self, h⟩
+      · exact .inr ⟨blk, List.mem_cons_of_mem _ hb, hv⟩
+    · rintro (h | ⟨blk, hb, hv⟩)
+      · exact .inl (.inl h)
+      · rcases List.mem_cons.mp hb with e | hb
+        · subst e; exact .inl (.inr ⟨rfl, hv⟩)
+        · exact .inr ⟨blk, hb, hv⟩
+
+/-- With unique labels, `succMap` gives each block's targets. -/
+theorem succMap_getD_of_mem (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.labels.Nodup)
+    {l : String} {blk : DetBlock String CmdT P} (h : (l, blk) ∈ cfg.blocks) :
+    cfg.succMap.getD l [] = blk.transfer.targets := by
+  unfold labels at hnd
+  rw [succMap_getD hnd, List.lookup_of_mem_nodup _ hnd _ _ h]
+  rfl
+
+/-- The keys of `succMap` are the labels. -/
+theorem succMap_contains_iff (cfg : CFG String (DetBlock String CmdT P)) (l : String) :
+    cfg.succMap.contains l = true ↔ l ∈ cfg.labels := by
+  rw [succMap_contains, List.lookup_isSome_iff]
+  unfold labels
+  constructor
+  · rintro ⟨p, hp, e⟩; exact List.mem_map.mpr ⟨p, hp, (beq_iff_eq.mp e).symm⟩
+  · intro h; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h; exact ⟨p, hp, beq_self_eq_true _⟩
+
+/-- With unique labels, `predMap` is the reverse of `succMap`. -/
+theorem predMap_iff (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.labels.Nodup)
+    (p v : String) : p ∈ cfg.predMap.getD v [] ↔ Edge cfg.succMap p v := by
+  rw [mem_predMap]
+  unfold Edge
+  constructor
+  · rintro ⟨blk, hb, hv⟩
+    rw [succMap_getD_of_mem cfg hnd hb]; exact hv
+  · intro hv
+    have hp : p ∈ cfg.labels := (succMap_contains_iff cfg p).mp (contains_of_edge hv)
+    unfold labels at hp
+    obtain ⟨⟨l, blk⟩, hb, rfl⟩ := List.mem_map.mp hp
+    rw [succMap_getD_of_mem cfg hnd hb] at hv
+    exact ⟨blk, hb, hv⟩
+
+end maps
 
 end -- public section
 

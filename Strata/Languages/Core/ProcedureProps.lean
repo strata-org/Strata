@@ -675,6 +675,84 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       Imperative.Procedure.mk.injEq, and_true]
     exact ⟨rfl, rfl⟩
 
+/-- **An instance of a procedure with another structured body.** When `proc`, with structured
+    body `ss`, has the instance `inst` at `tys`, a body `ss'` declaring variables only at
+    monotypes when `ss` does gives `proc` with body `ss'` the instance `inst` with body `ss'`
+    mapped as `ss` is in `inst`: by the substitution `S` of the type arguments for the type
+    parameters, which is empty when `proc` has none. -/
+theorem Procedure.instantiateTypes_withBody {proc inst : Procedure} {tys : List Expression.Ty}
+    {ss ss' : Statements} {opq : Bool} (h : proc.instantiateTypes tys = some inst)
+    (hb : proc.body = .structured ss opq)
+    (hmono : (Imperative.Block.initTypes ss).all LTy.isMonoType = Bool.true →
+      (Imperative.Block.initTypes ss').all LTy.isMonoType = Bool.true) :
+    ∃ S : Lambda.Subst,
+      inst.body = .structured (mapStmtsTys (Lambda.LMonoTy.subst S) ss) opq ∧
+      Procedure.instantiateTypes { proc with body := .structured ss' opq } tys =
+        some { inst with body := .structured (mapStmtsTys (Lambda.LMonoTy.subst S) ss') opq } := by
+  unfold Procedure.instantiateTypes at h ⊢
+  simp only at ⊢
+  split at h
+  · rename_i hempty
+    rw [ite_eq_left hempty]
+    split at h
+    · rename_i htys
+      cases h
+      refine ⟨Lambda.Subst.empty, ?_, ?_⟩
+      · rw [Statements.mapStmtsTys_subst_empty, hb]
+      · rw [ite_eq_left htys, Statements.mapStmtsTys_subst_empty]
+    · cases h
+  · rename_i hne
+    rw [ite_eq_right hne]
+    split at h
+    · cases h
+    · rename_i hlen
+      rw [ite_eq_right hlen]
+      split at h
+      · cases h
+      · rename_i hm0
+        have hm1 : Procedure.initTypesMono { proc with body := .structured ss' opq } =
+            Bool.true := by
+          simp only [Bool.not_eq_true', Bool.not_eq_false] at hm0
+          simp only [Procedure.initTypesMono, hb] at hm0 ⊢
+          exact hmono hm0
+        rw [ite_eq_right (by simp [hm1])]
+        obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+        refine ⟨Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms], ?_, ?_⟩
+        · simp only [Procedure.mapTys, hb]
+        · simp only [hms, Option.map_some, Procedure.mapTys]
+
+/-- An instance of a procedure is the procedure with its types mapped by the substitution of
+    monotypes for its type parameters, and no type parameters. -/
+theorem Procedure.instantiateTypes_eq_mapTys {proc inst : Procedure} {tys : List Expression.Ty}
+    (h : proc.instantiateTypes tys = some inst) :
+    ∃ ms, tys.mapM Lambda.LTy.toMonoType? = some ms ∧
+      inst = proc.mapTys (Lambda.LMonoTy.subst
+        (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) [] := by
+  unfold Procedure.instantiateTypes at h
+  split at h
+  · rename_i hempty
+    split at h
+    · rename_i htys
+      cases h
+      have hnil : proc.header.typeArgs = [] := List.isEmpty_iff.1 hempty
+      have htysnil : tys = [] := List.isEmpty_iff.1 htys
+      subst htysnil
+      have hid : Lambda.LMonoTy.subst
+          (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ([] : List Lambda.LMonoTy)]) =
+          id := by
+        funext m
+        refine Lambda.LMonoTy.subst_of_hasEmptyScopes ?_ m
+        simp [hnil, Lambda.Subst.hasEmptyScopes, Strata.Util.HMaps.ofScopes]
+      refine ⟨[], rfl, ?_⟩
+      rw [hid, Procedure.mapTys_id, ← hnil]
+    · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  obtain ⟨ms, hms, rfl⟩ := Option.map_eq_some_iff.1 h
+  exact ⟨ms, hms, rfl⟩
+
 /-- A procedure whose body declares variables only at monotypes, instantiated at its own type
     parameters read as type variables, is the procedure without type parameters. -/
 theorem Procedure.instantiateTypes_own_typeArgs (proc : Procedure)
@@ -839,6 +917,32 @@ theorem Procedure.bodyCollect_noExprs_eq_cmds {β : Type} (ft : LMonoTy → List
     funext x
     exact hblk x
   | .abstract => rfl
+
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a procedure body. -/
+theorem Procedure.bodyCollect_flatMap {β γ : Type} (fe : Expression.Expr → List β)
+    (ft : LMonoTy → List β) (h : β → List γ) (body : Procedure.Body) :
+    bodyCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) body =
+      (bodyCollect fe ft body).flatMap h := by
+  match body with
+  | .structured ss _ => simp only [bodyCollect, stmtsCollect_flatMap]
+  | .cfg c _ =>
+    simp only [bodyCollect, List.flatMap_assoc, List.flatMap_append]
+    congr 1; funext x
+    have hc : (cmdCollect (fun e => (fe e).flatMap h) fun t => (ft t).flatMap h) =
+        fun c => (cmdCollect fe ft c).flatMap h := funext (cmdCollect_flatMap fe ft h)
+    rw [hc]
+    cases x.2.transfer <;> simp only [List.flatMap_nil]
+  | .abstract => rfl
+
+/-- Collecting with collectors followed by `h` collects what the collectors collect, followed
+    by `h`, from a procedure. -/
+theorem Procedure.procCollect_flatMap {β γ : Type} (fe : Expression.Expr → List β)
+    (ft : LMonoTy → List β) (h : β → List γ) (proc : Procedure) :
+    procCollect (fun e => (fe e).flatMap h) (fun t => (ft t).flatMap h) proc =
+      (procCollect fe ft proc).flatMap h := by
+  simp only [procCollect, Procedure.bodyCollect_flatMap, List.flatMap_append,
+    List.flatMap_assoc]
 
 /-- A list of types that are all monotypes converts to monotypes. -/
 private theorem mapM_toMonoType_of_mono :
@@ -1029,6 +1133,23 @@ theorem Procedure.instantiateTypes_with_abstract {proc q : Procedure} {tys : Lis
         simp only [Bool.not_true, Bool.false_eq_true, ite_false, hms, Option.map_some]
         rfl
       · simp [h3] at h
+
+/-- A procedure without calls has a call-free structured body. -/
+theorem Procedure.noCalls_structured {proc : Procedure}
+    (h : proc.body.allStatements Statements.noCalls = true) :
+    ∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true := by
+  intro ss o hb
+  simpa [Imperative.Body.allStatements, Imperative.Body.statements, hb] using h
+
+/-- A procedure without calls has a CFG whose commands are all base commands. -/
+theorem Procedure.noCalls_cfg {proc : Procedure}
+    (h : proc.body.allStatements Statements.noCalls = true) :
+    ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c' := by
+  intro g o hb lb hlb c hc
+  have hall : Statements.noCalls (g.blocks.flatMap fun (_, blk) => blk.cmds.map .cmd) = true := by
+    simpa [Imperative.Body.allStatements, Imperative.Body.statements, hb] using h
+  exact exists_baseCmd_of_noCalls (noCalls_of_mem hall (List.mem_flatMap.mpr
+    ⟨lb, hlb, List.mem_map.mpr ⟨c, hc, rfl⟩⟩))
 
 section CallEntry
 

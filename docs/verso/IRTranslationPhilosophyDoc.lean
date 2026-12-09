@@ -566,7 +566,7 @@ not the reverse. The general guidance — both lowering and
 raising live at the source-facing end — applies here.
 
 *Core → SMT-LIB (encoding).* Should live with the SMT analysis
-(today `Strata/DL/SMT/`, possibly a future `Strata/Backends/SMT/`
+(today `Strata/Languages/SMT/`, possibly a future `Strata/Backends/SMT/`
 or `StrataAnalyses`), not in
 `Strata/Languages/Core/SMTEncoder.lean`.
 
@@ -626,7 +626,7 @@ Core stays inert. The deviations from this rule today are:
 
 The SMT encoder currently lives under `Strata/Languages/Core/`.
 Strictly under this philosophy, an SMT encoder reading Core
-would live with the SMT analysis (in `Strata/DL/SMT/` or a
+would live with the SMT analysis (in `Strata/Languages/SMT/` or a
 successor), and Core would not import anything SMT-specific.
 
 The current placement is a pragmatic choice — VC generation and

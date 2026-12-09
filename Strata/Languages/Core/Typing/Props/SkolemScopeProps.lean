@@ -371,18 +371,14 @@ private theorem knownInstance_deskolemizeTy {Csk Crig : Expression.TyContext} {�
   exact (ResolvedTyWF_deskolemizeTy hknown (fun _ hv => hv) (fun _ _ => rfl)
     (ResolvedTyWF.of_knownInstance h)).knownInstance
 
-/-- If an expression's binder annotations are registered in `Csk`, after deskolemization they are
-    registered in any `Crig` that registers every non-rigid name `Csk` does. -/
-theorem binderAnnotations_known_deskolemize {Csk Crig : Expression.TyContext} {σ : RigidNames}
+/-- If an expression's binder and operator annotations are registered in `Csk`, after
+    deskolemization they are registered in any `Crig` that registers every non-rigid name `Csk`
+    does. -/
+theorem annotsKnown_deskolemize {Csk Crig : Expression.TyContext} {σ : RigidNames}
     (hknown : KnownTypesTransfer σ Csk Crig)
-    (e : Expression.Expr)
-    (h : ∀ t ∈ LExpr.binderAnnotations e, t.knownInstance Csk.knownTypes = true) :
-    ∀ t ∈ LExpr.binderAnnotations (LExpr.replaceUserProvidedType e (deskolemizeTy σ)),
-      t.knownInstance Crig.knownTypes = true := by
-  intro t ht
-  rw [binderAnnotations_replaceUserProvidedType] at ht
-  obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
-  exact knownInstance_deskolemizeTy hknown (h t0 ht0)
+    (e : Expression.Expr) (h : TypeSpec.AnnotsKnown Csk e) :
+    TypeSpec.AnnotsKnown Crig (LExpr.replaceUserProvidedType e (deskolemizeTy σ)) :=
+  h.replaceUserProvidedType (fun _ ht => knownInstance_deskolemizeTy hknown ht)
 
 /-- No alias names a registered type after adding a renaming's constants, if none did before and
     deskolemization does not rewrite an alias name. -/

@@ -765,14 +765,18 @@ Composable building blocks for translating Core programs to GOTO.
 -/
 
 /-- Type-check a Core program using the standard context and factory.
-    Returns the type-checked program and the resulting type environment. -/
+    Returns the type-checked program, with its type ascriptions erased when `eraseAscriptions`,
+    and the resulting type environment. A program that is checked again keeps its ascriptions:
+    they may be what fixes an instance. -/
 public def typeCheckCore (program : Core.Program)
     (factory : @Lambda.Factory Core.CoreLParams := Core.Factory)
+    (eraseAscriptions : Bool := true)
     : Except String (Core.Program × Core.Expression.TyEnv) := do
   let Ctx := { Core.initTyContext with functions := factory }
   let Env := Lambda.TEnv.default
   match Core.Program.typeCheck Ctx Env program with
-  | .ok (tcPgm, Env') => return (tcPgm, Env')
+  | .ok (tcPgm, Env') =>
+    return (if eraseAscriptions then tcPgm.eraseAscriptions else tcPgm, Env')
   | .error e => throw s!"{e.format none}"
 
 /-- Translate a type-checked Core program to CProver GOTO JSON files.
@@ -1026,7 +1030,7 @@ public def inlineCoreToGotoFiles (program : Core.Program)
     match d with | .proc p _ => Core.CoreIdent.toPretty p.header.name == name | _ => false
   -- The body checks read the type instances of calls, which type checking fills in, so the
   -- program is type-checked again after they are added.
-  let (tcPgm0, _) ← match typeCheckCore program factory with
+  let (tcPgm0, _) ← match typeCheckCore program factory (eraseAscriptions := false) with
     | .ok r => pure r
     | .error msg => throw msg
   let program := match entryPoints.findSome? findEntry with

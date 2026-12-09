@@ -152,9 +152,10 @@ makes lifting neutral for `noPolymorphicFunctions`. -/
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  hasObligationForm, noProcedureContracts, noPolymorphicFunctions, noInits, treeForm, exitsCovered,
-  armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicLemmas,
+  noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles,
+  varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts { decls :=
@@ -164,9 +165,10 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noInits, treeForm, exitsCovered,
-  armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures,
+  noPolymorphicLemmas, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles,
+  varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts { decls :=
@@ -184,17 +186,17 @@ private def loadedProgram : Program :=
 
 /--
 info: noCFGBodies, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas,
-  noPrecondsFromFuncs, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions,
-  noInits, exitsCovered, noCFGCycles, varsNotFunctions
+  noPrecondsFromFuncs, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas,
+  noPolymorphicFunctions, noInits, exitsCovered, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts loadedProgram))
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noProcedureContracts,
-  noPolymorphicProcedures, noPolymorphicFunctions, noInits, exitsCovered, armsHaveObligations,
-  noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf [.loop .nondet none [] [] {}])))
@@ -204,9 +206,9 @@ block, or inside either branch of an `ite`. -/
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, exitsCovered,
-  armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas,
+  noPolymorphicFunctions, noInits, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf
@@ -214,9 +216,9 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, u
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, exitsCovered,
-  noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas,
+  noPolymorphicFunctions, noInits, exitsCovered, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf
@@ -224,9 +226,9 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, u
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, exitsCovered,
-  noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas,
+  noPolymorphicFunctions, noInits, exitsCovered, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf
@@ -234,18 +236,19 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, u
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits,
-  treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures,
+  noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations,
+  noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts { decls := [] }))
 
 /--
 info: noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits,
-  staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts,
-  noPolymorphicProcedures, noPolymorphicFunctions, noInits, exitsCovered, armsHaveObligations,
-  noCFGCycles, varsNotFunctions
+  staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -253,36 +256,37 @@ info: noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits,
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts,
-  noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm, exitsCovered,
-  armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf [Statement.set "x" trueExpr {}])))
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts,
-  noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm, exitsCovered,
-  armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf [Statement.havoc "x" {}])))
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
-  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
-  hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions,
-  treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs,
+  noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures,
+  noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations,
+  noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf [Statement.init "x" intTy .nondet {}])))
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, uniqueInits, loopBodyNoInits,
-  staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts,
-  noPolymorphicProcedures, noPolymorphicFunctions, noInits, exitsCovered, armsHaveObligations,
-  noCFGCycles, varsNotFunctions
+  staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards,
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -317,8 +321,8 @@ private def redexExpr : Expression.Expr :=
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (progOf [Statement.assume "a" redexExpr {}])))
@@ -326,8 +330,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts { decls := [.distinct "d" [redexExpr] default] }))
@@ -337,8 +341,8 @@ not only a top-level one. -/
 /--
 info: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -351,8 +355,8 @@ that sees a structured body's. -/
 /--
 info: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -361,8 +365,8 @@ info: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqu
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm, exitsCovered,
-  armsHaveObligations, noCFGCycles, varsNotFunctions
+  noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm,
+  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -374,8 +378,8 @@ private def assumeProg (e : Expression.Expr) : Program :=
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (assumeProg (.ite testLoc trueExpr redexExpr
@@ -384,8 +388,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -394,8 +398,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -405,8 +409,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -415,8 +419,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -425,8 +429,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (assumeProg (.abs testLoc "x" none redexExpr))))
@@ -434,8 +438,8 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm,
-  noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits, treeForm,
-  exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions,
+  noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames (ofProgramFacts (assumeProg (.eq testLoc trueExpr redexExpr))))
@@ -443,8 +447,9 @@ info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMe
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits,
   loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, noNondetGuards,
-  hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, noInits,
-  treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions
+  hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas,
+  noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles,
+  varsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
@@ -516,6 +521,7 @@ private def unprovedSummary (p : PipelinePhase) : String :=
 
 /--
 info: typeCheck: all
+eraseAscriptions: all
 assertNoCFGBodies: none
 callElim: all
 termCheck: typeAnnotated
@@ -795,31 +801,32 @@ info: V starts holding here   | holds, and is carried on   + required here, hold
 - required here, holds, and is dropped here   ' was holding, and is dropped here   : not holding, but would be carried
 (blank) not holding, and would not be carried
 WF: wellFormedCalls   CF: noCFGBodies   Ca: noCalls   Lo: noLoops
-LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInits   SS: staticSingleAssignment   BR: noBetaRedexes   La: noLambdas   PF: noPrecondsFromFuncs   PO: precondObligationsEmitted   NG: noNondetGuards   HO: hasObligationForm   PC: noProcedureContracts   PP: noPolymorphicProcedures   Po: noPolymorphicFunctions   TA: typeAnnotated   In: noInits   TF: treeForm   EC: exitsCovered   AH: armsHaveObligations   Cb: noCFGCycles   VN: varsNotFunctions
+LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInits   SS: staticSingleAssignment   BR: noBetaRedexes   La: noLambdas   PF: noPrecondsFromFuncs   PO: precondObligationsEmitted   NG: noNondetGuards   HO: hasObligationForm   PC: noProcedureContracts   PP: noPolymorphicProcedures   PL: noPolymorphicLemmas   Po: noPolymorphicFunctions   TA: typeAnnotated   In: noInits   TF: treeForm   EC: exitsCovered   AH: armsHaveObligations   Cb: noCFGCycles   VN: varsNotFunctions
 
-                              WF  Ca  LI  UI  SS  La  PO  HO  PP  TA  TF  AH  VN
-phase                           CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
- 1 typeCheck                  V : : : : :     : :   :   :   : : : V :   V   :
- 2 assertNoCFGBodies          | V : : : : : : : : : : : : : : : : | : : | : : :
- 3 callElim                   + | V : : :           :   :   : : : +     |   :
- 4 termCheck                  ' | | : : :     :     :   :   :     + :   |   :
- 5 precondElim                  | | : : :     :     V V :   :   : + :   |   :
- 6 seqTotalize                : | | : : : : : : : : + + : : : : : | : : | : :
- 7 insertLoopInvariantAsserts   | | : V V     : :   | ' :   : : : +     |   :
- 8 loopElim                     | | V + +       :   |   :   : : : +     |   :
- 9 genOpaqueTypeParams          | + | | |     : :   |   :   : V : + :   |   :
-10 monomorphizeFunctions        | | | | |     : :   |   :   : + V + :   |   :
-11 simplify                     | + | | |     :     +   : : : | | + : : |   :
-12 nondetElim                   | + | | |       :   |   V   : | | +     |   :
-13 declObligations              | | | | |           |   |     | | +     |   :
-14 wp                           + + + | |           |   -   V | | +   V + V
-15 ssa                          + | | | |     V     |     V + | | +   - | +
-16 wpLoop                     : + + + | |     +     +   : + | | | + : : | |
-17 betaReduce                   | | | | |     | V   |   : | | | | + : : | | :
-18 contextualRewrite          : | + | | | : : | |   +   : | | | | + : : | | :
-19 lambdaLift                   + | | | |     | + V |   : | | + + + : : | |
-20 separateVarNames           : | | | | | : : | | | |   : | | | | | : : | | : V
-   the backend                  + + +         + + + +     + + + + +
+                              WF  Ca  LI  UI  SS  La  PO  HO  PP  Po  In  EC  Cb
+phase                           CF  Lo  LM  LB  BR  PF  NG  PC  PL  TA  TF  AH  VN
+ 1 typeCheck                  V : : : : :     : :   :   :   : : : : V :   V   :
+ 2 eraseAscriptions           | : : : : : : : : : : : : : : : : : : | : : | : : :
+ 3 assertNoCFGBodies          | V : : : : : : : : : : : : : : : : : | : : | : : :
+ 4 callElim                   + | V : : :           :   :   : : : : +     |   :
+ 5 termCheck                  ' | | : : :     :     :   :   :       + :   |   :
+ 6 precondElim                  | | : : :     :     V V :   :     : + :   |   :
+ 7 seqTotalize                : | | : : : : : : : : + + : : : : : : | : : | : :
+ 8 insertLoopInvariantAsserts   | | : V V     : :   | ' :   : : : : +     |   :
+ 9 loopElim                     | | V + +       :   |   :   : : : : +     |   :
+10 genOpaqueTypeParams          | + | | |     : :   |   :   : V V : + :   |   :
+11 monomorphizeFunctions        | | | | |     : :   |   :   : + + V + :   |   :
+12 simplify                     | + | | |     :     +   : : : | | | + : : |   :
+13 nondetElim                   | + | | |       :   |   V   : | | | +     |   :
+14 declObligations              | | | | |           +   |     | | | +     |   :
+15 wp                           + + + | |           |   -   V | | | +   V + V
+16 ssa                          + | | | |     V     |     V + | | | +   - | +
+17 wpLoop                     : + + + | |     +     +   : + | | | | + : : | |
+18 betaReduce                   | | | | |     | V   |   : | | | | | + : : | | :
+19 contextualRewrite          : | + | | | : : | |   +   : | | | | | + : : | | :
+20 lambdaLift                   + | | | |     | + V |   : | | + | + + : : | |
+21 separateVarNames           : | | | | | : : | | | |   : | | | | | | : : | | : V
+   the backend                  + + +         + + + +     + + +   + +
 
 established and preserved, name it once: none
 required and established, that is a preserve: none
@@ -840,10 +847,10 @@ rather than stopping at it, which is what shows both cells at once. -/
 info: # required here, and does not hold   V starts holding here   ' was holding, and is dropped here
 (blank) not holding, and would not be carried
 WF: wellFormedCalls   CF: noCFGBodies   Ca: noCalls   Lo: noLoops
-LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInits   SS: staticSingleAssignment   BR: noBetaRedexes   La: noLambdas   PF: noPrecondsFromFuncs   PO: precondObligationsEmitted   NG: noNondetGuards   HO: hasObligationForm   PC: noProcedureContracts   PP: noPolymorphicProcedures   Po: noPolymorphicFunctions   TA: typeAnnotated   In: noInits   TF: treeForm   EC: exitsCovered   AH: armsHaveObligations   Cb: noCFGCycles   VN: varsNotFunctions
+LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInits   SS: staticSingleAssignment   BR: noBetaRedexes   La: noLambdas   PF: noPrecondsFromFuncs   PO: precondObligationsEmitted   NG: noNondetGuards   HO: hasObligationForm   PC: noProcedureContracts   PP: noPolymorphicProcedures   PL: noPolymorphicLemmas   Po: noPolymorphicFunctions   TA: typeAnnotated   In: noInits   TF: treeForm   EC: exitsCovered   AH: armsHaveObligations   Cb: noCFGCycles   VN: varsNotFunctions
 
-                   WF  Ca  LI  UI  SS  La  PO  HO  PP  TA  TF  AH  VN
-phase                CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
+                   WF  Ca  LI  UI  SS  La  PO  HO  PP  Po  In  EC  Cb
+phase                CF  Lo  LM  LB  BR  PF  NG  PC  PL  TA  TF  AH  VN
  1 testEstablisher   V
  2 testNoop          '
  3 testRequirer      #
@@ -869,6 +876,7 @@ preserves all: {(ProgramFact.assertPhase .noCFGBodies).preserves.facts == Progra
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -888,7 +896,7 @@ phases:
   contextualRewrite
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
 -/
 #guard_msgs in
 #eval report coreValidatedPipeline
@@ -897,6 +905,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   filterProcedures
   assertNoCFGBodies
   callElim
@@ -918,7 +927,7 @@ phases:
   contextualRewrite
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions
 -/
 #guard_msgs in
 #eval report (coreValidatedPipeline
@@ -932,6 +941,7 @@ because the type check and the assertion have established the facts it requires.
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   inlineProcedures
   callElim
@@ -949,7 +959,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
 -/
 #guard_msgs in
 #eval report (do
@@ -971,7 +981,7 @@ somewhere the caller did not ask for. -/
 spliced phases end the list. -/
 
 /--
-info: [typeCheck, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symbolicEval, betaReduce, commonSubexprElim, inlineProcedures, lambdaLift, separateVarNames]
+info: [typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symbolicEval, betaReduce, commonSubexprElim, inlineProcedures, lambdaLift, separateVarNames]
 -/
 #guard_msgs in
 #eval IO.println (match Strata.Core.splicePhasesAfter "commonSubexprElim"
@@ -1002,6 +1012,7 @@ private def withInliningAndUnrolling : List PipelinePhase :=
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1019,7 +1030,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
 -/
 #guard_msgs in
 #eval check withInlining
@@ -1028,6 +1039,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1046,7 +1058,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, varsNotFunctions
 -/
 #guard_msgs in
 #eval check withUnrolling
@@ -1063,6 +1075,7 @@ private def withDeadDefElim : List PipelinePhase :=
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1080,7 +1093,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
 -/
 #guard_msgs in
 #eval check withDeadDefElim
@@ -1092,9 +1105,9 @@ the functions it calls. -/
 
 /--
 info: rejected: phase #1 `deadDefElim` requires:
-  • `noCalls`: no preceding phase guarantees it — phase #4 `callElim` later in this pipeline establishes it, so it may be ordered too late
-  • `noLoops`: no preceding phase guarantees it — phase #9 `loopElim` later in this pipeline establishes it, so it may be ordered too late
-  • `noPrecondsFromFuncs`: no preceding phase guarantees it — phase #6 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noCalls`: no preceding phase guarantees it — phase #5 `callElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noLoops`: no preceding phase guarantees it — phase #10 `loopElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noPrecondsFromFuncs`: no preceding phase guarantees it — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
   • `typeAnnotated`: no preceding phase guarantees it — phase #2 `typeCheck` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
@@ -1113,9 +1126,9 @@ info: rejected: phase #1 `filterProcedures` requires `typeAnnotated` but no prec
 /-! After `callElim`, `noCalls` holds, but `noLoops` and `noPrecondsFromFuncs` do not yet. -/
 
 /--
-info: rejected: phase #4 `deadDefElim` requires:
-  • `noLoops`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #9 `loopElim` later in this pipeline establishes it, so it may be ordered too late
-  • `noPrecondsFromFuncs`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #6 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #5 `deadDefElim` requires:
+  • `noLoops`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #10 `loopElim` later in this pipeline establishes it, so it may be ordered too late
+  • `noPrecondsFromFuncs`: preceding phases only guarantee `wellFormedCalls, noCFGBodies, noCalls, typeAnnotated, exitsCovered` — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (do
@@ -1129,6 +1142,7 @@ info: rejected: phase #4 `deadDefElim` requires:
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1146,7 +1160,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
 -/
 #guard_msgs in
 #eval report (do
@@ -1160,7 +1174,7 @@ rejected: run in that order, the rewrite would leave `precondElim` no checked op
 a bounds obligation for. -/
 
 /--
-info: rejected: phase #6 `seqTotalize` requires `precondObligationsEmitted` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, typeAnnotated, exitsCovered` — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #7 `seqTotalize` requires `precondObligationsEmitted` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, typeAnnotated, exitsCovered` — phase #8 `precondElim` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (do
@@ -1175,6 +1189,7 @@ info: rejected: phase #6 `seqTotalize` requires `precondObligationsEmitted` but 
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1192,7 +1207,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
 -/
 #guard_msgs in
 #eval report (do
@@ -1204,6 +1219,7 @@ exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSin
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1223,7 +1239,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, varsNotFunctions
 -/
 #guard_msgs in
 #eval check withInliningAndUnrolling
@@ -1246,7 +1262,7 @@ supplies `staticSingleAssignment`: only symbolic evaluation establishes
 `hasObligationForm`. -/
 
 /--
-info: rejected: phase #15 `unrollBoundedQuantifiers` requires `hasObligationForm` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered` — phase #16 `symbolicEval` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #16 `unrollBoundedQuantifiers` requires `hasObligationForm` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered` — phase #17 `symbolicEval` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (match Strata.Core.resolvePhases
@@ -1264,7 +1280,7 @@ info: rejected: phase #15 `unrollBoundedQuantifiers` requires `hasObligationForm
 #guard requiredThenDropped functionInliningPipelinePhase == []
 
 /--
-info: rejected: phase #2 `functionInlining` requires `noPrecondsFromFuncs` but preceding phases only guarantee `wellFormedCalls, typeAnnotated, exitsCovered` — phase #6 `precondElim` later in this pipeline establishes it, so it may be ordered too late
+info: rejected: phase #2 `functionInlining` requires `noPrecondsFromFuncs` but preceding phases only guarantee `wellFormedCalls, typeAnnotated, exitsCovered` — phase #7 `precondElim` later in this pipeline establishes it, so it may be ordered too late
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
@@ -1386,7 +1402,13 @@ knows the flags it offers, so this package adds only what the caller passes. -/
 does not, so `typeCheck` stays its only source. -/
 
 /--
-info: assertWellFormedCalls, assertNoCFGBodies, assertNoCalls, assertNoLoops, assertNoLoopInvariants, assertNoLoopMeasures, assertUniqueInits, assertLoopBodyNoInits, assertStaticSingleAssignment, assertNoBetaRedexes, assertNoLambdas, assertNoPrecondsFromFuncs, assertNoNondetGuards, assertHasObligationForm, assertNoProcedureContracts, assertNoPolymorphicProcedures, assertNoPolymorphicFunctions, assertNoInits, assertTreeForm, assertExitsCovered, assertArmsHaveObligations, assertNoCFGCycles, assertVarsNotFunctions
+info: assertWellFormedCalls, assertNoCFGBodies, assertNoCalls, assertNoLoops,
+  assertNoLoopInvariants, assertNoLoopMeasures, assertUniqueInits, assertLoopBodyNoInits,
+  assertStaticSingleAssignment, assertNoBetaRedexes, assertNoLambdas, assertNoPrecondsFromFuncs,
+  assertNoNondetGuards, assertHasObligationForm, assertNoProcedureContracts,
+  assertNoPolymorphicProcedures, assertNoPolymorphicLemmas, assertNoPolymorphicFunctions,
+  assertNoInits, assertTreeForm, assertExitsCovered, assertArmsHaveObligations, assertNoCFGCycles,
+  assertVarsNotFunctions
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (", ".intercalate (ProgramFact.all.filterMap fun f =>
@@ -1480,6 +1502,7 @@ back end needs. -/
 info: accepted
 phases:
   typeCheck
+  eraseAscriptions
   assertNoCFGBodies
   callElim
   termCheck
@@ -1494,7 +1517,7 @@ phases:
   commonSubexprElim
   lambdaLift
   separateVarNames
-exit: noCFGBodies, noCalls, noLoops, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
+exit: noCFGBodies, noCalls, noLoops, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, varsNotFunctions
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipelineFrom factSet![.noLoops]
@@ -1505,7 +1528,7 @@ exit: noCFGBodies, noCalls, noLoops, staticSingleAssignment, noBetaRedexes, noLa
 phase that needed it. -/
 
 /--
-info: rejected: phase #11 `symbolicEval` requires `noLoops` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered`
+info: rejected: phase #12 `symbolicEval` requires `noLoops` but preceding phases only guarantee `noCFGBodies, noCalls, noPrecondsFromFuncs, noNondetGuards, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered`
 -/
 #guard_msgs in
 #eval report (Strata.Core.validatePipeline
@@ -1518,7 +1541,7 @@ the phases that exist but are not in it. -/
 /--
 info: To run the phases in the default order:
 
-  --phases typeCheck,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
+  --phases typeCheck,eraseAscriptions,assertNoCFGBodies,callElim,termCheck,precondElim,seqTotalize,insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,simplify,nondetElim,declObligations,wp,ssa,wpLoop,betaReduce,contextualRewrite,lambdaLift,separateVarNames
 
 You can change this order. Give it back to --phases with no input file and
 Strata reports whether it composes without verifying anything.
@@ -1540,13 +1563,13 @@ assembling a phase list has to compare. -/
 info: # required here, and does not hold   V starts holding here   | holds, and is carried on
 + required here, holds, and is carried on   : not holding, but would be carried   (blank) not holding, and would not be carried
 WF: wellFormedCalls   CF: noCFGBodies   Ca: noCalls   Lo: noLoops
-LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInits   SS: staticSingleAssignment   BR: noBetaRedexes   La: noLambdas   PF: noPrecondsFromFuncs   PO: precondObligationsEmitted   NG: noNondetGuards   HO: hasObligationForm   PC: noProcedureContracts   PP: noPolymorphicProcedures   Po: noPolymorphicFunctions   TA: typeAnnotated   In: noInits   TF: treeForm   EC: exitsCovered   AH: armsHaveObligations   Cb: noCFGCycles   VN: varsNotFunctions
+LI: noLoopInvariants   LM: noLoopMeasures   UI: uniqueInits   LB: loopBodyNoInits   SS: staticSingleAssignment   BR: noBetaRedexes   La: noLambdas   PF: noPrecondsFromFuncs   PO: precondObligationsEmitted   NG: noNondetGuards   HO: hasObligationForm   PC: noProcedureContracts   PP: noPolymorphicProcedures   PL: noPolymorphicLemmas   Po: noPolymorphicFunctions   TA: typeAnnotated   In: noInits   TF: treeForm   EC: exitsCovered   AH: armsHaveObligations   Cb: noCFGCycles   VN: varsNotFunctions
 
-                             WF  Ca  LI  UI  SS  La  PO  HO  PP  TA  TF  AH  VN
-phase                          CF  Lo  LM  LB  BR  PF  NG  PC  Po  In  EC  Cb
- 1 callElim                  # : V : : :           :   :   : : : #     :   :
- 2 betaReduce                  : | : : :     : V   :   : : : : : # : : : : :
-   the verification back end   # + #         # + # #     # # # # #
+                             WF  Ca  LI  UI  SS  La  PO  HO  PP  Po  In  EC  Cb
+phase                          CF  Lo  LM  LB  BR  PF  NG  PC  PL  TA  TF  AH  VN
+ 1 callElim                  # : V : : :           :   :   : : : : #     :   :
+ 2 betaReduce                  : | : : :     : V   :   : : : : : : # : : : : :
+   the verification back end   # + #         # + # #     # # #   # #
 -/
 #guard_msgs in
 #eval IO.println (Strata.Core.displayPhaseContractsText

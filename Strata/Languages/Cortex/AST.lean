@@ -36,6 +36,8 @@ structure CompositeDecl where
   run `target` on an object of the composite, or of a subtype without a nearer entry for the call
   (`UnorderedProgram.dispatchTargets`). -/
   selects : List (ProcName × ProcName) := []
+  /-- Facts a frontend records about the type, which Cortex keeps but does not interpret. -/
+  md : MD := .empty
 
 /-- The type `Array elem` of the arrays whose elements have type `elem`. It is built in: a
 program uses it for any element type, an array type included, without declaring it. The
@@ -55,6 +57,12 @@ structure ConstrainedDecl where
   constraint : Expr
   free : Bool := false
   witness : Option Expr := none
+  /-- The reference type, a composite or an array type, that the type stands for as the element
+  type of an array type. The elements of an `Array name` are values of `base` that hold a
+  reference to an object of type `component` or to none, such as the values of a datatype with
+  a constructor for no reference. Subtyping between array types (`isSubtypeTy`) and the store
+  check (`instanceOfComponent`) take `component` for the element type. -/
+  component : Option Lambda.LMonoTy := none
 
 structure FieldRef where
   owner : TypeName
@@ -90,13 +98,21 @@ inductive IRCmd where
   | arrayLength (lhs : Core.Expression.Ident) (arr : Expr) (md : MD)
   /-- Sets `lhs` to whether the type of the object that `obj` refers to is a subtype of the
   element type of the array that `arr` refers to. The element type is that of the array's own
-  type, whatever the type of the variable that holds the array. An array whose element type
-  is not a reference type is a stuck state. -/
+  type, whatever the type of the variable that holds the array, and its `component` when it
+  is a constrained type that has one (`UnorderedProgram.componentOf`). An array whose element
+  type is not a reference type and has no component is a stuck state. -/
   | instanceOfComponent (lhs : Core.Expression.Ident) (obj : Expr) (arr : Expr) (md : MD)
   | call (lhs : List Core.Expression.Ident) (proc : ProcName) (args : List Expr) (md : MD)
   | virtualCall (lhs : List Core.Expression.Ident) (owner : TypeName) (method : String) (args : List Expr)
       (md : MD)
   | throw (exn : Expr) (md : MD)
+  /-- An unspecified value of type `ty`, the same in a run for the same `tag` and key values: a value the
+  language leaves to the implementation, such as a hash. Each key comes with its type, and may itself be
+  an unspecified value; `UnorderedProgram.checkOpaque` gives the types a tag may have. The interpreter
+  decides only `==` and `!=` between two values of one tag whose keys are equal (`Interp.opaqueValue`); on the
+  routes to Core it is an uninterpreted function of the keys, one per tag. -/
+  | opaque (lhs : Core.Expression.Ident) (ty : Core.Expression.Ty) (tag : String)
+      (keys : List (Expr × Core.Expression.Ty)) (md : MD)
 
 structure Handler where
   covered : List Label
@@ -170,7 +186,8 @@ structure Procedure where
 structure UnorderedProgram where
   composites : List CompositeDecl
   /-- Whether `Array S` is a subtype of `Array T` for a reference type `S` that is a subtype
-  of another one `T`. -/
+  of another one `T`, and for element types `S` and `T` whose components are so related
+  (`isSubtypeTy`). -/
   covariantArrays : Bool := false
   /-- The composites that every array type is a subtype of. -/
   arrayParents : List TypeName := []
@@ -215,16 +232,50 @@ where
     | _, [] => false
     | fuel + 1, frontier => frontier.contains sup || go fuel (frontier.flatMap p.parents).eraseDups
 
+/-- The base type and the `component` of the constrained type that `t` names, when it has a
+component. -/
+@[expose] def UnorderedProgram.component? (p : UnorderedProgram) :
+    Lambda.LMonoTy → Option (Core.Expression.Ty × Lambda.LMonoTy)
+  | .tcons n [] => (p.constrained.find? (·.name == n)).bind fun c => c.component.map (c.base, ·)
+  | _ => none
+
+/-- The reference type that the element type `t` stands for: the `component` of the constrained
+type that `t` names, and `t` itself when it names none with a component. -/
+@[expose] def UnorderedProgram.componentOf (p : UnorderedProgram) (t : Lambda.LMonoTy) : Lambda.LMonoTy :=
+  ((p.component? t).map (·.2)).getD t
+
+/-- The number of array types around the innermost element type of `t`. -/
+@[expose] def arrayDepth : Lambda.LMonoTy → Nat
+  | .tcons "Array" [elem] => arrayDepth elem + 1
+  | _ => 0
+
 /-- Whether an object of type `sub` is one of type `sup`. A composite is a subtype of the
 composites it extends, and every array type of `arrayParents` and of what they extend. An
 array type is a subtype of itself and, with `covariantArrays`, `Array S` is one of `Array T`
 when `S` is one of `T`. Only reference types have a subtype other than themselves, so an array
-of any other element type is a subtype of no other array type. -/
-@[expose] def UnorderedProgram.isSubtypeTy (p : UnorderedProgram) : Lambda.LMonoTy → Lambda.LMonoTy → Bool
-  | .tcons "Array" [s], .tcons "Array" [t] => s == t || (p.covariantArrays && p.isSubtypeTy s t)
-  | .tcons "Array" [_], .tcons c [] => p.arrayParents.any (p.isSubtype · c)
-  | .tcons s [], .tcons t [] => p.isSubtype s t
-  | _, _ => false
+of any other element type is a subtype of no other array type.
+
+Element types with a `component` are compared by their components: `Array S` is an `Array T`
+when both are constrained types over one base type and the component of `S` is a subtype of
+the component of `T`. An element type with a component and one without are unrelated, since
+their elements are different values.
+
+Each step into an element type takes off one array type of `sub` or of a component, so the
+fuel is the number of array types in them. It runs out only when a component refers back to
+its own type, and then the answer is `false`. -/
+@[expose] def UnorderedProgram.isSubtypeTy (p : UnorderedProgram) (sub sup : Lambda.LMonoTy) : Bool :=
+  go (arrayDepth sub + ((p.constrained.filterMap (·.component)).map arrayDepth).sum) sub sup
+where
+  go : Nat → Lambda.LMonoTy → Lambda.LMonoTy → Bool
+    | fuel + 1, .tcons "Array" [s], .tcons "Array" [t] =>
+      s == t || (p.covariantArrays &&
+        match p.component? s, p.component? t with
+        | some (bs, cs), some (bt, ct) => bs == bt && go fuel cs ct
+        | none, none => go fuel s t
+        | _, _ => false)
+    | _, .tcons "Array" [_], .tcons c [] => p.arrayParents.any (p.isSubtype · c)
+    | _, .tcons s [], .tcons t [] => p.isSubtype s t
+    | _, _, _ => false
 
 @[expose] def implName (c : TypeName) (method : String) : ProcName := s!"{c}${method}"
 
@@ -283,6 +334,7 @@ whose composite `dyn` is one of, else `owner`'s. -/
   | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
+  | .opaque _ _ _ _ md => md
 
 @[expose] def Body.hasVirtualCall (b : Body) : Bool :=
   b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall
@@ -316,6 +368,41 @@ whose composite `dyn` is one of, else `owner`'s. -/
   p.procedures.forM fun proc => match proc.body with
     | some b => b.checkHandlers p
     | none => pure ()
+
+/-- Each tag of the `opaque` commands of `ps`, with the key types and the value type of its first command. -/
+@[expose] def opaqueSigs (ps : List Procedure) : List (String × List Core.Expression.Ty × Core.Expression.Ty) :=
+  let uses := ps.flatMap fun p => ((p.body.map (·.cfg.blocks)).getD []).flatMap fun (_, blk) =>
+    blk.cmds.filterMap fun | .opaque _ ty tag keys _ => some (tag, keys.map (·.2), ty) | _ => none
+  uses.foldl (fun sigs s => if (sigs.lookup s.1).isSome then sigs else sigs ++ [s]) []
+
+/-- Whether `ty` may be the value type of an `opaque` command. The interpreter's unspecified value is a constructor's
+application (`Interp.opaqueValue`): Core decides it differs from another constructor's, such as a reference, and no
+branch or check takes it as a Boolean. -/
+@[expose] def opaqueValueTy (ty : Lambda.LTy) : Bool :=
+  ty matches .forAll [] .int | .forAll [] .real | .forAll [] .string | .forAll [] .cpString | .forAll [] .u16String
+    | .forAll [] .u8String | .forAll [] .u32String | .forAll [] (.bitvec _)
+
+/-- The `opaque` commands of a tag have the same key and value types, and the value type is the type of the variable
+the command sets, one that `opaqueValueTy` admits. A variable of a constrained type would need its constraint checked,
+which no pass does after an `opaque` command. -/
+@[expose] def UnorderedProgram.checkOpaque (p : UnorderedProgram) : Except String Unit := do
+  let sigs := opaqueSigs p.procedures
+  for proc in p.procedures do
+    let blocks := (proc.body.map (·.cfg.blocks)).getD []
+    let declared := proc.inputs ++ proc.outputs ++ p.globals ++ blocks.flatMap fun (_, blk) =>
+      blk.cmds.filterMap fun | .cmd (.init x ty _ _) => some (x, ty) | _ => none
+    for (_, blk) in blocks do
+      for c in blk.cmds do
+        let .opaque x ty tag keys _ := c | continue
+        unless opaqueValueTy (ty : Lambda.LTy) do
+          throw s!"'{proc.name}': opaque '{tag}' has type {Std.format (ty : Lambda.LTy)}, \
+            not int, real, a string type or a bitvector type"
+        if let some t := declared.lookup x then
+          unless t == ty do
+            throw s!"'{proc.name}': opaque '{tag}' gives {x.name}, of type {Std.format (t : Lambda.LTy)}, \
+              a value of type {Std.format (ty : Lambda.LTy)}"
+        unless sigs.lookup tag == some (keys.map (·.2), ty) do
+          throw s!"'{proc.name}': opaque '{tag}' is used with two signatures"
 
 end
 

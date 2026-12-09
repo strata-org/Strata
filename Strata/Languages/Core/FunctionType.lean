@@ -308,8 +308,13 @@ private def checkMeasure (self : Option String)
       | .resolveFailed e => reformatError C.knownTypes sk e
       | .unifyFailed _ resolvedTy =>
         let gotTy := deskolemizeTy sk resolvedTy
+        -- The hint is for a parameter the user ascribed, which is written bare instead.
+        let hint : Format := match m.ascription? with
+          | some (.fvar _ x _, _) =>
+            f!"; a datatype parameter is written bare, as in `decreases {x.name}`, not ascribed"
+          | _ => ""
         f!"recursive function '{func.name.name}': decreases expression must have type int \
-           or be a parameter of a datatype type, got '{gotTy}'"
+           or be a parameter of a datatype type, got '{gotTy}'{hint}"
     let (mT, Env') ← checkPosition C Env self sk sig m
       (skolemizeTy sk (measureTy C sig m)) typeErr
       (fun extra => f!"recursive function '{func.name.name}': decreases expression uses \
@@ -344,6 +349,9 @@ private def checkPositions (self : Option String)
     env := Env
   }
 
+/-- The fix every undetermined-type rejection suggests first: a type ascription. -/
+def ascriptionFix : String := "writing a type ascription `(e : T)`"
+
 /-- The error for `what`, which mentions the type variables that `tyVars` names and that nothing
     determines: the type of a polymorphic instance there is not fixed. `fix` says how to fix it. -/
 def undeterminedTypeMsg (what tyVars fix : String) : String :=
@@ -355,7 +363,7 @@ def storedTyVarMsg (name : String) : Format :=
   undeterminedTypeMsg
     s!"Function '{name}': the body, the decreases expression, a precondition or an axiom"
     "an unresolved type variable, which is not a type parameter of the function"
-    "annotating a binder or using a type parameter the signature mentions"
+    s!"{ascriptionFix}, annotating a binder or using a type parameter the signature mentions"
 
 /-- Rename each type parameter of `func` that starts with a reserved prefix to a fresh name,
     throughout the function, and keep the others. The new names avoid the type variables of the

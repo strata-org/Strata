@@ -60,6 +60,29 @@ class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
     ∀ (T : LExprParams) (md : T.Metadata) (v : ValTy),
       LExpr.LExpr.getVars (mkConst T md v) = [] := by
     intro T md v; rfl
+  /-- `cevalTy` reads the same value after substituting sorts for opaque types. -/
+  cevalTy_substOpaque :
+    ∀ (T : LExprParams) (σ : OpaqueTypeSubst) (e : LExpr T.mono),
+      cevalTy T (e.substOpaque σ) = cevalTy T e := by
+    intro T σ e
+    cases e <;> try rfl
+    rename_i c; cases c <;> rfl
+  /-- `mkConst` builds a constant with no sort to substitute. -/
+  mkConst_substOpaque :
+    ∀ (T : LExprParams) (σ : OpaqueTypeSubst) (md : T.Metadata) (v : ValTy),
+      (mkConst T md v).substOpaque σ = mkConst T md v := by
+    intro T σ md v; rfl
+  /-- `cevalTy` reads the same value after renaming free variables. -/
+  cevalTy_relabelFvars :
+    ∀ (T : LExprParams) (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+      (e : LExpr T.mono), cevalTy T (e.relabelFvars ρ) = cevalTy T e := by
+    intro T ρ e
+    cases e <;> rfl
+  /-- `mkConst` builds a closed expression, which renaming leaves alone. -/
+  mkConst_relabelFvars :
+    ∀ (T : LExprParams) (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+      (md : T.Metadata) (v : ValTy), (mkConst T md v).relabelFvars ρ = mkConst T md v := by
+    intro T ρ md v; rfl
 
 private theorem cevalTy_of_eraseMetadata_eq
     {T : LExprParams}

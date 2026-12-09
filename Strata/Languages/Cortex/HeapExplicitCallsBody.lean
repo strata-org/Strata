@@ -46,8 +46,8 @@ public section
 /-- `Null` is a reference, safe in every heap. -/
 theorem null_safe {f : Fac} : ∃ n, IsOfTy f n refTy ∧ ∀ h, SafeRef f h n := by
   obtain ⟨n, hn, hne⟩ := apiEval_op (f := f) (n := "Null") (ty := refTy) rfl
-  refine ⟨n, hn, fun h _ => .inl ?_⟩
-  exact LExpr.denoteEval_eq_true (apiEval_var.2 ⟨rfl, hn.1⟩) (hne _)
+  exact ⟨n, hn, fun _ => safeRef_of_ref hn
+    (.inl (LExpr.denoteEval_eq_true (apiEval_var.2 ⟨rfl, hn.1⟩) (hne _)))⟩
 
 /-- A temporary is the receiver at `Ref` or the heap of an allocation at `Heap`. -/
 theorem bodyTemps_cases {Γ : UnorderedProgram} {b : Body} {p : String × LMonoTy}
@@ -91,7 +91,7 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     obtain ⟨u, hu, hus⟩ : ∃ u, IsOfTy f u t ∧ SafeRef f hp u := by
       rcases hc _ (.head _) with he | he <;> cases he
       · exact ⟨n, hn, hns hp⟩
-      · exact ⟨h, hht, safeRef_of_isOfTy hht (by decide)⟩
+      · exact ⟨h, hht, safeRef_of_isOfTy hht (by decide) (by decide)⟩
     have hte : eraseMono (Program.unordered Γ').ctx t = t := by
       obtain ⟨hem, -, -⟩ := ctx_erase hrun
       rw [hem, ctx_eraseMono]

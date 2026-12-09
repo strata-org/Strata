@@ -784,6 +784,7 @@ procedure Q(y : int, out s : int) {
 /--
 info: noCalls required: holds
 noLoops required: holds
+noPrecondsFromFuncs required: holds
 noNondetGuards required: holds
 noPolymorphicProcedures required: holds
 typeAnnotated required: no check
@@ -799,6 +800,7 @@ noLoopInvariants preserved: holds -> holds
 noLoopMeasures preserved: holds -> holds
 noPrecondsFromFuncs preserved: holds -> holds
 noPolymorphicProcedures preserved: holds -> holds
+noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
@@ -810,6 +812,7 @@ all claims hold
 /--
 info: noCalls required: holds
 noLoops required: holds
+noPrecondsFromFuncs required: holds
 noNondetGuards required: holds
 noPolymorphicProcedures required: holds
 typeAnnotated required: no check
@@ -825,6 +828,7 @@ noLoopInvariants preserved: holds -> holds
 noLoopMeasures preserved: holds -> holds
 noPrecondsFromFuncs preserved: holds -> holds
 noPolymorphicProcedures preserved: holds -> holds
+noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
@@ -836,6 +840,7 @@ all claims hold
 /--
 info: noCalls required: holds
 noLoops required: holds
+noPrecondsFromFuncs required: holds
 noNondetGuards required: holds
 noPolymorphicProcedures required: holds
 typeAnnotated required: no check
@@ -851,6 +856,7 @@ noLoopInvariants preserved: holds -> holds
 noLoopMeasures preserved: holds -> holds
 noPrecondsFromFuncs preserved: holds -> holds
 noPolymorphicProcedures preserved: holds -> holds
+noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
@@ -917,6 +923,7 @@ procedure Q(x : int, out s : int) {
 /--
 info: hoistNondetChoices: all claims hold
 typeCheck: all claims hold
+eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
@@ -940,6 +947,7 @@ separateVarNames: all claims hold
 /--
 info: hoistNondetChoices: all claims hold
 typeCheck: all claims hold
+eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold
@@ -963,6 +971,7 @@ separateVarNames: all claims hold
 /--
 info: hoistNondetChoices: all claims hold
 typeCheck: all claims hold
+eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
 termCheck: all claims hold

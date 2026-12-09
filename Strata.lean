@@ -12,7 +12,6 @@ import StrataDDM.Integration.Lean
 import StrataDDM.Ion
 
 /- Dialect Library -/
-import Strata.DL.SMT
 import Strata.DL.Lambda
 import Strata.DL.Imperative
 import Strata.DL.Str
@@ -34,6 +33,7 @@ import Strata.Util.Worklist
 import Strata.Util.WorklistProps
 
 /- Strata Languages -/
+import Strata.Languages.SMT
 import Strata.Languages.Core.FactoryOpsEvalProps.BitVecEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
@@ -86,6 +86,9 @@ import Strata.Transform.FunctionInlining
 import Strata.Transform.FunctionInliningProps
 import Strata.Transform.LambdaLiftCorrect
 import Strata.Transform.UnrollBoundedQuantifiersProps
+import Strata.Transform.GenOpaqueTypeParamsPreconditions
+import Strata.Transform.GenOpaqueTypeParamsProps
+import Strata.Transform.GenOpaqueTypeParamsCorrect
 import Strata.Transform.LoopInitHoist
 import Strata.Transform.LoopInitHoistProps
 import Strata.Transform.LoopInitHoistCorrect
@@ -158,7 +161,15 @@ import Strata.Languages.Core.Logic.HoareWPTactic
 
 /- Strata Languages — additional -/
 import Strata.Languages.Cortex
+import Strata.Languages.Cortex.HeapFactory
+import Strata.Languages.Cortex.HeapFactoryCheck
+import Strata.Languages.Cortex.HeapFactoryDefaults
+import Strata.Languages.Cortex.HeapFactoryRefs
+import Strata.Languages.Cortex.HeapState
+import Strata.Languages.Cortex.HeapStateProps
+import Strata.Languages.Cortex.InterpreterProps
 import Strata.Languages.Cortex.InterpreterSound
+import Strata.Languages.Cortex.InterpreterSoundHeap
 import Strata.Languages.Core.EntryPoint
 import Strata.Languages.Core.IncrementalSolve
 import Strata.Languages.Core.IncrementalSolveCorrect
@@ -185,22 +196,22 @@ import StrataDDM
 /- Backends -/
 import Strata.Backends.CBMC
 
-/- Dialect Library — additional (can't go in aggregates due to cycles) -/
-import Strata.DL.SMT.Denote
-import Strata.DL.SMT.DenoteDatatypes
-import Strata.DL.SMT.DenoteProps
-import Strata.DL.SMT.FactoryCorrect
-import Strata.DL.SMT.Translate
-import Strata.DL.SMT.DenoteTyped
-import Strata.DL.SMT.DenoteTypedProps
-import Strata.DL.SMT.DenoteSemanticsEquiv
-import Strata.DL.SMT.DenoteTypedSMTQuery
-import Strata.DL.SMT.Lean.QueryCorrect
-import Strata.DL.SMT.Lean.QueryProps
-import Strata.DL.SMT.SymbolProps
-import Strata.DL.SMT.VerdictReaderProps
-import Strata.DL.SMT.RegexMatchCorrect
-import Strata.DL.SMT.RegexMatchProps
+/- SMT language — additional (can't go in aggregates due to cycles) -/
+import Strata.Languages.SMT.Denote
+import Strata.Languages.SMT.DenoteDatatypes
+import Strata.Languages.SMT.DenoteProps
+import Strata.Languages.SMT.FactoryCorrect
+import Strata.Languages.SMT.Translate
+import Strata.Languages.SMT.DenoteTyped
+import Strata.Languages.SMT.DenoteTypedProps
+import Strata.Languages.SMT.DenoteSemanticsEquiv
+import Strata.Languages.SMT.DenoteTypedSMTQuery
+import Strata.Languages.SMT.Lean.QueryCorrect
+import Strata.Languages.SMT.Lean.QueryProps
+import Strata.Languages.SMT.SymbolProps
+import Strata.Languages.SMT.VerdictReaderProps
+import Strata.Languages.SMT.RegexMatchCorrect
+import Strata.Languages.SMT.RegexMatchProps
 
 /- Other -/
 import Strata.MetaVerifier
@@ -269,10 +280,59 @@ import Strata.Languages.Core.ObligationExtractionTyping
 import Strata.Transform.WP.WPCoreProgram
 import Strata.Transform.WP.WPCoreProgramProps
 import Strata.Transform.WP.WPCoreCorrect
+import Strata.Transform.WP.WPCoreTypeCheck
+import Strata.Transform.PassiveVCContractTypeCheck
+import Strata.Transform.FilterProceduresProps
+import Strata.Transform.CFGLoopElimTypeCheck
+import Strata.Transform.ProcBodyVerifyTypeCheck
+import Strata.Transform.PhaseTransport
+import Strata.Transform.PhaseTransportMono
+import Strata.Transform.PhaseTransportOpaque
+import Strata.Transform.PhaseTransportPrecondElim
+import Strata.Transform.PhaseTransportSimplify
+import Strata.Transform.PhaseTransportTransfer
+import Strata.Transform.PhaseTransportBodies
+import Strata.Transform.PassiveVCBracketTypeCheck
+import Strata.Transform.PhaseTransportPassiveVC
 import Strata.Transform.SSA.SSACoreProgram
 import Strata.Transform.SSA.SSACoreProgramProps
 import Strata.Transform.SSA.SSACoreCorrect
 import Strata.Transform.Passive.Over
+import Strata.Transform.PassiveVCGenCoreProgramProps
+import Strata.DL.Imperative.CFGDominatorsDagProps
+import Strata.DL.Imperative.CFGOrderProps
+import Strata.Transform.StructuredToUnstructuredScopes
+import Strata.Transform.StructuredToUnstructuredNondetCorrect
+import Strata.Transform.StructuredToUnstructuredNondetCoreCorrect
+import Strata.Transform.PassiveVCUniquifyCorrect
+import Strata.Transform.PassiveVCUniquifyInitsCorrect
+import Strata.Transform.PassiveVCBracketContractCorrect
+import Strata.Transform.PassiveVCStructuredCFGFacts
+import Strata.Transform.PassiveVCStructuredPreTypeCheck
+import Strata.Transform.PassiveVC.BoolConnectives
+import Strata.Transform.PassiveVC.DeclsDominateReads
+import Strata.Transform.PassiveVC.ObligationsProps
+import Strata.Transform.PassiveVC.SplitEdgesProps
+import Strata.Transform.PassiveVC.RenameSim
+import Strata.Transform.PassiveVC.JoinProps
+import Strata.Transform.PassiveVC.FoldInv
+import Strata.Transform.PassiveVC.PathSim
+import Strata.Transform.PassiveVC.PathPoints
+import Strata.Transform.PassiveVC.InlineStore
+import Strata.Transform.PassiveVC.ConvertProps
+import Strata.Transform.PassiveVC.DefNames
+import Strata.Transform.PassiveVC.Typing
+import Strata.Transform.PassiveVC.TypingDefs
+import Strata.Transform.PassiveVC.Gate
+import Strata.Transform.PassiveVC.CFGCore
+import Strata.Transform.PassiveVC.StructuredDDR
+import Strata.Transform.PassiveVC.StructuredLift
+import Strata.Transform.PassiveVC.StructuredBracketLift
+import Strata.Transform.PassiveVC.StructuredTyping
+import Strata.Transform.PassiveVC.StructuredCFGPre
+import Strata.Transform.PassiveVC.StructuredGate
+import Strata.Transform.PassiveVCOverapproxSpec
+import Strata.Transform.PassiveVCOverapproxCorrect
 import Strata.Transform.WP.WPRestrict
 import Strata.Transform.WP.WPCoreDefs
 import Strata.Transform.WP.WPEvalIface
@@ -397,7 +457,6 @@ import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
 import Strata.Languages.Core.Counterexample.BackLinkExactInsertProps
 import Strata.Languages.Core.Counterexample.BackLinkExactNondetProps
 import Strata.Languages.Core.Counterexample.BackLinkExactTermCheckProps
-import Strata.Languages.Core.Counterexample.BackLinkExactTyArgs
 import Strata.Languages.Core.Counterexample.BackLinkLoopElimProps
 import Strata.Languages.Core.Counterexample.BackLinkTargetLinksProps
 import Strata.Languages.Core.ProcedureUnitProps
@@ -412,20 +471,25 @@ import Strata.DL.Lambda.Denote.LExprDenoteCompute
 import Strata.DL.Lambda.Denote.LExprDenoteConstrs
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 import Strata.DL.Lambda.Denote.LExprDenoteEq
-import Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
-import Strata.DL.Lambda.LExprDenoteBeta
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubstOpaque
+import Strata.DL.Lambda.IntBoolFactoryProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteAscription
+import Strata.DL.Lambda.DenoteEval.LExprDenoteBeta
 import Strata.DL.Lambda.LExprEvalFully
 import Strata.DL.Lambda.LExprEvalCounted
 import Strata.DL.Lambda.LExprEvalCountedProps
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.LExprEvalAnnotateProps
-import Strata.DL.Lambda.LExprDenoteEvalSubst
-import Strata.DL.Lambda.LExprDenoteEvalCongr
-import Strata.DL.Lambda.LExprDenoteEvalCall
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCongr
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCall
 import Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
+import Strata.DL.Lambda.Denote.LExprDenoteSubstOpaque
+import Strata.DL.Lambda.Denote.InterpSubstOpaque
 import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import Strata.DL.Lambda.LExprTEraseProps
 import Strata.DL.Lambda.LExprTProps
@@ -443,7 +507,9 @@ import Strata.DL.Lambda.LExprTypeEnvProps
 import Strata.DL.Lambda.DatatypeFactoryWFProps
 import Strata.DL.Lambda.TypeFactoryElimProps
 import Strata.DL.Lambda.TypeFactoryTesterProps
+import Strata.DL.Lambda.TypeFactorySubstOpaqueProps
 import Strata.DL.Lambda.KnownTypesProps
+import Strata.Util.HEqProps
 import Strata.Util.HListProps
 import Strata.Util.HMapsProps
 import Strata.Languages.Core.ProgramWF
@@ -465,6 +531,7 @@ import Strata.Languages.Core.FactoryProps
 import Strata.Languages.Core.Typing.Props.CmdTypeProps
 import Strata.Languages.Core.Typing.Props.DatatypeTypeProps
 import Strata.Languages.Core.Typing.Props.ExprEraseProps
+import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 import Strata.Languages.Core.Typing.Props.FactoryRegistrationProps
 import Strata.Languages.Core.Typing.Props.FunctionTypeProps
 import Strata.Languages.Core.Typing.Props.NamesWFProps

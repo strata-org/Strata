@@ -48,8 +48,10 @@ For each procedure whose `header.typeArgs` is `x₁, …, xₖ`:
    `$__opaque_{procName}_{xᵢ}_N` with each `#` replaced by `_`, where `_N` is a fresh
    counter from the shared `CoreGenState`, skipping any name the program already
    declares (`Program.declaredNames`), so it never collides with one and a `#` in
-   the procedure's name is renamed away rather than rejected.  Each becomes a nullary top-level type declaration `type {name};`
-   emitted immediately before the procedure.
+   the procedure's name is renamed away rather than rejected. The pipeline phase
+   (`genOpaqueTypeParamsPipelinePhase`) also skips every internal name a function of the
+   transformation state's factory mentions (`factoryNames`). Each becomes a nullary
+   top-level type declaration `type {name};` emitted immediately before the procedure.
 2. A type substitution mapping each `xᵢ` to its opaque nullary type constructor
    is applied to the whole procedure: input/output signatures, precondition and
    postcondition expressions, and every expression *and local declaration type*
@@ -109,7 +111,8 @@ def substProc (S : Subst) (proc : Procedure) : Procedure :=
     `Core.CallElim.callElimTyPrefix := "$__cety"` is, so that generated names stand out.
     It does not make them fresh: `genOpaqueTypeName` skips the program's names with it, which
     `genOpaqueTypeParams` collects from `Program.internalNames` and `run` from the declared
-    names. -/
+    names, and, in the pipeline phase, the names with it that the transformation state's
+    factory mentions (`factoryNames`). -/
 def opaqueTypePrefix : String := "$__opaque"
 
 /-- Mint a fresh, globally-unique opaque type name for type variable `tyVar` of
@@ -200,12 +203,14 @@ open Core.Transform in
     lemma had a type variable left in its annotations. Its opaque types avoid the names of `p`
     with their prefixes, type parameters and type variables included (`Program.internalNames`),
     when `avoid` is set; a caller that knows the program has no name with them
-    (`Transform.withClaimedPrefixes`) clears it, and nothing is collected. -/
-def genOpaqueTypeParams (p : Program) (avoid : Bool := true) :
+    (`Transform.withClaimedPrefixes`) clears it, and nothing is collected. They also avoid the
+    names `extra`, whatever `avoid` is: the pipeline phase passes the names the state's factory
+    mentions (`factoryNames`), which the program's names do not cover. -/
+def genOpaqueTypeParams (p : Program) (avoid : Bool := true) (extra : List String := []) :
     CoreTransformM (Bool × Program) := do
   -- `runAvoiding` declares only opaque-prefixed types, so the free-prefixed names of its output
   -- are those of `p`. Both steps avoid the names of `p` with their prefix.
-  let names := if avoid then p.internalNames else []
+  let names := (if avoid then p.internalNames else []) ++ extra
   let withOpaque ← GenOpaqueTypeParams.runAvoiding
     (namesWithPrefix names GenOpaqueTypeParams.opaqueTypePrefix) p
   let p' := GenOpaqueTypeParams.closeLemmaTypeVarsAvoiding
@@ -222,7 +227,7 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
   -- convenient.
   modelPreservingPipelinePhase "genOpaqueTypeParams" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCalls, .typeAnnotated])
-    (establishes := factSet![.noPolymorphicProcedures])
+    (establishes := factSet![.noPolymorphicProcedures, .noPolymorphicLemmas])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
@@ -232,12 +237,16 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
     -- Its opaque types avoid the program's names with their prefixes only when the program may
     -- use them. They are top-level declarations, and a prefix is recorded only when
     -- one is declared with it, so that running the phase again does not warn.
-    fun prog => Transform.withClaimedPrefixes "genOpaqueTypeParams"
-      [GenOpaqueTypeParams.opaqueTypePrefix, GenOpaqueTypeParams.freeTyPrefix] prog
-      (fun free => genOpaqueTypeParams prog (avoid := !free))
-      (recorded := fun _ out =>
-        [GenOpaqueTypeParams.opaqueTypePrefix, GenOpaqueTypeParams.freeTyPrefix].filter
-          (Transform.declaresWithPrefix out))
+    -- The names the state's factory mentions are avoided too: a type the phase declares is then
+    -- mentioned by no function of the factory.
+    fun prog => do
+      let extra := factoryNames (← get).factory
+      Transform.withClaimedPrefixes "genOpaqueTypeParams"
+        [GenOpaqueTypeParams.opaqueTypePrefix, GenOpaqueTypeParams.freeTyPrefix] prog
+        (fun free => genOpaqueTypeParams prog (avoid := !free) (extra := extra))
+        (recorded := fun _ out =>
+          [GenOpaqueTypeParams.opaqueTypePrefix, GenOpaqueTypeParams.freeTyPrefix].filter
+            (Transform.declaresWithPrefix out))
 
 end Core
 

@@ -8,9 +8,12 @@ module
 public import Strata.Languages.Core.Expressions
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Imperative.Store
-import Strata.DL.Lambda.LExprDenoteEvalProps
+public import Strata.DL.Imperative.Stmt
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
-import Strata.DL.Lambda.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
+import Strata.DL.Lambda.FactoryProps
+import Strata.DL.Lambda.LTyUnifyProps
 import all Strata.Languages.Core.Expressions
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF
@@ -33,7 +36,8 @@ A variable reference that evaluates gives the stored value of the variable
 (`Expression.eval_mkFvar_some`).  Substituting for free variables expressions that evaluate to
 their values keeps the value of an expression (`Expression.eval_substFvars_of_lookup`).
 Extending the typing `Expression.liftTy TyOf` by definitions it agrees with leaves it unchanged
-(`Expression.liftTy_extend`). -/
+(`Expression.liftTy_extend`). A type substitution substitutes the types of the annotated
+free-variable occurrences (`Expression.typedFvars_applyTypeSubst`). -/
 
 namespace Core
 
@@ -248,6 +252,69 @@ theorem Expression.liftTy_extend {TyOf : Expression.Ident → Option Lambda.LMon
     have hpy : p.1 = y := by simpa using List.find?_some hp
     rw [← hpy, hd p (List.mem_of_find?_eq_some hp)]
   · rfl
+
+section SubstTypes
+
+open Lambda
+
+/-- Substituting types commutes with negation. -/
+theorem mapExprTys_subst_not (S : Lambda.Subst) (e : Expression.Expr) :
+    mapExprTys (LMonoTy.subst S) (HasBoolOps.not (P := Expression) e) =
+      HasBoolOps.not (P := Expression) (mapExprTys (LMonoTy.subst S) e) := by
+  have hop : mapExprTys (LMonoTy.subst S) (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
+      (Lambda.boolNotFunc (T := CoreLParams)).opExpr := by
+    have hty : (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
+        .op default ⟨"Bool.Not", default⟩ (some (.arrow .bool .bool)) := rfl
+    rw [hty]
+    simp only [mapExprTys, LExpr.replaceUserProvidedType, Option.map_some, LMonoTy.arrow,
+      LMonoTy.subst_tcons_pair, LMonoTy.subst_bool]
+  cases e with
+  | const m c =>
+    cases c
+    case boolConst => rfl
+    all_goals
+      simp only [HasBoolOps.not, mapExprTys, LExpr.replaceUserProvidedType] at hop ⊢
+      rw [hop]
+  | _ =>
+    simp only [HasBoolOps.not, mapExprTys, LExpr.replaceUserProvidedType] at hop ⊢
+    rw [hop]
+
+/-- Substituting types commutes with integer comparison. -/
+theorem mapExprTys_subst_lt (S : Lambda.Subst) (a b : Expression.Expr) :
+    mapExprTys (LMonoTy.subst S) (HasIntOps.lt (P := Expression) a b) =
+      HasIntOps.lt (P := Expression) (mapExprTys (LMonoTy.subst S) a)
+        (mapExprTys (LMonoTy.subst S) b) := by
+  have hty : (Lambda.intLtFunc (T := CoreLParams)).opExpr =
+      .op default ⟨"Int.Lt", default⟩ (some (.arrow .int (.arrow .int .bool))) := rfl
+  simp only [HasIntOps.lt, mapExprTys, LExpr.replaceUserProvidedType, hty, Option.map_some,
+    LMonoTy.arrow, LMonoTy.subst_tcons_pair, LMonoTy.subst_bool, LMonoTy.subst_int]
+
+/-- Substituting types keeps a variable annotated with the integer type. -/
+theorem mapExprTys_subst_mkTypedFvar_int (S : Lambda.Subst) (x : Expression.Ident) :
+    mapExprTys (LMonoTy.subst S) (HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy) =
+      HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy := by
+  simp only [HasFvar.mkTypedFvar, HasInt.intTy, mapExprTys, LExpr.replaceUserProvidedType,
+    LTy.toMonoType?, Option.map_some]
+  exact congrArg _ (congrArg some (LMonoTy.subst_int S))
+
+end SubstTypes
+
+/-- Applying a type substitution substitutes the types of the annotated free variables. -/
+theorem Expression.typedFvars_applyTypeSubst (S : Lambda.Subst) (e : Expression.Expr) :
+    Expression.typedFvars (e.applyTypeSubst S) =
+      (Expression.typedFvars e).map (fun p => (p.1, Lambda.LTy.subst S p.2)) := by
+  simp only [Expression.typedFvars, Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+    Lambda.LExpr.freeVars_replaceUserProvidedType, List.map_filterMap, List.filterMap_map]
+  congr 1
+  funext p
+  rcases p with ⟨x, _ | t⟩ <;> simp [Lambda.LTy.subst_forAll_nil S]
+
+/-- An expression without free variables annotates none of them under any typing. -/
+theorem Expression.typedFvars_nil {e : Expression.Expr} (h : e.freeVars = [])
+    (Γ : Imperative.VarTyping Expression) :
+    Imperative.VarTyping.annotates Γ (Imperative.HasFvars.getTypedFvars (P := Expression) e) := by
+  intro x ty hx
+  simp [Imperative.HasFvars.getTypedFvars, Expression.typedFvars, h] at hx
 
 end -- public section
 

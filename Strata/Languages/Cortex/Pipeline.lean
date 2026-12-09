@@ -10,7 +10,7 @@ public import Strata.Languages.Cortex.LowerDispatch
 public import Strata.Languages.Cortex.LowerExceptions
 public import Strata.Languages.Cortex.PruneUnreachable
 public import Strata.Languages.Cortex.LowerCTE
-public import Strata.Languages.Cortex.LowerHeapExec
+public import Strata.Languages.Cortex.HeapDefaults
 public import Strata.Languages.Cortex.LowerHeap
 public import Strata.Languages.Cortex.LowerHeapPerField
 public import Strata.Languages.Cortex.LowerDynamic
@@ -99,10 +99,13 @@ lower the Cortex features that Core does not have to Core commands and calls. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   sharedFrontPasses inferThrows ++ sharedCompositePasses
 
-/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: an executable
-heap, then the globals. -/
+/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: the casts
+after field and element reads, and the typed temporaries before writes (`FieldCasts`), the witnesses
+of the constrained fields of a new object or array (`witnessWritesPass`), the admission of
+`noObject` (`noObjectPass`), then the globals. The interpreter runs the heap commands on the heap in
+its state. -/
 def interpreterPasses : List Pass :=
-  [Pass.onUnordered "FieldCasts" FieldCasts.run, LowerHeapExec.pass, LowerGlobals.pass]
+  [Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass, LowerGlobals.pass]
 
 /-- The Cortex type checker as a pass, on Cortex before the composite lowering
 (`TypeCheck.Form.source`): it refuses a variable declared at two types, and annotates each
@@ -196,13 +199,14 @@ def toCoreProgramHeapApi (prog : UnorderedProgram) : Except String Core.Program 
   ToCore.programToCore (← runPasses (Cleanup.pass :: heapApiLoweringPasses) (.unordered prog))
 
 /-- The options to verify the Core program of `toCoreProgramHeapApi` with: `opts`, and, when the
-solver is cvc5, cvc5's finite model finding (`finite-model-find`). The heap API's axioms
-quantify over the uninterpreted sorts `Heap` and `Ref`, and every goal of the program gets
-them, so without it cvc5 answers `unknown` on a goal that has a counterexample, also one
-that does not mention the heap. With it, cvc5 looks for a model whose uninterpreted sorts are
-finite, which is a model, so a goal with one fails with a counterexample. -/
+solver is cvc5 (`Core.isCvc5`), cvc5's finite model
+finding (`finite-model-find`). The heap API's axioms quantify over the uninterpreted sorts `Heap`
+and `Ref`, and every goal of the program gets them, so without it cvc5 answers `unknown` on a goal
+that has a counterexample, also one that does not mention the heap. With it, cvc5 looks for a
+model whose uninterpreted sorts are finite, which is a model, so a goal with one fails with a
+counterexample. Other solvers get `opts` unchanged; under z3 such a goal is `unknown`. -/
 def heapApiVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptions :=
-  if opts.solver == "cvc5" then
+  if Core.isCvc5 opts.solver then
     { opts with solverOptions := opts.solverOptions.push ("finite-model-find", "true") }
   else opts
 

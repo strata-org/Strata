@@ -602,6 +602,52 @@ theorem LExpr.HasTypeA.freeVars_annotated {T : LExprParams} {Δ : List LMonoTy}
     · exact ih1 x ty hx
     · exact ih2 x ty hx
 
+/-! ### Constants of a typed expression -/
+
+/-- The constants of a well-typed expression are well typed. -/
+theorem LExpr.HasTypeA.consts_wt {T : LExprParams} {Δ : List LMonoTy} {e : LExpr T.mono}
+    {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) : ∀ c ∈ e.getConsts, c.wt = true := by
+  induction h with
+  | const hw =>
+    intro c hc; simp only [LExpr.getConsts, List.mem_singleton] at hc; subst hc; exact hw
+  | op | fvar | bvar => intro c hc; simp [LExpr.getConsts] at hc
+  | abs _ ih => exact ih
+  | quant _ _ ih1 ih2 | app _ _ ih1 ih2 | eq _ _ ih1 ih2 =>
+    intro c hc; simp only [LExpr.getConsts, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact ih1 c hc
+    · exact ih2 c hc
+  | ite _ _ _ ih1 ih2 ih3 =>
+    intro c hc; simp only [LExpr.getConsts, List.mem_append] at hc
+    rcases hc with (hc | hc) | hc
+    · exact ih1 c hc
+    · exact ih2 c hc
+    · exact ih3 c hc
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {σ : OpaqueTypeSubst}
+
+/-- A well-typed literal whose substitution is well typed has the substituted type. -/
+theorem LConst.ty_substOpaque (h : σ.AvoidsBuiltins) {c : LConst} (hw : c.wt = true)
+    (hw' : (c.substOpaque σ).wt = true) : (c.substOpaque σ).ty = c.ty.substOpaque σ := by
+  rw [LConst.ty_of_wt hw', LConst.ty_of_wt hw, LConst.sort_substOpaque h,
+    LSort.toMonoTy_substOpaque]
+
+/-- Typed literal arguments are well-typed literals of the argument types. -/
+theorem LExpr.constArgs?_typed {T : LExprParams} :
+    ∀ {args : List (LExpr T.mono)} {cs : List LConst} {tys : List LMonoTy},
+      LExpr.constArgs? args = some cs → List.Rel₂ (LExpr.HasTypeA []) args tys →
+      List.Rel₂ (fun c t => c.wt = true ∧ c.ty = t) cs tys
+  | [], cs, [], h, _ => by simp only [LExpr.constArgs?, Option.some.injEq] at h; subst h; exact .nil
+  | a :: rest, cs, t :: ts, h, .cons ha hr => by
+    cases a <;> simp only [LExpr.constArgs?, reduceCtorEq] at h
+    obtain ⟨cs', h', rfl⟩ := Option.map_eq_some_iff.mp h
+    exact .cons ⟨HasTypeA.const_wt ha, (HasTypeA.const_inv ha).symm⟩ (LExpr.constArgs?_typed h' hr)
+
+end
+
 end -- public section
 
 end Lambda

@@ -11,8 +11,8 @@ public import Strata.Transform.Passive.LangProps
 import all Strata.Transform.Passive.CoreLang
 import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.Denote.LExprAnnotated
-import all Strata.DL.Lambda.LExprDenoteEval
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.Languages.Core.InstExprTyping
 
 /-! # Typed Core expressions
@@ -199,9 +199,9 @@ instance : WPIteLang Expression where
     entry: `Imperative.Block.WellTyped` for the typed Core expressions (`Expression.Typed`) and
     the ground monomorphic types.  Every expression of `ss` has its type under its own
     annotations, every annotation agrees with `Γ` and the declarations of `ss`, and the
-    nondeterministic assignments write variables of ground types.  No theorem derives it from
-    `Core.typeCheck`; `Core.WP.TypeCheckWPWellTyped` states that type checking establishes it
-    for the contract-wrapped body of a procedure under the types of its parameters. -/
+    nondeterministic assignments write variables of ground types.  Type checking establishes it
+    (`Core.WP.TypeCheckWPWellTyped`) for the contract-wrapped body of a procedure under the types
+    of its parameters. -/
 @[expose] def Statements.WellTyped (Γ : VarTyping Expression) (ss : Statements) : Prop :=
   Block.WellTyped Expression.Typed (fun ty => ∃ τ, ty.toMonoType? = some τ ∧ τ.IsGround) Γ ss
 

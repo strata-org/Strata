@@ -11,7 +11,7 @@ meta import Strata.Languages.Core.Counterexample.ModelAnonymous
 meta import Strata.Languages.Core.Factory
 meta import Strata.Languages.Core.Verifier
 meta import Strata.DL.Imperative.SMTUtils
-meta import StrataTest.DL.SMT.ModelTestHarness
+meta import StrataTest.Languages.SMT.ModelTestHarness
 
 /-! # Solver-model coverage of the VC check, from solver answer to verdict
 

@@ -24,10 +24,6 @@ Key results:
 * `sourceUnitFor_stable` — at a phase that maps the unit of every procedure it keeps by a
   function, the unit `Program.sourceUnitFor` picks maps to the next phase's unit for the
   same threaded procedure;
-* `composeRuntimeBackLinks_eq_foldl` — `composeRuntimeBackLinks` is its fold, the form a proof
-  about the composition rewrites with;
-* `composeRuntimeBackLinksLogged_outcome` — the logged composition of runtime back-links
-  lifts to the outcome of `composeRuntimeBackLinks`;
 * `ProgramUnits.of_units_getElem?` — `(ProgramUnits.of p).units[n]?` is the unit of the first
   structured procedure of `p` named `n`;
 * `generatedByMark_keepsIds` — the origin map of a phase that marks the checks it
@@ -105,34 +101,6 @@ theorem sourceUnitFor_stable {I O O' : Program}
         exact (hgen m hI hO).symm
       · simp only [↓reduceIte, hunit m hI hO] at hne ⊢
         cases hfs : I.decls.findSome? (Decl.unitNamed m) <;> simp [hfs] at hne ⊢
-
-section RuntimeComposition
-open Imperative
-
-/-- `composeRuntimeBackLinks` unfolded to its fold, for rewriting under it. -/
-theorem composeRuntimeBackLinks_eq_foldl (target : Target) (π : String → Option Procedure)
-    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
-    (procName : Option String) :
-    composeRuntimeBackLinks target π links initial procName =
-      (links.reverse.foldl (runtimeComposeStep π) (initial, target, procName)).1 := rfl
-
-/-- The logged composition's first component is `composeRuntimeBackLinks`'s outcome, so every
-    result stated about that function holds of it. -/
-theorem composeRuntimeBackLinksLogged_outcome (target : Target) (π : String → Option Procedure)
-    (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
-    (procName : Option String) :
-    (composeRuntimeBackLinksLogged target π links initial procName).1 =
-      composeRuntimeBackLinks target π links initial procName := by
-  have h : ∀ (ls : List RuntimeBackLink) st k log,
-      (ls.foldl (runtimeComposeStepLogged π) (st, k, log)).1 =
-        ls.foldl (runtimeComposeStep π) st := by
-    intro ls
-    induction ls with
-    | nil => intro _ _ _; rfl
-    | cons l ls ih => intro st k log; exact ih _ _ _
-  simp only [composeRuntimeBackLinksLogged, composeRuntimeBackLinks_eq_foldl, h]
-
-end RuntimeComposition
 
 /-- `(ProgramUnits.of p).units[n]?` is the unit (`Decl.unitNamed`) of the first structured
     procedure of `p` named `n`, and `none` when `p` has none. -/

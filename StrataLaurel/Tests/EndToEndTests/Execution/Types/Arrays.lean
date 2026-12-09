@@ -36,8 +36,9 @@ procedure main()
 };
 #end
 
-/-! An index outside the array stops the run, on each interpreter. Both stop by throwing, so
-each interpreter gets its own block. -/
+/-! An index outside the array stops the run, on each interpreter. The Laurel interpreter stops by
+throwing and the Cortex interpreter with a stop at the read, so each interpreter gets its own
+block. -/
 
 /-- error: index 2 is out of range for an array of length 2 -/
 #guard_msgs in
@@ -54,10 +55,6 @@ procedure main()
 };
 #end
 
-/--
-error: cortex-interpret: 'main': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate])
--/
-#guard_msgs in
 #eval testLaurelExecution { arrayPaths with skipLaurelInterpreter := true } <|
 #strata
 program Laurel;
@@ -68,6 +65,7 @@ procedure main()
 {
   var a: Array<int> := new Array<int>(2);
   var x: int := a[2]
+//              ^^^^ error: the run stops here: index-out-of-range: index 2 is out of range for an array of length 2
 };
 #end
 

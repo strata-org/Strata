@@ -1553,7 +1553,7 @@ private theorem sound_mapSelect :
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at hk
       simp only [Option.some.injEq] at hev; subst hev
       obtain ⟨rfl, rfl, dv, kvs, hd, hkvs, hmv⟩ := constVal_mapConst_inv hm
-      have hsel := constVal_mapSelect hk.1 hd hkvs hk.2 hkey
+      have hsel := constVal_mapSelect hd hkvs hk.1 hk.2 hkey
       rw [hy, Option.some.injEq] at hsel
       subst hsel
       rw [eq_of_heq hmv]
@@ -1587,7 +1587,7 @@ private theorem sound_mapUpdate :
       simp only [Option.some.injEq] at hev; subst hev
       obtain ⟨rfl, rfl, dv, kvs, hd, hkvs, hmv⟩ := constVal_mapConst_inv hm
       obtain ⟨kvs', hkvs', hfun⟩ :=
-        constValEntries_mapUpdate hk hd hkvs hkd hkey hxv
+        constValEntries_mapUpdate hd hkvs hk hkd hkey hxv
       obtain ⟨-, -, dv', kvs'', hd', hkvs'', hy'⟩ := constVal_mapConst_inv hy
       have hk2 : some kvs'' = some kvs' := hkvs''.symm.trans hkvs'
       have hk3 := Option.some.inj hk2
@@ -1809,9 +1809,9 @@ private theorem sound_seqUpdate (name : String) (hname : checkedName name = "Seq
 
 open Classical in
 /-- On literal arguments, at every instantiation of its type parameters, the Boolean
-    `AggregateLitEval.seqContains` returns for a sequence literal and an element, at an element sort
-    without `Map`, is the model's interpretation of `Sequence.contains` (`axiomOp`) at their
-    values: whether the list contains the element. -/
+    `AggregateLitEval.seqContains` returns for a sequence literal and an element is the model's
+    interpretation of `Sequence.contains` (`axiomOp`) at their values: whether the list contains
+    the element. -/
 private theorem sound_seqContains :
     AggregateLitEvalSound "Sequence.contains" [seqTy (.ftvar "a"), .ftvar "a"] (.tcons "bool" [])
       AggregateLitEval.seqContains := by
@@ -1832,7 +1832,7 @@ private theorem sound_seqContains :
       rw [constVal_boolConst] at hy
       have hy := Option.some.inj hy
       subst hy
-      have hiff := constValElems_contains hac0.1 hvals hac0.2 hxv
+      have hiff := constValElems_contains hvals hac0.1 hac0.2 hxv
       rw [eq_of_heq hsv]
       show _ = decide (∃ i : Int, 0 ≤ i ∧ i < (vals.length : Int) ∧ seqGet a a vals i = xv)
       have hac : ((⟨xs₁⟩ : Array LConst).contains c₂ = true) ↔ (xs₁.contains c₂ = true) := by
@@ -2053,7 +2053,7 @@ private theorem select_consistent {ceval : ConcreteEval T}
   | none =>
     rw [hr] at heval
     simp only [Option.orElse] at heval
-    obtain ⟨k, v, d, es, key, hc, -, -, -, -, -, -, rfl⟩ :=
+    obtain ⟨k, v, d, es, key, hc, -, -, -, -, -, rfl⟩ :=
       AggregateLitEval.selectChainEval_some heval
     have hx := denoteArgs_constVals (fv := fv) (vt := vt) args _ h_args _ hc
     show _ = SortDenote.applyArgs tcInterp (opInterp "select" _) _

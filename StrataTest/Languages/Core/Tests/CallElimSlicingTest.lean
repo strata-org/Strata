@@ -302,7 +302,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify pickPgm
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /--
 info:
@@ -312,7 +312,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify pickPgm
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 /-- `two` has no body, so it is opaque: a call to it means its contract, two outputs that
     differ. `callerTwo` asserts that they are equal. -/
@@ -344,7 +344,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify twoPgm
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 /--
 info:
@@ -354,7 +354,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify twoPgm
-  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := some .gating })
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic, celMode := .gating })
 
 end Strata.CallElimSlicingTest
 

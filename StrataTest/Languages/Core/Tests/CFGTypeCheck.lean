@@ -1805,7 +1805,7 @@ cfg entry {
 /--
 info: Except.error "Procedure 'P': assertion 'assert_0' leaves a type undetermined: it mentions
 an unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it"
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it"
 -/
 #guard_msgs (whitespace := lax) in
 #eval annotatedTypes (translatePgm undeterminedBlocksPgm)
@@ -2535,7 +2535,7 @@ private def unfixedBinderGuard : Core.Expression.Expr :=
 /--
 info: error: Procedure 'P': the branch guard of block 'entry' leaves a type undetermined: it
 mentions an unresolved type variable, which is not a type parameter of the procedure; fix the type,
-for instance by annotating a binder or through a local variable declared at it
+for instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval Std.format (Core.typeCheck .default (guardProgram unfixedBinderGuard))
@@ -2544,7 +2544,7 @@ for instance by annotating a binder or through a local variable declared at it
 /--
 info: error: Procedure 'P': the metadata of block 'h' leaves a type undetermined: it mentions an
 unresolved type variable, which is not a type parameter of the procedure; fix the type, for
-instance by annotating a binder or through a local variable declared at it
+instance by writing a type ascription `(e : T)`, annotating a binder or through a local variable declared at it
 -/
 #guard_msgs (whitespace := lax) in
 #eval Std.format (Core.typeCheck .default (invariantProgram unfixedBinderGuard))

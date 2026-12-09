@@ -12,16 +12,20 @@ public import Strata.Languages.Core.Typing.Spec.StatementTypeSpec
 public import Strata.Languages.Core.Typing.Props.CmdTypeSpecProps
 public import Strata.Languages.Core.Typing.Props.TypeSkolemProps
 public import Strata.Languages.Core.Typing.Props.FunctionTypeProps
+import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LExprWFProps
-import Strata.DL.Lambda.FactoryProps
+import all Strata.DL.Lambda.FactoryProps
+import Strata.DL.Lambda.LTyUnifyProps
+import Strata.DL.Imperative.StmtProps
+import Strata.Languages.Core.ExpressionsProps
 import Strata.DL.Lambda.LExprTypeSpecProps
 import Strata.Util.StringProps
 import all Strata.Languages.Core.StatementType
 import all Strata.Languages.Core.Typing.Props.TypeSkolemProps
 import Strata.Languages.Core.Typing.Spec.TypeSpecShared
-import Strata.Languages.Core.Statement
-import Strata.DL.Imperative.Cmd
+import all Strata.Languages.Core.Statement
+import all Strata.DL.Imperative.Cmd
 import Strata.DL.Lambda.LTyUnify
 import Strata.DL.Lambda.LExprTypeEnv
 import Strata.DL.Lambda.TypeFactory
@@ -33,6 +37,12 @@ Statement typing is stable under type substitution, scope changes and identifier
 Key theorems:
 * `Command.modifiedVars_subst`, `Statement_subst_modifiedVars`: type substitution keeps the
   variables a statement modifies.
+* `Statement_subst_cmd`, …, `Statement_subst_typeDecl`: the shape of a substituted statement;
+  `Statements_subst_definedVars`, `Statements_subst_getVars`, `Statements_subst_labels`,
+  `Statements_subst_defUseWellFormed`, `Statements_subst_measures`,
+  `Statements_subst_initTypes`, `Statements_subst_noCalls`: what a substituted list keeps or
+  substitutes; `Statements_subst_fvarTypesWellAnnotated`: its annotations are well typed under
+  the substituted typing `substTyping`; `Statement_subst_empty`: the empty substitution.
 * `StatementsHasType_transport`: typing moves to a scope with the same lookups and aliases.
 * `checkTysKnown_toOption`: the registered-type check succeeds exactly on registered instances.
 * `StatementsWellTyped.of_findEq`, `StatementsWellTyped.withIdents`: well-typedness moves to a
@@ -224,6 +234,528 @@ theorem stmtsLitTyNames_map_subst (S : Subst) (ss : List Statement) :
   | case9 => rfl
   | case10 s rest ihs ihr =>
     simp only [List.map_cons, stmtsLitTyNames_cons, ihs, ihr]
+
+/-! ## The shape of `Statement.subst` and what it keeps -/
+
+section StatementSubst
+
+variable (S : Subst)
+
+/-- Substituting a command statement substitutes its command. -/
+theorem Statement_subst_cmd (c : Command) :
+    Core.Statement.Statement.subst S (.cmd c) = .cmd (Core.Statement.Command.subst S c) := by
+  simp [Core.Statement.Statement.subst]
+
+/-- Substituting a block substitutes each statement of its body. -/
+theorem Statement_subst_block (l : String) (bss : List Statement) (md : MetaData Expression) :
+    Core.Statement.Statement.subst S (.block l bss md) =
+      .block l (bss.map (Core.Statement.Statement.subst S)) md := by
+  simp [Core.Statement.Statement.subst, Statement_subst_go_eq S]
+
+/-- Substituting an `ite` substitutes its guard and each statement of its branches. -/
+theorem Statement_subst_ite (c : ExprOrNondet Expression) (tss ess : List Statement)
+    (md : MetaData Expression) :
+    Core.Statement.Statement.subst S (.ite c tss ess md) =
+      .ite (c.map (LExpr.applyTypeSubst · S)) (tss.map (Core.Statement.Statement.subst S))
+        (ess.map (Core.Statement.Statement.subst S)) md := by
+  simp [Core.Statement.Statement.subst, Statement_subst_go_eq S]
+
+/-- Substituting a loop substitutes its guard, measure, invariants and each statement of its
+    body. -/
+theorem Statement_subst_loop (g : ExprOrNondet Expression) (m : Option Expression.Expr)
+    (i : List (String × Expression.Expr)) (bss : List Statement) (md : MetaData Expression) :
+    Core.Statement.Statement.subst S (.loop g m i bss md) =
+      .loop (g.map (LExpr.applyTypeSubst · S)) (m.map (LExpr.applyTypeSubst · S))
+        (i.map (fun p => (p.1, LExpr.applyTypeSubst p.2 S)))
+        (bss.map (Core.Statement.Statement.subst S)) md := by
+  simp [Core.Statement.Statement.subst, Statement_subst_go_eq S]
+
+/-- Substituting an `exit` leaves it unchanged. -/
+theorem Statement_subst_exit (l : String) (md : MetaData Expression) :
+    Core.Statement.Statement.subst S (.exit l md) = .exit l md := by
+  simp [Core.Statement.Statement.subst]
+
+/-- Substituting a type declaration leaves it unchanged. -/
+theorem Statement_subst_typeDecl (tc : TypeConstructor) (md : MetaData Expression) :
+    Core.Statement.Statement.subst S (.typeDecl tc md) = .typeDecl tc md := by
+  simp [Core.Statement.Statement.subst]
+
+
+variable {S}
+
+/-- A substituted bare free variable is unchanged. -/
+private theorem applyTypeSubst_mkFvar (x : Expression.Ident) :
+    (HasFvar.mkFvar (P := Expression) x).applyTypeSubst S = HasFvar.mkFvar (P := Expression) x := by
+  simp [HasFvar.mkFvar, LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+    LExpr.replaceUserProvidedType]
+
+/-- The inputs of substituted call arguments are the substituted inputs. -/
+private theorem getInputExprs_subst (args : List (CallArg Expression)) :
+    Calls.getInputExprs (args.map (Core.Statement.CallArg.subst S)) =
+      (Calls.getInputExprs args).map (LExpr.applyTypeSubst · S) := by
+  induction args with
+  | nil => rfl
+  | cons a rest ih =>
+    cases a <;>
+      simp_all [Calls.getInputExprs, Core.Statement.CallArg.subst, CallArg.mapInput,
+        applyTypeSubst_mkFvar]
+
+/-- The variables each command of the substituted body defines, modifies and reads, and the
+    operators it references, are those of the source command. -/
+private theorem command_subst_vars (c : Command) :
+    (∀ b, HasVarsImp.definedVars (P := Expression) (Core.Statement.Command.subst S c) b =
+      HasVarsImp.definedVars (P := Expression) c b) ∧
+    HasVarsImp.modifiedVars (P := Expression) (Core.Statement.Command.subst S c) =
+      HasVarsImp.modifiedVars (P := Expression) c ∧
+    HasVarsImp.readVars (P := Expression) (Core.Statement.Command.subst S c) =
+      HasVarsImp.readVars (P := Expression) c ∧
+    HasOpsImp.getOps (P := Expression) (Core.Statement.Command.subst S c) =
+      HasOpsImp.getOps (P := Expression) c := by
+  cases c with
+  | cmd c =>
+    cases c with
+    | init x ty e md =>
+      cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+        Core.Statement.substExprOrNondet, ExprOrNondet.map, HasVarsImp.definedVars,
+        HasVarsImp.modifiedVars, HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars,
+        CmdExt.modifiedVars, CmdExt.readVars, CmdExt.getOps, Cmd.definedVars, Cmd.modifiedVars,
+        Cmd.getVars, Cmd.getOps, ExprOrNondet.getVars, HasFvars.getFvars, HasOps.getOps,
+        Lambda.getVars_applyTypeSubst, LExpr.getOps_applyTypeSubst]
+    | set x e md =>
+      cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+        Core.Statement.substExprOrNondet, ExprOrNondet.map, HasVarsImp.definedVars,
+        HasVarsImp.modifiedVars, HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars,
+        CmdExt.modifiedVars, CmdExt.readVars, CmdExt.getOps, Cmd.definedVars, Cmd.modifiedVars,
+        Cmd.getVars, Cmd.getOps, ExprOrNondet.getVars, HasFvars.getFvars, HasOps.getOps,
+        Lambda.getVars_applyTypeSubst, LExpr.getOps_applyTypeSubst]
+    | _ => simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, HasVarsImp.definedVars,
+        HasVarsImp.modifiedVars, HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars,
+        CmdExt.modifiedVars, CmdExt.readVars, CmdExt.getOps, Cmd.definedVars, Cmd.modifiedVars,
+        Cmd.getVars, Cmd.getOps, HasFvars.getFvars, HasOps.getOps,
+        Lambda.getVars_applyTypeSubst, LExpr.getOps_applyTypeSubst]
+  | call p tyArgs args md =>
+    simp only [Core.Statement.Command.subst, HasVarsImp.definedVars, HasVarsImp.modifiedVars,
+      HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars, CmdExt.modifiedVars,
+      CmdExt.readVars, CmdExt.getOps, getInputExprs_subst, List.flatMap_map, implies_true,
+      true_and]
+    refine ⟨?_, ?_, ?_⟩
+    · exact Core.CallArg.getLhs_map_congr _ args
+    · congr 1; funext e; exact Lambda.getVars_applyTypeSubst e S
+    · congr 1; funext e; exact LExpr.getOps_applyTypeSubst S e
+
+/-- A substituted guard reads the variables and operators of the source guard. -/
+private theorem exprOrNondet_map_subst (g : ExprOrNondet Expression) :
+    (g.map (LExpr.applyTypeSubst · S)).getVars = g.getVars ∧
+    (g.map (LExpr.applyTypeSubst · S)).getOps = g.getOps := by
+  cases g <;> simp [ExprOrNondet.map, ExprOrNondet.getVars, ExprOrNondet.getOps,
+    HasFvars.getFvars, HasOps.getOps, Lambda.getVars_applyTypeSubst,
+    LExpr.getOps_applyTypeSubst]
+
+/-- Substituting types in a statement list keeps its scoped defined variables. -/
+theorem Statements_subst_definedVars (ss : List Statement) (b : Bool) :
+    Block.definedVars (ss.map (Core.Statement.Statement.subst S)) b = Block.definedVars ss b := by
+  have := Statement_subst_go_definedVars S ss b
+  rwa [Statement_subst_go_eq, List.reverse_nil, List.nil_append] at this
+
+/-- Substituting types in a statement list keeps its modified variables. -/
+theorem Statements_subst_modifiedVars (ss : List Statement) :
+    Block.modifiedVars (ss.map (Core.Statement.Statement.subst S)) = Block.modifiedVars ss := by
+  have := Statement_subst_go_modifiedVars S ss
+  rwa [Statement_subst_go_eq, List.reverse_nil, List.nil_append] at this
+
+/-- The other syntax facts the initial-environment gate reads of a statement are kept by the
+    substitution, or substituted. -/
+private abbrev StmtSubstKept (S : Subst) (s : Statement) : Prop :=
+  Stmt.getVars (Core.Statement.Statement.subst S s) = Stmt.getVars s ∧
+  Stmt.labels (Core.Statement.Statement.subst S s) = Stmt.labels s ∧
+  (∀ d f, Stmt.defUseWellFormed d f (Core.Statement.Statement.subst S s) =
+    Stmt.defUseWellFormed d f s) ∧
+  Stmt.measures (Core.Statement.Statement.subst S s) =
+    (Stmt.measures s).map (LExpr.applyTypeSubst · S) ∧
+  Stmt.initTypes (Core.Statement.Statement.subst S s) = (Stmt.initTypes s).map (LTy.subst S)
+
+/-- `StmtSubstKept` for a statement list. -/
+private abbrev BlockSubstKept (S : Subst) (ss : List Statement) : Prop :=
+  Block.getVars (ss.map (Core.Statement.Statement.subst S)) = Block.getVars ss ∧
+  Block.labels (ss.map (Core.Statement.Statement.subst S)) = Block.labels ss ∧
+  (∀ d f, Block.defUseWellFormed d f (ss.map (Core.Statement.Statement.subst S)) =
+    Block.defUseWellFormed d f ss) ∧
+  Block.measures (ss.map (Core.Statement.Statement.subst S)) =
+    (Block.measures ss).map (LExpr.applyTypeSubst · S) ∧
+  Block.initTypes (ss.map (Core.Statement.Statement.subst S)) =
+    (Block.initTypes ss).map (LTy.subst S)
+
+/-- Consing a statement whose facts are kept onto a list whose facts are kept keeps them. -/
+private theorem blockSubstKept_cons {s : Statement} {rest : List Statement}
+    (hs : StmtSubstKept S s) (hr : BlockSubstKept S rest) : BlockSubstKept S (s :: rest) := by
+  obtain ⟨hr₁, hl, hu, hme, hi⟩ := hs
+  obtain ⟨hr', hl', hu', hme', hi'⟩ := hr
+  have hd : ∀ b, Stmt.definedVars (Core.Statement.Statement.subst S s) b = Stmt.definedVars s b :=
+    fun b => by simpa [Block.definedVars] using Statements_subst_definedVars [s] b
+  refine ⟨?_, ?_, fun d f => ?_, ?_, ?_⟩ <;>
+    simp_all [Block.getVars, Block.labels, Block.defUseWellFormed, Block.measures,
+      Block.initTypes]
+
+/-- The substitution keeps, or substitutes, the facts `StmtSubstKept` lists of a statement. -/
+private theorem stmtSubstKept : ∀ s : Statement, StmtSubstKept S s := by
+  intro s
+  induction s using Stmt.rec (motive_2 := fun ss => BlockSubstKept S ss) with
+  | cmd c =>
+    obtain ⟨hd, hm, hr, ho⟩ := command_subst_vars (S := S) c
+    simp only [StmtSubstKept]; rw [Statement_subst_cmd]
+    refine ⟨?_, rfl, fun d f => ?_, rfl, ?_⟩
+    · simp only [Stmt.getVars]; exact hr
+    · simp only [Stmt.defUseWellFormed, hd, hm, hr, ho]
+    · cases c with
+      | cmd c =>
+        cases c <;> simp [Stmt.initTypes, HasInitTypesImp.initTypes, CmdExt.initTypes,
+          Cmd.initTypes, Core.Statement.Command.subst, Core.Statement.Cmd.subst]
+      | call => simp [Stmt.initTypes, HasInitTypesImp.initTypes, CmdExt.initTypes,
+          Core.Statement.Command.subst]
+  | block l ss md ih =>
+    obtain ⟨hr, hl, hu, hme, hi⟩ := ih
+    simp only [StmtSubstKept]; rw [Statement_subst_block]
+    refine ⟨?_, ?_, fun d f => ?_, ?_, ?_⟩ <;>
+      simp_all [Stmt.getVars, Stmt.labels, Stmt.defUseWellFormed, Stmt.measures, Stmt.initTypes]
+  | ite c tss ess md iht ihe =>
+    obtain ⟨hr, hl, hu, hme, hi⟩ := iht
+    obtain ⟨hr', hl', hu', hme', hi'⟩ := ihe
+    obtain ⟨hgv, hgo⟩ := exprOrNondet_map_subst (S := S) c
+    simp only [StmtSubstKept]; rw [Statement_subst_ite]
+    refine ⟨?_, ?_, fun d f => ?_, ?_, ?_⟩ <;>
+      simp_all [Stmt.getVars, Stmt.labels, Stmt.defUseWellFormed, Stmt.measures, Stmt.initTypes]
+  | loop g m i body md ih =>
+    obtain ⟨hr, hl, hu, hme, hi⟩ := ih
+    obtain ⟨hgv, hgo⟩ := exprOrNondet_map_subst (S := S) g
+    simp only [StmtSubstKept]; rw [Statement_subst_loop]
+    refine ⟨?_, ?_, fun d f => ?_, ?_, ?_⟩ <;>
+      cases m <;>
+      simp_all [Stmt.getVars, Stmt.labels, Stmt.defUseWellFormed, Stmt.measures, Stmt.initTypes,
+        List.flatMap_map, HasFvars.getFvars, HasOps.getOps, Lambda.getVars_applyTypeSubst,
+        LExpr.getOps_applyTypeSubst]
+  | exit l md =>
+    simp only [StmtSubstKept]; rw [Statement_subst_exit]
+    exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
+  | typeDecl tc md =>
+    simp only [StmtSubstKept]; rw [Statement_subst_typeDecl]
+    exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
+  | cons s rest ihs ihr => exact blockSubstKept_cons ihs ihr
+
+/-- The substitution keeps, or substitutes, the facts `BlockSubstKept` lists of a statement
+    list. -/
+private theorem blockSubstKept (ss : List Statement) : BlockSubstKept S ss := by
+  induction ss with
+  | nil => exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
+  | cons s rest ihr => exact blockSubstKept_cons (stmtSubstKept s) ihr
+
+/-- Substituting types in a statement list keeps the variables it reads. -/
+theorem Statements_subst_getVars (ss : List Statement) :
+    Block.getVars (ss.map (Core.Statement.Statement.subst S)) = Block.getVars ss :=
+  (blockSubstKept ss).1
+
+/-- Substituting types in a statement list keeps its labels. -/
+theorem Statements_subst_labels (ss : List Statement) :
+    Block.labels (ss.map (Core.Statement.Statement.subst S)) = Block.labels ss :=
+  (blockSubstKept ss).2.1
+
+/-- Substituting types in a statement list keeps its def-use well-formedness. -/
+theorem Statements_subst_defUseWellFormed (ss : List Statement) (d : Expression.Ident → Bool)
+    (f : Expression.Ident → Bool) :
+    Block.defUseWellFormed d f (ss.map (Core.Statement.Statement.subst S)) =
+      Block.defUseWellFormed d f ss :=
+  (blockSubstKept ss).2.2.1 d f
+
+/-- Substituting types in a statement list substitutes its loop measures. -/
+theorem Statements_subst_measures (ss : List Statement) :
+    Block.measures (ss.map (Core.Statement.Statement.subst S)) =
+      (Block.measures ss).map (LExpr.applyTypeSubst · S) :=
+  (blockSubstKept ss).2.2.2.1
+
+/-- Substituting types in a statement list substitutes the types of its `init`s. -/
+theorem Statements_subst_initTypes (ss : List Statement) :
+    Block.initTypes (ss.map (Core.Statement.Statement.subst S)) =
+      (Block.initTypes ss).map (LTy.subst S) :=
+  (blockSubstKept ss).2.2.2.2
+
+/-- The typing `Γ` with `S` applied to every type. -/
+@[expose] def substTyping (S : Subst) (Γ : VarTyping Expression) : VarTyping Expression :=
+  fun x => (Γ x).map (LTy.subst S)
+
+/-- An annotated occurrence with `S` applied to its type. -/
+private abbrev substOcc (S : Subst) (p : Expression.Ident × Expression.Ty) :
+    Expression.Ident × Expression.Ty :=
+  (p.1, LTy.subst S p.2)
+
+/-- A typing that annotates occurrences annotates them, with `S` applied to their types, after
+    `S` is applied to it. -/
+private theorem annotates_subst {Γ : VarTyping Expression}
+    {occs : List (Expression.Ident × Expression.Ty)} (h : Γ.annotates occs) :
+    (substTyping S Γ).annotates (occs.map (substOcc S)) := by
+  intro x ty hx
+  obtain ⟨⟨y, ty'⟩, hy, he⟩ := List.mem_map.mp hx
+  simp only [substOcc, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  simp [substTyping, h y ty' hy]
+
+/-- Applying `S` to a typing extended by definitions extends the substituted typing by the
+    substituted definitions. -/
+private theorem substTyping_extend (Γ : VarTyping Expression)
+    (defs : List (Expression.Ident × Expression.Ty)) :
+    substTyping S (Γ.extend defs) = (substTyping S Γ).extend (defs.map (substOcc S)) := by
+  funext y
+  simp only [substTyping, VarTyping.extend, List.find?_map]
+  have : ((fun d : Expression.Ident × Expression.Ty => d.fst == y) ∘ substOcc S) =
+      (fun d => d.1 == y) := rfl
+  rw [this]
+  cases defs.find? (fun d => d.1 == y) <;> rfl
+
+/-- The typed variables a substituted command reads and defines are those of the source command
+    with `S` applied to their types. -/
+private theorem command_subst_typed (c : Command) :
+    HasTypedVarsImp.typedReadVars (P := Expression) (Core.Statement.Command.subst S c) =
+      (HasTypedVarsImp.typedReadVars (P := Expression) c).map (substOcc S) ∧
+    HasTypedVarsImp.typedDefinedVars (P := Expression) (Core.Statement.Command.subst S c) =
+      (HasTypedVarsImp.typedDefinedVars (P := Expression) c).map (substOcc S) := by
+  cases c with
+  | cmd c =>
+    cases c with
+    | init x ty e md =>
+      cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+        Core.Statement.substExprOrNondet, ExprOrNondet.map, HasTypedVarsImp.typedReadVars,
+        HasTypedVarsImp.typedDefinedVars, CmdExt.typedReadVars, CmdExt.typedDefinedVars,
+        Cmd.getTypedVars, Cmd.typedDefinedVars, ExprOrNondet.getTypedVars,
+        HasFvars.getTypedFvars, Expression.typedFvars_applyTypeSubst]
+    | set x e md =>
+      cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+        Core.Statement.substExprOrNondet, ExprOrNondet.map, HasTypedVarsImp.typedReadVars,
+        HasTypedVarsImp.typedDefinedVars, CmdExt.typedReadVars, CmdExt.typedDefinedVars,
+        Cmd.getTypedVars, Cmd.typedDefinedVars, ExprOrNondet.getTypedVars,
+        HasFvars.getTypedFvars, Expression.typedFvars_applyTypeSubst]
+    | _ => simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+        HasTypedVarsImp.typedReadVars, HasTypedVarsImp.typedDefinedVars, CmdExt.typedReadVars,
+        CmdExt.typedDefinedVars, Cmd.getTypedVars, Cmd.typedDefinedVars,
+        HasFvars.getTypedFvars, Expression.typedFvars_applyTypeSubst]
+  | call p tyArgs args md =>
+    simp [Core.Statement.Command.subst, HasTypedVarsImp.typedReadVars,
+      HasTypedVarsImp.typedDefinedVars, CmdExt.typedReadVars, CmdExt.typedDefinedVars,
+      getInputExprs_subst, List.flatMap_map, HasFvars.getTypedFvars,
+      Expression.typedFvars_applyTypeSubst,
+      List.map_flatMap]
+
+/-- The typed variables a substituted statement defines are those of the source statement with
+    `S` applied to their types. -/
+private theorem typedDefinedVars_subst (s : Statement) :
+    Stmt.typedDefinedVars (Core.Statement.Statement.subst S s) =
+      (Stmt.typedDefinedVars s).map (substOcc S) := by
+  cases s with
+  | cmd c => rw [Statement_subst_cmd]; exact (command_subst_typed c).2
+  | block => rw [Statement_subst_block]; rfl
+  | ite => rw [Statement_subst_ite]; rfl
+  | loop => rw [Statement_subst_loop]; rfl
+  | exit => rw [Statement_subst_exit]; rfl
+  | typeDecl => rw [Statement_subst_typeDecl]; rfl
+
+/-- The typed variables a substituted guard reads are those of the source guard with `S` applied
+    to their types. -/
+private theorem exprOrNondet_typed_subst (g : ExprOrNondet Expression) :
+    (g.map (LExpr.applyTypeSubst · S)).getTypedVars = g.getTypedVars.map (substOcc S) := by
+  cases g <;> simp [ExprOrNondet.map, ExprOrNondet.getTypedVars, HasFvars.getTypedFvars,
+    Expression.typedFvars_applyTypeSubst]
+
+/-- **The substitution keeps the annotations well typed**, under the typing with `S` applied. -/
+theorem Statements_subst_fvarTypesWellAnnotated (ss : List Statement) (Γ : VarTyping Expression)
+    (h : Block.fvarTypesWellAnnotated Γ ss) :
+    Block.fvarTypesWellAnnotated (substTyping S Γ) (ss.map (Core.Statement.Statement.subst S)) := by
+  revert Γ
+  suffices hs : ∀ s : Statement, ∀ Γ, Stmt.fvarTypesWellAnnotated Γ s →
+      Stmt.fvarTypesWellAnnotated (substTyping S Γ) (Core.Statement.Statement.subst S s) by
+    induction ss with
+    | nil => intro _ _; trivial
+    | cons s rest ih =>
+      intro Γ h
+      refine ⟨hs s Γ h.1, ?_⟩
+      rw [typedDefinedVars_subst, ← substTyping_extend]
+      exact ih _ h.2
+  intro s
+  induction s using Stmt.rec (motive_2 := fun ss => ∀ Γ, Block.fvarTypesWellAnnotated Γ ss →
+      Block.fvarTypesWellAnnotated (substTyping S Γ) (ss.map (Core.Statement.Statement.subst S)))
+    with
+  | cmd c =>
+    intro Γ h
+    rw [Statement_subst_cmd]
+    simp only [Stmt.fvarTypesWellAnnotated, (command_subst_typed c).1] at h ⊢
+    exact annotates_subst h
+  | block l ss md ih =>
+    intro Γ h; rw [Statement_subst_block]; exact ih Γ h
+  | ite c tss ess md iht ihe =>
+    intro Γ h
+    rw [Statement_subst_ite]
+    simp only [Stmt.fvarTypesWellAnnotated, exprOrNondet_typed_subst] at h ⊢
+    exact ⟨annotates_subst h.1, iht Γ h.2.1, ihe Γ h.2.2⟩
+  | loop g m i body md ih =>
+    intro Γ h
+    rw [Statement_subst_loop]
+    simp only [Stmt.fvarTypesWellAnnotated, exprOrNondet_typed_subst] at h ⊢
+    refine ⟨annotates_subst h.1, ?_, ?_, ih Γ h.2.2.2⟩
+    · cases m with
+      | none => intro _ _ hx; simp at hx
+      | some e =>
+        have := annotates_subst (S := S) h.2.1
+        simpa [HasFvars.getTypedFvars, Expression.typedFvars_applyTypeSubst] using this
+    · have := annotates_subst (S := S) h.2.2.1
+      simpa [HasFvars.getTypedFvars, Expression.typedFvars_applyTypeSubst, List.flatMap_map,
+        List.map_flatMap] using this
+  | exit => intro Γ _; rw [Statement_subst_exit]; trivial
+  | typeDecl => intro Γ _; rw [Statement_subst_typeDecl]; trivial
+  | nil => intros; trivial
+  | cons s rest ihs ihr =>
+    intros
+    rename_i Γ h
+    refine ⟨ihs Γ h.1, ?_⟩
+    rw [typedDefinedVars_subst, ← substTyping_extend]
+    exact ihr _ h.2
+
+/-- **The substitution keeps a list call-free.** -/
+theorem Statements_subst_noCalls (ss : List Statement) :
+    Statements.noCalls (ss.map (Core.Statement.Statement.subst S)) = Statements.noCalls ss := by
+  unfold Statements.noCalls
+  suffices hs : ∀ s : Statement, Stmt.allSubstmts Statement.isNotCall
+      (Core.Statement.Statement.subst S s) = Stmt.allSubstmts Statement.isNotCall s by
+    induction ss with
+    | nil => rfl
+    | cons s rest ih => simp only [List.map_cons, Block.allSubstmts_cons, hs, ih]
+  intro s
+  induction s using Stmt.rec (motive_2 := fun ss =>
+      Block.allSubstmts Statement.isNotCall (ss.map (Core.Statement.Statement.subst S)) =
+        Block.allSubstmts Statement.isNotCall ss) with
+  | cmd c =>
+    rw [Statement_subst_cmd, Stmt.allSubstmts_cmd, Stmt.allSubstmts_cmd]
+    cases c <;> rfl
+  | block l ss md ih =>
+    rw [Statement_subst_block, Stmt.allSubstmts_block, Stmt.allSubstmts_block, ih]; rfl
+  | ite c tss ess md iht ihe =>
+    rw [Statement_subst_ite, Stmt.allSubstmts_ite, Stmt.allSubstmts_ite, iht, ihe]; rfl
+  | loop g m i body md ih =>
+    rw [Statement_subst_loop, Stmt.allSubstmts_loop, Stmt.allSubstmts_loop, ih]; rfl
+  | exit => rw [Statement_subst_exit]
+  | typeDecl => rw [Statement_subst_typeDecl]
+  | nil => rfl
+  | cons s rest ihs ihr =>
+    simp only [List.map_cons, Block.allSubstmts_cons, ihs, ihr]
+
+/-- The empty type substitution fixes a statement. -/
+theorem Statement_subst_empty (s : Statement) : Core.Statement.Statement.subst [] s = s := by
+  have hc : ∀ c : Command, Core.Statement.Command.subst [] c = c := by
+    intro c
+    cases c with
+    | cmd c =>
+      cases c with
+      | init x ty e md =>
+        cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+          Core.Statement.substExprOrNondet, ExprOrNondet.map, LExpr.applyTypeSubst_nil,
+          LTy.subst_empty]
+      | set x e md =>
+        cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+          Core.Statement.substExprOrNondet, ExprOrNondet.map, LExpr.applyTypeSubst_nil]
+      | _ => simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+          LExpr.applyTypeSubst_nil]
+    | call p tyArgs args md =>
+      simp only [Core.Statement.Command.subst, CmdExt.call.injEq, true_and]
+      refine ⟨?_, List.map_id'' (fun a => ?_) args, trivial⟩
+      · cases tyArgs <;> simp [List.map_id'' LTy.subst_empty]
+      · cases a <;> simp [Core.Statement.CallArg.subst, CallArg.mapInput,
+          LExpr.applyTypeSubst_nil]
+  induction s using Stmt.rec (motive_2 := fun ss =>
+      ss.map (Core.Statement.Statement.subst []) = ss) with
+  | cmd c => rw [Statement_subst_cmd, hc]
+  | block l ss md ih => rw [Statement_subst_block, ih]
+  | ite c tss ess md iht ihe =>
+    rw [Statement_subst_ite, iht, ihe]
+    cases c <;> simp [ExprOrNondet.map, LExpr.applyTypeSubst_nil]
+  | loop g m i body md ih =>
+    rw [Statement_subst_loop, ih]
+    cases g <;> cases m <;>
+      simp [ExprOrNondet.map, LExpr.applyTypeSubst_nil, List.map_id'']
+  | exit => rw [Statement_subst_exit]
+  | typeDecl => rw [Statement_subst_typeDecl]
+  | nil => rfl
+  | cons s rest ihs ihr => simp only [List.map_cons, ihs, ihr]
+
+/-- `mapExprTys` of a substitution is `applyTypeSubst`. -/
+theorem mapExprTys_subst (e : Expression.Expr) :
+    Lambda.mapExprTys (LMonoTy.subst S) e = e.applyTypeSubst S :=
+  (LExpr.applyTypeSubst_eq_replaceUserProvidedType e S).symm
+
+mutual
+/-- **Mapping the types of a statement by a substitution substitutes it**, when its declared
+    types and call type arguments are monotypes. -/
+theorem Statement.mapStmtTys_subst :
+    ∀ s : Statement, Statement.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) s →
+      mapStmtTys (LMonoTy.subst S) s = Core.Statement.Statement.subst S s
+  | .cmd (.cmd (.init x ty e md)), hs => by
+    obtain ⟨τ, rfl⟩ := hs
+    rw [mapStmtTys_cmd, mapCmdTys_init, Statement_subst_cmd]
+    cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+      Core.Statement.substExprOrNondet, ExprOrNondet.map, mapLTyTys, LTy.subst, LTy.subst.go,
+      mapExprTys_subst]
+  | .cmd (.cmd (.set x e md)), _ => by
+    rw [mapStmtTys_cmd, mapCmdTys_set, Statement_subst_cmd]
+    cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
+      Core.Statement.substExprOrNondet, ExprOrNondet.map, mapExprTys_subst]
+  | .cmd (.cmd (.assert l b md)), _ => by
+    rw [mapStmtTys_cmd, mapCmdTys_assert, Statement_subst_cmd]
+    simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, mapExprTys_subst]
+  | .cmd (.cmd (.assume l b md)), _ => by
+    rw [mapStmtTys_cmd, mapCmdTys_assume, Statement_subst_cmd]
+    simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, mapExprTys_subst]
+  | .cmd (.cmd (.cover l b md)), _ => by
+    rw [mapStmtTys_cmd, mapCmdTys_cover, Statement_subst_cmd]
+    simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, mapExprTys_subst]
+  | .cmd (.call pname tyArgs args md), hs => by
+    rw [mapStmtTys_cmd, mapCmdTys_call, Statement_subst_cmd]
+    simp only [Core.Statement.Command.subst, Stmt.cmd.injEq, CmdExt.call.injEq, true_and,
+      and_true]
+    refine ⟨?_, ?_⟩
+    · cases tyArgs with
+      | none => rfl
+      | some tys =>
+        simp only [Option.map_some, Option.some.injEq]
+        refine List.map_congr_left fun ty hty => ?_
+        obtain ⟨τ, rfl⟩ := hs tys rfl ty hty
+        rfl
+    · refine List.map_congr_left fun a _ => ?_
+      simp only [Core.Statement.CallArg.subst]
+      congr 1
+      funext e
+      exact mapExprTys_subst e
+  | .block l body md, hs => by
+    rw [mapStmtTys_block, Statement_subst_block, Statements.mapStmtsTys_subst body hs]
+  | .ite c thenb elseb md, hs => by
+    rw [mapStmtTys_ite, Statement_subst_ite, Statements.mapStmtsTys_subst thenb hs.1,
+      Statements.mapStmtsTys_subst elseb hs.2]
+    congr 1
+    cases c <;> simp [ExprOrNondet.map, mapExprTys_subst]
+  | .loop g m i body md, hs => by
+    rw [mapStmtTys_loop, Statement_subst_loop, Statements.mapStmtsTys_subst body hs]
+    congr 1
+    · cases g <;> simp [ExprOrNondet.map, mapExprTys_subst]
+    · cases m <;> simp [mapExprTys_subst]
+    · exact List.map_congr_left fun p _ => by simp [mapExprTys_subst]
+  | .exit l md, _ => by rw [mapStmtTys_exit, Statement_subst_exit]
+  | .typeDecl t md, _ => by rw [mapStmtTys_typeDecl, Statement_subst_typeDecl]
+
+/-- `Statement.mapStmtTys_subst` on lists. -/
+theorem Statements.mapStmtsTys_subst :
+    ∀ ss : List Statement, Statements.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) ss →
+      mapStmtsTys (LMonoTy.subst S) ss = ss.map (Core.Statement.Statement.subst S)
+  | [], _ => by rw [mapStmtsTys_nil]; rfl
+  | s :: ss, hs => by
+    rw [mapStmtsTys_cons, Statement.mapStmtTys_subst s hs.1, Statements.mapStmtsTys_subst ss hs.2]
+    rfl
+end
+
+end StatementSubst
 
 namespace TypeSpec
 

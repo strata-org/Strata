@@ -282,6 +282,27 @@ Result: ✅ pass
   (options := { Core.VerifyOptions.quiet with
     solver := "z3", solverOptions := #[("smt.mbqi", "true")] })
 
+-- A datatype that holds a set only through another datatype declared after it in the same
+-- mutual block (`Outer` through `Inner`) holds sets too, so a query with a term of its sort
+-- keeps the axiom although its goal is about membership only.
+private def setMutualDatatypePgm :=
+#strata
+program Core;
+
+datatype Outer { MkOuter(inner: Inner) }
+datatype Inner { MkInner(items: Set int), Wrap(o: Outer) };
+
+procedure ThroughMutual(s : Set int, o1 : Outer, o2 : Outer)
+{
+  assume [same]: o1 == o2;
+  assert [mem]: Set.contains(s, 1);
+};
+#end
+
+/-- info: extensionality axioms: 1 -/
+#guard_msgs in
+#eval extensionalityCount setMutualDatatypePgm
+
 -- A map of sets, here only read: the map itself has a sort that holds sets.
 private def setMapValuePgm :=
 #strata

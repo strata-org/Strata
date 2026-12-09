@@ -10,7 +10,7 @@ meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 import Strata.Transform.BetaReduce
 import Strata.Languages.Core.ObligationExtraction
-meta import StrataTest.DL.SMT.EncodingTestUtils
+meta import StrataTest.Languages.SMT.EncodingTestUtils
 
 meta section
 

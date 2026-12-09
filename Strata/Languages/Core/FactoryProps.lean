@@ -13,14 +13,21 @@ import all Strata.DL.Lambda.TypeFactory
 import all Strata.DL.Lambda.FactoryWF
 import Strata.DL.Lambda.FactoryProps
 import Strata.Util.Tactics
+public import Strata.DL.Lambda.ConcreteEvalSubstOpaque
+import Strata.DL.Lambda.IntBoolFactoryProps
+import Strata.DL.Lambda.ConcreteEvalSubstOpaqueProps
+import Strata.Languages.Core.AggregateTypesFactoryProps
 
 /-! # Properties of the Core factory and the builtin known-type table
 
 Key theorems: `Factory_opTypes_wellKinded` (every `Core.Factory` operator type
 is well kinded under the builtin table), `wellKinded_of_knownArityOkB`, and
-`Factory_all_of_WFFactoryArray` (a check holding on the builtin array holds on
-`Core.Factory`), and `mapConstFunc_eval_ground` / `seqEmptyFunc_eval_ground` (the
-evaluators that read the operator's type annotation evaluate only at a ground one). -/
+`Factory_forall_of_WFFactoryArray` / `Factory_all_of_WFFactoryArray` (a property or check
+holding on the builtin array holds on `Core.Factory`), and `mapConstFunc_eval_ground` /
+`seqEmptyFunc_eval_ground` (the evaluators that read the operator's type annotation evaluate
+only at a ground one), and `Factory_concreteEvalNatural` / `Factory_concreteEvalRenames`
+(every function of `Core.Factory` has a concrete evaluator that commutes with substituting
+sorts for opaque types and with renaming free variables). -/
 
 public section
 
@@ -66,6 +73,14 @@ theorem knownTypes_getElem? (nm : String) :
 theorem knownTypes_int : (Core.KnownTypes : Lambda.KnownTypes)["int"]? = some 0 := by
   rw [knownTypes_getElem?]; decide
 
+/-- The builtin table registers `bool` without arguments. -/
+theorem knownTypes_bool : (Core.KnownTypes : Lambda.KnownTypes)["bool"]? = some 0 := by
+  rw [knownTypes_getElem?]; decide
+
+/-- The builtin table registers `arrow` with two arguments. -/
+theorem knownTypes_arrow : (Core.KnownTypes : Lambda.KnownTypes)["arrow"]? = some 2 := by
+  rw [knownTypes_getElem?]; decide
+
 /-- Only the names the builtin table is built from are registered in it. -/
 theorem mem_knownArities_of_mem_knownTypes {nm : String}
     (h : nm ∈ (Core.KnownTypes : Lambda.KnownTypes)) :
@@ -109,17 +124,23 @@ theorem wellKinded_of_knownArityOkB (depth : Nat) :
         obtain ⟨arg, harg, hmem'⟩ := hmem
         exact ih arg (hargs arg harg) ref n hmem'
 
-/-- A Boolean check that holds on every entry of the built-in function array
-    holds on every function of `Core.Factory`. -/
-theorem Factory_all_of_WFFactoryArray (p : LFunc CoreLParams → Bool)
-    (hall : (WFFactoryArray.toList.all fun wf => p wf.func) = true) :
-    ∀ f ∈ Core.Factory.toArray, p f = true := by
+/-- A property that holds on every entry of the built-in function array holds on every
+    function of `Core.Factory`. -/
+theorem Factory_forall_of_WFFactoryArray {P : LFunc CoreLParams → Prop}
+    (hall : ∀ wf ∈ WFFactoryArray.toList, P wf.func) : ∀ f ∈ Core.Factory.toArray, P f := by
   intro f hf
   have hfArr :
       f ∈ (Lambda.Factory.ofArray (WFFactoryArray.map (·.func))).toArray :=
     hf
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hfArr)
-  exact List.all_eq_true.mp hall wf (Array.mem_toList_iff.mpr hwf)
+  exact hall wf (Array.mem_toList_iff.mpr hwf)
+
+/-- A Boolean check that holds on every entry of the built-in function array
+    holds on every function of `Core.Factory`. -/
+theorem Factory_all_of_WFFactoryArray (p : LFunc CoreLParams → Bool)
+    (hall : (WFFactoryArray.toList.all fun wf => p wf.func) = true) :
+    ∀ f ∈ Core.Factory.toArray, p f = true :=
+  Factory_forall_of_WFFactoryArray (P := fun f => p f = true) (List.all_eq_true.mp hall)
 
 /-- In a context whose known types are Core's builtin table, the type of every
     `Core.Factory` operator, as the arrow from its inputs to its output, is well
@@ -208,6 +229,69 @@ theorem seqEmptyFunc_eval_ground {ceval : ConcreteEval CoreLParams}
     (h : ceval md ty args = some r) : ∃ t s, ty = some t ∧ t.toSort? = some s := by
   obtain ⟨cs, c, hev⟩ := polyLitOp_eval_some hce h
   exact AggregateLitEval.seqEmpty_ground hev
+
+/-- **Every function of `Core.Factory` has a natural concrete evaluator**
+    (`LFunc.ConcreteEvalNatural`): each built-in function either has no evaluator or is built
+    by `unaryOp`, `binaryOp`, `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp` or `polyLitOp`,
+    or is `select`. -/
+theorem Factory_concreteEvalNatural : ∀ f ∈ Core.Factory.toArray, f.ConcreteEvalNatural := by
+  have hall : ∀ wf ∈ WFFactoryArray.toList, wf.func.ConcreteEvalNatural := by
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList, List.forall_mem_append]
+    repeat' apply And.intro
+    all_goals
+      repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+      exact List.forall_mem_nil _
+    all_goals
+      first
+      | exact LFunc.ConcreteEvalNatural.of_none rfl
+      | exact binaryOp_concreteEvalNatural
+      | exact heteroBinaryOp_concreteEvalNatural
+      | exact ternaryOp_concreteEvalNatural
+      | exact unaryOp_concreteEvalNatural
+      | exact shortCircuitOp_concreteEvalNatural
+      | exact mapConstFunc_concreteEvalNatural
+      | exact mapSelectFunc_concreteEvalNatural
+      | exact mapUpdateFunc_concreteEvalNatural
+      | exact seqLengthFunc_concreteEvalNatural
+      | exact seqEmptyFunc_concreteEvalNatural
+      | exact seqAppendFunc_concreteEvalNatural
+      | exact seqSelectFunc_concreteEvalNatural
+      | exact seqSelectUnsafeFunc_concreteEvalNatural
+      | exact seqBuildFunc_concreteEvalNatural
+      | exact seqUpdateFunc_concreteEvalNatural
+      | exact seqUpdateUnsafeFunc_concreteEvalNatural
+      | exact seqContainsFunc_concreteEvalNatural
+      | exact seqTakeFunc_concreteEvalNatural
+      | exact seqTakeUnsafeFunc_concreteEvalNatural
+      | exact seqDropFunc_concreteEvalNatural
+      | exact seqDropUnsafeFunc_concreteEvalNatural
+  exact Factory_forall_of_WFFactoryArray hall
+
+
+/-- **Every function of `Core.Factory` has a concrete evaluator that commutes with renaming free
+    variables** (`LFunc.ConcreteEvalRenames`): each built-in function either has no evaluator or
+    is built by `unaryOp`, `binaryOp`, `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp` or
+    `polyLitOp`, or is `select`. -/
+theorem Factory_concreteEvalRenames : ∀ f ∈ Core.Factory.toArray, f.ConcreteEvalRenames := by
+  have hall : ∀ wf ∈ WFFactoryArray.toList, wf.func.ConcreteEvalRenames := by
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList, List.forall_mem_append]
+    repeat' apply And.intro
+    all_goals
+      repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+      exact List.forall_mem_nil _
+    all_goals
+      first
+      | exact LFunc.ConcreteEvalRenames.of_none rfl
+      | exact binaryOp_concreteEvalRenames
+      | exact heteroBinaryOp_concreteEvalRenames
+      | exact ternaryOp_concreteEvalRenames
+      | exact unaryOp_concreteEvalRenames
+      | exact shortCircuitOp_concreteEvalRenames
+      | exact polyLitOp_concreteEvalRenames
+      | exact mapSelectFunc_concreteEvalRenames
+  exact Factory_forall_of_WFFactoryArray hall
 
 end Core
 

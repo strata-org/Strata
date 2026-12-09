@@ -182,39 +182,7 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify wpLiftPgm
-  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating })
-
-/-- For each failing obligation of `wpLiftPgm` under `--vcgen wp`, whether the seeds of the WP and
-    SSA phases apply: the lift's per-phase record (`VCResult.liftPhaseLogLines`) has a line for
-    each of the two phases, and neither records that the phase's recomputed unit differs from
-    its output unit (`seed: recomputed unit differs`); otherwise those lines. -/
-private def seeds : IO Unit := do
-  let options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating }
-  let rs ← Core.verify wpLiftPgm (options := options)
-  let names := ((_root_.Core.coreLinkedPhases options).map (·.phase.name)).reverse
-  for r in rs.toList do
-    if r.formatOutcome.startsWith "❌" then
-      let lines := (r.liftPhaseLogLines names).filter fun l =>
-        l.startsWith "wp:" || l.startsWith "ssa:"
-      let noted := lines.any fun l => (l.splitOn "seed:").length > 1
-      IO.println s!"{r.obligation.label}: \
-        {if lines.length == 2 && !noted then "seeds apply" else toString lines}"
-
-/--
-info: thenFails: seeds apply
-elseFails: seeds apply
-elseOrderFails: seeds apply
-writeThroughFails: seeds apply
-restoreFails: seeds apply
-carryFails: seeds apply
-literalGuardFails: seeds apply
-realThenFails: seeds apply
-realElseFails: seeds apply
-exitInElseFails: seeds apply
-inoutFails: seeds apply
--/
-#guard_msgs in
-#eval seeds
+  (options := { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating })
 
 end Strata.WPLiftTest
 

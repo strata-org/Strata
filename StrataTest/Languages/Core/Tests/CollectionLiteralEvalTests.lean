@@ -84,11 +84,20 @@ private def factorySelect (ty : Option LMonoTy) (es : Array (Int × Int)) (k : I
 -- and declines at an annotation whose result type is not the literal's.
 #guard factorySelect (some (.arrow (mapTy .int .int) (.arrow .int .bool))) #[(1, 10)] 1 = none
 
--- Keys of a sort containing `Map` are not compared, so select and update decline.
+-- Keys holding a map literal are not compared, so select and update decline.
 private def mapKeyed : LConst :=
   .mapConst (.tcons "Map" [intS, intS]) intS (.intConst 0) #[]
 #guard AggregateLitEval.mapSelect none [mapKeyed, intMap #[]] = none
 #guard AggregateLitEval.mapUpdate none [mapKeyed, intMap #[], .intConst 1] = none
+
+-- A key of a sort containing `Map` that holds no map literal, such as the empty sequence of
+-- maps, is compared syntactically.
+private def mapSeqS : LSort := .tcons "Sequence" [.tcons "Map" [intS, intS]]
+private def noMaps : LConst := .sequenceConst (.tcons "Map" [intS, intS]) #[]
+private def seqMapKeyed : LConst := .mapConst mapSeqS intS (.intConst 0) #[(noMaps, .intConst 7)]
+#guard AggregateLitEval.mapSelect none [seqMapKeyed, noMaps] = some (.intConst 7)
+#guard AggregateLitEval.mapUpdate none [seqMapKeyed, noMaps, .intConst 1] =
+  some (.mapConst mapSeqS intS (.intConst 0) #[(noMaps, .intConst 1)])
 
 /-! ## Map literals at a key sort that is not canonical
 
@@ -120,7 +129,7 @@ private def factorySelectE (m key : LConst) : Option Expression.Expr :=
 #guard factorySelectE (fieldMap #[("a", 1)]) (field "b") =
   some (.ite valueLoc (.eq valueLoc (.const valueLoc (field "b")) (.const valueLoc (field "a")))
     (.const valueLoc (boxInt 1)) (.const valueLoc (boxInt 0)))
--- At a key sort without `Map`, a key holding no datatype value, such as the empty `Sequence Field`,
+-- A key holding no map literal and no datatype value, such as the empty `Sequence Field`,
 -- is compared syntactically, so `select` returns the value of its entry.
 private def seqKey : LConst := .sequenceConst fieldS #[]
 #guard (mapSelectFunc.func.concreteEval.bind fun ev =>
@@ -178,9 +187,12 @@ private def seqKeyMap (es : Array (LConst × LConst)) : LConst :=
 #guard AggregateLitEval.seqDrop none [intSeq #[1, 2, 3], .intConst 1] = some (intSeq #[2, 3])
 #guard AggregateLitEval.seqDrop none [intSeq #[1, 2, 3], .intConst (-1)] = none
 
--- Elements of a sort containing `Map` are not compared, so `contains` declines.
+-- Elements holding a map literal are not compared, so `contains` declines...
 private def seqOfMaps : LConst := .sequenceConst (.tcons "Map" [intS, intS]) #[intMap #[]]
 #guard AggregateLitEval.seqContains none [seqOfMaps, intMap #[]] = none
+-- ...but an element of a sort containing `Map` that holds none is compared.
+#guard AggregateLitEval.seqContains none [.sequenceConst mapSeqS #[noMaps], noMaps] =
+  some (.boolConst true)
 
 /-! ## Size bound
 

@@ -66,6 +66,11 @@ def TypeScopes.addCFGInits (vt : TypeScopes) (g : DetCFG) : TypeScopes :=
 @[expose] def TypeScopes.instVarTyping (S : Subst) (ts : TypeScopes) : VarTyping Expression :=
   fun x => (ts.find? x).map (mapLTyTys (LMonoTy.subst S))
 
+/-- The variable scopes `ts` with the type substitution `S` applied to every declared type: the
+    scopes whose lookups are `ts.instVarTyping S`. -/
+@[expose] def TypeScopes.substTys (S : Subst) (ts : TypeScopes) : TypeScopes :=
+  ts.mapValues (mapLTyTys (LMonoTy.subst S))
+
 /-- Every declaration of `ts` is also a declaration of `ts'`, at the same type. -/
 @[expose] def ScopeExtends (ts ts' : TypeScopes) : Prop :=
   ∀ x ty, ts.find? x = some ty → ts'.find? x = some ty
@@ -93,9 +98,13 @@ def TypeScopes.monoType? (vt : TypeScopes) (x : Expression.Ident) :
     Option Lambda.LMonoTy :=
   (vt.find? x).bind Lambda.LTy.toMonoType?
 
-/-- Every binder annotation in `e` applies only type constructors registered at their arity. -/
-@[expose] def BinderAnnotsKnown (C : LContext CoreLParams) (e : Expression.Expr) : Prop :=
-  ∀ t ∈ LExpr.binderAnnotations e, LMonoTy.knownInstance t C.knownTypes = true
+/-- The binder and operator annotations of `e` apply only type constructors registered at their
+    arity. -/
+structure AnnotsKnown (C : LContext CoreLParams) (e : Expression.Expr) : Prop where
+  /-- Every binder annotation is an instance of the known types. -/
+  binder : ∀ t ∈ LExpr.binderAnnotations e, LMonoTy.knownInstance t C.knownTypes = true
+  /-- Every operator annotation is an instance of the known types. -/
+  op : ∀ o t, (o, t) ∈ LExpr.opAnnots e → LMonoTy.knownInstance t C.knownTypes = true
 
 /-- The annotations of `e` agree with the variable scopes `ts` and the function table of `C`. -/
 structure ScopesAnnotAgree (C : LContext CoreLParams) (ts : TypeScopes) (e : Expression.Expr) :

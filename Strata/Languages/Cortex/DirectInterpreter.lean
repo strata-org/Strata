@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.Heap
+public import Strata.Languages.Cortex.HeapDefaults
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Core.Factory
@@ -17,9 +17,14 @@ import all Strata.DL.Lambda.FactoryProps
 # The direct Cortex interpreter (for debugging)
 
 A Cortex interpreter with its own heap and exceptions, not connected to Core's semantics; no
-test or pipeline runs it. `interpretProgramDirect` runs it after the cleanup, LowerDispatch,
-LowerGlobals, FieldCasts and LowerCTE, to compare a run with `Cortex.Interp`: a difference
-points at the lowering passes `Cortex.Interp` runs and this interpreter does not.
+pipeline runs it, and one test (`CortexConstrainedFields.lean`) compares it with `Cortex.Interp`.
+`interpretProgramDirect` runs it after the cleanup, LowerDispatch, LowerGlobals, FieldCasts, the
+witness writes of constrained fields (`withWitnessWrites`) and LowerCTE, to compare a run with
+`Cortex.Interp`: a difference points at the lowering passes `Cortex.Interp` runs and this
+interpreter does not. These passes differ from the interpreter route's in that `LowerGlobals` runs
+before `FieldCasts`, LowerCTE is `runWith true` instead of `runTests`, there is no `noObjectPass`
+(this interpreter's reference to no object is the integer `-1`), and no shared pass runs beyond the
+cleanup and LowerDispatch.
 -/
 
 namespace Cortex.DirectInterp
@@ -60,10 +65,6 @@ abbrev Trace := List Event
 
 @[expose] def exprFuel : Nat := 1000
 
-/-- The longest array the interpreter allocates. A `newArray` of a greater length stops the run:
-all the elements are allocated in one step, so the fuel does not bound their number. -/
-@[expose] def maxArrayLength : Nat := 65536
-
 @[expose] def evalPure (f : LFactory) (σ : Store) (e : Expr) : Option Expr :=
   match LExpr.eval exprFuel f σ e with
   | (v, .value true) => some v
@@ -98,6 +99,8 @@ inductive StopReason where
   | indexOutOfRange (index : Int) (length : Nat)
   | elementTypeMismatch (elemTy : Core.Expression.Ty) (array : LMonoTy)
   | elementNotAReference (array : LMonoTy)
+  /-- A command this interpreter does not run. -/
+  | unsupported (what : String)
   /-- `r`, located at `md` (`StopReason.locate`). -/
   | at (md : MD) (r : StopReason)
   deriving Repr, Inhabited
@@ -572,14 +575,16 @@ mutual
     match arrayElem? a.type with
     | none => throw .notAnArray
     | some et =>
-      if isRefTy prog (mono et) then
+      let ct := prog.componentOf et
+      if isRefTy prog (mono ct) then
         let (_, o) ← deref ρ.heap (← evalExpr ρ.factory ρ.store obj)
-        let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type et then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
+        let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type ct then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
         pure ⟨σ', ρ.heap, ρ.next, .normal⟩
       else throw (.elementNotAReference a.type)
   | _, ρ, .throw e _ => do
     let v ← evalExpr ρ.factory ρ.store e
     pure ⟨ρ.store, ρ.heap, ρ.next, .exn v⟩
+  | _, _, .opaque .. => throw (.unsupported "opaque")
   | 0, _, .call _ _ _ _ | 0, _, .virtualCall _ _ _ _ _ => throw .fuelExhausted
   | fuel + 1, ρ, .call lhs n args md => callProc prog (run prog fuel) ρ lhs n args md
   | fuel + 1, ρ, .virtualCall lhs owner meth args md => do

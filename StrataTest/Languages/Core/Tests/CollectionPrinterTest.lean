@@ -100,6 +100,18 @@ private def literalsProg : Core.Program :=
       #[(.intConst 1, .intConst 10), (.intConst 2, .intConst 20)])),
     initVar "q" (seqTy .int) (.const Core.valueLoc (.sequenceConst .int #[.intConst 1, .intConst 2]))]
 
+/-- Declares a map `m` and two updates of it whose keys end in `]`: a lookup in `m`, and a lookup
+    in an update of `m`. -/
+private def bracketKeyUpdatesProg : Core.Program :=
+  let mTy := mapTy .int .int
+  let m : Expression.Expr := .fvar Core.valueLoc ⟨"m", ()⟩ (some mTy)
+  let get (m k : Expression.Expr) := opApp "select" [m, k]
+  let upd (m k v : Expression.Expr) := opApp "update" [m, k, v]
+  procProg [
+    Statement.init "m" (.forAll [] mTy) .nondet .empty,
+    initVar "a" mTy (upd m (get m (intLit 0)) (intLit 0)),
+    initVar "b" mTy (upd m (get (upd m (intLit 1) (intLit 2)) (intLit 3)) (intLit 4))]
+
 /-- The printed program followed by its AST-to-CST conversion errors, one per
     line, or `[]` when there are none. -/
 private def printWithErrors (p : Core.Program) : String :=
@@ -180,7 +192,7 @@ errors:
 
 procedure P ()
 {
-  var m : Map int int := ((mapConst<int>(0))[2:=20])[1:=10];
+  var m : Map int int := ((mapConst<int>(0))[2 := 20])[1 := 10];
   var q : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), 1), 2);
 };
 
@@ -188,6 +200,23 @@ errors: []
 -/
 #guard_msgs in
 #eval IO.println (printWithErrors literalsProg)
+
+/-! A map update prints `:=` with spaces, so a key that ends in `]` does not run into it as `]:`,
+the token that ends a label. -/
+
+/-- info: program Core;
+
+procedure P ()
+{
+  var m : (Map int int);
+  var a : Map int int := m[m[0] := 0];
+  var b : Map int int := m[(m[1 := 2])[3] := 4];
+};
+
+errors: []
+-/
+#guard_msgs in
+#eval IO.println (printWithErrors bracketKeyUpdatesProg)
 
 /-! A datatype value prints as its constructor application, also inside a map literal, and
 `Core.formatExprs` registers its constructors and datatypes, so it reports no conversion error. -/
@@ -201,7 +230,7 @@ private def heapLit : LConst :=
   .mapConst (.tcons "int" []) (.tcons "Map" [.tcons "Field" [], .tcons "Box" []]) (inner #[])
     #[(.intConst 1, inner #[(field "F2", boxInt 5)])]
 
-/-- info: BoxInt(5), F2, (mapConst<int>(mapConst<Field>(BoxInt(0))))[1:=(mapConst<Field>(BoxInt(0)))[F2:=BoxInt(5)]] -/
+/-- info: BoxInt(5), F2, (mapConst<int>(mapConst<Field>(BoxInt(0))))[1 := (mapConst<Field>(BoxInt(0)))[F2 := BoxInt(5)]] -/
 #guard_msgs in
 #eval IO.println (Core.formatExprs
   [.const Core.valueLoc (boxInt 5), .const Core.valueLoc (field "F2"), .const Core.valueLoc heapLit])
@@ -227,6 +256,7 @@ in its annotation is registered too: `Map MyType int` and `Sequence int` literal
 set operators round-trip: true
 sequence operators round-trip: true
 collection literals round-trip: true
+map updates with bracketed keys round-trip: true
 -/
 #guard_msgs in
 #eval do
@@ -234,5 +264,6 @@ collection literals round-trip: true
   IO.println s!"set operators round-trip: {← reprintsSame setOpsProg}"
   IO.println s!"sequence operators round-trip: {← reprintsSame seqOpsProg}"
   IO.println s!"collection literals round-trip: {← reprintsSame literalsProg}"
+  IO.println s!"map updates with bracketed keys round-trip: {← reprintsSame bracketKeyUpdatesProg}"
 
 end Strata.Test.CollectionPrinter

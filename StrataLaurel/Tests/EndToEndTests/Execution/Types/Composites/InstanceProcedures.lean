@@ -731,3 +731,18 @@ procedure checkedArgument()
   assert 1 == 1
 };
 #end
+
+/-! ## The expected type settles what a receiver binds
+
+`m<V>(self: V, x: V)` on a `Sub`, with a `Dog`, returns a `Cell<V>`: the expected `Cell<Obj>`
+makes `V` an `Obj`, which both are. -/
+
+#eval testLaurelExecution {} <|
+#strata
+program Laurel;
+composite Obj { var k: int }
+composite Dog extends Obj { var bark: int }
+composite Cell<X> { var v: X }
+composite Sub extends Obj { procedure m<V>(self: V, x: V) returns (r: Cell<V>) opaque ensures r#v == x { r := new Cell<V>; r#v := x }; }
+procedure main() entry opaque modifies * { var s: Sub := new Sub; var d: Dog := new Dog; var r: Cell<Obj> := s#m(d); assert r#v == d };
+#end

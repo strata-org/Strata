@@ -42,7 +42,7 @@ private def verdictName : BackLinkOutcome Core.Expression Core.Command → Strin
     return
   -- `outputSarif` makes `advisory` lift, so that the reconstruction is recorded.
   let options := { Core.VerifyOptions.default with
-    verbose := .quiet, vcgen := .symbolic, outputSarif := true, celMode := some .advisory }
+    verbose := .quiet, vcgen := .symbolic, outputSarif := true, celMode := .advisory }
   let results ← Core.verify failingProgram (options := options)
   let some result := results.find?
       (fun (result : Core.VCResult) => result.obligation.label == "must_be_42")

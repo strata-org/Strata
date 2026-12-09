@@ -10,7 +10,7 @@ import all Strata.Languages.Core.DefinitionSlicing
 import all Strata.DL.Imperative.PathConditionsFold
 import all Strata.DL.Imperative.PathConditionsFoldProps
 import Strata.DL.Imperative.PathConditionHolds
-import Strata.DL.Lambda.LExprDenoteEvalProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.Languages.Core.ObligationExtractionProps
 import Strata.Transform.Passive.CoreTyped
 

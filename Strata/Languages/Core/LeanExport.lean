@@ -6,8 +6,8 @@
 module
 
 public import Strata.Languages.Core.SMTEncoder
-public import Strata.DL.SMT.Lean.ExportConfig
-public import Strata.DL.SMT.Lean.Query
+public import Strata.Languages.SMT.Lean.ExportConfig
+public import Strata.Languages.SMT.Lean.Query
 
 /-!
 # Optional Lean export for Core verification
@@ -933,7 +933,7 @@ private def nesting (text : String) : Nat :=
 /-- The texts of `DatatypeTexts`, or an error when a part cannot be written. -/
 private def datatypeTexts (limit : Nat) (validity witness : Expr)
     (blocks : List (List Translate.Datatype)) (uses : Translate.DatatypeUses)
-    (sorts : List Strata.DL.SMT.Sort) : Except String DatatypeTexts := do
+    (sorts : List Strata.SMT.Sort) : Except String DatatypeTexts := do
   let some (chain, laws) := lawsChain validity
     | throw "The proposition has no premise of the laws of its datatypes"
   let selected := lawsParams chain laws

@@ -169,6 +169,8 @@ def transformToGoto (cprog : Core.Program) : Except Format CProverGOTO.Context :
   let Ctx := Core.initTyContext
   let Env := Lambda.TEnv.default
   let (cprog, _Env) ← Core.Program.typeCheck Ctx Env cprog |>.mapError (fun dm => dm.format none)
+  -- The GOTO translation reads each expression without its type ascriptions.
+  let cprog := cprog.eraseAscriptions
   dbg_trace f!"[Strata.Core] Type Checking Succeeded!"
   if h : cprog.decls.length = 1 then
     let decl := cprog.decls[0]'(by exact Nat.lt_of_sub_eq_succ h)

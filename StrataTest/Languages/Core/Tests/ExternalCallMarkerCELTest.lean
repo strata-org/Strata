@@ -53,7 +53,7 @@ def printVerdicts (marked : Bool) : IO Unit := do
   let program := if marked then mark program else program
   for cel in [Core.CELMode.off, .advisory, .gating] do
     for vcgen in [Core.VCGenMode.symbolic, .wp] do
-      let opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen, celMode := some cel }
+      let opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen, celMode := cel }
       let verdict ← (Core.verifyProgram program opts).toIO IO.userError
       let sarif ← (Core.verifyProgram program { opts with outputSarif := true }).toIO IO.userError
       let status := sarif.toList.map fun r =>
@@ -106,7 +106,7 @@ procedure p (b : bool, out y : int, out x : int) {
 def printBranch : IO Unit := do
   let program ← IO.ofExcept (strataProgramToCore branchPgm.program)
   let opts : Core.VerifyOptions :=
-    { Core.VerifyOptions.quiet with vcgen := .wp, celMode := some .gating, outputSarif := true }
+    { Core.VerifyOptions.quiet with vcgen := .wp, celMode := .gating, outputSarif := true }
   for r in ← (Core.verifyProgram program opts).toIO IO.userError do
     IO.println s!"{r.obligation.label}: {r.formatOutcome} \
       {(r.sourceCounterexampleProperties.map (·.1)).getD "-"}"

@@ -49,7 +49,7 @@ private def addContract : Core.PipelinePhase :=
     the default order, each VC generator; the reason a refused run is refused. -/
 private def report : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
-    let o := { Core.VerifyOptions.quiet with vcgen := v, celMode := some .gating }
+    let o := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating }
     for extra in [false, true] do
       let phases := Core.corePipelinePhases o ++ (if extra then [addContract] else [])
       try

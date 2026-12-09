@@ -899,9 +899,9 @@ private theorem cfgCmds_storedTysKnown (C : LContext CoreLParams) (P : Program)
 
 /-- A branch guard the CFG checker accepts: it resolves in a well-formed environment with an
     alias-resolved, monomorphic context, and its type unifies with `bool`. Under any `S` absorbing
-    the unifier for which the guard's binder annotations are registered once `S` is applied, the
-    guard with `S` applied is a well-typed boolean in the `S`-applied, alias-resolved scopes of the
-    environment it was resolved in. -/
+    the unifier for which the guard's binder and operator annotations are registered once `S` is
+    applied, the guard with `S` applied is a well-typed boolean in the `S`-applied, alias-resolved
+    scopes of the environment it was resolved in. -/
 private theorem cfgGuard_sound_output (C : LContext CoreLParams) (E E1 : TEnv Unit)
     (p : Expression.Expr) (pa : LExprT CoreLParams.mono) (boolS : SubstInfo) (S : Subst)
     (hres : SourceExpr.resolve C E p = .ok (pa, E1))
@@ -910,7 +910,7 @@ private theorem cfgGuard_sound_output (C : LContext CoreLParams) (E E1 : TEnv Un
     (hr : TContext.AliasesResolved E.context) (hmono : MonoScope (IDMeta := Unit) E.context)
     (hsigs : FactorySigsFixed E.context.aliases C.functions)
     (habs : Subst.absorbs S boolS.subst)
-    (hknown : BinderAnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved pa) S)) :
+    (hknown : AnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved pa) S)) :
     ExprWellTyped C (TContext.subst E.context.dealias S).types
       (LExpr.applyTypeSubst (LExpr.unresolved pa) S) LMonoTy.bool := by
   have habs1 : Subst.absorbs S E1.stateSubstInfo.subst :=
@@ -1154,13 +1154,14 @@ private theorem resolve_unifyBool_RangeKnown {C : LContext CoreLParams} {E E' : 
   exact ⟨hk, knownInstance_nullary _ _ h_bool⟩
 
 /-- With the substitution `S` applied, the commands of the block `g` store only registered types,
-    and the binder annotations of its guard and of its loop invariants are registered. -/
+    and the binder and operator annotations of its guard and of its loop invariants are
+    registered. -/
 private def BlockKnown (C : LContext CoreLParams) (S : Subst)
     (g : DetBlock String Command Expression) : Prop :=
   (∀ c ∈ g.cmds, CmdStoredTysKnown C (Statement.Command.subst S c)) ∧
   (∀ p lt lf md, g.transfer = .condGoto p lt lf md →
-    BinderAnnotsKnown C (LExpr.applyTypeSubst p S)) ∧
-  ∀ e, .expr e ∈ g.md.loopInvariantValues → BinderAnnotsKnown C (LExpr.applyTypeSubst e S)
+    AnnotsKnown C (LExpr.applyTypeSubst p S)) ∧
+  ∀ e, .expr e ∈ g.md.loopInvariantValues → AnnotsKnown C (LExpr.applyTypeSubst e S)
 
 /-- With the substitution `S` applied, the commands of the block `g` are typed from the
     alias-resolved context `Γ`, ending in the scopes of some context `Γout`; its guard is a
@@ -1313,15 +1314,15 @@ private theorem forIn_scope_rec {β ε : Type} (root : String) (base : β) (par 
 
 /-- What the CFG checker establishes of a returned block metadata element, in the environment `E`
     reached from the block's start environment `E0`, if the element is a loop invariant `e`: for
-    any `S` absorbing `E`'s substitution, `e`'s binder annotations are registered once `S` is
-    applied (if `S`'s range is registered), and if they are, `e` with `S` applied is a boolean in
-    the `S`-applied, alias-resolved scopes of `E0`. -/
+    any `S` absorbing `E`'s substitution, `e`'s binder and operator annotations are registered once
+    `S` is applied (if `S`'s range is registered), and if they are, `e` with `S` applied is a
+    boolean in the `S`-applied, alias-resolved scopes of `E0`. -/
 private def MdInvOK (C : LContext CoreLParams) (E0 E : TEnv Unit) (y : MetaDataElem Expression) :
     Prop :=
   ∀ e, y.fld = .label MetaData.loopInvariantKey → y.value = .expr e →
     (∀ S, Subst.absorbs S E.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
-      BinderAnnotsKnown C (LExpr.applyTypeSubst e S)) ∧
-    (∀ S, Subst.absorbs S E.stateSubstInfo.subst → BinderAnnotsKnown C (LExpr.applyTypeSubst e S) →
+      AnnotsKnown C (LExpr.applyTypeSubst e S)) ∧
+    (∀ S, Subst.absorbs S E.stateSubstInfo.subst → AnnotsKnown C (LExpr.applyTypeSubst e S) →
       ExprWellTyped C (TContext.subst E0.context.dealias S).types (LExpr.applyTypeSubst e S)
         LMonoTy.bool)
 
@@ -1686,7 +1687,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
               MdInvOK C E0 (v.2.updateSubst b) { fld := fld, value := .expr v.1.unresolved } := by
             intro b hu e' _ hv'
             cases hv'
-            refine ⟨fun S hS hRS => SourceExpr.resolve_binderAnnotsKnown C st.1 v.2 e v.1 hres
+            refine ⟨fun S hS hRS => SourceExpr.resolve_annotsKnown C st.1 v.2 e v.1 hres
                 hwfSt hf S (Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hu) hS) hRS,
               fun S hS hk => ?_⟩
             exact (cfgGuard_sound_output C st.1 v.2 e v.1 b S hres hu hwfSt hf hrSt hmonoSt
@@ -1777,7 +1778,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
           blk'.cmds = s1.2.reverse → blk'.md = s0.2.reverse.toArray →
           (∀ p' lt' lf' md', blk'.transfer = .condGoto p' lt' lf' md' → ∀ S,
             Subst.absorbs S Eend.stateSubstInfo.subst →
-            BinderAnnotsKnown C (LExpr.applyTypeSubst p' S) →
+            AnnotsKnown C (LExpr.applyTypeSubst p' S) →
             MonoScope (IDMeta := Unit) s1.1.context →
             ExprWellTyped C (TContext.subst s1.1.context.dealias S).types
               (LExpr.applyTypeSubst p' S) LMonoTy.bool) →
@@ -1821,7 +1822,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
           blk'.cmds = s1.2.reverse → blk'.md = s0.2.reverse.toArray →
           (∀ p' lt' lf' md', blk'.transfer = .condGoto p' lt' lf' md' → ∀ S,
             Subst.absorbs S Eend.stateSubstInfo.subst →
-            BinderAnnotsKnown C (LExpr.applyTypeSubst p' S) →
+            AnnotsKnown C (LExpr.applyTypeSubst p' S) →
             MonoScope (IDMeta := Unit) s1.1.context →
             ExprWellTyped C (TContext.subst s1.1.context.dealias S).types
               (LExpr.applyTypeSubst p' S) LMonoTy.bool) →
@@ -1990,11 +1991,11 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
         rw [← hE0]
         simp only [hre, Bool.false_eq_true, ↓reduceIte]
         rfl
-      -- The loop invariants of the block have registered binder annotations.
+      -- The loop invariants of the block have registered binder and operator annotations.
       have hknownMd : ∀ S, Subst.absorbs S s1.1.stateSubstInfo.subst →
           Subst.RangeKnown S C.knownTypes →
           ∀ e, .expr e ∈ MetaData.loopInvariantValues (P := Expression) s0.2.reverse.toArray →
-            BinderAnnotsKnown C (LExpr.applyTypeSubst e S) := by
+            AnnotsKnown C (LExpr.applyTypeSubst e S) := by
         intro S hS hRS e he
         simp only [MetaData.loopInvariantValues, List.mem_filterMap,
           List.mem_reverse, Option.ite_none_right_eq_some, Option.some.injEq] at he
@@ -2031,12 +2032,12 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
             rw [htrB] at htr'
             simp only [DetTransferCmd.condGoto.injEq] at htr'
             obtain ⟨rfl, -, -, -⟩ := htr'
-            exact SourceExpr.resolve_binderAnnotsKnown C s1.1 v.2 p v.1 hres hwf1 hf S
+            exact SourceExpr.resolve_annotsKnown C s1.1 v.2 p v.1 hres hwf1 hf S
               (Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hu) habsS) hRS
         have hguardB : ∀ p' lt' lf' md',
             DetTransferCmd.condGoto v.1.unresolved lt lf md = .condGoto p' lt' lf' md' → ∀ S,
             Subst.absorbs S (v.2.updateSubst b).stateSubstInfo.subst →
-            BinderAnnotsKnown C (LExpr.applyTypeSubst p' S) →
+            AnnotsKnown C (LExpr.applyTypeSubst p' S) →
             MonoScope (IDMeta := Unit) s1.1.context →
             ExprWellTyped C (TContext.subst s1.1.context.dealias S).types
               (LExpr.applyTypeSubst p' S) LMonoTy.bool := by
@@ -2087,7 +2088,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
             (DetTransferCmd.finish md : DetTransferCmd String Expression) =
               .condGoto p' lt' lf' md' → ∀ S,
             Subst.absorbs S s1.1.stateSubstInfo.subst →
-            BinderAnnotsKnown C (LExpr.applyTypeSubst p' S) →
+            AnnotsKnown C (LExpr.applyTypeSubst p' S) →
             MonoScope (IDMeta := Unit) s1.1.context →
             ExprWellTyped C (TContext.subst s1.1.context.dealias S).types
               (LExpr.applyTypeSubst p' S) LMonoTy.bool := by

@@ -6,7 +6,7 @@
 module
 
 public import Strata.Init
-public import Strata.DL.SMT.Lean.ExportConfig
+public import Strata.Languages.SMT.Lean.ExportConfig
 
 public section
 namespace Core
@@ -97,6 +97,23 @@ instance : DecidableRel (fun a b : VerboseMode => a ≤ b) :=
 
 /-- Default SMT solver to use -/
 def defaultSolver : String := "cvc5"
+
+/-- The file name of the solver executable `solver`, given by itself or under a path
+(`/opt/x/z3` is `z3`), by which the solver-specific flags and options are chosen. -/
+def solverFileName (solver : String) : String :=
+  (System.FilePath.mk solver).fileName.getD solver
+
+#guard solverFileName "/opt/x/z3" == "z3"
+#guard solverFileName "cvc5" == "cvc5"
+
+/-- Whether the solver executable `solver` is cvc5: its file name (`solverFileName`) is `cvc5`.
+The cvc5-specific flags and options go to such a solver. -/
+def isCvc5 (solver : String) : Bool :=
+  solverFileName solver == "cvc5"
+
+#guard isCvc5 "cvc5"
+#guard isCvc5 "/opt/x/cvc5"
+#guard !isCvc5 "z3"
 
 /--
 Control how aggressively irrelevant axioms are pruned from proof obligations.
@@ -196,8 +213,7 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       requested (`VerifyOptions.outputSarif`), the VC check and the reconstruction run, and
       their verdicts are recorded on each result (the solver log's VC-check entries and
       `VCResult.reconstruction`, which the SARIF `counterexample*` properties report);
-      otherwise both are deferred (`VCResult.deferredLift`) and run when a reader of the
-      reconstruction, such as `vcResultsToSarif`, needs it.
+      otherwise neither runs.
     * `gating` — the VC verdict (`applyVCVerdict`) and the reconstruction outcome
       (`reconstructionGate`) decide the outcome: only a reconstructed counterexample
       keeps `sat`; Core's own phases' model validation applies only to the check the gate
@@ -221,10 +237,6 @@ def CELMode.ofString? (s : String) : Option CELMode :=
   | "advisory" => some .advisory
   | "gating" => some .gating
   | _ => none
-
-/-- The mode of a run that writes SARIF and names no mode: `off`, so that lifting
-    counterexamples under SARIF output is opt-in. -/
-def CELMode.sarifDefault : CELMode := .off
 
 def CELMode.options : String :=
   "'off' (no counterexample lifting), 'advisory' (lift and record, verdicts unchanged), "
@@ -392,9 +404,8 @@ structure VerifyOptions where
   /-- How precondition elimination checks the well-formedness of procedure contracts
       (`--contract-wf`); see `ContractWFMode` and `effectiveContractWF`. -/
   contractWF : ContractWFMode := .lemmas
-  /-- How counterexample lifting affects verdicts (`--cel-mode`); see `CELMode`. `none` selects
-      the mode by the output: `VerifyOptions.effectiveCELMode`. -/
-  celMode : Option CELMode := none
+  /-- How counterexample lifting affects verdicts (`--cel-mode`); see `CELMode`. -/
+  celMode : CELMode := .off
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool
@@ -488,7 +499,7 @@ def VerifyOptions.default : VerifyOptions := {
   solverOptions := #[]
   pathCap := .none
   parallelWorkers := 1
-  celMode := none
+  celMode := .off
   keepAllFilesPrefix := none
   recursiveFnsAsDefineFunRec := false
   obligationsToVerify := none
@@ -505,23 +516,11 @@ def VerifyOptions.symExecMode (o : VerifyOptions) : MergeMode :=
   | .symexec mode => mode
   | _ => .default
 
-/-- The CEL mode a run uses that writes SARIF exactly when `writesSarif`: the one `celMode`
-    names; when `celMode` is `none`, `CELMode.sarifDefault` for a run that writes SARIF, so
-    that lifting under SARIF output is opt-in, and `advisory` for a run that does not. -/
-def VerifyOptions.celModeFor (o : VerifyOptions) (writesSarif : Bool) : CELMode :=
-  o.celMode.getD (if writesSarif then CELMode.sarifDefault else .advisory)
-
-/-- The CEL mode a run uses (`VerifyOptions.celModeFor`), which writes SARIF exactly when
-    `outputSarif`. -/
-def VerifyOptions.effectiveCELMode (o : VerifyOptions) : CELMode :=
-  o.celModeFor o.outputSarif
-
 /-- Whether a run lifts counterexamples as it reports: under `gating`, whose verdicts the lift
     decides, and under `advisory` when SARIF output is requested (`outputSarif`), since the
-    SARIF `counterexample*` properties are what reads the lift's reconstruction. Under
-    `advisory` otherwise, the lift is deferred (`VCResult.deferredLift`). -/
+    SARIF `counterexample*` properties are what reads the lift's reconstruction. -/
 def VerifyOptions.liftsCounterexamples (o : VerifyOptions) : Bool :=
-  o.effectiveCELMode == .gating || (o.effectiveCELMode == .advisory && o.outputSarif)
+  o.celMode == .gating || (o.celMode == .advisory && o.outputSarif)
 
 /-- Whether the default discharge function sends a check to the incremental backend (a live
     solver session) and not to the batch backend (one SMT-LIB file per check). -/
@@ -560,7 +559,7 @@ def VerifyOptions.defaultRunsPassiveVC (o : VerifyOptions) : Bool :=
     a proved counterexample back-link, given whether the pipeline runs passive VC generation
     (`runsPassiveVC`); such a run is refused with `celModeGatingNoBackLinkMessage`. -/
 def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsPassiveVC : Bool) : Bool :=
-  o.effectiveCELMode == .gating && runsPassiveVC
+  o.celMode == .gating && runsPassiveVC
 
 /-- `VerifyOptions.celGatingNoBackLink` for the default phase order of `o`'s VC generator. -/
 def VerifyOptions.celGatingUnsupported (o : VerifyOptions) : Bool :=

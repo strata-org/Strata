@@ -34,7 +34,7 @@ def irrelevantAxiomsPipelinePhase (functions : List String) : PipelinePhase wher
                        .noLoopInvariants, .noLoopMeasures, .staticSingleAssignment,
                        .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
                        .hasObligationForm, .noProcedureContracts,
-                       .noPolymorphicProcedures,
+                       .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations, .noCFGCycles]
   unproved := ProgramFactSet.empty

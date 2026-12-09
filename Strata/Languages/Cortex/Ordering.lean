@@ -73,13 +73,17 @@ def datatypeGroups (dts : List (LDatatype Unit)) : List (List (LDatatype Unit)) 
     | ds => some ds
 
 /-- `datatypeGroups dts`, refusing a datatype name declared twice in `dts`. `datatypeGroups` keeps
-one declaration per name, so this is the one place that refuses a repeated datatype name. -/
+one declaration per name, so this is the one place that refuses a repeated datatype name. It also
+checks that every datatype is in one of the groups, which `sccOrder` guarantees; the check lets the
+proofs about the program's factory rely on it without unfolding `sccOrder`. -/
 def checkedDatatypeGroups (dts : List (LDatatype Unit)) :
     Except String (List (List (LDatatype Unit))) := do
   let _ ← dts.foldlM (init := (∅ : Std.HashSet String)) fun seen d =>
     if seen.contains d.name then throw s!"datatype {d.name} is declared twice"
     else pure (seen.insert d.name)
-  return datatypeGroups dts
+  let gs := datatypeGroups dts
+  if dts.all (fun d => gs.any (·.contains d)) then return gs
+  else throw "internal error: a datatype belongs to no dependency group"
 
 def order (prog : UnorderedProgram) : Except String OrderedProgram := do
   unless prog.composites.isEmpty do throw "composites must be lowered before Ordering"

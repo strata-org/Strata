@@ -118,7 +118,7 @@ private theorem Function.eraseAnnots_renameTypeArgs (f : Function) (ren : List (
   have hin : (f.inputs.map (fun (id, mty) => (id, LMonoTy.subst (Subst.ofRenaming ren) mty))).map
       (fun (x, _) => (x, LMonoTy.erased)) = f.inputs.map (fun (x, _) => (x, LMonoTy.erased)) := by
     exact (List.map_map (l := (f.inputs : List (CoreIdent × LMonoTy)))).trans rfl
-  unfold Function.eraseAnnots LFuncDefined.eraseTypes LFuncDefined.renameTypeArgs
+  unfold Function.eraseAnnots LFuncDefined.eraseTypes LFuncDefined.mapExprs LFuncDefined.renameTypeArgs
     LFuncDefined.applyTypeSubst renameTyArgList
   simp only [Option.map_map, List.map_map, Function.comp_def, LExpr.eraseTypes_applyTypeSubst]
   rw [hin]
@@ -245,7 +245,7 @@ private theorem Function.CoreRun.eraseAnnots_eq
     simp only [List.map_map] at h1
     simp only [List.map_map]
     exact h1
-  unfold Function.eraseAnnots LFuncDefined.eraseTypes
+  unfold Function.eraseAnnots LFuncDefined.eraseTypes LFuncDefined.mapExprs
   dsimp only
   congr 1 <;> first | exact hin | exact hbody' | exact hax' | exact hpre' | exact hmeas'
 

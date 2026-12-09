@@ -297,7 +297,7 @@ private def hashLemmaPgm : Core.Program :=
 
 /--
 error: ❌ Type checking error.
-Lemma 'L#1' leaves a type undetermined: it mentions an unresolved type variable; fix the type, for instance by annotating a binder
+Lemma 'L#1' leaves a type undetermined: it mentions an unresolved type variable; fix the type, for instance by writing a type ascription `(e : T)` or annotating a binder
 -/
 #guard_msgs in
 #eval EIO.toIO (fun s => IO.userError s) (Core.verifyProgram hashLemmaPgm quietOpts)

@@ -224,7 +224,7 @@ axiom [Ref.tag_axiom_0]: !(A$Tag == B$Tag);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
 axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: Heap.grows(h0, h1) ==> Heap.allocated(h0, o) ==> Heap.allocated(h1, o);
-procedure dispatch (a : Ref, inout $heap : Heap, out r : int)
+procedure dispatch (a : Ref, out r : int, inout $heap : Heap)
 spec {
   free requires [requires_0]: a == Null || Heap.allocated($heap, a);
   free ensures [Heap.grows]: Heap.grows(old $heap, $heap);

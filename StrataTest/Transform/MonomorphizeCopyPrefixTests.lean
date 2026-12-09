@@ -9,7 +9,7 @@ import StrataDDM.Integration.Lean
 meta import Strata.Languages.Core
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Transform.MonomorphizeFunctions
-meta import Strata.DL.SMT.Symbol
+meta import Strata.Languages.SMT.Symbol
 meta import Strata.Languages.Core.NameManglingProps
 
 meta section
@@ -246,7 +246,7 @@ spec {
 
 -- The obligation dump of symbolic evaluation, which lists the obligations at the default
 -- verbosity, decodes copies under any prefix monomorphization can choose, so
--- the padded copies show as `id(5)` and `m@1[1:=2]`. **Known display limitation, pinned:** the
+-- the padded copies show as `id(5)` and `m@1[1 := 2]`. **Known display limitation, pinned:** the
 -- printer does not know the chosen prefix, so the user's `$__mono#id#int` also shows as `id` in
 -- `userFnKept`'s obligation. The verdicts are right.
 /--
@@ -267,7 +267,7 @@ id(5) == 6
 Label: mapUpdated
 Property: assert
 Obligation:
-(m@1[1:=2])[1] == 2
+(m@1[1 := 2])[1] == 2
 
 ---
 info:

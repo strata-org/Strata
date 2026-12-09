@@ -39,4 +39,11 @@ example : routeLoweringPasses .heapApi =
 example : passes = Cleanup.pass :: routeLoweringPasses .monolithic := by
   rfl
 
+-- The Cortex interpreter's passes after the shared ones, before LowerCTE: the witness writes of
+-- constrained fields must come before LowerCTE, which erases the constrained types of fields.
+example : interpreterPasses =
+    [Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass,
+      LowerGlobals.pass] := by
+  rfl
+
 end Cortex.HeapRoutesTest

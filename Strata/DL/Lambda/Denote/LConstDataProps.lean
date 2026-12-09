@@ -13,6 +13,7 @@ import all Strata.DL.Lambda.LSort
 import all Strata.DL.Lambda.Denote.LExprDenote
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import all Strata.DL.Lambda.FactoryProps
+import Strata.Util.HEqProps
 
 /-! # Denotations of datatype values and constructor applications
 
@@ -28,17 +29,18 @@ The conversions of `Strata.DL.Lambda.LConstData` keep denotations, in every inte
 
 namespace Lambda
 
+open Strata.Util (heq_app)
+
 public section
 
 variable {T : LExprParams}
 
-/-! ### Sorts of signatures -/
+/-- A function without a concrete evaluator keeps datatype values naming constructors. -/
+theorem LFunc.EvalKeepsCtorsIn.of_none {f : LFunc T} (h : f.concreteEval = none) :
+    f.EvalKeepsCtorsIn := by
+  intro _ _ h'; rw [h] at h'; cases h'
 
-/-- A function applied to an argument, heterogeneously: equal functions applied to equal
-    arguments, across equal domain and codomain types, give equal results. -/
-private theorem heq_app {α α' β β' : Type} (hα : α = α') (hβ : β = β') {f : α → β} {g : α' → β'}
-    {x : α} {y : α'} (hf : HEq f g) (hx : HEq x y) : HEq (f x) (g y) := by
-  subst hα hβ; cases hf; cases hx; rfl
+/-! ### Sorts of signatures -/
 
 /-- The types naming a list of sorts denote those sorts under every type-variable valuation. -/
 private theorem map_toMonoTy_substTyVars (vt : TyVarVal) (as : List LSort) :
@@ -407,7 +409,9 @@ private theorem LConst.eql_sound {tc : TyConstrInterp} {op : OpInterp tc} {c₁ 
       cases h
       simp only [LConst.eqDecidable, Bool.and_eq_true, Bool.not_eq_true'] at hd
       have hs : s.hasMap = false := constVal_sort hx ▸ hd.1.1.2
-      exact ⟨fun hxy => absurd (constVal_injective c₁ c₂ hs hd.1.2 hx (hxy ▸ hy)) (by simpa using hne),
+      exact ⟨fun hxy => absurd (constVal_injective c₁ c₂
+        (LConst.hasMapLit_eq_false_of_constVal c₁ hs hd.1.2 hx) hd.1.2 hx (hxy ▸ hy))
+        (by simpa using hne),
         nofun⟩
     · cases h
 

@@ -1099,4 +1099,76 @@ end Maps
 
 end Factory
 
+public section
+
+/-! ### Substituting sorts for opaque types -/
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+
+/-- `getLFuncCall.go` on a substituted expression and accumulator gives the substituted head and
+    arguments. -/
+theorem getLFuncCall_go_substOpaque (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
+    getLFuncCall.go (e.substOpaque σ) (acc.map (LExpr.substOpaque σ)) =
+      ((getLFuncCall.go e acc).1.substOpaque σ,
+        (getLFuncCall.go e acc).2.map (LExpr.substOpaque σ)) := by
+  fun_induction getLFuncCall.go e acc with
+  | case1 acc m m' e' a1 a2 ih =>
+    simp only [LExpr.substOpaque, getLFuncCall.go]
+    rw [← ih]
+    simp
+  | case2 acc m m' fn fnty a1 => simp [LExpr.substOpaque, getLFuncCall.go]
+  | case3 e acc h1 h2 =>
+    cases e with
+    | app m f a =>
+      cases f with
+      | app m' e' a1 => exact absurd rfl (h1 m m' e' a1 a)
+      | op m' fn fnty => exact absurd rfl (h2 m m' fn fnty a)
+      | _ => simp [LExpr.substOpaque, getLFuncCall.go]
+    | _ => simp [LExpr.substOpaque, getLFuncCall.go]
+
+/-- The head and arguments of a substituted call are the substituted head and arguments. -/
+theorem getLFuncCall_substOpaque (e : LExpr T.mono) :
+    getLFuncCall (e.substOpaque σ) =
+      ((getLFuncCall e).1.substOpaque σ, (getLFuncCall e).2.map (LExpr.substOpaque σ)) :=
+  getLFuncCall_go_substOpaque σ e []
+
+end
+
+section
+variable {T : LExprParams} (σ : OpaqueTypeSubst)
+variable {σ}
+variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+
+/-- `getLFuncCall.go` on a renamed expression and accumulator gives the renamed head and
+    arguments. -/
+theorem getLFuncCall_go_relabelFvars (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
+    getLFuncCall.go (e.relabelFvars ρ) (acc.map (LExpr.relabelFvars ρ)) =
+      ((getLFuncCall.go e acc).1.relabelFvars ρ,
+        (getLFuncCall.go e acc).2.map (LExpr.relabelFvars ρ)) := by
+  fun_induction getLFuncCall.go e acc with
+  | case1 acc m m' e' a1 a2 ih =>
+    simp only [LExpr.relabelFvars, getLFuncCall.go]
+    rw [← ih]
+    simp
+  | case2 acc m m' fn fnty a1 => simp [LExpr.relabelFvars, getLFuncCall.go]
+  | case3 e acc h1 h2 =>
+    cases e with
+    | app m f a =>
+      cases f with
+      | app m' e' a1 => exact absurd rfl (h1 m m' e' a1 a)
+      | op m' fn fnty => exact absurd rfl (h2 m m' fn fnty a)
+      | _ => simp [LExpr.relabelFvars, getLFuncCall.go]
+    | _ => simp [LExpr.relabelFvars, getLFuncCall.go]
+
+/-- The head and arguments of a renamed call are the renamed head and arguments. -/
+theorem getLFuncCall_relabelFvars (e : LExpr T.mono) :
+    getLFuncCall (e.relabelFvars ρ) =
+      ((getLFuncCall e).1.relabelFvars ρ, (getLFuncCall e).2.map (LExpr.relabelFvars ρ)) :=
+  getLFuncCall_go_relabelFvars ρ e []
+
+end
+
+end -- public section
+
 end Lambda

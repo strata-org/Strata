@@ -751,7 +751,8 @@ def checkAnnotTyVarsBound (procName : CoreIdent) (md : MetaData Expression)
     let loc := if (Imperative.getFileRange siteMd).isSome then siteMd else md
     throw (loc.toDiagnosticF
       f!"{procedureMsgPrefix procName}{Function.undeterminedTypeMsg what (unboundTyVarsPhrase vs)
-        "annotating a binder or through a local variable declared at it"}")
+        s!"{Function.ascriptionFix}, annotating a binder or through a local variable declared \
+          at it"}")
 
 /-- Check the names of a procedure header (`checkSignatureNames`). -/
 def checkHeaderNames (h : Procedure.Header) : Except Format Unit :=

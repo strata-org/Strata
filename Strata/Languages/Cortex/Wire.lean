@@ -20,8 +20,8 @@ Expressions name Core functions by their factory names (`Int.Add`,
 `Bool.And`, …); Core's type checker resolves them. Types are primitives, the
 names of composites and constrained types the program declares, and the array
 types over them. Every local, a handler's binder included, is declared by an
-`init` before it is assigned. A procedure may carry metadata entries: facts the frontend
-records for backends, which Cortex keeps but does not interpret.
+`init` before it is assigned. A procedure or a composite may carry metadata entries: facts
+the frontend records for backends, which Cortex keeps but does not interpret.
 -/
 
 namespace Cortex.Wire
@@ -58,6 +58,12 @@ inductive Expr where
   | eq (lhs rhs : Expr)
   deriving Repr, Inhabited
 
+/-- A key of an `opaque` value, with its type. -/
+structure OpaqueKey where
+  value : Expr
+  ty : Ty
+  deriving Repr, Inhabited
+
 inductive Cmd where
   | init (name : String) (ty : Ty) (value : Option Expr) (source : Strata.FileRange)
   | set (name : String) (value : Option Expr) (source : Strata.FileRange)
@@ -75,6 +81,9 @@ inductive Cmd where
   | call (lhs : List String) (proc : String) (args : List Expr) (source : Strata.FileRange)
   | virtualCall (lhs : List String) (owner method : String) (args : List Expr) (source : Strata.FileRange)
   | throw (exn : Expr) (summary : Option String) (source : Strata.FileRange)
+  /-- `lhs` gets an unspecified value of type `ty`, the same in a run for the same `tag` and key values
+  (`Cortex.IRCmd.opaque`). -/
+  | opaque (lhs : String) (ty : Ty) (tag : String) (keys : List OpaqueKey) (source : Strata.FileRange)
   deriving Repr, Inhabited
 
 inductive Transfer where
@@ -158,17 +167,18 @@ structure Postcondition where
   free : Bool := false
   deriving Repr, Inhabited
 
-/-- The value of a procedure's metadata entry. -/
+/-- The value of a procedure's or a composite's metadata entry. -/
 inductive MetaValue where
   | str (value : String)
   | bool (value : Bool)
   /-- A structured fact, such as an annotation with its element values, as an expression:
-  usually operations over literals. Converting to Cortex refuses one that names a variable. -/
+  usually operations over literals. Converting to Cortex refuses one that names a variable or that
+  Core can't hold. -/
   | tree (value : Expr)
   deriving Repr, Inhabited
 
-/-- A fact that a frontend records about a procedure and that Cortex has no construct for,
-such as the procedure's name, signature or annotations in the source language, for a
+/-- A fact that a frontend records about a procedure or a composite and that Cortex has no
+construct for, such as a procedure's name, signature or annotations in the source language, for a
 backend that needs them. A key is two identifiers joined by a dot, `java.owner`, the form
 of the dialect-prefixed keys of Core's metadata annotations (`python.source_line`). Cortex's own
 metadata labels have no dot, so an entry never names one of them. A key may repeat (one entry
@@ -215,6 +225,8 @@ structure Composite where
   extending : List String
   fields : List Field
   selects : List Select := []
+  /-- Each entry becomes an element of the composite's metadata, in order. -/
+  metadata : List MetaEntry := []
   deriving Repr, Inhabited
 
 structure Constrained where
@@ -223,6 +235,9 @@ structure Constrained where
   binder : String
   constraint : Expr
   witness : Option Expr
+  /-- The composite or array type that the type stands for as an array element type; see
+  `Cortex.ConstrainedDecl.component`. -/
+  component : Option Ty := none
   deriving Repr, Inhabited
 
 structure Program where
@@ -234,7 +249,8 @@ structure Program where
   `Cortex.Preludes`. -/
   preludes : List String := []
   /-- Whether an array type is a subtype of the array type of each supertype of its element
-  type, when the element type is a composite or an array type. -/
+  type, when the element type is a composite or an array type, or a constrained type with
+  such a `component`. -/
   covariantArrays : Bool := false
   /-- The composites that every array type is a subtype of. -/
   arrayParents : List String := []
@@ -294,8 +310,9 @@ def MetaEntry.isKeyPart (s : String) : Bool :=
 
 /-- Pushes `entries` onto `md` in order, each as an element labeled with its key: a string as
 a message, a boolean as a switch, a tree as a Core expression. `owner` names the
-declaration, as an error shows it (`'f'`), in the error for a key that is not two identifiers
-joined by a dot, and for a tree that names a variable, which nothing would bind. -/
+declaration, as an error shows it (`'f'` for a procedure, `composite 'C'` for a composite), in
+the error for a key that is not two identifiers joined by a dot, for a tree that names a variable,
+which nothing would bind, and for a tree that Core can't hold (a string at or above U+30000). -/
 def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.MD) :
     Except String Cortex.MD :=
   entries.foldlM (init := md) fun md e => do
@@ -307,7 +324,9 @@ def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.M
       | .tree x => do
         if let v :: _ := x.vars then
           throw s!"{owner}: metadata entry '{e.key}' names the variable '{v}'"
-        pure (.expr (← x.toCore))
+        match x.toCore with
+        | .ok c => pure (.expr c)
+        | .error m => throw s!"{owner}: metadata entry '{e.key}': {m}"
     pure (md.pushElem (.label e.key) value)
 
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
@@ -349,6 +368,9 @@ def Cmd.toCortex : Cmd → Except String IRCmd
     return .throw (← e.toCore) (match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md)
+  | .opaque x ty tag keys src => do
+    let keys ← keys.mapM fun k => return (← k.value.toCore, k.ty.toLTy)
+    return .opaque (ident x) ty.toLTy tag keys (mdOf src)
 
 def Transfer.toCortex : Transfer → Except String (DetTransferCmd Cortex.Label Core.Expression)
   | .goto l src => pure (.goto l (mdOf src))
@@ -431,16 +453,16 @@ def Procedure.toCortex (globals : List String) (p : Procedure) : Except String C
         if p.entry then
           throw s!"'{p.name}': the postcondition of an entry procedure reads global '{v}', \
 which is a local of its body there"
-      else if v.startsWith Core.CoreIdent.oldStr then
-        let g := (v.drop Core.CoreIdent.oldStr.length).toString
-        unless globals.contains g do
-          throw s!"'{p.name}': the postcondition reads the entry value of '{g}', \
+      else match Core.CoreIdent.dropOld? v with
+        | some g =>
+          unless globals.contains g do
+            throw s!"'{p.name}': the postcondition reads the entry value of '{g}', \
 but only a global has one"
-        if p.entry then
-          throw s!"'{p.name}': the postcondition of an entry procedure reads the entry value \
+          if p.entry then
+            throw s!"'{p.name}': the postcondition of an entry procedure reads the entry value \
 of global '{g}', which is a local of its body there"
-      else
-        throw s!"'{p.name}': the postcondition reads '{v}', which is not a parameter or a global"
+        | none =>
+          throw s!"'{p.name}': the postcondition reads '{v}', which is not a parameter or a global"
   for b in p.body.toList do
     for blk in b.blocks do
       for c in blk.cmds do
@@ -505,10 +527,11 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   checkUnique "global" (p.globals.map (·.name))
   for c in p.composites do
     checkUnique s!"dispatch table entry of composite '{c.name}' for" (c.selects.map (·.called))
-  let composites := p.composites.map fun c =>
-    ({ name := c.name, extending := c.extending,
-       fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
-       selects := c.selects.map fun e => (e.called, e.target) } : Cortex.CompositeDecl)
+  let composites ← p.composites.mapM fun c => do
+    pure ({ name := c.name, extending := c.extending,
+            fields := c.fields.map fun f => { name := f.name, ty := f.ty.toLTy },
+            selects := c.selects.map fun e => (e.called, e.target),
+            md := ← MetaEntry.pushAll s!"composite '{c.name}'" c.metadata .empty } : Cortex.CompositeDecl)
   for c in composites do
     for parent in c.extending do
       unless composites.any (·.name == parent) do
@@ -516,11 +539,18 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   for parent in p.arrayParents do
     unless composites.any (·.name == parent) do
       throw s!"array parent '{parent}' is not a composite"
+  for c in p.constrained do
+    match c.component with
+    | none | some (.array _) => pure ()
+    | some (.named n) =>
+      unless composites.any (·.name == n) do
+        throw s!"constrained type '{c.name}': its component '{n}' is not a composite"
+    | some _ => throw s!"constrained type '{c.name}': its component is not a composite or an array type"
   let constrained ← p.constrained.mapM fun c => do
     let constraint ← c.constraint.toCore
     let witness ← c.witness.mapM Expr.toCore
-    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness }
-      : Cortex.ConstrainedDecl)
+    return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness,
+              component := c.component.map Ty.toMono } : Cortex.ConstrainedDecl)
   let procedures ← p.procedures.mapM (Procedure.toCortex (p.globals.map (·.name)))
   p.checkCallArities
   -- The initializers run in declaration order, each able to read the globals before it.
@@ -537,6 +567,7 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
     { composites, covariantArrays := p.covariantArrays, arrayParents := p.arrayParents, constrained, procedures,
       globals, globalInit }
   program.checkHandlers
+  program.checkOpaque
   return program
 
 private partial def deserializeProgram : ByteArray → Except Std.Format Program :=

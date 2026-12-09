@@ -54,10 +54,10 @@ def verifyOptionsFlags : List Flag := [
   { name := "profile", help := "Print elapsed time for each pipeline step." },
   { name := "sarif", help := "Write results as SARIF to <file>.sarif. Counterexamples are lifted to the source program, and their SARIF properties written, only with --cel-mode advisory or gating." },
   { name := "solver",
-    help := s!"SMT solver executable (default: {Core.defaultSolver}). A solver given by path "
-      ++ "gets no time limit (--solver-timeout does not apply) and no solver-specific flags, "
-      ++ "except --produce-models for a cvc5 given by path, which under --incremental also "
-      ++ "gets the flags that run it on a live session. A z3 given by path does not run under "
+    help := s!"SMT solver executable (default: {Core.defaultSolver}). A cvc5 given by path "
+      ++ "(a path ending in cvc5) gets the flags and time limit of cvc5 given by name. Any other "
+      ++ "solver given by path gets no time limit (--solver-timeout does not apply) and no "
+      ++ "solver-specific flags. A z3 given by path does not run under "
       ++ "--incremental, which starts it without the flag that makes it read its input, so "
       ++ "--incremental needs z3 given by name.",
     takesArg := .arg "name" },
@@ -167,8 +167,8 @@ def verifyOptionsFlags : List Flag := [
     takesArg := .arg "symbolic|wp|usp|uwp|symexec[:per-path|merged|merge-above:N]" },
   { name := "cel-mode",
     help := s!"Counterexample-lifting verdict mode: {Core.CELMode.options}. "
-      ++ "Default: 'advisory', except that a run writing SARIF (--sarif, --output-format sarif) "
-      ++ "lifts only when this flag is given, and is otherwise 'off'. "
+      ++ "Default: 'off'. 'advisory' lifts only in a run that writes SARIF (--sarif, "
+      ++ "--output-format sarif), whose counterexample properties report the lift. "
       ++ "'gating' cannot be used with --vcgen usp or uwp, and cannot report a Python "
       ++ "failure as a failure: the Python front end over-approximates and rejects every model, "
       ++ "so its results stay unknown in every mode. 'gating' also reports as unknown every "
@@ -442,15 +442,10 @@ def parseVerifyOptions (pflags : ParsedFlags)
   let vcgen ← match parseVCGenFlag (pflags.getString "vcgen") base.vcgen with
     | .ok r => pure r
     | .error msg => exitFailure msg
-  -- A run that writes SARIF lifts counterexamples only when `--cel-mode` or `base` names a
-  -- mode (`Core.VerifyOptions.celModeFor`); `--output-format sarif` does not set `outputSarif`,
-  -- so the mode is fixed here.
-  let writesSarif := pflags.getBool "sarif" || base.outputSarif
-    || pflags.getString "output-format" == some "sarif"
   let celMode ← match pflags.getString "cel-mode" with
-    | .none => pure <| if writesSarif then some (base.celModeFor true) else base.celMode
+    | .none => pure base.celMode
     | .some s => match Core.CELMode.ofString? s with
-      | .some m => pure (some m)
+      | .some m => pure m
       | .none => exitFailure s!"Invalid cel-mode: '{s}'. Must be {Core.CELMode.options}."
   let parallelWorkers ← match pflags.getString "parallel" with
     | .none => pure base.parallelWorkers

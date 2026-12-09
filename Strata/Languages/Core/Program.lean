@@ -460,16 +460,6 @@ def Program.procNameOfBodyPtr? (p : Program) (ss : List (Stmt Expression Command
       | .cfg _ _ | .abstract => none
     | _ => none
 
-/-- The metadata field of `generatedFact`. -/
-def generatedFactField : MetaDataElem.Field Expression := .label "generatedFact"
-
-/-- Marks a program-level fact (an axiom or a `distinct` declaration) that comes from fixed text
-    independent of the user's program, such as a front end's prelude. No caller is trusted: the
-    counterexample lift does not read the mark, and counts a marked fact like a user fact
-    (`Program.factLabels`). Only Lean code sets it (`Program.markGeneratedFacts`): the Core parser
-    refuses it as an annotation (`reservedMetaDataKeys`). -/
-def generatedFact : MetaDataElem Expression := { fld := generatedFactField, value := .switch true }
-
 /-- The metadata field of `terminationMark`. -/
 def terminationObligationField : MetaDataElem.Field Expression := .label "terminationObligation"
 
@@ -489,22 +479,11 @@ def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression)
   pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
 
 /-- The annotation keys the Core parser refuses: the marks only Lean code sets
-    (`generatedFact`, `terminationMark`). -/
-def reservedMetaDataKeys : List String := ["generatedFact", "terminationObligation"]
-
-/-- `p` with every axiom and `distinct` declaration marked `generatedFact`: for a program that is
-    fixed text independent of the user's program, such as a front end's prelude. No caller is
-    trusted: the counterexample lift does not read the mark, and counts a marked fact like a user
-    fact (`Program.factLabels`). -/
-def Program.markGeneratedFacts (p : Program) : Program :=
-  { p with decls := p.decls.map fun
-    | .ax a md => .ax a (md.push generatedFact)
-    | .distinct n es md => .distinct n es (md.push generatedFact)
-    | d => d }
+    (`terminationMark`). -/
+def reservedMetaDataKeys : List String := ["terminationObligation"]
 
 /-- The names of the program-level facts a program declares, which every obligation extracted
-    from it assumes under these labels: its axioms and its `distinct` declarations, those marked
-    `generatedFact` included. -/
+    from it assumes under these labels: its axioms and its `distinct` declarations. -/
 def Program.factLabels (p : Program) : Std.HashSet String :=
   Std.HashSet.ofList <| p.decls.filterMap fun
     | .ax a _ => some a.name
@@ -749,6 +728,34 @@ def Program.arityIn (arities : Std.HashMap String Nat) (F : @Lambda.Factory Core
   let lookup (n : String) := arities[n]? <|> (F[n]?).map (·.inputs.length)
   lookup name <|> lookup (Core.NameMangling.demangledBaseNameAnyPrefix name)
 
+/-- `f` applied to every expression of a declaration. A procedure's CFG body is covered: its
+    commands, transfer guards and block metadata, which `Procedure.mapExprs` leaves unchanged. -/
+def Decl.mapExprs (f : Expression.Expr → Expression.Expr) (d : Decl) : Decl :=
+  match d with
+  | .proc q md =>
+    let q := Procedure.mapExprs f q
+    let body := match q.body with
+      | .cfg g o => .cfg (DetCFG.mapCmdsGuards g (Command.mapExpr f) f) o
+      | b => b
+    .proc { q with body } md
+  | .func fn md => .func (fn.mapExprs f) md
+  | .recFuncBlock fs md => .recFuncBlock (fs.map (·.mapExprs f)) md
+  | .ax a md => .ax { a with e := f a.e } md
+  | .lemma l md => .lemma { l with e := f l.e } md
+  | .distinct n es md => .distinct n (es.map f) md
+  | .type t md => .type t md
+
+/-- `f` applied to every expression of `p`, in a statement or not: the expressions
+    `Program.allExprs` reads. -/
+def Program.mapExprs (f : Expression.Expr → Expression.Expr) (p : Program) : Program :=
+  { p with decls := p.decls.map (Decl.mapExprs f) }
+
+/-- `p` with every type ascription `(e : T)` replaced by `e`. In a checked program the
+    instances inside `e` are already fixed at `T`, so the identity around `e` has no further
+    use, and a back end sees `e` itself. -/
+def Program.eraseAscriptions (p : Program) : Program :=
+  p.mapExprs Lambda.LExpr.eraseAscriptions
+
 /-- Does no function `p` declares, at top level or in a recursive block, carry a
     precondition? -/
 @[expose] def Program.noFuncPreconditions (p : Program) : Bool :=
@@ -787,6 +794,14 @@ def Program.funcAttrs (p : Program) : Std.HashMap String (Array Strata.DL.Util.F
   p.decls.all fun d =>
     match d with
     | Core.Decl.proc q _md => q.header.typeArgs.isEmpty
+    | _ => true
+
+/-- Is every lemma in `p` monomorphic? Polymorphism is exactly a non-empty `typeArgs`, which
+    `GenOpaqueTypeParams` clears, as it does for procedures. -/
+@[expose] def Program.noPolymorphicLemmas (p : Program) : Bool :=
+  p.decls.all fun d =>
+    match d with
+    | Core.Decl.lemma l _md => l.typeArgs.isEmpty
     | _ => true
 
 /-- Is every function `p` declares monomorphic, wherever it is declared? Local

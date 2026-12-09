@@ -354,7 +354,7 @@ def structuredToUnstructuredPipelinePhase : PipelinePhase :=
       .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .noNondetGuards])
     (establishes := factSet![])
     (preserves := factSet![.noCalls, .noBetaRedexes, .noPrecondsFromFuncs,
-      .noProcedureContracts, .noPolymorphicProcedures,
+      .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
       .noPolymorphicFunctions])
 
 end StructuredToUnstructured

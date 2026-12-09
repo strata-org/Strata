@@ -253,7 +253,8 @@ def functionInliningPipelinePhase (maxDepth : Option Nat := none) : PipelinePhas
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noPrecondsFromFuncs,
                          .noNondetGuards, .hasObligationForm, .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicFunctions, .typeAnnotated,
+                         .noPolymorphicProcedures, .noPolymorphicLemmas,
+                         .noPolymorphicFunctions, .typeAnnotated,
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations, .noCFGCycles])
     fun prog => do
       -- The program's functions are in the factory for this pass alone: the encoder
