@@ -13,12 +13,16 @@ import all Strata.Transform.CoreTransformProps
 import all Strata.Languages.Core.NameSets
 import Strata.Util.NameProofs
 import Strata.Languages.Core.ProgramProps
+public import Strata.DL.Lambda.Denote.LExprDenote
+import all Strata.DL.Lambda.Denote.LExprDenoteSubst
+import all Strata.DL.Lambda.LExpr
 
 /-! # Properties of precondition elimination
 
 Key results:
 
-* `precondElim_procNamesUnique` — precondition elimination keeps procedure names unique. -/
+* `precondElim_procNamesUnique` — precondition elimination keeps procedure names unique.
+* `lazyGuard_denote` — a lazy guard denotes its precondition. -/
 
 public section
 
@@ -166,6 +170,25 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
   refine Post.bind (Post.true _) fun _ _ => Post.pure ((Program.procNamesUnique_iff _).2 ?_)
   rw [freshenCheckLabels, List.filterMap_map]
   rwa [show Decl.procName? ∘ _ = Decl.procName? from funext fun d => by cases d <;> rfl]
+
+open Lambda in
+/-- A lazy guard denotes its precondition: in every interpretation and valuation,
+    `forall _ : bool :: pre` (`lazyGuard pre`) has the value of `pre`, since the bound
+    variable does not occur in the lifted `pre` and `bool` is nonempty. -/
+theorem lazyGuard_denote {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
+    (bv : BVarVal tc vt Δ) {pre : Expression.Expr} (h : LExpr.HasTypeA Δ pre .bool)
+    (h' : LExpr.HasTypeA Δ (lazyGuard pre) .bool) :
+    LExpr.denote tc op fv vt bv (lazyGuard pre) .bool h' =
+      LExpr.denote tc op fv vt bv pre .bool h := by
+  have hq : @LExpr.HasTypeA CoreLParams Δ (.quant default .all LExpr.lazyGuardBinder (some .bool)
+      (.bvar default 0) (LExpr.liftBVars 1 pre)) .bool := h'
+  have hb := (HasTypeA.quant_inv hq).2.2.2
+  have key x := liftBVars_denote tc op fv vt (Δ₁ := []) (Δ_insert := [.bool]) h hb .nil
+    (.cons x .nil) bv
+  cases hp : LExpr.denote tc op fv vt bv pre .bool h
+  · exact denote_quant_all_false bv hb hq true ((key true).trans hp)
+  · exact denote_quant_all_true bv hb hq fun x => (key x).trans hp
 
 end PrecondElim
 end Core

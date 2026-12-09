@@ -182,7 +182,9 @@ def underBinder (ty : Option LMonoTy) (body : Expression.Expr)
 abbrev NodeRule := Expression.Expr → Option Expression.Expr
 
 /-- Rewrites each node of `e` with the first of `rules` that applies, bottom
-    up, under binders but not in triggers. With `body`, each binder body is
+    up, under binders but not in triggers, and not in a quantifier that binds
+    `LExpr.lazyGuardBinder`, so that evaluating under binders does not unfold the function
+    that `PrecondElim.lazyGuard` guards inside its guard. With `body`, each binder body is
     opened onto a fresh variable, rewritten, and passed through `body`;
     without it, a binder body is rewritten in place, which suits rules that do
     not need closed terms and avoids opening. Also returns whether anything
@@ -190,6 +192,9 @@ abbrev NodeRule := Expression.Expr → Option Expression.Expr
 def rewriteUp (rules : List NodeRule)
     (body : Option (Expression.Expr → Expression.Expr)) (e : Expression.Expr) :
     Expression.Expr × Bool :=
+  if (match e with
+      | .quant _ _ name _ _ _ => name == Lambda.LExpr.lazyGuardBinder | _ => false) then
+    (e, false) else
   let (e', changed) : Expression.Expr × Bool := match e with
     | .quant m k name ty tr b =>
       let (b', c) := match body with

@@ -19,6 +19,8 @@ import Strata.Languages.Core.AbstractionMarkers
 import Strata.Util.Tactics
 import Strata.Util.Name
 import Strata.Languages.Core.NameSets
+import Strata.Transform.Simplify.Expr
+import Strata.DL.Imperative.CFG
 
 /-! # Partial Function Precondition Elimination
 
@@ -38,7 +40,10 @@ in place of its lemmas.
 preconditions of any partial functions called within the body.
 4. For a recursive function `f` with preconditions `pre`, it declares a fresh
 function `f$unguarded` without a body and guards `f`'s body:
-`if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`).
+`if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`). When evaluating
+`pre` can unfold `f` again (`guardUnfoldsItself`), the guard is
+`forall _ : bool :: pre(x̄)` (`lazyGuard`), which denotes `pre(x̄)` (`lazyGuard_denote`) and
+which the partial evaluator does not unfold.
 5. The returned program consists only of total functions (no preconditions).
 
 A recursive function with preconditions means: its defining equation
@@ -515,19 +520,120 @@ def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet Stri
   | some stmts => mkWFLemmas taken block func.typeArgs func.inputs.toList stmts
   | none => []
 
+/-- Whether `e` is a selector (`L..tl`) chain, at least one selector long, applied to the
+    variable `x`. Once `x` is bound to a constructor application, such a term evaluates to a
+    strict subterm of it. -/
+def selectorsOf (F : @Lambda.Factory CoreLParams) (x : String) : Expression.Expr → Bool
+  | .app _ (.op _ s _) a =>
+    (F[s.name]?.bind (Strata.DL.Util.FuncAttr.findEvalIfConstr ·.attr)).isSome &&
+      match a with
+      | .fvar _ y _ => y.name == x
+      | a => selectorsOf F x a
+  | _ => false
+
+/-- The name of `h`'s `@[cases]` parameter, if it has one. -/
+def casesParam (h : Function) : Option String :=
+  (Strata.DL.Util.FuncAttr.findInlineIfConstr h.attr).bind fun i =>
+    h.inputs.toList[i]?.map (·.1.name)
+
+/-- Whether `args` are the parameters of `caller`, in order. -/
+def isOwnParams (caller : Function) (args : List Expression.Expr) : Bool :=
+  args.length == caller.inputs.length &&
+    (args.zip caller.inputs.toList).all fun
+      | (.fvar _ y _, (x, _)) => y.name == x.name
+      | _ => false
+
+/-- The full calls of functions of `block` in `e`, an expression of `caller`, each with
+    whether it is *shrinking*. The partial evaluator unfolds a call of a function with a
+    `@[cases]` parameter only when the argument there is a constructor application, and a
+    function without one only when all its arguments are values.
+    - A call of a function with a `@[cases]` parameter is shrinking when the argument there
+      is a selector chain applied to `caller`'s `@[cases]` parameter (`selectorsOf`): it
+      unfolds its callee at a strict subterm of `caller`'s `@[cases]` argument.
+    - A call of a function without a `@[cases]` parameter, in `caller`'s body (`inPre`
+      false), is shrinking when its arguments are not `caller`'s parameters
+      (`isOwnParams`): it unfolds its callee at other values than `caller`'s, and the
+      recursion of the bodies is bounded by the `decreases` measures. In a precondition
+      (`inPre`), no measure bounds it, so it is not shrinking.
+    Every other call is counted as possibly unfolding its callee at an argument as large as
+    `caller`'s. -/
+def blockCalls (F : @Lambda.Factory CoreLParams) (block : List Function)
+    (caller : Function) (inPre : Bool) : Expression.Expr → List (String × Bool)
+  | .app m fn arg =>
+    let here := match Lambda.getLFuncCall (LExpr.app m fn arg) with
+      | (.op _ g _, args) =>
+        match block.find? (·.name.name == g.name) with
+        | some h =>
+          if args.length != h.inputs.length then [] else
+          match Strata.DL.Util.FuncAttr.findInlineIfConstr h.attr with
+          | some i => match args[i]? with
+            | some a => [(g.name, (casesParam caller).any (selectorsOf F · a))]
+            | none => []
+          | none => [(g.name, !inPre && !isOwnParams caller args)]
+        | none => []
+      | _ => []
+    here ++ blockCalls F block caller inPre fn ++ blockCalls F block caller inPre arg
+  | .abs _ _ _ e | .quant _ _ _ _ _ e => blockCalls F block caller inPre e
+  | .ite _ c t e => blockCalls F block caller inPre c ++ blockCalls F block caller inPre t ++
+      blockCalls F block caller inPre e
+  | .eq _ a b => blockCalls F block caller inPre a ++ blockCalls F block caller inPre b
+  | _ => []
+
+/-- Whether evaluating the guard `pre` of `func`, a function of `block`, can unfold `func`
+    again without end: whether a chain of calls (`blockCalls`), starting in `pre` and
+    continuing through the preconditions and bodies of the functions it reaches, reaches
+    `func` and contains a call that is not shrinking. Then evaluating the guard at each
+    unfolding of `func` can unfold `func` again at an argument as large as its own, and the
+    term doubles each time. Only the calls of bodies are bounded, by the termination check
+    and the `decreases` measures, so a shrinking call in a body ends a chain, as the
+    termination check takes the recursion of the bodies to end, while a shrinking call in a
+    precondition continues it. A chain whose calls all shrink at a `@[cases]` parameter
+    ends, since each unfolds its callee at a strict subterm of its caller's argument.
+
+    The search runs over pairs of a function and whether the chain so far contains a call
+    that is not shrinking (the key `"1" ++ name` or `"0" ++ name`), from the key `""` of
+    `pre`. -/
+def guardUnfoldsItself (F : @Lambda.Factory CoreLParams) (block : List Function)
+    (func : Function) (pre : Expression.Expr) : Bool :=
+  let key (grown : Bool) (g : String) : String := (if grown then "1" else "0") ++ g
+  let preEdges (grown : Bool) (h : Function) (e : Expression.Expr) : List String :=
+    (blockCalls F block h true e).map fun (g, s) => key (grown || !s) g
+  let edges (grown : Bool) (h : Function) : List String :=
+    h.preconditions.flatMap (preEdges grown h ·.expr) ++
+      ((h.body.map (blockCalls F block h false)).getD []).filterMap fun (g, s) =>
+        if s then none else some (key true g)
+  let succs : Std.HashMap String (List String) := block.foldl (init := {}) fun m h =>
+    (m.insert (key false h.name.name) (edges false h)).insert (key true h.name.name)
+      (edges true h)
+  (Imperative.CFG.reachableFrom (succs.insert "" (preEdges false func pre)) "").contains
+    (key true func.name.name)
+
+/-- The guard of a recursive function whose guard unfolds the function itself
+    (`guardUnfoldsItself`): `forall _ : bool :: pre`. The binder hides the calls of `pre`
+    from the partial evaluator (`LExpr.eval`), which does not evaluate under a quantifier, so
+    unfolding the function in per-constructor axioms, symbolic evaluation or the path
+    explorer leaves its guard as it is. The guard denotes `pre` (`lazyGuard_denote`), because
+    `bool` is nonempty and `pre` does not mention the bound variable. The binder is named
+    `LExpr.lazyGuardBinder`, so that `Simplify.rewriteUp`, which `equalitySimplification` uses
+    to evaluate goals under binders and to drop quantifiers whose variable is unused, leaves
+    the guard as it is. -/
+def lazyGuard (pre : Expression.Expr) : Expression.Expr :=
+  LExpr.all default LExpr.lazyGuardBinder (some .bool) (LExpr.liftBVars 1 pre)
+
 /-- The definition of a recursive function `f` with preconditions `pre`, once they are
     stripped: `f`'s body becomes `if pre(x̄) then body else u(x̄)`, where `u`, named `name`,
     is a fresh bodiless function with `f`'s signature. Termination and the calls of `f`'s
     body are checked under `pre` only, so an unguarded definition could be inconsistent
     (`f(x) = f(x) + 1` under `pre = false`); the guarded one leaves `f` unspecified, as `u`,
-    outside `pre`. Returns `u` and the guarded `f`, or `none` when `f` has no precondition
-    or no body.
+    outside `pre`. With `lazy`, the guard is `lazyGuard pre`, which denotes `pre`. Returns
+    `u` and the guarded `f`, or `none` when `f` has no precondition or no body.
 
     The guarded `f` keeps `f.axioms`, which are empty here: Core's surface syntax gives a
     function no axioms, and the phases that derive per-constructor axioms from a body
     (`recursiveAxioms`, `symbolicEval`, `declObligations`, `symExec`) require
     `noPrecondsFromFuncs`, so they run only after the preconditions are stripped. -/
-def guardRecBody (name : String) (func : Function) : Option (Function × Function) :=
+def guardRecBody (lazy : Expression.Expr → Bool) (name : String) (func : Function) :
+    Option (Function × Function) :=
   match func.preconditions.map (·.expr), func.body with
   | q :: qs, some body =>
     let uName : CoreIdent := { func.name with name := name }
@@ -535,8 +641,9 @@ def guardRecBody (name : String) (func : Function) : Option (Function × Functio
       { func with name := uName, isRecursive := false, body := none, attr := #[],
                   axioms := [], preconditions := [], measure := none, lemmas := [] }
     let pre := qs.foldl (fun acc q => Imperative.HasBoolOps.and (P := Expression) acc q) q
+    let guard := if lazy pre then lazyGuard pre else pre
     let args := func.inputs.toList.map fun (x, ty) => LExpr.fvar default x (some ty)
-    let body' : Expression.Expr := .ite default pre body (LExpr.mkApp default u.opExpr args)
+    let body' : Expression.Expr := .ite default guard body (LExpr.mkApp default u.opExpr args)
     some (u, { func with body := some body' })
   | _, _ => none
 
@@ -828,7 +935,7 @@ where
             Function)), taken)) fun (gs, t) func =>
           let name := Strata.Name.freshNameBy (fun n => t.contains n || F'[n]?.isSome)
             (t.size + F'.toArray.size) s!"{func.name.name}$unguarded"
-          match guardRecBody name func with
+          match guardRecBody (guardUnfoldsItself F' funcs func) name func with
           | some (u, func') => ((some u, func') :: gs, t.insert name)
           | none => ((none, func) :: gs, t)
         taken := taken''

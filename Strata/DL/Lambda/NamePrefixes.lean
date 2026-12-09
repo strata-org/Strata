@@ -17,6 +17,10 @@ namespace Lambda
     show the application as `(e : ty)`. -/
 def LExpr.ascriptionBinder : String := "$__ascribe"
 
+/-- The binder name of the quantifier of a lazy guard (`PrecondElim.lazyGuard`), which
+    `Simplify.rewriteUp` leaves as it is. -/
+def LExpr.lazyGuardBinder : String := "$__lazyGuard"
+
 /-- Prefix of the unification variables the type checker creates; declared type parameters
     may not use it. -/
 @[expose, simp] def genTyPrefix : String := "$__ty"
