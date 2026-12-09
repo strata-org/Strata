@@ -35,8 +35,10 @@ The `EventLang` bundles themselves (`EventLang.core`, `EventLang.coreBlock`,
 `BlockInitEnvWF`, `CFGInitEnvWF`) live in `Strata.Languages.Core.Logic.LangDef`.
 
 A pipeline phase keeps programs well typed (`PhasePreservesWellTypedWhen`) when it turns every
-program the typing relation `TypeSpec.ProgramWellTyped` accepts, in a context holding Core's
-built-in functions and types, into one it accepts in the same context and variable scopes.
+program the typing relation `TypeSpec.ProgramWellTyped` accepts, in a context whose functions are
+the factory of the state and which registers Core's built-in types, into one it accepts in the
+context with its functions replaced by the factory the phase leaves, with no variable in scope
+in either.
 -/
 
 namespace Core.Specification
@@ -103,38 +105,46 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
 /-! ## Phases that keep programs well typed -/
 
 /-- **A phase keeps programs well typed under `Pre`**: every successful run of `phase` on a
-    program `p` well typed (`TypeSpec.ProgramWellTyped`) in the context `C` and the variable
-    scopes `ts`, with `Pre C ts p`, returns a program well typed in `C` and `ts`. The run starts
-    from a state `s` whose generator is well formed (`CoreGenState.WF`), so that it never draws a
-    name twice, and whose factory holds every function of `Core.Factory` under its name; `C` holds
-    every function of that factory and registers every type of `Core.KnownTypes` at its arity.
-    The run ends in a state `s'` with the same three properties, so that the results of
-    consecutive phases compose, each phase starting from the factory the one before it left.
+    program `p` well typed (`TypeSpec.ProgramWellTyped`) in the context `C`, with no variable in
+    scope (the empty scopes `[]`, those the type checker types a program in), with `Pre C p`,
+    returns a program well typed in `C` with its functions replaced by the factory the run
+    leaves. The run starts from a state `s` whose
+    generator is well formed (`CoreGenState.WF`), so that it never draws a name twice, and whose
+    factory holds every function of `Core.Factory` under its name and is closed
+    (`Lambda.Factory.ExprsClosed`: its functions mention only its functions); the functions of `C`
+    are that factory, and `C` registers every type of `Core.KnownTypes` at its arity. The run
+    ends in a state `s'` with the same properties, so that the results of consecutive phases
+    compose, each phase starting from the factory the one before it left.
 
-    The statement keeps `C` and `ts` fixed. It fits phases that add local variables and labels,
-    such as loop elimination and the insertion of loop invariant checks, and phases that add
-    declarations, which `ProgramWellTyped` types itself, extending the context declaration by
-    declaration, such as the opaque types of `GenOpaqueTypeParams`; a phase that adds functions
-    to the factory of the state needs a version with the functions of `C` extended.
+    Only the functions of the context change, for a phase that adds functions to the factory of
+    the state; a phase that leaves the factory alone types its output in `C`. Declarations a
+    phase adds to the program, such as types or functions, are typed by `ProgramWellTyped`
+    itself, which extends the context declaration by declaration.
     Unlike the `…From` statements (`PhaseOverapproximatesFrom`), whose condition is on the state
-    and the program only, `Pre` also takes `C` and `ts`, which are not part of the state. -/
+    and the program only, `Pre` also takes `C`, which is not part of the state.
+
+    Where the equality `C.functions = s.factory` holds: from one phase to the next,
+    `PhasePreservesWellTypedWhen.comp` and `Analysis.PhasesRun.preservesWellTyped` supply it by
+    `rfl`, so only the start of a chain needs it. There the verifier types the program in
+    `Core.initTyContext` extended by the caller's extra functions (`moreFns`) and starts the
+    pipeline from `Core.Factory.addFactory moreFns`. With no extra functions both are
+    `Core.Factory`, the case the `HoareAfter*` tests use; relating the two for other `moreFns` is
+    not done yet. For `Core.Factory` the premise that the factory is closed is
+    `Core.Factory_exprsClosed`. -/
 @[expose] def PhasePreservesWellTypedWhen
-    (Pre : Lambda.LContext CoreLParams → TypeSpec.TypeScopes → Program → Prop)
-    (phase : PipelinePhase) : Prop :=
-  ∀ (C : Lambda.LContext CoreLParams) (ts : TypeSpec.TypeScopes) (p : Program)
+    (Pre : Lambda.LContext CoreLParams → Program → Prop) (phase : PipelinePhase) : Prop :=
+  ∀ (C : Lambda.LContext CoreLParams) (p : Program)
     (s : Transform.CoreTransformState) (p' : Program) (s' : Transform.CoreTransformState),
     s.genState.WF →
     (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
       s.factory[nm]? = some f) →
-    (∀ (nm : String) (f : Lambda.LFunc CoreLParams), s.factory[nm]? = some f →
-      C.functions[nm]? = some f) →
+    s.factory.ExprsClosed → C.functions = s.factory →
     Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes →
-    Pre C ts p → TypeSpec.ProgramWellTyped C ts p → phase.Runs s p s' p' →
-    TypeSpec.ProgramWellTyped C ts p' ∧ s'.genState.WF ∧
+    Pre C p → TypeSpec.ProgramWellTyped C [] p → phase.Runs s p s' p' →
+    TypeSpec.ProgramWellTyped { C with functions := s'.factory } [] p' ∧ s'.genState.WF ∧
       (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
         s'.factory[nm]? = some f) ∧
-      (∀ (nm : String) (f : Lambda.LFunc CoreLParams), s'.factory[nm]? = some f →
-        C.functions[nm]? = some f)
+      s'.factory.ExprsClosed
 
 /-! ## Preservation of contract triples by a pipeline phase -/
 
@@ -143,12 +153,13 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
     and variable scopes `ts` that declare nothing, with `Pre C ts p f`, returns a program `p'` in
     which the procedure named `f` meeting its contract (`Core.Logic.Hoare.Procedure.contractTriple`)
     at `params'` gives the procedure named `f` in `p` meeting its own at `params`, at every
-    instance of its type parameters. The run starts from a state as in
-    `PhasePreservesWellTypedWhen`: its generator is well formed (`CoreGenState.WF`), its factory
-    holds every function of `Core.Factory`, and `C` holds every function of that factory and
-    registers `Core.KnownTypes`. The scopes declare nothing because a contract triple binds only
-    the formals of the procedure. The output's contract is read at `params'` and the input's at
-    `params`, so a phase can reserve in its input's entries a prefix its output uses. Loop
+    instance of its type parameters. The run starts from a state whose generator is well formed
+    (`CoreGenState.WF`) and whose factory holds every function of `Core.Factory`; `C` holds
+    every function of that factory and registers `Core.KnownTypes`, as in
+    `PhasePreservesWellTypedWhen`, which asks the functions of `C` to be that factory. The
+    scopes declare nothing because a contract triple binds only the formals of the procedure.
+    The output's contract is read at `params'` and the input's at `params`, so a phase can
+    reserve in its input's entries a prefix its output uses. Loop
     elimination and the insertion of loop invariant checks use none of the state and typing
     premises. A phase that substitutes types, such as `genOpaqueTypeParamsPipelinePhase`, needs
     the input to be well typed with empty scopes to read its contract through the substitution.

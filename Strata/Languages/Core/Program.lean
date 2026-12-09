@@ -742,15 +742,10 @@ def Program.arityIn (arities : Std.HashMap String Nat) (F : @Lambda.Factory Core
   lookup name <|> lookup (Core.NameMangling.demangledBaseNameAnyPrefix name)
 
 /-- `f` applied to every expression of a declaration. A procedure's CFG body is covered: its
-    commands, transfer guards and block metadata, which `Procedure.mapExprs` leaves unchanged. -/
+    commands, transfer guards and block metadata (`Procedure.mapAllExprs`). -/
 def Decl.mapExprs (f : Expression.Expr → Expression.Expr) (d : Decl) : Decl :=
   match d with
-  | .proc q md =>
-    let q := Procedure.mapExprs f q
-    let body := match q.body with
-      | .cfg g o => .cfg (DetCFG.mapCmdsGuards g (Command.mapExpr f) f) o
-      | b => b
-    .proc { q with body } md
+  | .proc q md => .proc (q.mapAllExprs f) md
   | .func fn md => .func (fn.mapExprs f) md
   | .recFuncBlock fs md => .recFuncBlock (fs.map (·.mapExprs f)) md
   | .ax a md => .ax { a with e := f a.e } md

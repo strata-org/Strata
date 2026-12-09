@@ -10,7 +10,8 @@ public import Strata.Init
 /-! ## `StateM` equations and soundness of folding Boolean checks
 
 Key theorems: `foldlM_and_sound`, `foldrM_and_sound`, `foldlM_or_sound` and `foldlM_option_sound`
-(a fold of sound checks is sound), and the equations `stateM_get_apply` and `stateM_bind_apply`.
+(a fold of sound checks is sound), and the equations `stateM_get_apply`, `stateM_bind_apply` and
+`stateM_bind_apply_of`.
 For loops whose steps yield and whose results do not depend on the state: `forIn_run_proj`,
 `forIn_run_proj_of_eq`, `forIn_array_eq`, `forIn_list_eq`, `mapM_run_fst` and
 `optionMapM_run_fst` (the result is a fold or a map); `forIn_state_inv`, `foldlM_state_inv`,
@@ -29,6 +30,11 @@ theorem stateM_get_apply {σ : Type _} (m : σ) : (get : StateM σ σ) m = (m, m
 /-- Sequencing runs the first computation on the state and the second on what it left. -/
 theorem stateM_bind_apply {σ α β : Type _} (f : StateM σ α) (g : α → StateM σ β) (m : σ) :
     (f >>= g) m = g (f m).1 (f m).2 := rfl
+
+/-- A bind runs its second part from where its first part ends. -/
+theorem stateM_bind_apply_of {σ α β : Type _} {f : StateM σ α} {g : α → StateM σ β} {m : σ}
+    {a : α} {m' : σ} (h : f m = (a, m')) : (f >>= g) m = g a m' := by
+  rw [stateM_bind_apply, h]
 
 /-- If each check preserves `W` and returns `true` only for elements satisfying `P`, a left
     `&&`-fold of the checks preserves `W` and returns `true` only if `init = true` and every

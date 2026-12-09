@@ -15,6 +15,7 @@ public import Strata.Languages.Core.Typing.Spec.ConfigTyping
 import Strata.Languages.Core.Typing.Preservation.ProgressForever
 public import Strata.Languages.Core.Logic.LangDef
 public import Strata.Languages.Core.Logic.Hoare
+import Strata.Util.HMapsProps
 
 /-! # Replacing type parameters by opaque types over-approximates (Core)
 
@@ -180,8 +181,8 @@ theorem genOpaqueTypeParamsPipelinePhase_preservesContractTriple (params : InitE
     hcol hnc haxn hdistn
 
 /-- **The pipeline phase keeps programs well typed**
-    (`Core.Specification.PhasePreservesWellTypedWhen`), in the same context, variable scopes and
-    factory, when the variable scopes declare nothing, no procedure makes a call (the
+    (`Core.Specification.PhasePreservesWellTypedWhen`), in the same context and factory, when no
+    procedure makes a call (the
     `ProgramFact.noCalls` the phase requires), and no type name has the opaque prefix (`IsOpq`):
     neither a type the program or a structured procedure body declares nor a known type of the
     context. Each opaque type the phase declares is typed as a new nullary type, and each
@@ -193,37 +194,38 @@ theorem genOpaqueTypeParamsPipelinePhase_preservesContractTriple (params : InitE
     instead (TODO). -/
 theorem genOpaqueTypeParamsPipelinePhase_preservesWellTyped :
     Core.Specification.PhasePreservesWellTypedWhen
-      (fun C ts p => (∀ x, ts.find? x = none) ∧
-        ProgramFact.noCalls.holds p ∧
+      (fun C p => ProgramFact.noCalls.holds p ∧
         (∀ n ∈ TypeSpec.programNamesOfKind p .type, IsOpq n.name = false) ∧
         (∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
           ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false) ∧
         LContext.KnownTypesAll (fun n => IsOpq n = false) C)
       genOpaqueTypeParamsPipelinePhase := by
-  rintro C ts p s p' s' hwf hcoreS hSC - ⟨hts, hnc, htn, hlt, hC⟩ hwt ⟨_, h⟩
-  obtain ⟨hwt', hwf', hfac⟩ := pipelinePhase_wellTyped hwf hts hnc htn hlt hC hwt h
-  exact ⟨hwt', hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
+  rintro C p s p' s' hwf hcoreS hcl hSC - ⟨hnc, htn, hlt, hC⟩ hwt ⟨_, h⟩
+  obtain ⟨hwt', hwf', hfac⟩ :=
+    pipelinePhase_wellTyped hwf Strata.Util.HMaps.find?_nil hnc htn hlt hC hwt h
+  refine ⟨?_, hwf', hfac ▸ hcoreS, hfac ▸ hcl⟩
+  rw [hfac, ← hSC]
+  exact hwt'
 
 /-- **The pipeline phase returns a program that makes progress** (`Core.Program.Progresses`),
     under the conditions of `genOpaqueTypeParamsPipelinePhase_preservesWellTyped`: its output is
-    well typed in variable scopes that declare nothing (`TypeSpec.ProgramWellTyped.progress`). -/
+    well typed with no variable in scope (`TypeSpec.ProgramWellTyped.progress`). -/
 theorem genOpaqueTypeParamsPipelinePhase_progresses {C : Lambda.LContext CoreLParams}
-    {ts : TypeSpec.TypeScopes} {p p' : Program} {s s' : Transform.CoreTransformState}
+    {p p' : Program} {s s' : Transform.CoreTransformState}
     (hwf : s.genState.WF)
     (hcoreS : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
       s.factory[nm]? = some f)
-    (hSC : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), s.factory[nm]? = some f →
-      C.functions[nm]? = some f)
+    (hcl : s.factory.ExprsClosed) (hSC : C.functions = s.factory)
     (hK : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
-    (hts : ∀ x, ts.find? x = none) (hnc : ProgramFact.noCalls.holds p)
+    (hnc : ProgramFact.noCalls.holds p)
     (htn : ∀ n ∈ TypeSpec.programNamesOfKind p .type, IsOpq n.name = false)
     (hlt : ∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
       ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false)
     (hC : LContext.KnownTypesAll (fun n => IsOpq n = false) C)
-    (hwt : TypeSpec.ProgramWellTyped C ts p)
-    (hrun : genOpaqueTypeParamsPipelinePhase.Runs s p s' p') : p'.Progresses ts :=
-  TypeSpec.ProgramWellTyped.progress (genOpaqueTypeParamsPipelinePhase_preservesWellTyped C ts p
-    s p' s' hwf hcoreS hSC hK ⟨hts, hnc, htn, hlt, hC⟩ hwt hrun).1 hts
+    (hwt : TypeSpec.ProgramWellTyped C [] p)
+    (hrun : genOpaqueTypeParamsPipelinePhase.Runs s p s' p') : p'.Progresses [] :=
+  TypeSpec.ProgramWellTyped.progress (genOpaqueTypeParamsPipelinePhase_preservesWellTyped C p
+    s p' s' hwf hcoreS hcl hSC hK ⟨hnc, htn, hlt, hC⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
 
 end GenOpaqueTypeParams
 end Core

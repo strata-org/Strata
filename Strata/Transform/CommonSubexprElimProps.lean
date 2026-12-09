@@ -7,9 +7,11 @@ module
 
 public import Strata.Transform.CommonSubexprElim
 public import Strata.Util.PtrCacheProps
+import all Strata.DL.Imperative.Cmd
 import all Strata.Transform.CommonSubexprElim
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Core.Statement
+import Strata.Languages.Core.StatementProps
 import all Strata.DL.Imperative.Stmt
 import all Init.ShareCommon
 import all Init.Data.List.Sort.Basic
@@ -2242,163 +2244,36 @@ theorem up_psub {g : Dag} (hg : DInv g) (marked : Array Bool) (up : Array Nat)
 
 /-! ## Statements -/
 
-/-- The expression of an `ExprOrNondet`, if any. -/
-def eonExprs : ExprOrNondet Expression → List Expression.Expr
-  | .det e => [e]
-  | .nondet => []
-
-mutual
-/-- The user-facing expressions of a statement, in program order (`collectExprs` as a list). -/
-def sExprs : Statement → List Expression.Expr
-  | .cmd (.cmd (.assert _ e _)) => [e]
-  | .cmd (.cmd (.assume _ e _)) => [e]
-  | .cmd (.cmd (.cover _ e _)) => [e]
-  | .cmd (.cmd (.init _ _ e _)) => eonExprs e
-  | .cmd (.cmd (.set _ e _)) => eonExprs e
-  | .cmd (.call _ _ args _) => args.filterMap fun | .inArg e => some e | _ => none
-  | .block _ ss _ => bExprs ss
-  | .ite c tss ess _ => eonExprs c ++ bExprs tss ++ bExprs ess
-  | .loop g m inv body _ => eonExprs g ++ m.toList ++ inv.map (·.2) ++ bExprs body
-  | .exit _ _ => []
-  | .typeDecl _ _ => []
-/-- The user-facing expressions of a list of statements, in order. -/
-def bExprs : List Statement → List Expression.Expr
-  | [] => []
-  | s :: ss => sExprs s ++ bExprs ss
-end
-
-/-- Pushing the call arguments. -/
-theorem foldl_push_args (args : List (CallArg Expression)) (acc : Array Expression.Expr) :
-    (args.foldl (fun acc a => match a with | .inArg e => acc.push e | _ => acc) acc).toList =
-      acc.toList ++ args.filterMap (fun | .inArg e => some e | _ => none) := by
-  induction args generalizing acc with
-  | nil => simp
-  | cons a as ih =>
-    cases a <;> simp [ih]
-
-/-- Pushing the invariants. -/
-theorem foldl_push_inv (inv : List (String × Expression.Expr)) (acc : Array Expression.Expr) :
-    (inv.foldl (fun acc p => acc.push p.2) acc).toList = acc.toList ++ inv.map (·.2) := by
-  induction inv generalizing acc with
-  | nil => simp
-  | cons a as ih => simp []
-
-mutual
-/-- `collectExprsInto` appends `sExprs`. -/
-theorem collectExprsInto_stmt (acc : Array Expression.Expr) (s : Statement) :
-    (Statement.collectExprsInto acc s).toList = acc.toList ++ sExprs s := by
-  match s with
-  | .cmd (.cmd (.assert _ e _)) => simp [Statement.collectExprsInto, sExprs]
-  | .cmd (.cmd (.assume _ e _)) => simp [Statement.collectExprsInto, sExprs]
-  | .cmd (.cmd (.cover _ e _)) => simp [Statement.collectExprsInto, sExprs]
-  | .cmd (.cmd (.init _ _ e _)) =>
-    cases e <;> simp [Statement.collectExprsInto, sExprs, pushExprOrNondet, eonExprs]
-  | .cmd (.cmd (.set _ e _)) =>
-    cases e <;> simp [Statement.collectExprsInto, sExprs, pushExprOrNondet, eonExprs]
-  | .cmd (.call _ _ args _) =>
-    simp only [Statement.collectExprsInto, sExprs]; exact foldl_push_args args acc
-  | .block _ ss _ =>
-    simp only [Statement.collectExprsInto, sExprs]; exact collectExprsInto_block acc ss
-  | .ite c tss ess _ =>
-    simp only [Statement.collectExprsInto, sExprs]
-    rw [collectExprsInto_block, collectExprsInto_block]
-    cases c <;> simp [pushExprOrNondet, eonExprs]
-  | .loop g m inv body _ =>
-    simp only [Statement.collectExprsInto, sExprs]
-    rw [collectExprsInto_block, foldl_push_inv]
-    cases g <;> cases m <;> simp [pushExprOrNondet, eonExprs]
-  | .exit _ _ => simp [Statement.collectExprsInto, sExprs]
-  | .typeDecl _ _ => simp [Statement.collectExprsInto, sExprs]
-  termination_by sizeOf s
-/-- `collectExprsInto` appends `bExprs`. -/
-theorem collectExprsInto_block (acc : Array Expression.Expr) (ss : List Statement) :
-    (Statements.collectExprsInto acc ss).toList = acc.toList ++ bExprs ss := by
-  match ss with
-  | [] => simp [Statements.collectExprsInto, bExprs]
-  | s :: rest =>
-    simp only [Statements.collectExprsInto, bExprs]
-    rw [collectExprsInto_block, collectExprsInto_stmt, List.append_assoc]
-  termination_by sizeOf ss
-end
-
-/-- `collectExprs` is `bExprs`. -/
-theorem collectExprs_eq (ss : Statements) : Statements.collectExprs ss = bExprs ss := by
-  simp [Statements.collectExprs, collectExprsInto_block]
-
-/-- The expressions of a mapped `ExprOrNondet`. -/
-theorem eonExprs_map (f : Expression.Expr → Expression.Expr) (c : ExprOrNondet Expression) :
-    eonExprs (match c with | .det e => .det (f e) | .nondet => .nondet) = (eonExprs c).map f := by
-  cases c <;> rfl
-
-mutual
-/-- Mapping a statement's expressions maps its expression list. -/
-theorem sExprs_mapExpr (f : Expression.Expr → Expression.Expr) (s : Statement) :
-    sExprs (Stmt.mapExpr f (Command.mapExpr f) s) = (sExprs s).map f := by
-  match s with
-  | .cmd (.cmd (.assert _ e _)) => simp [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.assume _ e _)) => simp [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.cover _ e _)) => simp [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.init _ _ e _)) => cases e <;> simp [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
-  | .cmd (.cmd (.set _ e _)) => cases e <;> simp [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
-  | .cmd (.call _ _ args _) =>
-    simp only [Stmt.mapExpr, Command.mapExpr, sExprs]
-    induction args with
-    | nil => rfl
-    | cons a as ih => cases a <;> simp [CallArg.mapInput, ih]
-  | .block _ ss _ =>
-    simp only [Stmt.mapExpr, sExprs]; exact bExprs_mapExpr f ss
-  | .ite c tss ess _ =>
-    have h1 := bExprs_mapExpr f tss
-    have h2 := bExprs_mapExpr f ess
-    cases c <;> simp [Stmt.mapExpr, sExprs, h1, h2, List.map_append, eonExprs]
-  | .loop g m inv body _ =>
-    have h1 := bExprs_mapExpr f body
-    cases g <;> cases m <;>
-      simp [Stmt.mapExpr, sExprs, h1, List.map_append, eonExprs]
-  | .exit _ _ => simp [Stmt.mapExpr, sExprs]
-  | .typeDecl _ _ => simp [Stmt.mapExpr, sExprs]
-  termination_by sizeOf s
-/-- Mapping a block's expressions maps its expression list. -/
-theorem bExprs_mapExpr (f : Expression.Expr → Expression.Expr) (ss : List Statement) :
-    bExprs (Block.mapExpr f (Command.mapExpr f) ss) = (bExprs ss).map f := by
-  match ss with
-  | [] => simp [Block.mapExpr, bExprs]
-  | s :: rest =>
-    simp only [Block.mapExpr, bExprs, List.map_append]
-    rw [sExprs_mapExpr, bExprs_mapExpr]
-  termination_by sizeOf ss
-end
-
 mutual
 /-- Mapping depends only on the function at the statement's expressions. -/
 theorem stmt_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (s : Statement)
-    (h : ∀ e ∈ sExprs s, f e = g e) :
+    (h : ∀ e ∈ Statement.collectExprs s, f e = g e) :
     Stmt.mapExpr f (Command.mapExpr f) s = Stmt.mapExpr g (Command.mapExpr g) s := by
   match s with
-  | .cmd (.cmd (.assert _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.assume _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.cover _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr, sExprs]
+  | .cmd (.cmd (.assert _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.assume _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.cover _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.init _ _ e _)) =>
-    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
+    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, ExprOrNondet.toList]
   | .cmd (.cmd (.set _ e _)) =>
-    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
+    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, ExprOrNondet.toList]
   | .cmd (.call _ _ args _) =>
-    simp only [Stmt.mapExpr, Command.mapExpr, sExprs] at h ⊢
+    simp only [Stmt.mapExpr, Command.mapExpr, Statement.collectExprs_call] at h ⊢
     congr 2
     induction args with
     | nil => rfl
     | cons a as ih =>
       cases a <;> simp_all [CallArg.mapInput]
   | .block _ ss _ =>
-    simp only [Stmt.mapExpr, sExprs] at h ⊢
+    simp only [Stmt.mapExpr, Statement.collectExprs_block] at h ⊢
     rw [block_mapExpr_congr ss h]
   | .ite c tss ess _ =>
-    simp only [sExprs, List.mem_append] at h
+    simp only [Statement.collectExprs_ite, List.mem_append] at h
     have h1 := block_mapExpr_congr tss (fun e he => h e (Or.inl (Or.inr he)))
     have h2 := block_mapExpr_congr ess (fun e he => h e (Or.inr he))
-    cases c <;> simp_all [Stmt.mapExpr, eonExprs]
+    cases c <;> simp_all [Stmt.mapExpr, ExprOrNondet.toList]
   | .loop gd m inv body _ =>
-    simp only [sExprs, List.mem_append] at h
+    simp only [Statement.collectExprs_loop, List.mem_append] at h
     have h1 := block_mapExpr_congr body (fun e he => h e (Or.inr he))
     have h2 : (inv.map fun (l, e) => (l, f e)) = inv.map fun (l, e) => (l, g e) := by
       apply List.map_congr_left
@@ -2411,19 +2286,20 @@ theorem stmt_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (s : Stat
       | some x => simp only [Option.map_some]; rw [h x (Or.inl (Or.inl (Or.inr (by simp))))]
     cases gd with
     | det e =>
-      simp only [Stmt.mapExpr, h1, h2, hm, h e (Or.inl (Or.inl (Or.inl (by simp [eonExprs]))))]
+      simp only [Stmt.mapExpr, h1, h2, hm,
+        h e (Or.inl (Or.inl (Or.inl (by simp [ExprOrNondet.toList]))))]
     | nondet => simp only [Stmt.mapExpr, h1, h2, hm]
   | .exit _ _ => simp [Stmt.mapExpr]
   | .typeDecl _ _ => simp [Stmt.mapExpr]
   termination_by sizeOf s
 /-- Mapping depends only on the function at the block's expressions. -/
 theorem block_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (ss : List Statement)
-    (h : ∀ e ∈ bExprs ss, f e = g e) :
+    (h : ∀ e ∈ Statements.collectExprs ss, f e = g e) :
     Block.mapExpr f (Command.mapExpr f) ss = Block.mapExpr g (Command.mapExpr g) ss := by
   match ss with
   | [] => simp [Block.mapExpr]
   | s :: rest =>
-    simp only [bExprs, List.mem_append] at h
+    simp only [Statements.collectExprs_cons, List.mem_append] at h
     simp only [Block.mapExpr]
     rw [stmt_mapExpr_congr s (fun e he => h e (Or.inl he)),
       block_mapExpr_congr rest (fun e he => h e (Or.inr he))]
@@ -2471,15 +2347,6 @@ theorem block_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (ss : Lis
     rw [stmt_mapExpr_comp f g s, block_mapExpr_comp f g rest]
   termination_by sizeOf ss
 end
-
-/-- `Statements.mapExprs` is `Block.mapExpr`. -/
-theorem mapExprs_eq_block (f : Expression.Expr → Expression.Expr) (ss : Statements) :
-    Statements.mapExprs f ss = Block.mapExpr f (Command.mapExpr f) ss := by
-  induction ss with
-  | nil => simp [Statements.mapExprs, Block.mapExpr]
-  | cons s ss ih =>
-    simp only [Statements.mapExprs, List.map_cons, Block.mapExpr] at ih ⊢
-    rw [← ih]; rfl
 
 section MapM
 set_option linter.unusedSectionVars false
@@ -3028,9 +2895,9 @@ theorem wf_of_named (body body' : Statements) (idx : Nat)
   have hexprs : (Statements.collectExprs body').map E =
       (Statements.collectExprs body).map (fun e => rwE (ρL Lc) (E e)) := by
     have := congrArg Statements.collectExprs hbody
-    rw [mapExprs_eq_block, mapExprs_eq_block, collectExprs_eq, collectExprs_eq,
-      bExprs_mapExpr, bExprs_mapExpr] at this
-    rw [collectExprs_eq, collectExprs_eq]; exact this
+    rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+      Statements.collectExprs_mapExpr, Statements.collectExprs_mapExpr] at this
+    exact this
   -- Unfolding undoes the naming.
   have hds : Zt.map (fun z => (z.1.2.1, z.1.2.2, z.2)) = Z.map fun z => (z.1.1, z.1.2.2.1, z.2) := by
     simp [Zt, List.map_map]
@@ -3148,17 +3015,19 @@ theorem wf_of_named (body body' : Statements) (idx : Nat)
     show Statements.mapExprs (fun e => E (unfold ds e)) body' = Statements.mapExprs E body
     calc Statements.mapExprs (fun e => E (unfold ds e)) body'
         = Statements.mapExprs (fun e => E (unfold ds e)) (Statements.mapExprs E body') := by
-          rw [mapExprs_eq_block, mapExprs_eq_block, mapExprs_eq_block, block_mapExpr_comp]
+          rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+            Statements.mapExprs_eq_block, block_mapExpr_comp]
           apply block_mapExpr_congr
           intro e _
           exact (E_unfold_E _ _).symm
       _ = Statements.mapExprs (fun e => E (unfold ds e))
             (Statements.mapExprs (fun e => rwE (ρL Lc) (E e)) body) := by rw [hbody]
       _ = Statements.mapExprs E body := by
-          rw [mapExprs_eq_block, mapExprs_eq_block, mapExprs_eq_block, block_mapExpr_comp]
+          rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+            Statements.mapExprs_eq_block, block_mapExpr_comp]
           apply block_mapExpr_congr
           intro r hr
-          exact hpt r (by rw [collectExprs_eq]; exact hr)
+          exact hpt r hr
 
 end Core.CSE
 
@@ -3730,7 +3599,7 @@ public theorem stmtRunCSESinglePass_wellFormed_or_fallback (body : Statements) (
   have hbody2 : Statements.mapExprs (fun e => rwE (ρOf (spRepl body idx).1) (E e)) body =
       Statements.mapExprs (fun e => rwE (ρL (named.map fun t => (E t.2.1, t.1, t.2.2.1))) (E e))
         body := by
-    rw [mapExprs_eq_block, mapExprs_eq_block]
+    rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block]
     apply block_mapExpr_congr
     intro e _
     exact rwE_congr_E hρ' (E e) (E_E e)
@@ -5024,20 +4893,6 @@ theorem reach_sub {F : List Expression.Expr} {c : Expression.Expr} (h : Reach (F
     obtain ⟨s'', h4, h5⟩ := h2.transport (E_E s)
     exact ⟨r, hr, s'', h4.trans h1, h3.trans h5⟩
 
-/-- Mapping a list without duplicates by a function injective on it. -/
-theorem nodup_map_of_inj_on {α β : Type} {f : α → β} :
-    ∀ {l : List α}, l.Nodup → (∀ x ∈ l, ∀ y ∈ l, f x = f y → x = y) → (l.map f).Nodup := by
-  intro l
-  induction l with
-  | nil => intro _ _; exact List.nodup_nil
-  | cons x xs ih =>
-    intro hn hinj
-    rw [List.nodup_cons] at hn
-    rw [List.map_cons, List.nodup_cons]
-    refine ⟨fun hm => ?_, ih hn.2 (fun a ha b hb h => hinj a (by simp [ha]) b (by simp [hb]) h)⟩
-    obtain ⟨y, hy, hyx⟩ := List.mem_map.mp hm
-    exact hn.1 (hinj y (by simp [hy]) x (by simp) hyx ▸ hy)
-
 /-- `flatMap` depends only on the function at the list's entries. -/
 theorem flatMap_congr' {α β : Type} {f g : α → List β} :
     ∀ (l : List α), (∀ x ∈ l, f x = g x) → l.flatMap f = l.flatMap g := by
@@ -5207,7 +5062,7 @@ theorem one_step (TL : List NTarget) (F R : List Expression.Expr)
   refine ⟨⟨?_, fun c => ?_, fun d hd => ?_⟩, hL⟩
   · -- distinct
     refine List.nodup_append.mpr ⟨hcls, ?_, ?_⟩
-    · refine nodup_map_of_inj_on (hR.1.filter _) ?_
+    · refine List.nodup_map_of_injOn (hR.1.filter _) ?_
       intro x hx y hy hxy
       have hx' := (List.mem_filter.mp hx).1
       have hy' := (List.mem_filter.mp hy).1
@@ -7245,24 +7100,19 @@ namespace Core.CSE
 
 open Lambda Imperative Strata.PtrCache
 
-/-- The expressions of a concatenation. -/
-theorem bExprs_append (l₁ l₂ : List Statement) : bExprs (l₁ ++ l₂) = bExprs l₁ ++ bExprs l₂ := by
-  induction l₁ with
-  | nil => simp [bExprs]
-  | cons s ss ih => simp [bExprs, ih]
-
 /-- The expressions of a list of `init`s. -/
-theorem bExprs_inits {α : Type} (D : List α) (name : α → CoreIdent) (ty : α → Expression.Ty)
-    (rhs : α → Expression.Expr) :
-    bExprs (D.map fun t => Statement.init (name t) (ty t) (.det (rhs t)) .empty) = D.map rhs := by
+theorem collectExprs_inits {α : Type} (D : List α) (name : α → CoreIdent)
+    (ty : α → Expression.Ty) (rhs : α → Expression.Expr) :
+    Statements.collectExprs (D.map fun t => Statement.init (name t) (ty t) (.det (rhs t)) .empty) =
+      D.map rhs := by
   induction D with
-  | nil => simp [bExprs]
-  | cons t ts ih => simp only [List.map_cons, bExprs, ih]; simp [sExprs, eonExprs]
+  | nil => simp
+  | cons t ts ih => simp [ih, ExprOrNondet.toList]
 
 /-- The expressions of a mapped body. -/
 theorem collectExprs_mapExprs (f : Expression.Expr → Expression.Expr) (ss : Statements) :
     Statements.collectExprs (Statements.mapExprs f ss) = (Statements.collectExprs ss).map f := by
-  rw [collectExprs_eq, collectExprs_eq, mapExprs_eq_block, bExprs_mapExpr]
+  rw [Statements.mapExprs_eq_block, Statements.collectExprs_mapExpr]
 
 section Rounds3
 variable (body0 : Statements) (idx0 : Nat)
@@ -7273,13 +7123,11 @@ theorem collectExprs_of_RInv {r : Nat} {body : Statements} {idx : Nat}
     (Statements.collectExprs body).map E = Fr body0 idx0 r := by
   have := congrArg Statements.collectExprs h.1
   have h2 : ∀ A B : Statements, Statements.collectExprs (A ++ B) =
-      Statements.collectExprs A ++ Statements.collectExprs B := fun A B => by
-    rw [collectExprs_eq, collectExprs_eq, collectExprs_eq, bExprs_append]
+      Statements.collectExprs A ++ Statements.collectExprs B := Statements.collectExprs_append
   rw [collectExprs_mapExprs, h2, collectExprs_mapExprs] at this
   rw [this, Fr, F0, List.map_map]
   congr 1
-  rw [collectExprs_eq]
-  exact bExprs_inits _ _ _ _
+  exact collectExprs_inits _ _ _ _
 
 end Rounds3
 
@@ -7594,14 +7442,15 @@ theorem mapExprs_inits {α : Type} (f : Expression.Expr → Expression.Expr) (D 
 /-- Mapping twice, at the statement-list level. -/
 theorem mapExprs_comp (f g : Expression.Expr → Expression.Expr) (ss : Statements) :
     Statements.mapExprs f (Statements.mapExprs g ss) = Statements.mapExprs (f ∘ g) ss := by
-  rw [mapExprs_eq_block, mapExprs_eq_block, mapExprs_eq_block, block_mapExpr_comp]
+  rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+    block_mapExpr_comp]
 
 /-- Mapping depends only on the function at the expressions. -/
 theorem mapExprs_congr {f g : Expression.Expr → Expression.Expr} (ss : Statements)
     (h : ∀ e ∈ Statements.collectExprs ss, f e = g e) :
     Statements.mapExprs f ss = Statements.mapExprs g ss := by
-  rw [mapExprs_eq_block, mapExprs_eq_block]
-  exact block_mapExpr_congr ss (by rw [← collectExprs_eq]; exact h)
+  rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block]
+  exact block_mapExpr_congr ss h
 
 /-- The numbered list of a list depends only on the parts of the entries it keeps. -/
 theorem zip_map_congr {α β γ : Type} (f₁ : α → γ) (f₂ : β → γ) (g : Nat × γ → NTarget) :
@@ -8866,7 +8715,7 @@ theorem one_step_le (TL : List NTarget) (F R : List Expression.Expr)
   have hLnd : L.Nodup := by
     rw [hLdef, hRf]
     refine List.nodup_append.mpr ⟨hcls, ?_, ?_⟩
-    · refine nodup_map_of_inj_on (hR.1.filter _) ?_
+    · refine List.nodup_map_of_injOn (hR.1.filter _) ?_
       intro x hx y hy hxy
       have hx' := (List.mem_filter.mp hx).1
       have hy' := (List.mem_filter.mp hy).1
@@ -9145,13 +8994,11 @@ theorem collectExprs_of_GInv {r : Nat} {cur : Statements} {idx : Nat} {N D : Lis
     (Statements.collectExprs cur).map E = Fg body0 N D := by
   have := congrArg Statements.collectExprs h.stmts
   have h2 : ∀ A B : Statements, Statements.collectExprs (A ++ B) =
-      Statements.collectExprs A ++ Statements.collectExprs B := fun A B => by
-    rw [collectExprs_eq, collectExprs_eq, collectExprs_eq, bExprs_append]
+      Statements.collectExprs A ++ Statements.collectExprs B := Statements.collectExprs_append
   rw [collectExprs_mapExprs, h2, collectExprs_mapExprs] at this
   rw [this, Fg, F0, List.map_map]
   congr 1
-  rw [collectExprs_eq]
-  exact bExprs_inits _ _ _ _
+  exact collectExprs_inits _ _ _ _
 
 /-- The forest before round 1 is the input's. -/
 theorem Fg_nil : Fg body0 [] [] = F0 body0 := by

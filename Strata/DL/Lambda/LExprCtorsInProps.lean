@@ -15,6 +15,10 @@ Properties of `LExpr.CtorsIn` and `LConst.ctorsIn` (`LConstData.lean`).
 - `LExpr.ctorsIn_iff` — `LExpr.ctorsIn` decides `LExpr.CtorsIn`.
 - `LConst.ctorsIn_of_hasData_false`, `LExpr.ctorsIn_of_hasData_false` — a constant, or an
   expression, with no datatype value is `ctorsIn` in every factory.
+- `Factory.exists_of_isGroundConstr` — a ground constructor is a constructor function of the
+  factory at that signature.
+- `LConst.isGroundConstr_of_mem_dataOps` — the operators of the datatype values in a constant
+  `ctorsIn` in a factory name its ground constructors.
 -/
 
 namespace Lambda
@@ -235,6 +239,68 @@ theorem Factory.isGroundConstr_mono {F G : Factory T}
   cases hF : F[n]? with
   | none => rw [hF] at hc; cases hc
   | some f => rw [hF] at hc; rw [h n f hF]; exact hc
+
+/-- A ground constructor of `F` (`Factory.isGroundConstr`) is a constructor function of `F` under
+    its name, at that signature. -/
+theorem Factory.exists_of_isGroundConstr {F : Factory T} {n : String} {as : List LSort}
+    {s : LSort} (h : F.isGroundConstr n as s = true) :
+    ∃ f, F[n]? = some f ∧ f.isConstr = true ∧ f.output = s.toMonoTy ∧
+      f.inputs.values = as.map (·.toMonoTy) := by
+  unfold Factory.isGroundConstr at h
+  cases hF : F[n]? with
+  | none => rw [hF] at h; cases h
+  | some f =>
+    rw [hF] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨f, rfl, h.1.1, h.1.2, h.2⟩
+
+mutual
+/-- Every operator of a datatype value (`LConst.dataOps`) in a constant `ctorsIn` in `F` names a
+    ground constructor of `F`. -/
+theorem LConst.isGroundConstr_of_mem_dataOps {F : Factory T} :
+    ∀ c : LConst, c.ctorsIn F = true → ∀ o ∈ c.dataOps, ∃ as s, F.isGroundConstr o.1 as s = true
+  | .intConst _, _, _, ho | .strConst _ _, _, _, ho | .rationalConst _, _, _, ho
+  | .bitvecConst _ _, _, _, ho | .boolConst _, _, _, ho => by simp [LConst.dataOps] at ho
+  | .mapConst _ _ d ⟨es⟩, hc, o, ho => by
+    simp only [LConst.ctorsIn, Bool.and_eq_true] at hc
+    simp only [LConst.dataOps, List.mem_append] at ho
+    rcases ho with ho | ho
+    · exact LConst.isGroundConstr_of_mem_dataOps d hc.1 o ho
+    · exact LConst.isGroundConstr_of_mem_dataOpsEntries es hc.2 o ho
+  | .sequenceConst _ ⟨es⟩, hc, o, ho => by
+    simp only [LConst.ctorsIn] at hc
+    simp only [LConst.dataOps] at ho
+    exact LConst.isGroundConstr_of_mem_dataOpsElems es hc o ho
+  | .dataConst n as s ⟨es⟩, hc, o, ho => by
+    simp only [LConst.ctorsIn, Bool.and_eq_true] at hc
+    simp only [LConst.dataOps, List.mem_cons] at ho
+    rcases ho with rfl | ho
+    · exact ⟨as, s, hc.1⟩
+    · exact LConst.isGroundConstr_of_mem_dataOpsElems es hc.2 o ho
+/-- `LConst.isGroundConstr_of_mem_dataOps` for the keys and values of map entries. -/
+private theorem LConst.isGroundConstr_of_mem_dataOpsEntries {F : Factory T} :
+    ∀ es : List (LConst × LConst), LConst.ctorsInEntries F es = true →
+      ∀ o ∈ LConst.dataOpsEntries es, ∃ as s, F.isGroundConstr o.1 as s = true
+  | [], _, _, ho => by simp [LConst.dataOpsEntries] at ho
+  | (a, b) :: rest, hc, o, ho => by
+    simp only [LConst.ctorsInEntries, Bool.and_eq_true] at hc
+    simp only [LConst.dataOpsEntries, List.mem_append] at ho
+    rcases ho with (ho | ho) | ho
+    · exact LConst.isGroundConstr_of_mem_dataOps a hc.1.1 o ho
+    · exact LConst.isGroundConstr_of_mem_dataOps b hc.1.2 o ho
+    · exact LConst.isGroundConstr_of_mem_dataOpsEntries rest hc.2 o ho
+/-- `LConst.isGroundConstr_of_mem_dataOps` for the elements of a list. -/
+private theorem LConst.isGroundConstr_of_mem_dataOpsElems {F : Factory T} :
+    ∀ es : List LConst, LConst.ctorsInElems F es = true →
+      ∀ o ∈ LConst.dataOpsElems es, ∃ as s, F.isGroundConstr o.1 as s = true
+  | [], _, _, ho => by simp [LConst.dataOpsElems] at ho
+  | a :: rest, hc, o, ho => by
+    simp only [LConst.ctorsInElems, Bool.and_eq_true] at hc
+    simp only [LConst.dataOpsElems, List.mem_append] at ho
+    rcases ho with ho | ho
+    · exact LConst.isGroundConstr_of_mem_dataOps a hc.1 o ho
+    · exact LConst.isGroundConstr_of_mem_dataOpsElems rest hc.2 o ho
+end
 
 /-- A primitive constant (`LConst.isPrimitive`) is `ctorsIn` in every factory: it holds no
     datatype value. -/

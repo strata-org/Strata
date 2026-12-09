@@ -944,6 +944,47 @@ theorem Procedure.procCollect_flatMap {β γ : Type} (fe : Expression.Expr → L
   simp only [procCollect, Procedure.bodyCollect_flatMap, List.flatMap_append,
     List.flatMap_assoc]
 
+/-- Mapping the expressions of a procedure by `E` (`Procedure.mapExprs`) keeps what
+    `procCollect` lists, when `fe` collects the same from `E e` as from `e`. -/
+theorem Procedure.procCollect_mapExprs {β : Type} {fe : Expression.Expr → List β}
+    {ft : LMonoTy → List β} {E : Expression.Expr → Expression.Expr} (hE : ∀ e, fe (E e) = fe e)
+    (proc : Procedure) : procCollect fe ft (proc.mapExprs E) = procCollect fe ft proc := by
+  have hchk : ∀ cs : ListMap CoreLabel Procedure.Check,
+      (ListMap.values (List.map (fun p => (p.1,
+        (⟨E p.2.expr, p.2.attr, p.2.md⟩ : Procedure.Check))) cs)).flatMap
+          (fun chk => fe chk.expr) = cs.values.flatMap fun chk => fe chk.expr := by
+    intro cs
+    rw [ListMap.values_map_snd cs fun c => (⟨E c.expr, c.attr, c.md⟩ : Procedure.Check)]
+    simp only [List.flatMap_map, hE]
+  unfold procCollect Procedure.mapExprs
+  simp only [hchk]
+  cases proc.body with
+  | structured ss o => simp only [bodyCollect, stmtsCollect_mapExprs hE]
+  | cfg c o => rfl
+  | abstract => rfl
+
+/-- Mapping every expression of a procedure by `E` (`Procedure.mapAllExprs`), control-flow graph
+    bodies included, keeps what `procCollect` lists, when `fe` collects the same from `E e` as
+    from `e`. -/
+theorem Procedure.procCollect_mapAllExprs {β : Type} {fe : Expression.Expr → List β}
+    {ft : LMonoTy → List β} {E : Expression.Expr → Expression.Expr} (hE : ∀ e, fe (E e) = fe e)
+    (proc : Procedure) : procCollect fe ft (proc.mapAllExprs E) = procCollect fe ft proc := by
+  rw [← Procedure.procCollect_mapExprs (ft := ft) hE proc]
+  unfold Procedure.mapAllExprs
+  dsimp only
+  generalize Procedure.mapExprs E proc = q
+  unfold procCollect
+  congr 1
+  split
+  · rename_i G o heq
+    rw [heq]
+    simp only [bodyCollect, DetCFG.mapCmdsGuards, List.flatMap_map,
+      Imperative.MetaData.exprs_mapExprs, hE, cmdCollect_mapExpr hE]
+    congr 1
+    funext lb
+    cases lb.2.transfer <;> simp [Imperative.DetTransferCmd.mapGuard, hE]
+  · rfl
+
 /-- A list of types that are all monotypes converts to monotypes. -/
 private theorem mapM_toMonoType_of_mono :
     ∀ tys : List Expression.Ty, (∀ ty ∈ tys, ∃ m, ty = .forAll [] m) →

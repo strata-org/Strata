@@ -41,6 +41,7 @@ inlined, as `DeadDefElimCoreCorrect` does, so that it composes with the other pa
 namespace Core.CSE
 
 open Lambda Imperative Imperative.BigStep
+open Core.Statements (mapExprs_eq_block)
 
 /-! ## Statements with related expressions -/
 

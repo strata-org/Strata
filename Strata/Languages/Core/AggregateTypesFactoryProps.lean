@@ -37,6 +37,9 @@ their literal evaluator does (`polyLitOp_concreteEvalNatural`), and so does ever
 the aggregate types (`mapSelectFunc_concreteEvalNatural`, `mapConstFunc_concreteEvalNatural`,
 `mapUpdateFunc_concreteEvalNatural`, `seqAppendFunc_concreteEvalNatural`, ... ); they commute with
 renaming free variables (`polyLitOp_concreteEvalRenames`, `mapSelectFunc_concreteEvalRenames`).
+
+The operators that build a literal (`litToOpExpr`) are the collection builders
+(`litBuilderNames`) or the constructors of its datatype values (`mem_getOps_litToOpExpr`).
 -/
 
 namespace Core
@@ -1243,6 +1246,95 @@ theorem mapSelectFunc_concreteEvalRenames : mapSelectFunc.func.ConcreteEvalRenam
     rw [hchain, hres]
     obtain ⟨k, v, d, es, key, -, -, -, -, -, -, rfl⟩ := AggregateLitEval.selectChainEval_some hres
     rw [AggregateLitEval.selectChain_relabelFvars]
+
+/-! ### The operators that build a literal -/
+
+/-- The names of the operators `litToOpExpr` builds collection literals with. -/
+@[expose] def litBuilderNames : List String :=
+  ["mapConst", "update", "Sequence.empty", "Sequence.build"]
+
+mutual
+/-- **An operator of the expression that builds a constant** is a collection builder or the
+    constructor of a datatype value in the constant. -/
+theorem mem_getOps_litToOpExpr : ∀ (c : LConst) (o : Expression.Ident),
+    o ∈ (litToOpExpr c).getOps → o.name ∈ litBuilderNames ∨ o.name ∈ c.dataOps.map (·.1)
+  | .mapConst k v d ⟨xs⟩, o, h => by
+    simp only [litToOpExpr] at h
+    rcases mem_getOps_litEntriesToOpExpr _ _ _ xs o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_append, List.mem_singleton] at h
+      rcases h with rfl | h
+      · simp [litBuilderNames]
+      · rcases mem_getOps_litToOpExpr d o h with h | h <;> simp [LConst.dataOps, h]
+    · exact .inl h
+    · simp [LConst.dataOps, h]
+  | .sequenceConst a ⟨xs⟩, o, h => by
+    simp only [litToOpExpr] at h
+    rcases mem_getOps_litElemsToOpExpr _ _ xs o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_singleton] at h
+      subst h
+      simp [litBuilderNames]
+    · exact .inl h
+    · simp [LConst.dataOps, h]
+  | .dataConst n as s ⟨xs⟩, o, h => by
+    simp only [litToOpExpr] at h
+    rcases mem_getOps_litArgsToOpExpr _ xs o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_singleton] at h
+      subst h
+      simp [LConst.dataOps]
+    · exact .inl h
+    · simp [LConst.dataOps, h]
+  | .intConst _, o, h | .strConst _ _, o, h | .rationalConst _, o, h | .bitvecConst _ _, o, h
+  | .boolConst _, o, h => by simp [litToOpExpr, LExpr.getOps] at h
+
+/-- An operator of `litEntriesToOpExpr` is one of the base, a builder, or a constructor of a
+    datatype value in the entries. -/
+private theorem mem_getOps_litEntriesToOpExpr : ∀ (kt vt : LMonoTy) (base : Expression.Expr)
+    (xs : List (LConst × LConst)) (o : Expression.Ident),
+    o ∈ (litEntriesToOpExpr kt vt base xs).getOps →
+      o ∈ base.getOps ∨ o.name ∈ litBuilderNames ∨ o.name ∈ (LConst.dataOpsEntries xs).map (·.1)
+  | _, _, _, [], o, h => .inl h
+  | kt, vt, base, (key, x) :: rest, o, h => by
+    simp only [litEntriesToOpExpr, LExpr.getOps, List.mem_append, List.mem_singleton] at h
+    rcases h with ((rfl | h) | h) | h
+    · simp [litBuilderNames]
+    · rcases mem_getOps_litEntriesToOpExpr kt vt base rest o h with h | h | h <;>
+        simp [LConst.dataOpsEntries, h]
+    · rcases mem_getOps_litToOpExpr key o h with h | h <;> simp [LConst.dataOpsEntries, h]
+    · rcases mem_getOps_litToOpExpr x o h with h | h <;> simp [LConst.dataOpsEntries, h]
+
+/-- An operator of `litArgsToOpExpr` is one of the function, a builder, or a constructor of a
+    datatype value in the arguments. -/
+private theorem mem_getOps_litArgsToOpExpr : ∀ (f : Expression.Expr) (xs : List LConst)
+    (o : Expression.Ident), o ∈ (litArgsToOpExpr f xs).getOps →
+      o ∈ f.getOps ∨ o.name ∈ litBuilderNames ∨ o.name ∈ (LConst.dataOpsElems xs).map (·.1)
+  | _, [], o, h => .inl h
+  | f, x :: rest, o, h => by
+    simp only [litArgsToOpExpr] at h
+    rcases mem_getOps_litArgsToOpExpr _ rest o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_append] at h
+      rcases h with h | h
+      · exact .inl h
+      · rcases mem_getOps_litToOpExpr x o h with h | h <;> simp [LConst.dataOpsElems, h]
+    · simp [h]
+    · simp [LConst.dataOpsElems, h]
+
+/-- An operator of `litElemsToOpExpr` is one of the accumulator, a builder, or a constructor of a
+    datatype value in the elements. -/
+private theorem mem_getOps_litElemsToOpExpr : ∀ (et : LMonoTy) (acc : Expression.Expr)
+    (xs : List LConst) (o : Expression.Ident), o ∈ (litElemsToOpExpr et acc xs).getOps →
+      o ∈ acc.getOps ∨ o.name ∈ litBuilderNames ∨ o.name ∈ (LConst.dataOpsElems xs).map (·.1)
+  | _, _, [], o, h => .inl h
+  | et, acc, x :: rest, o, h => by
+    simp only [litElemsToOpExpr] at h
+    rcases mem_getOps_litElemsToOpExpr _ _ rest o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_append, List.mem_singleton] at h
+      rcases h with (rfl | h) | h
+      · simp [litBuilderNames]
+      · exact .inl h
+      · rcases mem_getOps_litToOpExpr x o h with h | h <;> simp [LConst.dataOpsElems, h]
+    · simp [h]
+    · simp [LConst.dataOpsElems, h]
+end
 
 end -- public section
 end Core

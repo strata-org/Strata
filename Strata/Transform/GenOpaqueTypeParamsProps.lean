@@ -3734,24 +3734,20 @@ private theorem opaqueTypes_typed {P' : Program} {ts : TypeScopes} :
 
 /-! ### Facts the induction over the declarations reads -/
 
-/-- A substitution sending each annotation type variable of an expression to a nullary type
-    leaves none. -/
-private theorem annotTyVars_applyTypeSubst_eq_nil {S : Subst} {e : Expression.Expr}
-    (hval : ∀ v ∈ S.values, ∃ n, v = .tcons n []) (hdom : ∀ a ∈ annotTyVars e, (S.find? a).isSome) :
-    annotTyVars (e.applyTypeSubst S) = [] := by
-  rw [← mapExprTys_subst]
-  unfold annotTyVars
-  rw [exprAnnotTys_mapExprTys, List.flatMap_map]
-  refine List.flatMap_eq_nil_iff.mpr fun t ht =>
-    LMonoTy.freeVars_subst_eq_nil hval hdom fun v hv => ?_
-  exact List.mem_flatMap.mpr ⟨t, ht, hv⟩
-
 /-- The range of the substitution of `opaqueTypes ns` holds nullary types. -/
 private theorem opaqueTypes_values {ns : List (TyIdentifier × String)} :
     ∀ v ∈ (opaqueTypes ns).2.values, ∃ n, v = .tcons n [] := by
   intro v hv
   obtain ⟨q, -, rfl⟩ := Subst.mem_values_ofNullaryConsts hv
   exact ⟨q.2, rfl⟩
+
+/-- The range of the substitution of `opaqueTypes ns` is ground. -/
+private theorem opaqueTypes_ground {ns : List (TyIdentifier × String)} :
+    Subst.freeVars (opaqueTypes ns).2 = [] := by
+  unfold Subst.freeVars
+  refine List.flatMap_eq_nil_iff.mpr fun v hv => ?_
+  obtain ⟨n, rfl⟩ := opaqueTypes_values v hv
+  rfl
 
 /-- The substitution of `opaqueTypes ns` sends every name `ns` pairs. -/
 private theorem opaqueTypes_find? {ns : List (TyIdentifier × String)} {a : TyIdentifier}
@@ -3887,8 +3883,9 @@ private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, t
           (opaqueTypes_rangeKnown hreg)).of_scopeExtends fun x ty hx => by
             rw [TypeScopes.find?_substTys, hts x] at hx; cases hx
       have hclosed : annotTyVars (l.e.applyTypeSubst (opaqueTypes ns).2) = [] :=
-        annotTyVars_applyTypeSubst_eq_nil opaqueTypes_values
+        TypeSpec.annotTyVars_applyTypeSubst_eq_nil opaqueTypes_ground
           (fun a ha => opaqueTypes_find? (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv a ha)))
+          fun _ h => h
       obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd'
         (E ++ ns.map (·.2)) C Dk Cend houtk hC
         (fun n hn => by
@@ -4029,8 +4026,10 @@ private theorem declsWT_closed :
       · rcases List.mem_append.mp hm with hm | hm
         · exact absurd hm hopq
         · rcases List.mem_singleton.mp hm with ⟨⟩
-          exact annotTyVars_applyTypeSubst_eq_nil opaqueTypes_values fun a ha => opaqueTypes_find?
-            (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv l' _ List.mem_cons_self a ha))
+          exact TypeSpec.annotTyVars_applyTypeSubst_eq_nil opaqueTypes_ground
+            (fun a ha => opaqueTypes_find?
+              (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv l' _ List.mem_cons_self a ha)))
+            fun _ h => h
     · exact declsWT_closed hr (fun l' md' h => hv l' md' (List.mem_cons_of_mem _ h)) l md hm
 
 /-- **What a run of the pipeline phase makes of the declarations** (`DeclsWT`), when the

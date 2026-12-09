@@ -47,6 +47,8 @@ the types it substitutes are registered in the context.
 - `CmdWellTyped.subst`, `StatementWellTyped.subst`, `StatementsWellTyped.subst`,
   `CFGWellTypedWith.subst`: the same for commands, statements without calls
   (`Statement.subst`) and control-flow graphs, from and to the same contexts.
+- `FuncWellTyped.applyTypeSubst`: the same for a function whose expressions and signature have
+  `S` applied.
 -/
 
 public section
@@ -134,6 +136,157 @@ theorem ExprWellTyped.applyTypeSubst_int {C : LContext CoreLParams} {ts : TypeSc
   rwa [show LMonoTy.subst S .int = .int by simp [LMonoTy.subst_tcons_map, LMonoTy.int]] at h'
 
 /-! ## Commands -/
+
+/-- A substitution with a ground range closes a type whose variables it all maps. -/
+private theorem freeVars_subst_eq_nil_of_ground {S : Subst} {vs : List TyIdentifier}
+    {t : LMonoTy} (hgnd : Subst.freeVars S = []) (hdom : ∀ a ∈ vs, (S.find? a).isSome)
+    (ht : ∀ v ∈ LMonoTy.freeVars t, v ∈ vs) : LMonoTy.freeVars (LMonoTy.subst S t) = [] := by
+  refine List.eq_nil_iff_forall_not_mem.mpr fun v hv => ?_
+  rcases LMonoTy.mem_freeVars_subst S t v hv with hS | ⟨hvt, hnone⟩
+  · rw [hgnd] at hS; exact absurd hS List.not_mem_nil
+  · have := hdom v (ht v hvt)
+    rw [show S.find? v = Strata.Util.HMaps.find? S v from rfl, hnone] at this
+    cases this
+
+/-- A substitution with a ground range leaves no annotation type variable in an expression
+    whose annotation type variables it all maps. -/
+theorem annotTyVars_applyTypeSubst_eq_nil {S : Subst} {vs : List TyIdentifier}
+    {e : Expression.Expr} (hgnd : Subst.freeVars S = []) (hdom : ∀ a ∈ vs, (S.find? a).isSome)
+    (he : ∀ v ∈ annotTyVars e, v ∈ vs) : annotTyVars (e.applyTypeSubst S) = [] := by
+  rw [← mapExprTys_subst]
+  unfold annotTyVars
+  rw [exprAnnotTys_mapExprTys, List.flatMap_map]
+  refine List.flatMap_eq_nil_iff.mpr fun t ht =>
+    freeVars_subst_eq_nil_of_ground hgnd hdom fun v hv => he v ?_
+  exact List.mem_flatMap.mpr ⟨t, ht, hv⟩
+
+/-- **A function's copy at a ground instance of its type parameters is typed**: with the
+    substitution applied to its signature and expressions, under any name and with no type
+    parameters, when the substitution maps every type parameter, its range is ground and
+    registered, and the scopes declare nothing. -/
+theorem FuncWellTyped.applyTypeSubst {C : LContext CoreLParams} {ts : TypeScopes}
+    {f : Function} (S : Subst) (n : CoreIdent) (hS : Subst.RangeKnown S C.knownTypes)
+    (hgnd : Subst.freeVars S = []) (hdom : ∀ a ∈ f.typeArgs, (S.find? a).isSome)
+    (hts : ∀ x, ts.find? x = none) (h : FuncWellTyped C ts f) :
+    FuncWellTyped C ts { LFuncDefined.applyTypeSubst f S with name := n, typeArgs := [] } := by
+  have hclosed : ∀ t, (∀ v ∈ LMonoTy.freeVars t, v ∈ f.typeArgs) →
+      LMonoTy.freeVars (LMonoTy.subst S t) = [] :=
+    fun t ht => freeVars_subst_eq_nil_of_ground hgnd hdom ht
+  have hscope : ∀ x,
+      (funcScopes ts { LFuncDefined.applyTypeSubst f S with name := n, typeArgs := [] }).find? x
+        = ((funcScopes ts f).substTys S).find? x := by
+    intro x
+    rw [TypeScopes.find?_substTys]
+    simp only [funcScopes, Strata.Util.HMaps.find?_push, hts, Option.or_none]
+    have hlist : (f.inputs.map (fun (q : CoreIdent × LMonoTy) => (q.1, LMonoTy.subst S q.2))).map
+          (fun q => (q.1, LTy.forAll [] q.2))
+        = (f.inputs.map (fun q => (q.1, LTy.forAll [] q.2))).map
+          (fun p => (p.1, mapLTyTys (LMonoTy.subst S) p.2)) := by
+      generalize f.inputs = l
+      induction l with
+      | nil => rfl
+      | cons q l ih => simp only [List.map_cons, ih]; rfl
+    show Strata.Util.HMap.find? (Strata.Util.HMap.ofList
+      ((f.inputs.map (fun (q : CoreIdent × LMonoTy) => (q.1, LMonoTy.subst S q.2))).map
+        (fun q => (q.1, LTy.forAll [] q.2)))) x = _
+    rw [hlist, Strata.Util.HMap.find?_ofList_map_snd]
+  have hint : ∀ e, ExprWellTyped C (funcScopes ts f) e .int →
+      ExprWellTyped C
+        (funcScopes ts { LFuncDefined.applyTypeSubst f S with name := n, typeArgs := [] })
+        (e.applyTypeSubst S) .int :=
+    fun e he => (he.applyTypeSubst_int S hS).of_find? hscope
+  have hbool : ∀ e, ExprWellTyped C (funcScopes ts f) e .bool →
+      ExprWellTyped C
+        (funcScopes ts { LFuncDefined.applyTypeSubst f S with name := n, typeArgs := [] })
+        (e.applyTypeSubst S) .bool :=
+    fun e he => (he.applyTypeSubst_bool S hS).of_find? hscope
+  have hsub : ∀ e mty, ExprWellTyped C (funcScopes ts f) e mty →
+      ExprWellTyped C
+        (funcScopes ts { LFuncDefined.applyTypeSubst f S with name := n, typeArgs := [] })
+        (e.applyTypeSubst S) (LMonoTy.subst S mty) :=
+    fun e mty he => (he.applyTypeSubst S hS).of_find? hscope
+  refine
+    { inputsNodup := by
+        show (LFuncDefined.applyTypeSubst f S).inputs.keys.Nodup
+        rw [LFuncDefined.applyTypeSubst_inputs_keys]; exact h.inputsNodup
+      typeArgsNodup := List.nodup_nil
+      noUndeclaredVars := ?_
+      typeArgsInSignature := fun _ h => absurd h List.not_mem_nil
+      signatureWellKinded := ?_
+      bodyTyped := ?_
+      measureOnlyRecursive := ?_
+      measureTyped := ?_
+      preconditionsTyped := ?_
+      axiomsTyped := ?_
+      annotsScoped := ?_
+      notConstr := h.notConstr }
+  · intro v hv
+    have hv' : v ∈ LMonoTy.freeVars (LMonoTy.subst S
+        (LMonoTy.mkArrow' f.output f.inputs.values)) := by
+      rw [subst_mkArrow']
+      simpa [LFuncDefined.applyTypeSubst, ListMap.values_map_snd] using hv
+    rw [hclosed _ h.noUndeclaredVars] at hv'
+    exact absurd hv' List.not_mem_nil
+  · intro ty hty
+    simp only [LFuncDefined.applyTypeSubst, List.mem_cons] at hty
+    rcases hty with rfl | hty
+    · exact (h.signatureWellKinded _ List.mem_cons_self).subst S hS
+    · rw [ListMap.values_map_snd] at hty
+      obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp hty
+      exact (h.signatureWellKinded _ (List.mem_cons_of_mem _ ht0)).subst S hS
+  · intro b hb
+    simp only [LFuncDefined.applyTypeSubst, Option.map_eq_some_iff] at hb
+    obtain ⟨b0, hb0, rfl⟩ := hb
+    exact hsub _ _ (h.bodyTyped b0 hb0)
+  · intro hr
+    simp [LFuncDefined.applyTypeSubst, h.measureOnlyRecursive hr]
+  · intro m hm
+    simp only [LFuncDefined.applyTypeSubst, Option.map_eq_some_iff] at hm
+    obtain ⟨m0, hm0, rfl⟩ := hm
+    have hmt := h.measureTyped m0 hm0
+    cases m0 with
+    | fvar md x ty =>
+      obtain ⟨ty0, hfind, hor⟩ := hmt
+      have hint' := hint (.fvar md x ty)
+      have hsub' := hsub (.fvar md x ty)
+      rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType] at hint' hsub' ⊢
+      simp only [LExpr.replaceUserProvidedType] at hint' hsub' ⊢
+      refine ⟨LMonoTy.subst S ty0, ?_, ?_⟩
+      · show ListMap.find? (f.inputs.map fun q => (q.1, LMonoTy.subst S q.2)) x = _
+        rw [ListMap.find?_map_snd, hfind]
+        rfl
+      · rcases hor with hi | ⟨nm, args, rfl, hdt, he⟩
+        · exact .inl (hint' hi)
+        · refine .inr ⟨nm, args.map (LMonoTy.subst S), LMonoTy.subst_tcons_map S nm args, hdt, ?_⟩
+          have := hsub' _ he
+          rwa [LMonoTy.subst_tcons_map] at this
+    | _ =>
+      have hmt' := hint _ hmt
+      rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType] at hmt' ⊢
+      simp only [LExpr.replaceUserProvidedType] at hmt' ⊢
+      exact hmt'
+  · intro p hp
+    simp only [LFuncDefined.applyTypeSubst, List.mem_map] at hp
+    obtain ⟨p0, hp0, rfl⟩ := hp
+    exact hbool _ (h.preconditionsTyped p0 hp0)
+  · intro ax hax
+    simp only [LFuncDefined.applyTypeSubst, List.mem_map] at hax
+    obtain ⟨a0, ha0, rfl⟩ := hax
+    exact hbool _ (h.axiomsTyped a0 ha0)
+  · intro e he v hv
+    exfalso
+    have he' : ∃ e0 ∈ f.exprs, e = e0.applyTypeSubst S := by
+      simp only [Strata.DL.Util.Func.exprs, LFuncDefined.applyTypeSubst, List.mem_append,
+        Option.mem_toList, Option.map_eq_some_iff, List.mem_map] at he
+      simp only [Strata.DL.Util.Func.exprs, List.mem_append, Option.mem_toList, List.mem_map]
+      rcases he with ((⟨b, hb, rfl⟩ | ⟨a, ha, rfl⟩) | ⟨p, ⟨p0, hp0, rfl⟩, rfl⟩) | ⟨m, hm, rfl⟩
+      · exact ⟨b, .inl (.inl (.inl hb)), rfl⟩
+      · exact ⟨a, .inl (.inl (.inr ha)), rfl⟩
+      · exact ⟨p0.expr, .inl (.inr ⟨p0, hp0, rfl⟩), rfl⟩
+      · exact ⟨m, .inr hm, rfl⟩
+    obtain ⟨e0, he0, rfl⟩ := he'
+    rw [annotTyVars_applyTypeSubst_eq_nil hgnd hdom (h.annotsScoped e0 he0)] at hv
+    exact absurd hv List.not_mem_nil
 
 /-- **A command typed from `ts` to `ts'` is typed with `S` applied** (`Cmd.subst`), from and to
     the scopes with `S` applied, when the range of `S` is registered in the context. -/

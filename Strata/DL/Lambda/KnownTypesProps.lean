@@ -11,6 +11,7 @@ public import Strata.DL.Lambda.LExprAnnotRel
 import all Strata.DL.Lambda.LExprTypeEnvProps
 import Strata.DL.Lambda.TypeFactoryProps
 import Strata.DL.Lambda.DatatypeFactoryWFProps
+import Strata.Util.ListMapProps
 
 /-! # Registered type constructors
 
@@ -26,7 +27,9 @@ same arities, `TableAgree`, have the same registered instances);
 `KnownTypesAll_addKnownTypeWithError` and `KnownTypesAll_addMutualBlock`
 (registering types keeps a property of every registered name);
 `LFunc.type_eq_mkArrow'` (the type scheme of a function with a registered output
-type is the arrow from its inputs to its output); `FactorySigsKnown.tryAddAll`
+type is the arrow from its inputs to its output, and `LFunc.type_eq_mkArrow'_of_mono` for a
+monomorphic one with distinct inputs); `LMonoTy.knownInstance_mkArrow'_output` (the output of a
+registered arrow is registered); `FactorySigsKnown.tryAddAll`
 (adding functions keeps signatures registered);
 `tablesKnown_foldl_addFactoryFunction` (adding functions with registered
 signature types keeps every signature and datatype registered);
@@ -692,6 +695,18 @@ private theorem knownInstance_mkArrow' {ks : KnownTypes} (h_arrow : ks["arrow"]?
   LMonoTy.mkArrow'_of_arrow (fun ty => LMonoTy.knownInstance ty ks = true)
     (fun a b ha hb => knownInstance_arrow ks a b h_arrow ha hb) out ms hout hms
 
+/-- The output of an arrow from inputs is a known instance when the arrow is. -/
+theorem LMonoTy.knownInstance_mkArrow'_output {ks : KnownTypes} {out : LMonoTy} :
+    ∀ {ins : List LMonoTy}, LMonoTy.knownInstance (LMonoTy.mkArrow' out ins) ks = true →
+      LMonoTy.knownInstance out ks = true
+  | [], h => h
+  | i :: ins, h => by
+    have h' : LMonoTys.knownInstances [i, LMonoTy.mkArrow' out ins] ks = true := by
+      simp only [LMonoTy.mkArrow', LMonoTy.arrow, LMonoTy.knownInstance, Bool.and_eq_true] at h
+      exact h.2
+    rw [LMonoTys.knownInstances_iff_forall] at h'
+    exact LMonoTy.knownInstance_mkArrow'_output (ins := ins) (h' _ (by simp))
+
 /-- Adding a function whose input and output types are registered instances keeps every
     signature and every datatype registered. -/
 theorem tablesKnown_addFactoryFunction {T : LExprParams} {C : LContext T} {fn : LFunc T}
@@ -751,6 +766,22 @@ theorem LContext.DatatypesKnown.of_extends {T : LExprParams} {C C' : LContext T}
   intro d hd
   rw [hds] at hd
   exact hext _ _ (h d hd)
+
+/-- **The type scheme of a monomorphic function** with distinct inputs and a registered output
+    is the arrow from its inputs to its output. -/
+theorem LFunc.type_eq_mkArrow'_of_mono {T : LExprParams} [DecidableEq T.IDMeta]
+    {lf : LFunc T} {ks : KnownTypes}
+    (harrow : ks["arrow"]? = some 2) (hnd : lf.inputs.keys.Nodup) (hta : lf.typeArgs = [])
+    (hout : LMonoTy.knownInstance lf.output ks = true) :
+    lf.type = .ok (.forAll [] (LMonoTy.mkArrow' lf.output lf.inputs.values)) := by
+  have hok : ∃ ty, lf.type = .ok ty := by
+    unfold LFunc.type LFuncDefined.type
+    simp only [hnd, hta, List.nodup_nil, decide_true, Bool.not_true, Bool.false_eq_true,
+      ↓reduceIte]
+    split <;> exact ⟨_, rfl⟩
+  obtain ⟨ty, hty⟩ := hok
+  have := LFunc.type_eq_mkArrow' harrow hty hout
+  rw [hty, this, hta, ← ListMap.values_eq_map_snd]
 
 end -- public section
 

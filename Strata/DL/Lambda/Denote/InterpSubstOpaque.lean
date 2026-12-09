@@ -24,6 +24,7 @@ public import Strata.DL.Lambda.FactoryWF
 import all Strata.DL.Lambda.FactoryProps
 import Strata.Util.HEqProps
 import Strata.Util.HListProps
+import Strata.DL.Lambda.LExprCtorsInProps
 
 /-! # Models read through an opaque-type substitution
 
@@ -74,23 +75,18 @@ private theorem isGroundConstr_fixed {F : Factory T}
     (hF : F.SigsFixedBy σ) {n : String} {as : List LSort} {s : LSort}
     (h : F.isGroundConstr n as s = true) :
     s.substOpaque σ = s ∧ LSort.substOpaque.map σ as = as := by
-  unfold Factory.isGroundConstr at h
-  split at h
-  · rename_i f hf
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨-, hout⟩, hin⟩ := h
-    have hfix := hF f (Factory.getElem?_is_some_implies_mem hf)
-    refine ⟨LSort.substOpaque_eq_of_toMonoTy (hout ▸ hfix _ List.mem_cons_self), ?_⟩
-    have hall : ∀ a ∈ as, a.substOpaque σ = a := fun a ha =>
-      LSort.substOpaque_eq_of_toMonoTy (hfix _ (List.mem_cons_of_mem _ (by
-        rw [hin]; exact List.mem_map_of_mem ha)))
-    clear hin hout hfix
-    induction as with
-    | nil => rfl
-    | cons a as ih =>
-      simp only [LSort.substOpaque.map, hall a List.mem_cons_self,
-        ih fun b hb => hall b (List.mem_cons_of_mem _ hb)]
-  · cases h
+  obtain ⟨f, hf, -, hout, hin⟩ := Factory.exists_of_isGroundConstr h
+  have hfix := hF f (Factory.getElem?_is_some_implies_mem hf)
+  refine ⟨LSort.substOpaque_eq_of_toMonoTy (hout ▸ hfix _ List.mem_cons_self), ?_⟩
+  have hall : ∀ a ∈ as, a.substOpaque σ = a := fun a ha =>
+    LSort.substOpaque_eq_of_toMonoTy (hfix _ (List.mem_cons_of_mem _ (by
+      rw [hin]; exact List.mem_map_of_mem ha)))
+  clear hin hout hfix h
+  induction as with
+  | nil => rfl
+  | cons a as ih =>
+    simp only [LSort.substOpaque.map, hall a List.mem_cons_self,
+      ih fun b hb => hall b (List.mem_cons_of_mem _ hb)]
 
 mutual
 /-- **A well-typed constant whose datatype values name constructors of `F`, whose signatures `σ`

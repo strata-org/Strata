@@ -6,9 +6,13 @@
 module
 
 public import Strata.Transform.MonomorphizeFunctionsProps
+public import Strata.Transform.CoreSpecification
 import all Strata.Transform.MonomorphizeFunctionsProps
+import Strata.Util.HMapsProps
+public import Strata.Languages.Core.Typing.Spec.ConfigTyping
+import Strata.Languages.Core.Typing.Preservation.ProgressForever
 
-/-! # `MonomorphizeFunctions` reflects lemma entries
+/-! # `MonomorphizeFunctions` reflects lemma entries and keeps programs well typed
 
 `MonomorphizeFunctions` renames every reference to a polymorphic function `f` at a ground
 instantiation `τs` to `$__mono#f#τs`, adds a copy of `f` at `τs` under that name, drops the
@@ -26,8 +30,12 @@ is consistent with `f`'s interpretation at the instance's sort.
   shared contract over every entry (`PhaseOverapproximatesFrom`)
 - `Core.MonomorphizeFunctions.monomorphizeFunctions_noProcedures` — its output declares no
   procedure when its input declares none
+- `Core.MonomorphizeFunctions.monomorphizeFunctionsPipelinePhase_preservesWellTyped` — the
+  phase keeps programs well typed (`PhasePreservesWellTypedWhen`), and
+  `monomorphizeFunctionsPipelinePhase_progresses` — what it returns makes progress
 
-The supporting definitions and lemmas are in `MonomorphizeFunctionsProps`.
+The supporting definitions and lemmas, the typing proof included, are in
+`MonomorphizeFunctionsProps`.
 
 Correctness is stated with the shared predicate `PhaseReflectsLemmas`
 (`Strata/Languages/Core/Analysis/DeductiveVerification.lean`), the spec for transformations of
@@ -53,7 +61,7 @@ public theorem monomorphizeFunctions_reflectsLemmas :
   intro s p s' p' hpre hrun ρ hentry
   have hnp : ∀ d ∈ p.decls, d.kind ≠ .proc := hpre.noProcs
   obtain ⟨q, hq, hdq⟩ := passMono_runs hrun
-  obtain ⟨st, hinv, hdecls, hfac⟩ := run_ok hnp hq
+  obtain ⟨st, hinv, hdecls, hfac⟩ := run_ok hq
   replace hdecls := hdq.trans hdecls
   obtain ⟨hfac0, hstore⟩ := hentry
   have hg : RenOK (copyPrefixOf s p) (monoRen (collectPolymorphicFuncDecls p s.factory) s.factory) :=
@@ -192,7 +200,7 @@ public theorem monomorphizeFunctions_noProcedures {s s' : Transform.CoreTransfor
     {p p' : Program} (hnp : NoProcedures p)
     (hrun : Strata.Core.passMonomorphizeFunctions.Runs s p s' p') : NoProcedures p' := by
   obtain ⟨q, hq, hdq⟩ := passMono_runs hrun
-  obtain ⟨st, -, hdecls, -⟩ := run_ok hnp hq
+  obtain ⟨st, -, hdecls, -⟩ := run_ok hq
   replace hdecls := hdq.trans hdecls
   intro d hd
   rw [hdecls] at hd
@@ -224,5 +232,48 @@ public theorem monomorphizeFunctions_noProcedures {s s' : Transform.CoreTransfor
     subst hdx; simp [Decl.kind]
 
 end Main
+
+/-! ## The phase keeps programs well typed -/
+
+section WellTyped
+
+open Lambda
+
+/-- **The pipeline phase keeps programs well typed**
+    (`Core.Specification.PhasePreservesWellTypedWhen`), in the context with its functions replaced
+    by the new factory, on programs that make no call and declare no polymorphic procedure or
+    lemma; procedure bodies may be structured or control-flow graphs. A program with a type
+    declared in a procedure body needs no premise: the phase refuses it
+    (`phase_noLocalTypeDecls`). -/
+public theorem monomorphizeFunctionsPipelinePhase_preservesWellTyped :
+    Core.Specification.PhasePreservesWellTypedWhen
+      (fun _ p => ProgramFact.noCalls.holds p ∧
+        ProgramFact.noPolymorphicProcedures.holds p ∧ ProgramFact.noPolymorphicLemmas.holds p)
+      monomorphizeFunctionsPipelinePhase := by
+  rintro C p s p' s' hwf hcoreS hcl hSC hKT ⟨hnc, hpp, hpl⟩ hwt ⟨_, h⟩
+  obtain ⟨hwt', hgen, hcf, hcl'⟩ :=
+    pipelinePhase_wellTyped hcoreS hcl hSC hKT hnc hpp hpl (phase_noLocalTypeDecls h)
+      Strata.Util.HMaps.find?_nil hwt h
+  exact ⟨hwt', hgen ▸ hwf, hcf, hcl'⟩
+
+/-- **The pipeline phase returns a program that makes progress** (`Core.Program.Progresses`),
+    under the conditions of `monomorphizeFunctionsPipelinePhase_preservesWellTyped`: its output
+    is well typed with no variable in scope (`TypeSpec.ProgramWellTyped.progress`). -/
+public theorem monomorphizeFunctionsPipelinePhase_progresses {C : LContext CoreLParams}
+    {p p' : Program} {s s' : Transform.CoreTransformState}
+    (hwf : s.genState.WF)
+    (hcoreS : ∀ (nm : String) (f : LFunc CoreLParams), Core.Factory[nm]? = some f →
+      s.factory[nm]? = some f)
+    (hcl : s.factory.ExprsClosed) (hSC : C.functions = s.factory)
+    (hK : KnownTypesExtends Core.KnownTypes C.knownTypes)
+    (hnc : ProgramFact.noCalls.holds p)
+    (hpp : ProgramFact.noPolymorphicProcedures.holds p)
+    (hpl : ProgramFact.noPolymorphicLemmas.holds p)
+    (hwt : TypeSpec.ProgramWellTyped C [] p)
+    (hrun : monomorphizeFunctionsPipelinePhase.Runs s p s' p') : p'.Progresses [] :=
+  TypeSpec.ProgramWellTyped.progress (monomorphizeFunctionsPipelinePhase_preservesWellTyped C p
+    s p' s' hwf hcoreS hcl hSC hK ⟨hnc, hpp, hpl⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
+
+end WellTyped
 
 end Core.MonomorphizeFunctions

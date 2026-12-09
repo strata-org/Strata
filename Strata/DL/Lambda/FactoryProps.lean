@@ -386,7 +386,7 @@ public theorem push_mem_match {T} (f : Factory T) (fn : LFunc T) (h : fn.name.na
   simp +instances [push, instGetElem?, Factory.get?]
   grind
 
-theorem getElem?_is_some_implies_mem {T} {f : Factory T} {name : String} {fn : LFunc T}
+public theorem getElem?_is_some_implies_mem {T} {f : Factory T} {name : String} {fn : LFunc T}
  (eq : f[name]? = some fn) : fn ∈ f.toArray := by
   change Factory.get? f name = some fn at eq
   unfold Factory.get? at eq
@@ -600,7 +600,7 @@ theorem mem_tryPush {T : LExprParams} [Inhabited T.Metadata] [Std.ToFormat T.IDM
   · exact .inr (List.mem_singleton.mp hnew)
 
 /-- A name is in the factory iff looking it up succeeds. -/
-theorem mem_iff_getElem?_isSome {T : LExprParams} (F : Factory T) (nm : String) :
+public theorem mem_iff_getElem?_isSome {T : LExprParams} (F : Factory T) (nm : String) :
     nm ∈ F ↔ (F[nm]?).isSome = true := by
   constructor
   · intro hmem
@@ -687,6 +687,44 @@ theorem foldlM_tryPush_names_nodup {T : LExprParams} [Inhabited T.Metadata]
     have hnew := foldlM_tryPush_name_new rest _ F' h g hg
     rw [hgEq] at hnew
     exact hnew (name_mem_push F fn hfresh)
+
+/-- Adding a factory succeeds only on names the factory added to does not store. -/
+theorem Factory.addFactory_fresh {T : LExprParams} [Inhabited T.Metadata] [Std.ToFormat T.IDMeta]
+    {F G F' : Factory T} (h : F.addFactory G = .ok F') : ∀ g ∈ G.toArray, g.name.name ∉ F := by
+  unfold Factory.addFactory Factory.tryAddAll at h
+  rw [← Array.foldlM_toList] at h
+  exact fun g hg => foldlM_tryPush_name_new _ F F' h g (Array.mem_toList_iff.mpr hg)
+
+/-- Appending functions with distinct names, none stored by the factory, succeeds. -/
+private theorem foldlM_tryPush_ok {T : LExprParams} [Inhabited T.Metadata]
+    [Std.ToFormat T.IDMeta] :
+    ∀ {l : List (LFunc T)} {F : Factory T}, (l.map (·.name.name)).Nodup →
+      (∀ f ∈ l, f.name.name ∉ F) →
+      ∃ F', List.foldlM (fun F fn => Factory.tryPush F fn) F l = .ok F'
+  | [], F, _, _ => ⟨F, rfl⟩
+  | g :: l, F, hnd, hfr => by
+    have hg := hfr g List.mem_cons_self
+    have htp : F.tryPush g = .ok (F.push g hg) := by
+      unfold Factory.tryPush; simp [hg]
+    simp only [List.foldlM_cons, bind, Except.bind, htp]
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    refine foldlM_tryPush_ok hnd.2 fun f hf hmem => ?_
+    rcases (Factory.push_mem_iff F g hg _).mp hmem with heq | hmem
+    · exact hnd.1 ⟨f, hf, heq⟩
+    · exact hfr f (List.mem_cons_of_mem _ hf) hmem
+
+/-- Adding a factory none of whose names the factory added to stores succeeds. -/
+theorem Factory.addFactory_ok {T : LExprParams} [Inhabited T.Metadata] [Std.ToFormat T.IDMeta]
+    {F G : Factory T} (h : ∀ g ∈ G.toArray, g.name.name ∉ F) : ∃ F', F.addFactory G = .ok F' := by
+  unfold Factory.addFactory Factory.tryAddAll
+  rw [← Array.foldlM_toList]
+  exact foldlM_tryPush_ok (Factory.name_nodup G) fun f hf => h f (Array.mem_toList_iff.mp hf)
+
+/-- A name is in a factory exactly when looking it up finds a function. -/
+theorem Factory.mem_iff_getElem?_ne_none {T : LExprParams} {F : Factory T} {n : String} :
+    n ∈ F ↔ F[n]? ≠ none := by
+  rw [Factory.mem_iff_getElem?_isSome]
+  cases F[n]? <;> simp
 
 /-! ## Lookup transport across a `Factory.push` -/
 

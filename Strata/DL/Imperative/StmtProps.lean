@@ -3509,6 +3509,25 @@ end
 
 end DefUseOps
 
+/-! ## Type declarations of compound statements -/
+
+/-- A block statement that declares no type has a body that declares none. -/
+theorem Stmt.localTypeDecls_block {l : String} {b : List (Stmt P C)} {md : MetaData P}
+    (h : Stmt.localTypeDecls (Stmt.block l b md) = []) : Block.localTypeDecls b = [] := by
+  rw [Stmt.localTypeDecls] at h; exact h
+
+/-- A conditional that declares no type has branches that declare none. -/
+theorem Stmt.localTypeDecls_ite {c : ExprOrNondet P} {t e : List (Stmt P C)} {md : MetaData P}
+    (h : Stmt.localTypeDecls (Stmt.ite c t e md) = []) :
+    Block.localTypeDecls t = [] ∧ Block.localTypeDecls e = [] := by
+  rw [Stmt.localTypeDecls] at h; exact List.append_eq_nil_iff.mp h
+
+/-- A loop that declares no type has a body that declares none. -/
+theorem Stmt.localTypeDecls_loop {g : ExprOrNondet P} {m : Option P.Expr}
+    {i : List (String × P.Expr)} {b : List (Stmt P C)} {md : MetaData P}
+    (h : Stmt.localTypeDecls (Stmt.loop g m i b md) = []) : Block.localTypeDecls b = [] := by
+  rw [Stmt.localTypeDecls] at h; exact h
+
 end -- public section
 
 end Imperative

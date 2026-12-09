@@ -447,6 +447,14 @@ def Factory.callOfLFunc {GenericTy} (F : Factory T) (e : LExpr ⟨T, GenericTy�
       | true => (op, args, func) | false => none
   | _ => none
 
+/-- **The expressions of `F`'s functions mention only functions of `F`**: every operator an
+    expression of a function of `F` mentions (`LFunc.exprs`: body, axioms, preconditions and
+    measure), and every constructor of a datatype value in it (`LConst.dataOps`), names a
+    function of `F`. `Factory.OpsClosed` reads the bodies and concrete evaluators instead. -/
+@[expose] def Factory.ExprsClosed (F : Factory T) : Prop :=
+  ∀ (n : String) (f : LFunc T), F[n]? = some f → ∀ e ∈ f.exprs,
+    (∀ o ∈ e.getOps, o.name ∈ F) ∧ ∀ c ∈ e.getConsts, ∀ d ∈ c.dataOps, d.1 ∈ F
+
 end Factory
 
 end -- public section

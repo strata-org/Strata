@@ -66,6 +66,7 @@ Further key results:
   built-ins, the functions of the context it is typed in are among those of the factory visible
   at its entry (`Program.factoryBeforeProcedure`), as each declaration adds to the context only
   functions it adds to that factory (`DeclWellTyped.functions_mem`).
+* `CFGWellTypedWith.block_typed`: every block of a typed graph has typed commands and guard.
 * `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
   keep the typing of its commands and guards, the types the original context registers and its
   constructors.
@@ -1440,6 +1441,23 @@ theorem CmdExtsWellTyped.mem_typed {C : LContext CoreLParams} {P : Program}
     rcases List.mem_cons.1 hc' with rfl | h
     · exact ⟨_, _, hc⟩
     · exact ih c' h
+
+/-- Every block of a typed control-flow graph, in `R` or not, has its commands typed from some
+    scopes and its guard a boolean in the scopes they end in. -/
+theorem CFGWellTypedWith.block_typed {P : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (h : CFGWellTypedWith P C ts g R Γ) {t : String}
+    {b : Imperative.DetBlock String Command Expression} (hb : g.blocks.lookup t = some b) :
+    ∃ ta tb, CmdExtsWellTyped C P ta b.cmds tb ∧
+      ∀ p lt lf md, b.transfer = .condGoto p lt lf md → ExprWellTyped C tb p .bool := by
+  by_cases ht : R t
+  · obtain ⟨tb, hcs, htr⟩ := h.blocksTyped t b ht hb
+    refine ⟨_, tb, hcs, fun p lt lf md hbt => ?_⟩
+    rw [hbt] at htr
+    cases htr with
+    | condGoto _ _ _ _ hp => exact hp
+  · obtain ⟨tb, hcs, hg⟩ := h.othersTyped t b ht hb
+    exact ⟨_, tb, hcs, hg⟩
 
 /-! ### The variables of a typed control-flow graph -/
 

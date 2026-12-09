@@ -514,10 +514,14 @@ private theorem count_labels : ∀ proc md ss opq, Core.Decl.proc proc md ∈ co
 theorem count_phase_wellTyped {s' : Core.Transform.CoreTransformState} {p' : Core.Program}
     (h : Core.loopElimPipelinePhase.Runs initState countPgmAST s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ _ _ _ _ Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_labels
-    count_wellTyped h).imp_right And.left
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ _ _ _ Core.CoreGenState.wf_emp
+      (fun _ _ h => h) Core.Factory_exprsClosed rfl
+      (Lambda.KnownTypesExtends.refl _)
+      count_labels count_wellTyped h).imp_right And.left
+  rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp h] at h'
+  exact h'
 
 /-- The loop-elimination phase runs on `Count` from `initState`, so
     `count_phase_wellTyped` is about an actual run. -/
@@ -543,9 +547,13 @@ theorem loopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions) (p q p' : Co
       ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith Core.loopElimPrefix = Bool.false)
     (hrun : Core.loopElimPipelinePhase.Runs initState q s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ q _ p' s' Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) hlab
-    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ q _ p' s' Core.CoreGenState.wf_emp
+      (fun _ _ h => h) Core.Factory_exprsClosed rfl
+      (Lambda.KnownTypesExtends.refl _)
+      hlab (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
+  rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp hrun] at h'
+  exact h'
 
 end Strata.HoareAfterLoopElimTest

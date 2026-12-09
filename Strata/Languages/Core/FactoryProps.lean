@@ -17,6 +17,7 @@ public import Strata.DL.Lambda.ConcreteEvalSubstOpaque
 import Strata.DL.Lambda.IntBoolFactoryProps
 import Strata.DL.Lambda.ConcreteEvalSubstOpaqueProps
 import Strata.Languages.Core.AggregateTypesFactoryProps
+public import Strata.DL.Util.Func
 
 /-! # Properties of the Core factory and the builtin known-type table
 
@@ -27,7 +28,9 @@ holding on the builtin array holds on `Core.Factory`), and `mapConstFunc_eval_gr
 `seqEmptyFunc_eval_ground` (the evaluators that read the operator's type annotation evaluate
 only at a ground one), and `Factory_concreteEvalNatural` / `Factory_concreteEvalRenames`
 (every function of `Core.Factory` has a concrete evaluator that commutes with substituting
-sorts for opaque types and with renaming free variables). -/
+sorts for opaque types and with renaming free variables), and `Factory_monoOpsCallMonoOps` /
+`Factory_triggerMetaOps` (every operator of a built-in without type parameters names a built-in
+without type parameters, and the SMT-trigger meta-operators are built-ins without expressions). -/
 
 public section
 
@@ -292,6 +295,57 @@ theorem Factory_concreteEvalRenames : ∀ f ∈ Core.Factory.toArray, f.Concrete
       | exact polyLitOp_concreteEvalRenames
       | exact mapSelectFunc_concreteEvalRenames
   exact Factory_forall_of_WFFactoryArray hall
+
+/-! ### Operators of the monomorphic built-ins -/
+
+/-- Looking up the name of a function of the built-in array in `Core.Factory` returns it. -/
+private theorem Factory_getElem?_of_mem_WFFactoryArray {wf : WFLFunc CoreLParams}
+    (h : wf ∈ WFFactoryArray.toList) : Core.Factory[wf.func.name.name]? = some wf.func :=
+  Lambda.Factory.get?_ofArray_of_mem
+    (Array.mem_map_of_mem (f := (·.func)) (Array.mem_toList_iff.mp h))
+    WFFactoryArray_func_name_nodup
+
+/-- The names of the built-ins without type parameters. -/
+private def monoFactoryNames : List String :=
+  (WFFactoryArray.toList.filter fun wf => wf.func.typeArgs.isEmpty).map (·.func.name.name)
+
+/-- **Every operator of a monomorphic built-in names a monomorphic built-in**: the expressions
+    (body, axioms and the rest, `Func.exprs`) of a function of `Core.Factory` without type
+    parameters mention only functions of `Core.Factory` without type parameters. Checked by the
+    kernel on the built-in array. -/
+theorem Factory_monoOpsCallMonoOps : ∀ f ∈ Core.Factory.toArray, f.typeArgs = [] →
+    ∀ e ∈ Strata.DL.Util.Func.exprs f.toFunc, ∀ o ∈ e.getOps,
+      ∃ f', Core.Factory[o.name]? = some f' ∧ f'.typeArgs = [] := by
+  have hall : (WFFactoryArray.toList.all fun wf =>
+      !wf.func.typeArgs.isEmpty || (Strata.DL.Util.Func.exprs wf.func.toFunc).all fun e =>
+        e.getOps.all fun o => monoFactoryNames.contains o.name) = true := by
+    simp only [monoFactoryNames, WFFactoryArray, Array.toList_appendList]
+    decide +kernel
+  intro f hf hta e he o ho
+  have hf' := Factory_all_of_WFFactoryArray (fun f => !f.typeArgs.isEmpty ||
+    (Strata.DL.Util.Func.exprs f.toFunc).all fun e =>
+      e.getOps.all fun o => monoFactoryNames.contains o.name) hall f hf
+  simp only [hta, List.isEmpty_nil, Bool.not_true, Bool.false_or, List.all_eq_true] at hf'
+  have hmem : o.name ∈ monoFactoryNames := by simpa using hf' e he o ho
+  obtain ⟨wf, hwf, hname⟩ := List.mem_map.mp hmem
+  obtain ⟨hwf, hmono⟩ := List.mem_filter.mp hwf
+  refine ⟨wf.func, hname ▸ Factory_getElem?_of_mem_WFFactoryArray hwf, ?_⟩
+  simpa using hmono
+
+/-- **The SMT-trigger meta-operators are built-ins without expressions**: each is a function of
+    `Core.Factory` with no body, axiom or other expression. -/
+theorem Factory_triggerMetaOps : ∀ n ∈ ["TriggerGroup.addTrigger", "TriggerGroup.empty",
+    "Triggers.addGroup", "Triggers.empty"],
+    ∃ f, Core.Factory[n]? = some f ∧ Strata.DL.Util.Func.exprs f.toFunc = [] := by
+  have hall : (["TriggerGroup.addTrigger", "TriggerGroup.empty", "Triggers.addGroup",
+      "Triggers.empty"].all fun n => WFFactoryArray.toList.any fun wf =>
+        wf.func.name.name == n && (Strata.DL.Util.Func.exprs wf.func.toFunc).isEmpty) = true := by
+    simp only [WFFactoryArray, Array.toList_appendList]
+    decide +kernel
+  intro n hn
+  obtain ⟨wf, hwf, hw⟩ := List.any_eq_true.mp (List.all_eq_true.mp hall n hn)
+  simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hw
+  exact ⟨wf.func, hw.1 ▸ Factory_getElem?_of_mem_WFFactoryArray hwf, hw.2⟩
 
 end Core
 

@@ -8,6 +8,7 @@ module
 public import Strata.DL.Imperative.MetaData
 import all Strata.DL.Imperative.MetaData
 public import Strata.Util.ListUtilsProps
+import Strata.Util.StateMProps
 
 /-! # Properties of metadata
 
@@ -26,6 +27,8 @@ public import Strata.Util.ListUtilsProps
   by a function that identifies `G`-related expressions.
 - `MetaData.Rel.mapExprs_right`: mapping the expressions of the second array by a function that
   keeps `G`-related expressions related preserves the relation.
+- `MetaData.mapExprsM_run`: a stateful expression map that maps each expression as a pure map
+  does, whatever the state, maps metadata as `MetaData.mapExprs` does.
 -/
 
 namespace Imperative
@@ -245,6 +248,37 @@ theorem MetaData.Rel.exists_of_loopInvariant_right {P : PureExpr} {G : P.Expr �
     | expr e => exact ⟨e, ⟨⟨fld, .expr e⟩, hmem0, by simp [hk]⟩, hrel⟩
     | _ => cases hrel
   · cases hv
+
+/-- A metadata array whose expressions `h` maps to `k` of them, whatever the state, is mapped by
+    `MetaData.mapExprsM h` to `MetaData.mapExprs k`. -/
+theorem MetaData.mapExprsM_run {P : PureExpr} {σ : Type} {h : P.Expr → StateM σ P.Expr}
+    {k : P.Expr → P.Expr} (hk : ∀ e s, ∃ s', (h e).run s = (k e, s')) (md : MetaData P)
+    (s : σ) : ∃ s', (md.mapExprsM h).run s = (md.mapExprs k, s') := by
+  rcases md with ⟨l⟩
+  let f : MetaDataElem P → MetaDataElem P := fun x => match x.value with
+    | .expr y => { x with value := .expr (k y) }
+    | _ => x
+  obtain ⟨s', hs'⟩ := mapM_run_fst (fun (x : MetaDataElem P) => match x.value with
+      | .expr y => do pure { x with value := .expr (← h y) }
+      | _ => pure x) f l (fun x _ s => by
+        rcases x with ⟨fld, v⟩
+        cases v with
+        | expr y =>
+          obtain ⟨s1, h1⟩ := hk y s
+          simp only [StateT.run] at h1
+          exact ⟨s1, by simp only [StateT.run, bind, StateT.bind, h1, pure, StateT.pure, f]⟩
+        | _ => exact ⟨s, rfl⟩) s
+  have hmap : MetaData.mapExprs k (⟨l⟩ : MetaData P) = ⟨l.map f⟩ := by
+    simp only [MetaData.mapExprs, MetaData.mapExprsM, List.mapM_toArray, bind_pure_comp,
+      map_pure, Id.run_map, List.idRun_mapM, Array.mk.injEq]
+    refine List.map_congr_left fun x _ => ?_
+    rcases x with ⟨fld, v⟩
+    cases v <;> rfl
+  refine ⟨s', ?_⟩
+  rw [hmap]
+  simp only [MetaData.mapExprsM, List.mapM_toArray, StateT.run_map]
+  erw [hs']
+  rfl
 
 end -- public section
 

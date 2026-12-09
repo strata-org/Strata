@@ -124,7 +124,7 @@ private theorem eraseAscriptions_keeps_bracketPre :
   refine bracketPre_of_specMap (p := p)
     (m := fun lc => (lc.1, { lc.2 with expr := Lambda.LExpr.eraseAscriptions lc.2.expr }))
     (fun lc => ⟨rfl, rfl, getVars_eraseAscriptions _⟩) rfl rfl rfl ?_ (hP p _ hd)
-  simp only [Procedure.mapExprs]
+  simp only [Procedure.mapAllExprs, Procedure.mapExprs]
   intro g' o' h'
   rcases hb : p.body with ⟨ss, o⟩ | ⟨g, o⟩ | _ <;>
     simp only [hb, Body.cfg.injEq, reduceCtorEq] at h'

@@ -425,6 +425,15 @@ def DetCFG.mapCmdsGuards (cfg : DetCFG) (fc : Command → Command)
                 md := blk.md.mapExprs fe,
                 transfer := blk.transfer.mapGuard fe }) }
 
+/-- Apply `f` to every expression of a procedure: `Procedure.mapExprs`, and in a control-flow
+    graph body its commands, transfer guards and block metadata. -/
+@[expose] def Procedure.mapAllExprs (f : Expression.Expr → Expression.Expr) (p : Procedure) :
+    Procedure :=
+  let q := Procedure.mapExprs f p
+  { q with body := match q.body with
+      | .cfg g o => .cfg (DetCFG.mapCmdsGuards g (Command.mapExpr f) f) o
+      | b => b }
+
 def DetCFG.eraseTypes (cfg : DetCFG) : DetCFG :=
   DetCFG.mapCmdsGuards cfg Command.eraseTypes (·.eraseTypes)
 

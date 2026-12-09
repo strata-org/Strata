@@ -13,6 +13,7 @@ import all Strata.Languages.Core.WrittenTyVarScope
 import Strata.Languages.Core.TypeSkolem
 import Strata.Languages.Core.Typing.Spec.TypeSpecShared
 import Strata.DL.Lambda.LTyProps
+import Strata.DL.Lambda.LTyUnifyProps
 import all Strata.DL.Lambda.LExprTypeEnv
 
 /-! ## Properties of written-type-variable scoping
@@ -99,29 +100,11 @@ theorem subst_restrictTo_renameTy (S : Subst) (f : TyIdentifier → TyIdentifier
   intro v hv
   rw [restrictTo_ftvar _ ty v hv, restrictTo_ftvar _ ty v hv]
 
-/-- Every free type variable of the image of a free type variable of `t` is free in the image
-    of `t`. -/
-private theorem freeVars_subst_ftvar_subset (S : Subst) (t : LMonoTy) (v : TyIdentifier)
-    (hv : v ∈ LMonoTy.freeVars t) :
-    ∀ x ∈ LMonoTy.freeVars (LMonoTy.subst S (.ftvar v)),
-      x ∈ LMonoTy.freeVars (LMonoTy.subst S t) := by
-  induction t with
-  | ftvar y =>
-    simp only [LMonoTy.freeVars, List.mem_singleton] at hv
-    subst hv
-    exact fun x hx => hx
-  | bitvec n => simp only [LMonoTy.freeVars, List.not_mem_nil] at hv
-  | tcons name args ih =>
-    intro x hx
-    rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map, LMonoTy.freeVars]
-    simp only [LMonoTy.freeVars] at hv
-    obtain ⟨a, ha, hva⟩ := LMonoTys.freeVars_exists hv
-    exact LMonoTys.freeVars_mem_subset (List.mem_map_of_mem ha) (ih a ha hva x hx)
-
 /-- If `v` is free in `t`, then `f v` is free in `renameTy f t`. -/
 theorem mem_freeVars_renameTy (f : TyIdentifier → TyIdentifier) (t : LMonoTy) (v : TyIdentifier)
     (hv : v ∈ LMonoTy.freeVars t) : f v ∈ LMonoTy.freeVars (renameTy f t) := by
-  have himg := freeVars_subst_ftvar_subset [restrictTo (fun v => .ftvar (f v)) t] t v hv (f v)
+  have himg :=
+    LMonoTy.freeVars_subst_ftvar_subset [restrictTo (fun v => .ftvar (f v)) t] t v hv (f v)
   rw [restrictTo_ftvar _ t v hv] at himg
   exact himg (by simp only [LMonoTy.freeVars, List.mem_singleton])
 

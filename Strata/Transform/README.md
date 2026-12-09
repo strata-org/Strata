@@ -169,15 +169,16 @@ the proofs.
 ### Keeping programs well typed (`PhasePreservesWellTypedWhen`, `CoreSpecification.lean`)
 
 `PhasePreservesWellTypedWhen Pre phase` says that every successful run of the phase on a program
-that `TypeSpec.ProgramWellTyped` accepts in a context `C` and scopes `ts` with `Pre C ts p`, from a
-state with a well-formed generator and a factory that holds `Core.Factory` and that `C` holds,
-returns a program accepted in the same `C` and `ts` and ends in a state of the same kind, so the
-statements of consecutive phases compose. Keeping `C` and `ts` fixed fits phases that add local
-variables and labels, or declarations that `ProgramWellTyped` types itself, such as opaque types.
+that `TypeSpec.ProgramWellTyped` accepts in a context `C` with no variable in scope, with
+`Pre C p`, from a state with a well-formed generator and a closed factory
+(`Lambda.Factory.ExprsClosed`) that holds `Core.Factory` and is the function table of `C`, returns
+a program accepted, with no variable in scope, in `C` with its functions replaced by the factory
+the run leaves, and ends in a state of the same kind, so the statements of consecutive phases
+compose. Declarations a phase adds, such as opaque types, are typed by `ProgramWellTyped` itself.
 A pass states it as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in
-`<Pass>Correct.lean` when there is no Core-level file. A program well typed in empty scopes makes
-progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does too; a run about
-to call a callee that runs forever counts as making progress.
+`<Pass>Correct.lean` when there is no Core-level file. A program well typed with no variable in
+scope makes progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does
+too; a run about to call a callee that runs forever counts as making progress.
 
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 

@@ -22,6 +22,7 @@ import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import Strata.Transform.DeadDefElimProps
 import Strata.DL.Lambda.LTyProps
+import Strata.Util.HMapsProps
 
 /-! # Core correctness of inserting loop invariant checks
 
@@ -239,37 +240,38 @@ theorem validOnTracesVerifier_coreProgram (base : InitEnvWFParams)
 /-! ## The pipeline phase, `insertLoopInvariantAssertsPipelinePhase` -/
 
 /-- **The phase inserting loop invariant checks keeps programs well typed**
-    (`TypeSpec.ProgramWellTyped`), in the same context and variable scopes, when no variable of
-    the scopes, no formal of a procedure and no variable a structured procedure body declares
-    starts with `measurePrefix`. It ends with a well-formed generator state and the factory it
-    started with (`insertLoopInvariantAssertsPipelinePhase_factory`).
+    (`TypeSpec.ProgramWellTyped`), in the same context, when no formal of a procedure and no
+    variable a structured procedure body declares starts with `measurePrefix`. It ends with a
+    well-formed generator state and the factory it started with
+    (`insertLoopInvariantAssertsPipelinePhase_factory`).
 
     TODO: the premise on `measurePrefix` holds of every run, since the phase draws the snapshot
     names apart from the program's names (`withClaimedPrefixes`, the `taken` loop numbers);
     derive it from the run instead of assuming it. -/
 theorem insertLoopInvariantAssertsPipelinePhase_preservesWellTyped :
-    Specification.PhasePreservesWellTypedWhen (fun _ ts p =>
-      (∀ y, (ts.find? y).isSome = Bool.true → y.name.startsWith measurePrefix = Bool.false) ∧
+    Specification.PhasePreservesWellTypedWhen (fun _ p =>
       ∀ proc md, Decl.proc proc md ∈ p.decls →
         (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
           y.name.startsWith measurePrefix = Bool.false) ∧
         ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
           y.name.startsWith measurePrefix = Bool.false)
       insertLoopInvariantAssertsPipelinePhase := by
-  intro C ts p s p' s' hwf hcoreS hSC hknown ⟨hts, hnames⟩ hwt hrun
+  intro C p s p' s' hwf hcoreS hcl hSC hknown hnames hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      C.functions[nm]? = some f := fun nm f h => hSC nm f (hcoreS nm f h)
+      C.functions[nm]? = some f := fun nm f h => hSC ▸ hcoreS nm f h
   have hfac := insertLoopInvariantAssertsPipelinePhase_factory hwf hrun
   obtain ⟨c, taken, σ, out, hins, hg, hdecls⟩ := insertLoopInvariantAsserts_of_pipelinePhase hrun
   obtain ⟨hrel, hwf'⟩ := insertLoopInvariantAsserts_blockRel (hg ▸ hwf) hins
-  refine ⟨TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
-    fun C' proc md ss ss' opq hd hb hss hext htypes hcalls hp => ?_,
-    hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
+  refine ⟨?_, hwf', hfac ▸ hcoreS, hfac ▸ hcl⟩
+  rw [hfac, ← hSC]
+  refine TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
+    fun C' proc md ss ss' opq hd hb hss hext htypes hcalls hp => ?_
   obtain ⟨hformals, hsrc⟩ := hnames proc md hd
   exact procWellTyped_of_blockRel htypes hcalls hb hss
     (hext.functions _ _ (hcore _ _ coreFactory_boolNot))
     (hext.functions _ _ (hcore _ _ coreFactory_intLt))
-    (hknown.trans hext.knownTypes) hts hformals (hsrc ss opq hb) hp
+    (hknown.trans hext.knownTypes)
+    (fun y h => by rw [Strata.Util.HMaps.find?_nil y] at h; cases h) hformals (hsrc ss opq hb) hp
 
 /-- **The phase inserting loop invariant checks carries contract triples back from its output**
     (`Specification.PhasePreservesContractTripleWhen`): when the procedure named `f` has a

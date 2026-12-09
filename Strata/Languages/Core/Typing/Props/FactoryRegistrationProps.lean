@@ -115,6 +115,38 @@ theorem FactoryExtendedBy.mem_old {agrees : LFunc CoreLParams → LFunc CoreLPar
   obtain ⟨g, hg⟩ := Option.isSome_iff_exists.mp ((Factory.mem_iff_getElem?_isSome _ _).mp hn)
   exact Factory.getElem?_some_implies_mem (h.preserves_old n g hg)
 
+/-- Extending a factory by functions none named `n` keeps what `n` looks up. -/
+theorem FactoryExtendedBy.getElem?_eq {C C' : LContext CoreLParams}
+    {fs : List (LFunc CoreLParams)}
+    (h : FactoryExtendedBy (fun f g => g = f) C C' fs) {n : String}
+    (hn : ∀ f ∈ fs, f.name.name ≠ n) : C'.functions[n]? = C.functions[n]? := by
+  cases hC : C.functions[n]? with
+  | some f => exact h.preserves_old n f hC
+  | none =>
+    cases hC' : C'.functions[n]? with
+    | none => rfl
+    | some f1 =>
+      exfalso
+      rcases h.no_other n (Lambda.Factory.getElem?_some_implies_mem hC') with h1 | h1
+      · exact Lambda.Factory.mem_iff_getElem?_ne_none.mp h1 hC
+      · obtain ⟨f, hf, rfl⟩ := List.mem_map.mp h1
+        exact hn f hf rfl
+
+/-- A ground constructor (`Factory.isGroundConstr`) of a factory extended by functions that are
+    no constructors is one of the factory it extends. -/
+theorem FactoryExtendedBy.isGroundConstr_old {C C' : LContext CoreLParams}
+    {fs : List (LFunc CoreLParams)} (h : FactoryExtendedBy (fun f g => g = f) C C' fs)
+    (hfs : ∀ f ∈ fs, f.isConstr = false) {n : String} {as : List LSort} {s : LSort}
+    (hc : C'.functions.isGroundConstr n as s = true) :
+    C.functions.isGroundConstr n as s = true := by
+  by_cases hn : ∃ f ∈ fs, f.name.name = n
+  · obtain ⟨f, hf, rfl⟩ := hn
+    obtain ⟨g, hg, hgf⟩ := h.contains_new f hf
+    rw [hgf] at hg
+    simp [Factory.isGroundConstr, hg, hfs f hf] at hc
+  · unfold Factory.isGroundConstr at hc ⊢
+    rwa [h.getElem?_eq fun f hf heq => hn ⟨f, hf, heq⟩] at hc
+
 /-- A factory extension holds the name of each new function. -/
 theorem FactoryExtendedBy.mem_new {agrees : LFunc CoreLParams → LFunc CoreLParams → Prop}
     {C C' : LContext CoreLParams} {newFuncs : List (LFunc CoreLParams)}

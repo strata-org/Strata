@@ -375,8 +375,9 @@ private theorem initTyContext_noOpq :
   simpa using List.all_eq_true.mp h n (Std.HashMap.mem_keys.mpr hn)
 
 /-- **The output of the phase is well typed**, in the context and scopes the type checker uses
-    (`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped`): it declares
-    the opaque types of `Keep` and `Id` and the procedures with them substituted. -/
+    (`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped`), since the
+    phase keeps the factory: it declares the opaque types of `Keep` and `Id` and the procedures
+    with them substituted. -/
 theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
     (Lambda.TEnv.default (IDMeta := Unit)).context.types keepOut := by
   obtain ⟨c, σ', hrun⟩ := keep_run
@@ -400,12 +401,13 @@ theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
     intro n hn
     rw [htn] at hn
     cases hn
+  have hwt := (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1
   obtain ⟨h, -⟩ := Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped
-    _ _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h)
-    (Lambda.KnownTypesExtends.refl _)
-    ⟨defaultScopes_find?, hnc, htn', hlt',
-      initTyContext_noOpq⟩
-    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+    _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) Core.Factory_exprsClosed rfl
+    (Lambda.KnownTypesExtends.refl _) ⟨hnc, htn', hlt', initTyContext_noOpq⟩ hwt ⟨c, hrun⟩
+  obtain ⟨-, -, hfac⟩ := Core.GenOpaqueTypeParams.pipelinePhase_wellTyped Core.CoreGenState.wf_emp
+    defaultScopes_find? hnc htn' hlt' initTyContext_noOpq hwt hrun
+  rw [hfac] at h
   exact h
 
 /-- **The output of the phase makes progress** (`Core.Program.Progresses`), since it is well typed

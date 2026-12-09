@@ -697,7 +697,7 @@ private theorem eraseAscriptionsPhase_procNames (p : Program) :
     simp only [Program.eraseAscriptions, Program.mapExprs, List.map_map]
     congr 1
     funext d
-    cases d <;> simp [Decl.mapExprs, Decl.procName?, Procedure.mapExprs]
+    cases d <;> simp [Decl.mapExprs, Decl.procName?, Procedure.mapAllExprs, Procedure.mapExprs]
 
 /-- The ascription-erasing phase keeps procedure names unique (`Program.ProcNamesUnique`). -/
 theorem eraseAscriptionsPhase_procNamesUnique {p p' : Program}

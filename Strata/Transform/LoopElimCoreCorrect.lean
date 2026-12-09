@@ -305,27 +305,29 @@ theorem validOnTracesVerifier_coreProgram (params : InitEnvWFParams) {p p' : Pro
 /-! ## The pipeline phase, `loopElimPipelinePhase` -/
 
 /-- **The loop-elimination phase keeps programs well typed** (`TypeSpec.ProgramWellTyped`), in
-    the same context and variable scopes, when no block label of a structured procedure body
+    the same context, when no block label of a structured procedure body
     starts with `Core.loopElimPrefix`. It ends with a well-formed generator state and the factory
-    it started with (`loopElimPipelinePhase_factory`).
+    it started with (`loopElimPipelinePhase_factory`), so the output is typed in `C`, whose
+    functions are that factory.
 
     TODO: the premise on `loopElimPrefix` holds of every run, since the phase numbers loops apart
     from the program's labels (`withClaimedPrefixes`, `LoopElim.takenLoopNums`); derive it from
     the run instead of assuming it. -/
 theorem loopElimPipelinePhase_preservesWellTyped :
-    Specification.PhasePreservesWellTypedWhen (fun _ _ p =>
+    Specification.PhasePreservesWellTypedWhen (fun _ p =>
       ∀ proc md ss opq, Decl.proc proc md ∈ p.decls → proc.body = .structured ss opq →
         ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
       loopElimPipelinePhase := by
-  intro C ts p s p' s' hwf hcoreS hSC hKT hlab hwt hrun
+  intro C p s p' s' hwf hcoreS hcl hSC hKT hlab hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      C.functions[nm]? = some f := fun nm f h => hSC nm f (hcoreS nm f h)
+      C.functions[nm]? = some f := fun nm f h => hSC ▸ hcoreS nm f h
   have hfac := loopElimPipelinePhase_factory hwf hrun
   obtain ⟨c, taken, σ, out, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   obtain ⟨hrel, -, hwf'⟩ := loopElim_declBodyRel_blockRelSome (hg ▸ hwf) hle
-  refine ⟨TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
-    fun C' proc md ss ss' opq hd hb ⟨D, hss⟩ hext htypes hcalls hp => ?_,
-    hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
+  refine ⟨?_, hwf', hfac ▸ hcoreS, hfac ▸ hcl⟩
+  rw [hfac, ← hSC]
+  refine TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
+    fun C' proc md ss ss' opq hd hb ⟨D, hss⟩ hext htypes hcalls hp => ?_
   exact procWellTyped_of_blockRelSome htypes hcalls hb hss (hKT.trans hext.knownTypes)
     (hext.functions _ _ (hcore _ _ coreFactory_boolNot)) (hlab proc md ss opq hd hb) hp
 

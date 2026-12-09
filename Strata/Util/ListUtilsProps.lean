@@ -136,6 +136,16 @@ theorem List.foldl_push_map {α β : Type} (h : α → β) :
     rw [List.foldl_cons, foldl_push_map h l]
     simp
 
+/-- A fold whose step appends `(h x).toList` to the array of its accumulator returns that array
+    followed by `l.filterMap h`. -/
+theorem List.foldl_toList_eq_filterMap {α β : Type} {g : Array β → α → Array β}
+    (h : α → Option β) (hg : ∀ acc x, (g acc x).toList = acc.toList ++ (h x).toList) :
+    ∀ (l : List α) (acc : Array β), (l.foldl g acc).toList = acc.toList ++ l.filterMap h
+  | [], acc => by simp
+  | x :: l, acc => by
+    rw [List.foldl_cons, foldl_toList_eq_filterMap h hg l, hg]
+    cases hx : h x <;> simp [hx]
+
 /-- A fold whose step appends each element to the array of its accumulator returns that array
     followed by the elements. -/
 theorem List.foldl_fst_toList_of_push {α β : Type} {f : Array α × β → α → Array α × β} :
@@ -2339,6 +2349,17 @@ theorem List.length_filter_ge_of_nodup {α : Type} (xs l : List α) (hxs : xs.No
     List.filter_congr (fun a _ => by cases p a <;> rfl)
   rw [hneg] at hsplit
   omega
+
+/-- A map injective on a list without duplicates gives a list without duplicates. -/
+theorem List.nodup_map_of_injOn {α β : Type} {f : α → β} :
+    ∀ {l : List α}, l.Nodup → (∀ x ∈ l, ∀ y ∈ l, f x = f y → x = y) → (l.map f).Nodup
+  | [], _, _ => List.nodup_nil
+  | a :: l, hnd, hinj => by
+    obtain ⟨ha, hl⟩ := List.nodup_cons.mp hnd
+    refine List.nodup_cons.mpr ⟨fun hm => ?_, List.nodup_map_of_injOn hl fun x hx y hy =>
+      hinj x (List.mem_cons_of_mem _ hx) y (List.mem_cons_of_mem _ hy)⟩
+    obtain ⟨b, hb, he⟩ := List.mem_map.mp hm
+    exact ha (hinj b (List.mem_cons_of_mem _ hb) a List.mem_cons_self he ▸ hb)
 
 /-- An injective map preserves duplicate-freedom. -/
 theorem List.nodup_map_of_injective {α β : Type} (fn : α → β) (l : List α)

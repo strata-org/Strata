@@ -14,6 +14,7 @@ import all Strata.DL.Lambda.Denote.LExprDenote
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import all Strata.DL.Lambda.FactoryProps
 import Strata.Util.HEqProps
+import Strata.DL.Lambda.LExprCtorsInProps
 
 /-! # Denotations of datatype values and constructor applications
 
@@ -349,13 +350,9 @@ private theorem Factory.isGroundConstr_some {F : Factory T} {n : String} {as : L
     {s : LSort} (h : F.isGroundConstr n as s = true) :
     ∃ f ∈ F.toArray, f.name.name = n ∧ f.isConstr = true ∧ f.output = s.toMonoTy ∧
       f.inputs.values = as.map (·.toMonoTy) := by
-  unfold Factory.isGroundConstr at h
-  split at h
-  · rename_i f hf
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨hm, hn⟩ := Factory.getElem?_eq_some_iff'.mp hf
-    exact ⟨f, hm, hn, h.1.1, h.1.2, h.2⟩
-  · cases h
+  obtain ⟨f, hf, hc, ho, hi⟩ := Factory.exists_of_isGroundConstr h
+  obtain ⟨hm, hn⟩ := Factory.getElem?_eq_some_iff'.mp hf
+  exact ⟨f, hm, hn, hc, ho, hi⟩
 
 /-- The sorts of a function with a ground signature, under any type-variable valuation. -/
 private theorem ground_sorts (vt : TyVarVal) {f : LFunc T} {as : List LSort} {s : LSort}
