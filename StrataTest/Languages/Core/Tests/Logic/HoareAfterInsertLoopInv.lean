@@ -547,7 +547,7 @@ theorem count_meets_contract :
     a well-typed program. -/
 theorem insertLoopInvariantAsserts_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     (p q p' : Core.Program) (s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
       (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
         y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
@@ -635,7 +635,7 @@ theorem count_phase_progress {s' : Core.Transform.CoreTransformState} {p' : Core
     premise is taken on the intermediate program. -/
 theorem insertThenLoopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
       (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
         y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
@@ -670,7 +670,7 @@ theorem insertThenLoopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     program, a program that makes progress** (`Core.Program.Progresses`). -/
 theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
       (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
         y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
@@ -695,7 +695,7 @@ theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
     (`insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`). -/
 theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState) (f : String)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
       (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
         y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧

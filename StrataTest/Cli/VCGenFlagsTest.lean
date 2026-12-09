@@ -81,6 +81,37 @@ passiveVC:usp derives the verification conditions by strongest postconditions, p
 #guard_msgs in
 #eval IO.println (displayPhasesFor {} { Core.VerifyOptions.quiet with vcgen := .wp })
 
+-- Source elaboration is opt-in. All VC generators keep their stock order; only
+-- the representation split is added to the phase catalog.
+#eval show IO Unit from do
+  let ordinary ← parseVerifyOptions {} Core.VerifyOptions.quiet
+  let disabled ←
+    parseVerifyOptions (ParsedFlags.insert {} "heap-api" (some "off")) Core.VerifyOptions.quiet
+  let enabled ←
+    parseVerifyOptions (ParsedFlags.insert {} "heap-api" (some "on")) Core.VerifyOptions.quiet
+  unless !ordinary.heapApi && !disabled.heapApi && enabled.heapApi do
+    throw (IO.userError "unexpected default or explicit heap API mode")
+  -- None of these names is a declared phase anywhere in the tree; the pin keeps
+  -- any of them from becoming nameable.
+  let heapPhases := ["heapHostedFront", "heapTheoryHosted", "heapHostedGate", "counterModel",
+    "heapLoweringRequired"]
+  for mode in [Core.VCGenMode.wp, .symexec .always, .symbolic, .usp, .uwp] do
+    let opts := { ordinary with vcgen := mode }
+    let on := { enabled with vcgen := mode }
+    let phaseNames (o : Core.VerifyOptions) := (Core.corePipelinePhases o).map Strata.Core.phaseName
+    unless phaseNames opts == phaseNames { disabled with vcgen := mode } &&
+        !(phaseNames opts).any heapPhases.contains do
+      throw (IO.userError s!"{repr mode}: default pipeline includes heap phases")
+    unless phaseNames on == phaseNames opts do
+      throw (IO.userError s!"{repr mode}: heap source elaboration changed the default phase order")
+    let optional := ["perFieldModel"]
+    for name in
+        heapPhases ++ ["heapGate", "assertHeapWellFormed", "assertHeapGateIntegrity"] ++ optional do
+      let resolve (o : Core.VerifyOptions) :=
+        Strata.Core.resolvePhases (Strata.Core.nameablePhases o) [name] (options := o)
+      unless !(resolve opts).isOk && (resolve on).isOk == optional.contains name do
+        throw (IO.userError s!"{repr mode}/{name}: unexpected CLI phase availability")
+
 /-- The issues `vcgenFlagIssues` reports for the options these flags parse to, with
     `checkOnly` as `--check` sets it, for a run of `phases` (`none` for the default order). -/
 private def issuesOf (flags : List (String × String))

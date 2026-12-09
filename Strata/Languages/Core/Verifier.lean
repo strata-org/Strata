@@ -46,6 +46,7 @@ public import Strata.Languages.Core.ObligationIds
 public import Strata.Languages.Core.CFGLinks
 public import Strata.DL.Imperative.Counterexample.Valuation
 public import Strata.DL.Lambda.LExprEvalCounted
+public import Strata.Transform.HeapLowering.ConcreteSource
 import Strata.Transform.BetaReduce
 import Strata.Transform.LambdaLift
 import Strata.Transform.StringsToSmt
@@ -1656,7 +1657,7 @@ structure VCOutcome where
       Used by the rendering phase to compute per-path classification summaries
       without storing rendering-mode-dependent strings. -/
   mergedFrom : Array VCOutcome := #[]
-  /-- Set when pruning dropped axioms from the query; a `sat` then
+  /-- Set when pruning or heap lowering dropped assumptions from the query; a `sat` then
       reports as `unknown`, see `VCOutcome.withAxiomsDropped`. -/
   axiomsDropped : Bool := false
   /-- Set when `VCOutcome.withAxiomsDropped` turned a `sat` of this outcome into `unknown`: the
@@ -2116,6 +2117,11 @@ structure VCResult where
       solver's counterexample even when a phase refines the model, though its verdict follows
       the phase. -/
   modelReading : Option ModelReading := none
+  /-- The optional per-field split (`heapLayoutApplied`) ran: a representation change
+      whose failure-preservation theorem is open. `formatOutcome` marks passing
+      verdicts for such runs. The default monolithic layout never sets this — its
+      elaboration installs definitions rather than transforming them. -/
+  outsideProvedFragment : Bool := false
   /-- The reconstruction state for this obligation (`Reconstruction`).  The
       `FlaggedLExprModel` carrier is internal to `(c) → (b)` and never appears here. -/
   reconstruction : Reconstruction := .pending none
@@ -2312,8 +2318,10 @@ def VCResult.formatOutcome (r : VCResult) : String :=
     let o := r.reportedOutcome o
     let suffix := o.pathSummary prop r.checkLevel r.checkMode
     let unconfirmed := if r.counterexampleNotConfirmed then s!" ({r.notConfirmedText})" else ""
+    let scopeNote := if r.outsideProvedFragment && o.emoji prop r.checkLevel r.checkMode == "✅"
+      then " (outside the proved fragment)" else ""
     s!"{o.emoji prop r.checkLevel r.checkMode} \
-       {o.label prop r.checkLevel r.checkMode}{suffix}{r.failedPartsSuffix}{unconfirmed}"
+       {o.label prop r.checkLevel r.checkMode}{suffix}{r.failedPartsSuffix}{unconfirmed}{scopeNote}"
   | .error e => s!"🚨 {toString e}"
 
 /-- The printed form of a result. A result not checked prints its `Result:` line with
@@ -2352,6 +2360,15 @@ instance : ToFormat VCResult where
       f!"Obligation: {r.obligation.label}\nProperty: {prop}{condFmt}\nResult: \
         {outcome.emoji prop r.checkLevel r.checkMode} \
         {outcome.label prop r.checkLevel r.checkMode}{r.failedPartsSuffix}{modelFmt}"
+
+/-- The closing line of a run whose goals all passed: the goal count and, when passing
+    verdicts are outside the proved fragment (`outsideProvedFragment`, marked per verdict
+    line by `formatOutcome`), how many are — so a reader of the last line alone can tell
+    such passes from proved-fragment ones. -/
+def passedSummaryLine (rs : Array VCResult) : String :=
+  let outside := (rs.filter (·.outsideProvedFragment)).size
+  if outside == 0 then s!"All {rs.size} goals passed."
+  else s!"All {rs.size} goals passed ({outside} outside the proved fragment)."
 
 /-- Deductive-mode success: the assertion's validity is proven (`isPass`).
     Includes unreachable paths (vacuously true). For bug-finding mode,
@@ -4647,7 +4664,10 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default) :
 
 /-- The program-to-program transform phases that start the verification pipeline, through
     loop elimination: the phases up to type checking (`transformTypeCheckPhases`, which start
-    with `hoistNondetChoices` under `--vcgen symexec`), then `transformLinkedPhases`. -/
+    with `hoistNondetChoices` under `--vcgen symexec`), then `transformLinkedPhases`.
+
+    With `heapApi` enabled, the source elaborator has already supplied the concrete heap
+    datatype and operation bodies. They go through ordinary Core type checking. -/
 def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     List PipelinePhase :=
@@ -8714,7 +8734,14 @@ phase is written to `{prefix}.{n}.{phaseName}.core.st` (numbered from 1).
 When `pipelineCtx` is provided, its `outputMode` — not `options.profile` —
 drives all profiling output. Callers that want profiling should supply a context whose `outputMode`
 `showsProfiling`; `options.profile` only decides the `outputMode` of the
-context created internally when `pipelineCtx` is `none`. -/
+context created internally when `pipelineCtx` is `none`.
+
+Trust note, under `options.heapApi`: a `program` that already carries the private
+`$__heap.MkHeap` constructor is taken as an elaborated heap source and passes
+through unchecked (`isConcreteProgram` short-circuits `elaborate`, admission
+rules included). The file boundary refuses such input outright (`translateSource`):
+only a direct API caller may supply it, and is trusted to pass either a surface
+program or genuine elaboration output. -/
 def verifyPipeline (program : Program)
     (tempDir : System.FilePath)
     (options : VerifyOptions := VerifyOptions.default)
@@ -8728,6 +8755,15 @@ def verifyPipeline (program : Program)
     (mkDischarge : MkDischargeFn := mkDischargeFn)
     (pipelineCtx : Option PipelineContext := none)
     : EIO Message VCResults := do
+  -- Direct callers may supply the same surface program a frontend would elaborate.
+  -- A pipeline assuming facts about its input must already hold them on the concrete AST.
+  let program ← if options.heapApi then do
+    let concrete ← EIO.ofExcept (Heap.Concrete.elaborate program moreFns)
+    if !(Strata.Pipeline.factsOf entryFacts).isEmpty && concrete.decls != program.decls then
+      throw (Message.fromString
+        "Elaborate the heap source before supplying pipeline entry facts about it.")
+    pure concrete
+    else pure program
   -- `entryFactsHold` is the caller's proof that `entryFacts` holds of `program`.
   -- It carries the soundness obligation for an assumed-facts pipeline and has no
   -- runtime role, so it is not referenced below.
@@ -8805,7 +8841,8 @@ def verifyPipeline (program : Program)
     else if pipelinePhases.any (·.phase.name == symExecPhase) then symExecPhase
     else (symbolicEvalPipelinePhase options moreFns).phase.name
   let (tcPhases, linkedPhases) := splitAfterTypeCheck pipelinePhases
-  let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, dropped, lemmaRecord) ←
+  let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, dropped,
+      unchangedSteps, heapLayoutApplied, lemmaRecord) ←
       pctx.withPhase "programTransformations" do
     let (tcProg, tcState, _, tcInputs, tcDropped, _) ←
       runTransformsRecording false program tcPhases
@@ -8825,6 +8862,7 @@ def verifyPipeline (program : Program)
         (pipelineCtx := some pctx)
         (keepAllFilesPrefix := options.keepAllFilesPrefix) (firstStep := tcPhases.length)
         (lemmaRecord := lemmaRecord)
+        (recordUnchanged := options.heapApi)
     -- An input recorded by the second run is the one its phase was given unless a phase of
     -- the first may have left abstractions unmarked (`runTransformsRecording`).
     let inputs := if tcPhases.any (·.phase.leavesUnmarkedAbstractions) then []
@@ -8835,9 +8873,14 @@ def verifyPipeline (program : Program)
       for w in state.warnings do
         IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.eprintln s!"[warning] {w.message}")
     pure (prog, state.factory, state.statistics, links, tcInputs ++ inputs, tcProg,
-      tcDropped ++ dropped, lemmaRecord)
+      tcDropped ++ dropped, state.unchangedSteps.map (· + tcPhases.length),
+      state.heapLayoutApplied, lemmaRecord)
   -- A phase that validates models against its input gets the input it was given.
-  let phases := pipelinePhases.zipIdx.map fun (p, i) =>
+  -- A layout that introduced no storage has no new abstraction to validate
+  -- (`validateOnlyOnChange`); other validators may enforce a caller's model policy or
+  -- inspect markers already present on entry.
+  let phases := (pipelinePhases.zipIdx.filter fun (p, i) =>
+    !(p.validateOnlyOnChange && unchangedSteps.contains i)).map fun (p, i) =>
     match inputs.lookup i with
     | some input => p.phase.onInput input
     | none => p.phase
@@ -9126,8 +9169,15 @@ def verifyPipeline (program : Program)
   let grouped := VCResults.groupByOrigin (externalPhases ++ phases)
     ((writtenCheckIds program).map fun (l, md) => ⟨l, md⟩)
     (reported.map ({ · with probeRequery := none }))
-  return (grouped.demoteUnprovedTermination options.celMode program).flagUnprovedTermination
-    options.celMode program
+  let final := (grouped.demoteUnprovedTermination options.celMode
+    program).flagUnprovedTermination options.celMode program
+  if !heapLayoutApplied then return final
+  -- A global omitted premise can exclude a model of any path, even when later
+  -- simplifications erased every heap symbol from the assertion and its hypotheses.
+  let final : VCResults := if pipelineStats.get Heap.Hosting.omittedAssumptionKey > 0 then
+    final.map (fun r => { r with outcome := r.outcome.map fun o =>
+      { o with axiomsDropped := true }.withAxiomsDropped }) else final
+  return final.map ({ · with outsideProvedFragment := true })
 
 /-- Quality point of a reconstructed imperative counterexample entry. -/
 def counterexampleQuality (cex : CexA Expression Command) : String :=
@@ -9248,19 +9298,50 @@ open Strata (Message FileRange)
 open StrataDDM (Program)
 
 public section
-def typeCheck (ictx : InputContext) (env : Program) (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-  Except Message Core.Program := do
-  let (program, errors) := TransM.run ictx (translateProgram env)
-  if errors.isEmpty then
-    Core.typeCheck options program (moreFns := moreFns)
-  else
-    .error <| Message.fromFormat s!"DDM Transform Error: {repr errors}"
 
+/-- Keep DDM diagnostics distinct from located Core source diagnostics. The partial
+    program remains available to clients of `getProgram` reporting multiple DDM errors. -/
+def Core.translateSource (p : StrataDDM.Program) (ictx : InputContext) (heapApi : Bool)
+    (moreFns : Lambda.Factory Core.CoreLParams) :
+    Core.Program × Except (Sum (Array String) Message) Core.Program :=
+  let (program, errors) := TransM.run ictx (translateProgram p) (heapApi := heapApi)
+  let result := if !errors.isEmpty then .error (.inl errors)
+    else if !heapApi then .ok program
+    else if Core.Heap.Concrete.isConcreteProgram program then
+      -- A DDM author can spell the private Heap constructor, standing in for the
+      -- generated definitions — the heap's meaning — which a file cannot be trusted
+      -- to carry. The in-process paths (the pipeline's own elaboration, the per-field
+      -- phase's authenticated client view) never cross this boundary.
+      .error (.inr (Message.fromString "heap source: the file already contains the \
+        generated heap definitions — feed the surface program instead, or verify the \
+        file without --heap-api, which treats it as ordinary Core"))
+    else (Core.Heap.Concrete.elaborate program moreFns).mapError Sum.inr
+  (program, result)
+
+/-- Translate a generic Strata program to Core, collecting translation errors as
+    strings. With `heapApi` the opt-in heap is also elaborated to ordinary Core
+    datatype and function definitions; `moreFns` extends the type-checking
+    factory. -/
 def Core.getProgram
-  (p : StrataDDM.Program)
-  (ictx : InputContext := Inhabited.default) : Core.Program × Array String :=
-  TransM.run ictx (translateProgram p)
+    (p : StrataDDM.Program) (ictx : InputContext := Inhabited.default) (heapApi : Bool := false)
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Core.Program × Array String :=
+  let (raw, source) := Core.translateSource p ictx heapApi moreFns
+  match source with
+  | .ok concrete => (concrete, #[])
+  | .error (.inl errors) => (raw, errors)
+  | .error (.inr msg) => (raw, #[toString (msg.format (some ictx.fileMap))])
+
+def typeCheck (ictx : InputContext) (env : Program)
+    (options : Core.VerifyOptions := Core.VerifyOptions.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Except Message Core.Program := do
+  let (_, source) := Core.translateSource env ictx options.heapApi moreFns
+  let program ← source.mapError fun
+    | .inl errors => Message.fromFormat s!"DDM Transform Error: {repr errors}"
+    | .inr msg => msg
+  (Core.typeCheck options program (moreFns := moreFns)).mapError fun e =>
+    if options.heapApi then e else Core.Heap.Hosting.withHostedHint program e
 
 def toMessage (vcr : Core.VCResult)
     (phases : List Core.AbstractedPhase := []) : Option Message :=

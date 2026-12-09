@@ -543,7 +543,7 @@ theorem count_phase_runs :
     well-typed program. -/
 theorem loopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions) (p q p' : Core.Program)
     (s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hlab : ∀ proc md ss opq, Core.Decl.proc proc md ∈ q.decls → proc.body = .structured ss opq →
       ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith Core.loopElimPrefix = Bool.false)
     (hrun : Core.loopElimPipelinePhase.Runs initState q s' p') :

@@ -216,6 +216,66 @@ one phase. Start from `--display-phases` and edit that list. On `stratainternal`
 unregistered `--phases` list is refused, so a caller of a registered pipeline uses
 `--pipeline <name>` instead.
 
+## The Core heap API
+%%%
+tag := "core_heap_api"
+%%%
+
+Frontends can use Cortex’s implicit heap or emit Core with an explicit `Heap`.
+On the explicit route, a procedure threads one heap through field reads, writes
+and allocation. Contracts can use `old h` and a `Locs` footprint, a set of
+object–field pairs, to specify what a call may change. For example,
+`Locs.unallocatedAt(old h, k)` permits changes to field `k` on objects that
+were dead on entry. Previously live objects keep their values in that field.
+
+Pass `--heap-api=on` to use the Core heap API. The flag reserves the heap
+vocabulary for the API and installs its concrete definitions before
+verification: the declared fields become the slots of a generated Core row
+datatype. A program that never mentions the vocabulary passes through
+unchanged. Omitting the flag or setting it to `off` lets a program declare the
+names itself: `Heap` and `Ref` as ordinary type names, `Null` as an ordinary
+identifier, and the dotted operation spellings quoted (`|Ref.null|`,
+`|Heap.allocated|`) at the grammar's signatures. The dotted spellings stay
+grammar tokens in every mode, so an unquoted `Ref.null` in a declaration, or a
+`|Heap.read|` at another arity, is a parse error.
+
+The source `Heap` contains allocation state and a function from references to
+rows. A row contains one typed slot per named field and a table for other field
+identities. `Heap.read(h,o,f)` selects a slot. `Heap.write(h,o,f,v)` replaces
+that slot in the row at `o` and preserves every other cell and the allocation
+state. Both operations are total. A frontend that requires a live object can
+express that requirement with `Heap.allocated(h,o)`.
+
+`Heap.new` chooses a non-null, currently dead reference of the requested tag
+and makes it live. `Heap.allocatesExactly(before,after,r)` says that `r` became
+live and every other reference kept its allocation status. `Heap.onlyModifies`
+compares field values outside a footprint. A `Locs` value is a set represented
+by its Boolean membership function on reference and field identity. Two
+footprints containing exactly the same locations are equal.
+
+Clients thread the heap in place and can observe `old h` through the public API
+in contracts. The checker requires literal declared fields for reads and writes
+and rejects whole-heap equality, heap-typed locals and quantification over
+footprints. The implementation reserves `$__heap` for generated declarations.
+Declare a field's payload datatype before any procedure that calls forward
+across that declaration. Core executes a call in the caller's factory, so the
+datatype's constructor laws must already be in scope there.
+
+The standard verification pipelines operate on the concrete source with their
+ordinary phases. One difference in reporting: a genuinely failing assertion on
+a path through `Heap.new` is reported as unknown rather than as a
+counterexample, because call elimination does not certify model preservation
+across the allocator call. The optional `perFieldModel` transformation is
+experimental: it gives each named field a separately threaded table, and its
+lowering carries no soundness theorem yet. To try it in a custom pipeline, prepend
+`perFieldModel` to the order printed by `--heap-api=on --display-phases`. The
+transformation checks its admission conditions against the source program. Some
+quantified client assumptions must be omitted in the split representation.
+Counterexamples that need a source witness remain inconclusive. The general
+proof that the split preserves source failures is open; passing verdicts of a
+split run are marked `(outside the proved fragment)` in the output and the
+SARIF report to say exactly that.
+
 # Analysis Modes
 %%%
 tag := "analysis_modes"

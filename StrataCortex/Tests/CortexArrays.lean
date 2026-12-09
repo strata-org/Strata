@@ -1483,8 +1483,8 @@ meta def heapApiVocab (p : Wire.Program) : IO Unit :=
 /--
 info: tag: [Array$Tag$c\i\n\t.)]
 expected: Array$Tag$c\i\n\t.)
-Array$int: !($composite == Null) && Ref.tag($composite) == |Array$Tag$c\\i\\n\\t.)|
-isInts := !(a == Null) && Ref.tag(a) == |Array$Tag$c\\i\\n\\t.)|
+Array$int: !($composite == Null) && |Ref.tag|($composite) == |Array$Tag$c\\i\\n\\t.)|
+isInts := !(a == Null) && |Ref.tag|(a) == |Array$Tag$c\\i\\n\\t.)|
 -/
 #guard_msgs in
 #eval heapApiVocab (program [entry "vocab" [

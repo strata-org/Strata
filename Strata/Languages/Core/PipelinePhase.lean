@@ -630,10 +630,17 @@ structure PipelinePhase where
     and the CoreTransformState didn't modify the factory field.
     It can conservatively return true even if they were changed, to save
     comparison cost.
+
+    `runTransformsRecording` checks both the program and its factory before recording a
+    phase as unchanged.
   -/
   transform : Program → Transform.CoreTransformM (Bool × Program)
   /-- The model validation for this phase. -/
   phase : AbstractedPhase
+  /-- This phase validates only abstractions it introduces itself. Its validator can be
+      skipped when the run checked that both the program and factory remained unchanged.
+      Other phases may validate assumptions already present on entry. -/
+  validateOnlyOnChange : Bool := false
   /-- Build the runtime counterexample carrier from the exact input/output of this
       transform: a *deferred* back-link builder (the concrete link needs the
       per-obligation target id and `π`, supplied at lift time).  The default is
@@ -922,6 +929,14 @@ def LemmaRecord.afterPhase (r : LemmaRecord) (next : Program) : LemmaRecord :=
     | _ => m
   if names.size == r.names.size then r else { r with names, declaring := r.declaring.push next }
 
+private unsafe def sharedFactoryImpl (F G : @Lambda.Factory CoreLParams) : BaseIO Bool :=
+  pure (ptrEq F G)
+
+/-- A shared factory retains all function interpretations, including concrete evaluator
+    closures. Separate allocations conservatively keep the phase's model validation. -/
+@[implemented_by sharedFactoryImpl]
+private opaque sharedFactory (_F _G : @Lambda.Factory CoreLParams) : BaseIO Bool := pure false
+
 /-- Run a chain of pipeline phases on a Core program. All phases share a
     single `CoreTransformState`, so fresh variable counters accumulate across
     phases and cached analyses (e.g., call graphs) can be reused. Returns the
@@ -952,6 +967,7 @@ def LemmaRecord.afterPhase (r : LemmaRecord) (next : Program) : LemmaRecord :=
     (`LemmaRecord.afterPhase`), so a run that continues an earlier one continues its record;
     `none` otherwise.
 
+    `recordUnchanged` records checked unchanged steps by their pipeline positions.
     `recordLinks` says whether the run builds the counterexample back-link carrier of each
     executed phase (`PipelinePhase.buildBackLink`), each with the phase's carriers for CFG
     bodies (`PipelinePhase.cfgCarriers`). A carrier keeps its phase's input and output
@@ -972,12 +988,17 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (keepAllFilesPrefix : Option String := none) (firstStep : Nat := 0)
     (lemmaRecord : Option LemmaRecord := none) (recordInputs : Bool := true)
+    (recordUnchanged : Bool := false)
     : EIO Transform.Err
         (Program × Transform.CoreTransformState × List (RuntimeBackLink × CFGCarriers) ×
           List (Nat × Program) × List (Imperative.AssertId Expression) × Option LemmaRecord) := do
   -- The input's recorded prefixes may be stale: the caller may have changed the program since
   -- they were computed. So the first phase does not trust them.
-  let initState := { initState with currentProgram := .some p, identPrefixesTrusted := false }
+  let initState := { initState with
+    currentProgram := some p
+    identPrefixesTrusted := false
+    unchangedSteps := []
+    heapLayoutApplied := false }
   if let some pfx := keepAllFilesPrefix then
     if let some parent := (System.FilePath.mk pfx).parent then
       IO.toEIO (fun e => Strata.Message.fromFormat f!"{e}")
@@ -1016,8 +1037,13 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
       -- checked only while the record is not trusted.
       let trusted := pp.maintainsIdentPrefixes &&
         (state.identPrefixesTrusted || next.identPrefixesCovered)
+      -- A phase may occur twice. Skip validation at this occurrence only when both the
+      -- output program and its interpretation of function symbols have stayed the same.
+      let unchanged ← (if recordUnchanged && !changed && next == current then
+        sharedFactory state.factory newState.factory else pure false : BaseIO Bool)
+      let unchangedSteps := if unchanged then state.unchangedSteps ++ [i] else state.unchangedSteps
       current := next
-      state := { newState with identPrefixesTrusted := trusted }
+      state := { newState with identPrefixesTrusted := trusted, unchangedSteps }
       step := step + 1
       if let some pfx := keepAllFilesPrefix then
         let path := s!"{pfx}.{step}.{pp.phase.name}.core.st"

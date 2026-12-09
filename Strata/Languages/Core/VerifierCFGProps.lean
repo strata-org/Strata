@@ -739,8 +739,8 @@ theorem verify_counterexample_sound_cfg
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
-    (hrun : ∃ s0 ctx pfx k lr ri w st ins dr lr' w', runTransformsRecording true p
-      (coreLinkedPhases options moreFns) s0 ctx pfx k lr ri w =
+    (hrun : ∃ s0 ctx pfx k lr ri ru w st ins dr lr' w', runTransformsRecording true p
+      (coreLinkedPhases options moreFns) s0 ctx pfx k lr ri ru w =
         .ok (pk, st, links, ins, dr, lr') w')
     (h : LiftPremises p (coreLinkedPhases options moreFns) pk (links.map (·.1)) factory result
       valuation link) :
@@ -754,9 +754,9 @@ theorem verify_counterexample_sound_cfg
           let top := CexLift.runtimeState (xl.upstreamTarget st.1 st.2) (xl.rename st.1 st.2)
             upper
           CFGLift.ValidOutcomeOf (CFGTarget.validity π) top.1 (CFGLinks.unitOf p top.2) o := by
-  obtain ⟨s0, ctx, pfx, k, lr, ri, w, st, ins, dr, lr', w', hrun⟩ := hrun
+  obtain ⟨s0, ctx, pfx, k, lr, ri, ru, w, st, ins, dr, lr', w', hrun⟩ := hrun
   obtain ⟨records, hrec, hcfg, hmap⟩ :=
-    runTransformsRecording_records_cfg _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrun
+    runTransformsRecording_records_cfg _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrun
   obtain ⟨-, hWF, hCB, ⟨verdict0, lob, hpend⟩, ⟨arr, hext, hmem, hrm⟩, hmb, hsc⟩ := h
   have hl : result.liftObligation = lob := by simp [VCResult.liftObligation, hpend]
   rw [hl] at hmem hrm hmb hsc

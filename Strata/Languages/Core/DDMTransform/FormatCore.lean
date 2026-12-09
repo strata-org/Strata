@@ -355,6 +355,14 @@ def lmonoTyToCoreType {M} [Inhabited M] (ty : Lambda.LMonoTy) :
   | .tcons "Set" [e] => do
     let ety ← lmonoTyToCoreType e
     pure (.Set default ety)
+  | .tcons "Heap" [] => pure (.Heap default)
+  | .tcons "Tag" [] => pure (.Tag default)
+  | .tcons "Ref" [] => pure (.Ref default)
+  | .tcons "Field" [t] => do
+    let tty ← lmonoTyToCoreType t
+    pure (.Field default tty)
+  | .tcons "FieldId" [] => pure (.FieldId default)
+  | .tcons "Locs" [] => pure (.Locs default)
   | .tcons "arrow" [a, b] => do
     let aty ← lmonoTyToCoreType a
     let bty ← lmonoTyToCoreType b

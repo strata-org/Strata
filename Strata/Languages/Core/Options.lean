@@ -385,7 +385,11 @@ structure VerifyOptions where
       without the axiom could hold two different sets with the same members. This option,
       or z3's `smt.mbqi`, gives the counterexample or the reaching state.
       `Core.verify` defaults to `false`;
-      `MetaVerifier.Options` (for `gen_smt_vcs`) defaults to `true`. -/
+      `MetaVerifier.Options` (for `gen_smt_vcs`) defaults to `true`.
+      The heap API's generated tables are Core `Map`s and follow this encoding
+      like any other `Map`: a decisive heap counterexample, and the per-field
+      frame equalities, need this option; without it those verdicts degrade to
+      `unknown`. -/
   useArrayTheory : Bool
   /-- With cvc5, fall back to enumerative quantifier instantiation once E-matching saturates
       (`--full-saturate-quant`). cvc5 then proves some goals whose quantifiers have no usable
@@ -538,6 +542,8 @@ structure VerifyOptions where
       yet).
       Requires solver backend support for `define-fun-rec`. -/
   recursiveFnsAsDefineFunRec : Bool := false
+  /-- Elaborate the heap API to its concrete Core source definitions. -/
+  heapApi : Bool := false
 
 def VerifyOptions.default : VerifyOptions := {
   verbose := .normal,

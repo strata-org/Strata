@@ -27,8 +27,10 @@ Identifiers") describes this in more detail.
   monad `CoreTransformM := ExceptT Err (StateM CoreTransformState)`. The state records the
   fresh-name generator (`genState`), the cached analyses such as the call graph
   (`cachedAnalyses`), the factory of functions a pass may use besides the program's own
-  (`factory`), and per-pass counters for fresh prefixes. It also has the drivers that lift a
-  statement-level rewrite to a whole program (`runStmtsRec`, `runProgram`, `runProgramUntil`).
+  (`factory`), and per-pass counters for fresh prefixes. `unchangedSteps` records the indices of
+  phases that report no change and preserve both the program and factory. A phase whose
+  validator only checks abstractions it introduces can skip validation there. The drivers
+  `runStmtsRec`, `runProgram`, and `runProgramUntil` lift a statement rewrite to a whole program.
   `CoreTransformProps.lean` holds their properties.
 - `Specification.lean` — the trace-based correctness statements shared by passes: the
   `OverapproximatesTraces` family and `AssertValidityPreservedWhen`. `SpecificationProps.lean`
@@ -46,6 +48,36 @@ The other program-level statements used for whole pipelines (`PhaseOverapproxima
 `PhaseReflectsLemmas`, `PhasePreservesDeductiveVerificationFrom`) are not here. They are in
 `Strata/Languages/Core/Analysis/DeductiveVerification.lean`, with their properties in
 `DeductiveVerificationProps.lean`.
+
+## Core heap allocation
+
+`Heap.new(inout h, t, out r)` havocs `r`, assumes `r != Null`, `Ref.tag(r) == t`
+and `!Heap.allocated(h, r)`, then adds `r` to the allocated set and keeps the
+field rows. The allocated set is one stored table read and written directly:
+`Heap.allocated` tests one reference's membership, and allocation is a point
+update. No validity predicate accompanies the table in queries. The freshness of
+the chosen reference is an assumption of the havoc, never a proof obligation,
+exactly as in Dafny's and Viper's allocation encodings.
+[Concrete definitions](../Languages/Core/ConcreteHeapSupport.lean)
+
+The justification is meta-level and proved once in Lean, outside every query:
+the admissible allocation tables keep infinitely many non-null references of
+each tag free, every admissible table satisfies the havoc's assumption even
+after any finite list of prior choices, and allocating preserves admissibility.
+Quantifying over all tables therefore over-approximates the admissible entry
+states, so a proof over arbitrary tables is a proof about every admissible run.
+[Allocation proofs](../../StrataTest/HeapProofs/ConcreteAllocation.lean)
+
+One class of client claims is true of admissible tables but not of arbitrary
+ones: comparing an unallocated footprint (`Locs.unallocated`,
+`Locs.unallocatedAt`) for equality or containment against a finite footprint
+built from `Locs.none`, `Locs.at`, `Locs.object` and their unions. On an
+admissible table the free set has no finite description, so such comparisons are
+always false, while an arbitrary table can satisfy them vacuously. The front end
+rejects them up front (`heapWellFormed`, reserve comparisons), as Dafny cannot
+express them at all. Observing single locations with `Locs.mem` and bounding
+writes with `Heap.onlyModifies` remain the supported idioms.
+[Runnable examples](../../StrataTest/Transform/CounterFixtures/AllocationReserve.core.st)
 
 ## The files of a pass
 

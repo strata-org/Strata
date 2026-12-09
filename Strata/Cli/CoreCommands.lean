@@ -37,19 +37,41 @@ open Core (VerifyOptions VerboseMode VerificationMode CheckLevel)
 
 namespace Strata.Cli
 
-/-- Read and parse a Strata program file via the DDM API. Returns the parsed
+/-- Parse already-read Strata program text via the DDM API. Returns the parsed
     program and the input context (for source location resolution). Throws an
     `IO.userError` with formatted diagnostics on parse failure, and a separate
-    error if the file defines a dialect rather than a program. -/
-private def readStrataProgram (fm : StrataDDM.DialectFileMap) (file : String)
+    error if the text defines a dialect rather than a program. -/
+private def parseStrataProgram (fm : StrataDDM.DialectFileMap) (file text : String)
     : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
-  let text ← StrataDDM.Util.readInputSource file
   let displayPath := StrataDDM.Util.displayName file
   let inputCtx := Lean.Parser.mkInputContext text displayPath
   match ← StrataDDM.readStrataText fm displayPath text.toUTF8 with
   | .program pgm => pure (pgm, inputCtx)
   | .dialect _ =>
     throw (IO.userError s!"Expected a program file, got a dialect: {file}")
+
+/-- Read and parse a Strata program file via the DDM API: `parseStrataProgram`
+    on the file's contents. -/
+def readStrataProgram (fm : StrataDDM.DialectFileMap) (file : String)
+    : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
+  parseStrataProgram fm file (← StrataDDM.Util.readInputSource file)
+
+/-- `readStrataProgram`, hinting at heap spellings on parse failure. The heap
+    spellings are grammar tokens in every mode. With `heapApi` off, a parse error
+    naming one gets a hint; the text may well declare the name — the parse fails
+    on the token itself — so the hint suggests quoting it. When the hint does not
+    fire, the original exception passes through untouched. Only the parse is
+    wrapped: a failure to read the file is never hinted. -/
+private def readStrataProgramHinted (fm : StrataDDM.DialectFileMap) (file : String)
+    (heapApi : Bool) : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
+  let text ← StrataDDM.Util.readInputSource file
+  try parseStrataProgram fm file text
+  catch e =>
+    if heapApi then throw e else
+    let base := Strata.Message.fromString (toString e)
+    let hinted := Core.Heap.Hosting.withHostedHint { decls := [] } base (parsing := true)
+    if toString hinted.message == toString base.message then throw e
+    else throw (IO.userError (toString hinted.message))
 
 /-! Canonical phase names (`AbstractedPhase.name`) for the passes supported
     by the `transform` command. The CLI's help text and pass dispatch use
@@ -129,13 +151,23 @@ structure PipelineResolver where
   /-- What this binary calls the flags that select and explain phases. -/
   flagNames : Core.PhaseFlagNames :=
     { select := "--phases", displayContracts := "--display-phase-contracts" }
+  /-- Catalog to display when the hosted heap API is enabled: the stock catalog with the
+      flag on, pinned at the default options — it feeds the `--display-phases` catalog
+      only, while `resolve` accepts names against the run's actual options, so in a
+      non-default `--vcgen` mode the display can differ from what `--phases` accepts.
+      A resolver that replaces `nameable` with a vocabulary of its own should replace
+      this catalog too, or its help text under `--heap-api` and what it takes would
+      drift apart. -/
+  nameableWithHeap : List Core.PipelinePhase :=
+    Strata.Core.nameablePhases { Core.VerifyOptions.default with heapApi := true }
 
 /-- The text `--display-phases` prints under `options`: the default order of `options`, then the
     phases the resolver accepts a name for that are not in it, by name, so the text cannot
     advertise less than `--phases` takes. -/
 def displayPhasesFor (resolver : PipelineResolver) (options : Core.VerifyOptions) : String :=
   let dflt := Strata.Core.corePipelinePhases options
-  let extras := resolver.nameable.filter fun p =>
+  let available := if options.heapApi then resolver.nameableWithHeap else resolver.nameable
+  let extras := available.filter fun p =>
     !dflt.any fun d => Strata.Core.phaseName d == Strata.Core.phaseName p
   Strata.Core.displayPhasesText resolver.flagNames dflt (extras := extras)
 
@@ -206,6 +238,8 @@ def transformCommand (dialects : LoadedDialects) : Command where
   args := [ "file" ]
   flags := [
     includeFlag,
+    { name := "heap-api", help := "Enable the Core heap API (default: off), as in `verify`.",
+      takesArg := .arg "on|off" },
     { name := "pass",
       help := s!"Transform pass to apply (repeatable, applied left to right). \
                Valid passes: {validPasses}. \
@@ -226,9 +260,10 @@ def transformCommand (dialects : LoadedDialects) : Command where
     if passConfigs.isEmpty then
       exitFailure s!"No --pass specified. Valid passes: {validPasses}."
     let fm ← pflags.buildDialectFileMap dialects
+    let heapApi ← parseHeapApiFlag pflags false
     -- Read and parse the Core program
-    let (pgm, _) ← readStrataProgram fm file
-    match Strata.strataProgramToCore pgm with
+    let (pgm, ictx) ← readStrataProgramHinted fm file heapApi
+    match Strata.strataProgramToCore pgm ictx (heapApi := heapApi) with
     | .error msg =>
       exitFailure msg
     | .ok initProgram =>
@@ -313,7 +348,7 @@ def phasesReport (resolver : PipelineResolver) (pflags : ParsedFlags)
 def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
     String × Option UInt8 :=
   if vcResults.all Core.VCResult.passes then
-    (if checkOnly then "Skipping verification." else s!"All {vcResults.size} goals passed.",
+    (if checkOnly then "Skipping verification." else Core.passedSummaryLine vcResults,
       none)
   else
     let provedGoalCount := (vcResults.filter Core.VCResult.passes).size
@@ -351,6 +386,17 @@ def verifyCommand (dialects : LoadedDialects)
   name := "verify"
   args := [ "file" ]
   flags := includeFlag :: verifyOptionsFlags ++ extraFlags ++ resolver.extraFlags ++ [
+    { name := "heap-api", help := "Enable the Core heap API (default: off). \
+        Reserves the heap vocabulary (Heap, Ref, Field, Locs, Heap.read, ...) for \
+        the API and installs its concrete definitions, under every --vcgen mode. \
+        The heap's generated tables are Core Maps: --use-array-theory gives them \
+        (and the program's own Maps) the extensional array encoding, which decisive \
+        heap counterexamples and the per-field frames need; without it those \
+        verdicts degrade to unknown. \
+        The per-field layout (--phases ...,perFieldModel,...) is experimental: its \
+        lowering is unproved, and a counterexample on an obligation it touches is \
+        never confirmed, so such failures are reported unknown.",
+      takesArg := .arg "on|off" },
     { name := "phases", help := "Run these phases, in this order (comma-separated). \
         symExec:MODE sets the merge mode of symbolic execution, as --vcgen symexec:MODE does; \
         commonSubexprElim:minTreeSize=N runs that phase only on a program with an expression \
@@ -430,7 +476,8 @@ def verifyCommand (dialects : LoadedDialects)
     let fm ← pflags.buildDialectFileMap dialects
     let mode := if opts.profile then Strata.Pipeline.OutputMode.profile else .quiet
     let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := mode)
-    let (pgm, inputCtx) ← pctx.withPhase "parse" do readStrataProgram fm file
+    let (pgm, inputCtx) ← pctx.withPhase "parse" do
+      readStrataProgramHinted fm file opts.heapApi
     println! s!"Successfully parsed."
       if opts.parseOnly then return
       if opts.typeCheckOnly then
@@ -643,6 +690,24 @@ private def reportedRunWorkers (discharge : Core.MkDischargeFn) (callOptions : V
 -- registry of pipelines has.
 private def flagTestResolver : PipelineResolver where
   extraFlags := [{ name := "pipeline", help := "", takesArg := .arg "name" }]
+
+-- A public ordinary catalog gives callers the same phases that stock Core resolves.
+example : ({} : PipelineResolver).nameable = Strata.Core.nameablePhases := rfl
+#guard !(displayPhasesFor {} VerifyOptions.default).contains
+  (Strata.Core.phaseName Strata.Core.passPerFieldModel)
+#guard (displayPhasesFor {}
+    { VerifyOptions.default with heapApi := true }).contains
+  (Strata.Core.phaseName Strata.Core.passPerFieldModel)
+
+-- A custom resolver may use a stock heap phase's name for a phase of its own. Its list
+-- replaces the stock nameable phases; under `--heap-api` the display falls back to the
+-- stock heap catalog unless the resolver also replaces `nameableWithHeap`.
+private def sameNameResolver : PipelineResolver where
+  nameable := [Core.modelPreservingPipelinePhase "perFieldModel" fun p => pure (false, p)]
+
+#guard (displayPhasesFor sameNameResolver VerifyOptions.default).contains "perFieldModel"
+#guard (displayPhasesFor sameNameResolver
+    { VerifyOptions.default with heapApi := true }).contains "perFieldModel"
 
 -- Checks the resolver's flag reaches `verify` through both builders.
 private def verifyCommandFrom (map : Std.HashMap String Command) : Option Command := map["verify"]?

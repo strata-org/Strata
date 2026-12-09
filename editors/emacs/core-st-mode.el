@@ -14,7 +14,7 @@
 (defvar core-st-types
   '(    "bool" "int" "string" "smtString" "cpString" "u16String" "u8String"
     "u32String" "regex" "real" "bv" "W1" "W8" "W16" "W32" "W64" "W128"
-    "Map" "Sequence" "Set"))
+    "Map" "Sequence" "Set" "Heap" "Tag" "Ref" "Field" "FieldId" "Locs"))
 
 (defvar core-st-constants
   '(    "true" "false" "null"))
@@ -25,7 +25,11 @@
 (defvar core-st-builtins
   '(    "Map.split" "Map.sepConj" "Map.sepImp" "Sequence.empty"
     "Sequence.length" "Sequence.append" "Sequence.build"
-    "Sequence.contains" "Set.empty" "Set.contains" "str.len"
+    "Sequence.contains" "Set.empty" "Set.contains" "Ref.null" "Field.id"
+    "Heap.read" "Heap.write" "Ref.tag" "Heap.allocated" "Heap.grows"
+    "Heap.onlyModifies" "Heap.allocatesExactly" "Locs.mem" "Locs.none"
+    "Locs.at" "Locs.objs" "Locs.object" "Locs.unallocated"
+    "Locs.unallocatedAt" "Locs.union" "Locs.subset" "str.len"
     "str.concat" "str.substr" "str.to.re" "str.in.re" "str.prefixof"
     "str.suffixof" "str.contains" "str.indexof" "str.replace" "str.at"
     "str.lt" "str.le" "str.to_code" "str.from_code" "str.from_int"

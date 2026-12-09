@@ -58,12 +58,13 @@ the sort `Composite` has no step in `$heap$obj := o`; a field of a type that era
 (`fieldsNoComposite`).
 
 The pass declares the heap API in the program, with the names and types of the heap API
-block of Core: the opaque types `Heap`, `Field T`, `FieldId` and `Locs`; the functions without
+of Core (`HeapSignatures`): the opaque types `Heap`, `Field T`, `FieldId` and `Locs`; the
+functions without
 bodies `Field.id`, `Heap.read`, `Heap.write`, `Heap.allocated`, `Heap.closed`, `Heap.grows`,
 `Heap.onlyModifies`, `Locs.mem`, `Locs.none`, `Locs.at` and `Locs.object`; a constant `C.f`
 of type `Field T` per field, with, for a field of a reference type, the axiom of `Heap.closed`
 at it; the axiom `Heap.nullNotAllocated`; and
-`Heap.new(inout h : Heap, t : Tag, out r : Ref)` with the block's six postconditions and an
+`Heap.new(inout h : Heap, t : Tag, out r : Ref)` with its six postconditions and an
 empty `modifies` clause, so that `LowerGlobals` passes it no global. It refuses a program that
 declares one of these names, that uses a name starting with `$heap` or the name `old $heap` (in a
 declaration, a procedure's parameters, body, handlers' binders, preconditions or
@@ -286,7 +287,7 @@ def arrayFuncs (Γ : UnorderedProgram) : List (LFunc Core.CoreLParams) :=
      opaqueFunc "Array.length" [] [] (fieldTy .int)]
 
 /-- The postconditions of the heap API's `Heap.new`, over `h` and `old h` and the result `r`,
-free as in the heap API block: callers assume them, and nothing checks them. -/
+free, like the documented heap laws of Core: callers assume them, and nothing checks them. -/
 def heapNewEnsures : List Postcondition :=
   let h := mkFvar "h"
   let h0 := mkFvar (Core.CoreIdent.mkOld "h").name

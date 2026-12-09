@@ -112,10 +112,10 @@ theorem cfgAnalysesCorrect_of_noCFGBodies {p : Core.Program} (h : noCFGBodies p 
     when it has no control-flow graph bodies (`noCFGBodies`). -/
 theorem programWellTyped_of_typeCheck (opts : Core.VerifyOptions) (p : Core.Program)
     (hcfg : noCFGBodies p = Bool.true)
-    (h : (Core.typeCheck opts p).toBool = Bool.true) :
+    (h : (_root_.Core.typeCheck opts p).toBool = Bool.true) :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
       (Lambda.TEnv.default (IDMeta := Unit)).context.types
-      (match Core.typeCheck opts p with
+      (match _root_.Core.typeCheck opts p with
         | .ok q => q
         | .error _ => default) := by
   split

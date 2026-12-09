@@ -96,6 +96,15 @@ type W128;
 type Map (dom : Type, range : Type);
 type Sequence (elem : Type);
 type Set (elem : Type);
+// The heap API's types (--heap-api). The vocabulary has no meaning of its own:
+// `Heap.Concrete.elaborate` installs the concrete definitions for the program's
+// declared fields.
+type Heap;
+type Tag;
+type Ref;
+type Field (t : Type);
+type FieldId;
+type Locs;
 
 // ---- Type variables and binders ----
 category TypeVar;
@@ -253,6 +262,33 @@ op set_intersect : SetBinOp => "Set.intersect";
 op set_difference : SetBinOp => "Set.difference";
 fn setBinOp (A : Type, f : SetBinOp, s : Set A, t : Set A) : Set A =>
   f "(" s ", " t ")";
+
+// ---- The heap API ----
+// Parsed natively like Map and Set; the types are declared in the Types section.
+// The allocator `Heap.new` is a procedure, resolved like any `call` target.
+fn heap_null : Ref => "Ref.null";
+fn field_id (T : Type, f : Field T) : FieldId => "Field.id" "(" f ")";
+fn heap_read (T : Type, h : Heap, o : Ref, f : Field T) : T =>
+  "Heap.read" "(" h ", " o ", " f ")";
+fn heap_write (T : Type, h : Heap, o : Ref, f : Field T, v : T) : Heap =>
+  "Heap.write" "(" h ", " o ", " f ", " v ")";
+fn ref_tag (o : Ref) : Tag => "Ref.tag" "(" o ")";
+fn heap_allocated (h : Heap, o : Ref) : bool => "Heap.allocated" "(" h ", " o ")";
+fn heap_grows (h0 : Heap, h1 : Heap) : bool => "Heap.grows" "(" h0 ", " h1 ")";
+fn heap_onlyModifies (h0 : Heap, h1 : Heap, L : Locs) : bool =>
+  "Heap.onlyModifies" "(" h0 ", " h1 ", " L ")";
+fn heap_allocatesExactly (h0 : Heap, h1 : Heap, r : Ref) : bool =>
+  "Heap.allocatesExactly" "(" h0 ", " h1 ", " r ")";
+fn locs_mem (L : Locs, o : Ref, k : FieldId) : bool => "Locs.mem" "(" L ", " o ", " k ")";
+fn locs_none : Locs => "Locs.none" "(" ")";
+fn locs_at (p : Ref, k : FieldId) : Locs => "Locs.at" "(" p ", " k ")";
+fn locs_objs (s : Map Ref bool, k : FieldId) : Locs => "Locs.objs" "(" s ", " k ")";
+fn locs_object (p : Ref) : Locs => "Locs.object" "(" p ")";
+fn locs_unallocated (h : Heap) : Locs => "Locs.unallocated" "(" h ")";
+fn locs_unallocatedAt (h : Heap, k : FieldId) : Locs =>
+  "Locs.unallocatedAt" "(" h ", " k ")";
+fn locs_union (A : Locs, B : Locs) : Locs => "Locs.union" "(" A ", " B ")";
+fn locs_subset (A : Locs, B : Locs) : bool => "Locs.subset" "(" A ", " B ")";
 
 // ---- Strings ----
 // FIXME: Define polymorphic length and concat functions?

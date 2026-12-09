@@ -513,6 +513,15 @@ def parseVCGenFlag (value : Option String) (base : Core.VCGenMode) :
     | none => .error s!"Invalid vcgen: '{v}'. Must be 'symbolic', 'wp', 'usp', 'uwp', \
       'symexec[:per-path|merged|merge-above:N]', 'lean-comp' or 'lean-step'."
 
+/-- The value of `--heap-api` (`on`/`off`), `base` when the flag is absent: the one
+    parser for every command that takes the flag. -/
+def parseHeapApiFlag (pflags : ParsedFlags) (base : Bool) : IO Bool :=
+  match pflags.getString "heap-api" with
+  | none => pure base
+  | some "on" => pure true
+  | some "off" => pure false
+  | some mode => exitUserError s!"Invalid heap API mode '{mode}'. Expected 'on' or 'off'."
+
 /-- The value of `--cvc5-retry-timeout`: `base` when the flag is absent, else its value in
     seconds, or an error message when that value is not a natural number. -/
 def parseCvc5RetryTimeout (value : Option String) (base : Nat) : Except String Nat :=
@@ -548,6 +557,7 @@ def parseFreshRetryTimeout (value : Option String) (noFreshRetry : Bool) (base :
 def parseVerifyOptions (pflags : ParsedFlags)
     (base : VerifyOptions := VerifyOptions.default)
     (inputFile : Option String := none) : IO VerifyOptions := do
+  let heapApi ← parseHeapApiFlag pflags base.heapApi
   let checkMode ← parseCheckMode pflags base.checkMode
   let checkLevel ← parseCheckLevel pflags base.checkLevel
   let solverTimeout ← match pflags.getString "solver-timeout" with
@@ -707,6 +717,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
         exitFailure "--lean-scope requires --lean-directory to specify where Lean files are stored."
       pure none
   let options := { base with
+    heapApi,
     leanExport,
     verbose := if pflags.getBool "verbose" then .normal
               else if pflags.getBool "quiet" then .quiet

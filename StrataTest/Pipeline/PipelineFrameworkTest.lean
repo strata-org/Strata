@@ -475,6 +475,7 @@ symExec: all
 commonSubexprElim: all
 hoistNondetChoices: all
 cfgLoopElim: all
+perFieldModel: none
 passiveVC: all
 lambdaLiftIfNeeded: all
 recursiveAxioms: typeAnnotated, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, opsCoreOrMonotyped, triggerOpsInTriggers
@@ -483,7 +484,8 @@ filterProcedures: all
 -/
 #guard_msgs in
 #eval do
-  let named : List PipelinePhase := (Strata.Core.nameablePhases .quiet) ++
+  let named : List PipelinePhase :=
+    (Strata.Core.nameablePhases { Core.VerifyOptions.quiet with heapApi := true }) ++
     [_root_.Core.recursiveAxiomsPhase, irrelevantAxiomsPipelinePhase [],
      filterProceduresPipelinePhase []]
   let names := named.map fun (p : PipelinePhase) => p.phase.name
@@ -531,6 +533,43 @@ private def testEstablisher : PipelinePhase where
     subst hf'
     exact (ProgramFact.holds_iff_check (c := Program.allStructured) rfl _).mpr (by decide)
   preserves_ok := by intro f hf; cases hf
+
+-- Record both occurrences of the no-op, including the one after a phase that
+-- reports a change. Model validation uses these zero-based positions.
+#eval show IO Unit from do
+  let phases := [testEstablisher, testNoop, testEstablisher, testNoop]
+  let (_, ordinary, _, _) ← (runTransformsRecording false { decls := [] } phases).toIO
+    (fun e => IO.userError e.message)
+  unless ordinary.unchangedSteps.isEmpty do
+    throw (IO.userError "ordinary verification recorded heap validation positions")
+  let (_, state, _, _) ←
+    (runTransformsRecording false { decls := [] } phases (recordUnchanged := true)).toIO
+    (fun e => IO.userError e.message)
+  unless state.unchangedSteps == [1, 3] do
+    throw (IO.userError s!"unexpected unchanged phase positions: {state.unchangedSteps}")
+  let (_, reused, _, _) ← (runTransformsRecording false { decls := [] } [testEstablisher] state
+    (recordUnchanged := true)).toIO
+    (fun e => IO.userError e.message)
+  unless reused.unchangedSteps.isEmpty do
+    throw (IO.userError s!"phase positions survived from a prior run: {reused.unchangedSteps}")
+
+-- A phase can change a concrete evaluator while returning the same declarations and program.
+#eval show IO Unit from do
+  let initial := { Transform.CoreTransformState.emp with factory := Core.Factory }
+  unless initial.factory.toArray.any (fun f => f.concreteEval.isSome) do
+    throw (IO.userError "expected a concrete evaluator in the initial factory")
+  let clearEvaluators : PipelinePhase := {
+    phase := { name := "clearEvaluators" },
+    transform := fun p => do
+      let factory ← Transform.getFactory
+      Transform.setFactory (factory.map (fun f => { f with concreteEval := none }) (fun _ => rfl))
+      return (false, p) }
+  let (_, state, _, _) ← (runTransformsRecording false { decls := [] }
+    [testNoop, clearEvaluators, testNoop] initial (recordUnchanged := true)).toIO
+    (fun e => IO.userError e.message)
+  unless state.unchangedSteps == [0, 2] do
+    throw (IO.userError
+      s!"unexpected unchanged phase positions around evaluator change: {state.unchangedSteps}")
 
 /-- A phase that carries `noCFGBodies` through, so a fact established
     upstream is still available to a requirer downstream of it. -/

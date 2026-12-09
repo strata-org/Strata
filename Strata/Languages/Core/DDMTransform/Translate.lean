@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Env
 public import Strata.Languages.Core.SeparationSpec
 public import Strata.Languages.Core.DDMTransform.Bindings
+import Strata.Languages.Core.HeapSignatures
 public import Strata.Languages.Core.DDMTransform.FracLit
 open StrataDDM
 
@@ -40,14 +41,16 @@ structure TransState where
   /-- The names of the program-level types: those the program's commands declare, and the
       hoisted ones so far. -/
   declaredTypeNames : List String := []
+  heapApi : Bool := false
 
 @[expose]
 def TransM := StateM TransState
   deriving Monad
 
 @[expose]
-def TransM.run (ictx : InputContext) (m : TransM α) (gctx : GlobalContext := {}) : (α × Array String) :=
-  let (v, s) := StateT.run m { inputCtx := ictx, errors := #[], globalContext := gctx }
+def TransM.run (ictx : InputContext) (m : TransM α) (gctx : GlobalContext := {})
+    (heapApi : Bool := false) : (α × Array String) :=
+  let (v, s) := StateT.run m { inputCtx := ictx, errors := #[], globalContext := gctx, heapApi }
   (v, s.errors)
 
 def TransM.error [Inhabited α] (msg : String) : TransM α := do
@@ -1425,6 +1428,14 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
          (.some (Core.setTy ety))
      return locApp (loc m) fn []
   -- Unary function applications
+  -- Unary heap operators precede the generic unary alternative below.
+  | .fn m q`Core.ref_tag, [oa] =>
+     return locApp (loc m) Core.Heap.refTagFunc.opExpr [← translateExpr p bindings oa]
+  | .fn m q`Core.locs_object, [pa] =>
+     return locApp (loc m) Core.Heap.locsObjectFunc.opExpr [← translateExpr p bindings pa]
+  | .fn m q`Core.locs_unallocated, [ha] =>
+     return locApp (loc m) Core.Heap.locsUnallocatedFunc.opExpr
+       [← translateExpr p bindings ha]
   | .fn m fni, [xa] =>
     match fni with
     | q`Core.not
@@ -1560,7 +1571,10 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
      let x ← translateExpr p bindings xa
      match x with
      | .fvar m' ident ty => return .fvar m' (Core.CoreIdent.mkOld ident.name) ty
-     | _ => TransM.error s!"old: expected an identifier, got {x}"
+     | _ =>
+       let hint := if (← StateT.get).heapApi then
+         " (write `Heap.read(old h, o, f)` rather than `old(Heap.read(h, o, f))`)" else ""
+       TransM.recordError s!"old: expected an identifier, got {format x}{hint}" x
   -- Type ascription: `(e : T)` is the identity on `e` at type `T`.
   | .fn m q`Core.ascribe, [tpa, ea] =>
      let ty ← translateLMonoTy bindings tpa
@@ -1581,6 +1595,57 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
      let i ← translateExpr p bindings ia
      let x ← translateExpr p bindings xa
      return locApp (loc m) fn [mv, i, x]
+  -- The heap API. Like the map operators, the implicit payload type parameter is
+  -- left for Core's `resolve` to fill from the arguments. The operator heads come
+  -- from the API's signatures (`HeapSignatures.lean`), which the source
+  -- elaboration later defines for the program's declared fields.
+  | .fn m q`Core.heap_null, [] =>
+     return Core.Heap.nullFunc.opExpr.replaceMetadata1 (loc m)
+  | .fn m q`Core.locs_none, [] =>
+     return Core.Heap.locsNoneFunc.opExpr.replaceMetadata1 (loc m)
+  | .fn m q`Core.field_id, [_tp, fa] =>
+     return locApp (loc m) Core.Heap.fieldIdFunc.opExpr [← translateExpr p bindings fa]
+  | .fn m q`Core.heap_read, [_tp, ha, oa, fa] =>
+     return locApp (loc m) Core.Heap.readFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings oa,
+        ← translateExpr p bindings fa]
+  | .fn m q`Core.heap_write, [_tp, ha, oa, fa, va] =>
+     return locApp (loc m) Core.Heap.writeFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings oa,
+        ← translateExpr p bindings fa, ← translateExpr p bindings va]
+  | .fn m q`Core.heap_allocated, [ha, oa] =>
+     return locApp (loc m) Core.Heap.allocatedFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings oa]
+  | .fn m q`Core.heap_grows, [h0a, h1a] =>
+     return locApp (loc m) Core.Heap.growsFunc.opExpr
+       [← translateExpr p bindings h0a, ← translateExpr p bindings h1a]
+  | .fn m q`Core.heap_onlyModifies, [h0a, h1a, la] =>
+     return locApp (loc m) Core.Heap.onlyModifiesFunc.opExpr
+       [← translateExpr p bindings h0a, ← translateExpr p bindings h1a,
+        ← translateExpr p bindings la]
+  | .fn m q`Core.heap_allocatesExactly, [h0a, h1a, ra] =>
+     return locApp (loc m) Core.Heap.allocatesExactlyFunc.opExpr
+       [← translateExpr p bindings h0a, ← translateExpr p bindings h1a,
+        ← translateExpr p bindings ra]
+  | .fn m q`Core.locs_mem, [la, oa, ka] =>
+     return locApp (loc m) Core.Heap.locsMemFunc.opExpr
+       [← translateExpr p bindings la, ← translateExpr p bindings oa,
+        ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_at, [pa, ka] =>
+     return locApp (loc m) Core.Heap.locsAtFunc.opExpr
+       [← translateExpr p bindings pa, ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_objs, [sa, ka] =>
+     return locApp (loc m) Core.Heap.locsObjsFunc.opExpr
+       [← translateExpr p bindings sa, ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_unallocatedAt, [ha, ka] =>
+     return locApp (loc m) Core.Heap.locsUnallocatedAtFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_union, [aa, ba] =>
+     return locApp (loc m) Core.Heap.locsUnionFunc.opExpr
+       [← translateExpr p bindings aa, ← translateExpr p bindings ba]
+  | .fn m q`Core.locs_subset, [aa, ba] =>
+     return locApp (loc m) Core.Heap.locsSubsetFunc.opExpr
+       [← translateExpr p bindings aa, ← translateExpr p bindings ba]
   | .fn m q`Core.map_const, [ktp, vtp, va] =>
      let kty ← translateLMonoTy bindings ktp
      let vty ← translateLMonoTy bindings vtp

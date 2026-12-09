@@ -21,6 +21,8 @@ import Strata.Transform.TerminationCheckPhase
 import Strata.Transform.UnrollBoundedQuantifiers
 import Strata.Transform.RecursiveFunctionAxiomsPhase
 import Strata.Transform.IrrelevantAxiomsPhase
+import Strata.Transform.HeapLowering.Hosted
+import Strata.Transform.HeapLowering.ConcretePerField
 import Strata.Transform.FunctionInlining
 import Strata.Transform.PrecondElim
 import Strata.Transform.SeqTotalize
@@ -87,17 +89,21 @@ def coreToStrataProgram (p : Core.Program) : StrataDDM.Program :=
 /--
 Translate a program in the generic AST for Strata into the dialect-specific AST
 for Core. This can fail with an error message if the input is not a
-well-structured instance of the Core dialect. The optional `ictx` is used to
-attach source-range metadata (file name) to the translated program.
+well-structured instance of the Core dialect. With `heapApi` the opt-in heap is
+also elaborated, so the error can then carry a heap admission diagnostic;
+`moreFns` extends the type-checking factory. The optional `ictx` attaches
+source-range metadata (file name) to the translated program and positions the
+diagnostics — with the default empty context, reported positions are
+meaningless, so callers with real source should pass theirs.
 -/
 def strataProgramToCore (p : StrataDDM.Program)
-    (ictx : Lean.Parser.InputContext := Inhabited.default)
-    : Except String Core.Program :=
-  let (program, errors) := Core.getProgram p ictx
-  if errors.isEmpty then
-    .ok program
-  else
-    .error s!"Core DDM translation errors:\n{String.intercalate "\n" errors.toList}"
+    (ictx : Lean.Parser.InputContext := Inhabited.default) (heapApi : Bool := false)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    Except String Core.Program :=
+  let (_, source) := Core.translateSource p ictx heapApi moreFns
+  source.mapError fun
+    | .inl errors => s!"Core DDM translation errors:\n{String.intercalate "\n" errors.toList}"
+    | .inr msg => toString (msg.format (some ictx.fileMap))
 
 /-! ### Default Core factory
 
@@ -112,33 +118,43 @@ def Core.defaultFactory : Lambda.Factory Core.CoreLParams := Core.Factory
 
 /-! ### Type checking and obligation building -/
 
+private def elaborateSource (options : Core.VerifyOptions) (program : Core.Program)
+    (moreFns : Lambda.Factory Core.CoreLParams) : Except Message Core.Program :=
+  if options.heapApi then Core.Heap.Concrete.elaborate program moreFns
+  else pure program
+
 /--
 Type-check a Core program. Returns the annotated program on success, or a
-`Message` describing the error on failure.
+`Message` describing the error on failure. Under `options.heapApi` the program is
+first elaborated (`elaborateSource`), so the result is the elaborated program, not
+an annotation of the input.
 -/
 def Core.typeCheck (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Except Message Core.Program :=
-  _root_.Core.typeCheck options program (moreFns := moreFns)
+    Except Message Core.Program := do
+  _root_.Core.typeCheck options (← elaborateSource options program moreFns) (moreFns := moreFns)
 
 /--
 Type-check a Core program, then run symbolic evaluation. Returns the list of
-post-evaluation environments and accumulated statistics.
+post-evaluation environments and accumulated statistics. Under `options.heapApi`
+the program is first elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndEval (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Except Message ((List Core.Env) × Statistics) :=
-  _root_.Core.typeCheckAndEval options program moreFns
+    Except Message ((List Core.Env) × Statistics) := do
+  _root_.Core.typeCheckAndEval options (← elaborateSource options program moreFns) moreFns
 
 /--
 Type-check a Core program, then build the proof-obligation program suitable for
-downstream phases (Common subexpression elimination, SMT encoding).
+downstream phases (Common subexpression elimination, SMT encoding). Under
+`options.heapApi` the program is first elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndBuildObligationProgram
     (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Except Message (Core.Program × Statistics) :=
-  _root_.Core.typeCheckAndBuildObligationProgram options program moreFns
+    Except Message (Core.Program × Statistics) := do
+  _root_.Core.typeCheckAndBuildObligationProgram options
+    (← elaborateSource options program moreFns) moreFns
 
 /-! ### Transformation of Core programs
 
@@ -422,6 +438,17 @@ def Core.passFunctionInlining : Core.PipelinePhase :=
 def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
   Core.withDirectCexLink _root_.Core.unrollBoundedQuantifiersPipelinePhase
 
+/-- Optional layout that splits the concrete source heap into separately threaded
+    typed field maps. Select it before `typeCheck` while the source definitions and
+    client calls still have their canonical form. -/
+def Core.passPerFieldModel : Core.PipelinePhase :=
+  Core.Heap.Concrete.perFieldModelPhase
+
+/-- The extra phases `--heap-api` makes nameable: just the optional per-field split.
+    The default heap layout needs no phase of its own — source elaboration and
+    ordinary Core type checking provide it. -/
+def Core.heapApiPhases : List Core.PipelinePhase := [Core.passPerFieldModel]
+
 /-- Every phase a caller may name: the default order, plus the phases outside it that a caller
     may still ask for. A vocabulary rather than an order, so where a phase sits here says
     nothing about where it runs — procedure inlining is last in this list and belongs early in
@@ -438,7 +465,8 @@ def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
     run, the VC generation phases outside the mode's order, the passive one (`--vcgen usp/uwp`)
     included, and the components of `passWPLoop` other than beta reduction (`passGuardFwd`,
     `passDefInline`, `passDeadDefElim`, `passGuardProp`, `passCtorFold`), which are in no
-    default order. The Lean modes run no VC generation phase; they name the same phases. -/
+    default order. The Lean modes run no VC generation phase; they name the same phases.
+    `heapApi` makes the optional `perFieldModel` pass available by name. -/
 def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     List Core.PipelinePhase :=
   let defaults := Core.corePipelinePhases options
@@ -452,6 +480,7 @@ def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.defa
       Core.passHoistNondetChoices, Core.passCFGLoopElim,
       -- In the default orders of symbolic evaluation and WP, but not of `usp`/`uwp`.
       Core.passNondetElim] ++
+    (if options.heapApi then Core.heapApiPhases else []) ++
     -- The passive VC phase, from the order of `--vcgen usp` (`uwp` when that is the mode),
     -- which knows the validation prefixes of the phases before it.
     ((Core.passiveVCGenPhases
@@ -867,7 +896,9 @@ def Core.verifyProgram
       | some pctx => pctx.withPhase "leanVerification" run
       | none => run
   let runVerification (tempDir : System.FilePath) : IO Core.VCResults :=
-    EIO.toIO (fun dm => IO.Error.userError (toString (dm.format fileMap)))
+    EIO.toIO (fun dm =>
+        let dm := if options.heapApi then dm else Core.Heap.Hosting.withHostedHint program dm
+        IO.Error.userError (toString (dm.format fileMap)))
       (_root_.Core.verify program tempDir options moreFns externalPhases
         (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
         (solver := solver) (mkDischarge := mkDischarge) (mkSession := mkSession)
@@ -898,8 +929,9 @@ def Core.verify
   -- Run the translation within a pure phase so that we can capture the timing
   -- properly, and unwrap the error outside of it.
   let translated ← show BaseIO _ from match pipelineCtx with
-    | some pctx => pctx.withPhasePure "ddmToCore" fun _ => strataProgramToCore env ictx
-    | none => pure (strataProgramToCore env ictx)
+    | some pctx => pctx.withPhasePure "ddmToCore" fun _ =>
+        strataProgramToCore env ictx options.heapApi moreFns
+    | none => pure (strataProgramToCore env ictx options.heapApi moreFns)
   let program ← match translated with
     | .ok p => pure p
     | .error msg => throw (IO.userError msg)

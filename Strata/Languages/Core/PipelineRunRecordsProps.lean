@@ -135,7 +135,8 @@ theorem runTransformsWithBackLinks_records_phases (p : Program) (phases : List P
     have hmem' := List.fst_mem_of_mem_zipIdx hmem
     split at hstep <;> obtain ⟨⟨_ | ⟨_, _⟩, _⟩, _, hres, hstep⟩ := eio_bind_ok_inv hstep <;>
       injection hres with hres <;>
-      (try obtain ⟨_, _, hstep0, hstep⟩ := eio_bind_ok_inv hstep) <;> cases hstep
+      (try obtain ⟨_, _, hstep0, hstep⟩ := eio_bind_ok_inv hstep) <;>
+      (try obtain ⟨_, _, -, hstep⟩ := eio_bind_ok_inv hstep) <;> cases hstep
     all_goals first
       | exact ⟨_, rfl, _, by
           rw [List.map_append]; exact hrec.snoc hmem' (PipelinePhase.produces_of_run hres),
@@ -163,12 +164,12 @@ theorem runTransformsWithBackLinks_records (p : Program) (phases : List Pipeline
     (`PhaseRecord.cfgCarriers`) are `links.map (·.2)`. -/
 theorem runTransformsRecording_records_cfg (p : Program) (phases : List PipelinePhase)
     (s0 : Transform.CoreTransformState) (ctx : Option Strata.Pipeline.PipelineContext)
-    (pfx : Option String) (k : Nat) (lr : Option LemmaRecord) (ri : Bool)
+    (pfx : Option String) (k : Nat) (lr : Option LemmaRecord) (ri ru : Bool)
     (w w' : Void IO.RealWorld)
     (pk : Program) (st : Transform.CoreTransformState)
     (links : List (RuntimeBackLink × CFGCarriers)) (ins : List (Nat × Program))
     (dr : List (Imperative.AssertId Expression)) (lr' : Option LemmaRecord)
-    (h : runTransformsRecording true p phases s0 ctx pfx k lr ri w =
+    (h : runTransformsRecording true p phases s0 ctx pfx k lr ri ru w =
       .ok (pk, st, links, ins, dr, lr') w') :
     ∃ records, RunRecords p phases pk (links.map (·.1)) records ∧
       links.map (·.2) = records.map PhaseRecord.cfgCarriers ∧ records.map (·.phase) = phases := by
@@ -192,7 +193,8 @@ theorem runTransformsRecording_records_cfg (p : Program) (phases : List Pipeline
     have hmem' := List.fst_mem_of_mem_zipIdx hmem
     split at hstep <;> obtain ⟨⟨_ | ⟨_, _⟩, _⟩, _, hres, hstep⟩ := eio_bind_ok_inv hstep <;>
       injection hres with hres <;>
-      (try obtain ⟨_, _, hstep0, hstep⟩ := eio_bind_ok_inv hstep) <;> cases hstep
+      (try obtain ⟨_, _, hstep0, hstep⟩ := eio_bind_ok_inv hstep) <;>
+      (try obtain ⟨_, _, -, hstep⟩ := eio_bind_ok_inv hstep) <;> cases hstep
     all_goals first
       | exact ⟨_, rfl, _, by
           rw [List.map_append]; exact hrec.snoc hmem' (PipelinePhase.produces_of_run hres),

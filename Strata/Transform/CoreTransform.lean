@@ -216,6 +216,11 @@ structure CoreTransformState where
   -- `withClaimedPrefixes` collects the program's prefixes instead of reading the record. A state
   -- built without it does not trust the record either.
   identPrefixesTrusted : Bool := false
+  -- Positions whose phase reported no change and kept the program and factory.
+  -- Only validators scoped to the phase's own changes can skip these occurrences.
+  unchangedSteps : List Nat := []
+  /-- The optional per-field layout split a heap-using program during this run. -/
+  heapLayoutApplied : Bool := false
 
 @[simp]
 def CoreTransformState.emp : CoreTransformState :=
