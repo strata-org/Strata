@@ -2199,7 +2199,7 @@ theorem formalsEnv_resolveWithType_annotAgree
     (((formalsEnv_aliases EnvStart σ sig).trans (congrArg TContext.aliases h_ctx)) ▸ h_sigsFixed)
     hsc hEq
 
-/-! ## Substitution ranges, binder annotations, and assembling function typing -/
+/-! ## Substitution ranges, known annotations, and assembling function typing -/
 
 /-- After a successful run the substitution range is registered once the rigid constants
     are, when the starting range, function arrows, Booleans and literal types are registered. -/
@@ -2255,26 +2255,26 @@ private theorem Function.checkedRun_RangeKnown
     (knownInstance_skolemizeTy C hfresh outR run.outKnown) hinsK
     (Subst.RangeKnown_mono _ _ _ hext h_range)
 
-/-- Every binder annotation of a stored position is a registered type of the context, when the
-    substitution's range is registered once the rigid constants are. -/
-private theorem binderAnnotsKnown_of_StoredPositionAt
+/-- Every binder and operator annotation of a stored position is a registered type of the
+    context, when the substitution's range is registered once the rigid constants are. -/
+private theorem annotsKnown_of_StoredPositionAt
     (C : Expression.TyContext) (EnvBase : Expression.TyEnv) (σ : RigidNames) (S : Subst)
     (sig : @LMonoTySignature Unit) (mty : LMonoTy) (stored : Expression.Expr)
     (h : StoredPositionAt C EnvBase σ S sig mty stored)
     (h_fac : FactorySigWF C.functions)
     (h_range : Subst.RangeKnown S (addSkolemTypes C σ).knownTypes) :
-    BinderAnnotsKnown C stored := by
+    AnnotsKnown C stored := by
   obtain ⟨EnvStart, -, -, hwfFormal, e0, et, EnvR, hres, habs, hst, -⟩ := h
   have hfac' := FactorySigWF.addSkolemTypes C σ h_fac
   subst hst
-  exact binderAnnotations_known_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
+  exact annotsKnown_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
     (knownTypes_contains_of_getElem?_addSkolemTypes (fun _ => rfl)) _
-    (resolveWithType_binderAnnotations_known_absorbing _ _ _ _ _ _ hres hwfFormal hfac' S habs
-      h_range)
+    (resolveWithType_annotsKnown_absorbing _ _ _ _ _ _ hres hwfFormal hfac' S habs h_range)
 
-/-- Every binder annotation in a checked function's elaborated expressions is a registered type,
-    when function arrows, Booleans, literal types and the incoming substitution's range are. -/
-private theorem Function.Checked.binderAnnotsKnown
+/-- Every binder and operator annotation in a checked function's elaborated expressions is a
+    registered type, when function arrows, Booleans, literal types and the incoming substitution's
+    range are. -/
+private theorem Function.Checked.annotsKnown
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (func func' : Function)
     (h : Function.Checked sc tn C Env Env' func func')
     (htn : ∀ n ∈ func.tyNames func.annotTys, n ∈ tn ())
@@ -2283,10 +2283,10 @@ private theorem Function.Checked.binderAnnotsKnown
     (h_lit : ∀ c : Lambda.LConst, c.isPrimitive = true →
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes) :
-    (∀ body, func'.body = some body → BinderAnnotsKnown C body)
-      ∧ (∀ m, func'.measure = some m → BinderAnnotsKnown C m)
-      ∧ (∀ p ∈ func'.preconditions, BinderAnnotsKnown C p.expr)
-      ∧ (∀ ax ∈ func'.axioms, BinderAnnotsKnown C ax) := by
+    (∀ body, func'.body = some body → AnnotsKnown C body)
+      ∧ (∀ m, func'.measure = some m → AnnotsKnown C m)
+      ∧ (∀ p ∈ func'.preconditions, AnnotsKnown C p.expr)
+      ∧ (∀ ax ∈ func'.axioms, AnnotsKnown C ax) := by
   obtain ⟨_, _, _, run⟩ := h.run
   have hRK := Function.checkedRun_RangeKnown C Env Env' func func' run h_env h_fac
     h_arrow h_lit h_substRange
@@ -2294,13 +2294,13 @@ private theorem Function.Checked.binderAnnotsKnown
     Function.checkedRun_storedPositionsAt run htn h_env h_fac
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro body hb
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ body (hbody body hb) h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ body (hbody body hb) h_fac hRK
   · intro m hm
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hmeasure m hm).2 h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hmeasure m hm).2 h_fac hRK
   · intro p hp
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hpre p hp) h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hpre p hp) h_fac hRK
   · intro ax hax'
-    exact binderAnnotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hax ax hax') h_fac hRK
+    exact annotsKnown_of_StoredPositionAt C Env _ _ _ _ _ (hax ax hax') h_fac hRK
 
 /-- A checked function's elaborated form is well typed in variable scopes `ts` once its body,
     measure, preconditions and axioms are well typed over its formals. -/
@@ -2499,7 +2499,7 @@ private theorem Function.Checked.sound_output
     (h_aliasNamesFresh : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions) :
     FuncWellTyped C Env.context.dealias.types func' := by
-  have hbind := Function.Checked.binderAnnotsKnown C Env Env' func func' h htn h_env h_fac
+  have hbind := Function.Checked.annotsKnown C Env Env' func func' h htn h_env h_fac
     h_arrow h_lit h_substRange
   obtain ⟨outR, insR, positions, run⟩ := h.run
   obtain ⟨-, hbodyAt, hmeasureAt, hpreAt, haxAt⟩ :=
@@ -2559,7 +2559,7 @@ private theorem Function.Checked.sound_output
   obtain ⟨hkey, hA⟩ := Function.Checked.measureTyped_output C Env Env' func func' h htn
     h_env h_fac h_resolved m hm
   exact measureObligation_of_measureTy (R := Eq)
-    (T := fun ty => LExpr.HasTypeA [] m ty ∧ BinderAnnotsKnown C m ∧
+    (T := fun ty => LExpr.HasTypeA [] m ty ∧ AnnotsKnown C m ∧
       ScopesAnnotAgree C (funcScopes Env.context.dealias.types func') m)
     (fun _ ty' hfind => ⟨ty', hfind, rfl⟩) hkey
     ⟨hA, hbind.2.1 m hm, hagree _ _ (hmeasureAt m hm).2⟩
@@ -2889,7 +2889,7 @@ theorem TypeSpec.ExprWellTyped.deskolemize (σ : RigidNames) (hpfx : RigidNamesP
   · change LExpr.HasTypeA [] (mapExprTys (deskolemizeTy σ) e)
       (deskolemizeTy σ mty)
     simpa only [List.map_nil, mapExprTys] using hD
-  · exact binderAnnotations_known_deskolemize
+  · exact annotsKnown_deskolemize
       (knownTypes_contains_of_getElem?_addSkolemTypes hamb.knownTypes_eq) e hB
 
 /-- Polymorphic typing transports across deskolemization, given a factory whose signatures are

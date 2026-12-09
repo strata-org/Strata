@@ -73,6 +73,14 @@ theorem knownTypes_getElem? (nm : String) :
 theorem knownTypes_int : (Core.KnownTypes : Lambda.KnownTypes)["int"]? = some 0 := by
   rw [knownTypes_getElem?]; decide
 
+/-- The builtin table registers `bool` without arguments. -/
+theorem knownTypes_bool : (Core.KnownTypes : Lambda.KnownTypes)["bool"]? = some 0 := by
+  rw [knownTypes_getElem?]; decide
+
+/-- The builtin table registers `arrow` with two arguments. -/
+theorem knownTypes_arrow : (Core.KnownTypes : Lambda.KnownTypes)["arrow"]? = some 2 := by
+  rw [knownTypes_getElem?]; decide
+
 /-- Only the names the builtin table is built from are registered in it. -/
 theorem mem_knownArities_of_mem_knownTypes {nm : String}
     (h : nm ∈ (Core.KnownTypes : Lambda.KnownTypes)) :

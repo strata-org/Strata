@@ -1280,7 +1280,7 @@ private theorem resolved_input_facts {C : LContext CoreLParams} {Env E E' Efin :
 
 /-- A resolved source expression of ground type, with its annotations read through `S`, is
     typable as that type at the scope substituted by `S`, for a well-formed `S` absorbing a later
-    environment's under which the resolved binder annotations are registered types. -/
+    environment's under which the resolved binder and operator annotations are registered types. -/
 private theorem resolved_input_read {C : LContext CoreLParams} {Env E E' Efin : TEnv Unit}
     {e : Expression.Expr} {ea : LExprT CoreLParams.mono} {ty : LMonoTy}
     (hchain : ResolveChain C Env E)
@@ -1290,7 +1290,7 @@ private theorem resolved_input_read {C : LContext CoreLParams} {Env E E' Efin : 
     (hmono : MonoScope Env.context) (h_ne : Env.context.types ≠ [])
     (hAN : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (S : Subst) (habs : Subst.absorbs S Efin.stateSubstInfo.subst) (hSwf : SubstWF S)
-    (hknown : BinderAnnotsKnown C (LExpr.applyTypeSubst ea.unresolved S)) :
+    (hknown : AnnotsKnown C (LExpr.applyTypeSubst ea.unresolved S)) :
     LExpr.HasType C (TContext.subst Env.context S) (instAnnots (substEnv S) e) (.forAll [] ty) := by
   obtain ⟨heq, hwf, -⟩ := (hchain.scope hf).facts he h_ne
   have habsE' : Subst.absorbs S E'.stateSubstInfo.subst :=
@@ -1302,7 +1302,7 @@ private theorem resolved_input_read {C : LContext CoreLParams} {Env E E' Efin : 
     exact hAN al hal
   have ht := SourceExpr.resolve_HasType_instAnnots C E E' e ea hrs
     (SourceExpr.resolve_WellScoped C E E' e ea hrs) hwf hf
-    (MonoScope_of_findEq heq.toFindEq hmono) hANE S habsE' hSwf hknown
+    (MonoScope_of_findEq heq.toFindEq hmono) hANE S habsE' hSwf hknown.binder
   rw [hty, LMonoTy.subst_ground S ty hground] at ht
   exact HasType_FindEq C (TContext.subst E.context S) (TContext.subst Env.context S) _ _
     (heq.subst S).symm.toFindEq ht
@@ -3778,29 +3778,29 @@ private theorem allExprTys_known_of_flatMap {ks : Lambda.KnownTypes} {es : List 
   rw [List.all_flatMap, List.all_eq_true] at h
   exact h e he
 
-/-- A conditional whose positional sweep holds emits a condition whose binder annotations,
-    under the substitution, are registered types. -/
+/-- A conditional whose positional sweep holds emits a condition whose binder and operator
+    annotations, under the substitution, are registered types. -/
 private theorem SweepAt.ite_condKnown (C : LContext CoreLParams) (S : Subst)
     (c : Expression.Expr) (tss ess : List Statement) (md : MetaData Expression)
     (rest : List Statement) (h : SweepAt C S (Stmt.ite (.det c) tss ess md :: rest)) :
-    BinderAnnotsKnown C (LExpr.applyTypeSubst c S) := by
+    AnnotsKnown C (LExpr.applyTypeSubst c S) := by
   have hown := SweepAt.head_ownTysDeclared C S _ rest h
   simp only [Statement.Statement.subst, ExprOrNondet.map, Statement.ownTysDeclared,
     Statement.stmtOwnAnnotTys, stmtOwnCollect] at hown
-  exact binderAnnotsKnown_of_allExprTys C _
+  exact annotsKnown_of_allExprTys C _
     (allExprTys_known_of_flatMap hown _ (List.mem_singleton_self _))
 
 /-- A loop whose positional sweep holds emits a substituted guard, measure and invariants whose
-    binder annotations are registered types. -/
+    binder and operator annotations are registered types. -/
 private theorem SweepAt.loop_known (C : LContext CoreLParams) (S : Subst)
     (guard : ExprOrNondet Expression) (measure : Option Expression.Expr)
     (invariant : List (String × Expression.Expr)) (bss : List Statement)
     (md : MetaData Expression) (rest : List Statement)
     (h : SweepAt C S (Stmt.loop guard measure invariant bss md :: rest)) :
     (∀ g, (guard.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S) :
-        ExprOrNondet Expression) = .det g → BinderAnnotsKnown C g) ∧
-      (∀ m, measure.map (·.applyTypeSubst S) = some m → BinderAnnotsKnown C m) ∧
-      ∀ q ∈ invariant.map (fun p => (p.1, p.2.applyTypeSubst S)), BinderAnnotsKnown C q.2 := by
+        ExprOrNondet Expression) = .det g → AnnotsKnown C g) ∧
+      (∀ m, measure.map (·.applyTypeSubst S) = some m → AnnotsKnown C m) ∧
+      ∀ q ∈ invariant.map (fun p => (p.1, p.2.applyTypeSubst S)), AnnotsKnown C q.2 := by
   have hown := SweepAt.head_ownTysDeclared C S _ rest h
   simp only [Statement.Statement.subst, Statement.ownTysDeclared,
     Statement.stmtOwnAnnotTys, stmtOwnCollect] at hown
@@ -3809,12 +3809,12 @@ private theorem SweepAt.loop_known (C : LContext CoreLParams) (S : Subst)
   · have hmem : g ∈ ExprOrNondet.toList
         (guard.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S)) :=
       hgd ▸ List.mem_singleton_self g
-    exact binderAnnotsKnown_of_allExprTys C _
+    exact annotsKnown_of_allExprTys C _
       (hknown g (List.mem_append_left _ (List.mem_append_left _ hmem)))
   · have hmem : m ∈ (measure.map (·.applyTypeSubst S)).toList := hmd ▸ List.mem_singleton_self m
-    exact binderAnnotsKnown_of_allExprTys C _
+    exact annotsKnown_of_allExprTys C _
       (hknown m (List.mem_append_left _ (List.mem_append_right _ hmem)))
-  · exact binderAnnotsKnown_of_allExprTys C _
+  · exact annotsKnown_of_allExprTys C _
       (hknown q.2 (List.mem_append_right _ (List.mem_map_of_mem hq)))
 
 /-- The positional condition on a list headed by a local type declaration holds for the
@@ -3864,7 +3864,7 @@ private theorem inputMatch_subst (C : LContext CoreLParams) (Γ : TContext Unit)
     (h : match e with
          | .fvar _ x none => Γ.types.find? x = some (.forAll [] mty)
          | e => Lambda.LExpr.HasTypeA (T := CoreLParams) [] e mty)
-    (hB : BinderAnnotsKnown C (LExpr.applyTypeSubst e S))
+    (hB : AnnotsKnown C (LExpr.applyTypeSubst e S))
     (hag : TypeSpec.ScopesAnnotAgree C (TContext.subst Γ S).types (LExpr.applyTypeSubst e S)) :
     match LExpr.applyTypeSubst e S with
     | .fvar _ x none =>
@@ -4252,7 +4252,7 @@ private theorem go_input_ite {P : Program} {op : Option Procedure} {ambientRigid
         simp only [ExprOrNondet.toList, List.mem_singleton]
       have hguardScope : AnnotsInScope Cx.rigidTypeVars Δ c :=
         annotsInScope_of_unboundAnnotVar? htr.3 (hscope c hcmem)
-      have hknown : BinderAnnotsKnown Cx (LExpr.applyTypeSubst conda.unresolved S) := by
+      have hknown : AnnotsKnown Cx (LExpr.applyTypeSubst conda.unresolved S) := by
         subst hcondElab
         exact SweepAt.ite_condKnown Cx S _ _ _ md tp0 (hS _ (acc_cons_shift htp0))
       have hguard : LExpr.HasType Cx (TContext.subst Env.context S) (instAnnots Δ c)

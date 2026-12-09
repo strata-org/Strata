@@ -1677,9 +1677,24 @@ theorem resolveWithType_HasTypeA_bool
       LMonoTy.bool :=
   resolveWithType_HasTypeA_ground C Env Env' e et LMonoTy.bool h rfl h_envwf h_fwf h_resolved
 
-/-- After expected-type resolution, every binder annotation of the elaborated expression is
+/-- After resolution, every binder and operator annotation of the elaborated expression is
     registered under any substitution absorbing the final one whose range is registered. -/
-theorem resolveWithType_binderAnnotations_known_absorbing
+theorem resolve_annotsKnown_absorbing
+    (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
+    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono)
+    (h : LExpr.resolve C Env e = .ok (et, Env'))
+    (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
+    (h_fwf : FactorySigWF C.functions)
+    (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst)
+    (h_range : Subst.RangeKnown S C.knownTypes) :
+    TypeSpec.AnnotsKnown C (LExpr.unresolved (LExpr.applySubstT et S)) :=
+  ⟨resolve_binderAnnotations_known C Env Env' e et h h_envwf h_fwf S h_abs h_range,
+    resolve_opAnnots_known C Env Env' e et h h_envwf h_fwf S h_abs h_range⟩
+
+/-- After expected-type resolution, every binder and operator annotation of the elaborated
+    expression is registered under any substitution absorbing the final one whose range is
+    registered. -/
+theorem resolveWithType_annotsKnown_absorbing
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
     (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
@@ -1687,40 +1702,42 @@ theorem resolveWithType_binderAnnotations_known_absorbing
     (h_fwf : FactorySigWF C.functions)
     (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst)
     (h_range : Subst.RangeKnown S C.knownTypes) :
-    ∀ t ∈ LExpr.binderAnnotations (LExpr.unresolved (LExpr.applySubstT et S)),
-      t.knownInstance C.knownTypes = true := by
+    TypeSpec.AnnotsKnown C (LExpr.unresolved (LExpr.applySubstT et S)) := by
   obtain ⟨EnvR, Su, hsource, hunify, rfl⟩ := resolveWithType_decompose C Env Env' e et mty h
   obtain ⟨EnvDirect, hres, hlinkAbs⟩ := SourceExpr.resolve_link_absorbs C Env EnvR e et hsource
-  have h_outer : Subst.absorbs S EnvR.stateSubstInfo.subst :=
-    Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hunify) h_abs
-  exact resolve_binderAnnotations_known C Env EnvDirect e et hres h_envwf h_fwf S
-    (Subst.absorbs_trans _ _ _ hlinkAbs h_outer) h_range
+  have hAbs : Subst.absorbs S EnvDirect.stateSubstInfo.subst := Subst.absorbs_trans _ _ _ hlinkAbs
+    (Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hunify) h_abs)
+  exact resolve_annotsKnown_absorbing C Env EnvDirect e et hres h_envwf h_fwf S hAbs h_range
 
-/-- After source resolution, every binder annotation of the elaborated expression is registered
-    under any substitution absorbing the final one whose range is registered. -/
-theorem SourceExpr.resolve_binderAnnotsKnown
+/-- After source resolution, every binder and operator annotation of the elaborated expression is
+    registered under any substitution absorbing the final one whose range is registered. -/
+theorem SourceExpr.resolve_annotsKnown
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
     (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env) (h_fwf : FactorySigWF C.functions)
     (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst)
     (h_range : Subst.RangeKnown S C.knownTypes) :
-    TypeSpec.BinderAnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved et) S) := by
+    TypeSpec.AnnotsKnown C (LExpr.applyTypeSubst (LExpr.unresolved et) S) := by
   obtain ⟨EnvR, hres, hlinkAbs⟩ := SourceExpr.resolve_link_absorbs C Env Env' e et h
-  have hk := resolve_binderAnnotations_known C Env EnvR e et hres h_envwf h_fwf S
-    (Subst.absorbs_trans _ _ _ hlinkAbs h_abs) h_range
-  intro t ht
-  rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
-    binderAnnotations_replaceUserProvidedType] at ht
-  apply hk
-  rw [binderAnnotations_unresolved_applySubstT _ _
-    (resolve_absArrows C Env EnvR e et hres h_envwf h_fwf)]
-  exact ht
+  have hAbs := Subst.absorbs_trans _ _ _ hlinkAbs h_abs
+  refine ⟨fun t ht => ?_, fun o t ht => ?_⟩
+  · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      binderAnnotations_replaceUserProvidedType] at ht
+    apply resolve_binderAnnotations_known C Env EnvR e et hres h_envwf h_fwf S hAbs h_range
+    rw [binderAnnotations_unresolved_applySubstT _ _
+      (resolve_absArrows C Env EnvR e et hres h_envwf h_fwf)]
+    exact ht
+  · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      LExpr.opAnnots_replaceUserProvidedType] at ht
+    apply resolve_opAnnots_known C Env EnvR e et hres h_envwf h_fwf S hAbs h_range o
+    rw [LExpr.Proofs.opAnnots_unresolved_applySubstT]
+    exact ht
 
-/-- After expected-type resolution against a registered type, every binder annotation of the
-    elaborated expression is registered under the final substitution, when arrows, Booleans,
-    literal types and the incoming substitution's range are registered. -/
-theorem resolveWithType_binderAnnotations_known
+/-- After expected-type resolution against a registered type, every binder and operator
+    annotation of the elaborated expression is registered under the final substitution, when
+    arrows, Booleans, literal types and the incoming substitution's range are registered. -/
+theorem resolveWithType_annotsKnown
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
     (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
@@ -1729,10 +1746,9 @@ theorem resolveWithType_binderAnnotations_known
     (h_lit : LExpr.LiteralTysKnown C)
     (h_mty : LMonoTy.knownInstance mty C.knownTypes = true)
     (h_range : Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes) :
-    ∀ t ∈ LExpr.binderAnnotations
-        (LExpr.unresolved (LExpr.applySubstT et Env'.stateSubstInfo.subst)),
-      t.knownInstance C.knownTypes = true :=
-  resolveWithType_binderAnnotations_known_absorbing C Env Env' e et mty h h_envwf h_fwf _
+    TypeSpec.AnnotsKnown C
+      (LExpr.unresolved (LExpr.applySubstT et Env'.stateSubstInfo.subst)) :=
+  resolveWithType_annotsKnown_absorbing C Env Env' e et mty h h_envwf h_fwf _
     (Subst.absorbs_refl _ Env'.stateSubstInfo.isWF)
     (resolveWithType_RangeKnown C Env Env' e et mty h h_envwf h_fwf h_arrow h_bool
       h_lit h_mty h_range)
@@ -1889,8 +1905,9 @@ private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
       TContext.AliasesWF Env.context →
       (∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false) →
       ∀ S : Subst, Subst.absorbs S Env'.stateSubstInfo.subst → SubstWF S →
-      TypeSpec.BinderAnnotsKnown C
-        (LExpr.replaceUserProvidedType typed.unresolved (LMonoTy.subst S)) →
+      (∀ t ∈ LExpr.binderAnnotations
+        (LExpr.replaceUserProvidedType typed.unresolved (LMonoTy.subst S)),
+        LMonoTy.knownInstance t C.knownTypes = true) →
       LExpr.AnnotFits C Env.context.aliases S source typed
         (TypeSpec.instAnnots (substEnv S) source) := by
   intro source
@@ -1921,8 +1938,9 @@ private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
     obtain ⟨hctx1, -⟩ := linkBinderAnnot_context_absorbs C _ _ Env E1 h1
     have hprops := linkFVarAnnotations_properties C body tbody E1 Env' h
     have habs1 := Subst.absorbs_trans _ _ _ hprops.absorbs habs
-    have hknownBody : TypeSpec.BinderAnnotsKnown C
-        (LExpr.replaceUserProvidedType tbody.unresolved (LMonoTy.subst S)) := by
+    have hknownBody : ∀ t ∈ LExpr.binderAnnotations
+        (LExpr.replaceUserProvidedType tbody.unresolved (LMonoTy.subst S)),
+        LMonoTy.knownInstance t C.knownTypes = true := by
       intro t ht
       refine hknown t ?_
       simp only [LExpr.unresolved]
@@ -1963,7 +1981,7 @@ private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
     have habs2 := Subst.absorbs_trans _ _ _ hprops.absorbs habs
     have habs1 := Subst.absorbs_trans _ _ _ hprops2.absorbs habs2
     have hctx2 : E2.context = Env.context := hprops2.context.trans hctx1
-    simp only [TypeSpec.BinderAnnotsKnown, LExpr.unresolved, LExpr.replaceUserProvidedType,
+    simp only [LExpr.unresolved, LExpr.replaceUserProvidedType,
       LExpr.binderAnnotations, List.mem_append, or_imp, forall_and] at hknown
     have htrig := iht ttrig E1 E2 h2 (hctx1 ▸ haw) (hctx1 ▸ hfresh) S habs2 hwf hknown.1.2
     have hbody := ihb tbody E2 Env' h (hctx2 ▸ haw) (hctx2 ▸ hfresh) S habs hwf hknown.2
@@ -1989,7 +2007,7 @@ private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
     have hprops1 := linkFVarAnnotations_properties C s1 t1 Env E1 h1
     have hprops := linkFVarAnnotations_properties C s2 t2 E1 Env' h
     have habs1 := Subst.absorbs_trans _ _ _ hprops.absorbs habs
-    simp only [TypeSpec.BinderAnnotsKnown, LExpr.unresolved, LExpr.replaceUserProvidedType,
+    simp only [LExpr.unresolved, LExpr.replaceUserProvidedType,
       LExpr.binderAnnotations, List.mem_append, or_imp, forall_and] at hknown
     have h1' := ih1 t1 Env E1 h1 haw hfresh S habs1 hwf hknown.1
     have h2' := ih2 t2 E1 Env' h (hprops1.context ▸ haw) (hprops1.context ▸ hfresh) S habs hwf
@@ -2010,7 +2028,7 @@ private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
     have habs2 := Subst.absorbs_trans _ _ _ hprops.absorbs habs
     have habs1 := Subst.absorbs_trans _ _ _ hprops2.absorbs habs2
     have hctx2 : E2.context = Env.context := hprops2.context.trans hprops1.context
-    simp only [TypeSpec.BinderAnnotsKnown, LExpr.unresolved, LExpr.replaceUserProvidedType,
+    simp only [LExpr.unresolved, LExpr.replaceUserProvidedType,
       LExpr.binderAnnotations, List.mem_append, or_imp, forall_and] at hknown
     have hc' := ihc ct Env E1 h1 haw hfresh S habs1 hwf hknown.1.1
     have ht' := iht tt E1 E2 h2 (hprops1.context ▸ haw) (hprops1.context ▸ hfresh) S habs2 hwf
@@ -2035,7 +2053,8 @@ theorem SourceExpr.resolve_HasType_instAnnots
     (h_mono : MonoScope Env.context)
     (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (S : Subst) (h_absorbs : Subst.absorbs S Env'.stateSubstInfo.subst) (h_wf : SubstWF S)
-    (h_known : TypeSpec.BinderAnnotsKnown C (LExpr.applyTypeSubst et.unresolved S)) :
+    (h_known : ∀ t ∈ LExpr.binderAnnotations (LExpr.applyTypeSubst et.unresolved S),
+      LMonoTy.knownInstance t C.knownTypes = true) :
     LExpr.HasType C (TContext.subst Env.context S) (TypeSpec.instAnnots (substEnv S) e)
       (.forAll [] (LMonoTy.subst S et.toLMonoTy)) := by
   obtain ⟨EnvR, hresolve, hlink⟩ := resolve_decompose C Env Env' e et h

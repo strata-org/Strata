@@ -269,7 +269,7 @@ theorem insertLoopInvariantAssertsPipelinePhase_preservesWellTyped :
   exact procWellTyped_of_blockRel htypes hcalls hb hss
     (hext.functions _ _ (hcore _ _ coreFactory_boolNot))
     (hext.functions _ _ (hcore _ _ coreFactory_intLt))
-    (hext.knownTypes _ _ (hknown _ _ knownTypes_int)) hts hformals (hsrc ss opq hb) hp
+    (hknown.trans hext.knownTypes) hts hformals (hsrc ss opq hb) hp
 
 /-- **The phase inserting loop invariant checks carries contract triples back from its output**
     (`Specification.PhasePreservesContractTripleWhen`): when the procedure named `f` has a

@@ -383,7 +383,7 @@ example (m m1 m2 : CoreLParams.Metadata) (e1 e2 : LExpr CoreLParams.mono) (ty : 
   obtain ⟨r, hr⟩ := (LExpr.HasType.annot_valid_eq_left h1).1 _ _ _ _ rfl
   exact foo_not_valid r hr
 
-/-! ### Binder annotations under well-typedness -/
+/-! ### Binder and operator annotations under well-typedness -/
 
 /-- `int` is registered at arity 0 in Core's known types. -/
 private theorem knownIntArity : Core.KnownTypes["int"]? = some 0 := by
@@ -399,7 +399,16 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
         (.const m (.boolConst true)))
       .bool := by
   intro h
-  have hk := h.2.1 (.tcons "Foo" []) (by simp [LExpr.binderAnnotations])
+  have hk := h.2.1.binder (.tcons "Foo" []) (by simp [LExpr.binderAnnotations])
+  simp [LMonoTy.knownInstance, LMonoTys.knownInstances, KnownTypes.contains,
+    Identifiers.contains, C, knownFooAbsent] at hk
+
+/-- An operator annotated at `Foo` is not well-typed in any scope, at any type: `Foo` is not a
+    registered type. -/
+example (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy) :
+    ¬ ExprWellTyped C ts (.op m ⟨"Int.Neg", ()⟩ (some (.tcons "Foo" []))) mty := by
+  intro h
+  have hk := h.2.1.op ⟨"Int.Neg", ()⟩ (.tcons "Foo" []) (by simp [LExpr.opAnnots])
   simp [LMonoTy.knownInstance, LMonoTys.knownInstances, KnownTypes.contains,
     Identifiers.contains, C, knownFooAbsent] at hk
 
@@ -409,7 +418,7 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
       (.quant m .all "x" (some .int) (.const m (.boolConst true))
         (.const m (.boolConst true)))
       .bool := by
-  refine ⟨.quant (.const rfl) (.const rfl), ?_, ⟨?_, ?_, ?_⟩⟩
+  refine ⟨.quant (.const rfl) (.const rfl), ⟨?_, by simp [LExpr.opAnnots]⟩, ⟨?_, ?_, ?_⟩⟩
   · intro t ht
     simp only [LExpr.binderAnnotations, Option.toList, List.cons_append, List.nil_append,
       List.mem_cons, List.not_mem_nil, or_false] at ht

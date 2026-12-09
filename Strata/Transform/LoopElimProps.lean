@@ -73,8 +73,8 @@ The type checker rejects a block labeled like a block around it, and the encodin
 blocks by the loop's number (`LoopElim.arbitraryIterLabel`, `LoopElim.havocLabel`), so typing
 needs the numbers that `BlockRelSome` records. The output is typed
 (`Core.TypeSpec.StatementsWellTyped`) wherever the input is, when no block label of the input
-starts with `Core.loopElimPrefix` and the context's `Bool.Not` is Core's
-(`Core.LoopElim.BlockRelSome.wellTyped`), so its procedure is typed
+starts with `Core.loopElimPrefix` and the context's `Bool.Not` is Core's and it registers the
+types of `Core.KnownTypes` (`Core.LoopElim.BlockRelSome.wellTyped`), so its procedure is typed
 (`Core.LoopElim.procWellTyped_of_blockRelSome`). -/
 
 -- `CmdExt.hasHavoc_eq`, imported through `CoreTransformProps`, unfolds the havocs of the
@@ -1360,14 +1360,16 @@ mutual
 
 /-- **Eliminating loops keeps a statement typed**, in a program `P'` that gives every procedure of
     `P` one with its signature's instances and declares only type names of `P`, in a context whose
-    `Bool.Not` is Core's, when no block label of the statement and of the blocks around it starts
-    with `Core.loopElimPrefix`, and the labels around the output are those around the input and
-    the labels of the encodings of the loops around it, numbered by `E`. -/
+    `Bool.Not` is Core's and that registers the types of `Core.KnownTypes`, when no block label of
+    the statement and of the blocks around it starts with `Core.loopElimPrefix`, and the labels
+    around the output are those around the input and the labels of the encodings of the loops
+    around it, numbered by `E`. -/
 private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s s' : Statement}
     (h : StmtRelSome D E s s') {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
     {C C' : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hsrc : ∀ l ∈ Block.getBlockLabels.stmtGetBlockLabels s,
       l.startsWith loopElimPrefix = Bool.false)
@@ -1392,7 +1394,7 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
       have hlab : label.startsWith loopElimPrefix = Bool.false :=
         hsrc label (by simp [Block.getBlockLabels.stmtGetBlockLabels])
       refine .block _ _ _ _ _ _ _ _ _ (fun hm => ?_)
-        (BlockRelSome.wellTyped hb hnames hcalls hnot
+        (BlockRelSome.wellTyped hb hnames hcalls hkt hnot
           (fun l hm => hsrc l (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm]))
           (fun l hm => by
             rcases List.mem_cons.1 hm with rfl | hm
@@ -1420,12 +1422,12 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
     cases hs with
     | ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc htt hee heq =>
       exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc
-        (BlockRelSome.wellTyped ht hnames hcalls hnot hst hLsrc hL hL' htt)
-        (BlockRelSome.wellTyped he hnames hcalls hnot hse hLsrc hL hL' hee) heq
+        (BlockRelSome.wellTyped ht hnames hcalls hkt hnot hst hLsrc hL hL' htt)
+        (BlockRelSome.wellTyped he hnames hcalls hkt hnot hse hLsrc hL hL' hee) heq
     | ite_nondet _ _ _ _ _ _ _ _ _ _ _ htt hee heq =>
       exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _
-        (BlockRelSome.wellTyped ht hnames hcalls hnot hst hLsrc hL hL' htt)
-        (BlockRelSome.wellTyped he hnames hcalls hnot hse hLsrc hL hL' hee) heq
+        (BlockRelSome.wellTyped ht hnames hcalls hkt hnot hst hLsrc hL hL' htt)
+        (BlockRelSome.wellTyped he hnames hcalls hkt hnot hse hLsrc hL hL' hee) heq
   | .loop (g := g) (body := body) (md := md) n _ _ hnE hb =>
     cases hs with
     | loop _ _ _ _ _ _ _ _ _ _ _ hg _ _ hbody heq =>
@@ -1453,7 +1455,7 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
             C ts := fun L₀ hL₀ =>
         .block _ _ _ _ _ _ _ _ _ hL₀ (havocs_wellTyped _ _ hM)
           (Strata.Util.HMaps.Equiv.refl _)
-      have hbody' := BlockRelSome.wellTyped hb hnames hcalls hnot
+      have hbody' := BlockRelSome.wellTyped hb hnames hcalls hkt hnot
         (L' := arbitraryIterLabel n :: L')
         (fun l hm => hsrc l (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])) hLsrc
         (fun l hm => List.mem_cons_of_mem _ (hL l hm))
@@ -1480,7 +1482,7 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
           (Strata.Util.HMaps.Equiv.refl _)) ?_
         exact .cons _ _ _ _ _ _ _ _ _ (hhavoc _ hhvL)
           (.cons _ _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
-            (ExprWellTyped.not hnot hgt) (Strata.Util.HMaps.Equiv.refl _))))
+            (ExprWellTyped.not hkt hnot hgt) (Strata.Util.HMaps.Equiv.refl _))))
             (.nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _)))
       | nondet =>
         refine .ite_nondet _ _ C ts C ts _ _ _ _ _ ?_
@@ -1502,6 +1504,7 @@ theorem BlockRelSome.wellTyped {D : String → Prop} {E : List String} {ss ss' :
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
     {C C' : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hsrc : ∀ l ∈ Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
     (hLsrc : ∀ l ∈ L, l.startsWith loopElimPrefix = Bool.false)
@@ -1515,9 +1518,10 @@ theorem BlockRelSome.wellTyped {D : String → Prop} {E : List String} {ss ss' :
     cases hs with
     | cons _ _ _ _ _ _ _ _ _ hs1 hr1 =>
       exact .cons _ _ _ _ _ _ _ _ _
-        (StmtRelSome.wellTyped hst hnames hcalls hnot
+        (StmtRelSome.wellTyped hst hnames hcalls hkt hnot
           (fun l hm => hsrc l (by simp [Block.getBlockLabels, hm])) hLsrc hL hL' hs1)
-        (BlockRelSome.wellTyped hr hnames hcalls (hs1.contextExtends.functions _ _ hnot)
+        (BlockRelSome.wellTyped hr hnames hcalls
+          (hkt.trans hs1.contextExtends.knownTypes) (hs1.contextExtends.functions _ _ hnot)
           (fun l hm => hsrc l (by simp [Block.getBlockLabels, hm])) hLsrc hL hL' hr1)
 
 end
@@ -1587,14 +1591,15 @@ end
 
 /-- **Eliminating some loops of a structured body keeps its procedure typed**, in a program `P'`
     that gives every procedure of `P` one with its signature's instances and declares only type
-    names of `P`, in a context whose `Bool.Not` is Core's, when no block label of the body starts
-    with `Core.loopElimPrefix`. -/
+    names of `P`, in a context whose `Bool.Not` is Core's and that registers the types of
+    `Core.KnownTypes`, when no block label of the body starts with `Core.loopElimPrefix`. -/
 theorem procWellTyped_of_blockRelSome {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
     {C : Lambda.LContext CoreLParams} {ts : TypeScopes} {proc : Procedure} {ss ss' : Statements}
     {opq : Bool} {D : String → Prop} (hbody : proc.body = .structured ss opq)
     (hrel : BlockRelSome D [] ss ss')
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hsrc : ∀ l ∈ Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
     (h : ProcWellTyped P C ts proc) :
@@ -1609,7 +1614,7 @@ theorem procWellTyped_of_blockRelSome {P P' : Program}
     exact hm.imp_right (hrel.mem_definedVars v).2
   · cases hb with
     | structured _ _ _ _ hss =>
-      exact .structured _ _ _ _ (BlockRelSome.wellTyped hrel hnames hcalls hnot hsrc
+      exact .structured _ _ _ _ (BlockRelSome.wellTyped hrel hnames hcalls hkt hnot hsrc
         (fun _ h => absurd h List.not_mem_nil) (fun _ h => absurd h List.not_mem_nil)
         (fun _ h => absurd h List.not_mem_nil) hss)
 

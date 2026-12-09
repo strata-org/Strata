@@ -785,6 +785,20 @@ theorem allUserProvidedTypes_fvarAnnotations {T : LExprParamsT} {p : T.TypeType 
   induction e <;> simp_all [LExpr.allUserProvidedTypes, LExpr.fvarAnnotations, or_imp,
     Option.all_eq_true]
 
+/-- If every user-provided annotation of an expression satisfies `p`, so does every operator
+    annotation. -/
+theorem allUserProvidedTypes_opAnnots {T : LExprParamsT} {p : T.TypeType → Bool} :
+    ∀ (e : LExpr T), LExpr.allUserProvidedTypes e p = true →
+      ∀ o t, (o, t) ∈ LExpr.opAnnots e → p t = true := by
+  intro e
+  induction e with
+  | op _ _ ty => cases ty <;> simp_all [LExpr.allUserProvidedTypes, LExpr.opAnnots]
+  | _ =>
+    intro h o t ho
+    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true, LExpr.opAnnots,
+      List.mem_append] at h ho
+    grind
+
 /-- An identifier absent from an expression's free-variable names is fresh for
     the expression at any annotation. -/
 public theorem fresh_of_notMem_getVars {T : LExprParams} {x : T.Identifier}

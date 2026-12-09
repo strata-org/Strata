@@ -856,8 +856,8 @@ private theorem skolemScopeEnv_types_ne (σ : RigidNames) (Env : Expression.TyEn
   exact List.cons_ne_nil _ _
 
 /-- A successful `checkCondition` in a closed skolemized scope gives an annotated `bool` judgment
-    for the returned condition, with registered binder annotations, when `C` registers no rigid
-    constant. -/
+    for the returned condition, with registered binder and operator annotations, when `C`
+    registers no rigid constant. -/
 private theorem Procedure.checkCondition_output
     (C : Expression.TyContext) (Env : Expression.TyEnv) (nm : CoreIdent)
     (σ : RigidNames) (scope : HMap CoreIdent LTy) (label : CoreLabel)
@@ -876,7 +876,7 @@ private theorem Procedure.checkCondition_output
     (h_substRange : Lambda.Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes)
     (h_lits : ConstTysFixed σ chk.expr) :
     LExpr.HasTypeA (T := CoreLParams) [] chk'.expr LMonoTy.bool ∧
-      BinderAnnotsKnown C chk'.expr := by
+      AnnotsKnown C chk'.expr := by
   obtain ⟨et, EnvR, hres, -, rfl, -⟩ := Procedure.checkCondition_ok_inv h
   have hwf : LExpr.TEnvWF (T := CoreLParams)
       ((Env.pushEmptyContext).addInNewestContext (T := CoreLParams) scope) :=
@@ -902,9 +902,9 @@ private theorem Procedure.checkCondition_output
   have hRK := resolveWithType_RangeKnown (addSkolemTypes C σ) _ EnvR _ et LMonoTy.bool hres hwf
     hfac' (hext "arrow" 2 h_arrow) (hext "bool" 0 (knownTypes_bool_of_literalTys h_lit))
     (fun c hp _ => knownInstance_mono _ _ _ hext (h_lit c hp)) hboolK hrange0
-  have hk := resolveWithType_binderAnnotations_known_absorbing (addSkolemTypes C σ) _ EnvR _ et
+  have hk := resolveWithType_annotsKnown_absorbing (addSkolemTypes C σ) _ EnvR _ et
     LMonoTy.bool hres hwf hfac' _ hrefl hRK
-  refine ⟨?_, binderAnnotations_known_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
+  refine ⟨?_, annotsKnown_deskolemize (Csk := addSkolemTypes C σ) (Crig := C)
     (knownTypes_contains_of_getElem?_addSkolemTypes (fun _ => rfl)) _ hk⟩
   simpa only [List.map_nil, deskolemizeTy_bool hpfx] using hD
 

@@ -317,7 +317,7 @@ theorem loopElimPipelinePhase_preservesWellTyped :
       ∀ proc md ss opq, Decl.proc proc md ∈ p.decls → proc.body = .structured ss opq →
         ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
       loopElimPipelinePhase := by
-  intro C ts p s p' s' hwf hcoreS hSC _ hlab hwt hrun
+  intro C ts p s p' s' hwf hcoreS hSC hKT hlab hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
       C.functions[nm]? = some f := fun nm f h => hSC nm f (hcoreS nm f h)
   have hfac := loopElimPipelinePhase_factory hwf hrun
@@ -326,7 +326,7 @@ theorem loopElimPipelinePhase_preservesWellTyped :
   refine ⟨TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
     fun C' proc md ss ss' opq hd hb ⟨D, hss⟩ hext htypes hcalls hp => ?_,
     hwf', hfac ▸ hcoreS, hfac ▸ hSC⟩
-  exact procWellTyped_of_blockRelSome htypes hcalls hb hss
+  exact procWellTyped_of_blockRelSome htypes hcalls hb hss (hKT.trans hext.knownTypes)
     (hext.functions _ _ (hcore _ _ coreFactory_boolNot)) (hlab proc md ss opq hd hb) hp
 
 /-- **The loop-elimination phase carries contract triples back from its output**

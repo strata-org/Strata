@@ -98,9 +98,13 @@ def TypeScopes.monoType? (vt : TypeScopes) (x : Expression.Ident) :
     Option Lambda.LMonoTy :=
   (vt.find? x).bind Lambda.LTy.toMonoType?
 
-/-- Every binder annotation in `e` applies only type constructors registered at their arity. -/
-@[expose] def BinderAnnotsKnown (C : LContext CoreLParams) (e : Expression.Expr) : Prop :=
-  ∀ t ∈ LExpr.binderAnnotations e, LMonoTy.knownInstance t C.knownTypes = true
+/-- The binder and operator annotations of `e` apply only type constructors registered at their
+    arity. -/
+structure AnnotsKnown (C : LContext CoreLParams) (e : Expression.Expr) : Prop where
+  /-- Every binder annotation is an instance of the known types. -/
+  binder : ∀ t ∈ LExpr.binderAnnotations e, LMonoTy.knownInstance t C.knownTypes = true
+  /-- Every operator annotation is an instance of the known types. -/
+  op : ∀ o t, (o, t) ∈ LExpr.opAnnots e → LMonoTy.knownInstance t C.knownTypes = true
 
 /-- The annotations of `e` agree with the variable scopes `ts` and the function table of `C`. -/
 structure ScopesAnnotAgree (C : LContext CoreLParams) (ts : TypeScopes) (e : Expression.Expr) :

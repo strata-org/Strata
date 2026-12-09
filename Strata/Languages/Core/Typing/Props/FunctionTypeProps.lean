@@ -855,7 +855,8 @@ theorem TypeSpec.FuncHasTypeExact_idents_irrel
 theorem TypeSpec.ExprWellTyped.withIdents {C : Expression.TyContext} {j : Identifiers Unit}
     {ts : TypeScopes} {e : Expression.Expr} {mty : LMonoTy}
     (h : ExprWellTyped {C with idents := j} ts e mty) : ExprWellTyped C ts e mty :=
-  ⟨h.1, h.2.1, ScopesAnnotAgree.of_functions_eq (C := {C with idents := j}) rfl h.2.2⟩
+  ⟨h.1, h.2.1.of_knownTypes_eq (by rfl),
+    ScopesAnnotAgree.of_functions_eq (C := {C with idents := j}) rfl h.2.2⟩
 
 /-- Function well-typedness does not depend on the context's `idents` field. -/
 theorem TypeSpec.FuncWellTyped.withIdents {C : Expression.TyContext} {j : Identifiers Unit}

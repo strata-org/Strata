@@ -52,11 +52,12 @@ open Strata.Util (HMaps)
 
 public section
 
-/-- `e` has the annotated type `mty`, its binder annotations use registered type constructors, and
-    its annotations agree with the variable scopes `ts` and the function table of `C`. -/
+/-- `e` has the annotated type `mty`, its binder and operator annotations use registered type
+    constructors, and its annotations agree with the variable scopes `ts` and the function table
+    of `C`. -/
 @[expose] def ExprWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (e : Expression.Expr)
     (mty : LMonoTy) : Prop :=
-  LExpr.HasTypeA [] e mty ∧ BinderAnnotsKnown C e ∧ ScopesAnnotAgree C ts e
+  LExpr.HasTypeA [] e mty ∧ AnnotsKnown C e ∧ ScopesAnnotAgree C ts e
 
 /-- Well-typedness of imperative commands from variable scopes `ts` to `ts'`. -/
 inductive CmdWellTyped (C : LContext CoreLParams) :

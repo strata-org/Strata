@@ -3024,17 +3024,18 @@ private theorem prop_declWellTyped_output
   have hready := hinv.ready
   have hext : KnownTypesExtends C.knownTypes (addSkolemTypes C σ).knownTypes :=
     KnownTypesExtends_addSkolemTypes C hfresh
-  have hBsk := resolveWithType_binderAnnotations_known { addSkolemTypes C σ with idents := i }
+  have hBsk := resolveWithType_annotsKnown { addSkolemTypes C σ with idents := i }
     Env.pushEmptySubstScope (EnvR.updateSubst S) _ et LMonoTy.bool hresolveWith h_push
     (hQ.sigWF _ hinv.factory) (hext "arrow" 2 hready.arrow) (hext "bool" 0 hready.bool)
     (fun c hp _ => Lambda.knownInstance_mono c.ty _ _ hext (hready.literals c hp))
     (Lambda.knownInstance_mono _ _ _ hext (hready.literals (.boolConst true) rfl))
     (Lambda.Subst.RangeKnown_mono _ _ _ hext
       (TEnv.RangeKnown_pushEmptySubstScope Env _ hready.substRange))
-  have hB : BinderAnnotsKnown C
+  have hB : AnnotsKnown C
       (finishDeskolemized σ (EnvR.updateSubst S).stateSubstInfo.subst et) :=
-    binderAnnotations_known_deskolemize
-      (knownTypes_contains_of_getElem?_addSkolemTypes (Crig := C) (fun _ => rfl)) _ hBsk
+    annotsKnown_deskolemize
+      (knownTypes_contains_of_getElem?_addSkolemTypes (Crig := C) (fun _ => rfl)) _
+      (hBsk.of_knownTypes_eq (by rfl))
   have hclear := AmbientClear.prop_step hresolve hunify
     hinv.clear
   have hrangeOut : Lambda.Subst.RangeKnown
@@ -3108,7 +3109,7 @@ private theorem distinct_declWellTyped_output
     rw [TEnv.pushEmptySubstScope_context_eq]
     exact pushEmptyContext_context_FindEq (T := CoreLParams) Env
   have helem : ∀ e' ∈ ets.map (fun et => LExpr.unresolved (LExpr.applySubstT et S.subst)),
-      (LExpr.HasTypeA [] e' sharedTy ∧ BinderAnnotsKnown C e') ∧
+      (LExpr.HasTypeA [] e' sharedTy ∧ AnnotsKnown C e') ∧
         (FactorySigsKnown C.knownTypes C.functions →
           ScopesAnnotAgree C Env.context.dealias.types e') := by
     intro e' he'
@@ -3135,9 +3136,9 @@ private theorem distinct_declWellTyped_output
           habsi (Constraints.unify_absorbs _ _ _ hunify))
     have htyped := Lambda.resolve_HasTypeA_subst ei ets[idx] { C with idents := i } Ei
       EiDirect hriDirect hwfi (hQ.sigWF _ hinv.factory) hresolvedi S.subst habsS
-    have hBi : BinderAnnotsKnown C (LExpr.unresolved (LExpr.applySubstT ets[idx] S.subst)) :=
-      resolve_binderAnnotations_known { C with idents := i } Ei EiDirect ei ets[idx] hriDirect
-        hwfi (hQ.sigWF _ hinv.factory) S.subst habsS hrangeS
+    have hBi : AnnotsKnown C (LExpr.unresolved (LExpr.applySubstT ets[idx] S.subst)) :=
+      (resolve_annotsKnown_absorbing { C with idents := i } Ei EiDirect ei ets[idx] hriDirect
+        hwfi (hQ.sigWF _ hinv.factory) S.subst habsS hrangeS).of_knownTypes_eq (by rfl)
     rw [LExpr.applySubstT_toLMonoTy] at htyped
     rw [hshared ets[idx] (List.getElem_mem hi)] at htyped
     refine ⟨⟨htyped, hBi⟩, fun hs => ?_⟩

@@ -88,11 +88,8 @@ theorem ExprWellTyped.applyTypeSubst {C : LContext CoreLParams} {ts : TypeScopes
     ExprWellTyped C (ts.substTys S) (e.applyTypeSubst S) (LMonoTy.subst S mty) := by
   obtain ⟨hty, hknown, hagree⟩ := h
   refine ⟨by simpa using Lambda.applyTypeSubst_typeCheck (T := CoreLParams) S hty, ?_, ?_⟩
-  · intro t ht
-    rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
-      binderAnnotations_replaceUserProvidedType] at ht
-    obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
-    exact knownInstance_subst _ S t0 hS (hknown t0 ht0)
+  · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
+    exact hknown.replaceUserProvidedType (fun t ht => knownInstance_subst _ S t hS ht)
   · refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_⟩
     · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
         LExpr.freeVars_replaceUserProvidedType] at hx
