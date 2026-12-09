@@ -389,8 +389,9 @@ def phasesReport (resolver : PipelineResolver) (pflags : ParsedFlags)
     2. some check hit an encoding failure, a solver crash or an SMT error, or the back end
        returned no result for some check while the run did not stop
        (`VCResult.isMissingResult`): `internalError`;
-    3. some checked result neither passed nor timed out, such as an assertion that can be false
-       or a cover that is not satisfied or not shown reached: `failuresFound`;
+    3. some checked result neither passed nor timed out, such as an assertion that can be false,
+       a cover that is not satisfied or not shown reached, or, in a bug-finding mode, an
+       unreachable assertion, even when it is the only finding: `failuresFound`;
     4. the run stopped at its first error and left some goals not checked, whatever the goal it
        stopped at reads at the end (a pass or a timeout included): `failuresFound`;
     5. every result passed or timed out: 0.

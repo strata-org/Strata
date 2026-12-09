@@ -765,6 +765,243 @@ private def twice : List (Imperative.AssertId Core.Expression) := [⟨"d", range
     unless agree (phases.map (·.phase)) ids rs do
       throw (IO.userError "groupByOrigin and the filtering definition disagree")
 
+/-! ## Unreachable assertions in bug-finding mode
+
+In a bug-finding mode an unreachable assertion is dead code: its line reads as failing, and the
+run counts it as not passed (`VCResult.passes`). Deductive modes count it as passed (it holds
+vacuously). -/
+
+private def deadCallSitePgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure callee(x : int) {
+  assert [pos]: int.gt(x, 0);
+};
+procedure caller(y : int) {
+  call callee(y);
+  assume [dead]: false;
+  call callee(1);
+};
+procedure lone() {
+  assume [dead]: false;
+  assert [d]: true;
+};
+procedure holdsW(y : int) {
+  assume [ypos]: int.gt(y, 0);
+  assert [w]: int.gt(y, 0);
+};
+procedure twice(y : int) {
+  assume [ypos]: int.gt(y, 0);
+  assert [t]: int.gt(y, 0);
+  assert [t]: int.gt(y, 1);
+};
+procedure holds() {
+  call callee(5);
+  assume [dead]: false;
+  call callee(1);
+};
+procedure split(y : int) {
+  assume [ypos]: int.gt(y, 0);
+  if (int.gt(y, 0)) { assume [t]: true; } else { }
+  assert [x]: int.gt(y, 0);
+};
+#end
+
+-- Inlined, `pos` has a copy at `callee(y)`, which can be false, and a copy at `callee(1)` on a
+-- dead path. The line reports the dead call site, and the run counts the line as not passed.
+/--
+info: "pos: ❌ fail (❗unreachable in this context), passes false"
+-/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith deadCallSitePgm [Strata.Core.passInlineAll]
+    { quietOptions (some ["caller"]) .bugFinding with checkLevel := .full }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.obligation.label}: {r.formatOutcome}, passes {r.passes}")
+
+-- A call site on a dead path is a finding even when the reached call site holds: an assertion
+-- that encodes an API's requirements must not be called where no execution goes.
+/-- info: "pos: ❌ fail (❗unreachable in this context), passes false" -/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith deadCallSitePgm [Strata.Core.passInlineAll]
+    { quietOptions (some ["holds"]) .bugFinding with checkLevel := .full }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.obligation.label}: {r.formatOutcome}, passes {r.passes}")
+
+-- One written assertion that path splitting checks on a reachable path and on a dead one is not a
+-- finding: its paths are merged, and the reached path holds.
+/-- info: "x: ✅ always true and is reachable from declaration entry, passes true" -/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith deadCallSitePgm []
+    { quietOptions (some ["split"]) .bugFinding with checkLevel := .full }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.obligation.label}: {r.formatOutcome}, passes {r.passes}")
+
+-- A lone unreachable assertion, in each of the four check modes.
+/--
+info: "bugFinding: passes false\nbugFindingAssumingCompleteSpec: passes false\ndeductive: passes true\ndeductiveAssumingSatisfiablePaths: passes true"
+-/
+#guard_msgs in
+#eval do
+  let modes : List Core.VerificationMode :=
+    [.bugFinding, .bugFindingAssumingCompleteSpec, .deductive, .deductiveAssumingSatisfiablePaths]
+  let mut out := #[]
+  for mode in modes do
+    let rs ← verifiedWith deadCallSitePgm []
+      { quietOptions (some ["lone"]) mode with checkLevel := .full }
+    for r in rs do out := out.push s!"{mode}: passes {r.passes}"
+  return "\n".intercalate out.toList
+
+-- Under `stopOnFirstError`, the stop is decided on each path's result, so an unreachable assertion
+-- does not stop a bug-finding run: it may be one dead path of a check another path reaches
+-- (`VCResult.stopsRun`). It still counts as not passed (above).
+#guard
+  let dead : Core.VCResult := { bugFindingResult "d" .assert false with
+    outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .unsat } }
+  !dead.stopsRun && !dead.passes
+
+private def perPathPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure split4(y : int) {
+  var a : int;
+  assume [ygt5]: int.gt(y, 5);
+  if (int.lt(y, 1)) { a := 2; } else { a := 1; }
+  assert [x4]: int.gt(y, 3);
+  assert [z4]: int.ge(y, 2);
+};
+procedure later(y : int) {
+  assume [ypos]: int.gt(y, 0);
+  assert [w]: int.gt(y, 0);
+};
+procedure three(y : int) {
+  var a : int;
+  assume [ypos]: int.gt(y, 0);
+  if (int.lt(y, 0)) { a := 0; } else { if (int.lt(y, 5)) { a := 1; } else { a := 2; } }
+  assert [q]: int.gt(y, 3);
+};
+procedure pf(y : int) {
+  var a : int;
+  if (int.gt(y, 0)) { a := 1; } else { a := 0; }
+  assert [m]: int.gt(a, 0);
+};
+procedure dbody() {
+  var i : int;
+  i := 0;
+  while (int.lt(i, 10))
+    invariant int.le(i, 10)
+  {
+    assume [dead]: false;
+    i := int.add(i, 1);
+  }
+};
+procedure dl() {
+  var k : int;
+  k := 0;
+  assume [nope]: false;
+  while (int.lt(k, 3))
+    invariant int.le(k, 3)
+  {
+    k := int.add(k, 1);
+  }
+};
+#end
+
+-- Symbolic execution that keeps each path (`symexec .never`) checks `x4` and `z4` on a reachable
+-- path and on a dead one. The paths of one written assertion are merged, so in bug-finding mode
+-- each line passes, and under `stopOnFirstError` the run checks every goal.
+/--
+info: "stop false: x4 passes true, z4 passes true, w passes true\nstop true: x4 passes true, z4 passes true, w passes true"
+-/
+#guard_msgs in
+#eval do
+  let mut out := #[]
+  for stop in [false, true] do
+    let rs ← verifiedWith perPathPgm []
+      { quietOptions (some ["split4", "later"]) .bugFinding with
+        checkLevel := .full, stopOnFirstError := stop, vcgen := .symexec .never }
+    out := out.push (s!"stop {stop}: " ++ ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+      s!"{r.obligation.label} passes {r.passes}"))
+  return "\n".intercalate out.toList
+
+-- Merging the paths of one check does not hide a reached path that can be false: `q` has a dead
+-- path, a path where it can be false (`y = 1`) and one where it holds, and the line does not
+-- pass in either bug-finding mode, with symbolic execution per path or merged, nor with the
+-- default VC generator.
+/-- info: "q passes false: 6 of 6" -/
+#guard_msgs in
+#eval do
+  let mut fails := 0
+  let mut n := 0
+  for mode in [Core.VerificationMode.bugFinding, .bugFindingAssumingCompleteSpec] do
+    for vcgen in [Core.VCGenMode.symexec .never, .symexec .always, .wp] do
+      let rs ← verifiedWith perPathPgm []
+        { quietOptions (some ["three"]) mode with checkLevel := .full, vcgen := vcgen }
+      n := n + 1
+      if rs.size == 1 && rs.toList.all (fun (r : Core.VCResult) =>
+          r.obligation.label == "q" && !r.passes) then fails := fails + 1
+  return s!"q passes false: {fails} of {n}"
+
+-- A loop whose body always ends in `assume false`: only the invariant's maintenance is
+-- unreachable, and the line names it and counts as not passed.
+/-- info: "❌ fail (❗unreachable in this context): maintenance, passes false" -/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith perPathPgm []
+    { quietOptions (some ["dbody"]) .bugFinding with checkLevel := .full }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.formatOutcome}, passes {r.passes}")
+
+-- A reached path on which an assertion is always false stays a definite failure under symbolic
+-- execution per path: only a path no execution takes is merged into the others.
+/-- info: "m: ❌ always false and is reachable from declaration entry, definite failure true" -/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith perPathPgm []
+    { quietOptions (some ["pf"]) .bugFinding with checkLevel := .full, vcgen := .symexec .never }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.obligation.label}: {r.formatOutcome}, definite failure {r.isBugFindingFailure}")
+
+-- A loop invariant on a dead path: the line reads as unreachable, names the parts that do not
+-- pass, and counts as not passed.
+/-- info: "❌ fail (❗unreachable in this context): entry, maintenance, passes false" -/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith perPathPgm []
+    { quietOptions (some ["dl"]) .bugFinding with checkLevel := .full }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.formatOutcome}, passes {r.passes}")
+
+-- A lone unreachable assertion still reads as unreachable and counts as not passed, with and
+-- without `stopOnFirstError`; the run goes on past it to the next goal.
+/--
+info: "stop false: d ❌ fail (❗unreachable in this context) passes false, w passes true\nstop true: d ❌ fail (❗unreachable in this context) passes false, w passes true"
+-/
+#guard_msgs in
+#eval do
+  let mut out := #[]
+  for stop in [false, true] do
+    let rs ← verifiedWith deadCallSitePgm []
+      { quietOptions (some ["lone", "holdsW"]) .bugFinding with
+        checkLevel := .full, stopOnFirstError := stop }
+    out := out.push (s!"stop {stop}: " ++ ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+      if r.obligation.label == "d" then s!"d {r.formatOutcome} passes {r.passes}"
+      else s!"{r.obligation.label} passes {r.passes}"))
+  return "\n".intercalate out.toList
+
+-- The paths of one check merge, but two checks written with the same label stay apart: in
+-- `twice`, the first `t` holds and the second can fail, and under per-path symbolic execution
+-- each keeps a line of its own, the second failing.
+/-- info: "t: passes true, t: passes false" -/
+#guard_msgs in
+#eval do
+  let rs ← verifiedWith deadCallSitePgm []
+    { quietOptions (some ["twice"]) .bugFinding with checkLevel := .full, vcgen := .symexec .never }
+  return ", ".intercalate (rs.toList.map fun (r : Core.VCResult) =>
+    s!"{r.obligation.label}: passes {r.passes}")
+
 end Core.OriginGrouping.Tests
 
 end

@@ -2592,14 +2592,21 @@ def VCResult.isNotSuccess (vcResult : Core.VCResult) :=
     does not pass. In deductive mode a cover gets only the
     satisfiability check (`checksFor`), so a satisfied cover never has a proven validity. In
     bug-finding mode an assertion that can be true does not pass by this predicate, though its
-    line, diagnostic and SARIF level read it as passing. This predicate is for reporting only:
+    line, diagnostic and SARIF level read it as passing. In a bug-finding mode an unreachable
+    assertion does not pass either: its line reads as failing (dead code, `bugFindingFailure`),
+    and the summary agrees, though its validity is proven. This predicate is for reporting only:
     the deductive-verification verdicts read `isSuccess`, since a satisfied cover proves no
     property. -/
 def VCResult.passes (vr : VCResult) : Bool :=
   match vr.outcome with
   | .ok o =>
     if vr.obligation.property == .cover then o.coverPasses
-    else o.isPass
+    else o.isPass && (vr.checkMode.isDeductive || !o.unreachable)
+  | .error _ => false
+
+def VCResult.isUnreachable (vr : VCResult) : Bool :=
+  match vr.outcome with
+  | .ok o => o.unreachable
   | .error _ => false
 
 /-- Whether a result stops a run under `stopOnFirstError`: it was checked (no
@@ -2607,9 +2614,12 @@ def VCResult.passes (vr : VCResult) : Bool :=
     pass (`VCResult.passes`). Every path decides the stop on that outcome, so the run stops at
     the first goal it reports as not passing: it goes on past a cover the VC check confirms (an
     `unknown` with a model it makes `sat`), and stops at a result that passed as answered and
-    that the VC check demotes. -/
+    that the VC check demotes. The stop is decided on each path's result, before the paths of one
+    check are merged, so an unreachable assertion does not stop a bug-finding run: it may be one
+    dead path of a check another path reaches and passes. -/
 def VCResult.stopsRun (vr : VCResult) : Bool :=
-  vr.notChecked.isNone && !vr.passes
+  vr.notChecked.isNone && !vr.passes &&
+    !(vr.obligation.property != .cover && !vr.checkMode.isDeductive && vr.isUnreachable)
 
 /-- An obligation a run stopped at its first error did not ask (`VCResult.notChecked`). -/
 def VCResult.isNotChecked (vr : VCResult) : Bool :=
@@ -2636,11 +2646,6 @@ def VCResult.noResultReason : String := "the verification back end returned no r
     end, unlike an obligation a stopped run did not ask. -/
 def VCResult.isMissingResult (vr : VCResult) : Bool :=
   vr.notChecked == some VCResult.noResultReason
-
-def VCResult.isUnreachable (vr : VCResult) : Bool :=
-  match vr.outcome with
-  | .ok o => o.unreachable
-  | .error _ => false
 
 def VCResult.isBugFindingSuccess (vr : VCResult) : Bool :=
   match vr.outcome with
@@ -3205,9 +3210,14 @@ def callSitesOf (md : Imperative.MetaData Expression) (members : List VCResult) 
       -- Members reported under another id than the line's (an invariant's parts, inlined
       -- copies), and the members of an id the program writes more than once (two assertions with
       -- the same label and metadata), are distinct checks, so a definite failure of one is kept
-      -- in bug-finding mode. The paths of one check written once are merged together.
+      -- in bug-finding mode. The paths of one check written once are merged together. Symbolic
+      -- execution marks each of its paths as the only check (`AssertId.sameCheck`): such a path
+      -- is kept as a member when some execution reaches it, so a definite failure on it is kept,
+      -- and merged when none does, since a path no execution takes is no finding about a check
+      -- another path reaches.
       let distinct := (r :: more).filter fun m =>
-        m.assertId != k.assertId || 1 < ix.count k.assertId
+        !m.assertId.sameCheck k.assertId || (m.assertId != k.assertId && !m.isUnreachable) ||
+          1 < ix.count k.assertId
       let v := (more.foldl VCResult.merge r).keepBugFindingFailure distinct
       some { v with
         obligation := { v.obligation with label := k.assertId.label, metadata := k.assertId.md }

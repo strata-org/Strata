@@ -89,7 +89,7 @@ def verifyOptionsFlags : List Flag := [
               --no-solve.",
     takesArg := .arg "scope" },
   { name := "stop-on-first-error",
-    help := "Exit after the first verification error." },
+    help := "Exit after the first verification error. In a bug-finding mode an unreachable assertion counts as failed but does not stop the run: it may be one dead path of a check another path reaches." },
   { name := "strict-coverage",
     help := "Fail the run when the verification back end returns no result for a check on a reachable path. Without it, such a check reads not checked and the run exits with code 3." },
   { name := "use-array-theory",

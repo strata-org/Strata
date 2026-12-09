@@ -52,7 +52,9 @@ def AssertId.eraseMessageOnly [BEq P.Ident] (a : AssertId P) : AssertId P :=
     `MetaData.onlyCheck` only to a check whose label and metadata no other check of the program
     has, so erasing it maps each marked check back to its own identifier. Program text can
     also write that field (`@[symExecOnlyCheck]`); two parsed checks still differ by their
-    source locations, so erasing it merges none of them. -/
+    source locations, so erasing it merges none of them. A program built through the API that
+    writes the field on only one of two checks otherwise equal (same label and metadata) is
+    outside this: erasing it makes them one check. -/
 def AssertId.sameCheck [DecidableEq P.Ident] [DecidableEq P.Expr] (a b : AssertId P) : Bool :=
   a.label == b.label && a.eraseMessageOnly.md == b.eraseMessageOnly.md
 

@@ -434,7 +434,8 @@ structure VerifyOptions where
   cvc5RetryTimeout : Nat := 0
   -- Verification behavior
   /-- Exit after the first verification error instead of
-      continuing. -/
+      continuing. In a bug-finding mode an unreachable assertion counts as failed but does not
+      stop the run (`VCResult.stopsRun`). -/
   stopOnFirstError : Bool
   /-- Fail the run when the verification back end returns no result for a check on a reachable
       path, instead of reporting that check as not checked (which the CLI exits on with code 3). -/
