@@ -2148,7 +2148,7 @@ theorem resolveWithType_deskolemized_annotAgree
     ScopesAnnotAgree.of_find? (Γ := TContext.subst E.context.resolveTypes S) (fun _ => rfl) hA
   have hamb : AmbientDeskol σ (addSkolemTypes C σ)
       { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst } :=
-    ⟨fun _ => rfl, rfl, FactorySigDeskolemizes.refl_of_fixed _ _ hfixed⟩
+    ⟨fun _ => rfl, rfl, FactorySigDeskolemizes.refl_of_fixed _ _ hfixed, fun _ _ _ h => h⟩
   have hD := TypeSpec.ScopesAnnotAgree.deskolemize hamb hsc hfac'
     (FactorySigDeskolSafe.of_fixed _ _ hfixed) hA0
   exact ScopesAnnotAgree.of_functions_eq

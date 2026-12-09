@@ -418,7 +418,7 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
       (.quant m .all "x" (some .int) (.const m (.boolConst true))
         (.const m (.boolConst true)))
       .bool := by
-  refine ⟨.quant (.const rfl) (.const rfl), ⟨?_, by simp [LExpr.opAnnots]⟩, ⟨?_, ?_, ?_⟩⟩
+  refine ⟨.quant (.const rfl) (.const rfl), ⟨?_, by simp [LExpr.opAnnots]⟩, ⟨?_, ?_, ?_, ?_⟩⟩
   · intro t ht
     simp only [LExpr.binderAnnotations, Option.toList, List.cons_append, List.nil_append,
       List.mem_cons, List.not_mem_nil, or_false] at ht
@@ -431,6 +431,42 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
     simp [LExpr.opAnnots] at ho
   · intro o ho
     simp [LExpr.getOps] at ho
+  · intro c hc
+    simp only [LExpr.getConsts, List.mem_append, List.mem_singleton, or_self] at hc
+    subst hc
+    rfl
+
+/-- A datatype value is not well-typed in a context with no functions, in any scope, at any type:
+    its operator `Foo.mk` names no constructor of the context. -/
+example (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy) :
+    ¬ ExprWellTyped { C with functions := Lambda.Factory.default } ts
+      (.const m (.dataConst "Foo.mk" [] (.tcons "Foo" []) ⟨[]⟩)) mty := by
+  intro h
+  have hc := h.2.2.ctorsKnown (.dataConst "Foo.mk" [] (.tcons "Foo" []) ⟨[]⟩)
+    (by simp [LExpr.getConsts])
+  simp [LConst.ctorsIn, Factory.isGroundConstr, Lambda.Factory.getElem?_eq_find?,
+    Lambda.Factory.default] at hc
+
+/-- A datatype value is not well-typed when its operator names a function of the context that is
+    no constructor: `ctorsKnown` asks for a constructor, not just a function of that name (as
+    `opsKnown` does for operators). -/
+example (C : LContext CoreLParams) (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy)
+    (n : String) (as : List LSort) (s : LSort) (es : List LConst) (f : LFunc CoreLParams)
+    (hf : C.functions[n]? = some f) (hnc : f.isConstr = false) :
+    ¬ ExprWellTyped C ts (.const m (.dataConst n as s ⟨es⟩)) mty := by
+  intro h
+  have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp [LExpr.getConsts])
+  simp [LConst.ctorsIn, Factory.isGroundConstr, hf, hnc] at hc
+
+/-- A datatype value is not well-typed when its operator names a constructor of the context at
+    another output sort: `ctorsKnown` checks the signature. -/
+example (C : LContext CoreLParams) (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy)
+    (n : String) (as : List LSort) (s : LSort) (es : List LConst) (f : LFunc CoreLParams)
+    (hf : C.functions[n]? = some f) (hout : f.output ≠ s.toMonoTy) :
+    ¬ ExprWellTyped C ts (.const m (.dataConst n as s ⟨es⟩)) mty := by
+  intro h
+  have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp [LExpr.getConsts])
+  simp [LConst.ctorsIn, Factory.isGroundConstr, hf, hout] at hc
 
 /-! ### Variable declarations -/
 

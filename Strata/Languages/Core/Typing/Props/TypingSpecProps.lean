@@ -276,9 +276,9 @@ private theorem exprWellTyped_withRigid (C : LContext CoreLParams)
   funext ts e mty
   exact propext
     ⟨fun h => ⟨h.1, h.2.1.of_knownTypes_eq (by rfl), h.2.2.fvarsDeclared, h.2.2.opsInstantiate,
-      h.2.2.opsKnown⟩,
+      h.2.2.opsKnown, h.2.2.ctorsKnown⟩,
     fun h => ⟨h.1, h.2.1.of_knownTypes_eq (by rfl), h.2.2.fvarsDeclared, h.2.2.opsInstantiate,
-      h.2.2.opsKnown⟩⟩
+      h.2.2.opsKnown, h.2.2.ctorsKnown⟩⟩
 
 /-- Imperative command typing does not read the rigid type variables of the
     context. -/
@@ -2359,7 +2359,7 @@ theorem ExprWellTyped.of_scopeExtends {C : LContext CoreLParams} {ts ts' : TypeS
     {e : Expression.Expr} {mty : LMonoTy} (hext : ScopeExtends ts ts')
     (h : ExprWellTyped C ts e mty) : ExprWellTyped C ts' e mty :=
   ⟨h.1, h.2.1, ⟨fun x ann hx => hext _ _ (h.2.2.fvarsDeclared x ann hx),
-    h.2.2.opsInstantiate, h.2.2.opsKnown⟩⟩
+    h.2.2.opsInstantiate, h.2.2.opsKnown, h.2.2.ctorsKnown⟩⟩
 
 /-- An expression typed in a context is typed in any context extending it. -/
 theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : TypeScopes}
@@ -2371,7 +2371,8 @@ theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : Type
       exact ⟨f, xs, body, hext.functions _ _ hf, hty, hsub⟩,
      fun o ho => by
       obtain ⟨f, hf⟩ := Option.isSome_iff_exists.1 (h.2.2.opsKnown o ho)
-      rw [hext.functions _ _ hf]; rfl⟩⟩
+      rw [hext.functions _ _ hf]; rfl,
+     LExpr.ctorsIn_mono (Factory.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
 
 mutual
 
@@ -2496,7 +2497,8 @@ theorem ExprWellTyped.tt (C : LContext CoreLParams) (ts : TypeScopes) :
   ⟨.const rfl, ⟨by simp [HasBool.tt, Core.true, LExpr.binderAnnotations],
     by simp [HasBool.tt, Core.true, LExpr.opAnnots]⟩,
     ⟨by simp [HasBool.tt, Core.true, LExpr.freeVars], by simp [HasBool.tt, Core.true,
-      LExpr.opAnnots], by simp [HasBool.tt, Core.true, LExpr.getOps]⟩⟩
+      LExpr.opAnnots], by simp [HasBool.tt, Core.true, LExpr.getOps],
+      LExpr.ctorsIn_const.2 rfl⟩⟩
 
 /-- The integer literal `0` is an integer. -/
 theorem ExprWellTyped.zero (C : LContext CoreLParams) (ts : TypeScopes) :
@@ -2504,7 +2506,7 @@ theorem ExprWellTyped.zero (C : LContext CoreLParams) (ts : TypeScopes) :
   ⟨.const rfl, ⟨by simp [HasInt.zero, LExpr.binderAnnotations],
     by simp [HasInt.zero, LExpr.opAnnots]⟩,
     ⟨by simp [HasInt.zero, LExpr.freeVars], by simp [HasInt.zero, LExpr.opAnnots],
-      by simp [HasInt.zero, LExpr.getOps]⟩⟩
+      by simp [HasInt.zero, LExpr.getOps], LExpr.ctorsIn_const.2 rfl⟩⟩
 
 /-- A variable declared at `int`, annotated with the integer type, is an integer. -/
 theorem ExprWellTyped.intFvar {C : LContext CoreLParams} {ts : TypeScopes}
@@ -2517,7 +2519,8 @@ theorem ExprWellTyped.intFvar {C : LContext CoreLParams} {ts : TypeScopes}
         List.mem_cons, Prod.mk.injEq, Option.some.injEq, List.not_mem_nil, or_false] at hy
       obtain ⟨rfl, rfl⟩ := hy
       exact hx,
-     by simp [HasFvar.mkTypedFvar, LExpr.opAnnots], by simp [HasFvar.mkTypedFvar, LExpr.getOps]⟩⟩
+     by simp [HasFvar.mkTypedFvar, LExpr.opAnnots], by simp [HasFvar.mkTypedFvar, LExpr.getOps],
+     LExpr.ctorsIn_fvar⟩⟩
 
 /-- The negation of a boolean is a boolean, in a context whose `Bool.Not` is Core's and that
     registers Core's types. -/
@@ -2528,12 +2531,14 @@ theorem ExprWellTyped.not {C : LContext CoreLParams} {ts : TypeScopes} {g : Expr
   simp only [HasBoolOps.not]
   split
   · exact ⟨.const rfl, ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩,
-      ⟨by simp [LExpr.freeVars], by simp [LExpr.opAnnots], by simp [LExpr.getOps]⟩⟩
+      ⟨by simp [LExpr.freeVars], by simp [LExpr.opAnnots], by simp [LExpr.getOps],
+        LExpr.ctorsIn_const.2 rfl⟩⟩
   · have hop : (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
         (.op default ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)) : Expression.Expr) := rfl
     rw [hop]
     refine ⟨.app .op h.1, ⟨?_, fun o t ht => ?_⟩,
-      ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_⟩⟩
+      ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_,
+        LExpr.ctorsIn_app.2 ⟨LExpr.ctorsIn_op, h.2.2.ctorsKnown⟩⟩⟩
     · simpa [LExpr.binderAnnotations] using h.2.1.binder
     · simp only [LExpr.opAnnots, Option.toList_some, List.map_cons, List.map_nil,
         List.singleton_append, List.mem_cons] at ht
@@ -2568,7 +2573,9 @@ theorem ExprWellTyped.lt {C : LContext CoreLParams} {ts : TypeScopes} {a b : Exp
   simp only [HasIntOps.lt]
   rw [hop]
   refine ⟨.app (.app .op ha.1) hb.1, ⟨?_, fun o t ht => ?_⟩,
-    ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_⟩⟩
+    ⟨fun y ann hy => ?_, fun o ty ho => ?_, fun o ho => ?_,
+      LExpr.ctorsIn_app.2 ⟨LExpr.ctorsIn_app.2 ⟨LExpr.ctorsIn_op, ha.2.2.ctorsKnown⟩,
+        hb.2.2.ctorsKnown⟩⟩⟩
   · intro t ht
     simp only [LExpr.binderAnnotations, List.nil_append, List.mem_append] at ht
     rcases ht with ht | ht

@@ -3149,7 +3149,7 @@ theorem StatementsHasTypeΔ_of_deskolemized_outputAgree
       { C₀ with rigidTypeVars := C₀.rigidTypeVars ++ σ.map Prod.fst } :=
     ⟨fun x => addSkolemTypes_getElem?_congr C₀ _ σ (fun _ => rfl) x,
      rigidTypeVars_addSkolemTypes C₀ σ,
-     by simpa only [addSkolemTypes] using h_base⟩
+     by simpa only [addSkolemTypes] using h_base, fun _ _ _ h => h⟩
   obtain ⟨Cout', Γout', Δout', hd, -, hsco, henvo, -⟩ :=
     StatementsHasTypeΔ_deskol H ss h hstrict h_inv0 h_ann h_src h_lit
       (rigid_mem_addSkolemTypes C₀ σ) h_np
@@ -5116,7 +5116,7 @@ theorem TypeSpec.StatementsWellTyped.deskolemize (σ : RigidNames) (hpfx : Rigid
       { C₀ with rigidTypeVars := C₀.rigidTypeVars ++ σ.map Prod.fst } :=
     ⟨fun x => addSkolemTypes_getElem?_congr C₀ _ σ (fun _ => rfl) x,
      rigidTypeVars_addSkolemTypes C₀ σ,
-     by simpa only [addSkolemTypes] using hbase⟩
+     by simpa only [addSkolemTypes] using hbase, fun _ _ _ h => h⟩
   have hwfSk : FactorySigWF (T := CoreLParams) (addSkolemTypes C₀ σ).functions := by
     simpa only [addSkolemTypes_functions] using hwf
   have hsafeSk : FactorySigDeskolSafe σ (addSkolemTypes C₀ σ).functions := by

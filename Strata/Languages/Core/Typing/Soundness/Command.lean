@@ -1457,11 +1457,14 @@ theorem DeskolemizesScope.insert (σ : RigidNames) (Γ Γ' : TContext Unit)
       Strata.Util.HMaps.find?_insert_ne _ _ _ _ hy, h.2 y]
 
 /-- `Csk` is `Crig` skolemized by `σ`: the same type lookups once `σ`'s constants are added to
-    `Crig`, the same rigid type parameters, and deskolemized function signatures. -/
+    `Crig`, the same rigid type parameters, deskolemized function signatures, and every
+    constructor of `Csk` at a ground signature is one of `Crig`. -/
 structure AmbientDeskol (σ : RigidNames) (Csk Crig : LContext CoreLParams) : Prop where
   knownTypes_eq : ∀ x : String, Csk.knownTypes[x]? = (addSkolemTypes Crig σ).knownTypes[x]?
   rigidTypeVars_eq : Csk.rigidTypeVars = Crig.rigidTypeVars
   functions_deskol : FactorySigDeskolemizes σ Csk.functions Crig.functions
+  ctors : ∀ n as s, Csk.functions.isGroundConstr n as s = true →
+    Crig.functions.isGroundConstr n as s = true
 
 /-- Deskolemizing an expression, its type scope and its ambient context keeps annotation
     agreement, when every signature is well formed and safe to deskolemize. -/
@@ -1472,7 +1475,7 @@ theorem TypeSpec.ScopesAnnotAgree.deskolemize {σ : RigidNames} {Csk Crig : LCon
     (hsafe : FactorySigDeskolSafe σ Csk.functions)
     {e : Expression.Expr} (ha : TypeSpec.ScopesAnnotAgree Csk Γ.types e) :
     TypeSpec.ScopesAnnotAgree Crig Γ'.types (mapExprTys (deskolemizeTy σ) e) := by
-  refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_⟩
+  refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_, fun c hc => ?_⟩
   · simp only [mapExprTys, LExpr.freeVars_replaceUserProvidedType] at hx
     obtain ⟨⟨y, oty⟩, hmem, heq⟩ := List.mem_map.mp hx
     cases oty with
@@ -1502,6 +1505,8 @@ theorem TypeSpec.ScopesAnnotAgree.deskolemize {σ : RigidNames} {Csk Crig : LCon
   · simp only [mapExprTys, LExpr.getOps_replaceUserProvidedType] at ho
     rw [← (hamb.functions_deskol o.name).1]
     exact ha.opsKnown o ho
+  · rw [getConsts_mapExprTys] at hc
+    exact LConst.ctorsIn_mono hamb.ctors c (ha.ctorsKnown c hc)
 
 /-! ## Called procedure signatures fixed by deskolemizing -/
 
@@ -2298,7 +2303,7 @@ theorem addKnownTypeWithError_deskolemize
     ∃ Cnew', Crig.addKnownTypeWithError
         { name := tc.name, metadata := tc.numargs } default = .ok Cnew' ∧
       AmbientDeskol σ Cnew Cnew' := by
-  obtain ⟨hknown, hrigid, hfac⟩ := hamb
+  obtain ⟨hknown, hrigid, hfac, hctors⟩ := hamb
   simp only [LContext.addKnownTypeWithError, KnownTypes.addWithError, Identifiers.addWithError,
     Std.HashMap.containsThenInsertIfNew_fst, Std.HashMap.containsThenInsertIfNew_snd,
     bind, Except.bind] at h
@@ -2328,7 +2333,7 @@ theorem addKnownTypeWithError_deskolemize
   have hmemRig : tc.name ∉ Crig.knownTypes := by
     rw [Std.HashMap.mem_iff_isSome_getElem?, hrigNone]; simp
   refine ⟨{ Crig with knownTypes := Crig.knownTypes.insertIfNew tc.name tc.numargs }, ?_,
-    fun x => ?_, hrigid, hfac⟩
+    fun x => ?_, hrigid, hfac, hctors⟩
   · simp only [LContext.addKnownTypeWithError, KnownTypes.addWithError,
       Identifiers.addWithError, KnownType.arity, Std.HashMap.containsThenInsertIfNew_fst,
       Std.HashMap.containsThenInsertIfNew_snd, bind, Except.bind, hrigContains,

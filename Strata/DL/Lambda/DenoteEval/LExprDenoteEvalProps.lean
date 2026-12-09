@@ -2238,11 +2238,8 @@ theorem Factory.Extends.mem_name {F F' : @Factory T} (h : F.Extends F') {n : Str
 /-- A constructor of `F` at a ground signature is one of a factory extending `F`. -/
 theorem Factory.Extends.isGroundConstr {F F' : @Factory T} (h : F.Extends F') (n : String)
     (as : List LSort) (s : LSort) :
-    F.isGroundConstr n as s = true → F'.isGroundConstr n as s = true := by
-  unfold Factory.isGroundConstr
-  cases hF : F[n]? with
-  | none => simp
-  | some f => rw [h.getElem? hF]; exact id
+    F.isGroundConstr n as s = true → F'.isGroundConstr n as s = true :=
+  Factory.isGroundConstr_mono (fun _ _ hg => h.getElem? hg) n as s
 
 /-- A factory extending `F` finds the function of `F` under its name. -/
 theorem Factory.Extends.getElem {F F' : @Factory T} (h : F.Extends F') {n : String}

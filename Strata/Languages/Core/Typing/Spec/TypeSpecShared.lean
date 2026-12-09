@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Function
 public import Strata.DL.Lambda.LExprWF
 public import Strata.DL.Lambda.LExprTypeEnv
 public import Strata.Util.HMaps
+public import Strata.DL.Lambda.LConstData
 
 /-! ## Definitions shared by the typing relation and the typing rules of `ProgramTypeSpec`
 
@@ -106,7 +107,8 @@ structure AnnotsKnown (C : LContext CoreLParams) (e : Expression.Expr) : Prop wh
   /-- Every operator annotation is an instance of the known types. -/
   op : ∀ o t, (o, t) ∈ LExpr.opAnnots e → LMonoTy.knownInstance t C.knownTypes = true
 
-/-- The annotations of `e` agree with the variable scopes `ts` and the function table of `C`. -/
+/-- The annotations of `e` agree with the variable scopes `ts` and the function table of `C`, and
+    so do its datatype values. -/
 structure ScopesAnnotAgree (C : LContext CoreLParams) (ts : TypeScopes) (e : Expression.Expr) :
     Prop where
   /-- Every annotated free variable is declared in `ts` at its annotation. -/
@@ -118,6 +120,11 @@ structure ScopesAnnotAgree (C : LContext CoreLParams) (ts : TypeScopes) (e : Exp
       ∃ τ, ty = LMonoTy.subst τ body
   /-- Every operator names a function of `C`. -/
   opsKnown : ∀ o ∈ LExpr.getOps e, (C.functions[o.name]?).isSome
+  /-- Every datatype value in a constant of `e` names a constructor of `C` at its signature
+      (`LExpr.CtorsIn`). Source programs hold no datatype value, since the type checker rejects
+      them; datatype values appear once evaluation folds constructor applications into
+      constants, so a phase that folds must keep this field. -/
+  ctorsKnown : LExpr.CtorsIn C.functions e
 
 /-- The variable scopes `ts` with one new scope binding each input parameter to its type. -/
 def procInputScopes (ts : TypeScopes) (proc : Procedure) : TypeScopes :=
