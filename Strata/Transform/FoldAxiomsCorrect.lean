@@ -9,6 +9,11 @@ public import Strata.Transform.FoldAxioms
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.DL.Imperative.CmdSemantics
 public import Strata.DL.Lambda.Denote.Assumptions
+public import Strata.DL.Lambda.LExprEvalDenote
+public import Strata.Transform.Simplify.EvalSoundFold
+public import Strata.Languages.Core.FactoryEvalSoundWF
+import all Strata.DL.Lambda.LExprEvalDenote
+import all Strata.Transform.Simplify.FoldFactory
 import all Strata.Transform.FoldAxioms
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.Transform.Simplify.Expr
@@ -33,12 +38,18 @@ the input. And folding keeps values only on operators annotated at instances of 
 signatures (`Lambda.OpsConsistentR`): `Int.Add` annotated at `int → int → bool` denotes a
 Boolean, which folding replaces by an integer (`fold_mistyped`).
 
-`AxiomFoldSound` is stated, not proved. Expressions evaluate by their denotation under a
-model of the runtime factory, while `Simplify.fold` rewrites with the fuel-based reducer
-`LExpr.eval` and the concrete evaluators of the folding factory. Proving it needs the
-reducer to be sound for the denotation: each step it takes, and each concrete evaluator of
-the folding factory, keeps the denotation under the runtime factory's model, and keeps the
-term well typed.
+`AxiomFoldSound` holds for the folding factory of a run whose factory meets the conditions of
+evaluator soundness and has evaluators that do not read the annotations of free variables, for
+every runtime factory over that factory (`axiomFoldSound_runCtx`): in particular for
+`Core.Factory` and for the program factories built from it with user functions
+(`axiomFoldSound_coreFactory`, `axiomFoldSound_programFactory`). Expressions evaluate by their
+denotation under a model of the runtime factory, with each free variable annotated by the sort
+of its stored value, while `Simplify.fold` rewrites the expression as written with the
+fuel-based reducer `LExpr.eval`; the reducer keeps the denotation
+(`Lambda.eval_denote_soundAt`), and its steps commute with re-annotating free variables
+(`Lambda.LExpr.StepStar.annotateFvars`), which gives the general form
+(`axiomFoldSound_of`). As stated, `AxiomFoldSound F Fs` does not hold for every `F` and `Fs`:
+it needs the model of `Fs` to interpret the functions of `F` as `F` computes them.
 
 TODO: state the result as `SemanticallyEquivalent` of `Strata/Transform/Specification.lean`
 over `EventLang.coreBlock`, once that semantics reads the program's axioms; bodies are
@@ -46,6 +57,8 @@ unchanged, so only the axioms the entry store must satisfy differ.
 
 Key theorems: `foldAxiomsPhase_decls`, `foldAxiomsPhase_run`,
 `foldAxiomsPhase_modelPreserving`, `groundAxiomsHold_fold`, `axiomsHold_foldDecl`,
+`axiomFoldSound_of`, `axiomFoldSound_runCtx`, `axiomFoldSound_programFactory`,
+`axiomFoldSound_coreFactory`,
 `fold_gives_value`, `fold_mistyped`. -/
 
 namespace Core
@@ -66,18 +79,67 @@ abbrev runCtx (program : Program) (F0 : Lambda.Factory CoreLParams) : Simplify.C
 /-- **Folding an axiom is sound**: on an expression whose operators are consistent with the
     folding factory `F`, `Simplify.fold` keeps the value the expression has under the runtime
     factory `Fs`, in every well-formed store. It carries the link between the model of `Fs`
-    and `F`, as `EqualitySimplification.FoldSound` does.
-
-    TODO: prove it. A proof needs the fuel-based reducer and the folding factory's concrete
-    evaluators to keep the denotation of a well-typed expression under the model of `Fs`, and
-    to keep its free variables and their annotations, so that the store still defines and
-    annotates the result alike. It also needs the model of `Fs` to interpret every function of
-    `F` as `F` computes it, including the functions declared after a procedure and the
-    datatype functions, which a procedure's entry factory does not constrain. -/
+    and `F`, as `EqualitySimplification.FoldSound` does. `axiomFoldSound_of` proves it from
+    conditions on `F` and the model of `Fs`, and `axiomFoldSound_runCtx` for the folding
+    factory of a run over every runtime factory over the run's factory. -/
 @[expose] def AxiomFoldSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory)
     (fuel : Nat) : Prop :=
   ∀ σ e v, Lambda.OpsConsistentR F e → WellFormedStore σ Fs →
     Expression.eval Fs σ e = some v → Expression.eval Fs σ (Simplify.fold F fuel e) = some v
+
+/-- Core identifiers carry no metadata, so their names determine them. -/
+private theorem coreIdent_eq_of_name {a b : CoreIdent} (h : a.name = b.name) : a = b := by
+  cases a; cases b; cases h; rfl
+
+/-- **Folding an axiom is sound** with a folding factory `F` that meets the conditions of
+    evaluator soundness (`Lambda.Factory.EvalSoundWF`), whose evaluators do not read the
+    annotations of free variables (`Lambda.Factory.EvalAnnotates`), and that the model of the
+    runtime factory `Fs` interprets consistently: its function bodies and concrete evaluators,
+    and its constructors, denote under the model of `Fs` what they compute. -/
+theorem axiomFoldSound_of {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory}
+    {fuel : Nat} (hlaws : Lambda.Factory.EvalSoundWF F) (hEA : Lambda.Factory.EvalAnnotates F)
+    (hIC : Lambda.Factory.InterpConsistent Fs.model.tcInterp Fs.model.opInterp F)
+    (hCC : Lambda.ConstrInterpConsistent Fs.model.tcInterp Fs.model.opInterp F) :
+    AxiomFoldSound F Fs fuel := by
+  obtain ⟨⟨tf, hwf⟩, hstep⟩ := hlaws
+  intro σ e v hops _ h
+  exact Lambda.LExpr.denoteEval_eval_noValues (fun _ _ => coreIdent_eq_of_name) hwf (hstep [])
+    hIC hCC hEA
+    (Lambda.LExpr.OpsConsistent.of_R hwf.factoryWF.toSig hops) h
+
+/-- **Folding an axiom is sound with the folding factory of a run** whose factory `F0` meets
+    the conditions of evaluator soundness and has evaluators that do not read free-variable
+    annotations, for every runtime factory over `F0`. The folding factory is `F0` with its
+    `inline` attributes weakened, which keeps both conditions and the models of `F0`. -/
+theorem axiomFoldSound_runCtx (program : Program) {F0 : Lambda.Factory CoreLParams}
+    {Fs : Expression.Factory} (hFs : Fs.factory = F0) (hlaws : Lambda.Factory.EvalSoundWF F0)
+    (hEA : Lambda.Factory.EvalAnnotates F0) :
+    AxiomFoldSound (runCtx program F0).foldFactory Fs (runCtx program F0).evalFuel := by
+  subst hFs
+  exact axiomFoldSound_of (Simplify.evalSoundWF_withoutInline hlaws)
+    (Simplify.evalAnnotates_withoutInline hEA)
+    (Simplify.Interp.withoutInline _ Fs.model).interpConsistent
+    (Simplify.Interp.withoutInline _ Fs.model).constrConsistent
+
+/-- **Folding an axiom is sound for program factories built from `Core.Factory`**: for a
+    well-formed factory each of whose functions is a function of `Core.Factory` or a user
+    function meeting `Core.UserFuncWF`, `Core.Factory` among them, and every runtime factory
+    over it. -/
+theorem axiomFoldSound_programFactory (program : Program) {F0 : Lambda.Factory CoreLParams}
+    (hWF : Lambda.FactoryWF F0)
+    (hfns : ∀ fn ∈ F0.toArray, fn ∈ Core.Factory.toArray ∨ Core.UserFuncWF F0 fn)
+    {Fs : Expression.Factory} (hFs : Fs.factory = F0) :
+    AxiomFoldSound (runCtx program F0).foldFactory Fs (runCtx program F0).evalFuel :=
+  axiomFoldSound_runCtx program hFs (Core.programFactory_evalSoundWF F0 hWF hfns)
+    (Core.programFactory_evalAnnotates F0 hfns)
+
+/-- **Folding an axiom is sound with `Core.Factory`**, for every runtime factory over it, such
+    as `Core.Factory` with its model `Core.factoryInterp`. -/
+theorem axiomFoldSound_coreFactory (program : Program) {Fs : Expression.Factory}
+    (hFs : Fs.factory = Core.Factory) :
+    AxiomFoldSound (runCtx program Core.Factory).foldFactory Fs
+      (runCtx program Core.Factory).evalFuel :=
+  axiomFoldSound_programFactory program Core.WFFactory.toFactory_wf (fun _ h => .inl h) hFs
 
 /-- `1 + 2` with the operator `+` (`Int.Add`) left without a type annotation: an expression
     with no value under the denotational semantics, which folding reduces to `3`. -/

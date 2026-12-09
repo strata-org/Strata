@@ -9,6 +9,7 @@ public import Strata.Transform.Simplify.Precondition
 public import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 public import Strata.DL.Lambda.OperationalSemanticsProps
 public import Strata.Transform.Simplify.FoldFactory
+public import Strata.DL.Lambda.LExprEvalAnnotateProps
 import all Strata.Transform.Simplify.Precondition
 import all Strata.Transform.Simplify.FoldFactory
 import all Strata.Transform.Simplify.Expr
@@ -24,7 +25,8 @@ conditions of evaluator soundness (`Lambda.Factory.EvalSoundWF`) read no attribu
 `shortCircuit`, which the weakening keeps, so they hold of the fold factory when they hold of
 the factory (`evalSoundWF_withoutInline`). The weakening keeps every function's body,
 evaluator and name, so the fold factory brings in only its own operators when the factory
-does (`opsClosed_withoutInline`).
+does (`opsClosed_withoutInline`), and its evaluators do not read free-variable annotations
+when the factory's do not (`evalAnnotates_withoutInline`).
 -/
 
 namespace Core.Simplify
@@ -137,6 +139,15 @@ theorem evalSoundWF_withoutInline (h : Factory.EvalSoundWF F) :
   exact ⟨⟨tf, ⟨factoryWF_withoutInline hwf.factoryWF,
       constrWellFormed_withoutInline hwf.constrWF, hwf.tfWF⟩⟩,
     fun tyMap => stepWFOn_withoutInline (hstep tyMap)⟩
+
+/-- **The fold factory's evaluators do not read free-variable annotations** when the factory's
+    do not: weakening `inline` keeps every function's concrete evaluator. -/
+theorem evalAnnotates_withoutInline (h : Factory.EvalAnnotates F) :
+    Factory.EvalAnnotates (withoutInline c F) := by
+  intro lf hlf ceval hce md opTy args r A hr
+  obtain ⟨fn, hfn, rfl⟩ := withoutInline_mem_toArray hlf
+  rw [stripInline_concreteEval] at hce
+  exact h fn hfn ceval hce md opTy args r A hr
 
 /-- **The fold factory brings in only its own operators** when the factory does: weakening
     `inline` keeps every function's body, concrete evaluator and name. -/

@@ -21,7 +21,7 @@ On a store that binds every free variable of `e` to an expression without free v
 could matter. The concrete evaluators of `shortCircuit` functions receive arguments
 unevaluated, so they must commute with the re-annotation (`Factory.ShortCircuitAnnotates`).
 
-Key definitions: `Factory.ShortCircuitAnnotates`. Key theorems: `eval_annotateFvars`.
+Key definitions: `Factory.ShortCircuitAnnotates`, `Factory.EvalAnnotates`. Key theorems: `eval_annotateFvars`.
 -/
 
 namespace Lambda
@@ -31,7 +31,9 @@ variable {Tbase : LExprParams}
 
 /-- The concrete evaluator of every `shortCircuit` function of `F`, which `LExpr.eval` applies to
     the arguments after the first unevaluated, commutes with re-annotating the free variables of
-    those arguments. -/
+    those arguments. The interpreter needs this equation because it binds every free variable
+    before calling any other evaluator; folding under no variable values needs
+    `Factory.EvalAnnotates` instead. -/
 @[expose] def Factory.ShortCircuitAnnotates [DecidableEq Tbase.IDMeta] (F : @Factory Tbase) :
     Prop :=
   ∀ (lf : LFunc Tbase), lf ∈ F.toArray →
@@ -41,6 +43,21 @@ variable {Tbase : LExprParams}
       (rest : List (LExpr Tbase.mono)) (A : Identifier Tbase.IDMeta → Option LMonoTy),
       ceval md opTy (a :: rest.map (LExpr.annotateFvars A)) =
         (ceval md opTy (a :: rest)).map (LExpr.annotateFvars A)
+
+/-- **The concrete evaluators of `F` do not read the annotations of free variables**: when an
+    evaluator returns `r` on some arguments, it returns `r` re-annotated on the arguments
+    re-annotated alike. `LExpr.eval` under no variable values, as folding runs it, passes every
+    evaluator arguments that may still contain free variables, while the denotational
+    evaluation re-annotates each free variable with the sort of its stored value; this lets a
+    reduction step commute with that re-annotation. It is an implication, over every function
+    and all of its arguments, while `Factory.ShortCircuitAnnotates` is an equation over the
+    arguments after the first of a short-circuit function: neither implies the other. -/
+@[expose] def Factory.EvalAnnotates [DecidableEq Tbase.IDMeta] (F : @Factory Tbase) : Prop :=
+  ∀ lf ∈ F.toArray, ∀ ceval, lf.concreteEval = some ceval →
+    ∀ (md : Tbase.Metadata) (opTy : Option LMonoTy) (args : List (LExpr Tbase.mono))
+      (r : LExpr Tbase.mono) (A : Identifier Tbase.IDMeta → Option LMonoTy),
+      ceval md opTy args = some r →
+        ceval md opTy (args.map (LExpr.annotateFvars A)) = some (r.annotateFvars A)
 
 /-- Re-annotating free variables keeps the free variables. -/
 private theorem getVars_annotateFvars (A : Identifier Tbase.IDMeta → Option LMonoTy)

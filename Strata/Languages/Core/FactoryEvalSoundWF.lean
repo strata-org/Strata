@@ -10,6 +10,10 @@ import Strata.Languages.Core.AggregateTypesFactoryProps
 public import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 public import Strata.DL.Lambda.LExprEvalAnnotateProps
 public import Strata.DL.Lambda.OperationalSemanticsProps
+public import Strata.DL.Lambda.LExprEvalDenote
+import all Strata.DL.Lambda.LExprEvalDenote
+import all Strata.DL.Lambda.IntBoolFactory
+import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.Languages.Core.Factory
@@ -30,12 +34,14 @@ denotation (`Lambda.Factory.EvalSoundWF`), and its short-circuit evaluators comm
 re-annotating free variables (`Lambda.Factory.ShortCircuitAnnotates`). `Core.Factory` is such a
 factory. When the user functions' bodies call only functions of the factory, the factory also
 brings in only its own operators (`Lambda.Factory.OpsClosed`), since `Core.Factory`'s concrete
-evaluators return a constant or one of their arguments.
+evaluators return a constant or one of their arguments. Its evaluators do not read the
+annotations of free variables (`Lambda.Factory.EvalAnnotates`), since they read their arguments
+only through constants and literals.
 
 Key definitions: `Core.UserFuncWF`. Key theorems: `Core.programFactory_evalSoundWF`,
 `Core.programFactory_shortCircuitAnnotates`, `Core.programFactory_opsClosed`,
 `Core.factory_evalSoundWF`, `Core.factory_shortCircuitAnnotates`, `Core.factory_opsClosed`,
-`Core.Factory_evalKeepsCtorsIn`.
+`Core.Factory_evalKeepsCtorsIn`, `Core.programFactory_evalAnnotates`, `Core.factory_evalAnnotates`.
 -/
 
 namespace Core
@@ -700,6 +706,245 @@ theorem programFactory_opsClosed (F : Lambda.Factory CoreLParams)
 theorem factory_opsClosed : Lambda.Factory.OpsClosed Core.Factory :=
   programFactory_opsClosed _ (fun _ h => .inl h)
     fun fn h _ hb => nomatch (FactoryInterpModel.all_bodies_none fn h).symm.trans hb
+
+/-! ### Evaluators do not read free-variable annotations -/
+
+/-- The concrete evaluator of `fn` commutes with re-annotating the free variables of its
+    arguments. -/
+private def EAShape (fn : Lambda.LFunc CoreLParams) : Prop :=
+  ∀ ceval, fn.concreteEval = some ceval → ∀ md opTy (args : List Expression.Expr) A,
+    ceval md opTy (args.map (Lambda.LExpr.annotateFvars A)) =
+      (ceval md opTy args).map (Lambda.LExpr.annotateFvars A)
+
+/-- Reading a literal of type `ty` from an expression does not depend on the annotations of its
+    free variables. -/
+private class CevalAnn (ty : Lambda.LMonoTy) (V : Type) [Lambda.LambdaLeanType ty V] : Prop where
+  ceval_ann : ∀ A (x : Expression.Expr),
+    Lambda.LambdaLeanType.cevalTy (ty := ty) (ValTy := V) CoreLParams (x.annotateFvars A) =
+      Lambda.LambdaLeanType.cevalTy (ty := ty) (ValTy := V) CoreLParams x
+
+private instance : CevalAnn Lambda.LMonoTy.int Int := ⟨fun A x => by cases x <;> rfl⟩
+private instance : CevalAnn Lambda.LMonoTy.bool Bool := ⟨fun A x => by cases x <;> rfl⟩
+private instance : CevalAnn Lambda.LMonoTy.string Strata.SmtStr := ⟨fun A x => by cases x <;> rfl⟩
+private instance : CevalAnn Lambda.LMonoTy.cpString (Strata.Str.StrOf .codePoints) :=
+  ⟨fun A x => by cases x <;> rfl⟩
+private instance : CevalAnn Lambda.LMonoTy.u16String (Strata.Str.StrOf .units) :=
+  ⟨fun A x => by cases x <;> rfl⟩
+private instance : CevalAnn Lambda.LMonoTy.u8String (Strata.Str.StrOf .bytes) :=
+  ⟨fun A x => by cases x <;> rfl⟩
+private instance : CevalAnn Lambda.LMonoTy.u32String (Strata.Str.StrOf .units32) :=
+  ⟨fun A x => by cases x <;> rfl⟩
+private instance (n : Nat) : CevalAnn (Lambda.LMonoTy.bitvec n) (BitVec n) := ⟨fun A x => by cases x <;> rfl⟩
+
+open Lambda in
+/-- Re-annotating free variables keeps which arguments are constants. -/
+private theorem constArgs?_annotateFvars (A : CoreIdent → Option LMonoTy) :
+    ∀ args : List Expression.Expr,
+      LExpr.constArgs? (args.map (LExpr.annotateFvars A)) = LExpr.constArgs? args
+  | [] => rfl
+  | a :: rest => by
+    cases a <;> simp [LExpr.constArgs?, LExpr.annotateFvars, constArgs?_annotateFvars A rest]
+
+open Lambda in
+/-- A literal has no free variable, so re-annotation leaves it unchanged. -/
+private theorem mkConst_annotateFvars {ty : LMonoTy} {V : Type} [LambdaLeanType ty V]
+    (A : CoreIdent → Option LMonoTy) (md : CoreLParams.Metadata) (v : V) :
+    (LambdaLeanType.mkConst (ty := ty) CoreLParams md v).annotateFvars A =
+      LambdaLeanType.mkConst (ty := ty) CoreLParams md v := by
+  have h := LambdaLeanType.mkConst_closed (ty := ty) CoreLParams md v
+  rw [getVars_eq_freeVars_idents, List.map_eq_nil_iff] at h
+  exact LExpr.annotateFvars_of_closed A (e := LambdaLeanType.mkConst (ty := ty) CoreLParams md v)
+    (by simp [LExpr.closed, h])
+
+open Lambda in
+/-- A `unaryOp` evaluator commutes with re-annotating the free variables of its arguments: it
+    reads its argument as a literal and returns a constant. -/
+private theorem unaryOp_ea {inTy outTy : LMonoTy} {InV OutV : Type} [ToString OutV]
+    [LambdaLeanType inTy InV] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {f : InV → OutV} {guard pre hI hO hp}
+    [CevalAnn inTy InV] :
+    EAShape (unaryOp n f guard pre hI hO hp).func := by
+  intro ceval hce md opTy args A
+  cases hce
+  rcases args with _ | ⟨x, _ | ⟨y, t⟩⟩
+  · rfl
+  · simp only [List.map, CevalAnn.ceval_ann]
+    split <;> (try split) <;> simp [mkConst_annotateFvars]
+  · rfl
+
+open Lambda in
+/-- A `binaryOp` evaluator commutes with re-annotating the free variables of its arguments: it
+    reads its arguments as literals and returns a constant. -/
+private theorem binaryOp_ea {inTy outTy : LMonoTy} {InV OutV : Type} [ToString OutV]
+    [LambdaLeanType inTy InV] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV → InV → OutV} {guard pre hI hO hp}
+    [CevalAnn inTy InV] :
+    EAShape (binaryOp n g guard pre hI hO hp).func := by
+  intro ceval hce md opTy args A
+  cases hce
+  rcases args with _ | ⟨x, _ | ⟨y, _ | ⟨z, t⟩⟩⟩
+  · rfl
+  · rfl
+  · simp only [List.map, CevalAnn.ceval_ann]
+    split <;> (try split) <;> simp [mkConst_annotateFvars]
+  · rfl
+
+open Lambda in
+/-- A `heteroBinaryOp` evaluator commutes with re-annotating the free variables of its
+    arguments: it reads its arguments as literals and returns a constant. -/
+private theorem heteroBinaryOp_ea {inTy1 inTy2 outTy : LMonoTy} {InV1 InV2 OutV : Type}
+    [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
+    [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV1 → InV2 → OutV} {guard pre hI1 hI2 hO hp}
+    [CevalAnn inTy1 InV1] [CevalAnn inTy2 InV2] :
+    EAShape (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func := by
+  intro ceval hce md opTy args A
+  cases hce
+  rcases args with _ | ⟨x, _ | ⟨y, _ | ⟨z, t⟩⟩⟩
+  · rfl
+  · rfl
+  · simp only [List.map, CevalAnn.ceval_ann]
+    split <;> (try split) <;> simp [mkConst_annotateFvars]
+  · rfl
+
+open Lambda in
+/-- A `ternaryOp` evaluator commutes with re-annotating the free variables of its arguments: it
+    reads its arguments as literals and returns a constant. -/
+private theorem ternaryOp_ea {inTy1 inTy2 inTy3 outTy : LMonoTy} {InV1 InV2 InV3 OutV : Type}
+    [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
+    [LambdaLeanType inTy3 InV3] [LambdaLeanType outTy OutV]
+    {n : CoreLParams.Identifier} {g : InV1 → InV2 → InV3 → OutV} {hI1 hI2 hI3 hO nm hnm}
+    [CevalAnn inTy1 InV1] [CevalAnn inTy2 InV2] [CevalAnn inTy3 InV3] :
+    EAShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func := by
+  intro ceval hce md opTy args A
+  cases hce
+  rcases args with _ | ⟨x, _ | ⟨y, _ | ⟨w, _ | ⟨z, t⟩⟩⟩⟩
+  · rfl
+  · rfl
+  · rfl
+  · simp only [List.map, CevalAnn.ceval_ann]
+    split <;> simp [mkConst_annotateFvars]
+  · rfl
+
+open Lambda in
+/-- A `shortCircuitOp` evaluator commutes with re-annotating the free variables of its
+    arguments: it reads its first argument as a literal and returns a constant or its second
+    argument. -/
+private theorem shortCircuitOp_ea {n : CoreLParams.Identifier} {absorb decided : Bool} :
+    EAShape (shortCircuitOp n absorb decided).func := by
+  intro ceval hce md opTy args A
+  cases hce
+  rcases args with _ | ⟨x, _ | ⟨y, _ | ⟨z, t⟩⟩⟩
+  · rfl
+  · rfl
+  · simp only [List.map, CevalAnn.ceval_ann (ty := .bool) (V := Bool)]
+    split <;> (try split) <;> simp [mkConst_annotateFvars]
+  · rfl
+
+open Lambda in
+/-- A `polyLitOp` evaluator commutes with re-annotating the free variables of its arguments:
+    it reads them as literals and returns a constant. -/
+private theorem polyLitOp_ea {n : CoreLParams.Identifier} {ta inputs output ev axs pre atr hat}
+    {h1 h2 h3 h4 h5 h6} :
+    EAShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func := by
+  intro ceval hce md opTy args A
+  cases hce
+  simp only [List.length_map, constArgs?_annotateFvars]
+  split
+  · cases (LExpr.constArgs? args).bind (ev opTy) with
+    | none => rfl
+    | some r => simp only [Option.bind_some]; split <;> rfl
+  · rfl
+
+open Lambda in
+/-- A selection chain over a map literal has no free variable, so re-annotation leaves it
+    unchanged. -/
+private theorem selectChain_annotateFvars (A : CoreIdent → Option LMonoTy)
+    (md : CoreExprMetadata) (key d : LConst) :
+    ∀ es, (AggregateLitEval.selectChain md key d es).annotateFvars A =
+      AggregateLitEval.selectChain md key d es
+  | [] => rfl
+  | (k, v) :: rest => by
+    simp only [AggregateLitEval.selectChain]
+    split
+    · rfl
+    · simp [LExpr.annotateFvars, selectChain_annotateFvars A md key d rest]
+
+open Lambda in
+/-- The evaluator of `select` commutes with re-annotating the free variables of its arguments:
+    it reads them as literals and returns a constant or a selection chain over a map literal. -/
+private theorem mapSelect_ea : EAShape mapSelectFunc.func := by
+  intro ceval hce md opTy args A
+  cases hce
+  have hlit : EAShape mapSelectLitFunc.func := by unfold mapSelectLitFunc; exact polyLitOp_ea
+  obtain ⟨f, hf⟩ : ∃ f, mapSelectLitFunc.func.concreteEval = some f := ⟨_, rfl⟩
+  have hl := hlit f hf md opTy args A
+  have hs : AggregateLitEval.selectChainEval md opTy (args.map (LExpr.annotateFvars A)) =
+      (AggregateLitEval.selectChainEval md opTy args).map (LExpr.annotateFvars A) := by
+    simp only [AggregateLitEval.selectChainEval, constArgs?_annotateFvars]
+    rcases LExpr.constArgs? args with _ | l
+    · rfl
+    · split
+      · split
+        · simp only [Option.map_some, selectChain_annotateFvars]
+        · rfl
+      · rfl
+  unfold mapSelectEval
+  rw [hf, Option.getD_some, hl]
+  cases f md opTy args with
+  | some r => rfl
+  | none => simp only [Option.map_none, Option.orElse, hs]
+
+
+
+/-- Every function of `Core.Factory`'s underlying array has an evaluator that commutes with
+    re-annotating the free variables of its arguments. -/
+private theorem all_ea : ∀ wf ∈ Core.WFFactoryArray.toList, EAShape wf.func := by
+  unfold Core.WFFactoryArray
+  simp only [Array.toList_appendList, List.forall_mem_append]
+  repeat' apply And.intro
+  all_goals
+    repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+    exact List.forall_mem_nil _
+  all_goals
+    first
+    | exact unaryOp_ea
+    | exact binaryOp_ea
+    | exact heteroBinaryOp_ea
+    | exact ternaryOp_ea
+    | exact shortCircuitOp_ea
+    | exact polyLitOp_ea
+    | exact mapSelect_ea
+    | exact unaryOp_ea (inTy := .bitvec _) (outTy := .int) (pre := []) (hI := rfl)
+        (hO := rfl) (hp := nofun)
+    | exact unaryOp_ea (inTy := .int) (outTy := .bitvec _) (pre := []) (hI := rfl)
+        (hO := rfl) (hp := nofun)
+    | exact fun _ hce => (nomatch hce)
+
+/-- Every function of `Core.Factory` has an evaluator that commutes with re-annotation. -/
+private theorem ea_of_mem {fn : Lambda.LFunc CoreLParams} (h : fn ∈ Core.Factory.toArray) :
+    EAShape fn := by
+  obtain ⟨wf, hwf, rfl⟩ :=
+    Array.mem_map.mp (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) h)
+  exact all_ea wf (Array.mem_def.mp hwf)
+
+/-- The concrete evaluators of a factory each of whose functions is a function of
+    `Core.Factory` or a user function meeting `UserFuncWF` do not read the annotations of free
+    variables (`Lambda.Factory.EvalAnnotates`): user functions have no evaluator, and each
+    evaluator of `Core.Factory` reads its arguments only through constants and literals, which
+    re-annotation fixes, and returns a constant, one of its arguments, or a selection chain
+    over a map literal. -/
+theorem programFactory_evalAnnotates (F : Lambda.Factory CoreLParams)
+    (hfns : ∀ fn ∈ F.toArray, fn ∈ Core.Factory.toArray ∨ UserFuncWF F fn) :
+    Lambda.Factory.EvalAnnotates F := by
+  intro lf hlf ceval hce md opTy args r A hr
+  rcases hfns lf hlf with h | h
+  · rw [ea_of_mem h ceval hce md opTy args A, hr]; rfl
+  · exact nomatch h.1.symm.trans hce
+
+/-- The concrete evaluators of `Core.Factory` do not read the annotations of free variables. -/
+theorem factory_evalAnnotates : Lambda.Factory.EvalAnnotates Core.Factory :=
+  programFactory_evalAnnotates _ fun _ h => .inl h
 
 end -- public section
 

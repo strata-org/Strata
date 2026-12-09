@@ -76,14 +76,17 @@ at instances of their signatures in `F` (`Lambda.OpsConsistentR`): `Int.Add` ann
 the ground axioms, which type checking supplies for the program's factory, whose signatures
 `F` has.
 
-`AxiomFoldSound`, `FoldSound`, `SubstSound` and `AssumeSound` are stated, not proved.
-Expressions evaluate by their denotation under a model of the runtime factory `Fs`, which
-obeys congruence, substitution and monotonicity laws, but the phase rewrites with the
-fuel-based reducer `LExpr.eval`, the concrete evaluators of the folding factory `F`, and
-the node rules of `foldTerm`. Proving `FoldSound` needs each of them to be sound for the
-denotation: each step, evaluator and rule keeps the denotation under the model of `Fs`, and
-keeps the term well typed, since an ill-typed term has no value. `SubstSound` and `AssumeSound`
-rest on it too, as `substAux` and `addAssumption` fold the definitions they read through.
+`AxiomFoldSound` holds for the folding factory of a run over every runtime factory over the
+run's factory, when that factory meets the conditions of evaluator soundness and its evaluators
+do not read free-variable annotations (`FoldAxioms.axiomFoldSound_runCtx`), as `Core.Factory`
+does. `FoldSound`, `SubstSound` and `AssumeSound` are stated, not proved. Expressions evaluate
+by their denotation under a model of the runtime factory `Fs`, which obeys congruence,
+substitution and monotonicity laws, but the phase rewrites with the fuel-based reducer
+`LExpr.eval`, the concrete evaluators of the folding factory `F`, and the node rules of
+`foldTerm`. Proving `FoldSound` needs each of them to be sound for the denotation: each step,
+evaluator and rule keeps the denotation under the model of `Fs`, and keeps the term well
+typed, since an ill-typed term has no value. `SubstSound` and `AssumeSound` rest on it too, as
+`substAux` and `addAssumption` fold the definitions they read through.
 
 TODO: state the top-level result as `OverapproximatesTracesUptoWhen` (and its converse)
 of `Strata/Transform/Specification.lean` over `EventLang.coreBlock`, with the event relation
