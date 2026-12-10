@@ -134,7 +134,6 @@ mutual
   | s@(.loop g _ _ body _), ρ, pend =>
     iter (loopStep R (.stmt scope s) g (fun ρ' p' => cstmts body ρ' p')) (ρ, pend)
   | .exit l _, ρ, pend => pure (.exiting l ρ, pend)
-  | .typeDecl _ _, ρ, pend => pure (.normal ρ, pend)
   termination_by structural s => s
 
 /-- The meaning of a statement list: `bind` on normal outcomes, passing exits through. -/
@@ -250,7 +249,6 @@ private theorem cstmt_le {D D' : CallMeaning R} (hD : D ⊑ D') (top : Bool) (sc
       | ⟨true⟩ => M.bind_le (cstmts_le hD top scope body x.1 x.2) fun _ => PartialOrder.rel_refl
       | ⟨false⟩ => PartialOrder.rel_refl) (ρ, pend)
   | .exit _ _, _, _ => PartialOrder.rel_refl
-  | .typeDecl _ _, _, _ => PartialOrder.rel_refl
   termination_by structural s => s
 
 /-- The meaning of a statement list is monotone in the procedure environment. -/

@@ -272,15 +272,10 @@ def Program.init : Program :=
 instance : Inhabited Program where
   default := .init
 
-/-- The names of the types the program declares, at the top level or inside a structured
-    procedure body. -/
+/-- The names of the types the program declares. -/
 def Program.typeNames (p : Program) : List String :=
   p.decls.flatMap fun
     | .type td _ => td.names.map (·.name)
-    | .proc proc _ =>
-      match proc.body with
-      | .structured ss _ => (Imperative.Block.localTypeDecls ss).map (·.name)
-      | .cfg _ _ | .abstract => []
     | _ => []
 
 /-- The type names in the signatures of the procedures of `P`. -/

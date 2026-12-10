@@ -170,7 +170,7 @@ private theorem stmt_defUse_ops {P : PureExpr} {C : Type} [HasVarsImp P C] [HasF
     have hb := block_defUse_ops b h.2
     simp only [Stmt.getOps, List.mem_append, List.mem_flatMap]
     grind
-  | _, .exit _ _, _ | _, .typeDecl _ _, _ => by simp [Stmt.getOps]
+  | _, .exit _ _, _ => by simp [Stmt.getOps]
 /-- A def-use well-formed statement list declares every operator it references. -/
 theorem block_defUse_ops {P : PureExpr} {C : Type} [HasVarsImp P C] [HasFvars P]
     [HasOps P] [HasOpsImp P C] [DecidableEq P.Ident] {decl : P.Ident → Bool} :

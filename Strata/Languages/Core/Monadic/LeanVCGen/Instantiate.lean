@@ -129,7 +129,6 @@ mutual
   | .loop .nondet measure inv body md =>
     .loop .nondet (measure.map fe) (inv.map fun (l, e) => (l, fe e)) (stmtsMapL fe fc body) md
   | .exit l md => .exit l md
-  | .typeDecl tc md => .typeDecl tc md
 
 /-- `Block.mapExpr` by structural recursion. -/
 @[expose] def stmtsMapL (fe : Expression.Expr → Expression.Expr) (fc : Command → Command) :
@@ -155,7 +154,6 @@ private theorem stmt_mapExpr_eq_L (fe : Expression.Expr → Expression.Expr)
   | .loop .nondet measure inv body md => by
     rw [Imperative.Stmt.mapExpr, stmtMapL, block_mapExpr_eq_L fe fc body]
   | .exit l md => by rw [Imperative.Stmt.mapExpr, stmtMapL]
-  | .typeDecl tc md => by rw [Imperative.Stmt.mapExpr, stmtMapL]
 
 /-- `Block.mapExpr` is `stmtsMapL`. -/
 private theorem block_mapExpr_eq_L (fe : Expression.Expr → Expression.Expr)

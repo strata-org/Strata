@@ -819,7 +819,6 @@ private theorem filtersTo_stepInterp (c : ExploreCfg) (hn : ∀ g, holds (negate
     | loop g m i b md =>
       exact filtersTo_bind (filtersTo_resolveGuard c hn fuel env g) fun _ => filtersTo_pure _
     | exit => exact filtersTo_pure _
-    | typeDecl => exact filtersTo_pure _
   | stmts ss env =>
     match ss with
     | [] => exact filtersTo_pure _

@@ -446,9 +446,8 @@ private theorem opsWalk_other {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool
   intro st a st' hC h
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact ⟨hC, by simp [Rope.toList_nil]⟩
 
 /-- The walk of a block whose body walks have `OpsWalk O` has it. -/
 private theorem opsWalk_block {O : List P.Ident} {κ : RE P} {d : Nat} {f : Bool} {l : String}
@@ -654,7 +653,7 @@ private theorem opsWalk_list (O : List P.Ident) (ss : PStmts P) :
       · exact opsWalk_iteReal hc (hT .top false) (hE .top false)
       · exact opsWalk_iteLaid hc (hT · true) (hE · true)
     · exact opsWalk_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
-  | loop | typeDecl =>
+  | loop =>
     rename_i κ d f _
     exact opsWalk_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
   | nil =>

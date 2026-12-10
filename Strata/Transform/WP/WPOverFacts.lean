@@ -1840,7 +1840,7 @@ private theorem wpStmt_wf [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) : 
     · have W := wpIteLaid_wf κ d c tss ess IT IE st a st' h
       exact ⟨{ W.toWF with ni := fun D hw hav hD => W.ni D hw hav fun x hx => hD x (hI x hx) },
         fun hD => W.ax hD md⟩
-  | .cmd c | .typeDecl .. | .loop .. | .ite .nondet .. => fun st a st' h => by
+  | .cmd c | .loop .. | .ite .nondet .. => fun st a st' h => by
     obtain ⟨hx, ⟨-, hp⟩, hc, -, hrg, -, hax, hob, htg, hA⟩ :=
       good_use h (wpStmt_cmd_good κ d f _ nofun nofun nofun)
     have hr0 : ∀ e, e ∈ a.regs.toList → False := fun e he => by simp [hrg, Rope.toList_nil] at he

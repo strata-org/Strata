@@ -1378,7 +1378,7 @@ def specStmtIdents : Statement → List CoreIdent
     (match g with | .det g => HasFvars.getFvars g | .nondet => []) ++
       (m.map HasFvars.getFvars).getD [] ++ inv.flatMap (HasFvars.getFvars ·.2) ++
       specStmtsIdents body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 end
 
 mutual
@@ -1402,7 +1402,7 @@ def specStmtFV : Statement → List CoreIdent
   | .ite c tss ess _ =>
     (match c with | .det c => specExprFV c | .nondet => []) ++ specStmtsFV tss ++ specStmtsFV ess
   | .loop _ _ _ body _ => specStmtsFV body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 end
 
 mutual
@@ -1432,7 +1432,7 @@ def specWfs1B (Lc : List CoreIdent) (S : List CoreIdent) : Statement → Bool
   | .ite (.det c) tss ess _ =>
     (specExprFV c).all S.contains && specWflB Lc S tss && specWflB Lc S ess
   | .block _ ss _ => specWflB Lc S ss
-  | .exit _ _ | .typeDecl _ _ => true
+  | .exit _ _ => true
   | _ => false
 end
 

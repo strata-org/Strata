@@ -73,11 +73,11 @@ Equational theory for the boolean shape walkers defined in
   `Block.annotsAgreeHashed_eq` shows the hashed annotation-agreement check computes
   `Block.annotsAgreeB`.
 - Per-constructor equations for `allSubstmts` (`Block.allSubstmts_nil`/`_cons`,
-  `Stmt.allSubstmts_cmd`/`_exit`/`_typeDecl`/`_block`/`_ite`/`_loop`): a predicate holds
+  `Stmt.allSubstmts_cmd`/`_exit`/`_block`/`_ite`/`_loop`): a predicate holds
   of every statement of a list, nested ones included, exactly when it holds of each
   statement and of what that statement nests.
 - Per-constructor equations for `noLoops` (`Block.noLoops_nil`, `Block.noLoops_cons`,
-  `Stmt.noLoops_cmd`/`_ite`/`_block`/`_loop`/`_exit`/`_typeDecl`): the empty list has no
+  `Stmt.noLoops_cmd`/`_ite`/`_block`/`_loop`/`_exit`): the empty list has no
   loops, a non-empty list has no loops exactly when its head and its rest have none; a loop
   is not loop-free, and any other statement has no loops exactly when its sub-lists have none.
 - Checks: a list of checks is in tree form (`Block.treeForm_of_all_isCheck`), and the checks
@@ -394,7 +394,6 @@ theorem exitsCoveredByBlocks_weaken
   | exit l _ =>
     intro labels₁ labels₂ hsub h
     exact hsub l h
-  | typeDecl _ _ => intros; trivial
   | nil => intros; trivial
   | cons s ss ih_s ih_ss =>
     rename_i labels₁ labels₂ hsub h
@@ -448,7 +447,6 @@ theorem Block.exitsCoveredByBlocks_of_check
     intro labels h
     simp only [Stmt.checkExitsCoveredByBlocks, decide_eq_true_eq] at h
     exact h
-  | typeDecl _ _ => intros; trivial
   | nil => intros; trivial
   | cons s ss ih_s ih_ss =>
     rename_i labels h
@@ -484,14 +482,6 @@ theorem Block.getBlockLabels_loop_cons {P : PureExpr} {C : Type}
 theorem Block.getBlockLabels_cmd_cons {P : PureExpr} {C : Type}
     (c : C) (rest : List (Stmt P C)) :
     Block.getBlockLabels (.cmd c :: rest) = Block.getBlockLabels rest := by
-  show Block.getBlockLabels.stmtGetBlockLabels _ ++ _ = _
-  rfl
-
-theorem Block.getBlockLabels_typeDecl_cons {P : PureExpr} {C : Type}
-    (tc : TypeConstructor) (md : MetaData P)
-    (rest : List (Stmt P C)) :
-    Block.getBlockLabels (.typeDecl tc md :: rest) =
-      Block.getBlockLabels rest := by
   show Block.getBlockLabels.stmtGetBlockLabels _ ++ _ = _
   rfl
 
@@ -649,7 +639,6 @@ theorem Stmt.initVars_eq_nil_of_noInitsAnywhere [HasFvars P]
       simp only [Stmt.initVars_loop]
       exact Block.initVars_eq_nil_of_noInitsAnywhere bss h
   | .exit lbl md => simp [Stmt.initVars]
-  | .typeDecl t md => simp [Stmt.initVars]
   termination_by sizeOf s
 
 /-- A statement list with no initialization anywhere in its syntax tree has an
@@ -687,7 +676,6 @@ theorem Stmt.noInitsAnywhere_of_initVars_nil [HasFvars P]
       rw [Stmt.initVars_loop] at h; simp only [Stmt.noInitsAnywhere]
       exact Block.noInitsAnywhere_of_initVars_nil bss h
   | .exit lbl md => simp [Stmt.noInitsAnywhere]
-  | .typeDecl t md => simp [Stmt.noInitsAnywhere]
   termination_by sizeOf s
 
 /-- An empty deep `initVars` list implies that the statement list contains no
@@ -872,7 +860,6 @@ theorem Stmt.fvarTypesWellAnnotated_mono [HasTypedVarsImp P C] [HasFvars P] :
       VarTyping.annotates_mono hle h.2.2.1,
       Block.fvarTypesWellAnnotated_mono body _ _ hle h.2.2.2⟩
   | .exit _ _, _, _, _, _ => trivial
-  | .typeDecl _ _, _, _, _, _ => trivial
 
 /-- The annotation check of a statement list is monotone in the typing. -/
 theorem Block.fvarTypesWellAnnotated_mono [HasTypedVarsImp P C] [HasFvars P] :
@@ -908,7 +895,6 @@ theorem Stmt.fvarTypesWellAnnotatedB_iff [HasTypedVarsImp P C] [HasFvars P] [Dec
     simp only [Stmt.fvarTypesWellAnnotatedB, Stmt.fvarTypesWellAnnotated, Bool.and_eq_true,
       VarTyping.annotatesB_iff, Block.fvarTypesWellAnnotatedB_iff _ body, and_assoc]
   | _, .exit _ _ => by simp [Stmt.fvarTypesWellAnnotatedB, Stmt.fvarTypesWellAnnotated]
-  | _, .typeDecl _ _ => by simp [Stmt.fvarTypesWellAnnotatedB, Stmt.fvarTypesWellAnnotated]
 
 /-- `Block.fvarTypesWellAnnotatedB` decides `Block.fvarTypesWellAnnotated`. -/
 theorem Block.fvarTypesWellAnnotatedB_iff [HasTypedVarsImp P C] [HasFvars P] [DecidableEq P.Ty] :
@@ -961,7 +947,6 @@ private theorem Stmt.entryTypedVars_typed [HasTypedVarsImp P C] [HasFvars P] {Γ
     · exact entryTypedVarsOf_typed h.2.2.1 o ho
     · exact Block.entryTypedVars_typed D body h.2.2.2 o ho
   | _, .exit _ _, _ => by simp [Stmt.entryTypedVars]
-  | _, .typeDecl _ _, _ => by simp [Stmt.entryTypedVars]
 
 /-- A well-annotated list's entry occurrences are typed as annotated. -/
 private theorem Block.entryTypedVars_typed [HasTypedVarsImp P C] [HasFvars P] {Γ : VarTyping P} :
@@ -1065,7 +1050,6 @@ theorem Stmt.defUseWellFormedHashed_eq [HasVarsImp P C] [HasFvars P] [HasOps P]
     simp only [Stmt.defUseWellFormedHashed, Stmt.defUseWellFormed]
     rw [Block.defUseWellFormedHashed_eq acc defined declared body]
   | .exit l md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- The hashed check computes `Block.defUseWellFormed`, with the hash set's names counted
@@ -1136,7 +1120,6 @@ theorem Stmt.fvarTypesWellAnnotatedHashed_eq [HasTypedVarsImp P C] [HasFvars P]
     simp only [Stmt.fvarTypesWellAnnotatedHashed, Stmt.fvarTypesWellAnnotatedB]
     rw [Block.fvarTypesWellAnnotatedHashed_eq M Γ body]
   | .exit l md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- The hashed annotation check computes `Block.fvarTypesWellAnnotatedB` on the overlaid
@@ -1212,7 +1195,6 @@ theorem Stmt.entryTypedVarsHashed_eq [HasTypedVarsImp P C] [HasFvars P]
     simp only [Stmt.entryTypedVarsHashed, Stmt.entryTypedVars, entryTypedVarsOfHashed_eq h,
       Block.entryTypedVarsHashed_eq h body]
   | _, _, _, .exit _ _ => rfl
-  | _, _, _, .typeDecl _ _ => rfl
 
 /-- The hashed entry occurrences of a list are `Block.entryTypedVars`, when the set holds the
     names of the definitions in scope. -/
@@ -1303,7 +1285,7 @@ theorem Stmt.definedVars_true_subset_false
   | .cmd c =>
     simp only [Stmt.definedVars] at hn ⊢
     exact h_flag c n hn
-  | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+  | .block .. | .ite .. | .loop .. | .exit .. =>
     simp [Stmt.definedVars] at hn
 
 omit [HasFvars P] [HasOps P] [HasOpsImp P C] [DecidableEq P.Ident] in
@@ -1385,8 +1367,6 @@ private theorem Stmt.defined_of_mem_modifiedVars_getVars
         · exact h.1.1.2 _ hinv
       · exact hb (List.mem_append.mpr (Or.inr hbody))
   | .exit l md =>
-    simp only [Stmt.modifiedVars, Stmt.getVars, List.append_nil, List.not_mem_nil] at hn
-  | .typeDecl tc md =>
     simp only [Stmt.modifiedVars, Stmt.getVars, List.append_nil, List.not_mem_nil] at hn
 
 /-- A name a statement *list* reads or writes, but never defines, is defined at
@@ -1473,7 +1453,6 @@ theorem Stmt.not_defined_of_mem_definedVars
     simp only [Stmt.definedVars, Bool.false_eq_true, ite_false] at hn
     exact Block.not_defined_of_mem_definedVars h.2 hn
   | .exit l md => simp only [Stmt.definedVars, List.not_mem_nil] at hn
-  | .typeDecl tc md => simp only [Stmt.definedVars, List.not_mem_nil] at hn
 
 /-- A name a statement *list* defines is undefined at entry: `defUseWellFormed`
     requires each `init` to introduce a fresh name.  Block-level counterpart of
@@ -1558,7 +1537,6 @@ theorem Stmt.not_containsNondetLoop_of_noNondetGuards {P : PureExpr}
   | .loop .nondet m inv body md =>
       rw [Stmt.noNondetGuards] at h; exact absurd h (by simp)
   | .exit lbl md => rw [Stmt.containsNondetLoop]
-  | .typeDecl t md => rw [Stmt.containsNondetLoop]
   termination_by sizeOf s
 
 /-- A block free of nondeterministic guards contains no nondeterministic loop. -/
@@ -1917,7 +1895,6 @@ theorem stmt_definedVars_nil_of_noInits {P : PureExpr} [HasFvars P] (s : Stmt P 
       exact block_definedVars_nil_of_noInits body
         (by simpa [Stmt.noInitsAnywhere] using h_ni)
   | .exit lbl md => simp
-  | .typeDecl t md => simp
   termination_by sizeOf s
 
 /-- An init-free (block of) statement(s) defines no variables. -/
@@ -1986,7 +1963,6 @@ theorem Stmt.transportShape_of_arm_preconds {P : PureExpr}
           (by rw [Stmt.loopHasNoInvariants, Bool.and_eq_true] at h_inv; exact h_inv.2)
           (by rw [Stmt.noMeasureLoops, Bool.and_eq_true] at h_measure; exact h_measure.2)
   | .exit lbl md => simp only [Stmt.transportShape]
-  | .typeDecl t md => simp only [Stmt.transportShape]
   termination_by sizeOf s
 
 theorem Block.transportShape_of_arm_preconds {P : PureExpr}
@@ -2051,7 +2027,6 @@ theorem Stmt.namesFreshInRhsExprs_of_namesFreshInExprs {P : PureExpr} [HasFvars 
       exact Block.namesFreshInRhsExprs_of_namesFreshInExprs names body
         (fun a ha hmem => h ha (List.mem_append.mpr (Or.inr hmem)))
   | .exit _ _ => simp only [Stmt.namesFreshInRhsExprs]
-  | .typeDecl _ _ => simp only [Stmt.namesFreshInRhsExprs]
   termination_by sizeOf s
 
 theorem Block.namesFreshInRhsExprs_of_namesFreshInExprs {P : PureExpr} [HasFvars P]
@@ -2096,7 +2071,6 @@ theorem Stmt.namesFreshInRhsExprs_subset {P : PureExpr}
     simp only [Stmt.namesFreshInRhsExprs] at h ⊢
     exact Block.namesFreshInRhsExprs_subset h_sub body h
   | exit lbl md => simp only [Stmt.namesFreshInRhsExprs]
-  | typeDecl t md => simp only [Stmt.namesFreshInRhsExprs]
   termination_by sizeOf s
 
 theorem Block.namesFreshInRhsExprs_subset {P : PureExpr}
@@ -2142,7 +2116,6 @@ theorem Stmt.namesFreshInRhsExprs_nil {P : PureExpr} [HasFvars P] (s : Stmt P (C
   | loop g m inv body md =>
     simp only [Stmt.namesFreshInRhsExprs]; exact Block.namesFreshInRhsExprs_nil body
   | exit lbl md => simp only [Stmt.namesFreshInRhsExprs]
-  | typeDecl t md => simp only [Stmt.namesFreshInRhsExprs]
   termination_by sizeOf s
 
 theorem Block.namesFreshInRhsExprs_nil {P : PureExpr} [HasFvars P] (ss : List (Stmt P (Cmd P))) :
@@ -2180,7 +2153,6 @@ theorem Stmt.namesFreshInRhsExprs_cons_names {P : PureExpr}
     simp only [Stmt.namesFreshInRhsExprs] at h_hd h_tl ⊢
     exact Block.namesFreshInRhsExprs_cons_names hd tl body h_hd h_tl
   | exit lbl md => simp only [Stmt.namesFreshInRhsExprs]
-  | typeDecl t md => simp only [Stmt.namesFreshInRhsExprs]
   termination_by sizeOf s
 
 theorem Block.namesFreshInRhsExprs_cons_names {P : PureExpr}
@@ -2553,7 +2525,6 @@ theorem Stmt.mapExpr_eq_mapExprM (fExpr : P.Expr → P.Expr) (mapCmd : C → C) 
       simp only [Stmt.mapExpr, Stmt.mapExprM]
       rw [Block.mapExpr_eq_mapExprM fExpr mapCmd body, optionMapM_Id, listMapM_Id]; rfl
   | .exit l md => simp only [Stmt.mapExpr, Stmt.mapExprM]; rfl
-  | .typeDecl tc md => simp only [Stmt.mapExpr, Stmt.mapExprM]; rfl
   termination_by sizeOf s
 
 /-- `Block.mapExprM` at the identity monad `Id` computes the pure `Block.mapExpr`:
@@ -2608,7 +2579,6 @@ theorem Stmt.exitsCoveredByBlocks_mapExpr (fExpr : P.Expr → P.Expr) (mapCmd : 
       simp only [Stmt.mapExpr, Stmt.exitsCoveredByBlocks]
       exact Block.exitsCoveredByBlocks_mapExpr fExpr mapCmd labels body
   | .exit l md => simp only [Stmt.mapExpr, Stmt.exitsCoveredByBlocks]
-  | .typeDecl tc md => simp only [Stmt.mapExpr, Stmt.exitsCoveredByBlocks]
   termination_by sizeOf s
 
 /-- Rewriting a block's expressions and commands keeps the labels that cover its exits. -/
@@ -2649,7 +2619,6 @@ theorem Stmt.allCmds_mapExpr (Q : C → Bool) (fExpr : P.Expr → P.Expr) (mapCm
       simp only [Stmt.mapExpr, Stmt.allCmds]
       exact Block.allCmds_mapExpr Q fExpr mapCmd body
   | .exit l md => simp only [Stmt.mapExpr, Stmt.allCmds]
-  | .typeDecl tc md => simp only [Stmt.mapExpr, Stmt.allCmds]
   termination_by sizeOf s
 
 /-- Every command of a block whose commands are rewritten by `mapCmd` passes `Q` exactly when
@@ -2685,12 +2654,6 @@ theorem Stmt.allSubstmts_cmd (f : Stmt P C → Bool) (c : C) :
 /-- At an `exit`, `allSubstmts f` is `f` itself. -/
 theorem Stmt.allSubstmts_exit (f : Stmt P C → Bool) (l : String) (md : MetaData P) :
     Stmt.allSubstmts f (.exit l md) = f (.exit l md) := by
-  simp [Stmt.allSubstmts]
-
-/-- At a type declaration, `allSubstmts f` is `f` itself. -/
-theorem Stmt.allSubstmts_typeDecl (f : Stmt P C → Bool) (tc : TypeConstructor)
-    (md : MetaData P) :
-    Stmt.allSubstmts f (.typeDecl tc md) = f (.typeDecl tc md) := by
   simp [Stmt.allSubstmts]
 
 /-- At a block, `allSubstmts f` asks `f` of the block and of every statement of its
@@ -2778,11 +2741,6 @@ theorem Stmt.noLoops_loop (g : ExprOrNondet P) (m : Option P.Expr) (inv : List (
 /-- An `exit` has no loops. -/
 theorem Stmt.noLoops_exit (l : String) (md : MetaData P) :
     Stmt.noLoops (.exit l md : Stmt P C) = true := by
-  simp [Stmt.noLoops, Stmt.allSubstmts, Stmt.isNotLoop]
-
-/-- A type declaration has no loops. -/
-theorem Stmt.noLoops_typeDecl (tc : TypeConstructor) (md : MetaData P) :
-    Stmt.noLoops (.typeDecl tc md : Stmt P C) = true := by
   simp [Stmt.noLoops, Stmt.allSubstmts, Stmt.isNotLoop]
 
 /-! ## Tree form -/
@@ -2967,7 +2925,7 @@ theorem Stmt.definedVars_subset_idents :
       List.not_mem_nil] at hx
     simp only [Stmt.idents, List.mem_append]
     exact .inr (Block.definedVars_subset_idents body _ x hx)
-  | .exit _ _, _, x, hx | .typeDecl _ _, _, x, hx => by simp at hx
+  | .exit _ _, _, x, hx => by simp at hx
 
 /-- Every variable a statement list defines occurs in it. -/
 theorem Block.definedVars_subset_idents :
@@ -3039,7 +2997,7 @@ theorem Stmt.idents_subset_vars :
     · exact .inl (.inl (.inl (.inr hx)))
     · exact .inl (.inl (.inr hx))
     · exact (Block.idents_subset_vars body x hx).imp_left .inr
-  | .exit _ _, x, hx | .typeDecl _ _, x, hx => by simp [Stmt.idents] at hx
+  | .exit _ _, x, hx => by simp [Stmt.idents] at hx
 
 /-- Every variable occurring in a statement list is one it reads, modifies or defines. -/
 theorem Block.idents_subset_vars :
@@ -3174,7 +3132,7 @@ theorem Stmt.mem_idents_of_mem_freeVars :
     simp only [Stmt.freeVars, Stmt.idents, List.mem_cons, mem_exprFV] at h ⊢
     first | exact h | exact .inr h
   | .cmd (.cmd (.init _ _ .nondet _)), _, h | .cmd (.call _ _ _ _), _, h
-  | .exit _ _, _, h | .typeDecl _ _, _, h => by simp [Stmt.freeVars] at h
+  | .exit _ _, _, h => by simp [Stmt.freeVars] at h
   | .cmd (.cmd (.set _ .nondet _)), _, h => by simpa [Stmt.freeVars, Stmt.idents] using h
   | .block _ ss _, _, h => Block.mem_idents_of_mem_freeVars ss h
   | .ite c tss ess _, _, h => by
@@ -3201,7 +3159,7 @@ theorem Block.mem_idents_of_mem_freeVars :
       · exact .inr (Block.mem_idents_of_mem_freeVars rest h)
     | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.assert ..))
     | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop ..
-    | .exit .. | .typeDecl .. =>
+    | .exit .. =>
       simp only [Block.freeVars, List.mem_append] at h
       simp only [Block.idents, List.mem_append]
       rcases h with h | h
@@ -3282,7 +3240,6 @@ theorem Stmt.measures_nil_of_noLoops (s : Stmt P C) (h : Stmt.noLoops s = true) 
   match s with
   | .cmd _ => rfl
   | .exit _ _ => rfl
-  | .typeDecl _ _ => rfl
   | .block _ ss _ =>
     rw [Stmt.noLoops_block] at h
     simp only [Stmt.measures]; exact Block.measures_nil_of_noLoops ss h
@@ -3356,7 +3313,6 @@ theorem Stmt.defUse_grow (s : Stmt P C) (source target declared : P.Ident → Bo
       List.all_mono hrel.1 hdu.1.1.2⟩, hdu.1.2⟩, ?_⟩
     exact Block.defUse_grow body source target declared (by simpa using hrel) hdu.2
   | .exit l md => exact hdu
-  | .typeDecl t md => exact hdu
   termination_by sizeOf s
 
 /-- Block form of `Stmt.defUse_grow`. -/
@@ -3400,7 +3356,6 @@ theorem Stmt.defUse_declared (s : Stmt P C) (defined d d' : P.Ident → Bool)
       List.all_mono h hdu.1.1.1.2⟩, hdu.1.1.2⟩, List.all_mono h hdu.1.2⟩,
       Block.defUse_declared body defined d d' h hdu.2⟩
   | .exit l md => exact hdu
-  | .typeDecl t md => exact hdu
   termination_by sizeOf s
 
 /-- Block form of `Stmt.defUse_declared`. -/
@@ -3456,7 +3411,6 @@ private theorem Stmt.defUseWellFormed_congr_ops (dv : P.Ident → Bool) {F F' : 
       all_congr_mem fun o ho => h o (.inl (.inr ho)),
       Block.defUseWellFormed_congr_ops dv b fun o ho => h o (.inr ho)]
   | .exit _ _, _ => rfl
-  | .typeDecl _ _, _ => rfl
 
 /-- The def-use check of a list reads the declared-functions predicate only on the list's
     operators. -/
@@ -3496,7 +3450,6 @@ private theorem Stmt.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bo
     · exact hi o ho
     · exact Block.getOps_declared dv b hb o ho
   | .exit _ _, _, _, ho => nomatch ho
-  | .typeDecl _ _, _, _, ho => nomatch ho
 
 /-- Every operator of a def-use well-formed list is declared. -/
 theorem Block.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bool} :
@@ -3508,25 +3461,6 @@ theorem Block.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bool} :
 end
 
 end DefUseOps
-
-/-! ## Type declarations of compound statements -/
-
-/-- A block statement that declares no type has a body that declares none. -/
-theorem Stmt.localTypeDecls_block {l : String} {b : List (Stmt P C)} {md : MetaData P}
-    (h : Stmt.localTypeDecls (Stmt.block l b md) = []) : Block.localTypeDecls b = [] := by
-  rw [Stmt.localTypeDecls] at h; exact h
-
-/-- A conditional that declares no type has branches that declare none. -/
-theorem Stmt.localTypeDecls_ite {c : ExprOrNondet P} {t e : List (Stmt P C)} {md : MetaData P}
-    (h : Stmt.localTypeDecls (Stmt.ite c t e md) = []) :
-    Block.localTypeDecls t = [] ∧ Block.localTypeDecls e = [] := by
-  rw [Stmt.localTypeDecls] at h; exact List.append_eq_nil_iff.mp h
-
-/-- A loop that declares no type has a body that declares none. -/
-theorem Stmt.localTypeDecls_loop {g : ExprOrNondet P} {m : Option P.Expr}
-    {i : List (String × P.Expr)} {b : List (Stmt P C)} {md : MetaData P}
-    (h : Stmt.localTypeDecls (Stmt.loop g m i b md) = []) : Block.localTypeDecls b = [] := by
-  rw [Stmt.localTypeDecls] at h; exact h
 
 end -- public section
 

@@ -184,7 +184,6 @@ def Stmt.loopElimM [HasVarsImp P C] [HasHavoc P C] [HasPassiveCmds P C] [HasBool
     | none => none
   | .cmd c, γ => some (.cmd c, γ)
   | .exit l md, γ => some (.exit l md, γ)
-  | .typeDecl tc md, γ => some (.typeDecl tc md, γ)
 
 /-- Eliminate the loops of a statement list (`Stmt.loopElimM` on each statement). -/
 def Block.loopElimM [HasVarsImp P C] [HasHavoc P C] [HasPassiveCmds P C] [HasBoolOps P] :

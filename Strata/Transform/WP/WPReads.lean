@@ -475,9 +475,8 @@ theorem stmtReads_other (Lc : List P.Ident) (κ : RE P) (d : Nat) (f : Bool) (s 
   intro st a st' _ h
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact fun _ _ _ _ _ _ _ _ => readsOK_nil rfl rfl
 
 /-! ## Statement lists -/
 

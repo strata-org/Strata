@@ -45,7 +45,6 @@ import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.Languages.Core.TypeDecl
 import Strata.DL.Lambda.FactoryProps
 import Strata.DL.Lambda.LTyProps
-import all Strata.Languages.Core.Typing.Spec.NamesWF
 public import Strata.Languages.Core.Typing.Soundness.Statement
 import all Strata.Languages.Core.Typing.Soundness.Statement
 
@@ -408,8 +407,7 @@ private theorem imperativeCmd_sound_output_subst
     · exact HMaps.Equiv.refl _
 
 /-- Output soundness of plain-command checking under an absorbing substitution: the emitted
-    command is well typed to scopes agreeing by lookup with the substituted output scope, and its
-    names are valid. -/
+    command is well typed to scopes agreeing by lookup with the substituted output scope. -/
 private theorem typeCheckCmd_cmd_sound_output_subst
     (P : Program) (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (cc : Cmd Expression) (c' : Command) (S : Subst)
@@ -421,17 +419,15 @@ private theorem typeCheckCmd_cmd_sound_output_subst
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
     (hS : CmdStoredTysKnown C (Statement.Command.subst S c'))
     (habs : Subst.absorbs S Env'.stateSubstInfo.subst) :
-    (∃ ts', CmdExtWellTyped C (P.resolveSigs Env.context.aliases)
+    ∃ ts', CmdExtWellTyped C (P.resolveSigs Env.context.aliases)
         (TContext.subst Env.context.dealias S).types (Statement.Command.subst S c') ts' ∧
-      ∀ x, ts'.find? x = (TContext.subst Env'.context.dealias S).types.find? x) ∧
-    StatementNamesWF (P.resolveSigs Env.context.aliases)
-      (.cmd (Statement.Command.subst S c')) := by
+      ∀ x, ts'.find? x = (TContext.subst Env'.context.dealias S).types.find? x := by
   cases Statement.typeCheckCmd_ok_inv h with
   | cmd run =>
     obtain ⟨ts', hcmd, hfe⟩ :=
       imperativeCmd_sound_output_subst C Env Env' cc _ S run he hf hr h_ne h_mono
         h_aliasNames h_sigsFixed hS habs
-    exact ⟨⟨ts', CmdExtWellTyped.cmd _ _ _ hcmd, hfe⟩, trivial⟩
+    exact ⟨ts', CmdExtWellTyped.cmd _ _ _ hcmd, hfe⟩
 
 section CallOutput
 
@@ -794,7 +790,7 @@ end CallOutput
 
 /-- Output soundness of command checking: under any substitution `S` absorbing the checker's, the
     emitted command is well typed against the alias-resolved factory table and procedure
-    signatures, in the `S`-applied, alias-resolved input scope, and its names are valid. The
+    signatures, in the `S`-applied, alias-resolved input scope. The
     hypotheses mean: the input environment and function table are well formed; the aliases are
     fully resolved (`h_resolved`); the scope is a nonempty stack of monotypes (`h_types_ne`,
     `h_mono`); no alias is named after a registered type (`h_aliasNames`); the factory
@@ -811,14 +807,12 @@ theorem Statement.typeCheckCmd_sound_output
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
     (hS : CmdStoredTysKnown C (Statement.Command.subst S c'))
     (h_absorbs : Subst.absorbs S Env'.stateSubstInfo.subst) :
-    (∃ ts', CmdExtWellTyped (C.resolveTable Env.context.aliases)
+    ∃ ts', CmdExtWellTyped (C.resolveTable Env.context.aliases)
         (P.resolveSigs Env.context.aliases)
         (TContext.subst Env.context.dealias S).types
         (Statement.Command.subst S c') ts' ∧
       ∀ x, Strata.Util.HMaps.find? ts' x =
-        (TContext.subst Env'.context.dealias S).types.find? x) ∧
-    StatementNamesWF (P.resolveSigs Env.context.aliases)
-      (.cmd (Statement.Command.subst S c')) := by
+        (TContext.subst Env'.context.dealias S).types.find? x := by
   rw [LContext.resolveTable_eq_self h_sigsFixed]
   cases c with
   | cmd cc =>
@@ -828,10 +822,9 @@ theorem Statement.typeCheckCmd_sound_output
     obtain ⟨tys', args', hc'⟩ : ∃ tys' args', c' = CmdExt.call nm tys' args' md := by
       cases Statement.typeCheckCmd_ok_inv h; exact ⟨_, _, rfl⟩
     subst c'
-    exact ⟨typeCheckCmd_call_sound_output_subst C Env Env' P nm tyArgs callArgs md
+    exact typeCheckCmd_call_sound_output_subst C Env Env' P nm tyArgs callArgs md
       (.call nm tys' args' md) S h h_env h_fac h_resolved h_types_ne h_mono h_sigsFixed
-      h_absorbs hS,
-      trivial⟩
+      h_absorbs hS
 
 end CommandOutput
 
@@ -876,32 +869,27 @@ private abbrev GoOutputPre (S : Subst) (A : List TypeAlias)
     R
 
 /-- The conclusion of output soundness at one walk position: the emitted statements, after
-    applying `S`, are well typed from the substituted resolved input scope and their names are
-    valid. -/
+    applying `S`, are well typed from the substituted resolved input scope. -/
 private abbrev GoOutputMotive (P : Program) (A : List TypeAlias) (S : Subst)
     (C : LContext CoreLParams) (Env : TEnv Unit) (_ : List Statement) (acc : List Statement)
     (labels : List String) (_ : ScopeMap) (_ : ScopeState) (ss' : List Statement)
-    (Env' : TEnv Unit) (C' : LContext CoreLParams) (_ : ScopeState) : Prop :=
+    (Env' : TEnv Unit) (_ : LContext CoreLParams) (_ : ScopeState) : Prop :=
   GoOutputPre S A C Env Env' acc ss'
     (∃ ss_proc tsOut, ss' = acc.reverse ++ ss_proc ∧
       StatementsWellTyped (P.resolveSigs A) C (TContext.subst Env.context.dealias S).types
-        labels (ss_proc.map (Statement.Statement.subst S)) C' tsOut ∧
-      (∀ x, tsOut.find? x = (TContext.subst Env'.context.dealias S).types.find? x) ∧
-      StatementsNamesWF (P.resolveSigs A)
-        (ss_proc.map (Statement.Statement.subst S)))
+        labels (ss_proc.map (Statement.Statement.subst S)) tsOut ∧
+      (∀ x, tsOut.find? x = (TContext.subst Env'.context.dealias S).types.find? x))
 
 /-- The conclusion of output soundness for a block check: the emitted statements, after applying
-    `S`, are well typed and their names are valid. -/
+    `S`, are well typed. -/
 private abbrev GoOutputMotiveB (P : Program) (A : List TypeAlias) (S : Subst)
     (C : LContext CoreLParams) (Env : TEnv Unit) (_ : List Statement) (acc : List Statement)
     (labels : List String) (_ : ScopeMap) (_ : ScopeState) (bss' : List Statement)
     (Env' : TEnv Unit) (_ : LContext CoreLParams) (_ : ScopeState) : Prop :=
   GoOutputPre S A C Env Env' acc bss'
-    (∃ ss_proc C_body ts_body, bss' = acc.reverse ++ ss_proc ∧
+    (∃ ss_proc ts_body, bss' = acc.reverse ++ ss_proc ∧
       StatementsWellTyped (P.resolveSigs A) C (TContext.subst Env.context.dealias S).types
-        labels (ss_proc.map (Statement.Statement.subst S)) C_body ts_body ∧
-      StatementsNamesWF (P.resolveSigs A)
-        (ss_proc.map (Statement.Statement.subst S)))
+        labels (ss_proc.map (Statement.Statement.subst S)) ts_body)
 
 /-- A scope with the same lookups as one with resolved aliases, a nonempty stack of monotypes and
     the aliases `A` again has all of these properties. -/
@@ -959,7 +947,7 @@ private theorem go_output_cmd {P : Program} {op : Option Procedure} {S : Subst}
   obtain ⟨tp0, htp0⟩ :=
     (go_vars_eq Cx C' Envm Env' P op srest (Stmt.cmd c' :: acc) ss' labels hgo2).2.2
   have hsigs : FactorySigsFixed Env.context.aliases Cx.functions := hAN.1 ▸ hAN.2.2
-  obtain ⟨⟨tsc, hcmd', hfe⟩, hnames⟩ :=
+  obtain ⟨tsc, hcmd', hfe⟩ :=
     Statement.typeCheckCmd_sound_output Cx Env Envm P _ c' S htc he hf hr h_ne h_mono
       (fun al hal => hAN.2.1 al (hAN.1 ▸ hal)) hsigs
       (cmdStoredTysKnown_of_allCmdTys Cx _ (hpeel tp0 htp0).1) habsm
@@ -972,7 +960,7 @@ private theorem go_output_cmd {P : Program} {op : Option Procedure} {S : Subst}
     exact hmonoC z tz ((hfe z).trans hz)
   have h_mono' : MonoScope (IDMeta := Unit) Envm.context :=
     (MonoScope_dealias_iff Envm.context).mp ((MonoScope_subst_iff _ S).mp hmonoM)
-  obtain ⟨tail_proc, tsTail, htail_eq, htail_ty, htail_fe, htail_names⟩ :=
+  obtain ⟨tail_proc, tsTail, htail_eq, htail_ty, htail_fe⟩ :=
     ih1 habs hwf' hf hr' h_ne' h_mono'
       ⟨(Statement.typeCheckCmd_preserves_context Cx Env Envm P _ c' htc).2.trans hAN.1, hAN.2⟩
       (fun tp htp => (hpeel tp htp).2)
@@ -981,10 +969,9 @@ private theorem go_output_cmd {P : Program} {op : Option Procedure} {S : Subst}
   rw [List.map_cons]
   have hstmt : StatementWellTyped (P.resolveSigs A) Cx
       (TContext.subst Env.context.dealias S).types labels
-      (Statement.Statement.subst S (Stmt.cmd c')) Cx tsc :=
+      (Statement.Statement.subst S (Stmt.cmd c')) tsc :=
     .cmd _ _ _ _ _ hcmd'
-  exact ⟨.cons _ _ _ _ _ _ _ _ _ hstmt htail2, fun x => (hfe2 x).trans (htail_fe x), hnames,
-    htail_names⟩
+  exact ⟨.cons _ _ _ _ _ _ _ hstmt htail2, fun x => (hfe2 x).trans (htail_fe x)⟩
 
 /-- Output soundness of the walk at a statement `block`, given the induction hypotheses for its
     sub-runs. -/
@@ -1017,34 +1004,28 @@ private theorem go_output_block {P : Program} {op : Option Procedure} {S : Subst
     fun tp htp => SweepAt.block_peel Cgb S _ _ _ _ (hS _ (acc_cons_shift htp))
   obtain ⟨tp0, htp0⟩ :=
     (go_vars_eq Cgb C' Egb Env' P op srest (Stmt.block label bss' md :: acc) ss' labels hgo2).2.2
-  obtain ⟨body_proc, C_body, ts_body, hbeq, hbty, hbnames⟩ :=
+  obtain ⟨body_proc, ts_body, hbeq, hbty⟩ :=
     ih1 habsgb he hf hr h_ne h_mono hAN (nil_acc_splits (hpeel tp0 htp0).1)
   simp only [List.reverse_nil, List.nil_append] at hbeq
   subst hbeq
   have hnotmem : label ∉ labels := fun hmem => hcon (List.elem_eq_true_of_mem hmem)
-  obtain ⟨tp, tsTail, hteq, htty, htfe, htnames⟩ :=
+  obtain ⟨tp, tsTail, hteq, htty, htfe⟩ :=
     ih2 habs hWFgb hf hARgb hNEgb hMonogb hANgb (fun tp htp => (hpeel tp htp).2)
   refine ⟨Stmt.block label bss' md :: tp, tsTail,
     hteq.trans (reverse_cons_append_eq _ _ _), ?_⟩
   rw [List.map_cons]
   have hstmt0 : StatementWellTyped (P.resolveSigs A) Cgb
       (TContext.subst Env.context.dealias S).types labels
-      (.block label (bss'.map (Statement.Statement.subst S)) md) Cgb
+      (.block label (bss'.map (Statement.Statement.subst S)) md)
       (TContext.subst Egb.context.dealias S).types :=
-    .block _ _ _ _ _ _ _ _ _ hnotmem hbty (hEqctx.dealias.subst S).1
+    .block _ _ _ _ _ _ _ _ hnotmem hbty (hEqctx.dealias.subst S).1
   have hstmt : StatementWellTyped (P.resolveSigs A) Cgb
       (TContext.subst Env.context.dealias S).types labels
-      (Statement.Statement.subst S (Stmt.block label bss' md)) Cgb
+      (Statement.Statement.subst S (Stmt.block label bss' md))
       (TContext.subst Egb.context.dealias S).types := by
     rw [Statement_subst_block]
     exact hstmt0
-  have hstmtNames : StatementNamesWF (P.resolveSigs A)
-      (Statement.Statement.subst S (Stmt.block label bss' md)) := by
-    have hn0 : StatementNamesWF (P.resolveSigs A)
-        (.block label (bss'.map (Statement.Statement.subst S)) md) := hbnames
-    rw [Statement_subst_block]
-    exact hn0
-  exact ⟨.cons _ _ _ _ _ _ _ _ _ hstmt htty, htfe, hstmtNames, htnames⟩
+  exact ⟨.cons _ _ _ _ _ _ _ hstmt htty, htfe⟩
 
 /-- Output soundness of the walk at a statement `ite`, given the induction hypotheses for its
     sub-runs. -/
@@ -1097,17 +1078,17 @@ private theorem go_output_ite {P : Program} {op : Option Procedure} {S : Subst}
     fun tp htp => SweepAt.ite_peel Ce S _ _ _ _ _ (hS _ (acc_cons_shift htp))
   obtain ⟨tp0, htp0⟩ :=
     (go_vars_eq Ce C' Ee Env' P op srest (Stmt.ite condElab tss' ess' md :: acc) ss' labels hgo).2.2
-  obtain ⟨tp_t, Cbt, tsbt, htt_eq, htt_ty, htt_names⟩ :=
+  obtain ⟨tp_t, tsbt, htt_eq, htt_ty⟩ :=
     ih_t habsEt hEcWF hf hAREc hNEEc hMonoEc hANEc
       (nil_acc_splits (hpeel tp0 htp0).1)
   obtain ⟨tsbt', htt_ty', -⟩ :=
     htt_ty.of_findEq (TContext.FindEq.subst_subst S hEc_env.symm.toFindEq.dealias).1
-  obtain ⟨tp_e, Cbe, tsbe, hte_eq, hte_ty, hte_names⟩ :=
+  obtain ⟨tp_e, tsbe, hte_eq, hte_ty⟩ :=
     ih_e habsEe hEtWF hf hAREt hNEEt hMonoEt hANEt
       (nil_acc_splits (hpeel tp0 htp0).2.1)
   obtain ⟨tsbe', hte_ty', -⟩ :=
     hte_ty.of_findEq (TContext.FindEq.subst_subst S hEt_env.symm.toFindEq.dealias).1
-  obtain ⟨tp, tsTail, ht_eq, ht_ty, ht_fe, ht_names⟩ :=
+  obtain ⟨tp, tsTail, ht_eq, ht_ty, ht_fe⟩ :=
     ih2 habs hEeWF hf hAREe hNEEe hMonoEe hANEe
       (fun tp htp => (hpeel tp htp).2.2)
   simp only [List.reverse_nil, List.nil_append] at htt_eq hte_eq
@@ -1120,7 +1101,7 @@ private theorem go_output_ite {P : Program} {op : Option Procedure} {S : Subst}
       (TContext.subst Env.context.dealias S).types labels
       (Stmt.ite (condElab.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
         (tss'.map (Statement.Statement.subst S)) (ess'.map (Statement.Statement.subst S)) md)
-      Ce (TContext.subst Ee.context.dealias S).types := by
+      (TContext.subst Ee.context.dealias S).types := by
     cases cond with
     | det c =>
       obtain ⟨conda, hrs, hbool, rfl⟩ := hcond
@@ -1140,26 +1121,18 @@ private theorem go_output_ite {P : Program} {op : Option Procedure} {S : Subst}
           (LExpr.applyTypeSubst (LExpr.unresolved conda) S) LMonoTy.bool :=
         ⟨hguard', hguardB, resolveSource_annotAgree_dealias _ conda Ce Env Ec hrs he hf
           h_mono (hAN.1 ▸ hAN.2.2) (TContext.FindEq.refl _) S habsEc⟩
-      exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hguardA htt_ty' hte_ty'
+      exact .ite_det _ _ _ _ _ _ _ _ _ _ hguardA htt_ty' hte_ty'
         (hEe_env.dealias.subst S).1
     | nondet =>
       obtain ⟨rfl, -⟩ := hcond
-      exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _ htt_ty' hte_ty' (hEe_env.dealias.subst S).1
+      exact .ite_nondet _ _ _ _ _ _ _ _ _ htt_ty' hte_ty' (hEe_env.dealias.subst S).1
   have hstmt : StatementWellTyped (P.resolveSigs A) Ce
       (TContext.subst Env.context.dealias S).types labels
       (Statement.Statement.subst S (Stmt.ite condElab tss' ess' md))
-      Ce (TContext.subst Ee.context.dealias S).types := by
+      (TContext.subst Ee.context.dealias S).types := by
     rw [Statement_subst_ite]
     exact hstmt0
-  have hstmtNames : StatementNamesWF (P.resolveSigs A)
-      (Statement.Statement.subst S (Stmt.ite condElab tss' ess' md)) := by
-    have hn0 : StatementNamesWF (P.resolveSigs A)
-        (Stmt.ite (condElab.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (tss'.map (Statement.Statement.subst S)) (ess'.map (Statement.Statement.subst S))
-          md) := ⟨htt_names, hte_names⟩
-    rw [Statement_subst_ite]
-    exact hn0
-  exact ⟨.cons _ _ _ _ _ _ _ _ _ hstmt ht_ty, ht_fe, hstmtNames, ht_names⟩
+  exact ⟨.cons _ _ _ _ _ _ _ hstmt ht_ty, ht_fe⟩
 
 /-- Output soundness of the walk at a statement `loop`, given the induction hypotheses for its
     sub-runs. -/
@@ -1207,7 +1180,7 @@ private theorem go_output_loop {P : Program} {op : Option Procedure} {S : Subst}
   obtain ⟨tp0, htp0⟩ :=
     (go_vars_eq Cx C' Ebody Env' P op srest (Stmt.loop guardElab measureElab invElab bss' md ::
         acc) ss' labels htail).2.2
-  obtain ⟨body_proc, C_body, ts_body, hbeq, hbty, hbnames⟩ :=
+  obtain ⟨body_proc, ts_body, hbeq, hbty⟩ :=
     ih1 habsEbody hEfoldWF hf hEfoldAR
       (hEfoldCtx.symm.types_ne_nil h_ne)
       (MonoScope_of_findEq hEfoldCtx.toFindEq h_mono)
@@ -1224,7 +1197,7 @@ private theorem go_output_loop {P : Program} {op : Option Procedure} {S : Subst}
   have hEbodyAR : TContext.AliasesResolved Ebody.context :=
     goBlock_preserves_aliasesResolved Cx Cx Efold Ebody P op bss [] bss' labels hbody hEfoldWF hf
       hEfoldAR
-  obtain ⟨tp, tsTail, ht_eq, ht_ty, ht_fe, ht_names⟩ :=
+  obtain ⟨tp, tsTail, ht_eq, ht_ty, ht_fe⟩ :=
     ih2 habs
       hEbodyWF hf hEbodyAR
       (hEbody_env.symm.types_ne_nil h_ne)
@@ -1312,28 +1285,19 @@ private theorem go_output_loop {P : Program} {op : Option Procedure} {S : Subst}
         (measureElab.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
         (invElab.map (fun p => (p.1, LExpr.applyTypeSubst p.2 S)))
         (bss'.map (Statement.Statement.subst S)) md)
-      Cx (TContext.subst Ebody.context.dealias S).types :=
-    .loop _ _ _ _ _ _ _ _ _ _ _ hgA hmA hiA hbty' (hEbody_env.dealias.subst S).1
+      (TContext.subst Ebody.context.dealias S).types :=
+    .loop _ _ _ _ _ _ _ _ _ _ hgA hmA hiA hbty' (hEbody_env.dealias.subst S).1
   have hstmt : StatementWellTyped (P.resolveSigs A) Cx
       (TContext.subst Env.context.dealias S).types labels
       (Statement.Statement.subst S (Stmt.loop guardElab measureElab invElab bss' md))
-      Cx (TContext.subst Ebody.context.dealias S).types := by
+      (TContext.subst Ebody.context.dealias S).types := by
     rw [Statement_subst_loop]
     exact hstmt0
-  have hstmtNames : StatementNamesWF (P.resolveSigs A)
-      (Statement.Statement.subst S (Stmt.loop guardElab measureElab invElab bss' md)) := by
-    have hn0 : StatementNamesWF (P.resolveSigs A)
-        (Stmt.loop (guardElab.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (measureElab.map (fun e : Expression.Expr => LExpr.applyTypeSubst e S))
-          (invElab.map (fun p => (p.1, LExpr.applyTypeSubst p.2 S)))
-          (bss'.map (Statement.Statement.subst S)) md) := hbnames
-    rw [Statement_subst_loop]
-    exact hn0
-  exact ⟨.cons _ _ _ _ _ _ _ _ _ hstmt ht_ty, ht_fe, hstmtNames, ht_names⟩
+  exact ⟨.cons _ _ _ _ _ _ _ hstmt ht_ty, ht_fe⟩
 
 /-- Output soundness of the walk: under any `S` absorbing its substitution, the emitted
     statements with `S` applied are well typed from the `S`-applied resolved input scope to scopes
-    agreeing by lookup with the `S`-applied resolved output scope, and their names are valid. -/
+    agreeing by lookup with the `S`-applied resolved output scope. -/
 private theorem go_output_sound_subst
     (P : Program) (op : Option Procedure) (S : Subst) (A : List TypeAlias)
     (C : LContext CoreLParams) (Env : TEnv Unit) (ss acc : List Statement)
@@ -1351,24 +1315,22 @@ private theorem go_output_sound_subst
     (hS : ∀ ss_proc, ss' = acc.reverse ++ ss_proc → SweepAt C S ss_proc) :
     ∃ ss_proc tsOut, ss' = acc.reverse ++ ss_proc ∧
       StatementsWellTyped (P.resolveSigs A) C (TContext.subst Env.context.dealias S).types
-        labels (ss_proc.map (Statement.Statement.subst S)) C' tsOut ∧
-      (∀ x, tsOut.find? x = (TContext.subst Env'.context.dealias S).types.find? x) ∧
-      StatementsNamesWF (P.resolveSigs A)
-        (ss_proc.map (Statement.Statement.subst S)) := by
+        labels (ss_proc.map (Statement.Statement.subst S)) tsOut ∧
+      (∀ x, tsOut.find? x = (TContext.subst Env'.context.dealias S).types.find? x) := by
   refine go_ok_induct
     (motive := GoOutputMotive P A S)
     (motiveB := GoOutputMotiveB P A S)
-    ?nil go_output_cmd go_output_block go_output_ite go_output_loop ?exit ?typeDecl ?blockScope
+    ?nil go_output_cmd go_output_block go_output_ite go_output_loop ?exit ?blockScope
         ?blockFlat C Env ss acc labels ss'
     Env' C' h habs he hf hr h_ne h_mono h_aliases hS
   case nil =>
     intro Cx Env acc labels _ _ _ _ _ _ _ _ _ _
     exact ⟨[], (TContext.subst Env.context.dealias S).types, by simp,
-      .nil _ _ _ _ (HMaps.Equiv.refl _), fun _ => rfl, trivial⟩
+      .nil _ _ _ _ (HMaps.Equiv.refl _), fun _ => rfl⟩
   case exit =>
     intro Cx Env acc labels _ _ srest l md ss' Env' C' _ _ hc _ ih1
       habs he hf hr h_ne h_mono hAN hS
-    obtain ⟨tp, tsTail, heq, hty, hfe, hnames⟩ :=
+    obtain ⟨tp, tsTail, heq, hty, hfe⟩ :=
       ih1 habs he hf hr h_ne h_mono hAN
         (fun tp htp => sweepAt_tail_of_keeps Cx S (Stmt.exit l md) tp
           (tysDeclaredStmt_exit Cx.knownTypes l md) (hS _ (acc_cons_shift htp)))
@@ -1376,53 +1338,18 @@ private theorem go_output_sound_subst
     rw [List.map_cons]
     have hstmt : StatementWellTyped (P.resolveSigs A) Cx
         (TContext.subst Env.context.dealias S).types labels
-        (Statement.Statement.subst S (Stmt.exit l md)) Cx
+        (Statement.Statement.subst S (Stmt.exit l md))
         (TContext.subst Env.context.dealias S).types :=
       .exit _ _ _ _ _ _ (List.mem_of_elem_eq_true hc) (HMaps.Equiv.refl _)
-    exact ⟨.cons _ _ _ _ _ _ _ _ _ hstmt hty, hfe, trivial, hnames⟩
-  case typeDecl =>
-    intro Cx Env acc labels _ _ srest tc md Cnew ss' Env' C' _ htc _ ih1
-      habs he hf hr h_ne h_mono hAN hS
-    obtain ⟨hprogP, hnotAliasLocal, hktAll⟩ :=
-      TypeConstructor.typeCheck_decompose tc (.bodyLocal P.getNames) Cx Cnew Env htc
-    have hnotAlias := hnotAliasLocal rfl
-    have hprog : ∀ n ∈ (P.resolveSigs A).getNames, n.name ≠ tc.name := by
-      rw [Program.resolveSigs_getNames]
-      exact hprogP
-    have hkt := hktAll (default : Strata.Message)
-    have hfun := TypeConstructor.typeCheck_functions_eq htc
-    have hfCnew : FactorySigWF Cnew.functions := hfun ▸ hf
-    have hANnew : AliasesAt A Cnew Env.context := by
-      refine ⟨hAN.1, fun al hal => ?_, ?_⟩
-      · have hne : tc.name ≠ al.name := fun heq => hnotAlias al (hAN.1 ▸ hal) heq.symm
-        exact knownTypes_addKnownTypeWithError_notContains_of_ne Cx Cnew _ _ al.name hkt hne
-          (hAN.2.1 al hal)
-      · rw [hfun]
-        exact hAN.2.2
-    obtain ⟨tp, tsTail, heq, hty, hfe, hnames⟩ :=
-      ih1 habs he hfCnew hr h_ne h_mono hANnew
-        (fun tp htp => SweepAt.typeDecl_peel Cx Cnew S tc md tp _ hkt (hS _ (acc_cons_shift htp)))
-    refine ⟨Stmt.typeDecl tc md :: tp, tsTail,
-      heq.trans (reverse_cons_append_eq _ _ _), ?_⟩
-    rw [List.map_cons]
-    have hprogKind : ∀ n ∈ programNamesOfKind (P.resolveSigs A) .type, n.name ≠ tc.name :=
-      fun n hn => hprog n ((List.filter_sublist.flatMap_of_sublist _).subset hn)
-    have hstmt : StatementWellTyped (P.resolveSigs A) Cx
-        (TContext.subst Env.context.dealias S).types labels
-        (Statement.Statement.subst S (Stmt.typeDecl tc md)) Cnew
-        (TContext.subst Env.context.dealias S).types :=
-      .typeDecl _ _ _ _ _ _ _ hprogKind hkt (HMaps.Equiv.refl _)
-    have htailNames : StatementsNamesWF (P.resolveSigs A)
-        (tp.map (Statement.Statement.subst S)) := hnames
-    exact ⟨.cons _ _ _ _ _ _ _ _ _ hstmt hty, hfe, hprog, htailNames⟩
+    exact ⟨.cons _ _ _ _ _ _ _ hstmt hty, hfe⟩
   case blockFlat =>
     intro _ _ _ _ _ _ _ _ _ Cgo _ _ _ _ ih1 habs he hf hr h_ne h_mono hAN hS
-    obtain ⟨ss_proc, tsOut, hproc_eq, hproc_ty, -, hnames⟩ :=
+    obtain ⟨ss_proc, tsOut, hproc_eq, hproc_ty, -⟩ :=
       ih1 habs he hf hr h_ne h_mono hAN hS
-    exact ⟨ss_proc, Cgo, tsOut, hproc_eq, hproc_ty, hnames⟩
+    exact ⟨ss_proc, tsOut, hproc_eq, hproc_ty⟩
   case blockScope =>
     intro Cx Envpre bss acc labels _ _ bss2 Ego Cgo _ hg ih1 habs he hf hr h_ne h_mono hAN hS
-    obtain ⟨ss_proc, tsOut, hproc_eq, hproc_ty, -, hnames⟩ :=
+    obtain ⟨ss_proc, tsOut, hproc_eq, hproc_ty, -⟩ :=
       ih1 habs
         (Lambda.pushEmptyContext_preserves_TEnvWF (T := CoreLParams) Envpre he) hf
         (Lambda.TEnv.pushEmptyContext_preserves_aliasesResolved Envpre hr)
@@ -1433,7 +1360,7 @@ private theorem go_output_sound_subst
     obtain ⟨tsOut', hty', -⟩ :=
       hproc_ty.of_findEq (TContext.FindEq.subst_subst S
         (Lambda.pushEmptyContext_context_FindEq (T := CoreLParams) Envpre).symm.dealias).1
-    exact ⟨ss_proc, Cgo, tsOut', hproc_eq, hty', hnames⟩
+    exact ⟨ss_proc, tsOut', hproc_eq, hty'⟩
 
 end DirectSoundness
 
@@ -1454,7 +1381,7 @@ theorem Statement.typeCheck_litTyNames_eq
 
 /-- Output soundness of statement checking: the emitted list, outside any labeled block, is well
     typed against the alias-resolved factory table and procedure signatures, in the input scope
-    with the checker's final substitution applied and aliases resolved, and its names are valid.
+    with the checker's final substitution applied and aliases resolved.
     The hypotheses mean: the input environment and function table are well formed; the aliases
     are fully resolved (`h_resolved`); the scope is a nonempty stack of monotypes (`h_types_ne`,
     `h_mono`); no alias is named after a registered type (`h_aliasNames`); and the factory
@@ -1469,10 +1396,9 @@ theorem Statement.typeCheck_sound_output
     (h_mono : MonoScope (IDMeta := Unit) Env.context)
     (h_aliasNames : ∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions) :
-    (∃ C' ts', StatementsWellTyped (P.resolveSigs Env.context.aliases)
+    ∃ ts', StatementsWellTyped (P.resolveSigs Env.context.aliases)
       (C.resolveTable Env.context.aliases)
-      (TContext.subst Env.context.dealias Env'.stateSubstInfo.subst).types [] ss' C' ts') ∧
-    StatementsNamesWF (P.resolveSigs Env.context.aliases) ss' := by
+      (TContext.subst Env.context.dealias Env'.stateSubstInfo.subst).types [] ss' ts' := by
   obtain ⟨ssA, EnvA, CA, hAux, hssGo, hEnv, -⟩ :=
     Statement.typeCheck_ok_inv C Env Env' P op ss ss' h
   have hss' : ss' = ssA.map (Statement.Statement.subst
@@ -1483,7 +1409,7 @@ theorem Statement.typeCheck_sound_output
       Statement.finalSubstInfo Env.genEnv.genState EnvA := by rw [hEnv]; rfl
   obtain ⟨_, hgo⟩ := typeCheckAux_ok_inv hAux
   have hsweep := typeCheck_sweepAt C Env Env' P op ss ss' h _ _ _ hAux
-  obtain ⟨ss_proc, tsOut, hproc_eq, hproc_ty, -, hnames⟩ :=
+  obtain ⟨ss_proc, tsOut, hproc_eq, hproc_ty, -⟩ :=
     go_output_sound_subst P op
       (Statement.finalSubstInfo Env.genEnv.genState EnvA).subst Env.context.aliases
       C Env ss [] [] ssA EnvA CA hgo
@@ -1494,7 +1420,7 @@ theorem Statement.typeCheck_sound_output
   subst hproc_eq
   subst hss'
   rw [hSubst, LContext.resolveTable_eq_self h_sigsFixed]
-  exact ⟨⟨CA, tsOut, hproc_ty⟩, hnames⟩
+  exact ⟨tsOut, hproc_ty⟩
 
 end OutputSubstStability
 
@@ -1561,7 +1487,7 @@ private theorem go_call_descent
     (motiveB := fun C Env ss _ _ _ _ _ _ _ _ => LExpr.TEnvWF (T := CoreLParams) Env →
       FactorySigWF C.functions → Env.context.types ≠ [] →
       nm ∈ Statements.calledProcedureNames ss → CallSiteAgreeing P nm C Env)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h he hf h_ne hmem
   case nil =>
     intro _ _ _ _ _ _ _ _ _ hmem
@@ -1615,21 +1541,6 @@ private theorem go_call_descent
     simp only [Statements.calledProcedureNames_cons, Statement.calledProcedureNames_exit,
       List.nil_append] at hmem
     exact ih he hf h_ne hmem
-  case typeDecl =>
-    intro C Env _ _ _ _ _ tc _ Cnew _ _ _ _ htc _ ih he hf h_ne hmem
-    simp only [Statements.calledProcedureNames_cons, Statement.calledProcedureNames_typeDecl,
-      List.nil_append] at hmem
-    obtain ⟨hpname, -, hktAll⟩ :=
-      TypeConstructor.typeCheck_decompose tc (.bodyLocal P.getNames) C Cnew Env htc
-    have hkt := hktAll (default : Strata.Message)
-    refine (ih he (TypeConstructor.typeCheck_functions_eq htc ▸ hf) h_ne
-      hmem).compose rfl ?_
-    intro x hdeclx hx
-    have hne : tc.name ≠ x := by
-      intro heq
-      obtain ⟨m, hmemx, hmname⟩ := hdeclx
-      exact hpname m hmemx (hmname.trans heq.symm)
-    exact knownTypes_addKnownTypeWithError_notContains_of_ne C Cnew _ _ x hkt hne hx
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockScope =>
     intro _ Env _ _ _ _ _ _ _ _ _ _ ih he hf _ hmem

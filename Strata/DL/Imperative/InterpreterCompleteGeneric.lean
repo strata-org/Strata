@@ -716,7 +716,7 @@ private theorem IConfig.seqs_peel {CmdT : Type} [CmdDefs P CmdT] (F : P.Factory)
   | zero =>
     refine ⟨c, rfl, rfl, rfl, fun _ _ h => ?_⟩
     have hnd := IConfig.not_done_of_abs h
-    rw [stepInterp.eq_19 _ _ _ _ hnd.1 hnd.2, map_eq_pure_bind]
+    rw [stepInterp.eq_18 _ _ _ _ hnd.1 hnd.2, map_eq_pure_bind]
     congr 1
     funext i
     cases i <;> rfl
@@ -726,7 +726,7 @@ private theorem IConfig.seqs_peel {CmdT : Type} [CmdDefs P CmdT] (F : P.Factory)
     · rcases hd with ⟨e, rfl⟩ | ⟨l, e, rfl⟩ <;> cases k <;> simp [stepInterp, IConfig.seqNil]
     have hnt : ∀ e, c ≠ .terminal e := fun e h => hd (.inl ⟨e, h⟩)
     have hex : ∀ l e, c ≠ .exiting l e := fun l e h => hd (.inr ⟨l, e, h⟩)
-    rw [stepInterp.eq_19 _ _ _ _ hnt hex, stepInterp.eq_19 _ _ _ _ hnt hex, map_bind]
+    rw [stepInterp.eq_18 _ _ _ _ hnt hex, stepInterp.eq_18 _ _ _ _ hnt hex, map_bind]
     congr 1
     funext i
     cases i <;> simp [IConfig.seqNil, Nat.add_assoc]
@@ -812,9 +812,6 @@ private theorem stepInterp_admin_complete {CmdT : Type} [CmdDefs P CmdT] (obs : 
   | step_exit =>
     obtain ⟨ie, rfl, rfl⟩ := (IConfig.abs_eq_stmt ..).1 hx
     exact ⟨0, .exiting _ ie, rfl, hd, trivial, rfl, fun _ _ _ _ _ _ _ => by simp [stepInterp]⟩
-  | step_typeDecl =>
-    obtain ⟨ie, rfl, rfl⟩ := (IConfig.abs_eq_stmt ..).1 hx
-    exact ⟨0, .terminal ie, rfl, hd, trivial, rfl, fun _ _ _ _ _ _ _ => by simp [stepInterp]⟩
   | @step_ite_true g tss ess md ρ hc hok | @step_ite_false g tss ess md ρ hc hok =>
     obtain ⟨ie, rfl, rfl⟩ := (IConfig.abs_eq_stmt ..).1 hx
     obtain ⟨n, r, hb, -⟩ := hok.1 _ _ (storeDenotes_absStore hd.1) hc

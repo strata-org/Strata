@@ -622,7 +622,7 @@ theorem stepStmtE_preserves_exitsCoveredByBlocks
     -- The anonymous body block does not extend the label list.
     simp only [Config.exitsCoveredByBlocks, Stmt.exitsCoveredByBlocks] at hwp ⊢
     exact ⟨hwp, hwp, True.intro⟩
-  | step_loop_exit | step_loop_nondet_exit | step_typeDecl | step_stmts_nil
+  | step_loop_exit | step_loop_nondet_exit | step_stmts_nil
   | step_block_done | step_block_exit_match =>
     intro _ _; trivial
   | step_exit => intro _ hwp; exact hwp
@@ -1771,7 +1771,7 @@ theorem stmt_run_terminal_store_isSome_eqE
           subst hρ
           simp only [Stmt.definedVars] at hd
           exact evalCmdE_definedVars_isSome h_eval hd
-    | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+    | .block .. | .ite .. | .loop .. | .exit .. =>
       simp [Stmt.definedVars] at hd
   · simp only [hd, decide_false, Bool.or_false]
     by_cases hs : (ρ.store n).isSome = true
@@ -1991,7 +1991,7 @@ theorem Config.defUseReady_stepE {declared : P.Ident → Bool}
       · intro ρ' tr hrun x hx
         exact run_terminal_isSome_of_varDefined hrun
           ⟨fun _ hz => hz ▸ hdefined x hx, fun _ hz => hz ▸ hdefined x hx⟩
-  | step_loop_exit _ | step_loop_nondet_exit | step_exit | step_typeDecl
+  | step_loop_exit _ | step_loop_nondet_exit | step_exit
   | step_stmts_nil | step_seq_exit | step_block_done
   | step_block_exit_match _ | step_block_exit_mismatch _ =>
       simp [Trace.readsDefined, Config.defUseReady]
@@ -2091,7 +2091,6 @@ theorem StepStmtE.mapFactory (hφ : FactoryMapPreservesSemantics φ)
   | step_loop_nondet_enter => exact .step_loop_nondet_enter
   | step_loop_nondet_exit => exact .step_loop_nondet_exit
   | step_exit => exact .step_exit
-  | step_typeDecl => exact .step_typeDecl
   | step_stmts_nil => exact .step_stmts_nil
   | step_stmts_cons => exact .step_stmts_cons
   | step_seq_inner _ ih => exact .step_seq_inner ih

@@ -52,7 +52,6 @@ mutual
   | .ite _ tss ess _ => Block.initsTyped Typ tss ∧ Block.initsTyped Typ ess
   | .loop _ _ _ body _ => Block.initsTyped Typ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.initsTyped` of every statement of the list. -/
 @[expose] def Block.initsTyped (Typ : P.Expr → P.Ty → Prop) : List (Stmt P (CmdExt P)) → Prop
@@ -92,7 +91,6 @@ mutual
     Block.rhsTyped Typ Γ tss ∧ Block.rhsTyped Typ Γ ess
   | .loop _ _ _ body _ => Block.rhsTyped Typ Γ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.rhsTyped` over a list of statements, each checked with the definitions of the
     statements before it added to `Γ`. -/
@@ -135,7 +133,6 @@ mutual
   | .ite _ tss ess _ => Block.nondetGround Ground N Γ tss ∧ Block.nondetGround Ground N Γ ess
   | .loop _ _ _ body _ => Block.nondetGround Ground N Γ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.nondetGround` over a list of statements, each checked with the definitions of the
     statements before it added to `Γ`. -/

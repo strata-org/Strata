@@ -202,7 +202,6 @@ private def stmtCallTyArgs : Statement → List (Option (List Expression.Ty))
   | .ite _ tss ess _ => stmtsCallTyArgs tss ++ stmtsCallTyArgs ess
   | .loop _ _ _ bss _ => stmtsCallTyArgs bss
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 /-- The type arguments stored on each call in a statement list, in program order. -/
 private def stmtsCallTyArgs : List Statement → List (Option (List Expression.Ty))
   | [] => []

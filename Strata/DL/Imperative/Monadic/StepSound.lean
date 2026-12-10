@@ -587,7 +587,6 @@ theorem MConfig.step_sound (π : String → Option (Procedure P (CmdExt P) Hdr))
         · exact ⟨.step_loop_nondet_exit, rfl, rfl⟩
         · exact ⟨.step_loop_nondet_enter, rfl, rfl⟩
     | exit l md => exact ⟨.step_exit, rfl, rfl⟩
-    | typeDecl tc md => exact ⟨.step_typeDecl, rfl, rfl⟩
   | stmts ss ρ =>
     intro s _
     cases ss with

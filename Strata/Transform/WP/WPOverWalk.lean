@@ -931,7 +931,7 @@ private theorem wpStmt_good [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) 
   | .cmd c => by
     rcases c with ((_ | _ | _ | _ | _) | _) <;> (try cases ‹ExprOrNondet P›) <;> unfold wpStmt <;>
       repeat' walk_step
-  | .ite .nondet .. | .loop .. | .exit .. | .typeDecl .. => by
+  | .ite .nondet .. | .loop .. | .exit .. => by
     unfold wpStmt
     repeat' walk_step
   termination_by structural s => s
@@ -1326,7 +1326,7 @@ private theorem wpStmt_lg [LawfulHasIdent P] (κ : RE P) (hκ : κ ≠ .top) (d 
   | .cmd c => by
     rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;> unfold wpStmt <;>
       repeat' lg_step
-  | .typeDecl _ _ | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
+  | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
     unfold wpStmt
     repeat' lg_step
   | .block l body md => by
@@ -1648,7 +1648,7 @@ private theorem wpStmt_kg [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) (L
   | .cmd c => by
     rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;> unfold wpStmt <;>
       repeat' kg_step
-  | .typeDecl _ _ | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
+  | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
     unfold wpStmt
     repeat' kg_step
   | .block l body md => by

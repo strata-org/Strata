@@ -90,8 +90,6 @@ inductive NdS : Statement → Statement → Prop where
       ExprAvoids ndFresh e → NdL t' t → NdL f' f → NdS (.ite (.det e) t' f' md')
         (.ite (.det e) t f md)
   | exit (l : String) (md' md : MetaData Expression) : NdS (.exit l md') (.exit l md)
-  | typeDecl (d' d : TypeConstructor) (md' md : MetaData Expression) :
-      NdS (.typeDecl d' md') (.typeDecl d md)
 
 /-- Downstream statement list related to an upstream one. -/
 inductive NdL : List Statement → List Statement → Prop where
@@ -452,7 +450,6 @@ mutual
   | .ite (.det e') t' f' _, .ite (.det e) t f _ =>
     decide (e' = e) && exprAvoidsB e && ndListB t' t && ndListB f' f
   | .exit l' _, .exit l _ => decide (l' = l)
-  | .typeDecl _ _, .typeDecl _ _ => true
   | _, _ => false
   termination_by s' => sizeOf s'
 

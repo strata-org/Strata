@@ -47,7 +47,6 @@ variable {P : PureExpr}
       ScopedReads sc rest
   | .loop .. :: _ => False
   | .exit _ _ :: _ => True
-  | .typeDecl _ _ :: rest => ScopedReads sc rest
 termination_by ss => sizeOf ss
 
 /-- Every read of a command of `cs` is of a name in `sc` or declared by an earlier command. -/
@@ -115,9 +114,6 @@ private theorem ScopedReads.mono [HasFvars P] {sc sc' : P.Ident → Prop}
       ScopedReads.mono hs h.2.2.2⟩
   | .loop .. :: _, h => by unfold ScopedReads at h; exact h.elim
   | .exit _ _ :: _, _ => by unfold ScopedReads; trivial
-  | .typeDecl _ _ :: rest, h => by
-    unfold ScopedReads at h ⊢
-    exact ScopedReads.mono hs h
 termination_by ss => sizeOf ss
 
 /-- Appending a command reading names in scope or declared before keeps `CmdsReadsOK`. -/
@@ -294,19 +290,6 @@ private theorem scopeCmd (c : Cmd P) (rest : List (Stmt P (Cmd P))) (k : String)
     rcases h with h | h
     · exact .inr (.inl ((hdefs x).2 (.inr h)))
     · exact .inr (.inr h)
-
-omit [LawfulHasBool P] in
-/-- `ScopeSpec` holds of a list headed by a type declaration when it holds of the rest. -/
-private theorem scopeTypeDecl (tc : TypeConstructor) (md : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (k : String) (sim : ScopeSpec (P := P) k rest) :
-    ScopeSpec (P := P) k (.typeDecl tc md :: rest) := by
-  intro exitConts accum gen gen' entry blocks h hnl hcov sc hr hsr
-  unfold stmtsToBlocks at h
-  unfold ScopedReads at hsr
-  obtain ⟨M, hM, hok⟩ := sim exitConts accum gen gen' entry blocks h
-    (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) hcov.2 sc hr hsr
-  exact ⟨M, hM, fun In hIn hk he => hok In hIn (fun x hx => by
-    simpa [Block.definedVars, Stmt.definedVars] using hk x hx) he⟩
 
 /-- `ScopeSpec` holds of every list headed by an `exit`. -/
 private theorem scopeExit (l : String) (md : MetaData P) (rest : List (Stmt P (Cmd P)))
@@ -641,7 +624,6 @@ private theorem stmtsToBlocks_scopes [LawfulHasFvars P] (k : String)
   match statements with
   | [] => exact scopeNil k
   | .cmd c :: rest => exact scopeCmd c rest k (stmtsToBlocks_scopes k rest)
-  | .typeDecl tc md :: rest => exact scopeTypeDecl tc md rest k (stmtsToBlocks_scopes k rest)
   | .exit l md :: rest => exact scopeExit l md rest k
   | .block l body md :: rest =>
     exact scopeBlock l body md rest k (fun next sub _ => stmtsToBlocks_scopes next sub)
@@ -768,10 +750,6 @@ private theorem stmtsToBlocks_fwd (k : String)
   | .cmd c :: rest, h, hnl, hcov =>
     unfold stmtsToBlocks at h
     exact stmtsToBlocks_fwd k rest exitConts (c :: accum) gen gen' entry blocks h
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) hcov.2
-  | .typeDecl tc md :: rest, h, hnl, hcov =>
-    unfold stmtsToBlocks at h
-    exact stmtsToBlocks_fwd k rest exitConts accum gen gen' entry blocks h
       (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) hcov.2
   | .exit l md :: rest, h, _, hcov =>
     unfold stmtsToBlocks at h
@@ -1097,12 +1075,6 @@ private theorem stmtsToBlocks_defs [DecidableEq P.Ident] [LawfulHasIdent P] (k :
     · exact (hsplit y (.inl h)).imp_right .inl
     · exact (hsplit y (.inr h)).imp_right .inl
     · exact .inr (.inr h)
-  | .typeDecl tc md :: rest, h, hnl, hnd, hns =>
-    unfold stmtsToBlocks at h
-    obtain ⟨h1, h2⟩ := stmtsToBlocks_defs k rest exitConts accum gen gen' entry blocks h hwf
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2)
-      (by simpa [Block.initVars] using hnd) (by simpa [Block.initVars] using hns)
-    exact ⟨h1, fun y hy => by simpa [Block.initVars] using h2 y hy⟩
   | .exit l md :: rest, h, _, hnd, _ =>
     unfold stmtsToBlocks at h
     rw [flush_defs _ _ _ _ _ _ _ _ h]

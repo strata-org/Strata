@@ -1393,7 +1393,6 @@ private theorem ext_stepInterp (c : ExploreCfg) (fuel : Nat)
     | ite g t e md => exact ext_bind (ext_resolveGuard c fuel env g) fun _ => ext_pure _
     | loop g m i b md => exact ext_bind (ext_resolveGuard c fuel env g) fun _ => ext_pure _
     | exit => exact ext_pure _
-    | typeDecl => exact ext_pure _
   | stmts ss env =>
     match ss with
     | [] => exact ext_pure _
@@ -1639,7 +1638,6 @@ private theorem forks_stepInterp (c : ExploreCfg) (hn : NegSound holds) (fuel : 
     | loop g m i b md =>
       exact forks_bind_keep (forks_resolveGuard c hn fuel env g) fun _ => keep_pure _
     | exit => exact kp _
-    | typeDecl => exact kp _
   | stmts ss env =>
     match ss with
     | [] => exact kp _
@@ -1915,7 +1913,6 @@ private theorem total_stepInterp (c : ExploreCfg) (hn : NegSound holds) (fuel : 
     | loop g m i b md =>
       exact total_bind (total_resolveGuard c hn fuel env g) fun _ => total_pure _
     | exit => exact total_pure _
-    | typeDecl => exact total_pure _
   | stmts ss env =>
     match ss with
     | [] => exact total_pure _

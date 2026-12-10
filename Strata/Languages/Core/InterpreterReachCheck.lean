@@ -589,7 +589,6 @@ mutual
   | .ite g tss ess _ => (∀ c, g = .det c → P c) ∧ BlockInFragment P tss ∧ BlockInFragment P ess
   | .loop g _ _ body _ => (∀ c, g = .det c → P c) ∧ BlockInFragment P body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- Every statement of a block is in the fragment `P` of expressions. -/
 @[expose] def BlockInFragment (P : Expression.Expr → Prop) : Statements → Prop
@@ -650,7 +649,6 @@ mutual
   | .ite g tss ess _ => guardInFragment fe g && blockInFragment fe tss && blockInFragment fe ess
   | .loop g _ _ body _ => guardInFragment fe g && blockInFragment fe body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- The decision procedure for `BlockInFragment`. -/
 @[expose] def blockInFragment (fe : Expression.Expr → Bool) : Statements → Bool
@@ -720,7 +718,6 @@ theorem stmtInFragment_iff (fe : Expression.Expr → Bool) :
     simp only [stmtInFragment, StmtInFragment, Bool.and_eq_true, guardInFragment_iff,
       blockInFragment_iff fe body]
   | .exit _ _ => by simp [stmtInFragment, StmtInFragment]
-  | .typeDecl _ _ => by simp [stmtInFragment, StmtInFragment]
 
 /-- `blockInFragment` decides `BlockInFragment`. -/
 theorem blockInFragment_iff (fe : Expression.Expr → Bool) :

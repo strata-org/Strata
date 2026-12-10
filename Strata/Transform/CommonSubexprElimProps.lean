@@ -2290,7 +2290,6 @@ theorem stmt_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (s : Stat
         h e (Or.inl (Or.inl (Or.inl (by simp [ExprOrNondet.toList]))))]
     | nondet => simp only [Stmt.mapExpr, h1, h2, hm]
   | .exit _ _ => simp [Stmt.mapExpr]
-  | .typeDecl _ _ => simp [Stmt.mapExpr]
   termination_by sizeOf s
 /-- Mapping depends only on the function at the block's expressions. -/
 theorem block_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (ss : List Statement)
@@ -2334,7 +2333,6 @@ theorem stmt_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (s : State
     have h1 := block_mapExpr_comp f g body
     cases gd <;> cases m <;> simp_all [Stmt.mapExpr]
   | .exit _ _ => simp [Stmt.mapExpr]
-  | .typeDecl _ _ => simp [Stmt.mapExpr]
   termination_by sizeOf s
 /-- Mapping twice is mapping the composition. -/
 theorem block_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (ss : List Statement) :
@@ -2492,8 +2490,6 @@ theorem stmt_mapExprM_spec (s : Statement) (st : σ) (hs : I st) :
     simp only [Stmt.mapExprM, bind, pure, stateT_bind_apply, stateT_pure_apply, Stmt.mapExpr]
     exact ⟨h7, by rw [h4, h8]; congr 1⟩
   | .exit l md =>
-    simp only [Stmt.mapExprM, pure, stateT_pure_apply, Stmt.mapExpr]; exact ⟨hs, trivial⟩
-  | .typeDecl tc md =>
     simp only [Stmt.mapExprM, pure, stateT_pure_apply, Stmt.mapExpr]; exact ⟨hs, trivial⟩
   termination_by sizeOf s
 /-- A block: mapping its expressions monadically computes `g` up to locations. -/
@@ -9513,7 +9509,6 @@ theorem stmt_mapExprs_eq_init {f : Expression.Expr → Expression.Expr} {s : Sta
   | ite c => cases c <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | loop g => cases g <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | exit => simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | typeDecl => simp [Statement.mapExprs, Stmt.mapExpr] at h
 
 /-- Statements whose mapped form starts with `init`s start with `init`s. -/
 theorem mapExprs_split {α : Type} (f : Expression.Expr → Expression.Expr) (name : α → CoreIdent)

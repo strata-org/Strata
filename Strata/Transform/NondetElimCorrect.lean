@@ -142,10 +142,6 @@ private theorem Stmt.nondetElimM_initVars_classified_Q {P : PureExpr}
       intro x hx
       simp only [Stmt.nondetElimM, Block.definedVars, Stmt.definedVars, List.append_nil,
         List.not_mem_nil] at hx
-  | .typeDecl t md =>
-      intro x hx
-      simp only [Stmt.nondetElimM, Block.definedVars, Stmt.definedVars, List.append_nil,
-        List.not_mem_nil] at hx
   termination_by sizeOf s
 
 private theorem Block.nondetElimM_initVars_classified_Q {P : PureExpr}
@@ -275,10 +271,6 @@ private theorem Stmt.nondetElimM_modVars_fresh {P : PureExpr}
       intro x hx
       simp only [Stmt.nondetElimM, Block.modifiedVars, Stmt.modifiedVars, List.append_nil] at hx
       exact absurd hx List.not_mem_nil
-  | .typeDecl t md =>
-      intro x hx
-      simp only [Stmt.nondetElimM, Block.modifiedVars, Stmt.modifiedVars, List.append_nil] at hx
-      exact absurd hx List.not_mem_nil
   termination_by sizeOf s
 
 /-- With a well-formed generator state, every modified variable in a rewritten
@@ -395,10 +387,6 @@ theorem Stmt.nondetElimM_initTypes_classified [HasIdent P] [HasFvar P] [HasFvars
       intro ty hty
       simp only [Stmt.nondetElimM, Block.initTypes, Stmt.initTypes, List.append_nil,
         List.not_mem_nil] at hty
-  | .typeDecl t md =>
-      intro ty hty
-      simp only [Stmt.nondetElimM, Block.initTypes, Stmt.initTypes, List.append_nil,
-        List.not_mem_nil] at hty
   termination_by sizeOf s
 
 /-- Block-level `initTypes` classification of the `nondetElim` output. -/
@@ -497,9 +485,6 @@ theorem Stmt.nondetElimM_exitsCoveredByBlocks
   | .exit lbl md =>
     simp only [Stmt.nondetElimM]
     exact coveredBlock_singleton labels (.exit lbl md) h
-  | .typeDecl t md =>
-    simp only [Stmt.nondetElimM]
-    exact coveredBlock_singleton labels (.typeDecl t md) trivial
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` preserves exit coverage. -/
@@ -596,8 +581,6 @@ theorem Stmt.nondetElimM_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] 
                  Block.getBlockLabels_loop_cons, List.append_nil]
   | .exit lbl md =>
       rw [Stmt.nondetElimM]
-  | .typeDecl t md =>
-      rw [Stmt.nondetElimM]
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` preserves `getBlockLabels` at any threaded state. -/
@@ -643,7 +626,6 @@ theorem Stmt.nondetElimM_labels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool
       simp [Stmt.nondetElimM_loop_nondet_out, Block.labels, Stmt.labels, Block.labels_append,
         Block.nondetElimM_labels body]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.labels, Stmt.labels]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.labels, Stmt.labels]
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` keeps the `exit` targets at any threaded state. -/
@@ -687,7 +669,6 @@ theorem Stmt.nondetElimM_measures {P : PureExpr} [HasIdent P] [HasFvar P] [HasBo
       simp [Stmt.nondetElimM_loop_nondet_out, Block.measures, Stmt.measures,
         Block.measures_append, Block.nondetElimM_measures body]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.measures, Stmt.measures]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.measures, Stmt.measures]
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` keeps the loop measures at any threaded state. -/
@@ -1445,13 +1426,6 @@ private theorem nondetElimM_exit {P : PureExpr} [HasIdent P] [HasFvar P] [HasBoo
     Stmt.nondetElimM (P := P) (CmdT := Cmd P) (.exit l md) σ = ([.exit l md], σ) := by
   simp [Stmt.nondetElimM]
 
-/-- Normal form: the pass leaves a `.typeDecl` statement and the generator state
-unchanged. -/
-private theorem nondetElimM_typeDecl {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (t : TypeConstructor) (md : MetaData P) (σ : StringGenState) :
-    Stmt.nondetElimM (P := P) (CmdT := Cmd P) (.typeDecl t md) σ = ([.typeDecl t md], σ) := by
-  simp [Stmt.nondetElimM]
-
 /-- Every statement rewrites to a single statement, except nondeterministic
 conditionals and loops, which gain a guard preheader. -/
 private theorem stmt_nondetElimM_shape {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
@@ -1471,7 +1445,6 @@ private theorem stmt_nondetElimM_shape {P : PureExpr} [HasIdent P] [HasFvar P] [
     | det e => exact .inl ⟨_, Stmt.nondetElimM_loop_det_out e m inv body md σ⟩
     | nondet => exact .inr (.inr ⟨m, inv, body, md, rfl⟩)
   | exit l md => exact .inl ⟨.exit l md, by rw [nondetElimM_exit]⟩
-  | typeDecl t md => exact .inl ⟨.typeDecl t md, by rw [nondetElimM_typeDecl]⟩
 
 /-! ### Tail-guard definedness transport -/
 
@@ -1647,12 +1620,6 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
     obtain ⟨rfl, hadmin⟩ := stepE_stmt_admin (fun _ h => by cases h) hstep
     cases hadmin
     exact ⟨_, [], StepStmtStarE.single .step_exit, .nil, .exiting hl⟩
-  | typeDecl t md =>
-    simp only [nondetElimM_typeDecl] at hout ⊢
-    obtain rfl := (List.singleton_inj.mp hout).symm
-    obtain ⟨rfl, hadmin⟩ := stepE_stmt_admin (fun _ h => by cases h) hstep
-    cases hadmin
-    exact ⟨_, [], StepStmtStarE.single .step_typeDecl, .nil, .terminal hl⟩
 
 /-- A statement-list leaf simulates one source step; a nondeterministic head
 statement moves to its preheader state without consuming a target command. -/
@@ -2235,7 +2202,7 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
       | some m => exact LawfulHasFvars.mem_getFvars_of_typed _ _ _ hx
     · obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 hx
       exact List.mem_flatMap.2 ⟨lp, hlp, LawfulHasFvars.mem_getFvars_of_typed _ _ _ hx⟩
-  | .exit l md | .typeDecl t md =>
+  | .exit l md =>
     simp only [Stmt.nondetElimM, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated, true_and]
     exact hys Γt hN

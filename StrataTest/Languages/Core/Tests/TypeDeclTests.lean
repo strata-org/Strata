@@ -370,7 +370,7 @@ private def synGoodPoly : Program :=
 
 /-! #### An opaque type declaration
 
-Opaque type parameters may use reserved names, at program or procedure-body scope. -/
+Opaque type parameters may use reserved names. -/
 
 /-- A program-level opaque type with a reserved parameter name. -/
 private def conReservedParam : Program :=
@@ -380,22 +380,6 @@ private def conReservedParam : Program :=
 private def conGoodParam : Program :=
   { decls := [Decl.type (.con { name := "MyV", params := ["a"] }) .empty] }
 
-/-- A body-local opaque type with a reserved parameter name. -/
-private def procConReservedParam : Procedure :=
-  { header := { name := ⟨"p", ()⟩, typeArgs := [], inputs := [], outputs := [] },
-    spec := { preconditions := [], postconditions := [] },
-    body := .structured
-      [@Imperative.Stmt.typeDecl Expression Command
-        { name := "MyV", params := [Core.skolemName "a"] } .empty] false }
-
-/-- A body-local opaque type with an ordinary parameter name. -/
-private def procConGoodParam : Procedure :=
-  { header := { name := ⟨"p", ()⟩, typeArgs := [], inputs := [], outputs := [] },
-    spec := { preconditions := [], postconditions := [] },
-    body := .structured
-      [@Imperative.Stmt.typeDecl Expression Command { name := "MyV", params := ["a"] } .empty] false
-          }
-
 /-- info: ACCEPTED -/
 #guard_msgs in
 #eval firstLineOf <| programVerdict conReservedParam initTyContext
@@ -403,14 +387,6 @@ private def procConGoodParam : Procedure :=
 /-- info: ACCEPTED -/
 #guard_msgs in
 #eval firstLineOf <| programVerdict conGoodParam initTyContext
-
-/-- info: ACCEPTED -/
-#guard_msgs in
-#eval firstLineOf <| procedureVerdict procConReservedParam initTyContext
-
-/-- info: ACCEPTED -/
-#guard_msgs in
-#eval firstLineOf <| procedureVerdict procConGoodParam initTyContext
 
 end ReservedTypeNameTests
 
@@ -594,116 +570,6 @@ type T := int;
 #guard_msgs (whitespace := lax) in
 #eval Std.format (Core.typeCheck .default parameterizedSynonymPgm)
 
-/-! ### Body-local type names -/
-
--- A nullary body-local type with the rigid-parameter prefix is accepted.
-private def bodyLocalRigidPrefixTypePgm : Program := { decls := [
-  .proc { header := { name := "p", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "$__rigid_a", params := [] } .empty
-          ] false } .empty
-]}
-
-/--
-info: [Strata.Core] Type checking succeeded.
-
----
-info: ok: program Core;
-
-procedure p ()
-{
-  type $__rigid_a;
-};
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalRigidPrefixTypePgm)
-
--- A parameterized body-local type with the rigid-parameter prefix is accepted.
-private def bodyLocalRigidPrefixTypeArityPgm : Program := { decls := [
-  .proc { header := { name := "p", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "$__rigid_a", params := ["T"] } .empty
-          ] false } .empty
-]}
-
-/--
-info: [Strata.Core] Type checking succeeded.
-
----
-info: ok: program Core;
-
-procedure p ()
-{
-  type $__rigid_a (T : Type);
-};
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalRigidPrefixTypeArityPgm)
-
--- A body-local type with the generated-variable prefix is accepted.
-private def bodyLocalGenPrefixTypePgm : Program := { decls := [
-  .proc { header := { name := "p", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "$__ty0", params := [] } .empty
-          ] false } .empty
-]}
-
-/--
-info: [Strata.Core] Type checking succeeded.
-
----
-info: ok: program Core;
-
-procedure p ()
-{
-  type $__ty0;
-};
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalGenPrefixTypePgm)
-
--- An ordinary body-local opaque type and a following variable of that type are accepted.
-private def bodyLocalOpaqueTypePgm : Program := { decls := [
-  .proc { header := { name := "p", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "T", params := [] } .empty,
-            Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty
-          ] false } .empty
-]}
-
-/-- info: ACCEPTED -/
-#guard_msgs in
-#eval Core.TestUtil.coreVerdict bodyLocalOpaqueTypePgm
-
--- Names that only resemble a reserved prefix are accepted.
-private def bodyLocalNearMissTypePgm : Program := { decls := [
-  .proc { header := { name := "p", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "$__rigi", params := [] } .empty,
-            .typeDecl { name := "rigid_a", params := [] } .empty
-          ] false } .empty
-]}
-
-/--
-info: [Strata.Core] Type checking succeeded.
-
----
-info: ok: program Core;
-
-procedure p ()
-{
-  type $__rigi;
-  type rigid_a;
-};
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalNearMissTypePgm)
-
 end Core
 
 namespace Strata.AliasKnownTypeCollisionTests
@@ -858,7 +724,7 @@ type dbar := dfoo;
 
 /-! ## Opaque types declared inside procedure bodies -/
 
-private def bodyLocalOpaqueUnrelatedPgm : Program :=
+private def bodyOpaqueUnrelatedPgm : Program :=
 #strata
 program Core;
 
@@ -868,10 +734,11 @@ procedure p() {
 };
 #end
 
--- A body-local opaque type and a program-level synonym with distinct names are accepted.
+-- An opaque type declared in a body becomes a program-level one; with a name distinct from the
+-- synonym's, it is accepted.
 /-- info: ACCEPTED -/
 #guard_msgs (whitespace := lax) in
-#eval coreVerdict (translate bodyLocalOpaqueUnrelatedPgm)
+#eval coreVerdict (translate bodyOpaqueUnrelatedPgm)
 
 end Strata.AliasKnownTypeCollisionTests
 
@@ -1016,36 +883,31 @@ info: ["Error in type foo: a declaration of this name already exists.",
   programTypeCheckVerdict { decls := [ .func { name := "foo", inputs := [], output := .int } ∅ ] }
     (contextWithOccupiedNames ["foo"])]
 
-/-! ### Direct opaque-type checks with an ambient alias -/
+/-! ### Direct opaque-type checks -/
 
 /-- A unary opaque type named `foo`. -/
 def fooTypeConstructorOneParam : TypeConstructor := { name := "foo", params := ["a"] }
 
-/-- The verdict for an opaque type checked with the ambient alias `foo`. -/
-def conCheckVerdictAgainstFooAlias (tc : TypeConstructor) (site : TypeConstructor.Site) : String :=
-  match TypeConstructor.typeCheck tc site initTyContext envWithFooAlias with
+/-- The verdict for an opaque type checked in the initial context. -/
+def conCheckVerdict (tc : TypeConstructor) : String :=
+  match TypeConstructor.typeCheck tc initTyContext with
   | .ok _ => "accepted"
   | .error e => toString (format e)
 
--- The program-site opaque-type check alone does not inspect aliases.
+-- The opaque-type check accepts a nullary type with a fresh name.
 /-- info: "accepted" -/
 #guard_msgs (whitespace := lax) in
-#eval conCheckVerdictAgainstFooAlias fooTypeConstructor .program
+#eval conCheckVerdict fooTypeConstructor
 
--- The program-site check alone accepts a unary opaque type named after an ambient alias.
+-- It accepts a unary type with a fresh name.
 /-- info: "accepted" -/
 #guard_msgs (whitespace := lax) in
-#eval conCheckVerdictAgainstFooAlias fooTypeConstructorOneParam .program
-
--- A body-local opaque type cannot use an ambient alias name.
-/-- info: "Local type 'foo' is already a type synonym" -/
-#guard_msgs (whitespace := lax) in
-#eval conCheckVerdictAgainstFooAlias fooTypeConstructor (.bodyLocal [])
+#eval conCheckVerdict fooTypeConstructorOneParam
 
 -- An opaque type with a distinct name is accepted.
 /-- info: "accepted" -/
 #guard_msgs (whitespace := lax) in
-#eval conCheckVerdictAgainstFooAlias { name := "bar", params := [] } .program
+#eval conCheckVerdict { name := "bar", params := [] }
 
 /-- Whether directly adding a known type after an alias permits the shared name. -/
 def synonymThenAddKnownType : Except String (List String × Bool) :=

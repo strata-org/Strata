@@ -622,7 +622,7 @@ mutual
     Expression.precondsAmong tyParams prior
         ((match g with | .det g => [g] | .nondet => []) ++ m.toList ++ inv.map (·.2)) &&
       Statements.builtinPrecondsAsserted tyParams prior body
-  | .exit .. | .typeDecl .. => true
+  | .exit .. => true
   termination_by s => s.sizeOf
   decreasing_by all_goals term_by_mem
 

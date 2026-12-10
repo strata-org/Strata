@@ -163,7 +163,6 @@ mutual
       | none => blockWhy S e
   | .ite .nondet _ _ _ => some "a nondeterministic guard"
   | .loop .. => some "a loop"
-  | .typeDecl .. => some "a type declaration"
 
 /-- The first reason `blockOk S ss` is false, as a message, or `none` when the list is in
     the fragment (`blockWhy_eq_none_iff`). -/

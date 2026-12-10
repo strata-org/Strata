@@ -179,7 +179,7 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
       let after ← if rest.isEmpty then pure (#[] : Array VTree)
         else do let r ← readStmts #[] #[] rest; pure #[r]
       .ok { facts, goals, children := #[t, f] ++ after }
-    -- Anything else, a statement-level type declaration included, is refused, as
+    -- Anything else is refused, as
     -- `extractObligations` refuses it: the tree reads exactly the programs that path reads.
     | _ => .error "IncrementalSolve: unsupported statement in a passive body"
 

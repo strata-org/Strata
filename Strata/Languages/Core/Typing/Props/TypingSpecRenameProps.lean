@@ -169,60 +169,49 @@ theorem CmdWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreIde
 mutual
 
 /-- **A statement without calls stays typed with its operators renamed**
-    (`Statement.mapExprs`), in a related context, ending in a related context with the same
-    function tables and known types, when every annotated operator of its expressions keeps a
-    type and it declares no local type. -/
+    (`Statement.mapExprs`), in a related context, when every annotated operator of its
+    expressions keeps a type. -/
 theorem StatementWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreIdent}
-    {P P' : Program} {C C' D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
+    {P P' : Program} {C D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
     {s : Statement} (hD : ContextRen C D) (hnc : Statement.noCalls s = true)
     (hops : ∀ e ∈ Statement.collectExprs s, OpsRenOK g C.knownTypes C.functions D.functions e)
-    (hlt : Stmt.localTypeDecls s = [])
-    (h : StatementWellTyped P C ts L s C' ts') :
-    ∃ D', StatementWellTyped P' D ts L (Statement.mapExprs (·.renameOpNodes g) s) D' ts' ∧
-      ContextRen C' D' ∧ C'.functions = C.functions ∧ D'.functions = D.functions ∧
-      C'.knownTypes = C.knownTypes :=
+    (h : StatementWellTyped P C ts L s ts') :
+    StatementWellTyped P' D ts L (Statement.mapExprs (·.renameOpNodes g) s) ts' :=
   match h with
   | .cmd _ _ _ c _ hc => by
     obtain ⟨c', rfl⟩ := exists_baseCmd_of_noCalls hnc
     cases hc with
     | cmd _ _ hc' =>
-      refine ⟨D, ?_, hD, rfl, rfl, rfl⟩
       simp only [Statement.mapExprs, Stmt.mapExpr]
       exact .cmd _ _ _ _ _ (hc'.renameOpNodes hD (fun e he => hops e he))
-  | .block _ _ _ _ _ label body md _ hl hb heq => by
-    obtain ⟨_, hb', -, -, -, -⟩ := StatementsWellTyped.renameOpNodes hD (noCalls_block hnc)
-      (fun e he => hops e (by simpa using he)) (Stmt.localTypeDecls_block hlt) hb
-    refine ⟨D, ?_, hD, rfl, rfl, rfl⟩
+  | .block _ _ _ _ label body md _ hl hb heq => by
+    have hb' := StatementsWellTyped.renameOpNodes (P' := P') hD (noCalls_block hnc)
+      (fun e he => hops e (by simpa using he)) hb
     simp only [Statement.mapExprs, Stmt.mapExpr]
     rw [← Statements.mapExprs_eq_block]
-    exact .block _ _ _ _ _ _ _ _ _ hl hb' heq
-  | .ite_det _ _ _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
+    exact .block _ _ _ _ _ _ _ _ hl hb' heq
+  | .ite_det _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
     obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    obtain ⟨hlt1, hlt2⟩ := Stmt.localTypeDecls_ite hlt
-    obtain ⟨_, ht', -, -, -, -⟩ := StatementsWellTyped.renameOpNodes hD hnt
-      (fun e he => hops e (by simp [he])) hlt1 ht
-    obtain ⟨_, he', -, -, -, -⟩ := StatementsWellTyped.renameOpNodes hD hne
-      (fun e he => hops e (by simp [he])) hlt2 he
-    refine ⟨D, ?_, hD, rfl, rfl, rfl⟩
+    have ht' := StatementsWellTyped.renameOpNodes (P' := P') hD hnt
+      (fun e he => hops e (by simp [he])) ht
+    have he' := StatementsWellTyped.renameOpNodes (P' := P') hD hne
+      (fun e he => hops e (by simp [he])) he
     simp only [Statement.mapExprs, Stmt.mapExpr]
     rw [← Statements.mapExprs_eq_block, ← Statements.mapExprs_eq_block]
-    exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _
+    exact .ite_det _ _ _ _ _ _ _ _ _ _
       (hc.renameOpNodes hD (hops cond (by simp [ExprOrNondet.toList]))) ht' he' heq
-  | .ite_nondet _ _ _ _ _ _ _ thenb elseb md _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ thenb elseb md _ ht he heq => by
     obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    obtain ⟨hlt1, hlt2⟩ := Stmt.localTypeDecls_ite hlt
-    obtain ⟨_, ht', -, -, -, -⟩ := StatementsWellTyped.renameOpNodes hD hnt
-      (fun e he => hops e (by simp [he])) hlt1 ht
-    obtain ⟨_, he', -, -, -, -⟩ := StatementsWellTyped.renameOpNodes hD hne
-      (fun e he => hops e (by simp [he])) hlt2 he
-    refine ⟨D, ?_, hD, rfl, rfl, rfl⟩
+    have ht' := StatementsWellTyped.renameOpNodes (P' := P') hD hnt
+      (fun e he => hops e (by simp [he])) ht
+    have he' := StatementsWellTyped.renameOpNodes (P' := P') hD hne
+      (fun e he => hops e (by simp [he])) he
     simp only [Statement.mapExprs, Stmt.mapExpr]
     rw [← Statements.mapExprs_eq_block, ← Statements.mapExprs_eq_block]
-    exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht' he' heq
-  | .loop _ _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
-    obtain ⟨_, hb', -, -, -, -⟩ := StatementsWellTyped.renameOpNodes hD (noCalls_loop hnc)
-      (fun e he => hops e (by simp [he])) (Stmt.localTypeDecls_loop hlt) hb
-    refine ⟨D, ?_, hD, rfl, rfl, rfl⟩
+    exact .ite_nondet _ _ _ _ _ _ _ _ _ ht' he' heq
+  | .loop _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
+    have hb' := StatementsWellTyped.renameOpNodes (P' := P') hD (noCalls_loop hnc)
+      (fun e he => hops e (by simp [he])) hb
     have hm' : ∀ m, measure.map (·.renameOpNodes g) = some m → ExprWellTyped D ts m .int := by
       intro m hm'
       obtain ⟨m0, hm0, rfl⟩ := Option.map_eq_some_iff.mp hm'
@@ -239,45 +228,31 @@ theorem StatementWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → C
     cases guard with
     | det e =>
       simp only [Statement.mapExprs, Stmt.mapExpr]
-      refine .loop _ _ _ _ _ _ _ _ _ _ _ (fun g' hg' => ?_) hm' hi' hb' heq
+      refine .loop _ _ _ _ _ _ _ _ _ _ (fun g' hg' => ?_) hm' hi' hb' heq
       cases hg'
       exact (hg e rfl).renameOpNodes hD (hops e (by simp [ExprOrNondet.toList]))
     | nondet =>
       simp only [Statement.mapExprs, Stmt.mapExpr]
-      exact .loop _ _ _ _ _ _ _ _ _ _ _ (fun _ h => by cases h) hm' hi' hb' heq
+      exact .loop _ _ _ _ _ _ _ _ _ _ (fun _ h => by cases h) hm' hi' hb' heq
   | .exit _ _ _ label md _ hl heq => by
-    refine ⟨D, ?_, hD, rfl, rfl, rfl⟩
     simp only [Statement.mapExprs, Stmt.mapExpr]
     exact .exit _ _ _ _ _ _ hl heq
-  | .typeDecl _ _ _ _ tc md _ _ _ _ => by
-    exact absurd hlt (by simp [Stmt.localTypeDecls])
 
 /-- **A statement list without calls stays typed with its operators renamed**
     (`StatementWellTyped.renameOpNodes`). -/
 theorem StatementsWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreIdent}
-    {P P' : Program} {C C' D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
+    {P P' : Program} {C D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
     {ss : List Statement} (hD : ContextRen C D) (hnc : Statements.noCalls ss = true)
     (hops : ∀ e ∈ Statements.collectExprs ss, OpsRenOK g C.knownTypes C.functions D.functions e)
-    (hlt : Block.localTypeDecls ss = [])
-    (h : StatementsWellTyped P C ts L ss C' ts') :
-    ∃ D', StatementsWellTyped P' D ts L (Statements.mapExprs (·.renameOpNodes g) ss) D' ts' ∧
-      ContextRen C' D' ∧ C'.functions = C.functions ∧ D'.functions = D.functions ∧
-      C'.knownTypes = C.knownTypes :=
+    (h : StatementsWellTyped P C ts L ss ts') :
+    StatementsWellTyped P' D ts L (Statements.mapExprs (·.renameOpNodes g) ss) ts' :=
   match h with
-  | .nil _ _ _ _ heq => ⟨D, .nil _ _ _ _ heq, hD, rfl, rfl, rfl⟩
-  | .cons _ _ _ _ _ _ _ s rest hs hr => by
+  | .nil _ _ _ _ heq => .nil _ _ _ _ heq
+  | .cons _ _ _ _ _ s rest hs hr => by
     obtain ⟨hn1, hn2⟩ := noCalls_cons hnc
-    have hlt' : Stmt.localTypeDecls s ++ Block.localTypeDecls rest = [] := by
-      rw [Block.localTypeDecls] at hlt; exact hlt
-    obtain ⟨hlt1, hlt2⟩ := List.append_eq_nil_iff.mp hlt'
-    obtain ⟨D1, hs', hD1, hC1, hD1f, hK1⟩ := StatementWellTyped.renameOpNodes hD hn1
-      (fun e he => hops e (by simp [he])) hlt1 hs
-    obtain ⟨D2, hr', hD2, hC2, hD2f, hK2⟩ := StatementsWellTyped.renameOpNodes hD1 hn2
-      (fun e he => by
-        rw [hC1, hD1f, hK1]
-        exact hops e (by simp [he])) hlt2 hr
-    exact ⟨D2, .cons _ _ _ _ _ _ _ _ _ hs' hr', hD2, hC2.trans hC1, hD2f.trans hD1f,
-      hK2.trans hK1⟩
+    exact .cons _ _ _ _ _ _ _
+      (StatementWellTyped.renameOpNodes hD hn1 (fun e he => hops e (by simp [he])) hs)
+      (StatementsWellTyped.renameOpNodes hD hn2 (fun e he => hops e (by simp [he])) hr)
 
 end
 
@@ -410,8 +385,7 @@ private theorem vars_mapExprs_renameOpNodes (g : CoreIdent → Option LMonoTy �
 
 /-- **A procedure without calls stays typed with its operators renamed**
     (`Procedure.mapAllExprs`, control-flow graph bodies included), in a related context, when
-    every annotated operator of its conditions and body keeps a type and the body declares no
-    local type. -/
+    every annotated operator of its conditions and body keeps a type. -/
 theorem ProcWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreIdent}
     {P P' : Program} {C D : LContext CoreLParams} {ts : TypeScopes} {proc : Procedure}
     (hD : ContextRen C D)
@@ -430,7 +404,6 @@ theorem ProcWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreId
       (∀ p lt lf md, b.transfer = .condGoto p lt lf md →
         OpsRenOK g C.knownTypes C.functions D.functions p) ∧
       ∀ e ∈ b.md.exprs, OpsRenOK g C.knownTypes C.functions D.functions e)
-    (hlt : ∀ ss o, proc.body = .structured ss o → Block.localTypeDecls ss = [])
     (h : ProcWellTyped P C ts proc) :
     ProcWellTyped P' D ts (proc.mapAllExprs (·.renameOpNodes g)) := by
   have hvals : ∀ cs : ListMap CoreLabel Procedure.Check,
@@ -477,9 +450,8 @@ theorem ProcWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreId
     | structured ss o =>
       rw [hb] at hbt
       cases hbt with
-      | structured _ _ _ _ hss =>
-        obtain ⟨_, hss', -⟩ := hss.renameOpNodes hD (hncs ss o hb) (hbody ss o hb) (hlt ss o hb)
-        exact .structured _ _ _ _ hss'
+      | structured _ _ _ hss =>
+        exact .structured _ _ _ (hss.renameOpNodes hD (hncs ss o hb) (hbody ss o hb))
     | cfg G o =>
       rw [hb] at hbt
       cases hbt with

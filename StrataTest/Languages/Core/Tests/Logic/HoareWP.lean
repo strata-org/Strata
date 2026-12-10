@@ -713,26 +713,6 @@ error: gen_hoare_vcs: procedure 'Abs' has no body
 example : ContractAfterTransforms pgm "Abs" := by
   gen_hoare_vcs
 
-/-- A type declaration in a body, which `MonomorphizeFunctions` refuses. -/
-private def pgmTyped : StrataDDM.Program :=
-#strata
-program Core;
-
-procedure Typed()
-{
-  type T;
-  var a : T;
-};
-#end
-
-/--
-error: gen_hoare_vcs: the transforms failed: MonomorphizeFunctions: procedure 'Typed' declares the
-type 'T' in its body; types declared in a procedure body are not supported
--/
-#guard_msgs (whitespace := lax) in
-example : ContractAfterTransforms pgmTyped "Typed" := by
-  gen_hoare_vcs
-
 /-- A name that a block declares and a statement after the block declares again. -/
 private def pgmOutside : StrataDDM.Program :=
 #strata

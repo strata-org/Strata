@@ -119,15 +119,15 @@ local macro "cmd_unfold " h:ident hκ:ident : tactic => do
          | (right; right; simp only [RE.vars, List.mem_cons, true_or, or_true]; done))))
 
 include iWL in
-/-- The output of the walk of a command, an `exit` or a type declaration under a variable
+/-- The output of the walk of a command or an `exit` under a variable
     context with an obligation following it only assigns names the walk assigns, names it
     declares and variables of the context. -/
 private theorem cmd_tgt (hκ : κ ≠ .top) {s : PStmt P}
-    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md) ∨ (∃ t md, s = .typeDecl t md))
+    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md))
     {st st' : WSt P} (h : (wpStmt κ d true s).run st = .ok (r, st')) :
     ∀ it ∈ r.out.toList, ∀ y, it.tgt = some y →
       r.A.contains y = true ∨ InitIn r.out.toList y ∨ y ∈ RE.vars κ := by
-  rcases hs with ⟨c, rfl⟩ | ⟨l, md, rfl⟩ | ⟨t, md, rfl⟩
+  rcases hs with ⟨c, rfl⟩ | ⟨l, md, rfl⟩
   · cases c with
     | call => simp only [wpStmt] at h; cases h
     | cmd c =>
@@ -141,8 +141,6 @@ private theorem cmd_tgt (hκ : κ ≠ .top) {s : PStmt P}
         cmd_unfold h hκ
   · unfold wpStmt at h
     cases κ <;> cmd_unfold h hκ
-  · simp only [wpStmt] at h
-    cmd_unfold h hκ
 
 /-- The scope facts of the walk of a fragment reading `V` well scoped from `S`, from `s` to `s'`
     with result `r`: the names its output declares are no renamings after it; an assigned name,
@@ -173,10 +171,10 @@ structure ArmX (κ : RE P) (S V : List P.Ident) (s s' : WSt P) (r : WRes P) : Pr
     InitIn r.out.toList y ∨ y ∈ RE.vars κ ∨ ∃ z ∈ S, curName s' z = some y
 
 include iWL in
-/-- The walk of a command, an `exit` or a type declaration under a variable context with an
+/-- The walk of a command or an `exit` under a variable context with an
     obligation following it has the facts of `ArmX` when it has those of `ArmScope`. -/
 private theorem ArmX.of_cmd (hκ : κ ≠ .top) {s : PStmt P}
-    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md) ∨ (∃ t md, s = .typeDecl t md))
+    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md))
     {S V : List P.Ident} {st st' : WSt P} (h : (wpStmt κ d true s).run st = .ok (r, st'))
     (X : ArmScope S V st st' r) :
     ArmX κ S V st st' r :=
@@ -925,7 +923,7 @@ theorem wpStmt_scope [LawfulHasFvar P] [LawfulHasFvars P] {κ : RE P} (hκ : κ 
   | .cmd (.cmd (.assume ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.cmd (.assert ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.cmd (.cover ..)), _, _, _, _, h, _, _, hS, _
-  | .cmd (.call ..), _, _, _, _, h, _, _, hS, _ | .typeDecl .., _, _, _, _, h, _, _, hS, _ => by
+  | .cmd (.call ..), _, _, _, _, h, _, _, hS, _ => by
     refine .of_cmd hκ (by simp) h ?_
     simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     first
@@ -1216,8 +1214,7 @@ theorem wpStmt_exitMin [LawfulHasIdent P] {κ : RE P} (hκ : κ ≠ .top) (d : N
       obtain ⟨σ', rfl⟩ := outcome_proj_exit ho
       obtain ⟨t, ht, htl⟩ := wpList_exitMin hκE d ess hE hD4 (hl4 ▸ hL) hr l σ' rfl
       exact hm ▸ minOpt_le (.inr ⟨t, ht, hl4 ▸ htl⟩)
-  | .cmd _, _, _, _, _, _, _, _, _, _, _, hr, _, _, ho
-  | .typeDecl .., _, _, _, _, _, _, _, _, _, _, hr, _, _, ho => by
+  | .cmd _, _, _, _, _, _, _, _, _, _, _, hr, _, _, ho => by
     cases hr <;> cases ho
   | .loop .., _, _, _, h, _, _, _, _, _, _, _, _, _, _
   | .ite .nondet .., _, _, _, h, _, _, _, _, _, _, _, _, _, _ => by

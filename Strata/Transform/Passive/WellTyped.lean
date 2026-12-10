@@ -53,7 +53,6 @@ mutual
   | .loop g _ invs body _ => (match g with | .det g => Typ g HasBool.boolTy | .nondet => True) ∧
     (∀ lp ∈ invs, Typ lp.2 HasBool.boolTy) ∧ Block.condsTyped Typ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.condsTyped` of every statement of the list. -/
 @[expose] def Block.condsTyped (Typ : P.Expr → P.Ty → Prop) : List (Stmt P (CmdExt P)) → Prop

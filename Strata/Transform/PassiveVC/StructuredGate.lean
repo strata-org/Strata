@@ -116,7 +116,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     (hs : ∀ o ∈ Block.getOps ss, D o) : ∀ lb ∈ blocks, BlkOps D lb.2 := by
   induction k, ss, exitConts, accum using stmtsToBlocks.induct
     generalizing gen gen' entry blocks with
-  | case1 | case7 =>
+  | case1 | case6 =>
     unfold stmtsToBlocks at h
     exact flush_ops h ha nofun
   | case2 k exitConts accum c rest ih =>
@@ -128,12 +128,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     rcases List.mem_cons.1 hc' with rfl | hc'
     · exact hs o (.inl ho)
     · exact ha c' hc' o ho
-  | case3 k exitConts accum tc md rest ih =>
-    unfold stmtsToBlocks at h
-    exact ih gen gen' entry blocks h
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) ha
-      fun o ho => hs o (by simpa [Block.getOps, Stmt.getOps] using ho)
-  | case4 k exitConts accum l body md rest ihR ihB =>
+  | case3 k exitConts accum l body md rest ihR ihB =>
     obtain ⟨next, restBlocks, genRest, bodyEntry, bodyBlocks, genBody,
         accumEntry, accumBlocks, genFlush, hrestEq, hbodyEq, hflushEq,
         -, -, hshape⟩ :=
@@ -165,7 +160,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       · exact hL
       · exact hB lb h1
       · exact hR lb h1
-  | case5 k exitConts accum c t f md rest ihR ihT ihF =>
+  | case4 k exitConts accum c t f md rest ihR ihT ihF =>
     cases c with
     | det g =>
       obtain ⟨next, current, thenEntry, elseEntry, restBlocks, thenBlocks, elseBlocks,
@@ -218,7 +213,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       · exact hT lb h1
       · exact hF lb h1
       · exact hR lb h1
-  | case6 =>
+  | case5 =>
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl
     cases hnl
 
@@ -247,7 +242,6 @@ private theorem embedStmt_getOps (s : Stmt Expression (Cmd Expression)) :
     simp only [embedStmt, Stmt.getOps]
     rw [embedStmts_getOps body]
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
 termination_by structural s
 
 /-- The embedding of a list keeps its operators. -/
@@ -357,7 +351,7 @@ private theorem uniquifyLabels_getOps (env : List (String × String)) (ss : Stat
       | exit => exact (h2 _ _ rfl).elim
       | ite => exact (h3 _ _ _ _ rfl).elim
       | loop => exact (h4 _ _ _ _ _ rfl).elim
-      | cmd | typeDecl => rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
+      | cmd => rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
     rw [heq]
     simp only [Block.getOps, ihR]
 
@@ -392,7 +386,6 @@ private theorem StmtRelI.getOps {F : String → Prop} {R R' : Renames} {st st' :
   | assume => exact renames_expr_ops _ _
   | cover => exact renames_expr_ops _ _
   | exit => exact fun _ h => h
-  | typeDecl => exact fun _ h => h
   | block hb => exact ListRelI.getOps hb
   | @ite _ _ _ _ _ _ c _ _ _ _ _ ht hf =>
     intro o ho

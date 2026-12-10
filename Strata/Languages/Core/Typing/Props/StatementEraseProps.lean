@@ -68,11 +68,6 @@ private theorem Statement.eraseAnnots_exit (l : String) (md : MetaData Expressio
     Statement.eraseAnnots (.exit l md) = .exit l md := by
   simp only [Statement.eraseAnnots, Stmt.mapExpr]
 
-/-- Erasing a type declaration leaves it unchanged. -/
-private theorem Statement.eraseAnnots_typeDecl (t : TypeConstructor) (md : MetaData Expression) :
-    Statement.eraseAnnots (.typeDecl t md) = .typeDecl t md := by
-  simp only [Statement.eraseAnnots, Stmt.mapExpr]
-
 /-- Erasing the empty statement list gives the empty list. -/
 theorem Statements.eraseAnnots_nil : Statements.eraseAnnots [] = [] := by
   simp only [Statements.eraseAnnots, Block.mapExpr]
@@ -253,7 +248,7 @@ private theorem Statements.eraseAnnots_mapExpr (g : Expression.Expr → Expressi
     (motive1 := fun s => Statement.eraseAnnots (Stmt.mapExpr g mc s) = Statement.eraseAnnots s) <;>
     simp_all only [Stmt.mapExpr, Block.mapExpr, Statement.eraseAnnots_cmd,
       Statement.eraseAnnots_block, Statement.eraseAnnots_ite, Statement.eraseAnnots_loop,
-      Statement.eraseAnnots_exit, Statement.eraseAnnots_typeDecl, Statements.eraseAnnots_nil,
+      Statement.eraseAnnots_exit, Statements.eraseAnnots_nil,
       Statements.eraseAnnots_cons, ExprOrNondet.map, Option.map_map, List.map_map]
   all_goals simp only [hcomp, hpair]
 

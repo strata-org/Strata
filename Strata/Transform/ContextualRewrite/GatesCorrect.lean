@@ -152,8 +152,6 @@ private theorem StmtGoalsReplaced.stmtSame : ∀ {s s' : Statement}, StmtGoalsRe
       exact ⟨hd.1, h.defUse V fs hd.2⟩
   | _, _, .exit => ⟨fun _ => rfl, rfl, fun _ h => h, rfl, rfl, rfl, rfl, fun _ h => h,
       fun _ _ h => h⟩
-  | _, _, .typeDecl => ⟨fun _ => rfl, rfl, fun _ h => h, rfl, rfl, rfl, rfl, fun _ h => h,
-      fun _ _ h => h⟩
 
 /-- A statement list whose goals are replaced by `true` declares, writes and reads no more. -/
 private theorem StmtsGoalsReplaced.stmtsSame : ∀ {ss ss' : Statements}, StmtsGoalsReplaced ss ss' →

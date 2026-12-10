@@ -48,7 +48,6 @@ import Strata.Languages.Core.TypeSkolem
 import Strata.Languages.Core.Typing.Soundness.Command
 import Strata.Languages.Core.Typing.Props.StatementTypeProps
 import Strata.Languages.Core.Typing.Props.TypingSpecProps
-import Strata.Languages.Core.Typing.Props.NamesWFProps
 public import Strata.Languages.Core.Typing.Soundness.CFG
 
 /-! # Soundness of the procedure typechecker
@@ -58,7 +57,7 @@ The checker renames reserved type parameters (`Procedure.renameReservedTypeArgs`
 
 Key theorems:
 * `Procedure.typeCheck_sound`: an accepted procedure satisfies `ProcHasType`.
-* `Procedure.typeCheck_sound_output`: the returned procedure is well typed with valid names,
+* `Procedure.typeCheck_sound_output`: the returned procedure is well typed,
   assuming `Procedure.CFGAnalysesCorrect` (the graph analyses are correct for a CFG body).
 * `Procedure.typeCheckIn_sound`, `Procedure.typeCheckIn_sound_output`: the same for the checker
   run against given sets of type names that cover those in scope and in the procedure
@@ -1212,15 +1211,12 @@ private theorem Procedure.typeCheckCore_bodySig_skolemize_resolved
     type parameter of `σ` rigid. -/
 private theorem DeskolAmbientScope.rigid_step
     {P : Program} {Q : Lambda.Factory CoreLParams → Prop} {σ : RigidNames}
-    {C Cfin : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
+    {C : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
     {L : List String} {s : Statement}
-    (hs : StatementHasType P C Γ Δ L s Cfin Γfin Δfin)
+    (hs : StatementHasType P C Γ Δ L s Γfin Δfin)
     (hinv : DeskolAmbientScope Q σ C Γ ∧ ∀ q ∈ σ, q.1 ∈ C.rigidTypeVars) :
-    DeskolAmbientScope Q σ Cfin Γfin ∧ ∀ q ∈ σ, q.1 ∈ Cfin.rigidTypeVars := by
-  refine ⟨StatementHasType_DeskolAmbientScope hs hinv.1, ?_⟩
-  intro q hq
-  rw [StatementHasType.rigid_eq hs]
-  exact hinv.2 q hq
+    DeskolAmbientScope Q σ C Γfin ∧ ∀ q ∈ σ, q.1 ∈ C.rigidTypeVars :=
+  ⟨StatementHasType_DeskolAmbientScope hs hinv.1, hinv.2⟩
 
 /-- `DeskolAmbientScope` for well-formed factory signatures, with every type parameter of `σ`
     rigid. -/
@@ -1229,7 +1225,7 @@ private abbrev BodyDeskolInv (σ : RigidNames) (Cx : LContext CoreLParams) (Γx 
   DeskolAmbientScope FactorySigWF σ Cx Γx ∧ ∀ q ∈ σ, q.1 ∈ Cx.rigidTypeVars
 
 /-- A checked skolemized body is well typed against the alias-resolved procedures in its resolved,
-    substituted scope, and its names are valid. -/
+    substituted scope. -/
 private theorem bodyTyped_skolemized
     (C : Expression.TyContext) (Env EnvX : Expression.TyEnv) (p : Program)
     (proc : Procedure) (σ : RigidNames) (sig : @LMonoTySignature Unit)
@@ -1244,10 +1240,9 @@ private theorem bodyTyped_skolemized
     (h_aliasFresh : ∀ al ∈ Env.context.aliases,
       (addSkolemTypes C σ).knownTypes.containsName al.name = false)
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions) :
-    (∃ C1 ts1, StatementsWellTyped (p.resolveSigs Env.context.aliases) (addSkolemTypes C σ)
+    ∃ ts1, StatementsWellTyped (p.resolveSigs Env.context.aliases) (addSkolemTypes C σ)
         (TContext.subst (Function.formalsEnv Env σ sig).context.dealias
-          EnvX.stateSubstInfo.subst).types [] ssOut C1 ts1) ∧
-      StatementsNamesWF (p.resolveSigs Env.context.aliases) ssOut := by
+          EnvX.stateSubstInfo.subst).types [] ssOut ts1 := by
   have hwf := formalsEnv_TEnvWF Env σ sig h_env h_sigFreeVars
   have hares := formalsEnv_AliasesResolved Env σ sig h_resolved
   have hfac' := FactorySigWF.addSkolemTypes C σ h_fac
@@ -1267,8 +1262,7 @@ private theorem bodyTyped_skolemized
   exact hwff
 
 /-- A checked skolemized body, deskolemized, is well typed against the alias-resolved procedures in
-    the parameter scope over the resolved ambient scope with the parameters rigid, and its names
-    are valid. -/
+    the parameter scope over the resolved ambient scope with the parameters rigid. -/
 private theorem bodyTyped_output_core
     (C : Expression.TyContext) (Env EnvX : Expression.TyEnv) (p : Program)
     (proc : Procedure) (σ : RigidNames) (sig : @LMonoTySignature Unit)
@@ -1296,13 +1290,11 @@ private theorem bodyTyped_output_core
     (h_sigsFixed : FactorySigsFixed Env.context.aliases C.functions)
     (hcalled : ∀ c, CalledProcedureSignaturesFixed σ p c)
     (h_litTys : ∀ p ∈ σ, p.2 ∉ stmtsLitTyNames ssIn) :
-    (∃ Cout tsOut, StatementsWellTyped (p.resolveSigs Env.context.aliases)
+    ∃ tsOut, StatementsWellTyped (p.resolveSigs Env.context.aliases)
         { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst }
         (Env.context.dealias.types.push (formalsScope sig)) []
-        (mapStmtsTys (deskolemizeTy σ) ssOut) Cout tsOut) ∧
-      StatementsNamesWF (p.resolveSigs Env.context.aliases)
-        (mapStmtsTys (deskolemizeTy σ) ssOut) := by
-  obtain ⟨⟨C1, ts1, hj⟩, hnames⟩ := bodyTyped_skolemized C Env EnvX p proc σ sig ssIn ssOut hB
+        (mapStmtsTys (deskolemizeTy σ) ssOut) tsOut := by
+  obtain ⟨ts1, hj⟩ := bodyTyped_skolemized C Env EnvX p proc σ sig ssIn ssOut hB
     h_env h_fac h_resolved h_mono h_sigFreeVars h_aliasFresh h_sigsFixed
   have hsc := formalsEnv_deskolemizes_substDeskolemizedAmbient σ EnvX.stateSubstInfo.subst Env
     sig [] h_sigFreeVars h_rt h_resSk
@@ -1315,13 +1307,13 @@ private theorem bodyTyped_output_core
   have hlitOut : ∀ p ∈ σ, p.2 ∉ stmtsLitTyNames ssOut := by
     rw [Statement.typeCheck_litTyNames_eq _ _ _ p _ _ ssOut hB, stmtsLitTyNames_skolemizeStmts]
     exact h_litTys
-  obtain ⟨Cout, tsOut, hd⟩ := TypeSpec.StatementsWellTyped.deskolemize σ hpfx
+  obtain ⟨tsOut, hd⟩ := TypeSpec.StatementsWellTyped.deskolemize σ hpfx
     (fun c => (hcalled c).resolveSigs h_aliasNoSkolem) C h_fac h_fsafe h_frel hj hsc' hlitOut
   have hEq := (formalsScope_push_dealias_FindEq Env.context sig h_res).symm.trans
     (substDeskolemizedAmbient_push_FindEq σ EnvX.stateSubstInfo.subst C Env sig
       h_env.aliasesWF h_closed h_mono h_known h_fresh h_res)
   obtain ⟨tsOut', hd', -⟩ := hd.of_findEq hEq.1
-  exact ⟨⟨Cout, tsOut', hd'⟩, TypeSpec.StatementsNamesWF.mapStmtsTys _ _ hnames⟩
+  exact ⟨tsOut', hd'⟩
 
 /-- Skolemizing the commands, guards and block metadata of a graph keeps its literal type
     names. -/
@@ -1977,10 +1969,10 @@ private theorem bodyTyped_input_core
     (h_bodyRoundTrip :
       mapStmtsTys (deskolemizeTy σ) (skolemizeStmts none σ ssIn) = ssIn)
     (hcalled : ∀ c, CalledProcedureSignaturesFixed σ p c) :
-    ∃ Cout Γout Δout, StatementsHasType p
+    ∃ Γout Δout, StatementsHasType p
       { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst }
       { Env.context with types := Env.context.types.push (formalsScope sig) } (fun _ => none) []
-      ssIn Cout Γout Δout := by
+      ssIn Γout Δout := by
   obtain ⟨ssA, EnvA, CA, haux, -, hEnv, -⟩ :=
     Statement.typeCheck_ok_inv _ _ _ _ _ _ _ hB
   have hstate : EnvX.stateSubstInfo = Statement.finalSubstInfo
@@ -2037,7 +2029,7 @@ private theorem bodyTyped_input_core
         h_rigAdm ann hsrc
   have hhyps : DeskolHyps p σ (BodyDeskolInv σ) A := by
     refine ⟨hpfx, ?_, fun _ _ hinv => hinv.1.aliasesNoSkolem, h_rigAdm, ?_,
-      fun _ _ _ _ _ _ _ _ hs hinv => DeskolAmbientScope.rigid_step hs hinv,
+      fun _ _ _ _ _ _ _ hs hinv => DeskolAmbientScope.rigid_step hs hinv,
       hcalled, ?_⟩
     · intro Csk Crig Γsk Γrig Δsk Δrig e mty hinv hamb hsc henv hnp hrd hav hann hlit he
       have hclash := allExprTys_mono hA e hann
@@ -2069,14 +2061,14 @@ private theorem bodyTyped_input_core
     · intro t h
       simp only [A, Bool.and_eq_true]
       exact ⟨annotNoRigidClash_of_notRigidConst t h, deskolKeeps_of_notRigidConst t h⟩
-  obtain ⟨Cout, Γout, Δout, hd, -, -⟩ := StatementsHasTypeΔ_of_deskolemized_outputAgree σ C
+  obtain ⟨Γout, Δout, hd, -, -⟩ := StatementsHasTypeΔ_of_deskolemized_outputAgree σ C
     (BodyDeskolInv σ) A hhyps (FactorySigDeskolemizes.refl_of_fixed σ C.functions h_fsig)
     hsrc0 hsrc0Strict hinv0 hannA (Statements.srcAvoid_skolemizeStmts σ ssIn)
     (stmtsLitTyNames_skolemizeStmts none σ ssIn ▸ h_litTys)
     (NoParamBinding.empty σ) _ (fun _ => none)
     (skolemScope_deskolemizes σ Env sig h_ambient h_rt) (EnvDeskol.empty σ)
   rw [h_bodyRoundTrip] at hd
-  exact ⟨Cout, Γout, Δout, hd⟩
+  exact ⟨Γout, Δout, hd⟩
 
 /-- If the checker accepts a procedure, its source body satisfies the typechecker spec in the
     body scope with the type arguments rigid. -/
@@ -2118,7 +2110,7 @@ private theorem Procedure.typeCheckCore_bodyTyped_input
     have hbodyRT : mapStmtsTys (deskolemizeTy (Procedure.rigidNames sc ps C proc tn))
         (skolemizeStmts none (Procedure.rigidNames sc ps C proc tn) ssIn) = ssIn :=
       mapStmtsTys_deskolemizeTy_skolemizeStmts none _ hnd ssIn hbodyAnnot
-    obtain ⟨Cout, Γout, Δout, hj⟩ :=
+    obtain ⟨Γout, Δout, hj⟩ :=
       bodyTyped_input_core C Env EnvX p proc (Procedure.rigidNames sc ps C proc tn) _
         hpfx hnd hrigAdm
         ssIn ssOut hB hRigid
@@ -2135,10 +2127,10 @@ private theorem Procedure.typeCheckCore_bodyTyped_input
         hsigAgree.outputsVals
     obtain ⟨Γout', hj'⟩ :=
       StatementsHasTypeΔ_pushScope_aliasEquiv (P := p) _ Env.context (fun _ => none)
-        (bodySig proc.header) _ [] ssIn Cout Γout Δout h_env.aliasesWF hkeysB hvalsB hj
+        (bodySig proc.header) _ [] ssIn Γout Δout h_env.aliasesWF hkeysB hvalsB hj
     rw [(Procedure.rigidNames_fresh _ _ _ _ _).2.2.2.1] at hj'
     rw [procBodyContext_eq]
-    exact ProcBodyHasType.structured _ Cout Γout' Δout o hj'
+    exact ProcBodyHasType.structured _ Γout' Δout o hj'
 
 /-- A property of every CFG body and of every deskolemized checked structured body, given the side
     conditions of the skolemized body scope, holds of the body an accepted procedure returns. -/
@@ -2234,8 +2226,8 @@ private theorem Procedure.typeCheckCore_body_cases
       (Procedure.typeCheckCore_bodySig_skolemize_resolved C Env Env' p proc proc' md h hfreshSk)
 
 /-- If the checker accepts a procedure, the returned body is well typed in the alias-resolved
-    body scopes, table and program, with the type arguments rigid, and the names of a structured
-    body are valid. It assumes `Procedure.CFGAnalysesCorrect proc`. -/
+    body scopes, table and program, with the type arguments rigid. It assumes
+    `Procedure.CFGAnalysesCorrect proc`. -/
 private theorem Procedure.typeCheckCore_bodyTyped_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2258,19 +2250,15 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
     (hana : proc.CFGAnalysesCorrect) :
     ProcBodyWellTyped (p.resolveSigs Env.context.aliases)
       { C with rigidTypeVars := C.rigidTypeVars ++ proc'.header.typeArgs }
-      (procBodyScopes Env.context.dealias.types proc') proc'.body ∧
-    ∀ ss o, proc'.body = .structured ss o →
-      StatementsNamesWF (p.resolveSigs Env.context.aliases) ss := by
+      (procBodyScopes Env.context.dealias.types proc') proc'.body := by
   have hresP := Procedure.typeCheckCore_paramTypes_resolved C Env Env' p proc proc' md h
     h_aliasNamesFresh
   refine Procedure.typeCheckCore_body_cases C Env Env' p proc proc' md h hcov hdecl h_env
     h_aliasNamesFresh
     (fun b => ProcBodyWellTyped (p.resolveSigs Env.context.aliases)
       { C with rigidTypeVars := C.rigidTypeVars ++ proc'.header.typeArgs }
-      (procBodyScopes Env.context.dealias.types proc') b ∧
-      ∀ ss o, b = .structured ss o →
-        StatementsNamesWF (p.resolveSigs Env.context.aliases) ss)
-    ?_ ⟨.abstract, fun _ _ hss => nomatch hss⟩ ?_
+      (procBodyScopes Env.context.dealias.types proc') b)
+    ?_ .abstract ?_
   · intro cIn cOut loc EnvX o hbodyEq hrunC hta hpfx hfactoryRel hfactorySafe haliasNoSkolem hrt
       hσ hfreshSk hresSk
     have hcfgT := cfgBodyTyped_output_core C Env EnvX p proc (Procedure.rigidNames sc ps C proc tn)
@@ -2286,10 +2274,10 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
       (hana cIn o hbodyEq)
     rw [hta] at hcfgT
     obtain ⟨R, Γ, hcfgT⟩ := hcfgT
-    exact ⟨.cfg _ R Γ o hcfgT, fun _ _ hss => nomatch hss⟩
+    exact .cfg _ R Γ o hcfgT
   intro ssIn ssOut EnvX o hbodyEq hB hta hpfx hfactoryRel hfactorySafe haliasNoSkolem hrt hσ
     hfreshSk hresSk
-  obtain ⟨⟨Cout, tsOut, hj⟩, hnames⟩ :=
+  obtain ⟨tsOut, hj⟩ :=
     bodyTyped_output_core C Env EnvX p proc (Procedure.rigidNames sc ps C proc tn) _ hpfx
       ssIn ssOut hB h_env h_fac hfactoryRel hfactorySafe h_resolved haliasNoSkolem h_closed h_mono
       h_known hrt hσ ((Procedure.rigidNames_fresh sc ps C proc tn).2.2.1) hfreshSk hresSk
@@ -2297,10 +2285,7 @@ private theorem Procedure.typeCheckCore_bodyTyped_output
       (Procedure.rigidNames_calledSigsFixed sc ps C p proc tn hP)
       (Procedure.rigidNames_body_lits sc ps C proc tn htn ssIn o hbodyEq)
   rw [hta] at hj
-  refine ⟨.structured _ Cout tsOut o hj, fun ss _ hss => ?_⟩
-  injection hss with hss'
-  subst hss'
-  exact hnames
+  exact .structured _ tsOut o hj
 
 /-- When each type of a list resolves through `aliases` to the matching type of a second list,
     and each type of the second list is an instance of a registered type, every type of the first
@@ -2374,8 +2359,8 @@ private theorem Procedure.typeCheckCore_sound
 
 /-- Output soundness for the checker proper (`typeCheckCore`): when the header has distinct type
     parameters and declares every type variable of its signature, the returned procedure is well
-    typed over the alias-resolved variable scopes, against the alias-resolved table and program,
-    and its names are valid. It assumes `Procedure.CFGAnalysesCorrect proc`. -/
+    typed over the alias-resolved variable scopes, against the alias-resolved table and program.
+    It assumes `Procedure.CFGAnalysesCorrect proc`. -/
 private theorem Procedure.typeCheckCore_sound_output
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
     (proc proc' : Procedure) (md : MetaData Expression)
@@ -2397,8 +2382,7 @@ private theorem Procedure.typeCheckCore_sound_output
     (h_known : AmbientTypesKnown C.knownTypes Env)
     (hana : proc.CFGAnalysesCorrect) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
-      Env.context.dealias.types proc' ∧
-    ProcNamesWF (p.resolveSigs Env.context.aliases) proc' := by
+      Env.context.dealias.types proc' := by
   have hresP := Procedure.typeCheckCore_paramTypes_resolved C Env Env' p proc proc' md h
     h_aliasNamesFresh
   have hin : TContext.FindEq (T := CoreLParams) (procInputContext Env.context.dealias proc')
@@ -2417,14 +2401,14 @@ private theorem Procedure.typeCheckCore_sound_output
   have hpost := Procedure.typeCheckCore_postconditionsTyped_output C Env Env' p proc proc' md h
     hcov htn hdecl h_env h_fac h_resolved h_closed h_mono h_known h_aliasNamesFresh h_sigsFixed
     h_arrow h_lit h_substRange
-  obtain ⟨hbody', hbnames⟩ := Procedure.typeCheckCore_bodyTyped_output C Env Env' p proc proc' md
+  have hbody' := Procedure.typeCheckCore_bodyTyped_output C Env Env' p proc proc' md
     h hcov htn hP hdecl h_env h_fac h_resolved h_closed h_mono h_known h_aliasNamesFresh h_sigsFixed
     h_arrow h_lit h_substRange hana
   have hinKeys := Procedure.typeCheckCore_inputsKeys_eq C Env Env' p proc proc' md h
   have houtKeys := Procedure.typeCheckCore_outputsKeys_eq C Env Env' p proc proc' md h
   have htaEq := Procedure.typeCheckCore_typeArgs_eq C Env Env' p proc proc' md h
   rw [LContext.resolveTable_eq_self h_sigsFixed] at hpre hpost ⊢
-  refine ⟨
+  exact
     { inputsNodup := by
         rw [hinKeys]
         exact Procedure.typeCheckCore_inputsNodup h
@@ -2456,13 +2440,7 @@ private theorem Procedure.typeCheckCore_sound_output
       modRights := Procedure.typeCheckCore_modRights_output C Env Env' p proc proc' md h
       preconditionsTyped := fun c hc => TypeSpec.ExprWellTyped.of_find? hin.1 (hpre c hc)
       postconditionsTyped := fun c hc => TypeSpec.ExprWellTyped.of_find? hbody.1 (hpost c hc)
-      bodyTyped := hbody'.withRigid C.rigidTypeVars },
-    ?_⟩
-  · unfold ProcNamesWF
-    cases hb : proc'.body with
-    | structured ss o => exact hbnames ss o hb
-    | cfg c o => trivial
-    | abstract => trivial
+      bodyTyped := hbody'.withRigid C.rigidTypeVars }
 
 /-- With well-formed aliases, the resolved signature of any renaming of a procedure's type
     parameters has every instantiation of the procedure's resolved signature: a call typed
@@ -2534,9 +2512,8 @@ private theorem ProcBodyWellTyped.withIdents {C : Expression.TyContext} {j : Ide
     {P : Program} {ts : TypeScopes} {body : Procedure.Body}
     (h : ProcBodyWellTyped P { C with idents := j } ts body) : ProcBodyWellTyped P C ts body := by
   cases h with
-  | structured ss C' ts' o hss =>
-    obtain ⟨Cbase, -, hss'⟩ := TypeSpec.StatementsWellTyped.withIdents hss C j rfl
-    exact .structured ss Cbase ts' o hss'
+  | structured ss ts' o hss =>
+    exact .structured ss ts' o (TypeSpec.StatementsWellTyped.withIdents hss C j rfl)
   | cfg c R Γ o hg =>
     exact .cfg c R Γ o (hg.map (C := { C with idents := j }) (C' := C)
       (fun _ _ _ _ _ _ _ hc => hc.withIdents) (fun _ _ he => he.withIdents)
@@ -2955,7 +2932,7 @@ theorem Procedure.typeCheck_sound
 
 /-- Output soundness for procedures checked against given name sets: the procedure
     `Procedure.typeCheckIn` returns is well typed over the alias-resolved variable scopes,
-    against the alias-resolved table and program, and its names are valid, when `scope` holds
+    against the alias-resolved table and program, when `scope` holds
     every type name in scope and `progSigs` every type name in the procedure signatures of the
     program. The environment is well formed with closed monotype schemes whose alias-resolved
     types are registered; no alias body mentions an alias, and no registered type is named like
@@ -2982,8 +2959,7 @@ theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet 
     (h_known : AmbientTypesKnown C.knownTypes Env)
     (hana : proc.CFGAnalysesCorrect) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
-      Env.context.dealias.types proc' ∧
-    ProcNamesWF (p.resolveSigs Env.context.aliases) proc' :=
+      Env.context.dealias.types proc' :=
   have hnames := Procedure.typeCheckIn_renamed_headerNames h
   have htn := Procedure.mem_procTyNames_of_renamed
     (fun _ => Statement.substTyVars Env ++ scopeTyVars C Env) proc (fun _ => procAnnotTys proc)
@@ -2992,7 +2968,7 @@ theorem Procedure.typeCheckIn_sound_output (scope progSigs : Thunk (Std.HashSet 
     h_sigsFixed h_arrow h_lit h_substRange h_closed h_known (hana.renameReservedTypeArgs _ _)
 
 /-- Output soundness for procedures: the returned procedure is well typed over the alias-resolved
-    variable scopes, against the alias-resolved table and program, and its names are valid.
+    variable scopes, against the alias-resolved table and program.
     The environment is well formed with
     closed monotype schemes whose alias-resolved types are registered; no alias body mentions
     an alias, and no registered type is named like an alias; the factory's function signatures
@@ -3016,8 +2992,7 @@ theorem Procedure.typeCheck_sound_output
     (h_known : AmbientTypesKnown C.knownTypes Env)
     (hana : proc.CFGAnalysesCorrect) :
     ProcWellTyped (p.resolveSigs Env.context.aliases) (C.resolveTable Env.context.aliases)
-      Env.context.dealias.types proc' ∧
-    ProcNamesWF (p.resolveSigs Env.context.aliases) proc' :=
+      Env.context.dealias.types proc' :=
   Procedure.typeCheckIn_sound_output _ _ C Env Env' p proc proc' md h
     (scopeTyNameThunk_cover C Env) (procSigTyNameThunk_cover p) h_env h_fac h_resolved h_mono
     h_aliasNamesFresh h_sigsFixed h_arrow h_lit h_substRange h_closed h_known hana

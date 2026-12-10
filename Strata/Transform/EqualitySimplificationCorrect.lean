@@ -130,8 +130,6 @@ private theorem stepStmt_eq (F : @Lambda.Factory CoreLParams) (fuel : Nat) :
     rw [stepStmt, stepStmts_eq F fuel _ body]; rfl
   | fs, .exit .. => by
     rw [stepStmt]; rfl
-  | fs, .typeDecl .. => by
-    rw [stepStmt]; rfl
 
 /-- `stepStmts` is the pass `pass` on a statement list. -/
 theorem stepStmts_eq (F : @Lambda.Factory CoreLParams) (fuel : Nat) :

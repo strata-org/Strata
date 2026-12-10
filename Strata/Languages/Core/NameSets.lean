@@ -46,7 +46,7 @@ private def Statement.mapChecksM {M : Type → Type} [Monad M] (g : Command → 
   | .loop guard measure inv body md =>
     let md ← fLoop (inv.map (·.1)) md
     return .loop guard measure inv (← Statements.mapChecksM g fLoop body) md
-  | .exit _ _ | .typeDecl _ _ => return s
+  | .exit _ _ => return s
   termination_by structural s
 
 /-- `Statement.mapChecksM` on each statement of `ss`, in order. -/
@@ -341,7 +341,6 @@ def stmt (acc : Acc) : Statement → Acc
     let acc := invs.foldl (fun acc (l, e) => expr (add acc l) e) acc
     block acc body
   | .exit l _ => add acc l
-  | .typeDecl tc _ => typeConstructor acc tc
 /-- `stmt` for each statement of a list. -/
 def block (acc : Acc) : List Statement → Acc
   | [] => acc

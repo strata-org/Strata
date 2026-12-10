@@ -106,7 +106,6 @@ def collectAssumeIntFacts (s : Statement) : IntFactEnv :=
   | .ite _ _ _ _ => []
   | .loop _ _ _ _ _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
   termination_by structural s
 
 def collectAssumeIntFactsBlock (ss : List Statement) : IntFactEnv :=
@@ -168,7 +167,6 @@ def collectAssumeSelectFacts (F : @Lambda.Factory CoreLParams) (s : Statement) :
   | .ite _ _ _ _ => []
   | .loop _ _ _ _ _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
   termination_by structural s
 
 def collectAssumeSelectFactsBlock (F : @Lambda.Factory CoreLParams) (ss : List Statement) :
@@ -621,7 +619,6 @@ def unrollStmt (env : UEnv) (s : Statement) : Statement × Counts :=
   -- `noCFGBodies`, so neither shape reaches this traversal.
   | .loop g measure inv body md => (.loop g measure inv body md, {})
   | .exit l md => (.exit l md, {})
-  | .typeDecl tc md => (.typeDecl tc md, {})
   termination_by Imperative.Stmt.sizeOf s
 
 def unrollBlock (env : UEnv) (ss : List Statement) : List Statement × Counts :=

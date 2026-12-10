@@ -45,7 +45,6 @@ def Statement.labelsOfBlocksAndAssertAssumes (s : Core.Statement) : List String 
   | .exit _ _ => []
   -- No other labeled commands.
   | .cmd _ => []
-  | .typeDecl _ _ => []
 end
 
 mutual
@@ -70,7 +69,6 @@ def Statement.replaceLabelsOfBlocksAndAssertAssumes
   | .assert lbl e m => .assert (app lbl) e m
   | .cover lbl e m => .cover (app lbl) e m
   | .cmd _ => s
-  | .typeDecl _ _ => s
 end
 
 

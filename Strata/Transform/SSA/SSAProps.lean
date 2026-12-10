@@ -236,7 +236,6 @@ theorem ssaList_ind {Q : PStmts P → SSt P → PStmts P → SSt P → Prop} (ni
       undoTo s.trailLen sT = .ok ((), sU) → ssaList oe ess sU = .ok (e, s') → Q ess sU e s' →
       (t = [] → out = e) → (t ≠ [] → e = [] → out = t) →
       (t ≠ [] → e ≠ [] → out = [.ite .nondet t e md]) → Q [.ite .nondet tss ess md] s out s')
-    (typeDecl : ∀ {tc md rest s out s'}, Q rest s out s' → Q (.typeDecl tc md :: rest) s out s')
     {ss : PStmts P} (h : ssaList oe ss s = .ok (out, s')) : Q ss s out s' := by
   induction ss using ssaList.induct oe generalizing s s' out
   all_goals simp only [ssaList, SM.bind_iff, SM.pure_iff, SM.get_bind, SM.modify_bind, WP.bind,
@@ -265,7 +264,6 @@ theorem ssaList_ind {Q : PStmts P → SSt P → PStmts P → SSt P → Prop} (ni
     obtain ⟨t, sT, hT, _, sU, hU, e, _, hE, h⟩ := h
     rcases t with _ | ⟨a, t⟩ <;> rcases e with _ | ⟨b, e⟩ <;> cases h <;>
       exact ite hT (ihT hT) hU hE (ihE hE) (by simp) (by simp) (by simp)
-  case case11 _ _ _ ih => exact typeDecl (ih h)
   all_goals nomatch h
 omit iW in
 /-- Recording a choice-record entry frames the state. -/
@@ -306,7 +304,7 @@ theorem ssaList_frame (ss : PStmts P) : ∀ {s s' : SSt P} {out : PStmts P},
     (fun _ h1 ih => (assignVal_frame h1).trans ((SFrame.bound _ _ _).trans ih))
     (fun _ h1 ih => (sFresh_frame h1).trans ((SFrame.bound _ _ _).trans ih)) id
     (fun _ _ ih => (SFrame.push _ _).trans ih)
-    (fun _ hT hU _ hE _ _ _ => (undoTo_frame hT hU).1.trans hE) id h
+    (fun _ hT hU _ hE _ _ _ => (undoTo_frame hT hU).1.trans hE) h
 
 /-- The entry mapping of the SSA phase: each name the entry renaming `ρ0` renames to its entry
     name, typed by `tys`. -/
@@ -324,7 +322,7 @@ theorem ssaBody_ok {st : FreshSt P} (h : ssaBody oe st ρ0 lay = .ok so) :
 private theorem ssaList_obls (ss : PStmts P) : ∀ {s s' : SSt P} {out : PStmts P},
     ssaList oe ss s = .ok (out, s') → ss.all Stmt.isCheck = true → out.all Stmt.isCheck = true := by
   intro s s' out h
-  refine ssaList_ind (fun _ _ => rfl) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h <;> intros <;>
+  refine ssaList_ind (fun _ _ => rfl) ?_ ?_ ?_ ?_ ?_ ?_ ?_ h <;> intros <;>
     (try rcases ‹_ ∨ _› with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) <;> grind [Stmt.isCheck]
 
 /-- A straight-line statement of the flat translation: an `init` or an `assume`. -/
@@ -358,8 +356,7 @@ private theorem ssaList_shape (ss : PStmts P) : ∀ {s s' : SSt P} {out : PStmts
       simp [Block.treeForm, Block.passiveForm, Block.onlyChecksAfterAssert, Block.noLoops_nil])
     (fun hA ih hg ho => ?_) (fun _ ih hg ho => ?_) (fun _ hA ih hg ho => ?_)
     (fun _ _ ih hg ho => ?_) (fun ih hg ho => ?_) (fun hmk hr ih hg ho => ?_)
-    (fun {_ _ _ _ t _ _ e _ _} _ ihT _ _ ihE h1 h2 h3 hg ho => ?_)
-    (fun _ hg => by simp [Block.treeForm] at hg) h
+    (fun {_ _ _ _ t _ _ e _ _} _ ihT _ _ ihE h1 h2 h3 hg ho => ?_) h
   case refine_6 =>
     rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp only [Block.treeForm, Block.onlyChecksAfterAssert, Block.passiveForm, Block.noLoops_cons,
@@ -486,7 +483,7 @@ private theorem ssaList_wellScoped (ss : PStmts P) : ∀ {s s' : SSt P} {out : P
     (∀ x ∈ Block.freeVars ss, SNames Dd x s.ρ[x]?) → Block.readsDefined Dd out = true := by
   intro s s' out h
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ => by simp [Block.readsDefined])
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet => intro x _ e _ rest s _ _ _ _ _ h1 ih Dd hN hA
   case' setDet => intro x e _ rest s _ _ _ _ _ _ _ h1 ih Dd hN hA
   case initDet | setDet =>
@@ -534,8 +531,6 @@ private theorem ssaList_wellScoped (ss : PStmts P) : ∀ {s s' : SSt P} {out : P
     have rE := ihE (fun y hy b j hj he => ha ▸ hN y hy b j (Nat.le_trans hn hj) he) fun y hy =>
       hρ y ▸ hA y (by simp [Block.freeVars, Stmt.freeVars, hy])
     rcases t with _ | ⟨a, t⟩ <;> rcases e with _ | ⟨b, e⟩ <;> simp_all [Block.readsDefined]
-  · intro tc md rest s out s' ih Dd hN hA
-    exact ih hN fun y hy => hA y (by simp [Block.freeVars, Stmt.freeVars, hy])
 
 /-! ## The entry renaming -/
 
@@ -934,7 +929,7 @@ private theorem ssaList_fvarTypesWellAnnotated (ss : PStmts P) :
     Block.fvarTypesWellAnnotated Γ out := by
   intro s s' out h
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ _ _ _ => trivial)
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet => intro x ty e _ rest s _ _ _ _ _ h1 ih Γ Dd hN hΓ hDd hid hA
   case' setDet => intro x e _ rest s ty _ _ _ _ _ _ h1 ih Γ Dd hN hΓ hDd hid hA
   case initDet | setDet =>
@@ -1012,9 +1007,6 @@ private theorem ssaList_fvarTypesWellAnnotated (ss : PStmts P) :
       fun y hy => hρ y ▸ hA y (by simp [Block.freeVars, Stmt.freeVars, hy])
     exact if ht : t = [] then h1 ht ▸ rE else if he : e = [] then h2 ht he ▸ rT
       else h3 ht he ▸ ⟨⟨fun _ _ hz => by simp [ExprOrNondet.getTypedVars] at hz, rT, rE⟩, trivial⟩
-  · intro tc md rest s out s' ih Γ Dd hN hΓ hDd hid hA
-    exact ih hN hΓ hDd (fun z hz => hid z (by simp [Block.idents, hz]))
-      fun y hy => hA y (by simp [Block.freeVars, Stmt.freeVars, hy])
 
 include iLId iLFvs in
 /-- **The SSA output passes the annotation check** against a typing `Γ` that gives the entry

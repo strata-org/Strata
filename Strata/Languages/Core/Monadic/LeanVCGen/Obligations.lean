@@ -87,7 +87,7 @@ def stmtCmd (s : Core.Statement) : List Core.Command :=
   | .block _ b _ => stmtCmds b
   | .ite _ t e _ => stmtCmds t ++ stmtCmds e
   | .loop _ _ _ b _ => stmtCmds b
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 
 /-- The commands of a statement list, in program order (`stmtCmd`). -/

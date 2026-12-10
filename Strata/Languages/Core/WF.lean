@@ -84,7 +84,6 @@ def WFStatementProp (p : Program) (stmt : Statement) : Prop := match stmt with
            (invariant : List (String × Expression.Expr)) (body : Block) _ =>
      WFloopProp (CmdExt Expression) p guard measure invariant body
   | .exit (label : String) _ => WFexitProp p label
-  | .typeDecl _ _ => True  -- Type declarations are always well-formed
 
 abbrev WFStatementsProp (p : Program) := Forall (WFStatementProp p)
 

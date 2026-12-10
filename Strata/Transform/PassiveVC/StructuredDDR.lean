@@ -200,13 +200,6 @@ theorem uniquifyLabels_keeps (env : List (String × String)) (ss : Statements)
       rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
     rw [heq]
     exact (uniquifyLabels_keeps env rest st1).cons _
-  | .typeDecl t md :: rest =>
-    obtain ⟨st1, heq⟩ : ∃ st1, (uniquifyLabels env (.typeDecl t md :: rest)).run st =
-        (.typeDecl t md :: ((uniquifyLabels env rest).run st1).1,
-         ((uniquifyLabels env rest).run st1).2) := by
-      rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
-    rw [heq]
-    exact (uniquifyLabels_keeps env rest st1).cons _
 termination_by sizeOf ss
 
 mutual
@@ -234,9 +227,6 @@ private theorem StmtRelI.shape {F : String → Prop} {R R' : Renames} {st st' : 
   | exit =>
     exact ⟨by simp [Statement.noCalls, Stmt.allSubstmts, Statement.isNotCall],
       Stmt.noLoops_exit _ _, fun x hx => .inl hx⟩
-  | typeDecl =>
-    exact ⟨by simp [Statement.noCalls, Stmt.allSubstmts, Statement.isNotCall],
-      Stmt.noLoops_typeDecl _ _, fun x hx => .inl hx⟩
   | block hb =>
     obtain ⟨h1, h2, h3⟩ := ListRelI.shape hb hwf
     refine ⟨by rw [noCalls_eq_block]; exact h1, by rw [Stmt.noLoops_block]; exact h2,
@@ -819,7 +809,6 @@ theorem Stmt.NoShadow.initVars : ∀ {D : List Expression.Ident} (s : Statement)
   | _, .loop _ _ _ b _, h => fun x hx => Block.NoShadow.initVars b h x (by
       simpa [Stmt.definedVars, Block.initVars] using hx)
   | _, .exit _ _, _ => fun x hx => by simp [Stmt.definedVars] at hx
-  | _, .typeDecl _ _, _ => fun x hx => by simp [Stmt.definedVars] at hx
 
 /-- A list redeclaring no name in scope declares no name in scope. -/
 theorem Block.NoShadow.initVars : ∀ {D : List Expression.Ident} (ss : Statements),

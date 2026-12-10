@@ -132,13 +132,9 @@ def Procedure.initTys (p : Procedure) : List LMonoTy :=
   | .abstract => []
 
 /-- The type names a procedure mentions, given the types `annot` it writes: the type
-    constructor names of `annot` and of its literals, and the names of the types its body
-    declares. -/
+    constructor names of `annot` and of its literals. -/
 def procTyNames (proc : Procedure) (annot : List LMonoTy) : List String :=
-  annot.flatMap getTypeRefs ++ procLitTyNames proc ++
-    match proc.body with
-    | .structured ss _ => (Imperative.Block.localTypeDecls ss).map (·.name)
-    | .cfg _ _ | .abstract => []
+  annot.flatMap getTypeRefs ++ procLitTyNames proc
 
 /-- The type variables a declaration with type parameters `typeArgs` mentions, given the types
     `annot` it writes: its type parameters and the type variables of `annot`. -/

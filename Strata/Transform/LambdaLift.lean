@@ -373,7 +373,7 @@ def markStmt (marks : Expression.Expr → Bool) (marker : Statement) (s : Statem
     let ownMarks := (match g with | .det c => marks c | .nondet => false) ||
       (m.map marks).getD false || inv.any (fun (_, e) => marks e)
     if ownMarks then [marker, s'] else [s']
-  | .exit _ _ | .typeDecl _ _ => [s]
+  | .exit _ _ => [s]
 
 /-- `markStmt` on each statement of `ss`. -/
 def markStmts (marks : Expression.Expr → Bool) (marker : Statement) (ss : Statements) :

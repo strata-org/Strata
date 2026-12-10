@@ -410,7 +410,7 @@ def stepStmt (fs : Facts) (fuel : Nat) (s : Statement) : Statement × Facts :=
   | .loop guard measure invs body md =>
     let (body, _) := stepStmts (forgetWritten fs body) fuel body
     (.loop guard measure invs body md, forgetWritten fs [s])
-  | .exit .. | .typeDecl .. => (s, fs)
+  | .exit .. => (s, fs)
   termination_by sizeOf s
 
 /-- Rewrite the goals of `ss` in order, threading the facts. -/

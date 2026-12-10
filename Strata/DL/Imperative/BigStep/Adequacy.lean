@@ -159,7 +159,6 @@ private theorem brun_starS (hWB : WellFormedSemanticEvalBool (P := P) F) :
   | _, _, _, _, .block (l := l) h =>
     star_admin .step_block (star_scope (some l) (brun_star hWB h))
   | _, _, _, _, .exit => star_admin .step_exit (.refl _)
-  | _, _, _, _, .typeDecl => star_admin .step_typeDecl (.refl _)
   | _, _, _, _, .loop_exit hg => star_admin (step_loop_stop hg) (.refl _)
   | _, σ, _, _, .loop_iter hg h1 h2 => by
     have h1' := star_scope (σ := σ) none (brun_star hWB h1)
@@ -388,7 +387,6 @@ private theorem crun_step {c c' : Config P (CmdExt P)} {e evs : List (Event P)}
   | step_loop_exit hg => cases hR; exact .stmt (.loop_exit (g := .det _) (hI ▸ hg))
   | step_loop_nondet_exit => cases hR; exact .stmt (.loop_exit (g := .nondet) trivial)
   | step_exit => cases hR; exact .stmt .exit
-  | step_typeDecl => cases hR; exact .stmt .typeDecl
   | step_stmts_nil => cases hR; exact .stmts .nil
   | step_stmts_cons =>
     rw [List.nil_append]

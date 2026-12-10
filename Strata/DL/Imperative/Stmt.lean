@@ -6,7 +6,6 @@
 module
 
 public import Strata.DL.Imperative.Cmd
-public import Strata.DL.Lambda.TypeConstructor
 public import Strata.Util.ListUtilsProps
 public import Std.Data.HashMap
 public import Std.Data.HashSet
@@ -53,8 +52,6 @@ inductive Stmt (P : PureExpr) (Cmd : Type) : Type where
   /-- An exit statement that transfers control out of the enclosing block
   with the given label. -/
   | exit     (label : String) (md : MetaData P)
-  /-- A type declaration within a statement block. -/
-  | typeDecl (tc : TypeConstructor) (md : MetaData P)
   deriving Inhabited
 
 /-- A block is simply an abbreviation for a list of commands. -/
@@ -86,22 +83,20 @@ def Stmt.inductionOn {P : PureExpr} {Cmd : Type}
       motive (Stmt.loop guard measure invariant body md))
     (exit_case : ∀ (label : String) (md : MetaData P),
       motive (Stmt.exit label md))
-    (typeDecl_case : ∀ (tc : TypeConstructor) (md : MetaData P),
-      motive (Stmt.typeDecl tc md))
     (s : Stmt P Cmd) : motive s :=
   match s with
   | Stmt.cmd c => cmd_case c
   | Stmt.block label b md =>
-    block_case label b md (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case typeDecl_case s)
+    block_case label b md
+      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case s)
   | Stmt.ite cond thenb elseb md =>
     ite_case cond thenb elseb md
-      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case typeDecl_case s)
-      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case typeDecl_case s)
+      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case s)
+      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case s)
   | Stmt.loop guard measure invariant body md =>
     loop_case guard measure invariant body md
-      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case typeDecl_case s)
+      (fun s _ => inductionOn cmd_case block_case ite_case loop_case exit_case s)
   | Stmt.exit label md => exit_case label md
-  | Stmt.typeDecl tc md => typeDecl_case tc md
   termination_by s
 
 ---------------------------------------------------------------------
@@ -117,7 +112,6 @@ def Stmt.sizeOf (s : Imperative.Stmt P C) : Nat :=
   | .ite _ tss ess _ => 3 + Block.sizeOf tss + Block.sizeOf ess
   | .loop _ _ _ bss _ => 3 + Block.sizeOf bss
   | .exit _ _ => 1
-  | .typeDecl _ _ => 1
 
 @[simp]
 def Block.sizeOf (ss : Imperative.Block P C) : Nat :=
@@ -146,7 +140,6 @@ def Stmt.beq (s1 s2 : Stmt P C) : Bool :=
     decide (g1 = g2) && decide (m1 = m2) && decide (inv1 = inv2) &&
       Block.beq b1 b2 && decide (md1 = md2)
   | .exit l1 md1, .exit l2 md2 => decide (l1 = l2) && decide (md1 = md2)
-  | .typeDecl t1 md1, .typeDecl t2 md2 => decide (t1 = t2) && decide (md1 = md2)
   | _, _ => false
   termination_by Stmt.sizeOf s1
 
@@ -185,7 +178,6 @@ theorem Stmt.beq_eq (s t : Stmt P C) : Stmt.beq s t = true ↔ s = t := by
     cases t <;> simp only [Stmt.beq, Bool.and_eq_true, decide_eq_true_iff,
       Stmt.loop.injEq, reduceCtorEq, Block.beq_eq_of_forall ih] <;> grind
   | exit_case l md => cases t <;> simp [Stmt.beq]
-  | typeDecl_case tc md => cases t <;> simp [Stmt.beq]
 
 instance : DecidableEq (Stmt P C) :=
   beq_eq_DecidableEq Stmt.beq Stmt.beq_eq
@@ -210,7 +202,6 @@ mutual
   | .ite _ tss ess _ => Block.allCmds Q tss && Block.allCmds Q ess
   | .loop _ _ _ bss _ => Block.allCmds Q bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Every command node inside the block satisfies `Q`. -/
@@ -218,57 +209,6 @@ mutual
   match ss with
   | [] => true
   | s :: srest => Stmt.allCmds Q s && Block.allCmds Q srest
-  termination_by (Block.sizeOf ss)
-end
-
----------------------------------------------------------------------
-
-/-! ### LocalTypeDecls
-
-Collect the type declarations (`typeDecl`) that appear inside a statement or
-block, recursing into nested `block` / `ite` / `loop` bodies.
--/
-
-mutual
-/-- All type declarations appearing in a statement, including those nested in
-    `block` / `ite` / `loop` bodies. -/
-@[expose] def Stmt.localTypeDecls (s : Stmt P C) : List TypeConstructor :=
-  match s with
-  | .cmd _ => []
-  | .block _ bss _ => Block.localTypeDecls bss
-  | .ite _ tss ess _ => Block.localTypeDecls tss ++ Block.localTypeDecls ess
-  | .loop _ _ _ bss _ => Block.localTypeDecls bss
-  | .exit _ _ => []
-  | .typeDecl tc _ => [tc]
-  termination_by (Stmt.sizeOf s)
-
-/-- All type declarations appearing in a block. -/
-@[expose] def Block.localTypeDecls (ss : Block P C) : List TypeConstructor :=
-  match ss with
-  | [] => []
-  | s :: srest => Stmt.localTypeDecls s ++ Block.localTypeDecls srest
-  termination_by (Block.sizeOf ss)
-end
-
-mutual
-/-- Does the statement contain any `typeDecl` (recursively through
-    `block` / `ite` / `loop` bodies)?  Linear-time short-circuiting predicate;
-    prefer this over `Stmt.localTypeDecls.isEmpty` for emptiness checks. -/
-@[expose] def Stmt.hasLocalTypeDecl (s : Stmt P C) : Bool :=
-  match s with
-  | .typeDecl _ _ => true
-  | .block _ b _ => Block.hasLocalTypeDecl b
-  | .ite _ t e _ => Block.hasLocalTypeDecl t || Block.hasLocalTypeDecl e
-  | .loop _ _ _ b _ => Block.hasLocalTypeDecl b
-  | .cmd _ | .exit _ _ => false
-  termination_by (Stmt.sizeOf s)
-
-/-- Does the block contain any `typeDecl` (recursively)?  Linear-time
-    short-circuiting predicate. -/
-@[expose] def Block.hasLocalTypeDecl (ss : Block P C) : Bool :=
-  match ss with
-  | [] => false
-  | s :: rest => Stmt.hasLocalTypeDecl s || Block.hasLocalTypeDecl rest
   termination_by (Block.sizeOf ss)
 end
 
@@ -299,7 +239,6 @@ def Stmt.mapExpr (fExpr : P.Expr → P.Expr) (mapCmd : C → C)
     .loop .nondet (measure.map fExpr) (inv.map fun (l, e) => (l, fExpr e))
       (Block.mapExpr fExpr mapCmd body) md
   | .exit l md => .exit l md
-  | .typeDecl tc md => .typeDecl tc md
   termination_by (Stmt.sizeOf s)
 
 /-- Apply `fExpr` and `mapCmd` to every statement in a block. -/
@@ -330,7 +269,6 @@ def Stmt.mapExprM {M : Type → Type} [Monad M] (fExpr : P.Expr → M P.Expr) (m
     return .loop .nondet (← measure.mapM fExpr)
       (← inv.mapM (fun (l, e) => return (l, ← fExpr e))) (← Block.mapExprM fExpr mapCmd body) md
   | .exit l md => return .exit l md
-  | .typeDecl tc md => return .typeDecl tc md
   termination_by (Stmt.sizeOf s)
 
 /-- Monadic `Block.mapExpr`. -/
@@ -359,7 +297,6 @@ def Stmt.stripMetaData (s : Stmt P C) : Stmt P C :=
   | .ite cond tss ess _ => .ite cond (Block.stripMetaData tss) (Block.stripMetaData ess) .empty
   | .loop guard measure invariant bss _ => .loop guard measure invariant (Block.stripMetaData bss) .empty
   | .exit label _ => .exit label .empty
-  | .typeDecl tc _ => .typeDecl tc .empty
   termination_by (Stmt.sizeOf s)
 
 /-- Remove all metadata from a block. -/
@@ -388,7 +325,6 @@ def Stmt.getVars [HasFvars P] [HasVarsImp P C] (s : Stmt P C) : List P.Ident :=
     (invariants.flatMap fun lp => HasFvars.getFvars lp.2) ++
     Block.getVars bss
   | .exit _ _  => []
-  | .typeDecl _ _ => []  -- Type declarations don't reference variables
 
 @[expose]
 def Block.getVars [HasFvars P] [HasVarsImp P C] (ss : Block P C) : List P.Ident :=
@@ -414,7 +350,6 @@ def Stmt.getOps [HasOps P] [HasOpsImp P C] (s : Stmt P C) : List P.Ident :=
     (invariants.flatMap fun lp => HasOps.getOps (P := P) lp.2) ++
     Block.getOps bss
   | .exit _ _  => []
-  | .typeDecl _ _ => []
 
 @[expose]
 def Block.getOps [HasOps P] [HasOpsImp P C] (ss : Block P C) : List P.Ident :=
@@ -442,7 +377,6 @@ def Stmt.definedVars [HasVarsImp P C] (s : Stmt P C)
   | .ite _ tbss ebss _ =>
     if excludeScoped then [] else Block.definedVars tbss excludeScoped ++ Block.definedVars ebss excludeScoped
   | .loop _ _ _ body _ => if excludeScoped then [] else Block.definedVars body excludeScoped
-  | .typeDecl _ _ => []
   | _ => []
 
 @[simp, expose]
@@ -476,7 +410,6 @@ def Stmt.initTypes [HasInitTypesImp P C] (s : Stmt P C) : List P.Ty :=
   | .ite _ tbss ebss _ => Block.initTypes tbss ++ Block.initTypes ebss
   | .loop _ _ _ body _ => Block.initTypes body
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- Deep init-type list of a block. -/
 @[expose]
@@ -497,7 +430,6 @@ def Stmt.measures (s : Stmt P C) : List P.Expr :=
   | .ite _ tbss ebss _ => Block.measures tbss ++ Block.measures ebss
   | .loop _ measure _ body _ => measure.toList ++ Block.measures body
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- Deep measure list of a block. -/
 @[expose]
@@ -529,7 +461,6 @@ def Stmt.modifiedVars [HasVarsImp P C] (s : Stmt P C) : List P.Ident :=
   | .block _ bss _ => Block.modifiedVars bss
   | .ite _ tbss ebss _ => Block.modifiedVars tbss ++ Block.modifiedVars ebss
   | .loop _ _ _ bss _ => Block.modifiedVars bss
-  | .typeDecl _ _ => []  -- Type declarations don't modify variables
 
 @[simp, expose]
 def Block.modifiedVars [HasVarsImp P C] (ss : Block P C) : List P.Ident :=
@@ -577,7 +508,6 @@ mutual
   | .block _ bss _   => Block.labels bss
   | .ite _ tss ess _ => Block.labels tss ++ Block.labels ess
   | .loop _ _ _ bss _ => Block.labels bss
-  | .typeDecl _ _    => []
 
 /-- Collect all labeled `exit` targets in a list of statements. -/
 @[expose] def Block.labels (ss : Block P C) : List String :=
@@ -625,7 +555,6 @@ mutual
       (fun n => declaredFuncs n) &&
     Block.defUseWellFormed definedVars declaredFuncs body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- Def-use well-formedness check for a block: each statement is checked with the names
     defined by the statements before it counted as defined.
@@ -687,7 +616,6 @@ mutual
       (fun n => declaredFuncs n) &&
     Block.defUseWellFormedHashed acc definedVars declaredFuncs body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- The efficient implementation of `Block.defUseWellFormed`: the names defined so far are
     kept in a hash set `acc`, besides `definedVars`, which makes the check linear in the
@@ -729,7 +657,7 @@ mutual
   | .block _ ss _ => Block.declaredTypes ss
   | .ite _ ts es _ => Block.declaredTypes ts ++ Block.declaredTypes es
   | .loop _ _ _ body _ => Block.declaredTypes body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 
 /-- `Stmt.declaredTypes` of every statement of the list. -/
 @[expose] def Block.declaredTypes [HasTypedVarsImp P C] : Block P C → List (P.Ident × P.Ty)
@@ -759,7 +687,6 @@ mutual
     Γ.annotates (invariants.flatMap fun lp => HasFvars.getTypedFvars lp.2) ∧
     Block.fvarTypesWellAnnotated Γ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.fvarTypesWellAnnotated` over a list of statements, each checked with the
     definitions of the statements before it added to `Γ`. -/
@@ -802,7 +729,6 @@ mutual
     Γ.annotatesB (invariants.flatMap fun lp => HasFvars.getTypedFvars lp.2) &&
     Block.fvarTypesWellAnnotatedB Γ body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- Decides `Block.fvarTypesWellAnnotated` (`Block.fvarTypesWellAnnotatedB_iff`). -/
 @[expose] def Block.fvarTypesWellAnnotatedB [HasTypedVarsImp P C] [HasFvars P]
@@ -852,7 +778,6 @@ mutual
       (invariants.flatMap fun lp => HasFvars.getTypedFvars lp.2) &&
     Block.fvarTypesWellAnnotatedHashed M Γ body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- The efficient implementation of `Block.fvarTypesWellAnnotatedB`, linear in the length of
     the block (`Block.fvarTypesWellAnnotatedHashed_empty`). Executable code that needs speed
@@ -891,7 +816,6 @@ mutual
       entryTypedVarsOf D (invariants.flatMap fun lp => HasFvars.getTypedFvars lp.2) ++
       Block.entryTypedVars D body
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- `Stmt.entryTypedVars` over a list, each statement's typed definitions in scope for the
     statements after it. -/
@@ -925,7 +849,6 @@ mutual
       entryTypedVarsOfHashed defd (invariants.flatMap fun lp => HasFvars.getTypedFvars lp.2) ++
       Block.entryTypedVarsHashed defd body
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- The efficient implementation of `Block.entryTypedVars`, linear in the length of the
     block: the names defined in scope are kept in a hash set
@@ -1012,7 +935,6 @@ def formatStmt (P : PureExpr) (s : Stmt P C)
       let children := group f!"{beforeBody}{line}{body}"
       f!"{md}while{children}"
   | .exit label md => f!"{md}exit {label}"
-  | .typeDecl tc md => f!"{md}type {tc.name} (arity {tc.numargs})"
 
 def formatBlock (P : PureExpr) (ss : List (Stmt P C))
   [ToFormat P.Ident] [ToFormat P.Expr] [ToFormat P.Ty] [ToFormat C] : Format :=
@@ -1051,7 +973,6 @@ mutual
   | labels, .ite _ tss ess _ => Block.exitsCoveredByBlocks labels tss ∧ Block.exitsCoveredByBlocks labels ess
   | labels, .loop _ _ _ body _ => Block.exitsCoveredByBlocks labels body
   | labels, .exit l _ => l ∈ labels
-  | _, .typeDecl _ _ => True
 
 @[expose] def Block.exitsCoveredByBlocks : List String → List (Stmt P CmdT) → Prop
   | _, [] => True
@@ -1069,7 +990,6 @@ in `StmtProps` proves it sound. -/
     Block.checkExitsCoveredByBlocks labels tss && Block.checkExitsCoveredByBlocks labels ess
   | labels, .loop _ _ _ body _ => Block.checkExitsCoveredByBlocks labels body
   | labels, .exit l _ => decide (l ∈ labels)
-  | _, .typeDecl _ _ => true
 
 /-- Executable check for `Block.exitsCoveredByBlocks`. -/
 @[expose] def Block.checkExitsCoveredByBlocks : List String → List (Stmt P CmdT) → Bool
@@ -1117,8 +1037,9 @@ elimination is what replaces such a guard with a fresh boolean and a
 deterministic branch.
 
 Only guards are read, so the predicate is stated for any command type, and
-`.ite (.det _)`, `.block`, sequential `.cmd`s, `.exit`, and `.typeDecl` are all admitted. The auxiliary predicates `loopBodyNoInits`,
-`loopHasNoInvariants` and `noMeasureLoops` defined below restrict loops
+`.ite (.det _)`, `.block`, sequential `.cmd`s, and `.exit` are all admitted.
+The auxiliary predicates `loopBodyNoInits`, `loopHasNoInvariants` and
+`noMeasureLoops` defined below restrict loops
 further for the proof's scope: no body-local variable inits, no labeled
 invariants, no termination measure.
 -/
@@ -1134,7 +1055,6 @@ mutual
   | .loop guard _ _ bss _ =>
     (match guard with | .det _ => true | .nondet => false) && Block.noNondetGuards bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Is every guard in `ss` deterministic, at any nesting depth? -/
@@ -1169,7 +1089,6 @@ mutual
   | .loop (.det _) none [] lbody _ => Block.transportShape lbody
   | .loop _ _ _ _ _ => false
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by sizeOf s
 
 @[expose] def Block.transportShape (ss : List (Stmt P (Cmd P))) : Bool :=
@@ -1201,7 +1120,6 @@ mutual
   | .loop _ _ _ bss _ =>
       (Block.initVars bss).isEmpty && Block.loopBodyNoInits bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Block-level lifting of `Stmt.loopBodyNoInits`. -/
@@ -1230,7 +1148,7 @@ mutual
   | .block _ bss _ => Block.allSubstmts f bss
   | .ite _ tss ess _ => Block.allSubstmts f tss && Block.allSubstmts f ess
   | .loop _ _ _ bss _ => Block.allSubstmts f bss
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => true
+  | .cmd _ | .exit _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Does `f` hold of every statement in `ss`, including nested ones? -/
@@ -1269,7 +1187,7 @@ mutual
   | .loop _ _ _ body _ => 1 + Block.numLoops body
   | .block _ bss _ => Block.numLoops bss
   | .ite _ tss ess _ => Block.numLoops tss + Block.numLoops ess
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => 0
+  | .cmd _ | .exit _ _ => 0
 
 /-- The number of loops in `ss`, at any nesting depth. -/
 @[expose] def Block.numLoops : List (Stmt P C) → Nat
@@ -1297,7 +1215,6 @@ mutual
   | .loop _ _ is bss _ =>
       is.isEmpty && Block.loopHasNoInvariants bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Block-level lifting of `Stmt.loopHasNoInvariants`. -/
@@ -1330,7 +1247,6 @@ mutual
   | .loop _ m _ bss _ =>
       m.isNone && Block.noMeasureLoops bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Block-level lifting of `Stmt.noMeasureLoops`. -/
@@ -1361,7 +1277,6 @@ mutual
   | .ite _ tss ess _ => Block.noBlocks tss && Block.noBlocks ess
   | .loop _ _ _ bss _ => Block.noBlocks bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Returns true if the block contains no `.block` constructor. -/
@@ -1385,7 +1300,6 @@ mutual
   | .ite _ tss ess _ => Block.noInitsAnywhere tss && Block.noInitsAnywhere ess
   | .loop _ _ _ bss _ => Block.noInitsAnywhere bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
   termination_by (Stmt.sizeOf s)
 
 /-- Returns true if the block contains no `.init` command anywhere. -/
@@ -1423,7 +1337,6 @@ mutual
       | .nondet => true
       | .det _ => Block.containsNondetLoop bss
   | .exit _ _ => false
-  | .typeDecl _ _ => false
   termination_by (Stmt.sizeOf s)
 
 /-- Returns true if any statement in `ss` contains a nondet loop. -/
@@ -1510,7 +1423,6 @@ guard/invariant/measure read positions are NOT checked). -/
   | .loop _ _ _ body _ =>
     Block.namesFreshInRhsExprs names body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
   termination_by sizeOf s
 
 /-- Block-level RHS-only freshness, lifted pointwise across the block. -/
@@ -1575,8 +1487,7 @@ restricts *which* statements occur, says nothing about their order or about scop
 /-- The metadata of a statement: that of its command, or the metadata the statement carries. -/
 @[expose] def Stmt.getMetaData {P : PureExpr} : Stmt P (CmdExt P) → MetaData P
   | .cmd (.cmd c) => c.getMetaData
-  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md
-  | .typeDecl _ md => md
+  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md => md
 
 mutual
 /-- Every identifier occurring in a statement (binders and free variables). -/
@@ -1593,7 +1504,7 @@ mutual
   | .loop g m inv body _ =>
     g.getVars ++ (m.map HasFvars.getFvars).getD [] ++ inv.flatMap (HasFvars.getFvars ·.2) ++
       Block.idents body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 /-- Every identifier occurring in a statement list (binders and free variables). -/
 @[expose] def Block.idents {P : PureExpr} [HasFvars P] :
     List (Stmt P (CmdExt P)) → List P.Ident
@@ -1739,7 +1650,7 @@ mutual
   | .ite c tss ess _ =>
     (match c with | .det c => exprFV c | .nondet => []) ++ Block.freeVars tss ++ Block.freeVars ess
   | .loop _ _ _ body _ => Block.freeVars body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 end
 
 mutual
@@ -1871,7 +1782,7 @@ mutual
     let (b, acc) := Block.freeVarsWalk b acc tss
     Block.freeVarsWalk b acc ess
   | .loop _ _ _ body _ => Block.freeVarsWalk b acc body
-  | .exit _ _ | .typeDecl _ _ => (b, acc)
+  | .exit _ _ => (b, acc)
   termination_by s => (sizeOf s, 1)
 end
 
@@ -1919,7 +1830,7 @@ mutual
   | .ite (.det c) tss ess _ =>
     (∀ y ∈ exprFV c, y ∈ S) ∧ Block.WellScoped Lc S tss ∧ Block.WellScoped Lc S ess
   | .block _ ss _ => Block.WellScoped Lc S ss
-  | .exit _ _ | .typeDecl _ _ => True
+  | .exit _ _ => True
   | _ => False
 end
 
@@ -1942,7 +1853,7 @@ mutual
   | .ite (.det c) tss ess _ =>
     (exprFV c).all S.contains && Block.wellScopedB Lc S tss && Block.wellScopedB Lc S ess
   | .block _ ss _ => Block.wellScopedB Lc S ss
-  | .exit _ _ | .typeDecl _ _ => true
+  | .exit _ _ => true
   | _ => false
 end
 
@@ -1985,7 +1896,7 @@ mutual
       | none => none
     else none
   | .block _ ss _ => Block.wellScopedHWalk lc b ss
-  | .exit _ _ | .typeDecl _ _ => some b
+  | .exit _ _ => some b
   | _ => none
   termination_by s => (sizeOf s, 1)
 end

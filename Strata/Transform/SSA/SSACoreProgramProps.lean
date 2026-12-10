@@ -266,7 +266,7 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
   refine ssaList_ind
     (fun _ _ _ _ _ _ => by
       simp [OutFacts, Block.treeForm, Block.passiveForm, Block.initTypes, Block.getOps])
-    ?initDet ?initNondet ?setDet ?setNondet ?assume ?check ?ite ?typeDecl h
+    ?initDet ?initNondet ?setDet ?setNondet ?assume ?check ?ite h
   case initDet =>
     intro x ty e md rest s o v s1 out s' hA ih hT hI hR hO hL
     obtain ⟨hρ, hn, hv, ho⟩ := assignVal_facts hA
@@ -407,9 +407,6 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
     · simp only [Block.getOps, Stmt.getOps, ExprOrNondet.getOps, List.nil_append,
         List.append_nil, List.mem_append] at ho
       exact ho.elim (t5 o) (e5 o)
-  case typeDecl =>
-    intro _ _ _ _ _ _ _ hT
-    simp [Block.treeForm] at hT
 
 /-- A reserved prefix without `@` that is not a prefix of the name `x` is not a prefix of a
     fresh name whose base is a prefix of `x`. -/

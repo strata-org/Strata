@@ -132,9 +132,6 @@ match ss with
 | .cmd c :: rest =>
   -- Accumulate this command to be emitted at the next block end.
   stmtsToBlocks k rest exitConts (c :: accum)
-| .typeDecl _ _ :: rest => do
-  -- Not yet supported, so just continue with `rest`.
-  stmtsToBlocks k rest exitConts accum
 | .block l bss _md :: rest => do
   -- Process rest first
   let (kNext, bsNext) ← stmtsToBlocks k rest exitConts []

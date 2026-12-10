@@ -92,12 +92,6 @@ theorem embedStmt_eq_exit {s : Stmt P (Cmd P)} {label md}
     (h : embedStmt s = .exit label md) : s = .exit label md := by
   cases s <;> simp_all only [embedStmt, Stmt.exit.injEq, reduceCtorEq]
 
-/-- An embedded statement that is a `.typeDecl` comes from the identical base
-`.typeDecl`. -/
-theorem embedStmt_eq_typeDecl {s : Stmt P (Cmd P)} {tc md}
-    (h : embedStmt s = .typeDecl tc md) : s = .typeDecl tc md := by
-  cases s <;> simp_all only [embedStmt, Stmt.typeDecl.injEq, reduceCtorEq]
-
 /-- A base statement list whose embedding is empty is itself empty. -/
 theorem embedStmts_eq_nil {ss : List (Stmt P (Cmd P))}
     (h : embedStmts ss = []) : ss = [] := by
@@ -173,7 +167,6 @@ theorem projectStmt_embedStmt (s : Stmt P (Cmd P)) : projectStmt (embedStmt s) =
   | loop guard measure invariant body md =>
       simp [embedStmt, projectStmt, projectStmts_embedStmts body]
   | exit label md => simp [embedStmt, projectStmt]
-  | typeDecl tc md => simp [embedStmt, projectStmt]
 
 /-- Projecting an embedded base statement list recovers it. -/
 theorem projectStmts_embedStmts (ss : List (Stmt P (Cmd P))) :
@@ -253,8 +246,6 @@ theorem embedStmt_projectStmt {s : Stmt P (CmdExt P)} {b : Stmt P (Cmd P)}
       obtain ⟨body', hbody, hb⟩ := h
       subst hb; simp [embedStmt, embedStmts_projectStmts hbody]
   | exit label md =>
-      simp only [projectStmt, Option.some.injEq] at h; subst h; rfl
-  | typeDecl tc md =>
       simp only [projectStmt, Option.some.injEq] at h; subst h; rfl
 
 /-- If an extended statement list projects successfully, embedding the result
@@ -340,7 +331,6 @@ theorem embedStmt_definedVars (s : Stmt P (Cmd P)) (flag : Bool) :
       · rfl
       · exact embedStmts_definedVars body flag
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- `definedVars` commutes with the embedding on a statement list. -/
@@ -370,7 +360,6 @@ theorem embedStmt_modifiedVars (s : Stmt P (Cmd P)) :
   | .loop g m inv body md =>
       simp only [embedStmt, Stmt.modifiedVars]; exact embedStmts_modifiedVars body
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- `modifiedVars` commutes with the embedding on a statement list. -/
@@ -401,7 +390,6 @@ theorem embedStmt_getVars (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Stmt.getVars]
       rw [embedStmts_getVars body]
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- `getVars` commutes with the embedding on a statement list. -/
@@ -432,7 +420,6 @@ theorem embedStmt_initTypes (s : Stmt P (Cmd P)) :
   | .loop g m inv body md =>
       simp only [embedStmt, Stmt.initTypes]; exact embedStmts_initTypes body
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- `initTypes` commutes with the embedding on a statement list. -/
@@ -469,7 +456,6 @@ theorem embedStmt_loopBodyNoInits (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Stmt.loopBodyNoInits, Block.initVars]
       rw [embedStmts_definedVars body false, embedStmts_loopBodyNoInits body]
   | .exit label md => simp [embedStmt, Stmt.loopBodyNoInits]
-  | .typeDecl tc md => simp [embedStmt, Stmt.loopBodyNoInits]
   termination_by sizeOf s
 
 /-- Loop-body-init analysis of a statement list is unchanged by command
@@ -549,7 +535,6 @@ theorem embedStmt_defUseWellFormed [HasOps P] [DecidableEq P.Ident]
       simp only [embedStmt, Stmt.defUseWellFormed]
       rw [embedStmts_defUseWellFormed dv df body]
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
   termination_by sizeOf s
 
 /-- `defUseWellFormed` commutes with the embedding on a statement list. -/
@@ -709,7 +694,6 @@ theorem embedStmt_fvarTypesWellAnnotated (Γ : VarTyping P) (s : Stmt P (Cmd P))
       simp only [embedStmt, Stmt.fvarTypesWellAnnotated]
       rw [embedStmts_fvarTypesWellAnnotated Γ body]
   | .exit label md => rfl
-  | .typeDecl tc md => rfl
   termination_by sizeOf s
 
 /-- The annotation check of a statement list is unchanged by command embedding. -/
@@ -748,7 +732,6 @@ theorem embedStmt_noNondetGuards (s : Stmt P (Cmd P)) :
       have hb := embedStmts_noNondetGuards body
       cases guard <;> simp [embedStmt, Stmt.noNondetGuards, hb]
   | .exit label md => simp [embedStmt, Stmt.noNondetGuards]
-  | .typeDecl tc md => simp [embedStmt, Stmt.noNondetGuards]
   termination_by sizeOf s
 
 /-- Deterministic-guard analysis of a statement list is unchanged by command
@@ -779,7 +762,6 @@ theorem embedStmt_loopHasNoInvariants (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Stmt.loopHasNoInvariants]
       rw [embedStmts_loopHasNoInvariants body]
   | .exit label md => simp [embedStmt, Stmt.loopHasNoInvariants]
-  | .typeDecl tc md => simp [embedStmt, Stmt.loopHasNoInvariants]
   termination_by sizeOf s
 
 /-- Loop-invariant shape analysis of a statement list is unchanged by command
@@ -810,7 +792,6 @@ theorem embedStmt_noMeasureLoops (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Stmt.noMeasureLoops]
       rw [embedStmts_noMeasureLoops body]
   | .exit label md => simp [embedStmt, Stmt.noMeasureLoops]
-  | .typeDecl tc md => simp [embedStmt, Stmt.noMeasureLoops]
   termination_by sizeOf s
 
 /-- Loop-measure shape analysis of a statement list is unchanged by command
@@ -843,7 +824,6 @@ theorem embedStmt_exitsCoveredByBlocks (labels : List String) (s : Stmt P (Cmd P
       simp only [embedStmt, Stmt.exitsCoveredByBlocks]
       exact embedStmts_exitsCoveredByBlocks labels body
   | .exit label md => simp [embedStmt, Stmt.exitsCoveredByBlocks]
-  | .typeDecl tc md => simp [embedStmt, Stmt.exitsCoveredByBlocks]
   termination_by sizeOf s
 
 /-- Exit coverage of a statement list is unchanged by command embedding. -/
@@ -876,7 +856,6 @@ theorem embedStmt_getBlockLabels (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Block.getBlockLabels.stmtGetBlockLabels]
       rw [embedStmts_getBlockLabels body]
   | .exit label md => simp [embedStmt, Block.getBlockLabels.stmtGetBlockLabels]
-  | .typeDecl tc md => simp [embedStmt, Block.getBlockLabels.stmtGetBlockLabels]
   termination_by sizeOf s
 
 /-- User block labels of a statement list are unchanged by command embedding. -/
@@ -906,7 +885,6 @@ theorem embedStmt_labels (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Stmt.labels]
       rw [embedStmts_labels body]
   | .exit label md => simp [embedStmt, Stmt.labels]
-  | .typeDecl tc md => simp [embedStmt, Stmt.labels]
   termination_by sizeOf s
 
 /-- `exit` targets of a statement list are unchanged by command embedding. -/
@@ -936,7 +914,6 @@ theorem embedStmt_measures (s : Stmt P (Cmd P)) :
       simp only [embedStmt, Stmt.measures]
       rw [embedStmts_measures body]
   | .exit label md => simp [embedStmt, Stmt.measures]
-  | .typeDecl tc md => simp [embedStmt, Stmt.measures]
   termination_by sizeOf s
 
 /-- Loop measures of a statement list are unchanged by command embedding. -/
@@ -992,7 +969,6 @@ theorem embedConfig_stepE {c c' : Config P (Cmd P)}
   | step_loop_nondet_enter => exact .step_loop_nondet_enter
   | step_loop_nondet_exit => exact .step_loop_nondet_exit
   | step_exit => exact .step_exit
-  | step_typeDecl => exact .step_typeDecl
   | step_stmts_nil => exact .step_stmts_nil
   | step_stmts_cons => exact .step_stmts_cons
   | step_seq_inner _ ih => exact .step_seq_inner ih
@@ -1059,10 +1035,6 @@ theorem embedConfig_stepE_rev {c : Config P (Cmd P)}
       obtain ⟨sb, rfl, hs⟩ := embedConfig_eq_stmt he
       obtain rfl := embedStmt_eq_exit hs
       refine ⟨_, ?_, .step_exit⟩; rfl
-  | step_typeDecl =>
-      obtain ⟨sb, rfl, hs⟩ := embedConfig_eq_stmt he
-      obtain rfl := embedStmt_eq_typeDecl hs
-      refine ⟨_, ?_, .step_typeDecl⟩; rfl
   | step_stmts_nil =>
       obtain ⟨ssb, rfl, hss⟩ := embedConfig_eq_stmts he
       obtain rfl := embedStmts_eq_nil hss

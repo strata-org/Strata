@@ -324,9 +324,6 @@ inductive StepEngParamE {CmdT : Type} (R : ChoiceRecord P)
   /-- An exit statement produces an exiting configuration. -/
   | step_exit :
       StepEngParamE R EvalCmd (.stmt (.exit label md) ρ) [] (.exiting label ρ)
-  /-- A type declaration is a runtime no-op. -/
-  | step_typeDecl :
-      StepEngParamE R EvalCmd (.stmt (.typeDecl tc md) ρ) [] (.terminal ρ)
   /-- The empty statement list is terminal. -/
   | step_stmts_nil :
       StepEngParamE R EvalCmd (.stmts [] ρ) [] (.terminal ρ)
@@ -488,7 +485,6 @@ mutual
   | .ite _ t e _ => StmtsStoreFree t && StmtsStoreFree e
   | .loop _ _ _ body _ => StmtsStoreFree body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- `StmtStoreFree` for every statement of a list. -/
 @[expose] def StmtsStoreFree {P : PureExpr} (ss : List (Stmt P (Cmd P))) : Bool :=

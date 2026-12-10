@@ -499,10 +499,12 @@ procedure P<a> ()
 #end
 
 /--
-error: MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
-declared in a procedure body are not supported
+info:
+Obligation: aa
+Property: assert
+Result: ❓ unknown
 -/
-#guard_msgs (whitespace := lax) in
+#guard_msgs in
 #eval verifyMono localOpaqueNamePgm quietOpts
 
 ---------------------------------------------------------------------

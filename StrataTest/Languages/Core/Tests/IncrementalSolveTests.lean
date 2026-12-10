@@ -1417,29 +1417,6 @@ session 0: 2 checks, 1 contexts
 #guard_msgs in
 #eval report withCover 1
 
-/-! ### A statement-level type declaration is refused
-
-The tree reads exactly the programs `extractObligations` reads, and that path refuses a type
-declared inside a body, so the tree refuses it too. -/
-
-private def withLocalDecls :=
-#strata
-program Core;
-
-procedure P()
-{
-  var x : int;
-  assume [pos]: int.gt(x, 0);
-  type Widget;
-  assert [a1]: int.ge(x, 1);
-  assert [a2]: int.ge(int.mul(x, 2), 2);
-};
-#end
-
-/-- info: error: IncrementalSolve: unsupported statement in a passive body -/
-#guard_msgs in
-#eval report withLocalDecls 1
-
 /-! ### Proving `false` decides everything below it
 
 `pos` and `neg` contradict each other, so `contradiction` is valid, and its validity is the
@@ -2492,7 +2469,7 @@ private def sameObligations (programs : List (String × StrataDDM.Program)) : IO
     | _, .error e => IO.println s!"{name}: only extraction fails: {e}"
   IO.println s!"{programs.length} programs agree"
 
-/-- info: 30 programs agree -/
+/-- info: 29 programs agree -/
 #guard_msgs in
 #eval sameObligations [("chainOfThree", chainOfThree), ("goalOnlySymbols", goalOnlySymbols),
   ("datatypeOverSort", datatypeOverSort), ("oneGoalBetweenTwo", oneGoalBetweenTwo),
@@ -2501,7 +2478,7 @@ private def sameObligations (programs : List (String × StrataDDM.Program)) : IO
   ("trivialGoal", trivialGoal), ("failsFirst", failsFirst), ("deadCoverStops", deadCoverStops),
   ("lonelyAssertion", lonelyAssertion), ("refutable", refutable),
   ("goalOnlySymbol", goalOnlySymbol), ("assumeAfterAssert", assumeAfterAssert),
-  ("afterBranch", afterBranch), ("withCover", withCover), ("withLocalDecls", withLocalDecls),
+  ("afterBranch", afterBranch), ("withCover", withCover),
   ("contradictoryFacts", contradictoryFacts), ("contradictionInOneArm", contradictionInOneArm),
   ("twoAxioms", twoAxioms), ("pigeonhole", pigeonhole), ("twoArms", twoArms),
   ("failsBeforeLone", failsBeforeLone), ("twoGoals", twoGoals),

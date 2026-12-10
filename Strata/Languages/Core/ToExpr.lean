@@ -188,7 +188,6 @@ private def stmtToExpr : Core.Statement → Expr
     mkApp7 (pConst ``Imperative.Stmt.loop) pureE cmdE (toExpr g) (toExpr ms) (toExpr invs)
       (stmtsToExpr body) (toExpr m)
   | .exit l m => mkApp4 (pConst ``Imperative.Stmt.exit) pureE cmdE (toExpr l) (toExpr m)
-  | .typeDecl tc m => mkApp4 (pConst ``Imperative.Stmt.typeDecl) pureE cmdE (toExpr tc) (toExpr m)
 
 /-- A list of Core statements as a Lean term. -/
 private def stmtsToExpr : List Core.Statement → Expr

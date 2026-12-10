@@ -117,7 +117,7 @@ mutual
   | .block _ ss _ => StmtsExprsOk ok ss
   | .ite c ts es _ => CondExprOk ok c ∧ StmtsExprsOk ok ts ∧ StmtsExprsOk ok es
   | .loop g _ _ body _ => CondExprOk ok g ∧ StmtsExprsOk ok body
-  | .exit .. | .typeDecl .. => True
+  | .exit .. => True
 
 /-- The expressions of each statement of `ss` that the walk reads satisfy `ok`. -/
 @[expose] def StmtsExprsOk (ok : Expression.Expr → Prop) : Statements → Prop
@@ -161,7 +161,6 @@ inductive StmtGoalsReplaced : Statement → Statement → Prop where
       StmtGoalsReplaced (.ite c ts es md) (.ite c ts' es' md)
   | loop : StmtsGoalsReplaced b b' → StmtGoalsReplaced (.loop g m i b md) (.loop g m i b' md)
   | exit : StmtGoalsReplaced (.exit l md) (.exit l md)
-  | typeDecl : StmtGoalsReplaced (.typeDecl t md) (.typeDecl t md)
 
 /-- The statement list `ss'` is `ss` with the goals of some `assert`s replaced by `true`. -/
 inductive StmtsGoalsReplaced : Statements → Statements → Prop where
@@ -237,7 +236,6 @@ private def walkS (env : Env Theories) (fs : Facts) (s : Statement) (w : Option 
     let rb := closeScope body true (walkSs env (condP env entry g true) body (some wb))
     (.loop g m invs rb.1 md, condP env entry g false, rb.2.2)
   | .exit l md => (.exit l md, Facts.unreachable, [(l, fs)])
-  | .typeDecl t md => (.typeDecl t md, fs, [])
   termination_by sizeOf s
 
 /-- The walk of `ss` from the facts `fs`, without its counts. -/
@@ -274,7 +272,6 @@ private def walkSL (env : Env Theories) (fs : Facts) (s : Statement) (w : Option
     let rb := closeScope body false (walkSsL env (condP env entry g true) body (some wb) false)
     (.loop g m invs rb.1 md, condP env entry g false, rb.2.2)
   | .exit l md => (.exit l md, Facts.unreachable, [(l, fs)])
-  | .typeDecl t md => (.typeDecl t md, fs, [])
   termination_by sizeOf s
 
 /-- The walk of `ss` from the facts `fs` as the phase runs it, without its counts. -/
@@ -336,7 +333,6 @@ private theorem walkSL_agree (env : Env Theories) (fs : Facts) (s : Statement)
         g true) body (some ((Writes.part w 0).getD (Writes.ofStmts body))) false)
     exact ⟨by simp only [b1], b2, fun _ => rfl⟩
   | .exit l md => rw [walkSL, walkS]; exact ⟨rfl, rfl, fun _ => rfl⟩
-  | .typeDecl t md => rw [walkSL, walkS]; exact ⟨rfl, rfl, fun _ => rfl⟩
   termination_by sizeOf s
 
 /-- The walk of a list as the phase runs it agrees with `walkSs`. -/
@@ -438,7 +434,6 @@ private theorem stepStmt_run_fst (env : Env Theories) (fs : Facts) (s : Statemen
     simp only [WalkM.run_bind, StateT.run_pure, assumeCond_run_fst]
     rw [stepStmts_run_fst' env _ body]; rfl
   | .exit l md => rw [stepStmt, walkSL]; rfl
-  | .typeDecl t md => rw [stepStmt, walkSL]; rfl
   termination_by sizeOf s
 
 /-- What `stepStmts` gives is `walkSsL`, from any counts. -/
@@ -506,7 +501,6 @@ private theorem walkS_goalsReplaced (env : Env Theories) (fs : Facts) (s : State
   | .loop g m invs body md =>
     rw [walkS]; simp only [closeScope_fst]; exact .loop (walkSs_goalsReplaced env _ body _)
   | .exit l md => rw [walkS]; exact .exit
-  | .typeDecl t md => rw [walkS]; exact .typeDecl
   termination_by sizeOf s
 
 /-- The walk of a list replaces only goals. -/
@@ -529,7 +523,6 @@ private theorem StmtGoalsReplaced.cmdRel : ∀ {s s' : Statement}, StmtGoalsRepl
   | _, _, .ite h1 h2 => .ite (StmtsGoalsReplaced.cmdRel h1) (StmtsGoalsReplaced.cmdRel h2)
   | _, _, .loop h => .loop (StmtsGoalsReplaced.cmdRel h)
   | _, _, .exit => .exit
-  | _, _, .typeDecl => .typeDecl
 
 /-- A list with goals replaced differs from it only in commands. -/
 private theorem StmtsGoalsReplaced.cmdRel : ∀ {ss ss' : Statements}, StmtsGoalsReplaced ss ss' →
@@ -558,7 +551,6 @@ theorem StmtGoalsReplaced.noCalls : ∀ {s s' : Statement}, StmtGoalsReplaced s 
     simp only [Statement.noCalls, Statements.noCalls] at hnc ⊢
     simp only [Stmt.allSubstmts, Statement.isNotCall, hnc]
   | _, _, .exit => rfl
-  | _, _, .typeDecl => rfl
 
 /-- A list with goals replaced makes the calls it makes. -/
 theorem StmtsGoalsReplaced.noCalls : ∀ {ss ss' : Statements}, StmtsGoalsReplaced ss ss' →
@@ -1089,7 +1081,6 @@ private theorem walkS_wf {env : Env Theories} {M : Expression.Factory}
     refine ⟨Facts.wf_unreachable _, fun lf hlf => ?_⟩
     simp only [List.mem_singleton] at hlf
     subst hlf; exact hwf
-  | .typeDecl t md => rw [walkS]; exact ⟨hwf, fun _ h => by cases h⟩
   termination_by sizeOf s
 
 /-- The walk of a list keeps facts well formed. -/
@@ -1153,7 +1144,6 @@ private theorem runS_frame : ∀ {s : Statement} {σ : SemanticStore Expression}
     rw [BigStep.Outcome.block_store]
     exact projectStore_of_eq (ih x (vars_ofStmt_block hx))
   | _, _, _, _, .exit => fun _ _ => rfl
-  | _, _, _, _, .typeDecl => fun _ _ => rfl
   | _, _, _, _, .loop_exit _ => fun _ _ => rfl
   | _, _, _, _, .loop_iter _ h1 h2 => fun x hx => by
     have ih1 := run_frame h1
@@ -1195,7 +1185,6 @@ private theorem runS_typed : ∀ {s : Statement} {σ : SemanticStore Expression}
   | _, _, _, _, .block h => fun hσ => by
     rw [BigStep.Outcome.block_store]; exact typing_proj hσ (run_typed h hσ)
   | _, _, _, _, .exit => fun h => h
-  | _, _, _, _, .typeDecl => fun h => h
   | _, _, _, _, .loop_exit _ => fun h => h
   | _, _, _, _, .loop_iter _ h1 h2 => fun hσ => runS_typed h2 (typing_proj hσ (run_typed h1 hσ))
   | _, _, _, _, .loop_break _ h => fun hσ => typing_proj hσ (run_typed h hσ)
@@ -1220,7 +1209,7 @@ private theorem runS_typed_extend {s : Statement} {σ σ1 : SemanticStore Expres
       | .cmd (.cmd (.init x ty e md)) => exact absurd ⟨x, ty, e, md, rfl⟩ hinit
       | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..))
       | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop ..
-      | .exit .. | .typeDecl .. => rfl
+      | .exit .. => rfl
     rw [hnil, VarTyping.extend_nil]
     exact runS_typed h hσ
 
@@ -1288,7 +1277,6 @@ private theorem runS_undef : ∀ {s : Statement} {σ : SemanticStore Expression}
   | _, _, _, _, .block _ => fun _ hx _ => by
     rw [BigStep.Outcome.block_store]; exact projectStore_none hx
   | _, _, _, _, .exit => fun _ hx _ => hx
-  | _, _, _, _, .typeDecl => fun _ hx _ => hx
   | _, _, _, _, .loop_exit _ => fun _ hx _ => hx
   | _, _, _, _, .loop_iter _ _ h2 => fun x hx hn => by
     have ih2 := runS_undef h2
@@ -1836,10 +1824,6 @@ private theorem prunS_sound (hE : env.Sound M.model.tcInterp M.model.opInterp) :
     intro fs w _ _ _ _ Γ _ _ G hG
     rw [walkS]
     exact ⟨fun _ => upTo_nil, fun g _ => ⟨fs, List.mem_singleton_self _, pre_holds hG g⟩⟩
-  | _, _, _, _, _, _, .typeDecl => by
-    intro fs w _ _ _ _ Γ _ _ G hG
-    rw [walkS]
-    exact ⟨fun _ => upTo_nil, fun g _ => pre_holds hG g⟩
   | _, _, _, _, _, _, .loop_exit hg => by
     intro fs w _ hw hwf hok Γ hσ hann G hG
     simp only [StmtExprsOk] at hok

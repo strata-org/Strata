@@ -97,7 +97,6 @@ constructs and atomic commands pass through, recursing into sub-bodies. -/
         .loop (.det (HasFvar.mkTypedFvar ident HasBool.boolTy)) m inv
           (body' ++ [.cmd (HasHavoc.havoc ident md)]) md], σ₂)
   | .exit lbl md => fun σ => ([.exit lbl md], σ)
-  | .typeDecl t md => fun σ => ([.typeDecl t md], σ)
   termination_by sizeOf s
 
 /-- Apply `Stmt.nondetElimM` to each statement of the block, threading the state

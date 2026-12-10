@@ -269,7 +269,7 @@ private theorem stmtsCollect_mapStmtsTys (ss : List Statement) :
   induction ss using Block.mapExpr.induct
     (motive1 := fun s => stmtCollect fe ft (mapStmtTys f s) = (stmtCollect fe ft s).map g) <;>
     simp_all [mapStmtTys_cmd, mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop,
-      mapStmtTys_exit, mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map,
+      mapStmtTys_exit, mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map,
       stmtCollect, stmtsCollect, stmtOwnCollect, ExprOrNondet.toList,
       Statement.loopExprs,
       cmdCollect_mapCmdTys fe ft f g hfe hft, List.map_flatMap, List.flatMap_map,
@@ -320,16 +320,6 @@ private theorem procCollect_renameTypeArgs {β : Type} (fe : Expression.Expr →
     (proc : Procedure) :
     procCollect fe ft (proc.renameTypeArgs ren) = (procCollect fe ft proc).map g :=
   procCollect_mapTys fe ft _ g _ hfe hft proc
-
-/-- Mapping over the type annotations of a statement list keeps the types it declares. -/
-private theorem mapStmtsTys_localTypeDecls (f : LMonoTy → LMonoTy) (ss : List Statement) :
-    Imperative.Block.localTypeDecls (mapStmtsTys f ss) = Imperative.Block.localTypeDecls ss := by
-  induction ss using Block.mapExpr.induct
-    (motive1 := fun s => Imperative.Stmt.localTypeDecls (mapStmtTys f s) =
-      Imperative.Stmt.localTypeDecls s) <;>
-    simp_all [mapStmtTys_cmd, mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop,
-      mapStmtTys_exit, mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map,
-      Imperative.Stmt.localTypeDecls, Imperative.Block.localTypeDecls]
 
 /-! ### `skolemizeTy` closes a type -/
 
@@ -1104,12 +1094,6 @@ theorem skolemizeStmt_exit (nm : Option String) (σ : RigidNames) (l : String)
     (md : MetaData Expression) : skolemizeStmt nm σ (.exit l md) = .exit l md := by
   simp only [skolemizeStmt, Stmt.mapExpr]
 
-/-- Skolemizing a type declaration changes nothing. -/
-theorem skolemizeStmt_typeDecl (nm : Option String) (σ : RigidNames)
-    (t : TypeConstructor) (md : MetaData Expression) :
-    skolemizeStmt nm σ (.typeDecl t md) = .typeDecl t md := by
-  simp only [skolemizeStmt, Stmt.mapExpr]
-
 /-- Skolemizing the empty statement list gives the empty list. -/
 theorem skolemizeStmts_empty (nm : Option String) (σ : RigidNames) :
     skolemizeStmts nm σ [] = [] := by
@@ -1411,9 +1395,6 @@ private theorem procTyNames_renameTypeArgs (proc : Procedure) (ren : List (Strin
   unfold procTyNames
   rw [hannot, flatMap_getTypeRefs_subst_of_ftvar (Subst.ofRenaming_ftvar ren),
     procLitTyNames_renameTypeArgs]
-  congr 1
-  unfold Procedure.renameTypeArgs Procedure.mapTys
-  cases proc.body <;> simp only [mapStmtsTys_localTypeDecls]
 
 /-- Renaming a procedure's reserved type parameters keeps the type names it mentions. -/
 theorem procTyNames_renameReservedTypeArgs (avoid : Unit → List String) (proc : Procedure)
@@ -1977,7 +1958,7 @@ theorem stmtsLitTyNames_skolemizeStmts (nm : Option String) (σ : RigidNames)
   refine Block.mapExpr.induct
     (fun s => stmtLitTyNames (skolemizeStmt nm σ s) = stmtLitTyNames s)
     (fun ss => stmtsLitTyNames (skolemizeStmts nm σ ss) = stmtsLitTyNames ss)
-    ?cmd ?block ?iteDet ?iteNondet ?loopDet ?loopNondet ?exit ?typeDecl ?nil ?cons ss
+    ?cmd ?block ?iteDet ?iteNondet ?loopDet ?loopNondet ?exit ?nil ?cons ss
   case cmd =>
     intro c
     simp only [skolemizeStmt_cmd, stmtLitTyNames_cmd]
@@ -2005,10 +1986,6 @@ theorem stmtsLitTyNames_skolemizeStmts (nm : Option String) (σ : RigidNames)
   case exit =>
     intro l md
     simp only [skolemizeStmt_exit, stmtLitTyNames, stmtCollect, stmtOwnCollect, List.append_nil]
-  case typeDecl =>
-    intro tc md
-    simp only [skolemizeStmt_typeDecl, stmtLitTyNames, stmtCollect, stmtOwnCollect,
-      List.append_nil]
   case nil => rw [skolemizeStmts_empty]
   case cons =>
     intro s rest ihs ihr

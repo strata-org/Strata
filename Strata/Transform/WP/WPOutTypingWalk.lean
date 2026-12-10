@@ -831,10 +831,8 @@ theorem stmtTypSpec_other (κ : RE P) (d : Nat) (f : Bool) (s : PStmt P)
   intro st a st' _ h _ _ _ _ _ _ _ _ _ _ hD
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact plain_close hD (car_of_eq rfl) (pend_of_eq rfl) (by simp [Rope.toList_nil]) fun _ _ =>
-    ⟨by simp [Rope.toList_nil], fun _ m hm => by simp at hm⟩
 
 omit iDE iBE iLB iHB iHF iHS iHI iL iHa iHV iW iLF in
 /-- The items of a fold of `set` items are those of its start and the `set`s of the elements. -/
@@ -1996,7 +1994,7 @@ theorem wpStmt_typSpec [LawfulHasFvars P] (hL : TypingLaws Typ Ground) :
         (wpList_typSpec hL ess .top d false)
     · exact typSpec_iteLaid hL md (fun κ' => wpList_typSpec hL tss κ' d true)
         (fun κ' => wpList_typSpec hL ess κ' d true)
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f =>
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f =>
     stmtTypSpec_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 end

@@ -947,27 +947,6 @@ parameters
   | .ok p => IO.println (toString (callElim p).stripMetaData)
   | .error e => IO.println e.message
 
-/-- A type declared inside a procedure body is avoided as well. Here the assumption makes the
-    local `$__cety_0` a singleton, so the precondition of `Q` must be checked at another type. -/
-def capturedLocalCallTypePgm : Program :=
-  capturedLocalTypeProg "$__cety_0" [singletonAll (tv "a")] []
-
--- The printed program cannot be shown with `#guard_msgs`: the local type declaration has no
--- printable form, so the printer reports a conversion error with a scope dump after the program.
--- Check the generated type directly: the assertion is at `$__cety_1`, not at the declared type.
-#guard ((toString (callElim capturedLocalCallTypePgm).stripMetaData).splitOn
-  "forall x : $__cety_1 ::").length > 1
-
-/--
-error: ❌ Type checking error.
-Procedure 'P': the call to 'Q' does not determine one of its type
-parameters
--/
-#guard_msgs (whitespace := lax) in
-#eval EIO.toIO (fun s => IO.userError s)
-  (Core.verifyProgram capturedLocalCallTypePgm
-    { Core.VerifyOptions.default with verbose := .quiet })
-
 end CallInstanceAvoidsTypeNames
 
 /-! ## Call elimination in CFG bodies

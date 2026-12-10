@@ -819,7 +819,7 @@ private theorem cfgCmds_sound_output (C : LContext CoreLParams) (P : Program) (S
     · intro hmono hAN hsigs habsS hS
       have habsS1 : Subst.absorbs S Env1.stateSubstInfo.subst :=
         Subst.absorbs_trans _ _ _ habsR habsS
-      obtain ⟨⟨tsc, hcmd', hfe⟩, -⟩ :=
+      obtain ⟨tsc, hcmd', hfe⟩ :=
         Statement.typeCheckCmd_sound_output C Env Env1 P c c' S htc he hf hr hne hmono hAN hsigs
           (hS c' List.mem_cons_self) habsS1
       rw [LContext.resolveTable_eq_self hsigs] at hcmd'

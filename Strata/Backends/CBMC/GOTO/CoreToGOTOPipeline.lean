@@ -104,7 +104,6 @@ private partial def unwrapCmdExt
     .ok (.loop (g.map (renameExpr rn)) (m.map (renameExpr rn))
       (i.map (fun (l, e) => (l, renameExpr rn e))) body' md)
   | .exit l md => .ok (.exit l md)
-  | .typeDecl _tc _md => .error f!"[unwrapCmdExt] Unexpected typeDecl."
 
 /--
 Check whether a Core statement list contains any call statements.

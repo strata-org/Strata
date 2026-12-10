@@ -77,7 +77,6 @@ mutual
     (.loop g m invs (π.stmts (π.forget d body) body).1 md,
       π.forget d [.loop g m invs body md])
   | .exit l md => (.exit l md, d)
-  | .typeDecl tc md => (.typeDecl tc md, d)
 
 /-- Rewrite the goals of `ss` in order, threading the facts. -/
 @[expose] def Pass.stmts (π : Pass P D) (d : D) : PStmts P → PStmts P × D
@@ -167,7 +166,7 @@ mutual
   | .block _ ss _ => CmdsOk ok ss
   | .ite _ ts es _ => CmdsOk ok ts ∧ CmdsOk ok es
   | .loop _ _ _ body _ => CmdsOk ok body
-  | .exit .. | .typeDecl .. => True
+  | .exit .. => True
 
 end
 

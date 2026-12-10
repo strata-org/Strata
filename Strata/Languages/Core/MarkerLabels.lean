@@ -32,7 +32,7 @@ mutual
     `assert`, an `assume` or a `cover`, in program order. -/
 def Statement.labelWithPrefix? (pfx : String) : Statement → Option String
   | .cmd c => Command.labelWithPrefix? pfx c
-  | .exit _ _ | .typeDecl _ _ => none
+  | .exit _ _ => none
   | .block l ss _ => if l.startsWith pfx then some l else Statements.labelWithPrefix? pfx ss
   | .ite _ tss ess _ =>
     (Statements.labelWithPrefix? pfx tss).or (Statements.labelWithPrefix? pfx ess)

@@ -151,7 +151,7 @@ def recordCallOrigin (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeS
 
 /-- Origin-recording traversal of a statement list, mirroring `runStmtsRecTyped`'s
     structure verbatim (same head-before-tail source order, same recursion into
-    `block`/`ite`/`loop` with a new scope, same pass-through for `typeDecl`/`exit`, the same
+    `block`/`ite`/`loop` with a new scope, same pass-through for `exit`, the same
     declared types `vt` before each statement) so the fresh counter advances in the
     identical order to the real pass. Threads and returns the accumulated origins in
     traversal order. -/
@@ -172,7 +172,6 @@ def recordStmtsRec (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeSco
           let o2 ← recordStmtsRec taken takenVars (vt.push .empty) elseb
           return (o1 ++ o2, [s])
         | .loop _ _ _ body _ => return (← recordStmtsRec taken takenVars (vt.push .empty) body, [s])
-        | .typeDecl _ _ => return ([], [s])
         | .exit _ _ => return ([], [s]))
     let tailOrigins ← recordStmtsRec taken takenVars (vt.addInits sres) ss'
     return headOrigins ++ tailOrigins

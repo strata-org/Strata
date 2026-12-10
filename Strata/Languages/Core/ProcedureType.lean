@@ -37,11 +37,6 @@ open Lambda
 def reformatMessage (known : Lambda.KnownTypes) (σ : RigidNames) (m : Message) : Message :=
   { m with message := toString (reformatError known σ m.message) }
 
-/-- The registered types `known` with the types that the statements `ss` declare, so that a
-    message from `ss` shows their names. -/
-def withLocalTypes (known : Lambda.KnownTypes) (ss : List Statement) : Lambda.KnownTypes :=
-  (Imperative.Block.localTypeDecls ss).foldl (fun ks tc => ks.insert tc.name tc.numargs) known
-
 /-- The type names in the procedure signatures of `program`, computed on first use. -/
 def procSigTyNameThunk (program : Program) : Thunk (Std.HashSet String) :=
   Thunk.mk fun _ => .ofList program.procSigTyNames
@@ -702,7 +697,7 @@ def stmtAnnotSites (s : Statement) : List AnnotSite :=
     (md, "a branch guard", c.toList) :: (stmtsAnnotSites tss ++ stmtsAnnotSites ess)
   | .loop g m i body md =>
     (md, "a loop guard, measure or invariant", Statement.loopExprs g m i) :: stmtsAnnotSites body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 /-- The places of a list of statements, in order. -/
 def stmtsAnnotSites (ss : List Statement) : List AnnotSite :=
   match ss with
@@ -831,7 +826,7 @@ def typeCheckCore (scope progSigs : Thunk (Std.HashSet String))
     | .structured ss o => do
       let ssSk := if sk.isEmpty then ss else skolemizeStmts none sk ss
       let (ssOut, bodyEnv') ← (Statement.typeCheck C' bodyEnv p (some proc) ssSk).mapError
-        (bodyErrorMessage (withLocalTypes C'.knownTypes ss) name sk)
+        (bodyErrorMessage C'.knownTypes name sk)
       let _ ← ensureAmbientRigidVarsFixed name C'.rigidTypeVars bodyEnv'.stateSubstInfo.subst
       .ok (Procedure.Body.structured
         (if sk.isEmpty then ssOut else mapStmtsTys (deskolemizeTy sk) ssOut) o)

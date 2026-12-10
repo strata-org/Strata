@@ -333,7 +333,6 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       | [], e => pure e
       | t, [] => pure t
       | t, e => pure [.ite .nondet t e md]
-    | .typeDecl _ _ => ssaList oe rest
     | .ite (.det _) _ _ _ => throw "SSA: deterministic `ite` (the input is not in tree form)"
     | .block _ _ _ => throw "SSA: `block` (the input is not in tree form)"
     | .exit _ _ => throw "SSA: `exit` (the input is not in tree form)"

@@ -395,14 +395,6 @@ theorem Stmt.nondetElimM_initVars_nodup {P : PureExpr} [HasIdent P] [LawfulHasId
       · simp only [Stmt.nondetElimM, Block.initVars_cons, Block.initVars_nil, Stmt.initVars,
           Stmt.definedVars,
           List.append_nil]; exact List.nodup_nil
-  | .typeDecl t md =>
-      refine ⟨fun x hx => ?_, ?_⟩
-      · simp only [Stmt.nondetElimM, Block.initVars_cons, Block.initVars_nil, Stmt.initVars,
-          Stmt.definedVars,
-          List.append_nil] at hx; exact (List.not_mem_nil hx).elim
-      · simp only [Stmt.nondetElimM, Block.initVars_cons, Block.initVars_nil, Stmt.initVars,
-          Stmt.definedVars,
-          List.append_nil]; exact List.nodup_nil
   termination_by sizeOf s
 
 theorem Block.nondetElimM_initVars_nodup {P : PureExpr} [HasIdent P] [LawfulHasIdent P] [HasFvar P]
@@ -494,9 +486,6 @@ theorem Stmt.liftInitsInLoopBody_exitsCoveredByBlocks {P : PureExpr}
   | .exit lbl md =>
     simp only [Stmt.liftInitsInLoopBody]
     exact coveredBlock_singleton labels (.exit lbl md) h
-  | .typeDecl t md =>
-    simp only [Stmt.liftInitsInLoopBody]
-    exact coveredBlock_singleton labels (.typeDecl t md) trivial
   termination_by sizeOf s
 
 /-- `Block.liftInitsInLoopBody` preserves exit coverage on its residual. -/
@@ -555,9 +544,6 @@ theorem Stmt.hoistP_exitsCoveredByBlocks {P : PureExpr}
   | .exit lbl md =>
     simp only [Stmt.hoistLoopPrefixInits]
     exact coveredBlock_singleton labels (.exit lbl md) h
-  | .typeDecl t md =>
-    simp only [Stmt.hoistLoopPrefixInits]
-    exact coveredBlock_singleton labels (.typeDecl t md) trivial
   termination_by sizeOf s
 
 /-- `Block.hoistLoopPrefixInits` preserves exit coverage. -/
@@ -915,7 +901,6 @@ private theorem liftStmtResidual_singleton {P : PureExpr}
   | ite => simp [Stmt.liftInitsInLoopBody]
   | loop => simp [Stmt.liftInitsInLoopBody]
   | exit => simp [Stmt.liftInitsInLoopBody]
-  | typeDecl => simp [Stmt.liftInitsInLoopBody]
 
 private theorem LiftBlockRel.cons {P : PureExpr} [HasFvars P]
     {Dτ : P.Ident → P.Ty} {D : List P.Ident}
@@ -1266,14 +1251,6 @@ theorem liftConfigRel_stepE {P : PureExpr}
           subst_vars
           exact ⟨_, [], Imperative.StepStmtStarE.single .step_exit,
             .exiting henv, ⟨.nil, .nil⟩⟩
-  | step_typeDecl =>
-      cases hrel with
-      | stmt henv hstmt =>
-          have ht := hstmt.residual
-          simp only [Stmt.liftInitsInLoopBody, List.cons.injEq, and_true] at ht
-          subst_vars
-          exact ⟨_, [], Imperative.StepStmtStarE.single .step_typeDecl,
-            .terminal henv, ⟨.nil, .nil⟩⟩
   | step_stmts_nil =>
       cases hrel with
       | stmts henv hblock =>
@@ -2494,50 +2471,6 @@ private theorem exitHoistTraceSim {P : PureExpr}
               simpa using hfull
             exact ⟨targetEnv, [], htarget, henv, .nil⟩
 
-private theorem typeDeclHoistTraceSim {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] [HasInt P]
-    [DecidableEq P.Ident]
-    (typeCtor : TypeConstructor) (md : MetaData P) :
-    StmtHoistTraceSim (.typeDecl typeCtor md) [.typeDecl typeCtor md] := by
-  intro sourceEnv targetEnv henv hwfb hwfv hmono hwfc hwfvar hsourceUndef
-    htargetUndef hinhab
-  have htarget : StepStmtStarE P (EvalCmdE P)
-      (.stmts [.typeDecl typeCtor md] targetEnv) [] (.terminal targetEnv) :=
-    stmtRun_to_singletonE (EvalCmdE P)
-      (Imperative.StepStmtStarE.single
-        (c := .stmt (.typeDecl typeCtor md) targetEnv)
-        .step_typeDecl)
-  refine ⟨?_, ?_, ?_⟩
-  · intro source' sourceTrace hrun
-    match hrun with
-    | .refl _ => exact ⟨_, [], .refl _, .nil⟩
-    | .step _ _ _ restTrace _ hstep hrest =>
-        cases hstep with
-        | step_typeDecl =>
-            obtain ⟨hcfg, htrace⟩ := stepStmtStarE_from_terminal hrest
-            subst htrace
-            subst hcfg
-            exact ⟨_, [], htarget, .nil⟩
-  · intro sourceOut sourceTrace hrun
-    match hrun with
-    | .step _ _ _ restTrace _ hstep hrest =>
-        cases hstep with
-        | step_typeDecl =>
-            obtain ⟨hcfg, htrace⟩ := stepStmtStarE_from_terminal hrest
-            subst htrace
-            injection hcfg with henvOut
-            subst henvOut
-            exact ⟨targetEnv, [], htarget, henv, .nil⟩
-  · intro label sourceOut sourceTrace hrun
-    match hrun with
-    | .step _ _ _ _ _ hstep hrest =>
-        cases hstep with
-        | step_typeDecl =>
-            have hcontra : False := by
-              obtain ⟨hcfg, _⟩ := stepStmtStarE_from_terminal hrest
-              simp at hcfg
-            exact hcontra.elim
-
 private theorem blockHoistTraceSim {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] [HasInt P]
     [DecidableEq P.Ident]
@@ -3261,10 +3194,6 @@ private theorem Stmt.hoistP_trace_sim {P : PureExpr}
       rw [show Stmt.hoistLoopPrefixInits (.exit label md) = [.exit label md] by
         rw [Stmt.hoistLoopPrefixInits]]
       exact exitHoistTraceSim label md
-  | .typeDecl typeCtor md, _ =>
-      rw [show Stmt.hoistLoopPrefixInits (.typeDecl typeCtor md) =
-        [.typeDecl typeCtor md] by rw [Stmt.hoistLoopPrefixInits]]
-      exact typeDeclHoistTraceSim typeCtor md
   termination_by sizeOf stmt
 
 private theorem Block.hoistP_trace_sim {P : PureExpr}

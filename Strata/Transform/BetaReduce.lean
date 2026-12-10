@@ -73,7 +73,6 @@ private def reduceStmt (s : Statement) : Statement :=
     .loop .nondet (measure.map reduceExpr)
       (inv.map fun (l, e) => (l, reduceExpr e)) (reduceBlock body) md
   | .exit l md => .exit l md
-  | .typeDecl tc md => .typeDecl tc md
   termination_by Imperative.Stmt.sizeOf s
 
 /-- Beta-reduce all expressions in a block of statements. -/

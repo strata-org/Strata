@@ -175,7 +175,7 @@ private def coreStmtCbmcRejection? (sourceText : Option String)
     firstCbmcRejection? posPrefix
         (Core.Statement.collectExprs (.loop guard measure invariants [] md)) <|>
       coreStatementsCbmcRejection? sourceText body
-  | .cmd _ | .exit _ _ | .typeDecl _ _ =>
+  | .cmd _ | .exit _ _ =>
     firstCbmcRejection? posPrefix (Core.Statement.collectExprs statement)
 
 /-- The refusal for the first operation in `statements`, searched in source
@@ -208,7 +208,7 @@ private def coreStmtGotoSourcePrefixes (sourceText : Option String)
     | .ite _ thenBody elseBody _ =>
       coreStatementGotoSourcePrefixes sourceText thenBody ++
         coreStatementGotoSourcePrefixes sourceText elseBody
-    | .cmd _ | .exit _ _ | .typeDecl _ _ => []
+    | .cmd _ | .exit _ _ => []
 
 /-- The source-position prefixes that expression translation can prepend
 while walking a list of Core statements. -/

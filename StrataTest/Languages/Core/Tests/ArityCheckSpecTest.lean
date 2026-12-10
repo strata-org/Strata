@@ -348,15 +348,6 @@ example (P : Program) (md : Imperative.MetaData Expression) (C' : LContext CoreL
     simp only [C, knownAAbsent] at hlookup
     exact absurd hlookup (by decide)
 
-/-- `type $__tyA := int`. -/
-private abbrev reservedSyn : TypeSynonym := { name := "$__tyA", typeArgs := [], type := .int }
-
-/-- The name conditions on declarations accept `type $__tyA := int`: a type synonym may be
-    named with a reserved prefix. -/
-example (P : Program) (md : Imperative.MetaData Expression) :
-    DeclNamesWF P (.type (.syn reservedSyn) md) :=
-  trivial
-
 /-! ### Binder annotations -/
 
 /-- `forall x : Foo :: e` has no type: `Foo` is not a registered type. -/
@@ -619,14 +610,14 @@ example (Γ Γ' : TContext Unit) (Δ' : WrittenEnv) (m : CoreLParams.Metadata) (
 
 /-- `if ((λ (x : $__ty0). x) true) {} else {}` is rejected by the typechecker spec: its
     condition's binder annotation names the generator name `$__ty0`. -/
-example (P : Program) (Γ Δ : TContext Unit) (L : List String) (C' : LContext CoreLParams)
+example (P : Program) (Γ Δ : TContext Unit) (L : List String)
     (m : CoreLParams.Metadata) (md : Imperative.MetaData Expression) :
     ¬ StatementHasType P C Γ (fun _ => none) L
       (.ite (.det (.app m (.abs m "x" (some (.ftvar "$__ty0")) (.bvar m 0)) (.boolConst m true)))
-        [] [] md) C' Δ (fun _ => none) := by
+        [] [] md) Δ (fun _ => none) := by
   intro h
   cases h with
-  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hann _ _ _ _ =>
+  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ hann _ _ _ _ =>
     exact ty0_binder_rejected hann.2 (by simp [LExpr.binderAnnotations]) (by decide)
 
 /-- `int` is a registered type name. -/

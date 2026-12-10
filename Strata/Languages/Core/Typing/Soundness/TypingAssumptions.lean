@@ -184,12 +184,6 @@ private theorem Decl.resolveSig_names (Γ : TContext Unit) (d : Decl) :
     (d.resolveSig Γ).names = d.names := by
   cases d <;> rfl
 
-/-- Resolving a program's procedure signatures keeps its declaration names. -/
-theorem Program.resolveSigs_getNames (A : List TypeAlias) (P : Program) :
-    (P.resolveSigs A).getNames = P.getNames := by
-  simp only [Program.resolveSigs, Program.getNames, Program.getNames.go, List.flatMap_map,
-    Decl.resolveSig_names]
-
 /-- Every rigid constant of `σ` starts with `skolemPrefix`. -/
 def RigidNamesPrefixed (σ : RigidNames) : Prop :=
   ∀ p ∈ σ, ∃ s, p.2 = skolemPrefix ++ s

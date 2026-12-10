@@ -151,7 +151,7 @@ private theorem upStmt_yInt {f : Core.Expression.Factory} :
     exact yInt_projectStore hy (upLoopBody_yInt hb (.inl (Stmt.loop.inj hl).2.2.2.1) hy)
   | _, _, _, _, .ite_true _ _, hs, _ | _, _, _, _, .ite_false _ _, hs, _
   | _, _, _, _, .ite_nondet_true _, hs, _ | _, _, _, _, .ite_nondet_false _, hs, _
-  | _, _, _, _, .block _, hs, _ | _, _, _, _, .exit, hs, _ | _, _, _, _, .typeDecl, hs, _ => by
+  | _, _, _, _, .block _, hs, _ | _, _, _, _, .exit, hs, _ => by
     rcases hs with hs | hs <;> cases hs
 
 /-- Every run of the body of `CountUp`'s loop, or of its empty rest, from a store where `y`

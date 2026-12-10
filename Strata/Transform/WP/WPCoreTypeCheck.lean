@@ -199,19 +199,19 @@ mutual
 /-- **A well-typed statement** without type variables in its annotations meets the parts of
     `Statements.WellTyped` under a typing agreeing with its entry scopes, and the typing extended
     with its declarations agrees with its exit scopes. -/
-private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
+private theorem stmt_wt {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
     {L : List String} {s : Statement} {Γ : VarTyping Expression}
-    (h : StatementWellTyped P C ts L s C' ts') (hI : Inv ts Γ)
+    (h : StatementWellTyped P C ts L s ts') (hI : Inv ts Γ)
     (hA : stmtCollect annotTyVars LMonoTy.freeVars s = []) :
     SWT Γ s ∧ Inv ts' (Γ.extend (Stmt.typedDefinedVars s)) :=
   match h with
   | .cmd _ _ _ _ _ hc => cmd_wt hc hI (by simpa [stmtCollect, stmtOwnCollect] using hA)
-  | .block _ _ _ _ _ _ _ _ _ _ hb heq => by
+  | .block _ _ _ _ _ _ _ _ _ hb heq => by
     have hb := stmts_wt hb hI (by simpa [stmtCollect, stmtOwnCollect] using hA)
       (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
     simp only [List.append_nil] at hb
     exact ⟨hb, inv_of_equiv heq hI⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he heq => by
     simp only [stmtCollect, stmtOwnCollect, ExprOrNondet.toList, List.flatMap_cons,
       List.flatMap_nil, List.append_nil, List.append_eq_nil_iff] at hA
     have ht := stmts_wt ht hI hA.2.1 (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
@@ -219,7 +219,7 @@ private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : Ty
     simp only [List.append_nil] at ht he
     exact ⟨⟨⟨typed_of_wt hc hA.1 rfl, ht.1, he.1⟩, ⟨ht.2.1, he.2.1⟩,
       ⟨annot_of_wt hc hI.1, ht.2.2.1, he.2.2.1⟩, ⟨ht.2.2.2, he.2.2.2⟩⟩, inv_of_equiv heq hI⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq => by
     simp only [stmtCollect, stmtOwnCollect, ExprOrNondet.toList, List.flatMap_nil,
       List.nil_append, List.append_eq_nil_iff] at hA
     have ht := stmts_wt ht hI hA.1 (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
@@ -228,7 +228,7 @@ private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : Ty
     exact ⟨⟨⟨trivial, ht.1, he.1⟩, ⟨ht.2.1, he.2.1⟩,
       ⟨(fun _ _ h => nomatch h : Γ.annotates []), ht.2.2.1, he.2.2.1⟩, ⟨ht.2.2.2, he.2.2.2⟩⟩,
       inv_of_equiv heq hI⟩
-  | .loop _ _ _ _ _ g m invs _ _ _ hg hm hinv hb heq => by
+  | .loop _ _ _ _ g m invs _ _ _ hg hm hinv hb heq => by
     simp only [stmtCollect, stmtOwnCollect, Statement.loopExprs, List.flatMap_append,
       List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at hA
     have hb := stmts_wt hb hI hA.2 (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
@@ -249,20 +249,19 @@ private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : Ty
       obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 hx
       exact annot_of_wt (hinv lp hlp) hI.1 x ty hx
   | .exit _ _ _ _ _ _ _ heq => ⟨⟨trivial, trivial, trivial, trivial⟩, inv_of_equiv heq hI⟩
-  | .typeDecl _ _ _ _ _ _ _ _ _ heq => ⟨⟨trivial, trivial, trivial, trivial⟩, inv_of_equiv heq hI⟩
 
 /-- **A well-typed statement list** followed by `rest`: when the list has no type variables in
     its annotations, `Γ` agrees with its entry scopes, and `rest` meets the parts of
     `Statements.WellTyped` under every typing agreeing with the list's exit scopes, the
     concatenation meets them under `Γ`. -/
-private theorem stmts_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
+private theorem stmts_wt {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
     {L : List String} {ss rest : Statements} {Γ : VarTyping Expression}
-    (h : StatementsWellTyped P C ts L ss C' ts') (hI : Inv ts Γ)
+    (h : StatementsWellTyped P C ts L ss ts') (hI : Inv ts Γ)
     (hA : stmtsCollect annotTyVars LMonoTy.freeVars ss = [])
     (hk : ∀ Γ', Inv ts' Γ' → WT Γ' rest) : WT Γ (ss ++ rest) :=
   match h with
   | .nil _ _ _ _ heq => hk Γ (inv_of_equiv heq hI)
-  | .cons _ _ _ _ _ _ _ _ _ hs hss => by
+  | .cons _ _ _ _ _ _ _ hs hss => by
     simp only [stmtsCollect, List.append_eq_nil_iff] at hA
     have h1 := stmt_wt hs hI hA.1
     have h2 := stmts_wt hss h1.2 hA.2 hk
@@ -392,7 +391,7 @@ private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {p 
   have hbody := hproc.bodyTyped
   rw [hb] at hbody
   cases hbody with
-  | structured _ C' ts' _ hss =>
+  | structured _ ts' _ hss =>
   have hcl : ∀ (checks : ListMap String (Imperative.Check Expression)) l chk,
       (l, chk) ∈ checks.toList → chk ∈ checks.values := fun checks l chk hm => by
     rw [ListMap.values_eq_map_snd]

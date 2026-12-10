@@ -193,8 +193,8 @@ well-typed according to the {name LExpr.HasType}`HasType` relation.
 This relation depends on two contexts:
 
 1. {name LContext}`LContext`: information that is typically constant during
-   expression type checking, but may be extended during statement type checking.
-   For example, a `typeDecl` statement adds a new type. This context also
+   expression type checking, but may be extended during program type checking.
+   For example, a type declaration adds a new type. This context also
    includes information about built-in functions, using the
    {name Lambda.Factory}`Factory` type, and built-in types, using the
    {name TypeFactory}`TypeFactory` type. Built-in functions optionally include
@@ -252,8 +252,14 @@ arrangements, including sequencing, alternation, and iteration. Sequencing
 statements occurs by grouping them into blocks. Loops can be annotated with
 optional invariants and decreasing measures, which can be used for deductive
 verification. An `exit` statement transfers control out of the nearest
-enclosing block with a matching label. Statements also include `typeDecl` for
-local type declarations. Core concrete syntax may use an internal `function`
+enclosing block with a matching label. Statements do not declare types: Core
+concrete syntax may write `type T;` inside a procedure body, and translation
+turns it into a program-level type declaration placed at the start of the
+program. Its name must therefore be new: translation rejects a body `type`
+whose name a program-level type also has (declared before or after the
+procedure) or an earlier body `type` of the same or another procedure has, even
+in a sibling scope. Core
+concrete syntax may also use an internal `function`
 declaration; translation lowers that syntax to an ordinary local variable
 initialization whose value is a `Lambda` abstraction. Internal declarations with
 type parameters or preconditions are not supported by this lowering, because

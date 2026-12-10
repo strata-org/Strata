@@ -194,7 +194,6 @@ theorem Stmt.nondetElimM_loopHasNoInvariants {P : PureExpr} [HasIdent P] [HasFva
                  Stmt.loopHasNoInvariants, Bool.and_true, h.1,
                  Block.nondetElimM_loopHasNoInvariants body _ h.2]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.loopHasNoInvariants, Stmt.loopHasNoInvariants]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.loopHasNoInvariants, Stmt.loopHasNoInvariants]
   termination_by sizeOf s
 
 theorem Block.nondetElimM_loopHasNoInvariants {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
@@ -249,7 +248,6 @@ theorem Stmt.nondetElimM_noMeasureLoops {P : PureExpr} [HasIdent P] [HasFvar P] 
                  Stmt.noMeasureLoops, Bool.and_true, h.1,
                  Block.nondetElimM_noMeasureLoops body _ h.2]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.noMeasureLoops, Stmt.noMeasureLoops]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.noMeasureLoops, Stmt.noMeasureLoops]
   termination_by sizeOf s
 
 theorem Block.nondetElimM_noMeasureLoops {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
@@ -338,7 +336,6 @@ theorem Stmt.nondetElimM_genStep {P : PureExpr} [HasIdent P] [HasFvar P] [HasBoo
       rw [h] at g₁
       exact StringGenState.GenStep.trans g₀ g₁
   | .exit lbl md => simp only [Stmt.nondetElimM]; exact StringGenState.GenStep.refl _
-  | .typeDecl t md => simp only [Stmt.nondetElimM]; exact StringGenState.GenStep.refl _
   termination_by sizeOf s
 
 theorem Block.nondetElimM_genStep {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
@@ -409,7 +406,6 @@ theorem Stmt.nondetElimM_noNondetGuards {P : PureExpr} {CmdT : Type}
       simp only [Block.noNondetGuards, Stmt.noNondetGuards, Block.noNondetGuards_append,
                  Bool.and_true, Block.nondetElimM_noNondetGuards body _]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.noNondetGuards, Stmt.noNondetGuards]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.noNondetGuards, Stmt.noNondetGuards]
   termination_by sizeOf s
 
 /-- The rewrite of any block (generic over the command type) has no
@@ -1070,10 +1066,6 @@ theorem Stmt.nondetElimM_defUseWellFormed {P : PureExpr}
       exact ⟨by simp [Stmt.nondetElimM, Block.defUseWellFormed,
         Stmt.defUseWellFormed], by simpa [Stmt.nondetElimM,
         Stmt.definedVars, Block.definedVars] using hrel⟩
-  | .typeDecl t md =>
-      exact ⟨by simp [Stmt.nondetElimM, Block.defUseWellFormed,
-        Stmt.defUseWellFormed], by simpa [Stmt.nondetElimM,
-        Stmt.definedVars, Block.definedVars] using hrel⟩
   termination_by sizeOf s
 
 /-- Block-level counterpart: the pass preserves def-use well-formedness of a
@@ -1247,9 +1239,6 @@ theorem Stmt.nondetElimM_isNotCall (s : Statement) (σ : StringGenState)
   | .exit lbl md =>
       simp [Imperative.Stmt.nondetElimM, Imperative.Block.allSubstmts,
             Imperative.Stmt.allSubstmts, Statement.isNotCall]
-  | .typeDecl t md =>
-      simp [Imperative.Stmt.nondetElimM, Imperative.Block.allSubstmts,
-            Imperative.Stmt.allSubstmts, Statement.isNotCall]
   termination_by sizeOf s
 
 /-- Statement-list counterpart of `Stmt.nondetElimM_isNotCall`: running the
@@ -1303,7 +1292,6 @@ theorem embedStmt_nondetElimM
       simp [embedStmts, embedStmt, embedStmts_append,
         CmdExt.hasInit_eq, CmdExt.hasHavoc_eq]
   | .exit lbl md => simp [embedStmt, Stmt.nondetElimM, embedStmts]
-  | .typeDecl t md => simp [embedStmt, Stmt.nondetElimM, embedStmts]
   termination_by sizeOf b
 
 /-- Statement-list counterpart of `embedStmt_nondetElimM`: running

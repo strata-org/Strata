@@ -164,7 +164,6 @@ theorem liftP_stmt_residual_no_inits {P : PureExpr} (s : Stmt P (Cmd P)) (h : St
       rw [liftP_body_residual_no_inits tss h.1, liftP_body_residual_no_inits ess h.2]
   | .loop g m inv body md => simp [Stmt.liftInitsInLoopBody]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody]
   termination_by sizeOf s
 
 /-- An init-free body's same-name lift residual is the body verbatim. -/
@@ -196,7 +195,6 @@ def Stmt.typedInitVars {P : PureExpr} : Stmt P (Cmd P) → List (P.Ident × P.Ty
   | .ite _ tss ess _ => Block.typedInitVars tss ++ Block.typedInitVars ess
   | .loop _ _ _ _ _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- The typed inits of a block that the lift harvests (see `Stmt.typedInitVars`). -/
 def Block.typedInitVars {P : PureExpr} : List (Stmt P (Cmd P)) → List (P.Ident × P.Ty)
@@ -230,7 +228,6 @@ theorem Block.typedInitVars_eq_nil_of_noInitsAnywhere {P : PureExpr} [HasFvars P
             Block.typedInitVars_eq_nil_of_noInitsAnywhere ess hs.2, List.append_nil]
     | loop _ _ _ _ _ => rfl
     | exit _ _ => rfl
-    | typeDecl _ _ => rfl
   termination_by ss => sizeOf ss
 
 /-! ## A total `Dτ` lookup from a typed-init association list.
@@ -302,7 +299,6 @@ theorem Stmt.liftP_typedInitVars_res {P : PureExpr} (s : Stmt P (Cmd P)) :
   | .loop g m inv body md =>
       simp [Stmt.liftInitsInLoopBody, Cmds.typedInitVars, Stmt.typedInitVars]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Cmds.typedInitVars, Stmt.typedInitVars]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Cmds.typedInitVars, Stmt.typedInitVars]
   termination_by sizeOf s
 
 /-- The typed inits of the commands the lift harvests from a block are exactly the
@@ -375,8 +371,6 @@ theorem Stmt.liftP_initVars_mem {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P))
   | .loop g m inv body md =>
       simp [Stmt.liftInitsInLoopBody, Cmds.definedVars, Block.initVars]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Cmds.definedVars, Block.initVars, Stmt.initVars]
-  | .typeDecl t md =>
-      simp [Stmt.liftInitsInLoopBody, Cmds.definedVars, Block.initVars, Stmt.initVars]
   termination_by sizeOf s
 
 /-- A name is initialized by the lift of a block (in the harvested prelude or in the
@@ -439,7 +433,6 @@ theorem Stmt.hoistP_initVars_sub {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P)
       have := (Block.liftP_initVars_mem (Block.hoistLoopPrefixInits body) y).mp hy
       exact Block.hoistP_initVars_sub body y this
   | .exit lbl md => simp_all [Stmt.hoistLoopPrefixInits, Block.initVars]
-  | .typeDecl t md => simp_all [Stmt.hoistLoopPrefixInits, Block.initVars]
   termination_by sizeOf s
 
 /-- Every name initialized by the hoist of a block is initialized by the block. -/
@@ -476,7 +469,6 @@ theorem Stmt.liftP_havocs_nondet {P : PureExpr} (s : Stmt P (Cmd P)) :
       · exact Block.liftP_havocs_nondet ess c h
   | .loop g m inv body md => intro c hc; simp [Stmt.liftInitsInLoopBody] at hc
   | .exit lbl md => intro c hc; simp [Stmt.liftInitsInLoopBody] at hc
-  | .typeDecl t md => intro c hc; simp [Stmt.liftInitsInLoopBody] at hc
   termination_by sizeOf s
 
 /-- Every command the lift harvests from a block is a nondeterministic `init`. -/
@@ -546,7 +538,6 @@ theorem Stmt.liftP_res_noInits {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P)) 
         exact Block.noInitsAnywhere_of_initVars_nil body h.1
       simp [Stmt.liftInitsInLoopBody, Block.noInitsAnywhere, Stmt.noInitsAnywhere, h_nia]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.noInitsAnywhere, Stmt.noInitsAnywhere]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.noInitsAnywhere, Stmt.noInitsAnywhere]
   termination_by sizeOf s
 
 /-- If a block's loop bodies contain no inits, its lift residual contains no inits
@@ -587,7 +578,6 @@ theorem Stmt.liftP_res_allLoop {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P)) 
         rw [Stmt.liftInitsInLoopBody]]
       simpa only [Block.loopBodyNoInits, Bool.and_true] using h
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.loopBodyNoInits, Stmt.loopBodyNoInits]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.loopBodyNoInits, Stmt.loopBodyNoInits]
   termination_by sizeOf s
 
 /-- Lifting preserves `loopBodyNoInits`: if a block's loop bodies contain no inits,
@@ -637,7 +627,6 @@ theorem Stmt.hoistP_allLoop_uncond {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd 
       rw [Block.liftP_res_noInits (Block.hoistLoopPrefixInits body) h_hb,
           Block.liftP_res_allLoop (Block.hoistLoopPrefixInits body) h_hb]; rfl
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.loopBodyNoInits, Stmt.loopBodyNoInits]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.loopBodyNoInits, Stmt.loopBodyNoInits]
   termination_by sizeOf s
 
 /-- The hoist of any block has no inits in its loop bodies. -/
@@ -678,8 +667,6 @@ theorem Stmt.liftP_initVars_perm {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P)
   | .loop g m inv body md =>
       simp [Stmt.liftInitsInLoopBody, Cmds.definedVars, Block.initVars]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Cmds.definedVars, Block.initVars, Stmt.initVars]
-  | .typeDecl t md =>
-      simp [Stmt.liftInitsInLoopBody, Cmds.definedVars, Block.initVars, Stmt.initVars]
   termination_by sizeOf s
 
 /-- Lifting a block permutes its init names: the harvested prelude names followed by
@@ -722,7 +709,6 @@ theorem Stmt.hoistP_initVars_perm {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P
       exact (Block.liftP_initVars_perm (Block.hoistLoopPrefixInits body)).trans
         (Block.hoistP_initVars_perm body)
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.initVars, Stmt.initVars]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.initVars, Stmt.initVars]
   termination_by sizeOf s
 
 /-- Hoisting a block permutes its init names. -/
@@ -749,7 +735,6 @@ theorem Stmt.liftP_labels {P : PureExpr} (s : Stmt P (Cmd P)) :
         Block.liftP_labels ess]
   | .loop g m inv body md => simp [Stmt.liftInitsInLoopBody, Block.labels]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.labels]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.labels]
   termination_by sizeOf s
 
 /-- Lifting a block keeps its `exit` targets. -/
@@ -781,7 +766,6 @@ theorem Stmt.hoistP_labels {P : PureExpr} (s : Stmt P (Cmd P)) :
         show Block.labels (List.map (Stmt.cmd (P := P)) _) = [] from Block.labels_map_cmd id _,
         List.nil_append]
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.labels]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.labels]
   termination_by sizeOf s
 
 /-- Hoisting a block keeps its `exit` targets. -/
@@ -808,7 +792,6 @@ theorem Stmt.liftP_measures {P : PureExpr} (s : Stmt P (Cmd P)) :
         Block.liftP_measures ess]
   | .loop g m inv body md => simp [Stmt.liftInitsInLoopBody, Block.measures]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.measures]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.measures]
   termination_by sizeOf s
 
 /-- Lifting a block keeps its loop measures. -/
@@ -840,7 +823,6 @@ theorem Stmt.hoistP_measures {P : PureExpr} (s : Stmt P (Cmd P)) :
         List.nil_append, Block.measures, Stmt.measures, List.append_nil]
       rw [Block.liftP_measures, Block.hoistP_measures body]
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.measures]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.measures]
   termination_by sizeOf s
 
 /-- Hoisting a block keeps its loop measures. -/
@@ -906,8 +888,6 @@ theorem Stmt.liftP_initTypes_perm {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd P
   | .loop g m inv body md =>
       simp [Stmt.liftInitsInLoopBody, Cmds.initTypes, Block.initTypes, Stmt.initTypes]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Cmds.initTypes, Block.initTypes, Stmt.initTypes]
-  | .typeDecl t md =>
-      simp [Stmt.liftInitsInLoopBody, Cmds.initTypes, Block.initTypes, Stmt.initTypes]
   termination_by sizeOf s
 
 /-- Lifting a block permutes its declared init types: the harvested prelude's types
@@ -946,7 +926,6 @@ theorem Stmt.hoistP_initTypes_perm {P : PureExpr} [HasFvars P] (s : Stmt P (Cmd 
       exact (Block.liftP_initTypes_perm (Block.hoistLoopPrefixInits body)).trans
         (Block.hoistP_initTypes_perm body)
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.initTypes, Stmt.initTypes]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.initTypes, Stmt.initTypes]
   termination_by sizeOf s
 
 /-- Hoisting a block permutes its declared init types. -/
@@ -994,8 +973,6 @@ theorem Stmt.typedInitVars_snd_sub_initTypes {P : PureExpr} (s : Stmt P (Cmd P))
       intro p hp; simp only [Stmt.typedInitVars] at hp; exact absurd hp List.not_mem_nil
   | .exit lbl md =>
       intro p hp; simp only [Stmt.typedInitVars] at hp; exact absurd hp List.not_mem_nil
-  | .typeDecl t md =>
-      intro p hp; simp only [Stmt.typedInitVars] at hp; exact absurd hp List.not_mem_nil
   termination_by sizeOf s
 
 /-- Every type recorded in a block's `typedInitVars` is one of its declared init
@@ -1041,7 +1018,6 @@ theorem Stmt.liftP_res_noNondetGuards {P : PureExpr} (s : Stmt P (Cmd P)) :
           Block.liftP_res_noNondetGuards tss, Block.liftP_res_noNondetGuards ess]
   | .loop g m inv body md => simp [Stmt.liftInitsInLoopBody, Block.noNondetGuards]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.noNondetGuards, Stmt.noNondetGuards]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.noNondetGuards, Stmt.noNondetGuards]
   termination_by sizeOf s
 
 /-- Block-level counterpart: the residual block has a nondeterministic guard
@@ -1088,7 +1064,6 @@ theorem Stmt.hoistP_noNondetGuards {P : PureExpr} (s : Stmt P (Cmd P)) (h : Stmt
         simp only [Block.noNondetGuards, Stmt.noNondetGuards, Bool.true_and, Bool.and_true]
         rw [Block.liftP_res_noNondetGuards (Block.hoistLoopPrefixInits body)]; exact h_hb
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.noNondetGuards, Stmt.noNondetGuards]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.noNondetGuards, Stmt.noNondetGuards]
   termination_by sizeOf s
 
 /-- Block-level counterpart, and the form the pipeline uses: hoisting preserves
@@ -1124,8 +1099,6 @@ theorem Stmt.liftP_res_loopHasNoInvariants {P : PureExpr} (s : Stmt P (Cmd P)) :
         Block.liftP_res_loopHasNoInvariants tss, Block.liftP_res_loopHasNoInvariants ess]
   | .loop g m inv body md => simp [Stmt.liftInitsInLoopBody, Block.loopHasNoInvariants]
   | .exit lbl md =>
-      simp [Stmt.liftInitsInLoopBody, Block.loopHasNoInvariants, Stmt.loopHasNoInvariants]
-  | .typeDecl t md =>
       simp [Stmt.liftInitsInLoopBody, Block.loopHasNoInvariants, Stmt.loopHasNoInvariants]
   termination_by sizeOf s
 
@@ -1172,8 +1145,6 @@ theorem Stmt.hoistP_loopHasNoInvariants {P : PureExpr} (s : Stmt P (Cmd P))
       exact ⟨h.1, h_res⟩
   | .exit lbl md =>
       simp [Stmt.hoistLoopPrefixInits, Block.loopHasNoInvariants, Stmt.loopHasNoInvariants]
-  | .typeDecl t md =>
-      simp [Stmt.hoistLoopPrefixInits, Block.loopHasNoInvariants, Stmt.loopHasNoInvariants]
   termination_by sizeOf s
 
 /-- Hoisting preserves `loopHasNoInvariants` for a block. -/
@@ -1205,7 +1176,6 @@ theorem Stmt.liftP_res_noMeasureLoops {P : PureExpr} (s : Stmt P (Cmd P)) :
         Block.liftP_res_noMeasureLoops tss, Block.liftP_res_noMeasureLoops ess]
   | .loop g m inv body md => simp [Stmt.liftInitsInLoopBody, Block.noMeasureLoops]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.noMeasureLoops, Stmt.noMeasureLoops]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.noMeasureLoops, Stmt.noMeasureLoops]
   termination_by sizeOf s
 
 /-- A block's lift residual has no loop measures exactly when the block has none. -/
@@ -1250,7 +1220,6 @@ theorem Stmt.hoistP_noMeasureLoops {P : PureExpr} (s : Stmt P (Cmd P))
         rw [Block.liftP_res_noMeasureLoops (Block.hoistLoopPrefixInits body)]; exact h_hb
       exact ⟨h.1, h_res⟩
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.noMeasureLoops, Stmt.noMeasureLoops]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.noMeasureLoops, Stmt.noMeasureLoops]
   termination_by sizeOf s
 
 /-- Hoisting preserves `noMeasureLoops` for a block. -/
@@ -1290,7 +1259,6 @@ theorem Stmt.liftP_res_getBlockLabels {P : PureExpr} (s : Stmt P (Cmd P)) :
         Block.liftP_res_getBlockLabels tss, Block.liftP_res_getBlockLabels ess]
   | .loop g m inv body md => rw [Stmt.liftInitsInLoopBody]
   | .exit lbl md => simp [Stmt.liftInitsInLoopBody, Block.getBlockLabels]
-  | .typeDecl t md => simp [Stmt.liftInitsInLoopBody, Block.getBlockLabels]
   termination_by sizeOf s
 
 /-- Lifting keeps a block's block labels. -/
@@ -1324,7 +1292,6 @@ theorem Stmt.hoistP_getBlockLabels {P : PureExpr} (s : Stmt P (Cmd P)) :
         Block.liftP_res_getBlockLabels (Block.hoistLoopPrefixInits body),
         Block.hoistP_getBlockLabels body]
   | .exit lbl md => rw [Stmt.hoistLoopPrefixInits]
-  | .typeDecl t md => rw [Stmt.hoistLoopPrefixInits]
   termination_by sizeOf s
 
 /-- Hoisting keeps a block's block labels. -/
@@ -1415,7 +1382,6 @@ private theorem Stmt.defUseWellFormed_of_definedRel {P : PureExpr}
       exact Block.defUseWellFormed_of_definedRel body source target declared
         (by simpa [Stmt.initVars] using hrel) hdu.2
   | .exit lbl md => exact hdu
-  | .typeDecl t md => exact hdu
   termination_by sizeOf s
 
 /-- Block form of `Stmt.defUseWellFormed_of_definedRel`: def-use well-formedness is
@@ -1495,8 +1461,6 @@ private theorem Stmt.lift_res_definedVars_true_nil {P : PureExpr} [HasFvars P]
       simp [Stmt.liftInitsInLoopBody, Block.definedVars, Stmt.definedVars]
   | .exit lbl md =>
       simp [Stmt.liftInitsInLoopBody, Block.definedVars, Stmt.definedVars]
-  | .typeDecl t md =>
-      simp [Stmt.liftInitsInLoopBody, Block.definedVars, Stmt.definedVars]
 
 /-- Every unscoped variable a statement defines is defined by the commands the lift
 harvests from it. -/
@@ -1509,7 +1473,7 @@ private theorem Stmt.definedVars_true_mem_lift_harvested {P : PureExpr}
       cases c <;>
         simp_all [Stmt.definedVars, Stmt.liftInitsInLoopBody,
           Cmd.definedVars, HasVarsImp.definedVars, Cmds.definedVars]
-  | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+  | .block .. | .ite .. | .loop .. | .exit .. =>
       simp [Stmt.definedVars] at hx
 
 /-- Definedness relation for a lift residual: `target` defines at least what `source`
@@ -1698,8 +1662,6 @@ private theorem Stmt.lift_res_defUseWellFormed {P : PureExpr}
           ⟨hrel.1, by simpa [Stmt.liftInitsInLoopBody, LiftDefinedRel] using hrel.2.1⟩ hdu
   | .exit lbl md =>
       simp [Stmt.liftInitsInLoopBody, Block.defUseWellFormed, Stmt.defUseWellFormed]
-  | .typeDecl t md =>
-      simp [Stmt.liftInitsInLoopBody, Block.defUseWellFormed, Stmt.defUseWellFormed]
   termination_by sizeOf s
 
 /-- The lift residual of a def-use well-formed block with unique inits is def-use
@@ -1837,7 +1799,7 @@ private theorem Stmt.definedVars_true_mem_hoist {P : PureExpr}
   match s with
   | .cmd c =>
       simpa [Stmt.hoistLoopPrefixInits, Block.definedVars] using hx
-  | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+  | .block .. | .ite .. | .loop .. | .exit .. =>
       simp [Stmt.definedVars] at hx
 
 mutual
@@ -1915,8 +1877,6 @@ private theorem Stmt.hoistLoopPrefixInits_defUseWellFormed_rel {P : PureExpr}
       rw [Block.defUseWellFormed_append, Bool.and_eq_true]
       exact ⟨hLift.1, by simpa [afterPrelude, Block.defUseWellFormed] using hloop⟩
   | .exit lbl md => simp [Stmt.hoistLoopPrefixInits, Block.defUseWellFormed,
-      Stmt.defUseWellFormed]
-  | .typeDecl t md => simp [Stmt.hoistLoopPrefixInits, Block.defUseWellFormed,
       Stmt.defUseWellFormed]
   termination_by sizeOf s
 
@@ -2092,7 +2052,7 @@ private theorem typedDefinedVars_mem_initVars (s : Stmt P (Cmd P)) :
     subst hp
     simp [Stmt.initVars, Stmt.definedVars, HasVarsImp.definedVars, Cmd.definedVars]
   | .cmd (.set ..) | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) | .block ..
-  | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+  | .ite .. | .loop .. | .exit .. =>
     simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, Cmd.typedDefinedVars] at hp
 
 mutual
@@ -2134,7 +2094,7 @@ private theorem Stmt.lift_fvarTypes (s : Stmt P (Cmd P)) (Γa Γ : VarTyping P)
   | .loop g m inv body md =>
     simp only [Stmt.liftInitsInLoopBody, List.singleton_append, Block.fvarTypesWellAnnotated]
     exact ⟨hle, fun ys hys => ⟨Stmt.fvarTypesWellAnnotated_mono _ _ _ hle h, hys⟩⟩
-  | .exit l md | .typeDecl t md =>
+  | .exit l md =>
     simp only [Stmt.liftInitsInLoopBody, List.singleton_append, Block.fvarTypesWellAnnotated]
     exact ⟨hle, fun ys hys => ⟨trivial, hys⟩⟩
   termination_by sizeOf s
@@ -2241,7 +2201,7 @@ private theorem Stmt.hoist_fvarTypes (s : Stmt P (Cmd P)) (Γs Γt : VarTyping P
         Stmt.fvarTypesWellAnnotated]
       exact ⟨⟨VarTyping.annotates_mono hle₁ hg, VarTyping.annotates_mono hle₁ hm,
         VarTyping.annotates_mono hle₁ hi, hb₂⟩, hys _ hle₁⟩
-  | .exit l md | .typeDecl t md =>
+  | .exit l md =>
     simp only [Stmt.hoistLoopPrefixInits, List.singleton_append, Block.fvarTypesWellAnnotated]
     exact ⟨trivial, hys Γt hle⟩
   termination_by sizeOf s

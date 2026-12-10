@@ -466,9 +466,6 @@ private theorem stmtsToBlocks_genStep
   | .cmd c :: rest =>
     unfold stmtsToBlocks at h_gen
     exact stmtsToBlocks_genStep k rest exitConts (c :: accum) gen gen' entry blocks h_gen
-  | .typeDecl _ _ :: rest =>
-    unfold stmtsToBlocks at h_gen
-    exact stmtsToBlocks_genStep k rest exitConts accum gen gen' entry blocks h_gen
   | .exit l? md :: _ =>
     unfold stmtsToBlocks at h_gen
     cases h_lkp : exitConts.lookup (some l?) with
@@ -720,34 +717,6 @@ private theorem stmtsToBlocks_invariant_cmd_arm
   unfold stmtsToBlocks at h_gen
   rw [Block.getBlockLabels_cmd_cons]
   exact ih k rest exitConts (c :: accum) gen gen' entry blocks (by simp_wf; omega) h_gen hwf
-    (Block.userLabelsDisjoint_tail _ _ _ h_disj)
-
-/-- The `.typeDecl _ _ :: rest` arm of `stmtsToBlocks_invariant`: skip the
-declaration and recurse on `rest`. -/
-private theorem stmtsToBlocks_invariant_typeDecl_arm
-    {P : PureExpr} [HasBool P] [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] [HasBoolOps P]
-    (td1 : TypeConstructor) (td2 : MetaData P) (rest : List (Stmt P (Cmd P)))
-    (k : String)
-    (exitConts : List (Option String × String))
-    (accum : List (Cmd P))
-    (gen gen' : StringGenState)
-    (entry : String) (blocks : DetBlocks String (Cmd P) P)
-    (h_gen : stmtsToBlocks k (.typeDecl td1 td2 :: rest) exitConts accum gen = ((entry, blocks), gen'))
-    (hwf : StringGenState.WF gen)
-    (h_disj : Block.userLabelsDisjoint (.typeDecl td1 td2 :: rest) gen')
-    (ih : ∀ (k : String) (ss_sub : List (Stmt P (Cmd P)))
-            (exitConts : List (Option String × String)) (accum : List (Cmd P))
-            (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P),
-          sizeOf ss_sub < sizeOf (.typeDecl td1 td2 :: rest : List (Stmt P (Cmd P))) →
-          stmtsToBlocks k ss_sub exitConts accum gen = ((entry, blocks), gen') →
-          StringGenState.WF gen →
-          Block.userLabelsDisjoint ss_sub gen' →
-          @StmtsToBlocksInv P gen gen' (Block.getBlockLabels ss_sub) blocks) :
-    @StmtsToBlocksInv P gen gen' (Block.getBlockLabels (.typeDecl td1 td2 :: rest)) blocks := by
-  -- Skip typeDecl, recurse on rest
-  unfold stmtsToBlocks at h_gen
-  rw [Block.getBlockLabels_typeDecl_cons]
-  exact ih k rest exitConts accum gen gen' entry blocks (by simp_wf; omega) h_gen hwf
     (Block.userLabelsDisjoint_tail _ _ _ h_disj)
 
 /-- The `.exit l? md :: rest` arm of `stmtsToBlocks_invariant`: the transfer
@@ -2358,10 +2327,6 @@ private theorem stmtsToBlocks_invariant
   | .cmd c :: rest =>
     exact stmtsToBlocks_invariant_cmd_arm c rest k exitConts accum gen gen' entry blocks h_gen hwf
       h_disj (fun k ss_sub exitConts accum gen gen' entry blocks hlt h_gen hwf h_disj =>
-        stmtsToBlocks_invariant k ss_sub exitConts accum gen gen' entry blocks h_gen hwf h_disj)
-  | .typeDecl td1 td2 :: rest =>
-    exact stmtsToBlocks_invariant_typeDecl_arm td1 td2 rest k exitConts accum gen gen' entry blocks
-      h_gen hwf h_disj (fun k ss_sub exitConts accum gen gen' entry blocks hlt h_gen hwf h_disj =>
         stmtsToBlocks_invariant k ss_sub exitConts accum gen gen' entry blocks h_gen hwf h_disj)
   | .exit l? md :: rest =>
     exact stmtsToBlocks_invariant_exit_arm l? md rest k exitConts accum gen gen' entry blocks
@@ -4342,249 +4307,6 @@ namespace StructuredToUnstructuredCorrect
 open Imperative Specification
 namespace S2UTrace
 
-private theorem stmtsPrefixAppend {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (left right : List (Stmt P (Cmd P))) (initial : Env P)
-    {final : Config P (Cmd P)} {trace : Trace P}
-    (hrun : StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts left initial) trace final) :
-    ∃ target, StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts (left ++ right) initial) trace target := by
-  induction left generalizing initial trace final with
-  | nil =>
-      obtain ⟨htrace, _⟩ := stmts_nil_runE (Imperative.EvalCmdE P) hrun
-      subst trace
-      exact ⟨_, .refl _⟩
-  | cons statement rest ih =>
-      rcases stmts_cons_headE (Imperative.EvalCmdE P) hrun with
-        ⟨hfinal, htrace⟩ | hseq
-      · subst final
-        subst trace
-        exact ⟨_, .refl _⟩
-      · rcases seq_run_decomposeE (Imperative.EvalCmdE P) hseq with
-          ⟨inner, hfinal, hhead⟩ |
-          ⟨middle, headTrace, tailTrace, htrace, hhead, htail⟩ |
-          ⟨label, exitEnv, hfinal, hhead⟩
-        · subst final
-          exact ⟨.seq inner (rest ++ right),
-            .step _ [] _ trace _ .step_stmts_cons
-              (seq_inner_starE (Imperative.EvalCmdE P) hhead)⟩
-        · obtain ⟨target, htarget⟩ := ih middle htail
-          subst trace
-          exact ⟨target, ReflTransTrace.trans _
-            (stmts_cons_stepE (Imperative.EvalCmdE P)
-              statement (rest ++ right) initial middle hhead) htarget⟩
-        · subst final
-          have hfirst : StepStmtStarE P (Imperative.EvalCmdE P)
-              (.stmts (statement :: (rest ++ right)) initial) trace
-              (.seq (.exiting label exitEnv) (rest ++ right)) :=
-            .step _ [] _ trace _ .step_stmts_cons
-              (seq_inner_starE (Imperative.EvalCmdE P) hhead)
-          exact ⟨.exiting label exitEnv, by
-            simpa using ReflTransTrace.trans _ hfirst
-              (.step _ [] _ [] _ .step_seq_exit (.refl _))⟩
-
-private theorem stmtsPrefixTerminalAppend {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (left right : List (Stmt P (Cmd P))) (initial final : Env P)
-    {trace : Trace P}
-    (hrun : StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts left initial) trace (.terminal final)) :
-    StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts (left ++ right) initial) trace (.stmts right final) := by
-  induction left generalizing initial trace with
-  | nil =>
-      obtain ⟨htrace, hfinal⟩ := stmts_nil_runE (Imperative.EvalCmdE P) hrun
-      subst trace
-      rcases hfinal with hbad | hfinal
-      · simp at hbad
-      · injection hfinal with henv
-        subst final
-        exact .refl _
-  | cons statement rest ih =>
-      rcases stmts_cons_headE (Imperative.EvalCmdE P) hrun with hbad | hseq
-      · simp at hbad
-      · obtain ⟨middle, headTrace, tailTrace, htrace, hhead, htail⟩ :=
-          seq_reaches_terminalE (Imperative.EvalCmdE P) hseq
-        subst trace
-        exact ReflTransTrace.trans _
-          (stmts_cons_stepE (Imperative.EvalCmdE P)
-            statement (rest ++ right) initial middle hhead)
-          (ih middle htail)
-
-private theorem typeDeclStmtRun {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (constructor : TypeConstructor) (metadata : MetaData P) (initial : Env P)
-    {final : Config P (Cmd P)} {trace : Trace P}
-    (hrun : StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmt (.typeDecl constructor metadata) initial) trace final) :
-    trace = [] ∧
-      (final = .stmt (.typeDecl constructor metadata) initial ∨ final = .terminal initial) := by
-  cases hrun with
-  | refl => exact ⟨rfl, .inl rfl⟩
-  | step _ _ _ restTrace _ hfirst hrest =>
-      cases hfirst with
-      | step_typeDecl =>
-          obtain ⟨hfinal, htrace⟩ := stepStmtStarE_from_terminal hrest
-          subst htrace
-          exact ⟨by simp, .inr hfinal⟩
-
-private theorem typeDeclLeadingPrefix {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (initial : Env P)
-    {final : Config P (Cmd P)} {trace : Trace P}
-    (hrun : StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts (.typeDecl constructor metadata :: rest) initial) trace final) :
-    ∃ target, StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts rest initial) trace target := by
-  rcases stmts_cons_headE (Imperative.EvalCmdE P) hrun with
-    ⟨hfinal, htrace⟩ | hseq
-  · subst final
-    subst trace
-    exact ⟨_, .refl _⟩
-  · rcases seq_run_decomposeE (Imperative.EvalCmdE P) hseq with
-      ⟨inner, hfinal, hhead⟩ |
-      ⟨middle, headTrace, tailTrace, htrace, hhead, htail⟩ |
-      ⟨label, exitEnv, hfinal, hhead⟩
-    · obtain ⟨htrace, _⟩ := typeDeclStmtRun constructor metadata initial hhead
-      subst trace
-      exact ⟨_, .refl _⟩
-    · obtain ⟨hheadTrace, hshape⟩ := typeDeclStmtRun constructor metadata initial hhead
-      rcases hshape with hbad | hmiddle
-      · simp at hbad
-      · injection hmiddle with henv
-        subst middle
-        subst headTrace
-        simp only [List.nil_append] at htrace
-        subst trace
-        exact ⟨_, htail⟩
-    · obtain ⟨_, hshape⟩ := typeDeclStmtRun constructor metadata initial hhead
-      rcases hshape with hbad | hbad <;> simp at hbad
-
-private theorem typeDeclLeadingTerminal {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (initial final : Env P)
-    {trace : Trace P}
-    (hrun : StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts (.typeDecl constructor metadata :: rest) initial)
-      trace (.terminal final)) :
-    StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts rest initial) trace (.terminal final) := by
-  obtain ⟨middle, headTrace, tailTrace, htrace, hhead, htail⟩ :=
-    stmtsAppendTerminalCases [.typeDecl constructor metadata] rest initial final
-      (by simpa using hrun)
-  obtain ⟨hheadTrace, hshape⟩ := typeDeclStmtRun constructor metadata initial
-    (show StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmt (.typeDecl constructor metadata) initial) headTrace (.terminal middle) from by
-        rcases stmts_cons_headE (Imperative.EvalCmdE P) hhead with hbad | hseq
-        · simp at hbad
-        · obtain ⟨middle', firstTrace, nilTrace, htr, hstmt, hnil⟩ :=
-            seq_reaches_terminalE (Imperative.EvalCmdE P) hseq
-          obtain ⟨hnilTrace, hnilShape⟩ := stmts_nil_runE (Imperative.EvalCmdE P) hnil
-          subst nilTrace
-          rcases hnilShape with hbad | hfinal
-          · simp at hbad
-          · injection hfinal with henv
-            subst middle'
-            simpa [htr] using hstmt)
-  rcases hshape with hbad | hmiddle
-  · simp at hbad
-  · injection hmiddle with henv
-    subst middle
-    subst headTrace
-    simpa [htrace] using htail
-
-private theorem typeDeclLeadingExiting {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (initial final : Env P)
-    (label : String) {trace : Trace P}
-    (hrun : StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts (.typeDecl constructor metadata :: rest) initial)
-      trace (.exiting label final)) :
-    StepStmtStarE P (Imperative.EvalCmdE P)
-      (.stmts rest initial) trace (.exiting label final) := by
-  rcases stmtsAppendExitingCases [.typeDecl constructor metadata] rest initial final label
-      (by simpa using hrun) with hhead | htail
-  · rcases stmts_cons_headE (Imperative.EvalCmdE P) hhead with hbad | hseq
-    · simp at hbad
-    · rcases seq_reaches_exitingE (Imperative.EvalCmdE P) hseq with hstmt | hbad
-      · obtain ⟨_, hshape⟩ := typeDeclStmtRun constructor metadata initial hstmt
-        rcases hshape with hbad | hbad <;> simp at hbad
-      · obtain ⟨middle, headTrace, nilTrace, htr, hstmt, hnil⟩ := hbad
-        obtain ⟨_, hnilShape⟩ := stmts_nil_runE (Imperative.EvalCmdE P) hnil
-        rcases hnilShape with hbad | hbad <;> simp at hbad
-  · obtain ⟨middle, leftTrace, rightTrace, htrace, hleft, hright⟩ := htail
-    have hempty : StepStmtStarE P (Imperative.EvalCmdE P)
-        (.stmts [] initial) leftTrace (.terminal middle) :=
-      typeDeclLeadingTerminal constructor metadata [] initial middle (by simpa using hleft)
-    obtain ⟨hleftTrace, hshape⟩ := stmts_nil_runE (Imperative.EvalCmdE P) hempty
-    rcases hshape with hbad | hmiddle
-    · simp at hbad
-    · injection hmiddle with henv
-      subst middle
-      subst leftTrace
-      simpa [htrace] using hright
-
-private theorem TraceSim.eraseTypeDecl {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P]
-    {Rel : Env P → Env P → Prop}
-    {terminalTarget : Env P → CFGConfig String (Cmd P) P}
-    {exitingTarget : String → Env P → CFGConfig String (Cmd P) P}
-    (commands : List (Cmd P)) (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (source : Env P)
-    {target : CFGConfig String (Cmd P) P}
-    (h : TraceSim Rel terminalTarget exitingTarget
-      (.stmts (commands.map (@Stmt.cmd P (Cmd P)) ++ rest) source) target) :
-    TraceSim Rel terminalTarget exitingTarget
-      (.stmts (commands.map (@Stmt.cmd P (Cmd P)) ++
-        (.typeDecl constructor metadata :: rest)) source) target := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro sourceFinal sourceTrace hrun
-    rcases stmtsAppendPrefixCases (commands.map (@Stmt.cmd P (Cmd P)))
-        (.typeDecl constructor metadata :: rest) source hrun with
-      ⟨commandFinal, hcommands⟩ |
-      ⟨middle, commandTrace, tailTrace, htrace, hcommands, htail⟩
-    · obtain ⟨targetFinal, htarget⟩ := stmtsPrefixAppend
-        (commands.map (@Stmt.cmd P (Cmd P))) rest source hcommands
-      exact h.simulate htarget
-    · obtain ⟨tailFinal, htail'⟩ :=
-        typeDeclLeadingPrefix constructor metadata rest middle htail
-      have hboundary := stmtsPrefixTerminalAppend
-        (commands.map (@Stmt.cmd P (Cmd P))) rest source middle hcommands
-      subst sourceTrace
-      exact h.simulate (ReflTransTrace.trans _ hboundary htail')
-  · intro sourceEnv sourceTrace hrun
-    obtain ⟨middle, commandTrace, tailTrace, htrace, hcommands, htail⟩ :=
-      stmtsAppendTerminalCases (commands.map (@Stmt.cmd P (Cmd P)))
-        (.typeDecl constructor metadata :: rest) source sourceEnv hrun
-    have htail' := typeDeclLeadingTerminal constructor metadata rest middle sourceEnv htail
-    have hboundary := stmtsPrefixTerminalAppend
-      (commands.map (@Stmt.cmd P (Cmd P))) rest source middle hcommands
-    subst sourceTrace
-    exact h.terminal (ReflTransTrace.trans _ hboundary htail')
-  · intro label sourceEnv sourceTrace hrun
-    rcases stmtsAppendExitingCases (commands.map (@Stmt.cmd P (Cmd P)))
-        (.typeDecl constructor metadata :: rest) source sourceEnv label hrun with
-      hcommands |
-      ⟨middle, commandTrace, tailTrace, htrace, hcommands, htail⟩
-    · exact (CommandSourceInv.notExiting hcommands).elim
-    · have htail' := typeDeclLeadingExiting constructor metadata rest middle sourceEnv
-        label htail
-      have hboundary := stmtsPrefixTerminalAppend
-        (commands.map (@Stmt.cmd P (Cmd P))) rest source middle hcommands
-      subst sourceTrace
-      exact h.exiting (ReflTransTrace.trans _ hboundary htail')
-
-end S2UTrace
-end StructuredToUnstructuredCorrect
-
-namespace StructuredToUnstructuredCorrect
-open Imperative Specification
-namespace S2UTrace
-
 private theorem exitStmtNotTerminal {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P]
     {label : String} {metadata : MetaData P} {initial final : Env P} {trace : Trace P}
@@ -4745,29 +4467,6 @@ private theorem stmtsTraceCmd {P : PureExpr}
         Block.initVars, List.append_assoc] using hrel)
     cfg hblocks hcfgNodup
   simpa [sourceCode, List.reverse_cons, List.append_assoc] using hsim
-
-private theorem stmtsTraceTypeDecl {P : PureExpr}
-    [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] [HasInt P] [HasIntOps P]
-    [DecidableEq P.Ident] [HasOps P] [LawfulHasFvar P] [LawfulHasIdent P] [LawfulHasVal P]
-    (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (continuation : String)
-    (sim : StmtsTraceSpec (P := P) continuation rest) :
-    StmtsTraceSpec (P := P) continuation (.typeDecl constructor metadata :: rest) := by
-  intro exitConts accum gen gen' entry blocks hgen hsimple hunique hlbni hlhni hnml
-    hcovered keep hnodup source target hrel cfg hblocks hcfgNodup
-  unfold stmtsToBlocks at hgen
-  have hsim := sim exitConts accum gen gen' entry blocks hgen
-    (Block.noNondetGuards_cons_iff.mp hsimple).2
-    (Block.uniqueInits.tail hunique)
-    (Block.loopBodyNoInits_cons_iff.mp hlbni).2
-    (Block.loopHasNoInvariants_cons_iff.mp hlhni).2
-    (Block.noMeasureLoops_cons_iff.mp hnml).2
-    hcovered.2
-    keep (by simpa [pendingInits, Block.initVars] using hnodup)
-    source target (by simpa [pendingInits, Block.initVars] using hrel)
-    cfg hblocks hcfgNodup
-  simpa [sourceCode] using
-    (TraceSim.eraseTypeDecl accum.reverse constructor metadata rest source hsim)
 
 private theorem stmtsTraceExit {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] [HasInt P] [HasIntOps P]
@@ -5678,9 +5377,6 @@ private theorem stmtsToBlocksTraceSim {P : PureExpr}
   | .cmd command :: rest =>
       exact stmtsTraceCmd command rest continuation
         (stmtsToBlocksTraceSim continuation rest)
-  | .typeDecl constructor metadata :: rest =>
-      exact stmtsTraceTypeDecl constructor metadata rest continuation
-        (stmtsToBlocksTraceSim continuation rest)
   | .exit label metadata :: rest =>
       exact stmtsTraceExit label metadata rest continuation
   | .block blockLabel body metadata :: rest =>
@@ -5806,7 +5502,6 @@ mutual
   | .loop g measure invariants body md =>
       .loop g measure invariants (Block.cfgLive body) md
   | .exit l md => .exit l md
-  | .typeDecl tc md => .typeDecl tc md
 
 @[expose] def Block.cfgLive {P : PureExpr} {C : Type} : List (Stmt P C) → List (Stmt P C)
   | [] => []
@@ -5831,12 +5526,6 @@ theorem Block.cfgLive_defUseWellFormed {P : PureExpr} {C : Type}
           exact ⟨h.1, Block.cfgLive_defUseWellFormed
             (fun n => defined n || decide (n ∈ HasVarsImp.definedVars (P := P) c true))
             declared rest h.2⟩
-      | .typeDecl tc md =>
-          simp only [Block.cfgLive, Stmt.cfgLive, Block.defUseWellFormed, Stmt.definedVars,
-            Bool.and_eq_true] at h ⊢
-          have hrest : Block.defUseWellFormed defined declared rest = true := by
-            simpa using h.2
-          exact ⟨h.1, (by simpa using Block.cfgLive_defUseWellFormed defined declared rest hrest)⟩
       | .block l body md =>
           simp only [Block.cfgLive, Stmt.cfgLive, Block.defUseWellFormed, Stmt.definedVars,
             Stmt.defUseWellFormed, Bool.and_eq_true] at h ⊢
@@ -5875,10 +5564,6 @@ theorem Block.mem_initVars_of_cfgLive {P : PureExpr} {C : Type} [HasVarsImp P C]
           simp only [Block.cfgLive, Stmt.cfgLive, Block.initVars, Block.definedVars,
             Stmt.definedVars, List.mem_append] at h ⊢
           exact h.elim Or.inl (fun hr => Or.inr (Block.mem_initVars_of_cfgLive rest n hr))
-      | .typeDecl tc md =>
-          simp only [Block.cfgLive, Stmt.cfgLive, Block.initVars, Block.definedVars,
-            Stmt.definedVars, List.mem_append, List.not_mem_nil, false_or] at h ⊢
-          exact Block.mem_initVars_of_cfgLive rest n h
       | .block l body md =>
           simp only [Block.cfgLive, Stmt.cfgLive, Block.initVars, Block.definedVars,
             Stmt.definedVars, Bool.false_eq_true, ite_false, List.mem_append] at h ⊢
@@ -5913,10 +5598,6 @@ theorem Block.mem_initTypes_of_cfgLive {P : PureExpr} {C : Type} [HasInitTypesIm
           simp only [Block.cfgLive, Stmt.cfgLive, Block.initTypes, Stmt.initTypes,
             List.mem_append] at h ⊢
           exact h.elim Or.inl (fun hr => Or.inr (Block.mem_initTypes_of_cfgLive rest ty hr))
-      | .typeDecl tc md =>
-          simp only [Block.cfgLive, Stmt.cfgLive, Block.initTypes, Stmt.initTypes,
-            List.mem_append, List.not_mem_nil, false_or] at h ⊢
-          exact Block.mem_initTypes_of_cfgLive rest ty h
       | .block l body md =>
           simp only [Block.cfgLive, Stmt.cfgLive, Block.initTypes, Stmt.initTypes,
             List.mem_append] at h ⊢
@@ -6238,24 +5919,6 @@ private theorem stmtsToBlocks_analyses {P : PureExpr}
         · intro ty; simpa [Block.cfgLive, Block.initTypes, Stmt.initTypes] using hf.2.2.2 ty
         · intro b hb
           grind [AnalysesMemEq.md, flushCmds_md]
-  | (.typeDecl tc md) :: rest =>
-      simp only [stmtsToBlocks] at h
-      simp only [Block.noNondetGuards, Stmt.noNondetGuards, Bool.true_and] at hng
-      simp only [Block.loopHasNoInvariants, Stmt.loopHasNoInvariants, Bool.true_and] at hni
-      simp only [Block.noMeasureLoops, Stmt.noMeasureLoops, Bool.true_and] at hnm
-      have ih := stmtsToBlocks_analyses k rest exitConts accum
-        gen gen' entry blocks hng hni hnm h
-      refine ⟨?_, ?_, ?_, ?_, ?_⟩
-      · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.initVars,
-          Block.definedVars, Stmt.definedVars] using ih.definedVars n
-      · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.modifiedVars,
-          Stmt.modifiedVars] using ih.modifiedVars n
-      · intro n; simpa [Block.cfgLive, Stmt.cfgLive, Block.getVars,
-          Stmt.getVars] using ih.readVars n
-      · intro ty; simpa [Block.cfgLive, Stmt.cfgLive, Block.initTypes,
-          Stmt.initTypes] using ih.initTypes ty
-      · intro b hb
-        grind [AnalysesMemEq.md, flushCmds_md]
   | (.block l body _) :: rest =>
       simp only [stmtsToBlocks, bind, StateT.bind, pure, Id] at h
       generalize hr : stmtsToBlocks k rest exitConts [] gen = rr at h

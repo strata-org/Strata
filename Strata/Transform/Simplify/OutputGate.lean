@@ -83,7 +83,6 @@ private theorem simpStmt_definedVars (ctx : Ctx) (s : Statement) :
       List.append_nil]
     exact simpStmts_definedVars _ body
   | .exit l md => rw [simpStmt_exit]; rfl
-  | .typeDecl tc md => rw [simpStmt_typeDecl]; rfl
   termination_by sizeOf s
 /-- Simplifying a list keeps what it declares. -/
 private theorem simpStmts_definedVars (ctx : Ctx) (ss : List Statement) :
@@ -125,7 +124,6 @@ private theorem simpStmt_initTypes (ctx : Ctx) (s : Statement) :
     simp only [Block.initTypes, Stmt.initTypes, List.append_nil]
     exact simpStmts_initTypes _ body
   | .exit l md => rw [simpStmt_exit]; rfl
-  | .typeDecl tc md => rw [simpStmt_typeDecl]; rfl
   termination_by sizeOf s
 /-- Simplifying a list keeps its init-types. -/
 private theorem simpStmts_initTypes (ctx : Ctx) (ss : List Statement) :
@@ -167,8 +165,6 @@ private theorem simpStmt_noLoops (ctx : Ctx) (s : Statement) (h : Stmt.noLoops s
   | .loop g m invs body md => rw [Stmt.noLoops_loop] at h; cases h
   | .exit l md =>
     rw [simpStmt_exit]; simp [Block.noLoops_cons, Block.noLoops_nil, Stmt.noLoops_exit]
-  | .typeDecl tc md =>
-    rw [simpStmt_typeDecl]; simp [Block.noLoops_cons, Block.noLoops_nil, Stmt.noLoops_typeDecl]
   termination_by sizeOf s
 /-- Simplifying a loop-free list gives a loop-free list. -/
 theorem simpStmts_noLoops (ctx : Ctx) (ss : List Statement) (h : Block.noLoops ss = true) :
@@ -224,8 +220,6 @@ private theorem simpStmt_noCalls (ctx : Ctx) (s : Statement) (h : Statement.noCa
     exact noCalls_singleton (by rw [noCalls_eq_loop]; exact ih)
   | .exit l md =>
     rw [simpStmt_exit]; exact noCalls_singleton h
-  | .typeDecl tc md =>
-    rw [simpStmt_typeDecl]; exact noCalls_singleton h
   termination_by sizeOf s
 /-- Simplifying a list without calls gives a list without calls. -/
 private theorem simpStmts_noCalls (ctx : Ctx) (ss : List Statement)
@@ -263,7 +257,6 @@ private theorem simpStmt_labels (ctx : Ctx) (s : Statement) :
     simp only [Block.labels, Stmt.labels, List.append_nil]
     exact simpStmts_labels _ body
   | .exit l md => rw [simpStmt_exit]; rfl
-  | .typeDecl tc md => rw [simpStmt_typeDecl]; rfl
   termination_by sizeOf s
 /-- Simplifying a list keeps its `exit` targets. -/
 private theorem simpStmts_labels (ctx : Ctx) (ss : List Statement) :
@@ -310,7 +303,6 @@ private theorem sweepStmt_sub (D : Defined) (L : Std.HashSet String) (added : Li
   match s with
   | .cmd c => rw [dropDeadDefsStmt_cmd]; exact ⟨fun _ h => h, fun _ h => h⟩
   | .exit l md => rw [dropDeadDefsStmt_exit]; exact ⟨fun _ h => h, fun _ h => h⟩
-  | .typeDecl tc md => rw [dropDeadDefsStmt_typeDecl]; exact ⟨fun _ h => h, fun _ h => h⟩
   | .block l ss md =>
     rw [dropDeadDefsStmt_block]
     have ih := sweep_sub D L added ss
@@ -356,7 +348,6 @@ private theorem sweepStmt_labels (D : Defined) (L : Std.HashSet String) (added :
   match s with
   | .cmd c => rw [dropDeadDefsStmt_cmd]; exact fun _ h => h
   | .exit l md => rw [dropDeadDefsStmt_exit]; exact fun _ h => h
-  | .typeDecl tc md => rw [dropDeadDefsStmt_typeDecl]; exact fun _ h => h
   | .block l ss md =>
     rw [dropDeadDefsStmt_block]
     simpa only [Stmt.labels] using sweep_labels D L added ss
@@ -399,7 +390,6 @@ private theorem sweepStmt_noLoops (D : Defined) (L : Std.HashSet String) (added 
   match s with
   | .cmd c => rw [dropDeadDefsStmt_cmd]; exact Stmt.noLoops_cmd _
   | .exit l md => rw [dropDeadDefsStmt_exit]; exact Stmt.noLoops_exit _ _
-  | .typeDecl tc md => rw [dropDeadDefsStmt_typeDecl]; exact Stmt.noLoops_typeDecl _ _
   | .block l ss md =>
     rw [Stmt.noLoops_block] at h
     rw [dropDeadDefsStmt_block, Stmt.noLoops_block]
@@ -444,7 +434,6 @@ private theorem sweepStmt_noCalls (D : Defined) (L : Std.HashSet String) (added 
   match s with
   | .cmd c => rw [dropDeadDefsStmt_cmd]; exact h
   | .exit l md => rw [dropDeadDefsStmt_exit]; exact h
-  | .typeDecl tc md => rw [dropDeadDefsStmt_typeDecl]; exact h
   | .block l ss md =>
     rw [dropDeadDefsStmt_block, noCalls_eq_block]
     exact sweep_noCalls D L added ss (noCalls_block h)
@@ -510,7 +499,6 @@ private theorem sweepStmt_decls (D : Defined) (L : Std.HashSet String) (added : 
   match s with
   | .cmd c => rw [dropDeadDefsStmt_cmd]; exact ⟨rfl, rfl⟩
   | .exit l md => rw [dropDeadDefsStmt_exit]; exact ⟨rfl, rfl⟩
-  | .typeDecl tc md => rw [dropDeadDefsStmt_typeDecl]; exact ⟨rfl, rfl⟩
   | .block l ss md => rw [dropDeadDefsStmt_block]; exact ⟨rfl, rfl⟩
   | .loop g m invs body md => rw [dropDeadDefsStmt_loop]; exact ⟨rfl, rfl⟩
   | .ite c ts es md => rw [dropDeadDefsStmt_ite_arms]; exact ⟨rfl, rfl⟩
@@ -590,9 +578,6 @@ private theorem sweepStmt_wf (fs : CoreIdent → Bool) (Dd : Defined) (L : Std.H
   | .loop g m invs body md => rw [Stmt.noLoops_loop] at hnl; cases hnl
   | .exit l md =>
     rw [dropDeadDefsStmt_exit]
-    exact ⟨rfl, trivial⟩
-  | .typeDecl tc md =>
-    rw [dropDeadDefsStmt_typeDecl]
     exact ⟨rfl, trivial⟩
   termination_by sizeOf s
 

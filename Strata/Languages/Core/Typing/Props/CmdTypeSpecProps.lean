@@ -42,13 +42,6 @@ theorem writtenAnnotsOk_of_aliases_eq {C : LContext CoreLParams} {Γ Ξ : TConte
   rw [h_al]
   exact hfvar
 
-/-- Naming no alias of a type scope depends on the scope only through its aliases. -/
-theorem nameNotAlias_of_aliases_eq {Γ Ξ : TContext Unit} {n : String}
-    (h_al : Ξ.aliases = Γ.aliases) (h : ∀ al ∈ Γ.aliases, al.name ≠ n) :
-    ∀ al ∈ Ξ.aliases, al.name ≠ n := by
-  rw [h_al]
-  exact h
-
 /-- The conditions on a type synonym hold in a type scope with the same lookups and aliases,
     with an output scope of the same lookups and aliases. -/
 theorem InputSynonymOk.of_findEq {C : LContext CoreLParams} {Γ Ξ Γ' : TContext Unit}

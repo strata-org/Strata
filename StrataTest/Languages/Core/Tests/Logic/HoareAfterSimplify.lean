@@ -101,8 +101,7 @@ private def testIteProc : Core.Procedure := (π "TestIte").get!
 /-- The metadata of a statement. -/
 private def stmtMd : Core.Statement → MetaData Core.Expression
   | .cmd (.cmd c) => c.getMetaData
-  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md
-  | .typeDecl _ md => md
+  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md => md
 
 /-- The metadata of the statement at position `i` of `ss`. -/
 private def mdAt (ss : Core.Statements) (i : Nat) : MetaData Core.Expression :=

@@ -165,7 +165,7 @@ private theorem reduceStmt_typed : ∀ (s : Statement) (Γ : VarTyping Expressio
       | exact hW.1
       | exact fun x ty h => hW.2.1 x ty (typedFvars_reduce _ h)
       | exact hW.2.1
-  | .exit .., _, _, _ | .typeDecl .., _, _, _ => by
+  | .exit .., _, _, _ => by
     simp [reduceStmt, Stmt.fvarTypesWellAnnotated, Stmt.initsTyped]
 
 /-- Reducing a statement list keeps its annotation check and its typed `init`s. -/

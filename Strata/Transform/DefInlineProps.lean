@@ -71,7 +71,7 @@ theorem walkS_frame (norm : SubstNorm P) (cx : ICtx P) :
   | st, .cmd (.cmd (.init x ty .nondet md)) => GFrame.push _ _ _
   | st, .cmd (.cmd (.set _ _ _)) | st, .cmd (.cmd (.assume _ _ _))
   | st, .cmd (.cmd (.assert _ _ _)) | st, .cmd (.cmd (.cover _ _ _)) | st, .cmd (.call _ _ _ _)
-  | st, .loop _ _ _ _ _ | st, .exit _ _ | st, .typeDecl _ _ => GFrame.refl st
+  | st, .loop _ _ _ _ _ | st, .exit _ _ => GFrame.refl st
   | st, .ite c tss ess md => by
     obtain ⟨t1, k1, s1⟩ := (walk_frame norm cx st tss).undo
     obtain ⟨t2, k2, s2⟩ := (GFrame.congr t1 k1 s1 (walk_frame norm cx _ ess)).undo

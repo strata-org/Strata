@@ -657,7 +657,7 @@ private theorem gp_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
     · simp only [Outcome.proj, arm_store h hp.1.2, Outcome.normal.injEq] at ho
       exact ho ▸ ⟨hW, fun _ hK _ => hK⟩
   | _, _, _, _, .block _, _, _, hp, _, _, _ | _, _, _, _, .exit, _, _, hp, _, _, _
-  | _, _, _, _, .typeDecl, _, _, hp, _, _, _ | _, _, _, _, .loop_exit _, _, _, hp, _, _, _
+  | _, _, _, _, .loop_exit _, _, _, hp, _, _, _
   | _, _, _, _, .loop_iter _ _ _, _, _, hp, _, _, _
   | _, _, _, _, .loop_break _ _, _, _, hp, _, _, _ => by
     simp [Block.passiveForm] at hp

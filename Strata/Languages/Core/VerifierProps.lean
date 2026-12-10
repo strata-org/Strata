@@ -2274,10 +2274,6 @@ private theorem Statement.eraseMetaData_tagged (s : Statement) (k : Nat) :
     rw [Statement.tagged, Statement.eraseMetaData]
     show Statement.eraseMetaData (.exit l (MetaData.tagged true k md)) = _
     rw [Statement.eraseMetaData]
-  | .typeDecl tc md =>
-    rw [Statement.tagged, Statement.eraseMetaData]
-    show Statement.eraseMetaData (.typeDecl tc (MetaData.tagged true k md)) = _
-    rw [Statement.eraseMetaData]
 termination_by s
 decreasing_by
   all_goals

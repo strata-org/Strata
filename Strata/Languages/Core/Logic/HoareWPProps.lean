@@ -153,7 +153,6 @@ private theorem wpStmt_supported {S : List Expression.Ident} {K Q : Pred} (s : S
         (hsub e (fun y hy => by simp [Stmt.idents, ExprOrNondet.getVars, hy])) (h.2 (hcf.mpr h1))⟩
   | .ite .nondet _ _ _ => exact fun _ _ _ _ h => absurd h (by simp [wpStmt])
   | .loop _ _ _ _ _ => exact fun _ _ _ _ h => absurd h (by simp [wpStmt])
-  | .typeDecl _ _ => exact fun _ _ _ _ h => absurd h (by simp [wpStmt])
 
 /-- **The weakest precondition of a statement list reads the store only at the variables the
     list mentions and at those its postcondition reads.** By induction on the list, one case
@@ -267,7 +266,6 @@ private theorem wpStmt_sound (params : InitEnvWFParams) {S : List Expression.Ide
       (postWF_of_supported e (At.supported hK) hde)
   | .ite .nondet _ _ _ => simp [stmtOk] at hok
   | .loop _ _ _ _ _ => simp [stmtOk] at hok
-  | .typeDecl _ _ => simp [stmtOk] at hok
 
 /-- **A statement list of the fragment meets the Hoare triple from its weakest precondition to
     its postcondition**, at the environments whose runtime factory is over `F`, when the
@@ -324,7 +322,6 @@ theorem stmtWhy_eq_none_iff (S : List Expression.Ident) (s : Statement) :
       simp [stmtWhy, stmtOk, hdt, hde, ht, ← iht, ihe]
   | .ite .nondet _ _ _ => simp [stmtWhy, stmtOk]
   | .loop _ _ _ _ _ => simp [stmtWhy, stmtOk]
-  | .typeDecl _ _ => simp [stmtWhy, stmtOk]
 
 /-- **`blockWhy` names a reason exactly when `blockOk` refuses the statement list.** The message
     and the fragment check are two definitions over the same cases; this ties them, so that a

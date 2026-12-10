@@ -154,17 +154,6 @@ def capturedTypeProg (tyName : String) (pre : List Expression.Expr)
   mkProc "Q" ["a"] [] [] body pre,
   mkProc "P" [] [] [] [callS "Q" []]] }
 
-/-- A callee `Q<a>()` with preconditions `pre` and body `body`, and `P` calling `Q` after
-    declaring a local type `tyName` and assuming it is a singleton. `tyName` is the name a
-    transform generates for the type argument that the call does not determine. -/
-def capturedLocalTypeProg (tyName : String) (pre : List Expression.Expr)
-    (body : List Statement) : Program := { decls := [
-  mkProc "Q" ["a"] [] [] body pre,
-  mkProc "P" [] [] [] [
-    .typeDecl { name := tyName, params := [] } .empty,
-    Statement.assume "one" (singletonAll (.tcons tyName [])) .empty,
-    callS "Q" []]] }
-
 end Core.CallFixtures
 
 end -- public section

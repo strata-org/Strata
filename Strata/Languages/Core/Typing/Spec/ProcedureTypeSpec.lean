@@ -53,7 +53,8 @@ def procBodyContext (Γ : TContext Unit) (proc : Procedure) : TContext Unit :=
 
 /--
 The typechecker spec for a procedure body, in ambient context `C` and body-scope
-`Γ_body`. The body's output contexts `C'`/`Γ'` are free arguments of `structured`.
+`Γ_body`. The body's output scope `Γ'` and written type variables `Δ'` are free arguments of
+`structured`.
 
 * `structured`: the statement list is typed with no enclosing labels
   (`L = []`, so every `exit` targets a lexically enclosing `block`) and with no written type
@@ -62,8 +63,8 @@ The typechecker spec for a procedure body, in ambient context `C` and body-scope
 -/
 inductive ProcBodyHasType (P : Program) (C : LContext CoreLParams) (Γ_body : TContext Unit) :
     Procedure.Body → Prop where
-  | structured : ∀ ss C' Γ' Δ' opq,
-      StatementsHasType P C Γ_body (fun _ => none) [] ss C' Γ' Δ' →
+  | structured : ∀ ss Γ' Δ' opq,
+      StatementsHasType P C Γ_body (fun _ => none) [] ss Γ' Δ' →
       ProcBodyHasType P C Γ_body (.structured ss opq)
   | cfg : ∀ c opq, ProcBodyHasType P C Γ_body (.cfg c opq)
   | abstract : ProcBodyHasType P C Γ_body .abstract

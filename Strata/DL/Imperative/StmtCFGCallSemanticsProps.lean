@@ -171,7 +171,6 @@ theorem EvalCmdViewE.induct
     .step_loop_nondet_enter
     .step_loop_nondet_exit
     .step_exit
-    .step_typeDecl
     .step_stmts_nil
     .step_stmts_cons
     (fun _ ih => .step_seq_inner ih)

@@ -53,9 +53,9 @@ private theorem freeVars_cons {s : Statement} {rest : Statements}
   simp only [Block.freeVars]
 
 /-- A well-typed statement other than a declaration ends in the scopes it starts in. -/
-private theorem scopes_of_not_init {P : Program} {C C' : LContext CoreLParams}
+private theorem scopes_of_not_init {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') (hs : ∀ x ty e md, s ≠ .cmd (.cmd (.init x ty e md)))
+    (h : StatementWellTyped P C ts L s ts') (hs : ∀ x ty e md, s ≠ .cmd (.cmd (.init x ty e md)))
     (y : Expression.Ident) : ts'.find? y = ts.find? y := by
   cases h with
   | cmd =>
@@ -72,10 +72,10 @@ private theorem scopes_of_not_init {P : Program} {C C' : LContext CoreLParams}
 
 /-- A well-typed declaration of `x` ends in scopes that agree with its entry scopes except at
     `x`. -/
-private theorem scopes_of_init {P : Program} {C C' : LContext CoreLParams}
+private theorem scopes_of_init {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {x : Expression.Ident} {ty : Expression.Ty}
     {e : ExprOrNondet Expression} {md : MetaData Expression}
-    (h : StatementWellTyped P C ts L (.cmd (.cmd (.init x ty e md))) C' ts')
+    (h : StatementWellTyped P C ts L (.cmd (.cmd (.init x ty e md))) ts')
     (y : Expression.Ident) (hy : y ≠ x) : ts'.find? y = ts.find? y := by
   cases h with
   | cmd =>
@@ -92,8 +92,8 @@ mutual
 
 /-- **A well-typed statement** reads only variables declared in its entry scopes, and every
     `exit` in it names an enclosing block. -/
-private theorem stmt_closed {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s C' ts') :
+private theorem stmt_closed {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s ts') :
     (∀ x ∈ Stmt.freeVars s, (ts.find? x).isSome) ∧ Stmt.exitsCoveredByBlocks L s :=
   match h with
   | .cmd _ _ _ _ _ hc => by
@@ -118,42 +118,41 @@ private theorem stmt_closed {P : Program} {C C' : LContext CoreLParams} {ts ts' 
         exact fv_declared hwt hy
       | init_nondet => simp [Stmt.freeVars] at hy
     | call => simp [Stmt.freeVars] at hy
-  | .block _ _ _ _ _ _ _ _ _ _ hb _ => by
+  | .block _ _ _ _ _ _ _ _ _ hb _ => by
     have hb := stmts_closed hb (rest := []) fun _ h => nomatch h
     simp only [List.append_nil] at hb
     exact ⟨hb.1, hb.2⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he _ => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he _ => by
     have ht := stmts_closed ht (rest := []) fun _ h => nomatch h
     have he := stmts_closed he (rest := []) fun _ h => nomatch h
     simp only [List.append_nil] at ht he
     refine ⟨fun x hx => ?_, ht.2, he.2⟩
     simp only [Stmt.freeVars, List.mem_append] at hx
     exact hx.elim (·.elim (fv_declared hc) (ht.1 x)) (he.1 x)
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he _ => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he _ => by
     have ht := stmts_closed ht (rest := []) fun _ h => nomatch h
     have he := stmts_closed he (rest := []) fun _ h => nomatch h
     simp only [List.append_nil] at ht he
     refine ⟨fun x hx => ?_, ht.2, he.2⟩
     simp only [Stmt.freeVars, List.mem_append, List.not_mem_nil, false_or] at hx
     exact hx.elim (ht.1 x) (he.1 x)
-  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => by
+  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => by
     have hb := stmts_closed hb (rest := []) fun _ h => nomatch h
     simp only [List.append_nil] at hb
     exact ⟨hb.1, hb.2⟩
   | .exit _ _ _ _ _ _ hl _ => by exact ⟨by simp [Stmt.freeVars], hl⟩
-  | .typeDecl _ _ _ _ _ _ _ _ _ _ => by exact ⟨by simp [Stmt.freeVars], trivial⟩
 
 /-- **A well-typed statement list** followed by `rest`: when `rest` reads only variables
     declared in the list's exit scopes, the concatenation reads only variables declared in the
     list's entry scopes; and every `exit` of the list names an enclosing block. -/
-private theorem stmts_closed {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {ss rest : Statements} (h : StatementsWellTyped P C ts L ss C' ts')
+private theorem stmts_closed {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {ss rest : Statements} (h : StatementsWellTyped P C ts L ss ts')
     (hk : ∀ x ∈ Block.freeVars rest, (ts'.find? x).isSome) :
     (∀ x ∈ Block.freeVars (ss ++ rest), (ts.find? x).isSome) ∧
       Block.exitsCoveredByBlocks L ss :=
   match h with
   | .nil _ _ _ _ heq => ⟨fun x hx => (heq.find? x) ▸ hk x hx, trivial⟩
-  | .cons _ _ _ _ _ _ _ s _ hs hss => by
+  | .cons _ _ _ _ _ s _ hs hss => by
     obtain ⟨hs1, hse⟩ := stmt_closed hs
     have ih := stmts_closed hss hk
     refine ⟨fun y hy => ?_, hse, ih.2⟩
@@ -238,7 +237,7 @@ theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program'
   have hbody := hproc.bodyTyped
   rw [hb] at hbody
   cases hbody with
-  | structured _ C' ts' _ hss =>
+  | structured _ ts' _ hss =>
   have hcl : ∀ (checks : ListMap String (Imperative.Check Expression)) l chk,
       (l, chk) ∈ checks.toList → chk ∈ checks.values := fun checks l chk hm => by
     rw [ListMap.values_eq_map_snd]

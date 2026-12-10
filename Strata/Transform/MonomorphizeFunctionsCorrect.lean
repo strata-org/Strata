@@ -242,9 +242,7 @@ open Lambda
 /-- **The pipeline phase keeps programs well typed**
     (`Core.Specification.PhasePreservesWellTypedWhen`), in the context with its functions replaced
     by the new factory, on programs that make no call and declare no polymorphic procedure or
-    lemma; procedure bodies may be structured or control-flow graphs. A program with a type
-    declared in a procedure body needs no premise: the phase refuses it
-    (`phase_noLocalTypeDecls`). -/
+    lemma; procedure bodies may be structured or control-flow graphs. -/
 public theorem monomorphizeFunctionsPipelinePhase_preservesWellTyped :
     Core.Specification.PhasePreservesWellTypedWhen
       (fun _ p => ProgramFact.noCalls.holds p ∧
@@ -252,8 +250,7 @@ public theorem monomorphizeFunctionsPipelinePhase_preservesWellTyped :
       monomorphizeFunctionsPipelinePhase := by
   rintro C p s p' s' hwf hcoreS hcl hSC hKT ⟨hnc, hpp, hpl⟩ hwt ⟨_, h⟩
   obtain ⟨hwt', hgen, hcf, hcl'⟩ :=
-    pipelinePhase_wellTyped hcoreS hcl hSC hKT hnc hpp hpl (phase_noLocalTypeDecls h)
-      Strata.Util.HMaps.find?_nil hwt h
+    pipelinePhase_wellTyped hcoreS hcl hSC hKT hnc hpp hpl Strata.Util.HMaps.find?_nil hwt h
   exact ⟨hwt', hgen ▸ hwf, hcf, hcl'⟩
 
 /-- **The pipeline phase returns a program that makes progress** (`Core.Program.Progresses`),

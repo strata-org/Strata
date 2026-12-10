@@ -33,6 +33,13 @@ structure TransState where
   inputCtx : InputContext
   errors : Array String
   globalContext : GlobalContext := {}
+  /-- The program-level declarations of the `type` declarations in the body of the
+      declaration being translated (`hoistTypeDecls`), which `translateCoreDecls` places at the
+      start of the program. -/
+  hoistedTypeDecls : List Core.Decl := []
+  /-- The names of the program-level types: those the program's commands declare, and the
+      hoisted ones so far. -/
+  declaredTypeNames : List String := []
 
 @[expose]
 def TransM := StateM TransState
@@ -1865,6 +1872,81 @@ partial def translateLhsParts (p : Program) (bindings : TransBindings) (arg : Ar
     return (ident, idx :: idxsRev)
   | _, _ => TransM.error s!"translateLhsParts: unimplemented for {repr arg}"
 
+/-! ### Type declarations in bodies
+
+Core statements declare no types. A `type` declaration written in a body becomes a program-level
+declaration placed at the start of the program, so that it precedes every use, including uses
+that procedure inlining copies into an earlier caller. -/
+
+mutual
+/-- The `type` declaration statements in `a`, in order, at any depth. -/
+def argTypeDeclStatements : Arg → List Operation
+  | .op o => opTypeDeclStatements o
+  | .option _ (some a) => argTypeDeclStatements a
+  | .seq _ _ ⟨l⟩ => argsTypeDeclStatements l
+  | _ => []
+termination_by structural a => a
+
+/-- The `type` declaration statements in `o` and its arguments, in order. -/
+def opTypeDeclStatements : Operation → List Operation
+  | ⟨ann, name, ⟨args⟩⟩ =>
+    (if name == q`Core.typeDecl_statement then [⟨ann, name, ⟨args⟩⟩] else []) ++
+      argsTypeDeclStatements args
+termination_by structural o => o
+
+/-- The `type` declaration statements in the arguments `l`, in order. -/
+def argsTypeDeclStatements : List Arg → List Operation
+  | [] => []
+  | a :: l => argTypeDeclStatements a ++ argsTypeDeclStatements l
+termination_by structural l => l
+end
+
+/-- The type constructor and metadata of a `type` declaration statement `op`. -/
+def translateTypeDeclStatement (op : Operation) :
+    TransM (TypeConstructor × Imperative.MetaData Core.Expression) := do
+  let annotsArg := op.args[0]!
+  let namea := op.args[1]!
+  let argsa := op.args[2]!
+  let name ← translateIdent String namea
+  let (typeParams : List String) ← match argsa with
+    | .option _ (.some binds) => do
+      let bargs ← checkOpArg binds q`Core.mkBindings 1
+      match bargs[0]! with
+      | .seq _ .comma args => do
+        args.toList.mapM fun argOp => do
+          let bindArgs ← checkOpArg argOp q`Core.mkBinding 2
+          translateIdent String bindArgs[0]!
+      | _ => TransM.error
+              s!"typeDecl_statement expects a comma separated list: {repr bargs[0]!}"
+    | .option _ .none => pure []
+    | _ => TransM.error s!"Invalid type arguments {repr argsa}"
+  let md ← getMetaDataWithAnn op annotsArg
+  return ({ name := name, params := typeParams }, md)
+
+/-- Record, for `translateCoreDecls`, the program-level declarations of the `type` declaration
+    statements in the body `body` of the declaration `owner` (a procedure name, or empty for a
+    top-level block command). A body type becomes a program-level type, so its name must be new:
+    a name declared at the program level (before or after `owner`), or by an earlier `type`
+    statement of any body, is reported at the statement's position, and the statement is
+    dropped. -/
+def hoistTypeDecls (owner : String) (body : Arg) : TransM Unit := do
+  let mut decls : Array Core.Decl := #[]
+  for op in argTypeDeclStatements body do
+    -- `translateBlock` already translated `op` and recorded its errors; drop the repeats.
+    let errors := (← StateT.get).errors
+    let (tc, md) ← translateTypeDeclStatement op
+    fun s => ((), { s with errors := errors })
+    if (← StateT.get).declaredTypeNames.contains tc.name then
+      let pos := (← StateT.get).inputCtx.fileMap.toPosition op.ann.start
+      let site := if owner.isEmpty then "Block command" else s!"Procedure '{owner}'"
+      TransM.recordError
+        s!"{pos.line}:{pos.column}: {site}: type '{tc.name}' is already declared at the \
+           program level" ()
+    else
+      decls := decls.push (Core.Decl.type (.con tc) md)
+      fun s => ((), { s with declaredTypeNames := tc.name :: s.declaredTypeNames })
+  fun s => ((), { s with hoistedTypeDecls := decls.toList })
+
 mutual
 partial def translateFnPreconds (p : Program) (name : Core.CoreIdent) (bindings : TransBindings) (arg : Arg) :
   TransM (List (Strata.DL.Util.FuncPrecondition Core.Expression.Expr Core.Expression.ExprMetadata)) := do
@@ -2045,33 +2127,16 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
     let updatedBindings :=
       { bindings with boundVars := bindings.boundVars.push funcBinding }
     return ([.init bindingName (.forAll [] funcType) (.det lambda) md], updatedBindings)
-  | q`Core.typeDecl_statement, #[annotsArg, namea, argsa] =>
-    let name ← translateIdent String namea
-    let (typeParams : List String) ← match argsa with
-      | .option _ (.some binds) => do
-        let bargs ← checkOpArg binds q`Core.mkBindings 1
-        match bargs[0]! with
-        | .seq _ .comma args => do
-          args.toList.mapM fun argOp => do
-            let bindArgs ← checkOpArg argOp q`Core.mkBinding 2
-            translateIdent String bindArgs[0]!
-        | _ => TransM.error
-                s!"typeDecl_statement expects a comma separated list: {repr bargs[0]!}"
-      | .option _ .none => pure []
-      | _ => TransM.error s!"Invalid type arguments {repr argsa}"
-    let md ← getMetaDataWithAnn op annotsArg
-
-    -- Create a TypeConstructor and add it to freeVars (same as program-level types)
-    let tc : TypeConstructor := { name := name, params := typeParams }
-    let typeDecl : Core.Decl := .type (.con tc) md
-
-    -- Add type parameters (not the type name itself) to boundTypeVars
-    -- This matches what the DDM parser does with declareType
+  | q`Core.typeDecl_statement, #[_, _, _] =>
+    let (tc, md) ← translateTypeDeclStatement op
+    -- Add it to freeVars (same as program-level types), and its type parameters (not the type
+    -- name itself) to boundTypeVars. This matches what the DDM parser does with declareType.
     let updatedBindings := { bindings with
-      freeVars := bindings.freeVars.push typeDecl,
-      boundTypeVars := bindings.boundTypeVars ++ typeParams.toArray }
-
-    return ([.typeDecl tc md], updatedBindings)
+      freeVars := bindings.freeVars.push (.type (.con tc) md),
+      boundTypeVars := bindings.boundTypeVars ++ tc.params.toArray }
+    -- Core has no local type declarations: the declaration becomes a program-level one, which
+    -- `translateCoreDecls` places at the start of the program.
+    return ([], updatedBindings)
   | name, args => TransM.error s!"Unexpected statement {name.fullName} with {args.size} arguments."
 
 partial def translateBlock (p : Program) (bindings : TransBindings) (arg : Arg) :
@@ -2326,6 +2391,7 @@ def translateProcedure (p : Program) (bindings : TransBindings) (op : Operation)
   -- A procedure without a body is abstract, and so opaque, with or without the mark.
   let (body, bindings) ← if bodya.isSome then
       let (ss, bindings) ← translateBlock p bindings bodya.get!
+      hoistTypeDecls pname.name bodya.get!
       pure (Imperative.Body.structured ss opq, bindings)
     else pure (.abstract, bindings)
   let origBindings := { origBindings with gen := bindings.gen }
@@ -2349,6 +2415,7 @@ def translateBlockCommand (p : Program) (bindings : TransBindings) (op : Operati
   let _ ← @checkOp (Core.Decl × TransBindings) op q`Core.command_block 1
   -- Same scoping rule as the loop body above.
   let (body, blockBindings) ← translateBlock p bindings op.args[0]!
+  hoistTypeDecls "" op.args[0]!
   let md ← getOpMetaData op
   return (.proc { header := { name := "",
                               typeArgs := [],
@@ -2485,6 +2552,7 @@ def translateCFGProcedure (p : Program) (bindings : TransBindings) (op : Operati
     if speca.isSome then translateProcSpec p pname sig ret bindings speca.get! else pure ([], [])
   let opq ← translateOptionOpaque op.args[5]!
   let (cfg, bindings) ← translateCFGBody p bindings op.args[6]!
+  hoistTypeDecls pname.name op.args[6]!
   let origBindings := { origBindings with gen := bindings.gen }
   let md ← getMetaDataWithAnn op annotsArg
   return (.proc { header := { name := pname,
@@ -2981,9 +3049,11 @@ def translateDatatypes (p : Program) (bindings : TransBindings) (op : Operation)
 partial def translateCoreDecls (p : Program) (bindings : TransBindings) :
   TransM Core.Decls := do
   let mut acc : Array Core.Decl := #[]
+  let mut hoisted : Array Core.Decl := #[]
   let mut bindings := bindings
   for i in [:p.commands.size] do
     let op := p.commands[i]!
+    (fun s => ((), { s with hoistedTypeDecls := [] }) : TransM Unit)
     let (decl, bindings') ←
       match op.name with
       | q`Core.command_datatypes =>
@@ -3021,12 +3091,34 @@ partial def translateCoreDecls (p : Program) (bindings : TransBindings) :
       | q`Core.command_cfg_procedure =>
         translateCFGProcedure p bindings op
       | _ => TransM.error s!"translateCoreDecls unimplemented for {repr op}"
+    -- The program-level declarations of the `type` declarations in the body of `decl` go at
+    -- the start of the program, so that they precede every use, including uses that
+    -- procedure inlining copies into a caller declared before `decl`.
+    hoisted := hoisted ++ (← StateT.get).hoistedTypeDecls.toArray
     acc := acc.push decl
     bindings := bindings'
-  return acc.toList
+  return (hoisted ++ acc).toList
+
+/-- The names of the types that the commands of `p` declare (`type`, synonym and `datatype`
+    commands), declared before or after any procedure: a body type may reuse none of them. -/
+def programTypeNames (p : Program) : List String :=
+  let ident : Arg → List String
+    | .ident _ n => [n]
+    | _ => []
+  p.commands.toList.flatMap fun op =>
+    if op.name == q`Core.command_typedecl || op.name == q`Core.command_typesynonym then
+      ident op.args[1]!
+    else if op.name == q`Core.command_datatypes then
+      match op.args[1]! with
+      | .seq _ _ ds => ds.toList.flatMap fun
+          | .op d => if d.name == q`Core.datatype_decl then ident d.args[0]! else []
+          | _ => []
+      | _ => []
+    else []
 
 def translateProgram (p : Program) : TransM Core.Program := do
-  fun s => ((), { s with globalContext := p.globalContext })
+  fun s => ((), { s with globalContext := p.globalContext,
+                         declaredTypeNames := programTypeNames p })
   let decls ← translateCoreDecls p {}
   return { decls := decls }
 

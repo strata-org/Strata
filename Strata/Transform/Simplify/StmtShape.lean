@@ -234,8 +234,7 @@ theorem simpStmt_ite_det_eq (c : Expression.Expr) (ts es : List Statement)
         ctx.join
           (liveArms (.det (simplifyExpr ctx c)) [(simpStmts ctx ts).2.1, (simpStmts ctx es).2.1])
           ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-          ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined
-          (insertTypeDecls (insertTypeDecls {} ts) es),
+          ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined,
         ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).union) := by
   rw [simpStmt]
 
@@ -245,8 +244,7 @@ theorem simpStmt_ite_nondet_eq (ts es : List Statement) (md : MetaData Expressio
       ([.ite .nondet (simpStmts ctx ts).1 (simpStmts ctx es).1 md],
         ctx.join (liveArms .nondet [(simpStmts ctx ts).2.1, (simpStmts ctx es).2.1])
           ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-          ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined
-          (insertTypeDecls (insertTypeDecls {} ts) es),
+          ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined,
         ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).union) := by
   rw [simpStmt]
 
@@ -270,11 +268,6 @@ theorem simpStmt_loop (g : ExprOrNondet Expression) (m : Option Expression.Expr)
 /-- An `exit` is left alone. -/
 theorem simpStmt_exit (l : String) (md : MetaData Expression) :
     simpStmt ctx (.exit l md) = ([.exit l md], ctx, id) := by
-  rw [simpStmt]
-
-/-- A type declaration is left alone. -/
-theorem simpStmt_typeDecl (tc : TypeConstructor) (md : MetaData Expression) :
-    simpStmt ctx (.typeDecl tc md) = ([Statement.typeDecl tc md], ctx, id) := by
   rw [simpStmt]
 
 /-- The empty list is left alone and writes nothing. -/
@@ -332,7 +325,6 @@ theorem simpStmt_writes (ctx : Ctx) (s : Statement) {w : Writes} {vars defined :
     refine ((simpStmts_writes _ body).union h).of_iff (fun n => ?_) (fun n => ?_) <;>
       simp [Stmt.modifiedOrDefinedVars, Block.modifiedOrDefinedVars]
   | .exit l md => rw [simpStmt_exit]; exact h.of_iff (by simp) (by simp)
-  | .typeDecl tc md => rw [simpStmt_typeDecl]; exact h.of_iff (by simp) (by simp)
   termination_by sizeOf s
 
 /-- What `simpStmts` returns names exactly what the list writes. -/
@@ -457,9 +449,9 @@ private theorem eq_of_beq_option {a b : Option Expression.Expr} (h : (a == b) = 
 /-- What `agreedDefs` guarantees of each definition it records: the variable is
     assigned and not scoped, every live context records a value for it equal up to
     source location, and the value mentions no scoped name. -/
-theorem mem_agreedDefs {live : List Ctx} {assigned scopedNames scopedTypes : Std.HashSet String}
+theorem mem_agreedDefs {live : List Ctx} {assigned scopedNames : Std.HashSet String}
     {x : CoreIdent} {v : Expression.Expr}
-    (h : (x, v) ∈ agreedDefs live assigned scopedNames scopedTypes) :
+    (h : (x, v) ∈ agreedDefs live assigned scopedNames) :
     x.name ∈ assigned ∧ x.name ∉ scopedNames ∧
       (∀ c ∈ live, ∃ v', (x, v') ∈ c.values.toList ∧ v'.beqIgnoringMetadata v) ∧
       ∀ f ∈ HasFvars.getFvars (P := Core.Expression) v, f.name ∉ scopedNames := by
@@ -472,15 +464,14 @@ theorem mem_agreedDefs {live : List Ctx} {assigned scopedNames scopedTypes : Std
           rest.all (fun (c : Ctx) => match Map.find? c.values x with
             | some v' => v'.beqIgnoringMetadata v | none => false) &&
           !(HasFvars.getFvars (P := Core.Expression) v).any
-            (fun f => scopedNames.contains f.name) &&
-          !usesTypes scopedTypes v) = true →
+            (fun f => scopedNames.contains f.name)) = true →
         x.name ∉ scopedNames ∧
           (∀ c ∈ first :: rest, ∃ v', (x, v') ∈ c.values.toList ∧ v'.beqIgnoringMetadata v) ∧
           ∀ f ∈ HasFvars.getFvars (P := Core.Expression) v, f.name ∉ scopedNames := by
       intro hfirst hok
       simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, List.all_eq_true,
         List.any_eq_false, Bool.not_eq_true] at hok
-      obtain ⟨⟨⟨hsc, hall⟩, hfv⟩, -⟩ := hok
+      obtain ⟨⟨hsc, hall⟩, hfv⟩ := hok
       refine ⟨fun hm => by simp [Std.HashSet.mem_iff_contains.mp hm] at hsc, ?_,
         fun f hf hm => by
           have := hfv f hf; rw [Std.HashSet.mem_iff_contains.mp hm] at this; cases this⟩
@@ -515,8 +506,8 @@ theorem mem_agreedDefs {live : List Ctx} {assigned scopedNames scopedTypes : Std
 /-- An entry after a join is a definition every live context records, under an assigned
     and unscoped name, or an entry of the base none of whose names is assigned. -/
 theorem mem_join {base : Ctx} {live : List Ctx}
-    {assigned scopedNames scopedTypes : Std.HashSet String} {y : CoreIdent} {v : Expression.Expr}
-    (h : (y, v) ∈ (base.join live assigned scopedNames scopedTypes).values.toList) :
+    {assigned scopedNames : Std.HashSet String} {y : CoreIdent} {v : Expression.Expr}
+    (h : (y, v) ∈ (base.join live assigned scopedNames).values.toList) :
     (y.name ∈ assigned ∧ y.name ∉ scopedNames ∧
       (∀ c ∈ live, ∃ v', (y, v') ∈ c.values.toList ∧ v'.beqIgnoringMetadata v) ∧
       ∀ f ∈ HasFvars.getFvars (P := Core.Expression) v, f.name ∉ scopedNames) ∨
@@ -573,11 +564,11 @@ theorem simpStmt_values_sub (ctx : Ctx) (s : Statement) {y : CoreIdent} {v : Exp
       (by simpa [Stmt.modifiedOrDefinedVars, Block.modifiedOrDefinedVars] using hkey)
   | .ite cond ts es md =>
     have hw := (simpStmts_writes ctx ts).union (simpStmts_writes ctx es)
-    have hjoin : ∀ {live : List Ctx} {types : Std.HashSet String}, (y, v) ∈ (ctx.join live
+    have hjoin : ∀ {live : List Ctx}, (y, v) ∈ (ctx.join live
         ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined types).values.toList →
+        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined).values.toList →
         (y, v) ∈ ctx.values.toList := by
-      intro live types hm
+      intro live hm
       rcases mem_join hm with ⟨hy, -⟩ | ⟨hb, -⟩
       · refine absurd ?_ hkey
         have hmem := (hw.vars_iff _).mp hy
@@ -593,7 +584,6 @@ theorem simpStmt_values_sub (ctx : Ctx) (s : Statement) {y : CoreIdent} {v : Exp
     rw [simpStmt_loop] at hmem
     exact (mem_invalidate hmem).1
   | .exit l md => rw [simpStmt_exit] at hmem; exact hmem
-  | .typeDecl tc md => rw [simpStmt_typeDecl] at hmem; exact hmem
   termination_by sizeOf s
 
 /-- A value the traversal leaves recorded after `ss` under a name `ss` does not write was
@@ -668,8 +658,8 @@ theorem Ctx.NodupKeys.recordAgreed {base : Ctx} (h : base.NodupKeys) :
 
 /-- A join keeps the keys of its base distinct. -/
 theorem Ctx.NodupKeys.join {base : Ctx} (h : base.NodupKeys) (live : List Ctx)
-    (assigned scopedNames scopedTypes : Std.HashSet String) :
-    (base.join live assigned scopedNames scopedTypes).NodupKeys := by
+    (assigned scopedNames : Std.HashSet String) :
+    (base.join live assigned scopedNames).NodupKeys := by
   unfold Ctx.join
   split
   · exact h
@@ -695,11 +685,10 @@ theorem simpStmt_nodupKeys {ctx : Ctx} (h : ctx.NodupKeys) (s : Statement) :
     rw [simpStmt_block_eq]
     exact Ctx.NodupKeys.invalidate (ctx := { ctx with values := (simpStmts ctx ss).2.1.values })
       (simpStmts_nodupKeys h ss) _
-  | .ite (.det c) ts es md => rw [simpStmt_ite_det_eq]; exact h.join _ _ _ _
-  | .ite .nondet ts es md => rw [simpStmt_ite_nondet_eq]; exact h.join _ _ _ _
+  | .ite (.det c) ts es md => rw [simpStmt_ite_det_eq]; exact h.join _ _ _
+  | .ite .nondet ts es md => rw [simpStmt_ite_nondet_eq]; exact h.join _ _ _
   | .loop g m invs body md => rw [simpStmt_loop]; exact h.invalidate _
   | .exit l md => rw [simpStmt_exit]; exact h
-  | .typeDecl tc md => rw [simpStmt_typeDecl]; exact h
   termination_by sizeOf s
 
 /-- Simplifying a statement list keeps the keys distinct. -/

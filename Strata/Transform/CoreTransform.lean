@@ -612,8 +612,6 @@ def runStmtsRecTyped
         | .loop guard measure invariant body md => do
           let (changed, body') ← runStmtsRecTyped f (vt.push .empty) body
           return (changed, [.loop guard measure invariant body' md])
-        | .typeDecl _ _ =>
-          return (false, [s])  -- Type declarations pass through unchanged
         | .exit _ _ =>
           return (false, [s]))
     let (changed0, ss'') ← (runStmtsRecTyped f (vt.addInits sres) ss')

@@ -138,7 +138,7 @@ theorem overapproximatesTraces_coreProgram {p p' : Program} {avoid c : Bool}
   have hbt := hpt.bodyTyped
   rw [hbody] at hbt
   cases hbt with
-  | structured _ C' ts' _ htyped =>
+  | structured _ ts' _ htyped =>
   have hwproc : WF.WFProcedureProp p proc := List.Forall_mem_iff.1 hwfp.wfdecls _ hmem
   -- The body-level result relates final stores by `StoreRel`, which gives the extension.
   refine ⟨k, ss', hd, OverapproximatesTracesUptoWhen.mono_out

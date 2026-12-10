@@ -155,7 +155,6 @@ def unloopStmt (origins : LoopOrigins) : Statement → Statement
     .loop guard measure invariants (unloopStmts origins body) md
   | .cmd c => .cmd c
   | .exit label md => .exit label md
-  | .typeDecl tc md => .typeDecl tc md
 
 /-- `unloopStmt` on every statement of a list. -/
 def unloopStmts (origins : LoopOrigins) : List Statement → List Statement
@@ -220,7 +219,7 @@ def loopExpansionFreeStmt (origins : LoopOrigins) : Statement → Prop
     loopExpansionFreeStmts origins thenB ∧ loopExpansionFreeStmts origins elseB
   | .block _ body _ => loopExpansionFreeStmts origins body
   | .loop _ _ _ body _ => loopExpansionFreeStmts origins body
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => True
+  | .cmd _ | .exit _ _ => True
 
 /-- No expansion occurs in any statement of `ss`. -/
 def loopExpansionFreeStmts (origins : LoopOrigins) : List Statement → Prop
@@ -264,8 +263,6 @@ inductive LoopElimImageStmt (origins : LoopOrigins) : Statement → Statement �
   | cmd (c : Command) : LoopElimImageStmt origins (.cmd c) (.cmd c)
   | exit (label : String) (md : Imperative.MetaData Expression) :
       LoopElimImageStmt origins (.exit label md) (.exit label md)
-  | typeDecl (tc : TypeConstructor) (md : Imperative.MetaData Expression) :
-      LoopElimImageStmt origins (.typeDecl tc md) (.typeDecl tc md)
 
 /-- `ss'` is the loop-elimination image of the source statement list `ss`, position by
     position. -/

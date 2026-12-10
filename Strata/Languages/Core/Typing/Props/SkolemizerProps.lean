@@ -264,11 +264,10 @@ theorem mapStmtsTys_deskolemizeTy_skolemizeStmts (nm : Option String) (σ : Rigi
       optExpr_deskolemize_roundtrip nm σ hnd m h.1.1.2,
       labeled_deskolemize_roundtrip nm σ hnd i h.1.2, ih h.2]
   | case7 l md => simp only [skolemizeStmt_exit, mapStmtTys_exit]
-  | case8 t md => simp only [skolemizeStmt_typeDecl, mapStmtTys_typeDecl]
-  | case9 =>
+  | case8 =>
     intro _
     simp only [skolemizeStmts_empty, mapStmtsTys_nil]
-  | case10 s rest ihs ihr =>
+  | case9 s rest ihs ihr =>
     intro h
     simp only [allStmtsTys, Bool.and_eq_true] at h
     simp only [skolemizeStmts_cons, mapStmtsTys_cons, ihs h.1, ihr h.2]
@@ -527,9 +526,8 @@ theorem allStmtsTys_skolemizeStmts_of_skolemizeTy (nm : Option String) (σ : Rig
       optExpr_skolemizeBody_of_skolemizeTy nm σ Q hsk hfix m h.1.1.2⟩,
       labeled_skolemizeBody_of_skolemizeTy nm σ Q hsk hfix i h.1.2⟩, ih h.2⟩
   | case7 l md => simp only [skolemizeStmt_exit, allStmtTys]
-  | case8 t md => simp only [skolemizeStmt_typeDecl, allStmtTys]
-  | case9 => intro _; simp only [skolemizeStmts_empty, allStmtsTys]
-  | case10 s rest ihs ihr =>
+  | case8 => intro _; simp only [skolemizeStmts_empty, allStmtsTys]
+  | case9 s rest ihs ihr =>
     intro h
     simp only [skolemizeStmts_cons, allStmtsTys, Bool.and_eq_true] at h ⊢
     exact ⟨ihs h.1, ihr h.2⟩

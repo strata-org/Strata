@@ -343,7 +343,6 @@ private theorem runLits_mustTerminate {π : String → Option Procedure} {fuel :
   | Stmt.ite _ _ _ _ :: _, _, _, _, h, _, _, _, _, _ => by simp [runLitsProgresses] at h
   | Stmt.loop _ _ _ _ _ :: _, _, _, _, h, _, _, _, _, _ => by simp [runLitsProgresses] at h
   | Stmt.exit _ _ :: _, _, _, _, h, _, _, _, _, _ => by simp [runLitsProgresses] at h
-  | Stmt.typeDecl _ _ :: _, _, _, _, h, _, _, _, _, _ => by simp [runLitsProgresses] at h
 
 /-- **Straight-line code over literals terminates.**  A body that `runLits` runs from no
     bindings with every write at the type of its target (`runLitsProgresses`), from an

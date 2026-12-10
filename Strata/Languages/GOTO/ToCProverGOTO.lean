@@ -425,9 +425,6 @@ def Stmt.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
     let (trans, idx) := emitUncondGoto srcLoc trans
     return { trans with pendingExits := (idx, label) :: trans.pendingExits }
 
-  | .typeDecl _tc _md =>
-    -- Type declarations are not yet supported in GOTO translation
-    .error "typeDecl: Unimplemented statement."
 termination_by Stmt.sizeOf s
 decreasing_by all_goals simp_all <;> omega
 

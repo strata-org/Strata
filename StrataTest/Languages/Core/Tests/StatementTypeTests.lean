@@ -191,26 +191,6 @@ info: ok: {
               [.block "label_0" [] .empty]
           return (format ans.fst)
 
--- Two sibling blocks may each declare the same type name.
-/--
-info: ok: {
-  b1 :
-  {
-    type MyT (arity 0)
-  }
-  b2 :
-  {
-    type MyT (arity 0)
-  }
-}
--/
-#guard_msgs in
-#eval do
-  let ans ← Statement.typeCheck LContext.default TEnv.default Program.init none
-    [ .block "b1" [ .typeDecl { name := "MyT", params := [] } .empty ] .empty,
-      .block "b2" [ .typeDecl { name := "MyT", params := [] } .empty ] .empty ]
-  return format ans.fst
-
 -- A local variable with a reserved name is accepted.
 /--
 info: ok: ({
@@ -269,37 +249,12 @@ info: ok: ({
 
 end Tests
 
-/-! ## A body-local type is in scope only after its declaration, within its block
+/-! ## Written type variables at program-level types -/
 
-A variable's stored type may name only types in scope at the variable. -/
-
-section BodyLocalTypeDeclScopeTests
+section WrittenTyVarScopeTests
 open Std (Format)
 open Core.TestUtil (declNondet firstLineVerdict stmtEnv var)
 open Lambda
-
-/-- The identity function applied to `y`. -/
-private def idAppY : Core.Expression.Expr :=
-  LExpr.app Core.coreLoc (LExpr.abs Core.coreLoc "z" none (LExpr.bvar Core.coreLoc 0))
-      (LExpr.fvar Core.coreLoc "y" none)
-
-/-- `y` at a type variable, then type `MyT`, then `x : MyT`, and an assertion `y = x` that solves
-    `y`'s type to `MyT`, which is not in scope where `y` is declared. -/
-private def typeDeclAfterUseStmts : List Statement :=
-  [ Statement.init "y" (.forAll [] (.ftvar "a")) .nondet .empty,
-    .typeDecl { name := "MyT", params := [] } .empty,
-    Statement.init "x" (.forAll [] (.tcons "MyT" [])) .nondet .empty,
-    Statement.assert "a1" (LExpr.eq Core.coreLoc idAppY (LExpr.fvar Core.coreLoc "x" none)) .empty ]
-
-/-- Type `MyT`, then `x : MyT`. -/
-private def typeDeclBeforeUseStmts : List Statement :=
-  [ .typeDecl { name := "MyT", params := [] } .empty,
-    Statement.init "x" (.forAll [] (.tcons "MyT" [])) .nondet .empty ]
-
-/-- A type declared in a block, then a variable of that type after the block. -/
-private def typeDeclEscapingBlockStmts : List Statement :=
-  [ .block "b" [ .typeDecl { name := "LocalOnly", params := [] } .empty ] .empty,
-    Statement.init "x" (.forAll [] (.tcons "LocalOnly" [])) .nondet .empty ]
 
 mutual
 /-- The declared types in `s`; nested lists in brackets, conditional branches split by `|`. -/
@@ -316,74 +271,25 @@ private def stmtsDeclTys : List Statement → List Format
   | s :: ss => stmtDeclTys s ++ stmtsDeclTys ss
 end
 
+private def tyT : TypeConstructor := { name := "T", params := [] }
+
+private def tyU : TypeConstructor := { name := "U", params := [] }
+
+/-- `initTyContext` with the types `T` and `U` registered, as their program-level declarations
+    register them. -/
+private def tyTUContext : LContext CoreLParams :=
+  match (do
+      let C ← TypeConstructor.typeCheck tyT initTyContext
+      TypeConstructor.typeCheck tyU C) with
+  | .ok C => C
+  | .error _ => initTyContext
+
 /-- The statement checker's error on `ss`, or the declared types of its output as in
     `stmtsDeclTys`. -/
 private def stmtScopedVerdict (ss : List Statement) : Format :=
-  match Statement.typeCheck initTyContext stmtEnv Program.init none ss with
+  match Statement.typeCheck tyTUContext stmtEnv Program.init none ss with
   | .error e => Std.format e
   | .ok (ss', _) => f!"ok, declared types: {Format.joinSep (stmtsDeclTys ss') ", "}"
-
-/-- The statement checker's verdict on `ss`, with the first line of any diagnostic. -/
-private def stmtFirstLine (ss : List Statement) : Format :=
-  firstLineVerdict (Statement.typeCheck initTyContext stmtEnv Program.init none ss)
-
-/--
-info: Variable `y` has type `MyT`, which is not declared where `y` is declared. A `type`
-declaration inside a body is in scope for the statements that follow it, and only within its own
-block.
--/
-#guard_msgs (whitespace := lax) in
-#eval stmtScopedVerdict typeDeclAfterUseStmts
-
-/--
-info: ok, declared types: x : MyT
--/
-#guard_msgs (whitespace := lax) in
-#eval stmtScopedVerdict typeDeclBeforeUseStmts
-
-/-- `y` at `a → int`, then type `MyT` and `x : MyT → int`, and an assertion `y = x` that solves
-    `y`'s type to one using `MyT`, which is not in scope where `y` is declared. -/
-private def typeDeclAfterUseArrowStmts : List Statement :=
-  [ Statement.init "y" (.forAll [] (.tcons "arrow" [.ftvar "a", .tcons "int" []])) .nondet
-      .empty,
-    .typeDecl { name := "MyT", params := [] } .empty,
-    Statement.init "x" (.forAll [] (.tcons "arrow" [.tcons "MyT" [], .tcons "int" []])) .nondet
-      .empty,
-    Statement.assert "a1" (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "y" none)
-                           (LExpr.fvar Core.coreLoc "x" none)) .empty ]
-
-/-- As `typeDeclAfterUseArrowStmts`, with `y`'s type solved to one using two later types. -/
-private def typeDeclAfterUseTwoStmts : List Statement :=
-  [ Statement.init "y" (.forAll [] (.tcons "arrow" [.ftvar "a", .ftvar "b"])) .nondet .empty,
-    .typeDecl { name := "MyT", params := [] } .empty,
-    .typeDecl { name := "MyU", params := [] } .empty,
-    Statement.init "x" (.forAll [] (.tcons "arrow" [.tcons "MyT" [], .tcons "MyU" []])) .nondet
-      .empty,
-    Statement.assert "a1" (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "y" none)
-                           (LExpr.fvar Core.coreLoc "x" none)) .empty ]
-
-/--
-info: Variable `y` has type `(arrow MyT int)`, which uses `MyT`, but that type is not declared
-where `y` is declared. A `type` declaration inside a body is in scope for the statements that
-follow it, and only within its own block.
--/
-#guard_msgs (whitespace := lax) in
-#eval stmtScopedVerdict typeDeclAfterUseArrowStmts
-
-/--
-info: Variable `y` has type `(arrow MyT MyU)`, which uses `MyT`, `MyU`, but those types are not
-declared where `y` is declared. A `type` declaration inside a body is in scope for the statements
-that follow it, and only within its own block.
--/
-#guard_msgs (whitespace := lax) in
-#eval stmtScopedVerdict typeDeclAfterUseTwoStmts
-
--- A declaration after the block cannot use the block's type.
-/--
-info: REJECTED: Type LocalOnly is not an instance of a previously registered type!
--/
-#guard_msgs (whitespace := lax) in
-#eval stmtFirstLine typeDeclEscapingBlockStmts
 
 /-! ## Written type variables are scoped by block
 
@@ -397,23 +303,24 @@ private def bodyPgm (ss : List Statement) (typeArgs : List TyIdentifier := [])
           spec := { preconditions := [], postconditions := [] },
           body := .structured ss false } .empty ]}
 
-/-- The procedure checker's error on body `ss`, or the declared types of the elaborated body. -/
+/-- The procedure checker's error on body `ss`, in a program declaring the types `T` and `U`, or
+    the declared types of the elaborated body. -/
 private def procVerdict (ss : List Statement) : Format :=
-  match Core.Program.typeCheck initTyContext Lambda.TEnv.default (bodyPgm ss) with
+  match Core.Program.typeCheck initTyContext Lambda.TEnv.default
+      { decls := [.type (.con tyT) .empty, .type (.con tyU) .empty] ++ (bodyPgm ss).decls } with
   | .error e => Std.format e
   | .ok (p, _) =>
     match p.decls with
-    | [.proc pr _] =>
+    | [_, _, .proc pr _] =>
       match pr.body with
       | .structured b _ => f!"ok, declared types: {Format.joinSep (stmtsDeclTys b) ", "}"
       | .cfg _ _ => "unexpected control-flow-graph body"
       | .abstract => "unexpected abstract body"
     | _ => "unexpected declarations"
 
-/-- Declares `T` and solves the type variable `b` to `T` through `y`. -/
+/-- Solves the type variable `b` to `T` through `y`. -/
 private def solveToTStmts : List Statement :=
-  [ .typeDecl { name := "T", params := [] } .empty,
-    Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
+  [ Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
     Statement.init "y" (.forAll [] (.ftvar "b")) (.det (LExpr.fvar Core.coreLoc "x" none)) .empty ]
 
 /-- `solveToTStmts` as a block. -/
@@ -432,21 +339,19 @@ private def tyVarSolvedInBlockThenUsedStmts : List Statement :=
 private def assignAfterBlockStmts : List Statement :=
   [ Statement.init "y" (.forAll [] (.ftvar "b")) .nondet .empty,
     .block "blk" [
-      .typeDecl { name := "T", params := [] } .empty,
       Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
       Statement.set "y" (LExpr.fvar Core.coreLoc "x" none) .empty
     ] .empty,
     Statement.set "y" (LExpr.intConst Core.coreLoc 1) .empty ]
 
-/-- Two sibling blocks, each declaring its own `T` and solving its own `b` to it. -/
+/-- Two sibling blocks, each solving its own `b` to `T`. -/
 private def siblingBlocksSolvingTyVarStmts : List Statement :=
   [ .block "b1" solveToTStmts .empty,
     .block "b2" solveToTStmts .empty ]
 
-/-- Declares `T`, solves `b` to `T` in an inner block, then declares `z` at a `b` of its own. -/
+/-- Solves `b` to `T` in an inner block, then declares `z` at a `b` of its own. -/
 private def outerTypeInnerSolveBody : List Statement :=
-  [ .typeDecl { name := "T", params := [] } .empty,
-    .block "inner" [
+  [ .block "inner" [
       Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
       Statement.init "y" (.forAll [] (.ftvar "b")) (.det (LExpr.fvar Core.coreLoc "x" none)) .empty
     ] .empty,
@@ -462,7 +367,7 @@ private def outerTypeInnerSolveFixedStmts : List Statement :=
       (outerTypeInnerSolveBody ++ [Statement.set "z" (LExpr.intConst Core.coreLoc 1) .empty])
       .empty ]
 
-/-- An inner block declares `T` and solves its `b` to it, inside an outer block that then
+/-- An inner block solves its `b` to `T`, inside an outer block that then
     declares a variable at a `b` of its own, initialized with an integer. -/
 private def innerTypeInnerSolveStmts : List Statement :=
   [ .block "outer" [
@@ -478,7 +383,7 @@ private def blockSolvingTyVarToIntStmts : List Statement :=
     ] .empty,
     Statement.init "after" (.forAll [] (.ftvar "b")) (.det (LExpr.intConst Core.coreLoc 2)) .empty ]
 
-/-- An `if` whose then-branch declares `T` and solves its `b` to it. -/
+/-- An `if` whose then-branch solves its `b` to `T`. -/
 private def iteBranchSolvingTyVarStmts : List Statement :=
   [ .ite .nondet solveToTStmts [] .empty ]
 
@@ -486,7 +391,6 @@ private def iteBranchSolvingTyVarStmts : List Statement :=
     be solved to `T`. -/
 private def blockTypeOnlyGeneratedStmts : List Statement :=
   [ .block "blk" [
-      .typeDecl { name := "T", params := [] } .empty,
       Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
       Statement.assert "a"
         (LExpr.app Core.coreLoc (LExpr.abs Core.coreLoc "z" none
@@ -568,10 +472,6 @@ info: ok, declared types: [x : T]
 
 /-! ### More cases for the scoping of written type variables -/
 
-private def tyT : TypeConstructor := { name := "T", params := [] }
-
-private def tyU : TypeConstructor := { name := "U", params := [] }
-
 /-- `var x : ty := e`. -/
 private def declInit (x : String) (ty : LMonoTy) (e : Expression.Expr) : Statement :=
   Statement.init x (.forAll [] ty) (.det e) .empty
@@ -579,30 +479,18 @@ private def declInit (x : String) (ty : LMonoTy) (e : Expression.Expr) : Stateme
 /-- The written type variable `b`. -/
 private def tyB : LMonoTy := .ftvar "b"
 
-/-- Sibling blocks solving their own `b` to their own block-local types `T` and `U`. -/
+/-- Sibling blocks solving their own `b` to `T` and to `U`. -/
 private def siblingTypesStmts : List Statement :=
-  [ .block "b1" [.typeDecl tyT .empty, declNondet "x" (.tcons "T" []), declInit "y" tyB (var "x")]
+  [ .block "b1" [declNondet "x" (.tcons "T" []), declInit "y" tyB (var "x")]
       .empty,
-    .block "b2" [.typeDecl tyU .empty, declNondet "x" (.tcons "U" []), declInit "y" tyB (var "x")]
+    .block "b2" [declNondet "x" (.tcons "U" []), declInit "y" tyB (var "x")]
       .empty ]
 
-/-- A block solving its `b` to its `T`, then a new `T` after the block and a `b` of its own
-    solved to that `T`. -/
-private def redeclaredTypeAfterBlockStmts : List Statement :=
-  [ .block "blk" [.typeDecl tyT .empty, declNondet "x" (.tcons "T" []), declInit "y" tyB (var "x")]
-      .empty,
-    .typeDecl tyT .empty, declNondet "t" (.tcons "T" []), declInit "z" tyB (var "t") ]
-
-/-- As `redeclaredTypeAfterBlockStmts`, with the block leaving its `b` unsolved. -/
-private def redeclaredTypeAfterUnsolvedBlockStmts : List Statement :=
-  [ .block "blk" [.typeDecl tyT .empty, declNondet "y" tyB] .empty,
-    .typeDecl tyT .empty, declNondet "t" (.tcons "T" []), declInit "z" tyB (var "t") ]
-
-/-- An outer `u : d`, a block solving its `b` to its `T`, then `v` at a `b` of its own, assigned
+/-- An outer `u : d`, a block solving its `b` to `T`, then `v` at a `b` of its own, assigned
     to `u`. The outer `d` and the later `b` are solved to one another, not to `T`. -/
 private def outerAssignedLaterTyVarStmts : List Statement :=
   [ declNondet "u" (.ftvar "d"),
-    .block "blk" [.typeDecl tyT .empty, declNondet "x" (.tcons "T" []), declInit "y" tyB (var "x")]
+    .block "blk" [declNondet "x" (.tcons "T" []), declInit "y" tyB (var "x")]
       .empty,
     declNondet "v" tyB, Statement.set "u" (var "v") .empty ]
 
@@ -621,12 +509,6 @@ private def outerSolvedToBlockTyVarStmts : List Statement :=
 private def outerSolvedToBlockTyVarFixedStmts : List Statement :=
   outerSolvedToBlockTyVarStmts ++ [Statement.set "w" (LExpr.boolConst Core.coreLoc true) .empty]
 
-/-- As `redeclaredTypeAfterUnsolvedBlockStmts`, with the block assigning `y` an integer. -/
-private def redeclaredTypeAfterFixedBlockStmts : List Statement :=
-  [ .block "blk" [.typeDecl tyT .empty, declNondet "y" tyB,
-      Statement.set "y" (LExpr.intConst Core.coreLoc 1) .empty] .empty,
-    .typeDecl tyT .empty, declNondet "t" (.tcons "T" []), declInit "z" tyB (var "t") ]
-
 /-- A block solving its `b` to `int`, followed by a `b` of its own solved to `bool`. -/
 private def blockIntThenOuterBoolStmts : List Statement :=
   [ .block "blk" [declInit "y" tyB (LExpr.intConst Core.coreLoc 1)] .empty,
@@ -643,12 +525,12 @@ private def branchesStmts : List Statement :=
   [ .ite .nondet [declInit "y" tyB (LExpr.intConst Core.coreLoc 1)]
       [declInit "z" tyB (LExpr.boolConst Core.coreLoc true)] .empty ]
 
-/-- An outer `w : c` assigned, inside a block, a value of the block-local type `T`. The outer
-    `c` is solved to `T`, which is not declared where `w` is. -/
+/-- An outer `w : c` assigned, inside a block, a value of type `T`. The outer `c` is solved to
+    `T`. -/
 private def outerTyVarToBlockTypeStmts : List Statement :=
   [ declNondet "w" (.ftvar "c"),
     .block "blk"
-      [.typeDecl tyT .empty, declNondet "x" (.tcons "T" []), Statement.set "w" (var "x") .empty]
+      [declNondet "x" (.tcons "T" []), Statement.set "w" (var "x") .empty]
       .empty ]
 
 /-- A Boolean `w`, a block solving its `b` to `int`, then an assertion annotating `w` with `b`,
@@ -665,25 +547,6 @@ info: ok, declared types: [x : T, y : T], [x : U, y : U]
 -/
 #guard_msgs (whitespace := lax) in
 #eval procVerdict siblingTypesStmts
-
-/--
-info: ok, declared types: [x : T, y : T], t : T, z : T
--/
-#guard_msgs (whitespace := lax) in
-#eval procVerdict redeclaredTypeAfterBlockStmts
-
-/--
-info: Procedure 'P': local 'y' is declared at type variable 'b',
-which is not a type parameter of the procedure
--/
-#guard_msgs (whitespace := lax) in
-#eval procVerdict redeclaredTypeAfterUnsolvedBlockStmts
-
-/--
-info: ok, declared types: [y : int], t : T, z : T
--/
-#guard_msgs (whitespace := lax) in
-#eval procVerdict redeclaredTypeAfterFixedBlockStmts
 
 /--
 info: Procedure 'P': local 'u' is declared at type variable 'b_1', which is not a type
@@ -733,9 +596,7 @@ info: ok, declared types: [y : int | z : bool]
 #eval procVerdict branchesStmts
 
 /--
-info: Procedure 'P': Variable `w` has type `T`, which is not declared where `w` is declared. A
-`type` declaration inside a body is in scope for the statements that follow it, and only within its
-own block.
+info: ok, declared types: w : T, [x : T]
 -/
 #guard_msgs (whitespace := lax) in
 #eval procVerdict outerTyVarToBlockTypeStmts
@@ -798,35 +659,7 @@ info: type variable `b` is not in scope
 #guard_msgs (whitespace := lax) in
 #eval stmtScopedVerdict annotationAfterBlockStmts
 
-/-- A procedure whose block declares a type and a variable of that type. -/
-private def typeDeclInBlockPgm : Program := { decls := [
-  .proc { header := { name := "P", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .block "b" [
-              .typeDecl { name := "MyT", params := [] } .empty,
-              Statement.init "x" (.forAll [] (.tcons "MyT" [])) .nondet .empty
-            ] .empty
-          ] false } .empty
-]}
-
-/-- The type declared in the block of `typeDeclInBlockPgm` and the type of the variable after it,
-    as the checker returns them. -/
-private def blockTypeAndVar (p : Program) : Std.Format :=
-  match p.decls with
-  | [.proc proc _] =>
-    match proc.body with
-    | .structured [.block _ [.typeDecl d _, .cmd (.cmd (.init x ty _ _))] _] _ =>
-      f!"type {d.name}; var {x} : {ty}"
-    | _ => "unexpected shape"
-  | _ => "unexpected shape"
-
-/-- info: ACCEPTED: type MyT; var x : MyT -/
-#guard_msgs in
-#eval Core.TestUtil.verdictWith blockTypeAndVar
-  ((Core.typeCheck .quiet typeDeclInBlockPgm none).mapError (·.message))
-
-end BodyLocalTypeDeclScopeTests
+end WrittenTyVarScopeTests
 
 section NondetCondTests
 

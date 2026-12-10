@@ -133,7 +133,7 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     · exact ⟨trivial, rfl⟩
     · exact ⟨⟨hfe, trivial⟩, rfl⟩
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ => trivial)
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet =>
     intro x ty e _ rest s o v s1 out s' h1 ih Γ hW hR hA
     obtain ⟨ho, hv⟩ := hav h1 hR.1
@@ -189,8 +189,6 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
       (by simp [Block.freeVars, Stmt.freeVars, hy]) T hT w (hρ y ▸ hw)
     exact if ht : t = [] then h1 ht ▸ rE else if he : e = [] then h2 ht he ▸ rT
       else h3 ht he ▸ ⟨⟨rT, rE⟩, trivial⟩
-  · intro tc md rest s out s' ih Γ hW hR hA
-    exact ih hW.2 hR.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
 
 omit iHI iLId iLFvs in
 /-- **The condition of an obligation keeps the type.**  Under `TypedOpLaws`, the condition
@@ -244,7 +242,7 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     · exact ⟨trivial, rfl⟩
     · exact ⟨⟨trivial, trivial⟩, rfl⟩
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ _ => trivial)
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet =>
     intro x ty e _ rest s o v s1 out s' h1 ih Γ hW hR hC hA
     obtain ⟨ho, hv⟩ := hav h1 hR.1
@@ -312,8 +310,6 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
       (by simp [Block.freeVars, Stmt.freeVars, hy]) T hT w (hρ y ▸ hw)
     exact if ht : t = [] then h1 ht ▸ rE else if he : e = [] then h2 ht he ▸ rT
       else h3 ht he ▸ ⟨⟨rT, rE⟩, trivial⟩
-  · intro tc md rest s out s' ih Γ hW hR hC hA
-    exact ih hW.2 hR.2 hC.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
 
 /-- **The SSA phase keeps right-hand sides typed, from the types of the renamed free
     variables.**  Under the typing laws `TypedOpLaws` of the typing predicate `Typ`, when the

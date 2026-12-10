@@ -88,7 +88,7 @@ private theorem shS_transfer : ∀ {s : PStmt P} {σ σ' : SemanticStore P}
     cases c <;> first
       | exact hK (.normal _) (.normal _) trivial h
       | exact Exists.imp (fun _ h => ⟨h.1, hK (.normal _) (.normal _) trivial h.2⟩) h
-  | .exit _ _, _, _, _, _, hK, h | .typeDecl _ _, _, _, _, _, hK, h => hK _ _ (by trivial) h
+  | .exit _ _, _, _, _, _, hK, h => hK _ _ (by trivial) h
   | .ite (.det _) tss ess _, σ, σ', _, _, hK, ⟨h1, h2⟩ => by
     have hP := fun (o o' : Outcome P) ho => hK (o.proj σ) (o'.proj σ') (OSame.proj σ σ' ho)
     constructor <;> split <;> simp only [*, ite_true, ite_false, Bool.false_eq_true] at h1 h2
@@ -170,8 +170,6 @@ private theorem drunS_agr [BEq P.Ident] [LawfulBEq P.Ident] [LawfulHasVal P] (hE
         ⟨_, _, .block h', hm, hO.block l (hA.mono fun _ => List.mem_append_right _)⟩
   | _, _, _, _, _, .exit, _, _, _, _, hC, hA =>
     ⟨[], _, .exit, rfl, rfl, hA.mono fun _ => List.mem_append_right _, hC⟩
-  | _, _, _, _, _, .typeDecl, _, _, _, _, hC, hA =>
-    ⟨[], _, .typeDecl, rfl, hA.mono fun _ => List.mem_append_right _, hC⟩
 end
 
 omit iSF iHI iLI iWL iOp iLF iLFs iHa iBE iLB in

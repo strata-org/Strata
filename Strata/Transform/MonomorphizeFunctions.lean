@@ -914,27 +914,11 @@ def run (p : Program) (cap : Nat := maxSpecializations) : CoreTransformM Program
   Core.Transform.setFactory factory'
   return out
 
-/-- The first type that a structured procedure body of `p` declares, with the name of its
-    procedure. The pass places the copies of functions at the program level, where a type
-    declared in a body is not in scope, so it refuses such a program. -/
-def localTypeDecl? (p : Program) : Option (String × String) :=
-  p.decls.findSome? fun
-    | .proc proc _ => match proc.body with
-      | .structured ss _ =>
-        (Imperative.Block.localTypeDecls ss).head?.map (proc.header.name.name, ·.name)
-      | _ => none
-    | _ => none
-
 end MonomorphizeFunctions
 
 open Core.Transform in
-/-- `CoreTransformM` runner for `MonomorphizeFunctions`. It refuses a program in which a
-    procedure body declares a type (`MonomorphizeFunctions.localTypeDecl?`). -/
+/-- `CoreTransformM` runner for `MonomorphizeFunctions`. -/
 def monomorphizeFunctions (p : Program) : CoreTransformM (Bool × Program) := do
-  if let some (pn, tn) := MonomorphizeFunctions.localTypeDecl? p then
-    throw (Strata.Message.fromString
-      s!"MonomorphizeFunctions: procedure '{pn}' declares the type '{tn}' in its body; \
-        types declared in a procedure body are not supported")
   let p' ← MonomorphizeFunctions.run p
   return (p'.decls != p.decls, p')
 

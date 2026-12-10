@@ -243,11 +243,6 @@ private theorem scopedReads_of_freeVars (sc : Expression.Ident → Prop) :
   | .loop .. :: _, hnl, _ => by
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl; cases hnl
   | .exit _ _ :: _, _, _ => by unfold ScopedReads; trivial
-  | .typeDecl _ _ :: rest, hnl, h => by
-    unfold ScopedReads
-    rw [Block.noLoops_cons, Bool.and_eq_true] at hnl
-    simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, List.nil_append] at h
-    exact scopedReads_of_freeVars _ rest hnl.2 h
 termination_by ss => sizeOf ss
 
 /-- **A CFG whose every edge goes to a later block is acyclic**: with distinct labels, no walk

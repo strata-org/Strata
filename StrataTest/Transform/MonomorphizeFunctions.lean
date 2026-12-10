@@ -1759,8 +1759,8 @@ info: phase #3 `monomorphizeFunctions` requires `noPolymorphicLemmas` but preced
     | .ok _ => IO.println "accepted"
     | .error e => IO.println e
 
-/-! The pipeline phase refuses a program in which a procedure body declares a type: the copies
-of functions go at the program level, where such a type is not in scope. -/
+/-! A type a procedure body declares is a program-level type, so the pass runs on a program
+with one: the copies of functions, which go at the program level, can mention it. -/
 
 private def bodyTypePgm :=
 #strata
@@ -1771,11 +1771,8 @@ procedure P() {
 };
 #end
 
-/--
-info: "MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
-procedure body are not supported"
--/
-#guard_msgs (whitespace := lax) in
+/-- info: "OK" -/
+#guard_msgs in
 #eval match Core.typeCheck quietOpts (translateWithMetaData bodyTypePgm) with
   | .error e => toString e.message
   | .ok tc =>

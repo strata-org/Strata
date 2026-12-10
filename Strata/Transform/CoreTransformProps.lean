@@ -625,7 +625,6 @@ theorem Good.runStmtsRecTyped {I : CoreTransformState → Prop}
         | block => exact .bind hsub fun _ => .pure _
         | ite => exact .bind hsub.1 fun _ => .bind hsub.2 fun _ => .pure _
         | loop => exact .bind hsub fun _ => .pure _
-        | typeDecl => exact .pure _
         | exit => exact .pure _
     · exact .bind (htail _) fun _ => .pure _
 
@@ -781,7 +780,6 @@ private theorem runStmtsRecTyped_const (f : Statement → CoreTransformM (Option
       have hb : ∀ v, runStmtsRecTyped (fun _ => f) (vt.push .empty) body =
           runStmtsRecTyped (fun _ => f) v body := hsub
       simp only [runStmtsRecTyped, htail', hb (vt'.push .empty)]
-    | typeDecl tc md => simp only [runStmtsRecTyped, htail']
     | exit label md => simp only [runStmtsRecTyped, htail']
 
 /-- A run of `runStmtsRecTyped` whose step ignores the variable types is `runStmtsRec`. -/
@@ -814,7 +812,6 @@ theorem runStmtsRec_eq (f : Statement → CoreTransformM (Option (List Statement
             | .loop guard measure invariant body md => do
               let (changed, body') ← runStmtsRec f body
               return (changed, [.loop guard measure invariant body' md])
-            | .typeDecl _ _ => return (false, [s])
             | .exit _ _ => return (false, [s]))
         let (changed0, ss'') ← runStmtsRec f ss'
         return ⟨changed || changed0, sres ++ ss''⟩ : CoreTransformM (Bool × List Statement)) := by

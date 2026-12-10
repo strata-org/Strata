@@ -126,7 +126,7 @@ private def Statement.addVarKeys (ks : Std.HashSet String) (s : Statement) :
   | .ite _ tss ess md =>
     Statements.addVarKeys (Statements.addVarKeys (addVarKeys ks md) tss) ess
   | .loop _ _ _ body md => Statements.addVarKeys (addVarKeys ks md) body
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => addVarKeys ks (Imperative.Stmt.getMetaData s)
+  | .cmd _ | .exit _ _ => addVarKeys ks (Imperative.Stmt.getMetaData s)
   termination_by structural s
 
 /-- `Statement.addVarKeys` on each statement of `ss`. -/
@@ -631,8 +631,6 @@ def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : S
         (body' ++ invAssertsEnd ++ measureAssertsEnd ++ guardAssertsEnd) md])
   | .exit lbl md =>
     return (false, [.exit lbl md])
-  | .typeDecl _ _ =>
-    return (false, [s])  -- Type declarations pass through unchanged
   termination_by s.sizeOf
   decreasing_by all_goals term_by_mem
 end

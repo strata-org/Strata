@@ -332,7 +332,7 @@ theorem reachable_configs_progress_forever {C0 : LContext CoreLParams} {ts0 : Ty
   have hbt := hproc.bodyTyped
   rw [hbody] at hbt
   cases hbt with
-  | structured _ C2 ts2 _ hss =>
+  | structured _ ts2 _ hss =>
     have hground : Statements.Ground ssI := by
       rw [hmap]
       exact body_ground hP hfindP hbody hss hS1ground

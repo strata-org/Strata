@@ -46,7 +46,7 @@ the types it substitutes are registered in the context.
   registered in the context.
 - `CmdWellTyped.subst`, `StatementWellTyped.subst`, `StatementsWellTyped.subst`,
   `CFGWellTypedWith.subst`: the same for commands, statements without calls
-  (`Statement.subst`) and control-flow graphs, from and to the same contexts.
+  (`Statement.subst`) and control-flow graphs, in the same context.
 - `FuncWellTyped.applyTypeSubst`: the same for a function whose expressions and signature have
   `S` applied.
 -/
@@ -331,18 +331,13 @@ theorem CmdWellTyped.subst {C : LContext CoreLParams} {ts ts' : TypeScopes}
 mutual
 
 /-- **A statement without calls typed from `ts` to `ts'` is typed with `S` applied**
-    (`Statement.subst`), from and to the scopes with `S` applied and between the same contexts,
-    when the range of `S` is registered in the context. The program may change, as long as every
-    type it declares is declared by the old program or named in `Y`, and no type the statement
-    declares is named in `Y`. -/
-theorem StatementWellTyped.subst {P P' : Program} {C C' : LContext CoreLParams}
+    (`Statement.subst`), from and to the scopes with `S` applied and in the same context, when
+    the range of `S` is registered in the context. The program may change. -/
+theorem StatementWellTyped.subst {P P' : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement} (S : Subst)
     (hS : Subst.RangeKnown S C.knownTypes) (hnc : Statement.noCalls s = true)
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
-    (hY : ∀ tc ∈ Stmt.localTypeDecls s, ¬ Y tc.name)
-    (h : StatementWellTyped P C ts L s C' ts') :
-    StatementWellTyped P' C (ts.substTys S) L (Core.Statement.Statement.subst S s) C'
+    (h : StatementWellTyped P C ts L s ts') :
+    StatementWellTyped P' C (ts.substTys S) L (Core.Statement.Statement.subst S s)
       (ts'.substTys S) :=
   match h with
   | .cmd _ _ _ c _ hc => by
@@ -351,35 +346,29 @@ theorem StatementWellTyped.subst {P P' : Program} {C C' : LContext CoreLParams}
     | cmd _ _ hc' =>
       rw [Statement_subst_cmd]
       exact .cmd _ _ _ _ _ (.cmd _ _ _ (hc'.subst S hS))
-  | .block _ _ _ _ _ label body md _ hl hb heq => by
+  | .block _ _ _ _ label body md _ hl hb heq => by
     rw [Statement_subst_block]
-    exact .block _ _ _ _ _ _ _ _ _ hl
-      (StatementsWellTyped.subst S hS (noCalls_block hnc)
-        hP (fun tc htc => hY tc (by simpa [Stmt.localTypeDecls] using htc)) hb)
+    exact .block _ _ _ _ _ _ _ _ hl
+      (StatementsWellTyped.subst S hS (noCalls_block hnc) hb)
       (TypeScopes.substTys_equiv S heq)
-  | .ite_det _ _ _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
+  | .ite_det _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
     rw [Statement_subst_ite]
     obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (hc.applyTypeSubst_bool S hS)
-      (StatementsWellTyped.subst S hS hnt
-        hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) ht)
-      (StatementsWellTyped.subst S hS hne
-        hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) he)
+    exact .ite_det _ _ _ _ _ _ _ _ _ _ (hc.applyTypeSubst_bool S hS)
+      (StatementsWellTyped.subst S hS hnt ht)
+      (StatementsWellTyped.subst S hS hne he)
       (TypeScopes.substTys_equiv S heq)
-  | .ite_nondet _ _ _ _ _ _ _ thenb elseb md _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ thenb elseb md _ ht he heq => by
     rw [Statement_subst_ite]
     obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _
-      (StatementsWellTyped.subst S hS hnt
-        hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) ht)
-      (StatementsWellTyped.subst S hS hne
-        hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) he)
+    exact .ite_nondet _ _ _ _ _ _ _ _ _
+      (StatementsWellTyped.subst S hS hnt ht)
+      (StatementsWellTyped.subst S hS hne he)
       (TypeScopes.substTys_equiv S heq)
-  | .loop _ _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
+  | .loop _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
     rw [Statement_subst_loop]
-    refine .loop _ _ _ _ _ _ _ _ _ _ _ (fun g hgd => ?_) (fun m hmd => ?_) (fun p hp => ?_)
-      (StatementsWellTyped.subst S hS (noCalls_loop hnc)
-        hP (fun tc htc => hY tc (by simpa [Stmt.localTypeDecls] using htc)) hb)
+    refine .loop _ _ _ _ _ _ _ _ _ _ (fun g hgd => ?_) (fun m hmd => ?_) (fun p hp => ?_)
+      (StatementsWellTyped.subst S hS (noCalls_loop hnc) hb)
       (TypeScopes.substTys_equiv S heq)
     · cases guard with
       | det g0 =>
@@ -398,35 +387,24 @@ theorem StatementWellTyped.subst {P P' : Program} {C C' : LContext CoreLParams}
   | .exit _ _ _ label md _ hl heq => by
     rw [Statement_subst_exit]
     exact .exit _ _ _ _ _ _ hl (TypeScopes.substTys_equiv S heq)
-  | .typeDecl _ _ _ _ tc md _ hn' hadd heq => by
-    rw [Statement_subst_typeDecl]
-    refine .typeDecl _ _ _ _ _ _ _ (fun n hn => ?_) hadd (TypeScopes.substTys_equiv S heq)
-    rcases hP n hn with h1 | h2
-    · exact hn' n h1
-    · exact fun he => hY tc (by simp [Stmt.localTypeDecls]) (he ▸ h2)
 
 /-- **A statement list without calls typed from `ts` to `ts'` is typed with `S` applied**, from
-    and to the scopes with `S` applied and between the same contexts, when the range of `S` is
+    and to the scopes with `S` applied and in the same context, when the range of `S` is
     registered in the context (`StatementWellTyped.subst`). -/
-theorem StatementsWellTyped.subst {P P' : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.subst {P P' : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement} (S : Subst)
     (hS : Subst.RangeKnown S C.knownTypes) (hnc : Statements.noCalls ss = true)
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
-    (hY : ∀ tc ∈ Block.localTypeDecls ss, ¬ Y tc.name)
-    (h : StatementsWellTyped P C ts L ss C' ts') :
-    StatementsWellTyped P' C (ts.substTys S) L (ss.map (Core.Statement.Statement.subst S)) C'
+    (h : StatementsWellTyped P C ts L ss ts') :
+    StatementsWellTyped P' C (ts.substTys S) L (ss.map (Core.Statement.Statement.subst S))
       (ts'.substTys S) :=
   match h with
   | .nil _ _ _ _ heq => .nil _ _ _ _ (TypeScopes.substTys_equiv S heq)
-  | .cons _ _ _ _ _ _ _ s rest hs hr => by
+  | .cons _ _ _ _ _ s rest hs hr => by
     obtain ⟨hn1, hn2⟩ := noCalls_cons hnc
-    exact .cons _ _ _ _ _ _ _ _ _
-      (StatementWellTyped.subst S hS hn1
-        hP (fun tc htc => hY tc (by simp [Block.localTypeDecls, htc])) hs)
+    exact .cons _ _ _ _ _ _ _
+      (StatementWellTyped.subst S hS hn1 hs)
       (StatementsWellTyped.subst S
-        (Subst.RangeKnown_mono _ _ S hs.contextExtends.knownTypes hS) hn2
-        hP (fun tc htc => hY tc (by simp [Block.localTypeDecls, htc])) hr)
+        hS hn2 hr)
 
 end
 

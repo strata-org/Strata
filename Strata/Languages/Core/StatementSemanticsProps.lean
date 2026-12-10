@@ -2105,7 +2105,7 @@ theorem core_stmt_run_storeHasTyping_extendE
       | .cmd (.cmd (.init x ty e md)) => exact absurd ⟨x, ty, e, md, rfl⟩ hinit
       | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..))
       | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop ..
-      | .exit .. | .typeDecl .. => rfl
+      | .exit .. => rfl
     rw [hnil, VarTyping.extend_nil]
     intro y ty hy
     exact core_stmt_preserves_typedAtE π h_run (hσ y ty hy)
@@ -2189,7 +2189,7 @@ theorem core_stmt_run_terminal_store_isSome_eqE
           subst hρ
           simp only [Stmt.definedVars] at hd
           exact evalCommandE_definedVars_isSome π h_eval hd
-    | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+    | .block .. | .ite .. | .loop .. | .exit .. =>
       simp [Stmt.definedVars] at hd
   · simp only [hd, decide_false, Bool.or_false]
     by_cases hs : (ρ.store n).isSome = true
@@ -2280,7 +2280,6 @@ theorem Statement.mapExprs_id (s : Statement) : Statement.mapExprs id s = s := b
     cases guard <;> simp [Statement.mapExprs, Imperative.Stmt.mapExpr,
                            block_mapExpr_id_of_forall ihb]
   | exit_case l md => simp [Statement.mapExprs, Imperative.Stmt.mapExpr]
-  | typeDecl_case tc md => simp [Statement.mapExprs, Imperative.Stmt.mapExpr]
 
 theorem Statements.mapExprs_id (ss : Statements) : Statements.mapExprs id ss = ss := by
   exact list_mapExprs_id_of_forall (fun s _ => Statement.mapExprs_id s)

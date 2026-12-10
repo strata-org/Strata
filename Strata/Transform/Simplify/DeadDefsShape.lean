@@ -419,13 +419,6 @@ theorem dropDeadDefsStmt_exit (live : Std.HashSet String) (added : List String) 
     dropDeadDefsStmt F D live added (.exit l md) = (.exit l md, live, added) := by
   unfold dropDeadDefsStmt; rfl
 
-/-- A type declaration is left alone and makes nothing live. -/
-theorem dropDeadDefsStmt_typeDecl (live : Std.HashSet String) (added : List String)
-    (tc : TypeConstructor) (md : MetaData Expression) :
-    dropDeadDefsStmt F D live added (Statement.typeDecl tc md) =
-      (Statement.typeDecl tc md, live, added) := by
-  unfold dropDeadDefsStmt; rfl
-
 /-! ## The sweep only adds live names -/
 
 mutual
@@ -448,7 +441,6 @@ theorem live_dropDeadDefsStmt_mono (D : Defined) (live : Std.HashSet String)
     exact live_insertTracked (live_dropDeadDefsAux_mono D live added body h)
   | .cmd c => rw [dropDeadDefsStmt_cmd]; exact live_insertTracked h
   | .exit l md => rw [dropDeadDefsStmt_exit]; exact h
-  | .typeDecl tc md => rw [dropDeadDefsStmt_typeDecl]; exact h
   termination_by sizeOf stmt
 
 /-- Sweeping the two arms of a branch keeps every name live after it live before it. -/
@@ -514,9 +506,6 @@ theorem mem_dropDeadDefsStmt_live (D : Defined) (live : Std.HashSet String)
     simp only [insertTracked_mem, List.map_append, List.mem_append]
   | .exit l md =>
     rw [dropDeadDefsStmt_exit]
-    simp [Stmt.getVars]
-  | .typeDecl tc md =>
-    rw [dropDeadDefsStmt_typeDecl]
     simp [Stmt.getVars]
   | .block l ss md =>
     rw [dropDeadDefsStmt_block, mem_dropDeadDefsAux_live D live added ss n]

@@ -543,9 +543,6 @@ private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
   | _, _, _, _, .exit, _, hr, _, _ => by
     cases hr
     exact ⟨[], .exit, [], .slnil, .nil⟩
-  | _, _, _, _, .typeDecl, _, hr, _, _ => by
-    cases hr
-    exact ⟨[], .typeDecl, [], .slnil, .nil⟩
   | _, σ, _, _, .loop_exit hg, _, hr, _, _ => by
     obtain ⟨n, body', -, -, rfl⟩ := hr.loop_inv
     exact LoopRunRes.ite (allowed := allowed) (body' := body') (.inl ⟨rfl, rfl, hg⟩)

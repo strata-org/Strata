@@ -62,9 +62,6 @@ abbrev Statement.call (pname : String) (tyArgs : Option (List Expression.Ty))
 @[match_pattern]
 abbrev Statement.cover (label : String) (b : Expression.Expr) (md : MetaData Expression) :=
   @Stmt.cmd Expression Command (CmdExt.cmd (Cmd.cover label b md))
-@[match_pattern]
-abbrev Statement.typeDecl (tc : TypeConstructor) (md : MetaData Expression) :=
-  @Stmt.typeDecl Expression Command tc md
 
 ---------------------------------------------------------------------
 
@@ -102,7 +99,6 @@ def Statement.eraseTypes (s : Statement) : Statement :=
     let body' := Statements.eraseTypes bss
     .loop guard measure invariant body' md
   | .exit l md => .exit l md
-  | .typeDecl tc md => .typeDecl tc md
 
 def Statements.eraseTypes (ss : Statements) : Statements :=
   match ss with
@@ -129,7 +125,7 @@ def Statement.collectAssertIds (s : Statement) : List (Imperative.AssertId Expre
   | .loop _ _ inv body_ss md =>
     inv.mapIdx (fun i lp => ⟨lp.1, md.invariantMd i⟩) ++
       Statements.collectAssertIds body_ss
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 
 /-- Collect all `AssertId Expression`s in a list of statements. -/
@@ -216,7 +212,6 @@ def Statement.substFvar (s : Core.Statement)
           (Block.substFvar body fr to)
           metadata
   | .exit _ _ => s
-  | .typeDecl _ _ => s  -- Type declarations don't contain expressions
 end
 
 ---------------------------------------------------------------------
@@ -246,7 +241,6 @@ def Statement.renameLhs (s : Core.Statement)
   | .loop m g i b md =>
     .loop m g i (Block.renameLhs b fr to) md
   | .havoc l md => .havoc (if l.name == fr then to else l) md
-  | .typeDecl _ _ => s  -- Type declarations don't have lhs variables
   | .assert _ _ _ | .assume _ _ _ | .cover _ _ _ | .exit _ _ => s
 end
 
@@ -381,7 +375,6 @@ def allStmtTys (p : LMonoTy → Bool) (s : Statement) : Bool :=
     allExprOrNondetTys p g && m.all (allExprTys p)
       && i.all (fun (_, e) => allExprTys p e) && allStmtsTys p bss
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 /-- Does every type annotation in a list of statements satisfy `p`? -/
 def allStmtsTys (p : LMonoTy → Bool) (ss : List Statement) : Bool :=
   match ss with
@@ -401,7 +394,6 @@ mutual
   | .ite _ thenb elseb _ => Statements.AllDeclTys p thenb ∧ Statements.AllDeclTys p elseb
   | .loop _ _ _ body _ => Statements.AllDeclTys p body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- Every statement of the list satisfies `Statement.AllDeclTys p`. -/
 @[expose] def Statements.AllDeclTys (p : LTy → Prop) : List Statement → Prop
@@ -462,7 +454,7 @@ def stmtOwnCollect : Statement → List β
   | .cmd c => cmdCollect fe ft c
   | .ite cond _ _ _ => cond.toList.flatMap fe
   | .loop g m i _ _ => (Statement.loopExprs g m i).flatMap fe
-  | .block _ _ _ | .exit _ _ | .typeDecl _ _ => []
+  | .block _ _ _ | .exit _ _ => []
 
 mutual
 /-- What `fe` and `ft` collect from a statement and the statement lists nested in it. -/
@@ -471,7 +463,7 @@ def stmtCollect (s : Statement) : List β :=
     match s with
     | .block _ bss _ | .loop _ _ _ bss _ => stmtsCollect bss
     | .ite _ tss ess _ => stmtsCollect tss ++ stmtsCollect ess
-    | .cmd _ | .exit _ _ | .typeDecl _ _ => []
+    | .cmd _ | .exit _ _ => []
 /-- What `fe` and `ft` collect from a list of statements. -/
 def stmtsCollect (ss : List Statement) : List β :=
   match ss with
@@ -488,7 +480,7 @@ mutual
   | .cmd c => [c]
   | .block _ bss _ | .loop _ _ _ bss _ => stmtsCmds bss
   | .ite _ tss ess _ => stmtsCmds tss ++ stmtsCmds ess
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 /-- The commands of a list of statements, in order. -/
 @[expose] def stmtsCmds (ss : List Statement) : List Command :=
   match ss with
@@ -541,7 +533,6 @@ def Statement.collectExprsInto (acc : Array Expression.Expr) (s : Statement) :
     let acc := match measure with | some m => acc.push m | none => acc
     Statements.collectExprsInto (inv.foldl (fun acc p => acc.push p.2) acc) body
   | .exit _ _ => acc
-  | .typeDecl _ _ => acc
 
 /-- `Statement.collectExprsInto` over a list of statements, in order. -/
 def Statements.collectExprsInto (acc : Array Expression.Expr) (ss : List Statement) :
@@ -688,7 +679,6 @@ def Statement.callSites : Statement → List CallSite
   | .ite _ thenBody elseBody _ => Statements.callSites thenBody ++ Statements.callSites elseBody
   | .loop _ _ _ body _ => Statements.callSites body
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- The calls in statements, at any nesting depth, in order. -/
 def Statements.callSites : Statements → List CallSite

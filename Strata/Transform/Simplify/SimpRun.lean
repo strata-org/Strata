@@ -127,7 +127,7 @@ private theorem Ctx.Fixed.record {base ctx : Ctx} (h : ctx.Fixed base) (x : Core
 
 /-- Joining the contexts of a branch keeps the fixed fields. -/
 private theorem Ctx.Fixed.join {base ctx : Ctx} (h : ctx.Fixed base) (live : List Ctx)
-    (a d t : Std.HashSet String) : (ctx.join live a d t).Fixed base := by
+    (a d : Std.HashSet String) : (ctx.join live a d).Fixed base := by
   unfold Ctx.join; split
   · exact h
   · suffices ∀ (c : Ctx) agreed, c.Fixed base → (recordAgreed c agreed).Fixed base from
@@ -455,7 +455,7 @@ open Imperative.BigStep
 /-- The invariant after a branch whose arm `arm` ran to its normal end `σa`. -/
 private theorem inv_ite {base ctx armCtx : Ctx} {M : Expression.Factory} {T : List CoreIdent}
     {Γ Γa : VarTyping Expression}
-    {σ σa : SemanticStore Expression} {live : List Ctx} {types : Std.HashSet String}
+    {σ σa : SemanticStore Expression} {live : List Ctx}
     {ts es arm : List Statement}
     {evs : List (Event Expression)}
     (I : Inv base M T Γ ctx σ) (Ia : Inv base M T Γa armCtx σa) (hmem : armCtx ∈ live)
@@ -468,12 +468,12 @@ private theorem inv_ite {base ctx armCtx : Ctx} {M : Expression.Factory} {T : Li
         Block.definedVars (P := Expression) (C := Command) es false) :
     Inv base M T Γ
       (ctx.join live ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined types)
+        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined)
       (projectStore σ σa) := by
   have hw := (simpStmts_writes ctx ts).union (simpStmts_writes ctx es)
   have hk := keeps_proj (brun_keeps hrun I.wf)
   obtain ⟨ht, hb⟩ := store_keeps I.typed hk projectStore_isSome I.bound
-  refine ⟨I.fixed.join _ _ _ _, ?_, fun y r hm => ?_, ht, hk.1, hb⟩
+  refine ⟨I.fixed.join _ _ _, ?_, fun y r hm => ?_, ht, hk.1, hb⟩
   · exact ValuesSound.join I.vs Ia.vs hmem (Ia.fixed.2.1.trans I.fixed.2.1.symm) hw
       (fun z hz => brun_frame_modifiedOrDefined hrun z fun h => hz (harm z h))
       (fun z hz h0 => brun_undef hrun z (fun h => hz (hdef z h)) h0)
@@ -624,9 +624,6 @@ private theorem simp_runS {base : Ctx} {M : Expression.Factory} {T : List CoreId
   | _, _, _, _, .exit (l := l) (md := md), ctx, Γ, I, _, _, _ => by
     rw [simpStmt_exit]
     exact ⟨_, [], rfl, .exit, .nil, fun _ h => by cases h⟩
-  | _, _, _, _, .typeDecl (tc := tc) (md := md), ctx, Γ, I, _, _, _ => by
-    rw [simpStmt_typeDecl]
-    exact ⟨_, [], rfl, .typeDecl, .nil, fun σ' h => by cases h; exact I⟩
   | _, _, _, _, .loop_exit _, _, _, _, _, _, hnl
   | _, _, _, _, .loop_iter _ _ _, _, _, _, _, _, hnl
   | _, _, _, _, .loop_break _ _, _, _, _, _, _, hnl => by simp [Stmt.noLoops_loop] at hnl

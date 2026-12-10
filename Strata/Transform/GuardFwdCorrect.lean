@@ -419,7 +419,7 @@ private theorem passive_runS : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : L
     obtain ⟨σ1, rfl, hk⟩ := passive_run h hp.1.2
     exact ⟨_, rfl, fun x _ => congrFun (projectStore_keep hk) x⟩
   | _, _, _, _, .ite_true _ _, hp | _, _, _, _, .ite_false _ _, hp | _, _, _, _, .block _, hp
-  | _, _, _, _, .exit, hp | _, _, _, _, .typeDecl, hp | _, _, _, _, .loop_exit _, hp
+  | _, _, _, _, .exit, hp | _, _, _, _, .loop_exit _, hp
   | _, _, _, _, .loop_iter _ _ _, hp | _, _, _, _, .loop_break _ _, hp => by
     simp [Block.passiveForm] at hp
 end
@@ -561,7 +561,7 @@ private theorem gf_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
   | _, _, _, _, .cmd (c := .cmd (.set _ _ _)) _, _, hp, _, _, _
   | _, _, _, _, .ite_true _ _, _, hp, _, _, _ | _, _, _, _, .ite_false _ _, _, hp, _, _, _
   | _, _, _, _, .block _, _, hp, _, _, _ | _, _, _, _, .exit, _, hp, _, _, _
-  | _, _, _, _, .typeDecl, _, hp, _, _, _ | _, _, _, _, .loop_exit _, _, hp, _, _, _
+  | _, _, _, _, .loop_exit _, _, hp, _, _, _
   | _, _, _, _, .loop_iter _ _ _, _, hp, _, _, _ | _, _, _, _, .loop_break _ _, _, hp, _, _, _ => by
     simp [Block.passiveForm] at hp
 end

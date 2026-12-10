@@ -127,8 +127,6 @@ private theorem brunS_wide [DecidableEq P.Ident] [LawfulHasVal P] (hE : EvCongr 
       ⟨_, _, .block h', hm, hO.block l (hW.mono fun _ => List.mem_append_right _)⟩
   | _, _, _, _, .exit, _, _, hW =>
     ⟨[], _, .exit, rfl, rfl, hW.mono fun _ => List.mem_append_right _⟩
-  | _, _, _, _, .typeDecl, _, _, hW =>
-    ⟨[], _, .typeDecl, rfl, hW.mono fun _ => List.mem_append_right _⟩
   | _, _, _, _, .loop_exit hg, _, _, hW =>
     ⟨[], _, .loop_exit ((guard_wide hE hW fun y hy => by simp [Stmt.idents, hy]).2 hg), rfl,
       hW.mono fun _ => List.mem_append_right _⟩

@@ -98,7 +98,6 @@ mutual
   | .block _ ss _ => emitsSome ss
   | .ite _ tss ess _ => emitsSome tss || emitsSome ess
   | .loop _ _ _ body _ => emitsSome body
-  | _ => false
 end
 
 mutual

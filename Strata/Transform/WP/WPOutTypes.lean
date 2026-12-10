@@ -455,9 +455,8 @@ theorem tySpec_other (κ : RE P) (d : Nat) (f : Bool) (s : PStmt P)
   intro st a st' h hi _ _ _
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact ⟨hi, tyOut_nil rfl rfl⟩
 
 omit iL in
 /-- The walk of the empty list has the type property. -/
@@ -729,7 +728,7 @@ theorem wpStmt_tySpec [LawfulHasIdent P] :
     · exact tySpec_iteReal md (wpList_tySpec tss .top d false) (wpList_tySpec ess .top d false)
     · exact tySpec_iteLaid md (fun κ' => wpList_tySpec tss κ' d true)
         (fun κ' => wpList_tySpec ess κ' d true)
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f =>
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f =>
     tySpec_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 

@@ -307,9 +307,9 @@ lemma [nil_refl]: Nil() == Nil();
 #eval typeCheckAfterPipeline (Core.getProgram declaredFreeName).fst
 
 /-! A type a procedure body declares with the name of the opaque type that
-replaces the procedure's type parameter keeps its name, and the opaque type gets
-another one, whether the declaration is in a nested block or in a branch of a
-conditional. -/
+replaces the procedure's type parameter becomes a program-level type that keeps
+its name, and the opaque type gets another one, whether the declaration is in a
+nested block or in a branch of a conditional. -/
 
 def blockOpaqueName :=
 #strata
@@ -324,17 +324,16 @@ procedure P<a> (x : a) {
 #end
 
 /--
-error: MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
-declared in a procedure body are not supported
+info:
+Obligation: refl
+Property: assert
+Result: ✅ pass
 -/
-#guard_msgs (whitespace := lax) in
+#guard_msgs in
 #eval Core.verify blockOpaqueName (options := .quiet)
 
-/--
-info: "MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
-declared in a procedure body are not supported"
--/
-#guard_msgs (whitespace := lax) in
+/-- info: "[$__opaque_P_a_0, $__opaque_P_a_1]" -/
+#guard_msgs in
 #eval typeCheckAfterPipeline (Core.getProgram blockOpaqueName).fst
 
 def iteOpaqueName :=
@@ -350,17 +349,16 @@ procedure P<a> (x : a, b : bool) {
 #end
 
 /--
-error: MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
-declared in a procedure body are not supported
+info:
+Obligation: refl
+Property: assert
+Result: ✅ pass
 -/
-#guard_msgs (whitespace := lax) in
+#guard_msgs in
 #eval Core.verify iteOpaqueName (options := .quiet)
 
-/--
-info: "MonomorphizeFunctions: procedure 'P' declares the type '$__opaque_P_a_0' in its body; types
-declared in a procedure body are not supported"
--/
-#guard_msgs (whitespace := lax) in
+/-- info: "[$__opaque_P_a_0, $__opaque_P_a_1]" -/
+#guard_msgs in
 #eval typeCheckAfterPipeline (Core.getProgram iteOpaqueName).fst
 
 /-! The same holds for a type a procedure body declares with the name of the
@@ -379,11 +377,8 @@ procedure Q () {
 };
 #end
 
-/--
-info: "MonomorphizeFunctions: procedure 'Q' declares the type '$__free_nil_refl_0' in its body;
-types declared in a procedure body are not supported"
--/
-#guard_msgs (whitespace := lax) in
+/-- info: "[$__free_nil_refl_0, MyList, $__free_nil_refl_0_1]" -/
+#guard_msgs in
 #eval typeCheckAfterPipeline (Core.getProgram bodyFreeName).fst
 
 /-! A type declared twice is rejected, whatever kinds the two declarations
@@ -523,26 +518,24 @@ def rigidP : Core.Procedure :=
     spec := { preconditions := [], postconditions := [] },
     body := .structured [] false }
 
--- A type `$__rigid_P_a` the body declares differs from the rigid type of `a`.
+-- A type `$__rigid_P_a` the program declares differs from the rigid type of `a`.
 /-- info: REJECTED: Procedure 'P': Rigid type variable 'a' was refined to '$__rigid_P_a' -/
 #guard_msgs in
 #eval coreVerdict
-  { decls := [.proc { rigidP with
+  { decls := [.type (.con { name := "$__rigid_P_a", params := [] }) .empty,
+    .proc { rigidP with
       body := .structured [
-        .typeDecl { name := "$__rigid_P_a", params := [] } .empty,
         Core.Statement.init ⟨"y", ()⟩ (.forAll [] rigidPA) .nondet .empty,
         Core.Statement.set ⟨"y", ()⟩ (.fvar Core.coreLoc ⟨"x", ()⟩ none) .empty] false }
       .empty] }
 
--- A type `$__rigid_P_a` the body declares is not taken for the rigid type of
+-- A type `$__rigid_P_a` the program declares is not taken for the rigid type of
 -- `a`.
 /-- info: ACCEPTED -/
 #guard_msgs in
 #eval coreVerdict
-  { decls := [.proc { rigidP with
-      body := .structured
-        [.typeDecl { name := "$__rigid_P_a", params := [] } .empty] false }
-      .empty] }
+  { decls := [.type (.con { name := "$__rigid_P_a", params := [] }) .empty,
+    .proc rigidP .empty] }
 
 -- A precondition annotated `$__rigid_P_a` is not taken for the type of `a`.
 /--

@@ -539,8 +539,8 @@ mutual
     meet `CallOk`, in scopes agreeing with `Expression.liftTy TyOf`, keeps them agreeing, has
     annotations agreeing with `Expression.liftTy TyOf`, and has its calls typed by `TyOf`. -/
 private theorem StatementWellTyped.uniform {TyOf : Expression.Ident → Option LMonoTy}
-    {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
-    {s : Statement} (h : StatementWellTyped P C ts L s C' ts')
+    {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
+    {s : Statement} (h : StatementWellTyped P C ts L s ts')
     (hag : ∀ x ty, ts.find? x = some ty → Expression.liftTy TyOf x = some ty)
     (hinit : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c)
     (hok : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtCmds s →
@@ -565,13 +565,13 @@ private theorem StatementWellTyped.uniform {TyOf : Expression.Ident → Option L
         List.mem_singleton, CmdExt.call.injEq] at hmem
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hmem
       exact hcall
-  | .block _ _ _ _ _ _ _ _ _ _ hb heq => by
+  | .block _ _ _ _ _ _ _ _ _ hb heq => by
     obtain ⟨-, hann, hcalls⟩ := StatementsWellTyped.uniform hb hag
       (fun c hc => hinit c (by simpa using hc))
       (fun n tyArgs args md hc => hok n tyArgs args md (by simpa using hc))
     exact ⟨agree_of_equiv heq hag, hann,
       fun n tyArgs args md hc => hcalls n tyArgs args md (by simpa using hc)⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hcond ht he heq => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hcond ht he heq => by
     obtain ⟨-, hannt, hcallst⟩ := StatementsWellTyped.uniform ht hag
       (fun c hc => hinit c (by simp [hc]))
       (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
@@ -583,7 +583,7 @@ private theorem StatementWellTyped.uniform {TyOf : Expression.Ident → Option L
     simp only [stmtsCmds_cons, stmtCmds_ite, stmtsCmds_nil, List.append_nil,
       List.mem_append] at hc
     exact hc.elim (hcallst n tyArgs args md) (hcallse n tyArgs args md)
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq => by
     obtain ⟨-, hannt, hcallst⟩ := StatementsWellTyped.uniform ht hag
       (fun c hc => hinit c (by simp [hc]))
       (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
@@ -596,7 +596,7 @@ private theorem StatementWellTyped.uniform {TyOf : Expression.Ident → Option L
     simp only [stmtsCmds_cons, stmtCmds_ite, stmtsCmds_nil, List.append_nil,
       List.mem_append] at hc
     exact hc.elim (hcallst n tyArgs args md) (hcallse n tyArgs args md)
-  | .loop _ _ _ _ _ guard measure _ _ _ _ hg hm hinv hb heq => by
+  | .loop _ _ _ _ guard measure _ _ _ _ hg hm hinv hb heq => by
     obtain ⟨-, hann, hcalls⟩ := StatementsWellTyped.uniform hb hag
       (fun c hc => hinit c (by simpa using hc))
       (fun n tyArgs args md hc => hok n tyArgs args md (by simpa using hc))
@@ -613,15 +613,13 @@ private theorem StatementWellTyped.uniform {TyOf : Expression.Ident → Option L
       exact ScopesAnnotAgree.annotates (hinv p hp).2.2 hag x ty hxp
   | .exit _ _ _ _ _ _ _ heq => by
     exact ⟨agree_of_equiv heq hag, trivial, fun n tyArgs args md hc => by simp at hc⟩
-  | .typeDecl _ _ _ _ _ _ _ _ _ heq => by
-    exact ⟨agree_of_equiv heq hag, trivial, fun n tyArgs args md hc => by simp at hc⟩
 
 /-- A typed statement list whose `init`s declare their variables at their `TyOf` types and whose
     calls meet `CallOk`, in scopes agreeing with `Expression.liftTy TyOf`, keeps them agreeing, has
     annotations agreeing with `Expression.liftTy TyOf`, and has its calls typed by `TyOf`. -/
 private theorem StatementsWellTyped.uniform {TyOf : Expression.Ident → Option LMonoTy}
-    {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
-    {ss : Statements} (h : StatementsWellTyped P C ts L ss C' ts')
+    {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
+    {ss : Statements} (h : StatementsWellTyped P C ts L ss ts')
     (hag : ∀ x ty, ts.find? x = some ty → Expression.liftTy TyOf x = some ty)
     (hinit : ∀ c ∈ stmtsCmds ss, Command.InitUniform TyOf c)
     (hok : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
@@ -632,7 +630,7 @@ private theorem StatementsWellTyped.uniform {TyOf : Expression.Ident → Option 
   match h with
   | .nil _ _ _ _ heq => by
     exact ⟨agree_of_equiv heq hag, trivial, fun n tyArgs args md hc => by simp at hc⟩
-  | .cons _ _ _ _ _ _ _ s _ hs hss => by
+  | .cons _ _ _ _ _ s _ hs hss => by
     have hinits : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c :=
       fun c hc => hinit c (by simp [hc])
     obtain ⟨hag', hann, hcalls⟩ := StatementWellTyped.uniform hs hag hinits
@@ -715,9 +713,9 @@ private def uniformTyping (σ : CoreStore) (ts : TypeScopes) (ss : Statements)
       no nested scope redeclares a variable at another type;
     * `hcallees`: each callee has distinct type parameters that cover the type variables of
       its formals (`ProcWellTyped.typeArgsNodup`, `ProcWellTyped.noUndeclaredVars`). -/
-theorem exists_uniformTyping_of_statementsWellTyped {P : Program} {C C' : LContext CoreLParams}
+theorem exists_uniformTyping_of_statementsWellTyped {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : Statements} {ρ : Imperative.Env Expression}
-    (hss : StatementsWellTyped P C ts L ss C' ts')
+    (hss : StatementsWellTyped P C ts L ss ts')
     (hρ : StoreHasTyping ρ.factory ρ.store ts.find?)
     (hwfs : WellFormedStore ρ.store ρ.factory)
     (hground : Statements.Ground ss)
@@ -1804,8 +1802,6 @@ inductive StmtRel (R : Command → List Command → Prop) : Statement → Statem
       BlockRel R b b' → StmtRel R (.loop g m inv b md) (.loop g m inv b' md)
   | exit {l : String} {md : Imperative.MetaData Expression} :
       StmtRel R (.exit l md) (.exit l md)
-  | typeDecl {tc : TypeConstructor} {md : Imperative.MetaData Expression} :
-      StmtRel R (.typeDecl tc md) (.typeDecl tc md)
 
 /-- The target list `ss'` is the source list `ss` with some commands replaced by command
     lists as `R` allows, statement by statement. -/
@@ -1831,7 +1827,6 @@ mutual
     (∀ x ∈ Imperative.ExprOrNondet.getVars g, ¬ isReserved x) ∧ BlockNoTmp t ∧ BlockNoTmp e
   | .loop g _ _ b _ => (∀ x ∈ Imperative.ExprOrNondet.getVars g, ¬ isReserved x) ∧ BlockNoTmp b
   | .exit .. => True
-  | .typeDecl .. => True
 
 /-- No statement of `ss` mentions a temporary (`StmtNoTmp`). -/
 @[expose] def BlockNoTmp : Statements → Prop
@@ -1866,7 +1861,6 @@ theorem stmtNoTmp_of_vars : ∀ {s : Statement},
     simp only [Stmt.modifiedVars, Stmt.getVars, Stmt.definedVars, Bool.false_eq_true,
       ↓reduceIte, List.mem_append] at hx ⊢ <;> grind
   | .exit .., _ => trivial
-  | .typeDecl .., _ => trivial
 
 /-- `stmtNoTmp_of_vars` for lists. -/
 theorem blockNoTmp_of_vars : ∀ {ss : Statements},
@@ -2143,14 +2137,6 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
       cases hrel with
       | exit =>
         exact ⟨_, [], StepStmtStarE.single .step_exit, .exiting hst hwf,
-          Trace.ImpliesReachabilityAndAssertValidityPerWorld.refl _⟩
-  | step_typeDecl =>
-    intro ct hsim _
-    cases hsim with
-    | stmt hrel hnt hnd hfr hst hwf =>
-      cases hrel with
-      | typeDecl =>
-        exact ⟨_, [], StepStmtStarE.single .step_typeDecl, .terminal hst hwf,
           Trace.ImpliesReachabilityAndAssertValidityPerWorld.refl _⟩
   | step_stmts_nil =>
     intro ct hsim _
@@ -2921,11 +2907,6 @@ theorem runStmts_spec {p : Program} (taken takenVars : Std.HashSet String)
           rw [tmpsOf_loop]
           exact ⟨ib, sb, .inl ⟨_, rfl, .loop hrb⟩, hndb, hmb,
             fun hc => by rw [hcb hc]⟩
-        | typeDecl tc md =>
-          obtain ⟨h1a, rfl⟩ := ok_pair_inj h1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1a
-          exact ⟨hi, fun _ hx => hx, .inl ⟨_, rfl, .typeDecl⟩,
-            by simp [tmpsOf, Stmt.definedVars], by simp [tmpsOf, Stmt.definedVars], fun _ => rfl⟩
         | exit l md =>
           obtain ⟨h1a, rfl⟩ := ok_pair_inj h1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1a
@@ -3360,7 +3341,6 @@ theorem StmtRel.restrict {R : Command → List Command → Prop} {K : List Comma
       (he.restrict fun c hc => hK c (List.mem_append_right _ hc))
   | .loop hb => exact .loop (hb.restrict hK)
   | .exit => exact .exit
-  | .typeDecl => exact .typeDecl
 
 /-- `StmtRel.restrict` for lists. -/
 theorem BlockRel.restrict {R : Command → List Command → Prop} {K : List Command}
@@ -3381,7 +3361,7 @@ mutual
 theorem StmtRel.labels {R : Command → List Command → Prop} {s s' : Statement}
     (h : StmtRel R s s') : Stmt.labels s' = Stmt.labels s := by
   match h with
-  | .cmd _ | .exit | .typeDecl => rfl
+  | .cmd _ | .exit => rfl
   | .block hb => simp [Stmt.labels, hb.labels]
   | .ite ht he => simp [Stmt.labels, ht.labels, he.labels]
   | .loop hb => simp [Stmt.labels, hb.labels]
@@ -3402,7 +3382,7 @@ mutual
 theorem StmtRel.measures {R : Command → List Command → Prop} {s s' : Statement}
     (h : StmtRel R s s') : Stmt.measures s' = Stmt.measures s := by
   match h with
-  | .cmd _ | .exit | .typeDecl => rfl
+  | .cmd _ | .exit => rfl
   | .block hb => simp [Stmt.measures, hb.measures]
   | .ite ht he => simp [Stmt.measures, ht.measures, he.measures]
   | .loop hb => simp [Stmt.measures, hb.measures]
@@ -3427,7 +3407,7 @@ theorem StmtRel.mem_definedVars {R : Command → List Command → Prop} {Q : Exp
     (hx : x ∈ Stmt.definedVars (P := Expression) s' b) :
     x ∈ Stmt.definedVars (P := Expression) s b ∨ Q x := by
   match h with
-  | .cmd _ | .exit | .typeDecl => exact .inl hx
+  | .cmd _ | .exit => exact .inl hx
   | .block hb =>
     cases b
     · simpa [Stmt.definedVars] using hb.mem_definedVars hR false x (by simpa using hx)
@@ -3476,7 +3456,7 @@ theorem StmtRel.mem_initTypes {R : Command → List Command → Prop} {Q : Expre
     (hx : ty ∈ Stmt.initTypes (P := Expression) (C := Command) s') :
     ty ∈ Stmt.initTypes (P := Expression) (C := Command) s ∨ Q ty := by
   match h with
-  | .cmd _ | .exit | .typeDecl => exact .inl hx
+  | .cmd _ | .exit => exact .inl hx
   | .block hb => exact hb.mem_initTypes hR ty hx
   | .ite ht he =>
     simp only [Stmt.initTypes, List.mem_append] at hx ⊢
@@ -3539,7 +3519,7 @@ theorem StmtRel.defUseWellFormed {R : Command → List Command → Prop}
     (hdu : Stmt.defUseWellFormed D df s = Bool.true) :
     Stmt.defUseWellFormed D df s' = Bool.true := by
   match h with
-  | .cmd _ | .exit | .typeDecl => exact hdu
+  | .cmd _ | .exit => exact hdu
   | .block hb =>
     rw [tmpsOf_block] at hnd
     exact hb.defUseWellFormed hR hnd (by simpa [Stmt.definedVars] using hsrc) hD hdu
@@ -3691,7 +3671,7 @@ theorem StmtRel.fvarTypesWellAnnotated {R : Command → List Command → Prop}
     refine hI.annotates hG fun x t hx => ?_
     simp only [Stmt.defUseWellFormed, Bool.and_eq_true, List.all_eq_true] at hdu
     exact hdu.1.1.1 x (Cmd.mem_getVars_of_typed c hx)
-  | .exit | .typeDecl => trivial
+  | .exit => trivial
   | .block hb =>
     rw [tmpsOf_block] at hnd
     exact hb.fvarTypesWellAnnotated hR hnd hinit (by simpa [Stmt.definedVars] using hsrc) hG hI hdu
@@ -5051,7 +5031,7 @@ theorem initEnvWFHoldsAtEntry_of_wellTyped {p : Program} {C0 : LContext CoreLPar
   have hbt := hpt.bodyTyped
   rw [hb] at hbt
   cases hbt with
-  | structured _ C' ts' _ htyped =>
+  | structured _ ts' _ htyped =>
   -- The instance's body is ground.
   have hgb : Statements.Ground (mapStmtsTys (LMonoTy.subst
       (Strata.Util.HMaps.ofScopes [proc.header.typeArgs.zip ms])) ss0) := by
@@ -5128,7 +5108,7 @@ end CalleeGate
 theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → Option Procedure)
     {F : Lambda.Factory CoreLParams} (base cparams : InitEnvWFParams)
     {tv : Std.HashSet String} {ss ss' : Statements}
-    {C C' C0 : Lambda.LContext CoreLParams} {ts ts' ts0 : TypeSpec.TypeScopes}
+    {C C0 : Lambda.LContext CoreLParams} {ts ts' ts0 : TypeSpec.TypeScopes}
     -- When `ss` defines no temporary (the gate gives this: `vars_not_tmp_of_gate`), `ss'` is
     -- `ss` with each call replaced by its callee's contract, with distinct temporaries.
     (hrel : tmpsOf ss = [] → BlockRel (CallReplaces p tv) ss ss' ∧ (tmpsOf ss').Nodup)
@@ -5159,7 +5139,7 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
     (hnr : CalleeNamesNotReserved cparams p ss)
     -- `ss` is typed by the typing relation in the scopes `ts`, declares its variables at ground
     -- monotypes, and declares each variable once.
-    (htyped : TypeSpec.StatementsWellTyped p C ts [] ss C' ts')
+    (htyped : TypeSpec.StatementsWellTyped p C ts [] ss ts')
     (hground : Statements.Ground ss)
     (hnodup : (Block.definedVars ss false).Nodup)
     -- Each call of `ss` has a callee whose preceding factory `F` extends, a callee with distinct

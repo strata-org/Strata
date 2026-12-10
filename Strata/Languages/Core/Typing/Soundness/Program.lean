@@ -569,9 +569,8 @@ private theorem Program.typeCheck.stepThen_type_con_inversion
   elim_err h with resres hres
   elim_err hres with C_new hnew
   elim_err hnew with ctx hcheck
-  have hdecomp := TypeConstructor.typeCheck_decompose tc .program
-    { C with idents := idents } ctx Env hcheck
-  have hctx := hdecomp.2.2 default
+  have hctx := TypeConstructor.typeCheck_decompose tc
+    { C with idents := idents } ctx hcheck default
   simp only [Except.ok.injEq] at hnew hres
   subst hnew
   subst hres
@@ -2744,9 +2743,9 @@ private theorem typeCheckProp_annotAgree (C : Expression.TyContext) (Env Env' : 
       hamb h_sigsFixed hsc ⟨hfind, rfl⟩)
 
 /-- An axiom or lemma check accepted against a set holding every type name in scope, with its
-    elaborated proposition well typed in `ts`, gives a well-typed output declaration `d'` with
-    valid names: an axiom with its proposition replaced by the checked one, or a lemma with its
-    type parameters renamed and its proposition replaced by the checked one. -/
+    elaborated proposition well typed in `ts`, gives a well-typed output declaration `d'`: an axiom
+    with its proposition replaced by the checked one, or a lemma with its type parameters renamed
+    and its proposition replaced by the checked one. -/
 private theorem DeclWellTyped_checkedProp (P : Program) (C : Expression.TyContext)
     (ts : TypeScopes) {d d' : Decl} {C' : Expression.TyContext}
     {check : Std.HashSet String → Expression.TyEnv →
@@ -2759,7 +2758,7 @@ private theorem DeclWellTyped_checkedProp (P : Program) (C : Expression.TyContex
       Lemma.typeCheckIn scope C' Env l = .ok (l', Env'))
     (hcov : ∀ n ∈ scopeTyNames C' Env, n ∈ scope.get)
     (ht : ExprWellTyped C ts e' .bool) :
-    DeclWellTyped P C ts d' C ∧ DeclNamesWF P d' := by
+    DeclWellTyped P C ts d' C := by
   cases d with
   | ax a md =>
     simp only [Decl.propCheck?, Option.some.injEq] at hd
@@ -2768,8 +2767,7 @@ private theorem DeclWellTyped_checkedProp (P : Program) (C : Expression.TyContex
     obtain ⟨_, _, hfacts⟩ :=
       typeCheckProp_success _ "axiom" a.name [] C' Env Env' a.e e' _ hax
         (fun hne => absurd rfl hne) fun hne => absurd rfl hne
-    exact ⟨DeclWellTyped.ax C ts _ md ht (List.eq_nil_of_subset_nil hfacts.annotTyVars_in),
-      trivial⟩
+    exact DeclWellTyped.ax C ts _ md ht (List.eq_nil_of_subset_nil hfacts.annotTyVars_in)
   | lemma l md =>
     simp only [Decl.propCheck?, Option.some.injEq] at hd
     subst hd
@@ -2779,15 +2777,14 @@ private theorem DeclWellTyped_checkedProp (P : Program) (C : Expression.TyContex
       typeCheckProp_success _ "lemma" l.name _ C' Env Env' _ _ _ hprop
         (fun _ => hcov) fun _ _ hn =>
           Lemma.exprTyNames_renameReservedTypeArgs C' Env l _ ▸ hn
-    exact ⟨DeclWellTyped.lemma C ts _ md ht
-      (Lemma.renameReservedTypeArgs_tyArgRenaming C' Env l _ hnodup).2 hfacts.annotTyVars_in,
-      trivial⟩
+    exact DeclWellTyped.lemma C ts _ md ht
+      (Lemma.renameReservedTypeArgs_tyArgRenaming C' Env l _ hnodup).2 hfacts.annotTyVars_in
   | _ => simp [Decl.propCheck?] at hd
 
 /-- What one accepted non-procedure walk step from the output invariant establishes, for the
     output declaration `d'`, context `C2`, environment `Env2` and identifiers `i'` it produces:
     with registered signatures, datatypes and ambient types, `d'` is well typed over the
-    alias-resolved starting scopes and has valid names, and the alias-resolved lookups after the
+    alias-resolved starting scopes, and the alias-resolved lookups after the
     step agree with those before it; the invariant holds again; and the step's results, with
     some scope type-name set, satisfy `R`. -/
 structure OutputNonProcStepFacts (Q : Lambda.Factory CoreLParams → Prop) (program : Program)
@@ -2798,7 +2795,6 @@ structure OutputNonProcStepFacts (Q : Lambda.Factory CoreLParams → Prop) (prog
   wellTyped : FactorySigsKnown C.knownTypes C.functions → C.DatatypesKnown →
     AmbientTypesKnown C.knownTypes Env → ∀ P : Program,
       DeclWellTyped P C Env.context.dealias.types d' C2
-      ∧ DeclNamesWF P d'
       ∧ TContext.FindEq (T := CoreLParams) Env2.context.dealias Env.context.dealias
   invariant : TypeCheckLoopInvariantOutput Q C2 Env2 i'
   aliasFresh : AliasStepFresh program C Env Env2
@@ -2848,7 +2844,7 @@ private theorem type_con_declWellTyped_output
     exact hs.mono hext
   refine ⟨idents, { ctx with idents := C.idents }, Env, Decl.type (.con tc) md,
     fun _ _ _ P => ⟨DeclWellTyped.type_con C _ Env.context.dealias.types tc md hdefault,
-      trivial, TContext.FindEq.refl _⟩,
+      TContext.FindEq.refl _⟩,
     ?_, AliasStepFresh.of_aliases_eq rfl,
     hext, fun hk => AmbientTypesKnown.of_findEq (TContext.FindEq.refl _) hext hk,
     List.Subset.refl _, fun hs hd => ⟨hsigs2 hs, ?_⟩, by simp [Decl.kind], ⟨_, hrec⟩⟩
@@ -2902,7 +2898,6 @@ private theorem type_syn_declWellTyped_output
   refine ⟨idents, C, v, Decl.type (.syn { ts with type := storedTy }) md,
     fun _ _ hk P => ⟨DeclWellTyped.type_syn C Env.context.dealias.types _ md hwfStored
         hw.nameUnregistered hw.bodyTyped.htype,
-      trivial,
       (TContext.dealias_FindEq_of_FreshExtension (T := CoreLParams) htypesEq hext hnewFresh
         hk).symm⟩,
     ?_, ?_, KnownTypesExtends.refl _,
@@ -2960,7 +2955,7 @@ private theorem type_data_declWellTyped_output
   refine ⟨idents, { C' with idents := C.idents }, Env,
     Decl.type (TypeDecl.data block_r) md,
     fun _ _ _ _ => ⟨DeclWellTyped.type_data C _ Env.context.dealias.types block_r md hadd',
-      trivial, TContext.FindEq.refl _⟩,
+      TContext.FindEq.refl _⟩,
     ?_, AliasStepFresh.of_aliases_eq rfl,
     hext, fun hk => AmbientTypesKnown.of_findEq (TContext.FindEq.refl _) hext hk,
     List.Subset.refl _, htabs, by simp [Decl.kind], ⟨_, hrec⟩⟩
@@ -3047,7 +3042,7 @@ private theorem prop_declWellTyped_output
     fun hs _ hk P =>
       have hset := DeclWellTyped_checkedProp P C Env.context.dealias.types hd hcheckAx hcheckLem
         (scopeTyNames_cover_idents_push i hcov) ⟨hA, hB, hagree hs hk⟩
-      ⟨hset.1, hset.2, hfeOut.dealias⟩,
+      ⟨hset, hfeOut.dealias⟩,
     ?_, AliasStepFresh.of_aliases_eq hfeOut.2, KnownTypesExtends.refl _,
     fun hk => AmbientTypesKnown.of_findEq hfeOut (KnownTypesExtends.refl _) hk,
     hfeOut.2 ▸ List.Subset.refl _, fun hs hd => ⟨hs, hd⟩, ?_, ⟨_, hrec⟩⟩
@@ -3157,8 +3152,7 @@ private theorem distinct_declWellTyped_output
       (ets.map fun et => LExpr.unresolved (LExpr.applySubstT et S.subst)) md,
     fun hs _ _ P => ⟨DeclWellTyped.distinct C Env.context.dealias.types l _ md
         ⟨sharedTy, fun e' he' => ⟨(helem e' he').1.1, (helem e' he').1.2, (helem e' he').2 hs⟩⟩
-        hstored,
-      trivial, TContext.FindEq.refl _⟩,
+        hstored, TContext.FindEq.refl _⟩,
     ?_, AliasStepFresh.of_aliases_eq rfl, KnownTypesExtends.refl _,
     fun hk => AmbientTypesKnown.of_findEq (TContext.FindEq.refl _) (KnownTypesExtends.refl _) hk,
     List.Subset.refl _, fun hs hd => ⟨hs, hd⟩, by simp [Decl.kind], ⟨_, hrec⟩⟩
@@ -3228,8 +3222,7 @@ private theorem func_declWellTyped_output
   refine ⟨idents, C.addFactoryFunction func'.toLFunc, Env, Decl.func func' md,
     fun hs _ hk _ => ⟨DeclWellTyped.func C (C.addFactoryFunction func'.toLFunc)
         Env.context.dealias.types func' md hnotrec' hfresh' (hfuncA hs hk)
-        (factoryExtendedBy_addFactoryFunction C func'.toLFunc hfresh'),
-      trivial, TContext.FindEq.refl _⟩, ?_,
+        (factoryExtendedBy_addFactoryFunction C func'.toLFunc hfresh'), TContext.FindEq.refl _⟩, ?_,
     AliasStepFresh.of_aliases_eq rfl, hktExt,
     fun hk => AmbientTypesKnown.of_findEq (TContext.FindEq.refl _) hktExt hk,
     List.Subset.refl _,
@@ -3381,8 +3374,7 @@ private theorem recFuncBlock_declWellTyped_output
         (RecFuncBlock.signatureStubs funcs'))
         (RecFuncBlock.fullContext C funcs') Env.context.dealias.types funcs' md _ _ hnonempty
         hfreshChecked hnoinline' rfl rfl hstubExt hfullExt
-        (fun f hf => hfuncA hs hd hk f hf) hrecursive,
-      trivial, TContext.FindEq.refl _⟩, ?_,
+        (fun f hf => hfuncA hs hd hk f hf) hrecursive, TContext.FindEq.refl _⟩, ?_,
     AliasStepFresh.of_aliases_eq (by rw [hpopCtx]), hktExt,
     fun hk => AmbientTypesKnown.of_findEq (TContext.FindEq.refl _) hktExt hk,
     List.Subset.refl _,
@@ -4273,8 +4265,8 @@ theorem Program.CFGAnalysesCorrect.of_no_cfg {p : Program}
 
 /-- A procedure step accepted against sets holding every type name in scope and every type name
     of the procedure signatures preserves the output invariant and, given registered ambient
-    types and resolved earlier signatures, types its declaration over the alias-resolved scopes
-    with valid names; the walk continues with the same scope type-name set.
+    types and resolved earlier signatures, types its declaration over the alias-resolved scopes;
+    the walk continues with the same scope type-name set.
     It assumes `Procedure.CFGAnalysesCorrect proc`: the graph analyses are correct for a CFG
     body. -/
 private theorem proc_declWellTyped_output
@@ -4296,8 +4288,7 @@ private theorem proc_declWellTyped_output
     ∃ (i' : Identifiers Unit) (C2 : Expression.TyContext) (Env2 : Expression.TyEnv) (d' : Decl),
       (ElaboratedPrefixRel (ProcSigRenamedResolved Env.context.aliases) program acc →
           AmbientTypesKnown C.knownTypes Env →
-          DeclWellTyped { decls := out } C Env.context.dealias.types d' C2
-          ∧ DeclNamesWF { decls := out } d')
+          DeclWellTyped { decls := out } C Env.context.dealias.types d' C2)
         ∧ TypeCheckLoopInvariantOutput Q C2 Env2 i'
         ∧ C2 = C
         ∧ AliasStepFresh program C Env Env2
@@ -4339,8 +4330,7 @@ private theorem proc_declWellTyped_output
       Expression.TyContext) _ _ program proc proc' md htc⟩
   have hagreeJ : ElaboratedPrefixRel (ProcSigRenamedResolved Env.context.aliases) program acc →
       AmbientTypesKnown C.knownTypes Env →
-      DeclWellTyped { decls := out } C Env.context.dealias.types (Decl.proc proc' md) C
-      ∧ DeclNamesWF { decls := out } (Decl.proc proc' md) := by
+      DeclWellTyped { decls := out } C Env.context.dealias.types (Decl.proc proc' md) C := by
     intro hpreR hk
     have hagreeCalls : ProcedureCallsRel ProcSigInstOf (program.resolveSigs Env.context.aliases)
         { decls := out } (Procedure.calledProcedureNames proc') := by
@@ -4360,19 +4350,13 @@ private theorem proc_declWellTyped_output
       (TEnv.RangeKnown_pushEmptySubstScope Env _ hready.substRange) hinv.ctxClosed
       (AmbientTypesKnown.of_context_eq (TEnv.pushEmptySubstScope_context_eq Env) hk) hana
     rw [TEnv.pushEmptySubstScope_context_eq Env, LContext.resolveTable_eq_self hfix] at hsound
-    have hnames : ∀ n ∈ ({ decls := out } : Program).getNames,
-        n ∈ (program.resolveSigs Env.context.aliases).getNames := by
-      rw [Program.resolveSigs_getNames, getNames_out_of_IsWholeProgramWalkResult program out Env'
-        hwalk]
-      exact fun n hn => hn
     have htypeNames : ∀ n ∈ programNamesOfKind { decls := out } .type,
         n ∈ programNamesOfKind (program.resolveSigs Env.context.aliases) .type := by
       rw [programNamesOfKind_resolveSigs,
         programNamesOfKind_out_of_IsWholeProgramWalkResult program out Env' hwalk]
       exact fun n hn => hn
-    exact ⟨DeclWellTyped.proc C Env.context.dealias.types proc' md
-        (TypeSpec.ProcWellTyped.program_congr_calls htypeNames hagreeCalls hsound.1.withIdents),
-      ProcNamesWF.mono hnames hsound.2⟩
+    exact DeclWellTyped.proc C Env.context.dealias.types proc' md
+        (TypeSpec.ProcWellTyped.program_congr_calls htypeNames hagreeCalls hsound.withIdents)
   refine ⟨idents, C, Env2.popSubstScope, Decl.proc proc' md, hagreeJ,
     TypeCheckLoopInvariantOutput.proc_step _ _ C Env Env2 idents program proc proc' md hinv
       hregmono htc, rfl,
@@ -4385,8 +4369,7 @@ private theorem proc_declWellTyped_output
 
 /-- Every successful declaration walk from the output invariant, with a scope type-name set
     holding every type name in scope and a procedure-signature set holding every type name of
-    the procedure signatures, types the emitted suffix over the alias-resolved variable scopes
-    and gives it valid names.
+    the procedure signatures, types the emitted suffix over the alias-resolved variable scopes.
     It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
     bodies. -/
 private theorem goWith_sound_output_generalized (program : Program)
@@ -4405,15 +4388,14 @@ private theorem goWith_sound_output_generalized (program : Program)
       ElaboratedPrefixRel (ProcSigResolvedKnown Env.context.aliases C.knownTypes) program acc →
       RemainingDeclarationsCoverProcedures program acc decls →
       ∃ L C', out = acc.reverse ++ L
-        ∧ DeclsWellTyped { decls := out } C Env.context.dealias.types L C'
-        ∧ DeclsNamesWF { decls := out } L := by
+        ∧ DeclsWellTyped { decls := out } C Env.context.dealias.types L C' := by
   intro decls
   induction decls with
   | nil =>
     intro _ C Env i acc out Env' h _ _ _ _ _ _ _ _ _
     simp only [Program.typeCheck.goWith, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨hout, _⟩ := h
-    exact ⟨[], C, by simp [← hout], DeclsWellTyped.nil _ _, trivial⟩
+    exact ⟨[], C, by simp [← hout], DeclsWellTyped.nil _ _⟩
   | cons d ds IH =>
     intro S C Env i acc out Env' h hscope hinv hsigs hdts hk hwalk hsuffix hpreR hcov
     have hsuffixTail : ds <:+ program.decls := (List.suffix_cons d ds).trans hsuffix
@@ -4438,15 +4420,14 @@ private theorem goWith_sound_output_generalized (program : Program)
           program (Decl.proc proc' md :: acc) := by
         rw [hctx2]
         exact ElaboratedPrefixRel.step_proc hnameEq hdeclared hself hpreR
-      obtain ⟨hJ, hJnames⟩ := hstep (fun x q1 q2 h1 h2 => (hpreR x q1 q2 h1 h2).1) hk
-      obtain ⟨L, C3, houtL, hrest, hrestNames⟩ :=
+      have hJ := hstep (fun x q1 q2 h1 h2 => (hpreR x q1 q2 h1 h2).1) hk
+      obtain ⟨L, C3, houtL, hrest⟩ :=
         IH S C2 Env2 i' (Decl.proc proc' md :: acc) out Env' hrec
           (scopeTyNames_cover_of_context_eq hctx2 hscope) hinv2 hsigs hdts
           (hamb hk)
           hwalk hsuffixTail hpreR2 (hcov.step_proc hnameEq)
       rw [hctx2] at hrest
-      exact ⟨Decl.proc proc' md :: L, C3, by simpa using houtL, .cons _ _ _ _ _ _ hJ hrest,
-        hJnames, hrestNames⟩
+      exact ⟨Decl.proc proc' md :: L, C3, by simpa using houtL, .cons _ _ _ _ _ _ hJ hrest⟩
     | _ =>
       obtain ⟨i', C2, Env2, d', hstepA, hinv2, hfresh, hext, hamb, -, htabs, hkind, S2, hrec,
           hdet⟩ :=
@@ -4454,8 +4435,8 @@ private theorem goWith_sound_output_generalized (program : Program)
           (hdecl _ (List.mem_cons_self ..)) (by simp [Decl.kind]) h
       rw [Program.typeCheck.goWith] at h
       obtain ⟨hsigs2, hdts2⟩ := htabs hsigs hdts
-      obtain ⟨hJ, hJnames, hfe⟩ := hstepA hsigs hdts hk { decls := out }
-      obtain ⟨L, C3, houtL, hrest, hrestNames⟩ := IH S2 C2 Env2 i' (d' :: acc) out Env' hrec
+      obtain ⟨hJ, hfe⟩ := hstepA hsigs hdts hk { decls := out }
+      obtain ⟨L, C3, houtL, hrest⟩ := IH S2 C2 Env2 i' (d' :: acc) out Env' hrec
         (Program.typeCheck.stepThen_next_cover program _ _ h hscope hdet) hinv2 hsigs2 hdts2
         (hamb hk) hwalk hsuffixTail
         (ElaboratedPrefixRel.step_of_kind_ne_proc
@@ -4463,13 +4444,11 @@ private theorem goWith_sound_output_generalized (program : Program)
         (hcov.step_of_kind_ne_proc (by simp [Decl.kind]))
       have hfind : ∀ y, Env.context.dealias.types.find? y = Env2.context.dealias.types.find? y :=
         fun y => (hfe.1 y).symm
-      exact ⟨d' :: L, C3, by simpa using houtL, .cons _ _ _ _ _ _ hJ (hrest.of_find? hfind),
-        hJnames, hrestNames⟩
+      exact ⟨d' :: L, C3, by simpa using houtL, .cons _ _ _ _ _ _ hJ (hrest.of_find? hfind)⟩
 
 /-- Output soundness of the whole-program walk from an empty substitution and accumulator,
     against a set `S` holding every type name in scope: the output declarations are well typed
-    against the alias-resolved table over the alias-resolved variable scopes, and their names
-    are valid.
+    against the alias-resolved table over the alias-resolved variable scopes.
     It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
     bodies. -/
 private theorem Program.typeCheck.goWith_sound_output
@@ -4489,9 +4468,8 @@ private theorem Program.typeCheck.goWith_sound_output
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_ambient : AmbientTypesKnown C.knownTypes Env)
     (hana : program.CFGAnalysesCorrect) :
-    (∃ C', DeclsWellTyped { decls := out } (C.resolveTable Env.context.aliases)
-        Env.context.dealias.types out C')
-      ∧ DeclsNamesWF { decls := out } out := by
+    ∃ C', DeclsWellTyped { decls := out } (C.resolveTable Env.context.aliases)
+        Env.context.dealias.types out C' := by
   have hinv : TypeCheckLoopInvariantOutput FactorySigWF C
       (Program.typeCheck.startEnv Env) C.idents := by
     refine ⟨⟨TEnv.updateSubst_globalScope_preserves_TEnvWF (T := CoreLParams) Env h_env, h_fac,
@@ -4503,7 +4481,7 @@ private theorem Program.typeCheck.goWith_sound_output
     · rw [Program.typeCheck.startEnv_context]; exact h_aliasBodies
     · rw [Program.typeCheck.startEnv_context]; exact h_mono
     · exact Subst.RangeKnown_push_empty C.knownTypes _ (Subst.RangeKnown_empty C.knownTypes)
-  obtain ⟨L, C', houtL, hA, hN⟩ :=
+  obtain ⟨L, C', houtL, hA⟩ :=
     goWith_sound_output_generalized program (procSigTyNameThunk program)
       (procSigTyNameThunk_cover program) hana program.decls _ C _ C.idents [] out Env' h
       (scopeTyNames_cover_of_context_eq (Program.typeCheck.startEnv_context Env) hcov)
@@ -4519,11 +4497,11 @@ private theorem Program.typeCheck.goWith_sound_output
     h_sigsKnown.sigsFixed (AliasNamesFresh.containsName_eq_false hinv.coherent.freshForKnownTypes)
   rw [Program.typeCheck.startEnv_context] at hfix
   rw [LContext.resolveTable_eq_self hfix]
-  exact ⟨⟨C', hA⟩, hN⟩
+  exact ⟨C', hA⟩
 
 /-- Output soundness of the whole-program walk from an empty substitution and accumulator: the
     output declarations are well typed against the alias-resolved table over the alias-resolved
-    variable scopes, and their names are valid. The ambient context must be well formed as for
+    variable scopes. The ambient context must be well formed as for
     input soundness. In addition, the types the function signatures, datatypes, `bool`,
     primitive literals and ambient variables use are registered.
     It assumes `Program.CFGAnalysesCorrect program`: the graph analyses are correct for its CFG
@@ -4544,9 +4522,8 @@ theorem Program.typeCheck.go_sound_output
       LMonoTy.knownInstance c.ty C.knownTypes = true)
     (h_ambient : AmbientTypesKnown C.knownTypes Env)
     (hana : program.CFGAnalysesCorrect) :
-    (∃ C', DeclsWellTyped { decls := out } (C.resolveTable Env.context.aliases)
-        Env.context.dealias.types out C')
-      ∧ DeclsNamesWF { decls := out } out :=
+    ∃ C', DeclsWellTyped { decls := out } (C.resolveTable Env.context.aliases)
+        Env.context.dealias.types out C' :=
   Program.typeCheck.goWith_sound_output program _ C Env out Env' h (scopeTyNameThunk_cover C Env)
     h_env h_fac h_closed h_aliasBodies h_mono h_coh h_sigsKnown h_dts h_bool h_lit h_ambient hana
 
@@ -4729,7 +4706,7 @@ theorem Program.typeCheckIn_sound_output (S : Std.HashSet String)
     ProgramWellTyped (C.resolveTable Env.context.aliases) Env.context.dealias.types program' ∧
     ProgramNamesWF (C.resolveTable Env.context.aliases) program' := by
   obtain ⟨out, hgo, rfl⟩ := Program.typeCheckIn_ok_inv S C Env Env' program program' h
-  obtain ⟨⟨C', hA⟩, hN⟩ :=
+  obtain ⟨C', hA⟩ :=
     Program.typeCheck.goWith_sound_output program S C Env out Env' hgo hcov h_env h_fac
       h_closed h_aliasBodies h_mono h_coh h_sigsKnown h_dts h_bool h_lit h_ambient hana
   have hfresh : ∀ n ∈ ({ decls := out } : Program).getNames,
@@ -4739,7 +4716,7 @@ theorem Program.typeCheckIn_sound_output (S : Std.HashSet String)
   have hnodup := Program.typeCheck.goWith_getNames_nodup_out program C Env out Env' hgo
   have hnodupDecls : (out.flatMap Decl.names).Nodup := hnodup
   refine ⟨⟨fun _ => (List.filter_sublist.flatMap_of_sublist _).nodup hnodupDecls, C', hA⟩,
-    hnodup, hfresh, hN⟩
+    hnodup, hfresh⟩
 
 /-- Output soundness: the program `Program.typeCheck` returns is well typed against the
     alias-resolved table over the alias-resolved variable scopes, and its names are valid. The

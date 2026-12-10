@@ -879,7 +879,6 @@ private theorem fr_stepInterp (fuel : Nat) (k : StmtConfig c) :
           Block.allSubstmts_nil]⟩
       · exact h.2
     | exit l md => exact fr_pure _ fun _ h => h.2
-    | typeDecl _ _ => exact fr_pure _ fun _ h => h.2
   | stmts ss env =>
     match ss with
     | [] => exact fr_pure _ fun _ h => h.2
@@ -1853,7 +1852,6 @@ private theorem stmt_noSym {pre : String} :
     exact block_noSym b fun x hx => h x (by
         simp only [List.mem_append] at hx ⊢; rcases hx with hx | hx <;> simp [hx])
   | .exit l md, _ => by rw [Stmt.allSubstmts_exit]; rfl
-  | .typeDecl tc md, _ => by rw [Stmt.allSubstmts_typeDecl]; rfl
 
 /-- A block none of whose read or declared variables is a symbol name mentions none
     (`BlockNoSym`). -/

@@ -9,6 +9,7 @@ public import Strata.Languages.Core.DDMTransform.Grammar
 public import Strata.Languages.Core.DDMTransform.Bindings
 public import Strata.Languages.Core.DDMTransform.FracLit
 public import Strata.Languages.Core.Procedure
+public import Strata.DL.Lambda.TypeConstructor
 public import StrataDDM.Util.DecimalRat
 public import StrataDDM.Format
 public import Strata.Languages.Core.Factory
@@ -1517,11 +1518,6 @@ partial def stmtToCST {M} [Inhabited M] (s : Core.Statement)
     let labelAnn : Ann String M := ⟨default, label⟩
     let annotsAnn ← metadataToAnn md (← get).annFilter
     pure (.exit_statement default annotsAnn labelAnn)
-  | .typeDecl tc md =>
-    let nameAnn : Ann String M := ⟨default, tc.name⟩
-    let args := typeConArgsToCST (M := M) tc
-    let annotsAnn ← metadataToAnn md (← get).annFilter
-    pure (.typeDecl_statement default annotsAnn nameAnn args)
 
 partial def blockToCST [Inhabited M] (stmts : List Core.Statement)
     : ToCSTM M (CoreDDM.Block M) := do

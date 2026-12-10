@@ -5679,7 +5679,6 @@ where
       let r ← block none σ b body
       pure (if r.isHit then r else .normal σ r.left)
     | .exit label _ => pure (.exiting label σ b)
-    | .typeDecl _ _ => pure (.normal σ b)
   /-- The run of a call of `procName` at the type arguments `tyArgs` with the arguments `args`
       and the metadata `md` from `σ`, as `Calls.callBody` runs it. -/
   call (σ : WorkStore) (b : WorkLeft) (procName : String)
@@ -7709,7 +7708,6 @@ partial def Statement.markedOff : Statement → Statement
     .ite c (t.map Statement.markedOff) (e.map Statement.markedOff) (md.push contractGuardOff)
   | .loop g m invs b md => .loop g m invs (b.map Statement.markedOff) (md.push contractGuardOff)
   | .exit l md => .exit l (md.push contractGuardOff)
-  | .typeDecl tc md => .typeDecl tc (md.push contractGuardOff)
 
 /-! ## Statement tags
 
@@ -7764,7 +7762,6 @@ def Statement.tagged (s : Statement) : StateM Nat Statement := do
   | .loop g m invs b md =>
     return .loop g m invs (← b.mapM Statement.tagged) (MetaData.tagged true k md)
   | .exit l md => pure (.exit l (MetaData.tagged true k md))
-  | .typeDecl tc md => pure (.typeDecl tc (MetaData.tagged true k md))
 termination_by s
 
 /-- The declaration `d` with every statement of its structured procedure body tagged
@@ -7814,7 +7811,6 @@ def Statement.eraseMetaData (s : Statement) : Statement :=
   | .ite c t e _ => .ite c (t.map Statement.eraseMetaData) (e.map Statement.eraseMetaData) .empty
   | .loop g m invs b _ => .loop g m invs (b.map Statement.eraseMetaData) .empty
   | .exit l _ => .exit l .empty
-  | .typeDecl tc _ => .typeDecl tc .empty
 termination_by s
 
 /-- The declaration `d` with no metadata on the statements of its structured procedure body and

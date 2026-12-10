@@ -95,8 +95,6 @@ mutual
 inductive StmtRel : Stmt P (CmdExt P) → Stmt P (CmdExt P) → Prop where
   | cmd (c : CmdExt P) : StmtRel (.cmd c) (.cmd c)
   | exit (l : String) (md : MetaData P) : StmtRel (.exit l md) (.exit l md)
-  | typeDecl (tc : TypeConstructor) (md : MetaData P) :
-      StmtRel (.typeDecl tc md) (.typeDecl tc md)
   | block {l : String} {bss bss' : List (Stmt P (CmdExt P))} {md : MetaData P} :
       BlockRel bss bss' → StmtRel (.block l bss md) (.block l bss' md)
   | ite {c : ExprOrNondet P} {tss tss' ess ess' : List (Stmt P (CmdExt P))}
@@ -181,10 +179,6 @@ private theorem _root_.Imperative.Stmt.loopElimM_rel :
     simp only [Stmt.loopElimM, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h
     exact .exit l md
-  | .typeDecl tc md, γ, s', γ', h, _ => by
-    simp only [Stmt.loopElimM, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact .typeDecl tc md
 
 /-- A successful `Block.loopElimM` eliminates the loops of a list that exits to no label
     starting with `Core.loopElimPrefix`. -/
@@ -252,7 +246,7 @@ mutual
 theorem StmtRel.mem_definedVars {s s' : Stmt P (CmdExt P)} (h : StmtRel s s') (b : Bool)
     (x : P.Ident) : x ∈ Stmt.definedVars s' b ↔ x ∈ Stmt.definedVars s b := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => exact .rfl
+  | .cmd _ | .exit _ _ => exact .rfl
   | .block hb =>
     cases b <;> simp [Stmt.definedVars, hb.mem_definedVars false x]
   | .ite ht he =>
@@ -287,7 +281,7 @@ mutual
 theorem StmtRel.initTypes {s s' : Stmt P (CmdExt P)} (h : StmtRel s s') :
     ∀ ty ∈ Stmt.initTypes s', ty ∈ Stmt.initTypes s := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => exact fun _ h => h
+  | .cmd _ | .exit _ _ => exact fun _ h => h
   | .block hb => simpa [Stmt.initTypes] using hb.initTypes
   | .ite ht he =>
     intro ty hty
@@ -318,7 +312,7 @@ mutual
 theorem StmtRel.labels {s s' : Stmt P (CmdExt P)} (h : StmtRel s s') :
     Stmt.labels s' = Stmt.labels s := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => rfl
+  | .cmd _ | .exit _ _ => rfl
   | .block hb => simp [Stmt.labels, hb.labels]
   | .ite ht he => simp [Stmt.labels, ht.labels, he.labels]
   | @StmtRel.loop _ _ _ _ g body body' md n hb _ =>
@@ -339,7 +333,7 @@ mutual
 theorem StmtRel.measures {s s' : Stmt P (CmdExt P)} (h : StmtRel s s') :
     Stmt.measures s' = Stmt.measures s := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => rfl
+  | .cmd _ | .exit _ _ => rfl
   | .block hb => simp [Stmt.measures, hb.measures]
   | .ite ht he => simp [Stmt.measures, ht.measures, he.measures]
   | @StmtRel.loop _ _ _ _ g body body' md n hb _ =>
@@ -411,7 +405,7 @@ theorem StmtRel.defUseWellFormed {s s' : Stmt P (CmdExt P)} (h : StmtRel s s')
     (httOps : HasOps.getOps (HasBool.tt (P := P)) = [])
     (hdu : Stmt.defUseWellFormed D df s = true) : Stmt.defUseWellFormed D df s' = true := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => exact hdu
+  | .cmd _ | .exit _ _ => exact hdu
   | .block hb =>
     simp only [Stmt.defUseWellFormed] at hdu ⊢
     exact hb.defUseWellFormed hnotFv hnotOps httFv httOps hdu
@@ -501,7 +495,7 @@ theorem StmtRel.fvarTypesWellAnnotated {s s' : Stmt P (CmdExt P)} (h : StmtRel s
     {Γ : VarTyping P} (hw : Stmt.fvarTypesWellAnnotated Γ s) :
     Stmt.fvarTypesWellAnnotated Γ s' := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => exact hw
+  | .cmd _ | .exit _ _ => exact hw
   | .block hb => exact hb.fvarTypesWellAnnotated hnotTy httTy hw
   | .ite ht he =>
     exact ⟨hw.1, ht.fvarTypesWellAnnotated hnotTy httTy hw.2.1,
@@ -637,8 +631,6 @@ mutual
 inductive StmtRelStep (N D : String → Prop) : Stmt P (CmdExt P) → Stmt P (CmdExt P) → Prop where
   | cmd (c : CmdExt P) : StmtRelStep N D (.cmd c) (.cmd c)
   | exit (l : String) (md : MetaData P) : StmtRelStep N D (.exit l md) (.exit l md)
-  | typeDecl (tc : TypeConstructor) (md : MetaData P) :
-      StmtRelStep N D (.typeDecl tc md) (.typeDecl tc md)
   | block {l : String} {bss bss' : List (Stmt P (CmdExt P))} {md : MetaData P} :
       BlockRelStep N D bss bss' → StmtRelStep N D (.block l bss md) (.block l bss' md)
   | ite {c : ExprOrNondet P} {tss tss' ess ess' : List (Stmt P (CmdExt P))} {md : MetaData P} :
@@ -720,7 +712,6 @@ private theorem StmtRelStep.mono {N N' D D' : String → Prop} (hN : ∀ x, N' x
   match h with
   | .cmd c => exact .cmd c
   | .exit l md => exact .exit l md
-  | .typeDecl tc md => exact .typeDecl tc md
   | .block hb => exact .block (hb.mono hN hD)
   | .ite ht he => exact .ite (ht.mono hN hD) (he.mono hN hD)
   | .loop n hl hn hd => exact .loop n hl (fun h => hn (hN n h)) (hD n hd)
@@ -740,7 +731,7 @@ mutual
 private theorem StmtRelStep.some {N D : String → Prop} {E : List String} (hE : ∀ x ∈ E, N x)
     {s s' : Stmt P (CmdExt P)} (h : StmtRelStep N D s s') : StmtRelSome D E s s' := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => exact .keep
+  | .cmd _ | .exit _ _ => exact .keep
   | .block hb => exact .block (hb.some hE)
   | .ite ht he => exact .ite (ht.some hE) (he.some hE)
   | .loop n hl hn hd => exact .loop n hl hd (fun h => hn (hE n h)) (BlockRelSome.refl _)
@@ -769,7 +760,7 @@ mutual
 private theorem StmtRelStep.eq_of_numLoops {N D : String → Prop} {s s' : Stmt P (CmdExt P)}
     (h : StmtRelStep N D s s') (hn : Stmt.numLoops s = 0) : s' = s := by
   match h with
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => rfl
+  | .cmd _ | .exit _ _ => rfl
   | .block hb =>
     simp only [Stmt.numLoops] at hn
     rw [hb.eq_of_numLoops hn]
@@ -858,7 +849,6 @@ private theorem StmtRel.refl_of_numLoops : ∀ {s : Stmt P (CmdExt P)}, Stmt.num
     StmtRel s s
   | .cmd c, _ => .cmd c
   | .exit l md, _ => .exit l md
-  | .typeDecl tc md, _ => .typeDecl tc md
   | .block _ bss _, h => .block (BlockRel.refl_of_numLoops (by simpa [Stmt.numLoops] using h))
   | .ite _ tss ess _, h => by
     simp only [Stmt.numLoops] at h
@@ -1111,8 +1101,6 @@ private theorem runStmtsRec_removeLoop_aux : ∀ (fuel : Nat) (ss : List Stateme
             fun _ => .cmd c, Nat.le_refl _, nofun, fun _ => rfl⟩
         | exit l md => exact Transform.PostGen.pure fun _ h => h ▸ ⟨GenLe.refl _, _, rfl,
             fun _ => .exit l md, Nat.le_refl _, nofun, fun _ => rfl⟩
-        | typeDecl tc md => exact Transform.PostGen.pure fun _ h => h ▸ ⟨GenLe.refl _, _, rfl,
-            fun _ => .typeDecl tc md, Nat.le_refl _, nofun, fun _ => rfl⟩
         | loop g m inv b md => exact absurd rfl (hnl g m inv b md)
         | block l b md =>
           simp only [Stmt.block.sizeOf_spec] at hsz
@@ -1348,11 +1336,11 @@ private theorem havocs_wellTyped {P : Program} {C : Lambda.LContext CoreLParams}
     {L : List String} (md : MetaData Expression) :
     ∀ (M : List Expression.Ident), (∀ x ∈ M, ∃ mty, ts.find? x = some (.forAll [] mty)) →
       StatementsWellTyped P C ts L
-        (M.map fun x => Stmt.cmd (HasHavoc.havoc (P := Expression) (CmdT := Command) x md)) C ts
+        (M.map fun x => Stmt.cmd (HasHavoc.havoc (P := Expression) (CmdT := Command) x md)) ts
   | [], _ => .nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _)
   | x :: M, hM => by
     obtain ⟨mty, hx⟩ := hM x List.mem_cons_self
-    exact .cons _ _ _ _ _ _ _ _ _
+    exact .cons _ _ _ _ _ _ _
       (.cmd _ _ _ _ _ (.cmd _ _ _ (.set_nondet _ _ mty _ _ hx (Strata.Util.HMaps.Equiv.refl _))))
       (havocs_wellTyped md M fun y hy => hM y (List.mem_cons_of_mem _ hy))
 
@@ -1368,14 +1356,14 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
     (h : StmtRelSome D E s s') {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
-    {C C' : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
+    {C : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
     (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hsrc : ∀ l ∈ Block.getBlockLabels.stmtGetBlockLabels s,
       l.startsWith loopElimPrefix = Bool.false)
     (hLsrc : ∀ l ∈ L, l.startsWith loopElimPrefix = Bool.false)
     (hL : ∀ l ∈ L, l ∈ L') (hL' : ∀ l ∈ L', l ∈ L ∨ ∃ k ∈ E, l = arbitraryIterLabel k)
-    (hs : StatementWellTyped P C ts L s C' ts') : StatementWellTyped P' C ts L' s' C' ts' := by
+    (hs : StatementWellTyped P C ts L s ts') : StatementWellTyped P' C ts L' s' ts' := by
   -- A label of the source is neither one of the encodings around nor outside `L`.
   have hnew : ∀ l ∈ L', l ∉ L → l.startsWith loopElimPrefix = Bool.true := by
     intro l hl hnl
@@ -1390,10 +1378,10 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
     cases hpfx
   | .block (l := label) hb =>
     cases hs with
-    | block _ _ _ _ _ _ _ _ _ hl hbody heq =>
+    | block _ _ _ _ _ _ _ hl hbody heq =>
       have hlab : label.startsWith loopElimPrefix = Bool.false :=
         hsrc label (by simp [Block.getBlockLabels.stmtGetBlockLabels])
-      refine .block _ _ _ _ _ _ _ _ _ (fun hm => ?_)
+      refine .block _ _ _ _ _ _ _ _ (fun hm => ?_)
         (BlockRelSome.wellTyped hb hnames hcalls hkt hnot
           (fun l hm => hsrc l (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm]))
           (fun l hm => by
@@ -1420,17 +1408,17 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
     have hse : ∀ l ∈ Block.getBlockLabels ess, l.startsWith loopElimPrefix = Bool.false :=
       fun l hm => hsrc l (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])
     cases hs with
-    | ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc htt hee heq =>
-      exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc
+    | ite_det _ _ _ _ _ _ _ _ _ hc htt hee heq =>
+      exact .ite_det _ _ _ _ _ _ _ _ _ _ hc
         (BlockRelSome.wellTyped ht hnames hcalls hkt hnot hst hLsrc hL hL' htt)
         (BlockRelSome.wellTyped he hnames hcalls hkt hnot hse hLsrc hL hL' hee) heq
-    | ite_nondet _ _ _ _ _ _ _ _ _ _ _ htt hee heq =>
-      exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _
+    | ite_nondet _ _ _ _ _ _ _ _ htt hee heq =>
+      exact .ite_nondet _ _ _ _ _ _ _ _ _
         (BlockRelSome.wellTyped ht hnames hcalls hkt hnot hst hLsrc hL hL' htt)
         (BlockRelSome.wellTyped he hnames hcalls hkt hnot hse hLsrc hL hL' hee) heq
   | .loop (g := g) (body := body) (md := md) n _ _ hnE hb =>
     cases hs with
-    | loop _ _ _ _ _ _ _ _ _ _ _ hg _ _ hbody heq =>
+    | loop _ _ _ _ _ _ _ _ _ hg _ _ hbody heq =>
       -- The encoding: `if g { arb: { havoc: { havocs }; assume g; body' }; havoc: { havocs };
       -- assume ¬g }`.
       have harb : arbitraryIterLabel n ∉ L' := fun hm => by
@@ -1452,8 +1440,8 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
           exact (hbody.find?_of_not_defined hx.2).2 hx.1
       have hhavoc : ∀ L₀ : List String, havocLabel n ∉ L₀ →
           StatementWellTyped P' C ts L₀ (LoopElim.havocBlock n (Block.carriedVars body) md)
-            C ts := fun L₀ hL₀ =>
-        .block _ _ _ _ _ _ _ _ _ hL₀ (havocs_wellTyped _ _ hM)
+            ts := fun L₀ hL₀ =>
+        .block _ _ _ _ _ _ _ _ hL₀ (havocs_wellTyped _ _ hM)
           (Strata.Util.HMaps.Equiv.refl _)
       have hbody' := BlockRelSome.wellTyped hb hnames hcalls hkt hnot
         (L' := arbitraryIterLabel n :: L')
@@ -1472,28 +1460,28 @@ private theorem StmtRelSome.wellTyped {D : String → Prop} {E : List String} {s
       cases g with
       | det g =>
         have hgt := hg g rfl
-        refine .ite_det _ _ C ts C ts _ _ _ _ _ _ hgt ?_
+        refine .ite_det _ _ ts ts _ _ _ _ _ _ hgt ?_
           (.nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _))
           heq
-        refine .cons _ _ _ _ _ _ _ _ _ (.block _ _ _ _ _ _ _ _ _ harb
-          (.cons _ _ _ _ _ _ _ _ _ (hhavoc _ hhvArb)
-            (.cons _ _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _ hgt
+        refine .cons _ _ _ _ _ _ _ (.block _ _ _ _ _ _ _ _ harb
+          (.cons _ _ _ _ _ _ _ (hhavoc _ hhvArb)
+            (.cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _ hgt
               (Strata.Util.HMaps.Equiv.refl _)))) hbody'))
           (Strata.Util.HMaps.Equiv.refl _)) ?_
-        exact .cons _ _ _ _ _ _ _ _ _ (hhavoc _ hhvL)
-          (.cons _ _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
+        exact .cons _ _ _ _ _ _ _ (hhavoc _ hhvL)
+          (.cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
             (ExprWellTyped.not hkt hnot hgt) (Strata.Util.HMaps.Equiv.refl _))))
             (.nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _)))
       | nondet =>
-        refine .ite_nondet _ _ C ts C ts _ _ _ _ _ ?_
+        refine .ite_nondet _ _ ts ts _ _ _ _ _ ?_
           (.nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _)) heq
-        refine .cons _ _ _ _ _ _ _ _ _ (.block _ _ _ _ _ _ _ _ _ harb
-          (.cons _ _ _ _ _ _ _ _ _ (hhavoc _ hhvArb)
-            (.cons _ _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
+        refine .cons _ _ _ _ _ _ _ (.block _ _ _ _ _ _ _ _ harb
+          (.cons _ _ _ _ _ _ _ (hhavoc _ hhvArb)
+            (.cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
               (ExprWellTyped.tt C ts) (Strata.Util.HMaps.Equiv.refl _)))) hbody'))
           (Strata.Util.HMaps.Equiv.refl _)) ?_
-        exact .cons _ _ _ _ _ _ _ _ _ (hhavoc _ hhvL)
-          (.cons _ _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
+        exact .cons _ _ _ _ _ _ _ (hhavoc _ hhvL)
+          (.cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _
             (ExprWellTyped.tt C ts) (Strata.Util.HMaps.Equiv.refl _))))
             (.nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _)))
 
@@ -1503,25 +1491,25 @@ theorem BlockRelSome.wellTyped {D : String → Prop} {E : List String} {ss ss' :
     (h : BlockRelSome D E ss ss') {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
-    {C C' : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
+    {C : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
     (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hsrc : ∀ l ∈ Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
     (hLsrc : ∀ l ∈ L, l.startsWith loopElimPrefix = Bool.false)
     (hL : ∀ l ∈ L, l ∈ L') (hL' : ∀ l ∈ L', l ∈ L ∨ ∃ k ∈ E, l = arbitraryIterLabel k)
-    (hs : StatementsWellTyped P C ts L ss C' ts') : StatementsWellTyped P' C ts L' ss' C' ts' := by
+    (hs : StatementsWellTyped P C ts L ss ts') : StatementsWellTyped P' C ts L' ss' ts' := by
   match h with
   | .nil =>
     cases hs with
-    | nil _ _ _ _ heq => exact .nil _ _ _ _ heq
+    | nil _ _ _ heq => exact .nil _ _ _ _ heq
   | .cons hst hr =>
     cases hs with
-    | cons _ _ _ _ _ _ _ _ _ hs1 hr1 =>
-      exact .cons _ _ _ _ _ _ _ _ _
+    | cons _ _ _ _ _ _ hs1 hr1 =>
+      exact .cons _ _ _ _ _ _ _
         (StmtRelSome.wellTyped hst hnames hcalls hkt hnot
           (fun l hm => hsrc l (by simp [Block.getBlockLabels, hm])) hLsrc hL hL' hs1)
         (BlockRelSome.wellTyped hr hnames hcalls
-          (hkt.trans hs1.contextExtends.knownTypes) (hs1.contextExtends.functions _ _ hnot)
+          hkt hnot
           (fun l hm => hsrc l (by simp [Block.getBlockLabels, hm])) hLsrc hL hL' hr1)
 
 end
@@ -1613,8 +1601,8 @@ theorem procWellTyped_of_blockRelSome {P P' : Program}
     simp only [List.mem_append] at hm ⊢
     exact hm.imp_right (hrel.mem_definedVars v).2
   · cases hb with
-    | structured _ _ _ _ hss =>
-      exact .structured _ _ _ _ (BlockRelSome.wellTyped hrel hnames hcalls hkt hnot hsrc
+    | structured _ _ _ hss =>
+      exact .structured _ _ _ (BlockRelSome.wellTyped hrel hnames hcalls hkt hnot hsrc
         (fun _ h => absurd h List.not_mem_nil) (fun _ h => absurd h List.not_mem_nil)
         (fun _ h => absurd h List.not_mem_nil) hss)
 
@@ -1664,7 +1652,6 @@ theorem _root_.Imperative.LoopElim.StmtRel.mapStmtTys_subst (S : Subst) {s s' : 
   match h with
   | .cmd c => rw [mapStmtTys_cmd]; exact .cmd _
   | .exit l md => rw [mapStmtTys_exit]; exact .exit l md
-  | .typeDecl tc md => rw [mapStmtTys_typeDecl]; exact .typeDecl tc md
   | .block hb => rw [mapStmtTys_block, mapStmtTys_block]; exact .block (hb.mapStmtsTys_subst S)
   | .ite ht he =>
     rw [mapStmtTys_ite, mapStmtTys_ite]

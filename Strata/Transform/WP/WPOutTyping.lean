@@ -219,8 +219,7 @@ theorem Stmt.wellTyped_of_tyOK [LawfulHasFvars P] (hL : TypingLaws Typ Ground) :
     (Block.wellTyped_of_tyOK hL e Γ he fun x hx => hΓ x (fv_ite_arm (.inr hx))).elim
       fun ⟨e1, e2, e3⟩ e4 =>
     ⟨⟨trivial, t1, e1⟩, ⟨t2, e2⟩, ⟨fun _ _ h => (nomatch h), t3, e3⟩, t4, e4⟩
-  | .ite (.det _) _ _ _, _, h, _ | .loop _ _ _ _ _, _, h, _ | .exit _ _, _, h, _
-  | .typeDecl _ _, _, h, _ => h.elim
+  | .ite (.det _) _ _ _, _, h, _ | .loop _ _ _ _ _, _, h, _ | .exit _ _, _, h, _ => h.elim
 
 /-- **A statement list typed against `Θ` is well typed** under every typing `Γ` agreeing with `Θ`
     on its free variables: its expressions are typed (`Block.ExprsTyped`) and every variable it

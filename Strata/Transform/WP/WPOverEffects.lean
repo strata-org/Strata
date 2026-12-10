@@ -388,7 +388,7 @@ private theorem wpStmt_keep [LawfulHasFvar P] [LawfulHasFvars P] {κ : RE P} (h�
       (wpStmt κ d true s).run st = .ok (r, st') → WFSt st →
       (∀ x ∈ Stmt.idents s, ∀ b j, x = freshName b j → st.avoid.contains x = true) →
       Keeps F κ st st' r
-  | .cmd _, _, _, _, h, _, _ | .exit .., _, _, _, h, _, _ | .typeDecl .., _, _, _, h, _, _ =>
+  | .cmd _, _, _, _, h, _, _ | .exit .., _, _, _, h, _, _ =>
     KeepL.frame fun it hit y hy ⟨hA, hI, hv, _⟩ => (cmd_tgt hκ (by simp) h it hit y hy).elim
       (fun h' => nomatch hA.symm.trans h') fun h' => h'.elim hI hv
   | .loop .., _, _, _, h, _, _ | .ite .nondet .., _, _, _, h, _, _ => by

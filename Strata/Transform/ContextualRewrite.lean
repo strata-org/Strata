@@ -256,7 +256,7 @@ def Writes.ofStmt (s : Statement) : Writes :=
     let wt := Writes.ofStmts ts
     let we := Writes.ofStmts es
     .mk ((Writes.union wt).union (Writes.union we)) [wt, we]
-  | .exit .. | .typeDecl .. => .mk {} []
+  | .exit .. => .mk {} []
   termination_by sizeOf s
 
 /-- `Writes.ofStmt` of each statement of `ss`. -/
@@ -328,7 +328,6 @@ def stepStmt (env : Env Theories) (fs : Facts) (s : Statement) (w : Option Write
       (← stepStmts env (← assumeCond env entry g true) body (some wb) false)
     return (.loop g m invs body' md, ← assumeCond env entry g false, exits)
   | .exit l _ => pure (s, Facts.unreachable, [(l, fs)])
-  | .typeDecl .. => pure (s, fs, [])
   termination_by sizeOf s
 
 /-- Rewrite the goals of `ss` in order, threading the facts; `ws` gives the writes of each

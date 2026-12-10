@@ -232,7 +232,6 @@ private theorem cconf_step : ∀ (c : MConfig P R (CmdExt P)) (pend : List R.Eve
         rcases x with ⟨o, p⟩
         rcases o with ρ' | ⟨l, ρ'⟩ <;> simp [closeBlock, Outcome.andThen, cstmt]
   | .stmt (.exit l md) ρ, pend, _ => by simp [cconf, cstmt, MConfig.step, stepK, emit_nil]
-  | .stmt (.typeDecl tc md) ρ, pend, _ => by simp [cconf, cstmt, MConfig.step, stepK, emit_nil]
   | .stmts [] ρ, pend, _ => by simp [cconf, cstmts, MConfig.step, stepK, emit_nil]
   | .stmts (s :: ss) ρ, pend, _ => by simp [cconf, cstmts, MConfig.step, stepK, emit_nil]
   | .terminal ρ, _, h => absurd rfl (h.1 ρ)
@@ -349,7 +348,6 @@ private theorem MConfig.step_returns (scope : String) :
   | .stmt (.loop (.det _) ..) _ => M.Returns.bind fun _ => M.Returns.pure trivial
   | .stmt (.loop .nondet ..) _ => M.Returns.bind fun _ => M.Returns.pure trivial
   | .stmt (.exit ..) _ => M.Returns.pure trivial
-  | .stmt (.typeDecl ..) _ => M.Returns.pure trivial
   | .stmts [] _ => M.Returns.pure trivial
   | .stmts (_ :: _) _ => M.Returns.pure trivial
   | .terminal _ => M.Returns.stuck
@@ -1179,9 +1177,6 @@ theorem landsK_stmt (hD : CallOKK R π chk Kr fin D) {F : List (Frame P R Hdr)}
           exact LandsAtK.pure R h3 (runK_admin_ctx' R π mode chk hK _ sc K _ _
             (MConfig.nonFinal_seq _ _) rfl)
   | .exit l md, K, ρ, pend, s0, r, h =>
-    LandsAtK.pure R h
-      (runK_admin_ctx' R π mode chk hK _ sc K _ _ (MConfig.nonFinal_stmt _ ρ) rfl)
-  | .typeDecl tc md, K, ρ, pend, s0, r, h =>
     LandsAtK.pure R h
       (runK_admin_ctx' R π mode chk hK _ sc K _ _ (MConfig.nonFinal_stmt _ ρ) rfl)
   termination_by structural s => s

@@ -245,29 +245,6 @@ private theorem go_exit_inv {P : Program} {op : Option Procedure} {C C' : LConte
   · simp only [tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
       Except.tryCatch, bind, Except.bind, reduceCtorEq] at h
 
-/-- A successful walk step on a local type declaration registers it with
-    `TypeConstructor.typeCheck` and continues in the returned context. -/
-private theorem go_typeDecl_ok_inv {P : Program} {op : Option Procedure}
-    {C C' : LContext CoreLParams}
-    {Env Env' : TEnv Unit} {tc : TypeConstructor} {md : MetaData Expression}
-    {srest acc ss' : List Statement} {labels : List String} {m : ScopeMap}
-    {st st' : ScopeState}
-    (h : @Core.Statement.typeCheckAux.go P op C Env (Stmt.typeDecl tc md :: srest)
-      acc labels m st = .ok (ss', Env', C', st')) :
-    ∃ Cnew, TypeConstructor.typeCheck tc (.bodyLocal P.getNames) C Env = .ok Cnew ∧
-      @Core.Statement.typeCheckAux.go P op Cnew Env srest
-        (Stmt.typeDecl tc md :: acc) labels m st = .ok (ss', Env', C', st') := by
-  rw [Core.Statement.typeCheckAux.go.eq_def] at h
-  dsimp only at h
-  cases htc : TypeConstructor.typeCheck tc (.bodyLocal P.getNames) C Env with
-  | error e =>
-    rw [htc] at h
-    simp only [tryCatch, tryCatchThe, MonadExceptOf.tryCatch, Except.tryCatch,
-      bind, Except.bind, reduceCtorEq] at h
-  | ok Cnew =>
-    rw [htc] at h
-    exact ⟨Cnew, rfl, h⟩
-
 /-- After an `ite` condition, a successful step checks the then-branch and then the else-branch
     as blocks, threading the environment and walk state. -/
 private theorem ite_branches_inv {P : Program} {op : Option Procedure} {C : LContext CoreLParams}
@@ -561,12 +538,6 @@ theorem go_ok_induct {P : Program} {op : Option Procedure}
         labels m st = .ok (ss', Env', C', st') →
       motive C Env srest (Stmt.exit l md :: acc) labels m st ss' Env' C' st' →
       motive C Env (Stmt.exit l md :: srest) acc labels m st ss' Env' C' st')
-    (typeDecl : ∀ C Env acc labels m st srest tc md Cnew ss' Env' C' st',
-      TypeConstructor.typeCheck tc (.bodyLocal P.getNames) C Env = .ok Cnew →
-      @Core.Statement.typeCheckAux.go P op Cnew Env srest
-        (Stmt.typeDecl tc md :: acc) labels m st = .ok (ss', Env', C', st') →
-      motive Cnew Env srest (Stmt.typeDecl tc md :: acc) labels m st ss' Env' C' st' →
-      motive C Env (Stmt.typeDecl tc md :: srest) acc labels m st ss' Env' C' st')
     (blockScope : ∀ C Env bss acc labels m st ss' Ego Cgo st',
       @Core.Statement.typeCheckAux.go P op C Env.pushEmptyContext bss acc labels m st
         = .ok (ss', Ego, Cgo, st') →
@@ -634,12 +605,7 @@ theorem go_ok_induct {P : Program} {op : Option Procedure}
     obtain ⟨hop, hl, hgo⟩ := go_exit_inv h
     exact exit C Env acc labels m st srest l md ss' Env' C' st' hop hl hgo
       (ih _ _ _ _ _ _ _ _ hgo)
-  | case8 C Env acc labels m st srest tc md ih =>
-    intro ss' Env' C' st' h
-    obtain ⟨Cnew, htc, hgo⟩ := go_typeDecl_ok_inv h
-    exact typeDecl C Env acc labels m st srest tc md Cnew ss' Env' C' st' htc hgo
-      (ih _ _ _ _ _ _ _ _ hgo)
-  | case9 C Env bss acc labels m st push ih ss' Env' C' st' h =>
+  | case8 C Env bss acc labels m st push ih ss' Env' C' st' h =>
     rcases goBlock_ok_inv h with
       ⟨hpush, Ego, Cgo, hgo, rfl, hC⟩ | ⟨hpush, hinit, hne, Cgo, hgo, hC⟩
     · subst C'
@@ -880,7 +846,7 @@ private theorem go_genState_tyGen_mono
       Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen)
     (motiveB := fun _ Env _ _ _ _ _ _ Env' _ _ =>
       Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil => exact fun _ _ _ _ _ _ => Nat.le_refl _
   case cmd =>
@@ -902,7 +868,6 @@ private theorem go_genState_tyGen_mono
       (fun _ => Nat.le_refl _) (fun _ _ _ => Nat.le_trans) (hres C)
     exact Nat.le_trans hhead (Nat.le_trans ihb ih)
   case exit => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
-  case typeDecl => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockScope => exact fun _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
 
@@ -946,7 +911,7 @@ private theorem go_scope_facts
       (Statement.hasTopLevelInit ss = false →
         TContext.Equiv (T := CoreLParams) Env'.context Env.context))
     (motiveB := fun C Env _ _ _ _ _ _ Env' _ _ => FactorySigWF C.functions → EnvScopeStep Env Env')
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h he hf h_ne
   case nil =>
     exact fun _ _ _ _ _ _ he _ _ =>
@@ -979,10 +944,6 @@ private theorem go_scope_facts
   case exit =>
     intro C Env _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih he hf h_ne
     exact hcomb Env Env _ _ _ (EnvScopeStep.refl Env) he h_ne (fun hwf hne => ih hwf hf hne)
-  case typeDecl =>
-    intro C Env _ _ _ _ _ tc _ Cnew _ _ _ _ htc _ ih he hf h_ne
-    exact hcomb Env Env _ _ _ (EnvScopeStep.refl Env) he h_ne
-      (fun hwf hne => ih hwf (TypeConstructor.typeCheck_functions_eq htc ▸ hf) hne)
   case blockScope =>
     intro C Env bss acc labels _ _ _ Ego Cgo _ hgo ih hf he _
     have he1 : LExpr.TEnvWF (T := CoreLParams) Env.pushEmptyContext :=
@@ -1379,45 +1340,45 @@ mutual
     written environment wherever an expression is read. -/
 public inductive StatementSideConditionsΔ (ambientRigids : RigidNames)
     {P : Program} :
-    ∀ {C Cfin : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
+    ∀ {C : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
       {L : List String} {s : Statement},
-      StatementHasType P C Γ Δ L s Cfin Γfin Δfin → Prop where
+      StatementHasType P C Γ Δ L s Γfin Δfin → Prop where
   | cmd {C Γ Γc Δ Δ' L c Γ'}
       (hce : CmdExtHasType C P Δ Γ c Γc Δ')
       (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γc) :
       ReadAvoids ambientRigids Δ' →
       StatementSideConditionsΔ ambientRigids
         (StatementHasType.cmd C Γ Γc Δ Δ' L c Γ' hce hEqv)
-  | block {C Γ Δ Cb Γb Δb L label body md Γ'}
+  | block {C Γ Δ Γb Δb L label body md Γ'}
       (hnot : label ∉ L)
-      (hb : StatementsHasType P C Γ Δ (label :: L) body Cb Γb Δb)
+      (hb : StatementsHasType P C Γ Δ (label :: L) body Γb Δb)
       (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ)
       (hs : StatementsSideConditionsΔ ambientRigids hb) :
       StatementSideConditionsΔ ambientRigids
-        (StatementHasType.block C Γ Δ Cb Γb Δb L label body md Γ' hnot hb hEqv)
-  | ite_det {C Γ Δ Ct Γt Δt Ce Γe Δe L cond thenb elseb md Γ'}
+        (StatementHasType.block C Γ Δ Γb Δb L label body md Γ' hnot hb hEqv)
+  | ite_det {C Γ Δ Γt Δt Γe Δe L cond thenb elseb md Γ'}
       (hcond : LExpr.HasType C Γ (instAnnots Δ cond) (.forAll [] .bool))
       (hcondAnn : WrittenAnnotsOk C Γ cond)
       (hcondScope : AnnotsInScope C.rigidTypeVars Δ cond)
       (hread : ReadAvoids ambientRigids Δ)
-      (ht : StatementsHasType P C Γ Δ L thenb Ct Γt Δt)
-      (he : StatementsHasType P C Γ Δ L elseb Ce Γe Δe)
+      (ht : StatementsHasType P C Γ Δ L thenb Γt Δt)
+      (he : StatementsHasType P C Γ Δ L elseb Γe Δe)
       (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ)
       (hst : StatementsSideConditionsΔ ambientRigids ht)
       (hse : StatementsSideConditionsΔ ambientRigids he) :
       StatementSideConditionsΔ ambientRigids
-        (StatementHasType.ite_det C Γ Δ Ct Γt Δt Ce Γe Δe L cond thenb elseb md Γ'
+        (StatementHasType.ite_det C Γ Δ Γt Δt Γe Δe L cond thenb elseb md Γ'
           hcond hcondAnn hcondScope ht he hEqv)
-  | ite_nondet {C Γ Δ Ct Γt Δt Ce Γe Δe L thenb elseb md Γ'}
-      (ht : StatementsHasType P C Γ Δ L thenb Ct Γt Δt)
-      (he : StatementsHasType P C Γ Δ L elseb Ce Γe Δe)
+  | ite_nondet {C Γ Δ Γt Δt Γe Δe L thenb elseb md Γ'}
+      (ht : StatementsHasType P C Γ Δ L thenb Γt Δt)
+      (he : StatementsHasType P C Γ Δ L elseb Γe Δe)
       (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ)
       (hst : StatementsSideConditionsΔ ambientRigids ht)
       (hse : StatementsSideConditionsΔ ambientRigids he) :
       StatementSideConditionsΔ ambientRigids
-        (StatementHasType.ite_nondet C Γ Δ Ct Γt Δt Ce Γe Δe L thenb elseb md Γ'
+        (StatementHasType.ite_nondet C Γ Δ Γt Δt Γe Δe L thenb elseb md Γ'
           ht he hEqv)
-  | loop {C Γ Δ Cb Γb Δb L guard measure invariants body md Γ'}
+  | loop {C Γ Δ Γb Δb L guard measure invariants body md Γ'}
       (hg : ∀ g, guard = .det g → LExpr.HasType C Γ (instAnnots Δ g) (.forAll [] .bool))
       (hgAnn : ∀ g, guard = .det g → WrittenAnnotsOk C Γ g)
       (hm : ∀ m, measure = some m → LExpr.HasType C Γ (instAnnots Δ m) (.forAll [] .int))
@@ -1427,41 +1388,34 @@ public inductive StatementSideConditionsΔ (ambientRigids : RigidNames)
       (hgS : ∀ g, guard = .det g → AnnotsInScope C.rigidTypeVars Δ g)
       (hmS : ∀ m, measure = some m → AnnotsInScope C.rigidTypeVars Δ m)
       (hiS : ∀ p, p ∈ invariants → AnnotsInScope C.rigidTypeVars Δ p.2)
-      (hb : StatementsHasType P C Γ Δ L body Cb Γb Δb)
+      (hb : StatementsHasType P C Γ Δ L body Γb Δb)
       (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ)
       (hread : ReadAvoids ambientRigids Δ)
       (hs : StatementsSideConditionsΔ ambientRigids hb) :
       StatementSideConditionsΔ ambientRigids
-        (StatementHasType.loop C Γ Δ Cb Γb Δb L guard measure invariants body md Γ'
+        (StatementHasType.loop C Γ Δ Γb Δb L guard measure invariants body md Γ'
           hg hgAnn hm hmAnn hi hiAnn hgS hmS hiS hb hEqv)
   | exit {C Γ Δ L label md Γ'}
       (hmem : label ∈ L)
       (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ) :
       StatementSideConditionsΔ ambientRigids
         (StatementHasType.exit C Γ Δ L label md Γ' hmem hEqv)
-  | typeDecl {C C' Γ Δ L tc md Γ'}
-      (hprog : ∀ n ∈ P.getNames, n.name ≠ tc.name)
-      (hnotAlias : ∀ al ∈ Γ.aliases, al.name ≠ tc.name)
-      (hadd : C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } default = .ok C')
-      (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ) :
-      StatementSideConditionsΔ ambientRigids
-        (StatementHasType.typeDecl C C' Γ Δ L tc md Γ' hprog hnotAlias hadd hEqv)
 
 /-- List form of `StatementSideConditionsΔ`: the same evidence for every statement of a list. -/
 public inductive StatementsSideConditionsΔ (ambientRigids : RigidNames)
     {P : Program} :
-    ∀ {C Cfin : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
+    ∀ {C : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
       {L : List String} {ss : List Statement},
-      StatementsHasType P C Γ Δ L ss Cfin Γfin Δfin → Prop where
+      StatementsHasType P C Γ Δ L ss Γfin Δfin → Prop where
   | nil {C Γ Δ L Γ'} (hEqv : TContext.Equiv (T := CoreLParams) Γ' Γ) :
       StatementsSideConditionsΔ ambientRigids (StatementsHasType.nil C Γ Δ L Γ' hEqv)
-  | cons {C C' C'' Γ Γ' Γ'' Δ Δ' Δ'' L s ss}
-      (hs : StatementHasType P C Γ Δ L s C' Γ' Δ')
-      (ht : StatementsHasType P C' Γ' Δ' L ss C'' Γ'' Δ'')
+  | cons {C Γ Γ' Γ'' Δ Δ' Δ'' L s ss}
+      (hs : StatementHasType P C Γ Δ L s Γ' Δ')
+      (ht : StatementsHasType P C Γ' Δ' L ss Γ'' Δ'')
       (hss : StatementSideConditionsΔ ambientRigids hs)
       (hst : StatementsSideConditionsΔ ambientRigids ht) :
       StatementsSideConditionsΔ ambientRigids
-        (StatementsHasType.cons C C' C'' Γ Γ' Γ'' Δ Δ' Δ'' L s ss hs ht)
+        (StatementsHasType.cons C Γ Γ' Γ'' Δ Δ' Δ'' L s ss hs ht)
 
 end
 
@@ -1473,63 +1427,63 @@ end
 public theorem StatementsSideConditionsΔ.input_ctx_FindEq
     {ambientRigids : RigidNames}
     {P : Program}
-    {C Cfin : LContext CoreLParams} {Γ Γin Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
+    {C : LContext CoreLParams} {Γ Γin Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
     {L : List String} {ss : List Statement}
-    {h : StatementsHasType P C Γ Δ L ss Cfin Γfin Δfin}
+    {h : StatementsHasType P C Γ Δ L ss Γfin Δfin}
     (hstrict : StatementsSideConditionsΔ ambientRigids h)
     (hEq : TContext.FindEq (T := CoreLParams) Γin Γ) :
-    ∃ Γfin', ∃ h' : StatementsHasType P C Γin Δ L ss Cfin Γfin' Δfin,
+    ∃ Γfin', ∃ h' : StatementsHasType P C Γin Δ L ss Γfin' Δfin,
       StatementsSideConditionsΔ ambientRigids h' ∧
         TContext.FindEq (T := CoreLParams) Γfin' Γfin := by
   refine StatementsSideConditionsΔ.rec
-    (motive_1 := fun {C Cfin Γ Γfin Δ Δfin L s} _ _ =>
+    (motive_1 := fun {Γ Γfin Δ Δfin L s} _ _ =>
       ∀ Γin, TContext.FindEq (T := CoreLParams) Γin Γ →
-        ∃ Γfin', ∃ h' : StatementHasType P C Γin Δ L s Cfin Γfin' Δfin,
+        ∃ Γfin', ∃ h' : StatementHasType P C Γin Δ L s Γfin' Δfin,
           StatementSideConditionsΔ ambientRigids h' ∧
             TContext.FindEq (T := CoreLParams) Γfin' Γfin)
-    (motive_2 := fun {C Cfin Γ Γfin Δ Δfin L ss} _ _ =>
+    (motive_2 := fun {Γ Γfin Δ Δfin L ss} _ _ =>
       ∀ Γin, TContext.FindEq (T := CoreLParams) Γin Γ →
-        ∃ Γfin', ∃ h' : StatementsHasType P C Γin Δ L ss Cfin Γfin' Δfin,
+        ∃ Γfin', ∃ h' : StatementsHasType P C Γin Δ L ss Γfin' Δfin,
           StatementsSideConditionsΔ ambientRigids h' ∧
             TContext.FindEq (T := CoreLParams) Γfin' Γfin)
-    ?cmd ?block ?ite_det ?ite_nondet ?loop ?exit ?typeDecl ?nil ?cons
+    ?cmd ?block ?ite_det ?ite_nondet ?loop ?exit ?nil ?cons
     hstrict Γin hEq
   case cmd =>
-    intro C Γ Γc Δ Δ' L c Γ' hce hEqv hread Γin hEq
+    intro Γ Γc Δ Δ' L c Γ' hce hEqv hread Γin hEq
     obtain ⟨Γce', hce', hfe⟩ := CmdExtHasType_transport hEq hce
     let h' := @StatementHasType.cmd P
       C Γin Γce' Δ Δ' L c Γce' hce' (TContext.Equiv.refl _)
     exact ⟨Γce', h', .cmd hce' (TContext.Equiv.refl _) hread,
       hfe.trans hEqv.toFindEq.symm⟩
   case block =>
-    intro C Γ Δ Cb Γb Δb L label body md Γ' hnot hb hEqv hs ih Γin hEq
+    intro Γ Δ Γb Δb L label body md Γ' hnot hb hEqv hs ih Γin hEq
     obtain ⟨Γb', hb', hs', -⟩ := ih Γin hEq
-    let h' := StatementHasType.block C Γin Δ Cb Γb' Δb L label body md Γin
+    let h' := StatementHasType.block C Γin Δ Γb' Δb L label body md Γin
       hnot hb' (TContext.Equiv.refl _)
     exact ⟨Γin, h', .block hnot hb' (TContext.Equiv.refl _) hs',
       hEq.trans hEqv.toFindEq.symm⟩
   case ite_det =>
-    intro C Γ Δ Ct Γt Δt Ce Γe Δe L cond thenb elseb md Γ' hcond hcondAnn hcondScope hread ht he
+    intro Γ Δ Γt Δt Γe Δe L cond thenb elseb md Γ' hcond hcondAnn hcondScope hread ht he
       hEqv hst hse iht ihe Γin hEq
     obtain ⟨Γt', ht', hst', -⟩ := iht Γin hEq
     obtain ⟨Γe', he', hse', -⟩ := ihe Γin hEq
     have hcond' := HasType_FindEq C _ _ _ _ hEq hcond
     have hcondAnn' := writtenAnnotsOk_of_aliases_eq hEq.aliases hcondAnn
-    let h' := StatementHasType.ite_det C Γin Δ Ct Γt' Δt Ce Γe' Δe L cond thenb elseb md
+    let h' := StatementHasType.ite_det C Γin Δ Γt' Δt Γe' Δe L cond thenb elseb md
       Γin hcond' hcondAnn' hcondScope ht' he' (TContext.Equiv.refl _)
     exact ⟨Γin, h', .ite_det hcond' hcondAnn' hcondScope hread ht' he' (TContext.Equiv.refl _) hst'
       hse',
       hEq.trans hEqv.toFindEq.symm⟩
   case ite_nondet =>
-    intro C Γ Δ Ct Γt Δt Ce Γe Δe L thenb elseb md Γ' ht he hEqv hst hse iht ihe Γin hEq
+    intro Γ Δ Γt Δt Γe Δe L thenb elseb md Γ' ht he hEqv hst hse iht ihe Γin hEq
     obtain ⟨Γt', ht', hst', -⟩ := iht Γin hEq
     obtain ⟨Γe', he', hse', -⟩ := ihe Γin hEq
-    let h' := StatementHasType.ite_nondet C Γin Δ Ct Γt' Δt Ce Γe' Δe L thenb elseb md
+    let h' := StatementHasType.ite_nondet C Γin Δ Γt' Δt Γe' Δe L thenb elseb md
       Γin ht' he' (TContext.Equiv.refl _)
     exact ⟨Γin, h', .ite_nondet ht' he' (TContext.Equiv.refl _) hst' hse',
       hEq.trans hEqv.toFindEq.symm⟩
   case loop =>
-    intro C Γ Δ Cb Γb Δb L guard measure invariants body md Γ' hg hgAnn hm hmAnn hi hiAnn
+    intro Γ Δ Γb Δb L guard measure invariants body md Γ' hg hgAnn hm hmAnn hi hiAnn
       hgS hmS hiS hb hEqv hread hs ih Γin hEq
     obtain ⟨Γb', hb', hs', -⟩ := ih Γin hEq
     have hg' := fun g hgd =>
@@ -1544,32 +1498,25 @@ public theorem StatementsSideConditionsΔ.input_ctx_FindEq
       HasType_FindEq C _ _ _ _ hEq (hi p hp)
     have hiAnn' := fun p hp =>
       writtenAnnotsOk_of_aliases_eq hEq.aliases (hiAnn p hp)
-    let h' := StatementHasType.loop C Γin Δ Cb Γb' Δb L guard measure invariants
+    let h' := StatementHasType.loop C Γin Δ Γb' Δb L guard measure invariants
       body md Γin hg' hgAnn' hm' hmAnn' hi' hiAnn' hgS hmS hiS hb' (TContext.Equiv.refl _)
     exact ⟨Γin, h', .loop hg' hgAnn' hm' hmAnn' hi' hiAnn' hgS hmS hiS hb'
       (TContext.Equiv.refl _) hread hs', hEq.trans hEqv.toFindEq.symm⟩
   case exit =>
-    intro C Γ Δ L label md Γ' hmem hEqv Γin hEq
+    intro Γ Δ L label md Γ' hmem hEqv Γin hEq
     let h' := @StatementHasType.exit P
       C Γin Δ L label md Γin hmem (TContext.Equiv.refl _)
     exact ⟨Γin, h', .exit hmem (TContext.Equiv.refl _), hEq.trans hEqv.toFindEq.symm⟩
-  case typeDecl =>
-    intro C C' Γ Δ L tc md Γ' hprog hnotAlias hadd hEqv Γin hEq
-    have hnotAlias' := nameNotAlias_of_aliases_eq hEq.aliases hnotAlias
-    let h' := @StatementHasType.typeDecl P
-      C C' Γin Δ L tc md Γin hprog hnotAlias' hadd (TContext.Equiv.refl _)
-    exact ⟨Γin, h', .typeDecl hprog hnotAlias' hadd (TContext.Equiv.refl _),
-      hEq.trans hEqv.toFindEq.symm⟩
   case nil =>
-    intro C Γ Δ L Γ' hEqv Γin hEq
+    intro Γ Δ L Γ' hEqv Γin hEq
     let h' := @StatementsHasType.nil P
       C Γin Δ L Γin (TContext.Equiv.refl _)
     exact ⟨Γin, h', .nil (TContext.Equiv.refl _), hEq.trans hEqv.toFindEq.symm⟩
   case cons =>
-    intro C C' C'' Γ Γ' Γ'' Δ Δ' Δ'' L s ss hs ht hss hst ihs iht Γin hEq
+    intro Γ Γ' Γ'' Δ Δ' Δ'' L s ss hs ht hss hst ihs iht Γin hEq
     obtain ⟨Γm', hs', hss', hEqm⟩ := ihs Γin hEq
     obtain ⟨Γfin', ht', hst', hEqfin⟩ := iht Γm' hEqm
-    let h' := StatementsHasType.cons C C' C'' Γin Γm' Γfin' Δ Δ' Δ'' L s ss hs' ht'
+    let h' := StatementsHasType.cons C Γin Γm' Γfin' Δ Δ' Δ'' L s ss hs' ht'
     exact ⟨Γfin', h', .cons hs' ht' hss' hst', hEqfin⟩
 
 /-! ## The positional annotation sweep
@@ -1733,7 +1680,7 @@ private theorem go_vars_eq
     GoVars ss' acc ss := by
   refine go_ok_induct (motive := fun _ _ ss acc _ _ _ ss' _ _ _ => GoVars ss' acc ss)
     (motiveB := fun _ _ ss acc _ _ _ ss' _ _ _ => GoVars ss' acc ss)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil =>
     intro _ _ _ _ _ _
@@ -1776,7 +1723,6 @@ private theorem go_vars_eq
       · rfl
       · exact db b
   case exit => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => GoVars.cons rfl (fun _ => rfl) ih
-  case typeDecl => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => GoVars.cons rfl (fun _ => rfl) ih
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockScope => exact fun _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
 
@@ -1794,7 +1740,7 @@ private theorem go_calledProcedureNames_eq
   refine go_ok_induct (motive := fun _ _ ss acc _ _ _ ss' _ _ _ => GoPreserves calledNamesMeasure
       ss' acc ss)
     (motiveB := fun _ _ ss acc _ _ _ ss' _ _ _ => GoPreserves calledNamesMeasure ss' acc ss)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil =>
     intro _ _ _ _ _ _
@@ -1829,7 +1775,6 @@ private theorem go_calledProcedureNames_eq
     simp only [Statement.calledProcedureNames_loop]
     exact GoPreserves.of_nil_acc ihb
   case exit => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => GoPreserves.cons rfl ih
-  case typeDecl => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => GoPreserves.cons rfl ih
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockScope => exact fun _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
 
@@ -1932,7 +1877,7 @@ private theorem go_litTyNames_eq
   refine go_ok_induct (motive := fun _ _ ss acc _ _ _ ss' _ _ _ => GoPreserves litNamesMeasure ss'
       acc ss)
     (motiveB := fun _ _ ss acc _ _ _ ss' _ _ _ => GoPreserves litNamesMeasure ss' acc ss)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil =>
     intro _ _ _ _ _ _
@@ -1968,7 +1913,6 @@ private theorem go_litTyNames_eq
     simp only [Statement.loopExprs, List.flatMap_append, condChecked_litTyNames hgc,
       measureChecked_litTyNames hmc, invariantsChecked_litTyNames hic]
   case exit => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => GoPreserves.cons rfl ih
-  case typeDecl => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => GoPreserves.cons rfl ih
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockScope => exact fun _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
 
@@ -2084,7 +2028,7 @@ private theorem go_eraseAnnots_eq
   refine go_ok_induct
     (motive := fun _ _ ss acc _ _ _ ss' _ _ _ => GoAdd Statements.eraseAnnots ss' acc ss)
     (motiveB := fun _ _ ss acc _ _ _ ss' _ _ _ => GoAdd Statements.eraseAnnots ss' acc ss)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil =>
     intro _ _ _ _ _ _
@@ -2114,9 +2058,6 @@ private theorem go_eraseAnnots_eq
       condChecked_eraseTypes hgc, measureChecked_eraseTypes hmc,
       invariantsChecked_eraseTypes hic, GoAdd.of_nil_acc hnil ihb]
   case exit =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih
-    exact GoAdd.cons hF rfl ih
-  case typeDecl =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih
     exact GoAdd.cons hF rfl ih
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
@@ -2182,7 +2123,7 @@ def Statement.SrcAvoid (ps : List TyIdentifier) : Statement → Prop
   | .loop g me inv bss _ =>
     (∀ x, g = .det x → LExpr.AnnotsAvoid x ps) ∧ (∀ x, me = some x → LExpr.AnnotsAvoid x ps) ∧
       (∀ p ∈ inv, LExpr.AnnotsAvoid p.2 ps) ∧ Statements.SrcAvoid ps bss
-  | .exit _ _ | .typeDecl _ _ => True
+  | .exit _ _ => True
 
 /-- The list form of `Statement.SrcAvoid`. -/
 def Statements.SrcAvoid (ps : List TyIdentifier) : List Statement → Prop
@@ -2292,9 +2233,6 @@ theorem Statement.srcAvoid_skolemizeStmt (σ : RigidNames) :
   | .exit _ _ => by
     rw [skolemizeStmt_exit]
     trivial
-  | .typeDecl _ _ => by
-    rw [skolemizeStmt_typeDecl]
-    trivial
 
 /-- The list form of `Statement.srcAvoid_skolemizeStmt`. -/
 theorem Statements.srcAvoid_skolemizeStmts (σ : RigidNames) :
@@ -2369,7 +2307,7 @@ private theorem go_avoid_mono {P : Program} {op : Option Procedure}
   refine go_ok_induct
     (motive := fun _ _ _ _ _ _ st _ _ _ st' => ∀ x ∈ st.avoid, x ∈ st'.avoid)
     (motiveB := fun _ _ _ _ _ _ st _ _ _ st' => ∀ x ∈ st.avoid, x ∈ st'.avoid)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil => exact fun _ _ _ _ _ _ _ hx => hx
   case cmd =>
@@ -2385,9 +2323,6 @@ private theorem go_avoid_mono {P : Program} {op : Option Procedure}
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihb _ ih x hx
     exact ih x (ihb x hx)
   case exit =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih x hx
-    exact ih x hx
-  case typeDecl =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih x hx
     exact ih x hx
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
@@ -2427,7 +2362,7 @@ private theorem go_varsAvoid {P : Program} {op : Option Procedure} {ps : List Ty
       LExpr.TEnvWF (T := CoreLParams) Env → Env.context.types ≠ [] → FactorySigWF C.functions →
       Statements.SrcAvoid ps ss → ScopeAvoids ps m st →
       TEnv.VarsAvoid Env ps → TEnv.VarsAvoid Env' ps ∧ ∀ x ∈ ps, x ∈ st'.avoid)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h he hne hf hsrc hsc hE
   case nil => exact fun _ _ _ _ _ _ _ _ _ _ hsc hE => ⟨hE, hsc.avoid⟩
   case cmd =>
@@ -2482,9 +2417,6 @@ private theorem go_varsAvoid {P : Program} {op : Option Procedure} {ps : List Ty
   case exit =>
     exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih he hne hf hsrc hsc hE =>
       ih he hne hf hsrc.2 hsc hE
-  case typeDecl =>
-    intro C Env _ _ _ _ _ tc _ Cnew _ _ _ _ htc _ ih he hne hf hsrc hsc hE
-    exact ih he hne (TypeConstructor.typeCheck_functions_eq htc ▸ hf) hsrc.2 hsc hE
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
   case blockScope =>
     intro C Env _ _ _ _ _ _ Ego _ _ _ ih he _ hf hsrc hsc hE
@@ -2608,7 +2540,7 @@ private theorem go_callsWF
     (motiveB := fun _ _ _ acc _ _ _ ss' _ _ _ =>
       (∀ cs ∈ Statements.callSites acc, WF.WFcallProp P cs.procName cs.args) →
       ∀ cs ∈ Statements.callSites ss', WF.WFcallProp P cs.procName cs.args)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h
   case nil =>
     intro _ _ _ _ _ _ hacc cs hcs
@@ -2643,11 +2575,6 @@ private theorem go_callsWF
     · exact ihb (fun _ h => absurd h List.not_mem_nil) cs hcs
     · exact hacc cs hcs
   case exit =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hacc
-    refine ih fun cs hcs => ?_
-    simp only [Statements.callSites, Statement.callSites, List.nil_append] at hcs
-    exact hacc cs hcs
-  case typeDecl =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hacc
     refine ih fun cs hcs => ?_
     simp only [Statements.callSites, Statement.callSites, List.nil_append] at hcs
@@ -2690,17 +2617,17 @@ private theorem DeskolAmbientScope.of_scopeEquiv {Q : Lambda.Factory CoreLParams
       hEqv.2 ▸ hi.aliasesNoSkolem }
 
 /-- A statement derivation with well-formed factories carries `DeskolAmbientScope` from its input
-    context and scope to its output ones. -/
+    scope to its output one. -/
 theorem StatementHasType_DeskolAmbientScope
     {P : Program}
     {Q : Lambda.Factory CoreLParams → Prop} {σ : RigidNames}
-    {C Cfin : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
+    {C : LContext CoreLParams} {Γ Γfin : TContext Unit} {Δ Δfin : WrittenEnv}
     {L : List String} {s : Statement}
-    (h : StatementHasType P C Γ Δ L s Cfin Γfin Δfin)
+    (h : StatementHasType P C Γ Δ L s Γfin Δfin)
     (hi : DeskolAmbientScope Q σ C Γ) :
-    DeskolAmbientScope Q σ Cfin Γfin := by
+    DeskolAmbientScope Q σ C Γfin := by
   cases h with
-  | cmd _ _ _ _ _ _ _ _ hce hEqv =>
+  | cmd _ _ _ _ _ _ _ hce hEqv =>
     have haliases := hEqv.2.trans (TypeSpec.CmdExtHasType.aliases_eq hce)
     exact { factoryWF := hi.factoryWF
             signaturesSafe := hi.signaturesSafe
@@ -2709,23 +2636,16 @@ theorem StatementHasType_DeskolAmbientScope
                 (CmdExtHasType_MonoScope hce hi.monoScope)
             aliasesWF := TContext.AliasesWF.of_aliases_eq haliases hi.aliasesWF
             aliasesNoSkolem := haliases ▸ hi.aliasesNoSkolem }
-  | block _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
+  | block _ _ _ _ _ _ _ _ _ _ _ hEqv =>
     exact hi.of_scopeEquiv hEqv hi.factoryWF hi.signaturesSafe
-  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
+  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
     exact hi.of_scopeEquiv hEqv hi.factoryWF hi.signaturesSafe
-  | ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
+  | ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
     exact hi.of_scopeEquiv hEqv hi.factoryWF hi.signaturesSafe
-  | loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
+  | loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hEqv =>
     exact hi.of_scopeEquiv hEqv hi.factoryWF hi.signaturesSafe
-  | exit _ _ _ _ _ _ _ _ hEqv =>
+  | exit _ _ _ _ _ _ _ hEqv =>
     exact hi.of_scopeEquiv hEqv hi.factoryWF hi.signaturesSafe
-  | typeDecl _ _ _ _ _ _ _ _ _ _ hadd hEqv =>
-    have hfun := Lambda.addKnownTypeWithError_functions_eq _ _ _ _ hadd
-    have hfac : Q Cfin.functions := by
-      rw [hfun]; exact hi.factoryWF
-    have hsafe : FactorySigDeskolSafe σ Cfin.functions := by
-      rw [hfun]; exact hi.signaturesSafe
-    exact hi.of_scopeEquiv hEqv hfac hsafe
 
 /-! ## Rigid type variables of statement typing; deskolemizing loop clauses -/
 
@@ -2849,9 +2769,9 @@ structure DeskolHyps
           (deskolemizeTy σ ann) (deskolemizeTy σ mty) ∧
         ValidDeclaredTy Crig Γ'.aliases (deskolemizeTy σ ann))
   /-- `Inv` is carried along a statement derivation. -/
-  inv : ∀ (Cin Cfin : LContext CoreLParams) (Γin Γfin : TContext Unit) (Δin Δfin : WrittenEnv)
+  inv : ∀ (C : LContext CoreLParams) (Γin Γfin : TContext Unit) (Δin Δfin : WrittenEnv)
       (L : List String) (s : Statement),
-      StatementHasType P Cin Γin Δin L s Cfin Γfin Δfin → Inv Cin Γin → Inv Cfin Γfin
+      StatementHasType P C Γin Δin L s Γfin Δfin → Inv C Γin → Inv C Γfin
   /-- Deskolemizing fixes the signature of every procedure a command calls. -/
   calls : ∀ c, CalledProcedureSignaturesFixed σ P c
   /-- Deskolemizing an annotation `A` accepts keeps its free type variables. -/
@@ -2906,20 +2826,20 @@ private theorem StatementHasTypeΔ_deskol
     {P : Program} {σ : RigidNames}
     {Inv : LContext CoreLParams → TContext Unit → Prop} {A : LMonoTy → Bool}
     (H : DeskolHyps P σ Inv A) :
-    (s : Statement) → ∀ {Csk Cfin : LContext CoreLParams} {Γ Γfin : TContext Unit}
+    (s : Statement) → ∀ {Csk : LContext CoreLParams} {Γ Γfin : TContext Unit}
       {Δ Δfin : WrittenEnv} {L : List String}
-      (h : StatementHasType P Csk Γ Δ L s Cfin Γfin Δfin),
+      (h : StatementHasType P Csk Γ Δ L s Γfin Δfin),
     StatementSideConditionsΔ σ h → Inv Csk Γ → allStmtTys A s = true →
     Statement.SrcAvoid (σ.map Prod.fst) s → (∀ p ∈ σ, p.2 ∉ stmtLitTyNames s) →
     (∀ q ∈ σ, q.1 ∈ Csk.rigidTypeVars) →
     NoParamBinding σ Δ →
     ∀ (Crig : LContext CoreLParams) (Γ' : TContext Unit) (Δ' : WrittenEnv),
     AmbientDeskol σ Csk Crig → DeskolemizesScope σ Γ Γ' → EnvDeskol σ Δ Δ' →
-    ∃ Co Γo Δo,
-      StatementHasType P Crig Γ' Δ' L (mapStmtTys (deskolemizeTy σ) s) Co Γo Δo ∧
-      AmbientDeskol σ Cfin Co ∧ DeskolemizesScope σ Γfin Γo ∧ EnvDeskol σ Δfin Δo ∧
+    ∃ Γo Δo,
+      StatementHasType P Crig Γ' Δ' L (mapStmtTys (deskolemizeTy σ) s) Γo Δo ∧
+      DeskolemizesScope σ Γfin Γo ∧ EnvDeskol σ Δfin Δo ∧
       NoParamBinding σ Δfin
-  | .cmd c, _, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp, Crig, Γ', Δ', hamb,
+  | .cmd c, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp, Crig, Γ', Δ', hamb,
       hsc, henv => by
     cases hwf with
     | cmd hce heq hread =>
@@ -2935,29 +2855,29 @@ private theorem StatementHasTypeΔ_deskol
         hsrc (ConstTysFixed_of_stmtLitTyNames_cmd hlit) hread hσ
         henv hnp H.keep hce
       rw [mapStmtTys_cmd]
-      exact ⟨Crig, Γc', Δc', .cmd _ _ _ _ _ _ _ _ hce' (TContext.Equiv.refl _), hamb,
+      exact ⟨Γc', Δc', .cmd _ _ _ _ _ _ _ _ hce' (TContext.Equiv.refl _),
         DeskolemizesScope.of_equiv_left σ _ _ _ heq hscc, henvc, hnpc⟩
-  | .block l b md, _, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
+  | .block l b md, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
       Crig, Γ', Δ', hamb, hsc, henv => by
     cases hwf with
     | block hnot hb heq hbwf =>
       have hannb : allStmtsTys A b = true := by simpa only [allStmtTys] using hann
-      obtain ⟨_, _, _, hb', -, -, -, -⟩ :=
+      obtain ⟨_, _, hb', -, -, -⟩ :=
         StatementsHasTypeΔ_deskol H b hb hbwf hinv hannb hsrc (stmtLitTyNames_block_body hlit)
           hσ hnp Crig Γ' Δ' hamb hsc henv
       rw [mapStmtTys_block]
-      exact ⟨Crig, Γ', Δ', .block _ _ _ _ _ _ _ _ _ _ _ hnot hb' (TContext.Equiv.refl _),
-        hamb, DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
-  | .ite (.det cond) t els md, _, _, _, _, Δ, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
+      exact ⟨Γ', Δ', .block _ _ _ _ _ _ _ _ _ _ hnot hb' (TContext.Equiv.refl _),
+        DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
+  | .ite (.det cond) t els md, _, _, _, Δ, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
       Crig, Γ', Δ', hamb, hsc, henv => by
     cases hwf with
     | ite_det hcond hcondAnn hcondScope hread ht he heq hst hse =>
       simp only [allStmtTys, allExprOrNondetTys, Bool.and_eq_true] at hann
       obtain ⟨hlitc, hlitt, hlite⟩ := stmtLitTyNames_ite_parts hlit
-      obtain ⟨_, _, _, ht', -, -, -, -⟩ :=
+      obtain ⟨_, _, ht', -, -, -⟩ :=
         StatementsHasTypeΔ_deskol H t ht hst hinv hann.1.2 (hsrc.2.1) hlitt hσ hnp
           Crig Γ' Δ' hamb hsc henv
-      obtain ⟨_, _, _, he', -, -, -, -⟩ :=
+      obtain ⟨_, _, he', -, -, -⟩ :=
         StatementsHasTypeΔ_deskol H els he hse hinv hann.2 (hsrc.2.2) hlite hσ hnp
           Crig Γ' Δ' hamb hsc henv
       have hcond' := H.tr _ Crig _ Γ' Δ Δ' cond .bool hinv hamb hsc henv hnp hread
@@ -2966,25 +2886,25 @@ private theorem StatementHasTypeΔ_deskol
       have hcondAnn' := writtenAnnotsOk_deskolemize σ _ Crig _ Γ' hamb hsc
         (H.aliasNoSkolem _ _ hinv) H.rigAdm cond hcondAnn
       rw [mapStmtTys_ite]
-      exact ⟨Crig, Γ', Δ', .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcond' hcondAnn'
+      exact ⟨Γ', Δ', .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ hcond' hcondAnn'
         (annotsInScope_deskol_of_ambient hamb hσ henv hcondScope) ht' he'
-        (TContext.Equiv.refl _), hamb, DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
-  | .ite .nondet t els md, _, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
+        (TContext.Equiv.refl _), DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
+  | .ite .nondet t els md, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
       Crig, Γ', Δ', hamb, hsc, henv => by
     cases hwf with
     | ite_nondet ht he heq hst hse =>
       simp only [allStmtTys, allExprOrNondetTys, Bool.and_eq_true] at hann
       obtain ⟨-, hlitt, hlite⟩ := stmtLitTyNames_ite_parts hlit
-      obtain ⟨_, _, _, ht', -, -, -, -⟩ :=
+      obtain ⟨_, _, ht', -, -, -⟩ :=
         StatementsHasTypeΔ_deskol H t ht hst hinv hann.1.2 (hsrc.2.1) hlitt hσ hnp
           Crig Γ' Δ' hamb hsc henv
-      obtain ⟨_, _, _, he', -, -, -, -⟩ :=
+      obtain ⟨_, _, he', -, -, -⟩ :=
         StatementsHasTypeΔ_deskol H els he hse hinv hann.2 (hsrc.2.2) hlite hσ hnp
           Crig Γ' Δ' hamb hsc henv
       rw [mapStmtTys_ite]
-      exact ⟨Crig, Γ', Δ', .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht' he'
-        (TContext.Equiv.refl _), hamb, DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
-  | .loop guard measure invariants b md, _, _, _, _, Δ, _, _, _, hwf, hinv, hann, hsrc, hlit,
+      exact ⟨Γ', Δ', .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ ht' he'
+        (TContext.Equiv.refl _), DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
+  | .loop guard measure invariants b md, _, _, _, Δ, _, _, _, hwf, hinv, hann, hsrc, hlit,
       hσ, hnp, Crig, Γ', Δ', hamb, hsc, henv => by
     cases hwf with
     | loop hg hgAnn hm hmAnn hi hiAnn hgS hmS hiS hb heq hread hbwf =>
@@ -3003,12 +2923,12 @@ private theorem StatementHasTypeΔ_deskol
           WrittenAnnotsOk Crig Γ' (mapExprTys (deskolemizeTy σ) e) :=
         fun e he => writtenAnnotsOk_deskolemize σ _ Crig _ Γ' hamb hsc
           (H.aliasNoSkolem _ _ hinv) H.rigAdm e he
-      obtain ⟨_, _, _, hb', -, -, -, -⟩ :=
+      obtain ⟨_, _, hb', -, -, -⟩ :=
         StatementsHasTypeΔ_deskol H b hb hbwf hinv hannb (hsrc.2.2.2) hlitb hσ hnp
           Crig Γ' Δ' hamb hsc henv
       rw [mapStmtTys_loop]
-      refine ⟨Crig, Γ', Δ', .loop _ _ _ _ _ _ _ _ _ _ _ _ _ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ hb'
-        (TContext.Equiv.refl _), hamb, DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
+      refine ⟨Γ', Δ', .loop _ _ _ _ _ _ _ _ _ _ _ _ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ hb'
+        (TContext.Equiv.refl _), DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
       · refine loop_guard_deskolemize H.pfx guard htrΓ ?_ hg
         intro g hgd
         subst hgd
@@ -3055,23 +2975,12 @@ private theorem StatementHasTypeΔ_deskol
       · intro p hp
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
         exact annotsInScope_deskol_of_ambient hamb hσ henv (hiS q hq)
-  | .exit l md, _, _, _, _, _, _, _, _, hwf, _, _, _, _, _, hnp, Crig, Γ', Δ', hamb, hsc,
+  | .exit l md, _, _, _, _, _, _, _, hwf, _, _, _, _, _, hnp, Crig, Γ', Δ', hamb, hsc,
       henv => by
     cases hwf with
     | exit hmem heq =>
       rw [mapStmtTys_exit]
-      exact ⟨Crig, Γ', Δ', .exit _ _ _ _ _ _ _ hmem (TContext.Equiv.refl _), hamb,
-        DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
-  | .typeDecl tc md, _, _, _, _, _, _, _, _, hwf, _, _, _, _, _, hnp, Crig, Γ', Δ', hamb, hsc,
-      henv => by
-    cases hwf with
-    | typeDecl hprog hnotAlias hadd heq =>
-      obtain ⟨Cnew', hadd', hamb'⟩ := addKnownTypeWithError_deskolemize σ _ Crig _ tc hamb hadd
-      have hnotAlias' := nameNotAlias_of_aliases_eq hsc.1 hnotAlias
-      rw [mapStmtTys_typeDecl]
-      exact ⟨Cnew', Γ', Δ',
-        .typeDecl _ _ _ _ _ _ _ _ hprog hnotAlias' hadd' (TContext.Equiv.refl _),
-        hamb',
+      exact ⟨Γ', Δ', .exit _ _ _ _ _ _ _ hmem (TContext.Equiv.refl _),
         DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
 
 /-- A statement list typed by the typechecker spec with written type variables in a context
@@ -3081,41 +2990,40 @@ private theorem StatementsHasTypeΔ_deskol
     {P : Program} {σ : RigidNames}
     {Inv : LContext CoreLParams → TContext Unit → Prop} {A : LMonoTy → Bool}
     (H : DeskolHyps P σ Inv A) :
-    (ss : List Statement) → ∀ {Csk Cfin : LContext CoreLParams} {Γ Γfin : TContext Unit}
+    (ss : List Statement) → ∀ {Csk : LContext CoreLParams} {Γ Γfin : TContext Unit}
       {Δ Δfin : WrittenEnv} {L : List String}
-      (h : StatementsHasType P Csk Γ Δ L ss Cfin Γfin Δfin),
+      (h : StatementsHasType P Csk Γ Δ L ss Γfin Δfin),
     StatementsSideConditionsΔ σ h → Inv Csk Γ → allStmtsTys A ss = true →
     Statements.SrcAvoid (σ.map Prod.fst) ss → (∀ p ∈ σ, p.2 ∉ stmtsLitTyNames ss) →
     (∀ q ∈ σ, q.1 ∈ Csk.rigidTypeVars) →
     NoParamBinding σ Δ →
     ∀ (Crig : LContext CoreLParams) (Γ' : TContext Unit) (Δ' : WrittenEnv),
     AmbientDeskol σ Csk Crig → DeskolemizesScope σ Γ Γ' → EnvDeskol σ Δ Δ' →
-    ∃ Co Γo Δo,
-      StatementsHasType P Crig Γ' Δ' L (mapStmtsTys (deskolemizeTy σ) ss) Co Γo Δo ∧
-      AmbientDeskol σ Cfin Co ∧ DeskolemizesScope σ Γfin Γo ∧ EnvDeskol σ Δfin Δo ∧
+    ∃ Γo Δo,
+      StatementsHasType P Crig Γ' Δ' L (mapStmtsTys (deskolemizeTy σ) ss) Γo Δo ∧
+      DeskolemizesScope σ Γfin Γo ∧ EnvDeskol σ Δfin Δo ∧
       NoParamBinding σ Δfin
-  | [], _, _, _, _, _, _, _, _, hwf, _, _, _, _, _, hnp, Crig, Γ', Δ', hamb, hsc, henv => by
+  | [], _, _, _, _, _, _, _, hwf, _, _, _, _, _, hnp, Crig, Γ', Δ', hamb, hsc, henv => by
     cases hwf with
     | nil heq =>
       rw [mapStmtsTys_nil]
-      exact ⟨Crig, Γ', Δ', .nil _ _ _ _ _ (TContext.Equiv.refl _), hamb,
+      exact ⟨Γ', Δ', .nil _ _ _ _ _ (TContext.Equiv.refl _),
         DeskolemizesScope.of_equiv_left σ _ _ _ heq hsc, henv, hnp⟩
-  | s :: ss, _, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
+  | s :: ss, _, _, _, _, _, _, _, hwf, hinv, hann, hsrc, hlit, hσ, hnp,
       Crig, Γ', Δ', hamb, hsc, henv => by
     cases hwf with
     | cons hs ht hswf htwf =>
       simp only [allStmtsTys, Bool.and_eq_true] at hann
       obtain ⟨hanns, hannt⟩ := hann
       obtain ⟨hlits, hlitr⟩ := stmtsLitTyNames_cons_parts hlit
-      obtain ⟨Cm', Γm', Δm', hs', hambm, hscm, henvm, hnpm⟩ :=
+      obtain ⟨Γm', Δm', hs', hscm, henvm, hnpm⟩ :=
         StatementHasTypeΔ_deskol H s hs hswf hinv hanns (hsrc.1) hlits hσ hnp Crig
           Γ' Δ' hamb hsc henv
-      have hσm : ∀ q ∈ σ, q.1 ∈ _ := fun q hq => hs.rigid_eq ▸ hσ q hq
-      obtain ⟨Co', Γo', Δo', ht', hambo, hsco, henvo, hnpo⟩ :=
-        StatementsHasTypeΔ_deskol H ss ht htwf (H.inv _ _ _ _ _ _ _ _ hs hinv)
-          hannt (hsrc.2) hlitr hσm hnpm Cm' Γm' Δm' hambm hscm henvm
+      obtain ⟨Γo', Δo', ht', hsco, henvo, hnpo⟩ :=
+        StatementsHasTypeΔ_deskol H ss ht htwf (H.inv _ _ _ _ _ _ _ hs hinv)
+          hannt (hsrc.2) hlitr hσ hnpm Crig Γm' Δm' hamb hscm henvm
       rw [mapStmtsTys_cons]
-      exact ⟨Co', Γo', Δo', .cons _ _ _ _ _ _ _ _ _ _ _ _ hs' ht', hambo, hsco, henvo, hnpo⟩
+      exact ⟨Γo', Δo', .cons _ _ _ _ _ _ _ _ _ _ hs' ht', hsco, henvo, hnpo⟩
 
 end
 
@@ -3130,8 +3038,8 @@ theorem StatementsHasTypeΔ_of_deskolemized_outputAgree
     (H : DeskolHyps P σ Inv A)
     (h_base : FactorySigDeskolemizes σ C₀.functions C₀.functions)
     {Γ : TContext Unit} {Δ : WrittenEnv} {L : List String} {ss : List Statement}
-    {Cout : LContext CoreLParams} {Γout : TContext Unit} {Δout : WrittenEnv}
-    (h : StatementsHasType P (addSkolemTypes C₀ σ) Γ Δ L ss Cout Γout Δout)
+     {Γout : TContext Unit} {Δout : WrittenEnv}
+    (h : StatementsHasType P (addSkolemTypes C₀ σ) Γ Δ L ss Γout Δout)
     (hstrict : StatementsSideConditionsΔ σ h)
     (h_inv0 : Inv (addSkolemTypes C₀ σ) Γ)
     (h_ann : allStmtsTys A ss = true)
@@ -3139,10 +3047,10 @@ theorem StatementsHasTypeΔ_of_deskolemized_outputAgree
     (h_lit : ∀ p ∈ σ, p.2 ∉ stmtsLitTyNames ss)
     (h_np : NoParamBinding σ Δ) :
     ∀ Γ' Δ', DeskolemizesScope σ Γ Γ' → EnvDeskol σ Δ Δ' →
-      ∃ Cout' Γout' Δout',
+      ∃ Γout' Δout',
         StatementsHasType P
           { C₀ with rigidTypeVars := C₀.rigidTypeVars ++ σ.map Prod.fst } Γ' Δ' L
-          (mapStmtsTys (deskolemizeTy σ) ss) Cout' Γout' Δout' ∧
+          (mapStmtsTys (deskolemizeTy σ) ss) Γout' Δout' ∧
         DeskolemizesScope σ Γout Γout' ∧ EnvDeskol σ Δout Δout' := by
   intro Γ' Δ' hsc henv
   have hambRig : AmbientDeskol σ (addSkolemTypes C₀ σ)
@@ -3150,11 +3058,11 @@ theorem StatementsHasTypeΔ_of_deskolemized_outputAgree
     ⟨fun x => addSkolemTypes_getElem?_congr C₀ _ σ (fun _ => rfl) x,
      rigidTypeVars_addSkolemTypes C₀ σ,
      by simpa only [addSkolemTypes] using h_base, fun _ _ _ h => h⟩
-  obtain ⟨Cout', Γout', Δout', hd, -, hsco, henvo, -⟩ :=
+  obtain ⟨Γout', Δout', hd, hsco, henvo, -⟩ :=
     StatementsHasTypeΔ_deskol H ss h hstrict h_inv0 h_ann h_src h_lit
       (rigid_mem_addSkolemTypes C₀ σ) h_np
       { C₀ with rigidTypeVars := C₀.rigidTypeVars ++ σ.map Prod.fst } Γ' Δ' hambRig hsc henv
-  exact ⟨Cout', Γout', Δout', hd, hsco, henvo⟩
+  exact ⟨Γout', Δout', hd, hsco, henvo⟩
 
 /-! ## Statement typing across contexts with alias-equivalent scopes -/
 
@@ -3341,35 +3249,35 @@ mutual
 private theorem AliasScopeCtxRel.statementΔ {aliases : List TypeAlias}
     {ΓD ΓR ΓR' : TContext Unit} (hrel : AliasScopeCtxRel aliases ΓD ΓR)
     (hwf : ∀ a ∈ aliases, TypeAlias.WF a)
-    {C C' : LContext CoreLParams} {Δ Δ' : WrittenEnv}
+    {C : LContext CoreLParams} {Δ Δ' : WrittenEnv}
     {P : Program} {L : List String} {s : Statement}
-    (h : StatementHasType P C ΓR Δ L s C' ΓR' Δ') :
-    ∃ ΓD', StatementHasType P C ΓD Δ L s C' ΓD' Δ' ∧
+    (h : StatementHasType P C ΓR Δ L s ΓR' Δ') :
+    ∃ ΓD', StatementHasType P C ΓD Δ L s ΓD' Δ' ∧
       AliasScopeCtxRel aliases ΓD' ΓR' := by
   have haliases : ΓD.aliases = ΓR.aliases := hrel.d_aliases.trans hrel.r_aliases.symm
   cases h with
-  | cmd _ _ _ _ _ _ c _ hc hΓ =>
+  | cmd _ _ _ _ _ c _ hc hΓ =>
       obtain ⟨ΓD', hcD, hrel'⟩ := hrel.cmdExtΔ hwf hc
       exact ⟨ΓD', .cmd _ _ _ _ _ _ _ _ hcD (TContext.Equiv.refl _), hrel'.rightEquiv hΓ⟩
-  | block _ _ _ _ _ _ _ _ _ _ _ hlabel hbody hΓ =>
+  | block _ _ _ _ _ _ _ _ _ hlabel hbody hΓ =>
       obtain ⟨ΓDb, hbodyD, -⟩ := hrel.statementsΔ hwf hbody
-      exact ⟨ΓD, .block _ _ _ _ _ _ _ _ _ _ ΓD hlabel hbodyD (TContext.Equiv.refl _),
+      exact ⟨ΓD, .block _ _ _ _ _ _ _ _ _ ΓD hlabel hbodyD (TContext.Equiv.refl _),
         hrel.rightEquiv hΓ⟩
-  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcond hcondAnn hcondScope ht he hΓ =>
+  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ hcond hcondAnn hcondScope ht he hΓ =>
       obtain ⟨ΓDt, htD, -⟩ := hrel.statementsΔ hwf ht
       obtain ⟨ΓDe, heD, -⟩ := hrel.statementsΔ hwf he
-      exact ⟨ΓD, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ ΓD (hrel.expr hwf hcond)
+      exact ⟨ΓD, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ ΓD (hrel.expr hwf hcond)
         (writtenAnnotsOk_of_aliases_eq haliases hcondAnn) hcondScope htD heD
         (TContext.Equiv.refl _),
         hrel.rightEquiv hΓ⟩
-  | ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht he hΓ =>
+  | ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he hΓ =>
       obtain ⟨ΓDt, htD, -⟩ := hrel.statementsΔ hwf ht
       obtain ⟨ΓDe, heD, -⟩ := hrel.statementsΔ hwf he
-      exact ⟨ΓD, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ ΓD htD heD (TContext.Equiv.refl _),
+      exact ⟨ΓD, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ΓD htD heD (TContext.Equiv.refl _),
         hrel.rightEquiv hΓ⟩
-  | loop _ _ _ _ _ _ _ _ _ _ _ _ _ hg hgAnn hm hmAnn hi hiAnn hgS hmS hiS hb hΓ =>
+  | loop _ _ _ _ _ _ _ _ _ _ _ hg hgAnn hm hmAnn hi hiAnn hgS hmS hiS hb hΓ =>
       obtain ⟨ΓDb, hbD, -⟩ := hrel.statementsΔ hwf hb
-      refine ⟨ΓD, .loop _ _ _ _ _ _ _ _ _ _ _ _ ΓD ?_ ?_ ?_ ?_ ?_ ?_ hgS hmS hiS hbD
+      refine ⟨ΓD, .loop _ _ _ _ _ _ _ _ _ _ _ ΓD ?_ ?_ ?_ ?_ ?_ ?_ hgS hmS hiS hbD
         (TContext.Equiv.refl _), hrel.rightEquiv hΓ⟩
       · intro g hguard
         exact hrel.expr hwf (hg g hguard)
@@ -3383,30 +3291,26 @@ private theorem AliasScopeCtxRel.statementΔ {aliases : List TypeAlias}
         exact hrel.expr hwf (hi p hp)
       · intro p hp
         exact writtenAnnotsOk_of_aliases_eq haliases (hiAnn p hp)
-  | exit _ _ _ _ _ _ _ hlabel hΓ =>
+  | exit _ _ _ _ _ _ hlabel hΓ =>
       exact ⟨ΓD, .exit _ _ _ _ _ _ ΓD hlabel (TContext.Equiv.refl _), hrel.rightEquiv hΓ⟩
-  | typeDecl _ _ _ _ _ _ _ _ hprog hnotAlias hadd hΓ =>
-      exact ⟨ΓD, .typeDecl _ _ _ _ _ _ _ ΓD hprog
-        (nameNotAlias_of_aliases_eq haliases hnotAlias) hadd (TContext.Equiv.refl _),
-        hrel.rightEquiv hΓ⟩
 
 /-- Statement-list typing with written type variables transfers from a resolved context to its
     related declared context, keeping the relation on the outputs. -/
 private theorem AliasScopeCtxRel.statementsΔ {aliases : List TypeAlias}
     {ΓD ΓR ΓR' : TContext Unit} (hrel : AliasScopeCtxRel aliases ΓD ΓR)
     (hwf : ∀ a ∈ aliases, TypeAlias.WF a)
-    {C C' : LContext CoreLParams} {Δ Δ' : WrittenEnv}
+    {C : LContext CoreLParams} {Δ Δ' : WrittenEnv}
     {P : Program} {L : List String} {ss : List Statement}
-    (h : StatementsHasType P C ΓR Δ L ss C' ΓR' Δ') :
-    ∃ ΓD', StatementsHasType P C ΓD Δ L ss C' ΓD' Δ' ∧
+    (h : StatementsHasType P C ΓR Δ L ss ΓR' Δ') :
+    ∃ ΓD', StatementsHasType P C ΓD Δ L ss ΓD' Δ' ∧
       AliasScopeCtxRel aliases ΓD' ΓR' := by
   cases h with
-  | nil _ _ _ _ _ hΓ =>
+  | nil _ _ _ _ hΓ =>
       exact ⟨ΓD, .nil _ _ _ _ ΓD (TContext.Equiv.refl _), hrel.rightEquiv hΓ⟩
-  | cons _ _ _ _ _ _ _ _ _ _ _ _ hs hss =>
+  | cons _ _ _ _ _ _ _ _ _ hs hss =>
       obtain ⟨ΓDm, hsD, hrelm⟩ := hrel.statementΔ hwf hs
       obtain ⟨ΓD', hssD, hrel'⟩ := hrelm.statementsΔ hwf hss
-      exact ⟨ΓD', .cons _ _ _ _ _ _ _ _ _ _ _ _ hsD hssD, hrel'⟩
+      exact ⟨ΓD', .cons _ _ _ _ _ _ _ _ _ _ hsD hssD, hrel'⟩
 
 end
 
@@ -3415,16 +3319,16 @@ end
 theorem StatementsHasTypeΔ_pushScope_aliasEquiv {P : Program}
     (Cc : LContext CoreLParams) (Γ : TContext Unit) (Δ : WrittenEnv)
     (sigD sigR : @LMonoTySignature Unit) (L : List String) (ss : List Statement)
-    (Cout : LContext CoreLParams) (Γout : TContext Unit) (Δout : WrittenEnv)
+    (Γout : TContext Unit) (Δout : WrittenEnv)
     (h_aliasesWF : TContext.AliasesWF Γ)
     (h_keys : sigD.keys = sigR.keys)
     (h_vals : AliasEquivList Γ.aliases sigD.values sigR.values)
     (h : StatementsHasType P Cc
       { Γ with types := Γ.types.push (Strata.Util.HMap.ofList
-          (sigR.map (fun q => (q.1, LTy.forAll [] q.2)))) } Δ L ss Cout Γout Δout) :
+          (sigR.map (fun q => (q.1, LTy.forAll [] q.2)))) } Δ L ss Γout Δout) :
     ∃ Γout', StatementsHasType P Cc
       { Γ with types := Γ.types.push (Strata.Util.HMap.ofList
-          (sigD.map (fun q => (q.1, LTy.forAll [] q.2)))) } Δ L ss Cout Γout' Δout := by
+          (sigD.map (fun q => (q.1, LTy.forAll [] q.2)))) } Δ L ss Γout' Δout := by
   let ΓD := { Γ with types := Γ.types.push (Strata.Util.HMap.ofList
     (sigD.map (fun (q : CoreIdent × LMonoTy) => (q.1, LTy.forAll [] q.2)))) }
   let ΓR := { Γ with types := Γ.types.push (Strata.Util.HMap.ofList
@@ -3495,7 +3399,6 @@ private theorem tysDeclaredStmt_congr (s : Statement) {ks1 ks2 : Lambda.KnownTyp
   | true =>
     simp only [Bool.false_eq_true, reduceIte, Bool.not_true]
     match s with
-    | .typeDecl tc md => exact some_tableAgree_congr (h.insert tc.name tc.numargs)
     | .block label bss md | .loop _ _ _ bss md =>
       exact bind_discard_tableAgree_congr (tysDeclaredStmts_congr bss h).1
         (some_tableAgree_congr h)
@@ -3534,22 +3437,6 @@ private theorem tysDeclaredStmts_congr (ss : List Statement) {ks1 ks2 : Lambda.K
 end
 
 /-! ### Reading the condition one statement at a time -/
-
-/-- Reading a list starting with `s` succeeds only if `s`'s own annotations are accepted where `s`
-    sits and the rest of the list is accepted against the registrations `s` reports. -/
-private theorem tysDeclaredStmts_cons_inv (ks : Lambda.KnownTypes) (s : Statement)
-    (rest : List Statement)
-    (h : (Statement.tysDeclaredStmts ks (s :: rest)).isSome = true) :
-    Statement.ownTysDeclared ks s = true ∧
-      ∃ ks', Statement.tysDeclaredStmt ks s = some ks'
-        ∧ (Statement.tysDeclaredStmts ks' rest).isSome = true := by
-  simp only [Statement.tysDeclaredStmts_cons, bind, Option.bind] at h
-  elim_err h with ks' hs
-  refine ⟨?_, ks', hs, h⟩
-  rw [Statement.tysDeclaredStmt_eq] at hs
-  cases hown : Statement.ownTysDeclared ks s with
-  | true => rfl
-  | false => rw [hown] at hs; exact absurd hs (by simp)
 
 /-- An `exit` registers nothing. -/
 private theorem tysDeclaredStmt_exit (ks : Lambda.KnownTypes) (l : String)
@@ -3599,26 +3486,6 @@ private theorem tysDeclaredStmt_loop (ks ks' : Lambda.KnownTypes) (g : ExprOrNon
   elim_err h
   obtain ⟨hb, h⟩ := bind_discard_eq_some h
   exact ⟨(Option.some.inj h).symm, hb⟩
-
-/-! ### A `type` declaration registers its name for the statements after it -/
-
-/-- If a list starting with a `type` declaration passes the registered-type check and registering
-    that type succeeds, the rest of the list passes against the resulting table. -/
-private theorem tysDeclaredStmts_tail_of_addKnownType
-    (C Cnew : Expression.TyContext) (tc : TypeConstructor) (md : MetaData Expression)
-    (rest : List Statement) (msg : Strata.Message)
-    (hchk : C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } msg = .ok Cnew)
-    (h : (Statement.tysDeclaredStmts C.knownTypes
-      (Stmt.typeDecl tc md :: rest)).isSome = true) :
-    (Statement.tysDeclaredStmts Cnew.knownTypes rest).isSome = true := by
-  obtain ⟨hown, ks', hs, htail⟩ := tysDeclaredStmts_cons_inv C.knownTypes _ rest h
-  rw [Statement.tysDeclaredStmt_eq, hown] at hs
-  simp only [Bool.not_true, Bool.false_eq_true, reduceIte, Option.some.injEq] at hs
-  subst hs
-  rw [(tysDeclaredStmts_congr rest
-    (addKnownTypeWithError_tableAgree C Cnew
-      { name := tc.name, metadata := tc.numargs } msg hchk)).1]
-  exact htail
 
 /-! ### Checked statements pass the registered-type check -/
 
@@ -3817,17 +3684,6 @@ private theorem SweepAt.loop_known (C : LContext CoreLParams) (S : Subst)
   · exact annotsKnown_of_allExprTys C _
       (hknown q.2 (List.mem_append_right _ (List.mem_map_of_mem hq)))
 
-/-- The positional condition on a list headed by a local type declaration holds for the
-    statements after it, read against the context in which the type is registered. -/
-private theorem SweepAt.typeDecl_peel (C Cnew : LContext CoreLParams) (S : Subst)
-    (tc : TypeConstructor) (md : MetaData Expression) (rest : List Statement)
-    (msg : Strata.Message)
-    (hkt : C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } msg = .ok Cnew)
-    (h : SweepAt C S (Stmt.typeDecl tc md :: rest)) : SweepAt Cnew S rest :=
-  (sweepAt_iff_tysDeclaredStmts Cnew S rest).mpr
-    (tysDeclaredStmts_tail_of_addKnownType C Cnew tc md (rest.map (Statement.Statement.subst S))
-      msg hkt ((sweepAt_iff_tysDeclaredStmts C S _).mp h))
-
 end TysDeclaredWhereStored
 
 /-! ## Substitution facts for output typing -/
@@ -3917,7 +3773,7 @@ private theorem go_absorbs
     (motiveB := fun C Env _ _ _ _ _ _ Env' _ _ => FactorySigWF C.functions →
       LExpr.TEnvWF (T := CoreLParams) Env →
       Subst.absorbs Env'.stateSubstInfo.subst Env.stateSubstInfo.subst)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h he hf
   case nil => exact fun _ Env _ _ _ _ _ _ => Subst.absorbs_refl _ Env.stateSubstInfo.isWF
   case cmd =>
@@ -3942,9 +3798,6 @@ private theorem go_absorbs
       (hRblock C Efold bss _ bss' Eb hf hgb ihb) he
     exact Subst.absorbs_trans _ _ _ habs (ih hwf hf)
   case exit => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => ih
-  case typeDecl =>
-    intro C Env _ _ _ _ _ tc _ Cnew _ _ _ _ htc _ ih he hf
-    exact ih he (TypeConstructor.typeCheck_functions_eq htc ▸ hf)
   case blockFlat => exact fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf he => ih he hf
   case blockScope =>
     exact fun _ Env _ _ _ _ _ _ _ _ _ _ ih hf he =>
@@ -3984,7 +3837,7 @@ private abbrev GoInputPre (ambientRigids : RigidNames) (S : Subst) (C : LContext
 private abbrev GoInputMotive (P : Program) (ambientRigids : RigidNames) (S : Subst)
     (C : LContext CoreLParams) (Env : TEnv Unit) (ss : List Statement) (acc : List Statement)
     (labels : List String) (m : ScopeMap) (st : ScopeState) (ss' : List Statement)
-    (Env' : TEnv Unit) (C' : LContext CoreLParams) (st' : ScopeState) : Prop :=
+    (Env' : TEnv Unit) (_ : LContext CoreLParams) (st' : ScopeState) : Prop :=
   GoInputPre ambientRigids S C Env Env' acc ss'
     (Subst.absorbs Env'.stateSubstInfo.subst Env.stateSubstInfo.subst ∧
       (ScopeAdmissible C.rigidTypeVars m st →
@@ -3993,7 +3846,7 @@ private abbrev GoInputMotive (P : Program) (ambientRigids : RigidNames) (S : Sub
         ScopeAdmissible C.rigidTypeVars m st →
         ∀ Δ, WrittenEnv.Tracks S C.rigidTypeVars m Δ →
           ∃ Γ' Δ', ∃ hty : StatementsHasType P C
-              (TContext.subst Env.context S) Δ labels ss C' Γ' Δ',
+              (TContext.subst Env.context S) Δ labels ss Γ' Δ',
             StatementsSideConditionsΔ ambientRigids hty ∧
               TContext.FindEq (T := CoreLParams) Γ' (TContext.subst Env'.context S)))
 
@@ -4011,9 +3864,9 @@ private abbrev GoInputMotiveB (P : Program) (ambientRigids : RigidNames) (S : Su
       (ScopeAvoids (ambientRigids.map Prod.fst) m st →
         ScopeAdmissible C.rigidTypeVars m st →
         ∀ Δ, WrittenEnv.Tracks S C.rigidTypeVars m Δ →
-          ∃ C_body Γ_body Δ_body, ∃ hty :
+          ∃ Γ_body Δ_body, ∃ hty :
             StatementsHasType P C (TContext.subst Env.context S) Δ
-              labels ss C_body Γ_body Δ_body,
+              labels ss Γ_body Δ_body,
             StatementsSideConditionsΔ ambientRigids hty))
 
 /-- A scope with the same lookups as one that is a monotype stack with no alias named after a
@@ -4096,9 +3949,9 @@ private theorem go_input_cmd {P : Program} {op : Option Procedure} {ambientRigid
   obtain ⟨Γtail', htail', htailStrict', htailEq'⟩ :=
     StatementsSideConditionsΔ.input_ctx_FindEq htailStrict hcmdEq
   let hstmt : StatementHasType P C
-      (TContext.subst Env.context S) Δ labels (Stmt.cmd cmd) C Δcmd Δc :=
+      (TContext.subst Env.context S) Δ labels (Stmt.cmd cmd) Δcmd Δc :=
     StatementHasType.cmd _ _ _ _ _ _ _ _ hcmdW (TContext.Equiv.refl (T := CoreLParams) _)
-  exact ⟨Γtail', Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt htail',
+  exact ⟨Γtail', Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ hstmt htail',
     .cons hstmt htail' (.cmd hcmdW (TContext.Equiv.refl _)
       (htrc.noParam hsc'.names h_np)) htailStrict',
     htailEq'.trans htailEq⟩
@@ -4145,15 +3998,15 @@ private theorem go_input_block {P : Program} {op : Option Procedure} {ambientRig
   refine ⟨Subst.absorbs_trans _ _ _ hbodyAbs htailAbs,
     fun hinv => htailSeen (hinv.of_seen (hbodySeen hinv)),
     fun hsc hinv Δ htr => ?_⟩
-  obtain ⟨C_body, Γ_body, Δ_body, hbty, hbtyStrict⟩ := hbtyAll hsc hinv Δ htr
+  obtain ⟨Γ_body, Δ_body, hbty, hbtyStrict⟩ := hbtyAll hsc hinv Δ htr
   obtain ⟨Γtail, Δtail, htty, httyStrict, httyEq⟩ :=
     httyAll ⟨hsc.names, fun x hx => goBlock_avoid_mono hgb x (hsc.avoid x hx)⟩
       (hinv.of_seen (hbodySeen hinv)) Δ htr
   let hstmt : StatementHasType P Cgb
       (TContext.subst Env.context S) Δ labels (Stmt.block label bss md)
-      Cgb (TContext.subst Egb.context S) Δ :=
-    StatementHasType.block _ _ _ _ _ _ _ _ _ _ _ hnotmem hbty (hEqctx.subst S)
-  exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt htty,
+      (TContext.subst Egb.context S) Δ :=
+    StatementHasType.block _ _ _ _ _ _ _ _ _ _ hnotmem hbty (hEqctx.subst S)
+  exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ hstmt htty,
     .cons hstmt htty (.block hnotmem hbty (hEqctx.subst S) hbtyStrict)
       httyStrict,
     httyEq⟩
@@ -4228,8 +4081,8 @@ private theorem go_input_ite {P : Program} {op : Option Procedure} {ambientRigid
     ⟨hsc.names, fun x hx => goBlock_avoid_mono hgt x (hsc.avoid x hx)⟩
   have hscE : ScopeAvoids (ambientRigids.map Prod.fst) m ste :=
     ⟨hsc.names, fun x hx => goBlock_avoid_mono hge x (hscT.avoid x hx)⟩
-  obtain ⟨Cbt, Γbt, Δbt, htt_ty, httStrict⟩ := httAll hsc hinv Δ htr
-  obtain ⟨Cbe, Γbe, Δbe, hte_ty, hteStrict⟩ := hteAll hscT hinvT Δ htr
+  obtain ⟨Γbt, Δbt, htt_ty, httStrict⟩ := httAll hsc hinv Δ htr
+  obtain ⟨Γbe, Δbe, hte_ty, hteStrict⟩ := hteAll hscT hinvT Δ htr
   obtain ⟨Γtail, Δtail, htail, htailStrict, htailEq⟩ := htailAll hscE hinvE Δ htr
   obtain ⟨Γbe', hte_ty', hteStrict', -⟩ :=
     StatementsSideConditionsΔ.input_ctx_FindEq hteStrict
@@ -4240,7 +4093,7 @@ private theorem go_input_ite {P : Program} {op : Option Procedure} {ambientRigid
   -- Only the typing rule for the statement itself depends on the condition's form.
   obtain ⟨hstmt, hstmtStrict⟩ : ∃ hstmt : StatementHasType P Cx
       (TContext.subst Env.context S) Δ labels (Stmt.ite cond tss ess md)
-      Cx (TContext.subst Ee.context S) Δ, StatementSideConditionsΔ ambientRigids hstmt := by
+      (TContext.subst Ee.context S) Δ, StatementSideConditionsΔ ambientRigids hstmt := by
     cases cond with
     | det c =>
       obtain ⟨conda, hrs, hbool, hcondElab⟩ := hcond
@@ -4261,15 +4114,15 @@ private theorem go_input_ite {P : Program} {op : Option Procedure} {ambientRigid
         exact resolved_input_read (ResolveChain.refl Cx Env) hrs hbool rfl
           (ResolveChain.refl Cx Ec) he hf hcl h_ne hAN S habsEc h_Swf hknown
       have hread : ReadAvoids ambientRigids Δ := htr.noParam hsc.names h_np
-      exact ⟨StatementHasType.ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      exact ⟨StatementHasType.ite_det _ _ _ _ _ _ _ _ _ _ _ _ _
           hguard hguardAnn hguardScope htt_ty' hte_ty' (hEe_env.subst S),
         .ite_det hguard hguardAnn hguardScope hread htt_ty' hte_ty' (hEe_env.subst S) httStrict'
           hteStrict'⟩
     | nondet =>
-      exact ⟨StatementHasType.ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      exact ⟨StatementHasType.ite_nondet _ _ _ _ _ _ _ _ _ _ _ _
           htt_ty' hte_ty' (hEe_env.subst S),
         .ite_nondet htt_ty' hte_ty' (hEe_env.subst S) httStrict' hteStrict'⟩
-  exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt htail,
+  exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ hstmt htail,
     .cons hstmt htail hstmtStrict htailStrict, htailEq⟩
 
 /-- Input soundness of the walk at a statement `loop`, given the induction hypotheses for its
@@ -4353,7 +4206,7 @@ private theorem go_input_loop {P : Program} {op : Option Procedure} {ambientRigi
   refine ⟨Subst.absorbs_trans _ _ _ hEfoldAbs (Subst.absorbs_trans _ _ _ hbodyAbs htailAbs),
     fun hinv => htailSeen (hinv.of_seen (hbodySeen hinv)),
     fun hsc hinv Δ htr => ?_⟩
-  obtain ⟨C_body, Γ_body, Δ_body, hbty, hbtyStrict⟩ := hbtyAll hsc hinv Δ htr
+  obtain ⟨Γ_body, Δ_body, hbty, hbtyStrict⟩ := hbtyAll hsc hinv Δ htr
   obtain ⟨Γ_body', hbty', hbtyStrict', -⟩ :=
     StatementsSideConditionsΔ.input_ctx_FindEq hbtyStrict
       (TContext.FindEq.subst_subst S hEfoldCtx.symm.toFindEq)
@@ -4408,10 +4261,10 @@ private theorem go_input_loop {P : Program} {op : Option Procedure} {ambientRigi
   have hread : ReadAvoids ambientRigids Δ := htr.noParam hsc.names h_np
   let hstmt : StatementHasType P Cx
       (TContext.subst Env.context S) Δ labels (Stmt.loop guard measure invariant bss md)
-      Cx (TContext.subst Ebody.context S) Δ :=
-    StatementHasType.loop _ _ _ _ _ _ _ _ _ _ _ _ _
+      (TContext.subst Ebody.context S) Δ :=
+    StatementHasType.loop _ _ _ _ _ _ _ _ _ _ _ _
       hg' hgAnn' hm' hmAnn' hi' hiAnn' hgS hmS hiS hbty' (hEbody_env.subst S)
-  exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt htty,
+  exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ hstmt htty,
     .cons hstmt htty
       (.loop hg' hgAnn' hm' hmAnn' hi' hiAnn' hgS hmS hiS hbty' (hEbody_env.subst S)
         hread hbtyStrict')
@@ -4446,14 +4299,14 @@ private theorem go_input_sound_withSource
       ScopeAdmissible C.rigidTypeVars m st →
       ∀ Δ, WrittenEnv.Tracks S C.rigidTypeVars m Δ →
         ∃ Γ' Δ', ∃ hty : StatementsHasType P C
-            (TContext.subst Env.context S) Δ labels ss C' Γ' Δ',
+            (TContext.subst Env.context S) Δ labels ss Γ' Δ',
           StatementsSideConditionsΔ ambientRigids hty ∧
             TContext.FindEq (T := CoreLParams) Γ' (TContext.subst Env'.context S)) := by
   refine go_ok_induct
     (motive := GoInputMotive P ambientRigids S)
     (motiveB := GoInputMotiveB P ambientRigids S)
     ?nil (go_input_cmd h_Swf h_np) go_input_block (go_input_ite h_Swf h_np) (go_input_loop h_Swf
-        h_np) ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+        h_np) ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h h_absorbs h_env h_fac h_mono h_types_ne h_aliasNames
     hS h_rigidFixed h_rig
   case nil =>
@@ -4476,68 +4329,22 @@ private theorem go_input_sound_withSource
     obtain ⟨Γtail, Δtail, htail, htailStrict, htailEq⟩ := htailAll hsc hinv Δ htr
     let hstmt : StatementHasType P Cx
         (TContext.subst Env.context S) Δ labels (Stmt.exit l md)
-        Cx (TContext.subst Env.context S) Δ :=
+        (TContext.subst Env.context S) Δ :=
       @StatementHasType.exit P
         Cx (TContext.subst Env.context S) Δ labels l md
         (TContext.subst Env.context S)
         (List.mem_of_elem_eq_true hc) (TContext.Equiv.refl (T := CoreLParams) _)
-    exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt htail,
+    exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ hstmt htail,
       .cons hstmt htail
         (.exit (List.mem_of_elem_eq_true hc) (TContext.Equiv.refl _))
         htailStrict,
-      htailEq⟩
-  case typeDecl =>
-    intro Cx Env acc labels m _ srest tc md Cnew ss' Env' C' _ htc _ ih1
-      habs he hf hcl h_ne hAN hS hfix hpsRig
-    have hdecomp := TypeConstructor.typeCheck_decompose tc (.bodyLocal P.getNames) Cx Cnew Env htc
-    have hprog : ∀ n ∈ P.getNames, n.name ≠ tc.name := hdecomp.1
-    have hnotAlias := hdecomp.2.1 rfl
-    have hkt := hdecomp.2.2 (default : Strata.Message)
-    have hfCnew : FactorySigWF Cnew.functions := TypeConstructor.typeCheck_functions_eq htc ▸ hf
-    have haddk : Cx.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } default
-        = .ok Cnew := addKnownTypeWithError_message_irrel Cx Cnew _ _ default hkt
-    have hrig : Cnew.rigidTypeVars = Cx.rigidTypeVars := addKnownTypeWithError_rigidTypeVars haddk
-    have hfix' : ∀ v ∈ Cnew.rigidTypeVars, LMonoTy.subst S (.ftvar v) = .ftvar v := by
-      rw [hrig]
-      exact hfix
-    have hpsRigNew : ∀ x ∈ ambientRigids.map Prod.fst, x ∈ Cnew.rigidTypeVars := by
-      rw [hrig]
-      exact hpsRig
-    obtain ⟨htailAbs, htailSeen, htailAll⟩ :=
-      ih1 habs he hfCnew hcl h_ne
-        (fun al hal => knownTypes_addKnownTypeWithError_notContains_of_ne Cx Cnew _ default
-          al.name hkt (fun h => hnotAlias al hal h.symm) (hAN al hal))
-        (fun tp htp => SweepAt.typeDecl_peel Cx Cnew S tc md tp _ hkt (hS _ (acc_cons_shift htp)))
-        hfix' hpsRigNew
-    have hinv' : ∀ {st : ScopeState}, ScopeAdmissible Cx.rigidTypeVars m st →
-        ScopeAdmissible Cnew.rigidTypeVars m st := by
-      intro st hinv
-      rw [hrig]
-      exact hinv
-    refine ⟨htailAbs, fun hinv => htailSeen (hinv' hinv), fun hsc hinv Δ htr => ?_⟩
-    have htr' : WrittenEnv.Tracks S Cnew.rigidTypeVars m Δ := by
-      rw [hrig]
-      exact htr
-    obtain ⟨Γtail, Δtail, htail, htailStrict, htailEq⟩ := htailAll hsc (hinv' hinv) Δ htr'
-    have hnotAliasS : ∀ al ∈ (TContext.subst Env.context S).aliases, al.name ≠ tc.name :=
-      nameNotAlias_of_aliases_eq (TContext.subst_aliases Env.context S) hnotAlias
-    let hstmt : StatementHasType P Cx
-        (TContext.subst Env.context S) Δ labels (Stmt.typeDecl tc md)
-        Cnew (TContext.subst Env.context S) Δ :=
-      @StatementHasType.typeDecl P
-        Cx Cnew (TContext.subst Env.context S) Δ labels tc md
-        (TContext.subst Env.context S) hprog hnotAliasS haddk
-        (TContext.Equiv.refl (T := CoreLParams) _)
-    exact ⟨Γtail, Δtail, StatementsHasType.cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt htail,
-      .cons hstmt htail
-        (.typeDecl hprog hnotAliasS haddk (TContext.Equiv.refl _)) htailStrict,
       htailEq⟩
   case blockFlat =>
     intro _ _ _ _ _ _ _ _ _ Cgo _ _ _ _ ih1 habs he hf hcl h_ne hAN hS hfix hpsRig
     obtain ⟨hbodyAbs, hbodySeen, htyAll⟩ := ih1 habs he hf hcl h_ne hAN hS hfix hpsRig
     refine ⟨hbodyAbs, hbodySeen, fun hsc hinv Δ htr => ?_⟩
     obtain ⟨Γbody, Δbody, hty, htyStrict, -⟩ := htyAll hsc hinv Δ htr
-    exact ⟨Cgo, Γbody, Δbody, hty, htyStrict⟩
+    exact ⟨Γbody, Δbody, hty, htyStrict⟩
   case blockScope =>
     intro Cx Envpre bss acc labels _ _ bss' Ego Cgo _ hg ih1 habs he hf hcl h_ne hAN hS hfix hpsRig
     obtain ⟨hbodyAbs, hbodySeen, htyAll⟩ :=
@@ -4553,7 +4360,7 @@ private theorem go_input_sound_withSource
       StatementsSideConditionsΔ.input_ctx_FindEq htyStrict
         (TContext.FindEq.subst_subst S
           (pushEmptyContext_context_FindEq (T := CoreLParams) Envpre).symm)
-    exact ⟨Cgo, Γout', Δbody, hty', htyStrict'⟩
+    exact ⟨Γout', Δbody, hty', htyStrict'⟩
 
 /-- Input soundness under the ambient rigid names `ambientRigids`: statements the checker accepts,
     as written, satisfy the typechecker spec in the `S`-applied input scope, with side-condition
@@ -4580,7 +4387,7 @@ theorem Statement.typeCheckAux_sound_visible_withSource
     (h_rig : ∀ x ∈ ambientRigids.map Prod.fst, x ∈ C.rigidTypeVars) :
     ∃ Γ' Δ', ∃ hty :
       StatementsHasType P C (TContext.subst Env.context S)
-        (fun _ => none) [] ss C' Γ' Δ',
+        (fun _ => none) [] ss Γ' Δ',
       StatementsSideConditionsΔ ambientRigids hty ∧
         TContext.FindEq (T := CoreLParams) Γ' (TContext.subst Env'.context S) := by
   obtain ⟨_, hgo⟩ := typeCheckAux_ok_inv h
@@ -4624,7 +4431,7 @@ private theorem Statement.typeCheckAux_sound_visible_withFactories
     (h_rig : ∀ x ∈ ambientRigids.map Prod.fst, x ∈ C.rigidTypeVars) :
     ∃ Γ' Δ', ∃ hty :
       StatementsHasType P C
-        (TContext.subst Env.context Env'.stateSubstInfo.subst) (fun _ => none) [] ss C' Γ' Δ',
+        (TContext.subst Env.context Env'.stateSubstInfo.subst) (fun _ => none) [] ss Γ' Δ',
       StatementsSideConditionsΔ ambientRigids hty ∧
         TContext.FindEq (T := CoreLParams) Γ'
           (TContext.subst Env'.context Env'.stateSubstInfo.subst) := by
@@ -4655,7 +4462,7 @@ private theorem Statement.typeCheckAux_sound_visible
     (h_rig : ∀ x ∈ ambientRigids.map Prod.fst, x ∈ C.rigidTypeVars) :
     ∃ Γ' Δ',
       StatementsHasType P C
-        (TContext.subst Env.context Env'.stateSubstInfo.subst) (fun _ => none) [] ss C' Γ' Δ' ∧
+        (TContext.subst Env.context Env'.stateSubstInfo.subst) (fun _ => none) [] ss Γ' Δ' ∧
       TContext.FindEq (T := CoreLParams) Γ'
         (TContext.subst Env'.context Env'.stateSubstInfo.subst) := by
   obtain ⟨Γ', Δ', hty, -, hEq⟩ :=
@@ -4684,7 +4491,7 @@ theorem Statement.typeCheckAux_sound
       LMonoTy.subst Env'.stateSubstInfo.subst (.ftvar v) = .ftvar v) :
     ∃ Γ' Δ',
       StatementsHasType P C
-        (TContext.subst Env.context Env'.stateSubstInfo.subst) (fun _ => none) [] ss C' Γ' Δ' ∧
+        (TContext.subst Env.context Env'.stateSubstInfo.subst) (fun _ => none) [] ss Γ' Δ' ∧
       TContext.FindEq (T := CoreLParams) Γ'
         (TContext.subst Env'.context Env'.stateSubstInfo.subst) :=
   Statement.typeCheckAux_sound_visible [] C C' Env Env' P op ss ss' h h_env h_fac h_mono
@@ -4958,20 +4765,18 @@ mutual
 
 /-- A well-typed statement, deskolemized, is well typed in a context making `σ`'s names rigid,
     from any deskolemization of its input scopes, when deskolemizing fixes every procedure
-    signature of the program; the output context and scopes are again related. -/
+    signature of the program; the output scopes are again related. -/
 private theorem TypeSpec.StatementWellTyped.deskolemize_aux (σ : RigidNames)
     (hpfx : RigidNamesPrefixed σ) {P : Program}
-    (hcalls : ∀ c, CalledProcedureSignaturesFixed σ P c) {Csk Cfin : LContext CoreLParams}
+    (hcalls : ∀ c, CalledProcedureSignaturesFixed σ P c) {Csk : LContext CoreLParams}
     {ts tsFin : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P Csk ts L s Cfin tsFin) {Crig : LContext CoreLParams}
+    (h : StatementWellTyped P Csk ts L s tsFin) {Crig : LContext CoreLParams}
     {ts' : TypeScopes} (hamb : AmbientDeskol σ Csk Crig)
     (hwf : FactorySigWF (T := CoreLParams) Csk.functions)
     (hsafe : FactorySigDeskolSafe σ Csk.functions)
     (hsc : DeskolemizesScope σ { types := ts } { types := ts' }) :
     (∀ p ∈ σ, p.2 ∉ stmtLitTyNames s) →
-    ∃ Co tso, StatementWellTyped P Crig ts' L (mapStmtTys (deskolemizeTy σ) s) Co tso ∧
-      AmbientDeskol σ Cfin Co ∧ FactorySigWF (T := CoreLParams) Cfin.functions ∧
-      FactorySigDeskolSafe σ Cfin.functions ∧
+    ∃ tso, StatementWellTyped P Crig ts' L (mapStmtTys (deskolemizeTy σ) s) tso ∧
       DeskolemizesScope σ { types := tsFin } { types := tso } :=
   match h with
   | .cmd _ _ _ c _ hc => fun hlit => by
@@ -4979,38 +4784,38 @@ private theorem TypeSpec.StatementWellTyped.deskolemize_aux (σ : RigidNames)
       TypeSpec.CmdExtWellTyped.deskolemize σ hpfx hamb hwf hsafe hsc (hcalls c)
         (ConstTysFixed_of_stmtLitTyNames_cmd hlit) hc
     rw [mapStmtTys_cmd]
-    exact ⟨Crig, tso, .cmd _ _ _ _ _ hc', hamb, hwf, hsafe, hsco⟩
-  | .block _ _ _ _ _ _ _ _ _ hl hb hEqv => fun hlit => by
-    obtain ⟨_, _, hb', -⟩ :=
+    exact ⟨tso, .cmd _ _ _ _ _ hc',  hsco⟩
+  | .block _ _ _ _ _ _ _ _ hl hb hEqv => fun hlit => by
+    obtain ⟨_, hb', -⟩ :=
       TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls hb hamb hwf hsafe hsc
         (stmtLitTyNames_block_body hlit)
     rw [mapStmtTys_block]
-    exact ⟨Crig, ts', .block _ _ _ _ _ _ _ _ _ hl hb' (HMaps.Equiv.refl _), hamb, hwf, hsafe,
+    exact ⟨ts', .block _ _ _ _ _ _ _ _ hl hb' (HMaps.Equiv.refl _),
       DeskolemizesScope.of_equiv_types hEqv hsc⟩
-  | .ite_det _ _ _ _ _ _ _ cond _ _ _ _ hc ht he hEqv => fun hlit => by
+  | .ite_det _ _ _ _ _ cond _ _ _ _ hc ht he hEqv => fun hlit => by
     obtain ⟨hlitc, hlitt, hlite⟩ := stmtLitTyNames_ite_parts hlit
-    obtain ⟨_, _, ht', -⟩ :=
+    obtain ⟨_, ht', -⟩ :=
       TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls ht hamb hwf hsafe hsc hlitt
-    obtain ⟨_, _, he', -⟩ :=
+    obtain ⟨_, he', -⟩ :=
       TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls he hamb hwf hsafe hsc hlite
     have hcond : ConstTysFixed σ cond := hlitc cond (List.mem_singleton_self _)
     have hc' := TypeSpec.ExprWellTyped.deskolemize σ hpfx hamb hsc hwf hsafe hcond hc
     rw [deskolemizeTy_bool hpfx] at hc'
     rw [mapStmtTys_ite]
-    exact ⟨Crig, ts', .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc' ht' he' (HMaps.Equiv.refl _), hamb,
-      hwf, hsafe, DeskolemizesScope.of_equiv_types hEqv hsc⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he hEqv => fun hlit => by
+    exact ⟨ts', .ite_det _ _ _ _ _ _ _ _ _ _ hc' ht' he' (HMaps.Equiv.refl _),
+       DeskolemizesScope.of_equiv_types hEqv hsc⟩
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he hEqv => fun hlit => by
     obtain ⟨-, hlitt, hlite⟩ := stmtLitTyNames_ite_parts hlit
-    obtain ⟨_, _, ht', -⟩ :=
+    obtain ⟨_, ht', -⟩ :=
       TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls ht hamb hwf hsafe hsc hlitt
-    obtain ⟨_, _, he', -⟩ :=
+    obtain ⟨_, he', -⟩ :=
       TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls he hamb hwf hsafe hsc hlite
     rw [mapStmtTys_ite]
-    exact ⟨Crig, ts', .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht' he' (HMaps.Equiv.refl _), hamb, hwf,
-      hsafe, DeskolemizesScope.of_equiv_types hEqv hsc⟩
-  | .loop _ _ _ _ _ guard measure invariants _ _ _ hg hm hi hb hEqv => fun hlit => by
+    exact ⟨ts', .ite_nondet _ _ _ _ _ _ _ _ _ ht' he' (HMaps.Equiv.refl _),
+       DeskolemizesScope.of_equiv_types hEqv hsc⟩
+  | .loop _ _ _ _ guard measure invariants _ _ _ hg hm hi hb hEqv => fun hlit => by
     obtain ⟨hlitl, hlitb⟩ := stmtLitTyNames_loop_parts hlit
-    obtain ⟨_, _, hb', -⟩ :=
+    obtain ⟨_, hb', -⟩ :=
       TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls hb hamb hwf hsafe hsc hlitb
     have hexpr : ∀ {e : Expression.Expr} {mty : LMonoTy}, ConstTysFixed σ e →
         ExprWellTyped Csk ts e mty →
@@ -5047,53 +4852,41 @@ private theorem TypeSpec.StatementWellTyped.deskolemize_aux (σ : RigidNames)
       have hd := hexpr (hlitl q.2 hmem) (hi q hq)
       rwa [deskolemizeTy_bool hpfx] at hd
     rw [mapStmtTys_loop]
-    exact ⟨Crig, ts', .loop _ _ _ _ _ _ _ _ _ _ _ hg' hm' hi' hb' (HMaps.Equiv.refl _), hamb,
-      hwf, hsafe, DeskolemizesScope.of_equiv_types hEqv hsc⟩
+    exact ⟨ts', .loop _ _ _ _ _ _ _ _ _ _ hg' hm' hi' hb' (HMaps.Equiv.refl _),
+       DeskolemizesScope.of_equiv_types hEqv hsc⟩
   | .exit _ _ _ _ _ _ hl hEqv => fun _ => by
     rw [mapStmtTys_exit]
-    exact ⟨Crig, ts', .exit _ _ _ _ _ _ hl (HMaps.Equiv.refl _), hamb, hwf, hsafe,
+    exact ⟨ts', .exit _ _ _ _ _ _ hl (HMaps.Equiv.refl _),
       DeskolemizesScope.of_equiv_types hEqv hsc⟩
-  | .typeDecl _ _ _ _ tc _ _ hn hadd hEqv => fun _ => by
-    obtain ⟨Cnew', hadd', hamb'⟩ := addKnownTypeWithError_deskolemize σ _ Crig _ tc hamb hadd
-    have hfun := Lambda.addKnownTypeWithError_functions_eq _ _ _ _ hadd
-    rw [mapStmtTys_typeDecl]
-    refine ⟨Cnew', ts', .typeDecl _ _ _ _ _ _ _ hn hadd' (HMaps.Equiv.refl _), hamb', ?_, ?_,
-      DeskolemizesScope.of_equiv_types hEqv hsc⟩
-    · rw [hfun]
-      exact hwf
-    · rw [hfun]
-      exact hsafe
 
 /-- A well-typed statement list, deskolemized, is well typed in a context making `σ`'s names
     rigid, from any deskolemization of its input scopes, when deskolemizing fixes every procedure
-    signature of the program; the output context and scopes are again related. -/
+    signature of the program; the output scopes are again related. -/
 private theorem TypeSpec.StatementsWellTyped.deskolemize_aux (σ : RigidNames)
     (hpfx : RigidNamesPrefixed σ) {P : Program}
-    (hcalls : ∀ c, CalledProcedureSignaturesFixed σ P c) {Csk Cfin : LContext CoreLParams}
+    (hcalls : ∀ c, CalledProcedureSignaturesFixed σ P c) {Csk : LContext CoreLParams}
     {ts tsFin : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P Csk ts L ss Cfin tsFin) {Crig : LContext CoreLParams}
+    (h : StatementsWellTyped P Csk ts L ss tsFin) {Crig : LContext CoreLParams}
     {ts' : TypeScopes} (hamb : AmbientDeskol σ Csk Crig)
     (hwf : FactorySigWF (T := CoreLParams) Csk.functions)
     (hsafe : FactorySigDeskolSafe σ Csk.functions)
     (hsc : DeskolemizesScope σ { types := ts } { types := ts' }) :
     (∀ p ∈ σ, p.2 ∉ stmtsLitTyNames ss) →
-    ∃ Co tso, StatementsWellTyped P Crig ts' L (mapStmtsTys (deskolemizeTy σ) ss) Co tso ∧
-      AmbientDeskol σ Cfin Co ∧ FactorySigWF (T := CoreLParams) Cfin.functions ∧
-      FactorySigDeskolSafe σ Cfin.functions ∧
+    ∃ tso, StatementsWellTyped P Crig ts' L (mapStmtsTys (deskolemizeTy σ) ss) tso ∧
       DeskolemizesScope σ { types := tsFin } { types := tso } :=
   match h with
   | .nil _ _ _ _ hEqv => fun _ => by
     rw [mapStmtsTys_nil]
-    exact ⟨Crig, ts', .nil _ _ _ _ (HMaps.Equiv.refl _), hamb, hwf, hsafe,
+    exact ⟨ts', .nil _ _ _ _ (HMaps.Equiv.refl _),
       DeskolemizesScope.of_equiv_types hEqv hsc⟩
-  | .cons _ _ _ _ _ _ _ _ _ hs ht => fun hlit => by
+  | .cons _ _ _ _ _ _ _ hs ht => fun hlit => by
     obtain ⟨hlits, hlitr⟩ := stmtsLitTyNames_cons_parts hlit
-    obtain ⟨Cm, tsm, hs', hambm, hwfm, hsafem, hscm⟩ :=
+    obtain ⟨tsm, hs', hscm⟩ :=
       TypeSpec.StatementWellTyped.deskolemize_aux σ hpfx hcalls hs hamb hwf hsafe hsc hlits
-    obtain ⟨Co, tso, ht', hambo, hwfo, hsafeo, hsco⟩ :=
-      TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls ht hambm hwfm hsafem hscm hlitr
+    obtain ⟨tso, ht', hsco⟩ :=
+      TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls ht hamb hwf hsafe hscm hlitr
     rw [mapStmtsTys_cons]
-    exact ⟨Co, tso, .cons _ _ _ _ _ _ _ _ _ hs' ht', hambo, hwfo, hsafeo, hsco⟩
+    exact ⟨tso, .cons _ _ _ _ _ _ _ hs' ht', hsco⟩
 
 end
 
@@ -5105,13 +4898,13 @@ theorem TypeSpec.StatementsWellTyped.deskolemize (σ : RigidNames) (hpfx : Rigid
     (C₀ : LContext CoreLParams) (hwf : FactorySigWF (T := CoreLParams) C₀.functions)
     (hsafe : FactorySigDeskolSafe σ C₀.functions)
     (hbase : FactorySigDeskolemizes σ C₀.functions C₀.functions)
-    {ts tsOut : TypeScopes} {L : List String} {ss : List Statement} {Cout : LContext CoreLParams}
-    (h : StatementsWellTyped P (addSkolemTypes C₀ σ) ts L ss Cout tsOut) {ts' : TypeScopes}
+    {ts tsOut : TypeScopes} {L : List String} {ss : List Statement}
+    (h : StatementsWellTyped P (addSkolemTypes C₀ σ) ts L ss tsOut) {ts' : TypeScopes}
     (hsc : DeskolemizesScope σ { types := ts } { types := ts' })
     (hlit : ∀ p ∈ σ, p.2 ∉ stmtsLitTyNames ss) :
-    ∃ Cout' tsOut', StatementsWellTyped P
+    ∃ tsOut', StatementsWellTyped P
       { C₀ with rigidTypeVars := C₀.rigidTypeVars ++ σ.map Prod.fst } ts' L
-      (mapStmtsTys (deskolemizeTy σ) ss) Cout' tsOut' := by
+      (mapStmtsTys (deskolemizeTy σ) ss) tsOut' := by
   have hambRig : AmbientDeskol σ (addSkolemTypes C₀ σ)
       { C₀ with rigidTypeVars := C₀.rigidTypeVars ++ σ.map Prod.fst } :=
     ⟨fun x => addSkolemTypes_getElem?_congr C₀ _ σ (fun _ => rfl) x,
@@ -5121,9 +4914,9 @@ theorem TypeSpec.StatementsWellTyped.deskolemize (σ : RigidNames) (hpfx : Rigid
     simpa only [addSkolemTypes_functions] using hwf
   have hsafeSk : FactorySigDeskolSafe σ (addSkolemTypes C₀ σ).functions := by
     simpa only [addSkolemTypes_functions] using hsafe
-  obtain ⟨Cout', tsOut', hd, -⟩ :=
+  obtain ⟨tsOut', hd, -⟩ :=
     TypeSpec.StatementsWellTyped.deskolemize_aux σ hpfx hcalls h hambRig hwfSk hsafeSk hsc hlit
-  exact ⟨Cout', tsOut', hd⟩
+  exact ⟨tsOut', hd⟩
 
 end WellTypedTransport
 

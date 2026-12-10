@@ -358,24 +358,6 @@ private theorem nstmtsTraceCmd (command : Cmd P) (rest : List (Stmt P (Cmd P)))
     (fun y hy => hmod y (by simp [hy])) hg hgr source target (hpend ▸ hrel) cfg hblocks hnd
   simpa [sourceCode, List.reverse_cons, List.append_assoc] using hsim
 
-/-- `NStmtsTraceSpec` holds of a list headed by a type declaration when it holds of the
-    rest. -/
-private theorem nstmtsTraceTypeDecl (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (continuation : String)
-    (sim : NStmtsTraceSpec (P := P) continuation rest) :
-    NStmtsTraceSpec (P := P) continuation (.typeDecl constructor metadata :: rest) := by
-  intro exitConts accum gen gen' entry blocks hgen hwf hnl hunique hcov keep gkeep hnodup hns
-    hmodA hmod hg hgr source target hrel cfg hblocks hnd
-  unfold stmtsToBlocks at hgen
-  have hpend :
-      pendingInits accum rest = pendingInits accum (.typeDecl constructor metadata :: rest) := by
-    simp [pendingInits, Block.initVars]
-  have hsim := sim exitConts accum gen gen' entry blocks hgen hwf (noLoops_tail hnl)
-    (Block.uniqueInits.tail hunique) hcov.2 keep gkeep (hpend ▸ hnodup) (hpend ▸ hns) hmodA
-    (fun y hy => hmod y (by simp [hy])) hg hgr source target (hpend ▸ hrel) cfg hblocks hnd
-  simpa [sourceCode] using
-    (TraceSim.eraseTypeDecl accum.reverse constructor metadata rest source hsim)
-
 /-- `NStmtsTraceSpec` holds of every list headed by an `exit`. -/
 private theorem nstmtsTraceExit (label : String) (metadata : MetaData P)
     (rest : List (Stmt P (Cmd P))) (continuation : String) :
@@ -1200,9 +1182,6 @@ private theorem nstmtsToBlocksTraceSim (hvar : ∀ f : P.Factory, WellFormedSema
   | [] => exact nstmtsTraceNil continuation
   | .cmd command :: rest =>
       exact nstmtsTraceCmd command rest continuation
-        (nstmtsToBlocksTraceSim hvar continuation rest)
-  | .typeDecl constructor metadata :: rest =>
-      exact nstmtsTraceTypeDecl constructor metadata rest continuation
         (nstmtsToBlocksTraceSim hvar continuation rest)
   | .exit label metadata :: rest =>
       exact nstmtsTraceExit label metadata rest continuation

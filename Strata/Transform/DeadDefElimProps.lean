@@ -111,7 +111,7 @@ private theorem mem_insertIdent [LawfulBEq P.Ident] {h : Std.HashSet P.Ident} {y
   | .loop g m inv body _ => by
     cases m <;> simp [insertIdent, Stmt.idents, mem_insertIdents body, mem_foldl_insertInv,
       mem_insertFV, mem_insertGuard, or_assoc]
-  | .exit _ _ | .typeDecl _ _ => by simp [insertIdent, Stmt.idents]
+  | .exit _ _ => by simp [insertIdent, Stmt.idents]
 end
 
 /-- From a hash set holding exactly `live`, `deadDefElimHL` returns `deadDefElim live ss` and a
@@ -253,8 +253,7 @@ private theorem deadDefElim_ws (live : List P.Ident) : ∀ (ss : PStmts P) (D D'
     rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;>
       grind [deadDefElim, erasable, deadDefElimS, Block.idents, Stmt.idents, Block.readsDefined]
   | .ite (.det _) .. :: rest, D, D', h, h1, h2 | .block .. :: rest, D, D', h, h1, h2
-  | .loop .. :: rest, D, D', h, h1, h2 | .exit .. :: rest, D, D', h, h1, h2
-  | .typeDecl .. :: rest, D, D', h, h1, h2 => by
+  | .loop .. :: rest, D, D', h, h1, h2 | .exit .. :: rest, D, D', h, h1, h2 => by
     have ih := deadDefElim_ws live rest
     grind [deadDefElim, erasable, deadDefElimS, Block.idents, Stmt.idents, Block.readsDefined]
 
@@ -330,7 +329,7 @@ private theorem dd_definedVars (b : Bool) : ∀ (live : List Expression.Ident) (
     have ih := dd_definedVars b live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_definedVars b live rest
     simp_all [deadDefElim, erasable, deadDefElimS] <;> grind
 
@@ -351,7 +350,7 @@ private theorem dd_initTypes : ∀ (live : List Expression.Ident) (ss : Statemen
     have ih := dd_initTypes live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS, Block.initTypes, Stmt.initTypes] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_initTypes live rest
     simp_all [deadDefElim, erasable, deadDefElimS, Block.initTypes, Stmt.initTypes] <;> grind
 
@@ -372,7 +371,7 @@ private theorem dd_measures : ∀ (live : List Expression.Ident) (ss : Statement
     have ih := dd_measures live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS, Block.measures, Stmt.measures] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_measures live rest
     simp_all [deadDefElim, erasable, deadDefElimS, Block.measures, Stmt.measures] <;> grind
 
@@ -393,7 +392,7 @@ private theorem dd_labels : ∀ (live : List Expression.Ident) (ss : Statements)
     have ih := dd_labels live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS, Block.labels, Stmt.labels] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_labels live rest
     simp_all [deadDefElim, erasable, deadDefElimS, Block.labels, Stmt.labels] <;> grind
 
@@ -480,9 +479,8 @@ private theorem dd_defUse (fs : Expression.Ident → Bool) : ∀ (live : List Ex
         · simp [hd]
   | _, .loop .. :: _, _, _, hss, _, _, _, _ => by
     simp [Block.noLoops_cons, Stmt.noLoops_loop] at hss
-  | live, .exit .. :: rest, D, D', hss, hnc, h, h1, h2
-  | live, .typeDecl .. :: rest, D, D', hss, hnc, h, h1, h2 => by
-    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Stmt.noLoops_typeDecl, Bool.true_and] at hss
+  | live, .exit .. :: rest, D, D', hss, hnc, h, h1, h2 => by
+    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Bool.true_and] at hss
     simp only [deadDefElim, erasable, Bool.false_eq_true, ↓reduceIte, deadDefElimS,
       Block.defUseWellFormed, Stmt.defUseWellFormed, Bool.true_and, Stmt.definedVars,
       List.not_mem_nil, decide_false, Bool.or_false, Block.idents, Stmt.idents,
@@ -568,9 +566,8 @@ private theorem dd_fvarTypes : ∀ (live : List Expression.Ident) (ss : Statemen
         (by simpa [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars] using hm)))
   | _, .loop .. :: _, _, _, hss, _, _, _ => by
     simp [Block.noLoops_cons, Stmt.noLoops_loop] at hss
-  | live, .exit .. :: rest, Γ, Γ', hss, hnc, h, hag
-  | live, .typeDecl .. :: rest, Γ, Γ', hss, hnc, h, hag => by
-    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Stmt.noLoops_typeDecl, Bool.true_and] at hss
+  | live, .exit .. :: rest, Γ, Γ', hss, hnc, h, hag => by
+    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Bool.true_and] at hss
     simp only [Statements.noCalls, Block.allSubstmts, Stmt.allSubstmts, Statement.isNotCall,
       Bool.true_and] at hnc
     simp only [deadDefElim, erasable, Bool.false_eq_true, ↓reduceIte, deadDefElimS] at hag ⊢

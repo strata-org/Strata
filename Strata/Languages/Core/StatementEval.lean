@@ -250,7 +250,7 @@ def Statement.containsCmd (predicate : Imperative.Cmd Expression → Bool) (s : 
   | .ite _ then_ss else_ss _ => Statements.containsCmds predicate then_ss ||
                                 Statements.containsCmds predicate else_ss
   | .loop _ _ _ body_ss _ => Statements.containsCmds predicate body_ss
-  | .exit _ _ | .typeDecl _ _ => false  -- Type declarations and exits don't contain commands
+  | .exit _ _ => false
   termination_by Imperative.Stmt.sizeOf s
 
 /--
@@ -289,7 +289,7 @@ def Statement.collectCovers (s : Statement) : List (String × Imperative.MetaDat
   | .block _ inner_ss _ => Statements.collectCovers inner_ss
   | .ite _ then_ss else_ss _ => Statements.collectCovers then_ss ++ Statements.collectCovers else_ss
   | .loop _ _ _ body_ss _ => Statements.collectCovers body_ss
-  | .exit _ _ | .typeDecl _ _ => []  -- Type declarations and exits don't contain cover commands
+  | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /--
 Collect all `cover` commands from statements `ss` with their labels and metadata.
@@ -313,7 +313,7 @@ def Statement.collectAsserts (s : Statement) : List (String × Imperative.MetaDa
   | .block _ inner_ss _ => Statements.collectAsserts inner_ss
   | .ite _ then_ss else_ss _ => Statements.collectAsserts then_ss ++ Statements.collectAsserts else_ss
   | .loop _ _ _ body_ss _ => Statements.collectAsserts body_ss
-  | .exit _ _ | .typeDecl _ _ => []  -- Type declarations and exits don't contain assert commands
+  | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /--
 Collect all `assert` commands from statements `ss` with their labels and metadata.
@@ -342,7 +342,7 @@ def Statement.alwaysExitsTo (s : Statement) : Option (List String) :=
     | _, _ => none
   | .loop (.det g) _ _ body _ =>
     if g.isTrue then some (body.flatMap Imperative.Stmt.labels) else none
-  | .loop .nondet _ _ _ _ | .cmd _ | .typeDecl _ _ => none
+  | .loop .nondet _ _ _ _ | .cmd _ => none
   termination_by Imperative.Stmt.sizeOf s
 /-- The labels the `exit`s of `ss` can leave to when `ss` never ends normally: those of the first
     statement that never ends normally, together with every `exit` target of the statements
@@ -367,7 +367,7 @@ def Statement.afterExitIds (s : Statement) :
   | .block _ ss _ => Statements.afterExitIds ss
   | .loop _ _ _ ss _ => Statements.afterExitIds ss
   | .ite _ t e _ => Statements.afterExitIds t ++ Statements.afterExitIds e
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => []
+  | .cmd _ | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /-- The checks of `ss`, at any depth, that follow in their list a statement that never ends
     normally: no execution reaches them, syntactically. -/
@@ -743,7 +743,6 @@ private def evalOneStmt
     ([{ Ewn with env := { Ewn.env with error := some (.Misc
         f!"cannot evaluate a `loop` statement: eliminate loops before symbolic \
            evaluation") } }], noStats, shared)
-  | .typeDecl _ _ => ([Ewn], noStats, shared)
   | .exit l _ => ([{ Ewn with exitLabel := .some l}], noStats, shared)
 
 mutual

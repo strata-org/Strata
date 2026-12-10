@@ -1081,9 +1081,6 @@ private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
   | _, _, _, _, .exit, _, _, _, hr, h => by
     cases hr
     exact ⟨[], _, brun_single .exit, ⟨rfl, h.ext⟩, fun _ => .nil⟩
-  | _, _, _, _, .typeDecl, _, _, _, hr, h => by
-    cases hr
-    exact ⟨[], _, brun_single .typeDecl, h.ext, fun _ => .nil⟩
   | _, _, _, _, .loop_exit hg, _, _, _, hr, h => by
     rcases hr.loop_cases with ⟨n, body', -, -, rfl, rfl, rfl⟩ | ⟨n, body', -, -, rfl⟩
     · exact (LoopRes.exit hcong (n := n) (body' := body') hg h).bare

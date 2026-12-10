@@ -138,7 +138,6 @@ def uncallElimStmt (origins : List CallOrigin) : Statement → Statement
     .loop guard measure invariants (uncallElimStmts origins 0 body) md
   | .cmd c => .cmd c
   | .exit label md => .exit label md
-  | .typeDecl tc md => .typeDecl tc md
 
 /-- A statement list with every recognized expansion replaced by its original call.
     `skip` statements are dropped first (the rest of an expansion just replaced). -/
@@ -270,7 +269,7 @@ def expansionFreeStmt (origins : List CallOrigin) : Statement → Prop
   | .block _ body _ => expansionFreeStmts origins body
   | .ite _ thenB elseB _ => expansionFreeStmts origins thenB ∧ expansionFreeStmts origins elseB
   | .loop _ _ _ body _ => expansionFreeStmts origins body
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => True
+  | .cmd _ | .exit _ _ => True
 
 /-- No suffix of `ss`, and no statement list nested in it, starts an expansion. -/
 def expansionFreeStmts (origins : List CallOrigin) : List Statement → Prop
@@ -308,8 +307,6 @@ inductive CallElimImageStmt (origins : List CallOrigin) : Statement → Statemen
   | cmd (c : Command) : CallElimImageStmt origins (.cmd c) (.cmd c)
   | exit (label : String) (md : Imperative.MetaData Expression) :
       CallElimImageStmt origins (.exit label md) (.exit label md)
-  | typeDecl (tc : TypeConstructor) (md : Imperative.MetaData Expression) :
-      CallElimImageStmt origins (.typeDecl tc md) (.typeDecl tc md)
 
 /-- `ss'` is the call-elimination image of the source statement list `ss`. -/
 inductive CallElimImageStmts (origins : List CallOrigin) :

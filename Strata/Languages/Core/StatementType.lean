@@ -269,15 +269,6 @@ where
             -- Add source location to error messages.
             .error (errorWithSourceLoc e md)
 
-        | .typeDecl tc md => do try
-          -- Add the type to the context. Shadowing is not allowed: if a
-          -- type with the same name was already declared (at the program
-          -- level or in an enclosing scope), this will return an error.
-          let C ← TypeConstructor.typeCheck tc (.bodyLocal P.getNames) C Env
-          .ok (.typeDecl tc md, Env, C, m, st)
-          catch e =>
-            .error (errorWithSourceLoc e md)
-
       go C Env srest (s' :: acc) labels m st
   /-- Check the body of a block, a conditional branch or a loop body; its declarations do not
       stay in scope. -/
@@ -332,7 +323,6 @@ def Statement.subst (S : Subst) (s : Statement) : Statement :=
       (m.map (LExpr.applyTypeSubst · S))
       (i.map (fun (l, e) => (l, e.applyTypeSubst S))) (go S bss []) md
   | .exit _ _ => s
-  | .typeDecl _ _ => s  -- Type declarations don't contain type variables to substitute
   where
     go S ss acc : List Statement :=
     match ss with
@@ -353,16 +343,12 @@ def DetBlock.subst (S : Subst) (blk : DetBlock String Command Expression) :
 
 /-! ## Types are declared where they are stored
 
-A `type` declaration in a body is in scope for the statements after it in its own block. -/
+Every type a statement stores is registered: statements declare no types, so the registered
+types are those of the program. -/
 
 /-- The types annotating `s` itself, outside any statement list nested in `s`. -/
 def stmtOwnAnnotTys (s : Statement) : List LMonoTy :=
   stmtOwnCollect exprAnnotTys ([·]) s
-
-/-- The scope rule for a `type` declaration in a body, as error messages state it. -/
-def tyDeclScopeRule : String :=
-  "A `type` declaration inside a body is in scope for the statements that \
-    follow it, and only within its own block."
 
 /-- The type constructor names `ns`, quoted and separated by commas. -/
 def tyNamesList (ns : List String) : String :=
@@ -372,8 +358,7 @@ def tyNamesList (ns : List String) : String :=
     `ns`. -/
 def undeclaredTyUseMsg (what site : String) (ns : List String) : String :=
   let thatTy := if ns.length == 1 then "that type is" else "those types are"
-  s!"{what} uses {tyNamesList ns}, but {thatTy} not declared where {site} occurs. \
-    {tyDeclScopeRule}"
+  s!"{what} uses {tyNamesList ns}, but {thatTy} not declared where {site} occurs."
 
 /-- The error message for the command `c` using the undeclared type constructors `ns`. -/
 def cmdUndeclaredTyUseMsg (c : Command) (ns : List String) : String :=
@@ -381,13 +366,13 @@ def cmdUndeclaredTyUseMsg (c : Command) (ns : List String) : String :=
   | .cmd (.init x ty _ _), [n] =>
     if ty == .forAll [] (.tcons n []) then
       s!"Variable `{x.name}` has type `{n}`, which is not declared where `{x.name}` is \
-        declared. {tyDeclScopeRule}"
+        declared."
     else
       s!"Variable `{x.name}` has type `{format ty}`, which uses `{n}`, but that type is not \
-        declared where `{x.name}` is declared. {tyDeclScopeRule}"
+        declared where `{x.name}` is declared."
   | .cmd (.init x ty _ _), _ =>
     s!"Variable `{x.name}` has type `{format ty}`, which uses {tyNamesList ns}, but those types \
-      are not declared where `{x.name}` is declared. {tyDeclScopeRule}"
+      are not declared where `{x.name}` is declared."
   | c, _ => undeclaredTyUseMsg s!"The statement `{format c}`" "the statement" ns
 
 /-- Fail with `msg` of the type constructors in `tys` that `ks` does not register at the arity
@@ -401,7 +386,7 @@ def checkTysKnown (ks : Lambda.KnownTypes) (tys : List LMonoTy) (msg : List Stri
 mutual
 /-- Check `s` against the registrations `ks` where it occurs, returning those in force after `s`,
     or the message for the first statement whose own annotations use a type constructor not
-    registered where it occurs. Declarations in nested lists do not escape `s`. -/
+    registered. -/
 def undeclaredTyUseStmt (ks : Lambda.KnownTypes) (s : Statement) :
     Except String Lambda.KnownTypes :=
   match s with
@@ -419,11 +404,9 @@ def undeclaredTyUseStmt (ks : Lambda.KnownTypes) (s : Statement) :
     let _ ← undeclaredTyUseStmts ks bss
     .ok ks
   | .block _ bss _ => do let _ ← undeclaredTyUseStmts ks bss; .ok ks
-  | .typeDecl tc _ => .ok (ks.insert tc.name tc.numargs)
   | .exit _ _ => .ok ks
 
-/-- Check `ss` in order from the registrations `ks`, carrying each `type` declaration to the
-    statements after it. -/
+/-- Check `ss` in order from the registrations `ks`. -/
 def undeclaredTyUseStmts (ks : Lambda.KnownTypes) (ss : List Statement) :
     Except String Lambda.KnownTypes :=
   match ss with
@@ -433,8 +416,7 @@ def undeclaredTyUseStmts (ks : Lambda.KnownTypes) (ss : List Statement) :
     undeclaredTyUseStmts ks rest
 end
 
-/-- Checks that each stored annotation uses only type constructors declared before that statement
-    in its enclosing scope. -/
+/-- Checks that each stored annotation uses only registered type constructors. -/
 def tysDeclaredWhereStored (ks : Lambda.KnownTypes) (ss : List Statement) : Except Message Unit :=
   match undeclaredTyUseStmts ks ss with
   | .ok _ => .ok ()

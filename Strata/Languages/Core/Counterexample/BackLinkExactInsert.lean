@@ -104,8 +104,6 @@ inductive InsS (ext : String → Bool) : Statement → Statement → Prop where
       {b' b : List Statement} :
       InsL ext b' b → InsS ext (.loop g m' inv' b' md') (.loop g m inv b md)
   | exit (l : String) (md' md : MetaData Expression) : InsS ext (.exit l md') (.exit l md)
-  | typeDecl (d' d : TypeConstructor) (md' md : MetaData Expression) :
-      InsS ext (.typeDecl d' md') (.typeDecl d md)
 
 /-- Downstream statement list related to an upstream one: related statements, with
     inserted commands only downstream. -/
@@ -385,8 +383,6 @@ inductive MeasS (ext : String → Bool) : Statement → Statement → Prop where
       ExprAvoids measFresh e → MeasL ext b' b →
       MeasS ext (.loop (.det e) m' inv' b' md') (.loop (.det e) m inv b md)
   | exit (l : String) (md' md : MetaData Expression) : MeasS ext (.exit l md') (.exit l md)
-  | typeDecl (d' d : TypeConstructor) (md' md : MetaData Expression) :
-      MeasS ext (.typeDecl d' md') (.typeDecl d md)
 
 /-- Downstream statement list related to an upstream one: related statements, with
     inserted commands and measure draws only downstream. -/
@@ -742,7 +738,6 @@ mutual
   | .ite g' t' f' _, .ite g t f _ => decide (g' = g) && insListB ext t' t && insListB ext f' f
   | .loop g' _ _ b' _, .loop g _ _ b _ => decide (g' = g) && insListB ext b' b
   | .exit l' _, .exit l _ => decide (l' = l)
-  | .typeDecl _ _, .typeDecl _ _ => true
   | _, _ => false
   termination_by s' => sizeOf s'
 
@@ -820,7 +815,6 @@ mutual
   | .loop (.det e') _ _ b' _, .loop (.det e) _ _ b _ =>
     decide (e' = e) && measAvoidsB e && measListB ext b' b
   | .exit l' _, .exit l _ => decide (l' = l)
-  | .typeDecl _ _, .typeDecl _ _ => true
   | _, _ => false
   termination_by s' => sizeOf s'
 

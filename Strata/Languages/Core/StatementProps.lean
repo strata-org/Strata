@@ -114,12 +114,6 @@ public section
     Statement.calledProcedureNames (.exit label md) = [] := by
   simp only [Statement.calledProcedureNames, Statement.callSites, List.map_nil]
 
-/-- A local type declaration calls no procedure. -/
-@[simp] theorem Statement.calledProcedureNames_typeDecl (tc : TypeConstructor)
-    (md : MetaData Expression) :
-    Statement.calledProcedureNames (.typeDecl tc md) = [] := by
-  simp only [Statement.calledProcedureNames, Statement.callSites, List.map_nil]
-
 /-- An empty statement list calls no procedure. -/
 @[simp] theorem Statements.calledProcedureNames_nil :
     Statements.calledProcedureNames [] = [] := by
@@ -437,12 +431,6 @@ theorem mapStmtTys_exit (f : LMonoTy → LMonoTy) (l : String)
     mapStmtTys f (.exit l md) = .exit l md := by
   simp only [mapStmtTys, Stmt.mapExpr]
 
-/-- Mapping type annotations leaves a type declaration unchanged. -/
-theorem mapStmtTys_typeDecl (f : LMonoTy → LMonoTy) (t : TypeConstructor)
-    (md : MetaData Expression) :
-    mapStmtTys f (.typeDecl t md) = .typeDecl t md := by
-  simp only [mapStmtTys, Stmt.mapExpr]
-
 /-- Mapping type annotations over the empty statement list gives the empty
     list. -/
 theorem mapStmtsTys_nil (f : LMonoTy → LMonoTy) : mapStmtsTys f [] = [] := by
@@ -506,7 +494,7 @@ theorem mapStmtsTys_id (ss : List Statement) : mapStmtsTys id ss = ss := by
   | case1 c => rw [mapStmtTys_cmd, mapCmdTys_id]
   | _ =>
     simp_all [mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop, mapStmtTys_exit,
-      mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map]
+      mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map]
 
 /-- Mapping the type annotations of a list of statements by the empty substitution leaves it
     unchanged. -/
@@ -563,8 +551,6 @@ theorem Statement.ground_mapStmtTys {S : Subst} {as : List TyIdentifier}
     exact Statements.ground_mapStmtsTys hS body hs
   | .exit l md, _ => by
     rw [mapStmtTys_exit]; trivial
-  | .typeDecl t md, _ => by
-    rw [mapStmtTys_typeDecl]; trivial
 
 /-- Substituting ground monotypes for the type parameters `as` in a list of statements whose
     declared types and call type arguments are monotypes over `as` leaves it ground. -/
@@ -596,7 +582,6 @@ theorem mapStmtTys_eq_cmd {f : LMonoTy → LMonoTy} {s0 : Statement} {c : Comman
   | ite => rw [mapStmtTys_ite] at h; cases h
   | loop => rw [mapStmtTys_loop] at h; cases h
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- A block statement that is the type-annotation image of a statement comes from a block
     statement with the same label, by the image of its body. -/
@@ -613,7 +598,6 @@ theorem mapStmtTys_eq_block {f : LMonoTy → LMonoTy} {s0 : Statement} {l : Stri
   | ite => rw [mapStmtTys_ite] at h; cases h
   | loop => rw [mapStmtTys_loop] at h; cases h
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- A conditional statement that is the type-annotation image of a statement comes from a
     conditional statement, by the image of its condition and both branches. -/
@@ -631,7 +615,6 @@ theorem mapStmtTys_eq_ite {f : LMonoTy → LMonoTy} {s0 : Statement}
     exact ⟨c0, tss0, ess0, rfl, hc, htss, hess⟩
   | loop => rw [mapStmtTys_loop] at h; cases h
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- A loop statement that is the type-annotation image of a statement comes from a loop
     statement, by the image of its guard, measure, invariants and body. -/
@@ -651,7 +634,6 @@ theorem mapStmtTys_eq_loop {f : LMonoTy → LMonoTy} {s0 : Statement}
     obtain ⟨hg, hm, hi, hbss, rfl⟩ := Stmt.loop.inj h
     exact ⟨g0, m0, i0, bss0, rfl, hg, hm, hi, hbss⟩
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- An exit statement that is the type-annotation image of a statement comes from the same
     exit statement. -/
@@ -666,23 +648,6 @@ theorem mapStmtTys_eq_exit {f : LMonoTy → LMonoTy} {s0 : Statement} {l : Strin
   | exit l0 md0 =>
     rw [mapStmtTys_exit] at h
     obtain ⟨rfl, rfl⟩ := Stmt.exit.inj h
-    rfl
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
-
-/-- A type declaration statement that is the type-annotation image of a statement comes from
-    the same type declaration statement. -/
-theorem mapStmtTys_eq_typeDecl {f : LMonoTy → LMonoTy} {s0 : Statement} {t : TypeConstructor}
-    {md : MetaData Expression} (h : (.typeDecl t md : Statement) = mapStmtTys f s0) :
-    s0 = .typeDecl t md := by
-  cases s0 with
-  | cmd => rw [mapStmtTys_cmd] at h; cases h
-  | block => rw [mapStmtTys_block] at h; cases h
-  | ite => rw [mapStmtTys_ite] at h; cases h
-  | loop => rw [mapStmtTys_loop] at h; cases h
-  | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl t0 md0 =>
-    rw [mapStmtTys_typeDecl] at h
-    obtain ⟨rfl, rfl⟩ := Stmt.typeDecl.inj h
     rfl
 
 /-- The type-annotation image of a statement list is empty exactly when the list is. -/
@@ -726,7 +691,6 @@ theorem Statement.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty �
       Statements.AllDeclTys.and_imp h elseb hp.2 hq.2⟩
   | .loop _ _ _ body _, hp, hq => Statements.AllDeclTys.and_imp h body hp hq
   | .exit _ _, _, _ => trivial
-  | .typeDecl _ _, _, _ => trivial
 
 /-- The list version of `Statement.AllDeclTys.and_imp`. -/
 theorem Statements.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty → q ty → r ty) :
@@ -765,7 +729,7 @@ theorem Statement.AllDeclTys.of_mem_initTypes {p : LTy → Prop} :
   | .loop _ _ _ body _, hp, ty, hty => by
     simp only [Imperative.Stmt.initTypes] at hty
     exact Statements.AllDeclTys.of_mem_initTypes body hp ty hty
-  | .exit _ _, _, ty, hty | .typeDecl _ _, _, ty, hty => by
+  | .exit _ _, _, ty, hty => by
     simp only [Imperative.Stmt.initTypes, List.not_mem_nil] at hty
 
 /-- The list version of `Statement.AllDeclTys.of_mem_initTypes`. -/
@@ -860,7 +824,7 @@ theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
       rfl
   | _ =>
     simp_all only [mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop, mapStmtTys_exit,
-      mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
+      mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
       noCalls_eq_loop, noCalls_eq_cons]
 
 /-- A command statement without calls carries a base command. -/
@@ -893,7 +857,7 @@ theorem Statement.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
       fun q hq => h q (List.mem_append_right _ hq)⟩
   | .loop _ _ _ body _, hnc, h =>
     Statements.AllDeclTys.of_declaredTypes body (noCalls_loop hnc) h
-  | .exit _ _, _, _ | .typeDecl _ _, _, _ => trivial
+  | .exit _ _, _, _ => trivial
 
 /-- A call-free statement list meets `Statements.AllDeclTys p` when every type it declares a
     variable at satisfies `p`. -/
@@ -1279,7 +1243,7 @@ theorem stmtCollect_flatMap {γ : Type} (h : β → List γ) (s : Statement) :
   | .loop g m i bss _ =>
     simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h bss, List.flatMap_append,
       List.flatMap_assoc]
-  | .exit _ _ | .typeDecl _ _ => simp only [stmtCollect, stmtOwnCollect, List.flatMap_nil,
+  | .exit _ _ => simp only [stmtCollect, stmtOwnCollect, List.flatMap_nil,
       List.append_nil]
 /-- Collecting with collectors followed by `h` collects what the collectors collect, followed
     by `h`, from a statement list. -/
@@ -1321,7 +1285,7 @@ theorem stmtCollect_noExprs_eq_cmds (s : Statement) :
   | .loop _ _ _ body _ =>
     simp only [stmtCollect_loop, stmtCmds, stmtsCollect_noExprs_eq_cmds body,
       flatMap_const_nil, List.nil_append]
-  | .exit _ _ | .typeDecl _ _ =>
+  | .exit _ _ =>
     simp only [stmtCollect, stmtOwnCollect, stmtCmds, List.flatMap_nil, List.append_nil]
 /-- When the expression collector returns nothing, a statement list collects exactly what its
     commands collect. -/
@@ -1378,7 +1342,7 @@ theorem Statement.AllDeclTys.of_stmtCollect
     rw [stmtCollect_loop] at h
     exact Statements.AllDeclTys.of_stmtCollect hp body
       (fun v hv => h v (List.mem_append_right _ hv))
-  | .exit _ _, _ | .typeDecl _ _, _ => trivial
+  | .exit _ _, _ => trivial
 
 /-- The list version of `Statement.AllDeclTys.of_stmtCollect`. -/
 theorem Statements.AllDeclTys.of_stmtCollect
@@ -1455,7 +1419,7 @@ theorem Stmt.definedVars_true_eq_typed (s : Statement) :
     simp [Stmt.definedVars, Stmt.typedDefinedVars, HasVarsImp.definedVars,
       HasTypedVarsImp.typedDefinedVars, CmdExt.definedVars, CmdExt.typedDefinedVars,
       Cmd.definedVars, Cmd.typedDefinedVars]
-  | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+  | .block .. | .ite .. | .loop .. | .exit .. =>
     simp [Stmt.definedVars, Stmt.typedDefinedVars]
 
 /-- An assertion or assumption reading defined names and referring to declared operators is
@@ -1623,10 +1587,6 @@ where
 @[simp] theorem stmtCmds_exit {l : String} {md : MetaData Expression} :
     stmtCmds (.exit l md) = [] := rfl
 
-/-- A type declaration has no commands. -/
-@[simp] theorem stmtCmds_typeDecl {tc : TypeConstructor} {md : MetaData Expression} :
-    stmtCmds (.typeDecl tc md) = [] := rfl
-
 /-- The commands of a list of command statements are those commands. -/
 @[simp] theorem stmtsCmds_map_cmd (cs : List Command) : stmtsCmds (cs.map .cmd) = cs := by
   induction cs with
@@ -1660,7 +1620,6 @@ private theorem mem_vars_of_mem_stmtCmds : ∀ {s : Statement} {c : Command}, c 
     simp only [Stmt.modifiedVars, Stmt.getVars, List.mem_append] at h ⊢
     grind
   | .exit _ _, _, hc, _, _ => by simp at hc
-  | .typeDecl _ _, _, hc, _, _ => by simp at hc
 
 /-- What a command of a list reads or writes, the list reads or writes. -/
 theorem mem_vars_of_mem_stmtsCmds : ∀ {ss : Statements} {c : Command}, c ∈ stmtsCmds ss →
@@ -1696,7 +1655,6 @@ theorem Statement.AllDeclTys.of_mem_stmtCmds {p : LTy → Prop} :
     · exact Statements.AllDeclTys.of_mem_stmtsCmds h.2 hc
   | .loop _ _ _ b _, _, h, hc => Statements.AllDeclTys.of_mem_stmtsCmds (ss := b) h hc
   | .exit _ _, _, _, hc => by simp at hc
-  | .typeDecl _ _, _, _, hc => by simp at hc
 
 /-- A command of a list of statements meets the list's `AllDeclTys p`. -/
 theorem Statements.AllDeclTys.of_mem_stmtsCmds {p : LTy → Prop} :
@@ -1750,7 +1708,6 @@ theorem Statement.definedVars_eq_flatMap_stmtCmds : ∀ s : Statement,
       Statements.definedVars_eq_flatMap_stmtsCmds e]
   | .loop _ _ _ b _ => by simp [Stmt.definedVars, Statements.definedVars_eq_flatMap_stmtsCmds b]
   | .exit _ _ => by simp [Stmt.definedVars]
-  | .typeDecl _ _ => by simp [Stmt.definedVars]
 
 /-- The variables a list defines at any depth are those its commands define. -/
 theorem Statements.definedVars_eq_flatMap_stmtsCmds : ∀ ss : Statements,
@@ -1834,7 +1791,6 @@ private theorem Statement.collectExprsInto_toList (acc : Array Expression.Expr) 
       List.foldl_push_map, List.foldl_push_map]
     cases g <;> cases m <;> simp [pushExprOrNondet]
   | .exit _ _ => simp [Statement.collectExprsInto]
-  | .typeDecl _ _ => simp [Statement.collectExprsInto]
   termination_by sizeOf s
 /-- `collectExprsInto` appends `collectExprs`. -/
 private theorem Statements.collectExprsInto_toList (acc : Array Expression.Expr)
@@ -1919,11 +1875,6 @@ end
     Statement.collectExprs (.exit l md) = [] := by
   simp [Statement.collectExprs, Statement.collectExprsInto]
 
-/-- A type declaration has no expression. -/
-@[simp] theorem Statement.collectExprs_typeDecl (tc) (md) :
-    Statement.collectExprs (.typeDecl tc md) = [] := by
-  simp [Statement.collectExprs, Statement.collectExprsInto]
-
 /-- The empty list has no expression. -/
 @[simp] theorem Statements.collectExprs_nil : Statements.collectExprs [] = [] := by
   simp [Statements.collectExprs, Statements.collectExprsInto]
@@ -1972,7 +1923,6 @@ theorem Statement.collectExprs_mapExpr (f : Expression.Expr → Expression.Expr)
     cases g <;> cases m <;>
       simp [Stmt.mapExpr, h1, List.map_append, ExprOrNondet.toList]
   | .exit _ _ => simp [Stmt.mapExpr]
-  | .typeDecl _ _ => simp [Stmt.mapExpr]
   termination_by sizeOf s
 /-- Mapping a block's expressions maps its expression list. -/
 theorem Statements.collectExprs_mapExpr (f : Expression.Expr → Expression.Expr)
@@ -2176,8 +2126,6 @@ theorem Statement.mapExprM_run (hk : ∀ e s, ∃ s', (h e).run s = (k e, s')) (
     exact ⟨s3, by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, h1, h2,
       h3, pure, StateT.pure]⟩
   | .exit l md => exact ⟨s, by simp [Stmt.mapExprM, Stmt.mapExpr, StateT.run, pure, StateT.pure]⟩
-  | .typeDecl tc md =>
-    exact ⟨s, by simp [Stmt.mapExprM, Stmt.mapExpr, StateT.run, pure, StateT.pure]⟩
   termination_by sizeOf st
 
 /-- A statement list whose expressions `h` maps to `k` of them, whatever the state, is mapped
@@ -2261,7 +2209,6 @@ theorem stmtCollect_of_mem_collectExprs (s : Statement) (hnc : Statement.noCalls
     · exact List.mem_append_right _
         (stmtsCollect_of_mem_collectExprs body (noCalls_loop hnc) he b hb)
   | .exit l md, _, he => simp at he
-  | .typeDecl tc md, _, he => simp at he
   termination_by sizeOf s
 
 /-- **What a collector collects from an expression of a statement list without calls, it collects

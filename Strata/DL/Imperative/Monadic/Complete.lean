@@ -222,7 +222,6 @@ private theorem StepStmtE.split {EvalCmd : EvalCmdParamE P (CmdExt P) (Event P)}
   | step_loop_nondet_enter => exact .inr ⟨rfl, fun _ => .step_loop_nondet_enter⟩
   | step_loop_nondet_exit => exact .inr ⟨rfl, fun _ => .step_loop_nondet_exit⟩
   | step_exit => exact .inr ⟨rfl, fun _ => .step_exit⟩
-  | step_typeDecl => exact .inr ⟨rfl, fun _ => .step_typeDecl⟩
   | step_stmts_nil => exact .inr ⟨rfl, fun _ => .step_stmts_nil⟩
   | step_stmts_cons => exact .inr ⟨rfl, fun _ => .step_stmts_cons⟩
   | step_seq_done => exact .inr ⟨rfl, fun _ => .step_seq_done⟩

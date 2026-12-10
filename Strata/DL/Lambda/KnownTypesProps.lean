@@ -341,33 +341,6 @@ theorem knownInstance_congr (mty : LMonoTy) {ks1 ks2 : KnownTypes} (h : TableAgr
       exact absurd h1 (by simp)
     | false => rfl
 
-/-- Registering one type constructor agrees with inserting it into the table. -/
-theorem addKnownTypeWithError_tableAgree {T : LExprParams}
-    (C C' : LContext T) (k : KnownType) (msg : Strata.Message)
-    (h : C.addKnownTypeWithError k msg = .ok C') :
-    TableAgree C'.knownTypes (C.knownTypes.insert k.name k.arity) := by
-  refine TableAgree.of_getElem? ?_
-  intro n
-  simp only [LContext.addKnownTypeWithError, bind, Except.bind] at h
-  split at h
-  · simp only [reduceCtorEq] at h
-  · rename_i v hv
-    simp only [Except.ok.injEq] at h
-    subst h
-    simp only [KnownTypes.addWithError, Identifiers.addWithError,
-      Std.HashMap.containsThenInsertIfNew_fst, Std.HashMap.containsThenInsertIfNew_snd] at hv
-    split at hv
-    · simp only [reduceCtorEq] at hv
-    · rename_i hc
-      simp only [Except.ok.injEq] at hv
-      subst hv
-      have hnm : ¬ (k.name ∈ C.knownTypes) := fun hm =>
-        hc (Std.HashMap.contains_iff_mem.mpr hm)
-      show (C.knownTypes.insertIfNew k.name k.arity)[n]?
-        = (C.knownTypes.insert k.name k.arity)[n]?
-      rw [Std.HashMap.getElem?_insertIfNew, Std.HashMap.getElem?_insert]
-      simp [hnm]
-
 /-! ### Substitution ranges under scope operations -/
 
 /-- Dropping a binding keeps the range registered. -/

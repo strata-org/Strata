@@ -262,7 +262,6 @@ private theorem Stmt.exprsOKIn_congr {F : Lambda.Factory CoreLParams} {fs : Core
     simp only [Stmt.defUseWellFormed, Bool.and_eq_true] at hdu
     exact Block.exprsOKIn_congr body hdu.2 (fun y hy hm => hag y hy (by simp [Stmt.idents, hm])) h
   | .exit l md => simp [Stmt.exprsOKIn]
-  | .typeDecl tc md => simp [Stmt.exprsOKIn]
   termination_by sizeOf s
 
 /-- **The typing of a list depends only on its defined names.** Two typings that agree on the

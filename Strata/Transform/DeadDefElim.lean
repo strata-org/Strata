@@ -105,7 +105,7 @@ mutual
   | .loop g m inv body _ =>
     let h := (m.map (insertFV (insertGuard h g))).getD (insertGuard h g)
     insertIdents (inv.foldl (fun h p => insertFV h p.2) h) body
-  | .exit _ _ | .typeDecl _ _ => h
+  | .exit _ _ => h
 end
 
 /-- `deadDefElim` in one backward pass: `h` holds the identifiers mentioned after the list;
@@ -131,7 +131,6 @@ end
     | .loop g m inv body md =>
       (.loop g m inv body md :: rest', insertIdent h1 (.loop g m inv body md))
     | .exit l md => (.exit l md :: rest', h1)
-    | .typeDecl tc md => (.typeDecl tc md :: rest', h1)
   termination_by ss => sizeOf ss
 
 /-- `deadDefElim` in one backward pass with one hash set (`deadDefElimHL`). -/

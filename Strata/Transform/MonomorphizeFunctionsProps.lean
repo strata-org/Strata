@@ -2319,10 +2319,6 @@ public theorem phase_runs {s s' : Transform.CoreTransformState} {p out : Program
   obtain ⟨q, hb, rfl⟩ := Transform.recordIdentPrefixes_run h
   refine ⟨q, ?_, rfl⟩
   unfold monomorphizeFunctions at hb
-  split at hb
-  · simp only [throw, throwThe, MonadExceptOf.throw, ExceptT.run, bind, ExceptT.bind, ExceptT.mk,
-      ExceptT.bindCont, StateT.bind, pure, ExceptT.pure, StateT.pure] at hb
-    exact absurd (congrArg Prod.fst hb) (by simp)
   simp only [ExceptT.run, StateT.run, bind, ExceptT.bind, ExceptT.mk, ExceptT.bindCont,
     StateT.bind, pure, ExceptT.pure] at hb ⊢
   generalize (MonomorphizeFunctions.run p) s = r at hb ⊢
@@ -2333,32 +2329,6 @@ public theorem phase_runs {s s' : Transform.CoreTransformState} {p out : Program
     simp only [StateT.pure] at hb
     cases hb
     rfl
-
-/-- **No structured procedure body of a program the phase accepts declares a type**: a
-    successful run of `monomorphizeFunctionsPipelinePhase.transform` passed the check of
-    `MonomorphizeFunctions.localTypeDecl?`. -/
-public theorem phase_noLocalTypeDecls {s s' : Transform.CoreTransformState} {p out : Program}
-    {changed : Bool}
-    (h : (monomorphizeFunctionsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
-    ∀ proc md, Decl.proc proc md ∈ p.decls → ∀ ss o, proc.body = .structured ss o →
-      Imperative.Block.localTypeDecls ss = [] := by
-  have hnone : MonomorphizeFunctions.localTypeDecl? p = none := by
-    simp only [monomorphizeFunctionsPipelinePhase, modelPreservingPipelinePhase] at h
-    obtain ⟨q, hb, -⟩ := Transform.recordIdentPrefixes_run h
-    cases hx : MonomorphizeFunctions.localTypeDecl? p with
-    | none => rfl
-    | some v =>
-      obtain ⟨pn, tn⟩ := v
-      unfold monomorphizeFunctions at hb
-      rw [hx] at hb
-      simp only [throw, throwThe, MonadExceptOf.throw, ExceptT.run, bind, ExceptT.bind,
-        ExceptT.mk, ExceptT.bindCont, StateT.bind, pure, ExceptT.pure, StateT.pure] at hb
-      exact absurd (congrArg Prod.fst hb) (by simp)
-  intro proc md hd ss o hb
-  unfold MonomorphizeFunctions.localTypeDecl? at hnone
-  have h1 := List.findSome?_eq_none_iff.mp hnone _ hd
-  simp only [hb, Option.map_eq_none_iff, List.head?_eq_none_iff] at h1
-  exact h1
 
 /-- A run of the phase is a run of `MonomorphizeFunctions.run`, up to the recorded prefixes of
     the output. -/
@@ -4500,8 +4470,7 @@ private theorem DeclWellTyped.monoDecl {pfx : String} {g : CoreIdent → Option 
     {ts : TypeSpec.TypeScopes} {d : Decl}
     (hinv : DeclsInv pfx C F' Q Pl Ci Di)
     (hnc : ∀ proc md, d = .proc proc md →
-      (∀ ss o, proc.body = .structured ss o →
-        Statements.noCalls ss = true ∧ Imperative.Block.localTypeDecls ss = []) ∧
+      (∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true) ∧
       ∀ G o, proc.body = .cfg G o → ∀ lb ∈ G.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c')
     (hrec : ∀ fs md, d ≠ .recFuncBlock fs md)
     (hfname : ∀ f md, d = .func f md → NotCopyName pfx f.name.name)
@@ -4546,11 +4515,11 @@ private theorem DeclWellTyped.monoDecl {pfx : String} {g : CoreIdent → Option 
       rw [annotTyVars_renameOpNodes]; exact hv e0 he0
   | proc _ proc md hp =>
     obtain ⟨hncs, hncfg⟩ := hnc proc md rfl
-    refine ⟨Di, .proc _ _ _ _ (hp.renameOpNodes hinv.ren (fun ss o hb => (hncs ss o hb).1)
+    refine ⟨Di, .proc _ _ _ _ (hp.renameOpNodes hinv.ren hncs
       (fun G o hb t b hlk c hc => hncfg G o hb (t, b) (List.mem_of_lookup_eq_some hlk) c hc)
       (fun c hc => ?_) (fun c hc => ?_) (fun ss o hb e he => ?_)
-      (fun G o hb t b hlk => ⟨fun c hc e he => ?_, fun p lt lf md' htr => ?_, fun e he => ?_⟩)
-      (fun ss o hb => (hncs ss o hb).2)), hinv⟩
+      (fun G o hb t b hlk => ⟨fun c hc e he => ?_, fun p lt lf md' htr => ?_, fun e he => ?_⟩)),
+      hinv⟩
     · exact hops _ (List.mem_append_right _ (by
         simp only [Decl.ownExprs, List.mem_append, List.mem_map]
         exact .inl (.inl ⟨c, hc, rfl⟩)))
@@ -5190,17 +5159,17 @@ private theorem ExprWellTyped.opKnown {C : LContext CoreLParams} {ts : TypeSpec.
 
 mutual
 
-/-- **The expressions of a typed statement without calls or local types are typed** in the
-    context it is typed in, which it leaves unchanged. -/
-private theorem StatementWellTyped.exprsTyped {P : Program} {C C' : LContext CoreLParams}
+/-- **The expressions of a typed statement without calls are typed** in the context it is
+    typed in. -/
+private theorem StatementWellTyped.exprsTyped {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeSpec.TypeScopes} {L : List String} {s : Statement}
-    (hnc : Statement.noCalls s = true) (hlt : Imperative.Stmt.localTypeDecls s = [])
-    (h : TypeSpec.StatementWellTyped P C ts L s C' ts') :
-    C' = C ∧ ∀ e ∈ Statement.collectExprs s, ∃ ts0 mty, TypeSpec.ExprWellTyped C ts0 e mty :=
+    (hnc : Statement.noCalls s = true)
+    (h : TypeSpec.StatementWellTyped P C ts L s ts') :
+    ∀ e ∈ Statement.collectExprs s, ∃ ts0 mty, TypeSpec.ExprWellTyped C ts0 e mty :=
   match h with
   | .cmd _ _ _ c _ hc => by
     obtain ⟨c', rfl⟩ := exists_baseCmd_of_noCalls hnc
-    refine ⟨rfl, fun e he => ?_⟩
+    intro e he
     cases hc with
     | cmd _ _ hc' =>
       cases hc' with
@@ -5223,37 +5192,33 @@ private theorem StatementWellTyped.exprsTyped {P : Program} {C C' : LContext Cor
       | cover _ _ _ _ hexpr _ =>
         simp only [Statement.collectExprs_cover, List.mem_singleton] at he
         subst he; exact ⟨_, _, hexpr⟩
-  | .block _ _ _ _ _ label body md _ hl hb heq => by
-    obtain ⟨-, h2⟩ := StatementsWellTyped.exprsTyped (noCalls_block hnc)
-      (Imperative.Stmt.localTypeDecls_block hlt) hb
-    exact ⟨rfl, fun e he => h2 e (by simpa using he)⟩
-  | .ite_det _ _ _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
+  | .block _ _ _ _ label body md _ hl hb heq => by
+    have h2 := StatementsWellTyped.exprsTyped (noCalls_block hnc) hb
+    exact fun e he => h2 e (by simpa using he)
+  | .ite_det _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
     obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    obtain ⟨hlt1, hlt2⟩ := Imperative.Stmt.localTypeDecls_ite hlt
-    obtain ⟨-, h1⟩ := StatementsWellTyped.exprsTyped hnt hlt1 ht
-    obtain ⟨-, h2⟩ := StatementsWellTyped.exprsTyped hne hlt2 he
-    refine ⟨rfl, fun e hm => ?_⟩
+    have h1 := StatementsWellTyped.exprsTyped hnt ht
+    have h2 := StatementsWellTyped.exprsTyped hne he
+    intro e hm
     simp only [Statement.collectExprs_ite, List.mem_append, Imperative.ExprOrNondet.toList,
       List.mem_singleton] at hm
     rcases hm with (rfl | hm) | hm
     · exact ⟨_, _, hc⟩
     · exact h1 e hm
     · exact h2 e hm
-  | .ite_nondet _ _ _ _ _ _ _ thenb elseb md _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ thenb elseb md _ ht he heq => by
     obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    obtain ⟨hlt1, hlt2⟩ := Imperative.Stmt.localTypeDecls_ite hlt
-    obtain ⟨-, h1⟩ := StatementsWellTyped.exprsTyped hnt hlt1 ht
-    obtain ⟨-, h2⟩ := StatementsWellTyped.exprsTyped hne hlt2 he
-    refine ⟨rfl, fun e hm => ?_⟩
+    have h1 := StatementsWellTyped.exprsTyped hnt ht
+    have h2 := StatementsWellTyped.exprsTyped hne he
+    intro e hm
     simp only [Statement.collectExprs_ite, List.mem_append, Imperative.ExprOrNondet.toList,
       List.not_mem_nil, false_or] at hm
     rcases hm with hm | hm
     · exact h1 e hm
     · exact h2 e hm
-  | .loop _ _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
-    obtain ⟨-, h1⟩ := StatementsWellTyped.exprsTyped (noCalls_loop hnc)
-      (Imperative.Stmt.localTypeDecls_loop hlt) hb
-    refine ⟨rfl, fun e hmem => ?_⟩
+  | .loop _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
+    have h1 := StatementsWellTyped.exprsTyped (noCalls_loop hnc) hb
+    intro e hmem
     simp only [Statement.collectExprs_loop, List.mem_append, List.mem_map] at hmem
     rcases hmem with ((hg' | hm') | ⟨⟨l, e'⟩, hle, rfl⟩) | hb'
     · cases guard with
@@ -5269,31 +5234,26 @@ private theorem StatementWellTyped.exprsTyped {P : Program} {C C' : LContext Cor
     · exact ⟨_, _, hi (l, e') hle⟩
     · exact h1 e hb'
   | .exit _ _ _ label md _ hl heq => by
-    exact ⟨rfl, fun e he => by simp at he⟩
-  | .typeDecl _ _ _ _ tc md _ _ _ _ => by
-    exact absurd hlt (by simp [Imperative.Stmt.localTypeDecls])
+    exact fun e he => by simp at he
 
-/-- **The expressions of a typed statement list without calls or local types are typed** in the
-    context it is typed in, which it leaves unchanged (`StatementWellTyped.exprsTyped`). -/
-private theorem StatementsWellTyped.exprsTyped {P : Program} {C C' : LContext CoreLParams}
+/-- **The expressions of a typed statement list without calls are typed** in the context it is
+    typed in (`StatementWellTyped.exprsTyped`). -/
+private theorem StatementsWellTyped.exprsTyped {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeSpec.TypeScopes} {L : List String} {ss : List Statement}
-    (hnc : Statements.noCalls ss = true) (hlt : Imperative.Block.localTypeDecls ss = [])
-    (h : TypeSpec.StatementsWellTyped P C ts L ss C' ts') :
-    C' = C ∧ ∀ e ∈ Statements.collectExprs ss, ∃ ts0 mty, TypeSpec.ExprWellTyped C ts0 e mty :=
+    (hnc : Statements.noCalls ss = true)
+    (h : TypeSpec.StatementsWellTyped P C ts L ss ts') :
+    ∀ e ∈ Statements.collectExprs ss, ∃ ts0 mty, TypeSpec.ExprWellTyped C ts0 e mty :=
   match h with
-  | .nil _ _ _ _ heq => ⟨rfl, fun e he => by simp at he⟩
-  | .cons _ _ _ _ _ _ _ s rest hs hr => by
+  | .nil _ _ _ _ heq => fun e he => by simp at he
+  | .cons _ _ _ _ _ s rest hs hr => by
     obtain ⟨hn1, hn2⟩ := noCalls_cons hnc
-    have hlt' : Imperative.Stmt.localTypeDecls s ++ Imperative.Block.localTypeDecls rest = [] := by
-      rw [Imperative.Block.localTypeDecls] at hlt; exact hlt
-    obtain ⟨hlt1, hlt2⟩ := List.append_eq_nil_iff.mp hlt'
-    obtain ⟨hk1, h1⟩ := StatementWellTyped.exprsTyped hn1 hlt1 hs
-    obtain ⟨hk2, h2⟩ := StatementsWellTyped.exprsTyped hn2 hlt2 hr
-    refine ⟨hk2.trans hk1, fun e he => ?_⟩
+    have h1 := StatementWellTyped.exprsTyped hn1 hs
+    have h2 := StatementsWellTyped.exprsTyped hn2 hr
+    intro e he
     simp only [Statements.collectExprs_cons, List.mem_append] at he
     rcases he with he | he
     · exact h1 e he
-    · exact hk1 ▸ h2 e he
+    · exact h2 e he
 
 end
 
@@ -5400,8 +5360,7 @@ private structure MonoRunBase (C : LContext CoreLParams) (ts : TypeSpec.TypeScop
   fnNodup : ((p.decls.flatMap Decl.funcs).map (·.name.name)).Nodup
   tyNodup : (TypeSpec.programNamesOfKind p .type).Nodup
   body : ∀ proc md, Decl.proc proc md ∈ p.decls →
-    (∀ ss o, proc.body = .structured ss o →
-      Statements.noCalls ss = true ∧ Imperative.Block.localTypeDecls ss = []) ∧
+    (∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true) ∧
     ∀ G o, proc.body = .cfg G o → ∀ lb ∈ G.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c'
   monoProc : ∀ proc md, Decl.proc proc md ∈ p.decls → proc.header.typeArgs = []
   monoLemma : ∀ l md, Decl.lemma l md ∈ p.decls → l.typeArgs = []
@@ -6106,9 +6065,9 @@ private theorem CmdExtsWellTyped.exprsTyped {P : Program} {C : LContext CoreLPar
   intro c hc e he
   obtain ⟨_, _, hct⟩ := h.mem_typed c hc
   obtain ⟨c0, rfl⟩ := hnc c hc
-  exact (StatementWellTyped.exprsTyped (L := [])
+  exact StatementWellTyped.exprsTyped (L := [])
     (by simp [Statement.noCalls, Imperative.Stmt.allSubstmts, Statement.isNotCall])
-    (by simp [Imperative.Stmt.localTypeDecls]) (.cmd _ _ _ _ _ hct)).2 e he
+    (.cmd _ _ _ _ _ hct) e he
 
 /-- **The datatype values of an expression of a declaration name ground constructors** of a
     context whose ground constructors are among those of the input context before the
@@ -6160,9 +6119,8 @@ private theorem MonoRunBase.exprCtors {C : LContext CoreLParams} {ts : TypeSpec.
       | structured ss o' =>
         rw [hbd] at he hbt
         cases hbt with
-        | structured _ _ _ _ hss =>
-          obtain ⟨_, _, h⟩ := (StatementsWellTyped.exprsTyped (hb ss o' hbd).1 (hb ss o' hbd).2
-            hss).2 e he
+        | structured _ _ _ hss =>
+          obtain ⟨_, _, h⟩ := StatementsWellTyped.exprsTyped (hb ss o' hbd) hss e he
           exact hsame _ _ h
       | cfg G o' =>
         rw [hbd] at he hbt
@@ -6312,14 +6270,13 @@ private theorem MonoRunBase.seedAnn {C : LContext CoreLParams} {ts : TypeSpec.Ty
       | structured ss o' =>
         rw [hbd] at he hbt
         cases hbt with
-        | structured _ _ _ _ hss =>
-          obtain ⟨_, _, h⟩ := (StatementsWellTyped.exprsTyped (hb ss o' hbd).1 (hb ss o' hbd).2
-            hss).2 e he
+        | structured _ _ _ hss =>
+          obtain ⟨_, _, h⟩ := StatementsWellTyped.exprsTyped (hb ss o' hbd) hss e he
           refine hgoal e (List.mem_append_left _ (by
             simp only [Decl.statements, Imperative.Body.statements, Statements.allExprs, hbd]
             exact he)) (fun v hv => ?_) (ExprWellTyped.opKnown h) hxe
           simp only [procCollect, List.mem_append, hbd, bodyCollect]
-          exact .inr (stmtsCollect_of_mem_collectExprs _ _ ss ((hb ss o' hbd).1) he v hv)
+          exact .inr (stmtsCollect_of_mem_collectExprs _ _ ss (hb ss o' hbd) he v hv)
       | cfg G o' =>
         rw [hbd] at he hbt
         cases hbt with
@@ -8462,8 +8419,7 @@ private theorem DeclsWellTyped.funcs_nodup {P : Program} {ts : TypeSpec.TypeScop
 
 /-- **The pipeline phase returns a well-typed program**, in `C` with its functions replaced by
     the new factory, when the functions of `C` are the closed factory of the state, on a program
-    without calls, polymorphic procedures or lemmas, or local type declarations, in scopes that
-    declare nothing. The run keeps the generator, and the new
+    without calls or polymorphic procedures or lemmas, in scopes that declare nothing. The run keeps the generator, and the new
     factory is closed and holds `Core.Factory`. -/
 theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
     {p out : Program} {s s' : Transform.CoreTransformState} {changed : Bool}
@@ -8474,8 +8430,6 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
     (hnc : ProgramFact.noCalls.holds p)
     (hpp : ProgramFact.noPolymorphicProcedures.holds p)
     (hpl : ProgramFact.noPolymorphicLemmas.holds p)
-    (hlt : ∀ proc md, Decl.proc proc md ∈ p.decls → ∀ ss o, proc.body = .structured ss o →
-      Imperative.Block.localTypeDecls ss = [])
     (hts : ∀ x, ts.find? x = none)
     (hwt : TypeSpec.ProgramWellTyped C ts p)
     (h : (monomorphizeFunctionsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
@@ -8533,8 +8487,7 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
     rwa [functionsAt_topDecl] at hx
   have hR0 : MonoRunBase C ts p s.factory s'.factory st cx :=
     { ctx0 := hcx0, step := hstep, fnNodup := hfnNodup, tyNodup := hnd .type
-      body := fun proc md hd => ⟨fun ss o hb => ⟨hnc' proc md hd ss o hb, hlt proc md hd ss o hb⟩,
-        hncfg proc md hd⟩
+      body := fun proc md hd => ⟨hnc' proc md hd, hncfg proc md hd⟩
       monoProc := hpp', monoLemma := hpl', tsEmpty := hts
       closedC := fun n lf h e he o ho => hSC ▸ (hclF n lf (hSC ▸ h) e he).1 o ho, FC := hSC'
       arrow := hKT _ _ knownTypes_arrow, inv := hinv, ok := hok

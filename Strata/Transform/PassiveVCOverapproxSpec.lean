@@ -182,7 +182,7 @@ mutual
   | .block _ ss _ => Block.NoShadow D ss
   | .ite _ tss ess _ => Block.NoShadow D tss ∧ Block.NoShadow D ess
   | .loop _ _ _ body _ => Block.NoShadow D body
-  | .exit _ _ | .typeDecl _ _ => True
+  | .exit _ _ => True
 
 /-- **The statement list `ss` redeclares no name in scope**, the names `D` being in scope at
     its start: each statement meets `Stmt.NoShadow` for the names in scope at it, which are `D`
@@ -203,7 +203,6 @@ theorem Stmt.NoShadow.mono : ∀ {D D' : List Expression.Ident}, (∀ x ∈ D', 
     ⟨Block.NoShadow.mono hD tss h.1, Block.NoShadow.mono hD ess h.2⟩
   | _, _, hD, .loop _ _ _ body _, h => Block.NoShadow.mono hD body h
   | _, _, _, .exit _ _, h => h
-  | _, _, _, .typeDecl _ _, h => h
 
 /-- `Block.NoShadow` holds with fewer names in scope. -/
 theorem Block.NoShadow.mono : ∀ {D D' : List Expression.Ident}, (∀ x ∈ D', x ∈ D) →

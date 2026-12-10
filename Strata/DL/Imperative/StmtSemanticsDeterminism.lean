@@ -75,7 +75,6 @@ inside it is `.nondet`. -/
       ExprOrNondet.isDet cond && StmtsDeterministic t && StmtsDeterministic e
   | .loop g _ _ body _ => ExprOrNondet.isDet g && StmtsDeterministic body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- `StmtDeterministic` for every statement of a list. -/
 @[expose] def StmtsDeterministic {P : PureExpr} (ss : List (Stmt P (Cmd P))) : Bool :=
@@ -157,11 +156,6 @@ inductive StepDetE
   | step_exit :
       StepDetE EvalCmd
         (.stmt (.exit label md) ρ) [] (.exiting label ρ)
-
-  /-- A type declaration is a runtime no-op. -/
-  | step_typeDecl :
-      StepDetE EvalCmd
-        (.stmt (.typeDecl tc md) ρ) [] (.terminal ρ)
 
   /-- The empty statement list is terminal. -/
   | step_stmts_nil :

@@ -80,7 +80,6 @@ mutual
     (if isLocal ess then K ((Outcome.normal σ).proj σ) else ShL F ess σ (fun o => K (o.proj σ)))
   | .block l ss _, σ, K => ShL F ss σ (fun o => K (o.block l σ))
   | .exit l _, σ, K => K (.exit l σ)
-  | .typeDecl _ _, σ, K => K (.normal σ)
   | .cmd (.call _ _ _ _), _, _ => False
   | .ite .nondet _ _ _, _, _ => False
   | .loop _ _ _ _ _, _, _ => False
@@ -129,7 +128,6 @@ inductive DRunS (F : P.Factory) : ((Outcome P) → Prop) → (PStmt P) →
   | block : DRun F (fun o' => X (o'.block l σ)) ss σ evs o →
       DRunS F X (.block l ss md) σ evs (o.block l σ)
   | exit : DRunS F X (.exit l md) σ [] (.exit l σ)
-  | typeDecl : DRunS F X (.typeDecl tc md) σ [] (.normal σ)
 end
 
 mutual
@@ -228,7 +226,7 @@ theorem ShS.imp : ∀ (s : (PStmt P)) (σ : SemanticStore P)
     {K K' : (Outcome P) → Prop}, (∀ o, K o → K' o) → ShS F s σ K → ShS F s σ K'
   | .cmd (.cmd c), _, _, _, hK, h => by
     cases c <;> first | exact hK _ h | exact Exists.imp (fun _ h => ⟨h.1, hK _ h.2⟩) h
-  | .exit _ _, _, _, _, hK, h | .typeDecl _ _, _, _, _, hK, h => hK _ h
+  | .exit _ _, _, _, _, hK, h => hK _ h
   | .ite (.det _) tss ess _, σ, _, _, hK, ⟨ht, he⟩ =>
     ⟨ite_imp ht (hK _) (ShL.imp tss σ fun _ => hK _),
       ite_imp he (hK _) (ShL.imp ess σ fun _ => hK _)⟩
@@ -263,7 +261,6 @@ theorem DRunS.imp : ∀ {X X' : (Outcome P) → Prop} {s : (PStmt P)}
     .ite_false hc (h.imp fun _ => hX _) (ShB.imp (fun _ => VirtK.imp fun _ => hX _) hsh)
   | _, _, _, _, _, _, hX, .block h => .block (h.imp fun _ => hX _)
   | _, _, _, _, _, _, _, .exit => .exit
-  | _, _, _, _, _, _, _, .typeDecl => .typeDecl
 /-- An annotated run of a list that emits events gives an annotated reach of the list with the
     same events. -/
 theorem DRun.toReach : ∀ {X : Outcome P → Prop} {ss : PStmts P}
@@ -285,7 +282,7 @@ theorem DRunS.toReachS : ∀ {X : Outcome P → Prop} {s : PStmt P}
   | _, _, _, _, _, .ite_false hc h hsh, hne =>
     .ite_false hc (h.toReach hne) (ShB.imp (fun _ _ => trivial) hsh)
   | _, _, _, _, _, .block h, hne => .block (h.toReach hne)
-  | _, _, _, _, _, .exit, hne | _, _, _, _, _, .typeDecl, hne => absurd rfl hne
+  | _, _, _, _, _, .exit, hne => absurd rfl hne
 end
 
 omit iDE iFv in
@@ -375,7 +372,7 @@ theorem shS_of_initTys : ∀ {S : List P.Ident}
     Stmt.InitTypesInhabited F s → (∀ o, K o) → ShS F s σ K
   | _, .cmd (.cmd c), _, _, _, hty, hK => by
     cases c <;> first | exact hK _ | exact (hty _ (.head _)).elim fun v hv => ⟨v, hv, hK _⟩
-  | _, .exit _ _, _, _, _, _, hK | _, .typeDecl _ _, _, _, _, _, hK => hK _
+  | _, .exit _ _, _, _, _, _, hK => hK _
   | _, .ite (.det _) _ _ _, σ, _, hwf, hty, hK =>
     ⟨ite_intro (hK _) (shL_of_initTys σ hwf.2.1 (List.forall_mem_append.1 hty).1 fun _ => hK _),
       ite_intro (hK _) (shL_of_initTys σ hwf.2.2 (List.forall_mem_append.1 hty).2 fun _ => hK _)⟩

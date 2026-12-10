@@ -565,7 +565,7 @@ theorem wpStmt_arm {κ : RE P} (hκ : κ ≠ .top) (d : Nat) :
   | .cmd (.cmd (.set x (.det e) md)), _, _, _, h => (set_det_a h).congrI (by simp [stmtsInits])
   | .cmd (.cmd (.set x .nondet md)), _, _, _, h => (set_nondet_a h).congrI (by simp [stmtsInits])
   | .cmd (.cmd (.assume ..)), _, _, _, h | .cmd (.cmd (.assert ..)), _, _, _, h
-  | .cmd (.cmd (.cover ..)), _, _, _, h | .cmd (.call ..), _, _, _, h | .typeDecl .., _, _, _, h
+  | .cmd (.cmd (.cover ..)), _, _, _, h | .cmd (.call ..), _, _, _, h
   | .loop .., _, _, _, h | .ite .nondet .., _, _, _, h => by
     simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     first

@@ -180,23 +180,15 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
         · exact .inr ((hdefs x).2 (.inl h)))
       (fun ty h => htyc ty (.inr h))
     exact ⟨fun x hx => hd x ((hdefs x).2 (.inr hx)), hb⟩
-  | case3 k _ _ t md rest ih =>
-    intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
-    unfold stmtsToBlocks at h
-    exact ih ec accum gen gen' entry blocks h
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) sc T hT hacc
-      (fun x hx => hfv x (by simpa [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars]
-        using hx))
-      (fun ty h => hty ty (by simpa [Block.initTypes, Stmt.initTypes] using h))
-  | case7 k =>
+  | case6 k =>
     intro ec accum gen gen' entry blocks h _ sc T _ hacc _ _
     unfold stmtsToBlocks at h
     exact flush_rw h hacc (by simp [DetTransferCmd.guardFvars])
-  | case6 =>
+  | case5 =>
     intro _ _ _ _ _ _ _ hnl
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl
     cases hnl
-  | case4 k _ _ bl body md rest ihR ihB =>
+  | case3 k _ _ bl body md rest ihR ihB =>
     intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
     obtain ⟨next, restBlocks, genRest, bodyEntry, bodyBlocks, genBody,
         accumEntry, accumBlocks, genFlush, hrestEq, hbodyEq, hflushEq,
@@ -243,7 +235,7 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
     · refine hfin _ hblocks fun lb hlb => ?_
       rcases List.mem_singleton.1 hlb with rfl
       exact ⟨nofun, by simp [DetTransferCmd.guardFvars], rfl⟩
-  | case5 k _ _ c t f md rest ihR ihT ihF =>
+  | case4 k _ _ c t f md rest ihR ihT ihF =>
     cases c with
     | det cond =>
       intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
@@ -402,7 +394,7 @@ mutual
 private theorem StmtRel.initTypes {E : List (String × String)} {s s' : Statement}
     (h : LabelRename.StmtRel E s s') : Stmt.initTypes s' = Stmt.initTypes s := by
   cases h with
-  | cmd | typeDecl | exit => rfl
+  | cmd | exit => rfl
   | block _ hb => simp only [Stmt.initTypes, ListRel.initTypes hb]
   | ite ht hf => simp only [Stmt.initTypes, ListRel.initTypes ht, ListRel.initTypes hf]
   | loop hb => simp only [Stmt.initTypes, ListRel.initTypes hb]
@@ -423,7 +415,7 @@ private theorem StmtRelI.labels_types {F : String → Prop} {R R' : Renames} {st
     Block.getBlockLabels.stmtGetBlockLabels s' = Block.getBlockLabels.stmtGetBlockLabels s ∧
       Stmt.initTypes s' = Stmt.initTypes s := by
   cases h with
-  | initRen | initKeep | set | havoc | assert | assume | cover | exit | typeDecl =>
+  | initRen | initKeep | set | havoc | assert | assume | cover | exit =>
     exact ⟨rfl, rfl⟩
   | block hb =>
     obtain ⟨h1, h2⟩ := ListRelI.labels_types hb

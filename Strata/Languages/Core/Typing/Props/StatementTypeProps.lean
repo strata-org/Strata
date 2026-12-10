@@ -37,7 +37,7 @@ Statement typing is stable under type substitution, scope changes and identifier
 Key theorems:
 * `Command.modifiedVars_subst`, `Statement_subst_modifiedVars`: type substitution keeps the
   variables a statement modifies.
-* `Statement_subst_cmd`, …, `Statement_subst_typeDecl`: the shape of a substituted statement;
+* `Statement_subst_cmd`, …, `Statement_subst_exit`: the shape of a substituted statement;
   `Statements_subst_definedVars`, `Statements_subst_getVars`, `Statements_subst_labels`,
   `Statements_subst_defUseWellFormed`, `Statements_subst_measures`,
   `Statements_subst_initTypes`, `Statements_subst_noCalls`: what a substituted list keeps or
@@ -228,11 +228,8 @@ theorem stmtsLitTyNames_map_subst (S : Subst) (ss : List Statement) :
   | case7 l md =>
     simp only [Statement.Statement.subst, stmtLitTyNames, stmtCollect, stmtOwnCollect,
       List.append_nil]
-  | case8 tc md =>
-    simp only [Statement.Statement.subst, stmtLitTyNames, stmtCollect, stmtOwnCollect,
-      List.append_nil]
-  | case9 => rfl
-  | case10 s rest ihs ihr =>
+  | case8 => rfl
+  | case9 s rest ihs ihr =>
     simp only [List.map_cons, stmtsLitTyNames_cons, ihs, ihr]
 
 /-! ## The shape of `Statement.subst` and what it keeps -/
@@ -273,11 +270,6 @@ theorem Statement_subst_loop (g : ExprOrNondet Expression) (m : Option Expressio
 /-- Substituting an `exit` leaves it unchanged. -/
 theorem Statement_subst_exit (l : String) (md : MetaData Expression) :
     Core.Statement.Statement.subst S (.exit l md) = .exit l md := by
-  simp [Core.Statement.Statement.subst]
-
-/-- Substituting a type declaration leaves it unchanged. -/
-theorem Statement_subst_typeDecl (tc : TypeConstructor) (md : MetaData Expression) :
-    Core.Statement.Statement.subst S (.typeDecl tc md) = .typeDecl tc md := by
   simp [Core.Statement.Statement.subst]
 
 
@@ -436,9 +428,6 @@ private theorem stmtSubstKept : ∀ s : Statement, StmtSubstKept S s := by
   | exit l md =>
     simp only [StmtSubstKept]; rw [Statement_subst_exit]
     exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
-  | typeDecl tc md =>
-    simp only [StmtSubstKept]; rw [Statement_subst_typeDecl]
-    exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
   | nil => exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
   | cons s rest ihs ihr => exact blockSubstKept_cons ihs ihr
 
@@ -554,7 +543,6 @@ private theorem typedDefinedVars_subst (s : Statement) :
   | ite => rw [Statement_subst_ite]; rfl
   | loop => rw [Statement_subst_loop]; rfl
   | exit => rw [Statement_subst_exit]; rfl
-  | typeDecl => rw [Statement_subst_typeDecl]; rfl
 
 /-- The typed variables a substituted guard reads are those of the source guard with `S` applied
     to their types. -/
@@ -607,7 +595,6 @@ theorem Statements_subst_fvarTypesWellAnnotated (ss : List Statement) (Γ : VarT
       simpa [HasFvars.getTypedFvars, Expression.typedFvars_applyTypeSubst, List.flatMap_map,
         List.map_flatMap] using this
   | exit => intro Γ _; rw [Statement_subst_exit]; trivial
-  | typeDecl => intro Γ _; rw [Statement_subst_typeDecl]; trivial
   | nil => intros; trivial
   | cons s rest ihs ihr =>
     intros
@@ -639,7 +626,6 @@ theorem Statements_subst_noCalls (ss : List Statement) :
   | loop g m i body md ih =>
     rw [Statement_subst_loop, Stmt.allSubstmts_loop, Stmt.allSubstmts_loop, ih]; rfl
   | exit => rw [Statement_subst_exit]
-  | typeDecl => rw [Statement_subst_typeDecl]
   | nil => rfl
   | cons s rest ihs ihr =>
     simp only [List.map_cons, Block.allSubstmts_cons, ihs, ihr]
@@ -678,7 +664,6 @@ theorem Statement_subst_empty (s : Statement) : Core.Statement.Statement.subst [
     cases g <;> cases m <;>
       simp [ExprOrNondet.map, LExpr.applyTypeSubst_nil, List.map_id'']
   | exit => rw [Statement_subst_exit]
-  | typeDecl => rw [Statement_subst_typeDecl]
   | nil => rfl
   | cons s rest ihs ihr => simp only [List.map_cons, ihs, ihr]
 
@@ -743,7 +728,6 @@ theorem Statement.mapStmtTys_subst :
     · cases m <;> simp [mapExprTys_subst]
     · exact List.map_congr_left fun p _ => by simp [mapExprTys_subst]
   | .exit l md, _ => by rw [mapStmtTys_exit, Statement_subst_exit]
-  | .typeDecl t md, _ => by rw [mapStmtTys_typeDecl, Statement_subst_typeDecl]
 
 /-- `Statement.mapStmtTys_subst` on lists. -/
 theorem Statements.mapStmtsTys_subst :
@@ -754,60 +738,56 @@ theorem Statements.mapStmtsTys_subst :
     rw [mapStmtsTys_cons, Statement.mapStmtTys_subst s hs.1, Statements.mapStmtsTys_subst ss hs.2]
     rfl
 end
-
 end StatementSubst
-
 namespace TypeSpec
-
 open Lambda LExpr Imperative
-
 /-- Statement-list typing by the typechecker spec with written type variables transfers to a
     type scope with the same lookups and aliases, with an output scope of the same lookups and
     aliases. -/
 theorem StatementsHasType_transport {P : Program}
     {C : LContext CoreLParams} {Γ Ξ : TContext Unit} {Δ : WrittenEnv} {L : List String}
-    {ss : List Statement} {Cout : LContext CoreLParams} {Γout : TContext Unit}
+    {ss : List Statement}  {Γout : TContext Unit}
     {Δout : WrittenEnv} (hR : TContext.FindEq (T := CoreLParams) Ξ Γ)
-    (h : StatementsHasType P C Γ Δ L ss Cout Γout Δout) :
-    ∃ Γout', StatementsHasType P C Ξ Δ L ss Cout Γout' Δout ∧
+    (h : StatementsHasType P C Γ Δ L ss Γout Δout) :
+    ∃ Γout', StatementsHasType P C Ξ Δ L ss Γout' Δout ∧
       TContext.FindEq (T := CoreLParams) Γout' Γout := by
   refine StatementsHasType.rec
-    (motive_1 := fun C Γ Δ L s C' Γ' Δ' _ => ∀ Ξ, TContext.FindEq (T := CoreLParams) Ξ Γ →
-      ∃ Ξ', StatementHasType P C Ξ Δ L s C' Ξ' Δ' ∧
+    (motive_1 := fun Γ Δ L s Γ' Δ' _ => ∀ Ξ, TContext.FindEq (T := CoreLParams) Ξ Γ →
+      ∃ Ξ', StatementHasType P C Ξ Δ L s Ξ' Δ' ∧
         TContext.FindEq (T := CoreLParams) Ξ' Γ')
-    (motive_2 := fun C Γ Δ L ss C' Γ' Δ' _ => ∀ Ξ, TContext.FindEq (T := CoreLParams) Ξ Γ →
-      ∃ Ξ', StatementsHasType P C Ξ Δ L ss C' Ξ' Δ' ∧
+    (motive_2 := fun Γ Δ L ss Γ' Δ' _ => ∀ Ξ, TContext.FindEq (T := CoreLParams) Ξ Γ →
+      ∃ Ξ', StatementsHasType P C Ξ Δ L ss Ξ' Δ' ∧
         TContext.FindEq (T := CoreLParams) Ξ' Γ')
-    ?cmd ?block ?ite_det ?ite_nondet ?loop ?exit ?typeDecl ?nil ?cons h Ξ hR
+    ?cmd ?block ?ite_det ?ite_nondet ?loop ?exit ?nil ?cons h Ξ hR
   case cmd =>
-    intro C Γ Γc Δ Δ' L c Γ' hce hEqv Ξ hfe
+    intro Γ Γc Δ Δ' L c Γ' hce hEqv Ξ hfe
     obtain ⟨Γce', hce', hfe_ce⟩ := CmdExtHasType_transport hfe hce
     exact ⟨Γce', .cmd _ _ _ _ _ _ _ _ hce' (TContext.Equiv.refl _),
       hfe_ce.trans hEqv.toFindEq.symm⟩
   case block =>
-    intro C Γ Δ Cb Γb Δb L label body md Γ' hnotin _ hEqv ih Ξ hfe
+    intro Γ Δ Γb Δb L label body md Γ' hnotin _ hEqv ih Ξ hfe
     obtain ⟨Γb', hbody', _⟩ := ih Ξ hfe
-    exact ⟨Ξ, .block _ _ _ _ _ _ _ _ _ _ _ hnotin hbody' (TContext.Equiv.refl _),
+    exact ⟨Ξ, .block _ _ _ _ _ _ _ _ _ _ hnotin hbody' (TContext.Equiv.refl _),
       hfe.trans hEqv.toFindEq.symm⟩
   case ite_det =>
-    intro C Γ Δ Ct Γt Δt Ce Γe Δe L cond thenb elseb md Γ' hcond hcondAnn hcondScope _ _ hEqv
+    intro Γ Δ Γt Δt Γe Δe L cond thenb elseb md Γ' hcond hcondAnn hcondScope _ _ hEqv
       iht ihe Ξ hfe
     obtain ⟨Γt', ht', _⟩ := iht Ξ hfe
     obtain ⟨Γe', he', _⟩ := ihe Ξ hfe
-    exact ⟨Ξ, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (HasType_FindEq C _ _ _ _ hfe hcond)
+    exact ⟨Ξ, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ (HasType_FindEq C _ _ _ _ hfe hcond)
       (writtenAnnotsOk_of_aliases_eq hfe.aliases hcondAnn) hcondScope ht' he'
       (TContext.Equiv.refl _), hfe.trans hEqv.toFindEq.symm⟩
   case ite_nondet =>
-    intro C Γ Δ Ct Γt Δt Ce Γe Δe L thenb elseb md Γ' _ _ hEqv iht ihe Ξ hfe
+    intro Γ Δ Γt Δt Γe Δe L thenb elseb md Γ' _ _ hEqv iht ihe Ξ hfe
     obtain ⟨Γt', ht', _⟩ := iht Ξ hfe
     obtain ⟨Γe', he', _⟩ := ihe Ξ hfe
-    exact ⟨Ξ, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht' he' (TContext.Equiv.refl _),
+    exact ⟨Ξ, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ ht' he' (TContext.Equiv.refl _),
       hfe.trans hEqv.toFindEq.symm⟩
   case loop =>
-    intro C Γ Δ Cb Γb Δb L guard measure invariants body md Γ' hg hgAnn hm hmAnn hinv hinvAnn
+    intro Γ Δ Γb Δb L guard measure invariants body md Γ' hg hgAnn hm hmAnn hinv hinvAnn
       hgS hmS hinvS _ hEqv ih Ξ hfe
     obtain ⟨Γb', hbody', _⟩ := ih Ξ hfe
-    exact ⟨Ξ, .loop _ _ _ _ _ _ _ _ _ _ _ _ _
+    exact ⟨Ξ, .loop _ _ _ _ _ _ _ _ _ _ _ _
       (fun g hgd => HasType_FindEq C _ _ _ _ hfe (hg g hgd))
       (fun g hgd => writtenAnnotsOk_of_aliases_eq hfe.aliases (hgAnn g hgd))
       (fun m hms => HasType_FindEq C _ _ _ _ hfe (hm m hms))
@@ -816,21 +796,16 @@ theorem StatementsHasType_transport {P : Program}
       (fun p hp => writtenAnnotsOk_of_aliases_eq hfe.aliases (hinvAnn p hp))
       hgS hmS hinvS hbody' (TContext.Equiv.refl _), hfe.trans hEqv.toFindEq.symm⟩
   case exit =>
-    intro C Γ Δ L label md Γ' hmem hEqv Ξ hfe
+    intro Γ Δ L label md Γ' hmem hEqv Ξ hfe
     exact ⟨Ξ, .exit _ _ _ _ _ _ _ hmem (TContext.Equiv.refl _), hfe.trans hEqv.toFindEq.symm⟩
-  case typeDecl =>
-    intro C C' Γ Δ L tc md Γ' hprog hnotAlias hadd hEqv Ξ hfe
-    exact ⟨Ξ, .typeDecl _ _ _ _ _ _ _ _ hprog
-      (nameNotAlias_of_aliases_eq hfe.aliases hnotAlias) hadd (TContext.Equiv.refl _),
-      hfe.trans hEqv.toFindEq.symm⟩
   case nil =>
-    intro C Γ Δ L Γ' hEqv Ξ hfe
+    intro Γ Δ L Γ' hEqv Ξ hfe
     exact ⟨Ξ, .nil _ _ _ _ _ (TContext.Equiv.refl _), hfe.trans hEqv.toFindEq.symm⟩
   case cons =>
-    intro C C' C'' Γ Γ' Γ'' Δ Δ' Δ'' L s ss _ _ ihstmt ihtail Ξ hfe
+    intro Γ Γ' Γ'' Δ Δ' Δ'' L s ss _ _ ihstmt ihtail Ξ hfe
     obtain ⟨Γs', hstmt', hfe_s⟩ := ihstmt Ξ hfe
     obtain ⟨Γt', htail', hfe_t⟩ := ihtail Γs' hfe_s
-    exact ⟨Γt', .cons _ _ _ _ _ _ _ _ _ _ _ _ hstmt' htail', hfe_t⟩
+    exact ⟨Γt', .cons _ _ _ _ _ _ _ _ _ _ hstmt' htail', hfe_t⟩
 
 end TypeSpec
 
@@ -973,7 +948,7 @@ theorem allStmtTys_eq_all_stmtAnnotTys (p : LMonoTy → Bool) :
     cases g <;> cases m <;> simp only [Option.all, Option.toList, List.all_cons,
       List.all_nil, Bool.and_true, Bool.true_and, allExprTys_eq_all_exprAnnotTys,
       ExprOrNondet.toList, Function.comp_def, Bool.and_assoc]
-  | .exit _ _ | .typeDecl _ _ => by
+  | .exit _ _ => by
     simp only [allStmtTys, stmtAnnotTys, stmtCollect, stmtOwnCollect, List.append_nil,
       List.all_nil]
 
@@ -1028,7 +1003,6 @@ theorem tysDeclaredStmt_eq (ks : Lambda.KnownTypes) (s : Statement) :
       if !ownTysDeclared ks s then none
       else
         match s with
-        | .typeDecl tc _ => some (ks.insert tc.name tc.numargs)
         | .block _ bss _ => do let _ ← tysDeclaredStmts ks bss; some ks
         | .ite _ tss ess _ => do
           let _ ← tysDeclaredStmts ks tss
@@ -1057,7 +1031,7 @@ theorem tysDeclaredStmt_eq (ks : Lambda.KnownTypes) (s : Statement) :
   | block label bss md =>
     rw [undeclaredTyUseStmt, toOption_bind]
     rfl
-  | typeDecl | exit => rfl
+  | exit => rfl
 
 /-- `tysDeclaredStmts` accepts the empty list without registering anything. -/
 theorem tysDeclaredStmts_nil (ks : Lambda.KnownTypes) : tysDeclaredStmts ks [] = some ks := by
@@ -1119,70 +1093,47 @@ open Strata.Util (HMaps)
 
 /-! ### Statement typing across scopes, contexts and programs -/
 
-/-- Statement typing with written type variables in scope preserves the ambient
-    rigid-type-variable list. -/
-theorem TypeSpec.StatementHasType.rigid_eq
-    {P : Program} {C C' : LContext CoreLParams} {Γ Γ' : TContext Unit}
-    {Δ Δ' : WrittenEnv} {L : List String} {s : Statement}
-    (h : StatementHasType P C Γ Δ L s C' Γ' Δ') :
-    C'.rigidTypeVars = C.rigidTypeVars := by
-  cases h with
-  | cmd | block | ite_det | ite_nondet | loop | exit => rfl
-  | typeDecl =>
-    rename_i hadd _
-    exact addKnownTypeWithError_rigidTypeVars hadd
-
-/-- `StatementsHasType` is invariant under changing the context's `idents` field. -/
+/-- `StatementsHasType` is invariant under changing the `idents` field. -/
 theorem StatementsHasType_idents_irrel
     {P : Program} {Γ : TContext Unit} {Δ : WrittenEnv} {L : List String}
-    {ss : List Statement} {Cin Cout : LContext CoreLParams} {Γout : TContext Unit}
+    {ss : List Statement} {Cin : LContext CoreLParams} {Γout : TContext Unit}
     {Δout : WrittenEnv}
-    (h : StatementsHasType P Cin Γ Δ L ss Cout Γout Δout) :
+    (h : StatementsHasType P Cin Γ Δ L ss Γout Δout) :
     ∀ (C : Expression.TyContext) (j : Identifiers Unit), Cin = { C with idents := j } →
-      ∃ Cbase, Cout = { Cbase with idents := j } ∧
-        StatementsHasType P C Γ Δ L ss Cbase Γout Δout := by
+      StatementsHasType P C Γ Δ L ss Γout Δout := by
   refine StatementsHasType.rec
-    (motive_1 := fun Cin Γ Δ L s Cout Γout Δout _ =>
+    (motive_1 := fun Γ Δ L s Γout Δout _ =>
       ∀ (C : Expression.TyContext) (j : Identifiers Unit), Cin = { C with idents := j } →
-        ∃ Cbase, Cout = { Cbase with idents := j } ∧
-          StatementHasType P C Γ Δ L s Cbase Γout Δout)
-    (motive_2 := fun Cin Γ Δ L ss Cout Γout Δout _ =>
+        StatementHasType P C Γ Δ L s Γout Δout)
+    (motive_2 := fun Γ Δ L ss Γout Δout _ =>
       ∀ (C : Expression.TyContext) (j : Identifiers Unit), Cin = { C with idents := j } →
-        ∃ Cbase, Cout = { Cbase with idents := j } ∧
-          StatementsHasType P C Γ Δ L ss Cbase Γout Δout)
-    ?cmd ?block ?ite_det ?ite_nondet ?loop ?exit ?typeDecl ?nil ?cons h
+        StatementsHasType P C Γ Δ L ss Γout Δout)
+    ?cmd ?block ?ite_det ?ite_nondet ?loop ?exit ?nil ?cons h
   case cmd =>
-    intro C0 Γ' Γc Δ Δ' L c Γ'' hce hEqv C j hCin
+    intro Γ' Γc Δ Δ' L c Γ'' hce hEqv C j hCin
     subst hCin
-    exact ⟨C, rfl, .cmd _ _ _ _ _ _ _ _ (CmdExtHasType_idents_irrel C P j Γ' c Γc hce) hEqv⟩
+    exact .cmd _ _ _ _ _ _ _ _ (CmdExtHasType_idents_irrel C P j Γ' c Γc hce) hEqv
   case block =>
-    intro C0 Γ' Δ Cb Γb Δb L label body md Γ'' hnotin _ hEqv ih C j hCin
+    intro Γ' Δ Γb Δb L label body md Γ'' hnotin _ hEqv ih C j hCin
     subst hCin
-    obtain ⟨Cb', _, hbody'⟩ := ih C j rfl
-    exact ⟨C, rfl, .block _ _ _ _ _ _ _ _ _ _ _ hnotin hbody' hEqv⟩
+    exact .block _ _ _ _ _ _ _ _ _ _ hnotin (ih C j rfl) hEqv
   case ite_det =>
-    intro C0 Γ' Δ Ct Γt Δt Ce Γe Δe L cond thenb elseb md Γ'' hcond hcondAnn hcondScope _ _ hEqv
+    intro Γ' Δ Γt Δt Γe Δe L cond thenb elseb md Γ'' hcond hcondAnn hcondScope _ _ hEqv
       iht ihe C j hCin
     subst hCin
-    obtain ⟨Ct', _, hthen'⟩ := iht C j rfl
-    obtain ⟨Ce', _, helse'⟩ := ihe C j rfl
-    exact ⟨C, rfl, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+    exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _
       (HasType_idents_irrel C j Γ' _ _ hcond)
-      (writtenAnnotsOk_idents_irrel C j Γ' cond hcondAnn) hcondScope hthen'
-      helse' hEqv⟩
+      (writtenAnnotsOk_idents_irrel C j Γ' cond hcondAnn) hcondScope (iht C j rfl)
+      (ihe C j rfl) hEqv
   case ite_nondet =>
-    intro C0 Γ' Δ Ct Γt Δt Ce Γe Δe L thenb elseb md Γ'' _ _ hEqv iht ihe C j hCin
+    intro Γ' Δ Γt Δt Γe Δe L thenb elseb md Γ'' _ _ hEqv iht ihe C j hCin
     subst hCin
-    obtain ⟨Ct', _, hthen'⟩ := iht C j rfl
-    obtain ⟨Ce', _, helse'⟩ := ihe C j rfl
-    exact ⟨C, rfl, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ _ _ hthen' helse' hEqv⟩
+    exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _ _ (iht C j rfl) (ihe C j rfl) hEqv
   case loop =>
-    intro C0 Γ' Δ Cb Γb Δb L guard measure invariants body md Γ'' hg hgAnn hm hmAnn hinv
+    intro Γ' Δ Γb Δb L guard measure invariants body md Γ'' hg hgAnn hm hmAnn hinv
       hinvAnn hgS hmS hiS _ hEqv ih C j hCin
     subst hCin
-    obtain ⟨Cb', _, hbody'⟩ := ih C j rfl
-    refine ⟨C, rfl, .loop _ _ _ _ _ _ _ _ _ _ _ _ _ ?_ ?_ ?_ ?_ ?_ ?_ hgS hmS hiS hbody'
-      hEqv⟩
+    refine .loop _ _ _ _ _ _ _ _ _ _ _ _ ?_ ?_ ?_ ?_ ?_ ?_ hgS hmS hiS (ih C j rfl) hEqv
     · intro g hgv; exact HasType_idents_irrel C j Γ' _ _ (hg g hgv)
     · intro g hgv; exact writtenAnnotsOk_idents_irrel C j Γ' g (hgAnn g hgv)
     · intro m hmv; exact HasType_idents_irrel C j Γ' _ _ (hm m hmv)
@@ -1192,27 +1143,17 @@ theorem StatementsHasType_idents_irrel
     · intro pinv hp
       exact writtenAnnotsOk_idents_irrel C j Γ' pinv.2 (hinvAnn pinv hp)
   case exit =>
-    intro C0 Γ' Δ L label md Γ'' hlabel hEqv C j hCin
+    intro Γ' Δ L label md Γ'' hlabel hEqv C j hCin
     subst hCin
-    exact ⟨C, rfl, .exit _ _ _ _ _ _ _ hlabel hEqv⟩
-  case typeDecl =>
-    intro C0 C' Γ' Δ L tc md Γ'' hprog hnotAlias haddk hEqv C j hCin
-    subst hCin
-    obtain ⟨haddk', hjeq⟩ := addKnownTypeWithError_setIdents C j
-      { name := tc.name, metadata := tc.numargs } default C' haddk
-    refine ⟨{ C' with idents := C.idents }, ?_,
-      .typeDecl _ _ _ _ _ _ _ _ hprog hnotAlias haddk' hEqv⟩
-    rw [← hjeq]
+    exact .exit _ _ _ _ _ _ _ hlabel hEqv
   case nil =>
-    intro C0 Γ' Δ L Γ'' hEqv C j hCin
+    intro Γ' Δ L Γ'' hEqv C j hCin
     subst hCin
-    exact ⟨C, rfl, .nil _ _ _ _ _ hEqv⟩
+    exact .nil _ _ _ _ _ hEqv
   case cons =>
-    intro C0 C' C'' Γ' Γ'' Γ''' Δ Δ' Δ'' L s ss _ _ ihs ihss C j hCin
+    intro Γ' Γ'' Γ''' Δ Δ' Δ'' L s ss _ _ ihs ihss C j hCin
     subst hCin
-    obtain ⟨Cbase1, hCb1, hs'⟩ := ihs C j rfl
-    obtain ⟨Cbase2, hCb2, hss'⟩ := ihss Cbase1 j hCb1
-    exact ⟨Cbase2, hCb2, .cons _ _ _ _ _ _ _ _ _ _ _ _ hs' hss'⟩
+    exact .cons _ _ _ _ _ _ _ _ _ _ (ihs C j rfl) (ihss C j rfl)
 
 /-! ### Variable scopes with the same lookups -/
 
@@ -1326,53 +1267,50 @@ mutual
 
 /-- A statement typed from variable scopes `ts` is typed from any scopes with the same lookups,
     ending in scopes with the same lookups as its original output. -/
-theorem TypeSpec.StatementWellTyped.of_findEq {P : Program} {C C' : LContext CoreLParams}
+theorem TypeSpec.StatementWellTyped.of_findEq {P : Program} {C : LContext CoreLParams}
     {ts tsIn ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') (hfind : ∀ x, tsIn.find? x = ts.find? x) :
-    ∃ tsOut, StatementWellTyped P C tsIn L s C' tsOut ∧ ∀ x, tsOut.find? x = ts'.find? x :=
+    (h : StatementWellTyped P C ts L s ts') (hfind : ∀ x, tsIn.find? x = ts.find? x) :
+    ∃ tsOut, StatementWellTyped P C tsIn L s tsOut ∧ ∀ x, tsOut.find? x = ts'.find? x :=
   match h with
   | .cmd _ _ _ _ _ hc => by
     obtain ⟨tsOut, hc', hout⟩ := hc.of_findEq hfind
     exact ⟨tsOut, .cmd _ _ _ _ _ hc', hout⟩
-  | .block _ _ _ _ _ _ _ _ _ hl hb hEqv => by
+  | .block _ _ _ _ _ _ _ _ hl hb hEqv => by
     obtain ⟨_, hb', -⟩ := TypeSpec.StatementsWellTyped.of_findEq hb hfind
-    exact ⟨tsIn, .block _ _ _ _ _ _ _ _ _ hl hb' (HMaps.Equiv.refl _),
+    exact ⟨tsIn, .block _ _ _ _ _ _ _ _ hl hb' (HMaps.Equiv.refl _),
       fun y => (hfind y).trans (hEqv.find? y).symm⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he hEqv => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he hEqv => by
     obtain ⟨_, ht', -⟩ := TypeSpec.StatementsWellTyped.of_findEq ht hfind
     obtain ⟨_, he', -⟩ := TypeSpec.StatementsWellTyped.of_findEq he hfind
-    exact ⟨tsIn, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (hc.of_find? hfind) ht' he'
+    exact ⟨tsIn, .ite_det _ _ _ _ _ _ _ _ _ _ (hc.of_find? hfind) ht' he'
       (HMaps.Equiv.refl _), fun y => (hfind y).trans (hEqv.find? y).symm⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he hEqv => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he hEqv => by
     obtain ⟨_, ht', -⟩ := TypeSpec.StatementsWellTyped.of_findEq ht hfind
     obtain ⟨_, he', -⟩ := TypeSpec.StatementsWellTyped.of_findEq he hfind
-    exact ⟨tsIn, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht' he' (HMaps.Equiv.refl _),
+    exact ⟨tsIn, .ite_nondet _ _ _ _ _ _ _ _ _ ht' he' (HMaps.Equiv.refl _),
       fun y => (hfind y).trans (hEqv.find? y).symm⟩
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb hEqv => by
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb hEqv => by
     obtain ⟨_, hb', -⟩ := TypeSpec.StatementsWellTyped.of_findEq hb hfind
-    exact ⟨tsIn, .loop _ _ _ _ _ _ _ _ _ _ _ (fun g hgd => (hg g hgd).of_find? hfind)
+    exact ⟨tsIn, .loop _ _ _ _ _ _ _ _ _ _ (fun g hgd => (hg g hgd).of_find? hfind)
       (fun m hmd => (hm m hmd).of_find? hfind) (fun p hp => (hi p hp).of_find? hfind) hb'
       (HMaps.Equiv.refl _), fun y => (hfind y).trans (hEqv.find? y).symm⟩
   | .exit _ _ _ _ _ _ hl hEqv =>
     ⟨tsIn, .exit _ _ _ _ _ _ hl (HMaps.Equiv.refl _),
       fun y => (hfind y).trans (hEqv.find? y).symm⟩
-  | .typeDecl _ _ _ _ _ _ _ hn hadd hEqv =>
-    ⟨tsIn, .typeDecl _ _ _ _ _ _ _ hn hadd (HMaps.Equiv.refl _),
-      fun y => (hfind y).trans (hEqv.find? y).symm⟩
 
 /-- A statement list typed from variable scopes `ts` is typed from any scopes with the same
     lookups, ending in scopes with the same lookups as its original output. -/
-theorem TypeSpec.StatementsWellTyped.of_findEq {P : Program} {C C' : LContext CoreLParams}
+theorem TypeSpec.StatementsWellTyped.of_findEq {P : Program} {C : LContext CoreLParams}
     {ts tsIn ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') (hfind : ∀ x, tsIn.find? x = ts.find? x) :
-    ∃ tsOut, StatementsWellTyped P C tsIn L ss C' tsOut ∧ ∀ x, tsOut.find? x = ts'.find? x :=
+    (h : StatementsWellTyped P C ts L ss ts') (hfind : ∀ x, tsIn.find? x = ts.find? x) :
+    ∃ tsOut, StatementsWellTyped P C tsIn L ss tsOut ∧ ∀ x, tsOut.find? x = ts'.find? x :=
   match h with
   | .nil _ _ _ _ hEqv =>
     ⟨tsIn, .nil _ _ _ _ (HMaps.Equiv.refl _), fun y => (hfind y).trans (hEqv.find? y).symm⟩
-  | .cons _ _ _ _ _ _ _ _ _ hs ht => by
+  | .cons _ _ _ _ _ _ _ hs ht => by
     obtain ⟨tsM, hs', hm⟩ := TypeSpec.StatementWellTyped.of_findEq hs hfind
     obtain ⟨tsOut, ht', hout⟩ := TypeSpec.StatementsWellTyped.of_findEq ht hm
-    exact ⟨tsOut, .cons _ _ _ _ _ _ _ _ _ hs' ht', hout⟩
+    exact ⟨tsOut, .cons _ _ _ _ _ _ _ hs' ht', hout⟩
 
 end
 
@@ -1413,56 +1351,52 @@ mutual
 
 /-- A statement typed from scopes is typed from equivalent scopes, to the same scopes. -/
 private theorem TypeSpec.StatementWellTyped.of_equiv_start {P : Program}
-    {C C' : LContext CoreLParams}
+    {C : LContext CoreLParams}
     {ts₁ ts₂ ts' : TypeScopes} {L : List String} {s : Statement}
-    (hequiv : HMaps.Equiv ts₂ ts₁) (h : StatementWellTyped P C ts₁ L s C' ts') :
-    StatementWellTyped P C ts₂ L s C' ts' :=
+    (hequiv : HMaps.Equiv ts₂ ts₁) (h : StatementWellTyped P C ts₁ L s ts') :
+    StatementWellTyped P C ts₂ L s ts' :=
   have hf : ∀ x, ts₂.find? x = ts₁.find? x := hequiv.find?
   have hx : ScopeExtends ts₁ ts₂ := fun x ty h => by rw [hf]; exact h
   match h with
   | .cmd _ _ _ _ _ hc => .cmd _ _ _ _ _ (hc.of_equiv_start hequiv)
-  | .block _ _ _ _ _ _ _ _ _ hl hb heq =>
-    .block _ _ _ _ _ _ _ _ _ hl (TypeSpec.StatementsWellTyped.of_equiv_start hequiv hb)
+  | .block _ _ _ _ _ _ _ _ hl hb heq =>
+    .block _ _ _ _ _ _ _ _ hl (TypeSpec.StatementsWellTyped.of_equiv_start hequiv hb)
       (heq.trans hequiv.symm)
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
-    .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (hc.of_scopeExtends hx)
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
+    .ite_det _ _ _ _ _ _ _ _ _ _ (hc.of_scopeExtends hx)
       (TypeSpec.StatementsWellTyped.of_equiv_start hequiv ht)
       (TypeSpec.StatementsWellTyped.of_equiv_start hequiv he) (heq.trans hequiv.symm)
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq =>
-    .ite_nondet _ _ _ _ _ _ _ _ _ _ _ (TypeSpec.StatementsWellTyped.of_equiv_start hequiv ht)
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq =>
+    .ite_nondet _ _ _ _ _ _ _ _ _ (TypeSpec.StatementsWellTyped.of_equiv_start hequiv ht)
       (TypeSpec.StatementsWellTyped.of_equiv_start hequiv he) (heq.trans hequiv.symm)
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
-    .loop _ _ _ _ _ _ _ _ _ _ _ (fun g h => (hg g h).of_scopeExtends hx)
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
+    .loop _ _ _ _ _ _ _ _ _ _ (fun g h => (hg g h).of_scopeExtends hx)
       (fun m h => (hm m h).of_scopeExtends hx) (fun p h => (hi p h).of_scopeExtends hx)
       (TypeSpec.StatementsWellTyped.of_equiv_start hequiv hb) (heq.trans hequiv.symm)
   | .exit _ _ _ _ _ _ hl heq => .exit _ _ _ _ _ _ hl (heq.trans hequiv.symm)
-  | .typeDecl _ _ _ _ _ _ _ hn hadd heq =>
-    .typeDecl _ _ _ _ _ _ _ hn hadd (heq.trans hequiv.symm)
 
 /-- A statement list typed from scopes is typed from equivalent scopes, to the same scopes. -/
-theorem TypeSpec.StatementsWellTyped.of_equiv_start {P : Program} {C C' : LContext CoreLParams}
+theorem TypeSpec.StatementsWellTyped.of_equiv_start {P : Program} {C : LContext CoreLParams}
     {ts₁ ts₂ ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (hequiv : HMaps.Equiv ts₂ ts₁) (h : StatementsWellTyped P C ts₁ L ss C' ts') :
-    StatementsWellTyped P C ts₂ L ss C' ts' :=
+    (hequiv : HMaps.Equiv ts₂ ts₁) (h : StatementsWellTyped P C ts₁ L ss ts') :
+    StatementsWellTyped P C ts₂ L ss ts' :=
   match h with
   | .nil _ _ _ _ heq => .nil _ _ _ _ (heq.trans hequiv.symm)
-  | .cons _ _ _ _ _ _ _ _ _ hs hr =>
-    .cons _ _ _ _ _ _ _ _ _ (TypeSpec.StatementWellTyped.of_equiv_start hequiv hs) hr
+  | .cons _ _ _ _ _ _ _ hs hr =>
+    .cons _ _ _ _ _ _ _ (TypeSpec.StatementWellTyped.of_equiv_start hequiv hs) hr
 
 end
 
 /-- Two typed statement lists, the second from where the first ends, type their
     concatenation. -/
-theorem TypeSpec.StatementsWellTyped.append {P : Program} {C C₁ C₂ : LContext CoreLParams}
+theorem TypeSpec.StatementsWellTyped.append {P : Program} {C : LContext CoreLParams}
     {ts ts₁ ts₂ : TypeScopes} {L : List String} :
-    ∀ {ss rest : List Statement}, StatementsWellTyped P C ts L ss C₁ ts₁ →
-      StatementsWellTyped P C₁ ts₁ L rest C₂ ts₂ →
-      StatementsWellTyped P C ts L (ss ++ rest) C₂ ts₂
+    ∀ {ss rest : List Statement}, StatementsWellTyped P C ts L ss ts₁ →
+      StatementsWellTyped P C ts₁ L rest ts₂ →
+      StatementsWellTyped P C ts L (ss ++ rest) ts₂
   | [], _, .nil _ _ _ _ heq, hr => hr.of_equiv_start heq.symm
-  | _ :: _, _, .cons _ _ _ _ _ _ _ _ _ hs hr', hr => .cons _ _ _ _ _ _ _ _ _ hs (hr'.append hr)
-
+  | _ :: _, _, .cons _ _ _ _ _ _ _ hs hr', hr => .cons _ _ _ _ _ _ _ hs (hr'.append hr)
 /-! ### Changing the program and the identifier table -/
-
 /-- A well-typed extended command stays well typed against a program giving every procedure it
     calls a signature with the same parameter names and every instantiation of the original. -/
 theorem TypeSpec.CmdExtWellTyped.program_congr_calls {C : LContext CoreLParams}
@@ -1507,51 +1441,49 @@ mutual
     signature with every instantiation of the original's, and declaring only type names the
     original program declares. -/
 theorem TypeSpec.StatementWellTyped.program_congr_calls {P1 P2 : Program}
-    {C C' : LContext CoreLParams}
+    {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
     (hnames : ∀ n ∈ programNamesOfKind P2 .type, n ∈ programNamesOfKind P1 .type)
     (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Statement.calledProcedureNames s))
-    (h : StatementWellTyped P1 C ts L s C' ts') : StatementWellTyped P2 C ts L s C' ts' :=
+    (h : StatementWellTyped P1 C ts L s ts') : StatementWellTyped P2 C ts L s ts' :=
   match h with
   | .cmd _ _ _ _ _ hc => by
     rw [Statement.calledProcedureNames_cmd] at hagree
     exact .cmd _ _ _ _ _ (TypeSpec.CmdExtWellTyped.program_congr_calls hagree hc)
-  | .block _ _ _ _ _ _ _ _ _ hl hb hEqv => by
+  | .block _ _ _ _ _ _ _ _ hl hb hEqv => by
     rw [Statement.calledProcedureNames_block] at hagree
-    exact .block _ _ _ _ _ _ _ _ _ hl
+    exact .block _ _ _ _ _ _ _ _ hl
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree hb) hEqv
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he hEqv => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he hEqv => by
     simp only [Statement.calledProcedureNames_ite] at hagree
-    exact .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc
+    exact .ite_det _ _ _ _ _ _ _ _ _ _ hc
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree.append_left ht)
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree.append_right he) hEqv
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he hEqv => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he hEqv => by
     simp only [Statement.calledProcedureNames_ite] at hagree
-    exact .ite_nondet _ _ _ _ _ _ _ _ _ _ _
+    exact .ite_nondet _ _ _ _ _ _ _ _ _
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree.append_left ht)
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree.append_right he) hEqv
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb hEqv => by
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb hEqv => by
     rw [Statement.calledProcedureNames_loop] at hagree
-    exact .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi
+    exact .loop _ _ _ _ _ _ _ _ _ _ hg hm hi
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree hb) hEqv
   | .exit _ _ _ _ _ _ hl hEqv => .exit _ _ _ _ _ _ hl hEqv
-  | .typeDecl _ _ _ _ _ _ _ hn hadd hEqv =>
-    .typeDecl _ _ _ _ _ _ _ (fun n hn2 => hn n (hnames n hn2)) hadd hEqv
 
 /-- A well-typed statement list stays well typed against a program giving every procedure it
     calls a signature with every instantiation of the original's, and declaring only type names
     the original program declares. -/
 theorem TypeSpec.StatementsWellTyped.program_congr_calls {P1 P2 : Program}
-    {C C' : LContext CoreLParams}
+    {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
     (hnames : ∀ n ∈ programNamesOfKind P2 .type, n ∈ programNamesOfKind P1 .type)
     (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Statements.calledProcedureNames ss))
-    (h : StatementsWellTyped P1 C ts L ss C' ts') : StatementsWellTyped P2 C ts L ss C' ts' :=
+    (h : StatementsWellTyped P1 C ts L ss ts') : StatementsWellTyped P2 C ts L ss ts' :=
   match h with
   | .nil _ _ _ _ hEqv => .nil _ _ _ _ hEqv
-  | .cons _ _ _ _ _ _ _ _ _ hs ht => by
+  | .cons _ _ _ _ _ _ _ hs ht => by
     simp only [Statements.calledProcedureNames_cons] at hagree
-    exact .cons _ _ _ _ _ _ _ _ _
+    exact .cons _ _ _ _ _ _ _
       (TypeSpec.StatementWellTyped.program_congr_calls hnames hagree.append_left hs)
       (TypeSpec.StatementsWellTyped.program_congr_calls hnames hagree.append_right ht)
 
@@ -1585,60 +1517,45 @@ theorem TypeSpec.CmdExtWellTyped.withIdents {C : Expression.TyContext}
 
 mutual
 
-/-- Statement well-typedness does not depend on the context's `idents` field: replacing it in
-    the input context replaces it in the output context. -/
-theorem TypeSpec.StatementWellTyped.withIdents {P : Program} {Cin Cout : LContext CoreLParams}
+/-- Statement well-typedness does not depend on the context's `idents` field. -/
+theorem TypeSpec.StatementWellTyped.withIdents {P : Program} {Cin : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P Cin ts L s Cout ts') :
+    (h : StatementWellTyped P Cin ts L s ts') :
     ∀ (C : Expression.TyContext) (j : Identifiers Unit), Cin = { C with idents := j } →
-      ∃ Cbase, Cout = { Cbase with idents := j } ∧ StatementWellTyped P C ts L s Cbase ts' :=
+      StatementWellTyped P C ts L s ts' :=
   match h with
   | .cmd _ _ _ _ _ hc => fun C j hC => by
     subst hC
-    exact ⟨C, rfl, .cmd _ _ _ _ _ hc.withIdents⟩
-  | .block _ _ _ _ _ _ _ _ _ hl hb hEqv => fun C j hC => by
-    obtain ⟨_, -, hb'⟩ := TypeSpec.StatementsWellTyped.withIdents hb C j hC
+    exact .cmd _ _ _ _ _ hc.withIdents
+  | .block _ _ _ _ _ _ _ _ hl hb hEqv => fun C j hC => by
+    have hb' := TypeSpec.StatementsWellTyped.withIdents hb C j hC
+    exact .block _ _ _ _ _ _ _ _ hl hb' hEqv
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he hEqv => fun C j hC => by
+    have ht' := TypeSpec.StatementsWellTyped.withIdents ht C j hC
+    have he' := TypeSpec.StatementsWellTyped.withIdents he C j hC
     subst hC
-    exact ⟨C, rfl, .block _ _ _ _ _ _ _ _ _ hl hb' hEqv⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he hEqv => fun C j hC => by
-    obtain ⟨_, -, ht'⟩ := TypeSpec.StatementsWellTyped.withIdents ht C j hC
-    obtain ⟨_, -, he'⟩ := TypeSpec.StatementsWellTyped.withIdents he C j hC
+    exact .ite_det _ _ _ _ _ _ _ _ _ _ hc.withIdents ht' he' hEqv
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he hEqv => fun C j hC =>
+    .ite_nondet _ _ _ _ _ _ _ _ _ (TypeSpec.StatementsWellTyped.withIdents ht C j hC)
+      (TypeSpec.StatementsWellTyped.withIdents he C j hC) hEqv
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb hEqv => fun C j hC => by
+    have hb' := TypeSpec.StatementsWellTyped.withIdents hb C j hC
     subst hC
-    exact ⟨C, rfl, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc.withIdents ht' he' hEqv⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he hEqv => fun C j hC => by
-    obtain ⟨_, -, ht'⟩ := TypeSpec.StatementsWellTyped.withIdents ht C j hC
-    obtain ⟨_, -, he'⟩ := TypeSpec.StatementsWellTyped.withIdents he C j hC
-    subst hC
-    exact ⟨C, rfl, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht' he' hEqv⟩
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb hEqv => fun C j hC => by
-    obtain ⟨_, -, hb'⟩ := TypeSpec.StatementsWellTyped.withIdents hb C j hC
-    subst hC
-    exact ⟨C, rfl, .loop _ _ _ _ _ _ _ _ _ _ _ (fun g hgd => (hg g hgd).withIdents)
-      (fun m hmd => (hm m hmd).withIdents) (fun p hp => (hi p hp).withIdents) hb' hEqv⟩
-  | .exit _ _ _ _ _ _ hl hEqv => fun C j hC => by
-    subst hC
-    exact ⟨C, rfl, .exit _ _ _ _ _ _ hl hEqv⟩
-  | .typeDecl _ C' _ _ _ _ _ hn hadd hEqv => fun C j hC => by
-    subst hC
-    obtain ⟨hadd', hjeq⟩ := addKnownTypeWithError_setIdents C j _ default C' hadd
-    refine ⟨{ C' with idents := C.idents }, ?_, .typeDecl _ _ _ _ _ _ _ hn hadd' hEqv⟩
-    rw [← hjeq]
+    exact .loop _ _ _ _ _ _ _ _ _ _ (fun g hgd => (hg g hgd).withIdents)
+      (fun m hmd => (hm m hmd).withIdents) (fun p hp => (hi p hp).withIdents) hb' hEqv
+  | .exit _ _ _ _ _ _ hl hEqv => fun _ _ _ => .exit _ _ _ _ _ _ hl hEqv
 
-/-- Statement-list well-typedness does not depend on the context's `idents` field: replacing it
-    in the input context replaces it in the output context. -/
-theorem TypeSpec.StatementsWellTyped.withIdents {P : Program} {Cin Cout : LContext CoreLParams}
+/-- Statement-list well-typedness does not depend on the context's `idents` field. -/
+theorem TypeSpec.StatementsWellTyped.withIdents {P : Program} {Cin : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P Cin ts L ss Cout ts') :
+    (h : StatementsWellTyped P Cin ts L ss ts') :
     ∀ (C : Expression.TyContext) (j : Identifiers Unit), Cin = { C with idents := j } →
-      ∃ Cbase, Cout = { Cbase with idents := j } ∧ StatementsWellTyped P C ts L ss Cbase ts' :=
+      StatementsWellTyped P C ts L ss ts' :=
   match h with
-  | .nil _ _ _ _ hEqv => fun C j hC => by
-    subst hC
-    exact ⟨C, rfl, .nil _ _ _ _ hEqv⟩
-  | .cons _ _ _ _ _ _ _ _ _ hs ht => fun C j hC => by
-    obtain ⟨Cm, hCm, hs'⟩ := TypeSpec.StatementWellTyped.withIdents hs C j hC
-    obtain ⟨Co, hCo, ht'⟩ := TypeSpec.StatementsWellTyped.withIdents ht Cm j hCm
-    exact ⟨Co, hCo, .cons _ _ _ _ _ _ _ _ _ hs' ht'⟩
+  | .nil _ _ _ _ hEqv => fun _ _ _ => .nil _ _ _ _ hEqv
+  | .cons _ _ _ _ _ _ _ hs ht => fun C j hC =>
+    .cons _ _ _ _ _ _ _ (TypeSpec.StatementWellTyped.withIdents hs C j hC)
+      (TypeSpec.StatementsWellTyped.withIdents ht C j hC)
 
 end
 

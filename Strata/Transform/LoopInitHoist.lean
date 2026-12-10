@@ -83,7 +83,6 @@ Returns a pair `(havocs, body')`:
       (ths ++ ehs, [.ite g tss' ess' md])
   | .loop g m inv body md => ([], [.loop g m inv body md])
   | .exit lbl md => ([], [.exit lbl md])
-  | .typeDecl t md => ([], [.typeDecl t md])
   termination_by sizeOf s
 
 /-- Apply `Stmt.liftInitsInLoopBody` to every statement in the block,
@@ -119,7 +118,6 @@ and `.ite`, recurse structurally. Other statements are identity. -/
       let (havocs, body₂) := Block.liftInitsInLoopBody body₁
       havocs.map Stmt.cmd ++ [.loop g m inv body₂ md]
   | .exit lbl md => [.exit lbl md]
-  | .typeDecl t md => [.typeDecl t md]
   termination_by sizeOf s
 
 /-- Apply `Stmt.hoistLoopPrefixInits` to each statement of the block,

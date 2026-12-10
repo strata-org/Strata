@@ -1068,7 +1068,6 @@ private theorem mconfig_step_sim (π : String → Option Procedure) (mode : Call
         · exact .seq (.block hρ.2.2 (.stmts hρ))
         · exact .terminal hρ
     | exit => exact Sim.pure ⟨.exiting hρ, .nil⟩
-    | typeDecl => exact Sim.pure ⟨.terminal hρ, .nil⟩
   | @stmts ss ρe ρ hρ =>
     cases ss with
     | nil => exact Sim.pure ⟨.terminal hρ, .nil⟩

@@ -151,70 +151,62 @@ inductive CmdExtWellTyped (C : LContext CoreLParams) (P : Program) :
 
 mutual
 
-/-- Well-typedness of statements: under program `P`, from context `C`, variable scopes
-    `ts` and enclosing block labels `L`, to `C'` and `ts'`. -/
+/-- Well-typedness of statements: under program `P`, in context `C`, from variable scopes
+    `ts` and enclosing block labels `L`, to `ts'`. Statements declare no types, so `C` is the
+    same for every statement. -/
 inductive StatementWellTyped (P : Program) :
-    LContext CoreLParams → TypeScopes → List String → Statement →
-    LContext CoreLParams → TypeScopes → Prop where
+    LContext CoreLParams → TypeScopes → List String → Statement → TypeScopes → Prop where
   /-- An extended command typed by `CmdExtWellTyped`. -/
   | cmd : ∀ C ts L c ts',
       CmdExtWellTyped C P ts c ts' →
-      StatementWellTyped P C ts L (.cmd c) C ts'
+      StatementWellTyped P C ts L (.cmd c) ts'
   /-- A block whose label is not an enclosing one and whose body is typed with its label
       enclosing; its declarations end with it. -/
-  | block : ∀ C ts C_body ts_body L label body md ts',
+  | block : ∀ C ts ts_body L label body md ts',
       label ∉ L →
-      StatementsWellTyped P C ts (label :: L) body C_body ts_body →
+      StatementsWellTyped P C ts (label :: L) body ts_body →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.block label body md) C ts'
+      StatementWellTyped P C ts L (.block label body md) ts'
   /-- A conditional on a boolean with typed branches. -/
-  | ite_det : ∀ C ts C_t ts_t C_e ts_e L cond thenb elseb md ts',
+  | ite_det : ∀ C ts ts_t ts_e L cond thenb elseb md ts',
       ExprWellTyped C ts cond .bool →
-      StatementsWellTyped P C ts L thenb C_t ts_t →
-      StatementsWellTyped P C ts L elseb C_e ts_e →
+      StatementsWellTyped P C ts L thenb ts_t →
+      StatementsWellTyped P C ts L elseb ts_e →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.ite (.det cond) thenb elseb md) C ts'
+      StatementWellTyped P C ts L (.ite (.det cond) thenb elseb md) ts'
   /-- A nondeterministic choice between typed branches. -/
-  | ite_nondet : ∀ C ts C_t ts_t C_e ts_e L thenb elseb md ts',
-      StatementsWellTyped P C ts L thenb C_t ts_t →
-      StatementsWellTyped P C ts L elseb C_e ts_e →
+  | ite_nondet : ∀ C ts ts_t ts_e L thenb elseb md ts',
+      StatementsWellTyped P C ts L thenb ts_t →
+      StatementsWellTyped P C ts L elseb ts_e →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.ite .nondet thenb elseb md) C ts'
+      StatementWellTyped P C ts L (.ite .nondet thenb elseb md) ts'
   /-- A loop with a boolean guard if deterministic, an integer measure if any, boolean invariants
       and a typed body. -/
-  | loop : ∀ C ts C_body ts_body L guard measure invariants body md ts',
+  | loop : ∀ C ts ts_body L guard measure invariants body md ts',
       (∀ g, guard = .det g → ExprWellTyped C ts g .bool) →
       (∀ m, measure = some m → ExprWellTyped C ts m .int) →
       (∀ p, p ∈ invariants → ExprWellTyped C ts p.2 .bool) →
-      StatementsWellTyped P C ts L body C_body ts_body →
+      StatementsWellTyped P C ts L body ts_body →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.loop guard measure invariants body md) C ts'
+      StatementWellTyped P C ts L (.loop guard measure invariants body md) ts'
   /-- An exit to an enclosing block. -/
   | exit : ∀ C ts L label md ts',
       label ∈ L →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.exit label md) C ts'
-  /-- A type declaration, not named like a type declared in `P`, that adds a new known type to
-      `C`. -/
-  | typeDecl : ∀ C C' ts L tc md ts',
-      (∀ n ∈ programNamesOfKind P .type, n.name ≠ tc.name) →
-      C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } default = .ok C' →
-      HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.typeDecl tc md) C' ts'
+      StatementWellTyped P C ts L (.exit label md) ts'
 
-/-- Well-typedness of statement lists, threading known types and variable scopes. -/
+/-- Well-typedness of statement lists in context `C`, threading variable scopes. -/
 inductive StatementsWellTyped (P : Program) :
-    LContext CoreLParams → TypeScopes → List String → List Statement →
-    LContext CoreLParams → TypeScopes → Prop where
+    LContext CoreLParams → TypeScopes → List String → List Statement → TypeScopes → Prop where
   /-- The empty list keeps the scopes. -/
   | nil : ∀ C ts L ts',
       HMaps.Equiv ts' ts →
-      StatementsWellTyped P C ts L [] C ts'
+      StatementsWellTyped P C ts L [] ts'
   /-- The first statement is typed, then the rest from its output. -/
-  | cons : ∀ C C' C'' ts ts' ts'' L s ss,
-      StatementWellTyped P C ts L s C' ts' →
-      StatementsWellTyped P C' ts' L ss C'' ts'' →
-      StatementsWellTyped P C ts L (s :: ss) C'' ts''
+  | cons : ∀ C ts ts' ts'' L s ss,
+      StatementWellTyped P C ts L s ts' →
+      StatementsWellTyped P C ts' L ss ts'' →
+      StatementsWellTyped P C ts L (s :: ss) ts''
 
 end
 
@@ -315,8 +307,8 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
 inductive ProcBodyWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScopes) :
     Procedure.Body → Prop where
   /-- A structured body is a statement list typed with no enclosing block. -/
-  | structured : ∀ ss C' ts' opq,
-      StatementsWellTyped P C ts [] ss C' ts' →
+  | structured : ∀ ss ts' opq,
+      StatementsWellTyped P C ts [] ss ts' →
       ProcBodyWellTyped P C ts (.structured ss opq)
   /-- A control-flow graph body is typed by `CFGWellTypedWith`, for some set of labels `R` and
       block scopes `Γ`. -/

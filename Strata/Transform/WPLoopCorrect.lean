@@ -573,7 +573,7 @@ private theorem walkSF_eq (fac : Lambda.Factory CoreLParams) (cx : ICtx Expressi
     simp only [walkSF, DefInline.walkS, rwE, loopNormF_eq fac h.1, true_and]
     exact h
   | st, stF, .cmd (.cmd (.set _ _ _)), h | st, stF, .cmd (.call _ _ _ _), h
-  | st, stF, .loop _ _ _ _ _, h | st, stF, .exit _ _, h | st, stF, .typeDecl _ _, h => ⟨rfl, h⟩
+  | st, stF, .loop _ _ _ _ _, h | st, stF, .exit _ _, h => ⟨rfl, h⟩
   | st, stF, .ite c tss ess md, h => by
     obtain ⟨t1, r1⟩ := walkF_eq fac cx st stF tss h
     obtain ⟨t2, r2⟩ := walkF_eq fac cx _ _ ess (r1.undoTo st.trailLen)

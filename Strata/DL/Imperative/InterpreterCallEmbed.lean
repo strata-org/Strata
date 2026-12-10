@@ -45,7 +45,6 @@ mutual
   | .ite g t e md => .ite g (embedBlock t) (embedBlock e) md
   | .loop g m inv b md => .loop g m inv (embedBlock b) md
   | .exit l md => .exit l md
-  | .typeDecl t md => .typeDecl t md
 
 /-- A base block as a call-free call-aware block. -/
 @[expose] def embedBlock : List (Stmt P (Cmd P)) → List (Stmt P (CmdExt P))

@@ -235,7 +235,6 @@ inductive SrcS : Statement → Statement → Prop
   | ite {g t t' f f' md} : SrcL t t' → SrcL f f' → SrcS (.ite g t f md) (.ite g t' f' md)
   | loop {g m i b b' md} : SrcL b b' → SrcS (.loop g m i b md) (.loop g m i b' md)
   | exit {l l' md} : SrcS (.exit l md) (.exit l' md)
-  | typeDecl {t md} : SrcS (.typeDecl t md) (.typeDecl t md)
 
 /-- `SrcS` pointwise. -/
 inductive SrcL : Statements → Statements → Prop
@@ -251,7 +250,6 @@ mutual
   | .ite _ t f _ => blockCmds t ++ blockCmds f
   | .loop _ _ _ b _ => blockCmds b
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- The commands of a statement list, at any nesting level. -/
 @[expose] def blockCmds {P : PureExpr} {C : Type} : List (Stmt P C) → List C
@@ -268,7 +266,6 @@ mutual
   | .loop _ _ _ b _ => blockGuards b
   | .cmd _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- The deterministic guards of the conditionals of a statement list, at any nesting level. -/
 @[expose] def blockGuards {P : PureExpr} {C : Type} : List (Stmt P C) → List P.Expr
@@ -504,9 +501,6 @@ private theorem stmtRelI_typed {F : String → Prop} {Γ Γs : VarTyping Express
   | exit =>
     cases hs
     exact ⟨nofun, nofun, hwf₁, h1, h2, h3⟩
-  | typeDecl =>
-    cases hs
-    exact ⟨nofun, nofun, hwf₁, h1, h2, h3⟩
   | block hb =>
     cases hs with
     | block hbs =>
@@ -569,7 +563,6 @@ private theorem SrcS.refl : ∀ s : Statement, SrcS s s
   | .ite _ t f _ => .ite (SrcL.refl t) (SrcL.refl f)
   | .loop _ _ _ b _ => .loop (SrcL.refl b)
   | .exit _ _ => .exit
-  | .typeDecl _ _ => .typeDecl
 
 /-- Every statement list is a typed version of itself. -/
 private theorem SrcL.refl : ∀ ss : Statements, SrcL ss ss
@@ -658,7 +651,7 @@ private theorem srcL_uniquifyLabels (env : List (String × String)) (ss : Statem
       | exit => exact (h2 _ _ rfl).elim
       | ite => exact (h3 _ _ _ _ rfl).elim
       | loop => exact (h4 _ _ _ _ _ rfl).elim
-      | cmd | typeDecl => rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
+      | cmd => rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
     rw [heq]
     exact .cons hs (ihR env st1 hr)
 
@@ -772,20 +765,12 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
       · exact .inr (.inl (List.mem_append_right _ h))
       · exact .inr (.inr h)
     · exact (hg g lt lf md ht).imp_right (Or.imp_left fun h => List.mem_append_right _ h)
-  | case3 k exitConts accum _ _ rest ih =>
-    unfold stmtsToBlocks at h
-    intro lb hlb
-    obtain ⟨hc, hg⟩ := ih gen gen' entry blocks h
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) lb hlb
-    exact ⟨fun c' h => (hc c' h).imp_right (Or.imp_left fun h => List.mem_append_right _ h),
-      fun g lt lf md ht => (hg g lt lf md ht).imp_right
-        (Or.imp_left fun h => List.mem_append_right _ h)⟩
-  | case7 =>
+  | case6 =>
     unfold stmtsToBlocks at h
     intro lb hlb
     obtain ⟨hc, hg⟩ := hflush _ _ _ _ _ _ _ _ h lb hlb
     exact ⟨fun c h => .inl (hc c h), fun g lt lf md ht => (hg g lt lf md ht).imp_right nofun⟩
-  | case4 k exitConts accum l b md rest ihR ihB =>
+  | case3 k exitConts accum l b md rest ihR ihB =>
     obtain ⟨next, restBlocks, genRest, bodyEntry, bodyBlocks, genBody, accumEntry, accumBlocks,
       genFlush, hr, hb, hf, -, -, hshape⟩ :=
       blockDecompose' k gen gen' entry blocks accum l b md exitConts rest h
@@ -818,7 +803,7 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
       exact ht.1.symm
     · exact Pb lb h
     · exact Pr lb h
-  | case5 k exitConts accum c t f md rest ihR ihT ihF =>
+  | case4 k exitConts accum c t f md rest ihR ihT ihF =>
     cases c with
     | det c =>
       obtain ⟨next, current, thenEntry, elseEntry, restBlocks, thenBlocks, elseBlocks, accumBlocks,
@@ -876,7 +861,7 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
       · exact Pt lb h
       · exact Pf lb h
       · exact Pr lb h
-  | case6 =>
+  | case5 =>
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl
     cases hnl
 
@@ -889,7 +874,6 @@ private theorem stmtCmds_embed {P : PureExpr} : ∀ s : Stmt P (Cmd P),
   | .ite _ t f _ => by simp only [embedStmt, stmtCmds, List.map_append, blockCmds_embed]
   | .loop _ _ _ b _ => by simp only [embedStmt, stmtCmds]; exact blockCmds_embed b
   | .exit _ _ => rfl
-  | .typeDecl _ _ => rfl
 
 /-- The commands of an embedded list are the embedded commands. -/
 private theorem blockCmds_embed {P : PureExpr} : ∀ ss : List (Stmt P (Cmd P)),
@@ -909,7 +893,6 @@ private theorem stmtGuards_embed {P : PureExpr} : ∀ s : Stmt P (Cmd P),
   | .ite .nondet t f _ => by simp only [embedStmt, stmtGuards, blockGuards_embed]
   | .loop _ _ _ b _ => by simp only [embedStmt, stmtGuards]; exact blockGuards_embed b
   | .exit _ _ => rfl
-  | .typeDecl _ _ => rfl
 
 /-- The guards of an embedded list are its guards. -/
 private theorem blockGuards_embed {P : PureExpr} : ∀ ss : List (Stmt P (Cmd P)),
@@ -1087,7 +1070,6 @@ private theorem stmt_declaredTypes_names : ∀ s : Statement,
       Bool.false_eq_true, ite_false]
   | .loop _ _ _ b _ => block_declaredTypes_names b
   | .exit _ _ => rfl
-  | .typeDecl _ _ => rfl
 
 /-- The names of the declarations of a list are the names it declares. -/
 private theorem block_declaredTypes_names : ∀ ss : Statements,
@@ -1114,7 +1096,6 @@ private theorem stmt_mem_declaredTypes : ∀ (s : Statement) {x : Expression.Ide
     exact List.mem_append.2 (h.imp (block_mem_declaredTypes t) (block_mem_declaredTypes f))
   | .loop _ _ _ b _, _, _, _, _, h => block_mem_declaredTypes b h
   | .exit _ _, _, _, _, _, h => nomatch h
-  | .typeDecl _ _, _, _, _, _, h => nomatch h
 
 /-- A declaration among the commands of a list is one of its declarations. -/
 private theorem block_mem_declaredTypes : ∀ (ss : Statements) {x : Expression.Ident}

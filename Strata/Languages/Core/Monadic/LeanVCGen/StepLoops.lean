@@ -71,7 +71,6 @@ mutual
     decide (g = g') && decide (m = m') && decide (inv = inv') && stmtsEqB body body' &&
       decide (md = md')
   | .exit l md, .exit l' md' => decide (l = l') && decide (md = md')
-  | .typeDecl tc md, .typeDecl tc' md' => decide (tc = tc') && decide (md = md')
   | _, _ => false
   termination_by structural s => s
 
@@ -86,7 +85,7 @@ end
 mutual
 /-- `stmtEqB` is sound: when it returns `true` on two statements, they are equal. -/
 private theorem eq_of_stmtEqB : (s t : Statement) → stmtEqB s t = true → s = t
-  | .cmd _, t, h | .exit _ _, t, h | .typeDecl _ _, t, h => by cases t <;> simp_all [stmtEqB]
+  | .cmd _, t, h | .exit _ _, t, h => by cases t <;> simp_all [stmtEqB]
   | .block _ ss _, t, h => by
     cases t <;> simp only [stmtEqB, Bool.and_eq_true, decide_eq_true_eq, Bool.false_eq_true] at h
     obtain ⟨⟨rfl, h⟩, rfl⟩ := h
@@ -306,7 +305,6 @@ mutual
       (.block (some l) :: d.1, d.2.1, acc :: d.2.2.1, d.2.2.2)
   | .cmd _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
 
 /-- The loops of a statement list with their contexts, defined variables and typed variables: a
     statement runs in the sequence of the statements after it, when there are some. -/

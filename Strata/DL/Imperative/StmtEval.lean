@@ -80,8 +80,6 @@ def runStep [BEq P.Expr] [HasBool P]
 
   | .stmt (.exit label _) ρ => .exiting label ρ
 
-  | .stmt (.typeDecl _ _) ρ => .terminal ρ
-
   | .stmts [] ρ => .terminal ρ
 
   | .stmts (s :: ss) ρ =>

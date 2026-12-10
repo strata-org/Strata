@@ -148,103 +148,58 @@ theorem CmdWellTyped.extra {X : String → Prop} {C D : LContext CoreLParams} {t
 mutual
 
 /-- **A statement without calls typed in a context is typed in one with more known types**, all
-    named in `X`, ending in a context with the same extra types, when no type it declares is named
-    in `X` or in `Y`, and every type the new program declares is declared by the old one or named
-    in `Y`. -/
+    named in `X`, under any program. -/
 theorem StatementWellTyped.extra {X : String → Prop} {P P' : Program}
-    {C C' D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String} {s : Statement}
+    {C D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String} {s : Statement}
     (hD : ContextExtra X C D) (hnc : Statement.noCalls s = true)
-    (hX : ∀ tc ∈ Stmt.localTypeDecls s, ¬ X tc.name)
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
-    (hY : ∀ tc ∈ Stmt.localTypeDecls s, ¬ Y tc.name)
-    (h : StatementWellTyped P C ts L s C' ts') :
-    ∃ D', StatementWellTyped P' D ts L s D' ts' ∧ ContextExtra X C' D' :=
+    (h : StatementWellTyped P C ts L s ts') :
+    StatementWellTyped P' D ts L s ts' :=
   match h with
   | .cmd _ _ _ c _ hc => by
     obtain ⟨c', rfl⟩ := exists_baseCmd_of_noCalls hnc
     cases hc with
-    | cmd _ _ hc' => exact ⟨D, .cmd _ _ _ _ _ (.cmd _ _ _ (hc'.extra hD)), hD⟩
-  | .block _ _ _ _ _ label body md _ hl hb heq => by
-    obtain ⟨_, hb', -⟩ := StatementsWellTyped.extra hD (noCalls_block hnc)
-      (fun tc htc => hX tc (by simpa [Stmt.localTypeDecls] using htc))
-      hP (fun tc htc => hY tc (by simpa [Stmt.localTypeDecls] using htc)) hb
-    exact ⟨D, .block _ _ _ _ _ _ _ _ _ hl hb' heq, hD⟩
-  | .ite_det _ _ _ _ _ _ _ cond thenb elseb md _ hc ht he heq => by
-    obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    obtain ⟨_, ht', -⟩ := StatementsWellTyped.extra hD hnt
-      (fun tc htc => hX tc (by simp [Stmt.localTypeDecls, htc]))
-      hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) ht
-    obtain ⟨_, he', -⟩ := StatementsWellTyped.extra hD hne
-      (fun tc htc => hX tc (by simp [Stmt.localTypeDecls, htc]))
-      hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) he
-    exact ⟨D, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (hc.of_contextExtends hD.contextExtends) ht' he'
-      heq, hD⟩
-  | .ite_nondet _ _ _ _ _ _ _ thenb elseb md _ ht he heq => by
-    obtain ⟨hnt, hne⟩ := noCalls_ite hnc
-    obtain ⟨_, ht', -⟩ := StatementsWellTyped.extra hD hnt
-      (fun tc htc => hX tc (by simp [Stmt.localTypeDecls, htc]))
-      hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) ht
-    obtain ⟨_, he', -⟩ := StatementsWellTyped.extra hD hne
-      (fun tc htc => hX tc (by simp [Stmt.localTypeDecls, htc]))
-      hP (fun tc htc => hY tc (by simp [Stmt.localTypeDecls, htc])) he
-    exact ⟨D, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht' he' heq, hD⟩
-  | .loop _ _ _ _ _ guard measure invariants body md _ hg hm hi hb heq => by
-    obtain ⟨_, hb', -⟩ := StatementsWellTyped.extra hD (noCalls_loop hnc)
-      (fun tc htc => hX tc (by simpa [Stmt.localTypeDecls] using htc))
-      hP (fun tc htc => hY tc (by simpa [Stmt.localTypeDecls] using htc)) hb
-    exact ⟨D, .loop _ _ _ _ _ _ _ _ _ _ _
+    | cmd _ _ hc' => exact .cmd _ _ _ _ _ (.cmd _ _ _ (hc'.extra hD))
+  | .block _ _ _ _ label body md _ hl hb heq =>
+    .block _ _ _ _ _ _ _ _ hl (StatementsWellTyped.extra hD (noCalls_block hnc) hb) heq
+  | .ite_det _ _ _ _ _ cond thenb elseb md _ hc ht he heq =>
+    .ite_det _ _ _ _ _ _ _ _ _ _ (hc.of_contextExtends hD.contextExtends)
+      (StatementsWellTyped.extra hD (noCalls_ite hnc).1 ht)
+      (StatementsWellTyped.extra hD (noCalls_ite hnc).2 he) heq
+  | .ite_nondet _ _ _ _ _ thenb elseb md _ ht he heq =>
+    .ite_nondet _ _ _ _ _ _ _ _ _ (StatementsWellTyped.extra hD (noCalls_ite hnc).1 ht)
+      (StatementsWellTyped.extra hD (noCalls_ite hnc).2 he) heq
+  | .loop _ _ _ _ guard measure invariants body md _ hg hm hi hb heq =>
+    .loop _ _ _ _ _ _ _ _ _ _
       (fun g hgd => (hg g hgd).of_contextExtends hD.contextExtends)
       (fun m hmd => (hm m hmd).of_contextExtends hD.contextExtends)
-      (fun p hp => (hi p hp).of_contextExtends hD.contextExtends) hb' heq, hD⟩
-  | .exit _ _ _ label md _ hl heq => ⟨D, .exit _ _ _ _ _ _ hl heq, hD⟩
-  | .typeDecl _ _ _ _ tc md _ hn' hadd heq => by
-    obtain ⟨D', hadd', hD'⟩ :=
-      hD.addKnownTypeWithError (hX tc (by simp [Stmt.localTypeDecls])) hadd
-    refine ⟨D', .typeDecl _ _ _ _ _ _ _ (fun n hn => ?_) hadd' heq, hD'⟩
-    rcases hP n hn with h1 | h2
-    · exact hn' n h1
-    · exact fun he => hY tc (by simp [Stmt.localTypeDecls]) (he ▸ h2)
+      (fun p hp => (hi p hp).of_contextExtends hD.contextExtends)
+      (StatementsWellTyped.extra hD (noCalls_loop hnc) hb) heq
+  | .exit _ _ _ label md _ hl heq => .exit _ _ _ _ _ _ hl heq
 
 /-- **A statement list without calls typed in a context is typed in one with more known types**
     (`StatementWellTyped.extra`). -/
 theorem StatementsWellTyped.extra {X : String → Prop} {P P' : Program}
-    {C C' D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
+    {C D : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
     (hD : ContextExtra X C D) (hnc : Statements.noCalls ss = true)
-    (hX : ∀ tc ∈ Block.localTypeDecls ss, ¬ X tc.name)
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
-    (hY : ∀ tc ∈ Block.localTypeDecls ss, ¬ Y tc.name)
-    (h : StatementsWellTyped P C ts L ss C' ts') :
-    ∃ D', StatementsWellTyped P' D ts L ss D' ts' ∧ ContextExtra X C' D' :=
+    (h : StatementsWellTyped P C ts L ss ts') :
+    StatementsWellTyped P' D ts L ss ts' :=
   match h with
-  | .nil _ _ _ _ heq => ⟨D, .nil _ _ _ _ heq, hD⟩
-  | .cons _ _ _ _ _ _ _ s rest hs hr => by
-    obtain ⟨hn1, hn2⟩ := noCalls_cons hnc
-    obtain ⟨D1, hs', hD1⟩ := StatementWellTyped.extra hD hn1
-      (fun tc htc => hX tc (by simp [Block.localTypeDecls, htc]))
-      hP (fun tc htc => hY tc (by simp [Block.localTypeDecls, htc])) hs
-    obtain ⟨D2, hr', hD2⟩ := StatementsWellTyped.extra hD1 hn2
-      (fun tc htc => hX tc (by simp [Block.localTypeDecls, htc]))
-      hP (fun tc htc => hY tc (by simp [Block.localTypeDecls, htc])) hr
-    exact ⟨D2, .cons _ _ _ _ _ _ _ _ _ hs' hr', hD2⟩
+  | .nil _ _ _ _ heq => .nil _ _ _ _ heq
+  | .cons _ _ _ _ _ s rest hs hr =>
+    .cons _ _ _ _ _ _ _ (StatementWellTyped.extra hD (noCalls_cons hnc).1 hs)
+      (StatementsWellTyped.extra hD (noCalls_cons hnc).2 hr)
 
 end
 
 /-! ## Procedures and functions -/
 
 /-- A procedure without calls typed in a context is typed in one with more known types, all named
-    in `X`, under a program every type of which the old program declares or `Y` names, when no
-    type its body declares is named in `X` or `Y`. -/
+    in `X`, under any program. -/
 theorem ProcWellTyped.extra {X : String → Prop} {P P' : Program} {C D : LContext CoreLParams}
     {ts : TypeScopes} {proc : Procedure} (hD : ContextExtra X C D)
     (hncs : ∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true)
     (hncg : ∀ g o, proc.body = .cfg g o → ∀ t b, g.blocks.lookup t = some b →
       ∀ c ∈ b.cmds, ∃ c', c = .cmd c')
-    (hX : ∀ ss o, proc.body = .structured ss o → ∀ tc ∈ Block.localTypeDecls ss, ¬ X tc.name)
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
-    (hY : ∀ ss o, proc.body = .structured ss o → ∀ tc ∈ Block.localTypeDecls ss, ¬ Y tc.name)
     (h : ProcWellTyped P C ts proc) : ProcWellTyped P' D ts proc where
   inputsNodup := h.inputsNodup
   outputsNodup := h.outputsNodup
@@ -263,10 +218,8 @@ theorem ProcWellTyped.extra {X : String → Prop} {P P' : Program} {C D : LConte
     | structured ss o =>
       rw [hb] at hbt
       cases hbt with
-      | structured _ _ _ _ hss =>
-        obtain ⟨_, hss', -⟩ :=
-          hss.extra hD (hncs ss o hb) (hX ss o hb) hP (hY ss o hb)
-        exact .structured _ _ _ _ hss'
+      | structured _ _ _ hss =>
+        exact .structured _ _ _ (hss.extra hD (hncs ss o hb))
     | cfg g o =>
       rw [hb] at hbt
       cases hbt with
@@ -381,21 +334,15 @@ private theorem ContextExtra.factoryExtendedBy {X : String → Prop}
   · rw [h.knownTypes_eq]; exact hD.knownTypes
 
 /-- **A declaration typed in a context is typed in one with more known types**, all named in
-    `X`, ending in a context with the same extra types, when no type it declares, at the top
-    level or in a procedure body, is named in `X`, a procedure of it makes no call, and every
-    type the new program declares is declared by the old one or named in `Y`, which no type a
-    procedure body of it declares is. -/
+    `X`, ending in a context with the same extra types, under any program, when no type it
+    declares is named in `X` and a procedure of it makes no call. -/
 theorem DeclWellTyped.extra {X : String → Prop} {P P' : Program}
     {C C' D : LContext CoreLParams} {ts : TypeScopes} {d : Decl} (hD : ContextExtra X C D)
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
     (hcon : ∀ tc md, d = .type (.con tc) md → ¬ X tc.name)
     (hsyn : ∀ syn md, d = .type (.syn syn) md → ¬ X syn.name)
     (hdata : ∀ b md, d = .type (.data b) md → ∀ dt ∈ b, ¬ X dt.name)
     (hproc : ∀ proc md, d = .proc proc md →
-      (∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true ∧
-        (∀ tc ∈ Block.localTypeDecls ss, ¬ X tc.name) ∧
-        ∀ tc ∈ Block.localTypeDecls ss, ¬ Y tc.name) ∧
+      (∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true) ∧
       (∀ g o, proc.body = .cfg g o → ∀ t b, g.blocks.lookup t = some b →
         ∀ c ∈ b.cmds, ∃ c', c = .cmd c'))
     (h : DeclWellTyped P C ts d C') :
@@ -427,8 +374,7 @@ theorem DeclWellTyped.extra {X : String → Prop} {P P' : Program}
       hD.contextExtends⟩ hv, hD⟩
   | proc _ proc md hp =>
     obtain ⟨hs, hg⟩ := hproc proc md rfl
-    exact ⟨D, .proc _ _ _ _ (hp.extra hD (fun ss o hb => (hs ss o hb).1) hg
-      (fun ss o hb => (hs ss o hb).2.1) hP (fun ss o hb => (hs ss o hb).2.2)), hD⟩
+    exact ⟨D, .proc _ _ _ _ (hp.extra hD hs hg), hD⟩
   | func _ _ func md hnr hnotin hfwt hfe =>
     obtain ⟨hfe', hD'⟩ := hD.factoryExtendedBy hfe
     exact ⟨_, .func _ _ _ _ _ hnr (by rw [hD.functions]; exact hnotin) (hfwt.extra hD) hfe',

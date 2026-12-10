@@ -302,7 +302,6 @@ private theorem di_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : DefInlineLaws
     exact ⟨hC, hI.congr s2, hΓ, hR.congr s2⟩
   | _, _, _, _, .block _, _, _, hp, _, _, _, _, _, _
   | _, _, _, _, .exit, _, _, hp, _, _, _, _, _, _
-  | _, _, _, _, .typeDecl, _, _, hp, _, _, _, _, _, _
   | _, _, _, _, .loop_exit _, _, _, hp, _, _, _, _, _, _
   | _, _, _, _, .loop_iter _ _ _, _, _, hp, _, _, _, _, _, _
   | _, _, _, _, .loop_break _ _, _, _, hp, _, _, _, _, _, _ => by simp [Block.passiveForm] at hp

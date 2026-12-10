@@ -2966,7 +2966,7 @@ private def stmtExprs (f : Imperative.Cmd Core.Expression → List Core.Expressi
   | .block _ ss _ => blockExprs f ss
   | .ite _ ts es _ => blockExprs f ts ++ blockExprs f es
   | .loop _ _ _ ss _ => blockExprs f ss
-  | .exit .. | .typeDecl .. => []
+  | .exit .. => []
 
 /-- The expressions `f` selects from the commands of `ss`, in order. -/
 private def blockExprs (f : Imperative.Cmd Core.Expression → List Core.Expression.Expr) :

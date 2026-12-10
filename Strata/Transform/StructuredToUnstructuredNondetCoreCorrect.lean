@@ -55,7 +55,6 @@ theorem embedStmts_noLoops (bs : List (Stmt P (Cmd P))) :
       simp only [embedStmt, Stmt.noLoops_ite, embedStmts_noLoops t, embedStmts_noLoops f]
     | .loop _ _ _ _ _ => simp [embedStmt, Stmt.noLoops_loop]
     | .exit l md => simp [embedStmt, Stmt.noLoops_exit]
-    | .typeDecl tc md => simp [embedStmt, Stmt.noLoops_typeDecl]
 termination_by sizeOf bs
 
 variable [HasBoolOps P] [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P]
@@ -101,10 +100,6 @@ theorem stmtsToBlocks_embed (k : String) (bs : List (Stmt P (Cmd P)))
     simp only [embedStmts, embedStmt]
     unfold stmtsToBlocks
     exact stmtsToBlocks_embed k rest (noLoops_tail' hnl) exitConts (c :: accum) gen
-  | .typeDecl t md :: rest =>
-    simp only [embedStmts, embedStmt]
-    unfold stmtsToBlocks
-    exact stmtsToBlocks_embed k rest (noLoops_tail' hnl) exitConts accum gen
   | .exit l md :: rest =>
     simp only [embedStmts, embedStmt]
     unfold stmtsToBlocks

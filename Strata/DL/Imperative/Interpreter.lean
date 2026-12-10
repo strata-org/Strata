@@ -193,7 +193,6 @@ def stepInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLan
             [.loop guard measure invariants body metadata]
         else .terminal env
     | .exit label _ => return .exiting label env
-    | .typeDecl _ _ => return .terminal env
   | .stmts stmts env => do
     match stmts with
     | [] => return .terminal env

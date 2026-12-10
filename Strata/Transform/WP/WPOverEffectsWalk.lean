@@ -1037,7 +1037,7 @@ theorem wpStmt_writes [LawfulHasIdent P] [LawfulHasFvar P] [LawfulHasFvars P] {D
   | .cmd (.cmd (.set x .nondet _)), _, _, _, hD, h => set_nondet_w h (hD x (.head _))
   | .cmd (.cmd (.assume ..)), _, _, _, _, h | .cmd (.cmd (.assert ..)), _, _, _, _, h
   | .cmd (.cmd (.cover ..)), _, _, _, _, h | .cmd (.call ..), _, _, _, _, h
-  | .typeDecl .., _, _, _, _, h | .loop .., _, _, _, _, h | .ite .nondet .., _, _, _, _, h => by
+  | .loop .., _, _, _, _, h | .ite .nondet .., _, _, _, _, h => by
     unfold wpStmt at h
     first
       | exact ren_live_w (fun _ => ⟨by simp [Rope.toList_one, WItem.tgt], rfl, rfl⟩) h

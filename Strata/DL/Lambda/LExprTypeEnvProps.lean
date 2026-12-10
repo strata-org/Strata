@@ -531,22 +531,6 @@ theorem addKnownTypeWithError_setIdents {T : LExprParams}
   subst h
   exact ⟨rfl, rfl⟩
 
-/-- Registering a type commutes with replacing the rigid type variables: when
-    registering `k` in `C` gives `C'`, registering it in `C` with rigid type
-    variables `r` gives `C'` with rigid type variables `r`. -/
-theorem addKnownTypeWithError_setRigidTypeVars {T : LExprParams}
-    {C C' : LContext T} {k : KnownType} {f : Message} (r : List TyIdentifier)
-    (h : C.addKnownTypeWithError k f = .ok C') :
-    { C with rigidTypeVars := r }.addKnownTypeWithError k f
-      = .ok { C' with rigidTypeVars := r } := by
-  simp only [LContext.addKnownTypeWithError, bind, Except.bind] at h ⊢
-  cases hkt : C.knownTypes.addWithError k f with
-  | error => simp only [hkt, reduceCtorEq] at h
-  | ok kt =>
-    simp only [hkt, Except.ok.injEq] at h ⊢
-    subst h
-    rfl
-
 /-- `addFactoryFunction` commutes with setting the `idents` field. -/
 theorem addFactoryFunction_setIdents {T : LExprParams} (C : LContext T)
     (f : LFunc T) (v : Identifiers T.IDMeta) :
@@ -846,14 +830,6 @@ theorem addKnownTypeWithError_functions_eq {T : LExprParams}
   obtain ⟨kt, rfl⟩ := addKnownTypeWithError_inv C C' k f h
   rfl
 
-/-- Registering a type leaves the rigid type variables of a context alone. -/
-theorem addKnownTypeWithError_rigidTypeVars {T : LExprParams}
-    {C C' : LContext T} {k : KnownType} {msg : Strata.Message}
-    (hadd : C.addKnownTypeWithError k msg = .ok C') :
-    C'.rigidTypeVars = C.rigidTypeVars := by
-  obtain ⟨kt, rfl⟩ := addKnownTypeWithError_inv C C' k msg hadd
-  rfl
-
 /-- A successful `addKnownTypeWithError` leaves `datatypes` unchanged. -/
 theorem addKnownTypeWithError_datatypes_eq {T : LExprParams}
     (C C' : LContext T) (k : KnownType) (f : Strata.Message)
@@ -919,25 +895,6 @@ theorem factorySigWF_addFactoryFunction {T : LExprParams} (C : LContext T)
     FactorySigWF (C.addFactoryFunction fn).functions :=
   ⟨fun lf hlf => (mem_addFactoryFunction C fn lf hlf).elim (hC.lfuncs_wf lf)
     fun h => h ▸ hfn⟩
-
-/-- Registering a type leaves other unregistered names unregistered. -/
-theorem knownTypes_addKnownTypeWithError_notContains_of_ne {T : LExprParams}
-    (C C' : LContext T) (k : KnownType) (f : Strata.Message) (n : String)
-    (h : C.addKnownTypeWithError k f = .ok C')
-    (hne : k.name ≠ n)
-    (hn : C.knownTypes.containsName n = false) :
-    C'.knownTypes.containsName n = false := by
-  simp only [LContext.addKnownTypeWithError, KnownTypes.addWithError,
-    Identifiers.addWithError, Std.HashMap.containsThenInsertIfNew_fst,
-    Std.HashMap.containsThenInsertIfNew_snd, bind, Except.bind] at h
-  elim_err h with v hv
-  elim_err hv
-  simp only [Except.ok.injEq] at hv
-  subst hv
-  simp only [Except.ok.injEq] at h
-  subst h
-  simp only [KnownTypes.containsName] at hn ⊢
-  simp [Std.HashMap.contains_insertIfNew, hn, hne]
 
 /-- Declaring a function keeps the registered types. -/
 theorem addFactoryFunction_knownTypes {T : LExprParams} (C : LContext T)

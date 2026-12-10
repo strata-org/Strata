@@ -43,7 +43,7 @@ private theorem unloopStmt_of_free (origins : LoopOrigins) :
     rcases t with _ | ⟨_ | _, _⟩ <;> cases e <;> simp [*, unloopStmt]
   | .block _ b _, hfree | .loop _ _ _ b _, hfree => by
     simp [unloopStmt, unloopStmts_of_free _ _ hfree]
-  | .cmd _, _ | .exit .., _ | .typeDecl .., _ => rfl
+  | .cmd _, _ | .exit .., _ => rfl
 
 /-- `unloopStmts` is the identity on an expansion-free statement list (one containing no
     `if` headed by a block whose label the origins record, at any depth). -/
@@ -91,7 +91,7 @@ private theorem unloopStmt_of_image (origins : LoopOrigins) :
       unloopStmts_of_image _ helse]
   | _, _, .block _ _ _ _ himg | _, _, .loop _ _ _ _ _ _ himg => by
     simp [unloopStmt, unloopStmts_of_image _ himg]
-  | _, _, .cmd _ | _, _, .exit .. | _, _, .typeDecl .. => rfl
+  | _, _, .cmd _ | _, _, .exit .. => rfl
 
 /-- `unloopStmts` recovers a source statement list from its loop-elimination image (the
     source with each eliminated loop replaced by its expansion, position by position). -/

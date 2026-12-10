@@ -6,6 +6,7 @@
 module
 
 meta import Strata.Languages.Core
+meta import StrataTest.Languages.Core.Tests.CoreTextTestUtils
 import StrataDDM.Integration.Lean.HashCommands
 
 meta section
@@ -38,13 +39,15 @@ info: #[]
 info: [Strata.Core] Type checking succeeded.
 
 ---
-error: MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
-procedure body are not supported
+info:
+Obligation: trans
+Property: assert
+Result: ✅ pass
 -/
-#guard_msgs (whitespace := lax) in
+#guard_msgs in
 #eval Core.verify typeDeclStmt1
 
-/-- Type scoping - same type name in different procedures -/
+/-- The same type name in different procedures -/
 def typeDeclStmt2 : Program :=
 #strata
 program Core;
@@ -60,11 +63,93 @@ procedure P2 () {
 };
 #end
 
+-- Each statement-level type becomes a program-level one, so the second declaration of `T` is
+-- rejected by the translation.
 /--
-info: #[]
+info: #["0:0: Procedure 'P2': type 'T' is already declared at the program level"]
 -/
 #guard_msgs in
 #eval TransM.run Inhabited.default (translateProgram typeDeclStmt2) |>.snd
+
+/-- Statement-level types in nested blocks and branches -/
+def typeDeclStmtNested : Program :=
+#strata
+program Core;
+type U;
+procedure P (b : bool) {
+  var u : U;
+  if (b) {
+    type T;
+    var x : T;
+  }
+  inner: {
+    type V (a : Type);
+    var v : V int;
+  }
+};
+#end
+
+-- The translation places each statement-level type declaration, in order, as a program-level
+-- one at the start of the program, before the program's own declarations.
+/--
+info: program Core;
+
+type T;
+type V (a : Type);
+type U;
+procedure P (b : bool)
+{
+  var u : U;
+  if (b) {
+    var x : T;
+  }
+  inner: {
+    var v : (V int);
+  }
+};
+-/
+#guard_msgs in
+#eval IO.println (toString (TransM.run Inhabited.default (translateProgram typeDeclStmtNested)).fst)
+
+/-- Statement-level types in a CFG block and in a top-level block command -/
+def typeDeclStmtCFGAndBlock : Program :=
+#strata
+program Core;
+procedure P ()
+cfg entry {
+  entry: {
+    type T;
+    var x : T;
+    return;
+  }
+};
+{
+  type W;
+  var w : W;
+};
+#end
+
+-- The declarations go, in order, at the start of the program.
+/--
+info: program Core;
+
+type T;
+type W;
+procedure P ()
+cfg entry {
+  entry: {
+    var x : T;
+    return;
+  }
+};
+procedure || ()
+{
+  var w : W;
+};
+-/
+#guard_msgs in
+#eval IO.println (toString (TransM.run Inhabited.default
+  (translateProgram typeDeclStmtCFGAndBlock)).fst)
 
 /-- Multiple distinct uninterpreted types in same procedure -/
 def typeDeclStmt3 : Program :=
@@ -92,10 +177,12 @@ info: #[]
 info: [Strata.Core] Type checking succeeded.
 
 ---
-error: MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
-procedure body are not supported
+info:
+Obligation: reflexive
+Property: assert
+Result: ✅ pass
 -/
-#guard_msgs (whitespace := lax) in
+#guard_msgs in
 #eval Core.verify typeDeclStmt3
 
 /-- Parameterized type declaration -/
@@ -122,13 +209,16 @@ info: #[]
 info: [Strata.Core] Type checking succeeded.
 
 ---
-error: MonomorphizeFunctions: procedure 'P' declares the type 'T' in its body; types declared in a
-procedure body are not supported
+info:
+Obligation: neq
+Property: assert
+Result: ✅ pass
 -/
-#guard_msgs (whitespace := lax) in
+#guard_msgs in
 #eval Core.verify typeDeclStmt4
 
--- A top-level type cannot be shadowed by a statement-level one
+-- A statement-level type becomes a program-level one, so it may not reuse the name of another
+-- program-level type.
 def shadowTopLevelType : Program :=
 #strata
 program Core;
@@ -140,11 +230,37 @@ procedure P () {
 #end
 
 /--
-error: ❌ Type checking error.
-Procedure 'P': Type 'T' is already declared at the program level
+info: #["0:0: Procedure 'P': type 'T' is already declared at the program level"]
 -/
 #guard_msgs in
-#eval Core.verify shadowTopLevelType
+#eval TransM.run Inhabited.default (translateProgram shadowTopLevelType) |>.snd
+
+-- The same name in sibling scopes of one procedure is rejected too, at the second declaration.
+/--
+info: #[7:4: Procedure 'P': type 'T' is already declared at the program level]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let text := "program Core;\nprocedure P (b : bool) {\n  if (b) {\n    type T;\n    \
+    var x : T;\n  } else {\n    type T;\n    var y : T;\n  }\n};\n"
+  let p ← Strata.Core.TestUtils.parseCoreText "siblings" text.toUTF8
+  let (_, errors) := TransM.run (Lean.Parser.mkInputContext text "siblings.core.st")
+    (translateProgram p)
+  IO.println errors
+
+-- A program-level type declared after the procedure counts too: a type, or a datatype.
+/--
+info: #[3:2: Procedure 'P': type 'T' is already declared at the program level]
+#[3:2: Procedure 'P': type 'D' is already declared at the program level]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (n, later) in [("T", "type T;"), ("D", "datatype D { mkD () };")] do
+    let text := s!"program Core;\nprocedure P () \{\n  type {n};\n  var x : {n};\n};\n{later}\n"
+    let p ← Strata.Core.TestUtils.parseCoreText "later" text.toUTF8
+    let (_, errors) := TransM.run (Lean.Parser.mkInputContext text "later.core.st")
+      (translateProgram p)
+    IO.println errors
 
 -- A statement-level type is not visible in another procedure
 /--
@@ -186,6 +302,40 @@ First mismatch: int with bool.
 -/
 #guard_msgs in
 #eval Core.verify typeDeclStmtError1 (options := .quiet)
+
+
+/-- A caller declared before the procedure whose body declares a type: inlining copies uses of
+    the type into the caller, so the hoisted declaration must precede the caller too. -/
+def typeDeclStmtInlineEarlierCaller : Program :=
+#strata
+program Core;
+
+procedure Q () { call P(); };
+procedure P () {
+  type T;
+  var x : T;
+  var y : T;
+  assume [xy]: (x == y);
+  assert [yx]: (y == x);
+};
+#end
+
+/--
+info: "retypecheck OK; $__inline1_yx: ✅ pass"
+-/
+#guard_msgs in
+#eval show IO String from do
+  let (coreProg, _) := Core.getProgram typeDeclStmtInlineEarlierCaller
+  let inlined ← match ← (Core.runTransforms coreProg [Core.passInlineAll]).toBaseIO with
+    | .ok (p, _) => pure p
+    | .error e => throw (IO.userError s!"Inlining failed: {e}")
+  let tc := match Core.Program.typeCheck Core.initTyContext Lambda.TEnv.default inlined with
+    | .ok _ => "retypecheck OK"
+    | .error e => s!"retypecheck ERROR: {e}"
+  let rs ← EIO.toIO (fun e => IO.Error.userError e) (Core.verifyProgram inlined
+    { Core.VerifyOptions.default with verbose := .quiet, proceduresToVerify := some ["Q"] })
+  let vs := rs.toList.map fun (r : Core.VCResult) => s!"{r.obligation.label}: {r.formatOutcome}"
+  return String.intercalate "; " (tc :: vs)
 
 end Strata
 end

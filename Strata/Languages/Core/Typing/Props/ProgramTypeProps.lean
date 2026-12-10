@@ -234,9 +234,9 @@ theorem ProcBodyWellTyped.of_find? {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {body : Procedure.Body} (hfind : ∀ y, ts'.find? y = ts.find? y)
     (h : ProcBodyWellTyped P C ts body) : ProcBodyWellTyped P C ts' body := by
   cases h with
-  | structured ss C' tsOut o hss =>
+  | structured ss tsOut o hss =>
     obtain ⟨tsOut', hss', -⟩ := StatementsWellTyped.of_findEq hss hfind
-    exact .structured ss C' tsOut' o hss'
+    exact .structured ss tsOut' o hss'
   | cfg c R Γ o hg => exact .cfg c R Γ o (hg.of_find? hfind)
   | abstract => exact .abstract
 
@@ -339,10 +339,10 @@ private theorem ProcBodyWellTyped.program_congr_calls {P1 P2 : Program}
     (hagree : ProcedureCallsRel ProcSigInstOf P1 P2 (Procedure.Body.calledProcedureNames body))
     (h : ProcBodyWellTyped P1 C ts body) : ProcBodyWellTyped P2 C ts body := by
   cases h with
-  | structured ss C' ts' o hss =>
+  | structured ss ts' o hss =>
     have hagree' : ProcedureCallsRel ProcSigInstOf P1 P2 (Statements.calledProcedureNames ss) := by
       simpa using hagree
-    exact .structured ss C' ts' o
+    exact .structured ss ts' o
       (StatementsWellTyped.program_congr_calls hnames hagree' hss)
   | cfg c R Γ o hg =>
     refine .cfg c R Γ o (hg.map (fun t b hb x hx _ _ hc => ?_) (fun _ _ he => he)

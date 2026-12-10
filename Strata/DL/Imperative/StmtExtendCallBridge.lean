@@ -79,7 +79,6 @@ mutual
   | .loop guard measure invariant body md =>
       .loop guard measure invariant (embedStmts body) md
   | .exit label md => .exit label md
-  | .typeDecl tc md => .typeDecl tc md
 
 /-- Embed a list of base statements into extended statements. -/
 @[expose] def embedStmts (ss : List (Stmt P (Cmd P))) : List (Stmt P (CmdExt P)) :=
@@ -134,7 +133,6 @@ mutual
   | .loop guard measure invariant body md =>
       (projectStmts body).map (fun body' => .loop guard measure invariant body' md)
   | .exit label md => some (.exit label md)
-  | .typeDecl tc md => some (.typeDecl tc md)
 
 /-- Project a list of extended statements, returning `none` if any `call` is
     reachable. -/

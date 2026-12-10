@@ -127,7 +127,7 @@ private theorem stmtReads_all [LawfulHasVal P] [HasOps P] [LawfulHasFvar P] [Law
     · exact iteRealReads md (listReads_all Lc tss .top d false) (listReads_all Lc ess .top d false)
     · exact iteLaidReads md (fun κ' => listReads_all Lc tss κ' d true)
         (fun κ' => listReads_all Lc ess κ' d true)
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f =>
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f =>
     stmtReads_other Lc κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 
@@ -670,7 +670,7 @@ private theorem stmtOK_all :
       (listOK_all ess .top d false)
     unfold wpStmt
     repeat' post_step
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f => by
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f => by
     unfold wpStmt
     repeat' post_step
     all_goals exact rok_nil rfl rfl

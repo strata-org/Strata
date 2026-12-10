@@ -163,16 +163,6 @@ private theorem smap_exit_inv {g : Expression.Expr → Expression.Expr} {t : Sta
   | loop gd => cases gd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | _ => simp [Statement.mapExprs, Stmt.mapExpr] at h
 
-/-- A statement mapped to a type declaration is that declaration. -/
-private theorem smap_typeDecl_inv {g : Expression.Expr → Expression.Expr} {t : Statement}
-    {tc : TypeConstructor} {md : MetaData Expression}
-    (h : Statement.mapExprs g t = .typeDecl tc md) : t = .typeDecl tc md := by
-  cases t with
-  | typeDecl tc' md' => simpa [Statement.mapExprs, Stmt.mapExpr] using h
-  | ite cnd => cases cnd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | loop gd => cases gd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | _ => simp [Statement.mapExprs, Stmt.mapExpr] at h
-
 /-- A statement that is not an `init`, a `set` or a loop. -/
 private def Quiet (s : Statement) : Bool :=
   Statement.isNotInit s && Statement.isNotReassignment s && Stmt.isNotLoop s
@@ -436,13 +426,6 @@ private theorem sim_one (hc : ∀ a b, f a = g b → Expression.eval F σa a = E
     refine ⟨fun evs o h => ?_, fun evs h => by cases h⟩
     cases h
     exact ⟨[], _, .exit, .nil, .inr ⟨l, rfl, rfl⟩⟩
-  | .typeDecl tc md, t, _, hm => by
-    have ht : t = .typeDecl tc md :=
-      smap_typeDecl_inv (by rw [← hm]; simp [Statement.mapExprs, Stmt.mapExpr])
-    subst ht
-    refine ⟨fun evs o h => ?_, fun evs h => by cases h⟩
-    cases h
-    exact ⟨[], _, .typeDecl, .nil, .inl ⟨rfl, rfl⟩⟩
   | .loop .., _, hq, _ => by simp [Stmt.allSubstmts, Quiet, Stmt.isNotLoop] at hq
 end
 
@@ -542,8 +525,6 @@ private theorem stmt_allSubstmts_and (p q : Statement → Bool) :
     simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
   | .exit l md, hp, hq => by
     simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .typeDecl tc md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
   | .block l ss md, hp, hq => by
     simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
     exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q ss hp.2 hq.2⟩
@@ -597,7 +578,6 @@ private theorem stmt_quiet_mapExprs (f : Expression.Expr → Expression.Expr) :
     simp only [Statement.mapExprs, Stmt.mapExpr] at hqc ⊢
     simp only [Stmt.allSubstmts, hqc]
   | .exit l md => by simp only [Statement.mapExprs, Stmt.mapExpr]
-  | .typeDecl tc md => by simp only [Statement.mapExprs, Stmt.mapExpr]
   | .block l ss md => by
     rw [smap_block]
     simp only [Stmt.allSubstmts]

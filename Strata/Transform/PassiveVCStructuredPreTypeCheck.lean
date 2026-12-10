@@ -160,8 +160,8 @@ private theorem wt_snapshots {Γ : VarTyping Expression} {G : List (CoreIdent ×
       exact hq
 
 /-- A well-typed statement declares in its scope only names in scope at its end. -/
-private theorem scopeDefs_found {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s C' ts')
+private theorem scopeDefs_found {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s ts')
     {x : Expression.Ident} (hx : x ∈ Stmt.scopeDefs s) : (ts'.find? x).isSome := by
   cases h with
   | cmd =>
@@ -180,8 +180,8 @@ mutual
 
 /-- **A well-typed statement redeclares no name in scope**: with the names `D` in its entry
     scopes, it meets `Stmt.NoShadow D`. -/
-private theorem stmt_noShadow {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s C' ts')
+private theorem stmt_noShadow {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s ts')
     {D : List Expression.Ident} (hD : ∀ x ∈ D, (ts.find? x).isSome) : Stmt.NoShadow D s :=
   match h with
   | .cmd _ _ _ _ _ hc => by
@@ -193,21 +193,20 @@ private theorem stmt_noShadow {P : Program} {C C' : LContext CoreLParams} {ts ts
         List.mem_singleton, List.not_mem_nil] at hx
       all_goals subst hx; exact absurd (hD _ hxD) (by simp_all)
     | call => simp [Command.definedVars, CmdExt.definedVars] at hx
-  | .block _ _ _ _ _ _ _ _ _ _ hb _ => stmts_noShadow hb hD
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ ht he _ => ⟨stmts_noShadow ht hD, stmts_noShadow he hD⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he _ => ⟨stmts_noShadow ht hD, stmts_noShadow he hD⟩
-  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => stmts_noShadow hb hD
+  | .block _ _ _ _ _ _ _ _ _ hb _ => stmts_noShadow hb hD
+  | .ite_det _ _ _ _ _ _ _ _ _ _ _ ht he _ => ⟨stmts_noShadow ht hD, stmts_noShadow he hD⟩
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he _ => ⟨stmts_noShadow ht hD, stmts_noShadow he hD⟩
+  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => stmts_noShadow hb hD
   | .exit _ _ _ _ _ _ _ _ => trivial
-  | .typeDecl _ _ _ _ _ _ _ _ _ _ => trivial
 
 /-- **A well-typed statement list redeclares no name in scope**: with the names `D` in its
     entry scopes, it meets `Block.NoShadow D`. -/
-private theorem stmts_noShadow {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {ss : Statements} (h : StatementsWellTyped P C ts L ss C' ts')
+private theorem stmts_noShadow {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {ss : Statements} (h : StatementsWellTyped P C ts L ss ts')
     {D : List Expression.Ident} (hD : ∀ x ∈ D, (ts.find? x).isSome) : Block.NoShadow D ss :=
   match h with
   | .nil _ _ _ _ _ => trivial
-  | .cons _ _ _ _ _ _ _ _ _ hs hss => ⟨stmt_noShadow hs hD, stmts_noShadow hss fun x hx =>
+  | .cons _ _ _ _ _ _ _ hs hss => ⟨stmt_noShadow hs hD, stmts_noShadow hss fun x hx =>
       (List.mem_append.1 hx).elim (scopeDefs_found hs) fun hx => by
         obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1 (hD x hx)
         simp [StatementWellTyped.scopeExtends hs x T hT]⟩
@@ -224,7 +223,7 @@ private theorem noShadow_verifyStmts {P : Program} {C : LContext CoreLParams} {t
   have hbody := hproc.bodyTyped
   rw [hb] at hbody
   cases hbody with
-  | structured _ C' ts' _ hss =>
+  | structured _ ts' _ hss =>
   have hsplit : verifyStmts p body = (ProcBodyVerify.paramInits p.header ++
       ProcBodyVerify.oldInits p.header ++ (Check.assumes p.spec.preconditions).map Stmt.cmd) ++
       (body ++ (Check.asserts p.spec.postconditions).map Stmt.cmd) := by

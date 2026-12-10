@@ -209,9 +209,6 @@ private theorem sweep_runS (hE : EvCongr M) :
   | _, _, _, _, .exit (l := l) (md := md), _, D, L, added, σ', hC, hA => by
     rw [dropDeadDefsStmt_exit] at hA ⊢
     exact ⟨[], _, .exit, .nil, rfl, hA, hC⟩
-  | _, _, _, _, .typeDecl (tc := tc) (md := md), _, D, L, added, σ', hC, hA => by
-    rw [dropDeadDefsStmt_typeDecl] at hA ⊢
-    exact ⟨[], _, .typeDecl, .nil, hA, hC⟩
   | _, _, _, _, .loop_exit _, hnl, _, _, _, _, _, _
   | _, _, _, _, .loop_iter _ _ _, hnl, _, _, _, _, _, _
   | _, _, _, _, .loop_break _ _, hnl, _, _, _, _, _, _ => by simp [Stmt.noLoops_loop] at hnl

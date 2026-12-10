@@ -382,20 +382,7 @@ theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
     (Lambda.TEnv.default (IDMeta := Unit)).context.types keepOut := by
   obtain ⟨c, σ', hrun⟩ := keep_run
   have hnc : Core.Program.allStatements Core.Statements.noCalls keepPgmAST = true := keep_noCalls
-  have hlt : keepPgmAST.decls.all (fun d => match d with
-      | .proc q _ => (match q.body with
-        | .structured ss _ => (Block.localTypeDecls ss).all
-          (fun tc => !Core.GenOpaqueTypeParams.IsOpq tc.name)
-        | _ => true)
-      | _ => true) = true := by native_decide
   have htn : Core.TypeSpec.programNamesOfKind keepPgmAST .type = [] := by native_decide
-  have hlt' : ∀ proc md ss o, Core.Decl.proc proc md ∈ keepPgmAST.decls →
-      proc.body = .structured ss o →
-      ∀ tc ∈ Block.localTypeDecls ss, Core.GenOpaqueTypeParams.IsOpq tc.name = false := by
-    intro proc md ss o hd hb tc htc
-    have hall := List.all_eq_true.mp hlt _ hd
-    simp only [hb, List.all_eq_true] at hall
-    simpa using hall tc htc
   have htn' : ∀ n ∈ Core.TypeSpec.programNamesOfKind keepPgmAST .type,
       Core.GenOpaqueTypeParams.IsOpq n.name = false := by
     intro n hn
@@ -404,9 +391,9 @@ theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
   have hwt := (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1
   obtain ⟨h, -⟩ := Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped
     _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) Core.Factory_exprsClosed rfl
-    (Lambda.KnownTypesExtends.refl _) ⟨hnc, htn', hlt', initTyContext_noOpq⟩ hwt ⟨c, hrun⟩
+    (Lambda.KnownTypesExtends.refl _) ⟨hnc, htn', initTyContext_noOpq⟩ hwt ⟨c, hrun⟩
   obtain ⟨-, -, hfac⟩ := Core.GenOpaqueTypeParams.pipelinePhase_wellTyped Core.CoreGenState.wf_emp
-    defaultScopes_find? hnc htn' hlt' initTyContext_noOpq hwt hrun
+    defaultScopes_find? hnc htn' initTyContext_noOpq hwt hrun
   rw [hfac] at h
   exact h
 

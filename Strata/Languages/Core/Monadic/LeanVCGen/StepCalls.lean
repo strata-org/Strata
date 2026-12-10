@@ -71,7 +71,7 @@ private theorem MConfig.step_active_call (π : String → Option Core.Procedure)
     rfl
   | .stmt (.block ..) _, _, _, _, _, _, h, _ | .stmt (.ite ..) _, _, _, _, _, _, h, _
   | .stmt (.loop ..) _, _, _, _, _, _, h, _ | .stmt (.exit ..) _, _, _, _, _, _, h, _
-  | .stmt (.typeDecl ..) _, _, _, _, _, _, h, _ | .stmts .. , _, _, _, _, _, h, _
+  | .stmts .. , _, _, _, _, _, h, _
   | .terminal _, _, _, _, _, _, h, _ | .exiting .., _, _, _, _, _, h, _ => by cases h
 
 /-- A step of either kind at a configuration whose active command is a call whose instantiated

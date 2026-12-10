@@ -1537,13 +1537,6 @@ theorem mem_orderedPairs {α : Type _} :
     · obtain ⟨ha, hb⟩ := mem_orderedPairs h
       exact ⟨List.mem_cons_of_mem _ ha, List.mem_cons_of_mem _ hb⟩
 
-/-- A failed `any` test for name `n` means every element's name differs from `n`. -/
-theorem names_ne_of_not_any {α β : Type} [BEq β] [LawfulBEq β] {name : α → β}
-    {xs : List α} {n : β} (h : ¬ ((xs.any fun x => name x == n) = true)) :
-    ∀ x ∈ xs, name x ≠ n := by
-  intro x hx heq
-  exact absurd (List.any_eq_true.mpr ⟨x, hx, by simp [heq]⟩) h
-
 /-- An indexed element among the first `i` of a list has an index below `i` and is the list's
     element at that index. -/
 theorem mem_take_zipIdx {α : Type} {l : List α} {i : Nat} {x : α × Nat}

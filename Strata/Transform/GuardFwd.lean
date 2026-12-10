@@ -302,7 +302,7 @@ mutual
   | .loop g m inv body _ =>
     let cnt := (m.map (countE (countG cnt g))).getD (countG cnt g)
     countB (inv.foldl (fun c p => countE c p.2) cnt) body
-  | .exit _ _ | .typeDecl _ _ => cnt
+  | .exit _ _ => cnt
 end
 
 /-- Add the variables at a spine position of `e` inside an arm (`under`: `e` is inside an arm). -/
