@@ -15,10 +15,14 @@ set holds what earlier passes generated too. Which set depends on what the pass 
 
 - `Program.declaredNames`: a declaration (an opaque type, a closed lemma's type). The names of
   the declarations, the types procedure bodies declare, and the datatypes' type parameters.
-- `Program.takenNames`: a lemma (termination checking, precondition elimination). The names of
-  `Program.declaredNames` and the labels of every procedure's checks, which name proof obligations
-  too. Precondition elimination also inserts checks into procedure bodies; it renames them after
-  the pass, apart from the declaration names and the other labels of their own procedure.
+- `Program.takenNames`: a lemma (termination checking). The names of `Program.declaredNames`
+  and the labels of every procedure's checks, which name proof obligations too.
+- `Program.takenNamesAndFuncs`: a function or a lemma (precondition elimination), or a variable
+  named apart from functions (`Program.renameShadowingBinders`). The names of
+  `Program.takenNames` and the functions the program's declarations introduce, those its
+  datatypes generate included. Precondition elimination also inserts checks into procedure
+  bodies; it renames them after the pass, apart from the declaration names and the other labels
+  of their own procedure.
 - `Program.internalNames`: every name in the `$__` namespace reserved for generated names, whose
   prefixes a program records (`Program.usedIdentPrefixes`), so that a pass can tell from the
   record alone that no name starts with its own prefix.
@@ -135,6 +139,12 @@ def Program.varNames (p : Program) : Std.HashSet String :=
     labels of every procedure's checks in `p`. -/
 def Program.takenNames (p : Program) : List String :=
   p.declaredNames ++ p.decls.flatMap Decl.checkLabels
+
+/-- The names a generated function avoids: `Program.takenNames` and the functions the
+    program's declarations introduce (`Program.funcNames`), the constructors, testers,
+    destructors and eliminators of its datatypes included. -/
+def Program.takenNamesAndFuncs (p : Program) : List String :=
+  p.takenNames ++ p.funcNames
 
 /-! ## Names in the namespace reserved for generated names
 

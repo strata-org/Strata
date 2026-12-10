@@ -2494,4 +2494,118 @@ Result: ❌ fail-/
 #guard_msgs in
 #eval Core.verify selfPreDecreasesPgm (options := Core.VerifyOptions.quiet)
 
+/-- The datatype `D`, declared after `g`, has a constructor named `g$unguarded`, the name
+    `precondElim` would give `g`'s bodiless copy. The copy is named apart from every name of
+    the program, datatype-generated ones included (here `g$unguarded_1`), so the program
+    verifies. -/
+def unguardedClashPgm : Program :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+rec function g(@[cases] l : L, n : int) : int
+  requires [g_pre]: int.ge(n, 0);
+{ if L..isNil(l) then n else g(L..tl(l), n) };
+
+datatype D { g$unguarded() };
+
+procedure p() spec { ensures [p_goal]: g(Cons(1, Nil()), 3) == 3; } {};
+#end
+
+/-- info:
+Obligation: g_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_L..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_g_1
+Property: assert
+Result: ✅ pass
+
+Obligation: p_post_p_goal_calls_g_0
+Property: assert
+Result: ✅ pass
+
+Obligation: p_goal
+Property: assert
+Result: ✅ pass-/
+#guard_msgs in
+#eval Core.verify unguardedClashPgm (options := Core.VerifyOptions.quiet)
+
+/-- info:
+Obligation: g_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_L..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_g_1
+Property: assert
+Result: ✅ pass
+
+Obligation: p_post_p_goal_calls_g_0
+Property: assert
+Result: ✅ pass
+
+Obligation: p_goal
+Property: assert
+Result: ✅ pass-/
+#guard_msgs in
+#eval Core.verify unguardedClashPgm
+  (options := { Core.VerifyOptions.quiet with recursiveFnsAsDefineFunRec := true })
+
+/-- info:
+Obligation: g_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_L..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_g_1
+Property: assert
+Result: ✅ pass
+
+Obligation: p_post_p_goal_calls_g_0
+Property: assert
+Result: ✅ pass
+
+Obligation: p_goal
+Property: assert
+Result: ✅ pass-/
+#guard_msgs in
+#eval Core.verify unguardedClashPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
+
+/-- info:
+Obligation: g_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_L..tl_0
+Property: assert
+Result: ✅ pass
+
+Obligation: g_body_calls_g_1
+Property: assert
+Result: ✅ pass
+
+Obligation: p_post_p_goal_calls_g_0
+Property: assert
+Result: ✅ pass
+
+Obligation: p_goal
+Property: assert
+Result: ✅ pass-/
+#guard_msgs in
+#eval Core.verify unguardedClashPgm
+  (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
+
 end Strata.RecursivePreconditionTest

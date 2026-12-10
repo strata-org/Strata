@@ -3467,5 +3467,49 @@ Quot.sound]
 #guard_msgs (whitespace := lax) in
 #print axioms Core.PrecondElim.lazyGuard_denote
 
+/-! ### A datatype constructor named like the bodiless copy
+
+`D`, declared after `g`, has a constructor named `g$unguarded`, the name `g`'s bodiless copy
+would get. The copy is named apart from the functions the program's datatypes generate, so it
+is `g$unguarded_1`. -/
+
+def unguardedClashPgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+rec function g (@[cases] l : L, n : int) : int
+  requires [g_pre]: int.ge(n, 0);
+{
+  if L..isNil(l) then n else g(L..tl(l), n)
+};
+
+datatype D { g$unguarded() };
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [g_body_calls_L..tl_0] (l : L, n : int): int.ge(n, 0) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_body_calls_g_1] (l : L, n : int): int.ge(n, 0) ==> !(L..isNil(l)) ==> int.ge(n, 0);
+function g$unguarded_1 (l : L, n : int) : int;
+rec function g (@[cases] l : L, n : int) : int
+{
+  if int.ge(n, 0) then if L..isNil(l) then n else g(L..tl(l), n) else g$unguarded_1(l, n)
+};
+datatype D {
+  g$unguarded()
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram unguardedClashPgm))
+
 end PrecondElimTests
 end

@@ -812,11 +812,13 @@ def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
   -- afresh and duplicates must surface as errors).
   let savedF ← getFactory
   try
-    -- The lemmas are named during the pass, apart from every name of the
-    -- program; the checks inserted in procedure bodies, marked by a key that no
-    -- check of the input carries, are renamed after it.
+    -- The lemmas and the bodiless copies of guarded recursive functions are named
+    -- during the pass, apart from every name of the program, the functions generated
+    -- for its datatypes included (`Program.takenNamesAndFuncs`); the checks inserted in
+    -- procedure bodies, marked by a key that no check of the input carries, are
+    -- renamed after it.
     let mark := insertedCheckKey p
-    let taken := Std.HashSet.ofList p.takenNames
+    let taken := Std.HashSet.ofList p.takenNamesAndFuncs
     let listed := Std.HashSet.ofList (p.decls.flatMap Decl.lemmaNames)
     let generatedWF := Std.HashSet.ofList <| p.decls.flatMap fun
       | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)

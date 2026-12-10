@@ -75,14 +75,14 @@ private def Inv (taken : Std.HashSet String) (ds : List Decl) : Prop :=
 theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
     (tyTaken : Std.HashSet String) (hu : p.ProcNamesUnique) :
     Post (PrecondElim.precondElim p mode tyTaken) (fun r => r.2.ProcNamesUnique) := by
-  have hI : Inv (Std.HashSet.ofList p.takenNames) p.decls := by
+  have hI : Inv (Std.HashSet.ofList p.takenNamesAndFuncs) p.decls := by
     refine ⟨(Program.procNamesUnique_iff p).1 hu, fun x hx => ?_⟩
     obtain ⟨d, hd, hx⟩ := List.mem_filterMap.1 hx
     cases d <;> simp only [Decl.procName?, reduceCtorEq, Option.some.injEq] at hx
     subst hx
     exact Std.HashSet.mem_ofList.2 (List.contains_iff_mem.2 (List.mem_append_left _
-      (List.mem_append_left _ (List.mem_map_of_mem
-        (List.mem_flatMap.2 ⟨_, hd, List.mem_singleton_self _⟩)))))
+      (List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem
+        (List.mem_flatMap.2 ⟨_, hd, List.mem_singleton_self _⟩))))))
   have htry : ∀ {α : Type} (x : CoreTransformM α) (H : Err → CoreTransformM α) (Q : α → Prop),
       Post x Q → (∀ e, Post (H e) Q) → Post (tryCatch x H) Q := by
     intro α x H Q hx hH σ a σ' hr
