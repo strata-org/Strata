@@ -1,0 +1,821 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+public import Strata.Languages.Cortex.CopyAssignedInputs
+public import Strata.Languages.Cortex.TypedRunProps
+import all Strata.Languages.Cortex.CopyAssignedInputs
+import all Strata.Languages.Cortex.Semantics
+import all Strata.Languages.Cortex.Module
+import Strata.Languages.Cortex.HeapExplicitSim
+import Strata.DL.Lambda.LExprWFProps
+import Strata.Util.ExceptProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
+import all Strata.DL.Lambda.LExprWF
+import all Init.Data.String.TakeDrop
+import Init.Data.String.Lemmas.Pattern.TakeDrop.String
+
+/-! # Properties of `CopyAssignedInputs`
+
+Facts about the renaming of the pass and about the bodies it builds, used by the proof that it
+over-approximates its input (`CopyAssignedInputsCorrect.lean`).
+
+## Key theorems
+
+- `eval_renameExpr`: a renamed expression has, in a store that holds the copies, the value of
+  the original expression.
+- `blockCmds_ordered`, `chk_renameCmd`: in a context without constrained types, a block runs its
+  commands, a cast as an assignment, and the renaming commutes with that.
+- `withCopies_lookup`, `withCopies_entryA`, `withCopies_entryB`: the blocks of a body with the
+  copies.
+- `run_ordered_rel₂`: the procedures of the output are the input's, each lowered.
+-/
+
+namespace Cortex.CopyAssignedInputs
+
+open Imperative Lambda Cortex.Sem
+
+public section
+
+/-! ## Names -/
+
+/-- The copy of a name has the prefix of the copies. -/
+theorem copyName_isCopy (x : Core.Expression.Ident) : copyPrefix.isPrefixOf (copyName x).name := by
+  unfold String.isPrefixOf
+  rw [String.startsWith_string_iff]
+  simp [copyName, String.toList_append]
+
+/-- `copyName` is injective. -/
+theorem copyName_inj {x y : Core.Expression.Ident} (h : copyName x = copyName y) : x = y := by
+  cases x; cases y
+  simp only [copyName, Identifier.mk.injEq, String.append_right_inj, and_true] at h
+  simp [h]
+
+/-- A name without the prefix of the copies is no copy. -/
+theorem ne_copyName {x y : Core.Expression.Ident} (h : copyPrefix.isPrefixOf y.name = false) :
+    y ≠ copyName x := fun he => by rw [he, copyName_isCopy] at h; cases h
+
+/-! ## The renaming with no names -/
+
+/-- Renaming no name leaves an expression unchanged. -/
+theorem renameExpr_nil (e : Expr) : renameExpr [] e = e := by
+  unfold renameExpr
+  induction e <;> simp_all [LExpr.substFvarsBy]
+
+/-- Renaming no name leaves a variable unchanged. -/
+theorem renameVar_nil (x : Core.Expression.Ident) : renameVar [] x = x := by
+  simp [renameVar]
+
+/-- Renaming no name leaves a command unchanged. -/
+theorem renameCmd_nil (c : IRCmd) : renameCmd [] c = c := by
+  have hm : ∀ e : ExprOrNondet Core.Expression, mapExprOrNondet (renameExpr []) e = e := by
+    intro e; cases e <;> simp [mapExprOrNondet, renameExpr_nil]
+  have hl : ∀ l : List Core.Expression.Ident, l.map (renameVar []) = l := by
+    intro l; rw [show renameVar [] = id from funext renameVar_nil, List.map_id]
+  have he : ∀ l : List Expr, l.map (renameExpr []) = l := by
+    intro l; rw [show renameExpr [] = id from funext renameExpr_nil, List.map_id]
+  cases c with
+  | cmd c => cases c <;> simp [renameCmd, renameBaseCmd, renameVar_nil, renameExpr_nil, hm]
+  | new x t is md => simp [renameCmd, renameVar_nil, renameExpr_nil]
+  | «opaque» x t g ks md => simp [renameCmd, renameVar_nil, renameExpr_nil]
+  | _ => simp only [renameCmd, renameVar_nil, renameExpr_nil, hl, he]
+
+/-- Renaming no name leaves a transfer unchanged. -/
+theorem renameTransfer_nil (tr : DetTransferCmd Label Core.Expression) :
+    renameTransfer [] tr = tr := by
+  cases tr <;> simp [renameTransfer, renameExpr_nil]
+
+/-! ## Evaluation of a renamed expression -/
+
+/-- The renaming of `xs` as a substitution. -/
+@[expose] def renameLook (xs : List String) (x : Core.Expression.Ident) : Option Expr :=
+  if xs.contains x.name then some (.fvar Core.coreLoc (copyName x) none) else none
+
+/-- The erasure of a renamed expression is the renamed erasure. -/
+theorem eraseExpr_renameExpr (Γ : UnorderedProgram) (xs : List String) (e : Expr) :
+    eraseExpr Γ (renameExpr xs e) = (eraseExpr Γ e).substFvarsBy (renameLook xs) := by
+  unfold eraseExpr renameExpr renameLook
+  induction e with
+  | fvar m x ty =>
+    by_cases hc : x.name ∈ xs <;>
+      simp [hc, LExpr.substFvarsBy, LExpr.replaceUserProvidedType, LExpr.replaceMetadata1]
+  | _ => simp_all [LExpr.substFvarsBy, LExpr.replaceUserProvidedType]
+
+/-- The free variables of an erased expression are those of the expression. -/
+theorem getFvars_eraseExpr (Γ : UnorderedProgram) (e : Expr) :
+    HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ e) =
+      HasFvars.getFvars (P := Core.Expression) e := by
+  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents, eraseExpr,
+    LExpr.freeVars_replaceUserProvidedType, List.map_map]
+  rfl
+
+/-- A store `σ'` holds the copies of the names `xs` of the store `σ`: every name without the
+prefix of the copies that is not in `xs` has its value in `σ`, and the copy of a name in `xs`
+has that name's value in `σ`. -/
+@[expose] def Holds (xs : List String) (σ σ' : Store) : Prop :=
+  (∀ y, copyPrefix.isPrefixOf y.name = false → y.name ∉ xs → σ' y = σ y) ∧
+    ∀ x : Core.Expression.Ident, x.name ∈ xs → σ' (copyName x) = σ x
+
+/-- **A renamed expression evaluates as the original.** In a store that holds the copies of the
+names `xs` (`Holds`), an expression whose free variables have no prefix of the copies, renamed,
+has the value the original has. -/
+theorem eval_renameExpr {Γ : UnorderedProgram} {f : Fac} {xs : List String} {σ σ' : Store}
+    (hσ : Holds xs σ σ') {e : Expr}
+    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, copyPrefix.isPrefixOf x.name = false) :
+    Core.Expression.eval f σ' (eraseExpr Γ (renameExpr xs e)) =
+      Core.Expression.eval f σ (eraseExpr Γ e) := by
+  rw [eraseExpr_renameExpr]
+  have hfv : ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars →
+      copyPrefix.isPrefixOf x.name = false := fun x ty hx => he x (by
+    rw [← getFvars_eraseExpr Γ]
+    simp only [HasFvars.getFvars, getVars_eq_freeVars_idents]
+    exact List.mem_map.2 ⟨_, hx, rfl⟩)
+  by_cases hd : ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars → xs.contains x.name →
+      ∃ v, σ x = some v ∧ v.tc = f.model.tcInterp
+  · refine LExpr.denoteEval_substFvarsBy_of_denoteEval _ _ (fun x ty r hx hl => ?_)
+      (fun x ty hx hl => ?_)
+    · simp only [renameLook] at hl
+      split at hl
+      · rename_i hc
+        cases hl
+        obtain ⟨v, hv, htc⟩ := hd x ty hx hc
+        refine ⟨by simp [hv], ?_⟩
+        rw [hv]
+        exact LExpr.denoteEval_fvar ((hσ.2 x (by simpa using hc)).trans hv) htc
+      · cases hl
+    · simp only [renameLook] at hl
+      split at hl
+      · cases hl
+      · rename_i hc
+        exact hσ.1 x (hfv x ty hx) (by simpa using hc)
+  · simp only [Classical.not_forall, not_exists, not_and] at hd
+    obtain ⟨x, ty, hx, hc, hn⟩ := hd
+    have hnone : ∀ (σ₁ : Store) (e₁ : Expr), (σ₁ x = σ x) →
+        x ∈ LExpr.LExpr.getVars e₁ → Core.Expression.eval f σ₁ e₁ = none := by
+      intro σ₁ e₁ hx₁ hm
+      refine Option.eq_none_iff_forall_ne_some.2 fun w hw => ?_
+      obtain ⟨u, hu, htc⟩ := LExpr.denoteEval_defines hw x hm
+      exact hn u (hx₁ ▸ hu) htc
+    have hnone' : ∀ (e₁ : Expr), copyName x ∈ LExpr.LExpr.getVars e₁ →
+        Core.Expression.eval f σ' e₁ = none := by
+      intro e₁ hm
+      refine Option.eq_none_iff_forall_ne_some.2 fun w hw => ?_
+      obtain ⟨u, hu, htc⟩ := LExpr.denoteEval_defines hw (copyName x) hm
+      exact hn u ((hσ.2 x (by simpa using hc)).symm.trans hu) htc
+    rw [hnone σ _ rfl (by rw [getVars_eq_freeVars_idents]; exact List.mem_map.2 ⟨_, hx, rfl⟩)]
+    refine hnone' _ ?_
+    rw [getVars_eq_freeVars_idents]
+    refine List.mem_map.2 ⟨(copyName x, none), ?_, rfl⟩
+    refine (LExpr.mem_freeVars_substFvarsBy_of hx).2 (.fvar Core.coreLoc (copyName x) none) ?_ _ ?_
+    · simpa [renameLook] using hc
+    · simp [LExpr.freeVars]
+
+/-! ## Commands as a context without constrained types runs them -/
+
+/-- A command as the relation runs it in a context without constrained types: a cast as the
+assignment of its value, every other command as itself. -/
+@[expose] def chk : IRCmd → IRCmd
+  | .cast x _ e _ md => .cmd (.set x (.det e) md)
+  | c => c
+
+/-- No type of a context without constrained types is constrained. -/
+theorem constrainedName?_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (t : LTy) :
+    constrainedName? Γ t = none := by
+  simp [constrainedName?, h]
+
+/-- In a context without constrained types, a command checks nothing: it runs as `chk` makes
+it. -/
+theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IRCmd) :
+    checkedCmd Γ [] c = [chk c] := by
+  have hz : ∀ q, ∀ pr ∈ (procConstrained Γ q).2, pr = none := by
+    intro q pr h1
+    unfold procConstrained at h1
+    split at h1
+    · obtain ⟨_, -, rfl⟩ := List.mem_map.1 h1
+      exact constrainedName?_nil h _
+    · cases h1
+  have hpc : ∀ (lhs : List Core.Expression.Ident) q md, callPostChecks Γ [] lhs q md = [] := by
+    intro lhs q md
+    have key : ∀ (g : Option String × Core.Expression.Ident → List (Cmd Core.Expression)),
+        (∀ x, g (none, x) = []) → ((procConstrained Γ q).2.zip lhs).flatMap g = [] :=
+      fun g hg => List.flatMap_eq_nil_iff.2 fun ⟨t?, x⟩ hm =>
+        (hz q t? (List.of_mem_zip hm).1) ▸ hg x
+    unfold callPostChecks
+    dsimp only
+    rw [key _ fun x => by simp]
+    split <;> rfl
+  have hpre : ∀ q (args : List Expr) md, callPreChecks Γ q args md = [] := by
+    intro q args md
+    refine List.flatMap_eq_nil_iff.2 fun ⟨t?, a⟩ hm => ?_
+    have ht : t? = none := by
+      have h1 := (List.of_mem_zip hm).1
+      unfold procConstrained at h1
+      split at h1
+      · obtain ⟨_, -, rfl⟩ := List.mem_map.1 h1
+        exact constrainedName?_nil h _
+      · cases h1
+    subst ht
+    rfl
+  have hpred : ∀ n (e : Expr) b, pred Γ.constrained n e b = none := by
+    intro n e b
+    simp [pred, h, atomsFuel, conjoin]
+  have hsem : ∀ n (e : Expr) b, pred (semConstrained Γ) n e b = none := by
+    intro n e b
+    simp [pred, semConstrained, h, atomsFuel, conjoin]
+  cases c with
+  | cmd c =>
+    cases c with
+    | init x t e md => cases e <;> rfl
+    | set x e md => cases e <;> rfl
+    | _ => rfl
+  | instanceOf x o t md =>
+    simp only [checkedCmd, chk]
+    split
+    · rename_i test ht
+      cases hn : conTyName? t with
+      | none => simp [hn] at ht
+      | some n => simp [hn, hpred] at ht
+    · rfl
+  | call lhs q args md => simp [checkedCmd, chk, hpre, hpc]
+  | virtualCall lhs o m args md => simp [checkedCmd, chk, hpc]
+  | cast x t e m md => simp [checkedCmd, chk, checkOf, checkVar, hsem]
+  | readField x o r md =>
+    simp only [checkedCmd, chk]
+    split
+    · simp [checkOf, checkVar, hsem]
+    · rfl
+  | readElem x a i ety md =>
+    obtain ⟨vs, m⟩ := ety
+    simp [checkedCmd, chk, checkOf, checkVar, hsem]
+  | arrayLength | instanceOfComponent => simp [checkedCmd, chk, checkVar]
+  | _ => rfl
+
+/-- In a context without constrained types, the commands of a block of a frame with no
+constrained variables and no checks of a normal return are its commands as `chk` makes them. -/
+theorem blockCmds_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) {fr : Fr} (hv : fr.vars = [])
+    (he : fr.exits = []) (blk : LBlock) : fr.blockCmds Γ blk = blk.cmds.map chk := by
+  have hf : blk.cmds.flatMap (checkedCmd Γ []) = blk.cmds.map chk := by
+    have hl : ∀ l : List IRCmd, l.flatMap (checkedCmd Γ []) = l.map chk := by
+      intro l
+      induction l with
+      | nil => rfl
+      | cons c cs ih => rw [List.flatMap_cons, checkedCmd_nil h, ih]; rfl
+    exact hl _
+  unfold Fr.blockCmds
+  rw [hv, he, hf]
+  split <;> simp
+
+/-- The renaming commutes with `chk`. -/
+theorem chk_renameCmd (xs : List String) (c : IRCmd) :
+    chk (renameCmd xs c) = renameCmd xs (chk c) := by
+  cases c <;> rfl
+
+/-- A fold whose step keeps the accumulator returns it. -/
+private theorem foldl_id {α β : Type _} {g : β → α → β} (hg : ∀ b a, g b a = b) (l : List α)
+    (b : β) : l.foldl g b = b := by
+  induction l generalizing b with
+  | nil => rfl
+  | cons a _ ih => exact (ih _).trans (hg b a)
+
+/-- In a context without constrained types, no variable has a constrained type. -/
+theorem constrainedVars_nil {Γ : UnorderedProgram} (h : Γ.constrained = [])
+    (ps : List (Core.Expression.Ident × LTy)) (b : Option Body) : constrainedVars Γ ps b = [] := by
+  have ha : ∀ m x t, addConstrainedVar Γ m x t = m := by
+    intro m x t; simp [addConstrainedVar, constrainedName?_nil h]
+  unfold constrainedVars
+  simp only [ha]
+  rw [foldl_id (fun _ _ => rfl)]
+  cases b with
+  | none => rfl
+  | some b => exact foldl_id (fun m lb => foldl_id (fun m c => by split <;> rfl) _ _) _ _
+
+/-- In a context without constrained types, a procedure checks nothing at entry. -/
+theorem entryChecks_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (p : Procedure) :
+    entryChecks Γ p = [] := by
+  simp [entryChecks, checkVar, constrainedVars_nil h]
+
+/-- In a context without constrained types, a procedure checks nothing at a normal return. -/
+theorem exitChecks_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (p : Procedure) :
+    exitChecks Γ p = [] := by
+  simp [exitChecks, checkVar, constrainedVars_nil h]
+
+/-- In a context without constrained types, a procedure has no constrained variables. -/
+theorem procVars_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (p : Procedure) :
+    procVars Γ p = [] := by
+  simp [procVars, constrainedVars_nil h]
+
+/-! ## The blocks of a body with the copies -/
+
+/-- A block with the variables named in `xs` renamed to their copies, as `renameBody` renames
+the blocks of a body. -/
+@[expose] def renameBlock (xs : List String) (blk : LBlock) : LBlock :=
+  { blk with cmds := blk.cmds.map (renameCmd xs), transfer := renameTransfer xs blk.transfer }
+
+/-- Renaming no name leaves a block unchanged. -/
+theorem renameBlock_nil (blk : LBlock) : renameBlock [] blk = blk := by
+  cases blk
+  simp only [renameBlock, renameTransfer_nil, show renameCmd [] = id from funext renameCmd_nil,
+    List.map_id]
+  rfl
+
+/-- The renaming keeps the targets of a transfer. -/
+theorem targets_renameTransfer (xs : List String) (tr : DetTransferCmd Label Core.Expression) :
+    (renameTransfer xs tr).targets = tr.targets := by
+  cases tr <;> rfl
+
+/-- A lookup in a list mapped by a function that keeps the keys is the lookup with the value
+mapped. -/
+theorem lookup_map_kv {β γ : Type _} (l : List (Label × β)) (G : Label → β → γ)
+    {g : Label × β → Label × γ} (hg : ∀ a b, g (a, b) = (a, G a b)) (t : Label) :
+    (l.map g).lookup t = (l.lookup t).map (G t) := by
+  induction l with
+  | nil => rfl
+  | cons p l ih =>
+    obtain ⟨a, b⟩ := p
+    rw [List.map_cons, hg, List.lookup_cons, List.lookup_cons]
+    by_cases h : t = a
+    · subst h; simp
+    · have h' : (t == a) = false := by simpa using h
+      simp only [h']
+      exact ih
+
+/-- The blocks of a renamed body are the renamed blocks. -/
+theorem lookup_renameBody (xs : List String) (b : Body) (t : Label) :
+    (renameBody xs b).cfg.blocks.lookup t = (b.cfg.blocks.lookup t).map (renameBlock xs) :=
+  lookup_map_kv _ (fun _ => renameBlock xs) (fun _ _ => rfl) t
+
+/-- A lookup of another key than the first one's. -/
+theorem lookup_cons_ne {β : Type _} {k t : Label} {v : β} {l : List (Label × β)} (h : t ≠ k) :
+    ((k, v) :: l).lookup t = l.lookup t := by
+  have h' : (t == k) = false := by simpa using h
+  simp [List.lookup_cons, h']
+
+/-- A renamed body has the entry of the body. -/
+theorem renameBody_entry (xs : List String) (b : Body) :
+    (renameBody xs b).cfg.entry = b.cfg.entry :=
+  (rfl)
+
+/-- A label with a block is a label of the body. -/
+theorem mem_labels_of_lookup {b : Body} {t : Label} {blk : LBlock}
+    (h : b.cfg.blocks.lookup t = some blk) : t ∈ b.cfg.labels := by
+  obtain ⟨l₁, l₂, he, -⟩ := List.lookup_eq_some_iff.1 h
+  simp [CFG.labels, he]
+
+/-- A block of a body is in its list of blocks. -/
+theorem mem_of_lookup {b : Body} {t : Label} {blk : LBlock}
+    (h : b.cfg.blocks.lookup t = some blk) : (t, blk) ∈ b.cfg.blocks := by
+  obtain ⟨l₁, l₂, he, -⟩ := List.lookup_eq_some_iff.1 h
+  simp [he]
+
+/-- `fresh` returns a name that `used` does not contain. -/
+private theorem fresh_not_mem (used : List String) (base : String) : fresh used base ∉ used := by
+  have hle : ∀ (l : List String) (n : Nat), n ≤ l.foldl (fun n l => max n l.length) n ∧
+      ∀ x ∈ l, x.length ≤ l.foldl (fun n l => max n l.length) n := by
+    intro l
+    induction l with
+    | nil => exact fun n => ⟨Nat.le_refl n, nofun⟩
+    | cons a l ih =>
+      intro n
+      obtain ⟨h1, h2⟩ := ih (max n a.length)
+      refine ⟨Nat.le_trans (Nat.le_max_left _ _) h1, fun x hx => ?_⟩
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact Nat.le_trans (Nat.le_max_right _ _) h1
+      · exact h2 x hx
+  unfold fresh
+  split
+  · intro hm
+    have h := (hle used 0).2 _ hm
+    rw [String.length_pushn] at h
+    omega
+  · rename_i h
+    simpa using h
+
+/-- The renamed body with the copies has the renamed blocks at the targets of the body's
+transfers. -/
+theorem withCopies_lookup {xs : List String} {b : Body} {cs : List IRCmd} {t : Label}
+    {blk : LBlock} (hT : ∃ lb ∈ b.cfg.blocks, t ∈ lb.2.transfer.targets)
+    (hl : b.cfg.blocks.lookup t = some blk) :
+    (withCopies (renameBody xs b) cs).cfg.blocks.lookup t = some (renameBlock xs blk) := by
+  have hr := lookup_renameBody xs b t
+  rw [hl, Option.map_some] at hr
+  unfold withCopies
+  dsimp only
+  rw [renameBody_entry]
+  split
+  · have hne : t ≠ fresh (renameBody xs b).cfg.labels "$inputCopy" := fun he =>
+      fresh_not_mem (renameBody xs b).cfg.labels "$inputCopy" (he ▸ by
+        simpa [CFG.labels, renameBody, List.map_map] using mem_labels_of_lookup hl)
+    exact (lookup_cons_ne hne).trans hr
+  · rename_i hany
+    have hte : t ≠ b.cfg.entry := by
+      rintro rfl
+      obtain ⟨⟨l, blk₀⟩, hlb, htg⟩ := hT
+      refine hany (Bool.or_eq_true_iff.2 (.inl (List.any_eq_true.2
+        ⟨(l, renameBlock xs blk₀), ?_, ?_⟩)))
+      · exact List.mem_map.2 ⟨(l, blk₀), hlb, rfl⟩
+      · simpa [renameBlock, targets_renameTransfer] using htg
+    refine (lookup_map_kv _ (fun a blk => if a == b.cfg.entry then
+      { blk with cmds := cs ++ blk.cmds } else blk)
+      (fun a blk => by by_cases hc : (a == b.cfg.entry) = true <;> simp [hc])
+      t).trans ?_
+    have hte' : (t == b.cfg.entry) = false := by simpa using hte
+    rw [hr]
+    simp [hte']
+
+/-- The entry of the renamed body with the copies, when no block transfers to the entry and no
+loop invariant names it: the entry block with the copies in front of its renamed commands. -/
+theorem withCopies_entryA {xs : List String} {b : Body} {cs : List IRCmd}
+    (h : (((renameBody xs b).cfg.blocks.any fun (_, blk) => blk.transfer.targets.contains
+      (renameBody xs b).cfg.entry) ||
+      (renameBody xs b).invariants.any (·.header == (renameBody xs b).cfg.entry)) = false) :
+    (withCopies (renameBody xs b) cs).cfg.entry = b.cfg.entry ∧
+    ∀ blk, b.cfg.blocks.lookup b.cfg.entry = some blk →
+      (withCopies (renameBody xs b) cs).cfg.blocks.lookup b.cfg.entry =
+        some { renameBlock xs blk with cmds := cs ++ (renameBlock xs blk).cmds } := by
+  rw [renameBody_entry] at h
+  unfold withCopies
+  dsimp only
+  rw [renameBody_entry, ite_eq_right (h ▸ Bool.false_ne_true)]
+  refine ⟨rfl, fun blk hl => ?_⟩
+  have hr := lookup_renameBody xs b b.cfg.entry
+  rw [hl, Option.map_some] at hr
+  refine (lookup_map_kv _ (fun a blk => if a == b.cfg.entry then
+    { blk with cmds := cs ++ blk.cmds } else blk)
+      (fun a blk => by by_cases hc : (a == b.cfg.entry) = true <;> simp [hc])
+    _).trans ?_
+  rw [hr]
+  simp only [beq_self_eq_true, ↓reduceIte]
+  rfl
+
+/-- The entry of the renamed body with the copies, when a block transfers to the entry or a loop
+invariant names it: a new block with the copies that jumps to the old entry, whose block is the
+renamed one. -/
+theorem withCopies_entryB {xs : List String} {b : Body} {cs : List IRCmd}
+    (h : (((renameBody xs b).cfg.blocks.any fun (_, blk) => blk.transfer.targets.contains
+      (renameBody xs b).cfg.entry) ||
+      (renameBody xs b).invariants.any (·.header == (renameBody xs b).cfg.entry)) = true) :
+    (withCopies (renameBody xs b) cs).cfg.blocks.lookup
+        (withCopies (renameBody xs b) cs).cfg.entry =
+      some { cmds := cs, transfer := .goto b.cfg.entry } ∧
+    ∀ blk, b.cfg.blocks.lookup b.cfg.entry = some blk →
+      (withCopies (renameBody xs b) cs).cfg.blocks.lookup b.cfg.entry =
+        some (renameBlock xs blk) := by
+  rw [renameBody_entry] at h
+  unfold withCopies
+  dsimp only
+  rw [renameBody_entry, ite_eq_left_of_eq_true _ _ (eq_true h)]
+  refine ⟨List.lookup_cons_self, fun blk hl => ?_⟩
+  have hr := lookup_renameBody xs b b.cfg.entry
+  rw [hl, Option.map_some] at hr
+  have hne : b.cfg.entry ≠ fresh (renameBody xs b).cfg.labels "$inputCopy" := fun he =>
+    fresh_not_mem (renameBody xs b).cfg.labels "$inputCopy" (he ▸ by
+      simpa [CFG.labels, renameBody, List.map_map] using mem_labels_of_lookup hl)
+  exact (lookup_cons_ne hne).trans hr
+
+/-! ## The procedures of the output -/
+
+/-- A procedure the pass lowers: the same procedure without a body; or one with a body without
+handlers, the same procedure when the body assigns no input that is not an output, and else the
+procedure with the renamed body that runs the copies first. -/
+theorem copyInputs_cases {p p' : Procedure} (h : copyInputs p = .ok p') :
+    (p.body = none ∧ p' = p) ∨ ∃ b, p.body = some b ∧ b.handlers = [] ∧
+      ((copiedInputs p b = [] ∧ p' = p) ∨
+        (copiedInputs p b ≠ [] ∧ p' = { p with body := some (withCopies
+          (renameBody ((copiedInputs p b).map (·.1.name)) b)
+          (copyCmds (copiedInputs p b))) })) := by
+  unfold copyInputs at h
+  cases hb : p.body with
+  | none =>
+    simp only [hb, pure, Except.pure, Except.ok.injEq] at h
+    exact .inl ⟨rfl, h.symm⟩
+  | some b =>
+    simp only [hb] at h
+    refine .inr ⟨b, rfl, ?_⟩
+    obtain ⟨u, hu, h⟩ := (Except.bind_is_ok _ _ _).mp h
+    have hh : b.handlers = [] := by
+      unfold Body.refuseHandlers at hu
+      split at hu
+      · rename_i he; simpa using he
+      · cases hu
+    refine ⟨hh, ?_⟩
+    split at h
+    · rename_i he
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      exact .inl ⟨List.isEmpty_iff.1 he, h.symm⟩
+    · rename_i he
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      exact .inr ⟨fun h0 => he (List.isEmpty_iff.2 h0), h.symm⟩
+
+/-- A lowered procedure has the name, the parameters, the contract and the `throws` clause of the
+procedure, a body exactly when it has one, and is abstract exactly when it is. -/
+theorem copyInputs_same {p p' : Procedure} (h : copyInputs p = .ok p') :
+    p'.name = p.name ∧ p'.inputs = p.inputs ∧ p'.outputs = p.outputs ∧ p'.requires = p.requires ∧
+      p'.ensures = p.ensures ∧ p'.throws = p.throws ∧ p'.isAbstract = p.isAbstract ∧
+      (p.body = none → p'.body = none) := by
+  rcases copyInputs_cases h with ⟨hb, rfl⟩ | ⟨b, hb, -, ⟨-, rfl⟩ | ⟨-, rfl⟩⟩
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => hb⟩
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h0 => by simp [hb] at h0⟩
+  · refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun h0 => by simp [hb] at h0⟩
+    simp only [Procedure.isAbstract, hb]
+    unfold withCopies
+    dsimp only
+    split <;> rfl
+
+/-- The procedures of the output of the pass on an ordered program are the input's, each
+lowered by `copyInputs`. -/
+theorem run_ordered_rel₂ {q q' : OrderedProgram} (h : run (.ordered q) = .ok (.ordered q')) :
+    List.Rel₂ (fun p p' => copyInputs p = .ok p') q.procedures q'.procedures := by
+  simp only [run] at h
+  replace h := (Except.bind_is_ok _ _ _).mp h
+  obtain ⟨ds, hds, h⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq, Program.ordered.injEq] at h
+  subst h
+  have hr := mapM_except_rel₂ _ _ _ hds
+  clear hds
+  unfold OrderedProgram.procedures
+  dsimp only
+  generalize q.decls = l at hr ⊢
+  induction hr with
+  | nil => exact .nil
+  | @cons d d' _ _ hd _ ih =>
+    cases d with
+    | procedure p =>
+      obtain ⟨p', hp', rfl⟩ : ∃ p', copyInputs p = .ok p' ∧ d' = .procedure p' := by
+        cases hc : copyInputs p with
+        | error e => simp [hc, Functor.map, Except.map] at hd
+        | ok p' =>
+          simp only [hc, Functor.map, Except.map, Except.ok.injEq] at hd
+          exact ⟨p', rfl, hd.symm⟩
+      exact .cons hp' ih
+    | _ =>
+      simp only [pure, Except.pure, Except.ok.injEq] at hd
+      subst hd
+      exact ih
+
+/-- The procedures of an ordered program and of its output related element by element find
+related procedures, or none in both. -/
+theorem find_rel₂ {l l' : List Procedure} (hr : List.Rel₂ (fun p p' => copyInputs p = .ok p') l l')
+    (n : ProcName) :
+    (l.find? (·.name == n) = none ∧ l'.find? (·.name == n) = none) ∨
+      ∃ p p', l.find? (·.name == n) = some p ∧ l'.find? (·.name == n) = some p' ∧
+        copyInputs p = .ok p' := by
+  induction hr with
+  | nil => exact .inl ⟨rfl, rfl⟩
+  | @cons a a' _ _ ha _ ih =>
+    rw [List.find?_cons, List.find?_cons, (copyInputs_same ha).1]
+    split
+    · exact .inr ⟨_, _, rfl, rfl, ha⟩
+    · exact ih
+
+/-! ## The variables of a lowered body -/
+
+/-- The variables the condition of a transfer reads. -/
+@[expose] def trVars : DetTransferCmd Label Core.Expression → List Core.Expression.Ident
+  | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
+  | .finish _ => []
+
+/-- The variables a body reads or updates are those of a command or a transfer of a block. -/
+theorem mem_used {b : Body} {x : Core.Expression.Ident} :
+    x ∈ b.used ↔ ∃ lb ∈ b.cfg.blocks, (∃ c ∈ lb.2.cmds,
+      x ∈ c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c.updated) ∨
+      x ∈ trVars lb.2.transfer := by
+  simp only [Body.used, List.mem_flatMap, List.mem_append]
+  constructor
+  · rintro ⟨⟨l, blk⟩, hm, h⟩
+    refine ⟨⟨l, blk⟩, hm, ?_⟩
+    cases ht : blk.transfer <;> simp_all [trVars]
+  · rintro ⟨⟨l, blk⟩, hm, h⟩
+    refine ⟨⟨l, blk⟩, hm, ?_⟩
+    cases ht : blk.transfer <;> simp_all [trVars]
+
+/-- The variables a body declares are those a command of a block declares. -/
+theorem mem_declared {b : Body} {x : Core.Expression.Ident} :
+    x ∈ b.declared ↔ ∃ lb ∈ b.cfg.blocks, ∃ c ∈ lb.2.cmds, x ∈ c.declared := by
+  simp [Body.declared, List.mem_flatMap]
+
+/-- A variable of a renamed expression is a renamed variable of the expression. -/
+theorem fvars_renameExpr {xs : List String} {e : Expr} {x : Core.Expression.Ident}
+    (h : x ∈ HasFvars.getFvars (P := Core.Expression) (renameExpr xs e)) :
+    ∃ y ∈ HasFvars.getFvars (P := Core.Expression) e, x = renameVar xs y := by
+  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents, List.mem_map] at h ⊢
+  obtain ⟨⟨x', ty⟩, hx, rfl⟩ := h
+  rcases LExpr.mem_freeVars_substFvarsBy hx with ⟨hx', hl⟩ | ⟨y, tyy, r, hy, hl, hr⟩
+  · refine ⟨x', ⟨_, hx', rfl⟩, ?_⟩
+    have hn : x'.name ∉ xs := by
+      intro hm; simp [hm] at hl
+    simp [renameVar, hn]
+  · have hm : y.name ∈ xs := Classical.byContradiction fun hn => by simp [hn] at hl
+    have hc : xs.contains y.name = true := by simpa using hm
+    simp only [hc, ↓reduceIte, Option.some.injEq] at hl
+    subst hl
+    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hr
+    refine ⟨y, ⟨_, hy, rfl⟩, ?_⟩
+    simp [renameVar, hm, hr.1]
+
+/-- The expressions, updated and declared variables of a renamed command are the renamed ones. -/
+theorem renameCmd_vars (xs : List String) (c : IRCmd) :
+    (renameCmd xs c).exprs = c.exprs.map (renameExpr xs) ∧
+    (renameCmd xs c).updated = c.updated.map (renameVar xs) ∧
+    (renameCmd xs c).declared = c.declared.map (renameVar xs) := by
+  cases c with
+  | cmd c =>
+    cases c with
+    | init x t e md => cases e <;> exact ⟨rfl, rfl, rfl⟩
+    | set x e md => cases e <;> exact ⟨rfl, rfl, rfl⟩
+    | _ => exact ⟨rfl, rfl, rfl⟩
+  | new x t is md =>
+    exact ⟨by simp only [renameCmd, IRCmd.exprs, List.map_map, Function.comp_def], rfl, rfl⟩
+  | «opaque» x t g ks md =>
+    exact ⟨by simp only [renameCmd, IRCmd.exprs, List.map_map, Function.comp_def], rfl, rfl⟩
+  | _ => exact ⟨rfl, rfl, rfl⟩
+
+/-- A variable a renamed body reads or updates is a renamed variable the body reads or updates. -/
+theorem used_renameBody {xs : List String} {b : Body} {x : Core.Expression.Ident}
+    (h : x ∈ (renameBody xs b).used) : ∃ y ∈ b.used, x = renameVar xs y := by
+  obtain ⟨lb, hlb, hx⟩ := mem_used.1 h
+  obtain ⟨⟨l, blk⟩, hm, rfl⟩ := List.mem_map.1 hlb
+  rcases hx with ⟨c, hc, hx⟩ | hx
+  · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hc
+    obtain ⟨he, hu, -⟩ := renameCmd_vars xs c₀
+    rw [he, hu, List.mem_append] at hx
+    rcases hx with hx | hx
+    · obtain ⟨e, he', hx⟩ := List.mem_flatMap.1 hx
+      obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.1 he'
+      obtain ⟨y, hy, rfl⟩ := fvars_renameExpr hx
+      exact ⟨y, mem_used.2 ⟨_, hm, .inl ⟨c₀, hc₀, List.mem_append_left _
+        (List.mem_flatMap.2 ⟨e₀, he₀, hy⟩)⟩⟩, rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hx
+      exact ⟨y, mem_used.2 ⟨_, hm, .inl ⟨c₀, hc₀, List.mem_append_right _ hy⟩⟩, rfl⟩
+  · cases ht : blk.transfer with
+    | condGoto e lt lf md =>
+      simp only [ht, renameTransfer, trVars] at hx
+      obtain ⟨y, hy, rfl⟩ := fvars_renameExpr hx
+      exact ⟨y, mem_used.2 ⟨_, hm, .inr (by simpa [ht, trVars] using hy)⟩, rfl⟩
+    | finish md => simp [ht, renameTransfer, trVars] at hx
+
+/-- A variable a renamed body declares is a renamed variable the body declares, and conversely. -/
+theorem declared_renameBody {xs : List String} {b : Body} {x : Core.Expression.Ident} :
+    x ∈ (renameBody xs b).declared ↔ ∃ y ∈ b.declared, x = renameVar xs y := by
+  rw [mem_declared]
+  constructor
+  · rintro ⟨lb, hlb, c, hc, hx⟩
+    obtain ⟨⟨l, blk⟩, hm, rfl⟩ := List.mem_map.1 hlb
+    obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hc
+    rw [(renameCmd_vars xs c₀).2.2] at hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hx
+    exact ⟨y, mem_declared.2 ⟨_, hm, c₀, hc₀, hy⟩, rfl⟩
+  · rintro ⟨y, hy, rfl⟩
+    obtain ⟨⟨l, blk⟩, hm, c₀, hc₀, hy⟩ := mem_declared.1 hy
+    refine ⟨_, List.mem_map.2 ⟨_, hm, rfl⟩, renameCmd xs c₀, List.mem_map.2 ⟨c₀, hc₀, rfl⟩, ?_⟩
+    rw [(renameCmd_vars xs c₀).2.2]
+    exact List.mem_map.2 ⟨y, hy, rfl⟩
+
+/-- The blocks of a body with the copies: a block of the body, a block of the body with the copies
+first, or the block of the copies; every block of the body has its commands in a block of the
+result, and the copies are in a block of the result when the body has its entry block. -/
+theorem withCopies_blocks (b : Body) (cs : List IRCmd) :
+    (∀ lb ∈ (withCopies b cs).cfg.blocks, lb ∈ b.cfg.blocks ∨
+      (∃ lb₀ ∈ b.cfg.blocks, lb.2.cmds = cs ++ lb₀.2.cmds ∧ lb.2.transfer = lb₀.2.transfer) ∨
+      (lb.2.cmds = cs ∧ lb.2.transfer = .goto b.cfg.entry)) ∧
+    (∀ lb₀ ∈ b.cfg.blocks, ∃ lb ∈ (withCopies b cs).cfg.blocks, ∀ c ∈ lb₀.2.cmds, c ∈ lb.2.cmds) ∧
+    ((b.cfg.blocks.lookup b.cfg.entry).isSome →
+      ∃ lb ∈ (withCopies b cs).cfg.blocks, ∀ c ∈ cs, c ∈ lb.2.cmds) := by
+  unfold withCopies
+  dsimp only
+  split
+  · refine ⟨fun lb hlb => ?_, fun lb₀ h => ⟨lb₀, .tail _ h, fun _ h => h⟩,
+      fun _ => ⟨_, .head _, fun _ h => h⟩⟩
+    rcases List.mem_cons.1 hlb with rfl | h
+    · exact .inr (.inr ⟨rfl, rfl⟩)
+    · exact .inl h
+  · refine ⟨fun lb hlb => ?_, fun ⟨l, blk⟩ h => ?_, fun he => ?_⟩
+    · obtain ⟨⟨l, blk⟩, hm, rfl⟩ := List.mem_map.1 hlb
+      dsimp only
+      split
+      · exact .inr (.inl ⟨(l, blk), hm, rfl, rfl⟩)
+      · exact .inl hm
+    · refine ⟨_, List.mem_map.2 ⟨(l, blk), h, rfl⟩, fun c hc => ?_⟩
+      dsimp only
+      split
+      · exact List.mem_append_right _ hc
+      · exact hc
+    · obtain ⟨blk, hl⟩ := Option.isSome_iff_exists.1 he
+      refine ⟨_, List.mem_map.2 ⟨(b.cfg.entry, blk), mem_of_lookup hl, rfl⟩, fun c hc => ?_⟩
+      simp only [beq_self_eq_true, ↓reduceIte]
+      exact List.mem_append_left _ hc
+
+/-- A variable the lowered body reads or updates is a renamed variable of the body or a copied
+input. -/
+theorem used_lowered {xs : List String} {b : Body}
+    {ins : List (Core.Expression.Ident × Core.Expression.Ty)} {x : Core.Expression.Ident}
+    (h : x ∈ (withCopies (renameBody xs b) (copyCmds ins)).used) :
+    (∃ y ∈ b.used, x = renameVar xs y) ∨ ∃ xt ∈ ins, x = xt.1 := by
+  obtain ⟨lb, hlb, hx⟩ := mem_used.1 h
+  have hcopy : ∀ c ∈ copyCmds ins, x ∈ c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression))
+      ++ c.updated → ∃ xt ∈ ins, x = xt.1 := by
+    intro c hc hx
+    obtain ⟨⟨y, t⟩, hy, rfl⟩ := List.mem_map.1 hc
+    simp only [HasFvars.getFvars, IRCmd.exprs, List.flatMap_cons, LExpr.LExpr.getVars,
+      List.flatMap_nil, List.append_nil, IRCmd.updated, List.mem_cons, List.not_mem_nil,
+      or_false] at hx
+    exact ⟨_, hy, hx⟩
+  rcases (withCopies_blocks _ _).1 lb hlb with h₁ | ⟨lb₀, hlb₀, hc, ht⟩ | ⟨hc, ht⟩
+  · exact .inl (used_renameBody (mem_used.2 ⟨lb, h₁, hx⟩))
+  · rcases hx with ⟨c, hcm, hx⟩ | hx
+    · rw [hc] at hcm
+      rcases List.mem_append.1 hcm with hcm | hcm
+      · exact .inr (hcopy c hcm hx)
+      · exact .inl (used_renameBody (mem_used.2 ⟨lb₀, hlb₀, .inl ⟨c, hcm, hx⟩⟩))
+    · rw [ht] at hx
+      exact .inl (used_renameBody (mem_used.2 ⟨lb₀, hlb₀, .inr hx⟩))
+  · rcases hx with ⟨c, hcm, hx⟩ | hx
+    · rw [hc] at hcm
+      exact .inr (hcopy c hcm hx)
+    · rw [ht] at hx
+      cases hx
+
+/-- A variable the lowered body declares is a renamed variable the body declares or a copy. -/
+theorem declared_lowered {xs : List String} {b : Body}
+    {ins : List (Core.Expression.Ident × Core.Expression.Ty)} {x : Core.Expression.Ident}
+    (h : x ∈ (withCopies (renameBody xs b) (copyCmds ins)).declared) :
+    (∃ y ∈ b.declared, x = renameVar xs y) ∨ ∃ xt ∈ ins, x = copyName xt.1 := by
+  obtain ⟨lb, hlb, c, hc, hx⟩ := mem_declared.1 h
+  have hcopy : c ∈ copyCmds ins → ∃ xt ∈ ins, x = copyName xt.1 := by
+    intro hcm
+    obtain ⟨⟨y, t⟩, hy, rfl⟩ := List.mem_map.1 hcm
+    simp only [IRCmd.declared, List.mem_singleton] at hx
+    exact ⟨_, hy, hx⟩
+  rcases (withCopies_blocks _ _).1 lb hlb with h₁ | ⟨lb₀, hlb₀, hcs, -⟩ | ⟨hcs, -⟩
+  · exact .inl (declared_renameBody.1 (mem_declared.2 ⟨lb, h₁, c, hc, hx⟩))
+  · rw [hcs] at hc
+    rcases List.mem_append.1 hc with hcm | hcm
+    · exact .inr (hcopy hcm)
+    · exact .inl (declared_renameBody.1 (mem_declared.2 ⟨lb₀, hlb₀, c, hcm, hx⟩))
+  · rw [hcs] at hc
+    exact .inr (hcopy hc)
+
+/-- A renamed variable the body declares is declared by the lowered body. -/
+theorem declared_lowered_of {xs : List String} {b : Body}
+    {ins : List (Core.Expression.Ident × Core.Expression.Ty)} {y : Core.Expression.Ident}
+    (h : y ∈ b.declared) :
+    renameVar xs y ∈ (withCopies (renameBody xs b) (copyCmds ins)).declared := by
+  obtain ⟨lb₀, hlb₀, c, hc, hx⟩ := mem_declared.1 (declared_renameBody.2 ⟨y, h, rfl⟩)
+  obtain ⟨lb, hlb, hcs⟩ := (withCopies_blocks _ (copyCmds ins)).2.1 lb₀ hlb₀
+  exact mem_declared.2 ⟨lb, hlb, c, hcs c hc, hx⟩
+
+/-- The lowered body declares the copies when the body has its entry block. -/
+theorem copies_declared {xs : List String} {b : Body}
+    {ins : List (Core.Expression.Ident × Core.Expression.Ty)}
+    (he : (b.cfg.blocks.lookup b.cfg.entry).isSome)
+    {xt : Core.Expression.Ident × Core.Expression.Ty}
+    (hxt : xt ∈ ins) : copyName xt.1 ∈ (withCopies (renameBody xs b) (copyCmds ins)).declared := by
+  have he' : ((renameBody xs b).cfg.blocks.lookup (renameBody xs b).cfg.entry).isSome := by
+    rw [renameBody_entry, lookup_renameBody]
+    simpa using he
+  obtain ⟨lb, hlb, hcs⟩ := (withCopies_blocks _ (copyCmds ins)).2.2 he'
+  exact mem_declared.2 ⟨lb, hlb, _, hcs _ (List.mem_map.2 ⟨xt, hxt, rfl⟩), by simp [IRCmd.declared]⟩
+
+/-- The lowered body has the handlers of the body. -/
+theorem withCopies_handlers (xs : List String) (b : Body) (cs : List IRCmd) :
+    (withCopies (renameBody xs b) cs).handlers = b.handlers := by
+  unfold withCopies
+  dsimp only
+  split <;> rfl
+
+/-- In a context without constrained types, a call checks none of its arguments. -/
+theorem callPreChecks_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (q : ProcName)
+    (args : List Expr) (md : MD) : callPreChecks Γ q args md = [] := by
+  refine List.flatMap_eq_nil_iff.2 fun ⟨t?, a⟩ hm => ?_
+  have ht : t? = none := by
+    have h1 := (List.of_mem_zip hm).1
+    unfold procConstrained at h1
+    split at h1
+    · obtain ⟨_, -, rfl⟩ := List.mem_map.1 h1
+      exact constrainedName?_nil h _
+    · cases h1
+  subst ht
+  rfl
+
+/-- The metadata of a renamed command is the command's. -/
+theorem md_renameCmd (xs : List String) (c : IRCmd) :
+    Cortex.Sem.IRCmd.md (renameCmd xs c) = Cortex.Sem.IRCmd.md c := by
+  cases c with
+  | cmd c => cases c <;> rfl
+  | _ => rfl
+
+/-- The output of the pass on an ordered program has the input's composites. -/
+theorem run_ordered_composites {q q' : OrderedProgram} (h : run (.ordered q) = .ok (.ordered q')) :
+    q'.composites = q.composites := by
+  simp only [run] at h
+  replace h := (Except.bind_is_ok _ _ _).mp h
+  obtain ⟨ds, -, h⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq, Program.ordered.injEq] at h
+  subst h
+  rfl
+
+end -- public section
+
+end Cortex.CopyAssignedInputs

@@ -517,14 +517,17 @@ import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCongr
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCall
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalResolve
 import Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.Denote.LExprDenoteSubstOpaque
 import Strata.DL.Lambda.Denote.InterpSubstOpaque
+import Strata.DL.Lambda.Denote.LExprDenoteTyRename
 import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import Strata.DL.Lambda.LExprTEraseProps
 import Strata.DL.Lambda.FactorySigCheck
+import Strata.DL.Lambda.LExprTGroundProps
 import Strata.DL.Lambda.LExprTProps
 import Strata.DL.Lambda.LExprTypeSpec
 import Strata.DL.Lambda.LExprTraversal

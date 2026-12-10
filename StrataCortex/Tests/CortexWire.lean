@@ -2404,6 +2404,27 @@ info: Cortex lowering succeeded.
 #guard_msgs in
 #eval lowerEdited (inputNamed "x") (withDatatype .int)
 
+/-- The program with the constrained types `Pos = {v : int | true}` and `PosMap = {m : M | true}`
+over the base `M`. -/
+meta def withMapOf (m : Lambda.LMonoTy) (p : UnorderedProgram) : UnorderedProgram :=
+  let tt := Lambda.LExpr.boolConst Core.coreLoc true
+  { p with constrained := p.constrained ++ [
+      { name := "Pos", base := .forAll [] .int, binder := ⟨"$v", ()⟩, constraint := tt },
+      { name := "PosMap", base := .forAll [] m, binder := ⟨"$m", ()⟩, constraint := tt }] }
+
+-- The relation reads `PosMap` as `Map int Pos`, not reading `Pos` as `int`: refused.
+/--
+info: Cortex lowering failed: ConstrainedTypes: the constrained type 'PosMap' is named like a type the lowering generates, has a chain of bases longer than 32 or cyclic, or has a base whose arguments name a constrained type or an array type
+-/
+#guard_msgs in
+#eval lowerEdited (inputNamed "x") (withMapOf (.tcons "Map" [.int, .tcons "Pos" []]))
+
+/--
+info: Cortex lowering succeeded.
+-/
+#guard_msgs in
+#eval lowerEdited (inputNamed "x") (withMapOf (.tcons "Map" [.int, .int]))
+
 /-- The constrained type `Empty = {v : int | false}`, which no value has. -/
 meta def emptyTy : Constrained :=
   { name := "Empty", base := .int, binder := "v", constraint := .bool false, witness := none }
