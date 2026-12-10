@@ -26,6 +26,8 @@ of `L`, a flood over the reversed edges from each node not yet assigned to a com
 * `KInv.finish`: finishing a node keeps the invariant of the search from several roots.
 * `reversePostorderFrom_nodup_mem`, `reversePostorderFrom_order`: the search from several roots
   lists each reachable key once; the order of components in it.
+* `mem_predsOf`, `pushStep_foldl_spec`: the reversed edges; pushing a node's unassigned
+  predecessors.
 -/
 
 namespace Imperative
@@ -526,6 +528,162 @@ theorem reversePostorderFrom_order (R : List String) {r w : String}
   · exact ⟨x, hxL, hxw, hwx, hlt⟩
 
 end krun
+
+/-! ## The reversed edges -/
+
+section preds
+variable {succs : Std.HashMap String (List String)}
+
+/-- Folding the insertions of one node `l` over the targets `ts`: `p` is in `u`'s list
+exactly when it was before, or `p` is `l` and `u` is a target. -/
+private theorem push_targets_mem (l p u : String) : ∀ (ts : List String)
+    (m : Std.HashMap String (List String)),
+    p ∈ (ts.foldl (fun m s => m.insert s (l :: m.getD s [])) m).getD u [] ↔
+      p ∈ m.getD u [] ∨ (l = p ∧ u ∈ ts) := by
+  intro ts
+  induction ts with
+  | nil => intro m; simp
+  | cons t ts ih =>
+    intro m
+    rw [List.foldl_cons, ih, Std.HashMap.getD_insert]
+    by_cases htu : t = u
+    · subst htu
+      simp only [beq_self_eq_true, ↓reduceIte, List.mem_cons, true_or, and_true]
+      constructor
+      · rintro ((rfl | h) | ⟨rfl, -⟩) <;> simp_all
+      · rintro (h | ⟨rfl, -⟩) <;> simp_all
+    · have : (t == u) = false := by simpa using htu
+      simp only [this, Bool.false_eq_true, ↓reduceIte, List.mem_cons]
+      constructor
+      · rintro (h | ⟨rfl, h⟩)
+        · exact .inl h
+        · exact .inr ⟨rfl, .inr h⟩
+      · rintro (h | ⟨rfl, h | h⟩)
+        · exact .inl h
+        · exact absurd h.symm htu
+        · exact .inr ⟨rfl, h⟩
+
+/-- `Kosaraju.predsOf succs L` lists, for each node, its predecessors in `L`. -/
+theorem mem_predsOf (L : List String) (p u : String) :
+    p ∈ (Kosaraju.predsOf succs L).getD u [] ↔ p ∈ L ∧ Edge succs p u := by
+  unfold Kosaraju.predsOf
+  suffices ∀ (L : List String) (m : Std.HashMap String (List String)),
+      p ∈ (L.foldl (fun preds l => (succs.getD l []).foldl
+        (fun preds s => preds.insert s (l :: preds.getD s [])) preds) m).getD u [] ↔
+        p ∈ m.getD u [] ∨ (p ∈ L ∧ Edge succs p u) by
+    rw [this]; simp
+  intro L
+  induction L with
+  | nil => intro m; simp
+  | cons l L ih =>
+    intro m
+    rw [List.foldl_cons, ih, push_targets_mem]
+    unfold Edge
+    constructor
+    · rintro ((h | ⟨rfl, h⟩) | ⟨h1, h2⟩)
+      · exact .inl h
+      · exact .inr ⟨List.mem_cons_self, h⟩
+      · exact .inr ⟨List.mem_cons_of_mem _ h1, h2⟩
+    · rintro (h | ⟨h1, h2⟩)
+      · exact .inl (.inl h)
+      · rcases List.mem_cons.mp h1 with rfl | h1
+        · exact .inl (.inr ⟨rfl, h2⟩)
+        · exact .inr ⟨h1, h2⟩
+
+end preds
+
+/-! ## Pushing predecessors -/
+
+section push
+
+/-- A list without repeats whose members all lie in another list is no longer than it. -/
+private theorem length_le_of_nodup_subset {l₁ l₂ : List String} (h : l₁.Nodup)
+    (hs : ∀ x ∈ l₁, x ∈ l₂) : l₁.length ≤ l₂.length :=
+  List.Nodup.length_le_of_subset h fun _ hx => hs _ hx
+
+/-- Folding `pushStep` over `p :: ps` skips `p` if it is assigned, and otherwise assigns it and
+pushes it on the work list, then folds over `ps`. -/
+private theorem pushStep_foldl_cons (p : String) (ps work : List String)
+    (assigned : Std.HashSet String) :
+    (p :: ps).foldl Kosaraju.pushStep (assigned, work) =
+      if assigned.contains p then ps.foldl Kosaraju.pushStep (assigned, work)
+      else ps.foldl Kosaraju.pushStep (assigned.insert p, p :: work) := by
+  rw [List.foldl_cons]
+  cases h : assigned.contains p <;> simp [Kosaraju.pushStep, h]
+
+/-- Pushing the predecessors `ps`: the new work items are the unassigned ones, and they become
+assigned. -/
+theorem pushStep_foldl_spec : ∀ (ps work : List String) (assigned : Std.HashSet String),
+    ∃ new, (ps.foldl Kosaraju.pushStep (assigned, work)).2 = new ++ work ∧ new.Nodup ∧
+      (∀ x, x ∈ new ↔ x ∈ ps ∧ assigned.contains x = false) ∧
+      ∀ x, (ps.foldl Kosaraju.pushStep (assigned, work)).1.contains x = true ↔
+        assigned.contains x = true ∨ x ∈ ps := by
+  intro ps
+  induction ps with
+  | nil =>
+    intro work assigned
+    exact ⟨[], rfl, List.nodup_nil, by simp, fun x => by simp⟩
+  | cons p ps ih =>
+    intro work assigned
+    rw [pushStep_foldl_cons]
+    cases hp : assigned.contains p with
+    | true =>
+      simp only [↓reduceIte]
+      obtain ⟨new, e, hnd, hnew, hasg⟩ := ih work assigned
+      refine ⟨new, e, hnd, fun x => ?_, fun x => ?_⟩
+      · rw [hnew, List.mem_cons]
+        constructor
+        · rintro ⟨h1, h2⟩; exact ⟨.inr h1, h2⟩
+        · rintro ⟨rfl | h1, h2⟩
+          · rw [hp] at h2; cases h2
+          · exact ⟨h1, h2⟩
+      · rw [hasg, List.mem_cons]
+        constructor
+        · rintro (h | h)
+          · exact .inl h
+          · exact .inr (.inr h)
+        · rintro (h | rfl | h)
+          · exact .inl h
+          · exact .inl hp
+          · exact .inr h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      obtain ⟨new, e, hnd, hnew, hasg⟩ := ih (p :: work) (assigned.insert p)
+      have hins : ∀ x, (assigned.insert p).contains x = true ↔
+          p = x ∨ assigned.contains x = true := by
+        intro x; rw [Std.HashSet.contains_insert]; simp
+      have hpn : p ∉ new := fun h => by
+        have := ((hnew p).mp h).2
+        rw [Std.HashSet.contains_insert] at this; simp at this
+      refine ⟨new ++ [p], by rw [e]; simp, ?_, fun x => ?_, fun x => ?_⟩
+      · refine List.nodup_append.mpr ⟨hnd, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩,
+          fun a ha b hb e => ?_⟩
+        rw [List.mem_singleton.mp hb] at e; exact hpn (e ▸ ha)
+      · rw [List.mem_append, hnew, List.mem_singleton, List.mem_cons]
+        have hx : (assigned.insert p).contains x = false ↔ p ≠ x ∧ assigned.contains x = false := by
+          rw [Std.HashSet.contains_insert]; simp
+        rw [hx]
+        constructor
+        · rintro (⟨h1, h2, h3⟩ | rfl)
+          · exact ⟨.inr h1, h3⟩
+          · exact ⟨.inl rfl, hp⟩
+        · rintro ⟨rfl | h1, h2⟩
+          · exact .inr rfl
+          · by_cases hpx : p = x
+            · subst hpx; exact .inr rfl
+            · exact .inl ⟨h1, hpx, h2⟩
+      · rw [hasg, hins, List.mem_cons]
+        constructor
+        · rintro ((rfl | h) | h)
+          · exact .inr (.inl rfl)
+          · exact .inl h
+          · exact .inr (.inr h)
+        · rintro (h | rfl | h)
+          · exact .inl (.inr h)
+          · exact .inl (.inl rfl)
+          · exact .inr h
+
+end push
 
 end -- public section
 
